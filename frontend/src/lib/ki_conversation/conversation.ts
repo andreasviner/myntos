@@ -14,6 +14,7 @@
 
 import {
   ApiError,
+  compactKiChatThread,
   createKiChatThread,
   getKiChatThread,
   streamKiChatMessage,
@@ -31,12 +32,17 @@ import { createPdfUrlRegistry } from '../chatpdf';
 import { clearStatus, setStatus } from '../dom';
 import { t } from '../i18n';
 import { forwardRecurringPrefillFromChat } from '../ki_chat_action_card';
+import { createKiContextWarning } from '../ki_context_warning';
 import { defaultAttachmentQuestion } from '../kiattachments';
-import type { KiInputs } from '../kiinput';
+import { isAvailable, type KiInputs } from '../kiinput';
 import { buildOpenChatThreadHandoff, storeKiHandoff } from '../kirouter';
 import type { Composer } from './composer';
 import { createLiveAnswer } from './live';
-import { createAssistantMessage, type MessageContext } from './message';
+import {
+  createAssistantMessage,
+  createCompactionMessage,
+  type MessageContext,
+} from './message';
 
 /** Drafts that become a voucher, which the files of the question can be archived on. */
 const VOUCHER_DRAFTS: ReadonlySet<string> = new Set(['utkast_manuelt_bilag', 'utkast_kontantstrom']);
@@ -64,10 +70,14 @@ export interface ConversationOptions {
   compact?: boolean;
   /** A link to `/ki/`, which then opens this conversation and not an empty page. */
   fullChat?: HTMLAnchorElement;
+  /** Optional host slot for the context > 50% warning banner (defaults to right after `list`). */
+  contextSlot?: HTMLElement | null;
   /** Whether there is anything in the conversation. */
   onOpen?: (open: boolean) => void;
   onBusy?: (busy: boolean) => void;
   onThread?: (thread: KiChatThreadSummary) => void;
+  /** Called when the user clicks «Start ny samtale» in the context warning banner. */
+  onNewChat?: () => void;
 }
 
 /** A question handed over from another page, with the level and files chosen there. */
@@ -118,12 +128,59 @@ export function mountConversation(options: ConversationOptions): Conversation {
   let latestFiles: File[] = [];
   let thread: number | null = null;
   let busy = false;
+  let loadingThread = false;
   let following = true;
   // Which conversation is on screen. An answer to an earlier one is not drawn in this one.
   let current = 0;
   let stream: AbortController | null = null;
 
   const level = (): KiLevel => options.inputs()?.level(inputId) ?? 'free';
+
+  const contextWarning = createKiContextWarning({
+    slot: options.contextSlot,
+    compact: options.compact ?? false,
+    isLevelAvailable: (nextLevel) => {
+      const st = options.inputs()?.status() ?? null;
+      return st !== null && isAvailable(nextLevel, st);
+    },
+    onSwitchLevel: (nextLevel) => {
+      options.inputs()?.setLevel?.(nextLevel);
+    },
+    onCompact: async () => {
+      const company = options.company();
+      if (company === undefined || thread === null || busy || loadingThread) return;
+      const mine = current;
+      setBusy(true, t('Komprimerer …', 'Compacting …'));
+      try {
+        const res = await compactKiChatThread(company.id, thread, level());
+        if (mine !== current) return;
+        const summaryText =
+          res.compaction_message?.content ??
+          res.message?.content ??
+          res.summary ??
+          '';
+        const divider = createCompactionMessage(summaryText);
+        list.append(divider);
+        showLatest(divider);
+        if (res.thread !== undefined) {
+          options.onThread?.(res.thread);
+        }
+        contextWarning.update(res.context_usage ?? null);
+      } finally {
+        if (mine === current) setBusy(false);
+      }
+    },
+    onNewChat: () => {
+      clearConversation();
+      options.onNewChat?.();
+    },
+  });
+  if (
+    (options.contextSlot === undefined || options.contextSlot === null) &&
+    typeof list.after === 'function'
+  ) {
+    list.after(contextWarning.element);
+  }
 
   const context: MessageContext = {
     company: options.company,
@@ -184,11 +241,18 @@ export function mountConversation(options: ConversationOptions): Conversation {
     stream?.abort();
     stream = null;
     thread = null;
+    loadingThread = false;
     filesOfDraft.clear();
     latestFiles = [];
     pdfUrls.revokeAll();
+    contextWarning.reset();
     clearStatus(options.error);
     if (busy) setBusy(false);
+  }
+
+  function clearConversation(): void {
+    leave();
+    show([]);
   }
 
   function show(messages: KiChatMessage[]): void {
@@ -196,7 +260,9 @@ export function mountConversation(options: ConversationOptions): Conversation {
       ...messages.map((message) =>
         message.role === 'user'
           ? createUserMessage(message.content, message.attachments)
-          : createAssistantMessage(message, context),
+          : message.role === 'compaction'
+            ? createCompactionMessage(message.content)
+            : createAssistantMessage(message, context),
       ),
     );
     options.onOpen?.(messages.length > 0);
@@ -215,7 +281,7 @@ export function mountConversation(options: ConversationOptions): Conversation {
 
   async function ask(question: string = composer.text, given: HandedOver = {}): Promise<void> {
     const company = options.company();
-    if (company === undefined || busy) return;
+    if (company === undefined || busy || loadingThread) return;
     const mine = current;
     const inputs = options.inputs();
     const handedOver = given.attachments;
@@ -223,9 +289,13 @@ export function mountConversation(options: ConversationOptions): Conversation {
 
     if (handedOver === undefined && inputs?.isReadingFiles(inputId) === true) {
       setBusy(true, t('Leser …', 'Reading …'));
-      await inputs.waitForPendingReads(inputId);
+      try {
+        await inputs.waitForPendingReads(inputId);
+      } finally {
+        if (mine === current) setBusy(false);
+      }
       if (mine !== current) return;
-      setBusy(false);
+      if (options.company()?.id !== company.id) return;
     }
     const attachments = handedOver ?? inputs?.attachments(inputId) ?? [];
     const summaries = handedOver?.map(summaryOf) ?? inputs?.attachmentSummaries(inputId) ?? [];
@@ -238,14 +308,17 @@ export function mountConversation(options: ConversationOptions): Conversation {
     setBusy(true, t('Svarer …', 'Answering …'));
     composer.set('');
     composer.sent();
+    const controller = new AbortController();
+    stream = controller;
     const userMessage = createUserMessage(text, summaries);
-    const answer = createLiveAnswer(context, () => mine === current, follow);
+    const answer = createLiveAnswer(context, () => mine === current, follow, {
+      signal: controller.signal,
+      hasAttachments: attachments.length > 0,
+    });
     list.append(userMessage, answer.element);
     options.onOpen?.(true);
     showLatest(answer.element);
 
-    const controller = new AbortController();
-    stream = controller;
     let received = false;
     try {
       if (thread === null) {
@@ -296,6 +369,7 @@ export function mountConversation(options: ConversationOptions): Conversation {
       );
       follow();
       options.onThread?.(turn.thread);
+      contextWarning.update(turn.context_usage);
       inputs?.answered(asked, turn.ki_level);
       forwardRecurringPrefillFromChat(proposals, company, text, asked);
     } catch (error) {
@@ -312,6 +386,7 @@ export function mountConversation(options: ConversationOptions): Conversation {
       options.onOpen?.(list.childElementCount > 0);
       fail(error, t('KI svarte ikke akkurat nå. Prøv igjen.', 'The AI did not answer just now. Try again.'));
     } finally {
+      answer.stop();
       if (stream === controller) stream = null;
       if (mine === current) {
         setBusy(false);
@@ -324,28 +399,37 @@ export function mountConversation(options: ConversationOptions): Conversation {
     const company = options.company();
     if (company === undefined) return false;
     leave();
+    show([]);
     const mine = current;
+    loadingThread = true;
+    send.disabled = true;
+    options.inputs()?.setAttachmentsDisabled(inputId, true);
     try {
       const saved = await getKiChatThread(company.id, threadId);
       if (mine !== current) return false;
       thread = saved.id;
       show(saved.messages);
+      contextWarning.update(saved.context_usage);
       return true;
     } catch (error) {
       if (mine === current) {
         fail(error, t('Fikk ikke åpnet samtalen.', 'Could not open the conversation.'));
       }
       return false;
+    } finally {
+      if (mine === current) {
+        loadingThread = false;
+        send.disabled = busy;
+        options.inputs()?.setAttachmentsDisabled(inputId, busy);
+        options.onBusy?.(busy);
+      }
     }
   }
 
   return {
     ask,
     open,
-    clear: () => {
-      leave();
-      show([]);
-    },
+    clear: clearConversation,
     threadId: () => thread,
     isBusy: () => busy,
     isOpen: () => list.childElementCount > 0,

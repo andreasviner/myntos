@@ -917,8 +917,9 @@ def test_partly_rejected_salary_payout_is_partially_failed_not_completed(
             )
             assert row is not None
             row.status = "InProgress"
-            for entry in row.payroll_transactions_json or []:
-                entry["status"] = "InProgress"
+            row.payroll_transactions_json = [
+                {**entry, "status": "InProgress"} for entry in (row.payroll_transactions_json or [])
+            ]
             await db.flush()
             e2e_0 = str((row.payroll_transactions_json or [])[0]["endToEndId"])
             e2e_1 = str((row.payroll_transactions_json or [])[1]["endToEndId"])

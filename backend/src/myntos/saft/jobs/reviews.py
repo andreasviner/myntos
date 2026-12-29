@@ -147,6 +147,104 @@ def move_review(report: move.MoveReport) -> dict[str, Any]:
     }
 
 
+def material_review_fingerprint(review: dict[str, Any]) -> dict[str, Any]:
+    """Canonical material fingerprint of what a reviewed SAF-T import will write.
+
+    Compared between ``read()`` and ``_post_books()`` so any change to opening
+    action/totals, voucher/month totals, opened years, new accounts/parties/
+    dimensions, or effective account mappings stops posting with
+    ``review_changed`` even when boolean ``postable`` stays True.
+    """
+    opening_raw = review.get("opening")
+    opening_fp: dict[str, Any] | None = None
+    if isinstance(opening_raw, dict):
+        opening_fp = {
+            "year": opening_raw.get("year"),
+            "action": opening_raw.get("action"),
+            "replaces": opening_raw.get("replaces"),
+            "replaces_year": opening_raw.get("replaces_year"),
+            "lines": opening_raw.get("lines"),
+            "total": str(opening_raw.get("total"))
+            if opening_raw.get("total") is not None
+            else None,
+        }
+
+    years_fp = [
+        {
+            "year": y.get("year"),
+            "through": y.get("through"),
+            "opened": bool(y.get("opened")),
+            "vouchers": y.get("vouchers"),
+            "lines": y.get("lines"),
+            "first_date": y.get("first_date"),
+            "last_date": y.get("last_date"),
+            "already_imported": y.get("already_imported"),
+            "later": y.get("later"),
+            "months": [
+                {
+                    "month": m.get("month"),
+                    "vouchers": m.get("vouchers"),
+                    "total": str(m.get("total")),
+                }
+                for m in (y.get("months") or [])
+                if isinstance(m, dict)
+            ],
+        }
+        for y in (review.get("years") or [])
+        if isinstance(y, dict)
+    ]
+
+    accounts_fp = [
+        {
+            "number": a.get("number"),
+            "description": a.get("description"),
+            "account_type": a.get("account_type"),
+            "grouping_category": a.get("grouping_category"),
+            "grouping_code": a.get("grouping_code"),
+            "source_accounts": list(a.get("source_accounts") or []),
+            "is_bank_account": bool(a.get("is_bank_account")),
+        }
+        for a in (review.get("accounts_to_add") or [])
+        if isinstance(a, dict)
+    ]
+
+    parties_fp = [
+        {
+            "party_type": p.get("party_type"),
+            "name": p.get("name"),
+            "orgnr": p.get("orgnr"),
+            "party_id": p.get("party_id"),
+            "source_id": p.get("source_id"),
+        }
+        for p in (review.get("parties_to_add") or [])
+        if isinstance(p, dict)
+    ]
+
+    dimensions_fp = [
+        {
+            "code": d.get("code"),
+            "value": d.get("value"),
+            "description": d.get("description"),
+        }
+        for d in (review.get("dimensions_to_add") or [])
+        if isinstance(d, dict)
+    ]
+
+    return {
+        "postable": bool(review.get("postable")),
+        "vouchers": int(review.get("vouchers") or 0),
+        "first_year_before": review.get("first_year_before"),
+        "first_year_after": review.get("first_year_after"),
+        "years_opened": list(review.get("years_opened") or []),
+        "opening": opening_fp,
+        "years": years_fp,
+        "accounts_to_add": accounts_fp,
+        "parties_to_add": parties_fp,
+        "dimensions_to_add": dimensions_fp,
+        "account_mappings": review.get("account_mappings") or {},
+    }
+
+
 def documents_review(plan: documents.DocumentPlan) -> dict[str, Any]:
     """The documents' plan as the upload stores it and the API answers it."""
     action = documents.Action

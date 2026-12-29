@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import calendar
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import oslo_today
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga, benefits, feriepenger, skattetrekk
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
+from myntos.domain.lonn._guards import is_valid_pg_int32
 from myntos.domain.lonn.errors import (
     EmployeeNotFoundError,
     InvalidPayrollDataError,
@@ -57,9 +60,6 @@ from ._monthly_tax import (
     summarize_variable_lines,
 )
 from ._preview_rules import (
-    _prior_year_accrued_feriepenger as _prior_year_accrued_feriepenger,
-)
-from ._preview_rules import (
     _ytd_totals_for_year as _ytd_totals_for_year,
 )
 from ._preview_rules import (
@@ -94,11 +94,12 @@ async def _compute_payroll_preview(
     travel_claim_ids: Sequence[int] = (),
     allow_run_id: int | None = None,
     allow_draft_period: tuple[int, int] | None = None,
+    include_employee_ids: Collection[int] = (),
 ) -> tuple[PayrollPreview, list[tuple[TravelClaim, Employee]]]:
     """Compute a complete payroll run and resolve linked travel claims without writing."""
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidPayrollDataError(f"ugyldig år for lønnskjøring: {year}")
-    if not 1 <= month <= 12:
+    if isinstance(month, bool) or not 1 <= month <= 12:
         raise InvalidPayrollDataError(f"ugyldig måned for lønnskjøring: {month}")
     if halv_skatt and month not in (11, 12):
         raise InvalidPayrollDataError("halvt skattetrekk kan bare brukes i november eller desember")
@@ -130,12 +131,14 @@ async def _compute_payroll_preview(
         else {}
     )
 
+    include_emp_set = set(include_employee_ids)
     if is_june_settlement:
         all_company_employees = await list_employees(db, company, include_inactive=True)
         employees = [
             emp
             for emp in all_company_employees
             if emp.is_active
+            or emp.id in include_emp_set
             or prior_fp_map.get(emp.id, (ZERO, ZERO))[0] > ZERO
             or (
                 (
@@ -149,6 +152,27 @@ async def _compute_payroll_preview(
         ]
     else:
         employees = await list_employees(db, company, include_inactive=False)
+        if include_emp_set:
+            active_ids = {emp.id for emp in employees}
+            extra_ids = sorted(
+                eid for eid in (include_emp_set - active_ids) if is_valid_pg_int32(eid)
+            )
+            if extra_ids:
+                extra_emps = list(
+                    await db.scalars(
+                        select(Employee)
+                        .options(
+                            selectinload(Employee.employments),
+                            selectinload(Employee.tax_cards),
+                        )
+                        .where(
+                            Employee.company_id == company.id,
+                            Employee.id.in_(extra_ids),
+                        )
+                        .order_by(Employee.full_name, Employee.id)
+                    )
+                )
+                employees.extend(extra_emps)
     if not employees:
         raise InvalidPayrollDataError(
             "selskapet har ingen aktive ansatte. Registrer minst en ansatt først."
@@ -163,7 +187,13 @@ async def _compute_payroll_preview(
             )
         override_map[ov.employee_id] = ov
 
-    pay_code_ids = sorted({vl.pay_code_id for vl in variable_lines if vl.pay_code_id is not None})
+    pay_code_ids = sorted(
+        {
+            vl.pay_code_id
+            for vl in variable_lines
+            if vl.pay_code_id is not None and is_valid_pg_int32(vl.pay_code_id)
+        }
+    )
     pay_codes_by_id: dict[int, CustomPayCode] = {}
     if pay_code_ids:
         pc_rows = list(
@@ -317,16 +347,30 @@ async def _compute_payroll_preview(
             continue
 
         if line_ov is not None and line_ov.base_salary is not None:
-            base = quantize_money(line_ov.base_salary)
+            base = quantize_money(
+                check_payroll_decimal(line_ov.base_salary, max_abs=MAX_PAYROLL_AMOUNT)
+            )
         else:
             base, proration_warnings = resolve_default_base_salary_for_employments(
                 emp, active_employments, period_start=period_start, period_end=period_end
             )
             warnings.extend(proration_warnings)
-        bonus = quantize_money(line_ov.bonus) if line_ov is not None else ZERO
-        other_taxable = quantize_money(line_ov.other_taxable) if line_ov is not None else ZERO
+        bonus = (
+            quantize_money(check_payroll_decimal(line_ov.bonus, max_abs=MAX_PAYROLL_AMOUNT))
+            if line_ov is not None
+            else ZERO
+        )
+        other_taxable = (
+            quantize_money(check_payroll_decimal(line_ov.other_taxable, max_abs=MAX_PAYROLL_AMOUNT))
+            if line_ov is not None
+            else ZERO
+        )
         vacation_deduction = (
-            quantize_money(line_ov.vacation_deduction) if line_ov is not None else ZERO
+            quantize_money(
+                check_payroll_decimal(line_ov.vacation_deduction, max_abs=MAX_PAYROLL_AMOUNT)
+            )
+            if line_ov is not None
+            else ZERO
         )
 
         if base < ZERO or bonus < ZERO or other_taxable < ZERO or vacation_deduction < ZERO:
@@ -357,26 +401,28 @@ async def _compute_payroll_preview(
             )
 
         if line_ov is not None and line_ov.holiday_pay_payout is not None:
-            if line_ov.holiday_pay_payout < ZERO:
+            hp_raw = check_payroll_decimal(line_ov.holiday_pay_payout, max_abs=MAX_PAYROLL_AMOUNT)
+            if hp_raw < ZERO:
                 raise InvalidPayrollDataError(
                     f"feriepengeutbetaling for {emp.full_name} kan ikke være negativ"
                 )
-            holiday_pay_payout = quantize_money(line_ov.holiday_pay_payout)
+            holiday_pay_payout = quantize_money(hp_raw)
         elif (
             line_ov is not None
             and line_ov.holiday_pay_prior_year_part is not None
             and line_ov.holiday_pay_same_year_part is not None
         ):
-            if (
-                line_ov.holiday_pay_prior_year_part < ZERO
-                or line_ov.holiday_pay_same_year_part < ZERO
-            ):
+            hp_prior_raw = check_payroll_decimal(
+                line_ov.holiday_pay_prior_year_part, max_abs=MAX_PAYROLL_AMOUNT
+            )
+            hp_same_raw = check_payroll_decimal(
+                line_ov.holiday_pay_same_year_part, max_abs=MAX_PAYROLL_AMOUNT
+            )
+            if hp_prior_raw < ZERO or hp_same_raw < ZERO:
                 raise InvalidPayrollDataError(
                     f"feriepengeutbetaling for {emp.full_name} kan ikke være negativ"
                 )
-            holiday_pay_payout = quantize_money(
-                line_ov.holiday_pay_prior_year_part + line_ov.holiday_pay_same_year_part
-            )
+            holiday_pay_payout = quantize_money(hp_prior_raw + hp_same_raw)
         elif is_june_settlement:
             holiday_pay_payout = prior_fp
         else:
@@ -494,7 +540,7 @@ async def _compute_payroll_preview(
         prior_same_year_taxable_hp = holiday_state.same_year_taxable_paid.get((emp.id, year), ZERO)
         frikort_used_so_far = (
             resolved_card.frikort_brukt
-            + emp_ytd.get("gross", ZERO)
+            + emp_ytd.get("taxable_gross", ZERO)
             + emp_ytd.get("taxable_benefits", ZERO)
             + emp_ytd.get("travel_taxable", ZERO)
             + prior_same_year_taxable_hp
@@ -519,14 +565,16 @@ async def _compute_payroll_preview(
         fp_rate = feriepenger.effective_feriepenger_rate(
             emp_base_fp_rate, birth_date=emp.birth_date, year=year
         )
-        fp_basis = max(
-            ZERO,
+        # Store signed monthly basis (may be negative on 5-week June 30/26
+        # holiday settlements); compute_feriepenger_accrual clamps >= 0 only on
+        # cumulative YTD basis so June reduces prior accrual in sync with A07.
+        fp_basis = quantize_money(
             base
             + bonus
             + other_taxable
             - vacation_deduction
             + var_totals.fp_earnings
-            - var_totals.fp_deductions,
+            - var_totals.fp_deductions
         )
         fp_calc = feriepenger.compute_feriepenger_accrual(
             fp_basis,
@@ -666,7 +714,7 @@ async def _compute_payroll_preview(
             beregningsregel=rule,
             ytd_zone_1a_basis=running_zone_1a_basis,
         )
-        running_zone_1a_basis += max(ZERO, aga_basis)
+        running_zone_1a_basis += aga_basis
 
         # Accrued AGA on newly accrued feriepenger (2780 / 5401).
         aga_fp_accrued = quantize_money(fp_calc.total_accrued * nominal_aga_rate)
@@ -846,6 +894,8 @@ async def preview_payroll_run(
     """Compute a complete payroll run and its double-entry voucher without writing anything."""
     allow_run_id: int | None = None
     if draft_run_id is not None:
+        if not is_valid_pg_int32(draft_run_id):
+            raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
         draft_run = await db.scalar(
             select(PayrollRun).where(
                 PayrollRun.id == draft_run_id,

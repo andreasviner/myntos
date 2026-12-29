@@ -50,5 +50,9 @@ describe('parseNorwegianDecimal', () => {
     expect(parseNorwegianDecimal('-1.500,25', { locale: 'nb' })).toBe('-1500.25');
     expect(parseNorwegianDecimal('1.2.3', { locale: 'nb' })).toBeNull();
     expect(parseNorwegianDecimal('1,2,3', { locale: 'nb' })).toBeNull();
+    expect(parseNorwegianDecimal('1.2,50', { locale: 'nb' })).toBeNull();
+    expect(parseNorwegianDecimal('1,2.50', { locale: 'en' })).toBeNull();
+    expect(parsePositiveAmount('1.2,50', 'nb')).toBeNull();
+    expect(parsePositiveKm('1,2.50', 'en')).toBeNull();
   });
 });

@@ -16,6 +16,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -29,6 +30,7 @@ from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
     CASH_ACCOUNT,
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     KNOWN_ACCOUNTS,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
@@ -44,9 +46,7 @@ from myntos.domain.ledger.chart import (
 )
 from myntos.domain.ledger.errors import (
     AlreadyReversedError,
-    CannotReverseHereError,
-    ClosedFinancialYearError,
-    PeriodLockedError,
+    ChartIncompleteError,
 )
 from myntos.domain.ledger.lookups import (
     MAX_EXPLANATION as MAX_EXPLANATION,
@@ -58,7 +58,6 @@ from myntos.domain.ledger.models import (
     Account,
     Company,
     DimensionValue,
-    FinancialYear,
     Journal,
     Party,
     TaxCode,
@@ -67,6 +66,15 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.manuelt_bilag.errors import (
     InvalidManualVoucherError,
+)
+from myntos.domain.manuelt_bilag.guards import (
+    _lock_voucher_years as _lock_voucher_years,
+)
+from myntos.domain.manuelt_bilag.guards import (
+    _why_not_reversible as _why_not_reversible,
+)
+from myntos.domain.manuelt_bilag.guards import (
+    _year_findings as _year_findings,
 )
 from myntos.domain.manuelt_bilag.tax_codes import (
     _code_problem as _code_problem,
@@ -103,8 +111,6 @@ from myntos.domain.manuelt_bilag.views import (
 )
 from myntos.domain.mva.codes import MVA_CODES, CodeKind
 
-_CENT = Decimal("0.01")
-
 #: The fewest characters a reason may have. A floor against an empty box and a
 #: single «x», not a measure of whether the reason is good: that is the
 #: person's to write and the auditor's to read. The same floor as a reopened
@@ -116,7 +122,8 @@ MIN_EXPLANATION = 10
 #: reads better.
 MAX_LINES = 200
 
-_VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT})
+_MAX_PG_INT32 = 2_147_483_647
+_VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT})
 # The accounts the register pays through, for the ``betalingskonto`` merknad,
 # which sends the person to the register. Not every account marked as a bank
 # account (kontoplan.counts_as_bank): the register never posts to a
@@ -195,110 +202,11 @@ class _Plan:
     original: Transaction | None = None
 
 
-def _amount_problem(line: LineInput) -> str | None:
-    for value in (line.debit, line.credit):
-        if value < ZERO:
-            return "et beløp kan ikke være negativt; før det på motsatt side i stedet"
-        if value != value.quantize(_CENT):
-            return "beløpet har brøkdeler av et øre"
-    if line.debit > ZERO and line.credit > ZERO:
-        return "en linje har beløp enten i debet eller i kredit, ikke begge"
-    if line.debit == ZERO and line.credit == ZERO:
-        return "linjen har ikke noe beløp"
-    return None
-
-
-async def _year_findings(db: AsyncSession, company: Company, day: date) -> list[Finding]:
-    """Whether ``day`` falls in a year that takes vouchers, read without opening one.
-
-    The same rule :func:`~myntos.domain.ledger.service.ensure_financial_year`
-    enforces when the voucher is posted, asked here without its side effect,
-    because the review stores nothing, not even a financial year.
-    """
-    years = {
-        row.year: row
-        for row in await db.scalars(
-            select(FinancialYear).where(FinancialYear.company_id == company.id)
-        )
-    }
-    found = years.get(day.year)
-    if found is not None:
-        if found.closed_at is None:
-            return []
-        return [
-            feil(
-                "aar_avsluttet",
-                f"Regnskapsåret {day.year} er avsluttet, og et avsluttet år tar ikke imot bilag. "
-                "Hører justeringen til det året, gjenåpne det under Årsavslutning først. Er "
-                "årsregnskapet fastsatt, føres rettingen i inneværende år.",
-            )
-        ]
-    if years and day.year < min(years):
-        return [
-            feil(
-                "foer_forste_aar",
-                f"Selskapets første regnskapsår i {brand_name()} er {min(years)}, så det går ikke "
-                f"an å føre på {day.year}. Det som skjedde før, hører hjemme i inngående balanse.",
-            )
-        ]
-    return [
-        merknad(
-            "aar_ikke_aapnet",
-            f"Regnskapsåret {day.year} er ikke åpnet i {brand_name()} ennå. Det åpnes når bilaget "
-            "føres.",
-        )
-    ]
-
-
-async def _why_not_reversible(
-    db: AsyncSession, company: Company, original: Transaction
-) -> tuple[str, str, type[Exception]] | None:
-    """``(finding code, message, error)`` when ``original`` cannot be reversed now."""
-    if original.reverses_transaction_pk is not None:
-        return (
-            "reversering_kan_ikke_rettes",
-            f"Bilag {original.transaction_id} er selv en reversering. Den reverseres ikke; før "
-            "det som skal stå, som et nytt manuelt bilag.",
-            CannotReverseHereError,
-        )
-    already = await db.scalar(
-        select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
-    )
-    if already is not None:
-        return (
-            "allerede_reversert",
-            f"Bilag {original.transaction_id} er allerede reversert eller rettet. Rett det "
-            "nyeste bilaget i stedet.",
-            AlreadyReversedError,
-        )
-    closed = await db.scalar(
-        select(FinancialYear.closed_at).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year == original.financial_year,
-        )
-    )
-    if closed is not None:
-        return (
-            "originalens_aar_avsluttet",
-            f"Bilag {original.transaction_id} er i regnskapsåret {original.financial_year}, som "
-            "er avsluttet, og reverseringen skal stå i samme periode. Før rettingen som et nytt "
-            "manuelt bilag i inneværende år, eller gjenåpne året under Årsavslutning.",
-            ClosedFinancialYearError,
-        )
-    if await period_locks.is_period_locked(
-        db,
-        company=company,
-        year=original.gl_posting_date.year,
-        month=original.gl_posting_date.month,
-    ):
-        period = f"{original.gl_posting_date.year:04d}-{original.gl_posting_date.month:02d}"
-        return (
-            "periode_laast",
-            f"Perioden {period} er låst. En administrator eller eier må låse den opp med en "
-            "begrunnelse under Periodelås før bilaget kan reverseres i denne måneden.",
-            PeriodLockedError,
-        )
-    return None
+def _require_account(accounts: dict[str, Account], number: str) -> Account:
+    account = accounts.get(number)
+    if account is None:
+        raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+    return account
 
 
 def _split(
@@ -325,7 +233,10 @@ def _split(
     reports both, as the register does it.
     """
     debit_side = line.debit > ZERO
-    amount = line.debit if debit_side else line.credit
+    # Normalize lossless whole-øre inputs (e.g. Decimal("100.000")) to scale -2
+    # so posting._check_amount never rejects a line validate_debit_credit_line
+    # already accepted.
+    amount = posting.quantize_money(line.debit if debit_side else line.credit)
 
     def planned(
         on: Account, value: Decimal, *, generated: bool = False, side: bool = debit_side
@@ -346,7 +257,7 @@ def _split(
 
     seed = TAX_CODES_BY_CODE.get(tax.code)
     if seed is not None and seed.reverse_charge:
-        vat = posting.quantize_money(amount * rate)
+        vat = posting.compute_tax(amount, rate)
         basis = planned(account, amount)
         basis.tax, basis.rate, basis.basis, basis.vat = tax, rate, amount, vat
         lines = [basis]
@@ -355,9 +266,16 @@ def _split(
             # deduction on 2710 with it. A purchase is the debit side; a credit
             # undoes one, and both go back.
             lines.append(
-                planned(accounts[OUTPUT_VAT_ACCOUNT], vat, generated=True, side=not debit_side)
+                planned(
+                    _require_account(accounts, OUTPUT_VAT_ACCOUNT),
+                    vat,
+                    generated=True,
+                    side=not debit_side,
+                )
             )
-            lines.append(planned(accounts[INPUT_VAT_ACCOUNT], vat, generated=True))
+            lines.append(
+                planned(_require_account(accounts, INPUT_VAT_ACCOUNT), vat, generated=True)
+            )
         return lines
 
     net, vat = posting.split_gross(amount, rate)
@@ -370,11 +288,8 @@ def _split(
     if vat > ZERO:
         known = MVA_CODES.get(tax.code)
         on_sale = known is not None and known.kind is CodeKind.UTGAAENDE
-        lines.append(
-            planned(
-                accounts[OUTPUT_VAT_ACCOUNT if on_sale else INPUT_VAT_ACCOUNT], vat, generated=True
-            )
-        )
+        vat_number = OUTPUT_VAT_ACCOUNT if on_sale else INPUT_VAT_ACCOUNT
+        lines.append(planned(_require_account(accounts, vat_number), vat, generated=True))
     return lines
 
 
@@ -420,7 +335,7 @@ async def _plan(
             )
         )
 
-    description = entry.description.strip()
+    description = entry.description.replace("\x00", "").strip()
     if not description:
         findings.append(
             feil(
@@ -428,7 +343,7 @@ async def _plan(
                 "Bilaget mangler tekst. Skriv kort hva det er, som «Avskrivning 2026».",
             )
         )
-    explanation = entry.explanation.strip()
+    explanation = entry.explanation.replace("\x00", "").strip()
     if len(explanation) < MIN_EXPLANATION:
         findings.append(
             feil(
@@ -453,7 +368,11 @@ async def _plan(
         account.account_number: account
         for account in await db.scalars(select(Account).where(Account.company_id == company.id))
     }
-    wanted_parties = {line.party_pk for line in entry.lines if line.party_pk is not None}
+    wanted_parties = {
+        line.party_pk
+        for line in entry.lines
+        if line.party_pk is not None and 1 <= line.party_pk <= _MAX_PG_INT32
+    }
     parties = (
         {
             party.id: party
@@ -478,7 +397,11 @@ async def _plan(
         for number in (RECEIVABLES_ACCOUNT, PAYABLES_ACCOUNT)
         if number in accounts
     }
-    wanted_codes = {line.tax_code for line in entry.lines if line.tax_code is not None}
+    wanted_codes = {
+        line.tax_code
+        for line in entry.lines
+        if line.tax_code is not None and "\x00" not in line.tax_code
+    }
     codes = (
         {
             tax.code: tax
@@ -497,15 +420,16 @@ async def _plan(
     reported = False
     for index, line in enumerate(entry.lines, start=1):
         account_number = line.account_number.strip()
-        where = f"Linje {index} (konto {account_number})" if account_number else f"Linje {index}"
+        display_account = account_number.replace("\x00", "")
+        where = f"Linje {index} (konto {display_account})" if display_account else f"Linje {index}"
         ok = True
-        problem = _amount_problem(line)
+        problem = posting.validate_debit_credit_line(line.debit, line.credit)
         if problem is not None:
             findings.append(feil("ugyldig_belop", f"{where}: {problem}."))
             ok = False
         else:
-            plan.total_debit += line.debit
-            plan.total_credit += line.credit
+            plan.total_debit += posting.quantize_money(line.debit)
+            plan.total_credit += posting.quantize_money(line.credit)
 
         account = accounts.get(account_number) if account_number else None
         if account is None and account_number and allow_known_accounts:
@@ -634,7 +558,7 @@ async def _plan(
                     line=line,
                     account=account,
                     party=party,
-                    text=(line.description or "").strip() or description,
+                    text=(line.description or "").replace("\x00", "").strip() or description,
                     tax=tax,
                     rate=rate,
                     accounts=accounts,
@@ -711,8 +635,8 @@ def _review(entry: VoucherInput, plan: _Plan, corrects_pk: int | None) -> Manual
     return ManualReview(
         year=plan.year,
         occurred_on=entry.occurred_on,
-        description=entry.description.strip(),
-        explanation=entry.explanation.strip(),
+        description=entry.description.replace("\x00", "").strip(),
+        explanation=entry.explanation.replace("\x00", "").strip(),
         lines=[planned.view() for planned in plan.lines],
         total_debit=plan.total_debit,
         total_credit=plan.total_credit,
@@ -753,11 +677,10 @@ async def review(
 
 
 async def _journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == MANUAL_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == MANUAL_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -765,8 +688,14 @@ async def _journal(db: AsyncSession, company: Company) -> Journal:
             description=MANUAL_JOURNAL_DESCRIPTION,
             journal_type=MANUAL_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -778,9 +707,25 @@ async def _reverse(
     ``created_by_user_id`` is whoever reverses it, not whoever posted it, for the
     reason the register's reversal gives.
     """
-    year = await ledger_service.ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
+    years_by_num = await _lock_voucher_years(
+        db,
+        company,
+        {original.gl_posting_date, original.transaction_date},
+        {original.financial_year},
     )
+    year = years_by_num[original.financial_year]
+    # Lock the voucher's journal before re-checking for an existing reversal so
+    # concurrent reversals/corrections return 409 AlreadyReversedError instead of 500.
+    await db.execute(
+        select(Journal.id)
+        .where(Journal.id == original.journal_id, Journal.company_id == company.id)
+        .with_for_update()
+    )
+    already_reversed = await db.scalar(
+        select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
+    )
+    if already_reversed is not None:
+        raise AlreadyReversedError("bilaget er allerede reversert")
     reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(
@@ -821,14 +766,26 @@ async def post_voucher(
     plan = await _plan(db, company=company, entry=entry, today=today, corrects_pk=corrects_pk)
     problems = blocking(plan.findings)
     if problems:
+        if all(finding.code == "periode_laast" for finding in problems):
+            await period_locks.require_period_open(db, company=company, on=entry.occurred_on)
+            if plan.original is not None:
+                for orig_day in sorted(
+                    {plan.original.gl_posting_date, plan.original.transaction_date}
+                ):
+                    await period_locks.require_period_open(db, company=company, on=orig_day)
         raise InvalidManualVoucherError(
             "det manuelle bilaget kan ikke føres slik det er. Se funnene", problems
         )
-    year = await ledger_service.ensure_financial_year(
-        db, company, entry.occurred_on.year, on=entry.occurred_on
-    )
+    fy_dates: set[date] = {entry.occurred_on}
+    extra_years: set[int] = set()
+    if plan.original is not None:
+        fy_dates.add(plan.original.gl_posting_date)
+        fy_dates.add(plan.original.transaction_date)
+        extra_years.add(plan.original.financial_year)
+    years_by_num = await _lock_voucher_years(db, company, fy_dates, extra_years)
+    year = years_by_num[entry.occurred_on.year]
     journal = await _journal(db, company)
-    explanation = entry.explanation.strip()
+    explanation = entry.explanation.replace("\x00", "").strip()
 
     reversal: Transaction | None = None
     if plan.original is not None:
@@ -844,7 +801,7 @@ async def post_voucher(
         period=day.month,
         transaction_date=day,
         gl_posting_date=day,
-        description=entry.description.strip()[:255],
+        description=entry.description.replace("\x00", "").strip()[:255],
         voucher_type=MANUAL_VOUCHER_TYPE,
         corrects_transaction_pk=corrects_pk,
         created_by_user_id=created_by_user_id,
@@ -879,7 +836,7 @@ async def reverse_voucher(
     ``corrects_pk``), which leaves the right figures standing in the same step.
     """
     original = await _manual(db, company, voucher_pk)
-    text = explanation.strip()
+    text = explanation.replace("\x00", "").strip()
     if len(text) < MIN_EXPLANATION:
         raise InvalidManualVoucherError(
             "reverseringen må ha en begrunnelse",
@@ -888,6 +845,16 @@ async def reverse_voucher(
                     "mangler_begrunnelse",
                     "Skriv hvorfor bilaget reverseres. En retting skal dokumenteres med årsaken "
                     "(bokføringsforskriften § 5-12).",
+                )
+            ],
+        )
+    if len(text) > MAX_EXPLANATION:
+        raise InvalidManualVoucherError(
+            "reverseringen må ha en begrunnelse",
+            [
+                feil(
+                    "begrunnelse_for_lang",
+                    f"Begrunnelsen kan være høyst {MAX_EXPLANATION} tegn.",
                 )
             ],
         )

@@ -13,7 +13,7 @@
  * tillit både hos lesere og hos søkemotorer og KI-assistenter.
  */
 
-export const SJEKKET = '2026-12-17';
+export const SJEKKET = '2026-12-28';
 
 export interface GratisAlternativ {
   navn: string;
@@ -141,7 +141,7 @@ export const gratisAlternativer: GratisAlternativ[] = [
     navn: 'Fiken, Tripletex, Conta og Visma eAccounting',
     kategori: 'Betalte programmer med prøveperiode',
     prismodell:
-      'Typisk 14–30 dagers gratis prøveperiode (Visma eAccounting har gratis ren fakturapakke første 12 mnd). Deretter ca. 159–279 kr/mnd eks. mva pluss tillegg for bank, lønn og årsoppgjør (990–1 590 kr/år).',
+      'Typisk 14–30 dagers gratis prøveperiode (Visma eAccounting har gratis ren fakturapakke første 12 mnd). Deretter ca. 159–279 kr/mnd eks. mva pluss tillegg for bank, lønn og årsoppgjør (1 190–1 590 kr/år).',
     dekker:
       'Komplett regnskap med direkte bankintegrasjon, egne mobilapper, etablert partnerøkosystem og betalt årsoppgjør for AS og ENK.',
     begrensninger:
@@ -173,7 +173,7 @@ export const sjekkpunkter: GratisSjekkpunkt[] = [
   {
     tittel: 'Er mva-melding, skattemelding og årsoppgjør inkludert?',
     tekst:
-      'For aksjeselskaper (AS) er det lovpålagt å levere skattemelding, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) via et sluttbrukersystem. Flere programmer som er gratis eller rimelige i måneden tar 990 til 1 590 kr ekstra for årsoppgjøret.',
+      'For aksjeselskaper (AS) er det lovpålagt å levere skattemelding, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) via et sluttbrukersystem. Flere programmer som er gratis eller rimelige i måneden tar 1 190 til 1 590 kr ekstra for årsoppgjøret.',
   },
   {
     tittel: 'Støtter programmet selskapsformen din (AS, ENK, forening)?',
@@ -223,7 +223,7 @@ export const sporsmal: GratisSporsmal[] = [
   },
   {
     q: 'Hva pleier å koste ekstra i «gratis» regnskapsprogrammer?',
-    a: 'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (990–1 590 kr/år hos blant annet Fiken, Tripletex og Easypeasy), stykkpris på EHF, B2C eFaktura, e-postfaktura eller SAF-T-eksport, lønnsmodul per ansatt, samt dyre KI-abonnementer. I Myntos er hele kjerneregnskapet, lønn, direkte nettbutikk- og kassekoblinger, filbasert bankavstemming (camt.053/OCR/pain.001), sending og mottak av EHF over Peppol, SAF-T-eksport og alle offentlige innleveringer 0 kr for alltid; valgfrie planer (fra 49 kr/mnd eks. mva) gir større KI-modeller og direkte PSD2-bankkobling (utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr lønn og 0 kr utland eks. mva, fakturert månedlig ved 100 kr).',
+    a: 'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (1 190–1 590 kr/år hos blant annet Fiken, Tripletex og Easypeasy), stykkpris på EHF, B2C eFaktura, e-postfaktura eller SAF-T-eksport, lønnsmodul per ansatt, samt dyre KI-abonnementer. I Myntos er hele kjerneregnskapet, lønn, direkte nettbutikk- og kassekoblinger, filbasert bankavstemming (camt.053/OCR/pain.001), sending og mottak av EHF over Peppol, SAF-T-eksport og alle offentlige innleveringer 0 kr for alltid; valgfrie planer (fra 49 kr/mnd eks. mva) gir større KI-modeller og direkte PSD2-bankkobling (utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr lønn og 0 kr utland eks. mva, fakturert månedlig ved 100 kr).',
   },
   {
     q: 'Hvordan kan Myntos være 0 kr for alltid uten å selge data?',
@@ -279,6 +279,10 @@ export const kilder: GratisKilde[] = [
   {
     tekst: 'Tripletex: priser og transaksjonspriser',
     href: 'https://www.tripletex.no/priser/',
+  },
+  {
+    tekst: 'Tripletex: prisjusteringer 01.01.2027',
+    href: 'https://hjelp.tripletex.no/hc/no/articles/53468800688913-Prisjusteringer-01-01-2027',
   },
   {
     tekst: 'Conta: priser',

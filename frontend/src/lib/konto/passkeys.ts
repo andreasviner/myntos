@@ -15,8 +15,10 @@ import {
   bufferToBase64Url,
   describePasskeyAlgorithm,
 } from '../byraa';
-import { el, setStatus, show } from '../dom';
+import { el, maybe, setStatus, show } from '../dom';
+import { t } from '../i18n';
 import { isBankidAccount } from '../signin';
+import { renderReauthProviderLinks } from './signin_methods';
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
@@ -41,6 +43,7 @@ export function mountKontoPasskeys(options: {
   const passkeyPassInput = el<HTMLInputElement>('#passkey-passord');
   const passkeyTotpField = el<HTMLLabelElement>('#passkey-totp-felt');
   const passkeyTotpInput = el<HTMLInputElement>('#passkey-totp');
+  const passkeyReauthLinks = maybe<HTMLDivElement>('#passkey-ny-innlogging', passkeyForm);
   const passkeyAddBtn = el<HTMLButtonElement>('#passkey-legg-til');
   const passkeyEmpty = el<HTMLParagraphElement>('#passkey-tom');
   const passkeyList = el<HTMLUListElement>('#passkey-liste');
@@ -57,6 +60,7 @@ export function mountKontoPasskeys(options: {
     const item = document.createElement('li');
     const text = document.createElement('div');
     const title = document.createElement('strong');
+    title.setAttribute('data-no-translate', '');
     title.textContent = pk.device_name;
     const meta = document.createElement('span');
     meta.className = 'tider';
@@ -72,6 +76,7 @@ export function mountKontoPasskeys(options: {
     removeBtn.className = 'btn btn-ghost btn-small';
     removeBtn.textContent = 'Fjern';
     removeBtn.addEventListener('click', () => {
+      if (removeBtn.disabled) return;
       removeBtn.disabled = true;
       setStatus(passkeyStatus, '');
       void revokePasskey(pk.id)
@@ -115,8 +120,20 @@ export function mountKontoPasskeys(options: {
 
   passkeyForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (passkeyAddBtn.disabled) return;
     setStatus(passkeyStatus, '');
+    passkeyReauthLinks?.replaceChildren();
     const user = options.getSession().user;
+    if (user.has_password && passkeyPassInput.value === '') {
+      setStatus(passkeyStatus, 'Skriv inn passordet ditt for å fortsette.');
+      passkeyPassInput.focus();
+      return;
+    }
+    if (user.totp_enabled && passkeyTotpInput.value.trim() === '') {
+      setStatus(passkeyStatus, 'Skriv inn engangskoden din for å fortsette.');
+      passkeyTotpInput.focus();
+      return;
+    }
     const name = passkeyNameInput.value.trim() || 'Min passnøkkel';
     passkeyAddBtn.disabled = true;
     passkeyAddBtn.textContent = 'Venter på enheten …';
@@ -144,7 +161,12 @@ export function mountKontoPasskeys(options: {
         authenticatorSelection: opts.authenticatorSelection,
       };
       const created = await navigator.credentials.create({ publicKey });
-      if (created === null || !(created instanceof PublicKeyCredential)) {
+      if (
+        created === null ||
+        !(created instanceof PublicKeyCredential) ||
+        (typeof AuthenticatorAttestationResponse !== 'undefined' &&
+          !(created.response instanceof AuthenticatorAttestationResponse))
+      ) {
         throw new Error('Registreringen ble avbrutt.');
       }
       const response = created.response as AuthenticatorAttestationResponse;
@@ -163,16 +185,36 @@ export function mountKontoPasskeys(options: {
       await refresh();
       setStatus(passkeyStatus, `Passnøkkelen «${name}» er registrert og klar til bruk.`, 'ok');
     } catch (error: unknown) {
+      if (
+        passkeyReauthLinks !== null &&
+        error instanceof ApiError &&
+        error.code === 'reauthentication_required' &&
+        !user.has_password
+      ) {
+        renderReauthProviderLinks(passkeyReauthLinks, user.providers, '/konto/#passnokler');
+      }
+      const isAlreadyRegistered =
+        error instanceof DOMException && error.name === 'InvalidStateError';
       setStatus(
         passkeyStatus,
         error instanceof ApiError
           ? error.message
-          : 'Registrering av passnøkkel ble avbrutt eller feilet.',
+          : isAlreadyRegistered
+            ? t(
+                'Denne enheten har allerede en registrert passnøkkel for kontoen.',
+                'This device already has a passkey registered for this account.',
+              )
+            : 'Registrering av passnøkkel ble avbrutt eller feilet.',
       );
     } finally {
       passkeyAddBtn.disabled = false;
       passkeyAddBtn.textContent = 'Registrer ny passnøkkel';
     }
+  });
+
+  window.addEventListener('pagehide', () => {
+    passkeyPassInput.value = '';
+    passkeyTotpInput.value = '';
   });
 
   return { refresh, syncProofFields };

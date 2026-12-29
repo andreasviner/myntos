@@ -69,6 +69,18 @@ describe('Norwegian naturalytelser helpers (2025-2027)', () => {
     expect(estimateFirmabilMonthly(500000, 2024, 2027, 'elbil')).toBe('9683.33');
     expect(estimateFirmabilMonthly(500000, 2024, 2028, 'elbil')).toBe('7600.00');
   });
+
+  it('uses exact BigInt øre half-up rounding matching backend compute_firmabil_monthly_value', () => {
+    // 100 000.14 * 0.75 = 75 000.105 -> 75 000.11; * 0.30 = 22 500.033 -> 22 500.03; / 12 = 1 875.0025 -> 1875.00
+    expect(estimateFirmabilMonthly(100000.14, 2022, 2026)).toBe('1875.00');
+    // 100.20 * 0.30 = 30.06; / 12 = 2.505 -> half-up = 2.51 (float 2.505 * 100 = 250.49999999999997)
+    expect(estimateFirmabilMonthly(100.2, 2025, 2026)).toBe('2.51');
+    // 2027 two-part: 100000.14 * 0.75 = 75000.11; * 0.20 = 15000.022 -> 15000.02 + 16200 = 31200.02; / 12 = 2600.0016 -> 2600.00
+    expect(estimateFirmabilMonthly(100000.14, 2023, 2027, 'elbil')).toBe('2600.00');
+    expect(estimateFirmabilMonthly(Number.NaN, 2025, 2026)).toBeNull();
+    expect(estimateFirmabilMonthly(Number.POSITIVE_INFINITY, 2025, 2026)).toBeNull();
+    expect(estimateFirmabilMonthly(1e307, 2025, 2026)).toBeNull();
+  });
 });
 
 describe('HR expiry alerts, checklist progress, and Norwegian labels', () => {

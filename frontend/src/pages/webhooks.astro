@@ -11,7 +11,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow" id="company-name">Utgående webhooks</p>
+      <p class="eyebrow" id="company-name" data-no-translate>Utgående webhooks</p>
       <h1>Utgående webhooks</h1>
     </div>
     <div class="head-actions">
@@ -25,7 +25,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     Motta signerte HTTPS-varsler til dine egne systemer når viktige hendelser skjer i regnskapet.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter webhooks …" />
   </div>
@@ -65,8 +65,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         Lagre denne hemmeligheten i mottakersystemet nå. Den vises bare denne gangen og kan ikke
         hentes frem senere. Trenger du en ny, kan du rotere hemmeligheten på endepunktet.
       </p>
-      <pre class="secret-code"><code id="secret-value"></code></pre>
-      <p class="status" id="copy-status" hidden></p>
+      <pre class="secret-code"><code id="secret-value" data-no-translate></code></pre>
+      <p class="status" id="copy-status" role="status" hidden></p>
       <p class="card-hint verify-hint">
         Verifiser <code>X-Myntos-Signature</code> som <code>sha256=&lt;hex&gt;</code> beregnet med
         HMAC-SHA256 over strengen <code>&lt;X-Myntos-Timestamp&gt;.&lt;rå JSON-kropp&gt;</code>.
@@ -78,8 +78,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="split">
       <div class="card form-card">
         <h2 class="card-title" id="form-title">Nytt webhook-endepunkt</h2>
-        <p class="status" id="form-status" hidden></p>
-        <form id="webhook-form">
+        <p class="status" id="form-status" role="status" hidden></p>
+        <form id="webhook-form" novalidate>
           <label class="field">
             <span>Navn</span>
             <input
@@ -511,21 +511,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateWebhook,
     type Company,
     type WebhookDelivery,
-    type WebhookDeliveryStatus,
     type WebhookEndpoint,
     type WebhookEventType,
   } from '../lib/api';
+  import { createRequestSequence, refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { currentLocale, isEnglish, t } from '../lib/i18n';
+  import { currentLocale, t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     WEBHOOK_EVENT_OPTIONS,
-    deliveryErrorLabel,
-    deliveryStatusPresentation,
-    validateWebhookUrlClient,
-    webhookEventLabel,
-    type DeliveryStatusPresentation,
+    localizedDeliveryError,
+    localizedDeliveryStatus,
+    localizedWebhookEventDescription,
+    localizedWebhookEventLabel,
+    localizedWebhookUrlValidation,
   } from '../lib/webhooks';
 
   const DELIVERIES_PAGE_LIMIT = 50;
@@ -570,121 +570,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let editingId: number | null = null;
   let selectedEndpointId: number | null = null;
   let revealedSecret = '';
-
-  const EVENT_EN: Readonly<Record<string, { label: string; description: string }>> = {
-    'faktura.utstedt': {
-      label: 'Invoice issued',
-      description: 'When a sales invoice is issued and booked.',
-    },
-    'faktura.betalt': {
-      label: 'Invoice paid',
-      description: 'When a payment is recorded on an invoice.',
-    },
-    'faktura.kreditert': {
-      label: 'Invoice credited',
-      description: 'When a full or partial credit note is issued.',
-    },
-    'faktura.sendt': {
-      label: 'Invoice sent (EHF)',
-      description: 'When an invoice is sent electronically over Peppol.',
-    },
-    'bilag.bokfort': {
-      label: 'Voucher booked',
-      description: 'When a new voucher is posted (payment, compound, or manual voucher).',
-    },
-    'leverandorfaktura.bokfort': {
-      label: 'Supplier invoice booked',
-      description: 'When a supplier invoice or credit note is posted to account 2400.',
-    },
-    'leverandorfaktura.betalt': {
-      label: 'Supplier invoice paid',
-      description: 'When a payment is recorded against a supplier invoice.',
-    },
-    'innkommende.mottatt': {
-      label: 'Incoming document received',
-      description: 'When an EHF invoice or email invoice arrives in Received.',
-    },
-    'periodelas.endret': {
-      label: 'Period lock changed',
-      description: 'When an accounting month is locked or unlocked.',
-    },
-    'bank.transaksjoner_synkronisert': {
-      label: 'Bank transactions synced',
-      description: 'When new booked transactions are fetched from a linked bank account (PSD2).',
-    },
-    'bank.betaling_oppdatert': {
-      label: 'Bank payment updated',
-      description: 'When a PSD2 payment or payroll disbursement changes status at the bank.',
-    },
-    'bank.samtykke_utloper': {
-      label: 'Bank consent expiring',
-      description: 'When a PSD2 bank consent is nearing expiry or has expired.',
-    },
-    'webhook.test': {
-      label: 'Test event',
-      description: 'Manual test ping sent from Myntos.',
-    },
-  };
-
-  function localizedEventLabel(eventType: string): string {
-    if (!isEnglish()) return webhookEventLabel(eventType);
-    return EVENT_EN[eventType]?.label ?? eventType;
-  }
-
-  function localizedEventDescription(eventType: string, fallbackNb: string): string {
-    if (!isEnglish()) return fallbackNb;
-    return EVENT_EN[eventType]?.description ?? fallbackNb;
-  }
-
-  function localizedDeliveryStatus(
-    status: WebhookDeliveryStatus | null,
-  ): DeliveryStatusPresentation {
-    const base = deliveryStatusPresentation(status);
-    if (!isEnglish()) return base;
-    switch (status) {
-      case 'delivered':
-        return { label: 'Delivered', tone: 'ok' };
-      case 'failed':
-        return { label: 'Failed', tone: 'err' };
-      case 'queued':
-        return { label: 'Queued', tone: 'muted' };
-      default:
-        return { label: 'No deliveries', tone: 'muted' };
-    }
-  }
-
-  function localizedDeliveryError(errorCode: string | null, httpStatus: number | null): string {
-    if (!isEnglish()) return deliveryErrorLabel(errorCode, httpStatus);
-    if (!errorCode) return httpStatus !== null ? `HTTP ${httpStatus}` : '-';
-    if (errorCode === 'ssrf_blocked') return 'Blocked by security check (private/local address)';
-    if (errorCode === 'redirect_rejected') {
-      return httpStatus !== null ? `Redirect rejected (HTTP ${httpStatus})` : 'Redirect rejected';
-    }
-    if (errorCode === 'timeout') return 'Timed out waiting for receiver';
-    if (errorCode === 'network_error') return 'Could not connect to receiver';
-    if (errorCode.startsWith('http_')) return `Receiver returned HTTP ${errorCode.slice(5)}`;
-    return errorCode;
-  }
-
-  function localizedUrlValidation(rawUrl: string): string | null {
-    const err = validateWebhookUrlClient(rawUrl);
-    if (err === null || !isEnglish()) return err;
-    const cleaned = rawUrl.trim();
-    if (!cleaned) return 'Enter an HTTPS URL for the receiver.';
-    let parsed: URL;
-    try {
-      parsed = new URL(cleaned);
-    } catch {
-      return 'The address is not a valid URL (must start with https://).';
-    }
-    if (parsed.protocol !== 'https:') {
-      return 'The webhook URL must use https:// (encrypted connection).';
-    }
-    if (parsed.username || parsed.password) {
-      return 'The URL cannot include a username or password.';
-    }
-    return 'Use a public domain name (not localhost or internal addresses).';
-  }
+  let revealedSecretEndpointId: number | null = null;
 
   function mayManage(): boolean {
     return canInCompany(company, 'organization:manage');
@@ -723,10 +609,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const textWrap = document.createElement('span');
       const title = document.createElement('span');
       title.className = 'event-label';
-      title.textContent = localizedEventLabel(option.value);
+      title.textContent = localizedWebhookEventLabel(option.value);
       const desc = document.createElement('span');
       desc.className = 'event-desc';
-      desc.textContent = localizedEventDescription(option.value, option.description);
+      desc.textContent = localizedWebhookEventDescription(option.value, option.description);
       textWrap.append(title, desc);
 
       label.append(input, textWrap);
@@ -744,12 +630,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const option of WEBHOOK_EVENT_OPTIONS) {
       const opt = document.createElement('option');
       opt.value = option.value;
-      opt.textContent = localizedEventLabel(option.value);
+      opt.textContent = localizedWebhookEventLabel(option.value);
       deliveriesEventFilter.append(opt);
     }
     const testOpt = document.createElement('option');
     testOpt.value = 'webhook.test';
-    testOpt.textContent = localizedEventLabel('webhook.test');
+    testOpt.textContent = localizedWebhookEventLabel('webhook.test');
     deliveriesEventFilter.append(testOpt);
     deliveriesEventFilter.value = current;
   }
@@ -767,8 +653,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function revealSecret(title: string, secret: string): void {
+  function revealSecret(title: string, secret: string, endpointId: number): void {
     revealedSecret = secret;
+    revealedSecretEndpointId = endpointId;
     secretBoxTitle.textContent = title;
     secretValueEl.textContent = secret;
     setStatus(copyStatus, '');
@@ -778,10 +665,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function clearSecret(): void {
     revealedSecret = '';
+    revealedSecretEndpointId = null;
     secretValueEl.textContent = '';
     setStatus(copyStatus, '');
     show(secretBox, false);
   }
+
+  window.addEventListener('pagehide', clearSecret);
 
   function resetForm(): void {
     editingId = null;
@@ -820,6 +710,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const name = document.createElement('h3');
       name.className = 'ep-name';
+      name.setAttribute('data-no-translate', '');
       name.textContent = ep.name;
 
       const badges = document.createElement('div');
@@ -847,6 +738,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const urlEl = document.createElement('div');
       urlEl.className = 'ep-url';
+      urlEl.setAttribute('data-no-translate', '');
       urlEl.textContent = ep.url;
 
       const meta = document.createElement('p');
@@ -865,7 +757,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const evt of ep.events) {
         const tag = document.createElement('span');
         tag.className = 'ep-tag';
-        tag.textContent = localizedEventLabel(evt);
+        tag.textContent = localizedWebhookEventLabel(evt);
         eventsWrap.append(tag);
       }
 
@@ -892,9 +784,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       rotateBtn.type = 'button';
       rotateBtn.className = 'btn-link';
       rotateBtn.textContent = t('Roter hemmelighet', 'Rotate secret');
-      rotateBtn.addEventListener('click', () => {
-        void handleRotate(ep);
-      });
+      rotateBtn.addEventListener('click', () => { void handleRotate(ep, rotateBtn); });
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
@@ -906,17 +796,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       toggleBtn.type = 'button';
       toggleBtn.className = 'btn-link';
       toggleBtn.textContent = ep.active ? t('Paus', 'Pause') : t('Aktiver', 'Activate');
-      toggleBtn.addEventListener('click', () => {
-        void handleToggleActive(ep);
-      });
+      toggleBtn.addEventListener('click', () => { void handleToggleActive(ep, toggleBtn); });
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-link btn-link-danger';
       delBtn.textContent = t('Slett', 'Delete');
-      delBtn.addEventListener('click', () => {
-        void handleDelete(ep);
-      });
+      delBtn.addEventListener('click', () => { void handleDelete(ep, delBtn); });
 
       actions.append(testBtn, logBtn, rotateBtn, editBtn, toggleBtn, delBtn);
       card.append(head, urlEl, meta, eventsWrap, actions);
@@ -939,7 +825,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       timeCell.textContent = formatTimestamp(deliv.created_at);
 
       const eventCell = document.createElement('td');
-      eventCell.textContent = localizedEventLabel(deliv.event_type);
+      eventCell.textContent = localizedWebhookEventLabel(deliv.event_type);
 
       const statusCell = document.createElement('td');
       const pres = localizedDeliveryStatus(deliv.status);
@@ -966,6 +852,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       summary.textContent = t('Vis JSON', 'Show JSON');
       const pre = document.createElement('pre');
       pre.className = 'payload-pre';
+      pre.setAttribute('data-no-translate', '');
       try {
         pre.textContent = JSON.stringify(JSON.parse(deliv.payload_json), null, 2);
       } catch {
@@ -1034,70 +921,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               `Nytt forsøk feilet: ${errLabel}.`,
               `Retry failed: ${errLabel}.`,
             );
-      setStatus(pageStatus, msg, updated.status === 'delivered' ? 'ok' : 'error');
-      await refreshEndpoints();
+      const tone = updated.status === 'delivered' ? 'ok' : 'error';
+      setStatus(pageStatus, msg, tone);
+      await refreshSafely(refreshEndpoints, () => setStatus(pageStatus, refreshFailedNotice(msg), tone));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke sende hendelsen på nytt.', 'Could not resend the event.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke sende hendelsen på nytt.', 'Could not resend the event.'));
     } finally {
       button.disabled = false;
     }
   }
 
-  async function loadDeliveries(
-    ep: WebhookEndpoint,
-    options: { append?: boolean } = {},
-  ): Promise<void> {
+  const deliveriesSeq = createRequestSequence();
+
+  async function loadDeliveries(ep: WebhookEndpoint, options: { append?: boolean } = {}): Promise<void> {
     const append = options.append === true;
+    const ticket = deliveriesSeq.next();
     const offset = append ? loadedDeliveries.length : 0;
     const status = deliveriesStatusFilter.value || null;
     const eventType = deliveriesEventFilter.value || null;
-    const batch = await listWebhookDeliveries(company.id, ep.id, {
-      limit: DELIVERIES_PAGE_LIMIT,
-      offset,
-      status,
-      event_type: eventType,
-    });
-    if (append) {
-      const seen = new Set(loadedDeliveries.map((d) => d.id));
-      for (const item of batch) {
-        if (!seen.has(item.id)) {
-          loadedDeliveries.push(item);
-          seen.add(item.id);
-        }
+    deliveriesMoreBtn.disabled = true;
+    if (append) deliveriesMoreBtn.textContent = t('Laster flere …', 'Loading more …');
+    try {
+      const batch = await listWebhookDeliveries(company.id, ep.id, { limit: DELIVERIES_PAGE_LIMIT, offset, status, event_type: eventType });
+      if (!deliveriesSeq.isCurrent(ticket)) return;
+      if (append) {
+        const seen = new Set(loadedDeliveries.map((d) => d.id));
+        for (const item of batch) if (!seen.has(item.id)) { loadedDeliveries.push(item); seen.add(item.id); }
+      } else {
+        loadedDeliveries = batch;
       }
-    } else {
-      loadedDeliveries = batch;
+      deliveriesHasMore = batch.length >= DELIVERIES_PAGE_LIMIT;
+      renderDeliveries(loadedDeliveries);
+    } catch (error: unknown) {
+      if (!deliveriesSeq.isCurrent(ticket)) return;
+      throw error;
+    } finally {
+      if (deliveriesSeq.isCurrent(ticket)) { deliveriesMoreBtn.disabled = false; deliveriesMoreBtn.textContent = t('Vis flere', 'Show more'); }
     }
-    deliveriesHasMore = batch.length >= DELIVERIES_PAGE_LIMIT;
-    renderDeliveries(loadedDeliveries);
   }
 
-  async function openDeliveries(ep: WebhookEndpoint, resetFilters = true): Promise<void> {
+  async function openDeliveries(ep: WebhookEndpoint, resetFilters = true, throwOnError = false): Promise<void> {
     const switched = selectedEndpointId !== ep.id;
     selectedEndpointId = ep.id;
-    if (resetFilters && switched) {
-      deliveriesStatusFilter.value = '';
-      deliveriesEventFilter.value = '';
-    }
-    deliveriesTitle.textContent = t(
-      `Leveringslogg for ${ep.name}`,
-      `Delivery log for ${ep.name}`,
-    );
+    if (resetFilters && switched) { deliveriesStatusFilter.value = ''; deliveriesEventFilter.value = ''; }
+    deliveriesTitle.textContent = t(`Leveringslogg for ${ep.name}`, `Delivery log for ${ep.name}`);
     show(deliveriesCard, true);
     try {
       await loadDeliveries(ep, { append: false });
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke hente leveringsloggen.', 'Could not load the delivery log.'),
-      );
+      if (throwOnError) throw error;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke hente leveringsloggen.', 'Could not load the delivery log.'));
     }
   }
 
@@ -1107,9 +981,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (selectedEndpointId !== null) {
       const stillExists = endpoints.find((e) => e.id === selectedEndpointId);
       if (stillExists) {
-        await openDeliveries(stillExists, false);
+        await openDeliveries(stillExists, false, true);
       } else {
         selectedEndpointId = null;
+        deliveriesSeq.invalidate();
         show(deliveriesCard, false);
       }
     }
@@ -1121,109 +996,89 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     try {
       const delivery = await sendWebhookTest(company.id, ep.id);
       const errLabel = localizedDeliveryError(delivery.error_code, delivery.http_status);
-      const outcome =
-        delivery.status === 'delivered'
-          ? t(
-              `Test-hendelse levert til ${ep.name} (HTTP ${delivery.http_status ?? 200}).`,
-              `Test event delivered to ${ep.name} (HTTP ${delivery.http_status ?? 200}).`,
-            )
-          : t(
-              `Test-hendelse mot ${ep.name} feilet: ${errLabel}.`,
-              `Test event to ${ep.name} failed: ${errLabel}.`,
-            );
-      setStatus(pageStatus, outcome, delivery.status === 'delivered' ? 'ok' : 'error');
+      const outcome = delivery.status === 'delivered'
+        ? t(`Test-hendelse levert til ${ep.name} (HTTP ${delivery.http_status ?? 200}).`, `Test event delivered to ${ep.name} (HTTP ${delivery.http_status ?? 200}).`)
+        : t(`Test-hendelse mot ${ep.name} feilet: ${errLabel}.`, `Test event to ${ep.name} failed: ${errLabel}.`);
+      const tone = delivery.status === 'delivered' ? 'ok' : 'error';
+      setStatus(pageStatus, outcome, tone);
+      if (selectedEndpointId !== ep.id) {
+        deliveriesStatusFilter.value = '';
+        deliveriesEventFilter.value = '';
+      }
       selectedEndpointId = ep.id;
-      await refreshEndpoints();
+      await refreshSafely(refreshEndpoints, () => setStatus(pageStatus, refreshFailedNotice(outcome), tone));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke sende test-hendelse.', 'Could not send test event.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke sende test-hendelse.', 'Could not send test event.'));
     } finally {
       button.disabled = false;
     }
   }
 
-  async function handleRotate(ep: WebhookEndpoint): Promise<void> {
-    if (
-      !window.confirm(
-        t(
-          `Rotere signeringshemmeligheten for «${ep.name}»? Den gamle hemmeligheten slutter å virke umiddelbart.`,
-          `Rotate the signing secret for "${ep.name}"? The old secret will stop working immediately.`,
-        ),
-      )
-    ) {
-      return;
-    }
+  async function handleRotate(ep: WebhookEndpoint, button: HTMLButtonElement): Promise<void> {
+    if (!window.confirm(t(`Rotere signeringshemmeligheten for «${ep.name}»? Den gamle hemmeligheten slutter å virke umiddelbart.`, `Rotate the signing secret for "${ep.name}"? The old secret will stop working immediately.`))) return;
     setStatus(pageStatus, '');
+    button.disabled = true;
     try {
       const rotated = await rotateWebhookSecret(company.id, ep.id);
       revealSecret(
-        t(
-          `Ny signeringshemmelighet for ${rotated.endpoint.name}`,
-          `New signing secret for ${rotated.endpoint.name}`,
-        ),
+        t(`Ny signeringshemmelighet for ${rotated.endpoint.name}`, `New signing secret for ${rotated.endpoint.name}`),
         rotated.signing_secret,
+        rotated.endpoint.id,
       );
-      await refreshEndpoints();
+      await refreshAfterWrite(refreshEndpoints, pageStatus, t(`Signeringshemmeligheten for «${rotated.endpoint.name}» er rotert.`, `Signing secret for "${rotated.endpoint.name}" rotated.`));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke rotere hemmeligheten.', 'Could not rotate the secret.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke rotere hemmeligheten.', 'Could not rotate the secret.'));
+    } finally {
+      button.disabled = false;
     }
   }
 
-  async function handleToggleActive(ep: WebhookEndpoint): Promise<void> {
+  async function handleToggleActive(ep: WebhookEndpoint, button: HTMLButtonElement): Promise<void> {
     setStatus(pageStatus, '');
+    button.disabled = true;
     try {
-      await updateWebhook(company.id, ep.id, { active: !ep.active });
-      await refreshEndpoints();
+      const nextActive = !ep.active;
+      await updateWebhook(company.id, ep.id, { active: nextActive });
+      await refreshAfterWrite(refreshEndpoints, pageStatus, nextActive ? t(`Aktiverte «${ep.name}».`, `Activated "${ep.name}".`) : t(`Satt «${ep.name}» på pause.`, `Paused "${ep.name}".`));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke oppdatere endepunktet.', 'Could not update the endpoint.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke oppdatere endepunktet.', 'Could not update the endpoint.'));
+    } finally {
+      button.disabled = false;
     }
   }
 
-  async function handleDelete(ep: WebhookEndpoint): Promise<void> {
-    if (
-      !window.confirm(
-        t(
-          `Slette webhook-endepunktet «${ep.name}» og leveringsloggen?`,
-          `Delete webhook endpoint "${ep.name}" and its delivery log?`,
-        ),
-      )
-    )
-      return;
+  async function handleDelete(ep: WebhookEndpoint, button: HTMLButtonElement): Promise<void> {
+    if (!window.confirm(t(`Slette webhook-endepunktet «${ep.name}» og leveringsloggen?`, `Delete webhook endpoint "${ep.name}" and its delivery log?`))) return;
     setStatus(pageStatus, '');
+    button.disabled = true;
     try {
       await deleteWebhook(company.id, ep.id);
       if (editingId === ep.id) resetForm();
-      if (selectedEndpointId === ep.id) {
-        selectedEndpointId = null;
-        show(deliveriesCard, false);
-      }
-      await refreshEndpoints();
+      if (revealedSecretEndpointId === ep.id) clearSecret();
+      if (selectedEndpointId === ep.id) { selectedEndpointId = null; deliveriesSeq.invalidate(); show(deliveriesCard, false); }
+      await refreshAfterWrite(refreshEndpoints, pageStatus, t(`Slettet endepunktet «${ep.name}».`, `Deleted endpoint "${ep.name}".`));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke slette endepunktet.', 'Could not delete the endpoint.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      button.disabled = false;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke slette endepunktet.', 'Could not delete the endpoint.'));
     }
   }
 
   copySecretBtn.addEventListener('click', () => {
     if (!revealedSecret) return;
+    if (!navigator.clipboard?.writeText) {
+      setStatus(
+        copyStatus,
+        t(
+          'Kunne ikke kopiere automatisk. Merk teksten og kopier manuelt.',
+          'Could not copy automatically. Select the text and copy manually.',
+        ),
+      );
+      return;
+    }
     void navigator.clipboard
       .writeText(revealedSecret)
       .then(() => {
@@ -1251,6 +1106,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   cancelBtn.addEventListener('click', resetForm);
   deliveriesCloseBtn.addEventListener('click', () => {
     selectedEndpointId = null;
+    deliveriesSeq.invalidate();
     show(deliveriesCard, false);
   });
   deliveriesRefreshBtn.addEventListener('click', () => {
@@ -1266,30 +1122,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   deliveriesMoreBtn.addEventListener('click', () => {
     const ep = endpoints.find((item) => item.id === selectedEndpointId);
     if (!ep) return;
-    deliveriesMoreBtn.disabled = true;
-    deliveriesMoreBtn.textContent = t('Laster flere …', 'Loading more …');
     setStatus(pageStatus, '');
-    void loadDeliveries(ep, { append: true })
-      .catch((error: unknown) => {
-        setStatus(
-          pageStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Kunne ikke hente flere leveringer.', 'Could not load more deliveries.'),
-        );
-      })
-      .finally(() => {
-        deliveriesMoreBtn.disabled = false;
-        deliveriesMoreBtn.textContent = t('Vis flere', 'Show more');
-      });
+    void loadDeliveries(ep, { append: true }).catch((error: unknown) => {
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke hente flere leveringer.', 'Could not load more deliveries.'));
+    });
   });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     setStatus(formStatus, '');
     const name = formControl('name').value.trim();
+    if (!name) {
+      setStatus(
+        formStatus,
+        t('Skriv inn et navn på endepunktet.', 'Enter a name for the endpoint.'),
+      );
+      formControl('name').focus();
+      return;
+    }
     const url = formControl('url').value.trim();
-    const urlError = localizedUrlValidation(url);
+    const urlError = localizedWebhookUrlValidation(url);
     if (urlError !== null) {
       setStatus(formStatus, urlError);
       return;
@@ -1309,26 +1161,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     submitBtn.disabled = true;
     if (editingId === null) {
       void createWebhook(company.id, { name, url, events })
-        .then(async (created) => {
+        .then((created) => {
           resetForm();
           revealSecret(
-            t(
-              `Signeringshemmelighet for ${created.endpoint.name}`,
-              `Signing secret for ${created.endpoint.name}`,
-            ),
+            t(`Signeringshemmelighet for ${created.endpoint.name}`, `Signing secret for ${created.endpoint.name}`),
             created.signing_secret,
+            created.endpoint.id,
           );
-          setStatus(
-            formStatus,
-            t(
-              `Opprettet endepunktet «${created.endpoint.name}».`,
-              `Created endpoint "${created.endpoint.name}".`,
-            ),
-            'ok',
-          );
-          await refreshEndpoints();
+          return refreshAfterWrite(refreshEndpoints, formStatus, t(`Opprettet endepunktet «${created.endpoint.name}».`, `Created endpoint "${created.endpoint.name}".`));
         })
         .catch((error: unknown) => {
+          if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
           setStatus(
             formStatus,
             error instanceof ApiError
@@ -1342,19 +1185,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } else {
       const active = formControl('active').checked;
       void updateWebhook(company.id, editingId, { name, url, events, active })
-        .then(async (saved) => {
+        .then((saved) => {
           resetForm();
-          setStatus(
-            formStatus,
-            t(
-              `Oppdaterte endepunktet «${saved.name}».`,
-              `Updated endpoint "${saved.name}".`,
-            ),
-            'ok',
-          );
-          await refreshEndpoints();
+          return refreshAfterWrite(refreshEndpoints, formStatus, t(`Oppdaterte endepunktet «${saved.name}».`, `Updated endpoint "${saved.name}".`));
         })
         .catch((error: unknown) => {
+          if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
           setStatus(
             formStatus,
             error instanceof ApiError
@@ -1397,6 +1233,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       await refreshEndpoints();
       el('#content').hidden = false;
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       el('#loading').hidden = true;
       setStatus(
         pageStatus,

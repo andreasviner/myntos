@@ -21,6 +21,7 @@ the books.
 
 from __future__ import annotations
 
+from myntos.core import brand
 from myntos.core.i18n import Language
 from myntos.core.mail import Mail
 from myntos.domain.identity.account_mail import _greeting, _html, _mail, _sign_off
@@ -59,9 +60,10 @@ def key_created_mail(
 ) -> Mail:
     """Tell a person they made a key, so they know if they did not."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
-        lead = f"You created the API key '{key_name}' for {company_name} in Myntos."
+        lead = f"You created the API key '{key_name}' for {company_name} in {product}."
         notes = (
             "This key lets an AI agent or program read the books and perform the actions you "
             "permitted, with your access level. Only paste it into an agent you trust.",
@@ -71,7 +73,7 @@ def key_created_mail(
         subject = f"New AI agent key for {company_name}"
         button = "View keys"
     else:
-        lead = f"Du laget nøkkelen «{key_name}» for {company_name} i Myntos."
+        lead = f"Du laget nøkkelen «{key_name}» for {company_name} i {product}."
         notes = (
             "Nøkkelen lar en KI-agent eller et program lese i regnskapet, og gjøre det du ga den "
             "lov til, med din tilgang. Lim den bare inn hos en agent du stoler på.",
@@ -101,6 +103,7 @@ def batch_keys_created_mail(
 ) -> Mail:
     """Tell a person they created multiple company-pinned keys in one batch."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     count = len(company_names)
     shown = ", ".join(company_names[:8])
@@ -108,24 +111,26 @@ def batch_keys_created_mail(
     if extra > 0:
         shown = f"{shown} (+{extra} more)" if en else f"{shown} (+{extra} til)"
     if en:
-        lead = f"You created {count} separate API keys named '{key_name}' in Myntos ({shown})."
+        lead = f"You created {count} separate API keys named '{key_name}' in {product} ({shown})."
         notes = (
             "Each key is locked to one company and carries your access level for that company. "
             "Only share connection keys with tools or agents you trust.",
             "If this was not you, someone was signed in to your account. Stop the keys under "
             "Client overview -> API keys across clients immediately, and change your password.",
         )
-        subject = f"{count} new API keys created in Myntos"
+        subject = f"{count} new API keys created in {product}"
         button = "Manage keys"
     else:
-        lead = f"Du laget {count} separate API-nøkler med navnet «{key_name}» i Myntos ({shown})."
+        lead = (
+            f"Du laget {count} separate API-nøkler med navnet «{key_name}» i {product} ({shown})."
+        )
         notes = (
             "Hver nøkkel er låst til ett selskap og følger din tilgang i det selskapet. Del bare "
             "tilkoblingsnøkler med verktøy eller agenter du stoler på.",
             "Var det ikke deg, har noen vært logget inn på kontoen din. Stopp nøklene under "
             "Klientoversikt → API-nøkler på tvers av klienter med en gang, og bytt passord.",
         )
-        subject = f"{count} nye API-nøkler opprettet i Myntos"
+        subject = f"{count} nye API-nøkler opprettet i {product}"
         button = "Administrer nøkler"
     return _mail(
         to=to,
@@ -279,9 +284,10 @@ def integration_key_created_mail(
 ) -> Mail:
     """Tell an owner they made an integration key, so they know if they did not."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
-        lead = f"You created the integration key '{key_name}' for {company_name} in Myntos."
+        lead = f"You created the integration key '{key_name}' for {company_name} in {product}."
         notes = (
             "An integration key lets a server create, issue, and send invoices for the company "
             "without asking you, strictly from the IP addresses you listed. Store it in your "
@@ -292,7 +298,7 @@ def integration_key_created_mail(
         subject = f"New integration key for {company_name}"
         button = "View integrations"
     else:
-        lead = f"Du laget integrasjonsnøkkelen «{key_name}» for {company_name} i Myntos."
+        lead = f"Du laget integrasjonsnøkkelen «{key_name}» for {company_name} i {product}."
         notes = (
             "En integrasjonsnøkkel lar en server lage, utstede og sende fakturaer for selskapet "
             "uten å spørre deg, og bare fra adressene du skrev inn. Den legges i serverens "
@@ -324,13 +330,14 @@ def integration_key_stopped_mail(
 ) -> Mail:
     """Tell an owner their integration key stopped, and why."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
         lead = f"The integration key '{key_name}' for {company_name} no longer works."
         if reason is AgentKeyStop.REFUSALS:
             why = (
-                "Myntos stopped it because it was refused many times in a short period, such as "
-                "from an unlisted IP address or for endpoints outside invoicing."
+                f"{product} stopped it because it was refused many times in a short period, "
+                "such as from an unlisted IP address or for endpoints outside invoicing."
             )
         elif reason is AgentKeyStop.NOT_OWNER:
             why = (
@@ -342,7 +349,7 @@ def integration_key_stopped_mail(
         elif reason is AgentKeyStop.AGENT:
             why = "The server holding the key requested to revoke it."
         else:
-            why = "The key was stopped in Myntos."
+            why = f"The key was stopped in {product}."
         notes = (
             why,
             "The server using it will now be rejected. To continue, an owner must create a new "
@@ -354,9 +361,9 @@ def integration_key_stopped_mail(
         lead = f"Integrasjonsnøkkelen «{key_name}» for {company_name} virker ikke lenger."
         if reason is AgentKeyStop.REFUSALS:
             why = (
-                "Myntos stoppet den fordi den ble avvist mange ganger på kort tid, for eksempel "
-                "fra en adresse den ikke er laget for, eller for noe annet enn fakturering. Slik "
-                "oppfører en stjålet nøkkel seg."
+                f"{product} stoppet den fordi den ble avvist mange ganger på kort tid, for "
+                "eksempel fra en adresse den ikke er laget for, eller for noe annet enn "
+                "fakturering. Slik oppfører en stjålet nøkkel seg."
             )
         elif reason is AgentKeyStop.NOT_OWNER:
             why = (
@@ -367,7 +374,7 @@ def integration_key_stopped_mail(
         elif reason is AgentKeyStop.AGENT:
             why = "Serveren som hadde nøkkelen, ba selv om å stoppe den."
         else:
-            why = "Nøkkelen ble stoppet i Myntos."
+            why = f"Nøkkelen ble stoppet i {product}."
         notes = (
             why,
             "Serveren som brukte den, får nå avslag. Skal den fortsette, må en eier lage en ny "

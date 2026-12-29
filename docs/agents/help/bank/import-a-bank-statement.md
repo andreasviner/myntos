@@ -29,7 +29,7 @@ nothing already posted in the ledger is changed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» in this company. A «Leser»
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» in this company. A «Leser»
   does not see the import or PSD2 sync controls.
 - The bank account must already be registered on the company, under
   «Selskapet» → «Kontonummer»:
@@ -118,7 +118,7 @@ nothing already posted in the ledger is changed.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Importer kontoutskrift» box | Their role is «Leser» | Ask a «Medlem», «Administrator» or «Eier» to import it |
+| No «Importer kontoutskrift» box | Their role is «Leser» | Ask a «Medlem», «Regnskapsfører», «Administrator» or «Eier» to import it |
 | «Velg filen du lastet ned fra nettbanken.» | No file was chosen | Choose a `.xml` or `.csv` file, then press «Importer» |
 | «Selskapet har ingen registrert bankkonto ennå.» or «kontoutskriften gjelder …, som ikke er registrert på dette selskapet …» with link «Legg til kontoen under Selskapet» | The bank account is missing on the company, or it is another company's statement | Check the company in the heading. If it is right, add the account (an «Administrator» or «Eier» can) and import again |
 | «fant ingen datokolonne i CSV-filen …» or «fant ingen beløpskolonne …» | Unusual column headings or delimiter in the CSV | Open «Tilpass kolonner (avansert)», choose the right delimiter and columns, and press «Oppdater forhåndsvisning» |

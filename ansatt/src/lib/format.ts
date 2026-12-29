@@ -2,7 +2,7 @@
  * Locale-aware formatting helpers for Ansattportal (Norwegian bokmål default, English opt-in).
  */
 
-import { isEnglish } from './i18n';
+import { isEnglish, translateText } from './i18n';
 
 const DATE_EN = new Intl.DateTimeFormat('en-GB', {
   day: '2-digit',
@@ -13,14 +13,19 @@ const DATE_EN = new Intl.DateTimeFormat('en-GB', {
 export const ROLE_LABELS: Record<string, string> = {
   owner: 'Eier',
   admin: 'Administrator',
+  regnskapsforer: 'Regnskapsfører',
   member: 'Medlem',
   viewer: 'Leser',
+  revisor: 'Revisor',
+  faktura: 'Salg og faktura',
+  tilbud: 'Tilbud og ordre',
   ansatt: 'Ansatt (kun timelister & ansattportal)',
 };
 
 export const ABSENCE_KIND_LABELS: Record<string, string> = {
   ferie: 'Ferie',
   egenmelding: 'Egenmelding',
+  sykemelding: 'Sykmelding',
   sykmelding: 'Sykmelding',
   avspasering: 'Avspasering',
   omsorgsdager: 'Omsorgsdager (sykt barn)',
@@ -34,6 +39,7 @@ export const ABSENCE_STATUS_LABELS: Record<string, string> = {
   sokt: 'Søkt (venter på svar)',
   godkjent: 'Godkjent',
   avslatt: 'Avslått',
+  kansellert: 'Kansellert',
 };
 
 export const CLAIM_STATUS_LABELS: Record<string, string> = {
@@ -41,47 +47,93 @@ export const CLAIM_STATUS_LABELS: Record<string, string> = {
   godkjent: 'Godkjent',
   bokfort: 'Bokført',
   utbetalt: 'Utbetalt',
+  reversert: 'Reversert',
 };
 
 export const SHIFT_STATUS_LABELS: Record<string, string> = {
   publisert: 'Publisert',
   bytte_onsket: 'Bytte ønsket',
+  avlyst: 'Avlyst',
   fullfort: 'Fullført',
   kansellert: 'Kansellert',
 };
 
 export const SWAP_STATUS_LABELS: Record<string, string> = {
+  venter: 'Venter på leder',
   avventer: 'Venter på leder',
   godkjent: 'Godkjent',
   avslatt: 'Avslått',
 };
 
+export function badgeClassForClaimStatus(status: string): string {
+  if (status === 'utbetalt' || status === 'bokfort' || status === 'godkjent') return 'badge-ok';
+  if (status === 'reversert' || status === 'avvist') return 'badge-err';
+  if (status === 'innsendt') return 'badge-warn';
+  return '';
+}
+
+export function badgeClassForShiftStatus(status: string): string {
+  if (status === 'avlyst' || status === 'kansellert') return 'badge-err';
+  if (status === 'bytte_onsket') return 'badge-warn';
+  return 'badge-ok';
+}
+
+export function badgeClassForSwapStatus(status: string): string {
+  if (status === 'godkjent') return 'badge-ok';
+  if (status === 'avslatt') return 'badge-err';
+  if (status === 'venter' || status === 'avventer') return 'badge-warn';
+  return '';
+}
+
+export function badgeClassForAbsenceStatus(status: string): string {
+  if (status === 'godkjent') return 'badge-ok';
+  if (status === 'avslatt') return 'badge-err';
+  if (status === 'kansellert') return '';
+  return 'badge-warn';
+}
+
+export function localizeMapLabel(map: Readonly<Record<string, string>>, key: string): string {
+  const label = Object.hasOwn(map, key) ? map[key] : key;
+  return isEnglish() ? translateText(label) : label;
+}
+
+function parseDisplayNumber(value: string | number | null | undefined): number {
+  if (typeof value === 'number') return value;
+  const cleaned = String(value ?? '0')
+    .replace(/[\s\u00a0\u2009\u202f]+/g, '')
+    .replace(',', '.');
+  return Number(cleaned);
+}
+
 export function fmtNok(value: string | number | null | undefined): string {
-  const num = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
+  const num = parseDisplayNumber(value);
   const en = isEnglish();
   if (!Number.isFinite(num)) return en ? 'NOK 0.00' : '0,00 kr';
+  const normalized = Math.abs(num) < 0.005 ? 0 : num;
   if (en) {
-    const abs = Math.abs(num).toLocaleString('en-GB', {
+    const abs = Math.abs(normalized).toLocaleString('en-GB', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
-    return num < 0 ? `-NOK ${abs}` : `NOK ${abs}`;
+    return normalized < 0 ? `-NOK ${abs}` : `NOK ${abs}`;
   }
-  return `${num.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`;
+  return `${normalized.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`;
 }
 
 export function fmtHours(value: string | number | null | undefined): string {
-  const num = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
+  const num = parseDisplayNumber(value);
   const en = isEnglish();
   if (!Number.isFinite(num)) return en ? '0.00' : '0,00';
-  return en ? num.toFixed(2) : num.toFixed(2).replace('.', ',');
+  const normalized = Math.abs(num) < 0.005 ? 0 : num;
+  return en ? normalized.toFixed(2) : normalized.toFixed(2).replace('.', ',');
 }
 
 export function fmtDays(value: string | number | null | undefined): string {
-  const num = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
+  const num = parseDisplayNumber(value);
   if (!Number.isFinite(num)) return '0';
-  if (Number.isInteger(num)) return String(num);
-  return isEnglish() ? num.toFixed(1) : num.toFixed(1).replace('.', ',');
+  const normalized = Math.abs(num) < 0.05 ? 0 : num;
+  if (Number.isInteger(normalized)) return String(normalized);
+  return isEnglish() ? normalized.toFixed(1) : normalized.toFixed(1).replace('.', ',');
 }
 
 export function fmtDateNo(iso: string | null | undefined): string {
@@ -150,7 +202,7 @@ function appendInlineMarkdown(parent: Node, text: string): void {
  */
 export function renderMarkdownFragment(md: string): DocumentFragment {
   const frag = document.createDocumentFragment();
-  const lines = md.split('\n');
+  const lines = md.split(/\r?\n/);
   let currentList: HTMLUListElement | null = null;
   for (const raw of lines) {
     const listMatch = /^\s*[-*]\s+(.*)$/.exec(raw);

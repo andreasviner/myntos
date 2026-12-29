@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Company } from './api';
 import {
+  ansattPortalUrl,
   applyPortalOnlyChrome,
   applyQuotesOnlyChrome,
   applySalesOnlyChrome,
   hasBooksAccess,
   hasInvoicesAccess,
   hasQuotesAccess,
+  isEmployeeOnlyCompany,
   isQuotesOnlyCompany,
   isSalesOnlyCompany,
   shouldRedirectEmployeeToTimelister,
@@ -24,6 +26,9 @@ describe('shouldRedirectEmployeeToTimelister', () => {
       '/invitasjon/',
       '/logg-inn/',
       '/nytt-passord/',
+      '/bekreft-epost/',
+      '/bekreft-epostbytte/',
+      '/BEKREFT-EPOSTBYTTE',
       '/frigjor-epost/',
       '/oauth-godkjenn/',
       '/vis-dokument/',
@@ -81,6 +86,23 @@ describe('timelisterPortalUrl', () => {
   });
 });
 
+describe('ansattPortalUrl & isEmployeeOnlyCompany', () => {
+  it('returns the Ansattportal URL for NB/EN and rejects blank or unsafe URLs', () => {
+    expect(ansattPortalUrl('nb')).toBe('https://ansatt.myntos.no/');
+    expect(ansattPortalUrl('en')).toBe('https://ansatt.myntos.no/?lang=en');
+    expect(ansattPortalUrl('en', 'https://ansatt.example.org')).toBe('https://ansatt.example.org/?lang=en');
+    expect(ansattPortalUrl('nb', '')).toBe('');
+    expect(ansattPortalUrl('nb', 'javascript:alert(1)')).toBe('');
+  });
+
+  it('identifies employee-only companies without ledger, invoice, or quote access', () => {
+    expect(isEmployeeOnlyCompany({ id: 1, name: 'Ansatt AS', permissions: ['time:write'] } as Company)).toBe(true);
+    expect(isEmployeeOnlyCompany({ id: 2, name: 'Bok AS', permissions: ['ledger:read'] } as Company)).toBe(false);
+    expect(isEmployeeOnlyCompany({ id: 3, name: 'Faktura AS', permissions: ['invoices:read'] } as Company)).toBe(false);
+    expect(isEmployeeOnlyCompany({ id: 4, name: 'Tilbud AS', permissions: ['quotes:read'] } as Company)).toBe(false);
+  });
+});
+
 describe('applyPortalOnlyChrome', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -95,13 +117,19 @@ describe('applyPortalOnlyChrome', () => {
         if (name === 'href') brandHref = value;
       },
     };
-    const portalLink = { href: 'https://timelister.myntos.no/' };
+    const portalLink = { href: 'https://timelister.myntos.no/', hidden: false };
+    const ansattLink = { href: 'https://ansatt.myntos.no/', hidden: false };
     const listeners = new Map<string, () => void>();
 
     vi.stubGlobal('document', {
       documentElement: { dataset },
       querySelector: (selector: string) => (selector === 'a.brand' ? brand : null),
-      querySelectorAll: (selector: string) => (selector === '[data-timelister-link]' ? [portalLink] : []),
+      querySelectorAll: (selector: string) =>
+        selector === '[data-timelister-link]'
+          ? [portalLink]
+          : selector === '[data-ansatt-link]'
+            ? [ansattLink]
+            : [],
       addEventListener: (event: string, fn: () => void) => listeners.set(event, fn),
     });
 
@@ -109,6 +137,7 @@ describe('applyPortalOnlyChrome', () => {
     expect(dataset.portalOnly).toBe('true');
     expect(brandHref).toBe(PUBLIC_HOME_HREF);
     expect(portalLink.href).toBe('https://timelister.myntos.no/?lang=en');
+    expect(ansattLink.href).toBe('https://ansatt.myntos.no/?lang=en');
 
     applyPortalOnlyChrome(false);
     expect(dataset.portalOnly).toBeUndefined();
@@ -263,5 +292,91 @@ describe('sales-only (faktura) workspace helpers', () => {
     applySalesOnlyChrome(false);
     expect(dataset.salesOnly).toBeUndefined();
     expect(brandHref).toBe('/');
+  });
+});
+
+describe('company cache resilience and empty-company cleanup', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('clears stale active company storage and header slots when currentCompany receives an empty list', async () => {
+    const items = new Map<string, string>([
+      ['myntos.company', JSON.stringify({ id: 7, name: 'Fjernet AS', verified: true })],
+    ]);
+    const companySlot = { textContent: 'Fjernet AS' };
+    vi.stubGlobal('window', {
+      localStorage: {
+        get length() {
+          return items.size;
+        },
+        getItem: (k: string) => items.get(k) ?? null,
+        setItem: (k: string, v: string) => void items.set(k, v),
+        removeItem: (k: string) => void items.delete(k),
+        clear: () => items.clear(),
+        key: (i: number) => [...items.keys()][i] ?? null,
+      },
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: { auth: 'inn' } },
+      querySelectorAll: (sel: string) => (sel === '[data-session-company]' ? [companySlot] : []),
+    });
+    vi.resetModules();
+
+    const companyMod = await import('./company');
+    const tenantMod = await import('./tenant');
+
+    expect(tenantMod.activeCompanyId()).toBe(7);
+    expect(companyMod.currentCompany([])).toBeUndefined();
+    expect(tenantMod.activeCompany()).toBeNull();
+    expect(items.has('myntos.company')).toBe(false);
+    expect(companySlot.textContent).toBe('');
+  });
+
+  it('does not permanently cache a rejected /companies promise and resets on session clear', async () => {
+    const items = new Map<string, string>();
+    const storage = {
+      get length() {
+        return items.size;
+      },
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => void items.set(k, v),
+      removeItem: (k: string) => void items.delete(k),
+      clear: () => items.clear(),
+      key: (i: number) => [...items.keys()][i] ?? null,
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 1, name: 'Første AS', verified: true, permissions: ['ledger:read'] }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 2, name: 'Andre AS', verified: true, permissions: ['ledger:read'] }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('window', { localStorage: storage, sessionStorage: storage });
+    vi.stubGlobal('document', { documentElement: { dataset: { auth: 'inn' } }, querySelector: () => null, querySelectorAll: () => [] });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const companyMod = await import('./company');
+    const sessionMod = await import('./session');
+
+    await expect(companyMod.loadCompanies()).rejects.toMatchObject({ status: 502 });
+    const recovered = await companyMod.loadCompanies();
+    expect(recovered[0]?.id).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Clearing session drops the cached /companies promise so a later user never sees stale companies.
+    sessionMod.clearClientSessionState();
+    const afterClear = await companyMod.loadCompanies();
+    expect(afterClear[0]?.id).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

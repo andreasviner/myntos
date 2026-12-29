@@ -8,9 +8,11 @@
 
 import type {
   BrokerAccountBalance,
+  BrokerCsvPreviewRow,
   FormueAssetKind,
   FormueValuation,
   OwnedSecurity,
+  PreviewNewSecurity,
   SecurityEventType,
   SecurityType,
 } from './api';
@@ -64,18 +66,91 @@ export function assetKindLabel(kind: FormueAssetKind): string {
   }
 }
 
-/** Suggested default fritaksmetoden flag when creating a new security (never forces edits). */
-export function defaultFritaksmetodenForType(kind: SecurityType): boolean {
-  return kind === 'aksje_norsk' || kind === 'aksje_utenlandsk' || kind === 'aksjefond';
+/**
+ * Rule 12 safe statutory default matching backend `SecurityCreatePayload`:
+ * never silently grant skatteloven § 2-38 fritaksmetoden tax exemption on
+ * security creation (depends on AS/ASA entity form, EEA domicile, low-tax
+ * country rules, and >= 80 % equity share for funds). Users opt in explicitly.
+ */
+export function defaultFritaksmetodenForType(_kind: SecurityType): boolean {
+  return false;
+}
+
+/** True for debt security types that are statutorily ineligible under skatteloven § 2-38. */
+export function isFritaksmetodenIneligibleType(kind: string): boolean {
+  return kind === 'rentefond' || kind === 'obligasjon';
+}
+
+const CSV_LEGAL_SUFFIX_RE =
+  /\b(?:asa|as|ab|oyj|a\/s|inc\.?|corp\.?|plc|ltd\.?|limited|nv|se|ag|sa)\b\.?$/i;
+
+function normalizeCsvCoreName(name: string): string {
+  const base = name.trim().replace(/\s+/g, ' ').toLowerCase();
+  return base.replace(CSV_LEGAL_SUFFIX_RE, '').replace(/^[\s,.-]+|[\s,.-]+$/g, '') || base;
+}
+
+/**
+ * Resolve the matching `PreviewNewSecurity.key` for a brokerage CSV preview row
+ * (mirrors backend `csv_import.py`: normalized ISIN first, then core company name).
+ */
+export function newSecurityKeyForCsvRow(
+  row: Pick<BrokerCsvPreviewRow, 'isin' | 'security_name'>,
+  newSecurities: readonly Pick<PreviewNewSecurity, 'key' | 'isin' | 'name'>[],
+): string | null {
+  const cleanIsin = (row.isin ?? '').replace(/\s+/g, '').toUpperCase();
+  if (cleanIsin !== '') {
+    const byIsin = newSecurities.find(
+      (sec) => sec.key.toUpperCase() === cleanIsin || (sec.isin ?? '').toUpperCase() === cleanIsin,
+    );
+    if (byIsin) return byIsin.key;
+  }
+  const core = normalizeCsvCoreName(row.security_name);
+  if (core !== '') {
+    const byName = newSecurities.find(
+      (sec) => sec.key.toLowerCase() === core || normalizeCsvCoreName(sec.name) === core,
+    );
+    if (byName) return byName.key;
+  }
+  return cleanIsin || core || null;
+}
+
+/**
+ * Rule 12 safe default for brokerage CSV import rows:
+ * - Existing matched securities send `null` (server keeps their stored setting).
+ * - Newly created securities ALWAYS default to `false` unless the user explicitly
+ *   opted that specific security in (and never `true` for statutorily ineligible
+ *   debt types such as `rentefond` or `obligasjon`).
+ */
+export function resolveCsvRowFritaksmetoden(
+  row: Pick<
+    BrokerCsvPreviewRow,
+    'matched_security_id' | 'isin' | 'security_name' | 'suggested_security_type'
+  >,
+  newSecurities: readonly Pick<
+    PreviewNewSecurity,
+    'key' | 'isin' | 'name' | 'suggested_security_type'
+  >[],
+  optInKeys: ReadonlySet<string>,
+): boolean | null {
+  if (row.matched_security_id !== null) return null;
+  const key = newSecurityKeyForCsvRow(row, newSecurities);
+  if (key === null || !optInKeys.has(key)) return false;
+  const matchedNew = newSecurities.find((sec) => sec.key === key);
+  const secType = matchedNew?.suggested_security_type ?? row.suggested_security_type ?? '';
+  if (isFritaksmetodenIneligibleType(secType)) return false;
+  return true;
 }
 
 /** Parse a decimal quantity with up to 6 decimals into integer micro-units (1e-6), or null. */
-export function parseDecimalToMicros(raw: string): bigint | null {
+export function parseDecimalToMicros(
+  raw: string,
+  options?: { allowThousandsDot?: boolean; stripCurrency?: boolean },
+): bigint | null {
   const parsed = parseNorwegianAmount(raw, {
     decimals: 6,
     emptyAsZero: true,
-    allowThousandsDot: true,
-    stripCurrency: true,
+    allowThousandsDot: options?.allowThousandsDot ?? true,
+    stripCurrency: options?.stripCurrency ?? true,
   });
   if (parsed === null) return null;
   const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(parsed);
@@ -88,6 +163,26 @@ export function parseDecimalToMicros(raw: string): bigint | null {
   return sign * (whole * 1_000_000n + BigInt(padded));
 }
 
+/** Parse a canonical API decimal quantity string (e.g. "1.500") without Norwegian dot-thousands reinterpretation. */
+export function parseApiDecimalToMicros(raw: string): bigint | null {
+  return parseDecimalToMicros(raw, { allowThousandsDot: false, stripCurrency: false });
+}
+
+/** Normalize a non-negative decimal quantity (up to 6 decimals) for API payloads, or null if invalid / < 0. */
+export function normalizeNonNegativeQuantity(raw: string): string | null {
+  const parsed = parseNorwegianAmount(raw, {
+    decimals: 6,
+    emptyAsZero: true,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
+  if (parsed === null) return null;
+  const micros = parseApiDecimalToMicros(parsed);
+  if (micros === null || micros < 0n) return null;
+  if (micros === 0n) return '0';
+  return parsed.startsWith('+') ? parsed.slice(1) : parsed;
+}
+
 /** Normalize a positive decimal quantity string for API payloads, or null if invalid / <= 0. */
 export function normalizePositiveQuantity(raw: string): string | null {
   const parsed = parseNorwegianAmount(raw, {
@@ -97,7 +192,7 @@ export function normalizePositiveQuantity(raw: string): string | null {
     stripCurrency: true,
   });
   if (parsed === null) return null;
-  const micros = parseDecimalToMicros(parsed);
+  const micros = parseApiDecimalToMicros(parsed);
   if (micros === null || micros <= 0n) return null;
   return parsed.startsWith('+') ? parsed.slice(1) : parsed;
 }
@@ -114,12 +209,15 @@ export function formatQuantity(raw: string): string {
  * Parse a decimal string ("12 345,67", "45.000", "12 500 kr", "-500.5", "0") into integer øre,
  * or null if malformed. Supports arbitrary precision without floats.
  */
-export function parseDecimalToOre(raw: string): bigint | null {
+export function parseDecimalToOre(
+  raw: string,
+  options?: { allowThousandsDot?: boolean; stripCurrency?: boolean },
+): bigint | null {
   const parsed = parseNorwegianAmount(raw, {
     decimals: 6,
     emptyAsZero: true,
-    allowThousandsDot: true,
-    stripCurrency: true,
+    allowThousandsDot: options?.allowThousandsDot ?? true,
+    stripCurrency: options?.stripCurrency ?? true,
   });
   if (parsed === null) return null;
   const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(parsed);
@@ -135,6 +233,11 @@ export function parseDecimalToOre(raw: string): bigint | null {
     if (nextDigit >= 5) ore += 1n;
   }
   return sign * ore;
+}
+
+/** Parse a canonical API decimal amount string (e.g. "1.500") without dot-thousands multiplication. */
+export function parseApiDecimalToOre(raw: string): bigint | null {
+  return parseDecimalToOre(raw, { allowThousandsDot: false, stripCurrency: false });
 }
 
 /** Format integer øre as a canonical decimal string with 2 decimals ("1234.50"). */
@@ -178,9 +281,9 @@ export function computeFritaksmetodenPreview(
   for (const sec of securities) {
     if (!sec.fritaksmetoden_eligible) continue;
     eligibleCount += 1;
-    const div = parseDecimalToOre(sec.dividends_received) ?? 0n;
+    const div = parseApiDecimalToOre(sec.dividends_received) ?? 0n;
     if (div > 0n) dividendsOre += div;
-    const gl = parseDecimalToOre(sec.realized_gain_loss) ?? 0n;
+    const gl = parseApiDecimalToOre(sec.realized_gain_loss) ?? 0n;
     if (gl > 0n) gainOre += gl;
     else if (gl < 0n) lossOre += -gl;
   }
@@ -208,8 +311,8 @@ export function computeFormueSummary(
   let bookOre = 0n;
   let formueOre = 0n;
   for (const row of valuations) {
-    bookOre += parseDecimalToOre(row.book_value) ?? 0n;
-    formueOre += parseDecimalToOre(row.formue_value) ?? 0n;
+    bookOre += parseApiDecimalToOre(row.book_value) ?? 0n;
+    formueOre += parseApiDecimalToOre(row.formue_value) ?? 0n;
   }
   return {
     totalBookValue: oreToDecimalString(bookOre),
@@ -271,16 +374,16 @@ export function computeSecuritiesBookSummary(
   let activeCount = 0;
 
   for (const sec of securities) {
-    const cost = parseDecimalToOre(sec.acquisition_cost) ?? 0n;
-    const adj = parseDecimalToOre(sec.book_value_adjustment ?? '0') ?? 0n;
+    const cost = parseApiDecimalToOre(sec.acquisition_cost) ?? 0n;
+    const adj = parseApiDecimalToOre(sec.book_value_adjustment ?? '0') ?? 0n;
     const book =
       sec.book_value !== undefined
-        ? (parseDecimalToOre(sec.book_value) ?? cost + adj)
+        ? (parseApiDecimalToOre(sec.book_value) ?? cost + adj)
         : cost + adj;
     costOre += cost;
     bookOre += book;
     adjOre += adj;
-    const qty = parseDecimalToMicros(sec.quantity) ?? 0n;
+    const qty = parseApiDecimalToMicros(sec.quantity) ?? 0n;
     if (qty > 0n || book > 0n) activeCount += 1;
   }
 
@@ -301,7 +404,7 @@ export function sumBrokerBalancesOre(
   for (const acc of accounts) {
     if (acc.account_kind === 'norsk_bank') continue;
     count += 1;
-    totalOre += parseDecimalToOre(acc.gl_balance) ?? 0n;
+    totalOre += parseApiDecimalToOre(acc.gl_balance) ?? 0n;
   }
   return { totalOre, count };
 }
@@ -331,9 +434,9 @@ export function previewSaleEstimate(opts: {
   grossRaw: string;
   feeRaw: string;
 }): SalePreviewEstimate | null {
-  const ownedMicros = parseDecimalToMicros(opts.ownedQty);
+  const ownedMicros = parseApiDecimalToMicros(opts.ownedQty);
   const sellMicros = parseDecimalToMicros(opts.sellQtyRaw);
-  const ownedCostOre = parseDecimalToOre(opts.ownedCost);
+  const ownedCostOre = parseApiDecimalToOre(opts.ownedCost);
   const grossOre = parseDecimalToOre(opts.grossRaw);
   const feeOre = parseDecimalToOre(opts.feeRaw);
   if (
@@ -345,6 +448,7 @@ export function previewSaleEstimate(opts: {
     ownedMicros <= 0n ||
     sellMicros <= 0n ||
     sellMicros > ownedMicros ||
+    ownedCostOre < 0n ||
     grossOre <= 0n ||
     feeOre < 0n
   ) {
@@ -380,7 +484,7 @@ export function previewValuationDeltaOre(
   currentBook: string,
   newBookRaw: string,
 ): { currentOre: bigint; nextOre: bigint; deltaOre: bigint } | null {
-  const currentOre = parseDecimalToOre(currentBook);
+  const currentOre = parseApiDecimalToOre(currentBook);
   const nextOre = parseDecimalToOre(newBookRaw);
   if (currentOre === null || nextOre === null || nextOre < 0n) return null;
   return { currentOre, nextOre, deltaOre: nextOre - currentOre };

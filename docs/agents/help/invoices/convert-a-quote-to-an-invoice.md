@@ -22,7 +22,9 @@ invoice on «Faktura».
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+  «Eier» (converting creates a sales invoice draft, so «Tilbud og ordre»,
+  «Leser» and «Revisor» cannot convert quotes).
 - A quote or order confirmation on «Tilbud og ordre» with at least one line,
   whose status is not «Avslått» or already «Fakturert».
 - To **issue** the resulting draft invoice afterwards, the company needs a bank
@@ -48,7 +50,7 @@ invoice on «Faktura».
 | --- | --- | --- |
 | «Tilbudet er allerede omgjort til faktura» | This quote has already been converted once | Press «Åpne i Faktura →» to find the draft or issued invoice under «Faktura» |
 | «Et avslått tilbud kan ikke omgjøres til faktura» | The quote is marked «Avslått» | Create a new quote if the customer changed their mind |
-| No «Opprett fakturautkast →» button on the row | Either the quote has no lines, is «Avslått», is already «Fakturert», or their role is «Leser» | Press «Handlinger» then «Rediger» to add lines, or ask a «Medlem» / «Administrator» / «Eier» |
+| No «Opprett fakturautkast →» button on the row | Either the quote has no lines, is «Avslått», is already «Fakturert», or their role cannot write invoices («Tilbud og ordre», «Leser» or «Revisor») | Press «Handlinger» then «Rediger» to add lines, or ask a «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier» |
 
 ## Good to know
 

@@ -31,6 +31,7 @@ from .schemas import (
 )
 
 router = APIRouter(tags=["timer"])
+_MAX_PG_INT32 = 2_147_483_647
 
 
 # --- Time Entries (Timeregistreringer) -----------------------------------------------
@@ -48,7 +49,7 @@ async def list_registreringer(
     ufakturert_only: Annotated[bool, Query()] = False,
     billable_only: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[TimeEntryResponse]:
     """List time entries (timeregistreringer) for the company, newest date first.
 
@@ -232,7 +233,7 @@ async def list_viderefakturering(
     project_id: Annotated[int | None, Query()] = None,
     ufakturert_only: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[RebillExpenseResponse]:
     """List project outlays marked for re-invoicing (viderefakturering).
 

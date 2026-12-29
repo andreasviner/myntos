@@ -69,6 +69,7 @@ function renderContactChips(ctx: FakturaContext, contacts: readonly PartyContact
 
     const nameEl = document.createElement('span');
     nameEl.textContent = fullName;
+    nameEl.setAttribute('data-no-translate', '');
     button.append(nameEl);
 
     const role = formatContactChipMeta(contact);

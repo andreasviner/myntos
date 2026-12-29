@@ -224,13 +224,19 @@ def upcoming_schedule(
             break
         nxt = advance_date(current, interval, anchor_day=effective_anchor)
         is_final = end_date is not None and nxt > end_date
+        try:
+            due_date = current + timedelta(days=payment_terms_days)
+        except OverflowError:
+            due_date = date.max
         runs.append(
             UpcomingRun(
                 issue_date=current,
-                due_date=current + timedelta(days=payment_terms_days),
+                due_date=due_date,
                 period_label=format_period_label(current, interval, language=language),
                 is_final=is_final,
             )
         )
+        if nxt <= current:
+            break
         current = nxt
     return runs

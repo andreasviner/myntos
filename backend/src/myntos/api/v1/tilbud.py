@@ -8,16 +8,18 @@ quote creates a normal draft sales invoice through
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, Storage, key_write
 from myntos.api.files import file_response
 from myntos.core.clock import as_utc
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE, MAX_INVOICE_NOTE_LENGTH
 from myntos.domain.faktura.totals import totals as faktura_totals
@@ -30,8 +32,32 @@ from myntos.domain.tilbud.service import QuoteLineInput, QuoteStatusAction
 
 router = APIRouter(tags=["tilbud"])
 
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
-class QuoteLinePayload(BaseModel):
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
+
+
+class QuoteLinePayload(_SafeRequestModel):
     product_id: int | None = None
     description: str = Field(min_length=1, max_length=500)
     quantity: Decimal = Field(gt=0)
@@ -123,7 +149,7 @@ class QuoteResponse(BaseModel):
     updated_at: datetime
 
 
-class CreateQuoteRequest(BaseModel):
+class CreateQuoteRequest(_SafeRequestModel):
     kind: QuoteKind = QuoteKind.TILBUD
     party_id: int | None = None
     buyer_name: str | None = Field(default=None, max_length=255)
@@ -145,7 +171,7 @@ class CreateQuoteRequest(BaseModel):
     lines: list[QuoteLinePayload] = Field(default_factory=list, max_length=500)
 
 
-class UpdateQuoteRequest(BaseModel):
+class UpdateQuoteRequest(_SafeRequestModel):
     kind: QuoteKind | None = None
     party_id: int | None = None
     buyer_name: str | None = Field(default=None, max_length=255)
@@ -167,13 +193,13 @@ class UpdateQuoteRequest(BaseModel):
     lines: list[QuoteLinePayload] | None = Field(default=None, max_length=500)
 
 
-class QuoteStatusRequest(BaseModel):
+class QuoteStatusRequest(_SafeRequestModel):
     status: QuoteStatusAction
     delivery_date: date | None = None
     expected_fingerprint: str | None = Field(default=None, max_length=128)
 
 
-class ConvertQuoteRequest(BaseModel):
+class ConvertQuoteRequest(_SafeRequestModel):
     due_date: date | None = None
     delivery_date: date | None = None
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
@@ -266,7 +292,7 @@ async def list_tilbud(
     kind: Annotated[QuoteKind | None, Query()] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[QuoteResponse]:
     """List quotes (tilbud) and order confirmations (ordrebekreftelse) for the company.
 
@@ -289,9 +315,11 @@ async def list_tilbud(
         company=context.company,
         status=quote_status,
         kind=kind,
-        search=sok,
+        search=sok.replace("\x00", "") if sok is not None else None,
+        limit=limit,
+        offset=offset,
     )
-    return [_quote_response(item) for item in items[offset : offset + limit]]
+    return [_quote_response(item) for item in items]
 
 
 @router.post(
@@ -535,6 +563,7 @@ async def convert_tilbud_to_faktura(
     declined (``avslatt``); 422 ``invalid_quote`` if the quote has no lines.
     Requires ``invoices:write``.
     """
+    require_permission(context.membership.role, Permission.QUOTES_WRITE)
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
     opts = payload or ConvertQuoteRequest()
     quote, draft = await tilbud_service.convert_to_invoice(
@@ -576,6 +605,7 @@ async def download_tilbud_pdf(
     """
     require_permission(context.membership.role, Permission.QUOTES_READ)
     quote = await tilbud_service.get_quote(db, company=context.company, quote_id=quote_id)
+    await release_db_before_io(db)
     logo = await logo_service.load_logo(storage, company=context.company)
     pdf_bytes = tilbud_pdf.render(quote, context.company, logo=logo)
     return file_response(

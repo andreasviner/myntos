@@ -14,6 +14,7 @@ disagree with the individual company pages.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -34,14 +35,20 @@ from myntos.domain.bank.payment_models import (
 from myntos.domain.bank.service import direct_connections_by_account
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
+from myntos.domain.faktura.totals import nok_restatement
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.frister import service as frister_service
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership, OrganizationRole, UserSession
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.chart import BAD_DEBT_VOUCHER_TYPE, REMINDER_VOUCHER_TYPE
+from myntos.domain.ledger.chart import (
+    BAD_DEBT_VOUCHER_TYPE,
+    CREDIT_NOTE_REFUND_VOUCHER_TYPE,
+    REMINDER_VOUCHER_TYPE,
+)
 from myntos.domain.ledger.models import (
     Company,
+    CompanyBankAccount,
     Journal,
     PeriodLock,
     Transaction,
@@ -49,6 +56,7 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor.models import SupplierInvoice
+from myntos.domain.leverandor.settlements import effective_nok_gross
 from myntos.domain.mottak import service as mottak_service
 from myntos.integrations.open_banking import evaluate_company_consents
 
@@ -251,18 +259,34 @@ async def _open_receivables_counts(
         return {}, {}
 
     doc_ids = [doc.id for doc in documents]
-    credited_ids = {
-        int(pk)
-        for pk in (
-            await db.scalars(
-                select(SalesDocument.credits_document_pk).where(
-                    SalesDocument.company_id.in_(list(company_ids)),
-                    SalesDocument.credits_document_pk.in_(doc_ids),
-                )
+    # Only issued credit notes reduce an invoice's outstanding receivable; draft
+    # (UTKAST) credit notes never hide open invoices, and partial credit notes
+    # reduce the balance rather than excluding the whole invoice.
+    credit_notes = list(
+        await db.scalars(
+            select(SalesDocument)
+            .where(
+                SalesDocument.company_id.in_(list(company_ids)),
+                SalesDocument.document_type == DocumentType.KREDITNOTA,
+                SalesDocument.status == InvoiceStatus.UTSTEDT,
+                SalesDocument.credits_document_pk.in_(doc_ids),
             )
-        ).all()
-        if pk is not None
-    }
+            .options(selectinload(SalesDocument.lines))
+        )
+    )
+    credited_doc: dict[tuple[int, int], Decimal] = {}
+    credited_nok: dict[tuple[int, int], Decimal] = {}
+    for note in credit_notes:
+        if note.credits_document_pk is None:
+            continue
+        cn_key = (note.company_id, note.credits_document_pk)
+        cn_totals = invoice_totals(note)
+        cn_restated = nok_restatement(note, cn_totals)
+        credited_doc[cn_key] = credited_doc.get(cn_key, ZERO) + cn_totals.payable
+        credited_nok[cn_key] = credited_nok.get(cn_key, ZERO) + (
+            cn_restated.payable_nok if cn_restated is not None else cn_totals.payable
+        )
+
     settlement_rows = (
         await db.execute(
             select(
@@ -295,22 +319,32 @@ async def _open_receivables_counts(
             reminder_charges[key] = reminder_charges.get(key, ZERO) + (d - c)
         elif voucher_type == BAD_DEBT_VOUCHER_TYPE:
             written_off[key] = written_off.get(key, ZERO) + (c - d)
+        elif voucher_type == CREDIT_NOTE_REFUND_VOUCHER_TYPE:
+            continue
         else:
             paid[key] = paid.get(key, ZERO) + (c - d)
 
     open_counts: dict[int, int] = {}
     overdue_counts: dict[int, int] = {}
     for doc in documents:
-        if doc.id in credited_ids:
-            continue
         key = (doc.company_id, doc.id)
-        total = invoice_totals(doc).payable
-        outstanding = (
-            total
-            + reminder_charges.get(key, ZERO)
-            - paid.get(key, ZERO)
-            - written_off.get(key, ZERO)
-        )
+        computed = invoice_totals(doc)
+        total = computed.payable
+        restated = nok_restatement(doc, computed)
+        total_nok = restated.payable_nok if restated is not None else total
+        cred_amt = credited_doc.get(key, ZERO)
+        cred_amt_nok = credited_nok.get(key, ZERO)
+        charges_nok = reminder_charges.get(key, ZERO)
+        received_nok = paid.get(key, ZERO)
+        loss_nok = written_off.get(key, ZERO)
+
+        # Mirror faktura/payments/settlements.py: compare NOK ledger postings
+        # against NOK invoice/credit totals, and treat fully credited invoices
+        # as carrying only unpaid reminder charges.
+        if cred_amt >= total > ZERO:
+            outstanding = charges_nok - received_nok
+        else:
+            outstanding = total_nok - cred_amt_nok + charges_nok - received_nok - loss_nok
         if outstanding > ZERO:
             open_counts[doc.company_id] = open_counts.get(doc.company_id, 0) + 1
             if doc.due_date is not None and doc.due_date < today:
@@ -378,7 +412,7 @@ async def _open_payables_counts(
     for inv in invoices:
         if (inv.company_id, inv.transaction_pk) in reversed_tx:
             continue
-        outstanding = inv.gross_amount - paid.get((inv.company_id, inv.id), ZERO)
+        outstanding = effective_nok_gross(inv) - paid.get((inv.company_id, inv.id), ZERO)
         if outstanding > ZERO:
             open_counts[inv.company_id] = open_counts.get(inv.company_id, 0) + 1
             if inv.due_date < today:
@@ -397,15 +431,53 @@ class _Psd2ClientStatus:
     pending_payments_count: int = 0
 
 
+def _normalize_psd2_account_no(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[\s.-]+", "", raw.strip().upper())
+    if not cleaned:
+        return None
+    if len(cleaned) == 15 and cleaned.startswith("NO") and cleaned[2:].isdigit():
+        return cleaned[4:]
+    return cleaned
+
+
+def _psd2_account_identity_keys(
+    *,
+    company_bank_account_id: int | None,
+    company_bank_account_no: str | None,
+    bban: str | None,
+    iban: str | None,
+    external_account_id: str | None,
+    fallback_id: int,
+) -> tuple[str, ...]:
+    keys: list[str] = []
+    if company_bank_account_id is not None:
+        keys.append(f"ba:{company_bank_account_id}")
+    for raw in (company_bank_account_no, bban, iban):
+        norm = _normalize_psd2_account_no(raw)
+        if norm:
+            key = f"acct:{norm}"
+            if key not in keys:
+                keys.append(key)
+    if not keys:
+        ext = (external_account_id or "").strip()
+        keys.append(f"ext:{ext}" if ext else f"row:{fallback_id}")
+    return tuple(keys)
+
+
 @dataclass(frozen=True)
 class _ConsentAccountRef:
     """Lightweight connected-account projection for batched consent supersession."""
 
+    id: int
     consent_id: int
     company_bank_account_id: int | None
+    company_bank_account_no: str | None
     bban: str | None
     iban: str | None
     external_account_id: str | None
+    created_at: datetime | None
 
 
 async def _psd2_status_by_company(
@@ -441,36 +513,59 @@ async def _psd2_status_by_company(
         raw_acct_rows = (
             await db.execute(
                 select(
+                    BankConnectedAccount.id,
                     BankConnectedAccount.company_id,
                     BankConnectedAccount.consent_id,
                     BankConnectedAccount.last_synced_at,
                     BankConnectedAccount.company_bank_account_id,
+                    CompanyBankAccount.account,
                     BankConnectedAccount.bban,
                     BankConnectedAccount.iban,
                     BankConnectedAccount.external_account_id,
-                ).where(
+                    BankConnectedAccount.created_at,
+                )
+                .outerjoin(
+                    CompanyBankAccount,
+                    CompanyBankAccount.id == BankConnectedAccount.company_bank_account_id,
+                )
+                .where(
                     BankConnectedAccount.company_id.in_(cids),
                     BankConnectedAccount.consent_id.in_(list(non_revoked_consent_ids)),
                 )
             )
         ).all()
-        for cid, consent_id, last_synced, ba_id, bban, iban, ext_id in raw_acct_rows:
+        for (
+            acct_id,
+            cid,
+            consent_id,
+            last_synced,
+            ba_id,
+            ba_no,
+            bban,
+            iban,
+            ext_id,
+            created_at,
+        ) in raw_acct_rows:
             company_id = int(cid)
             c_id = int(consent_id)
             acct_sync_rows.append((company_id, c_id, last_synced))
             accounts_by_co.setdefault(company_id, []).append(
                 _ConsentAccountRef(
+                    id=int(acct_id),
                     consent_id=c_id,
                     company_bank_account_id=int(ba_id) if ba_id is not None else None,
+                    company_bank_account_no=str(ba_no) if ba_no is not None else None,
                     bban=bban,
                     iban=iban,
                     external_account_id=ext_id,
+                    created_at=created_at,
                 )
             )
 
     consent_status_by_co: dict[int, str] = {}
     earliest_expiry_by_co: dict[int, datetime] = {}
-    active_consent_ids: set[int] = set()
+    active_consent_rank_by_co: dict[int, dict[int, tuple[int, datetime, int]]] = {}
+    epoch = as_utc(datetime(1970, 1, 1))
 
     for company_id, co_consents in consents_by_co.items():
         evaluated = evaluate_company_consents(
@@ -481,7 +576,14 @@ async def _psd2_status_by_company(
         for consent, health in evaluated:
             eff = health.effective_status
             if eff in _ACTIVE_PSD2_CONSENT_STATUSES:
-                active_consent_ids.add(consent.id)
+                c_ts_raw = consent.granted_at or consent.created_at
+                c_ts = as_utc(c_ts_raw) if c_ts_raw is not None else epoch
+                is_aktiv = 1 if eff == BankConsentStatus.AKTIV.value else 0
+                active_consent_rank_by_co.setdefault(company_id, {})[consent.id] = (
+                    is_aktiv,
+                    c_ts,
+                    consent.id,
+                )
             # Ignore never-granted expired BankID attempts and expired/expiring
             # consents already superseded by a newer active consent for the same bank.
             if (
@@ -500,11 +602,41 @@ async def _psd2_status_by_company(
                 if prev_exp is None or exp < prev_exp:
                     earliest_expiry_by_co[company_id] = exp
 
+    # Deduplicate overlapping active consents (e.g. renewed AKTIV overlapping
+    # expiring UTLOP_SNART) by canonical bank account identity, preferring the
+    # newest active consent so client connected-account counts never double.
     connected_counts: dict[int, int] = {}
+    for company_id, active_ranks in active_consent_rank_by_co.items():
+        active_accts = [
+            acct for acct in accounts_by_co.get(company_id, ()) if acct.consent_id in active_ranks
+        ]
+        active_accts.sort(
+            key=lambda a: (
+                *active_ranks[a.consent_id],
+                as_utc(a.created_at) if a.created_at is not None else epoch,
+                a.id,
+            ),
+            reverse=True,
+        )
+        seen_keys: set[str] = set()
+        unique_count = 0
+        for acct in active_accts:
+            ident_keys = _psd2_account_identity_keys(
+                company_bank_account_id=acct.company_bank_account_id,
+                company_bank_account_no=acct.company_bank_account_no,
+                bban=acct.bban,
+                iban=acct.iban,
+                external_account_id=acct.external_account_id,
+                fallback_id=acct.id,
+            )
+            if any(k in seen_keys for k in ident_keys):
+                continue
+            seen_keys.update(ident_keys)
+            unique_count += 1
+        connected_counts[company_id] = unique_count
+
     latest_synced_by_co: dict[int, datetime] = {}
-    for company_id, consent_id, last_synced in acct_sync_rows:
-        if consent_id in active_consent_ids:
-            connected_counts[company_id] = connected_counts.get(company_id, 0) + 1
+    for company_id, _consent_id, last_synced in acct_sync_rows:
         if last_synced is not None:
             ts = as_utc(last_synced)
             prev_ts = latest_synced_by_co.get(company_id)
@@ -549,7 +681,7 @@ async def _filter_2fa_compliant_pairs(
     from myntos.domain.identity.models import User
 
     user = await db.get(User, user_id)
-    if user is None:
+    if user is None or not user.is_active or user.deleted_at is not None:
         return []
     locked_ids = await non_2fa_compliant_company_ids(db, pairs, user, session=session)
     if not locked_ids:

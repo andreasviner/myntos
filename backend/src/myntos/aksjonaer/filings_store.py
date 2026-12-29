@@ -10,9 +10,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.aksjonaer._bounds import is_valid_db_int32
 from myntos.aksjonaer.errors import (
     AksjonaerDocumentNotFoundError,
     AksjonaerFilingNotFoundError,
+    ShareClassNotFoundError,
 )
 from myntos.aksjonaer.models import (
     AksjonaerFiling,
@@ -62,11 +64,15 @@ async def latest_filing_contact(
 
 async def lock_share_class(db: AsyncSession, company: Company, share_class_id: int) -> None:
     """Acquire a row lock on the share class so concurrent RF-1086 sends serialize."""
-    await db.execute(
+    if not is_valid_db_int32(share_class_id):
+        raise ShareClassNotFoundError("finner ikke aksjeklassen")
+    locked_id = await db.scalar(
         select(ShareClass.id)
         .where(ShareClass.id == share_class_id, ShareClass.company_id == company.id)
         .with_for_update()
     )
+    if locked_id is None:
+        raise ShareClassNotFoundError("finner ikke aksjeklassen")
 
 
 async def latest_confirmed_filing(
@@ -91,6 +97,7 @@ async def latest_confirmed_filing(
         )
         .order_by(AksjonaerFiling.id.desc())
         .limit(1)
+        .execution_options(populate_existing=True)
     )
     return row
 
@@ -104,13 +111,16 @@ async def latest_inflight_filing(
     year: int,
     stale_after: timedelta | None = STALE_INFLIGHT_TIMEOUT,
     allow_recover: bool = False,
+    recover: bool = True,
 ) -> AksjonaerFiling | None:
     """Newest active in-flight (``sendt``) RF-1086 attempt for this share class and year.
 
     Any unconfirmed ``sendt`` row (``leveranse_referanse IS NULL``) that is
     older than ``stale_after``; or explicitly recovered via
-    ``allow_recover=True``; is transitioned to ``feilet`` so an interrupted
-    submission never leaves that share class and year permanently blocked.
+    ``allow_recover=True``; is transitioned to ``feilet`` when ``recover=True``
+    so an interrupted submission never leaves that share class and year
+    permanently blocked. Pass ``recover=False`` for read-only pre-HTTP checks
+    so unlocked callers never mutate or flush rows before ``release_db_before_io``.
     """
     inflight_rows = list(
         await db.scalars(
@@ -125,6 +135,7 @@ async def latest_inflight_filing(
                 ),
             )
             .order_by(AksjonaerFiling.id.desc())
+            .execution_options(populate_existing=True)
         )
     )
     if not inflight_rows:
@@ -146,12 +157,13 @@ async def latest_inflight_filing(
             and (now - as_utc(row.submitted_at)) >= stale_after
         )
         if not has_receipt and (allow_recover or is_stale):
-            row.status = AksjonaerFilingStatus.FEILET.value
-            row.error = (
-                "Tidligere innsending ble avbrutt før Skatteetaten bekreftet mottak "
-                "og er frigjort for nytt forsøk."
-            )
-            recovered = True
+            if recover:
+                row.status = AksjonaerFilingStatus.FEILET.value
+                row.error = (
+                    "Tidligere innsending ble avbrutt før Skatteetaten bekreftet mottak "
+                    "og er frigjort for nytt forsøk."
+                )
+                recovered = True
         elif active is None:
             active = row
 
@@ -161,10 +173,13 @@ async def latest_inflight_filing(
 
 
 async def get_filing(db: AsyncSession, company: Company, filing_id: int) -> AksjonaerFiling:
+    if not is_valid_db_int32(filing_id):
+        raise AksjonaerFilingNotFoundError("finner ikke innsendingen av aksjonærregisteroppgaven")
     row = await db.scalar(
         select(AksjonaerFiling)
         .where(AksjonaerFiling.id == filing_id, AksjonaerFiling.company_id == company.id)
         .options(selectinload(AksjonaerFiling.documents))
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise AksjonaerFilingNotFoundError("finner ikke innsendingen av aksjonærregisteroppgaven")
@@ -214,25 +229,38 @@ async def store_filing_document(
     *,
     company: Company,
     filing: AksjonaerFiling,
-    storage: DocumentStorage,
+    storage: DocumentStorage | None = None,
     document_type: str,
     filename: str,
     content_type: str,
     content: bytes,
     external_document_id: str | None = None,
+    storage_key: str | None = None,
+    byte_size: int | None = None,
+    sha256: str | None = None,
 ) -> AksjonaerFilingDocument:
-    """Archive one submitted XML or Skatteetaten document into append-only storage."""
+    """Archive one submitted XML or Skatteetaten document into append-only storage.
+
+    When callers pre-upload blobs outside any database transaction (avoiding R2
+    I/O while holding uncommitted DB writes), pass ``storage_key`` (and optional
+    precomputed ``byte_size`` / ``sha256``) so this helper only persists the DB row.
+    """
     if filing.company_id != company.id:
         raise AksjonaerFilingNotFoundError("finner ikke innsendingen for aksjonærregisteroppgaven")
-    key = await storage.save(content=content, filename=filename, content_type=content_type)
+    if storage_key is None:
+        if storage is None:
+            raise ValueError("storage is required when storage_key is not pre-uploaded")
+        key = await storage.save(content=content, filename=filename, content_type=content_type)
+    else:
+        key = storage_key
     doc = AksjonaerFilingDocument(
         filing=filing,
         document_type=document_type,
         external_document_id=external_document_id,
         filename=filename,
         content_type=content_type,
-        byte_size=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
+        byte_size=len(content) if byte_size is None else byte_size,
+        sha256=hashlib.sha256(content).hexdigest() if sha256 is None else sha256,
         storage_key=key,
         fetched_at=utc_now(),
     )
@@ -248,6 +276,8 @@ async def get_filing_document(
     filing_id: int,
     document_type: str,
 ) -> AksjonaerFilingDocument:
+    if "\x00" in document_type:
+        raise AksjonaerDocumentNotFoundError("finner ikke dokumentet på denne innsendingen")
     filing = await get_filing(db, company, filing_id)
     for doc in filing.documents:
         if doc.document_type == document_type:

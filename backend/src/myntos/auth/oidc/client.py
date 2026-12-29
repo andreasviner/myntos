@@ -51,9 +51,15 @@ from urllib.parse import urlencode
 
 import httpx
 import jwt
+from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from myntos.auth.signing_keys import SigningKey, client_assertion
 from myntos.core.clock import utc_now
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    normalize_discovery_endpoint_url,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +77,13 @@ _STALE_FALLBACK_TTL = timedelta(hours=24)
 # Split connect vs read timeout so two attempts (initial + one transient retry)
 # still complete within ~10 seconds instead of stalling a sign-in redirect.
 _HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+_MAX_RESPONSE_BYTES = 1 * 1024 * 1024
 _TRANSIENT_MAX_ATTEMPTS = 2
 _RETRY_BACKOFF_SECONDS = 0.25
+_MAX_OIDC_SUBJECT_LENGTH = 255
+_MAX_OIDC_EMAIL_LENGTH = 320
+_MAX_OIDC_NAME_LENGTH = 255
+_EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
 
 _CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
@@ -93,6 +104,10 @@ class OidcError(Exception):
 
 class ProviderNotConfiguredError(OidcError):
     """Sign-in was attempted with a provider this deployment has not set up."""
+
+
+class ProviderMisconfiguredError(ProviderNotConfiguredError):
+    """Sign-in provider credentials are set, but invalid or unreadable."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +155,68 @@ def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def _has_control_chars(value: str) -> bool:
+    """Whether ``value`` contains ASCII C0/DEL, C1 control chars, or Unicode line breaks."""
+    return any(
+        ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029" for ch in value
+    )
+
+
+def clean_oidc_subject(raw: object, *, label: str = "id_token") -> str:
+    """Validate an OIDC ``sub`` claim against ``UserIdentity.subject`` bounds and control chars."""
+    if not isinstance(raw, str):
+        raise OidcError(f"{label} carries no usable 'sub' claim")
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > _MAX_OIDC_SUBJECT_LENGTH or _has_control_chars(cleaned):
+        raise OidcError(f"{label} carries no usable 'sub' claim")
+    return cleaned
+
+
+def clean_oidc_name(raw: object) -> str | None:
+    """Strip C0/C1/DEL control chars and Unicode line breaks from OIDC name claims."""
+    if not isinstance(raw, str):
+        return None
+    sanitized = "".join(
+        " " if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029") else ch
+        for ch in raw
+    )
+    cleaned = " ".join(sanitized.split()).strip()[:_MAX_OIDC_NAME_LENGTH]
+    return cleaned or None
+
+
+def clean_oidc_email(raw: object) -> str | None:
+    """Validate an OIDC email claim against DB bounds, control chars, and RFC email syntax.
+
+    Protects multi-tenant OIDC flows (such as Microsoft Entra ``common``) from
+    storing malformed, control-character-bearing, oversized (> 320 chars),
+    header-injection-shaped, or reserved-domain (``.invalid`` / ``.test`` /
+    ``.local``) addresses on ``app_user`` that would break downstream
+    ``EmailStr`` responses and mail delivery.
+    """
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if (
+        not cleaned
+        or len(cleaned) > _MAX_OIDC_EMAIL_LENGTH
+        or _has_control_chars(cleaned)
+        or any(ch.isspace() for ch in cleaned)
+        or cleaned.count("@") != 1
+    ):
+        return None
+    local, domain = cleaned.split("@", 1)
+    if not local or len(local) > 64 or not domain or len(domain) > 253:
+        return None
+    lowered_domain = domain.lower()
+    if lowered_domain == "invalid" or lowered_domain.endswith(".invalid"):
+        return None
+    try:
+        _EMAIL_ADAPTER.validate_python(cleaned)
+    except ValidationError:
+        return None
+    return cleaned
+
+
 def default_profile(claims: dict[str, Any]) -> OidcProfile:
     """Read a profile from the standard OIDC claims.
 
@@ -148,16 +225,15 @@ def default_profile(claims: dict[str, Any]) -> OidcProfile:
     treating "the provider said nothing" as "the provider vouched for it" is
     the whole account-takeover bug.
     """
-    subject = claims.get("sub")
-    email = claims.get("email")
-    if not isinstance(subject, str) or not isinstance(email, str) or not email:
+    subject = clean_oidc_subject(claims.get("sub"))
+    email = clean_oidc_email(claims.get("email"))
+    if email is None:
         raise OidcError("id_token is missing 'sub' or 'email'")
-    name = claims.get("name")
     return OidcProfile(
         subject=subject,
         email=email,
         email_verified=claims.get("email_verified") is True,
-        full_name=name if isinstance(name, str) and name.strip() else None,
+        full_name=clean_oidc_name(claims.get("name")),
     )
 
 
@@ -206,7 +282,7 @@ class ProviderConfig:
             and self.client_secret_factory is None
             and self.signing_key is None
         ):
-            raise ProviderNotConfiguredError(
+            raise ProviderMisconfiguredError(
                 f"{self.code} has neither a client secret nor a signing key"
             )
 
@@ -251,8 +327,24 @@ class OidcClient:
         for attempt in range(1, _TRANSIENT_MAX_ATTEMPTS + 1):
             try:
                 async with _http() as http:
-                    response = await http.get(url)
+                    response = await send_bounded_request(
+                        http,
+                        "GET",
+                        url,
+                        max_bytes=_MAX_RESPONSE_BYTES,
+                        max_error_bytes=_MAX_RESPONSE_BYTES,
+                    )
                 break
+            except ResponseTooLargeError as error:
+                if log_error:
+                    logger.error(
+                        "OIDC provider %s %s response exceeded %d bytes (HTTP %d)",
+                        self._config.code,
+                        what,
+                        error.max_bytes,
+                        error.status_code,
+                    )
+                raise OidcError(f"the {what} for {self._config.code} was too large") from error
             except httpx.TransportError as error:
                 last_error = error
                 if attempt < _TRANSIENT_MAX_ATTEMPTS:
@@ -329,6 +421,24 @@ class OidcClient:
                 "discovery document",
                 log_error=log_error and not can_reuse_stale,
             )
+            for required in ("authorization_endpoint", "token_endpoint", "jwks_uri", "issuer"):
+                value = metadata.get(required)
+                if not isinstance(value, str) or not value.strip():
+                    raise OidcError(f"discovery document is missing '{required}'")
+            normalized_metadata = dict(metadata)
+            for endpoint_field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+                normalized_url = normalize_discovery_endpoint_url(
+                    metadata[endpoint_field], well_known_url=self._config.well_known_url
+                )
+                if normalized_url is None or "#" in normalized_url:
+                    if log_error and not can_reuse_stale:
+                        logger.error(
+                            "OIDC provider %s discovery document has invalid URL for %s",
+                            self._config.code,
+                            endpoint_field,
+                        )
+                    raise OidcError(f"discovery document has invalid '{endpoint_field}'")
+                normalized_metadata[endpoint_field] = normalized_url
         except OidcError:
             if can_reuse_stale and self._metadata is not None:
                 logger.warning(
@@ -337,12 +447,9 @@ class OidcClient:
                 )
                 return self._metadata
             raise
-        for required in ("authorization_endpoint", "token_endpoint", "jwks_uri", "issuer"):
-            if required not in metadata:
-                raise OidcError(f"discovery document is missing '{required}'")
-        self._metadata = metadata
+        self._metadata = normalized_metadata
         self._metadata_fetched_at = now
-        return metadata
+        return normalized_metadata
 
     async def warm_metadata(self) -> bool:
         """Best-effort discovery prefetch used at startup.
@@ -385,6 +492,8 @@ class OidcClient:
                 "key set",
                 log_error=not can_reuse_stale,
             )
+            if not isinstance(jwks.get("keys"), list):
+                raise OidcError(f"the key set for {self._config.code} had an unexpected shape")
         except OidcError:
             if can_reuse_stale and self._jwks is not None:
                 logger.warning(
@@ -426,7 +535,9 @@ class OidcClient:
             query["ui_locales"] = ui_locales
         if max_age is not None:
             query["max_age"] = str(max_age)
-        return f"{metadata['authorization_endpoint']}?{urlencode(query)}"
+        endpoint = str(metadata["authorization_endpoint"])
+        sep = "&" if "?" in endpoint else "?"
+        return f"{endpoint}{sep}{urlencode(query)}"
 
     def _client_authentication(self, *, issuer: str) -> dict[str, str]:
         """The client's own credential on the token request.
@@ -474,12 +585,24 @@ class OidcClient:
         for attempt in range(1, _TRANSIENT_MAX_ATTEMPTS + 1):
             try:
                 async with _http() as http:
-                    response = await http.post(
+                    response = await send_bounded_request(
+                        http,
+                        "POST",
                         str(metadata["token_endpoint"]),
+                        max_bytes=_MAX_RESPONSE_BYTES,
+                        max_error_bytes=_MAX_RESPONSE_BYTES,
                         data=form,
                         headers={"Accept": "application/json"},
                     )
                 break
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "OIDC provider %s token response exceeded %d bytes (HTTP %d)",
+                    self._config.code,
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise OidcError(f"{self._config.code}'s token response was too large") from error
             except (httpx.ConnectTimeout, httpx.ConnectError) as error:
                 # TCP never connected, so the single-use authorization code has
                 # not reached the provider and one retry on a fresh socket is safe.
@@ -558,7 +681,7 @@ class OidcClient:
             key_id = jwt.get_unverified_header(id_token).get("kid")
         except jwt.PyJWTError as error:
             raise OidcError("id_token is not a well-formed JWT") from error
-        if not isinstance(key_id, str):
+        if not isinstance(key_id, str) or not key_id.strip():
             raise OidcError("id_token header has no key id")
 
         signing_key = self._find_key(await self._get_jwks(), key_id)
@@ -583,7 +706,7 @@ class OidcClient:
                     "require": ["exp", "iat", "aud", "iss", "sub"],
                 },
             )
-        except jwt.PyJWTError as error:
+        except (jwt.PyJWTError, TypeError, ValueError) as error:
             raise OidcError(f"id_token failed verification: {error}") from error
 
         metadata = await self._get_metadata()
@@ -597,6 +720,7 @@ class OidcClient:
             raise OidcError("id_token azp does not match this client")
         if azp is not None and azp != self._config.client_id:
             raise OidcError("id_token azp does not match this client")
+        clean_oidc_subject(claims.get("sub"))
         # The nonce binds this token to the sign-in attempt that started the
         # flow. Without it, a token minted for another session of the same
         # client would be accepted here.
@@ -620,11 +744,27 @@ class OidcClient:
 
     @staticmethod
     def _find_key(jwks: dict[str, Any], key_id: str) -> jwt.PyJWK | None:
-        try:
-            key_set = jwt.PyJWKSet.from_dict(jwks)
-        except (jwt.PyJWKSetError, ValueError, TypeError) as error:
-            raise OidcError("OIDC provider's key set is malformed") from error
-        for key in key_set.keys:
-            if key.key_id == key_id:
-                return key
+        raw_keys = jwks.get("keys")
+        if not isinstance(raw_keys, list):
+            raise OidcError("OIDC provider's key set is malformed")
+        for raw_key in raw_keys:
+            if not isinstance(raw_key, dict):
+                continue
+            if raw_key.get("kid") != key_id:
+                continue
+            use = raw_key.get("use")
+            if use is not None and use != "sig":
+                continue
+            if raw_key.get("kty") != "RSA":
+                continue
+            alg = raw_key.get("alg")
+            if alg is not None and alg != "RS256":
+                continue
+            key_ops = raw_key.get("key_ops")
+            if key_ops is not None and (not isinstance(key_ops, list) or "verify" not in key_ops):
+                continue
+            try:
+                return jwt.PyJWK.from_dict(raw_key)
+            except (jwt.PyJWTError, ValueError, TypeError) as error:
+                raise OidcError("OIDC provider's key set is malformed") from error
         return None

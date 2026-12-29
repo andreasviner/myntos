@@ -280,9 +280,10 @@ read in FOR-2025-12-01-2404 on Lovdata 2026-10-15:
   0 writes it down.
 - **A year without published rates refuses `normalverdi`** (`ingen_satser`);
   the average and kostpris need none. Rates are data, one entry per year in
-  `domain/arsoppgjor/takseringsregler.py` with its Lovdata address: 2026 is
-  added when Skattedirektoratet publishes it in December, and nothing else
-  changes.
+  `domain/arsoppgjor/takseringsregler.py` with its Lovdata address (2025 via
+  `FOR-2025-12-01-2404` and 2026 via `FOR-2026-12-09-2755` /
+  `FOR-2026-12-16-2869` are present; new years are added as data when
+  Skattedirektoratet publishes them, and nothing else changes).
 
 `buskap.year_count()` is what the ENK's næringsspesifikasjon reads: the
 standing count with its opening and closing totals per kind, under the
@@ -346,28 +347,28 @@ changes, and NIBIO's uttak accounts 3161-3164 and 3166, so the add-on has 69.
 The pilot farm's list, with the competitors' answer beside it. **Law**
 means the farm cannot do without it; **wish** means it can, with more work.
 
-| Area | Law or wish | Myntos 2026-10-12 | Missing |
+| Area | Law or wish | Myntos status | Missing |
 | --- | --- | --- | --- |
-| Farm chart of accounts | Wish (the law asks for bookkeeping, not NIBIO) | **Built**: 69 NIBIO accounts, grouped | Product codes and quantities per line |
+| Farm chart of accounts | Wish (the law asks for bookkeeping, not NIBIO) | **Built**: 69 NIBIO accounts, grouped; physical line quantities per driftsgren under `/toll-og-mva/` (`#58`) | NIBIO product codes per line |
 | Correct VAT | Law | **Built**: farm rates as defaults; primærnæring yearly return; two returns in one company, by account (2026-10-15); terms filed from the previous program marked | A rule for input VAT on costs shared by both returns (not settled; the person chooses the account) |
 | Milk, slaughter, grain, timber income | Law (documented sales) | **Built**: settlements as composite entries, read as sales | Import from Landbrukets Dataflyt ([integrations/landbrukets-dataflyt.md](integrations/landbrukets-dataflyt.md)) |
 | Produksjons- and avløsertilskudd | Law (income, payment year) | **Built**: a category per tilskudd, bunnfradrag apart | Tilskudd settlement through Dataflyt |
-| Livestock valuation | Law (skatteloven § 8-1 (4), FSFIN § 14-5-3, takseringsregler) | **Built** (rule 8): the year-end count on `/buskap/`, the average for adults, the year's enhetspriser, one voucher | 2026's rates (December); `buskap` in the næringsspesifikasjon (reads `buskap.year_count`) |
+| Livestock valuation | Law (skatteloven § 8-1 (4), FSFIN § 14-5-3, takseringsregler) | **Built** (rule 8): the year-end count on `/buskap/`, the average for adults, 2025 & 2026 enhetspriser (`takseringsregler.py`), one voucher, wired into ENK næringsspesifikasjon (`buskap.year_count`) | |
 | Feed and other inventory | Law (varelager; post 1401 is not formue) | **Built** (rule 8): in the same count, own feed and grain at the takseringsregler values on 1490, bought stock at cost on 1400 | |
-| Machinery and depreciation | Law (saldo, skatteloven § 14-40 ff.) | **Built** 2026-10-15: the anleggsregister and the year's saldoavskrivning on `/anlegg/` ([anlegg.md](anlegg.md)) | A saldo per næring and kommune; accounting depreciation that differs from tax |
+| Machinery and depreciation | Law (saldo, skatteloven § 14-40 ff.) | **Built** (2026-10-15 / 11-29): the anleggsregister and tax saldoavskrivning plus monthly linear accounting depreciation on `/anlegg/` ([anlegg.md](anlegg.md)), and per-næring/kommune grouping on `/toll-og-mva/` | Separate tax saldo schedules per næring/kommune inside `anlegg/saldo.py` |
 | Buildings and investments | Law (saldogruppe h, husdyrbygg 6 %, § 14-43 (3); grants reduce cost unless tax free, §§ 14-42, 5-31 a) | **Built** 2026-10-15: group h with husdyrbygg 6 %, kort levetid 10 %, frukt- and bærfelt; both kinds of investeringstilskudd | Whether a building is a husdyrbygg (half its floor for animals) is the person's answer |
 | Milk quota | Law (capitalised, not depreciated) | **Built**: 1010, 3675, 6475 | Gain on sale (gevinst- og tapskonto) |
 | Jordbruksfradrag | Law (personal skattemelding; Skatteetaten computes it from the basis) | **Built** (2026-11-29): basis estimate (2025: 95 800 + 38 %, max 200 850; 2026: 99 600 + 38 %, max 208 900), spouse split (`ektefelle_andel_prosent`), and `<naering><jordbruksfradrag>` in personal skattemelding XML (`…/landbruk/skattekort`, `/buskap/#skattekort`) | |
 | Jordbrukskonto (§ 14-82, from 2025) and tømmerkonto (§ 14-81) | Law once chosen; a deficit must go on | **Built** (2026-11-29): tax-only per-year ENK balances (`farm_tax_card`), statutory rate validation (85 % in 2025, 80 % from 2026 for jordbrukskonto; 20 % / 30 000 kr for tømmerkonto), carry-forward IB, and XML cards `<jordbruk><jordbrukskonto>` + `<skogbruk><skogOgToemmerkonto>` validated against 2025/2026 Skatteetaten XSDs | Multiple driftsenheter per ENK |
 | Næringsspesifikasjon and skattemelding for the ENK | Law (only from a program) | **Built** (2026-11-28/29): ENK næringsspesifikasjon + `skattemeldingPersonlig` with `buskap`, `jordbrukskonto`, `skogOgToemmerkonto`, and `jordbruksfradrag` | Live TT02 ENK smoke test |
-| Driftsgrenregnskap (melk, storfe, sau) | Wish | **Built** (2026-10-15): dimensions with NIBIO's driftsgrener and avdelinger, the result per driftsgren by month, carried in and out of SAF-T (rule 7) | Quantities (litres, kg, head) per line |
-| Private uttak and kår | Law (a list of uttak, bokføringsforskriften § 3-1 nr. 5; kår via a-melding, § 6-52) | **Built** for uttak (rule 8): `/private-uttak/` at the norms, VAT free on the yearly primærnæring melding | Kår needs payroll (FEATURES #14) |
+| Driftsgrenregnskap (melk, storfe, sau) | Wish | **Built** (2026-10-15 / 11-30): dimensions with NIBIO's driftsgrener and avdelinger, the result per driftsgren by month, carried in and out of SAF-T (rule 7), plus physical line quantities (litres, kg, head) under `/toll-og-mva/` (`#58`) | Key figures per cow or per decare |
+| Private uttak and kår | Law (a list of uttak, bokføringsforskriften § 3-1 nr. 5; kår via a-melding, § 6-52) | **Built**: `/private-uttak/` at the norms, VAT free on the yearly primærnæring melding (rule 8); `kår` pay code in `/lonn/` and A-melding (`#72`) | |
 | EHF in through Peppol | Law from 2030, expected now | **Built** (2026-11-25): opt-in receiving via Ademico under `/organisasjon/#efaktura` and inbox/booking on `/innkommende/` ([integrations/peppol.md](integrations/peppol.md)) | Splitting mixed-VAT supplier EHFs across multiple lines in one booking |
-| SAF-T 1.40 | Law on request | **Built**, and the opening balance and every year's vouchers are read from the old program's SAF-T files (Tripletex's farm accounts included), with a comparison for the parallel run; the documents behind them from Tripletex's printout of the vouchers (2026-10-22, all 51 of the pilot's September matched) | The documents from programs other than Tripletex (FEATURES #17) |
-| Bank reconciliation | Wish | **Built** (camt.053) | Live bank feed (FEATURES #9) |
-| Approval and payment | Wish | Nothing | FEATURES #11, #36 |
-| Backup to the farm's own OneDrive or SharePoint | Wish | Nothing | Full export (FEATURES #44). The farm's own Microsoft 365 is its choice of storage; Myntos's own archive stays in R2 `eu` |
-| Production data and analysis per driftsgren | Wish, later | The result per driftsgren only | Quantities, and key figures per cow or per decare, on the dimensions |
+| SAF-T 1.40 | Law on request | **Built**, and the opening balance and every year's vouchers are read from the old program's SAF-T files (Tripletex's farm accounts included), with a comparison for the parallel run; the documents behind them from Tripletex's printout of the vouchers (2026-10-22, all 51 of the pilot's September matched) | Printout document matching for programs other than Tripletex/Fiken |
+| Bank reconciliation | Wish | **Built**: `camt.053`, CSV, PDF, direct bank APIs, and live Open Banking / PSD2 bank feed (`#9`, [integrations/ztl.md](integrations/ztl.md)) | |
+| Approval and payment | Wish | **Built**: purchase approval flows (`/attestering/`, `#36`), ISO 20022 `pain.001` batches (`/betalinger/`, `#11`), and direct PSD2 BankID payments (`#9`) | |
+| Backup to the farm's own OneDrive or SharePoint | Wish | **Built** for manual download: complete repatriation ZIP on `/saft/` (`#44`) | Automated OneDrive / SharePoint cloud sync (`FEATURES #84`). The farm's own Microsoft 365 is its choice of storage; Myntos's own archive stays in R2 `eu` |
+| Production data and analysis per driftsgren | Wish, later | Result per driftsgren + physical line quantities (`/toll-og-mva/`) | Key figures per cow or per decare, and Kukontrollen/Dataflyt feeds |
 
 ## What the pilot's first files taught (2026-10-12)
 
@@ -462,13 +463,13 @@ account by account with Tripletex, which has it on 3041.
 
 ## Not built yet
 
-In the order the pilot will hit them: the split of input VAT on costs shared
-by the two VAT returns (rule 6; the returns themselves are built); the 2026
-takseringsregler as data when they are published (rule 8; the count is built);
-fixed assets; the
-næringsspesifikasjon with the farm cards (split by næring from the avdeling);
-jordbrukskonto; quantities per driftsgren; Dataflyt. Each is in [FEATURES.md](FEATURES.md) or
-[ROADMAP.md](ROADMAP.md) Phase L.
+Remaining gaps for farms: a settled rule for splitting input VAT on costs
+shared by two VAT returns (rule 6; the returns themselves are built), splitting
+the næringsspesifikasjon across multiple driftsenheter/næringer from avdelinger,
+key figures per cow or per decare, automated OneDrive/SharePoint backup sync
+(`FEATURES #84`), and Landbrukets Dataflyt (owner commercial decision;
+[integrations/landbrukets-dataflyt.md](integrations/landbrukets-dataflyt.md)).
+Each is tracked in [FEATURES.md](FEATURES.md) or [ROADMAP.md](ROADMAP.md) Phase L.
 
 ## Sources
 

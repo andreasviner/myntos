@@ -38,6 +38,10 @@ from myntos.domain.ledger.models import (
 # One øre. All monetary values quantize to this.
 ORE = Decimal("0.01")
 ZERO = Decimal("0.00")
+# Upper bound on Decimal base-10 exponent (10^15 ≈ 10 quadrillion NOK) so
+# downstream ``.quantize(ORE)`` and arithmetic never overflow Python's 28-digit
+# Decimal context (``decimal.InvalidOperation``) or ``Numeric(38, 2)``.
+MAX_DECIMAL_EXPONENT = 15
 
 
 class PostingError(Exception):
@@ -77,18 +81,55 @@ def quantize_money(value: Decimal) -> Decimal:
     return value.quantize(ORE, rounding=ROUND_HALF_UP)
 
 
+def validate_debit_credit_line(debit: Decimal, credit: Decimal) -> str | None:
+    """Return a Norwegian validation problem for a voucher line's debit/credit pair."""
+    for value in (debit, credit):
+        if not value.is_finite():
+            return "beløpet må være et gyldig tall"
+        if value < ZERO:
+            return "et beløp kan ikke være negativt; før det på motsatt side i stedet"
+        if value == ZERO:
+            if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+                return "beløpet må være et gyldig tall"
+            continue
+        if value.adjusted() > MAX_DECIMAL_EXPONENT:
+            return "beløpet er for stort"
+        if value.adjusted() < -2 or value != value.quantize(ORE):
+            return "beløpet har brøkdeler av et øre"
+    if debit > ZERO and credit > ZERO:
+        return "en linje har beløp enten i debet eller i kredit, ikke begge"
+    if debit == ZERO and credit == ZERO:
+        return "linjen har ikke noe beløp"
+    return None
+
+
 def _check_amount(value: object, field: str) -> Decimal:
-    """Reject anything that is not a non-negative Decimal in whole øre."""
+    """Reject anything that is not a non-negative finite Decimal in whole øre."""
     if not isinstance(value, Decimal):
         raise PostingError(f"{field} must be a Decimal, got {type(value).__name__}")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int):
         raise PostingError(f"{field} is not a finite amount: {value}")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise PostingError(f"{field} is out of range: {value}")
     if exponent < -2:
         raise PostingError(f"{field} has sub-øre precision: {value}")
     if value < 0:
         raise PostingError(f"{field} must not be negative: {value}")
     return value
+
+
+def _check_rate(rate: object, field: str = "rate") -> Decimal:
+    """Reject non-Decimal, non-finite, negative, or extreme-exponent rates."""
+    if not isinstance(rate, Decimal):
+        raise PostingError(f"{field} must be a Decimal, got {type(rate).__name__}")
+    if not rate.is_finite():
+        raise PostingError(f"{field} is not finite: {rate}")
+    if rate < 0:
+        raise PostingError(f"{field} must not be negative: {rate}")
+    if abs(rate.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise PostingError(f"{field} is out of range: {rate}")
+    return rate
 
 
 def _amount_or_zero(value: Decimal | None, field: str) -> Decimal:
@@ -136,9 +177,11 @@ def compute_tax(basis: Decimal, rate: Decimal) -> Decimal:
     not tolerated is rounding the basis itself to whole kroner first.
     """
     _check_amount(basis, "basis")
-    if rate < 0:
-        raise PostingError(f"rate must not be negative: {rate}")
-    return quantize_money(basis * rate)
+    _check_rate(rate, "rate")
+    product = basis * rate
+    if not product.is_finite() or abs(product.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise PostingError(f"computed tax is out of range: basis={basis}, rate={rate}")
+    return quantize_money(product)
 
 
 def split_gross(gross: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
@@ -156,8 +199,7 @@ def split_gross(gross: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
     trade: the cash amount is the fact, and the split has to honour it.
     """
     _check_amount(gross, "gross")
-    if rate < 0:
-        raise PostingError(f"rate must not be negative: {rate}")
+    _check_rate(rate, "rate")
     net = quantize_money(gross / (Decimal(1) + rate))
     return net, gross - net
 
@@ -186,6 +228,7 @@ def set_tax_information(
     credit = _amount_or_zero(line.credit, "line credit")
     if debit == ZERO and credit == ZERO:
         raise PostingError(f"line {line.record_id!r} has no amount to attach tax to")
+    _check_rate(rate, "tax rate")
     _check_amount(basis, "tax basis")
     _check_amount(amount, "tax amount")
 
@@ -270,12 +313,22 @@ def _validate_line_tax(line: TransactionLine, label: str) -> None:
             f"rate, basis and both tax amounts are all mandatory"
         )
     # mypy: the None case is excluded above.
+    assert line.tax_rate is not None  # noqa: S101
     assert line.tax_base is not None  # noqa: S101
     assert line.debit_tax_amount is not None  # noqa: S101
     assert line.credit_tax_amount is not None  # noqa: S101
+    if (
+        not isinstance(line.tax_rate, Decimal)
+        or not line.tax_rate.is_finite()
+        or line.tax_rate < ZERO
+        or abs(line.tax_rate.adjusted()) > MAX_DECIMAL_EXPONENT
+    ):
+        raise PostingError(f"{label} tax_rate must be a non-negative finite Decimal")
     _check_amount(line.tax_base, f"{label} tax_base")
-    _check_amount(line.debit_tax_amount, f"{label} debit_tax_amount")
-    _check_amount(line.credit_tax_amount, f"{label} credit_tax_amount")
+    debit_tax = _check_amount(line.debit_tax_amount, f"{label} debit_tax_amount")
+    credit_tax = _check_amount(line.credit_tax_amount, f"{label} credit_tax_amount")
+    if debit_tax > ZERO and credit_tax > ZERO:
+        raise PostingError(f"{label} carries both debit and credit tax amounts")
 
 
 def _dimension_of(allocation: TransactionLineAnalysis) -> object:
@@ -367,7 +420,7 @@ def build_reversal(
         period=period,
         transaction_date=transaction.transaction_date,
         gl_posting_date=gl_posting_date,
-        description=description or f"Reversering av {transaction.transaction_id}",
+        description=(description or f"Reversering av {transaction.transaction_id}")[:255],
         voucher_type=transaction.voucher_type,
         source_document_id=transaction.source_document_id,
     )
@@ -409,24 +462,25 @@ def _reverse_line(line: TransactionLine) -> TransactionLine:
         # 2400 back onto the same supplier invoice so it becomes open again.
         settles_supplier_invoice_pk=line.settles_supplier_invoice_pk,
     )
-    # Copy the relationships too, and only when they are actually set: on a
-    # transaction that has not been flushed the foreign key columns are still
-    # None, and copying only the ids would silently drop the account and tax
-    # code while keeping the amounts. Assigning None unconditionally would be
-    # just as wrong the other way: it would null out a loaded FK.
-    if line.account is not None:
-        reversed_line.account = line.account
-    if line.tax_code is not None:
-        reversed_line.tax_code = line.tax_code
-    # The counterparty too: a reversal that dropped it would leave the
-    # customer's or supplier's sub-ledger permanently overstated, and reading
-    # the reversal back would try to lazy-load the relationship on an async
-    # session, which raises.
-    if line.party is not None:
-        reversed_line.party = line.party
+    # Copy already-loaded relationships without triggering lazy loads on async
+    # sessions: on an unflushed line the FK columns are still None and the
+    # relationship object lives in __dict__; on a flushed line without eager
+    # loading, touching line.account/tax_code/party directly would raise
+    # MissingGreenlet.
+    account = line.__dict__.get("account")
+    if account is not None:
+        reversed_line.account = account
+    tax_code = line.__dict__.get("tax_code")
+    if tax_code is not None:
+        reversed_line.tax_code = tax_code
+    party = line.__dict__.get("party")
+    if party is not None:
+        reversed_line.party = party
     # Dimension allocations are part of the entry; a reversal that omits them
     # leaves the department or project reporting permanently overstated.
-    reversed_line.analysis = [_copy_allocation(a) for a in line.analysis]
+    analysis = line.__dict__.get("analysis")
+    if analysis:
+        reversed_line.analysis = [_copy_allocation(a) for a in analysis]
     return reversed_line
 
 

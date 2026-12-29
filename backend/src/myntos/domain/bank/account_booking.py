@@ -79,6 +79,10 @@ async def ensure_eligible_account(
     segments: frozenset[str],
 ) -> Account:
     """Validate ``account_number`` for direct booking, auto-seeding eligible NS 4102 seeds."""
+    if "\x00" in account_number:
+        raise AccountNotFoundError(
+            f"kontoplanen har ingen konto {account_number.replace(chr(0), '')}"
+        )
     if account_number in kontoplan.LOCKED_ACCOUNTS:
         raise InvalidAccountNumberError(
             f"konto {account_number} brukes av {brand_name()} selv og kan ikke velges for et bilag"
@@ -141,6 +145,10 @@ async def resolve_bank_booking_target(
     """Resolve ``(type_code, account_number, tax_code)`` for booking a bank statement line."""
     cleaned_type = (type_code or "").strip() or None
     cleaned_account = (account_number or "").strip() or None
+    if cleaned_account is not None and "\x00" in cleaned_account:
+        raise AccountNotFoundError(
+            f"kontoplanen har ingen konto {cleaned_account.replace(chr(0), '')}"
+        )
     segments = landbruk.segments_for(company)
 
     if cleaned_type is not None:

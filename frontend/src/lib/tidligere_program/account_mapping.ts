@@ -21,8 +21,9 @@ import {
   type SaftMoveReview,
   type SaftSourceAccount,
 } from '../api';
-import { setStatus } from '../dom';
+import { createNode as node, setStatus } from '../dom';
 import { kontonummer, kroner } from '../format';
+import { tag as makeTag } from './import_review';
 import {
   bankCollisionGroups,
   buildMappingPayload,
@@ -53,23 +54,6 @@ export interface RenderAccountMappingOptions {
 
 type TableScope = 'bank' | 'other' | 'all';
 type AllFilterKind = 'all' | 'changed' | 'new' | 'locked';
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
-}
-
-function makeTag(text: string, tone?: 'accent' | 'gold'): HTMLSpanElement {
-  const made = node('span', text, 'tag');
-  if (tone !== undefined) made.dataset.tone = tone;
-  return made;
-}
 
 function lockBadgeLabel(reason: SaftSourceAccount['locked_reason']): string | null {
   if (reason === 'reskontro') return 'Låst · Reskontro';
@@ -369,24 +353,29 @@ export function renderAccountMappingSection(
   });
 
   saveBtn.addEventListener('click', () => {
-    if (saving) return;
+    if (!mayEdit || saving) return;
     saving = true;
     saveBtn.disabled = true;
     cancelBtn.disabled = true;
     saveBtn.textContent = 'Oppdaterer …';
     setStatus(saveStatus, '');
     const payload = buildMappingPayload(accounts, draft, kontoplanByNumber ?? undefined);
-    void onSave(payload).catch((error: unknown) => {
-      saving = false;
-      saveBtn.disabled = false;
-      cancelBtn.disabled = false;
-      saveBtn.textContent = 'Oppdater gjennomgang';
-      setStatus(
-        saveStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke oppdatert kontokoblingen.',
-        'error',
-      );
-    });
+    void onSave(payload)
+      .catch((error: unknown) => {
+        setStatus(
+          saveStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke oppdatert kontokoblingen.',
+          'error',
+        );
+      })
+      .finally(() => {
+        saving = false;
+        if (saveBtn.isConnected) {
+          saveBtn.disabled = false;
+          cancelBtn.disabled = false;
+          saveBtn.textContent = 'Oppdater gjennomgang';
+        }
+      });
   });
 
   // --- Table rendering helpers ----------------------------------------------

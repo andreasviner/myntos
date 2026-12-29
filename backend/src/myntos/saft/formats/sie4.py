@@ -17,7 +17,6 @@ review and atomic posting pipeline (:mod:`myntos.saft.move`).
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from decimal import Decimal
 
@@ -46,7 +45,7 @@ from myntos.saft.reader import (
 def is_sie4(raw: bytes) -> bool:
     """Whether ``raw`` begins with standard SIE header records (``#FLAGGA``, ``#SIETYP``, ...)."""
     head = raw[:4096]
-    if head.startswith((b"%PDF", b"PK\x03\x04", b"<")):
+    if b"\x00" in head or head.startswith((b"%PDF", b"PK\x03\x04", b"<")):
         return False
     text = head.decode("latin-1", errors="ignore").lstrip("\ufeff \t\r\n")
     return text.startswith("#FLAGGA") or (
@@ -153,9 +152,17 @@ def parse_sie4(
     company_name: str,
 ) -> list[SaftEntries]:
     """Parse a SIE1-4 file into :class:`~myntos.saft.reader.SaftEntries`."""
+    if b"\x00" in raw:
+        raise InvalidSaftFileError(
+            "SIE4-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     if not is_sie4(raw):
         raise InvalidSaftFileError("filen er ikke en gyldig SIE4-fil (mangler #FLAGGA)")
     text = _decode_sie(raw)
+    if "\x00" in text:
+        raise InvalidSaftFileError(
+            "SIE4-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
 
     program: str | None = None
     fnamn: str | None = None
@@ -189,16 +196,14 @@ def parse_sie4(
         tag = tokens[0].upper()
 
         if tag == "#PROGRAM" and len(tokens) >= 2:
-            program = " ".join(tokens[1:]).strip()
+            program = " ".join(tokens[1:]).strip()[:255]
         elif tag == "#SIETYP" and len(tokens) >= 2:
             sietyp = tokens[1]
         elif tag == "#FNAMN" and len(tokens) >= 2:
-            fnamn = tokens[1]
+            fnamn = tokens[1][:255]
         elif tag == "#ORGNR" and len(tokens) >= 2:
-            # Only treat as Norwegian orgnr when it has exactly 9 digits; Swedish orgnrs have 10.
-            digits = re.sub(r"\D", "", tokens[1])
-            if len(digits) == 9:
-                file_orgnr = digits
+            # Only treat as Norwegian orgnr when it has exactly 9 ASCII digits; Swedish have 10.
+            file_orgnr = clean_orgnr(tokens[1]) or file_orgnr
         elif tag == "#RAR" and len(tokens) >= 4:
             try:
                 yr_idx = int(tokens[1])
@@ -394,7 +399,12 @@ def parse_sie4(
 
 def sniff_sie4_metadata(raw: bytes) -> dict[str, str | int | None]:
     """Quick header metadata scan for auto-detection (program, orgnr, year, sietyp)."""
-    text = _decode_sie(raw[:16384])
+    sample = raw[:16384]
+    if b"\x00" in sample:
+        return {"program": None, "orgnr": None, "year": None, "sietyp": None}
+    text = _decode_sie(sample)
+    if "\x00" in text:
+        return {"program": None, "orgnr": None, "year": None, "sietyp": None}
     program: str | None = None
     orgnr: str | None = None
     year: int | None = None
@@ -412,9 +422,7 @@ def sniff_sie4_metadata(raw: bytes) -> dict[str, str | int | None]:
         elif tag == "#SIETYP" and len(tokens) >= 2:
             sietyp = tokens[1]
         elif tag == "#ORGNR" and len(tokens) >= 2:
-            digits = re.sub(r"\D", "", tokens[1])
-            if len(digits) == 9:
-                orgnr = digits
+            orgnr = clean_orgnr(tokens[1]) or orgnr
         elif tag == "#RAR" and len(tokens) >= 4 and tokens[1] == "0":
             d = parse_date(tokens[2])
             if d is not None:

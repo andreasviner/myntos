@@ -22,6 +22,7 @@ from myntos.api.deps import (
     clear_session_cookie,
 )
 from myntos.api.v1 import account_profile
+from myntos.api.v1.account_profile import lock_live_user_and_session as _lock_live_user_and_session
 from myntos.api.v1.account_schemas import (
     AccountPreferencesRequest,
     AccountPreferencesResponse,
@@ -39,9 +40,7 @@ from myntos.api.v1.account_schemas import (
     TotpRecoveryCodesResponse,
     TotpSetupResponse,
     TotpStatusResponse,
-    UpdateUnconfirmedEmailRequest,
 )
-from myntos.api.v1.auth import UserResponse, build_user_response, verification_message
 from myntos.auth import idempotency
 from myntos.auth.devices import describe_device
 from myntos.auth.oidc.providers import LABELS
@@ -65,15 +64,16 @@ from myntos.domain.identity import (
 )
 from myntos.domain.identity.account_mail import security_event_mail, switch_to_email_mail
 from myntos.domain.identity.errors import (
-    AccountMailRateLimitedError,
     EmailDeliveryUnavailableError,
     PermissionDeniedError,
+    SessionNotFoundError,
 )
 from myntos.domain.identity.favorites import (
     parse_favorite_nav_paths,
     serialize_favorite_nav_paths,
 )
 from myntos.domain.identity.models import IdentityProvider, User
+from myntos.domain.identity.service.common import is_valid_pg_int32
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +124,7 @@ async def update_preferences(
     payload: AccountPreferencesRequest,
     request: Request,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
 ) -> AccountPreferencesResponse:
     """Update the signed-in person's account preferences (language, booking mode).
@@ -145,24 +146,27 @@ async def update_preferences(
             "sikkerhets- og varselinnstillinger må endres i Myntos, "
             "ikke fra ansatt- eller timelisteportalen."
         )
+    locked_user, _ = await _lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
     if payload.preferred_language is not None:
-        user.preferred_language = payload.preferred_language
+        locked_user.preferred_language = payload.preferred_language
     if payload.hide_agent_invite_warning is not None:
-        user.hide_agent_invite_warning = payload.hide_agent_invite_warning
+        locked_user.hide_agent_invite_warning = payload.hide_agent_invite_warning
     if payload.hide_psd2_payment_fee_confirm is not None:
-        user.hide_psd2_payment_fee_confirm = payload.hide_psd2_payment_fee_confirm
+        locked_user.hide_psd2_payment_fee_confirm = payload.hide_psd2_payment_fee_confirm
     if payload.mottak_direct_account is not None:
-        user.mottak_direct_account = payload.mottak_direct_account
+        locked_user.mottak_direct_account = payload.mottak_direct_account
     if payload.favorite_nav_paths is not None:
-        user.favorite_nav_paths = serialize_favorite_nav_paths(payload.favorite_nav_paths)
+        locked_user.favorite_nav_paths = serialize_favorite_nav_paths(payload.favorite_nav_paths)
     await db.flush()
-    return AccountPreferencesResponse(
-        preferred_language=normalize_language(user.preferred_language),
-        hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
-        hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
-        mottak_direct_account=bool(user.mottak_direct_account),
-        favorite_nav_paths=parse_favorite_nav_paths(user.favorite_nav_paths),
+    response = AccountPreferencesResponse(
+        preferred_language=normalize_language(locked_user.preferred_language),
+        hide_agent_invite_warning=bool(locked_user.hide_agent_invite_warning),
+        hide_psd2_payment_fee_confirm=bool(locked_user.hide_psd2_payment_fee_confirm),
+        mottak_direct_account=bool(locked_user.mottak_direct_account),
+        favorite_nav_paths=parse_favorite_nav_paths(locked_user.favorite_nav_paths),
     )
+    await db.commit()
+    return response
 
 
 @router.get("/sessions")
@@ -201,26 +205,41 @@ async def end_session(
     Refusals: 404 ``session_not_found`` for unknown or another user's session id.
     Browser sessions only; closed to API keys.
     """
-    target = await get_own_session(db, user_id=user.id, session_id=session_id)
+    locked_user, live_session = await _lock_live_user_and_session(
+        db, user_id=user.id, session_id=session.id
+    )
+    if not is_valid_pg_int32(session_id):
+        raise SessionNotFoundError("fant ingen slik innlogging")
+    target = await get_own_session(db, user_id=locked_user.id, session_id=session_id)
     revoke_session(target)
-    if target.id == session.id:
+    if target.id == live_session.id:
         clear_session_cookie(response)
     await db.commit()
 
 
 @router.post("/sessions/revoke-others", status_code=status.HTTP_204_NO_CONTENT)
 async def end_other_sessions(user: CurrentUser, session: CurrentSession, db: DbSession) -> None:
-    """Sign out everywhere except here, and cancel any pending email-change links.
+    """Sign out everywhere except here, and cancel pending credential-change links.
 
     The one in hand is spared because the person pressing the button is the
     one who should still be signed in afterwards; "everywhere including here"
-    is the sign-out button followed by this one. Retiring pending email-change
-    tokens ensures that a passwordless account (Google/Microsoft/Apple) acting
-    on an email-change alert also neutralises any link started from a hijacked
+    is the sign-out button followed by this one. Retiring pending email-change,
+    password-reset, and switch-to-email links ensures that BankID and
+    passwordless accounts (which have no password to change) acting on a
+    security alert neutralise any credential link started from a hijacked
     device.
     """
-    await revoke_all_sessions(db, user.id, except_session_id=session.id)
-    await email_tokens.retire_pending_email_changes(db, user.id)
+    locked_user, live_session = await _lock_live_user_and_session(
+        db, user_id=user.id, session_id=session.id
+    )
+    await revoke_all_sessions(db, locked_user.id, except_session_id=live_session.id)
+    await email_tokens.retire_pending_credential_links(db, locked_user.id)
+    await service.revoke_unconfirmed_totp(db, locked_user.id)
+    await service.revoke_pending_login_challenges(db, locked_user.id)
+    await service.revoke_pending_oauth_attempts(db, locked_user.id)
+    await service.revoke_pending_oauth_codes(db, locked_user.id)
+    await service.revoke_pending_government_attempts(db, locked_user.id)
+    await idempotency.purge_for_user(db, user_id=locked_user.id)
     await db.commit()
 
 
@@ -245,7 +264,14 @@ async def identities(user: CurrentUser, db: DbSession) -> list[IdentityInfo]:
 
 
 @router.delete("/identities/{provider}", status_code=status.HTTP_204_NO_CONTENT)
-async def unlink_identity(provider: IdentityProvider, user: CurrentUser, db: DbSession) -> None:
+async def unlink_identity(
+    provider: IdentityProvider,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+) -> None:
     """Stop letting a provider sign in to this account.
 
     Refused with 409 ``last_sign_in_method`` when it is the only way in left,
@@ -255,12 +281,22 @@ async def unlink_identity(provider: IdentityProvider, user: CurrentUser, db: DbS
     are the person's own, on their own devices, and the session list beside
     this is where to end them.
     """
-    await service.unlink_provider(db, user, provider)
+    locked_user, _ = await _lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    await service.unlink_provider(db, locked_user, provider)
+    label = LABELS[provider]
+    _notify_security_event(
+        background,
+        post,
+        locked_user,
+        event_nb=f"innlogging med {label} ble fjernet fra kontoen",
+        event_en=f"{label} sign-in was removed from your account",
+    )
+    await db.commit()
 
 
 @router.post("/switch-to-email", status_code=status.HTTP_202_ACCEPTED)
 async def switch_to_email(
-    user: CurrentUser, db: DbSession, post: OutgoingMail
+    user: CurrentUser, session: CurrentSession, db: DbSession, post: OutgoingMail
 ) -> SwitchToEmailResponse:
     """Mail a BankID account the link that moves it to e-mail and password.
 
@@ -280,74 +316,24 @@ async def switch_to_email(
     """
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
-    link = await email_tokens.request_switch_to_email(db, user)
+    locked_user, _ = await _lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    link = await email_tokens.request_switch_to_email(db, locked_user)
+    target_email = link.user.email
+    target_name = link.user.full_name
+    target_lang = normalize_language(link.user.preferred_language)
     await db.commit()
     settings = get_settings()
     delivery = await post.send(
         switch_to_email_mail(
-            to=user.email,
-            full_name=user.full_name,
+            to=target_email,
+            full_name=target_name,
             # In the fragment, as every mailed link is: see auth._frontend_link.
             url=f"{settings.frontend_base_url.rstrip('/')}/bytt-til-epost/#token={link.token}",
             minutes=settings.password_reset_lifetime_minutes,
-            language=normalize_language(user.preferred_language),
+            language=target_lang,
         )
     )
-    return SwitchToEmailResponse(sent=delivery.sent, email=user.email)
-
-
-@router.put(
-    "/email",
-    status_code=status.HTTP_200_OK,
-    summary="Update unconfirmed email address on a BankID account",
-)
-async def update_unconfirmed_email(
-    payload: UpdateUnconfirmedEmailRequest,
-    user: CurrentUser,
-    db: DbSession,
-    post: OutgoingMail,
-    background: BackgroundTasks,
-) -> UserResponse:
-    """Set or replace an unconfirmed email address on a BankID account («Endre e-postadresse»).
-
-    Intended for BankID accounts whose email address has never been confirmed
-    (for example after a typo at signup, or after the real owner of a mistyped
-    address released it via ``POST /api/v1/auth/email/release``, leaving
-    ``email_released: true``).
-
-    Validates and normalises ``email``, ensures no other account holds it,
-    retires any open email tokens for the account, and leaves ``email_verified``
-    false. When outgoing mail is configured and the address changed, queues a
-    fresh confirmation link to the new address in the background (within the
-    hourly mail limit) so the user can confirm it right away. Browser sessions
-    only; closed to API keys (403 ``not_for_agent_keys``).
-
-    Refusals:
-
-    - 409 ``email_already_verified``: the account's email address is already
-      confirmed and cannot be changed through this endpoint.
-    - 404 ``identity_not_found``: only BankID accounts with an unconfirmed
-      email address may update their address here.
-    - 409 ``email_already_registered``: another account already uses ``email``.
-    - 422 ``invalid_email``: ``email`` is empty or syntactically invalid
-      (including reserved ``.invalid`` placeholder domains).
-    """
-    previous_email = user.email
-    updated = await email_tokens.update_unconfirmed_bankid_email(db, user, new_email=payload.email)
-    if post.configured and updated.email != previous_email:
-        try:
-            link = await email_tokens.issue_verification_link(db, updated)
-        except AccountMailRateLimitedError:
-            # Keep the corrected address saved even if the hourly mail cap was
-            # already spent; the user can request a new confirmation link later.
-            pass
-        else:
-            background.add_task(
-                _send_quietly, post, verification_message(link), context="verification"
-            )
-    body = await build_user_response(db, updated)
-    await db.commit()
-    return body
+    return SwitchToEmailResponse(sent=delivery.sent, email=target_email)
 
 
 @router.get("/erasure")
@@ -499,13 +485,21 @@ async def totp_confirm(
     returns 8 single-use recovery codes once (stored only as SHA-256 hashes).
     Closed to agent keys.
     """
-    codes = await totp_service.confirm_setup(db, user, code=payload.code)
-    session.mfa_verified_at = utc_now()
-    await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    locked_user, live_session = await _lock_live_user_and_session(
+        db, user_id=user.id, session_id=session.id
+    )
+    codes = await totp_service.confirm_setup(db, locked_user, code=payload.code)
+    live_session.mfa_verified_at = utc_now()
+    await revoke_all_sessions(db, locked_user.id, except_session_id=live_session.id)
+    await service.revoke_pending_login_challenges(db, locked_user.id)
+    await service.revoke_pending_oauth_attempts(db, locked_user.id)
+    await service.revoke_pending_oauth_codes(db, locked_user.id)
+    await service.revoke_pending_government_attempts(db, locked_user.id)
+    await idempotency.purge_for_user(db, user_id=locked_user.id)
     _notify_security_event(
         background,
         post,
-        user,
+        locked_user,
         event_nb="tofaktorautentisering (TOTP) ble slått på",
         event_en="two-factor authentication (TOTP) was enabled",
     )
@@ -531,6 +525,11 @@ async def totp_regenerate_recovery_codes(
         db, user, password=payload.password, code=payload.code, session=session
     )
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    await service.revoke_pending_login_challenges(db, user.id)
+    await service.revoke_pending_oauth_attempts(db, user.id)
+    await service.revoke_pending_oauth_codes(db, user.id)
+    await service.revoke_pending_government_attempts(db, user.id)
+    await idempotency.purge_for_user(db, user_id=user.id)
     _notify_security_event(
         background,
         post,
@@ -559,7 +558,16 @@ async def totp_disable(
     await totp_service.disable_totp(
         db, user, password=payload.password, code=payload.code, session=session
     )
+    # Clear TOTP-derived MFA verification on the current session so disabling
+    # TOTP never leaves a password/TOTP session marked MFA-verified if another
+    # factor (such as an unused passkey) exists on the account.
+    if session.auth_method not in {"passkey", "bankid"}:
+        session.mfa_verified_at = None
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    await service.revoke_pending_login_challenges(db, user.id)
+    await service.revoke_pending_oauth_attempts(db, user.id)
+    await service.revoke_pending_oauth_codes(db, user.id)
+    await service.revoke_pending_government_attempts(db, user.id)
     await idempotency.purge_for_user(db, user_id=user.id)
     _notify_security_event(
         background,
@@ -661,6 +669,7 @@ async def enroll_biometric_device(
 async def revoke_biometric_device(
     device_id: int,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
@@ -674,11 +683,12 @@ async def revoke_biometric_device(
     Refusals: 404 ``biometric_device_not_found`` for an unknown, already-revoked,
     or another user's device id. Human sessions only; closed to API keys.
     """
-    await biometric_service.revoke_device(db, user_id=user.id, device_id=device_id)
+    locked_user, _ = await _lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    await biometric_service.revoke_device(db, user_id=locked_user.id, device_id=device_id)
     _notify_security_event(
         background,
         post,
-        user,
+        locked_user,
         event_nb="en mobilenhet med biometri ble fjernet",
         event_en="a biometric mobile device was revoked",
     )
@@ -688,12 +698,24 @@ async def revoke_biometric_device(
 @router.post("/devices/revoke-all", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_all_biometric_devices(
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
 ) -> None:
     """Revoke every enrolled mobile biometric device on the caller's account.
 
     Useful after losing a phone or changing security posture. Human sessions
     only; closed to API keys.
     """
-    await biometric_service.revoke_all_devices(db, user.id)
+    locked_user, _ = await _lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    revoked_count = await biometric_service.revoke_all_devices(db, locked_user.id)
+    if revoked_count > 0:
+        _notify_security_event(
+            background,
+            post,
+            locked_user,
+            event_nb="alle mobilenheter med biometri ble fjernet",
+            event_en="all biometric mobile devices were revoked",
+        )
     await db.commit()

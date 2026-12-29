@@ -38,7 +38,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
 from sqlalchemy import func, select
@@ -57,6 +57,15 @@ from myntos.domain.ledger.models import (
 )
 
 ZERO = Decimal("0.00")
+
+
+def _to_decimal(value: object) -> Decimal:
+    """Coerce a SQL aggregate value (Decimal, int, or SQLite float) to exact øre."""
+    if value is None:
+        return ZERO
+    raw = value if isinstance(value, Decimal) else Decimal(str(value))
+    quantized = raw.quantize(ZERO, rounding=ROUND_HALF_UP)
+    return ZERO if quantized == ZERO else quantized
 
 
 class Side(StrEnum):
@@ -354,10 +363,15 @@ async def every_year(db: AsyncSession, *, company: Company) -> list[YearFigures]
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
-        .where(Journal.company_id == company.id, Transaction.posted_at.is_not(None))
+        .join(Account, Account.id == TransactionLine.account_id)
+        .where(
+            Journal.company_id == company.id,
+            Account.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+        )
         .group_by(Transaction.financial_year, TransactionLine.account_id)
     ):
-        movements[int(year)][account_id] = Decimal(str(debit)) - Decimal(str(credit))
+        movements[int(year)][account_id] = _to_decimal(debit) - _to_decimal(credit)
     counts: dict[int, tuple[int, date | None]] = {
         int(year): (int(count), last)
         for year, count, last in await db.execute(
@@ -470,8 +484,10 @@ async def for_period(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Journal.journal_id != OPENING_JOURNAL_ID,
             Transaction.transaction_date >= start_date,
@@ -479,7 +495,7 @@ async def for_period(
         )
         .group_by(TransactionLine.account_id)
     ):
-        period_movements[account_id] = Decimal(str(debit)) - Decimal(str(credit))
+        period_movements[account_id] = _to_decimal(debit) - _to_decimal(credit)
 
     cumulative_movements: dict[int, Decimal] = {}
     for account_id, debit, credit in await db.execute(
@@ -490,14 +506,16 @@ async def for_period(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Transaction.transaction_date <= end_date,
         )
         .group_by(TransactionLine.account_id)
     ):
-        cumulative_movements[account_id] = Decimal(str(debit)) - Decimal(str(credit))
+        cumulative_movements[account_id] = _to_decimal(debit) - _to_decimal(credit)
 
     count_raw, last_entry = (
         await db.execute(

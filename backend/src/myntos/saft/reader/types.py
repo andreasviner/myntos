@@ -32,6 +32,10 @@ MAX_DOCUMENT_BYTES = 1024 * 1024 * 1024
 #: past what one request should post; such a move is made a period at a time.
 MAX_LINES = 300_000
 
+#: The most ``<Transaction>`` blocks one file may carry (guards against
+#: adversarial ZIPs packed with millions of line-less ``<Transaction>`` tags).
+MAX_TRANSACTIONS = 150_000
+
 #: The highest split-part total treated as a Skatteetaten multi-part suffix.
 #: Altinn's RF-1363 allows at most 10 attachments, so 50 gives generous headroom
 #: for unusually large exports while rejecting 4-digit years (``2024``),

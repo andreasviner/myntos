@@ -23,7 +23,7 @@ exact date and amount and reconciles the line in one step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The supplier invoice is already registered under «Leverandørfakturaer»
   (`https://myntos.no/leverandorfaktura/`) and is still open («Ubetalt»,
   «Delvis betalt» or «Forfalt»).
@@ -51,7 +51,7 @@ supplier invoice, or the cost and VAT would be counted twice.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No supplier invoice suggestion appears | The bill was not registered yet, was already marked paid, or its amount is lower than the bank line | Check «Leverandørfakturaer»; if the payment was already registered by hand, press «Bekreft» on the suggested payment voucher instead |
-| «beløpet (…) er høyere enn det som står igjen …» | The bank line is larger than the open balance on that invoice (for instance one batch payment covering two bills) | Register each invoice's payment under «Leverandørfakturaer» instead |
+| «beløpet (…) er høyere enn det som står igjen …» | The bank line is larger than the open balance on that invoice (for instance one batch payment covering two bills) | Press «Flere valg» → «Fordel på flere fakturaer» on the bank line ([Match one bank line to multiple invoices](https://myntos.no/llms/help/bank/match-one-bank-line-to-multiple-invoices.md)), or register each invoice's payment under «Leverandørfakturaer» |
 | «Vi fikk ikke ført betalingen.» | Something went wrong and nothing was posted | Reload the page and try again |
 
 ## Good to know

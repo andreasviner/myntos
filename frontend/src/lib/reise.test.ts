@@ -17,6 +17,7 @@ import {
   defaultRatesForYear,
   diettTypeLabel,
   estimateDiett,
+  estimateForeignOutlayNok,
   estimateKjoring,
   estimateNattillegg,
   estimateUtlegg,
@@ -34,12 +35,35 @@ import {
 } from './reise';
 
 describe('integer øre helpers', () => {
-  it('converts decimal strings to øre and back without float drift', () => {
+  it('converts decimal strings to øre and back without float drift or -0', () => {
     expect(decimalToOre('3.50')).toBe(350);
     expect(decimalToOre('5,30')).toBe(530);
     expect(decimalToOre('1012')).toBe(101200);
+    expect(Object.is(decimalToOre('-0.00'), 0)).toBe(true);
     expect(oreToDecimal(350)).toBe('3.50');
     expect(oreToDecimal(0)).toBe('0.00');
+    expect(formatKm('-0.00')).toBe('0 km');
+  });
+
+  it('converts foreign outlays to NOK with exact BigInt half-up rounding', () => {
+    expect(estimateForeignOutlayNok('100.00', '11.452500')).toMatchObject({
+      gross: '1145.25',
+      taxFree: '1145.25',
+      taxable: '0.00',
+    });
+    // 1.00 * 10.005 = 10.005 -> half-up = 10.01 (IEEE-754 float gives 10.00)
+    expect(estimateForeignOutlayNok('1.00', '10.005')).toMatchObject({
+      gross: '10.01',
+      taxFree: '10.01',
+      taxable: '0.00',
+    });
+    expect(estimateForeignOutlayNok('-50', '11.5').gross).toBe('0.00');
+    expect(estimateForeignOutlayNok('100', '0').gross).toBe('0.00');
+    expect(decimalToOre('99999999999999999999')).toBe(0);
+    expect(oreToDecimal(Number.POSITIVE_INFINITY)).toBe('0.00');
+    expect(estimateKjoring({ km: '99999999999999999', scheme: 'statens_sats' }).gross).toBe('0.00');
+    expect(estimateForeignOutlayNok('99999999999999999', '100').gross).toBe('0.00');
+    expect(estimateNattillegg(Number.MAX_SAFE_INTEGER).gross).toBe('0.00');
   });
 });
 

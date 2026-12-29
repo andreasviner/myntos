@@ -17,6 +17,7 @@ from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.mva import elsewhere, reconciliation, service
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
+from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.errors import MeldingNotBuildableError
 from myntos.domain.mva.melding import Melding
 from myntos.integrations.skatteetaten import mva_lookup
@@ -75,8 +76,8 @@ async def overview(
     - ``termin``: its number within the year (1 to 6 when two-monthly), which
       is what every other MVA route takes; ``label`` is how a person reads it
       («5. termin 2026 (september-oktober)»).
-    - ``deadline``: the last day to file and to pay. Moved off weekends, not
-      off public holidays, so it is never later than the real one.
+    - ``deadline``: the last day to file and to pay, moved off weekends and
+      official Norwegian public holidays to the next Norwegian business day.
     - ``is_over``: whether the period has ended. A melding can only be filed
       from the day after.
     - ``fastsatt_merverdiavgift``: what the books say the period comes to now,
@@ -242,26 +243,25 @@ async def _apply_settings_update(
     payload: SettingsPayload, context: CurrentCompany, db: DbSession
 ) -> SettingsResponse:
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    require_company_orgnr(context.company, feature="MVA-innstillinger")
-    setup = await naering_module.load(db, context.company)
+    company = await naering_module.lock_company(db, context.company)
+    require_company_orgnr(company, feature="MVA-innstillinger")
+    setup = await naering_module.load(db, company)
     if payload.category is not None:
-        await naering_module.guard_main_category(db, context.company, payload.category)
+        await naering_module.guard_main_category(db, company, payload.category)
     chosen_category, chosen_period = service.resolve_settings(
-        context.company, period_type=payload.period_type, category=payload.category
+        company, period_type=payload.period_type, category=payload.category
     )
     await naering_module.guard_period_type(
         db,
-        context.company,
+        company,
         new_period_type=chosen_period,
         category=chosen_category,
         is_split=setup.is_split,
         current_year=_today().year,
     )
-    service.update_settings(
-        context.company, period_type=payload.period_type, category=payload.category
-    )
+    service.update_settings(company, period_type=payload.period_type, category=payload.category)
     await db.flush()
-    return await _settings_response(db, context.company)
+    return await _settings_response(db, company)
 
 
 @router.patch(
@@ -460,7 +460,13 @@ async def period(
         melding: Melding | None = await service.build_melding(db, company, period_, chosen, setup)
     except MeldingNotBuildableError:
         melding = None
-    balances = await service.vat_balances(db, company, period_, include_settlement=False)
+    balances = await service.vat_balances(
+        db,
+        company,
+        period_,
+        include_settlement=False,
+        exclude_closed_omvendt=(chosen.category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT),
+    )
     filings = await service.filings_for(db, company, period_, chosen, setup)
     filed = service.latest_filed(filings)
     marked = service.standing_elsewhere(filings)
@@ -523,7 +529,7 @@ async def period(
         fastsatt_merverdiavgift=fastsatt,
         reconciliation=ReconciliationResponse(
             output_account=balances.output,
-            input_account=balances.input,
+            input_account=balances.input + balances.import_input,
             difference=balances.net - reconciled,
         ),
         blockers=_blockers(

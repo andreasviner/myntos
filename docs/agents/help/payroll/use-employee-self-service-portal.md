@@ -28,8 +28,8 @@ Any signed-in company member, including someone invited with the zero-books **«
 ## Before they start
 
 - They must be signed in as a member of the company (the zero-books «Ansatt»
-  role, «Leser», «Medlem», «Administrator», or «Eier» all work).
-- A payroll administrator («Medlem», «Administrator» or «Eier») must first link
+  role, «Leser», «Medlem», «Regnskapsfører», «Administrator», or «Eier» all work).
+- A payroll administrator («Medlem», «Regnskapsfører», «Administrator» or «Eier») must first link
   their user account to their employee card under «Lønn»
   (`https://myntos.no/lonn/`) → «Ansatte og skattekort» → «Koble bruker».
 

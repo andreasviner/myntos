@@ -1,6 +1,6 @@
 ---
 title: End the books when the company is dissolved
-description: How an owner or administrator ends a dissolved aksjeselskap's books on its last day on the Årsavslutning page in Myntos («Er selskapet oppløst?», «Avslutt regnskapet ved oppløsningen»), so the last year can be closed at once and its tax return sent early as a forhåndsfastsetting. Use when someone says the company has been wound up, dissolved, liquidated or deleted (oppløst, avviklet, slettet) and asks what to do with the books.
+description: How a regnskapsfører, administrator or owner ends a dissolved aksjeselskap's books on its last day on the Årsavslutning page in Myntos («Er selskapet oppløst?», «Avslutt regnskapet ved oppløsningen»), so the last year can be closed at once and its tax return sent early as a forhåndsfastsetting. Use when someone says the company has been wound up, dissolved, liquidated or deleted (oppløst, avviklet, slettet) and asks what to do with the books.
 pages: /arsavslutning/
 skill: myntos-arsavslutning
 ---
@@ -24,7 +24,7 @@ after. Nothing can be posted after the day, and no new year is opened.
 
 ## Before they start
 
-- The role «Administrator» or «Eier».
+- The role «Regnskapsfører», «Administrator» or «Eier».
 - Everything that happened in the company is posted, **including the payout
   to the shareholders**, usually as a manual voucher (debit the equity,
   credit the bank):
@@ -63,7 +63,7 @@ after. Nothing can be posted after the day, and no new year is opened.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| The card «Oppløsning» is not there | The year shown is closed, a later year exists, or their role is «Medlem» or «Leser» | Go to the latest open year; ask an «Administrator» or «Eier» |
+| The card «Oppløsning» is not there | The year shown is closed, a later year exists, or their role is «Medlem», «Leser» or «Revisor» | Go to the latest open year; ask a «Regnskapsfører», «Administrator» or «Eier» |
 | «Velg siste dag i regnskapet.» / «Bekreft at selskapet er oppløst.» | The date or the tick is missing | Fill in both |
 | «… bilag er datert etter …, det første …. Regnskapet kan ikke slutte før det siste som er ført» | Something is posted after the chosen day | Choose a later day, or correct the entry that is dated wrong |
 | «siste dag i regnskapet kan ikke være etter i dag. …» | The day is in the future | Wait, or choose the right day |

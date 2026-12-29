@@ -25,7 +25,7 @@ is its code.
 | Encrypted TOTP two-factor secret (`user_totp`), hashed single-use recovery codes (`user_recovery_code`), and pending second-factor login challenges (`totp_login_challenge`) | |
 | Enrolled mobile biometric device public keys (`biometric_device`, storing only the NIST P-256 SPKI public key, device label, platform, and hashed device key id; no biometric templates ever leave the phone) and pending biometric login challenges (`biometric_login_challenge`) | |
 | Mobile push notification devices (`push_device`), per-user notification switches (`notification_preference`), per-company mutes (`notification_company_mute`), and zero-PII delivery deduplication logs (`notification_delivery_log`, pruned automatically after 400 days). Push payloads carry zero amounts, customer/supplier names, or personal identifiers because Apple APNs and Expo/FCM relay outside the EEA | |
-| Linked Google / Microsoft / BankID identities (`user_identity`), and unfinished links to one (`oauth_login_attempt.user_id`) | The bilag archive (`bilag_attachment`), with `uploaded_by_user_id` and `removed_by_user_id` (both `SET NULL` and triggering a tombstone so audit-trailed uploads and soft-removals stay answerable for five years) |
+| Linked Google / Microsoft / Apple / BankID identities (`user_identity`), and unfinished links to one (`oauth_login_attempt.user_id`) | The bilag archive (`bilag_attachment`), with `uploaded_by_user_id` and `removed_by_user_id` (both `SET NULL` and triggering a tombstone so audit-trailed uploads and soft-removals stay answerable for five years) |
 | The ID-porten link and its fødselsnummer (`user_government_identity`) | MVA, skattemelding, RF-1086, and årsregnskap filings (`mva_filing`, `skattemelding_filing`, `aksjonaer_filing`, `aarsregnskap_filing`) and annual accounts drafts (`aarsregnskap_draft`), with who prepared, checked, signed, and submitted them, and who recorded a term as filed from another program or took that back (`mva_filing_elsewhere.withdrawn_by_user_id`). A deleted company's stored answers, receipts, and archived XMLs/PDFs (`skattemelding_filing_document`, `mva_filing_document`, `aksjonaer_filing_document`, `aarsregnskap_filing_document`) go with its books at the purge |
 | | Aksjeeierbok (`share_class`, `shareholder`, `share_opening_holding`, `share_event`, `share_event_line`, legal basis aksjeloven § 4-5 and skatteforvaltningsloven § 7-7 / personopplysningsloven § 12 for personal shareholders' fødselsnummer, masked in JSON, never logged, and raw RF-1086 XML downloads restricted to human users with `ledger:write` and closed to agent keys) and Altinn 3 systembruker records (`company_system_user`, `requested_by_user_id` SET NULL). `share_event.created_by_user_id` and `aksjonaer_filing.submitted_by_user_id` are actor columns that trigger a tombstone when a user deletes their account; all tables cascade from `company` at retention purge |
 | | Payroll and A-melding (`payroll_settings`, `employee`, `employment`, `payroll_run`, `payroll_run_line`, `amelding_submission`, `amelding_reconciliation`; legal basis a-opplysningsloven § 4, bokføringsloven § 13, arbeidsmiljøloven § 14-15 (5), skatteforvaltningsloven § 7-12, and personopplysningsloven § 12). Employee `fnr` is encrypted at rest with Fernet (`PAYROLL_PII_ENCRYPTION_KEY`), deduplicated per company via keyed HMAC-SHA256 (`fnr_hmac`), masked as `DDMMYY *****` in every JSON response, never logged, never printed on payslip or Sammenstillingsoppgave PDFs, and never used as a PDF password. Raw A02 XML downloads carry unmasked `fnr` and are closed to agent keys (human `ledger:write` only); agent keys are also blocked from setting/changing `employee.bank_account` (rule 5). `payroll_run` (`created_by_user_id`, `posted_by_user_id`, `reversed_by_user_id`) and `amelding_submission` (`created_by_user_id`, `submitted_by_user_id`) trigger a tombstone when a user deletes their account; `payroll_settings.updated_by_user_id` and `amelding_reconciliation.created_by_user_id` are detached (`SET NULL`) without triggering a tombstone. Archived payslip PDFs (`payroll_run_line.payslip_storage_key`), A02 XMLs (`amelding_submission.a02_xml_storage_key`), and A03 receipts (`amelding_submission.a03_storage_key`) are included in repatriation ZIP exports (`saft/repatriation.py`) and deleted from `DocumentStorage` together with all 7 tables on retention purge (`closure.py`) |
@@ -365,14 +365,15 @@ somebody, and this is the one action nothing can undo.
 - An account with a **password** must type it, every time. A wrong one counts
   towards the same lockout as a wrong login, so a hijacked session cannot use
   this endpoint as an unthrottled password oracle.
-- An account with **no password** (Google, Microsoft or BankID only) has nothing to
-  type, so the session must have been created within the last ten minutes:
-  the page offers "logg inn på nytt" through the same provider and comes back.
+- An account with **no password** (Google, Microsoft, Apple or BankID only) has
+  nothing to type, so the session must have been created within the last ten
+  minutes: the page offers "logg inn på nytt" through the same provider and
+  comes back.
 
 Nobody is ever asked for a password they never made: whether the field is
 shown is the backend's answer (`requires_password`), and an account that
-signed up with BankID, Google or Microsoft is offered «Bekreft med …», which is
-that fresh login.
+signed up with BankID, Google, Microsoft or Apple is offered «Bekreft med …»,
+which is that fresh login.
 
 **Deleting a company is gentler** (`or_recent_login=True`): a sign-in within
 the window is proof for every account, password or not. The page asks for

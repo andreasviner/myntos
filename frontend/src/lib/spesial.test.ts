@@ -16,6 +16,13 @@ describe('spesial helpers', () => {
     expect(formatTonnesCo2e('1.234')).toBe('1,234 t CO2e');
     expect(formatPercent('19.00')).toBe('19,00 %');
     expect(formatPercent(null)).toBe('-');
+    expect(formatKgCo2e('-0.00')).toBe('0,00 kg CO2e');
+    expect(formatKgCo2e('-0.004')).toBe('0,00 kg CO2e');
+    expect(formatTonnesCo2e('-0.000')).toBe('0,000 t CO2e');
+    expect(formatTonnesCo2e('-0.0004')).toBe('0,000 t CO2e');
+    expect(formatPercent('-0.00')).toBe('0,00 %');
+    expect(formatPercent('-0.004')).toBe('0,00 %');
+    expect(formatPercent('   ')).toBe('-');
   });
 
   it('summarizes checklist progress and blocks signing while items wait', () => {
@@ -58,6 +65,10 @@ describe('spesial helpers', () => {
       totalPercent: '90.00',
     });
     expect(validatePartnerOwnershipTotal([])).toEqual({
+      valid: false,
+      totalPercent: '0.00',
+    });
+    expect(validatePartnerOwnershipTotal(['50.004', '50.004'])).toEqual({
       valid: false,
       totalPercent: '0.00',
     });

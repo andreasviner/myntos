@@ -18,7 +18,7 @@ Every travel claim or outlay report moves through four clear stages on «Reise o
 
 ## Before they start
 
-- They need «Medlem», «Administrator» or «Eier» to approve, book, or mark a claim paid.
+- They need «Medlem», «Regnskapsfører», «Administrator» or «Eier» to approve, book, or mark a claim paid.
 - If the company has active approval rules under «Attestering» (`/attestering/`) covering travel claims, submit the claim there first so an approver signs off before payout.
 
 ## Steps

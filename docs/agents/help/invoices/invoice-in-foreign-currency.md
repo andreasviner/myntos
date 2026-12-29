@@ -25,7 +25,7 @@ two `TaxTotal` blocks in the EHF XML.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The company has a bank account registered. For international bank transfers,
   an administrator should also store the account's **IBAN** and **BIC/SWIFT**
   so they appear on the PDF and inside the EHF XML.

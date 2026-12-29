@@ -24,19 +24,47 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import logging
-import re
 import zipfile
-import zlib
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Any
 
 from myntos.saft.errors import InvalidSaftFileError
-from myntos.saft.formats.common import ZERO, clean_orgnr, parse_amount, parse_date
+from myntos.saft.formats.common import ORE, ZERO, clean_orgnr, parse_date
+from myntos.saft.formats.regnskap_dump_common import (
+    _ASCII_SIGNED_INT_RE,
+    _FX_QUANT,
+    _MAX_EXCHANGE_RATE,
+    _MAX_FISCAL_YEAR,
+    _MAX_YEAR_SPAN,
+    _MIN_FISCAL_YEAR,
+)
+from myntos.saft.formats.regnskap_dump_common import _BATCH as _BATCH
+from myntos.saft.formats.regnskap_dump_common import DUMP_FORMAT as DUMP_FORMAT
+from myntos.saft.formats.regnskap_dump_common import MAX_JSON_BYTES as MAX_JSON_BYTES
+from myntos.saft.formats.regnskap_dump_common import MAX_MANIFEST_BYTES as MAX_MANIFEST_BYTES
+from myntos.saft.formats.regnskap_dump_common import DumpManifest as DumpManifest
+from myntos.saft.formats.regnskap_dump_common import DumpSource as DumpSource
+from myntos.saft.formats.regnskap_dump_common import Progress as Progress
+from myntos.saft.formats.regnskap_dump_common import (
+    _expected_source_document_id as _expected_source_document_id,
+)
+from myntos.saft.formats.regnskap_dump_common import _index_members as _index_members
+from myntos.saft.formats.regnskap_dump_common import _norm_member as _norm_member
+from myntos.saft.formats.regnskap_dump_common import _parse_dec as _parse_dec
+from myntos.saft.formats.regnskap_dump_common import _parse_opt_dec as _parse_opt_dec
+from myntos.saft.formats.regnskap_dump_common import _parse_strict_dec as _parse_strict_dec
+from myntos.saft.formats.regnskap_dump_common import _parse_valid_year as _parse_valid_year
+from myntos.saft.formats.regnskap_dump_common import _read_json_member as _read_json_member
+from myntos.saft.formats.regnskap_dump_common import _safe_int as _safe_int
+from myntos.saft.formats.regnskap_dump_common import _short_tx_id as _short_tx_id
+from myntos.saft.formats.regnskap_dump_common import _sorted_vouchers as _sorted_vouchers
+from myntos.saft.formats.regnskap_dump_common import extract_ledger_bundle as extract_ledger_bundle
+from myntos.saft.formats.regnskap_dump_common import (
+    inspect_regnskap_dump_zip as inspect_regnskap_dump_zip,
+)
+from myntos.saft.formats.regnskap_dump_common import is_regnskap_dump_zip as is_regnskap_dump_zip
 from myntos.saft.reader import (
     AnalysisRecord,
     PartyKind,
@@ -53,253 +81,12 @@ from myntos.saft.reader import (
 
 logger = logging.getLogger(__name__)
 
-DUMP_FORMAT = "regnskap-dump"
-MAX_MANIFEST_BYTES = 16 * 1024 * 1024
-MAX_JSON_BYTES = 64 * 1024 * 1024
-
-DumpSource = Literal["kronel", "myntos"]
-
-_SOURCE_NAMES: dict[str, str] = {
-    "kronel": "Kronel",
-    "myntos": "Myntos",
-}
-
-_BUNDLE_MEMBERS = frozenset(
-    {
-        "manifest.json",
-        "data/selskap.json",
-        "data/kontoplan.json",
-        "data/dimensjoner.json",
-        "data/parter.json",
-        "data/produkter.json",
-        "data/bilag.json",
-        "data/fakturaer.json",
-    }
-)
-
 _DIM_TYPE_META: dict[str, tuple[str, str]] = {
     "avdeling": ("AVD", "Avdeling"),
     "prosjekt": ("PRJ", "Prosjekt"),
     "driftsgren": ("DRG", "Driftsgren"),
     "produkt": ("PRD", "Produkt"),
 }
-
-_SAFE_ID = re.compile(r"[^A-Za-z0-9._-]+")
-_BATCH = 20
-
-Progress = Callable[[int, int], Awaitable[None]]
-
-
-@dataclass(frozen=True)
-class DumpManifest:
-    """Validated root metadata from a ``regnskap-dump`` archive's ``manifest.json``."""
-
-    source_program: DumpSource
-    source_program_name: str
-    format_version: str
-    company_name: str
-    company_orgnr: str
-    fiscal_years: tuple[int, ...]
-    voucher_count: int
-    attachment_count: int
-    invoice_count: int
-    product_count: int
-
-
-def _norm_member(path: str) -> str | None:
-    cleaned = path.replace("\\", "/").lstrip("/")
-    parts = [part for part in cleaned.split("/") if part not in ("", ".")]
-    if not parts or any(part == ".." for part in parts):
-        return None
-    return "/".join(parts)
-
-
-def _index_members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
-    indexed: dict[str, zipfile.ZipInfo] = {}
-    for info in archive.infolist():
-        if info.is_dir():
-            continue
-        norm = _norm_member(info.filename)
-        if norm is not None:
-            indexed[norm] = info
-    return indexed
-
-
-def _read_json_member(
-    archive: zipfile.ZipFile,
-    members: dict[str, zipfile.ZipInfo],
-    path: str,
-    *,
-    max_bytes: int = MAX_JSON_BYTES,
-) -> Any:
-    info = members.get(path)
-    if info is None or info.flag_bits & 0x1 or info.file_size > max_bytes:
-        return None
-    try:
-        with archive.open(info) as member:
-            raw = member.read(max_bytes + 1)
-    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
-        return None
-    if len(raw) > max_bytes:
-        return None
-    try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-
-
-def _safe_int(raw: Any, default: int = 0) -> int:
-    if raw is None or isinstance(raw, bool):
-        return default
-    try:
-        return int(raw)
-    except (ValueError, TypeError):
-        return default
-
-
-def _safe_nonneg_int(raw: Any) -> int:
-    return max(0, _safe_int(raw, 0))
-
-
-def inspect_regnskap_dump_zip(archive: zipfile.ZipFile) -> DumpManifest | None:
-    """Return :class:`DumpManifest` if ``archive`` is a supported ``regnskap-dump``, else None."""
-    members = _index_members(archive)
-    if "manifest.json" not in members or "data/bilag.json" not in members:
-        return None
-    raw = _read_json_member(archive, members, "manifest.json", max_bytes=MAX_MANIFEST_BYTES)
-    if not isinstance(raw, dict) or raw.get("format") != DUMP_FORMAT:
-        return None
-    source_raw = str(raw.get("source_program") or "").strip().lower()
-    if source_raw not in _SOURCE_NAMES:
-        return None
-    source: DumpSource = "kronel" if source_raw == "kronel" else "myntos"
-    version_str = str(raw.get("format_version") or "1.0")
-    if not version_str.startswith("1."):
-        return None
-    raw_comp = raw.get("company")
-    comp: dict[str, Any] = raw_comp if isinstance(raw_comp, dict) else {}
-    raw_counts = raw.get("counts")
-    counts: dict[str, Any] = raw_counts if isinstance(raw_counts, dict) else {}
-    raw_years_val = raw.get("fiscal_years")
-    raw_years: list[Any] = raw_years_val if isinstance(raw_years_val, list) else []
-    years = tuple(
-        sorted(
-            {
-                int(y)
-                for y in raw_years
-                if (isinstance(y, int) and not isinstance(y, bool))
-                or (isinstance(y, str) and y.isdigit())
-            }
-        )
-    )
-    return DumpManifest(
-        source_program=source,
-        source_program_name=_SOURCE_NAMES[source],
-        format_version=version_str,
-        company_name=str(comp.get("name") or "").strip(),
-        company_orgnr=clean_orgnr(str(comp.get("orgnr") or "")) or "",
-        fiscal_years=years,
-        voucher_count=_safe_nonneg_int(counts.get("vouchers")),
-        attachment_count=_safe_nonneg_int(counts.get("attachments")),
-        invoice_count=_safe_nonneg_int(counts.get("sales_invoices")),
-        product_count=_safe_nonneg_int(counts.get("products")),
-    )
-
-
-def is_regnskap_dump_zip(archive: zipfile.ZipFile) -> bool:
-    """Whether ``archive`` is a portable Myntos or Kronel regnskap dump ZIP."""
-    return inspect_regnskap_dump_zip(archive) is not None
-
-
-def extract_ledger_bundle(archive: zipfile.ZipFile) -> bytes:
-    """Extract only ``manifest.json`` and ``data/*.json`` into a compact ZIP for ``jobs.read``."""
-    members = _index_members(archive)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as out:
-        for path in sorted(_BUNDLE_MEMBERS):
-            info = members.get(path)
-            if info is None or info.flag_bits & 0x1:
-                continue
-            if info.file_size > MAX_JSON_BYTES:
-                raise InvalidSaftFileError(f"«{path}» i regnskapsdumpen er for stor til å leses")
-            try:
-                with archive.open(info) as member:
-                    data = member.read(MAX_JSON_BYTES + 1)
-            except (
-                zipfile.BadZipFile,
-                EOFError,
-                zlib.error,
-                RuntimeError,
-                NotImplementedError,
-            ) as error:
-                raise InvalidSaftFileError(
-                    f"«{path}» i regnskapsdumpen kan ikke pakkes ut. Last filen ned på nytt"
-                ) from error
-            if len(data) > MAX_JSON_BYTES:
-                raise InvalidSaftFileError(f"«{path}» i regnskapsdumpen er for stor til å leses")
-            out.writestr(path, data)
-    return buf.getvalue()
-
-
-def _parse_dec(raw: Any, default: Decimal = ZERO) -> Decimal:
-    if raw is None or raw == "":
-        return default
-    parsed = parse_amount(str(raw))
-    return parsed if parsed is not None else default
-
-
-def _parse_opt_dec(raw: Any) -> Decimal | None:
-    if raw is None or raw == "" or isinstance(raw, bool):
-        return None
-    try:
-        value = Decimal(str(raw).strip().replace(",", "."))
-    except (InvalidOperation, ValueError):
-        return None
-    if not value.is_finite() or abs(value.adjusted()) > 15:
-        return None
-    return value
-
-
-def _short_tx_id(voucher_key: str, year: int, seq: int, used: set[str]) -> str:
-    """Deterministic <=17-char transaction id so ``<Software> bilag <id>-<year>`` stays <=35 chars.
-
-    Both :func:`parse_regnskap_dump_zip` and :func:`restore_dump_artifacts`
-    assign ids in the same deterministic sort order so every attachment binds
-    1-to-1 to its posted voucher in the ``IMPORT`` journal via
-    ``Transaction.source_document_id``.
-    """
-    cleaned = voucher_key.strip()
-    prefix = f"{year}-"
-    cleaned = cleaned.removeprefix(prefix)
-    cleaned = _SAFE_ID.sub("-", cleaned).strip("-")
-    if not cleaned or len(cleaned) > 15:
-        digest = hashlib.sha256(f"{year}:{voucher_key}".encode()).hexdigest()[:10]
-        cleaned = f"D{seq}-{digest}"[:15]
-    candidate = cleaned
-    n = 2
-    while candidate in used:
-        suffix = f"-{n}"
-        candidate = f"{cleaned[: max(1, 17 - len(suffix))]}{suffix}"
-        n += 1
-    used.add(candidate)
-    return candidate
-
-
-def _expected_source_document_id(software_name: str, tx_id: str, year: int) -> str:
-    """Exact mirror of :func:`myntos.saft.voucher_import._document`."""
-    reference = f"{software_name[:12]} bilag {tx_id}-{year}"
-    return reference if len(reference) <= 35 else reference[-35:]
-
-
-def _sorted_vouchers(raw_vouchers: list[Any]) -> list[dict[str, Any]]:
-    return sorted(
-        [v for v in raw_vouchers if isinstance(v, dict)],
-        key=lambda v: (
-            _safe_int(v.get("fiscal_year"), 0),
-            str(v.get("posting_date") or v.get("voucher_date") or ""),
-            str(v.get("voucher_key") or ""),
-        ),
-    )
 
 
 def _party_kind(raw: str | None) -> PartyKind | None:
@@ -361,25 +148,39 @@ def parse_regnskap_dump_zip(
         _check_expected_source(manifest, expected_source)
 
         members = _index_members(archive)
-        company_data = _read_json_member(archive, members, "data/selskap.json") or {}
-        accounts_data = _read_json_member(archive, members, "data/kontoplan.json") or []
-        dims_data = _read_json_member(archive, members, "data/dimensjoner.json") or []
-        parties_data = _read_json_member(archive, members, "data/parter.json") or []
+        manifest_raw = _read_json_member(
+            archive, members, "manifest.json", max_bytes=MAX_MANIFEST_BYTES
+        )
+        if isinstance(manifest_raw, dict) and isinstance(manifest_raw.get("fiscal_years"), list):
+            for raw_yr in manifest_raw["fiscal_years"]:
+                if isinstance(raw_yr, bool):
+                    continue
+                if isinstance(raw_yr, int) or (
+                    isinstance(raw_yr, str) and _ASCII_SIGNED_INT_RE.fullmatch(raw_yr.strip())
+                ):
+                    _parse_valid_year(raw_yr)
+
+        def _read_optional_table(path: str, expected_type: type[Any]) -> Any:
+            if path not in members:
+                return expected_type()
+            loaded = _read_json_member(archive, members, path)
+            if not isinstance(loaded, expected_type):
+                raise InvalidSaftFileError(f"{path} i regnskapsdumpen er ugyldig")
+            return loaded
+
+        company_data = _read_optional_table("data/selskap.json", dict)
+        accounts_data = _read_optional_table("data/kontoplan.json", list)
+        dims_data = _read_optional_table("data/dimensjoner.json", list)
+        parties_data = _read_optional_table("data/parter.json", list)
         vouchers_data = _read_json_member(archive, members, "data/bilag.json")
         if not isinstance(vouchers_data, list):
             raise InvalidSaftFileError("data/bilag.json i regnskapsdumpen er ugyldig")
 
-        raw_org_form = (
-            str(company_data.get("org_form") or "").strip().upper()
-            if isinstance(company_data, dict)
-            else ""
-        )
-        is_private_dump = not manifest.company_orgnr and raw_org_form == "PRIVAT"
-        eff_orgnr = (
-            ""
-            if is_private_dump
-            else (manifest.company_orgnr or clean_orgnr(company_orgnr) or company_orgnr)
-        )
+        # Never substitute the target company's orgnr when the manifest omits one:
+        # opening_import.check_company and restore_dump_artifacts must enforce the
+        # exact same company-isolation check before review/commit.
+        _ = company_orgnr
+        eff_orgnr = manifest.company_orgnr
         eff_name = manifest.company_name or company_name
 
         # Bank accounts from selskap.json
@@ -389,7 +190,11 @@ def parse_regnskap_dump_zip(
             for ba in raw_banks:
                 if not isinstance(ba, dict):
                     continue
-                digits = "".join(ch for ch in str(ba.get("account_number") or "") if ch.isdigit())
+                digits = "".join(
+                    ch
+                    for ch in str(ba.get("account_number") or "")
+                    if ch.isascii() and ch.isdigit()
+                )
                 if len(digits) == 11 and digits not in bank_nums:
                     bank_nums.append(digits)
 
@@ -397,6 +202,7 @@ def parse_regnskap_dump_zip(
         party_records: list[PartyRecord] = []
         party_key_lookup: dict[str, tuple[PartyKind, str]] = {}
         party_key_by_kind: dict[tuple[str, PartyKind], str] = {}
+        stored_party_ob: dict[tuple[int, PartyKind, str, str], Decimal] = {}
         seen_party_ids: set[tuple[PartyKind, str]] = set()
         if isinstance(parties_data, list):
             for p_raw in parties_data:
@@ -416,8 +222,10 @@ def parse_regnskap_dump_zip(
                 addr = str(p_raw.get("address") or "").strip() or None
                 postal = str(p_raw.get("postal_code") or "").strip() or None
                 city = str(p_raw.get("city") or "").strip() or None
+                bal_acct = str(p_raw.get("balance_account") or "").strip()[:32]
+                p_obs = p_raw.get("opening_balances")
+                pid = _party_id(p_raw)
                 for kind in kinds:
-                    pid = _party_id(p_raw)
                     if (kind, pid) not in seen_party_ids:
                         seen_party_ids.add((kind, pid))
                         party_records.append(
@@ -434,6 +242,24 @@ def parse_regnskap_dump_zip(
                     if pkey:
                         party_key_by_kind[(pkey, kind)] = pid
                         party_key_lookup.setdefault(pkey, (kind, pid))
+                if isinstance(p_obs, dict):
+                    ob_kind: PartyKind | None
+                    if len(kinds) == 1:
+                        ob_kind = kinds[0]
+                    elif bal_acct.startswith("15"):
+                        ob_kind = "kunde"
+                    elif bal_acct.startswith("24"):
+                        ob_kind = "leverandor"
+                    else:
+                        ob_kind = None
+                    eff_bal_acct = bal_acct or (
+                        ("1500" if ob_kind == "kunde" else "2400") if ob_kind is not None else ""
+                    )
+                    for yr_s, val_raw in p_obs.items():
+                        yr_int = _parse_valid_year(yr_s)
+                        ob_val = _parse_strict_dec(val_raw)
+                        if ob_kind is not None and ob_val != ZERO:
+                            stored_party_ob[(yr_int, ob_kind, pid, eff_bal_acct)] = ob_val
 
         # Dimensions table
         analysis_records: dict[tuple[str, str], AnalysisRecord] = {}
@@ -473,10 +299,10 @@ def parse_regnskap_dump_zip(
                 obs = acc.get("opening_balances")
                 if isinstance(obs, dict):
                     for yr_s, val_raw in obs.items():
-                        if str(yr_s).isdigit():
-                            ob_val = _parse_dec(val_raw)
-                            if ob_val != ZERO:
-                                stored_account_ob[(int(yr_s), anum)] = ob_val
+                        yr_int = _parse_valid_year(yr_s)
+                        ob_val = _parse_strict_dec(val_raw)
+                        if ob_val != ZERO:
+                            stored_account_ob[(yr_int, anum)] = ob_val
 
         # Group vouchers by year, separating IB vouchers from movement vouchers
         sorted_v = _sorted_vouchers(vouchers_data)
@@ -485,11 +311,20 @@ def parse_regnskap_dump_zip(
         move_vouchers_by_year: dict[int, list[dict[str, Any]]] = {}
 
         for v in sorted_v:
-            v_date = parse_date(str(v.get("posting_date") or v.get("voucher_date") or ""))
+            raw_p_date = str(v.get("posting_date") or "").strip()
+            raw_v_date = str(v.get("voucher_date") or "").strip()
+            v_date = parse_date(raw_p_date or raw_v_date)
             if v_date is None:
-                continue
-            raw_fy = _safe_int(v.get("fiscal_year"), 0)
-            fy = raw_fy if 1900 <= raw_fy <= 2100 else v_date.year
+                raise InvalidSaftFileError("regnskapsdumpen har ugyldig dato på et bilag")
+            if raw_p_date and parse_date(raw_p_date) is None:
+                raise InvalidSaftFileError("regnskapsdumpen har ugyldig dato på et bilag")
+            if raw_v_date and parse_date(raw_v_date) is None:
+                raise InvalidSaftFileError("regnskapsdumpen har ugyldig dato på et bilag")
+            raw_fy_val = v.get("fiscal_year")
+            if raw_fy_val is not None and str(raw_fy_val).strip() != "":
+                fy = _parse_valid_year(raw_fy_val)
+            else:
+                fy = v_date.year
             years_present.add(fy)
             j_code = str(v.get("journal_code") or "DIV").strip().upper()
             if j_code == "IB":
@@ -499,6 +334,8 @@ def parse_regnskap_dump_zip(
 
         for yr, _ in stored_account_ob:
             years_present.add(yr)
+        for yr, _, _, _ in stored_party_ob:
+            years_present.add(yr)
 
         if not years_present:
             raise InvalidSaftFileError(
@@ -507,41 +344,99 @@ def parse_regnskap_dump_zip(
 
         min_year = min(years_present)
         max_year = max(years_present)
+        if not (_MIN_FISCAL_YEAR <= min_year <= max_year <= _MAX_FISCAL_YEAR):
+            raise InvalidSaftFileError("regnskapsdumpen inneholder ugyldig regnskapsår")
+        if max_year - min_year + 1 > _MAX_YEAR_SPAN:
+            raise InvalidSaftFileError(
+                f"regnskapsdumpen spenner over for mange år (maks {_MAX_YEAR_SPAN} år)"
+            )
         contiguous_years = list(range(min_year, max_year + 1))
 
-        # Earliest year's opening balance (from IB voucher if present, else stored account OB).
-        # Later years' IB vouchers are skipped when earlier years are already in the dump
-        # because Myntos derives each year's opening from the preceding year's postings.
-        earliest_acc_opening: dict[str, Decimal] = {}
-        earliest_party_opening: dict[tuple[PartyKind, str, str], Decimal] = {}
-        if min_year in ib_vouchers_by_year:
-            for ib_v in ib_vouchers_by_year[min_year]:
-                for ln in ib_v.get("lines") or []:
+        def _resolve_line_party(ln: dict[str, Any], anum: str) -> tuple[PartyKind, str] | None:
+            l_pkey = str(ln.get("party_key") or "").strip()
+            if not l_pkey:
+                return None
+            hint_kind = _party_kind(ln.get("party_type"))
+            if hint_kind is not None and (l_pkey, hint_kind) in party_key_by_kind:
+                return hint_kind, party_key_by_kind[(l_pkey, hint_kind)]
+            if anum.startswith("15") and (l_pkey, "kunde") in party_key_by_kind:
+                return "kunde", party_key_by_kind[(l_pkey, "kunde")]
+            if anum.startswith("24") and (l_pkey, "leverandor") in party_key_by_kind:
+                return "leverandor", party_key_by_kind[(l_pkey, "leverandor")]
+            if l_pkey in party_key_lookup:
+                return party_key_lookup[l_pkey]
+            return None
+
+        def _load_year_ib_vouchers(
+            target_year: int,
+        ) -> tuple[dict[str, Decimal], dict[tuple[PartyKind, str, str], Decimal]]:
+            acc_ob: dict[str, Decimal] = {}
+            party_ob: dict[tuple[PartyKind, str, str], Decimal] = {}
+            for ib_v in ib_vouchers_by_year.get(target_year, []):
+                ib_lines = ib_v.get("lines")
+                if ib_lines is None:
+                    continue
+                if not isinstance(ib_lines, list):
+                    raise InvalidSaftFileError("data/bilag.json i regnskapsdumpen er ugyldig")
+                for ln in ib_lines:
                     if not isinstance(ln, dict):
                         continue
                     anum = str(ln.get("account_number") or "").strip()[:32]
                     if not anum:
                         continue
-                    net = _parse_dec(ln.get("debit")) - _parse_dec(ln.get("credit"))
+                    net = _parse_strict_dec(ln.get("debit")) - _parse_strict_dec(ln.get("credit"))
                     if net == ZERO:
                         continue
-                    earliest_acc_opening[anum] = earliest_acc_opening.get(anum, ZERO) + net
+                    acc_ob[anum] = acc_ob.get(anum, ZERO) + net
                     if anum not in account_meta:
                         account_meta[anum] = (
                             str(ln.get("account_name") or f"Konto {anum}").strip()[:255],
                             None,
                             None,
                         )
-                    l_pkey = str(ln.get("party_key") or "").strip()
-                    if l_pkey and l_pkey in party_key_lookup:
-                        pk, pid = party_key_lookup[l_pkey]
-                        earliest_party_opening[(pk, pid, anum)] = (
-                            earliest_party_opening.get((pk, pid, anum), ZERO) + net
-                        )
+                    resolved_party = _resolve_line_party(ln, anum)
+                    if resolved_party is not None:
+                        pk, pid = resolved_party
+                        party_ob[(pk, pid, anum)] = party_ob.get((pk, pid, anum), ZERO) + net
+            return acc_ob, party_ob
+
+        # Earliest year's opening balance: prefer authoritative stored OB from
+        # kontoplan.json / parter.json whenever present for min_year, because a
+        # single-year dump's IB vouchers may be a cancelling pair (net 0) or a
+        # partial adjustment delta on top of carried-forward balances. Fall back
+        # to min_year IB vouchers when no stored OB was exported.
+        stored_min_acc: dict[str, Decimal] = {}
+        for (yr, anum), val in stored_account_ob.items():
+            if yr == min_year:
+                stored_min_acc[anum] = stored_min_acc.get(anum, ZERO) + val
+        stored_min_party: dict[tuple[PartyKind, str, str], Decimal] = {}
+        for (yr, pk, pid, anum), val in stored_party_ob.items():
+            if yr == min_year:
+                stored_min_party[(pk, pid, anum)] = (
+                    stored_min_party.get((pk, pid, anum), ZERO) + val
+                )
+
+        ib_min_acc: dict[str, Decimal] = {}
+        ib_min_party: dict[tuple[PartyKind, str, str], Decimal] = {}
+        if min_year in ib_vouchers_by_year:
+            ib_min_acc, ib_min_party = _load_year_ib_vouchers(min_year)
+
+        has_stored_min_acc = any(val != ZERO for val in stored_min_acc.values())
+        has_stored_min_party = any(val != ZERO for val in stored_min_party.values())
+
+        earliest_acc_opening: dict[str, Decimal] = (
+            stored_min_acc if has_stored_min_acc else ib_min_acc
+        )
+        if has_stored_min_party:
+            earliest_party_opening: dict[tuple[PartyKind, str, str], Decimal] = stored_min_party
+        elif has_stored_min_acc and manifest.source_program == "myntos":
+            # Myntos exports derive GL and party opening balances together in
+            # kontoplan.json and parter.json; when GL stored OB is present for
+            # min_year and parter.json has no party OB for min_year, party
+            # opening balances are zero rather than partial IB voucher deltas.
+            earliest_party_opening = {}
         else:
-            for (yr, anum), val in stored_account_ob.items():
-                if yr == min_year:
-                    earliest_acc_opening[anum] = earliest_acc_opening.get(anum, ZERO) + val
+            earliest_party_opening = ib_min_party
 
         # Build SaftEntries for each year in the contiguous span
         running_acc_balance: dict[str, Decimal] = dict(earliest_acc_opening)
@@ -552,12 +447,51 @@ def parse_regnskap_dump_zip(
         tax_codes_seen: dict[str, str] = {}
 
         for fy in contiguous_years:
-            # Profit & loss accounts (classes 3-8) open at zero each financial year;
-            # balance-sheet accounts (classes 1-2) carry forward so importing from a
-            # later ``fra_aar`` starts with accurate opening balances.
-            for anum in list(running_acc_balance):
-                if anum[:1] not in ("1", "2"):
-                    running_acc_balance[anum] = ZERO
+            if fy > min_year:
+                # Profit & loss accounts (classes 3-8) open at zero each financial year.
+                # Carry prior balance-sheet accounts forward, roll any undisposed P&L
+                # onto 2050, and add net Year fy IB voucher deltas on top (matching
+                # dump_export.opening.derive_dump_openings and saft.service.load so a
+                # reversed Year 2+ IB voucher pair nets to zero instead of wiping
+                # carried-forward balances).
+                undisposed_pl = ZERO
+                for anum in list(running_acc_balance):
+                    if anum[:1] not in ("1", "2"):
+                        undisposed_pl += running_acc_balance[anum]
+                        running_acc_balance[anum] = ZERO
+                for pkey_tuple in list(running_party_balance):
+                    if pkey_tuple[2][:1] not in ("1", "2"):
+                        running_party_balance[pkey_tuple] = ZERO
+                if undisposed_pl != ZERO:
+                    running_acc_balance["2050"] = (
+                        running_acc_balance.get("2050", ZERO) + undisposed_pl
+                    )
+                    if "2050" not in account_meta:
+                        account_meta["2050"] = ("Annen egenkapital", None, None)
+                if fy in ib_vouchers_by_year:
+                    year_ib_acc, year_ib_parties = _load_year_ib_vouchers(fy)
+                    for anum, delta in year_ib_acc.items():
+                        if anum[:1] not in ("1", "2"):
+                            running_acc_balance["2050"] = (
+                                running_acc_balance.get("2050", ZERO) + delta
+                            )
+                            if "2050" not in account_meta:
+                                account_meta["2050"] = ("Annen egenkapital", None, None)
+                        else:
+                            running_acc_balance[anum] = running_acc_balance.get(anum, ZERO) + delta
+                    for pkey_tuple, delta in year_ib_parties.items():
+                        running_party_balance[pkey_tuple] = (
+                            running_party_balance.get(pkey_tuple, ZERO) + delta
+                        )
+                if not any(running_acc_balance.values()):
+                    for (yr, anum), val in stored_account_ob.items():
+                        if yr == fy:
+                            running_acc_balance[anum] = running_acc_balance.get(anum, ZERO) + val
+                    for (yr, pk, pid, anum), val in stored_party_ob.items():
+                        if yr == fy:
+                            running_party_balance[(pk, pid, anum)] = (
+                                running_party_balance.get((pk, pid, anum), ZERO) + val
+                            )
             year_vouchers = move_vouchers_by_year.get(fy, [])
             used_tx_ids: set[str] = set()
             source_txs: list[SourceTransaction] = []
@@ -570,7 +504,7 @@ def parse_regnskap_dump_zip(
                 p_date = parse_date(str(v.get("posting_date") or v.get("voucher_date") or ""))
                 eff_date = p_date or v_date
                 if eff_date is None:
-                    continue
+                    raise InvalidSaftFileError("regnskapsdumpen har ugyldig dato på et bilag")
                 if last_tx_date is None or eff_date > last_tx_date:
                     last_tx_date = eff_date
 
@@ -583,7 +517,11 @@ def parse_regnskap_dump_zip(
                 src_lines: list[SourceLine] = []
                 voucher_acc_deltas: dict[str, Decimal] = {}
                 voucher_party_deltas: dict[tuple[PartyKind, str, str], Decimal] = {}
-                raw_lines = v.get("lines") or []
+                raw_lines = v.get("lines")
+                if raw_lines is None:
+                    raw_lines = []
+                elif not isinstance(raw_lines, list):
+                    raise InvalidSaftFileError("data/bilag.json i regnskapsdumpen er ugyldig")
                 for idx, ln in enumerate(raw_lines, start=1):
                     if not isinstance(ln, dict):
                         continue
@@ -596,8 +534,8 @@ def parse_regnskap_dump_zip(
                             None,
                             None,
                         )
-                    deb = _parse_dec(ln.get("debit"))
-                    cred = _parse_dec(ln.get("credit"))
+                    deb = _parse_strict_dec(ln.get("debit"))
+                    cred = _parse_strict_dec(ln.get("credit"))
                     amt = deb - cred
                     if amt == ZERO:
                         continue
@@ -605,22 +543,9 @@ def parse_regnskap_dump_zip(
                     voucher_acc_deltas[anum] = voucher_acc_deltas.get(anum, ZERO) + amt
 
                     # Party resolution
-                    p_kind: PartyKind | None = None
-                    p_id: str | None = None
-                    l_pkey = str(ln.get("party_key") or "").strip()
-                    hint_kind = _party_kind(ln.get("party_type"))
-                    if l_pkey:
-                        if hint_kind is not None and (l_pkey, hint_kind) in party_key_by_kind:
-                            p_kind = hint_kind
-                            p_id = party_key_by_kind[(l_pkey, hint_kind)]
-                        elif anum.startswith("15") and (l_pkey, "kunde") in party_key_by_kind:
-                            p_kind = "kunde"
-                            p_id = party_key_by_kind[(l_pkey, "kunde")]
-                        elif anum.startswith("24") and (l_pkey, "leverandor") in party_key_by_kind:
-                            p_kind = "leverandor"
-                            p_id = party_key_by_kind[(l_pkey, "leverandor")]
-                        elif l_pkey in party_key_lookup:
-                            p_kind, p_id = party_key_lookup[l_pkey]
+                    resolved_party = _resolve_line_party(ln, anum)
+                    p_kind: PartyKind | None = resolved_party[0] if resolved_party else None
+                    p_id: str | None = resolved_party[1] if resolved_party else None
                     if p_kind is not None and p_id is not None:
                         voucher_party_deltas[(p_kind, p_id, anum)] = (
                             voucher_party_deltas.get((p_kind, p_id, anum), ZERO) + amt
@@ -633,16 +558,27 @@ def parse_regnskap_dump_zip(
                     if vat_code and not is_vat_line:
                         tax_codes_seen[vat_code] = vat_code
                         vat_rate = _parse_opt_dec(ln.get("vat_rate")) or ZERO
-                        vat_basis = _parse_dec(ln.get("vat_basis"), abs(amt))
-                        v_deb = _parse_dec(ln.get("vat_debit"))
-                        v_cred = _parse_dec(ln.get("vat_credit"))
-                        if v_deb == ZERO and v_cred == ZERO:
-                            v_amt = abs(_parse_dec(ln.get("vat_amount")))
+                        vat_basis = _parse_strict_dec(ln.get("vat_basis"), default=abs(amt))
+                        v_deb = _parse_strict_dec(ln.get("vat_debit"))
+                        v_cred = _parse_strict_dec(ln.get("vat_credit"))
+                        if v_deb != ZERO or v_cred != ZERO:
+                            # Normalize signed debit/credit VAT so negative reversal VAT
+                            # moves onto the opposite side rather than flipping sign via abs().
+                            net_vat = v_deb - v_cred
+                            out_deb = max(ZERO, net_vat)
+                            out_cred = max(ZERO, -net_vat)
+                        else:
+                            v_amt = _parse_strict_dec(ln.get("vat_amount"))
                             if v_amt > ZERO:
-                                if amt > ZERO:
-                                    v_deb = v_amt
-                                else:
-                                    v_cred = v_amt
+                                out_deb = v_amt if amt > ZERO else ZERO
+                                out_cred = ZERO if amt > ZERO else v_amt
+                            elif v_amt < ZERO:
+                                # Negative reversal VAT opposes the line's direction.
+                                out_deb = -v_amt if amt < ZERO else ZERO
+                                out_cred = ZERO if amt < ZERO else -v_amt
+                            else:
+                                out_deb = ZERO
+                                out_cred = ZERO
                         # Preserve specification prefix when Myntos exported vat_specification
                         spec = str(ln.get("vat_specification") or "").strip()
                         effective_code = vat_code
@@ -664,14 +600,15 @@ def parse_regnskap_dump_zip(
                                 code=effective_code,
                                 percentage=vat_rate,
                                 base=abs(vat_basis),
-                                debit_tax=abs(v_deb),
-                                credit_tax=abs(v_cred),
+                                debit_tax=out_deb,
+                                credit_tax=out_cred,
                             )
                         )
 
                     # Dimensions
                     line_analyses: list[SourceAnalysis] = []
-                    for dim in ln.get("dimensions") or []:
+                    raw_dims = ln.get("dimensions")
+                    for dim in raw_dims if isinstance(raw_dims, list) else ():
                         if not isinstance(dim, dict):
                             continue
                         dkind = str(dim.get("kind") or "avdeling").strip().lower()
@@ -694,7 +631,12 @@ def parse_regnskap_dump_zip(
                             )
                         )
 
-                    cur_code = str(ln.get("currency_code") or "NOK").strip().upper()[:3] or "NOK"
+                    raw_cur = str(ln.get("currency_code") or "NOK").strip().upper()
+                    cur_code = (
+                        raw_cur
+                        if len(raw_cur) == 3 and raw_cur.isascii() and raw_cur.isalpha()
+                        else "NOK"
+                    )
                     cur_amt = _parse_opt_dec(ln.get("currency_amount"))
                     fx_rate = _parse_opt_dec(ln.get("exchange_rate"))
                     if cur_code == "NOK":
@@ -703,6 +645,12 @@ def parse_regnskap_dump_zip(
                         fx_rate = None
                     else:
                         cur_code_opt = cur_code
+                        cur_amt = abs(cur_amt.quantize(ORE)) if cur_amt is not None else None
+                        fx_rate = (
+                            fx_rate.quantize(_FX_QUANT)
+                            if fx_rate is not None and ZERO < fx_rate < _MAX_EXCHANGE_RATE
+                            else None
+                        )
 
                     src_lines.append(
                         SourceLine(
@@ -721,15 +669,19 @@ def parse_regnskap_dump_zip(
                         )
                     )
 
-                if len(src_lines) >= 2 and sum((x.amount for x in src_lines), ZERO) == ZERO:
-                    for anum_key, delta in voucher_acc_deltas.items():
-                        running_acc_balance[anum_key] = (
-                            running_acc_balance.get(anum_key, ZERO) + delta
-                        )
-                    for party_key, delta in voucher_party_deltas.items():
-                        running_party_balance[party_key] = (
-                            running_party_balance.get(party_key, ZERO) + delta
-                        )
+                if src_lines:
+                    # Pass every non-empty voucher (including single-line or unbalanced
+                    # ones) to the planner so bilag_i_ubalanse blocks instead of silently
+                    # dropping corrupt vouchers.
+                    if len(src_lines) >= 2 and sum((x.amount for x in src_lines), ZERO) == ZERO:
+                        for anum_key, delta in voucher_acc_deltas.items():
+                            running_acc_balance[anum_key] = (
+                                running_acc_balance.get(anum_key, ZERO) + delta
+                            )
+                        for party_key, delta in voucher_party_deltas.items():
+                            running_party_balance[party_key] = (
+                                running_party_balance.get(party_key, ZERO) + delta
+                            )
                     source_txs.append(
                         SourceTransaction(
                             transaction_id=tx_id,

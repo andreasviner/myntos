@@ -8,6 +8,7 @@
  */
 
 import type { Faktura, FakturaListQuery } from './api';
+import { safeLocalStorage as defaultStorage } from './storage';
 
 export type FakturaStatusFilter =
   | 'alle'
@@ -441,7 +442,12 @@ export function sortInvoices(docs: readonly Faktura[], sort: FakturaSortState): 
       case 'amount': {
         const aAmount = a.gross_total_nok ?? a.gross_total;
         const bAmount = b.gross_total_nok ?? b.gross_total;
-        cmp = compareDecimalStrings(aAmount, bAmount) * dir;
+        const aValid = parseDecimalParts(aAmount) !== null;
+        const bValid = parseDecimalParts(bAmount) !== null;
+        if (!aValid && !bValid) cmp = 0;
+        else if (!aValid) return 1;
+        else if (!bValid) return -1;
+        else cmp = compareDecimalStrings(aAmount, bAmount) * dir;
         if (cmp !== 0) return cmp;
         return compareNewestFirstTieBreak(a, b);
       }
@@ -486,14 +492,6 @@ export function fakturaListStorageKey(companyId: number): string {
   return `myntos.faktura-list-state.v1:${companyId}`;
 }
 
-function defaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Restore remembered invoice list filters and sort for ``companyId``.
  *
@@ -514,7 +512,7 @@ export function loadSavedFakturaListState(
     const raw = storage.getItem(fakturaListStorageKey(companyId));
     if (raw === null || raw.trim() === '') return fallback;
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return fallback;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return fallback;
     const rec = parsed as Record<string, unknown>;
 
     const status =
@@ -531,7 +529,7 @@ export function loadSavedFakturaListState(
       rec.hideCredited === true && status !== 'kreditert' && type !== 'kreditnota';
 
     let sort: FakturaSortState = { ...DEFAULT_FAKTURA_SORT };
-    if (typeof rec.sort === 'object' && rec.sort !== null) {
+    if (typeof rec.sort === 'object' && rec.sort !== null && !Array.isArray(rec.sort)) {
       const sortRec = rec.sort as Record<string, unknown>;
       const col =
         typeof sortRec.column === 'string' &&

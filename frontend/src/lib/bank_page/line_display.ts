@@ -94,6 +94,7 @@ export interface LineSuggestionPartitionInput {
   weakVoucherCount: number;
   strongSupplierCount: number;
   weakSupplierCount: number;
+  strongSubledgerCount?: number;
   strongMottakCount: number;
   weakMottakCount: number;
 }
@@ -120,6 +121,7 @@ export function resolveSuggestionVisibility(
     input.hasKidInvoiceSettle ||
     input.strongVoucherCount > 0 ||
     input.strongSupplierCount > 0 ||
+    (input.strongSubledgerCount ?? 0) > 0 ||
     input.strongMottakCount > 0;
   return {
     foldAllSecondaryUnderPsd2: false,

@@ -21,6 +21,9 @@ import type {
   SuggestionQuestion,
 } from '../api';
 
+import { formatOreBigInt, parseDecimalToOreBigInt } from '../amount';
+import { cleanStr } from '../faktura/booking_context';
+
 export interface CashFlowContextInput {
   internalNote: string;
   userPromptText: string;
@@ -46,17 +49,11 @@ export interface CashFlowContextInput {
   };
 }
 
-function cleanStr(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
-}
-
 function normaliseNum(value: string | null | undefined): string | null {
   const cleaned = cleanStr(value);
   if (cleaned === null) return null;
-  const parsed = Number(cleaned.replace(/\s+/g, '').replace(',', '.'));
-  return Number.isFinite(parsed) ? parsed.toFixed(2) : cleaned;
+  const ore = parseDecimalToOreBigInt(cleaned, { emptyAsZero: false });
+  return ore !== null ? formatOreBigInt(ore) : cleaned;
 }
 
 function buildKiNote(

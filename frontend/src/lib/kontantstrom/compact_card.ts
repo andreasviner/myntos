@@ -150,6 +150,8 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
       ctx.chosen.length === 1
         ? ctx.chosen[0]!.name
         : t(`Vedlegg (${ctx.chosen.length} filer)`, `Attachments (${ctx.chosen.length} files)`);
+    if (ctx.chosen.length === 1) previewTitle.dataset.noTranslate = '';
+    else delete previewTitle.dataset.noTranslate;
 
     for (const file of ctx.chosen) {
       const preview = buildSafeLocalPreview(file);
@@ -211,9 +213,10 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
   previewDialog.addEventListener('click', (event) => {
     if (event.target === previewDialog) previewDialog.close();
   });
+  window.addEventListener('pagehide', revokePreviewUrls);
 
   function hasPendingQuestions(): boolean {
-    return !ctx.askBox.hidden && !ctx.askTurn.hidden;
+    return (!ctx.askBox.hidden && !ctx.askTurn.hidden) || !ctx.directionConfirm.hidden;
   }
 
   function currentFormValues() {
@@ -402,6 +405,7 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
         ctx.chosen.length === 1
           ? ctx.chosen[0]!.name
           : t(`${ctx.chosen.length} vedlegg`, `${ctx.chosen.length} attachments`);
+      if (ctx.chosen.length === 1) nameSpan.dataset.noTranslate = '';
       fileBtn.append(iconWrap, nameSpan);
       fileBtn.addEventListener('click', openAttachmentPreview);
       rowsEl.append(createCompactRow(t('Bilag', 'Document'), fileBtn));

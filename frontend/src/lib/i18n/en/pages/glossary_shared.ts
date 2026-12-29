@@ -1,3 +1,5 @@
+import type { PatternRule } from '../../types';
+
 /**
  * Shared English translations for all 41 Regnskapsordbok glossary entries
  * (backend/src/myntos/domain/kontohjelp/catalogue.py and frontend/src/data/ordbok.ts).
@@ -51,7 +53,11 @@ export const GLOSSARY_TERM_TITLES_EN: Record<string, string> = {
 };
 
 export const GLOSSARY_SHARED_EXACT: Record<string, string> = {
-  ...GLOSSARY_TERM_TITLES_EN,
+  // Non-common glossary titles (the 21 titles identical to EN_COMMON.exact and the 2
+  // Altinn/public-shared titles live in EN_COMMON / PUBLIC_SHARED_EXACT / ALTINN_RESOURCE_LABELS_EN).
+  Bilag: 'Voucher',
+  Periodisering: 'Accruals (periodisering)',
+  'SAF-T Financial': 'SAF-T Financial',
   // --- All 40 backend Regnskapsordbok glossary entries (catalogue.py) ---
   'De to sidene i dobbel bokføring. Hvert bilag må ha lik sum på debet og kredit. Eiendeler og kostnader øker på debet, mens inntekter, gjeld og egenkapital øker på kredit.':
     'The two sides of double-entry bookkeeping. Every voucher must have equal total debits and credits. Assets and expenses increase on debit, while revenue, liabilities, and equity increase on credit.',
@@ -121,15 +127,19 @@ export const GLOSSARY_SHARED_EXACT: Record<string, string> = {
   'Ordinær registreringsgrense i Merverdiavgiftsregisteret er 50 000 kr i avgiftspliktig omsetning (eks. mva) i løpet av en rullerende 12-månedersperiode (140 000 kr for veldedige og allmennyttige organisasjoner). Beløpsgrensen på 250 000 kr (inkl. mva) gjelder kun forhåndsregistrering ved betydelige anskaffelser før 50 000 kr er nådd, ikke den ordinære mva-grensen.':
     'The standard registration threshold for the Norwegian VAT Register is NOK 50,000 in VAT-liable turnover (excl. VAT) over a rolling 12-month period (NOK 140,000 for charitable and non-profit organisations). The NOK 250,000 (incl. VAT) limit applies only to pre-registration for major acquisitions before reaching NOK 50,000, not the standard VAT threshold.',
   'Når omsetningen passerer 50 000 kr innen 12 måneder, registrerer du virksomheten hos Skatteetaten, etterfakturerer mva på fakturaen som krysset grensen og setter «Mva-registrert fra» på /mva/.':
-    'Once turnover exceeds NOK 50,000 within 12 months, register with Skatteetaten, retroactively invoice VAT on the invoice that crossed the threshold, and set «VAT-registered from» on /mva/.',
+    'Once turnover exceeds NOK 50,000 within 12 months, register with Skatteetaten, retroactively invoice VAT on the invoice that crossed the threshold, and set "VAT-registered from" on /mva/.',
 
   'Merverdiavgiften du legger på når du selger varer og tjenester til kundene dine. Bokføres på konto 2700 som gjeld til staten fram til mva-oppgjøret.':
     'The VAT you add when selling goods and services to customers. Posted to account 2700 as a liability to the state until VAT settlement.',
+  'Merverdiavgiften du legger på når du selger varer og tjenester til kundene dine. Alle avgiftssatser (25 %, 15 %, 12 %, 11,11 %) bokføres samlet på konto 2700 med eksakt SAF-T mva-kode på hver linje (ikke egne underkontoer per sats) fram til mva-oppgjøret på 2740.':
+    'The VAT you add when selling goods and services to customers. All VAT rates (25%, 15%, 12%, 11.11%) are posted together on account 2700 with the exact SAF-T VAT code on each line (not separate sub-accounts per rate) until VAT settlement on 2740.',
   'Utsteder du en faktura på 12 500 kr inkl. 25 % mva, bokføres 10 000 kr som salgsinntekt (3000) og 2 500 kr som utgående mva (2700).':
     'When you issue an invoice for NOK 12,500 incl. 25% VAT, NOK 10,000 is posted as sales revenue (3000) and NOK 2,500 as output VAT (2700).',
 
   'Merverdiavgiften du betaler når du kjøper varer og tjenester til avgiftspliktig drift. Bokføres på konto 2710 og trekkes fra utgående mva i mva-meldingen.':
     'The VAT you pay when purchasing goods and services for VAT-liable operations. Posted to account 2710 and deducted from output VAT on the VAT return.',
+  'Merverdiavgiften du betaler når du kjøper varer og tjenester til avgiftspliktig drift. Alle satser bokføres samlet på konto 2710 med eksakt SAF-T mva-kode på hver linje (ikke egne underkontoer som 2713/2714) og trekkes fra utgående mva i mva-meldingen.':
+    'The VAT you pay when purchasing goods and services for VAT-liable operations. All rates are posted together on account 2710 with the exact SAF-T VAT code on each line (not separate sub-accounts such as 2713/2714) and deducted from output VAT on the VAT return.',
   'Kjøper du kontorrekvisita for 1 250 kr inkl. mva, er 1 000 kr kostnad (6800) og 250 kr inngående mva (2710) som du får fradrag for.':
     'If you buy office supplies for NOK 1,250 incl. VAT, NOK 1,000 is an expense (6800) and NOK 250 is deductible input VAT (2710).',
 
@@ -205,7 +215,6 @@ export const GLOSSARY_SHARED_EXACT: Record<string, string> = {
   'På /arsavslutning/ ser du foreløpig resultat, legger inn skatt og avslutter året med ett lukkebilag.':
     'On /arsavslutning/ you review preliminary profit, enter tax, and close the year with one closing voucher.',
 
-  'Skattemelding og næringsspesifikasjon': 'Tax return and business specification',
   'Årlig innrapportering til Skatteetaten innen 31. mai. Næringsspesifikasjonen oversetter kontoplanen din til Skatteetatens standardposter for resultat, balanse og skatteberegning.':
     'Annual filing to Skatteetaten due by 31 May. The business specification (næringsspesifikasjon) maps your chart of accounts to Skatteetaten’s standard income statement, balance sheet, and tax calculation items.',
   'Når året er lukket på /arsavslutning/, bygger /skattemelding/ hele meldingen for både AS og ENK og sender den direkte via Altinn.':
@@ -216,7 +225,6 @@ export const GLOSSARY_SHARED_EXACT: Record<string, string> = {
   'På /aarsregnskap/ genererer Myntos noter for små foretak, styre- og generalforsamlingsprotokoll og sender RR-0002 via Altinn 3.':
     'On /aarsregnskap/, Myntos generates small-enterprise notes, board and general meeting minutes, and files RR-0002 via Altinn 3.',
 
-  'Aksjonærregisteroppgaven (RF-1086)': 'Shareholder register statement (RF-1086)',
   'Årlig oppgave alle norske AS må levere til Skatteetaten innen 31. januar. Viser hvem som eier aksjene, eventuelle kjøp/salg og utbetalt utbytte i løpet av året.':
     'Annual return all Norwegian AS companies must submit to Skatteetaten by 31 January. Reports who owns the shares, any share transfers, and dividends paid during the year.',
   'Oppdater aksjeeierboken på /aksjonaer/ og send inn RF-1086 direkte fra Myntos via Altinn 3 systembruker.':
@@ -261,14 +269,18 @@ export const GLOSSARY_SHARED_EXACT: Record<string, string> = {
   Representasjon: 'Client entertainment (representasjon)',
   'Tiltak som retter seg utad mot personer som ikke er knyttet til bedriften (kunder, leverandører, forretningsforbindelser), typisk mat og drikke på restaurant. Som hovedregel uten skattefradrag og alltid uten mva-fradrag.':
     'Hospitality directed externally toward people outside the company (clients, suppliers, business contacts), typically restaurant meals and drinks. Generally non-deductible for tax and never deductible for VAT.',
+  'Tiltak som retter seg utad mot personer som ikke er knyttet til bedriften (kunder, leverandører, forretningsforbindelser), typisk mat og drikke på restaurant. Som hovedregel uten skattefradrag (unntatt beskjeden bevertning uten brennevin, inntil 592 kr per person i 2026 og 608 kr per person i 2027) og alltid uten mva-fradrag.':
+    'Hospitality directed externally toward people outside the company (clients, suppliers, business contacts), typically restaurant meals and drinks. Generally non-deductible for tax (except modest catering without spirits, up to NOK 592 per person in 2026 and NOK 608 per person in 2027) and never deductible for VAT.',
   'En kundemiddag på 2 400 kr med vin føres på 7360 med mva-kode 0 og deltakerliste på bilaget.':
     'A NOK 2,400 client dinner with wine is posted to 7360 with VAT code 0 and an attendee list attached to the voucher.',
+  'En kundemiddag på 2 400 kr med vin føres på 7360 med mva-kode 0 og deltakerliste med navn, bedrift og formål på bilaget.':
+    'A NOK 2,400 client dinner with wine is posted to 7360 with VAT code 0 and an attendee list with names, company, and purpose attached to the voucher.',
 
   Periodelås: 'Period lock (periodelås)',
   'En lås du setter på en avsluttet måned (for eksempel etter bankavstemming eller mva-termin) slik at ingen ved et uhell kan bokføre eller endre bilag bakover i tid.':
     'A lock placed on a completed month (e.g. after bank reconciliation or a VAT period) so no one can accidentally post or alter vouchers retroactively.',
-  'På /perioder/ kan administrator eller eier låse avstemte måneder og inspisere den kronologiske hendelsesloggen.':
-    'On /perioder/, an administrator or owner can lock reconciled months and inspect the chronological event log.',
+  'På /perioder/ kan administrator, regnskapsfører eller eier låse avstemte måneder og inspisere den kronologiske hendelsesloggen.':
+    'On /perioder/, an administrator, accountant, or owner can lock reconciled months and inspect the chronological event log.',
 
   'Likviditet og kontantstrøm': 'Liquidity and cash flow',
   'Bedriftens evne til å betale regninger etter hvert som de forfaller. Godt overskudd i resultatregnskapet betyr ikke automatisk penger på konto hvis kundene betaler sent eller du har mye bundet i varelager.':
@@ -276,3 +288,12 @@ export const GLOSSARY_SHARED_EXACT: Record<string, string> = {
   'På oversikten (/) og /analyse/ ser du både kontantstrøm (inn og ut av banken) og driftsresultat side ved side.':
     'On the overview (/) and /analyse/, you see both cash flow (in and out of the bank) and operating profit side by side.',
 };
+
+export const GLOSSARY_SHARED_PATTERNS: readonly PatternRule[] = [
+  {
+    pattern:
+      /^Tiltak som retter seg utad mot personer som ikke er knyttet til bedriften \(kunder, leverandører, forretningsforbindelser\), typisk mat og drikke på restaurant\. Som hovedregel uten skattefradrag \(unntatt beskjeden bevertning uten brennevin, inntil (\d+) kr per person i (\d{4}) og (\d+) kr per person i (\d{4})\) og alltid uten mva-fradrag\.$/,
+    replace:
+      'Hospitality directed externally toward people outside the company (clients, suppliers, business contacts), typically restaurant meals and drinks. Generally non-deductible for tax (except modest catering without spirits, up to NOK $1 per person in $2 and NOK $3 per person in $4) and never deductible for VAT.',
+  },
+];

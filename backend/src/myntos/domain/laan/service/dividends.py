@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -52,7 +53,10 @@ from ._common import (
     _check_explanation,
     _check_money,
     _ensure_known_active_account,
+    _is_valid_pg_int32,
     _laan_journal,
+    _lock_open_company,
+    _reject_control_chars,
     _require_as_for_dividend,
     _resolve_payment_account,
 )
@@ -140,6 +144,8 @@ def _build_dividend_view(
 async def get_dividend_row(
     db: AsyncSession, *, company: Company, dividend_id: int, for_update: bool = False
 ) -> DividendDecision:
+    if not _is_valid_pg_int32(dividend_id):
+        raise DividendNotFoundError("finner ikke utbyttevedtaket i dette regnskapet")
     stmt = (
         select(DividendDecision)
         .options(selectinload(DividendDecision.payouts))
@@ -160,13 +166,20 @@ async def get_dividend_payout_row(
     company: Company,
     dividend_payout_id: int,
     dividend_id: int | None = None,
+    for_update: bool = False,
 ) -> DividendPayout:
+    if not _is_valid_pg_int32(dividend_payout_id) or (
+        dividend_id is not None and not _is_valid_pg_int32(dividend_id)
+    ):
+        raise DividendPayoutNotFoundError("finner ikke utbytteutbetalingen i dette regnskapet")
     query = select(DividendPayout).where(
         DividendPayout.id == dividend_payout_id,
         DividendPayout.company_id == company.id,
     )
     if dividend_id is not None:
         query = query.where(DividendPayout.decision_id == dividend_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
     payout = await db.scalar(query)
     if payout is None:
         raise DividendPayoutNotFoundError("finner ikke utbytteutbetalingen i dette regnskapet")
@@ -238,7 +251,9 @@ async def create_dividend(
     data: DividendCreateInput,
     created_by_user_id: int | None,
 ) -> DividendDecision:
+    company = await _lock_open_company(db, company)
     _require_as_for_dividend(company)
+    _reject_control_chars(data.notes, multiline=True)
     if not 2000 <= data.fiscal_year <= 2100:
         raise InvalidLoanDataError("regnskapsåret må være mellom 2000 og 2100")
     amount = _check_money(data.total_amount, label="utbyttebeløp", allow_zero=False)
@@ -262,6 +277,7 @@ async def create_dividend(
 
 
 async def delete_dividend(db: AsyncSession, *, company: Company, dividend_id: int) -> None:
+    company = await _lock_open_company(db, company)
     decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     if (
         decision.status != DividendStatus.UTKAST.value
@@ -284,6 +300,7 @@ async def book_dividend_provision(
     posting_date: date | None = None,
     booked_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, Transaction]:
+    company = await _lock_open_company(db, company)
     decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     _require_as_for_dividend(company)
     if (
@@ -373,6 +390,7 @@ async def book_dividend_payout(
     payment_account: str = BANK_ACCOUNT,
     booked_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, DividendPayout, Transaction]:
+    company = await _lock_open_company(db, company)
     decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     _require_as_for_dividend(company)
     if (
@@ -475,14 +493,16 @@ async def reverse_dividend_payout(
     explanation: str,
     reversed_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, DividendPayout, Transaction]:
-    # Resolve both IDs under company_id before judging state so sibling-company
-    # probes always receive 404.
+    # Lock Company -> DividendDecision -> DividendPayout in canonical order and
+    # resolve both IDs under company_id so sibling-company probes always return 404.
+    company = await _lock_open_company(db, company)
     decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     payout = await get_dividend_payout_row(
         db,
         company=company,
         dividend_payout_id=dividend_payout_id,
         dividend_id=decision.id,
+        for_update=True,
     )
     cleaned = _check_explanation(explanation)
     if payout.transaction_pk is None or payout.reversal_transaction_pk is not None:
@@ -508,7 +528,12 @@ async def reverse_dividend_payout(
     reversal.created_by_user_id = reversed_by_user_id
     posting.post(reversal)
     db.add(reversal)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise DividendStateError(
+            "utbytteutbetalingen er allerede reversert eller mangler bilag"
+        ) from error
     await _write_explanation(db, company, reversal, cleaned)
 
     payout.reversal_transaction_pk = reversal.id
@@ -531,6 +556,7 @@ async def reverse_dividend_provision(
     explanation: str,
     reversed_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, Transaction]:
+    company = await _lock_open_company(db, company)
     decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     cleaned = _check_explanation(explanation)
     if decision.provision_transaction_pk is None or decision.provision_reversal_pk is not None:
@@ -560,7 +586,12 @@ async def reverse_dividend_provision(
     reversal.created_by_user_id = reversed_by_user_id
     posting.post(reversal)
     db.add(reversal)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise DividendStateError(
+            "utbytteavsetningen er ikke bokført eller er allerede reversert"
+        ) from error
     await _write_explanation(db, company, reversal, cleaned)
 
     decision.provision_reversal_pk = reversal.id

@@ -30,7 +30,9 @@ Only an «Eier» or «Administrator» can.
 - Switching keys on again later starts from nothing: every agent needs a new
   key. That is deliberate, so a forgotten key cannot wake up.
 - This is separate from Myntos's own KI (reading receipts), which is switched
-  off on the KI page: https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md.
+  off under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos»
+  (`https://myntos.no/organisasjon/#ki`):
+  https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md.
 
 ## Related
 

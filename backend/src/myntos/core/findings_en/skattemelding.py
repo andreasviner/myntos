@@ -70,6 +70,22 @@ EXACT_EN: dict[str, str] = {
         "auditor must attest the business statement in the Tax Administration portal "
         "before the tax return is processed."
     ),
+    "Registrerte skattemessige formuesverdier under Verdipapirer og formue sendes ikke "
+    "i næringsspesifikasjonen for enkeltpersonforetak uten full regnskapsplikt med "
+    "100 % eierandel. Kontroller at formuesverdiene står riktig i din personlige "
+    "skattemelding på skatteetaten.no.": (
+        "Registered tax wealth values under Securities and wealth are not sent in the "
+        "business statement for sole proprietorships without full statutory accounting "
+        "obligation and 100% ownership. Verify that the wealth values are correct in your "
+        "personal tax return on skatteetaten.no."
+    ),
+    "XML-filen manglet beregnet utgående fremførbart underskudd "
+    "(fremfoerbartUnderskuddIInntekt), så fjorårets inngående underskudd ble brukt som "
+    "utgangspunkt. Kontroller beløpet.": (
+        "The XML file was missing the calculated closing tax loss carryforward "
+        "(fremfoerbartUnderskuddIInntekt), so last year's opening loss was used as the "
+        "starting point. Verify the amount."
+    ),
 }
 
 PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -118,7 +134,8 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Post (\S+) (.+) kan ikke brukes av (.+) \(kontoene ([^)]+)\)\. "
+            r"^Post (\S+) ((?>(?:(?! kan ikke brukes av ).)+)) kan ikke brukes av "
+            r"((?>(?:(?! \(kontoene ).)+)) \(kontoene ([^)]+)\)\. "
             r"Skatteetaten avviser den\. Velg en annen post under Kontoplan\.$"
         ),
         r"Code \1 \2 cannot be used by \3 (accounts \4). The Tax Administration will "
@@ -360,5 +377,119 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"The Central Coordinating Register lists \1 as auditor. After submission, the "
         r"auditor must attest the business statement in the Tax Administration portal "
         r"before the tax return is processed.",
+    ),
+    # Wave 14 (#453): excluded wealth items & prior-year saldo preservation
+    (
+        re.compile(
+            r"^Formuesfrie balanseposter er holdt utenfor formuen \((.+?)\)\. "
+            r"Utsatt skattefordel og goodwill inngår ikke i skattemessig formue\.$"
+        ),
+        r"Wealth-exempt balance sheet items were excluded from taxable wealth (\1). "
+        r"Deferred tax assets and goodwill are not included in taxable wealth.",
+    ),
+    (
+        re.compile(
+            r"^Ikke-fradragsberettigede gjeldsposter er holdt utenfor gjelden i "
+            r"formuesberegningen \((.+?)\)\. Utsatt skatt, avsatt utbytte og ikke fastsatt "
+            r"betalbar skatt gir ikke gjeldsfradrag per 31\.12\.$"
+        ),
+        r"Non-deductible liabilities were excluded from debt in the wealth calculation "
+        r"(\1). Deferred tax, accrued dividends, and unassessed tax payable do not "
+        r"qualify for debt deduction as of 31 December.",
+    ),
+    (
+        re.compile(
+            r"^Inngående saldogrupper for (\d{4}) ble ikke overskrevet fordi "
+            r"anleggsregisteret allerede har inngående saldoer for (.+?)\.$"
+        ),
+        r"Opening depreciation pools for \1 were not overwritten because the fixed asset "
+        r"register already has opening balances for \2.",
+    ),
+    # Wave 15 (#562): farm opening import notes (jordbrukskonto / tømmerkonto)
+    (
+        re.compile(
+            r"^Inngående jordbrukskonto \(([^)]+?) kr\) ble ikke lagret fordi "
+            r"jordbrukskonto først gjelder fra (\d{4})\.$"
+        ),
+        r"Opening agricultural equalisation account (\1 NOK) was not saved because "
+        r"agricultural equalisation accounts only apply from \2.",
+    ),
+    (
+        re.compile(
+            r"^Overførte inngående saldo for jordbrukskonto \(([^)]+?) kr\) og "
+            r"tømmerkonto \(([^)]+?) kr\) til landbrukets skattekort for (\d{4})\.$"
+        ),
+        r"Transferred opening balances for the agricultural equalisation account (\1 NOK) "
+        r"and timber account (\2 NOK) to the farm tax card for \3.",
+    ),
+    (
+        re.compile(
+            r"^Overførte inngående saldo for jordbrukskonto \(([^)]+?) kr\) til "
+            r"landbrukets skattekort for (\d{4})\.$"
+        ),
+        r"Transferred opening balance for the agricultural equalisation account (\1 NOK) "
+        r"to the farm tax card for \2.",
+    ),
+    (
+        re.compile(
+            r"^Overførte inngående saldo for tømmerkonto \(([^)]+?) kr\) til "
+            r"landbrukets skattekort for (\d{4})\.$"
+        ),
+        r"Transferred opening balance for the timber account (\1 NOK) to the farm tax "
+        r"card for \2.",
+    ),
+    (
+        re.compile(
+            r"^Inngående saldo for jordbrukskonto \(([^)]+?) kr\) og "
+            r"tømmerkonto \(([^)]+?) kr\) kunne ikke lagres automatisk på skattekortet: (.+)$"
+        ),
+        r"Opening balances for the agricultural equalisation account (\1 NOK) and "
+        r"timber account (\2 NOK) could not be saved automatically to the tax card: \3",
+    ),
+    (
+        re.compile(
+            r"^Inngående saldo for jordbrukskonto \(([^)]+?) kr\) kunne ikke lagres "
+            r"automatisk på skattekortet: (.+)$"
+        ),
+        r"Opening balance for the agricultural equalisation account (\1 NOK) could not "
+        r"be saved automatically to the tax card: \2",
+    ),
+    (
+        re.compile(
+            r"^Inngående saldo for tømmerkonto \(([^)]+?) kr\) kunne ikke lagres "
+            r"automatisk på skattekortet: (.+)$"
+        ),
+        r"Opening balance for the timber account (\1 NOK) could not be saved "
+        r"automatically to the tax card: \2",
+    ),
+    (
+        re.compile(
+            r"^Filen inneholdt inngående saldo for jordbrukskonto \(([^)]+?) kr\) og "
+            r"tømmerkonto \(([^)]+?) kr\)\. Registrer denne manuelt under Landbruk "
+            r"\(skattekort\) når landbrukstillegget er slått på for et enkeltpersonforetak\.$"
+        ),
+        r"The file contained opening balances for the agricultural equalisation account "
+        r"(\1 NOK) and timber account (\2 NOK). Register them manually under Agriculture "
+        r"(tax card) once the agriculture add-on is enabled for a sole proprietorship.",
+    ),
+    (
+        re.compile(
+            r"^Filen inneholdt inngående saldo for jordbrukskonto \(([^)]+?) kr\)\. "
+            r"Registrer denne manuelt under Landbruk \(skattekort\) når "
+            r"landbrukstillegget er slått på for et enkeltpersonforetak\.$"
+        ),
+        r"The file contained an opening balance for the agricultural equalisation account "
+        r"(\1 NOK). Register it manually under Agriculture (tax card) once the "
+        r"agriculture add-on is enabled for a sole proprietorship.",
+    ),
+    (
+        re.compile(
+            r"^Filen inneholdt inngående saldo for tømmerkonto \(([^)]+?) kr\)\. "
+            r"Registrer denne manuelt under Landbruk \(skattekort\) når "
+            r"landbrukstillegget er slått på for et enkeltpersonforetak\.$"
+        ),
+        r"The file contained an opening balance for the timber account (\1 NOK). "
+        r"Register it manually under Agriculture (tax card) once the agriculture add-on "
+        r"is enabled for a sole proprietorship.",
     ),
 )

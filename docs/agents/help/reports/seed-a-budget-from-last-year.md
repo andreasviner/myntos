@@ -20,7 +20,7 @@ optional growth or cost adjustment percentage across all lines.
 
 ## Before they start
 
-- Seeding and saving a budget requires «Medlem», «Administrator», or «Eier».
+- Seeding and saving a budget requires «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - The previous financial year must have posted income or expense vouchers on
   accounts `3000`–`8299`.
 

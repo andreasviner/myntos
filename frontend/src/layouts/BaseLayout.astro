@@ -19,6 +19,8 @@ import SiteFooter from '../components/SiteFooter.astro';
 import TestCompanyBanner from '../components/TestCompanyBanner.astro';
 import { guider } from '../data/flytting';
 import { KI_PLANS } from '../data/kiplaner';
+import { ANSATT_BASE_URL, TIMELISTER_BASE_URL } from '../lib/api';
+import { APP_VIEW_LEGAL_PATHS } from '../lib/appView';
 import { shouldShowFeedbackFab } from '../lib/feedback';
 import { helpArticlesForRoute } from '../lib/helpindex';
 import { isIndexable } from '../lib/indexing';
@@ -27,7 +29,7 @@ import {
   GETTING_STARTED_FEATURED as gettingStartedFeatured,
   NAV_FEATURES as features,
 } from '../lib/layout_nav';
-import { safeExternalHttpsUrl, safeJsonForScript } from '../lib/links';
+import { safeExternalHttpsUrl, safeJsonForScript, safePortalLinkUrl } from '../lib/links';
 import {
   APP_NAME,
   buildBaseStructuredData,
@@ -41,8 +43,6 @@ interface Props {
   description?: string;
   /** `wide` gives the application pages room for tables and forms. */
   width?: 'narrow' | 'wide';
-  /** `full` removes the page gutter so a marketing page can run edge to edge. */
-  bleed?: boolean;
   /**
    * `minimal` renders a calm top bar with just the brand mark and a slim legal
    * footer, for focused auth, onboarding, or consent flows without navigation.
@@ -82,7 +82,6 @@ const {
   title,
   description = 'Myntos: gratis norsk regnskapsprogram med offentlig kildekode, bygget for innlevering til Skatteetaten.',
   width = 'narrow',
-  bleed = false,
   chrome = 'default',
   lang = 'nb',
   schema = [],
@@ -92,6 +91,10 @@ const {
 
 const minimalChrome = chrome === 'minimal';
 const showFeedbackWidget = !minimalChrome && shouldShowFeedbackFab(Astro.url.pathname);
+const safeTimelisterUrl = safePortalLinkUrl(TIMELISTER_BASE_URL);
+const safeAnsattUrl = safePortalLinkUrl(ANSATT_BASE_URL);
+const timelisterHref = safeTimelisterUrl ? `${safeTimelisterUrl.replace(/\/+$/, '')}/` : '';
+const ansattHref = safeAnsattUrl ? `${safeAnsattUrl.replace(/\/+$/, '')}/` : '';
 /**
  * Valgfri Trustpilot-lenke bare i produksjonsbygget for myntos.no
  * (PUBLIC_TRUSTPILOT_URL i .env.production). Selvhostede bygg utelater den, og
@@ -110,11 +113,7 @@ const pageHelpArticles = helpArticlesForRoute(Astro.url.pathname);
 
 const pathname = Astro.url.pathname;
 const normalizedPathname = pathname.endsWith('/') ? pathname : `${pathname}/`;
-const loadAppViewCss =
-  normalizedPathname === '/personvern/' ||
-  normalizedPathname === '/vilkar/' ||
-  normalizedPathname === '/databehandleravtale/' ||
-  normalizedPathname === '/ansvar/';
+const loadAppViewCss = APP_VIEW_LEGAL_PATHS.includes(normalizedPathname);
 const loadBilagAttachmentsCss =
   normalizedPathname === '/bilag/' ||
   normalizedPathname === '/manuelt-bilag/' ||
@@ -202,8 +201,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       <>
         <link rel="canonical" href={canonical} />
         <link rel="sitemap" type="application/xml" href="/sitemap-index.xml" />
-        <link rel="alternate" type="text/plain" href="https://myntos.no/llms.txt" />
-        <link rel="alternate" type="text/plain" href="https://myntos.no/llms-full.txt" />
+        <link rel="alternate" type="text/plain" href={new URL('/llms.txt', Astro.site ?? 'https://myntos.no').href} />
+        <link rel="alternate" type="text/plain" href={new URL('/llms-full.txt', Astro.site ?? 'https://myntos.no').href} />
       </>
     )}
     <meta name="application-name" content={APP_NAME} />
@@ -340,101 +339,127 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       // La innloggede brukere lese den offentlige forsiden på /?forside=1 (og
       // ankere som /#kronel) uten å måtte logge ut, satt før første tegning så
       // oversikten ikke blinker forbi. Samme regler som lib/homeview.ts.
-      try {
-        const homePath = window.location.pathname;
-        if (homePath === '' || homePath === '/') {
-          const homeParams = new URLSearchParams(window.location.search);
-          const forsideParam = homeParams.get('forside');
-          const forsideEnabled =
-            homeParams.has('forside') &&
-            forsideParam !== null &&
-            forsideParam.trim().toLowerCase() !== '0' &&
-            forsideParam.trim().toLowerCase() !== 'false' &&
-            forsideParam.trim().toLowerCase() !== 'nei';
-          const isPublicAnchor =
-            !homeParams.has('forside') && window.location.hash.trim().toLowerCase() === '#kronel';
-          if (forsideEnabled || isPublicAnchor) {
-            document.documentElement.dataset.homeView = 'public';
+      (function myntosInlineHead() {
+        try {
+          const homePath = window.location.pathname;
+          if (homePath === '' || homePath === '/') {
+            const homeParams = new URLSearchParams(window.location.search);
+            const forsideParam = homeParams.get('forside');
+            const forsideEnabled =
+              homeParams.has('forside') &&
+              forsideParam !== null &&
+              forsideParam.trim().toLowerCase() !== '0' &&
+              forsideParam.trim().toLowerCase() !== 'false' &&
+              forsideParam.trim().toLowerCase() !== 'nei';
+            const isPublicAnchor =
+              !homeParams.has('forside') && window.location.hash.trim().toLowerCase() === '#kronel';
+            if (forsideEnabled || isPublicAnchor) {
+              document.documentElement.dataset.homeView = 'public';
+            }
           }
-        }
-      } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
-      // Kromløs juridisk lesemodus (?app=1) når mobilappen åpner personvern eller
-      // vilkår i innebygd nettleser, satt før første tegning for å unngå blink.
-      try {
-        const appParams = new URLSearchParams(window.location.search);
-        const appPath = window.location.pathname.toLowerCase().replace(/\/+$/, '') + '/';
-        if (
-          appParams.get('app') === '1' &&
-          (appPath === '/personvern/' ||
-            appPath === '/vilkar/' ||
-            appPath === '/databehandleravtale/' ||
-            appPath === '/ansvar/')
-        ) {
-          document.documentElement.dataset.appView = '1';
-          const appTheme = appParams.get('theme');
-          if (appTheme === 'dark') {
-            document.documentElement.dataset.theme = 'dark';
-            const tc = document.querySelector('meta[name="theme-color"]');
-            if (tc !== null) tc.setAttribute('content', '#131416');
-          } else if (appTheme === 'light') {
-            delete document.documentElement.dataset.theme;
+        } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
+        // Kromløs juridisk lesemodus (?app=1) når mobilappen åpner personvern eller
+        // vilkår i innebygd nettleser, satt før første tegning for å unngå blink.
+        try {
+          const appParams = new URLSearchParams(window.location.search);
+          const strippedAppPath = window.location.pathname
+            .trim()
+            .toLowerCase()
+            .replace(/^\/+|\/+$/g, '');
+          const appPath = strippedAppPath === '' ? '/' : '/' + strippedAppPath + '/';
+          if (
+            appParams.get('app') === '1' &&
+            (appPath === '/personvern/' ||
+              appPath === '/vilkar/' ||
+              appPath === '/databehandleravtale/' ||
+              appPath === '/ansvar/')
+          ) {
+            document.documentElement.dataset.appView = '1';
+            const appTheme = appParams.get('theme');
+            if (appTheme === 'dark') {
+              document.documentElement.dataset.theme = 'dark';
+              const tc = document.querySelector('meta[name="theme-color"]');
+              if (tc !== null) tc.setAttribute('content', '#131416');
+            } else if (appTheme === 'light') {
+              delete document.documentElement.dataset.theme;
+            }
           }
-        }
-      } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
-      try {
-        const store = window.localStorage;
-        const urlLang = new URLSearchParams(window.location.search).get('lang');
-        if (urlLang === 'en' || urlLang === 'nb') {
-          store.setItem('myntos.lang', urlLang);
-        }
-        const savedLang = store.getItem('myntos.lang');
-        if (savedLang === 'en') {
-          document.documentElement.dataset.lang = 'en';
-          document.documentElement.lang = 'en';
-          window.setTimeout(function myntosInlineI18nReady() {
-            document.documentElement.dataset.i18nReady = 'true';
-          }, 350);
-        }
-        if (store.getItem('myntos.signed-in') === '1') {
-          document.documentElement.dataset.auth = 'inn';
-        }
+        } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
+        let store = null;
+        try {
+          store = window.localStorage;
+        } catch { /* Ignore blocked localStorage in <head> bootstrap. */ }
+        try {
+          const urlLang = new URLSearchParams(window.location.search).get('lang');
+          let effectiveLang = null;
+          if (urlLang === 'en' || urlLang === 'nb') {
+            effectiveLang = urlLang;
+            if (store !== null) {
+              try {
+                store.setItem('myntos.lang', urlLang);
+              } catch { /* Ignore QuotaExceededError or read-only storage. */ }
+            }
+          } else if (store !== null) {
+            try {
+              effectiveLang = store.getItem('myntos.lang');
+            } catch { /* Ignore restricted localStorage read. */ }
+          }
+          if (effectiveLang === 'en') {
+            document.documentElement.dataset.lang = 'en';
+            document.documentElement.lang = 'en';
+            window.setTimeout(function myntosInlineI18nReady() {
+              document.documentElement.dataset.i18nReady = 'true';
+            }, 350);
+          }
+        } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
         try {
           if (window.sessionStorage.getItem('myntos.features.ki') === '0') {
             document.documentElement.dataset.ki = 'off';
           }
         } catch { /* Ignore restricted sessionStorage access in <head> bootstrap. */ }
-        if (document.documentElement.dataset.appView !== '1' && store.getItem('myntos.theme') === 'dark') {
-          document.documentElement.dataset.theme = 'dark';
-          const tc = document.querySelector('meta[name="theme-color"]');
-          if (tc !== null) tc.setAttribute('content', '#131416');
+        if (store !== null && document.documentElement.dataset.appView !== '1') {
+          try {
+            if (store.getItem('myntos.signed-in') === '1') {
+              document.documentElement.dataset.auth = 'inn';
+            }
+            if (store.getItem('myntos.theme') === 'dark') {
+              document.documentElement.dataset.theme = 'dark';
+              const tc = document.querySelector('meta[name="theme-color"]');
+              if (tc !== null) tc.setAttribute('content', '#131416');
+            }
+          } catch { /* Ignore restricted localStorage access. */ }
+          if (document.documentElement.dataset.auth === 'inn') {
+            try {
+              const raw = store.getItem('myntos.chrome');
+              const hint = raw === null ? null : JSON.parse(raw);
+              if (hint !== null && typeof hint === 'object' && typeof hint.user === 'string') {
+                window.myntosHint = hint;
+                // Read by the pages, not by the header: it is what lets the overview
+                // lay itself out at its finished size straight away rather than grow
+                // into it. "nei" is a real answer, meaning an account with no books
+                // yet, and the absence of the attribute means we do not know.
+                if (typeof hint.companies === 'number' && Number.isFinite(hint.companies)) {
+                  document.documentElement.dataset.books = hint.companies > 0 ? 'ja' : 'nei';
+                }
+              }
+            } catch { /* Ignore malformed chrome hint so company hydration still runs. */ }
+            // The company being worked on, read from its own record and kept apart
+            // from the account hint above on purpose. Name, confirmation mark and
+            // id are one value here, so the name painted below and the id every
+            // request is built from cannot be about two different companies. A
+            // record from before that rule is a bare id and paints no name at all,
+            // which is the right way to be out of date. See lib/tenant.ts.
+            try {
+              const stored = store.getItem('myntos.company');
+              const company = stored === null ? null : JSON.parse(stored);
+              if (company !== null && typeof company === 'object' && Number.isInteger(company.id) && company.id > 0 && typeof company.name === 'string') {
+                window.myntosCompany = company;
+                document.documentElement.dataset.company = String(company.id);
+              }
+            } catch { /* Ignore malformed company record; API answer replaces it. */ }
+          }
         }
-        const raw = store.getItem('myntos.chrome');
-        const hint = raw === null ? null : JSON.parse(raw);
-        if (hint !== null && typeof hint === 'object' && typeof hint.user === 'string') {
-          window.myntosHint = hint;
-          // Read by the pages, not by the header: it is what lets the overview
-          // lay itself out at its finished size straight away rather than grow
-          // into it. "nei" is a real answer, meaning an account with no books
-          // yet, and the absence of the attribute means we do not know.
-          document.documentElement.dataset.books = hint.companies > 0 ? 'ja' : 'nei';
-        }
-        // The company being worked on, read from its own record and kept apart
-        // from the account hint above on purpose. Name, confirmation mark and
-        // id are one value here, so the name painted below and the id every
-        // request is built from cannot be about two different companies. A
-        // record from before that rule is a bare id and paints no name at all,
-        // which is the right way to be out of date. See lib/tenant.ts.
-        const stored = store.getItem('myntos.company');
-        const company = stored === null ? null : JSON.parse(stored);
-        if (company !== null && typeof company === 'object' && Number.isInteger(company.id) && company.id > 0 && typeof company.name === 'string') {
-          window.myntosCompany = company;
-          document.documentElement.dataset.company = String(company.id);
-        }
-      } catch (error) {
-        // No storage, or nonsense in it. The signed-out light view with an
-        // empty header is the safe default, and it is one request away from
-        // being filled in properly anyway.
-      }
+      })();
     </script>
   </head>
   <body>
@@ -690,13 +715,20 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             <a class="nav-link" href="/?forside=1" data-portal-only-item>Offentlig forside</a>
             <a
               class="nav-link"
-              href="https://timelister.myntos.no/"
+              href={timelisterHref || 'https://timelister.myntos.no/'}
+              hidden={!timelisterHref}
               data-portal-only-item
               data-timelister-link
             >
               Til Timelister ↗
             </a>
-            <a class="nav-link" href="https://ansatt.myntos.no/" data-portal-only-item>
+            <a
+              class="nav-link"
+              href={ansattHref || 'https://ansatt.myntos.no/'}
+              hidden={!ansattHref}
+              data-portal-only-item
+              data-ansatt-link
+            >
               Ansattportal ↗
             </a>
           </div>
@@ -930,9 +962,37 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     */}
     {!minimalChrome && (
       <>
+        {/*
+          Den ene tingen to faner kan komme i utakt om.
+
+          Bytter man selskap i én fane, flytter valget seg for hele nettleseren.
+          Denne fanen følger *ikke* etter: alt som står på skjermen ble hentet for
+          selskapet den åpnet, og halve siden av ett selskaps tall under et annet
+          selskaps navn er nettopp det som ikke får skje (lib/tenant.ts fryser
+          valget per sidevisning). Men «selskapet du ser på» er ikke lenger «det
+          nettstedet står på», og det er verdt å si i stedet for å skjule.
+
+          Skjult til `storage`-hendelsen sier noe annet, og den kommer bare i de
+          *andre* fanene, som er akkurat de som trenger beskjeden.
+        */}
+        <div class="selskap-byttet" data-company-switched hidden role="status" lang={chromeLang}>
+          <p>
+            Du byttet selskap i en annen fane. Denne siden viser fortsatt
+            <strong data-session-company></strong>.
+          </p>
+          <button type="button" class="btn btn-ghost btn-small" data-company-reload>
+            Last siden på nytt
+          </button>
+        </div>
+        <TestCompanyBanner lang={chromeLang} />
         <script is:inline>
           (function myntosInlineHeader() {
-            if (document.documentElement.dataset.auth !== 'inn') return;
+            if (
+              document.documentElement.dataset.auth !== 'inn' ||
+              document.documentElement.dataset.appView === '1'
+            ) {
+              return;
+            }
             // Unwrap deferred signed-in header controls synchronously before
             // first paint so returning signed-in visitors on public pages get
             // zero flash while crawlers never see `noindex` app links.
@@ -994,30 +1054,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             }
           })();
         </script>
-
-        {/*
-          Den ene tingen to faner kan komme i utakt om.
-
-          Bytter man selskap i én fane, flytter valget seg for hele nettleseren.
-          Denne fanen følger *ikke* etter: alt som står på skjermen ble hentet for
-          selskapet den åpnet, og halve siden av ett selskaps tall under et annet
-          selskaps navn er nettopp det som ikke får skje (lib/tenant.ts fryser
-          valget per sidevisning). Men «selskapet du ser på» er ikke lenger «det
-          nettstedet står på», og det er verdt å si i stedet for å skjule.
-
-          Skjult til `storage`-hendelsen sier noe annet, og den kommer bare i de
-          *andre* fanene, som er akkurat de som trenger beskjeden.
-        */}
-        <div class="selskap-byttet" data-company-switched hidden role="status" lang={chromeLang}>
-          <p>
-            Du byttet selskap i en annen fane. Denne siden viser fortsatt
-            <strong data-session-company></strong>.
-          </p>
-          <button type="button" class="btn btn-ghost btn-small" data-company-reload>
-            Last siden på nytt
-          </button>
-        </div>
-        <TestCompanyBanner lang={chromeLang} />
       </>
     )}
 
@@ -1060,7 +1096,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
     <main
       id="innhold"
-      class:list={['page', width === 'wide' && 'page-wide', bleed && 'page-bleed']}
+      class:list={['page', width === 'wide' && 'page-wide']}
     >
       <slot />
     </main>
@@ -1240,13 +1276,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               type="search"
               class="quicknav-input"
               data-quicknav-input
+              aria-label="Hopp til side"
               placeholder="Hopp til side … (f.eks. mva, bank, lønn, skattemelding)"
               autocomplete="off"
             />
             <button type="button" class="btn btn-ghost btn-small" data-quicknav-close>Lukk</button>
           </div>
           <div class="quicknav-list" data-quicknav-list></div>
-          <p class="quicknav-empty" data-quicknav-empty hidden>Ingen sider funnet.</p>
+          <p class="quicknav-empty" data-quicknav-empty role="status" aria-live="polite" hidden>Ingen sider funnet.</p>
           <div class="quicknav-foot">
             <span><kbd>↑</kbd><kbd>↓</kbd> velg</span>
             <span><kbd>↵</kbd> åpne</span>
@@ -2543,15 +2580,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     overflow-y: auto;
   }
 
-  .nav-menu-grupper {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.8rem 1.25rem;
-    margin-top: 0.65rem;
-    padding-top: 0.7rem;
-    border-top: 1px solid var(--border);
-  }
-
   .nav-menu-gruppe {
     display: grid;
     align-content: start;
@@ -3326,11 +3354,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     padding-block: 2.15rem 4rem;
   }
 
-  main.page-bleed {
-    max-width: none;
-    padding-inline: 0;
-  }
-
   /* Bunntekst-reglene (.site-footer, .footer-grid, .footer-col, .footer-base)
      ligger i SiteFooter.astro. */
 
@@ -3444,8 +3467,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   /* Dempet rød teksthandling for sletting/fjerning i tabeller og kort, uten
      tung fyllflate. */
-  .btn-danger-link,
-  .link-danger {
+  .btn-danger-link {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -3464,8 +3486,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       color 120ms ease;
   }
 
-  .btn-danger-link:hover:not(:disabled),
-  .link-danger:hover {
+  .btn-danger-link:hover:not(:disabled) {
     background: var(--danger-bg);
     text-decoration: underline;
   }
@@ -3477,10 +3498,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .btn-block {
     width: 100%;
-  }
-
-  .prose-measure {
-    max-width: 65ch;
   }
 
   /* --- Dokumenter: seksjonen under et lån, en avtale eller en kunde --------
@@ -3662,12 +3679,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     .kpis,
     .summary-grid,
     .two-col,
-    .cols-2,
-    .cols-3,
     .columns,
     .cards-grid,
-    .stats-grid,
-    .stat-grid,
     .stats,
     .stats-detail,
     .split,
@@ -3934,24 +3947,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     border-color: var(--ultra-line);
     background: var(--ultra-soft);
     color: var(--ultra-ink);
-  }
-
-  .pill-violet {
-    border-color: var(--violet-line);
-    background: var(--violet-soft);
-    color: var(--violet-ink);
-  }
-
-  .pill-teal {
-    border-color: var(--teal-line);
-    background: var(--teal-soft);
-    color: var(--teal-ink);
-  }
-
-  .pill-gold {
-    border-color: var(--gold-line);
-    background: var(--gold-soft);
-    color: var(--gold-ink);
   }
 
   /* A quiet aside. The loud version is gone on purpose: the full terms live
@@ -5343,7 +5338,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
      Maskot («Mynt») og lasteskjerm («Kjerne», lib/mascot.ts).
 
      Ligger globalt i BaseLayout så både forhåndsbygde Astro-komponenter
-     (<Mascot />, <Loader />) og noder bygget i klientskript (createMascotElement,
+     (<Mascot />, <Loader />) og noder bygget i klientskript (createLoaderMarkSvg,
      createLoaderElement) får samme uttrykk og animasjon uten duplisert CSS.
      ----------------------------------------------------------------------- */
 
@@ -5699,22 +5694,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     justify-content: center;
   }
 
-  .section-split {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 1.5rem 2.75rem;
-    margin-top: 3.5rem;
-  }
-
-  .section-split-flip {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .section-split h2 {
-    margin-top: 0;
-  }
-
   .cta-banner {
     display: flex;
     flex-wrap: wrap;
@@ -5815,9 +5794,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   @media (max-width: 46rem) {
-    .hero-split,
-    .section-split,
-    .section-split-flip {
+    .hero-split {
       grid-template-columns: minmax(0, 1fr);
       gap: 1.5rem;
     }
@@ -5847,11 +5824,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
     .hero-split-art {
       justify-content: center;
-    }
-
-    .section-split-flip .page-banner-art {
-      order: 2;
-      justify-content: flex-start;
     }
 
     .cta-banner-lead {

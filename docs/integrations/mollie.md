@@ -1,31 +1,34 @@
-# Mollie: paying for a KI plan
+# Mollie: legacy one-off KI plan payments
 
-Mollie takes the money for a month of a KI plan, and nothing else. The
-accounting program has no price, and «Lite» has none either; the one thing
-Myntos sells is a month of the paid KI levels («Medium», «Smart», and on KI Pro
-and KI Ekspert, «Ultra»). What the levels and plans are, and why a request is
-never refused for want of quota, is in
-[ARCHITECTURE.md § KI levels](../ARCHITECTURE.md#ki-levels-and-the-plans-that-pay-for-three-of-them).
+Mollie handles legacy one-off prepaid months (`ki_period`) of a KI plan, and
+nothing else. The accounting program has no price, and «Lite» has none either;
+active monthly and yearly KI subscriptions (`ki_subscription`) are billed by
+Norwegian section 5-1 invoice on `/planer/` (see
+[ARCHITECTURE.md § KI levels](../ARCHITECTURE.md#ki-levels-and-the-plans-that-pay-for-three-of-them)).
 
-It is the same provider and checkout pattern used by Løynd, so billing follows
-one consistent flow.
+It is the same provider and checkout pattern used by Løynd, so one-off card
+checkouts follow one consistent flow.
 
 Code (lives in the optional `myntos-ki` plugin, attached via `myntos.ext`):
 `myntos_ki.integrations.mollie` (the client), `myntos_ki.ki.plans` (prices),
 `myntos_ki.ki.service` (`start_purchase`, `settle`), and the plugin's KI routes.
-Frontend: `/ki/` and `frontend/src/lib/kiplan.ts`. Tests: `myntos-ki` plugin
+Frontend: `/planer/` (`frontend/src/lib/planer_page.ts` and
+`frontend/src/lib/kiplan.ts`; legacy `/ki/about/?betaling=<reference>` return
+links redirect to `/planer/?betaling=<reference>`). Tests: `myntos-ki` plugin
 purchase suite.
 
 ## The flow
 
-1. The owner presses «Kjøp KI Start|Pluss|Pro» on `/ki/`.
+1. When legacy Mollie checkout is enabled, the owner starts a one-off month on
+   `/planer/`.
 2. `POST /api/v1/companies/{id}/ki/betaling` writes an `open` `ki_period` row
    with a reference of its own (`secrets.token_urlsafe(18)`), asks Mollie for a
    payment of the plan's price with VAT, and hands the browser Mollie's hosted
    `checkout_url`.
 3. The person pays on Mollie's page. Card or account details are typed in
    there and never pass through Myntos.
-4. Mollie sends the browser back to `/ki/?betaling=<reference>`, and the page
+4. Mollie sends the browser back to `/planer/?betaling=<reference>` (older
+   `/ki/about/?betaling=<reference>` links redirect there), and the page
    calls `GET …/ki/betaling/{reference}`, which asks Mollie and settles the row.
 5. Mollie also POSTs `id=tr_…` to `POST /api/v1/webhooks/mollie`. Either of 4
    and 5 may come first, or only one of them; `settle` is idempotent, so a
@@ -68,7 +71,7 @@ The webhook answers:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `MOLLIE_MODE` | `test` | `test`, `live` or `off`. Picks which key is used |
-| `MOLLIE_TEST_KEY` | none | Mollie's `test_…` key. Payments in test mode move no money, and `/ki/` says so («testmodus») |
+| `MOLLIE_TEST_KEY` | none | Mollie's `test_…` key. Payments in test mode move no money, and `/planer/` says so («testmodus») |
 | `MOLLIE_LIVE_KEY` | none | Mollie's `live_…` key, used only when `MOLLIE_MODE=live` |
 | `MOLLIE_WEBHOOK_URL` | `https://api.myntos.no/api/v1/webhooks/mollie` | Sent with each payment only when it is public HTTPS |
 | `MOLLIE_TIMEOUT_SECONDS` | `15` | One request to Mollie |
@@ -81,7 +84,7 @@ a test key never takes real money because somebody wrote «live» next to it.
 Mollie refuses to create a payment whose webhook it cannot reach, so a local
 or self-hosted copy sets `MOLLIE_WEBHOOK_URL=` (empty) and relies on the
 browser's return. A payment made there and then abandoned before the browser
-came back stays `open` until someone opens `/ki/?betaling=<reference>` again.
+came back stays `open` until someone opens `/planer/?betaling=<reference>` again.
 
 No `method` is sent, so Mollie offers every way of paying switched on in its
 dashboard. That is why no page in Myntos promises a card: which methods appear
@@ -92,7 +95,7 @@ is the dashboard's decision, not the code's.
 1. Back up `.env` (`secrets/.env.bak-<date>-mollie`).
 2. Add `MOLLIE_TEST_KEY=` (and `MOLLIE_MODE=test`), restart
    (`./update.sh --restart-only`), and buy a month in test mode on a company
-   of our own. `/ki/` should say the month is paid in test mode, and
+   of our own. `/planer/` should say the month is paid in test mode, and
    `GET …/ki` should show it as `current`.
 3. For real money: add `MOLLIE_LIVE_KEY=`, set `MOLLIE_MODE=live`, back up
    first and restart again.
@@ -104,14 +107,16 @@ back to «Lite» with a warning, so a misconfigured key shows up as companies
 that paid getting «Den betalte modellen svarte ikke akkurat nå…» on every
 answer.
 
-## Not built
+## Not built (for the Mollie one-off flow)
 
-- **A salgsdokument for each purchase.** Myntos is the seller, and
-  bokføringsforskriften kapittel 5 requires a sales document to the buyer.
-  Mollie's receipt is not one. Until it is built, the owner has to issue them
-  by hand from the `ki_period` rows (`status = 'paid'`, `mollie_mode = 'live'`).
-- **Refunds and angrerett.** No refund route exists, and the terms do not yet
-  say what happens to an unused month. The buyer is a company, but the policy
-  is the owner's to decide and write into «Vilkår».
-- **Recurring payments.** Deliberately not: a plan is a month paid once and
-  never renewed, so there is nothing to cancel.
+- **Automatic salgsdokument for Mollie `ki_period` purchases.** Monthly and
+  yearly `ki_subscription` plans issue automatic Norwegian section 5-1
+  invoices (`myntos_ki.ki.invoicing`, see `ARCHITECTURE.md`), whereas legacy
+  one-off Mollie `ki_period` checkouts still do not; if any live Mollie
+  `ki_period` rows exist (`status = 'paid'`, `mollie_mode = 'live'`), the owner
+  issues a sales document for them by hand.
+- **Mollie refund route.** No automatic Mollie refund API route exists.
+- **Recurring card charges through Mollie.** Deliberately not: recurring KI
+  subscriptions use Norwegian section 5-1 invoicing (`ki_subscription`) rather
+  than stored cards at Mollie, while Mollie remains one-off prepaid months
+  only.

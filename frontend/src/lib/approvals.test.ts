@@ -5,7 +5,7 @@
  * the heading, the finality and the outcome are asserted rather than trusted.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   approvalHeading,
@@ -22,6 +22,17 @@ import {
   requestFields,
   waitingBadge,
 } from './approvals';
+import {
+  appendUniqueApprovals,
+  localizedOutcomeBanner,
+  localizedPageLabel,
+  localizedPagerInfo,
+} from './approvals_i18n';
+import { LANG_STORAGE_KEY } from './i18n';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('approvalHeading', () => {
   it('names the key and what its route does', () => {
@@ -391,5 +402,97 @@ describe('waitingBadge', () => {
   it('is empty when nothing waits, so the badge hides', () => {
     expect(waitingBadge(0)).toBe('');
     expect(waitingBadge(3)).toBe('3');
+  });
+});
+
+describe('approvals_i18n localization', () => {
+  it('translates Mva-registrering and outcome banner in English mode', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(localizedPageLabel('Mva-registrering')).toBe('VAT registration');
+    const banner = localizedOutcomeBanner({
+      id: 1,
+      company_id: 7,
+      kind: 'request',
+      status: 'done',
+      scope: 'post',
+      label: 'register for VAT',
+      sends_out: false,
+      needs_id_porten: false,
+      note: null,
+      target: [],
+      method: 'POST',
+      path: '/api/v1/companies/7/mva/registrering',
+      query: '',
+      body: null,
+      form: null,
+      files: [],
+      filing: null,
+      key_id: 1,
+      key_name: 'Claude',
+      person_name: 'Kari',
+      is_own: true,
+      created_at: '2026-12-01T10:00:00Z',
+      expires_at: '2026-12-15T10:00:00Z',
+      decided_at: '2026-12-01T10:01:00Z',
+      decision_note: null,
+      result_status: 200,
+      result: {},
+      attachments: [],
+      url: '',
+    });
+    expect(banner).toEqual({
+      tone: 'ok',
+      heading: '"Claude" wants to register for VAT',
+      message: 'Completed.',
+      link: { href: '/mva-registrering/', label: 'View VAT registration' },
+    });
+    // Ensure LANG_STORAGE_KEY import is active and tested cleanly.
+    expect(LANG_STORAGE_KEY).toBe('myntos.lang');
+  });
+
+  it('deduplicates paged approvals by waiting/decided partition and localizes pager hints', () => {
+    const base = {
+      company_id: 7,
+      kind: 'request' as const,
+      scope: 'post',
+      label: 'føre en betaling',
+      sends_out: false,
+      needs_id_porten: false,
+      note: null,
+      target: [],
+      method: 'POST',
+      path: '/api/v1/companies/7/cashflow',
+      query: '',
+      body: null,
+      form: null,
+      files: [],
+      filing: null,
+      key_id: 1,
+      key_name: 'Claude',
+      person_name: 'Kari',
+      is_own: true,
+      created_at: '2026-12-01T10:00:00Z',
+      expires_at: '2026-12-15T10:00:00Z',
+      decided_at: null,
+      decision_note: null,
+      result_status: null,
+      result: null,
+      attachments: [],
+      url: '',
+    };
+    const waiting = [{ ...base, id: 1, status: 'pending' as const }];
+    appendUniqueApprovals(
+      waiting,
+      [
+        { ...base, id: 1, status: 'pending' as const },
+        { ...base, id: 2, status: 'pending' as const },
+        { ...base, id: 3, status: 'done' as const },
+      ],
+      true,
+    );
+    expect(waiting.map((item) => item.id)).toEqual([1, 2]);
+    expect(localizedPagerInfo('waiting', 2)).toContain('2 ventende');
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(localizedPagerInfo('decided', 5)).toContain('Showing 5 decided');
   });
 });

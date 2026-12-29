@@ -17,6 +17,7 @@ import {
   LANG_STORAGE_KEY,
   applyLanguageHeader,
   currentLanguage,
+  initI18n,
   isEnglish,
   normalizeLanguage,
   storedLanguage,
@@ -195,7 +196,7 @@ describe('timelister translateText dictionary and regex coverage across all page
 
   it('translates FeedbackWidget copy and validation messages', () => {
     expect(translateText('Tilbakemelding')).toBe('Feedback');
-    expect(translateText('Hva kan vi gjøre bedre?')).toBe('What can we improve?');
+    expect(translateText('Hva kan vi gjøre bedre?')).toBe('How can we improve?');
     expect(translateText('Fortell kort hva du opplevde, savner eller ville hatt annerledes …')).toBe(
       'Briefly describe what you experienced, miss, or would like changed …',
     );
@@ -284,6 +285,10 @@ describe('timelister translateText dictionary and regex coverage across all page
       'Invitation created for kari@bedrift.no.',
     );
     expect(translateText('(Eier)')).toBe('(Owner)');
+    expect(translateText('(Regnskapsfører)')).toBe('(Accountant)');
+    expect(translateText('(Revisor)')).toBe('(Auditor)');
+    expect(translateText('(Salg og faktura)')).toBe('(Sales & invoicing)');
+    expect(translateText('(Tilbud og ordre)')).toBe('(Quotes & orders)');
     expect(translateText('16.03.2026 – 22.03.2026')).toBe('16 Mar 2026 – 22 Mar 2026');
 
     // konto.astro
@@ -306,7 +311,7 @@ describe('timelister translateText dictionary and regex coverage across all page
     expect(
       translateText('Du er innlogget som kari@bedrift.no. Klikk under for å godta invitasjonen.'),
     ).toBe('You are signed in as kari@bedrift.no. Click below to accept the invitation.');
-    expect(translateText('Velg passord')).toBe('Choose password');
+    expect(translateText('Velg passord')).toBe('Choose a password');
     expect(translateText('Velg passord (minst 14 tegn)')).toBe(
       'Choose password (at least 14 characters)',
     );
@@ -376,11 +381,22 @@ describe('timelister format helpers in English vs Norwegian', () => {
     expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
   });
 
-  it('translates quick-entry, preset, and agent key validation messages', () => {
+  it('translates quick-entry, preset, date-range, and agent key validation messages', () => {
     expect(translateText('Velg en dato.')).toBe('Choose a date.');
     expect(translateText('Pause må være et helt tall mellom 0 og 480 minutter.')).toBe(
       'Break must be a whole number between 0 and 480 minutes.',
     );
+    expect(translateText('Pausen må være kortere enn arbeidstiden.')).toBe(
+      'Break must be shorter than the work duration.',
+    );
+    expect(translateText('Velg både fra- og til-dato.')).toBe('Choose both start and end dates.');
+    expect(translateText('Fra-dato kan ikke være etter til-dato.')).toBe(
+      'Start date cannot be after end date.',
+    );
+    expect(translateText('Kopierte 1 registrering fra forrige uke.')).toBe(
+      'Copied 1 entry from the previous week.',
+    );
+    expect(translateText('Godkjente 1 timeliste.')).toBe('Approved 1 timesheet.');
     expect(translateText('Oppgi navn på aktiviteten.')).toBe('Enter an activity name.');
     expect(translateText('Oppgi et navn på nøkkelen.')).toBe('Enter a name for the key.');
   });
@@ -393,5 +409,26 @@ describe('timelister format helpers in English vs Norwegian', () => {
     expect(entryKindLabel('toString')).toBe('toString');
     expect(fmtDateNo('A & B')).toBe('A & B');
     expect(withLangParam('javascript:alert(1)', 'en')).toBe('javascript:alert(1)');
+  });
+
+  it('preserves ?lang=en in initI18n even when localStorage throws SecurityError', () => {
+    const docEl = { dataset: {} as Record<string, string>, lang: 'nb' };
+    vi.stubGlobal('window', {
+      location: { origin: 'https://timelister.myntos.no', search: '?lang=en' },
+      get localStorage(): Storage {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+    vi.stubGlobal('document', {
+      documentElement: docEl,
+      title: 'Min uke | Myntos Timelister',
+      body: null,
+      querySelectorAll: () => [],
+    });
+
+    initI18n();
+    expect(docEl.dataset.lang).toBe('en');
+    expect(docEl.lang).toBe('en');
+    expect(docEl.dataset.i18nReady).toBe('true');
   });
 });

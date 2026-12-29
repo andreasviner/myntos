@@ -16,7 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc, utc_now
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag import service as bilag_service
+from myntos.domain.identity import pitr_ledger
 from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger.models import Company
 from myntos.domain.mottak import address as address_rules
@@ -160,12 +162,14 @@ async def ingest_inbound_email(
     max_per_hour: int,
     spam_retention_days: int = mottak_spam.DEFAULT_SPAM_RETENTION_DAYS,
     spam_max_items: int = mottak_spam.DEFAULT_SPAM_MAX_ITEMS,
+    spam_max_per_hour: int = mottak_spam.DEFAULT_SPAM_MAX_PER_HOUR,
     spoof_max_per_hour: int = mottak_spam.DEFAULT_SPOOF_MAX_PER_HOUR,
     unknown_bytes_per_hour: int = mottak_spam.DEFAULT_UNKNOWN_BYTES_PER_HOUR,
+    uploaded_keys: list[str] | None = None,
 ) -> IngestResult:
     """Validate, authorise, parse and store attachments (or rendered email body) from one email."""
     local_part = address_rules.extract_local_part(envelope_to, domain)
-    if local_part is None:
+    if local_part is None or local_part in address_rules.RESERVED_LOCAL_PARTS:
         return IngestResult(outcome="ignored", stored=0, reason="unknown_domain_or_recipient")
 
     row = (
@@ -186,6 +190,7 @@ async def ingest_inbound_email(
         )
         return IngestResult(outcome="rejected", stored=0, reason="inbox_disabled")
 
+    await release_db_before_io(db)
     parsed = await asyncio.to_thread(
         email_parser.parse_inbound_email, raw_mime, envelope_from=envelope_from
     )
@@ -224,7 +229,6 @@ async def ingest_inbound_email(
             )
         )
     )
-    is_retry = bool(existing_indices)
 
     rendered_from_body = False
     body_fingerprint: str | None = None
@@ -243,7 +247,12 @@ async def ingest_inbound_email(
             )
             return IngestResult(outcome="rejected", stored=0, reason="sender_not_allowed")
 
-        if not is_retry:
+        # Only treat as an idempotent retry when EVERY attachment index is already
+        # persisted. Reusing an existing Message-ID to smuggle additional indices
+        # (e.g. a 1-attachment or spam seed followed by 9 new PDFs) must never
+        # bypass hourly, spoof, or unknown-bytes caps.
+        new_attachments = [a for a in parsed.attachments if a.index not in existing_indices]
+        if new_attachments:
             if is_hard_spoof and not bulk_active and spoof_max_per_hour > 0:
                 spoof_count = await mottak_spam.count_recent_spoof_from_sender(
                     db, company_id=company.id, sender_email=parsed.sender_email, since=since
@@ -285,7 +294,7 @@ async def ingest_inbound_email(
                             "eller last opp bilag direkte i Innboks"
                         )
                 if not is_confirmed_sender and unknown_bytes_per_hour > 0:
-                    incoming_bytes = sum(len(att.content) for att in parsed.attachments)
+                    incoming_bytes = sum(len(att.content) for att in new_attachments)
                     recent_unknown = await mottak_spam.sum_recent_unknown_attachment_bytes(
                         db,
                         company_id=company.id,
@@ -333,10 +342,6 @@ async def ingest_inbound_email(
         if is_confirmed_sender:
             target_status = MailDocumentStatus.NY
             outcome_reason = "rendered_from_body"
-            if not is_retry and not bulk_active:
-                await _check_hourly_email_limit(
-                    db, company_id=company.id, max_per_hour=max_per_hour, since=since
-                )
         else:
             # Option A + 30-day Spam inbox: unconfirmed HTML/text-only emails
             # (under both alle_med_varsel and kun_godkjente) are isolated in
@@ -344,63 +349,85 @@ async def ingest_inbound_email(
             target_status = MailDocumentStatus.SPAM
             spam_expires_at = now + timedelta(days=max(1, spam_retention_days))
             outcome_reason = "quarantined_as_spam"
-            if not is_retry:
-                spam_max_per_hour = max(mottak_spam.DEFAULT_SPAM_MAX_PER_HOUR, max_per_hour)
-                if spam_max_per_hour > 0:
-                    recent_spam = await mottak_spam.count_recent_spam(
-                        db, company_id=company.id, since=since
-                    )
-                    if recent_spam >= spam_max_per_hour:
-                        logger.info(
-                            "Inbound spam rejected for company %s: outcome=rejected "
-                            "reason=spam_rate_limited",
-                            company.id,
-                        )
-                        return IngestResult(
-                            outcome="rejected",
-                            stored=0,
-                            reason="spam_rate_limited",
-                            company_id=company.id,
-                        )
-                if is_hard_spoof and spoof_max_per_hour > 0:
-                    spoof_count = await mottak_spam.count_recent_spoof_from_sender(
-                        db, company_id=company.id, sender_email=parsed.sender_email, since=since
-                    )
-                    if spoof_count >= spoof_max_per_hour:
-                        logger.info(
-                            "Inbound spam rejected for company %s: outcome=rejected "
-                            "reason=spoof_rate_limited",
-                            company.id,
-                        )
-                        return IngestResult(
-                            outcome="rejected",
-                            stored=0,
-                            reason="spoof_rate_limited",
-                            company_id=company.id,
-                        )
-                dup_spam = await mottak_duplicates.find_duplicate_in_spam(
-                    db,
-                    company_id=company.id,
-                    body_fingerprint=body_fingerprint,
-                    sender_email=parsed.sender_email,
-                    subject=parsed.subject,
-                    body_excerpt=parsed.body_excerpt,
+
+        # Idempotent retry of a body-rendered email (only index 0 exists): return
+        # immediately without triggering rate limits or re-rendering the PDF.
+        if 0 in existing_indices:
+            return IngestResult(
+                outcome="accepted",
+                stored=0,
+                skipped_attachments=parsed.skipped_attachments,
+                reason=outcome_reason,
+                company_id=company.id,
+            )
+
+        if is_confirmed_sender:
+            if not bulk_active:
+                await _check_hourly_email_limit(
+                    db, company_id=company.id, max_per_hour=max_per_hour, since=since
                 )
-                if dup_spam is not None:
+        else:
+            effective_spam_limit = spam_max_per_hour if max_per_hour > 0 else 0
+            if effective_spam_limit > 0:
+                recent_spam = await mottak_spam.count_recent_spam(
+                    db, company_id=company.id, since=since
+                )
+                if recent_spam >= effective_spam_limit:
                     logger.info(
-                        "Inbound spam collapsed for company %s: outcome=ignored "
-                        "reason=duplicate_spam",
+                        "Inbound spam rejected for company %s: outcome=rejected "
+                        "reason=spam_rate_limited",
                         company.id,
                     )
                     return IngestResult(
-                        outcome="ignored",
+                        outcome="rejected",
                         stored=0,
-                        skipped_attachments=parsed.skipped_attachments,
-                        reason="duplicate_spam",
+                        reason="spam_rate_limited",
                         company_id=company.id,
                     )
+            if is_hard_spoof and spoof_max_per_hour > 0:
+                spoof_count = await mottak_spam.count_recent_spoof_from_sender(
+                    db, company_id=company.id, sender_email=parsed.sender_email, since=since
+                )
+                company_spoof_count = await mottak_spam.count_recent_spoof_for_company(
+                    db, company_id=company.id, since=since
+                )
+                if spoof_count >= spoof_max_per_hour or company_spoof_count >= (
+                    spoof_max_per_hour * 3
+                ):
+                    logger.info(
+                        "Inbound spam rejected for company %s: outcome=rejected "
+                        "reason=spoof_rate_limited",
+                        company.id,
+                    )
+                    return IngestResult(
+                        outcome="rejected",
+                        stored=0,
+                        reason="spoof_rate_limited",
+                        company_id=company.id,
+                    )
+            dup_spam = await mottak_duplicates.find_duplicate_in_spam(
+                db,
+                company_id=company.id,
+                body_fingerprint=body_fingerprint,
+                sender_email=parsed.sender_email,
+                subject=parsed.subject,
+                body_excerpt=parsed.body_excerpt,
+            )
+            if dup_spam is not None:
+                logger.info(
+                    "Inbound spam collapsed for company %s: outcome=ignored reason=duplicate_spam",
+                    company.id,
+                )
+                return IngestResult(
+                    outcome="ignored",
+                    stored=0,
+                    skipped_attachments=parsed.skipped_attachments,
+                    reason="duplicate_spam",
+                    company_id=company.id,
+                )
 
         is_spam = target_status is MailDocumentStatus.SPAM
+        await release_db_before_io(db)
         pdf_bytes = await asyncio.to_thread(
             email_pdf.render_email_body_pdf,
             sender_email=parsed.sender_email,
@@ -440,13 +467,20 @@ async def ingest_inbound_email(
         parsed.body_excerpt, dropped_notice
     )
 
+    pending_attachments = [a for a in attachments_to_store if a.index not in existing_indices]
     stored = 0
     stored_ids: list[int] = []
     saved_keys: list[str] = []
+    dup_orphan_keys: list[str] = []
+
+    # Phase 1: run subprocess hint extraction + R2 uploads completely OUTSIDE DB writes.
+    prepared_items: list[
+        tuple[email_parser.ParsedAttachment, mottak_hints.ExtractedReceiptHints, str, str | None]
+    ] = []
+    if pending_attachments:
+        await release_db_before_io(db)
     try:
-        for attachment in attachments_to_store:
-            if attachment.index in existing_indices:
-                continue
+        for attachment in pending_attachments:
             if target_status is MailDocumentStatus.SPAM:
                 # Never spawn pypdf hint-extraction child processes on quarantined spam.
                 extracted = mottak_hints.ExtractedReceiptHints()
@@ -460,19 +494,6 @@ async def ingest_inbound_email(
                     sender_name=parsed.sender_name,
                     own_orgnr=company.orgnr,
                     today=now.date(),
-                )
-            dup_match: mottak_duplicates.DuplicateMatch | None = None
-            if target_status is MailDocumentStatus.NY:
-                dup_match = await mottak_duplicates.find_possible_duplicate(
-                    db,
-                    company=company,
-                    sha256=attachment.sha256,
-                    body_fingerprint=body_fingerprint if rendered_from_body else None,
-                    hint_vendor=extracted.vendor,
-                    hint_invoice_number=extracted.invoice_number,
-                    hint_gross_amount=extracted.gross_amount,
-                    hint_date=extracted.doc_date,
-                    now=now,
                 )
             key = await storage.save(
                 content=attachment.content,
@@ -492,6 +513,23 @@ async def ingest_inbound_email(
                     content_type="message/rfc822",
                 )
                 saved_keys.append(raw_eml_key)
+            prepared_items.append((attachment, extracted, key, raw_eml_key))
+
+        # Phase 2: DB duplicate checks + row inserts with zero subprocess/R2 I/O inside.
+        for attachment, extracted, key, raw_eml_key in prepared_items:
+            dup_match: mottak_duplicates.DuplicateMatch | None = None
+            if target_status is MailDocumentStatus.NY:
+                dup_match = await mottak_duplicates.find_possible_duplicate(
+                    db,
+                    company=company,
+                    sha256=attachment.sha256,
+                    body_fingerprint=body_fingerprint if rendered_from_body else None,
+                    hint_vendor=extracted.vendor,
+                    hint_invoice_number=extracted.invoice_number,
+                    hint_gross_amount=extracted.gross_amount,
+                    hint_date=extracted.doc_date,
+                    now=now,
+                )
             doc = IncomingMailDocument(
                 company_id=company.id,
                 source_kind=MailDocumentSource.EPOST.value,
@@ -536,19 +574,13 @@ async def ingest_inbound_email(
                     await db.flush()
             except IntegrityError:
                 # Concurrent duplicate delivery of (company_id, message_id, attachment_index):
-                # clean up freshly saved blobs and treat idempotently instead of 500.
+                # defer orphan deletion until after commit (or immediately if no writes exist)
+                # so R2 DELETE never runs while an active DB transaction is open.
                 for orphan_key in (key, raw_eml_key):
                     if orphan_key:
                         if orphan_key in saved_keys:
                             saved_keys.remove(orphan_key)
-                        try:
-                            await storage.delete(orphan_key)
-                        except Exception:
-                            logger.warning(
-                                "Could not clean up duplicate Mottatt blob %s",
-                                orphan_key,
-                                exc_info=True,
-                            )
+                        dup_orphan_keys.append(orphan_key)
                 continue
             stored += 1
             # Only emit webhooks and push notifications for items landing in Mottatt (ny),
@@ -561,20 +593,43 @@ async def ingest_inbound_email(
                 db, storage, company_id=company.id, max_items=spam_max_items
             )
 
-        await db.flush()
-    except Exception:
-        # Clean up every blob already written during this multi-attachment ingest so
-        # a halfway failure never leaves personal-data files orphaned in R2/storage.
-        for orphan_key in saved_keys:
-            try:
-                await storage.delete(orphan_key)
-            except Exception:
-                logger.warning(
-                    "Could not clean up orphaned Mottatt email blob %s",
-                    orphan_key,
-                    exc_info=True,
-                )
+        if stored > 0:
+            await db.flush()
+    except BaseException:
+        # Roll back strictly BEFORE deleting uploaded blobs so zero DB locks or
+        # aborted transactions remain open across R2 DELETE calls.
+        await bilag_service.cleanup_orphan_blobs(db, storage, [*saved_keys, *dup_orphan_keys])
         raise
+
+    if uploaded_keys is not None and saved_keys:
+        uploaded_keys.extend(saved_keys)
+
+    if dup_orphan_keys:
+        keys_to_delete = tuple(dup_orphan_keys)
+        if stored == 0 and await release_db_before_io(db):
+            for orphan_key in keys_to_delete:
+                try:
+                    await storage.delete(orphan_key)
+                except Exception:
+                    logger.warning(
+                        "Could not clean up duplicate Mottatt blob %s", orphan_key, exc_info=True
+                    )
+        else:
+            if uploaded_keys is not None:
+                uploaded_keys.extend(keys_to_delete)
+
+            async def _delete_dup_blobs() -> None:
+                for orphan_key in keys_to_delete:
+                    try:
+                        await storage.delete(orphan_key)
+                    except Exception:
+                        logger.warning(
+                            "Could not clean up duplicate Mottatt blob %s",
+                            orphan_key,
+                            exc_info=True,
+                        )
+
+            pitr_ledger.schedule_post_commit(db, _delete_dup_blobs)
     logger.info(
         "Inbound email processed for company %s: outcome=accepted stored=%d skipped=%d reason=%s",
         company.id,
@@ -608,6 +663,7 @@ async def upload_mail_documents(
     uploader_name: str | None,
     domain: str,
     note: str | None = None,
+    uploaded_keys: list[str] | None = None,
 ) -> list[IncomingMailDocument]:
     """Validate, extract local hints, and store 1-10 directly uploaded receipts in Mottatt.
 
@@ -623,7 +679,7 @@ async def upload_mail_documents(
             f"du kan laste opp høyst {MAX_DIRECT_UPLOAD_FILES} filer samtidig til Innboks"
         )
 
-    cleaned_note = (note or "").strip()[:255]
+    cleaned_note = email_parser._clean_single_line(note, limit=255)
     prepared: list[tuple[str, str, bytes, str]] = []
     for raw_name, content in files:
         content_type = bilag_service.validate_document(content)
@@ -633,18 +689,24 @@ async def upload_mail_documents(
         digest = hashlib.sha256(content).hexdigest()
         prepared.append((display_name, content_type, content, digest))
 
-    if getattr(company, "is_test", False):
-        canonical_recipient = "testforetak@local.invalid"
-    else:
-        inbox = await ensure_inbox_address(db, company=company)
-        canonical_recipient = address_rules.format_inbox_address(inbox.local_part, domain)
+    is_test_company = bool(getattr(company, "is_test", False))
+    own_orgnr = company.orgnr
     now = utc_now()
     batch_message_id = f"upload:{uuid.uuid4().hex}"
-    sender_addr = (uploader_email or "opplasting@myntos.local").strip().lower()[:320]
-    sender_display = (uploader_name or "").strip()[:255] or None
+    sender_addr = (
+        email_parser._clean_single_line(uploader_email, limit=320).lower()
+        or "opplasting@myntos.local"
+    )
+    sender_display = email_parser._clean_single_line(uploader_name, limit=255) or None
 
     saved_keys: list[str] = []
     created: list[IncomingMailDocument] = []
+    # Phase 1: run PDF hint extraction + R2 uploads BEFORE any DB writes (including
+    # ensure_inbox_address allocation) so the DB connection is cleanly released.
+    await release_db_before_io(db)
+    uploaded_items: list[
+        tuple[int, str, str, bytes, str, mottak_hints.ExtractedReceiptHints, str]
+    ] = []
     try:
         for index, (display_name, content_type, content, digest) in enumerate(prepared):
             extracted = await mottak_hints.extract_hints_for_document(
@@ -654,9 +716,29 @@ async def upload_mail_documents(
                 subject=cleaned_note,
                 body_excerpt=None,
                 sender_name=None,
-                own_orgnr=company.orgnr,
+                own_orgnr=own_orgnr,
                 today=now.date(),
             )
+            key = await storage.save(
+                content=content,
+                filename=display_name,
+                content_type=content_type,
+            )
+            saved_keys.append(key)
+            if uploaded_keys is not None:
+                uploaded_keys.append(key)
+            uploaded_items.append(
+                (index, display_name, content_type, content, digest, extracted, key)
+            )
+
+        # Phase 2: allocate inbox address if needed + DB duplicate checks + inserts
+        # with zero subprocess/R2 I/O inside.
+        if is_test_company:
+            canonical_recipient = "testforetak@local.invalid"
+        else:
+            inbox = await ensure_inbox_address(db, company=company)
+            canonical_recipient = address_rules.format_inbox_address(inbox.local_part, domain)
+        for index, display_name, content_type, content, digest, extracted, key in uploaded_items:
             dup_match = await mottak_duplicates.find_possible_duplicate(
                 db,
                 company=company,
@@ -668,12 +750,6 @@ async def upload_mail_documents(
                 hint_date=extracted.doc_date,
                 now=now,
             )
-            key = await storage.save(
-                content=content,
-                filename=display_name,
-                content_type=content_type,
-            )
-            saved_keys.append(key)
             subject = cleaned_note or extracted.vendor or display_name
             doc = IncomingMailDocument(
                 company_id=company.id,
@@ -710,12 +786,12 @@ async def upload_mail_documents(
             db.add(doc)
             await db.flush()
             created.append(doc)
-    except Exception:
-        for key in saved_keys:
-            try:
-                await storage.delete(key)
-            except Exception:
-                logger.warning("Could not clean up orphaned Mottatt blob %s", key, exc_info=True)
+    except BaseException:
+        if saved_keys:
+            await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+            if uploaded_keys is not None:
+                cleaned_set = set(saved_keys)
+                uploaded_keys[:] = [k for k in uploaded_keys if k not in cleaned_set]
         raise
 
     return created

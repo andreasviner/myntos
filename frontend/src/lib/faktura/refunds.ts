@@ -11,8 +11,9 @@ import {
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
+import { computeFxSettlementPreview } from './decimal_math';
 import { button, fillDefinitionList } from './dom';
-import { formatMoney } from './labels';
+import { absDecimalString, decimalSign, formatMoney } from './labels';
 import type { FakturaContext } from './state';
 
 export function closeRefund(ctx: FakturaContext): void {
@@ -27,42 +28,38 @@ export function updateRefundFxPreview(ctx: FakturaContext): void {
     preview.textContent = '';
     return;
   }
-  const rawPaidNok = normaliseAmount(
-    ctx.dom.refundForm.querySelector<HTMLInputElement>('[name="refund_amount"]')?.value ?? '',
-  );
-  const rawForeign = normaliseAmount(
-    ctx.dom.refundForm.querySelector<HTMLInputElement>('[name="refund_settled_foreign"]')?.value ?? '',
-  );
-  const paidNokNum = rawPaidNok === null ? NaN : Number(rawPaidNok);
-  const remForeign = Number(ctx.state.refunding.remaining_refundable ?? ctx.state.refunding.gross_total);
-  const remNok = Number(ctx.state.refunding.remaining_refundable_nok ?? ctx.state.refunding.gross_total_nok ?? '0');
-  const settledForeign = rawForeign === null ? remForeign : Number(rawForeign);
-  const rate = Number(ctx.state.refunding.exchange_rate ?? '0');
-  if (!Number.isFinite(paidNokNum) || paidNokNum <= 0 || settledForeign <= 0) {
+  // Ved utbetaling til kunde: betaler vi mindre i NOK enn bokført gjeld på 1500,
+  // er det valutagevinst (8060); betaler vi mer, er det valutatap (8160).
+  const result = computeFxSettlementPreview({
+    paidNokRaw:
+      ctx.dom.refundForm.querySelector<HTMLInputElement>('[name="refund_amount"]')?.value ?? '',
+    settledForeignRaw:
+      ctx.dom.refundForm.querySelector<HTMLInputElement>('[name="refund_settled_foreign"]')
+        ?.value ?? '',
+    remainingForeign: ctx.state.refunding.remaining_refundable ?? ctx.state.refunding.gross_total,
+    remainingNok:
+      ctx.state.refunding.remaining_refundable_nok ?? ctx.state.refunding.gross_total_nok ?? '0',
+    exchangeRate: ctx.state.refunding.exchange_rate ?? '0',
+    direction: 'refund',
+  });
+  if (result === null) {
     preview.textContent = '';
     return;
   }
-  const carryingNok =
-    Math.abs(settledForeign - remForeign) < 0.005 || settledForeign >= remForeign
-      ? remNok
-      : Math.min(remNok, Math.round(settledForeign * rate * 100) / 100);
-  // Ved utbetaling til kunde: betaler vi mindre i NOK enn bokført gjeld på 1500,
-  // er det valutagevinst (8060); betaler vi mer, er det valutatap (8160).
-  const diff = Math.round((carryingNok - paidNokNum) * 100) / 100;
-  if (diff > 0) {
+  if (result.sign > 0) {
     preview.textContent = t(
-      `Beregnet valutagevinst (agio, konto 8060): ${kroner(diff.toFixed(2))} (bokført på 1500: ${kroner(carryingNok.toFixed(2))}).`,
-      `Estimated FX gain (account 8060): ${kroner(diff.toFixed(2))} (booked on 1500: ${kroner(carryingNok.toFixed(2))}).`,
+      `Beregnet valutagevinst (agio, konto 8060): ${kroner(result.diffAbs)} (bokført på 1500: ${kroner(result.carryingNok)}).`,
+      `Estimated FX gain (account 8060): ${kroner(result.diffAbs)} (booked on 1500: ${kroner(result.carryingNok)}).`,
     );
-  } else if (diff < 0) {
+  } else if (result.sign < 0) {
     preview.textContent = t(
-      `Beregnet valutatap (disagio, konto 8160): ${kroner(Math.abs(diff).toFixed(2))} (bokført på 1500: ${kroner(carryingNok.toFixed(2))}).`,
-      `Estimated FX loss (account 8160): ${kroner(Math.abs(diff).toFixed(2))} (booked on 1500: ${kroner(carryingNok.toFixed(2))}).`,
+      `Beregnet valutatap (disagio, konto 8160): ${kroner(result.diffAbs)} (bokført på 1500: ${kroner(result.carryingNok)}).`,
+      `Estimated FX loss (account 8160): ${kroner(result.diffAbs)} (booked on 1500: ${kroner(result.carryingNok)}).`,
     );
   } else {
     preview.textContent = t(
-      `Ingen kursdifferanse (0,00 kr mot bokført ${kroner(carryingNok.toFixed(2))}).`,
-      `No FX difference (NOK 0.00 against booked ${kroner(carryingNok.toFixed(2))}).`,
+      `Ingen kursdifferanse (0,00 kr mot bokført ${kroner(result.carryingNok)}).`,
+      `No FX difference (NOK 0.00 against booked ${kroner(result.carryingNok)}).`,
     );
   }
 }
@@ -107,18 +104,14 @@ export function renderRefund(ctx: FakturaContext, item: Faktura): void {
     if (isForeign) {
       extras.push(t(`utbetalt ${kroner(entry.paid_nok)}`, `paid out ${kroner(entry.paid_nok)}`));
     }
-    const fxNum = Number(entry.fx_gain_loss ?? '0');
-    if (fxNum > 0) {
-      extras.push(
-        t(`agio 8060: ${kroner(fxNum.toFixed(2))}`, `FX gain 8060: ${kroner(fxNum.toFixed(2))}`),
-      );
-    } else if (fxNum < 0) {
-      extras.push(
-        t(
-          `disagio 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`,
-          `FX loss 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`,
-        ),
-      );
+    const fxRaw = entry.fx_gain_loss;
+    const fxSign = decimalSign(fxRaw);
+    if (fxSign > 0 && fxRaw !== undefined && fxRaw !== null) {
+      const formatted = kroner(fxRaw);
+      extras.push(t(`agio 8060: ${formatted}`, `FX gain 8060: ${formatted}`));
+    } else if (fxSign < 0 && fxRaw !== undefined && fxRaw !== null) {
+      const formatted = kroner(absDecimalString(fxRaw));
+      extras.push(t(`disagio 8160: ${formatted}`, `FX loss 8160: ${formatted}`));
     }
     const extraText = extras.length > 0 ? ` (${extras.join(', ')})` : '';
     li.append(
@@ -147,7 +140,7 @@ export function renderRefund(ctx: FakturaContext, item: Faktura): void {
   );
   show(el('#refund-fx-row'), isForeign);
 
-  const open = ctx.state.mayWriteBooks && Number(rem) > 0;
+  const open = ctx.state.mayWriteBooks && decimalSign(rem) > 0;
   show(ctx.dom.refundForm, open);
   show(el('#refund-closed'), !open);
   el('#refund-amount-hint').textContent = open
@@ -201,8 +194,9 @@ export function openRefund(ctx: FakturaContext, item: Faktura): void {
 }
 
 export async function submitRefund(ctx: FakturaContext): Promise<void> {
-  if (ctx.state.refunding === null) return;
-  const isForeign = ctx.state.refunding.currency_code !== 'NOK';
+  const target = ctx.state.refunding;
+  if (target === null || ctx.dom.refundSubmit.disabled) return;
+  const isForeign = target.currency_code !== 'NOK';
   const data = new FormData(ctx.dom.refundForm);
   const refundedOn = String(data.get('refunded_on') ?? '');
   const amount = normaliseAmount(String(data.get('refund_amount') ?? ''));
@@ -233,8 +227,8 @@ export async function submitRefund(ctx: FakturaContext): Promise<void> {
     setStatus(
       ctx.dom.refundStatus,
       t(
-        `Skriv et gyldig beløp i ${ctx.state.refunding.currency_code}, eller la feltet stå tomt.`,
-        `Enter a valid amount in ${ctx.state.refunding.currency_code}, or leave the field empty.`,
+        `Skriv et gyldig beløp i ${target.currency_code}, eller la feltet stå tomt.`,
+        `Enter a valid amount in ${target.currency_code}, or leave the field empty.`,
       ),
     );
     return;
@@ -244,7 +238,7 @@ export async function submitRefund(ctx: FakturaContext): Promise<void> {
   try {
     const updated = await registerCreditNoteRefund(
       ctx.state.company.id,
-      ctx.state.refunding.id,
+      target.id,
       isForeign
         ? {
             refunded_on: refundedOn,
@@ -258,29 +252,33 @@ export async function submitRefund(ctx: FakturaContext): Promise<void> {
             payment_method: method,
           },
     );
-    ctx.state.refunding = updated;
-    renderRefund(ctx, updated);
-    const rem = Number(updated.remaining_refundable ?? '0');
-    setStatus(
-      ctx.dom.refundStatus,
-      rem <= 0
-        ? t(
-            `Kreditnota ${updated.document_number} er utbetalt i sin helhet.`,
-            `Credit note ${updated.document_number} has been refunded in full.`,
-          )
-        : t(
-            `Utbetalingen er registrert. Det gjenstår ${formatMoney(updated.remaining_refundable ?? '0', updated.currency_code)}.`,
-            `Refund recorded. ${formatMoney(updated.remaining_refundable ?? '0', updated.currency_code)} remaining.`,
-          ),
-      'ok',
-    );
+    if (ctx.state.refunding?.id === target.id) {
+      ctx.state.refunding = updated;
+      renderRefund(ctx, updated);
+      const hasRemaining = decimalSign(updated.remaining_refundable) > 0;
+      setStatus(
+        ctx.dom.refundStatus,
+        !hasRemaining
+          ? t(
+              `Kreditnota ${updated.document_number} er utbetalt i sin helhet.`,
+              `Credit note ${updated.document_number} has been refunded in full.`,
+            )
+          : t(
+              `Utbetalingen er registrert. Det gjenstår ${formatMoney(updated.remaining_refundable ?? '0', updated.currency_code)}.`,
+              `Refund recorded. ${formatMoney(updated.remaining_refundable ?? '0', updated.currency_code)} remaining.`,
+            ),
+        'ok',
+      );
+    }
   } catch (error: unknown) {
-    setStatus(
-      ctx.dom.refundStatus,
-      error instanceof ApiError
-        ? error.message
-        : t('Utbetalingen ble ikke registrert.', 'Could not record the refund.'),
-    );
+    if (ctx.state.refunding?.id === target.id) {
+      setStatus(
+        ctx.dom.refundStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Utbetalingen ble ikke registrert.', 'Could not record the refund.'),
+      );
+    }
     return;
   } finally {
     ctx.dom.refundSubmit.disabled = false;
@@ -294,6 +292,7 @@ export async function undoRefund(ctx: FakturaContext,
   statusTarget: HTMLParagraphElement = ctx.dom.refundStatus,
   trigger?: HTMLButtonElement,
 ): Promise<void> {
+  if (trigger?.disabled) return;
   const entry = (item.refunds ?? []).find((each) => each.voucher_id === voucherId);
   if (entry === undefined) return;
   const confirmed = window.confirm(
@@ -310,15 +309,22 @@ export async function undoRefund(ctx: FakturaContext,
     trigger.disabled = true;
     trigger.textContent = t('Reverserer …', 'Reversing …');
   }
+  const isStatusTargetActive = (): boolean => {
+    if (statusTarget === ctx.dom.refundStatus) return ctx.state.refunding?.id === item.id;
+    if (statusTarget === ctx.dom.detailStatus) return ctx.state.viewing?.id === item.id;
+    return true;
+  };
   try {
     await reverseCashFlow(ctx.state.company.id, voucherId);
   } catch (error: unknown) {
-    setStatus(
-      statusTarget,
-      error instanceof ApiError
-        ? error.message
-        : t('Reverseringen feilet.', 'Reversal failed.'),
-    );
+    if (isStatusTargetActive()) {
+      setStatus(
+        statusTarget,
+        error instanceof ApiError
+          ? error.message
+          : t('Reverseringen feilet.', 'Reversal failed.'),
+      );
+    }
     if (trigger !== undefined) {
       trigger.disabled = false;
       trigger.textContent = prevLabel;
@@ -326,12 +332,21 @@ export async function undoRefund(ctx: FakturaContext,
     return;
   }
   await ctx.actions.refreshAfterPayment();
-  const updated = ctx.state.documents.find((each) => each.id === item.id) ?? null;
+  const updated =
+    ctx.state.documents.find((each) => each.id === item.id) ??
+    ctx.state.serverSearchDocs?.find((each) => each.id === item.id) ??
+    null;
   if (updated !== null && ctx.state.refunding?.id === updated.id) {
     ctx.state.refunding = updated;
     renderRefund(ctx, updated);
   }
-  setStatus(statusTarget, t('Utbetalingen er reversert.', 'Payout reversed.'), 'ok');
+  if (updated !== null && ctx.state.viewing?.id === updated.id) {
+    ctx.state.viewing = updated;
+    ctx.actions.renderDetail(updated);
+  }
+  if (isStatusTargetActive()) {
+    setStatus(statusTarget, t('Utbetalingen er reversert.', 'Payout reversed.'), 'ok');
+  }
 }
 
 export function bindRefundsEvents(ctx: FakturaContext): void {

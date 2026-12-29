@@ -19,6 +19,10 @@ const ROLE_ACTION_EN: Readonly<Record<string, string>> = {
   'føre regnskapet': 'keep the books',
 };
 
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
+
 const PATTERNS: readonly PatternRule[] = [
   // Provider buttons on /registrer/ ("Registrer med Google", etc.)
   {
@@ -53,13 +57,13 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^Du er invitert til å (føre egne timer og bruke ansattportalen|lage fakturaer og tilbud|lage tilbud og ordrebekreftelser|se og gjennomgå regnskapet|se regnskapet|administrere og føre regnskapet|føre regnskapet) for (.+)$/,
     replace: (_m, action, company) =>
-      `You are invited to ${ROLE_ACTION_EN[action] ?? action} for ${company}`,
+      `You are invited to ${ownLookup(ROLE_ACTION_EN, action) ?? action} for ${company}`,
   },
   {
     pattern:
       /^(.+) har invitert deg til å (føre egne timer og bruke ansattportalen|lage fakturaer og tilbud|lage tilbud og ordrebekreftelser|se og gjennomgå regnskapet|se regnskapet|administrere og føre regnskapet|føre regnskapet) for (.+)$/,
     replace: (_m, who, action, company) =>
-      `${who} invited you to ${ROLE_ACTION_EN[action] ?? action} for ${company}`,
+      `${who} invited you to ${ownLookup(ROLE_ACTION_EN, action) ?? action} for ${company}`,
   },
   {
     pattern:
@@ -135,7 +139,15 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^(Chrome|Safari|Firefox|Edge|Opera|Brave|Vivaldi|Mobilnettleser|Nettleser) på (.+)$/,
-    replace: '$1 on $2',
+    replace: (_m, browser, os) => {
+      const enBrowser =
+        browser === 'Mobilnettleser'
+          ? 'Mobile browser'
+          : browser === 'Nettleser'
+            ? 'Browser'
+            : browser;
+      return `${enBrowser} on ${os}`;
+    },
   },
   // Biometric mobile devices on /konto/
   {
@@ -686,7 +698,6 @@ const bundle: TranslationBundle = {
       'API and AI access is turned off for this company.',
     'En eier eller administrator må slå på tilgangen under':
       'An owner or administrator must enable access under',
-    'Innstillinger for selskapet → Tilgang': 'Company settings → Access',
     'før OAuth-koden kan utstedes.': 'before an OAuth code can be issued.',
     'Som eier eller administrator kan du slå på tilgangen direkte her før du godkjenner klienten (valg og personvernansvar for eksterne KI-modeller som ChatGPT, Claude og Gemini ligger hos selskapet).':
       'As an owner or administrator, you can enable access directly here before approving the client (choice and privacy responsibility for external AI models such as ChatGPT, Claude, and Gemini rest with the company).',

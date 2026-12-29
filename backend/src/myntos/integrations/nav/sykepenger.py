@@ -25,22 +25,31 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
+from myntos.integrations.nav._common import (
+    _get_nav_json,
+    _post_nav_json,
+    first_present_value,
+    validate_nav_base_url,
+)
 from myntos.integrations.nav.errors import (
     NavAinntektResponse,
     NavLpsError,
     auth_headers,
     avsender_payload,
+    check_response_orgnr,
     clean_str,
-    encode_json_body,
     naturalytelse_to_upper_snake,
     new_correlation_id,
     parse_ainntekt_payload,
     parse_decimal,
     parse_iso_date,
     parse_iso_datetime,
-    parse_json_decimal,
+    quantize_nav_decimal,
     raise_for_nav_error,
-    redact_fnr_like,
+    safe_nav_error_code,
+    scrub_nav_message,
+    validate_nav_orgnr,
     validate_nav_uuid,
     wire_amount,
 )
@@ -63,7 +72,7 @@ def _client() -> httpx.AsyncClient:
 def base_url(settings: Settings | None = None) -> str:
     """Resolved NAV Sykepenger LPS base URL (production or ekstern.dev.nav.no)."""
     cfg = settings or get_settings()
-    return cfg.resolved_nav_sykepenger_base_url
+    return validate_nav_base_url(cfg.resolved_nav_sykepenger_base_url, api_name=_API_NAME)
 
 
 @dataclass(frozen=True)
@@ -130,15 +139,15 @@ def _parse_period_list(raw: Any) -> list[dict[str, Any]]:
             continue
         fom = parse_iso_date(item.get("fom") or item.get("fraOgMed"))
         tom = parse_iso_date(item.get("tom") or item.get("tilOgMed"))
-        if fom is None or tom is None:
+        if fom is None or tom is None or tom < fom:
             continue
         entry: dict[str, Any] = {"fom": fom.isoformat(), "tom": tom.isoformat()}
         grad_raw = item.get("grad")
         if grad_raw is None and isinstance(item.get("gradert"), dict):
             grad_raw = item["gradert"].get("grad")
-        grad = parse_decimal(grad_raw)
+        grad = quantize_nav_decimal(parse_decimal(grad_raw))
         if grad is not None:
-            entry["grad"] = str(grad.quantize(Decimal("0.01")))
+            entry["grad"] = str(grad)
         ptype = clean_str(item.get("type") or item.get("aktivitet"), max_len=64)
         if ptype:
             entry["type"] = ptype
@@ -149,15 +158,19 @@ def _parse_period_list(raw: Any) -> list[dict[str, Any]]:
 def _extract_fnr(entry: dict[str, Any]) -> str | None:
     for key in ("fnr", "sykmeldtFnr", "arbeidstakerFnr"):
         val = entry.get(key)
-        if isinstance(val, str) and len(val.strip()) == 11 and val.strip().isdigit():
-            return val.strip()
+        if isinstance(val, str):
+            stripped = val.strip()
+            if len(stripped) == 11 and stripped.isascii() and stripped.isdigit():
+                return stripped
     for nested_key in ("sykmeldt", "pasient", "arbeidstaker"):
         nested = entry.get(nested_key)
         if isinstance(nested, dict):
             for sub in ("fnr", "ident", "id"):
                 val = nested.get(sub)
-                if isinstance(val, str) and len(val.strip()) == 11 and val.strip().isdigit():
-                    return val.strip()
+                if isinstance(val, str):
+                    stripped = val.strip()
+                    if len(stripped) == 11 and stripped.isascii() and stripped.isdigit():
+                        return stripped
     return None
 
 
@@ -192,9 +205,9 @@ async def fetch_sykmeldinger(
     settings: Settings | None = None,
 ) -> tuple[SykepengerSykmelding, ...]:
     """POST ``/v1/sykmeldinger`` to fetch sick notes for ``orgnr`` (underenhet)."""
-    correlation_id = new_correlation_id()
+    clean_orgnr = validate_nav_orgnr(orgnr)
     url = f"{base_url(settings)}/v1/sykmeldinger"
-    body: dict[str, Any] = {"orgnr": orgnr}
+    body: dict[str, Any] = {"orgnr": clean_orgnr}
     if fnr:
         body["fnr"] = fnr
     if fom is not None:
@@ -204,37 +217,16 @@ async def fetch_sykmeldinger(
     if fra_loepenr is not None:
         body["fraLoepenr"] = fra_loepenr
 
-    try:
-        async with _client() as http:
-            response = await http.post(
-                url,
-                content=encode_json_body(body),
-                headers=auth_headers(
-                    token, correlation_id=correlation_id, content_type="application/json"
-                ),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s fetch_sykmeldinger network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å nå NAVs tjeneste for sykmeldinger.",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="fetch_sykmeldinger",
-            correlation_id=correlation_id,
-        )
-
-    payload = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    payload, status_code, correlation_id = await _post_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        body=body,
+        api_name=_API_NAME,
+        operation="fetch_sykmeldinger",
+        network_error_message="Klarte ikke å nå NAVs tjeneste for sykmeldinger.",
+        log=logger,
+    )
     if not isinstance(payload, list):
         logger.error(
             "NAV %s fetch_sykmeldinger returned non-list JSON (correlation_id=%s)",
@@ -243,7 +235,7 @@ async def fetch_sykmeldinger(
         )
         raise NavLpsError(
             "Uventet svar fra NAV ved henting av sykmeldinger.",
-            status_code=response.status_code,
+            status_code=status_code,
             correlation_id=correlation_id,
         )
 
@@ -267,11 +259,11 @@ async def fetch_sykmeldinger(
         else:
             parsed_start = parse_iso_date(raw.get("fom") or raw.get("startdato"))
             parsed_end = parse_iso_date(raw.get("tom") or raw.get("sluttdato")) or parsed_start
-            if parsed_start is None or parsed_end is None:
+            if parsed_start is None or parsed_end is None or parsed_end < parsed_start:
                 continue
             start_d = parsed_start
             end_d = parsed_end
-            degree = parse_decimal(raw.get("grad")) or Decimal("100.00")
+            degree = quantize_nav_decimal(parse_decimal(raw.get("grad"))) or Decimal("100.00")
             if degree <= Decimal("0") or degree > Decimal("100"):
                 degree = Decimal("100.00")
             periods = [{"fom": start_d.isoformat(), "tom": end_d.isoformat(), "grad": str(degree)}]
@@ -289,15 +281,28 @@ async def fetch_sykmeldinger(
             max_len=1000,
         )
         ag_obj = raw.get("arbeidsgiver")
-        item_orgnr = (
-            clean_str(raw.get("orgnr"), max_len=9)
-            or (clean_str(ag_obj.get("orgnr"), max_len=9) if isinstance(ag_obj, dict) else None)
-            or orgnr
+        item_orgnr = check_response_orgnr(
+            raw.get("orgnr"),
+            expected_orgnr=clean_orgnr,
+            api_name=_API_NAME,
+            operation="fetch_sykmeldinger",
+            status_code=status_code,
+            correlation_id=correlation_id,
         )
+        if isinstance(ag_obj, dict):
+            item_orgnr = check_response_orgnr(
+                ag_obj.get("orgnr"),
+                expected_orgnr=clean_orgnr,
+                api_name=_API_NAME,
+                operation="fetch_sykmeldinger",
+                status_code=status_code,
+                correlation_id=correlation_id,
+            )
         status_str = clean_str(raw.get("status"), max_len=32) or "SENDT"
         sent_at = parse_iso_datetime(
             raw.get("sendtTidspunkt") or raw.get("sendtDato") or raw.get("mottattTidspunkt")
         )
+        quantized_degree = quantize_nav_decimal(degree) or Decimal("100.00")
         results.append(
             SykepengerSykmelding(
                 sykmelding_id=syk_id,
@@ -308,7 +313,7 @@ async def fetch_sykmeldinger(
                 status=status_str,
                 start_date=start_d,
                 end_date=end_d,
-                degree_percent=degree.quantize(Decimal("0.01")),
+                degree_percent=quantized_degree,
                 periods=tuple(periods),
                 egenmeldinger=tuple(egenmeldinger),
                 followup_note=note,
@@ -330,64 +335,32 @@ async def fetch_sykmelding_pdf(
     url = f"{base_url(settings)}/v1/sykmelding/{safe_uuid}/pdf"
 
     try:
-        async with (
-            _client() as http,
-            http.stream(
+        async with _client() as http:
+            response = await send_bounded_request(
+                http,
                 "GET",
                 url,
+                max_bytes=MAX_SYKMELDING_PDF_BYTES,
+                max_error_bytes=65_536,
                 headers=auth_headers(
                     token,
                     correlation_id=correlation_id,
                     accept="application/pdf",
                 ),
-            ) as response,
-        ):
-            if response.status_code >= 400:
-                err_buf = bytearray()
-                async for chunk in response.aiter_bytes():
-                    err_buf.extend(chunk[: 65_536 - len(err_buf)])
-                    if len(err_buf) >= 65_536:
-                        break
-                response._content = bytes(err_buf)
-                raise_for_nav_error(
-                    response,
-                    api_name=_API_NAME,
-                    operation="fetch_sykmelding_pdf",
-                    correlation_id=correlation_id,
-                )
-
-            raw_len = response.headers.get("content-length")
-            if raw_len and raw_len.strip().isdigit() and int(raw_len) > MAX_SYKMELDING_PDF_BYTES:
-                logger.error(
-                    "NAV %s sykmelding PDF exceeded size cap (correlation_id=%s)",
-                    _API_NAME,
-                    correlation_id,
-                )
-                raise NavLpsError(
-                    "Sykmeldings-PDF fra NAV overstiger maksgrensen på 10 MB.",
-                    status_code=response.status_code,
-                    correlation_id=correlation_id,
-                )
-
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > MAX_SYKMELDING_PDF_BYTES:
-                    logger.error(
-                        "NAV %s sykmelding PDF stream exceeded size cap (correlation_id=%s)",
-                        _API_NAME,
-                        correlation_id,
-                    )
-                    raise NavLpsError(
-                        "Sykmeldings-PDF fra NAV overstiger maksgrensen på 10 MB.",
-                        status_code=response.status_code,
-                        correlation_id=correlation_id,
-                    )
-                chunks.append(chunk)
-            pdf_bytes = b"".join(chunks)
-    except NavLpsError:
-        raise
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "NAV %s sykmelding PDF exceeded size cap (%d bytes, status=%d, correlation_id=%s)",
+            _API_NAME,
+            err.max_bytes,
+            err.status_code,
+            correlation_id,
+        )
+        raise NavLpsError(
+            "Sykmeldings-PDF fra NAV overstiger maksgrensen på 10 MB.",
+            status_code=err.status_code,
+            correlation_id=correlation_id,
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "NAV %s fetch_sykmelding_pdf network error: %s (correlation_id=%s)",
@@ -400,6 +373,16 @@ async def fetch_sykmelding_pdf(
             "Klarte ikke å hente sykmeldings-PDF fra NAV.",
             correlation_id=correlation_id,
         ) from err
+
+    if not (200 <= response.status_code < 300):
+        raise_for_nav_error(
+            response,
+            api_name=_API_NAME,
+            operation="fetch_sykmelding_pdf",
+            correlation_id=correlation_id,
+        )
+
+    pdf_bytes = response.content
 
     if not pdf_bytes.startswith(b"%PDF-"):
         logger.error(
@@ -427,9 +410,9 @@ async def fetch_forespoersler(
     settings: Settings | None = None,
 ) -> tuple[SykepengerForespoersel, ...]:
     """POST ``/v1/forespoersler`` to fetch NAV sykepenger inntektsmelding requests."""
-    correlation_id = new_correlation_id()
+    clean_orgnr = validate_nav_orgnr(orgnr)
     url = f"{base_url(settings)}/v1/forespoersler"
-    body: dict[str, Any] = {"orgnr": orgnr}
+    body: dict[str, Any] = {"orgnr": clean_orgnr}
     if fnr:
         body["fnr"] = fnr
     if nav_referanse_id:
@@ -443,37 +426,18 @@ async def fetch_forespoersler(
     if fra_loepenr is not None:
         body["fraLoepenr"] = fra_loepenr
 
-    try:
-        async with _client() as http:
-            response = await http.post(
-                url,
-                content=encode_json_body(body),
-                headers=auth_headers(
-                    token, correlation_id=correlation_id, content_type="application/json"
-                ),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s fetch_forespoersler network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (sykepenger).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="fetch_forespoersler",
-            correlation_id=correlation_id,
-        )
-
-    payload = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    payload, status_code, correlation_id = await _post_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        body=body,
+        api_name=_API_NAME,
+        operation="fetch_forespoersler",
+        network_error_message=(
+            "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (sykepenger)."
+        ),
+        log=logger,
+    )
     if not isinstance(payload, list):
         logger.error(
             "NAV %s fetch_forespoersler returned non-list JSON (correlation_id=%s)",
@@ -482,7 +446,7 @@ async def fetch_forespoersler(
         )
         raise NavLpsError(
             "Uventet svar fra NAV ved henting av forespørsler (sykepenger).",
-            status_code=response.status_code,
+            status_code=status_code,
             correlation_id=correlation_id,
         )
 
@@ -509,11 +473,19 @@ async def fetch_forespoersler(
             or (periods[0]["fom"] if periods else None)
         )
         inntektsdato = parse_iso_date(raw.get("inntektsdato")) or first_day
+        item_orgnr = check_response_orgnr(
+            raw.get("orgnr"),
+            expected_orgnr=clean_orgnr,
+            api_name=_API_NAME,
+            operation="fetch_forespoersler",
+            status_code=status_code,
+            correlation_id=correlation_id,
+        )
         results.append(
             SykepengerForespoersel(
                 nav_referanse_id=ref_id,
                 loepenr=_extract_int(raw.get("loepenr")),
-                orgnr=clean_str(raw.get("orgnr"), max_len=9) or orgnr,
+                orgnr=item_orgnr,
                 fnr=_extract_fnr(raw),
                 status=clean_str(raw.get("status"), max_len=32) or "AKTIV",
                 forespoersel_type=clean_str(
@@ -543,42 +515,21 @@ async def fetch_inntekt(
 ) -> NavAinntektResponse:
     """GET ``/v1/inntekt?navReferanseId={uuid}&inntektsdato={YYYY-MM-DD}``."""
     safe_uuid = validate_nav_uuid(nav_referanse_id, label="navReferanseId")
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntekt"
     params = {
         "navReferanseId": safe_uuid,
         "inntektsdato": inntektsdato.isoformat(),
     }
-
-    try:
-        async with _client() as http:
-            response = await http.get(
-                url,
-                params=params,
-                headers=auth_headers(token, correlation_id=correlation_id),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s fetch_inntekt network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å hente A-inntekt-grunnlag fra NAV (sykepenger).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="fetch_inntekt",
-            correlation_id=correlation_id,
-        )
-
-    payload = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    payload, _, correlation_id = await _get_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        params=params,
+        api_name=_API_NAME,
+        operation="fetch_inntekt",
+        network_error_message="Klarte ikke å hente A-inntekt-grunnlag fra NAV (sykepenger).",
+        log=logger,
+    )
     return parse_ainntekt_payload(payload, api_name=_API_NAME, correlation_id=correlation_id)
 
 
@@ -621,7 +572,12 @@ def build_inntektsmelding_payload(
     if monthly_income is not None and inntektsdato is not None:
         cleaned_aarsaker: list[dict[str, Any]] = []
         for item in endring_aarsaker or []:
-            entry: dict[str, Any] = {"aarsak": str(item["aarsak"])}
+            if not isinstance(item, dict):
+                continue
+            aarsak_val = str(item.get("aarsak") or "").strip()
+            if not aarsak_val:
+                continue
+            entry: dict[str, Any] = {"aarsak": aarsak_val}
             for src_key, dst_key in (
                 ("fom", "fom"),
                 ("tom", "tom"),
@@ -644,7 +600,7 @@ def build_inntektsmelding_payload(
         cleaned_ref_changes: list[dict[str, Any]] = []
         for ch in refusjon_endringer or []:
             amt = parse_decimal(
-                ch.get("beloepPerMaaned") or ch.get("beloep_per_maaned") or ch.get("beloep")
+                first_present_value(ch, "beloepPerMaaned", "beloep_per_maaned", "beloep")
             )
             fom_str = ch.get("fom") or ch.get("startdato")
             if amt is not None and fom_str:
@@ -663,7 +619,7 @@ def build_inntektsmelding_payload(
     for nat in naturalytelser or []:
         nat_type = naturalytelse_to_upper_snake(str(nat.get("naturalytelse") or "ANNET"))
         amt = parse_decimal(
-            nat.get("verdiBeloep") or nat.get("beloepPerMaaned") or nat.get("beloep_per_maaned")
+            first_present_value(nat, "verdiBeloep", "beloepPerMaaned", "beloep_per_maaned")
         )
         sluttdato = nat.get("sluttdato") or nat.get("bortfallerFra") or nat.get("bortfaller_fra")
         if amt is not None and sluttdato:
@@ -700,40 +656,17 @@ async def submit_inntektsmelding(
     settings: Settings | None = None,
 ) -> SykepengerInntektsmeldingResult:
     """POST ``/v1/inntektsmelding`` to submit a sykepenger inntektsmelding to NAV."""
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntektsmelding"
-
-    try:
-        async with _client() as http:
-            response = await http.post(
-                url,
-                content=encode_json_body(payload),
-                headers=auth_headers(
-                    token, correlation_id=correlation_id, content_type="application/json"
-                ),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s submit_inntektsmelding network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å sende inntektsmelding til NAV (sykepenger).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="submit_inntektsmelding",
-            correlation_id=correlation_id,
-        )
-
-    data = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    data, status_code, correlation_id = await _post_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        body=payload,
+        api_name=_API_NAME,
+        operation="submit_inntektsmelding",
+        network_error_message="Klarte ikke å sende inntektsmelding til NAV (sykepenger).",
+        log=logger,
+    )
     innsending_id = (
         clean_str(data.get("innsendingId") or data.get("id"), max_len=64)
         if isinstance(data, dict)
@@ -747,7 +680,7 @@ async def submit_inntektsmelding(
         )
         raise NavLpsError(
             "NAV returnerte ingen innsendings-ID for inntektsmeldingen.",
-            status_code=response.status_code,
+            status_code=status_code,
             correlation_id=correlation_id,
         )
     nav_status = (
@@ -764,37 +697,18 @@ async def get_inntektsmelding(
 ) -> SykepengerInntektsmeldingStatus:
     """GET ``/v1/inntektsmelding/{innsendingId}`` to poll NAV validation status."""
     safe_uuid = validate_nav_uuid(innsending_id, label="innsendingId")
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntektsmelding/{safe_uuid}"
-
-    try:
-        async with _client() as http:
-            response = await http.get(
-                url,
-                headers=auth_headers(token, correlation_id=correlation_id),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s get_inntektsmelding network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å hente status for inntektsmelding fra NAV (sykepenger).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="get_inntektsmelding",
-            correlation_id=correlation_id,
-        )
-
-    data = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    data, status_code, correlation_id = await _get_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        api_name=_API_NAME,
+        operation="get_inntektsmelding",
+        network_error_message=(
+            "Klarte ikke å hente status for inntektsmelding fra NAV (sykepenger)."
+        ),
+        log=logger,
+    )
     if not isinstance(data, dict):
         logger.error(
             "NAV %s get_inntektsmelding returned non-object JSON (correlation_id=%s)",
@@ -803,7 +717,7 @@ async def get_inntektsmelding(
         )
         raise NavLpsError(
             "Uventet svar fra NAV ved statussjekk for inntektsmelding.",
-            status_code=response.status_code,
+            status_code=status_code,
             correlation_id=correlation_id,
         )
 
@@ -812,9 +726,8 @@ async def get_inntektsmelding(
     feilkode: str | None = None
     feilmelding: str | None = None
     if isinstance(val_err, dict):
-        feilkode = clean_str(val_err.get("feilkode"), max_len=64)
-        raw_msg = clean_str(val_err.get("feilmelding"), max_len=400)
-        feilmelding = redact_fnr_like(raw_msg) if raw_msg else None
+        feilkode = safe_nav_error_code(val_err.get("feilkode"))
+        feilmelding = scrub_nav_message(val_err.get("feilmelding"))
 
     return SykepengerInntektsmeldingStatus(
         innsending_id=clean_str(data.get("innsendingId"), max_len=64) or safe_uuid,

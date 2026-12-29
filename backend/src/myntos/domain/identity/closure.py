@@ -39,8 +39,10 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Models only, never services, for the reason erasure gives: deleting books
@@ -57,6 +59,7 @@ from myntos.domain.bank.payment_models import (
     BankConsent,
     BankConsentStatus,
     BankOnboarding,
+    BankPaymentFeeAgreement,
     OcrImportFile,
     PaymentBatch,
 )
@@ -70,10 +73,12 @@ from myntos.domain.faktura.portal_models import (
     InvoiceExtraAttachment,
 )
 from myntos.domain.frister.models import CompanyCalendarFeed
+from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.erasure import has_books
 from myntos.domain.identity.errors import (
     CompanyClosureBlockedError,
     CompanyNameMismatchError,
+    ReauthenticationRequiredError,
     ReopenBlockedError,
 )
 from myntos.domain.identity.models import (
@@ -88,8 +93,10 @@ from myntos.domain.identity.models import (
     OrganizationInvitation,
     OrganizationMembership,
     OrganizationRole,
+    User,
+    UserSession,
 )
-from myntos.domain.koblinger.models import CommerceConnection
+from myntos.domain.koblinger.models import CommerceConnection, CommerceOAuthAttempt
 from myntos.domain.lager.models import PurchaseOrder, StockMovement
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
@@ -117,8 +124,10 @@ from myntos.domain.mottak.models import (
     IncomingMailDocument,
 )
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
+from myntos.domain.notifications.models import NotificationCompanyMute
 from myntos.domain.peppol.models import PeppolRegistration
-from myntos.domain.webhooks.models import WebhookEndpoint
+from myntos.domain.timer.models import ActiveClockIn, ProjectMember
+from myntos.domain.webhooks.models import WebhookDelivery, WebhookEndpoint
 from myntos.saft.models import ImportedDocument, ImportStatus, SaftImport, SaftImportFile
 from myntos.skattemelding.models import (
     SkattemeldingAttachment,
@@ -129,6 +138,7 @@ from myntos.storage.base import DocumentStorage
 from myntos.storage.keys import KEY_PATTERN, thumbnail_key
 
 logger = logging.getLogger(__name__)
+_MAX_PG_INT32 = 2_147_483_647  # PostgreSQL int4 max; out-of-range ids answer 404.
 
 #: Bokføringsloven § 13 second paragraph: five years after the end of the
 #: financial year, for nr. 1 to 4 of the first paragraph (the annual accounts
@@ -254,6 +264,65 @@ async def plan_closure(
     )
 
 
+async def _delete_storage_objects(
+    storage: DocumentStorage,
+    keys: tuple[str, ...] | list[str],
+    *,
+    company_id: int,
+    phase: str,
+) -> None:
+    """Best-effort deletion of R2 objects strictly outside any DB lock/transaction."""
+    for key in keys:
+        try:
+            await storage.delete(key)
+        except Exception:
+            logger.error(
+                "Failed to delete R2 object during %s (company_id=%s)",
+                phase,
+                company_id,
+            )
+
+
+async def _assert_fresh_company_2fa(
+    db: AsyncSession,
+    *,
+    company: Company,
+    user: User,
+    session: UserSession,
+    action: str,
+) -> None:
+    """Re-verify session liveness and mandatory company 2FA under Company FOR UPDATE.
+
+    Refreshes any pre-loaded ``CompanySecurityPolicy`` and ``UserSession`` in the
+    SQLAlchemy identity map so a concurrent policy enablement (UPDATE ``False``
+    -> ``True``), session revocation/deletion, or MFA drop cannot be masked by
+    cached ORM state. Fails closed if a persisted session row is missing,
+    belongs to another user, or is no longer live.
+    """
+    from myntos.auth import passkeys as passkey_auth
+    from myntos.auth.passkey_models import CompanySecurityPolicy
+    from myntos.auth.sessions import is_live as session_is_live
+
+    await db.scalar(
+        select(CompanySecurityPolicy)
+        .where(CompanySecurityPolicy.company_id == company.id)
+        .execution_options(populate_existing=True)
+    )
+    if session.id is not None:
+        live_session = await db.scalar(
+            select(UserSession)
+            .where(UserSession.id == session.id, UserSession.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
+    else:
+        live_session = session if session.user_id == user.id else None
+    if live_session is None or not session_is_live(live_session, now=utc_now()):
+        raise ReauthenticationRequiredError(
+            f"innloggingen er utløpt eller avsluttet. Logg inn på nytt for å {action}"
+        )
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=live_session)
+
+
 async def close_company(
     db: AsyncSession,
     company: Company,
@@ -261,6 +330,7 @@ async def close_company(
     user_id: int,
     today: date | None = None,
     storage: DocumentStorage | None = None,
+    session: UserSession | None = None,
 ) -> ClosurePlan:
     """Delete ``company`` from Myntos: at once when empty, after its retention otherwise.
 
@@ -268,9 +338,48 @@ async def close_company(
     the account erasure does: somebody may have posted something in between,
     and an empty company that stopped being empty must be kept, not deleted.
     """
+    # Lock Organization -> Company (canonical order, matching reopen_company
+    # and erase_account) so immediate purge deleting an empty Organization
+    # never deadlocks against concurrent reopen or company creation.
+    await db.execute(
+        select(Organization.id).where(Organization.id == company.organization_id).with_for_update()
+    )
+    locked = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or locked.closed_at is not None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    # Re-verify caller ownership, active account, and company 2FA policy under
+    # Company FOR UPDATE with ``populate_existing=True`` so a co-owner who
+    # concurrently demoted/removed the caller or enabled mandatory 2FA (e.g.
+    # during Argon2 reauthentication) cannot be bypassed via stale ORM state.
+    actor_row = (
+        await db.execute(
+            select(CompanyMembership, User)
+            .join(User, User.id == CompanyMembership.user_id)
+            .where(
+                CompanyMembership.company_id == locked.id,
+                CompanyMembership.user_id == user_id,
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    if actor_row is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    actor_membership, actor_user = actor_row
+    require_permission(actor_membership.role, Permission.ORGANIZATION_DELETE)
+    if session is not None:
+        await _assert_fresh_company_2fa(
+            db, company=locked, user=actor_user, session=session, action="slette selskapet"
+        )
     busy = await db.scalar(
         select(SaftImport.id).where(
-            SaftImport.company_id == company.id,
+            SaftImport.company_id == locked.id,
             SaftImport.status.in_((ImportStatus.READING.value, ImportStatus.POSTING.value)),
         )
     )
@@ -278,45 +387,73 @@ async def close_company(
         raise CompanyClosureBlockedError(
             "en SAF-T-innlesing leses eller føres akkurat nå. Vent til den er ferdig, og prøv igjen"
         )
-    plan = await plan_closure(db, company, user_id=user_id, today=today)
+    plan = await plan_closure(db, locked, user_id=user_id, today=today)
     # Anything this request already changed is written while the rows exist,
     # as in the erasure: the commit at the end must not chase deleted rows.
     await db.flush()
-    if not getattr(company, "is_test", False):
+    from myntos.domain.identity import pitr_ledger
+
+    company_id = locked.id
+    sub_targets: list[tuple[str, str, str]] = []
+    if not getattr(locked, "is_test", False):
         from myntos.integrations import open_banking
 
-        await open_banking.cancel_company_subscriptions(db, company.id)
+        sub_targets = await open_banking.collect_company_subscription_targets(db, company_id)
+
+    def _schedule_ob_cancel() -> None:
+        if not sub_targets:
+            return
+        from myntos.integrations import open_banking
+
+        bound_targets = list(sub_targets)
+
+        async def _cancel_subs() -> None:
+            await open_banking.cancel_subscription_targets(bound_targets, company_id=company_id)
+
+        pitr_ledger.schedule_post_commit(db, _cancel_subs)
 
     if plan.outcome is ClosureOutcome.DELETED:
-        from myntos.domain.identity import pitr_ledger
+        storage_keys = await purge_company_now(db, company_id)
+        if locked in db:
+            db.expunge(locked)
+        if company is not locked and company in db:
+            db.expunge(company)
+        # Queue the GDPR PITR purge marker FIRST so a crash/timeout during slow
+        # external Open Banking calls or multi-object R2 blob deletions never
+        # leaves a committed company purge unrecorded in the external ledger.
+        pitr_ledger.schedule_company_purge(db, company_id=company_id, storage=storage)
+        _schedule_ob_cancel()
+        if storage is not None and storage_keys:
+            bound_storage, keys_to_delete = storage, tuple(storage_keys)
 
-        deleted_company_id = company.id
-        storage_keys = await purge_company_now(db, deleted_company_id)
-        db.expunge(company)
-        if storage is not None:
-            for key in storage_keys:
-                await storage.delete(key)
-        pitr_ledger.schedule_company_purge(db, company_id=deleted_company_id, storage=storage)
+            async def _delete_blobs() -> None:
+                await _delete_storage_objects(
+                    bound_storage, keys_to_delete, company_id=company_id, phase="immediate purge"
+                )
+
+            pitr_ledger.schedule_post_commit(db, _delete_blobs)
         return plan
+
+    _schedule_ob_cancel()
 
     from myntos.auth import idempotency
 
-    await idempotency.purge_for_company(db, company.id)
-    company.closed_at = utc_now()
-    company.retain_until = plan.retain_until
+    now_closed = utc_now()
+    locked.closed_at = now_closed
+    locked.retain_until = plan.retain_until
     # The switch goes off as well as every key stopping, so opening the books
     # again later does not bring an agent back with them (agents-and-api.md
     # rule 3: turning access off stops keys for good).
-    company.agent_access_enabled = False
+    locked.agent_access_enabled = False
     # Sharing goes back to nothing for the same reason, and logged like any
     # other change: these books are no longer being worked in, so there is
     # nothing to improve Myntos with, and a reopening should not quietly resume
     # a choice made for books that were in use (docs/data-sharing.md).
-    if company.data_sharing != DataSharingLevel.NONE.value:
-        company.data_sharing = DataSharingLevel.NONE.value
+    if locked.data_sharing != DataSharingLevel.NONE.value:
+        locked.data_sharing = DataSharingLevel.NONE.value
         db.add(
             DataSharingChoice(
-                company_id=company.id, level=DataSharingLevel.NONE.value, chosen_by_user_id=user_id
+                company_id=company_id, level=DataSharingLevel.NONE.value, chosen_by_user_id=user_id
             )
         )
     # Closed books must not hold the company's Peppol receiving inbox in Myntos,
@@ -325,59 +462,56 @@ async def close_company(
     await db.execute(
         update(PeppolRegistration)
         .where(
-            PeppolRegistration.company_id == company.id,
+            PeppolRegistration.company_id == company_id,
             PeppolRegistration.receiving_enabled.is_(True),
         )
         .values(receiving_enabled=False, receiving_enabled_at=None)
         .execution_options(synchronize_session="fetch")
     )
-    # Closed books must not accept new emailed invoices either.
+    # Closed books must not accept new emailed invoices (or keep temporary
+    # bulk-import bypasses), emit webhooks, or run recurring/auto-purring/autopost
+    # jobs (SEC-30).
     await db.execute(
         update(CompanyInboxAddress)
-        .where(
-            CompanyInboxAddress.company_id == company.id,
-            CompanyInboxAddress.enabled.is_(True),
+        .where(CompanyInboxAddress.company_id == company_id)
+        .values(enabled=False, bulk_import_until=None)
+        .execution_options(synchronize_session="fetch")
+    )
+    for toggle_model, flag_col in (
+        (RecurringInvoice, RecurringInvoice.active),
+        (AutoPurringPlan, AutoPurringPlan.enabled),
+        (AutopostSettings, AutopostSettings.enabled),
+        (WebhookEndpoint, WebhookEndpoint.active),
+    ):
+        await db.execute(
+            update(toggle_model)
+            .where(toggle_model.company_id == company_id, flag_col.is_(True))
+            .values({flag_col.key: False})
+            .execution_options(synchronize_session="fetch")
         )
-        .values(enabled=False)
-        .execution_options(synchronize_session="fetch")
-    )
-    # Closed books stop serving their public iCal deadline subscription URL.
-    await db.execute(
-        delete(CompanyCalendarFeed).where(CompanyCalendarFeed.company_id == company.id)
-    )
-    # Closed books pause any active recurring invoice templates, automated
-    # purring plans, autopost rules, and active Open Banking consents (SEC-30).
-    await db.execute(
-        update(RecurringInvoice)
-        .where(RecurringInvoice.company_id == company.id, RecurringInvoice.active.is_(True))
-        .values(active=False)
-        .execution_options(synchronize_session="fetch")
+    # Closed books stop serving their public iCal deadline subscription URL,
+    # discard unfinished OAuth flows/codes, cancel active clock-ins, and fail
+    # queued webhook deliveries so reopening cannot fire stale events.
+    await _delete_company_rows(
+        db, company_id, (CompanyCalendarFeed, CommerceOAuthAttempt, OAuthAuthCode, ActiveClockIn)
     )
     await db.execute(
-        update(AutoPurringPlan)
-        .where(AutoPurringPlan.company_id == company.id, AutoPurringPlan.enabled.is_(True))
-        .values(enabled=False)
+        update(WebhookDelivery)
+        .where(WebhookDelivery.company_id == company_id, WebhookDelivery.status == "queued")
+        .values(status="failed", error_code="company_closed")
         .execution_options(synchronize_session="fetch")
     )
-    await db.execute(
-        update(AutopostSettings)
-        .where(AutopostSettings.company_id == company.id, AutopostSettings.enabled.is_(True))
-        .values(enabled=False)
-        .execution_options(synchronize_session="fetch")
+    # Revoke active/pending Open Banking consents, cancel non-terminal
+    # onboardings, and revoke the per-payment fee agreement so reopening never
+    # resumes abandoned KYC flows or silently bills fees accepted pre-closure.
+    live_consent_statuses = (
+        BankConsentStatus.VENTER.value,
+        BankConsentStatus.AKTIV.value,
+        BankConsentStatus.UTLOP_SNART.value,
     )
-    now_closed = utc_now()
     await db.execute(
         update(BankConsent)
-        .where(
-            BankConsent.company_id == company.id,
-            BankConsent.status.in_(
-                (
-                    BankConsentStatus.VENTER.value,
-                    BankConsentStatus.AKTIV.value,
-                    BankConsentStatus.UTLOP_SNART.value,
-                )
-            ),
-        )
+        .where(BankConsent.company_id == company_id, BankConsent.status.in_(live_consent_statuses))
         .values(
             status=BankConsentStatus.TILBAKEKALT.value,
             revoked_at=now_closed,
@@ -388,26 +522,27 @@ async def close_company(
     await db.execute(
         update(BankOnboarding)
         .where(
-            BankOnboarding.company_id == company.id,
-            BankOnboarding.status == "Accepted",
+            BankOnboarding.company_id == company_id,
+            BankOnboarding.status.notin_(("Rejected", "Cancelled")),
         )
         .values(status="Cancelled", updated_at=now_closed)
         .execution_options(synchronize_session="fetch")
     )
-    # Closed books stop emitting outbound webhooks; reopening does not re-arm them.
     await db.execute(
-        update(WebhookEndpoint)
-        .where(WebhookEndpoint.company_id == company.id, WebhookEndpoint.active.is_(True))
-        .values(active=False)
+        update(BankPaymentFeeAgreement)
+        .where(
+            BankPaymentFeeAgreement.company_id == company_id,
+            BankPaymentFeeAgreement.accepted.is_(True),
+        )
+        .values(accepted=False, revoked_at=now_closed, updated_at=now_closed)
         .execution_options(synchronize_session="fetch")
     )
-    # Closed books immediately pause third-party commerce connections and wipe
-    # stored API keys, OAuth tokens, and webhook signing secrets (GDPR art. 5(1)(e)
-    # & art. 32); historical CommerceEvent rows remain linked for 5-year retention
-    # and reopening never quietly re-arms external polling or auto-posting.
+    # Closed books immediately pause third-party commerce connections, wipe
+    # stored API keys/OAuth tokens/webhook secrets (GDPR art. 5(1)(e) & art. 32),
+    # while keeping historical CommerceEvent rows linked for 5-year retention.
     await db.execute(
         update(CommerceConnection)
-        .where(CommerceConnection.company_id == company.id)
+        .where(CommerceConnection.company_id == company_id)
         .values(
             status="paused",
             auto_post=False,
@@ -420,29 +555,48 @@ async def close_company(
         .execution_options(synchronize_session="fetch")
     )
     # Let installed plugins disable integrations, discard credentials, and stop subscriptions.
-    await ext.on_company_close(db, company_id=company.id, now=utc_now())
+    await ext.on_company_close(db, company_id=company_id, now=now_closed)
+    # Lock AgentKey rows in ascending ID order AFTER deleting OAuthAuthCode and
+    # BEFORE deleting AgentToken / IdempotencyRecord (canonical Company ->
+    # OAuthAuthCode -> AgentKey ASC -> AgentToken -> IdempotencyRecord order,
+    # matching revoke_oauth_client).
+    locked_key_ids = list(
+        await db.scalars(
+            select(AgentKey.id)
+            .where(AgentKey.company_id == company_id)
+            .order_by(AgentKey.id.asc())
+            .with_for_update()
+        )
+    )
     await db.execute(
         update(AgentKey)
-        .where(AgentKey.company_id == company.id, AgentKey.revoked_at.is_(None))
-        .values(revoked_at=utc_now(), revoked_reason=AgentKeyStop.COMPANY_CLOSED)
+        .where(AgentKey.company_id == company_id, AgentKey.revoked_at.is_(None))
+        .values(
+            revoked_at=now_closed,
+            revoked_reason=AgentKeyStop.COMPANY_CLOSED,
+            psd2_read_allowed=False,
+            mottak_mail_read_allowed=False,
+        )
         .execution_options(synchronize_session="fetch")
     )
     await db.execute(
         delete(AgentToken).where(
-            AgentToken.key_id.in_(select(AgentKey.id).where(AgentKey.company_id == company.id))
+            AgentToken.key_id.in_(select(AgentKey.id).where(AgentKey.company_id == company_id))
         )
     )
-    # Revoke active public document share links and clear pending OAuth codes so
-    # closed books cannot be viewed or mutated unauthenticated while locked away.
+    await idempotency.purge_for_company(db, company_id)
+    if locked_key_ids:
+        await idempotency.purge_for_keys(db, key_ids=locked_key_ids)
+    # Revoke active public document share links so closed books cannot be viewed
+    # unauthenticated while locked away (pending OAuth codes cleared above).
     await db.execute(
         update(DocumentShareLink)
         .where(
-            DocumentShareLink.company_id == company.id,
+            DocumentShareLink.company_id == company_id,
             DocumentShareLink.revoked_at.is_(None),
         )
-        .values(revoked_at=utc_now())
+        .values(revoked_at=now_closed)
     )
-    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.company_id == company.id))
     # A request waiting for approval can never run now. Its row stays as the
     # record of what was asked, as on the erasure; its files and unexecuted
     # request payloads go (SEC-30).
@@ -450,7 +604,7 @@ async def close_company(
         update(AgentApprovalFile)
         .where(
             AgentApprovalFile.approval_id.in_(
-                select(AgentApproval.id).where(AgentApproval.company_id == company.id)
+                select(AgentApproval.id).where(AgentApproval.company_id == company_id)
             )
         )
         .values(content=None)
@@ -458,26 +612,52 @@ async def close_company(
     await db.execute(
         update(AgentApproval)
         .where(
-            AgentApproval.company_id == company.id,
+            AgentApproval.company_id == company_id,
             AgentApproval.status != AgentApprovalStatus.DONE,
         )
         .values(body=None, form=None)
     )
-    # Everybody but the owners leaves. Their access was to books being worked
-    # in, which these no longer are; the owners stay only so that one of them
-    # can open the books again, and nothing shows them the books until then.
+    # Everybody but the owners leaves. Delete non-owner CompanyMembership rows
+    # FIRST (canonical lock order matching ``remove_member``), then unlink
+    # Employee.user_id and clear non-owner project memberships, mutes, and
+    # active clock-ins so reopening never inherits stale ex-member bindings.
+    owner_ids = list(
+        await db.scalars(
+            select(CompanyMembership.user_id).where(
+                CompanyMembership.company_id == company_id,
+                CompanyMembership.role == OrganizationRole.OWNER,
+            )
+        )
+    )
     await db.execute(
         delete(CompanyMembership).where(
-            CompanyMembership.company_id == company.id,
+            CompanyMembership.company_id == company_id,
             CompanyMembership.role != OrganizationRole.OWNER,
         )
     )
+    await db.flush()
+    await db.execute(
+        update(Employee)
+        .where(
+            Employee.company_id == company_id,
+            Employee.user_id.is_not(None),
+            Employee.user_id.not_in(owner_ids),
+        )
+        .values(user_id=None, updated_at=now_closed)
+        .execution_options(synchronize_session="fetch")
+    )
+    for member_model in (ProjectMember, NotificationCompanyMute):
+        await db.execute(
+            delete(member_model).where(
+                member_model.company_id == company_id, member_model.user_id.not_in(owner_ids)
+            )
+        )
     # A pending invitation is a way in, to books nobody may enter, so it goes.
     # An accepted one leads nowhere any more and stays as what it was: the
     # record of who let whom in.
     await db.execute(
         delete(OrganizationInvitation).where(
-            OrganizationInvitation.company_id == company.id,
+            OrganizationInvitation.company_id == company_id,
             OrganizationInvitation.accepted_at.is_(None),
         )
     )
@@ -489,7 +669,7 @@ async def close_company(
         update(SaftImportFile)
         .where(
             SaftImportFile.import_id.in_(
-                select(SaftImport.id).where(SaftImport.company_id == company.id)
+                select(SaftImport.id).where(SaftImport.company_id == company_id)
             ),
             SaftImportFile.content.is_not(None) | SaftImportFile.storage_key.is_not(None),
         )
@@ -527,6 +707,8 @@ async def get_closed(
     that function's rule: an id that does not exist, one the caller is not an
     owner of, and one that is not deleted all get one answer.
     """
+    if company_id < 1 or company_id > _MAX_PG_INT32:
+        raise CompanyNotFoundError("finner ikke selskapet")
     row = (
         await db.execute(
             select(Company, CompanyMembership)
@@ -545,7 +727,13 @@ async def get_closed(
     return company, membership
 
 
-async def reopen_company(db: AsyncSession, company: Company) -> Company:
+async def reopen_company(
+    db: AsyncSession,
+    company: Company,
+    *,
+    user_id: int | None = None,
+    session: UserSession | None = None,
+) -> Company:
     """Open deleted books again, as they were, for the owners still on them.
 
     Refused while new books for the same orgnr have been set up in this
@@ -559,130 +747,114 @@ async def reopen_company(db: AsyncSession, company: Company) -> Company:
     Myntos are switched on again by somebody who reads what they mean. Only the
     books return.
     """
+    # Lock Organization -> Company (canonical order) so concurrent reopen/create
+    # on the same orgnr serializes cleanly before checking uq_company_open_orgnr.
+    await db.execute(
+        select(Organization.id).where(Organization.id == company.organization_id).with_for_update()
+    )
+    locked = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or locked.closed_at is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    if user_id is not None:
+        # Re-verify owner membership, active account, and mandatory company 2FA
+        # policy under Company FOR UPDATE so concurrent erasure, demotion, or
+        # 2FA policy enablement cannot be bypassed (matching close_company).
+        owner_row = (
+            await db.execute(
+                select(CompanyMembership, User)
+                .join(User, User.id == CompanyMembership.user_id)
+                .where(
+                    CompanyMembership.company_id == locked.id,
+                    CompanyMembership.user_id == user_id,
+                    CompanyMembership.role == OrganizationRole.OWNER,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).first()
+        if owner_row is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        _, actor_user = owner_row
+        if session is not None:
+            await _assert_fresh_company_2fa(
+                db, company=locked, user=actor_user, session=session, action="gjenåpne selskapet"
+            )
+    if locked.retain_until is not None and locked.retain_until < today_in_norway():
+        raise ReopenBlockedError(
+            "oppbevaringsfristen for dette selskapet er utløpt, og selskapet kan ikke lenger "
+            "gjenåpnes"
+        )
     # New books for the same orgnr set up in this account since: two open sets
     # is what uq_company_open_orgnr forbids, and the person decides which goes.
     # Private-person books have ``orgnr = NULL`` and never collide on it.
-    if company.orgnr is not None:
+    conflict_msg = (
+        f"det er satt opp et nytt regnskap for {locked.orgnr} etter at dette ble slettet. "
+        "Slett det nye først hvis du vil åpne dette igjen"
+    )
+    if locked.orgnr is not None:
         newer = await db.scalar(
             select(Company.id).where(
-                Company.organization_id == company.organization_id,
-                Company.orgnr == company.orgnr,
+                Company.organization_id == locked.organization_id,
+                Company.orgnr == locked.orgnr,
                 Company.closed_at.is_(None),
-                Company.id != company.id,
+                Company.id != locked.id,
             )
         )
         if newer is not None:
-            raise ReopenBlockedError(
-                f"det er satt opp et nytt regnskap for {company.orgnr} etter at dette ble slettet. "
-                "Slett det nye først hvis du vil åpne dette igjen"
-            )
-    company.closed_at = None
-    company.retain_until = None
-    await db.flush()
-    return company
+            raise ReopenBlockedError(conflict_msg)
+    locked.closed_at = None
+    locked.retain_until = None
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise ReopenBlockedError(conflict_msg) from exc
+    return locked
 
 
 async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
     """Every object in the document store that belongs to these books."""
     keys: list[str] = []
-    keys += await db.scalars(
-        select(Attachment.storage_key).where(Attachment.company_id == company_id)
+    # Direct company-scoped storage keys (bilag, bank statements, migrated docs,
+    # reminders, payslips, A-melding A02/A03, extra invoice attachments, OCR,
+    # archive, and Mottatt attachments / raw .eml originals).
+    direct_cols: tuple[tuple[Any, Any], ...] = (
+        (Attachment, Attachment.storage_key),
+        (BankStatementFile, BankStatementFile.storage_key),
+        (SkattemeldingAttachment, SkattemeldingAttachment.storage_key),
+        (ImportedDocument, ImportedDocument.storage_key),
+        (InvoiceReminder, InvoiceReminder.pdf_storage_key),
+        (PayrollRunLine, PayrollRunLine.payslip_storage_key),
+        (AmeldingSubmission, AmeldingSubmission.a02_xml_storage_key),
+        (AmeldingSubmission, AmeldingSubmission.a03_storage_key),
+        (InvoiceExtraAttachment, InvoiceExtraAttachment.storage_key),
+        (OcrImportFile, OcrImportFile.storage_key),
+        (CompanyDocument, CompanyDocument.storage_key),
+        (IncomingMailDocument, IncomingMailDocument.storage_key),
+        (IncomingMailDocument, IncomingMailDocument.raw_eml_storage_key),
     )
-    keys += await db.scalars(
-        select(BankStatementFile.storage_key).where(BankStatementFile.company_id == company_id)
+    for model, col in direct_cols:
+        rows = await db.scalars(select(col).where(model.company_id == company_id, col.is_not(None)))
+        keys.extend(k for k in rows if k)
+    # Filing document tables hang off their filing row rather than company directly.
+    filing_doc_tables: tuple[tuple[Any, Any, Any], ...] = (
+        (MvaFilingDocument, MvaFiling, MvaFilingDocument.storage_key),
+        (SkattemeldingFilingDocument, SkattemeldingFiling, SkattemeldingFilingDocument.storage_key),
+        (AksjonaerFilingDocument, AksjonaerFiling, AksjonaerFilingDocument.storage_key),
+        (AarsregnskapFilingDocument, AarsregnskapFiling, AarsregnskapFilingDocument.storage_key),
     )
-    keys += await db.scalars(
-        select(MvaFilingDocument.storage_key)
-        .join(MvaFiling, MvaFiling.id == MvaFilingDocument.filing_id)
-        .where(MvaFiling.company_id == company_id)
-    )
-    keys += await db.scalars(
-        select(SkattemeldingFilingDocument.storage_key)
-        .join(SkattemeldingFiling, SkattemeldingFiling.id == SkattemeldingFilingDocument.filing_id)
-        .where(SkattemeldingFiling.company_id == company_id)
-    )
-    keys += await db.scalars(
-        select(AksjonaerFilingDocument.storage_key)
-        .join(AksjonaerFiling, AksjonaerFiling.id == AksjonaerFilingDocument.filing_id)
-        .where(AksjonaerFiling.company_id == company_id)
-    )
-    keys += await db.scalars(
-        select(AarsregnskapFilingDocument.storage_key)
-        .join(AarsregnskapFiling, AarsregnskapFiling.id == AarsregnskapFilingDocument.filing_id)
-        .where(AarsregnskapFiling.company_id == company_id)
-    )
-    keys += await db.scalars(
-        select(SkattemeldingAttachment.storage_key).where(
-            SkattemeldingAttachment.company_id == company_id
+    for doc_model, filing_model, key_col in filing_doc_tables:
+        rows = await db.scalars(
+            select(key_col)
+            .join(filing_model, filing_model.id == doc_model.filing_id)
+            .where(filing_model.company_id == company_id, key_col.is_not(None))
         )
-    )
-    # The documents kept from the old program's export: the books'
-    # documentation from before Myntos, purged with the rest of it.
-    keys += await db.scalars(
-        select(ImportedDocument.storage_key).where(ImportedDocument.company_id == company_id)
-    )
-    # Emailed invoice attachments (and any archived raw .eml originals) waiting or
-    # archived in Mottatt go with the rest of the company's primary documentation
-    # at retention expiry.
-    mail_rows = (
-        await db.execute(
-            select(
-                IncomingMailDocument.storage_key,
-                IncomingMailDocument.raw_eml_storage_key,
-            ).where(IncomingMailDocument.company_id == company_id)
-        )
-    ).all()
-    keys += [key for row in mail_rows for key in row if key]
-    # Archived payment reminder and inkassovarsel PDFs (§ 13 primary records).
-    # Fee-bearing reminders share a storage_key with their bilag attachment, so
-    # deduplicate before building thumbnail keys.
-    keys += await db.scalars(
-        select(InvoiceReminder.pdf_storage_key).where(InvoiceReminder.company_id == company_id)
-    )
-    # Archived payslip PDFs and A-melding A02/A03 XML/JSON files (§ 13 primary records).
-    keys += [
-        k
-        for k in await db.scalars(
-            select(PayrollRunLine.payslip_storage_key).where(
-                PayrollRunLine.company_id == company_id,
-                PayrollRunLine.payslip_storage_key.is_not(None),
-            )
-        )
-        if k
-    ]
-    keys += [
-        k
-        for k in await db.scalars(
-            select(AmeldingSubmission.a02_xml_storage_key).where(
-                AmeldingSubmission.company_id == company_id,
-                AmeldingSubmission.a02_xml_storage_key.is_not(None),
-            )
-        )
-        if k
-    ]
-    keys += [
-        k
-        for k in await db.scalars(
-            select(AmeldingSubmission.a03_storage_key).where(
-                AmeldingSubmission.company_id == company_id,
-                AmeldingSubmission.a03_storage_key.is_not(None),
-            )
-        )
-        if k
-    ]
-    # Optional uploaded company logo, invoice extra attachments, and OCR/camt.054 files.
-    keys += await db.scalars(
-        select(InvoiceExtraAttachment.storage_key).where(
-            InvoiceExtraAttachment.company_id == company_id
-        )
-    )
-    keys += await db.scalars(
-        select(OcrImportFile.storage_key).where(OcrImportFile.company_id == company_id)
-    )
-    # The document archive (dokumentarkiv): loan agreements, contracts and other papers.
-    keys += await db.scalars(
-        select(CompanyDocument.storage_key).where(CompanyDocument.company_id == company_id)
-    )
+        keys.extend(k for k in rows if k)
     logo_key = await db.scalar(
         select(Company.logo_storage_key).where(
             Company.id == company_id, Company.logo_storage_key.is_not(None)
@@ -697,7 +869,18 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
     return keys + thumbnails
 
 
-async def _delete_books(db: AsyncSession, company_id: int) -> None:
+async def _delete_company_rows(db: AsyncSession, company_id: int, models: tuple[Any, ...]) -> None:
+    for model in models:
+        await db.execute(delete(model).where(model.company_id == company_id))
+
+
+async def _delete_books(
+    db: AsyncSession,
+    company_id: int,
+    *,
+    _oauth_and_keys_locked: bool = False,
+    _defer_idempotency_purge: bool = False,
+) -> None:
     """Delete every row of these books, in an order no RESTRICT can stop.
 
     The company's foreign keys all cascade, but a few links inside the books
@@ -707,6 +890,8 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     cascades to the database, and PostgreSQL checks RESTRICT at once. So the
     halves go explicitly, referrers first.
     """
+    from myntos.auth import idempotency
+
     documents = SalesDocument.company_id == company_id
     # Reminders reference both the sales document and (when fee/interest was
     # booked) the ledger voucher via RESTRICT, so they go before either.
@@ -728,17 +913,11 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     # Supplier prepayments, their applications, and offset credit notes reference
     # supplier invoices, parties, and KJOP vouchers via RESTRICT, so they go before
     # SupplierInvoice and Transaction.
-    await db.execute(
-        delete(SupplierCreditNoteApplication).where(
-            SupplierCreditNoteApplication.company_id == company_id
-        )
+    await _delete_company_rows(
+        db,
+        company_id,
+        (SupplierCreditNoteApplication, SupplierPrepaymentApplication, SupplierPrepayment),
     )
-    await db.execute(
-        delete(SupplierPrepaymentApplication).where(
-            SupplierPrepaymentApplication.company_id == company_id
-        )
-    )
-    await db.execute(delete(SupplierPrepayment).where(SupplierPrepayment.company_id == company_id))
     # Supplier invoice payments name the supplier invoice on their 2400 line,
     # and the supplier invoice names its purchase voucher (RESTRICT both ways).
     # Clear the payment link, delete supplier invoices, then delete vouchers.
@@ -755,32 +934,28 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     await db.execute(delete(SupplierInvoice).where(supplier_invoices))
     # Payroll runs reference posted/reversed LONN vouchers via RESTRICT, and
     # payroll lines, variable lines, and NAV refund claims reference employees
-    # via RESTRICT. Clear payroll & A-melding tables in referrer-first order
+    # via RESTRICT. Payment batches reference CompanyBankAccount via RESTRICT.
+    # Clear payroll, A-melding, and payment batch tables in referrer-first order
     # before deleting vouchers.
-    await db.execute(
-        delete(AmeldingReconciliation).where(AmeldingReconciliation.company_id == company_id)
+    await _delete_company_rows(
+        db,
+        company_id,
+        (
+            AmeldingReconciliation,
+            AmeldingSubmission,
+            NavRefundClaim,
+            FeriepengerAdjustment,
+            PayrollVariableLine,
+            PayrollRunBenefitLine,
+            PayrollRunDeductionLine,
+            PayrollRunLine,
+            PayrollRun,
+            Employment,
+            Employee,
+            PayrollSettings,
+            PaymentBatch,
+        ),
     )
-    await db.execute(delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id))
-    await db.execute(delete(NavRefundClaim).where(NavRefundClaim.company_id == company_id))
-    await db.execute(
-        delete(FeriepengerAdjustment).where(FeriepengerAdjustment.company_id == company_id)
-    )
-    await db.execute(
-        delete(PayrollVariableLine).where(PayrollVariableLine.company_id == company_id)
-    )
-    await db.execute(
-        delete(PayrollRunBenefitLine).where(PayrollRunBenefitLine.company_id == company_id)
-    )
-    await db.execute(
-        delete(PayrollRunDeductionLine).where(PayrollRunDeductionLine.company_id == company_id)
-    )
-    await db.execute(delete(PayrollRunLine).where(PayrollRunLine.company_id == company_id))
-    await db.execute(delete(PayrollRun).where(PayrollRun.company_id == company_id))
-    await db.execute(delete(Employment).where(Employment.company_id == company_id))
-    await db.execute(delete(Employee).where(Employee.company_id == company_id))
-    await db.execute(delete(PayrollSettings).where(PayrollSettings.company_id == company_id))
-    # Payment batches reference CompanyBankAccount via RESTRICT.
-    await db.execute(delete(PaymentBatch).where(PaymentBatch.company_id == company_id))
     # Lines, their dimensions and attachments cascade from the voucher.
     await db.execute(
         delete(Transaction).where(
@@ -790,31 +965,64 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     # Recurring templates, purchase orders, stock movements, and property leases
     # reference Party, Warehouse, or Product via RESTRICT, so they go before
     # Party / Company.
-    await db.execute(delete(RecurringInvoice).where(RecurringInvoice.company_id == company_id))
-    await db.execute(delete(PurchaseOrder).where(PurchaseOrder.company_id == company_id))
-    await db.execute(delete(StockMovement).where(StockMovement.company_id == company_id))
-    await db.execute(delete(PropertyLease).where(PropertyLease.company_id == company_id))
-    await db.execute(delete(Party).where(Party.company_id == company_id))
+    await _delete_company_rows(
+        db, company_id, (RecurringInvoice, PurchaseOrder, StockMovement, PropertyLease, Party)
+    )
     organization_id = await db.scalar(
         select(Company.organization_id).where(Company.id == company_id)
     )
+    # Canonical Company -> OAuthAuthCode -> AgentKey ASC -> AgentToken ->
+    # IdempotencyRecord order before deleting the company row. Callers that
+    # already cleared OAuthAuthCode and locked the full union of AgentKeys in
+    # ascending order (erase_account) pass _oauth_and_keys_locked=True.
+    locked_key_ids: list[int] = []
+    if not _oauth_and_keys_locked:
+        await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.company_id == company_id))
+        locked_key_ids = list(
+            await db.scalars(
+                select(AgentKey.id)
+                .where(AgentKey.company_id == company_id)
+                .order_by(AgentKey.id.asc())
+                .with_for_update()
+            )
+        )
     await db.execute(delete(Company).where(Company.id == company_id))
+    if not _defer_idempotency_purge:
+        await idempotency.purge_for_company(db, company_id)
+        if locked_key_ids:
+            await idempotency.purge_for_keys(db, key_ids=locked_key_ids)
     # An account left with nobody in it and nothing under it answered "whose
     # companies are these" and now answers nothing, as on the erasure. One
     # with members is somebody's account and stays.
-    members = await db.scalar(
-        select(func.count())
-        .select_from(OrganizationMembership)
-        .where(OrganizationMembership.organization_id == organization_id)
-    )
-    companies = await db.scalar(
-        select(func.count()).select_from(Company).where(Company.organization_id == organization_id)
-    )
-    if not members and not companies:
-        await db.execute(delete(Organization).where(Organization.id == organization_id))
+    if organization_id is not None:
+        members = await db.scalar(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(OrganizationMembership.organization_id == organization_id)
+        )
+        companies = await db.scalar(
+            select(func.count())
+            .select_from(Company)
+            .where(Company.organization_id == organization_id)
+        )
+        if not members and not companies:
+            await db.execute(delete(Organization).where(Organization.id == organization_id))
 
 
-async def purge_company_now(db: AsyncSession, company_id: int) -> list[str]:
+async def _all_storage_keys(db: AsyncSession, company_id: int) -> list[str]:
+    """Collect deduplicated core and plugin-owned storage keys for ``company_id``."""
+    core = await _stored_keys(db, company_id)
+    plugin = await ext.collect_company_storage_keys(db, company_id=company_id)
+    return list(dict.fromkeys([*core, *plugin]))
+
+
+async def purge_company_now(
+    db: AsyncSession,
+    company_id: int,
+    *,
+    _oauth_and_keys_locked: bool = False,
+    _defer_idempotency_purge: bool = False,
+) -> list[str]:
     """Permanently delete a company and return all storage keys to remove.
 
     Used for immediate deletion of empty companies and test companies (*testforetak*),
@@ -823,22 +1031,17 @@ async def purge_company_now(db: AsyncSession, company_id: int) -> list[str]:
     sandbox / idempotency rows, and deletes every RESTRICT-linked bookkeeping
     table in referrer-first order via :func:`_delete_books`.
     """
-    from myntos.auth import idempotency
     from myntos.auth.oauth_models import SandboxCompany
 
-    await idempotency.purge_for_company(db, company_id)
-    storage_keys = list(
-        dict.fromkeys(
-            [
-                *(await _stored_keys(db, company_id)),
-                *(await ext.collect_company_storage_keys(db, company_id=company_id)),
-            ]
-        )
-    )
+    storage_keys = await _all_storage_keys(db, company_id)
     await ext.on_company_close(db, company_id=company_id, now=utc_now())
-    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.company_id == company_id))
     await db.execute(delete(SandboxCompany).where(SandboxCompany.company_id == company_id))
-    await _delete_books(db, company_id)
+    await _delete_books(
+        db,
+        company_id,
+        _oauth_and_keys_locked=_oauth_and_keys_locked,
+        _defer_idempotency_purge=_defer_idempotency_purge,
+    )
     return storage_keys
 
 
@@ -861,37 +1064,66 @@ async def purge_expired(
 ) -> list[int]:
     """Delete, for good, deleted companies whose retention has run out.
 
-    The stored files go first and the rows after, each company in its own
-    commit. A failure halfway leaves rows whose files are partly gone, which
-    is harmless for books past their retention, and the next run finishes the
-    job. The other order would leave files that no row names, holding
-    personal data nothing would ever find to delete.
+    Locks ``Organization -> Company FOR UPDATE`` and re-verifies ``closed_at``
+    and ``retain_until < today`` before deleting rows and committing each
+    company in its own transaction. Stored objects are deleted strictly after
+    the DB commit so a failed DB deletion never destroys bilag for books that
+    still exist and external R2 HTTP never runs under ``Company FOR UPDATE``.
 
     Commits, unlike the rest of this module: it is called by the daily job in
     :mod:`myntos.main`, not by a request.
     """
     from myntos.domain.identity import pitr_ledger
 
+    cutoff = today or today_in_norway()
     purged: list[int] = []
-    for company_id in await due_for_purge(db, today=today):
+    for company_id in await due_for_purge(db, today=cutoff):
         try:
-            keys = list(
-                dict.fromkeys(
-                    [
-                        *(await _stored_keys(db, company_id)),
-                        *(await ext.collect_company_storage_keys(db, company_id=company_id)),
-                    ]
-                )
+            # Lock Organization -> Company (canonical order) and re-verify the
+            # company is STILL closed and past retention so concurrent
+            # reopen_company can neither deadlock nor lose R2 bilag or books.
+            org_id = await db.scalar(
+                select(Company.organization_id).where(Company.id == company_id)
             )
-            for key in keys:
-                await storage.delete(key)
+            if org_id is None:
+                await db.rollback()
+                continue
+            await db.execute(
+                select(Organization.id).where(Organization.id == org_id).with_for_update()
+            )
+            locked = await db.scalar(
+                select(Company)
+                .where(Company.id == company_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if (
+                locked is None
+                or locked.closed_at is None
+                or locked.retain_until is None
+                or locked.retain_until >= cutoff
+            ):
+                await db.rollback()
+                continue
+            keys = await _all_storage_keys(db, company_id)
+            # Commit DB book deletion FIRST while holding Company FOR UPDATE so
+            # failed R2 deletion can never leave reopenable books with missing
+            # bilag, and zero external R2 HTTP runs under Company FOR UPDATE.
             await _delete_books(db, company_id)
+            if locked in db:
+                db.expunge(locked)
             await db.commit()
         except Exception:
             await db.rollback()
             logger.exception("Failed to purge expired closed company %s", company_id)
             continue
-        logger.warning("Purged company %s: deleted from Myntos and past its retention", company_id)
+        # Record the tiny PITR erasure ledger marker immediately after commit,
+        # BEFORE deleting potentially thousands of R2 objects, so a mid-loop
+        # restart or cancellation never leaves a committed purge unrecorded.
         await pitr_ledger.record_company_purge(company_id=company_id, storage=storage)
+        await _delete_storage_objects(
+            storage, keys, company_id=company_id, phase="expired company purge"
+        )
+        logger.warning("Purged company %s: deleted from Myntos and past its retention", company_id)
         purged.append(company_id)
     return purged

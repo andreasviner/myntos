@@ -9,6 +9,7 @@ ship a ``.env`` file.
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -63,6 +64,11 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     # Absolute URL of the frontend: post-login redirects and invitation links
     # are built from it, so it must be the origin a browser actually reaches.
     frontend_base_url: str = "http://localhost:4321"
+    # Optional explicit public API origin for split-origin self-hosting (e.g.
+    # https://api.example.no next to FRONTEND_BASE_URL=https://regnskap.example.no).
+    # Leave unset for single-origin deployments (where Caddy/Nginx proxies
+    # /api/v1/* on FRONTEND_BASE_URL) and hosted deployments.
+    public_api_base_url: str | None = None
     # Optional separated portal frontends (timelister.myntos.no and
     # ansatt.myntos.no). When set, employee invitations link directly to the
     # matching portal and OAuth / CORS / CSRF origin checks allow them cleanly.
@@ -619,11 +625,9 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     altinn_system_name: str = "myntos"
     # Where a customer's browser may return after approving a system user.
     # Altinn requires https, so a loopback development URL is not valid here
-    # even in test. The company page, because the approval is the company's and
-    # a page that exists beats the purpose-built one this used to name: that
-    # was /skatt/systembruker/godkjent, which never existed, and it would have
-    # been the production registration's only allowed URL (2026-11-25).
-    altinn_system_redirect_url: str = "https://myntos.no/organisasjon/"
+    # even in test. Leave unset to derive ``{FRONTEND_BASE_URL}/organisasjon/``
+    # on HTTPS self-hosted instances (or ``https://myntos.no/organisasjon/``).
+    altinn_system_redirect_url: str | None = None
     # Rolling-hour caps on Altinn 3 systembruker creation requests so an
     # unverified company cannot spam Altinn's vendor request API or probe
     # organisation numbers. Set to 0 to disable.
@@ -817,7 +821,36 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
             return field.default if field is not None else value
         return value
 
+    @field_validator("local_storage_path", "local_working_path", mode="before")
+    @classmethod
+    def _blank_local_storage_path_uses_default(cls, value: object, info: ValidationInfo) -> object:
+        """Treat blank ``LOCAL_STORAGE_PATH=`` / ``LOCAL_WORKING_PATH=`` as the default."""
+        if isinstance(value, str) and not value.strip():
+            subdir = "bilag" if info.field_name == "local_storage_path" else "working"
+            return active_app_root() / "data" / subdir
+        return value
+
+    @field_validator("local_storage_path", "local_working_path", mode="after")
+    @classmethod
+    def _anchor_relative_local_storage_path(cls, value: Path) -> Path:
+        """Anchor relative ``./data/...`` paths at the repo root, not cwd (``backend/``)."""
+        resolved = _repo_relative(value)
+        return resolved if resolved is not None else value
+
     @field_validator(
+        "public_api_base_url",
+        "timelister_base_url",
+        "ansatt_base_url",
+        "session_cookie_domain",
+        "smtp_host",
+        "smtp_username",
+        "mail_from",
+        "mail_reply_to",
+        "cloudflare_account_id",
+        "feedback_notify_to",
+        "altinn_system_redirect_url",
+        "ademico_webhook_url",
+        "ztl_webhook_url",
         "server_error_notify_to",
         "developer_mail",
         "error_watcher_state_file",
@@ -852,6 +885,18 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
         return value
 
     @property
+    def effective_altinn_system_redirect_url(self) -> str:
+        """Altinn systembruker redirect URL (explicit setting, else derived HTTPS URL)."""
+        if self.altinn_system_redirect_url:
+            return self.altinn_system_redirect_url.strip()
+        from myntos.core import brand
+
+        website = brand.public_website_url(self)
+        if website.startswith("https://"):
+            return f"{website}/organisasjon/"
+        return f"{brand.active_brand().website_url.rstrip('/')}/organisasjon/"
+
+    @property
     def error_notify_to(self) -> str | None:
         """Server error notice recipient: ``SERVER_ERROR_NOTIFY_TO``, else ``DEVELOPER_MAIL``."""
         return self.server_error_notify_to or self.developer_mail
@@ -859,7 +904,8 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     @property
     def _nav_is_production(self) -> bool:
         """Whether Maskinporten is pointed at Digdir's production issuer."""
-        return "test.maskinporten.no" not in (self.maskinporten_well_known_url or "").lower()
+        host = (urlparse((self.maskinporten_well_known_url or "").strip()).hostname or "").lower()
+        return host == "maskinporten.no"
 
     @property
     def resolved_nav_sykepenger_base_url(self) -> str:

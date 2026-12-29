@@ -38,7 +38,7 @@ starts unticked so customers can pay with a regular payment message instead.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» to create invoices.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier» to create invoices.
 - The role «Administrator» or «Eier» to enable «Kontoen har OCR-avtale (KID) i
   banken» on a bank account under «Innstillinger for selskapet» → «Tilpasning»
   (`/organisasjon/#kid`).

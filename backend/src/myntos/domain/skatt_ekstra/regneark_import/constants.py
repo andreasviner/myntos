@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-# SAF-T Financial XSD length limits (SAFmiddle1textType=35, SAFmiddle2textType=70,
-# SAFlongtextType=256) and XML 1.0 forbidden control characters. Enforcing these
-# at spreadsheet import prevents dirty CSV/Excel rows from blocking a later
-# Skatteetaten SAF-T audit export.
+# Exact PostgreSQL column limits (Party / SalesDocument VARCHAR lengths) and
+# SAF-T Financial XSD limits (SAFmiddle1textType=35, SAFlongtextType=256), plus
+# XML 1.0 forbidden control characters. Enforcing these up front prevents both
+# PostgreSQL DataError crashes and dirty rows blocking a later SAF-T export.
 _SAFT_SOURCE_DOC_MAX = 35
-_SAFT_POSTAL_CODE_MAX = 70
+_PARTY_ID_MAX = 64
+_POSTAL_CODE_MAX = 16
+_CITY_MAX = 128
 _SAFT_LONG_TEXT_MAX = 255
 _XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 

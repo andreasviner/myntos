@@ -19,6 +19,7 @@ from myntos.api.deps import (
     Storage,
 )
 from myntos.api.files import file_response
+from myntos.core.clock import as_utc, oslo_today
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.fravaer import service as fravaer_service
 from myntos.domain.identity.access import Permission, require_permission
@@ -35,7 +36,7 @@ from myntos.domain.reise.models import ClaimStatus, TravelClaim
 from myntos.domain.timer import self_service as timer_self_service
 from myntos.domain.vaktplan.models import WorkShift, WorkShiftStatus
 
-from .helpers import _find_own_employee, _require_own_employee, _shift_response, _today_oslo
+from .helpers import _find_own_employee, _is_valid_pg_id, _require_own_employee, _shift_response
 from .schemas import (
     PortalBenefitResponse,
     PortalDashboardResponse,
@@ -112,7 +113,9 @@ async def get_own_payroll_profile(
         skattekort_frikort_belop=emp.skattekort_frikort_belop,
         skattekort_frikort_brukt=emp.skattekort_frikort_brukt,
         skattekort_source=emp.skattekort_source,
-        skattekort_fetched_at=emp.skattekort_fetched_at,
+        skattekort_fetched_at=(
+            as_utc(emp.skattekort_fetched_at) if emp.skattekort_fetched_at is not None else None
+        ),
         extra_tax_amount=emp.extra_tax_amount,
         extra_tax_min_percent=emp.extra_tax_min_percent,
         employments=[
@@ -255,6 +258,8 @@ async def download_own_payslip_pdf(
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_READ)
     emp = await _require_own_employee(db, company_id=context.company.id, user_id=user.id)
+    if not _is_valid_pg_id(run_id):
+        raise PayslipNotFoundError("finner ikke lønnsslippen")
     line = await db.scalar(
         select(PayrollRunLine)
         .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
@@ -345,7 +350,7 @@ async def get_ansatt_oversikt(
     ``employee:self:read``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_READ)
-    today = _today_oslo()
+    today = oslo_today()
     emp = await _find_own_employee(db, company_id=context.company.id, user_id=user.id)
     emp_id = emp.id if emp is not None else None
 

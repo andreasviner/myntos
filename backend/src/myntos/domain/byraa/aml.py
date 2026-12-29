@@ -20,6 +20,7 @@ from typing import Final
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.clock import add_years as _add_years
 from myntos.core.clock import as_utc, oslo_today, utc_now
 from myntos.domain.byraa.errors import AmlCheckNotFoundError, InvalidByraaDataError
 from myntos.domain.byraa.models import AML_RISK_LEVELS, AmlKycCheck
@@ -34,6 +35,13 @@ _REVIEW_INTERVAL_DAYS: Final[dict[str, int]] = {
 
 # Hvitvaskingsloven § 30 mandatory retention period for completed CDD records.
 AML_RETENTION_YEARS: Final[int] = 5
+_MAX_PG_INT32: Final[int] = 2_147_483_647
+
+
+def _require_no_nul(*values: str | None) -> None:
+    for val in values:
+        if val is not None and "\x00" in val:
+            raise InvalidByraaDataError("feltet inneholder ugyldige tegn")
 
 
 @dataclass(frozen=True)
@@ -51,14 +59,6 @@ class AmlStatusSummary:
 def _default_next_review(risk_level: str, *, reviewed_on: date) -> date:
     days = _REVIEW_INTERVAL_DAYS.get(risk_level, 365)
     return reviewed_on + timedelta(days=days)
-
-
-def _add_years(moment: datetime, years: int) -> datetime:
-    """Add ``years`` calendar years safely (clamping 29 Feb to 28 Feb on non-leap years)."""
-    try:
-        return moment.replace(year=moment.year + years)
-    except ValueError:
-        return moment.replace(year=moment.year + years, day=28)
 
 
 def _is_aml_complete(check: AmlKycCheck) -> bool:
@@ -131,14 +131,23 @@ async def get_aml_status(
     return _compute_aml_status(company.id, checks, today=today)
 
 
-async def get_aml_check(db: AsyncSession, *, company: Company, check_id: int) -> AmlKycCheck:
+async def get_aml_check(
+    db: AsyncSession,
+    *,
+    company: Company,
+    check_id: int,
+    for_update: bool = False,
+) -> AmlKycCheck:
     """Load one AML/KYC record strictly scoped to ``company``."""
-    row = await db.scalar(
-        select(AmlKycCheck).where(
-            AmlKycCheck.id == check_id,
-            AmlKycCheck.company_id == company.id,
-        )
+    if check_id < 1 or check_id > _MAX_PG_INT32:
+        raise AmlCheckNotFoundError("fant ingen slik hvitvaskingskontroll for selskapet")
+    stmt = select(AmlKycCheck).where(
+        AmlKycCheck.id == check_id,
+        AmlKycCheck.company_id == company.id,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise AmlCheckNotFoundError("fant ingen slik hvitvaskingskontroll for selskapet")
     return row
@@ -161,6 +170,9 @@ async def create_aml_check(
     next_review_due: date | None = None,
 ) -> AmlKycCheck:
     """Record a new customer due-diligence (AML/KYC) assessment for ``company``."""
+    _require_no_nul(
+        risk_level, purpose_of_relationship, beneficial_owners_summary, assessment_notes
+    )
     cleaned_risk = risk_level.strip().lower()
     if cleaned_risk not in AML_RISK_LEVELS:
         raise InvalidByraaDataError("risikonivå må være «lav», «middels» eller «hoy»")
@@ -207,7 +219,10 @@ async def update_aml_check(
     next_review_due: date | None = None,
 ) -> AmlKycCheck:
     """Update an existing AML/KYC check strictly within ``company``."""
-    row = await get_aml_check(db, company=company, check_id=check_id)
+    _require_no_nul(
+        risk_level, purpose_of_relationship, beneficial_owners_summary, assessment_notes
+    )
+    row = await get_aml_check(db, company=company, check_id=check_id, for_update=True)
     cleaned_risk: str | None = None
     if risk_level is not None:
         cleaned_risk = risk_level.strip().lower()
@@ -271,7 +286,7 @@ async def delete_aml_check(
     until five years have elapsed since ``reviewed_at``. Incomplete drafts may
     be deleted freely by owners and administrators.
     """
-    row = await get_aml_check(db, company=company, check_id=check_id)
+    row = await get_aml_check(db, company=company, check_id=check_id, for_update=True)
     if _is_aml_completed_for_retention(row):
         current = as_utc(now) if now is not None else utc_now()
         retention_until = _add_years(as_utc(row.reviewed_at), AML_RETENTION_YEARS)

@@ -24,7 +24,6 @@ from __future__ import annotations
 from myntos.auth.maskinporten.client import get_token_provider
 
 from ._common import (
-    _VALID_EMPLOYMENT_TYPES,
     ComputedBenefitLine,
     ComputedDeductionLine,
     ComputedRunLine,
@@ -38,7 +37,6 @@ from ._common import (
     VariableLineInput,
     _active_employments_for_period,
     _default_payday,
-    _ensure_payroll_journal,
     ensure_payroll_journal,
     logger,
 )
@@ -130,7 +128,6 @@ from .voucher_plan import (
 )
 
 __all__ = [
-    "_VALID_EMPLOYMENT_TYPES",
     "ComputedBenefitLine",
     "ComputedDeductionLine",
     "ComputedRunLine",
@@ -154,7 +151,6 @@ __all__ = [
     "VariableLineInput",
     "_active_employments_for_period",
     "_default_payday",
-    "_ensure_payroll_journal",
     "_ytd_totals_for_year",
     "age_59_feriepenger_catchup_warnings",
     "compute_accrued_aga_released",

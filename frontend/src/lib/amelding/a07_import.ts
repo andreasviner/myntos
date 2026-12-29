@@ -9,7 +9,8 @@ import {
   importA07FromSkatteetaten,
   type A07ImportResult,
 } from '../api_a07_import';
-import { el, setStatus, show } from '../dom';
+import { createRequestSequence } from '../async_guards';
+import { el, setStatus, show, tableCell as cell } from '../dom';
 import { formatDecimalInput, kroner, orgnummer } from '../format';
 import { t } from '../i18n';
 import { parseMonthInput, parseYearInput } from '../lonn_page/form_validation';
@@ -23,13 +24,7 @@ export interface A07ImportDeps {
 
 export interface A07ImportController {
   renderAccess(): void;
-}
-
-function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className) td.className = className;
-  td.textContent = text;
-  return td;
+  scrubSensitiveInputs(): void;
 }
 
 function formatA07SettingsSummary(res: A07ImportResult): string {
@@ -43,21 +38,50 @@ function formatA07SettingsSummary(res: A07ImportResult): string {
 
 export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController {
   const a07Status = el<HTMLParagraphElement>('#a07-status');
+  const previewSeq = createRequestSequence();
   let a07Mode: 'live' | 'file' = 'file';
   let a07ModeInitialized = false;
   let a07LastPreview: A07ImportResult | null = null;
   let a07PreviewPeriod: { year: number; from: number; to: number } | null = null;
   let a07SelectedFile: File | null = null;
+  let importing = false;
+
+  function clearFileInput(): void {
+    a07SelectedFile = null;
+    el<HTMLInputElement>('#a07-file').value = '';
+  }
+
+  function resetPreviewButtons(): void {
+    const liveBtn = el<HTMLButtonElement>('#a07-preview-live-btn');
+    const fileBtn = el<HTMLButtonElement>('#a07-preview-file-btn');
+    liveBtn.textContent = 'Forhåndsvis import';
+    fileBtn.textContent = 'Forhåndsvis import';
+    const liveReady = Boolean(deps.getOverview()?.systembruker_avstemming_klar);
+    liveBtn.disabled = importing || !liveReady;
+    fileBtn.disabled = importing;
+  }
+
+  function invalidatePreview(): void {
+    previewSeq.invalidate();
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    if (!importing) resetPreviewButtons();
+  }
+
+  function scrubSensitiveInputs(): void {
+    invalidatePreview();
+    clearFileInput();
+  }
 
   function setMode(mode: 'live' | 'file'): void {
+    if (importing) return;
     a07Mode = mode;
     el('#a07-mode-live').setAttribute('aria-pressed', String(mode === 'live'));
     el('#a07-mode-file').setAttribute('aria-pressed', String(mode === 'file'));
     show(el('#a07-panel-live'), mode === 'live');
     show(el('#a07-panel-file'), mode === 'file');
-    a07LastPreview = null;
-    a07PreviewPeriod = null;
-    show(el('#a07-preview'), false);
+    invalidatePreview();
     show(el('#a07-done'), false);
     setStatus(a07Status, '');
   }
@@ -128,9 +152,13 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
         }
         statusTd.append(badge);
 
+        const nameTd = cell(rec.full_name);
+        nameTd.setAttribute('data-no-translate', '');
+        const fnrTd = cell(rec.fnr_masked, 'mono-cell');
+        fnrTd.setAttribute('data-no-translate', '');
         tr.append(
-          cell(rec.full_name),
-          cell(rec.fnr_masked, 'mono-cell'),
+          nameTd,
+          fnrTd,
           cell(afText),
           cell(kroner(rec.gross_total), 'num'),
           cell(kroner(rec.forskuddstrekk), 'num'),
@@ -152,24 +180,25 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
   el('#a07-mode-file').addEventListener('click', () => setMode('file'));
 
   el('#a07-file').addEventListener('change', () => {
+    if (importing) return;
     const input = el<HTMLInputElement>('#a07-file');
     a07SelectedFile = input.files?.[0] ?? null;
-    a07LastPreview = null;
-    a07PreviewPeriod = null;
-    show(el('#a07-preview'), false);
+    invalidatePreview();
     show(el('#a07-done'), false);
     setStatus(a07Status, '');
   });
 
   for (const fieldId of ['#a07-year', '#a07-from', '#a07-to']) {
+    el(fieldId).addEventListener('input', () => {
+      if (!importing) invalidatePreview();
+    });
     el(fieldId).addEventListener('change', () => {
-      a07LastPreview = null;
-      a07PreviewPeriod = null;
-      show(el('#a07-preview'), false);
+      if (!importing) invalidatePreview();
     });
   }
 
   el('#a07-preview-live-btn').addEventListener('click', () => {
+    if (importing || !deps.mayWrite()) return;
     const year = parseYearInput(el<HTMLInputElement>('#a07-year').value);
     const from = parseMonthInput(el<HTMLInputElement>('#a07-from').value);
     const to = parseMonthInput(el<HTMLInputElement>('#a07-to').value);
@@ -183,6 +212,7 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
       );
       return;
     }
+    const ticket = previewSeq.next();
     const btn = el<HTMLButtonElement>('#a07-preview-live-btn');
     btn.disabled = true;
     btn.textContent = 'Henter A07 fra Skatteetaten …';
@@ -195,6 +225,7 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
       dry_run: true,
     })
       .then((res) => {
+        if (!previewSeq.isCurrent(ticket) || a07Mode !== 'live') return;
         a07PreviewPeriod = { year, from, to };
         renderPreview(res);
         setStatus(
@@ -204,18 +235,22 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
         );
       })
       .catch((err: unknown) => {
+        if (!previewSeq.isCurrent(ticket)) return;
         setStatus(
           a07Status,
           err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise A07-importen.',
         );
       })
       .finally(() => {
-        btn.textContent = 'Forhåndsvis import';
-        btn.disabled = !deps.getOverview().systembruker_avstemming_klar;
+        if (previewSeq.isCurrent(ticket)) {
+          btn.textContent = 'Forhåndsvis import';
+          btn.disabled = importing || !deps.getOverview().systembruker_avstemming_klar;
+        }
       });
   });
 
   el('#a07-preview-file-btn').addEventListener('click', () => {
+    if (importing || !deps.mayWrite()) return;
     const input = el<HTMLInputElement>('#a07-file');
     const file = input.files?.[0] ?? a07SelectedFile;
     if (!file) {
@@ -226,6 +261,7 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
       return;
     }
     a07SelectedFile = file;
+    const ticket = previewSeq.next();
     const btn = el<HTMLButtonElement>('#a07-preview-file-btn');
     btn.disabled = true;
     btn.textContent = 'Leser filen …';
@@ -235,6 +271,7 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
       dry_run: true,
     })
       .then((res) => {
+        if (!previewSeq.isCurrent(ticket) || a07Mode !== 'file') return;
         renderPreview(res);
         setStatus(
           a07Status,
@@ -245,31 +282,34 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
         );
       })
       .catch((err: unknown) => {
+        if (!previewSeq.isCurrent(ticket)) return;
         setStatus(
           a07Status,
           err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise A07-importen.',
         );
       })
       .finally(() => {
-        btn.textContent = 'Forhåndsvis import';
-        btn.disabled = false;
+        if (previewSeq.isCurrent(ticket)) {
+          btn.textContent = 'Forhåndsvis import';
+          btn.disabled = importing;
+        }
       });
   });
 
   el('#a07-reset-btn').addEventListener('click', () => {
-    a07LastPreview = null;
-    a07PreviewPeriod = null;
-    show(el('#a07-preview'), false);
+    if (importing) return;
+    invalidatePreview();
+    clearFileInput();
     setStatus(a07Status, '');
   });
 
   el('#a07-confirm-btn').addEventListener('click', () => {
-    if (!a07LastPreview) return;
+    if (importing || !a07LastPreview || !deps.mayWrite()) return;
     const btn = el<HTMLButtonElement>('#a07-confirm-btn');
+    const resetBtn = el<HTMLButtonElement>('#a07-reset-btn');
+    const livePrevBtn = el<HTMLButtonElement>('#a07-preview-live-btn');
+    const filePrevBtn = el<HTMLButtonElement>('#a07-preview-file-btn');
     const saveRec = el<HTMLInputElement>('#a07-save-rec').checked;
-    btn.disabled = true;
-    btn.textContent = 'Importerer fra A07 …';
-    setStatus(a07Status, '');
 
     let req: Promise<A07ImportResult>;
     if (a07Mode === 'live') {
@@ -279,8 +319,6 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
         a07PreviewPeriod?.from ?? parseMonthInput(el<HTMLInputElement>('#a07-from').value);
       const to = a07PreviewPeriod?.to ?? parseMonthInput(el<HTMLInputElement>('#a07-to').value);
       if (year === null || from === null || to === null || from > to) {
-        btn.disabled = false;
-        btn.textContent = 'Importer fra A07';
         setStatus(
           a07Status,
           t(
@@ -301,8 +339,6 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
       const input = el<HTMLInputElement>('#a07-file');
       const file = input.files?.[0] ?? a07SelectedFile;
       if (!file) {
-        btn.disabled = false;
-        btn.textContent = 'Importer fra A07';
         setStatus(
           a07Status,
           'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.',
@@ -315,10 +351,19 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
       });
     }
 
+    previewSeq.invalidate();
+    importing = true;
+    btn.disabled = true;
+    resetBtn.disabled = true;
+    livePrevBtn.disabled = true;
+    filePrevBtn.disabled = true;
+    btn.textContent = 'Importerer fra A07 …';
+    setStatus(a07Status, '');
+
     void req
       .then((res) => {
-        a07LastPreview = null;
-        show(el('#a07-preview'), false);
+        invalidatePreview();
+        clearFileInput();
         if (res.reconciliation_id !== null && res.year !== null && res.month_to !== null) {
           el<HTMLInputElement>('#rec-year').value = String(res.year);
           el<HTMLInputElement>('#rec-from').value = String(res.month_from ?? 1);
@@ -344,10 +389,14 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
         );
       })
       .finally(() => {
+        importing = false;
         btn.textContent = 'Importer fra A07';
         btn.disabled = false;
+        resetBtn.disabled = false;
+        livePrevBtn.disabled = !deps.getOverview().systembruker_avstemming_klar;
+        filePrevBtn.disabled = false;
       });
   });
 
-  return { renderAccess };
+  return { renderAccess, scrubSensitiveInputs };
 }

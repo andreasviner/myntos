@@ -1,4 +1,5 @@
 ---
+import NoPortalAccess from '../components/NoPortalAccess.astro';
 import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
@@ -24,6 +25,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       egne lønnsslipper, skattekort og sammenstillingsoppgaver dukke opp her.
     </p>
   </section>
+
+  <NoPortalAccess />
 
   <div id="lonn-root" hidden>
     <section class="card">
@@ -67,11 +70,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </AnsattLayout>
 
 <script>
-  import { ApiError, api } from '../lib/api';
-  import { reportUnexpectedError } from '../lib/clienterrors';
+  import {
+    ApiError,
+    api,
+    errorMessage,
+    type PortalPayslipList,
+    type PortalProfile,
+  } from '../lib/api';
   import { fmtDateNo, fmtNok, safeFilenameSegment } from '../lib/format';
-  import { t } from '../lib/i18n';
-  import { requirePortalContext } from '../lib/session';
+  import { LANG_EVENT, isEnglish, t } from '../lib/i18n';
+  import {
+    canInCompany,
+    handlePortalUnauthenticated,
+    requirePortalContext,
+    showNoPortalAccess,
+  } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -89,7 +102,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
   async function init() {
@@ -111,6 +124,11 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       }
       const cid = ctx.company.id;
       $('lonn-company').textContent = ctx.company.name;
+      if (!canInCompany(ctx.company, 'employee:self:read')) {
+        $('lonn-loading').hidden = true;
+        showNoPortalAccess(ctx.company);
+        return;
+      }
 
       const [profile, slipList] = await Promise.all([
         api.getOwnProfile(cid),
@@ -121,7 +139,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
       const formatPct = (raw: string | null | undefined, fallback = ''): string => {
         if (!raw) return fallback;
-        return raw.replace(/\.00$/, '').replace('.', ',');
+        const clean = raw.replace(/\.00$/, '');
+        return isEnglish() ? clean.replace(',', '.') : clean.replace('.', ',');
       };
       const formatBank = (raw: string | null | undefined): string => {
         if (!raw) return t('Ikke registrert', 'Not registered');
@@ -130,231 +149,260 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           ? `${digits.slice(0, 4)} ${digits.slice(4, 6)} ${digits.slice(6)}`
           : raw;
       };
-      const skattLabel =
-        profile.skattekort_type === 'tabell' || profile.skattekort_type === 'tabellkort'
-          ? profile.skattekort_prosent
-            ? `Tabell ${profile.skattekort_tabell ?? ''} / ${formatPct(profile.skattekort_prosent)} %`
-            : `Tabell ${profile.skattekort_tabell ?? ''}`
-          : profile.skattekort_type === 'prosent' || profile.skattekort_type === 'prosentkort'
-            ? `Prosentkort ${formatPct(profile.skattekort_prosent)} %`
-            : profile.skattekort_type === 'frikort'
-              ? profile.skattekort_frikort_belop
-                ? `Frikort (${fmtNok(profile.skattekort_frikort_brukt)} av ${fmtNok(profile.skattekort_frikort_belop)} brukt)`
-                : `Frikort (${fmtNok(profile.skattekort_frikort_brukt)} brukt)`
-              : profile.skattekort_type === 'kildeskatt'
-                ? `Kildeskatt ${formatPct(profile.skattekort_prosent, '25')} %`
-                : t('Mangler skattekort (50 % trekk)', 'No tax card (50% withholding)');
+      const renderPayrollData = (
+        prof: PortalProfile,
+        slips: PortalPayslipList,
+      ): void => {
+        const pctSuffix = isEnglish() ? '%' : ' %';
+        const tableBaseNb = prof.skattekort_tabell ? `Tabell ${prof.skattekort_tabell}` : 'Tabell';
+        const tableBaseEn = prof.skattekort_tabell ? `Table ${prof.skattekort_tabell}` : 'Table';
+        const skattLabel =
+          prof.skattekort_type === 'tabell' || prof.skattekort_type === 'tabellkort'
+            ? prof.skattekort_prosent
+              ? t(
+                  `${tableBaseNb} / ${formatPct(prof.skattekort_prosent)} %`,
+                  `${tableBaseEn} / ${formatPct(prof.skattekort_prosent)}%`,
+                )
+              : t(tableBaseNb, tableBaseEn)
+            : prof.skattekort_type === 'prosent' || prof.skattekort_type === 'prosentkort'
+              ? t(
+                  `Prosentkort ${formatPct(prof.skattekort_prosent)} %`,
+                  `Percentage card ${formatPct(prof.skattekort_prosent)}%`,
+                )
+              : prof.skattekort_type === 'frikort'
+                ? prof.skattekort_frikort_belop
+                  ? t(
+                      `Frikort (${fmtNok(prof.skattekort_frikort_brukt)} av ${fmtNok(prof.skattekort_frikort_belop)} brukt)`,
+                      `Tax-free card (${fmtNok(prof.skattekort_frikort_brukt)} of ${fmtNok(prof.skattekort_frikort_belop)} used)`,
+                    )
+                  : t(
+                      `Frikort (${fmtNok(prof.skattekort_frikort_brukt)} brukt)`,
+                      `Tax-free card (${fmtNok(prof.skattekort_frikort_brukt)} used)`,
+                    )
+                : prof.skattekort_type === 'kildeskatt'
+                  ? t(
+                      `Kildeskatt ${formatPct(prof.skattekort_prosent, '25')} %`,
+                      `PAYE ${formatPct(prof.skattekort_prosent, '25')}%`,
+                    )
+                  : t('Mangler skattekort (50 % trekk)', 'No tax card (50% withholding)');
 
-      const extraTaxParts: string[] = [];
-      if (profile.extra_tax_amount && Number(profile.extra_tax_amount) > 0) {
-        extraTaxParts.push(`+${fmtNok(profile.extra_tax_amount)}/mnd`);
-      }
-      if (profile.extra_tax_min_percent && Number(profile.extra_tax_min_percent) > 0) {
-        extraTaxParts.push(`Min. ${formatPct(profile.extra_tax_min_percent)} %`);
-      }
-      const makeProfileCell = (
-        label: string,
-        valueEl: HTMLElement,
-        extraEl?: HTMLElement,
-      ): HTMLDivElement => {
-        const cell = document.createElement('div');
-        const lbl = document.createElement('span');
-        lbl.className = 'muted-sm';
-        lbl.textContent = label;
-        const valWrap = document.createElement('div');
-        valWrap.appendChild(valueEl);
-        if (extraEl) valWrap.appendChild(extraEl);
-        cell.append(lbl, valWrap);
-        return cell;
-      };
-
-      const nameStrong = document.createElement('strong');
-      nameStrong.setAttribute('data-no-translate', '');
-      nameStrong.textContent = profile.full_name;
-
-      const fnrDiv = document.createElement('div');
-      fnrDiv.className = 'num';
-      fnrDiv.textContent = profile.fnr_masked;
-
-      const bankDiv = document.createElement('div');
-      bankDiv.className = 'num';
-      bankDiv.textContent = formatBank(profile.bank_account);
-
-      const skattStrong = document.createElement('strong');
-      skattStrong.textContent = skattLabel;
-      let extraTaxEl: HTMLDivElement | undefined;
-      if (extraTaxParts.length > 0) {
-        extraTaxEl = document.createElement('div');
-        extraTaxEl.className = 'muted-sm';
-        extraTaxEl.textContent = t(
-          `Ekstra trekk: ${extraTaxParts.join(' · ')}`,
-          `Extra withholding: ${extraTaxParts.join(' · ')}`,
-        );
-      }
-
-      const fnrCell = document.createElement('div');
-      const fnrLbl = document.createElement('span');
-      fnrLbl.className = 'muted-sm';
-      fnrLbl.textContent = t('Fødselsnummer (maskert)', 'National ID (masked)');
-      fnrCell.append(fnrLbl, fnrDiv);
-
-      const bankCell = document.createElement('div');
-      const bankLbl = document.createElement('span');
-      bankLbl.className = 'muted-sm';
-      bankLbl.textContent = t('Kontonummer', 'Bank account');
-      bankCell.append(bankLbl, bankDiv);
-
-      $('profile-grid').replaceChildren(
-        makeProfileCell(t('Navn', 'Name'), nameStrong),
-        fnrCell,
-        bankCell,
-        makeProfileCell(
-          t(
-            `Skattekort (${profile.skattekort_year ?? '–'})`,
-            `Tax card (${profile.skattekort_year ?? '–'})`,
-          ),
-          skattStrong,
-          extraTaxEl,
-        ),
-      );
-
-      const sBtns = $('sammenstilling-btns');
-      sBtns.replaceChildren();
-      if (slipList.available_years.length === 0) {
-        const emptySpan = document.createElement('span');
-        emptySpan.className = 'muted-sm';
-        emptySpan.textContent = t('Ingen bokførte år ennå', 'No posted years yet');
-        sBtns.appendChild(emptySpan);
-      } else {
-        for (const yr of slipList.available_years) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn btn-ghost btn-sm';
-          btn.textContent = t(`Last ned ${yr} (PDF)`, `Download ${yr} (PDF)`);
-          btn.onclick = async () => {
-            btn.disabled = true;
-            btn.textContent = t('Laster ned …', 'Downloading …');
-            $('lonn-err').hidden = true;
-            try {
-              const blob = await api.downloadSammenstillingPdf(cid, yr);
-              triggerDownload(blob, `sammenstillingsoppgave-${safeFilenameSegment(String(yr), 'aar')}.pdf`);
-            } catch (err) {
-              reportUnexpectedError(err);
-              showErr(
-                err instanceof Error
-                  ? err.message
-                  : t('Kunne ikke laste ned PDF.', 'Could not download PDF.'),
-              );
-            } finally {
-              btn.disabled = false;
-              btn.textContent = t(`Last ned ${yr} (PDF)`, `Download ${yr} (PDF)`);
-            }
-          };
-          sBtns.appendChild(btn);
+        const extraTaxParts: string[] = [];
+        if (prof.extra_tax_amount && Number(prof.extra_tax_amount) > 0) {
+          extraTaxParts.push(`+${fmtNok(prof.extra_tax_amount)}${t('/mnd', '/mo')}`);
         }
-      }
+        if (prof.extra_tax_min_percent && Number(prof.extra_tax_min_percent) > 0) {
+          extraTaxParts.push(`Min. ${formatPct(prof.extra_tax_min_percent)}${pctSuffix}`);
+        }
+        const makeProfileCell = (
+          label: string,
+          valueEl: HTMLElement,
+          extraEl?: HTMLElement,
+        ): HTMLDivElement => {
+          const cell = document.createElement('div');
+          const lbl = document.createElement('span');
+          lbl.className = 'muted-sm';
+          lbl.textContent = label;
+          const valWrap = document.createElement('div');
+          valWrap.appendChild(valueEl);
+          if (extraEl) valWrap.appendChild(extraEl);
+          cell.append(lbl, valWrap);
+          return cell;
+        };
 
-      const body = $('slips-body');
-      if (slipList.payslips.length === 0) {
-        const tr = document.createElement('tr');
-        const td = document.createElement('td');
-        td.colSpan = 6;
-        td.className = 'muted';
-        td.textContent = t('Ingen bokførte lønnsslipper ennå.', 'No posted payslips yet.');
-        tr.appendChild(td);
-        body.replaceChildren(tr);
-      } else {
-        body.replaceChildren(
-          ...slipList.payslips.map((s) => {
-            const tr = document.createElement('tr');
+        const nameStrong = document.createElement('strong');
+        nameStrong.setAttribute('data-no-translate', '');
+        nameStrong.textContent = prof.full_name;
 
-            const tdPeriod = document.createElement('td');
-            const periodStrong = document.createElement('strong');
-            periodStrong.className = 'num';
-            periodStrong.textContent = s.period;
-            tdPeriod.appendChild(periodStrong);
-            if (s.halv_skatt) {
-              tdPeriod.appendChild(document.createTextNode(' '));
-              const b = document.createElement('span');
-              b.className = 'badge';
-              b.textContent = t('Halv skatt', 'Half tax');
-              tdPeriod.appendChild(b);
-            }
-            if (s.is_june_settlement) {
-              tdPeriod.appendChild(document.createTextNode(' '));
-              const b = document.createElement('span');
-              b.className = 'badge';
-              b.textContent = t('Feriepenger', 'Holiday pay');
-              tdPeriod.appendChild(b);
-            }
+        const fnrDiv = document.createElement('div');
+        fnrDiv.className = 'num';
+        fnrDiv.textContent = prof.fnr_masked;
 
-            const tdPayday = document.createElement('td');
-            tdPayday.className = 'mono-cell';
-            tdPayday.textContent = fmtDateNo(s.payday);
+        const bankDiv = document.createElement('div');
+        bankDiv.className = 'num';
+        bankDiv.textContent = formatBank(prof.bank_account);
 
-            const tdGross = document.createElement('td');
-            tdGross.className = 'num';
-            tdGross.textContent = fmtNok(s.gross_salary);
+        const skattStrong = document.createElement('strong');
+        skattStrong.textContent = skattLabel;
+        let extraTaxEl: HTMLDivElement | undefined;
+        if (extraTaxParts.length > 0) {
+          extraTaxEl = document.createElement('div');
+          extraTaxEl.className = 'muted-sm';
+          extraTaxEl.textContent = t(
+            `Ekstra trekk: ${extraTaxParts.join(' · ')}`,
+            `Extra withholding: ${extraTaxParts.join(' · ')}`,
+          );
+        }
 
-            const tdTax = document.createElement('td');
-            tdTax.className = 'num';
-            tdTax.textContent = fmtNok(s.forskuddstrekk);
-            if (s.extra_forskuddstrekk && Number(s.extra_forskuddstrekk) > 0) {
-              const ex = document.createElement('div');
-              ex.className = 'muted-sm';
-              ex.textContent = t(
-                `inkl. ekstra ${fmtNok(s.extra_forskuddstrekk)}`,
-                `incl. extra ${fmtNok(s.extra_forskuddstrekk)}`,
-              );
-              tdTax.appendChild(ex);
-            }
+        const fnrCell = document.createElement('div');
+        const fnrLbl = document.createElement('span');
+        fnrLbl.className = 'muted-sm';
+        fnrLbl.textContent = t('Fødselsnummer (maskert)', 'National ID (masked)');
+        fnrCell.append(fnrLbl, fnrDiv);
 
-            const tdNet = document.createElement('td');
-            tdNet.className = 'num';
-            const netStrong = document.createElement('strong');
-            netStrong.className = 'accent-text';
-            netStrong.textContent = fmtNok(s.net_pay);
-            tdNet.appendChild(netStrong);
+        const bankCell = document.createElement('div');
+        const bankLbl = document.createElement('span');
+        bankLbl.className = 'muted-sm';
+        bankLbl.textContent = t('Kontonummer', 'Bank account');
+        bankCell.append(bankLbl, bankDiv);
 
-            const tdActions = document.createElement('td');
-            tdActions.className = 'actions-col';
+        $('profile-grid').replaceChildren(
+          makeProfileCell(t('Navn', 'Name'), nameStrong),
+          fnrCell,
+          bankCell,
+          makeProfileCell(
+            t(
+              `Skattekort (${prof.skattekort_year ?? '–'})`,
+              `Tax card (${prof.skattekort_year ?? '–'})`,
+            ),
+            skattStrong,
+            extraTaxEl,
+          ),
+        );
+
+        const sBtns = $('sammenstilling-btns');
+        sBtns.replaceChildren();
+        if (slips.available_years.length === 0) {
+          const emptySpan = document.createElement('span');
+          emptySpan.className = 'muted-sm';
+          emptySpan.textContent = t('Ingen bokførte år ennå', 'No posted years yet');
+          sBtns.appendChild(emptySpan);
+        } else {
+          for (const yr of slips.available_years) {
             const btn = document.createElement('button');
-            btn.className = 'btn btn-primary btn-sm';
             btn.type = 'button';
-            btn.textContent = t('Last ned PDF', 'Download PDF');
+            btn.className = 'btn btn-ghost btn-sm';
+            btn.textContent = t(`Last ned ${yr} (PDF)`, `Download ${yr} (PDF)`);
             btn.onclick = async () => {
+              if (btn.disabled) return;
               btn.disabled = true;
               btn.textContent = t('Laster ned …', 'Downloading …');
               $('lonn-err').hidden = true;
               try {
-                const blob = await api.downloadPayslipPdf(cid, s.run_id);
-                triggerDownload(blob, `lonnsslipp-${safeFilenameSegment(s.period, 'periode')}.pdf`);
+                const blob = await api.downloadSammenstillingPdf(cid, yr);
+                triggerDownload(
+                  blob,
+                  `sammenstillingsoppgave-${safeFilenameSegment(String(yr), 'aar')}.pdf`,
+                );
               } catch (err) {
-                reportUnexpectedError(err);
                 showErr(
-                  err instanceof Error
-                    ? err.message
-                    : t('Kunne ikke laste ned PDF.', 'Could not download PDF.'),
+                  errorMessage(err, t('Kunne ikke laste ned PDF.', 'Could not download PDF.')),
                 );
               } finally {
                 btn.disabled = false;
-                btn.textContent = t('Last ned PDF', 'Download PDF');
+                btn.textContent = t(`Last ned ${yr} (PDF)`, `Download ${yr} (PDF)`);
               }
             };
-            tdActions.appendChild(btn);
+            sBtns.appendChild(btn);
+          }
+        }
 
-            tr.append(tdPeriod, tdPayday, tdGross, tdTax, tdNet, tdActions);
-            return tr;
-          }),
-        );
-      }
+        const body = $('slips-body');
+        if (slips.payslips.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = t('Ingen bokførte lønnsslipper ennå.', 'No posted payslips yet.');
+          tr.appendChild(td);
+          body.replaceChildren(tr);
+        } else {
+          body.replaceChildren(
+            ...slips.payslips.map((s) => {
+              const tr = document.createElement('tr');
+
+              const tdPeriod = document.createElement('td');
+              const periodStrong = document.createElement('strong');
+              periodStrong.className = 'num';
+              periodStrong.textContent = s.period;
+              tdPeriod.appendChild(periodStrong);
+              if (s.halv_skatt) {
+                tdPeriod.appendChild(document.createTextNode(' '));
+                const b = document.createElement('span');
+                b.className = 'badge';
+                b.textContent = t('Halv skatt', 'Half tax');
+                tdPeriod.appendChild(b);
+              }
+              if (s.is_june_settlement) {
+                tdPeriod.appendChild(document.createTextNode(' '));
+                const b = document.createElement('span');
+                b.className = 'badge';
+                b.textContent = t('Feriepenger', 'Holiday pay');
+                tdPeriod.appendChild(b);
+              }
+
+              const tdPayday = document.createElement('td');
+              tdPayday.className = 'mono-cell';
+              tdPayday.textContent = fmtDateNo(s.payday);
+
+              const tdGross = document.createElement('td');
+              tdGross.className = 'num';
+              tdGross.textContent = fmtNok(s.gross_salary);
+
+              const tdTax = document.createElement('td');
+              tdTax.className = 'num';
+              tdTax.textContent = fmtNok(s.forskuddstrekk);
+              if (s.extra_forskuddstrekk && Number(s.extra_forskuddstrekk) > 0) {
+                const ex = document.createElement('div');
+                ex.className = 'muted-sm';
+                ex.textContent = t(
+                  `inkl. ekstra ${fmtNok(s.extra_forskuddstrekk)}`,
+                  `incl. extra ${fmtNok(s.extra_forskuddstrekk)}`,
+                );
+                tdTax.appendChild(ex);
+              }
+
+              const tdNet = document.createElement('td');
+              tdNet.className = 'num';
+              const netStrong = document.createElement('strong');
+              netStrong.className = 'accent-text';
+              netStrong.textContent = fmtNok(s.net_pay);
+              tdNet.appendChild(netStrong);
+
+              const tdActions = document.createElement('td');
+              tdActions.className = 'actions-col';
+              const btn = document.createElement('button');
+              btn.className = 'btn btn-primary btn-sm';
+              btn.type = 'button';
+              btn.textContent = t('Last ned PDF', 'Download PDF');
+              btn.onclick = async () => {
+                if (btn.disabled) return;
+                btn.disabled = true;
+                btn.textContent = t('Laster ned …', 'Downloading …');
+                $('lonn-err').hidden = true;
+                try {
+                  const blob = await api.downloadPayslipPdf(cid, s.run_id);
+                  triggerDownload(
+                    blob,
+                    `lonnsslipp-${safeFilenameSegment(s.period, 'periode')}.pdf`,
+                  );
+                } catch (err) {
+                  showErr(
+                    errorMessage(err, t('Kunne ikke laste ned PDF.', 'Could not download PDF.')),
+                  );
+                } finally {
+                  btn.disabled = false;
+                  btn.textContent = t('Last ned PDF', 'Download PDF');
+                }
+              };
+              tdActions.appendChild(btn);
+
+              tr.append(tdPeriod, tdPayday, tdGross, tdTax, tdNet, tdActions);
+              return tr;
+            }),
+          );
+        }
+      };
+
+      renderPayrollData(profile, slipList);
+      document.addEventListener(LANG_EVENT, () => renderPayrollData(profile, slipList));
     } catch (err) {
       $('lonn-loading').hidden = true;
       if (err instanceof ApiError && err.status === 404) {
         $('lonn-unlinked').hidden = false;
-      } else if (!(err instanceof ApiError && err.isUnauthenticated)) {
-        reportUnexpectedError(err);
-        showErr(err instanceof Error ? err.message : t('Kunne ikke hente lønnsdata.', 'Could not load payroll data.'));
+      } else if (err instanceof ApiError && err.isUnauthenticated) {
+        handlePortalUnauthenticated();
+      } else {
+        showErr(errorMessage(err, t('Kunne ikke hente lønnsdata.', 'Could not load payroll data.')));
       }
     }
   }
@@ -369,5 +417,4 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     gap: 0.85rem;
   }
   .no-margin { margin: 0; }
-  .mono-cell { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

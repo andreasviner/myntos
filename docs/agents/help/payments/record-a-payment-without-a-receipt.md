@@ -24,7 +24,7 @@ or reversed.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier». A «Leser» sees «Du
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees «Du
   har lesetilgang» instead of the form.
 - Check that the company named at the top right of the screen is the right
   one.
@@ -37,8 +37,8 @@ or reversed.
 3. Choose «Penger inn» or «Penger ut». Nothing is chosen in advance when
    opening «Bokfør» from the top menu; from the overview, «Registrer inntekt»
    starts with «Penger inn» chosen (and the heading «Registrer en inntekt») and
-   «Registrer betaling» starts with «Penger ut» chosen (and the heading
-   «Registrer en betaling»), and either can still be changed.
+   «Registrer utgift» starts with «Penger ut» chosen (and the heading
+   «Registrer en utgift»), and either can still be changed.
 4. In «Hva gjaldt det?», choose what the payment was for. The line under it
    says what the choice assumes about VAT. See
    [Choose what a payment was for](https://myntos.no/llms/help/payments/choose-what-a-payment-was-for.md).
@@ -62,9 +62,9 @@ or reversed.
    Left empty, the payment is filed under the name of the type, such as
    «Bank- og kortgebyr». To keep extra context for analysis and KI-revisor
    without changing the ledger description, expand «Internt notat».
-10. Press «Registrer betaling» (for «Penger ut») or «Registrer inntekt» (for
+10. Press «Registrer utgift» (for «Penger ut») or «Registrer inntekt» (for
     «Penger inn»). A green confirmation card appears at the top of the form
-    («Betaling registrert · Bilag 2026-0015» or «Inntekt registrert · Bilag
+    («Utgift registrert · Bilag 2026-0015» or «Inntekt registrert · Bilag
     2026-0015») and the new entry is highlighted in the register below.
 
 ## If something stops them

@@ -9,8 +9,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger.posting import quantize_money as _q2
-from myntos.domain.lonn.models import Employee
+from myntos.domain.lonn.models import Employee, Employment
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer.duration import seconds_to_hours_2dp
 from myntos.domain.timer.errors import InvalidTimerDataError
@@ -24,6 +25,7 @@ _DEFAULT_WEEKLY_HOURS = Decimal("37.50")
 _WORKDAYS_PER_WEEK = Decimal("5")
 _WEEKS_PER_YEAR = Decimal("52")
 _MONTHS_PER_YEAR = Decimal("12")
+_HUNDRED = Decimal("100")
 _OVERTIME_50_MULT = Decimal("1.50")
 _OVERTIME_100_MULT = Decimal("2.00")
 _EVENING_WEEKEND_MULT = Decimal("1.40")
@@ -159,12 +161,82 @@ def _checked_opt_money(value: Decimal | None, *, field: str) -> Decimal | None:
     return checked
 
 
-def _default_weekly_hours_for_employee(employee: Employee) -> Decimal:
-    if employee.employments:
-        primary = [e for e in employee.employments if e.is_primary]
-        chosen = primary[0] if primary else employee.employments[0]
-        if chosen.hours_per_week > ZERO:
-            return _q2(chosen.hours_per_week)
+def _select_employment_for_period(
+    employments: Sequence[Employment],
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> Employment | None:
+    """Return the most relevant employment active for ``[period_start, period_end]``.
+
+    Prefers employments overlapping the requested period/date (primary first,
+    then still active through ``period_end``, then most recently started) instead
+    of blindly picking ``id ASC`` which would select ended historical rows.
+    """
+    if not employments:
+        return None
+    if period_start is None and period_end is None:
+        ref_start = ref_end = oslo_today()
+    elif period_start is not None and period_end is not None:
+        ref_start, ref_end = period_start, period_end
+    elif period_start is not None:
+        ref_start = ref_end = period_start
+    else:
+        assert period_end is not None  # noqa: S101
+        ref_start = ref_end = period_end
+
+    active = [
+        e
+        for e in employments
+        if e.start_date <= ref_end and (e.end_date is None or e.end_date >= ref_start)
+    ]
+    if active:
+        active.sort(
+            key=lambda e: (
+                not e.is_primary,
+                not (e.end_date is None or e.end_date >= ref_end),
+                -e.start_date.toordinal(),
+                -(e.id or 0),
+            )
+        )
+        return active[0]
+
+    fallback = sorted(
+        employments,
+        key=lambda e: (
+            e.start_date > ref_end,
+            not e.is_primary,
+            e.end_date is not None,
+            -(e.end_date.toordinal() if e.end_date is not None else 0),
+            -e.start_date.toordinal(),
+            -(e.id or 0),
+        ),
+    )
+    return fallback[0]
+
+
+def _effective_weekly_hours_for_employment(emp: Employment) -> Decimal:
+    """Return actual contracted weekly hours scaled by ``fte_percent / 100``."""
+    if emp.hours_per_week <= ZERO:
+        return ZERO
+    if emp.fte_percent > ZERO:
+        return emp.hours_per_week * emp.fte_percent / _HUNDRED
+    return emp.hours_per_week
+
+
+def _default_weekly_hours_for_employee(
+    employee: Employee,
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> Decimal:
+    chosen = _select_employment_for_period(
+        employee.employments, period_start=period_start, period_end=period_end
+    )
+    if chosen is not None:
+        effective_hours = _effective_weekly_hours_for_employment(chosen)
+        if effective_hours > ZERO:
+            return _q2(effective_hours)
     return _DEFAULT_WEEKLY_HOURS
 
 

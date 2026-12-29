@@ -23,7 +23,7 @@ the supplier invoice on `2400`.
 
 ## Before they start
 
-- Creating, applying, or reversing supplier prepayments requires «Medlem»,
+- Creating, applying, or reversing supplier prepayments requires «Medlem», «Regnskapsfører»,
   «Administrator», or «Eier».
 - The supplier must exist in your register (or be added under «Ny leverandør» /
   `/parter/`).

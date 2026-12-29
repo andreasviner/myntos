@@ -20,6 +20,7 @@ export interface KontoTotpDeps {
   getSession: () => Session;
   dateFormatter: Intl.DateTimeFormat;
   onTotpEnabledChanged: (enabled: boolean) => Promise<void>;
+  onSessionsInvalidated?: () => Promise<void>;
 }
 
 export interface KontoTotpController {
@@ -84,6 +85,7 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
     totpRecoveryList.replaceChildren(
       ...codes.map((code) => {
         const li = document.createElement('li');
+        li.setAttribute('data-no-translate', '');
         li.textContent = code;
         return li;
       }),
@@ -108,7 +110,14 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
     );
 
     const passwordAccount = !bankid && user.has_password;
-    show(totpOff, passwordAccount && state.available && !state.enabled);
+    show(
+      totpOff,
+      passwordAccount &&
+        state.available &&
+        !state.enabled &&
+        totpSetupPassForm.hidden &&
+        totpConfirmForm.hidden,
+    );
     show(totpOn, passwordAccount && state.enabled);
 
     if (state.enabled) {
@@ -183,6 +192,10 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
 
   el('#totp-copy-secret').addEventListener('click', () => {
     if (currentTotpSecret === '') return;
+    if (typeof navigator.clipboard?.writeText !== 'function') {
+      setStatus(totpStatusEl, 'Kunne ikke kopiere automatisk. Merk og kopier nøkkelen manuelt.');
+      return;
+    }
     void navigator.clipboard
       .writeText(currentTotpSecret)
       .then(() => {
@@ -212,8 +225,9 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
       .then(async ({ recovery_codes: codes }) => {
         clearTotpSetupState();
         renderRecoveryCodes(codes);
-        await deps.onTotpEnabledChanged(true);
-        await refresh();
+        await deps.onTotpEnabledChanged(true).catch(() => undefined);
+        await deps.onSessionsInvalidated?.().catch(() => undefined);
+        await refresh().catch(() => undefined);
         setStatus(
           totpStatusEl,
           'Tofaktorautentisering er slått på. Husk å lagre gjenopprettingskodene under.',
@@ -230,6 +244,10 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
 
   el('#totp-copy-codes').addEventListener('click', () => {
     if (shownRecoveryCodes.length === 0) return;
+    if (typeof navigator.clipboard?.writeText !== 'function') {
+      setStatus(totpStatusEl, 'Kunne ikke kopiere automatisk. Merk eller last ned kodene.');
+      return;
+    }
     void navigator.clipboard
       .writeText(shownRecoveryCodes.join('\n'))
       .then(() => {
@@ -298,7 +316,8 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
         show(totpRegenForm, false);
         show(el('#totp-pa-handlinger'), true);
         renderRecoveryCodes(codes);
-        await refresh();
+        await deps.onSessionsInvalidated?.().catch(() => undefined);
+        await refresh().catch(() => undefined);
         setStatus(
           totpStatusEl,
           'Nye gjenopprettingskoder er laget. De gamle virker ikke lenger.',
@@ -350,8 +369,9 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
         totpDisableForm.reset();
         show(totpDisableForm, false);
         clearRecoveryCodes();
-        await deps.onTotpEnabledChanged(false);
-        await refresh();
+        await deps.onTotpEnabledChanged(false).catch(() => undefined);
+        await deps.onSessionsInvalidated?.().catch(() => undefined);
+        await refresh().catch(() => undefined);
         setStatus(totpStatusEl, 'Tofaktorautentisering er slått av.', 'ok');
       })
       .catch((error: unknown) => {
@@ -361,7 +381,16 @@ export function mountKontoTotp(deps: KontoTotpDeps): KontoTotpController {
   });
 
   window.addEventListener('pagehide', () => {
+    const wasInSetup = !totpSetupPassForm.hidden || !totpConfirmForm.hidden;
     clearTotpSetupState();
+    if (wasInSetup) show(totpOff, true);
+    totpRegenForm.reset();
+    show(totpRegenForm, false);
+    updateRegenTotp();
+    totpDisableForm.reset();
+    show(totpDisableForm, false);
+    updateDisableTotp();
+    if (!totpOn.hidden) show(el('#totp-pa-handlinger'), true);
     clearRecoveryCodes();
   });
 

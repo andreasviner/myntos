@@ -293,6 +293,7 @@ export interface FakturaPayload {
   exchange_rate_date?: string | null;
   buyer_reference?: string | null;
   order_reference?: string | null;
+  sales_order_reference?: string | null;
   project_reference?: string | null;
   project_id?: number | null;
   dimension_value_ids?: number[] | null;
@@ -524,6 +525,8 @@ export interface NextNumber {
   document_number: string;
   /** The issue date (YYYYMMDD), invoice number and a check digit, the same whoever it is to. */
   payment_reference: string;
+  /** Optional configured invoice-series prefix (used by live KID previews). */
+  prefix?: string;
 }
 
 export type InvoiceNumberFormat = 'year_sequence' | 'sequential';

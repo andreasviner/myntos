@@ -273,12 +273,12 @@ const schema = [
               <button
                 type="button"
                 class="btn btn-ghost btn-small"
-                data-copy-text={promptExample}
+                data-copy-target="#llm-prompt-example"
               >
                 Kopier
               </button>
             </div>
-            <pre><code>{promptExample}</code></pre>
+            <pre><code id="llm-prompt-example">{promptExample}</code></pre>
           </div>
           <div class="llm-snippet">
             <div class="llm-snippet-head">
@@ -416,28 +416,71 @@ const schema = [
 </BaseLayout>
 
 <script>
-  import { t } from '../../lib/i18n';
+  import { LANG_EVENT, t } from '../../lib/i18n';
+  import { runtimeApiOrigin } from '../../lib/selfhost_urls';
+
+  const siteOrigin = window.location.origin.replace(/\/+$/, '');
+  const apiOrigin = runtimeApiOrigin();
+  const llmsUrl = `${siteOrigin}/llms.txt`;
+
+  if (siteOrigin !== 'https://myntos.no') {
+    for (const anchor of document.querySelectorAll<HTMLAnchorElement>(
+      'a[href^="https://api.myntos.no"]',
+    )) {
+      const nextHref = anchor.href.replace('https://api.myntos.no', apiOrigin);
+      anchor.href = nextHref;
+      if (anchor.textContent?.includes('https://api.myntos.no')) {
+        anchor.textContent = anchor.textContent.replaceAll('https://api.myntos.no', apiOrigin);
+      }
+    }
+    for (const code of document.querySelectorAll<HTMLElement>('code')) {
+      if (code.textContent?.includes('https://api.myntos.no')) {
+        code.textContent = code.textContent.replaceAll('https://api.myntos.no', apiOrigin);
+      }
+    }
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-copy-text]')) {
+      const raw = btn.dataset.copyText ?? '';
+      if (raw.includes('https://api.myntos.no')) {
+        btn.dataset.copyText = raw.replaceAll('https://api.myntos.no', apiOrigin);
+      }
+    }
+  }
+
+  const promptCodeEl = document.getElementById('llm-prompt-example');
+  function syncPromptExample(): void {
+    if (promptCodeEl) {
+      promptCodeEl.textContent = t(
+        `Les ${llmsUrl} og forklar steg for steg hvordan jeg oppretter og sender en EHF-faktura i Myntos.`,
+        `Read ${llmsUrl} and explain step by step how to create and send an EHF invoice in Myntos.`,
+      );
+    }
+  }
+  syncPromptExample();
+  document.addEventListener(LANG_EVENT, syncPromptExample);
 
   const statusNode = document.getElementById('llm-copy-status');
-  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-copy-text]');
+  const buttons = document.querySelectorAll<HTMLButtonElement>(
+    '[data-copy-text], [data-copy-target]',
+  );
   let statusResetTimer: number | undefined;
 
   for (const button of buttons) {
     let buttonResetTimer: number | undefined;
     button.addEventListener('click', async () => {
-      const value = button.dataset.copyText ?? '';
+      const targetSel = button.dataset.copyTarget;
+      const value = targetSel
+        ? (document.querySelector(targetSel)?.textContent?.trim() ?? '')
+        : (button.dataset.copyText ?? '');
       if (!value) return;
       try {
         await navigator.clipboard.writeText(value);
-        const original = button.dataset.originalLabel ?? button.textContent ?? '';
-        button.dataset.originalLabel = original;
         button.textContent = t('Kopiert', 'Copied');
         if (statusNode) {
           statusNode.textContent = t('Kopiert til utklippstavlen.', 'Copied to clipboard.');
         }
         window.clearTimeout(buttonResetTimer);
         buttonResetTimer = window.setTimeout(() => {
-          button.textContent = button.dataset.originalLabel ?? t('Kopier', 'Copy');
+          button.textContent = t('Kopier', 'Copy');
         }, 2000);
         window.clearTimeout(statusResetTimer);
         statusResetTimer = window.setTimeout(() => {

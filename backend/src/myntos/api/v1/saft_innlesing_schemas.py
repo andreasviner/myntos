@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from myntos.api.v1.saft_import import (
     AccountDifferenceResponse,
@@ -101,6 +101,12 @@ class AccountMappingEntrySchema(BaseModel):
     auto_split: bool = False
 
 
+def _reject_control_chars(value: str | None) -> str | None:
+    if value is not None and any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError("feltet kan ikke inneholde kontrolltegn")
+    return value
+
+
 class UpdateAccountMappingItem(BaseModel):
     """One source-to-target mapping choice sent to ``PUT …/kontokobling``."""
 
@@ -108,6 +114,11 @@ class UpdateAccountMappingItem(BaseModel):
     target_number: str = Field(min_length=4, max_length=32)
     description: str | None = Field(default=None, max_length=255)
     is_bank_account: bool | None = None
+
+    @field_validator("source_id", "target_number", "description")
+    @classmethod
+    def _no_control_chars(cls, value: str | None) -> str | None:
+        return _reject_control_chars(value)
 
 
 class UpdateAccountMappingsRequest(BaseModel):
@@ -283,6 +294,11 @@ class UploadFields(BaseModel):
         "journal_xlsx",
     ] = "auto"
     program: str | None = Field(default=None, max_length=120)
+
+    @field_validator("program")
+    @classmethod
+    def _program_no_control_chars(cls, value: str | None) -> str | None:
+        return _reject_control_chars(value)
 
 
 class ImportedDocumentResponse(BaseModel):

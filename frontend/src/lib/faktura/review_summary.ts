@@ -16,6 +16,7 @@ import { logoLayoutLabel, normalizeLogoLayout } from '../logolayout';
 import { normalizePdfStyle, pdfStyleLabel } from '../pdfstyle';
 import { formatCompactPercent, formatCompactQuantity } from './compact_review';
 import {
+  decimalSign,
   formatDecimal,
   formatMoney,
   localizedDocumentDiscount,
@@ -29,6 +30,7 @@ export interface ReviewDetailRow {
   label: string;
   value: string;
   kind?: DetailRowKind;
+  noTranslate?: boolean;
 }
 
 export interface ReviewDetailLine {
@@ -65,7 +67,7 @@ export function buildReviewDetailLines(
     const qty = formatCompactQuantity(line.quantity);
     const price = formatMoney(line.unit_price, saved.currency_code);
     const discountPart =
-      Number(line.discount_percent) > 0
+      decimalSign(line.discount_percent) > 0
         ? ` · -${formatCompactPercent(line.discount_percent)} %`
         : '';
     const vatPart = saved.reverse_charge
@@ -100,7 +102,7 @@ export function buildReviewSummarySections(
     .join(', ');
 
   const buyerRows: ReviewDetailRow[] = [
-    { label: t('Navn', 'Name'), value: saved.buyer_name || '–' },
+    { label: t('Navn', 'Name'), value: saved.buyer_name || '–', noTranslate: Boolean(saved.buyer_name) },
     {
       label: t('Type', 'Type'),
       value: saved.buyer_is_business
@@ -115,7 +117,7 @@ export function buildReviewSummarySections(
       kind: 'num',
     });
     if (buyerAddress !== '') {
-      buyerRows.push({ label: t('Adresse', 'Address'), value: buyerAddress });
+      buyerRows.push({ label: t('Adresse', 'Address'), value: buyerAddress, noTranslate: true });
     }
   } else {
     const missingId =
@@ -129,25 +131,36 @@ export function buildReviewSummarySections(
           'nothing, and § 5-1-2 requires an address or organisation number',
         ),
       kind: missingId ? 'warn' : 'default',
+      noTranslate: buyerAddress !== '',
     });
   }
   if (saved.buyer_reference) {
-    buyerRows.push({ label: t('Deres referanse', 'Your reference'), value: saved.buyer_reference });
+    buyerRows.push({
+      label: t('Deres referanse', 'Your reference'),
+      value: saved.buyer_reference,
+      noTranslate: true,
+    });
   }
   if (saved.order_reference) {
     buyerRows.push({
       label: t('Bestillingsnummer (PO)', 'Purchase order (PO)'),
       value: saved.order_reference,
+      noTranslate: true,
     });
   }
   if (saved.sales_order_reference) {
     buyerRows.push({
       label: t('Vårt tilbud/ordre', 'Our quote/order'),
       value: saved.sales_order_reference,
+      noTranslate: true,
     });
   }
   if (saved.project_reference) {
-    buyerRows.push({ label: t('Prosjekt', 'Project'), value: saved.project_reference });
+    buyerRows.push({
+      label: t('Prosjekt', 'Project'),
+      value: saved.project_reference,
+      noTranslate: true,
+    });
   }
 
   const today = input.today ?? todayIso();
@@ -171,6 +184,7 @@ export function buildReviewSummarySections(
     {
       label: t('Leveringssted', 'Delivery place'),
       value: saved.delivery_place ?? '–',
+      noTranslate: Boolean(saved.delivery_place),
     },
     {
       label: t('Forfall', 'Due date'),
@@ -328,6 +342,7 @@ export function buildReviewSummarySections(
       label: t('Fritekst', 'Note'),
       value: saved.note,
       kind: 'stack',
+      noTranslate: true,
     });
   }
 
@@ -377,6 +392,7 @@ export function renderSummary(ctx: FakturaContext, saved: Faktura): void {
         const desc = document.createElement('span');
         desc.className = 'compact-detail-line__desc';
         desc.textContent = line.description;
+        desc.setAttribute('data-no-translate', '');
         const meta = document.createElement('span');
         meta.className = 'compact-detail-line__meta';
         meta.textContent = line.meta;
@@ -403,6 +419,7 @@ export function renderSummary(ctx: FakturaContext, saved: Faktura): void {
       const dd = document.createElement('dd');
       dd.textContent = row.value;
       if (row.kind === 'warn') dd.dataset.tone = 'warn';
+      if (row.noTranslate) dd.setAttribute('data-no-translate', '');
       wrap.append(dt, dd);
       dl.append(wrap);
     }

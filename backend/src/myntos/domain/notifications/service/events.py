@@ -17,10 +17,10 @@ from myntos.core.i18n import normalize_language
 from myntos.domain.attestering.models import (
     AttesteringRequest,
     AttesteringRule,
-    RequiredApproverRole,
 )
 from myntos.domain.identity.access import Permission
 from myntos.domain.identity.models import CompanyMembership
+from myntos.domain.ledger.models import Company
 from myntos.domain.notifications.models import (
     DEFAULT_SUPPLIER_DUE_HOURS_CSV,
     DEFAULT_UNPAID_INVOICE_STAGES_CSV,
@@ -37,7 +37,7 @@ from ._common import (
     parse_supplier_due_hours,
     parse_unpaid_invoice_stages,
 )
-from .dispatch import _eligible_company_recipients, dispatch_to_recipient
+from .dispatch import _eligible_company_recipients, dispatch_to_recipient, snapshot_devices
 
 
 async def _user_has_active_device(db: AsyncSession, user_id: int) -> bool:
@@ -235,23 +235,32 @@ async def notify_incoming_invoice(
         company_id,
         category=NotificationCategory.INCOMING_INVOICES,
     )
+    # Snapshot plain recipient fields before dispatch_to_recipient commits per
+    # push and releases the DB session around HTTP I/O.
+    work_items = [
+        (
+            rec.user.id,
+            snapshot_devices(rec.devices),
+            _incoming_invoice_payload(
+                company_id=company_id,
+                channel=channel,
+                document_id=document_id,
+                is_credit_note=is_credit_note,
+                count=count,
+                language=rec.user.preferred_language,
+            ),
+            f"user:{rec.user.id}:incoming:{company_id}:{channel}:{document_id}",
+        )
+        for rec in recipients
+    ]
     dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
     sent = 0
-    for rec in recipients:
-        payload = _incoming_invoice_payload(
-            company_id=company_id,
-            channel=channel,
-            document_id=document_id,
-            is_credit_note=is_credit_note,
-            count=count,
-            language=rec.user.preferred_language,
-        )
-        dedupe_key = f"user:{rec.user.id}:incoming:{company_id}:{channel}:{document_id}"
+    for uid, devices, payload, dedupe_key in work_items:
         status = await dispatch_fn(
             db,
-            user_id=rec.user.id,
+            user_id=uid,
             company_id=company_id,
-            devices=rec.devices,
+            devices=devices,
             payload=payload,
             category=NotificationCategory.INCOMING_INVOICES,
             dedupe_key=dedupe_key,
@@ -326,13 +335,25 @@ async def notify_attestering_request(
     settings: Settings | None = None,
 ) -> int:
     """Notify eligible approvers when a supplier invoice or travel claim awaits approval."""
+    from myntos.domain.attestering.models import AttesteringStep, DocumentKind, StepAction
+    from myntos.domain.attestering.service._hydration import _load_targets
+    from myntos.domain.attestering.service.eligibility import (
+        actor_eligible_for_rules,
+        effective_rules_list,
+    )
+    from myntos.domain.attestering.service.rules import (
+        _active_member_roles,
+        evaluate_effective_rules,
+    )
+    from myntos.domain.attestering.service.types import OPEN_REQUEST_STATUSES
+
     req = await db.scalar(
         select(AttesteringRequest).where(
             AttesteringRequest.id == request_id,
             AttesteringRequest.company_id == company_id,
         )
     )
-    if req is None:
+    if req is None or req.status not in OPEN_REQUEST_STATUSES:
         return 0
 
     rule: AttesteringRule | None = None
@@ -344,37 +365,97 @@ async def notify_attestering_request(
             )
         )
 
-    only_users: set[int] | None = (
-        {rule.approver_user_id} if rule is not None and rule.approver_user_id is not None else None
+    company = await db.scalar(
+        select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
     )
-    required_role = rule.required_role if rule is not None else RequiredApproverRole.ADMIN.value
-    required_perm = (
-        Permission.ORGANIZATION_MANAGE
-        if required_role in {RequiredApproverRole.ADMIN.value, RequiredApproverRole.OWNER.value}
-        else Permission.LEDGER_WRITE
+    if company is None:
+        return 0
+
+    targets, target_eval_meta = await _load_targets(db, company, [req])
+    target = targets.get((req.document_kind, req.document_id))
+    if target is not None and target.document_status == "reversert":
+        return 0
+
+    eval_meta = target_eval_meta.get((req.document_kind, req.document_id))
+    eval_amount = eval_meta[0] if eval_meta is not None else req.amount
+    eval_party_id = eval_meta[1] if eval_meta is not None else None
+    eval_dim_ids = eval_meta[2] if eval_meta is not None else ()
+
+    approved_actors = {
+        int(uid)
+        for uid in await db.scalars(
+            select(AttesteringStep.actor_user_id).where(
+                AttesteringStep.request_id == req.id,
+                AttesteringStep.company_id == company_id,
+                AttesteringStep.action == StepAction.GODKJENT.value,
+                AttesteringStep.actor_user_id.is_not(None),
+            )
+        )
+        if uid is not None
+    }
+    active_member_roles = await _active_member_roles(db, company)
+    # Re-evaluate all active matching rules on the target document (mirroring
+    # approve_request and _hydrate_requests) so multi-rule unions, supplier or
+    # dimension-scoped rules, and tightened post-submission rules produce the
+    # exact same recipient set as approve_request.
+    effective_rules = await evaluate_effective_rules(
+        db,
+        company,
+        document_kind=DocumentKind(req.document_kind),
+        amount=eval_amount,
+        party_id=eval_party_id,
+        dimension_value_ids=eval_dim_ids,
     )
+    policy_rules = effective_rules_list(effective_rules, rule)
+    eligible_user_ids = {
+        uid
+        for uid, m_role in active_member_roles.items()
+        if uid != exclude_user_id
+        and uid not in approved_actors
+        and actor_eligible_for_rules(
+            policy_rules,
+            user_id=uid,
+            role=m_role,
+            approved_actors=approved_actors,
+            active_member_roles=active_member_roles,
+            min_required_approvals=req.required_approvals,
+        )[0]
+    }
+    if not eligible_user_ids:
+        return 0
+
+    # Filter strictly by the exact attestering eligibility set (mirroring
+    # _role_satisfies + _eligibility_for_rule) without collapsing roles into
+    # coarse permissions or intersecting designated approvers with org:manage.
     recipients = await _eligible_company_recipients(
         db,
         company_id,
         category=NotificationCategory.APPROVALS,
-        required_permission=required_perm,
+        required_permission=Permission.LEDGER_WRITE,
         exclude_user_id=exclude_user_id,
-        only_user_ids=only_users,
+        only_user_ids=eligible_user_ids,
     )
+    work_items = [
+        (
+            rec.user.id,
+            snapshot_devices(rec.devices),
+            _attestering_payload(
+                company_id=company_id,
+                request_id=request_id,
+                language=rec.user.preferred_language,
+            ),
+            f"user:{rec.user.id}:attestering:{company_id}:{request_id}",
+        )
+        for rec in recipients
+    ]
     dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
     sent = 0
-    for rec in recipients:
-        payload = _attestering_payload(
-            company_id=company_id,
-            request_id=request_id,
-            language=rec.user.preferred_language,
-        )
-        dedupe_key = f"user:{rec.user.id}:attestering:{company_id}:{request_id}"
+    for uid, devices, payload, dedupe_key in work_items:
         status = await dispatch_fn(
             db,
-            user_id=rec.user.id,
+            user_id=uid,
             company_id=company_id,
-            devices=rec.devices,
+            devices=devices,
             payload=payload,
             category=NotificationCategory.APPROVALS,
             dedupe_key=dedupe_key,
@@ -457,21 +538,28 @@ async def notify_agent_approval(
         category=NotificationCategory.APPROVALS,
         only_user_ids={user_id},
     )
+    work_items = [
+        (
+            rec.user.id,
+            snapshot_devices(rec.devices),
+            _agent_approval_payload(
+                company_id=company_id,
+                approval_id=approval_id,
+                language=rec.user.preferred_language,
+                allow_time_sensitive=rec.allow_time_sensitive,
+            ),
+            f"user:{rec.user.id}:agent_approval:{company_id}:{approval_id}",
+        )
+        for rec in recipients
+    ]
     dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
     sent = 0
-    for rec in recipients:
-        payload = _agent_approval_payload(
-            company_id=company_id,
-            approval_id=approval_id,
-            language=rec.user.preferred_language,
-            allow_time_sensitive=rec.allow_time_sensitive,
-        )
-        dedupe_key = f"user:{rec.user.id}:agent_approval:{company_id}:{approval_id}"
+    for uid, devices, payload, dedupe_key in work_items:
         status = await dispatch_fn(
             db,
-            user_id=rec.user.id,
+            user_id=uid,
             company_id=company_id,
-            devices=rec.devices,
+            devices=devices,
             payload=payload,
             category=NotificationCategory.APPROVALS,
             dedupe_key=dedupe_key,
@@ -562,29 +650,35 @@ async def notify_unpaid_invoice(
         company_id,
         category=NotificationCategory.UNPAID_INVOICES,
     )
-    dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
-    sent = 0
-    for rec in recipients:
-        allowed_stages = parse_unpaid_invoice_stages(
+    work_items = [
+        (
+            rec.user.id,
+            snapshot_devices(rec.devices),
+            _unpaid_invoice_payload(
+                company_id=company_id,
+                sales_document_id=sales_document_id,
+                days_overdue=days_overdue,
+                language=rec.user.preferred_language,
+                allow_time_sensitive=rec.allow_time_sensitive,
+            ),
+            f"user:{rec.user.id}:unpaid:{company_id}:{sales_document_id}:{stage}",
+        )
+        for rec in recipients
+        if stage
+        in parse_unpaid_invoice_stages(
             DEFAULT_UNPAID_INVOICE_STAGES_CSV
             if rec.prefs is None
             else rec.prefs.unpaid_invoice_stages
         )
-        if stage not in allowed_stages:
-            continue
-        payload = _unpaid_invoice_payload(
-            company_id=company_id,
-            sales_document_id=sales_document_id,
-            days_overdue=days_overdue,
-            language=rec.user.preferred_language,
-            allow_time_sensitive=rec.allow_time_sensitive,
-        )
-        dedupe_key = f"user:{rec.user.id}:unpaid:{company_id}:{sales_document_id}:{stage}"
+    ]
+    dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
+    sent = 0
+    for uid, devices, payload, dedupe_key in work_items:
         status = await dispatch_fn(
             db,
-            user_id=rec.user.id,
+            user_id=uid,
             company_id=company_id,
-            devices=rec.devices,
+            devices=devices,
             payload=payload,
             category=NotificationCategory.UNPAID_INVOICES,
             dedupe_key=dedupe_key,
@@ -697,30 +791,36 @@ async def notify_unplanned_bill_due(
         company_id,
         category=NotificationCategory.SUPPLIER_DUE,
     )
-    dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
-    sent = 0
-    for rec in recipients:
-        selected_hours = parse_supplier_due_hours(
+    work_items = [
+        (
+            rec.user.id,
+            snapshot_devices(rec.devices),
+            _unplanned_bill_payload(
+                company_id=company_id,
+                source=source,
+                bill_id=bill_id,
+                due_date=due_date,
+                hours_before=hours_before,
+                route=route,
+                language=rec.user.preferred_language,
+                allow_time_sensitive=rec.allow_time_sensitive,
+            ),
+            f"user:{rec.user.id}:bill_due:{company_id}:{source}:{bill_id}:{hours_before}h",
+        )
+        for rec in recipients
+        if hours_before
+        in parse_supplier_due_hours(
             DEFAULT_SUPPLIER_DUE_HOURS_CSV if rec.prefs is None else rec.prefs.supplier_due_hours
         )
-        if hours_before not in selected_hours:
-            continue
-        payload = _unplanned_bill_payload(
-            company_id=company_id,
-            source=source,
-            bill_id=bill_id,
-            due_date=due_date,
-            hours_before=hours_before,
-            route=route,
-            language=rec.user.preferred_language,
-            allow_time_sensitive=rec.allow_time_sensitive,
-        )
-        dedupe_key = f"user:{rec.user.id}:bill_due:{company_id}:{source}:{bill_id}:{hours_before}h"
+    ]
+    dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
+    sent = 0
+    for uid, devices, payload, dedupe_key in work_items:
         status = await dispatch_fn(
             db,
-            user_id=rec.user.id,
+            user_id=uid,
             company_id=company_id,
-            devices=rec.devices,
+            devices=devices,
             payload=payload,
             category=NotificationCategory.SUPPLIER_DUE,
             dedupe_key=dedupe_key,

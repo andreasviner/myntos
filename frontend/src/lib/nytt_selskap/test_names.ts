@@ -29,16 +29,6 @@ export function buildTestCompanyName(prefix: string, orgForm: TestOrgForm): stri
   return `${prefix} Test ${orgForm}`;
 }
 
-/** Return true if `value` matches one of our generated suggestions (either AS or ENK). */
-export function isSuggestedTestName(value: string): boolean {
-  const trimmed = value.trim();
-  return PREFIXES.some(
-    (prefix) =>
-      trimmed === buildTestCompanyName(prefix, 'AS') ||
-      trimmed === buildTestCompanyName(prefix, 'ENK'),
-  );
-}
-
 /** Swap only the trailing AS/ENK suffix when the user still has an auto-suggested name. */
 export function swapSuggestedOrgForm(current: string, orgForm: TestOrgForm): string | null {
   const trimmed = current.trim();

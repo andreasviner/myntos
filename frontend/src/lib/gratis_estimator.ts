@@ -63,9 +63,9 @@ export function estimateAnnualCosts(input: EstimatorInput): EstimatorRow[] {
     (hasPayroll ? 69 * 12 : 0);
   const tripletexNok =
     199 * 12 +
-    990 +
-    (wantsDirectBank ? 49 * 12 : 0) +
-    (hasPayroll ? 65 * 12 : 0);
+    1190 +
+    (wantsDirectBank ? 79 * 12 : 0) +
+    (hasPayroll ? 69 * 12 : 0);
 
   const rows: EstimatorRow[] = [
     {
@@ -185,15 +185,15 @@ export function estimateAnnualCosts(input: EstimatorInput): EstimatorRow[] {
       priceLabelNb: `fra ${formatNokNb(tripletexNok)}`,
       priceLabelEn: `from ${formatNokEn(tripletexNok)}`,
       noteNb:
-        'Basis (199 kr/mnd) + årsoppgjør (990 kr/år)' +
-        (wantsDirectBank ? ' + bank (49 kr/mnd)' : '') +
-        (hasPayroll ? ' + 1 lønnsbruker (65 kr/mnd)' : '') +
-        ', før transaksjonspriser (EHF 5 kr, betaling 4 kr).',
+        'Basis (199 kr/mnd) + årsoppgjør (1 190 kr/år)' +
+        (wantsDirectBank ? ' + bank (79 kr/mnd)' : '') +
+        (hasPayroll ? ' + 1 lønnsbruker (69 kr/mnd)' : '') +
+        ', før transaksjonspriser (EHF/e-post 5 kr, betaling 4 kr).',
       noteEn:
-        'Basis (NOK 199/mo) + year-end (NOK 990/yr)' +
-        (wantsDirectBank ? ' + bank (NOK 49/mo)' : '') +
-        (hasPayroll ? ' + 1 payroll user (NOK 65/mo)' : '') +
-        ', before transaction fees (EHF NOK 5, payment NOK 4).',
+        'Basis (NOK 199/mo) + year-end (NOK 1,190/yr)' +
+        (wantsDirectBank ? ' + bank (NOK 79/mo)' : '') +
+        (hasPayroll ? ' + 1 payroll user (NOK 69/mo)' : '') +
+        ', before transaction fees (EHF/email NOK 5, payment NOK 4).',
       fullFit: true,
     },
     {

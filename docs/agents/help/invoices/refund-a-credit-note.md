@@ -22,7 +22,7 @@ sub-ledger balance back to zero.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The credit note has been issued:
   [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md).
 - The money has actually left the company's bank account (or cash till): read

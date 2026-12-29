@@ -65,7 +65,6 @@ const EXACT: Record<string, string> = {
   'Les guiden vår om VOEC og import-mva': 'Read our guide on VOEC and import VAT',
   'Se hvordan mva-melding fungerer i Myntos': 'See how VAT returns work in Myntos',
   'Søk i hele NS 4102-kontoplanen i Kontohjelp': 'Search the full NS 4102 chart in Account Help',
-  'Slik setter du opp OCR og KID i banken': 'How to set up OCR and KID in your bank',
   'Se gratis regnskapsprogrammer klare for 2027-EHF': 'See free accounting programs ready for 2027 EHF',
   'Slik flytter du regnskapet med SAF-T': 'How to migrate your books with SAF-T',
   'Sammenlign ENK og AS i kalkulatoren': 'Compare ENK and AS in the calculator',
@@ -224,7 +223,7 @@ const EXACT: Record<string, string> = {
   'Bokfør alltid hele leverandørfakturaen når den mottas, ikke først når den betales. Det gir deg full oversikt over forfall i likviditetsprognosen og riktig mva-termin.':
     'Always book the supplier invoice upon receipt rather than waiting until payment. That keeps upcoming due dates visible in your cash-flow forecast and ensures the right VAT period.',
   'Leverandørfakturaer som kommer inn som EHF eller e-post til din @myntos.no-adresse havner i Innboks, leses av KI og føres mot leverandørreskontro (2400) med attestering og betalingsfil til 0 kr.':
-    'Supplier invoices arriving via EHF or your company @myntos.no inbox land in Received, are read by AI, and post to supplier payables (2400) with approvals and payment batches at NOK 0.',
+    'Supplier invoices arriving via EHF or your company @myntos.no inbox land in Inbox, are read by AI, and post to supplier payables (2400) with approvals and payment batches at NOK 0.',
 
   'Bokføringsforskriften § 5-2-7 forbyr endring eller sletting av utstedte salgsdokumenter. Dersom en faktura har feil beløp, feil kjøper eller skal annulleres, må du utstede en kreditnota som henviser til opprinnelig fakturanummer.':
     'Bookkeeping Regulations § 5-2-7 prohibits editing or deleting issued sales documents. If an invoice has the wrong amount, wrong buyer, or must be cancelled, you must issue a credit note referencing the original invoice number.',
@@ -356,8 +355,8 @@ const EXACT: Record<string, string> = {
     'The Bookkeeping Act requires posted records to be protected against accidental or unauthorised changes after reporting. Locking reconciled periods prevents new vouchers from altering figures already filed in VAT returns or A-meldinger.',
   'Gjør det til en fast vane å låse perioden rett etter at mva-meldingen er sendt og banken er avstemt. Skulle du oppdage en feil senere, føres rettelsen som et nytt bilag i åpen periode.':
     'Make it a habit to lock each period right after filing the VAT return and reconciling the bank. If you find an error later, post a correcting voucher in an open period.',
-  'I Myntos kan eier og administrator låse avstemte måneder under Perioder, med full hendelseslogg og krav om skriftlig begrunnelse dersom en låst periode unntaksvis må åpnes igjen, til 0 kr.':
-    'In Myntos, owners and admins can lock reconciled months under Periods with a full audit log and a mandatory written reason if a locked period ever needs reopening, at NOK 0.',
+  'I Myntos kan eier, regnskapsfører og administrator låse avstemte måneder under Perioder, med full hendelseslogg og krav om skriftlig begrunnelse dersom en låst periode unntaksvis må åpnes igjen, til 0 kr.':
+    'In Myntos, owners, accountants, and admins can lock reconciled months under Periods with a full audit log and a mandatory written reason if a locked period ever needs reopening, at NOK 0.',
 
   'Aksjeloven § 3-4 pålegger styret i et AS å påse at selskapet til enhver tid har forsvarlig likviditet, altså evne til å dekke løpende forpliktelser etter hvert som de forfaller.':
     'Limited Liability Companies Act § 3-4 requires the board of an AS to ensure sound liquidity at all times, meaning the ability to meet ongoing obligations as they fall due.',

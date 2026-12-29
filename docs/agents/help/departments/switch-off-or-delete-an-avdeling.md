@@ -1,6 +1,6 @@
 ---
 title: Switch off or delete an avdeling
-description: How an administrator renames, switches off, switches on or deletes an avdeling, prosjekt or driftsgren, or a whole dimension, on the Avdelinger page in Myntos, and why one with postings can only be switched off. Use when a department closes, a project is over, a farm gives up a production, or a value was added by mistake.
+description: How a regnskapsfører, administrator or owner renames, switches off, switches on or deletes an avdeling, prosjekt or driftsgren, or a whole dimension, on the Avdelinger page in Myntos, and why one with postings can only be switched off. Use when a department closes, a project is over, a farm gives up a production, or a value was added by mistake.
 pages: /avdelinger/
 skill: myntos-avdelinger
 ---
@@ -21,7 +21,7 @@ has been posted to can be deleted**, because a posted voucher is history.
 
 ## Before they start
 
-The role «Administrator» or «Eier».
+The role «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`).
 
 ## Steps
 

@@ -26,7 +26,7 @@ it never changes what has been entered.
 
 - At least one imported statement:
   [Import a bank statement](https://myntos.no/llms/help/bank/import-a-bank-statement.md).
-- Any role can look. Only «Medlem», «Administrator» and «Eier» see the
+- Any role can look. Only «Medlem», «Regnskapsfører», «Administrator» and «Eier» see the
   buttons that change anything.
 
 ## Steps

@@ -41,7 +41,7 @@ async def reopen_year(
     # a later year cannot race with the later_closed check or reversal posting.
     await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
 
-    financial_year = await _locked_financial_year(db, company, year)
+    financial_year = await _locked_financial_year(db, company, year, for_update=True)
     if financial_year.closed_at is None:
         raise YearNotReopenableError(f"regnskapsåret {year} er ikke avsluttet")
     later_closed = await db.scalar(

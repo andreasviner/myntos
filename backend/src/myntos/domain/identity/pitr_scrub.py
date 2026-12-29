@@ -40,16 +40,26 @@ from myntos import ext
 from myntos.auth.oauth_models import OAuthAuthCode
 from myntos.auth.passkey_models import PasskeyChallenge, PasskeyCredential
 from myntos.core.config import Settings, get_settings
-from myntos.db.session import database_engine_kwargs, install_closed_connection_guard
+from myntos.db.session import (
+    database_engine_kwargs,
+    install_closed_connection_guard,
+    install_sqlite_savepoint_support,
+)
 from myntos.domain.identity import closure, erasure, pitr_ledger, pruning
+from myntos.domain.identity.errors import CompanyClosureBlockedError, ErasureBlockedError
 from myntos.domain.identity.models import (
+    AgentApproval,
+    AgentApprovalFile,
+    AgentApprovalStatus,
     AgentKey,
     AgentToken,
     BiometricDevice,
     BiometricLoginChallenge,
     CompanyMembership,
     GovernmentLoginAttempt,
+    IdempotencyRecord,
     OAuthLoginAttempt,
+    Organization,
     OrganizationInvitation,
     OrganizationMembership,
     TotpLoginChallenge,
@@ -71,9 +81,15 @@ from myntos.domain.notifications.models import (
     PushDevice,
 )
 from myntos.domain.timer.models import ProjectMember
-from myntos.storage import DocumentStorage, get_storage
+from myntos.storage import DocumentStorage, StorageError, get_storage
+from myntos.storage.r2 import R2DocumentStorage
 
 logger = logging.getLogger(__name__)
+
+
+class LedgerUnavailableError(RuntimeError):
+    """Raised when the PITR restore scrub CLI cannot open an external erasure ledger."""
+
 
 SessionFactory = Callable[[], AsyncSession]
 
@@ -121,6 +137,9 @@ class ScrubReport:
 async def _user_has_personal_remnants(db: AsyncSession, user: User) -> bool:
     """Whether any personal credential, session, identity, or membership row exists."""
     user_id = user.id
+    user_key_ids = select(AgentKey.id).where(AgentKey.user_id == user_id)
+    key_ids = list(await db.scalars(user_key_ids))
+    idem_actors = [f"user:{user_id}", *(f"key:{kid}" for kid in key_ids)]
     checks = (
         exists().where(UserSession.user_id == user_id),
         exists().where(UserEmailToken.user_id == user_id),
@@ -144,16 +163,39 @@ async def _user_has_personal_remnants(db: AsyncSession, user: User) -> bool:
         exists().where(ProjectMember.user_id == user_id),
         exists().where(CompanyMembership.user_id == user_id),
         exists().where(OrganizationMembership.user_id == user_id),
-        exists().where(AgentKey.user_id == user_id, AgentKey.revoked_at.is_(None)),
+        exists().where(IdempotencyRecord.actor_key.in_(idem_actors)),
         exists().where(
-            AgentToken.key_id.in_(select(AgentKey.id).where(AgentKey.user_id == user_id))
+            AgentKey.user_id == user_id,
+            or_(
+                AgentKey.revoked_at.is_(None),
+                AgentKey.last_used_client.is_not(None),
+                AgentKey.psd2_read_allowed.is_(True),
+                AgentKey.mottak_mail_read_allowed.is_(True),
+            ),
+        ),
+        exists().where(AgentToken.key_id.in_(user_key_ids)),
+        exists().where(
+            AgentApprovalFile.approval_id.in_(
+                select(AgentApproval.id).where(AgentApproval.key_id.in_(user_key_ids))
+            ),
+            AgentApprovalFile.content.is_not(None),
+        ),
+        exists().where(
+            AgentApproval.key_id.in_(user_key_ids),
+            AgentApproval.status != AgentApprovalStatus.DONE,
+            or_(AgentApproval.body.is_not(None), AgentApproval.form.is_not(None)),
         ),
         exists().where(
             or_(
                 OrganizationInvitation.email == normalise_email(user.email),
                 OrganizationInvitation.accepted_by_user_id == user_id,
+                (
+                    (OrganizationInvitation.invited_by_user_id == user_id)
+                    & OrganizationInvitation.accepted_at.is_(None)
+                ),
             )
         ),
+        *(exists().where(fk_col == user_id) for _, fk_col in erasure._DETACHED_USER_FKS),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -166,12 +208,16 @@ def _is_dirty_tombstone_row(user: User) -> bool:
     expected_email = erasure.TOMBSTONE_EMAIL.format(id=user.id)
     return (
         user.email != expected_email
+        or user.preferred_language != "nb"
         or user.password_hash is not None
         or user.is_active
         or user.email_verified_at is not None
         or user.last_login_at is not None
         or user.failed_login_attempts != 0
         or user.locked_until is not None
+        or bool(user.hide_agent_invite_warning)
+        or bool(user.hide_psd2_payment_fee_confirm)
+        or bool(user.mottak_direct_account)
         or user.favorite_nav_paths is not None
     )
 
@@ -184,8 +230,8 @@ async def _scrub_company(
     apply: bool,
 ) -> ScrubAction | None:
     async with sessions() as db:
-        exists_company = await db.scalar(select(Company.id).where(Company.id == company_id))
-        if exists_company is None:
+        org_id = await db.scalar(select(Company.organization_id).where(Company.id == company_id))
+        if org_id is None:
             return None
         if not apply:
             return ScrubAction(
@@ -193,11 +239,25 @@ async def _scrub_company(
                 target_id=company_id,
                 action="would_purge_company",
             )
+        # Canonical lock order (Organization -> Company) matching closure.purge_expired.
+        await db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update())
+        locked = await db.scalar(
+            select(Company.id).where(Company.id == company_id).with_for_update()
+        )
+        if locked is None:
+            return None
         storage_keys = await closure.purge_company_now(db, company_id)
+        await db.commit()
         if storage is not None:
             for key in storage_keys:
-                await storage.delete(key)
-        await db.commit()
+                try:
+                    await storage.delete(key)
+                except Exception:
+                    logger.warning(
+                        "Failed to delete scrubbed company storage blob %s",
+                        key,
+                        exc_info=True,
+                    )
         return ScrubAction(
             kind="company_purge",
             target_id=company_id,
@@ -211,35 +271,61 @@ async def _scrub_user(
     *,
     storage: DocumentStorage | None,
     apply: bool,
+    exclude_company_ids: frozenset[int] = frozenset(),
 ) -> ScrubAction | None:
     async with sessions() as db:
-        user = await db.scalar(select(User).where(User.id == user_id))
+        user_stmt = select(User).where(User.id == user_id)
+        if apply:
+            user_stmt = user_stmt.with_for_update().execution_options(populate_existing=True)
+        user = await db.scalar(user_stmt)
         if user is None:
             return None
 
         # Case 1: Resurrected active account (deleted_at is NULL).
         if user.deleted_at is None:
             plan = await erasure.plan_erasure(db, user)
-            if not plan.blocked:
+            effective_blocked = any(
+                outcome.blocks and outcome.company_id not in exclude_company_ids
+                for outcome in plan.companies
+            )
+            if not effective_blocked:
                 if not apply:
                     return ScrubAction(
                         kind="user_erasure",
                         target_id=user_id,
                         action="would_erase_user",
                     )
-                await erasure.erase_account(db, user, storage=storage, record_ledger=False)
-                await db.commit()
-                return ScrubAction(
-                    kind="user_erasure",
-                    target_id=user_id,
-                    action="erased_user",
-                )
+                try:
+                    await erasure.erase_account(db, user, storage=storage, record_ledger=False)
+                    await db.commit()
+                    return ScrubAction(
+                        kind="user_erasure",
+                        target_id=user_id,
+                        action="erased_user",
+                    )
+                except (ErasureBlockedError, CompanyClosureBlockedError):
+                    # A PITR snapshot may contain a frozen in-flight SAF-T import
+                    # (status READING/POSTING) or shifted membership; roll back
+                    # the aborted attempt and fall through to strip personal data
+                    # so erased credentials never survive a restore scrub.
+                    await db.rollback()
+                    user = await db.scalar(
+                        select(User)
+                        .where(User.id == user_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                    if user is None:
+                        return None
 
             # Edge case: PITR rolled back an ownership transfer or company
-            # closure that originally unblocked erasure. Never leave erased
-            # personal credentials alive; strip personal data and keep a clean
-            # tombstone only if retained books still name this user.
-            keeps_name = await erasure.is_named_by_records(db, user_id)
+            # closure (or froze an in-flight SAF-T import) that originally
+            # unblocked erasure. Never leave erased personal credentials alive;
+            # strip personal data and keep a clean tombstone only if retained
+            # books still name this user.
+            keeps_name = await erasure.is_named_by_records(
+                db, user_id, exclude_company_ids=exclude_company_ids
+            )
             if not apply:
                 return ScrubAction(
                     kind="user_erasure",
@@ -266,7 +352,9 @@ async def _scrub_user(
 
         # Case 2: Existing tombstone row: verify no unreferenced tombstone or
         # leftover personal credentials/sessions survived the restore.
-        named = await erasure.is_named_by_records(db, user_id)
+        named = await erasure.is_named_by_records(
+            db, user_id, exclude_company_ids=exclude_company_ids
+        )
         dirty = _is_dirty_tombstone_row(user) or await _user_has_personal_remnants(db, user)
         if not named:
             if not apply:
@@ -277,7 +365,7 @@ async def _scrub_user(
                 )
             org_ids = await erasure.strip_personal_data(db, user)
             await erasure._settle_organizations(db, org_ids)
-            await db.execute(delete(User).where(User.id == user_id))
+            await db.execute(delete(User).where(User.id == user_id, User.deleted_at.is_not(None)))
             db.expunge(user)
             await db.commit()
             return ScrubAction(
@@ -345,18 +433,31 @@ async def scrub_database(
             user_ids.append(entry.user_id)
 
     actions: list[ScrubAction] = []
+    would_purge_company_ids: set[int] = set()
     for company_id in company_ids:
         action = await _scrub_company(sessions, company_id, storage=storage, apply=apply)
         if action is not None:
             actions.append(action)
+            if not apply:
+                would_purge_company_ids.add(company_id)
 
+    excluded_companies = frozenset(would_purge_company_ids)
     for user_id in user_ids:
-        action = await _scrub_user(sessions, user_id, storage=storage, apply=apply)
+        action = await _scrub_user(
+            sessions,
+            user_id,
+            storage=storage,
+            apply=apply,
+            exclude_company_ids=excluded_companies,
+        )
         if action is not None:
             actions.append(action)
 
+    # Always sweep unreferenced tombstones on --apply, even when ``actions`` is
+    # empty (e.g. a PITR restore landing right after a company purge committed
+    # and before daily tombstone pruning deleted a long-expired user tombstone).
     pruned_tombstones = 0
-    if apply and any(a.kind == "company_purge" for a in actions):
+    if apply:
         async with sessions() as db:
             pruned_tombstones = await pruning.prune_expired_tombstones(db)
             await db.commit()
@@ -385,6 +486,16 @@ def format_report(report: ScrubReport) -> str:
     if report.pruned_tombstones:
         lines.append(f"  Pruned unreferenced tombstones: {report.pruned_tombstones}")
     return "\n".join(lines)
+
+
+def _non_negative_int(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be >= 0")
+    return value
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -422,7 +533,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--retention-days",
-        type=int,
+        type=_non_negative_int,
         default=None,
         help="Optional age window in days; omit to replay every entry present in the ledger.",
     )
@@ -435,48 +546,90 @@ async def _run_cli(args: argparse.Namespace) -> ScrubReport:
     myntos.db.models.load_all_core_models()
     ext.load_plugins()
     settings = get_settings()
-    url = (args.database_url or settings.database_url).strip()
-    engine: AsyncEngine = create_async_engine(url, **database_engine_kwargs(url))
-    if url.startswith("sqlite"):
-
-        @event.listens_for(engine.sync_engine, "connect")
-        def _enable_sqlite_foreign_keys(dbapi_connection: object, _record: object) -> None:
-            cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
-    install_closed_connection_guard(engine)
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     ledger_store: pitr_ledger.ErasureLedgerStore | None = None
+    explicit_ledger = False
     if args.ledger_dir is not None:
+        if not args.ledger_dir.is_dir():
+            raise LedgerUnavailableError(
+                "erasure ledger directory does not exist or is not a directory"
+            )
         ledger_store = pitr_ledger.LocalErasureLedgerStore(args.ledger_dir, include_prefix=False)
+        explicit_ledger = True
+    elif settings.erasure_ledger_path is not None:
+        if settings.erasure_ledger_path.exists() and not settings.erasure_ledger_path.is_dir():
+            raise LedgerUnavailableError("ERASURE_LEDGER_DIR exists but is not a directory")
+        explicit_ledger = True
 
     storage: DocumentStorage | None = None
     try:
         storage = get_storage()
-    except Exception:
+    except Exception as exc:
+        if not explicit_ledger:
+            raise LedgerUnavailableError(
+                "document storage is unavailable and no explicit erasure ledger directory "
+                "was configured; refusing to skip PITR GDPR scrub"
+            ) from exc
         logger.warning(
             "Document storage unavailable during PITR scrub; proceeding without blob delete"
         )
 
+    resolved_store: pitr_ledger.ErasureLedgerStore | None = None
+    owns_resolved_store = False
+    engine: AsyncEngine | None = None
     try:
+        resolved_store, owns_resolved_store = pitr_ledger.resolve_ledger_store(
+            storage=storage,
+            ledger_store=ledger_store,
+            settings=settings,
+        )
+        if resolved_store is None:
+            raise LedgerUnavailableError(
+                "no external PITR erasure ledger is configured; pass --ledger-dir or configure "
+                "ERASURE_LEDGER_DIR / storage"
+            )
+
+        url = (args.database_url or settings.database_url).strip()
+        engine = create_async_engine(url, **database_engine_kwargs(url))
+        if url.lower().startswith("sqlite"):
+
+            @event.listens_for(engine.sync_engine, "connect")
+            def _enable_sqlite_foreign_keys(dbapi_connection: object, _record: object) -> None:
+                cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.close()
+
+        install_closed_connection_guard(engine)
+        install_sqlite_savepoint_support(engine)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
         return await scrub_database(
             session_factory,
             storage=storage,
-            ledger_store=ledger_store,
+            ledger_store=resolved_store,
             settings=settings,
             apply=bool(args.apply),
             retention_days=args.retention_days,
         )
     finally:
-        await engine.dispose()
+        if owns_resolved_store and isinstance(resolved_store, pitr_ledger.R2ErasureLedgerStore):
+            await resolved_store.aclose()
+        if isinstance(storage, R2DocumentStorage):
+            await storage.aclose()
+        if storage is not None and hasattr(get_storage, "cache_clear"):
+            get_storage.cache_clear()
+        if engine is not None:
+            await engine.dispose()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    report = asyncio.run(_run_cli(args))
+    try:
+        report = asyncio.run(_run_cli(args))
+    except (LedgerUnavailableError, StorageError) as exc:
+        print(f"PITR GDPR scrub failed: {exc}", file=sys.stderr)
+        return 2
     print(format_report(report))
     return 0
 

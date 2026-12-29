@@ -17,6 +17,7 @@ from myntos.domain.faktura.errors import (
 )
 from myntos.domain.faktura.models import SalesDocument
 from myntos.domain.faktura.service import credit_summaries, get_document
+from myntos.domain.faktura.service._common import _require_valid_document_pk
 from myntos.domain.faktura.totals import effective_exchange_rate, nok_restatement, totals
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -36,6 +37,7 @@ from .types import (
     InvoicePayment,
     PaymentState,
     Settlement,
+    _check_money_bounds,
     _format_money,
     _is_payable_kind,
     _signed_doc_amount,
@@ -84,7 +86,7 @@ async def settlements(
                     rate = effective_exchange_rate(doc) or Decimal("1")
                     resolved_credited_nok[doc.id] = quantize_money(amt * rate)
     else:
-        summaries = await credit_summaries(db, ids)
+        summaries = await credit_summaries(db, ids, company_id=company.id)
         resolved_credited = {
             doc_id: summary.credited_amount for doc_id, summary in summaries.items()
         }
@@ -325,6 +327,7 @@ async def register_payment(
     is relieved so 1500 zeroes cleanly, and ``paid_nok - settled_receivable_nok``
     is booked VAT-free to 8060 Valutagevinst (Cr) or 8160 Valutatap (Dr).
     """
+    _require_valid_document_pk(document_pk)
     # Locked first, so two payments of the same invoice sent at once are
     # checked against each other rather than both against the same balance.
     await db.execute(
@@ -332,7 +335,9 @@ async def register_payment(
         .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
         .with_for_update()
     )
-    document = await get_document(db, company=company, document_pk=document_pk)
+    document = await get_document(
+        db, company=company, document_pk=document_pk, populate_existing=True
+    )
     if document.is_credit_note:
         raise NotPayableError(
             "en kreditnota betales ikke inn: det er selskapet som skylder kunden pengene"
@@ -362,6 +367,8 @@ async def register_payment(
 
     description = f"Innbetaling faktura {document.document_number}, {document.buyer_name}"
 
+    _check_money_bounds(amount, paid_nok, settled_foreign_amount)
+
     if document.currency_code == "NOK":
         actual_paid = paid_nok if paid_nok is not None else amount
         if actual_paid is None or actual_paid <= ZERO:
@@ -369,6 +376,8 @@ async def register_payment(
         if paid_nok is not None and amount is not None and paid_nok != amount:
             raise InvalidAmountError("beløp og betalt i NOK må være like for en faktura i NOK")
         actual_paid_nok = quantize_money(actual_paid)
+        if actual_paid_nok <= ZERO:
+            raise InvalidAmountError("innbetalt beløp må være større enn null")
 
         if actual_paid_nok > settlement.outstanding:
             if not allow_overpayment:
@@ -401,6 +410,11 @@ async def register_payment(
         return document, transaction
 
     # Foreign-currency invoice settlement with agio (8060) / disagio (8160).
+    if settlement.outstanding_nok <= ZERO:
+        raise NotPayableError(
+            f"gjenstående bokført beløp i NOK på faktura {document.document_number} er allerede "
+            "0,00 kr på konto 1500 etter tidligere avrundinger eller delkreditnotaer"
+        )
     rate = effective_exchange_rate(document)
     if rate is None or rate <= ZERO:  # pragma: no cover - issued FX invoice always has a rate
         raise InvalidAmountError(f"faktura {document.document_number} mangler valutakurs")
@@ -429,6 +443,12 @@ async def register_payment(
 
     actual_paid_nok = quantize_money(actual_paid_nok_raw)
     requested_foreign = quantize_money(requested_foreign_raw)
+    if actual_paid_nok <= ZERO:
+        raise InvalidAmountError("innbetalt beløp i NOK må være større enn null")
+    if requested_foreign <= ZERO:
+        raise InvalidAmountError(
+            f"avregnet beløp i {document.currency_code} må være større enn null"
+        )
 
     if requested_foreign > settlement.outstanding:
         if not allow_overpayment:
@@ -452,17 +472,18 @@ async def register_payment(
             # differences from earlier partial settlements never leave dust.
             settled_nok = settlement.outstanding_nok
         else:
+            if settlement.outstanding_nok <= Decimal("0.01"):
+                raise InvalidAmountError(
+                    f"gjenstående bokført beløp på faktura {document.document_number} er 0,01 kr "
+                    "eller mindre; hele det gjenstående valutabeløpet må avregnes samlet"
+                )
             # Reserve at least 1 øre on 1500 while foreign balance remains so a
             # partial payment cannot exhaust NOK carrying value and strand the
             # final settlement with settled_nok == 0.
-            max_partial_nok = (
-                settlement.outstanding_nok - Decimal("0.01")
-                if settlement.outstanding_nok > Decimal("0.01")
-                else settlement.outstanding_nok
-            )
+            max_partial_nok = settlement.outstanding_nok - Decimal("0.01")
             settled_nok = min(quantize_money(settled_foreign * rate), max_partial_nok)
-            if settled_nok <= ZERO and settlement.outstanding_nok > ZERO:
-                settled_nok = min(Decimal("0.01"), settlement.outstanding_nok)
+            if settled_nok <= ZERO:
+                settled_nok = Decimal("0.01")
         fx_gain_loss_nok = actual_paid_nok - settled_nok
 
     transaction = await ledger_service.record_invoice_payment(

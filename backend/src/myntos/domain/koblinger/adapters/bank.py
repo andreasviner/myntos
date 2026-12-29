@@ -121,6 +121,7 @@ def bank_config_fields(
                 f"Leave blank to sync all {bank_name} accounts registered on this company. "
                 "Enter 11 digits to limit syncing to a single account."
             ),
+            resets_sync_cursor=True,
         ),
         ConnectorFieldSpec(
             key="bank_account_code",

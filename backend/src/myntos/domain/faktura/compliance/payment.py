@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from myntos.core.brand import brand_name
 from myntos.core.i18n import is_english
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura import kid
 from myntos.domain.faktura.models import SalesDocument
 
@@ -31,21 +32,22 @@ def _check_payment(
     if document.is_credit_note:
         return []
     en = is_english()
+    found: list[Violation] = []
     if document.due_date is None:
-        return [
+        found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 5",
                 field="due_date",
                 message="due date is missing" if en else "forfallsdato mangler",
             )
-        ]
-    found = _check_payment_account(document)
+        )
+    found += _check_payment_account(document)
     found += _check_payment_reference(
         document,
         seller_bank_account_ocr_enabled=seller_bank_account_ocr_enabled,
         seller_bank_account_kid_config=seller_bank_account_kid_config,
     )
-    if document.due_date < today:
+    if document.due_date is not None and document.due_date < today:
         # Lawful (§ 5-1-1 nr. 5 asks for a forfallsdato, not for a future one)
         # and the ordinary consequence of invoicing late with terms counted from
         # delivery. Worth saying out loud, because an invoice that arrives
@@ -93,7 +95,7 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
     from . import Severity, Violation
 
     en = is_english()
-    if not document.seller_bank_account:
+    if not strip_illegal_xml_chars(document.seller_bank_account or "").strip():
         return [
             Violation(
                 rule="Betalingsinformasjon",
@@ -112,7 +114,10 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
                 ),
             )
         ]
-    if document.currency_code != "NOK" and not getattr(document, "seller_iban", None):
+    if (
+        document.currency_code != "NOK"
+        and not strip_illegal_xml_chars(getattr(document, "seller_iban", None) or "").strip()
+    ):
         return [
             Violation(
                 rule="Internasjonal betaling",
@@ -155,11 +160,21 @@ def _check_payment_reference(
 
     en = is_english()
     found: list[Violation] = []
-    uses_kid = bool(document.payment_reference_auto or document.payment_reference)
+    cleaned = strip_illegal_xml_chars(document.payment_reference or "").strip()
+    uses_kid = bool(document.payment_reference_auto or cleaned)
     seller_country = (getattr(document, "seller_country", None) or "NO").strip().upper()
     buyer_country = (getattr(document, "buyer_country", None) or "NO").strip().upper()
     currency = (getattr(document, "currency_code", None) or "NOK").strip().upper()
-    if uses_kid and (currency != "NOK" or buyer_country != "NO" or seller_country != "NO"):
+    seller_acct = strip_illegal_xml_chars(document.seller_bank_account or "").strip()
+    has_non_norwegian_account = bool(seller_acct) and not (
+        len(seller_acct) == 11 and seller_acct.isascii() and seller_acct.isdigit()
+    )
+    if uses_kid and (
+        currency != "NOK"
+        or buyer_country != "NO"
+        or seller_country != "NO"
+        or has_non_norwegian_account
+    ):
         found.append(
             Violation(
                 rule="Betalingsinformasjon",
@@ -205,9 +220,8 @@ def _check_payment_reference(
                 severity=Severity.ADVARSEL,
             )
         )
-    if document.payment_reference_auto or not document.payment_reference:
+    if document.payment_reference_auto or not cleaned:
         return found
-    cleaned = document.payment_reference.strip()
     if not kid.is_valid(cleaned):
         found.append(
             Violation(
@@ -215,13 +229,13 @@ def _check_payment_reference(
                 field="payment_reference",
                 message=(
                     (
-                        f"the check digit in KID {document.payment_reference} fails both MOD10 "
+                        f"the check digit in KID {cleaned} fails both MOD10 "
                         "and MOD11 validation. The buyer's bank will likely reject it. Check the "
                         f"number or let {brand_name()} generate it"
                     )
                     if en
                     else (
-                        f"kontrollsifferet i KID-en {document.payment_reference} går ikke opp, "
+                        f"kontrollsifferet i KID-en {cleaned} går ikke opp, "
                         "verken etter mod10 eller mod11. Nettbanken til kjøperen vil trolig "
                         f"avvise den. Kontroller nummeret, eller la {brand_name()} sette det"
                     )

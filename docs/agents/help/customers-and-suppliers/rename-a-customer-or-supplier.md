@@ -21,7 +21,9 @@ cannot be changed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- For customers: «Tilbud og ordre», «Salg og faktura», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier». For suppliers: «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -37,7 +39,7 @@ cannot be changed.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Rediger» | Their role is «Leser» | Ask an «Administrator» or «Eier» |
+| No «Rediger» | Their role is «Leser» or «Revisor» (or «Tilbud og ordre» / «Salg og faktura» on a supplier) | Ask an «Administrator» or «Eier» |
 | «Endringen feilet.» or another message in the form | The change could not be saved | Reload the page and try again |
 
 ## Good to know

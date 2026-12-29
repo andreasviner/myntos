@@ -41,6 +41,7 @@ export function mountTalk(company: Company, box: Ask, inputs: KiInputs): Talk {
       list: el('#an-talk-list'),
       error,
       page: '/analyse/',
+      compact: true,
       fullChat: el<HTMLAnchorElement>('#an-talk-full'),
       onOpen: (on) => show(panel, on),
     });

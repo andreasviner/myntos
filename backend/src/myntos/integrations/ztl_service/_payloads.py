@@ -19,6 +19,7 @@ from ._common import (
     _SANDBOX_MOCK_ACCOUNT_RE,
     _SANDBOX_MOCK_BIC,
     PaymentLineInput,
+    _safe_quantize_amount,
 )
 
 _BUILDING_NUMBER_RE = re.compile(r"^\d+[A-Za-z0-9/-]*$")
@@ -322,7 +323,7 @@ def _validate_line_basic(
     """Validate basic payment fields before sending to ZTL; returns True when cross-border."""
     if not item.creditor_name.strip():
         raise InvalidOpenBankingRequestError("Mottakers navn mangler.")
-    if item.amount <= ZERO:
+    if _safe_quantize_amount(item.amount) <= ZERO:
         raise InvalidOpenBankingRequestError("Betalingsbeløpet må være større enn null.")
     if item.due_date < today:
         raise InvalidOpenBankingRequestError(

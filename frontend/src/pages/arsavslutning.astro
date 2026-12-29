@@ -127,7 +127,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
     <p class="card-hint" id="no-permission" hidden>
-      Det er eier eller administrator av selskapet som avslutter et regnskapsår.
+      Det er eier, administrator eller regnskapsfører av selskapet som avslutter et regnskapsår.
     </p>
     <p class="status" id="plan-status" hidden></p>
   </section>
@@ -333,12 +333,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type FinancialYearStatus,
     type PlannedLine,
   } from '../lib/api';
-  import { normaliseAmount } from '../lib/amount';
+  import { isZeroDecimal, normaliseAmount } from '../lib/amount';
   import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { parseNorwegianAmount } from '../lib/number_parse';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { el, renderMessageList as list, setStatus, show, tableCell as cell } from '../lib/dom';
+  import { companyOrgnrLabel, isoDate, kroner, osloToday } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -354,8 +354,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let year = new Date().getFullYear() - 1;
   let plan: ClosingPlan | null = null;
   let planLoading = false;
+  let writeInFlight = false;
   let planSnapshotKey = '';
   const refreshSeq = createRequestSequence();
+
+  const mayClose = (): boolean => company !== undefined && canInCompany(company, 'ledger:close');
 
   function currentInputKey(): string {
     return JSON.stringify([
@@ -366,17 +369,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ]);
   }
 
+  function hideYearCards(): void {
+    for (const id of ['#plan', '#reopen', '#opplosning']) show(el(id), false);
+  }
+
   function syncCloseButtonState(): void {
     const planMatches = plan !== null && plan.year === year && planSnapshotKey === currentInputKey();
     closeButton.disabled =
-      planLoading || !(plan !== null && planMatches && plan.closable && confirm.checked);
-  }
-
-  function cell(text: string, numeric = false): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.textContent = text;
-    if (numeric) td.className = 'num';
-    return td;
+      planLoading || writeInFlight || !mayClose() || !(plan !== null && planMatches && plan.closable && confirm.checked);
+    for (const input of [confirm, taxInput, tempDiffInput, recognizeAssetInput]) input.disabled = writeInFlight;
+    const minYear = years.length > 0 ? Math.min(...years.map((y) => y.year)) : 1980;
+    const maxYear = years.length > 0 ? Math.max(...years.map((y) => y.year)) : 2100;
+    el<HTMLButtonElement>('#year-prev').disabled = writeInFlight || year <= minYear;
+    el<HTMLButtonElement>('#year-next').disabled = writeInFlight || year >= maxYear;
+    for (const id of ['#reopen-button', '#opplos-button', '#angre-opplosning']) {
+      el<HTMLButtonElement>(id).disabled = writeInFlight;
+    }
   }
 
   function row(line: PlannedLine): HTMLTableRowElement {
@@ -384,33 +392,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     tr.append(
       cell(line.account_number),
       cell(line.description),
-      cell(Number(line.debit) === 0 ? '' : kroner(line.debit), true),
-      cell(Number(line.credit) === 0 ? '' : kroner(line.credit), true),
+      cell(isZeroDecimal(line.debit) ? '' : kroner(line.debit), true),
+      cell(isZeroDecimal(line.credit) ? '' : kroner(line.credit), true),
     );
     return tr;
   }
 
-  function list(target: HTMLElement, messages: string[]): void {
-    target.replaceChildren(
-      ...messages.map((message) => {
-        const item = document.createElement('li');
-        item.textContent = message;
-        return item;
-      }),
-    );
-    show(target, messages.length > 0);
-  }
-
-  /** Skatten slik backend skal lese den, eller null når feltet ikke kan leses. */
+  /** Skatten slik backend skal lese den, eller null når feltet ikke kan leses eller er negativt. */
   function tax(): string | null {
-    return normaliseAmount(taxInput.value);
+    const norm = normaliseAmount(taxInput.value);
+    if (norm === null) return null;
+    if (isZeroDecimal(norm)) return '0';
+    return norm.startsWith('-') ? null : norm;
   }
 
   /** Signerte midlertidige forskjeller, undefined når feltet er tomt, null når ugyldig. */
   function temporaryDifferences(): string | null | undefined {
     const raw = tempDiffInput.value.trim();
     if (raw === '') return undefined;
-    return parseNorwegianAmount(raw, { decimals: 2 });
+    const parsed = parseNorwegianAmount(raw, { decimals: 2 });
+    return parsed !== null && isZeroDecimal(parsed) ? '0' : parsed;
   }
 
   function renderLog(status: FinancialYearStatus | undefined): void {
@@ -426,7 +427,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           opplost: `regnskapet avsluttet ved oppløsning. ${event.reason ?? ''}`,
           opplost_angret: `avslutningen ved oppløsning angret. ${event.reason ?? ''}`,
         };
-        item.textContent = `${when}: ${said[event.action]}`;
+        item.textContent = `${when}: ${said[event.action] ?? event.action}`;
         return item;
       }),
     );
@@ -436,14 +437,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     plan = current;
     // Spurt her, når kortet tegnes, og ikke tatt vare på: selskapet på skjermen
     // kan ha byttet siden forrige gang.
-    const mayClose = canInCompany(company, 'ledger:close');
+    const canClose = mayClose();
     el('#plan-title').textContent = current.closed ? `Regnskapsåret ${current.year} er avsluttet` : `Avslutte ${current.year}`;
     el('#revenue').textContent = kroner(current.revenue);
     el('#costs').textContent = kroner(current.costs);
     el('#before-tax').textContent = kroner(current.result_before_tax);
     const hasDeferred =
       current.organisation_form === 'AS' &&
-      ((current.deferred_tax !== undefined && current.deferred_tax !== '0.00') ||
+      ((current.deferred_tax !== undefined && !isZeroDecimal(current.deferred_tax)) ||
         current.temporary_differences != null);
     show(el('#deferred-tax-metric'), hasDeferred);
     if (hasDeferred) {
@@ -479,8 +480,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('.lines', el('#plan')), !current.closed && lines.length > 0);
     show(el('#no-lines'), !current.closed && lines.length === 0 && current.closable);
 
-    show(el('#confirm-block'), !current.closed && mayClose);
-    show(el('#no-permission'), !current.closed && !mayClose);
+    show(el('#confirm-block'), !current.closed && canClose);
+    show(el('#no-permission'), !current.closed && !canClose);
+    confirm.checked = false;
     closeButton.textContent = `Avslutt ${current.year}`;
     syncCloseButtonState();
 
@@ -492,19 +494,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ? `Avsluttet ${new Date(current.closed_at).toLocaleString('nb-NO')}.`
       : '';
     el<HTMLAnchorElement>('#to-skattemelding').href = `/skattemelding/#${current.year}`;
-    show(el('#reopen-form'), current.closed && mayClose && !laterClosed);
+    show(el('#reopen-form'), current.closed && canClose && !laterClosed);
     renderWindingUp(current);
   }
 
   /** Oppløsningskortet for året på skjermen. */
   function renderWindingUp(current: ClosingPlan): void {
-    const mayClose = canInCompany(company, 'ledger:close');
+    const canClose = mayClose();
     const lastDay = company.wound_up_on ?? null;
     const endsHere = lastDay !== null && Number(lastDay.slice(0, 4)) === current.year;
     // Bare det siste året kan være det siste: et år med et senere år etter seg
     // var ikke selskapets siste.
     const latest = !years.some((y) => y.year > current.year);
-    const offer = lastDay === null && latest && !current.closed && mayClose;
+    const offer = lastDay === null && latest && !current.closed && canClose;
     show(el('#opplosning'), endsHere || offer);
     show(el('#opplost'), endsHere);
     show(el('#opplos'), offer);
@@ -514,8 +516,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         'etter det, og det åpnes ikke noe nytt år.';
       el<HTMLAnchorElement>('#opplost-skattemelding').href = `/skattemelding/#${current.year}`;
     }
-    show(el('#angre-opplosning-block'), endsHere && mayClose && !current.closed);
-    el<HTMLInputElement>('#siste-dag').max = todayIso();
+    show(el('#angre-opplosning-block'), endsHere && canClose && !current.closed);
+    el<HTMLInputElement>('#siste-dag').max = osloToday();
   }
 
   /** Selskapet slik det står nå, etter at sluttdatoen er satt eller angret. */
@@ -524,7 +526,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (current !== undefined) company = current;
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(options?: {
+    preserveStatus?: boolean;
+    throwOnError?: boolean;
+  }): Promise<void> {
     const ticket = refreshSeq.next();
     const requestKey = currentInputKey();
     const requestedYear = year;
@@ -539,28 +544,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       plan = null;
       planSnapshotKey = '';
       syncCloseButtonState();
-      show(el('#plan'), false);
-      show(el('#reopen'), false);
+      hideYearCards();
       setStatus(pageStatus, `Selskapet har ikke noe regnskapsår ${year} i Myntos.`);
       return;
     }
-    setStatus(pageStatus, '');
+    if (!options?.preserveStatus) setStatus(pageStatus, '');
     const amount = tax();
-    if (amount === null) {
-      planLoading = false;
-      plan = null;
-      planSnapshotKey = '';
-      syncCloseButtonState();
-      setStatus(planStatus, 'Skattebeløpet kan ikke leses.');
-      return;
-    }
     const tempDiff = temporaryDifferences();
-    if (tempDiff === null) {
+    if (amount === null || tempDiff === null) {
       planLoading = false;
       plan = null;
       planSnapshotKey = '';
       syncCloseButtonState();
-      setStatus(planStatus, 'Midlertidige forskjeller må være et gyldig tall (kan være negativt).');
+      setStatus(
+        planStatus,
+        amount === null
+          ? 'Skattebeløpet kan ikke leses.'
+          : 'Midlertidige forskjeller må være et gyldig tall (kan være negativt).',
+      );
       return;
     }
     try {
@@ -579,22 +580,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       plan = null;
       planSnapshotKey = '';
       syncCloseButtonState();
-      show(el('#plan'), false);
+      if (options?.throwOnError) {
+        hideYearCards();
+        throw error;
+      }
+      if (!el('#plan').hidden && error instanceof ApiError && (error.status === 400 || error.status === 422)) {
+        setStatus(planStatus, error.message);
+        return;
+      }
+      hideYearCards();
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
     }
   }
 
-  async function reload(): Promise<void> {
+  async function reload(options?: {
+    preserveStatus?: boolean;
+    throwOnError?: boolean;
+  }): Promise<void> {
     years = await listFinancialYears(company.id);
-    await refresh();
+    await refresh(options);
   }
 
   function changeYear(step: number): void {
+    if (writeInFlight) return;
     year += step;
     taxInput.value = '';
     tempDiffInput.value = '';
     recognizeAssetInput.checked = false;
     confirm.checked = false;
+    el<HTMLTextAreaElement>('#reason').value = '';
+    el<HTMLInputElement>('#not-adopted').checked = false;
+    el<HTMLInputElement>('#er-opplost').checked = false;
+    setStatus(el('#reopen-status'), '');
+    setStatus(el('#opplos-status'), '');
+    setStatus(el('#angre-status'), '');
     plan = null;
     planSnapshotKey = '';
     void refresh();
@@ -610,81 +629,91 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#year-next').addEventListener('click', () => changeYear(1));
   // Deaktiver «Avslutt» straks et felt endres, og hent planen på nytt så
   // tallene som vises alltid stemmer med det backend vil føre.
-  taxInput.addEventListener('input', markInputsStale);
-  taxInput.addEventListener('change', () => {
-    markInputsStale();
-    void refresh();
-  });
-  tempDiffInput.addEventListener('input', markInputsStale);
-  tempDiffInput.addEventListener('change', () => {
-    markInputsStale();
-    void refresh();
-  });
-  recognizeAssetInput.addEventListener('change', () => {
-    markInputsStale();
-    void refresh();
-  });
+  for (const field of [taxInput, tempDiffInput]) {
+    field.addEventListener('input', markInputsStale);
+    field.addEventListener('change', () => { markInputsStale(); void refresh(); });
+  }
+  recognizeAssetInput.addEventListener('change', () => { markInputsStale(); void refresh(); });
   confirm.addEventListener('change', syncCloseButtonState);
+
+  async function runYearWrite(
+    targetYear: number,
+    errorTarget: HTMLElement,
+    fallbackError: string,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    writeInFlight = true;
+    syncCloseButtonState();
+    try {
+      await work();
+    } catch (error: unknown) {
+      if (year === targetYear) {
+        setStatus(errorTarget, error instanceof ApiError ? error.message : fallbackError);
+      }
+    } finally {
+      writeInFlight = false;
+      syncCloseButtonState();
+    }
+  }
 
   closeButton.addEventListener('click', () => {
     const amount = tax();
     const tempDiff = temporaryDifferences();
     if (
+      !mayClose() ||
+      writeInFlight ||
       planLoading ||
       amount === null ||
       tempDiff === null ||
       plan === null ||
+      !plan.closable ||
+      !confirm.checked ||
       planSnapshotKey !== currentInputKey()
     ) {
       syncCloseButtonState();
       return;
     }
-    closeButton.disabled = true;
-    closeYear(company.id, plan.year, amount, {
-      temporaryDifferences: tempDiff ?? null,
-      recognizeDeferredTaxAsset: recognizeAssetInput.checked,
-    })
-      .then(async (closed) => {
-        confirm.checked = false;
-        const numbers = closed.vouchers.map((v) => v.voucher_no).join(' og ');
-        const last = company.wound_up_on && Number(company.wound_up_on.slice(0, 4)) === closed.year;
-        const msg =
-          `Regnskapsåret ${closed.year} er avsluttet${numbers ? ` med bilag ${numbers}` : ''}` +
-          (last
-            ? '. Det var selskapets siste regnskapsår; skattemeldingen sender du under Skattemelding.'
-            : `, og ${closed.year + 1} er åpnet.`);
-        await refreshAfterWrite(reload, pageStatus, msg);
-      })
-      .catch((error: unknown) => {
-        syncCloseButtonState();
-        setStatus(planStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke avsluttet året.');
+    const targetYear = plan.year;
+    void runYearWrite(targetYear, planStatus, 'Vi fikk ikke avsluttet året.', async () => {
+      const closed = await closeYear(company.id, targetYear, amount, {
+        temporaryDifferences: tempDiff ?? null,
+        recognizeDeferredTaxAsset: recognizeAssetInput.checked,
       });
+      confirm.checked = false;
+      const numbers = closed.vouchers.map((v) => v.voucher_no).join(' og ');
+      const last = company.wound_up_on && Number(company.wound_up_on.slice(0, 4)) === closed.year;
+      const msg =
+        `Regnskapsåret ${closed.year} er avsluttet${numbers ? ` med bilag ${numbers}` : ''}` +
+        (last
+          ? '. Det var selskapets siste regnskapsår; skattemeldingen sender du under Skattemelding.'
+          : `, og ${closed.year + 1} er åpnet.`);
+      await refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), pageStatus, msg);
+    });
   });
 
   el('#reopen-button').addEventListener('click', () => {
+    if (!mayClose() || writeInFlight) return;
     const status = el<HTMLParagraphElement>('#reopen-status');
     const reason = el<HTMLTextAreaElement>('#reason').value.trim();
     if (!el<HTMLInputElement>('#not-adopted').checked) {
       setStatus(status, 'Bekreft at årsregnskapet ikke er fastsatt.');
       return;
     }
-    const button = el<HTMLButtonElement>('#reopen-button');
-    button.disabled = true;
-    reopenYear(company.id, year, reason)
-      .then(async () => {
-        el<HTMLTextAreaElement>('#reason').value = '';
-        el<HTMLInputElement>('#not-adopted').checked = false;
-        await refreshAfterWrite(reload, pageStatus, `Regnskapsåret ${year} er gjenåpnet. Avslutningen er reversert.`);
-      })
-      .catch((error: unknown) => {
-        setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke gjenåpnet året.');
-      })
-      .finally(() => {
-        button.disabled = false;
-      });
+    const targetYear = year;
+    void runYearWrite(targetYear, status, 'Vi fikk ikke gjenåpnet året.', async () => {
+      await reopenYear(company.id, targetYear, reason);
+      el<HTMLTextAreaElement>('#reason').value = '';
+      el<HTMLInputElement>('#not-adopted').checked = false;
+      await refreshAfterWrite(
+        () => reload({ preserveStatus: true, throwOnError: true }),
+        pageStatus,
+        `Regnskapsåret ${targetYear} er gjenåpnet. Avslutningen er reversert.`,
+      );
+    });
   });
 
   el('#opplos-button').addEventListener('click', () => {
+    if (!mayClose() || writeInFlight) return;
     const status = el<HTMLParagraphElement>('#opplos-status');
     const lastDay = el<HTMLInputElement>('#siste-dag').value;
     if (lastDay === '') {
@@ -695,53 +724,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(status, 'Bekreft at selskapet er oppløst.');
       return;
     }
-    const button = el<HTMLButtonElement>('#opplos-button');
-    button.disabled = true;
-    windUp(company.id, lastDay)
-      .then(async (state) => {
-        el<HTMLInputElement>('#er-opplost').checked = false;
-        setStatus(status, '');
-        const msg = `Regnskapet slutter ${isoDate(lastDay)}. Avslutt året, og send så skattemeldingen som forhåndsfastsetting.`;
-        await refreshAfterWrite(
-          async () => {
-            await reloadCompany();
-            year = state.year ?? year;
-            await reload();
-          },
-          pageStatus,
-          msg,
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke avsluttet regnskapet.');
-      })
-      .finally(() => {
-        button.disabled = false;
-      });
+    const targetYear = year;
+    void runYearWrite(targetYear, status, 'Vi fikk ikke avsluttet regnskapet.', async () => {
+      const state = await windUp(company.id, lastDay);
+      el<HTMLInputElement>('#er-opplost').checked = false;
+      setStatus(status, '');
+      const msg = `Regnskapet slutter ${isoDate(lastDay)}. Avslutt året, og send så skattemeldingen som forhåndsfastsetting.`;
+      await refreshAfterWrite(
+        async () => {
+          await reloadCompany();
+          year = state.year ?? targetYear;
+          await reload({ preserveStatus: true, throwOnError: true });
+        },
+        pageStatus,
+        msg,
+      );
+    });
   });
 
   el('#angre-opplosning').addEventListener('click', () => {
+    if (!mayClose() || writeInFlight) return;
     const status = el<HTMLParagraphElement>('#angre-status');
-    const button = el<HTMLButtonElement>('#angre-opplosning');
-    button.disabled = true;
-    undoWindUp(company.id)
-      .then(async () => {
-        setStatus(status, '');
-        await refreshAfterWrite(
-          async () => {
-            await reloadCompany();
-            await reload();
-          },
-          pageStatus,
-          `Regnskapet for ${year} løper igjen til 31. desember.`,
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke angret.');
-      })
-      .finally(() => {
-        button.disabled = false;
-      });
+    const targetYear = year;
+    void runYearWrite(targetYear, status, 'Vi fikk ikke angret.', async () => {
+      await undoWindUp(company.id);
+      setStatus(status, '');
+      await refreshAfterWrite(
+        async () => {
+          await reloadCompany();
+          await reload({ preserveStatus: true, throwOnError: true });
+        },
+        pageStatus,
+        `Regnskapet for ${targetYear} løper igjen til 31. desember.`,
+      );
+    });
   });
 
   void loadSession().then(async (session) => {
@@ -764,10 +780,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .then((landbruk) => show(el('#farm-hint'), landbruk.enabled))
         .catch(() => undefined);
       years = await listFinancialYears(company.id);
-      // Det første åpne året, som er det som står for tur. Har selskapet
-      // bare ett år, er det det.
+      const hashMatch = /^#(\d{4})$/.exec(window.location.hash.trim());
+      const hashYear = hashMatch ? Number(hashMatch[1]) : null;
       const next = years.find((y) => !y.closed);
-      year = next?.year ?? years[years.length - 1]?.year ?? year;
+      year =
+        hashYear !== null && years.some((y) => y.year === hashYear)
+          ? hashYear
+          : (next?.year ?? years[years.length - 1]?.year ?? year);
       await refresh();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

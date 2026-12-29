@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -30,7 +30,7 @@ from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.config import Settings
 from myntos.core.i18n import is_english
 from myntos.domain.ledger.models import Company, Transaction
-from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga, benefits, pii
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import (
@@ -47,17 +47,14 @@ from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TravelC
 
 # Employment types that require a 7-digit STYRK-98 occupation code in A-melding.
 _OCCUPATION_REQUIRED_TYPES: frozenset[str] = frozenset(
-    {
-        EmploymentType.ORDINAERT.value,
-        EmploymentType.MARITIMT.value,
-    }
+    {EmploymentType.ORDINAERT.value, EmploymentType.MARITIMT.value}
 )
 
 # Former buggy application default ("Fylkesmann/statsforvalter" in STYRK-98).
 _LEGACY_DEFAULT_OCCUPATION_CODE = "1120105"
 
 # Matches Skatteetaten's A02 XSD pattern for arbeidsforholdId.
-_ARBEIDSFORHOLD_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,64}$")
+_ARBEIDSFORHOLD_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,64}\Z")
 
 _VARIABLE_KIND_TO_A02: dict[str, str] = {
     PayrollVariableKind.TIMELONN.value: "timeloenn",
@@ -225,9 +222,9 @@ async def build_amelding(
     settings: Settings | None = None,
 ) -> AmeldingPayload:
     """Assemble the complete A-melding payload for ``(company, year, month)``."""
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidAmeldingDataError(f"ugyldig år for a-melding: {year}")
-    if not 1 <= month <= 12:
+    if isinstance(month, bool) or not 1 <= month <= 12:
         raise InvalidAmeldingDataError(f"ugyldig måned for a-melding: {month}")
 
     period = f"{year:04d}-{month:02d}"
@@ -423,7 +420,10 @@ async def build_amelding(
                         ),
                     )
                 )
-            if af.employment_type in _OCCUPATION_REQUIRED_TYPES and not af.occupation_code:
+            clean_occ = (af.occupation_code or "").strip()
+            if af.employment_type in _OCCUPATION_REQUIRED_TYPES and not (
+                len(clean_occ) == 7 and clean_occ.isascii() and clean_occ.isdigit()
+            ):
                 findings.append(
                     AmeldingFinding(
                         code="mangler_yrkeskode",
@@ -443,7 +443,7 @@ async def build_amelding(
                         ),
                     )
                 )
-            elif af.occupation_code == _LEGACY_DEFAULT_OCCUPATION_CODE:
+            elif clean_occ == _LEGACY_DEFAULT_OCCUPATION_CODE:
                 findings.append(
                     AmeldingFinding(
                         code="kontroller_yrkeskode_1120105",
@@ -475,9 +475,9 @@ async def build_amelding(
                 arbeidsforhold_id=e.arbeidsforhold_id,
                 employment_type=e.employment_type,
                 start_date=e.start_date,
-                end_date=e.end_date,
-                end_reason=e.end_reason,
-                occupation_code=e.occupation_code,
+                end_date=e.end_date if e.end_date and e.end_date <= period_end else None,
+                end_reason=e.end_reason if e.end_date and e.end_date <= period_end else None,
+                occupation_code=(e.occupation_code or "").strip() or None,
                 fte_percent=e.fte_percent,
                 hours_per_week=e.hours_per_week,
                 remuneration_type=(
@@ -768,16 +768,123 @@ async def build_amelding(
     # keeping gross wage/OTP bases separate for A02 XML (<loennOgGodtgjoerelse> +
     # <tilskuddOgPremieTilPensjon>) while deducting NAV refund AGA reductions from
     # net totals so A-melding matches ledger account 2770 (Dr 2770 / Cr 5400).
+    # For Zone 1a (generelleNaeringer), replay YTD basis against the 850 000 kr
+    # fribeløp cap so basis above 24 285 714.29 kr is emitted at 14.1 % instead of
+    # 10.6 %, keeping A02 XML/JSON buckets reconciled with sumArbeidsgiveravgift.
     # Bucket tuple: [net_basis, net_amount, gross_wage_basis, gross_otp_basis].
+    rate_quant = Decimal("0.0001")
+    has_zone_1a_general = any(
+        run.aga_zone == "1a" and run.aga_beregningsregel == "generelleNaeringer" for run in runs
+    )
+    running_1a_basis = ZERO
+    if has_zone_1a_general:
+        prior_1a = await db.scalar(
+            select(func.coalesce(func.sum(PayrollRunLine.aga_basis), ZERO))
+            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company.id,
+                PayrollRun.year == year,
+                PayrollRun.month < month,
+                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                PayrollRun.aga_zone == "1a",
+                PayrollRun.aga_beregningsregel == "generelleNaeringer",
+            )
+        )
+        running_1a_basis = Decimal(str(prior_1a or ZERO))
+
     aga_buckets: dict[tuple[str, str, Decimal], list[Decimal]] = {}
+
+    def _add_aga_bucket(
+        zone: str,
+        rule: str,
+        rate: Decimal,
+        net_basis: Decimal,
+        net_amount: Decimal,
+        wage_basis: Decimal,
+        otp_basis: Decimal,
+    ) -> None:
+        key = (zone, rule, rate.quantize(rate_quant))
+        bucket = aga_buckets.setdefault(key, [ZERO, ZERO, ZERO, ZERO])
+        bucket[0] += net_basis
+        bucket[1] += net_amount
+        bucket[2] += wage_basis
+        bucket[3] += otp_basis
+
     for run in runs:
-        aga_key = (run.aga_zone, run.aga_beregningsregel, run.aga_rate)
-        bucket = aga_buckets.setdefault(aga_key, [ZERO, ZERO, ZERO, ZERO])
+        is_1a_general = run.aga_zone == "1a" and run.aga_beregningsregel == "generelleNaeringer"
         for ln in run.lines:
-            bucket[0] += ln.aga_basis
-            bucket[1] += ln.aga_amount
-            bucket[2] += ln.aga_basis - ln.otp_amount
-            bucket[3] += ln.otp_amount
+            wage_basis = ln.aga_basis - ln.otp_amount
+            otp_basis = ln.otp_amount
+            if is_1a_general:
+                calc = aga.compute_aga(
+                    ln.aga_basis,
+                    zone="1a",
+                    year=year,
+                    beregningsregel="generelleNaeringer",
+                    ytd_zone_1a_basis=running_1a_basis,
+                )
+                running_1a_basis += ln.aga_basis
+                if calc.high_basis == ZERO:
+                    _add_aga_bucket(
+                        run.aga_zone,
+                        run.aga_beregningsregel,
+                        calc.nominal_rate,
+                        ln.aga_basis,
+                        ln.aga_amount,
+                        wage_basis,
+                        otp_basis,
+                    )
+                elif calc.low_basis == ZERO:
+                    _add_aga_bucket(
+                        run.aga_zone,
+                        run.aga_beregningsregel,
+                        calc.high_rate,
+                        ln.aga_basis,
+                        ln.aga_amount,
+                        wage_basis,
+                        otp_basis,
+                    )
+                else:
+                    if ln.aga_basis > ZERO:
+                        low_wage = min(max(ZERO, wage_basis), calc.low_basis)
+                        low_otp = calc.low_basis - low_wage
+                        high_wage = wage_basis - low_wage
+                        high_otp = otp_basis - low_otp
+                    else:
+                        high_wage = calc.high_basis
+                        high_otp = ZERO
+                        low_wage = wage_basis - high_wage
+                        low_otp = otp_basis
+                    low_amt = quantize_money(calc.low_basis * calc.nominal_rate)
+                    high_amt = quantize_money(ln.aga_amount - low_amt)
+                    _add_aga_bucket(
+                        run.aga_zone,
+                        run.aga_beregningsregel,
+                        calc.nominal_rate,
+                        calc.low_basis,
+                        low_amt,
+                        low_wage,
+                        low_otp,
+                    )
+                    _add_aga_bucket(
+                        run.aga_zone,
+                        run.aga_beregningsregel,
+                        calc.high_rate,
+                        calc.high_basis,
+                        high_amt,
+                        high_wage,
+                        high_otp,
+                    )
+            else:
+                _add_aga_bucket(
+                    run.aga_zone,
+                    run.aga_beregningsregel,
+                    run.aga_rate,
+                    ln.aga_basis,
+                    ln.aga_amount,
+                    wage_basis,
+                    otp_basis,
+                )
 
     nav_aga_buckets: dict[tuple[str, str, Decimal], list[Decimal]] = {}
     for nav_claim in nav_claims:
@@ -788,18 +895,13 @@ async def build_amelding(
         nav_key = (
             payroll_settings.aga_zone,
             payroll_settings.aga_beregningsregel,
-            nav_claim.aga_rate,
+            nav_claim.aga_rate.quantize(rate_quant),
         )
         nb = nav_aga_buckets.setdefault(nav_key, [ZERO, ZERO])
         nb[0] += nav_basis
         nb[1] += nav_amt
 
-        aga_key = (
-            payroll_settings.aga_zone,
-            payroll_settings.aga_beregningsregel,
-            nav_claim.aga_rate,
-        )
-        ab = aga_buckets.setdefault(aga_key, [ZERO, ZERO, ZERO, ZERO])
+        ab = aga_buckets.setdefault(nav_key, [ZERO, ZERO, ZERO, ZERO])
         ab[0] -= nav_basis
         ab[1] -= nav_amt
 

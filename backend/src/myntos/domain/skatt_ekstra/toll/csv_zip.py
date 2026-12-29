@@ -8,7 +8,13 @@ import zlib
 from decimal import Decimal
 from pathlib import PurePosixPath
 
-from myntos.domain.skatt_ekstra._common import ZERO, parse_csv_rows, parse_decimal_text
+from myntos.domain.skatt_ekstra._common import (
+    MAX_MIGRATION_ROWS,
+    ZERO,
+    parse_csv_rows,
+    parse_decimal_text,
+)
+from myntos.domain.skatt_ekstra._common import pick_first as _pick
 from myntos.domain.skatt_ekstra.errors import InvalidCustomsDeclarationError
 from myntos.domain.skatt_ekstra.toll.basis import ImportCosts, mixed_costs
 from myntos.domain.skatt_ekstra.toll.overview import is_overview, read_overview_declaration
@@ -20,6 +26,7 @@ from myntos.domain.skatt_ekstra.toll.types import (
     _ZIP_MAGIC_PREFIXES,
     MAX_CUSTOMS_ZIP_ENTRIES,
     MAX_CUSTOMS_ZIP_ENTRY_BYTES,
+    MAX_CUSTOMS_ZIP_RAW_ENTRIES,
     MAX_CUSTOMS_ZIP_TOTAL_BYTES,
     ParsedCustomsRow,
     _SkippedCustomsRow,
@@ -30,14 +37,6 @@ from myntos.domain.skatt_ekstra.toll.xml_parser import (
     _parse_tolletaten_xml,
     _resolve_mva_code_hint,
 )
-
-
-def _pick(row: dict[str, str], *keys: str) -> str:
-    for key in keys:
-        val = row.get(key)
-        if val:
-            return val
-    return ""
 
 
 def _extract_csv_costs(row: dict[str, str]) -> ImportCosts | None:
@@ -101,12 +100,17 @@ def _read_overview_row(
 
     Excel repeats a declaration once per invoice reference. The importer keeps
     the first line of each number, so the amounts are never added up twice.
+    Matches :func:`toll.xml_parser._is_for_company`: a customer number on its
+    own can be a forwarder's, so ``kundenummer`` is only consulted alongside an
+    ``organisasjonsnr``.
     """
-    named = {
-        orgnr
-        for key in ("organisasjonsnr", "kundenummer")
-        if (orgnr := _normalize_orgnr_value(row.get(key, ""))) is not None
-    }
+    named: set[str] = set()
+    overview_orgnr_raw = row.get("organisasjonsnr", "").strip()
+    if overview_orgnr_raw:
+        for raw_val in (overview_orgnr_raw, row.get("kundenummer", "")):
+            orgnr = _normalize_orgnr_value(raw_val)
+            if orgnr is not None:
+                named.add(orgnr)
     if expected_orgnr is not None and named and expected_orgnr not in named:
         return "deklarasjonen gjelder et annet organisasjonsnummer"
     return read_overview_declaration(row, row_number=row_number, default_mva_code=default_mva_code)
@@ -118,7 +122,7 @@ def _parse_tolletaten_csv(
     default_mva_code: str,
     expected_orgnr: str | None = None,
 ) -> list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]]:
-    headers, rows = parse_csv_rows(raw_bytes)
+    headers, rows = parse_csv_rows(raw_bytes, max_rows=MAX_MIGRATION_ROWS)
     if not headers or not rows:
         raise InvalidCustomsDeclarationError("CSV-filen er tom eller mangler gyldig overskriftsrad")
 
@@ -280,7 +284,14 @@ def extract_customs_files_from_zip(raw_bytes: bytes) -> list[tuple[str, bytes]]:
     """
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r")
-    except (zipfile.BadZipFile, zlib.error, OSError) as err:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        OSError,
+        EOFError,
+        NotImplementedError,
+        RuntimeError,
+    ) as err:
         raise InvalidCustomsDeclarationError("ZIP-filen er skadet eller ugyldig") from err
 
     extracted: list[tuple[str, bytes]] = []
@@ -288,7 +299,12 @@ def extract_customs_files_from_zip(raw_bytes: bytes) -> list[tuple[str, bytes]]:
     total_bytes = 0
 
     with zf:
-        for info in zf.infolist():
+        infos = zf.infolist()
+        if len(infos) > MAX_CUSTOMS_ZIP_RAW_ENTRIES:
+            raise InvalidCustomsDeclarationError(
+                f"ZIP-filen inneholder for mange filer (maks {MAX_CUSTOMS_ZIP_ENTRIES})"
+            )
+        for info in infos:
             clean_path = _validate_zip_member_path(info.filename)
             if info.is_dir():
                 continue
@@ -338,12 +354,18 @@ def extract_customs_files_from_zip(raw_bytes: bytes) -> list[tuple[str, bytes]]:
                         buf.extend(chunk)
             except InvalidCustomsDeclarationError:
                 raise
+            except (
+                zipfile.BadZipFile,
+                zlib.error,
+                OSError,
+                EOFError,
+                NotImplementedError,
+            ) as err:
+                raise InvalidCustomsDeclarationError("ZIP-filen er skadet eller ugyldig") from err
             except RuntimeError as err:
                 raise InvalidCustomsDeclarationError(
                     "Passordbeskyttede ZIP-filer støttes ikke"
                 ) from err
-            except (zipfile.BadZipFile, zlib.error, OSError) as err:
-                raise InvalidCustomsDeclarationError("ZIP-filen er skadet eller ugyldig") from err
 
             content = bytes(buf)
             if _is_zip_bytes(content):

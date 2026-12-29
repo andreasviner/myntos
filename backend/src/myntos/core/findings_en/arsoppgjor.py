@@ -95,7 +95,8 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # --- closing.py ------------------------------------------------------------------
     (
         re.compile(
-            r"^Selskapet er oppløst, og regnskapet slutter (\d{4}-\d{2}-\d{2})\. Dette er "
+            r"^Selskapet er oppløst, og regnskapet slutter "
+            r"(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})\. Dette er "
             r"selskapets siste regnskapsår: ingen nye år åpnes etter at det er avsluttet\.$"
         ),
         r"The company has been dissolved, and the accounts end on \1. This is the "
@@ -117,7 +118,8 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Regnskapsåret (\d{4}) varer til (\d{4}-\d{2}-\d{2})\. Et år avsluttes etter "
+            r"^Regnskapsåret (\d{4}) varer til "
+            r"(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})\. Et år avsluttes etter "
             r"at det er over, ellers låses det mens det fortsatt skjer ting\.$"
         ),
         r"Financial year \1 runs until \2. Close a year only after it has ended, otherwise "
@@ -143,7 +145,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Året har allerede ([^ ]+) på skatte- og disponeringskontoene "
+            r"^Året har allerede (.+?) på skatte- og disponeringskontoene "
             r"\(8300, 8800, 8960, 8990\) som ikke er reversert\. Myntos fører disse selv "
             r"ved årsavslutningen\.$"
         ),
@@ -153,7 +155,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Det gamle programmet har ført skattekostnad ([^ ]+) for (\d{4})\. Den står, "
+            r"^Det gamle programmet har ført skattekostnad (.+?) for (\d{4})\. Den står, "
             r"så oppgi ikke skatt på nytt her\.$"
         ),
         r"The previous system already posted tax expense \1 for \2. That entry remains in "
@@ -161,8 +163,8 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Bilagene fra det gamle programmet har skattekostnad ([^ ]+) og disponering "
-            r"([^ ]+) for (\d{4})\. De står som de ble ført, og Myntos fører bare det som "
+            r"^Bilagene fra det gamle programmet har skattekostnad (.+?) og disponering "
+            r"(.+?) for (\d{4})\. De står som de ble ført, og Myntos fører bare det som "
             r"er igjen av resultatet\.$"
         ),
         r"The imported vouchers already include tax expense \1 and allocation \2 for \3. "
@@ -171,7 +173,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
             r"^Negative midlertidige forskjeller gir en beregnet utsatt skattefordel på "
-            r"([^ ]+) kr \(22 %\)\. Etter NRS 8 kan små foretak la være å balanseføre "
+            r"(.+?) kr \(22 %\)\. Etter NRS 8 kan små foretak la være å balanseføre "
             r"utsatt skattefordel, så konto 1070 settes til 0,00 kr\.$"
         ),
         r"Negative temporary differences give a calculated deferred tax asset of \1 NOK "
@@ -180,7 +182,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Konto (\d{4}) Privatkonto har en saldo på ([^.]+)\. Et aksjeselskap har "
+            r"^Konto (\d{4}) Privatkonto har en saldo på (.+?)\. Et aksjeselskap har "
             r"ingen privatkonto: penger tatt ut til en aksjonær er lån \(aksjeloven § 8-7\) "
             r"eller utbytte \(§ 8-1\), og bør føres om\. Saldoen står urørt ved avslutningen\.$"
         ),
@@ -283,7 +285,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"The opening balance is carried forward unchanged from the \1 count (Norwegian "
         r"tax valuation rules Section 5-2). Do not send opening lines; if it is wrong, "
-        r"correct the \1 count instead.",
+        r"correct the \2 count instead.",
     ),
     (
         re.compile(
@@ -339,6 +341,14 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     *_line_patterns(
         r"et beløp kan ikke være negativt; før det på motsatt side i stedet\.",
         "an amount cannot be negative; enter it on the opposite side instead.",
+    ),
+    *_line_patterns(
+        r"beløpet må være et gyldig tall\.?",
+        "the amount must be a valid number.",
+    ),
+    *_line_patterns(
+        r"beløpet er for stort\.?",
+        "the amount is too large.",
     ),
     *_line_patterns(
         r"beløpet har brøkdeler av et øre\.",
@@ -468,6 +478,14 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         "quantity cannot be negative.",
     ),
     *_line_patterns(
+        r"antallet må være et gyldig tall\.",
+        "quantity must be a valid number.",
+    ),
+    *_line_patterns(
+        r"antallet er for stort\.",
+        "quantity is too large.",
+    ),
+    *_line_patterns(
         r"antallet har for mange desimaler\.",
         "quantity has too many decimal places.",
     ),
@@ -476,12 +494,28 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         "unit value cannot be negative.",
     ),
     *_line_patterns(
+        r"enhetsverdien må være et gyldig tall\.",
+        "unit value must be a valid number.",
+    ),
+    *_line_patterns(
+        r"enhetsverdien er for stort\.",
+        "unit value is too large.",
+    ),
+    *_line_patterns(
         r"enhetsverdien har for mange desimaler\.",
         "unit value has too many decimal places.",
     ),
     *_line_patterns(
         r"mengden kan ikke være negativ\.",
         "quantity cannot be negative.",
+    ),
+    *_line_patterns(
+        r"mengden må være et gyldig tall\.",
+        "quantity must be a valid number.",
+    ),
+    *_line_patterns(
+        r"mengden er for stort\.",
+        "quantity is too large.",
     ),
     *_line_patterns(
         r"mengden har for mange desimaler\.",
@@ -494,6 +528,14 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     *_line_patterns(
         r"verdien kan ikke være negativ\.",
         "value cannot be negative.",
+    ),
+    *_line_patterns(
+        r"verdien må være et gyldig tall\.",
+        "value must be a valid number.",
+    ),
+    *_line_patterns(
+        r"verdien er for stort\.",
+        "value is too large.",
     ),
     *_line_patterns(
         r"verdien har for mange desimaler\.",

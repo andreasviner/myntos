@@ -248,6 +248,7 @@ class ReminderPreview:
     allowed: bool
     blocking_reason: str | None
     inkassosats_is_provisional: bool = False
+    previously_credited: Decimal = ZERO
 
 
 @dataclass(frozen=True)

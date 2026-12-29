@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Path, Query, Response, status
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.api.v1.verdipapirer_schemas import (
@@ -20,6 +20,8 @@ from myntos.domain.verdipapirer.models import FormueValuation
 
 router = APIRouter(tags=["verdipapirer"])
 _ZERO = Decimal("0.00")
+_MAX_PG_INT32 = 2_147_483_647
+ValuationIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 
 def _valuation_response(row: FormueValuation) -> FormueValuationResponse:
@@ -112,7 +114,7 @@ async def create_formue_valuation(
     openapi_extra=key_write("oppdatere en skattemessig formuesverdi"),
 )
 async def update_formue_valuation(
-    valuation_id: int,
+    valuation_id: ValuationIdPath,
     payload: FormuePatchPayload,
     context: CurrentCompany,
     db: DbSession,
@@ -126,34 +128,24 @@ async def update_formue_valuation(
     needs ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    existing = await service.get_formue_valuation(
-        db, company=context.company, valuation_id=valuation_id
-    )
-    sent = payload.model_fields_set
-    merged = service.FormueValuationInput(
-        tax_year=payload.tax_year
-        if "tax_year" in sent and payload.tax_year is not None
-        else existing.tax_year,
-        asset_kind=payload.asset_kind
-        if "asset_kind" in sent and payload.asset_kind is not None
-        else existing.asset_kind,
-        security_id=payload.security_id if "security_id" in sent else existing.security_id,
-        fixed_asset_id=payload.fixed_asset_id
-        if "fixed_asset_id" in sent
-        else existing.fixed_asset_id,
-        label=payload.label if "label" in sent and payload.label is not None else existing.label,
-        kommune_nr=payload.kommune_nr if "kommune_nr" in sent else existing.kommune_nr,
-        gnr_bnr=payload.gnr_bnr if "gnr_bnr" in sent else existing.gnr_bnr,
-        book_value=payload.book_value
-        if "book_value" in sent and payload.book_value is not None
-        else existing.book_value,
-        formue_value=payload.formue_value
-        if "formue_value" in sent and payload.formue_value is not None
-        else existing.formue_value,
-        note=payload.note if "note" in sent else existing.note,
+    patch = service.FormueValuationPatchInput(
+        tax_year=payload.tax_year,
+        asset_kind=payload.asset_kind,
+        security_id=payload.security_id,
+        fixed_asset_id=payload.fixed_asset_id,
+        label=payload.label,
+        kommune_nr=payload.kommune_nr,
+        gnr_bnr=payload.gnr_bnr,
+        book_value=payload.book_value,
+        formue_value=payload.formue_value,
+        note=payload.note,
     )
     row = await service.update_formue_valuation(
-        db, company=context.company, valuation_id=valuation_id, data=merged
+        db,
+        company=context.company,
+        valuation_id=valuation_id,
+        patch=patch,
+        fields_set=payload.model_fields_set,
     )
     return _valuation_response(row)
 
@@ -164,7 +156,7 @@ async def update_formue_valuation(
     openapi_extra=key_write("slette en skattemessig formuesverdi"),
 )
 async def delete_formue_valuation(
-    valuation_id: int, context: CurrentCompany, db: DbSession
+    valuation_id: ValuationIdPath, context: CurrentCompany, db: DbSession
 ) -> Response:
     """Delete a registered tax-wealth valuation.
 

@@ -13,10 +13,10 @@ Security boundary:
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -24,11 +24,31 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.domain.identity.access import Permission, has_permission
-from myntos.domain.identity.models import AgentKey, CompanyMembership, UserSession
+from myntos.auth import agent_keys
+from myntos.auth.company_2fa import non_2fa_compliant_company_ids
+from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.models import AgentKey, CompanyMembership, User, UserSession
 from myntos.domain.konsern.avanser_skatt import (
     ZERO,
     _q2,
+)
+from myntos.domain.konsern.consolidation import (
+    HUNDRED as HUNDRED,
+)
+from myntos.domain.konsern.consolidation import (
+    ConsolidatedLine as ConsolidatedLine,
+)
+from myntos.domain.konsern.consolidation import (
+    ConsolidatedMemberSummary as ConsolidatedMemberSummary,
+)
+from myntos.domain.konsern.consolidation import (
+    ConsolidatedReport as ConsolidatedReport,
+)
+from myntos.domain.konsern.consolidation import (
+    _infer_account_type as _infer_account_type,
+)
+from myntos.domain.konsern.consolidation import (
+    build_consolidated_report,
 )
 from myntos.domain.konsern.errors import (
     DuplicateKonsernMemberError,
@@ -54,28 +74,18 @@ from myntos.domain.konsern.reports import (
     get_schedule,
     upsert_schedule,
 )
-from myntos.domain.ledger import report as ledger_report
 from myntos.domain.ledger.errors import CompanyNotFoundError
-from myntos.domain.ledger.models import (
-    AccountType,
-    Company,
-)
-from myntos.domain.ledger.report import (
-    _BALANCE_LAYOUT,
-    _RESULT_LAYOUT,
-    _UNDISPOSED,
-    AccountFigure,
-    Line,
-    LineKind,
-    Side,
-    _is_result,
-    _lay_out,
-    _signed,
-    group_of,
-)
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.test_company import require_non_test_company
 
-HUNDRED = Decimal("100.00")
+MAX_ELIMINATION_AMOUNT = Decimal("999999999999.99")
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _require_no_nul(*values: str | None) -> None:
+    for val in values:
+        if val is not None and "\x00" in val:
+            raise InvalidKonsernDataError("feltet inneholder ugyldige tegn")
 
 
 # --- Data transfer structures -----------------------------------------------------------
@@ -102,87 +112,22 @@ class GroupView:
     members: tuple[GroupMemberView, ...]
 
 
-@dataclass(frozen=True)
-class ConsolidatedMemberSummary:
-    company_id: int
-    company_name: str
-    orgnr: str | None
-    role: str
-    ownership_percent: Decimal
-    driftsinntekter: Decimal
-    driftsresultat: Decimal
-    arsresultat: Decimal
-    sum_eiendeler: Decimal
-    sum_egenkapital: Decimal
-    sum_gjeld: Decimal
-    minority_share_result: Decimal
-    minority_share_equity: Decimal
-
-
-@dataclass(frozen=True)
-class ConsolidatedLine:
-    key: str
-    label: str
-    kind: LineKind
-    sum_companies: Decimal
-    eliminations: Decimal
-    consolidated: Decimal
-    accounts: tuple[AccountFigure, ...] = ()
-
-
-@dataclass(frozen=True)
-class ConsolidatedReport:
-    group_id: int
-    group_name: str
-    financial_year: int
-    members: tuple[ConsolidatedMemberSummary, ...]
-    eliminations: tuple[IntercompanyElimination, ...]
-    elimination_debit_total: Decimal
-    elimination_credit_total: Decimal
-    eliminations_balanced: bool
-    result_lines: tuple[ConsolidatedLine, ...]
-    balance_lines: tuple[ConsolidatedLine, ...]
-    consolidated_result: Decimal
-    majority_share_result: Decimal
-    minority_share_result: Decimal
-    consolidated_equity: Decimal
-    majority_share_equity: Decimal
-    minority_share_equity: Decimal
-
-
 # --- Helpers ----------------------------------------------------------------------------
 
 
-def _infer_account_type(account_number: str) -> AccountType:
-    first = account_number.strip()[:1]
-    if first == "1":
-        return AccountType.EIENDEL
-    if first == "2":
-        if account_number.strip().startswith("20"):
-            return AccountType.EGENKAPITAL
-        return AccountType.GJELD
-    if first == "3":
-        return AccountType.INNTEKT
-    if first == "8":
-        if account_number.strip().startswith("80"):
-            return AccountType.INNTEKT
-        return AccountType.KOSTNAD
-    return AccountType.KOSTNAD
-
-
-def _line_amount(lines: Sequence[Line], key: str) -> Decimal:
-    for ln in lines:
-        if ln.key == key:
-            return ln.amount
-    return ZERO
-
-
-async def _load_group(db: AsyncSession, *, company: Company, group_id: int) -> CompanyGroup:
-    group = await db.scalar(
+async def _load_group(
+    db: AsyncSession, *, company: Company, group_id: int, for_update: bool = False
+) -> CompanyGroup:
+    if group_id < 1 or group_id > _MAX_PG_INT32:
+        raise KonsernGroupNotFoundError("finner ikke konsernet")
+    stmt = (
         select(CompanyGroup)
         .options(selectinload(CompanyGroup.members), selectinload(CompanyGroup.eliminations))
         .where(CompanyGroup.id == group_id, CompanyGroup.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    group = await db.scalar(stmt)
     if group is None:
         raise KonsernGroupNotFoundError("finner ikke konsernet")
     return group
@@ -202,6 +147,12 @@ async def _verify_member_access(
     unique_ids = sorted(set(member_company_ids))
     if not unique_ids:
         return {}
+    if any(cid < 1 or cid > _MAX_PG_INT32 for cid in unique_ids):
+        if not_found_on_missing:
+            raise CompanyNotFoundError("finner ikke selskapet eller du mangler tilgang")
+        raise UnauthorizedGroupMemberError(
+            "Du mangler lesetilgang (ledger:read) til ett eller flere selskaper i konsernet."
+        )
 
     if agent_key is not None:
         for cid in unique_ids:
@@ -239,13 +190,107 @@ async def _verify_member_access(
     # Enforce per-company mandatory 2FA policy on every subsidiary in the group
     # so a non-2FA user cannot read a 2FA-protected subsidiary via a non-2FA parent.
     from myntos.auth import passkeys as passkey_auth
-    from myntos.domain.identity.models import User
 
     user = await db.get(User, user_id)
-    if user is not None:
-        for comp in allowed.values():
-            await passkey_auth.assert_company_2fa_satisfied(db, comp, user, session=session)
+    if user is None or not user.is_active or user.deleted_at is not None:
+        if not_found_on_missing:
+            raise CompanyNotFoundError("finner ikke selskapet eller du mangler tilgang")
+        raise UnauthorizedGroupMemberError(
+            "Du mangler lesetilgang (ledger:read) til ett eller flere selskaper i konsernet."
+        )
+    for comp in allowed.values():
+        await passkey_auth.assert_company_2fa_satisfied(db, comp, user, session=session)
     return allowed
+
+
+async def _ensure_no_ownership_cycle(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    group: CompanyGroup,
+    member_company_id: int,
+    role: str,
+) -> None:
+    """Reject circular parent/subsidiary ownership loops across the user's open groups.
+
+    Strictly restricted to groups owned by open companies where ``user_id``
+    holds ``CompanyMembership`` with ``ledger:read`` so cycle detection never
+    probes or reveals unowned corporate groups.
+    """
+    if role == GroupMemberRole.DATTER.value:
+        parents = {
+            m.member_company_id for m in group.members if m.role == GroupMemberRole.MOR.value
+        }
+        parents.add(group.company_id)
+        proposed_edges = [(parent_id, member_company_id) for parent_id in parents]
+    else:
+        children = {
+            m.member_company_id for m in group.members if m.role == GroupMemberRole.DATTER.value
+        }
+        proposed_edges = [(member_company_id, child_id) for child_id in children]
+
+    for parent_id, child_id in proposed_edges:
+        if parent_id == child_id:
+            raise InvalidKonsernDataError(
+                "Kan ikke legge til selskapet fordi det skaper en sirkulær eierstruktur "
+                "(mor/datter-løkke) i konsernet"
+            )
+    if not proposed_edges:
+        return
+
+    owner_rows = (
+        await db.execute(
+            select(Company.id, CompanyMembership.role)
+            .join(CompanyMembership, CompanyMembership.company_id == Company.id)
+            .where(
+                Company.closed_at.is_(None),
+                CompanyMembership.user_id == user_id,
+            )
+        )
+    ).all()
+    authorized_owner_ids = {
+        int(cid) for cid, m_role in owner_rows if has_permission(m_role, Permission.LEDGER_READ)
+    }
+    if not authorized_owner_ids:
+        return
+
+    existing_groups = list(
+        await db.scalars(
+            select(CompanyGroup)
+            .options(selectinload(CompanyGroup.members))
+            .where(CompanyGroup.company_id.in_(authorized_owner_ids))
+        )
+    )
+    adjacency: dict[int, set[int]] = defaultdict(set)
+    for grp in existing_groups:
+        grp_parents = {
+            m.member_company_id for m in grp.members if m.role == GroupMemberRole.MOR.value
+        }
+        grp_parents.add(grp.company_id)
+        grp_children = {
+            m.member_company_id for m in grp.members if m.role == GroupMemberRole.DATTER.value
+        }
+        for p_id in grp_parents:
+            for c_id in grp_children:
+                if p_id != c_id:
+                    adjacency[p_id].add(c_id)
+
+    for parent_id, child_id in proposed_edges:
+        # Check if ``parent_id`` is already reachable from ``child_id`` in the
+        # directed parent -> subsidiary graph.
+        visited: set[int] = {child_id}
+        queue: deque[int] = deque([child_id])
+        while queue:
+            current = queue.popleft()
+            if current == parent_id:
+                raise InvalidKonsernDataError(
+                    "Kan ikke legge til selskapet fordi det skaper en sirkulær eierstruktur "
+                    "(mor/datter-løkke) i konsernet"
+                )
+            for nxt in adjacency.get(current, ()):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
 
 
 # --- Group & Member CRUD ----------------------------------------------------------------
@@ -257,6 +302,7 @@ async def list_groups(
     company: Company,
     user_id: int,
     pinned_company_id: int | None = None,
+    session: UserSession | None = None,
 ) -> list[GroupView]:
     groups = list(
         await db.scalars(
@@ -271,12 +317,13 @@ async def list_groups(
         # Rule 9: a single-company agent key must never learn names/orgnrs of
         # sibling companies its person keeps in the same corporate group.
         member_ids = {cid for cid in member_ids if cid == pinned_company_id}
-    # Only expose names/orgnrs of open member companies the caller actually has access to.
+    # Only expose names/orgnrs of open member companies the caller actually has
+    # ledger:read on AND satisfies mandatory company 2FA for (SEC-02).
     names_by_id: dict[int, tuple[str, str | None]] = {}
     if member_ids:
         rows = (
             await db.execute(
-                select(Company.id, Company.name, Company.orgnr, CompanyMembership.role)
+                select(Company, CompanyMembership)
                 .join(CompanyMembership, CompanyMembership.company_id == Company.id)
                 .where(
                     Company.id.in_(member_ids),
@@ -285,12 +332,24 @@ async def list_groups(
                 )
             )
         ).all()
-        for cid, cname, corgnr, role in rows:
-            if has_permission(role, Permission.LEDGER_READ):
-                names_by_id[int(cid)] = (
-                    str(cname),
-                    str(corgnr) if corgnr is not None else None,
-                )
+        readable_pairs = [
+            (comp, membership)
+            for comp, membership in rows
+            if has_permission(membership.role, Permission.LEDGER_READ)
+        ]
+        if readable_pairs:
+            user = await db.get(User, user_id)
+            locked_ids = (
+                {comp.id for comp, _ in readable_pairs}
+                if user is None or not user.is_active or user.deleted_at is not None
+                else await non_2fa_compliant_company_ids(db, readable_pairs, user, session=session)
+            )
+            for comp, _ in readable_pairs:
+                if comp.id not in locked_ids:
+                    names_by_id[comp.id] = (
+                        str(comp.name),
+                        str(comp.orgnr) if comp.orgnr is not None else None,
+                    )
 
     views: list[GroupView] = []
     for g in groups:
@@ -330,6 +389,7 @@ async def create_group(
     name: str,
     description: str | None = None,
 ) -> GroupView:
+    _require_no_nul(name, description)
     cleaned = name.strip()
     if not cleaned:
         raise InvalidKonsernDataError("Konsernnavn må fylles ut")
@@ -374,7 +434,7 @@ async def create_group(
 
 
 async def delete_group(db: AsyncSession, *, company: Company, group_id: int) -> None:
-    group = await _load_group(db, company=company, group_id=group_id)
+    group = await _load_group(db, company=company, group_id=group_id, for_update=True)
     await db.delete(group)
     await db.flush()
 
@@ -391,13 +451,20 @@ async def add_group_member(
     role: str = GroupMemberRole.DATTER.value,
     session: UserSession | None = None,
 ) -> GroupMemberView:
-    group = await _load_group(db, company=company, group_id=group_id)
     cleaned_role = role.strip().lower()
     if cleaned_role not in VALID_MEMBER_ROLES:
         raise InvalidKonsernDataError("Rolle i konsernet må være 'mor' eller 'datter'")
+    if (
+        not ownership_percent.is_finite()
+        or ownership_percent <= ZERO
+        or ownership_percent > HUNDRED
+    ):
+        raise InvalidKonsernDataError("Eierandel må være mellom 0,01 % og 100,00 %")
     pct = _q2(ownership_percent)
     if pct <= ZERO or pct > HUNDRED:
         raise InvalidKonsernDataError("Eierandel må være mellom 0,01 % og 100,00 %")
+    if cleaned_role == GroupMemberRole.MOR.value and pct != HUNDRED:
+        raise InvalidKonsernDataError("Eierandel for morselskap må være 100,00 %")
 
     allowed = await _verify_member_access(
         db,
@@ -414,6 +481,79 @@ async def add_group_member(
             target if getattr(target, "is_test", False) else company,
             feature="Blanding av testforetak og ekte selskap i konsern",
         )
+
+    # Lock both verified companies in ascending id order before locking the group
+    # so concurrent mutual A->B / B->A member additions serialize without deadlock,
+    # then re-verify open status, live memberships, and fresh 2FA under lock.
+    lock_company_ids = sorted({company.id, target.id})
+    locked_companies = {
+        c.id: c
+        for c in (
+            await db.scalars(
+                select(Company)
+                .where(Company.id.in_(lock_company_ids), Company.closed_at.is_(None))
+                .order_by(Company.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    }
+    if company.id not in locked_companies or target.id not in locked_companies:
+        raise CompanyNotFoundError("finner ikke selskapet eller du mangler tilgang")
+    live_user = await db.scalar(
+        select(User)
+        .where(User.id == user_id, User.is_active.is_(True), User.deleted_at.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    if live_user is None:
+        raise CompanyNotFoundError("finner ikke selskapet eller du mangler tilgang")
+    locked_memberships = {
+        m.company_id: m
+        for m in (
+            await db.scalars(
+                select(CompanyMembership)
+                .where(
+                    CompanyMembership.company_id.in_(lock_company_ids),
+                    CompanyMembership.user_id == live_user.id,
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    }
+    parent_m = locked_memberships.get(company.id)
+    target_m = locked_memberships.get(target.id)
+    if (
+        parent_m is None
+        or target_m is None
+        or not has_permission(target_m.role, Permission.LEDGER_READ)
+    ):
+        raise CompanyNotFoundError("finner ikke selskapet eller du mangler tilgang")
+    require_permission(parent_m.role, Permission.LEDGER_WRITE)
+    for cid in lock_company_ids:
+        await agent_keys.assert_fresh_company_2fa(
+            db, company=locked_companies[cid], user=live_user, session=session
+        )
+    target = locked_companies[target.id]
+    group = await _load_group(db, company=company, group_id=group_id, for_update=True)
+
+    if any(m.member_company_id == target.id for m in group.members):
+        raise DuplicateKonsernMemberError("Selskapet er allerede lagt til i konsernet")
+    if cleaned_role == GroupMemberRole.MOR.value and any(
+        m.role == GroupMemberRole.MOR.value for m in group.members
+    ):
+        raise InvalidKonsernDataError("Konsernet har allerede et morselskap")
+    if cleaned_role == GroupMemberRole.DATTER.value and target.id == company.id:
+        raise InvalidKonsernDataError(
+            "Morselskapet kan ikke legges til som datterselskap i eget konsern"
+        )
+
+    await _ensure_no_ownership_cycle(
+        db,
+        user_id=user_id,
+        group=group,
+        member_company_id=target.id,
+        role=cleaned_role,
+    )
 
     member = CompanyGroupMember(
         company_id=company.id,
@@ -442,13 +582,18 @@ async def add_group_member(
 async def remove_group_member(
     db: AsyncSession, *, company: Company, group_id: int, member_id: int
 ) -> None:
-    await _load_group(db, company=company, group_id=group_id)
+    if member_id < 1 or member_id > _MAX_PG_INT32:
+        raise KonsernMemberNotFoundError("finner ikke konsernselskapet")
+    await _load_group(db, company=company, group_id=group_id, for_update=True)
     member = await db.scalar(
-        select(CompanyGroupMember).where(
+        select(CompanyGroupMember)
+        .where(
             CompanyGroupMember.id == member_id,
             CompanyGroupMember.group_id == group_id,
             CompanyGroupMember.company_id == company.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if member is None:
         raise KonsernMemberNotFoundError("finner ikke konsernselskapet")
@@ -491,13 +636,25 @@ async def create_elimination(
     debit: Decimal = ZERO,
     credit: Decimal = ZERO,
 ) -> IntercompanyElimination:
-    await _load_group(db, company=company, group_id=group_id)
+    await _load_group(db, company=company, group_id=group_id, for_update=True)
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidKonsernDataError("Regnskapsår må være mellom 2000 og 2100")
+    _require_no_nul(account_number, description)
     acc = account_number.strip()
     desc = description.strip()
     if not acc or len(acc) > 32:
         raise InvalidKonsernDataError("Kontonummer må oppgis (maks 32 tegn)")
     if not desc:
         raise InvalidKonsernDataError("Beskrivelse av elimineringen må fylles ut")
+    if (
+        not debit.is_finite()
+        or not credit.is_finite()
+        or debit > MAX_ELIMINATION_AMOUNT
+        or credit > MAX_ELIMINATION_AMOUNT
+    ):
+        raise InvalidKonsernDataError(
+            "Debet og kredit må være endelige beløp innenfor tillatt område"
+        )
     d = _q2(debit)
     c = _q2(credit)
     if d < ZERO or c < ZERO:
@@ -525,13 +682,18 @@ async def create_elimination(
 async def delete_elimination(
     db: AsyncSession, *, company: Company, group_id: int, elimination_id: int
 ) -> None:
-    await _load_group(db, company=company, group_id=group_id)
+    if elimination_id < 1 or elimination_id > _MAX_PG_INT32:
+        raise KonsernEliminationNotFoundError("finner ikke elimineringslinjen")
+    await _load_group(db, company=company, group_id=group_id, for_update=True)
     row = await db.scalar(
-        select(IntercompanyElimination).where(
+        select(IntercompanyElimination)
+        .where(
             IntercompanyElimination.id == elimination_id,
             IntercompanyElimination.group_id == group_id,
             IntercompanyElimination.company_id == company.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise KonsernEliminationNotFoundError("finner ikke elimineringslinjen")
@@ -553,6 +715,8 @@ async def consolidate_group(
     session: UserSession | None = None,
 ) -> ConsolidatedReport:
     """Compute consolidated Resultatregnskap & Balanse across authorized member companies."""
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidKonsernDataError("Regnskapsår må være mellom 2000 og 2100")
     group = await _load_group(db, company=company, group_id=group_id)
     if not group.members:
         raise InvalidKonsernDataError("Konsernet har ingen registrerte selskaper")
@@ -567,212 +731,22 @@ async def consolidate_group(
         not_found_on_missing=False,
         session=session,
     )
-
-    start_date = date(financial_year, 1, 1)
-    end_date = date(financial_year, 12, 31)
-
-    company_result_groups: dict[str, dict[str, tuple[str, Decimal]]] = defaultdict(dict)
-    company_balance_groups: dict[str, dict[str, tuple[str, Decimal]]] = defaultdict(dict)
-    company_undisposed = ZERO
-
-    member_summaries: list[ConsolidatedMemberSummary] = []
-    minority_result_total = ZERO
-    minority_equity_total = ZERO
-
-    for member in group.members:
-        comp = member_companies[member.member_company_id]
-        pf = await ledger_report.for_period(
-            db, company=comp, start_date=start_date, end_date=end_date
-        )
-
-        # Accumulate per-account figures into group buckets.
-        for ln in pf.result_lines:
-            if ln.kind is LineKind.GROUP:
-                bucket = company_result_groups[ln.key]
-                for acc in ln.accounts:
-                    prev_desc, prev_amt = bucket.get(acc.account_number, (acc.description, ZERO))
-                    bucket[acc.account_number] = (prev_desc, _q2(prev_amt + acc.amount))
-
-        for ln in pf.balance_lines:
-            if ln.kind is LineKind.GROUP:
-                if ln.key == _UNDISPOSED.key:
-                    company_undisposed = _q2(company_undisposed + ln.amount)
-                else:
-                    bucket = company_balance_groups[ln.key]
-                    for acc in ln.accounts:
-                        prev_desc, prev_amt = bucket.get(
-                            acc.account_number, (acc.description, ZERO)
-                        )
-                        bucket[acc.account_number] = (prev_desc, _q2(prev_amt + acc.amount))
-
-        driftsinntekter = _line_amount(pf.result_lines, "driftsinntekter")
-        driftsresultat = _line_amount(pf.result_lines, "driftsresultat")
-        arsresultat = _line_amount(pf.result_lines, "arsresultat")
-        sum_eiendeler = _line_amount(pf.balance_lines, "eiendeler")
-        sum_egenkapital = _line_amount(pf.balance_lines, "sum_egenkapital")
-        sum_gjeld = _line_amount(pf.balance_lines, "gjeld")
-
-        minority_frac = (
-            (HUNDRED - member.ownership_percent) / HUNDRED
-            if member.role == GroupMemberRole.DATTER.value
-            else ZERO
-        )
-        min_res = _q2(arsresultat * minority_frac)
-        min_eq = _q2(sum_egenkapital * minority_frac)
-        minority_result_total = _q2(minority_result_total + min_res)
-        minority_equity_total = _q2(minority_equity_total + min_eq)
-
-        member_summaries.append(
-            ConsolidatedMemberSummary(
-                company_id=comp.id,
-                company_name=comp.name,
-                orgnr=comp.orgnr,
-                role=member.role,
-                ownership_percent=member.ownership_percent,
-                driftsinntekter=driftsinntekter,
-                driftsresultat=driftsresultat,
-                arsresultat=arsresultat,
-                sum_eiendeler=sum_eiendeler,
-                sum_egenkapital=sum_egenkapital,
-                sum_gjeld=sum_gjeld,
-                minority_share_result=min_res,
-                minority_share_equity=min_eq,
-            )
-        )
-
-    # Load eliminations for the selected year.
     eliminations = await list_eliminations(
         db, company=company, group_id=group.id, financial_year=financial_year
     )
-    elim_debit_total = _q2(sum((e.debit for e in eliminations), ZERO))
-    elim_credit_total = _q2(sum((e.credit for e in eliminations), ZERO))
-    eliminations_balanced = elim_debit_total == elim_credit_total
-
-    elim_result_groups: dict[str, dict[str, tuple[str, Decimal]]] = defaultdict(dict)
-    elim_balance_groups: dict[str, dict[str, tuple[str, Decimal]]] = defaultdict(dict)
-    elim_undisposed = ZERO
-
-    for e in eliminations:
-        net = _q2(e.debit - e.credit)
-        acc_type = _infer_account_type(e.account_number)
-        grp = group_of(e.account_number, acc_type)
-        signed_amt = _signed(grp, net)
-        if _is_result(grp):
-            elim_undisposed = _q2(elim_undisposed - net)
-            if grp.side is not Side.DISPOSITION:
-                bucket = elim_result_groups[grp.key]
-                prev_desc, prev_amt = bucket.get(e.account_number, (e.description, ZERO))
-                bucket[e.account_number] = (prev_desc, _q2(prev_amt + signed_amt))
-        else:
-            bucket = elim_balance_groups[grp.key]
-            prev_desc, prev_amt = bucket.get(e.account_number, (e.description, ZERO))
-            bucket[e.account_number] = (prev_desc, _q2(prev_amt + signed_amt))
-
-    def _to_account_lists(
-        mapping: dict[str, dict[str, tuple[str, Decimal]]],
-    ) -> dict[str, list[AccountFigure]]:
-        out: dict[str, list[AccountFigure]] = {}
-        for key, acc_map in mapping.items():
-            figs = [
-                AccountFigure(acc_no, desc, amt)
-                for acc_no, (desc, amt) in sorted(acc_map.items())
-                if amt != ZERO
-            ]
-            if figs:
-                out[key] = figs
-        return out
-
-    def _merge_maps(
-        left: dict[str, dict[str, tuple[str, Decimal]]],
-        right: dict[str, dict[str, tuple[str, Decimal]]],
-    ) -> dict[str, dict[str, tuple[str, Decimal]]]:
-        merged: dict[str, dict[str, tuple[str, Decimal]]] = defaultdict(dict)
-        for src in (left, right):
-            for key, acc_map in src.items():
-                for acc_no, (desc, amt) in acc_map.items():
-                    prev_desc, prev_amt = merged[key].get(acc_no, (desc, ZERO))
-                    merged[key][acc_no] = (prev_desc, _q2(prev_amt + amt))
-        return merged
-
-    cons_result_map = _merge_maps(company_result_groups, elim_result_groups)
-    cons_balance_map = _merge_maps(company_balance_groups, elim_balance_groups)
-    cons_undisposed = _q2(company_undisposed + elim_undisposed)
-
-    shown_result = set(company_result_groups) | set(elim_result_groups)
-    shown_balance = set(company_balance_groups) | set(elim_balance_groups)
-    if company_undisposed != ZERO or elim_undisposed != ZERO:
-        shown_balance.add(_UNDISPOSED.key)
-
-    comp_res_lines = _lay_out(
-        _RESULT_LAYOUT, _to_account_lists(company_result_groups), shown_result
-    )
-    elim_res_lines = _lay_out(_RESULT_LAYOUT, _to_account_lists(elim_result_groups), shown_result)
-    cons_res_lines = _lay_out(_RESULT_LAYOUT, _to_account_lists(cons_result_map), shown_result)
-
-    comp_bal_lines = _lay_out(
-        _BALANCE_LAYOUT,
-        _to_account_lists(company_balance_groups),
-        shown_balance,
-        {_UNDISPOSED.key: company_undisposed},
-    )
-    elim_bal_lines = _lay_out(
-        _BALANCE_LAYOUT,
-        _to_account_lists(elim_balance_groups),
-        shown_balance,
-        {_UNDISPOSED.key: elim_undisposed},
-    )
-    cons_bal_lines = _lay_out(
-        _BALANCE_LAYOUT,
-        _to_account_lists(cons_balance_map),
-        shown_balance,
-        {_UNDISPOSED.key: cons_undisposed},
-    )
-
-    def _combine_lines(
-        comp_lines: list[Line], elim_lines: list[Line], cons_lines: list[Line]
-    ) -> tuple[ConsolidatedLine, ...]:
-        e_by_key = {ln.key: ln.amount for ln in elim_lines}
-        c_by_key = {ln.key: ln.amount for ln in comp_lines}
-        return tuple(
-            ConsolidatedLine(
-                key=ln.key,
-                label=ln.label,
-                kind=ln.kind,
-                sum_companies=c_by_key.get(ln.key, ZERO),
-                eliminations=e_by_key.get(ln.key, ZERO),
-                consolidated=ln.amount,
-                accounts=ln.accounts,
-            )
-            for ln in cons_lines
-        )
-
-    combined_result = _combine_lines(comp_res_lines, elim_res_lines, cons_res_lines)
-    combined_balance = _combine_lines(comp_bal_lines, elim_bal_lines, cons_bal_lines)
-
-    cons_result_val = _line_amount(cons_res_lines, "arsresultat")
-    cons_equity_val = _line_amount(cons_bal_lines, "sum_egenkapital")
-
-    return ConsolidatedReport(
-        group_id=group.id,
-        group_name=group.name,
+    return await build_consolidated_report(
+        db,
+        group=group,
+        member_companies=member_companies,
+        eliminations=eliminations,
         financial_year=financial_year,
-        members=tuple(member_summaries),
-        eliminations=tuple(eliminations),
-        elimination_debit_total=elim_debit_total,
-        elimination_credit_total=elim_credit_total,
-        eliminations_balanced=eliminations_balanced,
-        result_lines=combined_result,
-        balance_lines=combined_balance,
-        consolidated_result=cons_result_val,
-        majority_share_result=_q2(cons_result_val - minority_result_total),
-        minority_share_result=minority_result_total,
-        consolidated_equity=cons_equity_val,
-        majority_share_equity=_q2(cons_equity_val - minority_equity_total),
-        minority_share_equity=minority_equity_total,
     )
 
 
 __all__ = [
+    "ConsolidatedLine",
+    "ConsolidatedMemberSummary",
+    "ConsolidatedReport",
     "MellombalanseReport",
     "Rf1321Report",
     "build_rf1321_xml",

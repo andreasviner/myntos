@@ -6,7 +6,6 @@ from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.findings import Finding, feil, merknad
@@ -69,15 +68,7 @@ async def _journal(db: AsyncSession, company: Company, *, create: bool) -> Journ
     return journal
 
 
-async def _company_dimensions(db: AsyncSession, company: Company) -> list[DimensionType]:
-    return list(
-        await db.scalars(
-            select(DimensionType)
-            .where(DimensionType.company_id == company.id)
-            .options(selectinload(DimensionType.values))
-            .order_by(DimensionType.code)
-        )
-    )
+_company_dimensions = dimensions.company_dimensions
 
 
 def _product_name(description: str, code: str) -> str:

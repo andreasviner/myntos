@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import oslo_today, utc_now
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura.errors import InvoiceNotFoundError, NotACustomerError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -26,23 +27,40 @@ from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.country import validate_country_code
-from myntos.domain.ledger.models import Company, CompanyBankAccount, Party, PartyType
+from myntos.domain.ledger.models import (
+    Company,
+    CompanyBankAccount,
+    DimensionType,
+    DimensionValue,
+    Party,
+    PartyType,
+)
 from myntos.domain.ledger.posting import ZERO
 from myntos.storage.base import DocumentStorage
 
-from ._common import LineInput, _assert_draft, _normalize_note, get_document, logger
+from ._common import (
+    _MAX_PG_INT32,
+    LineInput,
+    _assert_draft,
+    _normalize_note,
+    _require_valid_document_pk,
+    get_document,
+    logger,
+)
 from .validation import (
     _build_lines,
+    _clean_optional_buyer_orgnr,
+    _clean_optional_text,
     _clean_reference,
     _snapshot_buyer,
     _snapshot_seller,
-    _validate_currency,
     _validate_document_discount,
     _validate_exchange_rate,
     _validate_issue_date,
-    _validate_language,
     _validate_pdf_style,
     company_pdf_style_of,
+    validate_currency,
+    validate_language,
 )
 
 
@@ -112,7 +130,7 @@ async def create_draft(
         if chosen_party.party_type is not PartyType.KUNDE:
             raise NotACustomerError("en faktura kan bare stiles til en kunde")
 
-    resolved_language = _validate_language(
+    resolved_language = validate_language(
         language
         if language is not None
         else (
@@ -126,7 +144,7 @@ async def create_draft(
         if pdf_style is not None
         else company_pdf_style_of(company).value
     )
-    resolved_currency = _validate_currency(currency_code)
+    resolved_currency = validate_currency(currency_code)
     if (
         inherit_party_reference
         and chosen_party is not None
@@ -154,7 +172,10 @@ async def create_draft(
     )
 
     from myntos.domain.timer import project_dimension
+    from myntos.domain.timer.errors import ProjectNotFoundError
 
+    if project_id is not None and (project_id < 1 or project_id > _MAX_PG_INT32):
+        raise ProjectNotFoundError("finner ikke prosjektet")
     resolved_project, merged_dim_ids = await project_dimension.resolve_project_dimension_ids(
         db,
         company=company,
@@ -183,7 +204,16 @@ async def create_draft(
                 "en aksjemegler- eller annen innskuddskonto kan ikke brukes som "
                 "mottakerkonto på faktura"
             )
-    effective_bank = chosen_bank if chosen_bank is not None else company.primary_bank_account
+    primary_bank = company.primary_bank_account
+    effective_bank = (
+        chosen_bank
+        if chosen_bank is not None
+        else (
+            primary_bank
+            if primary_bank is not None and getattr(primary_bank, "is_invoice_eligible", True)
+            else None
+        )
+    )
     resolved_buyer_country = (
         (chosen_party.country or "NO").strip().upper()
         if chosen_party is not None
@@ -198,7 +228,7 @@ async def create_draft(
         and resolved_buyer_country == "NO"
         and resolved_currency == "NOK"
     )
-    cleaned_payment_ref = (payment_reference or "").strip() or None
+    cleaned_payment_ref = strip_illegal_xml_chars(payment_reference or "").strip() or None
     if payment_reference_auto is None:
         # Automatic KID only defaults on for domestic NOK invoices when the
         # seller bank account declares an active Nets OCR agreement (otherwise
@@ -220,17 +250,21 @@ async def create_draft(
         company_id=company.id,
         document_type=DocumentType.FAKTURA,
         status=InvoiceStatus.UTKAST,
-        buyer_name=(buyer_name or "").strip(),
+        buyer_name=strip_illegal_xml_chars(buyer_name or "").strip(),
         buyer_is_business=buyer_is_business,
         issue_date=chosen_issue_date,
         delivery_date=delivery_date,
-        delivery_place=delivery_place.strip() or None if delivery_place is not None else None,
+        delivery_place=(
+            strip_illegal_xml_chars(delivery_place).strip() or None
+            if delivery_place is not None
+            else None
+        ),
         due_date=due_date or effective_issue_anchor + timedelta(days=DEFAULT_PAYMENT_TERM_DAYS),
         currency_code=resolved_currency,
         exchange_rate=resolved_exchange_rate,
         exchange_rate_date=resolved_exchange_rate_date,
-        buyer_reference=buyer_reference,
-        order_reference=order_reference,
+        buyer_reference=_clean_reference(buyer_reference),
+        order_reference=_clean_reference(order_reference),
         sales_order_reference=_clean_reference(sales_order_reference),
         project_reference=resolved_project_ref,
         project_id=resolved_project.id if resolved_project is not None else None,
@@ -253,10 +287,10 @@ async def create_draft(
     if chosen_party is not None:
         _snapshot_buyer(document, chosen_party)
     else:
-        document.buyer_orgnr = buyer_orgnr
-        document.buyer_address_line = buyer_address_line
-        document.buyer_postal_code = buyer_postal_code
-        document.buyer_city = buyer_city
+        document.buyer_orgnr = _clean_optional_buyer_orgnr(buyer_orgnr)
+        document.buyer_address_line = _clean_optional_text(buyer_address_line)
+        document.buyer_postal_code = _clean_optional_text(buyer_postal_code)
+        document.buyer_city = _clean_optional_text(buyer_city)
         document.buyer_country = resolved_buyer_country
 
     document.lines = built_lines
@@ -276,9 +310,13 @@ async def update_draft(
     party_pk: int | None = None,
     buyer_name: str | None = None,
     buyer_orgnr: str | None = None,
+    clear_buyer_orgnr: bool = False,
     buyer_address_line: str | None = None,
+    clear_buyer_address_line: bool = False,
     buyer_postal_code: str | None = None,
+    clear_buyer_postal_code: bool = False,
     buyer_city: str | None = None,
+    clear_buyer_city: bool = False,
     buyer_country: str | None = None,
     buyer_is_business: bool | None = None,
     issue_date: date | None = None,
@@ -294,6 +332,7 @@ async def update_draft(
     payment_reference: str | None = None,
     payment_reference_auto: bool | None = None,
     bank_account_pk: int | None = None,
+    clear_bank_account: bool = False,
     note: str | None = None,
     reverse_charge: bool | None = None,
     document_discount_rate: Decimal | None = None,
@@ -317,16 +356,22 @@ async def update_draft(
     # Lock the draft row before checking status or calling Norges Bank so two
     # concurrent issue() calls cannot both pass _assert_draft and allocate two
     # invoice numbers / duplicate SALG vouchers.
+    _require_valid_document_pk(document_pk)
     locked = await db.scalar(
         select(SalesDocument)
         .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if locked is None:
         raise InvoiceNotFoundError("finner ikke fakturaen")
-    document = await get_document(db, company=company, document_pk=document_pk)
+    document = await get_document(
+        db, company=company, document_pk=document_pk, populate_existing=True
+    )
     _assert_draft(document)
-    if bank_account_pk is not None:
+    if clear_bank_account:
+        document.bank_account_id = None
+    elif bank_account_pk is not None:
         chosen = await ledger_service.get_bank_account(
             db, company=company, bank_account_pk=bank_account_pk
         )
@@ -345,21 +390,69 @@ async def update_draft(
             raise NotACustomerError("en faktura kan bare stiles til en kunde")
         _snapshot_buyer(document, party)
     elif buyer_name is not None:
+        detaching_party = document.party_id is not None
         document.party = None
         document.party_id = None
-        document.buyer_name = buyer_name.strip()
-        document.buyer_orgnr = buyer_orgnr
-        document.buyer_address_line = buyer_address_line
-        document.buyer_postal_code = buyer_postal_code
-        document.buyer_city = buyer_city
+        document.buyer_name = strip_illegal_xml_chars(buyer_name).strip()
+        if detaching_party:
+            # Switching from a linked customer record to an inline buyer drops
+            # the old party's snapshot so stale orgnr/address/country never leak.
+            document.buyer_orgnr = _clean_optional_buyer_orgnr(buyer_orgnr)
+            document.buyer_address_line = _clean_optional_text(buyer_address_line)
+            document.buyer_postal_code = _clean_optional_text(buyer_postal_code)
+            document.buyer_city = _clean_optional_text(buyer_city)
+            document.buyer_country = (
+                validate_country_code(buyer_country)
+                if (buyer_country is not None and buyer_country.strip())
+                else "NO"
+            )
+        else:
+            if clear_buyer_orgnr:
+                document.buyer_orgnr = None
+            elif buyer_orgnr is not None:
+                document.buyer_orgnr = _clean_optional_buyer_orgnr(buyer_orgnr)
+            if clear_buyer_address_line:
+                document.buyer_address_line = None
+            elif buyer_address_line is not None:
+                document.buyer_address_line = _clean_optional_text(buyer_address_line)
+            if clear_buyer_postal_code:
+                document.buyer_postal_code = None
+            elif buyer_postal_code is not None:
+                document.buyer_postal_code = _clean_optional_text(buyer_postal_code)
+            if clear_buyer_city:
+                document.buyer_city = None
+            elif buyer_city is not None:
+                document.buyer_city = _clean_optional_text(buyer_city)
+            if buyer_country is not None:
+                document.buyer_country = (
+                    validate_country_code(buyer_country) if buyer_country.strip() else "NO"
+                )
+    elif document.party_id is None:
+        if clear_buyer_orgnr:
+            document.buyer_orgnr = None
+        elif buyer_orgnr is not None:
+            document.buyer_orgnr = _clean_optional_buyer_orgnr(buyer_orgnr)
+        if clear_buyer_address_line:
+            document.buyer_address_line = None
+        elif buyer_address_line is not None:
+            document.buyer_address_line = _clean_optional_text(buyer_address_line)
+        if clear_buyer_postal_code:
+            document.buyer_postal_code = None
+        elif buyer_postal_code is not None:
+            document.buyer_postal_code = _clean_optional_text(buyer_postal_code)
+        if clear_buyer_city:
+            document.buyer_city = None
+        elif buyer_city is not None:
+            document.buyer_city = _clean_optional_text(buyer_city)
         if buyer_country is not None:
             document.buyer_country = (
                 validate_country_code(buyer_country) if buyer_country.strip() else "NO"
             )
-    elif buyer_country is not None and document.party_id is None:
-        document.buyer_country = (
-            validate_country_code(buyer_country) if buyer_country.strip() else "NO"
-        )
+    elif document.party is not None and document.party.company_id == company.id:
+        # Refresh linked customer details on save so corrections made in the
+        # party register (e.g. adding a missing orgnr or updated address) reach
+        # existing drafts the same way seller edits do.
+        _snapshot_buyer(document, document.party)
 
     if buyer_is_business is not None:
         document.buyer_is_business = buyer_is_business
@@ -371,12 +464,16 @@ async def update_draft(
         document.delivery_date = None
     elif delivery_date is not None:
         document.delivery_date = delivery_date
-    effective_anchor = document.delivery_date or document.issue_date or today or oslo_today()
+    effective_anchor = (
+        (document.issue_date or today or oslo_today())
+        if document.supplements_document_pk is not None
+        else (document.delivery_date or document.issue_date or today or oslo_today())
+    )
     _snapshot_seller(document, company, on=effective_anchor)
     if clear_delivery_place:
         document.delivery_place = None
     elif delivery_place is not None:
-        document.delivery_place = delivery_place.strip() or None
+        document.delivery_place = strip_illegal_xml_chars(delivery_place).strip() or None
     if clear_due_date:
         document.due_date = None
     elif due_date is not None:
@@ -411,6 +508,10 @@ async def update_draft(
                 await dimension_service.resolve(db, company=company, value_ids=base_dims)
             document.set_dimension_value_ids(base_dims)
         elif project_id is not None:
+            from myntos.domain.timer.errors import ProjectNotFoundError
+
+            if project_id < 1 or project_id > _MAX_PG_INT32:
+                raise ProjectNotFoundError("finner ikke prosjektet")
             if old_project_dim_id is not None and dimension_value_ids is None:
                 base_dims = [d for d in base_dims if d != old_project_dim_id]
             resolved_project, merged_dims = await project_dimension.resolve_project_dimension_ids(
@@ -432,19 +533,58 @@ async def update_draft(
                 document.project_reference = _clean_reference(resolved_project.code)
         else:
             effective_dims = list(base_dims)
+            preserved_proj_dim_id: int | None = None
             if document.project_id is not None:
-                _, effective_dims = await project_dimension.resolve_project_dimension_ids(
+                (
+                    linked_project,
+                    effective_dims,
+                ) = await project_dimension.resolve_project_dimension_ids(
                     db,
                     company=company,
                     project_id=document.project_id,
                     dimension_value_ids=effective_dims,
                     require_active=False,
                 )
-            if effective_dims:
+                if (
+                    linked_project is not None
+                    and not linked_project.active
+                    and linked_project.dimension_value_id is not None
+                ):
+                    preserved_proj_dim_id = linked_project.dimension_value_id
+            if preserved_proj_dim_id is not None:
+                # Preserve an already-linked inactive project's PROSJEKT dimension
+                # while still enforcing full active/unique/type checks on caller choices.
+                if len(set(effective_dims)) != len(effective_dims):
+                    raise dimension_service.InvalidDimensionError(
+                        "den samme verdien er valgt to ganger på én linje"
+                    )
+                if len(effective_dims) > dimension_service.MAX_PER_LINE:
+                    raise dimension_service.InvalidDimensionError(
+                        f"en linje kan ha høyst {dimension_service.MAX_PER_LINE} dimensjoner"
+                    )
+                caller_dims = [d for d in effective_dims if d != preserved_proj_dim_id]
+                resolved_caller = (
+                    await dimension_service.resolve(db, company=company, value_ids=caller_dims)
+                    if caller_dims
+                    else ()
+                )
+                proj_dim_val = await dimension_service.get_value(
+                    db, company=company, value_pk=preserved_proj_dim_id
+                )
+                if any(
+                    val.dimension_type_id == proj_dim_val.dimension_type_id
+                    for val in resolved_caller
+                ):
+                    raise dimension_service.InvalidDimensionError(
+                        f"en linje kan ha bare en verdi for "
+                        f"«{proj_dim_val.dimension_type.description}». Er beløpet delt "
+                        "mellom to, før det som to linjer"
+                    )
+            elif effective_dims:
                 await dimension_service.resolve(db, company=company, value_ids=effective_dims)
             document.set_dimension_value_ids(effective_dims)
     if payment_reference is not None:
-        document.payment_reference = payment_reference.strip() or None
+        document.payment_reference = strip_illegal_xml_chars(payment_reference).strip() or None
         document.payment_reference_auto = False
     if payment_reference_auto is not None:
         document.payment_reference_auto = payment_reference_auto
@@ -455,13 +595,13 @@ async def update_draft(
     if reverse_charge is not None:
         document.reverse_charge = reverse_charge
     if language is not None:
-        document.language = _validate_language(language)
+        document.language = validate_language(language)
     if pdf_style is not None:
         document.pdf_style = _validate_pdf_style(pdf_style)
 
     previous_currency = document.currency_code
     if currency_code is not None:
-        document.currency_code = _validate_currency(currency_code)
+        document.currency_code = validate_currency(currency_code)
     if document.currency_code == "NOK":
         document.exchange_rate = Decimal("1")
         document.exchange_rate_date = None
@@ -478,7 +618,7 @@ async def update_draft(
         document.exchange_rate_date = None
     elif clear_exchange_rate_date:
         document.exchange_rate_date = None
-    elif exchange_rate_date is not None:
+    elif exchange_rate_date is not None and document.exchange_rate is not None:
         document.exchange_rate_date = exchange_rate_date
 
     next_lines: list[SalesDocumentLine] = list(document.lines)
@@ -531,14 +671,18 @@ async def delete_draft(
     # Lock the draft row before checking status or calling Norges Bank so two
     # concurrent issue() calls cannot both pass _assert_draft and allocate two
     # invoice numbers / duplicate SALG vouchers.
+    _require_valid_document_pk(document_pk)
     locked = await db.scalar(
         select(SalesDocument)
         .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if locked is None:
         raise InvoiceNotFoundError("finner ikke fakturaen")
-    document = await get_document(db, company=company, document_pk=document_pk)
+    document = await get_document(
+        db, company=company, document_pk=document_pk, populate_existing=True
+    )
     _assert_draft(document)
     attachment_keys = list(
         await db.scalars(
@@ -550,6 +694,7 @@ async def delete_draft(
     )
     # Restore any quote that was converted into this draft so deleting an
     # unissued draft never leaves the source quote stuck in status 'fakturert'.
+    from myntos.domain.identity import pitr_ledger
     from myntos.domain.tilbud.models import Quote, QuoteStatus
 
     linked_quotes = list(
@@ -559,7 +704,9 @@ async def delete_draft(
                 Quote.company_id == company.id,
                 Quote.converted_invoice_id == document.id,
             )
+            .order_by(Quote.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     for linked_quote in linked_quotes:
@@ -570,14 +717,28 @@ async def delete_draft(
             )
             linked_quote.updated_at = utc_now()
 
+    # Explicitly release any project time entries or rebill outlays linked to
+    # this draft so both ``invoiced_document_id`` and ``invoiced_at`` are
+    # cleared cleanly (DB ``ON DELETE SET NULL`` clears only the FK column and
+    # leaves stale ``invoiced_at`` timestamps behind).
+    from myntos.domain.timer.entries import release_entries_for_credited_invoice
+
+    await release_entries_for_credited_invoice(db, company_id=company.id, document_id=document.id)
+
     await db.delete(document)
     await db.flush()
-    if storage is not None:
-        for key in attachment_keys:
-            try:
-                await storage.delete(key)
-            except Exception:  # pragma: no cover - best-effort draft blob cleanup
-                logger.exception("Could not delete draft invoice attachment blob %s", key)
+    if storage is not None and attachment_keys:
+        bound_storage = storage
+        keys_to_delete = tuple(attachment_keys)
+
+        async def _delete_draft_blobs() -> None:
+            for key in keys_to_delete:
+                try:
+                    await bound_storage.delete(key)
+                except Exception:  # pragma: no cover - best-effort draft blob cleanup
+                    logger.exception("Could not delete draft invoice attachment blob %s", key)
+
+        pitr_ledger.schedule_post_commit(db, _delete_draft_blobs)
 
 
 async def copy_as_draft(
@@ -613,7 +774,10 @@ async def copy_as_draft(
     active_bank_account_pk = (
         source.bank_account_id
         if source.bank_account_id is not None
-        and any(acc.id == source.bank_account_id for acc in company.bank_accounts)
+        and any(
+            acc.id == source.bank_account_id and getattr(acc, "is_invoice_eligible", True)
+            for acc in company.bank_accounts
+        )
         else None
     )
 
@@ -629,6 +793,28 @@ async def copy_as_draft(
         )
         for line in source.lines
     ]
+
+    source_project_active = source.project is not None and source.project.active
+    raw_dim_ids = source.get_dimension_value_ids()
+    if source.project is not None and not source_project_active:
+        inactive_proj_dim = source.project.dimension_value_id
+        if inactive_proj_dim is not None:
+            raw_dim_ids = [dim_id for dim_id in raw_dim_ids if dim_id != inactive_proj_dim]
+    active_dim_ids: list[int] = []
+    if raw_dim_ids:
+        active_set = set(
+            await db.scalars(
+                select(DimensionValue.id)
+                .join(DimensionType, DimensionType.id == DimensionValue.dimension_type_id)
+                .where(
+                    DimensionType.company_id == company.id,
+                    DimensionType.is_active.is_(True),
+                    DimensionValue.is_active.is_(True),
+                    DimensionValue.id.in_(raw_dim_ids),
+                )
+            )
+        )
+        active_dim_ids = [dim_id for dim_id in raw_dim_ids if dim_id in active_set]
 
     return await create_draft(
         db,
@@ -648,12 +834,8 @@ async def copy_as_draft(
         order_reference=source.order_reference,
         sales_order_reference=source.sales_order_reference,
         project_reference=source.project_reference,
-        project_id=(
-            source.project_id if source.project is not None and source.project.active else None
-        ),
-        dimension_value_ids=source.get_dimension_value_ids()
-        if source.project_id is None or (source.project is not None and source.project.active)
-        else (),
+        project_id=source.project_id if source_project_active else None,
+        dimension_value_ids=active_dim_ids,
         payment_reference=None,
         payment_reference_auto=False if not source.payment_reference_auto else None,
         bank_account_pk=active_bank_account_pk,

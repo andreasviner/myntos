@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LANG_STORAGE_KEY } from './i18n';
-import { callbackErrorMessage } from './providers';
+import { CALLBACK_ERRORS, CALLBACK_ERRORS_EN, callbackErrorMessage } from './providers';
 
 function stubLang(lang: 'nb' | 'en'): void {
   const store = new Map<string, string>([[LANG_STORAGE_KEY, lang]]);
@@ -23,10 +23,16 @@ describe('callbackErrorMessage', () => {
     stubLang('nb');
     expect(callbackErrorMessage('innlogging_avbrutt')).toBe('Innloggingen ble avbrutt.');
     expect(callbackErrorMessage('bankid_account')).toContain('BankID');
+    expect(callbackErrorMessage('email_already_registered')).toContain('e-postadressen');
 
     stubLang('en');
     expect(callbackErrorMessage('innlogging_avbrutt')).toBe('Sign-in was cancelled.');
     expect(callbackErrorMessage('account_disabled')).toBe('This account is disabled.');
+    expect(callbackErrorMessage('email_already_registered')).toContain('email address');
+  });
+
+  it('keeps 100% key parity between Norwegian and English callback error dictionaries', () => {
+    expect(Object.keys(CALLBACK_ERRORS_EN).sort()).toEqual(Object.keys(CALLBACK_ERRORS).sort());
   });
 
   it('returns undefined for unknown and Object.prototype keys', () => {

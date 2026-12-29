@@ -24,17 +24,17 @@ bank statement.
 
 ## Before they start
 
-- Posting settlement vouchers requires «Medlem», «Administrator», or «Eier».
+- Posting settlement vouchers requires «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - Download the settlement CSV report from your Vipps MobilePay portal, Stripe
   Dashboard, or Klarna Merchant Portal before opening `/oppgjor/`.
 
 ## Steps
 
-1. Open `https://myntos.no/oppgjor/` from the «Mer» menu («Oppgjør og
-   kasseoppgjør»).
+1. Open «Mer» in the top menu → «Oppgjør og Z-rapport»
+   (`https://myntos.no/oppgjor/`).
 2. Upload your settlement CSV file and choose the provider («Automatisk
-   gjenkjenning (Vipps / Stripe / Klarna)», «Vipps MobilePay», «Stripe», or
-   «Klarna»).
+   gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)», «Vipps
+   MobilePay», «Stripe», or «Klarna»).
 3. Check the posting settings:
    - «MVA-kode for salg» (usually `3` for 25 % domestic sales, or the rate that
      matches what you sold).

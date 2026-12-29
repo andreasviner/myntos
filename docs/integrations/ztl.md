@@ -132,7 +132,7 @@ scopes are pinned per environment and never mixed:
 | Onboarding base | `https://welcome.sandbox.ztlpay-test.io` | `https://welcome.ztlpay.io` |
 | OIDC token URL | `https://oidc.sandbox.ztlpay-test.io/v2/connect/token` | `https://oidc.ztlpay.io/v2/connect/token` |
 | OAuth2 scope | `api://ac0d1aea-5e3a-463f-9dd1-194898ee5820/.default` | `api://1f115cad-5576-4db9-a7f9-8921c47a86e4/.default` |
-| Env vars | `ZTL_TEST_PARTNER_ID`, `ZTL_TEST_CLIENT_ID`, `ZTL_TEST_SECRET`, `ZTL_TEST_SECRET_KEY_ID` | `ZTL_PARTNER_ID`, `ZTL_CLIENT_ID`, `ZTL_SECRET`, `ZTL_SECRET_KEY_ID` |
+| Env vars | `ZTL_TEST_PARTNER_ID`, `ZTL_TEST_CLIENT_ID`, `ZTL_TEST_SECRET`, `ZTL_TEST_SECRET_KEY_ID` | `ZTL_PARTNER_ID`, `ZTL_CLIENT_ID`, `ZTL_CLIENT_SECRET` (legacy alias `ZTL_SECRET`), `ZTL_SECRET_KEY_ID` |
 
 Webhooks are configured separately with `ZTL_WEBHOOK_SIGNING_SECRET` (required
 to enable `POST /api/v1/webhooks/ztl`), `ZTL_WEBHOOK_URL`, and optional

@@ -6,7 +6,8 @@
  */
 
 import type { TimeEntry, TimeProject } from './api';
-import { isEnglish } from './i18n';
+import { currentLocale, isEnglish } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
 
 export const SECONDS_PER_MINUTE = 60;
 export const SECONDS_PER_HOUR = 3600;
@@ -48,16 +49,22 @@ export interface BudgetProgress {
   remaining: number;
 }
 
-/** Parse a backend decimal string (e.g. "7.50") to exact integer hundredths. */
+/**
+ * Parse a backend decimal string (e.g. "7.50" or PostgreSQL-padded "7.5000")
+ * into exact integer hundredths, normalizing `-0` to `0`.
+ */
 export function toHundredths(value: string | null | undefined): number | null {
   if (value === null || value === undefined) return null;
   const cleaned = value.trim().replace(/\s+/g, '').replace(',', '.');
-  if (!/^-?\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
+  if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null;
   const negative = cleaned.startsWith('-');
   const unsigned = negative ? cleaned.slice(1) : cleaned;
-  const [wholePart, fracPart = ''] = unsigned.split('.');
-  const cents = Number(wholePart) * 100 + Number(fracPart.padEnd(2, '0'));
-  return negative ? -cents : cents;
+  const [wholePart, rawFrac = ''] = unsigned.split('.');
+  const trimmedFrac = rawFrac.replace(/0+$/, '');
+  if (trimmedFrac.length > 2) return null;
+  const cents = Number(wholePart) * 100 + Number(trimmedFrac.padEnd(2, '0'));
+  if (!Number.isSafeInteger(cents)) return null;
+  return negative && cents !== 0 ? -cents : cents;
 }
 
 /** Format integer hundredths back to a canonical dot-decimal string ("123.45"). */
@@ -193,7 +200,8 @@ export function budgetProgress(
       : durationSecondsFromHours(totalHours);
   if (totalSeconds === null || budgetSeconds === null || budgetSeconds <= 0) return null;
   const rawPercent = Math.round((totalSeconds / budgetSeconds) * 1000) / 10;
-  const remainingHours = Math.round(((budgetSeconds - totalSeconds) / SECONDS_PER_HOUR) * 100) / 100;
+  const rawRemaining = Math.round(((budgetSeconds - totalSeconds) / SECONDS_PER_HOUR) * 100) / 100;
+  const remainingHours = rawRemaining === 0 ? 0 : rawRemaining;
   return {
     percent: rawPercent,
     clampedPercent: Math.min(100, Math.max(0, rawPercent)),
@@ -202,11 +210,11 @@ export function budgetProgress(
   };
 }
 
-/** Format a decimal hour string in Norwegian locale ("7.50" -> "7,50 t"). */
+/** Format a decimal hour string in the active locale ("7.50" -> "7,50 t" / "7.50 t"). */
 export function formatHours(hours: string): string {
   const hundredths = toHundredths(hours);
   if (hundredths === null) return `${hours} t`;
-  const formatted = (hundredths / 100).toLocaleString('nb-NO', {
+  const formatted = (hundredths / 100).toLocaleString(currentLocale(), {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
@@ -215,15 +223,32 @@ export function formatHours(hours: string): string {
 
 /**
  * Compute re-invoiced net NOK amount from cost and markup percentage using
- * scaled integer arithmetic so preview totals match backend Decimal rounding.
+ * exact BigInt scaled arithmetic so preview totals match backend Decimal rounding.
  */
 export function computeRebillPreview(costAmount: string, markupPercent: string): string | null {
-  const costOre = toHundredths(costAmount);
-  const markupBp = toHundredths(markupPercent || '0');
+  const normCost = parseNorwegianAmount(costAmount, {
+    decimals: 2,
+    emptyAsZero: false,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
+  const markupTrim = markupPercent.trim();
+  const normMarkup =
+    markupTrim === ''
+      ? '0'
+      : parseNorwegianAmount(markupTrim, {
+          decimals: 2,
+          emptyAsZero: false,
+          allowThousandsDot: false,
+          stripCurrency: false,
+        });
+  const costOre = toHundredths(normCost);
+  const markupBp = toHundredths(normMarkup);
   if (costOre === null || costOre <= 0 || markupBp === null || markupBp < 0) return null;
-  // costOre * (10000 + markupBp) / 10000, half-up.
-  const scaled = costOre * (10000 + markupBp);
-  const roundedOre = Math.floor((scaled + 5000) / 10000);
+  // costOre * (10000 + markupBp) / 10000, half-up in BigInt.
+  const scaled = BigInt(costOre) * BigInt(10000 + markupBp);
+  const roundedOre = Number((scaled + 5000n) / 10000n);
+  if (!Number.isSafeInteger(roundedOre)) return null;
   return fromHundredths(roundedOre);
 }
 

@@ -24,9 +24,10 @@ import enum
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger.chart import (
     IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
@@ -92,7 +93,14 @@ _TAX_ON_VAT_LINE = frozenset({"14", "15"})
 _ANALYSIS_STATUSES = frozenset({"Active", "Closed", "Observation", "Passive"})
 _CENT = Decimal("0.01")
 _IBAN_RE = re.compile(r"^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$")
-_PERSONAL_ID_RE = re.compile(r"^\d{11}$")
+_PERSONAL_ID_RE = re.compile(r"^\d{11}$", re.ASCII)
+
+
+def _xml_clean(value: str | None) -> str:
+    """Match ``saft.export``'s XML 1.0 sanitization so control-only keys are caught as empty."""
+    if value is None:
+        return ""
+    return strip_illegal_xml_chars(value).strip()
 
 
 class Severity(enum.StrEnum):
@@ -110,11 +118,16 @@ class Finding:
 
 
 def _too_long(kind: str, value: str | None) -> bool:
-    return value is not None and len(value.strip()) > _LIMITS[kind]
+    return value is not None and len(_xml_clean(value)) > _LIMITS[kind]
 
 
 def _has_excess_decimals(amount: Decimal) -> bool:
-    return amount != amount.quantize(_CENT)
+    if not amount.is_finite():
+        return True
+    try:
+        return amount != amount.quantize(_CENT)
+    except InvalidOperation:
+        return True
 
 
 def _valid_iban(iban: str) -> bool:
@@ -166,7 +179,7 @@ def check(audit: AuditFile) -> list[Finding]:
             f"({audit.start:%d.%m.%Y} til {audit.end:%d.%m.%Y}).",
         )
 
-    if not audit.company.orgnr or not audit.company.orgnr.strip():
+    if not _xml_clean(audit.company.orgnr):
         feil(
             "ugyldig_orgnr",
             "SAF-T Financial XML krever et 9-sifret organisasjonsnummer. "
@@ -177,7 +190,7 @@ def check(audit: AuditFile) -> list[Finding]:
             "ugyldig_orgnr",
             "Selskapets organisasjonsnummer er for langt for SAF-T.",
         )
-    if not audit.company.name.strip() or _too_long("Name", audit.company.name):
+    if not _xml_clean(audit.company.name) or _too_long("Name", audit.company.name):
         feil(
             "for_langt_selskapsnavn",
             "Selskapsnavnet mangler eller er lengre enn 256 tegn.",
@@ -207,7 +220,7 @@ def check(audit: AuditFile) -> list[Finding]:
     check_address(audit.company.address, audit.company.name or "selskapet")
 
     # --- Master data ----------------------------------------------------------
-    account_counts = Counter(account.account_id.strip() for account in audit.accounts)
+    account_counts = Counter(_xml_clean(account.account_id) for account in audit.accounts)
     for account_id, count in account_counts.items():
         if not account_id:
             feil("tom_konto", "En konto i kontoplanen mangler kontonummer.")
@@ -216,14 +229,14 @@ def check(audit: AuditFile) -> list[Finding]:
                 "dobbel_konto",
                 f"Konto {account_id} finnes {count} ganger i kontoplanen.",
             )
-    account_by_id = {account.account_id.strip(): account for account in audit.accounts}
+    account_by_id = {_xml_clean(account.account_id): account for account in audit.accounts}
     account_ids = {aid for aid in account_by_id if aid}
 
     for raw_bank in audit.company.bank_accounts:
         bank = normalize_bank_account(raw_bank)
-        number = (bank.account_number or "").strip()
-        iban = "".join((bank.iban or "").split()).upper()
-        bic = "".join((bank.bic or "").split()).upper() if bank.bic is not None else None
+        number = _xml_clean(bank.account_number)
+        iban = "".join(_xml_clean(bank.iban).split()).upper()
+        bic = "".join(_xml_clean(bank.bic).split()).upper() if bank.bic is not None else None
         if _too_long("BankAccountNumber", number) or _too_long("BankAccountName", bank.name):
             feil(
                 "for_lang_bankkonto",
@@ -233,20 +246,14 @@ def check(audit: AuditFile) -> list[Finding]:
             feil("ugyldig_iban", f"IBAN-nummeret {iban} er ugyldig.")
         if _too_long("BIC", bic):
             feil("for_lang_bankkonto", f"BIC-koden {bic} er lengre enn 18 tegn.")
-        if (
-            bank.currency_code is not None
-            and bank.currency_code.strip()
-            and bank.currency_code.strip().upper() not in codes.ISO_CURRENCY_CODES
-        ):
+        bank_currency = _xml_clean(bank.currency_code).upper()
+        if bank_currency and bank_currency not in codes.ISO_CURRENCY_CODES:
             feil(
                 "ugyldig_valutakode",
                 f"Valutakoden «{bank.currency_code}» på bankkontoen er ugyldig (ISO 4217).",
             )
-        if (
-            bank.gl_account_id is not None
-            and bank.gl_account_id.strip()
-            and bank.gl_account_id.strip() not in account_ids
-        ):
+        bank_gl = _xml_clean(bank.gl_account_id)
+        if bank_gl and bank_gl not in account_ids:
             feil(
                 "ukjent_bankkonto_gl",
                 f"Bankkontoen peker til hovedbokskonto {bank.gl_account_id}, "
@@ -261,6 +268,11 @@ def check(audit: AuditFile) -> list[Finding]:
             "kjenner til, så kontoenes næringsspesifikasjonskoder er ikke kontrollert mot den.",
         )
     for account in audit.accounts:
+        if _has_excess_decimals(account.opening.net) or _has_excess_decimals(account.closing.net):
+            feil(
+                "ugyldig_desimalpresisjon",
+                f"Konto {account.account_id} har saldo med mer enn to desimaler.",
+            )
         if _too_long("AccountID", account.account_id):
             feil("for_lang_konto", f"Kontonummeret {account.account_id} er for langt for SAF-T.")
         if _too_long("AccountDescription", account.description):
@@ -302,7 +314,7 @@ def check(audit: AuditFile) -> list[Finding]:
 
     party_ids: dict[PartyKind, set[str]] = {PartyKind.CUSTOMER: set(), PartyKind.SUPPLIER: set()}
     party_counts: Counter[tuple[PartyKind, str]] = Counter(
-        (party.kind, party.party_id.strip()) for party in audit.parties
+        (party.kind, _xml_clean(party.party_id)) for party in audit.parties
     )
     for (kind, pid), count in party_counts.items():
         label = "Kunde" if kind is PartyKind.CUSTOMER else "Leverandør"
@@ -313,7 +325,7 @@ def check(audit: AuditFile) -> list[Finding]:
 
     party_balance_accounts: dict[tuple[PartyKind, str], set[str]] = {}
     for party in audit.parties:
-        pid = party.party_id.strip()
+        pid = _xml_clean(party.party_id)
         if pid:
             party_ids[party.kind].add(pid)
         if _too_long("CustomerID/SupplierID", pid):
@@ -332,7 +344,12 @@ def check(audit: AuditFile) -> list[Finding]:
 
         seen_bal_accounts: set[str] = set()
         for bal in party.all_balance_accounts:
-            bal_id = bal.account_id.strip()
+            bal_id = _xml_clean(bal.account_id)
+            if _has_excess_decimals(bal.opening.net) or _has_excess_decimals(bal.closing.net):
+                feil(
+                    "ugyldig_desimalpresisjon",
+                    f"{party.name} ({pid}) på konto {bal_id} har saldo med mer enn to desimaler.",
+                )
             if bal_id in seen_bal_accounts:
                 feil(
                     "dobbel_reskontrokonto",
@@ -347,11 +364,11 @@ def check(audit: AuditFile) -> list[Finding]:
         party_balance_accounts[(party.kind, pid)] = seen_bal_accounts
 
     standard = codes.standard_tax_codes()
-    tax_codes = {rate.code.strip() for rate in audit.tax_rates if rate.code.strip()}
+    tax_codes = {_xml_clean(rate.code) for rate in audit.tax_rates if _xml_clean(rate.code)}
     rates_by_code: dict[str, list[TaxRatePeriod]] = defaultdict(list)
     for rate in audit.tax_rates:
-        tcode = rate.code.strip()
-        std_code = rate.standard_tax_code.strip()
+        tcode = _xml_clean(rate.code)
+        std_code = _xml_clean(rate.standard_tax_code)
         if not tcode:
             feil("tom_mvakode", "En rad i mva-tabellen mangler mva-kode.")
             continue
@@ -396,7 +413,7 @@ def check(audit: AuditFile) -> list[Finding]:
             )
 
     analysis_counts = Counter(
-        (v.analysis_type.strip(), v.analysis_id.strip()) for v in audit.analysis_values
+        (_xml_clean(v.analysis_type), _xml_clean(v.analysis_id)) for v in audit.analysis_values
     )
     for (atype, aid), count in analysis_counts.items():
         if not atype or not aid:
@@ -430,14 +447,14 @@ def check(audit: AuditFile) -> list[Finding]:
                 f"«{value.status}».",
             )
 
-    owner_counts = Counter(owner.owner_id.strip() for owner in audit.owners)
+    owner_counts = Counter(_xml_clean(owner.owner_id) for owner in audit.owners)
     for owner_id, count in owner_counts.items():
         if not owner_id:
             feil("tom_eierid", "En eier i eieroversikten mangler Eier-ID (OwnerID).")
         elif count > 1:
             feil("dobbel_eierid", f"Eier-ID {owner_id} finnes {count} ganger i eieroversikten.")
     for owner in audit.owners:
-        oid = owner.owner_id.strip()
+        oid = _xml_clean(owner.owner_id)
         if _too_long("OwnerID", oid):
             feil(
                 "for_lang_eierid",
@@ -465,7 +482,7 @@ def check(audit: AuditFile) -> list[Finding]:
             )
 
     # --- Entries ---------------------------------------------------------------
-    journal_counts = Counter(journal.journal_id.strip() for journal in audit.journals)
+    journal_counts = Counter(_xml_clean(journal.journal_id) for journal in audit.journals)
     for journal_id, count in journal_counts.items():
         if not journal_id:
             feil("tom_journal", "En journal mangler JournalID.")
@@ -474,7 +491,7 @@ def check(audit: AuditFile) -> list[Finding]:
 
     # XSD KeyTransactionReference requires TransactionID to be unique across ALL
     # journals in the file, not only within a single journal.
-    global_tx_counts = Counter(entry.transaction_id.strip() for entry in audit.entries)
+    global_tx_counts = Counter(_xml_clean(entry.transaction_id) for entry in audit.entries)
     for transaction_id, count in global_tx_counts.items():
         if not transaction_id:
             feil("tomt_bilagsnummer", "Et bilag mangler TransactionID.")
@@ -550,15 +567,15 @@ def check(audit: AuditFile) -> list[Finding]:
                     "bilag_i_ubalanse",
                     f"{name} går ikke i null: debet {debit} mot kredit {credit}.",
                 )
-            records = Counter(line.record_id.strip() for line in entry.lines)
+            records = Counter(_xml_clean(line.record_id) for line in entry.lines)
             if "" in records:
                 feil("tom_linjeid", f"{name} har en linje uten linjenummer (RecordID).")
             if any(count > 1 for rid, count in records.items() if rid):
                 feil("dobbel_linje", f"{name} har to linjer med samme linjenummer.")
 
             for line in entry.lines:
-                rid = line.record_id.strip()
-                acc_id = line.account_id.strip()
+                rid = _xml_clean(line.record_id)
+                acc_id = _xml_clean(line.account_id)
                 where = f"{name}, linje {rid}"
                 if _too_long("RecordID", rid):
                     feil("for_lang_linje", f"{where}: linjenummeret er for langt for SAF-T.")
@@ -579,6 +596,11 @@ def check(audit: AuditFile) -> list[Finding]:
                         "ugyldig_desimalpresisjon",
                         f"{where} har beløp med mer enn to desimaler.",
                     )
+                if line.currency_amount is not None and _has_excess_decimals(line.currency_amount):
+                    feil(
+                        "ugyldig_desimalpresisjon",
+                        f"{where} har valutabeløp med mer enn to desimaler.",
+                    )
                 if line.currency_code and (
                     line.currency_code.strip().upper() not in codes.ISO_CURRENCY_CODES
                 ):
@@ -597,12 +619,8 @@ def check(audit: AuditFile) -> list[Finding]:
                         "ukjent_konto",
                         f"{where} er ført på konto {acc_id}, som ikke er i kontoplanen.",
                     )
-                cid = line.customer_id.strip() if line.customer_id is not None else None
-                sid = line.supplier_id.strip() if line.supplier_id is not None else None
-                if cid == "":
-                    cid = None
-                if sid == "":
-                    sid = None
+                cid = _xml_clean(line.customer_id) or None
+                sid = _xml_clean(line.supplier_id) or None
                 if cid is not None and sid is not None:
                     feil(
                         "baade_kunde_og_leverandor",
@@ -651,8 +669,8 @@ def check(audit: AuditFile) -> list[Finding]:
                 analysis_totals: dict[str, Decimal] = defaultdict(lambda: ZERO)
                 line_amount = max(line.debit, line.credit)
                 for allocation in line.analysis:
-                    an_type = allocation.analysis_type.strip()
-                    an_id = allocation.analysis_id.strip()
+                    an_type = _xml_clean(allocation.analysis_type)
+                    an_id = _xml_clean(allocation.analysis_id)
                     if (an_type, an_id) not in analysis_pairs:
                         feil(
                             "ukjent_dimensjon",
@@ -713,7 +731,7 @@ def check(audit: AuditFile) -> list[Finding]:
                         "ugyldig_desimalpresisjon",
                         f"{where} har mva-beløp med mer enn to desimaler.",
                     )
-                tax_code_clean = line.tax.code.strip()
+                tax_code_clean = _xml_clean(line.tax.code)
                 if tax_code_clean not in tax_codes:
                     feil(
                         "ukjent_mvakode",
@@ -752,7 +770,7 @@ def check(audit: AuditFile) -> list[Finding]:
             f"Utgående saldobalanse for {audit.year} går ikke i null (differanse {closing}).",
         )
     for account in audit.accounts:
-        acc_id = account.account_id.strip()
+        acc_id = _xml_clean(account.account_id)
         expected_closing = account.opening.net + gl_movements.get(acc_id, ZERO)
         if expected_closing != account.closing.net:
             feil(
@@ -763,9 +781,9 @@ def check(audit: AuditFile) -> list[Finding]:
 
     subledger_closing_by_account: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for party in audit.parties:
-        pid = party.party_id.strip()
+        pid = _xml_clean(party.party_id)
         for bal in party.all_balance_accounts:
-            bal_id = bal.account_id.strip()
+            bal_id = _xml_clean(bal.account_id)
             expected_party_closing = bal.opening.net + party_movements.get(
                 (party.kind, pid, bal_id), ZERO
             )

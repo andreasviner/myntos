@@ -22,7 +22,7 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
 
 ## Before they start
 
-- Role «Medlem», «Administrator» or «Eier». A «Leser» sees «Du har lesetilgang»
+- Role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» or «Revisor» sees «Du har lesetilgang»
   and can inspect balances and download PDFs without changing stock.
 - Register stock items under «Produktregister» (`/produkter/`) and suppliers
   under «Kunder og leverandører» (`/parter/`).
@@ -51,7 +51,7 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
    **Innkjøpsordre** PDF and «Marker sendt» once sent to the supplier.
 3. When goods arrive, press «Registrer varemottak», check the received
    quantities and unit costs, and press «Bekreft varemottak». Myntos updates
-   order status («Delvis mottatt» or «Innboks») and creates `Varemottak` stock
+   order status («Delvis mottatt» or «Mottatt») and creates `Varemottak` stock
    movements automatically.
 
 ## Steps: run stocktaking (varetelling) and post 1460 / 4300
@@ -80,7 +80,7 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang» | Their role is «Leser» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
+| «Du har lesetilgang» | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
 | «Perioden … er låst» on stocktaking | «Telledato» is inside a locked accounting month | Unlock the month under «Periodelås» or pick an open date |
 | «Telleavviket for de talte varene er …» | Account `1460` holds stock not matching the counted items in the stock module | Verify whether all stock is registered in «Lager» before confirming reconciliation of `1460` |
 | «Ikke nok beholdning på …» | Transfer exceeds live stock at source warehouse | Check live stock or register incoming goods first |

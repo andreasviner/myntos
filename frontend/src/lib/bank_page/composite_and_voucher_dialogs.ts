@@ -4,6 +4,7 @@ import {
   listUnmatchedBankVouchers,
   matchMultipleVouchersToBankLine,
   type BankLine,
+  type CompanyCatalogue,
   type CompositeFromBankLineItemPayload,
   type UnmatchedBankVoucher,
 } from '../api';
@@ -17,20 +18,28 @@ import {
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
-import { narrowTaxSelect } from '../taxcodes';
+import { isVatActiveOn } from '../oppgjor';
+import {
+  NON_DEDUCTIBLE_REVERSE_CHARGE_CODES,
+  fillTaxSelect,
+  narrowTaxSelect,
+} from '../taxcodes';
 import {
   describe,
   findEntryType,
+  getCatalogueForDate,
+  lockLineAction,
+  mayWrite,
   message,
   node,
   populateGroupedTypeSelect,
   populatePartySelect,
-  populateTaxSelectWithDefault,
   proposedDescription,
   readDimensionPickers,
   renderDimensionPickers,
   signed,
   signedFromDecimal,
+  unlockLineAction,
   type BankPageContext,
 } from './state';
 import { isSubledgerSettlementType } from './subledger_settlement';
@@ -52,13 +61,53 @@ export function createCompositeAndVoucherDialogs(
   const compositePartyEl = el<HTMLSelectElement>('#composite-party');
 
   let compositeLine: BankLine | null = null;
+  let compositeCatalogue: CompanyCatalogue | null = null;
+  let compositeVatActive = false;
+  let compositeOpenSeq = 0;
+
+  function fillCompositeRowTaxSelect(
+    taxSelect: HTMLSelectElement,
+    typeCode: string,
+    keepSelected: boolean,
+  ): void {
+    const prev = taxSelect.value;
+    const rawCodes = (compositeCatalogue ?? ctx.catalogue)?.tax_codes ?? [];
+    const codes =
+      !compositeVatActive && ((compositeCatalogue ?? ctx.catalogue)?.vat_registered ?? false)
+        ? rawCodes.filter(
+            (code) =>
+              code.code === '0' ||
+              (ctx.company.orgnr !== null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code.code)),
+          )
+        : rawCodes;
+    fillTaxSelect(taxSelect, codes.length > 0 ? codes : rawCodes);
+    const fallback = node('option', t('Standard for kategorien', 'Default for category'));
+    fallback.value = '';
+    taxSelect.prepend(fallback);
+    const activeCat = compositeCatalogue ?? ctx.catalogue;
+    const entry =
+      activeCat?.types.find((item) => item.code === typeCode) ?? findEntryType(ctx, typeCode);
+    const noVatOnly = isSubledgerSettlementType(typeCode);
+    narrowTaxSelect(taxSelect, entry?.books_as ?? null, noVatOnly);
+    const hasVisibleOption = (val: string): boolean =>
+      val === '' || Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === val);
+    if (noVatOnly) {
+      taxSelect.value = prev === '0' ? '0' : '';
+    } else if (keepSelected && hasVisibleOption(prev)) {
+      taxSelect.value = prev;
+    } else {
+      taxSelect.value = '';
+    }
+  }
 
   function updateCompositeTally(): void {
     if (compositeLine === null) return;
     const rows = Array.from(compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row'));
     const inputs = rows.map((row) => {
       const typeCode = row.querySelector<HTMLSelectElement>('.comp-type')?.value ?? '';
-      const entry = findEntryType(ctx, typeCode);
+      const activeCat = compositeCatalogue ?? ctx.catalogue;
+    const entry =
+      activeCat?.types.find((item) => item.code === typeCode) ?? findEntryType(ctx, typeCode);
       const amount = row.querySelector<HTMLInputElement>('.comp-amount')?.value ?? '';
       return { direction: entry?.direction ?? null, grossAmount: amount };
     });
@@ -101,20 +150,10 @@ export function createCompositeAndVoucherDialogs(
 
     const taxField = node('label', undefined, 'field');
     const taxSelect = node('select', undefined, 'comp-tax');
-    populateTaxSelectWithDefault(
-      ctx,
-      taxSelect,
-      t('Standard for kategorien', 'Default for category'),
-    );
     const syncTax = (): void => {
-      const entry = findEntryType(ctx, typeSelect.value);
-      const noVatOnly = isSubledgerSettlementType(typeSelect.value);
-      narrowTaxSelect(taxSelect, entry?.books_as ?? null, noVatOnly);
-      if (noVatOnly && taxSelect.value !== '' && taxSelect.value !== '0') {
-        taxSelect.value = '';
-      }
+      fillCompositeRowTaxSelect(taxSelect, typeSelect.value, true);
     };
-    syncTax();
+    fillCompositeRowTaxSelect(taxSelect, typeSelect.value, false);
     taxField.append(node('span', t('Mva-kode (valgfritt)', 'VAT code (optional)')), taxSelect);
 
     typeSelect.addEventListener('change', () => {
@@ -159,7 +198,12 @@ export function createCompositeAndVoucherDialogs(
   }
 
   function openCompositeDialog(line: BankLine): void {
+    if (!ctx.company || !mayWrite(ctx)) return;
+    const companyId = ctx.company.id;
+    const seq = ++compositeOpenSeq;
     compositeLine = line;
+    compositeCatalogue = ctx.catalogue;
+    compositeVatActive = isVatActiveOn(ctx.company, line.booking_date);
     el('#composite-line-info').textContent =
       `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
     el<HTMLInputElement>('#composite-desc').value =
@@ -168,8 +212,27 @@ export function createCompositeAndVoucherDialogs(
     setStatus(compositeStatus, '');
     compositeRowsEl.replaceChildren();
     addCompositeRow(line.direction);
-    addCompositeRow(line.direction === 'inn' ? 'ut' : 'ut');
-    compositeDialog.showModal();
+    // Second row defaults to outgoing (expense deduction on incoming settlements, or second cost line).
+    addCompositeRow('ut');
+    if (!compositeDialog.open) compositeDialog.showModal();
+
+    if (ctx.catalogue !== null && compositeVatActive !== ctx.catalogue.vat_registered) {
+      void getCatalogueForDate(ctx, line.booking_date)
+        .then((dateCat) => {
+          if (seq !== compositeOpenSeq || ctx.company?.id !== companyId || !compositeDialog.open) {
+            return;
+          }
+          compositeCatalogue = dateCat;
+          for (const row of compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row')) {
+            const typeSel = row.querySelector<HTMLSelectElement>('.comp-type');
+            const taxSel = row.querySelector<HTMLSelectElement>('.comp-tax');
+            if (typeSel && taxSel) {
+              fillCompositeRowTaxSelect(taxSel, typeSel.value, true);
+            }
+          }
+        })
+        .catch(() => undefined);
+    }
   }
 
   el('#composite-add-row').addEventListener('click', () => {
@@ -177,10 +240,15 @@ export function createCompositeAndVoucherDialogs(
   });
   el('#composite-close').addEventListener('click', () => compositeDialog.close());
   el('#composite-cancel').addEventListener('click', () => compositeDialog.close());
+  compositeDialog.addEventListener('close', () => {
+    compositeOpenSeq += 1;
+    compositeLine = null;
+    compositeCatalogue = null;
+  });
 
   el<HTMLFormElement>('#composite-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (compositeLine === null) return;
+    if (compositeLine === null || compositeSubmitBtn.disabled) return;
     setStatus(compositeStatus, '');
 
     const description = el<HTMLInputElement>('#composite-desc').value.trim();
@@ -198,7 +266,9 @@ export function createCompositeAndVoucherDialogs(
     const lines: CompositeFromBankLineItemPayload[] = [];
     for (const row of compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row')) {
       const typeCode = row.querySelector<HTMLSelectElement>('.comp-type')?.value ?? '';
-      const entry = findEntryType(ctx, typeCode);
+      const activeCat = compositeCatalogue ?? ctx.catalogue;
+    const entry =
+      activeCat?.types.find((item) => item.code === typeCode) ?? findEntryType(ctx, typeCode);
       const ore = toOre(row.querySelector<HTMLInputElement>('.comp-amount')?.value ?? '');
       if (!entry || ore === null || ore <= 0) {
         setStatus(
@@ -224,15 +294,24 @@ export function createCompositeAndVoucherDialogs(
       });
     }
 
+    const lineId = compositeLine.id;
+    const companyId = ctx.company.id;
+    const submitSeq = compositeOpenSeq;
+    if (!lockLineAction(ctx, [lineId])) return;
+    const hasSubledgerLine = lines.some((item) => isSubledgerSettlementType(item.type_code));
     const partyId = compositePartyEl.value === '' ? null : Number(compositePartyEl.value);
     compositeSubmitBtn.disabled = true;
-    createCompositeFromBankLine(ctx.company.id, compositeLine.id, {
+    compositeSubmitBtn.textContent = t('Bokfører …', 'Posting …');
+    createCompositeFromBankLine(companyId, lineId, {
       description,
       party_id: partyId,
       lines,
     })
       .then(async () => {
-        compositeDialog.close();
+        if (ctx.company?.id !== companyId) return;
+        if (submitSeq === compositeOpenSeq && compositeDialog.open) {
+          compositeDialog.close();
+        }
         setStatus(
           ctx.linesStatus,
           t(
@@ -241,10 +320,20 @@ export function createCompositeAndVoucherDialogs(
           ),
           'ok',
         );
-        await ctx.actions.refreshLines();
+        if (hasSubledgerLine) {
+          await ctx.actions.refreshSubledgers().catch(() => undefined);
+        }
+        await ctx.actions.refreshLines({ preserveStatus: true });
       })
       .catch((error: unknown) => {
-        compositeSubmitBtn.disabled = false;
+        if (
+          submitSeq !== compositeOpenSeq ||
+          ctx.company?.id !== companyId ||
+          !compositeDialog.open
+        ) {
+          return;
+        }
+        updateCompositeTally();
         setStatus(
           compositeStatus,
           message(
@@ -255,6 +344,12 @@ export function createCompositeAndVoucherDialogs(
             ),
           ),
         );
+      })
+      .finally(() => {
+        if (submitSeq === compositeOpenSeq) {
+          compositeSubmitBtn.textContent = t('Bokfør sammensatt bilag', 'Post compound voucher');
+        }
+        unlockLineAction(ctx, [lineId]);
       });
   });
 
@@ -375,14 +470,25 @@ export function createCompositeAndVoucherDialogs(
     updateMultiVoucherTally();
   }
 
-  async function fetchMultiVoucherCandidates(line: BankLine, query: string): Promise<void> {
-    const seq = ++multiVoucherSearchSeq;
-    const fetched = await listUnmatchedBankVouchers(ctx.company.id, {
+  async function fetchMultiVoucherCandidates(
+    line: BankLine,
+    query: string,
+    seq: number,
+    companyId: number,
+  ): Promise<void> {
+    const fetched = await listUnmatchedBankVouchers(companyId, {
       retning: line.direction,
       sok: query || undefined,
       limit: VOUCHER_FETCH_LIMIT,
     });
-    if (seq !== multiVoucherSearchSeq || multiVoucherLine?.id !== line.id) return;
+    if (
+      seq !== multiVoucherSearchSeq ||
+      ctx.company?.id !== companyId ||
+      multiVoucherLine?.id !== line.id ||
+      !multiVoucherDialog.open
+    ) {
+      return;
+    }
     if (query === '') {
       multiVoucherHitCap = fetched.length >= VOUCHER_FETCH_LIMIT;
     }
@@ -399,22 +505,37 @@ export function createCompositeAndVoucherDialogs(
     renderMultiVoucherCandidates();
     if (multiVoucherHitCap) {
       const activeLine = multiVoucherLine;
+      const companyId = ctx.company.id;
       const query = multiVoucherSearchInput.value.trim();
       multiVoucherSearchTimer = window.setTimeout(() => {
-        void fetchMultiVoucherCandidates(activeLine, query).catch((error: unknown) => {
-          setStatus(
-            multiVoucherStatus,
-            message(
-              error,
-              t('Vi fikk ikke hentet uavstemte bilag.', 'Could not load unreconciled vouchers.'),
-            ),
-          );
-        });
+        const seq = ++multiVoucherSearchSeq;
+        void fetchMultiVoucherCandidates(activeLine, query, seq, companyId).catch(
+          (error: unknown) => {
+            if (
+              seq !== multiVoucherSearchSeq ||
+              ctx.company?.id !== companyId ||
+              multiVoucherLine?.id !== activeLine.id ||
+              !multiVoucherDialog.open
+            ) {
+              return;
+            }
+            setStatus(
+              multiVoucherStatus,
+              message(
+                error,
+                t('Vi fikk ikke hentet uavstemte bilag.', 'Could not load unreconciled vouchers.'),
+              ),
+            );
+          },
+        );
       }, 250);
     }
   });
 
   async function openMultiVoucherDialog(line: BankLine): Promise<void> {
+    if (!ctx.company || !mayWrite(ctx)) return;
+    const companyId = ctx.company.id;
+    const seq = ++multiVoucherSearchSeq;
     multiVoucherLine = line;
     multiVoucherCandidates = [];
     multiVoucherHitCap = false;
@@ -430,11 +551,18 @@ export function createCompositeAndVoucherDialogs(
     show(el('#multi-voucher-loading'), true);
     multiVoucherSubmitBtn.disabled = true;
     multiVoucherSubmitBtn.textContent = t('Koble bilag', 'Link voucher');
-    multiVoucherDialog.showModal();
+    if (!multiVoucherDialog.open) multiVoucherDialog.showModal();
 
     try {
-      await fetchMultiVoucherCandidates(line, '');
+      await fetchMultiVoucherCandidates(line, '', seq, companyId);
     } catch (error: unknown) {
+      if (
+        seq !== multiVoucherSearchSeq ||
+        ctx.company?.id !== companyId ||
+        !multiVoucherDialog.open
+      ) {
+        return;
+      }
       setStatus(
         multiVoucherStatus,
         message(
@@ -443,7 +571,9 @@ export function createCompositeAndVoucherDialogs(
         ),
       );
     } finally {
-      show(el('#multi-voucher-loading'), false);
+      if (seq === multiVoucherSearchSeq) {
+        show(el('#multi-voucher-loading'), false);
+      }
     }
   }
 
@@ -456,21 +586,30 @@ export function createCompositeAndVoucherDialogs(
     }
     multiVoucherSearchSeq += 1;
     multiVoucherLine = null;
+    show(el('#multi-voucher-loading'), false);
   });
 
   multiVoucherSubmitBtn.addEventListener('click', () => {
-    if (multiVoucherLine === null) return;
+    if (multiVoucherLine === null || multiVoucherSubmitBtn.disabled) return;
     const voucherIds = Array.from(selectedVoucherAmounts.keys());
     if (voucherIds.length === 0) return;
+    const lineId = multiVoucherLine.id;
+    const companyId = ctx.company.id;
+    const submitSeq = multiVoucherSearchSeq;
+    if (!lockLineAction(ctx, [lineId])) return;
     multiVoucherSubmitBtn.disabled = true;
+    multiVoucherSubmitBtn.textContent = t('Kobler …', 'Linking …');
     setStatus(multiVoucherStatus, '');
     const isSingle = voucherIds.length === 1;
     const request = isSingle
-      ? confirmBankMatch(ctx.company.id, multiVoucherLine.id, voucherIds[0]!)
-      : matchMultipleVouchersToBankLine(ctx.company.id, multiVoucherLine.id, voucherIds);
+      ? confirmBankMatch(companyId, lineId, voucherIds[0]!)
+      : matchMultipleVouchersToBankLine(companyId, lineId, voucherIds);
     request
       .then(async () => {
-        multiVoucherDialog.close();
+        if (ctx.company?.id !== companyId) return;
+        if (submitSeq === multiVoucherSearchSeq && multiVoucherDialog.open) {
+          multiVoucherDialog.close();
+        }
         setStatus(
           ctx.linesStatus,
           isSingle
@@ -484,10 +623,17 @@ export function createCompositeAndVoucherDialogs(
               ),
           'ok',
         );
-        await ctx.actions.refreshLines();
+        await ctx.actions.refreshLines({ preserveStatus: true });
       })
       .catch((error: unknown) => {
-        multiVoucherSubmitBtn.disabled = false;
+        if (
+          submitSeq !== multiVoucherSearchSeq ||
+          ctx.company?.id !== companyId ||
+          !multiVoucherDialog.open
+        ) {
+          return;
+        }
+        updateMultiVoucherTally();
         setStatus(
           multiVoucherStatus,
           message(
@@ -497,6 +643,9 @@ export function createCompositeAndVoucherDialogs(
               : t('Vi fikk ikke koblet bilagene.', 'Could not link the vouchers.'),
           ),
         );
+      })
+      .finally(() => {
+        unlockLineAction(ctx, [lineId]);
       });
   });
 

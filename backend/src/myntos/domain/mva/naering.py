@@ -70,7 +70,11 @@ from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import oslo_today
-from myntos.domain.ledger.chart import INPUT_VAT_ACCOUNT, OUTPUT_VAT_ACCOUNT
+from myntos.domain.ledger.chart import (
+    IMPORT_INPUT_VAT_ACCOUNT,
+    INPUT_VAT_ACCOUNT,
+    OUTPUT_VAT_ACCOUNT,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -116,7 +120,24 @@ _SETTLEMENT_ACCOUNT = "2740"
 
 # The VAT accounts carry the VAT and not what it was charged on, and no taxed
 # line is booked to them; assigning one would read as if it meant something.
-_NOT_ASSIGNABLE = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, _SETTLEMENT_ACCOUNT})
+_NOT_ASSIGNABLE = frozenset(
+    {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT, _SETTLEMENT_ACCOUNT}
+)
+
+
+def filing_category_filter(category: Meldingskategori, *, is_split: bool) -> ColumnElement[bool]:
+    """Category predicate isolating ``omvendtAvgiftsplikt`` from ordinary MVA categories.
+
+    With two meldinger (``is_split=True``), every query matches the exact
+    category. With one melding, ordinary categories (``alminnelig`` and
+    ``primaernaering``) still share history across a category switch, while
+    ``omvendtAvgiftsplikt`` (quarterly returns for unregistered companies) is
+    always strictly isolated so a mid-year registration cannot hijack the year
+    into illegal quarterly ``alminnelig`` returns or block switching period type.
+    """
+    if is_split or category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        return MvaFiling.category == category.value
+    return MvaFiling.category != Meldingskategori.OMVENDT_AVGIFTSPLIKT.value
 
 
 class InvalidNaeringSetupError(InvalidPeriodError):
@@ -162,7 +183,10 @@ def books_behind(company: Company, books_through: date | None, today: date) -> b
     """
     if books_through is None:
         return False
-    termin = termin_for(main_period_type(company), books_through)
+    try:
+        termin = termin_for(main_period_type(company), books_through)
+    except UnknownPeriodError:
+        return today > books_through
     return today > termin.deadline(main_category(company))
 
 
@@ -251,11 +275,26 @@ class Naeringer:
         return self.main.category
 
 
+async def lock_company(db: AsyncSession, company: Company) -> Company:
+    """Acquire ``FOR UPDATE`` on ``company`` and refresh its identity-map attributes."""
+    locked = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return locked if locked is not None else company
+
+
 async def load(db: AsyncSession, company: Company) -> Naeringer:
     main = Naering(
         category=main_category(company), period_type=main_period_type(company), is_main=True
     )
-    row = await db.scalar(select(MvaSecondNaering).where(MvaSecondNaering.company_id == company.id))
+    row = await db.scalar(
+        select(MvaSecondNaering)
+        .where(MvaSecondNaering.company_id == company.id)
+        .execution_options(populate_existing=True)
+    )
     if row is None:
         return Naeringer(main=main)
     try:
@@ -362,6 +401,14 @@ async def guard(db: AsyncSession, company: Company, before: Naeringer, after: Na
     closed = await closed_terms(db, company)
     if not closed:
         return
+    if after.second is not None and after.second.valid_from is not None:
+        for category, termin in sorted(closed, key=lambda item: item[1].start):
+            if category == after.second.category.value and not after.second.has(termin):
+                label = CATEGORY_LABELS.get(Meldingskategori(category), category)
+                raise FiledLinesWouldMoveError(
+                    f"startdatoen for {label.lower()} kan ikke flyttes etter {termin.label}, "
+                    "som allerede er sendt eller merket som sendt fra et annet program"
+                )
     start = min(termin.start for _, termin in closed)
     end = max(termin.end for _, termin in closed)
     lines = await taxed_line_accounts(db, company, start, end)
@@ -393,6 +440,7 @@ async def set_second(
     account_numbers: list[str],
 ) -> Naeringer:
     """Set up the second melding, or change it. Replaces the list of accounts whole."""
+    company = await lock_company(db, company)
     before = await load(db, company)
     if before.main.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
         raise InvalidNaeringSetupError(
@@ -472,6 +520,7 @@ async def remove_second(db: AsyncSession, company: Company) -> Naeringer:
     with one melding left the term list no longer tells the categories apart,
     so the second melding's rows would turn up under the main melding's terms.
     """
+    company = await lock_company(db, company)
     before = await load(db, company)
     if before.second is None:
         return before
@@ -515,15 +564,15 @@ async def guard_period_type(
     already filed would hide the filed term and expose the whole year as an
     unfiled annual return, inviting double reporting.
     """
+    company = await lock_company(db, company)
     closing = [s.value for s in FilingStatus if s.closes_term]
     where: list[ColumnElement[bool]] = [
         MvaFiling.company_id == company.id,
         MvaFiling.status.in_(closing),
         MvaFiling.year >= current_year,
         MvaFiling.period_type != new_period_type.value,
+        filing_category_filter(category, is_split=is_split),
     ]
-    if is_split:
-        where.append(MvaFiling.category == category.value)
     conflict = await db.scalar(
         select(MvaFiling).where(*where).order_by(MvaFiling.year.asc(), MvaFiling.id.desc()).limit(1)
     )
@@ -549,6 +598,7 @@ async def guard_main_category(db: AsyncSession, company: Company, category: str)
     filed rows, which keep the category they were filed under, would be shown
     under the other melding's terms.
     """
+    company = await lock_company(db, company)
     before = await load(db, company)
     if before.second is None or category == before.main.category.value:
         return
@@ -556,6 +606,8 @@ async def guard_main_category(db: AsyncSession, company: Company, category: str)
         chosen = Meldingskategori(category)
     except ValueError:
         return  # the caller refuses an unknown category with its own words
+    if chosen not in SUPPORTED_CATEGORIES:
+        return  # the caller refuses an unsupported category with its own words
     if chosen is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
         raise InvalidNaeringSetupError(
             "fjern den andre mva-meldingen før du bytter hovedmelding til omvendt avgiftsplikt"
@@ -563,7 +615,11 @@ async def guard_main_category(db: AsyncSession, company: Company, category: str)
     closing = [s.value for s in FilingStatus if s.closes_term]
     filed = await db.scalar(
         select(MvaFiling.id)
-        .where(MvaFiling.company_id == company.id, MvaFiling.status.in_(closing))
+        .where(
+            MvaFiling.company_id == company.id,
+            MvaFiling.status.in_(closing),
+            MvaFiling.category != Meldingskategori.OMVENDT_AVGIFTSPLIKT.value,
+        )
         .limit(1)
     )
     if filed is not None:

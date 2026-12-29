@@ -49,7 +49,7 @@ import enum
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
 from myntos.domain.reise.errors import InvalidTravelClaimError, UnsupportedRateYearError
 
 FIRST_RATE_YEAR = 2026
@@ -59,6 +59,9 @@ LATEST_CONFIRMED_YEAR = 2027
 LATEST_CONFIRMED_FOREIGN_YEAR = 2026
 ENK_ANNUAL_KM_CAP = Decimal("6000.00")
 ENK_APPROACHING_KM_THRESHOLD = Decimal("5000.00")
+# Fits comfortably inside TravelClaimItem.km (Numeric(12, 2)) and ensures
+# km * max_rate (with 20 passengers + supplements) never approaches Decimal overflow.
+MAX_KM = Decimal("999999999.99")
 
 
 class RateScheme(enum.StrEnum):
@@ -456,7 +459,7 @@ def rates_for_year(year: int) -> TravelRateTable:
     latest confirmed table with ``provisional=True`` so early planning is not
     blocked while clearly signalling that the upcoming year's rates are pending.
     """
-    if year < FIRST_RATE_YEAR:
+    if isinstance(year, bool) or year < FIRST_RATE_YEAR or year > 9999:
         raise UnsupportedRateYearError(
             f"Myntos har bekreftede reise- og kjøregodtgjørelsessatser fra og med "
             f"{FIRST_RATE_YEAR} (kan ikke beregne satser for {year})"
@@ -483,14 +486,16 @@ def calculate_kjoring(
     ``km_tax_free`` (1.80 kr/km in 2026, 2.21 kr/km in 2027) is taxable and
     AGA-liable.
     """
-    if not isinstance(km, Decimal):
+    if not isinstance(km, Decimal) or not km.is_finite():
         raise InvalidTravelClaimError("kilometer må være et desimaltall")
     exponent = km.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidTravelClaimError("kilometer kan ha høyst to desimaler")
     if km <= ZERO:
         raise InvalidTravelClaimError("kilometer må være større enn null")
-    if passengers < 0 or passengers > 20:
+    if abs(km.adjusted()) > MAX_DECIMAL_EXPONENT or km > MAX_KM:
+        raise InvalidTravelClaimError("kilometer er utenfor gyldig område")
+    if isinstance(passengers, bool) or passengers < 0 or passengers > 20:
         raise InvalidTravelClaimError("antall passasjerer må være mellom 0 og 20")
 
     supplements_per_km = (
@@ -527,7 +532,7 @@ def calculate_diett(
     Statens sats, both the total rate and the tax-free limit are reduced by the
     same meal deduction fraction, and the difference is the taxable excess.
     """
-    if days < 1 or days > 365:
+    if isinstance(days, bool) or days < 1 or days > 365:
         raise InvalidTravelClaimError("antall døgn/dager må være mellom 1 og 365")
 
     if country_code is not None and country_code.strip():
@@ -566,7 +571,7 @@ def calculate_nattillegg(
     nights: int = 1,
 ) -> AllowanceSplit:
     """Calculate domestic unsubstantiated overnight allowance (ulegitimert nattillegg)."""
-    if nights < 1 or nights > 365:
+    if isinstance(nights, bool) or nights < 1 or nights > 365:
         raise InvalidTravelClaimError("antall netter må være mellom 1 og 365")
     total = quantize_money(rates.nattillegg_ulegitimert * Decimal(nights))
     return AllowanceSplit(total=total, tax_free=total, taxable=ZERO)

@@ -10,9 +10,9 @@ skill: myntos-anlegg
 Norwegian tax rules require fixed assets to be depreciated by declining-balance
 tax groups (`saldogruppe` a–j), whereas regnskapsloven § 5-3 requires systematic
 accounting depreciation over useful economic life (typically straight-line /
-linear). On «Anleggsregister» (`/anlegg/`), you can use either tax saldo as your
-accounting method or choose «Lineær månedlig avskrivning» per asset and let
-Myntos track the temporary difference automatically.
+linear). On «Anlegg og avskrivning» (`/anlegg/`), you can use either tax saldo
+as your accounting method or choose «Lineær månedlig avskrivning» per asset and
+let Myntos track the temporary difference automatically.
 
 ## They might ask
 
@@ -25,11 +25,11 @@ Myntos track the temporary difference automatically.
 ## Before they start
 
 - Creating assets and posting monthly depreciation or write-downs requires
-  «Medlem», «Administrator», or «Eier».
+  «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - Remember the Norwegian capitalization threshold: durable business assets
   costing **30 000 kr or more ex. VAT** with a useful life of at least 3 years
-  belong in «Anleggsregister» (`/anlegg/`); assets below 30 000 kr can normally
-  be expensed directly.
+  belong under «Anlegg og avskrivning» (`/anlegg/`); assets below 30 000 kr can
+  normally be expensed directly.
 
 ## Steps
 
@@ -58,8 +58,8 @@ Myntos track the temporary difference automatically.
 
 ### Book a permanent write-down («Nedskrivning»)
 
-1. If an asset suffers a permanent drop in value (regnskapsloven § 5-3), open
-   «Nedskrivning» on the asset row.
+1. If an asset suffers a permanent drop in value (regnskapsloven § 5-3), press
+   «Nedskriv» on the asset row to open the «Nedskrivning» form.
 2. Enter «Dato for nedskrivning», «Nedskrivningsbeløp», and «Årsak til
    verdifallet (påkrevd)», then press «Før nedskrivning». Myntos books Debit
    `6050` / Credit the asset account while leaving the tax saldo unchanged.

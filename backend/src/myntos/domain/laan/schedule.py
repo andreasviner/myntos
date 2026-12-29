@@ -27,6 +27,9 @@ from myntos.domain.laan.models import RepaymentType
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
+# Upper bound safely inside posting.MAX_DECIMAL_EXPONENT (10^15) even across
+# 600-month 100 % schedules, preventing Decimal.quantize() InvalidOperation.
+MAX_MONEY = Decimal("999999999999.99")
 MIN_TERM_MONTHS = 1
 MAX_TERM_MONTHS = 600
 MAX_ANNUAL_RATE = Decimal("100.0000")
@@ -81,6 +84,8 @@ def add_months(base: date, months: int) -> date:
     total_months = base.year * 12 + (base.month - 1) + months
     year, zero_month = divmod(total_months, 12)
     month = zero_month + 1
+    if not 1 <= year <= 9999:
+        raise InvalidLoanDataError("forfallsdatoen må ha et firesifret årstall")
     day = min(base.day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
 
@@ -96,6 +101,10 @@ def _check_money(value: Decimal, *, label: str, allow_zero: bool = False) -> Dec
             raise InvalidLoanDataError(f"{label} kan ikke være negativt")
     elif value <= ZERO:
         raise InvalidLoanDataError(f"{label} må være større enn null")
+    if value == ZERO:
+        return ZERO
+    if value > MAX_MONEY:
+        raise InvalidLoanDataError("beløpet er for stort")
     return value.quantize(ORE)
 
 

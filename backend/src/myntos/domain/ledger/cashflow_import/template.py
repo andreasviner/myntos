@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.brand import brand_name
 from myntos.core.clock import oslo_today, utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.i18n import Language
@@ -29,6 +30,7 @@ from .constants import (
     _STYLE_NOTE,
     _STYLE_TIP,
     category_label_for_language,
+    category_note_for_language,
 )
 from .xlsx_xml import (
     _build_worksheet_xml,
@@ -108,9 +110,10 @@ async def build_cashflow_template_xlsx(
         or next((t for t in ordered_types if t.direction is CashFlowDirection.INN), None)
     )
 
+    brand = brand_name()
     if is_en:
         banner = (
-            "Myntos In and out import template. Do not rename, reorder, or delete the column "
+            f"{brand} In and out import template. Do not rename, reorder, or delete the column "
             "headers in row 3, or the import may fail. Replace or delete the example rows below."
         )
         tip = (
@@ -132,7 +135,7 @@ async def build_cashflow_template_xlsx(
         ]
     else:
         banner = (
-            "Myntos importmal for Inn og ut. Ikke endre, flytt eller slett kolonneoverskriftene "
+            f"{brand} importmal for Inn og ut. Ikke endre, flytt eller slett kolonneoverskriftene "
             "i rad 3, ellers kan importen feile. Slett eller skriv over eksempelradene under."
         )
         tip = (
@@ -217,7 +220,7 @@ async def build_cashflow_template_xlsx(
                 _Cell(entry.code),
                 _Cell(entry.account_number),
                 _Cell(default_vat),
-                _Cell(entry.note, _STYLE_NOTE),
+                _Cell(category_note_for_language(entry, lang), _STYLE_NOTE),
             ]
         )
 

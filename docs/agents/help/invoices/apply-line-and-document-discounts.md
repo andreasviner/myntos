@@ -22,7 +22,8 @@ VAT. VAT is always calculated automatically on the discounted net amount.
 
 ## Before they start
 
-- Editing invoice or quote drafts requires «Medlem», «Administrator», or «Eier».
+- Editing invoice drafts requires «Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator», or «Eier» (editing quote drafts also allows «Tilbud og ordre»).
 - Discounts can only be added or changed while the invoice is a draft (before
   pressing «Utsted fakturaen»).
 

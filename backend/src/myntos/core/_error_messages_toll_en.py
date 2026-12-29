@@ -52,6 +52,7 @@ TOLL_EXACT_EN: dict[str, str] = {
         "Vouchers for customs declarations are reversed under Customs, special VAT & "
         "fisheries, not in the payment register."
     ),
+    "deklarasjonsnummeret finnes allerede": ("This customs declaration number already exists."),
 }
 
 TOLL_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -90,6 +91,16 @@ TOLL_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"What is owed to a supplier is posted to account 2400, not \1. Leave out either the "
         r"contra account or the supplier.",
+    ),
+    (
+        re.compile(
+            r"^[Kk]onto (\S+) er en mva-konto og kan ikke være motkonto for toll og frakt\.?$"
+        ),
+        r"Account \1 is a VAT account and cannot be the contra account for duty and freight.",
+    ),
+    (
+        re.compile(r"^[Kk]onto (\S+) kan ikke brukes som kostnadskonto for tolldeklarasjon\.?$"),
+        r"Account \1 cannot be used as an expense account for a customs declaration.",
     ),
 )
 

@@ -7,7 +7,7 @@
  * stay modular and well below the frontend file-size soft cap.
  */
 
-import { TIMELISTER_BASE_URL, type Company } from './api';
+import { ANSATT_BASE_URL, TIMELISTER_BASE_URL, type Company } from './api';
 import { PUBLIC_HOME_HREF, isPublicHomeRequest } from './homeview';
 import { LANG_EVENT, currentLanguage, type AppLanguage } from './i18n';
 import { isIndexable } from './indexing';
@@ -23,6 +23,7 @@ const ALLOWED_WITHOUT_BOOKS = new Set([
   '/glemt-passord/',
   '/nytt-passord/',
   '/bekreft-epost/',
+  '/bekreft-epostbytte/',
   '/frigjor-epost/',
   '/bytt-til-epost/',
   '/oauth-godkjenn/',
@@ -68,16 +69,11 @@ export function isQuotesOnlyCompany(company: Company | null | undefined): boolea
   return !hasBooksAccess(company) && !hasInvoicesAccess(company) && hasQuotesAccess(company);
 }
 
-/**
- * Build the Timelister portal entry URL, preserving `?lang=en` when English is
- * active. Returns an empty string when `PUBLIC_TIMELISTER_BASE_URL` is unset
- * (for example in self-hosted single-origin Docker builds without a separate
- * employee portal subdomain).
- */
-export function timelisterPortalUrl(
-  lang: AppLanguage = currentLanguage(),
-  baseUrl: string = TIMELISTER_BASE_URL,
-): string {
+export function isEmployeeOnlyCompany(company: Company | null | undefined): boolean {
+  return !hasBooksAccess(company) && !hasInvoicesAccess(company) && !hasQuotesAccess(company);
+}
+
+function buildPortalUrl(lang: AppLanguage, baseUrl: string): string {
   const trimmed = baseUrl.trim();
   if (!trimmed) return '';
   const base = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
@@ -91,6 +87,35 @@ export function timelisterPortalUrl(
   }
 }
 
+/**
+ * Build the Timelister portal entry URL, preserving `?lang=en` when English is
+ * active. Returns an empty string when `PUBLIC_TIMELISTER_BASE_URL` is unset
+ * (for example in self-hosted single-origin Docker builds without a separate
+ * employee portal subdomain).
+ */
+export function timelisterPortalUrl(
+  lang: AppLanguage = currentLanguage(),
+  baseUrl: string = TIMELISTER_BASE_URL,
+): string {
+  return buildPortalUrl(lang, baseUrl);
+}
+
+/**
+ * Build the Ansattportal entry URL, preserving `?lang=en` when English is
+ * active. Returns an empty string when `PUBLIC_ANSATT_BASE_URL` is unset.
+ */
+export function ansattPortalUrl(
+  lang: AppLanguage = currentLanguage(),
+  baseUrl: string = ANSATT_BASE_URL,
+): string {
+  return buildPortalUrl(lang, baseUrl);
+}
+
+function normalizeRoutePath(pathname: string): string {
+  const lower = pathname.toLowerCase().replace(/\/+$/, '');
+  return lower === '' ? '/' : `${lower}/`;
+}
+
 export function shouldRedirectEmployeeToTimelister(
   pathname: string,
   search = '',
@@ -99,7 +124,7 @@ export function shouldRedirectEmployeeToTimelister(
 ): boolean {
   if (isNotFound) return false;
   if (isPublicHomeRequest(pathname, search, hash)) return false;
-  const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
+  const path = normalizeRoutePath(pathname);
   if (path === '/') return true;
   if (ALLOWED_WITHOUT_BOOKS.has(path)) return false;
   return !isIndexable(path);
@@ -113,7 +138,7 @@ export function shouldRedirectQuotesOnlyToTilbud(
 ): boolean {
   if (isNotFound) return false;
   if (isPublicHomeRequest(pathname, search, hash)) return false;
-  const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
+  const path = normalizeRoutePath(pathname);
   if (path === '/') return true;
   if (ALLOWED_FOR_QUOTES_ONLY.has(path) || ALLOWED_WITHOUT_BOOKS.has(path)) return false;
   return !isIndexable(path);
@@ -127,7 +152,7 @@ export function shouldRedirectSalesOnlyToFaktura(
 ): boolean {
   if (isNotFound) return false;
   if (isPublicHomeRequest(pathname, search, hash)) return false;
-  const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
+  const path = normalizeRoutePath(pathname);
   if (path === '/') return true;
   if (ALLOWED_FOR_SALES_ONLY.has(path) || ALLOWED_WITHOUT_BOOKS.has(path)) return false;
   return !isIndexable(path);
@@ -135,12 +160,21 @@ export function shouldRedirectSalesOnlyToFaktura(
 
 let portalLangBound = false;
 
-/** Sync any `[data-timelister-link]` anchor hrefs with the current UI language. */
+/** Sync any `[data-timelister-link]` and `[data-ansatt-link]` anchor hrefs with config and active UI language. */
 export function syncPortalReturnLinks(root: ParentNode = document): void {
-  const href = timelisterPortalUrl();
+  const timelisterHref = timelisterPortalUrl();
   for (const link of root.querySelectorAll<HTMLAnchorElement>('[data-timelister-link]')) {
-    if (href) {
-      link.href = href;
+    if (timelisterHref) {
+      link.href = timelisterHref;
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+  }
+  const ansattHref = ansattPortalUrl();
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('[data-ansatt-link]')) {
+    if (ansattHref) {
+      link.href = ansattHref;
       link.hidden = false;
     } else {
       link.hidden = true;

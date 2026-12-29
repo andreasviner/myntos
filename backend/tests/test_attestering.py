@@ -314,7 +314,8 @@ def test_rule_crud_validation_and_priority_matching(client: TestClient) -> None:
     assert listed.status_code == 200
     assert [r["priority"] for r in listed.json()] == [10, 20, 30, 100]
 
-    # Invoice for sup_a with dim_val_id matches priority 10 (sup_a) over priority 20 (dim)
+    # Invoice for sup_a with dim_val_id matches both priority 10 (sup_a: admin, 2-step)
+    # and priority 20 (dim: owner, 1-step): strictest union keeps owner role AND 2 approvers.
     inv_a = _create_supplier_invoice(
         client,
         cid,
@@ -330,7 +331,8 @@ def test_rule_crud_validation_and_priority_matching(client: TestClient) -> None:
         json={"document_kind": "leverandorfaktura", "document_id": inv_a["id"]},
     )
     assert req_a.status_code == 201, req_a.text
-    assert req_a.json()["matched_rule_id"] == r_supplier.json()["id"]
+    assert req_a.json()["matched_rule_id"] == r_dim.json()["id"]
+    assert req_a.json()["required_role"] == "owner"
     assert req_a.json()["required_approvals"] == 2
 
     # Invoice for sup_b with dim_val_id >= 5000 matches priority 20 (dim)

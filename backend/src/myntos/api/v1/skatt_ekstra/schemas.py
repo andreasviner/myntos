@@ -6,9 +6,27 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from myntos.domain.skatt_ekstra.toll import ReversalBlock, VatBasisSource
+
+
+def _reject_nul(value: str | None) -> str | None:
+    if value is not None and "\x00" in value:
+        raise ValueError("feltet inneholder ugyldige tegn")
+    return value
+
+
+class _NoNulRequestModel(BaseModel):
+    """Base for request bodies: rejects PostgreSQL-crashing NUL bytes in any string field."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _reject_nul_strings(cls, value: object) -> object:
+        if isinstance(value, str):
+            return _reject_nul(value)
+        return value
+
 
 # --- Shared response shapes -----------------------------------------------------
 
@@ -98,13 +116,14 @@ class CustomsDeclarationResponse(BaseModel):
     created_at: datetime
 
 
-class CreateCustomsDeclarationRequest(BaseModel):
+class CreateCustomsDeclarationRequest(_NoNulRequestModel):
     declaration_number: str = Field(min_length=1, max_length=64)
     declaration_date: date
     supplier_name: str = Field(min_length=1, max_length=255)
     currency: str = Field(default="NOK", min_length=3, max_length=3)
     customs_value_nok: Decimal = Field(
         gt=0,
+        allow_inf_nan=False,
         description=(
             "Statistical value from rubrikk 46. Freight and insurance to Norway are normally "
             "already in it."
@@ -114,6 +133,7 @@ class CreateCustomsDeclarationRequest(BaseModel):
     import_charges_nok: Decimal | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         description=(
             "Duty and every other charge in rubrikk 47 (excise, research levy). Added to the VAT "
             "basis."
@@ -122,11 +142,13 @@ class CreateCustomsDeclarationRequest(BaseModel):
     freight_nok: Decimal | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         description="Freight to book as a cost. Never added to the VAT basis.",
     )
     vat_basis_nok: Decimal | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         description=(
             "Complete VAT basis, only for the exceptions in mval. § 4-11 (art and antiques, dental "
             "products, return after repair, damaged goods). Nothing is added to it."
@@ -135,6 +157,7 @@ class CreateCustomsDeclarationRequest(BaseModel):
     freight_duty_nok: Decimal | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         description=(
             "Duty and freight as one amount. Prefer import_charges_nok and freight_nok: above zero "
             "and without either of them, the declaration must be split before it can be booked."
@@ -142,10 +165,11 @@ class CreateCustomsDeclarationRequest(BaseModel):
     )
 
 
-class CustomsVatBasisRequest(BaseModel):
+class CustomsVatBasisRequest(_NoNulRequestModel):
     import_charges_nok: Decimal | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         description=(
             "Duty and other import charges. Of a mixed freight_duty_nok, the rest becomes freight."
         ),
@@ -153,12 +177,13 @@ class CustomsVatBasisRequest(BaseModel):
     vat_basis_nok: Decimal | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         description="Complete VAT basis to use instead of customs_value_nok + import_charges_nok.",
     )
     mva_code: str | None = Field(default=None, min_length=2, max_length=8)
 
 
-class BookCustomsDeclarationRequest(BaseModel):
+class BookCustomsDeclarationRequest(_NoNulRequestModel):
     cost_account_number: str = Field(default="4000", min_length=1, max_length=32)
     supplier_party_id: int | None = Field(
         default=None,
@@ -193,7 +218,7 @@ class BookCustomsDeclarationResponse(BaseModel):
     voucher_no: str
 
 
-class ReverseCustomsDeclarationRequest(BaseModel):
+class ReverseCustomsDeclarationRequest(_NoNulRequestModel):
     explanation: str = Field(
         max_length=4000,
         description="Why the voucher is reversed, at least 10 characters. Kept with the reversal.",
@@ -241,7 +266,7 @@ class AltinnCustomsStatusResponse(BaseModel):
     altinn_inbox_url: str
 
 
-class PullCustomsFromAltinnRequest(BaseModel):
+class PullCustomsFromAltinnRequest(_NoNulRequestModel):
     year: int | None = Field(default=None, ge=2000, le=2100)
     from_date: date | None = None
     to_date: date | None = None
@@ -282,11 +307,11 @@ class AltinnCustomsPullResponse(BaseModel):
 # --- Proportional input VAT, MVA kompensasjon, EU OSS / VOEC --------------------
 
 
-class ProportionalVatRequest(BaseModel):
+class ProportionalVatRequest(_NoNulRequestModel):
     occurred_on: date
-    gross_amount: Decimal = Field(gt=0)
-    vat_rate_percent: Decimal = Field(default=Decimal("25"))
-    deductible_percent: Decimal = Field(ge=0, le=100)
+    gross_amount: Decimal = Field(gt=0, allow_inf_nan=False)
+    vat_rate_percent: Decimal = Field(default=Decimal("25"), allow_inf_nan=False)
+    deductible_percent: Decimal = Field(ge=0, le=100, allow_inf_nan=False)
     cost_account_number: str = Field(default="6300", min_length=1, max_length=32)
     contra_account_number: str = Field(default="1920", min_length=1, max_length=32)
     description: str = Field(default="Forholdsmessig mva-fradrag", max_length=255)
@@ -368,7 +393,7 @@ class OssVoecResponse(BaseModel):
 # --- Per-næring / per-kommune fixed asset grouping ------------------------------
 
 
-class AssetScopeTagRequest(BaseModel):
+class AssetScopeTagRequest(_NoNulRequestModel):
     naering_code: str | None = Field(default=None, max_length=32)
     naering_name: str | None = Field(default=None, max_length=120)
     kommune_number: str | None = Field(default=None, max_length=4)
@@ -452,7 +477,7 @@ class LiquidationStatusResponse(BaseModel):
     steps: list[LiquidationStepResponse]
 
 
-class UpsertLiquidationRequest(BaseModel):
+class UpsertLiquidationRequest(_NoNulRequestModel):
     dissolution_decision_date: date
     brreg_notice_filed_date: date | None = None
     board_resolution_done: bool = False
@@ -496,25 +521,25 @@ class StandaloneYearEndResponse(BaseModel):
 # --- Fishing settlements (11.11 % MVA code 32) & Farming quantities -------------
 
 
-class FishingDeductionRequest(BaseModel):
+class FishingDeductionRequest(_NoNulRequestModel):
     kind: Literal["lagavgift", "produktavgift", "lott", "annet"] = "lagavgift"
     label: str = Field(min_length=1, max_length=120)
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=0, allow_inf_nan=False)
     account_number: str | None = Field(default=None, max_length=32)
     tax_code: str = Field(default="0", max_length=8)
 
 
-class FishingSettlementRequest(BaseModel):
+class FishingSettlementRequest(_NoNulRequestModel):
     settlement_date: date
     sales_org_name: str = Field(min_length=1, max_length=200)
     settlement_ref: str | None = Field(default=None, max_length=128)
-    gross_catch_ex_vat: Decimal = Field(gt=0)
+    gross_catch_ex_vat: Decimal = Field(gt=0, allow_inf_nan=False)
     vat_code: str = Field(default="32", max_length=8)
     income_account_number: str = Field(default="3000", max_length=32)
     bank_account_number: str = Field(default="1920", max_length=32)
     deductions: list[FishingDeductionRequest] = Field(default_factory=list, max_length=200)
     party_id: int | None = None
-    catch_kg: Decimal | None = Field(default=None, gt=0)
+    catch_kg: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
     species_label: str | None = Field(default=None, max_length=120)
     dimension_value_id: int | None = None
 
@@ -542,10 +567,10 @@ class FishingSettlementBookResponse(FishingSettlementPreviewResponse):
     quantity_id: int | None = None
 
 
-class CreateLineQuantityRequest(BaseModel):
+class CreateLineQuantityRequest(_NoNulRequestModel):
     transaction_pk: int
     dimension_value_id: int | None = None
-    quantity: Decimal
+    quantity: Decimal = Field(allow_inf_nan=False)
     unit: Literal["liter", "kg", "stk", "dyr", "m3", "dekar", "timer"]
     item_label: str = Field(min_length=1, max_length=120)
 

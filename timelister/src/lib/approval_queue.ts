@@ -6,12 +6,14 @@
  * timesheets even when historical rows exceed the default 40-row page size.
  */
 
-import { api, type ManagerTimesheetPeriod } from './api';
+import { api, errorMessage, type ManagerTimesheetPeriod } from './api';
 import { refreshAfterWrite } from './async_guards';
 import { fmtDateNo, fmtDurationOrHours, periodStatusLabel } from './format';
 import { t } from './i18n';
 
 export const QUEUE_PAGE_SIZE = 40;
+
+const approvingPeriodKeys = new Set<string>();
 
 export interface QueueSliceResult {
   ordered: ManagerTimesheetPeriod[];
@@ -83,6 +85,8 @@ export function renderApprovalQueue(params: RenderApprovalQueueParams): void {
   pendingBadgeEl.textContent = String(slice.pendingCount);
   pendingBadgeEl.hidden = slice.pendingCount === 0;
   selectAllCheckboxEl.checked = false;
+  selectAllCheckboxEl.indeterminate = false;
+  selectAllCheckboxEl.disabled = slice.pendingCount === 0;
 
   if (slice.totalCount === 0) {
     const tr = document.createElement('tr');
@@ -95,16 +99,27 @@ export function renderApprovalQueue(params: RenderApprovalQueueParams): void {
     footerEl.hidden = true;
     footerEl.replaceChildren();
     bulkBtnEl.disabled = true;
-    bulkBtnEl.textContent = t('Godkjenn valgte', 'Approve selected');
+    if (bulkBtnEl.dataset?.busy !== 'true') {
+      bulkBtnEl.textContent = t('Godkjenn valgte', 'Approve selected');
+    }
     return;
   }
 
   const updateBulkBtn = () => {
-    const checked = Array.from(bodyEl.querySelectorAll<HTMLInputElement>('.chk-period:checked'));
-    bulkBtnEl.disabled = checked.length === 0;
+    const allChecks = Array.from(bodyEl.querySelectorAll<HTMLInputElement>('.chk-period'));
+    const checkedCount = allChecks.filter((c) => c.checked).length;
+    selectAllCheckboxEl.disabled = allChecks.length === 0;
+    selectAllCheckboxEl.checked = allChecks.length > 0 && checkedCount === allChecks.length;
+    selectAllCheckboxEl.indeterminate = checkedCount > 0 && checkedCount < allChecks.length;
+    if (bulkBtnEl.dataset?.busy === 'true') {
+      bulkBtnEl.disabled = true;
+      bulkBtnEl.textContent = t('Godkjenner …', 'Approving …');
+      return;
+    }
+    bulkBtnEl.disabled = checkedCount === 0;
     bulkBtnEl.textContent =
-      checked.length > 0
-        ? t(`Godkjenn valgte (${checked.length})`, `Approve selected (${checked.length})`)
+      checkedCount > 0
+        ? t(`Godkjenn valgte (${checkedCount})`, `Approve selected (${checkedCount})`)
         : t('Godkjenn valgte', 'Approve selected');
   };
 
@@ -177,30 +192,41 @@ export function renderApprovalQueue(params: RenderApprovalQueueParams): void {
       rowActions.className = 'row-actions';
 
       if (canApprove) {
+        const approveKey = `${companyId}:${p.id}`;
+        const isApproving = approvingPeriodKeys.has(approveKey);
         const appBtn = document.createElement('button');
         appBtn.className = 'btn btn-primary btn-sm';
         appBtn.type = 'button';
-        appBtn.textContent = t('Godkjenn', 'Approve');
+        appBtn.setAttribute('data-no-translate', '');
+        appBtn.disabled = isApproving;
+        appBtn.textContent = isApproving
+          ? t('Godkjenner …', 'Approving …')
+          : t('Godkjenn', 'Approve');
         appBtn.onclick = async () => {
-          const idle = appBtn.textContent ?? '';
+          if (appBtn.disabled || approvingPeriodKeys.has(approveKey)) return;
+          approvingPeriodKeys.add(approveKey);
           appBtn.disabled = true;
           appBtn.textContent = t('Godkjenner …', 'Approving …');
           try {
             await api.approvePeriod(companyId, p.id);
           } catch (err) {
+            approvingPeriodKeys.delete(approveKey);
             params.onShowBanner(
-              err instanceof Error
-                ? err.message
-                : t('Kunne ikke godkjenne timelisten.', 'Could not approve timesheet.'),
+              errorMessage(err, t('Kunne ikke godkjenne timelisten.', 'Could not approve timesheet.')),
               'err',
             );
             appBtn.disabled = false;
-            appBtn.textContent = idle;
+            appBtn.textContent = t('Godkjenn', 'Approve');
             return;
           }
+          appBtn.textContent = t('Godkjent', 'Approved');
           const okMsg = t('Timelisten ble godkjent.', 'The timesheet was approved.');
           params.onShowBanner(okMsg);
-          await refreshAfterWrite(params.onReloadQueueAndWeek, params.onShowBanner, okMsg);
+          try {
+            await refreshAfterWrite(params.onReloadQueueAndWeek, params.onShowBanner, okMsg);
+          } finally {
+            approvingPeriodKeys.delete(approveKey);
+          }
         };
 
         const rejBtn = document.createElement('button');
@@ -267,4 +293,156 @@ export function renderApprovalQueue(params: RenderApprovalQueueParams): void {
   }
 
   updateBulkBtn();
+}
+
+export interface ApprovalDialogsController {
+  openRejectDialog: (period: ManagerTimesheetPeriod) => void;
+  openPayrollDialog: (period: ManagerTimesheetPeriod) => void;
+  syncIdleLabels: () => void;
+}
+
+/** Wire the manager reject and payroll-transfer confirmation `<dialog>` modals. */
+export function createApprovalDialogsController(params: {
+  getCompanyId: () => number | null;
+  onShowBanner: (msg: string, kind?: 'ok' | 'warn' | 'err') => void;
+  onReloadQueueAndWeek: () => Promise<void>;
+}): ApprovalDialogsController {
+  const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  let pendingRejectPeriod: ManagerTimesheetPeriod | null = null;
+  let pendingPayrollPeriod: ManagerTimesheetPeriod | null = null;
+  let rejectSubmitting = false;
+  let payrollSubmitting = false;
+
+  const rejectDialog = byId<HTMLDialogElement>('reject-dialog');
+  const payrollDialog = byId<HTMLDialogElement>('payroll-dialog');
+
+  rejectDialog.addEventListener('close', () => {
+    pendingRejectPeriod = null;
+  });
+  byId('btn-reject-cancel').onclick = () => rejectDialog.close();
+  byId('reject-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const cid = params.getCompanyId();
+    if (cid === null || !pendingRejectPeriod || rejectSubmitting) return;
+    const reason = byId<HTMLTextAreaElement>('reject-reason').value.trim();
+    if (reason.length < 3) {
+      const errEl = byId('reject-dialog-err');
+      errEl.textContent = t(
+        'Skriv en kort begrunnelse på minst 3 tegn så den ansatte vet hva som må rettes.',
+        'Enter a brief reason of at least 3 characters so the employee knows what to fix.',
+      );
+      errEl.hidden = false;
+      byId<HTMLTextAreaElement>('reject-reason').focus();
+      return;
+    }
+    const btn = byId<HTMLButtonElement>('btn-reject-confirm');
+    if (btn.disabled) return;
+    const periodId = pendingRejectPeriod.id;
+    rejectSubmitting = true;
+    btn.disabled = true;
+    btn.textContent = t('Avviser …', 'Rejecting …');
+    try {
+      await api.rejectPeriod(cid, periodId, reason);
+    } catch (err) {
+      const msg = errorMessage(
+        err,
+        t('Kunne ikke avvise timelisten.', 'Could not reject timesheet.'),
+      );
+      if (rejectDialog.open) {
+        const errEl = byId('reject-dialog-err');
+        errEl.textContent = msg;
+        errEl.hidden = false;
+      } else {
+        params.onShowBanner(msg, 'err');
+      }
+      rejectSubmitting = false;
+      btn.disabled = false;
+      btn.textContent = t('Avvis timeliste', 'Reject timesheet');
+      return;
+    }
+    rejectSubmitting = false;
+    if (rejectDialog.open) rejectDialog.close();
+    btn.disabled = false;
+    btn.textContent = t('Avvis timeliste', 'Reject timesheet');
+    const okMsg = t('Timelisten ble avvist.', 'The timesheet was rejected.');
+    params.onShowBanner(okMsg, 'warn');
+    await refreshAfterWrite(params.onReloadQueueAndWeek, params.onShowBanner, okMsg, 'warn');
+  };
+
+  payrollDialog.addEventListener('close', () => {
+    pendingPayrollPeriod = null;
+  });
+  byId('btn-payroll-cancel').onclick = () => payrollDialog.close();
+  byId('payroll-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const cid = params.getCompanyId();
+    if (cid === null || !pendingPayrollPeriod || payrollSubmitting) return;
+    const btn = byId<HTMLButtonElement>('btn-payroll-confirm');
+    if (btn.disabled) return;
+    const periodId = pendingPayrollPeriod.id;
+    payrollSubmitting = true;
+    btn.disabled = true;
+    btn.textContent = t('Overfører …', 'Transferring …');
+    let payrollPeriodLabel = '';
+    try {
+      const res = await api.transferPeriodToPayroll(cid, periodId);
+      payrollPeriodLabel = res.payroll_period;
+    } catch (err) {
+      payrollSubmitting = false;
+      if (payrollDialog.open) payrollDialog.close();
+      params.onShowBanner(
+        errorMessage(err, t('Kunne ikke overføre til lønn.', 'Could not transfer to payroll.')),
+        'err',
+      );
+      btn.disabled = false;
+      btn.textContent = t('Overfør til lønn', 'Transfer to payroll');
+      return;
+    }
+    payrollSubmitting = false;
+    if (payrollDialog.open) payrollDialog.close();
+    btn.disabled = false;
+    btn.textContent = t('Overfør til lønn', 'Transfer to payroll');
+    const okMsg = t(
+      `Overført til lønnskjøring ${payrollPeriodLabel}.`,
+      `Transferred to payroll run ${payrollPeriodLabel}.`,
+    );
+    params.onShowBanner(okMsg);
+    await refreshAfterWrite(params.onReloadQueueAndWeek, params.onShowBanner, okMsg);
+  };
+
+  return {
+    openRejectDialog(p) {
+      if (rejectSubmitting || rejectDialog.open) return;
+      pendingRejectPeriod = p;
+      const dur = fmtDurationOrHours(
+        p.hours.total_worked_duration_seconds,
+        p.hours.total_worked_hours,
+      );
+      byId('reject-dialog-meta').textContent =
+        `${p.employee_name} · ${fmtDateNo(p.period_start)}–${fmtDateNo(p.period_end)} · ${dur}`;
+      byId('reject-dialog-err').hidden = true;
+      byId<HTMLTextAreaElement>('reject-reason').value = '';
+      rejectDialog.showModal();
+      byId<HTMLTextAreaElement>('reject-reason').focus();
+    },
+    openPayrollDialog(p) {
+      if (payrollSubmitting || payrollDialog.open) return;
+      pendingPayrollPeriod = p;
+      const dur = fmtDurationOrHours(
+        p.hours.total_worked_duration_seconds,
+        p.hours.total_worked_hours,
+      );
+      byId('payroll-dialog-meta').textContent = t(
+        `Overfør godkjent timeliste for ${p.employee_name} (${fmtDateNo(p.period_start)}–${fmtDateNo(p.period_end)}, totalt ${dur}) til lønnskjøring?`,
+        `Transfer approved timesheet for ${p.employee_name} (${fmtDateNo(p.period_start)}–${fmtDateNo(p.period_end)}, total ${dur}) to payroll?`,
+      );
+      payrollDialog.showModal();
+    },
+    syncIdleLabels() {
+      const rejBtn = byId<HTMLButtonElement>('btn-reject-confirm');
+      if (!rejBtn.disabled) rejBtn.textContent = t('Avvis timeliste', 'Reject timesheet');
+      const payBtn = byId<HTMLButtonElement>('btn-payroll-confirm');
+      if (!payBtn.disabled) payBtn.textContent = t('Overfør til lønn', 'Transfer to payroll');
+    },
+  };
 }

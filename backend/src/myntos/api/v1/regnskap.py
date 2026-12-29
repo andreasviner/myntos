@@ -37,8 +37,8 @@ from myntos.api.deps import KEY_READ, CurrentCompany, DbSession
 from myntos.api.files import file_response
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import report, report_csv, report_pdf, statutory
-from myntos.domain.ledger.errors import InvalidReportPeriodError
-from myntos.domain.ledger.models import AccountType, PartyType
+from myntos.domain.ledger.errors import AccountNotFoundError, InvalidReportPeriodError
+from myntos.domain.ledger.models import AccountType, Company, PartyType
 
 router = APIRouter(tags=["regnskap"])
 
@@ -604,6 +604,19 @@ async def trial_balance_csv(
 # --- 3. Hovedbok routes -----------------------------------------------------------
 
 
+async def _load_general_ledger(
+    db: DbSession, company: Company, fra: date | None, til: date | None, konto: str | None
+) -> tuple[date, date, statutory.GeneralLedger]:
+    if konto is not None and "\x00" in konto:
+        safe_konto = konto.replace("\x00", "").strip()
+        raise AccountNotFoundError(f"kontoplanen har ingen konto {safe_konto}")
+    start_date, end_date = await statutory.resolve_period(db, company, fra, til)
+    gl = await statutory.general_ledger(
+        db, company=company, start_date=start_date, end_date=end_date, account_number=konto
+    )
+    return start_date, end_date, gl
+
+
 @router.get("/companies/{company_id}/regnskap/hovedbok", openapi_extra=KEY_READ)
 async def general_ledger(
     context: CurrentCompany,
@@ -630,14 +643,7 @@ async def general_ledger(
     range. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    start_date, end_date = await statutory.resolve_period(db, context.company, fra, til)
-    gl = await statutory.general_ledger(
-        db,
-        company=context.company,
-        start_date=start_date,
-        end_date=end_date,
-        account_number=konto,
-    )
+    _start_date, _end_date, gl = await _load_general_ledger(db, context.company, fra, til, konto)
     return GeneralLedgerResponse(
         company_id=context.company.id,
         start_date=gl.start_date,
@@ -691,14 +697,7 @@ async def general_ledger_pdf(
     ``invalid_report_period`` for an invalid period. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    start_date, end_date = await statutory.resolve_period(db, context.company, fra, til)
-    gl = await statutory.general_ledger(
-        db,
-        company=context.company,
-        start_date=start_date,
-        end_date=end_date,
-        account_number=konto,
-    )
+    start_date, end_date, gl = await _load_general_ledger(db, context.company, fra, til, konto)
     content = report_pdf.render_general_ledger_pdf(context.company, gl)
     suffix = f"-{_safe_slug(gl.account_filter)}" if gl.account_filter else ""
     filename = f"hovedbok{suffix}-{start_date.isoformat()}-{end_date.isoformat()}.pdf"
@@ -721,14 +720,7 @@ async def general_ledger_csv(
     ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    start_date, end_date = await statutory.resolve_period(db, context.company, fra, til)
-    gl = await statutory.general_ledger(
-        db,
-        company=context.company,
-        start_date=start_date,
-        end_date=end_date,
-        account_number=konto,
-    )
+    start_date, end_date, gl = await _load_general_ledger(db, context.company, fra, til, konto)
     content = report_csv.render_general_ledger_csv(context.company, gl)
     suffix = f"-{_safe_slug(gl.account_filter)}" if gl.account_filter else ""
     filename = f"hovedbok{suffix}-{start_date.isoformat()}-{end_date.isoformat()}.csv"

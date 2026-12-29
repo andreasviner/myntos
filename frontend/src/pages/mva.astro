@@ -694,10 +694,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text-transform: uppercase;
     letter-spacing: 0.06em;
   }
-  .setting-hint {
-    flex-basis: 100%;
-    margin: 0;
-  }
   .lookup-card {
     margin-bottom: 1.5rem;
   }
@@ -1192,77 +1188,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     governmentLoginStartUrl,
     markMvaFiledElsewhere,
     markMvaYearFiledElsewhere,
-    mvaDocumentUrl,
-    mvaFiledXmlUrl,
-    mvaPeriodXmlUrl,
-    removeSecondMvaMelding,
-    setSecondMvaMelding,
+    mvaPeriodXmlPath,
     submitMvaFiling,
-    updateCompany,
-    updateMvaSettings,
     validateAndSubmitMvaPeriod,
     withdrawMvaFiledElsewhere,
     type Company,
     type GovernmentLoginStatus,
     type MvaFiling,
-    type MvaFilingStatus,
     type MvaNaering,
     type MvaOverview,
     type MvaPeriod,
     type MvaPeriodRow,
     type MvaReconciliationCheck,
-    type MvaSettings,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { createRequestSequence } from '../lib/async_guards';
+  import { createRequestSequence, refreshAfterWrite, refreshSafely } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
+  import { bindDownloadAnchor, downloadCompanyBlob } from '../lib/faktura/downloads';
   import { normalizeNorwegianDecimal } from '../lib/number_parse';
-  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
     elsewhereDefaultFiledOn,
     elsewhereDiscrepancyBadge,
-    isMvaPausedWithFindings,
     isZeroAmount,
     mvaReceiptToAutoPoll,
-    reconciliationActionLink,
-    reconciliationMeta,
-    reconciliationSeverityLabel,
-    reconciliationSummary,
+    mvaXmlFilename,
+    parseMvaHash,
     shouldOfferMvaPaymentLink,
-    shouldShowElsewhereUnmatchedPaymentNote,
     visibleMvaPeriods,
     withdrawOutcomeMessage,
     withdrawSettlementSummary,
     zeroOverduePeriods,
     zeroOverdueSummary,
   } from '../lib/mva';
-  import { mountAltinnImport, mountSkatteetatenLookups } from '../lib/mva_page/altinn_and_lookups';
+  import { cell, mountAltinnImport, mountSkatteetatenLookups, owes, unsigned } from '../lib/mva_page/altinn_and_lookups';
   import { openMarkElsewhereDialog, openWithdrawElsewhereDialog } from '../lib/mva_page/dialogs';
+  import {
+    STATUS_TEXT,
+    STATUS_TONE,
+    filedAsItStands,
+    mvaBadge as badge,
+    renderBlockers,
+    renderElsewhere,
+    renderHistory,
+    renderLines,
+    renderReconciliation,
+    renderReview,
+  } from '../lib/mva_page/period_render';
+  import { mountMvaSettings } from '../lib/mva_page/settings_and_second';
   import { createStatusPoller } from '../lib/polling';
-  import { isPositiveAmount } from '../lib/meldinger';
   import {
     handlePsd2PaymentReturn,
     loadPsd2PaymentReadiness,
-    openPsd2PayDialog,
     restorePsd2ReturnHash,
     type Psd2PaymentReadiness,
   } from '../lib/psd2_pay_flow';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { forgetErrand, needsGovernmentLogin, rememberErrand, takeErrand, type Errand } from '../lib/errand';
   import { callbackErrorMessage } from '../lib/providers';
-  import { errorText } from '../lib/submission';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
-  const settingsStatus = el<HTMLParagraphElement>('#settings-status');
   const actionStatus = el<HTMLParagraphElement>('#action-status');
   const submitStatus = el<HTMLParagraphElement>('#submit-status');
-  const periodTypeSelect = el<HTMLSelectElement>('#period-type');
-  const categorySelect = el<HTMLSelectElement>('#category');
-  const vatFromInput = el<HTMLInputElement>('#vat-registered-from');
-  const vatFromClear = el<HTMLButtonElement>('#vat-from-clear');
-  const vatUntilInput = el<HTMLInputElement>('#vat-registered-until');
-  const vatUntilClear = el<HTMLButtonElement>('#vat-until-clear');
   const checkForm = el<HTMLFormElement>('#check-form');
   const directConfirmBox = el<HTMLInputElement>('#direct-confirm');
   const directSendButton = el<HTMLButtonElement>('#direct-send');
@@ -1270,8 +1258,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const confirmBox = el<HTMLInputElement>('#confirm');
   const submitButton = el<HTMLButtonElement>('#submit');
   const receiptPollStatus = el<HTMLParagraphElement>('#receipt-poll-status');
-  const secondForm = el<HTMLFormElement>('#second-form');
-  const secondStatus = el<HTMLParagraphElement>('#second-status');
   const elsewhereForm = el<HTMLFormElement>('#elsewhere-form');
   const elsewhereStatus = el<HTMLParagraphElement>('#elsewhere-status');
   const yearElsewhereStatus = el<HTMLParagraphElement>('#year-elsewhere-status');
@@ -1289,6 +1275,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let period: MvaPeriod | null = null;
   let periodRequestSeq = 0;
   let pausedSubmissionFilingId: number | null = null;
+  let filingActionInFlight = false;
+  let redirectingToLogin = false;
   const receiptPoller = createStatusPoller();
   const autoPolledFilingIds = new Set<number>();
   // Hvilken melding som vises: null er hovedmeldingen, som er den eneste
@@ -1317,282 +1305,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
   const mayManage = (): boolean => canInCompany(company, 'organization:manage');
 
-  const STATUS_TEXT: Record<MvaFilingStatus, string> = {
-    validert: 'Kontrollert, ikke sendt',
-    avvist: 'Avvist i kontrollen',
-    sendt: 'Sendt, venter på kvittering',
-    mottatt: 'Sendt og mottatt',
-    feilet: 'Stoppet underveis',
-    annet_program: 'Sendt fra et annet program',
-    opphevet: 'Merking angret',
-  };
-  const STATUS_TONE: Partial<Record<MvaFilingStatus, string>> = {
-    mottatt: 'ok',
-    sendt: 'ok',
-    annet_program: 'ok',
-    avvist: 'error',
-    feilet: 'error',
-  };
-
-  const DOCUMENT_TEXT: Record<string, string> = {
-    kvittering: 'Kvittering (PDF)',
-    betalingsinformasjon: 'Betalingsinformasjon',
-    valideringsresultat: 'Kontrollresultat',
-  };
-
-  /** Beløpet uten fortegn. Fortegnet sier om det er å betale eller til gode, og det står i ordet. */
-  function unsigned(amount: string): string {
-    return kroner(amount.replace(/^-/, ''));
-  }
-
-  function owes(amount: string): boolean {
-    return !amount.startsWith('-');
-  }
-
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className !== undefined) td.className = className;
-    td.textContent = text;
-    return td;
-  }
-
-  function badge(text: string, tone?: string, title?: string): HTMLSpanElement {
-    const span = document.createElement('span');
-    span.className = 'badge';
-    span.textContent = text;
-    if (tone !== undefined) span.dataset.tone = tone;
-    if (title !== undefined) span.title = title;
-    return span;
-  }
-
   /** `#2026-3` for hovedmeldingen, `#alminnelig-2026-3` for den andre. */
   function hashFor(termin: number, chosenYear: number = year): string {
     return `#${naering === null ? '' : `${naering}-`}${chosenYear}-${termin}`;
   }
 
-  function dateTime(value: string): string {
-    return new Date(value).toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' });
+  function setFilingControlsBusy(busy: boolean): void {
+    filingActionInFlight = busy;
+    directSendButton.disabled = busy;
+    checkButton.disabled = busy;
+    directConfirmBox.disabled = busy;
+    confirmBox.disabled = busy;
+    submitButton.disabled = busy || !confirmBox.checked;
   }
 
-  // --- Innstillinger ---------------------------------------------------------
+  const refreshPostWrite = (skipAutoPoll = false): Promise<void> =>
+    refresh({ skipAutoPoll, preserveStatus: true, throwOnError: true });
 
-  function fillSelect(select: HTMLSelectElement, choices: { value: string; label: string }[], value: string): void {
-    select.replaceChildren(
-      ...choices.map((choice) => {
-        const option = document.createElement('option');
-        option.value = choice.value;
-        option.textContent = choice.label;
-        return option;
-      }),
-    );
-    select.value = value;
-  }
+  // --- Innstillinger, andre melding og næringsfaner (lib/mva_page/) -----------
 
-  function renderSettings(settings: MvaSettings): void {
-    const label = (choices: { value: string; label: string }[], value: string): string =>
-      choices.find((choice) => choice.value === value)?.label ?? value;
-    fillSelect(periodTypeSelect, settings.period_types, settings.period_type);
-    fillSelect(categorySelect, settings.categories, settings.category);
-    el('#period-type-text').textContent = label(settings.period_types, settings.period_type);
-    el('#category-text').textContent = label(settings.categories, settings.category);
-    // Et valg bare når det finnes et: én kategori å velge mellom er ikke et spørsmål.
-    const manage = mayManage();
-    show(periodTypeSelect, manage);
-    show(el('#period-type-text'), !manage);
-    show(categorySelect, manage && settings.categories.length > 1);
-    show(el('#category-text'), !(manage && settings.categories.length > 1));
-    vatFromInput.value = company.vat_registered_from ?? '';
-    show(el('#vat-from-controls'), manage);
-    show(vatFromClear, manage && company.vat_registered_from !== null);
-    show(el('#vat-from-text'), !manage);
-    el('#vat-from-text').textContent =
-      company.vat_registered_from === null ? 'Fra regnskapets start' : isoDate(company.vat_registered_from);
-    vatUntilInput.value = company.vat_registered_until ?? '';
-    show(el('#vat-until-controls'), manage);
-    show(vatUntilClear, manage && company.vat_registered_until !== null);
-    show(el('#vat-until-text'), !manage);
-    el('#vat-until-text').textContent =
-      company.vat_registered_until === null ? 'Ingen sluttdato' : isoDate(company.vat_registered_until);
-  }
-
-  function saveVatFrom(value: string | null): void {
-    vatFromInput.disabled = true;
-    vatFromClear.disabled = true;
-    void updateCompany(company.id, { vat_registered_from: value })
-      .then(async (updated) => {
-        company = updated;
-        setStatus(
-          settingsStatus,
-          value === null ? 'Registreringsdato fjernet.' : 'Registreringsdato lagret.',
-          'ok',
-        );
-        await refresh();
-      })
-      .catch((error: unknown) => {
-        vatFromInput.value = company.vat_registered_from ?? '';
-        setStatus(
-          settingsStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret registreringsdatoen.',
-        );
-      })
-      .finally(() => {
-        vatFromInput.disabled = false;
-        vatFromClear.disabled = false;
+  const settingsCtrl = mountMvaSettings({
+    getCompany: () => company,
+    setCompany: (updated) => {
+      company = updated;
+    },
+    getYear: () => year,
+    getNaering: () => naering,
+    setNaering: (next) => {
+      naering = next;
+    },
+    mayManage,
+    onPeriodReset: () => {
+      open = null;
+      history.replaceState(null, '', '/mva/');
+    },
+    onNaeringSwitch: (next) => {
+      stopReceiptPolling();
+      pausedSubmissionFilingId = null;
+      naering = next;
+      open = null;
+      altinnImport.resetForYearChange();
+      lookups.resetForYearChange();
+      history.replaceState(null, '', '/mva/');
+      void refresh().catch((error: unknown) => {
+        setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet meldingen.');
       });
-  }
-
-  function saveVatUntil(value: string | null): void {
-    vatUntilInput.disabled = true;
-    vatUntilClear.disabled = true;
-    void updateCompany(company.id, { vat_registered_until: value })
-      .then(async (updated) => {
-        company = updated;
-        setStatus(settingsStatus, value === null ? 'Utmeldingsdato fjernet.' : 'Utmeldingsdato lagret.', 'ok');
-        await refresh();
-      })
-      .catch((error: unknown) => {
-        vatUntilInput.value = company.vat_registered_until ?? '';
-        setStatus(
-          settingsStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret utmeldingsdatoen.',
-        );
-      })
-      .finally(() => {
-        vatUntilInput.disabled = false;
-        vatUntilClear.disabled = false;
-      });
-  }
-
-  function saveSettings(payload: { period_type?: string; category?: string }): void {
-    periodTypeSelect.disabled = true;
-    categorySelect.disabled = true;
-    void updateMvaSettings(company.id, payload)
-      .then(async () => {
-        setStatus(settingsStatus, 'Lagret.', 'ok');
-        open = null;
-        history.replaceState(null, '', '/mva/');
-        await refresh();
-      })
-      .catch((error: unknown) => {
-        setStatus(settingsStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lagret.');
-      })
-      .finally(() => {
-        periodTypeSelect.disabled = false;
-        categorySelect.disabled = false;
-      });
-  }
-
-  function renderSecond(settings: MvaSettings): void {
-    const second = settings.second;
-    const manage = mayManage();
-    // Oppsettet tilbys der det hører hjemme: et selskap som leverer
-    // primærnæringsmeldingen, eller et som allerede har to.
-    show(el('#second'), second !== null || (manage && settings.category === 'primaernaering'));
-    show(el('#second-current'), second !== null);
-    show(el('#second-intro'), second === null);
-    show(secondForm, manage);
-    show(el('#second-remove'), manage && second !== null);
-    const periodLabel = (value: string): string =>
-      settings.period_types.find((choice) => choice.value === value)?.label ?? value;
-    fillSelect(
-      el<HTMLSelectElement>('#second-period-type'),
-      settings.period_types,
-      second?.period_type ?? 'toMaaneder',
-    );
-    if (second !== null) {
-      el('#second-summary').textContent =
-        `${second.label}, ${periodLabel(second.period_type).toLowerCase()}, fra og med ${isoDate(second.valid_from)}.`;
-      el('#second-accounts').textContent =
-        second.accounts.length === 0
-          ? 'Ingen kontoer ennå: alt går i hovedmeldingen til kontoene er valgt.'
-          : `Kontoer: ${second.accounts.map((account) => `${account.account_number} ${account.name}`).join(', ')}.`;
-      el<HTMLInputElement>('#second-valid-from').value = second.valid_from;
-      el<HTMLInputElement>('#second-accounts-input').value = second.accounts
-        .map((account) => account.account_number)
-        .join(', ');
-    } else {
-      el<HTMLInputElement>('#second-valid-from').value = `${year}-01-01`;
-    }
-  }
-
-  secondForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const data = new FormData(secondForm);
-    const accounts = String(data.get('accounts') ?? '')
-      .split(/[\s,;]+/)
-      .filter((value) => value !== '');
-    const save = el<HTMLButtonElement>('#second-save');
-    save.disabled = true;
-    setStatus(secondStatus, 'Lagrer …', 'ok');
-    void setSecondMvaMelding(company.id, {
-      period_type: String(data.get('period_type') ?? ''),
-      valid_from: String(data.get('valid_from') ?? ''),
-      accounts,
-    })
-      .then(async () => {
-        setStatus(secondStatus, 'Lagret.', 'ok');
-        await refresh();
-      })
-      .catch((error: unknown) => {
-        setStatus(secondStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lagret.');
-      })
-      .finally(() => {
-        save.disabled = false;
-      });
+    },
+    refreshPostWrite,
   });
-
-  el('#second-remove').addEventListener('click', () => {
-    const remove = el<HTMLButtonElement>('#second-remove');
-    remove.disabled = true;
-    void removeSecondMvaMelding(company.id)
-      .then(async () => {
-        setStatus(secondStatus, 'Fjernet. Alt går i hovedmeldingen igjen.', 'ok');
-        naering = null;
-        open = null;
-        history.replaceState(null, '', '/mva/');
-        await refresh();
-      })
-      .catch((error: unknown) => {
-        setStatus(secondStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke fjernet den.');
-      })
-      .finally(() => {
-        remove.disabled = false;
-      });
-  });
-
-  function renderNaeringer(): void {
-    const tabs = el('#naeringer');
-    tabs.replaceChildren(
-      ...naeringer.map((choice) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'btn btn-ghost btn-small';
-        button.textContent = choice.label;
-        const value = choice.is_main ? null : choice.category;
-        button.setAttribute('aria-pressed', String(value === naering));
-        button.addEventListener('click', () => {
-          if (value === naering) return;
-          stopReceiptPolling();
-          pausedSubmissionFilingId = null;
-          naering = value;
-          open = null;
-          history.replaceState(null, '', '/mva/');
-          void refresh().catch((error: unknown) => {
-            setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet meldingen.');
-          });
-        });
-        return button;
-      }),
-    );
-    show(tabs, naeringer.length > 1);
-  }
-
-  periodTypeSelect.addEventListener('change', () => saveSettings({ period_type: periodTypeSelect.value }));
-  categorySelect.addEventListener('change', () => saveSettings({ category: categorySelect.value }));
-  vatFromInput.addEventListener('change', () => saveVatFrom(vatFromInput.value === '' ? null : vatFromInput.value));
-  vatFromClear.addEventListener('click', () => saveVatFrom(null));
-  vatUntilInput.addEventListener('change', () => saveVatUntil(vatUntilInput.value === '' ? null : vatUntilInput.value));
-  vatUntilClear.addEventListener('click', () => saveVatUntil(null));
 
   // --- Terminene ---------------------------------------------------------------
 
@@ -1645,13 +1405,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       mayWrite() && company.orgnr !== null && (overview.vat_registered || isOmvendt || hasHistoricalVat),
     );
     el<HTMLInputElement>('#mva-xml-book-settlement').checked = !yearClosed;
-    renderSettings(overview.settings);
-    renderSecond(overview.settings);
+    settingsCtrl.renderSettings(overview.settings);
+    settingsCtrl.renderSecond(overview.settings);
     naeringer = overview.naeringer;
     if (naering !== null && naeringer.some((choice) => choice.is_main && choice.category === naering)) {
       naering = null;
     }
-    renderNaeringer();
+    settingsCtrl.renderNaeringer(naeringer);
 
     const body = el<HTMLTableSectionElement>('#periods');
     body.replaceChildren();
@@ -1743,7 +1503,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const tr = document.createElement('tr');
       tr.dataset.open = String(open !== null && open.year === row.year && open.termin === row.termin);
       const amount = cell(
-        row.fastsatt_merverdiavgift === '0.00'
+        isZeroAmount(row.fastsatt_merverdiavgift)
           ? kroner('0')
           : `${unsigned(row.fastsatt_merverdiavgift)} ${owes(row.fastsatt_merverdiavgift) ? 'å betale' : 'til gode'}`,
         'num',
@@ -1780,7 +1540,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function runMarkYearElsewhere(triggerButton: HTMLButtonElement): Promise<void> {
-    if (openPastTermsCount <= 0) return;
+    if (openPastTermsCount <= 0 || !mayWrite()) return;
     const confirmed = await openMarkElsewhereDialog({
       title: t(
         `Merk terminer i ${year} som sendt fra annet program`,
@@ -1826,8 +1586,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 `${res.marked_count} terminer i ${res.year} ble merket som sendt fra et annet program.`,
                 `${res.marked_count} periods in ${res.year} were marked as filed from another program.`,
               );
-      setStatus(yearElsewhereStatus, msg, 'ok');
-      await refresh();
+      await refreshAfterWrite(refreshPostWrite, yearElsewhereStatus, msg);
     } catch (error: unknown) {
       setStatus(
         yearElsewhereStatus,
@@ -1888,7 +1647,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         markedCount += 1;
       }
-      setStatus(
+      await refreshAfterWrite(
+        refreshPostWrite,
         yearElsewhereStatus,
         markedCount === 1
           ? t(
@@ -1899,9 +1659,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               `${markedCount} terminer uten bilag i ${year} ble merket som sendt fra et annet program.`,
               `${markedCount} periods with no vouchers in ${year} were marked as filed from another program.`,
             ),
-        'ok',
       );
-      await refresh();
     } catch (error: unknown) {
       if (markedCount > 0) await refresh().catch(() => undefined);
       setStatus(
@@ -1930,214 +1688,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void runMarkZeroOverdue();
   });
 
-  // --- Én termin ---------------------------------------------------------------
-
-  function renderLines(current: MvaPeriod): void {
-    const body = el<HTMLTableSectionElement>('#lines');
-    body.replaceChildren();
-    for (const line of current.lines) {
-      const tr = document.createElement('tr');
-      const what = cell(line.description);
-      if (line.side === 'inngaaende') {
-        const note = document.createElement('span');
-        note.className = 'muted';
-        note.textContent = ' (fradrag)';
-        what.append(note);
-      }
-      tr.append(
-        cell(line.mva_kode),
-        what,
-        cell(line.grunnlag === null ? '' : kroner(line.grunnlag), 'num'),
-        cell(line.sats_percent === null ? '' : `${formatDecimalInput(line.sats_percent)} %`, 'num'),
-        cell(kroner(line.merverdiavgift), 'num'),
-      );
-      body.append(tr);
-    }
-    show(el('#lines-empty'), current.lines.length === 0);
-    el('#total-out').textContent = kroner(current.output_vat);
-    el('#total-in').textContent = kroner(current.input_vat);
-    el('#total-label').textContent = owes(current.fastsatt_merverdiavgift) ? 'Å betale' : 'Til gode';
-    el('#total').textContent = unsigned(current.fastsatt_merverdiavgift);
-  }
-
-  function renderBlockers(current: MvaPeriod): void {
-    const list = el<HTMLUListElement>('#blockers');
-    list.replaceChildren(
-      ...current.blockers.map((blocker) => {
-        const item = document.createElement('li');
-        item.textContent = blocker.message;
-        return item;
-      }),
-    );
-    show(list, current.blockers.length > 0);
-    show(el('#changed'), current.changed_since_filed);
-    const difference = current.reconciliation.difference;
-    show(el('#unreconciled'), difference !== '0.00');
-    if (difference !== '0.00') {
-      setStatus(
-        el('#unreconciled'),
-        `Meldingen og mva-kontoene 2700 og 2710 er ikke enige: de skiller seg med ${unsigned(difference)}. ` +
-          'Noe er ført på en mva-konto uten mva-kode. Finn bilaget før meldingen sendes.',
-      );
-    }
-  }
-
-  function renderElsewhere(current: MvaPeriod): void {
-    const marked = current.filed_elsewhere;
-    const isClosedYear = current.year_closed === true;
-    const currentSettlementBalance = current.settlement_account_balance ?? settlementAccountBalance;
-    show(el('#elsewhere'), marked !== null);
-    show(el('#overdue'), current.is_overdue);
-    show(el('#period-shared-costs'), naeringer.length > 1);
-    if (marked !== null && marked.elsewhere !== null) {
-      const detail = marked.elsewhere;
-      el('#elsewhere-text').textContent =
-        `Merket som sendt fra et annet program ${isoDate(detail.filed_on)}` +
-        (detail.amount === null ? '.' : `, ${unsigned(detail.amount)} ${owes(detail.amount) ? 'å betale' : 'til gode'}.`) +
-        ' Myntos kontrollerer og sender ikke terminen mens merkingen står.';
-      if (detail.difference === null) {
-        el('#elsewhere-compare').textContent =
-          'Uten beløp kan Myntos ikke sammenligne med det det andre programmet sendte.';
-      } else if (detail.agrees) {
-        el('#elsewhere-compare').textContent = 'Myntos kommer til det samme for terminen.';
-      } else if (isClosedYear) {
-        const dirNb = owes(current.fastsatt_merverdiavgift) ? 'å betale' : 'til gode';
-        const dirEn = owes(current.fastsatt_merverdiavgift) ? 'payable' : 'refundable';
-        const diffDirNb = owes(detail.difference) ? 'mer' : 'mindre';
-        const diffDirEn = owes(detail.difference) ? 'more' : 'less';
-        el('#elsewhere-compare').textContent = t(
-          `Myntos beregner ${unsigned(current.fastsatt_merverdiavgift)} ${dirNb} ut fra importerte bilag med mva-kode (${unsigned(detail.difference)} ${diffDirNb} enn beløpet som ble levert). ` +
-            'Fordi regnskapsåret er avsluttet, er dette kun til oversikt og påvirker ikke saldoene. ' +
-            'Typiske årsaker er manuelle korreksjoner rett på 2700 eller 2710 uten mva-kode, eller bilag ført etter at meldingen ble levert (ikke manglende betaling).',
-          `Myntos calculates ${unsigned(current.fastsatt_merverdiavgift)} ${dirEn} from imported VAT-coded vouchers (${unsigned(detail.difference)} ${diffDirEn} than the filed amount). ` +
-            'Because this financial year is closed, this is informational only and does not affect your balances. ' +
-            'Typical causes are manual adjustments posted directly to 2700 or 2710 without a VAT code, or vouchers dated after filing (not missing payments).',
-        );
-      } else {
-        const dirNb = owes(current.fastsatt_merverdiavgift) ? 'å betale' : 'til gode';
-        const dirEn = owes(current.fastsatt_merverdiavgift) ? 'payable' : 'refundable';
-        const diffDirNb = owes(detail.difference) ? 'mer' : 'mindre';
-        const diffDirEn = owes(detail.difference) ? 'more' : 'less';
-        el('#elsewhere-compare').textContent = t(
-          `Myntos kommer til ${unsigned(current.fastsatt_merverdiavgift)} ${dirNb}, ${unsigned(detail.difference)} ${diffDirNb} enn det som ble sendt. ` +
-            'Se etter bilag som mangler mva-kode eller er ført ulikt i de to programmene (betalinger på 2740 påvirker ikke denne sammenligningen).',
-          `Myntos calculates ${unsigned(current.fastsatt_merverdiavgift)} ${dirEn}, ${unsigned(detail.difference)} ${diffDirEn} than what was filed. ` +
-            'Look for vouchers missing a VAT code or posted differently between the two programs (payments on 2740 do not affect this comparison).',
-        );
-      }
-      const settlementNote = el('#elsewhere-settlement');
-      const showUnmatchedNote = shouldShowElsewhereUnmatchedPaymentNote({
-        filedElsewhere: true,
-        paidBy: marked.paid_by,
-        unpaid: marked.unpaid,
-        yearClosed: isClosedYear,
-        settlementAccountBalance: currentSettlementBalance,
-      });
-      if (marked.paid_by !== null) {
-        const owing = owes(detail.amount ?? marked.fastsatt_merverdiavgift);
-        settlementNote.textContent =
-          `${owing ? 'Betalt' : 'Tilbakebetalt'} ${isoDate(marked.paid_by.date)}, ` +
-          `bilag ${marked.paid_by.voucher_no}.`;
-        show(settlementNote, true);
-      } else if (showUnmatchedNote) {
-        settlementNote.textContent = t(
-          'Ingen enkeltbetaling på konto 2740 ble matchet automatisk for denne terminen. Hvis mva allerede er betalt og saldoen på 2740 stemmer, trenger du ikke å føre noe mer.',
-          'No single payment voucher on account 2740 was automatically matched for this period. If VAT is already paid and your 2740 balance is correct, you do not need to record anything further.',
-        );
-        show(settlementNote, true);
-      } else if (marked.settlement_voucher_id !== null) {
-        if (marked.settlement_reversed === true) {
-          settlementNote.textContent = marked.reversal_voucher_no
-            ? t(
-                `Mva-oppgjøret for terminen er reversert (bilag ${marked.reversal_voucher_no}).`,
-                `The VAT settlement for this period has been reversed (voucher ${marked.reversal_voucher_no}).`,
-              )
-            : t(
-                'Mva-oppgjøret for terminen er reversert i regnskapet.',
-                'The VAT settlement for this period has been reversed in the ledger.',
-              );
-        } else {
-          settlementNote.textContent = marked.settlement_voucher_no
-            ? t(
-                `Mva-oppgjøret for terminen er bokført som bilag ${marked.settlement_voucher_no}.`,
-                `The VAT settlement for this period is posted as voucher ${marked.settlement_voucher_no}.`,
-              )
-            : t(
-                'Mva-oppgjøret for terminen er bokført i regnskapet.',
-                'The VAT settlement for this period has been posted to the ledger.',
-              );
-        }
-        show(settlementNote, true);
-      } else if (detail.voucher_id !== null) {
-        settlementNote.textContent = 'Koblet til importert mva-oppgjør fra tidligere program.';
-        show(settlementNote, true);
-      } else {
-        show(settlementNote, false);
-      }
-      const payLink = el<HTMLAnchorElement>('#elsewhere-pay');
-      const canPay = shouldOfferMvaPaymentLink({
-        filedId: marked.id,
-        unpaid: marked.unpaid,
-        filedElsewhere: true,
-        mayWrite: mayWrite(),
-        yearClosed: isClosedYear,
-        settlementAccountBalance: currentSettlementBalance,
-      });
-      if (canPay && marked.unpaid !== null) {
-        payLink.href = `/kontantstrom/?mva=${marked.id}`;
-        payLink.textContent = owes(marked.unpaid) ? 'Før betalingen' : 'Før tilbakebetalingen';
-      }
-      show(payLink, canPay);
-      const undo = el<HTMLButtonElement>('#elsewhere-undo');
-      undo.dataset.filing = String(marked.id);
-      show(undo, mayWrite());
-    }
-    const filed = current.filings.some((filing) => filing.status === 'sendt' || filing.status === 'mottatt');
-    const offerMark =
-      marked === null && !filed && mayWrite() && !current.blockers.some((b) => b.code === 'period_not_over');
-    show(el('#elsewhere-mark'), offerMark);
-    if (!offerMark) return;
-    const proposal = current.elsewhere_proposal;
-    const proposalText = el('#elsewhere-proposal');
-    show(proposalText, proposal !== null);
-    const fields = elsewhereForm.elements;
-    const today = todayIso();
-    (fields.namedItem('filed_on') as HTMLInputElement).value = today < current.deadline ? today : current.deadline;
-    (fields.namedItem('amount') as HTMLInputElement).value = proposal?.amount ?? '';
-    (fields.namedItem('voucher_id') as HTMLInputElement).value = proposal === null ? '' : String(proposal.voucher_id);
-    const bookSettlementBox = el<HTMLInputElement>('#elsewhere-book-settlement');
-    const offerSettlement = proposal === null && !isClosedYear;
-    show(el('#elsewhere-book-settlement-wrap'), offerSettlement);
-    bookSettlementBox.checked = offerSettlement && current.lines.length > 0;
-    if (proposal !== null) {
-      const oweNb = owes(proposal.amount) ? 'å betale' : 'til gode';
-      const oweEn = owes(proposal.amount) ? 'payable' : 'refundable';
-      proposalText.textContent = t(
-        `Det forrige programmet førte et mva-oppgjør for terminen (bilag ${proposal.voucher_no}, ${isoDate(proposal.date)}): utgående ${kroner(proposal.output_vat)}, inngående ${kroner(proposal.input_vat)}, ${unsigned(proposal.amount)} ${oweNb}. ${
-          proposal.matches
-            ? 'Det stemmer med Myntos. Ble terminen sendt derfra, merk den.'
-            : 'Det stemmer ikke helt med Myntos. Ble terminen sendt derfra, merk den, og se på forskjellen.'
-        }`,
-        `The previous program posted a VAT settlement for this period (voucher ${proposal.voucher_no}, ${isoDate(proposal.date)}): output ${kroner(proposal.output_vat)}, input ${kroner(proposal.input_vat)}, ${unsigned(proposal.amount)} ${oweEn}. ${
-          proposal.matches
-            ? 'This matches Myntos. If the return was filed there, mark it.'
-            : 'This differs slightly from Myntos. If the return was filed there, mark it and review the difference.'
-        }`,
-      );
-      el<HTMLDetailsElement>('#elsewhere-details').open = true;
-    }
-  }
+  // --- En termin ---------------------------------------------------------------
 
   elsewhereForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (period === null) return;
+    const button = el<HTMLButtonElement>('#elsewhere-submit');
+    if (period === null || !mayWrite() || button.disabled) return;
     const current = period;
     const data = new FormData(elsewhereForm);
-    const amount = normalizeNorwegianDecimal(String(data.get('amount') ?? ''), { decimals: 2 });
+    const rawAmount = normalizeNorwegianDecimal(String(data.get('amount') ?? ''), { decimals: 2 });
+    const amount = rawAmount !== '' && isZeroAmount(rawAmount) ? '0.00' : rawAmount;
     const voucher = String(data.get('voucher_id') ?? '');
     const bookSettlement =
       voucher === '' && el<HTMLInputElement>('#elsewhere-book-settlement').checked;
-    const button = el<HTMLButtonElement>('#elsewhere-submit');
     button.disabled = true;
     setStatus(elsewhereStatus, 'Lagrer …', 'ok');
     void markMvaFiledElsewhere(company.id, {
@@ -2149,10 +1712,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       voucher_id: voucher === '' ? null : Number(voucher),
       book_settlement: bookSettlement,
     })
-      .then(async () => {
-        setStatus(elsewhereStatus, 'Terminen er merket som sendt fra et annet program.', 'ok');
-        await refresh();
-      })
+      .then(() => refreshAfterWrite(refreshPostWrite, elsewhereStatus, 'Terminen er merket som sendt fra et annet program.'))
       .catch((error: unknown) => {
         setStatus(elsewhereStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke merket terminen.');
       })
@@ -2163,7 +1723,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#elsewhere-undo').addEventListener('click', () => {
     void (async () => {
-      if (period === null || period.filed_elsewhere === null) return;
+      if (period === null || period.filed_elsewhere === null || !mayWrite()) return;
       const marked = period.filed_elsewhere;
       const settlement = withdrawSettlementSummary(marked);
       const decision = await openWithdrawElsewhereDialog({
@@ -2180,8 +1740,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const res = await withdrawMvaFiledElsewhere(company.id, marked.id, {
           reverseSettlement: decision.reverseSettlement,
         });
-        setStatus(elsewhereStatus, withdrawOutcomeMessage(res), 'ok');
-        await refresh();
+        await refreshAfterWrite(refreshPostWrite, elsewhereStatus, withdrawOutcomeMessage(res));
       } catch (error: unknown) {
         setStatus(
           elsewhereStatus,
@@ -2194,12 +1753,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
     })();
   });
-
-  /** Sendt fra Myntos, og regnskapet sier fortsatt det samme: ingenting nytt å sende. */
-  function filedAsItStands(current: MvaPeriod): boolean {
-    const filed = current.filings.find((filing) => filing.status === 'sendt' || filing.status === 'mottatt');
-    return filed !== undefined && !current.changed_since_filed;
-  }
 
   function renderActions(current: MvaPeriod): void {
     const canAct = mayWrite() && current.blockers.length === 0;
@@ -2226,325 +1779,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * så siden åpner den samme terminen igjen.
    */
   function loginThen(action: string, data: Errand['data'], at: { year: number; termin: number }): void {
+    redirectingToLogin = true;
+    setFilingControlsBusy(true);
     stopReceiptPolling();
     rememberErrand({ page: '/mva/', companyId: company.id, action, data });
     window.location.href = governmentLoginStartUrl(`/mva/${hashFor(at.termin, at.year)}`, 'mva');
-  }
-
-  function findingsList(target: HTMLElement, filing: MvaFiling): void {
-    target.replaceChildren(
-      ...filing.findings.map((finding) => {
-        const item = document.createElement('li');
-        const code = finding.mva_kode !== null ? `Kode ${finding.mva_kode}: ` : '';
-        item.textContent = `${code}${finding.melding}` + (finding.detaljer ? ` (${finding.detaljer})` : '');
-        return item;
-      }),
-    );
-    show(target, filing.findings.length > 0);
-  }
-
-  function renderReview(current: MvaPeriod): void {
-    const latest = current.filings[0];
-    const review = el('#review');
-    // En kontroll fra før terminen ble sendt, eller fra en annen fane, står
-    // som «Kontrollert, ikke sendt» og ville sendt de samme tallene en gang til.
-    const ready =
-      latest !== undefined &&
-      latest.status === 'validert' &&
-      latest.matches_ledger === true &&
-      !filedAsItStands(current) &&
-      mayWrite();
-    show(review, ready || (latest !== undefined && latest.status === 'avvist'));
-    delete review.dataset.paused;
-    if (latest === undefined) return;
-    findingsList(el('#review-findings'), latest);
-    const verdict = el('#review-verdict');
-    if (latest.status === 'avvist') {
-      verdict.textContent =
-        'Skatteetaten ville avvist denne meldingen. Rett det kontrollen peker på, og kontroller på nytt.';
-      show(confirmBox.parentElement as HTMLElement, false);
-      show(submitButton, false);
-      return;
-    }
-    if (!ready) return;
-    const pausedByDirectSend =
-      pausedSubmissionFilingId === latest.id || isMvaPausedWithFindings(latest);
-    if (pausedByDirectSend) {
-      review.dataset.paused = 'true';
-    }
-    verdict.textContent =
-      pausedSubmissionFilingId === latest.id
-        ? `Innsendingen ble satt på pause fordi Skatteetaten ga merknader (${latest.validation_status}). ` +
-          'Ingenting er sendt inn ennå. Se over funnene under, legg eventuelt til en merknad og kontroller på nytt, ' +
-          'eller bekreft under hvis du likevel vil sende meldingen.'
-        : latest.validation_status === 'ingen avvik' && latest.findings.length === 0
-          ? 'Skatteetaten fant ingenting å utsette på meldingen.'
-          : `Skatteetaten sier «${latest.validation_status}». Meldingen kan sendes, men den kan bli fulgt opp.`;
-    const amount = `${unsigned(latest.fastsatt_merverdiavgift)} ${owes(latest.fastsatt_merverdiavgift) ? 'å betale' : 'til gode'}`;
-    const orgPart = company.orgnr ? ` (${orgnummer(company.orgnr)})` : '';
-    el('#confirm-text').textContent =
-      `Jeg har gått gjennom meldingen og vil sende den inn for ${company.name}${orgPart}, ` +
-      `${latest.period_label}: ${amount}.`;
-    confirmBox.checked = false;
-    show(confirmBox.parentElement as HTMLElement, true);
-    show(submitButton, true);
-    submitButton.textContent = `Send inn mva-meldingen (${amount})`;
-    submitButton.disabled = true;
-    submitButton.dataset.filing = String(latest.id);
-    submitButton.dataset.amount = latest.fastsatt_merverdiavgift;
-  }
-
-  function documentLink(filing: MvaFiling, dataType: string, filename: string): HTMLAnchorElement {
-    const link = document.createElement('a');
-    link.className = 'btn-link';
-    link.href = mvaDocumentUrl(company.id, filing.id, dataType);
-    link.textContent = DOCUMENT_TEXT[dataType] ?? filename;
-    return link;
-  }
-
-  function renderHistory(current: MvaPeriod): void {
-    const list = el<HTMLOListElement>('#filings');
-    list.replaceChildren();
-    for (const filing of current.filings) {
-      const item = document.createElement('li');
-      const head = document.createElement('div');
-      head.className = 'filing-head';
-      const amount = document.createElement('strong');
-      amount.textContent = `${unsigned(filing.fastsatt_merverdiavgift)} ${owes(filing.fastsatt_merverdiavgift) ? 'å betale' : 'til gode'}`;
-      head.append(badge(STATUS_TEXT[filing.status], STATUS_TONE[filing.status]), amount);
-      item.append(head);
-
-      const meta = document.createElement('p');
-      meta.className = 'filing-meta muted';
-      const marked = filing.elsewhere !== null;
-      const parts = [
-        marked && filing.elsewhere !== null
-          ? `Sendt fra et annet program ${isoDate(filing.elsewhere.filed_on)}, merket ${dateTime(filing.validated_at)}` +
-            (filing.elsewhere.withdrawn_at !== null ? `, angret ${dateTime(filing.elsewhere.withdrawn_at)}` : '')
-          : `Kontrollert ${dateTime(filing.validated_at)}`,
-      ];
-      if (filing.submitted_at !== null) {
-        parts.push(
-          `sendt ${dateTime(filing.submitted_at)}` +
-            (filing.submitted_by_name !== null ? ` av ${filing.submitted_by_name}` : ''),
-        );
-      }
-      meta.textContent = parts.join(', ');
-      item.append(meta);
-
-      const paymentShown = filing.payment_kid !== null || filing.payment_due !== null;
-      const owing = owes(filing.fastsatt_merverdiavgift);
-      if (paymentShown) {
-        const pay = document.createElement('p');
-        pay.className = 'filing-meta';
-        const bits: string[] = [];
-        if (filing.payment_amount !== null) {
-          bits.push(t(`Beløp ${kroner(filing.payment_amount)}`, `Amount ${kroner(filing.payment_amount)}`));
-        }
-        if (filing.payment_due !== null) {
-          bits.push(t(`frist ${isoDate(filing.payment_due)}`, `due ${isoDate(filing.payment_due)}`));
-        }
-        if (filing.payment_account !== null) {
-          bits.push(t(`til konto ${filing.payment_account}`, `to account ${filing.payment_account}`));
-        }
-        if (filing.payment_kid !== null) bits.push(`KID ${filing.payment_kid}`);
-        pay.textContent =
-          filing.paid_by !== null
-            ? `${bits.join(', ')}.`
-            : t(
-                `${bits.join(', ')}. Betalingen føres som «Oppgjør av mva-melding til Skatteetaten».`,
-                `${bits.join(', ')}. Record the payment as 'VAT return settlement with Skatteetaten'.`,
-              );
-        item.append(pay);
-      }
-      // Etter en korrigering er det bare forskjellen som gjenstår, når den
-      // første meldingen alt er betalt.
-      const unpaid = filing.unpaid;
-      if (!marked && unpaid !== null && unpaid !== '0.00' && unpaid !== filing.fastsatt_merverdiavgift) {
-        const left = document.createElement('p');
-        left.className = 'filing-meta';
-        left.textContent =
-          `Det som alt er betalt for terminen er trukket fra: ${unsigned(unpaid)} ` +
-          `${owes(unpaid) ? 'gjenstår å betale' : 'skal tilbake til selskapet'}.`;
-        item.append(left);
-      }
-      if (filing.paid_by !== null) {
-        const paid = document.createElement('p');
-        paid.className = 'filing-meta';
-        paid.textContent =
-          `${owing ? 'Betalt' : 'Tilbakebetalt'} ${isoDate(filing.paid_by.date)}, ` +
-          `bilag ${filing.paid_by.voucher_no}.`;
-        item.append(paid);
-      }
-      const problem = errorText(filing, 'meldingen');
-      if (problem !== null) {
-        const error = document.createElement('p');
-        error.className = 'filing-meta';
-        error.textContent = problem;
-        item.append(error);
-      }
-
-      const links = document.createElement('div');
-      links.className = 'filing-links';
-      // En merket termin har ingen melding fra Myntos å laste ned.
-      if (!marked) {
-        const xml = document.createElement('a');
-        xml.className = 'btn-link';
-        xml.href = mvaFiledXmlUrl(company.id, filing.id);
-        xml.textContent = 'Meldingen (XML)';
-        links.append(xml);
-      }
-      for (const document_ of filing.documents) {
-        // Betalingsinformasjonen er en XML-fil som bare sier det linjen over
-        // allerede sier, og en person får ingenting ut av å laste den ned
-        // (2026-11-02). Lenken står bare når Myntos ikke fikk lest den.
-        if (document_.data_type === 'betalingsinformasjon' && paymentShown) continue;
-        links.append(documentLink(filing, document_.data_type, document_.filename));
-      }
-      // Ett trykk, innlogget eller ikke: uten innlogging går trykket innom
-      // ID-porten og henter kvitteringen når du er tilbake.
-      if (filing.status === 'sendt' && mayWrite() && government.available) {
-        const fetch = document.createElement('button');
-        fetch.type = 'button';
-        fetch.className = 'btn-link';
-        fetch.textContent = 'Hent kvittering';
-        fetch.addEventListener('click', () => fetchReceipt(filing, fetch));
-        links.append(fetch);
-      }
-      // Bare den sist sendte meldingen er det som skyldes, og bare den har
-      // `unpaid`. Skjemaet i kontantstrømmen fylles ut med det som gjenstår,
-      // teksten og kvitteringen, og betalingen føres derfra som alle andre, på
-      // dagen pengene gikk.
-      if (
-        shouldOfferMvaPaymentLink({
-          filedId: filing.id,
-          unpaid,
-          filedElsewhere: marked,
-          mayWrite: mayWrite(),
-          yearClosed: current.year_closed === true,
-          settlementAccountBalance: current.settlement_account_balance ?? settlementAccountBalance,
-        }) &&
-        unpaid !== null
-      ) {
-        const pay = document.createElement('a');
-        pay.className = 'btn btn-primary btn-small';
-        pay.href = `/kontantstrom/?mva=${filing.id}`;
-        pay.textContent = owes(unpaid) ? 'Før betalingen' : 'Før tilbakebetalingen';
-        links.append(pay);
-      }
-      if (
-        mayManage() &&
-        psd2Readiness.ready &&
-        (filing.status === 'sendt' || filing.status === 'mottatt') &&
-        filing.paid_by === null &&
-        filing.payment_amount !== null &&
-        isPositiveAmount(filing.payment_amount) &&
-        filing.payment_account !== null &&
-        filing.payment_account.trim() !== '' &&
-        filing.payment_kid !== null &&
-        filing.payment_kid.trim() !== ''
-      ) {
-        const bankPay = document.createElement('button');
-        bankPay.type = 'button';
-        bankPay.className = 'btn btn-ghost btn-small';
-        bankPay.textContent = 'Betal MVA i banken (PSD2)';
-        bankPay.addEventListener('click', () => {
-          openPsd2PayDialog(
-            {
-              kind: 'mva_filing',
-              companyId: company.id,
-              filingId: filing.id,
-              periodLabel: current.label,
-              amount: filing.payment_amount!,
-              dueDate: filing.payment_due,
-              account: filing.payment_account!,
-              kid: filing.payment_kid!,
-            },
-            psd2Readiness,
-          );
-        });
-        links.append(bankPay);
-      }
-      item.append(links);
-      list.append(item);
-    }
-    show(el('#history'), current.filings.length > 0);
-  }
-
-  function renderReconciliation(check: MvaReconciliationCheck | null): void {
-    const card = el('#reconciliation-card');
-    const badgeEl = el('#reconciliation-badge');
-    const metaEl = el('#reconciliation-meta');
-    const okEl = el('#reconciliation-ok');
-    const listEl = el<HTMLUListElement>('#reconciliation-list');
-    const errorEl = el('#reconciliation-error');
-    if (check === null) {
-      badgeEl.textContent = '';
-      delete badgeEl.dataset.tone;
-      metaEl.textContent = '';
-      show(okEl, false);
-      listEl.replaceChildren();
-      show(listEl, false);
-      errorEl.textContent = 'Kunne ikke laste avstemming og avvikskontroll akkurat nå.';
-      show(errorEl, true);
-      show(card, true);
-      return;
-    }
-    show(errorEl, false);
-    const summary = reconciliationSummary(check);
-    badgeEl.textContent = summary;
-    const hasWarnings = check.funn.some((item) => item.alvor === 'advarsel');
-    if (check.funn.length === 0) badgeEl.dataset.tone = 'ok';
-    else if (hasWarnings) badgeEl.dataset.tone = 'error';
-    else delete badgeEl.dataset.tone;
-
-    metaEl.textContent = reconciliationMeta(check, kroner);
-    show(okEl, check.funn.length === 0);
-
-    listEl.replaceChildren(
-      ...check.funn.map((item) => {
-        const li = document.createElement('li');
-        li.className = 'reconciliation-item';
-        li.dataset.severity = item.alvor;
-
-        const head = document.createElement('div');
-        head.className = 'reconciliation-item-head';
-        head.append(
-          badge(reconciliationSeverityLabel(item.alvor), item.alvor === 'advarsel' ? 'error' : undefined),
-        );
-        const title = document.createElement('span');
-        title.className = 'reconciliation-item-title';
-        title.textContent = item.tittel;
-        head.append(title);
-
-        const metaParts: string[] = [];
-        if (item.belop !== null) metaParts.push(kroner(item.belop));
-        if (item.referanse !== null && item.referanse !== '') metaParts.push(item.referanse);
-        if (metaParts.length > 0) {
-          const metaSpan = document.createElement('span');
-          metaSpan.className = 'reconciliation-item-meta';
-          metaSpan.textContent = metaParts.join(' · ');
-          head.append(metaSpan);
-        }
-
-        const body = document.createElement('p');
-        body.className = 'reconciliation-item-body';
-        body.textContent = item.forklaring;
-        li.append(head, body);
-
-        const action = reconciliationActionLink(item);
-        if (action !== null) {
-          const link = document.createElement('a');
-          link.className = 'reconciliation-item-link';
-          link.href = action.href;
-          link.textContent = `${action.label} →`;
-          li.append(link);
-        }
-        return li;
-      }),
-    );
-    show(listEl, check.funn.length > 0);
-    show(card, true);
   }
 
   function renderPeriod(current: MvaPeriod, check: MvaReconciliationCheck | null): void {
@@ -2552,14 +1791,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#period-title').textContent = current.label;
     el('#period-dates').textContent =
       `${isoDate(current.start)} til ${isoDate(current.end)}. Frist for melding og betaling ${isoDate(current.deadline)}.`;
-    el<HTMLAnchorElement>('#period-xml').href = mvaPeriodXmlUrl(company.id, current.year, current.termin, naering);
+    const periodXmlLink = el<HTMLAnchorElement>('#period-xml');
+    const mayRead = canInCompany(company, 'ledger:read');
+    show(periodXmlLink, mayRead);
+    bindDownloadAnchor(periodXmlLink, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: mvaPeriodXmlPath(company.id, current.year, current.termin, naering),
+        filename: mvaXmlFilename(company, current.year, current.termin, naering),
+        fallbackFilename: `mva-melding-${current.year}-${current.termin}.xml`,
+        fallbackError: t(
+          'Kunne ikke laste ned mva-meldingen (XML).',
+          'Could not download the VAT return (XML).',
+        ),
+        trigger: periodXmlLink,
+        statusEl: actionStatus,
+      });
+    });
     renderBlockers(current);
-    renderElsewhere(current);
+    renderElsewhere(current, {
+      naeringerCount: naeringer.length,
+      settlementAccountBalance,
+      mayWrite: mayWrite(),
+      elsewhereForm,
+    });
     renderLines(current);
     renderReconciliation(check);
     renderActions(current);
-    renderReview(current);
-    renderHistory(current);
+    renderReview(current, {
+      company,
+      mayWrite: mayWrite(),
+      pausedSubmissionFilingId,
+      confirmBox,
+      submitButton,
+    });
+    renderHistory(current, {
+      company,
+      mayWrite: mayWrite(),
+      mayManage: mayManage(),
+      government,
+      psd2Readiness,
+      settlementAccountBalance,
+      statusEl: actionStatus,
+      onFetchReceipt: (filing, btn) => fetchReceipt(filing, btn),
+    });
     show(el('#period'), true);
   }
 
@@ -2582,8 +1857,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       onDone: async () => {
         receiptPollStatus.textContent = '';
         show(receiptPollStatus, false);
-        await refresh({ skipAutoPoll: true });
-        setStatus(actionStatus, 'Kvittering og betalingsinformasjon fra Skatteetaten er lagret.', 'ok');
+        await refreshAfterWrite(() => refreshPostWrite(true), actionStatus, 'Kvittering og betalingsinformasjon fra Skatteetaten er lagret.');
       },
       onTimeout: () => {
         receiptPollStatus.textContent =
@@ -2600,16 +1874,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function openPeriod(
     chosenYear: number,
     termin: number,
-    options?: { skipAutoPoll?: boolean },
+    options?: { skipAutoPoll?: boolean; preserveStatus?: boolean; throwOnError?: boolean },
   ): Promise<void> {
     stopReceiptPolling();
     const samePeriod = open !== null && open.year === chosenYear && open.termin === termin;
     if (!samePeriod) pausedSubmissionFilingId = null;
     open = { year: chosenYear, termin };
     const reqId = ++periodRequestSeq;
-    setStatus(actionStatus, '');
-    setStatus(submitStatus, '');
-    setStatus(elsewhereStatus, '');
+    if (!options?.preserveStatus) {
+      setStatus(actionStatus, '');
+      setStatus(submitStatus, '');
+      setStatus(elsewhereStatus, '');
+    }
     try {
       const [current, check] = await Promise.all([
         getMvaPeriod(company.id, chosenYear, termin, naering),
@@ -2629,6 +1905,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
     } catch (error: unknown) {
       if (reqId !== periodRequestSeq) return;
+      if (options?.throwOnError) throw error;
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet terminen.');
     }
   }
@@ -2642,24 +1919,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // en runde til, men sier hva som er galt.
 
   function fetchReceipt(filing: MvaFiling, button: HTMLButtonElement | null, resumed = false): void {
+    if (!mayWrite() || filingActionInFlight) return;
     stopReceiptPolling();
     const at = { year: filing.year, termin: filing.termin };
     if (!government.logged_in && !resumed) {
       loginThen('kvittering', { filing: filing.id }, at);
       return;
     }
+    filingActionInFlight = true;
     if (button !== null) button.disabled = true;
     setStatus(actionStatus, 'Henter kvitteringen …', 'ok');
     void fetchMvaFeedback(company.id, filing.id)
       .then(async (updated) => {
-        await refresh({ skipAutoPoll: true });
-        setStatus(
+        const ok = await refreshAfterWrite(
+          () => refreshPostWrite(true),
           actionStatus,
           updated.status === 'mottatt'
             ? 'Kvittering og betalingsinformasjon fra Skatteetaten er lagret.'
             : 'Kvitteringen er ikke klar hos Skatteetaten ennå. Prøv igjen om litt.',
-          'ok',
         );
+        if (button !== null && (!ok || updated.status !== 'mottatt')) button.disabled = false;
       })
       .catch((error: unknown) => {
         if (needsGovernmentLogin(error) && !resumed) {
@@ -2668,6 +1947,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
         setStatus(actionStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet kvitteringen.');
         if (button !== null) button.disabled = false;
+      })
+      .finally(() => {
+        if (!redirectingToLogin) filingActionInFlight = false;
       });
   }
 
@@ -2677,6 +1959,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     expectedAmount: string,
     resumed = false,
   ): void {
+    if (!mayWrite() || filingActionInFlight) return;
     stopReceiptPolling();
     const at = { year: current.year, termin: current.termin };
     if (!government.logged_in && !resumed) {
@@ -2694,9 +1977,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       return;
     }
-    directSendButton.disabled = true;
-    checkButton.disabled = true;
-    directConfirmBox.disabled = true;
+    setFilingControlsBusy(true);
     setStatus(actionStatus, 'Kontrollerer og sender mva-meldingen til Skatteetaten …', 'ok');
     void validateAndSubmitMvaPeriod(company.id, {
       aar: current.year,
@@ -2709,29 +1990,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (filing) => {
         if (filing.status === 'mottatt') {
           pausedSubmissionFilingId = null;
-          await refresh({ skipAutoPoll: true });
-          setStatus(
-            actionStatus,
-            'Meldingen er kontrollert uten avvik, sendt inn, og kvitteringen er lagret.',
-            'ok',
-          );
+          await refreshAfterWrite(() => refreshPostWrite(true), actionStatus, 'Meldingen er kontrollert uten avvik, sendt inn, og kvitteringen er lagret.');
           return;
         }
         if (filing.status === 'sendt') {
           pausedSubmissionFilingId = null;
-          await refresh({ skipAutoPoll: true });
-          setStatus(actionStatus, 'Meldingen er sendt. Kvitteringen hentes automatisk.', 'ok');
+          await refreshAfterWrite(() => refreshPostWrite(true), actionStatus, 'Meldingen er sendt. Kvitteringen hentes automatisk.');
           startReceiptPolling(filing, 3500);
           return;
         }
         if (filing.status === 'validert') {
           pausedSubmissionFilingId = filing.id;
-          await refresh({ skipAutoPoll: true });
+          await refreshAfterWrite(
+            () => refreshPostWrite(true),
+            actionStatus,
+            t('Kontrollen er ferdig. Se over resultatet nedenfor.', 'Validation complete. Review the result below.'),
+          );
           el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           return;
         }
         pausedSubmissionFilingId = null;
-        await refresh({ skipAutoPoll: true });
+        await refreshSafely(() => refresh({ skipAutoPoll: true, throwOnError: true }));
         if (filing.status === 'avvist') {
           el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -2760,13 +2039,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       })
       .finally(() => {
-        directSendButton.disabled = false;
-        checkButton.disabled = false;
-        directConfirmBox.disabled = false;
+        if (!redirectingToLogin) setFilingControlsBusy(false);
       });
   }
 
   function runCheck(current: MvaPeriod, merknad: string, resumed = false): void {
+    if (!mayWrite() || filingActionInFlight) return;
     stopReceiptPolling();
     const at = { year: current.year, termin: current.termin };
     if (!government.logged_in && !resumed) {
@@ -2778,12 +2056,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     pausedSubmissionFilingId = null;
-    directSendButton.disabled = true;
-    checkButton.disabled = true;
+    setFilingControlsBusy(true);
     setStatus(actionStatus, 'Sender meldingen til kontroll …', 'ok');
     void checkMvaPeriod(company.id, current.year, current.termin, merknad === '' ? null : merknad, naering)
       .then(async () => {
-        await refresh({ skipAutoPoll: true });
+        await refreshAfterWrite(
+          () => refreshPostWrite(true),
+          actionStatus,
+          t('Kontrollen er ferdig. Se over resultatet nedenfor.', 'Validation complete. Review the result below.'),
+        );
         el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       })
       .catch((error: unknown) => {
@@ -2798,8 +2079,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         setStatus(actionStatus, error instanceof ApiError ? error.message : 'Kontrollen feilet.');
       })
       .finally(() => {
-        directSendButton.disabled = false;
-        checkButton.disabled = false;
+        if (!redirectingToLogin) setFilingControlsBusy(false);
       });
   }
 
@@ -2811,7 +2091,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   checkForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (period === null) return;
+    if (period === null || !mayWrite() || filingActionInFlight) return;
     if (!directConfirmBox.checked) {
       setStatus(
         actionStatus,
@@ -2825,13 +2105,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   checkButton.addEventListener('click', () => {
-    if (period === null) return;
+    if (period === null || !mayWrite() || filingActionInFlight) return;
     const merknad = String(new FormData(checkForm).get('merknad') ?? '').trim();
     runCheck(period, merknad);
   });
 
   confirmBox.addEventListener('change', () => {
-    submitButton.disabled = !confirmBox.checked;
+    submitButton.disabled = filingActionInFlight || !confirmBox.checked;
   });
 
   /**
@@ -2841,25 +2121,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * hvis regnskapet har flyttet seg i mellomtiden.
    */
   function runSend(current: MvaPeriod, filingId: number, amount: string, resumed = false): void {
+    if (!mayWrite() || filingActionInFlight || !Number.isInteger(filingId) || filingId <= 0) return;
     stopReceiptPolling();
     const at = { year: current.year, termin: current.termin };
     if (!government.logged_in && !resumed) {
       loginThen('send', { filing: filingId, amount }, at);
       return;
     }
-    submitButton.disabled = true;
-    confirmBox.disabled = true;
+    setFilingControlsBusy(true);
     setStatus(submitStatus, 'Sender inn …', 'ok');
     void submitMvaFiling(company.id, filingId, amount)
       .then(async (filing) => {
         pausedSubmissionFilingId = null;
-        await refresh({ skipAutoPoll: true });
-        setStatus(
+        await refreshAfterWrite(
+          () => refreshPostWrite(true),
           actionStatus,
           filing.status === 'mottatt'
             ? 'Meldingen er sendt, og kvitteringen er lagret.'
             : 'Meldingen er sendt. Kvitteringen hentes automatisk.',
-          'ok',
         );
         if (filing.status === 'sendt') {
           startReceiptPolling(filing, 3500);
@@ -2881,13 +2160,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       })
       .finally(() => {
-        confirmBox.disabled = false;
+        if (!redirectingToLogin) setFilingControlsBusy(false);
       });
   }
 
   submitButton.addEventListener('click', () => {
-    if (period === null || !confirmBox.checked) return;
-    runSend(period, Number(submitButton.dataset.filing), submitButton.dataset.amount ?? '');
+    if (period === null || !confirmBox.checked || !mayWrite() || filingActionInFlight) return;
+    const filingId = Number(submitButton.dataset.filing);
+    if (!Number.isInteger(filingId) || filingId <= 0) return;
+    runSend(period, filingId, submitButton.dataset.amount ?? '');
   });
 
   /**
@@ -2943,16 +2224,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     if (errand.action === 'kontroll') {
       const merknad = String(errand.data.merknad ?? '');
-      checkForm.querySelector<HTMLTextAreaElement>('textarea[name="merknad"]')!.value = merknad;
-      // Bare der knappen fortsatt står: terminen kan ha blitt sendt fra en
-      // annen fane mens du var hos ID-porten.
-      if (!checkForm.hidden) runCheck(current, merknad, true);
+      const samePeriod =
+        errand.data.aar === current.year &&
+        errand.data.termin === current.termin &&
+        (errand.data.naering ?? null) === naering;
+      if (samePeriod && !checkForm.hidden) {
+        checkForm.querySelector<HTMLTextAreaElement>('textarea[name="merknad"]')!.value = merknad;
+        runCheck(current, merknad, true);
+      }
       return;
     }
     if (errand.action === 'send') {
       // Den samme meldingen må fortsatt stå klar til sending, ellers sendes
       // ingenting, og kortet viser hvorfor.
-      const still = !submitButton.hidden && submitButton.dataset.filing === String(errand.data.filing) &&
+      const still =
+        !submitButton.hidden &&
+        submitButton.dataset.filing === String(errand.data.filing) &&
         submitButton.dataset.amount === String(errand.data.amount);
       if (still) {
         confirmBox.checked = true;
@@ -2971,22 +2258,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     year,
     naering,
     yearClosed,
+    mayWrite: mayWrite(),
   });
-  mountSkatteetatenLookups(secondaryContext);
-  const altinnImport = mountAltinnImport(secondaryContext, () => refresh());
+  const lookups = mountSkatteetatenLookups(secondaryContext);
+  const altinnImport = mountAltinnImport(secondaryContext, () => refresh({ preserveStatus: true, throwOnError: true }));
 
   // --- År og adresse -----------------------------------------------------------
 
-  /** `#2026-3` er hovedmeldingen, `#alminnelig-2026-3` den andre meldingen. */
-  function fromHash(): { year: number; termin: number; naering: string | null } | null {
-    const match = /^#(?:([a-z]+)-)?(\d{4})-(\d{1,2})$/.exec(window.location.hash);
-    return match === null
-      ? null
-      : { naering: match[1] ?? null, year: Number(match[2]), termin: Number(match[3]) };
-  }
-
   const refreshSeq = createRequestSequence();
-  async function refresh(options?: { skipAutoPoll?: boolean }): Promise<void> {
+  async function refresh(options?: { skipAutoPoll?: boolean; preserveStatus?: boolean; throwOnError?: boolean }): Promise<void> {
     const ticket = refreshSeq.next();
     const targetYear = year;
     const overview = await getMvaOverview(company.id, targetYear, naering);
@@ -2999,6 +2279,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function changeYear(step: number): void {
     stopReceiptPolling(); pausedSubmissionFilingId = null; year += step; open = null;
     altinnImport.resetForYearChange();
+    lookups.resetForYearChange();
     setStatus(yearElsewhereStatus, '');
     history.replaceState(null, '', '/mva/');
     void refresh().catch((error: unknown) => setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.'));
@@ -3008,15 +2289,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#year-next').addEventListener('click', () => changeYear(1));
   window.addEventListener('pagehide', stopReceiptPolling);
   window.addEventListener('beforeunload', stopReceiptPolling);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      redirectingToLogin = false;
+      setFilingControlsBusy(false);
+    }
+  });
 
   window.addEventListener('hashchange', () => {
-    const wanted = fromHash();
+    const wanted = parseMvaHash(window.location.hash);
     if (wanted === null) return;
     if (wanted.year !== year || wanted.naering !== naering) {
       year = wanted.year;
       naering = wanted.naering;
       open = { year: wanted.year, termin: wanted.termin };
-      void refresh();
+      altinnImport.resetForYearChange();
+      lookups.resetForYearChange();
+      void refresh().catch((error: unknown) =>
+        setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.'),
+      );
       return;
     }
     void openPeriod(wanted.year, wanted.termin);
@@ -3070,7 +2361,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (naeringParam) {
         naering = naeringParam;
       }
-      const wanted = fromHash();
+      const wanted = parseMvaHash(window.location.hash);
       if (wanted !== null) {
         year = wanted.year;
         naering = wanted.naering;
@@ -3081,7 +2372,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#content').hidden = false;
       resumeAfterLogin();
       void handlePsd2PaymentReturn(company.id, {
-        canWrite: mayWrite(),
+        canWrite: mayWrite(), canManage: mayManage(),
         onBooked: async () => {
           await refresh();
         },

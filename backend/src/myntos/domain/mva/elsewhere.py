@@ -51,9 +51,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from myntos.core.clock import utc_now
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
+    IMPORT_INPUT_VAT_ACCOUNT,
     IMPORT_JOURNAL_ID,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
@@ -64,18 +65,21 @@ from myntos.domain.ledger.errors import VoucherNotFoundError
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service
+from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.errors import (
     AlreadyFiledError,
     FiledElsewhereError,
     InvalidPeriodError,
     MeldingNotBuildableError,
     NotFiledElsewhereError,
+    NotVatRegisteredError,
 )
 from myntos.domain.mva.melding import Melding
 from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaFilingElsewhere
 from myntos.domain.mva.periods import Termin
 
 ZERO = Decimal("0.00")
+_MAX_PG_INT32 = 2_147_483_647
 _SETTLEMENT_ACCOUNT = "2740"
 
 #: How long after a term's end a settlement voucher may still be that term's.
@@ -107,9 +111,16 @@ def agrees(computed: Decimal, recorded: Decimal | None) -> bool | None:
 async def _settlement_voucher(db: AsyncSession, company: Company, voucher_id: int) -> Transaction:
     """The old program's settlement the statement is made from, looked up through the company.
 
-    Only a settlement voucher, and never one of Myntos's own (journal ``MVA``):
-    those exist because Myntos filed the term, which is the opposite statement.
+    Only a standing (non-reversed, non-reversal) settlement voucher from another
+    program (never journal ``MVA``), and never one already linked to another
+    standing ``annet_program`` statement.
     """
+    if voucher_id < 1 or voucher_id > _MAX_PG_INT32:
+        raise VoucherNotFoundError(
+            "finner ikke noe mva-oppgjør fra det gamle programmet med det bilaget"
+        )
+    reversal = aliased(Transaction, name="cancelling_voucher")
+    rev_journal = aliased(Journal, name="cancelling_voucher_journal")
     voucher = await db.scalar(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -119,11 +130,34 @@ async def _settlement_voucher(db: AsyncSession, company: Company, voucher_id: in
             Journal.journal_id != SETTLEMENT_JOURNAL_ID,
             Transaction.voucher_type == SETTLEMENT_VOUCHER_TYPE,
             Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk.is_(None),
+            ~select(reversal.id)
+            .join(rev_journal, rev_journal.id == reversal.journal_id)
+            .where(
+                rev_journal.company_id == company.id,
+                reversal.reverses_transaction_pk == Transaction.id,
+                reversal.posted_at.is_not(None),
+            )
+            .exists(),
         )
     )
     if voucher is None:
         raise VoucherNotFoundError(
             "finner ikke noe mva-oppgjør fra det gamle programmet med det bilaget"
+        )
+    already_linked = await db.scalar(
+        select(MvaFilingElsewhere.filing_id)
+        .join(MvaFiling, MvaFiling.id == MvaFilingElsewhere.filing_id)
+        .where(
+            MvaFiling.company_id == company.id,
+            MvaFiling.status == FilingStatus.ANNET_PROGRAM.value,
+            MvaFilingElsewhere.voucher_pk == voucher.id,
+        )
+        .limit(1)
+    )
+    if already_linked is not None:
+        raise FiledElsewhereError(
+            "dette mva-oppgjørsbilaget er allerede koblet til en annen termin"
         )
     return voucher
 
@@ -156,8 +190,23 @@ async def record(
     2700/2710/2711 onto 2740 Oppgjørskonto mva in the same transaction so the
     VAT accounts close cleanly and a bank payment on 2740 balances.
     """
-    # Lock the company row so concurrent "filed elsewhere" and settlement writes serialize.
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    # Lock the company row and reload settings/næring under lock so concurrent
+    # settings, registration, "filed elsewhere", and settlement writes serialize.
+    company = await naering_module.lock_company(db, company)
+    setup = await naering_module.load(db, company)
+    naering = await service.effective_naering_for_year(
+        db, company, setup.get(naering.category.value), setup, termin.year
+    )
+    if naering.period_type is not termin.period_type:
+        raise InvalidPeriodError("terminen passer ikke med selskapets terminlengde for mva")
+    termin = naering.termin(termin.year, termin.index)
+    if (
+        naering.category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        and not vatstatus.was_registered_during(company, termin.start, termin.end)
+    ):
+        raise NotVatRegisteredError(
+            "Selskapet er ikke registrert i Merverdiavgiftsregisteret for denne terminen."
+        )
     filings = await service.filings_for(db, company, termin, naering, setup)
     if service.latest_filed(filings) is not None:
         raise AlreadyFiledError(
@@ -260,10 +309,28 @@ async def withdraw(
     checks). Imported settlement vouchers from SAF-T (``elsewhere.voucher_pk``)
     are never reversed here.
     """
-    if filing.status != FilingStatus.ANNET_PROGRAM.value or filing.elsewhere is None:
+    # Canonical lock order: Company -> MvaFiling -> FinancialYear -> Journal.
+    # Lock at entry and re-read filing & existing_reversal under lock so
+    # concurrent withdraw calls never double-reverse or clobber withdrawal metadata.
+    company = await naering_module.lock_company(db, company)
+    locked_filing = await db.scalar(
+        select(MvaFiling)
+        .where(MvaFiling.id == filing.id, MvaFiling.company_id == company.id)
+        .options(selectinload(MvaFiling.elsewhere), selectinload(MvaFiling.documents))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        locked_filing is None
+        or locked_filing.status != FilingStatus.ANNET_PROGRAM.value
+        or locked_filing.elsewhere is None
+    ):
         raise NotFiledElsewhereError(
             "bare en termin som er merket som sendt fra et annet program, kan angres"
         )
+    filing = locked_filing
+    elsewhere_meta = locked_filing.elsewhere
+
     settlement: Transaction | None = None
     existing_reversal: Transaction | None = None
     if filing.settlement_transaction_pk is not None:
@@ -302,7 +369,6 @@ async def withdraw(
     settlement_reversed = False
 
     if reverse_settlement and settlement is not None and existing_reversal is None:
-        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
         financial_year = await ledger_service.ensure_financial_year(
             db, company, settlement.financial_year, on=settlement.gl_posting_date
         )
@@ -326,9 +392,9 @@ async def withdraw(
         reversal_voucher_no = reversal.transaction_id
 
     filing.status = FilingStatus.OPPHEVET.value
-    filing.elsewhere.withdrawn_at = utc_now()
-    filing.elsewhere.withdrawn_by_user_id = user_id
-    filing.elsewhere.withdrawn_via_agent_key_id = key_id
+    elsewhere_meta.withdrawn_at = utc_now()
+    elsewhere_meta.withdrawn_by_user_id = user_id
+    elsewhere_meta.withdrawn_via_agent_key_id = key_id
     await db.flush()
     return WithdrawResult(
         filing=filing,
@@ -364,6 +430,7 @@ async def _imported_settlements(
     db: AsyncSession, company: Company, start: date, end: date
 ) -> list[Proposal]:
     reversal = aliased(Transaction, name="cancelling_voucher")
+    rev_journal = aliased(Journal, name="cancelling_voucher_journal")
     vouchers = list(
         await db.scalars(
             select(Transaction)
@@ -377,7 +444,12 @@ async def _imported_settlements(
                 Transaction.gl_posting_date <= end,
                 Transaction.reverses_transaction_pk.is_(None),
                 ~select(reversal.id)
-                .where(reversal.reverses_transaction_pk == Transaction.id)
+                .join(rev_journal, rev_journal.id == reversal.journal_id)
+                .where(
+                    rev_journal.company_id == company.id,
+                    reversal.reverses_transaction_pk == Transaction.id,
+                    reversal.posted_at.is_not(None),
+                )
                 .exists(),
             )
             .order_by(Transaction.gl_posting_date, Transaction.id)
@@ -398,7 +470,12 @@ async def _imported_settlements(
             Account.company_id == company.id,
             TransactionLine.transaction_pk.in_([v.id for v in vouchers]),
             Account.account_number.in_(
-                (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, _SETTLEMENT_ACCOUNT)
+                (
+                    OUTPUT_VAT_ACCOUNT,
+                    INPUT_VAT_ACCOUNT,
+                    IMPORT_INPUT_VAT_ACCOUNT,
+                    _SETTLEMENT_ACCOUNT,
+                )
             ),
         )
         .group_by(TransactionLine.transaction_pk, Account.account_number)
@@ -412,7 +489,9 @@ async def _imported_settlements(
             on=voucher.gl_posting_date,
             description=voucher.description,
             output=moved[voucher.id][OUTPUT_VAT_ACCOUNT],
-            input=-moved[voucher.id][INPUT_VAT_ACCOUNT],
+            input=-(
+                moved[voucher.id][INPUT_VAT_ACCOUNT] + moved[voucher.id][IMPORT_INPUT_VAT_ACCOUNT]
+            ),
             amount=-moved[voucher.id][_SETTLEMENT_ACCOUNT],
             matches=False,
         )

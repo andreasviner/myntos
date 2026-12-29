@@ -28,7 +28,7 @@ codes, and dimensions. Automatic posting is **strictly opt-in** («Av
 - Signed in with the right company chosen at the top right.
 - The role «Administrator» or «Eier» to turn automatic posting on/off or change
   safety limits.
-- The role «Medlem», «Administrator» or «Eier» to create/edit supplier coding
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to create/edit supplier coding
   rules or press **Kjør nå**. A «Leser» can inspect settings, rules, preview,
   and the audit log.
 

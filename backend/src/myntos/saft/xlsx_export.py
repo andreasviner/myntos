@@ -32,7 +32,7 @@ from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import as_utc
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.formatting import filename_orgnr
-from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.core.xml_safe import serialize_xml_bytes, strip_illegal_xml_chars
 from myntos.saft.export import ZERO, AuditFile, PartyKind
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -107,7 +107,6 @@ def _format_decimal(value: Decimal) -> str:
 
 
 def _build_sheet_xml(rows: Sequence[Sequence[_Cell]], col_widths: Sequence[float]) -> bytes:
-    ET.register_namespace("", _NS_MAIN)
     ws = ET.Element(f"{{{_NS_MAIN}}}worksheet")
 
     if col_widths:
@@ -152,11 +151,10 @@ def _build_sheet_xml(rows: Sequence[Sequence[_Cell]], col_widths: Sequence[float
                     t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
                 t_el.text = safe
 
-    return bytes(ET.tostring(ws, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(ws, default_namespace=_NS_MAIN, xml_declaration=True)
 
 
 def _content_types_xml(sheet_count: int) -> bytes:
-    ET.register_namespace("", _NS_CONTENT_TYPES)
     types = ET.Element(f"{{{_NS_CONTENT_TYPES}}}Types")
     ET.SubElement(
         types,
@@ -202,23 +200,20 @@ def _content_types_xml(sheet_count: int) -> bytes:
                 ),
             },
         )
-    return bytes(ET.tostring(types, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(types, default_namespace=_NS_CONTENT_TYPES, xml_declaration=True)
 
 
 def _root_rels_xml() -> bytes:
-    ET.register_namespace("", _NS_RELS)
     rels = ET.Element(f"{{{_NS_RELS}}}Relationships")
     ET.SubElement(
         rels,
         f"{{{_NS_RELS}}}Relationship",
         {"Id": "rId1", "Type": _REL_OFFICE_DOC, "Target": "xl/workbook.xml"},
     )
-    return bytes(ET.tostring(rels, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(rels, default_namespace=_NS_RELS, xml_declaration=True)
 
 
 def _workbook_xml(names: Sequence[str]) -> bytes:
-    ET.register_namespace("", _NS_MAIN)
-    ET.register_namespace("r", _NS_DOC_RELS)
     wb = ET.Element(f"{{{_NS_MAIN}}}workbook")
     sheets = ET.SubElement(wb, f"{{{_NS_MAIN}}}sheets")
     for idx, name in enumerate(names, start=1):
@@ -227,11 +222,15 @@ def _workbook_xml(names: Sequence[str]) -> bytes:
             f"{{{_NS_MAIN}}}sheet",
             {"name": name, "sheetId": str(idx), f"{{{_NS_DOC_RELS}}}id": f"rId{idx}"},
         )
-    return bytes(ET.tostring(wb, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(
+        wb,
+        default_namespace=_NS_MAIN,
+        namespaces={"r": _NS_DOC_RELS},
+        xml_declaration=True,
+    )
 
 
 def _workbook_rels_xml(sheet_count: int) -> bytes:
-    ET.register_namespace("", _NS_RELS)
     rels = ET.Element(f"{{{_NS_RELS}}}Relationships")
     for idx in range(1, sheet_count + 1):
         ET.SubElement(
@@ -252,11 +251,10 @@ def _workbook_rels_xml(sheet_count: int) -> bytes:
             "Target": "styles.xml",
         },
     )
-    return bytes(ET.tostring(rels, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(rels, default_namespace=_NS_RELS, xml_declaration=True)
 
 
 def _styles_xml() -> bytes:
-    ET.register_namespace("", _NS_MAIN)
     ss = ET.Element(f"{{{_NS_MAIN}}}styleSheet")
 
     fonts = ET.SubElement(ss, f"{{{_NS_MAIN}}}fonts", {"count": "2"})
@@ -360,7 +358,7 @@ def _styles_xml() -> bytes:
             "applyNumberFormat": "1",
         },
     )
-    return bytes(ET.tostring(ss, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(ss, default_namespace=_NS_MAIN, xml_declaration=True)
 
 
 def _header_row(titles: Sequence[str]) -> list[_Cell]:
@@ -376,7 +374,7 @@ def workbook_filename(orgnr: str | None, year: int, *, company_id: int | None = 
 def build_workbook(audit: AuditFile) -> bytes:
     """Build a standards-compliant OOXML ``.xlsx`` workbook from an :class:`AuditFile`."""
     account_desc = {acc.account_id: acc.description for acc in audit.accounts}
-    party_names = {p.party_id: p.name for p in audit.parties}
+    party_names = {(p.kind, p.party_id): p.name for p in audit.parties}
 
     # Per-account period movements from entries.
     period_debit: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -459,7 +457,7 @@ def build_workbook(audit: AuditFile) -> bytes:
         ]
     )
 
-    # --- Sheet 3: Resultatregnskap (NS 4102 classes 3-8) ----------------------------
+    # --- Sheet 3: Resultatregnskap (NS 4102 classes 3-8, excluding 88xx/89xx AVS) ---
     resultat_rows: list[list[_Cell]] = [
         _header_row(("Kontonr", "Kontonavn", "Klasse", "Beløp (NOK)"))
     ]
@@ -468,6 +466,11 @@ def build_workbook(audit: AuditFile) -> bytes:
     total_result = ZERO
     for acc in audit.accounts:
         if not acc.account_id or acc.account_id[0] not in {"3", "4", "5", "6", "7", "8"}:
+            continue
+        # Year-end profit/loss dispositions (AVS on 88xx/89xx: 8800, 8920, 8960, 8990)
+        # transfer the year's net result into equity and are not operating/financial
+        # expenses; counting them here would cancel a closed year's profit to 0.00.
+        if acc.account_id.startswith(("88", "89")):
             continue
         # Credit minus debit: positive = income, negative = cost.
         amount = period_credit[acc.account_id] - period_debit[acc.account_id]
@@ -576,10 +579,16 @@ def build_workbook(audit: AuditFile) -> bytes:
     )
     for _, journal_id, _, entry in flat_entries:
         for line in entry.lines:
-            party_ref = line.customer_id or line.supplier_id
-            party_label = (
-                f"{party_ref} {party_names.get(party_ref, '')}".strip() if party_ref else ""
-            )
+            if line.customer_id:
+                party_ref: str | None = line.customer_id
+                party_name = party_names.get((PartyKind.CUSTOMER, line.customer_id), "")
+            elif line.supplier_id:
+                party_ref = line.supplier_id
+                party_name = party_names.get((PartyKind.SUPPLIER, line.supplier_id), "")
+            else:
+                party_ref = None
+                party_name = ""
+            party_label = f"{party_ref} {party_name}".strip() if party_ref else ""
             hovedbok_rows.append(
                 [
                     _Cell(entry.gl_posting_date.isoformat()),
@@ -629,16 +638,24 @@ def build_workbook(audit: AuditFile) -> bytes:
                 )
             )
         ]
-        sum_ib = ZERO
-        sum_ub = ZERO
+        sum_ib_d = ZERO
+        sum_ib_c = ZERO
+        sum_ub_d = ZERO
+        sum_ub_c = ZERO
         for party in audit.parties:
             if party.kind is not kind:
                 continue
             for bal in party.all_balance_accounts:
                 ib_net = bal.opening.net
                 ub_net = bal.closing.net
-                sum_ib += ib_net
-                sum_ub += ub_net
+                ib_d = max(ZERO, ib_net)
+                ib_c = -ib_net if ib_net < ZERO else ZERO
+                ub_d = max(ZERO, ub_net)
+                ub_c = -ub_net if ub_net < ZERO else ZERO
+                sum_ib_d += ib_d
+                sum_ib_c += ib_c
+                sum_ub_d += ub_d
+                sum_ub_c += ub_c
                 rows.append(
                     [
                         _Cell(party.party_id),
@@ -646,10 +663,10 @@ def build_workbook(audit: AuditFile) -> bytes:
                         _Cell(party.orgnr or ""),
                         _Cell(party.address.city or ""),
                         _Cell(bal.account_id),
-                        _Cell(max(ZERO, ib_net), _STYLE_MONEY),
-                        _Cell(-ib_net if ib_net < ZERO else ZERO, _STYLE_MONEY),
-                        _Cell(max(ZERO, ub_net), _STYLE_MONEY),
-                        _Cell(-ub_net if ub_net < ZERO else ZERO, _STYLE_MONEY),
+                        _Cell(ib_d, _STYLE_MONEY),
+                        _Cell(ib_c, _STYLE_MONEY),
+                        _Cell(ub_d, _STYLE_MONEY),
+                        _Cell(ub_c, _STYLE_MONEY),
                         _Cell(ub_net, _STYLE_MONEY),
                     ]
                 )
@@ -660,11 +677,11 @@ def build_workbook(audit: AuditFile) -> bytes:
                 _Cell(""),
                 _Cell(""),
                 _Cell(""),
-                _Cell(max(ZERO, sum_ib), _STYLE_MONEY_BOLD),
-                _Cell(-sum_ib if sum_ib < ZERO else ZERO, _STYLE_MONEY_BOLD),
-                _Cell(max(ZERO, sum_ub), _STYLE_MONEY_BOLD),
-                _Cell(-sum_ub if sum_ub < ZERO else ZERO, _STYLE_MONEY_BOLD),
-                _Cell(sum_ub, _STYLE_MONEY_BOLD),
+                _Cell(sum_ib_d, _STYLE_MONEY_BOLD),
+                _Cell(sum_ib_c, _STYLE_MONEY_BOLD),
+                _Cell(sum_ub_d, _STYLE_MONEY_BOLD),
+                _Cell(sum_ub_c, _STYLE_MONEY_BOLD),
+                _Cell(sum_ub_d - sum_ub_c, _STYLE_MONEY_BOLD),
             ]
         )
         return rows

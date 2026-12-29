@@ -1,7 +1,8 @@
 /**
  * Cached DOM element lookups and pure DOM construction helpers for /faktura/.
  */
-import { el } from '../dom';
+import { el, tableCell as cell } from '../dom';
+export { cell };
 
 export interface FakturaDom {
   pageStatus: HTMLParagraphElement;
@@ -458,13 +459,6 @@ export function createRowChevron(): SVGSVGElement {
   path.setAttribute('stroke-linejoin', 'round');
   svg.append(path);
   return svg;
-}
-
-export function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className !== undefined) td.className = className;
-  td.textContent = text;
-  return td;
 }
 
 export function link(text: string, href: string): HTMLAnchorElement {

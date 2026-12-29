@@ -28,10 +28,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from myntos.core.i18n import is_english
+from myntos.db.session import release_db_before_io
 from myntos.domain.ledger.errors import InvalidOrgnrError, PartyNotFoundError
 from myntos.domain.ledger.models import (
     Company,
@@ -67,6 +69,7 @@ LookupFn = Callable[[str], Awaitable[RegisteredUnit]]
 MAX_BATCH_PARTIES = 50
 _CACHE_TTL_SECONDS = 600.0
 _BATCH_CONCURRENCY = 5
+_MAX_PG_INT32 = 2_147_483_647
 
 
 @dataclass(frozen=True)
@@ -481,12 +484,64 @@ async def check_orgnr(
     )
 
 
+# Border import VAT paid to Tolletaten / freight forwarder (mval. § 11-1) does
+# not indicate that the counterparty charged domestic Norwegian VAT.
+_IMPORT_BORDER_VAT_CODES: frozenset[str] = frozenset({"14", "15"})
+
+
+@dataclass(frozen=True)
+class _PartySnapshot:
+    id: int
+    name: str
+    party_type: PartyType
+    orgnr: str | None
+
+
+def _invalid_stored_orgnr_result(
+    party: Party | _PartySnapshot, *, en: bool
+) -> CounterpartyCheckResult:
+    """Non-blocking warning result when a stored party carries an invalid orgnr."""
+    return CounterpartyCheckResult(
+        party_pk=party.id,
+        party_name=party.name,
+        party_type=party.party_type,
+        orgnr=party.orgnr,
+        checked=False,
+        register_status="ikke_funnet",
+        warnings=(
+            RegisterWarning(
+                code="ikke_funnet",
+                severity="hoy",
+                title="Invalid organisation number" if en else "Ugyldig organisasjonsnummer",
+                message=(
+                    (
+                        "This organisation number has an invalid check digit and "
+                        "cannot be looked up in Brønnøysundregistrene."
+                    )
+                    if en
+                    else (
+                        "Organisasjonsnummeret har ugyldig kontrollsiffer og kan ikke "
+                        "slås opp i Brønnøysundregistrene."
+                    )
+                ),
+            ),
+        ),
+    )
+
+
 async def _suppliers_with_input_vat(
     db: AsyncSession, company: Company, supplier_pks: Sequence[int]
 ) -> set[int]:
-    """Return supplier party ids that have posted deductible input VAT lines."""
+    """Return supplier party ids with active (unreversed) domestic input VAT lines."""
     if not supplier_pks:
         return set()
+    reversal_tx = aliased(Transaction)
+    has_posted_reversal = exists(
+        select(1).where(
+            reversal_tx.reverses_transaction_pk == Transaction.id,
+            reversal_tx.posted_at.is_not(None),
+        )
+    )
     rows = (
         await db.execute(
             select(TransactionLine.party_id, TaxCode.standard_tax_code)
@@ -496,6 +551,8 @@ async def _suppliers_with_input_vat(
             .where(
                 Journal.company_id == company.id,
                 Transaction.posted_at.is_not(None),
+                Transaction.reverses_transaction_pk.is_(None),
+                ~has_posted_reversal,
                 TransactionLine.party_id.in_(list(supplier_pks)),
                 TaxCode.company_id == company.id,
                 TaxCode.is_reportable.is_(True),
@@ -507,8 +564,59 @@ async def _suppliers_with_input_vat(
     for party_id, std_code in rows:
         if party_id is None:
             continue
-        if kind_of(str(std_code)) is CodeKind.INNGAAENDE:
+        code_str = str(std_code)
+        if code_str in _IMPORT_BORDER_VAT_CODES:
+            continue
+        if kind_of(code_str) is CodeKind.INNGAAENDE:
             found.add(int(party_id))
+
+    # Also detect posted supplier invoices (such as manual vouchers and SAF-T
+    # imports) where ``party_id`` sits on the 2400 payables line while the
+    # domestic input VAT code sits on an unattributed (``party_id IS NULL``)
+    # expense line in the same voucher. Requiring no other ``party_id`` on the
+    # transaction prevents misattributing VAT on multi-party vouchers.
+    remaining_suppliers = [pk for pk in supplier_pks if pk not in found]
+    if remaining_suppliers:
+        party_line = aliased(TransactionLine)
+        tax_line = aliased(TransactionLine)
+        other_party_line = aliased(TransactionLine)
+        has_other_party = exists(
+            select(1).where(
+                other_party_line.transaction_pk == Transaction.id,
+                other_party_line.party_id.is_not(None),
+                other_party_line.party_id != party_line.party_id,
+            )
+        )
+        voucher_rows = (
+            await db.execute(
+                select(party_line.party_id, TaxCode.standard_tax_code)
+                .select_from(party_line)
+                .join(Transaction, Transaction.id == party_line.transaction_pk)
+                .join(Journal, Journal.id == Transaction.journal_id)
+                .join(tax_line, tax_line.transaction_pk == Transaction.id)
+                .join(TaxCode, TaxCode.id == tax_line.tax_code_id)
+                .where(
+                    Journal.company_id == company.id,
+                    Transaction.posted_at.is_not(None),
+                    Transaction.reverses_transaction_pk.is_(None),
+                    ~has_posted_reversal,
+                    party_line.party_id.in_(remaining_suppliers),
+                    tax_line.party_id.is_(None),
+                    ~has_other_party,
+                    TaxCode.company_id == company.id,
+                    TaxCode.is_reportable.is_(True),
+                )
+                .distinct()
+            )
+        ).all()
+        for party_id, std_code in voucher_rows:
+            if party_id is None:
+                continue
+            code_str = str(std_code)
+            if code_str in _IMPORT_BORDER_VAT_CODES:
+                continue
+            if kind_of(code_str) is CodeKind.INNGAAENDE:
+                found.add(int(party_id))
     return found
 
 
@@ -521,6 +629,8 @@ async def check_party(
     lookup_fn: LookupFn | None = None,
 ) -> CounterpartyCheckResult:
     """Check one company-scoped customer or supplier party against Enhetsregisteret."""
+    if party_pk < 1 or party_pk > _MAX_PG_INT32:
+        raise PartyNotFoundError("finner ikke kunden eller leverandøren")
     party = await db.scalar(
         select(Party).where(Party.id == party_pk, Party.company_id == company.id)
     )
@@ -548,16 +658,28 @@ async def check_party(
             ),
         )
 
-    effective_charges_vat = charges_vat
+    try:
+        normalised_orgnr = validate_orgnr(party.orgnr)
+    except InvalidOrgnrError:
+        return _invalid_stored_orgnr_result(party, en=is_english())
+
+    # mval. § 8-1 loss of input VAT deduction applies only to suppliers charging
+    # VAT, never to customers (matches ``check_parties_batch``).
+    effective_charges_vat = charges_vat and party.party_type is PartyType.LEVERANDOR
     if not effective_charges_vat and party.party_type is PartyType.LEVERANDOR:
         vat_suppliers = await _suppliers_with_input_vat(db, company, [party.id])
         effective_charges_vat = party.id in vat_suppliers
 
+    party_id = party.id
+    party_name = party.name
+    party_type = party.party_type
+    await release_db_before_io(db)
+
     return await check_orgnr(
-        party.orgnr,
-        party_pk=party.id,
-        party_name=party.name,
-        party_type=party.party_type,
+        normalised_orgnr,
+        party_pk=party_id,
+        party_name=party_name,
+        party_type=party_type,
         charges_vat=effective_charges_vat,
         lookup_fn=lookup_fn,
     )
@@ -573,18 +695,28 @@ async def check_parties_batch(
 ) -> BatchCheckSummary:
     """Check up to 50 company-scoped parties against Enhetsregisteret."""
     unique_ids = list(dict.fromkeys(party_ids))[:MAX_BATCH_PARTIES]
-    if not unique_ids:
+    query_ids = [pid for pid in unique_ids if 1 <= pid <= _MAX_PG_INT32]
+    if not query_ids:
         return BatchCheckSummary(checked_count=0, warning_count=0, unavailable_count=0, results=())
 
     parties = list(
         await db.scalars(
-            select(Party).where(Party.company_id == company.id, Party.id.in_(unique_ids))
+            select(Party).where(Party.company_id == company.id, Party.id.in_(query_ids))
         )
     )
     by_id = {party.id: party for party in parties}
-    ordered_parties = [by_id[pid] for pid in unique_ids if pid in by_id]
+    ordered_snapshots = [
+        _PartySnapshot(
+            id=party.id,
+            name=party.name,
+            party_type=party.party_type,
+            orgnr=party.orgnr,
+        )
+        for pid in unique_ids
+        if (party := by_id.get(pid)) is not None
+    ]
 
-    supplier_pks = [p.id for p in ordered_parties if p.party_type is PartyType.LEVERANDOR]
+    supplier_pks = [p.id for p in ordered_snapshots if p.party_type is PartyType.LEVERANDOR]
     vat_suppliers = (
         set(supplier_pks)
         if charges_vat
@@ -594,18 +726,20 @@ async def check_parties_batch(
     # Deduplicate valid orgnrs so shared orgnrs are looked up only once.
     valid_orgnrs: dict[int, str] = {}
     invalid_parties: set[int] = set()
-    for party in ordered_parties:
-        if not party.orgnr:
+    for snap in ordered_snapshots:
+        if not snap.orgnr:
             continue
         try:
-            valid_orgnrs[party.id] = validate_orgnr(party.orgnr)
+            valid_orgnrs[snap.id] = validate_orgnr(snap.orgnr)
         except InvalidOrgnrError:
-            invalid_parties.add(party.id)
+            invalid_parties.add(snap.id)
 
     lookup = lookup_fn or brreg.lookup_unit
     use_cache = lookup_fn is None
     sem = asyncio.Semaphore(_BATCH_CONCURRENCY)
     distinct_orgnrs = sorted(set(valid_orgnrs.values()))
+    if distinct_orgnrs:
+        await release_db_before_io(db)
 
     async def _fetch_one(
         number: str,
@@ -623,13 +757,13 @@ async def check_parties_batch(
 
     en = is_english()
     results: list[CounterpartyCheckResult] = []
-    for party in ordered_parties:
-        if not party.orgnr:
+    for snap in ordered_snapshots:
+        if not snap.orgnr:
             results.append(
                 CounterpartyCheckResult(
-                    party_pk=party.id,
-                    party_name=party.name,
-                    party_type=party.party_type,
+                    party_pk=snap.id,
+                    party_name=snap.name,
+                    party_type=snap.party_type,
                     orgnr=None,
                     checked=False,
                     register_status="mangler_orgnr",
@@ -647,54 +781,23 @@ async def check_parties_batch(
                 )
             )
             continue
-        if party.id in invalid_parties:
-            results.append(
-                CounterpartyCheckResult(
-                    party_pk=party.id,
-                    party_name=party.name,
-                    party_type=party.party_type,
-                    orgnr=party.orgnr,
-                    checked=False,
-                    register_status="ikke_funnet",
-                    warnings=(
-                        RegisterWarning(
-                            code="ikke_funnet",
-                            severity="hoy",
-                            title=(
-                                "Invalid organisation number"
-                                if en
-                                else "Ugyldig organisasjonsnummer"
-                            ),
-                            message=(
-                                (
-                                    "This organisation number has an invalid check digit and "
-                                    "cannot be looked up in Brønnøysundregistrene."
-                                )
-                                if en
-                                else (
-                                    "Organisasjonsnummeret har ugyldig kontrollsiffer og kan ikke "
-                                    "slås opp i Brønnøysundregistrene."
-                                )
-                            ),
-                        ),
-                    ),
-                )
-            )
+        if snap.id in invalid_parties:
+            results.append(_invalid_stored_orgnr_result(snap, en=en))
             continue
 
-        number = valid_orgnrs[party.id]
+        number = valid_orgnrs[snap.id]
         outcome, unit = fetched[number]
         party_charges_vat = (
-            charges_vat and party.party_type is PartyType.LEVERANDOR
-        ) or party.id in vat_suppliers
+            charges_vat and snap.party_type is PartyType.LEVERANDOR
+        ) or snap.id in vat_suppliers
         results.append(
             _result_from_outcome(
                 outcome,
                 unit,
                 orgnr=number,
-                party_pk=party.id,
-                party_name=party.name,
-                party_type=party.party_type,
+                party_pk=snap.id,
+                party_name=snap.name,
+                party_type=snap.party_type,
                 charges_vat=party_charges_vat,
             )
         )

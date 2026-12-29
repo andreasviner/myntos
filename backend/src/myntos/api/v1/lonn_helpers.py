@@ -10,9 +10,10 @@ from pydantic import BaseModel
 from sqlalchemy import inspect as sa_inspect
 
 from myntos.api.deps import CurrentCompany, DbSession
-from myntos.core.clock import oslo_today, utc_now
+from myntos.core.clock import oslo_today
 from myntos.core.error_messages_en import localize_list
 from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT
 from myntos.domain.lonn import aga, pii, service
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 from myntos.domain.lonn.models import (
@@ -44,11 +45,11 @@ from .lonn_schemas import (
 )
 
 _DECIMAL_SPACES_RE = re.compile(r"[\s\u00a0\u2009\u202f]+")
-_STRICT_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
-_DOT_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+$")
-_COMMA_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+$")
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_INT_RE = re.compile(r"^[+-]?\d+$")
+_STRICT_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$", re.ASCII)
+_DOT_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+$", re.ASCII)
+_COMMA_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+$", re.ASCII)
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
+_INT_RE = re.compile(r"^[+-]?\d+$", re.ASCII)
 _MAX_EMPLOYMENT_DECIMAL_ABS = Decimal("999999999999.99")
 
 _MONTHLY_SALARY_ERROR = "oppgi en gyldig fast månedslønn (skriv 0 ved ren timelønn)"
@@ -91,7 +92,11 @@ def _parse_employment_decimal(
     422s logged at ERROR.
     """
     if isinstance(raw, Decimal):
-        if not raw.is_finite() or abs(raw) > _MAX_EMPLOYMENT_DECIMAL_ABS:
+        if (
+            not raw.is_finite()
+            or abs(raw.adjusted()) > MAX_DECIMAL_EXPONENT
+            or abs(raw) > _MAX_EMPLOYMENT_DECIMAL_ABS
+        ):
             raise error_cls(error_message)
         return raw
 
@@ -124,7 +129,11 @@ def _parse_employment_decimal(
         parsed = Decimal(text)
     except InvalidOperation as err:
         raise error_cls(error_message) from err
-    if not parsed.is_finite() or abs(parsed) > _MAX_EMPLOYMENT_DECIMAL_ABS:
+    if (
+        not parsed.is_finite()
+        or abs(parsed.adjusted()) > MAX_DECIMAL_EXPONENT
+        or abs(parsed) > _MAX_EMPLOYMENT_DECIMAL_ABS
+    ):
         raise error_cls(error_message)
     return parsed
 
@@ -495,7 +504,7 @@ async def _settings_response(
     today = oslo_today()
     display_aga_year = max(
         aga.SUPPORTED_AGA_YEARS[0],
-        min(utc_now().year, aga.SUPPORTED_AGA_YEARS[-1]),
+        min(today.year, aga.SUPPORTED_AGA_YEARS[-1]),
     )
     catchup_warnings = await service.age_59_feriepenger_catchup_warnings(
         db, company_context.company, year=today.year

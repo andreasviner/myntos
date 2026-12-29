@@ -162,7 +162,9 @@ async def _empty_files(sessions: Sessions, working: WorkingStore, import_pk: int
 async def _company(db: AsyncSession, job: SaftImport) -> Company:
     # By the id on the import's own row, which a company-checked request wrote;
     # nothing a caller sends reaches this lookup (docs/company-isolation.md).
-    company = await db.scalar(select(Company).where(Company.id == job.company_id))
+    company = await db.scalar(
+        select(Company).where(Company.id == job.company_id, Company.closed_at.is_(None))
+    )
     if company is None:
         raise ImportNotFoundError("finner ikke selskapet innlesingen gjelder")
     return company

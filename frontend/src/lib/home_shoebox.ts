@@ -60,6 +60,7 @@ export function gazeAt(shown: number, face: number): Glance {
 export function initHomeShoebox(): void {
   const scene = document.querySelector<SVGSVGElement>('[data-shoebox]');
   if (scene === null) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const mynt = scene.querySelector<SVGGElement>('.shoebox-mynt');
   const eyes = eyesIn(mynt);
 
@@ -72,47 +73,73 @@ export function initHomeShoebox(): void {
   let frame = 0;
   let last = 0;
 
+  const stopFrame = (): void => {
+    if (frame !== 0) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    last = 0;
+  };
+
   const draw = (now: number): void => {
     frame = 0;
+    if (document.hidden || parts.length === 0 || range[1] <= range[0]) {
+      last = 0;
+      return;
+    }
     const elapsed = last === 0 ? 16 : Math.min(now - last, 50);
     const goal = clamp((window.scrollY - range[0]) / (range[1] - range[0]), 0, 1);
     const before = shown;
     // Whoever jumps past it and comes back from below finds it open.
     shown = near && shown >= 0 ? follow(shown, goal, elapsed) : goal;
     for (const part of parts) part.currentTime = shown * TIMELINE_MS;
-    if (near && parts.length > 0) {
+    if (near) {
       const half = window.innerHeight / 2;
-      eyes?.look(gazeAt(shown, (face - window.scrollY - half) / half));
+      if (half > 0) eyes?.look(gazeAt(shown, (face - window.scrollY - half) / half));
       if (before >= 0 && before < HOPS.done && shown >= HOPS.done) eyes?.blink();
     }
     last = shown === goal ? 0 : now;
     if (shown !== goal) frame = requestAnimationFrame(draw);
   };
   const wake = (): void => {
-    if (frame !== 0) return;
+    if (frame !== 0 || document.hidden || parts.length === 0) return;
     frame = requestAnimationFrame(draw);
   };
 
   // Everything above the box can change height: a font arrives, the language is
   // switched, the window is resized. A phone's browser bars do not, so the box
   // does not leap when they slide away in the middle of a scroll.
-  new ResizeObserver(() => {
-    const { bottom, height } = scene.getBoundingClientRect();
-    const edge = bottom + window.scrollY;
-    range = openingRange(edge, height, window.innerHeight);
-    face = edge - height * 0.56;
-    parts = scene.getAnimations({ subtree: true });
-    wake();
-  }).observe(document.body);
-
-  new IntersectionObserver(
-    (entries) => {
-      near = entries.at(-1)?.isIntersecting === true;
-      // On its way in or out it is off screen, so it goes straight into place.
-      shown = -1;
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      const { bottom, height } = scene.getBoundingClientRect();
+      if (height <= 0) return;
+      const edge = bottom + window.scrollY;
+      range = openingRange(edge, height, window.innerHeight);
+      face = edge - height * 0.56;
+      parts = scene.getAnimations({ subtree: true });
       wake();
-    },
-    { rootMargin: '10% 0px' },
-  ).observe(scene);
+    }).observe(document.body);
+  }
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    new IntersectionObserver(
+      (entries) => {
+        near = entries.at(-1)?.isIntersecting === true;
+        if (!near) {
+          stopFrame();
+          if (scene.getBoundingClientRect().height <= 0) return;
+        }
+        // On its way in or out it is off screen, so it goes straight into place.
+        shown = -1;
+        wake();
+      },
+      { rootMargin: '10% 0px' },
+    ).observe(scene);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopFrame();
+    else if (near) wake();
+  });
   window.addEventListener('scroll', () => near && wake(), { passive: true });
 }

@@ -81,11 +81,14 @@ export function formatSignedKroner(raw: string): string {
 
 /** Format a backend percentage string (e.g. "9.1" -> "+9,1 %"), or "-" if null. */
 export function formatPercent(raw: string | null): string {
-  if (raw === null || raw === '') return '-';
-  const negative = raw.startsWith('-');
-  const unsigned = negative ? raw.slice(1) : raw;
+  if (raw === null) return '-';
+  const trimmed = raw.trim();
+  if (trimmed === '') return '-';
+  const negative = trimmed.startsWith('-') || trimmed.startsWith('\u2212');
+  const unsigned =
+    negative || trimmed.startsWith('+') ? trimmed.slice(1).trim() : trimmed;
+  if (/^0+(?:\.0+)?$/.test(unsigned)) return '0,0 %';
   const formatted = unsigned.replace('.', ',');
-  if (unsigned === '0' || unsigned === '0.0' || unsigned === '0.00') return '0,0 %';
   return negative ? `−${formatted} %` : `+${formatted} %`;
 }
 

@@ -1,20 +1,24 @@
 import type { ChatActionProposal, ChatActionType } from '../api_autopost';
-import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
+import { streamSsePost } from './ai_stream';
 import {
   API_BASE_URL,
   ApiError,
-  assertActiveCompany,
   assertCompanyScope,
-  companyInPath,
   fetchCompanyBlob,
   json,
-  messageFrom,
   PDF_FILE_TYPES,
   request,
-  withLanguageInit,
 } from './core';
-import type { KiChatAttachmentInput, KiChatAttachmentSummary, KiLevel, KiStatusEvent } from './ki';
+import type {
+  KiChatAttachmentInput,
+  KiChatAttachmentSummary,
+  KiContextUsage,
+  KiLevel,
+  KiStatusEvent,
+} from './ki';
+
+export type { KiContextUsage };
 
 // --- KI Chat -----------------------------------------------------------------------
 
@@ -44,7 +48,7 @@ export interface ChatPdfDocument {
 
 export interface KiChatMessage {
   id: number;
-  role: 'user' | 'assistant' | string;
+  role: 'user' | 'assistant' | 'compaction' | string;
   content: string;
   thinking?: string | null;
   level: KiLevel | null;
@@ -63,6 +67,7 @@ export interface KiChatThreadDetail {
   created_at: string;
   updated_at: string;
   messages: KiChatMessage[];
+  context_usage?: KiContextUsage | null;
 }
 
 export interface KiChatTurn {
@@ -71,6 +76,7 @@ export interface KiChatTurn {
   assistant_message: KiChatMessage;
   ki_level: KiLevel;
   notices: string[];
+  context_usage?: KiContextUsage | null;
 }
 
 export interface KiChatStreamStart {
@@ -100,6 +106,7 @@ export interface KiChatStreamHandlers extends KiChatContextOptions {
   onReset?: () => void;
   onChart?: (chart: Chart) => void;
   onDocument?: (doc: ChatPdfDocument) => void;
+  onAction?: (proposal: ChatActionProposal) => void;
 }
 
 export interface KiChatInitialActionInput {
@@ -190,9 +197,6 @@ export const streamKiChatMessage = async (
   signal?: AbortSignal,
 ): Promise<KiChatTurn> => {
   const path = `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/meldinger/strom`;
-  const scope = companyInPath(path);
-  if (scope !== null) assertActiveCompany(scope);
-
   const payload: Record<string, unknown> = { content, level };
   if (handlers.currentPage !== undefined && handlers.currentPage.trim() !== '') {
     payload.current_page = handlers.currentPage;
@@ -204,103 +208,52 @@ export const streamKiChatMessage = async (
     payload.attachments = handlers.attachments;
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: 'POST',
-      credentials: 'include',
-      ...withLanguageInit({
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal,
-      }),
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError(
-      0,
-      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
-      'network',
-    );
-  }
-
-  if (!response.ok) {
-    const text = await response.text();
-    let body: unknown = null;
-    try {
-      body = text ? JSON.parse(text) : null;
-    } catch {
-      body = null;
-    }
-    const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
-        : null;
-    const err = new ApiError(response.status, messageFrom(response.status, body), code);
-    if (response.status >= 500 && body === null) {
-      reportClientError('api_unexpected_5xx', err);
-    }
-    throw err;
-  }
-  if (response.body === null) {
-    throw new ApiError(
-      0,
-      t('Fikk ikke lest svaret fra serveren.', 'Could not read the response from the server.'),
-      'network',
-    );
-  }
-
   const state: { doneTurn: KiChatTurn | null; failure: string | null } = {
     doneTurn: null,
     failure: null,
   };
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null;
 
-  const handle = (frame: string): void => {
-    let name = '';
-    const data: string[] = [];
-    for (const line of frame.split('\n')) {
-      if (line.startsWith('event: ')) name = line.slice('event: '.length);
-      else if (line.startsWith('data: ')) data.push(line.slice('data: '.length));
-    }
-    if (data.length === 0) return;
-    let payload: unknown;
-    try {
-      payload = JSON.parse(data.join('\n'));
-    } catch (error) {
-      reportClientError('sse_corrupt_frame', error);
-      return;
-    }
-    if (name === 'start') handlers.onStart?.(payload as KiChatStreamStart);
-    else if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
-    else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
-    else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
-    else if (name === 'nullstill') handlers.onReset?.();
-    else if (name === 'diagram') handlers.onChart?.(payload as Chart);
-    else if (name === 'dokument') handlers.onDocument?.(payload as ChatPdfDocument);
-    else if (name === 'ferdig') state.doneTurn = payload as KiChatTurn;
-    else if (name === 'feil') state.failure = (payload as { melding: string }).melding;
-  };
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      buffer = buffer.replace(/\r\n/g, '\n');
-      let sep = buffer.indexOf('\n\n');
-      while (sep !== -1) {
-        handle(buffer.slice(0, sep));
-        buffer = buffer.slice(sep + 2);
-        sep = buffer.indexOf('\n\n');
+  const scope = await streamSsePost(
+    path,
+    {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    (name, framePayload, companyScope) => {
+      if (name === 'start' && isRecord(framePayload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, framePayload);
+        handlers.onStart?.(framePayload as unknown as KiChatStreamStart);
+      } else if (name === 'status' && isRecord(framePayload)) {
+        handlers.onStatus?.(framePayload as unknown as KiStatusEvent);
+      } else if (name === 'tenker' && isRecord(framePayload) && typeof framePayload.tekst === 'string') {
+        handlers.onThinking?.(framePayload.tekst);
+      } else if (name === 'delta' && isRecord(framePayload) && typeof framePayload.tekst === 'string') {
+        handlers.onDelta?.(framePayload.tekst);
+      } else if (name === 'nullstill') {
+        handlers.onReset?.();
+      } else if (name === 'diagram' && isRecord(framePayload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, framePayload);
+        handlers.onChart?.(framePayload as unknown as Chart);
+      } else if (name === 'dokument' && isRecord(framePayload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, framePayload);
+        handlers.onDocument?.(framePayload as unknown as ChatPdfDocument);
+      } else if (name === 'forslag' && isRecord(framePayload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, framePayload);
+        handlers.onAction?.(framePayload as unknown as ChatActionProposal);
+      } else if (name === 'ferdig' && isRecord(framePayload)) {
+        state.doneTurn = framePayload as unknown as KiChatTurn;
+      } else if (name === 'feil') {
+        const msg = isRecord(framePayload) ? framePayload.melding : undefined;
+        state.failure =
+          typeof msg === 'string' && msg.trim() !== ''
+            ? msg
+            : t('KI svarte ikke akkurat nå.', 'AI did not respond right now.');
       }
-      if (done) break;
-    }
-    if (buffer.trim() !== '') handle(buffer);
-  } finally {
-    reader.releaseLock();
-  }
+    },
+    signal,
+  );
 
   if (state.failure !== null) {
     throw new ApiError(502, state.failure, 'ki_stream_failed');

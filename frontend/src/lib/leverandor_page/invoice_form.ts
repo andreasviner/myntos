@@ -20,6 +20,7 @@ import {
   type SupplierInvoiceFx,
   type CreateSupplierInvoiceFxPayload,
 } from '../api_valuta_oppgjor';
+import { refreshAfterWrite, refreshSafely } from '../async_guards';
 import { clearStatus, el, setStatus } from '../dom';
 import {
   confirmDuplicateSupplierInvoice,
@@ -27,8 +28,11 @@ import {
 } from '../duplicate_supplier_confirm';
 import { kroner } from '../format';
 import { t } from '../i18n';
-import { formatCurrencyAmount, formatExchangeRate } from '../leverandorfaktura';
-import { normalizeNorwegianDecimal } from '../number_parse';
+import {
+  formatCurrencyAmount,
+  formatExchangeRate,
+  parsePositiveDecimalAmount,
+} from '../leverandorfaktura';
 import { readLineDimensionIds } from './dimensions';
 
 export interface SupplierInvoiceCreateDeps {
@@ -61,6 +65,7 @@ export interface SupplierFormSubmissionOutcome {
 export class SupplierInvoiceSubmitter {
   private pendingInvoice: SupplierInvoiceFx | null = null;
   private uploadedFiles = new Set<File>();
+  private inFlight = false;
   private readonly deps: SupplierInvoiceCreateDeps;
 
   constructor(deps: SupplierInvoiceCreateDeps = DEFAULT_DEPS) {
@@ -70,6 +75,11 @@ export class SupplierInvoiceSubmitter {
   /** Currently created invoice awaiting attachment retry, or null for a fresh form. */
   get pending(): SupplierInvoiceFx | null {
     return this.pendingInvoice;
+  }
+
+  /** True while a create or attachment upload request is already running. */
+  get busy(): boolean {
+    return this.inFlight;
   }
 
   /** Reset retry state (called on form reset, close, or successful completion). */
@@ -83,77 +93,85 @@ export class SupplierInvoiceSubmitter {
     payload: CreateSupplierInvoiceFxPayload | null,
     files: readonly File[],
   ): Promise<SupplierFormSubmissionOutcome> {
-    let invoice = this.pendingInvoice;
+    if (this.inFlight) {
+      return { status: 'cancelled', created: this.pendingInvoice };
+    }
+    this.inFlight = true;
+    try {
+      let invoice = this.pendingInvoice;
 
-    if (invoice === null) {
-      if (payload === null) {
-        return {
-          status: 'create_failed',
-          created: null,
-          errorMessage: t(
-            'Vi fikk ikke registrert leverandørfakturaen.',
-            'Could not record the supplier invoice.',
-          ),
-        };
-      }
-      try {
-        const result = await postWithDuplicateConfirm(
-          (allowDuplicate) =>
-            this.deps.createInvoice(
-              companyId,
-              allowDuplicate ? { ...payload, allow_duplicate: true } : payload,
+      if (invoice === null) {
+        if (payload === null) {
+          return {
+            status: 'create_failed',
+            created: null,
+            errorMessage: t(
+              'Vi fikk ikke registrert leverandørfakturaen.',
+              'Could not record the supplier invoice.',
             ),
-          this.deps.confirmDuplicate ?? confirmDuplicateSupplierInvoice,
-        );
-        if (result.status === 'cancelled') {
-          return { status: 'cancelled', created: null };
+          };
         }
-        invoice = result.value;
-        this.pendingInvoice = invoice;
-        this.uploadedFiles.clear();
-      } catch (error: unknown) {
-        return {
-          status: 'create_failed',
-          created: null,
-          errorMessage:
+        try {
+          const result = await postWithDuplicateConfirm(
+            (allowDuplicate) =>
+              this.deps.createInvoice(
+                companyId,
+                allowDuplicate ? { ...payload, allow_duplicate: true } : payload,
+              ),
+            this.deps.confirmDuplicate ?? confirmDuplicateSupplierInvoice,
+          );
+          if (result.status === 'cancelled') {
+            return { status: 'cancelled', created: null };
+          }
+          invoice = result.value;
+          this.pendingInvoice = invoice;
+          this.uploadedFiles.clear();
+        } catch (error: unknown) {
+          return {
+            status: 'create_failed',
+            created: null,
+            errorMessage:
+              error instanceof ApiError
+                ? error.message
+                : t(
+                    'Vi fikk ikke registrert leverandørfakturaen.',
+                    'Could not record the supplier invoice.',
+                  ),
+          };
+        }
+      }
+
+      for (const file of files) {
+        if (this.uploadedFiles.has(file)) continue;
+        try {
+          await this.deps.attachDocument(companyId, invoice.id, file);
+          this.uploadedFiles.add(file);
+        } catch (error: unknown) {
+          const reason =
             error instanceof ApiError
               ? error.message
-              : t(
-                  'Vi fikk ikke registrert leverandørfakturaen.',
-                  'Could not record the supplier invoice.',
-                ),
-        };
+              : t('Vedlegget ble avvist.', 'The attachment was rejected.');
+          return {
+            status: 'attachment_failed',
+            created: invoice,
+            failedFileName: file.name,
+            errorMessage: reason,
+          };
+        }
       }
-    }
 
-    for (const file of files) {
-      if (this.uploadedFiles.has(file)) continue;
-      try {
-        await this.deps.attachDocument(companyId, invoice.id, file);
-        this.uploadedFiles.add(file);
-      } catch (error: unknown) {
-        const reason =
-          error instanceof ApiError
-            ? error.message
-            : t('Vedlegget ble avvist.', 'The attachment was rejected.');
-        return {
-          status: 'attachment_failed',
-          created: invoice,
-          failedFileName: file.name,
-          errorMessage: reason,
-        };
-      }
+      const finished = invoice;
+      this.reset();
+      return { status: 'completed', created: finished };
+    } finally {
+      this.inFlight = false;
     }
-
-    const finished = invoice;
-    this.reset();
-    return { status: 'completed', created: finished };
   }
 }
 
 export function formatCreatedSupplierMessage(created: SupplierInvoiceFx): string {
   const fxNote =
-    created.currency !== 'NOK'
+    (created.currency || 'NOK').trim().toUpperCase() !== 'NOK'
       ? t(
           ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, kurs ${formatExchangeRate(created.exchange_rate)})`,
           ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, rate ${formatExchangeRate(created.exchange_rate)})`,
@@ -188,6 +206,7 @@ export function formatAttachmentRetryMessage(
 
 export interface SupplierInvoiceFormHost {
   getCompanyId: () => number;
+  mayWrite?: () => boolean;
   form: HTMLFormElement;
   submitBtn: HTMLButtonElement;
   formStatus: HTMLParagraphElement;
@@ -199,7 +218,7 @@ export interface SupplierInvoiceFormHost {
   exchangeRateDateInput: HTMLInputElement;
   filesInput: HTMLInputElement;
   resetForm: () => void;
-  refreshList: () => Promise<void>;
+  refreshList: (throwOnError?: boolean) => Promise<void>;
 }
 
 export interface SupplierInvoiceFormController {
@@ -208,13 +227,25 @@ export interface SupplierInvoiceFormController {
 }
 
 /**
- * Lock or unlock non-file controls while a newly created supplier invoice is
+ * Lock or unlock non-file controls (including the external `#is-credit-note`
+ * checkbox in `.form-head-controls`) while a newly created supplier invoice is
  * waiting for its rejected attachment to be replaced or cleared.
  */
-function setInvoiceFieldsLocked(form: HTMLFormElement, filesInput: HTMLInputElement, locked: boolean): void {
-  for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>(
-    'input, select, textarea, button',
-  )) {
+function setInvoiceFieldsLocked(
+  form: HTMLFormElement,
+  filesInput: HTMLInputElement,
+  creditNoteCheck: HTMLInputElement,
+  locked: boolean,
+): void {
+  const controls: Array<
+    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement
+  > = [
+    ...form.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement
+    >('input, select, textarea, button'),
+    creditNoteCheck,
+  ];
+  for (const control of controls) {
     if (
       control === filesInput ||
       control.id === 'submit-invoice-btn' ||
@@ -238,7 +269,7 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
   const submitter = new SupplierInvoiceSubmitter();
 
   const restoreNormalUi = (): void => {
-    setInvoiceFieldsLocked(host.form, host.filesInput, false);
+    setInvoiceFieldsLocked(host.form, host.filesInput, host.creditNoteCheck, false);
     host.submitBtn.textContent = host.creditNoteCheck.checked
       ? t('Registrer kreditnota', 'Record credit note')
       : t('Registrer leverandørfaktura', 'Record supplier invoice');
@@ -279,17 +310,17 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
     for (const row of host.linesContainer.querySelectorAll<HTMLElement>('.line-row')) {
       const typeCode = row.querySelector<HTMLSelectElement>('.line-type')?.value ?? '';
       const taxCode = row.querySelector<HTMLSelectElement>('.line-tax')?.value || null;
-      const rawAmount = normalizeNorwegianDecimal(
+      const rawAmount = parsePositiveDecimalAmount(
         row.querySelector<HTMLInputElement>('.line-amount')?.value ?? '',
         { decimals: 2 },
       );
       const lineDesc = row.querySelector<HTMLInputElement>('.line-desc')?.value.trim() || null;
-      if (!typeCode || !rawAmount) {
+      if (!typeCode || rawAmount === null) {
         setStatus(
           host.formStatus,
           t(
-            'Hver linje må ha både kostnadskategori og beløp.',
-            'Each line must have both an expense category and an amount.',
+            'Hver linje må ha både kostnadskategori og et gyldig beløp over 0.',
+            'Each line must have both an expense category and a valid amount greater than 0.',
           ),
         );
         return null;
@@ -312,10 +343,24 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
     }
 
     const currency = (host.currencySelect.value || 'NOK').toUpperCase();
-    const rawExchangeRate = normalizeNorwegianDecimal(host.exchangeRateInput.value, {
-      decimals: 8,
-      allowThousandsDot: false,
-    });
+    const exchangeRateRaw = host.exchangeRateInput.value.trim();
+    let parsedExchangeRate: string | null = null;
+    if (currency !== 'NOK' && exchangeRateRaw !== '') {
+      parsedExchangeRate = parsePositiveDecimalAmount(exchangeRateRaw, {
+        decimals: 8,
+        allowThousandsDot: false,
+      });
+      if (parsedExchangeRate === null) {
+        setStatus(
+          host.formStatus,
+          t(
+            'Valutakurs må være et gyldig tall over 0 (for eksempel 11,4525).',
+            'Exchange rate must be a valid number greater than 0 (for example 11.4525).',
+          ),
+        );
+        return null;
+      }
+    }
     const exchangeRateDate = host.exchangeRateDateInput.value || null;
 
     return {
@@ -326,7 +371,7 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
       payment_reference: el<HTMLInputElement>('#payment-reference').value.trim() || null,
       supplier_bank_account: el<HTMLInputElement>('#supplier-bank-account').value.trim() || null,
       currency,
-      exchange_rate: currency !== 'NOK' && rawExchangeRate ? rawExchangeRate : null,
+      exchange_rate: currency !== 'NOK' ? parsedExchangeRate : null,
       exchange_rate_date: currency !== 'NOK' ? exchangeRateDate : null,
       is_credit_note: host.creditNoteCheck.checked,
       description: el<HTMLInputElement>('#invoice-description').value.trim() || null,
@@ -336,6 +381,8 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
 
   host.form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submitter.busy) return;
+    if (host.mayWrite && !host.mayWrite()) return;
     clearStatus(host.formStatus);
 
     const isRetry = submitter.pending !== null;
@@ -354,12 +401,15 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
         if (outcome.status === 'completed' && outcome.created !== null) {
           restoreNormalUi();
           host.resetForm();
-          setStatus(host.formStatus, formatCreatedSupplierMessage(outcome.created), 'ok');
-          await host.refreshList().catch(() => undefined);
+          await refreshAfterWrite(
+            () => host.refreshList(true),
+            host.formStatus,
+            formatCreatedSupplierMessage(outcome.created),
+          );
           return;
         }
         if (outcome.status === 'attachment_failed' && outcome.created !== null) {
-          setInvoiceFieldsLocked(host.form, host.filesInput, true);
+          setInvoiceFieldsLocked(host.form, host.filesInput, host.creditNoteCheck, true);
           host.submitBtn.textContent = t('Last opp vedlegg på nytt', 'Retry attachment upload');
           setStatus(
             host.formStatus,
@@ -369,7 +419,7 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
               outcome.errorMessage ?? t('Vedlegget ble avvist.', 'The attachment was rejected.'),
             ),
           );
-          await host.refreshList().catch(() => undefined);
+          await refreshSafely(() => host.refreshList(true));
           return;
         }
         setStatus(

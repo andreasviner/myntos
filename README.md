@@ -50,7 +50,7 @@ in [`myntos.ext`](backend/src/myntos/ext.py).
 
 | Area | Capabilities |
 | --- | --- |
-| Accounts, access & portals | Email and password with optional TOTP two-factor authentication and recovery codes, WebAuthn passkeys, mandatory per-company 2FA policies, and federated OIDC sign-in (**Google**, **Microsoft**, **Apple**, and **BankID** through an OIDC broker, with exclusive sign-in per BankID's terms; see [docs/ARCHITECTURE.md § Federated providers](docs/ARCHITECTURE.md#federated-providers)). Session management and GDPR account erasure at `/konto/` ([docs/gdpr.md](docs/gdpr.md)). Norwegian Bokmål default with full English opt-in across UI and API (`Accept-Language: en`). One account holds as many companies as needed, with **per-company access** (`owner`, `admin`, `member`, `viewer`, read-only `revisor`, and zero-books `ansatt`), multi-client `/klienter/` overview with Altinn client delegations, accounting bureau workspace (`/byraa/`: AML/KYC/PEP, GRFS `oppdragsavtale` PDFs, checklists, voucher comments), and standalone employee portals ([`timelister/`](timelister/) and [`ansatt/`](ansatt/)) |
+| Accounts, access & portals | Email and password with optional TOTP two-factor authentication and recovery codes, WebAuthn passkeys, mandatory per-company 2FA policies, and federated OIDC sign-in (**Google**, **Microsoft**, **Apple**, and **BankID** through an OIDC broker, with exclusive sign-in per BankID's terms; see [docs/ARCHITECTURE.md § Federated providers](docs/ARCHITECTURE.md#federated-providers)). Session management and GDPR account erasure at `/konto/` ([docs/gdpr.md](docs/gdpr.md)). Norwegian Bokmål default with full English opt-in across UI and API (`Accept-Language: en`). One account holds as many companies as needed, with **per-company access** (`owner`, `admin`, `regnskapsforer`, `member`, `viewer`, read-only `revisor`, sales-only `faktura` and `tilbud`, and zero-books `ansatt`), multi-client `/klienter/` overview with Altinn client delegations, accounting bureau workspace (`/byraa/`: AML/KYC/PEP, GRFS `oppdragsavtale` PDFs, checklists, voucher comments), and standalone employee portals ([`timelister/`](timelister/) and [`ansatt/`](ansatt/)) |
 | Double-entry ledger & bilag archive | SAF-T-aligned hovedbok (`Decimal` end to end), cash-flow register (`/kontantstrom/`) with gross-to-net splitting and composite multi-line entries, manual vouchers (`/manuelt-bilag/`), analytical dimensions (`/avdelinger/`), monthly accruals (`/periodisering/`), monthly period locks and exportable chronological event log (`/perioder/`). Posted vouchers are immutable and corrected only by reversal. Append-only bilag archive (PDF, PNG, JPEG, WebP, GIF, HEIC) with magic-number checks, SHA-256 digests and EXIF/GPS-stripped thumbnails; local filesystem for development, Cloudflare R2 (`jurisdiction=eu`) for production |
 | Sales invoicing & EHF (Peppol) | Sales documents checked against bokføringsforskriften § 5-1 before issue (each finding naming its paragraph), gapless machine numbering, Enhetsregisteret lookup and KID generation; products register (`/produkter/`), quotes and order confirmations (`/tilbud/`), recurring templates with opt-in scheduled automation (`auto_utkast` / `auto_send`) and customizable email/PDF styles, line and document discounts, full and partial credit notes (`delkreditnota`), credit-note refunds, overpayments (`2900`), foreign-currency invoicing (Norges Bank midkurs, § 5-1-1 nr. 6 NOK VAT restatement, IBAN/BIC, agio/disagio), English PDFs, company logo, extra EHF/PDF attachments, delivery notes (`pakkseddel`), customer groups, batch mass invoicing, shareable customer invoice/quote links (`fakturalenke`, `/vis-dokument/`), EEA outbound document mail (`/massefakturering/`), statutory reminders (`betalingspåminnelse`, `purring`, `inkassovarsel`, `forsinkelsesrente`), scheduled auto-purring, inkasso export, and bad-debt write-off (`7830`). EHF / Peppol BIS Billing 3.0 is frozen at issue (ahead of the 2027-01-01 requirement in lov 19. juni 2026 nr. 39) and sent/received over Peppol via Ademico Software (Belgium, EEA); see [docs/integrations/efaktura.md](docs/integrations/efaktura.md) and [docs/integrations/peppol.md](docs/integrations/peppol.md) |
 | Supplier invoices, approvals & Mottatt | Accounts payable on account `2400` (`leverandørreskontro`, `/leverandorfaktura/`) in NOK and foreign currencies with year-end FX revaluation and supplier prepayments; configurable single-step and two-person approval flows (`attestering`, `/attestering/`); unified **Mottatt** inbox (`/innkommende/`) combining incoming Peppol EHF invoices, direct bulk uploads (`last-opp`), and per-company `@myntos.no` email intake with SPF/DKIM/DMARC verification, pure-Python HTML/text receipt-to-PDF rendering, 30-day `Søppelpost` quarantine, duplicate flagging, and temporary bulk-import override ([docs/integrations/mottak.md](docs/integrations/mottak.md)); opt-in automatic posting rules (`/autopost/`); and free Brreg/MVA counterparty register warnings (`/parter/`) |
@@ -101,6 +101,7 @@ myntos/
 ├── frontend/                # Main Astro app (myntos.no); conventions in docs/frontend-conventions.md
 ├── timelister/              # Employee timesheet portal (timelister.myntos.no)
 ├── ansatt/                  # Employee self-service portal (ansatt.myntos.no)
+├── portal-shared/           # Shared layouts, components, styles, i18n & scripts for timelister/ and ansatt/
 ├── docs/                    # Architecture, roadmap, integration guides, agent skills & help articles
 ├── infra/                   # Cloudflare Workers notes, R2, email sending & inbound email worker
 ├── Makefile                 # Convenience targets for local dev, tests and lint
@@ -110,7 +111,7 @@ myntos/
 ## Getting started
 
 Prerequisites: **Python ≥ 3.12**, **[uv](https://docs.astral.sh/uv/getting-started/installation/)**,
-**Node ≥ 22.23.4**, **[pnpm](https://pnpm.io/installation)**. The backend connects to
+**Node ≥ 22.23.5** (managed automatically by pnpm), **[pnpm](https://pnpm.io/installation)**. The backend connects to
 any PostgreSQL instance named by `DATABASE_URL` (managed in an EEA region in
 production), and the test suite runs against in-memory SQLite without an
 external database.
@@ -146,8 +147,12 @@ MCP server, and `/drift/` console with Docker Compose (no private plugins or
 cloud accounts required):
 
 ```bash
-./scripts/init-selfhost.sh          # creates a minimal .env with generated keys
-docker compose up -d --build        # PostgreSQL + FastAPI backend + Caddy web UI on :8080
+./scripts/init-selfhost.sh          # creates a minimal .env with generated keys (HTTP :8080)
+# Or direct HTTPS with automatic Let's Encrypt (no manual YAML edits):
+# ./scripts/init-selfhost.sh https://regnskap.example.no
+# Or behind an existing host reverse proxy (Nginx / Traefik / Caddy):
+# ./scripts/init-selfhost.sh --behind-proxy https://regnskap.example.no
+docker compose up -d --build        # PostgreSQL + FastAPI backend + Caddy web UI
 ```
 
 The frontend automatically detects that the optional private KI plugin is not
@@ -166,14 +171,14 @@ uv run mypy src tests
 uv run pytest
 
 cd ../frontend
-pnpm test                                # Vitest over src/lib (incl. company isolation)
-pnpm check && pnpm build && pnpm check:seo && pnpm check:i18n --strict
+pnpm test && pnpm test:workers           # Vitest over src/lib (incl. company isolation) + Workers
+pnpm check && pnpm check:workers && pnpm build && pnpm check:seo && pnpm check:i18n --strict
 
 cd ../timelister
-pnpm test && pnpm check && pnpm build && pnpm check:i18n
+pnpm test && pnpm check:shared && pnpm check && pnpm build && pnpm check:i18n
 
 cd ../ansatt
-pnpm test && pnpm check && pnpm build && pnpm check:i18n
+pnpm test && pnpm check:shared && pnpm check && pnpm build && pnpm check:i18n
 ```
 
 ## Configuration

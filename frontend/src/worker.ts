@@ -21,8 +21,9 @@
  *    with `Cache-Control: no-store`.
  *
  * Non-HTML root metadata assets (icons, `og-image.png`, `robots.txt`,
- * sitemaps, `llms*`, `.well-known/*`) bypass this Worker via negative
- * `run_worker_first` rules in `wrangler.deploy.jsonc`.
+ * sitemaps, `/llms.txt`, `/llms-full.txt`, `/llms/help/*`, `/llms/skills/*`,
+ * `.well-known/*`) bypass this Worker via negative `run_worker_first` rules in
+ * `wrangler.deploy.jsonc`, while `/llms/` HTML still passes through this Worker.
  */
 
 /** Minimal Cloudflare ASSETS binding surface (keeps strict TS free of extra deps). */
@@ -72,10 +73,16 @@ const NON_CANONICAL_VIEW_PARAMS: ReadonlySet<string> = new Set(['forside', 'lang
 
 /** True when the pathname targets a content-hashed build artifact under `/_astro/`. */
 export function isHashedAssetPath(pathname: string): boolean {
-  return pathname.startsWith('/_astro/');
+  return pathname.replace(/^\/+/, '/').startsWith('/_astro/');
 }
 
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const ENCODED_UNSAFE_PATH_RE = /(?:%5c|%0[0-9a-f]|%1[0-9a-f]|%7f)/i;
+
+function isHtmlContentType(contentType: string): boolean {
+  const lower = contentType.toLowerCase();
+  return lower.includes('text/html') || lower.includes('application/xhtml+xml');
+}
 
 /**
  * True when a 3xx `Location` header stays strictly on the same origin and
@@ -84,14 +91,27 @@ const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
  * on double-slash paths like `GET //evil.example`).
  */
 export function isSafeSameOriginRedirectLocation(location: string, requestUrl: string): boolean {
+  // Check raw control characters BEFORE `.trim()` so leading/trailing CR/LF/TAB
+  // characters are never stripped away before validation.
+  if (CONTROL_CHARS_RE.test(location)) return false;
   const trimmed = location.trim();
-  if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || trimmed.includes('\\')) return false;
+  if (!trimmed || ENCODED_UNSAFE_PATH_RE.test(trimmed) || trimmed.includes('\\')) {
+    return false;
+  }
   if (trimmed.startsWith('//') || /^\/(?:%2f|%5c)/i.test(trimmed)) return false;
   try {
     const req = new URL(requestUrl);
     const resolved = new URL(trimmed, req.origin);
     if (resolved.origin !== req.origin) return false;
-    if (resolved.pathname.startsWith('//') || resolved.pathname.includes('\\')) return false;
+    if (resolved.username !== '' || resolved.password !== '') return false;
+    if (
+      resolved.pathname.startsWith('//') ||
+      resolved.pathname.includes('\\') ||
+      /^\/(?:%2f|%5c)/i.test(resolved.pathname) ||
+      ENCODED_UNSAFE_PATH_RE.test(resolved.pathname)
+    ) {
+      return false;
+    }
     return true;
   } catch {
     return false;
@@ -133,9 +153,9 @@ function applySecurityHeaders(
     return;
   }
   if (opts.isHtml) {
-    if (!headers.has('Cache-Control')) {
-      headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
-    }
+    // HTML responses must always revalidate and must never inherit `immutable`
+    // from `_headers` (for instance if an HTML fallback is ever served under `/_astro/*`).
+    headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
     if (opts.isNonCanonicalView) {
       headers.set('X-Robots-Tag', QUERY_VARIANT_ROBOTS_TAG);
     }
@@ -174,8 +194,11 @@ async function serveNotFoundPage(request: Request, env: WorkerEnv): Promise<Resp
   }
 
   const contentType = pageResponse.headers.get('content-type') ?? '';
-  const isHtml = contentType.toLowerCase().includes('text/html');
-  const out = new Response(request.method === 'HEAD' ? null : pageResponse.body, {
+  const isHtml = isHtmlContentType(contentType);
+  if (request.method.toUpperCase() === 'HEAD') {
+    void pageResponse.body?.cancel();
+  }
+  const out = new Response(request.method.toUpperCase() === 'HEAD' ? null : pageResponse.body, {
     status: 404,
     headers: pageResponse.headers,
   });
@@ -201,7 +224,15 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
   }
   const pathname = parsed.pathname;
   const isNonCanonicalView = hasNonCanonicalViewQuery(parsed.searchParams);
-  if (pathname.startsWith('//') || pathname.includes('\\') || CONTROL_CHARS_RE.test(pathname)) {
+  if (
+    CONTROL_CHARS_RE.test(request.url) ||
+    request.url.includes('\\') ||
+    pathname.startsWith('//') ||
+    pathname.includes('\\') ||
+    /^\/(?:%2f|%5c)/i.test(pathname) ||
+    ENCODED_UNSAFE_PATH_RE.test(pathname) ||
+    CONTROL_CHARS_RE.test(pathname)
+  ) {
     return plainErrorResponse(method, 404, 'Not Found');
   }
   const hashedAsset = isHashedAssetPath(pathname);
@@ -223,9 +254,13 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     }
   }
 
-  const out = new Response(method === 'HEAD' ? null : assetResponse.body, assetResponse);
+  const dropBody = method === 'HEAD' || assetResponse.status === 204 || assetResponse.status === 304;
+  if (dropBody) {
+    void assetResponse.body?.cancel();
+  }
+  const out = new Response(dropBody ? null : assetResponse.body, assetResponse);
   const contentType = out.headers.get('content-type') ?? '';
-  const isHtml = contentType.toLowerCase().includes('text/html');
+  const isHtml = isHtmlContentType(contentType);
   applySecurityHeaders(out.headers, {
     status: out.status,
     isHtml,

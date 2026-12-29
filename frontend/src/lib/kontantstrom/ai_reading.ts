@@ -47,6 +47,7 @@ const WAITING: Record<FollowUp, string> = {
 export interface AiReadingController {
   offerQuestions(questions: SuggestionQuestion[]): void;
   dropQuestions(): void;
+  cancelReading(): void;
   advance(): void;
   confirmDirection(picked: Direction): Promise<void>;
   readDocuments(options?: { keepDescription?: boolean; bekreftetRetning?: boolean }): Promise<void>;
@@ -127,6 +128,23 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     ctx.pendingAddPagesReread = false;
     ctx.askStatus.hidden = true;
     showQuestion();
+  }
+
+  /**
+   * Abort any in-flight AI reading or follow-up so removing/clearing files
+   * stops the live thinking block and discards late responses.
+   */
+  function cancelReading(): void {
+    ctx.reads += 1;
+    clearThinking();
+    ctx.sending = false;
+    ctx.askStatus.hidden = true;
+    ctx.reading.hidden = true;
+    resetReadingIndicators(ctx);
+    ctx.submit.disabled = false;
+    ctx.actions.syncAiFillButton(false);
+    ctx.actions.describing(false);
+    ctx.actions.refreshCompactCard();
   }
 
   /** Focus where the question on screen is answered: its first button, or the line. */
@@ -769,6 +787,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
   return {
     offerQuestions,
     dropQuestions,
+    cancelReading,
     advance,
     confirmDirection,
     readDocuments,

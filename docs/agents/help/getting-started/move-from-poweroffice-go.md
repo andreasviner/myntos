@@ -63,8 +63,10 @@ article.
   file and every year's vouchers, under PowerOffice Go's own voucher numbers. In a
   parallel run, a fresh file later shows whether the two agree:
   [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md).
-  The documents behind the vouchers (the PDFs) are not in SAF-T and stay in
-  PowerOffice Go's archive.
+  The documents behind the vouchers (the PDFs) are not inside the SAF-T XML
+  itself; download the separate bilag PDF export from PowerOffice Go (attach
+  files per voucher under «Bilag» or store them in «Dokumentarkiv» / your own
+  archive for five years).
 
 ## Related
 

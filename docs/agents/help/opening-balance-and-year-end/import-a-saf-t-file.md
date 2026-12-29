@@ -28,8 +28,9 @@ corrected with a reversal and a new balance.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». Adding accounts to the chart of
-  accounts needs «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». Adding
+  accounts to the chart of accounts needs `ledger:chart` («Regnskapsfører»,
+  «Administrator» or «Eier»).
 - The SAF-T file from the old program, as the ZIP it downloads as or the XML
   inside it, at most 200 MB. Either the file for the year they start in Myntos
   (from 1 January), or the file for the whole year before; both give the same
@@ -40,8 +41,8 @@ corrected with a reversal and a new balance.
 
 ## Steps
 
-1. Open `https://myntos.no/inngaende-balanse/` (from «Oversikt», the link
-   «Inngående balanse» in the note under «Største poster i år»).
+1. Open «Mer» in the top menu → «Inngående balanse»
+   (`https://myntos.no/inngaende-balanse/`).
 2. In the card «Saldoer per 1. januar …», use «Last inn SAF-T-fil eller
    saldobalanse» and choose the file (SAF-T XML/ZIP, or a saldobalanse in CSV
    or Excel `.xlsx`).
@@ -84,7 +85,7 @@ corrected with a reversal and a new balance.
 | «Filen er en PDF …», «… en kontoutskrift fra banken …», «… en EHF-faktura …» | Another kind of file, named by what it is | Upload the SAF-T file instead |
 | «ZIP-filen har … SAF-T-filer, en for hvert år. …» | A ZIP with several years in it, such as Fiken's complete export | Unpack it and upload the XML for the right year, or bring every year over at once on «Hent regnskapet fra et annet program»: [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md) |
 | «ZIP-filen har ingen SAF-T-fil i seg …», «… er et regneark …» or «… har dokumenter, men ingen SAF-T-fil» | A ZIP or workbook without the SAF-T file | Upload the SAF-T file for the year |
-| The button «Legg til kontoer og parter» is greyed out, with «Bare en administrator eller eier kan legge til kontoer i kontoplanen.» | The person is «Medlem» | Ask an administrator or owner to do this step |
+| The button «Legg til kontoer og parter» is greyed out, with «Bare en administrator, regnskapsfører eller eier kan legge til kontoer i kontoplanen.» | The person is «Medlem» | Ask a «Regnskapsfører», «Administrator» or «Eier» to do this step |
 
 ## Good to know
 

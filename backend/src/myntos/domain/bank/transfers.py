@@ -43,11 +43,13 @@ from myntos.core.clock import utc_now
 from myntos.core.i18n import is_english
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
+    BankLineNotFoundError,
     BankMatchMismatchError,
 )
 from myntos.domain.bank.models import BankLineTransferPair, BankStatementLine
 from myntos.domain.bank.payment_models import BankPaymentInstruction, BankVoucherSplitLine
 from myntos.domain.bank.service._common import (
+    _MAX_PG_INT32,
     _ORE,
     MATCH_INTERNAL_TRANSFER,
     InvoiceHint,
@@ -545,9 +547,11 @@ async def reconcile_internal_transfer(
     if from_ba is None or to_ba is None:
         raise BankAccountNotFoundError("finner ikke begge bankkontoene på selskapet")
 
-    fy = await _require_open_date(db, company=company, on=from_line.booking_date)
-    if to_line.booking_date != from_line.booking_date:
-        await _require_open_date(db, company=company, on=to_line.booking_date)
+    fy_by_date = {
+        day: await _require_open_date(db, company=company, on=day)
+        for day in sorted({from_line.booking_date, to_line.booking_date})
+    }
+    fy = fy_by_date[from_line.booking_date]
 
     from_gl = from_ba.effective_ledger_account
     to_gl = to_ba.effective_ledger_account
@@ -560,7 +564,7 @@ async def reconcile_internal_transfer(
         to_acc = await _active_gl_account(db, company=company, account_number=to_gl)
         journal = await ledger_service._cash_journal(db, company)
         voucher_no = await ledger_service._next_voucher_number(db, journal.id, fy.year)
-        cleaned_desc = (description or "").strip()
+        cleaned_desc = (description or "").replace("\x00", "").strip()
         if not cleaned_desc:
             en = is_english()
             cleaned_desc = (
@@ -660,16 +664,28 @@ async def reconcile_internal_transfers_batch(
         seen_lines.add(to_pk)
 
     # Acquire row locks for every referenced line in ascending primary-key order
-    # upfront so concurrent overlapping batch requests cannot deadlock in Postgres.
-    await db.scalars(
-        select(BankStatementLine.id)
-        .where(
-            BankStatementLine.company_id == company.id,
-            BankStatementLine.id.in_(sorted(seen_lines)),
+    # upfront, then pre-lock distinct FinancialYear rows in ascending date order
+    # BEFORE pair 1 acquires Journal(KASSE) FOR UPDATE.
+    if any(pk < 1 or pk > _MAX_PG_INT32 for pk in seen_lines):
+        raise BankLineNotFoundError("finner ikke banklinjen")
+    locked_lines = list(
+        await db.scalars(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company.id,
+                BankStatementLine.id.in_(sorted(seen_lines)),
+            )
+            .order_by(BankStatementLine.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        .order_by(BankStatementLine.id.asc())
-        .with_for_update()
     )
+    # Verify every referenced line belongs to ``company`` BEFORE checking period
+    # locks or closed years so any foreign line id always answers 404.
+    if len(locked_lines) != len(seen_lines):
+        raise BankLineNotFoundError("finner ikke banklinjen")
+    for booking_day in sorted({ln.booking_date for ln in locked_lines}):
+        await _require_open_date(db, company=company, on=booking_day)
 
     results: list[InternalTransferResult] = []
     for from_pk, to_pk, desc in pairs:

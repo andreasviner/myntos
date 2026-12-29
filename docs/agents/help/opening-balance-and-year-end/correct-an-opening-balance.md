@@ -23,17 +23,17 @@ cannot be edited either, so check it before posting.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The company's first year in Myntos must still be open. If it is closed,
-  an «Administrator» or «Eier» reopens it first:
+  a «Regnskapsfører», «Administrator» or «Eier» reopens it first:
   [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md).
 - The corrected figures for every account, not only the one that changed: the
   new balance replaces the old one completely.
 
 ## Steps
 
-1. Open `https://myntos.no/inngaende-balanse/` (from «Oversikt», the link
-   «Inngående balanse» in the note under «Største poster i år»).
+1. Open «Mer» in the top menu → «Inngående balanse»
+   (`https://myntos.no/inngaende-balanse/`).
 2. Under «Ført inngående balanse», press «Rett inngående balanse». The form
    «Rettet inngående balanse per 1. januar …» opens with the posted lines.
 3. Change, add («Legg til linje») or remove («Fjern») rows until the form
@@ -50,7 +50,7 @@ cannot be edited either, so check it before posting.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Rett inngående balanse» button | Their role is «Leser», or the first year is closed | Ask someone with «Medlem» or more; if closed, reopen the year first |
-| «Regnskapsåret … er avsluttet, og inngående balanse kan bare føres i et åpent år. Gjenåpne året først hvis balansen må rettes.» | The first year is closed | An «Administrator» or «Eier» reopens it on «Årsavslutning» |
+| «Regnskapsåret … er avsluttet, og inngående balanse kan bare føres i et åpent år. Gjenåpne året først hvis balansen må rettes.» | The first year is closed | A «Regnskapsfører», «Administrator» or «Eier» reopens it on «Årsavslutning» |
 | «Før inngående balanse» cannot be pressed | Red messages in the review | [Review an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/review-an-opening-balance.md) |
 
 ## Good to know

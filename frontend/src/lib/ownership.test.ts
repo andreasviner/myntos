@@ -260,3 +260,55 @@ describe('formatPartyAccess', () => {
     expect(ownership.formatPartyAccess({ roles: ['  '], access_packages: [''] })).toBe('');
   });
 });
+
+describe('askClaimedAnyway', () => {
+  it('fails closed without calling showModal when the dialog is already open', async () => {
+    const { ownership } = await load();
+    const showModal = vi.fn();
+    const fakeName = { textContent: 'Selskapet', dataset: {} as Record<string, string> };
+    const fakeDialog = {
+      open: true,
+      returnValue: '',
+      showModal,
+      addEventListener: vi.fn(),
+      querySelector: (selector: string) => (selector === '#likevel-navn' ? fakeName : null),
+    };
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) => (selector === '#likevel-dialog' ? fakeDialog : null),
+    });
+
+    await expect(ownership.askClaimedAnyway('DIALGA AS')).resolves.toBe(false);
+    expect(showModal).not.toHaveBeenCalled();
+  });
+
+  it('marks the company name slot data-no-translate and resolves from dialog returnValue', async () => {
+    const { ownership } = await load();
+    let onClose: (() => void) | undefined;
+    const fakeName = { textContent: 'Selskapet', dataset: {} as Record<string, string> };
+    const fakeDialog = {
+      open: false,
+      returnValue: 'stale',
+      showModal: vi.fn(() => {
+        fakeDialog.open = true;
+      }),
+      addEventListener: vi.fn((event: string, listener: () => void) => {
+        if (event === 'close') onClose = listener;
+      }),
+      querySelector: (selector: string) => (selector === '#likevel-navn' ? fakeName : null),
+    };
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) => (selector === '#likevel-dialog' ? fakeDialog : null),
+    });
+
+    const pending = ownership.askClaimedAnyway('Standard AS');
+    expect(fakeName.textContent).toBe('Standard AS');
+    expect(fakeName.dataset.noTranslate).toBe('true');
+    expect(fakeDialog.returnValue).toBe('');
+    expect(fakeDialog.showModal).toHaveBeenCalledTimes(1);
+
+    fakeDialog.returnValue = 'ja';
+    fakeDialog.open = false;
+    onClose?.();
+    await expect(pending).resolves.toBe(true);
+  });
+});

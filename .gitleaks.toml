@@ -23,12 +23,16 @@ regexes = [
   # Non-secret code/storage constants flagged by generic-api-key entropy heuristics
   '''^ec\.SECP256R1$''',
   '''^derived/thumbnail/$''',
+  '''^allow_negative=True$''',
+  '''^chunk_size=0$''',
   # Documentation curl placeholders (frontend/src/pages/api.astro, apiexplorer.ts)
   '''^myntos_(?:at|ik|ck)_DIN_[A-Z_]+$''',
   # Synthetic dummy tokens, test passwords, and mock webhook secrets in unit tests
   '''^a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4$''',
+  '''^abcdef0123456789abcdef0123456789$''',
   '''^f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4$''',
   '''^3f9c2a7e5b1d48c6a0e7f2b9d4c1a8e6$''',
+  '''^rk_test_123456$''',
   '''^whsec_(?:rotated|test)_[a-zA-Z0-9_-]+$''',
   '''^et-helt-nytt-passord-2026$''',
   '''^verify-tok-2026-abc$''',

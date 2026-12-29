@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select
@@ -15,6 +16,7 @@ from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
+    BankConsentStatus,
     BankPaymentInstruction,
 )
 from myntos.domain.ledger import kontoplan
@@ -96,17 +98,29 @@ async def _opening_cash_accounts(
 
 
 async def _direct_bank_accounts(
-    db: AsyncSession, company: Company, *, already_counted: Collection[int]
+    db: AsyncSession,
+    company: Company,
+    *,
+    already_counted: Collection[int],
+    already_counted_accounts: Collection[str] = (),
 ) -> tuple[LiveBankAccountSnapshot, ...]:
     """The accounts a direct bank connection delivers for, with their last known balance.
 
-    ``already_counted`` are those PSD2 gives a balance for: the same account can be connected
-    both ways, and its money must only be counted once.
+    ``already_counted`` (bank account IDs) and ``already_counted_accounts``
+    (normalized BBAN/IBAN account numbers) identify accounts PSD2 already gives
+    a balance for so an account connected both ways is never counted twice even
+    when ``BankConnectedAccount.company_bank_account_id`` is ``None``.
     """
     delivered = await bank_service.direct_connections_by_account(db, [company.id])
     connections = delivered.get(company.id, {})
     if not connections:
         return ()
+    counted_ids = set(already_counted)
+    counted_numbers = {
+        norm
+        for raw in already_counted_accounts
+        if (norm := _normalize_bank_account_no(raw)) is not None
+    }
     numbers = {
         row.id: row.account
         for row in await db.execute(
@@ -116,25 +130,32 @@ async def _direct_bank_accounts(
         )
     }
     sources = await bank_service.bank_account_sources(db, company=company, include_psd2=False)
-    return tuple(
-        LiveBankAccountSnapshot(
-            connected_account_id=None,
-            name=source.source_name,
-            account=numbers.get(source.bank_account_id),
-            currency="NOK",
-            booked_balance=source.balance,
-            available_balance=None,
-            balance_fetched_at=None,
-            last_synced_at=connections[source.bank_account_id].last_synced_at,
-            consent_status=None,
-            balance_date=source.balance_date,
-            bank_account_id=source.bank_account_id,
+    snapshots: list[LiveBankAccountSnapshot] = []
+    for source in sources:
+        if source.bank_account_id not in connections or source.balance is None:
+            continue
+        if source.bank_account_id in counted_ids:
+            continue
+        acct_no = numbers.get(source.bank_account_id)
+        norm_no = _normalize_bank_account_no(acct_no)
+        if norm_no is not None and norm_no in counted_numbers:
+            continue
+        snapshots.append(
+            LiveBankAccountSnapshot(
+                connected_account_id=None,
+                name=source.source_name,
+                account=acct_no,
+                currency="NOK",
+                booked_balance=source.balance,
+                available_balance=None,
+                balance_fetched_at=None,
+                last_synced_at=connections[source.bank_account_id].last_synced_at,
+                consent_status=None,
+                balance_date=source.balance_date,
+                bank_account_id=source.bank_account_id,
+            )
         )
-        for source in sources
-        if source.bank_account_id in connections
-        and source.bank_account_id not in already_counted
-        and source.balance is not None
-    )
+    return tuple(snapshots)
 
 
 def _live_totals(
@@ -160,6 +181,39 @@ def _live_totals(
     )
 
 
+def _normalize_bank_account_no(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[\s.-]+", "", raw.strip().upper())
+    if not cleaned:
+        return None
+    if (
+        len(cleaned) == 15
+        and cleaned.startswith("NO")
+        and cleaned[2:].isascii()
+        and cleaned[2:].isdigit()
+    ):
+        return cleaned[4:]
+    return cleaned
+
+
+def _connected_account_identity_keys(acct: BankConnectedAccount) -> tuple[str, ...]:
+    keys: list[str] = []
+    if acct.company_bank_account_id is not None:
+        keys.append(f"ba:{acct.company_bank_account_id}")
+    ba_no = acct.company_bank_account.account if acct.company_bank_account is not None else None
+    for raw in (ba_no, acct.bban, acct.iban):
+        norm = _normalize_bank_account_no(raw)
+        if norm:
+            key = f"acct:{norm}"
+            if key not in keys:
+                keys.append(key)
+    if not keys:
+        ext = (acct.external_account_id or "").strip()
+        keys.append(f"ext:{ext}" if ext else f"row:{acct.id}")
+    return tuple(keys)
+
+
 async def _live_psd2_context(
     db: AsyncSession, company: Company
 ) -> tuple[tuple[LiveBankAccountSnapshot, ...], int, Decimal]:
@@ -173,7 +227,9 @@ async def _live_psd2_context(
         )
     )
     active_status_by_consent: dict[int, str] = {}
+    consent_by_id: dict[int, BankConsent] = {}
     for consent in consents:
+        consent_by_id[consent.id] = consent
         health = open_banking.evaluate_consent_health(consent, now=ref_now)
         if health.effective_status in _ACTIVE_CONSENT_STATUSES:
             active_status_by_consent[consent.id] = health.effective_status
@@ -191,7 +247,26 @@ async def _live_psd2_context(
                 .order_by(BankConnectedAccount.created_at.desc(), BankConnectedAccount.id.desc())
             )
         )
+        # Prefer newest active consent (AKTIV over expiring UTLOP_SNART, then
+        # newest granted_at/created_at/id) and deduplicate overlapping renewed
+        # consents by canonical bank account identity so live cash never doubles.
+        epoch = as_utc(datetime(1970, 1, 1))
+
+        def _consent_rank(acct: BankConnectedAccount) -> tuple[int, datetime, int, datetime, int]:
+            c = consent_by_id[acct.consent_id]
+            is_aktiv = 1 if active_status_by_consent[c.id] == BankConsentStatus.AKTIV.value else 0
+            c_ts_raw = c.granted_at or c.created_at
+            c_ts = as_utc(c_ts_raw) if c_ts_raw is not None else epoch
+            a_ts = as_utc(acct.created_at) if acct.created_at is not None else epoch
+            return (is_aktiv, c_ts, c.id, a_ts, acct.id)
+
+        connected_rows.sort(key=_consent_rank, reverse=True)
+        seen_identities: set[str] = set()
         for acct in connected_rows:
+            ident_keys = _connected_account_identity_keys(acct)
+            if any(k in seen_identities for k in ident_keys):
+                continue
+            seen_identities.update(ident_keys)
             ccy = (acct.balance_currency or acct.currency or "NOK").strip().upper()
             booked = (
                 quantize_money(acct.booked_balance) if acct.booked_balance is not None else None
@@ -204,7 +279,7 @@ async def _live_psd2_context(
             account_no = (
                 acct.company_bank_account.account
                 if acct.company_bank_account is not None
-                else (acct.bban or acct.iban)
+                else ((acct.bban or "").strip() or (acct.iban or "").strip() or None)
             )
             snapshots.append(
                 LiveBankAccountSnapshot(

@@ -16,9 +16,17 @@ import { isIndexable } from './src/lib/indexing.ts';
 const KID_OCR_SJEKKET = '2026-12-13';
 const VOEC_SJEKKET = '2026-12-17';
 const SIKKERHET_SJEKKET = '2026-12-18';
+const PRISER_SJEKKET = '2026-12-18';
+const KVANTESIKKERHET_SJEKKET = '2026-12-18';
+const API_SJEKKET = '2026-12-18';
+const BETALTE_TILLEGG_SJEKKET = '2026-12-18';
 const LLMS_DOCS_SJEKKET = '2026-12-21';
 const PLANER_SJEKKET = '2026-12-21';
+const DPA_SJEKKET = '2026-12-21';
 const STATUS_SJEKKET = '2026-12-24';
+const FUNKSJONER_SJEKKET = '2026-12-26';
+const ABOUT_SJEKKET = '2026-12-26';
+const SELVHOSTING_SJEKKET = '2026-12-28';
 
 /**
  * Verifiable `lastmod` dates for pages backed by a dated primary-source table.
@@ -37,9 +45,17 @@ function verifiedLastmod(pathname) {
   if (pathname === '/kid-og-ocr/') return KID_OCR_SJEKKET;
   if (pathname === '/voec-og-importmva/') return VOEC_SJEKKET;
   if (pathname === '/sikkerhet/') return SIKKERHET_SJEKKET;
+  if (pathname === '/priser/') return PRISER_SJEKKET;
+  if (pathname === '/kvantesikkerhet/') return KVANTESIKKERHET_SJEKKET;
+  if (pathname === '/api/') return API_SJEKKET;
+  if (pathname === '/betalte-tillegg/') return BETALTE_TILLEGG_SJEKKET;
   if (pathname === '/llms/') return LLMS_DOCS_SJEKKET;
   if (pathname === '/planer/') return PLANER_SJEKKET;
+  if (pathname === '/databehandleravtale/') return DPA_SJEKKET;
   if (pathname === '/status/') return STATUS_SJEKKET;
+  if (pathname === '/funksjoner/') return FUNKSJONER_SJEKKET;
+  if (pathname === '/about/') return ABOUT_SJEKKET;
+  if (pathname === '/selvhosting/') return SELVHOSTING_SJEKKET;
   return undefined;
 }
 

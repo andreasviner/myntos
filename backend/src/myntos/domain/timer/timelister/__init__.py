@@ -9,7 +9,6 @@ so hours can never be transferred twice.
 from __future__ import annotations
 
 from ._common import (
-    _OSLO_TZ,
     ZERO,
     EmployeeTimeSettingsView,
     TimesheetHoursBreakdown,
@@ -48,7 +47,6 @@ from .settings import (
 
 __all__ = [
     "ZERO",
-    "_OSLO_TZ",
     "EmployeeTimeSettingsView",
     "TimesheetHoursBreakdown",
     "TimesheetPayrollTransferResult",

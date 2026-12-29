@@ -2,6 +2,7 @@
  * Payment list rendering, staged basket/payroll views, FX countdowns, and row actions.
  */
 
+import { ApiError } from '../api';
 import {
   approvePsd2Payments,
   archivePsd2PaymentProofPdf,
@@ -12,6 +13,7 @@ import {
   refreshPsd2FxQuote,
   type Psd2PaymentInstruction,
 } from '../api_bank_payments';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import {
   canDownloadPaymentProofPdf,
   formatCountdownMmSs,
@@ -22,13 +24,17 @@ import {
   psd2StatusReasonLabel,
   remainingQuoteSeconds,
 } from '../bank_payments';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { clearStatus, el, setStatus, show, triggerBlobDownload } from '../dom';
 import { formatExchangeRateValue, isoDate, kroner } from '../format';
 import { t } from '../i18n';
 import {
+  clearQuoteCountdownTimer,
   errorMessage,
   formatAmount,
+  keepDisabledWhileNavigating,
   makePill,
+  openAdvancedSection,
+  sanitizeDownloadSlug,
   setSummaryPill,
   showScaChallenge,
   type OrgBankContext,
@@ -63,8 +69,14 @@ export function renderStagedBasket(ctx: OrgBankContext): void {
     const li = document.createElement('li');
     li.className = 'org-bank-staged-item';
     const txt = document.createElement('span');
+    const nameSpan = document.createElement('span');
+    nameSpan.dataset.noTranslate = '';
+    nameSpan.textContent = line.creditor_name;
     const ref = line.kid ? `KID ${line.kid}` : line.message || '';
-    txt.textContent = `${line.creditor_name} (${line.creditor_account}, ${line.creditor_country || 'NO'}) · ${formatAmount(line.amount, line.currency || 'NOK')} · Forfall ${line.due_date}${ref ? ` · ${ref}` : ''}`;
+    txt.append(
+      nameSpan,
+      ` (${line.creditor_account}, ${line.creditor_country || 'NO'}) · ${formatAmount(line.amount, line.currency || 'NOK')} · ${t('Forfall', 'Due')} ${line.due_date}${ref ? ` · ${ref}` : ''}`,
+    );
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.className = 'btn btn-ghost btn-small';
@@ -87,7 +99,13 @@ export function renderStagedPayroll(ctx: OrgBankContext): void {
     const li = document.createElement('li');
     li.className = 'org-bank-staged-item';
     const txt = document.createElement('span');
-    txt.textContent = `${rec.name} (${rec.account}, ${rec.country || 'NO'}) · ${formatAmount(rec.amount, rec.currency || 'NOK')}`;
+    const nameSpan = document.createElement('span');
+    nameSpan.dataset.noTranslate = '';
+    nameSpan.textContent = rec.name;
+    txt.append(
+      nameSpan,
+      ` (${rec.account}, ${rec.country || 'NO'}) · ${formatAmount(rec.amount, rec.currency || 'NOK')}`,
+    );
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.className = 'btn btn-ghost btn-small';
@@ -102,7 +120,7 @@ export function renderStagedPayroll(ctx: OrgBankContext): void {
   });
 }
 
-export function updateFxQuoteCountdowns(ctx: OrgBankContext): void {
+export function updateFxQuoteCountdowns(ctx: OrgBankContext): boolean {
   const nodes = document.querySelectorAll<HTMLElement>('[data-bank-quote-expires]');
   let anyActive = false;
   for (const node of nodes) {
@@ -118,10 +136,10 @@ export function updateFxQuoteCountdowns(ctx: OrgBankContext): void {
       node.classList.remove('org-bank-quote-expired');
     }
   }
-  if (!anyActive && ctx.state.quoteCountdownTimer !== null) {
-    window.clearInterval(ctx.state.quoteCountdownTimer);
-    ctx.state.quoteCountdownTimer = null;
+  if (!anyActive) {
+    clearQuoteCountdownTimer(ctx.state);
   }
+  return anyActive;
 }
 
 export async function handleApprovePayments(
@@ -131,10 +149,20 @@ export async function handleApprovePayments(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (
+    company === null ||
+    !ctx.mayManage() ||
+    !ctx.state.latestStatus?.plan_allowed ||
+    instructionIds.length === 0 ||
+    btn.disabled
+  ) {
+    return;
+  }
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
-  const fxAccepted = includesFx ? el<HTMLInputElement>('#bank-fx-terms-check').checked : false;
+  const fxTermsCheckbox = el<HTMLInputElement>('#bank-fx-terms-check');
+  const fxAccepted = includesFx ? fxTermsCheckbox.checked : false;
   if (includesFx && !fxAccepted) {
     setStatus(
       statusNode,
@@ -143,20 +171,38 @@ export async function handleApprovePayments(
     return;
   }
   btn.disabled = true;
+  let navigating = false;
   try {
-    const res = await approvePsd2Payments(company.id, {
+    const res = await approvePsd2Payments(companyId, {
       instruction_ids: instructionIds,
       callback_url: `${window.location.origin}/organisasjon/?bank_flow=approve`,
       fx_terms_accepted: fxAccepted,
     });
-    const navigating = showScaChallenge(res.sca, statusNode, 'Godkjenning startet.');
-    if (!navigating) {
-      await ctx.actions.reload(false);
+    if (ctx.currentCompany()?.id !== companyId) return;
+    if (includesFx) fxTermsCheckbox.checked = false;
+    navigating = showScaChallenge(res.sca, statusNode, 'Godkjenning startet.');
+    if (navigating) {
+      keepDisabledWhileNavigating(btn);
+    } else {
+      const okMsg = statusNode.textContent || 'Godkjenning startet.';
+      await refreshSafely(
+        () => ctx.actions.reload(false),
+        () => {
+          if (ctx.currentCompany()?.id !== companyId) return;
+          setStatus(statusNode, refreshFailedNotice(okMsg), 'ok');
+        },
+      );
     }
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
+    if (error instanceof ApiError && error.code === 'open_banking_fee_agreement_required') {
+      setStatus(statusNode, error.message);
+      openAdvancedSection('bank-fee-panel', { collapseOthers: true, scroll: true });
+      return;
+    }
     setStatus(statusNode, errorMessage(error, 'Fikk ikke startet BankID-godkjenning.'));
   } finally {
-    btn.disabled = false;
+    if (!navigating) btn.disabled = false;
   }
 }
 
@@ -166,19 +212,21 @@ export async function handlePollPayment(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null || !ctx.mayWrite()) return;
+  if (company === null || !ctx.mayWrite() || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
   try {
-    const updated = await getPsd2PaymentStatus(company.id, instructionId, true);
-    setStatus(
+    const updated = await getPsd2PaymentStatus(companyId, instructionId, true);
+    if (ctx.currentCompany()?.id !== companyId) return;
+    await refreshAfterWrite(
+      () => ctx.actions.reload(false),
       statusNode,
       `Status fra banken: ${psd2PaymentStatusBadge(updated.status).label}.`,
-      'ok',
     );
-    await ctx.actions.reload(false);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet betalingsstatus fra banken.'));
   } finally {
     btn.disabled = false;
@@ -191,15 +239,21 @@ export async function handleRefreshFxQuote(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayManage() || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
   try {
-    await refreshPsd2FxQuote(company.id, instructionId);
-    setStatus(statusNode, 'Ny valutakurs hentet. Godkjenn før nedtellingen utløper.', 'ok');
-    await ctx.actions.reload(false);
+    await refreshPsd2FxQuote(companyId, instructionId);
+    if (ctx.currentCompany()?.id !== companyId) return;
+    await refreshAfterWrite(
+      () => ctx.actions.reload(false),
+      statusNode,
+      'Ny valutakurs hentet. Godkjenn før nedtellingen utløper.',
+    );
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet ny valutakurs.'));
   } finally {
     btn.disabled = false;
@@ -212,7 +266,8 @@ export async function handleCancelPayment(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayManage() || btn.disabled) return;
+  const companyId = company.id;
   const needsFeeConfirm =
     (instr.is_forward || (instr.kind === 'cross_border' && Boolean(instr.exchange_rate))) &&
     instr.status !== 'Unsigned';
@@ -226,17 +281,24 @@ export async function handleCancelPayment(
         `Cancel the payment to ${instr.creditor_name}?`,
       );
   if (!window.confirm(confirmMsg)) return;
+  if (ctx.currentCompany()?.id !== companyId || btn.disabled) return;
 
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
+  let navigating = false;
   try {
-    const res = await cancelPsd2Payment(company.id, instr.id, {
+    const res = await cancelPsd2Payment(companyId, instr.id, {
       callback_url: `${window.location.origin}/organisasjon/?bank_flow=cancel`,
       confirm_fx_cancellation_fee: needsFeeConfirm,
     });
+    if (ctx.currentCompany()?.id !== companyId) return;
     if (res.cancellation_request_status === 'AUTHORIZATION_REQUIRED' && res.sca) {
-      showScaChallenge(res.sca, statusNode, 'Banken krever BankID for å bekrefte kanselleringen.');
+      navigating = showScaChallenge(
+        res.sca,
+        statusNode,
+        'Banken krever BankID for å bekrefte kanselleringen.',
+      );
     } else {
       setStatus(
         statusNode,
@@ -244,11 +306,23 @@ export async function handleCancelPayment(
         'ok',
       );
     }
-    await ctx.actions.reload(false);
+    if (navigating) {
+      keepDisabledWhileNavigating(btn);
+    } else {
+      const okMsg = statusNode.textContent || '';
+      await refreshSafely(
+        () => ctx.actions.reload(false),
+        () => {
+          if (ctx.currentCompany()?.id !== companyId) return;
+          setStatus(statusNode, refreshFailedNotice(okMsg), 'ok');
+        },
+      );
+    }
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke kansellert betalingen.'));
   } finally {
-    btn.disabled = false;
+    if (!navigating) btn.disabled = false;
   }
 }
 
@@ -258,20 +332,23 @@ export async function handleBookPayment(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite() || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
   btn.textContent = 'Bokfører …';
   try {
-    const res = await bookPsd2PaymentInstruction(company.id, instr.id, {});
+    const res = await bookPsd2PaymentInstruction(companyId, instr.id, {});
+    if (ctx.currentCompany()?.id !== companyId) return;
     let msg = `Bokførte betalingen som bilag ${res.voucher_no}.`;
     if (res.linked_bank_line_id !== null) {
       msg += ' Banklinjen ble avstemt automatisk.';
     }
-    setStatus(statusNode, msg, 'ok');
-    await ctx.actions.reload(false);
+    btn.textContent = t('Bokført', 'Booked');
+    await refreshAfterWrite(() => ctx.actions.reload(false), statusNode, msg);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke bokført betalingen.'));
     btn.disabled = false;
     btn.textContent = 'Bokfør betaling';
@@ -284,21 +361,34 @@ export async function handleDownloadPaymentProof(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
   btn.textContent = 'Laster ned PDF …';
   try {
-    const blob = await downloadPsd2PaymentProofPdf(company.id, instr.id);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `betalingsbevis-${instr.end_to_end_id}.pdf`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const blob = await downloadPsd2PaymentProofPdf(companyId, instr.id);
+    if (ctx.currentCompany()?.id !== companyId) return;
+    const mimeType = blob.type.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (mimeType !== 'application/pdf') {
+      setStatus(
+        statusNode,
+        t(
+          'Serveren returnerte ikke en gyldig PDF-fil.',
+          'The server did not return a valid PDF file.',
+        ),
+      );
+      return;
+    }
+    triggerBlobDownload(
+      blob,
+      `betalingsbevis-${sanitizeDownloadSlug(instr.end_to_end_id)}.pdf`,
+      10_000,
+    );
     setStatus(statusNode, 'Betalingsbevis (PDF) lastet ned.', 'ok');
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke lastet ned betalingsbeviset (PDF).'));
   } finally {
     btn.disabled = false;
@@ -312,15 +402,18 @@ export async function handleArchivePaymentProof(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite() || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
   btn.textContent = 'Arkiverer …';
   try {
-    const res = await archivePsd2PaymentProofPdf(company.id, instructionId);
+    const res = await archivePsd2PaymentProofPdf(companyId, instructionId);
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, `Betalingsbevis arkivert i dokumentarkivet (${res.filename}).`, 'ok');
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(
       statusNode,
       errorMessage(error, 'Fikk ikke arkivert betalingsbeviset i dokumentarkivet.'),
@@ -358,11 +451,11 @@ export function renderPayments(
   show(el<HTMLElement>('#bank-approve-bar'), ctx.mayManage() && planAllowed && approvable.length > 0);
   const anyFxApprovable = approvable.some((p) => p.kind === 'cross_border');
   show(el<HTMLElement>('#bank-fx-terms-wrap'), anyFxApprovable);
-
-  if (ctx.state.quoteCountdownTimer !== null) {
-    window.clearInterval(ctx.state.quoteCountdownTimer);
-    ctx.state.quoteCountdownTimer = null;
+  if (!anyFxApprovable) {
+    el<HTMLInputElement>('#bank-fx-terms-check').checked = false;
   }
+
+  clearQuoteCountdownTimer(ctx.state);
 
   for (const p of payments) {
     const item = document.createElement('article');
@@ -379,13 +472,18 @@ export function renderPayments(
       cb.className = 'org-bank-approve-cb';
       cb.value = String(p.id);
       cb.dataset.kind = p.kind;
-      cb.ariaLabel = `Velg betaling til ${p.creditor_name} for godkjenning`;
+      cb.setAttribute('aria-label', `Velg betaling til ${p.creditor_name} for godkjenning`);
       left.append(cb);
     }
 
     const info = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = `${psd2PaymentKindLabel(p.kind)} · ${p.creditor_name} · ${formatAmount(p.amount, p.currency)}`;
+    const kindSpan = document.createElement('span');
+    kindSpan.textContent = psd2PaymentKindLabel(p.kind);
+    const creditorSpan = document.createElement('span');
+    creditorSpan.dataset.noTranslate = '';
+    creditorSpan.textContent = p.creditor_name;
+    title.append(kindSpan, ' · ', creditorSpan, ` · ${formatAmount(p.amount, p.currency)}`);
     const meta = document.createElement('p');
     meta.className = 'org-bank-item-meta org-bank-mono';
     const bits = [
@@ -450,7 +548,10 @@ export function renderPayments(
         li.className = 'org-bank-staged-item';
         const txBadge = psd2PaymentStatusBadge(tx.status || 'Unsigned');
         const span = document.createElement('span');
-        span.textContent = `${tx.name || tx.endToEndId || 'Ansatt'} · ${tx.amount ? kroner(tx.amount) : ''}`;
+        const empSpan = document.createElement('span');
+        empSpan.dataset.noTranslate = '';
+        empSpan.textContent = tx.name || tx.endToEndId || t('Ansatt', 'Employee');
+        span.append(empSpan, tx.amount ? ` · ${kroner(tx.amount)}` : '');
         li.append(span, makePill(txBadge.label, txBadge.tone));
         subList.append(li);
       }
@@ -552,8 +653,7 @@ export function renderPayments(
     list.append(item);
   }
 
-  updateFxQuoteCountdowns(ctx);
-  if (document.querySelector('[data-bank-quote-expires]')) {
+  if (updateFxQuoteCountdowns(ctx)) {
     ctx.state.quoteCountdownTimer = window.setInterval(() => updateFxQuoteCountdowns(ctx), 1000);
   }
 }
@@ -568,7 +668,13 @@ export function bindPaymentListEvents(ctx: OrgBankContext): void {
       setStatus(statusNode, 'Velg minst en betaling i listen over først.');
       return;
     }
-    const ids = checked.map((c) => Number(c.value));
+    const ids = checked
+      .map((c) => Number(c.value))
+      .filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length === 0) {
+      setStatus(statusNode, 'Velg minst en betaling i listen over først.');
+      return;
+    }
     const includesFx = checked.some((c) => c.dataset.kind === 'cross_border');
     void handleApprovePayments(
       ctx,

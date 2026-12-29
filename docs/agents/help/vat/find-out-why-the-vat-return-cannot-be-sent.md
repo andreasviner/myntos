@@ -30,7 +30,7 @@ lines in red, or the buttons are simply not there. Each cause has its own fix.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Terminen slutter …, og meldingen kan sendes fra dagen etter.» | The termin has not ended | Wait until the day after it ends |
-| «Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret. …» | The company is marked as not VAT-registered, and an unregistered company sends no melding | If wrong: [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md) |
+| «Selskapet er ikke registrert i Merverdiavgiftsregisteret. …» | The company is marked as not VAT-registered, and an unregistered company sends no regular melding | If wrong: [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md), or choose «Omvendt avgiftsplikt» if reporting quarterly reverse-charge VAT |
 | «Regnskapet har en mva-kode som ikke kan rapporteres ennå.» | An entry in the termin has a VAT code the melding cannot carry; the line table is empty | Find that entry and correct it with a reversal and a new entry |
 | «Meldingen og mva-kontoene 2700 og 2710 er ikke enige: de skiller seg med …» | Something was booked to a VAT account without a VAT code | Find that entry before sending; it does not stop the button, but the melding would be wrong |
 | «Innsending fra Myntos er ikke satt opp her. …» | This installation cannot file | [File the VAT return by uploading the XML](https://myntos.no/llms/help/vat/file-the-vat-return-by-uploading-the-xml.md) |

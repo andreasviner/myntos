@@ -21,7 +21,7 @@ from myntos.core.media_subprocess import (
     communicate_bounded,
     safe_media_subprocess_env,
 )
-from myntos.db.session import release_db_before_io
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain._concurrency import make_loop_semaphore
 from myntos.domain.feedback.errors import FeedbackNotFoundError, InvalidFeedbackError
 from myntos.domain.feedback.models import Feedback, FeedbackStatus
@@ -127,6 +127,9 @@ async def attach_screenshot(
         raise InvalidFeedbackError(
             "Skjermbilde kan bare legges til mens tilbakemeldingen fortsatt er ny."
         )
+    # Capture primary key before releasing the transaction so expire_on_commit
+    # sessions cannot trigger a lazy load after I/O.
+    item_id = item.id
     # Return any checked-out DB connection to the pool before image normalization
     # (semaphore-serialized child process) and object storage I/O.
     await release_db_before_io(db)
@@ -137,10 +140,16 @@ async def attach_screenshot(
         filename=f"tilbakemelding-skjermbilde.{ext}",
         content_type=content_type,
     )
+    committed = False
     try:
         # Lock the feedback row before swapping the key so concurrent screenshot
         # uploads can never race and orphan a blob past withdrawal/purge.
-        locked = await db.scalar(select(Feedback).where(Feedback.id == item.id).with_for_update())
+        locked = await db.scalar(
+            select(Feedback)
+            .where(Feedback.id == item_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if locked is None:
             raise FeedbackNotFoundError(
                 "Finner ingen tilbakemelding med den referansen. Den kan være trukket tilbake, "
@@ -154,12 +163,31 @@ async def attach_screenshot(
         locked.screenshot_storage_key = new_key
         locked.screenshot_content_type = content_type
         locked.screenshot_byte_size = len(clean_bytes)
-        await db.commit()
+
+        async def _commit_and_mark() -> None:
+            nonlocal committed
+            await db.commit()
+            committed = True
+
+        await run_uninterruptible(_commit_and_mark())
     except BaseException:
-        await delete_screenshot_object(storage, new_key)
+        if not committed:
+
+            async def _abort_upload() -> None:
+                if not db.in_nested_transaction():
+                    try:
+                        await db.rollback()
+                    except Exception:
+                        logger.warning(
+                            "Could not roll back DB session before deleting feedback screenshot",
+                            exc_info=True,
+                        )
+                await delete_screenshot_object(storage, new_key)
+
+            await run_uninterruptible(_abort_upload())
         raise
     if previous_key and previous_key != new_key:
-        await delete_screenshot_object(storage, previous_key)
+        await run_uninterruptible(delete_screenshot_object(storage, previous_key))
     return locked
 
 
@@ -186,5 +214,5 @@ async def delete_screenshot_object(storage: DocumentStorage, key: str) -> None:
     """Best-effort delete of a feedback screenshot object without leaking keys."""
     try:
         await storage.delete(key)
-    except StorageError:
+    except (StorageError, OSError):
         logger.warning("Could not delete feedback screenshot object during cleanup")

@@ -39,6 +39,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mottak import service as mottak_service
+from myntos.domain.mottak import voucher_state
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentSource, MailDocumentStatus
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol import ubl_reader
@@ -605,15 +606,20 @@ async def suggest_incoming_ehf(
     open_lines = [line for line in lines if not line.is_matched]
     if not open_lines:
         return {}
+    reopened_ehf = await voucher_state.reversed_booked_peppol_vouchers(db, company_id=company.id)
+    ehf_stmt = voucher_state.apply_status_filter(
+        select(PeppolIncomingDocument).where(PeppolIncomingDocument.company_id == company.id),
+        PeppolIncomingDocument,
+        status=IncomingStatus.NY,
+        ny_status=IncomingStatus.NY,
+        bokfort_status=IncomingStatus.BOKFORT,
+        reopened_vids=reopened_ehf,
+    )
     unbooked = list(
         await db.scalars(
-            select(PeppolIncomingDocument)
-            .where(
-                PeppolIncomingDocument.company_id == company.id,
-                PeppolIncomingDocument.status == IncomingStatus.NY,
-            )
-            .order_by(PeppolIncomingDocument.received_at.desc(), PeppolIncomingDocument.id.desc())
-            .limit(500)
+            ehf_stmt.order_by(
+                PeppolIncomingDocument.received_at.desc(), PeppolIncomingDocument.id.desc()
+            ).limit(500)
         )
     )
     if not unbooked:
@@ -697,9 +703,14 @@ async def suggest_incoming_mails(
     open_lines = [line for line in lines if not line.is_matched]
     if not open_lines:
         return {}
-    stmt = select(IncomingMailDocument).where(
-        IncomingMailDocument.company_id == company.id,
-        IncomingMailDocument.status == MailDocumentStatus.NY,
+    reopened_mail = await voucher_state.reversed_booked_mail_vouchers(db, company_id=company.id)
+    stmt = voucher_state.apply_status_filter(
+        select(IncomingMailDocument).where(IncomingMailDocument.company_id == company.id),
+        IncomingMailDocument,
+        status=MailDocumentStatus.NY,
+        ny_status=MailDocumentStatus.NY,
+        bokfort_status=MailDocumentStatus.BOKFORT,
+        reopened_vids=reopened_mail,
     )
     if not include_email:
         # Agent keys without mottak_mail_read_allowed may only see direct

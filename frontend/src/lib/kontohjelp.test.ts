@@ -3,7 +3,7 @@
  * article index, keyboard shortcut guard and safe DOM markdown rendering.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ALL_HELP_ARTICLES, helpArticlesForRoute } from './helpindex';
 import {
@@ -254,5 +254,79 @@ describe('shouldHandleHelpShortcut and UI labels', () => {
       { url: '/llms/help/overview/see-your-deadlines.md', title: 'Se fristene dine' },
       { url: '/llms/help/overview/switch-company.md', title: 'Switch to another company' },
     ]);
+  });
+
+  it('resolves English quick-prompt chip queries from visible text and matches offline scenarios', async () => {
+    const { resolveQuickPromptQuery } = await import('./kontohjelp_page/main');
+    const chip = {
+      textContent: 'Foreign software',
+      dataset: { khExample: 'programvare utland' },
+    };
+    expect(resolveQuickPromptQuery(chip, true)).toBe('Foreign software');
+    expect(resolveQuickPromptQuery(chip, false)).toBe('programvare utland');
+
+    // Every English quick-prompt label that exists in OFFLINE_SCENARIOS matches offline fallback.
+    const offlineEnglishChips = [
+      ['Foreign software', 'programvare-utland'],
+      ['Overtime meals', 'overtidsmat'],
+      ['Home office', 'hjemmekontor'],
+      ['PC under NOK 30,000', 'pc-mobil-under-30000'],
+      ['VAT return', 'mva'],
+    ] as const;
+
+    for (const [label, expectedFragment] of offlineEnglishChips) {
+      const hits = searchOfflineScenarios(label);
+      expect(hits.length, `expected offline hit for "${label}"`).toBeGreaterThan(0);
+      expect(
+        hits.some(
+          (item) =>
+            item.id.includes(expectedFragment) ||
+            item.title.toLowerCase().includes(expectedFragment) ||
+            item.keywords.some((kw) => kw.toLowerCase().includes(expectedFragment)),
+        ),
+        `expected "${label}" to match "${expectedFragment}"`,
+      ).toBe(true);
+    }
+
+    // And every English quick-prompt label also matches English help articles.
+    for (const label of ['Mileage log', 'Dividend', 'VAT return', 'EHF e-invoice']) {
+      const articles = searchHelpArticles(ALL_HELP_ARTICLES, label);
+      expect(articles.length, `expected help article hit for "${label}"`).toBeGreaterThan(0);
+    }
+  });
+
+  it('restores the full original label on alternative-account pills after copyAccountNumber', async () => {
+    vi.useFakeTimers();
+    const { copyAccountNumber } = await import('./kontohjelp_page/render');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const origNav = globalThis.navigator;
+    const origWin = globalThis.window;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { clipboard: { writeText } },
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout },
+    });
+    try {
+      const btn = {
+        textContent: '7320 Reklame og markedsføring',
+        dataset: {} as Record<string, string | undefined>,
+      } as unknown as HTMLButtonElement;
+
+      await copyAccountNumber('7320', btn);
+      expect(writeText).toHaveBeenCalledWith('7320');
+      expect(btn.textContent).toBe('Kopiert 7320');
+      expect(btn.dataset.copied).toBe('true');
+
+      vi.advanceTimersByTime(1400);
+      expect(btn.textContent).toBe('7320 Reklame og markedsføring');
+      expect(btn.dataset.copied).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: origWin });
+    }
   });
 });

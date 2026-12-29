@@ -16,6 +16,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import merged_pdf as merged_pdf_service
@@ -25,6 +26,7 @@ from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.errors import EhfNotAvailableError
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
+from myntos.domain.faktura.service._common import _MAX_PG_INT32
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -41,6 +43,7 @@ from .schemas import (
     FakturaResponse,
     UpdateFakturaRequest,
     ViolationResponse,
+    discount_percent_to_rate,
 )
 
 router = APIRouter(tags=["faktura"])
@@ -100,7 +103,7 @@ async def list_faktura(
     til: Annotated[date | None, Query()] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[FakturaResponse]:
     """The company's invoice book: drafts, issued invoices and credit notes, newest first.
 
@@ -165,7 +168,9 @@ async def list_faktura(
             if not chunk_docs:
                 break
             chunk_ids = [d.id for d in chunk_docs]
-            chunk_summaries = await faktura_service.credit_summaries(db, chunk_ids)
+            chunk_summaries = await faktura_service.credit_summaries(
+                db, chunk_ids, company_id=context.company.id
+            )
             chunk_settled = await faktura_payments.settlements(
                 db,
                 company=context.company,
@@ -215,7 +220,9 @@ async def list_faktura(
             limit=limit,
             offset=offset,
         )
-        summaries = await faktura_service.credit_summaries(db, [d.id for d in documents])
+        summaries = await faktura_service.credit_summaries(
+            db, [d.id for d in documents], company_id=context.company.id
+        )
         settled = await faktura_payments.settlements(
             db,
             company=context.company,
@@ -319,7 +326,9 @@ async def create_faktura(
         bank_account_pk=payload.bank_account_id,
         note=payload.note,
         reverse_charge=payload.reverse_charge,
-        document_discount_rate=payload.document_discount_percent / 100,
+        document_discount_rate=discount_percent_to_rate(
+            payload.document_discount_percent, is_document=True
+        ),
         document_discount_amount=payload.document_discount_amount,
         language=payload.language,
         pdf_style=payload.pdf_style,
@@ -395,7 +404,9 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
-    summaries = await faktura_service.credit_summaries(db, [document.id])
+    summaries = await faktura_service.credit_summaries(
+        db, [document.id], company_id=context.company.id
+    )
     sent = await peppol_service.latest_transmissions(
         db, company=context.company, document_pks=[document.id]
     )
@@ -464,21 +475,11 @@ async def update_faktura(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
-    clear_issue_date = "issue_date" in payload.model_fields_set and payload.issue_date is None
-    clear_delivery_date = (
-        "delivery_date" in payload.model_fields_set and payload.delivery_date is None
-    )
-    clear_delivery_place = (
-        "delivery_place" in payload.model_fields_set and payload.delivery_place is None
-    )
-    clear_due_date = "due_date" in payload.model_fields_set and payload.due_date is None
-    clear_exchange_rate = (
-        "exchange_rate" in payload.model_fields_set and payload.exchange_rate is None
-    )
-    clear_exchange_rate_date = (
-        "exchange_rate_date" in payload.model_fields_set and payload.exchange_rate_date is None
-    )
-    clear_project = "project_id" in payload.model_fields_set and payload.project_id is None
+    fields = payload.model_fields_set
+
+    def _cleared(name: str) -> bool:
+        return name in fields and getattr(payload, name) is None
+
     document = await faktura_service.update_draft(
         db,
         company=context.company,
@@ -486,48 +487,51 @@ async def update_faktura(
         party_pk=payload.party_id,
         buyer_name=payload.buyer_name,
         buyer_orgnr=payload.buyer_orgnr,
+        clear_buyer_orgnr=_cleared("buyer_orgnr"),
         buyer_address_line=payload.buyer_address_line,
+        clear_buyer_address_line=_cleared("buyer_address_line"),
         buyer_postal_code=payload.buyer_postal_code,
+        clear_buyer_postal_code=_cleared("buyer_postal_code"),
         buyer_city=payload.buyer_city,
+        clear_buyer_city=_cleared("buyer_city"),
         buyer_country=payload.buyer_country,
         buyer_is_business=payload.buyer_is_business,
         issue_date=payload.issue_date,
-        clear_issue_date=clear_issue_date,
+        clear_issue_date=_cleared("issue_date"),
         delivery_date=payload.delivery_date,
-        clear_delivery_date=clear_delivery_date,
+        clear_delivery_date=_cleared("delivery_date"),
         delivery_place=payload.delivery_place,
-        clear_delivery_place=clear_delivery_place,
+        clear_delivery_place=_cleared("delivery_place"),
         due_date=payload.due_date,
-        clear_due_date=clear_due_date,
+        clear_due_date=_cleared("due_date"),
         buyer_reference=payload.buyer_reference,
         order_reference=payload.order_reference,
         sales_order_reference=payload.sales_order_reference,
         project_reference=payload.project_reference,
         project_id=payload.project_id,
-        clear_project=clear_project,
+        clear_project=_cleared("project_id"),
         dimension_value_ids=(
-            payload.dimension_value_ids
-            if "dimension_value_ids" in payload.model_fields_set
-            else None
+            payload.dimension_value_ids if "dimension_value_ids" in fields else None
         ),
         payment_reference=payload.payment_reference,
         payment_reference_auto=payload.payment_reference_auto,
         bank_account_pk=payload.bank_account_id,
+        clear_bank_account=_cleared("bank_account_id"),
         note=payload.note,
         reverse_charge=payload.reverse_charge,
         document_discount_rate=(
             None
             if payload.document_discount_percent is None
-            else payload.document_discount_percent / 100
+            else discount_percent_to_rate(payload.document_discount_percent, is_document=True)
         ),
         document_discount_amount=payload.document_discount_amount,
         language=payload.language,
         pdf_style=payload.pdf_style,
         currency_code=payload.currency_code,
         exchange_rate=payload.exchange_rate,
-        clear_exchange_rate=clear_exchange_rate,
+        clear_exchange_rate=_cleared("exchange_rate"),
         exchange_rate_date=payload.exchange_rate_date,
-        clear_exchange_rate_date=clear_exchange_rate_date,
+        clear_exchange_rate_date=_cleared("exchange_rate_date"),
         lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
     )
     saved_ctx = await bilag_context.upsert_sales_document_context(
@@ -611,15 +615,17 @@ async def copy_faktura(document_id: int, context: CurrentCompany, db: DbSession)
         today=_call_oslo_today(),
     )
     setup_required = await _peppol_setup_required(db, context.company)
+    violations = await faktura_service.check_with_books(
+        db,
+        company=context.company,
+        document=document,
+        today=_call_oslo_today(),
+        peppol_setup_required=setup_required,
+    )
     return _faktura_response(
         document,
         peppol_setup_required=setup_required,
-        seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
-            document, context.company
-        ),
-        seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
-            document, context.company
-        ),
+        violations_override=violations,
     )
 
 
@@ -670,6 +676,10 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
     if document.ehf_xml is None:
         if document.is_issued and document.seller_is_private:
             require_company_orgnr(context.company, feature="EHF-fil (elektronisk faktura)")
+            raise EhfNotAvailableError(
+                "fakturaen ble utstedt uten organisasjonsnummer og har derfor ingen elektronisk "
+                "faktura (EHF)"
+            )
         raise EhfNotAvailableError(
             "fakturaen er ikke utstedt ennå, så det finnes ingen elektronisk faktura"
         )
@@ -706,10 +716,11 @@ async def download_pdf(
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
-    logo = await logo_service.load_logo(storage, company=context.company)
     extras = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=document.id
     )
+    await release_db_before_io(db)
+    logo = await logo_service.load_logo(storage, company=context.company)
     return file_response(
         faktura_pdf.render(
             document,

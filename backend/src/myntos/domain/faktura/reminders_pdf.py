@@ -26,7 +26,9 @@ from myntos.domain.faktura.pdf import (
     right_column_left,
     wrap,
 )
+from myntos.domain.faktura.portal_email import is_norwegian_bban
 from myntos.domain.faktura.vat import percent
+from myntos.domain.ledger.bankkonto import format_iban
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.test_company import is_test_document_number
 
@@ -131,6 +133,7 @@ def render_reminder(
     language: Language | None = None,
     logo: LogoImage | None = None,
     is_test: bool = False,
+    previously_credited: Decimal = ZERO,
 ) -> bytes:
     """Render one payment reminder, purring, or inkassovarsel as A4 PDF (nb or en)."""
     lang: Language = language or normalize_language(getattr(document, "language", "nb"))
@@ -261,10 +264,17 @@ def render_reminder(
 
     # Breakdown table.
     y -= 10
+    currency = (document.currency_code or "NOK").upper()
     vat_col_x = right - 95
     page.text(MARGIN, y, "Specification" if en else "Spesifikasjon", size=8, bold=True)
     page.right(vat_col_x, y, "VAT" if en else "Mva", size=8, bold=True)
-    page.right(right, y, "Amount NOK" if en else "Beløp NOK", size=8, bold=True)
+    page.right(
+        right,
+        y,
+        f"Amount {currency}" if en else f"Beløp {currency}",
+        size=8,
+        bold=True,
+    )
     page.line(MARGIN, y - 5, right)
     y -= 18
 
@@ -279,6 +289,15 @@ def render_reminder(
             False,
         ),
     ]
+    if previously_credited > ZERO:
+        rows.append(
+            (
+                "Previously credited" if en else "Tidligere kreditert",
+                "",
+                -previously_credited,
+                False,
+            )
+        )
     if previously_paid > ZERO:
         rows.append(
             ("Previously paid" if en else "Tidligere innbetalt", "", -previously_paid, False)
@@ -294,7 +313,7 @@ def render_reminder(
                 False,
             )
         )
-    if previously_paid > ZERO or prior_charges > ZERO:
+    if previously_credited > ZERO or previously_paid > ZERO or prior_charges > ZERO:
         rows.append(
             ("Remaining principal" if en else "Gjenstående hovedstol", "", principal_amount, False)
         )
@@ -330,7 +349,10 @@ def render_reminder(
     y -= 4
     page.line(MARGIN, y + 10, right, width=0.75, grey=0.4)
     page.text(MARGIN, y - 5, "Total due" if en else "Totalt å betale", size=11, bold=True)
-    total_str = f"NOK {_kroner(total_amount)}" if en else f"{_kroner(total_amount)} kr"
+    if currency == "NOK":
+        total_str = f"NOK {_kroner(total_amount)}" if en else f"{_kroner(total_amount)} kr"
+    else:
+        total_str = f"{currency} {_kroner(total_amount)}"
     page.right(right, y - 5, total_str, size=11, bold=True)
     y -= 28
 
@@ -376,14 +398,22 @@ def render_reminder(
         y -= 8
 
     # Payment details block.
+    has_norwegian_account = is_norwegian_bban(document.seller_bank_account)
     payment_parts = []
-    if document.seller_bank_account:
+    if document.seller_bank_account and (has_norwegian_account or not document.seller_iban):
         acct_lbl = "Bank account" if en else "Kontonummer"
         payment_parts.append(f"{acct_lbl} {document.seller_bank_account}")
+    if currency != "NOK" or en or not has_norwegian_account:
+        if document.seller_iban:
+            payment_parts.append(f"IBAN {format_iban(document.seller_iban)}")
+        if document.seller_bic:
+            payment_parts.append(f"BIC/SWIFT {document.seller_bic}")
     if document.payment_reference:
         payment_parts.append(f"KID {document.payment_reference}")
     due_lbl = "New due date" if en else "Ny forfallsdato"
     payment_parts.append(f"{due_lbl} {format_document_date(new_due_date, lang)}")
-    page.text(MARGIN, y, "   ".join(payment_parts), size=9.5, bold=True)
+    for line in wrap("   ".join(payment_parts), 9.5, content_width):
+        page.text(MARGIN, y, line, size=9.5, bold=True)
+        y -= 13
 
     return _build_pdf([page], logo=logo)

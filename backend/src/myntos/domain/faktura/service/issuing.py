@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -10,15 +10,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import oslo_today, utc_now
-from myntos.domain.bilag import service as bilag_service
-from myntos.domain.faktura import compliance, ehf, pdf
+from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.domain.faktura import compliance, ehf
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
     CreditExceedsInvoiceError,
+    InvalidDiscountError,
     InvalidLineError,
     InvoiceNotCompliantError,
-    InvoiceNotFoundError,
     NotCreditableError,
 )
 from myntos.domain.faktura.models import (
@@ -33,318 +33,60 @@ from myntos.domain.faktura.portal_errors import InvalidInvoiceAttachmentError
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.totals import DocumentTotals, allocate_amount, nok_restatement, totals
 from myntos.domain.faktura.vat import VatCategory, category_for
-from myntos.domain.ledger import dimensions as dimension_service
-from myntos.domain.ledger import kontoplan, posting
+from myntos.domain.ledger import posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
-    EXEMPT_SALES_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     RECEIVABLES_ACCOUNT,
     REMINDER_VOUCHER_TYPE,
-    SALES_JOURNAL_DESCRIPTION,
-    SALES_JOURNAL_ID,
-    SALES_JOURNAL_TYPE,
-    TAX_CODES_BY_CODE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError, UnknownTaxCodeError
-from myntos.domain.ledger.models import (
-    Account,
-    Company,
-    Journal,
-    TaxCode,
-    TaxRate,
-    Transaction,
-    TransactionLine,
-)
+from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO
 from myntos.integrations import norgesbank
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
+from ._assets import (
+    LOGO_UNSET as _LOGO_UNSET,
+)
+from ._assets import (
+    archive_document_pdf,
+    preload_draft_ehf_attachments_lock_free,
+    preload_logo_lock_free,
+)
 from ._common import (
     LineInput,
-    _assert_draft,
     _document_query,
     _normalize_note,
+    _require_valid_document_pk,
     get_document,
     logger,
+)
+from ._vouchers import (
+    REVERSE_CHARGE_SALES_TAX_CODE as REVERSE_CHARGE_SALES_TAX_CODE,
+)
+from ._vouchers import (
+    _accounts,
+    _build_voucher,
+    _voucher_tax_code,
+)
+from ._vouchers import (
+    _sales_journal as _sales_journal,
+)
+from ._vouchers import (
+    _voucher_number as _voucher_number,
 )
 from .numbering import _next_document_number
 from .validation import (
     _build_lines,
     _generate_unique_kid,
+    _snapshot_buyer,
     _snapshot_seller,
     _validate_document_discount,
     _validate_issue_date,
     chosen_bank_account_kid_config,
     chosen_bank_account_ocr_enabled,
+    lock_draft_with_prefetched_rate,
 )
-
-
-async def _sales_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == SALES_JOURNAL_ID
-        )
-    )
-    if journal is None:
-        journal = Journal(
-            company_id=company.id,
-            journal_id=SALES_JOURNAL_ID,
-            description=SALES_JOURNAL_DESCRIPTION,
-            journal_type=SALES_JOURNAL_TYPE,
-        )
-        db.add(journal)
-        await db.flush()
-    return journal
-
-
-async def _accounts(db: AsyncSession, company: Company, numbers: set[str]) -> dict[str, Account]:
-    found = await db.scalars(
-        select(Account).where(Account.company_id == company.id, Account.account_number.in_(numbers))
-    )
-    accounts = {account.account_number: account for account in found}
-    missing = numbers - accounts.keys()
-    if EXEMPT_SALES_ACCOUNT in missing:
-        accounts[EXEMPT_SALES_ACCOUNT] = await kontoplan.ensure_seeded_account(
-            db, company=company, number=EXEMPT_SALES_ACCOUNT
-        )
-        missing = numbers - accounts.keys()
-    if missing:
-        raise ChartIncompleteError(
-            f"kontoplanen mangler konto {', '.join(sorted(missing))}, som fakturaen skal føres på"
-        )
-    return accounts
-
-
-REVERSE_CHARGE_SALES_TAX_CODE = "51"
-
-
-def _voucher_tax_code(document: SalesDocument, line: SalesDocumentLine) -> str:
-    """Resolve the SAF-T / MVA tax code posted on the ledger revenue line.
-
-    A reverse-charge sales invoice (``document.reverse_charge=True``) charges
-    0 % VAT even when lines carry a standard domestic code such as ``3``.
-    Posting those lines under code ``3`` with rate ``0`` misreports reverse-
-    charge turnover in the MVA-melding; Norwegian SAF-T/MVA reports seller-side
-    reverse-charge sales under code ``51`` instead (except when an unregistered
-    seller explicitly uses code ``0``).
-    """
-    if document.reverse_charge and (document.seller_vat_registered or line.tax_code != "0"):
-        return REVERSE_CHARGE_SALES_TAX_CODE
-    return line.tax_code
-
-
-async def _build_voucher(
-    db: AsyncSession,
-    *,
-    company: Company,
-    document: SalesDocument,
-    computed: DocumentTotals,
-    journal: Journal,
-    voucher_no: str,
-    financial_year: int,
-    created_by_user_id: int | None = None,
-    is_credit: bool = False,
-) -> Transaction:
-    """The double entry behind an issued invoice or partial credit note.
-
-    For an invoice: debit 1500 kundefordringer with gross, credit each revenue
-    account with its net (after document allowance), credit 2700 utgående mva
-    with the tax. For a credit note (``is_credit=True``): the exact mirror
-    (credit 1500, debit each revenue account with debit tax information, debit
-    2700) so MVA-melding and kundereskontro net to the exact øre.
-
-    Lines are grouped by the exact EN 16931 VAT breakdown bucket used in
-    :func:`myntos.domain.faktura.totals.totals`, then split across
-    ``(tax_code, income_account_number)`` via :func:`allocate_amount` so
-    voucher net and VAT totals agree with ``computed`` to the exact øre even
-    with document-level discounts and custom product revenue accounts.
-    """
-    assert document.issue_date is not None  # noqa: S101 - set before this
-    nok = nok_restatement(document, computed)
-    if nok is None:  # pragma: no cover - compliance checks exchange_rate before issue
-        raise posting.PostingError(
-            f"mangler gyldig valutakurs for {document.currency_code} ved bokføring"
-        )
-    is_foreign = document.currency_code != "NOK"
-
-    bucket_lines: dict[tuple[str, Decimal], list[SalesDocumentLine]] = {}
-    all_tax_codes: set[str] = set()
-    for line in document.lines:
-        treatment = category_for(line.tax_code, reverse_charge=document.reverse_charge)
-        rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
-        bucket_lines.setdefault((treatment.category.value, rate), []).append(line)
-        all_tax_codes.add(_voucher_tax_code(document, line))
-
-    numbers = {RECEIVABLES_ACCOUNT, OUTPUT_VAT_ACCOUNT} | {
-        line.income_account_number for line in document.lines
-    }
-    accounts = await _accounts(db, company, numbers)
-    tax_codes = await _tax_codes(db, company, all_tax_codes)
-
-    party = document.party
-    kind_label = "Kreditnota" if is_credit else "Faktura"
-    label = f"{kind_label} {document.document_number}"
-
-    receivable = TransactionLine(
-        record_id="1",
-        account=accounts[RECEIVABLES_ACCOUNT],
-        party=party,
-        description=f"{label}, {document.buyer_name}",
-        debit=ZERO if is_credit else nok.payable_nok,
-        credit=nok.payable_nok if is_credit else ZERO,
-        currency_code=document.currency_code,
-        currency_amount=computed.payable if is_foreign else None,
-        exchange_rate=nok.exchange_rate if is_foreign else None,
-    )
-    lines = [receivable]
-
-    # Resolve analytical dimensions (including any linked project's PROSJEKT
-    # dimension value) once so every 3xxx revenue line carries the exact same
-    # SAF-T <Analysis> allocation without touching 1500 receivable or 2700 VAT.
-    dim_ids = document.get_dimension_value_ids()
-    if document.project_id is not None:
-        from myntos.domain.timer import project_dimension
-
-        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
-            db,
-            company=company,
-            project_id=document.project_id,
-            dimension_value_ids=dim_ids,
-            require_active=False,
-        )
-    resolved_dims = (
-        [
-            await dimension_service.get_value(db, company=company, value_pk=dim_id)
-            for dim_id in dim_ids
-        ]
-        if dim_ids
-        else []
-    )
-
-    allowance_by_bucket = {
-        (item.category.value, item.rate): item.amount for item in computed.allowances
-    }
-    vat_total = ZERO
-    next_record_id = 2
-
-    for subtotal, nok_subtotal in zip(computed.subtotals, nok.subtotals, strict=True):
-        bucket_key = (subtotal.category.value, subtotal.rate)
-        group = bucket_lines.get(bucket_key, [])
-        if not group:
-            continue
-
-        subgroups: dict[tuple[str, str], Decimal] = {}
-        for line in group:
-            sg_key = (_voucher_tax_code(document, line), line.income_account_number)
-            subgroups[sg_key] = subgroups.get(sg_key, ZERO) + line.net_amount
-
-        ordered_sg = sorted(subgroups.items())
-        sg_bases = [basis for _, basis in ordered_sg]
-        bucket_allowance = allowance_by_bucket.get(bucket_key, ZERO)
-        sg_allowances = allocate_amount(bucket_allowance, sg_bases, caps=sg_bases)
-        sg_nets = [basis - allow for basis, allow in zip(sg_bases, sg_allowances, strict=True)]
-        if is_foreign:
-            sg_nets_nok = allocate_amount(nok_subtotal.taxable_amount_nok, sg_nets)
-            sg_vats_nok = allocate_amount(nok_subtotal.tax_amount_nok, sg_nets_nok)
-        else:
-            sg_nets_nok = sg_nets
-            sg_vats_nok = allocate_amount(subtotal.tax_amount, sg_nets)
-
-        for (tax_code, account_number), net_foreign, net_nok, vat_nok in zip(
-            [k for k, _ in ordered_sg], sg_nets, sg_nets_nok, sg_vats_nok, strict=True
-        ):
-            if net_nok == ZERO:
-                continue
-            vat_total += vat_nok
-            income = TransactionLine(
-                record_id=str(next_record_id),
-                account=accounts[account_number],
-                party=party,
-                description=label,
-                debit=net_nok if is_credit else ZERO,
-                credit=ZERO if is_credit else net_nok,
-                currency_code=document.currency_code,
-                currency_amount=net_foreign if is_foreign else None,
-                exchange_rate=nok.exchange_rate if is_foreign else None,
-            )
-            posting.set_tax_information(
-                income,
-                tax_code=tax_codes[tax_code],
-                rate=subtotal.rate,
-                basis=net_nok,
-                amount=vat_nok,
-            )
-            if resolved_dims:
-                dimension_service.allocate(income, resolved_dims)
-            lines.append(income)
-            next_record_id += 1
-
-    if vat_total != nok.tax_total_nok:  # pragma: no cover - guards a partition bug
-        raise posting.PostingError(
-            f"merverdiavgiften i bilaget ({vat_total}) er ikke den samme som på "
-            f"dokumentet ({nok.tax_total_nok})"
-        )
-    if vat_total > ZERO:
-        lines.append(
-            TransactionLine(
-                record_id=str(next_record_id),
-                account=accounts[OUTPUT_VAT_ACCOUNT],
-                description=f"Utgående mva, {label}",
-                debit=vat_total if is_credit else ZERO,
-                credit=ZERO if is_credit else vat_total,
-            )
-        )
-
-    transaction = Transaction(
-        journal_id=journal.id,
-        transaction_id=voucher_no,
-        financial_year=financial_year,
-        period=document.issue_date.month,
-        transaction_date=document.issue_date,
-        gl_posting_date=document.issue_date,
-        description=f"{label}, {document.buyer_name}",
-        voucher_type=document.document_type.value,
-        # SAF-T SourceDocumentID: the invoice/credit note number this entry documents.
-        source_document_id=document.document_number,
-        created_by_user_id=created_by_user_id,
-    )
-    transaction.lines = lines
-    return transaction
-
-
-async def _tax_codes(db: AsyncSession, company: Company, codes: set[str]) -> dict[str, TaxCode]:
-    found = await db.scalars(
-        select(TaxCode).where(
-            TaxCode.company_id == company.id,
-            TaxCode.code.in_(codes),
-        )
-    )
-    resolved = {tax.code: tax for tax in found}
-    missing = codes - resolved.keys()
-    if REVERSE_CHARGE_SALES_TAX_CODE in missing:
-        seed = TAX_CODES_BY_CODE[REVERSE_CHARGE_SALES_TAX_CODE]
-        tax = TaxCode(
-            company_id=company.id,
-            code=seed.code,
-            description=seed.description,
-            standard_tax_code=seed.standard_tax_code,
-        )
-        tax.rates = [TaxRate(valid_from=date(2000, 1, 1), rate=seed.rate)]
-        db.add(tax)
-        await db.flush()
-        resolved[seed.code] = tax
-        missing = codes - resolved.keys()
-    if missing:
-        raise UnknownTaxCodeError(
-            f"mva-kodene {', '.join(sorted(missing))} finnes ikke for dette selskapet"
-        )
-    return resolved
-
-
-async def _voucher_number(db: AsyncSession, journal: Journal, year: int) -> str:
-    """The next bilagsnummer in the sales journal, matching the register's format."""
-    return await ledger_service._next_voucher_number(db, journal.id, year)
 
 
 async def issue(
@@ -357,6 +99,10 @@ async def issue(
     today: date | None = None,
     now: datetime | None = None,
     peppol_setup_required: bool = False,
+    prefetched_fx: norgesbank.Rate | None = None,
+    preloaded_logo: logo_service.LogoImage | object | None = _LOGO_UNSET,
+    preloaded_attachment_bytes: Mapping[str, bytes] | None = None,
+    uploaded_keys: list[str] | None = None,
 ) -> SalesDocument:
     """Issue a draft: check it, number it, post it, and file it.
 
@@ -368,48 +114,55 @@ async def issue(
     test, or a future backdated-issue feature) decides what the document's date
     is, and so the e-invoice rule's cutover can be exercised from both sides.
     """
-    # Lock the draft row before checking status or calling Norges Bank so two
-    # concurrent issue() calls cannot both pass _assert_draft and allocate two
-    # invoice numbers / duplicate SALG vouchers.
-    locked = await db.scalar(
-        select(SalesDocument)
-        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
-        .with_for_update()
+    # Preload company logo and EHF-embeddable attachment blobs OUTSIDE DB locks
+    # so R2 GET I/O never runs under SalesDocument/DocumentSeries/Journal locks.
+    _require_valid_document_pk(document_pk)
+    resolved_logo = await preload_logo_lock_free(
+        db, storage, company=company, preloaded_logo=preloaded_logo
     )
-    if locked is None:
-        raise InvoiceNotFoundError("finner ikke fakturaen")
-    document = await get_document(db, company=company, document_pk=document_pk)
-    _assert_draft(document)
+    resolved_attachments = await preload_draft_ehf_attachments_lock_free(
+        db,
+        storage,
+        company=company,
+        document_pk=document_pk,
+        preloaded_attachment_bytes=preloaded_attachment_bytes,
+    )
 
-    issue_date = _validate_issue_date(today or document.issue_date or oslo_today())
-    # Re-snapshot: the company may have been corrected since the draft started,
-    # and the document has to say what is true on the supply / issue date.
-    # For a supplemental VAT invoice (etterfakturering), registration status is
-    # evaluated on issue_date (mval § 15-11) even when delivery_date was a few
-    # days earlier.
+    # Pre-fetch Norges Bank FX rate OUTSIDE SalesDocument FOR UPDATE when the
+    # draft needs an automatic rate, then lock the draft and re-verify currency/date.
+    document, issue_date, resolved_fx = await lock_draft_with_prefetched_rate(
+        db,
+        company=company,
+        document_pk=document_pk,
+        today=today,
+        prefetched_fx=prefetched_fx,
+    )
+
+    # Re-snapshot seller details on supply / issue date (mval § 15-11) and
+    # refresh linked customer details from the party register so edits made
+    # after creating the draft (such as adding a missing orgnr or new address)
+    # are captured on the immutable issued document and frozen EHF XML.
     snapshot_on = (
         issue_date
         if document.supplements_document_pk is not None
         else (document.delivery_date or issue_date)
     )
     _snapshot_seller(document, company, on=snapshot_on)
+    if document.party is not None and document.party.company_id == company.id:
+        _snapshot_buyer(document, document.party)
 
-    # Lock an exchange rate before compliance runs so foreign-currency invoices
-    # automatically use Norges Bank's midkurs on/before issue_date when the user
-    # did not supply a rate manually. If Norges Bank cannot be reached, leaving
-    # exchange_rate=None makes compliance.check() refuse under § 5-1-1 nr. 6.
+    # Apply NOK=1 or pre-fetched Norges Bank midkurs before compliance (§ 5-1-1 nr. 6).
     if document.currency_code == "NOK":
         if document.exchange_rate is None:
             document.exchange_rate = Decimal("1")
         document.exchange_rate_date = None
-    elif document.currency_code in SUPPORTED_CURRENCIES and document.exchange_rate is None:
-        try:
-            fetched = await norgesbank.rate_for(document.currency_code, on=issue_date)
-        except norgesbank.RateUnavailableError:
-            pass
-        else:
-            document.exchange_rate = fetched.kroner_per_unit
-            document.exchange_rate_date = fetched.quoted_on
+    elif (
+        document.currency_code in SUPPORTED_CURRENCIES
+        and document.exchange_rate is None
+        and resolved_fx is not None
+    ):
+        document.exchange_rate = resolved_fx.kroner_per_unit
+        document.exchange_rate_date = resolved_fx.quoted_on
 
     draft_attachments = list(
         await db.scalars(
@@ -442,14 +195,17 @@ async def issue(
     for att in draft_attachments:
         if att.content_type not in ehf.EHF_ALLOWED_MIME_TYPES:
             continue
-        try:
-            raw_bytes = await storage.load(att.storage_key)
-        except ObjectNotFoundError as exc:
-            logger.exception("Missing draft invoice attachment blob %s at issue", att.id)
-            raise InvalidInvoiceAttachmentError(
-                f"vedlegget «{att.filename}» ble ikke funnet i lagringen; fjern det eller last "
-                f"det opp på nytt før utstedelse"
-            ) from exc
+        if att.storage_key in resolved_attachments:
+            raw_bytes = resolved_attachments[att.storage_key]
+        else:
+            try:
+                raw_bytes = await storage.load(att.storage_key)
+            except ObjectNotFoundError as exc:
+                logger.exception("Missing draft invoice attachment blob %s at issue", att.id)
+                raise InvalidInvoiceAttachmentError(
+                    f"vedlegget «{att.filename}» ble ikke funnet i lagringen; fjern det eller last "
+                    f"det opp på nytt før utstedelse"
+                ) from exc
         embedded_rows.append(att)
         ehf_attachments.append(
             ehf.EhfAttachment(
@@ -460,6 +216,16 @@ async def issue(
                 description=att.description,
             )
         )
+
+    # Verify chart accounts (and auto-seed 3200 on legacy companies) BEFORE
+    # locking FinancialYear / DocumentSeries: kontoplan.create_account locks all
+    # open FinancialYear rows FOR SHARE in ascending order, so doing this first
+    # avoids AB-BA lock inversion with concurrent year closes and fails fast on
+    # missing or deactivated accounts before taking series locks.
+    needed_accounts = {RECEIVABLES_ACCOUNT, OUTPUT_VAT_ACCOUNT} | {
+        line.income_account_number for line in document.lines
+    }
+    await _accounts(db, company, needed_accounts, require_active=True)
 
     financial_year = await ledger_service.ensure_financial_year(
         db, company, issue_date.year, on=issue_date
@@ -516,7 +282,7 @@ async def issue(
             att.included_in_ehf = True
     else:
         document.ehf_xml = None
-    await _archive_pdf(
+    await archive_document_pdf(
         db,
         storage,
         company=company,
@@ -524,47 +290,10 @@ async def issue(
         transaction=transaction,
         user_id=user_id,
         attachment_names=[att.filename for att in draft_attachments],
+        preloaded_logo=resolved_logo,
+        uploaded_keys=uploaded_keys,
     )
-    await db.flush()
     return document
-
-
-async def _archive_pdf(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    document: SalesDocument,
-    transaction: Transaction,
-    user_id: int | None,
-    attachment_names: Sequence[str] = (),
-) -> None:
-    """File the rendered PDF in the append-only bilag archive.
-
-    The sales document has to be kept for five years in a form that can be read
-    (bokføringsloven § 13). The EHF XML is kept on the row, but XML is not what a
-    person opens in 2031, so the readable copy goes into the same archive as
-    every uploaded bilag, attached to the voucher it documents.
-
-    The voucher is passed in rather than reached through
-    ``document.transaction``: that relationship is lazy, and touching a lazy
-    relationship on an async session raises rather than loading it.
-    """
-    logo = await logo_service.load_logo(storage, company=company)
-    await bilag_service.attach_document(
-        db,
-        storage,
-        company=company,
-        transaction=transaction,
-        content=pdf.render(
-            document,
-            logo=logo,
-            attachment_names=attachment_names,
-            is_test=bool(getattr(company, "is_test", False)),
-        ),
-        filename=pdf.filename_for(document),
-        uploaded_by_user_id=user_id,
-    )
 
 
 # --- Crediting -------------------------------------------------------------------------
@@ -627,6 +356,8 @@ async def credit_note(
     today: date | None = None,
     now: datetime | None = None,
     release_time_entries: bool = True,
+    preloaded_logo: logo_service.LogoImage | object | None = _LOGO_UNSET,
+    uploaded_keys: list[str] | None = None,
 ) -> SalesDocument:
     """Credit an issued faktura in full or in part with a kreditnota (§ 5-2-7).
 
@@ -641,12 +372,18 @@ async def credit_note(
     credit note posts a balanced ``SALG`` voucher crediting 1500 and debiting
     revenue + output VAT to the exact øre.
     """
+    _require_valid_document_pk(document_pk)
+    resolved_logo = await preload_logo_lock_free(
+        db, storage, company=company, preloaded_logo=preloaded_logo
+    )
     await db.execute(
         select(SalesDocument.id)
         .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
         .with_for_update()
     )
-    original = await get_document(db, company=company, document_pk=document_pk)
+    original = await get_document(
+        db, company=company, document_pk=document_pk, populate_existing=True
+    )
     if original.is_credit_note:
         raise NotCreditableError("en kreditnota kan ikke krediteres")
     if not original.is_issued:
@@ -670,7 +407,12 @@ async def credit_note(
         )
 
     existing_credits = list(
-        await db.scalars(_document_query().where(SalesDocument.credits_document_pk == original.id))
+        await db.scalars(
+            _document_query().where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.credits_document_pk == original.id,
+            )
+        )
     )
     original_total = totals(original).payable
     credited_so_far = sum((totals(cn).payable for cn in existing_credits), start=ZERO)
@@ -684,6 +426,16 @@ async def credit_note(
 
     unit_label = "kr" if original.currency_code == "NOK" else original.currency_code
     if not is_partial_custom:
+        if document_discount_rate is not None or document_discount_amount is not None:
+            checked_rate, checked_amount = _validate_document_discount(
+                document_discount_rate if document_discount_rate is not None else ZERO,
+                document_discount_amount if document_discount_amount is not None else ZERO,
+            )
+            if checked_rate > ZERO or checked_amount > ZERO:
+                raise InvalidDiscountError(
+                    "fakturarabatt på kreditnota kan bare oppgis sammen med egne linjer "
+                    "(delkreditnota); for full kreditnota kopieres rabatten fra originalfakturaen"
+                )
         if existing_credits:
             raise CreditExceedsInvoiceError(
                 f"faktura {original.document_number} er allerede delvis kreditert med "
@@ -712,10 +464,12 @@ async def credit_note(
         if not lines:
             raise InvalidLineError("kreditnotaen må ha minst en linje")
         for item in lines:
-            if not item.description.strip():
+            if not strip_illegal_xml_chars(item.description).strip():
                 raise InvalidLineError("linjebeskrivelsen kan ikke være tom")
         priced_on = original.delivery_date or original.issue_date or issue_date
-        credit_lines = await _build_lines(db, company, lines, priced_on=priced_on)
+        credit_lines = await _build_lines(
+            db, company, lines, priced_on=priced_on, require_active_accounts=False
+        )
         credit_doc_rate, credit_doc_amount = _validate_document_discount(
             document_discount_rate if document_discount_rate is not None else ZERO,
             document_discount_amount if document_discount_amount is not None else ZERO,
@@ -732,7 +486,7 @@ async def credit_note(
         company_id=company.id,
         document_type=DocumentType.KREDITNOTA,
         status=InvoiceStatus.UTSTEDT,
-        document_number=await _next_document_number(db, company, issue_date=issue_date),
+        document_number=None,
         issue_date=issue_date,
         issued_at=issued_at,
         credits_document_pk=original.id,
@@ -778,12 +532,31 @@ async def credit_note(
     )
     credit.lines = credit_lines
 
+    # Validate totals, NOK restatement, and per-VAT-code caps BEFORE acquiring
+    # FinancialYear / DocumentSeries locks so rejected requests never consume
+    # a document number or serialize concurrent issuers.
     credit_computed = totals(credit)
     if credit_computed.payable <= ZERO:
         raise InvalidLineError("kreditnotaen må ha et beløp større enn null")
-    if not original.seller_vat_registered and credit_computed.tax_total > ZERO:
+    if credit.currency_code != "NOK":
+        credit_nok = nok_restatement(credit, credit_computed)
+        if credit_nok is not None and credit_nok.payable_nok <= ZERO:
+            raise InvalidLineError("kreditnotaen gir et omregnet beløp på 0,00 kr i NOK")
+    credit_categories = {sub.category for sub in credit_computed.subtotals}
+    if not original.seller_vat_registered and (
+        credit_computed.tax_total > ZERO or VatCategory.STANDARD in credit_categories
+    ):
         raise InvalidLineError(
             "selskapet var ikke mva-registrert på fakturaen og kan ikke kreditere merverdiavgift"
+        )
+    if (
+        is_partial_custom
+        and not original.seller_vat_registered
+        and VatCategory.EXPORT in credit_categories
+    ):
+        raise InvalidLineError(
+            "mva-kode 52 (utførsel) krever at selskapet var registrert i "
+            "Merverdiavgiftsregisteret; bruk mva-kode 0 (Ikke mva-registrert)"
         )
     if credit_computed.payable > remaining_creditable:
         raise CreditExceedsInvoiceError(
@@ -820,6 +593,24 @@ async def credit_note(
                     f"({rem_net:.2f} {unit_label}) på faktura {original.document_number}"
                 )
 
+    # Pre-seed 3200 (if used on a partial credit note) and verify chart accounts
+    # BEFORE locking FinancialYear / DocumentSeries so kontoplan.create_account
+    # cannot invert FinancialYear FOR SHARE lock order. Partial credit notes
+    # allow deactivated revenue accounts so historical invoices stay creditable.
+    if is_partial_custom and original.transaction_pk is not None:
+        needed_credit_accounts = {RECEIVABLES_ACCOUNT, OUTPUT_VAT_ACCOUNT} | {
+            line.income_account_number for line in credit.lines
+        }
+        await _accounts(db, company, needed_credit_accounts, require_active=False)
+
+    # Canonical lock order: FinancialYear (FOR SHARE) -> DocumentSeries -> Journal(SALG)
+    # matching issue() and preventing 3-way deadlocks with period_locks / arsoppgjor.
+    financial_year = (
+        await ledger_service.ensure_financial_year(db, company, issue_date.year, on=issue_date)
+        if original.transaction_pk is not None
+        else None
+    )
+    credit.document_number = await _next_document_number(db, company, issue_date=issue_date)
     db.add(credit)
     await db.flush()
 
@@ -833,9 +624,7 @@ async def credit_note(
                 created_by_user_id=user_id,
             )
         else:
-            financial_year = await ledger_service.ensure_financial_year(
-                db, company, issue_date.year, on=issue_date
-            )
+            assert financial_year is not None  # noqa: S101
             journal = await _sales_journal(db, company)
             # Ensure credit.party is attached for voucher creation without lazy-loading.
             credit.party = original.party
@@ -861,10 +650,8 @@ async def credit_note(
             and not getattr(company, "is_test", False)
             else None
         )
-        await _archive_pdf(
-            db, storage, company=company, document=credit, transaction=voucher, user_id=user_id
-        )
     else:  # pragma: no cover - unreachable through the public API
+        voucher = None
         credit.ehf_xml = (
             ehf.render(credit, original)
             if credit.seller_orgnr
@@ -893,6 +680,18 @@ async def credit_note(
                 db, company_id=company.id, document_id=original.id
             )
             await db.flush()
+
+    if voucher is not None:
+        await archive_document_pdf(
+            db,
+            storage,
+            company=company,
+            document=credit,
+            transaction=voucher,
+            user_id=user_id,
+            preloaded_logo=resolved_logo,
+            uploaded_keys=uploaded_keys,
+        )
     return credit
 
 

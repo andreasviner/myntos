@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 from myntos.aarsregnskap import pdf as aarsregnskap_pdf
 from myntos.aarsregnskap import service as aarsregnskap_service
@@ -26,10 +26,17 @@ from myntos.api.deps import (
     Storage,
     key_send,
 )
+from myntos.api.v1._altinn_inflight import (
+    STALE_INFLIGHT_ALTINN_TIMEOUT,
+    STALE_PREPARE_ERROR_NB,
+    is_active_signing_inflight_marker,
+    run_uninterruptible,
+)
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.auth.maskinporten.client import MaskinportenError
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.identity.access import Permission, require_permission
@@ -52,8 +59,13 @@ from myntos.integrations.altinn.attachments import AARSREGNSKAP_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
 from myntos.integrations.altinn.tokens import AltinnError
 
+from .archive_helpers import (
+    AarsregnskapArchiveSpec,
+    archive_aarsregnskap_documents,
+    prepared_archive_specs,
+)
 from .helpers import (
-    _UNCERTAIN_SIGN_DETAIL,
+    _FILED_AARSREGNSKAP_STATUSES,
     _call_client_for,
     _call_exchange_id_porten_token,
     _call_government_login_for,
@@ -61,9 +73,11 @@ from .helpers import (
     _call_today_norway,
     _filing_resp,
     _finding_dict,
-    _is_uncertain_signing_error,
+    _remote_sign_error_response,
     _require_app_url,
     _require_ready_and_confirmed,
+    execute_locked_sign_and_submit,
+    lock_company_and_aarsregnskap_filing,
     logger,
 )
 from .schemas import AarsregnskapFilingResponse, PreparePayload, SendWithIdPortenPayload
@@ -86,58 +100,63 @@ class _DurablePrepareResult:
 def _remote_error_response(
     detail_nb: str, *, filing_id: int, altinn_instance_id: str | None
 ) -> JSONResponse:
-    from myntos.core.error_messages_en import translate_error_detail
-    from myntos.core.i18n import current_language
-
-    return JSONResponse(
-        status_code=502,
-        content={
-            "detail": translate_error_detail(
-                "aarsregnskap_remote",
-                detail_nb,
-                language=current_language(),
-            ),
-            "code": "aarsregnskap_remote",
-            "filing_id": filing_id,
-            "altinn_instance_id": altinn_instance_id,
-        },
+    return _remote_sign_error_response(
+        detail_nb, filing_id=filing_id, altinn_instance_id=altinn_instance_id
     )
 
 
-async def _lock_and_guard_active_filing(
+async def _guard_active_filing(
     db: DbSession,
     *,
     company: Company,
     year: int,
     content_hash: str,
+    lock: bool,
 ) -> None:
-    """Serialize concurrent prepares per company and stop duplicate Altinn instances."""
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
-    existing_active = await db.scalar(
-        select(AarsregnskapFiling)
-        .where(
-            AarsregnskapFiling.company_id == company.id,
-            AarsregnskapFiling.year == year,
-            AarsregnskapFiling.status.in_(
-                (
-                    AarsregnskapFilingStatus.KLARGJORT.value,
-                    AarsregnskapFilingStatus.LAAST.value,
-                )
-            ),
-            AarsregnskapFiling.error.is_(None),
-            or_(
-                AarsregnskapFiling.altinn_instance_id.is_(None),
-                AarsregnskapFiling.content_hash == content_hash,
-            ),
+    """Stop duplicate Altinn instances; when ``lock=True``, serialize via ``Company FOR UPDATE``."""
+    if lock:
+        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    candidates = list(
+        await db.scalars(
+            select(AarsregnskapFiling)
+            .where(
+                AarsregnskapFiling.company_id == company.id,
+                AarsregnskapFiling.year == year,
+                AarsregnskapFiling.status.in_(
+                    (
+                        AarsregnskapFilingStatus.KLARGJORT.value,
+                        AarsregnskapFilingStatus.LAAST.value,
+                    )
+                ),
+            )
+            .execution_options(populate_existing=True)
         )
-        .limit(1)
     )
-    if existing_active is not None:
-        raise AarsregnskapNotSubmittableError(
-            f"Det finnes allerede en aktiv innsending av årsregnskapet for {year} "
-            "med de samme tallene. Signer den eksisterende innsendingen eller oppdater "
-            "status fra Altinn."
+    now = utc_now()
+    for row in candidates:
+        if (
+            row.status == AarsregnskapFilingStatus.KLARGJORT.value
+            and row.altinn_instance_id is None
+            and (now - as_utc(row.created_at)) >= STALE_INFLIGHT_ALTINN_TIMEOUT
+        ):
+            if lock:
+                row.status = AarsregnskapFilingStatus.FEILET.value
+                row.error = STALE_PREPARE_ERROR_NB
+            continue
+        uncertain_sign_state = (
+            row.status == AarsregnskapFilingStatus.LAAST.value and row.error is not None
         )
+        if (
+            row.altinn_instance_id is None
+            or row.content_hash == content_hash
+            or is_active_signing_inflight_marker(row.error, now=now)
+            or uncertain_sign_state
+        ):
+            raise AarsregnskapNotSubmittableError(
+                f"Det finnes allerede en aktiv innsending av årsregnskapet for {year} "
+                "med de samme tallene. Signer den eksisterende innsendingen eller oppdater "
+                "status fra Altinn."
+            )
 
 
 async def _prepare_instance_durably(
@@ -158,12 +177,15 @@ async def _prepare_instance_durably(
     lock: bool,
     error_detail_nb: str,
 ) -> _DurablePrepareResult | JSONResponse:
-    """Create the Altinn instance, commit its ID immediately, then upload/validate/lock.
+    """Reserve a filing under ``Company FOR UPDATE``, commit BEFORE HTTP, then create/upload/lock.
 
-    Persisting the ``AarsregnskapFiling`` row and committing ``altinn_instance_id``
-    strictly before uploading XMLs or locking guarantees that a crash or timeout
-    mid-flight never loses track of the live Altinn instance.
+    Zero DB locks are held across Altinn HTTP calls; every post-HTTP writeback
+    re-acquires canonical ``Company -> AarsregnskapFiling FOR UPDATE`` inside
+    :func:`run_uninterruptible`.
     """
+    await _guard_active_filing(
+        db, company=company, year=year, content_hash=computed.content_hash, lock=True
+    )
     filing = await aarsregnskap_service.create_filing(
         db,
         company=company,
@@ -188,11 +210,58 @@ async def _prepare_instance_durably(
     )
     filing_id = filing.id
     company_id = company.id
+    # Commit reservation BEFORE contacting Altinn so Company FOR UPDATE is released.
+    await db.commit()
+
     ref: InstanceRef | None = None
     hoved_id: str | None = None
     under_id: str | None = None
     portal_url: str | None = None
     issues: list[dict[str, Any]] = []
+
+    async def _persist_created_instance() -> None:
+        persisted = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+        if ref is not None:
+            persisted.altinn_instance_id = ref.path
+        persisted.altinn_portal_url = portal_url
+        persisted.hovedskjema_data_id = hoved_id
+        persisted.underskjema_data_id = under_id
+        await db.commit()
+
+    async def _persist_failed(err: BaseException) -> None:
+        await db.rollback()
+        await db.refresh(company)
+        persisted = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+        if persisted.status in _FILED_AARSREGNSKAP_STATUSES:
+            await db.commit()
+            return
+        persisted.status = AarsregnskapFilingStatus.FEILET.value
+        if ref is not None:
+            persisted.altinn_instance_id = ref.path
+        if portal_url is not None:
+            persisted.altinn_portal_url = portal_url
+        if hoved_id is not None:
+            persisted.hovedskjema_data_id = hoved_id
+        if under_id is not None:
+            persisted.underskjema_data_id = under_id
+        persisted.validation_issues = issues
+        persisted.error = (str(err) or type(err).__name__)[:1000]
+        await db.commit()
+
+    async def _persist_prepared(*, is_locked: bool) -> None:
+        persisted = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+        now = utc_now()
+        persisted.hovedskjema_data_id = hoved_id
+        persisted.underskjema_data_id = under_id
+        persisted.validation_issues = issues
+        if persisted.status not in _FILED_AARSREGNSKAP_STATUSES:
+            persisted.status = (
+                AarsregnskapFilingStatus.LAAST.value
+                if is_locked
+                else AarsregnskapFilingStatus.KLARGJORT.value
+            )
+            persisted.locked_at = now if is_locked else None
+        await db.commit()
 
     try:
         instance = await client._apps.create_instance(
@@ -201,19 +270,36 @@ async def _prepare_instance_durably(
         )
         ref = instance.ref
         portal_url = portal_url_for(client.app_url, ref)
-        hoved_el = instance.element_of_type(DATA_TYPE_HOVEDSKJEMA)
-        under_el = instance.element_of_type(DATA_TYPE_UNDERSKJEMA)
-        hoved_id = hoved_el.id if hoved_el is not None else None
-        under_id = under_el.id if under_el is not None else None
+    except (AarsregnskapClientError, AltinnInstanceError, AltinnError) as err:
+        logger.exception(
+            "Årsregnskap %s create_instance failed for company %s filing %s",
+            auth_method,
+            company_id,
+            filing_id,
+        )
+        await run_uninterruptible(_persist_failed(err))
+        return _remote_error_response(
+            error_detail_nb,
+            filing_id=filing_id,
+            altinn_instance_id=ref.path if ref is not None else None,
+        )
+    except BaseException as err:
+        await run_uninterruptible(_persist_failed(err))
+        raise
 
-        # Commit the live Altinn instance ID immediately before any upload or
-        # validation step so a mid-flight crash can never lose the instance ID.
-        filing.altinn_instance_id = ref.path
-        filing.altinn_portal_url = portal_url
-        filing.hovedskjema_data_id = hoved_id
-        filing.underskjema_data_id = under_id
-        await db.commit()
+    hoved_el = instance.element_of_type(DATA_TYPE_HOVEDSKJEMA)
+    under_el = instance.element_of_type(DATA_TYPE_UNDERSKJEMA)
+    hoved_id = hoved_el.id if hoved_el is not None else None
+    under_id = under_el.id if under_el is not None else None
 
+    # Commit the live Altinn instance ID immediately before upload or validation.
+    try:
+        await run_uninterruptible(_persist_created_instance())
+    except BaseException as err:
+        await run_uninterruptible(_persist_failed(err))
+        raise
+
+    try:
         hoved_bytes = hoved_xml.encode("utf-8")
         under_bytes = underskjema_xml.encode("utf-8")
         if hoved_el is not None:
@@ -278,59 +364,17 @@ async def _prepare_instance_durably(
             company_id,
             filing_id,
         )
-        persisted = await db.scalar(
-            select(AarsregnskapFiling).where(
-                AarsregnskapFiling.id == filing_id,
-                AarsregnskapFiling.company_id == company_id,
-            )
-        )
-        if persisted is not None:
-            persisted.status = AarsregnskapFilingStatus.FEILET.value
-            if ref is not None:
-                persisted.altinn_instance_id = ref.path
-            if portal_url is not None:
-                persisted.altinn_portal_url = portal_url
-            if hoved_id is not None:
-                persisted.hovedskjema_data_id = hoved_id
-            if under_id is not None:
-                persisted.underskjema_data_id = under_id
-            persisted.validation_issues = issues
-            persisted.error = str(err)[:1000]
-            await db.commit()
+        await run_uninterruptible(_persist_failed(err))
         return _remote_error_response(
             error_detail_nb,
             filing_id=filing_id,
             altinn_instance_id=ref.path if ref is not None else None,
         )
     except BaseException as err:
-        persisted = await db.scalar(
-            select(AarsregnskapFiling).where(
-                AarsregnskapFiling.id == filing_id,
-                AarsregnskapFiling.company_id == company_id,
-            )
-        )
-        if persisted is not None:
-            persisted.status = AarsregnskapFilingStatus.FEILET.value
-            persisted.error = (str(err) or type(err).__name__)[:1000]
-            await db.commit()
+        await run_uninterruptible(_persist_failed(err))
         raise
 
-    persisted_ok = await db.scalar(
-        select(AarsregnskapFiling).where(
-            AarsregnskapFiling.id == filing_id,
-            AarsregnskapFiling.company_id == company_id,
-        )
-    )
-    assert persisted_ok is not None  # noqa: S101
-    now = utc_now()
-    persisted_ok.hovedskjema_data_id = hoved_id
-    persisted_ok.underskjema_data_id = under_id
-    persisted_ok.validation_issues = issues
-    persisted_ok.status = (
-        AarsregnskapFilingStatus.LAAST.value if locked else AarsregnskapFilingStatus.KLARGJORT.value
-    )
-    persisted_ok.locked_at = now if locked else None
-    await db.commit()
+    await run_uninterruptible(_persist_prepared(is_locked=locked))
 
     return _DurablePrepareResult(
         filing_id=filing_id,
@@ -340,54 +384,6 @@ async def _prepare_instance_durably(
         locked=locked,
         validation_issues=issues,
     )
-
-
-async def _archive_prepared_documents(
-    db: DbSession,
-    storage: Storage,
-    *,
-    company: Company,
-    filing: AarsregnskapFiling,
-    year: int,
-    hoved_xml: str,
-    under_xml: str,
-    hovedskjema_data_id: str | None,
-    underskjema_data_id: str | None,
-    pdf_bytes: bytes | None,
-) -> None:
-    await aarsregnskap_service.archive_document(
-        db,
-        storage,
-        company=company,
-        filing=filing,
-        document_type="hovedskjema",
-        filename=f"aarsregnskap-{year}-hovedskjema.xml",
-        content_type="application/xml",
-        content=hoved_xml.encode("utf-8"),
-        external_document_id=hovedskjema_data_id,
-    )
-    await aarsregnskap_service.archive_document(
-        db,
-        storage,
-        company=company,
-        filing=filing,
-        document_type="underskjema",
-        filename=f"aarsregnskap-{year}-selskapsregnskap.xml",
-        content_type="application/xml",
-        content=under_xml.encode("utf-8"),
-        external_document_id=underskjema_data_id,
-    )
-    if pdf_bytes is not None:
-        await aarsregnskap_service.archive_document(
-            db,
-            storage,
-            company=company,
-            filing=filing,
-            document_type="vedlegg_pdf",
-            filename=f"aarsregnskap-{year}.pdf",
-            content_type="application/pdf",
-            content=pdf_bytes,
-        )
 
 
 @router.post(
@@ -468,14 +464,16 @@ async def prepare_with_systembruker(
         "Klarte ikke å klargjøre årsregnskapet i Altinn. Kontroller feilen og prøv igjen."
     )
 
-    await _lock_and_guard_active_filing(
-        db, company=company, year=payload.aar, content_hash=computed.content_hash
+    await _guard_active_filing(
+        db, company=company, year=payload.aar, content_hash=computed.content_hash, lock=False
     )
+    sys_external_ref = sys_user.external_ref
+    await release_db_before_io(db)
 
     try:
         altinn_token = await _call_machine_tokens().get_token(
             systemuser_org=orgnr,
-            external_ref=sys_user.external_ref,
+            external_ref=sys_external_ref,
         )
     except (AltinnError, MaskinportenError) as err:
         logger.exception("Årsregnskap systembruker token failed for company %s", company.id)
@@ -526,25 +524,22 @@ async def prepare_with_systembruker(
         return prepared
 
     filing_id = prepared.filing_id
-    filing = await aarsregnskap_service.get_filing(db, company, filing_id)
-    try:
-        await _archive_prepared_documents(
-            db,
-            storage,
-            company=company,
-            filing=filing,
+    await archive_aarsregnskap_documents(
+        db,
+        storage,
+        company=company,
+        filing_id=filing_id,
+        specs=prepared_archive_specs(
             year=payload.aar,
             hoved_xml=hoved_xml,
             under_xml=under_xml,
             hovedskjema_data_id=prepared.hovedskjema_data_id,
             underskjema_data_id=prepared.underskjema_data_id,
             pdf_bytes=pdf_bytes,
-        )
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        await db.refresh(company)
-        logger.exception("Årsregnskap archive failed for prepared filing %s", filing_id)
+        ),
+        mark_receipt_status=False,
+        log_label="Årsregnskap prepared archive",
+    )
     filing = await aarsregnskap_service.get_filing(db, company, filing_id)
     return _filing_resp(filing, current_hash=computed.content_hash)
 
@@ -617,9 +612,10 @@ async def prepare_or_submit_with_idporten(
         "Klarte ikke å sende årsregnskapet til Altinn. Kontroller feilen og prøv igjen."
     )
 
-    await _lock_and_guard_active_filing(
-        db, company=company, year=payload.aar, content_hash=computed.content_hash
+    await _guard_active_filing(
+        db, company=company, year=payload.aar, content_hash=computed.content_hash, lock=False
     )
+    await release_db_before_io(db)
 
     try:
         altinn_token = (await _call_exchange_id_porten_token(id_porten_token)).value
@@ -673,92 +669,64 @@ async def prepare_or_submit_with_idporten(
 
     filing_id = prepared.filing_id
     altinn_instance_id = prepared.ref.path
-    filing = await aarsregnskap_service.get_filing(db, company, filing_id)
 
-    signed_result = None
-    if (
-        payload.signer_direkte
-        and prepared.locked
-        and not has_blocking_validation_errors(prepared.validation_issues)
-    ):
-        try:
-            signed_result = await client.sign_and_submit(
-                prepared.ref, id_porten_altinn_token=altinn_token
-            )
-        except (AarsregnskapClientError, AltinnError) as err:
-            logger.exception("Årsregnskap ID-porten sign failed for filing %s", filing_id)
-            uncertain = _is_uncertain_signing_error(err)
-            if uncertain:
-                # Keep status LAAST so the user refreshes Altinn status before
-                # attempting to sign again rather than seeing a failed row.
-                filing.status = AarsregnskapFilingStatus.LAAST.value
-                filing.error = f"{_UNCERTAIN_SIGN_DETAIL} ({err})"[:1000]
-                detail_nb = _UNCERTAIN_SIGN_DETAIL
-            else:
-                filing.status = AarsregnskapFilingStatus.FEILET.value
-                filing.error = str(err)[:1000]
-                detail_nb = error_detail_nb
-            await db.commit()
-            return _remote_error_response(
-                detail_nb, filing_id=filing_id, altinn_instance_id=altinn_instance_id
-            )
-        except BaseException as err:
-            # Lost connection / cancellation / unexpected crash during signing
-            # leaves Altinn's state uncertain: keep LAAST and warn the user to
-            # refresh status or check Altinn before signing again.
-            filing.status = AarsregnskapFilingStatus.LAAST.value
-            filing.error = (f"{_UNCERTAIN_SIGN_DETAIL} ({str(err) or type(err).__name__})")[:1000]
-            await db.commit()
-            raise
-
-        # Commit SIGNERT immediately after Altinn accepts the signature, before
-        # archiving documents, so a storage crash can never roll back signing.
-        signed_now = utc_now()
-        filing.status = AarsregnskapFilingStatus.SIGNERT.value
-        filing.signed_by_user_id = user.id
-        filing.signed_by_name = user.full_name
-        filing.signed_at = signed_now
-        filing.error = None
-        await db.commit()
-        filing = await aarsregnskap_service.get_filing(db, company, filing_id)
-
-    try:
-        await _archive_prepared_documents(
-            db,
-            storage,
-            company=company,
-            filing=filing,
+    # Archive prepared XMLs and optional PDF before signing so five-year primary
+    # documentation is never lost if signing fails or times out uncertainly.
+    await archive_aarsregnskap_documents(
+        db,
+        storage,
+        company=company,
+        filing_id=filing_id,
+        specs=prepared_archive_specs(
             year=payload.aar,
             hoved_xml=hoved_xml,
             under_xml=under_xml,
             hovedskjema_data_id=prepared.hovedskjema_data_id,
             underskjema_data_id=prepared.underskjema_data_id,
             pdf_bytes=pdf_bytes,
+        ),
+        mark_receipt_status=False,
+        log_label="Årsregnskap prepared archive",
+    )
+
+    if (
+        payload.signer_direkte
+        and prepared.locked
+        and not has_blocking_validation_errors(prepared.validation_issues)
+    ):
+        signed_or_err = await execute_locked_sign_and_submit(
+            db,
+            company=company,
+            user=user,
+            filing_id=filing_id,
+            altinn_instance_id=altinn_instance_id,
+            ref=prepared.ref,
+            client=client,
+            altinn_token=altinn_token,
+            expected_content_hash=None,
+            failure_detail_nb=error_detail_nb,
         )
-        if signed_result is not None:
-            has_receipt = False
-            for artifact in signed_result.artifacts:
-                await aarsregnskap_service.archive_document(
-                    db,
-                    storage,
-                    company=company,
-                    filing=filing,
-                    document_type=artifact.document_type,
-                    filename=artifact.filename,
-                    content_type=artifact.content_type,
-                    content=artifact.content,
-                    external_document_id=artifact.external_document_id,
-                )
-                if artifact.document_type == "kvittering_pdf":
-                    has_receipt = True
-            if has_receipt:
-                filing.status = AarsregnskapFilingStatus.MOTTATT.value
-                filing.receipt_received_at = utc_now()
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        await db.refresh(company)
-        logger.exception("Årsregnskap archive failed for filing %s", filing_id)
+        if isinstance(signed_or_err, JSONResponse):
+            return signed_or_err
+        receipt_specs = [
+            AarsregnskapArchiveSpec(
+                document_type=artifact.document_type,
+                filename=artifact.filename,
+                content_type=artifact.content_type,
+                content=artifact.content,
+                external_document_id=artifact.external_document_id,
+            )
+            for artifact in signed_or_err.artifacts
+        ]
+        await archive_aarsregnskap_documents(
+            db,
+            storage,
+            company=company,
+            filing_id=filing_id,
+            specs=receipt_specs,
+            mark_receipt_status=True,
+            log_label="Årsregnskap receipt archive",
+        )
 
     filing = await aarsregnskap_service.get_filing(db, company, filing_id)
     return _filing_resp(filing, current_hash=computed.content_hash)

@@ -36,6 +36,7 @@ export function mountReading(ctx: PageContext, handlers: ReadingHandlers): Readi
   // Not again by itself after a reading that failed, or that brought nothing new:
   // the page would otherwise go round and round. The next question follows again.
   let follow = true;
+  let cycle = 0;
 
   function end(): void {
     watching?.stop();
@@ -73,10 +74,15 @@ export function mountReading(ctx: PageContext, handlers: ReadingHandlers): Readi
         },
         onEnd: (status) => {
           end();
+          const endedCycle = cycle;
           follow = status === 'done';
           void handlers.onEnd().then((answer) => {
+            if (endedCycle !== cycle) return;
             const left = answer?.dekning?.ikke_lest.bilag ?? null;
-            if (unread !== null && left !== null && left >= unread) follow = false;
+            if (unread !== null && left !== null && left >= unread) {
+              follow = false;
+              end();
+            }
           });
         },
       }),
@@ -86,9 +92,11 @@ export function mountReading(ctx: PageContext, handlers: ReadingHandlers): Readi
   return {
     draw,
     again: () => {
+      cycle += 1;
       follow = true;
     },
     stop: () => {
+      cycle += 1;
       follow = false;
       end();
     },

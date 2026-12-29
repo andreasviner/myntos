@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
+from fastapi import Path
+
 from myntos.amelding import service
+from myntos.amelding._post_io import MAX_PG_INT32, AmeldingPostIoCaller
 from myntos.amelding.a07_import import A07ImportResult
 from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
+from myntos.api.deps import CurrentCompany
 from myntos.core.error_messages_en import localize_list, localize_text
+from myntos.domain.identity.access import Permission
 
 from .amelding_schemas import (
     A07ImportEmploymentResponse,
@@ -19,6 +26,25 @@ from .amelding_schemas import (
 from .lonn_helpers import _MONTH_ERROR, _YEAR_ERROR, _parse_int_in_range
 
 _FILED_ON_DATE_ERROR = "oppgi en gyldig innsendingsdato (ÅÅÅÅ-MM-DD)"
+PgIdPath = Annotated[int, Path(ge=1, le=MAX_PG_INT32)]
+
+
+def _capture_post_io_caller(
+    context: CurrentCompany,
+    *,
+    permission: Permission = Permission.LEDGER_WRITE,
+    human_only: bool = False,
+) -> AmeldingPostIoCaller:
+    """Snapshot caller identity before external I/O so post-I/O checks never lazy-load."""
+    return AmeldingPostIoCaller(
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=context.session.id if context.session is not None else None,
+        agent_key_id=context.agent_key.id if context.agent_key is not None else None,
+        is_integration_key=bool(context.agent_key is not None and context.agent_key.is_integration),
+        required_permission=permission,
+        human_only=human_only,
+    )
 
 
 def _parse_year(raw: int | str) -> int:

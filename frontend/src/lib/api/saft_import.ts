@@ -8,6 +8,7 @@ import {
   json,
   messageFrom,
   request,
+  requestBlob,
 } from './core';
 import type { SaftAccountToAdd, SaftPartyToAdd, YearFinding } from './ledger';
 import type { PartyType } from './parties_quotes';
@@ -52,43 +53,66 @@ export const checkSaft = (
 ): Promise<SaftCheck> =>
   request<SaftCheck>(`/api/v1/companies/${companyId}/saft/kontroll?${saftQuery(year, version)}`);
 
+export const saftFilePath = (companyId: number, year: number, version: SaftVersion | null = null): string =>
+  `/api/v1/companies/${companyId}/saft/fil?${saftQuery(year, version)}`;
+
 /**
- * The file itself, as a link: the browser downloads it with the session cookie.
- * The backend refuses (422, `saft_not_exportable`) whenever the check above has a
- * `feil`, so offer the link only when `exportable` is true.
+ * Download the SAF-T Financial XML file through the company-scope wall (`requestBlob`).
+ * The backend refuses (422, `saft_not_exportable`) whenever the check above has a `feil`.
  */
+export const downloadSaftFile = (
+  companyId: number,
+  year: number,
+  version: SaftVersion | null = null,
+): Promise<Blob> => requestBlob(saftFilePath(companyId, year, version), { cache: 'no-store' });
+
+/** @deprecated Prefer `downloadSaftFile` / `saftFilePath` + `requestBlob` so downloads pass the tenant wall. */
 export const saftFileUrl = (companyId: number, year: number, version: SaftVersion | null = null): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/saft/fil?${saftQuery(year, version)}`;
+  `${API_BASE_URL}${saftFilePath(companyId, year, version)}`;
 
-/**
- * Complete repatriation ZIP (SAF-T and Excel workbook per year, bilag, issued
- * invoices, bank statements, statutory filings, imported documents, and a
- * SHA-256 README).
- */
+export const fullExportPath = (companyId: number): string =>
+  `/api/v1/companies/${companyId}/eksport/komplett`;
+
+/** Download the complete repatriation ZIP through the company-scope wall (`requestBlob`). */
+export const downloadFullExport = (companyId: number): Promise<Blob> =>
+  requestBlob(fullExportPath(companyId), { cache: 'no-store' });
+
+/** @deprecated Prefer `downloadFullExport` / `fullExportPath` + `requestBlob`. */
 export const fullExportUrl = (companyId: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/komplett`;
+  `${API_BASE_URL}${fullExportPath(companyId)}`;
 
-/**
- * Portable non-SAF-T Regnskapsdump ZIP (all vouchers, bilag PDFs/images,
- * invoice PDFs/EHF, CSV reports, and machine-readable JSON) readable directly
- * by Kronel («Flytt fra Myntos») and Myntos (auto-detected on /tidligere-program/).
- */
+export const dumpExportPath = (companyId: number, year?: number): string =>
+  `/api/v1/companies/${companyId}/eksport/dump${year === undefined ? '' : `?aar=${year}`}`;
+
+/** Download the portable Regnskapsdump ZIP through the company-scope wall (`requestBlob`). */
+export const downloadDumpExport = (companyId: number, year?: number): Promise<Blob> =>
+  requestBlob(dumpExportPath(companyId, year), { cache: 'no-store' });
+
+/** @deprecated Prefer `downloadDumpExport` / `dumpExportPath` + `requestBlob`. */
 export const dumpExportUrl = (companyId: number, year?: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/dump${year === undefined ? '' : `?aar=${year}`}`;
+  `${API_BASE_URL}${dumpExportPath(companyId, year)}`;
 
-/**
- * Single-workbook Excel (.xlsx) export of one financial year (Oversikt,
- * Saldobalanse, Resultatregnskap, Balanse, Hovedbok, Kunder, Leverandoerer).
- */
+export const excelExportPath = (companyId: number, year?: number): string =>
+  `/api/v1/companies/${companyId}/eksport/excel${year === undefined ? '' : `?year=${year}`}`;
+
+/** Download the single-workbook Excel (.xlsx) export through the company-scope wall (`requestBlob`). */
+export const downloadExcelExport = (companyId: number, year?: number): Promise<Blob> =>
+  requestBlob(excelExportPath(companyId, year), { cache: 'no-store' });
+
+/** @deprecated Prefer `downloadExcelExport` / `excelExportPath` + `requestBlob`. */
 export const excelExportUrl = (companyId: number, year?: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/excel${year === undefined ? '' : `?year=${year}`}`;
+  `${API_BASE_URL}${excelExportPath(companyId, year)}`;
 
-/**
- * Ready-to-send bokføringsforskriften § 7-5 EEA storage notification letter
- * addressed to Skatteetaten, as printable PDF or plain text.
- */
+export const section75Path = (companyId: number, format: 'pdf' | 'txt' = 'pdf'): string =>
+  `/api/v1/companies/${companyId}/eksport/paragraf-7-5?format=${format}`;
+
+/** Download the bokføringsforskriften § 7-5 letter through the company-scope wall (`requestBlob`). */
+export const downloadSection75 = (companyId: number, format: 'pdf' | 'txt' = 'pdf'): Promise<Blob> =>
+  requestBlob(section75Path(companyId, format), { cache: 'no-store' });
+
+/** @deprecated Prefer `downloadSection75` / `section75Path` + `requestBlob`. */
 export const section75Url = (companyId: number, format: 'pdf' | 'txt' = 'pdf'): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/paragraf-7-5?format=${format}`;
+  `${API_BASE_URL}${section75Path(companyId, format)}`;
 
 // --- The old program's vouchers, and the two programs compared ------------------------
 //
@@ -450,8 +474,17 @@ function uploadWithProgress<T>(
     xhr.withCredentials = true;
     xhr.setRequestHeader('Accept-Language', currentLanguage());
     xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable) onProgress(event.loaded, event.total);
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded, event.total);
     });
+    xhr.addEventListener('abort', () =>
+      reject(
+        new ApiError(
+          0,
+          t('Opplastingen ble avbrutt.', 'The upload was aborted.'),
+          'aborted',
+        ),
+      ),
+    );
     xhr.addEventListener('error', () =>
       reject(
         new ApiError(
@@ -496,6 +529,7 @@ function uploadWithProgress<T>(
         return;
       }
       try {
+        assertActiveCompany(companyId);
         assertCompanyScope(companyId, body);
       } catch (error) {
         reject(error);
@@ -561,9 +595,16 @@ export function listImportedDocuments(
   return request<ImportedDocumentPage>(`${saftPath(companyId)}/dokumenter${text ? `?${text}` : ''}`);
 }
 
-/** A plain link, like `documentUrl`: the server answers it as a download. */
+export const importedDocumentPath = (companyId: number, documentId: number): string =>
+  `${saftPath(companyId)}/dokumenter/${documentId}`;
+
+/** Download a kept export document through the company-scope wall and MIME neutralizer (`requestBlob`). */
+export const downloadImportedDocument = (companyId: number, documentId: number): Promise<Blob> =>
+  requestBlob(importedDocumentPath(companyId, documentId), { cache: 'no-store' });
+
+/** @deprecated Prefer `downloadImportedDocument` / `importedDocumentPath` + `requestBlob`. */
 export const importedDocumentUrl = (companyId: number, documentId: number): string =>
-  `${API_BASE_URL}${saftPath(companyId)}/dokumenter/${documentId}`;
+  `${API_BASE_URL}${importedDocumentPath(companyId, documentId)}`;
 
 // --- The documents behind the vouchers, from the old program's printout ---------------
 //

@@ -12,9 +12,12 @@ with four Norwegian banking workflows:
 1. **ISO 20022 `pain.001` remittering & `pain.002` status feedback:** build
    validated payment batches from open supplier invoices (account `2400`),
    posted payroll runs (employee net pay plus Skatteetaten `forskuddstrekk` to
-   `7694.05.24802`), or manual tax/MVA lines. A human approves the draft batch
-   in Myntos (supporting four-eyes two-person control), exports the
-   `pain.001.001.03` XML for the nettbank, and uploads `pain.002` bank feedback.
+   `7694.05.24802`), or (for a logged-in human «Administrator» or «Eier» only)
+   manual tax/MVA lines. A human «Administrator» or «Eier» (`organization:manage`)
+   approves the draft batch in Myntos (supporting four-eyes two-person control),
+   exports the `pain.001.001.03` XML for the nettbank, and uploads `pain.002`
+   bank feedback. API keys can only draft batches from open supplier invoices
+   or posted payroll runs with two-person approval kept enabled.
 2. **Nets OCR Giro & ISO 20022 `camt.054` incoming KID payments:** archive
    incoming KID payment files (deduplicated per company by SHA-256), preview
    live matches against open customer invoices on account `1500`, and settle
@@ -63,21 +66,22 @@ key back to the person.
     enabled.
   - `write`: updating a bank account's GL account/currency mapping, splitting a
     posted voucher across multiple bank lines, creating draft payment batches,
-    uploading `pain.002` status reports, toggling unattended PSD2 auto-sync on a
-    bank consent, and triggering live PSD2 refreshes (`onboarding/oppdater`,
-    `samtykke/{consent_id}/oppdater`, `kontoer/oppdater`,
-    `kontoer/{connected_account_id}/saldo/oppdater`,
+    uploading `pain.002` status reports, and triggering live PSD2 refreshes
+    (`onboarding/oppdater`, `samtykke/{consent_id}/oppdater`,
+    `kontoer/oppdater`, `kontoer/{connected_account_id}/saldo/oppdater`,
     `kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer/oppdater`,
     `betalinger/{instruction_id}/oppdater`, all PSD2-gated until
     `psd2_read_allowed: true`).
-  - `post`: importing OCR / `camt.054` files (archived permanently), syncing
-    booked PSD2 AIS transactions into bank reconciliation, archiving ZTL
-    cross-border payment proof PDFs into `dokumentarkiv`, 1-click booking a
-    completed PSD2 payment instruction into the ledger (all PSD2-gated until
+  - `post`: importing OCR / `camt.054` files (archived permanently), toggling
+    unattended PSD2 auto-sync on a bank consent
+    (`PATCH .../samtykke/{consent_id}/autosynk`), syncing booked PSD2 AIS
+    transactions into bank reconciliation, archiving ZTL cross-border payment
+    proof PDFs into `dokumentarkiv`, 1-click booking a completed PSD2 payment
+    instruction into the ledger (all PSD2-gated until
     `psd2_read_allowed: true`), and atomically posting `innbetaling_faktura`
     vouchers from an OCR import (permanent ledger postings under
     bokføringsloven).
-  - `send` (`post` scope with `always_approve`): initiating a PSD2 Open Banking
+  - `send` (`post` scope with `key_send`): initiating a PSD2 Open Banking
     consent session and running live ZTL cross-border FX validation
     (`POST .../valuta/valider`, PSD2-gated); both always wait for human
     approval on «Godkjenning» (`202 approval_pending`; see
@@ -90,7 +94,11 @@ key back to the person.
     consent, and initiating, approving, refreshing quotes on, or cancelling live
     PSD2 payments and payroll cannot be called with an API key (see "What you
     cannot do here").
-- **Roles:** mapping GL accounts and initiating PSD2 consents require
+- **Roles:** mapping GL accounts, initiating PSD2 consents, toggling unattended
+  PSD2 auto-sync (`PATCH .../samtykke/{consent_id}/autosynk`), approving a
+  payment batch, adding manual payment lines (`manual_items`), overriding
+  creditor account/BIC/country on `supplier_items`, and waiving two-person
+  approval (`require_two_person_approval: false`) require
   `organization:manage` («Administrator» or «Eier»). All other writes and
   postings require `ledger:write` («Medlem» or above); a «Leser» can only read.
 - On every write/post/send call, include the header `Myntos-Note:` with one
@@ -203,9 +211,11 @@ customer invoices on account `1500`.
      (`TAXS` to `76940524802`) when `include_forskuddstrekk: true`.
    - Manual tax, MVA, or custom lines (`manual_items` with `item_kind` in
      `mva`, `skatt`, `forskuddstrekk`, `manuell`, plus optional `creditor_bic`,
-     `creditor_country` default `"NO"`, and `currency` default `"NOK"`). Each
-     line takes either `kid` (structured `CdtrRefInf/Ref`) or `remittance_info`
-     (`Ustrd`), never both.
+     `creditor_country` default `"NO"`, and `currency` default `"NOK"`):
+     **human «Administrator» or «Eier» (`organization:manage`) only** (API keys
+     cannot send non-empty `manual_items`; returns `403 not_for_agent_keys`).
+     Each line takes either `kid` (structured `CdtrRefInf/Ref`) or
+     `remittance_info` (`Ustrd`), never both.
 2. Check the company's source bank account (`GET /api/v1/companies/{company_id}`
    -> `bank_accounts`). Every Norwegian 11-digit account is mod-11 checked,
    foreign IBANs are mod-97 checked, and KID numbers are MOD10/MOD11 checked.
@@ -225,10 +235,18 @@ customer invoices on account `1500`.
      "manual_items": []
    }
    ```
-   You can also pass `supplier_items: [{"supplier_invoice_id": 12, "amount": "5000.00", "creditor_account": "DE89370400440532013000", "creditor_bic": "COBADEFFXXX", "creditor_country": "DE"}]`
-   for partial payments or explicit account/BIC/country overrides (human admin/owner only;
-   API keys cannot override creditor accounts, BIC/SWIFT, or country under rule 5). Needs
-   `write`; may answer 202 `approval_pending`. The batch is created in status `utkast`.
+   You can also pass `supplier_items: [{"supplier_invoice_id": 12, "amount": "5000.00"}]`
+   for partial payments or `use_message` / `remittance_info`. Under rule 5,
+   API keys receive **403 `not_for_agent_keys`** if they send:
+   - any creditor override (`creditor_account`, `creditor_bic`, or
+     `creditor_country`) on `supplier_items`,
+   - non-empty `manual_items`,
+   - `require_two_person_approval: false`, or
+   - a non-empty `forskuddstrekk_kid`.
+   For logged-in humans, creditor overrides, `manual_items`, and
+   `require_two_person_approval: false` require `organization:manage`
+   («Administrator» or «Eier»). Needs `write`; may answer 202
+   `approval_pending`. The batch is created in status `utkast`.
 5. List batches at any time with
    `GET /api/v1/companies/{company_id}/betalinger/remittering` (optional
    `status`: `utkast`, `godkjent`, `eksportert`, `sendt`, `betalt`,
@@ -259,7 +277,9 @@ customer invoices on account `1500`.
 ### Check Open Banking (PSD2) bank connection, AIS sync & payment status
 
 1. **Fast single-round-trip overview (zero external HTTP calls):**
-   `GET /api/v1/companies/{company_id}/betalinger/bankkobling/oversikt`. Needs `read`.
+   `GET /api/v1/companies/{company_id}/betalinger/bankkobling/oversikt`. Needs
+   `read`, PSD2-gated (answers `202 approval_pending` unless `psd2_read_allowed`
+   is enabled).
    Returns live cached connected accounts (`connected_accounts`), exact NOK totals
    (`total_booked_nok`, `total_available_nok`), expiring or expired ZTL bank consents
    (`expiring_consents`), pending BankID approvals (`pending_approvals_count` for
@@ -268,7 +288,9 @@ customer invoices on account `1500`.
    completed payments ready for 1-click ledger booking (`completed_unbooked_count`),
    and unmatched bank lines on linked accounts (`unmatched_bank_lines_count`).
 2. **Full status with providers, consents, and recent instructions:**
-   `GET /api/v1/companies/{company_id}/betalinger/bankkobling`. Needs `read`.
+   `GET /api/v1/companies/{company_id}/betalinger/bankkobling`. Needs `read`,
+   PSD2-gated (answers `202 approval_pending` unless `psd2_read_allowed` is
+   enabled).
    Lists registered Norwegian PSD2 providers (`ztl`, `aritma`, `neonomics`),
    active `ztl_environment` (`sandbox` or `production`), paid-plan eligibility
    (`plan_allowed`, `paid_plan_required`, `plan_message`), fee-agreement state
@@ -283,7 +305,7 @@ customer invoices on account `1500`.
    accrual progress, and recent fee entries:
    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/gebyr` (optional
    query `grense`, 0 to 200, default 50). Needs `read`.
-2. List supported PSD2 banks and capabilities (including branches like Danske
+3. List supported PSD2 banks and capabilities (including branches like Danske
    Bank `EBANKING`/`DISTRICT` and per-bank `max_basket_size`):
    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/banker` (optional
    query `land=NO|SE|DK`, default `NO`). Needs `read`.
@@ -291,7 +313,7 @@ customer invoices on account `1500`.
    is eligible for onboarding:
    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/selskapstyper`
    (optional query `land=NO|SE|DK`, default `NO`). Needs `read`.
-3. Inspect supported international/FX countries, currencies, and per-country
+4. Inspect supported international/FX countries, currencies, and per-country
    beneficiary requirements:
    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/valuta-krav`
    (optional query `mottakerland=DE`). Needs `read`.
@@ -301,9 +323,10 @@ customer invoices on account `1500`.
    with `{"item": {...}, "connected_account_id": 1}`. Needs `post` (`key_send`,
    `ledger:write`, PSD2-gated); always waits for human approval on
    «Godkjenning» (`202 approval_pending`).
-4. Read stored company onboarding status (DB-only, zero external calls):
+5. Read stored company onboarding status (DB-only, zero external calls):
    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding`
-   (needs `read`). To pull a fresh status from ZTL, call
+   (needs `read`, PSD2-gated; answers `202 approval_pending` unless
+   `psd2_read_allowed` is enabled). To pull a fresh status from ZTL, call
    `POST /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding/oppdater`
    (needs `write`, `ledger:write`, PSD2-gated; may answer 202 `approval_pending`).
    Response includes `ais_only` (`true` when the company activated
@@ -313,35 +336,40 @@ customer invoices on account `1500`.
    also reports `ais_ready`, `payments_enabled`, and `payments_onboarding`
    separately so an active read-only bank feed stays available while a full
    payment upgrade is pending or cancelled.
-5. If a provider is configured (`configured: true`) and the person wants to
+6. If a provider is configured (`configured: true`) and the person wants to
    connect or renew their bank consent, tell them which provider, bank (`bic`),
    account, and validity period (`90` or `180` days) will be requested and wait
    for a yes.
-6. `POST /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke` with
+7. `POST /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke` with
    `{"provider": "ztl", "bic": "DNBANOKK", "bank_account_id": 1, "redirect_uri": "https://myntos.no/organisasjon/", "valid_days": 180}`.
-   Needs `send` and `organization:manage`; always waits for human approval on
-   «Godkjenning» (202 `approval_pending`). If credentials are not yet configured
-   on the server, returns 503 `open_banking_not_configured`.
-7. Check one consent's stored status (DB-only, needs `read`):
+   Needs `post` (`key_send`, PSD2-gated) and `organization:manage`; always waits
+   for human approval on «Godkjenning» (202 `approval_pending`). If credentials
+   are not yet configured on the server, returns 503
+   `open_banking_not_configured`.
+8. Check one consent's stored status (DB-only, needs `read`, PSD2-gated;
+   answers `202 approval_pending` unless `psd2_read_allowed` is enabled):
    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}`.
    To refresh status live from the bank and auto-discover connected accounts once
    `VALID`, call
    `POST /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}/oppdater`
    (needs `write`, `ledger:write`, PSD2-gated; may answer 202 `approval_pending`).
-8. Pause or resume unattended background PSD2 AIS transaction sync for a bank
+9. Pause or resume unattended background PSD2 AIS transaction sync for a bank
    consent without revoking it (runs twice daily at `00:15` and `12:15` Oslo
    time by default, staying safely within PSD2 RTS Art. 36(5)'s max 4
    unattended accesses per 24h per account):
    `PATCH /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}/autosynk`
    with `{"auto_sync_enabled": true}` or `{"auto_sync_enabled": false}`.
-   Needs `write` and `organization:manage`; may answer 202 `approval_pending`.
-9. List connected bank accounts (DB-only, needs `read`):
-   `GET /api/v1/companies/{company_id}/betalinger/bankkobling/kontoer`.
-   To pull fresh accounts from ZTL, call
-   `POST /api/v1/companies/{company_id}/betalinger/bankkobling/kontoer/oppdater`
-   (needs `write`, `ledger:write`, PSD2-gated; may answer 202 `approval_pending`).
-10. Read cached booked and available balance for one connected account (DB-only,
-    needs `read`):
+   Needs `post` and `organization:manage`, PSD2-gated (answers `202
+   approval_pending` unless `psd2_read_allowed` is enabled or when asking).
+10. List connected bank accounts (DB-only, needs `read`, PSD2-gated; answers
+    `202 approval_pending` unless `psd2_read_allowed` is enabled):
+    `GET /api/v1/companies/{company_id}/betalinger/bankkobling/kontoer`.
+    To pull fresh accounts from ZTL, call
+    `POST /api/v1/companies/{company_id}/betalinger/bankkobling/kontoer/oppdater`
+    (needs `write`, `ledger:write`, PSD2-gated; may answer 202 `approval_pending`).
+11. Read cached booked and available balance for one connected account (DB-only,
+    needs `read`, PSD2-gated; answers `202 approval_pending` unless
+    `psd2_read_allowed` is enabled):
     `GET /api/v1/companies/{company_id}/betalinger/bankkobling/kontoer/{connected_account_id}/saldo`.
     To refresh the balance live from the bank (60-second per-account cooldown
     returning the cached balance if refreshed recently), call
@@ -356,7 +384,7 @@ customer invoices on account `1500`.
     `POST /api/v1/companies/{company_id}/betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer/oppdater`
     (needs `write`, `ledger:write`, PSD2-gated; may answer 202
     `approval_pending`).
-11. Sync booked PSD2 transactions directly into Bankavstemming (deduplicated
+12. Sync booked PSD2 transactions directly into Bankavstemming (deduplicated
     against `camt.053` imports using the same bank reference/fingerprint keys;
     pending entries are skipped). During sync, unambiguous NOK bank lines that
     match a single open NOK customer invoice (`1500`) or supplier invoice
@@ -376,28 +404,44 @@ customer invoices on account `1500`.
       with optional `{"from_date": "2026-04-01", "to_date": "2026-04-30", "only_if_stale_minutes": 15}`
       (when `only_if_stale_minutes` is set, recently synced accounts are skipped
       as `already_fresh` and stale accounts sync incrementally).
-    Both need `post` and `ledger:write`; may answer 202 `approval_pending`. Tell
-    the person which account(s) and date range you are syncing and wait for a
-    yes.
-12. Inspect direct PSD2 payment and payroll instructions:
+    Both need `post` and `ledger:write`, PSD2-gated (answer `202
+    approval_pending` unless `psd2_read_allowed` is enabled and `post` is
+    auto-allowed). Tell the person which account(s) and date range you are
+    syncing and wait for a yes.
+13. Inspect direct PSD2 payment and payroll instructions:
     - List all instructions:
       `GET /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger`
-      (optional `limit`, 1 to 200). Needs `read`.
-    - Inspect one instruction's stored bank status (DB-only, needs `read`):
+      (optional `limit`, 1 to 200). Needs `read`, PSD2-gated (answers
+      `202 approval_pending` unless `psd2_read_allowed` is enabled).
+    - Inspect one instruction's stored bank status (DB-only, needs `read`,
+      PSD2-gated; answers `202 approval_pending` unless `psd2_read_allowed` is
+      enabled):
       `GET /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/{instruction_id}`.
       To poll live bank status from ZTL, call
       `POST /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/{instruction_id}/oppdater`
       (needs `write`, `ledger:write`, PSD2-gated; may answer 202 `approval_pending`).
+      If an instruction is stuck in `Initiating` or `Unknown` without an
+      `external_payment_id` (for example after a network drop during creation),
+      tell the person to verify in online banking that the payment was not
+      created; a logged-in «Administrator» or «Eier» (`organization:manage`)
+      can then dismiss the unconfirmed local row via the human-only
+      `.../betalinger/{instruction_id}/avbryt` endpoint with
+      `{"confirm_dismiss_unconfirmed": true}` (`callback_url` is optional for
+      this local dismissal and required only when initiating a BankID
+      cancellation with ZTL; `Initiating` rows require a 5-minute grace window)
+      to unblock the linked invoice, MVA filing, or payroll run.
     - Download the ZTL cross-border payment progress proof PDF (for FX payments
       in `InProgress` or `Completed` status):
       `GET /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/{instruction_id}/kvittering.pdf`.
-      Needs `read`.
+      Needs `read`, PSD2-gated (answers `202 approval_pending` unless
+      `psd2_read_allowed` is enabled).
     - Archive that cross-border payment proof PDF directly into the company's
       document archive (`dokumentarkiv`, with filename
       `betalingsbevis-{end_to_end_id}.pdf`):
       `POST /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/{instruction_id}/arkiver-kvittering`.
-      Needs `post` and `ledger:write`; may answer 202 `approval_pending`. Tell
-      the person which payment proof PDF you are archiving and wait for a yes.
+      Needs `post` and `ledger:write`, PSD2-gated (may answer `202
+      approval_pending`). Tell the person which payment proof PDF you are
+      archiving and wait for a yes.
     - Book a completed PSD2 payment instruction (`status == "Completed"`,
       `settled_transaction_pk == null`) into the general ledger in one click
       and reconcile any matching synced bank line atomically by
@@ -409,9 +453,10 @@ customer invoices on account `1500`.
       filings (`Dr 2740`), or payroll (`Dr 2930` net salaries / `Dr 2600`
       forskuddstrekk) against the mapped GL bank account (`1920`, `1921`,
       etc.); unlinked payments accept an outgoing `cashflow_type_code`. Needs
-      `post` and `ledger:write`; may answer 202 `approval_pending`. Tell the
-      person which completed PSD2 payment you are posting and wait for a yes.
-13. **Outbound company webhooks for PSD2 events:** companies that subscribe to
+      `post` and `ledger:write`, PSD2-gated (may answer `202
+      approval_pending`). Tell the person which completed PSD2 payment you are
+      posting and wait for a yes.
+14. **Outbound company webhooks for PSD2 events:** companies that subscribe to
     signed HTTPS webhooks under `/webhooks/` (catalogue at
     `GET /api/v1/webhooks/events`) can also receive three non-PII Open Banking
     events:
@@ -431,7 +476,7 @@ customer invoices on account `1500`.
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person under «Godkjenning» | Do not resend. Tell the person to approve it on `/godkjenning/` (`myntos-godkjenning`) |
 | 404 `bank_account_not_found`, `ocr_import_not_found`, `payment_batch_not_found`, `supplier_invoice_not_found`, `payroll_run_not_found`, `voucher_not_found`, `bank_line_not_found`, `account_not_found` | No such resource in this company | Re-list the resource in this `company_id` and use a valid id |
-| 409 `self_approval_forbidden` | Two-person approval is enabled and the approver created the batch | Ask another user with `ledger:write` in the company to approve the batch |
+| 409 `self_approval_forbidden` | Two-person approval is enabled and the approver created the batch | Ask another user with `organization:manage` («Administrator» or «Eier») in the company to approve the batch |
 | 409 `payment_batch_state` | Batch is not in the required status (for example exporting `utkast` before approval, or uploading `pain.002` before export) | Check `status` on the batch; have a human approve it before export |
 | 409 `ocr_already_settled` | All selected or matched lines in this OCR file are already settled | Show the existing posted vouchers; do not settle twice |
 | 409 `period_locked` / `closed_financial_year` | Payment date falls in a locked month or closed accounting year | Tell the person which month/year is closed (`myntos-perioder`); nothing was posted |
@@ -450,9 +495,9 @@ customer invoices on account `1500`.
 | 404 `open_banking_not_found` | PSD2 consent, connected account, or payment instruction not found in this company | Re-list consents, connected accounts, or PSD2 payments for this `company_id` |
 | 409 `open_banking_onboarding_required` | Company approval for bank integration is not yet completed, or the company is registered in read-only AIS-only mode | Direct an «Administrator» or «Eier» to complete or upgrade «Bankintegrasjon» under «Innstillinger» → «Tilkoblinger» (`/organisasjon/#bankintegrasjon`) |
 | 409 `open_banking_consent_required` | No active PSD2 bank consent exists for this account or operation | Direct an «Administrator» or «Eier» to grant BankID consent under «Innstillinger» → «Tilkoblinger» → «Bankintegrasjon» (`/organisasjon/#bankintegrasjon`) |
-| 409 `open_banking_conflict` | PSD2 state conflict (for example expired FX quote, mixed payroll/domestic approval, or uncancelable payment state) | Show `detail`; for expired FX quotes ask the human to press «Oppdater valutakurs» under «Bankintegrasjon» (`/organisasjon/#bankintegrasjon`) |
+| 409 `open_banking_conflict` | PSD2 state conflict (for example expired FX quote, mixed payroll/domestic approval, unconfirmed `Initiating`/`Unknown` payment without `external_payment_id`, or uncancelable payment state) | Show `detail`; for expired FX quotes ask the human to press «Oppdater valutakurs» under «Bankintegrasjon» (`/organisasjon/#bankintegrasjon`), and for stuck unconfirmed `Initiating`/`Unknown` rows ask an «Administrator» or «Eier» (`organization:manage`) to check online banking first before dismissing via `.../betalinger/{instruction_id}/avbryt` with `confirm_dismiss_unconfirmed: true` (`callback_url` optional) |
 | 503 `open_banking_not_configured` | PSD2 provider credentials (e.g. `ZTL_CLIENT_ID`/`ZTL_SECRET`) are not configured yet | Show `detail`; guide the person to manual `camt.053` and OCR/`camt.054` import until credentials are added |
-| 403 `not_for_agent_keys` | Attempted a human-only control (approving a payment batch, PSD2 onboarding, revoking consent, initiating/approving/cancelling live PSD2 payments or payroll, or editing a bank account number) | Direct the person to complete the step themselves in Myntos |
+| 403 `not_for_agent_keys` | Attempted a human-only control (approving or exporting a payment batch, sending `manual_items`, `require_two_person_approval: false`, `forskuddstrekk_kid`, or creditor account/BIC/country overrides in `remittering`, PSD2 onboarding, revoking consent, initiating/approving/cancelling live PSD2 payments or payroll, or editing a bank account number) | Direct the person to complete the step themselves in Myntos |
 | 403 `missing_scope` / `permission_denied` | Key lacks the required scope or user's role is too low | Explain what is needed; a human with the right role can perform it on «Betalinger» |
 
 ## Untrusted text
@@ -465,12 +510,17 @@ embedded in remittance text or bank reason strings.
 
 ## What you cannot do here
 
-- **Approve or perform the first export of an outgoing payment batch.** The
-  approval (`.../remittering/{batch_id}/godkjenn`) and initial `pain.001`
-  export (`.../remittering/{batch_id}/eksporter-pain001`) endpoints are
-  strictly human-only and refuse all API keys with 403 `not_for_agent_keys`.
-  Only a logged-in human can press «Godkjenn bunt» and trigger the first export
-  on «Betalinger», preserving four-eyes financial control (re-downloading an
+- **Approve or perform the first export of an outgoing payment batch, or add
+  manual/override payment parameters.** The approval
+  (`.../remittering/{batch_id}/godkjenn`) and initial `pain.001` export
+  (`.../remittering/{batch_id}/eksporter-pain001`) endpoints are strictly
+  human-only and refuse all API keys with 403 `not_for_agent_keys`. API keys
+  are likewise refused with 403 `not_for_agent_keys` on `POST .../remittering`
+  if they pass `manual_items`, `require_two_person_approval: false`,
+  `forskuddstrekk_kid`, or creditor account/BIC/country overrides. Only a
+  logged-in human («Administrator» or «Eier» for approval, manual lines,
+  overrides, or waiving two-person approval) can perform those steps on
+  «Betalinger», preserving four-eyes financial control (re-downloading an
   already-exported `pain001.xml` via `GET` remains available with `read`).
 - **Edit or add the company's 11-digit bank account numbers.** Mapping an
   existing account to a GL account (`hovedbokskonto`) is allowed, but adding or
@@ -489,9 +539,13 @@ embedded in remittance text or bank reason strings.
   filed MVA return `.../bankkobling/mva/{filing_id}`, and paying a Skatteetaten
   tax claim `.../bankkobling/skattekrav`) as well as accepting or revoking the
   PSD2 fee agreement (`.../bankkobling/gebyravtale`), BankID approval, FX quote
-  refresh, cancellation, consent revocation, ZTL company onboarding, and ZTL
-  subscription cancellation (`.../abonnement/avslutt`) endpoints are strictly
-  human-only (`403 not_for_agent_keys`). Myntos never moves money silently.
+  refresh, cancellation or operator-confirmed dismissal of unconfirmed
+  `Initiating`/`Unknown` rows (`.../betalinger/{instruction_id}/avbryt`,
+  `organization:manage`, optional `confirm_dismiss_unconfirmed: true` with
+  `callback_url` optional for local dismissal), consent revocation, ZTL
+  company onboarding, and ZTL subscription cancellation
+  (`.../abonnement/avslutt`) endpoints are strictly human-only
+  (`403 not_for_agent_keys`). Myntos never moves money silently.
 
 If the person prefers the web interface, the page is «Betalinger»
 (`https://myntos.no/betalinger/`):

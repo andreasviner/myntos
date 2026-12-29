@@ -34,7 +34,7 @@ It is used when the person asks for it:
 - and, on «Analyse», reading the vouchers and the documents on them in the
   background, so questions such as «Hvor mye papir kjøpte vi i fjor?» can be
   answered down to the item, and writing a «Dyp analyse» or «KI-revisor»
-  report when someone starts one (see «What is sent for «Analyse»» below).
+  report when someone starts one (see "What is sent for «Analyse»" below).
 
 ## Four levels
 

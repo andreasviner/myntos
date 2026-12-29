@@ -38,8 +38,10 @@ Norwegian law governs what notices, fees, deadlines, and default interest may be
    `/mva-justeringer/` for the same invoice**, or the VAT is deducted twice.
 
 Every issued reminder generates an archived Norwegian PDF (retained for five years under
-bokføringsloven § 13). Myntos does not e-mail reminders: download the PDF for the person to
-send to the customer.
+bokføringsloven § 13). To e-mail a reminder via EEA document mail or share a customer portal
+link, use [myntos-utsendelse](https://myntos.no/llms/skills/myntos-utsendelse.md) (every
+outbound e-mail waits for human approval on «Godkjenning»); otherwise download the PDF for
+the person to send to the customer.
 
 All paths are on `https://api.myntos.no`.
 
@@ -60,8 +62,11 @@ All paths are on `https://api.myntos.no`.
   writing off an invoice needs `post` (both may answer **202 `approval_pending`**; see
   [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` (percent-encoded UTF-8) on every write.
-- The person's role must allow writing («Medlem», «Administrator» or «Eier»). A «Leser»
-  can only read.
+- The person's role must allow the operation: issuing reminders accepts
+  `invoices:write` («Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier»), while bad-debt write-offs (`POST .../tapsfor`)
+  require `ledger:write` («Medlem», «Regnskapsfører», «Administrator» or
+  «Eier»). «Leser» and «Revisor» can only read.
 - **Amounts and rates are decimal strings** (`"38.00"`, `"0.120000"`), never floats.
 - Find the invoice `document_id` first via `GET /api/v1/companies/{company_id}/faktura`
   ([myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md)).
@@ -159,7 +164,7 @@ completed debt collection without recovery, or clearly uncollectible claim).
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | Request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
-| 403 `missing_scope` / `permission_denied` | Key lacks `post` or role is «Leser» | Tell the person to complete it on «Faktura» in Myntos |
+| 403 `missing_scope` / `permission_denied` | Key lacks `post`, or role lacks `invoices:write` (reminders) / `ledger:write` (bad-debt write-offs) | Tell the person which role is needed («Salg og faktura» or higher for reminders; «Medlem», «Regnskapsfører», «Administrator» or «Eier» for write-offs) |
 | 404 `invoice_not_found` / `reminder_not_found` | Wrong `document_id` or `reminder_id` for this company | List invoices or reminders first |
 | 409 `reminder_not_allowed` | Draft, credit note, paid, credited, written off, not yet overdue, < 14 days for fee/inkassovarsel, or >= 2 fee-bearing notices | Read `detail` and `eligibility`; use `betalingspaminnelse` or `fee_amount: "0.00"` where appropriate |
 | 409 `invoice_not_writable_off` | Draft, credit note, paid, credited, or already written off | Nothing open to write off |

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { KiPeriod, KiStatus } from './api';
 import {
+  formatDay,
   formatPercent,
   forwardFilesToInput,
   highestAvailableLevel,
@@ -341,6 +342,13 @@ describe('quota percentages', () => {
     expect(formatPercent(85)).toBe('85 %');
     expect(formatPercent(-5)).toBe('0 %');
     expect(formatPercent(140)).toBe('100 %');
+  });
+
+  it('returns empty string safely from formatDay on null, empty, or invalid dates', () => {
+    expect(formatDay(null)).toBe('');
+    expect(formatDay('')).toBe('');
+    expect(formatDay('not-a-date')).toBe('');
+    expect(formatDay('2026-12-25T10:00:00Z')).toContain('25.');
   });
 });
 

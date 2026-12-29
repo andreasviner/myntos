@@ -209,6 +209,43 @@ describe('getDraftClarifications and applyClarificationOptionToDraft', () => {
     expect(updated.note).toBe('Export zero-rated');
     expect(updated.clarifications).toEqual([]);
   });
+
+  it('preserves discount_percent and income_account_number when patch.lines replaces lines', () => {
+    const clarification: DraftClarification = {
+      key: 'price_incl_vat',
+      kind: 'choice',
+      question: 'Regne om til eks. mva?',
+      blocking: true,
+      options: [
+        {
+          id: 'gross_to_net',
+          label: 'Ja',
+          style: 'primary',
+          patch: {
+            lines: [
+              {
+                description: 'Rådgivning',
+                quantity: '2',
+                unit_code: 'HUR',
+                unit_price: '800.00',
+                tax_code: '3',
+                discount_percent: '15',
+                income_account_number: '3050',
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const updated = applyClarificationOptionToDraft(
+      { ...BASE_DRAFT, buyer_register_suggestion: null, clarifications: [clarification] },
+      clarification,
+      clarification.options![0]!,
+      [],
+    );
+    expect(updated.lines[0]?.discount_percent).toBe('15');
+    expect(updated.lines[0]?.income_account_number).toBe('3050');
+  });
 });
 
 describe('getChatActionClarifications and buildClarificationFollowUpPrompt', () => {

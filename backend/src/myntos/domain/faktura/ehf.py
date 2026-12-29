@@ -133,7 +133,9 @@ XLSX_CONTENT_TYPE: Final = "application/vnd.openxmlformats-officedocument.spread
 ODS_CONTENT_TYPE: Final = "application/vnd.oasis.opendocument.spreadsheet"
 _ZIP_MAGIC: Final = b"PK\x03\x04"
 _CSV_DISALLOWED_PREFIXES: Final[tuple[bytes, ...]] = (
-    b"pk",
+    b"pk\x03\x04",
+    b"pk\x05\x06",
+    b"pk\x07\x08",
     b"mz",
     b"\x7felf",
     b"%pdf-",
@@ -147,6 +149,8 @@ _CSV_DISALLOWED_PREFIXES: Final[tuple[bytes, ...]] = (
     b"<script",
     b"<?xml",
 )
+
+_CSV_CONTROL_RE: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 EHF_ALLOWED_MIME_TYPES: Final[frozenset[str]] = frozenset(
     {
@@ -202,7 +206,7 @@ def sniff_ehf_attachment_type(
     if filename.strip().lower().endswith(".csv"):
         if b"\x00" in content:
             return None
-        sample = content[:64].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+        sample = content.lstrip(b"\xef\xbb\xbf \t\r\n")[:64].lower()
         if any(sample.startswith(prefix) for prefix in _CSV_DISALLOWED_PREFIXES):
             return None
         try:
@@ -212,7 +216,7 @@ def sniff_ehf_attachment_type(
                 text = content.decode("cp1252")
             except UnicodeDecodeError:
                 return None
-        if any(ord(ch) < 32 and ch not in "\r\n\t" for ch in text[:4096]):
+        if _CSV_CONTROL_RE.search(text) is not None:
             return None
         return CSV_CONTENT_TYPE
     return None
@@ -260,16 +264,18 @@ ET.register_namespace("cbc", CBC)
 
 
 def _plain(value: Decimal) -> str:
-    """A decimal without exponent notation.
+    """A decimal without exponent notation or negative zero.
 
     ``str(Decimal("1E+2"))`` is ``"1E+2"``, which is a valid decimal to Python and
     not to an XSD validator. Quantities and rates reach this after ``normalize()``
-    and would otherwise arrive in exponent form.
+    and would otherwise arrive in exponent form. Negative zero at any scale
+    (``-0``, ``-0.00``, ``-0.0000``) is cleared while preserving decimal scale so
+    ``PriceAmount`` never emits ``-0.0000`` (fatal CEN EN 16931 BR-27) and
+    ``_money`` always keeps two decimals.
     """
-    formatted = format(value, "f")
-    # format() renders -0 as "-0"; a negative zero quantity or rate is noise
-    # that a strict recipient may well reject.
-    return "0" if formatted in {"-0", "-0.00"} else formatted
+    if value == ZERO:
+        value = value.copy_abs()
+    return format(value, "f")
 
 
 def _money(value: Decimal) -> str:
@@ -292,9 +298,9 @@ def _sub(parent: ET.Element, tag: str, text: str | None = None, **attrs: str) ->
 
 
 def _optional(parent: ET.Element, tag: str, text: str | None, **attrs: str) -> None:
-    """Append a child only when there is something to put in it."""
+    """Append a child only when there is non-whitespace XML-safe text to put in it."""
     if text:
-        cleaned = strip_illegal_xml_chars(text)
+        cleaned = strip_illegal_xml_chars(text).strip()
         if cleaned:
             _sub(parent, tag, cleaned, **attrs)
 
@@ -358,21 +364,22 @@ def _seller_tax_registration(document: SalesDocument) -> str | None:
 
         return FORETAKSREGISTERET_MARKING
     if not document.seller_vat_registered:
-        return document.seller_orgnr or None
+        return strip_illegal_xml_chars(document.seller_orgnr or "").strip() or None
     return None
 
 
 def _supplier(parent: ET.Element, document: SalesDocument) -> None:
     """``cac:AccountingSupplierParty``: us."""
+    seller_orgnr = strip_illegal_xml_chars(document.seller_orgnr or "").strip()
     party = _sub(_sub(parent, _cac("AccountingSupplierParty")), _cac("Party"))
     _sub(
         party,
         _cbc("EndpointID"),
-        document.seller_orgnr,
+        seller_orgnr,
         schemeID=NORWEGIAN_ORGNR_SCHEME,
     )
     identification = _sub(party, _cac("PartyIdentification"))
-    _sub(identification, _cbc("ID"), document.seller_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
+    _sub(identification, _cbc("ID"), seller_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
 
     name = _sub(party, _cac("PartyName"))
     _sub(name, _cbc("Name"), document.seller_name)
@@ -389,7 +396,7 @@ def _supplier(parent: ET.Element, document: SalesDocument) -> None:
     # in Merverdiavgiftsregisteret asserts a VAT identifier it does not hold.
     if document.seller_vat_registered:
         tax_scheme_party = _sub(party, _cac("PartyTaxScheme"))
-        _sub(tax_scheme_party, _cbc("CompanyID"), f"NO{document.seller_orgnr}MVA")
+        _sub(tax_scheme_party, _cbc("CompanyID"), f"NO{seller_orgnr}MVA")
         _sub(_sub(tax_scheme_party, _cac("TaxScheme")), _cbc("ID"), VAT_SCHEME)
 
     tax_registration = _seller_tax_registration(document)
@@ -400,7 +407,7 @@ def _supplier(parent: ET.Element, document: SalesDocument) -> None:
 
     legal = _sub(party, _cac("PartyLegalEntity"))
     _sub(legal, _cbc("RegistrationName"), document.seller_name)
-    _sub(legal, _cbc("CompanyID"), document.seller_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
+    _sub(legal, _cbc("CompanyID"), seller_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
 
 
 def _customer(parent: ET.Element, document: SalesDocument) -> None:
@@ -411,10 +418,11 @@ def _customer(parent: ET.Element, document: SalesDocument) -> None:
     stops that document being sent to a business.
     """
     party = _sub(_sub(parent, _cac("AccountingCustomerParty")), _cac("Party"))
-    if document.buyer_orgnr:
-        _sub(party, _cbc("EndpointID"), document.buyer_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
+    buyer_orgnr = strip_illegal_xml_chars(document.buyer_orgnr or "").strip()
+    if buyer_orgnr:
+        _sub(party, _cbc("EndpointID"), buyer_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
         identification = _sub(party, _cac("PartyIdentification"))
-        _sub(identification, _cbc("ID"), document.buyer_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
+        _sub(identification, _cbc("ID"), buyer_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
 
     name = _sub(party, _cac("PartyName"))
     _sub(name, _cbc("Name"), document.buyer_name)
@@ -429,8 +437,8 @@ def _customer(parent: ET.Element, document: SalesDocument) -> None:
 
     legal = _sub(party, _cac("PartyLegalEntity"))
     _sub(legal, _cbc("RegistrationName"), document.buyer_name)
-    if document.buyer_orgnr:
-        _sub(legal, _cbc("CompanyID"), document.buyer_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
+    if buyer_orgnr:
+        _sub(legal, _cbc("CompanyID"), buyer_orgnr, schemeID=NORWEGIAN_ORGNR_SCHEME)
 
 
 # --- Money ------------------------------------------------------------------------
@@ -440,7 +448,8 @@ def _tax_category(parent: ET.Element, subtotal: TaxSubtotal) -> None:
     """``cac:TaxCategory``: the category, its rate, and why it is zero."""
     category = _sub(parent, _cac("TaxCategory"))
     _sub(category, _cbc("ID"), subtotal.category.value)
-    _sub(category, _cbc("Percent"), _plain(subtotal.percent))
+    if subtotal.category is not VatCategory.OUT_OF_SCOPE:
+        _sub(category, _cbc("Percent"), _plain(subtotal.percent))
     # BR-Z-10 forbids a reason on "Z", where the others require one: zero-rated
     # supplies are taxable at 0 %, not exempt. Writing the reason the PDF
     # prints ("Avgiftsfritt salg ...") here is what made every zero-rated
@@ -567,7 +576,8 @@ def _line(
     rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
     classified = _sub(item, _cac("ClassifiedTaxCategory"))
     _sub(classified, _cbc("ID"), treatment.category.value)
-    _sub(classified, _cbc("Percent"), _plain(percent(rate)))
+    if treatment.category is not VatCategory.OUT_OF_SCOPE:
+        _sub(classified, _cbc("Percent"), _plain(percent(rate)))
     _sub(_sub(classified, _cac("TaxScheme")), _cbc("ID"), VAT_SCHEME)
 
     price = _sub(element, _cac("Price"))
@@ -603,18 +613,23 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
     currency = (getattr(document, "currency_code", None) or "NOK").strip().upper()
     seller_iban = getattr(document, "seller_iban", None)
     seller_bic = getattr(document, "seller_bic", None)
+    bban = strip_illegal_xml_chars(document.seller_bank_account or "").strip()
+    iban = strip_illegal_xml_chars(seller_iban or "").strip()
+    bic = strip_illegal_xml_chars(seller_bic or "").strip() or None
     is_domestic_nok = (
         seller_country == "NO"
         and buyer_country == "NO"
         and currency == "NOK"
-        and bool(document.seller_bank_account)
+        and len(bban) == 11
+        and bban.isascii()
+        and bban.isdigit()
     )
     if is_domestic_nok:
-        account_id = document.seller_bank_account
+        account_id = bban
         branch_bic = None
     else:
-        account_id = seller_iban or document.seller_bank_account
-        branch_bic = seller_bic
+        account_id = iban or bban
+        branch_bic = bic
     if account_id:
         means = _sub(parent, _cac("PaymentMeans"))
         _sub(means, _cbc("PaymentMeansCode"), PAYMENT_MEANS_CREDIT_TRANSFER)
@@ -634,16 +649,17 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
 
 def _delivery(parent: ET.Element, document: SalesDocument) -> None:
     """``cac:Delivery``: § 5-1-1 nr. 4's leveringstidspunkt and leveringssted."""
-    if document.delivery_date is None and not document.delivery_place:
+    delivery_place = strip_illegal_xml_chars(document.delivery_place or "").strip()
+    if document.delivery_date is None and not delivery_place:
         return
     delivery = _sub(parent, _cac("Delivery"))
     if document.delivery_date is not None:
         _sub(delivery, _cbc("ActualDeliveryDate"), document.delivery_date.isoformat())
-    if document.delivery_place:
+    if delivery_place:
         location = _sub(delivery, _cac("DeliveryLocation"))
         _address(
             location,
-            street=document.delivery_place,
+            street=delivery_place,
             postal_code=None,
             city=None,
             country=document.seller_country,
@@ -666,7 +682,7 @@ def _billing_reference(parent: ET.Element, credited: SalesDocument) -> None:
 
 def _sanitise_attachment_filename(raw: str, mime_type: str) -> str:
     """Normalise an attachment filename so ``@filename`` is always safe and non-empty."""
-    base = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    base = strip_illegal_xml_chars(raw).replace("\\", "/").rsplit("/", 1)[-1]
     cleaned = _UNSAFE_FILENAME_CHARS.sub("_", base).strip().strip(".")
     if not cleaned:
         ext = _MIME_DEFAULT_EXT.get(mime_type, ".bin")
@@ -714,14 +730,14 @@ def _additional_document_references(
             )
         if not item.content:
             raise ValueError("EHF attachment content cannot be empty")
-        doc_id = (item.id or f"VEDLEGG-{index}").strip() or f"VEDLEGG-{index}"
+        doc_id = strip_illegal_xml_chars(item.id or "").strip() or f"VEDLEGG-{index}"
         filename = _deduplicate_filename(
             _sanitise_attachment_filename(item.filename, item.mime_type),
             seen_filenames,
         )
         reference = _sub(parent, _cac("AdditionalDocumentReference"))
         _sub(reference, _cbc("ID"), doc_id)
-        description = (item.description or "").strip()
+        description = strip_illegal_xml_chars(item.description or "").strip()
         if description:
             _sub(reference, _cbc("DocumentDescription"), description[:255])
         attachment_el = _sub(reference, _cac("Attachment"))
@@ -770,7 +786,7 @@ def build(
     the right namespace once serialised; read it back with ``fromstring`` if you
     need to inspect it.
     """
-    if not document.seller_orgnr:
+    if not strip_illegal_xml_chars(document.seller_orgnr or "").strip():
         raise ValueError(
             "EHF / Peppol BIS Billing 3.0 requires a 9-digit seller organisasjonsnummer"
         )
@@ -807,8 +823,11 @@ def build(
     # two. See NO_BUYER_REFERENCE for why the fallback says "none" outright.
     # Decided on the buyer's PO alone: the "NA" below fills a mandatory element
     # and says nothing to the buyer about where the invoice belongs.
-    buyer_reference = document.buyer_reference
-    if not buyer_reference and not document.order_reference:
+    buyer_reference = strip_illegal_xml_chars(document.buyer_reference or "").strip()
+    order_reference = strip_illegal_xml_chars(document.order_reference or "").strip()
+    sales_order_reference = strip_illegal_xml_chars(document.sales_order_reference or "").strip()
+    project_reference = strip_illegal_xml_chars(document.project_reference or "").strip()
+    if not buyer_reference and not order_reference:
         buyer_reference = NO_BUYER_REFERENCE
     _optional(root, _cbc("BuyerReference"), buyer_reference)
 
@@ -816,19 +835,19 @@ def build(
     # one element whose ID is mandatory. With only ours, the ID is "NA", as Peppol
     # BIS Billing 3.0 prescribes (sales-order-example.xml): putting our number in
     # ID would make it a purchase order the buyer never issued.
-    if document.order_reference or document.sales_order_reference:
+    if order_reference or sales_order_reference:
         order = _sub(root, _cac("OrderReference"))
-        _sub(order, _cbc("ID"), document.order_reference or NO_PURCHASE_ORDER)
-        _optional(order, _cbc("SalesOrderID"), document.sales_order_reference)
+        _sub(order, _cbc("ID"), order_reference or NO_PURCHASE_ORDER)
+        _optional(order, _cbc("SalesOrderID"), sales_order_reference)
     if credited is not None:
         _billing_reference(root, credited)
     if attachments:
         _additional_document_references(root, attachments)
     # BT-11. After the document references, before the parties, as UBL orders
     # it; and Invoice only, because UBL's CreditNote has no ProjectReference.
-    if document.project_reference and not is_credit_note:
+    if project_reference and not is_credit_note:
         project = _sub(root, _cac("ProjectReference"))
-        _sub(project, _cbc("ID"), document.project_reference)
+        _sub(project, _cbc("ID"), project_reference)
 
     _supplier(root, document)
     _customer(root, document)

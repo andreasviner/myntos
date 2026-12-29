@@ -74,6 +74,7 @@ from myntos.domain.identity.models import (
     TotpLoginChallenge,
     User,
     UserEmailToken,
+    UserGovernmentIdentity,
     UserIdentity,
     UserRecoveryCode,
     UserTotp,
@@ -81,6 +82,9 @@ from myntos.domain.identity.models import (
 from myntos.domain.identity.service import (
     get_user_by_email,
     is_bankid_account,
+    revoke_pending_government_attempts,
+    revoke_pending_oauth_attempts,
+    revoke_unconfirmed_totp,
     validate_email_address,
 )
 
@@ -205,9 +209,28 @@ async def _retire_live_links(db: AsyncSession, user_id: int, purpose: EmailToken
     )
 
 
-async def retire_pending_email_changes(db: AsyncSession, user_id: int) -> None:
-    """Cancel every pending ``change_email`` link for ``user_id`` and scrub ``new_email``."""
-    await _retire_live_links(db, user_id, EmailTokenPurpose.CHANGE_EMAIL)
+async def retire_pending_credential_links(db: AsyncSession, user_id: int) -> None:
+    """Cancel every pending email-change, password-reset, and switch-to-email link.
+
+    Deliberately leaves ``VERIFY_EMAIL`` and ``RELEASE_UNCONFIRMED_EMAIL`` untouched:
+    confirming an email grants no login, and a BankID squatter must not be able
+    to invalidate the real inbox owner's release link by signing out other devices.
+    """
+    await db.execute(
+        update(UserEmailToken)
+        .where(
+            UserEmailToken.user_id == user_id,
+            UserEmailToken.purpose.in_(
+                (
+                    EmailTokenPurpose.CHANGE_EMAIL,
+                    EmailTokenPurpose.RESET_PASSWORD,
+                    EmailTokenPurpose.SWITCH_TO_PASSWORD,
+                )
+            ),
+            UserEmailToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=utc_now(), new_email=None)
+    )
 
 
 async def _retire_all_live_links(db: AsyncSession, user_id: int) -> None:
@@ -223,6 +246,24 @@ async def _retire_all_live_links(db: AsyncSession, user_id: int) -> None:
     )
 
 
+async def _lock_active_user(db: AsyncSession, user_id: int) -> User:
+    """Lock ``app_user`` ``FOR UPDATE`` and verify the account is still active and live.
+
+    Serializes token minting, hourly caps, cooldown checks, and link retirement
+    so concurrent requests for the same account cannot bypass limits or mint
+    against stale post-Argon2 or concurrently released email state.
+    """
+    locked = await db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or not locked.is_active or locked.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    return locked
+
+
 async def issue_link(db: AsyncSession, user: User, purpose: EmailTokenPurpose) -> IssuedLink:
     """Mint a link of ``purpose`` for ``user``'s current address.
 
@@ -231,26 +272,27 @@ async def issue_link(db: AsyncSession, user: User, purpose: EmailTokenPurpose) -
     unspent links of the same kind are retired first, so only the newest
     message in the inbox works.
     """
+    locked_user = await _lock_active_user(db, user.id)
     settings = get_settings()
-    if await _recent_count(db, user.id, purpose) >= settings.account_mail_max_per_hour:
+    if await _recent_count(db, locked_user.id, purpose) >= settings.account_mail_max_per_hour:
         raise AccountMailRateLimitedError(
             "du har bedt om for mange e-poster den siste timen, så vent litt og prøv igjen"
         )
 
-    await _retire_live_links(db, user.id, purpose)
+    await _retire_live_links(db, locked_user.id, purpose)
     now = utc_now()
     token = generate_token()
     row = UserEmailToken(
-        user_id=user.id,
+        user_id=locked_user.id,
         purpose=purpose,
-        email=user.email,
+        email=locked_user.email,
         token_hash=hash_token(token),
         created_at=now,
         expires_at=now + _lifetime(purpose),
     )
     db.add(row)
     await db.flush()
-    return IssuedLink(user=user, token=token, row=row)
+    return IssuedLink(user=locked_user, token=token, row=row)
 
 
 async def issue_verification_link(
@@ -262,16 +304,17 @@ async def issue_verification_link(
     double-clicks wait ``email_verification_cooldown_seconds`` instead of
     burning the hourly quota in seconds.
     """
-    if is_released_placeholder_email(user.email):
+    locked_user = await _lock_active_user(db, user.id)
+    if is_released_placeholder_email(locked_user.email):
         raise ReleasedEmailMissingError(_RELEASED_EMAIL_MISSING_DETAIL)
-    if user.email_verified:
+    if locked_user.email_verified:
         raise EmailAlreadyVerifiedError("e-postadressen er allerede bekreftet")
     if enforce_cooldown:
         cooldown_seconds = get_settings().email_verification_cooldown_seconds
         if cooldown_seconds > 0:
             latest_created = await db.scalar(
                 select(func.max(UserEmailToken.created_at)).where(
-                    UserEmailToken.user_id == user.id,
+                    UserEmailToken.user_id == locked_user.id,
                     UserEmailToken.purpose == EmailTokenPurpose.VERIFY_EMAIL,
                 )
             )
@@ -281,7 +324,7 @@ async def issue_verification_link(
                     raise AccountMailRateLimitedError(
                         "vent et øyeblikk før du ber om en ny bekreftelseslenke"
                     )
-    return await issue_link(db, user, EmailTokenPurpose.VERIFY_EMAIL)
+    return await issue_link(db, locked_user, EmailTokenPurpose.VERIFY_EMAIL)
 
 
 async def request_password_reset(
@@ -312,21 +355,26 @@ async def request_password_reset(
     """
     normalised = validate_email_address(email)
     user = await get_user_by_email(db, normalised)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.deleted_at is not None:
         return None
     try:
-        if await is_bankid_account(db, user.id):
-            if is_released_placeholder_email(user.email):
+        locked_user = await _lock_active_user(db, user.id)
+        if locked_user.email != normalised:
+            return None
+        if await is_bankid_account(db, locked_user.id):
+            if is_released_placeholder_email(locked_user.email):
                 return None
-            if user.email_verified:
+            if locked_user.email_verified:
                 # The token is minted and dropped: the row exists for the cap, and
                 # no message ever carries it. Verified addresses are never released.
-                await issue_link(db, user, EmailTokenPurpose.BANKID_NOTICE)
-                return BankidNotice(user=user)
-            release_link = await issue_link(db, user, EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL)
-            return BankidNotice(user=user, release_token=release_link.token)
-        return await issue_link(db, user, EmailTokenPurpose.RESET_PASSWORD)
-    except AccountMailRateLimitedError:
+                await issue_link(db, locked_user, EmailTokenPurpose.BANKID_NOTICE)
+                return BankidNotice(user=locked_user)
+            release_link = await issue_link(
+                db, locked_user, EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL
+            )
+            return BankidNotice(user=locked_user, release_token=release_link.token)
+        return await issue_link(db, locked_user, EmailTokenPurpose.RESET_PASSWORD)
+    except (AccountMailRateLimitedError, AccountDisabledError):
         return None
 
 
@@ -348,16 +396,33 @@ async def _redeem(db: AsyncSession, token: str, purpose: EmailTokenPurpose) -> U
     if row is None or row.consumed_at is not None or as_utc(row.expires_at) <= now:
         raise refused
 
-    user = await db.get(User, row.user_id)
-    if user is None or not user.is_active or user.email != row.email:
+    user = await db.scalar(
+        select(User)
+        .where(User.id == row.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    now = utc_now()
+    if (
+        user is None
+        or not user.is_active
+        or user.deleted_at is not None
+        or user.email != row.email
+        or as_utc(row.expires_at) <= now
+    ):
         raise refused
 
-    # The conditional update is the real single-use check; the read above only
-    # turns the common refusals into a clear answer without a write.
+    # The conditional update is the real single-use and expiry check; the read
+    # above only turns the common refusals into a clear answer without a write.
     spent = await db.execute(
         update(UserEmailToken)
-        .where(UserEmailToken.id == row.id, UserEmailToken.consumed_at.is_(None))
+        .where(
+            UserEmailToken.id == row.id,
+            UserEmailToken.consumed_at.is_(None),
+            UserEmailToken.expires_at > now,
+        )
         .values(consumed_at=now, new_email=None)
+        .execution_options(synchronize_session=False)
     )
     if getattr(spent, "rowcount", 0) != 1:
         raise refused
@@ -400,25 +465,32 @@ async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> 
     user.password_hash = await hashed(new_password)
     if user.email_verified_at is None:
         # Until now nobody had shown the address was theirs, so any provider,
-        # passkey or TOTP secret on the account was linked by whoever squatted
-        # it. A Google/Microsoft login or passkey does not check the password,
-        # and a squatter's TOTP secret would lock the real owner out; strip all
-        # of them when the real owner reclaims the address.
+        # passkey, ID-porten link, or TOTP secret on the account was linked by
+        # whoever squatted it. A Google/Microsoft login or passkey does not
+        # check the password, and a squatter's TOTP secret would lock the real
+        # owner out; strip all of them when the real owner reclaims the address.
         await db.execute(delete(UserIdentity).where(UserIdentity.user_id == user.id))
+        await db.execute(
+            delete(UserGovernmentIdentity).where(UserGovernmentIdentity.user_id == user.id)
+        )
         await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
         await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
         await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id))
         user.email_verified_at = utc_now()
     user.failed_login_attempts = 0
     user.locked_until = None
-    # On already-verified accounts, two-factor authentication (user_totp and
-    # user_recovery_code) and enrolled passkeys are deliberately kept intact on
-    # a password reset so a compromised email inbox cannot silently weaken MFA.
-    # Only in-flight login challenges and pending OAuth authorization codes
-    # minted under the old password are cleared.
+    # On already-verified accounts, confirmed two-factor authentication
+    # (user_totp with confirmed_at set and user_recovery_code) and enrolled
+    # passkeys are deliberately kept intact on a password reset so a
+    # compromised email inbox cannot silently weaken MFA. Unconfirmed TOTP
+    # setups, in-flight login challenges, unused ID-porten tokens, and pending
+    # OAuth authorization codes minted under the old password are cleared.
+    await revoke_unconfirmed_totp(db, user.id)
     await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
     await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    await revoke_pending_oauth_attempts(db, user.id)
+    await revoke_pending_government_attempts(db, user.id)
     # Revoke enrolled mobile biometric devices on password reset so recovery
     # cleanly forces re-enrollment on mobile devices too.
     await db.execute(
@@ -429,10 +501,9 @@ async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> 
         .where(BiometricDevice.user_id == user.id, BiometricDevice.revoked_at.is_(None))
         .values(revoked_at=utc_now())
     )
-    await _retire_live_links(db, user.id, EmailTokenPurpose.RESET_PASSWORD)
-    # Also cancel any pending email-change link so a squatter or breached
-    # session cannot hijack the account after a password reset or reclamation.
-    await _retire_live_links(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
+    # Retire all live links (reset, pending email-change, verification, and
+    # release/switch links) now that the password was reset and the inbox proven.
+    await _retire_all_live_links(db, user.id)
     return user
 
 
@@ -457,13 +528,14 @@ async def request_switch_to_email(db: AsyncSession, user: User) -> IssuedLink:
     :class:`AccountMailRateLimitedError` past the hourly cap, which a signed-in
     caller is told plainly.
     """
-    if not await is_bankid_account(db, user.id):
+    locked_user = await _lock_active_user(db, user.id)
+    if not await is_bankid_account(db, locked_user.id):
         raise IdentityNotFoundError(
             "kontoen logger ikke inn med BankID, så det er ingenting å bytte fra"
         )
-    if is_released_placeholder_email(user.email):
+    if is_released_placeholder_email(locked_user.email):
         raise ReleasedEmailMissingError(_RELEASED_EMAIL_MISSING_DETAIL)
-    return await issue_link(db, user, EmailTokenPurpose.SWITCH_TO_PASSWORD)
+    return await issue_link(db, locked_user, EmailTokenPurpose.SWITCH_TO_PASSWORD)
 
 
 async def complete_switch_to_email(db: AsyncSession, *, token: str, new_password: str) -> User:
@@ -497,6 +569,8 @@ async def complete_switch_to_email(db: AsyncSession, *, token: str, new_password
     await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
     await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    await revoke_pending_oauth_attempts(db, user.id)
+    await revoke_pending_government_attempts(db, user.id)
     await db.execute(
         delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
     )
@@ -547,31 +621,38 @@ async def update_unconfirmed_bankid_email(db: AsyncSession, user: User, *, new_e
     ``@released.invalid``). Retires all live email tokens once the address
     changes so stale links sent to the previous address stop working.
     """
-    if not user.is_active:
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
         raise AccountDisabledError("kontoen er deaktivert")
-    if user.email_verified_at is not None:
+    if locked_user.email_verified_at is not None:
         raise EmailAlreadyVerifiedError(
             "e-postadressen er allerede bekreftet og kan ikke endres her"
         )
-    if not await is_bankid_account(db, user.id):
+    if not await is_bankid_account(db, locked_user.id):
         raise IdentityNotFoundError(
             "bare BankID-kontoer med ubekreftet e-postadresse kan oppdatere adressen her"
         )
     normalised = validate_email_address(new_email)
-    if normalised == user.email:
-        return user
+    if normalised == locked_user.email:
+        return locked_user
     if await get_user_by_email(db, normalised) is not None:
         raise EmailAlreadyRegisteredError("det finnes allerede en konto med denne e-postadressen.")
-    user.email = normalised
-    user.email_verified_at = None
     try:
-        await db.flush()
+        async with db.begin_nested():
+            locked_user.email = normalised
+            locked_user.email_verified_at = None
+            await db.flush()
     except IntegrityError as error:
         raise EmailAlreadyRegisteredError(
             "det finnes allerede en konto med denne e-postadressen."
         ) from error
-    await _retire_all_live_links(db, user.id)
-    return user
+    await _retire_all_live_links(db, locked_user.id)
+    return locked_user
 
 
 # --- Self-service verified email change ----------------------------------------
@@ -610,20 +691,19 @@ async def request_email_change(
     in the rolling hour window and retire any older unconsumed ``change_email``
     tokens for ``user``.
     """
-    if not user.is_active:
-        raise AccountDisabledError("kontoen er deaktivert")
-    normalised = validate_email_change_target(user, new_email)
+    locked_user = await _lock_active_user(db, user.id)
+    normalised = validate_email_change_target(locked_user, new_email)
 
     settings = get_settings()
     if (
-        await _recent_count(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
+        await _recent_count(db, locked_user.id, EmailTokenPurpose.CHANGE_EMAIL)
         >= settings.account_mail_max_per_hour
     ):
         raise AccountMailRateLimitedError(
             "du har bedt om for mange e-poster den siste timen, så vent litt og prøv igjen"
         )
 
-    await _retire_live_links(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
+    await _retire_live_links(db, locked_user.id, EmailTokenPurpose.CHANGE_EMAIL)
     now = utc_now()
     expires_at = now + _lifetime(EmailTokenPurpose.CHANGE_EMAIL)
 
@@ -633,9 +713,9 @@ async def request_email_change(
         # stranger's address is persisted) to keep rate-limiting and DB write
         # timing indistinguishable from an unclaimed target address.
         sentinel = UserEmailToken(
-            user_id=user.id,
+            user_id=locked_user.id,
             purpose=EmailTokenPurpose.CHANGE_EMAIL,
-            email=user.email,
+            email=locked_user.email,
             new_email=None,
             token_hash=hash_token(generate_token()),
             created_at=now,
@@ -648,9 +728,9 @@ async def request_email_change(
 
     token = generate_token()
     row = UserEmailToken(
-        user_id=user.id,
+        user_id=locked_user.id,
         purpose=EmailTokenPurpose.CHANGE_EMAIL,
-        email=user.email,
+        email=locked_user.email,
         new_email=normalised,
         token_hash=hash_token(token),
         created_at=now,
@@ -658,7 +738,7 @@ async def request_email_change(
     )
     db.add(row)
     await db.flush()
-    return IssuedLink(user=user, token=token, row=row)
+    return IssuedLink(user=locked_user, token=token, row=row)
 
 
 async def confirm_email_change(db: AsyncSession, *, token: str) -> EmailChangeResult:
@@ -692,14 +772,32 @@ async def confirm_email_change(db: AsyncSession, *, token: str) -> EmailChangeRe
     except InvalidEmailError as error:
         raise refused from error
 
-    user = await db.get(User, row.user_id)
-    if user is None or not user.is_active or user.email != row.email or target_email == user.email:
+    user = await db.scalar(
+        select(User)
+        .where(User.id == row.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    now = utc_now()
+    if (
+        user is None
+        or not user.is_active
+        or user.deleted_at is not None
+        or user.email != row.email
+        or target_email == user.email
+        or as_utc(row.expires_at) <= now
+    ):
         raise refused
 
     spent = await db.execute(
         update(UserEmailToken)
-        .where(UserEmailToken.id == row.id, UserEmailToken.consumed_at.is_(None))
+        .where(
+            UserEmailToken.id == row.id,
+            UserEmailToken.consumed_at.is_(None),
+            UserEmailToken.expires_at > now,
+        )
         .values(consumed_at=now, new_email=None)
+        .execution_options(synchronize_session=False)
     )
     if getattr(spent, "rowcount", 0) != 1:
         raise refused
@@ -710,10 +808,11 @@ async def confirm_email_change(db: AsyncSession, *, token: str) -> EmailChangeRe
 
     old_email = user.email
     old_email_verified = user.email_verified
-    user.email = target_email
-    user.email_verified_at = now
     try:
-        await db.flush()
+        async with db.begin_nested():
+            user.email = target_email
+            user.email_verified_at = now
+            await db.flush()
     except IntegrityError as error:
         raise EmailAlreadyRegisteredError(
             "det finnes allerede en konto med denne e-postadressen."
@@ -723,12 +822,15 @@ async def confirm_email_change(db: AsyncSession, *, token: str) -> EmailChangeRe
     # clear ephemeral in-flight login handshakes while keeping 2FA, passkeys,
     # OAuth identities, memberships, and accounting audit attribution intact.
     await _retire_all_live_links(db, user.id)
+    await revoke_unconfirmed_totp(db, user.id)
     await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
     await db.execute(
         delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
     )
     await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    await revoke_pending_oauth_attempts(db, user.id)
+    await revoke_pending_government_attempts(db, user.id)
     return EmailChangeResult(
         user=user,
         old_email=old_email,

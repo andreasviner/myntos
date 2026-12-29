@@ -109,13 +109,13 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
         "this run for retry instead of falling back to PDF."
     ),
     (
-        "EHF-sendingen fikk tidsavbrudd (usikker levering): tilgangspunktet svarte ikke "
-        "i tide, så vi vet ikke om fakturaen gikk. Spør kunden om de har fått den før "
-        "eventuell ny utsending"
+        "EHF-sendingen fikk tidsavbrudd eller usikkert svar (usikker levering): "
+        "tilgangspunktet svarte ikke sikkert, så vi vet ikke om fakturaen gikk. "
+        "Spør kunden om de har fått den før eventuell ny utsending"
     ): (
-        "EHF transmission timed out (uncertain delivery): the access point did not reply "
-        "in time, so delivery could not be confirmed. Check with the customer before "
-        "resending."
+        "EHF transmission timed out or received an uncertain response (uncertain delivery): "
+        "the access point did not respond reliably, so delivery could not be confirmed. "
+        "Check with the customer before resending."
     ),
     "Usikker EHF-levering (tidsavbrudd)": "Uncertain EHF delivery (timeout)",
     (
@@ -136,6 +136,13 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
     ): (
         "The quote was modified after you opened it. Reload the page and review the "
         "contents before accepting."
+    ),
+    (
+        "en API-nøkkel kan ikke endre en kunde mens automatisk e-postutsending for "
+        "purreplan er aktivert; gjør endringen selv i Myntos"
+    ): (
+        "An API key cannot edit a customer while automatic email delivery for the "
+        "payment reminder plan is enabled; make the change yourself in Myntos."
     ),
     # M2: Payroll & HR
     "avlønningstype kan ikke være tom": "Remuneration type cannot be empty.",
@@ -184,13 +191,6 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
         "A salary payout to the same recipient in this payroll run is listed more than "
         "once in the same payment request."
     ),
-    "bilaget er ikke et bokført firmakortoppgjør og kan ikke reverseres her": (
-        "This voucher is not a posted company card settlement and cannot be reversed here."
-    ),
-    "bilaget tilhører ikke dette firmakortet": (
-        "This voucher does not belong to this company card."
-    ),
-    "kortoppgjøret er allerede reversert": "This card settlement has already been reversed.",
     "et reverseringsbilag kan ikke matches mot en korttransaksjon": (
         "A reversal voucher cannot be matched against a card transaction."
     ),
@@ -313,6 +313,15 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
     ),
     "Fant ikke banktransaksjonen i lagrede kontoutskrifter.": (
         "Could not find the bank transaction in stored bank statements."
+    ),
+    (
+        "en API-nøkkel kan ikke endre forfallsdato på en faktura mens automatisk "
+        "e-postutsending for purreplan er aktivert eller en purrekjøring pågår; "
+        "gjør endringen selv i Myntos"
+    ): (
+        "An API key cannot change an invoice due date while automatic email delivery for "
+        "the reminder plan is enabled or a reminder run is in progress; make the change "
+        "yourself in Myntos"
     ),
 }
 
@@ -528,9 +537,10 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^kortoppgjøret for (.+?) den (\d{4}-\d{2}-\d{2}) er allerede bokført "
-            r"\(bilag (.+?)\)\. Reverser det eksisterende oppgjørsbilaget først hvis beløpet "
-            r"eller kontoen var feil$"
+            r"^kortoppgjøret for ((?>(?:(?! den \d{4}-\d{2}-\d{2}).)+)) den "
+            r"(\d{4}-\d{2}-\d{2}) er allerede bokført \(bilag ([^)]+)\)\. "
+            r"Reverser det eksisterende oppgjørsbilaget først hvis beløpet eller "
+            r"kontoen var feil$"
         ),
         r"The card settlement for \1 on \2 has already been posted (voucher \3). Reverse "
         r"the existing settlement voucher first if the amount or account was wrong.",
@@ -583,16 +593,16 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # Partial credit notes per VAT code
     (
         re.compile(
-            r"^kreditnotaen krediterer ([0-9.,]+) (.+?) i mva under mva-kode (.+?), som "
-            r"overstiger gjenstående fakturert mva \(([0-9.,]+) (.+?)\) på faktura (.+?)$"
+            r"^kreditnotaen krediterer ([0-9.,]+) ([^,\s)]+) i mva under mva-kode ([^,]+), som "
+            r"overstiger gjenstående fakturert mva \(([0-9.,]+) ([^,\s)]+)\) på faktura (.+)$"
         ),
         r"The credit note credits \1 \2 in VAT under VAT code \3, which exceeds the remaining "
         r"invoiced VAT (\4 \5) on invoice \6.",
     ),
     (
         re.compile(
-            r"^kreditnotaen krediterer ([0-9.,]+) (.+?) eks\. mva under mva-kode (.+?), som "
-            r"overstiger gjenstående fakturert grunnlag \(([0-9.,]+) (.+?)\) på faktura (.+?)$"
+            r"^kreditnotaen krediterer ([0-9.,]+) ([^,\s)]+) eks\. mva under mva-kode ([^,]+), som "
+            r"overstiger gjenstående fakturert grunnlag \(([0-9.,]+) ([^,\s)]+)\) på faktura (.+)$"
         ),
         r"The credit note credits \1 \2 ex. VAT under VAT code \3, which exceeds the remaining "
         r"invoiced net amount (\4 \5) on invoice \6.",
@@ -695,11 +705,11 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^ugyldig opptjeningsår for feriepenger for (.+?)\. Velg «prior» \((\d{4}), "
-            r"trekkfritt\) eller «current» \((\d{4}), skattepliktig\)\.$"
+            r"^ugyldig opptjeningsår for feriepenger for (.+?) \(«(.+?)»\)\. Velg «prior» "
+            r"\((\d{4}), trekkfritt\) eller «current» \((\d{4}), skattepliktig\)\.$"
         ),
-        r"Invalid holiday-pay earning year for \1. Choose 'prior' (\2, tax-free) or 'current' "
-        r"(\3, taxable).",
+        r"Invalid holiday-pay earning year for \1 ('\2'). Choose 'prior' (\3, tax-free) or "
+        r"'current' (\4, taxable).",
     ),
     (
         re.compile(
@@ -711,11 +721,11 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^ugyldig opptjeningsår for feriepenger for (.+?) \(«(.+?)»\)\. Velg «prior» "
-            r"\((\d{4}), trekkfritt\) eller «current» \((\d{4}), skattepliktig\)\.$"
+            r"^ugyldig opptjeningsår for feriepenger for (.+?)\. Velg «prior» \((\d{4}), "
+            r"trekkfritt\) eller «current» \((\d{4}), skattepliktig\)\.$"
         ),
-        r"Invalid holiday-pay earning year for \1 ('\2'). Choose 'prior' (\3, tax-free) or "
-        r"'current' (\4, taxable).",
+        r"Invalid holiday-pay earning year for \1. Choose 'prior' (\2, tax-free) or 'current' "
+        r"(\3, taxable).",
     ),
     (
         re.compile(r"^feriepenger fra i fjor for (.+?) kan ikke være negativ$"),
@@ -800,25 +810,27 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # Attestering account binding & ZTL payments
     (
         re.compile(
-            r"^leverandørfaktura (.+?) ble attestert uten kontonummer og må attesteres på nytt "
-            r"med kontonummer før betaling \(regel «(.+?)»\)$"
+            r"^leverandørfaktura ((?>(?:(?! ble attestert ).)+)) ble attestert uten "
+            r"kontonummer og må attesteres på nytt med kontonummer før betaling "
+            r"\(regel «([^»]+)»\)$"
         ),
         r"Supplier invoice \1 was approved without a bank account number and must be re-approved "
         r"with the bank account number before payment (rule '\2').",
     ),
     (
         re.compile(
-            r"^kontonummeret for betaling av leverandørfaktura (.+?) stemmer ikke med det "
-            r"attesterte kontonummeret \(regel «(.+?)»\)\. Fakturaen må attesteres på nytt før "
-            r"betaling$"
+            r"^kontonummeret for betaling av leverandørfaktura "
+            r"((?>(?:(?! stemmer ikke med ).)+)) stemmer ikke med det attesterte "
+            r"kontonummeret \(regel «([^»]+)»\)\. Fakturaen må attesteres på nytt før betaling$"
         ),
         r"The payment bank account for supplier invoice \1 does not match the approved bank "
         r"account (rule '\2'). The invoice must be re-approved before payment.",
     ),
     (
         re.compile(
-            r"^kontonummeret på leverandørfaktura (.+?) stemmer ikke med det attesterte "
-            r"kontonummeret \(regel «(.+?)»\)\. Fakturaen må attesteres på nytt før betaling$"
+            r"^kontonummeret på leverandørfaktura "
+            r"((?>(?:(?! stemmer ikke med ).)+)) stemmer ikke med det attesterte "
+            r"kontonummeret \(regel «([^»]+)»\)\. Fakturaen må attesteres på nytt før betaling$"
         ),
         r"The bank account on supplier invoice \1 does not match the approved bank account "
         r"(rule '\2'). The invoice must be re-approved before payment.",
@@ -843,6 +855,22 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"The VAT payment of \1 NOK for this period has already been booked via another bank "
         r"payment. Check Bank Reconciliation or the voucher before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Forskuddstrekk for denne lønnskjøringen er allerede bokført\. "
+            r"Kontroller Bankavstemming eller lønnsoversikten før du bokfører på nytt\.$"
+        ),
+        "Tax withholding for this payroll run has already been booked. Check Bank "
+        "Reconciliation or the payroll overview before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Lønnsutbetaling for denne lønnskjøringen er allerede bokført\. "
+            r"Kontroller Bankavstemming eller lønnsoversikten før du bokfører på nytt\.$"
+        ),
+        "Salary payout for this payroll run has already been booked. Check Bank "
+        "Reconciliation or the payroll overview before booking again.",
     ),
     (
         re.compile(
@@ -884,6 +912,24 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"^ugyldig favorittlenke: (.+)$"),
         r"Invalid favorite shortcut path: \1",
+    ),
+    (
+        re.compile(
+            r"^Forskuddstrekk på ([0-9.,]+) kr overstiger gjenstående ubetalt beløp "
+            r"\(([0-9.,]+) kr\) på denne lønnskjøringen\. Kontroller Bankavstemming før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"Tax withholding of \1 NOK exceeds the remaining unpaid amount (\2 NOK) on this "
+        r"payroll run. Check Bank Reconciliation before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Lønnsutbetaling på ([0-9.,]+) kr overstiger gjenstående ubetalt beløp "
+            r"\(([0-9.,]+) kr\) på denne lønnskjøringen\. Kontroller Bankavstemming før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"Salary payout of \1 NOK exceeds the remaining unpaid amount (\2 NOK) on this "
+        r"payroll run. Check Bank Reconciliation before booking again.",
     ),
     (
         re.compile(

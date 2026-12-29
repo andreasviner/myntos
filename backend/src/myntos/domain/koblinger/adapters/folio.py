@@ -15,6 +15,7 @@ strings quantized to whole øre (``0.01``), never floats.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -39,6 +40,7 @@ from myntos.domain.koblinger.adapters.base import (
     require_non_empty,
 )
 from myntos.domain.koblinger.canonical import (
+    MAX_COMMERCE_MONEY,
     ORE,
     ZERO,
     AuthMode,
@@ -51,6 +53,7 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 
 FOLIO_API_BASE = "https://api.folio.no/v2"
 _FOLIO_ALLOWED_HOST = "api.folio.no"
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def _build_folio_url(path: str) -> str:
@@ -63,8 +66,10 @@ def _build_folio_url(path: str) -> str:
     if (
         parsed.scheme != "https"
         or (parsed.hostname or "").lower() != _FOLIO_ALLOWED_HOST
+        or parsed.port is not None
         or not parsed.path.startswith("/v2/")
         or ".." in segments
+        or "." in segments
         or parsed.username is not None
         or parsed.password is not None
     ):
@@ -90,9 +95,12 @@ def _parse_decimal(raw: Any, *, field_name: str) -> Decimal:
         dec = raw if isinstance(raw, Decimal) else Decimal(text)
     except InvalidOperation as err:
         raise ConnectorSyncError(f"Folio returnerte et ugyldig beløp for {field_name}") from err
-    if not dec.is_finite() or abs(dec.adjusted()) > 15:
+    if not dec.is_finite() or abs(dec) > MAX_COMMERCE_MONEY:
         raise ConnectorSyncError(f"Folio returnerte et ugyldig beløp for {field_name}")
-    return dec.quantize(ORE, rounding=ROUND_HALF_UP)
+    quantized = dec.quantize(ORE, rounding=ROUND_HALF_UP)
+    if abs(quantized) > MAX_COMMERCE_MONEY:
+        raise ConnectorSyncError(f"Folio returnerte et ugyldig beløp for {field_name}")
+    return quantized
 
 
 def _parse_optional_decimal(raw: Any, *, field_name: str) -> Decimal | None:
@@ -116,7 +124,7 @@ def _parse_iso_date(raw: Any) -> date | None:
 def _clean_text(raw: Any) -> str | None:
     if raw is None:
         return None
-    cleaned = " ".join(str(raw).split())
+    cleaned = " ".join(_CONTROL_CHARS_RE.sub("", str(raw)).split())
     return cleaned or None
 
 

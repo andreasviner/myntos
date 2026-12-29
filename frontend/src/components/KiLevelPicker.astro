@@ -34,6 +34,7 @@ const titleId = `${id}-niva-tittel`;
       role="radiogroup"
       aria-labelledby={titleId}
       data-ki-levels
+      data-ki-only
       hidden={!visibleByDefault}
     >
       <span class="ki-level-title" id={titleId}>KI-nivå</span>
@@ -59,7 +60,7 @@ const titleId = `${id}-niva-tittel`;
       </span>
     </div>
   ) : (
-    <div class="ki-picker" data-ki-input={id}>
+    <div class="ki-picker" data-ki-input={id} data-ki-only>
       <div
         class="ki-level"
         role="radiogroup"

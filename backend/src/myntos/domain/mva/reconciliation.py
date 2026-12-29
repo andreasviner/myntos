@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc
 from myntos.core.i18n import is_english
@@ -57,6 +58,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
+from myntos.domain.mva import settlement as settlement_module
 from myntos.domain.mva.codes import CodeKind, Meldingskategori, kind_of
 from myntos.domain.mva.errors import MeldingNotBuildableError
 from myntos.domain.mva.melding import Melding
@@ -226,38 +228,26 @@ def _previous_termin(termin: Termin) -> Termin | None:
 
 
 async def _ledger_vat_balances(
-    db: AsyncSession, company: Company, termin: Termin
+    db: AsyncSession,
+    company: Company,
+    termin: Termin,
+    *,
+    exclude_closed_omvendt: bool = False,
 ) -> tuple[Decimal, Decimal]:
-    """Non-settlement term balances on 2700 (output) and 2710/2711 (input)."""
-    rows = await db.execute(
-        select(
-            Account.account_number,
-            func.sum(TransactionLine.debit),
-            func.sum(TransactionLine.credit),
-        )
-        .join(TransactionLine, TransactionLine.account_id == Account.id)
-        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(
-            Journal.company_id == company.id,
-            Transaction.posted_at.is_not(None),
-            Transaction.gl_posting_date >= termin.start,
-            Transaction.gl_posting_date <= termin.end,
-            Account.account_number.in_((*OUTPUT_VAT_ACCOUNTS, *INPUT_VAT_ACCOUNTS)),
-            *ledger_service.not_a_settlement(),
-        )
-        .group_by(Account.account_number)
+    """Non-settlement term balances on 2700 (output) and 2710/2711 (input).
+
+    Delegates to :func:`myntos.domain.mva.service.vat_balances` so
+    ``/mva/avstemming`` and ``/mva/termin`` apply identical settlement and
+    closed-``omvendtAvgiftsplikt`` exclusions.
+    """
+    balances = await mva_service.vat_balances(
+        db,
+        company,
+        termin,
+        include_settlement=False,
+        exclude_closed_omvendt=exclude_closed_omvendt,
     )
-    output = ZERO
-    input_ = ZERO
-    for number, debit, credit in rows:
-        d = debit or ZERO
-        c = credit or ZERO
-        if number in OUTPUT_VAT_ACCOUNTS:
-            output += c - d
-        else:
-            input_ += d - c
-    return output, input_
+    return balances.output, balances.input + balances.import_input
 
 
 async def _uncoded_vat_vouchers(
@@ -277,11 +267,13 @@ async def _uncoded_vat_vouchers(
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
+                Account.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 Transaction.gl_posting_date >= termin.start,
                 Transaction.gl_posting_date <= termin.end,
                 Account.account_number.in_(accounts),
                 *ledger_service.not_a_settlement(),
+                Transaction.id.not_in(settlement_module._all_linked_settlement_vouchers(company)),
             )
             .distinct()
             .order_by(Transaction.gl_posting_date, Transaction.id)
@@ -318,32 +310,67 @@ async def _expected_not_yet_due_2740(
     *,
     today: date,
 ) -> Decimal:
-    """Unpaid 2740 balances belonging to filed returns whose payment deadline is not yet past."""
-    filed_statuses = tuple(s.value for s in FilingStatus if s.is_filed)
+    """Unpaid 2740 balances belonging to settled returns whose payment deadline is not yet past."""
+    closing_statuses = tuple(s.value for s in FilingStatus if s.closes_term)
     filings = list(
         (
             await db.scalars(
                 select(MvaFiling)
                 .where(
                     MvaFiling.company_id == company.id,
-                    MvaFiling.status.in_(filed_statuses),
+                    MvaFiling.status.in_(closing_statuses),
                 )
+                .options(selectinload(MvaFiling.elsewhere))
                 .order_by(MvaFiling.id.desc())
             )
         ).all()
     )
     if not filings:
         return ZERO
-    # Keep the latest filed return per (year, period_type, period_index, category).
-    latest_per_term: dict[tuple[int, str, int, str], MvaFiling] = {}
+    # Group all closed returns per (year, period_type, period_index, category),
+    # newest first, so a zero-VAT-diff correction (whose own settlement_transaction_pk
+    # is None) still sees the active 2740 settlement posted by an earlier filing in
+    # the same term's chain.
+    by_term: dict[tuple[int, str, int, str], list[MvaFiling]] = {}
     for filing in filings:
         key = (filing.year, filing.period_type, filing.period_index, filing.category)
-        latest_per_term.setdefault(key, filing)
+        by_term.setdefault(key, []).append(filing)
+
+    not_due_chains = [
+        chain
+        for chain in by_term.values()
+        if mva_service.termin_of_filing(chain[0]).deadline(Meldingskategori(chain[0].category))
+        >= today
+    ]
+    if not not_due_chains:
+        return ZERO
+
+    # Only terms with at least one active (non-reversed) settlement onto 2740
+    # across their closed filing chain explain an open 2740 balance.
+    linked_pks: list[int] = []
+    for chain in not_due_chains:
+        for filing in chain:
+            if filing.settlement_transaction_pk is not None:
+                linked_pks.append(filing.settlement_transaction_pk)
+            if filing.elsewhere is not None and filing.elsewhere.voucher_pk is not None:
+                linked_pks.append(filing.elsewhere.voucher_pk)
+    if not linked_pks:
+        return ZERO
+    settlement_info = await mva_service.settlement_voucher_info(db, company, linked_pks)
+
+    def _has_active_settlement(filing: MvaFiling) -> bool:
+        for pk in (
+            filing.settlement_transaction_pk,
+            filing.elsewhere.voucher_pk if filing.elsewhere is not None else None,
+        ):
+            if pk is not None:
+                info = settlement_info.get(pk)
+                if info is not None and not info.is_reversed:
+                    return True
+        return False
 
     candidates = [
-        filing
-        for filing in latest_per_term.values()
-        if mva_service.termin_of_filing(filing).deadline(Meldingskategori(filing.category)) >= today
+        chain[0] for chain in not_due_chains if any(_has_active_settlement(f) for f in chain)
     ]
     if not candidates:
         return ZERO
@@ -384,7 +411,11 @@ async def _prior_snapshots(
     snapshots: list[_TermSnapshot] = []
     for prior in candidates:
         closed = closing.get((prior.year, prior.index))
-        if closed is not None and FilingStatus(closed.status).is_filed:
+        if (
+            closed is not None
+            and closed.period_type == prior.period_type.value
+            and FilingStatus(closed.status).is_filed
+        ):
             snapshots.append(_snapshot_from_filing(prior, closed))
             continue
         try:
@@ -429,6 +460,7 @@ async def _unbooked_inbox_bills(
     count = 0
     total_gross = ZERO
     has_gross = False
+    has_non_nok = False
     refs: list[str] = []
 
     for doc in ehf_rows:
@@ -436,8 +468,12 @@ async def _unbooked_inbox_bills(
         if termin.contains(bill_date):
             count += 1
             if doc.gross_amount is not None:
-                total_gross += doc.gross_amount
-                has_gross = True
+                # Never mix foreign-currency EHF totals (e.g. EUR/USD) into a NOK sum.
+                if (doc.currency or "NOK").strip().upper() != "NOK":
+                    has_non_nok = True
+                else:
+                    total_gross += doc.gross_amount
+                    has_gross = True
             label = doc.invoice_number.strip() if doc.invoice_number else ""
             if label and len(refs) < _MAX_REFS:
                 refs.append(label)
@@ -449,7 +485,7 @@ async def _unbooked_inbox_bills(
             if len(refs) < _MAX_REFS and mail.filename:
                 refs.append(mail.filename)
 
-    return count, (total_gross if has_gross else None), refs
+    return count, (total_gross if (has_gross and not has_non_nok) else None), refs
 
 
 def _format_refs(refs: list[str], *, en: bool = False) -> str | None:
@@ -500,7 +536,10 @@ async def reconcile_term(
     else:
         account_melding = melding
 
-    utgaaende_konto, inngaaende_konto = await _ledger_vat_balances(db, company, termin)
+    is_omvendt = chosen.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    utgaaende_konto, inngaaende_konto = await _ledger_vat_balances(
+        db, company, termin, exclude_closed_omvendt=not is_omvendt
+    )
     utgaaende_melding = account_melding.booked_output_vat if account_melding is not None else ZERO
     inngaaende_melding = account_melding.booked_input_vat if account_melding is not None else ZERO
     utgaaende_diff = utgaaende_konto - utgaaende_melding
@@ -514,7 +553,6 @@ async def reconcile_term(
 
     # --- 1. Ledger vs. Melding balance check -----------------------------------------
     registered_in_termin = vatstatus.was_registered_during(company, termin.start, termin.end)
-    is_omvendt = chosen.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
     if (
         not registered_in_termin
         and not is_omvendt
@@ -697,7 +735,7 @@ async def reconcile_term(
 
     expected_open_2740 = await _expected_not_yet_due_2740(db, company, today=as_of)
     unexpected_2740 = oppgjorskonto_saldo - expected_open_2740
-    if unexpected_2740 != ZERO:
+    if oppgjorskonto_saldo != ZERO and unexpected_2740 != ZERO:
         if en:
             direction = (
                 "owed to Skatteetaten"

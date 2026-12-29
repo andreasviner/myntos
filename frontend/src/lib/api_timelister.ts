@@ -192,6 +192,7 @@ export const downloadProjectProfitabilityCsv = (
   const query = options?.activeOnly ? '?active_only=true' : '';
   return requestBlob(
     `/api/v1/companies/${companyId}/timer/prosjekter/lonnsomhet.csv${query}`,
+    { cache: 'no-store' },
   );
 };
 

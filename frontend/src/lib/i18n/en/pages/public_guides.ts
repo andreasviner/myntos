@@ -557,7 +557,6 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   // /kom-i-gang/ & /kom-i-gang/*: Migration guides
   // ===========================================================================
-  Brødsmuler: 'Breadcrumb',
   'Støttede eksportformater': 'Supported export formats',
   'Slipp eksportfilene under «Hent regnskapet fra et annet program». Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.':
     'Drop your export files under "Import your books from another program". Myntos detects the format automatically and imports accounts, counterparties, opening balances, and vouchers for each year. Tripletex printouts (PDF) and voucher archives (ZIP) attach straight to the vouchers afterwards.',
@@ -601,7 +600,6 @@ const EXACT: Record<string, string> = {
     'DNB Regnskap, SpareBank 1, Visma, Luca, and the rest.',
   'Fiken, Tripletex, Conta, PowerOffice Go m.fl. side ved side med Myntos: priser, funksjoner og forskjeller.':
     'Fiken, Tripletex, Conta, PowerOffice Go, and more side by side with Myntos: pricing, features, and differences.',
-  'Se sammenligningen': 'See the comparison',
   'Før du flytter': 'Before you switch',
   'Rekkefølgen betyr mer enn tempoet. Det som gjør en flytting vond, er nesten alltid at ett av punktene under ble gjort etter det neste.':
     'Order matters more than speed. What makes a switch painful is almost always doing one of the steps below after the next one.',
@@ -665,7 +663,6 @@ const EXACT: Record<string, string> = {
     'Payslips and submitted a-melding returns, if you have run payroll',
   'Oppbevaringsplikten er som hovedregel fem år etter regnskapsårets slutt, og den følger deg, ikke abonnementet du nettopp sa opp.':
     'The statutory retention obligation is normally five years after the end of the financial year, and it stays with you, not the subscription you just cancelled.',
-  Kilder: 'Sources',
   'Menyveiene over er hentet fra et annet program sine egne hjelpesider, kontrollert 13. august 2026. Stemmer ikke veien lenger, er kilden nærmere sannheten enn vi er.':
     'The menu paths above were taken from the respective vendor help pages, verified on 13 August 2026. If a path has changed, the source is closer to the truth than we are.',
   'Skatteetaten: SAF-T Regnskap (dokumentasjon på GitHub)':
@@ -885,8 +882,6 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   'Selvhoste hele Myntos?': 'Self-host all of Myntos?',
   'Selvhosting av Myntos: steg-for-steg-guide': 'Self-hosting Myntos: step-by-step guide',
-  'Selvhosting av Myntos: steg-for-steg-guide | Myntos':
-    'Self-hosting Myntos: step-by-step guide | Myntos',
   'Selvhost Myntos på din egen server': 'Self-host Myntos on your own server',
   'Kjør hele regnskapskjernen, dokumentarkivet, REST-API-et og Remote MCP lokalt eller på egen Linux-server med Docker Compose. Ingen skykonto, ingen e-postserver og ingen betalte tillegg kreves for å komme i gang.':
     'Run the full accounting core, document archive, REST API, and Remote MCP locally or on your own Linux server with Docker Compose. No cloud account, no mail server, and no paid add-ons are required to get started.',
@@ -947,8 +942,8 @@ const EXACT: Record<string, string> = {
     'Clone the repository onto the server or computer where you want to run Myntos.',
   'Generer konfigurasjon og krypteringsnøkler': 'Generate configuration and encryption keys',
   'Skriptet lager en minimal': 'The script creates a minimal',
-  'med eget databasepassord og tre Fernet-nøkler (brukt til 2FA, kryptering av fødselsnummer i lønn og webhooks). Det overskriver aldri en eksisterende':
-    'with a random database password and three Fernet keys (used for 2FA, encrypting national ID numbers in payroll, and webhooks). It never overwrites an existing',
+  'med eget databasepassord og seks dedikerte Fernet-nøkler (brukt til 2FA, ID-porten-tokens, kryptering av fødselsnummer i lønn, kryptert bilagsarkiv, databasefelter og webhooks). Det overskriver aldri en eksisterende':
+    'with a random database password and six dedicated Fernet keys (used for 2FA, ID-porten tokens, encrypting national ID numbers in payroll, encrypted voucher storage, database fields, and webhooks). It never overwrites an existing',
   'Bygg og start tjenestene': 'Build and start the services',
   'Dette starter PostgreSQL 17, FastAPI-backend (som kjører':
     'This starts PostgreSQL 17, the FastAPI backend (which runs',
@@ -969,28 +964,27 @@ const EXACT: Record<string, string> = {
   ') for for eksempel': ') for example',
   'mot IP-adressen til serveren din i Norge eller EØS.':
     'pointing to the IP address of your server in Norway or the EEA.',
-  'Kjør oppsettsskriptet med HTTPS-adressen': 'Run the setup script with your HTTPS URL',
+  'Start med automatisk HTTPS via Caddy': 'Start with automatic HTTPS via Caddy',
   'Når du sender inn en': 'When you pass an',
   '-adresse, setter skriptet automatisk': ' URL, the script automatically sets',
   ', riktig': ', the matching',
-  'og port': 'and port',
-  'Åpne port 443 for Caddy (eller bruk eksisterende proxy)':
-    'Open port 443 for Caddy (or use an existing reverse proxy)',
-  'Kjører Myntos direkte på serveren, fjerner du kommentartegnet foran':
-    'If Myntos owns ports 80/443 on the server, uncomment',
-  under: 'under',
-  i: 'in',
-  'og starter stakken med': 'and start the stack with',
-  'Har du allerede Caddy, Nginx eller Traefik på port 80/443? La':
-    'Already running Caddy, Nginx, or Traefik on ports 80/443? Leave',
-  'stå i': 'in',
-  ', behold': ', keep',
-  ', og send trafikken til': ', and proxy traffic to',
+  ', port': ', port',
+  '(slik at port': '(so port',
+  'åpnes uten å endre': 'opens without modifying',
+  ', og fremtidige': ', and future',
+  '-oppdateringer går uten konflikt).': ' updates apply without merge conflicts).',
+  'Direkte HTTPS på port 80 og 443': 'Direct HTTPS on ports 80 and 443',
+  'Alternativ: bak eksisterende reverse proxy': 'Alternative: behind an existing reverse proxy',
+  'Har du allerede Caddy, Nginx eller Traefik på port 80/443? Send med':
+    'Already running Caddy, Nginx, or Traefik on ports 80/443? Pass',
+  ', så binder Docker-stakken seg til': ', so the Docker stack binds to',
+  'og stoler på': 'and trusts',
+  'fra vertsmaskinens proxy:': 'from your host proxy:',
+  'Terminal (bak egen proxy)': 'Terminal (behind existing proxy)',
   'Eksisterende Caddy på vertsmaskinen': 'Existing host Caddyfile',
   'Ubuntu eller Debian med Python 3.12+,': 'Ubuntu or Debian with Python 3.12+,',
-  ', Node 22+,': ', Node 22+,',
+  ', Node 22.23.5+,': ', Node 22.23.5+,',
   ', PostgreSQL 16+ og Caddy.': ', PostgreSQL 16+, and Caddy.',
-  'PostgreSQL 16+ og Caddy.': 'PostgreSQL 16+, and Caddy.',
   'uv ↗': 'uv ↗',
   'pnpm ↗': 'pnpm ↗',
   Terminal: 'Terminal',
@@ -1019,7 +1013,6 @@ const EXACT: Record<string, string> = {
   'Selv om det innebygde KI-tillegget ikke følger med i den offentlige kjernen, har selvhostet Myntos full støtte for eksterne KI-agenter rett ut av boksen.':
     'Even though the built-in AI add-on is not part of the public core, self-hosted Myntos has full out-of-the-box support for external AI agents.',
   'Slå på API- og agenttilgang under': 'Turn on API and agent access under',
-  'Innstillinger for selskapet → Tilgang': 'Company settings → Access',
   'Lag en engangsnøkkel (': 'Create a one-time key (',
   ') eller sett opp OAuth 2.1 + PKCE under': ') or configure OAuth 2.1 + PKCE under',
   'Pek Claude, ChatGPT, Cursor eller en lokal MCP-klient mot':
@@ -1043,9 +1036,12 @@ const EXACT: Record<string, string> = {
   'Driftskonsoll (/drift/)': 'Operator console (/drift/)',
   'Oversikt over serverfeil, nettleserfeil, tilbakemeldinger og nøkkeltall uten persondata':
     'Overview of server errors, browser errors, feedback, and zero-PII metrics',
-  'Utgående e-post (SMTP)': 'Outbound email (SMTP)',
-  'Bekreftelse av e-post, glemt passord og invitasjoner sendt på e-post':
-    'Email verification, password resets, and invitations delivered by email',
+  'Konto-e-post (SMTP)': 'Account email (SMTP)',
+  'Bekreftelse av e-post, innloggingskoder, glemt passord og invitasjoner':
+    'Email verification, login codes, password resets, and invitations',
+  'Dokument-e-post (EØS)': 'Document email (EEA)',
+  'Sending av faktura, tilbud, purring og lønnsslipp på e-post (eget EØS-relé)':
+    'Sending invoices, quotes, reminders, and payslips by email (dedicated EEA relay)',
   'Objektlagring (S3 / R2)': 'Object storage (S3 / R2)',
   'Bilagsarkiv utenfor lokal disk (støtter Cloudflare R2 EU og MinIO/S3)':
     'Off-disk voucher archive (supports Cloudflare R2 EU and MinIO/S3)',
@@ -1064,7 +1060,8 @@ const EXACT: Record<string, string> = {
   'Slik slår du på /drift/ på egen server': 'How to enable /drift/ on your own server',
   'Kjør kommandoen under, legg': 'Run the command below, add',
   'inn i': 'to',
-  ', start backend på nytt og logg inn på': ', restart the backend, and sign in at',
+  ', oppdater containeren med': ', recreate the container with',
+  'og logg inn på': 'and sign in at',
   'med nøkkelen som skrives ut:': 'with the printed key:',
   'Lag driftsnøkkel': 'Generate operator key',
   'Sikkerhetskopi, oppbevaring og oppdatering': 'Backups, retention, and upgrades',
@@ -1078,9 +1075,10 @@ const EXACT: Record<string, string> = {
   'PostgreSQL inneholder bokføringen,': 'PostgreSQL holds the ledger,',
   'inneholder alle opplastede PDF-er og kvitteringsbilder, og':
     'holds every uploaded PDF and receipt image, and',
-  'inneholder Fernet-nøklene som dekrypterer 2FA-hemmeligheter og fødselsnummer i lønnsmodulen. Mister du':
-    'holds the Fernet keys that decrypt 2FA secrets and national ID numbers in payroll. If you lose',
-  ', kan ikke krypterte felter leses tilbake.': ', encrypted fields cannot be read back.',
+  'inneholder Fernet-nøklene som dekrypterer lagrede bilagsfiler, 2FA-hemmeligheter, fødselsnummer i lønn og krypterte databasefelter. Mister du':
+    'holds the Fernet keys that decrypt stored voucher files, 2FA secrets, national ID numbers in payroll, and encrypted database fields. If you lose',
+  ', kan ikke krypterte filer eller felter leses tilbake.':
+    ', encrypted files and fields cannot be read back.',
   Sikkerhetskopi: 'Backup',
   'Oppdatere til ny versjon': 'Upgrading to a new version',
   'Ta alltid en fersk databasekopi før oppgradering. Backend-containeren kjører nye Alembic-migreringer automatisk når den starter opp.':
@@ -1094,7 +1092,6 @@ const EXACT: Record<string, string> = {
     'Rather not run servers and backups yourself?',
   'Myntos på myntos.no er gratis for alltid (0 kr/mnd) med ferdig Altinn-, EHF- og KI-oppsett i Norge og EU/EØS, og du kan når som helst eksportere hele regnskapet som SAF-T eller portabel ZIP.':
     'Myntos on myntos.no is free forever (NOK 0/mo) with ready-to-use Altinn, EHF, and AI hosting in Norway and the EU/EEA, and you can export your entire books as SAF-T or portable ZIP at any time.',
-  'Opprett gratis konto': 'Create a free account',
   'Se alle funksjoner': 'See all features',
 
   // --- /ki/selvhosting/ ---
@@ -1242,15 +1239,11 @@ const EXACT: Record<string, string> = {
   'Marker teksten i boksen over for å kopiere den.': 'Select the text in the box above to copy it.',
 
   // --- PSD2 pay-per-payment pricing & paid-tier requirements (/bankpriser/, /planer/, /priser/) ---
-  'I Myntos kan du enten avstemme gratis med kontoutskrift (camt.053) og betalingsfil (pain.001) uten å betale bankens API-pakke, eller aktivere direkte PSD2-bankkobling via ZTL Payment (krever aktivt betalt abonnement, ikke prøveperiode; støtter 90 norske banker). Gjennomførte utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig når samlet beløp når 100 kr). Flere banker krever likevel egen bedriftspakke i nettbanken før PSD2-samtykke kan aktiveres, så kontroller vilkårene hos banken din.':
-    'In Myntos you can either reconcile for free using bank statements (camt.053) and payment files (pain.001) without paying the bank\'s API package, or enable direct PSD2 bank integration via ZTL Payment (requires an active paid subscription, not a free trial; supports 90 Norwegian banks). Executed outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 per domestic salary transaction, and NOK 0 international (excl. VAT, invoiced monthly once accrued fees reach NOK 100). Several banks still require a business online-banking package before PSD2 consent can be activated, so check your bank\'s terms.',
   'Direkte PSD2-bankkobling (90 norske banker; utgående betaling 2,50 kr, lønn 5,00 kr, utland 0 kr eks. mva)':
     'Direct PSD2 bank connection (90 Norwegian banks; outgoing payment NOK 2.50, payroll NOK 5.00, international NOK 0 excl. VAT)',
   'Fakturaer for KI-plan og bankbetalinger': 'Invoices for AI plan and bank payments',
   'Hele kjerneregnskapet, alle offentlige innleveringer, sending og mottak av EHF over Peppol, filbasert bankavstemming (camt.053, OCR og pain.001), KI-chat, bilagslesing, Analyse, KI-revisor og fullt API virker til 0 kr på nivået «Lite» i Norge. Direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke gratisplan eller prøveperiode). Utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva), og faktureres månedlig først når samlet påløpt beløp når 100 kr.':
     'Core accounting, all government filings, sending and receiving EHF over Peppol, file-based bank reconciliation (camt.053, OCR, and pain.001), AI chat, receipt reading, Analysis, AI auditor, and full API work for NOK 0 on the "Lite" tier in Norway. Direct PSD2 bank integration requires an active paid subscription (not the free plan or a free trial). Outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 per domestic salary transaction, and NOK 0 international (excl. VAT), invoiced monthly only once accrued fees reach NOK 100.',
-  'KI-planer og eventuelle påløpte PSD2-betalingsgebyrer (fra 100 kr eks. mva) faktureres månedlig fra Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF) når selskapet kan motta EHF og som PDF på e-post.':
-    'AI plans and any accrued PSD2 payment fees (from NOK 100 excl. VAT) are invoiced monthly by Lindeman Technologies AS under Norwegian Bookkeeping Regulation § 5-1, delivered as EHF e-invoice where supported and as PDF by email.',
   'til 0 kr. Et aktivt betalt abonnement gir større åpne modeller i Norge og EU («Medium» og «Smart»), lukket toppmodell «Ultra» i EU på':
     'for NOK 0. An active paid subscription unlocks larger open models in Norway and the EU ("Medium" and "Smart"), closed frontier model "Ultra" in the EU on',
   ', samt direkte PSD2-bankkobling via ZTL Payment (ikke inkludert i prøveperiode; utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr utland eks. mva, fakturert månedlig når samlet beløp når 100 kr), uten modelltrening eller bindingstid.':

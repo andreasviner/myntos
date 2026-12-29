@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.schedule import seconds_until_aligned_tick
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.ledger.models import Company
 from myntos.domain.webhooks.crypto import compute_signature, open_secret
 from myntos.domain.webhooks.errors import (
@@ -50,11 +51,34 @@ _TRANSIENT_HTTP_STATUSES: Final[frozenset[int]] = frozenset({408, 429})
 # Bounded delivery history retention so webhook_delivery never grows unboundedly.
 WEBHOOK_DELIVERY_RETENTION_DAYS: Final[int] = 90
 WEBHOOK_MAX_DELIVERIES_PER_ENDPOINT: Final[int] = 500
+_PRUNE_DELETE_BATCH_SIZE: Final[int] = 1000
+_MAX_PG_INT32: Final[int] = 2_147_483_647
 
 _QUEUED_SWEEP_MIN_AGE_SECONDS: Final[int] = 30
 _QUEUED_SWEEP_BATCH_LIMIT: Final[int] = 100
 _QUEUED_SWEEP_FIRST_DELAY_SECONDS: Final[float] = 10.0
 _QUEUED_SWEEP_INTERVAL_SECONDS: Final[int] = 1800
+_DELIVERY_LEASE_PREFIX: Final[str] = "in_flight:"
+_DELIVERY_LEASE_SECONDS: Final[int] = 120
+
+# Process-local lease set preventing concurrent BackgroundTasks retries and
+# periodic queued sweeps from double-sending the same delivery row.
+_IN_FLIGHT_DELIVERY_IDS: set[int] = set()
+
+
+def _format_lease_marker(now: datetime) -> str:
+    return f"{_DELIVERY_LEASE_PREFIX}{int(as_utc(now).timestamp()) + _DELIVERY_LEASE_SECONDS}"
+
+
+def _is_lease_active(error_code: str | None, now: datetime) -> bool:
+    if not error_code or not error_code.startswith(_DELIVERY_LEASE_PREFIX):
+        return False
+    raw_until = error_code[len(_DELIVERY_LEASE_PREFIX) :]
+    try:
+        lease_until = int(raw_until)
+    except ValueError:
+        return False
+    return int(as_utc(now).timestamp()) < lease_until
 
 
 def _svc_attr[T](name: str, default: T) -> T:
@@ -154,10 +178,12 @@ async def _send_webhook_http(
             resolver=resolver,
         )
     )
+    overall_deadline = max(0.1, float(cfg.webhook_timeout_seconds))
     try:
         async with (
+            asyncio.timeout(overall_deadline),
             httpx.AsyncClient(
-                timeout=cfg.webhook_timeout_seconds,
+                timeout=overall_deadline,
                 follow_redirects=False,
                 transport=effective_transport,
                 trust_env=False,
@@ -180,7 +206,7 @@ async def _send_webhook_http(
             endpoint_id,
         )
         return _HttpDeliveryOutcome("failed", None, "ssrf_blocked", None)
-    except httpx.TimeoutException:
+    except (httpx.TimeoutException, TimeoutError):
         logger.warning(
             "Outbound webhook delivery %d for company %d endpoint %d timed out",
             delivery_id,
@@ -237,29 +263,62 @@ async def deliver_record(
     calls occur.
     """
     instant = as_utc(now or utc_now())
-    delivery.attempts += 1
+    delivery_id = delivery.id
+    company_id = delivery.company_id
+    endpoint_id = endpoint.id
+    url = endpoint.url
+    secret_encrypted = endpoint.secret_encrypted
+    event_type = delivery.event_type
+    event_id = delivery.event_id
+    payload_json = delivery.payload_json
+
+    released = await release_db_before_io(db)
 
     outcome = await _send_webhook_http(
-        company_id=delivery.company_id,
-        endpoint_id=endpoint.id,
-        delivery_id=delivery.id,
-        url=endpoint.url,
-        secret_encrypted=endpoint.secret_encrypted,
-        event_type=delivery.event_type,
-        event_id=delivery.event_id,
-        payload_json=delivery.payload_json,
+        company_id=company_id,
+        endpoint_id=endpoint_id,
+        delivery_id=delivery_id,
+        url=url,
+        secret_encrypted=secret_encrypted,
+        event_type=event_type,
+        event_id=event_id,
+        payload_json=payload_json,
         instant=instant,
         transport=transport,
         resolver=resolver,
         settings=settings,
     )
-    delivery.status = outcome.status
-    delivery.http_status = outcome.http_status
-    delivery.error_code = outcome.error_code
-    if outcome.delivered_at is not None:
-        delivery.delivered_at = outcome.delivered_at
-    await db.flush()
-    return delivery
+
+    async def _finalize() -> WebhookDelivery:
+        target = delivery
+        if released:
+            reloaded = await db.scalar(
+                select(WebhookDelivery)
+                .where(
+                    WebhookDelivery.id == delivery_id,
+                    WebhookDelivery.company_id == company_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if reloaded is None:
+                if delivery in db:
+                    db.expunge(delivery)
+                raise WebhookNotFoundError("finner ikke webhook-leveringen")
+            target = reloaded
+        target.attempts += 1
+        target.status = outcome.status
+        target.http_status = outcome.http_status
+        target.error_code = outcome.error_code
+        if outcome.delivered_at is not None:
+            target.delivered_at = outcome.delivered_at
+        if released and not db.in_nested_transaction():
+            await db.commit()
+        else:
+            await db.flush()
+        return target
+
+    return await run_uninterruptible(_finalize())
 
 
 async def dispatch_event(
@@ -289,9 +348,12 @@ async def dispatch_event(
     endpoints = list(
         await db.scalars(
             select(WebhookEndpoint)
+            .join(Company, Company.id == WebhookEndpoint.company_id)
             .where(
                 WebhookEndpoint.company_id == company_id,
                 WebhookEndpoint.active.is_(True),
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
             )
             .order_by(WebhookEndpoint.id)
         )
@@ -371,15 +433,54 @@ async def send_test_ping(
     )
     db.add(delivery)
     await db.flush()
-    return await deliver_record(
-        db,
-        endpoint=endpoint,
-        delivery=delivery,
-        transport=transport,
-        resolver=resolver,
-        settings=settings,
-        now=instant,
-    )
+    # Commit the queued delivery row before outbound HTTP so deliver_record's
+    # release_db_before_io releases the DB connection before contacting the
+    # remote webhook receiver. If the caller disconnects mid-HTTP, finalize the
+    # test ping row uninterruptibly so it never remains stranded as ``queued``.
+    committed_initial = False
+    if not db.in_nested_transaction():
+        await db.commit()
+        committed_initial = True
+    delivery_id = delivery.id
+    company_id = company.id
+    try:
+        return await deliver_record(
+            db,
+            endpoint=endpoint,
+            delivery=delivery,
+            transport=transport,
+            resolver=resolver,
+            settings=settings,
+            now=instant,
+        )
+    except BaseException as exc:
+        if committed_initial and not isinstance(exc, WebhookNotFoundError):
+
+            async def _finalize_aborted_test() -> None:
+                await db.rollback()
+                row = await db.scalar(
+                    select(WebhookDelivery)
+                    .where(
+                        WebhookDelivery.id == delivery_id,
+                        WebhookDelivery.company_id == company_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if row is not None and row.status == "queued":
+                    row.status = "failed"
+                    row.error_code = "cancelled"
+                    await db.commit()
+
+            try:
+                await run_uninterruptible(_finalize_aborted_test())
+            except Exception:
+                logger.warning(
+                    "Could not finalize aborted webhook.test delivery %d",
+                    delivery_id,
+                    exc_info=True,
+                )
+        raise
 
 
 async def retry_delivery(
@@ -397,6 +498,8 @@ async def retry_delivery(
     from myntos.domain.webhooks import service as webhooks_service
 
     endpoint = await webhooks_service.get_endpoint(db, company=company, webhook_id=webhook_id)
+    if delivery_id < 1 or delivery_id > _MAX_PG_INT32:
+        raise WebhookNotFoundError("finner ikke webhook-leveringen")
     delivery = await db.scalar(
         select(WebhookDelivery).where(
             WebhookDelivery.id == delivery_id,
@@ -442,34 +545,89 @@ async def deliver_queued_by_ids(
     bounded_max = max(1, max_attempts)
     delays = WEBHOOK_RETRY_BACKOFF_SECONDS if backoff_delays is None else backoff_delays
     for delivery_id in delivery_ids:
+        if delivery_id in _IN_FLIGHT_DELIVERY_IDS:
+            continue
+        _IN_FLIGHT_DELIVERY_IDS.add(delivery_id)
         try:
             while True:
-                async with sessions() as db:
-                    delivery = await db.get(WebhookDelivery, delivery_id)
-                    if delivery is None or delivery.status == "delivered":
-                        break
-                    endpoint = await db.get(WebhookEndpoint, delivery.endpoint_id)
-                    if (
-                        endpoint is None
-                        or not endpoint.active
-                        or endpoint.company_id != delivery.company_id
-                    ):
-                        delivery.status = "failed"
-                        delivery.error_code = "endpoint_inactive"
-                        await db.commit()
-                        break
-                    if delivery.attempts >= bounded_max:
-                        if delivery.status == "queued":
+                claim_now = utc_now()
+                claimed_meta: tuple[int, int, str, bytes, str, str, str, int] | None = None
+
+                async def _claim_attempt(
+                    _delivery_id: int = delivery_id,
+                    _claim_now: datetime = claim_now,
+                ) -> tuple[int, int, str, bytes, str, str, str, int] | None:
+                    async with sessions() as db:
+                        delivery = await db.scalar(
+                            select(WebhookDelivery)
+                            .where(WebhookDelivery.id == _delivery_id)
+                            .with_for_update(skip_locked=True)
+                            .execution_options(populate_existing=True)
+                        )
+                        if delivery is None or delivery.status != "queued":
+                            return None
+                        if _is_lease_active(delivery.error_code, _claim_now):
+                            return None
+                        endpoint = await db.get(WebhookEndpoint, delivery.endpoint_id)
+                        company_open = (
+                            await db.scalar(
+                                select(Company.id).where(
+                                    Company.id == delivery.company_id,
+                                    Company.closed_at.is_(None),
+                                    Company.is_test.is_(False),
+                                )
+                            )
+                            if endpoint is not None
+                            else None
+                        )
+                        if (
+                            endpoint is None
+                            or not endpoint.active
+                            or endpoint.company_id != delivery.company_id
+                            or company_open is None
+                        ):
                             delivery.status = "failed"
+                            delivery.error_code = "endpoint_inactive"
                             await db.commit()
-                        break
-                    snap_company_id = delivery.company_id
-                    snap_endpoint_id = endpoint.id
-                    snap_url = endpoint.url
-                    snap_secret = endpoint.secret_encrypted
-                    snap_event_type = delivery.event_type
-                    snap_event_id = delivery.event_id
-                    snap_payload = delivery.payload_json
+                            return None
+                        if delivery.attempts >= bounded_max:
+                            delivery.status = "failed"
+                            if delivery.error_code and delivery.error_code.startswith(
+                                _DELIVERY_LEASE_PREFIX
+                            ):
+                                delivery.error_code = "max_attempts_reached"
+                            await db.commit()
+                            return None
+                        delivery.attempts += 1
+                        attempt_no = delivery.attempts
+                        delivery.error_code = _format_lease_marker(_claim_now)
+                        meta = (
+                            delivery.company_id,
+                            endpoint.id,
+                            endpoint.url,
+                            endpoint.secret_encrypted,
+                            delivery.event_type,
+                            delivery.event_id,
+                            delivery.payload_json,
+                            attempt_no,
+                        )
+                        await db.commit()
+                        return meta
+
+                claimed_meta = await run_uninterruptible(_claim_attempt())
+                if claimed_meta is None:
+                    break
+
+                (
+                    snap_company_id,
+                    snap_endpoint_id,
+                    snap_url,
+                    snap_secret,
+                    snap_event_type,
+                    snap_event_id,
+                    snap_payload,
+                    attempt_number,
+                ) = claimed_meta
 
                 instant = utc_now()
                 outcome = await _send_webhook_http(
@@ -485,21 +643,33 @@ async def deliver_queued_by_ids(
                     transport=transport,
                 )
 
-                will_retry = False
-                retry_index = 0
-                async with sessions() as db:
-                    row = await db.get(WebhookDelivery, delivery_id)
-                    if row is None or row.status == "delivered":
-                        break
-                    row.attempts += 1
-                    retry_index = row.attempts - 1
-                    will_retry = _is_transient_failure(outcome) and row.attempts < bounded_max
-                    row.status = "queued" if will_retry else outcome.status
-                    row.http_status = outcome.http_status
-                    row.error_code = outcome.error_code
-                    if outcome.delivered_at is not None:
-                        row.delivered_at = outcome.delivered_at
-                    await db.commit()
+                async def _record_outcome(
+                    _delivery_id: int = delivery_id,
+                    _outcome: _HttpDeliveryOutcome = outcome,
+                    _attempt_no: int = attempt_number,
+                ) -> tuple[bool, int]:
+                    async with sessions() as db:
+                        row = await db.scalar(
+                            select(WebhookDelivery)
+                            .where(WebhookDelivery.id == _delivery_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                        if row is None or row.status == "delivered":
+                            return False, 0
+                        next_retry_index = max(0, _attempt_no - 1)
+                        should_retry = (
+                            _is_transient_failure(_outcome) and row.attempts < bounded_max
+                        )
+                        row.status = "queued" if should_retry else _outcome.status
+                        row.http_status = _outcome.http_status
+                        row.error_code = _outcome.error_code
+                        if _outcome.delivered_at is not None:
+                            row.delivered_at = _outcome.delivered_at
+                        await db.commit()
+                        return should_retry, next_retry_index
+
+                will_retry, retry_index = await run_uninterruptible(_record_outcome())
 
                 if not will_retry:
                     break
@@ -509,6 +679,8 @@ async def deliver_queued_by_ids(
                         await sleep_fn(delay)
         except Exception:
             logger.exception("Background webhook delivery failed for delivery %d", delivery_id)
+        finally:
+            _IN_FLIGHT_DELIVERY_IDS.discard(delivery_id)
 
 
 async def prune_old_deliveries(
@@ -554,13 +726,15 @@ async def prune_old_deliveries(
             )
             if not overflow_ids:
                 continue
-            cap_result = await db.execute(
-                delete(WebhookDelivery).where(
-                    WebhookDelivery.id.in_(overflow_ids),
-                    WebhookDelivery.status != "queued",
+            for idx in range(0, len(overflow_ids), _PRUNE_DELETE_BATCH_SIZE):
+                batch = overflow_ids[idx : idx + _PRUNE_DELETE_BATCH_SIZE]
+                cap_result = await db.execute(
+                    delete(WebhookDelivery).where(
+                        WebhookDelivery.id.in_(batch),
+                        WebhookDelivery.status != "queued",
+                    )
                 )
-            )
-            deleted += int(cap_result.rowcount or 0)  # type: ignore[attr-defined]
+                deleted += int(cap_result.rowcount or 0)  # type: ignore[attr-defined]
     return deleted
 
 
@@ -594,12 +768,14 @@ async def schedule_event(
     )
     if not deliveries:
         return []
+    # Snapshot plain integer IDs BEFORE commit so expire_on_commit=True
+    # sessions never raise MissingGreenlet when accessing item.id after commit.
+    delivery_ids = [item.id for item in deliveries]
     # Commit before returning so BackgroundTasks (which runs before FastAPI's
     # yield-dependency teardown commits get_session) and any fast webhook
     # receiver calling back into the API immediately see both the business
     # resource and the queued delivery rows.
     await db.commit()
-    delivery_ids = [item.id for item in deliveries]
     # Lazy imports avoid circular dependency between domain and api.v1 modules.
     from myntos.api.v1.saft_innlesing import get_import_sessions
     from myntos.api.v1.webhooks import get_webhook_transport
@@ -635,19 +811,29 @@ async def sweep_queued_deliveries(
     Ignores rows younger than ``min_age_seconds`` so in-flight FastAPI
     ``BackgroundTasks`` deliveries are not double-sent.
     """
-    cutoff = as_utc(now or utc_now()) - timedelta(seconds=max(0, min_age_seconds))
+    from myntos.domain.webhooks import service as webhooks_service
+
+    instant = as_utc(now or utc_now())
+    cutoff = instant - timedelta(seconds=max(0, min_age_seconds))
     async with sessions() as db:
-        delivery_ids = list(
-            await db.scalars(
-                select(WebhookDelivery.id)
-                .where(
-                    WebhookDelivery.status == "queued",
-                    WebhookDelivery.created_at <= cutoff,
-                )
-                .order_by(WebhookDelivery.created_at.asc(), WebhookDelivery.id.asc())
-                .limit(max(1, limit))
+        stmt = (
+            select(WebhookDelivery.id, WebhookDelivery.error_code)
+            .where(
+                WebhookDelivery.status == "queued",
+                # Never replay interactive webhook.test pings in the background.
+                WebhookDelivery.event_type != webhooks_service.WEBHOOK_TEST_EVENT,
+                WebhookDelivery.created_at <= cutoff,
             )
+            .order_by(WebhookDelivery.created_at.asc(), WebhookDelivery.id.asc())
+            .limit(max(1, limit))
+            .with_for_update(skip_locked=True)
         )
+        if _IN_FLIGHT_DELIVERY_IDS:
+            stmt = stmt.where(WebhookDelivery.id.not_in(_IN_FLIGHT_DELIVERY_IDS))
+        rows = (await db.execute(stmt)).all()
+        delivery_ids = [
+            int(row_id) for row_id, err_code in rows if not _is_lease_active(err_code, instant)
+        ]
     if not delivery_ids:
         return 0
     deliver_fn = _svc_attr("deliver_queued_by_ids", deliver_queued_by_ids)

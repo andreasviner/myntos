@@ -2,11 +2,8 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DuplicateDocumentMatch } from './api';
 import {
-  duplicateRowConfirmMessage,
-  duplicateVoucherSummary,
   duplicateWarningHeading,
   groupDuplicateFiles,
-  isDuplicateWarningLine,
   sha256Hex,
 } from './bilag-duplicates';
 import { LANG_STORAGE_KEY } from './i18n';
@@ -105,57 +102,12 @@ describe('duplicate warning helpers', () => {
     delete (globalThis as unknown as { window?: unknown }).window;
   });
 
-  it('detects backend duplicate warning sentences in both nb and en (prefixed and legacy)', () => {
-    const m = match({ voucher_no: '2026-0014', journal_id: 'BET' });
-    expect(
-      isDuplicateWarningLine(
-        '«faktura.pdf» er kanskje allerede lastet opp (bilag BET 2026-0014, 11.12.2026: Strøm).',
-        [m],
-      ),
-    ).toBe(true);
-    expect(
-      isDuplicateWarningLine(
-        '"faktura.pdf" may already have been uploaded (voucher BET 2026-0014, 2026-12-11: Power).',
-        [m],
-      ),
-    ).toBe(true);
-    expect(
-      isDuplicateWarningLine(
-        '«faktura.pdf» er kanskje allerede lastet opp (bilag 2026-0014, 11.12.2026: Strøm).',
-        [m],
-      ),
-    ).toBe(true);
-    expect(
-      isDuplicateWarningLine(
-        '"faktura.pdf" may already have been uploaded (voucher 2026-0014, 2026-12-11: Power).',
-        [m],
-      ),
-    ).toBe(true);
-    expect(isDuplicateWarningLine('Selskapet er ikke mva-registrert.', [m])).toBe(false);
-  });
-
-  it('formats Norwegian and English headings, summaries, and row confirmations', () => {
-    const m = match();
+  it('formats Norwegian and English headings', () => {
     expect(duplicateWarningHeading(1)).toBe('Denne filen er kanskje allerede lastet opp');
     expect(duplicateWarningHeading(2)).toBe('Disse filene er kanskje allerede lastet opp');
-    expect(duplicateVoucherSummary(m)).toContain('Bilag BET 2026-0014');
-    expect(duplicateVoucherSummary(m)).toContain('Strømregning november');
-
-    const nbConfirm = duplicateRowConfirmMessage([
-      { file: null, filename: 'faktura.pdf', matches: [m] },
-    ]);
-    expect(nbConfirm).toContain('Denne filen er kanskje allerede lastet opp:');
-    expect(nbConfirm).toContain('«faktura.pdf»');
-    expect(nbConfirm).toContain('Vil du legge ved filen likevel?');
 
     mockLang('en');
     expect(duplicateWarningHeading(1)).toBe('This file may already have been uploaded');
     expect(duplicateWarningHeading(2)).toBe('These files may already have been uploaded');
-    expect(duplicateVoucherSummary(m)).toContain('Voucher BET 2026-0014');
-    const enConfirm = duplicateRowConfirmMessage([
-      { file: null, filename: 'faktura.pdf', matches: [m] },
-    ]);
-    expect(enConfirm).toContain('This file may already have been uploaded:');
-    expect(enConfirm).toContain('Do you want to attach the file anyway?');
   });
 });

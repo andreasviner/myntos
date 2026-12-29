@@ -14,11 +14,13 @@ from myntos.domain.attestering.models import (
     RuleDocumentKind,
     StepAction,
 )
-from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ORE, ZERO
 
 MAX_RULE_NAME = 120
+MAX_RULE_PRIORITY = 1_000_000
 MAX_NOTE = 2000
 MAX_COMMENT = 2000
+_MAX_PG_INT32 = 2_147_483_647
 
 OPEN_REQUEST_STATUSES: tuple[str, ...] = (
     RequestStatus.VENTER.value,
@@ -158,6 +160,8 @@ class RequestView:
 
 
 def _clean_name(raw: str) -> str:
+    if "\x00" in raw:
+        raise InvalidApprovalError("feltet inneholder ugyldige tegn")
     cleaned = raw.strip()
     if not cleaned:
         raise InvalidApprovalError("regelnavnet må fylles ut")
@@ -169,6 +173,8 @@ def _clean_name(raw: str) -> str:
 def _clean_optional_text(raw: str | None, *, field: str, max_len: int) -> str | None:
     if raw is None:
         return None
+    if "\x00" in raw:
+        raise InvalidApprovalError("feltet inneholder ugyldige tegn")
     cleaned = raw.strip()
     if not cleaned:
         return None
@@ -180,17 +186,25 @@ def _clean_optional_text(raw: str | None, *, field: str, max_len: int) -> str | 
 def _clean_priority(value: int) -> int:
     if value < 0:
         raise InvalidApprovalError("prioritet kan ikke være negativ")
+    if value > MAX_RULE_PRIORITY:
+        raise InvalidApprovalError(f"prioritet kan være høyst {MAX_RULE_PRIORITY}")
     return value
 
 
 def _clean_bound(value: Decimal | None, *, field: str) -> Decimal | None:
     if value is None:
         return None
+    if not value.is_finite():
+        raise InvalidApprovalError(f"{field} må være et gyldig tall")
+    if value < ZERO:
+        raise InvalidApprovalError(f"{field} kan ikke være negativt")
+    if value != ZERO and abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidApprovalError(f"{field} er for stort")
+    if value == ZERO and abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidApprovalError(f"{field} må være et gyldig tall")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidApprovalError(f"{field} kan ikke ha brøkdeler av et øre")
-    if value < ZERO:
-        raise InvalidApprovalError(f"{field} kan ikke være negativt")
     return value.quantize(ORE)
 
 

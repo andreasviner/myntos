@@ -22,6 +22,7 @@ import {
 } from './api';
 import { currentCompany, loadCompanies } from './company';
 import { countryDisplayName, populateCountrySelect } from './countries';
+import { createRequestSequence, refreshAfterWrite } from './async_guards';
 import { el, setStatus, show } from './dom';
 import { documentsButtonLabel, documentsFor, replaceFiled } from './dokumentarkiv';
 import { buildDocumentPanel } from './dokumentpanel';
@@ -67,15 +68,39 @@ export function mountParterPage(): void {
   const batchCheckBtn = el<HTMLButtonElement>('#batch-check-btn');
 
   let company: Company;
-  let mayWrite = false;
-  let canReadBooks = false;
   let currentParties: Party[] = [];
   let editingParty: Party | null = null;
+  let visiblePartyCount = 0;
+  let batchChecking = false;
   const registerResults = new Map<number, RegisterCheckItem>();
+  const orgnrCheckSeq = createRequestSequence();
+  const refreshSeq = createRequestSequence();
   // Document archive for the «Dokumenter» toggle on each party. null when
   // unavailable so the button stays hidden instead of showing a misleading empty list.
   let archiveDocs: ArchiveDocument[] | null = null;
   const openDocRows = new Set<number>();
+
+  function mayWriteCustomer(): boolean {
+    return (
+      canInCompany(company, 'customers:write') || canInCompany(company, 'ledger:write')
+    );
+  }
+
+  function mayWriteSupplier(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function mayWriteParty(party: Pick<Party, 'party_type'>): boolean {
+    return party.party_type === 'leverandor' ? mayWriteSupplier() : mayWriteCustomer();
+  }
+
+  function canReadBooks(): boolean {
+    return canInCompany(company, 'ledger:read');
+  }
+
+  function syncBatchCheckButton(): void {
+    batchCheckBtn.disabled = batchChecking || !canReadBooks() || visiblePartyCount === 0;
+  }
 
   populateCountrySelect(partyCountrySelect, 'NO');
 
@@ -107,9 +132,10 @@ export function mountParterPage(): void {
   }
   partyOrgnrInput.addEventListener('input', syncInvoiceRefBox);
 
-  function cell(value: string, className?: string): HTMLTableCellElement {
+  function cell(value: string, className?: string, noTranslate = false): HTMLTableCellElement {
     const td = document.createElement('td');
     if (className !== undefined) td.className = className;
+    if (noTranslate) td.setAttribute('data-no-translate', '');
     td.textContent = value;
     return td;
   }
@@ -144,7 +170,7 @@ export function mountParterPage(): void {
           companyId: company.id,
           filing,
           documents: documentsFor(archiveDocs ?? [], filing),
-          writable: mayWrite,
+          writable: mayWriteSupplier(),
           onChange: (docs) => {
             archiveDocs = replaceFiled(archiveDocs ?? [], filing, docs);
             button.textContent = documentsButtonLabel(docs.length);
@@ -178,6 +204,8 @@ export function mountParterPage(): void {
       el<HTMLInputElement>('#party-search').value,
       el<HTMLSelectElement>('#party-type-filter').value,
     );
+    visiblePartyCount = visible.length;
+    const readableBooks = canReadBooks();
     body.replaceChildren();
     for (const party of visible) {
       const row = document.createElement('tr');
@@ -217,6 +245,7 @@ export function mountParterPage(): void {
       }
 
       const nameTd = document.createElement('td');
+      nameTd.setAttribute('data-no-translate', '');
       nameTd.textContent = party.name;
       if (party.email) {
         const emailSub = document.createElement('span');
@@ -227,8 +256,8 @@ export function mountParterPage(): void {
 
       const regCell = document.createElement('td');
       regCell.setAttribute('data-books-only', '');
-      regCell.hidden = !canReadBooks;
-      if (canReadBooks) {
+      regCell.hidden = !readableBooks;
+      if (readableBooks) {
         const checked = registerResults.get(party.id);
         if (checked !== undefined) {
           renderRegisterDetails(regCell, checked);
@@ -246,7 +275,7 @@ export function mountParterPage(): void {
       const actionsWrap = document.createElement('div');
       actionsWrap.className = 'row-actions';
 
-      if (canReadBooks && party.orgnr !== null) {
+      if (readableBooks && party.orgnr !== null) {
         const checkBtn = document.createElement('button');
         checkBtn.type = 'button';
         checkBtn.className = 'btn-link';
@@ -259,7 +288,7 @@ export function mountParterPage(): void {
 
       const reopenDocuments = addDocumentsToggle(party, actionsWrap, row);
 
-      if (mayWrite) {
+      if (mayWriteParty(party)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn-link';
@@ -280,11 +309,11 @@ export function mountParterPage(): void {
       ].filter(Boolean);
 
       row.append(
-        cell(party.party_id),
+        cell(party.party_id, undefined, true),
         nameTd,
         type,
-        cell(party.orgnr ?? '-'),
-        cell(addressParts.join(', ') || '-'),
+        cell(party.orgnr ?? '-', undefined, true),
+        cell(addressParts.join(', ') || '-', undefined, addressParts.length > 0),
         regCell,
         actions,
       );
@@ -292,7 +321,7 @@ export function mountParterPage(): void {
       reopenDocuments();
     }
     show(el('#parties-empty'), visible.length === 0);
-    batchCheckBtn.disabled = !canReadBooks || visible.length === 0;
+    syncBatchCheckButton();
   }
 
   el<HTMLInputElement>('#party-search').addEventListener('input', () => {
@@ -303,6 +332,7 @@ export function mountParterPage(): void {
   });
 
   async function checkSingleParty(party: Party, button: HTMLButtonElement): Promise<void> {
+    if (!canReadBooks() || button.disabled) return;
     button.disabled = true;
     setStatus(registerStatus, '');
     try {
@@ -325,9 +355,18 @@ export function mountParterPage(): void {
   }
 
   async function runBatchRegisterCheck(): Promise<void> {
-    const ids = currentParties.slice(0, 50).map((party) => party.id);
+    if (!canReadBooks() || batchChecking) return;
+    const visible = filterParties(
+      currentParties,
+      el<HTMLInputElement>('#party-search').value,
+      el<HTMLSelectElement>('#party-type-filter').value,
+    );
+    const withOrgnr = visible.filter((party) => party.orgnr !== null);
+    const targetParties = (withOrgnr.length > 0 ? withOrgnr : visible).slice(0, 50);
+    const ids = targetParties.map((party) => party.id);
     if (ids.length === 0) return;
-    batchCheckBtn.disabled = true;
+    batchChecking = true;
+    syncBatchCheckButton();
     setStatus(registerStatus, '');
     try {
       const response = await checkPartiesRegisterBatch(company.id, ids, batchMedMva.checked);
@@ -371,11 +410,13 @@ export function mountParterPage(): void {
           : t('Registerkontrollen feilet.', 'Registry check failed.'),
       );
     } finally {
-      batchCheckBtn.disabled = currentParties.length === 0;
+      batchChecking = false;
+      syncBatchCheckButton();
     }
   }
 
   async function checkFormOrgnr(): Promise<void> {
+    if (!canReadBooks()) return;
     const rawOrgnr = partyOrgnrInput.value.trim();
     if (rawOrgnr === '') {
       setStatus(
@@ -389,6 +430,7 @@ export function mountParterPage(): void {
       return;
     }
     setStatus(formStatus, '');
+    const ticket = orgnrCheckSeq.next();
     orgnrCheckBtn.disabled = true;
     try {
       const isSupplier =
@@ -397,12 +439,14 @@ export function mountParterPage(): void {
         orgnr: rawOrgnr,
         med_mva: isSupplier && formMedMva.checked,
       });
+      if (!orgnrCheckSeq.isCurrent(ticket)) return;
       renderRegisterDetails(orgnrCheckResult, result);
       show(orgnrCheckResult, true);
       if (partyNameInput.value.trim() === '' && result.registered_name !== null) {
         partyNameInput.value = result.registered_name;
       }
     } catch (error: unknown) {
+      if (!orgnrCheckSeq.isCurrent(ticket)) return;
       show(orgnrCheckResult, false);
       setStatus(
         formStatus,
@@ -414,7 +458,9 @@ export function mountParterPage(): void {
             ),
       );
     } finally {
-      orgnrCheckBtn.disabled = false;
+      if (orgnrCheckSeq.isCurrent(ticket)) {
+        orgnrCheckBtn.disabled = false;
+      }
     }
   }
 
@@ -426,6 +472,9 @@ export function mountParterPage(): void {
   }
 
   function startEdit(party: Party): void {
+    if (submit.disabled || !mayWriteParty(party)) return;
+    orgnrCheckSeq.invalidate();
+    orgnrCheckBtn.disabled = false;
     editingParty = party;
     const typeLabel =
       party.party_type === 'kunde' ? t('kunde', 'customer') : t('leverandør', 'supplier');
@@ -461,6 +510,8 @@ export function mountParterPage(): void {
   }
 
   function exitEditMode(): void {
+    orgnrCheckSeq.invalidate();
+    orgnrCheckBtn.disabled = false;
     editingParty = null;
     formTitle.textContent = t('Legg til', 'Add');
     submit.textContent = t('Lagre', 'Save');
@@ -476,10 +527,12 @@ export function mountParterPage(): void {
   }
 
   async function refresh(): Promise<void> {
+    const ticket = refreshSeq.next();
     const [parties, archive] = await Promise.all([
       listParties(company.id),
-      canReadBooks ? listArchiveDocuments(company.id).catch(() => null) : Promise.resolve(null),
+      canReadBooks() ? listArchiveDocuments(company.id).catch(() => null) : Promise.resolve(null),
     ]);
+    if (!refreshSeq.isCurrent(ticket)) return;
     archiveDocs = archive;
     render(parties);
   }
@@ -499,6 +552,8 @@ export function mountParterPage(): void {
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
+    if (editingParty !== null ? !mayWriteParty(editingParty) : !mayWriteCustomer()) return;
     const name = partyNameInput.value.trim();
     if (name === '') {
       setStatus(
@@ -532,6 +587,7 @@ export function mountParterPage(): void {
       : {};
 
     submit.disabled = true;
+    cancelEditBtn.disabled = true;
     setStatus(formStatus, '');
 
     if (editingParty !== null) {
@@ -547,17 +603,16 @@ export function mountParterPage(): void {
         invoice_language: invoiceLanguage,
         ...referenceSettings,
       })
-        .then(async (updated) => {
+        .then((updated) => {
           exitEditMode();
-          setStatus(
+          return refreshAfterWrite(
+            refresh,
             formStatus,
             t(
               `${updated.name} (nr. ${updated.party_id}) er oppdatert.`,
               `${updated.name} (no. ${updated.party_id}) has been updated.`,
             ),
-            'ok',
           );
-          await refresh();
         })
         .catch((error: unknown) => {
           setStatus(
@@ -569,13 +624,15 @@ export function mountParterPage(): void {
         })
         .finally(() => {
           submit.disabled = false;
+          cancelEditBtn.disabled = false;
         });
       return;
     }
 
     const data = new FormData(form);
     void createParty(company.id, {
-      party_type: canReadBooks && data.get('party_type') === 'leverandor' ? 'leverandor' : 'kunde',
+      party_type:
+        mayWriteSupplier() && data.get('party_type') === 'leverandor' ? 'leverandor' : 'kunde',
       name,
       orgnr,
       email,
@@ -586,22 +643,23 @@ export function mountParterPage(): void {
       invoice_language: invoiceLanguage,
       ...referenceSettings,
     })
-      .then(async (party) => {
-        setStatus(
-          formStatus,
-          t(
-            `${party.name} er lagret som nr. ${party.party_id}.`,
-            `${party.name} has been saved as no. ${party.party_id}.`,
-          ),
-          'ok',
-        );
+      .then((party) => {
+        orgnrCheckSeq.invalidate();
+        orgnrCheckBtn.disabled = false;
         form.reset();
         partyEmailInput.value = '';
         populateCountrySelect(partyCountrySelect, 'NO');
         partyInvoiceLangSelect.value = '';
         resetInvoiceRefBox();
         show(orgnrCheckResult, false);
-        await refresh();
+        return refreshAfterWrite(
+          refresh,
+          formStatus,
+          t(
+            `${party.name} er lagret som nr. ${party.party_id}.`,
+            `${party.name} has been saved as no. ${party.party_id}.`,
+          ),
+        );
       })
       .catch((error: unknown) => {
         setStatus(
@@ -613,6 +671,7 @@ export function mountParterPage(): void {
       })
       .finally(() => {
         submit.disabled = false;
+        cancelEditBtn.disabled = false;
       });
   });
 
@@ -632,14 +691,12 @@ export function mountParterPage(): void {
       company = current;
 
       el('#company-name').textContent = company.name;
-      mayWrite = canInCompany(company, 'customers:write');
-      canReadBooks = canInCompany(company, 'ledger:read');
-      if (!canReadBooks) {
+      if (!canReadBooks()) {
         setTypeRadios('kunde', false);
         el<HTMLSelectElement>('#party-type-filter').value = 'kunde';
       }
-      show(el('#form-card'), mayWrite);
-      show(el('#readonly'), !mayWrite);
+      show(el('#form-card'), mayWriteCustomer());
+      show(el('#readonly'), !mayWriteCustomer());
 
       await refresh();
       el('#loading').hidden = true;

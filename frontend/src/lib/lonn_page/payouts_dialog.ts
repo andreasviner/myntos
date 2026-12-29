@@ -1,6 +1,7 @@
-import { normaliseAmount } from '../amount';
+import { normaliseAmount, parseDecimalToOreBigInt, parseOreBigInt } from '../amount';
 import { ApiError, listPayrollRuns, recordCashFlow } from '../api';
 import type { ExtendedPayrollRun } from '../api_hr';
+import { createRequestSequence } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
@@ -11,21 +12,39 @@ import {
   formatPeriodLabelEn,
   type PayrollPayoutItemPlan,
 } from '../lonn';
-import type { LonnPageContext } from './state';
+import { isIsoDateString } from './form_validation';
+import { mayWrite, type LonnPageContext } from './state';
 
 export interface PayoutsDialogController {
   openPayrollPaymentsDialog(run: ExtendedPayrollRun): void;
 }
 
 export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDialogController {
-  el<HTMLButtonElement>('#payout-dialog-close').addEventListener('click', () => {
-    ctx.payoutDialog.close();
+  const closeBtn = el<HTMLButtonElement>('#payout-dialog-close');
+  const doneBtn = el<HTMLButtonElement>('#payout-dialog-done');
+  const runsRefreshSeq = createRequestSequence();
+  let inFlightCount = 0;
+
+  function syncCloseButtons(): void {
+    const locked = inFlightCount > 0;
+    closeBtn.disabled = locked;
+    doneBtn.disabled = locked;
+  }
+
+  closeBtn.addEventListener('click', () => {
+    if (inFlightCount === 0) ctx.payoutDialog.close();
   });
-  el<HTMLButtonElement>('#payout-dialog-done').addEventListener('click', () => {
-    ctx.payoutDialog.close();
+  doneBtn.addEventListener('click', () => {
+    if (inFlightCount === 0) ctx.payoutDialog.close();
   });
   ctx.payoutDialog.addEventListener('click', (event) => {
-    if (event.target === ctx.payoutDialog) ctx.payoutDialog.close();
+    if (event.target === ctx.payoutDialog && inFlightCount === 0) ctx.payoutDialog.close();
+  });
+  ctx.payoutDialog.addEventListener('cancel', (event) => {
+    if (inFlightCount > 0) event.preventDefault();
+  });
+  ctx.payoutDialog.addEventListener('close', () => {
+    ctx.payoutItemsBox.replaceChildren();
   });
 
   function payoutItemHeading(index: number, key: PayrollPayoutItemPlan['key']): string {
@@ -76,7 +95,9 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
     return parts.join(' · ');
   }
 
-  function openPayrollPaymentsDialog(run: ExtendedPayrollRun): void {
+  function openPayrollPaymentsDialog(initialRun: ExtendedPayrollRun): void {
+    if (inFlightCount > 0 || !mayWrite(ctx)) return;
+    const run = ctx.allLoadedRuns.find((r) => r.id === initialRun.id) ?? initialRun;
     const periodTitle = t(
       `Før lønnsbetalinger · ${formatPeriodLabel(run.year, run.month)}`,
       `Record payroll payments · ${formatPeriodLabelEn(run.year, run.month)}`,
@@ -108,8 +129,10 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
       const amountInput = document.createElement('input');
       amountInput.type = 'text';
       amountInput.inputMode = 'decimal';
+      amountInput.autocomplete = 'off';
       amountInput.className = 'tabular-input';
-      amountInput.value = Number(item.remainingAmount) > 0 ? item.remainingAmount : item.runAmount;
+      amountInput.value =
+        parseOreBigInt(item.remainingAmount) > 0n ? item.remainingAmount : item.runAmount;
       amountField.append(amountInput);
 
       const descField = document.createElement('label');
@@ -117,6 +140,7 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
       descField.textContent = t('Beskrivelse', 'Description');
       const descInput = document.createElement('input');
       descInput.type = 'text';
+      descInput.autocomplete = 'off';
       descInput.maxLength = 255;
       descInput.value = t(item.defaultDescriptionNb, item.defaultDescriptionEn);
       descField.append(descInput);
@@ -145,7 +169,7 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
       if (
         item.key === 'aga' &&
         item.status !== 'paid' &&
-        Number(item.accountBalance) > Number(item.remainingAmount) + 0.005
+        parseOreBigInt(item.accountBalance) > parseOreBigInt(item.remainingAmount)
       ) {
         useBalBtn = document.createElement('button');
         useBalBtn.type = 'button';
@@ -161,14 +185,22 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
         actionRow.append(useBalBtn);
       }
 
+      let itemInFlight = false;
       approveBtn.addEventListener('click', () => {
+        if (itemInFlight || !mayWrite(ctx)) return;
         const dateVal = dateInput.value.trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) {
+        if (!isIsoDateString(dateVal)) {
           setStatus(rowStatus, t('Velg en gyldig betalingsdato.', 'Choose a valid payment date.'));
           return;
         }
         const normAmount = normaliseAmount(amountInput.value.trim(), 2);
-        if (normAmount === null || Number(normAmount) <= 0) {
+        const amountOre = normAmount === null ? null : parseDecimalToOreBigInt(normAmount);
+        if (
+          normAmount === null ||
+          normAmount.startsWith('-') ||
+          amountOre === null ||
+          amountOre <= 0n
+        ) {
           setStatus(
             rowStatus,
             t('Oppgi et gyldig beløp over 0.', 'Enter a valid amount greater than 0.'),
@@ -178,7 +210,11 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
         const descVal =
           descInput.value.trim() || t(item.defaultDescriptionNb, item.defaultDescriptionEn);
 
+        itemInFlight = true;
+        inFlightCount += 1;
+        syncCloseButtons();
         approveBtn.disabled = true;
+        if (useBalBtn !== null) useBalBtn.disabled = true;
         const idleText = approveBtn.textContent;
         approveBtn.textContent = t('Fører …', 'Recording …');
         setStatus(rowStatus, '');
@@ -209,8 +245,10 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
               'ok',
             );
             // Refresh payroll runs behind the dialog so open badges stay live.
+            const ticket = runsRefreshSeq.next();
             void listPayrollRuns(ctx.company.id)
               .then((updatedRuns) => {
+                if (!runsRefreshSeq.isCurrent(ticket)) return;
                 ctx.allLoadedRuns = updatedRuns as ExtendedPayrollRun[];
                 ctx.actions.populateRunsYearFilter(ctx.allLoadedRuns);
                 ctx.actions.renderRunsFromFilter();
@@ -221,6 +259,7 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
           })
           .catch((err: unknown) => {
             approveBtn.disabled = false;
+            if (useBalBtn !== null) useBalBtn.disabled = false;
             approveBtn.textContent = idleText;
             setStatus(
               rowStatus,
@@ -228,6 +267,11 @@ export function createPayoutsDialogController(ctx: LonnPageContext): PayoutsDial
                 ? err.message
                 : t('Klarte ikke å føre betalingen.', 'Could not record the payment.'),
             );
+          })
+          .finally(() => {
+            itemInFlight = false;
+            inFlightCount = Math.max(0, inFlightCount - 1);
+            syncCloseButtons();
           });
       });
 

@@ -23,7 +23,7 @@ corrections made for dates while the company was registered.
 
 ## Before they start
 
-- Updating VAT settings requires «Medlem», «Administrator», or «Eier».
+- Updating VAT settings requires «Administrator» or «Eier» (`organization:manage`).
 - Make sure the company's overall VAT registration toggle is accurate under
   «Innstillinger for selskapet» (`/organisasjon/#selskap`). If it is turned
   off, `/mva/` shows a red notice at the top.
@@ -49,7 +49,7 @@ corrections made for dates while the company was registered.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| Red notice «Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret» | VAT registration is currently off on company settings | Open «Selskapet» (`/organisasjon/#selskap`) and turn on VAT registration, or choose «Omvendt avgiftsplikt» on `/mva/` if you only file quarterly reverse-charge VAT |
+| Red notice «Selskapet er ikke registrert i Merverdiavgiftsregisteret. …» | VAT registration is currently off on company settings | Follow «Mva-registrering» (`/mva-registrering/`) or open «Selskapet» (`/organisasjon/#selskap`) to turn on VAT registration, or choose «Omvendt avgiftsplikt» on `/mva/` if you only file quarterly reverse-charge VAT |
 | First VAT termin starts in the middle of the year, but earlier months still appear | «Mva-registrert fra» is empty | Set «Mva-registrert fra» to the official registration date; earlier termins disappear automatically |
 | Need to book a credit note or correction for a date before deregistration | Without «Mva-registrert til og med», turning off VAT globally would hide VAT codes on historical dates | Keep «Mva-registrert til og med» set to the final registered date instead of wiping VAT history |
 

@@ -20,7 +20,7 @@ reversal net to zero, and then a corrected invoice can be registered.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The financial year of the invoice must be open.
 - **No ordinary bank/cash payments may still stand on the invoice.** If a
   bank or cash payment was already registered, reverse the payment voucher

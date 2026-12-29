@@ -26,13 +26,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import (
     ATTACH_TO_VOUCHER,
@@ -45,6 +46,7 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.core.error_messages_en import localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.avstemming import export as avstemming_export
 from myntos.domain.avstemming import service as avstemming_service
 from myntos.domain.avstemming import skatt_booking
@@ -57,6 +59,28 @@ from myntos.domain.ledger.posting import ZERO
 router = APIRouter(tags=["avstemming"])
 
 _YearQuery = Annotated[int | None, Query(ge=2000, le=2100)]
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
 
 
 # --- Reconciliation response schemas ---------------------------------------------
@@ -152,7 +176,7 @@ class PlannedTaxLineResponse(BaseModel):
     credit: Decimal
 
 
-class ForskuddsskattRequest(BaseModel):
+class ForskuddsskattRequest(_SafeRequestModel):
     income_year: int = Field(ge=2000, le=2100)
     payment_date: date
     amount: Decimal = Field(gt=Decimal("0"))
@@ -184,7 +208,7 @@ class ForskuddsskattResponse(BaseModel):
     notes: list[str]
 
 
-class SkatteoppgjorPreviewRequest(BaseModel):
+class SkatteoppgjorPreviewRequest(_SafeRequestModel):
     income_year: int = Field(ge=2000, le=2100)
     settlement_date: date
     assessed_tax: Decimal = Field(ge=Decimal("0"))
@@ -499,8 +523,9 @@ async def download_reconciliation_zip(
         orgnr=context.company.orgnr,
         vat_registered=bool(context.company.vat_registered),
     )
-    # Offload CPU-bound PDF/CSV/ZIP assembly off the event loop using plain
-    # dataclasses only (never passing AsyncSession or ORM models into threads).
+    # Release the DB connection before CPU-bound PDF/CSV/ZIP assembly on a
+    # worker thread using plain dataclasses only (no AsyncSession/ORM models).
+    await release_db_before_io(db)
     pkg = await asyncio.to_thread(
         avstemming_export.build_reconciliation_zip, report, cast(Any, company_snap)
     )

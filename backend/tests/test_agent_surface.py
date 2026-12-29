@@ -27,6 +27,7 @@ ever call it.
 
 from __future__ import annotations
 
+import ast
 import inspect
 import re
 from functools import cache
@@ -37,9 +38,13 @@ from fastapi.routing import APIRoute, iter_route_contexts
 
 from myntos.api.deps import (
     INTEGRATION_EXTENSION,
+    KEY_ALWAYS_APPROVE_EXTENSION,
     KEY_APPROVAL_LABEL_EXTENSION,
     KEY_ID_PORTEN_EXTENSION,
+    KEY_ID_PORTEN_PURPOSE_EXTENSION,
     KEY_MOTTAK_MAIL_EXTENSION,
+    KEY_POST_LABEL_EXTENSION,
+    KEY_POST_WHEN_EXTENSION,
     KEY_PREVIEW_EXTENSION,
     KEY_PSD2_EXTENSION,
     KEY_SCOPE_EXTENSION,
@@ -908,14 +913,63 @@ def test_every_route_has_decided_about_keys() -> None:
     )
 
 
+@cache
+def _api_function_references() -> dict[tuple[str, str], frozenset[str]]:
+    """Map ``(module, function_name)`` to every identifier referenced in its body."""
+    refs_by_func: dict[tuple[str, str], frozenset[str]] = {}
+    api_dir = SOURCE_DIR / "myntos" / "api"
+    for path in api_dir.rglob("*.py"):
+        rel = path.relative_to(SOURCE_DIR).with_suffix("")
+        mod = ".".join(rel.parts).removesuffix(".__init__")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            refs: set[str] = set()
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Name):
+                    refs.add(sub.id)
+                elif isinstance(sub, ast.Attribute):
+                    refs.add(sub.attr)
+            refs_by_func[(mod, node.name)] = frozenset(refs)
+    return refs_by_func
+
+
+@cache
+def _government_login_symbol_names() -> frozenset[str]:
+    """Transitive closure of API helper names that invoke ``government_login_for``."""
+    refs_by_func = _api_function_references()
+    tainted: set[str] = {"government_login_for"}
+    changed = True
+    while changed:
+        changed = False
+        for (_mod, fname), refs in refs_by_func.items():
+            if fname not in tainted and (refs & tainted):
+                tainted.add(fname)
+                changed = True
+    return frozenset(tainted)
+
+
+def _endpoint_uses_government_login(route: APIRoute) -> bool:
+    """Whether ``route.endpoint`` invokes ``government_login_for`` directly or via a helper."""
+    refs = _api_function_references().get(
+        (route.endpoint.__module__, route.endpoint.__name__), frozenset()
+    )
+    if refs & _government_login_symbol_names():
+        return True
+    return "government_login_for(" in inspect.getsource(route.endpoint)
+
+
 def test_what_goes_as_the_person_waits_for_the_person() -> None:
     """A route that spends the person's ID-porten login is a send, or closed to keys.
 
     Whatever goes to Skatteetaten or Altinn as the person waits for their yes
     every time (rule 5, key_send), so a route that opens their login and
-    declares KEY_READ or key_post would let a key act as them on its own. Read
-    off the route's source, because the login is opened by a call
-    (``government_login_for``), not by anything the schema shows.
+    declares KEY_READ or key_post would let a key act as them on its own.
+    Walks both direct ``government_login_for`` calls and API helper wrappers
+    (such as ``_call_government_login_for`` and ``_resolve_read_or_validate_auth``),
+    and enforces that every ``id_porten=True`` send also names its required
+    ``id_porten_purpose``.
     """
     # FastAPI mounts an included router lazily, so `app.routes` holds the
     # routers rather than their routes, and a plain walk of it found nothing and
@@ -926,17 +980,36 @@ def test_what_goes_as_the_person_waits_for_the_person() -> None:
         if isinstance(context.original_route, APIRoute)
     ]
     assert len(routes) > 100, "the walk no longer finds the routes; this test would pass on none"
+    id_porten_routes = [
+        (path, route) for path, route in routes if _endpoint_uses_government_login(route)
+    ]
+    assert len(id_porten_routes) >= 10, (
+        "unexpectedly few routes using government_login_for; check AST helper discovery"
+    )
     loose = sorted(
         f"{method} {path}"
-        for path, route in routes
-        if "government_login_for(" in inspect.getsource(route.endpoint)
-        and (extra := route.openapi_extra or {}).get(KEY_SCOPE_EXTENSION) is not None
-        and not (extra.get(KEY_SEND_EXTENSION) and extra.get(KEY_ID_PORTEN_EXTENSION))
+        for path, route in id_porten_routes
+        if (extra := route.openapi_extra or {}).get(KEY_SCOPE_EXTENSION) is not None
+        and not (
+            extra.get(KEY_SEND_EXTENSION)
+            and extra.get(KEY_ID_PORTEN_EXTENSION)
+            and str(extra.get(KEY_ID_PORTEN_PURPOSE_EXTENSION) or "").strip()
+        )
         for method in sorted(route.methods or ())
     )
     assert not loose, (
         "These routes send with the person's ID-porten login but a key could call them "
-        f"without the person's approval. Declare them key_send('…', id_porten=True): {loose}"
+        "without purpose-checked personal approval. Declare them "
+        f"key_send('…', id_porten=True, id_porten_purpose='…'): {loose}"
+    )
+    missing_purpose = sorted(
+        op
+        for op, operation in _schema_operations().items()
+        if operation.get(KEY_ID_PORTEN_EXTENSION) is True
+        and not str(operation.get(KEY_ID_PORTEN_PURPOSE_EXTENSION) or "").strip()
+    )
+    assert not missing_purpose, (
+        f"These id_porten=True routes omit x-myntos-key-id-porten-purpose: {missing_purpose}"
     )
 
 
@@ -946,8 +1019,8 @@ def test_no_id_porten_route_is_open_to_integrations() -> None:
     It sends without asking, which the owner allowed for invoices on Peppol
     and for nothing that goes to the state as a person. The gate refuses such
     a route even if it declared the purpose; this keeps the declaration from
-    being made at all. Both ways of seeing it: the extension, and a call that
-    opens the login.
+    being made at all. Both ways of seeing it: the extension, and any direct or
+    helper-wrapped call that opens the login.
     """
     routes = [
         (context.path, context.original_route)
@@ -965,7 +1038,7 @@ def test_no_id_porten_route_is_open_to_integrations() -> None:
         f"{method} {path}"
         for path, route in open_to_integrations
         if (route.openapi_extra or {}).get(KEY_ID_PORTEN_EXTENSION)
-        or "government_login_for(" in inspect.getsource(route.endpoint)
+        or _endpoint_uses_government_login(route)
         for method in sorted(route.methods or ())
     )
     assert not wrong, f"These go with a person's ID-porten login and must not be: {wrong}"
@@ -1128,8 +1201,7 @@ def test_every_skill_is_well_formed() -> None:
 def test_llms_txt_lists_every_skill() -> None:
     """Rule 12: ``llms.txt`` is where an agent starts; a skill it does not list is never found."""
     skills = [path.parent.name for path in _skill_files()]
-    if not skills:
-        return
+    assert skills, f"No skill files found under {SKILLS_DIR.relative_to(REPO_ROOT)}"
     assert LLMS_TXT.is_file(), f"There are skills but no {LLMS_TXT.relative_to(REPO_ROOT)}"
     index = LLMS_TXT.read_text(encoding="utf-8")
     unlisted = [name for name in skills if f"{PUBLISHED}skills/{name}.md" not in index]
@@ -1190,6 +1262,49 @@ def test_every_mottak_mail_route_says_what_it_asks() -> None:
     assert not unlabelled, (
         "These Mottatt email-read routes hold for human approval on /godkjenning/ but have no "
         f"bokmål label. Declare them with key_mottak_mail_read('…'): {unlabelled}"
+    )
+
+
+def test_every_conditional_post_route_says_what_it_asks() -> None:
+    """Every ``key_write(..., post_when_*)`` route must carry a bokmål posting approval label."""
+    unlabelled = sorted(
+        op
+        for op, operation in _schema_operations().items()
+        if operation.get(KEY_POST_WHEN_EXTENSION)
+        and not str(operation.get(KEY_POST_LABEL_EXTENSION) or "").strip()
+    )
+    assert not unlabelled, (
+        f"These routes escalate from write to post conditionally but omit post_label: {unlabelled}"
+    )
+
+
+def test_every_always_approve_and_send_route_carries_label_and_is_not_preview() -> None:
+    """Held ``key_send`` and ``always_approve=True`` routes must carry a label and never preview."""
+    ops = _schema_operations()
+    bad_send = sorted(
+        op
+        for op, operation in ops.items()
+        if operation.get(KEY_SEND_EXTENSION) is True
+        and (
+            operation.get(KEY_SCOPE_EXTENSION) != "post"
+            or operation.get(KEY_PREVIEW_EXTENSION) is True
+            or not str(operation.get(KEY_APPROVAL_LABEL_EXTENSION) or "").strip()
+        )
+    )
+    assert not bad_send, (
+        f"Malformed key_send declarations (must be post, non-preview, labelled): {bad_send}"
+    )
+    bad_always = sorted(
+        op
+        for op, operation in ops.items()
+        if operation.get(KEY_ALWAYS_APPROVE_EXTENSION) is True
+        and (
+            operation.get(KEY_PREVIEW_EXTENSION) is True
+            or not str(operation.get(KEY_APPROVAL_LABEL_EXTENSION) or "").strip()
+        )
+    )
+    assert not bad_always, (
+        f"Malformed always_approve declarations (must be non-preview and labelled): {bad_always}"
     )
 
 
@@ -1300,10 +1415,12 @@ def test_every_page_has_a_help_article() -> None:
 
 
 def test_llms_txt_lists_every_help_article() -> None:
+    help_files = _help_files()
+    assert help_files, f"No help articles found under {HELP_DIR.relative_to(REPO_ROOT)}"
     index = LLMS_TXT.read_text(encoding="utf-8")
     unlisted = [
         str(article.relative_to(HELP_DIR))
-        for article in _help_files()
+        for article in help_files
         if f"{PUBLISHED}help/{article.parent.name}/{article.name}" not in index
     ]
     assert not unlisted, f"llms.txt does not link these help articles: {unlisted}"

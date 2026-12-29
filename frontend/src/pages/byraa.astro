@@ -957,12 +957,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     AML_STATUS_META,
     CHECKLIST_KIND_LABELS,
     ENGAGEMENT_STATUS_LABELS,
+    byraaTabForHash,
     checklistProgressPercent,
+    defaultPeriodForKind,
     normalizeNokInput,
     summarizeEngagementScopes,
+    type ByraaTab,
   } from '../lib/byraa';
+  import { createRequestSequence, refreshAfterWrite, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { clearStatus, el, setStatus, show, triggerBlobDownload } from '../lib/dom';
   import { companyFileSlug, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -973,8 +977,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Faner (URL-hash-synkronisert) -------------------------------------------
 
-  type ByraaTab = 'aml' | 'oppdragsavtale' | 'sjekklister' | 'kommentarer-2fa';
-
   const byraaTabLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-byraa-tab]'));
   const byraaPanels: Record<ByraaTab, HTMLElement> = {
     aml: el<HTMLElement>('#panel-aml'),
@@ -983,58 +985,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     'kommentarer-2fa': el<HTMLElement>('#panel-kommentarer-2fa'),
   };
 
-  function byraaTabForHash(rawHash: string): ByraaTab | null {
-    const key = rawHash.replace(/^#/, '').toLowerCase();
-    switch (key) {
-      case 'aml':
-      case 'kyc':
-        return 'aml';
-      case 'oppdragsavtale':
-      case 'grfs':
-        return 'oppdragsavtale';
-      case 'sjekklister':
-      case 'kvalitetskontroll':
-        return 'sjekklister';
-      case 'kommentarer-2fa':
-      case 'bilagskommentarer':
-      case 'sikkerhet-2fa':
-      case '2fa':
-        return 'kommentarer-2fa';
-      default:
-        return null;
-    }
-  }
-
   function setByraaTab(
     tab: ByraaTab,
     options: { updateHash?: boolean; focusTab?: boolean; scrollTarget?: string } = {},
   ): void {
+    const activeTab: ByraaTab = tab === 'aml' && !mayManage() ? 'oppdragsavtale' : tab;
     for (const link of byraaTabLinks) {
-      const selected = link.dataset.byraaTab === tab;
+      const selected = link.dataset.byraaTab === activeTab;
       link.setAttribute('aria-selected', String(selected));
       link.tabIndex = selected ? 0 : -1;
     }
-    show(byraaPanels.aml, tab === 'aml');
-    show(byraaPanels.oppdragsavtale, tab === 'oppdragsavtale');
-    show(byraaPanels.sjekklister, tab === 'sjekklister');
-    show(byraaPanels['kommentarer-2fa'], tab === 'kommentarer-2fa');
+    show(byraaPanels.aml, activeTab === 'aml');
+    show(byraaPanels.oppdragsavtale, activeTab === 'oppdragsavtale');
+    show(byraaPanels.sjekklister, activeTab === 'sjekklister');
+    show(byraaPanels['kommentarer-2fa'], activeTab === 'kommentarer-2fa');
 
     if (options.updateHash === true) {
-      const nextHash = `#${tab}`;
+      const nextHash = `#${activeTab}`;
       if (window.location.hash !== nextHash) {
-        window.history.replaceState(
-          null,
-          '',
-          `${window.location.pathname}${window.location.search}${nextHash}`,
-        );
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
       }
     }
     if (options.focusTab === true) {
-      byraaTabLinks.find((link) => link.dataset.byraaTab === tab)?.focus();
+      byraaTabLinks.find((link) => link.dataset.byraaTab === activeTab)?.focus();
     }
     if (options.scrollTarget !== undefined) {
       const key = options.scrollTarget.replace(/^#/, '').toLowerCase();
-      if (key === 'sikkerhet-2fa') {
+      if (key === 'sikkerhet-2fa' || key === '2fa') {
         const target = document.getElementById('sikkerhet-2fa');
         if (target !== null && !target.hidden) {
           target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1054,17 +1031,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
 
     link.addEventListener('keydown', (event) => {
-      const index = byraaTabLinks.indexOf(link);
+      const visibleTabs = byraaTabLinks.filter((item) => !item.hidden);
+      const index = visibleTabs.indexOf(link);
       if (index === -1) return;
       let nextIndex: number | null = null;
-      if (event.key === 'ArrowRight') nextIndex = (index + 1) % byraaTabLinks.length;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % visibleTabs.length;
       else if (event.key === 'ArrowLeft')
-        nextIndex = (index - 1 + byraaTabLinks.length) % byraaTabLinks.length;
+        nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length;
       else if (event.key === 'Home') nextIndex = 0;
-      else if (event.key === 'End') nextIndex = byraaTabLinks.length - 1;
+      else if (event.key === 'End') nextIndex = visibleTabs.length - 1;
       if (nextIndex === null) return;
       event.preventDefault();
-      const targetTab = byraaTabLinks[nextIndex]?.dataset.byraaTab as ByraaTab | undefined;
+      const targetTab = visibleTabs[nextIndex]?.dataset.byraaTab as ByraaTab | undefined;
       if (targetTab !== undefined) setByraaTab(targetTab, { updateHash: true, focusTab: true });
     });
   }
@@ -1119,6 +1097,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const policySaveBtn = el<HTMLButtonElement>('#policy-save-btn');
 
   let activeCompany: Company | null = null;
+  const amlSeq = createRequestSequence();
+  const lettersSeq = createRequestSequence();
+  const checklistsSeq = createRequestSequence();
+
+  const reloadAml = () => runLatest(amlSeq, () => getAmlStatus(activeCompany!.id), renderAml, undefined, true);
+  const reloadLetters = () => runLatest(lettersSeq, () => listEngagementLetters(activeCompany!.id), renderLetters, undefined, true);
+  const reloadChecklists = () =>
+    runLatest(checklistsSeq, async () => (await listChecklists(activeCompany!.id)).checklists, renderChecklists, undefined, true);
 
   function mayWrite(): boolean {
     return canInCompany(activeCompany, 'ledger:write');
@@ -1177,7 +1163,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         main.append(title, details);
         li.append(main);
 
-        if (mayWrite()) {
+        if (mayManage()) {
           const actions = document.createElement('div');
           actions.className = 'row-actions';
           const delBtn = document.createElement('button');
@@ -1185,7 +1171,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.className = 'btn btn-ghost btn-small btn-danger';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
-            if (activeCompany === null) return;
+            if (activeCompany === null || !mayManage()) return;
             if (
               !window.confirm(
                 t(
@@ -1198,11 +1184,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             }
             delBtn.disabled = true;
             void deleteAmlCheck(activeCompany.id, item.id)
-              .then(() => getAmlStatus(activeCompany!.id))
-              .then((fresh) => {
-                renderAml(fresh);
-                setStatus(amlStatusMsg, 'Hvitvaskingskontrollen er slettet.', 'ok');
-              })
+              .then(() => refreshAfterWrite(reloadAml, amlStatusMsg, 'Hvitvaskingskontrollen er slettet.'))
               .catch((error: unknown) => {
                 setStatus(amlStatusMsg, errText(error, 'Kunne ikke slette kontrollen.'));
                 delBtn.disabled = false;
@@ -1218,7 +1200,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   amlForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (activeCompany === null) return;
+    if (activeCompany === null || !mayManage()) return;
     clearStatus(amlStatusMsg);
     amlSaveBtn.disabled = true;
     amlSaveBtn.textContent = 'Lagrer …';
@@ -1236,14 +1218,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       assessment_notes: el<HTMLTextAreaElement>('#aml-notes').value,
       next_review_due: nextDueVal || null,
     })
-      .then(() => getAmlStatus(activeCompany!.id))
-      .then((fresh) => {
-        renderAml(fresh);
-        setStatus(amlStatusMsg, 'Hvitvaskingskontrollen er lagret.', 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(amlStatusMsg, errText(error, 'Kunne ikke lagre hvitvaskingskontrollen.'));
-      })
+      .then(() => refreshAfterWrite(reloadAml, amlStatusMsg, 'Hvitvaskingskontrollen er lagret.'))
+      .catch((error: unknown) => setStatus(amlStatusMsg, errText(error, 'Kunne ikke lagre hvitvaskingskontrollen.')))
       .finally(() => {
         amlSaveBtn.disabled = false;
         amlSaveBtn.textContent = 'Lagre hvitvaskingskontroll';
@@ -1260,6 +1236,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const main = document.createElement('div');
         main.className = 'row-main';
         const title = document.createElement('strong');
+        title.setAttribute('data-no-translate', '');
         title.textContent = `${letter.firm_name} (${orgnummer(letter.firm_orgnr)}) – ${ENGAGEMENT_STATUS_LABELS[letter.status]}`;
 
         const meta = document.createElement('span');
@@ -1284,17 +1261,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           pdfBtn.disabled = true;
           pdfBtn.textContent = 'Lager PDF …';
           void downloadEngagementLetterPdf(activeCompany.id, letter.id)
-            .then((blob) => {
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement('a');
-              link.href = url;
-              link.download = `oppdragsavtale-${companyFileSlug(activeCompany!)}-${letter.id}.pdf`;
-              link.click();
-              window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-            })
-            .catch((error: unknown) => {
-              setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke laste ned PDF.'));
-            })
+            .then((blob) => triggerBlobDownload(blob, `oppdragsavtale-${companyFileSlug(activeCompany!)}-${letter.id}.pdf`, 5000))
+            .catch((error: unknown) => setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke laste ned PDF.')))
             .finally(() => {
               pdfBtn.disabled = false;
               pdfBtn.textContent = 'Last ned PDF (A4)';
@@ -1311,11 +1279,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             if (activeCompany === null) return;
             signBtn.disabled = true;
             void updateEngagementLetter(activeCompany.id, letter.id, { status: 'signert' })
-              .then(() => listEngagementLetters(activeCompany!.id))
-              .then((fresh) => {
-                renderLetters(fresh);
-                setStatus(avtaleStatusMsg, 'Oppdragsavtalen er markert som signert.', 'ok');
-              })
+              .then(() => refreshAfterWrite(reloadLetters, avtaleStatusMsg, 'Oppdragsavtalen er markert som signert.'))
               .catch((error: unknown) => {
                 setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke oppdatere status.'));
                 signBtn.disabled = false;
@@ -1343,11 +1307,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             }
             delBtn.disabled = true;
             void deleteEngagementLetter(activeCompany.id, letter.id)
-              .then(() => listEngagementLetters(activeCompany!.id))
-              .then((fresh) => {
-                renderLetters(fresh);
-                setStatus(avtaleStatusMsg, 'Oppdragsavtalen er slettet.', 'ok');
-              })
+              .then(() => refreshAfterWrite(reloadLetters, avtaleStatusMsg, 'Oppdragsavtalen er slettet.'))
               .catch((error: unknown) => {
                 setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke slette oppdragsavtalen.'));
                 delBtn.disabled = false;
@@ -1396,14 +1356,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       status: el<HTMLSelectElement>('#avtale-status').value as EngagementStatus,
       notes: el<HTMLInputElement>('#avtale-notes').value,
     })
-      .then(() => listEngagementLetters(activeCompany!.id))
-      .then((fresh) => {
-        renderLetters(fresh);
-        setStatus(avtaleStatusMsg, 'Oppdragsavtalen er opprettet og klar for PDF-nedlasting.', 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke opprette oppdragsavtalen.'));
-      })
+      .then(() => refreshAfterWrite(reloadLetters, avtaleStatusMsg, 'Oppdragsavtalen er opprettet og klar for PDF-nedlasting.'))
+      .catch((error: unknown) => setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke opprette oppdragsavtalen.')))
       .finally(() => {
         avtaleSaveBtn.disabled = false;
         avtaleSaveBtn.textContent = 'Opprett oppdragsavtale';
@@ -1423,6 +1377,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         head.className = 'chk-head';
         const headingWrap = document.createElement('div');
         const h3 = document.createElement('h3');
+        h3.setAttribute('data-no-translate', '');
         h3.textContent = chk.title;
         const meta = document.createElement('p');
         meta.className = 'meta-text';
@@ -1457,18 +1412,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           box.addEventListener('change', () => {
             if (activeCompany === null) return;
             box.disabled = true;
-            void updateChecklistItem(activeCompany.id, chk.id, item.id, {
-              completed: box.checked,
-            })
-              .then(() => listChecklists(activeCompany!.id))
-              .then((fresh) => renderChecklists(fresh.checklists))
+            void updateChecklistItem(activeCompany.id, chk.id, item.id, { completed: box.checked })
+              .then(() => refreshAfterWrite(reloadChecklists, chkStatusMsg, t('Sjekklistepunktet er oppdatert.', 'Checklist item updated.')))
               .catch((error: unknown) => {
                 setStatus(chkStatusMsg, errText(error, 'Kunne ikke oppdatere sjekklistepunkt.'));
                 box.checked = !box.checked;
+              })
+              .finally(() => {
                 box.disabled = false;
               });
           });
           const text = document.createElement('span');
+          text.setAttribute('data-no-translate', '');
           text.textContent = item.title;
           if (item.completed) text.className = 'chk-done';
           label.append(box, text);
@@ -1484,8 +1439,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               if (activeCompany === null) return;
               rmItem.disabled = true;
               void deleteChecklistItem(activeCompany.id, chk.id, item.id)
-                .then(() => listChecklists(activeCompany!.id))
-                .then((fresh) => renderChecklists(fresh.checklists))
+                .then(() => refreshAfterWrite(reloadChecklists, chkStatusMsg, t('Kontrollpunktet er slettet.', 'Checklist item deleted.')))
                 .catch((error: unknown) => {
                   setStatus(chkStatusMsg, errText(error, 'Kunne ikke slette punktet.'));
                   rmItem.disabled = false;
@@ -1501,9 +1455,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (mayWrite()) {
           const addForm = document.createElement('form');
           addForm.className = 'chk-add-form';
+          addForm.noValidate = true;
           const addInput = document.createElement('input');
           addInput.type = 'text';
           addInput.placeholder = 'Legg til nytt kontrollpunkt …';
+          addInput.setAttribute('aria-label', t('Nytt kontrollpunkt', 'New checklist item'));
           addInput.maxLength = 240;
           const addBtn = document.createElement('button');
           addBtn.type = 'submit';
@@ -1515,10 +1471,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             if (activeCompany === null || !addInput.value.trim()) return;
             addBtn.disabled = true;
             void addChecklistItem(activeCompany.id, chk.id, { title: addInput.value.trim() })
-              .then(() => listChecklists(activeCompany!.id))
-              .then((fresh) => renderChecklists(fresh.checklists))
+              .then(() => {
+                addInput.value = '';
+                return refreshAfterWrite(reloadChecklists, chkStatusMsg, t('Kontrollpunktet er lagt til.', 'Checklist item added.'));
+              })
               .catch((error: unknown) => {
                 setStatus(chkStatusMsg, errText(error, 'Kunne ikke legge til punktet.'));
+              })
+              .finally(() => {
                 addBtn.disabled = false;
               });
           });
@@ -1541,11 +1501,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             }
             delChk.disabled = true;
             void deleteChecklist(activeCompany.id, chk.id)
-              .then(() => listChecklists(activeCompany!.id))
-              .then((fresh) => {
-                renderChecklists(fresh.checklists);
-                setStatus(chkStatusMsg, 'Sjekklisten er slettet.', 'ok');
-              })
+              .then(() => refreshAfterWrite(reloadChecklists, chkStatusMsg, 'Sjekklisten er slettet.'))
               .catch((error: unknown) => {
                 setStatus(chkStatusMsg, errText(error, 'Kunne ikke slette sjekklisten.'));
                 delChk.disabled = false;
@@ -1560,16 +1516,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
-  function defaultPeriodForKind(kind: ChecklistKind): string {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const termin = Math.ceil((now.getMonth() + 1) / 2);
-    if (kind === 'mva') return `${y}-T${termin}`;
-    if (kind === 'arsoppgjor') return `Årsoppgjør ${y}`;
-    return `${y}-${m}`;
-  }
-
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-quick-tpl]')) {
     btn.addEventListener('click', () => {
       if (activeCompany === null) return;
@@ -1581,14 +1527,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         period_label: defaultPeriodForKind(kind),
         use_template: true,
       })
-        .then(() => listChecklists(activeCompany!.id))
-        .then((fresh) => {
-          renderChecklists(fresh.checklists);
-          setStatus(chkStatusMsg, 'Ny kvalitetskontroll-sjekkliste er opprettet fra mal.', 'ok');
-        })
-        .catch((error: unknown) => {
-          setStatus(chkStatusMsg, errText(error, 'Kunne ikke opprette sjekklisten.'));
-        })
+        .then(() => refreshAfterWrite(reloadChecklists, chkStatusMsg, 'Ny kvalitetskontroll-sjekkliste er opprettet fra mal.'))
+        .catch((error: unknown) => setStatus(chkStatusMsg, errText(error, 'Kunne ikke opprette sjekklisten.')))
         .finally(() => {
           btn.disabled = false;
         });
@@ -1612,15 +1552,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       due_date: dueVal || null,
       use_template: kind !== 'egendefinert',
     })
-      .then(() => listChecklists(activeCompany!.id))
-      .then((fresh) => {
-        renderChecklists(fresh.checklists);
+      .then(() => {
         el<HTMLInputElement>('#chk-title').value = '';
-        setStatus(chkStatusMsg, 'Sjekklisten er opprettet.', 'ok');
+        return refreshAfterWrite(reloadChecklists, chkStatusMsg, 'Sjekklisten er opprettet.');
       })
-      .catch((error: unknown) => {
-        setStatus(chkStatusMsg, errText(error, 'Kunne ikke opprette sjekklisten.'));
-      })
+      .catch((error: unknown) => setStatus(chkStatusMsg, errText(error, 'Kunne ikke opprette sjekklisten.')))
       .finally(() => {
         chkCreateBtn.disabled = false;
       });
@@ -1631,6 +1567,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function populateVoucherSelect(entries: CashFlowEntry[]): void {
     commentVoucherSelect.replaceChildren();
     if (entries.length === 0) {
+      commentVoucherSelect.removeAttribute('data-no-translate');
       const opt = document.createElement('option');
       opt.value = '';
       opt.textContent = 'Ingen bokførte bilag ennå';
@@ -1638,6 +1575,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       commentSubmitBtn.disabled = true;
       return;
     }
+    commentVoucherSelect.setAttribute('data-no-translate', '');
     commentSubmitBtn.disabled = false;
     for (const entry of entries) {
       const opt = document.createElement('option');
@@ -1657,6 +1595,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const title = document.createElement('strong');
         title.textContent = `Bilag ${comment.voucher_no} (${isoDate(comment.voucher_date)}) – ${comment.resolved ? 'Avklart' : 'Uavklart'}`;
         const body = document.createElement('span');
+        body.setAttribute('data-no-translate', '');
         body.textContent = comment.body;
         const meta = document.createElement('span');
         meta.className = 'row-meta';
@@ -1679,12 +1618,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           toggleBtn.addEventListener('click', () => {
             if (activeCompany === null) return;
             toggleBtn.disabled = true;
-            void updateVoucherComment(activeCompany.id, comment.id, {
-              resolved: !comment.resolved,
-            })
-              .then(() => reloadComments())
+            void updateVoucherComment(activeCompany.id, comment.id, { resolved: !comment.resolved })
+              .then(() => refreshAfterWrite(() => reloadComments(true), commentStatusMsg, comment.resolved ? t('Kommentaren er gjenåpnet.', 'Comment reopened.') : t('Kommentaren er markert som avklart.', 'Comment marked as resolved.')))
               .catch((error: unknown) => {
                 setStatus(commentStatusMsg, errText(error, 'Kunne ikke oppdatere kommentaren.'));
+              })
+              .finally(() => {
                 toggleBtn.disabled = false;
               });
           });
@@ -1694,19 +1633,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
             if (activeCompany === null) return;
-            if (
-              !window.confirm(
-                t(
-                  `Slette bilagskommentaren på bilag ${comment.voucher_no}?`,
-                  `Delete the voucher comment on voucher ${comment.voucher_no}?`,
-                ),
-              )
-            ) {
-              return;
-            }
+            if (!window.confirm(t(`Slette bilagskommentaren på bilag ${comment.voucher_no}?`, `Delete the voucher comment on voucher ${comment.voucher_no}?`))) return;
             delBtn.disabled = true;
             void deleteVoucherComment(activeCompany.id, comment.id)
-              .then(() => reloadComments())
+              .then(() => refreshAfterWrite(() => reloadComments(true), commentStatusMsg, t('Bilagskommentaren er slettet.', 'Voucher comment deleted.')))
               .catch((error: unknown) => {
                 setStatus(commentStatusMsg, errText(error, 'Kunne ikke slette kommentaren.'));
                 delBtn.disabled = false;
@@ -1720,19 +1650,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
-  async function reloadComments(): Promise<void> {
+  const commentsSeq = createRequestSequence();
+
+  async function reloadComments(throwOnError = false): Promise<void> {
     if (activeCompany === null) return;
-    const rows = await listVoucherComments(activeCompany.id, {
-      unresolved_only: commentUnresolvedToggle.checked,
-    });
-    renderComments(rows);
+    const companyId = activeCompany.id;
+    const unresolvedOnly = commentUnresolvedToggle.checked;
+    await runLatest(
+      commentsSeq,
+      () => listVoucherComments(companyId, { unresolved_only: unresolvedOnly }),
+      renderComments,
+      (error) => setStatus(commentStatusMsg, errText(error, 'Kunne ikke laste bilagskommentarer.')),
+      throwOnError,
+    );
   }
 
-  commentUnresolvedToggle.addEventListener('change', () => {
-    void reloadComments().catch((error: unknown) => {
-      setStatus(commentStatusMsg, errText(error, 'Kunne ikke laste bilagskommentarer.'));
-    });
-  });
+  commentUnresolvedToggle.addEventListener('change', () => void reloadComments());
 
   commentForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1750,14 +1683,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     commentSubmitBtn.disabled = true;
     void createVoucherComment(activeCompany.id, { transaction_pk: txPk, body })
-      .then(() => reloadComments())
       .then(() => {
         commentBodyInput.value = '';
-        setStatus(commentStatusMsg, 'Bilagskommentaren er lagret.', 'ok');
+        return refreshAfterWrite(() => reloadComments(true), commentStatusMsg, 'Bilagskommentaren er lagret.');
       })
-      .catch((error: unknown) => {
-        setStatus(commentStatusMsg, errText(error, 'Kunne ikke lagre bilagskommentaren.'));
-      })
+      .catch((error: unknown) => setStatus(commentStatusMsg, errText(error, 'Kunne ikke lagre bilagskommentaren.')))
       .finally(() => {
         commentSubmitBtn.disabled = false;
       });
@@ -1845,15 +1775,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el<HTMLInputElement>('#avtale-effective-from').value = todayIso();
       el<HTMLInputElement>('#chk-period').value = defaultPeriodForKind('maaned');
 
-      show(amlForm, mayWrite());
+      const canManage = mayManage();
+      show(el<HTMLElement>('#tab-aml'), canManage);
+      show(amlForm, canManage);
       show(avtaleForm, mayWrite());
       show(chkStarterRow, mayWrite());
       show(chkForm, mayWrite());
       show(commentForm, mayWrite());
-      show(policyForm, mayManage());
+      show(policyForm, canManage);
 
       const [aml, letters, checklistsRes, comments, policy, vouchers] = await Promise.all([
-        getAmlStatus(company.id),
+        canManage ? getAmlStatus(company.id) : Promise.resolve(null),
         listEngagementLetters(company.id),
         listChecklists(company.id),
         listVoucherComments(company.id),
@@ -1861,18 +1793,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         listCashFlow(company.id, 50),
       ]);
 
-      renderAml(aml);
+      if (aml !== null) renderAml(aml);
       renderLetters(letters);
       renderChecklists(checklistsRes.checklists);
       populateVoucherSelect(vouchers);
       renderComments(comments);
       renderPolicy(policy);
 
-      const initialTab = byraaTabForHash(window.location.hash) ?? 'aml';
+      const initialTab = byraaTabForHash(window.location.hash) ?? (canManage ? 'aml' : 'oppdragsavtale');
       setByraaTab(initialTab);
       show(loadingBox, false);
       show(workspace, true);
-      if (window.location.hash.toLowerCase() === '#sikkerhet-2fa') {
+      if (window.location.hash.toLowerCase() === '#sikkerhet-2fa' || window.location.hash.toLowerCase() === '#2fa') {
         el('#sikkerhet-2fa').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     } catch (error: unknown) {

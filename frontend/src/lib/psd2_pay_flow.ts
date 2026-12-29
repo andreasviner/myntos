@@ -17,8 +17,6 @@
  */
 
 export type {
-  ApprovalBatchGroups,
-  EstimatedPsd2Fee,
   OpenPsd2PayDialogOptions,
   Psd2EntryGateOptions,
   Psd2PaymentReadiness,
@@ -29,11 +27,11 @@ export type {
   Psd2SupplierInvoiceSummary,
 } from './psd2_pay/helpers';
 export {
-  ACTIVE_PSD2_CONSENT_STATUSES,
   buildPsd2FeeConfirmMessage,
   buildPsd2FeeScheduleLine,
   defaultDueDateIso,
   defaultSupplierFallbackMessage,
+  earliestCrossBorderQuoteExpiry,
   estimatePsd2TargetFee,
   filterActivePsd2Accounts,
   formatConnectedAccountOption,
@@ -50,7 +48,6 @@ export {
   PSD2_FEE_AGREEMENT_HREF,
   rememberPsd2FeeConfirmHidden,
   safeQrImageSrc,
-  todayLocalIso,
 } from './psd2_pay/helpers';
 export {
   buildPsd2WorkflowCallbackUrl,

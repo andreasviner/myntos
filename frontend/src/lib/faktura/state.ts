@@ -138,7 +138,6 @@ export interface FakturaState {
   recurringTemplates: RecurringInvoice[];
   editingRecurringId: number | null;
   pendingRecurringHandoff: Extract<KiHandoff, { kind: 'fast_faktura_fyll' }> | null;
-  currentLogoUrl: string | null;
   currentLogoDataUrl: string | null;
   currentSeries: InvoiceNumberSeries | null;
   settingsKidController: KidSettingsController | null;
@@ -176,7 +175,7 @@ export interface FakturaActions {
   closeWriteOff: () => void;
   copyFromDocument: (item: Faktura, trigger: HTMLButtonElement, statusTarget: HTMLElement) => Promise<void>;
   defaultTaxCode: () => string;
-  discard: (item: Faktura) => Promise<void>;
+  discard: (item: Faktura, trigger?: HTMLButtonElement) => Promise<void>;
   efakturaNote: (state: PeppolStanding | null) => string;
   focusActivePanel: (docId: number, panel: HTMLElement, wasCompact: boolean) => void;
   invoiceVatActive: () => boolean;
@@ -215,7 +214,7 @@ export interface FakturaActions {
   renderKid: () => void;
   renderKontoer: () => void;
   renderProductPickers: () => void;
-  renderReadOnlyAttachmentList: (target: HTMLUListElement, doc: Faktura, items: InvoiceAttachmentSummary[], onDelete?: (att: InvoiceAttachmentSummary) => void) => void;
+  renderReadOnlyAttachmentList: (target: HTMLUListElement, doc: Faktura, items: InvoiceAttachmentSummary[], onDelete?: (att: InvoiceAttachmentSummary) => void, statusTarget?: HTMLElement | null) => void;
   renderReview: (saved: Faktura, violations: Violation[], options?: { fromKi?: boolean }) => void;
   renderSeriesKidSummary: () => void;
   renderSetupCard: () => void;
@@ -332,7 +331,6 @@ export function createFakturaState(): FakturaState {
     recurringTemplates: [],
     editingRecurringId: null,
     pendingRecurringHandoff: null,
-    currentLogoUrl: null,
     currentLogoDataUrl: null,
     currentSeries: null,
     settingsKidController: null,

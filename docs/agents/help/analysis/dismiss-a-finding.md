@@ -21,9 +21,9 @@ later KI-revisor reviews. Nothing in the books is changed.
 
 ## Before they start
 
-A role that may write in the books («Eier», «Administrator» or «Medlem»).
-«Leser» sees the findings but not the buttons. They should be sure it is
-right: a dismissed finding does not come back by itself.
+A role that may write in the books («Eier», «Administrator», «Regnskapsfører»
+or «Medlem»). «Leser» and «Revisor» see the findings but not the buttons. They
+should be sure it is right: a dismissed finding does not come back by itself.
 
 ## Steps
 

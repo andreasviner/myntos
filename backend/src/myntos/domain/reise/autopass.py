@@ -22,14 +22,26 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from myntos.domain.firmakort.parsers import (
+    csv_cell as _cell,
+)
+from myntos.domain.firmakort.parsers import (
+    detect_csv_delimiter,
+)
+from myntos.domain.firmakort.parsers import (
+    pick_csv_col as _pick_col,
+)
 from myntos.domain.reise.errors import InvalidTravelClaimError
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
 MAX_AUTOPASS_CSV_BYTES = 5 * 1024 * 1024
 MAX_AUTOPASS_CSV_ROWS = 5_000
+MAX_AUTOPASS_CSV_COLUMNS = 200
 
 _SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
+_LINE_BREAK_OR_TAB = re.compile(r"\r\n|[\n\r\t\x0b\x0c\u0085\u2028\u2029]")
+_CTRL_AND_BIDI_RE = re.compile(r"[\x00-\x08\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 _MAX_AMOUNT_TEXT_LEN = 64
 _CURRENCY_PREFIX = re.compile(r"^(?:NOK|KR\.?)\s*", re.IGNORECASE)
 _CURRENCY_SUFFIX = re.compile(r"(?:NOK|KR\.?)$", re.IGNORECASE)
@@ -158,16 +170,16 @@ def _decode(content: bytes) -> str:
     raise InvalidTravelClaimError("Kunne ikke lese tegnsettet i AutoPASS-filen")
 
 
-def _detect_delimiter(line: str) -> str:
-    candidates = [";", ",", "\t"]
-    counts = {sep: line.count(sep) for sep in candidates}
-    best = max(candidates, key=lambda sep: counts[sep])
-    return best if counts[best] > 0 else ";"
-
-
 def _looks_like_header(cells: list[str]) -> bool:
     norm = {_normalise_header(c) for c in cells if c.strip()}
     return any(h in norm for h in _DATE_HEADERS) and any(h in norm for h in _AMOUNT_HEADERS)
+
+
+def _clean_text_cell(raw: str) -> str:
+    """Strip XML-illegal control/bidi chars and collapse embedded whitespace."""
+    cleaned = _LINE_BREAK_OR_TAB.sub(" ", raw)
+    cleaned = _CTRL_AND_BIDI_RE.sub("", cleaned)
+    return _SPACE_CHARS.sub(" ", cleaned).strip()
 
 
 def _find_header(text: str) -> tuple[list[str], list[list[str]]]:
@@ -175,25 +187,72 @@ def _find_header(text: str) -> tuple[list[str], list[list[str]]]:
         raise InvalidTravelClaimError(
             "AutoPASS CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
         )
-    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
-    if len(raw_lines) < 2:
+    stream = io.StringIO(text)
+    header: list[str] | None = None
+    chosen_sep = ";"
+    non_empty_seen = 0
+
+    # Inspect at most 12 non-empty preamble lines one line at a time so a 5 MB
+    # file is never parsed 12 times in full while locating the header row.
+    while non_empty_seen < 12:
+        raw_line = stream.readline()
+        if not raw_line:
+            break
+        if not raw_line.strip():
+            continue
+        non_empty_seen += 1
+        sep = detect_csv_delimiter(raw_line)
+        try:
+            candidate_rows = list(csv.reader(io.StringIO(raw_line), delimiter=sep))
+        except csv.Error:
+            continue
+        if not candidate_rows:
+            continue
+        candidate = candidate_rows[0]
+        if len(candidate) > MAX_AUTOPASS_CSV_COLUMNS:
+            raise InvalidTravelClaimError(
+                f"AutoPASS CSV-filen har for mange kolonner (maks {MAX_AUTOPASS_CSV_COLUMNS})"
+            )
+        if _looks_like_header(candidate):
+            header = candidate
+            chosen_sep = sep
+            break
+
+    if non_empty_seen == 0:
         raise InvalidTravelClaimError(
             "AutoPASS CSV-filen må ha overskriftsrad og minst en passeringslinje"
         )
-    for idx in range(min(12, len(raw_lines))):
-        sep = _detect_delimiter(raw_lines[idx])
-        try:
-            rows = list(csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep))
-        except csv.Error as error:
+    if header is None:
+        if non_empty_seen < 2:
             raise InvalidTravelClaimError(
-                "AutoPASS CSV-filen er skadet eller har ugyldige anførselstegn"
-            ) from error
-        if rows and _looks_like_header(rows[0]):
-            return rows[0], rows[1:]
-    raise InvalidTravelClaimError(
-        "Fant ikke gjenkjennbare AutoPASS-/bompengekolonner for dato og beløp i CSV-filen "
-        "(for eksempel Passeringstidspunkt/Dato, Bomstasjon og Beløp)"
-    )
+                "AutoPASS CSV-filen må ha overskriftsrad og minst en passeringslinje"
+            )
+        raise InvalidTravelClaimError(
+            "Fant ikke gjenkjennbare AutoPASS-/bompengekolonner for dato og beløp i CSV-filen "
+            "(for eksempel Passeringstidspunkt/Dato, Bomstasjon og Beløp)"
+        )
+
+    rows: list[list[str]] = []
+    try:
+        for row in csv.reader(stream, delimiter=chosen_sep):
+            if not row or not any(c.strip() for c in row):
+                continue
+            if len(rows) >= MAX_AUTOPASS_CSV_ROWS:
+                raise InvalidTravelClaimError(
+                    f"AutoPASS CSV-filen inneholder mer enn {MAX_AUTOPASS_CSV_ROWS} rader. "
+                    "Del opp filen i mindre perioder før import"
+                )
+            rows.append(row)
+    except csv.Error as error:
+        raise InvalidTravelClaimError(
+            "AutoPASS CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
+
+    if not rows:
+        raise InvalidTravelClaimError(
+            "AutoPASS CSV-filen må ha overskriftsrad og minst en passeringslinje"
+        )
+    return header, rows
 
 
 def _parse_date(raw: str) -> date | None:
@@ -264,19 +323,6 @@ def _parse_amount(raw: str) -> Decimal | None:
         return None
 
 
-def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
-    for name in candidates:
-        if name in header_index:
-            return header_index[name]
-    return None
-
-
-def _cell(row: list[str], idx: int | None) -> str:
-    if idx is None or idx >= len(row):
-        return ""
-    return row[idx].strip()
-
-
 def parse_autopass_csv(content: bytes) -> ParsedAutopassStatement:
     """Parse an AutoPASS / Fremtind / Flyt / bompenger CSV file into toll/ferry outlays."""
     text = _decode(content)
@@ -314,16 +360,17 @@ def parse_autopass_csv(content: bytes) -> ParsedAutopassStatement:
         parsed_date = _parse_date(raw_date)
         if parsed_date is None:
             skipped += 1
-            warnings.append(f"Linje {row_no}: hoppet over (ugyldig dato «{raw_date[:32]}»)")
+            safe_raw_date = _clean_text_cell(raw_date)[:32]
+            warnings.append(f"Linje {row_no}: hoppet over (ugyldig dato «{safe_raw_date}»)")
             continue
         amt = _parse_amount(_cell(row, amount_idx))
         if amt is None or amt == ZERO:
             skipped += 1
             warnings.append(f"Linje {row_no}: hoppet over (beløp er 0,00 eller mangler)")
             continue
-        station = _cell(row, station_idx)
-        operator = _cell(row, operator_idx) or None
-        vehicle = _cell(row, vehicle_idx) or None
+        station = _clean_text_cell(_cell(row, station_idx))
+        operator = _clean_text_cell(_cell(row, operator_idx)) or None
+        vehicle = _clean_text_cell(_cell(row, vehicle_idx)) or None
         if not station:
             station = operator or "Bompassering"
         candidates.append((row_no, parsed_date, station, operator, vehicle, amt))

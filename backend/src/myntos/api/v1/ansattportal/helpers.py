@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
-from zoneinfo import ZoneInfo
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc
 from myntos.domain.fravaer.models import AbsenceRecord
 from myntos.domain.lonn.errors import EmployeeNotFoundError
 from myntos.domain.lonn.models import Employee
@@ -24,15 +21,24 @@ from .schemas import (
     PortalShiftResponse,
 )
 
-_OSLO = ZoneInfo("Europe/Oslo")
+_MAX_PG_INT32 = 2_147_483_647
 
 
-def _today_oslo() -> date:
-    return utc_now().astimezone(_OSLO).date()
+def _is_valid_pg_id(value: int) -> bool:
+    """True when ``value`` fits a positive PostgreSQL signed 32-bit PK (``INT4``)."""
+    return 1 <= value <= _MAX_PG_INT32
 
 
-async def _find_own_employee(db: AsyncSession, *, company_id: int, user_id: int) -> Employee | None:
-    return await resolve_own_employee(db, company_id=company_id, user_id=user_id)
+async def _find_own_employee(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    user_id: int,
+    populate_existing: bool = False,
+) -> Employee | None:
+    return await resolve_own_employee(
+        db, company_id=company_id, user_id=user_id, populate_existing=populate_existing
+    )
 
 
 async def _require_own_employee(db: AsyncSession, *, company_id: int, user_id: int) -> Employee:
@@ -82,7 +88,9 @@ def _absence_response(rec: AbsenceRecord) -> PortalAbsenceResponse:
     )
 
 
-def _claim_response(view: reise_service.ClaimView) -> PortalClaimResponse:
+def _claim_response(
+    view: reise_service.ClaimView, *, can_write: bool = True
+) -> PortalClaimResponse:
     return PortalClaimResponse(
         id=view.id,
         company_id=view.company_id,
@@ -97,8 +105,8 @@ def _claim_response(view: reise_service.ClaimView) -> PortalClaimResponse:
         total_amount=view.total_amount,
         tax_free_amount=view.tax_free_amount,
         taxable_amount=view.taxable_amount,
-        can_delete=view.status is ClaimStatus.UTKAST,
-        can_attach_receipt=view.transaction_id is not None,
+        can_delete=can_write and view.status is ClaimStatus.UTKAST,
+        can_attach_receipt=can_write and view.transaction_id is not None,
         created_at=as_utc(view.created_at),
         items=[
             PortalClaimItemResponse(

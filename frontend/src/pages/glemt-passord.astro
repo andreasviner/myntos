@@ -52,7 +52,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div id="sent" class="empty-box" hidden>
         <Mascot pose="levert" width={96} />
         <p>
-          Har <strong id="sent-to"></strong> en konto hos Myntos, er e-posten på vei. Lenken i den
+          Har <strong id="sent-to" data-no-translate></strong> en konto hos Myntos, er e-posten på vei. Lenken i den
           virker i en halvtime.
         </p>
         <p class="card-hint">
@@ -98,17 +98,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const form = el<HTMLFormElement>('#forgot-form');
   const submit = el<HTMLButtonElement>('#submit');
   const turnstileSlot = maybe<HTMLDivElement>('#turnstile-slot');
+  let turnstileSiteKey: string | null = null;
   let turnstile: TurnstileController = mountTurnstile(turnstileSlot, { siteKey: null });
+
+  function mountTurnstileIfConfigured(): void {
+    if (turnstileSiteKey === null || turnstileSiteKey === '' || form.hidden) return;
+    turnstile.destroy();
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    turnstile = mountTurnstile(turnstileSlot, {
+      siteKey: turnstileSiteKey,
+      language: currentLanguage(),
+      theme,
+    });
+  }
 
   void getProviders()
     .then(({ turnstile_site_key: siteKey }) => {
       if (siteKey) {
-        const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-        turnstile = mountTurnstile(turnstileSlot, {
-          siteKey,
-          language: currentLanguage(),
-          theme,
-        });
+        turnstileSiteKey = siteKey;
+        mountTurnstileIfConfigured();
       }
     })
     .catch(() => {
@@ -117,6 +125,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const email = String(new FormData(form).get('email') ?? '').trim();
     if (email === '') {
       setStatus(status, 'Skriv e-postadressen du logger inn med.');
@@ -132,6 +141,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(status, '');
     void forgotPassword(email, turnstileToken ?? undefined)
       .then(() => {
+        turnstile.destroy();
         el('#sent-to').textContent = email;
         el('#head-title').textContent = 'Sjekk innboksen din';
         show(el('#head-lead'), false);
@@ -152,5 +162,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         setStatus(status, message);
         submit.disabled = false;
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    turnstile.destroy();
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted || form.hidden) return;
+    submit.disabled = false;
+    mountTurnstileIfConfigured();
   });
 </script>

@@ -18,7 +18,7 @@ When an employee pays a company expense with their personal card, such as a trai
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Keep the original receipt (PDF or photo). Under bokføringsforskriften § 5-1, an expense outlay without a receipt cannot carry VAT deduction.
 
 ## Steps

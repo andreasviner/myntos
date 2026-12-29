@@ -4,16 +4,44 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from myntos.domain.bilag import context as bilag_context
 from myntos.domain.bilag import service as bilag_service
-from myntos.domain.ledger import cashflow_import
+from myntos.domain.ledger import cashflow_import, posting
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.models import AccountType
 from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, PaymentMethod
 from myntos.domain.mva.codes import CodeKind
+
+_MAX_MONEY_AMOUNT = Decimal("1000000000000000.00")
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _validate_decimal_exponent(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    if not value.is_finite() or abs(value.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+        raise ValueError("beløpet er for stort")
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -2:
+        raise ValueError("beløpet har brøkdeler av et øre")
+    return value
+
+
+def _reject_nul(value: str | None) -> str | None:
+    if value is not None and "\x00" in value:
+        raise ValueError("feltet inneholder ugyldige tegn")
+    return value
+
+
+def _validate_non_blank_description(value: str) -> str:
+    _reject_nul(value)
+    if not value.strip():
+        raise ValueError("beskrivelsen kan ikke være tom")
+    return value
 
 
 class CashFlowTypeResponse(BaseModel):
@@ -276,7 +304,7 @@ class CreateCashFlowRequest(BaseModel):
     type_code: str = Field(min_length=1, max_length=64)
     occurred_on: date
     # Gross: what left or entered the account, VAT included.
-    gross_amount: Decimal = Field(gt=0)
+    gross_amount: Decimal = Field(gt=0, le=_MAX_MONEY_AMOUNT)
     description: str = Field(min_length=1, max_length=255)
     # Overrides the type's default. The defaults are assumptions, not verdicts
     # (see the notes in myntos.domain.ledger.cashflow).
@@ -288,7 +316,7 @@ class CreateCashFlowRequest(BaseModel):
     # tax_code; when the explicit VAT differs from standard split_gross, Myntos
     # splits the voucher cleanly into a taxable line (exact vat / rate) and a
     # VAT-free addition or deduction line (code 0).
-    vat_amount: Decimal | None = Field(default=None, ge=0)
+    vat_amount: Decimal | None = Field(default=None, ge=0, le=_MAX_MONEY_AMOUNT)
     payment_method: PaymentMethod = PaymentMethod.BANK
     # Optional GL payment account (e.g. "1960" for a broker/foreign account or
     # "1921" for a savings account) when payment_method is "bank". Must exist
@@ -297,7 +325,7 @@ class CreateCashFlowRequest(BaseModel):
     payment_account_number: str | None = Field(default=None, max_length=32)
     # Optional: plenty of payments have no counterparty worth registering, and
     # demanding one makes people invent placeholder suppliers.
-    party_id: int | None = None
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     # Another account of the same type than the category's own, from the
     # company's kontoplan. Left out, the category's account is used.
     account_number: str | None = Field(default=None, max_length=32)
@@ -305,10 +333,12 @@ class CreateCashFlowRequest(BaseModel):
     # per dimension. Optional, like the party: most companies have no
     # dimensions, and one that does still has entries that belong to none.
     # Nine is a ceiling on a list nobody needs more than three of.
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    dimension_value_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=9
+    )
     # Optional project (time_project.id) shortcut; merges the project's unified
     # SAF-T PROSJEKT dimension value automatically.
-    project_id: int | None = None
+    project_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     # Optional human-written internal note («Internt notat») stored separately
     # from statutory voucher_explanation and never silencing missing-receipt checks.
     internal_note: str | None = Field(
@@ -318,6 +348,21 @@ class CreateCashFlowRequest(BaseModel):
     # and manual field overrides) for downstream analysis and review.
     booking_context: bilag_context.EntryContextInput | None = None
 
+    @field_validator("gross_amount", "vat_amount")
+    @classmethod
+    def _validate_amounts(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_decimal_exponent(value)
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, value: str) -> str:
+        return _validate_non_blank_description(value)
+
+    @field_validator("type_code", "tax_code", "account_number", "payment_account_number")
+    @classmethod
+    def _validate_no_nul_fields(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
+
 
 class CompositeLineRequest(BaseModel):
     """One line of a composite entry: a category and the gross amount it moved."""
@@ -325,7 +370,7 @@ class CompositeLineRequest(BaseModel):
     type_code: str = Field(min_length=1, max_length=64)
     # Gross, like an ordinary entry: the amount with VAT, as the settlement
     # prints it. Always positive; the category says which way it went.
-    gross_amount: Decimal = Field(gt=0)
+    gross_amount: Decimal = Field(gt=0, le=_MAX_MONEY_AMOUNT)
     tax_code: str | None = Field(default=None, max_length=32)
     account_number: str | None = Field(default=None, max_length=32)
     # The line's own text, when it needs one ("Omsetningsavgift 0,10 kr/l").
@@ -333,8 +378,22 @@ class CompositeLineRequest(BaseModel):
     description: str | None = Field(default=None, max_length=255)
     # Per line, because one settlement is several driftsgrener: the milk to
     # the milk production, the feed deducted from it perhaps to the sheep.
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
-    project_id: int | None = None
+    dimension_value_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=9
+    )
+    project_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
+
+    @field_validator("gross_amount")
+    @classmethod
+    def _validate_gross_amount(cls, value: Decimal) -> Decimal:
+        checked = _validate_decimal_exponent(value)
+        assert checked is not None  # noqa: S101
+        return checked
+
+    @field_validator("type_code", "tax_code", "account_number", "description")
+    @classmethod
+    def _validate_no_nul_fields(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
 
 
 class CreateCompositeRequest(BaseModel):
@@ -347,11 +406,28 @@ class CreateCompositeRequest(BaseModel):
     # in the company's chart of accounts, be active, and be marked as a bank
     # account (1920, 1900, or is_bank_account=True).
     payment_account_number: str | None = Field(default=None, max_length=32)
-    party_id: int | None = None
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     internal_note: str | None = Field(
         default=None, max_length=bilag_context.MAX_INTERNAL_NOTE_CHARS
     )
     booking_context: bilag_context.EntryContextInput | None = None
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, value: str) -> str:
+        return _validate_non_blank_description(value)
+
+    @field_validator("payment_account_number")
+    @classmethod
+    def _validate_payment_account_no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
+
+    @model_validator(mode="after")
+    def _validate_total_gross(self) -> CreateCompositeRequest:
+        total = sum((line.gross_amount for line in self.lines), Decimal("0.00"))
+        if not total.is_finite() or total > _MAX_MONEY_AMOUNT:
+            raise ValueError("beløpet er for stort")
+        return self
 
 
 # --- Bulk Excel / CSV import schemas ---------------------------------------------

@@ -15,7 +15,8 @@ import {
   type StatusIncidentImpact,
   type StatusIncidentState,
 } from './api';
-import { el, setStatus, show } from './dom';
+import { createStyledNode as node, el, setStatus, show } from './dom';
+import { moment } from './drift';
 import type { DriftKiHost } from './drift_ki_controller';
 import { t } from './i18n';
 
@@ -31,17 +32,6 @@ const INCIDENT_STATUS_OPTIONS: readonly [StatusIncidentState, string, string][] 
   ['scheduled', 'Planlagt', 'Scheduled'],
   ['resolved', 'Løst', 'Resolved'],
 ];
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (className) made.className = className;
-  if (text !== undefined) made.textContent = text;
-  return made;
-}
 
 export function createDriftStatusIncidentsController(
   host: DriftKiHost,
@@ -80,15 +70,21 @@ export function createDriftStatusIncidentsController(
     select.addEventListener('change', () => {
       const key = host.getKey();
       if (key === null) return;
+      const seq = loadSeq;
+      const session = sessionSeq;
+      const nextStatus = select.value as StatusIncidentState;
       select.disabled = true;
       void updateOperatorStatusIncident(key, item.id, {
-        status: select.value as StatusIncidentState,
+        status: nextStatus,
       })
         .then(() => {
+          if (seq !== loadSeq || host.getKey() === null) return;
+          item.status = nextStatus;
           setStatus(rowMsg, t('Oppdatert.', 'Updated.'), 'ok');
           load();
         })
         .catch((error: unknown) => {
+          if (seq !== loadSeq || host.getKey() === null) return;
           select.value = item.status;
           host.failed(
             rowMsg,
@@ -97,7 +93,7 @@ export function createDriftStatusIncidentsController(
           );
         })
         .finally(() => {
-          select.disabled = false;
+          if (session === sessionSeq) select.disabled = false;
         });
     });
 
@@ -138,11 +134,16 @@ export function createDriftStatusIncidentsController(
     confirmDelBtn.addEventListener('click', () => {
       const key = host.getKey();
       if (key === null) return;
+      const seq = loadSeq;
       confirmDelBtn.disabled = true;
       cancelDelBtn.disabled = true;
       void deleteOperatorStatusIncident(key, item.id)
-        .then(() => load())
+        .then(() => {
+          if (seq !== loadSeq || host.getKey() === null) return;
+          load();
+        })
         .catch((error: unknown) => {
+          if (seq !== loadSeq || host.getKey() === null) return;
           confirmDelBtn.disabled = false;
           cancelDelBtn.disabled = false;
           show(confirmWrap, false);
@@ -163,12 +164,13 @@ export function createDriftStatusIncidentsController(
       item.affected_components.length > 0
         ? item.affected_components.join(', ')
         : t('generell', 'general');
+    const started = moment(item.started_at);
     const meta = node(
       'p',
       'row-meta',
       t(
-        `Påvirkning: ${item.impact} · Komponenter: ${comps} · Startet: ${item.started_at}`,
-        `Impact: ${item.impact} · Components: ${comps} · Started: ${item.started_at}`,
+        `Påvirkning: ${item.impact} · Komponenter: ${comps} · Startet: ${started}`,
+        `Impact: ${item.impact} · Components: ${comps} · Started: ${started}`,
       ),
     );
 
@@ -177,6 +179,8 @@ export function createDriftStatusIncidentsController(
   }
 
   let loadSeq = 0;
+  let submitSeq = 0;
+  let sessionSeq = 0;
 
   function load(): void {
     const key = host.getKey();
@@ -202,6 +206,7 @@ export function createDriftStatusIncidentsController(
 
   incidentsForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (incidentSubmit.disabled) return;
     const key = host.getKey();
     if (key === null) return;
     const title = el<HTMLInputElement>('#incident-title').value.trim();
@@ -221,8 +226,9 @@ export function createDriftStatusIncidentsController(
       return;
     }
 
+    const seq = ++submitSeq;
     incidentSubmit.disabled = true;
-    setStatus(incidentsStatus, t('Publiserer driftsmelding …', 'Publishing status notice …'));
+    setStatus(incidentsStatus, t('Publiserer driftsmelding …', 'Publishing status notice …'), 'ok');
     void createOperatorStatusIncident(key, {
       title,
       body,
@@ -231,6 +237,7 @@ export function createDriftStatusIncidentsController(
       affected_components: checked,
     })
       .then(() => {
+        if (seq !== submitSeq || host.getKey() === null) return;
         incidentsForm.reset();
         setStatus(
           incidentsStatus,
@@ -240,6 +247,7 @@ export function createDriftStatusIncidentsController(
         load();
       })
       .catch((error: unknown) => {
+        if (seq !== submitSeq || host.getKey() === null) return;
         host.failed(
           incidentsStatus,
           error,
@@ -247,12 +255,15 @@ export function createDriftStatusIncidentsController(
         );
       })
       .finally(() => {
-        incidentSubmit.disabled = false;
+        if (seq === submitSeq) incidentSubmit.disabled = false;
       });
   });
 
   function reset(): void {
     loadSeq += 1;
+    submitSeq += 1;
+    sessionSeq += 1;
+    incidentSubmit.disabled = false;
     incidentsList.replaceChildren();
     incidentsTally.textContent = '';
     setStatus(incidentsStatus, '');

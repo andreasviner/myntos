@@ -6,11 +6,15 @@
  * contra-account hints, and EHF currency-mode rules stay concise and testable.
  */
 
-import type { CompanyCatalogue, IncomingEhfDetail } from './api';
+import type { CashFlowType, CompanyCatalogue, IncomingEhfDetail } from './api';
 import { el, setStatus, show } from './dom';
-import { t } from './i18n';
+import { t, translateText } from './i18n';
 import {
+  allCatalogueDirectAccounts,
+  booksAsForDirectAccount,
+  defaultTaxCodeForDirectAccount,
   eligibleDirectAccounts,
+  type CatalogueAccount,
   type MottakAccountPickerController,
 } from './mottak_account_picker';
 import { describePrepaidInvoice, SUPPORTED_EHF_FX_CURRENCIES } from './mottak_prepaid';
@@ -29,7 +33,7 @@ export function parseMailBookingMode(raw: string): MailBookingMode {
   return 'paid';
 }
 
-export function parseMailPaymentMethod(raw: string): MailPaymentMethod {
+export function parseMailPaymentMethod(raw: unknown): MailPaymentMethod {
   if (raw === 'kontant') return 'kontant';
   if (raw === 'kredittkort') return 'kredittkort';
   return 'bank';
@@ -190,7 +194,7 @@ export function syncMailBookingModeDom(options: SyncMailModeOptions): void {
   if (catalogue !== null && mailAccountPicker !== null) {
     const allowIncome = mode === 'paid';
     const { clearedIncompatible } = mailAccountPicker.setAccounts(
-      eligibleDirectAccounts(catalogue.accounts, { allowIncome }),
+      eligibleDirectAccounts(allCatalogueDirectAccounts(catalogue), { allowIncome }),
     );
     if (clearedIncompatible && directAccountMode) {
       narrowTaxSelect(mailTaxSelect, 'ut');
@@ -212,4 +216,141 @@ export function syncMailBookingModeDom(options: SyncMailModeOptions): void {
   syncMailIncomeNote();
   syncMoreDetailsBadges();
   updatePostingPreview();
+}
+
+/** Populate an EHF or mail category `<select>` grouped by primary vs. other categories. */
+export function populateMottakTypeSelect(
+  select: HTMLSelectElement,
+  catalogue: CompanyCatalogue | null,
+  kind: 'faktura' | 'kreditnota',
+): void {
+  select.replaceChildren();
+  if (catalogue === null) return;
+  const wantedDirection = kind === 'kreditnota' ? 'inn' : 'ut';
+  const matching = catalogue.types.filter((entry) =>
+    kind === 'kreditnota'
+      ? entry.direction === 'inn' && entry.reverses !== null
+      : entry.direction === wantedDirection,
+  );
+  const ordered: CashFlowType[] =
+    matching.length > 0
+      ? matching
+      : catalogue.types.filter((entry) => entry.direction === wantedDirection);
+  const rest = catalogue.types.filter((entry) => !ordered.includes(entry));
+
+  const addGroup = (label: string, groupTypes: CashFlowType[]): void => {
+    if (groupTypes.length === 0) return;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const item of groupTypes) {
+      const option = document.createElement('option');
+      option.value = item.code;
+      option.textContent = `${translateText(item.label)} (${item.account_number})`;
+      group.append(option);
+    }
+    select.append(group);
+  };
+
+  addGroup(
+    kind === 'kreditnota'
+      ? t('Kreditering / refusjon', 'Credit / refund')
+      : t('Utgifter og kjøp', 'Expenses and purchases'),
+    ordered,
+  );
+  addGroup(t('Andre kategorier', 'Other categories'), rest);
+}
+
+/** Narrow and default the VAT `<select>` when a direct NS 4102 account is selected. */
+export function applyMottakDirectAccountTax(options: {
+  catalogue: CompanyCatalogue | null;
+  taxSelect: HTMLSelectElement;
+  account: CatalogueAccount | null;
+  userPicked: boolean;
+  isCreditNote: boolean;
+  preserveTax?: boolean;
+}): void {
+  const { catalogue, taxSelect, account, userPicked, isCreditNote, preserveTax } = options;
+  if (catalogue === null) return;
+  if (account === null) {
+    narrowTaxSelect(taxSelect, 'ut');
+    return;
+  }
+  const side = booksAsForDirectAccount(account);
+  const prevValue = taxSelect.value;
+  narrowTaxSelect(taxSelect, side);
+  const currentOption = [...taxSelect.options].find((o) => o.value === prevValue);
+  const prevStillValid = currentOption !== undefined && !currentOption.hidden;
+  if ((!preserveTax && (!userPicked || !prevStillValid)) || !prevStillValid) {
+    taxSelect.value = defaultTaxCodeForDirectAccount(account, catalogue, { isCreditNote });
+  }
+}
+
+/** Toggle EHF and mail booking fields between category select and direct account picker. */
+export function syncMottakDirectAccountModeDom(options: {
+  directAccountMode: boolean;
+  ehfTypeLabel: HTMLLabelElement;
+  ehfAccountModeBtn: HTMLButtonElement;
+  ehfTypeSelect: HTMLSelectElement;
+  ehfAccountWrap: HTMLDivElement;
+  mailTypeLabel: HTMLLabelElement;
+  mailAccountModeBtn: HTMLButtonElement;
+  mailTypeSelect: HTMLSelectElement;
+  mailAccountWrap: HTMLDivElement;
+  ehfAccountPicker: MottakAccountPickerController | null;
+  mailAccountPicker: MottakAccountPickerController | null;
+}): void {
+  const {
+    directAccountMode,
+    ehfTypeLabel,
+    ehfAccountModeBtn,
+    ehfTypeSelect,
+    ehfAccountWrap,
+    mailTypeLabel,
+    mailAccountModeBtn,
+    mailTypeSelect,
+    mailAccountWrap,
+    ehfAccountPicker,
+    mailAccountPicker,
+  } = options;
+  const toggleLabel = directAccountMode
+    ? t('Bruk kategori', 'Use category')
+    : t('Velg konto direkte', 'Choose account directly');
+  const fieldLabel = directAccountMode
+    ? t('Kontonummer', 'Account number')
+    : t('Hva gjaldt fakturaen?', 'What was the invoice for?');
+
+  ehfTypeLabel.textContent = fieldLabel;
+  ehfTypeLabel.htmlFor = directAccountMode ? 'book-account-input' : 'book-type';
+  ehfAccountModeBtn.textContent = toggleLabel;
+  show(ehfTypeSelect, !directAccountMode);
+  ehfTypeSelect.required = !directAccountMode;
+  show(ehfAccountWrap, directAccountMode);
+
+  mailTypeLabel.textContent = fieldLabel;
+  mailTypeLabel.htmlFor = directAccountMode ? 'mail-book-account-input' : 'mail-book-type';
+  mailAccountModeBtn.textContent = toggleLabel;
+  show(mailTypeSelect, !directAccountMode);
+  mailTypeSelect.required = !directAccountMode;
+  show(mailAccountWrap, directAccountMode);
+
+  if (!directAccountMode) {
+    ehfAccountPicker?.close();
+    mailAccountPicker?.close();
+  }
+}
+
+/** Update the collapsed «Flere detaljer» / «Betalingsdetaljer» summary badges. */
+export function syncMottakMoreDetailsBadgesDom(
+  ehfMoreBadge: HTMLSpanElement,
+  mailMoreBadge: HTMLSpanElement,
+): void {
+  const ehfKid = el<HTMLInputElement>('#book-kid').value.trim();
+  const ehfAsAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
+  ehfMoreBadge.textContent = ehfAsAp && ehfKid ? t('KID utfylt', 'KID filled') : '';
+  show(ehfMoreBadge, Boolean(ehfMoreBadge.textContent));
+
+  const mailKid = el<HTMLInputElement>('#mail-book-kid').value.trim();
+  const mailBank = el<HTMLInputElement>('#mail-book-bank-account').value.trim();
+  mailMoreBadge.textContent = mailKid || mailBank ? t('Utfylt', 'Filled') : '';
+  show(mailMoreBadge, Boolean(mailMoreBadge.textContent));
 }

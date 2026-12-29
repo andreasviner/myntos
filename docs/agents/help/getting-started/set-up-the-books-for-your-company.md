@@ -155,7 +155,7 @@ client the same way, and each company's books are separate.
 | «Innloggingen kunne ikke starte. Det er en feil hos oss, ikke hos deg. Vi har fått beskjed.» | A fault on Myntos's side. | Type the number instead. |
 | «Altinn har ingen selskaper registrert på deg. Du kan skrive inn nummeret selv.» | Altinn holds no rights for this person (common for someone who is not on the company's board or registered as its contact). | Type the number. |
 | «Innloggingen i ID-porten har gått ut. Logg inn på nytt.» | The ID-porten login expired. | Press «Hent selskapene mine» again. |
-| «kontonummeret må være elleve siffer. …» or «kontonummeret … har feil kontrollsiffer. Kontroller det mot nettbanken» | The bank account number is wrong. Foreign numbers and IBAN are not supported yet. | Correct it, or leave the field empty and add it later. |
+| «kontonummeret må være elleve siffer. …» or «kontonummeret … har feil kontrollsiffer. Kontroller det mot nettbanken» | The bank account number is wrong. This setup field expects an 11-digit Norwegian bank account number; foreign bank accounts (1960), brokerage accounts, and IBAN/BIC details are added afterwards under «Innstillinger for selskapet» (`/organisasjon/#selskap`). | Correct it, or leave the field empty and add it later. |
 | «Du kan ikke sette opp nye regnskap på denne kontoen. Er du invitert inn i et selskap, er det bare det selskapet du har tilgang til.» | The account may not add companies. | Ask whoever keeps the books to set them up, or sign up with an account of their own. |
 
 ## Good to know

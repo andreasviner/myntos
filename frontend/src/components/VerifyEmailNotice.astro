@@ -58,39 +58,59 @@
 </style>
 
 <script>
-  import { ApiError, getProviders, sendVerificationMail } from '../lib/api';
+  import { ApiError, getProviders, sendVerificationMail, type Providers, type Session } from '../lib/api';
   import { el, maybe, setStatus, show } from '../lib/dom';
   import { t } from '../lib/i18n';
   import { loadSession } from '../lib/session';
 
+  function renderNotice(
+    notice: HTMLDivElement,
+    session: Session,
+    providers: Providers | null,
+  ): void {
+    // En frigjort adresse er byttet ut med en @released.invalid-plassholder:
+    // vis aldri plassholderen og skjul knappen for ny bekreftelseslenke.
+    if (session.user.email_released) {
+      show(el('#verify-pending', notice), false);
+      show(el('#verify-released', notice), true);
+      show(notice, true);
+      return;
+    }
+
+    if (!providers?.email_delivery) return;
+    el('#verify-address', notice).textContent = session.user.email;
+    wireResend(notice);
+    show(el('#verify-released', notice), false);
+    show(el('#verify-pending', notice), true);
+    show(notice, true);
+  }
+
   /*
     Merknaden står i oversiktens mal på forsiden, og malen settes inn først når
-    noen er logget inn (index.astro). Derfor hentes elementene når svaret er
-    kommet, ikke når modulen lastes: da ville de ikke funnet noe, og skriptet
-    stoppet med en feil for hver besøkende som ikke er logget inn. Finnes
-    merknaden ikke når svaret kommer heller, er det ingen å minne på noe.
+    noen er logget inn (index.astro). På første besøk uten `myntos.signed-in`-hint
+    pakkes malen ut asynkront etter at `dashboard_page.ts` er lastet, så vi
+    venter på `#dashboard` hvis `#verify-notice` ikke er satt inn ennå.
   */
   void Promise.all([loadSession(), getProviders().catch(() => null)])
     .then(([session, providers]) => {
       if (session === null || session.user.email_verified) return;
-      const notice = maybe<HTMLDivElement>('#verify-notice');
-      if (notice === null) return;
-
-      // En frigjort adresse er byttet ut med en @released.invalid-plassholder:
-      // vis aldri plassholderen og skjul knappen for ny bekreftelseslenke.
-      if (session.user.email_released) {
-        show(el('#verify-pending', notice), false);
-        show(el('#verify-released', notice), true);
-        show(notice, true);
+      const existing = maybe<HTMLDivElement>('#verify-notice');
+      if (existing !== null) {
+        renderNotice(existing, session, providers);
         return;
       }
-
-      if (!providers?.email_delivery) return;
-      el('#verify-address', notice).textContent = session.user.email;
-      wireResend(notice);
-      show(el('#verify-released', notice), false);
-      show(el('#verify-pending', notice), true);
-      show(notice, true);
+      const host = maybe<HTMLElement>('#dashboard');
+      if (host === null || maybe('#dashboard-view') === null || typeof MutationObserver === 'undefined') {
+        return;
+      }
+      const observer = new MutationObserver(() => {
+        const mounted = maybe<HTMLDivElement>('#verify-notice', host);
+        if (mounted === null) return;
+        observer.disconnect();
+        renderNotice(mounted, session, providers);
+      });
+      observer.observe(host, { childList: true, subtree: true });
+      window.addEventListener('pagehide', () => observer.disconnect(), { once: true });
     })
     .catch(() => {
       // Uten svar vises ingen merknad. Den er en påminnelse, ikke en sperre.
@@ -98,8 +118,11 @@
 
   function wireResend(notice: HTMLDivElement): void {
     const resend = el<HTMLButtonElement>('#verify-resend', notice);
+    if (resend.dataset.verifyBound === 'true') return;
+    resend.dataset.verifyBound = 'true';
     const status = el<HTMLParagraphElement>('#verify-status', notice);
     resend.addEventListener('click', () => {
+      if (resend.disabled) return;
       resend.disabled = true;
       setStatus(status, '');
       void sendVerificationMail()

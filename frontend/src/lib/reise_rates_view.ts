@@ -5,7 +5,7 @@
 
 import type { TravelDiettType, TravelRateScheme, TravelRatesResponse } from './api';
 import { normaliseAmount } from './amount';
-import { el, show } from './dom';
+import { el, show, tableCell as cell } from './dom';
 import { kroner } from './format';
 import { isEnglish, t } from './i18n';
 import {
@@ -17,13 +17,6 @@ import {
   sumSplits,
   type SplitEstimate,
 } from './reise';
-
-function cell(text: string, numeric = false): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.textContent = text;
-  if (numeric) td.className = 'num';
-  return td;
-}
 
 function fmtRate(raw: string): string {
   return isEnglish() ? raw.replace(',', '.') : raw.replace('.', ',');

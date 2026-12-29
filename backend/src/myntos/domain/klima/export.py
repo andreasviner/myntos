@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import _kroner, truncate
@@ -17,6 +18,13 @@ _SCOPE_LABELS: dict[str, str] = {
     "scope_2": "Scope 2 (innkjøpt energi)",
     "scope_3": "Scope 3 (verdikjede)",
 }
+
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _clean_pdf_text(value: str) -> str:
+    return " ".join(_CONTROL_CHARS_RE.sub(" ", value).split())
 
 
 def _fmt_kg(value: Decimal) -> str:
@@ -59,7 +67,7 @@ def render_vsme_pdf(
 
     def _draw_kpi_row(label: str, kg: Decimal, *, bold: bool = False) -> None:
         doc.ensure(14)
-        tonnes = (kg / Decimal("1000")).quantize(Decimal("0.001"))
+        tonnes = (kg / Decimal("1000")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
         doc.page.text(sx_label, doc.y, label, size=8.5, bold=bold)
         doc.page.right(sx_kg, doc.y, f"{_kroner(kg)} kg CO2e", size=8.5, bold=bold)
         doc.page.right(
@@ -124,7 +132,7 @@ def render_vsme_pdf(
         doc.set_table_header(_cat_head)
         for cat in report.categories:
             doc.ensure(13)
-            doc.page.text(cx_cat, doc.y, truncate(cat.label, 8, 222), size=8)
+            doc.page.text(cx_cat, doc.y, truncate(_clean_pdf_text(cat.label), 8, 222), size=8)
             doc.page.text(cx_sc, doc.y, _SCOPE_LABELS.get(cat.scope, cat.scope), size=7.5)
             doc.page.right(cx_kg, doc.y, _kroner(cat.co2e_kg), size=8)
             doc.page.right(cx_pct, doc.y, f"{_fmt_dec(cat.share_percent)} %", size=8)
@@ -150,8 +158,13 @@ def render_vsme_pdf(
         doc.set_table_header(_ov_head)
         for ov in report.overrides:
             doc.ensure(13)
-            doc.page.text(ax_desc, doc.y, truncate(ov.description, 8, 212), size=8)
-            doc.page.text(ax_sc, doc.y, truncate(f"{ov.scope} / {ov.category}", 7.5, 110), size=7.5)
+            doc.page.text(ax_desc, doc.y, truncate(_clean_pdf_text(ov.description), 8, 212), size=8)
+            doc.page.text(
+                ax_sc,
+                doc.y,
+                truncate(_clean_pdf_text(f"{ov.scope} / {ov.category}"), 7.5, 110),
+                size=7.5,
+            )
             doc.page.right(
                 ax_qty, doc.y, f"{_fmt_dec(ov.activity_amount)} {ov.activity_unit}", size=8
             )
@@ -183,7 +196,9 @@ def render_vsme_pdf(
             doc.page.text(
                 bx_acc,
                 doc.y,
-                truncate(f"{ln.account_number} {ln.account_description}", 7.5, 226),
+                truncate(
+                    _clean_pdf_text(f"{ln.account_number} {ln.account_description}"), 7.5, 226
+                ),
                 size=7.5,
             )
             doc.page.text(bx_sc, doc.y, ln.scope.replace("_", " ").title(), size=7.5)
@@ -199,7 +214,7 @@ def render_vsme_pdf(
 def render_klima_csv(company: Company, report: ClimateReport) -> bytes:
     """Export Scope 1/2/3 climate & ESG report as Norwegian Excel CSV."""
     company_row = (
-        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        ["Selskap", _safe_text(company.name), "Org.nr.", _safe_text(company.orgnr)]
         if company.orgnr
         else ["Navn", _safe_text(company.name)]
     )

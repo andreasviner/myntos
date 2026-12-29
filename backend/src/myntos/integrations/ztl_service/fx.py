@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank.errors import (
     InvalidOpenBankingRequestError,
     OpenBankingConflictError,
@@ -24,10 +25,7 @@ from myntos.domain.ledger.models import (
     Company,
     CompanyBankAccount,
 )
-from myntos.domain.ledger.posting import (
-    ORE,
-    ZERO,
-)
+from myntos.domain.ledger.posting import ZERO
 from myntos.integrations import ztl
 from myntos.integrations.ztl import (
     ZTL_CLIENT,
@@ -39,6 +37,8 @@ from ._common import (
     FxValidationResult,
     PaymentLineInput,
     PaymentProgressPdfResult,
+    PostIoVerify,
+    _safe_quantize_amount,
 )
 from ._common import (
     pkg_oslo_now as oslo_now,
@@ -86,20 +86,35 @@ async def download_payment_progress_pdf(
     instruction_id: int,
     persist_request_id: bool = False,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> PaymentProgressPdfResult:
     """Download the ZTL FX payment progress proof PDF for a cross-border instruction."""
     from .approvals import get_payment_instruction
 
     instr = await get_payment_instruction(db, company=company, instruction_id=instruction_id)
     external_id = _require_progress_pdf_eligible(instr)
-    pdf_bytes, req_id = await client.get_payment_progress_pdf(external_id)
     safe_e2e = re.sub(
         r"[^A-Za-z0-9._-]+", "-", (instr.end_to_end_id or str(instr.id)).strip()
     ).strip("-") or str(instr.id)
     filename = f"betalingsbevis-{safe_e2e}.pdf"
+    await release_db_before_io(db)
+    pdf_bytes, req_id = await client.get_payment_progress_pdf(external_id)
+    if post_io_verify is not None:
+        await post_io_verify(bool(persist_request_id and req_id))
     if persist_request_id and req_id:
-        instr.last_ztl_request_id = req_id
-        await db.flush()
+        locked_instr = await db.scalar(
+            select(BankPaymentInstruction)
+            .where(
+                BankPaymentInstruction.id == instruction_id,
+                BankPaymentInstruction.company_id == company.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_instr is not None:
+            locked_instr.last_ztl_request_id = req_id
+            instr = locked_instr
+            await db.flush()
     return PaymentProgressPdfResult(
         instruction=instr,
         pdf_bytes=pdf_bytes,
@@ -116,14 +131,16 @@ async def archive_payment_progress_pdf(
     instruction_id: int,
     user_id: int | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> tuple[dokumentarkiv_service.DocumentView, BankPaymentInstruction, str | None]:
     """Download a ZTL FX payment proof PDF and store it in the company's dokumentarkiv."""
     downloaded = await download_payment_progress_pdf(
         db,
         company=company,
         instruction_id=instruction_id,
-        persist_request_id=True,
+        persist_request_id=False,
         client=client,
+        post_io_verify=post_io_verify,
     )
     instr = downloaded.instruction
     title = (
@@ -142,6 +159,22 @@ async def archive_payment_progress_pdf(
         contract_id=None,
         uploaded_by_user_id=user_id,
     )
+    if post_io_verify is not None:
+        await post_io_verify(True)
+    if downloaded.ztl_request_id:
+        locked_instr = await db.scalar(
+            select(BankPaymentInstruction)
+            .where(
+                BankPaymentInstruction.id == instruction_id,
+                BankPaymentInstruction.company_id == company.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_instr is not None:
+            locked_instr.last_ztl_request_id = downloaded.ztl_request_id
+            instr = locked_instr
+            await db.flush()
     view = await dokumentarkiv_service.describe(db, company=company, document_id=doc.id)
     return view, instr, downloaded.ztl_request_id
 
@@ -222,7 +255,7 @@ def _build_fx_validation_payload(
             },
         },
         "amount": {
-            "amount": f"{item.amount.quantize(ORE):.2f}",
+            "amount": f"{_safe_quantize_amount(item.amount):.2f}",
             "currency": item.currency.strip().upper(),
         },
         "dueDate": item.due_date.isoformat(),
@@ -240,6 +273,7 @@ async def validate_cross_border_payment_preflight(
     allow_psd2_account_lookup: bool = True,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> FxValidationResult:
     """Validate a cross-border FX payment against local cutoff rules and ZTL before initiation."""
     await require_plan_access(db, company=company, now=now)
@@ -313,7 +347,10 @@ async def validate_cross_border_payment_preflight(
 
     if not item.creditor_name.strip():
         local_errors.append("Mottakers navn mangler.")
-    if item.amount <= ZERO:
+    try:
+        if _safe_quantize_amount(item.amount) <= ZERO:
+            local_errors.append("Betalingsbeløpet må være større enn null.")
+    except InvalidOpenBankingRequestError:
         local_errors.append("Betalingsbeløpet må være større enn null.")
     if item.due_date < today:
         local_errors.append(
@@ -357,7 +394,10 @@ async def validate_cross_border_payment_preflight(
             ztl_request_id=None,
         )
 
+    await release_db_before_io(db)
     valid, remote_errors, req_id = await client.validate_fx_payment(payload)
+    if post_io_verify is not None:
+        await post_io_verify(False)
     return FxValidationResult(
         valid=valid,
         errors=tuple(remote_errors),

@@ -324,7 +324,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     prefillFromFragment,
     type FeedbackKind,
   } from '../lib/feedback';
-  import { mountFeedbackScreenshot } from '../lib/feedback_screenshot';
+  import { FeedbackScreenshotError, mountFeedbackScreenshot } from '../lib/feedback_screenshot';
   import { isoDate } from '../lib/format';
   import { t } from '../lib/i18n';
   import { forgetFragment, safePortalLinkUrl } from '../lib/links';
@@ -346,6 +346,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const itemShotBlock = el('#item-screenshot-block');
   const itemShotSlot = el('#item-screenshot-slot');
   let activeItemShotUrl: string | null = null;
+  let itemShotSeq = 0;
 
   const screenshot = mountFeedbackScreenshot({
     container: form,
@@ -353,6 +354,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   function clearItemScreenshot(): void {
+    itemShotSeq += 1;
     if (activeItemShotUrl !== null) {
       URL.revokeObjectURL(activeItemShotUrl);
       activeItemShotUrl = null;
@@ -360,6 +362,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     itemShotSlot.replaceChildren();
     show(itemShotBlock, false);
   }
+
+  window.addEventListener('pagehide', clearItemScreenshot);
 
   function chosenKind(): FeedbackKind {
     const checked = form.querySelector<HTMLInputElement>('input[name="kind"]:checked');
@@ -384,6 +388,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (sendButton.disabled) return;
     const message = text.value.trim();
     if (message.length < 10) {
       setStatus(formStatus, 'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.');
@@ -442,12 +447,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           // Lenken står på siden uansett.
         }
       } catch (error: unknown) {
-        if (!(error instanceof ApiError)) {
+        if (!(error instanceof ApiError) && !(error instanceof FeedbackScreenshotError)) {
           reportUnexpectedError(error);
         }
         setStatus(
           formStatus,
-          error instanceof ApiError
+          error instanceof ApiError || error instanceof FeedbackScreenshotError
             ? error.message
             : t(
                 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
@@ -483,6 +488,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     hiddenContext = null;
     page.value = '';
     setStatus(formStatus, '');
+    // Clear the one-time reference link when leaving the receipt state.
+    sentLink.href = '/tilbakemelding/';
+    sentLink.textContent = '';
     show(sent, false);
     show(form, true);
     forgetFragment();
@@ -502,8 +510,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#item-reply-block'), found.reply !== null);
     clearItemScreenshot();
     if (found.has_screenshot) {
+      const shotSeq = ++itemShotSeq;
       void fetchFeedbackScreenshot(reference)
         .then((blob) => {
+          if (shotSeq !== itemShotSeq) return;
           const url = URL.createObjectURL(blob);
           activeItemShotUrl = url;
           const img = document.createElement('img');
@@ -514,6 +524,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           show(itemShotBlock, true);
         })
         .catch(() => {
+          if (shotSeq !== itemShotSeq) return;
           clearItemScreenshot();
         });
     }
@@ -539,7 +550,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       });
 
-    el<HTMLButtonElement>('#withdraw').onclick = () => {
+    const withdrawBtn = el<HTMLButtonElement>('#withdraw');
+    withdrawBtn.onclick = () => {
       if (
         !window.confirm(
           t(
@@ -550,6 +562,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ) {
         return;
       }
+      withdrawBtn.disabled = true;
       void withdrawFeedback(reference)
         .then(() => {
           clearItemScreenshot();
@@ -564,8 +577,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .catch((error: unknown) => {
           setStatus(
             itemStatus,
-            error instanceof ApiError ? error.message : 'Vi fikk ikke trukket den tilbake.',
+            error instanceof ApiError
+              ? error.message
+              : t('Vi fikk ikke trukket den tilbake.', 'Could not withdraw the feedback.'),
           );
+        })
+        .finally(() => {
+          withdrawBtn.disabled = false;
         });
     };
   }

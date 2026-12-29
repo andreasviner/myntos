@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterator, Sequence
-from email.utils import parseaddr
+from email.utils import getaddresses
 
 from myntos.domain.mottak.errors import InvalidAllowedSenderError
 
@@ -117,9 +117,9 @@ _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 _WORD_SPLIT = re.compile(r"[^a-z0-9]+")
 _MAX_BASE_LENGTH = 56
 _MAX_LOCAL_LENGTH = 64
-_LOCAL_PART_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}$")
-_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_EMAIL_LOCAL_RE = re.compile(r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}$")
+_LOCAL_PART_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}\Z")
+_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+_EMAIL_LOCAL_RE = re.compile(r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}\Z")
 
 
 def _ascii_lower(value: str) -> str:
@@ -197,8 +197,15 @@ def extract_local_part(recipient: str, domain: str) -> str | None:
     """Return the normalised local-part when ``recipient`` targets ``domain``, else ``None``.
 
     Supports optional ``+tag`` subaddressing (``test+faktura@myntos.no`` -> ``test``).
+    Rejects control characters and multi-address strings so header smuggling
+    cannot silently resolve a secondary recipient.
     """
-    _, addr = parseaddr(recipient)
+    if not recipient or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in recipient):
+        return None
+    parsed = getaddresses([recipient])
+    if len(parsed) != 1:
+        return None
+    _, addr = parsed[0]
     cleaned = (addr or recipient).strip().lower()
     if "@" not in cleaned:
         return None
@@ -255,14 +262,19 @@ def normalise_allowed_sender(entry: str) -> str:
 def sender_matches_allowlist(sender_email: str, allowed_senders: Sequence[str]) -> bool:
     """Whether ``sender_email`` matches any exact address or ``@domain`` rule."""
     normalised = sender_email.strip().lower()
-    if not normalised or "@" not in normalised:
+    if not normalised or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in normalised
+    ):
+        return False
+    local, sep, host = normalised.partition("@")
+    if not local or not sep or not host or "@" in host:
         return False
     for raw_rule in allowed_senders:
         rule = raw_rule.strip().lower()
         if not rule:
             continue
         if rule.startswith("@"):
-            if normalised.endswith(rule):
+            if host == rule[1:]:
                 return True
         elif normalised == rule:
             return True

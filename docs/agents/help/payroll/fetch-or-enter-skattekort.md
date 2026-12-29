@@ -19,7 +19,7 @@ Before running payroll, every employee needs a valid **skattekort** for the inco
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The employee must already exist under «Ansatte og skattekort» on «Lønn» (`https://myntos.no/lonn/`).
 - Electronic fetching from Skatteetaten uses the company's approved Altinn system user (see [Set up an Altinn system user](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md)).
 

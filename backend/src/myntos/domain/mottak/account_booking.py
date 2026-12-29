@@ -16,6 +16,7 @@ the rest of the ledger.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -36,7 +37,9 @@ from myntos.domain.ledger.errors import (
     InvalidAccountNumberError,
 )
 from myntos.domain.ledger.models import Account, AccountType, Company
+from myntos.domain.ledger.service.recording import CompositePart
 from myntos.domain.leverandor.errors import InvalidSupplierInvoiceError
+from myntos.domain.mottak.errors import MailDocumentInvalidError
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,50 @@ class ResolvedBookingTarget:
     type_code: str
     account_number: str | None
     tax_code: str | None
+
+
+def resolve_credit_note_cashflow_type(type_code: str) -> str:
+    """Ensure paid or private-outlay booking of a received credit note reverses the expense.
+
+    When a caller passes an ordinary purchase/expense category (such as
+    ``varekjop`` or ``kontorrekvisita``, direction ``ut``) with
+    ``is_credit_note=True``, map it onto its derived ``refusjon_<code>`` twin
+    (direction ``inn``, ``books_as=ut`` on the same account and VAT code) so
+    cost and input VAT are credited and bank/outlay contra is debited instead of
+    silently posting a second expense with inverted sign.
+    """
+    entry_type = cashflow.get_type(type_code)
+    if entry_type.direction is CashFlowDirection.INN:
+        return entry_type.code
+    twin_code = f"refusjon_{entry_type.code}"
+    if twin_code in cashflow.CASH_FLOW_TYPES:
+        return twin_code
+    raise MailDocumentInvalidError(
+        f"kategorien «{entry_type.label}» kan ikke brukes som kreditnota ved "
+        "kontantstrømbokføring. Velg en refusjonskategori (for eksempel "
+        "refusjon_annen_kostnad) eller bokfør som leverandørkreditnota på konto 2400"
+    )
+
+
+def resolve_credit_note_composite_parts(parts: Sequence[CompositePart]) -> list[CompositePart]:
+    """Map all-outflow composite lines onto ``refusjon_*`` twins when ``is_credit_note=True``."""
+    part_list = list(parts)
+    if any(
+        cashflow.get_type(part.type_code).direction is CashFlowDirection.INN for part in part_list
+    ):
+        return part_list
+    return [
+        CompositePart(
+            type_code=resolve_credit_note_cashflow_type(part.type_code),
+            gross_amount=part.gross_amount,
+            tax_code=part.tax_code,
+            account_number=part.account_number,
+            description=part.description,
+            dimension_value_ids=part.dimension_value_ids,
+            party_pk=part.party_pk,
+        )
+        for part in part_list
+    ]
 
 
 async def _resolve_account_type(
@@ -121,6 +168,40 @@ def _exact_type_for_account(
     return candidates[0].code
 
 
+async def ensure_line_accounts_seeded(
+    db: AsyncSession,
+    *,
+    company: Company,
+    account_numbers: Sequence[str | None],
+) -> None:
+    """Seed any known NS 4102 / farm accounts referenced by Mottatt booking lines on demand."""
+    segments = landbruk.segments_for(company)
+    unique_numbers = sorted(
+        {
+            cleaned
+            for raw in account_numbers
+            if (cleaned := (raw or "").strip()) and cleaned not in kontoplan.LOCKED_ACCOUNTS
+        }
+    )
+    if not unique_numbers:
+        return
+    existing = set(
+        await db.scalars(
+            select(Account.account_number).where(
+                Account.company_id == company.id,
+                Account.account_number.in_(unique_numbers),
+            )
+        )
+    )
+    for number in unique_numbers:
+        if number in existing:
+            continue
+        if (number in LANDBRUK_ACCOUNTS_BY_NUMBER and landbruk.SEGMENT in segments) or (
+            number in KNOWN_ACCOUNTS and number not in LANDBRUK_ACCOUNTS_BY_NUMBER
+        ):
+            await kontoplan.ensure_seeded_account(db, company=company, number=number)
+
+
 async def resolve_booking_target(
     db: AsyncSession,
     *,
@@ -145,21 +226,10 @@ async def resolve_booking_target(
     cleaned_account = (account_number or "").strip() or None
     segments = landbruk.segments_for(company)
     if cleaned_type is not None:
-        if cleaned_account is not None and cleaned_account not in kontoplan.LOCKED_ACCOUNTS:
-            existing = await db.scalar(
-                select(Account).where(
-                    Account.company_id == company.id,
-                    Account.account_number == cleaned_account,
-                )
+        if cleaned_account is not None:
+            await ensure_line_accounts_seeded(
+                db, company=company, account_numbers=(cleaned_account,)
             )
-            if existing is None and (
-                (cleaned_account in LANDBRUK_ACCOUNTS_BY_NUMBER and landbruk.SEGMENT in segments)
-                or (
-                    cleaned_account in KNOWN_ACCOUNTS
-                    and cleaned_account not in LANDBRUK_ACCOUNTS_BY_NUMBER
-                )
-            ):
-                await kontoplan.ensure_seeded_account(db, company=company, number=cleaned_account)
         return ResolvedBookingTarget(
             type_code=cleaned_type,
             account_number=cleaned_account,

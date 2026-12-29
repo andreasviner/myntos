@@ -148,18 +148,18 @@ A cool sage-tinted neutral foundation anchors a single primary ledger-green voic
 - **Ledger Green** (`#0b7a61` light / `#38b791` dark text & links, `#10755c` dark solid fills): Primary CTAs, active navigation state, inline links, focus rings, and positive financial amounts. Paired with **Ledger Green Deep** (`#08634e` light / `#148569` dark fill) on hover and **Ledger Mint Soft** (`#e3f3ed` light / `#172a25` dark) / **Ledger Mint Line** (`#b7dcd0` light / `#25463e` dark) for tinted status surfaces and active pills.
 
 ### Secondary
-- **Caution Ochre** (`#8a5f04` light / `#f0b429` dark): Warnings, pending deadlines, sandbox badges, and legal disclaimers, paired with soft parchment fill (`#fbf2db`) and warm ink (`#7a5404`) for ≥ 5.1:1 AA legibility.
+- **Caution Ochre** (`#8a5f04` light / `#dca43b` dark): Warnings, pending deadlines, sandbox badges, and legal disclaimers, paired with soft parchment fill (`#fbf2db` light / `#292214` dark) and warm ink (`#7a5404` light / `#e5b554` dark) for ≥ 5.1:1 AA legibility.
 
 ### Tertiary
-- **Ultra Royal** (`#1d5fd6` light / `#5c9bff` dark): Reserved exclusively for Ultra AI model badges and KI Pro / KI Ekspert tier highlights.
-- **Kronel Indigo** (`#4645bd` light / `#7c7bf0` dark): Reserved exclusively for sister-product Kronel comparison panes and migration banners.
-- **Danger Crimson** (`#a4201f` light / `#ff8f8a` dark): Errors, negative balances, unread approval counters, and destructive delete actions.
+- **Ultra Royal** (`#1d5fd6` light / `#5a91eb` dark): Reserved exclusively for Ultra AI model badges and KI Pro / KI Ekspert tier highlights.
+- **Kronel Indigo** (`#4645bd` light / `#7677df` dark): Reserved exclusively for sister-product Kronel comparison panes and migration banners.
+- **Danger Crimson** (`#a4201f` light / `#ec7272` dark): Errors, negative balances, unread approval counters, and destructive delete actions.
 
 ### Neutral
-- **Canvas Frost** (`#f6f9f8`) and **Canvas Tint** (`#edf3f1`): Primary page canvas and secondary grouped bands (inverting to `#0a100f` and `#0e1614` in dark mode).
-- **Surface Paper** (`#ffffff`), **Surface Mist** (`#f1f6f4`), and **Surface Sage** (`#e4eeea`): Card elevations, subtle table/row hover washes, and nested interactive surfaces (inverting to `#121c19`, `#182521`, `#20302b`).
-- **Ink Charcoal** (`#061310`), **Ink Forest** (`#10201c`), **Ink Slate** (`#4b5e57`), and **Ink Muted** (`#576a63`): Four-step WCAG AA text contrast hierarchy (dark mode: `#ffffff`, `#e8efec`, `#9eb0aa`, `#859a93`, all ≥ 4.7:1 against card and subtle elevated surfaces).
-- **Border Hairline** (`#dfe8e4`) and **Border Strong** (`#c4d3cd`): Quiet structural dividers and crisp form-control borders.
+- **Canvas Frost** (`#f6f9f8`) and **Canvas Tint** (`#edf3f1`): Primary page canvas and secondary grouped bands (neutral graphite `#131416` and `#17191c` in dark mode).
+- **Surface Paper** (`#ffffff`), **Surface Mist** (`#f1f6f4`), and **Surface Sage** (`#e4eeea`): Card elevations, subtle table/row hover washes, and nested interactive surfaces (`#1b1d21`, `#23262b`, `#2c3037` in dark mode).
+- **Ink Charcoal** (`#061310`), **Ink Forest** (`#10201c`), **Ink Slate** (`#4b5e57`), and **Ink Muted** (`#576a63`): Four-step WCAG AA text contrast hierarchy (dark mode: `#f2f4f7`, `#d8dde4`, `#98a0ab`, `#868f9b`, all ≥ 4.6:1 against card and subtle elevated surfaces).
+- **Border Hairline** (`#dfe8e4`) and **Border Strong** (`#c4d3cd`): Quiet structural dividers and crisp form-control borders (`#2a2d33` and `#3a3f48` in dark mode).
 
 ### Named Rules
 - **The Reserve-Red Rule.** Crimson (`--danger`) is used solely for errors, negative accounting amounts, pending notification dots, and destructive deletion (account/company removal). Routine costs and expenses are never painted red.

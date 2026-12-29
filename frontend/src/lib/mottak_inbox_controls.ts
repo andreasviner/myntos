@@ -20,9 +20,10 @@ import {
   type PeppolStanding,
   type SenderPolicy,
 } from './api';
+import { refreshFailedNotice, refreshSafely } from './async_guards';
 import { clearStatus, el, setStatus, show } from './dom';
 import { activateCompanyEhf, startConfirmAndActivateEhf } from './ehf-setup';
-import { formatDecimalInput, isoDate, kroner, orgnummer } from './format';
+import { isoDate, orgnummer } from './format';
 import { t, translateText } from './i18n';
 import {
   formatByteSize,
@@ -31,6 +32,7 @@ import {
   trustBadge,
   type UnifiedInboxItem,
 } from './mottak';
+import { formatMoney } from './mottak_render';
 import {
   incomingStatusLabel,
   setupOutcomeSentence,
@@ -60,7 +62,10 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
   const uploadBtn = el<HTMLButtonElement>('#mottak-upload-btn');
   const uploadStatus = el<HTMLParagraphElement>('#mottak-upload-status');
 
+  let uploadInFlight = false;
+
   const runDirectUpload = async (fileList: FileList | File[]): Promise<void> => {
+    if (uploadInFlight) return;
     const files = Array.from(fileList);
     if (files.length === 0) return;
     if (files.length > 10) {
@@ -73,6 +78,7 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
       );
       return;
     }
+    uploadInFlight = true;
     uploadBtn.disabled = true;
     setStatus(
       uploadStatus,
@@ -86,6 +92,7 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
       uploaded = await uploadMottakFiles(deps.getCompany().id, files);
       uploadInput.value = '';
     } catch (error: unknown) {
+      uploadInFlight = false;
       uploadBtn.disabled = false;
       setStatus(
         uploadStatus,
@@ -98,6 +105,7 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
       );
       return;
     }
+    uploadInFlight = false;
     uploadBtn.disabled = false;
     setStatus(
       uploadStatus,
@@ -152,13 +160,24 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
   const copyBtn = el<HTMLButtonElement>('#copy-address-btn');
   copyBtn.addEventListener('click', () => {
     const addr = deps.getEmailSettings()?.address;
-    if (!addr) return;
-    void navigator.clipboard.writeText(addr).then(() => {
-      copyBtn.textContent = t('Kopiert!', 'Copied!');
-      window.setTimeout(() => {
-        copyBtn.textContent = t('Kopier', 'Copy');
-      }, 1800);
-    });
+    if (!addr || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard
+      .writeText(addr)
+      .then(() => {
+        copyBtn.textContent = t('Kopiert!', 'Copied!');
+        window.setTimeout(() => {
+          copyBtn.textContent = t('Kopier', 'Copy');
+        }, 1800);
+      })
+      .catch(() => {
+        setStatus(
+          deps.mailSettingsStatus,
+          t(
+            'Kunne ikke kopiere automatisk. Marker adressen og kopier den manuelt.',
+            'Could not copy automatically. Select the address and copy it manually.',
+          ),
+        );
+      });
   });
 
   // Collapsible email security settings
@@ -197,9 +216,12 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
   });
 
   const saveSettingsBtn = el<HTMLButtonElement>('#mail-settings-save');
+  let savingSettings = false;
   settingsPanel.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (savingSettings) return;
     addAllowlistEntry();
+    savingSettings = true;
     saveSettingsBtn.disabled = true;
     clearStatus(deps.mailSettingsStatus);
     const checkedPolicy = document.querySelector<HTMLInputElement>(
@@ -215,20 +237,22 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
       .then(async (updated) => {
         deps.setEmailSettings(updated);
         deps.drawChannelCards();
-        await deps.refreshList();
-        const selectedMail = deps.getSelectedMail();
-        if (selectedMail !== null) {
-          const refreshed = await getIncomingMail(deps.getCompany().id, selectedMail.id);
-          deps.drawMailDetail(refreshed);
-        }
-        setStatus(
-          deps.mailSettingsStatus,
-          t(
-            `Lagret (${senderPolicyLabel(updated.sender_policy)}).`,
-            `Saved (${translateText(senderPolicyLabel(updated.sender_policy))}).`,
-          ),
-          'ok',
+        const savedMsg = t(
+          `Lagret (${senderPolicyLabel(updated.sender_policy)}).`,
+          `Saved (${translateText(senderPolicyLabel(updated.sender_policy))}).`,
         );
+        const ok = await refreshSafely(async () => {
+          await deps.refreshList();
+          const selectedMail = deps.getSelectedMail();
+          if (selectedMail !== null) {
+            const targetId = selectedMail.id;
+            const refreshed = await getIncomingMail(deps.getCompany().id, targetId);
+            if (deps.getSelectedMail()?.id === targetId) {
+              deps.drawMailDetail(refreshed);
+            }
+          }
+        });
+        setStatus(deps.mailSettingsStatus, ok ? savedMsg : refreshFailedNotice(savedMsg), 'ok');
       })
       .catch((error: unknown) => {
         setStatus(
@@ -239,6 +263,7 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
         );
       })
       .finally(() => {
+        savingSettings = false;
         saveSettingsBtn.disabled = false;
       });
   });
@@ -280,11 +305,6 @@ export function wireMottakInboxControls(deps: MottakInboxControlsDeps): void {
         bulkImportToggleBtn.disabled = false;
       });
   });
-}
-
-function formatMoney(amount: string, currency: string): string {
-  if (currency === 'NOK') return kroner(amount);
-  return `${formatDecimalInput(amount, { group: true, minFractionDigitsIfNonInteger: 2 })} ${currency}`;
 }
 
 /** Render unified EHF + email/upload rows into `#incoming-rows`. */
@@ -436,11 +456,20 @@ export function wireEhfReceivingActivation(deps: {
   const ehfReceivingStatus = el<HTMLParagraphElement>('#ehf-receiving-status');
   const ehfReceivingAddress = el<HTMLAnchorElement>('#ehf-receiving-address');
 
-  const runReceivingActivation = (button: HTMLButtonElement, mode: EhfSetupMode): void => {
+  let activating = false;
+  const setButtonsDisabled = (disabled: boolean): void => {
+    ehfReceivingEnableBtn.disabled = disabled;
+    ehfReceivingSendOnlyBtn.disabled = disabled;
+  };
+
+  const runReceivingActivation = (mode: EhfSetupMode): void => {
+    if (activating) return;
     const company = deps.getCompany();
     const standing = deps.getPeppolStanding();
     const needsConfirm = standing?.company_confirmed !== true;
-    button.disabled = true;
+    activating = true;
+    let redirecting = false;
+    setButtonsDisabled(true);
     show(ehfReceivingAddress, false);
     setStatus(
       ehfReceivingStatus,
@@ -466,7 +495,10 @@ export function wireEhfReceivingActivation(deps: {
             }
           },
         });
-        if (result.status === 'redirecting') return;
+        if (result.status === 'redirecting') {
+          redirecting = true;
+          return;
+        }
         if (result.status === 'cancelled') {
           setStatus(
             ehfReceivingStatus,
@@ -527,14 +559,17 @@ export function wireEhfReceivingActivation(deps: {
         );
       })
       .finally(() => {
-        button.disabled = false;
+        if (!redirecting) {
+          activating = false;
+          setButtonsDisabled(false);
+        }
       });
   };
 
   ehfReceivingEnableBtn.addEventListener('click', () => {
-    runReceivingActivation(ehfReceivingEnableBtn, 'send_and_receive');
+    runReceivingActivation('send_and_receive');
   });
   ehfReceivingSendOnlyBtn.addEventListener('click', () => {
-    runReceivingActivation(ehfReceivingSendOnlyBtn, 'send_only');
+    runReceivingActivation('send_only');
   });
 }

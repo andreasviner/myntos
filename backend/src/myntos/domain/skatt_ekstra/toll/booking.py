@@ -17,10 +17,13 @@ from myntos.core.formatting import format_kroner
 from myntos.domain.ledger import kontoplan, parties, period_locks, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
+    IMPORT_INPUT_VAT_ACCOUNT,
+    INPUT_VAT_ACCOUNT,
     OTHER_SHORT_TERM_DEBT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
     RECEIVABLES_ACCOUNT,
+    VAT_SETTLEMENT_ACCOUNT,
 )
 from myntos.domain.ledger.errors import InactiveAccountError
 from myntos.domain.ledger.lookups import write_voucher_explanation
@@ -38,6 +41,7 @@ from myntos.domain.skatt_ekstra._common import (
     ZERO,
     ensure_bilag_journal,
     ensure_import_vat_account,
+    has_nul_byte,
 )
 from myntos.domain.skatt_ekstra.errors import (
     CustomsBasisUnclearError,
@@ -57,6 +61,18 @@ from myntos.domain.skatt_ekstra.toll.types import (
 #: The fewest characters the reason for a reversal may have, as for the other
 #: vouchers a person reverses (bokføringsforskriften § 5-12).
 MIN_REVERSAL_REASON = 10
+
+_BLOCKED_VAT_ACCOUNTS: frozenset[str] = frozenset(
+    {
+        OUTPUT_VAT_ACCOUNT,
+        INPUT_VAT_ACCOUNT,
+        IMPORT_INPUT_VAT_ACCOUNT,
+        VAT_SETTLEMENT_ACCOUNT,
+    }
+)
+_BLOCKED_COST_ACCOUNTS: frozenset[str] = _BLOCKED_VAT_ACCOUNTS | frozenset(
+    {RECEIVABLES_ACCOUNT, PAYABLES_ACCOUNT}
+)
 
 
 def _active(account: Account) -> Account:
@@ -125,6 +141,10 @@ async def _creditor_account(
             f"konto {RECEIVABLES_ACCOUNT} er kundefordringer og kan ikke være motkonto for toll "
             "og frakt"
         )
+    if number in _BLOCKED_VAT_ACCOUNTS:
+        raise InvalidCustomsDeclarationError(
+            f"konto {number} er en mva-konto og kan ikke være motkonto for toll og frakt"
+        )
     return _require_active_account(accounts, number, "motkonto")
 
 
@@ -185,7 +205,12 @@ async def book_declaration(
         )
 
     accounts = await ledger_service._accounts_by_number(db, company)
-    cost_account = _require_active_account(accounts, cost_account_number, "kostnadskonto")
+    cleaned_cost_no = cost_account_number.strip()
+    if cleaned_cost_no in _BLOCKED_COST_ACCOUNTS:
+        raise InvalidCustomsDeclarationError(
+            f"konto {cleaned_cost_no} kan ikke brukes som kostnadskonto for tolldeklarasjon"
+        )
+    cost_account = _require_active_account(accounts, cleaned_cost_no, "kostnadskonto")
     output_vat = _require_active_account(accounts, OUTPUT_VAT_ACCOUNT, "utgående mva-konto")
 
     tax_code = await ledger_service._resolve_tax_code(db, company, decl.mva_code)
@@ -232,7 +257,7 @@ async def book_declaration(
     if vat_amount > ZERO:
         if decl.mva_code in DEDUCTIBLE_CUSTOMS_CODES:
             add(
-                await ensure_import_vat_account(db, company),
+                _active(await ensure_import_vat_account(db, company)),
                 f"Fradrag innførselsmva kode {decl.mva_code}",
                 debit=vat_amount,
             )
@@ -308,6 +333,8 @@ async def reverse_declaration(
     refuse it. The declaration keeps its row, its number and ``transaction_pk`` (the
     voucher that was reversed), and can be corrected and booked again.
     """
+    if has_nul_byte(explanation):
+        raise InvalidCustomsDeclarationError("feltet inneholder ugyldige tegn")
     reason = explanation.strip()
     if len(reason) < MIN_REVERSAL_REASON:
         raise InvalidCustomsDeclarationError(

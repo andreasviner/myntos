@@ -3,23 +3,13 @@
  */
 
 import type { SaftComparisonReview, SaftImport } from '../api';
+import { createNode as node } from '../dom';
 import { isoDate, kroner } from '../format';
 import { isWorking } from '../saftimport';
 
 const MONTHS = [
   'jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'des',
 ];
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
-}
 
 function compareTable(headings: string[], rows: string[][], numeric: number[]): HTMLDivElement {
   const wrap = node('div', undefined, 'table-scroll');

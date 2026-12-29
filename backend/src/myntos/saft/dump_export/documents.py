@@ -2,31 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload, undefer
-
-from myntos.domain.anlegg.models import FixedAsset
-from myntos.domain.bank.models import BankRule, BankStatement, BankStatementFile
-from myntos.domain.bank.payment_models import OcrImportFile
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura.models import (
     DocumentType,
     InvoiceReminder,
-    InvoiceStatus,
-    SalesDocument,
 )
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
-from myntos.domain.ledger.models import Company
-from myntos.domain.leverandor.models import SupplierInvoice
-from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunStatus
-from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
-from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.saft.dump_export.common import (
     ZERO,
     _build_csv,
@@ -37,54 +24,27 @@ from myntos.saft.dump_export.common import (
     _load_or_missing,
     _rate_str,
 )
+from myntos.saft.dump_export.snapshot import DumpSnapshot
 from myntos.storage.base import DocumentStorage
 
 
 async def _export_sales_invoices(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
-    company: Company,
-    year: int | None,
+    snapshot: DumpSnapshot,
     moment: datetime,
     party_key_by_id: dict[int, str],
     tx_key_by_pk: dict[int, str],
 ) -> list[dict[str, Any]]:
     """Export issued sales invoices & credit notes (PDFs, EHF XML, attachments, reminders)."""
-    invoices = list(
-        await db.scalars(
-            select(SalesDocument)
-            .options(selectinload(SalesDocument.lines), undefer(SalesDocument.ehf_xml))
-            .where(
-                SalesDocument.company_id == company.id,
-                SalesDocument.status == InvoiceStatus.UTSTEDT,
-            )
-            .order_by(SalesDocument.issue_date, SalesDocument.id)
-        )
-    )
-    if year is not None:
-        invoices = [inv for inv in invoices if inv.issue_date and inv.issue_date.year == year]
-    extra_atts = list(
-        await db.scalars(
-            select(InvoiceExtraAttachment)
-            .where(InvoiceExtraAttachment.company_id == company.id)
-            .order_by(InvoiceExtraAttachment.sales_document_id, InvoiceExtraAttachment.id)
-        )
-    )
+    invoices = snapshot.sales_invoices
     extra_by_doc: dict[int, list[InvoiceExtraAttachment]] = {}
-    for ea in extra_atts:
+    for ea in snapshot.extra_atts:
         extra_by_doc.setdefault(ea.sales_document_id, []).append(ea)
 
-    reminders = list(
-        await db.scalars(
-            select(InvoiceReminder)
-            .where(InvoiceReminder.company_id == company.id)
-            .order_by(InvoiceReminder.sales_document_id, InvoiceReminder.sequence_no)
-        )
-    )
     rem_by_doc: dict[int, list[InvoiceReminder]] = {}
-    for rem in reminders:
+    for rem in snapshot.reminders:
         rem_by_doc.setdefault(rem.sales_document_id, []).append(rem)
 
     invoices_json: list[dict[str, Any]] = []
@@ -93,7 +53,7 @@ async def _export_sales_invoices(
         kind = "kreditnota" if doc.document_type is DocumentType.KREDITNOTA else "faktura"
         doc_year = doc.issue_date.year if doc.issue_date else moment.year
         num = sanitise_filename(doc.document_number or str(doc.id))
-        pdf_bytes = faktura_pdf.render(doc)
+        pdf_bytes = await asyncio.to_thread(faktura_pdf.render, doc)
         pdf_arc = writer.add_bytes(f"fakturaer/{doc_year}/{kind}-{num}.pdf", pdf_bytes)
         ehf_arc: str | None = None
         if doc.ehf_xml:
@@ -213,26 +173,15 @@ async def _export_sales_invoices(
     return invoices_json
 
 
-async def _export_supplier_invoices(
-    db: AsyncSession,
+def _export_supplier_invoices(
     writer: _DumpWriter,
     *,
-    company: Company,
-    year: int | None,
+    snapshot: DumpSnapshot,
     party_key_by_id: dict[int, str],
     tx_key_by_pk: dict[int, str],
 ) -> list[dict[str, Any]]:
     """Export supplier invoices (``data/leverandorfakturaer.json`` + CSV)."""
-    si_rows = list(
-        await db.scalars(
-            select(SupplierInvoice)
-            .options(selectinload(SupplierInvoice.party))
-            .where(SupplierInvoice.company_id == company.id)
-            .order_by(SupplierInvoice.invoice_date, SupplierInvoice.id)
-        )
-    )
-    if year is not None:
-        si_rows = [si for si in si_rows if si.invoice_date.year == year]
+    si_rows = snapshot.supplier_invoices
     si_json = [
         {
             "supplier_key": party_key_by_id.get(si.party_id),
@@ -288,20 +237,13 @@ async def _export_supplier_invoices(
     return si_json
 
 
-async def _export_fixed_assets(
-    db: AsyncSession,
+def _export_fixed_assets(
     writer: _DumpWriter,
     *,
-    company: Company,
+    snapshot: DumpSnapshot,
 ) -> list[dict[str, Any]]:
     """Export fixed assets register (``data/anlegg.json``)."""
-    assets = list(
-        await db.scalars(
-            select(FixedAsset)
-            .where(FixedAsset.company_id == company.id)
-            .order_by(FixedAsset.acquired_on, FixedAsset.id)
-        )
-    )
+    assets = snapshot.fixed_assets
     assets_json = [
         {
             "name": fa.description,
@@ -324,11 +266,10 @@ async def _export_fixed_assets(
 
 
 async def _export_bank(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
-    company: Company,
+    snapshot: DumpSnapshot,
 ) -> list[dict[str, Any]]:
     """Export bank accounts, statements, camt.053 & OCR files, and rules."""
     bank_accounts_json = [
@@ -342,15 +283,9 @@ async def _export_bank(
             "is_primary": ba.is_primary,
             "is_credit_line": False,
         }
-        for ba in company.bank_accounts
+        for ba in snapshot.bank_accounts
     ]
-    bank_files = list(
-        await db.scalars(
-            select(BankStatementFile)
-            .where(BankStatementFile.company_id == company.id)
-            .order_by(BankStatementFile.id)
-        )
-    )
+    bank_files = snapshot.bank_files
     bank_file_entries: list[dict[str, Any]] = []
     for bf in bank_files:
         safe_bf = sanitise_filename(bf.filename)
@@ -366,14 +301,7 @@ async def _export_bank(
             writer.warnings.append(f"Mangler kontoutskrift id {bf.id}.")
         bank_file_entries.append({"filename": bf.filename, "archive_path": arc_p})
 
-    ocr_files = list(
-        await db.scalars(
-            select(OcrImportFile)
-            .where(OcrImportFile.company_id == company.id)
-            .order_by(OcrImportFile.id)
-        )
-    )
-    for ocr_f in ocr_files:
+    for ocr_f in snapshot.ocr_files:
         safe_ocr = sanitise_filename(ocr_f.filename)
         target = f"bank/ocr_id{ocr_f.id}_{safe_ocr}"
         ocr_bytes, ocr_missing = await _load_or_missing(
@@ -385,21 +313,8 @@ async def _export_bank(
             writer.add_bytes(f"{target}.mangler.txt", ocr_missing.encode("utf-8"))
             writer.warnings.append(f"Mangler OCR-fil id {ocr_f.id}.")
 
-    bank_rules = list(
-        await db.scalars(
-            select(BankRule)
-            .where(BankRule.company_id == company.id)
-            .order_by(BankRule.priority, BankRule.id)
-        )
-    )
-    bank_stmts = list(
-        await db.scalars(
-            select(BankStatement)
-            .options(selectinload(BankStatement.bank_account))
-            .where(BankStatement.company_id == company.id)
-            .order_by(BankStatement.id)
-        )
-    )
+    bank_rules = snapshot.bank_rules
+    bank_stmts = snapshot.bank_stmts
     writer.add_json(
         "data/bank.json",
         {
@@ -430,22 +345,15 @@ async def _export_bank(
 
 
 async def _export_incoming(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
-    company: Company,
+    snapshot: DumpSnapshot,
     tx_key_by_pk: dict[int, str],
 ) -> list[dict[str, Any]]:
     """Export incoming Peppol EHF documents and emailed bilag attachments."""
     incoming_json: list[dict[str, Any]] = []
-    incoming_ehf = list(
-        await db.scalars(
-            select(PeppolIncomingDocument)
-            .where(PeppolIncomingDocument.company_id == company.id)
-            .order_by(PeppolIncomingDocument.id)
-        )
-    )
+    incoming_ehf = snapshot.incoming_ehf
     status_map = {"ny": "ubehandlet", "bokfort": "bokfort", "avvist": "avvist"}
     for ehf_doc in incoming_ehf:
         safe_inv = sanitise_filename(ehf_doc.invoice_number or str(ehf_doc.id))
@@ -476,16 +384,7 @@ async def _export_incoming(
             }
         )
 
-    incoming_mail = list(
-        await db.scalars(
-            select(IncomingMailDocument)
-            .where(
-                IncomingMailDocument.company_id == company.id,
-                IncomingMailDocument.status != MailDocumentStatus.SPAM,
-            )
-            .order_by(IncomingMailDocument.id)
-        )
-    )
+    incoming_mail = snapshot.incoming_mail
     for mail_doc in incoming_mail:
         safe_name = sanitise_filename(mail_doc.filename, content_type=mail_doc.content_type)
         m_target = f"mottatt/epost/id{mail_doc.id}_{safe_name}"
@@ -519,33 +418,15 @@ async def _export_incoming(
 
 
 async def _export_payroll(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
-    company: Company,
-    year: int | None,
+    snapshot: DumpSnapshot,
     tx_key_by_pk: dict[int, str],
 ) -> None:
     """Export payroll runs and payslip PDFs (GDPR: ``fnr_masked`` only, never encrypted fnr)."""
-    employees = list(
-        await db.scalars(
-            select(Employee).where(Employee.company_id == company.id).order_by(Employee.id)
-        )
-    )
-    payroll_runs = list(
-        await db.scalars(
-            select(PayrollRun)
-            .options(selectinload(PayrollRun.lines))
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.status != PayrollRunStatus.UTKAST.value,
-            )
-            .order_by(PayrollRun.year, PayrollRun.month, PayrollRun.id)
-        )
-    )
-    if year is not None:
-        payroll_runs = [r for r in payroll_runs if r.year == year]
+    employees = snapshot.employees
+    payroll_runs = snapshot.payroll_runs
     runs_json: list[dict[str, Any]] = []
     for run in payroll_runs:
         run_lines_json: list[dict[str, Any]] = []

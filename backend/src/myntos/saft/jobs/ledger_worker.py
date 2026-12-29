@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import io
 import json
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from io import BytesIO
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select, update
 
 from myntos.auth import agent_keys
 from myntos.core.clock import utc_now
+from myntos.db.session import run_uninterruptible
 from myntos.domain.identity.access import Permission
 from myntos.domain.ledger.errors import ChartIncompleteError, LedgerError
 from myntos.domain.ledger.models import Company
@@ -27,7 +30,8 @@ from myntos.saft.xlsx_reader import is_xlsx
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
 from myntos.storage.working import WorkingStore
 
-from .reviews import _code, _sentence, comparison_review, move_review
+from .reviews import _code, _sentence, comparison_review, material_review_fingerprint, move_review
+from .spool import LocalSpoolStore, create_spool_dir, spool_working_file
 from .state import (
     DOCUMENTS_NOT_KEPT,
     ImportNotFoundError,
@@ -373,104 +377,117 @@ def _make_xml_loader(
     return load
 
 
-def _make_legacy_loader(
-    sessions: Sessions, file_pk: int, filename: str
-) -> Callable[[], Awaitable[SaftEntries]]:
+def _make_legacy_file_loader(path: Path, filename: str) -> Callable[[], Awaitable[SaftEntries]]:
     async def load() -> SaftEntries:
-        content = await _legacy_content(sessions, file_pk)
-        if content is None:
-            raise InvalidSaftFileError(_gone())
+        def _parse() -> SaftEntries:
+            with path.open("rb") as handle:
+                return reader.read_entries(handle)
+
         try:
-            entries = await run_in_threadpool(reader.read_entries, BytesIO(content))
+            return await run_in_threadpool(_parse)
         except InvalidSaftFileError as error:
             raise _with_filename(filename, error) from error
-        finally:
-            del content
-        return entries
 
     return load
 
 
-async def _prepare_sources(
+@contextlib.asynccontextmanager
+async def _spooled_sources(
     sessions: Sessions, working: WorkingStore, import_pk: int
-) -> list[move.SourceFile]:
-    """Index every file of the import from headers; vouchers load one year at a time."""
+) -> AsyncIterator[list[move.SourceFile]]:
+    """Spool working-store files locally BEFORE any DB tx, then stream 1 year at a time."""
     files = await _files(sessions, import_pk)
     async with sessions() as db:
         company_row = (
             await db.execute(
                 select(Company.orgnr, Company.name)
                 .join(SaftImport, SaftImport.company_id == Company.id)
-                .where(SaftImport.id == import_pk)
+                .where(SaftImport.id == import_pk, Company.closed_at.is_(None))
             )
         ).first()
     if company_row is None:
         raise ImportNotFoundError("finner ikke selskapet innlesingen gjelder")
     company_orgnr = str(company_row[0]) if company_row[0] is not None else ""
     company_name = str(company_row[1])
-    sources: list[move.SourceFile] = []
-    for index, (file_pk, filename, key) in enumerate(files):
-        await _progress(
-            sessions, import_pk, f"Leser «{filename}» ({index + 1} av {len(files)})", index
-        )
-        first_year: int | None = None
-        try:
-            if key is not None:
-                inspected = await run_in_threadpool(
-                    _inspect_stored,
-                    working,
-                    key,
-                    filename=filename,
-                    company_orgnr=company_orgnr,
-                    company_name=company_name,
-                )
-                if isinstance(inspected, SaftBalances):
-                    first_year = inspected.start.year
+
+    spool_dir = create_spool_dir()
+    try:
+        spool_root = Path(spool_dir.name)
+        spooled_paths: dict[str, Path] = {}
+        local_store = cast(WorkingStore, LocalSpoolStore(spooled_paths))
+        sources: list[move.SourceFile] = []
+
+        for index, (file_pk, filename, key) in enumerate(files):
+            await _progress(
+                sessions, import_pk, f"Leser «{filename}» ({index + 1} av {len(files)})", index
+            )
+            first_year: int | None = None
+            try:
+                if key is not None:
+                    dest = spool_root / f"file_{index}.bin"
+                    await run_in_threadpool(spool_working_file, working, key, dest)
+                    spooled_paths[key] = dest
+                    inspected = await run_in_threadpool(
+                        _inspect_stored,
+                        local_store,
+                        key,
+                        filename=filename,
+                        company_orgnr=company_orgnr,
+                        company_name=company_name,
+                    )
+                    if isinstance(inspected, SaftBalances):
+                        first_year = inspected.start.year
+                        sources.append(
+                            move.SourceFile(
+                                name=filename,
+                                balances_only=inspected,
+                                load_entries=_make_xml_loader(local_store, key, filename),
+                            )
+                        )
+                    else:
+                        dest.unlink(missing_ok=True)
+                        spooled_paths.pop(key, None)
+                        if inspected:
+                            first_year = inspected[0].balances.start.year
+                        for entries in inspected:
+                            label = (
+                                filename
+                                if len(inspected) == 1
+                                else f"{filename} ({entries.balances.start.year})"
+                            )
+                            sources.append(move.SourceFile(name=label, entries=entries))
+                else:
+                    content = await _legacy_content(sessions, file_pk)
+                    if content is None:
+                        raise InvalidSaftFileError(_gone())
+                    dest = spool_root / f"legacy_{index}.bin"
+                    await run_in_threadpool(dest.write_bytes, content)
+                    balances = await run_in_threadpool(reader.read, BytesIO(content))
+                    del content
+                    first_year = balances.start.year
                     sources.append(
                         move.SourceFile(
                             name=filename,
-                            balances_only=inspected,
-                            load_entries=_make_xml_loader(working, key, filename),
+                            balances_only=balances,
+                            load_entries=_make_legacy_file_loader(dest, filename),
                         )
                     )
-                else:
-                    if inspected:
-                        first_year = inspected[0].balances.start.year
-                    for entries in inspected:
-                        label = (
-                            filename
-                            if len(inspected) == 1
-                            else f"{filename} ({entries.balances.start.year})"
-                        )
-                        sources.append(move.SourceFile(name=label, entries=entries))
-            else:
-                content = await _legacy_content(sessions, file_pk)
-                if content is None:
-                    raise InvalidSaftFileError(_gone())
-                balances = await run_in_threadpool(reader.read, BytesIO(content))
-                del content
-                first_year = balances.start.year
-                sources.append(
-                    move.SourceFile(
-                        name=filename,
-                        balances_only=balances,
-                        load_entries=_make_legacy_loader(sessions, file_pk, filename),
+            except ObjectNotFoundError as error:
+                logger.error("SAF-T working copy missing from object store during header read")
+                raise InvalidSaftFileError(_gone()) from error
+            except InvalidSaftFileError as error:
+                raise _with_filename(filename, error) from error
+            if first_year is not None:
+                async with sessions() as db:
+                    await db.execute(
+                        update(SaftImportFile)
+                        .where(SaftImportFile.id == file_pk)
+                        .values(year=first_year)
                     )
-                )
-        except ObjectNotFoundError as error:
-            logger.error("SAF-T working copy missing from object store during header read")
-            raise InvalidSaftFileError(_gone()) from error
-        except InvalidSaftFileError as error:
-            raise _with_filename(filename, error) from error
-        if first_year is not None:
-            async with sessions() as db:
-                await db.execute(
-                    update(SaftImportFile)
-                    .where(SaftImportFile.id == file_pk)
-                    .values(year=first_year)
-                )
-                await db.commit()
-    return sources
+                    await db.commit()
+        yield sources
+    finally:
+        await run_uninterruptible(run_in_threadpool(spool_dir.cleanup))
 
 
 async def _archives(
@@ -499,84 +516,93 @@ async def read(sessions: Sessions, working: WorkingStore, import_pk: int) -> Non
     _running.add(import_pk)
     try:
         job = await _load(sessions, import_pk)
-        if job is None:
+        if job is None or job.status != ImportStatus.READING.value:
             return
         try:
-            files = await _prepare_sources(sessions, working, import_pk)
-            await _progress(sessions, import_pk, "Går gjennom det som blir ført", len(files))
+            async with _spooled_sources(sessions, working, import_pk) as files:
+                file_count = len(files)
+                await _progress(sessions, import_pk, "Går gjennom det som blir ført", file_count)
 
-            async def _on_read_year(year: int, index: int, total: int, _filename: str) -> None:
-                _set_live_progress(
-                    import_pk,
-                    f"Går gjennom {year} ({index + 1} av {total})",
-                    index,
-                    total,
-                )
+                async def _on_read_year(year: int, index: int, total: int, _filename: str) -> None:
+                    _set_live_progress(
+                        import_pk,
+                        f"Går gjennom {year} ({index + 1} av {total})",
+                        index,
+                        total,
+                    )
 
-            async with sessions() as db:
-                company = await _company(db, job)
                 if job.purpose == ImportPurpose.SAMMENLIGNING.value:
                     if len(files) != 1:
                         raise InvalidSaftFileError(
                             "sammenligningen leser bare ett år om gangen. "
                             f"Filen inneholder {len(files)} år"
                         )
+                    # Parse comparison XML completely BEFORE opening the DB transaction.
                     entries = await files[0].load()
-                    result = await compare.compare(db, company=company, found=entries, til=job.til)
-                    review = comparison_review(result)
+                    async with sessions() as db:
+                        company = await _company(db, job)
+                        result = await compare.compare(
+                            db, company=company, found=entries, til=job.til
+                        )
+                        review = comparison_review(result)
+                        await db.rollback()
                 else:
-                    report = await move.apply(
-                        db,
-                        company=company,
-                        files=files,
-                        fra_aar=job.fra_aar,
-                        til=job.til,
-                        created_by_user_id=job.created_by_user_id,
-                        on_year=_on_read_year,
-                        account_mappings=parse_stored_mappings(job.account_mappings),
-                    )
-                    vendor_findings = [
-                        item
-                        for item in report.blocking
-                        if item.finding.code in _VENDOR_BLOCKING_CODES
-                    ]
-                    if vendor_findings:
-                        vendor_codes = sorted({item.finding.code for item in vendor_findings})
-                        source_kind = (
-                            "saft_xml"
-                            if any(f.balances_only is not None for f in files)
-                            else "non_saft"
+                    async with sessions() as db:
+                        company = await _company(db, job)
+                        report = await move.apply(
+                            db,
+                            company=company,
+                            files=files,
+                            fra_aar=job.fra_aar,
+                            til=job.til,
+                            created_by_user_id=job.created_by_user_id,
+                            on_year=_on_read_year,
+                            account_mappings=parse_stored_mappings(job.account_mappings),
+                            preview=True,
                         )
-                        prog = next(
-                            (
-                                matched
-                                for yr in report.years
-                                if (
-                                    matched := formats.identify_program(
-                                        software=yr.software,
-                                        software_id=yr.software_id,
+                        vendor_findings = [
+                            item
+                            for item in report.blocking
+                            if item.finding.code in _VENDOR_BLOCKING_CODES
+                        ]
+                        if vendor_findings:
+                            vendor_codes = sorted({item.finding.code for item in vendor_findings})
+                            source_kind = (
+                                "saft_xml"
+                                if any(f.balances_only is not None for f in files)
+                                else "non_saft"
+                            )
+                            prog = next(
+                                (
+                                    matched
+                                    for yr in report.years
+                                    if (
+                                        matched := formats.identify_program(
+                                            software=yr.software,
+                                            software_id=yr.software_id,
+                                        )
                                     )
-                                )
-                                is not None
-                            ),
-                            None,
-                        )
-                        vat_shapes = _unknown_vat_code_shapes(vendor_findings)
-                        logger.warning(
-                            "SAF-T vendor blocker diagnostics "
-                            "(source_kind=%s, software=%s, codes=%s, vat_shapes=%s)",
-                            source_kind,
-                            prog.slug if prog is not None else "unknown",
-                            ",".join(vendor_codes),
-                            ",".join(vat_shapes) if vat_shapes else "none",
-                        )
-                        logger.error(
-                            "SAF-T review blocked by vendor format finding (codes=%s, count=%d)",
-                            ",".join(vendor_codes),
-                            len(vendor_findings),
-                        )
-                    review = move_review(report)
-                await db.rollback()
+                                    is not None
+                                ),
+                                None,
+                            )
+                            vat_shapes = _unknown_vat_code_shapes(vendor_findings)
+                            logger.warning(
+                                "SAF-T vendor blocker diagnostics "
+                                "(source_kind=%s, software=%s, codes=%s, vat_shapes=%s)",
+                                source_kind,
+                                prog.slug if prog is not None else "unknown",
+                                ",".join(vendor_codes),
+                                ",".join(vat_shapes) if vat_shapes else "none",
+                            )
+                            logger.error(
+                                "SAF-T review blocked by vendor format finding "
+                                "(codes=%s, count=%d)",
+                                ",".join(vendor_codes),
+                                len(vendor_findings),
+                            )
+                        review = move_review(report)
+                        await db.rollback()
             if job.purpose == ImportPurpose.IMPORT.value:
                 # After the move, which refuses another company's SAF-T files:
                 # an export's documents are kept only with books that are
@@ -616,7 +642,7 @@ async def read(sessions: Sessions, working: WorkingStore, import_pk: int) -> Non
             import_pk,
             status=ImportStatus.READY.value,
             step=None,
-            done=len(files),
+            done=file_count,
             review=review,
             error=None,
             error_code=None,
@@ -657,84 +683,108 @@ async def _post_books(sessions: Sessions, working: WorkingStore, job: SaftImport
     import_pk = job.id
     reviewed = job.review or {}
     try:
-        files = await _prepare_sources(sessions, working, import_pk)
-        await _progress(sessions, import_pk, "Fører regnskapet", len(files))
+        async with _spooled_sources(sessions, working, import_pk) as files:
+            await _progress(sessions, import_pk, "Fører regnskapet", len(files))
 
-        async def _on_post_year(year: int, index: int, total: int, _filename: str) -> None:
-            _set_live_progress(
-                import_pk,
-                f"Fører {year} ({index + 1} av {total})",
-                index,
-                total,
-            )
-
-        async with sessions() as db:
-            company = await _company(db, job)
-            may_chart = await _may(db, job, Permission.LEDGER_CHART)
-            if not await _may(db, job, Permission.LEDGER_WRITE):
-                raise ImportNotPostableError(
-                    "den som ba om føringen, har ikke lenger tilgang til å føre i dette regnskapet"
-                )
-            if job.posted_via_agent_key_id is not None:
-                # No request is running, so the stamp a key's voucher carries
-                # (docs/agents-and-api.md rule 6) is put on from here.
-                db.info[agent_keys.AGENT_KEY_INFO] = job.posted_via_agent_key_id
-            # Lock posting to the exact account mappings the user reviewed:
-            # explicit user choice on the job first, else the snapshot shown in review.
-            post_mappings = (
-                parse_stored_mappings(job.account_mappings)
-                if job.account_mappings is not None
-                else parse_stored_mappings(reviewed.get("account_mappings"))
-            )
-            report = await move.apply(
-                db,
-                company=company,
-                files=files,
-                fra_aar=job.fra_aar,
-                til=job.til,
-                created_by_user_id=job.posted_by_user_id,
-                may_chart=may_chart,
-                on_year=_on_post_year,
-                account_mappings=post_mappings,
-            )
-            review = move_review(report)
-            review["archives"] = reviewed.get("archives") or []
-            # What the person said yes to: the books (and the documents with
-            # them), or the documents alone. Anything else is not what they saw.
-            if report.blocking or report.postable != bool(reviewed.get("postable")):
-                await db.rollback()
-                await _finish(
-                    sessions,
+            async def _on_post_year(year: int, index: int, total: int, _filename: str) -> None:
+                _set_live_progress(
                     import_pk,
-                    status=ImportStatus.READY.value,
-                    step=None,
-                    review=review,
-                    error="Ingenting ble ført: regnskapet har endret seg siden filene ble "
-                    "lest. Se over gjennomgangen på nytt.",
-                    error_code="review_changed",
+                    f"Fører {year} ({index + 1} av {total})",
+                    index,
+                    total,
                 )
-                return False
-            if not report.postable:
-                # The documents alone: the move wrote nothing worth keeping.
-                await db.rollback()
-            else:
-                software = next(
-                    (year.software for year in report.years if year.software),
-                    None,
+
+            async with sessions() as db:
+                # Acquire Company FOR UPDATE first (canonical lock order) and
+                # re-check SaftImport status/posted_at so concurrent invocations
+                # never post the same import twice.
+                await db.execute(
+                    select(Company.id)
+                    .where(Company.id == job.company_id, Company.closed_at.is_(None))
+                    .with_for_update()
                 )
-                await save_company_mappings(
+                current_job = await db.scalar(
+                    select(SaftImport)
+                    .where(SaftImport.id == import_pk, SaftImport.company_id == job.company_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if current_job is None or current_job.status != ImportStatus.POSTING.value:
+                    return False
+                if current_job.posted_at is not None:
+                    return True
+                company = await _company(db, current_job)
+                may_chart = await _may(db, current_job, Permission.LEDGER_CHART)
+                if not await _may(db, current_job, Permission.LEDGER_WRITE):
+                    raise ImportNotPostableError(
+                        "den som ba om føringen, har ikke lenger tilgang til å føre i dette "
+                        "regnskapet"
+                    )
+                if current_job.posted_via_agent_key_id is not None:
+                    # No request is running, so the stamp a key's voucher carries
+                    # (docs/agents-and-api.md rule 6) is put on from here.
+                    db.info[agent_keys.AGENT_KEY_INFO] = current_job.posted_via_agent_key_id
+                # Lock posting to the exact account mappings the user reviewed:
+                # explicit user choice on the job first, else the snapshot shown in review.
+                post_mappings = (
+                    parse_stored_mappings(current_job.account_mappings)
+                    if current_job.account_mappings is not None
+                    else parse_stored_mappings(reviewed.get("account_mappings"))
+                )
+                report = await move.apply(
                     db,
-                    company,
-                    report.account_mappings,
-                    source_ids_in_import={acct.source_id for acct in report.source_accounts},
-                    software=software,
+                    company=company,
+                    files=files,
+                    fra_aar=current_job.fra_aar,
+                    til=current_job.til,
+                    created_by_user_id=current_job.posted_by_user_id,
+                    may_chart=may_chart,
+                    on_year=_on_post_year,
+                    account_mappings=post_mappings,
+                    preview=False,
                 )
-            await db.execute(
-                update(SaftImport)
-                .where(SaftImport.id == import_pk)
-                .values(result=review, posted_at=utc_now(), updated_at=utc_now())
-            )
-            await db.commit()
+                review = move_review(report)
+                review["archives"] = reviewed.get("archives") or []
+                # What the person said yes to: compare the full material review
+                # fingerprint (not just boolean postable) so any changed opening
+                # action/totals, voucher/month totals, or new accounts/parties/
+                # dimensions stop posting with review_changed.
+                if report.blocking or material_review_fingerprint(
+                    review
+                ) != material_review_fingerprint(reviewed):
+                    await db.rollback()
+                    await _finish(
+                        sessions,
+                        import_pk,
+                        status=ImportStatus.READY.value,
+                        step=None,
+                        review=review,
+                        error="Ingenting ble ført: regnskapet har endret seg siden filene ble "
+                        "lest. Se over gjennomgangen på nytt.",
+                        error_code="review_changed",
+                    )
+                    return False
+                if not report.postable:
+                    # The documents alone: the move wrote nothing worth keeping.
+                    await db.rollback()
+                else:
+                    software = next(
+                        (year.software for year in report.years if year.software),
+                        None,
+                    )
+                    await save_company_mappings(
+                        db,
+                        company,
+                        report.account_mappings,
+                        source_ids_in_import={acct.source_id for acct in report.source_accounts},
+                        software=software,
+                    )
+                await db.execute(
+                    update(SaftImport)
+                    .where(SaftImport.id == import_pk)
+                    .values(result=review, posted_at=utc_now(), updated_at=utc_now())
+                )
+                await db.commit()
     except (SaftImportError, LedgerError) as error:
         if isinstance(error, ChartIncompleteError):
             logger.exception(
@@ -779,11 +829,18 @@ async def _keep_documents(
     failure carries on where it stopped.
     """
     job = await _load(sessions, import_pk)
-    if job is None:
+    if job is None or job.status != ImportStatus.POSTING.value:
+        return
+    async with sessions() as db:
+        open_company = await db.scalar(
+            select(Company.id).where(Company.id == job.company_id, Company.closed_at.is_(None))
+        )
+    if open_company is None:
         return
     result = dict(job.result or {})
     years = result.get("years") or []
-    software = next((year["software"] for year in years if year.get("software")), None)
+    raw_software = next((year["software"] for year in years if year.get("software")), None)
+    software = str(raw_software)[:255] if raw_software else None
     exports = await _files(sessions, import_pk, FileKind.EXPORT)
     kept: list[dict[str, Any]] = []
 

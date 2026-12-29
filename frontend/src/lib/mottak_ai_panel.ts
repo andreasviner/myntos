@@ -23,6 +23,8 @@ import {
   type NoteSeverity,
   type SuggestedCompositeLine,
   type SuggestionNote,
+  type SuggestionOption,
+  type SuggestionQuestion,
 } from './api';
 import { hasSuggestedCompositeLines } from './composite_lines';
 import { clearStatus, el, setStatus, show } from './dom';
@@ -35,7 +37,124 @@ import { kiLevelLabel } from './mottak_render';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VOEC_HELP_PATH = '/voec-og-importmva/';
 
-export type MailKiThinkingController = LiveThinkingController;
+export interface MailKiThinkingController extends LiveThinkingController {
+  abort?: () => void;
+}
+
+let latestKiRunSeq = 0;
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (
+    typeof DOMException !== 'undefined' &&
+    error instanceof DOMException &&
+    error.name === 'AbortError'
+  ) {
+    return true;
+  }
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+/**
+ * Return unanswered 1-tap clarification questions attached to a Mottatt AI
+ * suggestion (Rule 12: never hide statutory ambiguities behind a 1-click post).
+ */
+export function actionableSuggestionQuestions(
+  suggestion: Pick<InvoiceSuggestion, 'questions'> | null | undefined,
+  answeredKeys?: ReadonlySet<string>,
+): SuggestionQuestion[] {
+  if (!suggestion || !Array.isArray(suggestion.questions)) return [];
+  const open: SuggestionQuestion[] = [];
+  for (const question of suggestion.questions) {
+    if (!question || typeof question.text !== 'string' || question.text.trim() === '') continue;
+    if (answeredKeys?.has(question.key)) continue;
+    if (!Array.isArray(question.options)) continue;
+    const usable = question.options.filter(
+      (opt) => opt && typeof opt.label === 'string' && opt.label.trim() !== '' && opt.action !== 'add_pages',
+    );
+    if (usable.length === 0) continue;
+    open.push({ ...question, options: usable });
+  }
+  return open;
+}
+
+/**
+ * Apply one 1-tap clarification option deterministically onto the Mottatt
+ * booking form without an extra LLM call.
+ */
+export function applyMailClarificationOption(
+  option: SuggestionOption,
+  callbacks: {
+    mailModeSelect: HTMLSelectElement;
+    mailTypeSelect: HTMLSelectElement;
+    mailTaxSelect: HTMLSelectElement;
+    syncBookingMode: () => void;
+    syncTax: () => void;
+    syncReverseCharge: () => void;
+    onTaxPicked?: () => void;
+    onTypeSuggested?: (typeCode: string) => void;
+    onAccountSuggested?: (accountNumber: string) => void;
+    onSingleSuggested?: () => void;
+    onOpenSplit?: () => void;
+    navigate?: (href: string) => void;
+  },
+): { navigated: boolean } {
+  const navigate = callbacks.navigate ?? ((href: string) => window.location.assign(href));
+
+  let handledInlineMode = false;
+  if (option.action === 'unpaid_supplier_invoice') {
+    callbacks.mailModeSelect.value = 'supplier_invoice';
+    callbacks.syncBookingMode();
+    handledInlineMode = true;
+  } else if (option.action === 'paid_private_utlegg') {
+    callbacks.mailModeSelect.value = 'private_outlay';
+    callbacks.syncBookingMode();
+    handledInlineMode = true;
+  } else if (option.action === 'paid_now' || option.action === 'paid_bank') {
+    callbacks.mailModeSelect.value = 'paid';
+    callbacks.syncBookingMode();
+    handledInlineMode = true;
+  }
+
+  if (!handledInlineMode && option.navigate_href) {
+    const safeHref = safeInternalPath(option.navigate_href);
+    if (safeHref !== null) {
+      navigate(safeHref);
+      return { navigated: true };
+    }
+  }
+
+  if (option.collapse_composite) {
+    callbacks.onSingleSuggested?.();
+  }
+
+  if (option.type_code !== null && option.type_code !== '') {
+    if ([...callbacks.mailTypeSelect.options].some((o) => o.value === option.type_code)) {
+      callbacks.mailTypeSelect.value = option.type_code;
+    }
+    callbacks.onTypeSuggested?.(option.type_code);
+    callbacks.syncTax();
+  }
+
+  if (option.account_number) {
+    callbacks.onAccountSuggested?.(option.account_number);
+  }
+
+  if (option.tax_code !== null && option.tax_code !== '') {
+    const taxOpts = [...(callbacks.mailTaxSelect.options ?? [])];
+    if (taxOpts.length === 0 || taxOpts.some((o) => o.value === option.tax_code)) {
+      callbacks.mailTaxSelect.value = option.tax_code;
+      callbacks.onTaxPicked?.();
+      callbacks.syncReverseCharge();
+    }
+  }
+
+  if (option.split && !option.collapse_composite) {
+    callbacks.onOpenSplit?.();
+  }
+
+  return { navigated: false };
+}
 
 function createIconSvg(severity: NoteSeverity): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -265,16 +384,22 @@ export function startMailKiThinking(
   });
 }
 
-/** Render the structured AI output card (chips + scannable finding rows). */
+/** Render the structured AI output card (chips, scannable finding rows, and 1-tap clarification prompts). */
 export function renderMailAiOutput(
   container: HTMLElement,
   suggestion: InvoiceSuggestion,
-  options: { automatic: boolean; analyzedLevel?: KiLevel | string | null },
+  options: {
+    automatic: boolean;
+    analyzedLevel?: KiLevel | string | null;
+    answeredQuestionKeys?: ReadonlySet<string>;
+    onAnswerOption?: (question: SuggestionQuestion, option: SuggestionOption) => void;
+  },
 ): void {
   container.replaceChildren();
 
   const levelName = kiLevelLabel(suggestion.ki_level ?? options.analyzedLevel);
   const notes = normalizeSuggestionNotes(suggestion);
+  const openQuestions = actionableSuggestionQuestions(suggestion, options.answeredQuestionKeys);
   const hasDanger = notes.some((n) => n.severity === 'danger') || Boolean(suggestion.bilag_required);
 
   // Top summary strip: compact provenance & amount/compliance badges.
@@ -317,7 +442,7 @@ export function renderMailAiOutput(
 
   container.append(metaRow);
 
-  if (notes.length === 0) {
+  if (notes.length === 0 && openQuestions.length === 0) {
     const okRow = document.createElement('p');
     okRow.className = 'mail-ki-clean-note';
     okRow.append(
@@ -334,47 +459,81 @@ export function renderMailAiOutput(
     return;
   }
 
-  const list = document.createElement('ul');
-  list.className = 'mail-ki-notes';
-  for (const note of notes) {
-    const li = document.createElement('li');
-    li.className = 'mail-ki-note';
-    li.dataset.severity = note.severity;
+  if (notes.length > 0) {
+    const list = document.createElement('ul');
+    list.className = 'mail-ki-notes';
+    for (const note of notes) {
+      const li = document.createElement('li');
+      li.className = 'mail-ki-note';
+      li.dataset.severity = note.severity;
 
-    const iconWrap = document.createElement('span');
-    iconWrap.className = 'mail-ki-note-icon-wrap';
-    iconWrap.append(createIconSvg(note.severity));
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'mail-ki-note-icon-wrap';
+      iconWrap.append(createIconSvg(note.severity));
 
-    const content = document.createElement('div');
-    content.className = 'mail-ki-note-content';
+      const content = document.createElement('div');
+      content.className = 'mail-ki-note-content';
 
-    const titleEl = document.createElement('p');
-    titleEl.className = 'mail-ki-note-title';
-    titleEl.textContent = translateText(note.title);
-    content.append(titleEl);
+      const titleEl = document.createElement('p');
+      titleEl.className = 'mail-ki-note-title';
+      titleEl.textContent = translateText(note.title);
+      content.append(titleEl);
 
-    if (note.body && note.body.trim() !== note.title.trim()) {
-      const bodyEl = document.createElement('p');
-      bodyEl.className = 'mail-ki-note-body';
-      bodyEl.textContent = translateText(note.body);
-      content.append(bodyEl);
+      if (note.body && note.body.trim() !== note.title.trim()) {
+        const bodyEl = document.createElement('p');
+        bodyEl.className = 'mail-ki-note-body';
+        bodyEl.textContent = translateText(note.body);
+        content.append(bodyEl);
+      }
+
+      const safeHref = safeInternalPath(note.link_href);
+      if (safeHref !== null) {
+        const link = document.createElement('a');
+        link.className = 'mail-ki-note-link';
+        link.href = safeHref;
+        link.textContent = `${translateText(
+          note.link_label ?? t('Les mer', 'Read more'),
+        )} →`;
+        content.append(link);
+      }
+
+      li.append(iconWrap, content);
+      list.append(li);
     }
-
-    const safeHref = safeInternalPath(note.link_href);
-    if (safeHref !== null) {
-      const link = document.createElement('a');
-      link.className = 'mail-ki-note-link';
-      link.href = safeHref;
-      link.textContent = `${translateText(
-        note.link_label ?? t('Les mer', 'Read more'),
-      )} →`;
-      content.append(link);
-    }
-
-    li.append(iconWrap, content);
-    list.append(li);
+    container.append(list);
   }
-  container.append(list);
+
+  if (openQuestions.length > 0) {
+    const qWrap = document.createElement('div');
+    qWrap.className = 'mail-ki-questions';
+    for (const question of openQuestions) {
+      const qBox = document.createElement('div');
+      qBox.className = 'mail-ki-question';
+      qBox.dataset.questionKey = question.key;
+
+      const qText = document.createElement('p');
+      qText.className = 'mail-ki-question-text';
+      qText.textContent = translateText(question.text);
+
+      const qOpts = document.createElement('div');
+      qOpts.className = 'mail-ki-question-options';
+      for (const opt of question.options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-soft btn-small mail-ki-option-btn';
+        if (opt.action) btn.dataset.action = opt.action;
+        btn.textContent = translateText(opt.label);
+        btn.addEventListener('click', () => {
+          options.onAnswerOption?.(question, opt);
+        });
+        qOpts.append(btn);
+      }
+
+      qBox.append(qText, qOpts);
+      qWrap.append(qBox);
+    }
+    container.append(qWrap);
+  }
   show(container, true);
 }
 
@@ -401,8 +560,11 @@ export function applyMailAiSuggestion(
     syncTax: () => void;
     syncReverseCharge: () => void;
     onTypeSuggested?: (typeCode: string) => void;
+    onAccountSuggested?: (accountNumber: string) => void;
     onCompositeSuggested?: (lines: SuggestedCompositeLine[]) => void;
     onSingleSuggested?: () => void;
+    answeredQuestionKeys?: ReadonlySet<string>;
+    onAnswerOption?: (question: SuggestionQuestion, option: SuggestionOption) => void;
     automatic: boolean;
     analyzedLevel?: KiLevel | string | null;
   },
@@ -412,12 +574,21 @@ export function applyMailAiSuggestion(
   } else {
     options.onSingleSuggested?.();
     if (suggestion.type_code) {
-      options.mailTypeSelect.value = suggestion.type_code;
+      const typeOpts = [...(options.mailTypeSelect.options ?? [])];
+      if (typeOpts.length === 0 || typeOpts.some((o) => o.value === suggestion.type_code)) {
+        options.mailTypeSelect.value = suggestion.type_code;
+      }
       options.onTypeSuggested?.(suggestion.type_code);
       options.syncTax();
     }
+    if (suggestion.account_number) {
+      options.onAccountSuggested?.(suggestion.account_number);
+    }
     if (suggestion.tax_code) {
-      options.mailTaxSelect.value = suggestion.tax_code;
+      const taxOpts = [...(options.mailTaxSelect.options ?? [])];
+      if (taxOpts.length === 0 || taxOpts.some((o) => o.value === suggestion.tax_code)) {
+        options.mailTaxSelect.value = suggestion.tax_code;
+      }
       options.syncReverseCharge();
     } else if (suggestion.type_code === 'mva_innforsel') {
       const chosen = options.catalogueTypes?.find((entry) => entry.code === suggestion.type_code);
@@ -445,7 +616,11 @@ export function applyMailAiSuggestion(
     el<HTMLInputElement>('#mail-book-desc').value = suggestion.description;
   }
   if (suggestion.party_id !== null) {
-    options.mailPartySelect.value = String(suggestion.party_id);
+    const partyVal = String(suggestion.party_id);
+    const partyOpts = [...(options.mailPartySelect.options ?? [])];
+    if (partyOpts.length === 0 || partyOpts.some((o) => o.value === partyVal)) {
+      options.mailPartySelect.value = partyVal;
+    }
   }
   if (suggestion.invoice_number) {
     el<HTMLInputElement>('#mail-book-invoice-number').value = suggestion.invoice_number;
@@ -455,17 +630,23 @@ export function applyMailAiSuggestion(
   renderMailAiOutput(output, suggestion, {
     automatic: options.automatic,
     analyzedLevel: options.analyzedLevel,
+    answeredQuestionKeys: options.answeredQuestionKeys,
+    onAnswerOption: options.onAnswerOption,
   });
 }
 
-/** Stop any active Mottatt KI thinking animation and clear its DOM slot cleanly. */
+/** Stop any active Mottatt KI thinking animation, abort in-flight SSE, and clear its DOM slot cleanly. */
 export function clearMailKiThinking(controller: MailKiThinkingController | null): null {
+  latestKiRunSeq += 1;
   if (controller !== null) {
+    controller.abort?.();
     controller.stop();
   }
   const slot = el('#mail-ki-thinking');
   slot.replaceChildren();
   show(slot, false);
+  const kiBtn = document.querySelector<HTMLButtonElement>('#mail-ki-btn');
+  if (kiBtn !== null) kiBtn.disabled = false;
   return null;
 }
 
@@ -484,8 +665,11 @@ export function runMailKiAnalysis(options: {
   syncTax: () => void;
   syncReverseCharge: () => void;
   onTypeSuggested?: (typeCode: string) => void;
+  onAccountSuggested?: (accountNumber: string) => void;
   onCompositeSuggested?: (lines: SuggestedCompositeLine[]) => void;
   onSingleSuggested?: () => void;
+  getAnsweredQuestionKeys?: () => ReadonlySet<string>;
+  onAnswerOption?: (question: SuggestionQuestion, option: SuggestionOption) => void;
   isStillSelected: (docId: number) => boolean;
   onAnswered: (requested: KiLevel, actual: KiLevel | null | undefined) => void;
   onSuggestionApplied: (suggestion: InvoiceSuggestion, level: KiLevel) => void;
@@ -493,32 +677,40 @@ export function runMailKiAnalysis(options: {
   previousThinking: MailKiThinkingController | null;
 }): void {
   const { doc, level, mailKiBtn, mailDetailStatus } = options;
+  if (options.previousThinking !== null) {
+    options.previousThinking.abort?.();
+    options.previousThinking.stop();
+  }
+  const runSeq = ++latestKiRunSeq;
+  const abortController = new AbortController();
   mailKiBtn.disabled = true;
   clearStatus(mailDetailStatus);
   const thinkingSlot = el('#mail-ki-thinking');
   const outputSlot = el('#mail-ki-output');
   show(outputSlot, false);
-  if (options.previousThinking !== null) {
-    options.previousThinking.stop();
-  }
-  const thinking = startMailKiThinking(thinkingSlot, {
+  const baseThinking = startMailKiThinking(thinkingSlot, {
     levelLabel: kiLevelLabel(level),
     hasPsd2: options.hasPsd2,
   });
+  const thinking: MailKiThinkingController = {
+    ...baseThinking,
+    abort: () => abortController.abort(),
+  };
   options.onActiveThinkingChange(thinking);
   void analyzeIncomingMailStreaming(options.companyId, doc.id, level, {
+    signal: abortController.signal,
     onStatus: (status) => {
-      if (!options.isStillSelected(doc.id)) return;
+      if (runSeq !== latestKiRunSeq || !options.isStillSelected(doc.id)) return;
       thinking.pushStatus(status);
     },
     onThinking: (piece) => {
-      if (!options.isStillSelected(doc.id)) return;
+      if (runSeq !== latestKiRunSeq || !options.isStillSelected(doc.id)) return;
       thinking.appendThinking(piece);
     },
   })
     .then((suggestion) => {
       options.onAnswered(level, suggestion.ki_level);
-      if (!options.isStillSelected(doc.id)) return;
+      if (runSeq !== latestKiRunSeq || !options.isStillSelected(doc.id)) return;
       const done = thinking.finish();
       if (!done.hasThinking && done.steps.length === 0) {
         thinkingSlot.replaceChildren();
@@ -526,8 +718,9 @@ export function runMailKiAnalysis(options: {
       }
       options.onActiveThinkingChange(null);
       const actualLevel = (suggestion.ki_level ?? level) as KiLevel;
-      options.onSuggestionApplied(suggestion, actualLevel);
       mailKiBtn.textContent = t('Les på nytt med KI', 'Re-read with AI');
+      // Populate form fields and `#mail-ki-output` BEFORE `onSuggestionApplied`
+      // so posting preview and compact card snapshot read the freshly applied values.
       applyMailAiSuggestion(suggestion, {
         mailTypeSelect: options.mailTypeSelect,
         mailTaxSelect: options.mailTaxSelect,
@@ -536,15 +729,22 @@ export function runMailKiAnalysis(options: {
         syncTax: options.syncTax,
         syncReverseCharge: options.syncReverseCharge,
         onTypeSuggested: options.onTypeSuggested,
+        onAccountSuggested: options.onAccountSuggested,
         onCompositeSuggested: options.onCompositeSuggested,
         onSingleSuggested: options.onSingleSuggested,
+        answeredQuestionKeys: options.getAnsweredQuestionKeys?.(),
+        onAnswerOption: options.onAnswerOption,
         automatic: false,
         analyzedLevel: actualLevel,
       });
+      options.onSuggestionApplied(suggestion, actualLevel);
     })
     .catch((error: unknown) => {
+      if (runSeq !== latestKiRunSeq || isAbortError(error, abortController.signal)) return;
       if (!options.isStillSelected(doc.id)) return;
-      clearMailKiThinking(thinking);
+      thinking.stop();
+      thinkingSlot.replaceChildren();
+      show(thinkingSlot, false);
       options.onActiveThinkingChange(null);
       if (doc.ai_suggestion) {
         show(outputSlot, true);
@@ -557,6 +757,8 @@ export function runMailKiAnalysis(options: {
       );
     })
     .finally(() => {
-      mailKiBtn.disabled = false;
+      if (runSeq === latestKiRunSeq) {
+        mailKiBtn.disabled = false;
+      }
     });
 }

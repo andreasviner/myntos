@@ -14,7 +14,7 @@ from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
-from myntos.domain.mva.codes import Meldingskategori
+from myntos.domain.mva.codes import OMVENDT_AVGIFTSPLIKT_CODES, Meldingskategori
 from myntos.domain.mva.melding import TaxedLine
 from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaSecondNaering
 from myntos.domain.mva.periods import PeriodType, Termin, UnknownPeriodError, parse_period_type
@@ -52,6 +52,39 @@ def _naeringer_from_loaded(
     )
 
 
+def _filing_matches_category(
+    filing_category: str,
+    naering_category: Meldingskategori,
+    *,
+    is_split: bool,
+) -> bool:
+    """Mirror ``naering.filing_category_filter`` for pre-loaded ``MvaFiling`` rows.
+
+    Always isolates ``omvendtAvgiftsplikt`` from ordinary categories
+    (``alminnelig`` / ``primaernaering``) so a mid-year switch from quarterly
+    reverse-charge reporting to ordinary VAT never hijacks the year's deadlines.
+    """
+    if is_split or naering_category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        return filing_category == naering_category.value
+    return filing_category != Meldingskategori.OMVENDT_AVGIFTSPLIKT.value
+
+
+def _closed_omvendt_terms_from_loaded(filings: Sequence[MvaFiling]) -> tuple[Termin, ...]:
+    """Closed quarterly ``omvendtAvgiftsplikt`` terms from pre-loaded filings."""
+    seen: set[Termin] = set()
+    for filing in filings:
+        if filing.category != Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
+            continue
+        try:
+            if not FilingStatus(filing.status).closes_term:
+                continue
+            term = Termin(parse_period_type(filing.period_type), filing.year, filing.period_index)
+        except (ValueError, UnknownPeriodError):
+            continue
+        seen.add(term)
+    return tuple(sorted(seen, key=lambda t: (t.start, t.end)))
+
+
 def effective_period_types_from_loaded(
     filings: Sequence[MvaFiling],
     naering: naering_module.Naering,
@@ -75,7 +108,7 @@ def effective_period_types_from_loaded(
     for filing in sorted(filings, key=lambda f: f.id, reverse=True):
         if filing.year not in year_set:
             continue
-        if setup.is_split and filing.category != naering.category.value:
+        if not _filing_matches_category(filing.category, naering.category, is_split=setup.is_split):
             continue
         try:
             filing_status = FilingStatus(filing.status)
@@ -135,7 +168,7 @@ def _filings_from_loaded(
         f
         for f in filings
         if f.period_type == effective_by_year.get(f.year, naering.period_type).value
-        and (not setup.is_split or f.category == naering.category.value)
+        and _filing_matches_category(f.category, naering.category, is_split=setup.is_split)
     ]
     closing: dict[tuple[int, int], MvaFiling] = {}
     standing_terms: set[tuple[int, int]] = set()
@@ -157,22 +190,32 @@ def _term_has_vat_activity(
     naering: naering_module.Naering,
     setup: naering_module.Naeringer,
     company_lines: Sequence[_ReportableLine],
+    closed_omvendt: Sequence[Termin] = (),
 ) -> bool:
     """Whether ``termin`` carries any reportable VAT lines in the ledger.
 
     Uses the exact aggregation rules of :func:`myntos.domain.mva.melding.build`
     so reversed vouchers that net to zero count as empty (0 kr), while exempt
     turnover (codes 5/6/52) or reverse-charge lines that net to 0 kr still count
-    as reportable activity. An unbuildable VAT code also returns ``True`` so a
-    broken posting is never hidden.
+    as reportable activity. Excludes reverse-charge lines already covered by a
+    closed ``omvendtAvgiftsplikt`` term when evaluating an ordinary melding. An
+    unbuildable VAT code also returns ``True`` so a broken posting is never
+    hidden.
     """
     if not company_lines:
         return False
+    is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
     lines = [
         taxed
         for posting_date, account_number, taxed in company_lines
         if termin.contains(posting_date)
         and (not setup.is_split or setup.of_line(posting_date, account_number) is naering.category)
+        and not (
+            not is_omvendt
+            and bool(closed_omvendt)
+            and taxed.code in OMVENDT_AVGIFTSPLIKT_CODES
+            and any(term.contains(posting_date) for term in closed_omvendt)
+        )
     ]
     if not lines:
         return False
@@ -207,6 +250,8 @@ def _collect_mva_line_window(
 
     for cid in vat_ids:
         comp = by_id[cid]
+        if not comp.has_orgnr:
+            continue
         setup = _naeringer_from_loaded(
             comp,
             second_by_company.get(cid),
@@ -270,9 +315,12 @@ def _mva_and_zero_terms_from_loaded(
 ) -> tuple[list[Frist], list[UnmarkedZeroMvaTerm]]:
     found: list[Frist] = []
     unmarked_zero: list[UnmarkedZeroMvaTerm] = []
+    if not company.has_orgnr:
+        return found, unmarked_zero
     snapshot_unit = (
         snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else None
     )
+    closed_omvendt = _closed_omvendt_terms_from_loaded(filings)
     for naering in setup.all:
         period_types_by_year = effective_period_types_from_loaded(filings, naering, setup, years)
         closing, standing_terms = _filings_from_loaded(
@@ -323,7 +371,12 @@ def _mva_and_zero_terms_from_loaded(
                 has_activity: bool | None = None
                 if not inferred_registered and filing is None and not has_standing:
                     has_activity = _term_has_vat_activity(
-                        company, termin, year_naering, setup, company_lines
+                        company,
+                        termin,
+                        year_naering,
+                        setup,
+                        company_lines,
+                        closed_omvendt=closed_omvendt,
                     )
                     if not has_activity:
                         continue
@@ -343,7 +396,12 @@ def _mva_and_zero_terms_from_loaded(
                     if deadline < today and not has_standing:
                         if has_activity is None:
                             has_activity = _term_has_vat_activity(
-                                company, termin, year_naering, setup, company_lines
+                                company,
+                                termin,
+                                year_naering,
+                                setup,
+                                company_lines,
+                                closed_omvendt=closed_omvendt,
                             )
                         # Past deadline with nothing filed, no check/submission
                         # attempt, and zero reportable VAT in the books (0 kr).
@@ -397,19 +455,3 @@ def _mva_and_zero_terms_from_loaded(
                     found.append(frist)
     unmarked_zero.sort(key=lambda item: (item.deadline, item.year, item.termin))
     return found, unmarked_zero
-
-
-def _mva_from_loaded(
-    company: Company,
-    today: date,
-    books_start: date | None,
-    snapshot: CompanyRegisterSnapshot | None,
-    setup: naering_module.Naeringer,
-    filings: Sequence[MvaFiling],
-    company_lines: Sequence[_ReportableLine],
-    years: Sequence[int],
-) -> list[Frist]:
-    found, _ = _mva_and_zero_terms_from_loaded(
-        company, today, books_start, snapshot, setup, filings, company_lines, years
-    )
-    return found

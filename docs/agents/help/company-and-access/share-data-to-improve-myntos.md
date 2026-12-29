@@ -69,7 +69,7 @@ signing in.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| The list is greyed out and «Bare eiere og administratorer kan endre hva selskapet deler.» | Their role is «Medlem» or «Leser» | Ask an owner or administrator |
+| The list is greyed out and «Bare eiere og administratorer kan endre hva selskapet deler.» | Their role is not «Eier» or «Administrator» (for example «Medlem», «Regnskapsfører», «Leser» or «Revisor») | Ask an owner or administrator |
 | «Lagre» stays grey | Nothing changed, or «Alt, også bilag» is chosen and the box is not ticked | Choose a different level, or tick the box |
 | «Fikk ikke lagret. Prøv igjen.» | The save failed | Try again; the choice went back to what is saved |
 
@@ -93,7 +93,8 @@ signing in.
   operation, not sharing, and it is in the privacy policy (section 8 of
   `https://myntos.no/personvern/`).
 - This is not the KI switch. Whether bilag are read by Myntos's KI is
-  chosen on the KI page; see
+  chosen under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos»
+  (`https://myntos.no/organisasjon/#ki`); see
   [Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md).
 - No key can change it, whatever its rights: only a person can.
 

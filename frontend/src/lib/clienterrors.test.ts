@@ -30,6 +30,9 @@ describe('clienterrors sanitization', () => {
     expect(sanitizePagePath('/konto/person@example.no')).toBe('/');
     expect(sanitizePagePath('/konto/person%40example.no')).toBe('/');
     expect(sanitizePagePath('/konto/person%40example.no/innstillinger')).toBe('/');
+    expect(sanitizePagePath('/konto/%2e%2e/secret')).toBe('/');
+    expect(sanitizePagePath('/konto\\secret')).toBe('/');
+    expect(sanitizePagePath('/konto/\u0000secret')).toBe('/');
   });
 
   it('extracts only exception class names and never error messages', () => {
@@ -318,5 +321,47 @@ describe('clienterrors sanitization', () => {
       page: '/aarsregnskap/',
       frames: [{ file: 'frontend/src/lib/i18n.ts', line: 0, function: 'i18n.findings' }],
     });
+  });
+
+  it('does not misclassify first-party V8 error messages mentioning data:/blob: and sanitizes explicit frames', () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://myntos.no', pathname: '/faktura/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const err = new Error('Unexpected data: prefix in preview');
+    err.stack = 'Error: Unexpected data: prefix in preview';
+    expect(shouldIgnoreEvent({ error: err, origin: 'https://myntos.no', page: '/faktura/' })).toBe(
+      false,
+    );
+
+    reportClientError('caught_error', err, {
+      frames: [
+        { file: 'user@example.no/secret.js', line: 10, function: 'bad' },
+        { file: 'https://thirdparty.example/widget.js', line: 11, function: 'badOrigin' },
+        { file: 'frontend/%2e%2e/secrets.ts', line: 12, function: 'badTraversal' },
+        { file: 'portal-shared/i18n.ts?foo=bar', line: 15, function: 'sharedFn' },
+        { file: 'frontend/src/lib/faktura.ts?token=secret', line: 42, function: 'okFn' },
+      ],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}'));
+    expect(payload.frames).toEqual([
+      { file: 'portal-shared/i18n.ts', line: 15, function: 'sharedFn' },
+      { file: 'frontend/src/lib/faktura.ts', line: 42, function: 'okFn' },
+    ]);
+
+    // Repo-relative stack frames are accepted by normalizeScriptFile too.
+    const repoStack = [
+      'Error: boom',
+      '    at ok (frontend/src/lib/session.ts:12:4)',
+      '    at ok2 (portal-shared/api_core.ts:20:2)',
+      '    at bad (frontend/%2e%2e/secret.ts:1:1)',
+    ].join('\n');
+    expect(parseStackFrames(repoStack, 'https://myntos.no', '/faktura/')).toEqual([
+      { file: 'portal-shared/api_core.ts', line: 20, function: 'ok2' },
+      { file: 'frontend/src/lib/session.ts', line: 12, function: 'ok' },
+    ]);
   });
 });

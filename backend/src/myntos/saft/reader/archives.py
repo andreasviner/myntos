@@ -10,6 +10,7 @@ import tempfile
 import zipfile
 import zlib
 from collections.abc import Collection, Iterator
+from dataclasses import dataclass
 from datetime import date
 from typing import BinaryIO
 from xml.etree import ElementTree as ET
@@ -42,18 +43,29 @@ logger = logging.getLogger(__name__)
 #: padded, and both are at most two digits so 4-digit years, 8-digit dates,
 #: 9-digit orgnrs, and 14-digit timestamps (such as Conta's
 #: ``…_<orgnr>_20261216112507.xml``) never match.
-_SPLIT_SUFFIX = re.compile(r"^(.*)_([1-9]\d?)_([1-9]\d?)\.xml$", re.IGNORECASE)
+_SPLIT_SUFFIX = re.compile(r"^(.*)_([1-9]\d?)_([1-9]\d?)\.xml$", re.IGNORECASE | re.ASCII)
 #: Standalone 4-digit calendar year at the end of a filename stem (not an
 #: 8-digit date or 14-digit timestamp), used to avoid mistaking a single
 #: ``SAFT_2024_1_12.xml`` (year + month range) for part 1 of 12.
-_TRAILING_YEAR = re.compile(r"(?:^|[_\-\s/])(?:19|20)\d{2}$")
+_TRAILING_YEAR = re.compile(r"(?:^|[_\-\s/])(?:19|20)\d{2}$", re.ASCII)
 
 _MAX_NESTED_ZIPS = 100
 _MAX_XML_SNIFF_ENTRIES = 2_000
+_MAX_XML_SNIFF_BYTES = 64 * 1024 * 1024
 _MAX_NESTED_ZIP_TOTAL_BYTES = 250 * 1024 * 1024
 _SPOOLED_INNER_ZIP_MEMORY = 16 * 1024 * 1024
 _HEADER_SNIFF_CHUNK = 16 * 1024
 _MAX_HEADER_SNIFF_BYTES = 256 * 1024
+
+
+@dataclass
+class _XmlSniffBudget:
+    """Cumulative XML-sniff entry and byte ceiling across an archive and its inner ZIPs."""
+
+    max_entries: int
+    max_bytes: int
+    entries: int = 0
+    bytes_read: int = 0
 
 
 def _has_split_sibling(
@@ -141,6 +153,10 @@ def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> Iterator[Readable]:
             and not info.filename.startswith("__MACOSX/")
             and info.filename.lower().endswith(".xml")
         ]
+        sniff_budget = _XmlSniffBudget(
+            max_entries=_MAX_XML_SNIFF_ENTRIES,
+            max_bytes=_MAX_XML_SNIFF_BYTES,
+        )
         if len(xml_infos) > _MAX_XML_SNIFF_ENTRIES:
             logger.error(
                 "SAF-T ZIP rejected: too many XML members to sniff (count=%d, limit=%d)",
@@ -150,10 +166,34 @@ def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> Iterator[Readable]:
             raise InvalidSaftFileError(
                 "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn"
             )
+        single_confirmed_saft = False
         if len(xml_infos) > 1:
             # Fiken's complete export, or any ZIP with documents beside the file:
             # only the XML whose document element is AuditFile is a SAF-T file.
-            xml_infos = [info for info in xml_infos if _saft(archive, info)]
+            xml_infos = [info for info in xml_infos if _saft(archive, info, budget=sniff_budget)]
+        elif len(xml_infos) == 1:
+            if not _saft(archive, xml_infos[0], budget=sniff_budget):
+                # A lone non-SAF-T XML (e.g. metadata or EHF invoice) must not mask a
+                # nested SAF-T ZIP sitting beside it in a complete export archive; if
+                # no nested SAF-T ZIP exists, report without_saft(archive) unless the
+                # lone XML is password-encrypted (whose root element cannot be sniffed).
+                nested = nested_saft_members(archive, _sniff_budget=sniff_budget)
+                if len(nested) == 1:
+                    with open_nested_saft_stream(archive, nested[0]) as nested_stream:
+                        yield nested_stream
+                    return
+                if len(nested) > 1:
+                    raise InvalidSaftFileError(
+                        f"ZIP-filen har {len(nested)} SAF-T-filer, en for hvert år. Her leses en "
+                        "fil om gangen: pakk ut og last opp den for riktig år, eller hent alle "
+                        "årene samlet under «Hent regnskapet fra et annet program»"
+                    )
+                if xml_infos[0].flag_bits & 0x1:
+                    raise InvalidSaftFileError(
+                        "SAF-T-filen i ZIP-arkivet er kryptert med passord og kan ikke leses"
+                    )
+                raise InvalidSaftFileError(f"ZIP-filen {without_saft(archive)}")
+            single_confirmed_saft = True
         names = [info.filename for info in xml_infos]
         if len(xml_infos) > 1:
             # A file too big for one part is delivered as several, each a whole
@@ -179,7 +219,9 @@ def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> Iterator[Readable]:
                     xml_infos = first_parts
         elif len(xml_infos) == 1 and whole:
             single_part = split_saft_part(xml_infos[0].filename)
-            if single_part is not None and _saft(archive, xml_infos[0]):
+            if single_part is not None and (
+                single_confirmed_saft or _saft(archive, xml_infos[0], budget=sniff_budget)
+            ):
                 part_no, total_parts = single_part
                 logger.error(
                     "SAF-T ZIP rejected single AuditFile member as split "
@@ -190,7 +232,7 @@ def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> Iterator[Readable]:
                 )
                 raise _split_part_error(total_parts)
         if not xml_infos:
-            nested = nested_saft_members(archive)
+            nested = nested_saft_members(archive, _sniff_budget=sniff_budget)
             if len(nested) == 1:
                 with open_nested_saft_stream(archive, nested[0]) as nested_stream:
                     yield nested_stream
@@ -223,16 +265,57 @@ def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> Iterator[Readable]:
             yield member_stream
 
 
-def _saft(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+def _saft(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    budget: _XmlSniffBudget | None = None,
+) -> bool:
     if info.flag_bits & 0x1:
         # Locked: nothing can be read from it, so it is not taken for one.
         return False
+    if budget is not None:
+        budget.entries += 1
+        if budget.entries > budget.max_entries:
+            logger.error(
+                "SAF-T ZIP rejected: too many XML members to sniff (count=%d, limit=%d)",
+                budget.entries,
+                budget.max_entries,
+            )
+            raise InvalidSaftFileError(
+                "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn"
+            )
+        remaining = budget.max_bytes - budget.bytes_read
+        if remaining <= 0:
+            logger.error(
+                "SAF-T ZIP rejected: cumulative XML sniff bytes exceeded (bytes=%d, limit=%d)",
+                budget.bytes_read,
+                budget.max_bytes,
+            )
+            raise InvalidSaftFileError(
+                "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn"
+            )
+        read_limit = min(_SNIFF_BYTES, remaining + 1)
+    else:
+        read_limit = _SNIFF_BYTES
     try:
         with archive.open(info) as member:
-            return _is_audit_file(member)
+            head = member.read(read_limit)
     except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as error:
         logger.error("SAF-T ZIP XML member sniff failed (exc=%s)", type(error).__name__)
         return False
+    if budget is not None:
+        budget.bytes_read += len(head)
+        if budget.bytes_read > budget.max_bytes:
+            logger.error(
+                "SAF-T ZIP rejected: cumulative XML sniff bytes exceeded (bytes=%d, limit=%d)",
+                budget.bytes_read,
+                budget.max_bytes,
+            )
+            raise InvalidSaftFileError(
+                "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn"
+            )
+    return _is_audit_file(io.BytesIO(head))
 
 
 def without_saft(archive: zipfile.ZipFile) -> str:
@@ -289,7 +372,11 @@ def refuse_unless_saft(upload: BinaryIO, name: str) -> None:
     )
 
 
-def saft_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+def saft_members(
+    archive: zipfile.ZipFile,
+    *,
+    _sniff_budget: _XmlSniffBudget | None = None,
+) -> list[zipfile.ZipInfo]:
     """The SAF-T Financial files in a ZIP, found by what they are rather than what they are called.
 
     Tripletex's ZIP holds one. Fiken's complete export («Komplett eksport»,
@@ -303,16 +390,20 @@ def saft_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     :func:`read_entries` refuses it: the vouchers are spread across the parts.
     """
     found: list[zipfile.ZipInfo] = []
-    sniffed_xml = 0
+    budget = _sniff_budget or _XmlSniffBudget(
+        max_entries=_MAX_XML_SNIFF_ENTRIES,
+        max_bytes=_MAX_XML_SNIFF_BYTES,
+    )
     for info in sorted(archive.infolist(), key=lambda item: item.filename):
         name = info.filename
         if info.is_dir() or not name.lower().endswith(".xml") or "__MACOSX/" in name:
             continue
-        sniffed_xml += 1
-        if sniffed_xml > _MAX_XML_SNIFF_ENTRIES:
+        budget.entries += 1
+        if budget.entries > budget.max_entries:
             logger.error(
-                "SAF-T ZIP rejected: too many XML members to sniff (limit=%d)",
-                _MAX_XML_SNIFF_ENTRIES,
+                "SAF-T ZIP rejected: too many XML members to sniff (count=%d, limit=%d)",
+                budget.entries,
+                budget.max_entries,
             )
             raise InvalidSaftFileError(
                 "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn"
@@ -322,9 +413,32 @@ def saft_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
                 f"«{name.rsplit('/', 1)[-1]}» i ZIP-filen er låst med passord. Last den ned uten "
                 "passord"
             )
+        remaining_bytes = budget.max_bytes - budget.bytes_read
+        if remaining_bytes <= 0:
+            logger.error(
+                "SAF-T ZIP rejected: cumulative XML sniff bytes exceeded (bytes=%d, limit=%d)",
+                budget.bytes_read,
+                budget.max_bytes,
+            )
+            raise InvalidSaftFileError(
+                "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn"
+            )
         try:
             with archive.open(info) as member:
-                if not _is_audit_file(member):
+                head = member.read(min(_SNIFF_BYTES, remaining_bytes + 1))
+                budget.bytes_read += len(head)
+                if budget.bytes_read > budget.max_bytes:
+                    logger.error(
+                        "SAF-T ZIP rejected: cumulative XML sniff bytes exceeded "
+                        "(bytes=%d, limit=%d)",
+                        budget.bytes_read,
+                        budget.max_bytes,
+                    )
+                    raise InvalidSaftFileError(
+                        "ZIP-filen inneholder for mange XML-filer til å kunne leses av "
+                        "sikkerhetshensyn"
+                    )
+                if not _is_audit_file(io.BytesIO(head)):
                     continue
         except (
             zipfile.BadZipFile,
@@ -384,7 +498,11 @@ def read_zip_member_bounded(
     pieces: list[bytes] = []
     total = 0
     with archive.open(info) as stream:
-        while chunk := stream.read(chunk_size):
+        while True:
+            remaining = max_bytes - total
+            chunk = stream.read(min(chunk_size, remaining + 1))
+            if not chunk:
+                break
             total += len(chunk)
             if total > max_bytes:
                 raise ZipMemberTooLargeError("ZIP-medlem overstiger tillatt størrelse")
@@ -430,24 +548,50 @@ def open_nested_saft_stream(
     """Stream one nested SAF-T XML member without materialising 2+ GB in RAM (SEC-11)."""
     with tempfile.SpooledTemporaryFile(max_size=_SPOOLED_INNER_ZIP_MEMORY) as spooled:
         total_zip = 0
-        with archive.open(member.outer) as outer_stream:
-            while chunk := outer_stream.read(_CHUNK):
-                total_zip += len(chunk)
-                if total_zip > MAX_UPLOAD_BYTES:
-                    logger.error(
-                        "SAF-T import rejected: nested ZIP exceeded MAX_UPLOAD_BYTES "
-                        "(bytes=%d, limit=%d)",
-                        total_zip,
-                        MAX_UPLOAD_BYTES,
-                    )
-                    raise InvalidSaftFileError(
-                        f"«{member.display_name}» i det indre ZIP-arkivet er større enn "
-                        "tillatt grense"
-                    )
-                spooled.write(chunk)
-        spooled.seek(0)
-        with zipfile.ZipFile(spooled) as inner_archive:
-            inner_info = inner_archive.getinfo(member.inner_name)
+        try:
+            with archive.open(member.outer) as outer_stream:
+                while True:
+                    remaining = MAX_UPLOAD_BYTES - total_zip
+                    chunk = outer_stream.read(min(_CHUNK, remaining + 1))
+                    if not chunk:
+                        break
+                    total_zip += len(chunk)
+                    if total_zip > MAX_UPLOAD_BYTES:
+                        logger.error(
+                            "SAF-T import rejected: nested ZIP exceeded MAX_UPLOAD_BYTES "
+                            "(bytes=%d, limit=%d)",
+                            total_zip,
+                            MAX_UPLOAD_BYTES,
+                        )
+                        raise InvalidSaftFileError(
+                            f"«{member.display_name}» i det indre ZIP-arkivet er større enn "
+                            "tillatt grense"
+                        )
+                    spooled.write(chunk)
+            spooled.seek(0)
+            inner_archive = zipfile.ZipFile(spooled)
+        except (
+            zipfile.BadZipFile,
+            EOFError,
+            zlib.error,
+            RuntimeError,
+            NotImplementedError,
+        ) as error:
+            logger.error("SAF-T nested ZIP open failed (exc=%s)", type(error).__name__)
+            raise InvalidSaftFileError(
+                "SAF-T-filen i ZIP-arkivet kan ikke leses. Last den ned på nytt"
+            ) from error
+        with inner_archive:
+            try:
+                inner_info = inner_archive.getinfo(member.inner_name)
+            except KeyError as error:
+                raise InvalidSaftFileError(
+                    "SAF-T-filen i ZIP-arkivet kan ikke leses. Last den ned på nytt"
+                ) from error
+            if inner_info.flag_bits & 0x1:
+                raise InvalidSaftFileError(
+                    "SAF-T-filen i ZIP-arkivet er kryptert med passord og kan ikke leses"
+                )
             if inner_info.file_size > MAX_DOCUMENT_BYTES:
                 logger.error(
                     "SAF-T import rejected: nested XML exceeded MAX_DOCUMENT_BYTES "
@@ -459,7 +603,20 @@ def open_nested_saft_stream(
                     f"«{member.display_name}» er mer enn 1 GB XML, og så mye leser ikke Myntos "
                     "fra en SAF-T-fil. Ta ut SAF-T-filen for en kortere periode"
                 )
-            with inner_archive.open(inner_info) as inner_stream:
+            try:
+                inner_stream = inner_archive.open(inner_info)
+            except (
+                zipfile.BadZipFile,
+                EOFError,
+                zlib.error,
+                RuntimeError,
+                NotImplementedError,
+            ) as error:
+                logger.error("SAF-T nested XML member open failed (exc=%s)", type(error).__name__)
+                raise InvalidSaftFileError(
+                    "SAF-T-filen i ZIP-arkivet kan ikke leses. Last den ned på nytt"
+                ) from error
+            with inner_stream:
                 yield _BoundedStream(
                     inner_stream,
                     max_bytes=MAX_DOCUMENT_BYTES,
@@ -467,15 +624,24 @@ def open_nested_saft_stream(
                 )
 
 
-def nested_saft_members(archive: zipfile.ZipFile) -> list[NestedSaftMember]:
+def nested_saft_members(
+    archive: zipfile.ZipFile,
+    *,
+    _sniff_budget: _XmlSniffBudget | None = None,
+) -> list[NestedSaftMember]:
     """Find SAF-T Financial XML files one level deep inside nested ``.zip`` entries.
 
-    Caps inner ZIP count and cumulative decompressed bytes to block decompression
-    amplification DoS (SEC-11).
+    Caps inner ZIP count, cumulative decompressed inner-ZIP bytes, and
+    cumulative XML-sniff entry/byte budgets across all inner ZIPs to block
+    decompression amplification DoS (SEC-11).
     """
     found: list[NestedSaftMember] = []
     inspected_zips = 0
     total_inner_bytes = 0
+    sniff_budget = _sniff_budget or _XmlSniffBudget(
+        max_entries=_MAX_XML_SNIFF_ENTRIES,
+        max_bytes=_MAX_XML_SNIFF_BYTES,
+    )
     for info in sorted(archive.infolist(), key=lambda item: item.filename):
         name = info.filename
         if info.is_dir() or not name.lower().endswith(".zip") or "__MACOSX/" in name:
@@ -497,15 +663,22 @@ def nested_saft_members(archive: zipfile.ZipFile) -> list[NestedSaftMember]:
             with tempfile.SpooledTemporaryFile(max_size=_SPOOLED_INNER_ZIP_MEMORY) as spooled:
                 member_total = 0
                 with archive.open(info) as outer_stream:
-                    while chunk := outer_stream.read(_CHUNK):
+                    while True:
+                        remaining = budget - member_total
+                        chunk = outer_stream.read(min(_CHUNK, remaining + 1))
+                        if not chunk:
+                            break
                         member_total += len(chunk)
-                        if member_total > budget:
+                        # Charge every actually decompressed byte immediately so
+                        # repeated oversized/corrupt inner ZIP bombs cannot bypass
+                        # ``_MAX_NESTED_ZIP_TOTAL_BYTES`` by tripping an exception.
+                        total_inner_bytes += len(chunk)
+                        if member_total > budget or total_inner_bytes > _MAX_NESTED_ZIP_TOTAL_BYTES:
                             raise ZipMemberTooLargeError("ZIP-medlem overstiger tillatt størrelse")
                         spooled.write(chunk)
-                total_inner_bytes += member_total
                 spooled.seek(0)
                 with zipfile.ZipFile(spooled) as inner_archive:
-                    inner_members = saft_members(inner_archive)
+                    inner_members = saft_members(inner_archive, _sniff_budget=sniff_budget)
         except ZipMemberTooLargeError:
             continue
         except (
@@ -631,17 +804,30 @@ def saft_header_year_span(stream: Readable) -> tuple[int, int] | None:
         if start_raw is None or end_raw is None:
             return None
         try:
-            return date.fromisoformat(start_raw).year, date.fromisoformat(end_raw).year
+            start_date = date.fromisoformat(start_raw)
+            end_date = date.fromisoformat(end_raw)
         except ValueError:
             return None
+        if start_date > end_date:
+            return None
+        return start_date.year, end_date.year
 
     start_year_raw = find_text("SelectionCriteria", "PeriodStartYear")
     end_year_raw = find_text("SelectionCriteria", "PeriodEndYear")
-    if start_year_raw and end_year_raw:
-        try:
-            return int(start_year_raw), int(end_year_raw)
-        except ValueError:
-            return None
+    if (
+        start_year_raw
+        and end_year_raw
+        and len(start_year_raw) <= 4
+        and len(end_year_raw) <= 4
+        and start_year_raw.isascii()
+        and start_year_raw.isdigit()
+        and end_year_raw.isascii()
+        and end_year_raw.isdigit()
+    ):
+        start_year = int(start_year_raw)
+        end_year = int(end_year_raw)
+        if 1 <= start_year <= 9999 and 1 <= end_year <= 9999 and start_year <= end_year:
+            return start_year, end_year
     return None
 
 

@@ -25,7 +25,7 @@ same termin.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier», and the right to report VAT
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier», and the right to report VAT
   for the company in Altinn.
 - BankID, Buypass or Commfides for ID-porten.
 - The termin has ended, and the figures are right:

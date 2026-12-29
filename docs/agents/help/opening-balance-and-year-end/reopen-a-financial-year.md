@@ -1,6 +1,6 @@
 ---
 title: Reopen a financial year
-description: How an owner or administrator reopens a closed financial year on the Årsavslutning page in Myntos with «Gjenåpne året», giving a reason and confirming the annual accounts are not adopted, so something more can be posted in it. Use when someone needs to post a forgotten invoice or receipt into a year that is already closed, or asks how to unlock a year.
+description: How a Regnskapsfører, Administrator, or Eier reopens a closed financial year on the Årsavslutning page in Myntos with «Gjenåpne året», giving a reason and confirming the annual accounts are not adopted, so something more can be posted in it. Use when someone needs to post a forgotten invoice or receipt into a year that is already closed, or asks how to unlock a year.
 pages: /arsavslutning/
 skill: myntos-arsavslutning
 ---
@@ -25,7 +25,7 @@ then has to be closed again.
 
 ## Before they start
 
-- The role «Administrator» or «Eier».
+- The role «Regnskapsfører», «Administrator», or «Eier» (`ledger:close`).
 - A reason, in a sentence of at least 10 characters. It is saved in the log
   with their name and shown to everyone with access to the books.
 - Certainty that the annual accounts for the year have **not** been adopted.
@@ -34,8 +34,8 @@ then has to be closed again.
 
 ## Steps
 
-1. Open `https://myntos.no/arsavslutning/` (from «Oversikt», the link
-   «Årsavslutning» in the note under «Største poster i år»).
+1. Open «Mer» in the top menu → «Årsavslutning»
+   (`https://myntos.no/arsavslutning/`).
 2. Choose the closed year with «‹» and «›». The card «Året er avsluttet» shows
    when it was closed.
 3. Under «Begrunnelse», write why, for example «Leverandørfaktura fra Elektro
@@ -51,7 +51,7 @@ then has to be closed again.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Året er avsluttet» but no «Begrunnelse» or «Gjenåpne året» | Their role is not «Administrator» or «Eier», or a later year is also closed | Ask an «Administrator» or «Eier»; reopen the later year first |
+| «Året er avsluttet» but no «Begrunnelse» or «Gjenåpne året» | Their role lacks `ledger:close` (not «Regnskapsfører», «Administrator», or «Eier»), or a later year is also closed | Ask a «Regnskapsfører», «Administrator», or «Eier»; reopen the later year first |
 | «Bekreft at årsregnskapet ikke er fastsatt.» | The box was not ticked | Tick it, if it is true |
 | «gjenåpning av et avsluttet år krever en begrunnelse og en bekreftelse på at årsregnskapet ikke er fastsatt. …» | The reason is shorter than 10 characters | Write a fuller sentence |
 | «regnskapsåret … er avsluttet og bygger på …. Gjenåpne … først» | A later year is closed | Reopen the later year first |

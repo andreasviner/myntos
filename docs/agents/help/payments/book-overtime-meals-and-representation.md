@@ -33,7 +33,7 @@ must record who participated and the purpose.
 ## Steps
 
 1. Open «Bokfør» (`https://myntos.no/kontantstrom/`) and upload the receipt
-   (or record an employee outlay on «Reise og utlegg» `/reise/`).
+   (or record an employee outlay on «Reise og kjørebok» `/reise/`).
 2. Choose the account that matches the situation (always **no VAT deduction**):
    - **Overtime food for employees (`overtidsmat`):** Use **`5915` Overtidsmat**
      (or `5900` / `5910`) when an employee works a continuous shift of at least

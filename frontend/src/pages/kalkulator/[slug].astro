@@ -2,7 +2,18 @@
 import Mascot from '../../components/Mascot.astro';
 import { kalkulatorer, SJEKKET, type KalkulatorDef } from '../../data/kalkulatorer';
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import { AGA_ZONES_2026 } from '../../lib/kalkulator';
+import {
+  AGA_ZONES_2026,
+  MILEAGE_RATES_BY_YEAR,
+  TAX_PARAMS_BY_YEAR,
+  calculateEmployerCost,
+  calculateEnkVsAs,
+  calculateHourlyRate,
+  calculateMileage,
+  calculateMva,
+  calculateSalaryVsDividend,
+  defaultCalcYear,
+} from '../../lib/kalkulator';
 
 export function getStaticPaths() {
   return kalkulatorer.map((k) => ({ params: { slug: k.slug }, props: { k } }));
@@ -15,6 +26,61 @@ interface Props {
 const { k } = Astro.props;
 const andre = kalkulatorer.filter((other) => other.slug !== k.slug);
 const url = `https://myntos.no/kalkulator/${k.slug}/`;
+
+// Beregn standardverdiene direkte fra kalkulator.ts ved bygging, slik at
+// søkemotorer og besøkende uten JavaScript får eksakte tall for aktivt satsår.
+const defaultYear = defaultCalcYear();
+const fmtNbNum = (value: number, decimals = 0): string =>
+  value
+    .toLocaleString('nb-NO', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    })
+    .replace(/\u00a0/g, ' ');
+const fmtNbKr = (value: number, decimals = 0): string => `${fmtNbNum(value, decimals)} kr`;
+
+const mvaDefault = calculateMva(1000, 25, 'add');
+const agaDefault = calculateEmployerCost({
+  grossAnnualSalary: 650_000,
+  agaZone: '1',
+  feriepengerRate: 0.12,
+  otpRate: 0.02,
+});
+const mileageRatesDefault = MILEAGE_RATES_BY_YEAR[defaultYear];
+const kmDefault = calculateMileage({
+  km: 250,
+  scheme: 'skatteetaten',
+  passengers: 0,
+  trailer: false,
+  offRoad: false,
+  year: defaultYear,
+});
+const taxParamsDefault = TAX_PARAMS_BY_YEAR[defaultYear];
+const trygdWageNb = fmtNbNum(taxParamsDefault.trygdeavgiftRate * 100, 1);
+const trygdEnkNb = fmtNbNum(taxParamsDefault.trygdeavgiftEnkRate * 100, 1);
+const divDefault = calculateSalaryVsDividend({
+  companyBudget: 1_000_000,
+  chosenSalary: 725_000,
+  agaZone: '1',
+  year: defaultYear,
+});
+const eaDefault = calculateEnkVsAs({
+  annualProfit: 800_000,
+  agaZone: '1',
+  year: defaultYear,
+});
+const eaDiffText =
+  eaDefault.netDiffAsMinusEnk >= 0
+    ? `AS gir ${fmtNbKr(Math.abs(eaDefault.netDiffAsMinusEnk))} mer utbetalt enn ENK i denne sonen`
+    : `ENK gir ${fmtNbKr(Math.abs(eaDefault.netDiffAsMinusEnk))} mer ved 100 % uttak; AS gir 22 % skatt på spart overskudd`;
+const hrDefault = calculateHourlyRate({
+  targetAnnualIncome: 700_000,
+  annualOverhead: 80_000,
+  billableHoursPerWeek: 30,
+  workingWeeksPerYear: 44,
+  companyType: 'as',
+  agaZone: '1',
+});
 
 const schema = [
   {
@@ -105,20 +171,20 @@ const schema = [
         </div>
         <div class="calc-output" aria-live="polite">
           <p class="calc-output-label">Resultat</p>
-          <p class="calc-primary-value" data-out="mva-gross">1 250,00 kr</p>
-          <p class="calc-primary-sub" data-out="mva-primary-caption">Beløp inkl. 25 % mva</p>
+          <p class="calc-primary-value" data-out="mva-gross">{fmtNbKr(mvaDefault.gross, 2)}</p>
+          <p class="calc-primary-sub" data-out="mva-primary-caption">Beløp inkl. {mvaDefault.ratePercent} % mva</p>
           <dl class="calc-breakdown">
             <div>
               <dt>Beløp eks. mva</dt>
-              <dd data-out="mva-net">1 000,00 kr</dd>
+              <dd data-out="mva-net">{fmtNbKr(mvaDefault.net, 2)}</dd>
             </div>
             <div>
               <dt>Merverdiavgift (mva)</dt>
-              <dd data-out="mva-vat">250,00 kr</dd>
+              <dd data-out="mva-vat">{fmtNbKr(mvaDefault.vat, 2)}</dd>
             </div>
             <div>
               <dt>Beløp inkl. mva</dt>
-              <dd data-out="mva-gross-row">1 250,00 kr</dd>
+              <dd data-out="mva-gross-row">{fmtNbKr(mvaDefault.gross, 2)}</dd>
             </div>
           </dl>
         </div>
@@ -157,24 +223,26 @@ const schema = [
         </div>
         <div class="calc-output" aria-live="polite">
           <p class="calc-output-label">Total lønnskostnad per år</p>
-          <p class="calc-primary-value" data-out="aga-total">845 481 kr</p>
-          <p class="calc-primary-sub" data-out="aga-sub">70 457 kr/mnd (+30,1 % over bruttolønn)</p>
+          <p class="calc-primary-value" data-out="aga-total">{fmtNbKr(Math.round(agaDefault.totalAnnualCost))}</p>
+          <p class="calc-primary-sub" data-out="aga-sub">
+            {`${fmtNbKr(Math.round(agaDefault.totalMonthlyCost))}/mnd (+${fmtNbNum(agaDefault.overheadPercent, 1)} % over bruttolønn)`}
+          </p>
           <dl class="calc-breakdown">
             <div>
               <dt>Brutto årslønn</dt>
-              <dd data-out="aga-gross">650 000 kr</dd>
+              <dd data-out="aga-gross">{fmtNbKr(Math.round(agaDefault.grossSalary))}</dd>
             </div>
             <div>
               <dt>Feriepenger</dt>
-              <dd data-out="aga-ferie-out">78 000 kr</dd>
+              <dd data-out="aga-ferie-out">{fmtNbKr(Math.round(agaDefault.feriepenger))}</dd>
             </div>
             <div>
               <dt>Obligatorisk tjenestepensjon (OTP)</dt>
-              <dd data-out="aga-otp-out">13 000 kr</dd>
+              <dd data-out="aga-otp-out">{fmtNbKr(Math.round(agaDefault.otp))}</dd>
             </div>
             <div>
               <dt>Arbeidsgiveravgift (lønn, feriepenger og OTP)</dt>
-              <dd data-out="aga-tax">104 481 kr</dd>
+              <dd data-out="aga-tax">{fmtNbKr(Math.round(agaDefault.totalAga))}</dd>
             </div>
           </dl>
         </div>
@@ -187,8 +255,8 @@ const schema = [
           <div class="field">
             <label for="calc-year">Inntektsår (satser)</label>
             <select id="calc-year">
-              <option value="2027">2027-satser</option>
-              <option value="2026">2026-satser</option>
+              <option value="2027" selected={defaultYear === 2027}>2027-satser</option>
+              <option value="2026" selected={defaultYear === 2026}>2026-satser</option>
             </select>
           </div>
           <div class="field">
@@ -199,7 +267,9 @@ const schema = [
             <label for="km-scheme">Sats</label>
             <select id="km-scheme">
               <option value="skatteetaten">Skatteetatens trekkfrie sats (3,50 kr/km)</option>
-              <option value="statens">Statens reiseregulativ (5,30 kr/km i 2026 / 5,71 kr/km i 2027)</option>
+              <option value="statens">
+                {`Statens reiseregulativ (${fmtNbNum(mileageRatesDefault.statensPerKm, 2)} kr/km i ${defaultYear})`}
+              </option>
             </select>
           </div>
           <div class="field">
@@ -219,16 +289,16 @@ const schema = [
         </div>
         <div class="calc-output" aria-live="polite">
           <p class="calc-output-label">Samlet kjøregodtgjørelse</p>
-          <p class="calc-primary-value" data-out="km-total">875,00 kr</p>
-          <p class="calc-primary-sub" data-out="km-rate">3,50 kr/km (trekkfritt)</p>
+          <p class="calc-primary-value" data-out="km-total">{fmtNbKr(kmDefault.total, 2)}</p>
+          <p class="calc-primary-sub" data-out="km-rate">{`${fmtNbKr(kmDefault.ratePerKm, 2)}/km (trekkfritt)`}</p>
           <dl class="calc-breakdown">
             <div>
               <dt>Skattefri (trekkfri) del</dt>
-              <dd data-out="km-taxfree">875,00 kr</dd>
+              <dd data-out="km-taxfree">{fmtNbKr(kmDefault.taxFree, 2)}</dd>
             </div>
             <div>
               <dt>Skatte- og AGA-pliktig overskudd</dt>
-              <dd data-out="km-taxable">0,00 kr</dd>
+              <dd data-out="km-taxable">{fmtNbKr(kmDefault.taxable, 2)}</dd>
             </div>
           </dl>
           <p class="calc-warn" data-out="km-enk-warn" hidden>
@@ -245,8 +315,8 @@ const schema = [
           <div class="field">
             <label for="calc-year">Inntektsår (satser)</label>
             <select id="calc-year">
-              <option value="2027">2027-satser</option>
-              <option value="2026">2026-satser</option>
+              <option value="2027" selected={defaultYear === 2027}>2027-satser</option>
+              <option value="2026" selected={defaultYear === 2026}>2026-satser</option>
             </select>
           </div>
           <div class="field">
@@ -266,30 +336,35 @@ const schema = [
             </select>
           </div>
           <p class="calc-footnote" data-out="div-footnote">
-            Beregnet etter valgt års satser uten skjermingsfradrag og andre private fradrag (22 %
-            selskapsskatt, 37,84 % utbytteskatt, trinnskatt og trygdeavgift).
+            {`Beregnet etter ${defaultYear}-satser uten skjermingsfradrag og andre private fradrag (22 % selskapsskatt, 37,84 % utbytteskatt, ${defaultYear} trinnskatt og trygdeavgift ${trygdWageNb} %).`}
           </p>
         </div>
         <div class="calc-output" aria-live="polite">
           <p class="calc-output-label">Netto utbetalt på privatkonto (kombinasjon)</p>
-          <p class="calc-primary-value" data-out="div-mix-net">611 974 kr</p>
-          <p class="calc-primary-sub" data-out="div-mix-eff">Samlet effektiv skatt og AGA: 38,8 %</p>
+          <p class="calc-primary-value" data-out="div-mix-net">{fmtNbKr(divDefault.mixNet)}</p>
+          <p class="calc-primary-sub" data-out="div-mix-eff">
+            {`Samlet effektiv skatt og AGA: ${fmtNbNum(divDefault.mixEffectiveTaxPercent, 1)} %`}
+          </p>
           <dl class="calc-breakdown">
             <div>
               <dt>100 % lønn (netto utbetalt)</dt>
-              <dd data-out="div-all-salary">595 000 kr</dd>
+              <dd data-out="div-all-salary">
+                {`${fmtNbKr(divDefault.allSalaryNet)} (${fmtNbNum(divDefault.allSalaryEffectiveTaxPercent, 1)} %)`}
+              </dd>
             </div>
             <div>
               <dt>100 % utbytte (netto utbetalt)</dt>
-              <dd data-out="div-all-dividend">484 848 kr</dd>
+              <dd data-out="div-all-dividend">
+                {`${fmtNbKr(divDefault.allDividendNet)} (${fmtNbNum(divDefault.allDividendEffectiveTaxPercent, 1)} %)`}
+              </dd>
             </div>
             <div>
               <dt>Miks: bruttolønn + AGA</dt>
-              <dd data-out="div-mix-salary-cost">827 225 kr</dd>
+              <dd data-out="div-mix-salary-cost">{fmtNbKr(divDefault.mixSalaryGross + divDefault.mixAga)}</dd>
             </div>
             <div>
               <dt>Miks: brutto utbytte etter 22 % selskapsskatt</dt>
-              <dd data-out="div-mix-div-gross">134 765 kr</dd>
+              <dd data-out="div-mix-div-gross">{fmtNbKr(divDefault.mixDividendGross)}</dd>
             </div>
           </dl>
         </div>
@@ -302,8 +377,8 @@ const schema = [
           <div class="field">
             <label for="calc-year">Inntektsår (satser)</label>
             <select id="calc-year">
-              <option value="2027">2027-satser</option>
-              <option value="2026">2026-satser</option>
+              <option value="2027" selected={defaultYear === 2027}>2027-satser</option>
+              <option value="2026" selected={defaultYear === 2026}>2026-satser</option>
             </select>
           </div>
           <div class="field">
@@ -319,31 +394,33 @@ const schema = [
             </select>
           </div>
           <p class="calc-footnote" data-out="ea-footnote">
-            Sammenligner ENK (10,8 % trygdeavgift i 2026 / 10,7 % i 2027, uten minstefradrag) mot AS
-            når hele overskuddet tas ut som lønn (7,6 % / 7,5 % trygdeavgift + AGA), samt sparing i
-            AS etter 22 % selskapsskatt.
+            {`Sammenligner ENK (${trygdEnkNb} % trygdeavgift i ${defaultYear}, uten minstefradrag) mot AS når hele overskuddet tas ut som lønn (${trygdWageNb} % trygdeavgift + AGA), samt sparing i AS etter 22 % selskapsskatt.`}
           </p>
         </div>
         <div class="calc-output" aria-live="polite">
-          <p class="calc-output-label" data-out="ea-output-label">Netto utbetalt ved 100 % uttak</p>
-          <p class="calc-primary-value" data-out="ea-as-net">511 046 kr</p>
-          <p class="calc-primary-sub" data-out="ea-diff">AS (lønn) vs. ENK: se sammenligning under</p>
+          <p class="calc-output-label" data-out="ea-output-label">{`Netto utbetalt ved 100 % uttak (${defaultYear})`}</p>
+          <p class="calc-primary-value" data-out="ea-as-net">{fmtNbKr(eaDefault.asNet)}</p>
+          <p class="calc-primary-sub" data-out="ea-diff">{eaDiffText}</p>
           <dl class="calc-breakdown">
             <div>
-              <dt data-out="ea-enk-label">ENK: netto etter skatt (trygdeavgift)</dt>
-              <dd data-out="ea-enk-net">519 428 kr</dd>
+              <dt data-out="ea-enk-label">{`ENK: netto etter skatt (${trygdEnkNb} % trygdeavgift)`}</dt>
+              <dd data-out="ea-enk-net">
+                {`${fmtNbKr(eaDefault.enkNet)} (${fmtNbNum(eaDefault.enkEffectiveTaxPercent, 1)} %)`}
+              </dd>
             </div>
             <div>
               <dt>AS: netto utbetalt som lønn (etter AGA og skatt)</dt>
-              <dd data-out="ea-as-salary-net">511 046 kr</dd>
+              <dd data-out="ea-as-salary-net">
+                {`${fmtNbKr(eaDefault.asNet)} (${fmtNbNum(eaDefault.asEffectiveTaxPercent, 1)} %)`}
+              </dd>
             </div>
             <div>
               <dt>AS: bruttolønn + arbeidsgiveravgift</dt>
-              <dd data-out="ea-as-gross">701 139 kr + 98 861 kr</dd>
+              <dd data-out="ea-as-gross">{`${fmtNbKr(eaDefault.asSalaryGross)} + ${fmtNbKr(eaDefault.asAga)}`}</dd>
             </div>
             <div>
               <dt>AS: beholdt i selskapet etter 22 % selskapsskatt</dt>
-              <dd data-out="ea-as-retained">624 000 kr</dd>
+              <dd data-out="ea-as-retained">{fmtNbKr(eaDefault.asRetainedAfterTax)}</dd>
             </div>
           </dl>
         </div>
@@ -389,24 +466,24 @@ const schema = [
         </div>
         <div class="calc-output" aria-live="polite">
           <p class="calc-output-label">Nødvendig timepris eks. mva</p>
-          <p class="calc-primary-value" data-out="hr-exvat">750 kr/t</p>
-          <p class="calc-primary-sub" data-out="hr-incvat">938 kr/t inkl. 25 % mva</p>
+          <p class="calc-primary-value" data-out="hr-exvat">{`${fmtNbKr(hrDefault.hourlyRateExVat)}/t`}</p>
+          <p class="calc-primary-sub" data-out="hr-incvat">{`${fmtNbKr(hrDefault.hourlyRateIncVat)}/t inkl. 25 % mva`}</p>
           <dl class="calc-breakdown">
             <div>
               <dt>Dagspris eks. mva (7,5 t)</dt>
-              <dd data-out="hr-day">5 625 kr</dd>
+              <dd data-out="hr-day">{fmtNbKr(hrDefault.dailyRateExVat)}</dd>
             </div>
             <div>
               <dt>Fakturerbare timer per år</dt>
-              <dd data-out="hr-billable">1 320 timer</dd>
+              <dd data-out="hr-billable">{`${fmtNbNum(hrDefault.billableHoursPerYear)} timer`}</dd>
             </div>
             <div>
               <dt>Nødvendig årsomsetning eks. mva</dt>
-              <dd data-out="hr-annual">990 518 kr</dd>
+              <dd data-out="hr-annual">{fmtNbKr(hrDefault.requiredAnnualRevenueExVat)}</dd>
             </div>
             <div>
               <dt>Nødvendig snittomsetning per måned</dt>
-              <dd data-out="hr-monthly">82 543 kr</dd>
+              <dd data-out="hr-monthly">{fmtNbKr(hrDefault.monthlyRevenueExVat)}</dd>
             </div>
           </dl>
         </div>

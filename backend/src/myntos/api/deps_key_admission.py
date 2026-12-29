@@ -7,6 +7,7 @@ import re
 from typing import NoReturn
 
 from fastapi import Request
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.api import key_scopes as _key_scopes
@@ -22,8 +23,10 @@ from myntos.api.psd2_gate import dynamic_psd2_label as _dynamic_psd2_label
 from myntos.api.psd2_gate import parse_int_path_param
 from myntos.auth import agent_keys, approvals, idempotency, integration_keys
 from myntos.auth.agent_keys import KeyAccess
+from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mailer
+from myntos.core.security import _exceeds_declared_content_length
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.agent_key_mail import integration_key_stopped_mail, key_stopped_mail
 from myntos.domain.identity.errors import (
@@ -34,6 +37,7 @@ from myntos.domain.identity.errors import (
     NotForIntegrationKeysError,
 )
 from myntos.domain.identity.models import (
+    AgentKey,
     AgentKeyScope,
     AgentKeyStop,
     CompanyMembership,
@@ -64,24 +68,37 @@ async def refuse_key(
     """
     key = access.key
     if agent_keys.count_refusal(key.id) and key.revoked_at is None:
-        agent_keys.stop_key(key, AgentKeyStop.REFUSALS)
-        await db.commit()
-        if post.configured:
-            from myntos.core.i18n import normalize_language
-
-            mail = integration_key_stopped_mail if key.is_integration else key_stopped_mail
-            section = "#integrasjoner" if key.is_integration else "#tilgang"
-            await post.send(
-                mail(
-                    to=access.user.email,
-                    full_name=access.user.full_name,
-                    key_name=key.name,
-                    company_name=access.company_name,
-                    reason=AgentKeyStop.REFUSALS,
-                    url=_frontend_url("/organisasjon/" + section),
-                    language=normalize_language(access.user.preferred_language),
-                )
+        now = utc_now()
+        stopped = await db.execute(
+            update(AgentKey)
+            .where(AgentKey.id == key.id, AgentKey.revoked_at.is_(None))
+            .values(
+                revoked_at=now,
+                revoked_reason=AgentKeyStop.REFUSALS,
+                psd2_read_allowed=False,
+                mottak_mail_read_allowed=False,
             )
+            .execution_options(synchronize_session=False)
+        )
+        agent_keys.stop_key(key, AgentKeyStop.REFUSALS, now=now)
+        if getattr(stopped, "rowcount", 0) == 1:
+            await db.commit()
+            if post.configured:
+                from myntos.core.i18n import normalize_language
+
+                mail = integration_key_stopped_mail if key.is_integration else key_stopped_mail
+                section = "#integrasjoner" if key.is_integration else "#tilgang"
+                await post.send(
+                    mail(
+                        to=access.user.email,
+                        full_name=access.user.full_name,
+                        key_name=key.name,
+                        company_name=access.company_name,
+                        reason=AgentKeyStop.REFUSALS,
+                        url=_frontend_url("/organisasjon/" + section),
+                        language=normalize_language(access.user.preferred_language),
+                    )
+                )
     raise error
 
 
@@ -252,14 +269,48 @@ def _is_allowed_tilbud_path(method: str, subpath: str) -> bool:
     return False
 
 
+_EMPLOYEE_AGENT_KEY_DELETE_RE = re.compile(r"^/agent-keys/\d+$")
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _company_subpath(raw_path: str, company_id: int) -> str | None:
+    """Extract the canonical subpath under ``/api/v1/companies/{company_id}``, or ``None``.
+
+    Fails closed on duplicate slashes (``//``), backslashes, ASCII control
+    characters (including trailing ``\\n`` which Python's ``$`` regex anchor
+    otherwise matches), dot-segments (``.`` / ``..``), or non-matching/non-canonical
+    company prefixes so zero-books path allowlists can never be tricked by path
+    normalization edge cases or numeric prefix collisions.
+    """
+    if (
+        "//" in raw_path
+        or "\\" in raw_path
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_path)
+    ):
+        return None
+    normalized = raw_path.rstrip("/")
+    segments = normalized.split("/")
+    if "." in segments or ".." in segments:
+        return None
+    prefix = f"/api/v1/companies/{company_id}"
+    if normalized == prefix:
+        return ""
+    if normalized.startswith(prefix + "/"):
+        return normalized[len(prefix) :]
+    return None
+
+
 def _is_allowed_employee_path(method: str, subpath: str) -> bool:
     """Whether ``OrganizationRole.EMPLOYEE`` (``ansatt``) may access ``subpath``."""
+    verb = method.upper()
+    if subpath == "/godkjenninger/innsending":
+        return False
     return (
-        (method == "GET" and subpath in ("", "/sikkerhet/2fa-policy"))
-        or subpath in ("/timelister/meg", "/ansatt", "/min-lonn", "/agent-keys", "/godkjenninger")
-        or subpath.startswith(
-            ("/timelister/meg/", "/ansatt/", "/min-lonn/", "/agent-keys/", "/godkjenninger/")
-        )
+        (verb == "GET" and subpath in ("", "/sikkerhet/2fa-policy"))
+        or (verb in ("GET", "POST") and subpath == "/agent-keys")
+        or (verb == "DELETE" and bool(_EMPLOYEE_AGENT_KEY_DELETE_RE.match(subpath)))
+        or subpath in ("/timelister/meg", "/ansatt", "/min-lonn", "/godkjenninger")
+        or subpath.startswith(("/timelister/meg/", "/ansatt/", "/min-lonn/", "/godkjenninger/"))
     )
 
 
@@ -274,9 +325,8 @@ async def _enforce_company_2fa(
     session: UserSession | None = None,
 ) -> None:
     """Enforce per-company mandatory 2FA policy (SEC-02), preserving policy read exemption."""
-    normalized_path = request.url.path.rstrip("/")
-    policy_path = f"/api/v1/companies/{company.id}/sikkerhet/2fa-policy"
-    if request.method == "GET" and normalized_path == policy_path:
+    subpath = _company_subpath(request.url.path, company.id)
+    if request.method.upper() == "GET" and subpath == "/sikkerhet/2fa-policy":
         return
     from myntos.auth import passkeys as passkey_auth
     from myntos.domain.identity.errors import TwoFactorRequiredError
@@ -300,7 +350,7 @@ async def enforce_company_access_gates(
     key_access: KeyAccess | None = None,
     session: UserSession | None = None,
 ) -> None:
-    """Enforce mandatory company 2FA and the structural ``ansatt`` zero-books wall."""
+    """Enforce mandatory company 2FA and the structural zero-books role walls."""
     await _enforce_company_2fa(
         request,
         db,
@@ -310,51 +360,24 @@ async def enforce_company_access_gates(
         key_access=key_access,
         session=session,
     )
-    if membership.role is OrganizationRole.EMPLOYEE:
-        normalized_path = request.url.path.rstrip("/")
-        company_prefix = f"/api/v1/companies/{company.id}"
-        subpath = (
-            normalized_path.removeprefix(company_prefix)
-            if normalized_path.startswith(company_prefix)
-            else normalized_path
-        )
-        if not _is_allowed_employee_path(request.method, subpath):
-            from myntos.domain.identity.errors import PermissionDeniedError
+    role_check = {
+        OrganizationRole.EMPLOYEE: ("ansatt", _is_allowed_employee_path),
+        OrganizationRole.FAKTURA: ("faktura", _is_allowed_faktura_path),
+        OrganizationRole.TILBUD: ("tilbud", _is_allowed_tilbud_path),
+    }.get(membership.role)
+    if role_check is None:
+        return
+    role_label, allow_fn = role_check
+    subpath = _company_subpath(request.url.path, company.id)
+    if subpath is None or not allow_fn(request.method, subpath):
+        from myntos.domain.identity.errors import PermissionDeniedError
 
-            refusal_err = PermissionDeniedError("role 'ansatt' lacks access to accounting routes")
-            if key_access is not None:
-                await refuse_key(db, post, key_access, refusal_err)
-            raise refusal_err
-    elif membership.role is OrganizationRole.FAKTURA:
-        normalized_path = request.url.path.rstrip("/")
-        company_prefix = f"/api/v1/companies/{company.id}"
-        subpath = (
-            normalized_path.removeprefix(company_prefix)
-            if normalized_path.startswith(company_prefix)
-            else normalized_path
+        refusal_err = PermissionDeniedError(
+            f"role '{role_label}' lacks access to accounting routes"
         )
-        if not _is_allowed_faktura_path(request.method, subpath):
-            from myntos.domain.identity.errors import PermissionDeniedError
-
-            refusal_err = PermissionDeniedError("role 'faktura' lacks access to accounting routes")
-            if key_access is not None:
-                await refuse_key(db, post, key_access, refusal_err)
-            raise refusal_err
-    elif membership.role is OrganizationRole.TILBUD:
-        normalized_path = request.url.path.rstrip("/")
-        company_prefix = f"/api/v1/companies/{company.id}"
-        subpath = (
-            normalized_path.removeprefix(company_prefix)
-            if normalized_path.startswith(company_prefix)
-            else normalized_path
-        )
-        if not _is_allowed_tilbud_path(request.method, subpath):
-            from myntos.domain.identity.errors import PermissionDeniedError
-
-            refusal_err = PermissionDeniedError("role 'tilbud' lacks access to accounting routes")
-            if key_access is not None:
-                await refuse_key(db, post, key_access, refusal_err)
-            raise refusal_err
+        if key_access is not None:
+            await refuse_key(db, post, key_access, refusal_err)
+        raise refusal_err
 
 
 _FALSY_FLAG_STRINGS = frozenset({"", "0", "false", "f", "n", "no", "off"})
@@ -401,32 +424,25 @@ async def resolve_effective_key_scope(
 
     body_field = post_when.get("body")
     if not escalate and body_field is not None:
-        raw_ct = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if not raw_ct or raw_ct == "application/json" or raw_ct.endswith("+json"):
-            content_length = request.headers.get("content-length")
-            max_bytes = get_settings().agent_approval_max_bytes
-            declared_ok = True
-            if content_length is not None:
-                try:
-                    declared_ok = int(content_length.strip()) <= max_bytes
-                except ValueError:
-                    declared_ok = False
-            if not declared_ok:
-                # Fail closed: if Content-Length is invalid or exceeds max_bytes,
-                # escalate to POST rather than letting a write-only key skip the
-                # post_when_body inspection.
+        # Inspect the body regardless of Content-Type so a write-only or ask-first
+        # key sending a non-standard or duplicate Content-Type cannot bypass
+        # post_when_body escalation or admission refusal counting.
+        max_bytes = get_settings().agent_approval_max_bytes
+        if _exceeds_declared_content_length(request.headers.getlist("content-length"), max_bytes):
+            # Fail closed: if Content-Length is invalid, conflicting, or exceeds
+            # max_bytes, escalate to POST rather than skipping post_when_body.
+            escalate = True
+        else:
+            raw_body = await request.body()
+            if len(raw_body) > max_bytes:
                 escalate = True
-            else:
-                raw_body = await request.body()
-                if len(raw_body) > max_bytes:
-                    escalate = True
-                elif raw_body:
-                    try:
-                        parsed = json.loads(raw_body)
-                    except (ValueError, UnicodeDecodeError, RecursionError):
-                        parsed = None
-                    if isinstance(parsed, dict) and body_field in parsed:
-                        escalate = _is_truthy_flag(parsed[body_field])
+            elif raw_body:
+                try:
+                    parsed = json.loads(raw_body)
+                except (ValueError, UnicodeDecodeError, RecursionError):
+                    parsed = None
+                if isinstance(parsed, dict) and body_field in parsed:
+                    escalate = _is_truthy_flag(parsed[body_field])
 
     if escalate:
         return AgentKeyScope.POST, post_approval_label_of(route)
@@ -454,7 +470,7 @@ async def resolve_dynamic_key_scope(
     if normalized != "/companies/{company_id}/koblinger/{connection_id}/synkroniser":
         return None
     conn_id = parse_int_path_param(request.path_params.get("connection_id"))
-    if conn_id is None or conn_id <= 0:
+    if conn_id is None or conn_id <= 0 or conn_id > _MAX_PG_INT32:
         return None
     from sqlalchemy import select
 
@@ -477,6 +493,45 @@ async def resolve_dynamic_key_scope(
     if isinstance(adapter, BankConnectorAdapter):
         return AgentKeyScope.POST, "synkronisere banktransaksjoner fra tilkoblet bank"
     return None
+
+
+async def _dynamic_mottak_mail_label(request: Request) -> str | None:
+    """Return an approval label when an EHF booking attaches ``extra_mail_ids`` from Mottatt e-post.
+
+    Fails closed on oversized/unreadable bodies or non-empty/malformed
+    ``extra_mail_ids`` so an agent key without ``mottak_mail_read_allowed`` can
+    never smuggle untrusted inbox documents into the bilag archive via direct
+    ``post`` booking on incoming EHF invoices.
+    """
+    if request.method.upper() != "POST":
+        return None
+    route = request.scope.get("route")
+    raw_path = getattr(route, "path", None)
+    if not isinstance(raw_path, str):
+        return None
+    normalized = raw_path.removeprefix("/api/v1")
+    if normalized != "/companies/{company_id}/peppol/innkommende/{incoming_id}/bokfor":
+        return None
+
+    label = "bokføre innkommende e-faktura med tilleggsvedlegg fra Mottatt e-post"
+    max_bytes = get_settings().agent_approval_max_bytes
+    if _exceeds_declared_content_length(request.headers.getlist("content-length"), max_bytes):
+        return label
+    raw_body = await request.body()
+    if len(raw_body) > max_bytes:
+        return label
+    if not raw_body:
+        return None
+    try:
+        parsed = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return label
+    if not isinstance(parsed, dict):
+        return label
+    extra = parsed.get("extra_mail_ids")
+    if extra is None or (isinstance(extra, list) and len(extra) == 0):
+        return None
+    return label
 
 
 async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: KeyAccess) -> None:
@@ -522,21 +577,31 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
-    effective_role = access.role
+    company, membership = await ledger_service.get_company_for_user(
+        db, company_id=key.company_id, user_id=access.user.id
+    )
+    effective_role = membership.role
     if company_id is not None:
-        # Enforce mandatory company 2FA and the structural ``ansatt`` zero-books
-        # wall BEFORE idempotency replay and BEFORE ``approvals.hold()`` so an
-        # employee or non-2FA member can never queue approvals on forbidden routes.
-        company, membership = await ledger_service.get_company_for_user(
-            db, company_id=key.company_id, user_id=access.user.id
-        )
-        effective_role = membership.role
+        # Enforce mandatory company 2FA and the structural ``ansatt``/``tilbud``/``faktura``
+        # zero-books walls BEFORE idempotency replay and BEFORE ``approvals.hold()`` so an
+        # unauthorized or non-2FA member can never queue approvals on forbidden routes.
         await enforce_company_access_gates(
             request,
             db,
             post,
             company=company,
             membership=membership,
+            user=access.user,
+            key_access=access,
+        )
+    else:
+        # Enforce mandatory company 2FA on non-company key-accessible routes too
+        # (e.g. /agent/me, /enhetsregisteret*, /peppol/status, /cashflow/types, /faktura/katalog).
+        await _enforce_company_2fa(
+            request,
+            db,
+            post,
+            company=company,
             user=access.user,
             key_access=access,
         )
@@ -581,10 +646,16 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
         if (not is_psd2_route and not key.psd2_read_allowed and can_read_books)
         else None
     )
+    dynamic_mottak_mail_label = (
+        await _dynamic_mottak_mail_label(request)
+        if (not is_mottak_mail_route and not key.mottak_mail_read_allowed and can_read_books)
+        else None
+    )
     direct_allowed = (
         not psd2_hold_needed
         and not mottak_mail_hold_needed
         and dynamic_psd2_label is None
+        and dynamic_mottak_mail_label is None
         and (is_preview or (needed in key.scope_set and not is_send and not always_approve_hold))
     )
     await idempotency.claim_or_replay(
@@ -595,7 +666,12 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
     )
     if direct_allowed:
         return
-    label = dynamic_psd2_label or escalated_label or approval_label_of(route)
+    label = (
+        dynamic_psd2_label
+        or dynamic_mottak_mail_label
+        or escalated_label
+        or approval_label_of(route)
+    )
     if label is None:
         # A writing, PSD2, or Mottatt-mail route without a label is a test failure
         # (test_every_writing_route_says_what_it_asks /
@@ -610,7 +686,8 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
         scope=needed,
         label=label,
         is_psd2=is_psd2_route or dynamic_psd2_label is not None,
-        is_mottak_mail=is_mottak_mail_route,
+        is_mottak_mail=is_mottak_mail_route or dynamic_mottak_mail_label is not None,
+        role=effective_role,
     )
 
 
@@ -667,16 +744,25 @@ async def admit_integration_key(
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
+    company, membership = await ledger_service.get_company_for_user(
+        db, company_id=key.company_id, user_id=access.user.id
+    )
     if company_id is not None:
-        company, membership = await ledger_service.get_company_for_user(
-            db, company_id=key.company_id, user_id=access.user.id
-        )
         await enforce_company_access_gates(
             request,
             db,
             post,
             company=company,
             membership=membership,
+            user=access.user,
+            key_access=access,
+        )
+    else:
+        await _enforce_company_2fa(
+            request,
+            db,
+            post,
+            company=company,
             user=access.user,
             key_access=access,
         )

@@ -41,8 +41,10 @@ from myntos.domain.bank import account_booking as bank_account_booking
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import BankLineAlreadyMatchedError, BankMatchMismatchError
 from myntos.domain.bank.models import BankStatementLine
+from myntos.domain.bank.service._common import _MAX_PG_INT32
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.errors import (
+    InvoiceNotFoundError,
     NotPayableError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
@@ -56,6 +58,7 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
     CASH_ACCOUNT,
+    CREDIT_CARD_ACCOUNT,
     CUSTOMER_ADVANCE_ACCOUNT,
     INVOICE_PAYMENT_VOUCHER_TYPE,
     PAYABLES_ACCOUNT,
@@ -66,11 +69,15 @@ from myntos.domain.ledger.errors import (
     ChartIncompleteError,
     InactiveAccountError,
     InvalidAccountNumberError,
+    InvalidAmountError,
 )
 from myntos.domain.ledger.models import Account, Company, Party, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor import service as leverandor_service
-from myntos.domain.leverandor.errors import SupplierInvoiceNotPayableError
+from myntos.domain.leverandor.errors import (
+    SupplierInvoiceNotFoundError,
+    SupplierInvoiceNotPayableError,
+)
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.leverandor.service import SupplierPaymentState
 
@@ -162,7 +169,9 @@ async def _resolve_overpayment_account(
     NS 4102 accounts on demand while refusing locked VAT/bank/closing accounts
     and subledger control accounts ``1500``/``2400``.
     """
-    target = (overpayment_account_number or "").strip() or CUSTOMER_ADVANCE_ACCOUNT
+    target = (overpayment_account_number or "").replace("\x00", "").strip() or (
+        CUSTOMER_ADVANCE_ACCOUNT
+    )
     if (
         target
         in {
@@ -170,6 +179,7 @@ async def _resolve_overpayment_account(
             PAYABLES_ACCOUNT,
             BANK_ACCOUNT,
             CASH_ACCOUNT,
+            CREDIT_CARD_ACCOUNT,
         }
         or target in kontoplan.LOCKED_ACCOUNTS
     ):
@@ -189,6 +199,13 @@ async def _resolve_overpayment_account(
             f"konto {target} er en bankkonto og kan ikke brukes som restkonto for overbetaling"
         )
     return account
+
+
+def _check_allocation_amount(amount: Decimal) -> Decimal:
+    checked = ledger_service._check_gross(amount)
+    if not checked.is_finite() or abs(checked.adjusted()) > 15:
+        raise InvalidAmountError("beløpet er for stort")
+    return checked
 
 
 async def _settle_customer_invoices(
@@ -211,11 +228,13 @@ async def _settle_customer_invoices(
                 "samme faktura kan ikke velges to ganger i samme fordeling"
             )
         seen_ids.add(alloc.document_id)
-        checked.append((alloc.document_id, ledger_service._check_gross(alloc.amount)))
+        checked.append((alloc.document_id, _check_allocation_amount(alloc.amount)))
 
     # Lock in ascending id order so concurrent payments cannot deadlock or race
     # past the remaining-open check.
     ordered_ids = sorted(seen_ids)
+    if any(doc_id < 1 or doc_id > _MAX_PG_INT32 for doc_id in ordered_ids):
+        raise InvoiceNotFoundError("finner ikke fakturaen")
     await db.execute(
         select(SalesDocument.id)
         .where(SalesDocument.id.in_(ordered_ids), SalesDocument.company_id == company.id)
@@ -227,7 +246,9 @@ async def _settle_customer_invoices(
     # sibling company's invoice id always answers 404.
     docs: list[SalesDocument] = []
     for doc_id, _ in checked:
-        docs.append(await get_document(db, company=company, document_pk=doc_id))
+        docs.append(
+            await get_document(db, company=company, document_pk=doc_id, populate_existing=True)
+        )
 
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
@@ -312,7 +333,9 @@ async def _settle_customer_invoices(
 
     numbers = ", ".join(doc.document_number or str(doc.id) for doc in docs)
     default_desc = f"Innbetaling faktura {numbers}"
-    voucher_desc = ((description or "").strip() or default_desc)[:_DESCRIPTION_LENGTH]
+    voucher_desc = ((description or "").replace("\x00", "").strip() or default_desc)[
+        :_DESCRIPTION_LENGTH
+    ]
 
     voucher_lines: list[TransactionLine] = [
         TransactionLine(
@@ -411,9 +434,16 @@ async def _settle_supplier_invoices(
                 "samme leverandørfaktura kan ikke velges to ganger i samme fordeling"
             )
         seen_ids.add(alloc.supplier_invoice_id)
-        checked.append((alloc.supplier_invoice_id, ledger_service._check_gross(alloc.amount)))
+        checked.append((alloc.supplier_invoice_id, _check_allocation_amount(alloc.amount)))
 
     ordered_ids = sorted(seen_ids)
+    if any(inv_id < 1 or inv_id > _MAX_PG_INT32 for inv_id in ordered_ids):
+        raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
+    # Lock matching Completed PSD2 instructions BEFORE SupplierInvoice and Journal
+    # so lock order stays BankStatementLine -> BankPaymentInstruction -> SupplierInvoice -> Journal.
+    locked_psd2 = await bank_service._lock_matching_psd2_instructions(
+        db, company=company, line=line
+    )
     await db.execute(
         select(SupplierInvoice.id)
         .where(SupplierInvoice.id.in_(ordered_ids), SupplierInvoice.company_id == company.id)
@@ -425,7 +455,7 @@ async def _settle_supplier_invoices(
     for inv_id, _ in checked:
         invs.append(
             await leverandor_service.get_supplier_invoice(
-                db, company=company, supplier_invoice_id=inv_id
+                db, company=company, supplier_invoice_id=inv_id, populate_existing=True
             )
         )
 
@@ -509,7 +539,9 @@ async def _settle_supplier_invoices(
         if is_credit_note
         else f"Betaling leverandørfaktura {numbers}"
     )
-    voucher_desc = ((description or "").strip() or default_desc)[:_DESCRIPTION_LENGTH]
+    voucher_desc = ((description or "").replace("\x00", "").strip() or default_desc)[
+        :_DESCRIPTION_LENGTH
+    ]
 
     voucher_lines: list[TransactionLine] = []
     if is_credit_note:
@@ -580,6 +612,10 @@ async def _settle_supplier_invoices(
         db, line, transaction, kind=bank_service.MATCH_CREATED, user_id=created_by_user_id
     )
     await bank_service._mark_matching_psd2_instruction_settled(
-        db, company=company, line=line, transaction=transaction
+        db,
+        company=company,
+        line=line,
+        transaction=transaction,
+        locked_instructions=locked_psd2,
     )
     return line, transaction

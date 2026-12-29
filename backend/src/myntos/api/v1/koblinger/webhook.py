@@ -35,7 +35,7 @@ async def commerce_connector_webhook(
     request: Request,
     db: DbSession,
 ) -> Response:
-    """Receive signed inbound webhooks from Stripe, Shopify, WooCommerce, or custom POS/shops.
+    """Receive signed inbound webhooks from connected webshops, payment gateways, or POS systems.
 
     Routes by opaque ``public_id``, verifies the provider-specific HMAC signature
     before touching the database payload, deduplicates retries by ``external_event_id``,

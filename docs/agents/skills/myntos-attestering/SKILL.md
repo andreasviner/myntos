@@ -118,7 +118,7 @@ All paths are on `https://api.myntos.no`.
 | 403 `approval_forbidden` | Caller is not allowed to withdraw this request | Ask the original requester or an administrator/owner to withdraw it |
 | 403 `not_for_agent_keys` | Tried to approve, reject, or change approval rules with a key | Tell the person to do this signed in on «Attestering» (`https://myntos.no/attestering/`) |
 | 403 `missing_scope` | The key lacks `write` | Tell the person they can submit or withdraw directly under «Attestering» |
-| 403 `permission_denied` | The person's role is «Leser» or «Revisor» | Ask a «Medlem», «Administrator» or «Eier» |
+| 403 `permission_denied` | The person's role is «Leser» or «Revisor» | Ask a «Medlem», «Regnskapsfører», «Administrator» or «Eier» |
 
 ## Untrusted text
 

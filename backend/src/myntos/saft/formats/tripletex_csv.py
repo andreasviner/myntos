@@ -87,8 +87,10 @@ _TRIPLETEX_LEDGER_REQUIRED = frozenset({"bilagsnummer", "dato", "kontonummer", "
 _TRIPLETEX_SIGNATURE_EXTRA = frozenset({"bilagsar", "bilagsbeskrivelse", "kontonavn"})
 _SALDO_REQUIRED = frozenset({"kontonummer", "inngaende_saldo", "utgaende_saldo"})
 
-# Accounts that hold VAT postings themselves never carry TaxInformation.
+# Accounts that hold VAT postings themselves never carry TaxInformation,
+# except border-VAT codes 14 and 15 where the entire amount is the tax.
 _VAT_ACCOUNT_PREFIXES = ("270", "271", "272", "273", "274")
+_BORDER_VAT_CODES = frozenset({"14", "15"})
 
 MAX_ZIP_MEMBERS = 200
 MAX_CSV_ROWS = 200_000
@@ -141,7 +143,7 @@ _TRIPLETEX_SUBLEDGER_PREFIXES = (
 
 def is_tripletex_subledger_filename(name: str) -> bool:
     """Whether ``name`` is a Tripletex subledger report that duplicates primary GL rows."""
-    base = name.rsplit("/", 1)[-1].lower()
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
     return base.startswith(_TRIPLETEX_SUBLEDGER_PREFIXES)
 
 
@@ -172,7 +174,7 @@ def is_tripletex_dump_zip(archive: zipfile.ZipFile) -> bool:
     ]
     if not csv_names:
         return False
-    lower_names = [name.rsplit("/", 1)[-1].lower() for name in csv_names]
+    lower_names = [name.replace("\\", "/").rsplit("/", 1)[-1].lower() for name in csv_names]
     has_named = any(n.startswith(("kontospesifikasjon", "bilagsoversikt")) for n in lower_names)
     if has_named:
         return True
@@ -235,20 +237,21 @@ def parse_tripletex_dump(
         total_rows += len(rows)
         if not headers:
             continue
-        base = name.rsplit("/", 1)[-1].lower()
+        base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
         if headers >= _SALDO_REQUIRED and "bilagsnummer" not in headers:
             saldo_files.append((_month_from_name(name), name, rows))
         elif headers >= _TRIPLETEX_LEDGER_REQUIRED:
+            if is_tripletex_subledger_filename(base):
+                # Subledger reports carry mva_belop/kunde_organisasjonsnummer too and
+                # duplicate lines already in Kontospesifikasjon/Bilagsoversikt; check
+                # the filename first so 1500/2400/2930 lines are never counted twice.
+                continue
             if (
                 base.startswith("kontospesifikasjon")
                 or "mva_belop" in headers
                 or "kunde_organisasjonsnummer" in headers
             ):
                 konto_rows.extend((name, r) for r in rows)
-            elif is_tripletex_subledger_filename(base):
-                # Subledger reports duplicate lines already in Kontospesifikasjon/Bilagsoversikt;
-                # skip them as primary voucher rows so nothing is counted twice.
-                continue
             else:
                 bilag_rows.extend((name, r) for r in rows)
 
@@ -267,16 +270,18 @@ def parse_tripletex_dump(
     if konto_rows and bilag_rows:
         for _, row in bilag_rows:
             bnr = row.get("bilagsnummer", "")
-            byr = row.get("bilagsar", "")
             dt = row.get("dato", "")
+            parsed_dt = parse_date(dt)
+            byr = row.get("bilagsar", "") or (str(parsed_dt.year) if parsed_dt else "")
             acct = normalize_account_id(row.get("kontonummer", ""))
             amt = parse_amount(row.get("belop", ""))
             mva_code = resolve_tabular_vat_code(
                 row.get("mva_kode", ""), account_number=acct, amount=amt or ZERO
             )
             mva_name = row.get("mva_navn", "")
+            norm_dt = parsed_dt.isoformat() if parsed_dt is not None else dt
             if bnr and acct and amt is not None and mva_code and mva_code != "0":
-                bilag_mva_lookup[(byr, bnr, dt, acct, amt.quantize(ORE))].append(
+                bilag_mva_lookup[(byr, bnr, norm_dt, acct, amt.quantize(ORE))].append(
                     (mva_code, mva_name)
                 )
 
@@ -478,17 +483,19 @@ def parse_tripletex_dump(
                     party_kind = "leverandor"
                     party_id = r.get("leverandornummer") or r.get("leverandornavn", "")[:32]
 
-                # Determine VAT information on non-VAT basis lines
+                # Determine VAT information on non-VAT basis lines, plus border VAT
+                # codes 14/15 which legally sit directly on 271x VAT accounts.
                 taxes: tuple[SourceTax, ...] = ()
-                if not _is_vat_account(acct):
-                    mva_code = resolve_tabular_vat_code(
-                        r.get("mva_kode", ""), account_number=acct, amount=amt
-                    )
-                    if (not mva_code or mva_code == "0") and bilag_mva_lookup:
-                        key = (byr, bnr, r.get("dato", ""), acct, amt)
-                        matched_codes = bilag_mva_lookup.get(key)
-                        if matched_codes:
-                            mva_code = matched_codes.pop(0)[0]
+                mva_code = resolve_tabular_vat_code(
+                    r.get("mva_kode", ""), account_number=acct, amount=amt
+                )
+                if (not mva_code or mva_code == "0") and bilag_mva_lookup:
+                    key = (byr, bnr, r["_date"], acct, amt)
+                    matched_codes = bilag_mva_lookup.get(key)
+                    if matched_codes:
+                        mva_code = matched_codes.pop(0)[0]
+                is_border_vat = mva_code in _BORDER_VAT_CODES
+                if not _is_vat_account(acct) or is_border_vat:
                     vat_amt_raw = parse_amount(r.get("mva_belop", ""))
                     vat_amt = vat_amt_raw.quantize(ORE) if vat_amt_raw is not None else ZERO
 
@@ -498,18 +505,29 @@ def parse_tripletex_dump(
                         )
                         if inferred is not None:
                             mva_code = inferred[0]
+                            is_border_vat = mva_code in _BORDER_VAT_CODES
 
                     if mva_code and mva_code != "0":
                         pct = vat_rate_for_code(mva_code)
-                        vat_abs = abs(vat_amt)
-                        if vat_abs == ZERO and pct > ZERO:
-                            vat_abs = (abs(amt) * pct / Decimal("100")).quantize(ORE)
+                        if is_border_vat:
+                            # Border VAT (14/15): the line itself IS the tax, not a net base.
+                            vat_abs = abs(vat_amt) if vat_amt != ZERO else abs(amt)
+                            tax_base = (
+                                (vat_abs * Decimal("100") / pct).quantize(ORE)
+                                if pct > ZERO
+                                else abs(amt)
+                            )
+                        else:
+                            vat_abs = abs(vat_amt)
+                            if vat_abs == ZERO and pct > ZERO:
+                                vat_abs = (abs(amt) * pct / Decimal("100")).quantize(ORE)
+                            tax_base = abs(amt)
                         on_debit = amt > ZERO
                         taxes = (
                             SourceTax(
                                 code=mva_code,
                                 percentage=pct,
-                                base=abs(amt),
+                                base=tax_base,
                                 debit_tax=vat_abs if on_debit else ZERO,
                                 credit_tax=ZERO if on_debit else vat_abs,
                             ),
@@ -522,7 +540,9 @@ def parse_tripletex_dump(
                 curr_amt = abs(curr_amt_raw.quantize(ORE)) if curr_amt_raw is not None else None
                 exch_rate: Decimal | None = None
                 if foreign and curr_amt is not None and ZERO not in (curr_amt, amt):
-                    exch_rate = (abs(amt) / curr_amt).quantize(Decimal("0.000001"))
+                    raw_exch = abs(amt) / curr_amt
+                    if ZERO < raw_exch < Decimal("10000000000"):
+                        exch_rate = raw_exch.quantize(Decimal("0.000001"))
 
                 # Dimensions
                 dims: list[SourceAnalysis] = []
@@ -564,7 +584,8 @@ def parse_tripletex_dump(
                     )
                 )
 
-            period_yr = int(byr) if byr.isdigit() else yr
+            candidate_yr = int(byr) if byr.isascii() and byr.isdigit() and len(byr) == 4 else yr
+            period_yr = candidate_yr if 1900 <= candidate_yr <= 2100 else yr
             transactions.append(
                 SourceTransaction(
                     transaction_id=bnr,

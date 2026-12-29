@@ -8,6 +8,7 @@ import {
 } from '../api';
 import {
   fromOre,
+  isEligibleOverpaymentAccount,
   suggestAllocation,
   summariseAllocations,
   toInputAmount,
@@ -18,10 +19,13 @@ import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
 import {
   describe,
+  lockLineAction,
+  mayWrite,
   message,
   node,
   signed,
   signedFromDecimal,
+  unlockLineAction,
   type BankPageContext,
 } from './state';
 
@@ -41,7 +45,6 @@ export interface MultiMatchDialogController {
 }
 
 const DEFAULT_OVERPAY_ACCOUNT = '2900';
-const BLOCKED_OVERPAY_ACCOUNTS = new Set(['1500', '2400', '1900', '1920']);
 
 export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogController {
   const multiDialog = el<HTMLDialogElement>('#multi-match-dialog');
@@ -59,6 +62,7 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
   let multiLine: BankLine | null = null;
   let multiCustomerCandidates: MultiMatchCandidate[] = [];
   let multiSupplierCandidates: MultiMatchCandidate[] = [];
+  let multiMatchSeq = 0;
 
   function activeMultiMode(): 'customer' | 'supplier' {
     if (multiLine?.direction === 'ut') return 'supplier';
@@ -107,12 +111,7 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
     );
     const extras = (ctx.catalogue?.accounts ?? []).filter(
       (acc) =>
-        !recNumbers.has(acc.number) &&
-        !BLOCKED_OVERPAY_ACCOUNTS.has(acc.number) &&
-        !bankGlNumbers.has(acc.number) &&
-        !acc.number.startsWith('192') &&
-        !acc.number.startsWith('195') &&
-        !acc.number.startsWith('27'),
+        !recNumbers.has(acc.number) && isEligibleOverpaymentAccount(acc.number, bankGlNumbers),
     );
     if (extras.length > 0) {
       const group = node('optgroup');
@@ -237,6 +236,10 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
       amount.type = 'text';
       amount.inputMode = 'decimal';
       amount.placeholder = '0,00';
+      amount.setAttribute(
+        'aria-label',
+        t(`Beløp for ${candidate.label}`, `Amount for ${candidate.label}`),
+      );
       amount.disabled = true;
 
       if (
@@ -295,6 +298,9 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
     line: BankLine,
     options?: MultiMatchDialogOptions,
   ): Promise<void> {
+    if (!ctx.company || !mayWrite(ctx)) return;
+    const companyId = ctx.company.id;
+    const seq = ++multiMatchSeq;
     multiLine = line;
     multiCustomerCandidates = [];
     multiSupplierCandidates = [];
@@ -313,24 +319,26 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
     show(el('#multi-match-desc-wrap'), false);
     show(el('#multi-match-loading'), true);
     multiSubmitBtn.disabled = true;
-    multiDialog.showModal();
+    if (!multiDialog.open) multiDialog.showModal();
 
     try {
       if (line.direction === 'inn') {
         const [fakturaer, supplierRes] = await Promise.all([
-          listFaktura(ctx.company.id, {
+          listFaktura(companyId, {
             status: 'utstedt',
             document_type: 'faktura',
             exclude_credited: true,
             limit: 500,
           }),
-          listSupplierInvoices(ctx.company.id, 'alle'),
+          listSupplierInvoices(companyId, 'alle'),
         ]);
+        if (seq !== multiMatchSeq || ctx.company?.id !== companyId || !multiDialog.open) return;
         multiCustomerCandidates = fakturaer
           .filter(
             (doc: Faktura) =>
               doc.status === 'utstedt' &&
               doc.document_type === 'faktura' &&
+              (doc.currency_code ?? 'NOK').toUpperCase() === 'NOK' &&
               (doc.payment_state === 'ubetalt' || doc.payment_state === 'delvis_betalt') &&
               (toOre(doc.outstanding ?? '0') ?? 0) > 0,
           )
@@ -350,6 +358,7 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
           .filter(
             (inv: SupplierInvoice) =>
               inv.is_credit_note &&
+              (inv.currency ?? 'NOK').toUpperCase() === 'NOK' &&
               inv.payment_state !== 'betalt' &&
               inv.payment_state !== 'reversert' &&
               (toOre(inv.outstanding) ?? 0) > 0,
@@ -369,11 +378,13 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
         multiModeSelect.value = 'customer';
         show(multiModeWrap, multiSupplierCandidates.length > 0);
       } else {
-        const supplierRes = await listSupplierInvoices(ctx.company.id, 'alle');
+        const supplierRes = await listSupplierInvoices(companyId, 'alle');
+        if (seq !== multiMatchSeq || ctx.company?.id !== companyId || !multiDialog.open) return;
         multiSupplierCandidates = supplierRes.items
           .filter(
             (inv: SupplierInvoice) =>
               !inv.is_credit_note &&
+              (inv.currency ?? 'NOK').toUpperCase() === 'NOK' &&
               inv.payment_state !== 'betalt' &&
               inv.payment_state !== 'reversert' &&
               (toOre(inv.outstanding) ?? 0) > 0,
@@ -393,12 +404,15 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
       }
       renderMultiCandidates(options?.preselectInvoiceId);
     } catch (error: unknown) {
+      if (seq !== multiMatchSeq || ctx.company?.id !== companyId || !multiDialog.open) return;
       setStatus(
         multiStatus,
         message(error, t('Vi fikk ikke hentet åpne fakturaer.', 'Could not load open invoices.')),
       );
     } finally {
-      show(el('#multi-match-loading'), false);
+      if (seq === multiMatchSeq) {
+        show(el('#multi-match-loading'), false);
+      }
     }
   }
 
@@ -406,9 +420,14 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
   multiOverpayCheck.addEventListener('change', () => updateMultiTally());
   el('#multi-match-close').addEventListener('click', () => multiDialog.close());
   el('#multi-match-cancel').addEventListener('click', () => multiDialog.close());
+  multiDialog.addEventListener('close', () => {
+    multiMatchSeq += 1;
+    multiLine = null;
+    show(el('#multi-match-loading'), false);
+  });
 
   multiSubmitBtn.addEventListener('click', () => {
-    if (multiLine === null) return;
+    if (multiLine === null || multiSubmitBtn.disabled) return;
     const mode = activeMultiMode();
     const chosen: { id: number; amount: string }[] = [];
     for (const row of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
@@ -420,6 +439,10 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
       chosen.push({ id: Number(row.dataset.id), amount: fromOre(ore) });
     }
     if (chosen.length === 0) return;
+    const lineId = multiLine.id;
+    const companyId = ctx.company.id;
+    const submitSeq = multiMatchSeq;
+    if (!lockLineAction(ctx, [lineId])) return;
 
     const desc = el<HTMLInputElement>('#multi-match-desc').value.trim() || null;
     const includeOverpayment =
@@ -446,10 +469,14 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
           };
 
     multiSubmitBtn.disabled = true;
+    multiSubmitBtn.textContent = t('Bokfører …', 'Posting …');
     setStatus(multiStatus, '');
-    settleMultipleInvoicesFromBankLine(ctx.company.id, multiLine.id, payload)
+    settleMultipleInvoicesFromBankLine(companyId, lineId, payload)
       .then(async () => {
-        multiDialog.close();
+        if (ctx.company?.id !== companyId) return;
+        if (submitSeq === multiMatchSeq && multiDialog.open) {
+          multiDialog.close();
+        }
         setStatus(
           ctx.linesStatus,
           includeOverpayment
@@ -464,14 +491,23 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
           'ok',
         );
         await ctx.actions.refreshSubledgers().catch(() => undefined);
-        await ctx.actions.refreshLines();
+        await ctx.actions.refreshLines({ preserveStatus: true });
       })
       .catch((error: unknown) => {
-        multiSubmitBtn.disabled = false;
+        if (submitSeq !== multiMatchSeq || ctx.company?.id !== companyId || !multiDialog.open) {
+          return;
+        }
+        updateMultiTally();
         setStatus(
           multiStatus,
           message(error, t('Vi fikk ikke bokført fordelingen.', 'Could not post the allocation.')),
         );
+      })
+      .finally(() => {
+        if (submitSeq === multiMatchSeq) {
+          multiSubmitBtn.textContent = t('Bokfør fordeling', 'Post allocation');
+        }
+        unlockLineAction(ctx, [lineId]);
       });
   });
 

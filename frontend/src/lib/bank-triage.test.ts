@@ -142,8 +142,35 @@ describe('bank triage logic', () => {
       ocr_enabled: false,
     };
     const unlabeled: BankAccount = { ...labeled, id: 2, label: null };
+    const psd2Named: BankAccount = { ...labeled, id: 3, label: null, bank_name: 'Firmak' };
     expect(compactBankAccountLabel(labeled)).toBe('Driftskonto');
+    expect(compactBankAccountLabel(psd2Named)).toBe('Firmak');
     expect(compactBankAccountLabel(unlabeled)).toBe('···3158');
+  });
+
+  it('classifies strong subledger suggestions as one-click ready instead of needs-review', () => {
+    const subledgerLine = makeLine({
+      id: 42,
+      direction: 'inn',
+      amount: '5000.00',
+      subledger_suggestions: [
+        {
+          party_id: 9,
+          party_name: 'Kunde AS',
+          account_number: '1500',
+          type_code: 'kundefordring_oppgjor',
+          open_balance: '5000.00',
+          unlinked_open_balance: '5000.00',
+          score: 95,
+          confidence: 'sterk',
+          reasons: ['Samme beløp'],
+        },
+      ],
+    });
+    expect(isOneClickReadyLine(subledgerLine)).toBe(true);
+    expect(isNeedsReviewLine(subledgerLine)).toBe(false);
+    expect(summarizeTriageLines([subledgerLine]).readyCount).toBe(1);
+    expect(summarizeTriageLines([subledgerLine]).needsReviewLines).toHaveLength(0);
   });
 
   it('groups smart fees for review and recalculates voucher counts as items are unchecked', () => {

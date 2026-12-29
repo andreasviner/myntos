@@ -13,8 +13,8 @@
   <dl class="summary" id="redate-summary"></dl>
 
   <form id="redate-form" novalidate>
-    <label class="field">
-      <span>Ny fakturadato</span>
+    <div class="field">
+      <label class="field-label" for="redate-issue-date">Ny fakturadato</label>
       <input type="date" name="redate_issue_date" id="redate-issue-date" required />
       <span class="field-hint" id="redate-issue-date-hint">
         Forfallsdato justeres automatisk etter opprinnelig betalingsfrist.
@@ -25,7 +25,7 @@
           hidden
         ></button>
       </span>
-    </label>
+    </div>
 
     <p class="field-hint redate-consequence" id="redate-consequence" hidden></p>
 
@@ -81,6 +81,12 @@
 </div>
 
 <style>
+  .field-label {
+    display: block;
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.35rem;
+  }
   .summary {
     display: grid;
     grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);

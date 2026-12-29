@@ -22,11 +22,13 @@ from myntos.domain.koblinger.adapters.base import (
     ConnectorManifest,
     FieldOption,
     fetch_bounded_bytes,
+    minor_field,
     parse_decimal_json,
     require_non_empty,
     to_oslo_date,
 )
 from myntos.domain.koblinger.canonical import (
+    MAX_TRANSACTION_COUNT,
     ZERO,
     AuthMode,
     CanonicalCommerceEvent,
@@ -35,7 +37,6 @@ from myntos.domain.koblinger.canonical import (
     CanonicalSaleLine,
     ConnectorCategory,
     EventKind,
-    minor_units_to_decimal,
 )
 from myntos.domain.koblinger.errors import ConnectorAuthError, ConnectorSyncError
 
@@ -212,7 +213,7 @@ class KlarnaAdapter(BaseConnectorAdapter):
                         try:
                             if offset + len(batch) < int(raw_total):
                                 has_more = True
-                        except (ValueError, TypeError):
+                        except (ValueError, TypeError, OverflowError):
                             pass
             elif len(batch) >= _KLARNA_PAGE_SIZE:
                 has_more = True
@@ -231,15 +232,16 @@ class KlarnaAdapter(BaseConnectorAdapter):
                 continue
             currency = str(payout.get("currency_code") or "NOK").upper()
             payout_date = to_oslo_date(payout.get("payout_date") or oslo_today().isoformat())
-            totals = payout.get("totals") or {}
+            raw_totals = payout.get("totals")
+            totals = raw_totals if isinstance(raw_totals, dict) else {}
 
-            gross_sales = minor_units_to_decimal(totals.get("sale_amount", 0))
-            refunds = abs(minor_units_to_decimal(totals.get("return_amount", 0)))
-            commission = abs(minor_units_to_decimal(totals.get("commission_amount", 0)))
-            fee_amt = abs(minor_units_to_decimal(totals.get("fee_amount", 0)))
-            fee_correction = minor_units_to_decimal(totals.get("fee_correction_amount", 0))
+            gross_sales = minor_field(totals, "sale_amount")
+            refunds = abs(minor_field(totals, "return_amount"))
+            commission = abs(minor_field(totals, "commission_amount"))
+            fee_amt = abs(minor_field(totals, "fee_amount"))
+            fee_correction = minor_field(totals, "fee_correction_amount")
             fees = commission + fee_amt - fee_correction
-            reported_net = minor_units_to_decimal(totals.get("settlement_amount", 0))
+            reported_net = minor_field(totals, "settlement_amount")
             net_sales = gross_sales - refunds
             computed_net = net_sales - fees
 
@@ -254,7 +256,15 @@ class KlarnaAdapter(BaseConnectorAdapter):
                     f"Beregnet netto ({computed_net} {currency}) avviker fra Klarnas "
                     f"utbetalingsbeløp ({reported_net} {currency})."
                 )
-            tx_count = int(payout.get("transactions_count") or 0)
+            raw_tx_count = payout.get("transactions_count")
+            try:
+                tx_count = (
+                    0
+                    if raw_tx_count is None or isinstance(raw_tx_count, bool)
+                    else min(max(0, int(raw_tx_count)), MAX_TRANSACTION_COUNT)
+                )
+            except (ValueError, TypeError, OverflowError):
+                tx_count = 0
             events.append(
                 CanonicalCommerceEvent(
                     external_event_id=f"klarna_payout_{ref}",

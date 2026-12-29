@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -33,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import oslo_today, utc_now
-from myntos.db.session import release_db_before_io
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.bank import camt
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import (
@@ -47,6 +48,12 @@ from myntos.domain.bank.models import (
     BankStatementLine,
 )
 from myntos.domain.bank.service import _cut
+from myntos.domain.bilag import service as bilag_service
+from myntos.domain.koblinger._sync_persistence import (
+    lock_connection_for_sync_write,
+    mirror_connection_sync_state,
+    parse_sync_cursor_date,
+)
 from myntos.domain.koblinger._sync_result import SyncResult
 from myntos.domain.koblinger.adapters.bank import (
     BankConnectorAdapter,
@@ -56,6 +63,7 @@ from myntos.domain.koblinger.adapters.bank import (
     BankFeedTransaction,
     normalize_account_number,
 )
+from myntos.domain.koblinger.canonical import MAX_COMMERCE_MONEY
 from myntos.domain.koblinger.errors import ConnectorSyncError, InvalidConnectorConfigError
 from myntos.domain.koblinger.models import CommerceConnection
 from myntos.domain.ledger.bankkonto import format_bank_account
@@ -243,16 +251,18 @@ async def _entries_in_nok(entries: list[camt.ParsedEntry]) -> list[camt.ParsedEn
     return converted
 
 
-def _balance_on(fetched: BankAccountFetch, *, day: date) -> Decimal | None:
+def _balance_on(
+    fetched: BankAccountFetch, *, day: date, today: date | None = None
+) -> Decimal | None:
     """The booked balance in NOK on ``day``, or ``None`` when the bank did not give just that."""
-    today = oslo_today()
-    if fetched.account.currency != camt.NOK or day > today:
+    effective_today = today if today is not None else oslo_today()
+    if fetched.account.currency != camt.NOK or day > effective_today:
         return None
     balance = fetched.balance
     if balance is not None and balance.closing is not None and balance.as_of_date == day:
         return balance.closing
     # The account list carries the balance of this moment, which is only today's.
-    if day == today and fetched.batch.skipped_unbooked == 0:
+    if day == effective_today and fetched.batch.skipped_unbooked == 0:
         return fetched.account.current_balance
     return None
 
@@ -300,6 +310,70 @@ class _StoredAccount:
     lines_known: int
 
 
+@dataclass(frozen=True)
+class _PreparedSnapshot:
+    digest: str
+    filename: str
+    byte_size: int
+    storage_key: str | None
+
+
+async def _prepare_bank_snapshot(
+    db: AsyncSession,
+    fetched: BankAccountFetch,
+    *,
+    company: Company,
+    bank_account: CompanyBankAccount,
+    entries: list[camt.ParsedEntry],
+    adapter: BankConnectorAdapter,
+    since: date,
+    until: date,
+    today: date | None = None,
+    storage: DocumentStorage,
+) -> _PreparedSnapshot:
+    """Upload a direct-bank snapshot before ``plan_bank_lines(mutate_existing=True)`` locks rows."""
+    snapshot = _snapshot(
+        fetched,
+        adapter=adapter,
+        company_account_number=bank_account.account,
+        since=since,
+        until=until,
+    )
+    digest = hashlib.sha256(snapshot).hexdigest()
+    slug = adapter.manifest.slug
+    filename = f"{slug}-sync-{bank_account.account}-{since.isoformat()}-{until.isoformat()}.json"
+    existing_id = await db.scalar(
+        select(BankStatementFile.id).where(
+            BankStatementFile.company_id == company.id, BankStatementFile.sha256 == digest
+        )
+    )
+    if existing_id is not None:
+        return _PreparedSnapshot(digest, filename, len(snapshot), None)
+
+    closing = _balance_on(fetched, day=until, today=today)
+    if closing is None:
+        preview = await bank_service.plan_bank_lines(
+            db,
+            company_id=company.id,
+            bank_account_id=bank_account.id,
+            entries=entries,
+            source="direct-api",
+            skip_semantic_matches=True,
+            mutate_existing=False,
+            heal_duplicates=False,
+            sync_from_date=since,
+            sync_to_date=until,
+        )
+        if all(row.known for row in preview.rows):
+            return _PreparedSnapshot(digest, filename, len(snapshot), None)
+
+    await release_db_before_io(db)
+    blob_key = await storage.save(
+        content=snapshot, filename=filename, content_type=BANK_SNAPSHOT_CONTENT_TYPE
+    )
+    return _PreparedSnapshot(digest, filename, len(snapshot), blob_key)
+
+
 async def _store_account(
     db: AsyncSession,
     fetched: BankAccountFetch,
@@ -310,10 +384,12 @@ async def _store_account(
     adapter: BankConnectorAdapter,
     since: date,
     until: date,
-    storage: DocumentStorage | None,
+    today: date | None = None,
+    prepared: _PreparedSnapshot,
+    storage: DocumentStorage,
     user_id: int | None,
 ) -> _StoredAccount:
-    """Archive the bank's answer and add the movements Myntos did not have."""
+    """Archive the bank's answer and add the movements Myntos did not have (DB-only)."""
     plan = await bank_service.plan_bank_lines(
         db,
         company_id=company.id,
@@ -328,52 +404,70 @@ async def _store_account(
     )
     lines_known = sum(1 for row in plan.rows if row.known)
     lines_new = len(plan.rows) - lines_known
-    closing = _balance_on(fetched, day=until)
+    closing = _balance_on(fetched, day=until, today=today)
 
-    snapshot = _snapshot(
-        fetched,
-        adapter=adapter,
-        company_account_number=bank_account.account,
-        since=since,
-        until=until,
-    )
-    digest = hashlib.sha256(snapshot).hexdigest()
     archived = await db.scalar(
         select(BankStatementFile)
-        .where(BankStatementFile.company_id == company.id, BankStatementFile.sha256 == digest)
+        .where(
+            BankStatementFile.company_id == company.id,
+            BankStatementFile.sha256 == prepared.digest,
+        )
         .options(selectinload(BankStatementFile.statements))
     )
+
+    def _defer_unused_blob(blob_key: str | None) -> None:
+        if blob_key is None:
+            return
+        from myntos.domain.identity import pitr_ledger
+
+        async def _delete_unused() -> None:
+            try:
+                await storage.delete(blob_key)
+            except Exception:
+                logger.warning("Could not clean up bank sync blob %s", blob_key, exc_info=True)
+
+        pitr_ledger.schedule_post_commit(db, _delete_unused)
+
     if archived is not None and lines_new == 0:
+        _defer_unused_blob(prepared.storage_key)
         earlier = archived.statements[0].id if archived.statements else None
         return _StoredAccount(earlier, 0, lines_known)
     if lines_new == 0 and closing is None:
+        _defer_unused_blob(prepared.storage_key)
         return _StoredAccount(None, 0, lines_known)
 
     slug = adapter.manifest.slug
-    new_blob: str | None = None
-    storage = storage or get_storage()
     if archived is None:
-        filename = (
-            f"{slug}-sync-{bank_account.account}-{since.isoformat()}-{until.isoformat()}.json"
-        )
-        new_blob = await storage.save(
-            content=snapshot, filename=filename, content_type=BANK_SNAPSHOT_CONTENT_TYPE
-        )
+        if prepared.storage_key is None:
+            raise BankStatementConflictError(
+                "En annen synkronisering av samme konto ble lagret samtidig. Prøv igjen."
+            )
         archived = BankStatementFile(
             company_id=company.id,
-            filename=filename,
+            filename=prepared.filename,
             content_type=BANK_SNAPSHOT_CONTENT_TYPE,
-            byte_size=len(snapshot),
-            sha256=digest,
-            storage_key=new_blob,
+            byte_size=prepared.byte_size,
+            sha256=prepared.digest,
+            storage_key=prepared.storage_key,
             camt_version=adapter.statement_format,
             message_id=adapter.statement_reference(fetched.account.account_number),
             uploaded_by_user_id=user_id,
         )
         db.add(archived)
+    else:
+        _defer_unused_blob(prepared.storage_key)
     net_change = sum(
         (e.amount if e.direction is CashFlowDirection.INN else -e.amount for e in entries), ZERO
     )
+    opening_balance = (closing - net_change).quantize(ORE) if closing is not None else ZERO
+    closing_balance = closing.quantize(ORE) if closing is not None else ZERO
+    if (
+        not opening_balance.is_finite()
+        or abs(opening_balance) > MAX_COMMERCE_MONEY
+        or not closing_balance.is_finite()
+        or abs(closing_balance) > MAX_COMMERCE_MONEY
+    ):
+        raise ConnectorSyncError("saldoen fra banken er utenfor tillatt område")
     try:
         await db.flush()
         statement = BankStatement(
@@ -383,8 +477,8 @@ async def _store_account(
             statement_ref=f"{slug.upper()}-{since.isoformat()}-{until.isoformat()}",
             from_date=since,
             to_date=until,
-            opening_balance=(closing - net_change).quantize(ORE) if closing is not None else ZERO,
-            closing_balance=closing.quantize(ORE) if closing is not None else ZERO,
+            opening_balance=opening_balance,
+            closing_balance=closing_balance,
             has_verified_balance=closing is not None,
             lines_new=lines_new,
             lines_known=lines_known,
@@ -415,17 +509,10 @@ async def _store_account(
                 )
             )
         await db.flush()
-    except Exception as error:
-        if new_blob is not None:
-            try:
-                await storage.delete(new_blob)
-            except Exception:
-                logger.warning("Could not clean up bank sync blob %s", new_blob, exc_info=True)
-        if isinstance(error, IntegrityError):
-            raise BankStatementConflictError(
-                "En annen synkronisering av samme konto ble lagret samtidig. Prøv igjen."
-            ) from error
-        raise
+    except IntegrityError as error:
+        raise BankStatementConflictError(
+            "En annen synkronisering av samme konto ble lagret samtidig. Prøv igjen."
+        ) from error
     return _StoredAccount(statement.id, lines_new, lines_known)
 
 
@@ -439,10 +526,11 @@ async def store_bank_accounts(
     config: dict[str, Any],
     since: date,
     until: date,
-    cursor_date: date | None,
+    cursor_date: date | None = None,
     storage: DocumentStorage | None = None,
     user_id: int | None = None,
     allow_auto_post: bool = True,
+    post_io_verify: Callable[[], Awaitable[None]] | None = None,
 ) -> SyncResult:
     """Store what :func:`fetch_bank_accounts` brought home, and settle exact KID matches."""
     name = adapter.manifest.name
@@ -464,6 +552,10 @@ async def store_bank_accounts(
         bank_name=name,
         configured_gl=str(config.get("bank_account_code") or BANK_ACCOUNT).strip() or BANK_ACCOUNT,
     )
+    # Process accounts in deterministic ascending bank_account.id order so
+    # concurrent multi-account syncs never lock BankStatementLine rows in
+    # opposing orders.
+    matched.sort(key=lambda pair: pair[1].id)
     await release_db_before_io(db)
     entries_by_account = {
         bank_account.id: await _entries_in_nok(
@@ -472,11 +564,17 @@ async def store_bank_accounts(
         for item, bank_account in matched
     }
 
-    stored: list[_StoredAccount] = []
-    auto_booked = 0
-    for item, bank_account in matched:
-        stored.append(
-            await _store_account(
+    # Capture Oslo date once so snapshot preparation and DB storage agree even
+    # when a sync crosses midnight (avoiding a missing-blob mismatch on ``until``).
+    today = oslo_today()
+    resolved_storage = storage or get_storage()
+    prepared_by_account: dict[int, _PreparedSnapshot] = {}
+    uploaded_keys: list[str] = []
+    phase1_committed = False
+    should_auto_post = False
+    try:
+        for item, bank_account in matched:
+            prep = await _prepare_bank_snapshot(
                 db,
                 item,
                 company=company,
@@ -485,33 +583,99 @@ async def store_bank_accounts(
                 adapter=adapter,
                 since=since,
                 until=until,
-                storage=storage,
-                user_id=user_id,
+                today=today,
+                storage=resolved_storage,
             )
-        )
-        if allow_auto_post and connection.auto_post:
-            settled = await bank_service.auto_settle_exact_kid_matches(
-                db,
-                company=company,
-                bank_account_id=bank_account.id,
-                created_by_user_id=user_id,
-            )
-            auto_booked += settled.customer_invoices_settled + settled.supplier_invoices_settled
+            prepared_by_account[bank_account.id] = prep
+            if prep.storage_key is not None:
+                uploaded_keys.append(prep.storage_key)
 
-    connection.last_synced_at = utc_now()
-    if connection.status == "error":
-        connection.status = "active"
-    if warnings:
-        connection.last_sync_status = "partial"
-        connection.last_error_code = "unmatched_bank_account"
-        connection.last_error_message = warnings[0][:255]
-    else:
-        connection.last_sync_status = "ok"
-        connection.last_error_code = None
-        connection.last_error_message = None
-        if cursor_date is None or until >= cursor_date:
-            connection.sync_cursor = until.isoformat()
-    await db.flush()
+        if post_io_verify is not None:
+            await post_io_verify()
+
+        locked_conn = await lock_connection_for_sync_write(
+            db,
+            company_id=company.id,
+            connection=connection,
+            pre_io_config=config,
+            adapter=adapter,
+        )
+        should_auto_post = allow_auto_post and bool(locked_conn.auto_post) and bool(matched)
+        stored: list[_StoredAccount] = []
+        auto_booked = 0
+        # Phase 1: store statements and BankStatementLine rows for every
+        # matched account in ascending bank_account.id order BEFORE acquiring
+        # any Journal/invoice locks via auto_settle_exact_kid_matches.
+        for item, bank_account in matched:
+            stored.append(
+                await _store_account(
+                    db,
+                    item,
+                    company=company,
+                    bank_account=bank_account,
+                    entries=entries_by_account[bank_account.id],
+                    adapter=adapter,
+                    since=since,
+                    until=until,
+                    today=today,
+                    prepared=prepared_by_account[bank_account.id],
+                    storage=resolved_storage,
+                    user_id=user_id,
+                )
+            )
+
+        locked_conn.last_synced_at = utc_now()
+        if locked_conn.status == "error":
+            locked_conn.status = "active"
+        if warnings:
+            locked_conn.last_sync_status = "partial"
+            locked_conn.last_error_code = "unmatched_bank_account"
+            locked_conn.last_error_message = warnings[0][:255]
+        else:
+            locked_conn.last_sync_status = "ok"
+            locked_conn.last_error_code = None
+            locked_conn.last_error_message = None
+            live_cursor_date = parse_sync_cursor_date(locked_conn.sync_cursor)
+            if live_cursor_date is None or until >= live_cursor_date:
+                locked_conn.sync_cursor = until.isoformat()
+        mirror_connection_sync_state(connection, locked_conn)
+        await db.flush()
+
+        # Commit Phase 1 (shielded) before running per-account auto-settlement so
+        # each bank account settles in its own transaction and can never invert
+        # Journal(KASSE) -> BankStatementLine/SalesDocument/SupplierInvoice locks
+        # across multiple accounts (or delete committed R2 blobs on cancellation).
+        if should_auto_post:
+
+            async def _commit_phase1() -> None:
+                nonlocal phase1_committed
+                await db.commit()
+                phase1_committed = True
+
+            await run_uninterruptible(_commit_phase1())
+    except BaseException:
+        if not phase1_committed:
+            await bilag_service.cleanup_orphan_blobs(db, resolved_storage, uploaded_keys)
+        raise
+
+    # Phase 2: settle exact KID matches in an independent transaction per account.
+    if should_auto_post:
+        for _, bank_account in matched:
+            try:
+                if post_io_verify is not None:
+                    await post_io_verify()
+                settled = await bank_service.auto_settle_exact_kid_matches(
+                    db,
+                    company=company,
+                    bank_account_id=bank_account.id,
+                    created_by_user_id=user_id,
+                )
+                auto_booked += settled.customer_invoices_settled + settled.supplier_invoices_settled
+                await db.commit()
+            except BaseException:
+                await run_uninterruptible(db.rollback())
+                raise
+
     return SyncResult(
         fetched_count=sum(len(item.batch.booked) for item, _ in matched),
         created_count=sum(account.lines_new for account in stored),

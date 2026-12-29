@@ -9,9 +9,12 @@ import {
   type Psd2PaymentInstruction,
 } from '../api_bank_payments';
 import { formatExchangeRateValue, isoDate } from '../format';
+import { t } from '../i18n';
 import { isSafeExternalUrl } from '../meldinger';
+import { activeCompanyId } from '../tenant';
 import {
   createEl,
+  earliestCrossBorderQuoteExpiry,
   formatApiError,
   formatFxQuoteCountdown,
   formatMoneyWithCurrency,
@@ -35,6 +38,7 @@ export interface RenderScaStepParams {
   setError: (msg: string | null) => void;
   setFxTimer: (timerId: number | null) => void;
   clearFxTimer: () => void;
+  isCurrent?: () => boolean;
 }
 
 export function renderScaStepContent(params: RenderScaStepParams): void {
@@ -52,6 +56,7 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
     setFxTimer,
     clearFxTimer,
   } = params;
+  const isCurrent = params.isCurrent ?? (() => dialog.open);
 
   clearFxTimer();
   scaStep.replaceChildren();
@@ -68,28 +73,30 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
   // Created instructions summary
   const createdCard = createEl('div', 'psd2-pay-summary');
   const createdList = createEl('ul', 'psd2-pay-summary-list');
-  let earliestQuoteExpiry: string | null = null;
 
   for (const instr of instructions) {
     const li = createEl('li', 'psd2-pay-summary-item');
     const main = createEl('div', 'psd2-pay-summary-main');
     main.appendChild(createEl('strong', undefined, instr.creditor_name));
-    const detailParts = [`Forfall ${isoDate(instr.due_date)}`, `Ref ${instr.end_to_end_id}`];
+    const detailParts = [
+      t(`Forfall ${isoDate(instr.due_date)}`, `Due ${isoDate(instr.due_date)}`),
+      `Ref ${instr.end_to_end_id}`,
+    ];
     if (instr.kid) {
       detailParts.push(`KID ${instr.kid}`);
     } else if (instr.message) {
-      detailParts.push(`Melding: ${instr.message}`);
+      detailParts.push(t(`Melding: ${instr.message}`, `Message: ${instr.message}`));
     }
     if (instr.kind === 'cross_border' && instr.exchange_rate) {
-      detailParts.push(`Kurs ${formatExchangeRateValue(instr.exchange_rate)}`);
+      const rateText = formatExchangeRateValue(instr.exchange_rate);
+      detailParts.push(t(`Kurs ${rateText}`, `Rate ${rateText}`));
       if (instr.cost_amount) {
-        detailParts.push(
-          `Belastes ${formatMoneyWithCurrency(instr.cost_amount, instr.cost_currency || 'NOK')}`,
-        );
+        const costText = formatMoneyWithCurrency(instr.cost_amount, instr.cost_currency || 'NOK');
+        detailParts.push(t(`Belastes ${costText}`, `Charged ${costText}`));
       }
     }
     if (instr.status === 'Failed' && instr.error_detail) {
-      detailParts.push(`Feil: ${instr.error_detail}`);
+      detailParts.push(t(`Feil: ${instr.error_detail}`, `Error: ${instr.error_detail}`));
     }
     main.appendChild(createEl('small', undefined, detailParts.join(' · ')));
     li.append(
@@ -97,13 +104,8 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
       createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(instr.amount, instr.currency)),
     );
     createdList.appendChild(li);
-
-    if (instr.kind === 'cross_border' && instr.quote_expires_at) {
-      if (!earliestQuoteExpiry || instr.quote_expires_at < earliestQuoteExpiry) {
-        earliestQuoteExpiry = instr.quote_expires_at;
-      }
-    }
   }
+  const earliestQuoteExpiry = earliestCrossBorderQuoteExpiry(instructions);
   createdCard.appendChild(createdList);
   scaStep.appendChild(createdCard);
 
@@ -115,6 +117,10 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
     if (earliestQuoteExpiry) {
       const countdownEl = createEl('p', 'psd2-pay-notice psd2-pay-notice--info');
       const updateCountdown = () => {
+        if (!dialog.open) {
+          clearFxTimer();
+          return;
+        }
         const cd = formatFxQuoteCountdown(earliestQuoteExpiry);
         countdownEl.textContent = cd.label;
         if (cd.expired) {
@@ -123,7 +129,9 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
         }
       };
       updateCountdown();
-      setFxTimer(window.setInterval(updateCountdown, 1000));
+      if (!formatFxQuoteCountdown(earliestQuoteExpiry).expired) {
+        setFxTimer(window.setInterval(updateCountdown, 1000));
+      }
       fxBox.appendChild(countdownEl);
     }
 
@@ -150,19 +158,58 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
   const allCreatedIds = normalizePositiveIds(
     instructions.filter((i) => i.status !== 'Failed').map((i) => i.id),
   );
+  const approvalButtons: HTMLButtonElement[] = [];
+  let approving = false;
+
+  const setApprovalButtonsDisabled = (disabled: boolean) => {
+    for (const button of approvalButtons) {
+      button.disabled = disabled;
+    }
+  };
 
   const triggerApproval = async (
     ids: number[],
     btn: HTMLButtonElement,
     originalLabel: string,
   ) => {
+    if (approving) return;
     setError(null);
-    if (groups.hasCrossBorder && fxTermsCheckbox && !fxTermsCheckbox.checked) {
+    const activeId = activeCompanyId();
+    if (activeId !== null && activeId !== target.companyId) {
+      setError(
+        t(
+          'Aktivt selskap er endret. Last siden på nytt før du godkjenner betalingen.',
+          'The active company changed. Reload the page before approving the payment.',
+        ),
+      );
+      return;
+    }
+    const batchInstructions = instructions.filter((i) => ids.includes(i.id));
+    const includesCrossBorder = batchInstructions.some(
+      (i) => i.status !== 'Failed' && i.kind === 'cross_border',
+    );
+    const batchQuoteExpiry = earliestCrossBorderQuoteExpiry(batchInstructions);
+    if (
+      includesCrossBorder &&
+      batchQuoteExpiry &&
+      formatFxQuoteCountdown(batchQuoteExpiry).expired
+    ) {
+      setError(
+        t(
+          'Valutakursen har utløpt. Oppdater kursen under Bankintegrasjon eller opprett betalingen på nytt.',
+          'The exchange rate quote has expired. Refresh the quote under Bank integration or create the payment again.',
+        ),
+      );
+      return;
+    }
+    if (includesCrossBorder && fxTermsCheckbox && !fxTermsCheckbox.checked) {
       setError('Bekreft den bindende valutakursavtalen før du godkjenner med BankID.');
       return;
     }
-    btn.disabled = true;
+    approving = true;
+    setApprovalButtonsDisabled(true);
     btn.textContent = 'Starter BankID…';
+    let navigating = false;
     try {
       const callbackUrl = buildPsd2WorkflowCallbackUrl(window.location.href, ids);
       const siblingIds = allCreatedIds.filter((id) => !ids.includes(id));
@@ -172,12 +219,16 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
         preferred_sca_method: preferredMethod,
         fx_terms_accepted: Boolean(fxTermsCheckbox?.checked),
       });
+      const currentActive = activeCompanyId();
+      if (!isCurrent() || (currentActive !== null && currentActive !== target.companyId)) {
+        return;
+      }
       scaResultContainer.replaceChildren();
       scaResultContainer.hidden = false;
 
       const qrSrc = safeQrImageSrc(approved.sca?.qr_image);
-      const safeUrl =
-        approved.sca?.url && isSafeExternalUrl(approved.sca.url) ? approved.sca.url : null;
+      const rawUrl = approved.sca?.url?.trim() || null;
+      const safeUrl = rawUrl && isSafeExternalUrl(rawUrl) ? rawUrl : null;
 
       if (qrSrc) {
         scaResultContainer.appendChild(
@@ -205,9 +256,28 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
         const link = createEl('a', 'btn btn-primary', 'Åpne BankID-godkjenning');
         link.href = safeUrl;
         scaResultContainer.appendChild(link);
+        navigating = true;
+        window.addEventListener(
+          'pageshow',
+          (ev) => {
+            if (ev.persisted) {
+              approving = false;
+              setApprovalButtonsDisabled(false);
+              btn.textContent = 'Start BankID på nytt';
+            }
+          },
+          { once: true },
+        );
         // Same-tab navigation avoids async popup blockers on Chrome, Safari, and mobile;
         // callbackUrl returns the user back to this workflow page with a confirmation dialog.
         window.location.assign(safeUrl);
+      } else if (rawUrl && !qrSrc) {
+        setError(
+          t(
+            'Banken returnerte en ugyldig godkjenningslenke. Følg status under Bankintegrasjon.',
+            'The bank returned an invalid approval link. Follow status under Bank integration.',
+          ),
+        );
       } else if (!qrSrc) {
         scaResultContainer.appendChild(
           createEl(
@@ -219,10 +289,15 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
       }
       btn.textContent = 'Start BankID på nytt';
     } catch (err) {
-      setError(formatApiError(err));
-      btn.textContent = originalLabel;
+      if (isCurrent()) {
+        setError(formatApiError(err));
+        btn.textContent = originalLabel;
+      }
     } finally {
-      btn.disabled = false;
+      if (!navigating) {
+        approving = false;
+        setApprovalButtonsDisabled(false);
+      }
     }
   };
 
@@ -251,6 +326,7 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
     otherBtn.addEventListener('click', () =>
       void triggerApproval(groups.otherIds, otherBtn, otherLabel),
     );
+    approvalButtons.push(payrollBtn, otherBtn);
     actions.append(payrollBtn, otherBtn);
   } else {
     const allIds = [...groups.payrollIds, ...groups.otherIds];
@@ -260,6 +336,7 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
       approveBtn.addEventListener('click', () =>
         void triggerApproval(allIds, approveBtn, 'Godkjenn med BankID'),
       );
+      approvalButtons.push(approveBtn);
       actions.appendChild(approveBtn);
     }
   }

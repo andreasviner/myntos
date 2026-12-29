@@ -14,6 +14,7 @@
  */
 
 import { getHealth } from './api';
+import { safeSessionStorage as sessionStore } from './storage';
 
 export const FEATURES_EVENT = 'myntos:features';
 const KI_HINT_KEY = 'myntos.features.ki';
@@ -21,18 +22,14 @@ const KI_HINT_KEY = 'myntos.features.ki';
 let resolvedFeatures: Record<string, boolean> | null = null;
 let healthPromise: Promise<Record<string, boolean>> | null = null;
 
-function sessionStore(): Storage | null {
-  try {
-    return typeof window !== 'undefined' ? window.sessionStorage : null;
-  } catch {
-    return null;
-  }
-}
-
 function readKiHint(): boolean | null {
-  const raw = sessionStore()?.getItem(KI_HINT_KEY);
-  if (raw === '0') return false;
-  if (raw === '1') return true;
+  try {
+    const raw = sessionStore()?.getItem(KI_HINT_KEY);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+  } catch {
+    // Locked-down storage falls back to default availability until /health answers.
+  }
   return null;
 }
 
@@ -80,11 +77,6 @@ export function isKiAvailable(): boolean {
   return true;
 }
 
-/** True once either ``/auth/me`` or ``/health`` has confirmed the feature map in this page load. */
-export function areFeaturesResolved(): boolean {
-  return resolvedFeatures !== null;
-}
-
 /**
  * Fetch ``GET /api/v1/health`` once per page load and apply its feature flags.
  *
@@ -94,16 +86,17 @@ export function areFeaturesResolved(): boolean {
 export function loadFeatures(force = false): Promise<Record<string, boolean>> {
   if (!force && resolvedFeatures !== null) return Promise.resolve(resolvedFeatures);
   if (force || healthPromise === null) {
-    healthPromise = getHealth()
+    const req = getHealth()
       .then((res) => {
         applyFeatures(res.features);
         return res.features ?? {};
       })
       .catch(() => {
         // Keep whatever state we already know; never break page init over /health.
-        healthPromise = null;
+        if (healthPromise === req) healthPromise = null;
         return resolvedFeatures ?? {};
       });
+    healthPromise = req;
   }
   return healthPromise;
 }

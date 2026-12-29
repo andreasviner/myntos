@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import sys
@@ -16,16 +15,18 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.domain.ledger.posting import ZERO
-from myntos.integrations.altinn import systemregister
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.skatteetaten._common import (
     parse_error_payload,
+    parse_json_decimal,
     resolve_dedicated_base_url,
+    safe_correlation_id,
+    safe_error_code,
 )
 
 logger = logging.getLogger("myntos.integrations.skatteetaten.amelding")
 
 SCOPE = "skatteetaten:innrapporteringamelding"
-RESOURCE = systemregister.AMELDING_RESOURCE
 MAX_A07_FILE_BYTES = 25 * 1024 * 1024
 _INNRAPPORTERING_PROD_BASE_URL = "https://innrapporteringamelding.api.skatteetaten.no/v1"
 _INNRAPPORTERING_TEST_BASE_URL = "https://innrapporteringamelding.api.skatteetaten-test.no/v1"
@@ -296,11 +297,6 @@ def tilbakemelding_base_url(settings: Settings | None = None) -> str:
     )
 
 
-def base_url(settings: Settings | None = None) -> str:
-    """Backward-compatible alias for :func:`innrapportering_base_url`."""
-    return innrapportering_base_url(settings)
-
-
 def avstemming_base_url(settings: Settings | None = None) -> str:
     """Resolve Skatteetaten's Avstemmingsrapport A-melding (A07) API base URL.
 
@@ -323,8 +319,11 @@ def avstemming_base_url(settings: Settings | None = None) -> str:
 def _dec(value: Any) -> Decimal:
     if value is None or isinstance(value, bool):
         return ZERO
+    raw = str(value).strip().replace(",", ".")
+    if not raw or len(raw) > 64:
+        return ZERO
     try:
-        dec = Decimal(str(value).strip().replace(",", "."))
+        dec = Decimal(raw)
         if not dec.is_finite() or abs(dec.adjusted()) > 15:
             return ZERO
         return dec.quantize(Decimal("0.01"))
@@ -333,7 +332,7 @@ def _dec(value: Any) -> Decimal:
 
 
 def _parse_json_decimal(response: httpx.Response) -> Any:
-    return json.loads(response.text, parse_float=Decimal)
+    return parse_json_decimal(response)
 
 
 def _parse_error(
@@ -346,6 +345,9 @@ def _parse_error(
         response,
         default_message=f"Skatteetaten A-melding API svarte HTTP {response.status_code}.",
     )
+    err_code = safe_error_code(parsed.code)
+    log_corr_id = safe_correlation_id(parsed.correlation_id)
+    safe_corr = scrub_fnr_text(parsed.correlation_id, limit=64) if parsed.correlation_id else None
     if method and endpoint_template:
         keys_str = ",".join(parsed.detail_keys) if parsed.detail_keys else "-"
         logger.warning(
@@ -353,23 +355,23 @@ def _parse_error(
             method,
             endpoint_template,
             response.status_code,
-            parsed.code or "-",
-            parsed.correlation_id or "-",
+            err_code or "-",
+            log_corr_id or "-",
             keys_str,
         )
     return SkatteetatenAmeldingError(
-        parsed.message,
+        scrub_fnr_text(parsed.message, limit=500),
         status_code=response.status_code,
-        code=parsed.code,
-        correlation_id=parsed.correlation_id,
+        code=err_code,
+        correlation_id=safe_corr,
         detail_keys=parsed.detail_keys,
     )
 
 
 def _clean_orgnr(value: Any) -> str | None:
-    if value is None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
     digits = re.sub(r"\s+", "", str(value))
-    if _ORGNR_DIGITS_RE.match(digits):
+    if _ORGNR_DIGITS_RE.fullmatch(digits):
         return digits
     return None

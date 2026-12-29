@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { StockCount } from './api_erp';
+import {
+  parsePurchaseOrderLines,
+  parseReceiptLines,
+  parseStockMovementForm,
+  parseStockSettingsForm,
+  parseStocktakeItems,
+} from './lager_forms';
 import { countDetails, countSummary, valuationLabel } from './lager_varetelling';
 
 const count: StockCount = {
@@ -47,5 +54,71 @@ describe('a saved count', () => {
     expect(valuationLabel('vektet_snitt')).toBe('Gjennomsnittskost');
     expect(valuationLabel('fifo')).toBe('FIFO');
     expect(valuationLabel('oppgitt')).toBe('Oppgitt kostpris');
+  });
+
+  it('compares canonical 3-decimal API quantities without Norwegian thousands-dot inflation', () => {
+    const decimalMatch: StockCount = {
+      ...count,
+      lines: [{ ...count.lines[0]!, book_qty: '1.500', counted_qty: '1.5' }],
+    };
+    expect(countSummary(decimalMatch)).toContain('alt stemte');
+  });
+});
+
+describe('lager form validation guards', () => {
+  it('rejects negative reorder points, invalid transfers, zero movements, and invalid PO/receipt/stocktake rows', () => {
+    const badSettings = new FormData();
+    badSettings.set('product_id', '1');
+    badSettings.set('reorder_point', '-5');
+    expect(parseStockSettingsForm(badSettings).ok).toBe(false);
+
+    const sameWhTransfer = new FormData();
+    sameWhTransfer.set('movement_kind', 'overforing');
+    sameWhTransfer.set('warehouse_id', '1');
+    sameWhTransfer.set('to_warehouse_id', '1');
+    sameWhTransfer.set('product_id', '2');
+    sameWhTransfer.set('quantity', '5');
+    expect(parseStockMovementForm(sameWhTransfer, '2026-06-01').ok).toBe(false);
+
+    const zeroUttak = new FormData();
+    zeroUttak.set('movement_kind', 'uttak');
+    zeroUttak.set('warehouse_id', '1');
+    zeroUttak.set('product_id', '2');
+    zeroUttak.set('quantity', '0,00');
+    expect(parseStockMovementForm(zeroUttak, '2026-06-01').ok).toBe(false);
+
+    expect(parsePurchaseOrderLines([]).ok).toBe(false);
+    expect(
+      parsePurchaseOrderLines([{ productVal: '', description: '  ', qtyRaw: '1', priceRaw: '10' }]).ok,
+    ).toBe(false);
+    expect(
+      parsePurchaseOrderLines([{ productVal: '', description: 'Vare', qtyRaw: '0', priceRaw: '10' }]).ok,
+    ).toBe(false);
+    expect(
+      parsePurchaseOrderLines([{ productVal: '', description: 'Vare', qtyRaw: '1', priceRaw: '-1' }]).ok,
+    ).toBe(false);
+
+    expect(parseReceiptLines([{ lineId: 1, qtyRaw: '-2', costRaw: '10' }]).ok).toBe(false);
+    expect(parseReceiptLines([{ lineId: 1, qtyRaw: '2', costRaw: '-5' }]).ok).toBe(false);
+    expect(parseReceiptLines([{ lineId: Number.NaN, qtyRaw: '2', costRaw: '5' }]).ok).toBe(false);
+    expect(parseReceiptLines([{ lineId: 0, qtyRaw: '2', costRaw: '5' }]).ok).toBe(false);
+
+    const parsedPoBadProduct = parsePurchaseOrderLines([
+      { productVal: 'not-an-id', description: 'Vare', qtyRaw: '2', priceRaw: '100' },
+    ]);
+    expect(parsedPoBadProduct.ok).toBe(true);
+    if (parsedPoBadProduct.ok) {
+      expect(parsedPoBadProduct.value[0]?.product_id).toBeNull();
+    }
+
+    expect(parseStocktakeItems([]).ok).toBe(false);
+    expect(
+      parseStocktakeItems([
+        { productId: 1, qtyRaw: '5', costRaw: '' },
+        { productId: 1, qtyRaw: '3', costRaw: '' },
+      ]).ok,
+    ).toBe(false);
+    expect(parseStocktakeItems([{ productId: 1, qtyRaw: '-1', costRaw: '' }]).ok).toBe(false);
+    expect(parseStocktakeItems([{ productId: 1, qtyRaw: '1', costRaw: '-10' }]).ok).toBe(false);
   });
 });

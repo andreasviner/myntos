@@ -32,7 +32,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <div id="portal-view" class="portal-stack" hidden>
     <header class="card portal-hero">
       <div class="portal-hero-main">
-        <p class="eyebrow" id="doc-seller-eyebrow"></p>
+        <p class="eyebrow" id="doc-seller-eyebrow" data-no-translate></p>
         <div class="portal-title-row">
           <h1 id="doc-heading">Dokument</h1>
           <span class="portal-badge" id="doc-status-badge"></span>
@@ -57,11 +57,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
         <div class="payment-tile">
           <span class="payment-label">Kontonummer</span>
-          <strong class="payment-value mono" id="payment-account">–</strong>
+          <strong class="payment-value mono" id="payment-account" data-no-translate>–</strong>
         </div>
         <div class="payment-tile" id="payment-kid-wrap" hidden>
           <span class="payment-label">KID</span>
-          <strong class="payment-value mono" id="payment-kid">–</strong>
+          <strong class="payment-value mono" id="payment-kid" data-no-translate>–</strong>
         </div>
         <div class="payment-tile">
           <span class="payment-label">Forfallsdato</span>
@@ -74,12 +74,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <section class="card parties-grid">
       <div>
         <h2 class="section-eyebrow">Avsender</h2>
-        <p class="party-name" id="seller-name"></p>
+        <p class="party-name" id="seller-name" data-no-translate></p>
         <p class="party-lines" id="seller-details"></p>
       </div>
       <div>
         <h2 class="section-eyebrow">Mottaker</h2>
-        <p class="party-name" id="buyer-name"></p>
+        <p class="party-name" id="buyer-name" data-no-translate></p>
         <p class="party-lines" id="buyer-details"></p>
       </div>
       <div>
@@ -90,7 +90,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <section class="card" id="intro-card" hidden>
       <h2 class="card-title">Innledning</h2>
-      <p class="prose-block" id="doc-intro-text"></p>
+      <p class="prose-block" id="doc-intro-text" data-no-translate></p>
     </section>
 
     <section class="card">
@@ -129,7 +129,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <section class="card" id="note-card" hidden>
       <h2 class="card-title" id="note-card-title">Merknad og vilkår</h2>
-      <p class="prose-block" id="doc-note-text"></p>
+      <p class="prose-block" id="doc-note-text" data-no-translate></p>
     </section>
 
     <section class="card" id="attachments-card" hidden>
@@ -193,260 +193,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </BaseLayout>
 
 <style>
-  .portal-stack {
-    display: grid;
-    gap: 1.25rem;
-  }
-
-  .portal-hero {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 1rem;
-  }
-
-  .portal-title-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin: 0.2rem 0 0.35rem;
-  }
-
-  .portal-title-row h1 {
-    margin: 0;
-  }
-
-  .portal-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.25rem 0.7rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.85rem;
-    font-weight: 600;
-    background: var(--surface-2);
-    color: var(--fg);
-    border: 1px solid var(--border);
-  }
-
-  .portal-badge[data-tone='ok'] {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border-color: var(--accent-line);
-  }
-
-  .portal-badge[data-tone='warn'] {
-    background: var(--gold-soft);
-    color: var(--gold);
-    border-color: var(--border);
-  }
-
-  .portal-badge[data-tone='danger'] {
-    background: var(--danger-bg);
-    color: var(--danger);
-    border-color: var(--danger-line);
-  }
-
-  .payment-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    gap: 0.85rem;
-    margin-top: 0.75rem;
-  }
-
-  .payment-tile {
-    padding: 0.85rem 1rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .payment-label {
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .payment-value {
-    font-size: 1.05rem;
-    color: var(--fg-strong);
-  }
-
-  .parties-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 1.25rem;
-  }
-
-  .section-eyebrow {
-    margin: 0 0 0.35rem;
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--muted);
-  }
-
-  .party-name {
-    margin: 0 0 0.25rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-
-  .party-lines {
-    margin: 0;
-    white-space: pre-line;
-    color: var(--muted);
-    font-size: 0.92rem;
-  }
-
-  .detail-list {
-    margin: 0;
-    display: grid;
-    gap: 0.35rem;
-    font-size: 0.92rem;
-  }
-
-  .detail-list :global(div) {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .detail-list :global(dt) {
-    color: var(--muted);
-  }
-
-  .detail-list :global(dd) {
-    margin: 0;
-    font-weight: 500;
-    color: var(--fg-strong);
-    text-align: right;
-  }
-
-  .prose-block {
-    margin: 0;
-    white-space: pre-line;
-    color: var(--fg);
-  }
-
-  .table-scroll {
-    overflow-x: auto;
-  }
-
-  .portal-lines-table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-
-  .portal-lines-table :global(th),
-  .portal-lines-table :global(td) {
-    padding: 0.6rem 0.5rem;
-    border-bottom: 1px solid var(--border);
-    text-align: left;
-    vertical-align: top;
-  }
-
-  .portal-lines-table :global(.num) {
-    text-align: right;
-    font-family: var(--font-numeric);
-    white-space: nowrap;
-  }
-
-  .portal-lines-table :global(.line-disc) {
-    display: block;
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .totals-box {
-    margin-top: 1rem;
-    margin-left: auto;
-    max-width: 22rem;
-    display: grid;
-    gap: 0.45rem;
-  }
-
-  .totals-row {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    font-size: 0.95rem;
-  }
-
-  .totals-grand {
-    padding-top: 0.55rem;
-    border-top: 1px solid var(--border-strong);
-    font-size: 1.08rem;
-    color: var(--fg-strong);
-  }
-
-  .mono {
-    font-family: var(--font-numeric);
-  }
-
-  .attachment-list {
-    list-style: none;
-    margin: 0.75rem 0 0;
-    padding: 0;
-    display: grid;
-    gap: 0.6rem;
-  }
-
-  .attachment-list :global(li) {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.65rem 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-
-  .attachment-list :global(.att-meta) {
-    color: var(--muted);
-    font-size: 0.85rem;
-    margin-left: 0.5rem;
-  }
-
-  .response-fields {
-    display: grid;
-    gap: 0.85rem;
-    margin: 0.85rem 0 1rem;
-    max-width: 34rem;
-  }
-
-  .response-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-  }
-
-  .btn-decline {
-    color: var(--danger);
-    border-color: var(--danger-line);
-  }
-
-  .decided-box {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 1rem;
-    padding: 0.85rem 1rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-
-  .decided-title {
-    margin: 0 0 0.25rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
+  .portal-stack { display: grid; gap: 1.25rem; }
+  .portal-hero { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
+  .portal-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.2rem 0 0.35rem; }
+  .portal-title-row h1 { margin: 0; }
+  .portal-badge { display: inline-flex; align-items: center; padding: 0.25rem 0.7rem; border-radius: var(--radius-pill); font-size: 0.85rem; font-weight: 600; background: var(--surface-2); color: var(--fg); border: 1px solid var(--border); }
+  .portal-badge[data-tone='ok'] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
+  .portal-badge[data-tone='warn'] { background: var(--gold-soft); color: var(--gold); border-color: var(--border); }
+  .portal-badge[data-tone='danger'] { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-line); }
+  .payment-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.85rem; margin-top: 0.75rem; }
+  .payment-tile { padding: 0.85rem 1rem; border-radius: var(--radius-small); background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.25rem; }
+  .payment-label { font-size: 0.8rem; color: var(--muted); }
+  .payment-value { font-size: 1.05rem; color: var(--fg-strong); }
+  .parties-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1.25rem; }
+  .section-eyebrow { margin: 0 0 0.35rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .party-name { margin: 0 0 0.25rem; font-weight: 600; color: var(--fg-strong); }
+  .party-lines { margin: 0; white-space: pre-line; color: var(--muted); font-size: 0.92rem; }
+  .detail-list { margin: 0; display: grid; gap: 0.35rem; font-size: 0.92rem; }
+  .detail-list :global(div) { display: flex; justify-content: space-between; gap: 0.75rem; }
+  .detail-list :global(dt) { color: var(--muted); }
+  .detail-list :global(dd) { margin: 0; font-weight: 500; color: var(--fg-strong); text-align: right; }
+  .prose-block { margin: 0; white-space: pre-line; color: var(--fg); }
+  .table-scroll { overflow-x: auto; }
+  .portal-lines-table { width: 100%; border-collapse: collapse; }
+  .portal-lines-table :global(th), .portal-lines-table :global(td) { padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .portal-lines-table :global(.num) { text-align: right; font-family: var(--font-numeric); white-space: nowrap; }
+  .portal-lines-table :global(.line-disc) { display: block; font-size: 0.8rem; color: var(--muted); }
+  .totals-box { margin-top: 1rem; margin-left: auto; max-width: 22rem; display: grid; gap: 0.45rem; }
+  .totals-row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.95rem; }
+  .totals-grand { padding-top: 0.55rem; border-top: 1px solid var(--border-strong); font-size: 1.08rem; color: var(--fg-strong); }
+  .mono { font-family: var(--font-numeric); }
+  .attachment-list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+  .attachment-list :global(li) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.65rem 0.9rem; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface-2); }
+  .attachment-list :global(.att-meta) { color: var(--muted); font-size: 0.85rem; margin-left: 0.5rem; }
+  .response-fields { display: grid; gap: 0.85rem; margin: 0.85rem 0 1rem; max-width: 34rem; }
+  .response-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+  .btn-decline { color: var(--danger); border-color: var(--danger-line); }
+  .decided-box { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: 0.85rem 1rem; border-radius: var(--radius-small); background: var(--surface-2); border: 1px solid var(--border); }
+  .decided-title { margin: 0 0 0.25rem; font-weight: 600; color: var(--fg-strong); }
 </style>
 
 <script>
@@ -458,10 +242,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     respondToPublicQuote,
     type PublicDocument,
   } from '../lib/api_portal';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { clearStatus, el, setStatus, show, triggerBlobDownload } from '../lib/dom';
   import { fileSize, formatDecimalDisplay, isoDate, kontonummer, orgnummer } from '../lib/format';
-  import { translateText } from '../lib/i18n';
-  import { tokenFromFragment } from '../lib/links';
+  import { t, translateText } from '../lib/i18n';
+  import { forgetFragment, tokenFromFragment } from '../lib/links';
+  import {
+    isPositiveDecimal,
+    isPublicCreditNote,
+    sanitizeDownloadFilename,
+  } from '../lib/massefakturering_page';
   import {
     formatCurrencyAmount,
     formatTimestampNb,
@@ -487,6 +276,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let activeToken: string | null = null;
   let currentDoc: PublicDocument | null = null;
+  let submittingQuote = false;
 
   const UNIT_LABELS: Record<string, string> = {
     EA: 'stk',
@@ -506,17 +296,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return UNIT_LABELS[code.trim().toUpperCase()] ?? code;
   }
 
-  function triggerDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
   function showDead(message?: string): void {
     show(loadingBox, false);
     show(portalView, false);
@@ -524,11 +303,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(deadBox, true);
   }
 
-  function appendDetailRow(list: HTMLElement, label: string, value: string): void {
+  function appendDetailRow(
+    list: HTMLElement,
+    label: string,
+    value: string,
+    noTranslate = false,
+  ): void {
     const row = document.createElement('div');
     const dt = document.createElement('dt');
     dt.textContent = label;
     const dd = document.createElement('dd');
+    if (noTranslate) dd.setAttribute('data-no-translate', '');
     dd.textContent = value;
     row.append(dt, dd);
     list.append(row);
@@ -580,17 +365,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Detaljliste
     const detailsList = el('#doc-details-list');
     detailsList.replaceChildren();
-    appendDetailRow(detailsList, 'Dokumentnr.', doc.document_number);
+    appendDetailRow(detailsList, 'Dokumentnr.', doc.document_number, true);
     if (doc.issue_date) appendDetailRow(detailsList, 'Dato', isoDate(doc.issue_date));
     if (doc.delivery_date) {
       appendDetailRow(detailsList, 'Leveringsdato', isoDate(doc.delivery_date));
     }
     if (doc.due_date) appendDetailRow(detailsList, 'Forfallsdato', isoDate(doc.due_date));
     if (doc.valid_until) appendDetailRow(detailsList, 'Gyldig til', isoDate(doc.valid_until));
-    if (doc.order_reference) appendDetailRow(detailsList, 'Ordrenummer', doc.order_reference);
+    if (doc.order_reference) appendDetailRow(detailsList, 'Ordrenummer', doc.order_reference, true);
 
-    // Betalingsinformasjon (bare for faktura)
-    const showPayment = doc.document_kind === 'faktura' && doc.document_subtitle !== 'Kreditnota';
+    // Betalingsinformasjon (bare for faktura, ikke kreditnota på verken norsk eller engelsk)
+    const isCreditNote = isPublicCreditNote(doc);
+    const showPayment = doc.document_kind === 'faktura' && !isCreditNote;
     show(el('#payment-card'), showPayment);
     if (showPayment) {
       const outstanding = doc.outstanding_amount ?? doc.gross_total;
@@ -600,17 +386,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         doc.payment_status === 'betalt'
           ? 'Betalt i sin helhet'
           : formatCurrencyAmount(outstanding, doc.currency_code);
-      el('#payment-account').textContent = doc.seller_bank_account
-        ? kontonummer(doc.seller_bank_account)
-        : 'Ikke oppgitt';
+      const accountEl = el('#payment-account');
+      if (doc.seller_bank_account) {
+        accountEl.setAttribute('data-no-translate', '');
+        accountEl.textContent = kontonummer(doc.seller_bank_account);
+      } else {
+        accountEl.removeAttribute('data-no-translate');
+        accountEl.textContent = t('Ikke oppgitt', 'Not specified');
+      }
       show(el('#payment-kid-wrap'), Boolean(doc.payment_reference));
       if (doc.payment_reference) el('#payment-kid').textContent = doc.payment_reference;
       el('#payment-due').textContent = doc.due_date ? isoDate(doc.due_date) : '–';
 
       const extraParts: string[] = [];
-      if (doc.paid_amount && Number(doc.paid_amount) > 0) {
+      if (isPositiveDecimal(doc.paid_amount)) {
         extraParts.push(
-          `Allerede registrert innbetalt: ${formatCurrencyAmount(doc.paid_amount, doc.currency_code)}`,
+          `Allerede registrert innbetalt: ${formatCurrencyAmount(doc.paid_amount!, doc.currency_code)}`,
         );
       }
       if (doc.seller_iban) extraParts.push(`IBAN: ${doc.seller_iban}`);
@@ -631,8 +422,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const line of doc.lines) {
       const tr = document.createElement('tr');
       const tdDesc = document.createElement('td');
-      tdDesc.textContent = line.description;
-      if (Number(line.discount_percent) > 0) {
+      const descText = document.createElement('span');
+      descText.setAttribute('data-no-translate', '');
+      descText.textContent = line.description;
+      tdDesc.append(descText);
+      if (isPositiveDecimal(line.discount_percent)) {
         const disc = document.createElement('span');
         disc.className = 'line-disc';
         disc.textContent = `Rabatt ${formatDecimalDisplay(line.discount_percent)} %`;
@@ -659,7 +453,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#total-net').textContent = formatCurrencyAmount(doc.net_total, doc.currency_code);
     el('#total-vat').textContent = formatCurrencyAmount(doc.vat_total, doc.currency_code);
     el('#total-gross-label').textContent =
-      doc.document_kind === 'faktura' ? 'Å betale inkl. mva' : 'Totalt inkl. mva';
+      doc.document_kind === 'faktura' && !isCreditNote
+        ? 'Å betale inkl. mva'
+        : 'Totalt inkl. mva';
     el('#total-gross').textContent = formatCurrencyAmount(doc.gross_total, doc.currency_code);
 
     // Merknad / vilkår
@@ -679,6 +475,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const li = document.createElement('li');
       const info = document.createElement('span');
       const strong = document.createElement('strong');
+      strong.setAttribute('data-no-translate', '');
       strong.textContent = att.filename;
       const metaSpan = document.createElement('span');
       metaSpan.className = 'att-meta';
@@ -690,10 +487,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       btn.className = 'btn btn-ghost btn-small';
       btn.textContent = 'Last ned';
       btn.addEventListener('click', () => {
-        if (!activeToken) return;
+        if (!activeToken || btn.disabled) return;
+        clearStatus(portalStatus);
         btn.disabled = true;
         void fetchPublicExtraAttachment(activeToken, att.id)
-          .then((blob) => triggerDownload(blob, att.filename))
+          .then((blob) =>
+            triggerBlobDownload(blob, sanitizeDownloadFilename(att.filename, `vedlegg-${att.id}`)),
+          )
           .catch((error: unknown) => {
             setStatus(
               portalStatus,
@@ -714,27 +514,66 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(responseCard, isQuote);
     if (isQuote) {
       show(responseForm, doc.can_respond);
-      const decided = doc.status === 'akseptert' || doc.status === 'avslatt' || doc.status === 'fakturert';
-      show(decidedBox, !doc.can_respond && (decided || doc.is_expired));
+      if (doc.can_respond) {
+        acceptBtn.disabled = false;
+        declineBtn.disabled = false;
+      }
+      const decided =
+        doc.status === 'akseptert' || doc.status === 'avslatt' || doc.status === 'fakturert';
+      const expired = doc.is_expired || doc.status === 'utlopt';
+      show(decidedBox, !doc.can_respond && (decided || expired));
       if (!doc.can_respond) {
+        const metaEl = el('#quote-decided-meta');
+        const reasonEl = el('#quote-decided-reason');
         if (doc.status === 'akseptert' || doc.status === 'fakturert') {
           el('#quote-decided-title').textContent = 'Tilbudet er akseptert';
-          const who = doc.accepted_by_name ? `Bekreftet av ${doc.accepted_by_name}` : 'Bekreftet';
           const when = doc.accepted_at ? ` · ${formatTimestampNb(doc.accepted_at)}` : '';
-          el('#quote-decided-meta').textContent = `${who}${when}`;
-          show(el('#quote-decided-reason'), false);
+          if (doc.accepted_by_name) {
+            const whoSpan = document.createElement('span');
+            whoSpan.setAttribute('data-no-translate', '');
+            whoSpan.textContent = doc.accepted_by_name;
+            metaEl.replaceChildren(
+              document.createTextNode(t('Bekreftet av ', 'Confirmed by ')),
+              whoSpan,
+              document.createTextNode(when),
+            );
+          } else {
+            metaEl.textContent = `${t('Bekreftet', 'Confirmed')}${when}`;
+          }
+          reasonEl.replaceChildren();
+          show(reasonEl, false);
         } else if (doc.status === 'avslatt') {
           el('#quote-decided-title').textContent = 'Tilbudet er avslått';
-          const who = doc.accepted_by_name ? `Registrert av ${doc.accepted_by_name}` : 'Avslått';
-          el('#quote-decided-meta').textContent = who;
-          const reasonEl = el('#quote-decided-reason');
-          reasonEl.textContent = doc.declined_reason ? `Begrunnelse: ${doc.declined_reason}` : '';
-          show(reasonEl, Boolean(doc.declined_reason));
-        } else if (doc.is_expired) {
+          if (doc.accepted_by_name) {
+            const whoSpan = document.createElement('span');
+            whoSpan.setAttribute('data-no-translate', '');
+            whoSpan.textContent = doc.accepted_by_name;
+            metaEl.replaceChildren(
+              document.createTextNode(t('Registrert av ', 'Recorded by ')),
+              whoSpan,
+            );
+          } else {
+            metaEl.textContent = t('Avslått', 'Declined');
+          }
+          if (doc.declined_reason) {
+            const commentSpan = document.createElement('span');
+            commentSpan.setAttribute('data-no-translate', '');
+            commentSpan.textContent = doc.declined_reason;
+            reasonEl.replaceChildren(
+              document.createTextNode(t('Begrunnelse: ', 'Reason: ')),
+              commentSpan,
+            );
+            show(reasonEl, true);
+          } else {
+            reasonEl.replaceChildren();
+            show(reasonEl, false);
+          }
+        } else if (expired) {
           el('#quote-decided-title').textContent = 'Svarfristen har utløpt';
-          el('#quote-decided-meta').textContent =
+          metaEl.textContent =
             'Ta kontakt med avsender dersom du ønsker et oppdatert tilbud.';
-          show(el('#quote-decided-reason'), false);
+          reasonEl.replaceChildren();
+          show(reasonEl, false);
         }
       }
     }
@@ -745,7 +584,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function submitQuoteDecision(action: 'aksepter' | 'avsla'): Promise<void> {
-    if (!activeToken) return;
+    if (!activeToken || submittingQuote || !currentDoc?.can_respond) return;
     clearStatus(responseStatus);
     const signer = signerNameInput.value.trim();
     if (!signer) {
@@ -753,6 +592,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       signerNameInput.focus();
       return;
     }
+    submittingQuote = true;
     acceptBtn.disabled = true;
     declineBtn.disabled = true;
     try {
@@ -779,20 +619,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       acceptBtn.disabled = false;
       declineBtn.disabled = false;
+    } finally {
+      submittingQuote = false;
     }
   }
 
+  // Hindre at Enter i navnefeltet sender GET-skjema med personopplysninger i URL-en.
+  responseForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+  });
   acceptBtn.addEventListener('click', () => void submitQuoteDecision('aksepter'));
   declineBtn.addEventListener('click', () => void submitQuoteDecision('avsla'));
 
   downloadPdfBtn.addEventListener('click', () => {
-    if (!activeToken || !currentDoc) return;
+    if (!activeToken || !currentDoc || downloadPdfBtn.disabled) return;
     clearStatus(portalStatus);
     downloadPdfBtn.disabled = true;
     const prefix = currentDoc.document_kind === 'faktura' ? 'faktura' : 'tilbud';
-    const filename = `${prefix}-${currentDoc.document_number}.pdf`;
+    const filename = sanitizeDownloadFilename(
+      `${prefix}-${currentDoc.document_number}.pdf`,
+      `${prefix}.pdf`,
+    );
     void fetchPublicDocumentPdf(activeToken)
-      .then((blob) => triggerDownload(blob, filename))
+      .then((blob) => triggerBlobDownload(blob, filename))
       .catch((error: unknown) => {
         setStatus(
           portalStatus,
@@ -807,6 +656,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function init(): Promise<void> {
     activeToken = tokenFromFragment(window.location.hash);
     if (!activeToken) {
+      forgetFragment();
       showDead('Lenken mangler dokumentkode. Sjekk at du åpnet hele lenken fra avsender.');
       return;
     }
@@ -814,6 +664,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const doc = await getPublicDocument(activeToken);
       renderDocument(doc);
     } catch (error: unknown) {
+      // Fjern ugyldige/utløpte/tilbakekalte lenker fra adresselinjen; behold ved nettverksfeil/5xx.
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        activeToken = null;
+        forgetFragment();
+      }
       const msg =
         error instanceof ApiError
           ? error.message

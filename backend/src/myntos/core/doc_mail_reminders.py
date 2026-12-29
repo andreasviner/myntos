@@ -23,13 +23,16 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import urlparse
 
 import httpx
 
 from myntos.core import doc_mail
 from myntos.core.brand import brand_name
 from myntos.core.config import Settings, get_settings
+from myntos.core.mail import _wire_address_key
 from myntos.core.mail_guard import guard_outbound_mail, record_recipient_bounce
+from myntos.core.urls import safe_https_url
 from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
 
 logger = logging.getLogger(__name__)
@@ -54,6 +57,44 @@ class EeaReminderMailResult:
     provider: Literal["smtp", "http", "none"]
     error: str | None = None
     transient: bool = False
+
+
+def _safe_unsubscribe_url(raw_url: str, *, environment: str) -> str | None:
+    """Validate an RFC 8058 ``List-Unsubscribe`` URI to prevent angle-bracket/header breakout."""
+    cleaned = raw_url.strip()
+    if not cleaned or any(ch in cleaned for ch in "<>,"):
+        return None
+    https_url = safe_https_url(cleaned)
+    if https_url is not None:
+        return https_url
+    if environment == "production":
+        return None
+    if any(
+        ord(ch) < 0x20
+        or 0x7F <= ord(ch) <= 0x9F
+        or 0xD800 <= ord(ch) <= 0xDFFF
+        or ch in "\u0085\u2028\u2029"
+        or ch.isspace()
+        for ch in cleaned
+    ):
+        return None
+    if "\\" in cleaned.split("?", 1)[0].split("#", 1)[0]:
+        return None
+    try:
+        parsed = urlparse(cleaned)
+        _ = parsed.port
+    except ValueError:
+        return None
+    host = parsed.hostname or ""
+    if (
+        parsed.scheme.lower() == "http"
+        and host
+        and parsed.username is None
+        and parsed.password is None
+        and doc_mail._is_loopback_host(host)
+    ):
+        return cleaned
+    return None
 
 
 def _is_transient_failure(category: str, status_code: int | None) -> bool:
@@ -95,6 +136,12 @@ async def send_eea_reminder_email(
     if provider == "none":
         return EeaReminderMailResult(sent=False, provider="none", error="not_configured")
 
+    sender_email = (
+        resolved.effective_smtp_from if provider == "smtp" else resolved.effective_http_from
+    )
+    if not sender_email:  # pragma: no cover - guarded by provider != "none"
+        return EeaReminderMailResult(sent=False, provider="none", error="not_configured")
+
     try:
         clean_recipient = doc_mail._validate_email_address(recipient_email)
         clean_subject = doc_mail._header_safe(subject)[:255]
@@ -109,54 +156,71 @@ async def send_eea_reminder_email(
         )
 
     cfg = app_settings if app_settings is not None else get_settings()
+
+    # Compose and validate the MIME message (including sender address and
+    # attachment byte limits) before contacting DNS or reserving a mail_guard
+    # quota slot, matching :mod:`myntos.core.mail`.
+    # Use RFC 5322 § 2.1.1 max header line length (998) so long ASCII
+    # ``List-Unsubscribe`` URLs are never RFC-2047 encoded (which breaks
+    # RFC 8058 one-click unsubscribe in Gmail, Yahoo, and Apple Mail).
+    try:
+        message = doc_mail.build_document_mime_message(
+            sender_email=sender_email,
+            sender_name=sender_name or resolved.eea_doc_mail_smtp_from_name or brand_name(),
+            recipient_email=clean_recipient,
+            subject=clean_subject,
+            text_body=text_body,
+            html_body=html_body,
+            inline_images=inline_images,
+            max_line_length=998,
+        )
+    except InvalidPortalRequestError:
+        return EeaReminderMailResult(
+            sent=False,
+            provider=provider,
+            error="invalid_sender_or_recipient",
+            transient=False,
+        )
+    message["Auto-Submitted"] = "auto-generated"
+    if list_unsubscribe_url:
+        clean_unsub = _safe_unsubscribe_url(list_unsubscribe_url, environment=cfg.environment)
+        if clean_unsub:
+            message["List-Unsubscribe"] = f"<{clean_unsub}>"
+            message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+        else:
+            logger.warning("Ignoring invalid List-Unsubscribe URL on EEA reminder email")
+
     decision = await guard_outbound_mail(
         recipient=clean_recipient,
         subject=clean_subject,
         settings=cfg,
     )
     if not decision.allowed:
+        reason = decision.reason or "blocked_by_mail_guard"
+        # Temporary rate-limit / circuit-breaker throttles (e.g. >30 reminders
+        # in one minute on a deadline morning or >15/hr for an accountant with
+        # many clients) must release the dedupe claim so the next scheduled
+        # sweep retries cleanly, whereas permanent blocks and bounce
+        # suppressions remain non-transient.
         return EeaReminderMailResult(
             sent=False,
             provider=provider,
-            error=decision.reason or "blocked_by_mail_guard",
-            transient=False,
+            error=reason,
+            transient=reason.startswith("throttled:"),
         )
-
-    sender_email = (
-        resolved.effective_smtp_from if provider == "smtp" else resolved.effective_http_from
-    )
-    if not sender_email:  # pragma: no cover - guarded by provider != "none"
-        return EeaReminderMailResult(sent=False, provider="none", error="not_configured")
-
-    # Use RFC 5322 § 2.1.1 max header line length (998) so long ASCII
-    # ``List-Unsubscribe`` URLs are never RFC-2047 encoded (which breaks
-    # RFC 8058 one-click unsubscribe in Gmail, Yahoo, and Apple Mail).
-    message = doc_mail.build_document_mime_message(
-        sender_email=sender_email,
-        sender_name=sender_name or resolved.eea_doc_mail_smtp_from_name or brand_name(),
-        recipient_email=clean_recipient,
-        subject=clean_subject,
-        text_body=text_body,
-        html_body=html_body,
-        inline_images=inline_images,
-        max_line_length=998,
-    )
-    message["Auto-Submitted"] = "auto-generated"
-    if list_unsubscribe_url:
-        clean_unsub = doc_mail._header_safe(list_unsubscribe_url)
-        if clean_unsub:
-            message["List-Unsubscribe"] = f"<{clean_unsub}>"
-            message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 
     started = time.monotonic()
     try:
         if provider == "smtp":
             refused = await asyncio.to_thread(doc_mail._deliver_smtp, message, resolved)
             if refused:
-                refused_lower = {addr.lower(): (code, msg) for addr, (code, msg) in refused.items()}
-                if clean_recipient.lower() in refused_lower:
-                    rc_code, _ = refused_lower[clean_recipient.lower()]
-                    if 500 <= rc_code < 600:
+                refused_lower = {
+                    _wire_address_key(addr): (code, msg) for addr, (code, msg) in refused.items()
+                }
+                recipient_key = _wire_address_key(clean_recipient)
+                if recipient_key in refused_lower:
+                    rc_code, _ = refused_lower[recipient_key]
+                    if isinstance(rc_code, int) and 500 <= rc_code < 600:
                         record_recipient_bounce(clean_recipient, settings=cfg)
                     logger.warning(
                         "EEA reminder email refused via smtp: smtp_code=%d message_id=%s",
@@ -203,7 +267,16 @@ async def send_eea_reminder_email(
             record_recipient_bounce(clean_recipient, settings=cfg)
 
         transient = _is_transient_failure(category, status_code)
-        if include_exc_info:
+        if isinstance(root_exc, doc_mail._NonDeliverableDomainError):
+            logger.warning(
+                "EEA reminder email blocked (non-deliverable domain) via %s: "
+                "category=%s stage=%s duration_ms=%d",
+                provider,
+                category,
+                stage,
+                duration_ms,
+            )
+        elif include_exc_info:
             logger.error(
                 "EEA reminder email failed via %s: category=%s stage=%s status_code=%s "
                 "duration_ms=%d error_type=%s",

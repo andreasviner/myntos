@@ -262,6 +262,16 @@ def _parse_ts_string_array(source: str, const_name: str) -> tuple[str, ...]:
     return tuple(re.findall(r"'([^']+)'", match.group(1)))
 
 
+def _parse_ts_regex_array(source: str, const_name: str) -> tuple[str, ...]:
+    pattern = rf"const\s+{re.escape(const_name)}\s*=\s*\[(.*?)\]\s*as\s+const"
+    match = re.search(pattern, source, re.S)
+    assert match is not None, f"Could not find `const {const_name} = [...] as const`"
+    # Extract JS regex literals (/.../), preserving unescaped '/' inside [...] classes,
+    # and unescape forward slashes to match Python patterns.
+    literals = re.findall(r"/((?:\\.|\[(?:\\.|[^\]\r\n])*\]|[^/\\\r\n])+)/[a-z]*", match.group(1))
+    return tuple(raw.replace(r"\/", "/") for raw in literals)
+
+
 def test_p1_frontend_idempotency_forbidden_lists_match_backend() -> None:
     """Every web client must mirror backend idempotency exclusions exactly.
 
@@ -271,23 +281,45 @@ def test_p1_frontend_idempotency_forbidden_lists_match_backend() -> None:
     422 ``idempotency_not_supported``.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    clients = (
-        repo_root / "frontend" / "src" / "lib" / "api" / "idempotency.ts",
-        repo_root / "ansatt" / "src" / "lib" / "idempotency.ts",
-        repo_root / "timelister" / "src" / "lib" / "idempotency.ts",
+    frontend_impl = repo_root / "frontend" / "src" / "lib" / "api" / "idempotency.ts"
+    implementations = (
+        frontend_impl,
+        repo_root / "portal-shared" / "idempotency.ts",
     )
     expected = (
         ("FORBIDDEN_PREFIXES", idempotency._FORBIDDEN_PREFIXES),
         ("FORBIDDEN_SUFFIXES", idempotency._FORBIDDEN_SUFFIXES),
         ("FORBIDDEN_SEGMENTS", idempotency._FORBIDDEN_SEGMENTS),
     )
-    for client_path in clients:
-        text = client_path.read_text(encoding="utf-8")
-        rel = client_path.relative_to(repo_root)
+    for impl_path in implementations:
+        text = impl_path.read_text(encoding="utf-8")
+        rel = impl_path.relative_to(repo_root)
         for const_name, backend_values in expected:
             assert _parse_ts_string_array(text, const_name) == backend_values, (
                 f"{const_name} out of sync in {rel}"
             )
+
+    expected_patterns = tuple(p.pattern for p in idempotency._FORBIDDEN_PATTERNS)
+    for impl_path in implementations:
+        rel = impl_path.relative_to(repo_root)
+        impl_patterns = _parse_ts_regex_array(
+            impl_path.read_text(encoding="utf-8"), "FORBIDDEN_PATTERNS"
+        )
+        assert impl_patterns == expected_patterns, f"FORBIDDEN_PATTERNS out of sync in {rel}"
+
+    # Standalone portals delegate directly to ``portal-shared/idempotency`` with
+    # no local forbidden-list overrides.
+    portal_wrappers = (
+        repo_root / "ansatt" / "src" / "lib" / "idempotency.ts",
+        repo_root / "timelister" / "src" / "lib" / "idempotency.ts",
+    )
+    for wrapper_path in portal_wrappers:
+        text = wrapper_path.read_text(encoding="utf-8")
+        rel = wrapper_path.relative_to(repo_root)
+        assert "portal-shared/idempotency" in text, f"{rel} must import portal-shared/idempotency"
+        assert "createIdempotencyStore" in text, f"{rel} must delegate via createIdempotencyStore"
+        for const_name, _ in expected:
+            assert const_name not in text, f"{rel} must not override {const_name}"
 
 
 # --- P1: Portal CORS/CSRF method & subpath hardening + agent-keys ----------------

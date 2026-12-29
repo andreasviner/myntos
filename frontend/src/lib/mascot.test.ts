@@ -21,6 +21,7 @@ import {
   MASCOT_POSES,
   MASCOT_TOKENS,
   computeMilledNotches,
+  createLoaderElement,
   renderLoaderSvg,
   renderMascotSvg,
 } from './mascot';
@@ -153,5 +154,57 @@ describe('renderLoaderSvg', () => {
     const silent = renderLoaderSvg({ size: 48, label: '' });
     expect(silent).toContain('aria-hidden="true"');
     expect(silent).not.toContain('role="status"');
+  });
+
+  it('places the inline progress bar inside .myntos-loader-copy matching Loader.astro', () => {
+    class FakeSvg {}
+    interface FakeEl {
+      tag: string;
+      className: string;
+      textContent: string;
+      children: FakeEl[];
+      setAttribute: (k: string, v: string) => void;
+      appendChild: (c: FakeEl) => FakeEl;
+    }
+    const makeEl = (tag: string): FakeEl => ({
+      tag,
+      className: '',
+      textContent: '',
+      children: [],
+      setAttribute() {},
+      appendChild(c: FakeEl) {
+        this.children.push(c);
+        return c;
+      },
+    });
+    const prevDoc = globalThis.document;
+    const prevParser = globalThis.DOMParser;
+    const prevSvg = globalThis.SVGSVGElement;
+    try {
+      (globalThis as unknown as { SVGSVGElement: unknown }).SVGSVGElement = FakeSvg;
+      (globalThis as unknown as { DOMParser: unknown }).DOMParser = class {
+        parseFromString() {
+          return { documentElement: new FakeSvg() };
+        }
+      };
+      (globalThis as unknown as { document: unknown }).document = {
+        createElement: (tag: string) => makeEl(tag),
+        importNode: () => makeEl('svg'),
+      };
+
+      const inlineEl = createLoaderElement({
+        variant: 'inline',
+        label: 'Leser bilag …',
+        progress: true,
+      }) as unknown as FakeEl;
+      const copy = inlineEl.children.find((c) => c.className === 'myntos-loader-copy');
+      expect(copy).toBeDefined();
+      expect(copy!.children.some((c) => c.className === 'myntos-loader-bar')).toBe(true);
+      expect(inlineEl.children.some((c) => c.className === 'myntos-loader-bar')).toBe(false);
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = prevDoc;
+      (globalThis as unknown as { DOMParser: unknown }).DOMParser = prevParser;
+      (globalThis as unknown as { SVGSVGElement: unknown }).SVGSVGElement = prevSvg;
+    }
   });
 });

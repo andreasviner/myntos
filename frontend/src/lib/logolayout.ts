@@ -16,7 +16,8 @@ import {
   type LogoLayout,
   type PdfStyle,
 } from './api';
-import { setStatus, show } from './dom';
+import { isSafeLogoDataUrl } from './companylogo';
+import { setInputsDisabled, setStatus, show } from './dom';
 import { t } from './i18n';
 import { openLogoLayoutExampleDialog } from './pdfstyle';
 
@@ -122,7 +123,16 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
   let currentCompanyId: number | null = null;
   let currentLayout: T = normalizeValue(DEFAULT_LOGO_LAYOUT);
   let currentWritable = false;
-  let saving = false;
+  let saveSeq = 0;
+  let inFlightSeq: number | null = null;
+
+  const isSaving = (): boolean => inFlightSeq !== null;
+
+  function syncBusyState(): void {
+    const busy = isSaving();
+    setInputsDisabled(radios, !currentWritable || busy);
+    if (previewBtn !== null) previewBtn.disabled = busy;
+  }
 
   function applyChecked(layout: T): void {
     for (const radio of radios) {
@@ -133,22 +143,16 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
     }
   }
 
-  function applyDisabled(): void {
-    const disabled = !currentWritable || saving;
-    for (const radio of radios) {
-      radio.disabled = disabled;
-    }
-  }
-
   function saveLayout(nextLayout: T): void {
-    if (!currentWritable || saving || currentCompanyId === null) return;
+    if (!currentWritable || isSaving() || currentCompanyId === null) return;
     if (nextLayout === currentLayout) return;
 
     const previousLayout = currentLayout;
     const companyId = currentCompanyId;
-    saving = true;
+    const seq = ++saveSeq;
+    inFlightSeq = seq;
     applyChecked(nextLayout);
-    applyDisabled();
+    syncBusyState();
     if (statusEl !== null) setStatus(statusEl, '');
 
     const persist: Promise<T> = options?.saveLayout
@@ -159,7 +163,7 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
 
     void persist
       .then((savedLayout) => {
-        if (currentCompanyId !== companyId) return;
+        if (seq !== saveSeq || currentCompanyId !== companyId) return;
         currentLayout = normalizeValue(savedLayout);
         applyChecked(currentLayout);
         onSaved(currentLayout);
@@ -174,7 +178,7 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
         }
       })
       .catch((error: unknown) => {
-        if (currentCompanyId !== companyId) return;
+        if (seq !== saveSeq || currentCompanyId !== companyId) return;
         currentLayout = previousLayout;
         applyChecked(previousLayout);
         if (statusEl !== null) {
@@ -187,34 +191,41 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
         }
       })
       .finally(() => {
-        saving = false;
-        applyDisabled();
+        if (inFlightSeq !== seq) return;
+        inFlightSeq = null;
+        syncBusyState();
       });
   }
 
   if (previewBtn !== null) {
     previewBtn.addEventListener('click', () => {
-      if (currentCompanyId === null) return;
+      if (currentCompanyId === null || isSaving()) return;
+      const openedCompanyId = currentCompanyId;
       const previewStyle = options?.getPreviewStyle?.() ?? 'standard';
+      const onChoose = currentWritable
+        ? (chosen: T) => {
+            if (currentCompanyId === openedCompanyId) saveLayout(chosen);
+          }
+        : undefined;
       if (options?.onPreview !== undefined) {
         options.onPreview({
-          companyId: currentCompanyId,
+          companyId: openedCompanyId,
           style: previewStyle,
           currentLayout,
           writable: currentWritable,
-          onChooseLayout: currentWritable ? (chosen) => saveLayout(chosen) : undefined,
+          onChooseLayout: onChoose,
         });
         return;
       }
       const pdfLayout = normalizeLogoLayout(currentLayout);
       openLogoLayoutExampleDialog({
-        companyId: currentCompanyId,
+        companyId: openedCompanyId,
         style: previewStyle,
         initialLayout: pdfLayout,
         activeLayout: pdfLayout,
         layoutValues: LOGO_LAYOUT_VALUES,
         layoutLabel: logoLayoutLabel,
-        onChooseLayout: currentWritable ? (chosen) => saveLayout(chosen as T) : undefined,
+        onChooseLayout: onChoose ? (chosen) => onChoose(chosen as T) : undefined,
       });
     });
   }
@@ -226,11 +237,14 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
     currentWritable = state.writable;
 
     if (companyChanged) {
+      saveSeq += 1;
+      inFlightSeq = null;
       if (root instanceof HTMLDetailsElement) root.open = false;
       if (statusEl !== null) setStatus(statusEl, '');
     }
 
-    if (state.dataUrl === null) {
+    const safeDataUrl = isSafeLogoDataUrl(state.dataUrl) ? state.dataUrl : null;
+    if (safeDataUrl === null) {
       for (const slot of logoSlots) slot.replaceChildren();
       if (root instanceof HTMLDetailsElement) root.open = false;
       if (previewBtn !== null) show(previewBtn, false);
@@ -242,7 +256,7 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
       const img = document.createElement('img');
       img.alt = '';
       img.setAttribute('aria-hidden', 'true');
-      img.src = state.dataUrl;
+      img.src = safeDataUrl;
       slot.replaceChildren(img);
     }
     for (const node of nameNodes) {
@@ -253,7 +267,7 @@ export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
     }
 
     applyChecked(currentLayout);
-    applyDisabled();
+    syncBusyState();
     if (previewBtn !== null) show(previewBtn, true);
     show(root, true);
   }

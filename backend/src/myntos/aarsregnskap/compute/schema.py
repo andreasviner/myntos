@@ -19,6 +19,12 @@ AUDIT_THRESHOLD_REVENUE = 7_000_000
 AUDIT_THRESHOLD_ASSETS = 27_000_000
 AUDIT_THRESHOLD_FTE = Decimal("10")
 
+# Vendored Brønnøysundregistrene RR-0002-U XSD numeric limits:
+# - Tallrestriksjon (xs:integer): minInclusive="-999999999999999", maxInclusive="999999999999999"
+# - NoteDesimalverdiTolvTegn (Jan 2027 xs:decimal): totalDigits="9", fractionDigits="2"
+MAX_TALLRESTRIKSJON = 999_999_999_999_999
+MAX_NOTE_DECIMAL_DIGITS = 9
+
 # Allowed keys for manual prior-year overrides (every leaf line in P&L,
 # disposition, balance sheet, and off-balance-sheet items).
 RESULT_LEAF_KEYS: tuple[str, ...] = (

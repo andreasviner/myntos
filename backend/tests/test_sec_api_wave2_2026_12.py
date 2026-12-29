@@ -277,7 +277,13 @@ def test_ztl_and_peppol_get_routes_are_strictly_readonly_and_saldo_cooldown(
     balance_calls = 0
 
     async def _fake_balance(
-        db: Any, *, company: Any, connected_account_id: int, psu: Any = None, client: Any = None
+        db: Any,
+        *,
+        company: Any,
+        connected_account_id: int,
+        psu: Any = None,
+        client: Any = None,
+        post_io_verify: Any = None,
     ) -> BankConnectedAccount:
         nonlocal balance_calls
         balance_calls += 1

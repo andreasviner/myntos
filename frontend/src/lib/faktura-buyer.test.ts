@@ -264,4 +264,48 @@ describe('summarizeAdvancedSettings', () => {
       'Kontrast',
     ]);
   });
+
+  it('ignores zero-formatted discounts and uses the invoice currency for foreign amount discounts', () => {
+    const zeroPct = summarizeAdvancedSettings({
+      deliveryPlace: 'Oslo',
+      currencyCode: 'NOK',
+      language: 'nb',
+      discountMode: 'percent',
+      discountValue: '0,00',
+      kidEnabled: true,
+      kidManual: false,
+      isBusiness: true,
+      reverseCharge: false,
+      orderReference: '',
+    });
+    expect(zeroPct.activeChips).toEqual([]);
+
+    const zeroAmt = summarizeAdvancedSettings({
+      deliveryPlace: 'Oslo',
+      currencyCode: 'NOK',
+      language: 'nb',
+      discountMode: 'amount',
+      discountValue: '0.00',
+      kidEnabled: true,
+      kidManual: false,
+      isBusiness: true,
+      reverseCharge: false,
+      orderReference: '',
+    });
+    expect(zeroAmt.activeChips).toEqual([]);
+
+    const eurAmt = summarizeAdvancedSettings({
+      deliveryPlace: 'Oslo',
+      currencyCode: 'EUR',
+      language: 'nb',
+      discountMode: 'amount',
+      discountValue: '50',
+      kidEnabled: true,
+      kidManual: false,
+      isBusiness: true,
+      reverseCharge: false,
+      orderReference: '',
+    });
+    expect(eurAmt.activeChips).toContain('Rabatt 50 EUR');
+  });
 });

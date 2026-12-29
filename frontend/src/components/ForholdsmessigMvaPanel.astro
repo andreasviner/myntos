@@ -1,0 +1,141 @@
+---
+/**
+ * Fanen «Forholdsmessig mva-fradrag» på `/toll-og-mva/`.
+ *
+ * Når konto 2400 (leverandørgjeld) brukes, må brukeren velge hvilken leverandør
+ * som skal ha betalt, eller trykke «Bruk konto 2990 inntil videre», slik at
+ * hovedboken og leverandørreskontroen stemmer overens. Skriptlogikken ligger i
+ * `lib/toll_og_mva/proportional_vat.ts`.
+ */
+import QuickSupplierPanel from './QuickSupplierPanel.astro';
+import '../styles/toll-og-mva.css';
+---
+
+<section id="panel-forholdsmessig" class="tab-panel" role="tabpanel" hidden>
+  <section class="card">
+    <h2 class="card-title">Forholdsmessig fradrag (mval. § 8-2)</h2>
+    <p class="card-hint">
+      For virksomheter med delt avgiftspliktig og avgiftsunntatt omsetning. Myntos deler
+      fellesanskaffelsen i fradragsberettiget netto + mva og ikke fradragsberettiget kostnad i
+      ett balansert bilag.
+    </p>
+    <form id="prop-form" novalidate>
+      <div class="field-row">
+        <label class="field">
+          <span>Dato</span>
+          <input type="date" name="occurred_on" id="prop-date" />
+        </label>
+        <label class="field">
+          <span>Bruttobeløp (NOK)</span>
+          <input type="text" name="gross_amount" inputmode="decimal" placeholder="1 250,00" />
+        </label>
+        <label class="field">
+          <span>Mva-sats</span>
+          <select name="vat_rate_percent">
+            <option value="25">25 % (kode 1)</option>
+            <option value="15">15 % (kode 11)</option>
+            <option value="12">12 % (kode 13)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Fradragsprosent (%)</span>
+          <input type="text" name="deductible_percent" inputmode="decimal" value="60,00" />
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Kostnadskonto</span>
+          <input
+            type="text"
+            name="cost_account_number"
+            id="prop-cost"
+            value="6300"
+            maxlength="32"
+          />
+        </label>
+        <label class="field">
+          <span>Motkonto</span>
+          <input
+            type="text"
+            name="contra_account_number"
+            id="prop-contra"
+            value="1920"
+            maxlength="32"
+          />
+        </label>
+        <label class="field">
+          <span>Tekst</span>
+          <input
+            type="text"
+            name="description"
+            maxlength="255"
+            placeholder="Felles husleie eller drift"
+          />
+        </label>
+      </div>
+
+      <div class="prop-supplier-box" id="prop-supplier-box" hidden>
+        <p class="toll-ask-title">Hvem skal ha betalt på konto 2400?</p>
+        <p class="field-hint">
+          Leverandørgjeld på konto 2400 må knyttes til en leverandør slik at hovedboken og
+          leverandørreskontroen stemmer overens. Velg leverandør, opprett en ny, eller bruk konto
+          2990 inntil du vet hvem det er.
+        </p>
+        <div class="toll-ask-inline">
+          <label class="field" for="prop-supplier-select">
+            <span>Leverandør</span>
+            <select id="prop-supplier-select" name="party_id">
+              <option value="">Velg leverandør</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            class="btn btn-ghost btn-small"
+            id="prop-new-supplier-toggle"
+            aria-expanded="false"
+            aria-controls="prop-new-supplier-panel"
+          >
+            Ny leverandør
+          </button>
+          <button type="button" class="btn btn-soft btn-small" id="prop-use-2990-btn">
+            Bruk konto 2990 inntil videre
+          </button>
+        </div>
+        <QuickSupplierPanel idPrefix="prop-" />
+        <p class="field-hint" id="prop-use-2990-hint">
+          Velger du konto 2990 (Annen kortsiktig gjeld), unngår du at konto 2400 og
+          leverandørreskontroen kommer i utakt frem til du vet hvem som skal ha betalt.
+        </p>
+      </div>
+
+      <div class="actions">
+        <button type="submit" class="btn btn-primary" id="prop-preview-btn">
+          Forhåndsvis bilag
+        </button>
+      </div>
+      <p class="status" id="prop-status" hidden></p>
+    </form>
+  </section>
+
+  <section class="card" id="prop-review-card" hidden aria-live="polite">
+    <h2 class="card-title">Kontroller før bokføring</h2>
+    <div class="summary-tiles" id="prop-summary"></div>
+    <div class="table-scroll">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Konto</th>
+            <th>Beskrivelse</th>
+            <th>Mva-kode</th>
+            <th class="num">Debet</th>
+            <th class="num">Kredit</th>
+          </tr>
+        </thead>
+        <tbody id="prop-preview-lines"></tbody>
+      </table>
+    </div>
+    <div class="actions" id="prop-book-actions" hidden>
+      <button type="button" class="btn btn-primary" id="prop-book-btn">Bokfør bilag</button>
+    </div>
+  </section>
+</section>

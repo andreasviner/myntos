@@ -1,5 +1,8 @@
 ---
-import Mascot from '../components/Mascot.astro';
+import DriftErrors from '../components/drift/DriftErrors.astro';
+import DriftFeedback from '../components/drift/DriftFeedback.astro';
+import DriftStats from '../components/drift/DriftStats.astro';
+import DriftStatusIncidents from '../components/drift/DriftStatusIncidents.astro';
 import KiQuestions from '../components/drift/KiQuestions.astro';
 import KiRuns from '../components/drift/KiRuns.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -72,390 +75,27 @@ import '../styles/drift.css';
         <button class="btn btn-ghost btn-small" type="button" id="lock-again">Lås</button>
       </div>
 
-      <section class="block block-first" aria-labelledby="stats-title">
-        <div class="block-head">
-          <h2 id="stats-title">Statistikk <span class="tally" id="stats-when"></span></h2>
-        </div>
-        <p class="card-hint">
-          Samlede tall for hele installasjonen. Ingen selskapsnavn, organisasjonsnumre eller personer.
-        </p>
-        <p class="status" id="stats-status" hidden></p>
-
-        <div id="stats-body" hidden>
-          <div class="grid stats">
-            <div class="card stat">
-              <p class="stat-label">Selskaper</p>
-              <p class="stat-value" id="stat-companies"></p>
-              <p class="stat-note" id="stat-companies-note"></p>
-            </div>
-            <div class="card stat">
-              <p class="stat-label">Fakturaer utstedt</p>
-              <p class="stat-value" id="stat-invoices"></p>
-              <p class="stat-note" id="stat-invoices-note"></p>
-            </div>
-            <div class="card stat">
-              <p class="stat-label">EHF sendt</p>
-              <p class="stat-value" id="stat-ehf-sent"></p>
-              <p class="stat-note" id="stat-ehf-sent-note"></p>
-            </div>
-            <div class="card stat">
-              <p class="stat-label">EHF mottatt</p>
-              <p class="stat-value" id="stat-ehf-received"></p>
-              <p class="stat-note" id="stat-ehf-received-note"></p>
-            </div>
-          </div>
-
-          <div class="card detail-card companies-chart-card">
-            <div class="detail-head companies-chart-head">
-              <div class="companies-chart-title">
-                <h3 class="card-title">Selskaper over tid</h3>
-                <span class="tally" id="stat-companies-growth"></span>
-              </div>
-              <div class="companies-chart-controls">
-                <label class="filter">
-                  <span>Visning</span>
-                  <select id="companies-chart-mode">
-                    <option value="total" selected>Totalt</option>
-                    <option value="new">Nye</option>
-                  </select>
-                </label>
-                <label class="filter">
-                  <span>Periode</span>
-                  <select id="companies-chart-range">
-                    <option value="all" selected>Hele perioden</option>
-                    <option value="90">Siste 90 dager</option>
-                    <option value="30">Siste 30 dager</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-            <div class="companies-chart-slot" id="stat-companies-chart"></div>
-          </div>
-
-          <div class="stats-detail">
-            <div class="card detail-card" data-ki-only>
-              <div class="detail-head">
-                <h3 class="card-title">KI-planer</h3>
-                <span class="tally" id="stat-paid-summary"></span>
-              </div>
-              <ul class="tiers" id="stat-tiers"></ul>
-            </div>
-
-            <div class="card detail-card">
-              <h3 class="card-title">Regnskap og innleveringer</h3>
-              <dl class="facts" id="stat-activity"></dl>
-            </div>
-          </div>
-
-          {/* Samlede nøkkeltall for Open Banking (PSD2 / ZTL) på tvers av installasjonen.
-              Kun antall og oppsettstatus: ingen orgnr, kontonumre, navn eller beløp. */}
-          <div class="card detail-card open-banking-card" id="stat-open-banking-card" hidden>
-            <div class="detail-head">
-              <h3 class="card-title">Bankkobling (PSD2)</h3>
-              <span class="tally" id="stat-open-banking-summary"></span>
-            </div>
-            <dl class="facts" id="stat-open-banking-facts"></dl>
-          </div>
-
-          {/* Aktive brukere fordelt på innloggingsmetode og Altinn-bekreftelse. */}
-          <div class="card detail-card login-methods-card">
-            <div class="detail-head">
-              <h3 class="card-title">Innloggingsmetoder</h3>
-              <span class="tally" id="stat-login-summary"></span>
-            </div>
-            <p class="card-hint">
-              Aktive brukere etter innloggingsmetode. Bekreftet i Altinn betyr medlemskap i minst ett
-              aktivt selskap bekreftet i Altinn.
-            </p>
-            <div class="table-scroll login-table-wrap">
-              <table class="data login-methods-table">
-                <thead>
-                  <tr>
-                    <th>Metode</th>
-                    <th class="num">Bekreftet i Altinn</th>
-                    <th class="num">Ubekreftet</th>
-                    <th class="num">Totalt</th>
-                    <th class="num">Andel bekreftet</th>
-                  </tr>
-                </thead>
-                <tbody id="stat-login-methods"></tbody>
-                <tfoot id="stat-login-methods-total"></tfoot>
-              </table>
-            </div>
-            <p class="card-hint login-methods-note" id="stat-login-note" hidden></p>
-          </div>
-
-          {/* Samlede nøkkeltall for KI-analyse på tvers av installasjonen (WP8).
-              Ingen selskapsnavn, orgnr, prompter eller kronebeløp. */}
-          <div class="card detail-card ki-analyse-card" data-ki-only>
-            <div class="detail-head">
-              <h3 class="card-title">KI-analyse</h3>
-              <span class="tally" id="stat-ki-summary"></span>
-            </div>
-            <div class="table-scroll ki-table-wrap">
-              <table class="data ki-windows-table">
-                <thead>
-                  <tr>
-                    <th>Vindu</th>
-                    <th class="num">Kjøringer</th>
-                    <th>Type</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody id="stat-ki-windows"></tbody>
-              </table>
-            </div>
-            <dl class="facts" id="stat-ki-facts"></dl>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" aria-labelledby="errors-title">
-        <div class="block-head">
-          <h2 id="errors-title">Feil i drift <span class="tally" id="errors-tally"></span></h2>
-          <div class="companies-chart-controls">
-            <label class="filter">
-              <span>Kilde</span>
-              <select id="errors-source">
-                <option value="all" selected>Alle kilder</option>
-                <option value="server">Server</option>
-                <option value="client">Nettleser</option>
-              </select>
-            </label>
-            <label class="filter">
-              <span>Vis</span>
-              <select id="errors-filter">
-                <option value="open" selected>Åpne</option>
-                <option value="resolved">Løste</option>
-                <option value="all">Alle</option>
-              </select>
-            </label>
-          </div>
-        </div>
-        <p class="card-hint">
-          Lagret uten data: typen, koden som feilet og ruten eller siden som mal, aldri meldingen,
-          verdiene, adressen eller hvem det gjaldt. For serverfeil står hele linjen i journalen på
-          maskinen, og kommandoen under hver feil finner den.
-        </p>
-        <p class="card-hint" id="errors-resolution" hidden></p>
-        <p class="status" id="errors-status" hidden></p>
-        <ul class="rows" id="errors"></ul>
-        <div class="empty-box empty-box-compact" id="errors-empty" hidden>
-          <Mascot pose="levert" width={88} />
-          <p>Ingen feil her.</p>
-        </div>
-      </section>
-
-      <section class="block" aria-labelledby="feedback-title">
-        <div class="block-head">
-          <h2 id="feedback-title">Tilbakemeldinger <span class="tally" id="feedback-tally"></span></h2>
-          <label class="filter">
-            <span>Vis</span>
-            <select id="feedback-filter">
-              <option value="all" selected>Alle</option>
-              <option value="new">Ikke lest ennå</option>
-              <option value="read">Lest</option>
-              <option value="planned">Planlagt</option>
-              <option value="done">Ferdig</option>
-              <option value="declined">Blir ikke gjort</option>
-            </select>
-          </label>
-        </div>
-        <p class="card-hint">
-          Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig.
-          Har avsenderen lagt igjen e-postadressen sin, kan du sende en takk herfra. Sletting gjøres
-          på maskinen, for eksempel <code
-            >uv run python -m myntos.domain.feedback.triage delete 12</code
-          >
-        </p>
-        <p class="card-hint" id="feedback-resolution" hidden></p>
-        <p class="status" id="feedback-status" role="status" hidden></p>
-        <ul class="rows" id="feedback"></ul>
-        <p class="card-hint feedback-all-done" id="feedback-all-done" hidden>
-          Alle tilbakemeldinger er merket som ferdig.
-        </p>
-        <div class="feedback-done-wrap" id="feedback-done-wrap" hidden>
-          <button
-            class="btn btn-ghost btn-small"
-            type="button"
-            id="feedback-done-toggle"
-            aria-expanded="false"
-            aria-controls="feedback-done"
-          ></button>
-          <ul class="rows feedback-done-rows" id="feedback-done" hidden></ul>
-        </div>
-        <div class="empty-box empty-box-compact" id="feedback-empty" hidden>
-          <Mascot pose="kaffe" width={88} />
-          <p>Ingen tilbakemeldinger her.</p>
-        </div>
-      </section>
-
+      <DriftStats />
+      <DriftErrors />
+      <DriftFeedback />
       <KiQuestions />
       <KiRuns />
-
-      <section class="block" aria-labelledby="status-incidents-title">
-        <div class="block-head">
-          <h2 id="status-incidents-title">
-            Driftsmeldinger <span class="tally" id="status-incidents-tally"></span>
-          </h2>
-          <a class="btn btn-ghost btn-small" href="/status/">Åpne /status/</a>
-        </div>
-        <p class="card-hint">
-          Publiser og oppdater offentlige driftsmeldinger eller planlagt vedlikehold som vises på
-          <a href="/status/">/status/</a>.
-        </p>
-        <p class="status" id="status-incidents-status" hidden></p>
-
-        <form class="card incident-form" id="status-incident-form" novalidate>
-          <div class="incident-form-grid">
-            <label class="field">
-              <span>Tittel</span>
-              <input
-                type="text"
-                name="title"
-                id="incident-title"
-                maxlength="200"
-                placeholder="F.eks. Planlagt databasevedlikehold"
-                required
-              />
-            </label>
-            <label class="field">
-              <span>Status</span>
-              <select name="status" id="incident-status">
-                <option value="investigating">Undersøker</option>
-                <option value="identified">Identifisert</option>
-                <option value="monitoring">Overvåker</option>
-                <option value="scheduled">Planlagt</option>
-                <option value="resolved">Løst</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Påvirkning</span>
-              <select name="impact" id="incident-impact">
-                <option value="minor">Mindre påvirkning</option>
-                <option value="major">Større avbrudd</option>
-                <option value="maintenance">Vedlikehold</option>
-                <option value="none">Melding</option>
-              </select>
-            </label>
-          </div>
-          <fieldset class="incident-components">
-            <legend>Berørte komponenter</legend>
-            <label><input type="checkbox" name="components" value="api" /> API</label>
-            <label><input type="checkbox" name="components" value="database" /> Database</label>
-            <label><input type="checkbox" name="components" value="storage" /> Dokumentlager</label>
-            <label><input type="checkbox" name="components" value="auth" /> Innlogging</label>
-            <label><input type="checkbox" name="components" value="peppol" /> EHF / Peppol</label>
-            <label><input type="checkbox" name="components" value="government" /> Altinn / Skatteetaten</label>
-            <label><input type="checkbox" name="components" value="ki" /> KI</label>
-          </fieldset>
-          <label class="field">
-            <span>Meldingstekst</span>
-            <textarea
-              name="body"
-              id="incident-body"
-              rows="3"
-              maxlength="4000"
-              placeholder="Kort og konkret forklaring til kundene …"
-              required
-            ></textarea>
-          </label>
-          <div class="incident-form-actions">
-            <button class="btn btn-primary btn-small" type="submit" id="incident-submit">
-              Publiser driftsmelding
-            </button>
-          </div>
-        </form>
-
-        <ul class="rows" id="status-incidents-list"></ul>
-        <div class="empty-box empty-box-compact" id="status-incidents-empty" hidden>
-          <Mascot pose="skjold" width={84} />
-          <p>Ingen driftsmeldinger publisert.</p>
-        </div>
-      </section>
+      <DriftStatusIncidents />
     </div>
   </div>
 </BaseLayout>
 
 <script>
-  import {
-    ApiError,
-    getOperatorStats,
-    listOperatorFeedback,
-    listServerErrors,
-    sendOperatorFeedbackEmail,
-    setOperatorFeedbackStatus,
-    setServerErrorStatus,
-    type OperatorCompanyHistoryPoint,
-    type OperatorFeedback,
-    type OperatorStats,
-    type OperatorTierStats,
-    type ServerErrorEntry,
-    type ServerErrorStatus,
-  } from '../lib/api';
-  import { renderChart } from '../lib/charts';
+  import { createDriftErrorsController } from '../components/drift/errors_controller';
+  import { createDriftFeedbackController } from '../components/drift/feedback_controller';
+  import { createDriftStatsController } from '../components/drift/stats_controller';
+  import { ApiError, listServerErrors } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
+  import { KEY_PROBLEMS, forgetKey, keepKey, keyProblem, storedKey } from '../lib/drift';
   import { createDriftKiController } from '../lib/drift_ki_controller';
   import { createDriftKiRunsController } from '../lib/drift_ki_runs_controller';
   import { createDriftStatusIncidentsController } from '../lib/drift_status_incidents';
-  import {
-    AGENT_WORK_LABELS,
-    ERROR_STATUS_LABELS,
-    KEY_PROBLEMS,
-    SOURCE_LABELS,
-    activityRows,
-    bugReportsResolutionSummary,
-    buildCompaniesOverTimeChart,
-    cancelingLabel,
-    companiesGrowthSummary,
-    companiesNote,
-    defaultThankYouMessage,
-    earlierFeedbackButtonLabel,
-    ehfReceivedNote,
-    ehfSentNote,
-    errorSourceLabel,
-    errorsResolutionSummary,
-    FEEDBACK_MAIL_MAX_LENGTH,
-    feedbackMailButtonLabel,
-    feedbackMailHint,
-    feedbackMailSentLabel,
-    feedbackTallyLabel,
-    forgetKey,
-    formatCount,
-    frameLine,
-    invoicesNote,
-    isFrontendError,
-    isSettledFeedback,
-    journalCommand,
-    keepKey,
-    keyProblem,
-    kiAnalysisRows,
-    kiWindowRows,
-    loginMethodRows,
-    loginMethodsMultiNote,
-    loginMethodsSummary,
-    loginMethodTotalRow,
-    matchesErrorSource,
-    moment,
-    openBankingRows,
-    openBankingSummary,
-    ownFrame,
-    paidTiersSummary,
-    sendsMailOnStatusChange,
-    sharePercent,
-    shortType,
-    splitFeedbackByDone,
-    storedKey,
-    tierCountLabel,
-    timesLabel,
-    type CompaniesChartMode,
-    type CompaniesChartRange,
-    type ErrorSourceFilter,
-  } from '../lib/drift';
-  import { createDriftScreenshotRegistry } from '../lib/drift_feedback_screenshot';
   import { isKiAvailable, loadFeatures } from '../lib/features';
-  import { KIND_LABELS, STATUS_LABELS, type FeedbackStatus } from '../lib/feedback';
-  import { t } from '../lib/i18n';
 
   const lock = el('#lock');
   const lockForm = el<HTMLFormElement>('#lock-form');
@@ -464,94 +104,8 @@ import '../styles/drift.css';
   const openButton = el<HTMLButtonElement>('#open');
   const board = el('#board');
 
-  const statsBody = el('#stats-body');
-  const statsStatus = el<HTMLParagraphElement>('#stats-status');
-  const companiesChartSlot = el('#stat-companies-chart');
-  const companiesChartMode = el<HTMLSelectElement>('#companies-chart-mode');
-  const companiesChartRange = el<HTMLSelectElement>('#companies-chart-range');
-  const tiersList = el<HTMLUListElement>('#stat-tiers');
-  const activityList = el<HTMLDListElement>('#stat-activity');
-  const openBankingCard = el('#stat-open-banking-card');
-  const openBankingSummaryEl = el('#stat-open-banking-summary');
-  const openBankingFactsList = el<HTMLDListElement>('#stat-open-banking-facts');
-  const loginMethodsBody = el<HTMLTableSectionElement>('#stat-login-methods');
-  const loginMethodsTotal = el<HTMLTableSectionElement>('#stat-login-methods-total');
-  const loginMethodsNote = el<HTMLParagraphElement>('#stat-login-note');
-  const kiWindowsBody = el<HTMLTableSectionElement>('#stat-ki-windows');
-  const kiFactsList = el<HTMLDListElement>('#stat-ki-facts');
-  const errorsFilter = el<HTMLSelectElement>('#errors-filter');
-  const errorsSource = el<HTMLSelectElement>('#errors-source');
-  const errorsResolution = el<HTMLParagraphElement>('#errors-resolution');
-  const errorsList = el<HTMLUListElement>('#errors');
-  const errorsStatus = el<HTMLParagraphElement>('#errors-status');
-  const feedbackFilter = el<HTMLSelectElement>('#feedback-filter');
-  const feedbackResolution = el<HTMLParagraphElement>('#feedback-resolution');
-  const feedbackList = el<HTMLUListElement>('#feedback');
-  const feedbackAllDone = el<HTMLParagraphElement>('#feedback-all-done');
-  const feedbackDoneWrap = el<HTMLDivElement>('#feedback-done-wrap');
-  const feedbackDoneToggle = el<HTMLButtonElement>('#feedback-done-toggle');
-  const feedbackDoneList = el<HTMLUListElement>('#feedback-done');
-  const feedbackStatus = el<HTMLParagraphElement>('#feedback-status');
-
   let key: string | null = storedKey();
-  let companyHistory: OperatorCompanyHistoryPoint[] = [];
-  let loadedErrors: ServerErrorEntry[] = [];
-  let loadedFeedback: OperatorFeedback[] = [];
-  let showDoneFeedback = false;
-  // Det som er skrevet til en avsender, per tilbakemelding, bare i fanens minne.
-  // En annen rad som skifter status, tegner listen på nytt, og da skal ikke en
-  // halvskrevet takk forsvinne. Serveren lagrer den aldri.
-  const feedbackDrafts = new Map<number, string>();
-
-  function node<K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    className: string,
-    text?: string,
-  ): HTMLElementTagNameMap[K] {
-    const made = document.createElement(tag);
-    if (className) made.className = className;
-    if (text !== undefined) made.textContent = text;
-    return made;
-  }
-
-  function line(label: string, value: string): HTMLParagraphElement {
-    const row = node('p', 'row-line');
-    row.append(node('span', 'label', `${label}: `), document.createTextNode(value));
-    return row;
-  }
-
-  // --- Nøkkelen ---------------------------------------------------------------------------
-
-  function locked(message = ''): void {
-    key = null;
-    companyHistory = [];
-    loadedErrors = [];
-    loadedFeedback = [];
-    showDoneFeedback = false;
-    feedbackDrafts.clear();
-    companiesChartSlot.replaceChildren();
-    openBankingFactsList.replaceChildren();
-    show(openBankingCard, false);
-    feedbackList.replaceChildren();
-    feedbackDoneList.replaceChildren();
-    screenshotRegistry.revokeAll();
-    errorsResolution.textContent = '';
-    show(errorsResolution, false);
-    feedbackResolution.textContent = '';
-    show(feedbackResolution, false);
-    show(feedbackAllDone, false);
-    show(feedbackDoneWrap, false);
-    show(feedbackDoneList, false);
-    kiController.reset();
-    kiRunsController.reset();
-    statusIncidentsController.reset();
-    forgetKey();
-    show(statsBody, false);
-    show(board, false);
-    show(lock, true);
-    setStatus(lockStatus, message);
-    keyInput.value = '';
-  }
+  let unlockSeq = 0;
 
   // 401 og 404 betyr det samme hvor de enn kommer: nøkkelen stemmer ikke, eller
   // siden er ikke slått på. Begge sender tilbake til låsen med beskjeden.
@@ -575,35 +129,89 @@ import '../styles/drift.css';
     setStatus(status, error instanceof ApiError ? error.message : fallback);
   }
 
-  const kiHost = { getKey: () => key, failed };
-  const kiController = createDriftKiController(kiHost);
-  const kiRunsController = createDriftKiRunsController(kiHost);
-  const statusIncidentsController = createDriftStatusIncidentsController(kiHost);
-  const screenshotRegistry = createDriftScreenshotRegistry();
+  const host = { getKey: () => key, failed };
+  const statsController = createDriftStatsController(host);
+  const errorsController = createDriftErrorsController(host, () => statsController.load());
+  const feedbackController = createDriftFeedbackController(
+    { ...host, refused },
+    () => statsController.load(),
+  );
+  const kiController = createDriftKiController(host);
+  const kiRunsController = createDriftKiRunsController(host);
+  const statusIncidentsController = createDriftStatusIncidentsController(host);
+
+  function clearBoardState(): void {
+    key = null;
+    unlockSeq += 1;
+    openButton.disabled = false;
+    openButton.textContent = 'Åpne';
+    statsController.reset();
+    errorsController.reset();
+    feedbackController.reset();
+    kiController.reset();
+    kiRunsController.reset();
+    statusIncidentsController.reset();
+    show(board, false);
+    show(lock, true);
+    keyInput.value = '';
+  }
+
+  function locked(message = ''): void {
+    clearBoardState();
+    forgetKey();
+    setStatus(lockStatus, message);
+  }
+
+  // Scrub in-memory key, unsent input, rendered feedback/emails, timers, and
+  // screenshot blob URLs before the page enters bfcache; sessionStorage stays
+  // intact until the tab closes or the operator presses «Lås».
+  window.addEventListener('pagehide', () => {
+    clearBoardState();
+    setStatus(lockStatus, '');
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    const saved = storedKey();
+    if (saved !== null) {
+      key = saved;
+      opened();
+    } else {
+      locked();
+    }
+  });
 
   lockForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (openButton.disabled) return;
     const problem = keyProblem(keyInput.value);
     if (problem !== null) {
       setStatus(lockStatus, KEY_PROBLEMS[problem]);
       return;
     }
     const candidate = keyInput.value.trim();
+    const seq = ++unlockSeq;
     openButton.disabled = true;
     openButton.textContent = 'Åpner …';
     setStatus(lockStatus, '');
     // Prøvd mot API-et før den huskes, så en feil nøkkel ikke blir liggende i fanen.
     void listServerErrors(candidate, 'open')
       .then(() => {
+        if (seq !== unlockSeq) return;
         key = candidate;
         keepKey(candidate);
         keyInput.value = '';
         opened();
       })
-      .catch((error: unknown) => failed(lockStatus, error, 'Fikk ikke kontakt med serveren.'))
+      .catch((error: unknown) => {
+        if (seq !== unlockSeq) return;
+        failed(lockStatus, error, 'Fikk ikke kontakt med serveren.');
+      })
       .finally(() => {
-        openButton.disabled = false;
-        openButton.textContent = 'Åpne';
+        if (seq === unlockSeq) {
+          openButton.disabled = false;
+          openButton.textContent = 'Åpne';
+        }
       });
   });
 
@@ -617,549 +225,18 @@ import '../styles/drift.css';
   }
 
   function loadAll(): void {
-    loadStats();
-    loadErrors();
-    loadFeedback();
+    statsController.load();
+    errorsController.load();
+    feedbackController.load();
     statusIncidentsController.load();
     void loadFeatures().then(() => {
+      if (key === null) return;
       if (isKiAvailable()) {
         kiController.loadCurrent();
         kiRunsController.loadCurrent();
       }
     });
   }
-
-  // --- Statistikk -------------------------------------------------------------------------
-
-  function tierRow(tier: OperatorTierStats, totalCompanies: number): HTMLLIElement {
-    const row = document.createElement('li');
-    const top = node('div', 'tier-top');
-    const nameWrap = node('span', 'tier-name-wrap');
-    nameWrap.append(node('span', 'tier-name', tier.name));
-    const canceling = cancelingLabel(tier.canceling);
-    if (canceling !== null) {
-      nameWrap.append(node('span', 'tier-canceling', canceling));
-    }
-    top.append(nameWrap, node('span', 'tier-count', tierCountLabel(tier, totalCompanies)));
-
-    const track = node('div', 'tier-track');
-    const fill = node('span', 'tier-fill');
-    fill.dataset.tier = tier.code;
-    fill.style.width = `${sharePercent(tier.companies, totalCompanies)}%`;
-    track.append(fill);
-
-    row.append(top, track);
-    return row;
-  }
-
-  function renderCompaniesChart(): void {
-    const mode = companiesChartMode.value as CompaniesChartMode;
-    const range = companiesChartRange.value as CompaniesChartRange;
-    const chart = buildCompaniesOverTimeChart(companyHistory, range, mode);
-    companiesChartSlot.replaceChildren(renderChart(chart));
-  }
-
-  function renderStats(stats: OperatorStats): void {
-    el('#stats-when').textContent = `Per ${moment(stats.generated_at)}`;
-    el('#stat-companies').textContent = formatCount(stats.companies.active);
-    el('#stat-companies-note').textContent = companiesNote(stats.companies);
-    el('#stat-invoices').textContent = formatCount(stats.invoices.issued);
-    el('#stat-invoices-note').textContent = invoicesNote(stats.invoices);
-    el('#stat-ehf-sent').textContent = formatCount(stats.ehf.sent);
-    el('#stat-ehf-sent-note').textContent = ehfSentNote(stats.ehf);
-    el('#stat-ehf-received').textContent = formatCount(stats.ehf.received);
-    el('#stat-ehf-received-note').textContent = ehfReceivedNote(stats.ehf);
-
-    companyHistory = stats.companies_over_time;
-    el('#stat-companies-growth').textContent = companiesGrowthSummary(companyHistory);
-
-    el('#stat-paid-summary').textContent = paidTiersSummary(stats.tiers, stats.companies.active);
-    tiersList.replaceChildren(...stats.tiers.map((tier) => tierRow(tier, stats.companies.active)));
-
-    activityList.replaceChildren(
-      ...activityRows(stats.activity).map((fact) => {
-        const pair = node('div', 'fact-row');
-        pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
-        return pair;
-      }),
-    );
-
-    if (stats.open_banking !== undefined) {
-      openBankingSummaryEl.textContent = openBankingSummary(stats.open_banking);
-      openBankingFactsList.replaceChildren(
-        ...openBankingRows(stats.open_banking).map((fact) => {
-          const pair = node('div', 'fact-row');
-          pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
-          return pair;
-        }),
-      );
-      show(openBankingCard, true);
-    } else {
-      openBankingFactsList.replaceChildren();
-      show(openBankingCard, false);
-    }
-
-    const lm = stats.login_methods;
-    el('#stat-login-summary').textContent = loginMethodsSummary(lm);
-    loginMethodsBody.replaceChildren(
-      ...loginMethodRows(lm).map((row) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          node('td', '', row.name),
-          node('td', 'num', row.confirmed),
-          node('td', 'num', row.unconfirmed),
-          node('td', 'num', row.total),
-          node('td', 'num', row.confirmedRate),
-        );
-        return tr;
-      }),
-    );
-    const totalRow = loginMethodTotalRow(lm);
-    const totalTr = document.createElement('tr');
-    totalTr.append(
-      node('td', '', totalRow.name),
-      node('td', 'num', totalRow.confirmed),
-      node('td', 'num', totalRow.unconfirmed),
-      node('td', 'num', totalRow.total),
-      node('td', 'num', totalRow.confirmedRate),
-    );
-    loginMethodsTotal.replaceChildren(totalTr);
-    const multiNote = loginMethodsMultiNote(lm);
-    loginMethodsNote.textContent = multiNote ?? '';
-    show(loginMethodsNote, multiNote !== null);
-
-    const ki = stats.ki_analyse;
-    el('#stat-ki-summary').textContent = `${formatCount(ki.last_30d.total)} siste 30 dager`;
-    kiWindowsBody.replaceChildren(
-      ...kiWindowRows(ki).map((win) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          node('td', '', win.period),
-          node('td', 'num', win.total),
-          node('td', '', win.kinds),
-          node('td', '', win.statuses),
-        );
-        return tr;
-      }),
-    );
-    kiFactsList.replaceChildren(
-      ...kiAnalysisRows(ki).map((fact) => {
-        const pair = node('div', 'fact-row');
-        pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
-        return pair;
-      }),
-    );
-    const errResNote = errorsResolutionSummary(stats.resolution);
-    errorsResolution.textContent = errResNote ?? '';
-    show(errorsResolution, errResNote !== null);
-    const bugResNote = bugReportsResolutionSummary(stats.resolution);
-    feedbackResolution.textContent = bugResNote ?? '';
-    show(feedbackResolution, bugResNote !== null);
-
-    show(statsBody, true);
-    renderCompaniesChart();
-  }
-
-  companiesChartMode.addEventListener('change', () => renderCompaniesChart());
-  companiesChartRange.addEventListener('change', () => renderCompaniesChart());
-
-  function loadStats(): void {
-    if (key === null) return;
-    void getOperatorStats(key)
-      .then((stats) => {
-        setStatus(statsStatus, '');
-        renderStats(stats);
-      })
-      .catch((error: unknown) => failed(statsStatus, error, 'Fikk ikke hentet statistikken.'));
-  }
-
-  // --- Feil i drift ---------------------------------------------------------------------
-
-  function errorRow(entry: ServerErrorEntry): HTMLLIElement {
-    const clientSide = isFrontendError(entry);
-    const row = document.createElement('li');
-    const head = node('div', 'row-head');
-    head.append(node('span', 'row-title', shortType(entry.exception)));
-    const sourceBadge = node('span', 'badge', errorSourceLabel(entry));
-    sourceBadge.dataset.source = clientSide ? 'client' : 'server';
-    const badge = node('span', 'badge', ERROR_STATUS_LABELS[entry.status]);
-    badge.dataset.tone = entry.status;
-    head.append(sourceBadge, badge);
-    const agentState = entry.agent_status?.state ?? 'idle';
-    if (entry.status === 'open') {
-      const agentBadge = node('span', 'badge', AGENT_WORK_LABELS[agentState]);
-      agentBadge.dataset.agent = agentState;
-      if (entry.agent_status?.note) agentBadge.title = entry.agent_status.note;
-      head.append(agentBadge);
-    }
-    head.append(node('span', 'badge', timesLabel(entry.count)));
-    head.append(node('span', 'row-when', `Sist ${moment(entry.last_seen_at)}`));
-    row.append(head);
-
-    if (entry.status === 'open' && agentState !== 'idle') {
-      const parts = [AGENT_WORK_LABELS[agentState]];
-      if (entry.agent_status?.updated_at) parts.push(`siden ${moment(entry.agent_status.updated_at)}`);
-      if (entry.agent_status?.note) parts.push(entry.agent_status.note);
-      row.append(line('Modellstatus', parts.join(' · ')));
-    }
-
-    row.append(
-      clientSide
-        ? line('Side', entry.route ?? 'Ukjent side')
-        : line('Rute', entry.route ?? 'I bakgrunnen, ikke en forespørsel'),
-    );
-    row.append(line('Logget', `${entry.logger}: ${entry.template}`));
-    const own = ownFrame(entry.frames);
-    if (own !== null) row.append(line('Der', frameLine(own)));
-    if (entry.exception !== null) row.append(line('Type', entry.exception));
-    if (entry.causes.length > 0) row.append(line('Utløst av', entry.causes.join(' ← ')));
-    row.append(line('Først', moment(entry.first_seen_at)));
-    if (entry.resolved_at !== null) row.append(line('Løst', moment(entry.resolved_at)));
-
-    if (entry.frames.length > 0) {
-      const details = document.createElement('details');
-      details.append(node('summary', '', `Hele sporet (${entry.frames.length})`));
-      const trace = entry.frames
-        .map((frame) => `${frameLine(frame)}${frame.code ? `\n    ${frame.code}` : ''}`)
-        .join('\n');
-      details.append(node('pre', '', trace));
-      row.append(details);
-    }
-
-    const actions = node('div', 'row-actions');
-    const rowStatus = node('p', 'status row-status');
-    rowStatus.hidden = true;
-    const next: ServerErrorStatus = entry.status === 'open' ? 'resolved' : 'open';
-    const toggle = node(
-      'button',
-      'btn btn-soft btn-small',
-      entry.status === 'open' ? 'Merk som løst' : 'Åpne igjen',
-    );
-    toggle.type = 'button';
-    toggle.addEventListener('click', () => {
-      if (key === null) return;
-      toggle.disabled = true;
-      void setServerErrorStatus(key, entry.number, next)
-        .then(() => {
-          loadErrors();
-          loadStats();
-        })
-        .catch((error: unknown) => {
-          toggle.disabled = false;
-          failed(rowStatus, error, 'Fikk ikke endret statusen.');
-        });
-    });
-    actions.append(toggle);
-    if (!clientSide) {
-      const journal = node('code', '', journalCommand(entry));
-      const copy = node('button', 'btn btn-ghost btn-small', 'Kopier');
-      copy.type = 'button';
-      copy.addEventListener('click', () => {
-        void navigator.clipboard.writeText(journal.textContent ?? '').then(
-          () => setStatus(rowStatus, 'Kopiert.', 'ok'),
-          // Utklippstavlen kan være sperret; kommandoen står der og kan markeres.
-          () => window.getSelection()?.selectAllChildren(journal),
-        );
-      });
-      actions.append(journal, copy);
-    }
-    row.append(actions, rowStatus);
-    return row;
-  }
-
-  function renderErrors(): void {
-    const source = errorsSource.value as ErrorSourceFilter;
-    const visible = loadedErrors.filter((entry) => matchesErrorSource(entry, source));
-    errorsList.replaceChildren(...visible.map(errorRow));
-    el('#errors-tally').textContent = `(${visible.length})`;
-    show(el('#errors-empty'), visible.length === 0);
-  }
-
-  function loadErrors(): void {
-    if (key === null) return;
-    const status = errorsFilter.value as ServerErrorStatus | 'all';
-    void listServerErrors(key, status)
-      .then((entries) => {
-        setStatus(errorsStatus, '');
-        loadedErrors = entries;
-        renderErrors();
-      })
-      .catch((error: unknown) => failed(errorsStatus, error, 'Fikk ikke hentet feilene.'));
-  }
-
-  errorsFilter.addEventListener('change', () => loadErrors());
-  errorsSource.addEventListener('change', () => renderErrors());
-
-  // --- Tilbakemeldinger -------------------------------------------------------------------
-
-  function feedbackRow(item: OperatorFeedback): HTMLLIElement {
-    const row = document.createElement('li');
-    const head = node('div', 'row-head');
-    head.append(node('span', 'row-title', `#${item.number} ${KIND_LABELS[item.kind]}`));
-    const from =
-      item.source === 'agent' && item.agent_name
-        ? `${SOURCE_LABELS.agent}: ${item.agent_name}`
-        : SOURCE_LABELS[item.source];
-    head.append(node('span', 'badge', from));
-    if (item.has_screenshot) {
-      head.append(node('span', 'badge', t('Skjermbilde', 'Screenshot')));
-    }
-    head.append(node('span', 'row-when', `Sendt ${moment(item.created_at)}`));
-    row.append(head);
-
-    // Skrevet av en fremmed: textContent, aldri markering.
-    row.append(node('p', 'quote', item.text));
-    if (item.page !== null) row.append(line('Side', item.page));
-    if (item.contact_email !== null) row.append(line('Kontakt', item.contact_email));
-    if (item.reply !== null) row.append(line('Svar', item.reply));
-    if (item.resolved_at !== null) row.append(line('Løst', moment(item.resolved_at)));
-    if (item.has_screenshot) {
-      row.append(
-        screenshotRegistry.buildBox({
-          itemNumber: item.number,
-          getKey: () => key,
-          onAuthError: refused,
-        }),
-      );
-    }
-
-    const actions = node('div', 'row-actions');
-    const label = node('label', 'filter');
-    label.append(node('span', '', 'Status'));
-    const select = document.createElement('select');
-    for (const [value, text] of Object.entries(STATUS_LABELS)) {
-      const option = node('option', '', text);
-      option.value = value;
-      option.selected = value === item.status;
-      select.append(option);
-    }
-    label.append(select);
-    const rowStatus = node('p', 'status row-status');
-    rowStatus.setAttribute('role', 'status');
-    rowStatus.hidden = true;
-    const mail =
-      item.contact_email !== null
-        ? feedbackMailBox(item, item.contact_email, select, rowStatus)
-        : null;
-    if (mail !== null) row.append(mail.box);
-    select.addEventListener('change', () => {
-      if (key === null) return;
-      // «Ferdig» med en melding skrevet sender den (eierens ønske); uten
-      // melding endres bare statusen.
-      if (mail !== null && sendsMailOnStatusChange(select.value, mail.draft())) {
-        mail.send(true);
-        return;
-      }
-      const previousStatus = item.status;
-      select.disabled = true;
-      void setOperatorFeedbackStatus(key, item.number, select.value as FeedbackStatus)
-        .then((changed) => {
-          item.status = changed.status;
-          item.changed_at = changed.changed_at;
-          item.resolved_at = changed.resolved_at;
-          loadStats();
-          if ((previousStatus === 'done') !== (changed.status === 'done')) {
-            renderFeedback();
-            return;
-          }
-          setStatus(rowStatus, 'Lagret.', 'ok');
-        })
-        .catch((error: unknown) => {
-          select.value = item.status;
-          failed(rowStatus, error, 'Fikk ikke endret statusen.');
-        })
-        .finally(() => {
-          select.disabled = false;
-        });
-    });
-    actions.append(label);
-    if (item.contact_email !== null) {
-      const email = item.contact_email;
-      const copyEmail = node('button', 'btn btn-ghost btn-small', 'Kopier e-post');
-      copyEmail.type = 'button';
-      copyEmail.addEventListener('click', () => {
-        void navigator.clipboard.writeText(email).then(
-          () => setStatus(rowStatus, 'E-postadressen er kopiert.', 'ok'),
-          () => setStatus(rowStatus, 'Klarte ikke å kopiere e-postadressen.'),
-        );
-      });
-      actions.append(copyEmail);
-    }
-    actions.append(rowStatus);
-    row.append(actions);
-    return row;
-  }
-
-  interface FeedbackMailBox {
-    box: HTMLDetailsElement;
-    draft: () => string;
-    send: (markDone: boolean) => void;
-  }
-
-  // En takk til avsenderen. Bare avsenderens egen adresse kan nås, teksten
-  // sendes og lagres ikke, og uten tekst sendes ingenting (docs/feedback.md).
-  function feedbackMailBox(
-    item: OperatorFeedback,
-    email: string,
-    select: HTMLSelectElement,
-    rowStatus: HTMLParagraphElement,
-  ): FeedbackMailBox {
-    const box = node('details', 'mail-box');
-    // Åpen for det som venter, lukket for det som er avgjort: en takk sendes
-    // som regel idet saken lukkes.
-    box.open = !isSettledFeedback(item.status);
-    box.append(node('summary', '', 'E-post til avsenderen'));
-
-    const text = node('textarea', 'mail-text');
-    text.rows = 4;
-    text.maxLength = FEEDBACK_MAIL_MAX_LENGTH;
-    text.placeholder = 'Skriv en kort melding …';
-    text.setAttribute('aria-label', 'Melding til avsenderen');
-    text.value = feedbackDrafts.get(item.number) ?? '';
-    const hint = node('p', 'mail-hint', feedbackMailHint(email, item.status));
-    hint.id = `feedback-mail-hint-${item.number}`;
-    text.setAttribute('aria-describedby', hint.id);
-
-    const fill = node('button', 'btn btn-ghost btn-small', 'Fyll inn takkemelding');
-    fill.type = 'button';
-    const sendButton = node('button', 'btn btn-primary btn-small', feedbackMailButtonLabel(item.status));
-    sendButton.type = 'button';
-    const buttons = node('div', 'mail-actions');
-    buttons.append(fill, sendButton);
-    box.append(text, hint, buttons);
-
-    // Utfyllingen skriver aldri over det som står der: det finnes ingen angre.
-    let sending = false;
-    const sync = (): void => {
-      text.readOnly = sending;
-      sendButton.disabled = sending;
-      fill.disabled = sending || text.value.trim() !== '';
-      sendButton.textContent = sending ? 'Sender …' : feedbackMailButtonLabel(item.status);
-      hint.textContent = feedbackMailHint(email, item.status);
-    };
-    const remember = (): void => {
-      if (text.value === '') feedbackDrafts.delete(item.number);
-      else feedbackDrafts.set(item.number, text.value);
-    };
-    sync();
-
-    text.addEventListener('input', () => {
-      remember();
-      sync();
-    });
-    fill.addEventListener('click', () => {
-      text.value = defaultThankYouMessage(item.kind);
-      remember();
-      sync();
-      text.focus();
-    });
-
-    function send(markDone: boolean): void {
-      if (key === null || sending) return;
-      if (text.value.trim() === '') {
-        select.value = item.status;
-        setStatus(rowStatus, 'Skriv en melding før du sender e-post.');
-        text.focus();
-        return;
-      }
-      const wasDone = item.status === 'done';
-      sending = true;
-      select.disabled = true;
-      sync();
-      setStatus(rowStatus, '');
-      setStatus(feedbackStatus, '');
-      void sendOperatorFeedbackEmail(key, item.number, text.value, markDone)
-        .then((result) => {
-          sending = false;
-          select.disabled = false;
-          item.status = result.feedback.status;
-          item.changed_at = result.feedback.changed_at;
-          item.resolved_at = result.feedback.resolved_at;
-          select.value = item.status;
-          if (!result.email_sent) {
-            sync();
-            setStatus(rowStatus, result.error ?? 'Fikk ikke sendt e-posten.');
-            return;
-          }
-          text.value = '';
-          remember();
-          const nowDone = item.status === 'done';
-          if (wasDone !== nowDone) loadStats();
-          const message = feedbackMailSentLabel(item.number, email, result.sender, nowDone && !wasDone);
-          // En sak som ble ferdig, flytter ned til de tidligere, som når
-          // statusen endres for hånd. Da står beskjeden over listen.
-          if (wasDone !== nowDone) {
-            renderFeedback();
-            setStatus(feedbackStatus, message, 'ok');
-            return;
-          }
-          sync();
-          setStatus(rowStatus, message, 'ok');
-        })
-        .catch((error: unknown) => {
-          sending = false;
-          select.disabled = false;
-          select.value = item.status;
-          sync();
-          failed(rowStatus, error, 'Fikk ikke sendt e-posten.');
-        });
-    }
-
-    sendButton.addEventListener('click', () => send(!isSettledFeedback(item.status)));
-    return { box, draft: () => text.value, send };
-  }
-
-  function syncDoneFeedbackVisibility(doneCount: number): void {
-    feedbackDoneToggle.textContent = earlierFeedbackButtonLabel(doneCount, showDoneFeedback);
-    feedbackDoneToggle.setAttribute('aria-expanded', String(showDoneFeedback));
-    show(feedbackDoneList, showDoneFeedback && doneCount > 0);
-  }
-
-  function renderFeedback(): void {
-    screenshotRegistry.revokeAll();
-    const filter = feedbackFilter.value as FeedbackStatus | 'all';
-    const { active, done } = splitFeedbackByDone(loadedFeedback, filter);
-    feedbackList.replaceChildren(...active.map(feedbackRow));
-    show(feedbackList, active.length > 0);
-    el('#feedback-tally').textContent = feedbackTallyLabel(active.length, done.length);
-    show(feedbackAllDone, active.length === 0 && done.length > 0);
-    show(el('#feedback-empty'), active.length === 0 && done.length === 0);
-
-    if (done.length > 0) {
-      feedbackDoneList.replaceChildren(...done.map(feedbackRow));
-      show(feedbackDoneWrap, true);
-      syncDoneFeedbackVisibility(done.length);
-    } else {
-      showDoneFeedback = false;
-      feedbackDoneList.replaceChildren();
-      feedbackDoneToggle.setAttribute('aria-expanded', 'false');
-      show(feedbackDoneWrap, false);
-      show(feedbackDoneList, false);
-    }
-  }
-
-  function loadFeedback(): void {
-    if (key === null) return;
-    const status = feedbackFilter.value as FeedbackStatus | 'all';
-    void listOperatorFeedback(key, status)
-      .then((items) => {
-        setStatus(feedbackStatus, '');
-        loadedFeedback = items;
-        renderFeedback();
-      })
-      .catch((error: unknown) => failed(feedbackStatus, error, 'Fikk ikke hentet tilbakemeldingene.'));
-  }
-
-  feedbackFilter.addEventListener('change', () => {
-    showDoneFeedback = false;
-    loadFeedback();
-  });
-
-  feedbackDoneToggle.addEventListener('click', () => {
-    showDoneFeedback = !showDoneFeedback;
-    const { done } = splitFeedbackByDone(loadedFeedback, feedbackFilter.value);
-    syncDoneFeedbackVisibility(done.length);
-  });
 
   if (key !== null) opened();
 </script>

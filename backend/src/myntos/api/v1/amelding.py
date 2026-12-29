@@ -60,7 +60,9 @@ from myntos.integrations.skatteetaten.amelding import MAX_A07_FILE_BYTES
 
 from .amelding_helpers import (
     _FILED_ON_DATE_ERROR,
+    PgIdPath,
     _a07_import_response,
+    _capture_post_io_caller,
     _parse_month,
     _parse_year,
     _reconciliation_response,
@@ -297,6 +299,7 @@ async def submit_amelding(
         year=_parse_year(payload.year),
         month=_parse_month(payload.month),
         user_id=user.id,
+        caller_access=_capture_post_io_caller(context),
     )
     return _submission_response(row)
 
@@ -366,7 +369,7 @@ async def record_amelding_filed_elsewhere(
     openapi_extra=key_write("angre merking av a-melding som sendt fra et annet program"),
 )
 async def withdraw_amelding_filed_elsewhere(
-    amelding_id: int,
+    amelding_id: PgIdPath,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -404,7 +407,7 @@ async def withdraw_amelding_filed_elsewhere(
 
 @router.get("/companies/{company_id}/amelding/innsendinger/{amelding_id}", openapi_extra=KEY_READ)
 async def get_amelding_submission(
-    amelding_id: int, context: CurrentCompany, db: DbSession
+    amelding_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> AmeldingSubmissionResponse:
     """Read one stored A-melding submission, its A03 feedback, and payment details.
 
@@ -420,7 +423,7 @@ async def get_amelding_submission(
     openapi_extra=key_send("hente tilbakemelding (A03) fra Skatteetaten for a-melding"),
 )
 async def poll_amelding_a03(
-    amelding_id: int,
+    amelding_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -438,14 +441,18 @@ async def poll_amelding_a03(
         context.company, feature="Henting av tilbakemelding (A03) fra Skatteetaten"
     )
     row = await service.poll_a03_feedback(
-        db, storage, company=context.company, amelding_id=amelding_id
+        db,
+        storage,
+        company=context.company,
+        amelding_id=amelding_id,
+        caller_access=_capture_post_io_caller(context),
     )
     return _submission_response(row)
 
 
 @router.get("/companies/{company_id}/amelding/innsendinger/{amelding_id}/xml")
 async def download_submission_xml(
-    amelding_id: int,
+    amelding_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -457,7 +464,11 @@ async def download_submission_xml(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     xml_bytes, filename = await service.get_submission_xml(
-        db, storage, company=context.company, amelding_id=amelding_id
+        db,
+        storage,
+        company=context.company,
+        amelding_id=amelding_id,
+        caller_access=_capture_post_io_caller(context, human_only=True),
     )
     return file_response(
         xml_bytes,
@@ -522,6 +533,7 @@ async def fetch_a07_reconciliation(
         month_from=_parse_month(payload.month_from),
         month_to=_parse_month(payload.month_to),
         user_id=user.id,
+        caller_access=_capture_post_io_caller(context),
     )
     return _reconciliation_response(result, row, synced_external_count=len(synced))
 
@@ -568,6 +580,7 @@ async def import_a07_from_skatteetaten(
         import_ytd_payroll=payload.import_ytd_payroll,
         dry_run=payload.dry_run,
         user_id=user.id,
+        caller_access=_capture_post_io_caller(context),
     )
     return _a07_import_response(result)
 
@@ -620,6 +633,7 @@ async def import_a07_from_file(
         import_ytd_payroll=import_ytd_payroll,
         dry_run=dry_run,
         user_id=user.id,
+        caller_access=_capture_post_io_caller(context),
     )
     return _a07_import_response(result)
 
@@ -666,7 +680,7 @@ async def list_sammenstilling(
     openapi_extra=KEY_READ,
 )
 async def download_sammenstilling_pdf(
-    employee_id: int,
+    employee_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     year: Annotated[int, Query(ge=2020, le=2100)],

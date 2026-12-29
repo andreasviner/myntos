@@ -100,7 +100,7 @@ class PeriodLockOverview:
     events: list[PeriodLockEventView]
 
 
-def _validate_ym(year: int, month: int) -> None:
+def validate_year_month(year: int, month: int) -> None:
     if not 2000 <= year <= 2100:
         raise InvalidPeriodMonthError(f"året {year} er utenfor gyldig område (2000-2100)")
     if not 1 <= month <= 12:
@@ -153,6 +153,8 @@ async def check_date_postable_readonly(db: AsyncSession, company: Company, on: d
             f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
             "det går ikke an å føre etter det"
         )
+    if on.year > 2100:
+        return f"regnskapsåret {on.year} er utenfor gyldig område (til og med 2100)"
     existing = await db.scalar(
         select(FinancialYear).where(
             FinancialYear.company_id == company.id,
@@ -215,16 +217,18 @@ async def _lock_one_month(
 ) -> tuple[PeriodLock, bool]:
     """Lock ``(year, month)`` if not already locked. Returns ``(row, changed)``."""
     row = await db.scalar(
-        select(PeriodLock).where(
+        select(PeriodLock)
+        .where(
             PeriodLock.company_id == company.id,
             PeriodLock.year == year,
             PeriodLock.month == month,
         )
+        .execution_options(populate_existing=True)
     )
     if row is not None and row.is_locked:
         return row, False
 
-    cleaned_note = (note or "").strip()[:MAX_REASON_LENGTH] or None
+    cleaned_note = (note or "").replace("\x00", "").strip()[:MAX_REASON_LENGTH] or None
     if row is None:
         row = PeriodLock(
             company_id=company.id,
@@ -269,7 +273,7 @@ async def lock_month(
     note: str | None = None,
 ) -> PeriodLock:
     """Lock a single calendar month of an open financial year."""
-    _validate_ym(year, month)
+    validate_year_month(year, month)
     await _require_open_financial_year(db, company, year)
     row, changed = await _lock_one_month(
         db, company=company, year=year, month=month, user_id=user_id, note=note, now=utc_now()
@@ -294,7 +298,7 @@ async def lock_up_to(
     months already locked are kept untouched (no duplicate lock events), and
     every open month in ``1..through_month`` is locked with one timestamp.
     """
-    _validate_ym(year, through_month)
+    validate_year_month(year, through_month)
     await _require_open_financial_year(db, company, year)
     now = utc_now()
     locked_now: list[PeriodLock] = []
@@ -321,20 +325,22 @@ async def unlock_month(
     user_id: int | None = None,
 ) -> PeriodLock:
     """Unlock a locked month and record the mandatory written reason."""
-    _validate_ym(year, month)
+    validate_year_month(year, month)
     await _require_open_financial_year(db, company, year)
-    cleaned = reason.strip()
+    cleaned = reason.replace("\x00", "").strip()
     if not cleaned:
         raise UnlockReasonRequiredError(
             "opplåsing av en låst periode krever en skriftlig begrunnelse som lagres i loggen"
         )
     cleaned = cleaned[:MAX_REASON_LENGTH]
     row = await db.scalar(
-        select(PeriodLock).where(
+        select(PeriodLock)
+        .where(
             PeriodLock.company_id == company.id,
             PeriodLock.year == year,
             PeriodLock.month == month,
         )
+        .execution_options(populate_existing=True)
     )
     if row is None or not row.is_locked:
         raise PeriodLockConflictError(f"perioden {_period_key(year, month)} er ikke låst")
@@ -374,7 +380,7 @@ async def overview(
     if year is None:
         chosen_year = available_years[0] if available_years else (fallback_year or utc_now().year)
     else:
-        _validate_ym(year, 1)
+        validate_year_month(year, 1)
         chosen_year = year
 
     fy_by_year = {fy.year: fy for fy in years}

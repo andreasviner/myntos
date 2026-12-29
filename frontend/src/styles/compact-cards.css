@@ -55,6 +55,45 @@
   border: 1px solid var(--accent-line);
 }
 
+.compact-badge--muted {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+.compact-badge--ok {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+.compact-badge--warn {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border-color: var(--gold-line);
+}
+
+.compact-card__amount-stack {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+
+.compact-card__amount-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.08rem;
+}
+
+.compact-card__done-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 /* Card header: avatar/monogram + counterparty + subtitle | right-aligned total. */
 .compact-card__head {
   display: flex;

@@ -25,22 +25,28 @@ import {
   type AutoPurringPreview,
   type CustomerGroup,
   type InkassoExportBundle,
-  type MassInvoiceLineInput,
+  type ShareDocumentKind,
 } from './api_portal';
-import { normaliseAmount } from './amount';
+import { refreshAfterWrite } from './async_guards';
 import { currentCompany, loadCompanies } from './company';
-import { clearStatus, el, setStatus, show } from './dom';
-import { isoDate, kroner } from './format';
+import { clearStatus, el, setInputsDisabled, setStatus, show, triggerBlobDownload } from './dom';
 import { t } from './i18n';
 import {
+  createMassLineRowElement,
   describeMassGroupBuyerStatus,
   formatMassInvoiceResultMessage,
   formatMemberClassificationSuffix,
+  formatRunAutoPurringResult,
   parseMassBuyerTypeSelect,
+  parseMassInvoiceLines,
+  parsePaymentTermsDays,
+  renderDuePreviewRows,
   renderInkassoBundleIntoDom,
+  sanitizeDownloadFilename,
+  tabFromMassefaktureringHash,
 } from './massefakturering_page';
 import { createPortalTabController } from './massefakturering_portal';
-import { reminderKindLabel, validateAutoPurringDays } from './portal';
+import { validateAutoPurringDays } from './portal';
 import { canInCompany, loadSession, redirectToLogin } from './session';
 
 export function mountMassefaktureringPage(): void {
@@ -57,9 +63,18 @@ export function mountMassefaktureringPage(): void {
   let quotes: QuoteResponse[] = [];
   let duePreview: AutoPurringPreview | null = null;
   let lastInkassoBundle: InkassoExportBundle | null = null;
+  let groupsReloadSeq = 0;
+  let duePreviewSeq = 0;
+  let inkassoSeq = 0;
 
   function mayWrite(): boolean {
     return canInCompany(activeCompany, 'invoices:write');
+  }
+
+  function mayWriteForKind(kind: ShareDocumentKind): boolean {
+    return kind === 'tilbud'
+      ? canInCompany(activeCompany, 'quotes:write')
+      : canInCompany(activeCompany, 'invoices:write');
   }
 
   function mayManagePurreplan(): boolean {
@@ -67,14 +82,7 @@ export function mountMassefaktureringPage(): void {
   }
 
   function triggerDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    triggerBlobDownload(blob, sanitizeDownloadFilename(filename, 'nedlasting'));
   }
 
   // --- Fanestyring ---
@@ -85,21 +93,43 @@ export function mountMassefaktureringPage(): void {
     utsendelse: el('#panel-utsendelse'),
   };
 
-  function selectTab(name: string): void {
+  function selectTab(name: string, moveFocus = false): void {
     for (const btn of tabButtons) {
-      btn.setAttribute('aria-selected', String(btn.dataset.portalTab === name));
+      const selected = btn.dataset.portalTab === name;
+      btn.setAttribute('aria-selected', String(selected));
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && moveFocus) btn.focus();
     }
     for (const [key, panel] of Object.entries(tabPanels)) {
       show(panel, key === name);
     }
   }
 
-  for (const btn of tabButtons) {
+  for (let i = 0; i < tabButtons.length; i += 1) {
+    const btn = tabButtons[i];
     btn.addEventListener('click', () => {
       const target = btn.dataset.portalTab;
       if (target) selectTab(target);
     });
+    btn.addEventListener('keydown', (event) => {
+      let nextIdx: number | null = null;
+      if (event.key === 'ArrowRight') nextIdx = (i + 1) % tabButtons.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (i - 1 + tabButtons.length) % tabButtons.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = tabButtons.length - 1;
+      if (nextIdx === null) return;
+      event.preventDefault();
+      const target = tabButtons[nextIdx]?.dataset.portalTab;
+      if (target) selectTab(target, true);
+    });
   }
+
+  const applyHashTab = (): void => {
+    const hashed = tabFromMassefaktureringHash(window.location.hash);
+    if (hashed !== null) selectTab(hashed);
+  };
+  applyHashTab();
+  window.addEventListener('hashchange', applyHashTab);
 
   // --- Fane 1: Kundegrupper og massefakturering ---
   const groupsListEl = el('#groups-list');
@@ -125,67 +155,17 @@ export function mountMassefaktureringPage(): void {
   massBuyerTypeSelect.addEventListener('change', syncMassGroupBuyerNote);
 
   function addMassLineRow(): void {
-    const row = document.createElement('div');
-    row.className = 'mass-line-row';
-
-    const desc = document.createElement('input');
-    desc.type = 'text';
-    desc.placeholder = 'Beskrivelse, f.eks. Årskontingent 2026';
-    desc.dataset.field = 'description';
-    desc.maxLength = 500;
-
-    const qty = document.createElement('input');
-    qty.type = 'text';
-    qty.value = '1';
-    qty.placeholder = 'Antall';
-    qty.dataset.field = 'quantity';
-
-    const price = document.createElement('input');
-    price.type = 'text';
-    price.placeholder = 'Pris eks. mva';
-    price.dataset.field = 'unit_price';
-
-    const taxSelect = document.createElement('select');
-    taxSelect.dataset.field = 'tax_code';
     const rawOptions = catalogue?.tax_options ?? [
-      {
-        tax_code: '3',
-        label: '25 % (alminnelig sats)',
-        income_account: '3000',
-        note: '',
-        rate_percent: '25',
-      },
-      {
-        tax_code: '0',
-        label: 'Ikke mva-registrert',
-        income_account: '3100',
-        note: '',
-        rate_percent: '0',
-      },
+      { tax_code: '3', label: '25 % (alminnelig sats)' },
+      { tax_code: '0', label: 'Ikke mva-registrert' },
     ];
-    const options =
-      activeCompany && !activeCompany.vat_registered
-        ? rawOptions.filter((opt) => opt.tax_code === '0')
-        : rawOptions;
-    for (const opt of options) {
-      const optionEl = document.createElement('option');
-      optionEl.value = opt.tax_code;
-      optionEl.textContent = `${opt.tax_code}: ${opt.label}`;
-      if (activeCompany && !activeCompany.vat_registered && opt.tax_code === '0') {
-        optionEl.selected = true;
-      }
-      taxSelect.append(optionEl);
-    }
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = 'Fjern';
-    removeBtn.addEventListener('click', () => {
-      if (massLinesContainer.children.length > 1) row.remove();
-    });
-
-    row.append(desc, qty, price, taxSelect, removeBtn);
+    const row = createMassLineRowElement(
+      rawOptions,
+      activeCompany?.vat_registered ?? true,
+      (targetRow) => {
+        if (massLinesContainer.children.length > 1) targetRow.remove();
+      },
+    );
     massLinesContainer.append(row);
   }
 
@@ -223,6 +203,7 @@ export function mountMassefaktureringPage(): void {
       const headText = document.createElement('div');
       const h3 = document.createElement('h3');
       h3.className = 'group-title';
+      h3.setAttribute('data-no-translate', '');
       h3.textContent = group.name;
       const meta = document.createElement('p');
       meta.className = 'group-meta';
@@ -236,7 +217,7 @@ export function mountMassefaktureringPage(): void {
         delBtn.className = 'btn btn-ghost btn-small';
         delBtn.textContent = 'Slett gruppe';
         delBtn.addEventListener('click', () => {
-          if (!activeCompany) return;
+          if (!activeCompany || delBtn.disabled) return;
           if (
             !window.confirm(
               t(
@@ -250,7 +231,16 @@ export function mountMassefaktureringPage(): void {
           delBtn.disabled = true;
           clearStatus(groupsListStatus);
           void deleteCustomerGroup(activeCompany.id, group.id)
-            .then(() => reloadGroups())
+            .then(() =>
+              refreshAfterWrite(
+                reloadGroups,
+                groupsListStatus,
+                t(
+                  `Kundegruppen «${group.name}» er slettet.`,
+                  `Customer group "${group.name}" deleted.`,
+                ),
+              ),
+            )
             .catch((error: unknown) => {
               setStatus(
                 groupsListStatus,
@@ -275,8 +265,15 @@ export function mountMassefaktureringPage(): void {
           const chip = document.createElement('span');
           chip.className = 'member-chip';
           const nameSpan = document.createElement('span');
-          nameSpan.textContent = `${member.name}${formatMemberClassificationSuffix(member)}`;
+          nameSpan.setAttribute('data-no-translate', '');
+          nameSpan.textContent = member.name;
           chip.append(nameSpan);
+          const suffix = formatMemberClassificationSuffix(member);
+          if (suffix !== '') {
+            const suffixSpan = document.createElement('span');
+            suffixSpan.textContent = suffix;
+            chip.append(suffixSpan);
+          }
           if (writable) {
             const rm = document.createElement('button');
             rm.type = 'button';
@@ -285,11 +282,20 @@ export function mountMassefaktureringPage(): void {
             rm.setAttribute('aria-label', `Fjern ${member.name} fra ${group.name}`);
             rm.textContent = '×';
             rm.addEventListener('click', () => {
-              if (!activeCompany) return;
+              if (!activeCompany || rm.disabled) return;
               rm.disabled = true;
               clearStatus(groupsListStatus);
               void removeCustomerGroupMember(activeCompany.id, group.id, member.party_id)
-                .then(() => reloadGroups())
+                .then(() =>
+                  refreshAfterWrite(
+                    reloadGroups,
+                    groupsListStatus,
+                    t(
+                      `Fjernet ${member.name} fra «${group.name}».`,
+                      `Removed ${member.name} from "${group.name}".`,
+                    ),
+                  ),
+                )
                 .catch((error: unknown) => {
                   setStatus(
                     groupsListStatus,
@@ -312,9 +318,11 @@ export function mountMassefaktureringPage(): void {
           const addRow = document.createElement('div');
           addRow.className = 'member-add-row';
           const select = document.createElement('select');
+          select.setAttribute('aria-label', t('Velg kunde å legge til', 'Choose customer to add'));
           for (const cust of available) {
             const opt = document.createElement('option');
             opt.value = String(cust.id);
+            opt.setAttribute('data-no-translate', '');
             opt.textContent = cust.orgnr ? `${cust.name} (${cust.orgnr})` : cust.name;
             select.append(opt);
           }
@@ -323,16 +331,24 @@ export function mountMassefaktureringPage(): void {
           addBtn.className = 'btn btn-ghost btn-small';
           addBtn.textContent = 'Legg til';
           addBtn.addEventListener('click', () => {
-            if (!activeCompany || !select.value) return;
+            if (!activeCompany || !select.value || addBtn.disabled) return;
             addBtn.disabled = true;
             clearStatus(groupsListStatus);
             void addCustomerGroupMembers(activeCompany.id, group.id, [Number(select.value)])
-              .then(() => reloadGroups())
+              .then(() =>
+                refreshAfterWrite(
+                  reloadGroups,
+                  groupsListStatus,
+                  t('Kunden er lagt til i gruppen.', 'Customer added to the group.'),
+                ),
+              )
               .catch((error: unknown) => {
                 setStatus(
                   groupsListStatus,
                   error instanceof ApiError ? error.message : 'Kunne ikke legge til kunden.',
                 );
+              })
+              .finally(() => {
                 addBtn.disabled = false;
               });
           });
@@ -348,7 +364,11 @@ export function mountMassefaktureringPage(): void {
 
   async function reloadGroups(): Promise<void> {
     if (!activeCompany) return;
-    groups = await listCustomerGroups(activeCompany.id);
+    const seq = ++groupsReloadSeq;
+    const companyId = activeCompany.id;
+    const fetched = await listCustomerGroups(companyId);
+    if (seq !== groupsReloadSeq || activeCompany?.id !== companyId) return;
+    groups = fetched;
     renderGroups();
   }
 
@@ -357,17 +377,24 @@ export function mountMassefaktureringPage(): void {
   const createGroupForm = el<HTMLFormElement>('#create-group-form');
   createGroupForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!activeCompany || !mayWrite()) return;
-    const statusNode = el('#group-form-status');
     const submitBtn = el<HTMLButtonElement>('#create-group-btn');
+    if (!activeCompany || !mayWrite() || submitBtn.disabled) return;
+    const statusNode = el('#group-form-status');
     clearStatus(statusNode);
 
     const fd = new FormData(createGroupForm);
     const name = String(fd.get('name') ?? '').trim();
     const description = String(fd.get('description') ?? '').trim() || null;
-    const terms = Number(fd.get('default_payment_terms_days') ?? 14);
     if (!name) {
       setStatus(statusNode, 'Skriv inn et gruppenavn.');
+      return;
+    }
+    const parsedTerms = parsePaymentTermsDays(
+      String(fd.get('default_payment_terms_days') ?? ''),
+      14,
+    );
+    if (!parsedTerms.ok) {
+      setStatus(statusNode, parsedTerms.error);
       return;
     }
 
@@ -375,12 +402,11 @@ export function mountMassefaktureringPage(): void {
     void createCustomerGroup(activeCompany.id, {
       name,
       description,
-      default_payment_terms_days: Number.isFinite(terms) ? terms : 14,
+      default_payment_terms_days: parsedTerms.value,
     })
-      .then(async () => {
+      .then(() => {
         createGroupForm.reset();
-        setStatus(statusNode, `Kundegruppen «${name}» er opprettet.`, 'ok');
-        await reloadGroups();
+        return refreshAfterWrite(reloadGroups, statusNode, `Kundegruppen «${name}» er opprettet.`);
       })
       .catch((error: unknown) => {
         setStatus(
@@ -396,9 +422,9 @@ export function mountMassefaktureringPage(): void {
   const massForm = el<HTMLFormElement>('#mass-invoice-form');
   massForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!activeCompany || !mayWrite()) return;
-    const statusNode = el('#mass-status');
     const submitBtn = el<HTMLButtonElement>('#mass-submit-btn');
+    if (!activeCompany || !mayWrite() || submitBtn.disabled) return;
+    const statusNode = el('#mass-status');
     clearStatus(statusNode);
     show(el('#mass-result-banner'), false);
 
@@ -408,36 +434,30 @@ export function mountMassefaktureringPage(): void {
       return;
     }
 
-    const lines: MassInvoiceLineInput[] = [];
-    for (const row of Array.from(massLinesContainer.querySelectorAll<HTMLElement>('.mass-line-row'))) {
-      const desc =
-        row.querySelector<HTMLInputElement>('[data-field="description"]')?.value.trim() ?? '';
-      const qtyRaw = row.querySelector<HTMLInputElement>('[data-field="quantity"]')?.value ?? '';
-      const priceRaw =
-        row.querySelector<HTMLInputElement>('[data-field="unit_price"]')?.value ?? '';
-      const taxCode =
-        row.querySelector<HTMLSelectElement>('[data-field="tax_code"]')?.value ?? '3';
-      if (!desc) continue;
-      const qty = normaliseAmount(qtyRaw);
-      const price = normaliseAmount(priceRaw);
-      if (qty === null || price === null) {
-        setStatus(statusNode, 'Kontroller antall og pris på fakturalinjene.');
-        return;
-      }
-      lines.push({
-        description: desc,
-        quantity: qty,
-        unit_price: price,
-        tax_code: taxCode,
-      });
-    }
-    if (lines.length === 0) {
-      setStatus(statusNode, 'Legg inn minst en fakturalinje med beskrivelse og pris.');
+    const defaultTaxCode = activeCompany.vat_registered ? '3' : '0';
+    const parsed = parseMassInvoiceLines(
+      Array.from(massLinesContainer.querySelectorAll<HTMLElement>('.mass-line-row')).map((row) => ({
+        description: row.querySelector<HTMLInputElement>('[data-field="description"]')?.value ?? '',
+        quantity: row.querySelector<HTMLInputElement>('[data-field="quantity"]')?.value ?? '',
+        unit_price: row.querySelector<HTMLInputElement>('[data-field="unit_price"]')?.value ?? '',
+        tax_code:
+          row.querySelector<HTMLSelectElement>('[data-field="tax_code"]')?.value ?? defaultTaxCode,
+      })),
+      defaultTaxCode,
+    );
+    if (!parsed.ok) {
+      setStatus(statusNode, parsed.error);
       return;
     }
+    const { lines } = parsed;
 
     const fd = new FormData(massForm);
-    const dueDaysRaw = String(fd.get('due_days') ?? '').trim();
+    const parsedDue = parsePaymentTermsDays(String(fd.get('due_days') ?? ''), null);
+    if (!parsedDue.ok) {
+      setStatus(statusNode, parsedDue.error);
+      return;
+    }
+    const dueDaysParsed = parsedDue.value;
     const deliveryDate = String(fd.get('delivery_date') ?? '').trim() || null;
     const orderRef = String(fd.get('order_reference') ?? '').trim() || null;
     const note = String(fd.get('note') ?? '').trim() || null;
@@ -445,7 +465,7 @@ export function mountMassefaktureringPage(): void {
 
     submitBtn.disabled = true;
     void createMassInvoiceDrafts(activeCompany.id, groupId, {
-      due_days: dueDaysRaw ? Number(dueDaysRaw) : null,
+      due_days: dueDaysParsed,
       delivery_date: deliveryDate,
       order_reference: orderRef,
       note,
@@ -480,41 +500,20 @@ export function mountMassefaktureringPage(): void {
     show(el('#due-table-wrap'), preview.items.length > 0);
 
     const runBtn = el<HTMLButtonElement>('#run-due-btn');
-    runBtn.disabled = !mayWrite() || preview.items.length === 0;
-
-    for (const item of preview.items) {
-      const tr = document.createElement('tr');
-      const tdNo = document.createElement('td');
-      tdNo.textContent = item.document_number;
-      const tdBuyer = document.createElement('td');
-      tdBuyer.textContent = item.buyer_name;
-      const tdDue = document.createElement('td');
-      tdDue.textContent = isoDate(item.due_date);
-      const tdDays = document.createElement('td');
-      tdDays.className = 'num';
-      tdDays.textContent = String(item.days_overdue);
-      const tdKind = document.createElement('td');
-      tdKind.textContent = reminderKindLabel(item.recommended_kind);
-      const tdFee = document.createElement('td');
-      tdFee.className = 'num';
-      tdFee.textContent = kroner(item.fee_amount);
-      const tdInt = document.createElement('td');
-      tdInt.className = 'num';
-      tdInt.textContent = kroner(item.interest_amount);
-      const tdTot = document.createElement('td');
-      tdTot.className = 'num';
-      tdTot.textContent = kroner(item.total_amount);
-      tr.append(tdNo, tdBuyer, tdDue, tdDays, tdKind, tdFee, tdInt, tdTot);
-      tbody.append(tr);
-    }
+    const hasRunnable = preview.items.some((item) => item.allowed);
+    runBtn.disabled = !mayWrite() || !hasRunnable;
+    renderDuePreviewRows(preview.items, tbody);
   }
 
   async function reloadPurreplan(): Promise<void> {
     if (!activeCompany) return;
+    const seq = ++duePreviewSeq;
+    const companyId = activeCompany.id;
     const [plan, preview] = await Promise.all([
-      getAutoPurringPlan(activeCompany.id),
-      previewDueAutoPurring(activeCompany.id),
+      getAutoPurringPlan(companyId),
+      previewDueAutoPurring(companyId),
     ]);
+    if (seq !== duePreviewSeq || activeCompany?.id !== companyId) return;
     el<HTMLInputElement>('#plan-enabled').checked = plan.enabled;
     el<HTMLInputElement>('#plan-reminder-days').value = String(plan.reminder_days_after_due);
     el<HTMLInputElement>('#plan-purring-days').value = String(plan.purring_days_after_due);
@@ -526,9 +525,9 @@ export function mountMassefaktureringPage(): void {
 
   el<HTMLFormElement>('#purreplan-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!activeCompany || !mayManagePurreplan()) return;
-    const statusNode = el('#purreplan-status');
     const saveBtn = el<HTMLButtonElement>('#save-purreplan-btn');
+    if (!activeCompany || !mayManagePurreplan() || saveBtn.disabled) return;
+    const statusNode = el('#purreplan-status');
     clearStatus(statusNode);
 
     const reminderDays = Number(el<HTMLInputElement>('#plan-reminder-days').value);
@@ -549,10 +548,7 @@ export function mountMassefaktureringPage(): void {
       include_default_interest: el<HTMLInputElement>('#plan-interest').checked,
       auto_email_via_eea: el<HTMLInputElement>('#plan-auto-email').checked,
     })
-      .then(async () => {
-        setStatus(statusNode, 'Purreplanen er lagret.', 'ok');
-        await reloadPurreplan();
-      })
+      .then(() => refreshAfterWrite(reloadPurreplan, statusNode, 'Purreplanen er lagret.'))
       .catch((error: unknown) => {
         setStatus(
           statusNode,
@@ -560,38 +556,49 @@ export function mountMassefaktureringPage(): void {
         );
       })
       .finally(() => {
-        saveBtn.disabled = false;
+        saveBtn.disabled = !mayManagePurreplan();
       });
   });
 
   el('#refresh-due-btn').addEventListener('click', () => {
     if (!activeCompany) return;
+    const btn = el<HTMLButtonElement>('#refresh-due-btn');
+    if (btn.disabled) return;
     const statusNode = el('#due-status');
     clearStatus(statusNode);
-    void previewDueAutoPurring(activeCompany.id)
-      .then(renderDuePreview)
+    const seq = ++duePreviewSeq;
+    const companyId = activeCompany.id;
+    btn.disabled = true;
+    void previewDueAutoPurring(companyId)
+      .then((preview) => {
+        if (seq !== duePreviewSeq || activeCompany?.id !== companyId) return;
+        renderDuePreview(preview);
+      })
       .catch((error: unknown) => {
+        if (seq !== duePreviewSeq || activeCompany?.id !== companyId) return;
         setStatus(
           statusNode,
           error instanceof ApiError ? error.message : 'Kunne ikke hente forfalte fakturaer.',
         );
+      })
+      .finally(() => {
+        btn.disabled = false;
       });
   });
 
   el('#run-due-btn').addEventListener('click', () => {
-    if (!activeCompany || !mayWrite() || !duePreview || duePreview.items.length === 0) return;
-    const statusNode = el('#due-status');
     const btn = el<HTMLButtonElement>('#run-due-btn');
+    const hasRunnable = duePreview?.items.some((item) => item.allowed) ?? false;
+    if (!activeCompany || !mayWrite() || !hasRunnable || btn.disabled) return;
+    const statusNode = el('#due-status');
     clearStatus(statusNode);
     btn.disabled = true;
     void runDueAutoPurring(activeCompany.id, {})
-      .then(async (res) => {
-        setStatus(
-          statusNode,
-          `Opprettet ${res.created_count} varsler med arkivert PDF.`,
-          'ok',
-        );
-        await reloadPurreplan();
+      .then((res) => {
+        const outcome = formatRunAutoPurringResult(res);
+        return refreshAfterWrite(reloadPurreplan, statusNode, outcome.message).then(() => {
+          if (outcome.tone === 'error') statusNode.dataset.tone = 'error';
+        });
       })
       .catch((error: unknown) => {
         setStatus(
@@ -600,7 +607,8 @@ export function mountMassefaktureringPage(): void {
         );
       })
       .finally(() => {
-        btn.disabled = !mayWrite() || (duePreview?.items.length ?? 0) === 0;
+        const stillRunnable = duePreview?.items.some((item) => item.allowed) ?? false;
+        btn.disabled = !mayWrite() || !stillRunnable;
       });
   });
 
@@ -614,13 +622,16 @@ export function mountMassefaktureringPage(): void {
   }
 
   el('#build-inkasso-btn').addEventListener('click', () => {
-    if (!activeCompany) return;
-    const statusNode = el('#inkasso-status');
     const btn = el<HTMLButtonElement>('#build-inkasso-btn');
+    if (!activeCompany || btn.disabled) return;
+    const statusNode = el('#inkasso-status');
     clearStatus(statusNode);
+    const seq = ++inkassoSeq;
+    const companyId = activeCompany.id;
     btn.disabled = true;
-    void exportInkassoBundle(activeCompany.id)
+    void exportInkassoBundle(companyId)
       .then((bundle) => {
+        if (seq !== inkassoSeq || activeCompany?.id !== companyId) return;
         renderInkassoBundle(bundle);
         if (bundle.case_count === 0) {
           setStatus(statusNode, 'Ingen forfalte ubetalte fakturaer å eksportere.', 'ok');
@@ -633,6 +644,7 @@ export function mountMassefaktureringPage(): void {
         }
       })
       .catch((error: unknown) => {
+        if (seq !== inkassoSeq || activeCompany?.id !== companyId) return;
         setStatus(
           statusNode,
           error instanceof ApiError ? error.message : 'Kunne ikke lage inkassopakke.',
@@ -646,13 +658,16 @@ export function mountMassefaktureringPage(): void {
   el('#download-inkasso-csv-btn').addEventListener('click', () => {
     if (!lastInkassoBundle) return;
     const blob = new Blob([lastInkassoBundle.csv_content], { type: 'text/csv;charset=utf-8' });
-    triggerDownload(blob, lastInkassoBundle.csv_filename);
+    triggerDownload(
+      blob,
+      sanitizeDownloadFilename(lastInkassoBundle.csv_filename, 'inkasso.csv'),
+    );
   });
 
   // --- Fane 3: Kundelenker, pakkseddel og EØS-dokument-e-post ---
   const portalTab = createPortalTabController({
     getCompany: () => activeCompany,
-    mayWrite,
+    mayWriteForKind,
     getIssuedInvoices: () => issuedInvoices,
     getQuotes: () => quotes,
     getCustomers: () => customers,
@@ -674,12 +689,35 @@ export function mountMassefaktureringPage(): void {
         return;
       }
       activeCompany = company;
+      if (!canInCompany(company, 'invoices:read')) {
+        show(loadingBox, false);
+        setStatus(
+          pageStatus,
+          t(
+            'Rollen din har ikke tilgang til utsendelse, kundegrupper og purreplan.',
+            'Your role does not have access to dispatch, customer groups, and reminder schedules.',
+          ),
+        );
+        return;
+      }
 
       const writable = mayWrite();
+      const canManagePlan = mayManagePurreplan();
       show(readonlyBanner, !writable);
       show(el('#new-group-card'), writable);
       show(el('#mass-invoice-card'), writable);
-      el<HTMLButtonElement>('#save-purreplan-btn').disabled = !mayManagePurreplan();
+      setInputsDisabled(
+        [
+          el<HTMLInputElement>('#plan-enabled'),
+          el<HTMLInputElement>('#plan-reminder-days'),
+          el<HTMLInputElement>('#plan-purring-days'),
+          el<HTMLInputElement>('#plan-inkasso-days'),
+          el<HTMLInputElement>('#plan-interest'),
+          el<HTMLInputElement>('#plan-auto-email'),
+        ],
+        !canManagePlan,
+      );
+      el<HTMLButtonElement>('#save-purreplan-btn').disabled = !canManagePlan;
       el<HTMLButtonElement>('#create-share-link-btn').disabled = !writable;
       el<HTMLButtonElement>('#send-email-btn').disabled = !writable;
 

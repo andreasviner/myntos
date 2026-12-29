@@ -19,6 +19,8 @@ from myntos.domain.laan.models import (
 )
 from myntos.domain.ledger.chart import BANK_ACCOUNT
 
+_MAX_PG_INT32 = 2_147_483_647
+
 
 class NextInstalmentResponse(BaseModel):
     period_no: int
@@ -146,7 +148,7 @@ class CreateLoanRequest(BaseModel):
     loan_type: LoanType
     liability_account_number: str | None = Field(default=None, max_length=32)
     interest_account_number: str | None = Field(default=None, max_length=32)
-    party_id: int | None = None
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     principal_amount: Decimal = Decimal("0.00")
     annual_interest_rate: Decimal = Decimal("0.0000")
     term_months: int | None = Field(default=None, ge=1, le=600)
@@ -163,7 +165,7 @@ class UpdateLoanRequest(BaseModel):
     loan_type: LoanType | None = None
     liability_account_number: str | None = Field(default=None, max_length=32)
     interest_account_number: str | None = Field(default=None, max_length=32)
-    party_id: int | None = None
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     principal_amount: Decimal | None = None
     annual_interest_rate: Decimal | None = None
     term_months: int | None = Field(default=None, ge=1, le=600)

@@ -1,4 +1,5 @@
 import { applyBankRulesBatch, listBankLines, removeBankMatch, type BankLine } from '../api';
+import { refreshFailedNotice } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { isoDate } from '../format';
 import { t, translateText } from '../i18n';
@@ -24,10 +25,13 @@ import {
   activeLineFilterOptions,
   hasActiveLineFilters,
   isLineMatched,
+  lockLineAction,
+  mayRead,
   mayWrite,
   message,
   node,
   signed,
+  unlockLineAction,
   type BankPageContext,
 } from './state';
 import {
@@ -41,7 +45,11 @@ import {
 import { filterLinesForTriage } from './triage_logic';
 
 export interface LinesController {
-  refreshLines(options?: { append?: boolean; resetVisible?: boolean }): Promise<void>;
+  refreshLines(options?: {
+    append?: boolean;
+    resetVisible?: boolean;
+    preserveStatus?: boolean;
+  }): Promise<void>;
   rerenderLinesOnLangChange(): void;
   updateBatchRulesBar(): void;
   updateLinesPager(): void;
@@ -49,7 +57,9 @@ export interface LinesController {
 
 export function createLinesController(ctx: BankPageContext): LinesController {
   const linesListEl = el<HTMLUListElement>('#lines');
-  const triagePanel = createTriagePanelController(ctx, () => renderCurrentLines(true));
+  const triagePanel = createTriagePanelController(ctx, (resetVisible = true) =>
+    renderCurrentLines(resetVisible),
+  );
 
   function filteredLines(): BankLine[] {
     if (ctx.filter.value !== 'uavstemt') return ctx.currentLines;
@@ -69,6 +79,9 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       );
     }
     const visible = pool.slice(0, ctx.linesVisibleCount);
+    // Abort per-row document listeners before replacing DOM rows so repeated refreshes cannot leak.
+    ctx.renderAbort.abort();
+    ctx.renderAbort = new AbortController();
     linesListEl.replaceChildren(...visible.map(lineItem));
     updateBatchRulesBar();
     updateLinesPager();
@@ -230,11 +243,19 @@ export function createLinesController(ctx: BankPageContext): LinesController {
         );
         undo.type = 'button';
         undo.addEventListener('click', () => {
+          if (undo.disabled || !lockLineAction(ctx, [line.id])) return;
+          const companyId = ctx.company.id;
           undo.disabled = true;
-          removeBankMatch(ctx.company.id, line.id)
-            .then(() => refreshLines())
+          undo.textContent = t('Fjerner …', 'Removing …');
+          removeBankMatch(companyId, line.id)
+            .then(() => {
+              if (ctx.company?.id !== companyId) return;
+              return refreshLines();
+            })
             .catch((error: unknown) => {
+              if (ctx.company?.id !== companyId) return;
               undo.disabled = false;
+              undo.textContent = t('Fjern avstemmingen', 'Remove reconciliation');
               setStatus(
                 ctx.linesStatus,
                 message(
@@ -242,6 +263,9 @@ export function createLinesController(ctx: BankPageContext): LinesController {
                   t('Vi fikk ikke fjernet avstemmingen.', 'Could not remove the reconciliation.'),
                 ),
               );
+            })
+            .finally(() => {
+              unlockLineAction(ctx, [line.id]);
             });
         });
         rowActions.append(undo);
@@ -295,6 +319,7 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       weakVoucherCount: weakVouchers.length,
       strongSupplierCount: line.direction === 'ut' ? strongSuppliers.length : 0,
       weakSupplierCount: line.direction === 'ut' ? weakSuppliers.length : 0,
+      strongSubledgerCount: strongSubledger.length,
       strongMottakCount: strongEhfs.length + strongMails.length,
       weakMottakCount: weakEhfs.length + weakMails.length,
     });
@@ -505,6 +530,8 @@ export function createLinesController(ctx: BankPageContext): LinesController {
   }
 
   el<HTMLButtonElement>('#batch-rules-submit').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#batch-rules-submit');
+    if (!mayWrite(ctx) || btn.disabled || ctx.batchActionBusy || ctx.busyLineIds.size > 0) return;
     const proposed = ctx.currentLines.filter(
       (line): line is BankLine & { rule_suggestion: NonNullable<BankLine['rule_suggestion']> } =>
         !isLineMatched(line) && line.rule_suggestion !== null,
@@ -534,14 +561,18 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       ),
     );
     if (!confirmed) return;
-    const btn = el<HTMLButtonElement>('#batch-rules-submit');
+    if (!mayWrite(ctx) || ctx.batchActionBusy || ctx.busyLineIds.size > 0) return;
+    ctx.batchActionBusy = true;
     btn.disabled = true;
+    btn.textContent = t('Bokfører …', 'Posting …');
     setStatus(ctx.linesStatus, '');
+    const companyId = ctx.company.id;
     applyBankRulesBatch(
-      ctx.company.id,
+      companyId,
       proposed.map((line) => ({ line_id: line.id, rule_id: line.rule_suggestion.rule_id })),
     )
       .then(async (posted) => {
+        if (ctx.company?.id !== companyId) return;
         setStatus(
           ctx.linesStatus,
           t(
@@ -550,27 +581,34 @@ export function createLinesController(ctx: BankPageContext): LinesController {
           ),
           'ok',
         );
-        await refreshLines();
+        await refreshLines({ preserveStatus: true });
       })
       .catch((error: unknown) => {
+        if (ctx.company?.id !== companyId) return;
         setStatus(
           ctx.linesStatus,
           message(error, t('Vi fikk ikke bokført forslagene.', 'Could not post the suggestions.')),
         );
       })
       .finally(() => {
+        ctx.batchActionBusy = false;
         btn.disabled = false;
+        btn.textContent = t('Bokfør alle forslag', 'Post all suggestions');
       });
   });
 
   async function refreshLines(options?: {
     append?: boolean;
     resetVisible?: boolean;
+    preserveStatus?: boolean;
   }): Promise<void> {
+    if (!ctx.company || !mayRead(ctx)) return;
     const append = options?.append === true;
     const resetVisible = options?.resetVisible === true;
-    setStatus(ctx.linesStatus, '');
+    const preserveStatus = options?.preserveStatus === true;
+    if (!preserveStatus) setStatus(ctx.linesStatus, '');
     const opts = activeLineFilterOptions(ctx);
+    const companyId = ctx.company.id;
     const requestSeq = ++ctx.linesRequestSeq;
     const nextOffset = append ? ctx.linesOffset : 0;
     if (append) {
@@ -578,12 +616,12 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       ctx.linesMoreBtn.textContent = t('Laster …', 'Loading …');
     }
     try {
-      const page = await listBankLines(ctx.company.id, {
+      const page = await listBankLines(companyId, {
         ...opts,
         limit: LINES_PAGE_SIZE,
         offset: nextOffset,
       });
-      if (requestSeq !== ctx.linesRequestSeq) return;
+      if (requestSeq !== ctx.linesRequestSeq || ctx.company?.id !== companyId) return;
       if (append) {
         const seen = new Set(ctx.currentLines.map((item) => item.id));
         const fresh = page.filter((item) => !seen.has(item.id));
@@ -604,13 +642,18 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       }
       ctx.actions.syncImportDisclosureDefault();
     } catch (error: unknown) {
-      if (requestSeq !== ctx.linesRequestSeq) return;
-      setStatus(
-        ctx.linesStatus,
-        message(error, t('Vi fikk ikke hentet bevegelsene.', 'Could not load the transactions.')),
-      );
+      if (requestSeq !== ctx.linesRequestSeq || ctx.company?.id !== companyId) return;
+      const existing = preserveStatus ? (ctx.linesStatus.textContent?.trim() ?? '') : '';
+      if (existing !== '') {
+        setStatus(ctx.linesStatus, refreshFailedNotice(existing), 'ok');
+      } else {
+        setStatus(
+          ctx.linesStatus,
+          message(error, t('Vi fikk ikke hentet bevegelsene.', 'Could not load the transactions.')),
+        );
+      }
     } finally {
-      if (append) {
+      if (requestSeq === ctx.linesRequestSeq) {
         ctx.linesMoreBtn.disabled = false;
         ctx.linesMoreBtn.textContent = t('Vis flere', 'Show more');
       }

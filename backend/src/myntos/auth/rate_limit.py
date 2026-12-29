@@ -184,7 +184,9 @@ def normalize_rate_limit_ip(ip: str) -> str:
         return "unknown"
     zone_sep = cleaned.find("%")
     if zone_sep != -1:
-        cleaned = cleaned[:zone_sep]
+        cleaned = cleaned[:zone_sep].strip()
+    if not cleaned:
+        return "unknown"
     try:
         addr = ipaddress.ip_address(cleaned)
     except ValueError:

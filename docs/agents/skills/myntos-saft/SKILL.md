@@ -53,7 +53,7 @@ What you must get right:
 All four key-accessible calls only read (`read` scope, no approval, any role
 including «Leser»): the person most likely to need SAF-T checks, annual SAF-T
 XML, or the § 7-5 letter is an auditor or owner with read access. Full company
-ZIP exports (`.../saft/eksport/komplett` and `.../saft/eksport/dump`) are
+ZIP exports (`.../eksport/komplett` and `.../eksport/dump`) are
 human-only (`403 not_for_agent_keys`) because they bundle every receipt,
 statement, and personal document across all years.
 
@@ -187,8 +187,8 @@ person. Read only what the task needs from the file.
 
 ## What you cannot do here
 
-- **Download full company ZIP exports** (`.../saft/eksport/komplett` and
-  `.../saft/eksport/dump`). Both return `403 not_for_agent_keys` because they
+- **Download full company ZIP exports** (`.../eksport/komplett` and
+  `.../eksport/dump`). Both return `403 not_for_agent_keys` because they
   export every receipt, bank statement, and personal record across all years;
   the person downloads them directly on «SAF-T og eksport» (`/saft/`).
 - **Upload the SAF-T file to Altinn or send the § 7-5 letter to Skatteetaten.**

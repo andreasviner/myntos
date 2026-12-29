@@ -18,6 +18,7 @@ from myntos.core.holidays import (
     next_norwegian_business_day,
     previous_norwegian_business_day,
 )
+from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.bankkonto import validate_bank_account
 from myntos.domain.ledger.chart import (
@@ -27,8 +28,15 @@ from myntos.domain.ledger.chart import (
     PAYROLL_JOURNAL_TYPE,
 )
 from myntos.domain.ledger.errors import InactiveAccountError, InvalidBankAccountError
-from myntos.domain.ledger.models import Account, AccountType, Company, Journal
+from myntos.domain.ledger.models import (
+    Account,
+    AccountType,
+    Company,
+    Journal,
+    TransactionLine,
+)
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 from myntos.domain.lonn.models import (
     BenefitKind,
@@ -140,26 +148,45 @@ def _validate_standing_extra_tax_amount(raw: Decimal | None) -> Decimal | None:
     """Validate standing monthly voluntary extra tax in NOK (>= 0; 0 or None means none)."""
     if raw is None:
         return None
+    raw = check_payroll_decimal(
+        raw,
+        error_message="oppgi et gyldig ekstra skattetrekk i kroner (0 eller høyere)",
+        max_abs=MAX_PAYROLL_AMOUNT,
+    )
     if raw < ZERO:
         raise InvalidPayrollDataError("frivillig ekstra skattetrekk (beløp) kan ikke være negativt")
-    if raw == ZERO:
+    quantized = quantize_money(raw)
+    if quantized == ZERO:
         return None
-    return quantize_money(raw)
+    return quantized
 
 
 def _validate_standing_extra_tax_min_percent(raw: Decimal | None) -> Decimal | None:
     """Validate standing voluntary minimum tax rate in percent (> 0 and <= 100, or None)."""
     if raw is None:
         return None
+    raw = check_payroll_decimal(
+        raw,
+        error_message="minimum skatteprosent må være større enn 0 og høyst 100 %",
+        max_abs=Decimal("100"),
+    )
     if raw <= ZERO or raw > Decimal("100"):
         raise InvalidPayrollDataError("minimum skatteprosent må være større enn 0 og høyst 100 %")
-    return raw.quantize(Decimal("0.01"))
+    quantized = raw.quantize(Decimal("0.01"))
+    if quantized <= ZERO or quantized > Decimal("100"):
+        raise InvalidPayrollDataError("minimum skatteprosent må være større enn 0 og høyst 100 %")
+    return quantized
 
 
 def _validate_override_extra_tax_amount(raw: Decimal | None) -> Decimal | None:
     """Validate per-run override extra withholding in NOK (None=inherit, 0=disable, >0=set)."""
     if raw is None:
         return None
+    raw = check_payroll_decimal(
+        raw,
+        error_message="oppgi et gyldig ekstra skattetrekk i kroner (0 eller høyere)",
+        max_abs=MAX_PAYROLL_AMOUNT,
+    )
     if raw < ZERO:
         raise InvalidPayrollDataError("frivillig ekstra skattetrekk (beløp) kan ikke være negativt")
     return quantize_money(raw)
@@ -169,6 +196,11 @@ def _validate_override_extra_tax_min_percent(raw: Decimal | None) -> Decimal | N
     """Validate per-run override minimum tax rate (None=inherit, 0=disable, >0..100=set)."""
     if raw is None:
         return None
+    raw = check_payroll_decimal(
+        raw,
+        error_message="minimum skatteprosent må være mellom 0 og 100 %",
+        max_abs=Decimal("100"),
+    )
     if raw < ZERO or raw > Decimal("100"):
         raise InvalidPayrollDataError("minimum skatteprosent må være mellom 0 og 100 %")
     return raw.quantize(Decimal("0.01"))
@@ -178,6 +210,11 @@ def _validate_override_target_forskuddstrekk(raw: Decimal | None) -> Decimal | N
     """Validate per-run target total withholding tax in NOK (None=automatic, >=0=set)."""
     if raw is None:
         return None
+    raw = check_payroll_decimal(
+        raw,
+        error_message="oppgi et gyldig skattetrekk i kroner (0 eller høyere)",
+        max_abs=MAX_PAYROLL_AMOUNT,
+    )
     if raw < ZERO:
         raise InvalidPayrollDataError("skattetrekk denne måneden kan ikke være negativt")
     return quantize_money(raw)
@@ -340,6 +377,7 @@ class PlannedVoucherLine:
     tax_rate: Decimal | None = None
     tax_basis: Decimal | None = None
     tax_amount: Decimal | None = None
+    project_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -536,6 +574,81 @@ async def _ensure_payroll_accounts(
     return accounts
 
 
-def _company_address(company: Company) -> str | None:
+def company_address_line(company: Company) -> str | None:
     parts = [p.strip() for p in (company.address_line, company.postal_code, company.city) if p]
     return ", ".join(parts) if parts else None
+
+
+async def _allocate_planned_line_project(
+    db: AsyncSession,
+    *,
+    company: Company,
+    tx_line: TransactionLine,
+    project_id: int | None,
+    project_dim_cache: dict[int, list[int]],
+) -> None:
+    """Attach the unified SAF-T ``PROSJEKT`` dimension for ``project_id`` onto ``tx_line``."""
+    if project_id is None:
+        return
+    if project_id not in project_dim_cache:
+        from myntos.domain.timer import project_dimension
+
+        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+            db,
+            company=company,
+            project_id=project_id,
+            require_active=False,
+        )
+        project_dim_cache[project_id] = dim_ids
+    dim_ids = project_dim_cache[project_id]
+    if dim_ids:
+        resolved_vals = [
+            await dimension_service.get_value(db, company=company, value_pk=dim_id)
+            for dim_id in dim_ids
+        ]
+        dimension_service.allocate(tx_line, resolved_vals)
+
+
+async def _release_payroll_run_timesheets(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    payroll_run_id: int,
+) -> None:
+    """Release transferred timesheet periods and entries in canonical lock order.
+
+    Locks ``TimesheetPeriod`` (id ASC) then ``TimeEntry`` (id ASC) before
+    clearing ``payroll_run_id`` so concurrent ``bill_project_hours`` or
+    timesheet approvals never AB-BA deadlock on unordered bulk ``UPDATE`` scans.
+    """
+    from myntos.domain.timer.models import TimeEntry, TimesheetPeriod, TimesheetStatus
+
+    linked_periods = list(
+        await db.scalars(
+            select(TimesheetPeriod)
+            .where(
+                TimesheetPeriod.company_id == company_id,
+                TimesheetPeriod.payroll_run_id == payroll_run_id,
+            )
+            .order_by(TimesheetPeriod.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    linked_entries = list(
+        await db.scalars(
+            select(TimeEntry)
+            .where(
+                TimeEntry.company_id == company_id,
+                TimeEntry.payroll_run_id == payroll_run_id,
+            )
+            .order_by(TimeEntry.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for entry in linked_entries:
+        entry.payroll_run_id = None
+    for period in linked_periods:
+        period.payroll_run_id = None
+        period.status = TimesheetStatus.GODKJENT.value

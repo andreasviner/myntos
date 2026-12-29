@@ -43,7 +43,13 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
-from myntos.integrations._http_safety import safe_path_segment, scrub_fnr_text
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    safe_orgnr_segment,
+    safe_path_segment,
+    scrub_fnr_text,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +61,7 @@ SCOPE_READ = "altinn:authentication/systemuser.request.read"
 _PATH = "/authentication/api/v1/systemuser/request/vendor"
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _ALTINN_ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
 
@@ -121,23 +128,40 @@ class SystemUserRequest:
         return self.status.casefold() == "accepted"
 
 
+def _str_field(payload: dict[str, Any], key: str) -> str:
+    """Return a stripped string field from ``payload``, never coercing ``None`` to ``'None'``."""
+    raw = payload.get(key)
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw.strip()
+    return str(raw).strip()
+
+
 def _request_from(payload: Any) -> SystemUserRequest:
     if not isinstance(payload, dict):
         logger.error("Altinn system-user response was not a JSON object")
         raise SystemUserError("Altinn returned unexpected JSON shape for system-user request")
+    req_id = _str_field(payload, "id")
+    if not req_id:
+        logger.error("Altinn system-user response carried no request id")
+        raise SystemUserError("Altinn returned a system-user request without an id")
     raw_confirm = payload.get("confirmUrl")
     confirm_url: str | None = None
-    if raw_confirm is not None and str(raw_confirm).strip():
-        confirm_url = safe_https_url(str(raw_confirm))
+    if isinstance(raw_confirm, str) and raw_confirm.strip():
+        confirm_url = safe_https_url(raw_confirm)
         if confirm_url is None:
             logger.error("Altinn returned a non-HTTPS confirmUrl for system-user request")
             raise SystemUserError("Altinn returned a non-HTTPS confirmUrl")
+    elif raw_confirm is not None:
+        logger.error("Altinn returned a non-string confirmUrl for system-user request")
+        raise SystemUserError("Altinn returned a non-HTTPS confirmUrl")
     return SystemUserRequest(
-        id=str(payload.get("id", "")),
-        status=str(payload.get("status", "")),
-        customer_orgnr=str(payload.get("partyOrgNo", "")),
-        system_id=str(payload.get("systemId", "")),
-        external_ref=str(payload.get("externalRef", "")),
+        id=req_id,
+        status=_str_field(payload, "status"),
+        customer_orgnr=_str_field(payload, "partyOrgNo"),
+        system_id=_str_field(payload, "systemId"),
+        external_ref=_str_field(payload, "externalRef"),
         confirm_url=confirm_url,
     )
 
@@ -175,24 +199,29 @@ async def request_system_user(
     """
     settings = settings or get_settings()
     base = settings.altinn_platform_base_url.rstrip("/")
-    if not external_ref:
+    clean_ref = external_ref.strip()
+    if not clean_ref:
         raise SystemUserError(
             "external_ref is required: it is part of the system user's identity, "
             "and a token request that omits it cannot find the system user"
         )
+    safe_orgnr = safe_orgnr_segment(customer_orgnr, error_cls=SystemUserError)
     body = {
-        "externalRef": external_ref,
+        "externalRef": clean_ref,
         "systemId": _system_id(settings),
-        "partyOrgNo": customer_orgnr,
+        "partyOrgNo": safe_orgnr,
         "rights": _rights(resources),
-        "redirectUrl": settings.altinn_system_redirect_url,
+        "redirectUrl": settings.effective_altinn_system_redirect_url,
     }
     if access_packages:
         body["accessPackages"] = [{"urn": package} for package in access_packages]
     async with _client() as http:
         try:
-            response = await http.post(
+            response = await send_bounded_request(
+                http,
+                "POST",
                 f"{base}{_PATH}",
+                max_bytes=_MAX_RESPONSE_BYTES,
                 content=json.dumps(body).encode(),
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -200,6 +229,15 @@ async def request_system_user(
                     "Accept": "application/json",
                 },
             )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Altinn system-user POST response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise SystemUserError(
+                f"Altinn system-user response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             logger.error("Altinn system-user POST failed: %s", type(error).__name__, exc_info=error)
             raise SystemUserError(f"could not reach Altinn at {base}") from error
@@ -240,10 +278,22 @@ async def get_request(
     base = settings.altinn_platform_base_url.rstrip("/")
     async with _client() as http:
         try:
-            response = await http.get(
+            response = await send_bounded_request(
+                http,
+                "GET",
                 f"{base}{_PATH}/{safe_req_id}",
+                max_bytes=_MAX_RESPONSE_BYTES,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Altinn system-user GET response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise SystemUserError(
+                f"Altinn system-user response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             logger.error("Altinn system-user GET failed: %s", type(error).__name__, exc_info=error)
             raise SystemUserError(f"could not reach Altinn at {base}") from error
@@ -259,45 +309,6 @@ async def get_request(
         logger.error("Altinn system-user GET returned unreadable JSON", exc_info=error)
         raise SystemUserError("Altinn returned unreadable JSON for system-user request") from error
     return _request_from(payload)
-
-
-async def requests_for_system(
-    token: str, settings: Settings | None = None
-) -> list[SystemUserRequest]:
-    """Every request against this system, approved or not.
-
-    Useful for reconciling what we think a customer has approved against what
-    Altinn thinks, which is the sort of drift that only shows up when a
-    submission fails.
-    """
-    settings = settings or get_settings()
-    base = settings.altinn_platform_base_url.rstrip("/")
-    url = f"{base}{_PATH}/bysystem/{_system_id(settings)}"
-    async with _client() as http:
-        try:
-            response = await http.get(
-                url,
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            )
-        except httpx.HTTPError as error:
-            logger.error("Altinn system-user list failed: %s", type(error).__name__, exc_info=error)
-            raise SystemUserError(f"could not reach Altinn at {base}") from error
-    if response.status_code != httpx.codes.OK:
-        logger.error("Altinn system-user list answered HTTP %d", response.status_code)
-        raise SystemUserError(
-            f"Altinn would not list the requests ({response.status_code}): "
-            f"{scrub_fnr_text(response.text, limit=300)}"
-        )
-    try:
-        payload = response.json()
-    except ValueError as error:
-        logger.error("Altinn system-user list returned unreadable JSON", exc_info=error)
-        raise SystemUserError("Altinn returned unreadable JSON for system-user list") from error
-    entries = payload.get("data", payload) if isinstance(payload, dict) else payload
-    if not isinstance(entries, list):
-        logger.error("Altinn system-user list did not carry a list of requests")
-        raise SystemUserError("Altinn's answer did not carry a list of requests")
-    return [_request_from(entry) for entry in entries]
 
 
 def _system_id(settings: Settings) -> str:

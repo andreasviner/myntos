@@ -53,6 +53,7 @@ from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura.vat import percent
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import MANUAL_JOURNAL_ID
 from myntos.domain.ledger.models import FinancialYear
 from myntos.domain.manuelt_bilag import service
@@ -196,14 +197,7 @@ def _refused(error: InvalidManualVoucherError) -> JSONResponse:
     # The whole list rather than the first item, as the opening balance answers.
     from myntos.api.errors import localized_error_detail
 
-    is_reversal_reason = (
-        len(error.findings) == 1 and error.findings[0].code == "mangler_begrunnelse"
-    )
-    raw_detail = (
-        "reverseringen må ha en begrunnelse"
-        if is_reversal_reason
-        else "det manuelle bilaget kan ikke føres slik det er. Se funnene"
-    )
+    raw_detail = str(error) or "det manuelle bilaget kan ikke føres slik det er. Se funnene"
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
@@ -457,9 +451,9 @@ async def review_manual_voucher(
     ``for_faa_linjer``, ``for_mange_linjer``, ``mangler_tekst``,
     ``mangler_begrunnelse``, ``begrunnelse_for_lang``, ``aar_avsluttet`` (the
     year is closed: reopen it under årsavslutning, or post in the open year),
-    ``foer_forste_aar``, ``mangler_konto``, ``ukjent_konto`` (add it to the
+    ``foer_forste_aar``, ``ugyldig_aar``, ``mangler_konto``, ``ukjent_konto`` (add it to the
     kontoplan),
-    ``deaktivert_konto``, ``mva_konto`` (a line on 2700/2710: use a VAT code
+    ``deaktivert_konto``, ``mva_konto`` (a line on 2700/2710/2711: use a VAT code
     instead), ``aarsavslutningskonto`` (8300, 8800, 8960 and 8990 are posted by
     the year-end close itself), ``ukjent_part``, ``part_paa_feil_konto``,
     ``ugyldig_mva_kode``, ``ingen_mva_sats``, ``ugyldig_dimensjon`` (a
@@ -610,7 +604,37 @@ async def post_manual_vouchers_batch(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     posted_ids: list[int] = []
     today = _today()
+    # Canonical lock order: pre-lock all existing FinancialYear rows touched by
+    # this batch in ascending year order (FOR SHARE), and for multi-year batches
+    # open any missing valid future years inside the savepoint BEFORE voucher 0
+    # acquires Journal(MANUELT) FOR UPDATE, preventing AB-BA deadlocks against
+    # concurrent single-voucher postings, period locks, or year-end closing.
+    batch_years = sorted({item.occurred_on.year for item in payload.vouchers})
+    locked_fys = list(
+        await db.scalars(
+            select(FinancialYear)
+            .where(
+                FinancialYear.company_id == context.company.id,
+                FinancialYear.year.in_(batch_years),
+            )
+            .order_by(FinancialYear.year.asc())
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    )
+    existing_year_nums = {fy.year for fy in locked_fys}
+    missing_years = [yr for yr in batch_years if yr not in existing_year_nums]
     async with db.begin_nested() as savepoint:
+        if len(batch_years) > 1 and missing_years:
+            earliest = await ledger_service.first_financial_year_for(db, context.company.id)
+            wound_up = context.company.wound_up_on
+            for yr in missing_years:
+                if (
+                    (earliest is None or yr >= earliest)
+                    and (wound_up is None or yr <= wound_up.year)
+                    and yr <= ledger_service.FIRST_FINANCIAL_YEAR_MAX
+                ):
+                    await ledger_service.ensure_financial_year(db, context.company, yr, lock=True)
         for index, item in enumerate(payload.vouchers):
             try:
                 transaction = await service.post_voucher(
@@ -661,6 +685,8 @@ async def post_manual_vouchers_batch(
 async def correct_manual_voucher(
     voucher_id: int,
     payload: ManualVoucherRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
@@ -698,6 +724,15 @@ async def correct_manual_voucher(
         )
     except InvalidManualVoucherError as error:
         return _refused(error)
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="bilag.bokfort",
+        resource_type="voucher",
+        resource_id=transaction.id,
+    )
     return await _one(context, db, transaction.id)
 
 

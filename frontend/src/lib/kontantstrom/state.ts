@@ -1,5 +1,4 @@
 import type {
-  AttachmentInfo,
   CashFlowEntry,
   CashFlowPaymentMethod,
   CashFlowType,
@@ -21,7 +20,8 @@ import type { FileDuplicateGroup } from '../bilag-duplicates';
 import { aiFillLabel, descriptionPlaceholder, formTitleLabel } from '../cashflow-form';
 import { createPdfUrlRegistry, type PdfUrlRegistry } from '../chatpdf';
 import type { RegisterRow } from '../corrections';
-import { el } from '../dom';
+import { el, tableCell as cell } from '../dom';
+export { cell };
 import { mountKiInputs, type KiInputs } from '../kiinput';
 
 /**
@@ -118,6 +118,7 @@ export interface KontantstromActions {
   // AI reading & questions
   offerQuestions(questions: SuggestionQuestion[]): void;
   dropQuestions(): void;
+  cancelReading(): void;
   advance(): void;
   confirmDirection(picked: Direction): Promise<void>;
   readDocuments(options?: { keepDescription?: boolean; bekreftetRetning?: boolean }): Promise<void>;
@@ -467,13 +468,6 @@ export function kindOf(contentType: string): string {
   return contentType.startsWith('image/') ? 'BILDE' : 'PDF';
 }
 
-export function cell(value: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className !== undefined) td.className = className;
-  td.textContent = value;
-  return td;
-}
-
 /** A label that has lost its prefix, given its capital letter back. */
 export function capitalised(label: string): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
@@ -491,17 +485,7 @@ export function paymentMethodOptionLabel(method: CashFlowPaymentMethod): string 
   return 'Bankkonto';
 }
 
-export function paymentMethodFromAccount(accountNumber: string): CashFlowPaymentMethod {
-  if (accountNumber === '1900') return 'kontant';
-  if (accountNumber === '2385') return 'kredittkort';
-  return 'bank';
-}
-
-export function parsePaymentMethod(raw: FormDataEntryValue | null): CashFlowPaymentMethod {
-  if (raw === 'kontant') return 'kontant';
-  if (raw === 'kredittkort') return 'kredittkort';
-  return 'bank';
-}
+export { parseMailPaymentMethod as parsePaymentMethod } from '../mottak_booking_mode';
 
 export function supportsPartialVatOverride(
   catalogue: CompanyCatalogue | undefined,
@@ -564,5 +548,3 @@ export function resetReadingIndicators(ctx: KontantstromContext): void {
   ctx.readingHint.textContent = '';
   ctx.readingHint.hidden = true;
 }
-
-export type { AttachmentInfo };

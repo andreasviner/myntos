@@ -8,9 +8,11 @@ skill: myntos-kontantstrom
 # See the documents for a payment
 
 Every file attached to a payment is kept in the bilag archive and can be
-opened from the register on the «Bokfør» page. The files are kept as they
-were uploaded, and none can be removed: the law requires them to be kept for
-five years after the financial year ends.
+opened from the register on the «Bokfør» page. Stored files are never
+hard-deleted (bokføringsloven § 13 requires five years of retention after the
+financial year ends). If the wrong file was attached by mistake, open «Vis
+info» and press **«Fjern»** next to the file to hide it from the voucher while
+preserving it in the audit trail under «Vis 1 fjernet vedlegg».
 
 ## They might ask
 
@@ -21,7 +23,8 @@ five years after the financial year ends.
 
 ## Before they start
 
-Anyone with access to the company can see the documents, whatever their role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can see the documents.
 
 ## Steps
 
@@ -43,9 +46,9 @@ Anyone with access to the company can see the documents, whatever their role.
   them or opens them in its own viewer.
 - A payment that was corrected shows the files of every entry in the
   correction together, because the receipt stays on the original entry.
-- The register on the page shows the 200 most recent entries. Older payments
-  and their files are still in the books and the archive, but are not listed
-  on the page.
+- The register loads 200 entries per page; click «Vis flere» at the bottom to
+  load older payments, or use the year, period, counterparty and search filters
+  above the table (or open «Bilag» on `/bilag/`) to locate older files directly.
 
 ## Related
 

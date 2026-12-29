@@ -35,7 +35,7 @@ from myntos.domain.faktura.models import (
     RecurringRunStatus,
     RecurringRunTrigger,
 )
-from myntos.domain.faktura.portal_email import EMAIL_LOGO_CONTENT_ID
+from myntos.domain.faktura.portal_email import email_logo_content_id
 from myntos.domain.faktura.portal_models import DocumentEmailLog, DocumentEmailStatus
 from myntos.domain.faktura.recurring import runner as recurring_runner
 from myntos.domain.faktura.service import LineInput
@@ -447,7 +447,7 @@ async def test_sweep_isolates_failing_company_and_delivers_full_branded_invoice_
     html_text = html_part.get_content()
     assert "9 596,25 kr" in html_text
     assert "1520.34.91244" in html_text
-    assert f'src="cid:{EMAIL_LOGO_CONTENT_ID}"' in html_text
+    assert f'src="cid:{email_logo_content_id()}"' in html_text
     assert "Q1 2027" in html_text
 
     # Both the inline JPEG logo and the rendered invoice PDF must be attached.
@@ -457,7 +457,7 @@ async def test_sweep_isolates_failing_company_and_delivers_full_branded_invoice_
     assert isinstance(pdf_payload, bytes) and pdf_payload.startswith(b"%PDF-")
     img_parts = [p for p in sent_msg.walk() if p.get_content_maintype() == "image"]
     assert len(img_parts) == 1
-    assert img_parts[0].get("Content-ID") == f"<{EMAIL_LOGO_CONTENT_ID}>"
+    assert img_parts[0].get("Content-ID") == f"<{email_logo_content_id()}>"
 
     # Broken template records daily backoff so a second sweep today skips it cleanly.
     async with sessions() as db:

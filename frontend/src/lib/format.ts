@@ -31,6 +31,79 @@ const OSLO_DAY = new Intl.DateTimeFormat('en-CA', {
 });
 
 const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
+
+interface IsoCalendarDate {
+  year: number;
+  month: number;
+  day: number;
+  yearStr: string;
+  monthStr: string;
+  dayStr: string;
+  date: Date;
+}
+
+function parseIsoCalendarDate(value: string): IsoCalendarDate | null {
+  const trimmed = value.trim();
+  const match = ISO_DATE_PREFIX.exec(trimmed);
+  if (match === null) return null;
+  const rest = trimmed.slice(match[0].length);
+  if (rest !== '' && !/^[T\s]/.test(rest)) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (
+    !Number.isFinite(year) ||
+    !Number.isFinite(month) ||
+    !Number.isFinite(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+  const date = new Date(year, month - 1, day);
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return {
+    year,
+    month,
+    day,
+    yearStr: match[1]!,
+    monthStr: match[2]!,
+    dayStr: match[3]!,
+    date,
+  };
+}
+
+/** Format an ISO `YYYY-MM-DD` date (or ISO datetime) as `DD.MM.YYYY` (passing through unexpected inputs). */
+export function isoDateDotted(iso: string): string {
+  const parsed = parseIsoCalendarDate(iso);
+  if (parsed === null) return iso;
+  return `${parsed.dayStr}.${parsed.monthStr}.${parsed.yearStr}`;
+}
+
+/** Parse an ISO `YYYY-MM-DD` date (or ISO datetime) string to UTC midnight epoch milliseconds. */
+export function isoToUtcDayMs(iso: string): number {
+  const match = ISO_DATE_PREFIX.exec(iso.trim());
+  if (match !== null) {
+    return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const [year, month, day] = iso.split('-').map(Number);
+  return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+}
+
+/** Normalise search text or query tokens for case/width-insensitive matching. */
+export function normaliseSearchText(value: string): string {
+  return value.trim().toLowerCase().normalize('NFKC');
+}
+
 const PLAIN_DECIMAL = /^([+-]?)(\d+)(?:[.,](\d+))?$/;
 
 export interface DecimalFormatOptions {
@@ -104,7 +177,13 @@ export function kroner(amount: string): string {
   const value = Number(amount);
   const en = isEnglish();
   if (!Number.isFinite(value)) return en ? `NOK ${amount}` : `${amount} kr`;
-  return (en ? KRONER_EN : KRONER_NB).format(value);
+  return (en ? KRONER_EN : KRONER_NB).format(value === 0 ? 0 : value);
+}
+
+/** Format an amount as NOK via `kroner()` or `<CCY> <amount>` for foreign currencies. */
+export function formatCurrencyAmount(amount: string, currency = 'NOK'): string {
+  const ccy = currency.toUpperCase();
+  return ccy === 'NOK' ? kroner(amount) : `${ccy} ${amount}`;
 }
 
 /**
@@ -113,32 +192,9 @@ export function kroner(amount: string): string {
  * not start with a valid calendar date.
  */
 export function isoDate(value: string): string {
-  const match = ISO_DATE_PREFIX.exec(value.trim());
-  if (match === null) return value;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (
-    !Number.isFinite(year) ||
-    !Number.isFinite(month) ||
-    !Number.isFinite(day) ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return value;
-  }
-  const date = new Date(year, month - 1, day);
-  if (
-    !Number.isFinite(date.getTime()) ||
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
-  ) {
-    return value;
-  }
-  return (isEnglish() ? DATE_EN : DATE_NB).format(date);
+  const parsed = parseIsoCalendarDate(value);
+  if (parsed === null) return value;
+  return (isEnglish() ? DATE_EN : DATE_NB).format(parsed.date);
 }
 
 /** Today as `yyyy-mm-dd`, in the browser's own calendar. */

@@ -298,27 +298,7 @@ def test_autosynk_and_sync_all_company_isolation_roles_and_agent_keys(
     assert r_sync_ro.status_code == 403
     assert r_sync_ro.json()["code"] == "missing_scope"
 
-    # Write key waits for PSD2 approval by default; once allowed for future, autosynk runs directly
-    r_auto_w_held = write(
-        client,
-        "PATCH",
-        f"/api/v1/companies/{cid_a}/betalinger/bankkobling/samtykke/{consent_a}/autosynk",
-        json={"auto_sync_enabled": False},
-        headers=write_hdr,
-    )
-    assert r_auto_w_held.status_code == 202, r_auto_w_held.text
-    assert r_auto_w_held.json()["code"] == "approval_pending"
-    r_auto_w_done = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{cid_a}/godkjenninger/{r_auto_w_held.json()['approval_id']}/godkjenn",
-        json={"files": [], "allow_psd2_future": True},
-    )
-    assert r_auto_w_done.status_code == 200, r_auto_w_done.text
-    assert r_auto_w_done.json()["status"] == "done"
-    assert r_auto_w_done.json()["result"]["auto_sync_enabled"] is False
-
-    # Subsequent call with write key runs directly now that ongoing PSD2 access is enabled
+    # Write-only key is refused on both autosynk and synkroniser-alle (both require post scope)
     r_auto_w = write(
         client,
         "PATCH",
@@ -326,8 +306,8 @@ def test_autosynk_and_sync_all_company_isolation_roles_and_agent_keys(
         json={"auto_sync_enabled": False},
         headers=write_hdr,
     )
-    assert r_auto_w.status_code == 200, r_auto_w.text
-    assert r_auto_w.json()["auto_sync_enabled"] is False
+    assert r_auto_w.status_code == 403, r_auto_w.text
+    assert r_auto_w.json()["code"] == "missing_scope"
 
     r_sync_w = write(
         client,
@@ -360,25 +340,35 @@ def test_autosynk_and_sync_all_company_isolation_roles_and_agent_keys(
     assert r_sync_ask.status_code == 202, r_sync_ask.text
     assert r_sync_ask.json()["code"] == "approval_pending"
 
-    # Full post key waits for PSD2 approval by default; once allowed for future, runs directly
-    r_sync_p_held = write(
+    # Full post key waits for PSD2 approval by default; once allowed, both routes run directly
+    r_auto_p_held = write(
         client,
-        "POST",
-        f"/api/v1/companies/{cid_a}/betalinger/bankkobling/synkroniser-alle",
-        json={},
-        headers={**post_hdr, "User-Agent": BROWSER_UA},
+        "PATCH",
+        f"/api/v1/companies/{cid_a}/betalinger/bankkobling/samtykke/{consent_a}/autosynk",
+        json={"auto_sync_enabled": False},
+        headers=post_hdr,
     )
-    assert r_sync_p_held.status_code == 202, r_sync_p_held.text
-    assert r_sync_p_held.json()["code"] == "approval_pending"
-    r_sync_p_done = write(
+    assert r_auto_p_held.status_code == 202, r_auto_p_held.text
+    assert r_auto_p_held.json()["code"] == "approval_pending"
+    r_auto_p_done = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid_a}/godkjenninger/{r_sync_p_held.json()['approval_id']}/godkjenn",
+        f"/api/v1/companies/{cid_a}/godkjenninger/{r_auto_p_held.json()['approval_id']}/godkjenn",
         json={"files": [], "allow_psd2_future": True},
     )
-    assert r_sync_p_done.status_code == 200, r_sync_p_done.text
-    assert r_sync_p_done.json()["status"] == "done"
-    assert r_sync_p_done.json()["result"]["accounts_synced"] == 1
+    assert r_auto_p_done.status_code == 200, r_auto_p_done.text
+    assert r_auto_p_done.json()["status"] == "done"
+    assert r_auto_p_done.json()["result"]["auto_sync_enabled"] is False
+
+    r_auto_p = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid_a}/betalinger/bankkobling/samtykke/{consent_a}/autosynk",
+        json={"auto_sync_enabled": False},
+        headers=post_hdr,
+    )
+    assert r_auto_p.status_code == 200, r_auto_p.text
+    assert r_auto_p.json()["auto_sync_enabled"] is False
 
     r_sync_p = write(
         client,

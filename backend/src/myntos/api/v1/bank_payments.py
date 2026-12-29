@@ -43,6 +43,8 @@ from myntos.api.v1.bank_payments_helpers import (
     _consent_response,
     _localize_open_banking_message,
     _ocr_response,
+    lock_and_verify_payment_actor,
+    resolve_payment_batch_create_permission,
 )
 from myntos.api.v1.bank_payments_schemas import (
     BankAccountBalanceResponse,
@@ -77,7 +79,6 @@ from myntos.domain.bank.payment_models import (
 )
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations import open_banking, ztl_service
 
@@ -425,45 +426,16 @@ async def create_payment_batch(
     409 ``payment_batch_state``; 422 ``invalid_payment_batch``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    has_creditor_override = any(
-        (item.creditor_account or "").strip()
-        or (item.creditor_bic or "").strip()
-        or (item.creditor_country or "").strip()
-        for item in payload.supplier_items
+    required_perm = resolve_payment_batch_create_permission(context, payload)
+    fresh_company, _, fresh_user = await lock_and_verify_payment_actor(
+        db, context=context, user=user, permission=required_perm
     )
-    if context.agent_key is not None:
-        # Rule 5: API keys may stage a draft batch only from verified open
-        # supplier invoices or posted payroll runs, never override payee bank
-        # accounts/BIC/country, inject arbitrary manual payouts, change tax KID,
-        # or turn off four-eyes human approval.
-        if has_creditor_override:
-            raise NotForAgentKeysError(
-                "en API-nøkkel kan ikke overstyre mottakers kontonummer, BIC/SWIFT eller land "
-                "i en betalingsbunt. Personen må gjøre dette selv i Myntos."
-            )
-        if payload.manual_items:
-            raise NotForAgentKeysError(
-                "en API-nøkkel kan ikke legge til manuelle betalingslinjer i en betalingsbunt. "
-                "Personen må legge inn slike utbetalinger selv i Myntos."
-            )
-        if not payload.require_two_person_approval:
-            raise NotForAgentKeysError(
-                "en API-nøkkel kan ikke slå av to-personers godkjenning på en betalingsbunt."
-            )
-        if (payload.forskuddstrekk_kid or "").strip():
-            raise NotForAgentKeysError(
-                "en API-nøkkel kan ikke sette KID for forskuddstrekk i en betalingsbunt."
-            )
-    elif has_creditor_override or payload.manual_items or not payload.require_two_person_approval:
-        # SEC-13: Only Admin/Owner may override payee bank accounts, add manual
-        # arbitrary payment lines, or waive four-eyes payment batch approval.
-        require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     batch = await pain001_service.create_payment_batch(
         db,
-        company=context.company,
+        company=fresh_company,
         source_bank_account_id=payload.source_bank_account_id,
         execution_date=payload.execution_date,
-        created_by_user_id=user.id,
+        created_by_user_id=fresh_user.id,
         require_two_person_approval=payload.require_two_person_approval,
         note=payload.note,
         supplier_invoice_ids=payload.supplier_invoice_ids,
@@ -541,9 +513,11 @@ async def approve_payment_batch(
     batch (409 ``self_approval_forbidden``). Refusals: 404 ``payment_batch_not_found``; 409
     ``payment_batch_state`` or ``self_approval_forbidden``. Needs ``organization:manage``.
     """
-    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    fresh_company, _, fresh_user = await lock_and_verify_payment_actor(
+        db, context=context, user=user, permission=Permission.ORGANIZATION_MANAGE
+    )
     batch = await pain001_service.approve_payment_batch(
-        db, company=context.company, batch_id=batch_id, approver_user_id=user.id
+        db, company=fresh_company, batch_id=batch_id, approver_user_id=fresh_user.id
     )
     return _batch_response(batch)
 
@@ -578,15 +552,18 @@ async def export_payment_batch_pain001_post(
     Calling on an already-exported batch returns the XML idempotently. Refusals: 404
     ``payment_batch_not_found``; 409 ``payment_batch_state``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
     confirm = confirm_channel_switch or (
         payload.confirm_channel_switch if payload is not None else False
     )
+    required_perm = Permission.ORGANIZATION_MANAGE if confirm else Permission.LEDGER_WRITE
+    fresh_company, _, fresh_user = await lock_and_verify_payment_actor(
+        db, context=context, user=user, permission=required_perm
+    )
     batch, xml_bytes = await pain001_service.export_payment_batch_pain001(
         db,
-        company=context.company,
+        company=fresh_company,
         batch_id=batch_id,
-        user_id=user.id,
+        user_id=fresh_user.id,
         mark_exported=True,
         confirm_channel_switch=confirm,
     )
@@ -649,6 +626,7 @@ async def download_payment_batch_pain001(
 async def import_payment_batch_pain002(
     batch_id: int,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
     file: Annotated[UploadFile, File()],
 ) -> PaymentBatchResponse:
@@ -664,8 +642,11 @@ async def import_payment_batch_pain002(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     content = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    fresh_company, _, _ = await lock_and_verify_payment_actor(
+        db, context=context, user=user, permission=Permission.LEDGER_WRITE
+    )
     batch = await pain001_service.apply_pain002_status_report(
-        db, company=context.company, batch_id=batch_id, content=content
+        db, company=fresh_company, batch_id=batch_id, content=content
     )
     return _batch_response(batch)
 

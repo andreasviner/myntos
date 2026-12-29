@@ -42,11 +42,11 @@ router = APIRouter(tags=["frister"])
 
 
 def _feed_url(request: Request, raw_token: str) -> str:
-    from myntos import ext
+    from myntos.core import brand
 
     settings = get_settings()
     base = (
-        ext.brand().public_api_url
+        brand.public_api_url(settings)
         if settings.environment == "production"
         else str(request.base_url).rstrip("/")
     )

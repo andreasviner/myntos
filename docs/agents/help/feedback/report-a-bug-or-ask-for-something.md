@@ -113,7 +113,7 @@ the button. An agent that can make HTTP requests can send it directly instead:
 - Only the person running Myntos reads submitted feedback; nothing submitted is
   ever published publicly.
 - What is stored and for how long is in «Hva vi lagrer» on the page and in the
-  personvernerklæring, section e3 (`https://myntos.no/personvern/#tilbakemelding`).
+  personvernerklæring, section 3e3 (`https://myntos.no/personvern/#tilbakemelding`).
 - Something urgent, or about their own account or data, goes to
   kontakt@myntos.no instead, where they can be answered by e-mail.
 

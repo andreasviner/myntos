@@ -21,10 +21,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 
-from myntos.core.i18n import current_language
 from myntos.domain.frister.rules import Kind, Recipient
-from myntos.domain.frister.types import WINDOW, Frist, FristKilde, _shown
+from myntos.domain.frister.types import WINDOW, DoneBy, Frist, FristKilde, _shown
 from myntos.integrations.skatteetaten.frister import FristMangel, SkatteetatenFrist
+from myntos.integrations.skatteetaten.krav import _own_text
 
 # An extension is a matter of weeks. MVA terms are two months apart, so a longer
 # reach would take one term's extension for the next term's deadline.
@@ -70,11 +70,6 @@ def _extended_index(
         )
     ]
     return max(candidates, key=lambda idx: rows[idx].deadline, default=None)
-
-
-def _own_text(nb: str, en: str) -> str:
-    """Our words beside Skatteetaten's own title, in the reader's language."""
-    return en if current_language() == "en" else nb
 
 
 def _extended(row: Frist, item: SkatteetatenFrist) -> Frist:
@@ -151,7 +146,19 @@ def merge_skatteetaten_frister(
         frist = _added(item, kind)
         added.setdefault((kind, frist.deadline, frist.label), frist)
 
-    merged = [row for row in rows if _shown(row, today)] + list(added.values())
+    def _keep_computed(row: Frist) -> bool:
+        if _shown(row, today):
+            return True
+        return (
+            row.kind is Kind.A_MELDING
+            and row.done is True
+            and row.done_by == DoneBy.MYNTOS
+            and row.note is not None
+            and "A03" in row.note
+            and today - WINDOW <= row.deadline < today
+        )
+
+    merged = [row for row in rows if _keep_computed(row)] + list(added.values())
     merged.sort(key=lambda frist: (frist.deadline, frist.label))
     return merged
 

@@ -65,6 +65,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger import kontoplan, parties, posting, vatstatus
@@ -85,10 +86,41 @@ from myntos.domain.ledger.models import (
     AccountType,
     Company,
     Journal,
+    PartyType,
     Transaction,
     TransactionLine,
 )
 from myntos.domain.ledger.vatstatus import OUTSIDE_VAT_ACT_CODE, registered_on
+from myntos.domain.mva import naering as naering_module
+from myntos.domain.mva import service as mva_service
+from myntos.domain.mva._reclass_views import (
+    _PAIR_PREFIX,
+    _pair_key,
+)
+from myntos.domain.mva._reclass_views import (
+    ADJUSTMENT_JOURNAL_ID as ADJUSTMENT_JOURNAL_ID,
+)
+from myntos.domain.mva._reclass_views import (
+    KODE6_RECLASS_VOUCHER_TYPE as KODE6_RECLASS_VOUCHER_TYPE,
+)
+from myntos.domain.mva._reclass_views import (
+    TERMINFLYTTING_VOUCHER_TYPE as TERMINFLYTTING_VOUCHER_TYPE,
+)
+from myntos.domain.mva._reclass_views import (
+    Code6ReclassificationView as Code6ReclassificationView,
+)
+from myntos.domain.mva._reclass_views import (
+    TermTransferView as TermTransferView,
+)
+from myntos.domain.mva._reclass_views import (
+    describe_code6_reclassification as describe_code6_reclassification,
+)
+from myntos.domain.mva._reclass_views import (
+    describe_term_transfer as describe_term_transfer,
+)
+from myntos.domain.mva._reclass_views import (
+    list_reclassifications as list_reclassifications,
+)
 from myntos.domain.mva.codes import (
     MVA_CODES,
     SPESIFIKASJON_CODES,
@@ -101,16 +133,10 @@ from myntos.domain.mva.errors import (
     InvalidAdjustmentError,
     NotVatRegisteredError,
 )
-from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type, termin_for
+from myntos.domain.mva.periods import UnknownPeriodError, termin_for
 
-ADJUSTMENT_JOURNAL_ID = "MVAJ"
 ADJUSTMENT_JOURNAL_DESCRIPTION = "Uttak, tap på krav og justering av mva"
 ADJUSTMENT_JOURNAL_TYPE = "mva"
-
-#: Voucher types for termin transfers (moving VAT reporting between termins,
-#: e.g. for etterfakturert MVA) and pre-registration code-6 reclassifications.
-TERMINFLYTTING_VOUCHER_TYPE = "mva_terminflytting"
-KODE6_RECLASS_VOUCHER_TYPE = "mva_kode6_ompostering"
 
 #: Default basis account for each VAT code supported by termin-flytting.
 #: Covers every ordinary output and input VAT code in the MVA-melding.
@@ -141,8 +167,6 @@ _BLOCKED_RECLASS_ACCOUNTS: frozenset[str] = frozenset(
     }
 )
 
-_PAIR_PREFIX = "mvaflytt:"
-
 #: The sales account an uttak is credited to, by code. The same accounts the
 #: cash-flow catalogue sells on at each rate.
 UTTAK_INCOME_ACCOUNTS: dict[str, str] = {"3": "3000", "31": "3010", "33": "3020"}
@@ -160,6 +184,12 @@ DEFAULT_ACCOUNTS: dict[Spesifikasjon, str] = {
 }
 
 ZERO = Decimal("0.00")
+_ORE = Decimal("0.01")
+_MAX_PG_INT32 = 2_147_483_647
+# Fits comfortably below posting.MAX_DECIMAL_EXPONENT (10^15) even after
+# multiplying by 1.25 (uttak gross), dividing by 0.1111 (lowest Norwegian VAT
+# rate for derived tax_base), or summing MAX_RETROACTIVE_ITEMS (100) claims.
+_MAX_ADJUSTMENT_AMOUNT = Decimal("999999999999.99")
 
 
 def voucher_type(spesifikasjon: Spesifikasjon) -> str:
@@ -173,24 +203,38 @@ async def _journal(db: AsyncSession, company: Company) -> Journal:
         )
     )
     if journal is None:
-        journal = Journal(
-            company_id=company.id,
-            journal_id=ADJUSTMENT_JOURNAL_ID,
-            description=ADJUSTMENT_JOURNAL_DESCRIPTION,
-            journal_type=ADJUSTMENT_JOURNAL_TYPE,
-        )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                journal = Journal(
+                    company_id=company.id,
+                    journal_id=ADJUSTMENT_JOURNAL_ID,
+                    description=ADJUSTMENT_JOURNAL_DESCRIPTION,
+                    journal_type=ADJUSTMENT_JOURNAL_TYPE,
+                )
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(
+                select(Journal).where(
+                    Journal.company_id == company.id,
+                    Journal.journal_id == ADJUSTMENT_JOURNAL_ID,
+                )
+            )
+            assert journal is not None  # noqa: S101 - unique violation means row already exists
     return journal
 
 
 def _check_amount(amount: Decimal, *, signed: bool) -> Decimal:
+    if not amount.is_finite():
+        raise InvalidAdjustmentError("beløpet må være et gyldig tall")
+    if abs(amount) > _MAX_ADJUSTMENT_AMOUNT:
+        raise InvalidAdjustmentError("beløpet er for stort")
     exponent = amount.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidAdjustmentError("beløpet kan ikke ha brøkdeler av et øre")
     if amount == ZERO or (amount < ZERO and not signed):
         raise InvalidAdjustmentError("beløpet må være større enn null")
-    return amount
+    return amount.quantize(_ORE)
 
 
 def _other_account(
@@ -200,9 +244,17 @@ def _other_account(
     account = accounts.get(number)
     if account is None:
         raise InvalidAdjustmentError(f"kontoplanen har ingen konto {number}")
-    if number in {INPUT_VAT_ACCOUNT, OUTPUT_VAT_ACCOUNT, RECEIVABLES_ACCOUNT}:
-        # Each of these is already a line of its own in the voucher; naming one
-        # as the other side would post a VAT amount against itself.
+    if number in {
+        INPUT_VAT_ACCOUNT,
+        OUTPUT_VAT_ACCOUNT,
+        IMPORT_INPUT_VAT_ACCOUNT,
+        VAT_SETTLEMENT_ACCOUNT,
+        RECEIVABLES_ACCOUNT,
+        PAYABLES_ACCOUNT,
+    }:
+        # Each of these is a VAT, receivable, or payable control account; naming
+        # one as the other side would post a VAT amount against itself or corrupt
+        # 2711/2740 or sub-ledger balances on 1500/2400.
         raise InvalidAdjustmentError(f"konto {number} kan ikke være motkonto her")
     if spesifikasjon is Spesifikasjon.TAP_PAA_KRAV and account.account_type is not (
         AccountType.KOSTNAD
@@ -257,23 +309,33 @@ async def record_adjustment(
         raise InvalidAdjustmentError(
             f"«{spesifikasjon.value}» rapporteres med mva-kode {allowed}, ikke {tax_code}"
         )
+    signed = spesifikasjon is Spesifikasjon.JUSTERING
+    figure = _check_amount(amount, signed=signed)
+    text = description.strip() or spesifikasjon.value
+
+    company = await naering_module.lock_company(db, company)
+    if company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
+        raise InvalidAdjustmentError(
+            "mva-justeringer gjelder alminnelig eller primærnærings-mva-melding, "
+            "ikke omvendt avgiftsplikt"
+        )
     if not registered_on(company, occurred_on):
         raise NotVatRegisteredError(
             f"selskapet var ikke mva-registrert {occurred_on.isoformat()}, og da finnes det "
             "ingen mva-melding å føre dette i"
         )
-    signed = spesifikasjon is Spesifikasjon.JUSTERING
-    figure = _check_amount(amount, signed=signed)
-    text = description.strip() or spesifikasjon.value
 
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, occurred_on.year, on=occurred_on
-    )
+    # Auto-seed 7830 before acquiring FinancialYear locks so kontoplan.create_account
+    # (which locks all open FinancialYear rows FOR SHARE in ascending order) never
+    # inverts lock order against a later year's FinancialYear lock.
     if spesifikasjon is Spesifikasjon.TAP_PAA_KRAV and account_number is None:
         # A company set up before 7830 joined the starter chart gets it now,
         # from the seed, rather than a refusal about an account it never chose
         # to leave out.
         await kontoplan.ensure_seeded_account(db, company=company, number="7830")
+    financial_year = await ledger_service.ensure_financial_year(
+        db, company, occurred_on.year, on=occurred_on
+    )
     accounts = await ledger_service._accounts_by_number(db, company)
     other = _other_account(accounts, spesifikasjon, account_number)
     tax = await ledger_service._resolve_tax_code(db, company, tax_code)
@@ -283,11 +345,27 @@ async def record_adjustment(
         if party_pk is None
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
+    if (
+        party is not None
+        and spesifikasjon is Spesifikasjon.TAP_PAA_KRAV
+        and party.party_type is not PartyType.KUNDE
+    ):
+        raise InvalidAdjustmentError("tap på krav kan bare føres mot en kunde, ikke en leverandør")
 
     lines: list[TransactionLine] = []
     if spesifikasjon is Spesifikasjon.UTTAK:
         vat = posting.compute_tax(figure, rate)
-        income = accounts[UTTAK_INCOME_ACCOUNTS[tax_code]]
+        if vat == ZERO:
+            raise InvalidAdjustmentError("beløpet er for lite til å inneholde mva")
+        income_number = UTTAK_INCOME_ACCOUNTS[tax_code]
+        income = accounts.get(income_number)
+        if income is None:
+            raise InvalidAdjustmentError(f"kontoplanen har ingen konto {income_number}")
+        if not income.is_active:
+            raise InactiveAccountError(
+                f"konto {income_number} er deaktivert. Aktiver den i kontoplanen, "
+                "eller velg en annen"
+            )
         basis_line = _line("2", income, figure, debit=False, text=text)
         posting.set_tax_information(basis_line, tax_code=tax, rate=rate, basis=figure, amount=vat)
         basis_line.vat_specification = spesifikasjon.value
@@ -433,6 +511,8 @@ async def reverse_adjustment(
     used to reverse a payment, an invoice, or one half of a paired termin
     transfer (which has its own route that reverses both vouchers together).
     """
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise AdjustmentNotFoundError("finner ikke mva-føringen")
     spes_types = {voucher_type(kind) for kind in SPESIFIKASJON_CODES}
     found = await db.scalar(
         select(Transaction.id)
@@ -456,14 +536,6 @@ async def reverse_adjustment(
 
 
 # --- Pre-registration code-6 reclassification & termin transfers ------------------
-
-
-def _period_type(company: Company) -> PeriodType:
-    raw = company.vat_period_type or PeriodType.TO_MAANEDER.value
-    try:
-        return parse_period_type(raw)
-    except UnknownPeriodError:
-        return PeriodType.TO_MAANEDER
 
 
 async def _resolve_reclass_account(
@@ -511,6 +583,10 @@ async def record_code6_reclassification(
     on the revenue account and on 2700/2710 is 0.00 kr, while the MVA-melding
     for ``occurred_on``'s termin includes the basis under code 6.
     """
+    figure = _check_amount(amount, signed=False)
+    text = description.strip() or "Omsetning før mva-registrering (mva-kode 6)"
+
+    company = await naering_module.lock_company(db, company)
     if company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
         raise InvalidAdjustmentError(
             "mva-kode 6 kan ikke rapporteres i en melding for omvendt avgiftsplikt"
@@ -520,14 +596,14 @@ async def record_code6_reclassification(
         raise NotVatRegisteredError(
             vatstatus.code_refusal_reason(company, OUTSIDE_VAT_ACT_CODE, occurred_on)
         )
-    figure = _check_amount(amount, signed=False)
-    text = description.strip() or "Omsetning før mva-registrering (mva-kode 6)"
 
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, occurred_on.year, on=occurred_on
-    )
+    # Resolve/auto-seed the income account before locking FinancialYear so
+    # kontoplan.create_account preserves canonical ascending FinancialYear lock order.
     income = await _resolve_reclass_account(
         db, company, chosen=account_number, default_number="3100", require_income=True
+    )
+    financial_year = await ledger_service.ensure_financial_year(
+        db, company, occurred_on.year, on=occurred_on
     )
     tax = await ledger_service._resolve_tax_code(db, company, OUTSIDE_VAT_ACT_CODE)
     rate = posting.rate_on(tax, occurred_on)
@@ -562,6 +638,8 @@ async def record_code6_reclassification(
 async def reverse_code6_reclassification(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise AdjustmentNotFoundError("finner ikke mva-omposteringen")
     found = await db.scalar(
         select(Transaction.id)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -611,15 +689,36 @@ async def record_term_transfer(
         raise InvalidAdjustmentError(
             f"terminflytting støtter mva-kodene {allowed_codes}, ikke {code!r}"
         )
+    company = await naering_module.lock_company(db, company)
     if company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
         raise InvalidAdjustmentError(
             "terminflytting gjelder alminnelig og primærnærings-mva-melding, "
             "ikke omvendt avgiftsplikt"
         )
-    period_type = _period_type(company)
-    from_termin = termin_for(period_type, from_date)
-    to_termin = termin_for(period_type, to_date)
-    if from_termin == to_termin:
+    basis_account = await _resolve_reclass_account(
+        db,
+        company,
+        chosen=account_number,
+        default_number=TERMINFLYTTING_DEFAULT_ACCOUNTS[code],
+    )
+    setup = await naering_module.load(db, company)
+    from_cat = setup.of_line(from_date, basis_account.account_number)
+    to_cat = setup.of_line(to_date, basis_account.account_number)
+    from_eff = await mva_service.effective_naering_for_year(
+        db, company, setup.get(from_cat.value), setup, from_date.year
+    )
+    to_eff = await mva_service.effective_naering_for_year(
+        db, company, setup.get(to_cat.value), setup, to_date.year
+    )
+    for day in (from_date, to_date):
+        if not 2000 <= day.year <= 2100:
+            raise InvalidAdjustmentError(f"året {day.year} er utenfor gyldig område (2000-2100)")
+    try:
+        from_termin = termin_for(from_eff.period_type, from_date)
+        to_termin = termin_for(to_eff.period_type, to_date)
+    except UnknownPeriodError as error:
+        raise InvalidAdjustmentError(str(error)) from error
+    if from_cat is to_cat and from_termin == to_termin:
         raise InvalidAdjustmentError(
             f"fra-dato ({from_date.isoformat()}) og til-dato ({to_date.isoformat()}) "
             f"ligger i samme mva-termin ({from_termin.label}). Velg datoer i to ulike terminer"
@@ -635,15 +734,6 @@ async def record_term_transfer(
         or f"Flytting av mva (kode {code}) fra {from_termin.label} til {to_termin.label}"
     )
 
-    from_fy = await ledger_service.ensure_financial_year(db, company, from_date.year, on=from_date)
-    to_fy = await ledger_service.ensure_financial_year(db, company, to_date.year, on=to_date)
-
-    basis_account = await _resolve_reclass_account(
-        db,
-        company,
-        chosen=account_number,
-        default_number=TERMINFLYTTING_DEFAULT_ACCOUNTS[code],
-    )
     tax = await ledger_service._resolve_tax_code(db, company, code)
     from_rate = posting.rate_on(tax, from_date)
     to_rate = posting.rate_on(tax, to_date)
@@ -654,7 +744,8 @@ async def record_term_transfer(
         )
     vat = posting.compute_tax(figure, from_rate)
 
-    accounts = await ledger_service._accounts_by_number(db, company)
+    # Ensure clearing account 2990 BEFORE locking individual FinancialYear rows
+    # so kontoplan.create_account preserves ascending open-year lock order.
     clearing: Account | None = None
     if vat > ZERO:
         clearing = await kontoplan.ensure_seeded_account(
@@ -665,6 +756,14 @@ async def record_term_transfer(
                 f"konto {OTHER_SHORT_TERM_DEBT_ACCOUNT} er deaktivert. Aktiver den i kontoplanen "
                 "for å føre mellomregning ved terminflytting"
             )
+
+    # Canonical lock order: pre-lock distinct FinancialYear rows in ascending
+    # (year, date) order strictly BEFORE acquiring the MVAJ journal lock.
+    for fy_date in sorted({from_date, to_date}, key=lambda d: (d.year, d)):
+        await ledger_service.ensure_financial_year(db, company, fy_date.year, on=fy_date)
+    from_fy_year = from_date.year
+    to_fy_year = to_date.year
+    accounts = await ledger_service._accounts_by_number(db, company)
 
     known = MVA_CODES[code]
     is_output = known.kind is CodeKind.UTGAAENDE
@@ -692,8 +791,8 @@ async def record_term_transfer(
 
     from_tx = Transaction(
         journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(db, journal.id, from_fy.year),
-        financial_year=from_fy.year,
+        transaction_id=await ledger_service._next_voucher_number(db, journal.id, from_fy_year),
+        financial_year=from_fy_year,
         period=from_date.month,
         transaction_date=from_date,
         gl_posting_date=from_date,
@@ -709,8 +808,8 @@ async def record_term_transfer(
 
     to_tx = Transaction(
         journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(db, journal.id, to_fy.year),
-        financial_year=to_fy.year,
+        transaction_id=await ledger_service._next_voucher_number(db, journal.id, to_fy_year),
+        financial_year=to_fy_year,
         period=to_date.month,
         transaction_date=to_date,
         gl_posting_date=to_date,
@@ -726,19 +825,12 @@ async def record_term_transfer(
     return from_tx, to_tx
 
 
-def _pair_key(source_document_id: str | None) -> tuple[str, str] | None:
-    if not source_document_id or not source_document_id.startswith(_PAIR_PREFIX):
-        return None
-    parts = source_document_id.rsplit(":", 1)
-    if len(parts) != 2 or parts[1] not in {"fra", "til"}:
-        return None
-    return parts[0], parts[1]
-
-
 async def reverse_term_transfer(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> tuple[Transaction, Transaction]:
     """Reverse both halves of a paired termin transfer atomically in their own periods."""
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise AdjustmentNotFoundError("finner ikke terminflyttingen")
     anchor = await db.scalar(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -780,6 +872,12 @@ async def reverse_term_transfer(
     to_tx = by_role.get("til")
     if from_tx is None or to_tx is None:
         raise AdjustmentNotFoundError("finner ikke begge bilagene i terminflyttingen")
+    # Canonical lock order: pre-lock distinct FinancialYear rows in ascending
+    # (year, date) order strictly BEFORE reverse_cash_flow locks Journal(MVAJ).
+    for fy_date in sorted(
+        {from_tx.gl_posting_date, to_tx.gl_posting_date}, key=lambda d: (d.year, d)
+    ):
+        await ledger_service.ensure_financial_year(db, company, fy_date.year, on=fy_date)
     rev_from = await ledger_service.reverse_cash_flow(
         db,
         company=company,
@@ -795,197 +893,3 @@ async def reverse_term_transfer(
         allow_mvaj=True,
     )
     return rev_from, rev_to
-
-
-@dataclass(frozen=True)
-class Code6ReclassificationView:
-    id: int
-    voucher_no: str
-    occurred_on: date
-    termin_label: str
-    tax_code: str
-    basis: Decimal
-    account_number: str
-    account_description: str
-    description: str
-    is_reversal: bool
-    reversed_by_id: int | None
-
-
-@dataclass(frozen=True)
-class TermTransferView:
-    id: int
-    from_voucher_id: int
-    from_voucher_no: str
-    from_date: date
-    from_termin_label: str
-    to_voucher_id: int
-    to_voucher_no: str
-    to_date: date
-    to_termin_label: str
-    tax_code: str
-    side: str
-    basis: Decimal
-    vat_amount: Decimal
-    account_number: str
-    account_description: str
-    description: str
-    is_reversed: bool
-    reversed_by_from_id: int | None
-    reversed_by_to_id: int | None
-
-
-def describe_code6_reclassification(
-    company: Company, transaction: Transaction, reversed_by_id: int | None
-) -> Code6ReclassificationView | None:
-    taxed = next((ln for ln in transaction.lines if ln.tax_code is not None), None)
-    if taxed is None or taxed.tax_code is None:
-        return None
-    base = taxed.tax_base or ZERO
-    signed_base = -base if (taxed.debit or ZERO) > ZERO else base
-    return Code6ReclassificationView(
-        id=transaction.id,
-        voucher_no=transaction.transaction_id,
-        occurred_on=transaction.transaction_date,
-        termin_label=termin_for(_period_type(company), transaction.gl_posting_date).label,
-        tax_code=taxed.tax_code.code,
-        basis=signed_base,
-        account_number=taxed.account.account_number,
-        account_description=taxed.account.description,
-        description=transaction.description,
-        is_reversal=transaction.reverses_transaction_pk is not None,
-        reversed_by_id=reversed_by_id,
-    )
-
-
-def describe_term_transfer(
-    company: Company,
-    from_tx: Transaction,
-    to_tx: Transaction,
-    *,
-    reversed_by_from_id: int | None,
-    reversed_by_to_id: int | None,
-) -> TermTransferView | None:
-    taxed = next((ln for ln in to_tx.lines if ln.tax_code is not None), None)
-    if taxed is None or taxed.tax_code is None:
-        return None
-    code = taxed.tax_code.code
-    known = MVA_CODES.get(code)
-    side = known.kind.value if known is not None else "utgaaende"
-    basis = taxed.tax_base or ZERO
-    vat = (taxed.credit_tax_amount or ZERO) + (taxed.debit_tax_amount or ZERO)
-    period_type = _period_type(company)
-    from_termin = termin_for(period_type, from_tx.gl_posting_date)
-    to_termin = termin_for(period_type, to_tx.gl_posting_date)
-    suffix = f" (ut av {from_termin.label})"
-    clean_desc = (
-        from_tx.description.removesuffix(suffix)
-        if from_tx.description.endswith(suffix)
-        else from_tx.description
-    )
-    return TermTransferView(
-        id=from_tx.id,
-        from_voucher_id=from_tx.id,
-        from_voucher_no=from_tx.transaction_id,
-        from_date=from_tx.transaction_date,
-        from_termin_label=from_termin.label,
-        to_voucher_id=to_tx.id,
-        to_voucher_no=to_tx.transaction_id,
-        to_date=to_tx.transaction_date,
-        to_termin_label=to_termin.label,
-        tax_code=code,
-        side=side,
-        basis=basis,
-        vat_amount=vat,
-        account_number=taxed.account.account_number,
-        account_description=taxed.account.description,
-        description=clean_desc,
-        is_reversed=reversed_by_from_id is not None or reversed_by_to_id is not None,
-        reversed_by_from_id=reversed_by_from_id,
-        reversed_by_to_id=reversed_by_to_id,
-    )
-
-
-async def list_reclassifications(
-    db: AsyncSession, *, company: Company, financial_year: int
-) -> tuple[list[TermTransferView], list[Code6ReclassificationView]]:
-    """Return ``(term_transfers, code6_reclassifications)`` touching ``financial_year``."""
-    code6_txs = list(
-        await db.scalars(
-            ledger_service._voucher_query()
-            .where(
-                Journal.company_id == company.id,
-                Journal.journal_id == ADJUSTMENT_JOURNAL_ID,
-                Transaction.voucher_type == KODE6_RECLASS_VOUCHER_TYPE,
-                Transaction.financial_year == financial_year,
-            )
-            .order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
-        )
-    )
-    code6_reversals = await ledger_service._reversal_map(db, [t.id for t in code6_txs])
-    code6_views = [
-        view
-        for t in code6_txs
-        if (view := describe_code6_reclassification(company, t, code6_reversals.get(t.id)))
-        is not None
-    ]
-
-    # Find pair tokens touching financial_year, then load both halves so cross-year
-    # transfers (e.g. Nov-Dec -> Jan-Feb) display complete pair info in either year.
-    matching_refs = list(
-        await db.scalars(
-            select(Transaction.source_document_id)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Journal.journal_id == ADJUSTMENT_JOURNAL_ID,
-                Transaction.voucher_type == TERMINFLYTTING_VOUCHER_TYPE,
-                Transaction.reverses_transaction_pk.is_(None),
-                Transaction.financial_year == financial_year,
-                Transaction.source_document_id.is_not(None),
-            )
-        )
-    )
-    pair_prefixes = {parsed[0] for ref in matching_refs if (parsed := _pair_key(ref)) is not None}
-    if not pair_prefixes:
-        return [], code6_views
-
-    wanted_refs = [f"{prefix}:{role}" for prefix in pair_prefixes for role in ("fra", "til")]
-    pair_txs = list(
-        await db.scalars(
-            ledger_service._voucher_query()
-            .where(
-                Journal.company_id == company.id,
-                Journal.journal_id == ADJUSTMENT_JOURNAL_ID,
-                Transaction.voucher_type == TERMINFLYTTING_VOUCHER_TYPE,
-                Transaction.reverses_transaction_pk.is_(None),
-                Transaction.source_document_id.in_(wanted_refs),
-            )
-            .order_by(Transaction.id.desc())
-        )
-    )
-    pair_reversals = await ledger_service._reversal_map(db, [t.id for t in pair_txs])
-    grouped: dict[str, dict[str, Transaction]] = {}
-    for tx in pair_txs:
-        parsed = _pair_key(tx.source_document_id)
-        if parsed is None:
-            continue
-        grouped.setdefault(parsed[0], {})[parsed[1]] = tx
-
-    transfers: list[TermTransferView] = []
-    for roles in grouped.values():
-        from_tx = roles.get("fra")
-        to_tx = roles.get("til")
-        if from_tx is None or to_tx is None:
-            continue
-        transfer_view = describe_term_transfer(
-            company,
-            from_tx,
-            to_tx,
-            reversed_by_from_id=pair_reversals.get(from_tx.id),
-            reversed_by_to_id=pair_reversals.get(to_tx.id),
-        )
-        if transfer_view is not None:
-            transfers.append(transfer_view)
-    transfers.sort(key=lambda item: (item.from_date, item.id), reverse=True)
-    return transfers, code6_views

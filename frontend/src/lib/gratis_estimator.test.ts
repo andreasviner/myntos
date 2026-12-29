@@ -11,10 +11,15 @@ describe('estimateAnnualCosts', () => {
     expect(bySlug.get('gratisregnskap')?.fullFit).toBe(true);
     expect(bySlug.get('easypeasy')?.annualNok).toBe(1590);
     expect(bySlug.get('fiken')?.annualNok).toBe(4218);
-    expect(bySlug.get('tripletex')?.annualNok).toBe(3378);
+    expect(bySlug.get('tripletex')?.annualNok).toBe(3578);
   });
 
   it('adds paid PSD2 plan on Myntos and bank/payroll add-ons on Fiken and Tripletex', () => {
+    const asWithBank = new Map(
+      estimateAnnualCosts({ form: 'as', employees: 0, bank: 'direkte' }).map((r) => [r.slug, r]),
+    );
+    expect(asWithBank.get('tripletex')?.annualNok).toBe(4526);
+
     const rows = estimateAnnualCosts({ form: 'as', employees: 1, bank: 'direkte' });
     const bySlug = new Map(rows.map((r) => [r.slug, r]));
     expect(bySlug.get('myntos')?.annualNok).toBe(588);
@@ -22,7 +27,7 @@ describe('estimateAnnualCosts', () => {
     expect(bySlug.get('gratisregnskap')?.fullFit).toBe(false);
     expect(bySlug.get('easypeasy')?.fullFit).toBe(false);
     expect(bySlug.get('fiken')?.annualNok).toBe(5874);
-    expect(bySlug.get('tripletex')?.annualNok).toBe(4746);
+    expect(bySlug.get('tripletex')?.annualNok).toBe(5354);
   });
 
   it('uses ENK year-end pricing and flags Gratisregnskap ENK gap', () => {

@@ -48,7 +48,6 @@ from .drafts_docs import (
     save_aarsregnskap_draft,
 )
 from .helpers import (
-    _OSLO,
     _client_for,
     _fetch_brreg_regnskap,
     logger,
@@ -86,7 +85,6 @@ router.include_router(prepare_submit.router)
 router.include_router(signing_archive.router)
 
 __all__ = [
-    "_OSLO",
     "AarsregnskapFilingResponse",
     "AarsregnskapImportResponse",
     "AarsregnskapOverviewResponse",

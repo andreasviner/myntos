@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CREDIT_CARD_LIABILITY_ACCOUNT,
   bankAccountDisplayName,
   bankAccountKindOf,
   effectiveLedgerAccountNumber,
   formatAccountReference,
   invoiceEligibleBankAccounts,
+  isCreditCardLiabilityAccount,
   isInvoiceEligibleBankAccount,
   resolveInvoiceBankAccount,
 } from './bank_account_kinds';
@@ -63,5 +65,44 @@ describe('bank_account_kinds helpers', () => {
         accounts,
       )?.label,
     ).toBe('Hoved konto');
+  });
+
+  it('keeps credit-card liability (2385) excluded from invoice-eligible bank accounts and preserves IBAN country prefixes', () => {
+    expect(CREDIT_CARD_LIABILITY_ACCOUNT).toBe('2385');
+    expect(isCreditCardLiabilityAccount('2385')).toBe(true);
+    expect(isCreditCardLiabilityAccount(' 2385 ')).toBe(true);
+    expect(isCreditCardLiabilityAccount('1920')).toBe(false);
+    expect(isCreditCardLiabilityAccount(null)).toBe(false);
+
+    expect(
+      isInvoiceEligibleBankAccount({
+        account_kind: 'norsk_bank',
+        iban: null,
+        ledger_account_number: '2385',
+      }),
+    ).toBe(false);
+
+    const foreignAccounts = [
+      {
+        id: 10,
+        account: 'BE68539007547034',
+        iban: 'BE68539007547034',
+        label: 'Belgium EUR',
+        is_primary: false,
+      },
+      {
+        id: 11,
+        account: 'DE68539007547034',
+        iban: 'DE68539007547034',
+        label: 'Germany EUR',
+        is_primary: false,
+      },
+    ];
+    expect(
+      resolveInvoiceBankAccount(
+        { bank_account_id: null, seller_bank_account: 'DE68 5390 0754 7034' },
+        foreignAccounts,
+      )?.id,
+    ).toBe(11);
   });
 });

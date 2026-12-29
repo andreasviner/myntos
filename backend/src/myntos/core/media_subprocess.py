@@ -8,6 +8,7 @@ pulling in the application package or adding startup latency.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import resource
 from typing import Final
 
@@ -64,25 +65,43 @@ async def communicate_bounded(
         try:
             proc.stdin.write(input_bytes)
             await proc.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             proc.stdin.close()
 
+    stdin_task = asyncio.create_task(_feed_stdin())
+    stdout_task = asyncio.create_task(_read_bounded_stream(proc.stdout, max_stdout_bytes))
+    stderr_task = asyncio.create_task(_read_bounded_stream(proc.stderr, max_stderr_bytes))
+    tasks = (stdin_task, stdout_task, stderr_task)
+
     async def _run() -> tuple[bytes, bytes]:
-        _, out, err = await asyncio.gather(
-            _feed_stdin(),
-            _read_bounded_stream(proc.stdout, max_stdout_bytes),
-            _read_bounded_stream(proc.stderr, max_stderr_bytes),
-        )
+        _, out, err = await asyncio.gather(*tasks)
         await proc.wait()
         return out, err
 
     try:
         return await asyncio.wait_for(_run(), timeout=timeout_seconds)
     except BaseException:
+        # Kill the child and close pipe transports BEFORE awaiting ``proc.wait()``:
+        # if stdout/stderr hit StreamReader's high-water mark and paused reading
+        # before ``SubprocessOutputLimitError`` stopped draining, Python's
+        # ``BaseSubprocessTransport`` otherwise blocks ``proc.wait()`` forever
+        # waiting for ``pipe_connection_lost`` on the paused read pipe.
         if proc.returncode is None:
-            proc.kill()
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        transport = getattr(proc, "_transport", None)
+        if transport is not None:
+            for fd in (0, 1, 2):
+                pipe = transport.get_pipe_transport(fd)
+                if pipe is not None:
+                    pipe.close()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if proc.returncode is None:
             await proc.wait()
         raise
 

@@ -92,12 +92,10 @@ REVIEW_EXTRA_EXACT_EN: dict[str, str] = {
     ),
     (
         "inntektsmeldingen er allerede under innsending eller har usikker status hos NAV; oppdater "
-        "status fra NAV eller oppgi aarsak_innsending='Endring' hvis du skal sende en "
-        "endringsmelding"
+        "status fra NAV før du prøver på nytt"
     ): (
         "This income report (inntektsmelding) is already being submitted or has an uncertain "
-        "status at NAV; refresh status from NAV or pass aarsak_innsending='Endring' to submit "
-        "an amended report."
+        "status at NAV; refresh status from NAV before trying again."
     ),
     (
         "Tilkoblingen mot NAV feilet eller ga tidsavbrudd under innsending. Inntektsmeldingen kan "
@@ -326,22 +324,254 @@ REVIEW_EXTRA_EXACT_EN: dict[str, str] = {
         "Account 2400 (Accounts payable) requires selecting a supplier, or reconciling the "
         "bank line against an open supplier invoice."
     ),
+    # Wave 8 hardening (ZTL unconfirmed dismissal, NAV draft guard, company retention, auto-purring)
+    (
+        "Betalingen har ukjent eller uavklart status hos banken (mangler ekstern "
+        "betalings-ID). Kontroller nettbanken først, og bekreft med "
+        "confirm_dismiss_unconfirmed=true hvis betalingen ikke ble opprettet i banken."
+    ): (
+        "The payment has an unknown or unconfirmed bank status (missing external payment ID). "
+        "Check online banking first, then confirm with confirm_dismiss_unconfirmed=true if "
+        "the payment was not created at the bank."
+    ),
+    (
+        "Betalingen er fortsatt under opprettelse mot banken. Vent noen minutter og prøv "
+        "igjen hvis nettverksforespørselen ble avbrutt."
+    ): (
+        "The payment is still being initiated with the bank. Wait a few minutes and try "
+        "again if the network request was interrupted."
+    ),
+    "Avklart manuelt etter kontroll i nettbanken": (
+        "Resolved manually after checking online banking"
+    ),
+    (
+        "inntektsmeldingen er under innsending eller har usikker status hos NAV og kan ikke "
+        "redigeres; oppdater status fra NAV først"
+    ): (
+        "The income report is currently being submitted or has an uncertain status at NAV "
+        "and cannot be edited; refresh status from NAV first"
+    ),
+    (
+        "inntektsmeldingen er allerede sendt til NAV og kan ikke endres uten "
+        "aarsak_innsending='Endring'"
+    ): (
+        "The income report has already been submitted to NAV and cannot be changed without "
+        "aarsak_innsending='Endring'"
+    ),
+    (
+        "inntektsmeldingen er fortsatt under innsending til NAV; vent et par minutter før du "
+        "oppdaterer status på nytt"
+    ): (
+        "The income report is still being submitted to NAV; wait a couple of minutes before "
+        "refreshing status again"
+    ),
+    ("oppbevaringsfristen for dette selskapet er utløpt, og selskapet kan ikke lenger gjenåpnes"): (
+        "The statutory retention period for this company has expired, and the company can "
+        "no longer be reopened"
+    ),
+    (
+        "en automatisk purring ble sendt på e-post, men purringsposten ble ikke lagret; "
+        "opprett purringen manuelt for å fullføre og koble e-postloggen"
+    ): (
+        "An automatic reminder email was sent, but the reminder record was not saved; "
+        "create the reminder manually to complete and link the email log"
+    ),
+    # Wave 9 hardening (ZTL payroll unknown timeout, live cancel callback, auto-purring lock,
+    # approval target drift warning)
+    (
+        "Fikk ikke kontakt med ZTL Payment under opprettelse av lønnsutbetaling. "
+        "Utbetalingen er lagret med ukjent status; kontroller nettbanken før du "
+        "prøver igjen."
+    ): (
+        "Could not reach ZTL Payment while creating the payroll payment. The payment has "
+        "been saved with unknown status; check online banking before trying again."
+    ),
+    "callback_url må oppgis for å kansellere betalingen i banken.": (
+        "callback_url must be provided to cancel the payment at the bank."
+    ),
+    (
+        "en automatisk purringskjøring pågår allerede for dette selskapet; prøv igjen "
+        "om et øyeblikk"
+    ): (
+        "An automated payment reminder run is already in progress for this company; "
+        "please try again in a moment"
+    ),
+    (
+        "Advarsel: Grunnlaget er endret etter at forespørselen ble opprettet og kan ikke "
+        "godkjennes."
+    ): (
+        "Warning: The underlying record changed after this request was created and it can "
+        "no longer be approved."
+    ),
+    # Wave 10 hardening (Altinn in-flight recovery & skattemelding submission guard)
+    "Tidligere innsendingsforsøk ble avbrutt før Altinn-instans ble opprettet.": (
+        "A previous submission attempt was interrupted before an Altinn instance was created."
+    ),
+    "Altinn-instansen ble opprettet, men aldri sendt inn.": (
+        "The Altinn instance was created, but never submitted."
+    ),
+    "Tidligere klargjøring ble avbrutt før Altinn-instans ble opprettet.": (
+        "A previous preparation attempt was interrupted before an Altinn instance was created."
+    ),
+    (
+        "Signering av denne innsendingen pågår allerede. Vent litt eller oppdater status "
+        "fra Altinn."
+    ): (
+        "Signing of this filing is already in progress. Please wait a moment or refresh "
+        "status from Altinn."
+    ),
+    (
+        "det pågår allerede en innsending av skattemelding for dette året; kontroller "
+        "status i Altinn før du prøver igjen"
+    ): (
+        "a tax return submission for this year is already in progress; check status in "
+        "Altinn before trying again"
+    ),
+    # Wave 11 hardening (#324 #34: skattemelding duplicate Altinn instance)
+    (
+        "denne skattemeldingen har allerede en Altinn-instans; kontroller status i Altinn "
+        "og kontroller meldingen på nytt hvis den ikke ble sendt"
+    ): (
+        "This tax return already has an Altinn instance; check its status in Altinn and "
+        "revalidate the return if it was not submitted."
+    ),
+    # Wave 14 hardening (#444: attestering, periodisering, verdipapirer, koblinger)
+    "reiseregningen eller kjøreboken finnes ikke lenger": (
+        "The travel claim or mileage log no longer exists."
+    ),
+    "en reversert reiseregning eller kjørebok kan ikke godkjennes": (
+        "A reversed travel claim or mileage log cannot be approved."
+    ),
+    "en reversert leverandørfaktura kan ikke godkjennes": (
+        "A reversed supplier invoice cannot be approved."
+    ),
+    (
+        "kan ikke bokføre terminer etter at den opprinnelige avsetningen "
+        "(omklassifiseringen) er tilbakeført"
+    ): ("Cannot post instalments after the initial accrual (reclassification) has been reversed."),
+    (
+        "kan ikke tilbakeføre den opprinnelige avsetningen ved delvis reversering av "
+        "enkeltterminer; reverser hele periodiseringsplanen uten å angi terminer"
+    ): (
+        "Cannot reverse the initial accrual during a partial reversal of individual instalments; "
+        "reverse the entire accrual schedule without specifying instalments."
+    ),
+    "kan ikke reversere verdiendringen når beholdningen er 0 andeler. Reverser salget først": (
+        "Cannot reverse the value change when the holding is 0 shares. Reverse the sale first."
+    ),
+    (
+        "kan ikke reversere verdiendringen før etterfølgende salg som har brukt "
+        "verdiendringen er reversert"
+    ): (
+        "Cannot reverse the value change before subsequent sales that used the value change "
+        "have been reversed."
+    ),
+    (
+        "kan ikke reversere verdiendringen fordi finansielle anleggsmidler (13xx) ikke kan "
+        "oppskrives over historisk kostpris (regnskapsloven § 5-3)"
+    ): (
+        "Cannot reverse the value change because financial fixed assets (13xx) cannot be "
+        "written up above historical cost (Accounting Act § 5-3)."
+    ),
+    (
+        "Standard mva-kode på tilkoblingen er 0, men selskapet er mva-registrert på "
+        "oppgjørsdatoen. Velg mva-kode 3, 31, 33, 5, 6 eller 52 før bokføring."
+    ): (
+        "The default VAT code on the integration is 0, but the company is VAT-registered on "
+        "the settlement date. Choose VAT code 3, 31, 33, 5, 6, or 52 before booking."
+    ),
+    # Wave 14 hardening (#450: pain.001 currency & ledger posting decimal guard)
+    "alle betalinger i samme remitteringsbunt må ha samme valuta": (
+        "All payments in the same payment batch must use the same currency."
+    ),
+    "beløpet må være et gyldig tall": "The amount must be a valid number.",
+    # Wave 15 (#523 #35): Pydantic 422 validator messages (companies & faktura schemas)
+    "Selskapsnavn må fylles ut": "Company name is required.",
+    "Eksempeldata kan bare legges inn for testforetak": (
+        "Sample data can only be seeded for test companies."
+    ),
+    "Oppgi minst ett felt: invoice_email_style eller email_logo_layout.": (
+        "Specify at least one field: invoice_email_style or email_logo_layout."
+    ),
+    # Wave 15 (#541: NAV response cap & vaktplan shift swap guards)
+    "Svaret fra NAV overstiger maks tillatt størrelse.": (
+        "The response from NAV exceeds the maximum allowed size."
+    ),
+    "kan ikke godkjenne vaktbytte på en avlyst vakt": (
+        "Cannot approve a shift swap on a cancelled shift."
+    ),
+    "vakten tilhører ikke lenger den ansatte som ba om bytte": (
+        "The shift no longer belongs to the employee who requested the swap."
+    ),
 }
 
 REVIEW_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # Payments, pain.001 & ZTL PSD2
     (
-        re.compile(r"^(.+?) ligger allerede i betalingsbunt (.+?) \(status: (.+?)\)$"),
+        re.compile(
+            r"^leverandørfaktura ((?>(?:(?! ligger allerede i betalingsbunt ).)+)) ligger "
+            r"allerede i betalingsbunt ((?>(?:(?! \(status: ).)+)) \(status: ([^)]+)\)$"
+        ),
+        r"Supplier invoice \1 is already included in payment batch \2 (status: \3).",
+    ),
+    (
+        re.compile(
+            r"^lønnsutbetalingen for denne lønnskjøringen ligger allerede i betalingsbunt "
+            r"((?>(?:(?! \(status: ).)+)) \(status: ([^)]+)\)$"
+        ),
+        r"Salary payout for this payroll run is already included in payment batch \1 "
+        r"(status: \2).",
+    ),
+    (
+        re.compile(
+            r"^forskuddstrekk for denne lønnskjøringen ligger allerede i betalingsbunt "
+            r"((?>(?:(?! \(status: ).)+)) \(status: ([^)]+)\)$"
+        ),
+        r"Tax withholding for this payroll run is already included in payment batch \1 "
+        r"(status: \2).",
+    ),
+    (
+        re.compile(
+            r"^((?>(?:(?! ligger allerede i betalingsbunt ).)+)) ligger allerede i "
+            r"betalingsbunt ((?>(?:(?! \(status: ).)+)) \(status: ([^)]+)\)$"
+        ),
         r"\1 is already included in payment batch \2 (status: \3).",
     ),
     (
-        re.compile(r"^(.+?) har allerede en aktiv eller fullført PSD2-betaling \(status: (.+?)\)$"),
+        re.compile(
+            r"^leverandørfaktura ((?>(?:(?! har allerede en aktiv eller fullført ).)+)) "
+            r"har allerede en aktiv eller fullført PSD2-betaling \(status: ([^)]+)\)$"
+        ),
+        r"Supplier invoice \1 already has an active or completed PSD2 payment (status: \2).",
+    ),
+    (
+        re.compile(
+            r"^lønnsutbetalingen for denne lønnskjøringen har allerede en aktiv eller "
+            r"fullført PSD2-betaling \(status: ([^)]+)\)$"
+        ),
+        r"Salary payout for this payroll run already has an active or completed PSD2 payment "
+        r"(status: \1).",
+    ),
+    (
+        re.compile(
+            r"^forskuddstrekk for denne lønnskjøringen har allerede en aktiv eller "
+            r"fullført PSD2-betaling \(status: ([^)]+)\)$"
+        ),
+        r"Tax withholding for this payroll run already has an active or completed PSD2 payment "
+        r"(status: \1).",
+    ),
+    (
+        re.compile(
+            r"^((?>(?:(?! har allerede en aktiv eller fullført ).)+)) har allerede en "
+            r"aktiv eller fullført PSD2-betaling \(status: ([^)]+)\)$"
+        ),
         r"\1 already has an active or completed PSD2 payment (status: \2).",
     ),
     (
         re.compile(
-            r"^Leverandørfaktura (.+?) er allerede eksportert i betalingsbunt (.+?) "
-            r"\(status: (.+?)\)\. Kontroller betalingsbunten før du sender via PSD2\.$"
+            r"^Leverandørfaktura ((?>(?:(?! er allerede eksportert ).)+)) er allerede "
+            r"eksportert i betalingsbunt ((?>(?:(?! \(status: ).)+)) "
+            r"\(status: ([^)]+)\)\. Kontroller betalingsbunten før du sender via PSD2\.$"
         ),
         r"Supplier invoice \1 has already been exported in payment batch \2 (status: \3). "
         r"Review the payment batch before sending via PSD2.",
@@ -509,10 +739,12 @@ REVIEW_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+?) slutter i (\d{4}) og får utbetalt ([0-9.,]+) kr i feriepenger i juni, "
-            r"men (.+?) har ingen registrert feriepengeopptjening fra (\d{4})\. Velg om "
-            r"feriepengene er opptjent i (\d{4}) \(trekkfritt\) eller i (\d{4}) "
-            r"\(skattepliktig\), eller fordel beløpet mellom årene før bokføring\.$"
+            r"^((?>(?:(?! slutter i ).)+)) slutter i (\d{4}) og får utbetalt "
+            r"([0-9.,]+) kr i feriepenger i juni, men "
+            r"((?>(?:(?! har ingen registrert ).)+)) har ingen registrert "
+            r"feriepengeopptjening fra (\d{4})\. Velg om feriepengene er opptjent i "
+            r"(\d{4}) \(trekkfritt\) eller i (\d{4}) \(skattepliktig\), eller fordel "
+            r"beløpet mellom årene før bokføring\.$"
         ),
         r"\1 is leaving in \2 and is receiving \3 NOK in holiday pay in June, but \4 has no "
         r"recorded holiday-pay accrual from \5. Choose whether the holiday pay was earned in "
@@ -594,5 +826,109 @@ REVIEW_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"Financial year \1 is closed. Reopen the year under Year-end closing before "
         r"removing the reconciliation match.",
+    ),
+    # Wave 11 hardening (#324 #34: parameterized Altinn uncertain-sign & aksjonaer abort errors)
+    (
+        re.compile(
+            r"^Svaret fra Altinn gikk tapt under signering\. Årsregnskapet kan likevel være "
+            r"signert og innsendt i Altinn\. Oppdater status eller kontroller Altinn før du "
+            r"eventuelt forsøker å signere på nytt\. \((.+)\)$",
+            re.DOTALL,
+        ),
+        r"The response from Altinn was lost during signing. The annual accounts may still have "
+        r"been signed and submitted in Altinn. Refresh status or check Altinn before attempting "
+        r"to sign again. (\1)",
+    ),
+    (
+        re.compile(
+            r"^Tilkoblingen mot Skatteetaten ble avbrutt etter innsending\. Oppgaven kan likevel "
+            r"være mottatt\. Kontroller status i Altinn før du sender på nytt \((.+)\)\.$",
+            re.DOTALL,
+        ),
+        r"The connection to Skatteetaten was interrupted after submission. The return may still "
+        r"have been received. Check status in Altinn before submitting again (\1).",
+    ),
+    # Wave 13 hardening (#376 #3: ZTL payment currency mismatch)
+    (
+        re.compile(
+            r"^Valutaen på betalingen \(([^)]+)\) samsvarer ikke med valutaen på "
+            r"leverandørfaktura (.+?) \(([^)]+)\)\.$"
+        ),
+        r"The payment currency (\1) does not match the currency on supplier invoice \2 (\3).",
+    ),
+    # Wave 14 hardening (#444: periodisering preview lock, Vipps unknown types, buskap order)
+    (
+        re.compile(
+            r"^Perioden (\d{4}-\d{2}) er låst\. Bilag i denne måneden kan ikke bokføres "
+            r"før perioden eventuelt låses opp under Periodelås\.$"
+        ),
+        r"Period \1 is locked. Vouchers in this month cannot be posted unless the period is "
+        r"unlocked under Period lock.",
+    ),
+    (
+        re.compile(
+            r"^Vipps-oppgjøret inneholder ukjente linjetyper \((.+?)\); "
+            r"kontroller oppgjøret før bokføring\.$"
+        ),
+        r"The Vipps settlement contains unknown line types (\1); review the settlement "
+        r"before booking.",
+    ),
+    (
+        re.compile(
+            r"^det finnes allerede en telling for (\d{4}), som bygger på regnskapstallene "
+            r"fra (\d{4})\. Trekk tilbake tellingen for (\d{4}) først$"
+        ),
+        r"A count already exists for \1 that builds on the ledger figures from \2. "
+        r"Withdraw the count for \3 first.",
+    ),
+    # Wave 14 hardening (#450: cashflow import, kontoplan, dimensions, manuelt_bilag)
+    (
+        re.compile(
+            r"^selskapet er ikke mva-registrert på denne datoen, så «(.+?)» kan ikke brukes\. "
+            r"Før hele beløpet inkludert mva som varekjøp eller vanlig kostnad med mva-kode 0\.$"
+        ),
+        r'The company is not VAT-registered on this date, so "\1" cannot be used. '
+        r"Post the full amount including VAT as a purchase or ordinary expense with VAT code 0.",
+    ),
+    (
+        re.compile(
+            r"^konto (\S+) kan ikke slettes fordi den er i bruk\. Deaktiver den i stedet, "
+            r"så forsvinner den fra nye føringer$"
+        ),
+        r"Account \1 cannot be deleted because it is in use. Deactivate it instead so it "
+        r"no longer appears for new entries.",
+    ),
+    (
+        re.compile(r"^selskapet har ikke noe regnskapsår (\d{4}) i (.+?)$"),
+        r"The company has no financial year \1 in \2.",
+    ),
+    (
+        re.compile(
+            r"^«(.+?)» er i bruk på bokførte linjer og kan ikke slettes\. "
+            r"Deaktiver den i stedet: da tilbys den ikke i nye føringer$"
+        ),
+        r'"\1" is in use on posted lines and cannot be deleted. '
+        r"Deactivate it instead so it is not offered for new entries.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) er i bruk på bokførte linjer og kan ikke slettes\. "
+            r"Deaktiver den i stedet: da tilbys den ikke i nye føringer, og linjene beholder den$"
+        ),
+        r"\1 is in use on posted lines and cannot be deleted. "
+        r"Deactivate it instead so it is not offered for new entries while existing lines keep it.",
+    ),
+    (
+        re.compile(
+            r"^Selskapet er oppløst, og regnskapet sluttet (\d{2}\.\d{2}\.\d{4}); "
+            r"det går ikke an å føre etter det\.$"
+        ),
+        r"The company is dissolved, and the books ended on \1; "
+        r"entries cannot be posted after that date.",
+    ),
+    # Wave 15 (#537): settlement CSV size limit
+    (
+        re.compile(r"^CSV-filen er for stor \(maks (\d+) MB\)\.?$"),
+        r"The CSV file is too large (max \1 MB).",
     ),
 )

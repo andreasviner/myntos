@@ -295,22 +295,43 @@ def _normalise(name: str) -> str:
 def match_party(
     parties: Sequence[Party], party_type: PartyType, orgnr: str | None, name: str
 ) -> Party | None:
-    """This company's party for one of the file's: by organisasjonsnummer, then by name."""
+    """This company's party for one of the file's: by organisasjonsnummer, then by name.
+
+    Never merges two parties with conflicting organisasjonsnummer (even when
+    they share a name) and never matches on an empty or punctuation-only name.
+    """
+    clean_org = orgnr.strip() if orgnr else None
+    if clean_org:
+        by_org = next(
+            (
+                party
+                for party in parties
+                if party.party_type == party_type and party.orgnr == clean_org
+            ),
+            None,
+        )
+        if by_org is not None:
+            return by_org
+    norm_name = _normalise(name)
+    if not norm_name:
+        return None
     return next(
         (
             party
             for party in parties
-            if party.party_type == party_type and orgnr is not None and party.orgnr == orgnr
-        ),
-        None,
-    ) or next(
-        (
-            party
-            for party in parties
-            if party.party_type == party_type and _normalise(party.name) == _normalise(name)
+            if party.party_type == party_type
+            and _normalise(party.name) == norm_name
+            and not (clean_org and party.orgnr and party.orgnr != clean_org)
         ),
         None,
     )
+
+
+def _clean_party_field(value: str | None, max_len: int) -> str | None:
+    if not value:
+        return None
+    cleaned = value.replace("\x00", "").strip()[:max_len].strip()
+    return cleaned or None
 
 
 def party_to_add(
@@ -324,20 +345,30 @@ def party_to_add(
         orgnr = validate_orgnr(item.orgnr) if item.orgnr else None
     except InvalidOrgnrError:
         orgnr = None
-    wanted = item.party_id if item.party_id.isdigit() else None
+    clean_source_id = item.party_id.replace("\x00", "").strip()
+    wanted = (
+        clean_source_id
+        if clean_source_id.isascii() and clean_source_id.isdigit() and len(clean_source_id) <= 64
+        else None
+    )
     if wanted is not None and (party_type, wanted) in taken:
         wanted = None
     if wanted is not None:
         taken.add((party_type, wanted))
+    name = (
+        _clean_party_field(item.name, 255)
+        or _clean_party_field(clean_source_id, 255)
+        or "Ukjent part"
+    )
     return PartyToAdd(
         party_type=party_type,
-        name=item.name,
+        name=name,
         orgnr=orgnr,
         party_id=wanted,
-        address_line=item.address_line,
-        postal_code=item.postal_code,
-        city=item.city,
-        source_id=item.party_id,
+        address_line=_clean_party_field(item.address_line, 255),
+        postal_code=_clean_party_field(item.postal_code, 16),
+        city=_clean_party_field(item.city, 128),
+        source_id=clean_source_id,
     )
 
 
@@ -664,7 +695,11 @@ async def from_balances(
     for line in lines:
         if line.source is None:
             continue
-        if len(line.account_number) == 4 and line.account_number.isdigit():
+        if (
+            len(line.account_number) == 4
+            and line.account_number.isascii()
+            and line.account_number.isdigit()
+        ):
             by_number[line.account_number].append(line.source)
     merged = [number for number, sources in by_number.items() if len(sources) > 1]
     if merged:

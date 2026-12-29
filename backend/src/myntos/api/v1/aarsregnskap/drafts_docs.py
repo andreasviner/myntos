@@ -18,6 +18,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response, read_upload_capped
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -130,6 +131,7 @@ async def fetch_aarsregnskap_from_brreg(
         context.company, feature="Henting av årsregnskap fra Brønnøysundregistrene"
     )
     orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
+    await release_db_before_io(db)
     records = await _call_fetch_brreg_regnskap(orgnr)
     before = await aarsregnskap_service.build_computed(
         db, context.company, payload.aar, today=_call_today_norway()
@@ -191,6 +193,8 @@ async def import_aarsregnskap_prior_files(
         raise InvalidAarsregnskapDataError(
             f"du kan laste opp høyst {prior_import._MAX_UPLOAD_FILES} filer om gangen"
         )
+    # Release the read transaction before streaming up to 25 MB from the client.
+    await release_db_before_io(db)
     uploads: list[tuple[str, bytes]] = []
     total_bytes = 0
     for upload in files:
@@ -201,6 +205,10 @@ async def import_aarsregnskap_prior_files(
             )
         data = await read_upload_capped(upload, max_bytes=remaining)
         total_bytes += len(data)
+        if total_bytes > prior_import._MAX_UNPACKED_BYTES:
+            raise InvalidAarsregnskapDataError(
+                "opplastede filer overstiger maksgrensen på 25 MB samlet"
+            )
         uploads.append((upload.filename or "fil", data))
 
     current_computed = await aarsregnskap_service.build_computed(

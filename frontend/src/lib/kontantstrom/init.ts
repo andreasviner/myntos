@@ -10,6 +10,7 @@ import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';
 import { fileSize, isoDate, todayIso } from '../format';
+import { t } from '../i18n';
 import { isVatActiveOn } from '../oppgjor';
 import { canInCompany, loadSession, redirectToLogin } from '../session';
 import { fillTaxSelect, narrowTaxSelect } from '../taxcodes';
@@ -85,6 +86,7 @@ export function initKontantstromPage(): void {
 
     offerQuestions: aiReading.offerQuestions,
     dropQuestions: aiReading.dropQuestions,
+    cancelReading: aiReading.cancelReading,
     advance: aiReading.advance,
     confirmDirection: aiReading.confirmDirection,
     readDocuments: aiReading.readDocuments,
@@ -132,11 +134,21 @@ export function initKontantstromPage(): void {
       const current = currentCompany(companies);
       if (current === undefined) return;
       ctx.company = current;
+      el('#company-name').textContent = ctx.company.name;
+      if (!canInCompany(ctx.company, 'ledger:read')) {
+        ctx.loading.hidden = true;
+        setStatus(
+          ctx.pageStatus,
+          t(
+            'Du har ikke tilgang til å lese regnskapet.',
+            'You do not have permission to view the ledger.',
+          ),
+        );
+        return;
+      }
       // Selskapets egen katalog, ikke den felles: standardkoden følger
       // mva-registreringen, og en type med deaktivert konto tilbys ikke.
       ctx.catalogue = await getCompanyCatalogue(ctx.company.id);
-
-      el('#company-name').textContent = ctx.company.name;
       // Spurt om selskapet, ikke om kontoen som eier det. Tilgang er en rad per
       // person per selskap, så en kollega invitert til bare dette selskapet har
       // ingen rolle i kontoen, og fikk «Du har lesetilgang» som «Eier»
@@ -147,7 +159,10 @@ export function initKontantstromPage(): void {
       show(el('#readonly'), !ctx.mayWrite);
       // Hvilke KI-nivåer selskapet har nå. Ikke ventet på: lesingen virker på
       // «Lite» til svaret kommer.
-      if (ctx.mayWrite && isKiAvailable()) void ctx.ki.refresh();
+      if (ctx.mayWrite) {
+        if (isKiAvailable()) void ctx.ki.refresh();
+        else ctx.actions.revealFields();
+      }
 
       fillTaxSelect(ctx.taxSelect, ctx.catalogue.tax_codes);
 
@@ -197,11 +212,13 @@ export function initKontantstromPage(): void {
             const chosen = ctx.catalogue.types.find((entry) => entry.code === prevType);
             if (chosen !== undefined) {
               const allowed = new Set(ctx.catalogue.tax_codes.map((c) => c.code));
+              const editingTax = ctx.editing?.tax_code ?? '';
+              const preferredTax = prevTax !== '' ? prevTax : editingTax;
               ctx.taxSelect.value =
-                prevTax !== '' &&
-                allowed.has(prevTax) &&
+                preferredTax !== '' &&
+                allowed.has(preferredTax) &&
                 (ctx.touched.has('tax_code') || ctx.editing !== null)
-                  ? prevTax
+                  ? preferredTax
                   : chosen.default_tax_code;
               narrowTaxSelect(ctx.taxSelect, chosen.books_as);
             } else {
@@ -210,6 +227,7 @@ export function initKontantstromPage(): void {
           }
           splitLines.syncPartialVatVisibility();
           typePrompts.syncRentVatPrompt();
+          compactCard.refresh();
           for (const lineTax of ctx.lineList.querySelectorAll<HTMLSelectElement>('.line-tax')) {
             const prevLineTax = lineTax.value;
             const row = lineTax.closest<HTMLElement>('.line-item');
@@ -268,12 +286,17 @@ export function initKontantstromPage(): void {
         const tipCopy = el<HTMLButtonElement>('#inbox-tip-copy');
         tipAddr.textContent = inboxSettings.address;
         tipCopy.addEventListener('click', () => {
-          void navigator.clipboard.writeText(inboxSettings.address).then(() => {
-            tipCopy.textContent = 'Kopiert!';
-            window.setTimeout(() => {
-              tipCopy.textContent = 'Kopier';
-            }, 1800);
-          });
+          const clip = navigator.clipboard;
+          if (clip === undefined || typeof clip.writeText !== 'function') return;
+          void clip
+            .writeText(inboxSettings.address)
+            .then(() => {
+              tipCopy.textContent = 'Kopiert!';
+              window.setTimeout(() => {
+                tipCopy.textContent = 'Kopier';
+              }, 1800);
+            })
+            .catch(() => undefined);
         });
         show(el('#inbox-tip'), true);
       }

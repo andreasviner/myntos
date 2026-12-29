@@ -4,9 +4,17 @@
  * immediate inline feedback instead of hitting backend 422s.
  */
 
-import { normaliseAmount } from '../amount';
+import { normaliseAmount, parseDecimalToOreBigInt } from '../amount';
 import type { CreateNavRefundPayload, ManualSkattekortPayload, NavRefundKind } from '../api';
 import { t } from '../i18n';
+
+const VALID_SKATTEKORT_TYPES = new Set([
+  'tabellkort',
+  'prosentkort',
+  'frikort',
+  'kildeskatt',
+  'mangler',
+]);
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -88,6 +96,12 @@ export function validateManualSkattekortDraft(input: {
   }
 
   const type = input.skattekortType;
+  if (!VALID_SKATTEKORT_TYPES.has(type)) {
+    return {
+      ok: false,
+      error: t('Velg en gyldig skattekorttype.', 'Select a valid tax card type.'),
+    };
+  }
   let tabellnummer: string | null = null;
   let prosent: string | null = null;
   let frikortBelop: string | null = null;
@@ -108,7 +122,14 @@ export function validateManualSkattekortDraft(input: {
     const pctTrim = input.prosent.trim();
     if (pctTrim) {
       const norm = normaliseAmount(pctTrim, 2);
-      if (norm === null || Number(norm) < 0 || Number(norm) > 100) {
+      const hundredths = norm === null ? null : parseDecimalToOreBigInt(norm);
+      if (
+        norm === null ||
+        norm.startsWith('-') ||
+        hundredths === null ||
+        hundredths < 0n ||
+        hundredths > 10000n
+      ) {
         return {
           ok: false,
           error: t(
@@ -121,7 +142,14 @@ export function validateManualSkattekortDraft(input: {
     }
   } else if (type === 'prosentkort' || type === 'kildeskatt') {
     const norm = normaliseAmount(input.prosent.trim(), 2);
-    if (norm === null || Number(norm) < 0 || Number(norm) > 100) {
+    const hundredths = norm === null ? null : parseDecimalToOreBigInt(norm);
+    if (
+      norm === null ||
+      norm.startsWith('-') ||
+      hundredths === null ||
+      hundredths < 0n ||
+      hundredths > 10000n
+    ) {
       return {
         ok: false,
         error: t(
@@ -133,7 +161,8 @@ export function validateManualSkattekortDraft(input: {
     prosent = norm;
   } else if (type === 'frikort') {
     const normLimit = normaliseAmount(input.frikortBelop.trim(), 2);
-    if (normLimit === null || Number(normLimit) < 0) {
+    const limitOre = normLimit === null ? null : parseDecimalToOreBigInt(normLimit);
+    if (normLimit === null || normLimit.startsWith('-') || limitOre === null || limitOre < 0n) {
       return {
         ok: false,
         error: t(
@@ -146,7 +175,8 @@ export function validateManualSkattekortDraft(input: {
     const bruktTrim = input.frikortBrukt.trim();
     if (bruktTrim) {
       const normUsed = normaliseAmount(bruktTrim, 2);
-      if (normUsed === null || Number(normUsed) < 0) {
+      const usedOre = normUsed === null ? null : parseDecimalToOreBigInt(normUsed);
+      if (normUsed === null || normUsed.startsWith('-') || usedOre === null || usedOre < 0n) {
         return {
           ok: false,
           error: t(
@@ -221,7 +251,8 @@ export function validateNavRefundDraft(input: {
     };
   }
   const refundNorm = normaliseAmount(input.refundAmount.trim(), 2);
-  if (refundNorm === null || Number(refundNorm) <= 0) {
+  const refundOre = refundNorm === null ? null : parseDecimalToOreBigInt(refundNorm);
+  if (refundNorm === null || refundNorm.startsWith('-') || refundOre === null || refundOre <= 0n) {
     return {
       ok: false,
       error: t(
@@ -234,7 +265,8 @@ export function validateNavRefundDraft(input: {
   let fpNorm = '0.00';
   if (fpTrim) {
     const parsed = normaliseAmount(fpTrim, 2);
-    if (parsed === null || Number(parsed) < 0) {
+    const fpOre = parsed === null ? null : parseDecimalToOreBigInt(parsed);
+    if (parsed === null || parsed.startsWith('-') || fpOre === null || fpOre < 0n) {
       return {
         ok: false,
         error: t(

@@ -24,7 +24,7 @@ company equipment handed out to staff.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to create or update HR
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to create or update HR
   records. «Leser» and «Revisor» can view HR data and download contract PDFs.
 - Employees must first be created under «Lønn» (`https://myntos.no/lonn/`).
 

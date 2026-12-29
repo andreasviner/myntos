@@ -52,10 +52,14 @@ export function mountCalculatorPage(): void {
     });
   };
 
+  const fmtPct = (value: number): string =>
+    isEnglish() ? `${fmtNum(value, 1)}%` : `${fmtNum(value, 1)} %`;
+
   const out = (name: string): HTMLElement | null => shell.querySelector(`[data-out="${name}"]`);
-  const numVal = (id: string, fallback = 0): number => {
+  const numVal = (id: string, fallback = 0, emptyAsZero = true): number => {
     const input = document.getElementById(id) as HTMLInputElement | null;
     if (!input) return fallback;
+    if (input.value.trim() === '') return emptyAsZero ? 0 : fallback;
     const parsed = parseNorwegianNumber(input.value, { decimals: 4, allowThousandsDot: false });
     return parsed !== null ? parsed : fallback;
   };
@@ -78,10 +82,10 @@ export function mountCalculatorPage(): void {
       const capEl = out('mva-primary-caption');
       if (direction === 'add') {
         if (primaryEl) primaryEl.textContent = fmtKr(res.gross, 2);
-        if (capEl) capEl.textContent = t(`Beløp inkl. ${rate} % mva`, `Amount incl. ${rate}% VAT`);
+        if (capEl) capEl.textContent = t(`Beløp inkl. ${res.ratePercent} % mva`, `Amount incl. ${res.ratePercent}% VAT`);
       } else {
         if (primaryEl) primaryEl.textContent = fmtKr(res.net, 2);
-        if (capEl) capEl.textContent = t(`Beløp eks. ${rate} % mva`, `Amount excl. ${rate}% VAT`);
+        if (capEl) capEl.textContent = t(`Beløp eks. ${res.ratePercent} % mva`, `Amount excl. ${res.ratePercent}% VAT`);
       }
       const netEl = out('mva-net');
       const vatEl = out('mva-vat');
@@ -178,10 +182,10 @@ export function mountCalculatorPage(): void {
         );
       }
       if (allSalEl) {
-        allSalEl.textContent = `${fmtKr(res.allSalaryNet)} (${fmtNum(res.allSalaryEffectiveTaxPercent, 1)} %)`;
+        allSalEl.textContent = `${fmtKr(res.allSalaryNet)} (${fmtPct(res.allSalaryEffectiveTaxPercent)})`;
       }
       if (allDivEl) {
-        allDivEl.textContent = `${fmtKr(res.allDividendNet)} (${fmtNum(res.allDividendEffectiveTaxPercent, 1)} %)`;
+        allDivEl.textContent = `${fmtKr(res.allDividendNet)} (${fmtPct(res.allDividendEffectiveTaxPercent)})`;
       }
       if (mixSalCostEl) mixSalCostEl.textContent = fmtKr(res.mixSalaryGross + res.mixAga);
       if (mixDivGrossEl) mixDivGrossEl.textContent = fmtKr(res.mixDividendGross);
@@ -236,10 +240,10 @@ export function mountCalculatorPage(): void {
               );
       }
       if (enkNetEl) {
-        enkNetEl.textContent = `${fmtKr(res.enkNet)} (${fmtNum(res.enkEffectiveTaxPercent, 1)} %)`;
+        enkNetEl.textContent = `${fmtKr(res.enkNet)} (${fmtPct(res.enkEffectiveTaxPercent)})`;
       }
       if (asNetEl) {
-        asNetEl.textContent = `${fmtKr(res.asNet)} (${fmtNum(res.asEffectiveTaxPercent, 1)} %)`;
+        asNetEl.textContent = `${fmtKr(res.asNet)} (${fmtPct(res.asEffectiveTaxPercent)})`;
       }
       if (asGrossEl) asGrossEl.textContent = `${fmtKr(res.asSalaryGross)} + ${fmtKr(res.asAga)}`;
       if (asRetEl) asRetEl.textContent = fmtKr(res.asRetainedAfterTax);
@@ -250,8 +254,8 @@ export function mountCalculatorPage(): void {
       const res = calculateHourlyRate({
         targetAnnualIncome: numVal('hr-income', 700000),
         annualOverhead: numVal('hr-overhead', 80000),
-        billableHoursPerWeek: numVal('hr-hours', 30),
-        workingWeeksPerYear: numVal('hr-weeks', 44),
+        billableHoursPerWeek: numVal('hr-hours', 30, false),
+        workingWeeksPerYear: numVal('hr-weeks', 44, false),
         companyType,
         agaZone: strVal('hr-zone', '1') as AgaZoneCode,
       });

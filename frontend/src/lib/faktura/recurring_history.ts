@@ -9,7 +9,10 @@ import { cell } from './dom';
 import { recurringRunStatusLabel, recurringRunTriggerLabel } from './recurring_helpers';
 import type { FakturaContext } from './state';
 
+let historyTicket = 0;
+
 export function closeRecurringHistory(): void {
+  historyTicket += 1;
   show(el('#recurring-history-card'), false);
   setStatus(el('#recurring-history-status'), '');
 }
@@ -18,6 +21,8 @@ export async function openRecurringHistory(
   ctx: FakturaContext,
   tpl: RecurringInvoice,
 ): Promise<void> {
+  const ticket = ++historyTicket;
+  const companyId = ctx.state.company.id;
   const card = el('#recurring-history-card');
   const tbody = el<HTMLTableSectionElement>('#recurring-history-body');
   const statusEl = el('#recurring-history-status');
@@ -28,7 +33,9 @@ export async function openRecurringHistory(
     `Historikk: ${tpl.title}`,
     `History: ${tpl.title}`,
   );
-  el('#recurring-history-subtitle').textContent = tpl.party_name;
+  const subtitleEl = el('#recurring-history-subtitle');
+  subtitleEl.textContent = tpl.party_name;
+  subtitleEl.setAttribute('data-no-translate', '');
   tbody.replaceChildren();
   show(emptyEl, false);
   show(tableWrap, false);
@@ -37,7 +44,9 @@ export async function openRecurringHistory(
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
   try {
-    const runs = await listRecurringRuns(ctx.state.company.id, tpl.id, 50);
+    const runs = await listRecurringRuns(companyId, tpl.id, 50);
+    if (ticket !== historyTicket || ctx.state.company.id !== companyId) return;
+    tbody.replaceChildren();
     setStatus(statusEl, '');
     if (runs.length === 0) {
       show(emptyEl, true);
@@ -79,6 +88,7 @@ export async function openRecurringHistory(
     }
     show(tableWrap, true);
   } catch (error: unknown) {
+    if (ticket !== historyTicket || ctx.state.company.id !== companyId) return;
     setStatus(
       statusEl,
       error instanceof ApiError

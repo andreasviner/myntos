@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,7 +20,11 @@ from myntos.domain.ledger.chart import (
     ACCRUAL_JOURNAL_TYPE,
     ACCRUAL_RELEASE_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import AccountNotFoundError, InactiveAccountError
+from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
+    CompanyNotFoundError,
+    InactiveAccountError,
+)
 from myntos.domain.ledger.lookups import write_voucher_explanation as _write_explanation
 from myntos.domain.ledger.models import (
     Account,
@@ -46,16 +51,16 @@ from myntos.domain.periodisering.service.planning import (
     _KIND_LABELS,
     ZERO,
     AccrualInput,
+    _is_valid_pg_int32,
 )
 from myntos.domain.periodisering.service.preview import _resolve_input
 
 
 async def _accrual_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == ACCRUAL_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == ACCRUAL_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -63,8 +68,14 @@ async def _accrual_journal(db: AsyncSession, company: Company) -> Journal:
             description=ACCRUAL_JOURNAL_DESCRIPTION,
             journal_type=ACCRUAL_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -169,6 +180,8 @@ async def get_schedule_row(
     db: AsyncSession, *, company: Company, schedule_id: int
 ) -> AccrualSchedule:
     """Load one schedule belonging to ``company`` (never ``db.get``)."""
+    if not _is_valid_pg_int32(schedule_id):
+        raise AccrualScheduleNotFoundError("finner ikke periodiseringsplanen")
     schedule = await db.scalar(
         select(AccrualSchedule)
         .where(
@@ -176,6 +189,7 @@ async def get_schedule_row(
             AccrualSchedule.company_id == company.id,
         )
         .options(selectinload(AccrualSchedule.installments))
+        .execution_options(populate_existing=True)
     )
     if schedule is None:
         raise AccrualScheduleNotFoundError("finner ikke periodiseringsplanen")
@@ -293,6 +307,7 @@ def _schedule_is_fully_reversed(schedule: AccrualSchedule) -> bool:
         return False
     return all(
         item.status in (InstallmentStatus.REVERSERT.value, InstallmentStatus.AVBRUTT.value)
+        and (item.transaction_pk is None or item.reversal_transaction_pk is not None)
         for item in schedule.installments
     )
 
@@ -307,6 +322,16 @@ async def create_schedule(
     created_by_user_id: int | None = None,
 ) -> AccrualSchedule:
     """Create a schedule, optionally posting the initial deferral and due installments."""
+    # Canonical lock order: Company -> Transaction/AccrualSchedule -> FinancialYear -> Journal.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
     resolved = await _resolve_input(db, company=company, data=data)
 
     # Prevent accruing the same source voucher / result account twice while an
@@ -463,12 +488,29 @@ async def post_installments(
     created_by_user_id: int | None = None,
 ) -> tuple[AccrualSchedule, list[Transaction]]:
     """Post due or explicitly chosen unposted installments for one schedule."""
+    # Canonical lock order: Company -> AccrualSchedule -> FinancialYear -> Journal.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
+    if not _is_valid_pg_int32(schedule_id):
+        raise AccrualScheduleNotFoundError("finner ikke periodiseringsplanen")
     await db.execute(
         select(AccrualSchedule.id)
         .where(AccrualSchedule.id == schedule_id, AccrualSchedule.company_id == company.id)
         .with_for_update()
     )
     schedule = await get_schedule_row(db, company=company, schedule_id=schedule_id)
+    if schedule.reclassification_reversal_transaction_pk is not None:
+        raise InvalidAccrualError(
+            "kan ikke bokføre terminer etter at den opprinnelige avsetningen "
+            "(omklassifiseringen) er tilbakeført"
+        )
     by_id = {item.id: item for item in schedule.installments}
 
     # Reversed installments may only be re-posted when explicitly picked by id

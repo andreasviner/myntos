@@ -5,33 +5,9 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../types';
+import { NB_MONTH_SHORT, NB_MONTHS } from './helpers';
 import { LEDGER_CATALOG_EXACT, LEDGER_CATALOG_PATTERNS } from './ledger_catalog';
-
-const NB_MONTHS_SHORT: Record<string, string> = {
-  'jan.': 'Jan',
-  'feb.': 'Feb',
-  'mar.': 'Mar',
-  'apr.': 'Apr',
-  mai: 'May',
-  'jun.': 'Jun',
-  'jul.': 'Jul',
-  'aug.': 'Aug',
-  'sep.': 'Sep',
-  'okt.': 'Oct',
-  'nov.': 'Nov',
-  'des.': 'Dec',
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
+import { enPlan } from './pages/public_helpers';
 
 const NB_NON_BUSINESS_REASONS: Record<string, string> = {
   lørdag: 'Saturday',
@@ -51,34 +27,47 @@ const NB_NON_BUSINESS_REASONS: Record<string, string> = {
 };
 
 const NB_SHORT_DATE_RE =
-  /^(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.|januar|februar|mars|april|juni|juli|august|september|oktober|november|desember)\s+(\d{4})$/i;
+  /^(\d{1,2})\.\s+(jan\.?|feb\.?|mar\.?|apr\.?|mai|jun\.?|jul\.?|aug\.?|sep\.?|okt\.?|nov\.?|des\.?|januar|februar|mars|april|juni|juli|august|september|oktober|november|desember)(?:\s+(\d{4}))?$/i;
+
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
 
 function translateNbDate(raw: string): string {
   const match = NB_SHORT_DATE_RE.exec(raw.trim());
   if (match === null) return raw;
-  const enMon = NB_MONTHS_SHORT[match[2]!.toLowerCase()] ?? match[2]!;
-  return `${match[1]} ${enMon} ${match[3]}`;
+  const monKey = match[2]!.toLowerCase();
+  const enMon = ownLookup(NB_MONTHS, monKey) ?? ownLookup(NB_MONTH_SHORT, monKey) ?? match[2]!;
+  return match[3] ? `${match[1]} ${enMon} ${match[3]}` : `${match[1]} ${enMon}`;
 }
 
 function translateShiftReason(raw: string): string {
   return raw
     .split(' / ')
-    .map((part) => NB_NON_BUSINESS_REASONS[part.trim()] ?? part.trim())
+    .map((part) => {
+      const trimmed = part.trim();
+      return ownLookup(NB_NON_BUSINESS_REASONS, trimmed) ?? trimmed;
+    })
     .join(' / ');
 }
+
+const commonExact = (raw: string): string | undefined => {
+  const key = raw.trim();
+  return ownLookup(EXACT, key) ?? ownLookup(LEDGER_CATALOG_EXACT, key);
+};
 
 const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Legg til (.+) i favoritter$/,
     replace: (_m, label) => {
-      const hit = EXACT[label.trim()];
+      const hit = commonExact(label);
       return `Pin ${hit ?? label} to favorites`;
     },
   },
   {
     pattern: /^Fjern (.+) fra favoritter$/,
     replace: (_m, label) => {
-      const hit = EXACT[label.trim()];
+      const hit = commonExact(label);
       return `Remove ${hit ?? label} from favorites`;
     },
   },
@@ -94,12 +83,12 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Melding: (.+)$/,
     replace: 'Message: $1',
   },
-  // Page title suffix: "<Page> | Myntos"
+  // Page title suffix: "<Page> | Myntos" (`commonExact` trims whitespace in O(n))
   {
-    pattern: /^(.+?)\s*\|\s*Myntos$/,
-    replace: (_m, title) => {
-      const hit = EXACT[title.trim()];
-      return hit ? `${hit} | Myntos` : `${title} | Myntos`;
+    pattern: /^(.+)\|\s*Myntos$/,
+    replace: (full, title) => {
+      const hit = commonExact(title);
+      return hit ? `${hit} | Myntos` : full;
     },
   },
   // QuickNav count note
@@ -128,25 +117,26 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Ukekvoten i (.+) er brukt opp \(0 % igjen\)\. Nullstilles mandag (.+)\.$/,
     replace: (_m, plan, resetDay) =>
-      `Weekly quota in ${plan} is used up (0% left). Resets Monday ${translateNbDate(resetDay)}.`,
+      `Weekly quota in ${enPlan(plan)} is used up (0% left). Resets Monday ${translateNbDate(resetDay)}.`,
   },
   {
     pattern: /^(.+): (\d+) % igjen denne uken\.$/,
-    replace: '$1: $2% left this week.',
+    replace: (_m, plan, pct) => `${enPlan(plan)}: ${pct}% left this week.`,
   },
   {
     pattern: /^Kvoten i (.+) er brukt opp\. Neste måned starter (.+)\.$/,
     replace: (_m, plan, until) =>
-      `Quota in ${plan} is used up. Next month starts ${translateNbDate(until)}.`,
+      `Quota in ${enPlan(plan)} is used up. Next month starts ${translateNbDate(until)}.`,
   },
   {
     pattern: /^Kvoten i (.+) er brukt opp til (.+)\.$/,
     replace: (_m, plan, until) =>
-      `Quota in ${plan} is used up until ${translateNbDate(until)}.`,
+      `Quota in ${enPlan(plan)} is used up until ${translateNbDate(until)}.`,
   },
   {
     pattern: /^(.+): (\d+) % igjen, til (.+)\.$/,
-    replace: (_m, plan, pct, until) => `${plan}: ${pct}% left, until ${translateNbDate(until)}.`,
+    replace: (_m, plan, pct, until) =>
+      `${enPlan(plan)}: ${pct}% left, until ${translateNbDate(until)}.`,
   },
   {
     pattern: /^(\d+) filer$/,
@@ -167,31 +157,33 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Members of $1',
   },
   {
-    pattern: /^Innstillinger for (.+)$/,
+    pattern: /^Innstillinger for (?!selskapet\b)(.+)$/,
     replace: 'Settings for $1',
   },
   {
     pattern: /^Ført av (.+)$/,
-    replace: 'Recorded by $1',
+    replace: (_m, author) => `Recorded by ${author === 'ukjent' ? 'unknown' : author}`,
   },
+  // Proper-noun identity/service provider labels (e.g. "Logg inn med ID-porten",
+  // "Koble til Google"): never match lowercase Norwegian prose or multi-clause sentences.
   {
-    pattern: /^Logg inn med (.+)$/,
+    pattern: /^Logg inn med ([A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*(?: [A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*){0,2})$/,
     replace: 'Sign in with $1',
   },
   {
-    pattern: /^Opprett konto med (.+)$/,
+    pattern: /^Opprett konto med ([A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*(?: [A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*){0,2})$/,
     replace: 'Create account with $1',
   },
   {
-    pattern: /^Fortsett med (.+)$/,
+    pattern: /^Fortsett med ([A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*(?: [A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*){0,2})$/,
     replace: 'Continue with $1',
   },
   {
-    pattern: /^Koble til (.+)$/,
+    pattern: /^Koble til ([A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*(?: [A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*){0,2})$/,
     replace: 'Connect $1',
   },
   {
-    pattern: /^Koble fra (.+)$/,
+    pattern: /^Koble fra ([A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*(?: [A-ZÆØÅ0-9][A-Za-zÆØÅæøå0-9.&/-]*){0,2})$/,
     replace: 'Disconnect $1',
   },
   // Pagination & counts
@@ -256,13 +248,10 @@ const PATTERNS: readonly PatternRule[] = [
       /^Opprinnelig (\d{4}-\d{2}-\d{2}|\d{1,2}\.\s+\S+\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})$/,
     replace: (_m, rawDate) => `Original ${translateNbDate(rawDate)}`,
   },
-  // Norwegian formatted date inside prose or chips: "14. mar. 2026" -> "14 Mar 2026"
+  // Norwegian formatted date inside prose or chips: "14. mar. 2026" -> "14 Mar 2026", "15. juni" -> "15 June"
   {
     pattern: NB_SHORT_DATE_RE,
-    replace: (_m, day, mon, year) => {
-      const enMon = NB_MONTHS_SHORT[mon.toLowerCase()] ?? mon;
-      return `${day} ${enMon} ${year}`;
-    },
+    replace: (full) => translateNbDate(full),
   },
   // Hours like "7,50 t", "7,5 t", or "40 t" -> "7.50 h", "7.5 h", "40 h"
   {
@@ -329,8 +318,9 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1 must be a JSON object starting with { and ending with }.',
   },
   {
-    pattern: /^ · passord (.+)$/,
-    replace: ' · password $1',
+    pattern: /^(.+?:\d+ \((?:SSL\/TLS|STARTTLS)\)) · mappe (.+?)(?: · passord (.+))?$/,
+    replace: (_m, server, folder, pwd) =>
+      `${server} · folder ${folder}${pwd ? ` · password ${pwd}` : ''}`,
   },
   // Shared live PSD2 cash forecast & bank visibility patterns
   {
@@ -449,6 +439,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Forfall (.+?) · Ref (.+)$/,
     replace: (_m, due, rest) => {
       const trRest = rest
+        .replace(/ · Melding: /g, ' · Message: ')
         .replace(/ · Kurs /g, ' · Rate ')
         .replace(/ · Belastes /g, ' · Charged ')
         .replace(/ · Feil: /g, ' · Error: ');
@@ -507,11 +498,16 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Copy $1',
   },
   {
+    pattern: /^Leser vedlegget med KI \((.+)\) …$/,
+    replace: 'Reading attachment with AI ($1) …',
+  },
+  {
     pattern: /^Leser bilde (\d+) av (\d+) \((.+)\) …$/,
     replace: 'Reading image $1 of $2 ($3) …',
   },
   {
-    pattern: /^Leser (.+) …$/,
+    // Match uploaded filenames (`kiinput.ts`: `Leser ${picked.name} …`), never arbitrary NB prose.
+    pattern: /^Leser (.+\.[A-Za-z0-9]{1,8}) …$/,
     replace: 'Reading $1 …',
   },
   {
@@ -552,8 +548,6 @@ const EXACT: Record<string, string> = {
   Hjelp: 'Help',
   'Bytt selskap': 'Switch company',
   Sandkasse: 'Sandbox',
-  'Sandkasse-selskap for testing og utvikling (orgnr i 999-serien).':
-    'Sandbox company for testing and development (999-series org. no.).',
   'Ikke bekreftet': 'Unverified',
   'Ingen har bekreftet i Altinn at de kan opptre for dette selskapet ennå.':
     'No one has verified via Altinn that they may represent this company yet.',
@@ -585,7 +579,6 @@ const EXACT: Record<string, string> = {
   'Mva, AS/ENK, RF-1086 og RR-0002': 'VAT, AS/ENK, RF-1086 & RR-0002',
   'Bank og SAF-T': 'Bank & SAF-T',
   'PSD2, avstemming og eksport': 'PSD2, reconciliation & export',
-  'Avstemming, pain.001 og eksport': 'Reconciliation, pain.001 & export',
   'Analyse og KI-revisor': 'Analysis & AI auditor',
   'Tall over tid og kontroll': 'Trends & anomaly checks',
   'KI i Myntos': 'AI in Myntos',
@@ -594,7 +587,6 @@ const EXACT: Record<string, string> = {
   'OpenAPI 3.1 og KI-agenter': 'OpenAPI 3.1 & AI agents',
   'Se alle funksjoner →': 'See all features →',
   'Sammenlign regnskapsprogrammer →': 'Compare accounting programs →',
-  'Sammenlign med Fiken og Tripletex →': 'Compare with Fiken and Tripletex →',
   'Gratis regnskapsprogrammer': 'Free accounting programs',
   'Beste gratis regnskapsprogram': 'Best free accounting software',
   'Lønn og ansatte': 'Payroll & employees',
@@ -603,7 +595,6 @@ const EXACT: Record<string, string> = {
   Regnskapsordbok: 'Accounting glossary',
   Regnskapskalkulatorer: 'Accounting calculators',
   'Debet og kredit': 'Debit and credit',
-  Leverandørgjeld: 'Accounts payable',
   'Omvendt avgiftsplikt (snudd avregning)': 'Reverse-charge VAT',
   Periodelås: 'Period lock',
   'Flytt regnskapet hit': 'Move your books here',
@@ -615,8 +606,6 @@ const EXACT: Record<string, string> = {
   'Flytte fra PowerOffice Go': 'Switch from PowerOffice Go',
   'Flytte fra Conta': 'Switch from Conta',
   'Flytte fra Visma eAccounting': 'Switch from Visma eAccounting',
-  'Flytte fra Uni Economy': 'Switch from Uni Economy',
-  'Flytte fra 24SevenOffice': 'Switch from 24SevenOffice',
   'Sammenlign programmene': 'Compare programs',
 
   // --- Signed-in top nav & «Mer» groups ---
@@ -636,7 +625,6 @@ const EXACT: Record<string, string> = {
   Bankavstemming: 'Bank reconciliation',
   'Betalinger og remittering': 'Payments & remittances',
   Firmakort: 'Corporate cards',
-  Leverandørfakturaer: 'Supplier invoices',
   'Automatisk bokføring': 'Automatic posting',
   Attestering: 'Purchase approvals',
   Oppgjør: 'Settlements',
@@ -676,8 +664,6 @@ const EXACT: Record<string, string> = {
   Skattemelding: 'Tax return',
   Aksjonærregisteroppgave: 'Shareholder register (RF-1086)',
   Årsregnskap: 'Annual accounts (RR-0002)',
-  Årsavslutning: 'Year-end closing',
-  'Inngående balanse': 'Opening balance',
   'Lønn, HR og plan': 'Payroll, HR & planning',
   Lønn: 'Payroll',
   'A-melding': 'A-melding',
@@ -735,8 +721,6 @@ const EXACT: Record<string, string> = {
   Databehandleravtale: 'Data processing agreement',
   Datadeling: 'Data sharing',
   Ansvarsfraskrivelse: 'Disclaimer',
-  'Myntos er en tjeneste fra Lindeman Technologies AS (org.nr. 938 193 045). © 2026.':
-    'Myntos is a service by Lindeman Technologies AS (org. no. 938 193 045). © 2026.',
   'Myntos er en tjeneste fra Lindeman Technologies AS (org.nr. 938 193 045). © 2026–2027.':
     'Myntos is a service by Lindeman Technologies AS (org. no. 938 193 045). © 2026–2027.',
   'Kildekoden er offentlig': 'The source code is publicly available',
@@ -833,7 +817,6 @@ const EXACT: Record<string, string> = {
   'Velg KI-nivå': 'Select AI level',
   'Bekreft e-postadressen din': 'Confirm your email address',
   'Endre e-postadresse': 'Change email address',
-  'Send ny bekreftelseslenke': 'Resend confirmation link',
   'Er du sikker på at du vil fortsette?': 'Are you sure you want to continue?',
   'Selskapet er allerede registrert': 'Company is already registered',
   'er allerede registrert og bekreftet i et annet regnskap i Myntos. Er du sikker på at du vil fortsette?':
@@ -901,7 +884,6 @@ const EXACT: Record<string, string> = {
   'Oppretter …': 'Creating …',
   Last: 'Load',
   'Laster …': 'Loading …',
-  'Laster inn …': 'Loading …',
   'Last opp': 'Upload',
   'Last ned': 'Download',
   'Last ned PDF': 'Download PDF',
@@ -914,7 +896,6 @@ const EXACT: Record<string, string> = {
   Oppdater: 'Refresh',
   'Oppdaterer …': 'Refreshing …',
   Søk: 'Search',
-  'Søk …': 'Search …',
   Filtrer: 'Filter',
   Nullstill: 'Reset',
   Kopier: 'Copy',
@@ -954,14 +935,12 @@ const EXACT: Record<string, string> = {
   Aktiv: 'Active',
   Aktive: 'Active',
   Inaktiv: 'Inactive',
-  Inaktive: 'Inactive',
   Utkast: 'Draft',
   Venter: 'Pending',
   Godkjent: 'Approved',
   Avslått: 'Rejected',
   Betalt: 'Paid',
   Ubetalt: 'Unpaid',
-  Delbetalt: 'Partially paid',
   Forfalt: 'Overdue',
   Levert: 'Submitted',
   'Ikke levert': 'Not submitted',
@@ -1056,8 +1035,6 @@ const EXACT: Record<string, string> = {
   'Kode 15 (ren mva · 15 %): hele beløpet du skriver inn føres som 100 % fradragsberettiget inngående mva (konto 2710). Brukes bare på selve innførselsmva-linjen fra tollpass eller speditør (matvarer).':
     'Code 15 (VAT only · 15%): the entire amount you enter is posted as 100% deductible input VAT (account 2710). Use only for the import VAT line from customs or a freight forwarder (food).',
   'Beløp eks. mva': 'Amount excl. VAT',
-  'Eks. mva': 'Excl. VAT',
-  'Inkl. mva': 'Incl. VAT',
   Mva: 'VAT',
   'Mva-kode': 'VAT code',
   'Mva-sats': 'VAT rate',
@@ -1127,7 +1104,6 @@ const EXACT: Record<string, string> = {
   'Å betale': 'Amount payable',
   'Til gode': 'Amount refundable',
   Forskuddstrekk: 'Withholding tax',
-  Arbeidsgiveravgift: "Employer's NIC (AGA)",
   Feriepenger: 'Holiday pay',
   Bruttolønn: 'Gross salary',
   Nettolønn: 'Net pay',
@@ -1145,7 +1121,6 @@ const EXACT: Record<string, string> = {
   Utbetaling: 'Outgoing payment',
   Sist: 'Last',
   'Ingen treff.': 'No results found.',
-  'Ingen data ennå.': 'No data yet.',
   'Noe gikk galt. Prøv igjen.': 'Something went wrong. Please try again.',
   'Noe gikk galt hos oss. Prøv igjen om litt.': 'Something went wrong on our end. Please try again shortly.',
   'Fikk ikke kontakt med serveren.': 'Could not reach the server.',
@@ -1317,7 +1292,6 @@ const EXACT: Record<string, string> = {
   Utgående: 'Outgoing',
   'Valgfri bilagstekst': 'Optional voucher description',
   Varelinjer: 'Line items',
-  'Velg bilde, eller lim inn bilde i feltet': 'Choose an image, or paste an image into the field',
   Verdi: 'Value',
   Vilkår: 'Terms',
   'Vis deaktiverte': 'Show disabled',
@@ -1351,6 +1325,8 @@ const EXACT: Record<string, string> = {
     'We could not verify your account with the provider. Please try again.',
   'Det finnes allerede en Myntos-konto med denne e-postadressen, og leverandøren har ikke bekreftet at adressen er din. Logg inn på vanlig måte i stedet.':
     'A Myntos account already exists with this email address, and the provider has not verified that the address is yours. Sign in with your usual method instead.',
+  'Det finnes allerede en Myntos-konto med denne e-postadressen. Prøv å logge inn på nytt.':
+    'A Myntos account already exists with this email address. Please try signing in again.',
   'Kontoen er deaktivert.': 'This account is disabled.',
   'Ingen Myntos-konto er koblet til denne BankID-en ennå. Har du konto, logg inn som vanlig og bytt til BankID under «Din konto». Ellers kan du opprette en konto med BankID.':
     'No Myntos account is linked to this BankID yet. If you already have an account, sign in normally and switch to BankID under "Your account". Otherwise, create a new account with BankID.',
@@ -1376,11 +1352,17 @@ const EXACT: Record<string, string> = {
 
   // --- Shared KI mascot loader & collapsible thinking dropdown ---
   'Leser regnskapet …': 'Reading the accounts …',
+  'Leser norsk lovverk …': 'Reading Norwegian laws …',
+  'Leser relevante norske lover, satser og grenser …':
+    'Reading relevant Norwegian laws, rates, and thresholds …',
+  'Setter sammen og genererer PDF-dokumentet …':
+    'Composing and generating the PDF document …',
   'Tenker …': 'Thinking …',
   Tankeprosess: 'Thought process',
   'Henter resultatregnskap, balanse, fakturaer, frister og relevante bilag …':
     'Fetching income statement, balance sheet, invoices, deadlines, and relevant vouchers …',
   'Leste regnskapet.': 'Read the accounts.',
+  'Leste regnskapet og norsk lovverk.': 'Read the accounts and Norwegian laws.',
   'Leste regnskapet. Vurderer svaret …': 'Read the accounts. Working out the answer …',
   'Vurderer spørsmålet …': 'Working out the answer …',
   'Leste regnskapet og svarte direkte.': 'Read the accounts and answered directly.',
@@ -1411,7 +1393,6 @@ const EXACT: Record<string, string> = {
   Privatperson: 'Private individual',
   'Privatperson (uten org.nr.)': 'Private individual (no org. no.)',
   'Privatperson uten org.nr.': 'Private individual without org. no.',
-  'Privatperson. ': 'Private individual. ',
   'Sett opp selskap': 'Set up company',
 
   // --- Shared KiInput hints & links ---
@@ -1458,6 +1439,10 @@ const EXACT: Record<string, string> = {
   'Ingen selskaper ennå.': 'No companies yet.',
   'Send svar': 'Send answer',
   'ukjent tjener': 'unknown server',
+  'Microsoft Graph (kun lesetilgang · Mail.Read)': 'Microsoft Graph (read-only · Mail.Read)',
+  'Godkjenn først': 'Approve first',
+  'Faktura til Bygg AS for 10 timer rådgivning levert 14. oktober, 1 500 kroner timen. Deres ref: Ola Nordmann':
+    'Invoice Bygg AS for 10 hours of advisory delivered 14 October, NOK 1,500 per hour. Their ref: Ola Nordmann',
   'Kunne ikke koble til e-postboksen. Prøv igjen fra denne siden.':
     'Could not connect the mailbox. Please try again from this page.',
   'I din kontoplan': 'In your chart of accounts',
@@ -1530,17 +1515,12 @@ const EXACT: Record<string, string> = {
   'Skann QR-koden med bankappen for å godkjenne betalingen.':
     'Scan the QR code with your banking app to approve the payment.',
   'QR-kode for BankID-godkjenning': 'QR code for BankID approval',
-  'BankID-godkjenning er klar. Hvis vinduet ikke åpnet seg automatisk, bruk knappen under.':
-    'BankID approval is ready. If the window did not open automatically, use the button below.',
   'Sender deg videre til BankID-godkjenning. Hvis siden ikke åpner seg automatisk, bruk knappen under.':
     'Redirecting you to BankID approval. If the page does not open automatically, use the button below.',
   'Åpne BankID-godkjenning': 'Open BankID approval',
-  'Betalingen er sendt til banken for godkjenning. Følg status under Betalinger.':
-    'The payment has been sent to the bank for approval. Track its status under Payments.',
   'Betalingen er sendt til banken for godkjenning. Følg status under Bankintegrasjon.':
     'The payment has been sent to the bank for approval. Track its status under Bank integration.',
   'Start BankID på nytt': 'Restart BankID',
-  'Følg status og bokfør under Betalinger': 'Track status and post under Payments',
   'Følg status og bokfør under Bankintegrasjon': 'Track status and post under Bank integration',
   'Godkjenn lønn med BankID': 'Approve payroll with BankID',
   'Godkjenn forskuddstrekk / utland med BankID': 'Approve withholding tax / cross-border with BankID',
@@ -1557,8 +1537,6 @@ const EXACT: Record<string, string> = {
 
   // --- Shared live PSD2 cash visibility strings across /, /likviditet/, /avstemming/, /organisasjon/, /drift/ ---
   'Bankkobling (PSD2)': 'Bank connection (PSD2)',
-  'Administrer bankkobling': 'Manage bank connection',
-  'Bankkobling →': 'Bank connection →',
   'Ikke synkronisert ennå': 'Not synced yet',
   Disponibelt: 'Available',
   'Synkroniser bank': 'Sync bank',
@@ -1590,8 +1568,6 @@ const EXACT: Record<string, string> = {
   'Gå til gebyravtale': 'Go to fee agreement',
   'Bekreft betaling via Myntos': 'Confirm payment via Myntos',
   'Ikke vis denne igjen': "Don't show this again",
-  'Selskapets eier må godta prisene for bankbetalinger under Betalinger -> Bankkobling før utgående PSD2-betalinger kan opprettes.':
-    'A company owner must accept the bank payment fee terms under Payments -> Bank connection before outgoing PSD2 payments can be created.',
   'Selskapets eier må godta prisene for bankbetalinger under Innstillinger -> Tilkoblinger -> Bankintegrasjon før utgående PSD2-betalinger kan opprettes.':
     'A company owner must accept the bank payment fee terms under Settings -> Connections -> Bank integration before outgoing PSD2 payments can be created.',
   'Selskapets eier må godta betalingsgebyrene før utgående betalinger kan opprettes.':
@@ -1632,9 +1608,6 @@ const EXACT: Record<string, string> = {
   'Rollen din kan søke i Kontohjelp og hjelpeartikler, men ikke starte KI-chat.':
     'Your role can search Account help and help articles, but cannot start an AI chat.',
   'Svarer …': 'Answering …',
-  'Fikk ikke kontakt med Myntos KI akkurat nå.': 'Could not reach Myntos AI right now.',
-  'Myntos KI svarte ikke akkurat nå. Prøv igjen.':
-    'Myntos AI did not respond right now. Try again.',
   'Ukekvoten i KI-planen er brukt opp.': 'The weekly quota in your AI plan has been used up.',
   'Krever KI Pro eller KI Ekspert.': 'Requires AI Pro or AI Expert.',
   'Vi fant ingen tekst i bildene. Skriv det inn selv.':
@@ -1668,6 +1641,21 @@ const EXACT: Record<string, string> = {
   'BankID QR-kode for godkjenning': 'BankID QR code for approval',
   'QR-kode for tofaktorautentisering': 'QR code for two-factor authentication',
   'Avvist av bank': 'Rejected by bank',
+  Avvist: 'Rejected',
+  'Klar for godkjenning': 'Ready for approval',
+  'Venter på 2. godkjenner': 'Awaiting 2nd approver',
+  'Godkjent (BankID)': 'Approved (BankID)',
+  'Planlagt i bank': 'Scheduled in bank',
+  'Under behandling i bank': 'Processing in bank',
+  'Feilet ved opprettelse': 'Failed on creation',
+  'Delvis signert: venter på BankID-signering fra en 2. godkjenner (to-personers kontroll).':
+    'Partially signed: awaiting BankID signing from a 2nd approver (dual control).',
+  'Banken krever bekreftelse på SMS før betalingen fullføres.':
+    'The bank requires SMS confirmation before the payment is completed.',
+  'Ikke tilstrekkelig dekning på konto. Banken prøver igjen før eventuell avvisning.':
+    'Insufficient funds in account. The bank will retry before declining.',
+  'Kansellert av bruker eller i nettbank.': 'Cancelled by user or in online banking.',
+  'Valutakurs utløpt før godkjenning.': 'Exchange rate expired before approval.',
   'Treff på faktura': 'Matched to invoice',
   'Utgående / retur': 'Outgoing / return',
   'Lønn og skattetrekk': 'Payroll and withholding tax',
@@ -1689,10 +1677,11 @@ const EXACT: Record<string, string> = {
   'OCR-avtale og KID i banken': 'OCR agreement and KID with your bank',
   'KID-innstillinger': 'KID settings',
   'Slik setter du opp OCR/KID i banken': 'How to set up OCR/KID with your bank',
-  'Slik setter du opp OCR/KID i banken →': 'How to set up OCR/KID with your bank →',
   Innbetalinger: 'Incoming payments',
 
   // --- Shared across /organisasjon/#tilpasning, /faktura/, /massefakturering/, /kontoplan/, and docs ---
+  'Innstillinger for selskapet → Tilgang': 'Company settings → Access',
+  'Innstillinger for selskapet → Tilkoblinger': 'Company settings → Connections',
   'Innstillinger for selskapet → Tilpasning': 'Company settings → Customisation',
   'Innstillinger for selskapet → Tilpasning → KI i Myntos':
     'Company settings → Customisation → AI in Myntos',
@@ -1755,10 +1744,6 @@ const EXACT: Record<string, string> = {
   'Lagre fakturanummerering': 'Save invoice numbering',
   'Utseende på faktura-PDF': 'Invoice PDF style',
   'Vis eksempel': 'Show example',
-  'Se en ekte eksempelfaktura med selskapets opplysninger og logo.':
-    'Preview a real sample invoice with your company details and logo.',
-  'Velg standard utseende for nye fakturaer. Du kan fortsatt velge et annet utseende på enkeltfakturaer under Avansert, og allerede utstedte fakturaer beholder utseendet de ble utstedt med.':
-    'Choose the default style for new invoices. You can still pick a different style for individual invoices under Advanced, and already issued invoices keep the style they were issued with.',
   'Ren og nøytral, slik Myntos er satt opp fra start.':
     'Clean and neutral, as Myntos looks by default.',
   Moderne: 'Modern',
@@ -1823,7 +1808,6 @@ const EXACT: Record<string, string> = {
   'Opprett ekte selskap': 'Create real company',
   'Slett testforetak': 'Delete test company',
   'Prøv med et testforetak': 'Try with a test company',
-  'Opprett et testforetak': 'Create a test company',
   'Opprett testforetak': 'Create test company',
   Testnummer: 'Test number',
   Tilkoblinger: 'Connections',
@@ -1869,6 +1853,81 @@ const EXACT: Record<string, string> = {
   'Utgående saldo': 'Closing balance',
   'Utsending av fristpåminnelser på e-post er ikke satt opp på denne installasjonen ennå. Valgene dine lagres likevel til tjenesten blir aktivert.':
     'Deadline email delivery is not configured on this installation yet. Your preferences are still saved until the service is enabled.',
+  // Shared labels deduplicated across multiple route bundles
+  "KI-chat": "AI chat",
+  Fakturautkast: "Invoice draft",
+  "Utfører …": "Executing …",
+  Kontaktperson: "Contact person",
+  "Ingen valgt": "None selected",
+  "FIFO (først inn, først ut)": "FIFO (first in, first out)",
+  Kansellert: "Cancelled",
+  Kanseller: "Cancel",
+  Justering: "Adjustment",
+  "Kunne ikke laste ned PDF.": "Could not download PDF.",
+  "Kunne ikke oppdatere status.": "Could not update status.",
+  Kvalitetskontroll: "Quality control",
+  "Ikke relevant": "Not applicable",
+  Januar: "January",
+  Februar: "February",
+  Mars: "March",
+  Juni: "June",
+  Juli: "July",
+  Oktober: "October",
+  Desember: "December",
+  Regnskap: "Accounting",
+  "Importer produkter": "Import products",
+  "Standard partstype": "Default party type",
+  "Gjenstår": "Remaining",
+  "Guide til selvhosting": "Self-hosting guide",
+  Likviditet: "Cash flow",
+  Automatisk: "Automatic",
+  "Motpart (valgfritt)": "Counterparty (optional)",
+  "Før bilaget": "Post voucher",
+  "Vi fikk ikke ført bilaget.": "Could not post the voucher.",
+  "Vi fikk ikke hentet selskapet.": "Could not load the company.",
+  "leverandør": "supplier",
+  "Beløp (kr)": "Amount (NOK)",
+  "Importerer …": "Importing …",
+  April: "April",
+  August: "August",
+  September: "September",
+  November: "November",
+  Deaktivert: "Disabled",
+  "Bokføringsdato": "Posting date",
+  Bilagstekst: "Voucher description",
+  "Bekreft reversering": "Confirm reversal",
+  "Begrunnelsen må være minst 10 tegn.": "The reason must be at least 10 characters.",
+  "Begrunnelse for reversering": "Reason for reversal",
+  "11 - Inngående mva 15 % (næringsmidler)": "11 - Input VAT 15% (foodstuffs)",
+  "Bekreft utbetaling": "Confirm payout",
+  Betalingskonto: "Payment account",
+  Utbetalt: "Paid out",
+  "Slett utkast": "Delete draft",
+  Rad: "Row",
+  "Ikke utfylt": "Not filled in",
+  "MVA-kode": "VAT code",
+  Refusjon: "Refund",
+  Kontant: "Cash",
+  "1900 Kontanter": "1900 Cash",
+  "Ble ikke lagret.": "Could not be saved.",
+  Brukt: "Used",
+  "Ingen kontoer": "No accounts",
+  Konkurs: "Bankrupt",
+  Slettet: "Deleted",
+  "Under avvikling": "Under liquidation",
+  Reversering: "Reversal",
+  "Laster opp …": "Uploading …",
+  "Måneder": "Months",
+  "Utkast opprettet": "Draft created",
+  Klar: "Ready",
+  "Beregnes automatisk": "Calculated automatically",
+  "Før lønnsutbetaling": "Record salary payout",
+  "Åpne Innboks →": "Open Inbox →",
+  Signert: "Signed",
+  Besvart: "Answered",
+  "Ikke registrert": "Not registered",
+  Aktivitet: "Activity",
+  "Ikke koblet": "Not linked",
 };
 
 export const EN_COMMON: TranslationBundle = {

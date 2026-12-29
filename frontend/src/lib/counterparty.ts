@@ -49,6 +49,6 @@ export function partiesMatching(query: string, parties: Party[]): Party[] {
   const wanted = normalised(query);
   if (wanted === '') return parties;
   return parties.filter(
-    (party) => normalised(party.name).includes(wanted) || party.party_id.includes(wanted),
+    (party) => normalised(party.name).includes(wanted) || normalised(party.party_id).includes(wanted),
   );
 }

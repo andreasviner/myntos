@@ -21,14 +21,14 @@ alongside every year's SAF-T file.
 
 ## Before they start
 
-- Any role in the company, «Leser» included.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier»).
 - Which years the new program or accountant wants. Often only the last closed
   year is needed to start, plus the current year so far.
 
 ## Steps
 
-1. Open `https://myntos.no/saft/` (from «Oversikt», the link «SAF-T» in the
-   note under «Største poster i år»).
+1. Open «Mer» in the top menu → «SAF-T» (`https://myntos.no/saft/`).
 2. If they are moving to **Kronel** (our AI-free sister program) or want a
    portable non-SAF-T archive with all bilag PDFs, images, invoice PDFs, CSV
    reports, and JSON, go to «Regnskapsdump (PDF, bilder og data)» and press
@@ -74,5 +74,6 @@ alongside every year's SAF-T file.
 - [Export a SAF-T file](https://myntos.no/llms/help/saf-t/export-a-saf-t-file.md)
 - [What SAF-T is for](https://myntos.no/llms/help/saf-t/what-saf-t-is-for.md)
 - [Delete a company](https://myntos.no/llms/help/company-and-access/delete-a-company.md)
-- An agent with a key can download the files through the API:
+- An agent with a key can download SAF-T XML and Excel exports through the API
+  (complete ZIP and regnskapsdump ZIP downloads are human-only in the browser):
   [myntos-saft](https://myntos.no/llms/skills/myntos-saft.md)

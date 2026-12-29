@@ -5,8 +5,10 @@
  * action eligibility rules can be unit-tested directly with Vitest.
  */
 
+import { formatOreBigInt, parseDecimalToOreBigInt, parseOreBigInt } from './amount';
 import type {
   CashFlowType,
+  SupplierCreditNoteApplication,
   SupplierInvoice,
   SupplierPaymentState,
   SupplierPrepayment,
@@ -14,18 +16,59 @@ import type {
 } from './api';
 import type { FxRevaluationKind } from './api_valuta_oppgjor';
 import { kroner } from './format';
-import { parseNorwegianNumber } from './number_parse';
+import { isEnglish } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
 
-const NB_NUMBER = new Intl.NumberFormat('nb-NO', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+function parseScaledBigInt(raw: string, scale: number, allowThousandsDot: boolean): bigint | null {
+  const parsed = parseNorwegianAmount(raw, {
+    decimals: scale,
+    allowThousandsDot,
+    emptyAsZero: false,
+  });
+  if (parsed === null) return null;
+  const negative = parsed.startsWith('-');
+  const unsigned = negative ? parsed.slice(1) : parsed;
+  const [whole = '0', frac = ''] = unsigned.split('.');
+  const padded = (frac + '0'.repeat(scale)).slice(0, scale);
+  const magnitude = BigInt(`${whole || '0'}${padded}`);
+  return negative && magnitude !== 0n ? -magnitude : magnitude;
+}
+
+/**
+ * Parse a strictly positive decimal amount (`> 0`) for supplier invoice,
+ * payment, prepayment, offset, or FX rate payloads. Rejects blank, malformed,
+ * zero, negative-zero, and negative strings without float conversion.
+ */
+export function parsePositiveDecimalAmount(
+  raw: string | null | undefined,
+  options: { decimals?: number; allowThousandsDot?: boolean } = {},
+): string | null {
+  const decimals = options.decimals ?? 2;
+  const allowThousandsDot = options.allowThousandsDot ?? true;
+  const parsed = parseNorwegianAmount(raw, {
+    decimals,
+    allowThousandsDot,
+    emptyAsZero: false,
+  });
+  if (parsed === null || parsed.startsWith('-')) return null;
+  const scaled = parseScaledBigInt(parsed, decimals, false);
+  if (scaled === null || scaled <= 0n) return null;
+  return parsed;
+}
 
 export function formatCurrencyAmount(amount: string, currency: string): string {
   const code = currency.trim().toUpperCase() || 'NOK';
   if (code === 'NOK') return kroner(amount);
-  const parsed = Number(amount);
-  return Number.isFinite(parsed) ? `${code} ${NB_NUMBER.format(parsed)}` : `${code} ${amount}`;
+  const ore = parseDecimalToOreBigInt(amount, { emptyAsZero: false });
+  if (ore === null) return `${code} ${amount}`;
+  const en = isEnglish();
+  const negative = ore < 0n;
+  const abs = negative ? -ore : ore;
+  const whole = (abs / 100n).toString();
+  const frac = (abs % 100n).toString().padStart(2, '0');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, en ? ',' : '\u00a0');
+  const sign = negative ? (en ? '-' : '−') : '';
+  return `${code} ${sign}${grouped}${en ? '.' : ','}${frac}`;
 }
 
 export function formatExchangeRate(rate: string): string {
@@ -34,14 +77,20 @@ export function formatExchangeRate(rate: string): string {
   const withoutTrailingZeros = trimmed.includes('.')
     ? trimmed.replace(/(\.\d{4,}?)0+$/, '$1').replace(/\.0+$/, '')
     : trimmed;
-  return withoutTrailingZeros.replace('.', ',');
+  return isEnglish()
+    ? withoutTrailingZeros.replace(',', '.')
+    : withoutTrailingZeros.replace('.', ',');
 }
 
 export function estimateNokFromForeign(foreignAmount: string, exchangeRate: string): string | null {
-  const f = parseNorwegianNumber(foreignAmount, { decimals: 4 });
-  const r = parseNorwegianNumber(exchangeRate, { decimals: 8, allowThousandsDot: false });
-  if (f === null || r === null || f <= 0 || r <= 0) return null;
-  return (Math.round(f * r * 100) / 100).toFixed(2);
+  const fScaled = parseScaledBigInt(foreignAmount, 4, true);
+  const rScaled = parseScaledBigInt(exchangeRate, 8, false);
+  if (fScaled === null || rScaled === null || fScaled <= 0n || rScaled <= 0n) return null;
+  // Product has 4 + 8 = 12 decimal places; round half-up to 2 decimal places (10^10 divisor).
+  const product = fScaled * rScaled;
+  const divisor = 10_000_000_000n;
+  const ore = (product + divisor / 2n) / divisor;
+  return formatOreBigInt(ore);
 }
 
 export interface PaymentFxPreview {
@@ -52,26 +101,24 @@ export interface PaymentFxPreview {
 
 /**
  * Preview realized FX gain (8060) or loss (8160) when settling a foreign-currency
- * supplier invoice or supplier credit note.
+ * supplier invoice or supplier credit note using exact integer øre arithmetic.
  */
 export function estimateSupplierPaymentFxDiff(
   settledNok: string,
   actualPaidNok: string,
   isCreditNote: boolean,
 ): PaymentFxPreview {
-  const s = parseNorwegianNumber(settledNok, { decimals: 2 });
-  const p = parseNorwegianNumber(actualPaidNok, { decimals: 2 });
-  if (s === null || p === null || s <= 0 || p <= 0) {
+  const sOre = parseDecimalToOreBigInt(settledNok);
+  const pOre = parseDecimalToOreBigInt(actualPaidNok);
+  if (sOre === null || pOre === null || sOre <= 0n || pOre <= 0n) {
     return { kind: 'none', amount: '0.00', account: null };
   }
-  const sOre = Math.round(s * 100);
-  const pOre = Math.round(p * 100);
   const diffOre = isCreditNote ? pOre - sOre : sOre - pOre;
-  if (diffOre > 0) {
-    return { kind: 'gain', amount: (diffOre / 100).toFixed(2), account: '8060' };
+  if (diffOre > 0n) {
+    return { kind: 'gain', amount: formatOreBigInt(diffOre), account: '8060' };
   }
-  if (diffOre < 0) {
-    return { kind: 'loss', amount: (Math.abs(diffOre) / 100).toFixed(2), account: '8160' };
+  if (diffOre < 0n) {
+    return { kind: 'loss', amount: formatOreBigInt(-diffOre), account: '8160' };
   }
   return { kind: 'none', amount: '0.00', account: null };
 }
@@ -138,9 +185,18 @@ export function canPaySupplierInvoice(
 }
 
 export function canReverseSupplierInvoice(
-  invoice: Pick<SupplierInvoice, 'payment_state' | 'payments'>,
+  invoice: Pick<SupplierInvoice, 'payment_state' | 'payments'> & {
+    credit_note_applications?: readonly Pick<
+      SupplierCreditNoteApplication,
+      'reversed_by_voucher_id'
+    >[];
+  },
 ): boolean {
-  return invoice.payment_state !== 'reversert' && invoice.payments.length === 0;
+  if (invoice.payment_state === 'reversert' || invoice.payments.length > 0) return false;
+  if (invoice.credit_note_applications?.some((app) => app.reversed_by_voucher_id === null)) {
+    return false;
+  }
+  return true;
 }
 
 export function prepaymentStatusLabel(status: SupplierPrepaymentStatus): string {
@@ -174,7 +230,7 @@ export function canApplyPrepayment(
   prepayment: Pick<SupplierPrepayment, 'status' | 'remaining_amount'>,
 ): boolean {
   if (prepayment.status !== 'apen' && prepayment.status !== 'delvis_avregnet') return false;
-  return Number(prepayment.remaining_amount) > 0;
+  return parseOreBigInt(prepayment.remaining_amount) > 0n;
 }
 
 export function canReversePrepayment(
@@ -184,15 +240,23 @@ export function canReversePrepayment(
   return prepayment.applications.every((app) => app.reversed_by_voucher_id !== null);
 }
 
+/**
+ * Open NOK supplier invoices from the same supplier eligible for applying a NOK
+ * supplier prepayment. Non-NOK invoices are excluded because the backend refuses
+ * direct NOK prepayment offsets against foreign-currency bills.
+ */
 export function matchingOpenInvoicesForPrepayment<
-  T extends Pick<SupplierInvoice, 'party_id' | 'is_credit_note' | 'payment_state' | 'outstanding'>,
+  T extends Pick<SupplierInvoice, 'party_id' | 'is_credit_note' | 'payment_state' | 'outstanding'> & {
+    currency?: string;
+  },
 >(prepayment: Pick<SupplierPrepayment, 'party_id'>, invoices: ReadonlyArray<T>): T[] {
   return invoices.filter(
     (inv) =>
       inv.party_id === prepayment.party_id &&
       !inv.is_credit_note &&
+      (inv.currency ?? 'NOK').trim().toUpperCase() === 'NOK' &&
       isOpenSupplierState(inv.payment_state) &&
-      Number(inv.outstanding) > 0,
+      parseOreBigInt(inv.outstanding) > 0n,
   );
 }
 
@@ -204,7 +268,7 @@ export function canOffsetCreditNote(
   >,
 ): boolean {
   if (!invoice.is_credit_note || invoice.reversed_by_voucher_id !== null) return false;
-  return isOpenSupplierState(invoice.payment_state) && Number(invoice.outstanding) > 0;
+  return isOpenSupplierState(invoice.payment_state) && parseOreBigInt(invoice.outstanding) > 0n;
 }
 
 /** Open unpaid supplier invoices from the same supplier and currency eligible for offset. */
@@ -226,21 +290,17 @@ export function matchingOpenInvoicesForCreditNote<
       !inv.is_credit_note &&
       inv.reversed_by_voucher_id === null &&
       isOpenSupplierState(inv.payment_state) &&
-      Number(inv.outstanding) > 0,
+      parseOreBigInt(inv.outstanding) > 0n,
   );
 }
 
 /** Return the smaller of two non-negative decimal strings without float drift (2 decimals). */
 export function minDecimalAmount(a: string, b: string): string {
-  const toOre = (raw: string): bigint => {
-    const cleaned = raw.trim().replace(',', '.');
-    const [wholePart = '0', fracPart = ''] = cleaned.split('.');
-    const whole = BigInt(wholePart.replace(/[^0-9]/g, '') || '0');
-    const frac = BigInt((fracPart.replace(/[^0-9]/g, '') + '00').slice(0, 2));
-    return whole * 100n + frac;
+  const toNonNegativeOre = (raw: string): bigint => {
+    const ore = parseOreBigInt(raw);
+    return ore > 0n ? ore : 0n;
   };
-  const smaller = toOre(a) <= toOre(b) ? toOre(a) : toOre(b);
-  const whole = smaller / 100n;
-  const frac = String(smaller % 100n).padStart(2, '0');
-  return `${whole}.${frac}`;
+  const aOre = toNonNegativeOre(a);
+  const bOre = toNonNegativeOre(b);
+  return formatOreBigInt(aOre <= bOre ? aOre : bOre);
 }

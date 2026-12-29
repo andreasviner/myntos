@@ -344,12 +344,15 @@ export interface Psd2PaymentLinePayload {
   clearing_code?: string | null;
   regulatory_reporting_code?: string | null;
   regulatory_reporting_info?: string | null;
+  supplier_invoice_id?: number | null;
+  mva_filing_id?: number | null;
 }
 
 export interface InitiatePsd2PaymentsPayload {
   connected_account_id?: number | null;
   consent_id?: number | null;
   payment_batch_id?: number | null;
+  confirm_channel_switch?: boolean;
   items?: Psd2PaymentLinePayload[];
 }
 

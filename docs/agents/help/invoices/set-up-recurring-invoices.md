@@ -33,11 +33,11 @@ effects.
 
 ## Before they start
 
-- The role «Medlem», «Administrator», or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator», or «Eier» (`invoices:write`).
 - **One-time setup under «Faktura» → «Innstillinger» (`https://myntos.no/faktura/#innstillinger-faste`)** (requires «Administrator» or «Eier»): before creating the company's first recurring invoice, three prerequisites must be in place:
   1. **«Bankkonto for selskapet»** registered under «Innstillinger for selskapet» (`/organisasjon/#selskap`).
   2. **«Svaradresse (Svar til)»** (the company's reply-to email address).
-  3. **«Oppsett for faste fakturaer»** confirmed with default delivery channel («Standard leveringsmåte»: «EHF først, ellers e-post», «Kun EHF», «Kun e-post», «Både EHF og e-post», or «Ingen utsending») and optional default blind copy («Blindkopi (BCC)»).
+  3. **«Oppsett for faste fakturaer»** confirmed with default delivery channel («Standard leveringsmåte»: «Automatisk (EHF hvis kunden kan ta imot, ellers e-post)», «Kun e-faktura (EHF over Peppol)», «Kun e-post (PDF-vedlegg fra EØS-posttjener)», «Både EHF og e-post (sende kopi på e-post)», or «Kun utsted og bokfør (sendes ikke ut)») and optional default blind copy («Standard blindkopi (BCC)»).
   Until this setup is saved, «Faste fakturaer» shows «Fullfør oppsettet før du bruker faste fakturaer» with a direct button «Gå til oppsett under Innstillinger →».
 - The customer must be registered under «Kunder og leverandører»:
   [Add a customer](https://myntos.no/llms/help/customers-and-suppliers/add-a-customer.md).

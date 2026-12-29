@@ -16,7 +16,8 @@ import {
   type User,
 } from '../api';
 import { setClientErrorReportingEnabled } from '../clienterrors';
-import { el, setStatus } from '../dom';
+import { el, setStatus, tableCell as cell } from '../dom';
+export { cell };
 import type { KidSettingsController } from '../ocr_kid_settings';
 import type { OrgBankIntegrationController } from '../org_bank_integration';
 import { tabForOrgHash, type OrgFocusTarget, type OrgTab } from '../orgsearch';
@@ -86,16 +87,12 @@ export function takeConfirm(): number | null {
   try {
     const raw = window.sessionStorage.getItem(RESUME_KEY);
     window.sessionStorage.removeItem(RESUME_KEY);
-    return raw === null ? null : Number(raw);
+    if (raw === null) return null;
+    const id = Number(raw);
+    return Number.isInteger(id) && id > 0 ? id : null;
   } catch {
     return null;
   }
-}
-
-export function cell(value: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.textContent = value;
-  return td;
 }
 
 export function roleLabel(role: string): string {
@@ -107,7 +104,7 @@ export function field(
   list: HTMLElement,
   label: string,
   value: string | null,
-  options: { tone?: 'vent' | 'av'; numeric?: boolean } = {},
+  options: { tone?: 'vent' | 'av'; numeric?: boolean; noTranslate?: boolean } = {},
 ): void {
   if (value === null || value === '') return;
   const term = document.createElement('dt');
@@ -116,6 +113,7 @@ export function field(
   detail.textContent = value;
   if (options.tone !== undefined) detail.dataset.tone = options.tone;
   if (options.numeric === true) detail.dataset.numerisk = 'true';
+  if (options.noTranslate === true) detail.dataset.noTranslate = 'true';
   list.append(term, detail);
 }
 
@@ -244,7 +242,7 @@ export interface OrgContext {
     purpose?: IdPortenPurpose,
   ) => Promise<GovernmentLoginStatus>;
   report: (error: unknown, fallback: string) => void;
-  reportCallbackError: () => void;
+  reportCallbackError: () => boolean;
 }
 
 export function createOrgContext(): OrgContext {
@@ -356,9 +354,9 @@ export function createOrgContext(): OrgContext {
    * back from BankID, and leaving it in place would replay the message on
    * every reload and on any link somebody copied out of the address bar.
    */
-  function reportCallbackError(): void {
+  function reportCallbackError(): boolean {
     const marker = new URLSearchParams(window.location.search).get('error');
-    if (marker === null) return;
+    if (marker === null) return false;
     setStatus(
       pageStatus,
       callbackErrorMessage(marker) ?? 'Innloggingen feilet. Prøv en gang til.',
@@ -367,6 +365,7 @@ export function createOrgContext(): OrgContext {
     const url = new URL(window.location.href);
     url.searchParams.delete('error');
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    return true;
   }
 
   return {

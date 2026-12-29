@@ -74,13 +74,14 @@ bokkeeping law is a hard constraint, not a feature area.
      matching bundle under `frontend/src/lib/i18n/en/pages/*.ts` (or wrap them
      directly in `t(nb, en)`), never mutate already-translated DOM text via
      async `textContent +=`, and register any new route in both
-     `frontend/src/lib/i18n/en/routes.ts` and `frontend/scripts/check-i18n.mjs`.
-   - Update `ansatt/src/lib/i18n.ts` and `timelister/src/lib/i18n.ts` for any
-     change in those portals, and run `pnpm build && pnpm check:i18n --strict`
-     (`frontend/`) plus `pnpm build && pnpm check:i18n` (`ansatt/`,
-     `timelister/`); all three scripts scan both built HTML and `<script>` /
-     `src/lib/*.ts` DOM sinks via TypeScript AST, and 100% coverage is required
-     before finishing.
+     `frontend/src/lib/i18n/en/routes.ts` and `frontend/scripts/check-i18n-routes.mjs`.
+   - Update `ansatt/src/lib/i18n_en.ts` and `timelister/src/lib/i18n_en.ts`
+     (plus `portal-shared/i18n_en.ts` for shared portal chrome) for any change
+     in those portals, and run `pnpm build && pnpm check:i18n --strict`
+     (`frontend/`) plus `pnpm check:shared && pnpm build && pnpm check:i18n`
+     (`ansatt/`, `timelister/`); all three scripts scan both built HTML and
+     `<script>` / `src/lib/*.ts` DOM sinks via TypeScript AST, and 100%
+     coverage is required before finishing.
    - Update `backend/src/myntos/core/error_messages_en.py` for new/edited
      Norwegian API error details and honor `current_language()` in emails,
      PDFs, OIDC flows, and every LLM prompt (including future prompts: render
@@ -209,8 +210,8 @@ cd ../myntos-ki && uv run pytest     # private KI plugin + combined invariants (
 cd frontend && pnpm test             # vitest, src/lib only
 cd frontend && pnpm run check        # astro check, must be 0 errors
 cd frontend && pnpm build && pnpm check:seo && pnpm check:i18n --strict   # crawler HTML + 100% EN coverage
-cd ansatt && pnpm test && pnpm check && pnpm build && pnpm check:i18n
-cd timelister && pnpm test && pnpm check && pnpm build && pnpm check:i18n
+cd ansatt && pnpm test && pnpm check:shared && pnpm check && pnpm build && pnpm check:i18n
+cd timelister && pnpm test && pnpm check:shared && pnpm check && pnpm build && pnpm check:i18n
 ```
 
 A schema change needs an Alembic migration in the same commit, with a docstring

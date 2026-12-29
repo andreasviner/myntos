@@ -336,7 +336,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     triggerBlobDownload,
   } from '../lib/spesial';
 
-  let company: Company;
+  let company: Company | undefined;
   let activitySpecs: ActivityFactorSpec[] = [];
   const pageStatus = el<HTMLElement>('#page-status');
   const yearInput = el<HTMLInputElement>('#klima-year');
@@ -394,7 +394,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function mayWrite(): boolean {
-    return canInCompany(company, 'ledger:write');
+    return company !== undefined && canInCompany(company, 'ledger:write');
   }
 
   function selectedYear(): number {
@@ -431,10 +431,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   const reportSeq = createRequestSequence();
-  async function refreshReport(): Promise<void> {
+  async function refreshReport(throwOnError = true): Promise<void> {
+    if (company === undefined) return;
+    const companyId = company.id;
     const ticket = reportSeq.next();
     show(el('#ov-write-actions'), mayWrite());
-    const rep = await getClimateReport(company.id, selectedYear());
+    let rep;
+    try {
+      rep = await getClimateReport(companyId, selectedYear());
+    } catch (err: unknown) {
+      if (!reportSeq.isCurrent(ticket)) return;
+      if (throwOnError) throw err;
+      setStatus(
+        pageStatus,
+        err instanceof ApiError
+          ? err.message
+          : t('Klarte ikke å hente klimaregnskapet for valgt år.', 'Could not load climate report for the selected year.'),
+      );
+      return;
+    }
     if (!reportSeq.isCurrent(ticket)) return;
 
     el('#kpi-s1').textContent = formatKgCo2e(rep.scope_1_kg);
@@ -474,6 +489,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
+          if (!mayWrite() || del.disabled) return;
           if (
             !window.confirm(
               t(
@@ -484,7 +500,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           )
             return;
           del.disabled = true;
-          void deleteClimateOverride(company.id, ov.id)
+          void deleteClimateOverride(companyId, ov.id)
             .then(() =>
               refreshAfterWrite(
                 refreshReport,
@@ -537,9 +553,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   );
   el('#ov-cancel-btn').addEventListener('click', () => show(el('#ov-form'), false));
 
+  function resetOverrideDefaults(): void {
+    el<HTMLFormElement>('#ov-form').reset();
+    const unitSel = el<HTMLSelectElement>('#ov-unit');
+    const match = activitySpecs.find((a) => a.unit === unitSel.value);
+    el<HTMLSelectElement>('#ov-scope').value = match?.default_scope ?? 'scope_2';
+    el<HTMLInputElement>('#ov-category').value = match?.default_category ?? 'strom_aktivitet';
+  }
+
   el('#ov-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (company === undefined || !mayWrite()) return;
     const btn = el<HTMLButtonElement>('#ov-save-btn');
+    if (btn.disabled) return;
     btn.disabled = true;
     const st = el('#ov-form-status');
     setStatus(st, '');
@@ -550,7 +576,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const co2Raw = el<HTMLInputElement>('#ov-co2e').value.trim();
-    const co2Norm = co2Raw ? normaliseAmount(co2Raw, 2) : null;
+    const co2Norm = co2Raw !== '' ? normaliseAmount(co2Raw, 2) : null;
+    if (co2Raw !== '' && co2Norm === null) {
+      setStatus(
+        st,
+        t(
+          'Oppgi en gyldig CO2e-verdi (maks 2 desimaler), eller la feltet stå tomt.',
+          'Enter a valid CO2e value (max 2 decimals), or leave the field blank.',
+        ),
+      );
+      btn.disabled = false;
+      return;
+    }
     void createClimateOverride(company.id, {
       financial_year: selectedYear(),
       scope: el<HTMLSelectElement>('#ov-scope').value as ClimateScope,
@@ -561,7 +598,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       co2e_kg: co2Norm,
     })
       .then(() => {
-        el<HTMLFormElement>('#ov-form').reset();
+        resetOverrideDefaults();
         show(el('#ov-form'), false);
         return refreshAfterWrite(refreshReport, el('#ov-status'), 'Aktivitetsdata er lagret.');
       })
@@ -577,41 +614,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#klima-pdf-btn').addEventListener('click', () => {
-    void downloadClimatePdf(company.id, selectedYear())
+    const btn = el<HTMLButtonElement>('#klima-pdf-btn');
+    if (company === undefined || btn.disabled) return;
+    const active = company;
+    const yr = selectedYear();
+    btn.disabled = true;
+    setStatus(pageStatus, '');
+    void downloadClimatePdf(active.id, yr)
       .then((blob) =>
-        triggerBlobDownload(blob, `klimaregnskap_vsme_${companyFileSlug(company)}_${selectedYear()}.pdf`),
+        triggerBlobDownload(blob, `klimaregnskap_vsme_${companyFileSlug(active)}_${yr}.pdf`),
       )
       .catch((err: unknown) =>
         setStatus(
           pageStatus,
           err instanceof ApiError ? err.message : 'Klarte ikke å laste ned VSME PDF.',
         ),
-      );
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
   });
 
   el('#klima-csv-btn').addEventListener('click', () => {
-    void downloadClimateCsv(company.id, selectedYear())
+    const btn = el<HTMLButtonElement>('#klima-csv-btn');
+    if (company === undefined || btn.disabled) return;
+    const active = company;
+    const yr = selectedYear();
+    btn.disabled = true;
+    setStatus(pageStatus, '');
+    void downloadClimateCsv(active.id, yr)
       .then((blob) =>
-        triggerBlobDownload(blob, `klimaregnskap_${companyFileSlug(company)}_${selectedYear()}.csv`),
+        triggerBlobDownload(blob, `klimaregnskap_${companyFileSlug(active)}_${yr}.csv`),
       )
       .catch((err: unknown) =>
         setStatus(
           pageStatus,
           err instanceof ApiError ? err.message : 'Klarte ikke å laste ned CSV.',
         ),
-      );
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
   });
 
   yearInput.value = String(new Date().getFullYear());
   yearInput.addEventListener('change', () => {
-    void refreshReport().catch((err: unknown) =>
-      setStatus(
-        pageStatus,
-        err instanceof ApiError
-          ? err.message
-          : t('Klarte ikke å hente klimaregnskapet for valgt år.', 'Could not load climate report for the selected year.'),
-      ),
-    );
+    if (company === undefined) return;
+    setStatus(pageStatus, '');
+    void refreshReport(false);
   });
   populateSelects();
 

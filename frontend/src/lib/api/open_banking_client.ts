@@ -369,9 +369,10 @@ export function cancelPsd2Payment(
   companyId: number,
   instructionId: number,
   payload: {
-    callback_url: string;
+    callback_url?: string | null;
     preferred_sca_method?: 'Redirect' | 'Qr';
     confirm_fx_cancellation_fee?: boolean;
+    confirm_dismiss_unconfirmed?: boolean;
   },
 ): Promise<CancelPsd2PaymentResponse> {
   return json<CancelPsd2PaymentResponse>(

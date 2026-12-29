@@ -22,7 +22,8 @@ posted to the ledger until you convert one to an invoice and issue that invoice.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» can view the list and
+- The role «Tilbud og ordre», «Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier». A «Leser» or «Revisor» can view the list and
   download PDFs, and sees «Du har lesetilgang» instead of the form.
 - Optional: register frequent customers under «Kunder og leverandører»
   ([Add a customer](https://myntos.no/llms/help/customers-and-suppliers/add-a-customer.md))
@@ -78,7 +79,7 @@ posted to the ledger until you convert one to an invoice and issue that invoice.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang» | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| «Du har lesetilgang» | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for a role that may write quotes (such as «Tilbud og ordre», «Salg og faktura» or «Medlem») |
 | «Velg en registrert kunde eller fyll inn kundenavn.» | No customer chosen and «Kundenavn» is empty | Pick a customer in «Kunde» or type the buyer's name |
 | «Bare utkast kan slettes …» | The quote was already marked sent, accepted, declined or invoiced | Mark it «Avslått» instead of deleting, or keep it for reference |
 

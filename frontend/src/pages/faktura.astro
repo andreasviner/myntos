@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/compact-cards.css';
+import '../styles/ki-batch-and-context.css';
 import '../styles/inline-invoice-card.css';
 import ClaimedDialog from '../components/ClaimedDialog.astro';
 import FakturaBuyerSection from '../components/FakturaBuyerSection.astro';
@@ -24,7 +25,7 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow" id="company-name">Faktura</p>
+      <p class="eyebrow" data-session-company id="company-name">Faktura</p>
       <h1>Salgsdokument</h1>
     </div>
     <div class="head-actions">
@@ -220,16 +221,11 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
         {/* 2. Datoer: faktura-, leverings- og forfallsdato på en ryddig rad. */}
         <section class="form-section form-core-section" aria-label="Datoer">
           <div class="form-core-row">
-            <label class="field">
-              <span>Fakturadato</span>
-              <input type="date" name="issue_date" />
-              <button
-                type="button"
-                class="btn-link issue-date-shortcut"
-                id="issue-date-prev-month"
-                hidden
-              ></button>
-            </label>
+            <div class="field">
+              <label class="field-label" for="issue-date-input">Fakturadato</label>
+              <input type="date" id="issue-date-input" name="issue_date" />
+              <button type="button" class="btn-link issue-date-shortcut" id="issue-date-prev-month" hidden></button>
+            </div>
             <label class="field">
               <span>Leveringsdato</span>
               <input type="date" name="delivery_date" />
@@ -347,21 +343,13 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
               {/* Vises bare for utenlandsk valuta slik at NOK-fakturaer holdes enkle. */}
               <div class="fx-rate-panel" id="fx-rate-box" hidden>
                 <div class="field-row">
-                  <label class="field">
-                    <span>Valutakurs (NOK per 1 <span id="fx-currency-unit">EUR</span>)</span>
+                  <div class="field">
+                    <label class="field-label" for="fx-exchange-rate">Valutakurs (NOK per 1 <span id="fx-currency-unit">EUR</span>)</label>
                     <div class="kid-row">
-                      <input
-                        type="text"
-                        name="exchange_rate"
-                        inputmode="decimal"
-                        autocomplete="off"
-                        placeholder="Hentes automatisk"
-                      />
-                      <button type="button" class="btn-link" id="fx-fetch-rate">
-                        Hent kurs fra Norges Bank
-                      </button>
+                      <input type="text" id="fx-exchange-rate" name="exchange_rate" inputmode="decimal" autocomplete="off" placeholder="Hentes automatisk" />
+                      <button type="button" class="btn-link" id="fx-fetch-rate">Hent kurs fra Norges Bank</button>
                     </div>
-                  </label>
+                  </div>
                   <label class="field">
                     <span>Kursdato</span>
                     <input type="date" name="exchange_rate_date" />
@@ -1709,30 +1697,6 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
     justify-content: space-between;
     gap: 0.65rem 1rem;
   }
-  .ki-buyer-confirm-copy {
-    flex: 1 1 16rem;
-    min-width: 0;
-  }
-  .ki-buyer-confirm-question {
-    margin: 0;
-    font-size: 0.92rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-    font-variant-numeric: tabular-nums;
-  }
-  .ki-buyer-confirm-meta {
-    margin: 0.18rem 0 0;
-    font-size: 0.83rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .ki-buyer-confirm-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-    flex-shrink: 0;
-  }
 
   /* Den andre veien ut av startskjermen, som på Betaling (/kontantstrom/).
      Sentrert og dempet så den ikke konkurrerer med KI-feltet over. */
@@ -1853,14 +1817,6 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
     border-top: 1px solid var(--border);
     background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
     border-radius: 0 0 calc(var(--radius-small) - 1px) calc(var(--radius-small) - 1px);
-  }
-  .note-field {
-    margin-bottom: 0;
-  }
-  .note-text {
-    font-size: 1rem;
-    line-height: 1.55;
-    resize: vertical;
   }
   .advanced-body {
     display: flex;
@@ -2073,8 +2029,14 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
     background: var(--accent-soft);
     border-color: var(--accent-line);
   }
+  .field > label.field-label {
+    display: block;
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.35rem;
+  }
   .field[data-source='ki'] > span:first-child::after,
-  #note-details[data-source='ki'] .disclosure-title::after {
+  .field[data-source='ki'] > label.field-label::after {
     content: 'KI';
     margin-left: 0.4rem;
     font-size: 0.62rem;
@@ -2340,30 +2302,6 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
     font-size: 0.92rem;
     margin-bottom: 1rem;
   }
-  .efaktura-setup-check {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.55rem;
-    margin: 0.65rem 0;
-    font-size: 0.92rem;
-    color: var(--fg);
-    cursor: pointer;
-  }
-  .efaktura-setup-check input[type='checkbox'] {
-    margin-top: 0.2rem;
-    flex: none;
-    accent-color: var(--accent);
-  }
-  .efaktura-setup-conflict {
-    margin: 0.65rem 0;
-    padding: 0.65rem 0.8rem;
-    border: 1px solid var(--gold-line);
-    border-radius: var(--radius-small);
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    font-size: 0.86rem;
-    line-height: 1.45;
-  }
   /* The issued invoice receipt: what to read and press on the left, the PDF on
      the right. Stacked on a narrow screen with the buttons first, since a PDF
      at the top of a phone screen puts them out of reach. */
@@ -2595,12 +2533,6 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
   }
   .summary :global(dd) {
     margin: 0;
-  }
-  .summary :global(dd.note-value) {
-    white-space: pre-wrap;
-    max-height: 12rem;
-    overflow-y: auto;
-    line-height: 1.45;
   }
   .summary :global(dd.grand) {
     font-weight: 700;
@@ -3359,9 +3291,6 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
   .btn-small {
     padding: 0.35rem 0.7rem;
     font-size: 0.85rem;
-  }
-  .attachments-group {
-    margin-top: 1.1rem;
   }
   .vedlegg-picker {
     display: flex;

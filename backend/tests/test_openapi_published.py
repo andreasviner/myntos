@@ -21,8 +21,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from myntos.api.deps import KEY_SCOPE_EXTENSION
+from myntos.core.brand import active_brand
 from myntos.core.config import get_settings
-from myntos.main import PUBLIC_API_URL, create_app
+from myntos.main import create_app
 from tests.conftest import TEST_ORIGIN
 
 pytestmark = pytest.mark.usefixtures("test_settings")
@@ -66,7 +67,7 @@ def test_production_publishes_the_schema_to_anybody(app_in: Callable[[str], Fast
     document = response.json()
     assert "/api/v1/agent/token" in document["paths"]
     assert len(document["paths"]) > 100
-    assert document["servers"] == [{"url": PUBLIC_API_URL}]
+    assert document["servers"] == [{"url": active_brand().public_api_url}]
     # The description is where a reader learns what the extensions mean and
     # where an agent starts; without these it explains nothing that matters.
     assert "https://myntos.no/llms.txt" in document["info"]["description"]

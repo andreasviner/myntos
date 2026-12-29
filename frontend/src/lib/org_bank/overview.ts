@@ -17,7 +17,12 @@ import {
 } from './consents';
 import { checkCompanyTypeEligibility, renderOnboardingDetails } from './onboarding';
 import { renderBatchOptions, renderPayments } from './payments_view';
-import { makePill, setSummaryPill, type OrgBankContext } from './state';
+import {
+  makePill,
+  resolveConfiguredOpenBankingProvider,
+  setSummaryPill,
+  type OrgBankContext,
+} from './state';
 
 export function renderAll(
   ctx: OrgBankContext,
@@ -26,11 +31,11 @@ export function renderAll(
 ): void {
   ctx.state.latestStatus = data;
   const company = ctx.currentCompany();
-  const ztlProvider = data.providers.find((p) => p.code === 'ztl');
-  const ztlConfigured = Boolean(ztlProvider?.configured);
+  const activeProvider = resolveConfiguredOpenBankingProvider(data);
+  const providerConfigured = activeProvider !== null;
 
-  ctx.callbacks.onAvailabilityChange(ztlConfigured, true);
-  if (!ztlConfigured) return;
+  ctx.callbacks.onAvailabilityChange(providerConfigured, true);
+  if (!providerConfigured) return;
 
   const planAllowed = data.plan_allowed;
   const ob = data.onboarding;
@@ -322,11 +327,13 @@ export function renderAll(
       for (const acct of company.bank_accounts) {
         const opt = document.createElement('option');
         opt.value = String(acct.id);
+        opt.dataset.noTranslate = '';
         opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` · ${acct.label}` : ''}`;
         acctSelect.append(opt);
       }
     }
-    if (planAllowed && ctx.state.loadedBanks.length === 0) {
+    if (planAllowed && may && ctx.state.banksFetchedForCompanyId !== company.id) {
+      ctx.state.banksFetchedForCompanyId = company.id;
       void loadBanksForConsent(
         ctx,
         (maybe<HTMLSelectElement>('#bank-tilgang-country')?.value as 'NO' | 'SE' | 'DK') || 'NO',
@@ -351,6 +358,7 @@ export function renderAll(
     head.className = 'org-bank-item-head';
     const left = document.createElement('div');
     const h = document.createElement('strong');
+    h.dataset.noTranslate = '';
     const bankLabel = c.bank_name || c.bic || 'Bank';
     h.textContent = `${bankLabel}${c.bank_branch ? ` (${c.bank_branch})` : ''}${c.bank_account ? ` · ${kontonummer(c.bank_account)}` : ''}`;
     const sub = document.createElement('p');
@@ -369,7 +377,7 @@ export function renderAll(
     }
 
     if (
-      c.provider === 'ztl' &&
+      c.provider === activeProvider.code &&
       (c.effective_status === 'aktiv' || c.effective_status === 'utlop_snart')
     ) {
       const syncRow = document.createElement('div');
@@ -399,7 +407,7 @@ export function renderAll(
 
     const actions = document.createElement('div');
     actions.className = 'org-bank-item-actions';
-    if (c.provider === 'ztl' && c.external_consent_id) {
+    if (c.provider === activeProvider.code && c.external_consent_id) {
       if (planAllowed && may) {
         const refreshBtn = document.createElement('button');
         refreshBtn.type = 'button';
@@ -408,7 +416,7 @@ export function renderAll(
         refreshBtn.addEventListener('click', () => void handleRefreshConsent(ctx, c.id, refreshBtn));
         actions.append(refreshBtn);
       }
-      if (planAllowed) {
+      if (planAllowed && may) {
         const safeConsentUrl = safeExternalHttpsUrl(c.consent_url);
         if (safeConsentUrl !== null && c.effective_status === 'venter') {
           const contLink = document.createElement('a');
@@ -444,7 +452,7 @@ export function renderAll(
     data.ztl_environment,
     planAllowed,
   );
-  renderConnectedAccounts(ctx, data.connected_accounts, planAllowed);
+  renderConnectedAccounts(ctx, data.connected_accounts, planAllowed, aisReady);
   if (feeStatus !== undefined) {
     renderFeePanel(ctx, feeStatus, planAllowed);
   } else if (ctx.state.latestFeeStatus !== null) {

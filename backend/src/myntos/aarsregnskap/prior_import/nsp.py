@@ -97,9 +97,19 @@ def _parse_naeringsspesifikasjon(
 ) -> ImportedAarsregnskapPrior:
     doc_year: int | None = None
     for child in nsp_root:
-        if _local(child.tag) == "inntektsaar" and child.text and child.text.strip().isdigit():
-            doc_year = int(child.text.strip())
+        if _local(child.tag) == "inntektsaar" and child.text:
+            yr_text = child.text.strip()
+            if len(yr_text) == 4 and yr_text.isascii() and yr_text.isdigit():
+                parsed_year = int(yr_text)
+                if 1900 <= parsed_year <= 2100:
+                    doc_year = parsed_year
             break
+
+    if doc_year is not None and doc_year >= for_year:
+        raise InvalidAarsregnskapDataError(
+            f"Næringsspesifikasjonen gjelder inntektsåret {doc_year}, som ikke er et tidligere "
+            f"år før {for_year}. Last opp næringsspesifikasjonen for {for_year - 1}."
+        )
 
     code_year = doc_year if (doc_year in skatt_codes.YEARS) else max(skatt_codes.YEARS)
     post_meta = skatt_codes.posts(code_year)

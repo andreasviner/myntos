@@ -1,4 +1,5 @@
 ---
+import NoPortalAccess from '../components/NoPortalAccess.astro';
 import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
@@ -22,15 +23,17 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     <p class="muted">Be arbeidsgiver koble kontoen din til en ansattoppføring for å se feriesaldo og søke ferie.</p>
   </section>
 
+  <NoPortalAccess />
+
   <div id="ferie-root" hidden>
     <section class="kpi-grid">
-      <div class="kpi"><div class="kpi-label">Tilgjengelige feriedager</div><div id="f-avail" class="kpi-value num">25</div></div>
-      <div class="kpi"><div class="kpi-label">Brukt i år</div><div id="f-used" class="kpi-value num">0</div></div>
-      <div class="kpi"><div class="kpi-label">Planlagt / søkt</div><div id="f-plan" class="kpi-value num">0</div></div>
-      <div class="kpi"><div class="kpi-label">Gjenstående</div><div id="f-rem" class="kpi-value kpi-value-accent num">25</div></div>
+      <div class="kpi"><div class="kpi-label">Tilgjengelige feriedager</div><div id="f-avail" class="kpi-value num">–</div></div>
+      <div class="kpi"><div class="kpi-label">Brukt i år</div><div id="f-used" class="kpi-value num">–</div></div>
+      <div class="kpi"><div class="kpi-label">Planlagt / søkt</div><div id="f-plan" class="kpi-value num">–</div></div>
+      <div class="kpi"><div class="kpi-label">Gjenstående</div><div id="f-rem" class="kpi-value kpi-value-accent num">–</div></div>
     </section>
 
-    <section class="card">
+    <section id="absence-create-card" class="card">
       <div class="card-head">
         <h2>Søk ferie eller meld fravær</h2>
       </div>
@@ -87,19 +90,24 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </AnsattLayout>
 
 <script>
-  import { api, type Company } from '../lib/api';
+  import { api, errorMessage, type Company, type PortalFerieOverview } from '../lib/api';
+  import { createLatestGuard, refreshAfterWrite } from '../lib/async_guards';
   import {
     ABSENCE_KIND_LABELS,
     ABSENCE_STATUS_LABELS,
+    badgeClassForAbsenceStatus,
     fmtDateNo,
     fmtDays,
     isoDate,
+    localizeMapLabel,
   } from '../lib/format';
-  import { t } from '../lib/i18n';
-  import { refreshAfterWrite } from '../lib/async_guards';
-  import { requirePortalContext } from '../lib/session';
+  import { LANG_EVENT, t } from '../lib/i18n';
+  import { canInCompany, requirePortalContext, showNoPortalAccess } from '../lib/session';
 
   let company: Company | null = null;
+  let cachedFerie: PortalFerieOverview | null = null;
+  const cancellingIds = new Set<number>();
+  const refreshGuard = createLatestGuard();
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
@@ -110,16 +118,16 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     el.hidden = false;
   }
 
-  async function refresh() {
-    if (!company) return;
+  function renderFerie() {
+    if (!company || !cachedFerie) return;
     const cid = company.id;
-    const data = await api.getFerie(cid);
-    $('ferie-loading').hidden = true;
+    const data = cachedFerie;
     if (!data.has_employee_profile) {
       $('ferie-unlinked').hidden = false;
       $('ferie-root').hidden = true;
       return;
     }
+    $('ferie-unlinked').hidden = true;
     $('ferie-root').hidden = false;
 
     if (data.balance) {
@@ -127,6 +135,11 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('f-used').textContent = fmtDays(data.balance.used_days);
       $('f-plan').textContent = fmtDays(data.balance.planned_days);
       $('f-rem').textContent = fmtDays(data.balance.remaining_days);
+    } else {
+      $('f-avail').textContent = '–';
+      $('f-used').textContent = '–';
+      $('f-plan').textContent = '–';
+      $('f-rem').textContent = '–';
     }
 
     const body = $('abs-body');
@@ -146,7 +159,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
         const tdKind = document.createElement('td');
         const kindStrong = document.createElement('strong');
-        kindStrong.textContent = Object.hasOwn(ABSENCE_KIND_LABELS, a.kind) ? ABSENCE_KIND_LABELS[a.kind] : a.kind;
+        kindStrong.textContent = localizeMapLabel(ABSENCE_KIND_LABELS, a.kind);
         tdKind.appendChild(kindStrong);
 
         const tdPeriod = document.createElement('td');
@@ -159,37 +172,58 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
         const tdStatus = document.createElement('td');
         const badge = document.createElement('span');
-        badge.className = `badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}`;
-        badge.textContent = Object.hasOwn(ABSENCE_STATUS_LABELS, a.status) ? ABSENCE_STATUS_LABELS[a.status] : a.status;
+        const badgeCls = badgeClassForAbsenceStatus(a.status);
+        badge.className = badgeCls ? `badge ${badgeCls}` : 'badge';
+        badge.textContent = localizeMapLabel(ABSENCE_STATUS_LABELS, a.status);
         tdStatus.appendChild(badge);
 
         const tdNote = document.createElement('td');
         tdNote.className = 'muted-sm';
-        tdNote.textContent = a.rejection_reason
-          ? t(`Avslått: ${a.rejection_reason}`, `Rejected: ${a.rejection_reason}`)
-          : (a.notes ?? '–');
+        if (a.rejection_reason) {
+          const reasonSpan = document.createElement('span');
+          reasonSpan.setAttribute('data-no-translate', '');
+          reasonSpan.textContent = a.rejection_reason;
+          tdNote.append(document.createTextNode(`${t('Avslått:', 'Rejected:')} `), reasonSpan);
+        } else if (a.notes) {
+          tdNote.setAttribute('data-no-translate', '');
+          tdNote.textContent = a.notes;
+        } else {
+          tdNote.textContent = '–';
+        }
 
         const tdAct = document.createElement('td');
         tdAct.className = 'actions-col';
-        if (a.status === 'sokt' || a.status === 'utkast') {
+        if (canInCompany(company, 'employee:self:write') && (a.status === 'sokt' || a.status === 'utkast')) {
           const btn = document.createElement('button');
           btn.className = 'btn btn-ghost btn-sm';
           btn.type = 'button';
-          btn.textContent = t('Trekk tilbake', 'Cancel');
+          const inFlight = cancellingIds.has(a.id);
+          btn.disabled = inFlight;
+          btn.textContent = inFlight
+            ? t('Trekker tilbake …', 'Cancelling …')
+            : t('Trekk tilbake', 'Cancel');
           btn.onclick = async () => {
-            if (btn.disabled) return;
-            const idle = btn.textContent ?? '';
+            if (btn.disabled || cancellingIds.has(a.id)) return;
+            cancellingIds.add(a.id);
+            $('ferie-banner').hidden = true;
             btn.disabled = true;
             btn.textContent = t('Trekker tilbake …', 'Cancelling …');
             try {
               await api.cancelAbsence(cid, a.id);
             } catch (err) {
-              showBanner(err instanceof Error ? err.message : 'Kunne ikke trekke tilbake.', 'err');
+              cancellingIds.delete(a.id);
+              showBanner(
+                errorMessage(err, t('Kunne ikke trekke tilbake.', 'Could not withdraw request.')),
+                'err',
+              );
               btn.disabled = false;
-              btn.textContent = idle;
+              btn.textContent = t('Trekk tilbake', 'Cancel');
+              if (cachedFerie) renderFerie();
               return;
             }
-            const okMsg = 'Søknaden ble trukket tilbake.';
+            cancellingIds.delete(a.id);
+            btn.textContent = t('Trukket tilbake', 'Cancelled');
+            const okMsg = t('Søknaden ble trukket tilbake.', 'The request was withdrawn.');
             showBanner(okMsg);
             await refreshAfterWrite(refresh, showBanner, okMsg);
           };
@@ -202,41 +236,81 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     );
   }
 
+  async function refresh() {
+    if (!company) return;
+    const cid = company.id;
+    await refreshGuard.run(
+      () => api.getFerie(cid),
+      (data) => {
+        cachedFerie = data;
+        $('ferie-loading').hidden = true;
+        renderFerie();
+      },
+    );
+  }
+
+  document.addEventListener(LANG_EVENT, renderFerie);
+
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) {
+      if (!ctx) {
         $('ferie-loading').hidden = true;
+        return;
+      }
+      if (!ctx.company) {
+        $('ferie-loading').hidden = true;
+        showBanner(
+          t(
+            'Brukerkontoen din er ikke koblet til et selskap ennå. Be arbeidsgiver om en invitasjon.',
+            'Your account is not linked to a company yet. Ask your employer for an invitation.',
+          ),
+          'err',
+        );
         return;
       }
       company = ctx.company;
       $('ferie-company').textContent = company.name;
+      if (!canInCompany(company, 'employee:self:read')) {
+        $('ferie-loading').hidden = true;
+        showNoPortalAccess(company);
+        return;
+      }
+      const canWrite = canInCompany(company, 'employee:self:write');
+      $('absence-create-card').hidden = !canWrite;
       const today = isoDate(new Date());
       $<HTMLInputElement>('ab-start').value = today;
       $<HTMLInputElement>('ab-end').value = today;
 
       $('absence-form').onsubmit = async (ev) => {
         ev.preventDefault();
-        if (!company) return;
+        if (!company || !canInCompany(company, 'employee:self:write')) return;
         const startInput = $<HTMLInputElement>('ab-start');
         const endInput = $<HTMLInputElement>('ab-end');
         const start_date = startInput.value;
         const end_date = endInput.value;
         if (!start_date || !end_date) {
-          showBanner('Velg både fra-dato og til-dato.', 'err');
+          showBanner(
+            t('Velg både fra-dato og til-dato.', 'Choose both a start date and an end date.'),
+            'err',
+          );
           if (!start_date) startInput.focus();
           else endInput.focus();
           return;
         }
         if (end_date < start_date) {
-          showBanner('Til-dato kan ikke være før fra-dato.', 'err');
+          showBanner(
+            t('Til-dato kan ikke være før fra-dato.', 'End date cannot be before start date.'),
+            'err',
+          );
           endInput.focus();
           return;
         }
         const submitBtn = $<HTMLButtonElement>('btn-absence-submit');
-        const idle = submitBtn.textContent ?? '';
+        if (submitBtn.disabled) return;
+        $('ferie-banner').hidden = true;
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Sender inn …';
+        submitBtn.textContent = t('Sender inn …', 'Submitting …');
         try {
           await api.createAbsence(company.id, {
             kind: $<HTMLSelectElement>('ab-kind').value as
@@ -250,15 +324,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
             notes: $<HTMLInputElement>('ab-notes').value.trim() || null,
           });
         } catch (err) {
-          showBanner(err instanceof Error ? err.message : 'Kunne ikke sende inn søknaden.', 'err');
+          showBanner(
+            errorMessage(err, t('Kunne ikke sende inn søknaden.', 'Could not submit request.')),
+            'err',
+          );
           submitBtn.disabled = false;
-          submitBtn.textContent = idle;
+          submitBtn.textContent = t('Send inn søknad', 'Submit request');
           return;
         }
         $<HTMLInputElement>('ab-notes').value = '';
         submitBtn.disabled = false;
-        submitBtn.textContent = idle;
-        const okMsg = 'Søknaden er sendt til leder for godkjenning.';
+        submitBtn.textContent = t('Send inn søknad', 'Submit request');
+        const okMsg = t(
+          'Søknaden er sendt til leder for godkjenning.',
+          'Request submitted to your manager for approval.',
+        );
         showBanner(okMsg);
         await refreshAfterWrite(refresh, showBanner, okMsg);
       };
@@ -266,7 +346,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       await refresh();
     } catch (err) {
       $('ferie-loading').hidden = true;
-      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste ferie og fravær.', 'err');
+      showBanner(
+        errorMessage(
+          err,
+          t('Kunne ikke laste ferie og fravær.', 'Could not load vacation and absence.'),
+        ),
+        'err',
+      );
     }
   }
 

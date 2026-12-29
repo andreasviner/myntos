@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
-
-from myntos.domain.ledger.models import Account, Company, DimensionType, Party
+from myntos.domain.ledger.models import Account, DimensionType, Party
 from myntos.domain.produkter.models import Product
 from myntos.saft.dump_export.common import (
     _ACCOUNT_TYPE_TO_PORTABLE,
@@ -22,28 +19,32 @@ from myntos.saft.dump_export.common import (
 )
 
 
-async def _export_accounts(
-    db: AsyncSession,
+def _export_accounts(
     writer: _DumpWriter,
     *,
-    company: Company,
+    accounts: list[Account],
     year: int | None,
-) -> tuple[list[Account], list[dict[str, Any]]]:
-    """Export accounts with latest grouping & opening balances (JSON + CSV)."""
-    accounts = list(
-        await db.scalars(
-            select(Account)
-            .options(
-                selectinload(Account.groupings),
-                selectinload(Account.opening_balances),
-            )
-            .where(Account.company_id == company.id)
-            .order_by(Account.account_number)
-        )
-    )
+    fiscal_years: list[int],
+    derived_account_openings: dict[tuple[int, str], Decimal],
+) -> list[dict[str, Any]]:
+    """Export accounts with latest grouping & derived opening balances (JSON + CSV)."""
     accounts_json: list[dict[str, Any]] = []
     for acc in accounts:
-        latest_group = max(acc.groupings, key=lambda g: g.financial_year) if acc.groupings else None
+        if not acc.groupings:
+            selected_group = None
+        elif year is not None:
+            exact = next((g for g in acc.groupings if g.financial_year == year), None)
+            if exact is not None:
+                selected_group = exact
+            else:
+                earlier_groups = [g for g in acc.groupings if g.financial_year <= year]
+                selected_group = (
+                    max(earlier_groups, key=lambda g: g.financial_year)
+                    if earlier_groups
+                    else max(acc.groupings, key=lambda g: g.financial_year)
+                )
+        else:
+            selected_group = max(acc.groupings, key=lambda g: g.financial_year)
         obs: dict[str, str] = {}
         for ob in acc.opening_balances:
             if year is not None and ob.financial_year != year:
@@ -51,14 +52,20 @@ async def _export_accounts(
             net_ob = ob.opening_debit - ob.opening_credit
             if net_ob != ZERO:
                 obs[str(ob.financial_year)] = f"{net_ob:.2f}"
+        for fy in fiscal_years:
+            derived_ob = derived_account_openings.get((fy, acc.account_number))
+            if derived_ob is not None and derived_ob != ZERO:
+                obs[str(fy)] = f"{derived_ob:.2f}"
+            else:
+                obs.pop(str(fy), None)
         accounts_json.append(
             {
                 "number": acc.account_number,
                 "name": acc.description,
                 "account_type": _ACCOUNT_TYPE_TO_PORTABLE.get(acc.account_type, "expense"),
                 "default_vat_code": None,
-                "grouping_category": (latest_group.grouping_category if latest_group else "NA"),
-                "grouping_code": latest_group.grouping_code if latest_group else "NA",
+                "grouping_category": (selected_group.grouping_category if selected_group else "NA"),
+                "grouping_code": selected_group.grouping_code if selected_group else "NA",
                 "is_active": acc.is_active,
                 "is_bank_account": acc.is_bank_account or acc.account_number in {"1900", "1920"},
                 "opening_balances": obs,
@@ -81,24 +88,15 @@ async def _export_accounts(
             ],
         ),
     )
-    return accounts, accounts_json
+    return accounts_json
 
 
-async def _export_dimensions(
-    db: AsyncSession,
+def _export_dimensions(
     writer: _DumpWriter,
     *,
-    company: Company,
-) -> tuple[list[DimensionType], list[dict[str, Any]]]:
+    dim_types: list[DimensionType],
+) -> list[dict[str, Any]]:
     """Export dimension types and values (``data/dimensjoner.json``)."""
-    dim_types = list(
-        await db.scalars(
-            select(DimensionType)
-            .options(selectinload(DimensionType.values))
-            .where(DimensionType.company_id == company.id)
-            .order_by(DimensionType.code)
-        )
-    )
     dimensions_json: list[dict[str, Any]] = []
     for dt in dim_types:
         kind = _dimension_kind(dt.code, dt.description)
@@ -114,28 +112,18 @@ async def _export_dimensions(
                 }
             )
     writer.add_json("data/dimensjoner.json", dimensions_json)
-    return dim_types, dimensions_json
+    return dimensions_json
 
 
-async def _export_parties(
-    db: AsyncSession,
+def _export_parties(
     writer: _DumpWriter,
     *,
-    company: Company,
+    parties: list[Party],
     year: int | None,
+    fiscal_years: list[int],
+    derived_party_openings: dict[tuple[int, int], Decimal],
 ) -> tuple[dict[int, str], list[dict[str, Any]]]:
     """Export customers & suppliers (``data/parter.json`` and customer/supplier CSVs)."""
-    parties = list(
-        await db.scalars(
-            select(Party)
-            .options(
-                selectinload(Party.balance_account),
-                selectinload(Party.opening_balances),
-            )
-            .where(Party.company_id == company.id)
-            .order_by(Party.party_type, Party.party_id, Party.id)
-        )
-    )
     party_key_by_id: dict[int, str] = {}
     parties_json: list[dict[str, Any]] = []
     customer_rows: list[list[Any]] = []
@@ -151,6 +139,12 @@ async def _export_parties(
             net_pob = pob.opening_debit - pob.opening_credit
             if net_pob != ZERO:
                 p_obs[str(pob.financial_year)] = f"{net_pob:.2f}"
+        for fy in fiscal_years:
+            derived_pob = derived_party_openings.get((fy, party.id))
+            if derived_pob is not None and derived_pob != ZERO:
+                p_obs[str(fy)] = f"{derived_pob:.2f}"
+            else:
+                p_obs.pop(str(fy), None)
         parties_json.append(
             {
                 "party_key": pkey,
@@ -206,20 +200,12 @@ async def _export_parties(
     return party_key_by_id, parties_json
 
 
-async def _export_products(
-    db: AsyncSession,
+def _export_products(
     writer: _DumpWriter,
     *,
-    company: Company,
+    products: list[Product],
 ) -> list[dict[str, Any]]:
     """Export products (``data/produkter.json`` + ``rapporter/produkter.csv``)."""
-    products = list(
-        await db.scalars(
-            select(Product)
-            .where(Product.company_id == company.id)
-            .order_by(Product.product_number, Product.id)
-        )
-    )
     products_json = [
         {
             "code": prod.product_number,

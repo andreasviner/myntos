@@ -11,6 +11,7 @@ Gitleaks checks.
 from __future__ import annotations
 
 import ast
+import datetime
 import json
 import pathlib
 import re
@@ -79,6 +80,19 @@ VALID_IGNORE_UPDATE_TYPES = frozenset(
 
 _DOCKER_PIN_RE = re.compile(r"@sha256:[0-9a-f]{64}(\s|$)")
 _ACTION_SHA_RE = re.compile(r"@[0-9a-f]{40}(\s|$|#)")
+_ROLLDOWN_PKG_RE = re.compile(r"^  '?rolldown@([^':\s]+)'?:\s*$")
+_OSV_ID_RE = re.compile(
+    r"^(?:GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d{4,}|PYSEC-\d{4}-\d+|OSV-\d{4}-\d+)$"
+)
+_LOCKFILE_NAMES = frozenset(
+    {"uv.lock", "pnpm-lock.yaml", "package-lock.json", "yarn.lock", "requirements.txt"}
+)
+_VALID_OSV_TOP_KEYS = frozenset(
+    {"IgnoredVulns", "PackageOverrides", "GoVersionOverride", "ScanGoModVersion"}
+)
+_VALID_OSV_IGNORE_KEYS = frozenset({"id", "effectiveUntil", "reason"})
+_BACKEND_OSV_CONFIG_PATH = REPO_ROOT / "backend" / "osv-scanner.toml"
+_BACKEND_SRC_DIR = REPO_ROOT / "backend" / "src"
 
 
 def _load_dependabot() -> dict[str, Any]:
@@ -312,6 +326,54 @@ def test_all_three_portals_pin_the_same_astro_version() -> None:
     assert len(set(versions.values())) == 1, f"Astro version mismatch across portals: {versions}"
 
 
+def _resolved_rolldown_versions(lockfile_path: pathlib.Path) -> list[str]:
+    """Return every distinct `rolldown` version listed under `packages:` in a pnpm-lock.yaml."""
+    versions: list[str] = []
+    in_packages = False
+    for line in lockfile_path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith(" "):
+            in_packages = line.strip() == "packages:"
+            continue
+        if in_packages:
+            match = _ROLLDOWN_PKG_RE.match(line)
+            if match:
+                versions.append(match.group(1))
+    return sorted(set(versions))
+
+
+def test_all_three_portals_resolve_single_rolldown_version() -> None:
+    """Block duplicate rolldown copies across Astro and Vite in every portal lockfile.
+
+    Astro (~1.5.0) and Vite (~1.6.0) pin disjoint rolldown tilde ranges. Starting with
+    rolldown 1.6.0, having two copies installed crashes `astro build` with
+    `Built-in plugin "builtin:esm-external-require" was created by rolldown X, but this
+    build runs on rolldown Y`. Keeping a shared `pnpm.overrides.rolldown` entry forces
+    Astro, `@astrojs/vite-plugin-astro`, and Vite onto one version even on Dependabot bumps.
+    """
+    overrides: dict[str, str] = {}
+    for pkg_path in PORTAL_PACKAGE_JSONS:
+        portal = pkg_path.parent.name
+        data = json.loads(pkg_path.read_text(encoding="utf-8"))
+        rolldown_override = data.get("pnpm", {}).get("overrides", {}).get("rolldown")
+        assert isinstance(rolldown_override, str) and rolldown_override.strip(), (
+            f"{portal}/package.json must set pnpm.overrides.rolldown so Astro and Vite never "
+            "resolve two side-by-side rolldown versions"
+        )
+        overrides[portal] = rolldown_override.strip()
+
+        lockfile = pkg_path.parent / "pnpm-lock.yaml"
+        assert lockfile.is_file(), f"Missing {lockfile}"
+        resolved = _resolved_rolldown_versions(lockfile)
+        assert len(resolved) <= 1, (
+            f"{portal}/pnpm-lock.yaml resolves multiple rolldown versions ({resolved}); "
+            "run `pnpm install` with pnpm.overrides.rolldown so only one version is installed"
+        )
+
+    assert len(set(overrides.values())) == 1, (
+        f"pnpm.overrides.rolldown mismatch across portals: {overrides}"
+    )
+
+
 def test_dependabot_groups_astro_across_all_three_portals() -> None:
     """Dependabot must bump all 3 portals together in the shared multi-ecosystem PR."""
     data = _load_dependabot()
@@ -359,3 +421,112 @@ def test_ci_postgres_job_uses_checked_verification_script() -> None:
         "AUTOCOMMIT; assert execution_options['isolation_level'] == 'AUTOCOMMIT' and "
         "pg_stat_activity.state == 'idle' instead"
     )
+
+
+def _find_osv_scanner_configs() -> list[pathlib.Path]:
+    configs: list[pathlib.Path] = []
+    skip_dirs = {".git", ".venv", "node_modules", "dist", ".astro", "__pycache__"}
+    for path in REPO_ROOT.rglob("osv-scanner.toml"):
+        if any(part in skip_dirs for part in path.parts):
+            continue
+        configs.append(path)
+    return sorted(configs)
+
+
+def test_osv_scanner_toml_entries_are_valid_and_unexpired() -> None:
+    """Keep osv-scanner.toml configs valid for OpenSSF Scorecard (osv-scanner v2.7+)."""
+    today = datetime.date.today()
+    for cfg_path in _find_osv_scanner_configs():
+        # osv-scanner loads osv-scanner.toml from each lockfile's containing directory;
+        # an orphaned file without an adjacent lockfile silently does nothing.
+        rel = cfg_path.relative_to(REPO_ROOT)
+        sibling_names = {p.name for p in cfg_path.parent.iterdir() if p.is_file()}
+        assert sibling_names & _LOCKFILE_NAMES, (
+            f"{rel} has no adjacent lockfile ({sorted(_LOCKFILE_NAMES)})"
+        )
+
+        parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        unknown_top = set(parsed) - _VALID_OSV_TOP_KEYS
+        assert not unknown_top, f"{rel}: unknown keys {unknown_top}"
+
+        ignored = parsed.get("IgnoredVulns", [])
+        assert isinstance(ignored, list), f"{cfg_path}: IgnoredVulns must be a list of tables"
+        seen_ids: set[str] = set()
+        for entry in ignored:
+            assert isinstance(entry, dict)
+            assert "ignoreUntil" not in entry, (
+                f"{rel}: use 'effectiveUntil' instead of deprecated 'ignoreUntil'"
+            )
+            unknown_entry = set(entry) - _VALID_OSV_IGNORE_KEYS
+            assert not unknown_entry, f"{rel}: unknown IgnoredVulns keys {unknown_entry}"
+            vuln_id = entry.get("id")
+            assert isinstance(vuln_id, str) and _OSV_ID_RE.match(vuln_id), (
+                f"{rel}: invalid vulnerability id {vuln_id!r}"
+            )
+            assert vuln_id not in seen_ids, f"{rel}: duplicate IgnoredVulns entry for {vuln_id}"
+            seen_ids.add(vuln_id)
+
+            until = entry.get("effectiveUntil")
+            assert isinstance(until, (datetime.date, datetime.datetime)), (
+                f"{rel}: {vuln_id} must set a TOML date effectiveUntil"
+            )
+            until_date = until.date() if isinstance(until, datetime.datetime) else until
+            assert until_date >= today, (
+                f"{rel}: {vuln_id} expired on {until_date.isoformat()}; "
+                "upgrade the dependency if patched or review and renew effectiveUntil"
+            )
+
+            reason = entry.get("reason")
+            assert isinstance(reason, str) and len(reason.strip()) >= 20, (
+                f"{rel}: {vuln_id} needs a clear justification (>=20 chars)"
+            )
+
+
+def test_pip_audit_ignores_match_osv_scanner_toml_and_guard_pillow_imagemath() -> None:
+    """Keep ci.yml pip-audit ignores aligned with backend/osv-scanner.toml and verify safety."""
+    ci_text = CI_WORKFLOW_PATH.read_text(encoding="utf-8")
+    pip_ignores = sorted(set(re.findall(r"--ignore-vuln\s+([A-Za-z0-9_-]+)", ci_text)))
+
+    osv_entries: list[dict[str, Any]] = []
+    if _BACKEND_OSV_CONFIG_PATH.is_file():
+        parsed = tomllib.loads(_BACKEND_OSV_CONFIG_PATH.read_text(encoding="utf-8"))
+        raw_entries = parsed.get("IgnoredVulns", [])
+        if isinstance(raw_entries, list):
+            osv_entries = [e for e in raw_entries if isinstance(e, dict)]
+
+    for vuln_id in pip_ignores:
+        assert _BACKEND_OSV_CONFIG_PATH.is_file(), (
+            f"ci.yml ignores {vuln_id} in pip-audit without backend/osv-scanner.toml; "
+            "OpenSSF Scorecard will still flag it as a High Vulnerabilities alert"
+        )
+        matched = any(
+            entry.get("id") == vuln_id or vuln_id in str(entry.get("reason", ""))
+            for entry in osv_entries
+        )
+        assert matched, (
+            f"ci.yml ignores {vuln_id} in pip-audit, but backend/osv-scanner.toml has no "
+            "matching IgnoredVulns entry (referencing it by id or reason)"
+        )
+
+    pillow_vuln_ignored = "CVE-2026-137940" in pip_ignores or any(
+        entry.get("id") in {"GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940"} for entry in osv_entries
+    )
+    if pillow_vuln_ignored:
+        # Justification for ignoring CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 requires
+        # PIL.ImageMath to remain completely unused in backend runtime code.
+        imagemath_hits: list[str] = []
+        for py_file in sorted(_BACKEND_SRC_DIR.rglob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    if any("ImageMath" in alias.name for alias in node.names):
+                        imagemath_hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
+                elif isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    if "ImageMath" in mod or any(alias.name == "ImageMath" for alias in node.names):
+                        imagemath_hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
+                elif isinstance(node, ast.Attribute) and node.attr == "ImageMath":
+                    imagemath_hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
+        assert not imagemath_hits, (
+            f"PIL.ImageMath usage found while CVE-2026-137940 is ignored: {imagemath_hits}"
+        )

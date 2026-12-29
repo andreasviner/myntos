@@ -27,7 +27,7 @@ import {
   type PendingEhfSetup,
 } from '../peppol';
 import { deletedYear } from '../register';
-import { isSandboxOrgnr } from '../session';
+import { canInCompany, isSandboxOrgnr } from '../session';
 import { digitsOf } from './altinn';
 
 export type Step3EhfKind = 'hidden' | 'confirm_and_activate' | 'activate' | 'enable_receiving';
@@ -146,6 +146,8 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
       isSandboxOrgnr(orgnr) ||
       deleted
     ) {
+      step2ElmaTicket += 1;
+      step2CheckedOrgnr = null;
       drawStep2(orgnr, deleted);
       return;
     }
@@ -172,7 +174,9 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
           deps.getFromAltinnDeleted() === orgnr;
         drawStep2(orgnr, stillDeleted);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (ticket === step2ElmaTicket) step2CheckedOrgnr = null;
+      });
   }
 
   ehfSendCheck.addEventListener('change', () => {
@@ -274,7 +278,14 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
 
   ferdigEhfBtn.addEventListener('click', () => {
     const company = deps.getCreatedCompany();
-    if (company === null) return;
+    if (
+      company === null ||
+      !canInCompany(company, 'organization:manage') ||
+      ferdigEhfBtn.disabled
+    ) {
+      return;
+    }
+    const companyId = company.id;
 
     const mode: EhfSetupMode =
       step3EhfKind === 'enable_receiving'
@@ -283,6 +294,7 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
           ? 'send_and_receive'
           : 'send_only';
     const wasUnconfirmed = !company.verified;
+    let redirecting = false;
 
     ferdigEhfBtn.disabled = true;
     show(ferdigEhfAddressLink, false);
@@ -303,7 +315,19 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
           fallbackToSendOnly: true,
           onCompanyConfirmed: deps.onCompanyConfirmed,
         });
-        if (result.status === 'redirecting') return;
+        if (result.status === 'redirecting') {
+          redirecting = true;
+          window.addEventListener(
+            'pageshow',
+            () => {
+              ferdigEhfBtn.disabled = false;
+              setStatus(ferdigEhfStatus, '');
+            },
+            { once: true },
+          );
+          return;
+        }
+        if (deps.getCreatedCompany()?.id !== companyId) return;
         if (result.status === 'cancelled') {
           setStatus(
             ferdigEhfStatus,
@@ -335,7 +359,8 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
       }
 
       const fallbackToSendOnly = step3EhfKind !== 'enable_receiving';
-      const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
+      const activation = await activateCompanyEhf(companyId, mode, { fallbackToSendOnly });
+      if (deps.getCreatedCompany()?.id !== companyId) return;
       setStatus(
         el('#ferdig-status'),
         setupOutcomeSentence({
@@ -356,6 +381,7 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
 
     void run()
       .catch((error: unknown) => {
+        if (deps.getCreatedCompany()?.id !== companyId) return;
         if (error instanceof ApiError && error.code === 'company_address_missing') {
           show(ferdigEhfAddressLink, true);
         }
@@ -389,7 +415,7 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
         );
       })
       .finally(() => {
-        ferdigEhfBtn.disabled = false;
+        if (!redirecting) ferdigEhfBtn.disabled = false;
       });
   });
 
@@ -401,7 +427,11 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
 
   return {
     isAvailable: () => peppolAvailable,
-    hideStep2: () => show(ehfBlock, false),
+    hideStep2: () => {
+      step2ElmaTicket += 1;
+      step2CheckedOrgnr = null;
+      show(ehfBlock, false);
+    },
     checkStep2,
     readStep2Choice: () => ({
       shown: !ehfBlock.hidden,
@@ -416,20 +446,22 @@ export function createEhfWizard(deps: EhfWizardDeps): EhfWizardController {
     },
     showStep3Card,
     probeStep3ExternalReceiving: (company: Company) => {
-      void checkCompanyExternalReceiving(company.id, company.orgnr).then((detected) => {
-        if (deps.getCreatedCompany()?.id !== company.id || step3EhfKind !== 'confirm_and_activate') {
-          return;
-        }
-        step3ElmaState = detected;
-        if (detected === 'taken') {
-          ferdigEhfConflict.textContent = externalReceivingConflictHint();
-          show(ferdigEhfConflict, true);
-          if (!step3ReceivingTouched) {
-            ferdigEhfReceiveCheck.checked = false;
-            syncStep3ButtonLabel();
+      void checkCompanyExternalReceiving(company.id, company.orgnr)
+        .then((detected) => {
+          if (deps.getCreatedCompany()?.id !== company.id || step3EhfKind !== 'confirm_and_activate') {
+            return;
           }
-        }
-      });
+          step3ElmaState = detected;
+          if (detected === 'taken') {
+            ferdigEhfConflict.textContent = externalReceivingConflictHint();
+            show(ferdigEhfConflict, true);
+            if (!step3ReceivingTouched && !ferdigEhfBtn.disabled) {
+              ferdigEhfReceiveCheck.checked = false;
+              syncStep3ButtonLabel();
+            }
+          }
+        })
+        .catch(() => undefined);
     },
     completePendingReturn: async (target: Company, pending: PendingEhfSetup) => {
       setStatus(

@@ -14,10 +14,13 @@ from myntos.api.deps import (
     DbSession,
     key_post,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.core.i18n import current_language
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import cashflow_import
+from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.notifications import mva_threshold as mva_threshold_notifications
 from myntos.domain.webhooks import service as webhook_service
 
 from .helpers import _cashflow_import_response, _oslo_today, _row_inputs
@@ -101,7 +104,8 @@ async def preview_cashflow_import(
     column headers, over 5 MB, or over 500 rows.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read(cashflow_import.MAX_IMPORT_BYTES + 1)
+    await release_db_before_io(db)
+    raw = await read_upload_capped(file, max_bytes=cashflow_import.MAX_IMPORT_BYTES)
     result = await cashflow_import.import_cashflow_spreadsheet(
         db,
         company=context.company,
@@ -146,7 +150,8 @@ async def import_cashflow_entries(
     column headers, over 5 MB, or over 500 rows.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read(cashflow_import.MAX_IMPORT_BYTES + 1)
+    await release_db_before_io(db)
+    raw = await read_upload_capped(file, max_bytes=cashflow_import.MAX_IMPORT_BYTES)
     result = await cashflow_import.import_cashflow_spreadsheet(
         db,
         company=context.company,
@@ -156,8 +161,11 @@ async def import_cashflow_entries(
         created_by_user_id=user.id,
         today=_oslo_today(),
     )
+    has_incoming_booking = False
     for row in result.rows:
         if row.voucher_id is not None:
+            if row.direction is CashFlowDirection.INN:
+                has_incoming_booking = True
             await webhook_service.schedule_event(
                 db,
                 request,
@@ -167,6 +175,10 @@ async def import_cashflow_entries(
                 resource_type="voucher",
                 resource_id=row.voucher_id,
             )
+    if has_incoming_booking:
+        await mva_threshold_notifications.schedule_mva_threshold_push(
+            db, request, background, company=context.company
+        )
     return _cashflow_import_response(context.company.id, result)
 
 
@@ -243,8 +255,11 @@ async def import_cashflow_reviewed_rows(
         created_by_user_id=user.id,
         today=_oslo_today(),
     )
+    has_incoming_booking = False
     for row in result.rows:
         if row.voucher_id is not None:
+            if row.direction is CashFlowDirection.INN:
+                has_incoming_booking = True
             await webhook_service.schedule_event(
                 db,
                 request,
@@ -254,4 +269,8 @@ async def import_cashflow_reviewed_rows(
                 resource_type="voucher",
                 resource_id=row.voucher_id,
             )
+    if has_incoming_booking:
+        await mva_threshold_notifications.schedule_mva_threshold_push(
+            db, request, background, company=context.company
+        )
     return _cashflow_import_response(context.company.id, result)

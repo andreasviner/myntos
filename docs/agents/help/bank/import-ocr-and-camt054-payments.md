@@ -1,6 +1,6 @@
 ---
 title: Import OCR Giro and camt.054 KID payments
-description: How a person uploads a Nets OCR Giro or ISO 20022 camt.054 incoming KID payment file on the Betalinger page in Myntos, reviews automatic customer invoice matches, settles them in one click, and uses the Kontoavstemming and Bankkobling (PSD2) tabs. Use when someone asks how to import OCR or camt.054 files, auto-match KID payments, reconcile multiple bank accounts to GL accounts, or check PSD2 bank connection status.
+description: How a person uploads a Nets OCR Giro or ISO 20022 camt.054 incoming KID payment file on the Betalinger page in Myntos, reviews automatic customer invoice matches, settles them in one click, and uses the Kontoavstemming tab to compare bank accounts against GL accounts and split a posted voucher across bank lines. Use when someone asks how to import OCR or camt.054 files, auto-match KID payments, or reconcile multiple bank accounts to GL accounts.
 pages: /betalinger/
 skill: myntos-betalinger
 ---
@@ -23,9 +23,9 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» to import and settle OCR files
-  (and «Administrator» or «Eier» to change a bank account's GL mapping or start
-  a PSD2 bank consent).
+- The role «Medlem», «Regnskapsfører», «Administrator», or «Eier» to import and
+  settle OCR files (and «Administrator» or «Eier» to change a bank account's GL
+  mapping).
 - Customer invoices have been issued with KID numbers:
   [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md).
 - An active OCR agreement with your bank:
@@ -45,7 +45,7 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 3. Myntos archives the file without posting anything yet. Under «Importerte
    KID-filer», inspect each row's date, KID, payer, amount, matched invoice and
    status badge:
-   - «Treff»: matches an open customer invoice with sufficient remaining
+   - «Treff på faktura»: matches an open customer invoice with sufficient remaining
      balance.
    - «Overbetaling»: payment is larger than the remaining balance on the
      invoice.
@@ -62,7 +62,7 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 2. Under «Bankkonto mot hovedbok», review each registered bank account's
    currency, mapped general ledger account (`1920` by default), GL balance,
    latest `camt.053` bank balance, difference, unmatched line count and status
-   («Avstemt», «Avvik» or «Mangler utskrift»). Change «Per dato» to check a
+   («Avstemt», «Avvik» or «Mangler kontoutskrift»). Change «Per dato» to check a
    specific cutoff date. When two or more bank accounts share the same general
    ledger account (for example two accounts mapped to `1920`), Myntos marks
    them «Samlet under 1920» and compares their combined bank balance against
@@ -77,33 +77,14 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
    «Fordel ett bilag på flere banklinjer», pick the voucher and matching bank
    lines, and press «Avstem valgte linjer».
 
-## Steps: Connect your bank with Open Banking (PSD2 / ZTL Payment)
+## Automatic bank connection (Open Banking / PSD2)
 
-1. Select the tab «Bankkobling (PSD2)» on «Betalinger».
-2. Under «Automatisk bankkobling (Open Banking / PSD2)», verify that ZTL Payment
-   is configured (and that the company has an active paid plan in production;
-   sandbox testing is unlocked).
-3. Under «Selskapsgodkjenning hos ZTL», an «Administrator» or «Eier» presses
-   «Start selskapsgodkjenning» (or «Åpne ZTL-signering» to open a fresh
-   onboarding link) and completes KYC/AML signing with BankID. If you need
-   foreign-currency payments, press «Aktiver utenlandsbetalinger» once
-   onboarding is approved.
-4. Under «Banksamtykke (BankID)», choose «Leverandør» («ZTL Payment»), «Bank»
-   (plus «Bankgren» where applicable, such as Danske Bank), optional «Bruker-ID i
-   banken», «Kontotype», and «Gyldighetstid» (180 or 90 days), then press «Start
-   bankkobling» and complete BankID authentication. Active consents appear under
-   «Registrerte samtykker» with renewal reminders before expiry.
-5. Under «Tilkoblede bankkontoer og transaksjonssynk», press «Hent kontoer fra
-   bank» to discover accounts, «Oppdater saldo» for real-time booked and
-   available balances, or «Synkroniser transaksjoner» to pull booked entries
-   straight into «Bankavstemming» (also available directly on `/bank/` under
-   «Hent direkte fra bank (PSD2)»).
-6. Under «Direkte bankbetaling (PSD2)», «Administrator» or «Eier» can initiate
-   single or basket domestic payments («Innenlands / kurv»), international FX
-   payments («Utland / valuta», with live quote countdown and binding FX terms
-   checkbox), Norwegian payroll («Lønn», before 11:00 for same-day execution),
-   or send an approved «Send godkjent bunt», and then approve selected items
-   with BankID («Godkjenn valgte i bank (BankID)») or cancel scheduled payments.
+Automatic PSD2 bank connections, BankID consents, transaction sync, and direct
+bank payments are managed under «Innstillinger for selskapet» → «Tilkoblinger» →
+«Bankintegrasjon» (`https://myntos.no/organisasjon/#bankintegrasjon`), not as a
+tab on `/betalinger/`. See:
+- [Connect your bank with Open Banking (PSD2)](https://myntos.no/llms/help/bank/connect-your-bank-with-psd2.md)
+- [Pay bills, payroll, and VAT directly via PSD2](https://myntos.no/llms/help/bank/pay-bills-payroll-and-vat-via-psd2.md)
 
 ## If something stops them
 
@@ -112,7 +93,6 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 | «Denne filen er allerede importert tidligere (deduplisert med SHA-256).» | The exact same file bytes were uploaded before | Safe: no duplicate was created; review the existing card under «Importerte KID-filer» |
 | No «Bokfør alle treff» button, showing «Ingen åpne treff» | Every row is already settled, unknown KID, already paid or an overpayment | Check «Ukjent KID» or «Overbetaling» rows manually under «Fakturaer» or «Bankavstemming» |
 | Settlement fails with a locked-period message | One of the payment dates falls in a locked accounting month | Because settlement is atomic, nothing was posted; unlock the month first or settle only open periods |
-| «Start bankkobling» reports provider not configured | PSD2 API credentials (such as ZTL or Aritma keys) are not yet added to the server environment | Continue using manual `camt.053` and OCR/`camt.054` file uploads until live bank credentials are configured |
 
 ## Good to know
 
@@ -128,6 +108,7 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 
 ## Related
 
+- [Connect your bank with Open Banking (PSD2)](https://myntos.no/llms/help/bank/connect-your-bank-with-psd2.md)
 - [Set up an OCR agreement (KID) with your bank](https://myntos.no/llms/help/bank/set-up-ocr-and-kid-with-your-bank.md)
 - [Export an ISO 20022 pain.001 payment file](https://myntos.no/llms/help/bank/export-pain001-payment-file.md)
 - [Import a bank statement](https://myntos.no/llms/help/bank/import-a-bank-statement.md)

@@ -119,7 +119,7 @@ async def assert_payroll_draft_figures_fresh(
         )
         frikort_used_so_far = (
             resolved_card.frikort_brukt
-            + emp_ytd.get("gross", ZERO)
+            + emp_ytd.get("taxable_gross", ZERO)
             + emp_ytd.get("taxable_benefits", ZERO)
             + emp_ytd.get("travel_taxable", ZERO)
             + prior_same_year_taxable_hp
@@ -244,7 +244,7 @@ async def assert_payroll_draft_figures_fresh(
             beregningsregel=rule,
             ytd_zone_1a_basis=running_zone_1a_basis,
         )
-        running_zone_1a_basis += max(ZERO, expected_aga_basis)
+        running_zone_1a_basis += expected_aga_basis
         expected_aga_amount = aga_calc.amount
 
         # Feriepenger (6G senior supplement cap and current rate).

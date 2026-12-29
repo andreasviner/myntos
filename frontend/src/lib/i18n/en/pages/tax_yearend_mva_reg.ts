@@ -46,7 +46,7 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Annenhver måned (standard)': 'Bi-monthly (standard)',
   'Månedlig (etter søknad)': 'Monthly (by application)',
   'Årlig (omsetning under 1 mill. kr)': 'Annual (turnover under 1 million NOK)',
-  'Alminnelig næring': 'Ordinary business',
+  'Alminnelig næring': 'General business',
   'Primærnæring (jordbruk, skogbruk, fiske)': 'Primary sector (farming, forestry, fishing)',
   'Aktiver mva-registrering': 'Activate VAT registration',
   'Etterfakturering av mva': 'Supplemental VAT invoicing',
@@ -93,7 +93,6 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Ingen ubehandlede kjøp funnet i 3-årsperioden før registrering. Bruk «Legg til manuelt kjøp» dersom du har eldre kvitteringer fra før Myntos.':
     'No unclaimed purchases found in the 3-year period before registration. Use "Add manual purchase" if you have older receipts from before Myntos.',
   'Manuelle kjøp (før Myntos)': 'Manual purchases (prior to Myntos)',
-  Bokføringsdato: 'Posting date',
   'Må være på eller etter mva-registreringsdatoen.':
     'Must be on or after the VAT registration date.',
   'Tekst på bilaget (valgfritt)': 'Voucher description (optional)',

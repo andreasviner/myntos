@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import logging
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -96,6 +97,8 @@ def _parse_upload_files(raw_files: Any) -> list[tuple[str, bytes, str]]:
         raw_name = entry.get("filename")
         if not isinstance(raw_name, str) or not raw_name.strip():
             raise ValueError(f"filename mangler for fil #{idx}")
+        if "\x00" in raw_name:
+            raise ValueError(f"filename for fil #{idx} inneholder ugyldige tegn")
         filename = raw_name.strip()[:255]
         content = _decode_base64_payload(entry.get("content_base64"), filename=filename)
         total_bytes += len(content)
@@ -157,6 +160,8 @@ async def call_mottak_mcp_tool(
     raw_note = arguments.get("note")
     if raw_note is not None and not isinstance(raw_note, str):
         return err_fn("note må være en tekststreng", "invalid_params")
+    if isinstance(raw_note, str) and "\x00" in raw_note:
+        return err_fn("note inneholder ugyldige tegn", "invalid_params")
     cleaned_note = (
         raw_note.strip()[:255] if isinstance(raw_note, str) and raw_note.strip() else None
     )
@@ -164,7 +169,10 @@ async def call_mottak_mcp_tool(
     active_storage = storage if storage is not None else get_storage()
     settings = get_settings()
     company_id = company.id
+    is_test_company = bool(getattr(company, "is_test", False))
     user_id = access.user.id
+    uploader_email = access.user.email
+    uploader_name = access.user.full_name
     canonical_request = {
         "note": cleaned_note,
         "files": [
@@ -174,18 +182,21 @@ async def call_mottak_mcp_tool(
     }
     uri = widget_uri_for_tool("upload_to_mottak")
     created_doc_ids: list[int] = []
+    uploaded_keys: list[str] = []
 
     async def _upload_payload() -> dict[str, Any]:
         created_doc_ids.clear()
+        uploaded_keys.clear()
         docs = await mottak_service.upload_mail_documents(
             db,
             active_storage,
             company=company,
             files=[(name, raw) for name, raw, _ in parsed_files],
-            uploader_email=access.user.email,
-            uploader_name=access.user.full_name,
+            uploader_email=uploader_email,
+            uploader_name=uploader_name,
             domain=settings.inbound_email_domain,
             note=cleaned_note,
+            uploaded_keys=uploaded_keys,
         )
         created_doc_ids.extend(doc.id for doc in docs)
         return {
@@ -219,6 +230,27 @@ async def call_mottak_mcp_tool(
             ],
         }
 
+    async def _cleanup_uncommitted_blobs() -> None:
+        created_doc_ids.clear()
+        if not uploaded_keys:
+            return
+        keys_to_delete = list(uploaded_keys)
+        uploaded_keys.clear()
+        _log = logging.getLogger(__name__)
+        if db.in_transaction() and not db.in_nested_transaction():
+            try:
+                await db.rollback()
+            except Exception:
+                _log.warning(
+                    "Could not roll back DB before deleting uncommitted MCP blobs",
+                    exc_info=True,
+                )
+        for key in keys_to_delete:
+            try:
+                await active_storage.delete(key)
+            except Exception:
+                _log.warning("Could not delete uncommitted MCP blob %s", key, exc_info=True)
+
     result = await run_idempotent_mcp_tool(
         db,
         company_id=company_id,
@@ -230,10 +262,21 @@ async def call_mottak_mcp_tool(
         ok_fn=ok_fn,
         err_fn=err_fn,
         meta=tool_meta_for_widget(uri) if uri else None,
-        refresh_objects=(company,),
+        refresh_objects=(company, access.user),
+        commit_claim_before_execute=True,
+        on_rollback=_cleanup_uncommitted_blobs,
     )
+    uploaded_keys.clear()
 
-    if created_doc_ids and request is not None and background is not None:
+    structured = result.get("structuredContent")
+    replayed = isinstance(structured, dict) and bool(structured.get("idempotency_replayed"))
+    if (
+        created_doc_ids
+        and not result.get("isError")
+        and not replayed
+        and request is not None
+        and background is not None
+    ):
         for doc_id in created_doc_ids:
             await webhook_service.schedule_event(
                 db,
@@ -244,7 +287,7 @@ async def call_mottak_mcp_tool(
                 resource_type="incoming_document",
                 resource_id=doc_id,
             )
-        if not getattr(company, "is_test", False):
+        if not is_test_company:
             await mottak_auto_ki.schedule_mottak_auto_analysis(
                 db,
                 request,

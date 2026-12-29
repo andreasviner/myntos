@@ -35,9 +35,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
@@ -64,7 +65,7 @@ _SHARE_QUANT = Decimal("0.01")
 _HUNDRED = Decimal("100")
 
 _AFTER_THE_RESULT = frozenset({"skattekostnad", "disponering"})
-_KOMMUNE_RE = re.compile(r"^\d{4}$")
+_KOMMUNE_RE = re.compile(r"^\d{4}$", re.ASCII)
 
 #: First income year jordbrukskonto (skatteloven § 14-82) took effect.
 JORDBRUKSKONTO_FIRST_YEAR = 2025
@@ -115,14 +116,42 @@ JORDBRUKSFRADRAG_RATES: dict[int, JordbruksfradragRates] = {
 }
 
 
+_MAX_FARM_TAX_AMOUNT = Decimal("999999999999.99")
+
+
 def _money(value: Decimal) -> Decimal:
-    return value.quantize(_ORE, rounding=ROUND_HALF_UP)
+    if not value.is_finite() or abs(value) > _MAX_FARM_TAX_AMOUNT:
+        raise InvalidFarmTaxCardError("beløpet er ugyldig eller for stort")
+    try:
+        return value.quantize(_ORE, rounding=ROUND_HALF_UP)
+    except InvalidOperation as error:
+        raise InvalidFarmTaxCardError("beløpet er ugyldig eller for stort") from error
 
 
 def _require_finite(value: Decimal, field_name: str) -> Decimal:
     if not value.is_finite():
         raise InvalidFarmTaxCardError(f"{field_name} må være et gyldig tall")
+    if abs(value) > _MAX_FARM_TAX_AMOUNT:
+        raise InvalidFarmTaxCardError(f"{field_name} er for stort")
     return value
+
+
+def _normalize_rate(value: Decimal) -> Decimal:
+    """Quantize a percentage rate to 4 decimals and strip trailing fractional zeros.
+
+    Avoids ``Decimal.normalize()``'s scientific notation for multiples of 10
+    (e.g. ``Decimal("100.0000").normalize() == Decimal("1E+2")``), which would
+    serialize as ``"1E+2"`` in API JSON and fail XSD ``xs:decimal`` validation.
+    """
+    _require_finite(value, "sats")
+    quantized = value.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+    if quantized == ZERO:
+        return Decimal("0")
+    normalized = quantized.normalize()
+    sign, digits, exponent = normalized.as_tuple()
+    if isinstance(exponent, int) and exponent > 0:
+        return Decimal((sign, digits + (0,) * exponent, 0))
+    return normalized
 
 
 def _is_enk(company: Company) -> bool:
@@ -269,13 +298,7 @@ def compute_jordbrukskonto(
     grunnlag = _money(opening + transferred)
     statutory = jordbrukskonto_statutory_rate(year)
     min_sats, max_sats, default_sats = jordbrukskonto_bounds(year, grunnlag)
-    rate = (
-        valgt_sats.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP).normalize()
-        if valgt_sats is not None
-        else default_sats
-    )
-    if rate == ZERO:
-        rate = Decimal("0")
+    rate = _normalize_rate(valgt_sats) if valgt_sats is not None else default_sats
 
     if grunnlag > ZERO:
         inntekt = _money(grunnlag * rate / _HUNDRED)
@@ -332,13 +355,7 @@ def compute_toemmerkonto(
     transferred = _money(overfoert_fra_skogbruk)
     grunnlag = _money(opening + transferred)
     min_sats, max_sats, default_sats = toemmerkonto_bounds(grunnlag)
-    rate = (
-        valgt_sats.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP).normalize()
-        if valgt_sats is not None
-        else default_sats
-    )
-    if rate == ZERO:
-        rate = Decimal("0")
+    rate = _normalize_rate(valgt_sats) if valgt_sats is not None else default_sats
 
     if grunnlag > ZERO:
         inntekt = _money(grunnlag * rate / _HUNDRED)
@@ -394,7 +411,10 @@ def compute_jordbruksfradrag(
         raw = rates.bunnfradrag + excess * rates.tilleggssats_prosent / _HUNDRED
         total = _money(min(rates.maksimalt_fradrag, raw))
 
-    spouse_share = ektefelle_andel_prosent.quantize(_SHARE_QUANT, rounding=ROUND_HALF_UP)
+    raw_spouse = _require_finite(ektefelle_andel_prosent, "ektefelle_andel_prosent")
+    if raw_spouse < ZERO or raw_spouse > _HUNDRED:
+        raise InvalidFarmTaxCardError("ektefellens andel må være mellom 0 og 100 prosent")
+    spouse_share = raw_spouse.quantize(_SHARE_QUANT, rounding=ROUND_HALF_UP)
     owner_share = (_HUNDRED - spouse_share).quantize(_SHARE_QUANT, rounding=ROUND_HALF_UP)
     spouse_amount = _money(total * spouse_share / _HUNDRED)
     owner_amount = _money(total - spouse_amount)
@@ -460,13 +480,16 @@ async def _default_municipality(db: AsyncSession, company: Company) -> str | Non
     return None
 
 
-async def _load_card(db: AsyncSession, *, company: Company, year: int) -> FarmTaxCard | None:
-    result = await db.execute(
-        select(FarmTaxCard).where(
-            FarmTaxCard.company_id == company.id,
-            FarmTaxCard.financial_year == year,
-        )
+async def _load_card(
+    db: AsyncSession, *, company: Company, year: int, for_update: bool = False
+) -> FarmTaxCard | None:
+    stmt = select(FarmTaxCard).where(
+        FarmTaxCard.company_id == company.id,
+        FarmTaxCard.financial_year == year,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
 
@@ -626,13 +649,21 @@ def _validate_input(company: Company, year: int, data: FarmTaxCardInput) -> None
     if spouse < ZERO or spouse > _HUNDRED:
         raise InvalidFarmTaxCardError("ektefellens andel må være mellom 0 og 100 prosent")
 
-    jk_in = _require_finite(data.jordbruk_inngaaende_saldo, "jordbruk_inngaaende_saldo")
-    jk_over = _require_finite(data.jordbruk_overfoert_fra_drift, "jordbruk_overfoert_fra_drift")
-    tk_in = _require_finite(data.toemmer_inngaaende_saldo, "toemmer_inngaaende_saldo")
-    tk_over = _require_finite(data.toemmer_overfoert_fra_skogbruk, "toemmer_overfoert_fra_skogbruk")
+    jk_in = _money(_require_finite(data.jordbruk_inngaaende_saldo, "jordbruk_inngaaende_saldo"))
+    jk_over = _money(
+        _require_finite(data.jordbruk_overfoert_fra_drift, "jordbruk_overfoert_fra_drift")
+    )
+    jk_basis = _money(jk_in + jk_over)
+    tk_in = _money(_require_finite(data.toemmer_inngaaende_saldo, "toemmer_inngaaende_saldo"))
+    tk_over = _money(
+        _require_finite(data.toemmer_overfoert_fra_skogbruk, "toemmer_overfoert_fra_skogbruk")
+    )
+    tk_basis = _money(tk_in + tk_over)
     if data.jordbruksfradrag_grunnlag_overstyrt is not None:
-        _require_finite(
-            data.jordbruksfradrag_grunnlag_overstyrt, "jordbruksfradrag_grunnlag_overstyrt"
+        _money(
+            _require_finite(
+                data.jordbruksfradrag_grunnlag_overstyrt, "jordbruksfradrag_grunnlag_overstyrt"
+            )
         )
     if data.jordbruk_sats is not None:
         jk_sats = _require_finite(data.jordbruk_sats, "jordbruk_sats")
@@ -649,7 +680,6 @@ def _validate_input(company: Company, year: int, data: FarmTaxCardInput) -> None
                 f"Jordbrukskonto gjelder først fra og med inntektsåret "
                 f"{JORDBRUKSKONTO_FIRST_YEAR} (skatteloven § 14-82)."
             )
-        jk_basis = _money(jk_in + jk_over)
         min_sats, max_sats, _ = jordbrukskonto_bounds(year, jk_basis)
         if data.jordbruk_sats is not None:
             sats = _require_finite(data.jordbruk_sats, "jordbruk_sats")
@@ -669,7 +699,6 @@ def _validate_input(company: Company, year: int, data: FarmTaxCardInput) -> None
                 )
 
     if data.toemmerkonto_aktiv:
-        tk_basis = _money(tk_in + tk_over)
         min_sats, max_sats, _ = toemmerkonto_bounds(tk_basis)
         if data.toemmer_sats is not None:
             sats = _require_finite(data.toemmer_sats, "toemmer_sats")
@@ -724,9 +753,30 @@ async def upsert(
     )
     spouse = data.ektefelle_andel_prosent.quantize(_SHARE_QUANT, rounding=ROUND_HALF_UP)
 
-    card = await _load_card(db, company=company, year=year)
+    # Serialize concurrent tax-card saves per company and guard the first-insert
+    # path with a savepoint so uq_farm_tax_card_company_year never yields a 500.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+
+    def _apply_fields(target: FarmTaxCard) -> None:
+        target.driftsenhet = driftsenhet
+        target.kommunenummer = kommune
+        target.jordbrukskonto_aktiv = data.jordbrukskonto_aktiv
+        target.jordbruk_inngaaende_saldo = _money(data.jordbruk_inngaaende_saldo)
+        target.jordbruk_overfoert_fra_drift = _money(data.jordbruk_overfoert_fra_drift)
+        target.jordbruk_sats = jk_sats
+        target.toemmerkonto_aktiv = data.toemmerkonto_aktiv
+        target.toemmer_inngaaende_saldo = _money(data.toemmer_inngaaende_saldo)
+        target.toemmer_overfoert_fra_skogbruk = _money(data.toemmer_overfoert_fra_skogbruk)
+        target.toemmer_sats = tk_sats
+        target.jordbruksfradrag_vilkaar_oppfylt = data.jordbruksfradrag_vilkaar_oppfylt
+        target.jordbruksfradrag_grunnlag_overstyrt = jf_over
+        target.ektefelle_andel_prosent = spouse
+        target.updated_by_user_id = updated_by_user_id
+        target.updated_at = utc_now()
+
+    card = await _load_card(db, company=company, year=year, for_update=True)
     if card is None:
-        card = FarmTaxCard(
+        candidate = FarmTaxCard(
             company_id=company.id,
             financial_year=year,
             driftsenhet=driftsenhet,
@@ -744,25 +794,20 @@ async def upsert(
             ektefelle_andel_prosent=spouse,
             updated_by_user_id=updated_by_user_id,
         )
-        db.add(card)
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+            card = candidate
+        except IntegrityError:
+            card = await _load_card(db, company=company, year=year, for_update=True)
+            if card is None:
+                raise
+            _apply_fields(card)
+            await db.flush()
     else:
-        card.driftsenhet = driftsenhet
-        card.kommunenummer = kommune
-        card.jordbrukskonto_aktiv = data.jordbrukskonto_aktiv
-        card.jordbruk_inngaaende_saldo = _money(data.jordbruk_inngaaende_saldo)
-        card.jordbruk_overfoert_fra_drift = _money(data.jordbruk_overfoert_fra_drift)
-        card.jordbruk_sats = jk_sats
-        card.toemmerkonto_aktiv = data.toemmerkonto_aktiv
-        card.toemmer_inngaaende_saldo = _money(data.toemmer_inngaaende_saldo)
-        card.toemmer_overfoert_fra_skogbruk = _money(data.toemmer_overfoert_fra_skogbruk)
-        card.toemmer_sats = tk_sats
-        card.jordbruksfradrag_vilkaar_oppfylt = data.jordbruksfradrag_vilkaar_oppfylt
-        card.jordbruksfradrag_grunnlag_overstyrt = jf_over
-        card.ektefelle_andel_prosent = spouse
-        card.updated_by_user_id = updated_by_user_id
-        card.updated_at = utc_now()
-
-    await db.flush()
+        _apply_fields(card)
+        await db.flush()
     ledger_result = await _ledger_result_before_tax(db, company=company, year=year)
     return _build_state(
         company=company,

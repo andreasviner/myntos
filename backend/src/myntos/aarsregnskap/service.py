@@ -10,26 +10,41 @@ from __future__ import annotations
 
 import hashlib
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.aarsregnskap._loaders import (
+    _board_members_from_snapshot as _board_members_from_snapshot,
+)
+from myntos.aarsregnskap._loaders import (
+    _ledger_balances as _ledger_balances,
+)
+from myntos.aarsregnskap._loaders import (
+    _load_fixed_asset_summary as _load_fixed_asset_summary,
+)
+from myntos.aarsregnskap._loaders import (
+    _load_shareholder_summary as _load_shareholder_summary,
+)
+from myntos.aarsregnskap._loaders import (
+    _register_year as _register_year,
+)
 from myntos.aarsregnskap.compute import (
     ALL_OVERRIDE_KEYS,
     BALANCE_LEAF_KEYS_SET,
     RESULT_LEAF_KEYS_SET,
     ComputedAarsregnskap,
     DraftInput,
-    FixedAssetNoteSummary,
     LedgerAccountBalance,
-    ShareholderSummary,
     _account_int,
     compute_aarsregnskap,
-    round_kr,
 )
+from myntos.aarsregnskap.compute.notes import exceeds_note_decimal_bounds
+from myntos.aarsregnskap.compute.schema import MAX_TALLRESTRIKSJON
 from myntos.aarsregnskap.errors import (
     AarsregnskapDocumentNotFoundError,
     AarsregnskapFilingNotFoundError,
@@ -41,32 +56,14 @@ from myntos.aarsregnskap.models import (
     AarsregnskapFilingDocument,
 )
 from myntos.aarsregnskap.prior_import import ImportedAarsregnskapPrior
-from myntos.aksjonaer import compute as aksjonaer_compute
-from myntos.aksjonaer import service as aksjonaer_service
 from myntos.core.amount_parse import (
     parse_optional_decimal,
     parse_optional_int,
     parse_strict_decimal,
 )
 from myntos.core.clock import utc_now
-from myntos.domain.anlegg import saldo as anlegg_saldo
-from myntos.domain.anlegg.models import (
-    FixedAsset,
-    FixedAssetAccountingEvent,
-    FixedAssetDepreciation,
-    FixedAssetOpening,
-)
-from myntos.domain.anlegg.rules import SALE_REDUCES_SALDO, Saldogruppe
-from myntos.domain.anlegg.saldo import standing_transaction_filter
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.models import (
-    Account,
-    Company,
-    FinancialYear,
-    Journal,
-    Transaction,
-    TransactionLine,
-)
+from myntos.domain.ledger.models import Company, FinancialYear
 from myntos.storage.base import DocumentStorage
 
 
@@ -78,6 +75,32 @@ async def get_draft(db: AsyncSession, company: Company, year: int) -> Aarsregnsk
         )
     )
     return row
+
+
+async def _lock_or_create_draft(
+    db: AsyncSession, company: Company, year: int
+) -> tuple[AarsregnskapDraft, bool]:
+    """Lock or race-safely create ``AarsregnskapDraft(company_id, year)``."""
+    stmt = (
+        select(AarsregnskapDraft)
+        .where(AarsregnskapDraft.company_id == company.id, AarsregnskapDraft.year == year)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    row = await db.scalar(stmt)
+    if row is not None:
+        return row, False
+    created_here = False
+    try:
+        async with db.begin_nested():
+            db.add(AarsregnskapDraft(company_id=company.id, year=year))
+            await db.flush()
+            created_here = True
+    except IntegrityError:
+        pass
+    locked = await db.scalar(stmt)
+    assert locked is not None  # noqa: S101
+    return locked, created_here
 
 
 async def upsert_draft(
@@ -92,10 +115,7 @@ async def upsert_draft(
     if year < 1980 or year > 2100:
         raise InvalidAarsregnskapDataError("ugyldig regnskapsår")
 
-    row = await get_draft(db, company, year)
-    if row is None:
-        row = AarsregnskapDraft(company_id=company.id, year=year)
-        db.add(row)
+    row, _ = await _lock_or_create_draft(db, company, year)
 
     bool_fields = (
         "small_company",
@@ -130,6 +150,8 @@ async def upsert_draft(
             val = payload[field]
             if val is None or val == "":
                 setattr(row, field, None)
+            elif isinstance(val, datetime):
+                setattr(row, field, val.date())
             elif isinstance(val, date):
                 setattr(row, field, val)
             else:
@@ -145,7 +167,12 @@ async def upsert_draft(
             raise InvalidAarsregnskapDataError("ugyldig beløp for foreslått utbytte") from err
         if div < Decimal("0"):
             raise InvalidAarsregnskapDataError("foreslått utbytte kan ikke være negativt")
-        row.dividend_proposed = div.quantize(Decimal("0.01"))
+        if div > Decimal(MAX_TALLRESTRIKSJON):
+            raise InvalidAarsregnskapDataError("ugyldig beløp for foreslått utbytte")
+        try:
+            row.dividend_proposed = div.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except InvalidOperation as err:
+            raise InvalidAarsregnskapDataError("ugyldig beløp for foreslått utbytte") from err
 
     if "board_members" in payload and payload["board_members"] is not None:
         members: list[dict[str, Any]] = []
@@ -164,12 +191,26 @@ async def upsert_draft(
                 raise InvalidAarsregnskapDataError(f"ukjent linjekode i sammenligningstall: {key}")
             if raw_val is None or raw_val == "":
                 continue
+            if (
+                isinstance(raw_val, bool)
+                or (isinstance(raw_val, float) and not raw_val.is_integer())
+                or (
+                    isinstance(raw_val, Decimal)
+                    and (not raw_val.is_finite() or raw_val != raw_val.to_integral_value())
+                )
+            ):
+                raise InvalidAarsregnskapDataError(f"ugyldig heltall for sammenligningstall {key}")
             try:
-                cleaned_overrides[key] = int(raw_val)
-            except (TypeError, ValueError) as err:
+                parsed_override = int(raw_val)
+            except (TypeError, ValueError, OverflowError) as err:
                 raise InvalidAarsregnskapDataError(
                     f"ugyldig heltall for sammenligningstall {key}"
                 ) from err
+            if abs(parsed_override) > MAX_TALLRESTRIKSJON:
+                raise InvalidAarsregnskapDataError(
+                    f"sammenligningstall for {key} overstiger maksgrense på 15 siffer"
+                )
+            cleaned_overrides[key] = parsed_override
         row.prior_year_overrides = cleaned_overrides
 
     if "account_mapping" in payload and payload["account_mapping"] is not None:
@@ -178,7 +219,7 @@ async def upsert_draft(
         cleaned_mapping: dict[str, str] = {}
         for raw_acc, raw_target in payload["account_mapping"].items():
             acc = str(raw_acc).strip()
-            if not acc or len(acc) > 16 or not acc.replace("-", "").isdigit():
+            if not acc or len(acc) > 16 or not acc.isascii() or not acc.replace("-", "").isdigit():
                 raise InvalidAarsregnskapDataError(f"ugyldig kontonummer i kontomapping: {raw_acc}")
             if raw_target is None or str(raw_target).strip() == "":
                 continue
@@ -227,21 +268,32 @@ async def upsert_draft(
                 continue
             raw_val = incoming_notes[key]
             if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                incoming_notes[key] = None
                 continue
             try:
-                incoming_notes[key] = parse_optional_int(raw_val)
+                parsed_int = parse_optional_int(raw_val)
             except ValueError as err:
                 raise InvalidAarsregnskapDataError(f"ugyldig beløp for {key}: {raw_val!r}") from err
+            if parsed_int is not None and abs(parsed_int) > MAX_TALLRESTRIKSJON:
+                raise InvalidAarsregnskapDataError(
+                    f"beløp for {key} overstiger maksgrense på 15 siffer"
+                )
+            incoming_notes[key] = parsed_int
         for key in dec_note_keys:
             if key not in incoming_notes:
                 continue
             raw_val = incoming_notes[key]
             if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                incoming_notes[key] = None
                 continue
             try:
                 parsed_dec = parse_optional_decimal(raw_val)
             except ValueError as err:
                 raise InvalidAarsregnskapDataError(f"ugyldig tall for {key}: {raw_val!r}") from err
+            if parsed_dec is not None and exceeds_note_decimal_bounds(parsed_dec):
+                raise InvalidAarsregnskapDataError(
+                    f"verdi for {key} overstiger maks 9 siffer (inntil 2 desimaler)"
+                )
             incoming_notes[key] = str(parsed_dec) if parsed_dec is not None else None
         merged_notes = dict(row.notes or {})
         merged_notes.update(incoming_notes)
@@ -265,16 +317,17 @@ async def apply_prior_year_import(
     if year < 1980 or year > 2100:
         raise InvalidAarsregnskapDataError("ugyldig regnskapsår")
 
-    row = await get_draft(db, company, year)
-    is_new = row is None
-    if row is None:
-        row = AarsregnskapDraft(company_id=company.id, year=year)
-        db.add(row)
+    row, is_new = await _lock_or_create_draft(db, company, year)
 
     cleaned: dict[str, int] = {}
     for key, val in imported.prior_year_overrides.items():
         if key in ALL_OVERRIDE_KEYS:
-            cleaned[key] = int(val)
+            parsed_override = int(val)
+            if abs(parsed_override) > MAX_TALLRESTRIKSJON:
+                raise InvalidAarsregnskapDataError(
+                    f"sammenligningstall for {key} overstiger maksgrense på 15 siffer"
+                )
+            cleaned[key] = parsed_override
 
     # If the company already has prior-year ledger postings in Myntos, zero out any
     # book-derived leaf lines absent from the imported statement so imported totals
@@ -326,292 +379,6 @@ async def apply_prior_year_import(
     row.updated_at = utc_now()
     await db.flush()
     return row
-
-
-async def _ledger_balances(
-    db: AsyncSession,
-    company: Company,
-    *,
-    year: int | None = None,
-    up_to: int | None = None,
-) -> list[LedgerAccountBalance]:
-    query = (
-        select(
-            Account.account_number,
-            Account.description,
-            Account.account_type,
-            func.coalesce(func.sum(TransactionLine.debit), 0),
-            func.coalesce(func.sum(TransactionLine.credit), 0),
-        )
-        .join(TransactionLine, TransactionLine.account_id == Account.id)
-        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(Journal.company_id == company.id, Transaction.posted_at.is_not(None))
-        .group_by(Account.id, Account.account_number, Account.description, Account.account_type)
-    )
-    if year is not None:
-        query = query.where(Transaction.financial_year == year)
-    if up_to is not None:
-        query = query.where(Transaction.financial_year <= up_to)
-
-    rows = await db.execute(query)
-    out: list[LedgerAccountBalance] = []
-    for number, desc, acc_type, debit, credit in rows:
-        net = Decimal(str(debit)) - Decimal(str(credit))
-        if net != Decimal("0"):
-            out.append(
-                LedgerAccountBalance(
-                    account_number=number,
-                    description=desc,
-                    account_type=acc_type,
-                    net=net,
-                )
-            )
-    return out
-
-
-async def _load_shareholder_summary(
-    db: AsyncSession, company: Company, year: int
-) -> tuple[list[ShareholderSummary], int | None, Decimal | None]:
-    classes = await aksjonaer_service.list_share_classes(db, company)
-    if not classes:
-        return [], None, None
-    holders = await aksjonaer_service.list_shareholders(db, company)
-    computed = aksjonaer_compute.compute_year(
-        company=company,
-        year=year,
-        share_classes=classes,
-        shareholders=holders,
-        ledger_share_capital=None,
-    )
-    summaries: list[ShareholderSummary] = []
-    total_shares = 0
-    par_value: Decimal | None = None
-    for cls in computed.classes:
-        total_shares += cls.closing.shares
-        if par_value is None and cls.closing.par_value > Decimal("0"):
-            par_value = cls.closing.par_value
-        for sh in cls.shareholders:
-            if sh.closing_shares > 0:
-                summaries.append(
-                    ShareholderSummary(
-                        name=sh.shareholder.name,
-                        shares=sh.closing_shares,
-                        ownership_percent=sh.ownership_percent,
-                        share_class=cls.share_class.name,
-                    )
-                )
-    summaries.sort(key=lambda s: (-s.shares, s.name))
-    return summaries, (total_shares if total_shares > 0 else None), par_value
-
-
-async def _load_fixed_asset_summary(
-    db: AsyncSession, company: Company, year: int
-) -> FixedAssetNoteSummary:
-    assets = list(await db.scalars(select(FixedAsset).where(FixedAsset.company_id == company.id)))
-    openings = list(
-        await db.scalars(
-            select(FixedAssetOpening).where(
-                FixedAssetOpening.company_id == company.id,
-                FixedAssetOpening.year <= year,
-            )
-        )
-    )
-    if not assets and not openings:
-        return FixedAssetNoteSummary()
-
-    reg_start = await anlegg_saldo.start_year(db, company)
-    depreciations = list(
-        await db.scalars(
-            select(FixedAssetDepreciation)
-            .join(Transaction, Transaction.id == FixedAssetDepreciation.transaction_pk)
-            .where(
-                FixedAssetDepreciation.company_id == company.id,
-                FixedAssetDepreciation.year <= year,
-                FixedAssetDepreciation.kind == "avskrivning",
-                *standing_transaction_filter(),
-            )
-        )
-    )
-    accounting_events = list(
-        await db.scalars(
-            select(FixedAssetAccountingEvent).where(
-                FixedAssetAccountingEvent.company_id == company.id,
-                FixedAssetAccountingEvent.period_year <= year,
-                FixedAssetAccountingEvent.reversal_transaction_pk.is_(None),
-            )
-        )
-    )
-
-    def _is_intangible(acc_no: str) -> bool:
-        return acc_no.startswith("10")
-
-    t_open = Decimal("0")
-    t_add = Decimal("0")
-    t_disp = Decimal("0")
-    i_open = Decimal("0")
-    i_add = Decimal("0")
-    i_disp = Decimal("0")
-
-    for op in openings:
-        if op.account_number is None:
-            continue
-        if _is_intangible(op.account_number):
-            i_open += op.amount
-        else:
-            t_open += op.amount
-
-    # Individual assets already disposed on or before ``year`` no longer sit on
-    # the closing balance sheet, so their historical accumulated depreciation
-    # must not be deducted from other surviving assets' carrying value.
-    disposed_asset_ids: set[int] = set()
-    disposed_individual_keys: set[str] = set()
-
-    for asset in assets:
-        intangible = _is_intangible(asset.account_number)
-        group = Saldogruppe(asset.saldogruppe)
-        brought = asset.opening_year is not None and asset.opening_value is not None
-
-        if asset.disposed_on is not None and asset.disposed_on.year <= year:
-            disposed_asset_ids.add(asset.id)
-            if group not in SALE_REDUCES_SALDO:
-                disposed_individual_keys.add(anlegg_saldo.saldo_key(asset))
-
-        if brought:
-            assert asset.opening_year is not None  # noqa: S101
-            assert asset.opening_value is not None  # noqa: S101
-            if asset.opening_year > year:
-                continue
-            basis = asset.opening_value
-            if asset.disposed_on is None or asset.disposed_on.year >= year:
-                if intangible:
-                    i_open += basis
-                else:
-                    t_open += basis
-            if asset.disposed_on is not None and asset.disposed_on.year == year:
-                if intangible:
-                    i_disp += basis
-                else:
-                    t_disp += basis
-            continue
-
-        # Assets acquired before the register's start year without their own
-        # opening_value belong to collective/per-building groups whose carrying
-        # value is already represented by FixedAssetOpening: never add their
-        # historical cost a second time.
-        if reg_start is not None and asset.acquired_on.year < reg_start:
-            if (
-                asset.disposed_on is not None
-                and asset.disposed_on.year == year
-                and group in SALE_REDUCES_SALDO
-            ):
-                proceeds = anlegg_saldo.proceeds_for_tax(asset)
-                if intangible:
-                    i_disp += proceeds
-                else:
-                    t_disp += proceeds
-            continue
-
-        cost = asset.cost - (asset.grant if asset.grant_reduces_cost else Decimal("0"))
-        if asset.acquired_on.year < year:
-            if asset.disposed_on is None or asset.disposed_on.year >= year:
-                if intangible:
-                    i_open += cost
-                else:
-                    t_open += cost
-        elif asset.acquired_on.year == year:
-            if intangible:
-                i_add += cost
-            else:
-                t_add += cost
-        if asset.disposed_on is not None and asset.disposed_on.year == year:
-            disposal_amount = (
-                anlegg_saldo.proceeds_for_tax(asset) if group in SALE_REDUCES_SALDO else cost
-            )
-            if intangible:
-                i_disp += disposal_amount
-            else:
-                t_disp += disposal_amount
-
-    t_dep_year = Decimal("0")
-    t_dep_acc = Decimal("0")
-    i_dep_year = Decimal("0")
-    i_dep_acc = Decimal("0")
-    for dep in depreciations:
-        intangible = _is_intangible(dep.account_number)
-        if dep.year == year:
-            if intangible:
-                i_dep_year += dep.amount
-            else:
-                t_dep_year += dep.amount
-        if dep.saldo_key in disposed_individual_keys:
-            continue
-        if intangible:
-            i_dep_acc += dep.amount
-        else:
-            t_dep_acc += dep.amount
-
-    for ev in accounting_events:
-        intangible = _is_intangible(ev.asset_account_number)
-        if ev.period_year == year:
-            if intangible:
-                i_dep_year += ev.amount
-            else:
-                t_dep_year += ev.amount
-        if ev.asset_id in disposed_asset_ids:
-            continue
-        if intangible:
-            i_dep_acc += ev.amount
-        else:
-            t_dep_acc += ev.amount
-
-    t_close = max(Decimal("0"), t_open + t_add - t_disp)
-    i_close = max(Decimal("0"), i_open + i_add - i_disp)
-    return FixedAssetNoteSummary(
-        tangible_opening_cost=round_kr(t_open),
-        tangible_additions=round_kr(t_add),
-        tangible_disposals=round_kr(t_disp),
-        tangible_closing_cost=round_kr(t_close),
-        tangible_year_depreciation=round_kr(t_dep_year),
-        tangible_accumulated_depreciation=round_kr(t_dep_acc),
-        tangible_carrying_value=max(0, round_kr(t_close - t_dep_acc)),
-        intangible_opening_cost=round_kr(i_open),
-        intangible_additions=round_kr(i_add),
-        intangible_disposals=round_kr(i_disp),
-        intangible_closing_cost=round_kr(i_close),
-        intangible_year_depreciation=round_kr(i_dep_year),
-        intangible_accumulated_depreciation=round_kr(i_dep_acc),
-        intangible_carrying_value=max(0, round_kr(i_close - i_dep_acc)),
-    )
-
-
-def _board_members_from_snapshot(unit: dict[str, Any] | None) -> tuple[dict[str, Any], ...]:
-    """Extract board / daglig leder defaults from the stored Enhetsregisteret snapshot."""
-    if not isinstance(unit, dict):
-        return ()
-    roles = unit.get("roles")
-    if not isinstance(roles, list):
-        return ()
-    members: list[dict[str, Any]] = []
-    for entry in roles:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name") or "").strip()
-        role = str(entry.get("role") or entry.get("description") or "").strip()
-        if name:
-            members.append({"name": name, "role": role or "Styremedlem"})
-    return tuple(members[:20])
-
-
-def _register_year(raw: object) -> int | None:
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return raw if 1900 <= raw <= 2100 else None
-    if isinstance(raw, str):
-        text = raw.strip()
-        if len(text) >= 4 and text[:4].isdigit():
-            parsed = int(text[:4])
-            return parsed if 1900 <= parsed <= 2100 else None
-    return None
 
 
 async def build_computed(
@@ -822,7 +589,7 @@ async def create_filing(
 
 async def archive_document(
     db: AsyncSession,
-    storage: DocumentStorage,
+    storage: DocumentStorage | None = None,
     *,
     company: Company,
     filing: AarsregnskapFiling,
@@ -831,8 +598,14 @@ async def archive_document(
     content_type: str,
     content: bytes,
     external_document_id: str | None = None,
+    storage_key: str | None = None,
 ) -> AarsregnskapFilingDocument:
-    """Persist bytes to ``DocumentStorage`` and attach an archive row to ``filing``."""
+    """Persist bytes to ``DocumentStorage`` (or attach a pre-uploaded key) to ``filing``.
+
+    When callers pre-upload blobs outside any database transaction (avoiding R2
+    I/O while holding uncommitted DB writes), pass ``storage_key`` so this helper
+    only persists the DB row without calling ``storage.save()``.
+    """
     if filing.company_id != company.id:
         raise AarsregnskapFilingNotFoundError("finner ikke innsendingen for årsregnskapet")
     # Avoid duplicating an identical document_type + sha256 if status is polled twice.
@@ -847,11 +620,18 @@ async def archive_document(
     if existing is not None:
         return existing
 
-    storage_key = await storage.save(
-        content=content,
-        filename=filename,
-        content_type=content_type,
-    )
+    if storage_key is not None:
+        resolved_storage_key = storage_key.strip()
+        if not resolved_storage_key:
+            raise ValueError("storage_key must be non-empty when provided")
+    else:
+        if storage is None:
+            raise ValueError("storage is required when storage_key is not pre-uploaded")
+        resolved_storage_key = await storage.save(
+            content=content,
+            filename=filename,
+            content_type=content_type,
+        )
     doc = AarsregnskapFilingDocument(
         filing_id=filing.id,
         document_type=document_type,
@@ -860,7 +640,7 @@ async def archive_document(
         content_type=content_type,
         byte_size=len(content),
         sha256=digest,
-        storage_key=storage_key,
+        storage_key=resolved_storage_key,
     )
     db.add(doc)
     await db.flush()

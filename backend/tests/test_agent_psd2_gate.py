@@ -703,19 +703,19 @@ def test_psd2_gate_hardening_numeric_path_mutation_fee_and_fx_preflight(
     # Issue a full-scope agent key WITHOUT psd2_read_allowed.
     headers = agent_header(client, cid, scopes=("read", "write", "post"))
 
-    # H-1: Non-canonical integer path formats MUST NOT bypass PSD2 gate (422 or 202, never 200).
-    for variant in (f"+{ztl_stmt_id}", f"%20{ztl_stmt_id}%20"):
+    # H-1: Non-canonical integer path formats MUST NOT bypass PSD2 gate (refused 422, never 200).
+    for variant in (f"+{ztl_stmt_id}", f"%20{ztl_stmt_id}%20", f"0{ztl_stmt_id}"):
         resp = client.get(
             f"/api/v1/companies/{cid}/bank/kontoutskrifter/{variant}/fil",
             headers=headers,
         )
-        assert resp.status_code in (202, 422), f"{variant} -> {resp.status_code}: {resp.text}"
-    leading_zero = client.get(
-        f"/api/v1/companies/{cid}/bank/kontoutskrifter/0{ztl_stmt_id}/fil",
+        assert resp.status_code == 422, f"{variant} -> {resp.status_code}: {resp.text}"
+    canonical = client.get(
+        f"/api/v1/companies/{cid}/bank/kontoutskrifter/{ztl_stmt_id}/fil",
         headers=headers,
     )
-    assert leading_zero.status_code == 202, leading_zero.text
-    assert leading_zero.json()["code"] == "approval_pending"
+    assert canonical.status_code == 202, canonical.text
+    assert canonical.json()["code"] == "approval_pending"
 
     # H-1: Mutating routes targeting a PSD2 bank statement line MUST hold with 202 (is_psd2=True).
     mut = client.delete(

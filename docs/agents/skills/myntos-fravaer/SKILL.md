@@ -106,11 +106,14 @@ Amounts, workdays, and percentages are decimal strings (`"52500.00"`, `"3.50"`,
 5. `DELETE /api/v1/companies/{company_id}/fravaer/registreringer/{absence_id}`:
    delete a non-approved absence record without a linked NAV refund claim.
 6. `POST /api/v1/companies/{company_id}/fravaer/registreringer/{absence_id}/godkjenn`:
-   approve a pending (`utkast` or `sokt`) absence. Needs `post` scope; may
-   answer 202 `approval_pending`.
+   approve a pending (`utkast` or `sokt`) absence. Requires `ledger:close`
+   («Regnskapsfører», «Administrator», or «Eier») and `post` scope; may answer
+   202 `approval_pending`.
 7. `POST /api/v1/companies/{company_id}/fravaer/registreringer/{absence_id}/avvis`:
    reject a pending absence with `{"reason": "..."}`. Releases the dates and
-   vacation balance.
+   vacation balance. Requires `ledger:close` («Regnskapsfører»,
+   «Administrator», or «Eier») and `write` scope; may answer 202
+   `approval_pending`.
 8. `POST /api/v1/companies/{company_id}/fravaer/registreringer/{absence_id}/nav-refusjon`:
    book a NAV refund claim (`1579 / 5800` for sykepenger or `1579 / 5820` for
    foreldrepenger, plus `2770 / 5400` AGA reduction) directly in journal `LONN`

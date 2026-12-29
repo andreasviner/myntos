@@ -5,24 +5,25 @@ from __future__ import annotations
 import hashlib
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
+from myntos.db.session import run_uninterruptible
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE, VoucherExplanation
 from myntos.domain.ledger import posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import PAYROLL_VOUCHER_TYPE
 from myntos.domain.ledger.models import Company, TaxCode, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
-from myntos.domain.lonn import payslip_pdf
+from myntos.domain.lonn._guards import is_valid_pg_int32, reject_nul_required
 from myntos.domain.lonn.errors import (
     InvalidPayrollDataError,
     PayrollRunConflictError,
     PayrollRunNotFoundError,
     PayrollRunStateError,
-    PayslipNotFoundError,
 )
 from myntos.domain.lonn.models import (
     EmployeeDeduction,
@@ -31,19 +32,20 @@ from myntos.domain.lonn.models import (
     PayrollRunStatus,
 )
 from myntos.domain.reise.models import ClaimStatus, TravelClaim
-from myntos.domain.timer.models import TimeEntry, TimesheetPeriod, TimesheetStatus
-from myntos.storage.base import DocumentStorage, ObjectNotFoundError
+from myntos.storage.base import DocumentStorage
 
 from ._common import (
     ComputedBenefitLine,
     ComputedDeductionLine,
     ComputedRunLine,
     ComputedVariableLine,
-    _company_address,
+    _allocate_planned_line_project,
     _ensure_payroll_accounts,
     _ensure_payroll_journal,
+    _release_payroll_run_timesheets,
     logger,
 )
+from ._common import company_address_line as _company_address
 from ._holiday_pay import (
     compute_accrued_aga_released,
     compute_holiday_pay_state,
@@ -52,51 +54,18 @@ from ._holiday_pay import (
 from ._posting_freshness import assert_payroll_draft_figures_fresh
 from ._preview_rules import holiday_pay_paid_in_year
 from .drafts import get_payroll_run
+from .payslips import (
+    get_payslip_pdf as get_payslip_pdf,
+)
+from .payslips import (
+    render_line_payslip_pdf as _render_line_payslip_pdf,
+)
 from .preview import _ytd_totals_for_year
-from .voucher_plan import _build_travel_voucher_lines, _build_voucher_plan
-
-
-def _to_payslip_variable_lines(
-    line: PayrollRunLine,
-) -> tuple[payslip_pdf.PayslipVariableLine, ...]:
-    return tuple(
-        payslip_pdf.PayslipVariableLine(
-            kind=vl.kind,
-            description=vl.description,
-            hours=vl.hours,
-            rate=vl.rate,
-            amount=vl.amount,
-            is_net_deduction=vl.is_net_deduction,
-            taxable=vl.taxable,
-        )
-        for vl in line.variable_lines
-    )
-
-
-def _to_payslip_benefit_lines(
-    line: PayrollRunLine,
-) -> tuple[payslip_pdf.PayslipBenefitLine, ...]:
-    return tuple(
-        payslip_pdf.PayslipBenefitLine(
-            benefit_kind=bl.benefit_kind,
-            description=bl.description,
-            taxable_value=bl.taxable_value,
-        )
-        for bl in line.benefit_lines
-    )
-
-
-def _to_payslip_deduction_lines(
-    line: PayrollRunLine,
-) -> tuple[payslip_pdf.PayslipDeductionLine, ...]:
-    return tuple(
-        payslip_pdf.PayslipDeductionLine(
-            deduction_kind=dl.deduction_kind,
-            creditor_name=dl.creditor_name,
-            amount=dl.amount,
-        )
-        for dl in line.deduction_lines
-    )
+from .voucher_plan import (
+    _build_travel_voucher_lines,
+    _build_voucher_plan,
+    _match_claim_to_employee,
+)
 
 
 async def post_payroll_run(
@@ -109,6 +78,8 @@ async def post_payroll_run(
     allow_duplicate: bool = False,
 ) -> PayrollRun:
     """Post a draft payroll run as one immutable ``LONN`` voucher and archive payslip PDFs."""
+    if not is_valid_pg_int32(payroll_run_id):
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
     # Serialize posting per company first, then lock the draft payroll run so
     # concurrent posts of two drafts cannot double-post ordinary salary or
     # pay out the same holiday pay balance twice.
@@ -117,6 +88,7 @@ async def post_payroll_run(
         select(PayrollRun)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if locked is None:
         raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
@@ -265,6 +237,8 @@ async def post_payroll_run(
     )
     journal = await _ensure_payroll_journal(db, company)
 
+    # Lock linked TravelClaim rows in ascending id order (matching update/delete/reverse)
+    # so concurrent claim edits or direct payouts cannot race with payroll posting.
     linked_claims = list(
         await db.scalars(
             select(TravelClaim)
@@ -273,9 +247,14 @@ async def post_payroll_run(
                 TravelClaim.company_id == company.id,
                 TravelClaim.payroll_run_id == run.id,
             )
-            .order_by(TravelClaim.claim_number.asc(), TravelClaim.id.asc())
+            .order_by(TravelClaim.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
+    from myntos.domain.attestering import service as attestering_service
+
+    linked_claims.sort(key=lambda c: (c.claim_number, c.id))
     for claim in linked_claims:
         if claim.payout_transaction_pk is not None or claim.status in (
             ClaimStatus.UTBETALT.value,
@@ -285,6 +264,13 @@ async def post_payroll_run(
                 f"reiseregning nr. {claim.claim_number} er allerede utbetalt eller reversert og "
                 "kan ikke bokføres i lønn"
             )
+        if claim.status not in (ClaimStatus.GODKJENT.value, ClaimStatus.BOKFORT.value):
+            raise PayrollRunConflictError(
+                f"reiseregning nr. {claim.claim_number} må godkjennes før den kan tas med i lønn"
+            )
+        await attestering_service.assert_travel_claim_approved_for_booking_or_payout(
+            db, company, claim
+        )
 
     # Reconstruct voucher lines directly from the persisted run lines so what was
     # reviewed in the draft is byte-for-byte what hits the general ledger.
@@ -395,7 +381,29 @@ async def post_payroll_run(
         (ln.travel_tax_free + ln.travel_taxable for ln in run.lines), ZERO
     )
     live_travel_total = sum((vl.debit - vl.credit for vl in travel_voucher_lines), ZERO)
-    if quantize_money(live_travel_total) != quantize_money(snapshotted_travel_total):
+    run_employees = [ln.employee for ln in run.lines if ln.employee is not None]
+    live_travel_by_emp: dict[int, tuple[Decimal, Decimal]] = {}
+    travel_drifted = quantize_money(live_travel_total) != quantize_money(snapshotted_travel_total)
+    if not travel_drifted:
+        for claim in linked_claims:
+            matched_emp = _match_claim_to_employee(claim, run_employees)
+            if matched_emp is None:
+                travel_drifted = True
+                break
+            prev_tf, prev_tx = live_travel_by_emp.get(matched_emp.id, (ZERO, ZERO))
+            live_travel_by_emp[matched_emp.id] = (
+                quantize_money(prev_tf + claim.tax_free_amount),
+                quantize_money(prev_tx + claim.taxable_amount),
+            )
+    if not travel_drifted:
+        for ln in run.lines:
+            live_tf, live_tx = live_travel_by_emp.get(ln.employee_id, (ZERO, ZERO))
+            if live_tf != quantize_money(ln.travel_tax_free) or live_tx != quantize_money(
+                ln.travel_taxable
+            ):
+                travel_drifted = True
+                break
+    if travel_drifted:
         raise PayrollRunConflictError(
             "en tilknyttet reiseregning har blitt endret etter at lønnsutkastet ble opprettet. "
             "Oppdater utkastet før bokføring."
@@ -434,6 +442,7 @@ async def post_payroll_run(
                 )
                 .order_by(EmployeeDeduction.id.asc())
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         ded_by_id = {d.id: d for d in ded_rows}
@@ -447,12 +456,13 @@ async def post_payroll_run(
                 )
         for ded_id, planned_amt in planned_by_ded.items():
             ded_obj = ded_by_id.get(ded_id)
-            if ded_obj is None:
-                continue
-            if not ded_obj.active or (
-                ded_obj.total_debt_amount is not None
-                and quantize_money(ded_obj.deducted_so_far + planned_amt)
-                > ded_obj.total_debt_amount
+            if ded_obj is None or (
+                not ded_obj.active
+                or (
+                    ded_obj.total_debt_amount is not None
+                    and quantize_money(ded_obj.deducted_so_far + planned_amt)
+                    > ded_obj.total_debt_amount
+                )
             ):
                 raise PayrollRunConflictError(
                     "utleggstrekk eller fast trekk for en ansatt har endret seg siden utkastet "
@@ -493,6 +503,7 @@ async def post_payroll_run(
         source_document_id=f"LONN-{run.period}-{run.id}",
         created_by_user_id=user_id,
     )
+    project_dim_cache: dict[int, list[int]] = {}
     tx_lines: list[TransactionLine] = []
     for idx, item in enumerate(plan, start=1):
         tx_line = TransactionLine(
@@ -518,6 +529,13 @@ async def post_payroll_run(
                 basis=item.tax_basis,
                 amount=item.tax_amount,
             )
+        await _allocate_planned_line_project(
+            db,
+            company=company,
+            tx_line=tx_line,
+            project_id=item.project_id,
+            project_dim_cache=project_dim_cache,
+        )
         tx_lines.append(tx_line)
     voucher.lines = tx_lines
     posting.post(voucher, now=now)
@@ -559,12 +577,16 @@ async def post_payroll_run(
             neg_net_count,
         )
 
-    # Generate and archive payslip PDFs per employee (YTD through this run's month).
+    # Render payslip PDFs in memory while all YTD/holiday-pay figures are ready,
+    # then commit the immutable LONN voucher (when outside an outer savepoint)
+    # BEFORE uploading PDFs to R2 so Company/PayrollRun/Journal locks never span
+    # storage I/O. Missing payslip blobs regenerate deterministically on demand.
     ytd_after, _ = await _ytd_totals_for_year(db, company, run.year, max_month=run.month)
     hp_state_after = (
         await compute_holiday_pay_state(db, company, up_to_year=run.year) if holiday_lines else None
     )
     address = _company_address(company)
+    payslip_payloads: list[tuple[int, str, bytes, str]] = []
     for ln in run.lines:
         emp_ytd = ytd_after.get(ln.employee_id, {})
         ln_taxable_hp = (
@@ -572,61 +594,92 @@ async def post_payroll_run(
             if hp_state_after is not None
             else ZERO
         )
-        pdf_bytes = payslip_pdf.render_payslip_pdf(
-            payslip_pdf.PayslipData(
-                company_name=company.name,
-                company_orgnr=company.orgnr,
-                company_address=address,
-                employee_name=ln.employee_name,
-                employee_number=ln.employee.employee_number if ln.employee else None,
-                employee_bank_account=ln.employee.bank_account if ln.employee else None,
-                fte_percent=ln.employment.fte_percent if ln.employment else None,
-                period=run.period,
-                payday=run.payday,
-                voucher_number=voucher.transaction_id,
-                is_june_settlement=run.is_june_settlement,
-                halv_skatt=run.halv_skatt,
-                skattekort_type=ln.skattekort_type,
-                skattekort_tabell=ln.skattekort_tabell,
-                skattekort_prosent=ln.skattekort_prosent,
-                base_salary=ln.base_salary,
-                bonus=ln.bonus,
-                other_taxable=ln.other_taxable,
-                vacation_deduction=ln.vacation_deduction,
-                holiday_pay_payout=ln.holiday_pay_payout,
-                taxable_holiday_pay=ln_taxable_hp,
-                gross_salary=ln.gross_salary,
-                forskuddstrekk=ln.forskuddstrekk,
-                extra_forskuddstrekk=ln.extra_forskuddstrekk,
-                net_pay=ln.net_pay,
-                feriepenger_basis=ln.feriepenger_basis,
-                feriepenger_rate=ln.feriepenger_rate,
-                feriepenger_accrued=ln.feriepenger_accrued,
-                otp_amount=ln.otp_amount,
-                ytd_gross=emp_ytd.get("gross", ln.gross_salary),
-                ytd_forskuddstrekk=emp_ytd.get("forskuddstrekk", ln.forskuddstrekk),
-                ytd_feriepenger_basis=emp_ytd.get("feriepenger_basis", ln.feriepenger_basis),
-                ytd_feriepenger_accrued=emp_ytd.get("feriepenger_accrued", ln.feriepenger_accrued),
-                variable_lines=_to_payslip_variable_lines(ln),
-                travel_tax_free=ln.travel_tax_free,
-                travel_taxable=ln.travel_taxable,
-                net_deduction=ln.net_deduction,
-                taxable_benefits=ln.taxable_benefits,
-                garnishment_deduction=ln.garnishment_deduction,
-                benefit_lines=_to_payslip_benefit_lines(ln),
-                deduction_lines=_to_payslip_deduction_lines(ln),
+        pdf_bytes = _render_line_payslip_pdf(
+            company=company,
+            company_address=address,
+            run=run,
+            line=ln,
+            voucher_number=voucher.transaction_id,
+            emp_ytd=emp_ytd,
+            taxable_holiday_pay=ln_taxable_hp,
+        )
+        payslip_payloads.append(
+            (
+                ln.id,
+                f"lonnsslipp-{run.period}-{ln.employee_id}.pdf",
+                pdf_bytes,
+                hashlib.sha256(pdf_bytes).hexdigest(),
             )
         )
-        key = await storage.save(
-            content=pdf_bytes,
-            filename=f"lonnsslipp-{run.period}-{ln.employee_id}.pdf",
-            content_type=PDF_CONTENT_TYPE,
-        )
-        ln.payslip_storage_key = key
-        ln.payslip_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
 
-    await db.flush()
-    return await get_payroll_run(db, company, run.id)
+    run_id = run.id
+    company_id = company.id
+    committed_voucher = False
+    if not db.in_nested_transaction():
+
+        async def _commit_voucher() -> None:
+            nonlocal committed_voucher
+            await db.commit()
+            committed_voucher = True
+
+        await run_uninterruptible(_commit_voucher())
+
+    saved_keys: list[str] = []
+    uploaded_by_line_id: dict[int, tuple[str, str]] = {}
+    payslips_committed = False
+    try:
+        for line_id, filename, pdf_bytes, sha256 in payslip_payloads:
+            key = await storage.save(
+                content=pdf_bytes,
+                filename=filename,
+                content_type=PDF_CONTENT_TYPE,
+            )
+            saved_keys.append(key)
+            uploaded_by_line_id[line_id] = (key, sha256)
+
+        if committed_voucher:
+            line_rows = list(
+                await db.scalars(
+                    select(PayrollRunLine).where(
+                        PayrollRunLine.company_id == company_id,
+                        PayrollRunLine.payroll_run_id == run_id,
+                    )
+                )
+            )
+            for row in line_rows:
+                pair = uploaded_by_line_id.get(row.id)
+                if pair is not None:
+                    row.payslip_storage_key, row.payslip_sha256 = pair
+
+            async def _commit_payslips() -> None:
+                nonlocal payslips_committed
+                await db.commit()
+                payslips_committed = True
+                saved_keys.clear()
+
+            await run_uninterruptible(_commit_payslips())
+        else:
+            for ln in run.lines:
+                pair = uploaded_by_line_id.get(ln.id)
+                if pair is not None:
+                    ln.payslip_storage_key, ln.payslip_sha256 = pair
+            await db.flush()
+    except BaseException as exc:
+        if not payslips_committed:
+            await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+        if committed_voucher and isinstance(exc, Exception):
+            logger.exception(
+                "Could not archive payslip PDFs after committing payroll run %s; "
+                "payslips will regenerate deterministically on download",
+                run_id,
+            )
+            if db.in_transaction() and not db.in_nested_transaction():
+                await db.rollback()
+            await db.refresh(company)
+            return await get_payroll_run(db, company, run_id)
+        raise
+
+    return await get_payroll_run(db, company, run_id)
 
 
 async def reverse_payroll_run(
@@ -638,11 +691,14 @@ async def reverse_payroll_run(
     user_id: int | None,
 ) -> PayrollRun:
     """Reverse a posted payroll run via ``posting.build_reversal`` with a written reason."""
+    reject_nul_required(reason)
     cleaned_reason = reason.strip()
     if len(cleaned_reason) < 5:
         raise InvalidPayrollDataError(
             "reversering av en bokført lønnskjøring krever en skriftlig begrunnelse (minst 5 tegn)"
         )
+    if not is_valid_pg_int32(payroll_run_id):
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
     # Match post_payroll_run lock order:
     # Company -> PayrollRun -> TravelClaim (ASC) -> EmployeeDeduction (ASC) -> Journal(LONN).
     await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
@@ -673,6 +729,7 @@ async def reverse_payroll_run(
             )
             .order_by(TravelClaim.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     rev_ded_ids = sorted(
@@ -694,6 +751,7 @@ async def reverse_payroll_run(
                 )
                 .order_by(EmployeeDeduction.id.asc())
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         rev_ded_by_id = {d.id: d for d in rev_ded_rows}
@@ -738,25 +796,14 @@ async def reverse_payroll_run(
             else ClaimStatus.GODKJENT.value
         )
 
-    # Release transferred timesheet periods and entries so approved hours can be
-    # transferred into a corrected payroll run (or rejected for edits).
-    await db.execute(
-        update(TimeEntry)
-        .where(TimeEntry.company_id == company.id, TimeEntry.payroll_run_id == run.id)
-        .values(payroll_run_id=None)
-        .execution_options(synchronize_session="fetch")
-    )
-    await db.execute(
-        update(TimesheetPeriod)
-        .where(
-            TimesheetPeriod.company_id == company.id,
-            TimesheetPeriod.payroll_run_id == run.id,
-        )
-        .values(payroll_run_id=None, status=TimesheetStatus.GODKJENT.value)
-        .execution_options(synchronize_session="fetch")
-    )
+    # Release transferred timesheet periods and entries in canonical
+    # TimesheetPeriod (id ASC) -> TimeEntry (id ASC) lock order so approved
+    # hours can be transferred into a corrected payroll run without AB-BA races.
+    await _release_payroll_run_timesheets(db, company_id=company.id, payroll_run_id=run.id)
 
     # Restore deducted_so_far on any EmployeeDeduction rows touched by this run.
+    # Only re-activate debt-capped deductions that had reached their debt ceiling
+    # (auto-closed by posting) so manually deactivated deductions stay inactive.
     if rev_ded_by_id:
         for ln in run.lines:
             for dl in ln.deduction_lines:
@@ -765,11 +812,13 @@ async def reverse_payroll_run(
                 ded_obj = rev_ded_by_id.get(dl.deduction_id)
                 if ded_obj is None:
                     continue
+                prev_deducted = ded_obj.deducted_so_far
                 ded_obj.deducted_so_far = max(
                     ZERO, quantize_money(ded_obj.deducted_so_far - dl.amount)
                 )
                 if (
                     ded_obj.total_debt_amount is not None
+                    and prev_deducted >= ded_obj.total_debt_amount
                     and ded_obj.deducted_so_far < ded_obj.total_debt_amount
                 ):
                     ded_obj.active = True
@@ -777,104 +826,3 @@ async def reverse_payroll_run(
 
     await db.flush()
     return await get_payroll_run(db, company, run.id)
-
-
-async def get_payslip_pdf(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    payroll_run_id: int,
-    payroll_line_id: int,
-    language: str | None = None,
-) -> tuple[bytes, str]:
-    """Return ``(pdf_bytes, filename)`` for one employee's payslip in a posted run."""
-    from myntos.core.i18n import pick_language
-
-    lang = pick_language(language)
-    run = await get_payroll_run(db, company, payroll_run_id)
-    line = next((ln for ln in run.lines if ln.id == payroll_line_id), None)
-    if line is None:
-        raise PayslipNotFoundError("finner ikke lønnsslippen")
-    if run.status == PayrollRunStatus.UTKAST.value:
-        raise PayrollRunStateError("lønnsslippen genereres når lønnskjøringen er bokført")
-
-    prefix = "payslip" if lang == "en" else "lonnsslipp"
-    filename = f"{prefix}-{run.period}-{line.employee_id}.pdf"
-    if lang != "en" and line.payslip_storage_key:
-        try:
-            return await storage.load(line.payslip_storage_key), filename
-        except ObjectNotFoundError:
-            logger.exception(
-                "Missing archived payslip PDF for company %s line %s; regenerating",
-                company.id,
-                line.id,
-            )
-
-    # Fallback: regenerate deterministically with YTD through run.month (never prints fnr).
-    ytd_map, _ = await _ytd_totals_for_year(db, company, run.year, max_month=run.month)
-    emp_ytd = ytd_map.get(line.employee_id, {})
-    line_taxable_hp = ZERO
-    if line.holiday_pay_payout > ZERO:
-        if (
-            line.holiday_pay_prior_year_part is not None
-            or line.holiday_pay_same_year_part is not None
-        ):
-            line_taxable_hp = quantize_money(line.holiday_pay_same_year_part or ZERO)
-        else:
-            hp_state = await compute_holiday_pay_state(db, company, up_to_year=run.year)
-            line_taxable_hp = hp_state.per_run_line_split.get(
-                (run.id, line.employee_id), (ZERO, ZERO)
-            )[1]
-    voucher_no: str | None = None
-    if run.transaction_pk is not None:
-        voucher_no = await db.scalar(
-            select(Transaction.transaction_id).where(Transaction.id == run.transaction_pk)
-        )
-    pdf_bytes = payslip_pdf.render_payslip_pdf(
-        payslip_pdf.PayslipData(
-            company_name=company.name,
-            company_orgnr=company.orgnr,
-            company_address=_company_address(company),
-            employee_name=line.employee_name,
-            employee_number=line.employee.employee_number if line.employee else None,
-            employee_bank_account=line.employee.bank_account if line.employee else None,
-            fte_percent=line.employment.fte_percent if line.employment else None,
-            period=run.period,
-            payday=run.payday,
-            voucher_number=voucher_no,
-            is_june_settlement=run.is_june_settlement,
-            halv_skatt=run.halv_skatt,
-            skattekort_type=line.skattekort_type,
-            skattekort_tabell=line.skattekort_tabell,
-            skattekort_prosent=line.skattekort_prosent,
-            base_salary=line.base_salary,
-            bonus=line.bonus,
-            other_taxable=line.other_taxable,
-            vacation_deduction=line.vacation_deduction,
-            holiday_pay_payout=line.holiday_pay_payout,
-            taxable_holiday_pay=line_taxable_hp,
-            gross_salary=line.gross_salary,
-            forskuddstrekk=line.forskuddstrekk,
-            extra_forskuddstrekk=line.extra_forskuddstrekk,
-            net_pay=line.net_pay,
-            feriepenger_basis=line.feriepenger_basis,
-            feriepenger_rate=line.feriepenger_rate,
-            feriepenger_accrued=line.feriepenger_accrued,
-            otp_amount=line.otp_amount,
-            ytd_gross=emp_ytd.get("gross", line.gross_salary),
-            ytd_forskuddstrekk=emp_ytd.get("forskuddstrekk", line.forskuddstrekk),
-            ytd_feriepenger_basis=emp_ytd.get("feriepenger_basis", line.feriepenger_basis),
-            ytd_feriepenger_accrued=emp_ytd.get("feriepenger_accrued", line.feriepenger_accrued),
-            variable_lines=_to_payslip_variable_lines(line),
-            travel_tax_free=line.travel_tax_free,
-            travel_taxable=line.travel_taxable,
-            net_deduction=line.net_deduction,
-            taxable_benefits=line.taxable_benefits,
-            garnishment_deduction=line.garnishment_deduction,
-            benefit_lines=_to_payslip_benefit_lines(line),
-            deduction_lines=_to_payslip_deduction_lines(line),
-        ),
-        language=lang,
-    )
-    return pdf_bytes, filename

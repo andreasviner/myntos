@@ -25,7 +25,7 @@ the «Utbytte (AS)» tab on `/laan/` without VAT.
 - Only an **AS** can pay dividends. An **ENK** uses private withdrawals on
   `2060 Privatkonto` instead (see
   [Book an owner outlay or private withdrawal](https://myntos.no/llms/help/payments/book-an-owner-outlay-or-private-withdrawal.md)).
-- Booking or reversing dividends requires «Medlem», «Administrator», or «Eier».
+- Booking or reversing dividends requires «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - Ensure the company has sufficient free equity (`fri egenkapital`) under
   aksjeloven § 8-1 and a signed board proposal / general meeting resolution.
 

@@ -9,34 +9,24 @@ import {
   reverseSupplierCreditNoteApplication,
 } from '../api';
 import type { SupplierInvoiceFx } from '../api_valuta_oppgjor';
-import { clearStatus, setStatus } from '../dom';
-import { isoDate, kroner, osloToday } from '../format';
+import { refreshAfterWrite } from '../async_guards';
+import { clearStatus, createNode as elNode, setStatus } from '../dom';
+import { formatDecimalInput, isoDate, kroner, osloToday } from '../format';
 import { t } from '../i18n';
 import {
   canOffsetCreditNote,
   formatCurrencyAmount,
   matchingOpenInvoicesForCreditNote,
   minDecimalAmount,
+  parsePositiveDecimalAmount,
 } from '../leverandorfaktura';
-import { normalizeNorwegianDecimal } from '../number_parse';
-
-function elNode<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (text !== undefined) el.textContent = text;
-  if (className !== undefined) el.className = className;
-  return el;
-}
 
 export interface CreditNoteApplicationsDeps {
   companyId: number;
   invoice: SupplierInvoiceFx;
-  mayWrite: boolean;
+  mayWrite: () => boolean;
   listStatus: HTMLElement;
-  refreshList: () => Promise<void>;
+  refreshList: (throwOnError?: boolean) => Promise<void>;
 }
 
 /** Render existing credit-note offset applications with inline «Reverser avregning». */
@@ -67,7 +57,7 @@ export function renderCreditNoteApplications(deps: CreditNoteApplicationsDeps): 
 
     li.append(elNode('span', lineText, app.reversed_by_voucher_no ? 'muted' : undefined));
 
-    if (deps.mayWrite && app.reversed_by_voucher_id === null) {
+    if (deps.mayWrite() && app.reversed_by_voucher_id === null) {
       const revBtn = elNode(
         'button',
         t('Reverser avregning', 'Reverse offset'),
@@ -111,8 +101,10 @@ export function renderCreditNoteApplications(deps: CreditNoteApplicationsDeps): 
         revForm.hidden = true;
         clearStatus(revStatus);
       });
+      let revInFlight = false;
       revForm.addEventListener('submit', (event) => {
         event.preventDefault();
+        if (revInFlight || !deps.mayWrite()) return;
         const reason = reasonInput.value.trim();
         if (reason.length < 5) {
           setStatus(
@@ -122,22 +114,24 @@ export function renderCreditNoteApplications(deps: CreditNoteApplicationsDeps): 
           reasonInput.focus();
           return;
         }
+        revInFlight = true;
         confirmBtn.disabled = true;
         clearStatus(revStatus);
         clearStatus(deps.listStatus);
         void reverseSupplierCreditNoteApplication(deps.companyId, app.id, reason)
-          .then(async () => {
-            setStatus(
+          .then(() => {
+            revForm.hidden = true;
+            return refreshAfterWrite(
+              () => deps.refreshList(true),
               deps.listStatus,
               t(
                 `Avregningen mot faktura nr. ${app.supplier_invoice_number} er reversert.`,
                 `Offset against invoice no. ${app.supplier_invoice_number} has been reversed.`,
               ),
-              'ok',
             );
-            await deps.refreshList();
           })
           .catch((error: unknown) => {
+            revInFlight = false;
             confirmBtn.disabled = false;
             setStatus(
               revStatus,
@@ -161,9 +155,10 @@ export function renderCreditNoteApplications(deps: CreditNoteApplicationsDeps): 
 export interface CreditNoteOffsetDeps {
   companyId: number;
   creditNote: SupplierInvoiceFx;
+  mayWrite: () => boolean;
   openInvoices: readonly SupplierInvoiceFx[];
   listStatus: HTMLElement;
-  refreshList: () => Promise<void>;
+  refreshList: (throwOnError?: boolean) => Promise<void>;
 }
 
 /** Build «Avregn mot faktura» button + inline panel for open supplier credit notes. */
@@ -234,16 +229,16 @@ export function createCreditNoteOffsetControl(
   const initialAmt = firstInv
     ? minDecimalAmount(creditNote.outstanding, firstInv.outstanding)
     : creditNote.outstanding;
-  amountInput.value = initialAmt.replace('.', ',');
+  amountInput.value = formatDecimalInput(initialAmt, { minFractionDigitsIfNonInteger: 2 });
   amountInput.required = true;
   amountField.append(elNode('span', t(`Beløp (${ccy})`, `Amount (${ccy})`)), amountInput);
 
   invSelect.addEventListener('change', () => {
     const picked = matchingInvoices.find((i) => String(i.id) === invSelect.value);
     if (picked) {
-      amountInput.value = minDecimalAmount(creditNote.outstanding, picked.outstanding).replace(
-        '.',
-        ',',
+      amountInput.value = formatDecimalInput(
+        minDecimalAmount(creditNote.outstanding, picked.outstanding),
+        { minFractionDigitsIfNonInteger: 2 },
       );
     }
   });
@@ -261,19 +256,22 @@ export function createCreditNoteOffsetControl(
     if (!form.hidden && matchingInvoices.length > 0) invSelect.focus();
   });
 
+  let offsetInFlight = false;
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const cleaned = normalizeNorwegianDecimal(amountInput.value, { decimals: 2 });
-    if (!invSelect.value || !dateInput.value || !cleaned) {
+    if (offsetInFlight || !deps.mayWrite()) return;
+    const cleaned = parsePositiveDecimalAmount(amountInput.value, { decimals: 2 });
+    if (!invSelect.value || !dateInput.value || cleaned === null) {
       setStatus(
         offsetStatus,
         t(
-          'Velg faktura og oppgi både dato og beløp.',
-          'Select an invoice and enter both date and amount.',
+          'Velg faktura og oppgi gyldig dato og beløp over 0.',
+          'Select an invoice and enter a valid date and amount greater than 0.',
         ),
       );
       return;
     }
+    offsetInFlight = true;
     submitBtn.disabled = true;
     clearStatus(offsetStatus);
     clearStatus(deps.listStatus);
@@ -282,18 +280,19 @@ export function createCreditNoteOffsetControl(
       applied_amount: cleaned,
       applied_date: dateInput.value,
     })
-      .then(async (res) => {
-        setStatus(
+      .then((res) => {
+        form.hidden = true;
+        return refreshAfterWrite(
+          () => deps.refreshList(true),
           deps.listStatus,
           t(
             `Kreditnota nr. ${creditNote.invoice_number} er avregnet mot faktura nr. ${res.application.supplier_invoice_number} (bilag ${res.application.voucher_no}).`,
             `Credit note no. ${creditNote.invoice_number} offset against invoice no. ${res.application.supplier_invoice_number} (voucher ${res.application.voucher_no}).`,
           ),
-          'ok',
         );
-        await deps.refreshList();
       })
       .catch((error: unknown) => {
+        offsetInFlight = false;
         submitBtn.disabled = false;
         setStatus(
           offsetStatus,

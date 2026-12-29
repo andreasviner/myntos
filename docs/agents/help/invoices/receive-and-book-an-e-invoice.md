@@ -32,7 +32,7 @@ original received EHF XML unchanged under bokføringsloven § 13.
 - Peppol receiving turned on for the company under «Innstillinger for
   selskapet» → «E-faktura» → «Slå på mottak av e-faktura»:
   [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md).
-- The role «Medlem», «Administrator» or «Eier» to book, dismiss or reopen an
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to book, dismiss or reopen an
   invoice. A «Leser» can view and download PDF and XML.
 
 ## Steps

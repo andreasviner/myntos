@@ -427,7 +427,9 @@ async def list_altinn_dialoger(
         company_id=company.id,
         tilgjengelig=result.tilgjengelig,
         status=result.status,
-        status_melding=result.status_melding,
+        status_melding=(
+            localize_text(result.status_melding) if result.status_melding is not None else None
+        ),
         systembruker_godkjent=result.systembruker_godkjent,
         altinn_innboks_url=result.altinn_innboks_url,
         items=[_summary_out(item) for item in result.items],

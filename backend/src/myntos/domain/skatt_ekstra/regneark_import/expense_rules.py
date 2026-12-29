@@ -20,6 +20,14 @@ from myntos.domain.skatt_ekstra.regneark_import.constants import (
     _UNPAID_TOKENS,
 )
 
+_DEDUCTIBLE_TO_NONDEDUCTIBLE_REVERSE_CHARGE: dict[str, str] = {
+    "81": "82",
+    "83": "84",
+    "86": "87",
+    "88": "89",
+    "91": "92",
+}
+
 
 def _available_expense_types(company: Company) -> list[CashFlowType]:
     """Outgoing non-refund purchase/expense categories available to ``company``."""
@@ -65,9 +73,11 @@ def _resolve_expense_category(
     acct_match = _FOUR_DIGIT_ACCOUNT_RE.match(cleaned)
     if acct_match is not None:
         acct_no = acct_match.group(1)
-        if acct_no in by_account:
-            return by_account[acct_no], None, None
         account = company_accounts.get(acct_no)
+        if acct_no in by_account:
+            if account is not None and not account.is_active:
+                return fallback, None, f"konto {acct_no} er deaktivert i kontoplanen"
+            return by_account[acct_no], None, None
         if account is None:
             return fallback, None, f"konto {acct_no} finnes ikke i selskapets kontoplan"
         if not account.is_active:
@@ -171,12 +181,24 @@ def _normalize_input_vat_code(
         if inferred_from_amounts is not None:
             if inferred_from_amounts == ZERO:
                 return NO_VAT_CODE, None
-            if Decimal("0.22") <= inferred_from_amounts <= Decimal("0.28"):
+            # Tight statutory Norwegian VAT ratio bands (+/-0.5 pp around 25 %,
+            # 15 %, 12 %, 11.11 %). Unmatched positive VAT ratios (such as mixed
+            # receipts or partial-VAT bills) must NEVER fall through to 25 % "1"
+            # (Rule 12: refuse instead of silently claiming up to 4.2x printed VAT).
+            if Decimal("0.245") <= inferred_from_amounts <= Decimal("0.255"):
                 return "1", None
-            if Decimal("0.135") <= inferred_from_amounts <= Decimal("0.165"):
+            if Decimal("0.145") <= inferred_from_amounts <= Decimal("0.155"):
                 return "11", None
-            if Decimal("0.10") <= inferred_from_amounts <= Decimal("0.134"):
+            if Decimal("0.116") <= inferred_from_amounts <= Decimal("0.124"):
                 return "13", None
+            if Decimal("0.107") <= inferred_from_amounts <= Decimal("0.115"):
+                return "12", None
+            return (
+                None,
+                "oppgitt mva-beløp stemmer ikke med en gyldig norsk mva-sats "
+                "(25 %, 15 %, 12 % eller 11,11 %); oppgi mva-kode eksplisitt "
+                "(eller 0 hvis uten fradrag)",
+            )
         return vatstatus.default_tax_code(entry_type.default_tax_code, True), None
 
     mapped = _map_explicit_input_vat_code(raw_vat)
@@ -186,6 +208,19 @@ def _normalize_input_vat_code(
     if not registered:
         allowed = vatstatus.allowed_tax_codes_on(company, expense_date)
         if allowed is not None and mapped not in allowed:
+            non_deductible = _DEDUCTIBLE_TO_NONDEDUCTIBLE_REVERSE_CHARGE.get(mapped)
+            if non_deductible is not None:
+                # Rule 12: never silently downgrade reverse-charge VAT (81/83/86/88/91)
+                # to code 0 for an unregistered buyer; doing so wipes out statutory
+                # output VAT owed under omvendt avgiftsplikt (mval § 3-30 / § 11-3).
+                if non_deductible not in allowed:
+                    return None, vatstatus.code_refusal_reason(company, mapped, expense_date)
+                return (
+                    None,
+                    f"selskapet var ikke mva-registrert {expense_date.isoformat()} og har ikke "
+                    f"fradragsrett for omvendt avgiftsplikt (mva-kode {mapped}); "
+                    f"bruk kode {non_deductible} uten fradragsrett",
+                )
             return NO_VAT_CODE, None
     return mapped, None
 

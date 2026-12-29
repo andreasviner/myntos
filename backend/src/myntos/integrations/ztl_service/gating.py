@@ -139,7 +139,11 @@ def _normalise_billing_email(raw: str | None) -> str | None:
     cleaned = raw.strip()
     if not cleaned:
         return None
-    if len(cleaned) > 320 or any(ch.isspace() for ch in cleaned) or "@" not in cleaned:
+    if (
+        len(cleaned) > 320
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
+        or "@" not in cleaned
+    ):
         raise InvalidOpenBankingRequestError("Ugyldig e-postadresse for fakturering.")
     local, _, domain = cleaned.partition("@")
     if (
@@ -283,15 +287,22 @@ async def accept_payment_fee_agreement(
     require_non_test_company(company, feature="PSD2-betalinger via bankkobling")
     settings = get_settings()
     ref_now = as_utc(now or utc_now())
-    agreement = await db.scalar(
-        select(BankPaymentFeeAgreement).where(BankPaymentFeeAgreement.company_id == company.id)
+    stmt = (
+        select(BankPaymentFeeAgreement)
+        .where(BankPaymentFeeAgreement.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    agreement = await db.scalar(stmt)
     if agreement is None:
-        agreement = BankPaymentFeeAgreement(
-            company_id=company.id,
-            created_at=ref_now,
-        )
-        db.add(agreement)
+        try:
+            async with db.begin_nested():
+                db.add(BankPaymentFeeAgreement(company_id=company.id, created_at=ref_now))
+                await db.flush()
+        except IntegrityError:
+            pass
+        agreement = await db.scalar(stmt)
+        assert agreement is not None  # noqa: S101
 
     agreement.accepted = True
     agreement.accepted_at = ref_now
@@ -326,7 +337,10 @@ async def revoke_payment_fee_agreement(
     """Revoke the company's PSD2 payment fee agreement (blocks future outgoing payments)."""
     ref_now = as_utc(now or utc_now())
     agreement = await db.scalar(
-        select(BankPaymentFeeAgreement).where(BankPaymentFeeAgreement.company_id == company.id)
+        select(BankPaymentFeeAgreement)
+        .where(BankPaymentFeeAgreement.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if agreement is not None:
         agreement.accepted = False

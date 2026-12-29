@@ -55,8 +55,11 @@ from myntos.api.v1.saft_innlesing_schemas import (
 from myntos.api.v1.saft_innlesing_schemas import UploadFields as _UploadFields
 from myntos.core.error_messages_en import localize_text
 from myntos.core.i18n import current_language
-from myntos.db.session import get_session_factory
+from myntos.db.session import get_session_factory, release_db_before_io, run_uninterruptible
 from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.models import CompanyMembership
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Company
 from myntos.saft import formats, intake, jobs
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.models import (
@@ -68,6 +71,7 @@ from myntos.saft.models import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["saft"])
+_MAX_PG_INT32 = 2_147_483_647
 
 
 def get_import_sessions() -> jobs.Sessions:
@@ -401,8 +405,55 @@ async def upload_files(
             software_hint=software_hint,
             fra_aar=fields.fra_aar,
         )
-    try:
-        job = await jobs.create(
+    committed = False
+
+    async def _commit_job() -> tuple[SaftImport, ImportResponse]:
+        nonlocal committed
+        # Serialize concurrent uploads per company, re-verify open company and
+        # live membership role after multi-GB upload, and re-check quota atomically.
+        locked = await db.scalar(
+            select(Company.id)
+            .where(Company.id == context.company.id, Company.closed_at.is_(None))
+            .with_for_update()
+        )
+        if locked is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        live_role = await db.scalar(
+            select(CompanyMembership.role).where(
+                CompanyMembership.company_id == context.company.id,
+                CompanyMembership.user_id == user.id,
+            )
+        )
+        if live_role is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        require_permission(
+            live_role,
+            Permission.LEDGER_WRITE if purpose is ImportPurpose.IMPORT else Permission.LEDGER_READ,
+        )
+        current_active = (
+            await db.scalar(
+                select(func.count())
+                .select_from(SaftImport)
+                .where(
+                    SaftImport.company_id == context.company.id,
+                    SaftImport.purpose == purpose.value,
+                    SaftImport.status.in_(
+                        (ImportStatus.READING, ImportStatus.READY, ImportStatus.POSTING)
+                    ),
+                )
+            )
+            or 0
+        )
+        limit = 10 if purpose is ImportPurpose.IMPORT else 5
+        if current_active >= limit:
+            raise InvalidSaftFileError(
+                "selskapet har allerede 10 aktive eller upostede importer. "
+                "Slett eller fullfør en eksisterende import før du laster opp en ny."
+                if purpose is ImportPurpose.IMPORT
+                else "selskapet har allerede 5 aktive sammenligninger. "
+                "Slett en eksisterende sammenligning før du laster opp en ny."
+            )
+        created = await jobs.create(
             db,
             company=context.company,
             purpose=purpose,
@@ -412,18 +463,31 @@ async def upload_files(
             user_id=user.id,
             key_id=context.agent_key.id if context.agent_key is not None else None,
         )
-        # Build the response before committing and closing so ``_response``
-        # does not open a fresh transaction that sits idle while
-        # ``BackgroundTasks`` runs ``jobs.read`` ahead of ``get_session``
-        # teardown.
-        response = await _response(db, context, job)
-        # Committed before the answer, so the work below finds the row it reads.
+        resp = await _response(db, context, created)
         await db.commit()
+        committed = True
+        background.add_task(jobs.read, sessions, working, created.id)
         await db.close()
-    except Exception:
-        await jobs.forget(working, [file.key for file in kept])
+        return created, resp
+
+    try:
+        _, response = await run_uninterruptible(_commit_job())
+    except BaseException:
+        if not committed:
+
+            async def _cleanup() -> None:
+                try:
+                    if db.in_transaction() and not db.in_nested_transaction():
+                        await db.rollback()
+                except Exception:
+                    logger.warning(
+                        "Failed to roll back DB transaction during SAF-T upload abort",
+                        exc_info=True,
+                    )
+                await jobs.forget(working, [file.key for file in kept])
+
+            await run_uninterruptible(_cleanup())
         raise
-    background.add_task(jobs.read, sessions, working, job.id)
     return response
 
 
@@ -524,9 +588,13 @@ async def update_import_account_mappings(
         ],
     )
     response = await _response(db, context, job)
-    await db.commit()
-    await db.close()
-    background.add_task(jobs.read, sessions, working, job.id)
+
+    async def _commit_and_schedule() -> None:
+        await db.commit()
+        background.add_task(jobs.read, sessions, working, job.id)
+        await db.close()
+
+    await run_uninterruptible(_commit_and_schedule())
     return response
 
 
@@ -587,9 +655,13 @@ async def post_import(
         may_chart=has_permission(context.membership.role, Permission.LEDGER_CHART),
     )
     response = await _response(db, context, job)
-    await db.commit()
-    await db.close()
-    background.add_task(jobs.post, sessions, working, job.id, storage)
+
+    async def _commit_and_schedule() -> None:
+        await db.commit()
+        background.add_task(jobs.post, sessions, working, job.id, storage)
+        await db.close()
+
+    await run_uninterruptible(_commit_and_schedule())
     return response
 
 
@@ -627,7 +699,7 @@ async def list_imported_documents(
     context: CurrentCompany,
     db: DbSession,
     sok: Annotated[str | None, Query(max_length=200)] = None,
-    fra: Annotated[int, Query(ge=0)] = 0,
+    fra: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> ImportedDocumentPageResponse:
     """The documents kept from the previous program's export, in the order of their paths.
 
@@ -648,6 +720,10 @@ async def list_imported_documents(
     archive: nothing here is changed or deleted. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if sok and "\x00" in sok:
+        return ImportedDocumentPageResponse(
+            company_id=context.company.id, total_count=0, offset=fra, documents=[]
+        )
     where = [ImportedDocument.company_id == context.company.id]
     if sok and sok.strip():
         where.append(ImportedDocument.path.icontains(sok.strip(), autoescape=True))
@@ -698,6 +774,8 @@ async def download_imported_document(
     a scripting surface there is no reason to open. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if document_id < 1 or document_id > _MAX_PG_INT32:
+        raise jobs.ImportedDocumentNotFoundError("finner ikke dokumentet")
     document = await db.scalar(
         select(ImportedDocument).where(
             ImportedDocument.id == document_id,
@@ -706,6 +784,7 @@ async def download_imported_document(
     )
     if document is None:
         raise jobs.ImportedDocumentNotFoundError("finner ikke dokumentet")
+    await release_db_before_io(db)
     content = await storage.load(document.storage_key)
     return file_response(
         content,

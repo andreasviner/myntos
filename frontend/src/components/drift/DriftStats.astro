@@ -1,0 +1,141 @@
+---
+/* Samlet nøkkeltall- og statistikkseksjon for /drift/. Drives av stats_controller.ts. */
+---
+
+<section class="block block-first" aria-labelledby="stats-title">
+  <div class="block-head">
+    <h2 id="stats-title">Statistikk <span class="tally" id="stats-when"></span></h2>
+  </div>
+  <p class="card-hint">
+    Samlede tall for hele installasjonen. Ingen selskapsnavn, organisasjonsnumre eller personer.
+  </p>
+  <p class="status" id="stats-status" hidden></p>
+
+  <div id="stats-body" hidden>
+    <div class="grid stats">
+      <div class="card stat">
+        <p class="stat-label">Selskaper</p>
+        <p class="stat-value" id="stat-companies"></p>
+        <p class="stat-note" id="stat-companies-note"></p>
+      </div>
+      <div class="card stat">
+        <p class="stat-label">Fakturaer utstedt</p>
+        <p class="stat-value" id="stat-invoices"></p>
+        <p class="stat-note" id="stat-invoices-note"></p>
+      </div>
+      <div class="card stat">
+        <p class="stat-label">EHF sendt</p>
+        <p class="stat-value" id="stat-ehf-sent"></p>
+        <p class="stat-note" id="stat-ehf-sent-note"></p>
+      </div>
+      <div class="card stat">
+        <p class="stat-label">EHF mottatt</p>
+        <p class="stat-value" id="stat-ehf-received"></p>
+        <p class="stat-note" id="stat-ehf-received-note"></p>
+      </div>
+    </div>
+
+    <div class="card detail-card companies-chart-card">
+      <div class="detail-head companies-chart-head">
+        <div class="companies-chart-title">
+          <h3 class="card-title">Selskaper over tid</h3>
+          <span class="tally" id="stat-companies-growth"></span>
+        </div>
+        <div class="companies-chart-controls">
+          <label class="filter">
+            <span>Visning</span>
+            <select id="companies-chart-mode">
+              <option value="total" selected>Totalt</option>
+              <option value="new">Nye</option>
+            </select>
+          </label>
+          <label class="filter">
+            <span>Periode</span>
+            <select id="companies-chart-range">
+              <option value="all" selected>Hele perioden</option>
+              <option value="90">Siste 90 dager</option>
+              <option value="30">Siste 30 dager</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="companies-chart-slot" id="stat-companies-chart"></div>
+    </div>
+
+    <div class="stats-detail">
+      <div class="card detail-card" data-ki-only>
+        <div class="detail-head">
+          <h3 class="card-title">KI-planer</h3>
+          <span class="tally" id="stat-paid-summary"></span>
+        </div>
+        <ul class="tiers" id="stat-tiers"></ul>
+      </div>
+
+      <div class="card detail-card">
+        <h3 class="card-title">Regnskap og innleveringer</h3>
+        <dl class="facts" id="stat-activity"></dl>
+      </div>
+    </div>
+
+    {/* Samlede nøkkeltall for Open Banking (PSD2 / ZTL) på tvers av installasjonen.
+        Kun antall og oppsettstatus: ingen orgnr, kontonumre, navn eller beløp. */}
+    <div class="card detail-card open-banking-card" id="stat-open-banking-card" hidden>
+      <div class="detail-head">
+        <h3 class="card-title">Bankkobling (PSD2)</h3>
+        <span class="tally" id="stat-open-banking-summary"></span>
+      </div>
+      <dl class="facts" id="stat-open-banking-facts"></dl>
+    </div>
+
+    {/* Aktive brukere fordelt på innloggingsmetode og Altinn-bekreftelse. */}
+    <div class="card detail-card login-methods-card">
+      <div class="detail-head">
+        <h3 class="card-title">Innloggingsmetoder</h3>
+        <span class="tally" id="stat-login-summary"></span>
+      </div>
+      <p class="card-hint">
+        Aktive brukere etter innloggingsmetode. Bekreftet i Altinn betyr medlemskap i minst ett
+        aktivt selskap bekreftet i Altinn.
+      </p>
+      <div class="table-scroll login-table-wrap">
+        <table class="data login-methods-table">
+          <thead>
+            <tr>
+              <th>Metode</th>
+              <th class="num">Bekreftet i Altinn</th>
+              <th class="num">Ubekreftet</th>
+              <th class="num">Totalt</th>
+              <th class="num">Andel bekreftet</th>
+            </tr>
+          </thead>
+          <tbody id="stat-login-methods"></tbody>
+          <tfoot id="stat-login-methods-total"></tfoot>
+        </table>
+      </div>
+      <p class="card-hint login-methods-note" id="stat-login-note" hidden></p>
+    </div>
+
+    {/* Samlede nøkkeltall for KI-analyse på tvers av installasjonen (WP8).
+        Ingen selskapsnavn, orgnr, prompter eller kronebeløp. */}
+    <div class="card detail-card ki-analyse-card" data-ki-only>
+      <div class="detail-head">
+        <h3 class="card-title">KI-analyse</h3>
+        <span class="tally" id="stat-ki-summary"></span>
+      </div>
+      <div class="table-scroll ki-table-wrap">
+        <table class="data ki-windows-table">
+          <thead>
+            <tr>
+              <th>Vindu</th>
+              <th class="num">Kjøringer</th>
+              <th>Type</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="stat-ki-windows"></tbody>
+        </table>
+      </div>
+      <dl class="facts" id="stat-ki-facts"></dl>
+    </div>
+  </div>
+</section>

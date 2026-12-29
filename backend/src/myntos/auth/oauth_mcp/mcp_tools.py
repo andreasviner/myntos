@@ -349,6 +349,7 @@ _RAW_ACCOUNTING_MCP_TOOLS: Final[list[dict[str, Any]]] = [
                 "lines": {
                     "type": "array",
                     "minItems": 1,
+                    "maxItems": 500,
                     "items": {
                         "type": "object",
                         "properties": {
@@ -652,11 +653,19 @@ EMPLOYEE_MCP_TOOLS: Final[list[dict[str, Any]]] = [
 ]
 
 
+_ACCOUNTING_WRITE_TOOL_NAMES: frozenset[str] = frozenset(
+    {"create_invoice_draft", "upload_to_mottak"}
+)
+
+
 def _tools_for_role(role: Any) -> list[dict[str, Any]]:
     """Return only the MCP tools the caller's role is actually permitted to use."""
     tools: list[dict[str, Any]] = []
     if has_permission(role, Permission.LEDGER_READ):
-        tools.extend(ACCOUNTING_MCP_TOOLS)
+        can_write = has_permission(role, Permission.LEDGER_WRITE)
+        for tool in ACCOUNTING_MCP_TOOLS:
+            if can_write or tool["name"] not in _ACCOUNTING_WRITE_TOOL_NAMES:
+                tools.append(tool)
     employee_perm_by_tool: dict[str, Permission] = {
         "list_my_projects": Permission.TIME_SELF_READ,
         "get_my_week": Permission.TIME_SELF_READ,

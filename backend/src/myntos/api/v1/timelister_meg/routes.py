@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Response, status
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.api.files import file_response
+from myntos.core.error_messages_en import localize_list
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import self_service
 from myntos.domain.timer import service as timer_service
@@ -106,10 +107,6 @@ async def get_my_week(
     weekly = await self_service.get_self_weekly_timesheet(
         db, company=context.company, user=user, week_date=dato
     )
-    locked_period = weekly.period is not None and weekly.period.period.status in (
-        "godkjent",
-        "overfort_lonn",
-    )
     return SelfWeeklyTimesheetResponse(
         company_id=weekly.company_id,
         display_name=weekly.display_name,
@@ -131,7 +128,7 @@ async def get_my_week(
         week_flex_delta_hours=weekly.week_flex_delta_hours,
         flexitime_opening_hours=weekly.flexitime_opening_hours,
         flexitime_balance_hours=weekly.flexitime_balance_hours,
-        warnings=list(weekly.warnings),
+        warnings=localize_list(weekly.warnings),
         period=_self_period(weekly.period) if weekly.period is not None else None,
         days=[
             SelfWeeklyDayResponse(
@@ -151,7 +148,9 @@ async def get_my_week(
                 flex_delta_hours=d.flex_delta_hours,
                 entries=[
                     _self_entry(e).model_copy(
-                        update={"locked": _self_entry(e).locked or locked_period}
+                        update={
+                            "locked": _self_entry(e).locked or (e.worked_on in weekly.locked_dates)
+                        }
                     )
                     for e in d.entries
                 ],
@@ -372,10 +371,6 @@ async def get_my_clock(
         user=user,
         employee_id=own_emp.id if own_emp is not None else None,
     )
-    if clock is None and own_emp is not None:
-        clock = await timelister_service.get_active_clock(
-            db, company=context.company, user=user, employee_id=None
-        )
     return SelfActiveClockStatusResponse(
         company_id=context.company.id,
         clock=_self_clock(clock) if clock is not None else None,

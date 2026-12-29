@@ -9,6 +9,8 @@
 
 import { normaliseAmount } from './amount';
 import { formatDecimalInput, formatPriceInput } from './format';
+import { isEnglish } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
 import type {
   Product,
   QuoteKind,
@@ -80,9 +82,19 @@ function roundHalfAwayFromZero(numerator: bigint, denominator: bigint): bigint {
   return negative ? -rounded : rounded;
 }
 
-/** Parse a Norwegian or English decimal string into a scaled BigInt, or null if invalid. */
-function parseScaled(raw: string, decimals: number): bigint | null {
-  const cleaned = normaliseAmount(raw, decimals);
+/**
+ * Parse an already-canonical dot-decimal string (from the API or `normaliseAmount`)
+ * into a scaled BigInt without re-applying Norwegian thousands-dot grouping
+ * (so 3-decimal strings like `"1.500"` or `"25.000"` are never multiplied by 1000).
+ */
+function parseCanonicalScaled(raw: string, decimals: number): bigint | null {
+  const cleaned = parseNorwegianAmount(raw, {
+    decimals,
+    emptyAsZero: false,
+    allowThousandsDot: false,
+    stripCurrency: false,
+    locale: 'en',
+  });
   if (cleaned === null) return null;
   const negative = cleaned.startsWith('-');
   const unsigned = negative ? cleaned.slice(1) : cleaned;
@@ -91,6 +103,13 @@ function parseScaled(raw: string, decimals: number): bigint | null {
   const scale = 10n ** BigInt(decimals);
   const value = BigInt(whole) * scale + BigInt(padded || '0');
   return negative ? -value : value;
+}
+
+/** Parse a user-typed Norwegian or English decimal string into a scaled BigInt, or null if invalid. */
+function parseScaled(raw: string, decimals: number): bigint | null {
+  const cleaned = normaliseAmount(raw, decimals);
+  if (cleaned === null) return null;
+  return parseCanonicalScaled(cleaned, decimals);
 }
 
 /** Format whole øre BigInt as a fixed 2-decimal API string (e.g. "1250.00"). */
@@ -192,7 +211,7 @@ export function computeQuoteTotals(
 ): ComputedQuoteTotals {
   const rateByCode = new Map<string, bigint>();
   for (const opt of taxOptions) {
-    const parsed = parseScaled(opt.rate_percent, 4);
+    const parsed = parseCanonicalScaled(opt.rate_percent, 4);
     if (parsed !== null && parsed >= 0n) {
       rateByCode.set(opt.tax_code, parsed);
     }
@@ -227,7 +246,9 @@ export function computeQuoteTotals(
 
     const category = vatCategoryForCode(line.tax_code);
     const rawRate =
-      rateByCode.get(line.tax_code) ?? parseScaled(defaultRatePercentForCode(line.tax_code), 4) ?? 0n;
+      rateByCode.get(line.tax_code) ??
+      parseCanonicalScaled(defaultRatePercentForCode(line.tax_code), 4) ??
+      0n;
     const rateScaled = category === 'S' ? rawRate : 0n;
     const key = `${category}|${rateScaled.toString().padStart(10, '0')}`;
     const existing = bucketMap.get(key);
@@ -299,7 +320,17 @@ export function addDaysIso(isoDateStr: string, days: number): string {
   const year = parts[0];
   const month = parts[1];
   const day = parts[2];
-  if (year === undefined || month === undefined || day === undefined) return isoDateStr;
+  if (
+    year === undefined ||
+    month === undefined ||
+    day === undefined ||
+    !Number.isFinite(year) ||
+    !Number.isFinite(month) ||
+    !Number.isFinite(day) ||
+    !Number.isFinite(days)
+  ) {
+    return isoDateStr;
+  }
   const dt = new Date(Date.UTC(year, month - 1, day + days));
   const y = dt.getUTCFullYear().toString().padStart(4, '0');
   const m = (dt.getUTCMonth() + 1).toString().padStart(2, '0');
@@ -322,7 +353,10 @@ export function formatQuoteTaxOptionLabel(option: SalesTaxOption): string {
   const rateText = formatDecimalInput(option.rate_percent);
   const label = option.label.trim();
   if (!label) return `${option.tax_code}: ${rateText} %`;
-  if (label.includes('%')) return `${option.tax_code}: ${label.replace('.', ',')}`;
+  if (label.includes('%')) {
+    const localized = isEnglish() ? label.replace(',', '.') : label.replace('.', ',');
+    return `${option.tax_code}: ${localized}`;
+  }
   return `${option.tax_code}: ${rateText} % – ${label}`;
 }
 
@@ -373,6 +407,24 @@ export function productToQuoteLine(product: Product, vatRegistered = true): Edit
   };
 }
 
+/** Normalise a document percentage discount (0..100 inclusive) in exact scaled BigInt, or null if invalid. */
+export function parseDocumentDiscountPercent(raw: string): string | null {
+  const cleaned = normaliseAmount(raw.trim() || '0', 4);
+  if (cleaned === null || cleaned.startsWith('-')) return null;
+  const scaled = parseCanonicalScaled(cleaned, 4);
+  if (scaled === null || scaled < 0n || scaled > HUNDRED_PCT_SCALED) return null;
+  return cleaned;
+}
+
+/** Normalise a non-negative document discount amount in NOK excl. VAT (2 decimals), or null if invalid. */
+export function parseDocumentDiscountAmount(raw: string): string | null {
+  const cleaned = normaliseAmount(raw.trim() || '0', 2);
+  if (cleaned === null || cleaned.startsWith('-')) return null;
+  const scaled = parseCanonicalScaled(cleaned, 2);
+  if (scaled === null || scaled < 0n) return null;
+  return cleaned;
+}
+
 /** Build an API line payload from an editable quote line, returning null if invalid. */
 export function toQuoteLinePayload(line: EditableQuoteLine): QuoteLinePayload | null {
   const description = line.description.trim();
@@ -382,7 +434,21 @@ export function toQuoteLinePayload(line: EditableQuoteLine): QuoteLinePayload | 
   const price = normaliseAmount(line.unit_price, 4);
   const disc = normaliseAmount(line.discount_percent || '0', 4);
   if (!description || !taxCode || qty === null || price === null || disc === null) return null;
-  if (qty.startsWith('-') || qty === '0' || price.startsWith('-') || disc.startsWith('-')) {
+  if (qty.startsWith('-') || price.startsWith('-') || disc.startsWith('-')) {
+    return null;
+  }
+  const qtyScaled = parseCanonicalScaled(qty, 6);
+  const priceScaled = parseCanonicalScaled(price, 4);
+  const discScaled = parseCanonicalScaled(disc, 4);
+  if (
+    qtyScaled === null ||
+    qtyScaled <= 0n ||
+    priceScaled === null ||
+    priceScaled < 0n ||
+    discScaled === null ||
+    discScaled < 0n ||
+    discScaled > HUNDRED_PCT_SCALED
+  ) {
     return null;
   }
   return {
@@ -397,9 +463,9 @@ export function toQuoteLinePayload(line: EditableQuoteLine): QuoteLinePayload | 
   };
 }
 
-/** Whether a quote can still be edited (everything except invoiced quotes). */
+/** Whether a quote can still be edited (refused by backend once accepted or invoiced). */
 export function canEditQuote(quote: Pick<QuoteResponse, 'status'>): boolean {
-  return quote.status !== 'fakturert';
+  return quote.status !== 'fakturert' && quote.status !== 'akseptert';
 }
 
 /** Whether a quote can be deleted (drafts only). */

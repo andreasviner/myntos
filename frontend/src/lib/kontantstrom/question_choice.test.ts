@@ -6,6 +6,7 @@ import type {
   SuggestionOption,
   SuggestionQuestion,
 } from '../api';
+import { toOreBigInt } from './bulk_import_summary';
 import { createFileDuplicates, hasActiveAddPagesPrompt } from './duplicates';
 import { applyQuestionChoice, shouldKeepDescription } from './question_choice';
 import type { KontantstromContext, LineValues } from './state';
@@ -1108,5 +1109,143 @@ describe('1-tap add_pages missing-page flow', () => {
     }
     expect(ctx.chosen).toEqual([page1, page2, page3]);
     expect(readDocuments).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels an in-flight AI read when clearing or removing the last file even if legacy reading bar is hidden', () => {
+    const cancelReading = vi.fn();
+    const dropFiles = { hidden: true, children: [], replaceChildren: vi.fn() };
+    const ctx = {
+      company: { id: 1 },
+      fileInput: { value: '', addEventListener: vi.fn() },
+      cameraInput: { value: '', addEventListener: vi.fn() },
+      dropzone: { dataset: {}, addEventListener: vi.fn() },
+      dropFiles,
+      dropMore: { hidden: true },
+      dupWarning: { hidden: true },
+      dupWarningTitle: { textContent: '' },
+      dupWarningList: { replaceChildren: vi.fn() },
+      warningList: { dataset: {} },
+      reading: { hidden: true },
+      aiFillBusy: true,
+      reads: 3,
+      submit: { disabled: true },
+      form: { querySelector: () => null },
+      touched: new Set<string>(),
+      byAnswer: new Set<string>(),
+      skipped: new Set<string>(),
+      answers: [],
+      chosen: [new File(['pdf'], 'dup.pdf', { type: 'application/pdf' })],
+      fileDigests: new WeakMap<File, string | null>(),
+      duplicateCheckSeq: 0,
+      duplicateMatches: [],
+      duplicateGroups: [],
+      readingId: 'r1',
+      directionConfirmed: false,
+      pendingAddPagesReread: false,
+      written: '',
+      readWith: '',
+      userPromptText: '',
+      ownDescription: false,
+      lastSuggestion: null,
+      lastWarnedReadingKey: null,
+      splitByAnswer: false,
+      actions: {
+        cancelReading,
+        hidePostedReceipt: vi.fn(),
+        hideDirectionConfirm: vi.fn(),
+        syncAiFillButton: vi.fn(),
+        refreshCompactCard: vi.fn(),
+        revealFields: vi.fn(),
+        readDocuments: vi.fn(),
+        clearMarks: vi.fn(),
+        setPartyText: vi.fn(),
+        dropQuestions: vi.fn(),
+        describing: vi.fn(),
+      },
+    } as unknown as KontantstromContext;
+
+    vi.stubGlobal('document', {
+      querySelector: (sel: string) => {
+        if (sel === '#dropzone .dropzone-cta') return { hidden: false };
+        if (sel === '#file-clear') return { addEventListener: vi.fn() };
+        return null;
+      },
+      createElement: () => ({
+        className: '',
+        textContent: '',
+        dataset: {},
+        type: '',
+        append: vi.fn(),
+        addEventListener: vi.fn(),
+      }),
+    });
+
+    const controller = createFileDuplicates(ctx);
+    controller.clearFile();
+    expect(cancelReading).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to blank taxSelect when a 1-tap choice names an unavailable tax_code and syncs rent prompt on valid tax_code', () => {
+    const syncRentVatPrompt = vi.fn();
+    const syncPartialVatVisibility = vi.fn();
+    const taxSelect = makeSelect(['0', '1'], '0');
+    const ctx = {
+      answers: [],
+      splitting: false,
+      splitByAnswer: false,
+      typeSelect: makeSelect(['husleie'], 'husleie'),
+      taxSelect,
+      accountSelect: makeSelect(['6300'], '6300'),
+      touched: new Set<string>(),
+      byAnswer: new Set<string>(),
+      unsent: false,
+      catalogue: CATALOGUE,
+      form: { querySelector: () => null },
+      actions: {
+        applyType: vi.fn(),
+        markField: vi.fn(),
+        syncPartialVatVisibility,
+        syncRentVatPrompt,
+        openSplit: vi.fn(),
+        closeSplit: vi.fn(),
+        fillTypes: vi.fn(),
+        fillParties: vi.fn(),
+        syncFormLabels: vi.fn(),
+      },
+    };
+    const question: SuggestionQuestion = {
+      key: 'rent_vat',
+      field: 'tax_code',
+      text: 'Er det MVA på fakturaen?',
+      asked_by_model: false,
+      options: [],
+    };
+    const unavailable: SuggestionOption = {
+      label: 'Kode 86',
+      type_code: null,
+      tax_code: '86',
+      split: false,
+    };
+    applyQuestionChoice({ ctx: ctx as never, advance: vi.fn() }, question, unavailable);
+    expect(taxSelect.value).toBe('0');
+    expect(syncRentVatPrompt).not.toHaveBeenCalled();
+
+    const valid: SuggestionOption = {
+      label: '25 % MVA',
+      type_code: null,
+      tax_code: '1',
+      split: false,
+    };
+    applyQuestionChoice({ ctx: ctx as never, advance: vi.fn() }, question, valid);
+    expect(taxSelect.value).toBe('1');
+    expect(syncPartialVatVisibility).toHaveBeenCalledTimes(1);
+    expect(syncRentVatPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('computes exact BigInt øre in bulk import summary without float rounding drift', () => {
+    expect(toOreBigInt('0.10') + toOreBigInt('0.20')).toBe(30n);
+    expect(toOreBigInt('1250.50')).toBe(125050n);
+    expect(toOreBigInt('-0.00')).toBe(0n);
+    expect(toOreBigInt(null)).toBe(0n);
   });
 });

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.xml_safe import local_name
 from myntos.domain.bank import camt
 from myntos.domain.bank.errors import InvalidBankStatementError, InvalidOcrFileError
 from myntos.domain.bank.payment_models import OcrFileFormat
@@ -19,6 +19,10 @@ from myntos.domain.ledger.posting import ORE, ZERO
 
 _CAMT054_NS = re.compile(r"^urn:iso:std:iso:20022:tech:xsd:camt\.054\.001\.(\d{2})$")
 _BOOKED = "BOOK"
+# Caps prevent a 25 MB OCR/camt.054 upload from creating unbounded JSONB blobs
+# or exceeding asyncpg's 32,767 bind-parameter ceiling.
+MAX_OCR_PAYMENTS = 10_000
+MAX_OCR_LINES = 50_000
 # Nets OCR Giro transaction types 18-21 indicate reversals/credits out.
 _NETS_REVERSAL_TX_TYPES = frozenset({"18", "19", "20", "21"})
 
@@ -56,9 +60,13 @@ class ParsedOcrFile:
         ).quantize(ORE)
 
 
+def _is_ascii_digits(value: str) -> bool:
+    return bool(value) and value.isascii() and value.isdigit()
+
+
 def _parse_ddmmyy(raw: str, *, line_no: int) -> date:
     cleaned = raw.strip()
-    if len(cleaned) != 6 or not cleaned.isdigit():
+    if len(cleaned) != 6 or not _is_ascii_digits(cleaned):
         raise InvalidOcrFileError(
             f"linje {line_no}: ugyldig oppgjørsdato «{raw}» i OCR-fil (forventet DDMMYY)"
         )
@@ -74,7 +82,7 @@ def _parse_ddmmyy(raw: str, *, line_no: int) -> date:
 
 def _parse_ore_amount(raw: str, *, line_no: int, field_name: str) -> Decimal:
     cleaned = raw.strip()
-    if not cleaned or not cleaned.isdigit():
+    if not _is_ascii_digits(cleaned):
         raise InvalidOcrFileError(f"linje {line_no}: ugyldig {field_name} «{raw}» i OCR-fil")
     return (Decimal(int(cleaned)) / Decimal("100")).quantize(ORE)
 
@@ -88,6 +96,8 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
     ``NY000089``/``NY090089`` (end transmission). Verifies trailer counts and
     exact øre sums when present.
     """
+    if b"\x00" in content:
+        raise InvalidOcrFileError("OCR-filen ser ut til å være en binærfil, ikke en tekstfil")
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -96,6 +106,10 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
     raw_lines = [line.rstrip("\r\n") for line in text.splitlines() if line.strip()]
     if not raw_lines:
         raise InvalidOcrFileError("OCR-filen er tom")
+    if len(raw_lines) > MAX_OCR_LINES:
+        raise InvalidOcrFileError(
+            f"OCR-filen har flere enn {MAX_OCR_LINES} linjer. Importer en kortere periode"
+        )
 
     message_id: str | None = None
     bank_account: str | None = None
@@ -132,7 +146,7 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
             oppdrag_tx_count = 0
             oppdrag_sum = ZERO
             raw_acct = line[24:35].strip()
-            if raw_acct and raw_acct.isdigit() and len(raw_acct) == 11 and raw_acct != "0" * 11:
+            if _is_ascii_digits(raw_acct) and len(raw_acct) == 11 and raw_acct != "0" * 11:
                 try:
                     bank_account = validate_bank_account(raw_acct)
                 except InvalidBankAccountError:
@@ -166,6 +180,11 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
                 remittance=None,
                 reference=tx_no or None,
             )
+            if len(payments) >= MAX_OCR_PAYMENTS:
+                raise InvalidOcrFileError(
+                    f"OCR-filen har flere enn {MAX_OCR_PAYMENTS} betalinger. "
+                    "Importer en kortere periode"
+                )
             payments.append(payment)
             last_tx_no = tx_no
             last_payment_idx = payment.index
@@ -181,8 +200,7 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
                 raw_debit_acct = line[47:58].strip()
                 payer_acct: str | None = None
                 if (
-                    raw_debit_acct
-                    and raw_debit_acct.isdigit()
+                    _is_ascii_digits(raw_debit_acct)
                     and len(raw_debit_acct) == 11
                     and raw_debit_acct != "0" * 11
                 ):
@@ -229,14 +247,14 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
         if service_code == "09" and record_type == "88":
             stated_tx_raw = line[8:16].strip()
             stated_sum_raw = line[24:41].strip()
-            if stated_tx_raw.isdigit():
+            if _is_ascii_digits(stated_tx_raw):
                 stated_tx = int(stated_tx_raw)
                 if stated_tx != oppdrag_tx_count:
                     raise InvalidOcrFileError(
                         f"sluttrecord oppdrag (NY090088) oppgir {stated_tx} transaksjoner, "
                         f"men filen inneholder {oppdrag_tx_count}"
                     )
-            if stated_sum_raw.isdigit():
+            if _is_ascii_digits(stated_sum_raw):
                 stated_sum = _parse_ore_amount(
                     stated_sum_raw, line_no=line_no, field_name="oppdragssum"
                 )
@@ -250,14 +268,14 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
         if service_code in {"00", "09"} and record_type == "89":
             stated_tx_raw = line[8:16].strip()
             stated_sum_raw = line[24:41].strip()
-            if stated_tx_raw.isdigit():
+            if _is_ascii_digits(stated_tx_raw):
                 stated_tx = int(stated_tx_raw)
                 if stated_tx != total_tx_count:
                     raise InvalidOcrFileError(
                         f"sluttrecord forsendelse (NY{service_code}0089) oppgir {stated_tx} "
                         f"transaksjoner, men filen inneholder {total_tx_count}"
                     )
-            if stated_sum_raw.isdigit():
+            if _is_ascii_digits(stated_sum_raw):
                 stated_sum = _parse_ore_amount(
                     stated_sum_raw, line_no=line_no, field_name="totalsum"
                 )
@@ -279,53 +297,6 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
         message_id=message_id,
         payments=tuple(payments),
     )
-
-
-def build_nets_ocr_file(
-    *,
-    account_number: str,
-    payments: Sequence[tuple[str, Decimal, date, str | None]],
-    agreement_id: str = "000123456",
-    transmission_no: str = "0000001",
-    oppdrag_no: str = "0000001",
-) -> bytes:
-    """Build a spec-compliant 80-character Nets OCR Giro file for testing and tooling."""
-    acct = validate_bank_account(account_number)
-    lines: list[str] = []
-    lines.append(f"NY000010{'00008080'}{transmission_no[:7].zfill(7)}{'00000001'}".ljust(80, "0"))
-    lines.append(
-        f"NY090020{agreement_id[:9].zfill(9)}{oppdrag_no[:7].zfill(7)}{acct}".ljust(80, "0")
-    )
-    total_ore = 0
-    record_count = 2
-    dates: list[date] = []
-    for idx, (kid_val, amount, pay_date, payer_acct) in enumerate(payments, start=1):
-        tx_no = str(idx).zfill(7)
-        ore = int(amount.quantize(ORE) * 100)
-        total_ore += ore
-        dates.append(pay_date)
-        ddmmyy = pay_date.strftime("%d%m%y")
-        post1 = (
-            f"NY091030{tx_no}{ddmmyy}01011000010{str(ore).zfill(17)}{kid_val.rjust(25)}{' ' * 6}"
-        )
-        debit_str = (payer_acct or "").ljust(11, "0")[:11]
-        post2 = (
-            f"NY091031{tx_no}{str(idx).zfill(10)}{agreement_id[:9].zfill(9)}"
-            f"{'0' * 7}{ddmmyy}{debit_str}{'0' * 22}"
-        )
-        lines.extend((post1, post2))
-        record_count += 2
-
-    first_d = min(dates).strftime("%d%m%y") if dates else "010126"
-    last_d = max(dates).strftime("%d%m%y") if dates else "010126"
-    tx_cnt_str = str(len(payments)).zfill(8)
-    rec_cnt_str = str(record_count).zfill(8)
-    sum_str = str(total_ore).zfill(17)
-    end_oppdrag = f"NY090088{tx_cnt_str}{rec_cnt_str}{sum_str}{last_d}{first_d}{last_d}"
-    lines.append(end_oppdrag.ljust(80, "0"))
-    end_trans = f"NY000089{tx_cnt_str}{str(len(lines) + 1).zfill(8)}{sum_str}{last_d}"
-    lines.append(end_trans.ljust(80, "0"))
-    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def _tx_amount(tx: ET.Element, entry: ET.Element, *, where: str) -> tuple[Decimal, str]:
@@ -387,7 +358,7 @@ def parse_camt054(content: bytes) -> ParsedOcrFile:
         raise InvalidOcrFileError(str(error)) from error
 
     match = _CAMT054_NS.match(camt._namespace(root.tag))
-    if camt._local(root.tag) != "Document" or match is None:
+    if local_name(root.tag) != "Document" or match is None:
         raise InvalidOcrFileError(
             "filen er ikke en gyldig ISO 20022 camt.054-melding (BkToCstmrDbtCdtNtfctn)"
         )
@@ -441,6 +412,15 @@ def parse_camt054(content: bytes) -> ParsedOcrFile:
                     raise InvalidOcrFileError(str(error)) from error
                 if amt <= ZERO:
                     raise InvalidOcrFileError(f"{where} må ha beløp større enn null")
+                if ccy != camt.NOK:
+                    raise InvalidOcrFileError(
+                        f"{where} er i {ccy}, men OCR/camt.054 støtter bare norske kroner (NOK)"
+                    )
+                if len(payments) >= MAX_OCR_PAYMENTS:
+                    raise InvalidOcrFileError(
+                        f"camt.054-filen har flere enn {MAX_OCR_PAYMENTS} betalinger. "
+                        "Importer en kortere periode"
+                    )
                 payments.append(
                     ParsedOcrPayment(
                         index=len(payments),
@@ -458,10 +438,19 @@ def parse_camt054(content: bytes) -> ParsedOcrFile:
                 continue
 
             for tx_idx, tx in enumerate(tx_list, start=1):
+                if len(payments) >= MAX_OCR_PAYMENTS:
+                    raise InvalidOcrFileError(
+                        f"camt.054-filen har flere enn {MAX_OCR_PAYMENTS} betalinger. "
+                        "Importer en kortere periode"
+                    )
                 tx_where = f"{where}, transaksjon {tx_idx}"
                 amt, ccy = _tx_amount(tx, entry, where=tx_where)
                 if amt <= ZERO:
                     raise InvalidOcrFileError(f"{tx_where} må ha beløp større enn null")
+                if ccy != camt.NOK:
+                    raise InvalidOcrFileError(
+                        f"{tx_where} er i {ccy}, men OCR/camt.054 støtter bare norske kroner (NOK)"
+                    )
                 tx_ind = camt._text(tx, "CdtDbtInd")
                 tx_dir = (
                     CashFlowDirection.INN

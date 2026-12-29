@@ -1,5 +1,7 @@
 import { formatOreNumber, parseDecimalToOreNumber } from '../amount';
 import type { BankAccount, BankLine, InternalTransferSuggestion } from '../api';
+import { bankAccountDisplayName } from '../bank_account_kinds';
+import { isLineMatched } from './state';
 
 export type BankTriageFilter = 'alle' | 'klar' | 'overforinger' | 'gebyr' | 'bilag';
 
@@ -41,18 +43,9 @@ export function smartGroupKey(line: BankLine): string {
   return `${line.bank_account_id}:${line.booking_date}:${smart?.type_code ?? ''}:${smart?.tax_code ?? ''}:${line.direction}`;
 }
 
-function isMatchedLine(line: BankLine): boolean {
-  return (
-    line.voucher_id !== null ||
-    line.matched_vouchers.length > 0 ||
-    line.match_kind === 'overforing' ||
-    line.match_kind === 'splittet_bilag'
-  );
-}
-
 /** True when an unmatched line can be reconciled in one click without hunting for a receipt. */
 export function isOneClickReadyLine(line: BankLine): boolean {
-  if (isMatchedLine(line)) return false;
+  if (isLineMatched(line)) return false;
   if (line.internal_transfer_suggestion) return true;
   if (line.smart_suggestion) return true;
   if (line.rule_suggestion !== null) return true;
@@ -66,6 +59,7 @@ export function isOneClickReadyLine(line: BankLine): boolean {
   }
   if (line.suggestions.some((s) => s.confidence === 'sterk')) return true;
   if (line.supplier_invoice_suggestions.some((s) => s.confidence === 'sterk')) return true;
+  if (line.subledger_suggestions?.some((s) => s.confidence === 'sterk')) return true;
   if (line.incoming_ehf_suggestions.some((s) => s.confidence === 'sterk')) return true;
   if (line.incoming_mail_suggestions.some((s) => s.confidence === 'sterk')) return true;
   return false;
@@ -73,7 +67,7 @@ export function isOneClickReadyLine(line: BankLine): boolean {
 
 /** True when a line has no strong deterministic suggestion and benefits from KI triage. */
 export function isNeedsReviewLine(line: BankLine): boolean {
-  if (isMatchedLine(line)) return false;
+  if (isLineMatched(line)) return false;
   return !isOneClickReadyLine(line);
 }
 
@@ -90,7 +84,7 @@ export function formatOreAsDecimal(ore: number): string {
  * across the currently loaded unmatched bank lines.
  */
 export function summarizeTriageLines(lines: readonly BankLine[]): TriageSummary {
-  const unmatched = lines.filter((ln) => !isMatchedLine(ln));
+  const unmatched = lines.filter((ln) => !isLineMatched(ln));
   const seenPairs = new Set<string>();
   const transferPairs: InternalTransferSuggestion[] = [];
   const smartLines: BankLine[] = [];
@@ -147,9 +141,9 @@ export function filterLinesForTriage(
     case 'klar':
       return lines.filter(isOneClickReadyLine);
     case 'overforinger':
-      return lines.filter((ln) => !isMatchedLine(ln) && Boolean(ln.internal_transfer_suggestion));
+      return lines.filter((ln) => !isLineMatched(ln) && Boolean(ln.internal_transfer_suggestion));
     case 'gebyr':
-      return lines.filter((ln) => !isMatchedLine(ln) && Boolean(ln.smart_suggestion));
+      return lines.filter((ln) => !isLineMatched(ln) && Boolean(ln.smart_suggestion));
     case 'bilag':
       return lines.filter(isNeedsReviewLine);
   }
@@ -159,7 +153,7 @@ export function filterLinesForTriage(
 export function compactBankAccountLabel(account: BankAccount): string {
   const digits = account.account.replace(/\D+/g, '');
   const tail = digits.length >= 4 ? `···${digits.slice(-4)}` : account.account;
-  const label = (account.label ?? '').trim();
+  const label = bankAccountDisplayName(account);
   if (label) {
     return label.length > 22 ? `${label.slice(0, 21)}…` : label;
   }

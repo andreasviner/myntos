@@ -14,9 +14,13 @@ import {
   MYNTOS_BASE_URL,
   WrongCompanyError,
   clearPendingIdempotencyKeys,
+  errorMessage,
   json,
   request,
   requestBlob,
+  type FeedbackKind,
+  type FeedbackPayload,
+  type FeedbackReceipt,
   type RequestOptions,
 } from './api_core';
 import {
@@ -25,6 +29,34 @@ import {
   registerAccountLanguageSync,
   type AppLanguage,
 } from './i18n';
+import {
+  compactEmployeeKiChatThread,
+  employeeKiApi,
+  type CompactEmployeeChatResponse,
+  type EmployeeChatMessage,
+  type EmployeeChatThreadDetail,
+  type EmployeeChatThreadSummary,
+  type EmployeeChatTurnResponse,
+  type EmployeeKiStatus,
+  type ExecuteEmployeeActionResponse,
+  type KiLevel,
+  type ProposedTimerAction,
+} from './api_employee_ki';
+import type { KiContextUsage } from './ki_context_warning';
+
+export type {
+  CompactEmployeeChatResponse,
+  EmployeeChatMessage,
+  EmployeeChatThreadDetail,
+  EmployeeChatThreadSummary,
+  EmployeeChatTurnResponse,
+  EmployeeKiStatus,
+  ExecuteEmployeeActionResponse,
+  KiContextUsage,
+  KiLevel,
+  ProposedTimerAction,
+};
+export { compactEmployeeKiChatThread };
 
 export {
   ANSATT_BASE_URL,
@@ -33,16 +65,16 @@ export {
   MYNTOS_BASE_URL,
   WrongCompanyError,
   clearPendingIdempotencyKeys,
+  errorMessage,
   json,
   request,
   requestBlob,
+  type FeedbackKind,
+  type FeedbackPayload,
+  type FeedbackReceipt,
   type RequestOptions,
 };
-export {
-  streamEmployeeChat,
-  type EmployeeStreamCallbacks,
-  type EmployeeStreamStatus,
-} from './ki_stream';
+export { streamEmployeeChat } from './ki_stream';
 
 // --- Shared Types --------------------------------------------------------------------
 
@@ -110,7 +142,6 @@ export interface InvitationLookup {
 }
 
 export type EntryKind = 'normal' | 'overtid_50' | 'overtid_100' | 'kveld_helg' | 'avspasering';
-export type KiLevel = 'free' | 'medium' | 'thinking' | 'ultra';
 
 export interface SelfActivityPreset {
   id: number;
@@ -267,83 +298,7 @@ export interface SelfSummary {
   }[];
 }
 
-// --- Employee KI Types ---------------------------------------------------------------
-
-export interface EmployeeKiStatus {
-  ki_enabled: boolean;
-  model_available: boolean;
-  levels: { level: KiLevel; name: string; available: boolean }[];
-  weekly: {
-    week_start: string;
-    resets_at: string;
-    remaining_percent: number;
-    used_percent: number;
-  } | null;
-}
-
-export interface ProposedTimerAction {
-  action_id: number | null;
-  action_type: 'registrer_timer';
-  title: string;
-  summary: string;
-  requires_confirmation: boolean;
-  preview_total: string | null;
-  warnings: string[];
-  payload: Record<string, unknown>;
-  executed: boolean;
-  result_kind: string | null;
-  result_id: number | null;
-  result_label: string | null;
-  result_url: string | null;
-}
-
-export interface EmployeeChatThreadSummary {
-  id: number;
-  title: string;
-  message_count: number;
-  preview: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface EmployeeChatMessage {
-  id: number;
-  role: 'user' | 'assistant';
-  content: string;
-  level: KiLevel | null;
-  requested_level: KiLevel | null;
-  notices: string[];
-  proposed_actions: ProposedTimerAction[];
-  created_at: string;
-}
-
-export interface EmployeeChatThreadDetail {
-  id: number;
-  title: string;
-  created_at: string;
-  updated_at: string;
-  messages: EmployeeChatMessage[];
-}
-
-export interface EmployeeChatTurnResponse {
-  thread: EmployeeChatThreadSummary;
-  user_message: EmployeeChatMessage;
-  assistant_message: EmployeeChatMessage;
-  ki_level: KiLevel;
-  notices: string[];
-}
-
-export interface ExecuteEmployeeActionResponse {
-  company_id: number;
-  thread_id: number;
-  action_id: number;
-  action_type: string;
-  result_kind: string;
-  result_id: number;
-  result_label: string;
-  result_url: string;
-  summary: string;
-}
+// --- Employee KI Types (re-exported from ./api_employee_ki) -------------------------
 
 // --- Manager Types -------------------------------------------------------------------
 
@@ -636,30 +591,7 @@ export const api = {
     ),
 
   // Employee KI (isolated, shared company quota)
-  getEmployeeKiStatus: (companyId: number) =>
-    request<EmployeeKiStatus>(`/api/v1/companies/${companyId}/ansatt/ki/status`),
-  listEmployeeThreads: (companyId: number) =>
-    request<EmployeeChatThreadSummary[]>(`/api/v1/companies/${companyId}/ansatt/ki/samtaler`),
-  createEmployeeThread: (companyId: number, title?: string) =>
-    json<EmployeeChatThreadDetail>(
-      `/api/v1/companies/${companyId}/ansatt/ki/samtaler`,
-      'POST',
-      title ? { title } : {},
-    ),
-  getEmployeeThread: (companyId: number, threadId: number) =>
-    request<EmployeeChatThreadDetail>(
-      `/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}`,
-    ),
-  deleteEmployeeThread: (companyId: number, threadId: number) =>
-    request<void>(`/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}`, {
-      method: 'DELETE',
-    }),
-  executeEmployeeProposal: (companyId: number, threadId: number, actionId: number) =>
-    json<ExecuteEmployeeActionResponse>(
-      `/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}/utfor-forslag`,
-      'POST',
-      { action_id: actionId },
-    ),
+  ...employeeKiApi,
 
   // Manager routes (called only when user has ledger:close / member:manage)
   getTeamWeek: (companyId: number, dato?: string) =>
@@ -773,23 +705,10 @@ export const api = {
     request<void>(`/api/v1/companies/${companyId}/agent-keys/${keyId}`, { method: 'DELETE' }),
 };
 
-export type FeedbackKind = 'bug' | 'improvement' | 'request';
-
-export interface FeedbackSent {
-  reference: string;
-  number: number;
-  status: string;
-  created_at: string;
-  url: string;
-}
+export type FeedbackSent = FeedbackReceipt;
 
 /** Public anonymous feedback submission; optional contact_email only if the sender enters one. */
-export const sendFeedback = (fields: {
-  kind: FeedbackKind;
-  text: string;
-  page: string | null;
-  contact_email?: string | null;
-}): Promise<FeedbackSent> =>
+export const sendFeedback = (fields: FeedbackPayload): Promise<FeedbackSent> =>
   request<FeedbackSent>('/api/v1/tilbakemeldinger', {
     method: 'POST',
     credentials: 'omit',

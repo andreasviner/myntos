@@ -24,7 +24,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-config.set_main_option("sqlalchemy.url", direct_migration_url(get_settings().database_url))
+# Escape '%' for ConfigParser interpolation so URL-encoded characters in
+# PostgreSQL passwords (e.g. %40, %2F, %25) never crash `alembic upgrade head`.
+_migration_url = direct_migration_url(get_settings().database_url)
+config.set_main_option("sqlalchemy.url", _migration_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

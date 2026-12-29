@@ -170,6 +170,7 @@ def _build_warnings(
     missing_live_balance_warning: bool = False,
     provisional_years: tuple[int, ...] = (),
     latest_rates_year: int | None = None,
+    missing_fx_currencies: tuple[str, ...] = (),
 ) -> tuple[str, ...]:
     """Generate plain liquidity warnings in Norwegian Bokmål or English."""
     en = is_english()
@@ -318,6 +319,20 @@ def _build_warnings(
                 f"Beregnet lønn, forskuddstrekk og arbeidsgiveravgift for {years_label} bruker "
                 f"foreløpige skattesatser og trekktabeller fra {ref_year} inntil nye satser er "
                 "vedtatt."
+            )
+        )
+
+    if missing_fx_currencies:
+        currencies_label = ", ".join(missing_fx_currencies)
+        warnings.append(
+            (
+                f"Active recurring invoice templates in {currencies_label} have no available "
+                "exchange rate and are excluded from the NOK forecast."
+            )
+            if en
+            else (
+                f"Aktive faste fakturaer i {currencies_label} mangler tilgjengelig valutakurs "
+                "og er ikke medregnet i NOK-prognosen."
             )
         )
 

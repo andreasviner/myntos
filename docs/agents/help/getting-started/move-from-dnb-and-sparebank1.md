@@ -30,9 +30,9 @@ documentation for five years.
 - Read the general changeover order first (switch at a period or year break,
   finish payroll and A-meldinger, close finished periods, then export):
   [Move your books to Myntos](https://myntos.no/llms/help/getting-started/move-your-books-to-myntos.md).
-- In Myntos, the person needs the role «Medlem», «Administrator» or «Eier»
-  (adding missing accounts to the chart of accounts requires «Administrator»
-  or «Eier»).
+- In Myntos, the person needs the role «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier» (adding missing accounts to the chart of accounts
+  requires «Regnskapsfører», «Administrator» or «Eier»).
 - In DNB Regnskap / SpareBank 1 Regnskap, export access requires company
   administrator rights inside the accounting module. If an external accountant
   holds the books, ask them for the SAF-T files and bilag archive in writing.
@@ -128,7 +128,7 @@ prior years' individual vouchers:
 | «Importsentral» or «SAF-T eksport» is missing in DNB Regnskap or SpareBank 1 Regnskap | The user does not have administrator rights in the Unimicro module, or the accountant owns the subscription. | Ask the company administrator or accountant for the SAF-T file and bilag archive in writing, or export the closed-year saldobalanse (Excel/CSV/PDF) to start from `/inngaende-balanse/`. |
 | «PDF-filen inneholder ingen lesbar tekst (ser ut som et skannet bilde). …» | The uploaded PDF is a scanned photo rather than a digital export from DNB/SpareBank 1. | Export a digital PDF, CSV, or Excel (`.xlsx`) saldobalanse directly from «Rapporter → Saldobalanse», or use SAF-T. |
 | Warnings about income-statement accounts (`3000`-`8999`) skipped, or the balance sheet does not balance | The saldobalanse was exported before the previous year was closed, so last year's profit/loss is not yet on equity (`2050`/`2080`). | Export the saldobalanse **after** year-end close («saldobalanse etter årsoppgjøret»), or import the running year's SAF-T file on `/tidligere-program/` if switching mid-year. |
-| «Før …» is greyed out with «Bare en administrator eller eier kan legge til kontoer …» | The person's role in Myntos is «Medlem» and the import needs new accounts in the chart of accounts. | Ask an «Administrator» or «Eier» to post the import or add the missing accounts under «Kontoplan». |
+| «Før …» is greyed out with «Bare en administrator, regnskapsfører eller eier kan legge til kontoer …» | The person's role in Myntos is «Medlem» and the import needs new accounts in the chart of accounts (`ledger:chart`). | Ask a «Regnskapsfører», «Administrator» or «Eier» to post the import or add the missing accounts under «Kontoplan». |
 | A year before the last is cut short («Bare det siste året kan være uferdig») | The SAF-T export for an earlier year did not cover 1 January to 31 December. | Export that full financial year from «Importsentral → SAF-T eksport» and upload again. |
 
 ## Good to know

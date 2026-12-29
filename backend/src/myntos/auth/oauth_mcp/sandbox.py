@@ -12,7 +12,6 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
-from myntos.auth import agent_keys
 from myntos.auth.oauth_models import SandboxCompany
 from myntos.core.clock import as_utc, oslo_today, utc_now
 from myntos.domain.avtaler.models import PropertyLease
@@ -31,22 +30,24 @@ from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.models import (
-    AgentKeyStop,
     CompanyMembership,
     Organization,
     OrganizationMembership,
     User,
     UserSession,
 )
-from myntos.domain.lager.models import PurchaseOrder
+from myntos.domain.lager.models import PurchaseOrder, StockCount, StockMovement
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import (
     Company,
     CompanyBankAccount,
+    FinancialYear,
     Journal,
     Party,
     PartyType,
+    PeriodLock,
+    PeriodLockEvent,
     Transaction,
     TransactionLine,
     TransactionLineAnalysis,
@@ -82,6 +83,7 @@ from .errors import (
 
 MAX_SANDBOX_COMPANIES_PER_USER: Final[int] = 5
 SANDBOX_BANK_ACCOUNT: Final[str] = TEST_BANK_ACCOUNT
+_MAX_PG_INT32: Final[int] = 2_147_483_647
 
 
 @dataclass(frozen=True)
@@ -123,6 +125,10 @@ async def _find_user_organization(db: AsyncSession, user: User) -> Organization:
 async def _seed_sandbox_data(db: AsyncSession, *, company: Company, user: User) -> None:
     """Populate deterministic synthetic Norwegian AS demo data in ``company``."""
     company.agent_access_enabled = True
+    company.vat_registered = True
+    company.vat_registered_from = None
+    company.vat_registered_until = None
+    company.wound_up_on = None
     today = oslo_today()
     year = today.year
 
@@ -323,6 +329,46 @@ async def create_sandbox_company(
     cleaned_template = template.strip().lower() or "as_demo"
     if cleaned_template != "as_demo":
         raise InvalidSandboxRequestError("støttet sandkassemal er «as_demo»")
+    if name is not None and "\x00" in name:
+        raise InvalidSandboxRequestError("sandkassenavnet inneholder ugyldige tegn")
+
+    # Lock User -> Organization FOR UPDATE in canonical order (matching
+    # erasure.erase_account and closure.py) before checking the 5-sandbox cap
+    # and allocating a synthetic orgnr so concurrent creates cannot AB-BA
+    # deadlock with account erasure, bypass the limit, or collide on orgnr.
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user.id, User.is_active.is_(True), User.deleted_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_user is None:
+        raise PermissionDeniedError(
+            "kontoen din mangler tillatelse til å opprette sandkasseselskap"
+        )
+    org = await _find_user_organization(db, locked_user)
+    locked_org = await db.scalar(
+        select(Organization)
+        .where(Organization.id == org.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_org is None:
+        raise PermissionDeniedError(
+            "kontoen din mangler tillatelse til å opprette sandkasseselskap"
+        )
+    org_role = await db.scalar(
+        select(OrganizationMembership.role).where(
+            OrganizationMembership.organization_id == locked_org.id,
+            OrganizationMembership.user_id == locked_user.id,
+        )
+    )
+    if org_role is None or not has_permission(org_role, Permission.ORGANIZATION_MANAGE):
+        raise PermissionDeniedError(
+            "kontoen din mangler tillatelse til å opprette sandkasseselskap"
+        )
+    org = locked_org
+    user = locked_user
 
     existing = await list_sandbox_companies(db, user)
     if len(existing) >= MAX_SANDBOX_COMPANIES_PER_USER:
@@ -330,8 +376,6 @@ async def create_sandbox_company(
             f"du kan ha maks {MAX_SANDBOX_COMPANIES_PER_USER} aktive sandkasseselskaper samtidig. "
             "Nullstill eller slett et eksisterende sandkasseselskap først."
         )
-
-    org = await _find_user_organization(db, user)
     taken_orgnrs: set[str] = {
         value
         for value in (
@@ -394,11 +438,17 @@ async def _load_owned_sandbox(
     company_id: int,
     *,
     session: UserSession | None = None,
+    for_update: bool = False,
+    lock_organization: bool = False,
 ) -> tuple[SandboxCompany, Company, CompanyMembership]:
-    row = (
-        await db.execute(
-            select(SandboxCompany, Company, CompanyMembership)
-            .join(Company, Company.id == SandboxCompany.company_id)
+    if company_id < 1 or company_id > _MAX_PG_INT32:
+        raise SandboxNotFoundError("fant ikke sandkasseselskapet")
+    if for_update and lock_organization:
+        # Scope the pre-lock Organization lookup strictly to sandboxes the caller
+        # belongs to so cross-tenant or non-sandbox company_ids never lock a row.
+        org_id = await db.scalar(
+            select(Company.organization_id)
+            .join(SandboxCompany, SandboxCompany.company_id == Company.id)
             .join(CompanyMembership, CompanyMembership.company_id == Company.id)
             .where(
                 SandboxCompany.company_id == company_id,
@@ -406,7 +456,25 @@ async def _load_owned_sandbox(
                 Company.closed_at.is_(None),
             )
         )
-    ).first()
+        if org_id is not None:
+            await db.execute(
+                select(Organization.id).where(Organization.id == org_id).with_for_update()
+            )
+    stmt = (
+        select(SandboxCompany, Company, CompanyMembership)
+        .join(Company, Company.id == SandboxCompany.company_id)
+        .join(CompanyMembership, CompanyMembership.company_id == Company.id)
+        .where(
+            SandboxCompany.company_id == company_id,
+            CompanyMembership.user_id == user.id,
+            Company.closed_at.is_(None),
+        )
+    )
+    if for_update:
+        stmt = stmt.with_for_update(of=(Company, SandboxCompany)).execution_options(
+            populate_existing=True
+        )
+    row = (await db.execute(stmt)).first()
     if row is None:
         raise SandboxNotFoundError("fant ikke sandkasseselskapet")
     sb, company, membership = row
@@ -461,8 +529,19 @@ async def _collect_reset_storage_keys(db: AsyncSession, company_id: int) -> list
         )
         if k
     ]
+    from myntos.domain.bank.models import BankStatementFile
     from myntos.domain.mottak.models import IncomingMailDocument
 
+    keys += [
+        k
+        for k in await db.scalars(
+            select(BankStatementFile.storage_key).where(
+                BankStatementFile.company_id == company_id,
+                BankStatementFile.storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
     keys += [
         k
         for k in await db.scalars(
@@ -511,6 +590,11 @@ async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -
         await db.execute(delete(SalesDocument).where(documents))
     await db.execute(delete(DocumentYearSeries).where(DocumentYearSeries.company_id == company_id))
     await db.execute(delete(DocumentSeries).where(DocumentSeries.company_id == company_id))
+    # Delete inventory movements, stock counts, and purchase orders before Product
+    # because StockMovement.product_id uses ON DELETE RESTRICT.
+    await db.execute(delete(StockMovement).where(StockMovement.company_id == company_id))
+    await db.execute(delete(StockCount).where(StockCount.company_id == company_id))
+    await db.execute(delete(PurchaseOrder).where(PurchaseOrder.company_id == company_id))
     await db.execute(delete(Product).where(Product.company_id == company_id))
 
     # 2. Supplier prepayments, offset credit notes & supplier invoices (clear the 2400
@@ -613,9 +697,18 @@ async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -
     await db.execute(delete(TimeEntry).where(TimeEntry.company_id == company_id))
     await db.execute(delete(Project).where(Project.company_id == company_id))
     await db.execute(delete(RecurringInvoice).where(RecurringInvoice.company_id == company_id))
-    await db.execute(delete(PurchaseOrder).where(PurchaseOrder.company_id == company_id))
     await db.execute(delete(PropertyLease).where(PropertyLease.company_id == company_id))
     await db.execute(delete(Party).where(Party.company_id == company_id))
+    # Clear period locks and reopen closed financial years so re-seeding demo
+    # vouchers always succeeds after testing period locking or year-end closing.
+    await db.execute(delete(PeriodLockEvent).where(PeriodLockEvent.company_id == company_id))
+    await db.execute(delete(PeriodLock).where(PeriodLock.company_id == company_id))
+    await db.execute(
+        update(FinancialYear)
+        .where(FinancialYear.company_id == company_id, FinancialYear.closed_at.is_not(None))
+        .values(closed_at=None)
+        .execution_options(synchronize_session="fetch")
+    )
     await db.flush()
     return storage_keys
 
@@ -629,7 +722,9 @@ async def reset_sandbox_company(
     session: UserSession | None = None,
 ) -> SandboxSummary:
     """Wipe transactional data in a sandbox company and re-seed fresh deterministic demo data."""
-    sb, company, _ = await _load_owned_sandbox(db, user, company_id, session=session)
+    sb, company, _ = await _load_owned_sandbox(
+        db, user, company_id, session=session, for_update=True
+    )
     removed_keys = await _clear_sandbox_transactional_data(db, company.id)
     await _seed_sandbox_data(db, company=company, user=user)
     sb.last_reset_at = utc_now()
@@ -664,14 +759,21 @@ async def delete_sandbox_company(
     session: UserSession | None = None,
 ) -> None:
     """Permanently delete a synthetic sandbox company and all of its demo data and blobs."""
-    sb, company, membership = await _load_owned_sandbox(db, user, company_id, session=session)
+    sb, company, membership = await _load_owned_sandbox(
+        db,
+        user,
+        company_id,
+        session=session,
+        for_update=True,
+        lock_organization=True,
+    )
     require_permission(membership.role, Permission.ORGANIZATION_DELETE)
     target_company_id = company.id
 
-    await agent_keys.stop_keys(db, reason=AgentKeyStop.COMPANY_CLOSED, company_id=target_company_id)
-    await db.flush()
-    # Delegate to closure's authoritative purge so all RESTRICT tables, OAuth
-    # codes, sandbox rows, idempotency cache, plugin hooks, and storage blobs go cleanly.
+    # Delegate directly to closure's authoritative purge so all RESTRICT tables,
+    # OAuth codes, AgentKey ASC locks (matching canonical Company -> OAuthAuthCode
+    # -> AgentKey ASC order without AB-BA deadlock), sandbox rows, idempotency
+    # cache, plugin hooks, and storage blobs are removed cleanly in one transaction.
     from myntos.domain.identity import closure as closure_service
 
     storage_keys = await closure_service.purge_company_now(db, target_company_id)

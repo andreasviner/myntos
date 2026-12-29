@@ -21,9 +21,12 @@ overbooking warnings (> 100 % of normal weekly hours).
 
 ## Before they start
 
-- Role «Medlem», «Administrator» or «Eier». A «Leser» sees «Du har lesetilgang»
-  and can view rosters, swaps, and capacity read-only.
-- Register employees under «Lønn og ansatte» (`/lonn/`) and projects under
+- Role «Medlem», «Regnskapsfører», «Administrator», or «Eier» to build and
+  publish shifts, request swaps, and plan capacity. Approving or rejecting a
+  shift swap request («Godkjenn bytte» / «Avslå») requires `ledger:close`
+  («Regnskapsfører», «Administrator», or «Eier»). A «Leser» sees «Du har
+  lesetilgang» and can view rosters, swaps, and capacity read-only.
+- Register employees under «Lønn» (`/lonn/`) and projects under
   «Timer og prosjekter» (`/timer/`).
 
 ## Steps: build and publish a weekly shift roster
@@ -44,9 +47,10 @@ overbooking warnings (> 100 % of normal weekly hours).
 1. Under «Forespørsler om vaktbytte», use «Registrer vaktbytte» to pick an
    assigned «Vakt», optional «Overtakende ansatt (valgfritt)», and
    «Begrunnelse (valgfritt)», then press «Send bytteforespørsel».
-2. For any pending request («Venter»), press «Godkjenn bytte» to atomically
-   reassign the shift to the replacement employee and restore status to
-   «Publisert», or press «Avslå» to keep the original assignment.
+2. For any pending request («Venter»), a «Regnskapsfører», «Administrator», or
+   «Eier» (`ledger:close`) presses «Godkjenn bytte» to atomically reassign the
+   shift to the replacement employee and restore status to «Publisert», or
+   presses «Avslå» to keep the original assignment.
 
 ## Steps: plan consultancy project capacity
 
@@ -62,7 +66,8 @@ overbooking warnings (> 100 % of normal weekly hours).
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Du har lesetilgang» | Their role is «Leser» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
-| «Ingen aktive ansatte registrert ennå» | No employees exist in payroll yet | Create employees under «Lønn og ansatte» (`/lonn/`) first |
+| «Godkjenn bytte» / «Avslå» buttons are not shown on pending swaps | Approving or rejecting shift swaps requires `ledger:close` | Ask a «Regnskapsfører», «Administrator», or «Eier» to handle the swap request |
+| «Ingen aktive ansatte registrert ennå» | No employees exist in payroll yet | Create employees under «Lønn» (`/lonn/`) first |
 
 ## Related
 

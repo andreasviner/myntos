@@ -2220,43 +2220,48 @@ def _a_byraa_checklist_item(client: TestClient, company_id: int) -> tuple[int, C
     return item_id, readable
 
 
-def _a_crm_activity(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A CRM follow-up activity belonging to the sibling company."""
-    made = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/crm/aktiviteter",
-        json={"activity_kind": "oppgave", "subject": "Hemmelig oppfølging"},
-    )
+def _create_listed(
+    client: TestClient,
+    company_id: int,
+    subpath: str,
+    payload: dict[str, Any],
+    *,
+    list_key: str | None = None,
+) -> tuple[int, Callable[[], None]]:
+    """POST ``payload`` to ``subpath`` and return ``(id, readable_check)`` against its list."""
+    url = f"/api/v1/companies/{company_id}{subpath}"
+    made = write(client, "POST", url, json=payload)
     assert made.status_code == 201, made.text
-    activity_id = int(made.json()["id"])
+    item_id = int(made.json()["id"])
 
     def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/crm/aktiviteter")
+        owner = client.get(url)
         assert owner.status_code == 200, owner.text
-        assert activity_id in {row["id"] for row in owner.json()}
+        rows = owner.json()[list_key] if list_key else owner.json()
+        assert item_id in {row["id"] for row in rows}
 
-    return activity_id, readable
+    return item_id, readable
+
+
+def _a_crm_activity(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A CRM follow-up activity belonging to the sibling company."""
+    return _create_listed(
+        client,
+        company_id,
+        "/crm/aktiviteter",
+        {"activity_kind": "oppgave", "subject": "Hemmelig oppfølging"},
+    )
 
 
 def _a_crm_contact(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A CRM contact person linked to a party belonging to the sibling company."""
     party_id, _ = _a_party(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/crm/kontakter",
-        json={"party_id": party_id, "full_name": "Hemmelig Kontaktperson"},
+        company_id,
+        "/crm/kontakter",
+        {"party_id": party_id, "full_name": "Hemmelig Kontaktperson"},
     )
-    assert made.status_code == 201, made.text
-    contact_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/crm/kontakter")
-        assert owner.status_code == 200, owner.text
-        assert contact_id in {row["id"] for row in owner.json()}
-
-    return contact_id, readable
 
 
 def _a_crm_deal(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -2323,44 +2328,26 @@ def _a_card_transaction(client: TestClient, company_id: int) -> tuple[int, Calla
 
 def _a_donor_gift(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A registered donor gift belonging to the sibling association."""
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/forening/gaver",
-        json={
+        company_id,
+        "/forening/gaver",
+        {
             "donor_name": "Hemmelig Giver",
             "gift_date": f"{THIS_YEAR}-03-10",
             "amount_nok": "1000.00",
         },
     )
-    assert made.status_code == 201, made.text
-    gift_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/forening/gaver")
-        assert owner.status_code == 200, owner.text
-        assert gift_id in {row["id"] for row in owner.json()}
-
-    return gift_id, readable
 
 
 def _an_association_member(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An association member registered under the sibling company."""
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/forening/medlemmer",
-        json={"full_name": "Hemmelig Foreningsmedlem", "annual_dues_nok": "500.00"},
+        company_id,
+        "/forening/medlemmer",
+        {"full_name": "Hemmelig Foreningsmedlem", "annual_dues_nok": "500.00"},
     )
-    assert made.status_code == 201, made.text
-    member_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/forening/medlemmer")
-        assert owner.status_code == 200, owner.text
-        assert member_id in {row["id"] for row in owner.json()}
-
-    return member_id, readable
 
 
 def _an_absence(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -2516,103 +2503,63 @@ def _an_hr_profile_employee(client: TestClient, company_id: int) -> tuple[int, C
 def _an_hr_contract(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An aml. § 14-6 employment contract belonging to the sibling company."""
     emp = _ensure_employee(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/hr/kontrakter",
-        json={
+        company_id,
+        "/hr/kontrakter",
+        {
             "employee_id": int(emp["id"]),
             "title": "Utvikler",
             "start_date": f"{THIS_YEAR}-01-01",
             "workplace": "Oslo",
         },
     )
-    assert made.status_code == 201, made.text
-    contract_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/hr/kontrakter")
-        assert owner.status_code == 200, owner.text
-        assert contract_id in {row["id"] for row in owner.json()}
-
-    return contract_id, readable
 
 
 def _an_hr_certificate(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An employee course/certificate record belonging to the sibling company."""
     emp = _ensure_employee(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/hr/sertifikater",
-        json={"employee_id": int(emp["id"]), "name": "Hemmelig HMS-kurs"},
+        company_id,
+        "/hr/sertifikater",
+        {"employee_id": int(emp["id"]), "name": "Hemmelig HMS-kurs"},
     )
-    assert made.status_code == 201, made.text
-    certificate_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/hr/sertifikater")
-        assert owner.status_code == 200, owner.text
-        assert certificate_id in {row["id"] for row in owner.json()}
-
-    return certificate_id, readable
 
 
 def _an_hr_checklist_item(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An HR onboarding checklist item belonging to the sibling company."""
     emp = _ensure_employee(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/hr/sjekkliste",
-        json={
-            "employee_id": int(emp["id"]),
-            "phase": "onboarding",
-            "title": "Hemmelig tilgangsoppgave",
-        },
+        company_id,
+        "/hr/sjekkliste",
+        {"employee_id": int(emp["id"]), "phase": "onboarding", "title": "Hemmelig tilgangsoppgave"},
     )
-    assert made.status_code == 201, made.text
-    item_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/hr/sjekkliste")
-        assert owner.status_code == 200, owner.text
-        assert item_id in {row["id"] for row in owner.json()}
-
-    return item_id, readable
 
 
 def _an_hr_equipment(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A handed-out equipment record belonging to the sibling company."""
     emp = _ensure_employee(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/hr/utstyr",
-        json={
+        company_id,
+        "/hr/utstyr",
+        {
             "employee_id": int(emp["id"]),
             "item_name": "Hemmelig Laptop",
             "handed_out_on": f"{THIS_YEAR}-01-15",
         },
     )
-    assert made.status_code == 201, made.text
-    equipment_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/hr/utstyr")
-        assert owner.status_code == 200, owner.text
-        assert equipment_id in {row["id"] for row in owner.json()}
-
-    return equipment_id, readable
 
 
 def _a_climate_override(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A physical-activity climate emission entry belonging to the sibling company."""
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/klima/aktiviteter",
-        json={
+        company_id,
+        "/klima/aktiviteter",
+        {
             "financial_year": THIS_YEAR,
             "scope": "scope_2",
             "category": "strom_og_energi",
@@ -2621,34 +2568,16 @@ def _a_climate_override(client: TestClient, company_id: int) -> tuple[int, Calla
             "activity_unit": "kWh",
         },
     )
-    assert made.status_code == 201, made.text
-    override_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/klima/aktiviteter")
-        assert owner.status_code == 200, owner.text
-        assert override_id in {row["id"] for row in owner.json()}
-
-    return override_id, readable
 
 
 def _a_konsern_group(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A corporate consolidation group (konsern) owned by the sibling company."""
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/konsern/grupper",
-        json={"name": f"Hemmelig Konsern {uuid.uuid4().hex[:6]}"},
+        company_id,
+        "/konsern/grupper",
+        {"name": f"Hemmelig Konsern {uuid.uuid4().hex[:6]}"},
     )
-    assert made.status_code == 201, made.text
-    group_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/konsern/grupper")
-        assert owner.status_code == 200, owner.text
-        assert group_id in {row["id"] for row in owner.json()}
-
-    return group_id, readable
 
 
 def _a_konsern_group_member(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -2701,21 +2630,12 @@ def _a_konsern_elimination(client: TestClient, company_id: int) -> tuple[int, Ca
 
 def _a_warehouse(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A warehouse belonging to the sibling company."""
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/lager/lagre",
-        json={"code": f"WH-{uuid.uuid4().hex[:5].upper()}", "name": "Hemmelig Lager"},
+        company_id,
+        "/lager/lagre",
+        {"code": f"WH-{uuid.uuid4().hex[:5].upper()}", "name": "Hemmelig Lager"},
     )
-    assert made.status_code == 201, made.text
-    warehouse_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/lager/lagre")
-        assert owner.status_code == 200, owner.text
-        assert warehouse_id in {row["id"] for row in owner.json()}
-
-    return warehouse_id, readable
 
 
 def _a_purchase_order(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -2752,61 +2672,43 @@ def _a_purchase_order(client: TestClient, company_id: int) -> tuple[int, Callabl
 
 def _a_pay_code(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A custom payroll pay code (lønnsart) belonging to the sibling company."""
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/lonn/lonnsarter",
-        json={
+        company_id,
+        "/lonn/lonnsarter",
+        {
             "code": f"PC{uuid.uuid4().hex[:6].upper()}",
             "name": "Hemmelig lønnsart",
             "category": "tillegg",
             "gl_account": "5000",
         },
     )
-    assert made.status_code == 201, made.text
-    pay_code_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/lonn/lonnsarter")
-        assert owner.status_code == 200, owner.text
-        assert pay_code_id in {row["id"] for row in owner.json()}
-
-    return pay_code_id, readable
 
 
 def _an_employee_benefit(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A recurring taxable benefit (naturalytelse) belonging to the sibling company."""
     emp = _ensure_employee(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/lonn/naturalytelser",
-        json={
+        company_id,
+        "/lonn/naturalytelser",
+        {
             "employee_id": int(emp["id"]),
             "benefit_kind": "ekom",
             "description": "Hemmelig mobil",
             "start_date": f"{THIS_YEAR}-01-01",
         },
     )
-    assert made.status_code == 201, made.text
-    benefit_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/lonn/naturalytelser")
-        assert owner.status_code == 200, owner.text
-        assert benefit_id in {row["id"] for row in owner.json()}
-
-    return benefit_id, readable
 
 
 def _an_employee_deduction(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A recurring post-tax employee deduction belonging to the sibling company."""
     emp = _ensure_employee(client, company_id)
-    made = write(
+    return _create_listed(
         client,
-        "POST",
-        f"/api/v1/companies/{company_id}/lonn/trekk",
-        json={
+        company_id,
+        "/lonn/trekk",
+        {
             "employee_id": int(emp["id"]),
             "deduction_kind": "fagforening",
             "creditor_name": "Hemmelig Forbund",
@@ -2814,21 +2716,10 @@ def _an_employee_deduction(client: TestClient, company_id: int) -> tuple[int, Ca
             "start_date": f"{THIS_YEAR}-01-01",
         },
     )
-    assert made.status_code == 201, made.text
-    deduction_id = int(made.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/lonn/trekk")
-        assert owner.status_code == 200, owner.text
-        assert deduction_id in {row["id"] for row in owner.json()}
-
-    return deduction_id, readable
 
 
-def _a_min_lonn_payroll_run(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A posted payroll run readable through Ansattportal (``/min-lonn/``) on ``company_id``."""
-    run = _a_posted_payroll_run(client, company_id)
-    run_id = int(run["id"])
+def _link_caller_employee(client: TestClient, company_id: int) -> int:
+    """Link the signed-in caller to an ``Employee`` row on ``company_id``."""
     emp = _ensure_employee(client, company_id)
     members_resp = client.get(f"/api/v1/companies/{company_id}/members")
     assert members_resp.status_code == 200, members_resp.text
@@ -2840,6 +2731,13 @@ def _a_min_lonn_payroll_run(client: TestClient, company_id: int) -> tuple[int, C
         json={"user_id": caller_user_id},
     )
     assert linked.status_code == 200, linked.text
+    return int(emp["id"])
+
+
+def _a_min_lonn_payroll_run(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A posted payroll run readable through Ansattportal (``/min-lonn/``) on ``company_id``."""
+    run_id = int(_a_posted_payroll_run(client, company_id)["id"])
+    _link_caller_employee(client, company_id)
 
     def readable() -> None:
         owner = client.get(f"/api/v1/companies/{company_id}/min-lonn/lonnsslipper/{run_id}/pdf")
@@ -2847,6 +2745,71 @@ def _a_min_lonn_payroll_run(client: TestClient, company_id: int) -> tuple[int, C
         assert owner.content.startswith(b"%PDF-")
 
     return run_id, readable
+
+
+def _an_ansatt_shift(
+    client: TestClient, company_id: int, *, assigned: bool
+) -> tuple[int, Callable[[], None]]:
+    """A published shift readable in Ansattportal (open for ``/ta`` or assigned for ``/bytte``)."""
+    emp_id = _link_caller_employee(client, company_id)
+    monday = _march_monday()
+    payload: dict[str, Any] = {
+        "shift_date": monday.isoformat(),
+        "start_time": "08:00",
+        "end_time": "16:00",
+        "role_label": "Egen søstervakt" if assigned else "Ledig søstervakt",
+        "status": "publisert",
+    }
+    if assigned:
+        payload["employee_id"] = emp_id
+    made = write(client, "POST", f"/api/v1/companies/{company_id}/vaktplan/vakter", json=payload)
+    assert made.status_code == 201, made.text
+    shift_id = int(made.json()["id"])
+    bucket = "my_shifts" if assigned else "open_shifts"
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/ansatt/vakter",
+            params={"fra": monday.isoformat(), "til": monday.isoformat()},
+        )
+        assert owner.status_code == 200, owner.text
+        assert shift_id in {row["id"] for row in owner.json()[bucket]}
+
+    return shift_id, readable
+
+
+def _an_ansatt_open_shift(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    return _an_ansatt_shift(client, company_id, assigned=False)
+
+
+def _an_ansatt_own_shift(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    return _an_ansatt_shift(client, company_id, assigned=True)
+
+
+def _an_ansatt_absence(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A pending ``sokt`` self-service absence cancellable via ``DELETE /ansatt/fravaer/{id}``."""
+    _link_caller_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/ansatt/fravaer",
+        json={
+            "kind": "ferie",
+            "start_date": f"{THIS_YEAR}-07-06",
+            "end_date": f"{THIS_YEAR}-07-10",
+        },
+    )
+    assert made.status_code == 201, made.text
+    absence_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/ansatt/ferie", params={"aar": THIS_YEAR}
+        )
+        assert owner.status_code == 200, owner.text
+        assert absence_id in {row["id"] for row in owner.json()["absences"]}
+
+    return absence_id, readable
 
 
 def _a_timesheet_period(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -3040,6 +3003,7 @@ def _a_shift_swap(client: TestClient, company_id: int) -> tuple[int, Callable[[]
             "start_time": "08:00",
             "end_time": "16:00",
             "role_label": "Byttevakt",
+            "status": "publisert",
         },
     )
     assert shift.status_code == 201, shift.text
@@ -3275,6 +3239,9 @@ FACTORIES_BY_SECTION: dict[
     ("/autopost/regler/", "rule_id"): _an_autopost_rule,
     ("/utsendelse/faktura/", "attachment_id"): _an_invoice_extra_attachment,
     ("/min-lonn/lonnsslipper/", "run_id"): _a_min_lonn_payroll_run,
+    ("/ansatt/vakter/{shift_id}/ta", "shift_id"): _an_ansatt_open_shift,
+    ("/ansatt/vakter/{shift_id}/bytte", "shift_id"): _an_ansatt_own_shift,
+    ("/ansatt/fravaer/", "absence_id"): _an_ansatt_absence,
     ("/hr/profiler/", "employee_id"): _an_hr_profile_employee,
     ("/dokumentarkiv/", "document_id"): _an_archive_document,
     ("/avtaler/kontrakter/", "contract_id"): _an_avtaler_contract,
@@ -3424,6 +3391,11 @@ def test_no_route_reaches_a_sibling_companys_records(
     # refusal below would be indistinguishable from a refusal of nothing.
     readable_by_its_owner()
 
+    # Ensure ``mine`` has a linked employee on Ansattportal/min-lonn routes so the
+    # refusal comes from the record's company_id filter, not a vacuous employee_not_found.
+    if "/ansatt/" in path or "/min-lonn/" in path:
+        _link_caller_employee(client, mine["id"])
+
     url = _url(client, path, mine["id"], parameter, smuggled)
     assert "{" not in url, f"unsubstituted parameter left in {url}"
 
@@ -3433,6 +3405,10 @@ def test_no_route_reaches_a_sibling_companys_records(
         f"{method} {path} answered {response.status_code} for a sibling company's "
         f"{parameter}: {response.text[:200]}"
     )
+    if "/ansatt/" in path or "/min-lonn/" in path:
+        assert response.json().get("code") != "employee_not_found", (
+            f"{method} {path} returned vacuous employee_not_found instead of checking {parameter}"
+        )
 
 
 @pytest.mark.parametrize(("method", "path", "parameter"), _sub_resource_routes())
@@ -3457,6 +3433,8 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
     client, mine, theirs = _sibling_env.client, _sibling_env.mine, _sibling_env.theirs
     smuggled, readable_by_its_owner = _factory(path, parameter)(client, theirs["id"])
     readable_by_its_owner()
+    if "/ansatt/" in path or "/min-lonn/" in path:
+        _link_caller_employee(client, mine["id"])
     url = _url(client, path, mine["id"], parameter, smuggled)
 
     response = write(client, method, url, headers=_sibling_env.header, **REQUESTS[(method, path)])
@@ -3479,8 +3457,12 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
         )
         assert ran.status_code == 200, ran.text
         assert (ran.json()["status"], ran.json()["result_status"]) == ("failed", 404), ran.text
+        if "/ansatt/" in path or "/min-lonn/" in path:
+            assert (ran.json().get("result") or {}).get("code") != "employee_not_found", ran.text
         return
     assert_key_refused(response, method, path)
+    if response.status_code == 404 and ("/ansatt/" in path or "/min-lonn/" in path):
+        assert response.json().get("code") != "employee_not_found", response.text
 
 
 def _company_routes() -> list[tuple[str, str]]:
@@ -3825,22 +3807,13 @@ def test_a_sibling_companys_advanced_tax_schedule_and_min_lonn_stay_isolated(
     # and prove ``mine``'s Ansattportal still refuses ``theirs``'s payroll run id with 404.
     theirs_run_id, readable = _a_min_lonn_payroll_run(client, theirs["id"])
     readable()
-    mine_emp = _ensure_employee(client, mine["id"])
-    members_resp = client.get(f"/api/v1/companies/{mine['id']}/members")
-    assert members_resp.status_code == 200, members_resp.text
-    caller_user_id = int(members_resp.json()[0]["user_id"])
-    linked_mine = write(
-        client,
-        "PUT",
-        f"/api/v1/companies/{mine['id']}/lonn/ansatte/{mine_emp['id']}/bruker",
-        json={"user_id": caller_user_id},
-    )
-    assert linked_mine.status_code == 200, linked_mine.text
+    _link_caller_employee(client, mine["id"])
 
     cross_payslip = client.get(
         f"/api/v1/companies/{mine['id']}/min-lonn/lonnsslipper/{theirs_run_id}/pdf"
     )
     assert cross_payslip.status_code == 404, cross_payslip.text
+    assert cross_payslip.json().get("code") != "employee_not_found", cross_payslip.text
     mine_list = client.get(f"/api/v1/companies/{mine['id']}/min-lonn/lonnsslipper")
     assert mine_list.status_code == 200, mine_list.text
     assert mine_list.json()["payslips"] == []

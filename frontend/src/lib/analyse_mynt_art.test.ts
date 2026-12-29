@@ -45,7 +45,9 @@ describe.each(Object.entries(SCENES))('%s', (_, draw) => {
     expect(svg.startsWith('<svg ')).toBe(true);
     expect(svg.endsWith('</svg>')).toBe(true);
     expect(svg).toContain('aria-hidden="true"');
-    expect(svg.replace(/<[^>]*>/g, '')).toBe('');
+    // Match balanced tags directly instead of stripping tags with `.replace`,
+    // which triggers CodeQL `js/incomplete-multi-character-sanitization`.
+    expect(svg).toMatch(/^(?:<[^<>]+>)+$/);
     expect(svg).not.toMatch(/NaN|undefined|<text/);
     expect(svg.length).toBeLessThan(8000);
 

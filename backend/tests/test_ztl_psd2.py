@@ -660,7 +660,8 @@ def test_domestic_single_basket_partial_failure_4eyes_retry_and_cancel(
     )
     assert apr3.status_code == 200
 
-    # Test #20: InsufficientFunds status reason preserved on poll.
+    # Test #20: InsufficientFunds status reason preserved on poll, and terminal
+    # Failed is never resurrected back to Scheduled by a later stale poll.
     fake_ztl.payment_statuses[ext_pid] = {
         "status": "Failed",
         "statusReason": "InsufficientFunds",
@@ -674,20 +675,50 @@ def test_domestic_single_basket_partial_failure_4eyes_retry_and_cancel(
     )
     assert insuff.json()["status"] == "Failed"
     assert insuff.json()["status_reason"] == "InsufficientFunds"
-
-    # Test #15 & #16: Cancel ACCEPTED & cancel AUTHORIZATION_REQUIRED SCA.
     fake_ztl.payment_statuses[ext_pid] = {"status": "Scheduled", "statusReason": None}
-    write(
+    no_resurrect = write(
         client,
         "POST",
         f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}/oppdater",
+        headers=hdr,
+    )
+    assert no_resurrect.status_code == 200
+    assert no_resurrect.json()["status"] == "Failed"
+
+    # Test #15 & #16: Cancel ACCEPTED & cancel AUTHORIZATION_REQUIRED SCA on a live Scheduled row.
+    cancel_init = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger",
+        json={
+            "connected_account_id": acct_id,
+            "items": [
+                {
+                    "creditor_name": "Kanseller AS",
+                    "creditor_account": CREDITOR_NO,
+                    "amount": "250.00",
+                    "due_date": tomorrow,
+                    "message": "Kanselleringstest",
+                }
+            ],
+        },
+        headers=hdr,
+    )
+    assert cancel_init.status_code == 201, cancel_init.text
+    cancel_instr = cancel_init.json()["instructions"][0]
+    cancel_ext_pid = cancel_instr["external_payment_id"]
+    fake_ztl.payment_statuses[cancel_ext_pid] = {"status": "Scheduled", "statusReason": None}
+    write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{cancel_instr['id']}/oppdater",
         headers=hdr,
     )
     fake_ztl.cancel_mode = "AUTHORIZATION_REQUIRED"
     c_sca = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}/avbryt",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{cancel_instr['id']}/avbryt",
         json={"callback_url": "https://myntos.no/betalinger/"},
         headers=hdr,
     )
@@ -699,7 +730,7 @@ def test_domestic_single_basket_partial_failure_4eyes_retry_and_cancel(
     c_ok = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}/avbryt",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{cancel_instr['id']}/avbryt",
         json={"callback_url": "https://myntos.no/betalinger/"},
         headers=hdr,
     )

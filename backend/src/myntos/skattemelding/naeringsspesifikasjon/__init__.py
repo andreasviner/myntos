@@ -47,20 +47,8 @@ from myntos.skattemelding.naeringsspesifikasjon.builder import (
     build,
     payout,
 )
-from myntos.skattemelding.naeringsspesifikasjon.document import (
-    _lines,
-    document,
-)
+from myntos.skattemelding.naeringsspesifikasjon.document import document
 from myntos.skattemelding.naeringsspesifikasjon.types import (
-    _CENT,
-    _COST_CATEGORIES,
-    _EQUITY,
-    _HUNDRED,
-    _NEGATIVE_SALDO_EQUITY_GROUPS,
-    _NEVER_NEGATIVE,
-    _RATE,
-    _SALDO_BALANCE_POST,
-    _TAX,
     ENK_FULL_REGNSKAPSPLIKT_ASSETS,
     FORDELT_ID,
     GENERAL_RULES,
@@ -89,7 +77,6 @@ from myntos.skattemelding.naeringsspesifikasjon.types import (
     TemporaryDifferenceLine,
     ToemmerkontoSpec,
     Virksomhetstype,
-    _money,
     small_company_thresholds,
 )
 
@@ -105,15 +92,6 @@ __all__ = [
     "SMALL_COMPANY_REVENUE_PRE_2024",
     "SMALL_COMPANY_RULES",
     "ZERO",
-    "_CENT",
-    "_COST_CATEGORIES",
-    "_EQUITY",
-    "_HUNDRED",
-    "_NEGATIVE_SALDO_EQUITY_GROUPS",
-    "_NEVER_NEGATIVE",
-    "_RATE",
-    "_SALDO_BALANCE_POST",
-    "_TAX",
     "AccountFigures",
     "EnkDocumentDetails",
     "EquityChange",
@@ -131,8 +109,6 @@ __all__ = [
     "TemporaryDifferenceLine",
     "ToemmerkontoSpec",
     "Virksomhetstype",
-    "_lines",
-    "_money",
     "build",
     "document",
     "payout",

@@ -9,19 +9,6 @@
 
 [data-home-section='public'] .local-ki-stage {
   padding: clamp(0.6rem, 1.4vw, 1.1rem);
-  background: radial-gradient(
-    ellipse 82% 76% at 50% 50%,
-    color-mix(in srgb, var(--accent-soft) 90%, transparent) 0%,
-    transparent 74%
-  );
-}
-
-:root[data-theme='dark'] [data-home-section='public'] .local-ki-stage {
-  background: radial-gradient(
-    ellipse 82% 76% at 50% 50%,
-    rgb(56 183 145 / 7%) 0%,
-    transparent 74%
-  );
 }
 
 /* --- Faktura & EHF + Innleveringskort ----------------------------------- */
@@ -84,10 +71,6 @@
 [data-home-section='public'] .inv-ehf-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.22rem 0.68rem;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
   color: var(--accent);
   font-size: 0.76rem;
   font-weight: 660;
@@ -435,7 +418,6 @@
   height: 3rem;
   border-radius: 13px;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
   color: var(--fg-strong);
   display: inline-flex;
   align-items: center;

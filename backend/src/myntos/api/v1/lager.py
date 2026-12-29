@@ -10,6 +10,7 @@ inventory-change ledger posting.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response, status
@@ -22,6 +23,8 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.v1.lager_schemas import (
+    _CTRL_CHARS_RE,
+    _MAX_PG_INT32,
     CreatePurchaseOrderRequest,
     CreateStockMovementRequest,
     CreateWarehouseRequest,
@@ -68,6 +71,7 @@ from myntos.api.v1.lager_stocktake import router as _stocktake_router
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.lager import service as lager_service
+from myntos.domain.lager.errors import InvalidLagerDataError
 
 router = APIRouter(tags=["lager"])
 router.include_router(_stocktake_router)
@@ -343,8 +347,8 @@ async def upsert_lager_item_settings(
 async def list_lager_movements(
     context: CurrentCompany,
     db: DbSession,
-    warehouse_id: Annotated[int | None, Query()] = None,
-    product_id: Annotated[int | None, Query()] = None,
+    warehouse_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
+    product_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
     movement_kind: Annotated[MovementKindLiteral | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> list[StockMovementResponse]:
@@ -420,14 +424,15 @@ async def create_lager_transfer(
 ) -> TransferStockResponse:
     """Transfer a positive quantity of a product from one warehouse to another.
 
-    Atomically creates a paired negative ``overforing`` movement out of
-    ``from_warehouse_id`` and a positive ``overforing`` movement into
-    ``to_warehouse_id`` valued at the source warehouse's current unit cost.
-    Refuses with 409 ``insufficient_stock`` if the source warehouse holds less
-    than ``quantity``. Requires ``ledger:write``.
+    Atomically creates a negative ``overforing`` movement out of
+    ``from_warehouse_id`` and one or more positive ``overforing`` movements
+    into ``to_warehouse_id`` (preserving exact FIFO cost layers in
+    ``incoming_movements`` while returning a backwards-compatible summary in
+    ``incoming``). Refuses with 409 ``insufficient_stock`` if the source
+    warehouse holds less than ``quantity``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    out_mov, in_mov = await lager_service.transfer_stock(
+    out_mov, in_movs = await lager_service.transfer_stock(
         db,
         company=context.company,
         from_warehouse_id=payload.from_warehouse_id,
@@ -439,10 +444,22 @@ async def create_lager_transfer(
         batch_number=payload.batch_number,
         created_by_user_id=user.id,
     )
+    incoming_responses = [_movement_response(mov) for mov in in_movs]
+    incoming_summary = (
+        incoming_responses[0]
+        if len(incoming_responses) == 1
+        else incoming_responses[0].model_copy(
+            update={
+                "quantity_delta": sum((mov.quantity_delta for mov in in_movs), Decimal("0.000")),
+                "unit_cost": out_mov.unit_cost,
+            }
+        )
+    )
     return TransferStockResponse(
         company_id=context.company.id,
         outgoing=_movement_response(out_mov),
-        incoming=_movement_response(in_mov),
+        incoming=incoming_summary,
+        incoming_movements=incoming_responses,
     )
 
 
@@ -464,6 +481,8 @@ async def download_lager_pick_list_pdf(
     picker sign-off footer. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if reference is not None and _CTRL_CHARS_RE.search(reference):
+        raise InvalidLagerDataError("feltet inneholder ugyldige tegn")
     pdf_bytes, filename = await lager_service.build_pick_list_pdf(
         db,
         company=context.company,
@@ -490,7 +509,7 @@ async def list_lager_purchase_orders(
         Literal["utkast", "sendt", "delvis_mottatt", "mottatt", "kansellert"] | None,
         Query(alias="status"),
     ] = None,
-    supplier_id: Annotated[int | None, Query()] = None,
+    supplier_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
 ) -> list[PurchaseOrderResponse]:
     """List purchase orders (innkjøpsordrer) ordered newest PO number first.
 

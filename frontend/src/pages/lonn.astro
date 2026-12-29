@@ -54,6 +54,7 @@ import '../styles/lonn-payout-dialog.css';
           id="tab-btn-kjoringer"
           data-lonn-tab="kjoringer"
           aria-selected="true"
+          tabindex="0"
           aria-controls="panel-kjoringer"
         >
           Lønnskjøring
@@ -65,6 +66,7 @@ import '../styles/lonn-payout-dialog.css';
           id="tab-btn-ansatte"
           data-lonn-tab="ansatte"
           aria-selected="false"
+          tabindex="-1"
           aria-controls="panel-ansatte"
         >
           Ansatte og skattekort
@@ -76,6 +78,7 @@ import '../styles/lonn-payout-dialog.css';
           id="tab-btn-naturalytelser"
           data-lonn-tab="naturalytelser"
           aria-selected="false"
+          tabindex="-1"
           aria-controls="panel-naturalytelser"
         >
           Naturalytelser og NAV
@@ -87,6 +90,7 @@ import '../styles/lonn-payout-dialog.css';
           id="tab-btn-innstillinger"
           data-lonn-tab="innstillinger"
           aria-selected="false"
+          tabindex="-1"
           aria-controls="panel-innstillinger"
         >
           Lønnsinnstillinger
@@ -494,11 +498,18 @@ import '../styles/lonn-payout-dialog.css';
                     inputmode="decimal"
                     placeholder="2,0"
                     value="2,0"
+                    autocomplete="off"
                   />
                 </label>
                 <label class="field">
                   <span>OTP-leverandør (valgfritt)</span>
-                  <input type="text" id="set-otp-name" name="otp_provider_name" maxlength="128" />
+                  <input
+                    type="text"
+                    id="set-otp-name"
+                    name="otp_provider_name"
+                    maxlength="128"
+                    autocomplete="off"
+                  />
                 </label>
                 <label class="field">
                   <span>OTP-leverandør org.nr. (valgfritt)</span>
@@ -508,6 +519,8 @@ import '../styles/lonn-payout-dialog.css';
                     name="otp_provider_orgnr"
                     inputmode="numeric"
                     maxlength="12"
+                    autocomplete="off"
+                    spellcheck="false"
                   />
                 </label>
               </div>

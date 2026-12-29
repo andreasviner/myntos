@@ -171,8 +171,8 @@ class AarsregnskapClient:
         artifacts: tuple[DownloadedArtifact, ...] = ()
         try:
             fetched = await self._apps.get_instance(ref, token=id_porten_altinn_token)
-            current_task = fetched.current_task or signed.current_task
             process_ended = fetched.process_ended or signed.process_ended
+            current_task = None if process_ended else (fetched.current_task or signed.current_task)
             artifacts = await self._download_receipts(fetched, token=id_porten_altinn_token)
         except AltinnInstanceError:
             logger.warning(
@@ -197,17 +197,12 @@ class AarsregnskapClient:
                 str(err),
                 instance_id=ref.path,
                 portal_url=portal_url_for(self._app_url, ref),
+                status_code=err.status_code,
+                uncertain=err.uncertain,
             ) from err
         artifacts: tuple[DownloadedArtifact, ...] = ()
         if fetched.process_ended:
-            try:
-                artifacts = await self._download_receipts(fetched, token=token)
-            except AltinnInstanceError:
-                logger.warning(
-                    "Årsregnskap receipt download failed on status poll for ended instance %s",
-                    ref.path,
-                    exc_info=True,
-                )
+            artifacts = await self._download_receipts(fetched, token=token)
         return InstanceStatusResult(
             ref=ref,
             current_task=fetched.current_task,
@@ -219,27 +214,39 @@ class AarsregnskapClient:
         self, instance: Instance, *, token: str
     ) -> tuple[DownloadedArtifact, ...]:
         artifacts: list[DownloadedArtifact] = []
-        pdf_el = instance.element_of_type(DATA_TYPE_RECEIPT_PDF)
-        if pdf_el is not None:
-            data = await self._apps.download_data(instance.ref, token=token, element_id=pdf_el.id)
-            artifacts.append(
-                DownloadedArtifact(
-                    document_type="kvittering_pdf",
-                    external_document_id=pdf_el.id,
-                    filename=pdf_el.filename or "kvittering-aarsregnskap.pdf",
-                    content_type=pdf_el.content_type or "application/pdf",
-                    content=data,
+        for data_type, doc_type, default_name, default_ct in (
+            (
+                DATA_TYPE_RECEIPT_PDF,
+                "kvittering_pdf",
+                "kvittering-aarsregnskap.pdf",
+                "application/pdf",
+            ),
+            (
+                DATA_TYPE_SIGNATURE,
+                "signatur_json",
+                "signatur.json",
+                "application/json",
+            ),
+        ):
+            el = instance.element_of_type(data_type)
+            if el is None:
+                continue
+            try:
+                data = await self._apps.download_data(instance.ref, token=token, element_id=el.id)
+            except AltinnInstanceError:
+                logger.warning(
+                    "Årsregnskap %s download failed for instance %s; preserving other artifacts",
+                    doc_type,
+                    instance.ref.path,
+                    exc_info=True,
                 )
-            )
-        sig_el = instance.element_of_type(DATA_TYPE_SIGNATURE)
-        if sig_el is not None:
-            data = await self._apps.download_data(instance.ref, token=token, element_id=sig_el.id)
+                continue
             artifacts.append(
                 DownloadedArtifact(
-                    document_type="signatur_json",
-                    external_document_id=sig_el.id,
-                    filename=sig_el.filename or "signatur.json",
-                    content_type=sig_el.content_type or "application/json",
+                    document_type=doc_type,
+                    external_document_id=el.id,
+                    filename=el.filename or default_name,
+                    content_type=el.content_type or default_ct,
                     content=data,
                 )
             )

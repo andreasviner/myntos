@@ -8,13 +8,19 @@ import {
   defaultFritaksmetodenForType,
   formatByteSize,
   formatQuantity,
+  isFritaksmetodenIneligibleType,
+  newSecurityKeyForCsvRow,
+  normalizeNonNegativeQuantity,
   normalizePositiveQuantity,
   oreToDecimalString,
+  parseApiDecimalToMicros,
+  parseApiDecimalToOre,
   parseDecimalToOre,
   previewDividendNetOre,
   previewPurchaseTotalOre,
   previewSaleEstimate,
   previewValuationDeltaOre,
+  resolveCsvRowFritaksmetoden,
   securityEventTypeLabel,
   securityTypeLabel,
   sumBrokerBalancesOre,
@@ -22,6 +28,8 @@ import {
   validateKommuneNr,
   validateOptionalOrgnr,
 } from './verdipapirer';
+
+import { createInitialFlags } from './verdipapirer/state';
 
 describe('parseDecimalToOre and oreToDecimalString', () => {
   it('parses Norwegian comma and dot decimals into exact integer øre', () => {
@@ -109,20 +117,44 @@ describe('labels and validators', () => {
     expect(formatByteSize(1572864)).toBe('1,50 MB');
   });
 
-  it('provides event labels and fritaksmetoden type defaults', () => {
+  it('enforces Rule 12 safe default (false) for fritaksmetoden across all security types', () => {
     expect(securityEventTypeLabel('kjop')).toBe('Kjøp');
     expect(securityEventTypeLabel('verdiendring')).toBe('Verdiendring');
-    expect(defaultFritaksmetodenForType('aksje_norsk')).toBe(true);
-    expect(defaultFritaksmetodenForType('obligasjon')).toBe(false);
-    expect(defaultFritaksmetodenForType('rentefond')).toBe(false);
+    for (const kind of [
+      'aksje_norsk',
+      'aksje_utenlandsk',
+      'aksjefond',
+      'rentefond',
+      'obligasjon',
+      'annet',
+    ] as const) {
+      expect(defaultFritaksmetodenForType(kind)).toBe(false);
+    }
+    expect(isFritaksmetodenIneligibleType('obligasjon')).toBe(true);
+    expect(isFritaksmetodenIneligibleType('rentefond')).toBe(true);
+    expect(isFritaksmetodenIneligibleType('aksje_norsk')).toBe(false);
   });
 
-  it('normalizes and formats fractional quantities cleanly', () => {
+  it('normalizes and formats fractional and non-negative quantities cleanly', () => {
     expect(normalizePositiveQuantity('12,5')).toBe('12.5');
     expect(normalizePositiveQuantity('0')).toBeNull();
     expect(normalizePositiveQuantity('-5')).toBeNull();
+    expect(normalizeNonNegativeQuantity('')).toBe('0');
+    expect(normalizeNonNegativeQuantity('0')).toBe('0');
+    expect(normalizeNonNegativeQuantity('-0')).toBe('0');
+    expect(normalizeNonNegativeQuantity('1.000')).toBe('1000');
+    expect(normalizeNonNegativeQuantity('12,345678')).toBe('12.345678');
+    expect(normalizeNonNegativeQuantity('12,3456789')).toBeNull();
+    expect(normalizeNonNegativeQuantity('-1')).toBeNull();
     expect(formatQuantity('100.000000')).toBe('100');
     expect(formatQuantity('12.340000')).toBe('12,34');
+    expect(formatQuantity('-0.000000')).toBe('0');
+  });
+
+  it('fails closed on permissions before company context is initialized', () => {
+    const flags = createInitialFlags(() => undefined);
+    expect(flags.mayWrite()).toBe(false);
+    expect(flags.mayManageOrg()).toBe(false);
   });
 });
 
@@ -156,6 +188,15 @@ describe('securities ledger previews and aggregations', () => {
         ownedCost: '20050.00',
         sellQtyRaw: '101',
         grossRaw: '12000',
+        feeRaw: '0',
+      }),
+    ).toBeNull();
+    expect(
+      previewSaleEstimate({
+        ownedQty: '100',
+        ownedCost: '-100.00',
+        sellQtyRaw: '10',
+        grossRaw: '1200',
         feeRaw: '0',
       }),
     ).toBeNull();
@@ -203,5 +244,103 @@ describe('securities ledger previews and aggregations', () => {
       { account_kind: 'utenlandsk_bank', gl_balance: '12000.25' },
     ]);
     expect(brokers).toEqual({ totalOre: 6200075n, count: 2 });
+  });
+
+  it('parses canonical API decimals with allowThousandsDot=false (no 1000x corruption on "1.500")', () => {
+    expect(parseApiDecimalToOre('1.500')).toBe(150n);
+    expect(parseApiDecimalToMicros('1.500')).toBe(1_500_000n);
+    expect(parseApiDecimalToMicros('10.000')).toBe(10_000_000n);
+
+    // Sale estimate on fractional 1.500 owned units must not treat "1.500" as 1500 units.
+    expect(
+      previewSaleEstimate({
+        ownedQty: '1.500',
+        ownedCost: '300.00',
+        sellQtyRaw: '1',
+        grossRaw: '250,00',
+        feeRaw: '0',
+      }),
+    ).toEqual({
+      netProceedsOre: 25000n,
+      estimatedCostBasisOre: 20000n,
+      estimatedGainLossOre: 5000n,
+    });
+    expect(
+      previewSaleEstimate({
+        ownedQty: '1.500',
+        ownedCost: '300.00',
+        sellQtyRaw: '2',
+        grossRaw: '500,00',
+        feeRaw: '0',
+      }),
+    ).toBeNull();
+
+    expect(
+      computeFritaksmetodenPreview([
+        {
+          fritaksmetoden_eligible: true,
+          dividends_received: '1.500',
+          realized_gain_loss: '2.500',
+        },
+      ]),
+    ).toMatchObject({
+      exemptDividends: '1.50',
+      exemptRealizedGain: '2.50',
+    });
+
+    expect(
+      sumBrokerBalancesOre([{ account_kind: 'aksjemegler', gl_balance: '1.500' }]),
+    ).toEqual({ totalOre: 150n, count: 1 });
+  });
+
+  it('enforces Rule 12 safe default (false) on broker CSV new-security imports unless explicitly opted in', () => {
+    const newSecs = [
+      {
+        key: 'NO0010096985',
+        isin: 'NO0010096985',
+        name: 'Equinor ASA',
+        suggested_security_type: 'aksje_norsk',
+      },
+      {
+        key: 'dnb likviditet',
+        isin: null,
+        name: 'DNB Likviditet AS',
+        suggested_security_type: 'rentefond',
+      },
+    ];
+    const eqRow = {
+      matched_security_id: null,
+      isin: 'NO0010096985',
+      security_name: 'Equinor ASA',
+      suggested_security_type: 'aksje_norsk',
+    };
+    const bondRow = {
+      matched_security_id: null,
+      isin: null,
+      security_name: 'DNB Likviditet AS',
+      suggested_security_type: 'rentefond',
+    };
+    const existingRow = {
+      matched_security_id: 42,
+      isin: 'NO0010096985',
+      security_name: 'Equinor ASA',
+      suggested_security_type: 'aksje_norsk',
+    };
+
+    expect(newSecurityKeyForCsvRow(eqRow, newSecs)).toBe('NO0010096985');
+    expect(newSecurityKeyForCsvRow(bondRow, newSecs)).toBe('dnb likviditet');
+
+    // Without explicit opt-in, new securities ALWAYS default to explicit false (never null/true).
+    expect(resolveCsvRowFritaksmetoden(eqRow, newSecs, new Set())).toBe(false);
+    expect(resolveCsvRowFritaksmetoden(bondRow, newSecs, new Set())).toBe(false);
+    // Matched existing securities pass null so server keeps their stored setting.
+    expect(resolveCsvRowFritaksmetoden(existingRow, newSecs, new Set())).toBeNull();
+    // Explicit opt-in enables eligible share, but still rejects statutorily ineligible bond fund.
+    expect(
+      resolveCsvRowFritaksmetoden(eqRow, newSecs, new Set(['NO0010096985', 'dnb likviditet'])),
+    ).toBe(true);
+    expect(
+      resolveCsvRowFritaksmetoden(bondRow, newSecs, new Set(['NO0010096985', 'dnb likviditet'])),
+    ).toBe(false);
   });
 });

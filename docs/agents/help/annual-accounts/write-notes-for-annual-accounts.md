@@ -18,19 +18,19 @@ Every Norwegian small aksjeselskap (små foretak) must include mandatory notes (
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to edit and save notes. A «Leser» or «Revisor» can read them and download the PDF.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to edit and save notes. A «Leser» or «Revisor» can read them and download the PDF.
 - Close the financial year first under «Årsavslutning»: see [Close a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/close-a-financial-year.md).
 
 ## Steps
 
 1. Open «Mer» in the top bar → «Årsregnskap» (`https://myntos.no/aarsregnskap/`) and pick the financial year with `‹` and `›`.
-2. Scroll to «Noter til årsregnskapet (små foretak)».
+2. Open the «Noter» tab («Noter til årsregnskapet (små foretak)»).
 3. Review «Note 1: Regnskapsprinsipper og fortsatt drift» and confirm that the going-concern statement matches the company's situation.
 4. Open «Note 2: Antall årsverk, lønnskostnader og pensjon (OTP)» and enter «Antall årsverk i regnskapsåret» (Brønnøysund requires a figure here even when the company had no employees: `0`). Confirm whether the company is subject to mandatory occupational pension (OTP).
 5. Review the remaining notes covering shareholders and share capital, equity movements, loans or guarantees to related parties, tax, and fixed assets.
 6. If the company has an unusual event (such as a major subsequent event after 31 December, pledged assets, or disputed claims), click «Legg til egen note», give the note a clear heading and concise text.
 7. Click «Lagre utkast og noter».
-8. Click «Årsregnskap (PDF)» at the top of the page to proofread how every note renders on paper before signing.
+8. Switch back to the «Oversikt og dokumenter» tab and click «Årsregnskap (PDF)» at the top of the page to proofread how every note renders on paper before signing.
 
 ## Good to know
 

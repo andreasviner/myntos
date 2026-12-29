@@ -32,10 +32,16 @@ import {
   normaliseDecimalInput,
   parseAbsenceNumericFields,
   parseInntektsmeldingNumericFields,
+  parseVacationEntitlementFields,
   summarizeFravaerKpis,
   ytelseLabel,
   ytelseToNavApiFamily,
 } from './fravaer';
+import {
+  isNorwegianBusinessDay,
+  nextNorwegianBusinessDay,
+  previousNorwegianBusinessDay,
+} from './norwegian_holidays';
 
 describe('fravaer pure helpers', () => {
   it('maps all Norwegian absence kinds and statuses', () => {
@@ -172,6 +178,7 @@ describe('fravaer pure helpers', () => {
     expect(formatDays('25.00')).toBe('25 dager');
     expect(formatDays('3.50')).toBe('3,5 dager');
     expect(formatDays('2.25')).toBe('2,25 dager');
+    expect(formatDays('-0.00')).toBe('0 dager');
 
     expect(formatDaysUntilDue(-5)).toBe('Forfalt for 5 dager siden');
     expect(formatDaysUntilDue(-1)).toBe('Forfalt i går');
@@ -273,6 +280,9 @@ describe('fravaer pure helpers', () => {
     });
     expect(parseAbsenceNumericFields({ degreeRaw: 'abc', workdaysRaw: '' }).ok).toBe(false);
     expect(parseAbsenceNumericFields({ degreeRaw: '50', workdaysRaw: 'feil' }).ok).toBe(false);
+    expect(parseAbsenceNumericFields({ degreeRaw: '50', workdaysRaw: '1.500' }).ok).toBe(false);
+    expect(parseAbsenceNumericFields({ degreeRaw: '50 kr', workdaysRaw: '' }).ok).toBe(false);
+    expect(parseAbsenceNumericFields({ degreeRaw: '50', workdaysRaw: '5 kr' }).ok).toBe(false);
     expect(
       parseInntektsmeldingNumericFields({
         overrideIncomeRaw: '55.000 kr',
@@ -292,5 +302,40 @@ describe('fravaer pure helpers', () => {
         natDroppedRaw: '0',
       }).ok,
     ).toBe(false);
+  });
+
+  it('validates vacation entitlement integer fields and rejects blanks or out-of-range days', () => {
+    expect(
+      parseVacationEntitlementFields({ statutoryRaw: '25', transferredRaw: '4', extraRaw: '5' }),
+    ).toEqual({
+      ok: true,
+      statutory_days: 25,
+      transferred_days: 4,
+      extra_days: 5,
+    });
+    expect(
+      parseVacationEntitlementFields({ statutoryRaw: '', transferredRaw: '0', extraRaw: '0' }).ok,
+    ).toBe(false);
+    expect(
+      parseVacationEntitlementFields({ statutoryRaw: '25', transferredRaw: '13', extraRaw: '0' })
+        .ok,
+    ).toBe(false);
+    expect(
+      parseVacationEntitlementFields({ statutoryRaw: '25.5', transferredRaw: '0', extraRaw: '0' })
+        .ok,
+    ).toBe(false);
+    expect(
+      parseVacationEntitlementFields({ statutoryRaw: '-1', transferredRaw: '0', extraRaw: '0' }).ok,
+    ).toBe(false);
+  });
+
+  it('handles Norwegian holidays and pre-Gregorian dates without looping', () => {
+    expect(isNorwegianBusinessDay('2026-05-17')).toBe(false);
+    expect(isNorwegianBusinessDay('2026-04-02')).toBe(false); // Skjærtorsdag 2026
+    expect(previousNorwegianBusinessDay('2026-04-05')).toBe('2026-04-01');
+    expect(nextNorwegianBusinessDay('2026-04-02')).toBe('2026-04-07');
+    expect(previousNorwegianBusinessDay('0000-01-01')).toBe('');
+    expect(nextNorwegianBusinessDay('1582-12-31')).toBe('');
+    expect(previousNorwegianBusinessDay('not-a-date')).toBe('');
   });
 });

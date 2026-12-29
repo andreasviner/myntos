@@ -14,6 +14,7 @@ import {
   matchingOpenInvoicesForCreditNote,
   matchingOpenInvoicesForPrepayment,
   minDecimalAmount,
+  parsePositiveDecimalAmount,
   prepaymentStatusLabel,
   prepaymentStatusTone,
   purchaseCategories,
@@ -304,5 +305,60 @@ describe('supplier invoice presentation helpers', () => {
     ).toEqual([10]);
     expect(minDecimalAmount('500.00', '1200.50')).toBe('500.00');
     expect(minDecimalAmount('1200.50', '350.25')).toBe('350.25');
+    // Norwegian thousands grouping must not misparse "1.200,50" as "1.20".
+    expect(minDecimalAmount('1.200,50', '500,00')).toBe('500.00');
+    expect(minDecimalAmount('1 200,50', '2 500,00')).toBe('1200.50');
+    expect(minDecimalAmount('-10.00', '500.00')).toBe('0.00');
+  });
+
+  it('rejects reversing invoices with active credit-note offsets and filters non-NOK prepayments', () => {
+    expect(
+      canReverseSupplierInvoice({
+        payment_state: 'ubetalt',
+        payments: [],
+        credit_note_applications: [{ reversed_by_voucher_id: null }],
+      }),
+    ).toBe(false);
+    expect(
+      canReverseSupplierInvoice({
+        payment_state: 'ubetalt',
+        payments: [],
+        credit_note_applications: [{ reversed_by_voucher_id: 99 }],
+      }),
+    ).toBe(true);
+
+    const mixedCurrency = [
+      { id: 1, party_id: 7, currency: 'NOK', is_credit_note: false, payment_state: 'ubetalt', outstanding: '3000.00' },
+      { id: 2, party_id: 7, currency: 'EUR', is_credit_note: false, payment_state: 'ubetalt', outstanding: '300.00' },
+      { id: 3, party_id: 7, currency: 'nok', is_credit_note: false, payment_state: 'delvis_betalt', outstanding: '100.00' },
+    ] as unknown as SupplierInvoice[];
+    expect(
+      matchingOpenInvoicesForPrepayment({ party_id: 7 }, mixedCurrency).map((i) => i.id),
+    ).toEqual([1, 3]);
+  });
+
+  it('parses strictly positive decimals and avoids -0.00 or float drift in FX math', () => {
+    expect(parsePositiveDecimalAmount('1.250,50')).toBe('1250.50');
+    expect(parsePositiveDecimalAmount('11,4525', { decimals: 6 })).toBe('11.4525');
+    expect(parsePositiveDecimalAmount('')).toBeNull();
+    expect(parsePositiveDecimalAmount('0')).toBeNull();
+    expect(parsePositiveDecimalAmount('-0,00')).toBeNull();
+    expect(parsePositiveDecimalAmount('-10,00')).toBeNull();
+    expect(parsePositiveDecimalAmount('abc')).toBeNull();
+
+    expect(formatCurrencyAmount('-0.00', 'EUR')).not.toContain('-');
+    // Exact BigInt currency formatting preserves precision far beyond Number.MAX_SAFE_INTEGER.
+    expect(formatCurrencyAmount('9999999999999999.99', 'EUR')).toBe(
+      'EUR 9\u00a0999\u00a0999\u00a0999\u00a0999\u00a0999,99',
+    );
+    expect(formatCurrencyAmount('-1250.50', 'USD')).toBe('USD −1\u00a0250,50');
+    expect(estimateNokFromForeign('10000000,00', '11,4525')).toBe('114525000.00');
+    expect(estimateNokFromForeign('-100', '11,45')).toBeNull();
+    expect(estimateNokFromForeign('100', '-11,45')).toBeNull();
+    expect(estimateSupplierPaymentFxDiff('10000000.01', '10000000.00', false)).toEqual({
+      kind: 'gain',
+      amount: '0.01',
+      account: '8060',
+    });
   });
 });

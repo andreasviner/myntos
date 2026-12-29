@@ -28,7 +28,13 @@ import {
   type QuoteStatusAction,
   type TilbudPrefill,
 } from './api';
-import { normaliseAmount } from './amount';
+import { isZeroDecimal } from './amount';
+import {
+  createRequestSequence,
+  refreshAfterWrite,
+  refreshFailedNotice,
+  refreshSafely,
+} from './async_guards';
 import { parseActionHashId } from './autopost';
 import { currentCompany, loadCompanies } from './company';
 import { populateCountrySelect } from './countries';
@@ -44,6 +50,8 @@ import {
   canEditQuote,
   computeQuoteTotals,
   mapTilbudPrefillLines,
+  parseDocumentDiscountAmount,
+  parseDocumentDiscountPercent,
   productToQuoteLine,
   toQuoteLinePayload,
   type DocumentDiscountMode,
@@ -109,6 +117,13 @@ export function mountTilbudPage(): void {
   let focusedQuoteId: number | null = null;
   let confirmDeleteId: number | null = null;
   let editableLines: EditableQuoteLine[] = [];
+  const quotesSeq = createRequestSequence();
+
+  const setSaving = (saving: boolean): void => {
+    submitBtn.disabled = saving;
+    cancelEditBtn.disabled = saving;
+    resetFormBtn.disabled = saving;
+  };
 
   function mayWrite(): boolean {
     return canInCompany(company, 'quotes:write');
@@ -123,7 +138,8 @@ export function mountTilbudPage(): void {
   }
 
   function quoteVatActive(): boolean {
-    return isVatActiveOn(company, issueDateInput.value || todayIso());
+    // Backend checks VAT registration status on `priced_on = delivery_date or issue_date`.
+    return isVatActiveOn(company, deliveryDateInput.value || issueDateInput.value || todayIso());
   }
 
   function defaultTaxCode(): string {
@@ -350,6 +366,7 @@ export function mountTilbudPage(): void {
   }
 
   function loadQuoteIntoEditor(quote: QuoteResponse): void {
+    if (submitBtn.disabled || !mayWrite()) return;
     editingQuoteId = quote.id;
     const label =
       quote.kind === 'ordrebekreftelse'
@@ -384,10 +401,10 @@ export function mountTilbudPage(): void {
     formControl('intro_text').value = quote.intro_text ?? '';
     formControl('terms_text').value = quote.terms_text ?? '';
 
-    if (Number(quote.document_discount_percent) > 0) {
+    if (!isZeroDecimal(quote.document_discount_percent)) {
       docDiscountMode.value = 'percent';
       docDiscountValueInput.value = formatDecimalInput(quote.document_discount_percent);
-    } else if (Number(quote.document_discount_amount) > 0) {
+    } else if (!isZeroDecimal(quote.document_discount_amount)) {
       docDiscountMode.value = 'amount';
       docDiscountValueInput.value = formatPriceInput(quote.document_discount_amount);
     } else {
@@ -417,22 +434,32 @@ export function mountTilbudPage(): void {
     form.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  async function runStatusAction(quote: QuoteResponse, action: QuoteStatusAction): Promise<void> {
+  async function runStatusAction(quote: QuoteResponse, action: QuoteStatusAction, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
     setStatus(pageStatus, '');
+    trigger.disabled = true;
+    const expectedFingerprint =
+      action === 'akseptert' || action === 'ordrebekreftelse'
+        ? quote.content_fingerprint ?? undefined
+        : undefined;
     try {
-      await updateQuoteStatus(company.id, quote.id, action);
-      await refreshQuotes();
+      const updated = await updateQuoteStatus(company.id, quote.id, action, undefined, expectedFingerprint);
+      if (editingQuoteId === quote.id) {
+        if (!canEditQuote(updated)) resetEditor();
+        else if (action === 'ordrebekreftelse') {
+          kindSelect.value = updated.kind;
+          syncKindVisibility();
+        }
+      }
+      await refreshAfterWrite(refreshQuotes, pageStatus, t('Status er oppdatert.', 'Status updated.'));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke oppdatere status.', 'Could not update status.'),
-      );
+      trigger.disabled = false;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke oppdatere status.', 'Could not update status.'));
     }
   }
 
   async function runConvert(quote: QuoteResponse, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayConvert() || trigger.disabled) return;
     setStatus(pageStatus, '');
     trigger.disabled = true;
     const originalText = trigger.textContent;
@@ -444,40 +471,41 @@ export function mountTilbudPage(): void {
         `${localizedKindLabel(quote.kind)} ${quote.quote_number} was converted to an invoice draft (${kroner(result.invoice_gross_total)} incl. VAT). Nothing has been posted yet.`,
       );
       show(convertedBanner, true);
-      if (editingQuoteId === quote.id) resetEditor();
-      await refreshQuotes();
+      if (editingQuoteId === quote.id && !submitBtn.disabled) resetEditor();
       convertedBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const refreshed = await refreshSafely(refreshQuotes, () => {
+        setStatus(
+          pageStatus,
+          refreshFailedNotice(t('Fakturautkastet er opprettet.', 'The invoice draft was created.')),
+          'ok',
+        );
+      });
+      if (!refreshed) trigger.textContent = originalText;
     } catch (error: unknown) {
+      trigger.disabled = false;
+      trigger.textContent = originalText;
       setStatus(
         pageStatus,
         error instanceof ApiError
           ? error.message
-          : t(
-              'Kunne ikke opprette fakturautkast fra tilbudet.',
-              'Could not create invoice draft from quote.',
-            ),
+          : t('Kunne ikke opprette fakturautkast fra tilbudet.', 'Could not create invoice draft from quote.'),
       );
-    } finally {
-      trigger.disabled = false;
-      trigger.textContent = originalText;
     }
   }
 
-  async function runDelete(quote: QuoteResponse): Promise<void> {
+  async function runDelete(quote: QuoteResponse, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
     setStatus(pageStatus, '');
+    trigger.disabled = true;
     try {
       await deleteQuote(company.id, quote.id);
-      if (editingQuoteId === quote.id) resetEditor();
+      if (editingQuoteId === quote.id && !submitBtn.disabled) resetEditor();
       if (expandedQuoteId === quote.id) expandedQuoteId = null;
       confirmDeleteId = null;
-      await refreshQuotes();
+      await refreshAfterWrite(refreshQuotes, pageStatus, t('Utkastet er slettet.', 'Draft deleted.'));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke slette utkastet.', 'Could not delete the draft.'),
-      );
+      trigger.disabled = false;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke slette utkastet.', 'Could not delete the draft.'));
     }
   }
 
@@ -505,8 +533,8 @@ export function mountTilbudPage(): void {
         void pdfPreview.open(company.id, quote);
       },
       onEdit: (quote) => loadQuoteIntoEditor(quote),
-      onStatusAction: (quote, action) => {
-        void runStatusAction(quote, action);
+      onStatusAction: (quote, action, trigger) => {
+        void runStatusAction(quote, action, trigger);
       },
       onConvert: (quote, trigger) => {
         void runConvert(quote, trigger);
@@ -515,24 +543,32 @@ export function mountTilbudPage(): void {
         confirmDeleteId = quoteId;
         renderQuotesTable();
       },
-      onConfirmDelete: (quote) => {
-        void runDelete(quote);
+      onConfirmDelete: (quote, trigger) => {
+        void runDelete(quote, trigger);
       },
     });
   }
 
   async function refreshQuotes(): Promise<void> {
-    allQuotes = await listQuotes(company.id);
+    const ticket = quotesSeq.next();
+    const fetched = await listQuotes(company.id);
+    if (!quotesSeq.isCurrent(ticket)) return;
+    allQuotes = fetched;
     renderQuotesTable();
   }
 
   partySelect.addEventListener('change', syncBuyerVisibility);
   kindSelect.addEventListener('change', syncKindVisibility);
   issueDateInput.addEventListener('change', renderLinesEditor);
+  deliveryDateInput.addEventListener('change', renderLinesEditor);
   docDiscountMode.addEventListener('change', syncDiscountVisibility);
   docDiscountValueInput.addEventListener('input', recalculateLiveTotals);
-  cancelEditBtn.addEventListener('click', resetEditor);
-  resetFormBtn.addEventListener('click', resetEditor);
+  cancelEditBtn.addEventListener('click', () => {
+    if (!submitBtn.disabled) resetEditor();
+  });
+  resetFormBtn.addEventListener('click', () => {
+    if (!submitBtn.disabled) resetEditor();
+  });
   filterSearch.addEventListener('input', renderQuotesTable);
   filterKind.addEventListener('change', renderQuotesTable);
   filterStatus.addEventListener('change', renderQuotesTable);
@@ -562,12 +598,14 @@ export function mountTilbudPage(): void {
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite() || submitBtn.disabled) return;
     setStatus(formStatus, '');
 
     const kind = kindSelect.value as QuoteKind;
     const language = languageSelect.value as InvoiceLanguage;
     const rawPartyId = partySelect.value.trim();
-    const partyId = rawPartyId ? Number(rawPartyId) : null;
+    const parsedParty = rawPartyId ? Number(rawPartyId) : null;
+    const partyId = parsedParty !== null && Number.isInteger(parsedParty) && parsedParty > 0 ? parsedParty : null;
 
     const buyerName = formControl('buyer_name').value.trim();
     if (partyId === null && !buyerName) {
@@ -603,8 +641,8 @@ export function mountTilbudPage(): void {
     let docDiscountPercent = '0';
     let docDiscountAmount = '0.00';
     if (mode === 'percent') {
-      const parsed = normaliseAmount(docDiscountValueInput.value.trim() || '0', 4);
-      if (parsed === null || parsed.startsWith('-')) {
+      const parsed = parseDocumentDiscountPercent(docDiscountValueInput.value);
+      if (parsed === null) {
         setStatus(
           formStatus,
           t(
@@ -616,8 +654,8 @@ export function mountTilbudPage(): void {
       }
       docDiscountPercent = parsed;
     } else if (mode === 'amount') {
-      const parsed = normaliseAmount(docDiscountValueInput.value.trim() || '0', 2);
-      if (parsed === null || parsed.startsWith('-')) {
+      const parsed = parseDocumentDiscountAmount(docDiscountValueInput.value);
+      if (parsed === null) {
         setStatus(
           formStatus,
           t(
@@ -661,7 +699,7 @@ export function mountTilbudPage(): void {
     };
 
     const wasEdit = editingQuoteId !== null;
-    submitBtn.disabled = true;
+    setSaving(true);
     submitBtn.textContent = wasEdit
       ? t('Lagrer endringer …', 'Saving changes …')
       : t('Lagrer utkast …', 'Saving draft …');
@@ -672,38 +710,26 @@ export function mountTilbudPage(): void {
         : updateQuote(company.id, editingQuoteId, commonPayload);
 
     void requestPromise
-      .then(async (saved) => {
+      .then((saved) => {
         resetEditor();
         expandedQuoteId = saved.id;
-        setStatus(
-          formStatus,
-          wasEdit
-            ? t(
-                `${QUOTE_KIND_LABELS[saved.kind]} ${saved.quote_number} er oppdatert.`,
-                `${localizedKindLabel(saved.kind)} ${saved.quote_number} has been updated.`,
-              )
-            : t(
-                `${QUOTE_KIND_LABELS[saved.kind]} ${saved.quote_number} er lagret som utkast.`,
-                `${localizedKindLabel(saved.kind)} ${saved.quote_number} has been saved as a draft.`,
-              ),
-          'ok',
-        );
-        await refreshQuotes();
+        const msg = wasEdit
+          ? t(
+              `${QUOTE_KIND_LABELS[saved.kind]} ${saved.quote_number} er oppdatert.`,
+              `${localizedKindLabel(saved.kind)} ${saved.quote_number} has been updated.`,
+            )
+          : t(
+              `${QUOTE_KIND_LABELS[saved.kind]} ${saved.quote_number} er lagret som utkast.`,
+              `${localizedKindLabel(saved.kind)} ${saved.quote_number} has been saved as a draft.`,
+            );
+        return refreshAfterWrite(refreshQuotes, formStatus, msg);
       })
       .catch((error: unknown) => {
-        setStatus(
-          formStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Kunne ikke lagre dokumentet.', 'Could not save the document.'),
-        );
+        setStatus(formStatus, error instanceof ApiError ? error.message : t('Kunne ikke lagre dokumentet.', 'Could not save the document.'));
       })
       .finally(() => {
-        submitBtn.disabled = false;
-        submitBtn.textContent =
-          editingQuoteId === null
-            ? t('Lagre utkast', 'Save draft')
-            : t('Lagre endringer', 'Save changes');
+        setSaving(false);
+        submitBtn.textContent = editingQuoteId === null ? t('Lagre utkast', 'Save draft') : t('Lagre endringer', 'Save changes');
       });
   });
 
@@ -751,30 +777,17 @@ export function mountTilbudPage(): void {
         focusedQuoteId = found.id;
         expandedQuoteId = found.id;
         renderQuotesTable();
-        if (mayWrite() && canEditQuote(found)) {
-          loadQuoteIntoEditor(found);
-        } else {
-          document
-            .getElementById(`tilbud-${found.id}`)
-            ?.scrollIntoView({ behavior: 'auto', block: 'center' });
-        }
+        if (mayWrite() && canEditQuote(found)) loadQuoteIntoEditor(found);
+        else document.getElementById(`tilbud-${found.id}`)?.scrollIntoView({ behavior: 'auto', block: 'center' });
       };
 
       const handoff = consumeKiHandoff('tilbud_fyll', company.id);
-      if (handoff !== null && mayWrite()) {
-        applyTilbudPrefill(handoff.tilbud);
-      } else {
-        focusHashQuote();
-      }
+      if (handoff !== null && mayWrite()) applyTilbudPrefill(handoff.tilbud);
+      else focusHashQuote();
       window.addEventListener('hashchange', focusHashQuote);
     } catch (error: unknown) {
       show(el('#loading'), false);
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke hente tilbud og ordrer.', 'Could not load quotes and orders.'),
-      );
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Kunne ikke hente tilbud og ordrer.', 'Could not load quotes and orders.'));
     }
   });
 }

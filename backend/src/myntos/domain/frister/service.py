@@ -57,12 +57,8 @@ from myntos.domain.frister.forskuddsskatt import (
 from myntos.domain.frister.mva_deadlines import (
     _ZERO,
     _collect_mva_line_window,
-    _filings_from_loaded,
     _mva_and_zero_terms_from_loaded,
-    _mva_from_loaded,
-    _naeringer_from_loaded,
     _ReportableLine,
-    _term_has_vat_activity,
     effective_period_types_from_loaded,
 )
 from myntos.domain.frister.rules import Kind, Recipient
@@ -80,8 +76,6 @@ from myntos.domain.frister.types import (
     _shown,
 )
 from myntos.domain.frister.yearly_deadlines import (
-    _register_year,
-    _yearly_done,
     _yearly_from_loaded,
 )
 from myntos.domain.ledger.models import (
@@ -122,13 +116,7 @@ __all__ = [
     "Frister",
     "UnmarkedZeroMvaTerm",
     "_ReportableLine",
-    "_filings_from_loaded",
-    "_mva_from_loaded",
-    "_naeringer_from_loaded",
-    "_register_year",
     "_shown",
-    "_term_has_vat_activity",
-    "_yearly_done",
     "_yearly_from_loaded",
     "effective_period_types_from_loaded",
     "for_companies",
@@ -311,9 +299,12 @@ async def for_companies(
     vat_ids = [
         company.id
         for company in companies
-        if company.vat_registered
-        or company.vat_registered_until is not None
-        or naering_module.main_category(company) is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        if company.has_orgnr
+        and (
+            company.vat_registered
+            or company.vat_registered_until is not None
+            or naering_module.main_category(company) is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        )
     ]
     second_by_company: dict[int, MvaSecondNaering] = {}
     second_accounts_by_company: dict[int, set[str]] = {}
@@ -330,7 +321,10 @@ async def for_companies(
                 await db.execute(
                     select(MvaSecondNaeringAccount.company_id, Account.account_number)
                     .join(Account, Account.id == MvaSecondNaeringAccount.account_id)
-                    .where(MvaSecondNaeringAccount.company_id.in_(list(second_by_company.keys())))
+                    .where(
+                        MvaSecondNaeringAccount.company_id.in_(list(second_by_company.keys())),
+                        Account.company_id == MvaSecondNaeringAccount.company_id,
+                    )
                 )
             ).all():
                 second_accounts_by_company.setdefault(int(cid), set()).add(str(acc_no))
@@ -382,6 +376,8 @@ async def for_companies(
                     .join(Account, Account.id == TransactionLine.account_id)
                     .where(
                         Journal.company_id.in_(list(companies_needing_lines)),
+                        Account.company_id == Journal.company_id,
+                        TaxCode.company_id == Journal.company_id,
                         Transaction.posted_at.is_not(None),
                         TaxCode.is_reportable.is_(True),
                         Transaction.gl_posting_date >= min_line_date,
@@ -516,8 +512,8 @@ async def for_companies(
                 if ym_key not in sent_amelding_by_company.get(cid_int, ()):
                     rejected_latest_by_company.setdefault(cid_int, set()).add(ym_key)
             elif st == AmeldingStatus.ANNET_PROGRAM.value:
-                elsewhere_amelding_by_company.setdefault(cid_int, {})[ym_key] = str(
-                    src or "manuell"
+                elsewhere_amelding_by_company.setdefault(cid_int, {}).setdefault(
+                    ym_key, str(src or "manuell")
                 )
             elif st == AmeldingStatus.OPPHEVET.value:
                 withdrawn_amelding_by_company.setdefault(cid_int, set()).add(ym_key)

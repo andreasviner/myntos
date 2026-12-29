@@ -284,7 +284,7 @@ def _decode_csv_bytes(content: bytes) -> tuple[str, str]:
         if content.startswith(prefix):
             raise InvalidBankStatementError(reason)
 
-    if b"\x00" in content[:4096]:
+    if b"\x00" in content:
         raise InvalidBankStatementError(
             "filen ser ut til å være en binærfil, ikke en tekstbasert CSV-fil"
         )
@@ -374,6 +374,18 @@ def _parse_date(raw: str) -> date | None:
     return None
 
 
+def _is_thousands_grouped(parts: list[str]) -> bool:
+    """True when ``parts`` represent valid 3-digit thousands groups (e.g. ``1.234.567``)."""
+    return (
+        len(parts) >= 2
+        and 1 <= len(parts[0]) <= 3
+        and parts[0].isascii()
+        and parts[0].isdigit()
+        and not parts[0].startswith("0")
+        and all(len(part) == 3 and part.isascii() and part.isdigit() for part in parts[1:])
+    )
+
+
 def _parse_decimal(raw: str) -> Decimal | None:
     """Parse a Norwegian or English decimal string into exact :class:`Decimal`."""
     cleaned = raw.strip()
@@ -410,23 +422,22 @@ def _parse_decimal(raw: str) -> Decimal | None:
             cleaned = cleaned.replace(",", "")
     elif has_comma:
         parts = cleaned.split(",")
-        if len(parts) == 2 and len(parts[1]) <= 2:
-            cleaned = f"{parts[0]}.{parts[1]}"
-        elif len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3):
+        if _is_thousands_grouped(parts):
             # Thousands grouping with comma (e.g. "1,234" or "1,234,567").
             cleaned = "".join(parts)
-        else:
+        elif len(parts) == 2:
             cleaned = f"{parts[0]}.{parts[1]}"
+        else:
+            return None
     elif has_dot:
         parts = cleaned.split(".")
-        if len(parts) > 2:
-            # Multiple dots = thousands grouping (e.g. "1.234.567").
+        if _is_thousands_grouped(parts):
+            # Thousands grouping with dot (e.g. "1.234" or "1.234.567"): only
+            # when the leading group is 1-3 non-zero digits and every trailing
+            # group is 3 digits, so "0.500" and "1000.500" stay decimals.
             cleaned = "".join(parts)
-        elif len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) >= 1:
-            # Ambiguous "1.234": treat as thousands only when integer part is 1-3 digits
-            # and there are no decimals (Norwegian banks often export "1.234" or "1.234,50";
-            # English 3-decimal amounts never exist in NOK/EUR/USD statements).
-            cleaned = "".join(parts)
+        elif len(parts) > 2:
+            return None
 
     try:
         value = Decimal(f"{sign}{cleaned}")
@@ -440,7 +451,7 @@ def _parse_decimal(raw: str) -> Decimal | None:
 def _clean_text(raw: str | None, *, limit: int) -> str | None:
     if not raw:
         return None
-    collapsed = " ".join(raw.split())
+    collapsed = " ".join(raw.replace("\x00", "").split())
     return collapsed[:limit] if collapsed else None
 
 

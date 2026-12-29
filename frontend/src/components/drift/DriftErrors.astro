@@ -1,0 +1,40 @@
+---
+import Mascot from '../Mascot.astro';
+---
+
+{/* Registrerte server- og nettleserfeil for /drift/. Drives av errors_controller.ts. */}
+<section class="block" aria-labelledby="errors-title">
+  <div class="block-head">
+    <h2 id="errors-title">Feil i drift <span class="tally" id="errors-tally"></span></h2>
+    <div class="companies-chart-controls">
+      <label class="filter">
+        <span>Kilde</span>
+        <select id="errors-source">
+          <option value="all" selected>Alle kilder</option>
+          <option value="server">Server</option>
+          <option value="client">Nettleser</option>
+        </select>
+      </label>
+      <label class="filter">
+        <span>Vis</span>
+        <select id="errors-filter">
+          <option value="open" selected>Åpne</option>
+          <option value="resolved">Løste</option>
+          <option value="all">Alle</option>
+        </select>
+      </label>
+    </div>
+  </div>
+  <p class="card-hint">
+    Lagret uten data: typen, koden som feilet og ruten eller siden som mal, aldri meldingen,
+    verdiene, adressen eller hvem det gjaldt. For serverfeil står hele linjen i journalen på
+    maskinen, og kommandoen under hver feil finner den.
+  </p>
+  <p class="card-hint" id="errors-resolution" hidden></p>
+  <p class="status" id="errors-status" hidden></p>
+  <ul class="rows" id="errors"></ul>
+  <div class="empty-box empty-box-compact" id="errors-empty" hidden>
+    <Mascot pose="levert" width={88} />
+    <p>Ingen feil her.</p>
+  </div>
+</section>

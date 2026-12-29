@@ -8,7 +8,12 @@
  * difference indicator honest before the user submits.
  */
 
-import { formatOreNumber, parseDecimalToOreNumber } from './amount';
+import {
+  formatOreBigInt,
+  formatOreNumber,
+  parseDecimalToOreBigInt,
+  parseDecimalToOreNumber,
+} from './amount';
 import type { BankRuleDirection, Direction, UnmatchedBankVoucher } from './api';
 
 /**
@@ -61,6 +66,44 @@ export interface AllocationSummary {
   overOutstandingCount: number;
 }
 
+export const BLOCKED_OVERPAYMENT_ACCOUNTS: ReadonlySet<string> = new Set([
+  '1500', // Kundefordringer (subledger control)
+  '1900', // Kontanter
+  '1920', // Bankinnskudd
+  '2050', // Annen egenkapital (locked)
+  '2060', // Privatkonto (locked)
+  '2080', // Udekket tap (locked)
+  '2385', // Kredittkortgjeld (credit card liability, never a customer overpayment account)
+  '2400', // Leverandørgjeld (subledger control)
+  '2500', // Betalbar skatt (locked)
+  '2740', // Oppgjørskonto mva (locked)
+  '8300', // Betalbar skatt kostnad (locked)
+  '8320', // Endring utsatt skatt (locked)
+  '8800', // Årsresultat (locked)
+  '8960', // Overføring annen egenkapital (locked)
+  '8990', // Udekket tap disponering (locked)
+]);
+
+/**
+ * Whether an NS 4102 account may be offered as a customer overpayment remainder
+ * account in the multi-invoice dialog, mirroring backend `_resolve_overpayment_account`
+ * and excluding bank/deposit accounts, VAT accounts, locked closing accounts, and
+ * credit-card liability (`2385`).
+ */
+export function isEligibleOverpaymentAccount(
+  accountNumber: string,
+  bankGlNumbers: ReadonlySet<string>,
+): boolean {
+  const num = accountNumber.trim();
+  if (num === '') return false;
+  if (BLOCKED_OVERPAYMENT_ACCOUNTS.has(num)) return false;
+  if (bankGlNumbers.has(num)) return false;
+  if (num.startsWith('192') || num.startsWith('195') || num.startsWith('196') || num.startsWith('27')) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Summarise a 1-to-many invoice allocation draft against the bank line amount.
  * Used to drive the live «Fordelt / Gjenstår» readout and submit button state.
@@ -70,36 +113,40 @@ export function summariseAllocations(
   rows: readonly AllocationRowInput[],
   options?: { allowOverpayment?: boolean },
 ): AllocationSummary {
-  const targetOre = toOre(targetAmount) ?? 0;
-  let allocatedOre = 0;
-  let hasInvalid = false;
+  const parsedTarget = parseDecimalToOreBigInt(targetAmount, { emptyAsZero: false });
+  const targetInvalid = parsedTarget === null || parsedTarget <= 0n;
+  const targetOreBig = parsedTarget ?? 0n;
+  let allocatedOreBig = 0n;
+  let hasInvalid = targetInvalid;
   let overOutstandingCount = 0;
 
   for (const row of rows) {
-    const amountOre = toOre(row.amount);
-    const openOre = toOre(row.outstanding);
-    if (amountOre === null || amountOre <= 0) {
+    const amountOre = parseDecimalToOreBigInt(row.amount, { emptyAsZero: false });
+    const openOre = parseDecimalToOreBigInt(row.outstanding, { emptyAsZero: false });
+    if (amountOre === null || amountOre <= 0n) {
       hasInvalid = true;
       continue;
     }
-    allocatedOre += amountOre;
-    if (openOre !== null && amountOre > openOre) {
+    allocatedOreBig += amountOre;
+    if (openOre === null || openOre <= 0n) {
+      hasInvalid = true;
+    } else if (amountOre > openOre) {
       hasInvalid = true;
       overOutstandingCount += 1;
     }
   }
 
-  const remainingOre = targetOre - allocatedOre;
-  const isExact = rows.length > 0 && !hasInvalid && remainingOre === 0;
-  const canBookOverpayment = rows.length > 0 && !hasInvalid && remainingOre > 0;
+  const remainingOreBig = targetOreBig - allocatedOreBig;
+  const isExact = rows.length > 0 && !hasInvalid && remainingOreBig === 0n;
+  const canBookOverpayment = rows.length > 0 && !hasInvalid && remainingOreBig > 0n;
   const canSubmit = isExact || (Boolean(options?.allowOverpayment) && canBookOverpayment);
 
   return {
-    targetOre,
-    allocatedOre,
-    remainingOre,
-    allocatedDecimal: fromOre(allocatedOre),
-    remainingDecimal: fromOre(remainingOre),
+    targetOre: Number(targetOreBig),
+    allocatedOre: Number(allocatedOreBig),
+    remainingOre: Number(remainingOreBig),
+    allocatedDecimal: formatOreBigInt(allocatedOreBig),
+    remainingDecimal: formatOreBigInt(remainingOreBig),
     isExact,
     canBookOverpayment,
     canSubmit,
@@ -155,29 +202,31 @@ export function summariseComposite(
   targetDirection: Direction,
   lines: readonly CompositeLineInput[],
 ): CompositeSummary {
-  const magnitude = toOre(targetAmount) ?? 0;
-  const targetSignedOre = targetDirection === 'inn' ? magnitude : -magnitude;
-  let netSignedOre = 0;
-  let hasInvalid = false;
+  const parsedTarget = parseDecimalToOreBigInt(targetAmount, { emptyAsZero: false });
+  const targetInvalid = parsedTarget === null || parsedTarget <= 0n;
+  const magnitude = parsedTarget ?? 0n;
+  const targetSignedOreBig = targetDirection === 'inn' ? magnitude : -magnitude;
+  let netSignedOreBig = 0n;
+  let hasInvalid = targetInvalid;
 
   for (const line of lines) {
-    const ore = toOre(line.grossAmount);
-    if (line.direction === null || ore === null || ore <= 0) {
+    const ore = parseDecimalToOreBigInt(line.grossAmount, { emptyAsZero: false });
+    if (line.direction === null || ore === null || ore <= 0n) {
       hasInvalid = true;
       continue;
     }
-    netSignedOre += line.direction === 'inn' ? ore : -ore;
+    netSignedOreBig += line.direction === 'inn' ? ore : -ore;
   }
 
-  const diffOre = targetSignedOre - netSignedOre;
-  const isExact = lines.length >= 2 && !hasInvalid && diffOre === 0;
+  const diffOreBig = targetSignedOreBig - netSignedOreBig;
+  const isExact = lines.length >= 2 && !hasInvalid && diffOreBig === 0n;
 
   return {
-    targetSignedOre,
-    netSignedOre,
-    diffOre,
-    netDecimal: fromOre(netSignedOre),
-    diffDecimal: fromOre(diffOre),
+    targetSignedOre: Number(targetSignedOreBig),
+    netSignedOre: Number(netSignedOreBig),
+    diffOre: Number(diffOreBig),
+    netDecimal: formatOreBigInt(netSignedOreBig),
+    diffDecimal: formatOreBigInt(diffOreBig),
     isExact,
     hasInvalid,
   };
@@ -203,24 +252,30 @@ export function summariseVoucherMatch(
   targetAmount: string,
   selectedAmounts: readonly string[],
 ): MultiVoucherMatchSummary {
-  const targetOre = toOre(targetAmount) ?? 0;
-  let selectedOre = 0;
+  const parsedTarget = parseDecimalToOreBigInt(targetAmount, { emptyAsZero: false });
+  const targetInvalid = parsedTarget === null || parsedTarget <= 0n;
+  const targetOreBig = parsedTarget ?? 0n;
+  let selectedOreBig = 0n;
   let validCount = 0;
+  let hasInvalid = targetInvalid;
   for (const amount of selectedAmounts) {
-    const ore = toOre(amount);
-    if (ore === null || ore <= 0) continue;
-    selectedOre += ore;
+    const ore = parseDecimalToOreBigInt(amount, { emptyAsZero: false });
+    if (ore === null || ore <= 0n) {
+      hasInvalid = true;
+      continue;
+    }
+    selectedOreBig += ore;
     validCount += 1;
   }
-  const remainingOre = targetOre - selectedOre;
+  const remainingOreBig = targetOreBig - selectedOreBig;
   return {
-    targetOre,
-    selectedOre,
-    remainingOre,
-    selectedDecimal: fromOre(selectedOre),
-    remainingDecimal: fromOre(remainingOre),
+    targetOre: Number(targetOreBig),
+    selectedOre: Number(selectedOreBig),
+    remainingOre: Number(remainingOreBig),
+    selectedDecimal: formatOreBigInt(selectedOreBig),
+    remainingDecimal: formatOreBigInt(remainingOreBig),
     selectedCount: validCount,
-    isExact: validCount >= 1 && remainingOre === 0,
+    isExact: validCount >= 1 && !hasInvalid && remainingOreBig === 0n,
   };
 }
 

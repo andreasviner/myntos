@@ -123,7 +123,9 @@ export function downloadMvaCompensationXml(
 ): Promise<Blob> {
   const qs = new URLSearchParams({ year: String(year), format: 'xml' });
   if (period !== undefined && period !== null) qs.set('period', String(period));
-  return requestBlob(`/api/v1/companies/${companyId}/utvidet/mva/kompensasjon?${qs.toString()}`);
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/mva/kompensasjon?${qs.toString()}`, {
+    cache: 'no-store',
+  });
 }
 
 export interface OssVoecRow {
@@ -170,7 +172,9 @@ export function downloadOssVoecCsv(
 ): Promise<Blob> {
   const qs = new URLSearchParams({ year: String(year), format: 'csv' });
   if (quarter !== undefined && quarter !== null) qs.set('quarter', String(quarter));
-  return requestBlob(`/api/v1/companies/${companyId}/utvidet/mva/oss-voec?${qs.toString()}`);
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/mva/oss-voec?${qs.toString()}`, {
+    cache: 'no-store',
+  });
 }
 
 // --- Fixed asset scope tags (per-næring / per-kommune) ------------------------
@@ -308,7 +312,9 @@ export function downloadLiquidationProtocolPdf(
   if (options.sted) qs.set('sted', options.sted);
   if (options.moteleder) qs.set('moteleder', options.moteleder);
   if (options.medundertegner) qs.set('medundertegner', options.medundertegner);
-  return requestBlob(`/api/v1/companies/${companyId}/utvidet/avvikling/protokoll.pdf?${qs.toString()}`);
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/avvikling/protokoll.pdf?${qs.toString()}`, {
+    cache: 'no-store',
+  });
 }
 
 export interface StandaloneStep {
@@ -711,9 +717,13 @@ export function importExpensesSpreadsheet(
 }
 
 export function downloadSalesInvoicesTemplate(companyId: number): Promise<Blob> {
-  return requestBlob(`/api/v1/companies/${companyId}/utvidet/migrering/mal/fakturaer.csv`);
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/migrering/mal/fakturaer.csv`, {
+    cache: 'no-store',
+  });
 }
 
 export function downloadExpensesTemplate(companyId: number): Promise<Blob> {
-  return requestBlob(`/api/v1/companies/${companyId}/utvidet/migrering/mal/utgifter.csv`);
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/migrering/mal/utgifter.csv`, {
+    cache: 'no-store',
+  });
 }

@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core import holidays
+from myntos.core.brand import brand_name
 from myntos.core.clock import oslo_today
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura.models import (
@@ -40,7 +41,7 @@ from myntos.domain.mva.periods import PeriodType, Termin
 from myntos.domain.peppol.models import PeppolTransmission, TransmissionStatus
 
 from .numbering import peek_next_document_number
-from .validation import _snapshot_seller, check_now
+from .validation import _snapshot_buyer, _snapshot_seller, check_now
 
 # --- Book-aware date checks and atomic invoice date change -----------------------------
 
@@ -90,6 +91,46 @@ async def _is_year_closed(db: AsyncSession, *, company: Company, year: int) -> b
         )
     )
     return closed_at is not None
+
+
+async def _earliest_financial_year(db: AsyncSession, *, company: Company) -> int | None:
+    earliest = await db.scalar(
+        select(func.min(FinancialYear.year)).where(FinancialYear.company_id == company.id)
+    )
+    return int(earliest) if earliest is not None else None
+
+
+async def _outside_books_violation(
+    db: AsyncSession,
+    *,
+    company: Company,
+    on: date,
+    field: str = "issue_date",
+) -> compliance.Violation | None:
+    """Mirror ``ensure_financial_year`` bounds: wound-up cutoff and earliest financial year."""
+    wound_up = company.wound_up_on
+    if wound_up is not None and (on.year > wound_up.year or on > wound_up):
+        return compliance.Violation(
+            rule="Oppløst selskap",
+            field=field,
+            message=(
+                f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
+                "det går ikke an å føre etter det"
+            ),
+            severity=compliance.Severity.BLOKKERENDE,
+        )
+    earliest = await _earliest_financial_year(db, company=company)
+    if earliest is not None and on.year < earliest:
+        return compliance.Violation(
+            rule="Regnskapsår",
+            field=field,
+            message=(
+                f"selskapets første regnskapsår i {brand_name()} er {earliest}; "
+                f"det går ikke an å føre på {on.year}"
+            ),
+            severity=compliance.Severity.BLOKKERENDE,
+        )
+    return None
 
 
 async def _filed_mva_termin_label(db: AsyncSession, *, company: Company, on: date) -> str | None:
@@ -151,7 +192,12 @@ async def _date_book_violations(
 ) -> list[compliance.Violation]:
     """Check period locks, closed years, § 5-1-3 backdating, mval § 15-10, MVA, and sequence."""
     found: list[compliance.Violation] = []
-    if await _is_year_closed(db, company=company, year=issue_date.year):
+    outside_books = await _outside_books_violation(
+        db, company=company, on=issue_date, field="issue_date"
+    )
+    if outside_books is not None:
+        found.append(outside_books)
+    elif await _is_year_closed(db, company=company, year=issue_date.year):
         found.append(
             compliance.Violation(
                 rule="Årsavslutning",
@@ -267,10 +313,12 @@ async def check_with_books(
     )
     if not document.is_issued:
         doc_tax = totals(document).tax_total
-        has_vat_or_reg = bool(
-            vatstatus.registered_on(company, document.delivery_date or effective_date)
-            or doc_tax > ZERO
+        vat_check_date = (
+            effective_date
+            if document.supplements_document_pk is not None
+            else (document.delivery_date or effective_date)
         )
+        has_vat_or_reg = bool(vatstatus.registered_on(company, vat_check_date) or doc_tax > ZERO)
         found += await _date_book_violations(
             db,
             company=company,
@@ -391,6 +439,8 @@ def _shifted_due_date(
 
 
 async def _is_date_open_for_posting(db: AsyncSession, *, company: Company, on: date) -> bool:
+    if await _outside_books_violation(db, company=company, on=on) is not None:
+        return False
     if await _is_year_closed(db, company=company, year=on.year):
         return False
     locked = await period_locks.is_period_locked(db, company=company, year=on.year, month=on.month)
@@ -492,7 +542,10 @@ def _build_prospective_replacement(
     active_bank_id = (
         original.bank_account_id
         if original.bank_account_id is not None
-        and any(acc.id == original.bank_account_id for acc in company.bank_accounts)
+        and any(
+            acc.id == original.bank_account_id and getattr(acc, "is_invoice_eligible", True)
+            for acc in company.bank_accounts
+        )
         else None
     )
     prospective = SalesDocument(
@@ -529,8 +582,20 @@ def _build_prospective_replacement(
         document_discount_amount=original.document_discount_amount,
         language=original.language,
         pdf_style=getattr(original, "pdf_style", DEFAULT_PDF_STYLE) or DEFAULT_PDF_STYLE,
+        supplements_document_pk=original.supplements_document_pk,
     )
-    _snapshot_seller(prospective, company, on=new_delivery_date or new_issue_date)
+    if (
+        original.party_id is not None
+        and "party" in original.__dict__
+        and original.__dict__["party"] is not None
+    ):
+        _snapshot_buyer(prospective, original.__dict__["party"])
+    snapshot_on = (
+        new_issue_date
+        if original.supplements_document_pk is not None
+        else (new_delivery_date or new_issue_date)
+    )
+    _snapshot_seller(prospective, company, on=snapshot_on)
     prospective.lines = [
         SalesDocumentLine(
             line_no=line.line_no,

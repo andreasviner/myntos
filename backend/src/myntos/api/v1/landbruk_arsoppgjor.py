@@ -24,13 +24,14 @@ the company, so no second id appears in a path. Rules in
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -45,13 +46,57 @@ from myntos.api.v1._findings import FindingResponse as FindingResponse
 from myntos.api.v1._findings import localize_findings as _findings
 from myntos.domain.arsoppgjor import buskap, skattekort, uttak
 from myntos.domain.arsoppgjor import takseringsregler as regler
-from myntos.domain.arsoppgjor.errors import InvalidCountError, InvalidUttakError
+from myntos.domain.arsoppgjor.errors import (
+    InvalidCountError,
+    InvalidFarmTaxCardError,
+    InvalidUttakError,
+)
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["landbruk"])
 
 Year = Annotated[int, Query(ge=2000, le=2100, description="The financial year («regnskapsår»).")]
+_MAX_TAX_CARD_AMOUNT = Decimal("999999999999.99")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _check_safe_decimal(value: Decimal) -> Decimal:
+    """Reject huge exponents (decimal.Overflow in abs()) and unbounded digit strings."""
+    if not value.is_finite():
+        raise ValueError("ugyldig tall")
+    tup = value.as_tuple()
+    if (
+        not isinstance(tup.exponent, int)
+        or len(tup.digits) > 38
+        or abs(tup.exponent) > 18
+        or (value != 0 and abs(value.adjusted()) > 15)
+    ):
+        raise ValueError("tallet er utenfor gyldig område")
+    return value
+
+
+def _check_clean_text(value: str) -> str:
+    """Reject NUL and illegal XML C0 control bytes before PostgreSQL/XML handling."""
+    if _CONTROL_CHARS_RE.search(value):
+        raise ValueError("teksten inneholder ugyldige kontrolltegn")
+    return value
+
+
+FiniteDecimal = Annotated[Decimal, Field(allow_inf_nan=False), AfterValidator(_check_safe_decimal)]
+BoundedTaxAmount = Annotated[
+    Decimal,
+    Field(allow_inf_nan=False, ge=-_MAX_TAX_CARD_AMOUNT, le=_MAX_TAX_CARD_AMOUNT),
+    AfterValidator(_check_safe_decimal),
+]
+CleanStr = Annotated[str, AfterValidator(_check_clean_text)]
+
+
+def _find_history_view[T](history: list[T], stored_id: int, label: str) -> T:
+    view = next((v for v in history if getattr(v, "id", None) == stored_id), None)
+    if view is None:
+        raise RuntimeError(f"{label} missing from history")
+    return view
 
 
 def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:
@@ -113,29 +158,11 @@ def _rates(year: int, catalogue: regler.YearRates) -> RatesResponse:
 
 
 def _category(c: regler.CountCategory) -> CategoryResponse:
-    return CategoryResponse(
-        code=c.code,
-        kind=c.kind.value,
-        label=c.label,
-        unit=c.unit,
-        value=c.value,
-        valuation=c.valuation.value,
-        species=c.species,
-        adult=c.adult,
-        nibio=c.nibio,
-    )
+    return CategoryResponse.model_validate(c, from_attributes=True)
 
 
 def _product(p: regler.UttakProduct) -> ProductResponse:
-    return ProductResponse(
-        code=p.code,
-        label=p.label,
-        unit=p.unit,
-        value=p.value,
-        account=p.account,
-        food=p.food,
-        note=p.note,
-    )
+    return ProductResponse.model_validate(p, from_attributes=True)
 
 
 # --- Telling ------------------------------------------------------------------------
@@ -143,15 +170,15 @@ def _product(p: regler.UttakProduct) -> ProductResponse:
 
 class CountLineRequest(BaseModel):
     #: ``inngaende`` (1 January) or ``utgaende`` (31 December).
-    side: str = Field(min_length=1, max_length=16)
-    category: str = Field(min_length=1, max_length=64)
-    quantity: Decimal
-    description: str = Field(default="", max_length=255)
-    kind: str | None = Field(default=None, max_length=16)
-    unit: str | None = Field(default=None, max_length=16)
-    valuation: str | None = Field(default=None, max_length=16)
-    unit_value: Decimal | None = None
-    account_number: str | None = Field(default=None, max_length=32)
+    side: Annotated[CleanStr, Field(min_length=1, max_length=16)]
+    category: Annotated[CleanStr, Field(min_length=1, max_length=64)]
+    quantity: FiniteDecimal
+    description: Annotated[CleanStr, Field(default="", max_length=255)] = ""
+    kind: Annotated[CleanStr, Field(max_length=16)] | None = None
+    unit: Annotated[CleanStr, Field(max_length=16)] | None = None
+    valuation: Annotated[CleanStr, Field(max_length=16)] | None = None
+    unit_value: FiniteDecimal | None = None
+    account_number: Annotated[CleanStr, Field(max_length=32)] | None = None
 
     def to_domain(self) -> buskap.CountLineInput:
         return buskap.CountLineInput(
@@ -198,20 +225,7 @@ class CountLineResponse(BaseModel):
 
 
 def _count_line(line: buskap.CountLine) -> CountLineResponse:
-    return CountLineResponse(
-        side=line.side.value,
-        kind=line.kind.value,
-        category=line.category,
-        label=line.label,
-        description=line.description,
-        quantity=line.quantity,
-        unit=line.unit,
-        valuation=line.valuation,
-        unit_value=line.unit_value,
-        value=line.value,
-        account_number=line.account_number,
-        nibio=line.nibio,
-    )
+    return CountLineResponse.model_validate(line, from_attributes=True)
 
 
 class KindTotalResponse(BaseModel):
@@ -224,15 +238,7 @@ class KindTotalResponse(BaseModel):
 
 
 def _totals(totals: list[buskap.KindTotal]) -> list[KindTotalResponse]:
-    return [
-        KindTotalResponse(
-            kind=t.kind.value,
-            naeringsspesifikasjon=t.naeringsspesifikasjon,
-            opening=t.opening,
-            closing=t.closing,
-        )
-        for t in totals
-    ]
+    return [KindTotalResponse.model_validate(t, from_attributes=True) for t in totals]
 
 
 class AccountChangeResponse(BaseModel):
@@ -503,7 +509,8 @@ async def post_count(
         msg = "tellingen kan ikke føres slik den er. Se funnene"
         return _refused(msg, "invalid_count", error.findings)
     view = await buskap.year_count(db, company=context.company, year=payload.aar)
-    assert view is not None and view.id == stored.id  # noqa: S101 - just stored
+    if view is None or view.id != stored.id:
+        raise RuntimeError("stored farm count missing after flush")
     return _count(context.company.id, view)
 
 
@@ -533,20 +540,21 @@ async def withdraw_count(
         db, company=context.company, year=payload.aar, created_by_user_id=user.id
     )
     found = await buskap.state(db, company=context.company, year=payload.aar)
-    view = next(v for v in found.history if v.id == stored.id)
-    return _count(context.company.id, view)
+    return _count(
+        context.company.id, _find_history_view(found.history, stored.id, "withdrawn farm count")
+    )
 
 
 # --- Private uttak --------------------------------------------------------------------
 
 
 class UttakLineRequest(BaseModel):
-    product: str = Field(min_length=1, max_length=64)
-    quantity: Decimal
-    description: str = Field(default="", max_length=255)
-    unit_value: Decimal | None = None
-    unit: str | None = Field(default=None, max_length=16)
-    account_number: str | None = Field(default=None, max_length=32)
+    product: Annotated[CleanStr, Field(min_length=1, max_length=64)]
+    quantity: FiniteDecimal
+    description: Annotated[CleanStr, Field(default="", max_length=255)] = ""
+    unit_value: FiniteDecimal | None = None
+    unit: Annotated[CleanStr, Field(max_length=16)] | None = None
+    account_number: Annotated[CleanStr, Field(max_length=32)] | None = None
 
     def to_domain(self) -> uttak.UttakLineInput:
         return uttak.UttakLineInput(
@@ -588,20 +596,7 @@ class UttakLineResponse(BaseModel):
 
 
 def _uttak_line(line: uttak.UttakLine) -> UttakLineResponse:
-    return UttakLineResponse(
-        product=line.product,
-        label=line.label,
-        description=line.description,
-        quantity=line.quantity,
-        unit=line.unit,
-        unit_value=line.unit_value,
-        value=line.value,
-        account_number=line.account_number,
-        tax_code=line.tax_code,
-        vat_rate=line.vat_rate,
-        vat=line.vat,
-        vat_reason=line.vat_reason,
-    )
+    return UttakLineResponse.model_validate(line, from_attributes=True)
 
 
 class UttakReviewResponse(BaseModel):
@@ -786,8 +781,9 @@ async def post_uttak(
         msg = "uttakene kan ikke føres slik de er. Se funnene"
         return _refused(msg, "invalid_uttak", error.findings)
     found = await uttak.state(db, company=context.company, year=payload.aar)
-    view = next(v for v in found.history if v.id == stored.id)
-    return _uttak(context.company.id, view)
+    return _uttak(
+        context.company.id, _find_history_view(found.history, stored.id, "stored farm withdrawal")
+    )
 
 
 @router.post(
@@ -812,8 +808,10 @@ async def withdraw_uttak(
         db, company=context.company, year=payload.aar, created_by_user_id=user.id
     )
     found = await uttak.state(db, company=context.company, year=payload.aar)
-    view = next(v for v in found.history if v.id == stored.id)
-    return _uttak(context.company.id, view)
+    return _uttak(
+        context.company.id,
+        _find_history_view(found.history, stored.id, "withdrawn farm withdrawal"),
+    )
 
 
 # --- ENK farm tax cards: jordbrukskonto, tømmerkonto, jordbruksfradrag --------------
@@ -889,26 +887,26 @@ class FarmTaxCardResponse(BaseModel):
 
 class FarmTaxCardUpdateRequest(BaseModel):
     aar: int = Field(ge=2000, le=2100)
-    driftsenhet: str | None = Field(default=None, max_length=120)
-    kommunenummer: str | None = Field(default=None, max_length=4)
+    driftsenhet: Annotated[CleanStr, Field(max_length=120)] | None = None
+    kommunenummer: Annotated[CleanStr, Field(max_length=4)] | None = None
     jordbrukskonto_aktiv: bool = False
-    jordbruk_inngaaende_saldo: Decimal = Decimal("0.00")
-    jordbruk_overfoert_fra_drift: Decimal = Decimal("0.00")
-    jordbruk_sats: Decimal | None = None
+    jordbruk_inngaaende_saldo: BoundedTaxAmount = Decimal("0.00")
+    jordbruk_overfoert_fra_drift: BoundedTaxAmount = Decimal("0.00")
+    jordbruk_sats: FiniteDecimal | None = None
     toemmerkonto_aktiv: bool = False
-    toemmer_inngaaende_saldo: Decimal = Decimal("0.00")
-    toemmer_overfoert_fra_skogbruk: Decimal = Decimal("0.00")
-    toemmer_sats: Decimal | None = None
+    toemmer_inngaaende_saldo: BoundedTaxAmount = Decimal("0.00")
+    toemmer_overfoert_fra_skogbruk: BoundedTaxAmount = Decimal("0.00")
+    toemmer_sats: FiniteDecimal | None = None
     jordbruksfradrag_vilkaar_oppfylt: bool = True
-    jordbruksfradrag_grunnlag_overstyrt: Decimal | None = None
-    ektefelle_andel_prosent: Decimal = Field(
-        default=Decimal("0.00"), ge=Decimal("0"), le=Decimal("100")
-    )
+    jordbruksfradrag_grunnlag_overstyrt: BoundedTaxAmount | None = None
+    ektefelle_andel_prosent: Annotated[
+        Decimal,
+        Field(allow_inf_nan=False, ge=Decimal("0"), le=Decimal("100")),
+        AfterValidator(_check_safe_decimal),
+    ] = Decimal("0.00")
 
 
 def _tax_card_response(company_id: int, state: skattekort.FarmTaxCardState) -> FarmTaxCardResponse:
-    jk = state.jordbrukskonto
-    tk = state.toemmerkonto
     jf = state.jordbruksfradrag
     return FarmTaxCardResponse(
         company_id=company_id,
@@ -919,47 +917,17 @@ def _tax_card_response(company_id: int, state: skattekort.FarmTaxCardState) -> F
         driftsenhet=state.driftsenhet,
         kommunenummer=state.kommunenummer,
         regnskapsresultat=state.regnskapsresultat,
-        jordbrukskonto=JordbrukskontoResponse(
-            aktiv=jk.aktiv,
-            inngaaende_saldo=jk.inngaaende_saldo,
-            overfoert_fra_drift=jk.overfoert_fra_drift,
-            grunnlag=jk.grunnlag,
-            lovfestet_sats=jk.lovfestet_sats,
-            min_sats=jk.min_sats,
-            max_sats=jk.max_sats,
-            valgt_sats=jk.valgt_sats,
-            inntektsfoering=jk.inntektsfoering,
-            fradragsfoering=jk.fradragsfoering,
-            utgaaende_saldo=jk.utgaaende_saldo,
-            skattemessig_effekt=jk.skattemessig_effekt,
+        jordbrukskonto=JordbrukskontoResponse.model_validate(
+            state.jordbrukskonto, from_attributes=True
         ),
-        toemmerkonto=ToemmerkontoResponse(
-            aktiv=tk.aktiv,
-            inngaaende_saldo=tk.inngaaende_saldo,
-            overfoert_fra_skogbruk=tk.overfoert_fra_skogbruk,
-            grunnlag=tk.grunnlag,
-            lovfestet_sats=tk.lovfestet_sats,
-            min_sats=tk.min_sats,
-            max_sats=tk.max_sats,
-            valgt_sats=tk.valgt_sats,
-            inntektsfoering=tk.inntektsfoering,
-            fradragsfoering=tk.fradragsfoering,
-            utgaaende_saldo=tk.utgaaende_saldo,
-            skattemessig_effekt=tk.skattemessig_effekt,
-        ),
+        toemmerkonto=ToemmerkontoResponse.model_validate(state.toemmerkonto, from_attributes=True),
         jordbruksfradrag=JordbruksfradragResponse(
             vilkaar_oppfylt=jf.vilkaar_oppfylt,
             grunnlag_fra_regnskap=jf.grunnlag_fra_regnskap,
             grunnlag_overstyrt=jf.grunnlag_overstyrt,
             grunnlag=jf.grunnlag,
             grunnlag_kilde=jf.grunnlag_kilde,
-            satser=JordbruksfradragRatesResponse(
-                year=jf.rates.year,
-                bunnfradrag=jf.rates.bunnfradrag,
-                tilleggssats_prosent=jf.rates.tilleggssats_prosent,
-                maksimalt_fradrag=jf.rates.maksimalt_fradrag,
-                kilde=jf.rates.kilde,
-            ),
+            satser=JordbruksfradragRatesResponse.model_validate(jf.rates, from_attributes=True),
             satser_publisert=jf.satser_publisert,
             totalt_fradrag=jf.totalt_fradrag,
             ektefelle_andel_prosent=jf.ektefelle_andel_prosent,
@@ -1039,6 +1007,13 @@ async def update_farm_tax_card(
     202 ``approval_pending``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if (
+        abs(payload.jordbruk_inngaaende_saldo + payload.jordbruk_overfoert_fra_drift)
+        > _MAX_TAX_CARD_AMOUNT
+        or abs(payload.toemmer_inngaaende_saldo + payload.toemmer_overfoert_fra_skogbruk)
+        > _MAX_TAX_CARD_AMOUNT
+    ):
+        raise InvalidFarmTaxCardError("beløpet er ugyldig eller for stort")
     state = await skattekort.upsert(
         db,
         company=context.company,

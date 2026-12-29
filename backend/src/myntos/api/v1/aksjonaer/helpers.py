@@ -8,10 +8,12 @@ from collections.abc import Callable
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import Query, status
+from fastapi import Path, Query, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
 from myntos.aksjonaer import compute, register_prefill
+from myntos.aksjonaer._bounds import MAX_DB_INT32
 from myntos.aksjonaer.codes import (
     EMISJON_SUBTYPES,
     FISJON_AVGANG_SUBTYPES,
@@ -37,15 +39,28 @@ from myntos.aksjonaer.models import (
     ShareEvent,
     Shareholder,
 )
-from myntos.api.v1.enhetsregisteret import RoleResponse
+from myntos.api.deps import DbSession
+from myntos.api.v1.account_profile import lock_live_user_and_session
 from myntos.api.v1.systembruker import is_systemuser_available
+from myntos.auth.company_2fa import assert_company_2fa_satisfied
 from myntos.auth.maskinporten.client import get_token_provider
-from myntos.core.clock import as_utc
+from myntos.auth.passkey_models import CompanySecurityPolicy
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.clock import oslo_today as _today
 from myntos.core.config import Settings, get_settings
+from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.arsoppgjor.findings import Finding
+from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.errors import (
+    AccountDisabledError,
+    AgentAccessDisabledError,
+    AgentKeyStoppedError,
+)
+from myntos.domain.identity.models import AgentKey, CompanyMembership, User, UserSession
 from myntos.domain.identity.register_match import name_key, short_key
-from myntos.integrations import brreg
+from myntos.domain.ledger.errors import CompanyNotFoundError, CompanyOrgnrLockedError
+from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.test_company import require_non_test_company
 
 from .schemas import (
     AksjonaerCodesResponse,
@@ -64,6 +79,117 @@ from .schemas import (
 logger = logging.getLogger("myntos.api.v1.aksjonaer")
 
 _YearQuery = Annotated[int | None, Query(ge=2000, le=2100)]
+_PgIdPath = Annotated[int, Path(ge=1, le=MAX_DB_INT32)]
+
+
+async def lock_company_for_aksjonaer_write(
+    db: DbSession,
+    *,
+    company_id: int,
+    membership_id: int,
+    user_id: int,
+    session_id: int | None,
+    agent_key_id: int | None,
+    feature: str,
+    expected_orgnr: str | None = None,
+    orgnr_changed_detail: str = (
+        "organisasjonsnummeret ble endret mens oppslaget mot Enhetsregisteret pågikk. Prøv igjen."
+    ),
+) -> tuple[Company, CompanyMembership, User]:
+    """Lock ``User -> Company FOR UPDATE`` and re-verify live auth, 2FA, membership & orgnr.
+
+    Called after ``release_db_before_io`` on external Brreg / Maskinporten /
+    Skatteetaten routes so a user who was deactivated, logged out, removed or
+    demoted from ``ledger:write``, blocked by mandatory 2FA, had their agent key
+    or company API access revoked, or whose company was closed / changed orgnr
+    while external HTTP I/O was in flight cannot mutate the shareholder register
+    or transmit RF-1086 filings.
+    """
+    fresh_session: UserSession | None = None
+    if agent_key_id is None and session_id is not None:
+        fresh_user, fresh_session = await lock_live_user_and_session(
+            db, user_id=user_id, session_id=session_id
+        )
+    else:
+        locked_user = await db.scalar(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+            if agent_key_id is not None:
+                raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+            raise AccountDisabledError("kontoen er deaktivert")
+        fresh_user = locked_user
+
+    fresh_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if fresh_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+
+    fresh_membership = await db.scalar(
+        select(CompanyMembership)
+        .where(
+            CompanyMembership.id == membership_id,
+            CompanyMembership.company_id == fresh_company.id,
+            CompanyMembership.user_id == fresh_user.id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if fresh_membership is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    require_permission(fresh_membership.role, Permission.LEDGER_WRITE)
+
+    # Refresh any cached CompanySecurityPolicy before evaluating mandatory 2FA
+    # so enabling 2FA mid-I/O cannot be masked by the pre-I/O identity map.
+    await db.scalar(
+        select(CompanySecurityPolicy)
+        .where(CompanySecurityPolicy.company_id == fresh_company.id)
+        .execution_options(populate_existing=True)
+    )
+    await assert_company_2fa_satisfied(db, fresh_company, fresh_user, session=fresh_session)
+
+    if agent_key_id is not None:
+        if not fresh_company.agent_access_enabled:
+            raise AgentAccessDisabledError(
+                "nøkler for KI-agenter og API er ikke slått på for dette selskapet. "
+                "Slå på API-tilgang under Innstillinger for selskapet → Tilgang først."
+            )
+        if not has_permission(fresh_membership.role, Permission.AGENT_KEY_CREATE):
+            raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+        fresh_key = await db.scalar(
+            select(AgentKey)
+            .where(
+                AgentKey.id == agent_key_id,
+                AgentKey.company_id == fresh_company.id,
+                AgentKey.user_id == fresh_user.id,
+                AgentKey.revoked_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if fresh_key is None or (
+            fresh_key.expires_at is not None and as_utc(fresh_key.expires_at) <= utc_now()
+        ):
+            raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+
+    require_non_test_company(fresh_company, feature=feature)
+    if expected_orgnr is not None and fresh_company.orgnr != expected_orgnr:
+        raise CompanyOrgnrLockedError(orgnr_changed_detail)
+    return fresh_company, fresh_membership, fresh_user
+
+
+async def refresh_company_system_users(db: DbSession, company_id: int) -> None:
+    """Refresh cached ``CompanySystemUser`` rows after ``release_db_before_io``."""
+    await db.scalars(
+        select(CompanySystemUser)
+        .where(CompanySystemUser.company_id == company_id)
+        .execution_options(populate_existing=True)
+    )
 
 
 def _default_year(today: date) -> int:
@@ -289,18 +415,6 @@ def _register_prefill_response(
             )
             for cand in prefill.role_candidates
         ],
-    )
-
-
-def _role_to_response(role: brreg.Role) -> RoleResponse:
-    return RoleResponse(
-        group=role.group,
-        group_description=role.group_description,
-        code=role.code,
-        description=role.description,
-        name=role.name,
-        orgnr=role.orgnr,
-        elected_by=role.elected_by,
     )
 
 

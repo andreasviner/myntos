@@ -27,14 +27,19 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from myntos.core.clock import utc_now
 from myntos.domain.ledger import parties, period_locks, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
+    PAYABLES_ACCOUNT,
+    RECEIVABLES_ACCOUNT,
+    VAT_SETTLEMENT_ACCOUNT,
 )
 from myntos.domain.ledger.dimensions import DimensionNotFoundError
 from myntos.domain.ledger.errors import (
@@ -48,12 +53,19 @@ from myntos.domain.ledger.models import (
     DimensionType,
     DimensionValue,
     Journal,
+    PartyType,
     TaxCode,
     Transaction,
     TransactionLine,
 )
 from myntos.domain.mva.errors import NotVatRegisteredError
-from myntos.domain.skatt_ekstra._common import ZERO, check_money, ensure_bilag_journal
+from myntos.domain.skatt_ekstra._common import (
+    ZERO,
+    check_money,
+    ensure_bilag_journal,
+    has_nul_byte,
+    is_valid_pg_int32,
+)
 from myntos.domain.skatt_ekstra.errors import (
     InvalidFishingSettlementError,
     InvalidLineQuantityError,
@@ -72,6 +84,20 @@ DEDUCTION_DEFAULT_ACCOUNTS: dict[str, str] = {
     "annet": "7790",
 }
 ALLOWED_DEDUCTION_TAX_CODES: frozenset[str] = frozenset({"0", "1", "11", "13"})
+_MAX_LINE_QUANTITY = Decimal("99999999999.999")  # Matches Numeric(14, 3) column limit
+_BLOCKED_FISHING_ACCOUNTS: frozenset[str] = frozenset(
+    {
+        OUTPUT_VAT_ACCOUNT,
+        INPUT_VAT_ACCOUNT,
+        IMPORT_INPUT_VAT_ACCOUNT,
+        VAT_SETTLEMENT_ACCOUNT,
+    }
+)
+# Deduction lines never carry a subledger party, so 1500/2400 must be refused
+# on deductions (bank payout lines check & attach party explicitly below).
+_BLOCKED_DEDUCTION_ACCOUNTS: frozenset[str] = _BLOCKED_FISHING_ACCOUNTS | frozenset(
+    {RECEIVABLES_ACCOUNT, PAYABLES_ACCOUNT}
+)
 
 
 @dataclass(frozen=True)
@@ -106,6 +132,7 @@ def _validate_account(
     label: str,
     *,
     require_income: bool = False,
+    blocked: frozenset[str] = _BLOCKED_FISHING_ACCOUNTS,
 ) -> Account:
     cleaned = number.strip()
     account = accounts.get(cleaned)
@@ -115,7 +142,7 @@ def _validate_account(
         raise InactiveAccountError(f"konto {cleaned} er deaktivert i kontoplanen")
     if require_income and account.account_type is not AccountType.INNTEKT:
         raise InvalidFishingSettlementError(f"konto {cleaned} er ikke en inntektskonto (klasse 3)")
-    if cleaned in {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT}:
+    if cleaned in blocked:
         raise InvalidFishingSettlementError(f"konto {cleaned} kan ikke velges her")
     return account
 
@@ -133,6 +160,10 @@ async def _validate_deductions(
     ] = []
     tax_cache: dict[str, tuple[TaxCode, Decimal]] = {}
     for item in deductions:
+        if any(
+            has_nul_byte(v) for v in (item.kind, item.label, item.account_number, item.tax_code)
+        ):
+            raise InvalidFishingSettlementError("feltet inneholder ugyldige tegn")
         kind = item.kind.strip().lower()
         if kind not in DEDUCTION_KINDS:
             allowed = ", ".join(sorted(DEDUCTION_KINDS))
@@ -149,7 +180,9 @@ async def _validate_deductions(
                 f"ugyldig mva-kode {tax_code_str!r} på trekk; bruk 0, 1, 11 eller 13"
             )
         acct_no = (item.account_number or "").strip() or DEDUCTION_DEFAULT_ACCOUNTS[kind]
-        acct = _validate_account(accounts, acct_no, f"konto for {kind}")
+        acct = _validate_account(
+            accounts, acct_no, f"konto for {kind}", blocked=_BLOCKED_DEDUCTION_ACCOUNTS
+        )
         if tax_code_str == "0":
             tax_obj: TaxCode | None = None
             rate = Decimal("0.000000")
@@ -200,6 +233,18 @@ async def preview_fishing_settlement(
     species_label: str | None = None,
 ) -> FishingSettlementPreview:
     """Preview the balanced composite voucher for a Norwegian fishing settlement."""
+    if any(
+        has_nul_byte(v)
+        for v in (
+            sales_org_name,
+            vat_code,
+            income_account_number,
+            bank_account_number,
+            settlement_ref,
+            species_label,
+        )
+    ):
+        raise InvalidFishingSettlementError("feltet inneholder ugyldige tegn")
     cleaned_org = sales_org_name.strip()
     if not cleaned_org:
         raise InvalidFishingSettlementError("salgslag / kjøpernavn kan ikke være tomt")
@@ -216,6 +261,8 @@ async def preview_fishing_settlement(
     if catch_kg is not None:
         if not catch_kg.is_finite() or catch_kg <= ZERO:
             raise InvalidFishingSettlementError("fangstmengde (kg) må være større enn null")
+        if catch_kg > _MAX_LINE_QUANTITY:
+            raise InvalidFishingSettlementError("fangstmengde (kg) overstiger maksgrensen")
         exp = catch_kg.as_tuple().exponent
         if not isinstance(exp, int) or exp < -3:
             raise InvalidFishingSettlementError("fangstmengde (kg) kan ha maks tre desimaler")
@@ -234,6 +281,14 @@ async def preview_fishing_settlement(
     rate = posting.rate_on(sales_tax, settlement_date)
     vat_amount = posting.compute_tax(checked_catch, rate)
     gross_inc_vat = (checked_catch + vat_amount).quantize(Decimal("0.01"))
+    try:
+        gross_inc_vat = check_money(
+            gross_inc_vat, field_name="brutto fangstoppgjør", allow_zero=False
+        )
+    except ValueError as error:
+        raise InvalidFishingSettlementError(str(error)) from error
+    if vat_amount > ZERO and not output_vat_acct.is_active:
+        raise InactiveAccountError(f"konto {OUTPUT_VAT_ACCOUNT} er deaktivert i kontoplanen")
 
     resolved_deductions = await _validate_deductions(
         db,
@@ -242,6 +297,10 @@ async def preview_fishing_settlement(
         deductions=deductions or [],
         accounts=accounts,
     )
+    if any(d_vat > ZERO for _, _, _, _, d_vat, _ in resolved_deductions) and (
+        not input_vat_acct.is_active
+    ):
+        raise InactiveAccountError(f"konto {INPUT_VAT_ACCOUNT} er deaktivert i kontoplanen")
     total_deductions = sum((item.amount for item, _, _, _, _, _ in resolved_deductions), start=ZERO)
     net_payout = (gross_inc_vat - total_deductions).quantize(Decimal("0.01"))
     if net_payout < ZERO:
@@ -305,7 +364,9 @@ async def preview_fishing_settlement(
             )
         )
 
-    cleaned_ref = settlement_ref.strip() if settlement_ref and settlement_ref.strip() else None
+    cleaned_ref = (
+        settlement_ref.strip()[:128] if settlement_ref and settlement_ref.strip() else None
+    )
     return FishingSettlementPreview(
         settlement_date=settlement_date,
         sales_org_name=cleaned_org,
@@ -463,10 +524,29 @@ async def book_fishing_settlement(
             rec_no += 1
 
     if preview.net_payout > ZERO:
+        if bank_acct.account_number == RECEIVABLES_ACCOUNT:
+            if party is None:
+                raise InvalidFishingSettlementError(
+                    f"konto {bank_acct.account_number} krever at motpart oppgis"
+                )
+            if party.party_type is not PartyType.KUNDE:
+                raise InvalidFishingSettlementError("konto 1500 krever en kunde som motpart")
+        elif bank_acct.account_number == PAYABLES_ACCOUNT:
+            if party is None:
+                raise InvalidFishingSettlementError(
+                    f"konto {bank_acct.account_number} krever at motpart oppgis"
+                )
+            if party.party_type is not PartyType.LEVERANDOR:
+                raise InvalidFishingSettlementError("konto 2400 krever en leverandør som motpart")
         tx_lines.append(
             TransactionLine(
                 record_id=str(rec_no),
                 account=bank_acct,
+                party=(
+                    party
+                    if bank_acct.account_number in {RECEIVABLES_ACCOUNT, PAYABLES_ACCOUNT}
+                    else None
+                ),
                 description=f"Netto utbetaling fangstoppgjør {preview.sales_org_name}{ref_suffix}"[
                     :255
                 ],
@@ -542,6 +622,8 @@ class QuantitySummaryRow:
 async def _require_company_transaction(
     db: AsyncSession, company: Company, transaction_pk: int
 ) -> Transaction:
+    if not is_valid_pg_int32(transaction_pk):
+        raise VoucherNotFoundError("finner ikke bilaget i dette selskapet")
     tx = await db.scalar(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -549,12 +631,16 @@ async def _require_company_transaction(
     )
     if tx is None:
         raise VoucherNotFoundError("finner ikke bilaget i dette selskapet")
+    if tx.posted_at is None:
+        raise InvalidLineQuantityError("kan bare registrere mengde på et bokført bilag")
     return tx
 
 
 async def _require_dimension_value(
     db: AsyncSession, company: Company, dimension_value_id: int
 ) -> DimensionValue:
+    if not is_valid_pg_int32(dimension_value_id):
+        raise DimensionNotFoundError("finner ikke driftsgrenen/dimensjonsverdien i dette selskapet")
     dim_val = await db.scalar(
         select(DimensionValue)
         .join(DimensionType, DimensionType.id == DimensionValue.dimension_type_id)
@@ -580,6 +666,8 @@ async def record_line_quantity(
     created_by_user_id: int | None = None,
 ) -> LineQuantity:
     """Attach a physical quantity record to a posted voucher belonging to ``company``."""
+    if has_nul_byte(unit) or has_nul_byte(item_label):
+        raise InvalidLineQuantityError("feltet inneholder ugyldige tegn")
     await _require_company_transaction(db, company, transaction_pk)
     if dimension_value_id is not None:
         await _require_dimension_value(db, company, dimension_value_id)
@@ -593,6 +681,8 @@ async def record_line_quantity(
         raise InvalidLineQuantityError("vare-/mengdebeskrivelse kan ikke være tom")
     if not quantity.is_finite() or quantity == Decimal("0"):
         raise InvalidLineQuantityError("mengde må være et gyldig tall ulik null")
+    if abs(quantity) > _MAX_LINE_QUANTITY:
+        raise InvalidLineQuantityError("mengde overstiger maksgrensen")
     exp = quantity.as_tuple().exponent
     if not isinstance(exp, int) or exp < -3:
         raise InvalidLineQuantityError("mengde kan ha maks tre desimaler")
@@ -637,6 +727,8 @@ async def list_line_quantities(
     if year is not None:
         query = query.where(Transaction.financial_year == year)
     if dimension_value_id is not None:
+        if not is_valid_pg_int32(dimension_value_id):
+            return []
         query = query.where(LineQuantity.dimension_value_id == dimension_value_id)
     if unit is not None and unit.strip():
         cleaned = unit.strip().lower()
@@ -644,6 +736,8 @@ async def list_line_quantities(
             raise InvalidLineQuantityError(f"ugyldig enhetsfilter: {unit!r}")
         query = query.where(LineQuantity.unit == cleaned)
     if transaction_pk is not None:
+        if not is_valid_pg_int32(transaction_pk):
+            return []
         query = query.where(LineQuantity.transaction_pk == transaction_pk)
 
     ordered = query.order_by(Transaction.transaction_date.desc(), LineQuantity.id.desc())
@@ -672,7 +766,8 @@ async def summarize_line_quantities(
     company: Company,
     year: int | None = None,
 ) -> list[QuantitySummaryRow]:
-    """Aggregate recorded quantities by driftsgren/dimension, unit, and item label."""
+    """Aggregate recorded quantities on active posted vouchers by driftsgren, unit, and label."""
+    reversal = aliased(Transaction, name="qty_reversal")
     query = (
         select(
             LineQuantity.dimension_value_id,
@@ -685,7 +780,17 @@ async def summarize_line_quantities(
         )
         .join(Transaction, Transaction.id == LineQuantity.transaction_pk)
         .outerjoin(DimensionValue, DimensionValue.id == LineQuantity.dimension_value_id)
-        .where(LineQuantity.company_id == company.id)
+        .where(
+            LineQuantity.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk.is_(None),
+            ~select(reversal.id)
+            .where(
+                reversal.reverses_transaction_pk == Transaction.id,
+                reversal.posted_at.is_not(None),
+            )
+            .exists(),
+        )
         .group_by(
             LineQuantity.dimension_value_id,
             DimensionValue.value,

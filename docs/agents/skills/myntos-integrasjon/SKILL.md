@@ -72,8 +72,8 @@ own code paths:
 
 1. **Know what a line may say.** `GET /api/v1/faktura/katalog` (no company in
    the path): `tax_options` (the VAT codes: `3` is 25 %, `31` 15 %, `33`
-   12 %, `5` zero-rated, `6` outside the VAT act, `0` for a company that is
-   not VAT registered), `units` (`EA`, `HUR`, `MON`, …),
+   12 %, `5` zero-rated, `52` export, `6` outside the VAT act, `0` for a
+   company that is not VAT registered), `units` (`EA`, `HUR`, `MON`, …),
    `default_payment_term_days`. Read it once at start-up rather than per
    invoice.
 

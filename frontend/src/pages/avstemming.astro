@@ -818,30 +818,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getReconciliation,
     previewSkatteoppgjor,
     reconciliationZipUrl,
-    type BankPsd2Summary,
     type Company,
-    type PlannedTaxLine,
-    type ReconciliationCheck,
     type ReconciliationReport,
     type SettlementDirection,
     type SkatteoppgjorPayload,
     type SkatteoppgjorResult,
   } from '../lib/api';
-  import { normaliseAmount } from '../lib/amount';
+  import { normaliseAmount, parseOreBigInt } from '../lib/amount';
   import {
     buildForskuddsskattPreviewLines,
     defaultAsOfForYear,
     describeReconciliationSummary,
-    formatOptionalKroner,
     parseOptionalAmount,
-    reconciliationStatusBadge,
+    renderReconciliationCheckCard,
+    renderTaxLinesTable,
     settlementDirectionLabel,
   } from '../lib/avstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { createRequestSequence } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
-  import { canInCompany, loadSession, redirectToLogin, safeNext } from '../lib/session';
+  import { t } from '../lib/i18n';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const filterForm = el<HTMLFormElement>('#filter-form');
@@ -885,11 +883,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const soPreviewBtn = el<HTMLButtonElement>('#so-preview-btn');
   const soSubmitBtn = el<HTMLButtonElement>('#so-submit-btn');
 
-  let company: Company;
-  let mayRead = false;
-  let mayWrite = false;
+  let company: Company | undefined;
   let latestReport: ReconciliationReport | null = null;
   let lastSettlementPreview: SkatteoppgjorResult | null = null;
+
+  /** Spurt der det tegnes, aldri lagret i en variabel: selskapet kan endres. */
+  const mayRead = (): boolean => company !== undefined && canInCompany(company, 'ledger:read');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
 
   const today = todayIso();
   const params = new URLSearchParams(window.location.search);
@@ -911,212 +911,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   soIncomeYear.value = String(Math.max(2000, initialYear - 1));
   soSettlementDate.value = today;
 
-  function renderLinesTable(
-    tbody: HTMLTableSectionElement,
-    lines: PlannedTaxLine[],
-    tfoot?: HTMLTableSectionElement,
-    totals?: { debit: string; credit: string },
-  ): void {
-    tbody.replaceChildren(
-      ...lines.map((line) => {
-        const tr = document.createElement('tr');
-        const tdAccount = document.createElement('td');
-        tdAccount.textContent = `${line.account_number} ${line.account_description}`;
-        const tdDesc = document.createElement('td');
-        tdDesc.textContent = line.description;
-        const tdDebit = document.createElement('td');
-        tdDebit.className = 'num';
-        tdDebit.textContent = Number(line.debit) === 0 ? '-' : kroner(line.debit);
-        const tdCredit = document.createElement('td');
-        tdCredit.className = 'num';
-        tdCredit.textContent = Number(line.credit) === 0 ? '-' : kroner(line.credit);
-        tr.append(tdAccount, tdDesc, tdDebit, tdCredit);
-        return tr;
-      }),
-    );
-
-    if (tfoot !== undefined && totals !== undefined) {
-      const tr = document.createElement('tr');
-      const tdLabel = document.createElement('th');
-      tdLabel.colSpan = 2;
-      tdLabel.textContent = 'Sum';
-      const tdDebit = document.createElement('th');
-      tdDebit.className = 'num';
-      tdDebit.textContent = kroner(totals.debit);
-      const tdCredit = document.createElement('th');
-      tdCredit.className = 'num';
-      tdCredit.textContent = kroner(totals.credit);
-      tr.append(tdLabel, tdDebit, tdCredit);
-      tfoot.replaceChildren(tr);
-    }
-  }
-
-  function renderCheckCard(
-    check: ReconciliationCheck,
-    bankPsd2?: BankPsd2Summary,
-  ): HTMLElement {
-    const card = document.createElement('article');
-    card.className = 'card check-card';
-
-    const badgeInfo = reconciliationStatusBadge(check.status);
-    const head = document.createElement('div');
-    head.className = 'check-head';
-
-    const titleWrap = document.createElement('div');
-    const title = document.createElement('h3');
-    title.className = 'check-title';
-    title.textContent = check.title;
-    const accounts = document.createElement('p');
-    accounts.className = 'check-accounts';
-    accounts.textContent =
-      check.accounts.length > 0 ? `Kontoer: ${check.accounts.join(', ')}` : 'Ingen kontoer';
-    titleWrap.append(title, accounts);
-
-    const pill = document.createElement('span');
-    pill.className = `status-pill tone-${badgeInfo.tone}`;
-    pill.textContent = badgeInfo.label;
-
-    head.append(titleWrap, pill);
-    card.append(head);
-
-    const summary = document.createElement('p');
-    summary.className = 'check-summary';
-    summary.textContent = check.summary;
-    card.append(summary);
-
-    if (
-      check.gl_balance !== null ||
-      check.reference_balance !== null ||
-      check.difference !== null
-    ) {
-      const triplet = document.createElement('div');
-      triplet.className = 'balance-triplet';
-
-      const cells: Array<{ label: string; value: string; highlightError?: boolean }> = [
-        { label: 'Hovedbok', value: formatOptionalKroner(check.gl_balance) },
-        { label: 'Grunnlag', value: formatOptionalKroner(check.reference_balance) },
-        {
-          label: 'Avvik',
-          value: formatOptionalKroner(check.difference),
-          highlightError: check.difference !== null && Number(check.difference) !== 0,
-        },
-      ];
-
-      for (const item of cells) {
-        const box = document.createElement('div');
-        box.className = 'balance-cell';
-        const lbl = document.createElement('span');
-        lbl.className = 'balance-label';
-        lbl.textContent = item.label;
-        const val = document.createElement('span');
-        val.className =
-          item.highlightError === true
-            ? 'balance-amount balance-diff-error'
-            : 'balance-amount';
-        val.textContent = item.value;
-        box.append(lbl, val);
-        triplet.append(box);
-      }
-      card.append(triplet);
-    }
-
-    if (check.metrics.length > 0) {
-      const dl = document.createElement('dl');
-      dl.className = 'metric-list';
-      for (const metric of check.metrics) {
-        const row = document.createElement('div');
-        row.className = 'metric-row';
-        const dt = document.createElement('dt');
-        dt.textContent = metric.label;
-        const dd = document.createElement('dd');
-        dd.textContent = metric.amount !== null ? kroner(metric.amount) : metric.value;
-        row.append(dt, dd);
-        dl.append(row);
-      }
-      card.append(dl);
-    }
-
-    if (check.issues.length > 0) {
-      const ul = document.createElement('ul');
-      ul.className = 'issue-list';
-      for (const issue of check.issues) {
-        const li = document.createElement('li');
-        li.textContent = issue;
-        ul.append(li);
-      }
-      card.append(ul);
-    }
-
-    if (
-      check.code === 'bank' &&
-      bankPsd2 !== undefined &&
-      (bankPsd2.psd2_connected_count > 0 || bankPsd2.psd2_expiring_consents > 0)
-    ) {
-      const note = document.createElement('div');
-      note.className = 'psd2-status-note';
-      if (bankPsd2.psd2_expiring_consents > 0) {
-        note.dataset.tone = 'warn';
-      }
-
-      if (bankPsd2.psd2_connected_count > 0) {
-        const row = document.createElement('div');
-        row.className = 'psd2-status-row';
-        const text = document.createElement('p');
-        text.className = 'psd2-status-text';
-        const acctLabel =
-          bankPsd2.psd2_connected_count === 1
-            ? '1 tilkoblet konto'
-            : `${bankPsd2.psd2_connected_count} tilkoblede kontoer`;
-        const syncPart =
-          bankPsd2.psd2_last_synced_at !== null
-            ? ` · Sist synkronisert ${isoDate(bankPsd2.psd2_last_synced_at)}`
-            : ' · Ikke synkronisert ennå';
-        text.textContent = `Bankkobling (PSD2): ${acctLabel}${syncPart}`;
-
-        const bankLink = document.createElement('a');
-        bankLink.className = 'psd2-status-link';
-        bankLink.href = '/organisasjon/#bankintegrasjon';
-        bankLink.textContent = 'Bankintegrasjon →';
-        row.append(text, bankLink);
-        note.append(row);
-      }
-
-      if (bankPsd2.psd2_expiring_consents > 0) {
-        const renewLink = document.createElement('a');
-        renewLink.className = 'psd2-expiry-link';
-        renewLink.href = '/organisasjon/#bankintegrasjon';
-        renewLink.textContent =
-          'Banksamtykke utløper snart eller har utløpt. Forny med BankID →';
-        note.append(renewLink);
-      }
-
-      card.append(note);
-    }
-
-    const footer = document.createElement('div');
-    footer.className = 'check-footer';
-    const link = document.createElement('a');
-    link.className = 'btn btn-ghost btn-small';
-    link.href = safeNext(check.drilldown_href);
-    link.textContent = `${check.drilldown_label} ->`;
-    footer.append(link);
-    card.append(footer);
-
-    return card;
+  function syncZipDownloadHref(): void {
+    if (company === undefined || !mayRead()) return;
+    const year = Number(filterYearInput.value);
+    const dato = filterAsOfInput.value.trim();
+    downloadZipLink.href = reconciliationZipUrl(company.id, {
+      aar: Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : latestReport?.year,
+      dato: dato === '' ? latestReport?.as_of : dato,
+      fra_skatteetaten: filterSkattInput.checked,
+    });
   }
 
   function updateForskuddsskattLivePreview(): void {
     const orgForm = latestReport?.organisation_form ?? company?.organisation_form ?? null;
     const isEnk = (orgForm ?? '').trim().toUpperCase() === 'ENK';
     el('#fs-org-note').textContent = isEnk
-      ? 'Enkeltpersonforetak (ENK): personlig forskuddsskatt er en privat kostnad, aldri en driftskostnad. Betaling fra bedriftskonto føres som Debet 2060 Privatuttak / Kredit 1920 Bank.'
+      ? 'Enkeltpersonforetak (ENK): personlig forskuddsskatt er en privat kostnad, aldri en driftskostnad. Betaling fra bedriftskonto føres som Debet 2060 Privatkonto / Kredit 1920 Bank.'
       : 'Aksjeselskap (AS): betaling av forskuddsskatt føres som Debet 2540 Forskuddsskatt / Kredit 1920 Bank og avregnes når skatteoppgjøret kommer.';
 
     const parsedAmount = normaliseAmount(fsAmount.value, 2);
     const parsedYear = Number(fsIncomeYear.value);
     if (
       parsedAmount === null ||
-      Number(parsedAmount) <= 0 ||
+      parseOreBigInt(parsedAmount) <= 0n ||
       !Number.isInteger(parsedYear) ||
       parsedYear < 2000 ||
       parsedYear > 2100
@@ -1132,7 +949,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       term: termValue,
       amount: parsedAmount,
     });
-    renderLinesTable(fsPreviewRows, preview.lines);
+    renderTaxLinesTable(fsPreviewRows, preview.lines);
     fsPreviewNotes.replaceChildren();
     const note = document.createElement('li');
     note.textContent = preview.explanation;
@@ -1151,7 +968,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#count-ikke-relevant').textContent = String(report.summary.ikke_relevant_antall);
 
     checksGrid.replaceChildren(
-      ...report.checks.map((item) => renderCheckCard(item, report.bank)),
+      ...report.checks.map((item) => renderReconciliationCheckCard(item, report.bank)),
     );
 
     el('#tax-2500').textContent = kroner(report.tax_balances.account_2500_provision);
@@ -1161,30 +978,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     soAdvancePaid.placeholder = `Saldo 2540: ${kroner(report.tax_balances.account_2540_advance_tax)}`;
     soProvision.placeholder = `Saldo 2500: ${kroner(report.tax_balances.account_2500_provision)}`;
 
-    downloadZipLink.href = reconciliationZipUrl(company.id, {
-      aar: report.year,
-      dato: report.as_of,
-      fra_skatteetaten: filterSkattInput.checked,
-    });
-    show(downloadZipLink, mayRead);
+    if (company !== undefined) {
+      downloadZipLink.href = reconciliationZipUrl(company.id, {
+        aar: report.year,
+        dato: report.as_of,
+        fra_skatteetaten: filterSkattInput.checked,
+      });
+    }
+    show(downloadZipLink, mayRead());
 
     updateForskuddsskattLivePreview();
   }
 
   const reportSeq = createRequestSequence();
-  async function refreshReport(): Promise<void> {
-    const ticket = reportSeq.next();
+  const fsPreviewSeq = createRequestSequence();
+  const soPreviewSeq = createRequestSequence();
+  async function refreshReport(): Promise<boolean> {
+    if (company === undefined) return false;
     const year = Number(filterYearInput.value);
     const dato = filterAsOfInput.value.trim();
-    if (!Number.isInteger(year) || year < 2000 || year > 2100) { setStatus(pageStatus, 'Oppgi et gyldig regnskapsår mellom 2000 og 2100.'); return; }
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      reportSeq.invalidate();
+      filterSubmitBtn.disabled = false;
+      setStatus(pageStatus, 'Oppgi et gyldig regnskapsår mellom 2000 og 2100.');
+      return false;
+    }
+    const ticket = reportSeq.next();
     filterSubmitBtn.disabled = true; setStatus(pageStatus, '');
     try {
       const report = await getReconciliation(company.id, { aar: year, dato: dato === '' ? undefined : dato, fra_skatteetaten: filterSkattInput.checked });
-      if (!reportSeq.isCurrent(ticket)) return;
+      if (!reportSeq.isCurrent(ticket)) return false;
       renderReport(report);
+      return true;
     } catch (error: unknown) {
-      if (!reportSeq.isCurrent(ticket)) return;
+      if (!reportSeq.isCurrent(ticket)) return false;
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avstemmingen.');
+      return false;
     } finally {
       if (reportSeq.isCurrent(ticket)) filterSubmitBtn.disabled = false;
     }
@@ -1202,7 +1031,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(fsStatus, 'Oppgi betalingsdato.');
       return null;
     }
-    if (amount === null || Number(amount) <= 0) {
+    if (amount === null || parseOreBigInt(amount) <= 0n) {
       setStatus(fsStatus, 'Oppgi et positivt beløp for forskuddsskatten.');
       return null;
     }
@@ -1234,7 +1063,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(soStatus, 'Oppgi oppgjørsdato.');
       return null;
     }
-    if (assessedTax === null || Number(assessedTax) < 0) {
+    if (assessedTax === null || parseOreBigInt(assessedTax) < 0n) {
       setStatus(soStatus, 'Fastsatt skatt må være 0 eller høyere.');
       return null;
     }
@@ -1242,11 +1071,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(soStatus, 'Renter må oppgis som et gyldig kronebeløp (positivt eller negativt).');
       return null;
     }
-    if (advancePaid === undefined || (advancePaid !== null && Number(advancePaid) < 0)) {
+    if (advancePaid === undefined || (advancePaid !== null && parseOreBigInt(advancePaid) < 0n)) {
       setStatus(soStatus, 'Betalt forskuddsskatt må være et gyldig beløp på 0 eller mer.');
       return null;
     }
-    if (provisionBooked === undefined || (provisionBooked !== null && Number(provisionBooked) < 0)) {
+    if (provisionBooked === undefined || (provisionBooked !== null && parseOreBigInt(provisionBooked) < 0n)) {
       setStatus(soStatus, 'Tidligere avsatt skatt må være et gyldig beløp på 0 eller mer.');
       return null;
     }
@@ -1293,7 +1122,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
 
-    renderLinesTable(soPreviewRows, result.lines, soPreviewFoot, {
+    renderTaxLinesTable(soPreviewRows, result.lines, soPreviewFoot, {
       debit: result.total_debit,
       credit: result.total_credit,
     });
@@ -1314,7 +1143,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
     show(soPreviewNotes, result.notes.length > 0);
     show(soPreviewBox, true);
-    soSubmitBtn.disabled = !mayWrite || !result.postable;
+    soSubmitBtn.disabled = !mayWrite() || !result.postable;
   }
 
   filterYearInput.addEventListener('change', () => {
@@ -1322,30 +1151,58 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (Number.isInteger(year) && year >= 2000 && year <= 2100) {
       filterAsOfInput.value = defaultAsOfForYear(year, today);
     }
+    syncZipDownloadHref();
   });
+  filterAsOfInput.addEventListener('change', syncZipDownloadHref);
+  filterSkattInput.addEventListener('change', syncZipDownloadHref);
 
   filterForm.addEventListener('submit', (event) => {
     event.preventDefault();
     void refreshReport();
   });
 
-  for (const input of [fsIncomeYear, fsAmount, fsTerm]) {
-    input.addEventListener('input', updateForskuddsskattLivePreview);
-    input.addEventListener('change', updateForskuddsskattLivePreview);
+  for (const input of [fsIncomeYear, fsPaymentDate, fsAmount, fsTerm, fsDescription]) {
+    input.addEventListener('input', () => {
+      fsPreviewSeq.invalidate();
+      fsPreviewBtn.disabled = false;
+      updateForskuddsskattLivePreview();
+    });
+    input.addEventListener('change', () => {
+      fsPreviewSeq.invalidate();
+      fsPreviewBtn.disabled = false;
+      updateForskuddsskattLivePreview();
+    });
+  }
+
+  const invalidateSettlementPreview = (): void => {
+    soPreviewSeq.invalidate();
+    soPreviewBtn.disabled = false;
+    if (lastSettlementPreview !== null) {
+      lastSettlementPreview = null;
+      show(soPreviewBox, false);
+      soSubmitBtn.disabled = !mayWrite();
+    }
+  };
+  for (const input of [soIncomeYear, soSettlementDate, soAssessedTax, soInterest, soAdvancePaid, soProvision, soDirection, soDescription, soBankSettlement]) {
+    input.addEventListener('input', invalidateSettlementPreview);
+    input.addEventListener('change', invalidateSettlementPreview);
   }
 
   fsPreviewBtn.addEventListener('click', async () => {
+    if (company === undefined || fsPreviewBtn.disabled) return;
     setStatus(fsStatus, '');
-    if (!mayWrite) {
+    if (!mayWrite()) {
       updateForskuddsskattLivePreview();
       return;
     }
     const payload = readForskuddsskattPayload(true);
     if (payload === null) return;
+    const ticket = fsPreviewSeq.next();
     fsPreviewBtn.disabled = true;
     try {
       const result = await bookForskuddsskatt(company.id, payload);
-      renderLinesTable(fsPreviewRows, result.lines);
+      if (!fsPreviewSeq.isCurrent(ticket)) return;
+      renderTaxLinesTable(fsPreviewRows, result.lines);
       const notes = [result.explanation, ...result.notes];
       if (result.blocking_reason !== null) {
         notes.unshift(result.blocking_reason);
@@ -1365,21 +1222,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         setStatus(fsStatus, 'Forhåndsvisning klar. Kontroller linjene før du bokfører.', 'ok');
       }
     } catch (error: unknown) {
+      if (!fsPreviewSeq.isCurrent(ticket)) return;
       setStatus(
         fsStatus,
         error instanceof ApiError ? error.message : 'Vi fikk ikke forhåndsvist forskuddsskatten.',
       );
     } finally {
-      fsPreviewBtn.disabled = false;
+      if (fsPreviewSeq.isCurrent(ticket)) fsPreviewBtn.disabled = false;
     }
   });
 
   fsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!mayWrite) return;
+    if (company === undefined || !mayWrite() || fsSubmitBtn.disabled) return;
     setStatus(fsStatus, '');
     const payload = readForskuddsskattPayload(false);
     if (payload === null) return;
+    fsPreviewSeq.invalidate();
+    fsPreviewBtn.disabled = false;
     fsSubmitBtn.disabled = true;
     try {
       const booked = await bookForskuddsskatt(company.id, payload);
@@ -1403,33 +1263,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   soPreviewBtn.addEventListener('click', async () => {
+    if (company === undefined || !mayRead() || soPreviewBtn.disabled) return;
     setStatus(soStatus, '');
     const payload = readSkatteoppgjorPayload();
     if (payload === null) return;
+    const ticket = soPreviewSeq.next();
     soPreviewBtn.disabled = true;
     try {
       const preview = await previewSkatteoppgjor(company.id, payload);
+      if (!soPreviewSeq.isCurrent(ticket)) return;
       renderSettlementPreview(preview);
       if (preview.postable) {
         setStatus(soStatus, 'Forhåndsvisning klar. Kontroller linjene før du bokfører.', 'ok');
       }
     } catch (error: unknown) {
+      if (!soPreviewSeq.isCurrent(ticket)) return;
       show(soPreviewBox, false);
       setStatus(
         soStatus,
         error instanceof ApiError ? error.message : 'Vi fikk ikke beregnet skatteoppgjøret.',
       );
     } finally {
-      soPreviewBtn.disabled = false;
+      if (soPreviewSeq.isCurrent(ticket)) soPreviewBtn.disabled = false;
     }
   });
 
   soForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!mayWrite) return;
+    if (company === undefined || !mayWrite() || soSubmitBtn.disabled) return;
     setStatus(soStatus, '');
     const payload = readSkatteoppgjorPayload();
     if (payload === null) return;
+    soPreviewSeq.invalidate();
+    soPreviewBtn.disabled = false;
     soSubmitBtn.disabled = true;
     try {
       const booked = await bookSkatteoppgjor(company.id, { ...payload, preview_only: false });
@@ -1453,7 +1319,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
     } finally {
       soSubmitBtn.disabled =
-        !mayWrite || (lastSettlementPreview !== null && !lastSettlementPreview.postable);
+        !mayWrite() || (lastSettlementPreview !== null && !lastSettlementPreview.postable);
     }
   });
 
@@ -1473,22 +1339,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       company = current;
 
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-      mayRead = canInCompany(company, 'ledger:read');
-      mayWrite = canInCompany(company, 'ledger:write');
+      if (!mayRead()) {
+        setStatus(
+          pageStatus,
+          t(
+            'Du har ikke tilgang til å lese avstemmingen for dette selskapet.',
+            'You do not have access to view reconciliation for this company.',
+          ),
+        );
+        return;
+      }
 
-      show(el('#tax-readonly-notice'), !mayWrite);
-      show(fsSubmitBtn, mayWrite);
-      show(soSubmitBtn, mayWrite);
+      show(el('#tax-readonly-notice'), !mayWrite());
+      show(fsSubmitBtn, mayWrite());
+      show(soSubmitBtn, mayWrite());
 
-      await refreshReport();
-      el('#loading').hidden = true;
-      el('#avstemming-view').hidden = false;
+      const loaded = await refreshReport();
+      if (loaded) el('#avstemming-view').hidden = false;
     } catch (error: unknown) {
-      el('#loading').hidden = true;
       setStatus(
         pageStatus,
         error instanceof ApiError ? error.message : 'Vi fikk ikke åpnet avstemmingssiden.',
       );
+    } finally {
+      el('#loading').hidden = true;
     }
   });
 </script>

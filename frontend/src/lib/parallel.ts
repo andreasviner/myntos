@@ -43,8 +43,13 @@ export async function settleLimited<T, R>(
     }
   };
 
-  // At least one worker, or a limit of zero would resolve with nothing done.
-  const workers = Math.min(Math.max(1, Math.floor(limit)), items.length);
+  // At least one worker, or a zero/non-finite limit would resolve with nothing done.
+  const safeLimit = Number.isFinite(limit)
+    ? Math.max(1, Math.floor(limit))
+    : limit === Infinity
+      ? items.length
+      : 1;
+  const workers = Math.min(safeLimit, items.length);
   await Promise.all(Array.from({ length: workers }, worker));
   return results;
 }

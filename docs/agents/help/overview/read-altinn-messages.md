@@ -21,16 +21,16 @@ Aksjonærregisteroppgaven (RF-1086), and årsregnskap (RR-0002).
 
 ## Before they start
 
-- Every role in the company («Leser», «Medlem», «Administrator», «Eier») can
-  open «Meldinger og krav».
+- Every accounting role in the company («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator», «Eier») can open «Meldinger og krav».
 - The company must have an approved Altinn 3 system user (systembruker). If not,
   an «Administrator» or «Eier» sets it up first:
   [Set up an Altinn system user (systembruker)](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md).
 
 ## Steps
 
-1. Click the company's name at the top right and choose «Meldinger og krav»
-   (or open `https://myntos.no/meldinger/`, or click «Meldinger og krav →» from
+1. Open «Mer» in the top menu → «Meldinger og krav» (or open
+   `https://myntos.no/meldinger/`, or click «Meldinger og krav →» from
    «Frister»).
 2. Under «Meldinger fra Altinn (Dialogporten)», narrow the list if needed with
    «Avsender» («Alle avsendere», «Skatteetaten», «Brønnøysundregistrene»),

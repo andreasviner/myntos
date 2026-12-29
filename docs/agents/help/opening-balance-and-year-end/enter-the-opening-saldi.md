@@ -19,7 +19,7 @@ balance sheet. They are entered once, for the first year the register covers.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Last year's saldo specification from the skattemelding
   (næringsspesifikasjonen) or the accountant: the column «utgående saldo». Not
   the balance on the account, which can differ.

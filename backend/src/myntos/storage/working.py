@@ -35,35 +35,43 @@ building one, as with the archive's keys (:mod:`myntos.storage.keys`).
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import io
+import logging
 import re
 import uuid
 from collections.abc import AsyncIterable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from _typeshed import WriteableBuffer
-from typing import BinaryIO, Protocol
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
 import httpx
 
-from myntos.core.clock import utc_now
-from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
+from myntos.core.clock import as_utc, utc_now
+from myntos.core.xml_safe import DeclarationRefusedError, local_name, parse_xml_clark
 from myntos.storage.base import ObjectNotFoundError, StorageError
 from myntos.storage.crypto import (
     STREAM_MAGIC,
     StorageCipher,
+    ensure_unencrypted_stream_reader,
     is_encrypted_stream_prefix,
 )
 from myntos.storage.keys import UnknownStorageKeyError
 from myntos.storage.r2 import REGION, SERVICE, TIMEOUT, host_header
-from myntos.storage.sigv4 import EMPTY_PAYLOAD_HASH, canonical_query, payload_hash, sign
+from myntos.storage.sigv4 import (
+    EMPTY_PAYLOAD_HASH,
+    canonical_path,
+    canonical_query,
+    payload_hash,
+    sign,
+)
+
+if TYPE_CHECKING:
+    from _typeshed import WriteableBuffer
+
+logger = logging.getLogger(__name__)
 
 PREFIX = "work/"
 KEY_PATTERN = re.compile(r"^work/[0-9a-f]{32}\Z")
@@ -179,30 +187,36 @@ class LocalWorkingStore:
     def open(self, key: str) -> BinaryIO:
         validated = validate_key(key)
         raw = self._open_raw(validated)
-        if self._cipher is not None:
-            return self._cipher.wrap_stream_reader(raw, aad=validated)
-        prefix = raw.read(len(STREAM_MAGIC))
-        raw.seek(0)
-        if is_encrypted_stream_prefix(prefix):
+        try:
+            if self._cipher is not None:
+                return self._cipher.wrap_stream_reader(raw, aad=validated)
+            prefix = raw.read(len(STREAM_MAGIC))
+            raw.seek(0)
+            if is_encrypted_stream_prefix(prefix):
+                raise StorageError(
+                    "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+                )
+            return raw
+        except BaseException:
             raw.close()
-            raise StorageError(
-                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
-            )
-        return raw
+            raise
 
     def open_seekable(self, key: str) -> BinaryIO:
         validated = validate_key(key)
         raw = self._open_raw(validated)
-        if self._cipher is not None:
-            return self._cipher.wrap_seekable_reader(raw, aad=validated)
-        prefix = raw.read(len(STREAM_MAGIC))
-        raw.seek(0)
-        if is_encrypted_stream_prefix(prefix):
+        try:
+            if self._cipher is not None:
+                return self._cipher.wrap_seekable_reader(raw, aad=validated)
+            prefix = raw.read(len(STREAM_MAGIC))
+            raw.seek(0)
+            if is_encrypted_stream_prefix(prefix):
+                raise StorageError(
+                    "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+                )
+            return raw
+        except BaseException:
             raw.close()
-            raise StorageError(
-                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
-            )
-        return raw
+            raise
 
     async def load(self, key: str) -> bytes:
         validated = validate_key(key)
@@ -300,7 +314,7 @@ class R2WorkingStore:
             service=SERVICE,
             now=utc_now(),
         )
-        raw = path + (f"?{query_string}" if query_string else "")
+        raw = canonical_path(path) + (f"?{query_string}" if query_string else "")
         return self._endpoint.copy_with(raw_path=raw.encode("ascii")), signed
 
     async def _send(
@@ -393,17 +407,28 @@ class R2WorkingStore:
             "avslutning av opplastingen",
             200,
         )
-        # S3 may answer 200 and then fail in the body, after the status line
-        # was sent; an upload taken as complete would then be an object that
-        # is not there.
-        if b"<Error>" in response.content:
+        # S3 may answer 200 and then fail in the body (with optional keep-alive
+        # leading spaces before the XML); parse with XXE-hardened Expat so
+        # ``<Error>``, ``<Error xmlns="...">``, and truncated bodies all fail.
+        content = response.content.lstrip()
+        if not content:
+            raise StorageError("R2 svarte med tom kropp ved avslutning av opplastingen")
+        try:
+            result = parse_xml_clark(content)
+        except (DeclarationRefusedError, expat.ExpatError, ET.ParseError, ValueError) as error:
+            raise StorageError(
+                "R2 svarte med ugyldig XML ved avslutning av opplastingen"
+            ) from error
+        if local_name(result.tag) == "Error":
             raise StorageError("avslutning av opplastingen feilet i R2")
 
     async def _abort(self, key: str, upload_id: str) -> None:
         # Best effort: an upload left open costs storage until R2 aborts it
         # itself (seven days by default), and the error being handled matters more.
-        with contextlib.suppress(StorageError):
+        try:
             await self._send("DELETE", key, query={"uploadId": upload_id})
+        except Exception:
+            logger.warning("Could not abort failed multipart upload in R2", exc_info=True)
 
     def open(self, key: str) -> BinaryIO:
         validated = validate_key(key)
@@ -426,15 +451,13 @@ class R2WorkingStore:
                 raise ObjectNotFoundError(f"arbeidskopien {key} finnes ikke")
             raise StorageError(f"kunne ikke hente arbeidskopien (HTTP {response.status_code})")
         raw: BinaryIO = io.BufferedReader(_Download(response, client), buffer_size=_READ_CHUNK)
-        if self._cipher is not None:
-            return self._cipher.wrap_stream_reader(raw, aad=validated)
-        prefix = raw.peek(len(STREAM_MAGIC))[: len(STREAM_MAGIC)] if hasattr(raw, "peek") else b""
-        if is_encrypted_stream_prefix(prefix):
+        try:
+            if self._cipher is not None:
+                return self._cipher.wrap_stream_reader(raw, aad=validated)
+            return ensure_unencrypted_stream_reader(raw)
+        except BaseException:
             raw.close()
-            raise StorageError(
-                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
-            )
-        return raw
+            raise
 
     def open_seekable(self, key: str) -> BinaryIO:
         # A ZIP's table of contents is at its end, and its members are read
@@ -468,16 +491,19 @@ class R2WorkingStore:
             raise
         ranges = _Ranges(lambda: self._request("GET", validated), client, validated, size)
         raw: BinaryIO = io.BufferedReader(ranges, buffer_size=_RANGE_CHUNK)
-        if self._cipher is not None:
-            return self._cipher.wrap_seekable_reader(raw, aad=validated)
-        prefix = raw.read(len(STREAM_MAGIC))
-        raw.seek(0)
-        if is_encrypted_stream_prefix(prefix):
+        try:
+            if self._cipher is not None:
+                return self._cipher.wrap_seekable_reader(raw, aad=validated)
+            prefix = raw.read(len(STREAM_MAGIC))
+            raw.seek(0)
+            if is_encrypted_stream_prefix(prefix):
+                raise StorageError(
+                    "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+                )
+            return raw
+        except BaseException:
             raw.close()
-            raise StorageError(
-                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
-            )
-        return raw
+            raise
 
     async def load(self, key: str) -> bytes:
         validated = validate_key(key)
@@ -515,7 +541,7 @@ class R2WorkingStore:
                 modified = item.findtext(f"{_S3}LastModified") or ""
                 if KEY_PATTERN.match(key) and modified:
                     try:
-                        parsed_mod = datetime.fromisoformat(modified)
+                        parsed_mod = as_utc(datetime.fromisoformat(modified))
                     except ValueError:
                         continue
                     found.append(Listed(key=key, modified=parsed_mod))
@@ -595,7 +621,14 @@ class _Ranges(io.RawIOBase):
         return self._position
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}[whence]
+        if whence == io.SEEK_SET:
+            base = 0
+        elif whence == io.SEEK_CUR:
+            base = self._position
+        elif whence == io.SEEK_END:
+            base = self._size
+        else:
+            raise ValueError(f"ugyldig whence-verdi: {whence}")
         if base + offset < 0:
             raise ValueError("kan ikke lese før starten av arbeidskopien")
         self._position = base + offset

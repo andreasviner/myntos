@@ -23,6 +23,7 @@ from myntos.domain.koblinger.adapters.base import (
     ConnectorManifest,
     compute_vat_pct,
     fetch_bounded_bytes,
+    money_field,
     oslo_date_range_to_utc,
     parse_decimal_json,
     require_non_empty,
@@ -39,13 +40,29 @@ from myntos.domain.koblinger.canonical import (
     ConnectorCategory,
     EventKind,
     SaleLineCategory,
-    quantize_money,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
     ConnectorSyncError,
     InvalidConnectorConfigError,
 )
+
+
+def _as_dict(raw: Any) -> dict[str, Any]:
+    return raw if isinstance(raw, dict) else {}
+
+
+def _as_dict_list(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("forventet en liste i WooCommerce-data")
+    out: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError("forventet et JSON-objekt i WooCommerce-liste")
+        out.append(entry)
+    return out
 
 
 def _woo_payment_method(method_id: str) -> str:
@@ -222,8 +239,8 @@ class WooCommerceAdapter(BaseConnectorAdapter):
             for order in day_orders:
                 curr = str(order.get("currency") or "NOK").upper()
                 currencies.add(curr)
-                billing = order.get("billing") or {}
-                shipping = order.get("shipping") or {}
+                billing = _as_dict(order.get("billing"))
+                shipping = _as_dict(order.get("shipping"))
                 country = str(shipping.get("country") or billing.get("country") or "NO").upper()
                 is_export = country != "NO"
 
@@ -231,9 +248,9 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                     lambda: ZERO
                 )
 
-                for item in order.get("line_items") or []:
-                    net = quantize_money(str(item.get("total", "0.00")))
-                    tax = quantize_money(str(item.get("total_tax", "0.00")))
+                for item in _as_dict_list(order.get("line_items")):
+                    net = money_field(item, "total")
+                    tax = money_field(item, "total_tax")
                     gross = net + tax
                     if gross == ZERO:
                         continue
@@ -242,9 +259,9 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                     order_buckets[key] += gross
                     gross_sales += gross
 
-                for ship in order.get("shipping_lines") or []:
-                    net = quantize_money(str(ship.get("total", "0.00")))
-                    tax = quantize_money(str(ship.get("total_tax", "0.00")))
+                for ship in _as_dict_list(order.get("shipping_lines")):
+                    net = money_field(ship, "total")
+                    tax = money_field(ship, "total_tax")
                     gross = net + tax
                     if gross == ZERO:
                         continue
@@ -258,7 +275,7 @@ class WooCommerceAdapter(BaseConnectorAdapter):
 
                 # Order sales events always represent gross/original order amounts;
                 # refunds are emitted once as standalone ``woo_refund_<order>_<id>`` events.
-                order_total = quantize_money(str(order.get("total", "0.00")))
+                order_total = money_field(order, "total")
                 method = _woo_payment_method(str(order.get("payment_method") or "card"))
                 payment_buckets[method] += order_total
 
@@ -359,14 +376,14 @@ class WooCommerceAdapter(BaseConnectorAdapter):
             if status_val not in {"completed", "processing", "refunded"}:
                 continue
             dt_str = order.get("date_paid") or order.get("date_created")
-            refunds_list = order.get("refunds") or []
+            refunds_list = _as_dict_list(order.get("refunds"))
             if not refunds_list:
                 continue
 
             order_id = str(order.get("id") or "").strip()
             curr = str(order.get("currency") or "NOK").upper()
-            billing = order.get("billing") or {}
-            shipping = order.get("shipping") or {}
+            billing = _as_dict(order.get("billing"))
+            shipping = _as_dict(order.get("shipping"))
             country = str(shipping.get("country") or billing.get("country") or "NO").upper()
             is_export = country != "NO"
             method = _woo_payment_method(str(order.get("payment_method") or "card"))
@@ -374,17 +391,17 @@ class WooCommerceAdapter(BaseConnectorAdapter):
             order_buckets: dict[tuple[SaleLineCategory, Decimal, bool], Decimal] = defaultdict(
                 lambda: ZERO
             )
-            for item in order.get("line_items") or []:
-                net = quantize_money(str(item.get("total", "0.00")))
-                tax = quantize_money(str(item.get("total_tax", "0.00")))
+            for item in _as_dict_list(order.get("line_items")):
+                net = money_field(item, "total")
+                tax = money_field(item, "total_tax")
                 gross = net + tax
                 if gross != ZERO:
                     rate_pct = compute_vat_pct(net, tax)
                     key = (SaleLineCategory.PRODUCT, rate_pct, is_export and rate_pct == ZERO)
                     order_buckets[key] += gross
-            for ship in order.get("shipping_lines") or []:
-                net = quantize_money(str(ship.get("total", "0.00")))
-                tax = quantize_money(str(ship.get("total_tax", "0.00")))
+            for ship in _as_dict_list(order.get("shipping_lines")):
+                net = money_field(ship, "total")
+                tax = money_field(ship, "total_tax")
                 gross = net + tax
                 if gross != ZERO:
                     rate_pct = compute_vat_pct(net, tax)
@@ -406,7 +423,7 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                     continue
                 if until is not None and refund_day > until:
                     continue
-                r_total = abs(quantize_money(str(ref_item.get("total", "0.00"))))
+                r_total = abs(money_field(ref_item, "total"))
                 if r_total == ZERO:
                     continue
 
@@ -415,9 +432,9 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                 )
                 warnings: list[str] = []
                 attributed = ZERO
-                for rli in ref_item.get("line_items") or []:
-                    r_net = abs(quantize_money(str(rli.get("total", "0.00"))))
-                    r_tax = abs(quantize_money(str(rli.get("total_tax", "0.00"))))
+                for rli in _as_dict_list(ref_item.get("line_items")):
+                    r_net = abs(money_field(rli, "total"))
+                    r_tax = abs(money_field(rli, "total_tax"))
                     r_gross = r_net + r_tax
                     if r_gross == ZERO:
                         continue
@@ -426,6 +443,18 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                         (SaleLineCategory.PRODUCT, r_rate, is_export and r_rate == ZERO)
                     ] -= r_gross
                     attributed += r_gross
+
+                for rship in _as_dict_list(ref_item.get("shipping_lines")):
+                    s_net = abs(money_field(rship, "total"))
+                    s_tax = abs(money_field(rship, "total_tax"))
+                    s_gross = s_net + s_tax
+                    if s_gross == ZERO:
+                        continue
+                    s_rate = compute_vat_pct(s_net, s_tax)
+                    sale_buckets[
+                        (SaleLineCategory.SHIPPING, s_rate, is_export and s_rate == ZERO)
+                    ] -= s_gross
+                    attributed += s_gross
 
                 unattributed = r_total - attributed
                 if unattributed > ZERO:
@@ -437,11 +466,10 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                         sole_key = next(iter(order_buckets))
                         sale_buckets[sole_key] -= unattributed
                     elif order_buckets:
-                        top_key = max(order_buckets, key=lambda k: order_buckets[k])
-                        sale_buckets[top_key] -= unattributed
+                        sale_buckets[(SaleLineCategory.PRODUCT, None, False)] -= unattributed
                         warnings.append(
                             "Delvis refusjon på ordre med flere mva-satser mangler linjefordeling. "
-                            "Kontroller mva-fordelingen før bokføring."
+                            "Bekreft riktig mva-kode før bokføring."
                         )
                     else:
                         sale_buckets[(SaleLineCategory.PRODUCT, None, False)] -= unattributed
@@ -449,6 +477,16 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                             "Refusjon uten tilhørende salgsgrunnlag mangler mva-sats. "
                             "Bekreft riktig mva-kode før bokføring."
                         )
+                elif unattributed < ZERO:
+                    # Refunded total is smaller than summed refund lines (for
+                    # example due to a restocking or handling fee). Add a
+                    # balancing positive adjustment and flag for VAT review.
+                    sale_buckets[(SaleLineCategory.PRODUCT, None, False)] -= unattributed
+                    warnings.append(
+                        "Refusjonsbeløpet er lavere enn summen av refunderte vare- og "
+                        "fraktlinjer (for eksempel retur- eller håndteringsgebyr). "
+                        "Kontroller mva-koden på differansen før bokføring."
+                    )
 
                 sales_lines = tuple(
                     CanonicalSaleLine(
@@ -645,5 +683,13 @@ class WooCommerceAdapter(BaseConnectorAdapter):
             )
             refund_events = self._extract_standalone_refund_events([order], store_url=store_url)
             return [*order_events, *refund_events]
-        except (ValueError, InvalidOperation, KeyError, TypeError) as err:
+        except (
+            ValueError,
+            InvalidOperation,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            OSError,
+        ) as err:
             raise InvalidConnectorConfigError("ugyldig ordredata i WooCommerce webhook") from err

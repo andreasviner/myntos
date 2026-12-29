@@ -34,6 +34,7 @@ from myntos.domain.leverandor.errors import SupplierInvoiceNotFoundError
 from myntos.domain.leverandor.models import SupplierInvoice
 
 today_in_norway = oslo_today
+_MAX_PG_INT32 = 2_147_483_647
 
 
 class SupplierPaymentState(enum.StrEnum):
@@ -137,24 +138,38 @@ def _supplier_invoice_query() -> Select[tuple[SupplierInvoice]]:
 
 
 async def get_supplier_invoice(
-    db: AsyncSession, *, company: Company, supplier_invoice_id: int
+    db: AsyncSession,
+    *,
+    company: Company,
+    supplier_invoice_id: int,
+    populate_existing: bool = False,
 ) -> SupplierInvoice:
     """Load one supplier invoice belonging to ``company``, or raise 404."""
-    invoice = await db.scalar(
-        _supplier_invoice_query().where(
-            SupplierInvoice.id == supplier_invoice_id,
-            SupplierInvoice.company_id == company.id,
-        )
+    if supplier_invoice_id < 1 or supplier_invoice_id > _MAX_PG_INT32:
+        raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
+    stmt = _supplier_invoice_query().where(
+        SupplierInvoice.id == supplier_invoice_id,
+        SupplierInvoice.company_id == company.id,
     )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    invoice = await db.scalar(stmt)
     if invoice is None:
         raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
     return invoice
 
 
+def _record_id_key(line: TransactionLine) -> tuple[int, int, str]:
+    raw = (line.record_id or "").strip()
+    if raw.isascii() and raw.isdigit():
+        return (0, int(raw), "")
+    return (1, 0, raw)
+
+
 def lines_of(invoice: SupplierInvoice) -> tuple[SupplierInvoiceLineView, ...]:
     """Read back the cost/basis lines from the supplier invoice's purchase voucher."""
     parts: list[SupplierInvoiceLineView] = []
-    for line in sorted(invoice.transaction.lines, key=lambda ln: int(ln.record_id or "0")):
+    for line in sorted(invoice.transaction.lines, key=_record_id_key):
         if line.entry_type is None:
             continue
         amount = (line.debit or ZERO) + (line.credit or ZERO)
@@ -228,7 +243,7 @@ def _signed_inv_amount(
 
 
 async def _voucher_breakdowns(
-    db: AsyncSession, voucher_pks: Sequence[int]
+    db: AsyncSession, company: Company, voucher_pks: Sequence[int]
 ) -> dict[int, _PaymentVoucherBreakdown]:
     """Read bank/cash (or prepayment) account, actual NOK cash movement, and FX gain/loss."""
     if not voucher_pks:
@@ -242,6 +257,7 @@ async def _voucher_breakdowns(
         )
         .join(Account, Account.id == TransactionLine.account_id)
         .where(
+            Account.company_id == company.id,
             TransactionLine.transaction_pk.in_(list(voucher_pks)),
             Account.account_number != PAYABLES_ACCOUNT,
         )
@@ -321,7 +337,7 @@ async def settlements(
         for row in rows
         if row.reverses_transaction_pk is None and row.id not in reversed_payments
     ]
-    breakdowns = await _voucher_breakdowns(db, [row.id for row in standing])
+    breakdowns = await _voucher_breakdowns(db, company, [row.id for row in standing])
 
     by_id = {inv.id: inv for inv in invoices}
     paid_totals: dict[int, Decimal] = {}
@@ -443,6 +459,13 @@ async def list_supplier_invoices(
     today: date | None = None,
 ) -> tuple[list[tuple[SupplierInvoice, SupplierSettlement]], PayablesSummary]:
     """List supplier invoices with derived payment state and open-payables summary."""
+    if party_id is not None and (party_id < 1 or party_id > _MAX_PG_INT32):
+        return [], PayablesSummary(
+            unpaid_total=ZERO,
+            unpaid_count=0,
+            overdue_total=ZERO,
+            overdue_count=0,
+        )
     query = _supplier_invoice_query().where(SupplierInvoice.company_id == company.id)
     if party_id is not None:
         query = query.where(SupplierInvoice.party_id == party_id)
@@ -543,7 +566,7 @@ async def supplier_invoice_ids_by_voucher(
     db: AsyncSession, *, company: Company, voucher_pks: Sequence[int]
 ) -> dict[int, int]:
     """``{transaction_pk: supplier_invoice.id}`` for linking mottatt records to AP."""
-    wanted = [pk for pk in voucher_pks if pk is not None]
+    wanted = [pk for pk in voucher_pks if pk is not None and 1 <= pk <= _MAX_PG_INT32]
     if not wanted:
         return {}
     rows = await db.execute(

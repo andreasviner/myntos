@@ -26,7 +26,7 @@ Myntos is a permanent free Norwegian accounting program (`0 kr` forever) with pu
 ## Operating Context
 
 - **Three Astro 7 prerendered frontends** deployed to Cloudflare Workers/Pages talking to FastAPI (`api.myntos.no`):
-  - `frontend/` (`myntos.no`): ~95 pages covering public marketing/SEO/docs (Persuade & Read) and the signed-in accounting application (Operate).
+  - `frontend/` (`myntos.no`): ~120 pages covering public marketing/SEO/docs (Persuade & Read) and the signed-in accounting application (Operate).
   - `ansatt/` (`ansatt.myntos.no`): Employee self-service portal (payslips, shifts, vacation/leave, expenses/travel, private employee AI).
   - `timelister/` (`timelister.myntos.no`): Employee timesheet and live clock-in portal plus manager approval queue.
 - **Bilingual delivery:** Prerendered HTML is Norwegian Bokmål (`nb`) by default (except `/about/`), with runtime English (`en`) opt-in via code-split bundles (`lib/i18n.ts`) and zero FOUC.
@@ -49,7 +49,7 @@ Myntos is a permanent free Norwegian accounting program (`0 kr` forever) with pu
 ## Brand Commitments
 
 - **Product name:** Always `Myntos` (byte-identical on homepage heading, schema.org `name`, and Google OAuth brand review).
-- **Visual identity:** Charcoal ink and calm Norwegian ledger green (`#0b7a61` light / `#2ed3a5` dark), paired with the parametric SVG green-coin mascot **«Mynt»** and orbiting loader **«Kjerne»** (`frontend/src/lib/mascot.ts`), reading CSS custom properties (`--mascot-*`, `--logo-*`) so light and dark themes switch without JS.
+- **Visual identity:** Charcoal ink and calm Norwegian ledger green (`#0b7a61` light / `#38b791` dark), paired with the parametric SVG green-coin mascot **«Mynt»** and orbiting loader **«Kjerne»** (`frontend/src/lib/mascot.ts`), reading CSS custom properties (`--mascot-*`, `--logo-*`) so light and dark themes switch without JS.
 - **Reserved color meanings:** Red (`--danger`) is reserved exclusively for errors and destructive deletion (never expenses or routine costs); Royal Blue (`--ultra`) marks Ultra AI tier features; Nordic Indigo (`--kronel-indigo`) marks sister product Kronel banners/cards only.
 - **Voice:** Clear, direct, factual Norwegian Bokmål (and plain English), explaining Norwegian accounting concepts without hype or corporate jargon.
 

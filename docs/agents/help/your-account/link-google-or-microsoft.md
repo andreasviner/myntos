@@ -34,7 +34,10 @@ terms forbid a second way in.
 2. In the card «Slik logger du inn», read the line «Du logger inn med …»; it
    says how the account signs in today. Under it: «En innlogging du kobler
    til her, gjelder kontoen du er logget inn på nå, og bare den.»
-3. Press «Koble til Google» or «Koble til Microsoft», and sign in there.
+3. Press «Koble til Google» or «Koble til Microsoft». In the «Bekreft kobling»
+   dialog, confirm your password in «Passordet ditt» (for password accounts) and
+   a code in «Engangskode (2FA)» if two-factor authentication is active, then
+   complete sign-in at Google or Microsoft.
 4. Back on «Din konto», the card has a new row for the provider: «Koblet til
    …, ikke brukt ennå», with «Fjern» beside it.
 

@@ -9,6 +9,10 @@ import httpx
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    send_bounded_request,
+)
 
 from ._common import (
     _PERIOD_NAME_TO_INDEX,
@@ -18,6 +22,7 @@ from ._common import (
     MvaTermSubmissionStatus,
     SkatteetatenMvaLookupError,
     _clean_text,
+    _first_present,
     _normalize_category,
     _normalize_term_status,
     _parse_date,
@@ -27,9 +32,12 @@ from ._common import (
     _parse_json_decimal,
     _pkg_client,
     _validate_orgnr,
+    _verify_response_orgnr,
     logger,
     status_base_url,
 )
+
+_MAX_STATUS_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 def _extract_term_index(
@@ -53,8 +61,8 @@ def _extract_term_index(
         candidates.extend(raw_periode.values())
 
     for candidate in candidates:
-        if isinstance(candidate, str) and candidate.strip():
-            cleaned = candidate.strip()
+        cleaned = _clean_text(candidate, max_len=64)
+        if cleaned is not None:
             period_name = period_name or cleaned
             low = cleaned.lower()
             if low in _PERIOD_NAME_TO_INDEX:
@@ -82,6 +90,15 @@ def parse_submission_status_response(
     if isinstance(payload, list):
         raw_items = payload
     elif isinstance(payload, dict):
+        top_orgnr = _first_present(payload.get("organisasjonsnummer"), payload.get("orgnr"))
+        if top_orgnr is None:
+            top_ident = payload.get("norskIdentifikator")
+            top_orgnr = (
+                top_ident.get("organisasjonsnummer") if isinstance(top_ident, dict) else top_ident
+            )
+        _verify_response_orgnr(
+            top_orgnr, expected_orgnr=orgnr, label="API for MVA innsendingsstatus"
+        )
         raw_items = (
             payload.get("innsendingstatus")
             or payload.get("innsendingsstatus")
@@ -105,6 +122,15 @@ def parse_submission_status_response(
     for entry in raw_items:
         if not isinstance(entry, dict):
             continue
+        skattepliktig = entry.get("skattepliktig")
+        entry_orgnr = _first_present(
+            entry.get("organisasjonsnummer"),
+            entry.get("orgnr"),
+            skattepliktig.get("organisasjonsnummer") if isinstance(skattepliktig, dict) else None,
+        )
+        _verify_response_orgnr(
+            entry_orgnr, expected_orgnr=orgnr, label="API for MVA innsendingsstatus"
+        )
         period_obj = entry.get("skattleggingsperiode")
         period_dict = period_obj if isinstance(period_obj, dict) else {}
         item_year = (
@@ -184,7 +210,23 @@ async def fetch_mva_submission_status(
     params = {"aar": str(year)}
     try:
         async with _pkg_client() as client:
-            response = await client.get(url, params=params, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                params=params,
+                headers=headers,
+                max_bytes=_MAX_STATUS_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Skatteetaten MVA innsendingsstatus API response exceeded %d bytes",
+            err.max_bytes,
+        )
+        raise SkatteetatenMvaLookupError(
+            "Svaret fra Skatteetatens API for MVA innsendingsstatus var for stort.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "Skatteetaten MVA innsendingsstatus API request failed: %s",
@@ -202,7 +244,7 @@ async def fetch_mva_submission_status(
             terms=(),
             fetched_at=utc_now(),
         )
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403):
             logger.warning(
                 "Skatteetaten MVA innsendingsstatus API answered HTTP %d", response.status_code

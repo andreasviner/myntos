@@ -63,6 +63,8 @@ from myntos.saft.reader import (
 )
 
 _VAT_ACCOUNT_PREFIXES = ("270", "271", "272", "273", "274")
+_BORDER_VAT_CODES = frozenset({"14", "15"})
+_REVERSE_CHARGE_VAT_CODES = frozenset({"81", "82", "83", "84", "86", "87", "88", "89", "91", "92"})
 
 
 def is_gbat10(raw: bytes) -> bool:
@@ -132,7 +134,9 @@ def parse_gbat10(
                 )
             raw_year = _cell(row, 5)
             candidate_year = (
-                int(raw_year) if raw_year.isdigit() and len(raw_year) == 4 else parsed_date.year
+                int(raw_year)
+                if raw_year.isascii() and raw_year.isdigit() and len(raw_year) == 4
+                else parsed_date.year
             )
             year = candidate_year if 1900 <= candidate_year <= 2100 else parsed_date.year
             account = normalize_account_id(_cell(row, 6))
@@ -251,21 +255,38 @@ def parse_gbat10(
                     _cell(row, 7), account_number=account, amount=amt
                 )
                 taxes: tuple[SourceTax, ...] = ()
-                if mva_code and mva_code != "0" and account[:3] not in _VAT_ACCOUNT_PREFIXES:
+                is_border_vat = mva_code in _BORDER_VAT_CODES
+                if (
+                    mva_code
+                    and mva_code != "0"
+                    and (account[:3] not in _VAT_ACCOUNT_PREFIXES or is_border_vat)
+                ):
                     pct = vat_rate_for_code(mva_code)
-                    # Attach computed VAT only when VAT lines exist or code is 0%/reverse-charge.
+                    # Attach computed VAT when VAT lines exist, code is 0%, border VAT
+                    # (14/15), or reverse-charge (81-92, both deductible and non-deductible).
                     if (
                         has_vat_line
                         or pct == ZERO
-                        or mva_code in {"14", "15", "81", "83", "86", "88"}
+                        or is_border_vat
+                        or mva_code in _REVERSE_CHARGE_VAT_CODES
                     ):
-                        vat_abs = (abs(amt) * pct / Decimal("100")).quantize(ORE)
+                        if is_border_vat:
+                            # Border VAT (14/15): the line itself IS the tax, not a net base.
+                            vat_abs = abs(amt)
+                            tax_base = (
+                                (vat_abs * Decimal("100") / pct).quantize(ORE)
+                                if pct > ZERO
+                                else abs(amt)
+                            )
+                        else:
+                            vat_abs = (abs(amt) * pct / Decimal("100")).quantize(ORE)
+                            tax_base = abs(amt)
                         on_debit = amt > ZERO
                         taxes = (
                             SourceTax(
                                 code=mva_code,
                                 percentage=pct,
-                                base=abs(amt),
+                                base=tax_base,
                                 debit_tax=vat_abs if on_debit else ZERO,
                                 credit_tax=ZERO if on_debit else vat_abs,
                             ),
@@ -352,8 +373,10 @@ def sniff_gbat10_years(raw: bytes) -> list[int]:
             if not row or _cell(row, 0).upper() != "GBAT10":
                 continue
             raw_year = _cell(row, 5)
-            if raw_year.isdigit() and len(raw_year) == 4:
-                years.add(int(raw_year))
+            if raw_year.isascii() and raw_year.isdigit() and len(raw_year) == 4:
+                yr_val = int(raw_year)
+                if 1900 <= yr_val <= 2100:
+                    years.add(yr_val)
             else:
                 d = parse_date(_cell(row, 2))
                 if d is not None:

@@ -42,6 +42,8 @@ from myntos.api.v1.reise_schemas import (
     build_claim_response as _claim_response,
 )
 from myntos.core.clock import oslo_today as _today
+from myntos.core.error_messages_en import localize_list
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import REISE_JOURNAL_ID
@@ -270,7 +272,7 @@ async def append_kjorebok_trip(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     claimant_name = (payload.claimant_name or "").strip() or (
-        (user.full_name or "").strip() or user.email
+        ((user.full_name or "").strip() or user.email)[: service.MAX_CLAIMANT_NAME]
     )
     claim = await service.append_kjoring_trip(
         db,
@@ -722,6 +724,7 @@ async def attach_claim_receipt(
     Requires role Medlem or above and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     attachment = await service.attach_receipt(
         db,
@@ -764,6 +767,7 @@ async def import_claim_autopass_csv(
     ``invalid_travel_claim``. Requires role Medlem or above and scope ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=reise_autopass.MAX_AUTOPASS_CSV_BYTES)
     res = await service.import_autopass_csv(
         db,
@@ -777,6 +781,6 @@ async def import_claim_autopass_csv(
         imported_count=res.imported_count,
         skipped_count=res.skipped_count,
         added_amount=res.added_amount,
-        warnings=list(res.warnings),
+        warnings=localize_list(res.warnings),
         claim=_claim_response(res.claim),
     )

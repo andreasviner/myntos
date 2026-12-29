@@ -302,7 +302,7 @@ moving from 10.2 % to 0 %, or switching from 10.2 % to 12.0 % for 5 weeks) and
 wants to adjust already-posted payroll runs for the income year without
 reversing every past month:
 
-1. Preview first (read-only, `KEY_PREVIEW`):
+1. Preview first (read-only, `read` scope / `KEY_READ`):
    `POST /api/v1/companies/{company_id}/lonn/feriepenger-justering/forhandsvis`
    with `{"year": 2026, "entry_date": "2026-06-01", "target_rate": "0.0000"}`
    (`entry_date`, `target_rate`, and `employee_ids` are optional; omitting

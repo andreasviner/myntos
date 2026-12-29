@@ -13,6 +13,11 @@ import {
   type FakturaDraft,
 } from '../api';
 import { executeKiChatAction, type ChatActionProposal } from '../api_autopost';
+import {
+  buildExecuteActionBase,
+  openProposalPreviewDialog,
+  openProposalQuickEditDialog,
+} from '../chat_cards/proposal_preview_edit';
 import { t } from '../i18n';
 import { buildFakturaDraftPrefillHandoff, storeKiHandoff } from '../kirouter';
 import { delivery } from '../peppol';
@@ -37,8 +42,6 @@ import {
   renderPendingChatInvoiceProposalCard,
 } from './inline_invoice_views';
 
-export type { InlineInvoiceHost } from './inline_invoice_compact';
-
 /**
  * Mount the unified inline invoice card from a front-page `FakturaDraft`
  * (including multi-turn revisions carrying `edit_draft_id`).
@@ -53,7 +56,7 @@ export function mountInlineInvoiceFromDraft(
   const company = host.getCompany();
   if (company === null || company === undefined) return container;
 
-  if (!canInCompany(company, 'ledger:write')) {
+  if (!canInCompany(company, 'invoices:write') && !canInCompany(company, 'ledger:write')) {
     renderIncompleteDraftCard(container, company, initialProposal, host.promptText);
     return container;
   }
@@ -134,6 +137,7 @@ export function mountInlineInvoiceFromDraft(
         }
         void loadInlineInvoiceEnv(company.id)
           .then((env) => {
+            if (host.getCompany()?.id !== company.id || !container.isConnected) return;
             const nextProposal = applyClarificationOptionToDraft(
               proposal,
               current,
@@ -143,6 +147,7 @@ export function mountInlineInvoiceFromDraft(
             presentDraftClarifications(nextProposal, answeredCount + 1);
           })
           .catch(() => {
+            if (host.getCompany()?.id !== company.id || !container.isConnected) return;
             const nextProposal = applyClarificationOptionToDraft(proposal, current, opt, []);
             presentDraftClarifications(nextProposal, answeredCount + 1);
           });
@@ -254,12 +259,11 @@ export function mountInlineInvoiceFromChatAction(
       const hasAnswers =
         clarificationAnswers !== undefined && Object.keys(clarificationAnswers).length > 0;
       const res = await executeKiChatAction(active.id, threadId, {
-        ...(proposal.action_id !== null
-          ? { action_id: proposal.action_id }
-          : { action_type: proposal.action_type, payload: proposal.payload }),
+        ...buildExecuteActionBase(proposal),
         ...(legacyChoice !== undefined ? { buyer_suggestion_choice: legacyChoice } : {}),
         ...(hasAnswers ? { clarification_answers: clarificationAnswers } : {}),
       });
+      if (host.getCompany()?.id !== active.id) return;
       proposal.executed = true;
       proposal.result_kind = res.result_kind;
       proposal.result_id = res.result_id;
@@ -301,19 +305,39 @@ export function mountInlineInvoiceFromChatAction(
     return container;
   }
 
-  if (!canInCompany(company, 'ledger:write')) {
-    const pill = document.createElement('p');
-    pill.className = 'inline-inv-muted-pill';
-    pill.textContent = t(
-      'Du trenger skrivetilgang for å opprette eller sende fakturaer.',
-      'You need write permission to create or send invoices.',
-    );
-    container.replaceChildren(pill);
-    return container;
-  }
+  const mayWrite = canInCompany(company, 'invoices:write') || canInCompany(company, 'ledger:write');
+
+  const openEdit = (): void => {
+    const active = host.getCompany();
+    if (active === null || active === undefined || !mayWrite) return;
+    openProposalQuickEditDialog(proposal, active, {
+      onUpdated: () => {
+        renderPending();
+        host.onProposalEdited?.(proposal);
+      },
+    });
+  };
+
+  const renderPending = (): void => {
+    renderPendingChatInvoiceProposalCard(container, proposal, {
+      mayWrite,
+      onConfirm: () => {
+        void executeAndHydrate();
+      },
+      onPreview: () => {
+        const active = host.getCompany();
+        if (active === null || active === undefined) return;
+        openProposalPreviewDialog(proposal, active, {
+          mayWrite,
+          onEdit: mayWrite ? openEdit : undefined,
+        });
+      },
+      onEdit: mayWrite ? openEdit : undefined,
+    });
+  };
 
   const chatClarifications = getChatActionClarifications(proposal);
-  if (chatClarifications.length > 0) {
+  if (chatClarifications.length > 0 && mayWrite) {
     const collected: Record<string, string> = {};
     const stepClarification = (index: number): void => {
       const current = chatClarifications[index];
@@ -345,10 +369,6 @@ export function mountInlineInvoiceFromChatAction(
   // Never auto-POST/create a backend draft simply from rendering or hydrating
   // an unexecuted chat proposal (e.g. when opening an older KI chat thread).
   // Creating or updating the draft must happen only on explicit user action.
-  renderPendingChatInvoiceProposalCard(container, proposal, {
-    onConfirm: () => {
-      void executeAndHydrate();
-    },
-  });
+  renderPending();
   return container;
 }

@@ -61,16 +61,7 @@ from .attachments import (
     list_skattemelding_attachments,
 )
 from .helpers import (
-    _NO_LOGIN,
-    _PID_RE,
-    _VIEWER,
-    _attachment_response,
     _client,
-    _filer_name,
-    _filing_response,
-    _is_as,
-    _log_validation_rejected,
-    _Year,
     logger,
 )
 from .overview import (
@@ -112,7 +103,6 @@ from .schemas import (
 )
 from .submission import (
     _failed,
-    _store_answer,
     fetch_feedback,
     filed_document,
     get_filing,
@@ -127,9 +117,6 @@ router.include_router(attachments.router)
 router.include_router(submission.router)
 
 __all__ = [
-    "_NO_LOGIN",
-    "_PID_RE",
-    "_VIEWER",
     "AsyncValidationJobResponse",
     "AvvikResponse",
     "CodeOptionResponse",
@@ -159,15 +146,8 @@ __all__ = [
     "ValidationPayload",
     "VeiledningResponse",
     "YearResponse",
-    "_Year",
-    "_attachment_response",
     "_client",
     "_failed",
-    "_filer_name",
-    "_filing_response",
-    "_is_as",
-    "_log_validation_rejected",
-    "_store_answer",
     "_today",
     "add_skattemelding_attachment",
     "delete_skattemelding_attachment",

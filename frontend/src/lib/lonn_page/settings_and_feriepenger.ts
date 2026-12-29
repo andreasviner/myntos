@@ -1,3 +1,4 @@
+import { isZeroDecimal, parseOreBigInt } from '../amount';
 import {
   ApiError,
   postFeriepengerAdjustment,
@@ -7,8 +8,9 @@ import {
   type FeriepengerAdjustmentPreview,
   type PayrollSettings,
 } from '../api';
+import { createRequestSequence } from '../async_guards';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kroner, todayIso } from '../format';
+import { isoDate, kroner, osloToday } from '../format';
 import { t } from '../i18n';
 import {
   BENEFIT_KIND_OPTIONS,
@@ -31,6 +33,7 @@ import {
 import { isIsoDateString, parseIntInRange, parseYearInput } from './form_validation';
 import {
   cell,
+  dataCell,
   mayWrite,
   normalizeDecimal,
   refreshSafely,
@@ -48,6 +51,11 @@ export interface SettingsAndFeriepengerController {
 export function createSettingsAndFeriepengerController(
   ctx: LonnPageContext,
 ): SettingsAndFeriepengerController {
+  const fpAdjPreviewSeq = createRequestSequence();
+  let savingSettings = false;
+  let postingFpAdj = false;
+  let reversingFpAdj = false;
+
   function populateStaticSelects(): void {
     el('#reform-info').textContent = FORSKUDDSTREKK_2026_INFO;
     el('#bank-kid-warning').textContent = BANK_KID_WARNING;
@@ -112,11 +120,14 @@ export function createSettingsAndFeriepengerController(
       }),
     );
 
-    const now = new Date();
-    el<HTMLInputElement>('#run-year').value = String(now.getFullYear());
-    el<HTMLInputElement>('#tc-year').value = String(now.getFullYear());
-    el<HTMLInputElement>('#fp-adj-year').value = String(now.getFullYear());
-    el<HTMLInputElement>('#fp-adj-date').value = todayIso();
+    const today = osloToday();
+    const [osloYearStr, osloMonthStr] = today.split('-');
+    const osloYear = Number(osloYearStr);
+    const osloMonth = Number(osloMonthStr);
+    el<HTMLInputElement>('#run-year').value = String(osloYear);
+    el<HTMLInputElement>('#tc-year').value = String(osloYear);
+    el<HTMLInputElement>('#fp-adj-year').value = String(osloYear);
+    el<HTMLInputElement>('#fp-adj-date').value = today;
     const monthSel = el<HTMLSelectElement>('#run-month');
     monthSel.replaceChildren(
       ...MONTH_NAMES.map((name, idx) => {
@@ -126,7 +137,7 @@ export function createSettingsAndFeriepengerController(
         return opt;
       }),
     );
-    monthSel.value = String(now.getMonth() + 1);
+    monthSel.value = String(osloMonth);
 
     const navKindSel = el<HTMLSelectElement>('#nav-kind');
     navKindSel.replaceChildren(
@@ -137,7 +148,6 @@ export function createSettingsAndFeriepengerController(
         return opt;
       }),
     );
-    const today = todayIso();
     el<HTMLInputElement>('#nav-from').value = today;
     el<HTMLInputElement>('#nav-to').value = today;
     el<HTMLInputElement>('#ben-start').value = today;
@@ -219,7 +229,7 @@ export function createSettingsAndFeriepengerController(
     el<HTMLSelectElement>('#set-aga-rule').value = s.aga_beregningsregel;
     el<HTMLSelectElement>('#set-fp-rate').value = s.default_feriepenger_rate;
     syncFeriepengerHints();
-    const hasOtp = Number(s.otp_rate) > 0;
+    const hasOtp = !isZeroDecimal(s.otp_rate, { emptyIsZero: true }) && !s.otp_rate.startsWith('-');
     el<HTMLInputElement>('#set-otp-enabled').checked = hasOtp;
     el<HTMLInputElement>('#set-otp-rate').value = hasOtp
       ? otpDecimalToPercent(s.otp_rate).replace('.', ',')
@@ -285,6 +295,8 @@ export function createSettingsAndFeriepengerController(
 
     const summary = el<HTMLDivElement>('#fp-adj-summary');
     summary.replaceChildren();
+    const fpDeltaOre = parseOreBigInt(prev.total_feriepenger_delta);
+    const agaDeltaOre = parseOreBigInt(prev.total_aga_feriepenger_delta);
     const stats: Array<{ label: string; value: string; cls?: string }> = [
       { label: 'Avsatt hittil i år', value: kroner(prev.total_booked_feriepenger) },
       { label: 'Ny avsetning', value: kroner(prev.total_target_feriepenger) },
@@ -292,9 +304,9 @@ export function createSettingsAndFeriepengerController(
         label: 'Justering feriepenger',
         value: signedKroner(prev.total_feriepenger_delta),
         cls:
-          Number(prev.total_feriepenger_delta) > 0
+          fpDeltaOre > 0n
             ? 'fp-adj-delta-pos'
-            : Number(prev.total_feriepenger_delta) < 0
+            : fpDeltaOre < 0n
               ? 'fp-adj-delta-neg'
               : undefined,
       },
@@ -302,9 +314,9 @@ export function createSettingsAndFeriepengerController(
         label: 'Justering AGA på feriepenger',
         value: signedKroner(prev.total_aga_feriepenger_delta),
         cls:
-          Number(prev.total_aga_feriepenger_delta) > 0
+          agaDeltaOre > 0n
             ? 'fp-adj-delta-pos'
-            : Number(prev.total_aga_feriepenger_delta) < 0
+            : agaDeltaOre < 0n
               ? 'fp-adj-delta-neg'
               : undefined,
       },
@@ -327,10 +339,11 @@ export function createSettingsAndFeriepengerController(
     for (const ln of prev.lines) {
       const tr = document.createElement('tr');
       const deltaTd = cell(signedKroner(ln.feriepenger_delta), 'num');
-      if (Number(ln.feriepenger_delta) > 0) deltaTd.classList.add('fp-adj-delta-pos');
-      else if (Number(ln.feriepenger_delta) < 0) deltaTd.classList.add('fp-adj-delta-neg');
+      const lineDeltaOre = parseOreBigInt(ln.feriepenger_delta);
+      if (lineDeltaOre > 0n) deltaTd.classList.add('fp-adj-delta-pos');
+      else if (lineDeltaOre < 0n) deltaTd.classList.add('fp-adj-delta-neg');
       tr.append(
-        cell(ln.employee_name),
+        dataCell(ln.employee_name),
         cell(kroner(ln.feriepenger_basis_ytd), 'num'),
         cell(kroner(ln.booked_feriepenger), 'num'),
         cell(formatPercent(ln.effective_rate), 'num'),
@@ -348,8 +361,8 @@ export function createSettingsAndFeriepengerController(
       tr.append(
         cell(vl.account_number),
         cell(vl.description),
-        cell(Number(vl.debit) > 0 ? kroner(vl.debit) : '', 'num'),
-        cell(Number(vl.credit) > 0 ? kroner(vl.credit) : '', 'num'),
+        cell(parseOreBigInt(vl.debit) > 0n ? kroner(vl.debit) : '', 'num'),
+        cell(parseOreBigInt(vl.credit) > 0n ? kroner(vl.credit) : '', 'num'),
       );
       vBody.append(tr);
     }
@@ -386,7 +399,7 @@ export function createSettingsAndFeriepengerController(
 
       tr.append(
         cell(isoDate(item.entry_date)),
-        cell(item.voucher_number),
+        dataCell(item.voucher_number),
         cell(String(item.employee_count), 'num'),
         cell(signedKroner(item.total_feriepenger_delta), 'num'),
         cell(signedKroner(item.total_aga_feriepenger_delta), 'num'),
@@ -396,7 +409,18 @@ export function createSettingsAndFeriepengerController(
       hBody.append(tr);
     }
     show(el('#fp-adj-history-wrap'), prev.previous_adjustments.length > 0);
-    if (prev.previous_adjustments.length === 0) show(ctx.fpAdjRevForm, false);
+    if (!ctx.fpAdjRevForm.hidden) {
+      const targetTx = Number(el<HTMLInputElement>('#fp-adj-rev-tx').value);
+      const stillEligible = prev.previous_adjustments.some(
+        (item) => item.transaction_pk === targetTx && !item.is_reversed,
+      );
+      if (!stillEligible) {
+        show(ctx.fpAdjRevForm, false);
+        el<HTMLInputElement>('#fp-adj-rev-tx').value = '';
+        el<HTMLInputElement>('#fp-adj-rev-reason').value = '';
+        setStatus(ctx.fpAdjRevStatus, '');
+      }
+    }
 
     syncFpAdjApplyOption();
     syncFpAdjPostButton();
@@ -404,14 +428,39 @@ export function createSettingsAndFeriepengerController(
 
   async function loadFeriepengerAdjustmentPreview(quiet = false): Promise<void> {
     if (!ctx.company) return;
-    const year = Number(el<HTMLInputElement>('#fp-adj-year').value);
-    if (!Number.isInteger(year) || year < 2020 || year > 2100) {
-      if (!quiet) setStatus(ctx.fpAdjStatus, 'Oppgi et gyldig inntektsår (2020-2100).');
+    const previewBtn = el<HTMLButtonElement>('#fp-adj-preview-btn');
+    const year = parseYearInput(el<HTMLInputElement>('#fp-adj-year').value);
+    if (year === null) {
+      fpAdjPreviewSeq.invalidate();
+      previewBtn.disabled = false;
+      if (!quiet) {
+        setStatus(
+          ctx.fpAdjStatus,
+          t(
+            'Oppgi et gyldig inntektsår mellom 2020 og 2100.',
+            'Enter a valid income year between 2020 and 2100.',
+          ),
+        );
+      }
       return;
     }
-    const rateRaw = el<HTMLSelectElement>('#fp-adj-rate').value;
     const entryDate = el<HTMLInputElement>('#fp-adj-date').value.trim() || null;
-    const previewBtn = el<HTMLButtonElement>('#fp-adj-preview-btn');
+    if (entryDate !== null && !isIsoDateString(entryDate)) {
+      fpAdjPreviewSeq.invalidate();
+      previewBtn.disabled = false;
+      if (!quiet) {
+        setStatus(
+          ctx.fpAdjStatus,
+          t(
+            'Oppgi en gyldig bokføringsdato (ÅÅÅÅ-MM-DD).',
+            'Enter a valid posting date (YYYY-MM-DD).',
+          ),
+        );
+      }
+      return;
+    }
+    const ticket = fpAdjPreviewSeq.next();
+    const rateRaw = el<HTMLSelectElement>('#fp-adj-rate').value;
     previewBtn.disabled = true;
     if (!quiet) setStatus(ctx.fpAdjStatus, '');
     try {
@@ -420,6 +469,7 @@ export function createSettingsAndFeriepengerController(
         entry_date: entryDate,
         target_rate: rateRaw || null,
       });
+      if (!fpAdjPreviewSeq.isCurrent(ticket)) return;
       if (!entryDate) {
         el<HTMLInputElement>('#fp-adj-date').value = prev.entry_date;
       }
@@ -427,8 +477,8 @@ export function createSettingsAndFeriepengerController(
       if (
         !quiet &&
         prev.lines.length > 0 &&
-        Number(prev.total_feriepenger_delta) === 0 &&
-        Number(prev.total_aga_feriepenger_delta) === 0 &&
+        parseOreBigInt(prev.total_feriepenger_delta) === 0n &&
+        parseOreBigInt(prev.total_aga_feriepenger_delta) === 0n &&
         prev.warnings.length === 0
       ) {
         setStatus(
@@ -438,6 +488,7 @@ export function createSettingsAndFeriepengerController(
         );
       }
     } catch (err: unknown) {
+      if (!fpAdjPreviewSeq.isCurrent(ticket)) return;
       ctx.lastFpAdjPreview = null;
       ctx.lastFpAdjPreviewKey = null;
       syncFpAdjPostButton();
@@ -448,7 +499,7 @@ export function createSettingsAndFeriepengerController(
         );
       }
     } finally {
-      previewBtn.disabled = false;
+      if (fpAdjPreviewSeq.isCurrent(ticket)) previewBtn.disabled = false;
     }
   }
 
@@ -456,6 +507,7 @@ export function createSettingsAndFeriepengerController(
 
   ctx.settingsForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingSettings || !mayWrite(ctx)) return;
     setStatus(ctx.settingsStatus, '');
     const otpEnabled = el<HTMLInputElement>('#set-otp-enabled').checked;
     let otpRateDecimal = '0.0000';
@@ -480,6 +532,7 @@ export function createSettingsAndFeriepengerController(
     }
     const prevDefaultFpRate = ctx.currentSettings?.default_feriepenger_rate ?? null;
     const btn = el<HTMLButtonElement>('#settings-save');
+    savingSettings = true;
     btn.disabled = true;
     void updatePayrollSettings(ctx.company.id, {
       underenhet_orgnr: el<HTMLInputElement>('#set-underenhet').value.trim() || null,
@@ -522,6 +575,7 @@ export function createSettingsAndFeriepengerController(
         );
       })
       .finally(() => {
+        savingSettings = false;
         btn.disabled = false;
       });
   });
@@ -532,17 +586,19 @@ export function createSettingsAndFeriepengerController(
     void loadFeriepengerAdjustmentPreview();
   });
 
+  el<HTMLInputElement>('#fp-adj-year').addEventListener('input', syncFpAdjPostButton);
   el<HTMLInputElement>('#fp-adj-year').addEventListener('change', () => {
-    const yr = Number(el<HTMLInputElement>('#fp-adj-year').value);
+    const yr = parseYearInput(el<HTMLInputElement>('#fp-adj-year').value);
     const dateInput = el<HTMLInputElement>('#fp-adj-date');
-    if (Number.isInteger(yr) && yr >= 2020 && yr <= 2100) {
-      const today = todayIso();
+    if (yr !== null) {
+      const today = osloToday();
       dateInput.value = Number(today.slice(0, 4)) === yr ? today : `${yr}-12-31`;
     }
     syncFpAdjPostButton();
     void loadFeriepengerAdjustmentPreview();
   });
 
+  el<HTMLInputElement>('#fp-adj-date').addEventListener('input', syncFpAdjPostButton);
   el<HTMLInputElement>('#fp-adj-date').addEventListener('change', () => {
     syncFpAdjPostButton();
     void loadFeriepengerAdjustmentPreview();
@@ -554,7 +610,7 @@ export function createSettingsAndFeriepengerController(
 
   ctx.fpAdjForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    if (!ctx.company || !mayWrite(ctx)) return;
+    if (postingFpAdj || !ctx.company || !mayWrite(ctx)) return;
     if (!ctx.lastFpAdjPreview?.can_post || ctx.lastFpAdjPreviewKey !== fpAdjFormKey()) {
       void loadFeriepengerAdjustmentPreview();
       return;
@@ -585,6 +641,7 @@ export function createSettingsAndFeriepengerController(
     const note = el<HTMLInputElement>('#fp-adj-note').value.trim() || null;
     const applySettings = rateRaw !== '' && el<HTMLInputElement>('#fp-adj-apply-settings').checked;
     const btn = el<HTMLButtonElement>('#fp-adj-post-btn');
+    postingFpAdj = true;
     btn.disabled = true;
     setStatus(ctx.fpAdjStatus, '');
     void postFeriepengerAdjustment(ctx.company.id, {
@@ -613,6 +670,7 @@ export function createSettingsAndFeriepengerController(
         );
       })
       .finally(() => {
+        postingFpAdj = false;
         btn.disabled = false;
       });
   });
@@ -624,14 +682,16 @@ export function createSettingsAndFeriepengerController(
 
   ctx.fpAdjRevForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    if (!ctx.company || !mayWrite(ctx)) return;
+    if (reversingFpAdj || !ctx.company || !mayWrite(ctx)) return;
     const txPk = Number(el<HTMLInputElement>('#fp-adj-rev-tx').value);
+    if (!Number.isInteger(txPk) || txPk <= 0) return;
     const reason = el<HTMLInputElement>('#fp-adj-rev-reason').value.trim();
     if (reason.length < 5) {
       setStatus(ctx.fpAdjRevStatus, 'Oppgi en begrunnelse på minst 5 tegn.');
       return;
     }
     const btn = el<HTMLButtonElement>('#fp-adj-rev-submit');
+    reversingFpAdj = true;
     btn.disabled = true;
     setStatus(ctx.fpAdjRevStatus, '');
     void reverseFeriepengerAdjustment(ctx.company.id, txPk, reason)
@@ -653,6 +713,7 @@ export function createSettingsAndFeriepengerController(
         );
       })
       .finally(() => {
+        reversingFpAdj = false;
         btn.disabled = false;
       });
   });

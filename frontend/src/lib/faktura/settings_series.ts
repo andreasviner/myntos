@@ -8,6 +8,7 @@ import {
   type InvoiceNumberFormat,
   type InvoiceYearSeparator,
 } from '../api';
+import { createRequestSequence, type RequestSequence } from '../async_guards';
 import { setStatus, show } from '../dom';
 import {
   formatInvoicePreview,
@@ -30,6 +31,7 @@ export function paintSettingsSummarySeries(ctx: FakturaContext): void {
   );
   ctx.state.settingsKidController?.setNextDocumentNumber(
     ctx.state.currentSeries?.next_document_number ?? null,
+    ctx.state.currentSeries?.prefix ?? '',
   );
 }
 
@@ -234,14 +236,31 @@ export function renderSeriesPreviewAndBounds(
   }
 }
 
+const seriesRefreshSequences = new WeakMap<FakturaContext, RequestSequence>();
+
+function seriesRefreshSequence(ctx: FakturaContext): RequestSequence {
+  let seq = seriesRefreshSequences.get(ctx);
+  if (seq === undefined) {
+    seq = createRequestSequence();
+    seriesRefreshSequences.set(ctx, seq);
+  }
+  return seq;
+}
+
 export async function refreshNumberSeries(ctx: FakturaContext): Promise<void> {
+  const seq = seriesRefreshSequence(ctx);
+  const ticket = seq.next();
+  const companyId = ctx.state.company.id;
   try {
-    ctx.state.currentSeries = await getInvoiceNumberSeries(ctx.state.company.id);
+    const fetched = await getInvoiceNumberSeries(companyId);
+    if (!seq.isCurrent(ticket) || ctx.state.company.id !== companyId) return;
+    ctx.state.currentSeries = fetched;
     ctx.dom.seriesFmtYear.checked = ctx.state.currentSeries.number_format === 'year_sequence';
     ctx.dom.seriesFmtSeq.checked = ctx.state.currentSeries.number_format === 'sequential';
     renderSeriesPreviewAndBounds(ctx, true);
     paintSettingsSummarySeries(ctx);
   } catch {
+    if (!seq.isCurrent(ticket) || ctx.state.company.id !== companyId) return;
     ctx.state.currentSeries = null;
     show(ctx.dom.seriesPreview, false);
     paintSettingsSummarySeries(ctx);
@@ -280,7 +299,7 @@ export function bindSeriesEvents(ctx: FakturaContext): void {
 
   ctx.dom.seriesForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!ctx.state.mayWriteBooks || ctx.state.currentSeries === null) return;
+    if (!ctx.state.mayWriteBooks || ctx.state.currentSeries === null || ctx.dom.seriesSubmit.disabled) return;
     setStatus(ctx.dom.seriesStatus, '');
     const fmt = selectedSeriesFormat(ctx);
     const bounds = modeBounds(ctx.state.currentSeries, fmt);
@@ -334,6 +353,7 @@ export function bindSeriesEvents(ctx: FakturaContext): void {
           };
     void updateInvoiceNumberSeries(ctx.state.company.id, payload)
       .then(async (updated) => {
+        seriesRefreshSequence(ctx).invalidate();
         ctx.state.currentSeries = updated;
         ctx.dom.seriesFmtYear.checked = updated.number_format === 'year_sequence';
         ctx.dom.seriesFmtSeq.checked = updated.number_format === 'sequential';

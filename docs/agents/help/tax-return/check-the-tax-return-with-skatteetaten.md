@@ -28,7 +28,7 @@ together with the ENK næringsspesifikasjon.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees «Det er den som
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees «Det er den som
   kan føre i regnskapet, som kontrollerer og sender skattemeldingen.»
 - For an AS with an approved Altinn system user covering Skattemelding,
   checking runs automatically via Maskinporten systembruker without an
@@ -94,7 +94,7 @@ may take half a minute:
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Svar på spørsmålet først.» | Neither «Nei» nor «Ja» chosen on an AS return | Answer the question |
-| «Velg næringstype først.» / «Kommunenummer må være fire sifre, f.eks. 0301.» | Missing industry type or invalid 4-digit municipality number on an ENK return | Pick a «Næringstype» and enter a valid 4-digit «Kommunenummer (4 sifre)» (or leave blank if unknown) |
+| «Velg næringstype.» / «Kommunenummer må være 4 sifre (eller stå tomt).» | Missing industry type or invalid 4-digit municipality number on an ENK return | Pick a «Næringstype» and enter a valid 4-digit «Kommunenummer (4 sifre)» (or leave blank if unknown) |
 | «logg inn med ID-porten for å kontrollere og sende skattemeldingen» | The ID-porten login ran out | Reload and log in again |
 | «Skatteetaten svarte ikke med skattemeldingen for året. Prøv igjen om litt.» | Skatteetaten did not answer, or the person may not file in Altinn | Try again later; check the person's rights in Altinn (or for ENK, that the owner logged in with their own BankID) |
 | «Innsending av skattemeldingen er ikke satt opp her. …» | This installation cannot check or file | It cannot be sent from this installation |

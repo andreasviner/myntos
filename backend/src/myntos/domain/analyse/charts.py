@@ -35,7 +35,12 @@ MAX_STACKED_SERIES = 6
 MAX_DONUT_SLICES = 6
 MAX_BAR_SLICES = 10
 
-_MONTH_LABEL = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_MONTH_LABEL = re.compile(r"^\d{4}-(0[1-9]|1[0-2])\Z")
+
+
+def _require_finite(value: Decimal, *, field: str) -> None:
+    if not value.is_finite():
+        raise ValueError(f"{field} must be a finite Decimal, not {value}")
 
 
 class _Spec(BaseModel):
@@ -64,6 +69,13 @@ class ChartSeries(_Spec):
     #: One per x label; ``None`` is «no books that month», not zero.
     values: list[Decimal | None]
 
+    @model_validator(mode="after")
+    def _values_are_finite(self) -> Self:
+        for value in self.values:
+            if value is not None:
+                _require_finite(value, field=f"series {self.key!r} value")
+        return self
+
 
 class ChartSlice(_Spec):
     key: str = Field(min_length=1)
@@ -71,6 +83,12 @@ class ChartSlice(_Spec):
     value: Decimal
     #: The slice's part of the whole, a fraction (``0.3812``), not a percent.
     share: Decimal
+
+    @model_validator(mode="after")
+    def _numbers_are_finite(self) -> Self:
+        _require_finite(self.value, field=f"slice {self.key!r} value")
+        _require_finite(self.share, field=f"slice {self.key!r} share")
+        return self
 
 
 class ChartSource(_Spec):
@@ -104,6 +122,8 @@ class Chart(_Spec):
         so a builder that fills a field the frontend will not read for that
         view is told so here, instead of the person never seeing the figure.
         """
+        if self.total is not None:
+            _require_finite(self.total, field="total")
         _unique("series", [s.key for s in self.series])
         if self.slices is not None:
             _unique("slices", [s.key for s in self.slices])

@@ -26,11 +26,13 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.core.config import get_settings
 from myntos.core.i18n import is_english
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura import compliance, kid, portal_email
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS, UNITS
+from myntos.domain.faktura.errors import InvalidInvoiceDateError
 from myntos.domain.faktura.models import (
     DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
@@ -97,7 +99,7 @@ async def catalogue(user: CurrentUser) -> FakturaCatalogueResponse:
 
 
 @router.get("/companies/{company_id}/faktura/logo", openapi_extra=KEY_READ)
-async def get_faktura_logo(context: CurrentCompany, storage: Storage) -> Response:
+async def get_faktura_logo(context: CurrentCompany, db: DbSession, storage: Storage) -> Response:
     """Return the company's uploaded logo image (JPEG), or 404 when none is set.
 
     Used on invoice, credit note, quote, packing slip, and payment reminder PDFs
@@ -108,6 +110,7 @@ async def get_faktura_logo(context: CurrentCompany, storage: Storage) -> Respons
     """
     if not has_permission(context.membership.role, Permission.LEDGER_READ):
         require_permission(context.membership.role, Permission.QUOTES_READ)
+    await release_db_before_io(db)
     raw, content_type = await logo_service.get_logo_bytes(storage, company=context.company)
     return file_response(
         raw,
@@ -269,6 +272,7 @@ async def preview_faktura_pdf_style(
         document_number=series.next_document_number,
         prefix=series.prefix,
     )
+    await release_db_before_io(db)
     logo = await logo_service.load_logo(
         storage, company=context.company, layout_override=logo_utforming
     )
@@ -357,6 +361,8 @@ async def preview_faktura_email_style(
     series = await faktura_service.get_number_series(db, company=context.company, today=today)
     upcoming = series.next_document_number
     primary_account = context.company.primary_bank_account
+    if primary_account is not None and not getattr(primary_account, "is_invoice_eligible", True):
+        primary_account = None
     preview_kid = (
         kid.preview_for_next(
             upcoming,
@@ -367,21 +373,33 @@ async def preview_faktura_email_style(
         if primary_account is not None and primary_account.ocr_enabled
         else None
     )
+    await release_db_before_io(db)
     logo = await logo_service.load_email_logo(
         storage, company=context.company, layout_override=chosen_layout
     )
+    preview_bank_account: str | None = None
+    if primary_account is not None:
+        if (
+            getattr(primary_account, "account_kind", "norsk_bank") == "utenlandsk_bank"
+            and primary_account.iban
+        ):
+            preview_bank_account = primary_account.iban
+        else:
+            preview_bank_account = primary_account.account
     sample = portal_email.build_sample_email_preview(
         seller_name=context.company.name,
         reply_to=context.company.email,
         document_number=upcoming,
         issue_date=today,
-        bank_account=primary_account.account if primary_account is not None else None,
+        bank_account=preview_bank_account,
         payment_reference=preview_kid,
         style=chosen_style,
         logo_layout=chosen_layout,
         logo=logo,
         portal_base_url=get_settings().frontend_base_url,
         language=chosen_lang,
+        iban=primary_account.iban if primary_account is not None else None,
+        bic=primary_account.bic if primary_account is not None else None,
     )
     return EmailStylePreviewResponse(
         company_id=context.company.id,
@@ -415,9 +433,14 @@ async def get_number_series(context: CurrentCompany, db: DbSession) -> InvoiceSe
     require_permission(context.membership.role, Permission.INVOICES_READ)
     today = _call_oslo_today()
     status_obj = await faktura_service.get_number_series(db, company=context.company, today=today)
+    preview_date = (
+        date(status_obj.current_year, today.month, min(today.day, 28))
+        if status_obj.current_year != today.year
+        else today
+    )
     return _number_series_response(
         status_obj,
-        issue_date=today,
+        issue_date=preview_date,
         kid_config=kid.config_from_bank_account(context.company.primary_bank_account),
     )
 
@@ -472,9 +495,14 @@ async def update_number_series(
         year_separator=payload.year_separator,
         today=today,
     )
+    preview_date = (
+        date(status_obj.current_year, today.month, min(today.day, 28))
+        if status_obj.current_year != today.year
+        else today
+    )
     return _number_series_response(
         status_obj,
-        issue_date=today,
+        issue_date=preview_date,
         kid_config=kid.config_from_bank_account(context.company.primary_bank_account),
     )
 
@@ -513,6 +541,8 @@ async def next_number(
     require_permission(context.membership.role, Permission.INVOICES_READ)
     today = _call_oslo_today()
     preview_date = on or today
+    if not 1900 <= preview_date.year <= 9999:
+        raise InvalidInvoiceDateError("fakturadatoen må ha et firesifret årstall")
     series = await faktura_service.get_number_series(
         db, company=context.company, today=preview_date
     )
@@ -531,12 +561,14 @@ async def next_number(
             config=kid.config_from_bank_account(selected_account),
             prefix=series.prefix,
         ),
+        prefix=series.prefix,
     )
 
 
 @router.get("/companies/{company_id}/faktura/valutakurs", openapi_extra=KEY_READ)
 async def get_exchange_rate(
     context: CurrentCompany,
+    db: DbSession,
     valuta: Annotated[str, Query(min_length=3, max_length=3)],
     dato: Annotated[date | None, Query()] = None,
 ) -> ExchangeRateResponse:
@@ -554,6 +586,7 @@ async def get_exchange_rate(
     published rate around ``dato``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.INVOICES_READ)
+    await release_db_before_io(db)
     rate = await faktura_service.lookup_exchange_rate(valuta, on=dato or _call_oslo_today())
     return ExchangeRateResponse(
         currency_code=rate.currency_code,

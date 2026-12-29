@@ -13,10 +13,12 @@ voucher data.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.tokens import generate_token, hash_token
@@ -28,6 +30,8 @@ from myntos.domain.ledger.models import Company
 TOKEN_PREFIX = "myntos_cal_"  # noqa: S105 - public URL token prefix, not a password
 _MAX_TOKEN_LENGTH = 128
 _MAX_LINE_OCTETS = 75
+# RFC 5545 § 3.3.11 forbids C0 control characters (except HTAB/LF/CR) and DEL in TEXT.
+_ICS_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _RECIPIENT_LABELS: dict[rules.Recipient, str] = {
     rules.Recipient.SKATTEETATEN: "Skatteetaten",
@@ -79,31 +83,55 @@ async def create_or_rotate(
     digest = hash_token(raw_token)
     now = utc_now()
 
-    row = await db.scalar(
-        select(CompanyCalendarFeed).where(CompanyCalendarFeed.company_id == company.id)
+    # Serialize concurrent create/rotate/revoke per company so simultaneous
+    # first-time creations never raise unhandled IntegrityError on
+    # uq_company_calendar_feed_company_id.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    stmt = (
+        select(CompanyCalendarFeed)
+        .where(CompanyCalendarFeed.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    row = await db.scalar(stmt)
     if row is None:
-        row = CompanyCalendarFeed(
+        new_row = CompanyCalendarFeed(
             company_id=company.id,
             token_hash=digest,
             created_at=now,
             created_by_user_id=user_id,
             rotated_at=None,
         )
-        db.add(row)
+        try:
+            async with db.begin_nested():
+                db.add(new_row)
+                await db.flush()
+            row = new_row
+        except IntegrityError:
+            row = await db.scalar(stmt)
+            if row is None:
+                raise
+            row.token_hash = digest
+            row.created_by_user_id = user_id
+            row.rotated_at = now
+            await db.flush()
     else:
         row.token_hash = digest
         row.created_by_user_id = user_id
         row.rotated_at = now
+        await db.flush()
 
-    await db.flush()
     return IssuedCalendarFeed(raw_token=raw_token, status=_status_from_row(row))
 
 
 async def revoke(db: AsyncSession, company: Company) -> bool:
     """Revoke the company's calendar feed so the URL stops working immediately."""
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     row = await db.scalar(
-        select(CompanyCalendarFeed).where(CompanyCalendarFeed.company_id == company.id)
+        select(CompanyCalendarFeed)
+        .where(CompanyCalendarFeed.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         return False
@@ -134,7 +162,14 @@ async def resolve_company(db: AsyncSession, raw_token: str) -> Company | None:
 
 def escape_ics_text(value: str) -> str:
     """Escape text values according to RFC 5545 section 3.3.11."""
-    normalised = value.replace("\r\n", "\n").replace("\r", "\n")
+    normalised = (
+        value.replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("\u0085", "\n")
+        .replace("\u2028", "\n")
+        .replace("\u2029", "\n")
+    )
+    normalised = _ICS_ILLEGAL_CTRL_RE.sub("", normalised)
     return (
         normalised.replace("\\", "\\\\")
         .replace(";", "\\;")

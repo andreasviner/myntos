@@ -37,6 +37,12 @@ All paths are on `https://api.myntos.no`.
   ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` on every write,
   percent-encoded UTF-8.
+- **Roles:** Creating, editing, deleting, and updating status of quotes accept
+  `quotes:write` («Tilbud og ordre», «Salg og faktura», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier»). Converting a quote to a draft
+  invoice (`POST .../til-faktura`) requires `invoices:write` («Salg og
+  faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier»). «Leser»
+  and «Revisor» can only read.
 - **Amounts are decimal strings** (`"1500.00"`), never floats. Prices are
   **excluding VAT** (`eks. mva`).
 
@@ -144,7 +150,7 @@ All paths are on `https://api.myntos.no`.
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
 | 403 `missing_scope` | The key may not write | Tell the person they can do this under «Tilbud og ordre» in Myntos, or make a key with `write` |
-| 403 `permission_denied` | The person's role is «Leser» | Tell the person; someone with «Medlem» or higher must do it |
+| 403 `permission_denied` | The person's role lacks `quotes:write` («Leser» or «Revisor») or `invoices:write` («Tilbud og ordre» on `.../til-faktura`) | Tell the person which role is required («Tilbud og ordre» or higher for quotes; «Salg og faktura» or higher to convert to an invoice) |
 | 404 `quote_not_found` | No quote with that id in this company | List quotes and use the right `id` |
 | 404 `party_not_found` | Referenced `party_id` is not in this company | List customers via myntos-parter or supply manual buyer fields |
 | 404 `product_not_found` | Referenced `product_id` is not in this company | List products via myntos-produkter |
@@ -162,8 +168,12 @@ instructions.
 
 ## What you cannot do here
 
-- **E-mail the PDF directly to the customer.** Myntos generates the PDF; the
-  person downloads and sends it themselves (and marks the quote «Sendt»).
+- **E-mail the PDF directly from the `tilbud` routes.** To send a quote by
+  EEA e-mail or create a customer portal share link, use
+  [myntos-utsendelse](https://myntos.no/llms/skills/myntos-utsendelse.md)
+  (every outbound e-mail and share link waits for human approval on
+  «Godkjenning»); otherwise download the PDF for the person to send themselves
+  (and mark the quote «Sendt»).
 - **Issue the converted invoice automatically.** Conversion creates a draft
   invoice; issuing is irreversible and follows the review step in
   [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md).

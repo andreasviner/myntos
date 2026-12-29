@@ -79,7 +79,7 @@ import '../styles/amelding.css';
           </div>
         </div>
 
-        <p class="card-hint" id="am-stale-hint" role="status" hidden>
+        <p class="card-hint" id="am-stale-hint" role="status" aria-live="polite" hidden>
           Perioden er endret. Klikk «Forhåndsvis periode» for å kontrollere tallene før du sender.
         </p>
 
@@ -133,7 +133,9 @@ import '../styles/amelding.css';
         </div>
 
         <div class="form-actions" id="am-send-actions" hidden>
-          <a class="btn btn-ghost btn-small" id="am-download-xml" href="#">Last ned A02 XML</a>
+          <button type="button" class="btn btn-ghost btn-small" id="am-download-xml" disabled>
+            Last ned A02 XML
+          </button>
           <button type="button" class="btn btn-primary btn-small" id="am-send-btn" disabled>
             Send a-melding til Skatteetaten
           </button>
@@ -193,6 +195,7 @@ import '../styles/amelding.css';
                 id="ew-note"
                 maxlength="500"
                 placeholder="F.eks. Fiken, Tripletex eller Altinn"
+                autocomplete="off"
               />
             </label>
           </div>
@@ -205,15 +208,33 @@ import '../styles/amelding.css';
             <div class="period-controls elsewhere-fields">
               <label class="inline-field">
                 <span>Bruttolønn (kr)</span>
-                <input type="text" inputmode="decimal" id="ew-gross" placeholder="Automatisk" />
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  id="ew-gross"
+                  placeholder="Automatisk"
+                  autocomplete="off"
+                />
               </label>
               <label class="inline-field">
                 <span>Forskuddstrekk (kr)</span>
-                <input type="text" inputmode="decimal" id="ew-tax" placeholder="Automatisk" />
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  id="ew-tax"
+                  placeholder="Automatisk"
+                  autocomplete="off"
+                />
               </label>
               <label class="inline-field">
                 <span>Arbeidsgiveravgift (kr)</span>
-                <input type="text" inputmode="decimal" id="ew-aga" placeholder="Automatisk" />
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  id="ew-aga"
+                  placeholder="Automatisk"
+                  autocomplete="off"
+                />
               </label>
             </div>
           </details>
@@ -226,7 +247,7 @@ import '../styles/amelding.css';
         </form>
 
         <p class="status" id="subs-status" role="status" hidden></p>
-        <p class="card-hint poll-status" id="subs-poll-status" role="status" hidden></p>
+        <p class="card-hint poll-status" id="subs-poll-status" role="status" aria-live="polite" hidden></p>
         <div id="subs-list" class="subs-list"></div>
         <div class="empty-box empty-box-compact" id="subs-empty" hidden>
           <Mascot pose="tom" width={88} />

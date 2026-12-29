@@ -158,6 +158,8 @@ def was_registered_during(
     if not company.vat_registered and until is None:
         return False
     since = effective_registered_from(company, register_unit)
+    if since is not None and until is not None and since > until:
+        return False
     if since is not None and since > end:
         return False
     return until is None or until >= start
@@ -194,6 +196,8 @@ def is_pre_registration_in_first_termin(company: Company, day: date) -> bool:
         return False
     since = company.vat_registered_from
     if since is None or day >= since:
+        return False
+    if company.vat_registered_until is not None and since > company.vat_registered_until:
         return False
     if getattr(company, "vat_category", None) == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
         return False
@@ -235,9 +239,15 @@ def code_refusal_reason(company: Company, code: str, day: date) -> str:
         )
     if code == OUTSIDE_VAT_ACT_CODE:
         since = company.vat_registered_from
+        until = company.vat_registered_until
+        is_reverse_charge_only = (
+            getattr(company, "vat_category", None) == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value
+        )
         if (
-            (company.vat_registered or company.vat_registered_until is not None)
+            (company.vat_registered or until is not None)
+            and not is_reverse_charge_only
             and since is not None
+            and (until is None or since <= until)
             and day < since
         ):
             return (

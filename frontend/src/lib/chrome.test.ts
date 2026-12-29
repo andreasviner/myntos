@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CHROME_HYDRATED_EVENT, hydrateSignedInChrome } from './chrome';
+import { CHROME_HYDRATED_EVENT, hydrateSignedInChrome, initThemeToggle } from './chrome';
 
 describe('hydrateSignedInChrome', () => {
   afterEach(() => {
@@ -38,5 +38,35 @@ describe('hydrateSignedInChrome', () => {
     // Calling again is a no-op once every template has been unwrapped.
     expect(hydrateSignedInChrome()).toBe(false);
     expect(dispatched).toEqual([CHROME_HYDRATED_EVENT]);
+  });
+
+  it('keeps initThemeToggle idempotent so repeated calls do not double-bind click handlers', () => {
+    const dataset: Record<string, string> = {};
+    const buttonListeners: Array<() => void> = [];
+    const docListeners: Array<() => void> = [];
+    const button = {
+      dataset: {} as Record<string, string>,
+      title: '',
+      setAttribute: vi.fn(),
+      addEventListener: (_type: string, fn: () => void) => {
+        buttonListeners.push(fn);
+      },
+    };
+    vi.stubGlobal('document', {
+      documentElement: { dataset },
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel === '[data-theme-toggle]' ? [button] : []),
+      addEventListener: (_type: string, fn: () => void) => {
+        docListeners.push(fn);
+      },
+    });
+
+    initThemeToggle();
+    initThemeToggle();
+
+    expect(buttonListeners).toHaveLength(1);
+    expect(docListeners).toHaveLength(1);
+    buttonListeners[0]!();
+    expect(dataset.theme).toBe('dark');
   });
 });

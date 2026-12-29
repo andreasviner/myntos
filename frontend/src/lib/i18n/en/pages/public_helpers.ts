@@ -3,21 +3,9 @@
  */
 
 import type { PatternRule } from '../../types';
+import { NB_MONTH_FULL, NB_MONTH_SHORT } from '../helpers';
 
-export const NB_MONTHS: Readonly<Record<string, string>> = {
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  mai: 'May',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
+export const NB_MONTHS: Readonly<Record<string, string>> = NB_MONTH_FULL;
 
 export const PLAN_NAMES: Readonly<Record<string, string>> = {
   'KI Start': 'AI Start',
@@ -28,29 +16,50 @@ export const PLAN_NAMES: Readonly<Record<string, string>> = {
 
 export const QUOTA_LABELS: Readonly<Record<string, string>> = {
   'Standard ukekvote': 'Standard weekly quota',
+  '4× ukekvote': '4× weekly quota',
   '5× ukekvote': '5× weekly quota',
   '15× ukekvote': '15× weekly quota',
   '80× ukekvote': '80× weekly quota',
 };
 
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
+
 export function enPlan(name: string): string {
-  return PLAN_NAMES[name] ?? name;
+  return ownLookup(PLAN_NAMES, name) ?? name;
 }
 
 export function enDay(day: string): string {
   return day.replace(
-    /(\d{1,2})\.\s+(januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember)/gi,
-    (_m, d: string, mon: string) => `${d} ${NB_MONTHS[mon.toLowerCase()] ?? mon}`,
+    /(\d{1,2})\.\s+(januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember|jan\.?|feb\.?|mar\.?|apr\.?|jun\.?|jul\.?|aug\.?|sep\.?|okt\.?|nov\.?|des\.?)(?=$|[\s,.)])/gi,
+    (_m, d: string, mon: string) => {
+      const lower = mon.toLowerCase();
+      const enMon =
+        ownLookup(NB_MONTHS, lower) ??
+        ownLookup(NB_MONTH_SHORT, lower.replace(/\.$/, '')) ??
+        mon;
+      return `${d} ${enMon}`;
+    },
   );
 }
 
 export function enKr(amount: string): string {
-  const cleaned = amount
-    .trim()
-    .replace(/\s*kr$/i, '')
-    .replace(/\s+/g, ',')
-    .replace(/,(\d{2})$/, '.$1');
-  return `NOK ${cleaned}`;
+  const trimmed = amount.trim();
+  const alreadyNok = /^([+−-]?)\s*NOK[\s\u00a0]+(.+)$/i.exec(trimmed);
+  if (alreadyNok !== null) {
+    const sign = alreadyNok[1] ?? '';
+    return `${sign}NOK ${alreadyNok[2]!.trim()}`;
+  }
+  const signMatch = /^([+−-])\s*(.+)$/.exec(trimmed);
+  const sign = signMatch !== null ? signMatch[1]! : '';
+  const body = signMatch !== null ? signMatch[2]! : trimmed;
+  const cleaned = body
+    .replace(/^kr[\s\u00a0]+/i, '')
+    .replace(/[\s\u00a0]*kr$/i, '')
+    .replace(/[\s\u00a0]+/g, ',')
+    .replace(/,(\d{1,2})$/, '.$1');
+  return `${sign}NOK ${cleaned}`;
 }
 
 export function enLevels(list: string): string {
@@ -65,11 +74,11 @@ export function enDeliveryLower(label: string): string {
     'sendt på e-post': 'sent by email',
     'klar for nedlasting': 'ready to download',
   };
-  return map[label] ?? label;
+  return ownLookup(map, label) ?? label;
 }
 
 export function translateNbLongDate(day: string, month: string, year: string): string {
-  const enMonth = NB_MONTHS[month.toLowerCase()] ?? month;
+  const enMonth = ownLookup(NB_MONTHS, month.toLowerCase()) ?? month;
   return `${day} ${enMonth} ${year}`;
 }
 

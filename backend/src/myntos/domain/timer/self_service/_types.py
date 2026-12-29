@@ -24,14 +24,21 @@ _MAX_PERIOD_DAYS = 62
 
 
 async def resolve_own_employee(
-    db: AsyncSession, *, company_id: int, user_id: int
+    db: AsyncSession,
+    *,
+    company_id: int,
+    user_id: int,
+    populate_existing: bool = False,
 ) -> Employee | None:
     """Return the signed-in user's linked ``Employee`` row on ``company_id``, or ``None``."""
-    emp: Employee | None = await db.scalar(
+    stmt = (
         select(Employee)
         .options(selectinload(Employee.employments))
         .where(Employee.company_id == company_id, Employee.user_id == user_id)
     )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    emp: Employee | None = await db.scalar(stmt)
     return emp
 
 
@@ -119,6 +126,7 @@ class SelfWeeklyTimesheetView:
     period: timelister_service.TimesheetPeriodOverview | None
     days: tuple[SelfWeeklyDayView, ...]
     total_worked_duration_seconds: int = 0
+    locked_dates: frozenset[date] = frozenset()
 
 
 @dataclass(frozen=True)

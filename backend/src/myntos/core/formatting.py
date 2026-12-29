@@ -83,7 +83,8 @@ def format_kroner(
     )
     if quantized == _ZERO:
         quantized = _ZERO
-    return f"{quantized:,.2f}".replace(",", thousands_sep).replace(".", decimal_sep)
+    int_part, frac_part = f"{quantized:,.2f}".split(".", 1)
+    return f"{int_part.replace(',', thousands_sep)}{decimal_sep}{frac_part}"
 
 
 def format_decimal(

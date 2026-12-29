@@ -6,6 +6,7 @@ import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.domain.faktura.models import DEFAULT_UNIT_CODE
+from myntos.domain.faktura.service._common import _MAX_UNIT_PRICE
 from myntos.domain.faktura.totals import line_net
 from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger.posting import ORE, ZERO, quantize_money
@@ -57,7 +58,11 @@ def _name_key(name: str) -> str:
 
 
 def _parse_checked_decimal(
-    raw: str, *, max_decimals: int, allow_zero: bool = False
+    raw: str,
+    *,
+    max_decimals: int,
+    allow_zero: bool = False,
+    max_value: Decimal | None = None,
 ) -> Decimal | None:
     parsed = parse_amount(raw)
     if parsed is None or not parsed.is_finite():
@@ -66,6 +71,8 @@ def _parse_checked_decimal(
         if parsed < ZERO:
             return None
     elif parsed <= ZERO:
+        return None
+    if max_value is not None and parsed > max_value:
         return None
     exponent = parsed.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -max_decimals:
@@ -158,14 +165,20 @@ def _derive_unit_price_from_gross(
     denom = quantity * (Decimal("1") - discount_rate)
     if denom <= ZERO:
         return ZERO
-    unit_price = (target_net / denom).quantize(_PRICE_QUANT, rounding=ROUND_HALF_UP)
+    raw_unit_price = target_net / denom
+    if not raw_unit_price.is_finite() or raw_unit_price > _MAX_UNIT_PRICE:
+        raise ValueError("beløpet er for stort")
+    unit_price = raw_unit_price.quantize(_PRICE_QUANT, rounding=ROUND_HALF_UP)
+    if unit_price > _MAX_UNIT_PRICE:
+        raise ValueError("beløpet er for stort")
     computed_net = line_net(quantity=quantity, unit_price=unit_price, discount_rate=discount_rate)
     if computed_net != target_net:
         step = _PRICE_QUANT
         for delta in (-step, step, -step * 2, step * 2):
             cand_price = unit_price + delta
-            if cand_price >= ZERO and (
-                line_net(quantity=quantity, unit_price=cand_price, discount_rate=discount_rate)
+            if (
+                ZERO <= cand_price <= _MAX_UNIT_PRICE
+                and line_net(quantity=quantity, unit_price=cand_price, discount_rate=discount_rate)
                 == target_net
             ):
                 return cand_price

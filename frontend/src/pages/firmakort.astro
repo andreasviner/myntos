@@ -25,7 +25,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <code>KORT</code>.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter firmakort og korttransaksjoner …" />
   </div>
@@ -62,7 +62,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <section class="card" id="cards-card">
       <div class="card-head">
         <h2 class="card-title">Firmakortregister</h2>
-        <button type="button" class="btn btn-primary btn-small" id="btn-toggle-new-card" hidden>
+        <button type="button" class="btn btn-primary btn-small" id="btn-toggle-new-card" aria-expanded="false" aria-controls="new-card-form" hidden>
           + Registrer firmakort
         </button>
       </div>
@@ -136,7 +136,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <button type="submit" class="btn btn-primary" id="btn-save-card">Lagre firmakort</button>
           <button type="button" class="btn btn-ghost" id="btn-cancel-card">Avbryt</button>
         </div>
-        <p class="status" id="card-form-status" hidden></p>
+        <p class="status" id="card-form-status" role="status" hidden></p>
       </form>
 
       <div class="empty-box empty-box-compact" id="no-cards" hidden>
@@ -187,7 +187,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               Importer transaksjoner
             </button>
           </div>
-          <p class="status" id="import-status" hidden></p>
+          <p class="status" id="import-status" role="status" hidden></p>
+          <ul class="field-hint" id="import-warnings" hidden></ul>
         </form>
       </section>
 
@@ -233,7 +234,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               Bokfør kortoppgjør
             </button>
           </div>
-          <p class="status" id="settle-status" hidden></p>
+          <p class="status" id="settle-status" role="status" hidden></p>
         </form>
       </section>
     </div>
@@ -286,7 +287,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </button>
       </div>
 
-      <p class="status" id="tx-status" hidden></p>
+      <p class="status" id="tx-status" role="status" hidden></p>
       <div class="empty-box empty-box-compact" id="no-tx" hidden>
         <Mascot pose="bilag" width={96} />
         <p>Ingen korttransaksjoner funnet for valgt filter.</p>
@@ -558,7 +559,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { normaliseAmount } from '../lib/amount';
+  import { parseOreBigInt } from '../lib/amount';
   import {
     ApiError,
     getKontoplan,
@@ -568,15 +569,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type LedgerAccount,
   } from '../lib/api';
   import {
-    bookCardTransaction,
     createCorporateCard,
     deleteCorporateCard,
     getFirmakortSummary,
     importCorporateCardCsv,
     listCardTransactions,
     listCorporateCards,
-    matchCardTransaction,
-    reverseCardTransaction,
     settleCorporateCard,
     unmatchCardTransaction,
     updateCardTransaction,
@@ -588,29 +586,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type FirmakortSummary,
   } from '../lib/api_firmakort';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../lib/async_guards';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
   import {
-    allowedCardTaxCodes,
+    createRequestSequence,
+    refreshAfterWrite,
+    refreshFailedNotice,
+    refreshSafely,
+    runLatest,
+  } from '../lib/async_guards';
+  import { clearStatus, el, renderMessageList, setStatus, show } from '../lib/dom';
+  import {
     cleanLastFour,
+    filterBookableCardExpenseAccounts,
+    filterCardTransactionsLocally,
+    formatCardOptionLabel,
     formatForeignMeta,
     isRefundTransaction,
-    isVatRegisteredOnDate,
     issuerLabel,
     kortVoucherUrl,
     maskCardNumber,
-    suggestBookingDefaults,
+    openCardBookPanel,
+    openCardMatchPanel,
+    openCardReversePanel,
+    renderFirmakortSummary,
+    settleableCorporateCards,
     txStatusLabel,
     txStatusTone,
+    validateCardSettlementDraft,
+    validateLiabilityAccount,
   } from '../lib/firmakort';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
-  import { t } from '../lib/i18n';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, osloToday } from '../lib/format';
+  import { t, translateText } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-  import { reverseChargeHint } from '../lib/taxcodes';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const cardFormStatus = el<HTMLParagraphElement>('#card-form-status');
   const importStatus = el<HTMLParagraphElement>('#import-status');
+  const importWarnings = el<HTMLUListElement>('#import-warnings');
   const settleStatus = el<HTMLParagraphElement>('#settle-status');
   const txStatus = el<HTMLParagraphElement>('#tx-status');
 
@@ -641,84 +652,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return error instanceof ApiError ? error.message : fallback;
   }
 
-  function cell(text: string, numeric = false): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.textContent = text;
-    if (numeric) td.className = 'num';
-    return td;
-  }
-
-  function buildField(labelText: string, control: HTMLElement): HTMLLabelElement {
-    const lbl = document.createElement('label');
-    lbl.className = 'field';
-    const span = document.createElement('span');
-    span.textContent = labelText;
-    lbl.append(span, control);
-    return lbl;
-  }
-
-  // --- Sammendrag og kortholderoversikt -----------------------------------------
-
   function renderSummary(): void {
-    if (!summaryData) return;
-    const s = summaryData;
-    const tiles: Array<[string, string, string]> = [
-      [
-        'Uavstemte transaksjoner',
-        String(s.unreconciled_count),
-        kroner(s.unreconciled_amount),
-      ],
-      [
-        'Mangler kvittering',
-        String(s.missing_receipt_count),
-        kroner(s.missing_receipt_amount),
-      ],
-      [
-        'Bokførte / matchede',
-        `${s.booked_count} / ${s.matched_count}`,
-        `${s.active_cards} av ${s.total_cards} kort aktive`,
-      ],
-      [
-        'Samlet kortgjeld (hovedbok)',
-        kroner(s.total_liability_balance),
-        s.liability_accounts.map((a) => `${a.account_number}: ${kroner(a.balance)}`).join(' · ') ||
-          'Konto 2385',
-      ],
-    ];
-
-    el('#summary-kpis').replaceChildren(
-      ...tiles.map(([label, value, sub]) => {
-        const div = document.createElement('div');
-        div.className = 'kpi-tile';
-        const l = document.createElement('span');
-        l.className = 'kpi-label';
-        l.textContent = label;
-        const v = document.createElement('span');
-        v.className = 'kpi-value';
-        v.textContent = value;
-        const subEl = document.createElement('span');
-        subEl.className = 'kpi-sub';
-        subEl.textContent = sub;
-        div.append(l, v, subEl);
-        return div;
-      }),
-    );
-
-    show(el('#cardholders-wrap'), s.cardholders.length > 0);
-    el('#cardholders-body').replaceChildren(
-      ...s.cardholders.map((ch) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(`${ch.card_name} (${maskCardNumber(ch.last_four)})`),
-          cell(ch.holder_name),
-          cell(ch.liability_account),
-          cell(`${ch.unreconciled_count} (${kroner(ch.unreconciled_amount)})`, true),
-          cell(`${ch.missing_receipt_count} (${kroner(ch.missing_receipt_amount)})`, true),
-          cell(kroner(ch.liability_balance), true),
-        );
-        return tr;
-      }),
-    );
+    if (summaryData) renderFirmakortSummary(summaryData);
   }
 
   // --- Kortregister -------------------------------------------------------------
@@ -729,7 +664,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       items.map((c) => {
         const opt = document.createElement('option');
         opt.value = String(c.id);
-        opt.textContent = `${c.card_name} (${maskCardNumber(c.last_four)}) – ${c.holder_name}`;
+        opt.textContent = formatCardOptionLabel(c);
         return opt;
       });
 
@@ -738,17 +673,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (prevImp && cardsList.some((c) => String(c.id) === prevImp)) impCardSelect.value = prevImp;
 
     const prevSettle = settleCardSelect.value;
-    settleCardSelect.replaceChildren(
-      ...makeOpts(activeCards.length > 0 ? activeCards : cardsList),
-    );
-    if (prevSettle && cardsList.some((c) => String(c.id) === prevSettle)) {
+    const settleCards = settleableCorporateCards(cardsList);
+    settleCardSelect.replaceChildren(...makeOpts(settleCards));
+    if (prevSettle && settleCards.some((c) => String(c.id) === prevSettle)) {
       settleCardSelect.value = prevSettle;
     }
 
     const prevFilter = filterCardSelect.value;
     const allOpt = document.createElement('option');
     allOpt.value = '';
-    allOpt.textContent = 'Alle kort';
+    allOpt.textContent = t('Alle kort', 'All cards');
     filterCardSelect.replaceChildren(allOpt, ...makeOpts(cardsList));
     if (prevFilter && cardsList.some((c) => String(c.id) === prevFilter)) {
       filterCardSelect.value = prevFilter;
@@ -762,8 +696,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#btn-toggle-new-card'), write);
     show(el('#readonly-hint'), !write);
     show(el('#no-cards'), cardsList.length === 0);
-    const totalLiab = Number(summaryData?.total_liability_balance ?? '0');
-    const showFallbackSettle = cardsList.length === 0 && totalLiab > 0 && write;
+    const totalLiabOre = parseOreBigInt(summaryData?.total_liability_balance ?? '0');
+    const showFallbackSettle = cardsList.length === 0 && totalLiabOre > 0n && write;
     show(el('#no-cards-settle-wrap'), showFallbackSettle);
     if (showFallbackSettle && summaryData !== null) {
       const p = new URLSearchParams({
@@ -784,36 +718,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const titleWrap = document.createElement('div');
         const h3 = document.createElement('h3');
         h3.className = 'corp-card-title';
+        h3.setAttribute('data-no-translate', '');
         h3.textContent = `${card.card_name} (${maskCardNumber(card.last_four)})`;
         const badges = document.createElement('div');
         badges.className = 'badges';
         const issBadge = document.createElement('span');
         issBadge.className = 'badge';
-        issBadge.textContent = issuerLabel(card.issuer);
+        issBadge.textContent = translateText(issuerLabel(card.issuer));
         const stBadge = document.createElement('span');
         stBadge.className = 'badge';
         stBadge.dataset.tone = card.active ? 'ok' : 'muted';
-        stBadge.textContent = card.active ? 'Aktivt' : 'Deaktivert';
+        stBadge.textContent = card.active ? t('Aktivt', 'Active') : t('Deaktivert', 'Deactivated');
         badges.append(issBadge, stBadge);
         titleWrap.append(h3, badges);
         top.append(titleWrap);
 
         const meta = document.createElement('div');
         meta.className = 'corp-card-meta';
-        const pairs: Array<[string, string]> = [
-          ['Kortholder', card.holder_name],
-          ['Gjeldskonto', card.liability_account],
-          ['Uavstemte', `${card.unreconciled_count} (${kroner(card.unreconciled_amount)})`],
-          ['Mangler kvittering', `${card.missing_receipt_count}`],
-          ['Kortgjeld (hovedbok)', kroner(card.liability_balance)],
-          ['Totalt linjer', String(card.total_transactions)],
+        const pairs: Array<[string, string, boolean]> = [
+          [t('Kortholder', 'Cardholder'), card.holder_name, true],
+          [t('Gjeldskonto', 'Liability account'), card.liability_account, false],
+          [t('Uavstemte', 'Unreconciled'), `${card.unreconciled_count} (${kroner(card.unreconciled_amount)})`, false],
+          [t('Mangler kvittering', 'Missing receipt'), `${card.missing_receipt_count}`, false],
+          [t('Kortgjeld (hovedbok)', 'Card liability (GL)'), kroner(card.liability_balance), false],
+          [t('Totalt linjer', 'Total lines'), String(card.total_transactions), false],
         ];
-        for (const [k, v] of pairs) {
+        for (const [k, v, noTranslate] of pairs) {
           const item = document.createElement('div');
           const lbl = document.createElement('span');
           lbl.className = 'muted';
           lbl.textContent = `${k}: `;
           const val = document.createElement('strong');
+          if (noTranslate) val.setAttribute('data-no-translate', '');
           val.textContent = v;
           item.append(lbl, val);
           meta.append(item);
@@ -824,7 +760,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const filterBtn = document.createElement('button');
         filterBtn.type = 'button';
         filterBtn.className = 'btn btn-ghost btn-small';
-        filterBtn.textContent = 'Vis transaksjoner';
+        filterBtn.textContent = t('Vis transaksjoner', 'Show transactions');
         filterBtn.addEventListener('click', () => {
           filterCardSelect.value = String(card.id);
           void refreshTransactions();
@@ -833,15 +769,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         actions.append(filterBtn);
 
         if (write) {
-          if (Number(card.liability_balance) > 0) {
+          let cardActionInFlight = false;
+          const cardMutBtns: HTMLButtonElement[] = [];
+          const setCardBusy = (busy: boolean): void => {
+            cardActionInFlight = busy;
+            for (const b of cardMutBtns) b.disabled = busy;
+          };
+          if (parseOreBigInt(card.liability_balance) > 0n) {
             const settleBtn = document.createElement('button');
             settleBtn.type = 'button';
             settleBtn.className = 'btn btn-soft btn-small';
-            settleBtn.textContent = 'Gjør opp kortgjeld';
+            settleBtn.textContent = t('Gjør opp kortgjeld', 'Settle card liability');
             settleBtn.addEventListener('click', () => {
               settleCardSelect.value = String(card.id);
               const amtInput = el<HTMLInputElement>('#settle-amount');
-              amtInput.value = card.liability_balance;
+              amtInput.value = formatDecimalInput(card.liability_balance, {
+                minFractionDigitsIfNonInteger: 2,
+              });
               el('#settle-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
               amtInput.focus({ preventScroll: true });
             });
@@ -851,14 +795,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const toggleBtn = document.createElement('button');
           toggleBtn.type = 'button';
           toggleBtn.className = 'btn btn-ghost btn-small';
-          toggleBtn.textContent = card.active ? 'Deaktiver' : 'Aktiver';
+          toggleBtn.textContent = card.active ? t('Deaktiver', 'Deactivate') : t('Aktiver', 'Activate');
+          cardMutBtns.push(toggleBtn);
           toggleBtn.addEventListener('click', () => {
-            toggleBtn.disabled = true;
+            if (cardActionInFlight || !mayWrite()) return;
+            setCardBusy(true);
             void updateCorporateCard(company.id, card.id, { active: !card.active })
               .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
-              .catch((err: unknown) => setStatus(pageStatus, errMessage(err, 'Kunne ikke oppdatere kortet.')))
-              .finally(() => {
-                toggleBtn.disabled = false;
+              .catch((err: unknown) => {
+                setCardBusy(false);
+                setStatus(pageStatus, errMessage(err, t('Kunne ikke oppdatere kortet.', 'Could not update card.')));
               });
           });
           actions.append(toggleBtn);
@@ -867,20 +813,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             const delBtn = document.createElement('button');
             delBtn.type = 'button';
             delBtn.className = 'btn btn-ghost btn-small';
-            delBtn.textContent = 'Slett';
+            delBtn.textContent = t('Slett', 'Delete');
+            cardMutBtns.push(delBtn);
             delBtn.addEventListener('click', () => {
+              if (cardActionInFlight || !mayWrite()) return;
               if (
                 !window.confirm(
                   t(`Slette firmakortet «${card.card_name}»?`, `Delete corporate card "${card.card_name}"?`),
                 )
               )
                 return;
-              delBtn.disabled = true;
+              setCardBusy(true);
               void deleteCorporateCard(company.id, card.id)
                 .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
-                .catch((err: unknown) => setStatus(pageStatus, errMessage(err, 'Kunne ikke slette kortet.')))
-                .finally(() => {
-                  delBtn.disabled = false;
+                .catch((err: unknown) => {
+                  setCardBusy(false);
+                  setStatus(pageStatus, errMessage(err, t('Kunne ikke slette kortet.', 'Could not delete card.')));
                 });
             });
             actions.append(delBtn);
@@ -897,248 +845,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Transaksjoner: 1-klikks bokføring, match, kvittering og reversering ------
 
-  function openBookPanel(host: HTMLDivElement, tx: CardTransaction): void {
-    const panel = document.createElement('div');
-    panel.className = 'inline-panel';
-    const regOnTxDate = isVatRegisteredOnDate(company, tx.tx_date);
-    const defaults = suggestBookingDefaults(tx, regOnTxDate);
-
-    const accSelect = document.createElement('select');
-    const pool = expenseAccounts.length > 0
-      ? expenseAccounts
-      : [
-          { number: '6800', description: 'Kontorrekvisita' },
-          { number: '6810', description: 'Datakostnad og programvare' },
-          { number: '6900', description: 'Telefon og internett' },
-          { number: '7000', description: 'Drivstoff og bilkostnad' },
-          { number: '7140', description: 'Reisekostnad' },
-          { number: '7320', description: 'Reklame og markedsføring' },
-          { number: '7790', description: 'Annen driftskostnad' },
-        ];
-    for (const acc of pool) {
-      const opt = document.createElement('option');
-      opt.value = acc.number;
-      opt.textContent = `${acc.number} ${acc.description}`;
-      accSelect.append(opt);
-    }
-    if (pool.some((a) => a.number === defaults.expenseAccount)) {
-      accSelect.value = defaults.expenseAccount;
-    }
-
-    const vatSelect = document.createElement('select');
-    const vatHint = document.createElement('p');
-    vatHint.className = 'card-hint';
-    vatHint.hidden = true;
-    const syncVatHint = (): void => {
-      const hint = reverseChargeHint(vatSelect.value);
-      vatHint.textContent = hint ?? '';
-      vatHint.hidden = hint === null;
-    };
-    const dateIn = document.createElement('input');
-    dateIn.type = 'date';
-    dateIn.value = tx.tx_date;
-
-    const populateVatOptions = (effectiveDate: string, preferred?: string): void => {
-      const prev = preferred ?? vatSelect.value;
-      const allowed = allowedCardTaxCodes(company, effectiveDate);
-      vatSelect.replaceChildren(
-        ...allowed.map((tc) => {
-          const opt = document.createElement('option');
-          opt.value = tc.code;
-          opt.textContent = tc.label;
-          return opt;
-        }),
-      );
-      vatSelect.value = allowed.some((tc) => tc.code === prev) ? prev : '0';
-      syncVatHint();
-    };
-    const initialCode =
-      !regOnTxDate && company.orgnr !== null && defaults.taxCode === '0' && tx.currency !== 'NOK' && defaults.expenseAccount === '6810'
-        ? '87'
-        : defaults.taxCode;
-    populateVatOptions(tx.tx_date, initialCode);
-    vatSelect.addEventListener('change', syncVatHint);
-    dateIn.addEventListener('change', () => {
-      populateVatOptions(dateIn.value || tx.tx_date);
-    });
-
-    const descIn = document.createElement('input');
-    descIn.type = 'text';
-    descIn.maxLength = 255;
-    descIn.value = `${tx.merchant} – ${tx.description}`.slice(0, 255);
-
-    const receiptCheck = document.createElement('input');
-    receiptCheck.type = 'checkbox';
-    receiptCheck.checked = !tx.receipt_missing;
-    const receiptLbl = document.createElement('label');
-    receiptLbl.className = 'check';
-    const receiptSpan = document.createElement('span');
-    receiptSpan.textContent = 'Kvittering er mottatt og kontrollert';
-    receiptLbl.append(receiptCheck, receiptSpan);
-
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = 'btn btn-primary btn-small';
-    confirmBtn.textContent = 'Bekreft bokføring';
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => host.replaceChildren());
-
-    confirmBtn.addEventListener('click', () => {
-      confirmBtn.disabled = true;
-      clearStatus(txStatus);
-      void bookCardTransaction(company.id, tx.id, {
-        expense_account: accSelect.value,
-        tax_code: vatSelect.value,
-        posting_date: dateIn.value || null,
-        description: descIn.value.trim() || null,
-        receipt_received: receiptCheck.checked,
-      })
-        .then(async (res) => {
-          await refreshAfterWrite(refreshAll, txStatus, `Transaksjonen er bokført som bilag ${res.voucher_no} i journal ${res.journal}.`);
-        })
-        .catch((err: unknown) => {
-          setStatus(txStatus, errMessage(err, 'Kunne ikke bokføre korttransaksjonen.'));
-        })
-        .finally(() => {
-          confirmBtn.disabled = false;
-        });
-    });
-
-    const grid = document.createElement('div');
-    grid.className = 'form-grid';
-    grid.append(
-      buildField('Kostnads-/eiendelskonto', accSelect),
-      buildField('Mva-kode', vatSelect),
-      buildField('Bokføringsdato', dateIn),
-      buildField('Bilagstekst', descIn),
-    );
-    const acts = document.createElement('div');
-    acts.className = 'actions';
-    acts.append(confirmBtn, cancelBtn);
-    panel.append(grid, vatHint, receiptLbl, acts);
-    host.replaceChildren(panel);
-  }
-
-  function openMatchPanel(host: HTMLDivElement, tx: CardTransaction): void {
-    const panel = document.createElement('div');
-    panel.className = 'inline-panel';
-
-    const voucherIn = document.createElement('input');
-    voucherIn.type = 'number';
-    voucherIn.min = '1';
-    voucherIn.placeholder = 'Bilags-ID fra bilagsregisteret';
-
-    const receiptCheck = document.createElement('input');
-    receiptCheck.type = 'checkbox';
-    receiptCheck.checked = true;
-    const receiptLbl = document.createElement('label');
-    receiptLbl.className = 'check';
-    const receiptSpan = document.createElement('span');
-    receiptSpan.textContent = 'Marker kvittering som mottatt';
-    receiptLbl.append(receiptCheck, receiptSpan);
-
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = 'btn btn-primary btn-small';
-    confirmBtn.textContent = 'Match mot bilag';
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => host.replaceChildren());
-
-    confirmBtn.addEventListener('click', () => {
-      const vid = Number(voucherIn.value);
-      if (!Number.isInteger(vid) || vid < 1) {
-        setStatus(txStatus, 'Oppgi en gyldig bilags-ID.');
-        return;
-      }
-      confirmBtn.disabled = true;
-      clearStatus(txStatus);
-      void matchCardTransaction(company.id, tx.id, {
-        voucher_id: vid,
-        receipt_received: receiptCheck.checked,
-      })
-        .then(async () => {
-          await refreshAfterWrite(refreshAll, txStatus, 'Korttransaksjonen er matchet mot eksisterende bilag.');
-        })
-        .catch((err: unknown) => {
-          setStatus(txStatus, errMessage(err, 'Kunne ikke matche mot bilaget.'));
-        })
-        .finally(() => {
-          confirmBtn.disabled = false;
-        });
-    });
-
-    const acts = document.createElement('div');
-    acts.className = 'actions';
-    acts.append(confirmBtn, cancelBtn);
-    panel.append(buildField('Bilags-ID', voucherIn), receiptLbl, acts);
-    host.replaceChildren(panel);
-  }
-
-  function openReversePanel(host: HTMLDivElement, tx: CardTransaction): void {
-    const panel = document.createElement('div');
-    panel.className = 'inline-panel';
-
-    const reasonIn = document.createElement('textarea');
-    reasonIn.rows = 2;
-    reasonIn.maxLength = 4000;
-    reasonIn.placeholder = 'Begrunnelse for reversering (minst 10 tegn, bokføringsforskriften § 5-12)';
-
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = 'btn btn-primary btn-small';
-    confirmBtn.textContent = 'Bekreft reversering';
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => host.replaceChildren());
-
-    confirmBtn.addEventListener('click', () => {
-      const reason = reasonIn.value.trim();
-      if (reason.length < 10) {
-        setStatus(txStatus, 'Begrunnelsen må være minst 10 tegn.');
-        return;
-      }
-      confirmBtn.disabled = true;
-      clearStatus(txStatus);
-      void reverseCardTransaction(company.id, tx.id, reason)
-        .then(async (res) => {
-          await refreshAfterWrite(refreshAll, txStatus, `Bilaget er reversert (${res.voucher_no}) og transaksjonen er tilbake i uavstemt.`);
-        })
-        .catch((err: unknown) => {
-          setStatus(txStatus, errMessage(err, 'Kunne ikke reversere bilaget.'));
-        })
-        .finally(() => {
-          confirmBtn.disabled = false;
-        });
-    });
-
-    const acts = document.createElement('div');
-    acts.className = 'actions';
-    acts.append(confirmBtn, cancelBtn);
-    panel.append(buildField('Begrunnelse for reversering', reasonIn), acts);
-    host.replaceChildren(panel);
-  }
+  const panelDeps = (onBusyChange: (busy: boolean) => void) => ({
+    company,
+    expenseAccounts,
+    mayWrite,
+    txStatus,
+    refreshAll,
+    onBusyChange,
+  });
 
   function renderTransactions(): void {
     const write = mayWrite();
-    const q = filterSearchInput.value.trim().toLowerCase();
-    const visibleTx = q
-      ? txList.filter((tx) =>
-          `${tx.merchant} ${tx.description} ${tx.card_name} ${tx.holder_name} ${tx.amount}`
-            .toLowerCase()
-            .includes(q),
-        )
-      : txList;
+    const visibleTx = filterCardTransactionsLocally(txList, filterSearchInput.value);
     show(el('#no-tx'), visibleTx.length === 0);
 
     el('#tx-list').replaceChildren(
@@ -1153,38 +871,53 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         main.className = 'tx-main';
         const merchant = document.createElement('div');
         merchant.className = 'tx-merchant';
-        merchant.textContent = `${isoDate(tx.tx_date)} · ${tx.merchant}`;
+        const merchantName = document.createElement('span');
+        merchantName.setAttribute('data-no-translate', '');
+        merchantName.textContent = tx.merchant;
+        merchant.append(`${isoDate(tx.tx_date)} · `, merchantName);
+
         const sub = document.createElement('div');
         sub.className = 'tx-sub';
         const fx = formatForeignMeta(tx);
-        sub.textContent = [
-          tx.description !== tx.merchant ? tx.description : '',
-          `${tx.card_name} (${maskCardNumber(tx.last_four)}) – ${tx.holder_name}`,
-          fx ? `Originalbeløp: ${fx}` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ');
+        const subItems: Array<string | HTMLElement> = [];
+        if (tx.description && tx.description !== tx.merchant) {
+          const descSpan = document.createElement('span');
+          descSpan.setAttribute('data-no-translate', '');
+          descSpan.textContent = tx.description;
+          subItems.push(descSpan);
+        }
+        const cardMetaSpan = document.createElement('span');
+        cardMetaSpan.setAttribute('data-no-translate', '');
+        cardMetaSpan.textContent = `${tx.card_name} (${maskCardNumber(tx.last_four)}) – ${tx.holder_name}`;
+        subItems.push(cardMetaSpan);
+        if (fx) {
+          subItems.push(t(`Originalbeløp: ${fx}`, `Original amount: ${fx}`));
+        }
+        subItems.forEach((part, idx) => {
+          if (idx > 0) sub.append(' · ');
+          sub.append(part);
+        });
 
         const badges = document.createElement('div');
         badges.className = 'badges';
         const stBadge = document.createElement('span');
         stBadge.className = 'badge';
         stBadge.dataset.tone = txStatusTone(tx.status);
-        stBadge.textContent = txStatusLabel(tx.status);
+        stBadge.textContent = translateText(txStatusLabel(tx.status));
         badges.append(stBadge);
 
         if (tx.receipt_missing && tx.status !== 'ignorert') {
           const missBadge = document.createElement('span');
           missBadge.className = 'badge';
           missBadge.dataset.tone = 'warn';
-          missBadge.textContent = 'Mangler kvittering';
+          missBadge.textContent = t('Mangler kvittering', 'Missing receipt');
           badges.append(missBadge);
         }
         if (tx.voucher_no) {
           const vLink = document.createElement('a');
           vLink.className = 'badge';
           vLink.href = kortVoucherUrl(tx.voucher_no);
-          vLink.textContent = `Bilag ${tx.voucher_no}`;
+          vLink.textContent = t(`Bilag ${tx.voucher_no}`, `Voucher ${tx.voucher_no}`);
           badges.append(vLink);
         }
         main.append(merchant, sub, badges);
@@ -1202,93 +935,81 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const inlineHost = document.createElement('div');
 
         if (write) {
+          let txActionInFlight = false;
+          const rowBtns: HTMLButtonElement[] = [];
+          const setRowBusy = (busy: boolean): void => {
+            txActionInFlight = busy;
+            for (const b of rowBtns) b.disabled = busy;
+          };
+          const addTxBtn = (label: string, cls: string, onClick: () => void): void => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = cls;
+            btn.textContent = label;
+            rowBtns.push(btn);
+            btn.addEventListener('click', () => {
+              if (!txActionInFlight && mayWrite()) onClick();
+            });
+            actions.append(btn);
+          };
+          const runRowAction = (work: () => Promise<unknown>, fallbackErr: string): void => {
+            setRowBusy(true);
+            void work()
+              .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
+              .catch((err: unknown) => {
+                setRowBusy(false);
+                setStatus(txStatus, errMessage(err, fallbackErr));
+              });
+          };
+
           if (tx.status === 'uavstemt') {
-            const bookBtn = document.createElement('button');
-            bookBtn.type = 'button';
-            bookBtn.className = 'btn btn-primary btn-small';
-            bookBtn.textContent = 'Bokfør';
-            bookBtn.addEventListener('click', () => openBookPanel(inlineHost, tx));
-
-            const matchBtn = document.createElement('button');
-            matchBtn.type = 'button';
-            matchBtn.className = 'btn btn-ghost btn-small';
-            matchBtn.textContent = 'Match bilag';
-            matchBtn.addEventListener('click', () => openMatchPanel(inlineHost, tx));
-
-            const ignBtn = document.createElement('button');
-            ignBtn.type = 'button';
-            ignBtn.className = 'btn btn-ghost btn-small';
-            ignBtn.textContent = 'Ignorer';
-            ignBtn.addEventListener('click', () => {
-              ignBtn.disabled = true;
-              void updateCardTransaction(company.id, tx.id, { ignore: true })
-                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
-                .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke ignorere.')))
-                .finally(() => {
-                  ignBtn.disabled = false;
-                });
-            });
-            actions.append(bookBtn, matchBtn, ignBtn);
+            addTxBtn(t('Bokfør', 'Post'), 'btn btn-primary btn-small', () =>
+              openCardBookPanel(inlineHost, tx, panelDeps(setRowBusy)),
+            );
+            addTxBtn(t('Match bilag', 'Match voucher'), 'btn btn-ghost btn-small', () =>
+              openCardMatchPanel(inlineHost, tx, panelDeps(setRowBusy)),
+            );
+            addTxBtn(t('Ignorer', 'Ignore'), 'btn btn-ghost btn-small', () =>
+              runRowAction(
+                () => updateCardTransaction(company.id, tx.id, { ignore: true }),
+                t('Kunne ikke ignorere.', 'Could not ignore transaction.'),
+              ),
+            );
           } else if (tx.status === 'matchet') {
-            const unmatchBtn = document.createElement('button');
-            unmatchBtn.type = 'button';
-            unmatchBtn.className = 'btn btn-ghost btn-small';
-            unmatchBtn.textContent = 'Avkoble';
-            unmatchBtn.addEventListener('click', () => {
-              unmatchBtn.disabled = true;
-              void unmatchCardTransaction(company.id, tx.id)
-                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
-                .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke avkoble.')))
-                .finally(() => {
-                  unmatchBtn.disabled = false;
-                });
-            });
-            actions.append(unmatchBtn);
+            addTxBtn(t('Avkoble', 'Unmatch'), 'btn btn-ghost btn-small', () =>
+              runRowAction(
+                () => unmatchCardTransaction(company.id, tx.id),
+                t('Kunne ikke avkoble.', 'Could not unmatch transaction.'),
+              ),
+            );
           } else if (tx.status === 'bokfort') {
-            const revBtn = document.createElement('button');
-            revBtn.type = 'button';
-            revBtn.className = 'btn btn-ghost btn-small';
-            revBtn.textContent = 'Reverser';
-            revBtn.addEventListener('click', () => openReversePanel(inlineHost, tx));
-            actions.append(revBtn);
+            addTxBtn(t('Reverser', 'Reverse'), 'btn btn-ghost btn-small', () =>
+              openCardReversePanel(inlineHost, tx, panelDeps(setRowBusy)),
+            );
           } else if (tx.status === 'ignorert') {
-            const reopenBtn = document.createElement('button');
-            reopenBtn.type = 'button';
-            reopenBtn.className = 'btn btn-ghost btn-small';
-            reopenBtn.textContent = 'Gjenåpne';
-            reopenBtn.addEventListener('click', () => {
-              reopenBtn.disabled = true;
-              void updateCardTransaction(company.id, tx.id, { ignore: false })
-                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
-                .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke gjenåpne.')))
-                .finally(() => {
-                  reopenBtn.disabled = false;
-                });
-            });
-            actions.append(reopenBtn);
+            addTxBtn(t('Gjenåpne', 'Reopen'), 'btn btn-ghost btn-small', () =>
+              runRowAction(
+                () => updateCardTransaction(company.id, tx.id, { ignore: false }),
+                t('Kunne ikke gjenåpne.', 'Could not reopen transaction.'),
+              ),
+            );
           }
 
           if (tx.status !== 'ignorert') {
-            const rcptBtn = document.createElement('button');
-            rcptBtn.type = 'button';
-            rcptBtn.className = 'btn btn-ghost btn-small';
-            rcptBtn.textContent = tx.receipt_missing
-              ? 'Marker kvittering mottatt'
-              : 'Marker mangler kvittering';
-            rcptBtn.addEventListener('click', () => {
-              rcptBtn.disabled = true;
-              void updateCardTransaction(company.id, tx.id, {
-                receipt_missing: !tx.receipt_missing,
-              })
-                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
-                .catch((err: unknown) =>
-                  setStatus(txStatus, errMessage(err, 'Kunne ikke oppdatere kvitteringsstatus.')),
-                )
-                .finally(() => {
-                  rcptBtn.disabled = false;
-                });
-            });
-            actions.append(rcptBtn);
+            addTxBtn(
+              tx.receipt_missing
+                ? t('Marker kvittering mottatt', 'Mark receipt received')
+                : t('Marker mangler kvittering', 'Mark missing receipt'),
+              'btn btn-ghost btn-small',
+              () =>
+                runRowAction(
+                  () =>
+                    updateCardTransaction(company.id, tx.id, {
+                      receipt_missing: !tx.receipt_missing,
+                    }),
+                  t('Kunne ikke oppdatere kvitteringsstatus.', 'Could not update receipt status.'),
+                ),
+            );
           }
         }
 
@@ -1301,95 +1022,92 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   // --- Datalasting --------------------------------------------------------------
+  const allSeq = createRequestSequence();
+  const txSeq = createRequestSequence();
 
-  async function refreshTransactions(): Promise<void> {
+  async function refreshTransactions(throwOnError = false): Promise<void> {
     const cardVal = filterCardSelect.value;
-    const res = await listCardTransactions(company.id, {
-      card_id: cardVal ? Number(cardVal) : null,
-      status: activeStatusFilter,
-      mangler_kvittering: filterMissingCheck.checked ? true : null,
-      fra: filterFromInput.value || null,
-      til: filterToInput.value || null,
-    });
-    txList = res.transactions;
-    renderTransactions();
+    await runLatest(
+      txSeq,
+      () =>
+        listCardTransactions(company.id, {
+          card_id: cardVal ? Number(cardVal) : null,
+          status: activeStatusFilter,
+          mangler_kvittering: filterMissingCheck.checked ? true : null,
+          fra: filterFromInput.value || null,
+          til: filterToInput.value || null,
+          limit: 500,
+        }),
+      (res) => {
+        txList = res.transactions;
+        renderTransactions();
+      },
+      (err) => setStatus(txStatus, errMessage(err, t('Kunne ikke hente firmakort og transaksjoner.', 'Could not load corporate cards and transactions.'))),
+      throwOnError,
+    );
   }
 
-  filterFromInput.addEventListener('change', () => {
-    void refreshTransactions();
-  });
-  filterToInput.addEventListener('change', () => {
-    void refreshTransactions();
-  });
-  filterSearchInput.addEventListener('input', () => {
-    renderTransactions();
-  });
+  filterFromInput.addEventListener('change', () => void refreshTransactions());
+  filterToInput.addEventListener('change', () => void refreshTransactions());
+  filterSearchInput.addEventListener('input', () => renderTransactions());
 
   async function refreshAll(): Promise<void> {
+    const ticket = allSeq.next();
     const [sumRes, cardsRes] = await Promise.all([
       getFirmakortSummary(company.id),
       listCorporateCards(company.id),
     ]);
+    if (!allSeq.isCurrent(ticket)) return;
     summaryData = sumRes;
     cardsList = cardsRes.cards;
     renderSummary();
     renderCards();
-    await refreshTransactions();
+    await refreshTransactions(true);
   }
 
   // --- Hendelser ----------------------------------------------------------------
 
-  el('#btn-toggle-new-card').addEventListener('click', () => {
-    show(newCardForm, newCardForm.hidden);
+  function runGuardedForm(btn: HTMLButtonElement, statusEl: HTMLElement, fallbackErr: string, work: () => Promise<void>): void {
+    if (btn.disabled || !mayWrite()) return;
+    btn.disabled = true;
+    void work()
+      .catch((err: unknown) => setStatus(statusEl, errMessage(err, fallbackErr)))
+      .finally(() => {
+        btn.disabled = false;
+      });
+  }
+
+  const setNewCardFormOpen = (open: boolean): void => {
+    show(newCardForm, open);
+    el('#btn-toggle-new-card').setAttribute('aria-expanded', String(open));
     clearStatus(cardFormStatus);
-  });
-  el('#btn-cancel-card').addEventListener('click', () => {
-    show(newCardForm, false);
-    clearStatus(cardFormStatus);
-  });
+  };
+  el('#btn-toggle-new-card').addEventListener('click', () => setNewCardFormOpen(newCardForm.hidden));
+  el('#btn-cancel-card').addEventListener('click', () => setNewCardFormOpen(false));
 
   newCardForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite()) return;
     clearStatus(cardFormStatus);
     const cardName = el<HTMLInputElement>('#c-name').value.trim();
     const lastFour = cleanLastFour(el<HTMLInputElement>('#c-last-four').value);
     const issuer = el<HTMLSelectElement>('#c-issuer').value as CardIssuer;
     const holderName = el<HTMLInputElement>('#c-holder').value.trim();
     const empRaw = el<HTMLSelectElement>('#c-employee').value;
-    const liab = el<HTMLInputElement>('#c-liability').value.trim() || '2385';
-
-    if (!cardName || !holderName) {
-      setStatus(cardFormStatus, 'Fyll ut både kortnavn og kortholder.');
-      return;
-    }
-    if (!lastFour) {
-      setStatus(cardFormStatus, 'Oppgi nøyaktig 4 siffer for siste fire siffer på kortet.');
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#btn-save-card');
-    btn.disabled = true;
-    void createCorporateCard(company.id, {
-      card_name: cardName,
-      last_four: lastFour,
-      issuer,
-      holder_name: holderName,
-      employee_id: empRaw ? Number(empRaw) : null,
-      liability_account: liab,
-    })
-      .then(async () => {
-        newCardForm.reset();
-        el<HTMLInputElement>('#c-liability').value = '2385';
-        show(newCardForm, false);
-        await refreshAfterWrite(refreshAll, pageStatus, `Firmakort «${cardName}» er registrert.`);
-      })
-      .catch((err: unknown) => {
-        setStatus(cardFormStatus, errMessage(err, 'Kunne ikke lagre firmakortet.'));
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
+    const liab = validateLiabilityAccount(el<HTMLInputElement>('#c-liability').value);
+    if (!cardName || !holderName) return setStatus(cardFormStatus, t('Fyll ut både kortnavn og kortholder.', 'Fill in both card name and cardholder.'));
+    if (!lastFour) return setStatus(cardFormStatus, t('Oppgi nøyaktig 4 siffer for siste fire siffer på kortet.', 'Enter exactly 4 digits for the last four digits of the card.'));
+    if (liab === null) return setStatus(cardFormStatus, t('Gjeldskonto for firmakort må være en firesifret gjeldskonto i klasse 2 (for eksempel 2385).', 'Corporate card liability account must be a 4-digit class 2 liability account (for example 2385).'));
+    runGuardedForm(el<HTMLButtonElement>('#btn-save-card'), cardFormStatus, t('Kunne ikke lagre firmakortet.', 'Could not save corporate card.'), async () => {
+      await createCorporateCard(company.id, { card_name: cardName, last_four: lastFour, issuer, holder_name: holderName, employee_id: empRaw ? Number(empRaw) : null, liability_account: liab });
+      newCardForm.reset();
+      el<HTMLInputElement>('#c-liability').value = '2385';
+      setNewCardFormOpen(false);
+      await refreshAfterWrite(refreshAll, pageStatus, t(`Firmakort «${cardName}» er registrert.`, `Corporate card "${cardName}" registered.`));
+    });
   });
 
+  const dropIdleLabel = () => t('Slipp CSV-fil her eller klikk for å velge fil', 'Drop CSV file here or click to choose a file');
   dropZone.addEventListener('click', () => impFileInput.click());
   dropZone.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -1408,77 +1126,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const file = e.dataTransfer?.files?.[0] ?? null;
     if (file) {
       selectedFile = file;
-      dropLabel.textContent = `Valgt fil: ${file.name}`;
+      dropLabel.textContent = t(`Valgt fil: ${file.name}`, `Selected file: ${file.name}`);
     }
   });
   impFileInput.addEventListener('change', () => {
     const file = impFileInput.files?.[0] ?? null;
     selectedFile = file;
-    dropLabel.textContent = file
-      ? `Valgt fil: ${file.name}`
-      : 'Slipp CSV-fil her eller klikk for å velge fil';
+    dropLabel.textContent = file ? t(`Valgt fil: ${file.name}`, `Selected file: ${file.name}`) : dropIdleLabel();
   });
 
   el('#import-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite()) return;
     clearStatus(importStatus);
+    renderMessageList(importWarnings, []);
     const cardId = Number(impCardSelect.value);
-    if (!Number.isInteger(cardId) || cardId < 1) {
-      setStatus(importStatus, 'Velg et firmakort først.');
-      return;
-    }
-    if (!selectedFile) {
-      setStatus(importStatus, 'Velg eller slipp en CSV-fil først.');
-      return;
-    }
+    if (!Number.isInteger(cardId) || cardId < 1) return setStatus(importStatus, t('Velg et firmakort først.', 'Select a corporate card first.'));
+    if (!selectedFile) return setStatus(importStatus, t('Velg eller slipp en CSV-fil først.', 'Choose or drop a CSV file first.'));
+    const fileToImport = selectedFile;
     const invert = el<HTMLInputElement>('#imp-invert').checked;
-    const btn = el<HTMLButtonElement>('#btn-import-csv');
-    btn.disabled = true;
-    void importCorporateCardCsv(company.id, cardId, selectedFile, invert)
-      .then(async (res) => {
-        selectedFile = null;
-        impFileInput.value = '';
-        dropLabel.textContent = 'Slipp CSV-fil her eller klikk for å velge fil';
-        await refreshAfterWrite(refreshAll, importStatus, `Importerte ${res.imported_count} nye transaksjoner (${res.skipped_duplicates} duplikater hoppet over, gjenkjent som ${issuerLabel(res.detected_issuer)}).`);
-      })
-      .catch((err: unknown) => {
-        setStatus(importStatus, errMessage(err, 'Kunne ikke importere CSV-filen.'));
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
+    runGuardedForm(el<HTMLButtonElement>('#btn-import-csv'), importStatus, t('Kunne ikke importere CSV-filen.', 'Could not import the CSV file.'), async () => {
+      const res = await importCorporateCardCsv(company.id, cardId, fileToImport, invert);
+      selectedFile = null;
+      impFileInput.value = '';
+      dropLabel.textContent = dropIdleLabel();
+      renderMessageList(importWarnings, res.warnings);
+      const detIssuer = translateText(issuerLabel(res.detected_issuer));
+      await refreshAfterWrite(refreshAll, importStatus, t(`Importerte ${res.imported_count} nye transaksjoner (${res.skipped_duplicates} duplikater hoppet over, gjenkjent som ${detIssuer}).`, `Imported ${res.imported_count} new transactions (${res.skipped_duplicates} duplicates skipped, detected as ${detIssuer}).`));
+    });
   });
 
   el('#settle-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite()) return;
     clearStatus(settleStatus);
-    const cardId = Number(settleCardSelect.value);
-    const settleDate = el<HTMLInputElement>('#settle-date').value;
-    const amt = normaliseAmount(el<HTMLInputElement>('#settle-amount').value, 2);
-    const desc = el<HTMLInputElement>('#settle-desc').value.trim() || null;
-
-    if (!Number.isInteger(cardId) || cardId < 1 || !settleDate || amt === null || Number(amt) <= 0) {
-      setStatus(settleStatus, 'Oppgi firmakort, oppgjørsdato og et gyldig beløp over 0 kr.');
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#btn-settle-card');
-    btn.disabled = true;
-    void settleCorporateCard(company.id, cardId, {
-      amount: amt,
-      settlement_date: settleDate,
-      description: desc,
-    })
-      .then(async (res) => {
-        el<HTMLInputElement>('#settle-amount').value = '';
-        el<HTMLInputElement>('#settle-desc').value = '';
-        await refreshAfterWrite(refreshAll, settleStatus, `Kortoppgjør bokført som bilag ${res.voucher_no} (Debet ${res.liability_account} / Kredit ${res.bank_account}). Gjenstående kortgjeld: ${kroner(res.remaining_liability_balance)}.`);
-      })
-      .catch((err: unknown) => {
-        setStatus(settleStatus, errMessage(err, 'Kunne ikke bokføre kortoppgjøret.'));
-      })
-      .finally(() => {
-        btn.disabled = false;
+    const parsed = validateCardSettlementDraft({
+      cardIdRaw: settleCardSelect.value,
+      settlementDate: el<HTMLInputElement>('#settle-date').value,
+      amountRaw: el<HTMLInputElement>('#settle-amount').value,
+      descriptionRaw: el<HTMLInputElement>('#settle-desc').value,
+    });
+    if (!parsed.ok) return setStatus(settleStatus, parsed.error);
+    runGuardedForm(el<HTMLButtonElement>('#btn-settle-card'), settleStatus, t('Kunne ikke bokføre kortoppgjøret.', 'Could not post card settlement.'), async () => {
+      const res = await settleCorporateCard(company.id, parsed.value.cardId, {
+        amount: parsed.value.amount,
+        settlement_date: parsed.value.settlement_date,
+        description: parsed.value.description,
       });
+      el<HTMLInputElement>('#settle-amount').value = '';
+      el<HTMLInputElement>('#settle-desc').value = '';
+      await refreshAfterWrite(refreshAll, settleStatus, t(`Kortoppgjør bokført som bilag ${res.voucher_no} (Debet ${res.liability_account} / Kredit ${res.bank_account}). Gjenstående kortgjeld: ${kroner(res.remaining_liability_balance)}.`, `Card settlement posted as voucher ${res.voucher_no} (Debit ${res.liability_account} / Credit ${res.bank_account}). Remaining card liability: ${kroner(res.remaining_liability_balance)}.`));
+    });
   });
 
   filterCardSelect.addEventListener('change', () => {
@@ -1506,40 +1204,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       redirectToLogin();
       return;
     }
-    const companies = await loadCompanies();
-    const active = currentCompany(companies);
-    if (active === undefined) {
-      show(el('#loading'), false);
-      setStatus(pageStatus, 'Opprett et selskap før du bruker firmakort og kortavstemming.');
-      return;
-    }
-    company = active;
-    el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-    el<HTMLInputElement>('#settle-date').value = todayIso();
-
     try {
+      const companies = await loadCompanies();
+      const active = currentCompany(companies);
+      if (active === undefined) {
+        setStatus(pageStatus, t('Opprett et selskap før du bruker firmakort og kortavstemming.', 'Create a company before using corporate cards and card reconciliation.'));
+        return;
+      }
+      company = active;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+      const today = osloToday();
+      el<HTMLInputElement>('#settle-date').value = today;
+
       const [empRes, chartRes] = await Promise.all([
-        listEmployees(company.id, false).catch(() => [] as Employee[]),
-        getKontoplan(company.id, new Date().getFullYear()).catch(() => null),
+        mayWrite() ? listEmployees(company.id, false).catch(() => [] as Employee[]) : Promise.resolve<Employee[]>([]),
+        mayWrite() ? getKontoplan(company.id, Number(today.slice(0, 4))).catch(() => null) : Promise.resolve(null),
       ]);
       employeesList = empRes;
       if (chartRes) {
-        expenseAccounts = chartRes.accounts.filter(
-          (a) =>
-            a.is_active &&
-            (a.account_type === 'kostnad' || a.account_type === 'eiendel') &&
-            a.number !== '2710' &&
-            !a.number.startsWith('83') &&
-            !a.number.startsWith('88') &&
-            !a.number.startsWith('89'),
-        );
+        expenseAccounts = filterBookableCardExpenseAccounts(chartRes.accounts);
       }
 
-      if (employeesList.length > 0) {
+      if (mayWrite() && employeesList.length > 0) {
         const empSelect = el<HTMLSelectElement>('#c-employee');
         const noneOpt = document.createElement('option');
         noneOpt.value = '';
-        noneOpt.textContent = 'Ingen ansatt valgt';
+        noneOpt.textContent = t('Ingen ansatt valgt', 'No employee selected');
         empSelect.replaceChildren(
           noneOpt,
           ...employeesList.map((emp) => {
@@ -1559,7 +1249,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       await refreshAll();
       show(el('#firmakort-body'), true);
     } catch (error: unknown) {
-      setStatus(pageStatus, errMessage(error, 'Kunne ikke hente firmakort og transaksjoner.'));
+      setStatus(pageStatus, errMessage(error, t('Kunne ikke hente firmakort og transaksjoner.', 'Could not load corporate cards and transactions.')));
     } finally {
       show(el('#loading'), false);
     }

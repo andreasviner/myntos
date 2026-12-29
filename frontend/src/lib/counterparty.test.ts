@@ -57,8 +57,10 @@ describe('partiesMatching', () => {
     expect(partiesMatching('', REGISTER)).toHaveLength(REGISTER.length);
   });
 
-  it('matches anywhere in the name, and on the party number', () => {
+  it('matches anywhere in the name, and on the party number (case-insensitively)', () => {
     expect(partiesMatching('norge', REGISTER).map((p) => p.id)).toEqual([1]);
     expect(partiesMatching('10004', REGISTER).map((p) => p.id)).toEqual([4]);
+    const alpha = { ...party(5, 'Alpha AS'), party_id: 'K-100' };
+    expect(partiesMatching('k-100', [alpha]).map((p) => p.id)).toEqual([5]);
   });
 });

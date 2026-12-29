@@ -50,6 +50,7 @@ under ``/api/v1/drift`` and nowhere else. Those routes read no session and no
 agent key, so neither can open them.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -166,12 +167,19 @@ from myntos.core.mail import Mailer, build_mailer
 from myntos.core.security import origin_allowed_for_path
 from myntos.db.session import get_session
 from myntos.domain.identity import service
-from myntos.domain.identity.errors import MissingScopeError, NotForAgentKeysError
+from myntos.domain.identity.errors import (
+    AgentKeyStoppedError,
+    IntegrationKeyStoppedError,
+    InvalidAgentTokenError,
+    MissingScopeError,
+    NotForAgentKeysError,
+)
 from myntos.domain.identity.models import (
     AgentKey,
     AgentKeyScope,
     CompanyMembership,
     OrganizationMembership,
+    OrganizationRole,
     User,
     UserSession,
 )
@@ -317,6 +325,11 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
         if replay.scope is not None and needed.value != replay.scope:
             raise NotForAgentKeysError("godkjenningen gjelder ikke denne tilgangen")
         access = await agent_keys.resolve_key_for_replay(db, replay.key_id)
+        if not access.user.is_active or access.user.deleted_at is not None:
+            raise AgentKeyStoppedError(
+                "personen bak nøkkelen har ikke lenger tilgang til nøkler i regnskapet"
+            )
+        set_language_from_user(access.user.preferred_language)
         if access.key.company_id != replay.company_id:
             raise NotForAgentKeysError("godkjenningen gjelder ikke dette selskapet")
         path_company_id = request.path_params.get("company_id")
@@ -328,15 +341,30 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
     token = _bearer_token(request)
     if token is not None and integration_keys.is_integration_key(token):
         access = await integration_keys.resolve_integration_key(db, token, record_use=False)
+        if not access.user.is_active or access.user.deleted_at is not None:
+            raise IntegrationKeyStoppedError(
+                "eieren som laget integrasjonsnøkkelen er ikke lenger eier av selskapet, så "
+                "nøkkelen virker ikke. En eier må lage en ny under Innstillinger for selskapet → "
+                "Integrasjoner."
+            )
+        set_language_from_user(access.user.preferred_language)
         await _admit_integration_key(request, db, post, access)
-        agent_keys.note_use(access.key, None, utc_now())
+        if agent_keys.note_use(access.key, None, utc_now()):
+            await db.commit()
         db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
         return Caller(session=None, key=access)
 
     if token is not None and agent_keys.is_agent_credential(token):
         access = await agent_keys.resolve_access_token(db, token, record_use=False)
+        if not access.user.is_active or access.user.deleted_at is not None:
+            raise InvalidAgentTokenError(
+                "tilgangsnøkkelen er ukjent eller utløpt. Forny den med fornyelsesnøkkelen "
+                "(POST /api/v1/agent/token, grant_type «refresh_token») og prøv igjen."
+            )
+        set_language_from_user(access.user.preferred_language)
         await _admit_key(request, db, post, access)
-        agent_keys.note_use(access.key, None, utc_now())
+        if agent_keys.note_use(access.key, None, utc_now()):
+            await db.commit()
         # For the voucher stamp: see myntos.auth.agent_keys._stamp_vouchers.
         db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
         return Caller(session=None, key=access)
@@ -355,8 +383,9 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
     if session is None:
         raise _unauthenticated()
     user = await db.get(User, session.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.deleted_at is not None:
         raise _unauthenticated()
+    set_language_from_user(user.preferred_language)
     raw_company = request.path_params.get("company_id")
     company_scope = 0
     if isinstance(raw_company, int):
@@ -369,24 +398,47 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
         if parsed_company > 0:
             company_scope = parsed_company
 
-    has_idempotency_key = request.headers.get("idempotency-key") is not None
-    if has_idempotency_key and company_scope > 0 and "/companies/slettede/" not in request.url.path:
-        # Verify active membership, non-closed company, and mandatory 2FA BEFORE
-        # idempotency replay so removed members, non-2FA members, or closed
-        # companies can never replay cached 2xx bodies.
-        company, membership = await ledger_service.get_company_for_user(
-            db, company_id=company_scope, user_id=session.user_id
-        )
-        await _enforce_company_access_gates(
-            request,
-            db,
-            post,
-            company=company,
-            membership=membership,
-            user=user,
-            session=session,
-        )
-    elif has_idempotency_key and "organization_id" in request.path_params:
+    canonical_path = re.sub(r"/+", "/", request.url.path)
+    has_write_idempotency = (
+        request.headers.get("idempotency-key") is not None
+        and request.method.upper() in idempotency.WRITE_METHODS
+    )
+    if has_write_idempotency and company_scope > 0:
+        if canonical_path.startswith("/api/v1/companies/slettede/"):
+            # Verify owner access (whether still closed or already reopened on a
+            # legitimate idempotent retry) and mandatory 2FA BEFORE replaying a
+            # cached 200 CompanyResponse from ``gjenapne``.
+            from myntos.auth import passkeys as passkey_auth
+            from myntos.domain.identity import closure
+
+            try:
+                company, _ = await closure.get_closed(
+                    db, company_id=company_scope, user_id=session.user_id
+                )
+            except CompanyNotFoundError:
+                company, membership = await ledger_service.get_company_for_user(
+                    db, company_id=company_scope, user_id=session.user_id
+                )
+                if membership.role is not OrganizationRole.OWNER:
+                    raise CompanyNotFoundError("finner ikke selskapet") from None
+            await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
+        else:
+            # Verify active membership, non-closed company, and mandatory 2FA BEFORE
+            # idempotency replay so removed members, non-2FA members, or closed
+            # companies can never replay cached 2xx bodies.
+            company, membership = await ledger_service.get_company_for_user(
+                db, company_id=company_scope, user_id=session.user_id
+            )
+            await _enforce_company_access_gates(
+                request,
+                db,
+                post,
+                company=company,
+                membership=membership,
+                user=user,
+                session=session,
+            )
+    elif has_write_idempotency and "organization_id" in request.path_params:
         raw_org = request.path_params.get("organization_id")
         org_id = 0
         if isinstance(raw_org, int):
@@ -457,7 +509,7 @@ async def get_current_user(caller: CurrentCaller, db: DbSession) -> User:
         return caller.key.user
     assert caller.session is not None  # noqa: S101 - Caller holds exactly one
     user = caller.user or await db.get(User, caller.session.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.deleted_at is not None:
         raise _unauthenticated()
     set_language_from_user(user.preferred_language)
     return user
@@ -501,7 +553,7 @@ async def get_optional_user(session: OptionalSession, db: DbSession) -> User | N
     if session is None:
         return None
     user = await db.get(User, session.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.deleted_at is not None:
         return None
     return user
 

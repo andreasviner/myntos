@@ -97,6 +97,9 @@ async def due_for_spam_purge(
     return found is not None
 
 
+_PURGE_BATCH_SIZE = 500
+
+
 async def purge_expired_spam(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -106,56 +109,64 @@ async def purge_expired_spam(
 ) -> int:
     """Delete quarantined spam rows (and their rendered PDFs) past their 30-day retention."""
     moment = now or utc_now()
-    rows = list(
-        (
-            await db.execute(
-                select(
-                    IncomingMailDocument.id,
-                    IncomingMailDocument.storage_key,
-                    IncomingMailDocument.raw_eml_storage_key,
+    total_purged = 0
+    all_keys: list[str] = []
+    while True:
+        rows = list(
+            (
+                await db.execute(
+                    select(
+                        IncomingMailDocument.id,
+                        IncomingMailDocument.storage_key,
+                        IncomingMailDocument.raw_eml_storage_key,
+                    )
+                    .where(_expired_spam_filter(now=moment, retention_days=retention_days))
+                    .order_by(IncomingMailDocument.id.asc())
+                    .limit(_PURGE_BATCH_SIZE)
+                    .with_for_update(skip_locked=True)
                 )
-                .where(_expired_spam_filter(now=moment, retention_days=retention_days))
-                .with_for_update(skip_locked=True)
-            )
-        ).all()
-    )
-    if not rows:
-        return 0
-
-    purged_ids: list[int] = []
-    for doc_id, storage_key, raw_eml_key in rows:
-        failed = False
-        for key in (storage_key, raw_eml_key):
-            if not key:
-                continue
-            try:
-                await storage.delete(key)
-            except ObjectNotFoundError:
-                pass
-            except Exception:
-                # Leave the DB row intact so tomorrow's sweep retries deleting the blob.
-                logger.warning(
-                    "Could not delete expired Mottatt spam blob for document %s",
-                    doc_id,
-                    exc_info=True,
-                )
-                failed = True
-                break
-        if not failed:
-            purged_ids.append(int(doc_id))
-
-    if not purged_ids:
-        return 0
-
-    await db.execute(
-        delete(IncomingMailDocument).where(
-            IncomingMailDocument.id.in_(purged_ids),
-            IncomingMailDocument.status == MailDocumentStatus.SPAM,
-            IncomingMailDocument.voucher_id.is_(None),
+            ).all()
         )
-    )
+        if not rows:
+            break
+
+        purged_ids = [int(doc_id) for doc_id, _, _ in rows]
+        all_keys.extend(
+            key for _, storage_key, raw_eml_key in rows for key in (storage_key, raw_eml_key) if key
+        )
+        await db.execute(
+            delete(IncomingMailDocument).where(
+                IncomingMailDocument.id.in_(purged_ids),
+                IncomingMailDocument.status == MailDocumentStatus.SPAM,
+                IncomingMailDocument.voucher_id.is_(None),
+            )
+        )
+        total_purged += len(purged_ids)
+        if len(rows) < _PURGE_BATCH_SIZE:
+            break
+
+    if total_purged == 0:
+        return 0
     await db.flush()
-    return len(purged_ids)
+
+    keys_to_delete = tuple(all_keys)
+    if keys_to_delete:
+        from myntos.domain.identity import pitr_ledger
+
+        async def _delete_expired_blobs() -> None:
+            for key in keys_to_delete:
+                try:
+                    await storage.delete(key)
+                except ObjectNotFoundError:
+                    pass
+                except Exception:
+                    logger.warning(
+                        "Could not delete expired Mottatt spam blob after commit",
+                        exc_info=True,
+                    )
+
+        pitr_ledger.schedule_post_commit(db, _delete_expired_blobs)
+    return total_purged
 
 
 def _has_verified_sender_auth(doc: IncomingMailDocument) -> bool:
@@ -188,8 +199,9 @@ async def rescue_spam_documents_matching_rule(
                 IncomingMailDocument.company_id == company_id,
                 IncomingMailDocument.status == MailDocumentStatus.SPAM,
             )
-            .order_by(IncomingMailDocument.received_at.asc(), IncomingMailDocument.id.asc())
+            .order_by(IncomingMailDocument.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     rescued: list[IncomingMailDocument] = []
@@ -307,30 +319,10 @@ async def enforce_spam_ring_buffer(
     if not rows:
         return 0
 
-    evicted_ids: list[int] = []
-    for doc_id, storage_key, raw_eml_key in rows:
-        failed = False
-        for key in (storage_key, raw_eml_key):
-            if not key:
-                continue
-            try:
-                await storage.delete(key)
-            except ObjectNotFoundError:
-                pass
-            except Exception:
-                logger.warning(
-                    "Could not delete evicted Mottatt spam blob for document %s",
-                    doc_id,
-                    exc_info=True,
-                )
-                failed = True
-                break
-        if not failed:
-            evicted_ids.append(int(doc_id))
-
-    if not evicted_ids:
-        return 0
-
+    evicted_ids = [int(doc_id) for doc_id, _, _ in rows]
+    keys_to_delete = tuple(
+        key for _, storage_key, raw_eml_key in rows for key in (storage_key, raw_eml_key) if key
+    )
     await db.execute(
         delete(IncomingMailDocument).where(
             IncomingMailDocument.id.in_(evicted_ids),
@@ -340,6 +332,23 @@ async def enforce_spam_ring_buffer(
         )
     )
     await db.flush()
+
+    if keys_to_delete:
+        from myntos.domain.identity import pitr_ledger
+
+        async def _delete_evicted_blobs() -> None:
+            for key in keys_to_delete:
+                try:
+                    await storage.delete(key)
+                except ObjectNotFoundError:
+                    pass
+                except Exception:
+                    logger.warning(
+                        "Could not delete evicted Mottatt spam blob after commit",
+                        exc_info=True,
+                    )
+
+        pitr_ledger.schedule_post_commit(db, _delete_evicted_blobs)
     return len(evicted_ids)
 
 
@@ -427,10 +436,17 @@ async def count_recent_unknown_attachment_emails(
     allowed_rules: Sequence[str],
     since: datetime,
 ) -> int:
-    """Count distinct non-spam emails with attachments from unknown senders in the last hour."""
+    """Count distinct non-spam emails with attachments from unconfirmed senders in the last hour."""
     rows = (
         await db.execute(
-            select(IncomingMailDocument.message_id, IncomingMailDocument.sender_email).where(
+            select(
+                IncomingMailDocument.message_id,
+                IncomingMailDocument.sender_email,
+                IncomingMailDocument.envelope_from,
+                IncomingMailDocument.spf_result,
+                IncomingMailDocument.dkim_result,
+                IncomingMailDocument.dmarc_result,
+            ).where(
                 IncomingMailDocument.company_id == company_id,
                 IncomingMailDocument.source_kind == MailDocumentSource.EPOST.value,
                 IncomingMailDocument.rendered_from_body.is_(False),
@@ -440,9 +456,17 @@ async def count_recent_unknown_attachment_emails(
         )
     ).all()
     seen: set[str] = set()
-    for message_id, sender_email in rows:
+    for message_id, sender_email, envelope_from, spf_res, dkim_res, dmarc_res in rows:
         low = (sender_email or "").strip().lower()
-        if low in known_members or address_rules.sender_matches_allowlist(low, allowed_rules):
+        if (
+            low in known_members or address_rules.sender_matches_allowlist(low, allowed_rules)
+        ) and has_positive_sender_auth(
+            sender_email=low,
+            envelope_from=envelope_from or "",
+            spf_result=spf_res,
+            dkim_result=dkim_res,
+            dmarc_result=dmarc_res,
+        ):
             continue
         if message_id:
             seen.add(str(message_id))
@@ -457,10 +481,17 @@ async def sum_recent_unknown_attachment_bytes(
     allowed_rules: Sequence[str],
     since: datetime,
 ) -> int:
-    """Total bytes of non-spam email binary attachments from unknown senders in the last hour."""
+    """Total bytes of non-spam attachments from unconfirmed senders in the last hour."""
     rows = (
         await db.execute(
-            select(IncomingMailDocument.sender_email, IncomingMailDocument.byte_size).where(
+            select(
+                IncomingMailDocument.sender_email,
+                IncomingMailDocument.envelope_from,
+                IncomingMailDocument.spf_result,
+                IncomingMailDocument.dkim_result,
+                IncomingMailDocument.dmarc_result,
+                IncomingMailDocument.byte_size,
+            ).where(
                 IncomingMailDocument.company_id == company_id,
                 IncomingMailDocument.source_kind == MailDocumentSource.EPOST.value,
                 IncomingMailDocument.rendered_from_body.is_(False),
@@ -470,9 +501,17 @@ async def sum_recent_unknown_attachment_bytes(
         )
     ).all()
     total = 0
-    for sender_email, byte_size in rows:
+    for sender_email, envelope_from, spf_res, dkim_res, dmarc_res, byte_size in rows:
         low = (sender_email or "").strip().lower()
-        if low in known_members or address_rules.sender_matches_allowlist(low, allowed_rules):
+        if (
+            low in known_members or address_rules.sender_matches_allowlist(low, allowed_rules)
+        ) and has_positive_sender_auth(
+            sender_email=low,
+            envelope_from=envelope_from or "",
+            spf_result=spf_res,
+            dkim_result=dkim_res,
+            dmarc_result=dmarc_res,
+        ):
             continue
         total += int(byte_size or 0)
     return total

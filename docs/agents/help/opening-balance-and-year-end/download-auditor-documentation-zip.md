@@ -22,15 +22,17 @@ cryptographic `manifest.json` with SHA-256 checksums for every file.
 
 ## Before they start
 
-- Anyone with access to the company, including users invited with the «Revisor»
-  or «Leser» role, can run reconciliation and download the ZIP package.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can run reconciliation and
+  download the ZIP package.
 - Make sure bank statements (`camt.053` on `/bank/`), open invoices, VAT
   returns, and A-meldinger are up to date through your cutoff date before
   exporting.
 
 ## Steps
 
-1. Open `https://myntos.no/avstemming/` from the company menu or «Mer».
+1. Open «Mer» in the top menu → «Avstemming»
+   (`https://myntos.no/avstemming/`).
 2. Choose «Regnskapsår» and set «Avstemmingsdato (til og med)» (typically
    `31.12` for year-end audits).
 3. Optionally tick «Hent åpne krav fra Skatteetaten (krever systembruker)» if

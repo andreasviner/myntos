@@ -27,20 +27,26 @@ import {
   stateLabel,
   type Mode,
 } from './agentkeys';
+import { createRequestSequence, refreshFailedNotice } from './async_guards';
 import { el, setStatus, show } from './dom';
 import { isoDate, orgnummer } from './format';
 import { t } from './i18n';
 import { roleLabel } from './klienter';
 import { lagMerke } from './klienter_merker';
 import {
+  batchCreateKeysButtonLabel,
   clientKeyEligibility,
   filterClientApiKeyRows,
+  formatClientApiKeysSummary,
+  formatConnectionExchangeExample,
   formatConnectionKeysJson,
+  formatStoppedKeysMessage,
   incompatibleScopeClients,
   liveKeysFor,
   sharedStoppableKeyGroups,
   type ClientKeyFilter,
 } from './klienter_nokler';
+import { redirectToLogin } from './session';
 
 export interface ClientApiKeysUiDeps {
   openClient: (companyId: number, path: string) => Promise<void>;
@@ -104,6 +110,24 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
   const selectedIds = new Set<number>();
   let pendingStop: PendingStopAction | null = null;
   let lastIssued: BatchIssuedClientKey[] = [];
+  let pendingJsonBlobUrl: string | null = null;
+  let creatingKeys = false;
+  const overviewSeq = createRequestSequence();
+
+  function revokePendingJsonBlob(): void {
+    if (pendingJsonBlobUrl !== null) {
+      URL.revokeObjectURL(pendingJsonBlobUrl);
+      pendingJsonBlobUrl = null;
+    }
+  }
+
+  function clearDialogSecrets(): void {
+    lastIssued = [];
+    revokePendingJsonBlob();
+    utstedtListe.replaceChildren();
+    eksempelKode.textContent = '';
+    setStatus(dialogStatus, '');
+  }
 
   function selectedRows(): ClientApiKeysRow[] {
     if (overview === null) return [];
@@ -134,36 +158,12 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
   function updateBatchButton(): void {
     const count = selectedIds.size;
     opprettKnapp.disabled = count === 0;
-    opprettKnapp.textContent =
-      count === 0
-        ? t('Opprett nøkler for valgte', 'Create keys for selected')
-        : count === 1
-          ? t('Opprett nøkkel for 1 valgt', 'Create key for 1 selected')
-          : t(`Opprett nøkler for ${count} valgte`, `Create keys for ${count} selected`);
+    opprettKnapp.textContent = batchCreateKeysButtonLabel(count);
   }
 
   function renderSummary(): void {
-    if (overview === null) {
-      oppsummering.textContent = '';
-      return;
-    }
-    const s = overview.summary;
-    const parts = [
-      t(
-        `${s.access_enabled_clients} av ${s.total_clients} med nøkler på`,
-        `${s.access_enabled_clients} of ${s.total_clients} enabled`,
-      ),
-      t(`${s.active_keys_count} aktive`, `${s.active_keys_count} active`),
-    ];
-    if (s.waiting_keys_count > 0) {
-      parts.push(t(`${s.waiting_keys_count} venter`, `${s.waiting_keys_count} waiting`));
-    }
-    if (s.expiring_soon_keys_count > 0) {
-      parts.push(
-        t(`${s.expiring_soon_keys_count} utløper snart`, `${s.expiring_soon_keys_count} expiring soon`),
-      );
-    }
-    oppsummering.textContent = parts.join(' · ');
+    oppsummering.textContent =
+      overview === null ? '' : formatClientApiKeysSummary(overview.summary);
   }
 
   function renderSharedStopBar(): void {
@@ -222,6 +222,7 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
     top.className = 'klient-nokkel-topp';
     const nameEl = document.createElement('span');
     nameEl.className = 'klient-nokkel-navn';
+    nameEl.setAttribute('data-no-translate', '');
     nameEl.textContent = key.name;
     top.append(nameEl);
 
@@ -345,6 +346,7 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       const tdCompany = document.createElement('td');
       const nameEl = document.createElement('span');
       nameEl.className = 'klient-navn';
+      nameEl.setAttribute('data-no-translate', '');
       nameEl.textContent = row.name;
       const meta = document.createElement('div');
       meta.className = 'klient-meta';
@@ -440,16 +442,18 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
     updateBatchButton();
   }
 
-  async function refreshOverview(): Promise<void> {
+  async function refreshOverview(): Promise<boolean> {
+    const ticket = overviewSeq.next();
     clearStopConfirmation();
     setStatus(statusEl, '');
     show(laster, true);
-    show(arbeidsflate, false);
+    if (!loadedOnce) show(arbeidsflate, false);
     oppdaterBtn.disabled = true;
     try {
-      overview = await getClientApiKeysOverview();
+      const next = await getClientApiKeysOverview();
+      if (!overviewSeq.isCurrent(ticket)) return false;
+      overview = next;
       loadedOnce = true;
-      // Drop selections that are no longer selectable.
       for (const cid of Array.from(selectedIds)) {
         const found = overview.clients.find((c) => c.company_id === cid);
         if (found === undefined || !clientKeyEligibility(found, overview.is_bankid_account).selectable) {
@@ -461,19 +465,25 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       renderSharedStopBar();
       renderTable();
       show(arbeidsflate, true);
+      return true;
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return false;
+      }
+      if (!overviewSeq.isCurrent(ticket)) return false;
       setStatus(
         statusEl,
         error instanceof ApiError
           ? error.message
-          : t(
-              'Klarte ikke å hente API-nøkler for klientene akkurat nå.',
-              'Could not load API keys across clients right now.',
-            ),
+          : t('Klarte ikke å hente API-nøkler for klientene akkurat nå.', 'Could not load API keys across clients right now.'),
       );
+      return false;
     } finally {
-      show(laster, false);
-      oppdaterBtn.disabled = false;
+      if (overviewSeq.isCurrent(ticket)) {
+        show(laster, false);
+        oppdaterBtn.disabled = false;
+      }
     }
   }
 
@@ -531,6 +541,7 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
         ? t('1 selskap valgt', '1 company selected')
         : t(`${rows.length} selskaper valgt`, `${rows.length} companies selected`);
     const preview = rows.slice(0, 6).map((r) => r.name).join(', ');
+    valgteNavn.setAttribute('data-no-translate', '');
     valgteNavn.textContent =
       rows.length > 6
         ? t(`${preview} (+${rows.length - 6} til)`, `${preview} (+${rows.length - 6} more)`)
@@ -570,12 +581,14 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       info.className = 'klient-nokkel-info';
       const title = document.createElement('span');
       title.className = 'klient-nokkel-navn';
+      title.setAttribute('data-no-translate', '');
       title.textContent =
         item.orgnr !== null
           ? `${item.company_name} (${orgnummer(item.orgnr)})`
           : item.company_name;
       const code = document.createElement('code');
       code.className = 'klient-nokler-utstedt-kode';
+      code.setAttribute('data-no-translate', '');
       code.textContent = item.connection_key;
       info.append(title, code);
 
@@ -585,6 +598,7 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       copyOne.textContent = t('Kopier', 'Copy');
       copyOne.addEventListener('click', async () => {
         try {
+          if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
           await navigator.clipboard.writeText(item.connection_key);
           copyOne.textContent = t('Kopiert', 'Copied');
         } catch {
@@ -599,15 +613,12 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       utstedtListe.append(li);
     }
 
-    const base = API_BASE_URL.replace(/\/+$/, '');
-    eksempelKode.textContent =
-      `# Bytt inn hver myntos_ck_-nøkkel en gang og lagre refresh_token per company_id\n` +
-      `curl -s -X POST "${base}/api/v1/agent/token" \\\n` +
-      `  -H "Content-Type: application/json" \\\n` +
-      `  -d '{"grant_type":"connection_key","connection_key":"myntos_ck_..."}'`;
-
+    eksempelKode.textContent = formatConnectionExchangeExample(
+      API_BASE_URL || window.location.origin,
+    );
     show(skjema, false);
     show(resultatBoks, true);
+    if (!dialog.open && dialog.isConnected) dialog.showModal();
   }
 
   // --- Event listeners -------------------------------------------------------
@@ -648,26 +659,21 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
     if (pendingStop === null) return;
     const refs = pendingStop.refs;
     bekreftStoppJa.disabled = true;
+    bekreftStoppNei.disabled = true;
+    bekreftStoppJa.textContent = t('Stopper …', 'Stopping …');
     try {
       const res = await batchStopClientApiKeys(refs);
       clearStopConfirmation();
-      await refreshOverview();
-      setStatus(
-        statusEl,
-        res.stopped_count === 1
-          ? t('1 nøkkel ble stoppet.', '1 key was stopped.')
-          : t(`${res.stopped_count} nøkler ble stoppet.`, `${res.stopped_count} keys were stopped.`),
-        'ok',
-      );
+      const msg = formatStoppedKeysMessage(res.stopped_count);
+      const refreshed = await refreshOverview();
+      setStatus(statusEl, refreshed ? msg : refreshFailedNotice(msg), 'ok');
     } catch (error: unknown) {
-      setStatus(
-        statusEl,
-        error instanceof ApiError
-          ? error.message
-          : t('Klarte ikke å stoppe nøklene. Prøv igjen.', 'Could not stop the keys. Try again.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      setStatus(statusEl, error instanceof ApiError ? error.message : t('Klarte ikke å stoppe nøklene. Prøv igjen.', 'Could not stop the keys. Try again.'));
     } finally {
       bekreftStoppJa.disabled = false;
+      bekreftStoppNei.disabled = false;
+      bekreftStoppJa.textContent = t('Bekreft stopp', 'Confirm stop');
     }
   });
 
@@ -684,6 +690,7 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
 
   skjema.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (creatingKeys) return;
     const rows = selectedRows();
     const keyName = navnInput.value.trim();
     if (!keyName) {
@@ -705,6 +712,7 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       return;
     }
 
+    creatingKeys = true;
     sendKnapp.disabled = true;
     sendKnapp.textContent = t('Oppretter nøkler …', 'Creating keys …');
     setStatus(dialogStatus, '');
@@ -720,13 +728,10 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
       renderIssuedResult(res.issued);
       void refreshOverview();
     } catch (error: unknown) {
-      setStatus(
-        dialogStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Klarte ikke å opprette nøklene. Prøv igjen.', 'Could not create the keys. Try again.'),
-      );
+      if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+      setStatus(dialogStatus, error instanceof ApiError ? error.message : t('Klarte ikke å opprette nøklene. Prøv igjen.', 'Could not create the keys. Try again.'));
     } finally {
+      creatingKeys = false;
       sendKnapp.textContent = t('Opprett nøkler', 'Create keys');
       updateDialogValidation();
     }
@@ -735,7 +740,10 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
   kopierJsonBtn.addEventListener('click', async () => {
     if (lastIssued.length === 0) return;
     try {
-      await navigator.clipboard.writeText(formatConnectionKeysJson(lastIssued, API_BASE_URL));
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(
+        formatConnectionKeysJson(lastIssued, API_BASE_URL || window.location.origin),
+      );
       setStatus(
         dialogStatus,
         t('JSON med tilkoblingsnøkler ble kopiert.', 'JSON bundle with connection keys copied.'),
@@ -751,31 +759,30 @@ export function initClientApiKeysSection(deps: ClientApiKeysUiDeps): {
 
   lastNedJsonBtn.addEventListener('click', () => {
     if (lastIssued.length === 0) return;
-    const payload = formatConnectionKeysJson(lastIssued, API_BASE_URL);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+    revokePendingJsonBlob();
+    const payload = formatConnectionKeysJson(lastIssued, API_BASE_URL || window.location.origin);
+    const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+    pendingJsonBlobUrl = url;
     const link = document.createElement('a');
     link.href = url;
-    const stamp = new Date().toISOString().slice(0, 10);
-    link.download = `myntos-tilkoblingsnokler-${stamp}.json`;
+    link.download = `myntos-tilkoblingsnokler-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.append(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => {
+      if (pendingJsonBlobUrl === url) revokePendingJsonBlob();
+    }, 5000);
   });
 
-  for (const closeBtn of dialog.querySelectorAll<HTMLButtonElement>(
-    '#kn-dialog-lukk, [data-kn-lukk]',
-  )) {
+  for (const closeBtn of dialog.querySelectorAll<HTMLButtonElement>('#kn-dialog-lukk, [data-kn-lukk]')) {
     closeBtn.addEventListener('click', () => dialog.close());
   }
 
-  // Clear every shown one-time secret when the dialog closes (including Escape/backdrop).
-  dialog.addEventListener('close', () => {
-    lastIssued = [];
-    utstedtListe.replaceChildren();
-    eksempelKode.textContent = '';
-    setStatus(dialogStatus, '');
+  // Clear every shown one-time secret on dialog close (Escape/backdrop) and pagehide (bfcache).
+  dialog.addEventListener('close', clearDialogSecrets);
+  window.addEventListener('pagehide', () => {
+    if (dialog.open) dialog.close();
+    clearDialogSecrets();
   });
 
   return {

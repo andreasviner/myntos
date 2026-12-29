@@ -3,8 +3,10 @@
  * ZTL open-banking controller.
  */
 
+import { isZeroDecimal, parseOreBigInt } from '../amount';
 import { ApiError, type Company } from '../api';
 import type {
+  OpenBankingProviderStatus,
   OpenBankingStatusResponse,
   PaymentBatch,
   Psd2FeeStatus,
@@ -14,7 +16,7 @@ import type {
   SupportedBank,
 } from '../api_bank_payments';
 import { el, setStatus, show } from '../dom';
-import { kroner } from '../format';
+import { formatCurrencyAmount, kroner } from '../format';
 import { safeExternalHttpsUrl } from '../links';
 import { safeQrImageSrc } from '../psd2_pay_flow';
 
@@ -35,6 +37,7 @@ export type OrgBankPayMode = 'domestic' | 'cross_border' | 'payroll' | 'batch';
 
 export interface OrgBankState {
   loadSeq: number;
+  banksLoadSeq: number;
   loadedCompanyId: number | null;
   latestStatus: OpenBankingStatusResponse | null;
   latestFeeStatus: Psd2FeeStatus | null;
@@ -46,14 +49,18 @@ export interface OrgBankState {
   quoteCountdownTimer: number | null;
   fxMetaLoaded: boolean;
   companyTypeCheckedForId: number | null;
+  banksFetchedForCompanyId: number | null;
   aisBlockedCompanyId: number | null;
   consentFormOpen: boolean;
   callbackHandled: boolean;
+  syncAllInFlight: boolean;
+  paymentSubmitInFlight: boolean;
 }
 
 export function createOrgBankState(): OrgBankState {
   return {
     loadSeq: 0,
+    banksLoadSeq: 0,
     loadedCompanyId: null,
     latestStatus: null,
     latestFeeStatus: null,
@@ -65,9 +72,12 @@ export function createOrgBankState(): OrgBankState {
     quoteCountdownTimer: null,
     fxMetaLoaded: false,
     companyTypeCheckedForId: null,
+    banksFetchedForCompanyId: null,
     aisBlockedCompanyId: null,
     consentFormOpen: false,
     callbackHandled: false,
+    syncAllInFlight: false,
+    paymentSubmitInFlight: false,
   };
 }
 
@@ -100,13 +110,81 @@ export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
 }
 
-export function formatAmount(amount: string, currency = 'NOK'): string {
-  const ccy = currency.toUpperCase();
-  return ccy === 'NOK' ? kroner(amount) : `${ccy} ${amount}`;
-}
+export const formatAmount = formatCurrencyAmount;
 
 export function formatFeeRateLabel(amountStr: string): string {
-  return Number(amountStr) === 0 ? '0 kr' : kroner(amountStr);
+  return isZeroDecimal(amountStr) ? '0 kr' : kroner(amountStr);
+}
+
+/**
+ * Compute integer-øre `<meter>` bounds for PSD2 fee accrual so decimal money
+ * strings never pass through floating-point `Number(...)` parsing.
+ */
+export function feeAccrualMeterValues(
+  unbilledExclVat: string,
+  thresholdNok: string,
+): { max: number; value: number; hasAccrued: boolean } {
+  const thresholdOre = parseOreBigInt(thresholdNok);
+  const safeThresholdOre = thresholdOre > 0n ? thresholdOre : 10_000n;
+  const unbilledOre = parseOreBigInt(unbilledExclVat);
+  const safeUnbilledOre = unbilledOre > 0n ? unbilledOre : 0n;
+  const clampedOre = safeUnbilledOre > safeThresholdOre ? safeThresholdOre : safeUnbilledOre;
+  return {
+    max: Number(safeThresholdOre),
+    value: Number(clampedOre),
+    hasAccrued: safeUnbilledOre > 0n,
+  };
+}
+
+/** Scroll an element into view while respecting `prefers-reduced-motion: reduce`. */
+export function scrollIntoViewRespectingMotion(
+  target: Element,
+  options: { block?: ScrollLogicalPosition; instant?: boolean } = {},
+): void {
+  const reduced =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({
+    behavior: options.instant || reduced ? 'auto' : 'smooth',
+    block: options.block ?? 'start',
+  });
+}
+
+/** Resolve the configured open-banking provider from backend capability metadata. */
+export function resolveConfiguredOpenBankingProvider(
+  data: Pick<OpenBankingStatusResponse, 'providers'> | null | undefined,
+): OpenBankingProviderStatus | null {
+  return data?.providers.find((p) => p.configured) ?? null;
+}
+
+/** Sanitize an untrusted external identifier before embedding it in a download filename. */
+export function sanitizeDownloadSlug(raw: string | null | undefined, fallback = 'betaling'): string {
+  const cleaned = (raw ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+/** Stop any active client-side FX quote countdown timer. */
+export function clearQuoteCountdownTimer(state: OrgBankState): void {
+  if (state.quoteCountdownTimer !== null) {
+    window.clearInterval(state.quoteCountdownTimer);
+    state.quoteCountdownTimer = null;
+  }
+}
+
+/** Keep a button disabled while navigating externally, restoring it on bfcache return. */
+export function keepDisabledWhileNavigating(
+  btn: HTMLButtonElement,
+  onRestore: () => void = () => {
+    btn.disabled = false;
+  },
+): void {
+  btn.disabled = true;
+  window.addEventListener('pageshow', onRestore, { once: true });
 }
 
 export function feeEntryKindLabel(kind: 'domestic' | 'payroll' | 'cross_border'): string {
@@ -150,11 +228,7 @@ export function openAdvancedSection(
   if (target instanceof HTMLDetailsElement && !target.hidden) {
     target.open = true;
     if (options.scroll) {
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      target.scrollIntoView({
-        behavior: options.instant || reduced ? 'auto' : 'smooth',
-        block: 'start',
-      });
+      scrollIntoViewRespectingMotion(target, { block: 'start', instant: options.instant });
     }
   }
 }

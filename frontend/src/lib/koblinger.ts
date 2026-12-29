@@ -9,7 +9,8 @@ import type {
   CommerceEventSummary,
   ConnectorCategory,
 } from './api';
-import { t } from './i18n';
+import { normaliseSearchText } from './format';
+import { currentLocale, t } from './i18n';
 
 export type CatalogCategoryFilter = 'alle' | ConnectorCategory;
 
@@ -148,11 +149,17 @@ export function createCategoryIcon(
 }
 
 export function authMethodLabel(provider: CatalogProvider): string {
-  if (provider.auth_modes.includes('webhook') && !provider.auth_modes.includes('api_key')) {
+  const hasApiKey = provider.auth_modes.includes('api_key');
+  const hasOAuth = provider.oauth_available;
+  const hasWebhook = provider.auth_modes.includes('webhook');
+  if (hasWebhook && !hasApiKey && !hasOAuth) {
     return t('Signert webhook', 'Signed webhook');
   }
-  if (provider.oauth_available) {
-    return t('OAuth / API-nøkkel', 'OAuth / API key');
+  if (hasOAuth) {
+    if (hasApiKey) return t('OAuth / API-nøkkel', 'OAuth / API key');
+    return provider.supports_webhooks
+      ? t('OAuth / webhook', 'OAuth / webhook')
+      : t('OAuth', 'OAuth');
   }
   if (provider.supports_webhooks) {
     return t('API-nøkkel / webhook', 'API key / webhook');
@@ -166,6 +173,9 @@ export function connectionStatusBadge(conn: CommerceConnection): {
 } {
   if (conn.status === 'error') {
     return { label: t('Feil ved synk', 'Sync error'), tone: 'err' };
+  }
+  if (conn.status === 'pending_oauth') {
+    return { label: t('Venter på godkjenning', 'Pending authorisation'), tone: 'warn' };
   }
   if (conn.status === 'paused') {
     return { label: t('Pauset', 'Paused'), tone: 'neutral' };
@@ -219,11 +229,13 @@ export function filterCatalogProviders(
   category: CatalogCategoryFilter,
   query: string,
 ): CatalogProvider[] {
-  const q = query.trim().toLowerCase();
+  const q = normaliseSearchText(query);
   return providers.filter((p) => {
     if (category !== 'alle' && p.category !== category) return false;
     if (!q) return true;
-    const haystack = `${p.name} ${p.slug} ${p.category} ${p.tagline} ${p.description}`.toLowerCase();
+    const haystack = normaliseSearchText(
+      `${p.name} ${p.slug} ${p.category} ${categoryLabel(p.category)} ${p.tagline} ${p.description}`,
+    );
     return haystack.includes(q);
   });
 }
@@ -232,7 +244,7 @@ export function formatSyncTimestamp(iso: string | null): string {
   if (!iso) return t('Ikke synkronisert ennå', 'Not synced yet');
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return t('Synkronisert', 'Synced');
-  return dt.toLocaleString('nb-NO', {
+  return dt.toLocaleString(currentLocale(), {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

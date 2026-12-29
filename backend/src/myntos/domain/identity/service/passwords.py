@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.oauth_models import OAuthAuthCode
-from myntos.auth.passkey_models import PasskeyChallenge
 from myntos.auth.passwords import hashed, needs_rehash, verified
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.identity.errors import (
@@ -24,10 +24,8 @@ from myntos.domain.identity.errors import (
     ReauthenticationRequiredError,
 )
 from myntos.domain.identity.models import (
-    BiometricLoginChallenge,
     EmailTokenPurpose,
     Organization,
-    TotpLoginChallenge,
     User,
     UserEmailToken,
     UserSession,
@@ -35,8 +33,13 @@ from myntos.domain.identity.models import (
 )
 from myntos.domain.identity.service.common import (
     RECENT_LOGIN_WINDOW,
+    _clean_name,
     get_user_by_email,
     is_bankid_account,
+    revoke_pending_government_attempts,
+    revoke_pending_login_challenges,
+    revoke_pending_oauth_attempts,
+    revoke_unconfirmed_totp,
     validate_email_address,
     validate_full_name,
 )
@@ -75,6 +78,29 @@ async def record_failed_login(db: AsyncSession, user: User) -> None:
         user.failed_login_attempts = int(next_attempts or 0)
 
 
+async def _require_live_session(
+    db: AsyncSession,
+    session: UserSession,
+    *,
+    user_id: int,
+    now: datetime,
+    action: str,
+) -> UserSession:
+    """Reload ``session`` when persisted and ensure it has not been revoked or expired."""
+    if session.id is None:
+        return session
+    fresh_session = await db.scalar(
+        select(UserSession)
+        .where(UserSession.id == session.id, UserSession.user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
+    if fresh_session is None or not session_is_live(fresh_session, now=now):
+        raise ReauthenticationRequiredError(
+            f"innloggingen er utløpt eller avsluttet. Logg inn på nytt for å {action}"
+        )
+    return fresh_session
+
+
 async def confirm_identity(
     db: AsyncSession,
     user: User,
@@ -108,12 +134,39 @@ async def confirm_identity(
     they never use should not be stopped by it. Not for deleting the account
     or switching to BankID, which cannot be undone.
     """
+    fresh_user = await db.scalar(
+        select(User).where(User.id == user.id).execution_options(populate_existing=True)
+    )
+    if fresh_user is None or not fresh_user.is_active or fresh_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
     now = utc_now()
-    recent = now - as_utc(session.created_at) <= RECENT_LOGIN_WINDOW
-    if user.has_password and or_recent_login and not password and recent:
+    live_session = await _require_live_session(
+        db, session, user_id=fresh_user.id, now=now, action=action
+    )
+    recent = now - as_utc(live_session.created_at) <= RECENT_LOGIN_WINDOW
+    if fresh_user.has_password and or_recent_login and not password and recent:
+        # Acquire User FOR UPDATE before authorizing via recent login so a
+        # concurrent session revocation (revoke-others / password change) or
+        # account deactivation cannot race under READ COMMITTED isolation.
+        locked_user = await db.scalar(
+            select(User)
+            .where(User.id == fresh_user.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        after_now = utc_now()
+        if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+            raise AccountDisabledError("kontoen er deaktivert")
+        locked_session = await _require_live_session(
+            db, live_session, user_id=locked_user.id, now=after_now, action=action
+        )
+        if after_now - as_utc(locked_session.created_at) > RECENT_LOGIN_WINDOW:
+            raise ReauthenticationRequiredError(
+                f"skriv inn passordet ditt, eller logg inn på nytt, for å {action}"
+            )
         return
-    if user.has_password:
-        if user.locked_until is not None and as_utc(user.locked_until) > now:
+    if fresh_user.has_password:
+        if fresh_user.locked_until is not None and as_utc(fresh_user.locked_until) > now:
             raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
         if not password:
             raise ReauthenticationRequiredError(
@@ -121,15 +174,60 @@ async def confirm_identity(
                 if or_recent_login
                 else f"skriv inn passordet ditt for å {action}"
             )
-        if not await verified(password, user.password_hash):
-            await record_failed_login(db, user)
+        checked_hash = fresh_user.password_hash
+        if not await verified(password, checked_hash):
+            await record_failed_login(db, fresh_user)
             # Committed for the reason authenticate_with_password commits: the
             # request is about to fail, and its rollback would otherwise
             # discard the counter that makes the lockout work.
             await db.commit()
             raise ReauthenticationFailedError("feil passord")
+        # Lock User FOR UPDATE after CPU-bound Argon2 verification and re-read
+        # both User and UserSession under the lock so a concurrent password
+        # change/reset, BankID switch, lockout, account erasure, or session
+        # revocation holding User FOR UPDATE cannot slip past under PostgreSQL
+        # READ COMMITTED isolation.
+        after_user = await db.scalar(
+            select(User)
+            .where(User.id == fresh_user.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        after_now = utc_now()
+        if after_user is None or not after_user.is_active or after_user.deleted_at is not None:
+            raise AccountDisabledError("kontoen er deaktivert")
+        if after_user.locked_until is not None and as_utc(after_user.locked_until) > after_now:
+            raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
+        if after_user.password_hash != checked_hash:
+            raise ReauthenticationFailedError("feil passord")
+        await _require_live_session(
+            db, live_session, user_id=after_user.id, now=after_now, action=action
+        )
         return
     if not recent:
+        minutes = int(RECENT_LOGIN_WINDOW.total_seconds() // 60)
+        raise ReauthenticationRequiredError(
+            f"logg ut og inn igjen for å {action}. Det må gjøres innen {minutes} minutter "
+            "etter innloggingen"
+        )
+    # Lock User FOR UPDATE on passwordless accounts as well so concurrent
+    # session revocation, password addition (reset/switch-to-email), or account
+    # deactivation is observed before the caller performs its destructive write.
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == fresh_user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    after_now = utc_now()
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if locked_user.has_password and not or_recent_login:
+        raise ReauthenticationRequiredError(f"skriv inn passordet ditt for å {action}")
+    locked_session = await _require_live_session(
+        db, live_session, user_id=locked_user.id, now=after_now, action=action
+    )
+    if after_now - as_utc(locked_session.created_at) > RECENT_LOGIN_WINDOW:
         minutes = int(RECENT_LOGIN_WINDOW.total_seconds() // 60)
         raise ReauthenticationRequiredError(
             f"logg ut og inn igjen for å {action}. Det må gjøres innen {minutes} minutter "
@@ -162,20 +260,22 @@ async def register_with_password(
         password_hash=password_hash,
         preferred_language=lang,
     )
-    db.add(user)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(user)
+            await db.flush()
     except IntegrityError as error:
         # Two signups for the same address in the same instant. The unique index
         # is the arbiter; the check above only exists to give the loser a
         # sensible error instead of a 500.
         raise EmailAlreadyRegisteredError(normalised) from error
 
+    clean_org_name = _clean_name(organization_name)
     organization = await create_organization(
         db,
-        name=organization_name or default_organization_name(full_name, normalised),
+        name=clean_org_name or default_organization_name(clean_name, normalised),
         owner=user,
-        name_is_placeholder=not organization_name,
+        name_is_placeholder=clean_org_name is None,
     )
     return user, organization
 
@@ -196,14 +296,16 @@ async def authenticate_with_password(
 
     if (
         user is not None
+        and user.deleted_at is None
         and user.password_hash is not None
         and user.locked_until is not None
         and as_utc(user.locked_until) > now
     ):
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
 
-    if not await verified(password, user.password_hash if user else None) or user is None:
-        if user is not None and user.password_hash is not None:
+    checked_hash = user.password_hash if user else None
+    if not await verified(password, checked_hash) or user is None:
+        if user is not None and user.deleted_at is None and user.password_hash is not None:
             await record_failed_login(db, user)
             # Committed here, against the rule in the module docstring: the
             # request is about to fail, and the request-scoped rollback would
@@ -212,7 +314,7 @@ async def authenticate_with_password(
             await db.commit()
         raise InvalidCredentialsError("feil e-postadresse eller passord")
 
-    if not user.is_active:
+    if not user.is_active or user.deleted_at is not None:
         raise AccountDisabledError("kontoen er deaktivert")
 
     # Only reachable for a password that should not exist (see
@@ -222,10 +324,35 @@ async def authenticate_with_password(
     if await is_bankid_account(db, user.id):
         raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
 
-    # Argon2 parameters may have been raised since this hash was made; the only
-    # moment we hold the plaintext is right now.
-    if user.password_hash is not None and needs_rehash(user.password_hash):
-        user.password_hash = await hashed(password)
+    # Argon2 parameters may have been raised since this hash was made; compute
+    # the replacement outside any row lock and only write it if the account's
+    # password hash is still unchanged under FOR UPDATE below.
+    rehashed: str | None = None
+    if checked_hash is not None and needs_rehash(checked_hash):
+        rehashed = await hashed(password)
+
+    # Lock and reload User after CPU-bound Argon2 work so a concurrent account
+    # deactivation/erasure, BankID switch, password rotation, email change, or
+    # lockout that committed during verification cannot be bypassed or
+    # overwritten by a stale rehash/last_login_at write.
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    now = utc_now()
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if await is_bankid_account(db, locked_user.id):
+        raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
+    if locked_user.locked_until is not None and as_utc(locked_user.locked_until) > now:
+        raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
+    if locked_user.password_hash != checked_hash or locked_user.email != normalised:
+        raise InvalidCredentialsError("feil e-postadresse eller passord")
+
+    if rehashed is not None:
+        locked_user.password_hash = rehashed
 
     # When confirmed TOTP or default email-OTP 2FA is active, step 1 alone does
     # not complete sign-in: keep failed_login_attempts and last_login_at until
@@ -234,21 +361,21 @@ async def authenticate_with_password(
     totp_active = (
         await db.scalar(
             select(UserTotp.id).where(
-                UserTotp.user_id == user.id, UserTotp.confirmed_at.is_not(None)
+                UserTotp.user_id == locked_user.id, UserTotp.confirmed_at.is_not(None)
             )
         )
         is not None
     )
     email_otp_active = (
         expect_email_otp
-        and user.email_verified
-        and not user.email.lower().endswith("@released.invalid")
+        and locked_user.email_verified
+        and not locked_user.email.lower().endswith("@released.invalid")
     )
     if not totp_active and not email_otp_active:
-        user.failed_login_attempts = 0
-        user.locked_until = None
-        user.last_login_at = now
-    return user
+        locked_user.failed_login_attempts = 0
+        locked_user.locked_until = None
+        locked_user.last_login_at = now
+    return locked_user
 
 
 async def change_password(db: AsyncSession, user: User, *, current: str, new: str) -> None:
@@ -257,44 +384,83 @@ async def change_password(db: AsyncSession, user: User, *, current: str, new: st
     A BankID account is refused before anything else, by name: it has no
     password to change, and "set one first" would be advice it cannot follow.
     """
-    if await is_bankid_account(db, user.id):
+    fresh_user = await db.scalar(
+        select(User).where(User.id == user.id).execution_options(populate_existing=True)
+    )
+    if fresh_user is None or not fresh_user.is_active or fresh_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if await is_bankid_account(db, fresh_user.id):
         raise BankidAccountError(
             "kontoen logger inn med BankID og har ikke passord. Vil du heller logge inn med "
             "e-post og passord, velg «Bytt til innlogging med e-post» under «Din konto»."
         )
-    if user.password_hash is None:
+    if fresh_user.password_hash is None:
         raise NoPasswordSetError(
             "kontoen har ikke passord, så logg inn med Google, eller sett et passord først"
         )
     # The same lockout as a login, for the reason confirm_identity gives: a
     # hijacked session could otherwise test guesses here without limit, and a
     # right one would also let it set a password that ends the owner's session.
-    if user.locked_until is not None and as_utc(user.locked_until) > utc_now():
+    if fresh_user.locked_until is not None and as_utc(fresh_user.locked_until) > utc_now():
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
-    if not await verified(current, user.password_hash):
-        await record_failed_login(db, user)
+    checked_hash = fresh_user.password_hash
+    if not await verified(current, checked_hash):
+        await record_failed_login(db, fresh_user)
         # Committed because the request is about to fail, and its rollback
         # would discard the counter.
         await db.commit()
         raise InvalidCredentialsError("feil nåværende passord")
-    user.failed_login_attempts = 0
-    user.password_hash = await hashed(new)
-    # Any open TOTP, biometric, passkey, or OAuth authorization challenge was
-    # minted under the old password.
-    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
-    await db.execute(
-        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+    new_hash = await hashed(new)
+    # Lock the User row after CPU-bound Argon2 verification/hashing and re-check
+    # state (including password_hash == checked_hash) so a concurrent password
+    # reset/change, BankID switch, lockout, or GDPR erasure cannot be
+    # overwritten by a stale hash computed before it committed.
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == fresh_user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
-    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
-    # Cancel any pending email-change links: our own security alert tells a
-    # user who did not request an email change to change their password, so a
-    # password change must immediately kill any attacker-initiated change link.
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if await is_bankid_account(db, locked_user.id):
+        raise BankidAccountError(
+            "kontoen logger inn med BankID og har ikke passord. Vil du heller logge inn med "
+            "e-post og passord, velg «Bytt til innlogging med e-post» under «Din konto»."
+        )
+    if locked_user.password_hash is None:
+        raise NoPasswordSetError(
+            "kontoen har ikke passord, så logg inn med Google, eller sett et passord først"
+        )
+    if locked_user.locked_until is not None and as_utc(locked_user.locked_until) > utc_now():
+        raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
+    if locked_user.password_hash != checked_hash:
+        raise InvalidCredentialsError("feil nåværende passord")
+    locked_user.failed_login_attempts = 0
+    locked_user.locked_until = None
+    locked_user.password_hash = new_hash
+    # Any open TOTP, biometric, passkey, ID-porten, or OAuth authorization
+    # challenge (and any unconfirmed TOTP setup) was minted under the old password.
+    await revoke_pending_login_challenges(db, locked_user.id)
+    await revoke_unconfirmed_totp(db, locked_user.id)
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == locked_user.id))
+    await revoke_pending_oauth_attempts(db, locked_user.id)
+    await revoke_pending_government_attempts(db, locked_user.id)
+    # Cancel any pending email-change, password-reset, or switch-to-password
+    # links minted under the old password: our security alerts tell a user who
+    # did not initiate a change to change their password, so changing the
+    # password must immediately invalidate any outstanding reset or change link.
     await db.execute(
         update(UserEmailToken)
         .where(
-            UserEmailToken.user_id == user.id,
-            UserEmailToken.purpose == EmailTokenPurpose.CHANGE_EMAIL,
+            UserEmailToken.user_id == locked_user.id,
+            UserEmailToken.purpose.in_(
+                (
+                    EmailTokenPurpose.CHANGE_EMAIL,
+                    EmailTokenPurpose.RESET_PASSWORD,
+                    EmailTokenPurpose.SWITCH_TO_PASSWORD,
+                )
+            ),
             UserEmailToken.consumed_at.is_(None),
         )
         .values(consumed_at=utc_now(), new_email=None)

@@ -612,4 +612,16 @@
       min-height: 2.5rem;
     }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .rec-acc,
+    .rec-acc-summary,
+    .rec-acc-chevron,
+    .rec-auto-fieldset,
+    .rec-mode-option,
+    .disclosure-summary,
+    .disclosure-chevron,
+    .rec-token-chip {
+      transition: none;
+    }
+  }
 </style>

@@ -27,6 +27,98 @@ from myntos.aarsregnskap.compute.types import (
 )
 from myntos.domain.ledger.models import Company
 
+_DISP_KEYS = (
+    "disp_fond",
+    "disp_utbytte",
+    "disp_konsernbidrag_mottatt",
+    "disp_konsernbidrag_avgitt",
+    "disp_udekket_tap",
+    "disp_annen_egenkapital",
+)
+
+
+def _exact_disposition_diff(exact: dict[str, Decimal]) -> Decimal:
+    """Exact Decimal difference between årsresultat and sum overføringer/disponeringer."""
+    driftsinntekter = exact["salgsinntekt"] + exact["annen_driftsinntekt"]
+    driftskostnader = (
+        exact["beholdningsendring_varer"]
+        + exact["varekostnad"]
+        + exact["lonnskostnad"]
+        + exact["avskrivning"]
+        + exact["nedskrivning"]
+        + exact["annen_driftskostnad"]
+    )
+    finansinntekter = (
+        exact["finansinntekt_konsern"]
+        + exact["finansinntekt_andre_inv"]
+        + exact["renteinntekt_konsern"]
+        + exact["annen_renteinntekt"]
+        + exact["annen_finansinntekt"]
+    )
+    finanskostnader = (
+        exact["verdireduksjon_fin_instr"]
+        + exact["nedskrivning_fin_eiendeler"]
+        + exact["rentekostnad_konsern"]
+        + exact["annen_rentekostnad"]
+        + exact["annen_finanskostnad"]
+    )
+    aarsresultat = (
+        (driftsinntekter - driftskostnader)
+        + (finansinntekter - finanskostnader)
+        - exact["skattekostnad"]
+    )
+    sum_overfoeringer = (
+        exact["disp_fond"]
+        + exact["disp_utbytte"]
+        - exact["disp_konsernbidrag_mottatt"]
+        + exact["disp_konsernbidrag_avgitt"]
+        + exact["disp_udekket_tap"]
+        + exact["disp_annen_egenkapital"]
+    )
+    return abs(aarsresultat - sum_overfoeringer)
+
+
+def _max_rounding_residual(exact: dict[str, Decimal], keys: tuple[str, ...]) -> int:
+    """Maximum whole-krone rounding residual across ``keys`` (up to 0.5 kr per non-zero leaf)."""
+    nonzero_leaf_count = sum(1 for k in keys if exact.get(k, ZERO) != ZERO)
+    return max(5, nonzero_leaf_count // 2 + 1)
+
+
+def _absorb_disposition_rounding(
+    leaf: dict[str, int], totals: dict[str, int], exact: dict[str, Decimal]
+) -> dict[str, int]:
+    """Absorb whole-krone disposition rounding residual when exact Decimal books match."""
+    if not any(leaf[k] != 0 or exact[k] != ZERO for k in _DISP_KEYS):
+        return totals
+    if totals["sum_overfoeringer"] == totals["aarsresultat"]:
+        return totals
+    if _exact_disposition_diff(exact) >= Decimal("0.05"):
+        return totals
+    disp_diff = totals["aarsresultat"] - totals["sum_overfoeringer"]
+    if abs(disp_diff) <= _max_rounding_residual(exact, RESULT_LEAF_KEYS):
+        if leaf["disp_annen_egenkapital"] != 0 or (
+            leaf["disp_udekket_tap"] == 0 and exact["disp_udekket_tap"] == ZERO
+        ):
+            leaf["disp_annen_egenkapital"] += disp_diff
+        else:
+            leaf["disp_udekket_tap"] += disp_diff
+        return _compute_totals(leaf)
+    return totals
+
+
+def _absorb_rounding_residual(leaf: dict[str, int], diff: int) -> None:
+    """Absorb a small whole-krone rounding residual into retained equity without negatives."""
+    if leaf["annen_egenkapital"] != 0 or leaf["udekket_tap"] == 0:
+        leaf["annen_egenkapital"] += diff
+    else:
+        leaf["udekket_tap"] -= diff
+    if leaf["annen_egenkapital"] < 0:
+        leaf["udekket_tap"] += -leaf["annen_egenkapital"]
+        leaf["annen_egenkapital"] = 0
+    if leaf["udekket_tap"] < 0:
+        leaf["annen_egenkapital"] += -leaf["udekket_tap"]
+        leaf["udekket_tap"] = 0
+
 
 def compute_aarsregnskap(
     *,
@@ -78,37 +170,20 @@ def compute_aarsregnskap(
     rounding_adj = 0
     if exact_diff < Decimal("0.05") and curr["sum_eiendeler"] != curr["sum_egenkapital_og_gjeld"]:
         diff = curr["sum_eiendeler"] - curr["sum_egenkapital_og_gjeld"]
-        if abs(diff) <= 5:
+        if abs(diff) <= _max_rounding_residual(exact_curr, BALANCE_LEAF_KEYS):
             rounding_adj = diff
-            if curr_leaf["annen_egenkapital"] != 0 or curr_leaf["udekket_tap"] == 0:
-                curr_leaf["annen_egenkapital"] += diff
-            else:
-                curr_leaf["udekket_tap"] -= diff
+            _absorb_rounding_residual(curr_leaf, diff)
             curr = _compute_totals(curr_leaf)
 
-    # Ensure rounded disposition sum matches rounded aarsresultat when closed
-    # (or when draft has a closing disposition), absorbing any 1-2 kr rounding residual.
-    has_disp = any(
-        curr_leaf[k] != 0
-        for k in (
-            "disp_fond",
-            "disp_utbytte",
-            "disp_konsernbidrag_mottatt",
-            "disp_konsernbidrag_avgitt",
-            "disp_udekket_tap",
-            "disp_annen_egenkapital",
-        )
-    )
-    if has_disp and curr["sum_overfoeringer"] != curr["aarsresultat"]:
-        disp_diff = curr["aarsresultat"] - curr["sum_overfoeringer"]
-        if abs(disp_diff) <= 2:
-            if curr_leaf["disp_annen_egenkapital"] != 0 or curr_leaf["disp_udekket_tap"] == 0:
-                curr_leaf["disp_annen_egenkapital"] += disp_diff
-            else:
-                curr_leaf["disp_udekket_tap"] += disp_diff
-            curr = _compute_totals(curr_leaf)
-    elif not has_disp and curr["aarsresultat"] != 0:
-        # Preview disposition when year is still open so user sees how result will allocate.
+    # Ensure rounded disposition sum matches rounded aarsresultat when exact
+    # Decimal books match, absorbing any 1-5 kr whole-krone rounding residual
+    # (including closed years whose sub-krone exact disposition rounded to 0).
+    has_disp = any(curr_leaf[k] != 0 or exact_curr[k] != ZERO for k in _DISP_KEYS)
+    if has_disp:
+        curr = _absorb_disposition_rounding(curr_leaf, curr, exact_curr)
+    elif not year_closed and curr["aarsresultat"] != 0:
+        # Preview disposition only while the year is still open; a closed year
+        # without 89xx postings must trigger blocking disponering_stemmer_ikke.
         if curr["aarsresultat"] > 0:
             curr_leaf["disp_annen_egenkapital"] = curr["aarsresultat"]
         else:
@@ -135,35 +210,37 @@ def compute_aarsregnskap(
             prior_leaf = dict.fromkeys(
                 (*RESULT_LEAF_KEYS, *BALANCE_LEAF_KEYS, *OFF_BALANCE_LEAF_KEYS), 0
             )
+        # Drop stale book-derived payroll breakdown when manual/imported overrides
+        # govern prior-year P&L (or lonnskostnad is explicitly overridden).
+        if uses_overrides or "lonnskostnad" in prior_raw_overrides:
+            payroll_prior = None
         # Manual overrides always win per line (lets companies whose prior year
         # was kept outside Myntos enter exact comparative figures).
         for key, val in prior_raw_overrides.items():
             prior_leaf[key] = val
         prior_totals = _compute_totals(prior_leaf)
         # Apply the same 1-5 kr whole-krone rounding residual absorption to the
-        # comparative prior-year balance sheet when computed from balanced books
-        # (without manual overrides), so RR-0002-U XML never exports an
-        # unbalanced fjoraarets balance sheet.
-        if (
-            has_prior_books
-            and not uses_overrides
-            and prior_totals["sum_eiendeler"] != prior_totals["sum_egenkapital_og_gjeld"]
-        ):
-            prior_exact_assets = sum((exact_prior[k] for k in BALANCE_LEAF_KEYS[:23]), ZERO)
-            prior_exact_eq_liab = (
-                sum((exact_prior[k] for k in BALANCE_LEAF_KEYS[23:] if k != "udekket_tap"), ZERO)
-                - exact_prior["udekket_tap"]
-            )
-            if abs(prior_exact_assets - prior_exact_eq_liab) < Decimal("0.05"):
-                prior_diff = (
-                    prior_totals["sum_eiendeler"] - prior_totals["sum_egenkapital_og_gjeld"]
+        # comparative prior-year balance sheet and disposition when computed from
+        # balanced books (without manual overrides), so RR-0002-U XML never
+        # exports unbalanced fjoraarets totals.
+        if has_prior_books and not uses_overrides:
+            if prior_totals["sum_eiendeler"] != prior_totals["sum_egenkapital_og_gjeld"]:
+                prior_exact_assets = sum((exact_prior[k] for k in BALANCE_LEAF_KEYS[:23]), ZERO)
+                prior_exact_eq_liab = (
+                    sum(
+                        (exact_prior[k] for k in BALANCE_LEAF_KEYS[23:] if k != "udekket_tap"),
+                        ZERO,
+                    )
+                    - exact_prior["udekket_tap"]
                 )
-                if abs(prior_diff) <= 5:
-                    if prior_leaf["annen_egenkapital"] != 0 or prior_leaf["udekket_tap"] == 0:
-                        prior_leaf["annen_egenkapital"] += prior_diff
-                    else:
-                        prior_leaf["udekket_tap"] -= prior_diff
-                    prior_totals = _compute_totals(prior_leaf)
+                if abs(prior_exact_assets - prior_exact_eq_liab) < Decimal("0.05"):
+                    prior_diff = (
+                        prior_totals["sum_eiendeler"] - prior_totals["sum_egenkapital_og_gjeld"]
+                    )
+                    if abs(prior_diff) <= _max_rounding_residual(exact_prior, BALANCE_LEAF_KEYS):
+                        _absorb_rounding_residual(prior_leaf, prior_diff)
+                        prior_totals = _compute_totals(prior_leaf)
+            prior_totals = _absorb_disposition_rounding(prior_leaf, prior_totals, exact_prior)
         prior_values = dict(prior_totals)
     else:
         for key in curr:
@@ -208,6 +285,7 @@ def compute_aarsregnskap(
         year_closed=year_closed,
         today=today,
         curr=curr,
+        prior_values=prior_values,
         draft=draft,
         resolved_notes=resolved_notes,
         has_prior=has_prior,

@@ -83,6 +83,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </table>
       </div>
       <datalist id="accounts"></datalist>
+      <p class="lines-balance" id="lines-balance" aria-live="polite" hidden></p>
       <p class="card-hint">
         Med mva-kode er beløpet inkludert mva, og Myntos lager mva-linjen på 2700 eller 2710 selv.
         Kunder og leverandører velges på linjer på 1500 og 2400.
@@ -209,6 +210,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #rows :global(input.credit) {
     text-align: right;
   }
+  .lines-balance {
+    margin: 0.6rem 0 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .lines-balance[data-tone='ok'] {
+    color: var(--accent);
+  }
+  .lines-balance[data-tone='warn'] {
+    color: var(--gold-ink);
+  }
+  .lines-balance[data-tone='error'] {
+    color: var(--negative);
+  }
   .findings {
     margin: 0.75rem 0;
     padding-left: 1.2rem;
@@ -300,48 +316,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listManualVouchers,
     listParties,
     postManualVoucher,
-    removeDocument,
-    reverseManualVoucher,
     reviewManualVoucher,
     uploadDocument,
     type Company,
-    type ManualLine,
     type ManualLineInput,
     type ManualVoucher,
     type ManualVoucherInput,
     type ManualVoucherList,
-    type ManueltBilagPrefill,
     type Party,
   } from '../lib/api';
-  import { normaliseAmount } from '../lib/amount';
+  import { YearRequestGuard } from '../lib/anlegg_year_guard';
+  import { refreshFailedNotice, refreshSafely } from '../lib/async_guards';
   import { parseActionHashId } from '../lib/autopost';
-  import {
-    buildRemovedAttachmentsDetails,
-    removeAttachmentErrorText,
-  } from '../lib/bilag-attachments';
   import { createPdfUrlRegistry } from '../lib/chatpdf';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { attachmentPreviewKind, renderAttachmentItem } from '../lib/docpreview';
-  import { el, setStatus, show } from '../lib/dom';
+  import { el, setStatus, show, toggleReviewPanel as showReview } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
   import { t } from '../lib/i18n';
   import { consumeKiHandoff } from '../lib/kirouter';
   import {
-    buildManualEntryTable as entryTable,
-    createLineInput as input,
+    applyManualVoucherPrefill,
+    buildManualEntryCard,
+    buildManualReviewRow as reviewRow,
+    collectManualVoucherInput,
+    createManualLineRow,
     defaultManualVoucherDate,
-    formatManualAccountText as accountText,
-    formatNonZeroAmount as amount,
-    formatTypedAmount as typed,
-    manualVoucherLinkText,
+    formatManualBalanceText,
+    populateManualAccountsDatalist,
+    readManualBalanceRows,
     renderMessageList as list,
     resolveInitialFinancialYear,
-    tableCell as cell,
+    summarizeManualLinesBalance,
   } from '../lib/manuelt_bilag_helpers';
   import { settleLimited } from '../lib/parallel';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-  import { fillTaxSelect } from '../lib/taxcodes';
 
   // Fire om gangen, som i kontantstrømmen: under databasens pulje på fem.
   const UPLOADS_AT_ONCE = 4;
@@ -351,13 +360,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const reviewStatus = el<HTMLParagraphElement>('#review-status');
   const listStatus = el<HTMLParagraphElement>('#list-status');
   const rows = el<HTMLTableSectionElement>('#rows');
+  const balanceLine = el<HTMLParagraphElement>('#lines-balance');
   const postButton = el<HTMLButtonElement>('#post');
+  const backButton = el<HTMLButtonElement>('#back');
   const filesInput = el<HTMLInputElement>('#files');
 
   let company: Company;
   let year = new Date().getFullYear();
+  let loadedYear: number | null = null;
   let parties: Party[] = [];
   let state: ManualVoucherList | null = null;
+  const loadGuard = new YearRequestGuard();
+  const reviewGuard = new YearRequestGuard();
   const previewUrls = createPdfUrlRegistry();
   // Når brukeren åpner et spesifikt bilag via `#bilag-<id>` (f.eks. fra KI-chat),
   // vises det direkte øverst uten at det tomme registreringsskjemaet dekker siden.
@@ -369,88 +383,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // slik det ser ut etter at noen har trykket «Tilbake».
   let reviewed: ManualVoucherInput | null = null;
   let reviewedCorrects: ManualVoucher | null = null;
-
-  function reviewRow(line: ManualLine): HTMLTableRowElement {
-    const tr = document.createElement('tr');
-    // Mva-linjene lager Myntos selv; de merkes så ingen tror de må skrives inn.
-    const text = line.generated ? `${line.description} (mva, lagt til av Myntos)` : line.description;
-    tr.append(
-      cell(accountText(line)),
-      cell(text),
-      cell(line.party_name ?? ''),
-      cell(line.tax_code ?? ''),
-      cell(amount(line.debit), true),
-      cell(amount(line.credit), true),
-    );
-    return tr;
-  }
+  let reviewedYear: number | null = null;
+  let reviewing = false;
+  let posting = false;
 
   // --- Skjemaet ------------------------------------------------------------------
 
-  function partySelect(selected: number | null): HTMLSelectElement {
-    const select = document.createElement('select');
-    select.className = 'party';
-    select.setAttribute('aria-label', 'Kunde/leverandør');
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = 'Ingen';
-    select.append(none);
-    for (const party of parties) {
-      const option = document.createElement('option');
-      option.value = String(party.id);
-      option.textContent = `${party.name} (${party.party_type === 'kunde' ? 'kunde' : 'leverandør'})`;
-      option.selected = party.id === selected;
-      select.append(option);
+  function updateBalanceBar(): void {
+    const summary = summarizeManualLinesBalance(readManualBalanceRows(rows));
+    const formatted = formatManualBalanceText(summary);
+    if (formatted === null) {
+      balanceLine.textContent = '';
+      delete balanceLine.dataset.tone;
+      balanceLine.hidden = true;
+      return;
     }
-    return select;
-  }
-
-  function taxSelect(selected: string | null): HTMLSelectElement {
-    const select = document.createElement('select');
-    select.className = 'tax';
-    select.setAttribute('aria-label', 'Mva-kode');
-    const codes = [...(state?.tax_codes ?? [])];
-    // Et bilag som rettes kan ha en kode som ikke tilbys i dag. Den vises
-    // likevel, så rettingen ikke stille fjerner mva; kontrollen sier fra.
-    if (selected !== null && !codes.some((code) => code.code === selected)) {
-      codes.push({ code: selected, description: '', rate_percent: '' });
-    }
-    // Gruppert, men ikke snevret inn: en linje her har en konto og ingen type,
-    // så siden av handelen er ikke kjent.
-    fillTaxSelect(select, codes);
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = 'Ingen';
-    select.prepend(none);
-    select.value = selected ?? '';
-    return select;
+    balanceLine.textContent = formatted.text;
+    balanceLine.dataset.tone = formatted.tone;
+    balanceLine.hidden = false;
   }
 
   function addRow(line?: Partial<ManualLineInput>): void {
-    const tr = document.createElement('tr');
-    // Dimensjonene skjemaet ikke viser, følger linjen gjennom en retting.
-    tr.dataset.dimensions = JSON.stringify(line?.dimension_value_ids ?? []);
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'btn btn-ghost btn-small';
-    remove.textContent = 'Fjern';
-    remove.addEventListener('click', () => tr.remove());
-    const parts: HTMLElement[] = [
-      input('account', line?.account_number ?? '', 'Konto'),
-      input('description', line?.description ?? '', 'Tekst'),
-      partySelect(line?.party_id ?? null),
-      taxSelect(line?.tax_code ?? null),
-      input('debit', typed(line?.debit), 'Debet'),
-      input('credit', typed(line?.credit), 'Kredit'),
-      remove,
-    ];
-    for (const part of parts) {
-      const td = document.createElement('td');
-      td.append(part);
-      tr.append(td);
-    }
-    rows.append(tr);
+    rows.append(
+      createManualLineRow({
+        parties,
+        taxCodes: state?.tax_codes ?? [],
+        line,
+        onRemove: updateBalanceBar,
+      }),
+    );
+    updateBalanceBar();
   }
+
+  rows.addEventListener('input', updateBalanceBar);
+  rows.addEventListener('change', updateBalanceBar);
 
   function resetForm(voucher: ManualVoucher | null): void {
     correcting = voucher;
@@ -466,63 +432,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       addRow();
       addRow();
     }
+    updateBalanceBar();
     el('#form-title').textContent = voucher === null ? 'Nytt manuelt bilag' : `Rett bilag ${voucher.voucher_no}`;
     show(el('#cancel-correction'), voucher !== null);
     setStatus(formStatus, '');
   }
 
-  /** Skjemaet som bilag, eller en melding om feltet som ikke kunne leses. */
-  function collect(): ManualVoucherInput | string {
-    const lines: ManualLineInput[] = [];
-    for (const [index, tr] of [...rows.querySelectorAll('tr')].entries()) {
-      const value = (selector: string): string => el<HTMLInputElement>(selector, tr).value.trim();
-      const account = value('.account');
-      const debit = normaliseAmount(value('.debit'));
-      const credit = normaliseAmount(value('.credit'));
-      if (account === '' && debit === '0' && credit === '0') continue;
-      if (debit === null || credit === null) return `Beløpet på linje ${index + 1} kan ikke leses.`;
-      const party = el<HTMLSelectElement>('.party', tr).value;
-      const tax = el<HTMLSelectElement>('.tax', tr).value;
-      lines.push({
-        account_number: account,
-        debit,
-        credit,
-        description: value('.description') || null,
-        party_id: party === '' ? null : Number(party),
-        tax_code: tax === '' ? null : tax,
-        dimension_value_ids: JSON.parse(tr.dataset.dimensions ?? '[]') as number[],
-      });
-    }
-    const occurredOn = el<HTMLInputElement>('#occurred-on').value;
-    if (occurredOn === '') return 'Velg en dato.';
-    return {
-      occurred_on: occurredOn,
-      description: el<HTMLInputElement>('#description').value.trim(),
-      explanation: el<HTMLTextAreaElement>('#explanation').value.trim(),
-      lines,
-    };
-  }
-
-  function showReview(visible: boolean): void {
-    show(el('#review'), visible);
-    show(el('#form-card'), !visible);
-  }
-
   el<HTMLFormElement>('#voucher-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (
+      reviewing ||
+      posting ||
+      !canInCompany(company, 'ledger:write') ||
+      !loadGuard.matchesLoadedYear(loadedYear)
+    ) {
+      return;
+    }
     setStatus(formStatus, '');
-    const voucher = collect();
+    const voucher = collectManualVoucherInput(
+      rows,
+      el<HTMLInputElement>('#occurred-on').value,
+      el<HTMLInputElement>('#description').value,
+      el<HTMLTextAreaElement>('#explanation').value,
+    );
     if (typeof voucher === 'string') {
       setStatus(formStatus, voucher);
       return;
     }
     const button = el<HTMLButtonElement>('#check');
+    const token = reviewGuard.begin(loadedYear!);
+    const targetYear = token.year;
+    reviewing = true;
     button.disabled = true;
     const target = correcting;
     reviewManualVoucher(company.id, voucher, target?.id ?? null)
       .then((review) => {
+        if (!reviewGuard.isCurrent(token) || !loadGuard.matchesLoadedYear(targetYear)) return;
         reviewed = voucher;
         reviewedCorrects = target;
+        reviewedYear = targetYear;
         el('#review-intro').textContent =
           target === null
             ? `Dette føres som ett bilag datert ${isoDate(review.occurred_on)} i journalen for manuelle bilag. Det kan ikke endres etterpå, bare rettes eller reverseres.`
@@ -542,16 +490,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         showReview(true);
       })
       .catch((error: unknown) => {
+        if (!reviewGuard.isCurrent(token)) return;
         setStatus(formStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke kontrollert bilaget.');
       })
       .finally(() => {
-        button.disabled = false;
+        if (reviewGuard.isCurrent(token)) {
+          reviewing = false;
+          button.disabled = false;
+        }
       });
   });
 
-  el('#back').addEventListener('click', () => showReview(false));
+  backButton.addEventListener('click', () => {
+    if (posting) return;
+    showReview(false);
+  });
   el('#add-row').addEventListener('click', () => addRow());
-  el('#cancel-correction').addEventListener('click', () => resetForm(null));
+  el('#cancel-correction').addEventListener('click', () => {
+    if (posting) return;
+    resetForm(null);
+  });
 
   /** Laster opp filene til et ført bilag; svarer med navnene som ikke ble lagret. */
   async function attach(voucherId: number, files: File[], progress: (text: string) => void): Promise<string[]> {
@@ -566,14 +524,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   postButton.addEventListener('click', () => {
     const voucher = reviewed;
-    if (voucher === null) return;
+    if (
+      voucher === null ||
+      posting ||
+      !canInCompany(company, 'ledger:write') ||
+      reviewedYear === null ||
+      !loadGuard.matchesLoadedYear(reviewedYear) ||
+      !reviewGuard.matchesLoadedYear(reviewedYear)
+    ) {
+      return;
+    }
     const target = reviewedCorrects;
     const files = [...(filesInput.files ?? [])];
     const label = postButton.textContent;
+    posting = true;
     postButton.disabled = true;
+    backButton.disabled = true;
     postButton.textContent = target === null ? 'Fører bilaget …' : 'Fører rettingen …';
-    const posting = target === null ? postManualVoucher(company.id, voucher) : correctManualVoucher(company.id, target.id, voucher);
-    posting
+    const postingReq =
+      target === null
+        ? postManualVoucher(company.id, voucher)
+        : correctManualVoucher(company.id, target.id, voucher);
+    postingReq
       .then(async (posted) => {
         const rejected = await attach(posted.id, files, (text) => {
           postButton.textContent = text;
@@ -582,211 +554,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // opplastingen eller listen er ikke en feil ved føringen: «Vi fikk ikke
         // ført» om et ført bilag er en invitasjon til å føre det to ganger.
         reviewed = null;
+        reviewedCorrects = null;
+        reviewedYear = null;
         showReview(false);
         const done =
           target === null
             ? `Bilaget er ført som ${posted.voucher_no}.`
             : `Bilag ${target.voucher_no} er rettet. Reverseringen og det nye bilaget ${posted.voucher_no} står i listen.`;
-        setStatus(
-          pageStatus,
+        const msg =
           rejected.length === 0
             ? done
-            : `${done} Disse dokumentene ble ikke lagret: ${rejected.join(', ')}. Legg dem ved på nytt fra listen under.`,
-          rejected.length === 0 ? 'ok' : 'error',
-        );
+            : `${done} Disse dokumentene ble ikke lagret: ${rejected.join(', ')}. Legg dem ved på nytt fra listen under.`;
+        const tone = rejected.length === 0 ? 'ok' : 'error';
+        setStatus(pageStatus, msg, tone);
         const postedYear = Number(posted.occurred_on.slice(0, 4));
-        if (postedYear !== year) year = postedYear;
+        if (Number.isInteger(postedYear) && postedYear !== year) {
+          year = postedYear;
+          loadGuard.setActiveYear(year);
+          reviewGuard.setActiveYear(year);
+        }
         resetForm(null);
-        await load().catch(() => undefined);
+        await refreshSafely(load, () => setStatus(pageStatus, refreshFailedNotice(msg), tone));
       })
       .catch((error: unknown) => {
         postButton.disabled = false;
         setStatus(reviewStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke ført bilaget.');
       })
       .finally(() => {
+        posting = false;
+        backButton.disabled = false;
         postButton.textContent = label;
       });
   });
 
   // --- Listen --------------------------------------------------------------------
-
-  function reverseForm(entry: ManualVoucher, status: HTMLParagraphElement): HTMLElement {
-    // En reversering kan ikke angres, så den får et steg med begrunnelse og
-    // ikke en window.confirm. Begrunnelsen arkiveres med reverseringen.
-    const form = document.createElement('div');
-    form.className = 'reverse-form';
-    form.hidden = true;
-    const label = document.createElement('label');
-    label.className = 'field';
-    const span = document.createElement('span');
-    span.textContent = 'Begrunnelse for reverseringen';
-    const reason = document.createElement('textarea');
-    reason.rows = 2;
-    reason.maxLength = 4000;
-    const hint = document.createElement('span');
-    hint.className = 'field-hint';
-    hint.textContent =
-      'Bilaget blir stående, og et speilvendt bilag føres i samme periode. Er bare beløpet eller kontoen feil, bruk «Rett» i stedet.';
-    label.append(span, reason, hint);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-primary btn-small';
-    button.textContent = 'Reverser bilaget';
-    button.addEventListener('click', () => {
-      button.disabled = true;
-      setStatus(status, '');
-      reverseManualVoucher(company.id, entry.id, reason.value.trim())
-        .then(async (reversal) => {
-          setStatus(pageStatus, `Bilag ${entry.voucher_no} er reversert med bilag ${reversal.voucher_no}.`, 'ok');
-          await load().catch(() => undefined);
-        })
-        .catch((error: unknown) => {
-          button.disabled = false;
-          setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke reversert bilaget.');
-        });
-    });
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    actions.append(button);
-    form.append(label, actions);
-    return form;
-  }
-
-  function attachInput(entry: ManualVoucher, status: HTMLParagraphElement): HTMLLabelElement {
-    const label = document.createElement('label');
-    label.className = 'btn btn-ghost btn-small';
-    label.textContent = 'Legg ved dokumenter';
-    const picker = document.createElement('input');
-    picker.type = 'file';
-    picker.multiple = true;
-    picker.accept = 'application/pdf,image/*';
-    picker.className = 'visually-hidden';
-    picker.addEventListener('change', () => {
-      const files = [...(picker.files ?? [])];
-      if (files.length === 0) return;
-      attach(entry.id, files, (text) => setStatus(status, text, 'ok'))
-        .then(async (rejected) => {
-          await load().catch(() => undefined);
-          setStatus(
-            listStatus,
-            rejected.length === 0
-              ? `Lagt ved bilag ${entry.voucher_no}.`
-              : `Disse ble ikke lagret: ${rejected.join(', ')}.`,
-            rejected.length === 0 ? 'ok' : 'error',
-          );
-        })
-        .catch((error: unknown) => {
-          setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke lastet opp dokumentene.');
-        });
-    });
-    label.append(picker);
-    return label;
-  }
-
-  function entryNode(entry: ManualVoucher, mayWrite: boolean, closed: boolean): HTMLElement {
-    const node = document.createElement('article');
-    node.id = `bilag-${entry.id}`;
-    node.className = focusedEntryId === entry.id ? 'entry entry-focused' : 'entry';
-    const title = document.createElement('h3');
-    title.textContent = `${entry.voucher_no} · ${isoDate(entry.occurred_on)} · ${entry.description} · ${kroner(entry.total)}`;
-    node.append(title);
-
-    const links = manualVoucherLinkText(entry, state?.entries ?? []);
-    if (links !== '') {
-      const p = document.createElement('p');
-      p.className = 'muted';
-      p.textContent = links;
-      node.append(p);
-    }
-    const why = document.createElement('p');
-    const strong = document.createElement('strong');
-    strong.textContent = 'Begrunnelse: ';
-    why.append(strong, document.createTextNode(entry.explanation ?? '(ingen)'));
-    node.append(why);
-
-    const scroll = document.createElement('div');
-    scroll.className = 'table-scroll';
-    scroll.append(entryTable(entry));
-    node.append(scroll);
-
-    if (entry.attachments.length > 0) {
-      const files = document.createElement('ul');
-      files.className = 'files';
-      let autoOpened = false;
-      for (const attachment of entry.attachments) {
-        const shouldAutoOpen =
-          focusedEntryId === entry.id &&
-          !autoOpened &&
-          attachmentPreviewKind(attachment) !== null;
-        if (shouldAutoOpen) autoOpened = true;
-        files.append(
-          renderAttachmentItem({
-            companyId: company.id,
-            attachment,
-            urlRegistry: previewUrls,
-            autoOpen: shouldAutoOpen,
-            ...(mayWrite
-              ? {
-                  onRemove: async () => {
-                    await removeDocument(company.id, attachment.id);
-                    await load().catch(() => undefined);
-                    setStatus(
-                      listStatus,
-                      t(
-                        'Vedlegget er fjernet fra bilaget og lagret i revisjonssporet.',
-                        'Attachment removed from the voucher and kept in the audit trail.',
-                      ),
-                      'ok',
-                    );
-                  },
-                  onRemoveError: (error: unknown) => {
-                    setStatus(listStatus, removeAttachmentErrorText(error));
-                  },
-                }
-              : {}),
-          }),
-        );
-      }
-      node.append(files);
-    }
-    const removed = entry.removed_attachments ?? [];
-    if (removed.length > 0) {
-      node.append(buildRemovedAttachmentsDetails(company.id, removed));
-    }
-
-    if (!mayWrite || closed) return node;
-    const status = document.createElement('p');
-    status.className = 'status';
-    status.hidden = true;
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    // Bare det som fortsatt står kan rettes eller reverseres. En reversering
-    // rettes ikke; det som skal stå, føres som et nytt bilag.
-    const standing = !entry.is_reversal && entry.reversed_by_id === null && entry.corrected_by_id === null;
-    const form = reverseForm(entry, status);
-    if (standing) {
-      const correct = document.createElement('button');
-      correct.type = 'button';
-      correct.className = 'btn btn-ghost btn-small';
-      correct.textContent = 'Rett';
-      correct.addEventListener('click', () => {
-        formCollapsedForFocus = false;
-        resetForm(entry);
-        showReview(false);
-        show(el('#open-new-form'), false);
-        el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-      const reverse = document.createElement('button');
-      reverse.type = 'button';
-      reverse.className = 'btn btn-ghost btn-small';
-      reverse.textContent = 'Reverser';
-      reverse.addEventListener('click', () => show(form, form.hidden));
-      actions.append(correct, reverse);
-    }
-    actions.append(attachInput(entry, status));
-    node.append(actions, form, status);
-    return node;
-  }
 
   function render(): void {
     if (state === null) return;
@@ -801,7 +602,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#list-empty-text').textContent = `Ingen manuelle bilag i ${year}.`;
     show(empty, state.entries.length === 0);
     const closed = state.closed;
-    el('#entries').replaceChildren(...state.entries.map((entry) => entryNode(entry, mayWrite, closed)));
+    const entryDeps = {
+      companyId: company.id,
+      entries: state.entries,
+      focusedEntryId,
+      mayWrite,
+      closed,
+      canWriteNow: () => canInCompany(company, 'ledger:write'),
+      previewUrls,
+      pageStatus,
+      listStatus,
+      reload: load,
+      attachFiles: attach,
+      onCorrect: (entry: ManualVoucher) => {
+        if (posting) return;
+        formCollapsedForFocus = false;
+        resetForm(entry);
+        showReview(false);
+        show(el('#open-new-form'), false);
+        el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    };
+    el('#entries').replaceChildren(...state.entries.map((entry) => buildManualEntryCard(entry, entryDeps)));
 
     if (!mayWrite) {
       setStatus(pageStatus, 'Du kan se de manuelle bilagene, men rollen din kan ikke føre dem.');
@@ -825,13 +647,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function focusHashVoucher(): Promise<void> {
     const targetId = parseActionHashId(window.location.hash, 'bilag');
-    if (targetId === null || company === undefined) return;
+    if (targetId === null || company === undefined || posting) return;
     if (state === null || !state.entries.some((entry) => entry.id === targetId)) {
       const fetched = await getManualVoucher(company.id, targetId).catch(() => null);
       if (fetched === null) return;
       const targetYear = Number(fetched.occurred_on.slice(0, 4));
       if (Number.isInteger(targetYear) && targetYear !== year) {
         year = targetYear;
+        loadGuard.setActiveYear(year);
+        reviewGuard.setActiveYear(year);
         await load();
       }
     }
@@ -843,39 +667,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     target?.scrollIntoView({ behavior: 'auto', block: 'start' });
   }
 
-  async function load(): Promise<void> {
-    const [list, partyList, chart] = await Promise.all([
-      listManualVouchers(company.id, year),
+  async function load(): Promise<boolean> {
+    const token = loadGuard.begin(year);
+    const targetYear = token.year;
+    const [listResult, partyList, chart] = await Promise.all([
+      listManualVouchers(company.id, targetYear),
       listParties(company.id),
       // Forslagene i kontofeltet er bare en hjelp: uten dem skrives
       // kontonummeret inn, og kontrollen sier fra om det ikke finnes.
-      getKontoplan(company.id, year).catch(() => null),
+      getKontoplan(company.id, targetYear).catch(() => null),
     ]);
-    state = list;
+    if (!loadGuard.isCurrent(token)) return false;
+    state = listResult;
+    loadedYear = targetYear;
     parties = partyList;
-    el('#accounts').replaceChildren(
-      ...(chart?.accounts ?? [])
-        .filter((account) => account.is_active)
-        .map((account) => {
-          const option = document.createElement('option');
-          option.value = account.number;
-          option.textContent = `${account.number} ${account.description}`;
-          return option;
-        }),
-    );
+    populateManualAccountsDatalist(el('#accounts'), chart?.accounts ?? []);
     render();
+    return true;
   }
 
   function changeYear(step: number): void {
-    year += step;
+    if (posting) return;
+    const nextYear = year + step;
+    year = nextYear;
+    loadGuard.setActiveYear(nextYear);
+    reviewGuard.setActiveYear(nextYear);
+    loadedYear = null;
+    reviewing = false;
     focusedEntryId = null;
     formCollapsedForFocus = false;
     setStatus(pageStatus, '');
     setStatus(listStatus, '');
     reviewed = null;
+    reviewedCorrects = null;
+    reviewedYear = null;
+    postButton.disabled = true;
+    el<HTMLButtonElement>('#check').disabled = false;
     showReview(false);
     resetForm(null);
     load().catch((error: unknown) => {
+      if (loadGuard.getActiveYear() !== nextYear) return;
       reportUnexpectedError(error);
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet bilagene.');
     });
@@ -914,7 +745,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (current === undefined) return;
       company = current;
       year = resolveInitialFinancialYear(year, company.first_financial_year);
+      loadGuard.setActiveYear(year);
+      reviewGuard.setActiveYear(year);
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+      if (!canInCompany(company, 'ledger:read')) {
+        setStatus(pageStatus, t('Du har ikke tilgang til å lese regnskapet.', 'You do not have permission to view the ledger.'));
+        return;
+      }
       await load();
       resetForm(null);
       const handoff = consumeKiHandoff('manuelt_bilag_fyll', company.id);
@@ -924,46 +761,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         state !== null &&
         !state.closed
       ) {
-        const prefill: ManueltBilagPrefill = handoff.manuelt_bilag;
-        if (prefill.occurred_on !== null) {
-          const targetYear = Number(prefill.occurred_on.slice(0, 4));
-          if (Number.isInteger(targetYear) && targetYear !== year) {
+        await applyManualVoucherPrefill({
+          prefill: handoff.manuelt_bilag,
+          currentYear: year,
+          switchYear: async (targetYear) => {
             year = targetYear;
-            await load();
-          }
-          el<HTMLInputElement>('#occurred-on').value = prefill.occurred_on;
-        }
-        if (prefill.description !== null) {
-          el<HTMLInputElement>('#description').value = prefill.description;
-        }
-        if (prefill.explanation !== null) {
-          el<HTMLTextAreaElement>('#explanation').value = prefill.explanation;
-        }
-        if (prefill.lines.length > 0 && state !== null && !state.closed) {
-          rows.replaceChildren();
-          for (const line of prefill.lines) {
-            addRow({
-              account_number: line.account_number,
-              description: line.description ?? '',
-              debit: line.debit,
-              credit: line.credit,
-              tax_code: line.tax_code,
-            });
-          }
-          while (rows.childElementCount < 2) addRow();
-        }
-        if (
-          state !== null &&
-          !state.closed &&
-          (prefill.lines.length > 0 || prefill.description !== null || prefill.explanation !== null)
-        ) {
-          setStatus(
-            formStatus,
-            'Fylt ut fra beskrivelsen din. Kontroller linjene og trykk «Kontroller» før du fører.',
-            'ok',
-          );
-          el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+            loadGuard.setActiveYear(year);
+            reviewGuard.setActiveYear(year);
+            return load();
+          },
+          isClosed: () => state === null || state.closed,
+          occurredOnInput: el<HTMLInputElement>('#occurred-on'),
+          descriptionInput: el<HTMLInputElement>('#description'),
+          explanationInput: el<HTMLTextAreaElement>('#explanation'),
+          rows,
+          addRow,
+          formStatus,
+          formCard: el('#form-card'),
+        });
       } else {
         // Skjul lasteren før vi ruller ned, ellers forskyves posisjonen når
         // lasteren forsvinner rett etterpå.

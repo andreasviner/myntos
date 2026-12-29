@@ -99,12 +99,16 @@ const RETRYABLE_CLIENT_STATUSES = new Set([401, 403, 404, 405, 408, 429]);
 
 export default {
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
-    if (!env.INBOUND_EMAIL_WEBHOOK_SECRET?.trim() || !env.WEBHOOK_URL?.trim()) {
+    // Trim once so trailing whitespace/newlines from `wrangler secret put`
+    // match backend `.strip()` during HMAC verification instead of looping 401s.
+    const webhookUrl = env.WEBHOOK_URL?.trim() ?? "";
+    const webhookSecret = env.INBOUND_EMAIL_WEBHOOK_SECRET?.trim() ?? "";
+    if (!webhookSecret || !webhookUrl) {
       // Throw so Cloudflare retries rather than silently dropping invoices on misconfiguration (SEC-41).
       throw new Error("myntos-inbound-email: missing WEBHOOK_URL or INBOUND_EMAIL_WEBHOOK_SECRET");
     }
 
-    if (!isAllowedWebhookUrl(env.WEBHOOK_URL)) {
+    if (!isAllowedWebhookUrl(webhookUrl)) {
       // Never transmit raw customer invoices or HMAC signatures over cleartext HTTP.
       throw new Error("myntos-inbound-email: WEBHOOK_URL must use https://");
     }
@@ -140,9 +144,9 @@ export default {
       return;
     }
 
-    const signature = await signCombined(env.INBOUND_EMAIL_WEBHOOK_SECRET, payload.combined);
+    const signature = await signCombined(webhookSecret, payload.combined);
 
-    const response = await fetch(env.WEBHOOK_URL, {
+    const response = await fetch(webhookUrl, {
       method: "POST",
       headers: {
         "Content-Type": "message/rfc822",
@@ -174,7 +178,7 @@ export default {
       // without bouncing spam or leaking internal details.
       console.error(`myntos-inbound-email: webhook rejected request with status ${response.status}`);
     } finally {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => {});
     }
   },
 };

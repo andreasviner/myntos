@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Annotated
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Path, status
+from sqlalchemy import select
 
 from myntos.api.deps import (
     KEY_READ,
@@ -21,13 +23,17 @@ from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc
 from myntos.core.doc_mail import DocumentMailNotConfiguredError, is_eea_doc_mail_configured
 from myntos.domain.faktura import mass as mass_service
+from myntos.domain.faktura.portal_models import AutoPurringPlan
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import EmailVerificationRequiredError, NotForAgentKeysError
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.test_company import require_non_test_company
 
 from .helpers import _group_response, _plan_response
 from .schemas import (
+    _MAX_PG_INT32,
     AddGroupMembersRequest,
     AutoPurringPlanResponse,
     AutoPurringPreviewResponse,
@@ -47,6 +53,8 @@ from .schemas import (
     UpdateAutoPurringPlanRequest,
     UpdateCustomerGroupRequest,
 )
+
+PgIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 router = APIRouter(tags=["utsendelse"])
 
@@ -108,7 +116,7 @@ async def create_kundegruppe(
     openapi_extra=KEY_READ,
 )
 async def get_kundegruppe(
-    group_id: int,
+    group_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> CustomerGroupResponse:
@@ -129,7 +137,7 @@ async def get_kundegruppe(
     openapi_extra=key_write("oppdatere kundegruppe"),
 )
 async def update_kundegruppe(
-    group_id: int,
+    group_id: PgIdPath,
     payload: UpdateCustomerGroupRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -162,7 +170,7 @@ async def update_kundegruppe(
     openapi_extra=key_write("slette kundegruppe"),
 )
 async def delete_kundegruppe(
-    group_id: int,
+    group_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> None:
@@ -182,7 +190,7 @@ async def delete_kundegruppe(
     openapi_extra=key_write("legge til kunder i kundegruppe"),
 )
 async def add_kundegruppe_medlemmer(
-    group_id: int,
+    group_id: PgIdPath,
     payload: AddGroupMembersRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -211,8 +219,8 @@ async def add_kundegruppe_medlemmer(
     openapi_extra=key_write("fjerne kunde fra kundegruppe"),
 )
 async def remove_kundegruppe_medlem(
-    group_id: int,
-    party_id: int,
+    group_id: PgIdPath,
+    party_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> None:
@@ -234,7 +242,7 @@ async def remove_kundegruppe_medlem(
     openapi_extra=key_write("opprette massefakturautkast for kundegruppe"),
 )
 async def create_massefaktura_utkast(
-    group_id: int,
+    group_id: PgIdPath,
     payload: MassInvoiceRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -338,18 +346,40 @@ async def update_purreplan(
     (inkassoforskriften § 1-3 and inkassoloven § 9).
 
     Refusals: 422 ``invalid_auto_purring_plan`` if thresholds violate Norwegian 14-day rules;
-    403 ``not_for_agent_keys`` when an agent key tries to enable ``auto_email_via_eea``;
+    403 ``not_for_agent_keys`` when an agent key tries to enable ``auto_email_via_eea`` or
+    modify a plan that already has ``auto_email_via_eea`` enabled;
     409 ``test_company_forbidden`` or 403 ``email_verification_required`` when enabling
     automatic EEA email delivery from a test company or an unverified account.
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if payload.auto_email_via_eea:
-        if context.agent_key is not None:
+    if context.agent_key is not None:
+        if payload.auto_email_via_eea:
             raise NotForAgentKeysError(
                 "en API-nøkkel kan ikke slå på automatisk utsendelse av e-post for purreplan "
                 f"(regel 5). Personen må slå på e-postutsendelse selv i {brand_name()}."
             )
+        # Canonical lock order: Company (FOR NO KEY UPDATE) -> AutoPurringPlan
+        # (matching upsert_auto_purring_plan without conflicting with FK FOR KEY SHARE).
+        locked_company_id = await db.scalar(
+            select(Company.id)
+            .where(Company.id == context.company.id, Company.closed_at.is_(None))
+            .with_for_update(key_share=True)
+        )
+        if locked_company_id is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        existing_plan = await db.scalar(
+            select(AutoPurringPlan)
+            .where(AutoPurringPlan.company_id == context.company.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if existing_plan is not None and existing_plan.auto_email_via_eea:
+            raise NotForAgentKeysError(
+                "en API-nøkkel kan ikke endre purreplanen mens automatisk utsendelse av e-post "
+                f"er slått på (regel 5). Personen må gjøre endringen selv i {brand_name()}."
+            )
+    if payload.auto_email_via_eea:
         require_non_test_company(context.company, feature="Utsending av dokument på e-post")
         if post.configured and user.email_verified_at is None:
             raise EmailVerificationRequiredError(
@@ -450,7 +480,10 @@ async def run_forfalte_purringer(
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
     opts = payload or RunAutoPurringRequest()
-    if opts.send_emails:
+    plan = await mass_service.get_auto_purring_plan(db, company=context.company)
+    allow_plan_auto_email = bool(opts.send_emails or plan.auto_email_via_eea)
+    rate_check = None
+    if allow_plan_auto_email:
         require_non_test_company(context.company, feature="Utsending av dokument på e-post")
         if not is_eea_doc_mail_configured():
             raise DocumentMailNotConfiguredError
@@ -460,6 +493,13 @@ async def run_forfalte_purringer(
                 "dokumenter på e-post"
             )
         rate_limit.check_document_email_rate_limit(user_id=user.id, company_id=context.company.id)
+        uid = user.id
+        cid = context.company.id
+
+        def _rate_check() -> None:
+            rate_limit.check_document_email_rate_limit(user_id=uid, company_id=cid)
+
+        rate_check = _rate_check
     result = await mass_service.run_due_auto_purring(
         db,
         storage,
@@ -468,6 +508,8 @@ async def run_forfalte_purringer(
         recipient_emails=opts.recipient_emails,
         send_emails=opts.send_emails,
         created_by_user_id=context.membership.user_id,
+        email_rate_limit_check=rate_check,
+        respect_plan_auto_email=allow_plan_auto_email,
     )
     return RunAutoPurringResponse(
         company_id=context.company.id,

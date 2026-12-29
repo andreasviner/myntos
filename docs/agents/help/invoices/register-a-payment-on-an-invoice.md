@@ -35,7 +35,7 @@ payments, or payments without a KID, reconcile under «Bankavstemming»:
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The invoice is issued, not a draft and not credited.
 - **If they already entered the payment some other way, that entry must be
   reversed first**, or the money counts twice. Before this was built, a
@@ -116,7 +116,7 @@ the invoice.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Registrer innbetaling» on the row | The invoice is a draft, a credit note, credited or paid, or their role is «Leser» | A draft is issued first: [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md) |
+| No «Registrer innbetaling» on the row | The invoice is a draft, a credit note, credited or paid, or their role is «Leser», «Revisor» or «Salg og faktura» | A draft is issued first: [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md) |
 | «det står … kr igjen på faktura …, og innbetalingen er på … kr» | The amount is more than is left and overpayment is not ticked | Either enter only what is left, or tick «Før overskytende beløp som forskudd fra kunde (konto 2900)» to book the excess as a customer advance |
 | «faktura … er allerede betalt» | Nothing is left to pay | Check «Innbetalinger» on the card: it may have been registered already |
 | «datoen … er fram i tid» | The date is after today | Use the date the money came |
@@ -140,7 +140,10 @@ the invoice.
 - **Invoices brought over from a previous program (SAF-T / opening balance):**
   Unpaid invoices imported via SAF-T or entered as open items on account 1500
   in «Inngående balanse» are not listed under «Faktura». When the customer pays
-  one of those invoices, book the payment on «Manuelt bilag»
+  one of those invoices, settle it directly on «Bankavstemming» (`/bank/`)
+  using «Kundefordring (innbetaling, konto 1500)» (or the automatic 1-click
+  «Åpen kundefordring (konto 1500)» suggestion), under «Bokfør»
+  (`/kontantstrom/`), or on «Manuelt bilag»
   (`https://myntos.no/manuelt-bilag/`): **Debet 1920** (bank) and **Kredit
   1500** (kundefordringer) with the customer selected and **no VAT**. Never
   book it as a new sale under «Bokfør», or the income will be counted twice.

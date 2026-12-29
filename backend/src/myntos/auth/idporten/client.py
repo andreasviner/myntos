@@ -67,6 +67,12 @@ from myntos.auth.signing_keys import (
 )
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    normalize_discovery_endpoint_url,
+    scrub_fnr_text,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +80,8 @@ _METADATA_TTL = timedelta(hours=1)
 _JWKS_TTL = timedelta(hours=1)
 _JWKS_REFRESH_COOLDOWN_SECONDS = 60.0
 _HTTP_TIMEOUT = httpx.Timeout(10.0)
+_MAX_RESPONSE_BYTES = 1 * 1024 * 1024
+_MAX_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60
 
 # The client assertion's lifetime. ID-porten is less strict than Maskinporten
 # about the ceiling, but a client-authentication JWT that outlives the request
@@ -85,7 +93,8 @@ _CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer
 # ID-porten always needs openid; the interesting scopes are configured, because
 # they are ordered from Skatteetaten one at a time and inert until granted.
 _BASE_SCOPE = "openid"
-_DEFAULT_ACR_VALUES = "idporten-loa-high"
+DEFAULT_ACR_VALUES = "idporten-loa-high"
+_DEFAULT_ACR_VALUES = DEFAULT_ACR_VALUES
 
 IdPortenPurpose = Literal[
     "identitet",
@@ -167,6 +176,15 @@ class IdPortenScopeNotConfiguredError(IdPortenError):
 
     Raised before redirecting to Digdir so a missing client registration fails
     fast instead of bouncing the user back from ID-porten with ``invalid_scope``.
+    """
+
+
+class IdPortenAssuranceLevelError(IdPortenError):
+    """ID-porten authenticated the user below the required ``acr_values`` floor.
+
+    Raised separately from generic exchange/client failures so callbacks can
+    log at ``WARNING`` (never tripping ``/drift/`` server-error alerts) and
+    redirect with ``for_lav_sikkerhet`` instead of an opaque error.
     """
 
 
@@ -320,7 +338,9 @@ class IdPortenClient:
         }
         if login_hint is not None:
             query["login_hint"] = login_hint
-        return f"{metadata['authorization_endpoint']}?{urlencode(query)}"
+        endpoint = str(metadata["authorization_endpoint"])
+        sep = "&" if "?" in endpoint else "?"
+        return f"{endpoint}{sep}{urlencode(query)}"
 
     async def exchange_code(self, *, code: str, code_verifier: str, nonce: str) -> GovernmentLogin:
         """Trade an authorization code for a verified :class:`GovernmentLogin`."""
@@ -336,11 +356,22 @@ class IdPortenClient:
 
         async with _client() as http:
             try:
-                response = await http.post(
+                response = await send_bounded_request(
+                    http,
+                    "POST",
                     str(metadata["token_endpoint"]),
+                    max_bytes=_MAX_RESPONSE_BYTES,
+                    max_error_bytes=_MAX_RESPONSE_BYTES,
                     data=form,
                     headers={"Accept": "application/json"},
                 )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "ID-porten token exchange response exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise IdPortenError("ID-porten's token response was too large") from error
             except httpx.HTTPError as error:
                 logger.error(
                     "ID-porten token exchange failed: %s", type(error).__name__, exc_info=error
@@ -375,10 +406,7 @@ class IdPortenClient:
 
         claims = await self._verify_id_token(id_token, nonce=nonce)
         refresh_token = payload.get("refresh_token")
-        try:
-            lifetime = timedelta(seconds=int(payload.get("expires_in", 0)))
-        except (TypeError, ValueError):
-            lifetime = timedelta(0)
+        lifetime = _bounded_lifetime(payload.get("expires_in", 0))
 
         raw_scope = payload.get("scope")
         granted_scope = (
@@ -390,7 +418,7 @@ class IdPortenClient:
             expires_at=utc_now() + lifetime,
             pid=_pid_from(claims),
             acr=str(claims.get("acr", "")),
-            subject=str(claims["sub"]),
+            subject=str(claims["sub"]).strip(),
             refresh_token=refresh_token if isinstance(refresh_token, str) else None,
             name=_name_from(claims),
             scope=granted_scope,
@@ -432,7 +460,7 @@ class IdPortenClient:
             key_id = jwt.get_unverified_header(id_token).get("kid")
         except jwt.PyJWTError as error:
             raise IdPortenError("id_token is not a well-formed JWT") from error
-        if not isinstance(key_id, str):
+        if not isinstance(key_id, str) or not key_id.strip():
             raise IdPortenError("id_token header has no key id")
 
         signing_key = self._find_key(await self._get_jwks(), key_id)
@@ -452,7 +480,7 @@ class IdPortenClient:
                 issuer=str(metadata["issuer"]),
                 options={"require": ["exp", "iat", "aud", "iss", "sub"]},
             )
-        except jwt.PyJWTError as error:
+        except (jwt.PyJWTError, TypeError, ValueError) as error:
             raise IdPortenError(f"id_token failed verification: {error}") from error
 
         aud = claims.get("aud")
@@ -462,6 +490,10 @@ class IdPortenClient:
         if azp is not None and azp != self._client_id:
             raise IdPortenError("id_token azp does not match this client")
 
+        token_sub = claims.get("sub")
+        if not isinstance(token_sub, str) or not token_sub.strip():
+            raise IdPortenError("id_token carries no usable 'sub' claim")
+
         token_nonce = claims.get("nonce")
         if not isinstance(token_nonce, str) or not hmac.compare_digest(
             token_nonce.encode("utf-8"), nonce.encode("utf-8")
@@ -470,7 +502,7 @@ class IdPortenClient:
         # The requested level of assurance is a requirement, not a preference.
         # Accepting a lower one would mean a MinID login signing a tax return.
         if claims.get("acr") != self._acr_values:
-            raise IdPortenError(
+            raise IdPortenAssuranceLevelError(
                 f"ID-porten authenticated at '{claims.get('acr')}', "
                 f"but '{self._acr_values}' was required"
             )
@@ -481,7 +513,20 @@ class IdPortenClient:
             return self._metadata
         async with _client() as http:
             try:
-                response = await http.get(self._well_known_url)
+                response = await send_bounded_request(
+                    http,
+                    "GET",
+                    self._well_known_url,
+                    max_bytes=_MAX_RESPONSE_BYTES,
+                    max_error_bytes=_MAX_RESPONSE_BYTES,
+                )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "ID-porten discovery document exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise IdPortenError("ID-porten's discovery document was too large") from error
             except httpx.HTTPError as error:
                 logger.error(
                     "ID-porten discovery fetch failed: %s", type(error).__name__, exc_info=error
@@ -501,12 +546,22 @@ class IdPortenClient:
             logger.error("ID-porten discovery document was not a JSON object")
             raise IdPortenError("ID-porten's discovery document was not a JSON object")
         for required in ("authorization_endpoint", "token_endpoint", "jwks_uri", "issuer"):
-            if not isinstance(metadata.get(required), str):
+            value = metadata.get(required)
+            if not isinstance(value, str) or not value.strip():
                 logger.error("ID-porten discovery document missing required field %s", required)
                 raise IdPortenError(f"discovery document is missing '{required}'")
-        self._metadata = metadata
+        normalized_metadata = dict(metadata)
+        for endpoint_field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+            normalized_url = normalize_discovery_endpoint_url(
+                metadata[endpoint_field], well_known_url=self._well_known_url
+            )
+            if normalized_url is None:
+                logger.error("ID-porten discovery document has invalid URL for %s", endpoint_field)
+                raise IdPortenError(f"discovery document has invalid '{endpoint_field}'")
+            normalized_metadata[endpoint_field] = normalized_url
+        self._metadata = normalized_metadata
         self._metadata_fetched_at = utc_now()
-        return metadata
+        return normalized_metadata
 
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
         if self._jwks is not None and not refresh and utc_now() - self._jwks_fetched_at < _JWKS_TTL:
@@ -522,7 +577,20 @@ class IdPortenClient:
         metadata = await self._get_metadata()
         async with _client() as http:
             try:
-                response = await http.get(str(metadata["jwks_uri"]))
+                response = await send_bounded_request(
+                    http,
+                    "GET",
+                    str(metadata["jwks_uri"]),
+                    max_bytes=_MAX_RESPONSE_BYTES,
+                    max_error_bytes=_MAX_RESPONSE_BYTES,
+                )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "ID-porten JWKS response exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise IdPortenError("ID-porten's key set was too large") from error
             except httpx.HTTPError as error:
                 logger.error(
                     "ID-porten JWKS fetch failed: %s", type(error).__name__, exc_info=error
@@ -536,23 +604,51 @@ class IdPortenClient:
         except ValueError as error:
             logger.error("ID-porten JWKS was not valid JSON", exc_info=error)
             raise IdPortenError("ID-porten's key set was not JSON") from error
-        if not isinstance(jwks, dict):
-            logger.error("ID-porten JWKS was not a JSON object")
-            raise IdPortenError("ID-porten's key set was not a JSON object")
+        if not isinstance(jwks, dict) or not isinstance(jwks.get("keys"), list):
+            logger.error("ID-porten JWKS had an unexpected JSON shape")
+            raise IdPortenError("ID-porten's key set is malformed")
         self._jwks = jwks
         self._jwks_fetched_at = utc_now()
         return jwks
 
     @staticmethod
     def _find_key(jwks: dict[str, Any], key_id: str) -> jwt.PyJWK | None:
-        try:
-            key_set = jwt.PyJWKSet.from_dict(jwks)
-        except (jwt.PyJWKSetError, ValueError, TypeError) as error:
-            raise IdPortenError("ID-porten's key set is malformed") from error
-        for key in key_set.keys:
-            if key.key_id == key_id:
-                return key
+        raw_keys = jwks.get("keys")
+        if not isinstance(raw_keys, list):
+            raise IdPortenError("ID-porten's key set is malformed")
+        for raw_key in raw_keys:
+            if not isinstance(raw_key, dict):
+                continue
+            if raw_key.get("kid") != key_id:
+                continue
+            use = raw_key.get("use")
+            if use is not None and use != "sig":
+                continue
+            if raw_key.get("kty") != "RSA":
+                continue
+            alg = raw_key.get("alg")
+            if alg is not None and alg != "RS256":
+                continue
+            key_ops = raw_key.get("key_ops")
+            if key_ops is not None and (not isinstance(key_ops, list) or "verify" not in key_ops):
+                continue
+            try:
+                return jwt.PyJWK.from_dict(raw_key)
+            except (jwt.PyJWTError, ValueError, TypeError) as error:
+                raise IdPortenError("ID-porten's key set is malformed") from error
         return None
+
+
+def _bounded_lifetime(raw: Any) -> timedelta:
+    """Convert ``expires_in`` to a clamped non-negative ``timedelta`` without overflow."""
+    if isinstance(raw, bool):
+        return timedelta(0)
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return timedelta(0)
+    clamped = max(0, min(seconds, _MAX_TOKEN_LIFETIME_SECONDS))
+    return timedelta(seconds=clamped)
 
 
 # RFC 6749 § 5.2's error codes, the only values of ``error`` repeated from a
@@ -586,7 +682,7 @@ def _token_error(response: httpx.Response) -> str:
     description = body.get("error_description")
     detail = f": {body['error']}"
     if isinstance(description, str) and description.strip():
-        detail += f" - {description.strip()[:200]}"
+        detail += f" - {scrub_fnr_text(description.strip(), limit=200)}"
     return detail
 
 

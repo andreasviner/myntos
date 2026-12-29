@@ -9,14 +9,22 @@ previous primary account in the same transaction.
 from __future__ import annotations
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from myntos.api.deps import CurrentCompany, DbSession
+from myntos.api.v1.companies_register import lock_company_for_manager
 from myntos.api.v1.companies_schemas import CompanyResponse
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.service.common import _is_control_or_line_break
 from myntos.domain.ledger import service as ledger_service
 
 router = APIRouter(tags=["companies"])
+
+
+def _reject_label_control_chars(value: object) -> object:
+    if isinstance(value, str) and any(_is_control_or_line_break(ch) for ch in value):
+        raise ValueError("feltet kan ikke inneholde linjeskift eller kontrolltegn")
+    return value
 
 
 class CreateBankAccountRequest(BaseModel):
@@ -50,6 +58,11 @@ class CreateBankAccountRequest(BaseModel):
     ocr_kid_length: int | None = None
     ocr_kid_modulus: str = Field(default="mod10", max_length=8)
 
+    @field_validator("label", mode="before")
+    @classmethod
+    def _validate_label(cls, value: object) -> object:
+        return _reject_label_control_chars(value)
+
 
 class UpdateBankAccountRequest(BaseModel):
     """Every field omitted is left alone.
@@ -77,6 +90,11 @@ class UpdateBankAccountRequest(BaseModel):
     ocr_kid_length: int | None = None
     ocr_kid_modulus: str | None = Field(default=None, max_length=8)
 
+    @field_validator("label", mode="before")
+    @classmethod
+    def _validate_label(cls, value: object) -> object:
+        return _reject_label_control_chars(value)
+
 
 @router.post("/companies/{company_id}/bankkontoer", status_code=status.HTTP_201_CREATED)
 async def add_bank_account(
@@ -102,9 +120,16 @@ async def add_bank_account(
     from myntos.api.v1.companies import _company_response_with_counts
 
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=context.company.id,
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=context.session.id if context.session is not None else None,
+    )
     await ledger_service.add_bank_account(
         db,
-        company=context.company,
+        company=fresh_company,
         account=payload.account,
         account_kind=payload.account_kind,
         label=payload.label,
@@ -122,7 +147,7 @@ async def add_bank_account(
         ),
         ocr_kid_modulus=payload.ocr_kid_modulus,
     )
-    return await _company_response_with_counts(db, context.company, context.membership)
+    return await _company_response_with_counts(db, fresh_company, fresh_membership)
 
 
 @router.patch("/companies/{company_id}/bankkontoer/{bank_account_id}")
@@ -141,10 +166,17 @@ async def update_bank_account(
     from myntos.api.v1.companies import _company_response_with_counts
 
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=context.company.id,
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=context.session.id if context.session is not None else None,
+    )
     fields = payload.model_fields_set
     await ledger_service.update_bank_account(
         db,
-        company=context.company,
+        company=fresh_company,
         bank_account_pk=bank_account_id,
         account=payload.account,
         account_kind=payload.account_kind,
@@ -165,7 +197,7 @@ async def update_bank_account(
         ),
         ocr_kid_modulus=payload.ocr_kid_modulus,
     )
-    return await _company_response_with_counts(db, context.company, context.membership)
+    return await _company_response_with_counts(db, fresh_company, fresh_membership)
 
 
 @router.delete("/companies/{company_id}/bankkontoer/{bank_account_id}")
@@ -182,7 +214,14 @@ async def delete_bank_account(
     from myntos.api.v1.companies import _company_response_with_counts
 
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    await ledger_service.delete_bank_account(
-        db, company=context.company, bank_account_pk=bank_account_id
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=context.company.id,
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=context.session.id if context.session is not None else None,
     )
-    return await _company_response_with_counts(db, context.company, context.membership)
+    await ledger_service.delete_bank_account(
+        db, company=fresh_company, bank_account_pk=bank_account_id
+    )
+    return await _company_response_with_counts(db, fresh_company, fresh_membership)

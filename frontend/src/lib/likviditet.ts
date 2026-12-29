@@ -16,7 +16,7 @@ import type {
   CashForecastPoint,
   Chart,
 } from './api';
-import { isoDate, kroner } from './format';
+import { companyFileSlug, isoDate, kroner } from './format';
 
 export const HORIZON_OPTIONS = [30, 60, 90, 180] as const;
 export type HorizonOption = (typeof HORIZON_OPTIONS)[number];
@@ -28,21 +28,6 @@ export const CATEGORY_ROUTE_LABELS: Record<string, string> = {
   '/mva/': 'Mva-melding',
   '/lonn/': 'Lønn',
 };
-
-const MONTHS_NB = [
-  'Januar',
-  'Februar',
-  'Mars',
-  'April',
-  'Mai',
-  'Juni',
-  'Juli',
-  'August',
-  'September',
-  'Oktober',
-  'November',
-  'Desember',
-] as const;
 
 /** Parse a backend decimal string into exact integer øre (BigInt). */
 export function parseOre(raw: string): bigint {
@@ -87,15 +72,6 @@ export function filterEventsByCategory(
 ): CashForecastEvent[] {
   if (category === 'alle') return [...events];
   return events.filter((ev) => ev.category === category);
-}
-
-export function monthLabel(period: string): string {
-  const match = /^(\d{4})-(\d{2})$/.exec(period);
-  if (match === null) return period;
-  const year = match[1] ?? '';
-  const idx = Number(match[2]) - 1;
-  const name = MONTHS_NB[idx];
-  return name !== undefined ? `${name} ${year}` : period;
 }
 
 /** Select the active timeline points for the chosen granularity. */
@@ -215,4 +191,29 @@ export function summariseForecastStatus(forecast: CashForecast): ForecastStatusS
 /** Human-readable link label for an event's source route. */
 export function sourceRouteLabel(route: string): string {
   return CATEGORY_ROUTE_LABELS[route] ?? 'Åpne';
+}
+
+/**
+ * Convert a `cashForecastCsvUrl(...)` string into a relative `/api/v1/...` path
+ * so `/likviditet/` downloads CSV through `requestBlob()` (company-scope wall,
+ * MIME neutralization, and `Accept-Language`) instead of a raw `<a href>`.
+ */
+export function cashForecastCsvPath(rawUrl: string, apiBaseUrl = ''): string {
+  if (apiBaseUrl !== '' && rawUrl.startsWith(apiBaseUrl)) {
+    const stripped = rawUrl.slice(apiBaseUrl.length);
+    if (stripped.startsWith('/')) return stripped;
+  }
+  if (rawUrl.startsWith('/')) return rawUrl;
+  const parsed = new URL(rawUrl, 'https://myntos.invalid');
+  return `${parsed.pathname}${parsed.search}`;
+}
+
+/** Build a safe download filename matching the backend's `likviditetsprognose-<slug>-<date>.csv`. */
+export function cashForecastCsvFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  asOf?: string | null,
+): string {
+  const slug = companyFileSlug(company);
+  const datePart = asOf && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? `-${asOf}` : '';
+  return `likviditetsprognose-${slug}${datePart}.csv`;
 }

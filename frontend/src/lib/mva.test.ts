@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  computeVatPreview,
   elsewhereDefaultFiledOn,
   elsewhereDiscrepancyBadge,
   isMvaPausedWithFindings,
   isZeroAmount,
   isZeroOverduePeriod,
   mvaReceiptToAutoPoll,
+  mvaXmlFilename,
+  parseMvaHash,
   reconciliationActionLink,
   reconciliationMeta,
   reconciliationSeverityLabel,
@@ -20,6 +23,8 @@ import {
   zeroOverduePeriods,
   zeroOverdueSummary,
 } from './mva';
+import { owes, unsigned } from './mva_page/altinn_and_lookups';
+import { parseMoneyInput } from './mva_registrering_retro';
 
 describe('MVA reconciliation helpers', () => {
   it('summarises empty, warning-only, info-only, and mixed findings', () => {
@@ -534,5 +539,83 @@ describe('MVA closed-year and elsewhere presentation helpers', () => {
         settlementAccountBalance: '0.00',
       }),
     ).toBe(false);
+  });
+
+  it('parses /mva/ hashes including camelCase categories and rejects out-of-range values', () => {
+    expect(parseMvaHash('#2026-3')).toEqual({ naering: null, year: 2026, termin: 3 });
+    expect(parseMvaHash('#alminnelig-2026-6')).toEqual({
+      naering: 'alminnelig',
+      year: 2026,
+      termin: 6,
+    });
+    expect(parseMvaHash('#omvendtAvgiftsplikt-2026-1')).toEqual({
+      naering: 'omvendtAvgiftsplikt',
+      year: 2026,
+      termin: 1,
+    });
+    expect(parseMvaHash('#1999-1')).toBeNull();
+    expect(parseMvaHash('#2026-0')).toBeNull();
+    expect(parseMvaHash('#2026-13')).toBeNull();
+    expect(parseMvaHash('#../evil-2026-1')).toBeNull();
+  });
+
+  it('computes exact BigInt VAT previews without IEEE-754 float drift', () => {
+    expect(computeVatPreview('100,05', '25')).toBe('25.01');
+    expect(computeVatPreview('100,05', '25.000')).toBe('25.01');
+    expect(computeVatPreview('100,00', '12.500')).toBe('12.50');
+    expect(computeVatPreview('10 000,50', '25')).toBe('2500.13');
+    expect(computeVatPreview('100', '11.11')).toBe('11.11');
+    expect(computeVatPreview('100', '-0.00')).toBe('0.00');
+    expect(computeVatPreview('0', '25')).toBeNull();
+    expect(computeVatPreview('-100', '25')).toBeNull();
+    expect(computeVatPreview('abc', '25')).toBeNull();
+  });
+
+  it('parses canonical API decimals with allowThousandsDot: false and sanitizes XML filenames', () => {
+    // Canonical 3-decimal "0.500" must stay 0.50 kr (< 1 kr threshold), never 500 kr.
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: true, elsewhere_difference: '0.500' },
+        { yearClosed: false },
+      ),
+    ).toBeNull();
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: true, elsewhere_difference: '1.500' },
+        { yearClosed: false },
+      )?.tone,
+    ).toBe('error');
+    expect(mvaXmlFilename({ id: 7, orgnr: '912 345 678' }, 2026, 3)).toBe(
+      'mva-melding-912345678-2026-3.xml',
+    );
+    expect(mvaXmlFilename({ id: 7, orgnr: null }, 2026, 1, 'alminnelig')).toBe(
+      'mva-melding-privat-7-2026-1-alminnelig.xml',
+    );
+    expect(mvaXmlFilename({ id: 7, orgnr: '912345678' }, 2026, 1, '../../evil')).toBe(
+      'mva-melding-912345678-2026-1.xml',
+    );
+  });
+
+  it('normalizes -0.00 as non-refundable and handles exact BigInt money parsing', () => {
+    expect(owes('-0.00')).toBe(true);
+    expect(owes('0')).toBe(true);
+    expect(owes('-0.01')).toBe(false);
+    expect(unsigned('-0.00')).not.toContain('-');
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: true, elsewhere_difference: '1.00' },
+        { yearClosed: false },
+      )?.tone,
+    ).toBe('error');
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: true, elsewhere_difference: 'invalid' },
+        { yearClosed: false },
+      ),
+    ).toBeNull();
+    expect(parseMoneyInput('0.00')).toBeNull();
+    expect(parseMoneyInput('-0.00')).toBeNull();
+    expect(parseMoneyInput('100 000,05')).toBe('100000.05');
+    expect(parseMoneyInput('999999999999.99')).toBe('999999999999.99');
   });
 });

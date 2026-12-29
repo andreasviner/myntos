@@ -101,6 +101,10 @@ export function mountKontoPreferences(options: {
 export function mountKontoBiometricDevices(timeFormatter: Intl.DateTimeFormat): {
   refresh: () => Promise<void>;
 } {
+  const enTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
   const biometricStatus = el<HTMLParagraphElement>('#mobilenhet-status');
   const biometricList = el<HTMLUListElement>('#mobilenhet-liste');
   const biometricEmpty = el<HTMLParagraphElement>('#mobilenhet-tom');
@@ -111,6 +115,7 @@ export function mountKontoBiometricDevices(timeFormatter: Intl.DateTimeFormat): 
     const text = document.createElement('div');
     const name = document.createElement('span');
     name.className = 'enhet';
+    name.setAttribute('data-no-translate', '');
     name.textContent = row.device_name;
     text.append(name);
 
@@ -124,17 +129,19 @@ export function mountKontoBiometricDevices(timeFormatter: Intl.DateTimeFormat): 
 
     const times = document.createElement('span');
     times.className = 'tider';
+    const createdDate = new Date(row.created_at);
+    const lastUsedDate = row.last_used_at !== null ? new Date(row.last_used_at) : null;
     const lastUsed =
-      row.last_used_at !== null
+      lastUsedDate !== null
         ? t(
-            `, sist brukt ${timeFormatter.format(new Date(row.last_used_at))}`,
-            `, last used ${timeFormatter.format(new Date(row.last_used_at))}`,
+            `, sist brukt ${timeFormatter.format(lastUsedDate)}`,
+            `, last used ${enTimeFormatter.format(lastUsedDate)}`,
           )
         : t(', ikke brukt ennå', ', not used yet');
     times.textContent =
       t(
-        `Aktivert ${timeFormatter.format(new Date(row.created_at))}`,
-        `Activated ${timeFormatter.format(new Date(row.created_at))}`,
+        `Aktivert ${timeFormatter.format(createdDate)}`,
+        `Activated ${enTimeFormatter.format(createdDate)}`,
       ) + lastUsed;
     text.append(times);
     item.append(text);
@@ -144,6 +151,7 @@ export function mountKontoBiometricDevices(timeFormatter: Intl.DateTimeFormat): 
     button.className = 'btn btn-ghost btn-small';
     button.textContent = t('Fjern', 'Remove');
     button.addEventListener('click', () => {
+      if (button.disabled) return;
       button.disabled = true;
       void revokeBiometricDevice(row.id)
         .then(refresh)
@@ -190,6 +198,7 @@ export function mountKontoBiometricDevices(timeFormatter: Intl.DateTimeFormat): 
   }
 
   revokeAllDevicesBtn.addEventListener('click', () => {
+    if (revokeAllDevicesBtn.disabled) return;
     revokeAllDevicesBtn.disabled = true;
     void revokeAllBiometricDevices()
       .then(refresh)

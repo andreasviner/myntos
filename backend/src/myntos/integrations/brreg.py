@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -29,7 +30,12 @@ import httpx
 
 from myntos.core.config import get_settings
 from myntos.domain.ledger.country import resolve_country_code
-from myntos.integrations._http_safety import safe_orgnr_segment
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    make_http_client,
+    safe_orgnr_segment,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +43,7 @@ logger = logging.getLogger(__name__)
 # slow register should cost the user a moment and a typed-in name, not a request
 # that hangs for as long as the default timeout allows.
 _HTTP_TIMEOUT = httpx.Timeout(5.0)
+_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 
 # Hovedenheter first, then underenheter. Most companies are the former, but an
 # invoice may well carry the orgnr of a single branch, and to the person typing
@@ -248,7 +255,12 @@ class _Address:
 def _address_block(value: Any) -> _Address:
     if not isinstance(value, dict):
         return _Address()
-    lines = [line for line in (value.get("adresse") or []) if isinstance(line, str) and line]
+    raw_lines = value.get("adresse")
+    lines = (
+        [line for line in raw_lines if isinstance(line, str) and line]
+        if isinstance(raw_lines, list)
+        else []
+    )
     raw_code = value.get("landkode") if isinstance(value.get("landkode"), str) else None
     raw_name = value.get("land") if isinstance(value.get("land"), str) else None
     country = resolve_country_code(raw_code, name=raw_name)
@@ -258,10 +270,10 @@ def _address_block(value: Any) -> _Address:
         logger.warning("Enhetsregisteret returned an unrecognised address country value")
     return _Address(
         line=", ".join(lines) or None,
-        postal_code=value.get("postnummer"),
-        city=value.get("poststed"),
-        municipality=value.get("kommune"),
-        municipality_number=value.get("kommunenummer"),
+        postal_code=_text(value.get("postnummer")),
+        city=_text(value.get("poststed")),
+        municipality=_text(value.get("kommune")),
+        municipality_number=_text(value.get("kommunenummer")),
         # Enhetsregisteret returns both ``landkode`` ("NO") and ``land`` ("Norge").
         # Parties, invoices, and SAF-T all require ISO 3166-1 alpha-2 codes, so
         # resolve ``landkode`` first instead of leaking a display name like "Norge"
@@ -319,7 +331,12 @@ def _capital(value: Any) -> Capital | None:
     if not isinstance(value, dict):
         return None
     amount = value.get("belop")
-    if not isinstance(amount, int | float):
+    if isinstance(amount, bool):
+        return None
+    if isinstance(amount, Decimal):
+        if not amount.is_finite():
+            return None
+    elif not isinstance(amount, int | float) or not math.isfinite(amount):
         return None
     shares = value.get("antallAksjer")
     return Capital(
@@ -328,7 +345,7 @@ def _capital(value: Any) -> Capital | None:
         # formatter.
         amount=f"{amount:.2f}",
         currency=_text(value.get("valuta")) or "NOK",
-        shares=shares if isinstance(shares, int) else None,
+        shares=shares if isinstance(shares, int) and not isinstance(shares, bool) else None,
     )
 
 
@@ -341,9 +358,16 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
     """
     orgnr = payload.get("organisasjonsnummer")
     name = payload.get("navn")
-    if not isinstance(orgnr, str) or not isinstance(name, str):
+    if (
+        not isinstance(orgnr, str)
+        or not orgnr.strip()
+        or not isinstance(name, str)
+        or not name.strip()
+    ):
         logger.error("Enhetsregisteret returned an entry missing organisasjonsnummer or navn")
         raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet")
+    orgnr = orgnr.strip()
+    name = name.strip()
 
     form_code, form_description = _code_pair(payload.get("organisasjonsform"))
     business = _business_address(payload)
@@ -360,6 +384,11 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
     )
     employees = payload.get("antallAnsatte")
     former = payload.get("historiskeNavn")
+    same_postal = (postal.line, postal.postal_code, postal.city) == (
+        business.line,
+        business.postal_code,
+        business.city,
+    )
     return RegisteredUnit(
         orgnr=orgnr,
         name=name,
@@ -373,9 +402,9 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
         country=business.country,
         # Only when it is a different address; repeating the business address
         # under a second heading says nothing and reads as though it did.
-        postal_address_line=None if postal.line == business.line else postal.line,
-        postal_address_postal_code=(None if postal.line == business.line else postal.postal_code),
-        postal_address_city=None if postal.line == business.line else postal.city,
+        postal_address_line=None if same_postal else postal.line,
+        postal_address_postal_code=None if same_postal else postal.postal_code,
+        postal_address_city=None if same_postal else postal.city,
         registered_in_vat_register=bool(payload.get("registrertIMvaregisteret")),
         registered_in_foretaksregisteret=bool(payload.get("registrertIForetaksregisteret")),
         bankrupt=bool(payload.get("konkurs")),
@@ -409,7 +438,9 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
         # "nobody has told us", which is a different thing from zero employees.
         employees=(
             employees
-            if isinstance(employees, int) and payload.get("harRegistrertAntallAnsatte")
+            if isinstance(employees, int)
+            and not isinstance(employees, bool)
+            and payload.get("harRegistrertAntallAnsatte")
             else None
         ),
         language=_text(payload.get("maalform")),
@@ -437,7 +468,20 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
 async def _fetch(http: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
     """One lookup: the entry, or ``None`` when this collection has no such unit."""
     try:
-        response = await http.get(url, headers={"Accept": "application/json"})
+        response = await send_bounded_request(
+            http,
+            "GET",
+            url,
+            max_bytes=_MAX_RESPONSE_BYTES,
+            headers={"Accept": "application/json"},
+        )
+    except ResponseTooLargeError as error:
+        logger.error(
+            "Enhetsregisteret response exceeded %d bytes (HTTP %d)",
+            error.max_bytes,
+            error.status_code,
+        )
+        raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet") from error
     except httpx.HTTPError as error:
         logger.error(
             "Enhetsregisteret could not be reached: %s", type(error).__name__, exc_info=error
@@ -452,12 +496,14 @@ async def _fetch(http: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
         # number", which would send the user hunting for a typo that is not
         # there. Its newer answer is a 200, read in _unit_from.
         raise UnitDeletedError("enheten er slettet fra Enhetsregisteret")
-    if response.is_error:
+    if not (200 <= response.status_code < 300):
         logger.error("Enhetsregisteret answered with HTTP %d", response.status_code)
         raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet")
 
     try:
-        payload = response.json()
+        # Parse floats as Decimal so large share capital figures never lose
+        # precision through IEEE 754 binary floats before _capital formats them.
+        payload = json.loads(response.text, parse_float=Decimal)
     except ValueError as error:
         logger.error("Enhetsregisteret returned unreadable JSON", exc_info=error)
         raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet") from error
@@ -467,13 +513,7 @@ async def _fetch(http: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
     return payload
 
 
-def _client() -> httpx.AsyncClient:
-    """The HTTP client one lookup runs on.
-
-    Its own function so tests have a seam to replace with a stub transport, and
-    so the timeout is decided in exactly one place.
-    """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
+_client = make_http_client(_HTTP_TIMEOUT)
 
 
 async def lookup_unit(orgnr: str) -> RegisteredUnit:
@@ -508,6 +548,27 @@ _SEARCH_PAGE = 100
 _SEARCH_MAX_CHARS = 180
 
 
+def clean_search_query(value: str) -> str:
+    """Collapse whitespace and strip C0/C1/DEL control chars, line breaks, and lone surrogates.
+
+    Prevents copy-pasted multi-line names or control bytes from reaching
+    Enhetsregisteret's ``navn`` query parameter (where Brønnøysund answers HTTP
+    400, which would otherwise surface as a 502 ``register_unavailable`` error).
+    """
+    sanitized = "".join(
+        " "
+        if (
+            ord(ch) < 0x20
+            or 0x7F <= ord(ch) <= 0x9F
+            or 0xD800 <= ord(ch) <= 0xDFFF
+            or ch in "\u2028\u2029"
+        )
+        else ch
+        for ch in value
+    )
+    return " ".join(sanitized.split())
+
+
 async def search_by_name(name: str, *, limit: int = _SEARCH_PAGE) -> list[RegisteredUnit]:
     """The register's best matches for ``name``, hovedenheter only, best first.
 
@@ -520,11 +581,12 @@ async def search_by_name(name: str, *, limit: int = _SEARCH_PAGE) -> list[Regist
     often registered under its name, so including them would turn every company
     with a branch into two answers to choose between.
     """
-    if len(name) > _SEARCH_MAX_CHARS:
+    cleaned = clean_search_query(name)
+    if not cleaned or len(cleaned) > _SEARCH_MAX_CHARS:
         return []
     size = max(1, min(limit, _SEARCH_PAGE))
     base = get_settings().brreg_api_base_url.rstrip("/")
-    url = httpx.URL(f"{base}/enheter", params={"navn": name, "size": size})
+    url = httpx.URL(f"{base}/enheter", params={"navn": cleaned, "size": size})
     async with _client() as http:
         payload = await _fetch(http, str(url))
     embedded = (payload or {}).get("_embedded")
@@ -564,7 +626,8 @@ def _roles_from(payload: dict[str, Any]) -> list[Role]:
         if not isinstance(group, dict):
             continue
         group_code, group_description = _code_pair(group.get("type"))
-        for entry in group.get("roller") or []:
+        raw_roles = group.get("roller")
+        for entry in raw_roles if isinstance(raw_roles, list) else []:
             if not isinstance(entry, dict):
                 continue
             code, description = _code_pair(entry.get("type"))
@@ -573,7 +636,16 @@ def _roles_from(payload: dict[str, Any]) -> list[Role]:
             name: str | None = None
             orgnr: str | None = None
             if isinstance(unit, dict):
-                name = _text(unit.get("navn"))
+                raw_unit_name = unit.get("navn")
+                if isinstance(raw_unit_name, list):
+                    name = (
+                        " ".join(
+                            part for part in raw_unit_name if isinstance(part, str) and part.strip()
+                        )
+                        or None
+                    )
+                else:
+                    name = _text(raw_unit_name)
                 orgnr = _text(unit.get("organisasjonsnummer"))
             elif isinstance(person, dict):
                 parts = person.get("navn")
@@ -645,7 +717,22 @@ async def fetch_regnskap_history(orgnr: str) -> list[dict[str, Any]]:
     url = f"{base}/{safe_orgnr}"
     async with _client() as http:
         try:
-            response = await http.get(url, headers={"Accept": "application/json"})
+            response = await send_bounded_request(
+                http,
+                "GET",
+                url,
+                max_bytes=_MAX_RESPONSE_BYTES,
+                headers={"Accept": "application/json"},
+            )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Regnskapsregisteret response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise RegisterUnavailableError(
+                "Regnskapsregisteret hos Brønnøysundregistrene svarte ikke som forventet"
+            ) from error
         except httpx.HTTPError as error:
             logger.error(
                 "Regnskapsregisteret could not be reached: %s",
@@ -658,7 +745,7 @@ async def fetch_regnskap_history(orgnr: str) -> list[dict[str, Any]]:
 
     if response.status_code == httpx.codes.NOT_FOUND:
         return []
-    if response.is_error:
+    if not (200 <= response.status_code < 300):
         logger.error("Regnskapsregisteret answered with HTTP %d", response.status_code)
         raise RegisterUnavailableError(
             "Regnskapsregisteret hos Brønnøysundregistrene svarte ikke som forventet"

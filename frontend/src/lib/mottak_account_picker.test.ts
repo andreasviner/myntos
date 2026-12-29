@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CashFlowType, CompanyCatalogue } from './api';
 import {
@@ -8,6 +8,7 @@ import {
   filterDirectAccounts,
   isMottakDirectAccountEnabled,
   matchingCategoryForAccount,
+  mountMottakAccountPicker,
   resolveAccountInput,
   type CatalogueAccount,
 } from './mottak_account_picker';
@@ -243,5 +244,180 @@ describe('isMottakDirectAccountEnabled', () => {
     expect(isMottakDirectAccountEnabled(null)).toBe(false);
     expect(isMottakDirectAccountEnabled({ id: 1, mottak_direct_account: true })).toBe(true);
     expect(isMottakDirectAccountEnabled({ id: 1, mottak_direct_account: false })).toBe(false);
+  });
+});
+
+interface FakeEl {
+  tagName: string;
+  id: string;
+  className: string;
+  href: string;
+  value: string;
+  textContent: string;
+  hidden: boolean;
+  dataset: Record<string, string>;
+  attributes: Record<string, string>;
+  children: FakeEl[];
+  listeners: Map<string, Set<(ev: unknown) => void>>;
+  append: (...nodes: FakeEl[]) => void;
+  replaceChildren: (...nodes: FakeEl[]) => void;
+  setAttribute: (name: string, val: string) => void;
+  removeAttribute: (name: string) => void;
+  addEventListener: (
+    type: string,
+    fn: (ev: unknown) => void,
+    opts?: { signal?: AbortSignal },
+  ) => void;
+  dispatch: (type: string, ev?: Record<string, unknown>) => void;
+  querySelectorAll: (sel: string) => FakeEl[];
+  contains: (node: unknown) => boolean;
+  focus: () => void;
+  select: () => void;
+  scrollIntoView: () => void;
+}
+
+class FakeNodeBase {}
+
+function makeFakeEl(tag: string, id = ''): FakeEl {
+  const el = Object.assign(new FakeNodeBase(), {
+    tagName: tag.toUpperCase(),
+    id,
+    className: '',
+    href: '',
+    value: '',
+    textContent: '',
+    hidden: false,
+    dataset: {} as Record<string, string>,
+    attributes: {} as Record<string, string>,
+    children: [] as FakeEl[],
+    listeners: new Map<string, Set<(ev: unknown) => void>>(),
+    append(...nodes: FakeEl[]) {
+      el.children.push(...nodes);
+    },
+    replaceChildren(...nodes: FakeEl[]) {
+      el.children = [...nodes];
+    },
+    setAttribute(name: string, val: string) {
+      el.attributes[name] = val;
+    },
+    removeAttribute(name: string) {
+      delete el.attributes[name];
+    },
+    addEventListener(type: string, fn: (ev: unknown) => void, opts?: { signal?: AbortSignal }) {
+      if (opts?.signal?.aborted) return;
+      let set = el.listeners.get(type);
+      if (!set) {
+        set = new Set();
+        el.listeners.set(type, set);
+      }
+      set.add(fn);
+      opts?.signal?.addEventListener('abort', () => {
+        set?.delete(fn);
+      });
+    },
+    dispatch(type: string, ev: Record<string, unknown> = {}) {
+      for (const fn of [...(el.listeners.get(type) ?? [])]) {
+        fn({ preventDefault: vi.fn(), stopPropagation: vi.fn(), ...ev });
+      }
+    },
+    querySelectorAll(sel: string): FakeEl[] {
+      const out: FakeEl[] = [];
+      const walk = (n: FakeEl): void => {
+        if (sel === 'li[role="option"]' && n.tagName === 'LI' && n.attributes.role === 'option') {
+          out.push(n);
+        }
+        for (const c of n.children) walk(c);
+      };
+      walk(el);
+      return out;
+    },
+    contains(node: unknown): boolean {
+      if (node === el) return true;
+      return el.children.some((c) => c.contains(node));
+    },
+    focus: vi.fn(),
+    select: vi.fn(),
+    scrollIntoView: vi.fn(),
+  });
+  return el;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('mountMottakAccountPicker lifecycle & footer link', () => {
+  it('detaches document click and element listeners when signal aborts or destroy() is called', () => {
+    const docListeners = new Set<(ev: unknown) => void>();
+    vi.stubGlobal('Node', FakeNodeBase);
+    vi.stubGlobal('document', {
+      documentElement: { dataset: { lang: 'nb' } },
+      createElement: (tag: string) => makeFakeEl(tag),
+      addEventListener: (
+        type: string,
+        fn: (ev: unknown) => void,
+        opts?: { signal?: AbortSignal },
+      ) => {
+        if (type !== 'click' || opts?.signal?.aborted) return;
+        docListeners.add(fn);
+        opts?.signal?.addEventListener('abort', () => {
+          docListeners.delete(fn);
+        });
+      },
+    });
+
+    const container = makeFakeEl('div');
+    const input = makeFakeEl('input');
+    const toggleBtn = makeFakeEl('button');
+    const listbox = makeFakeEl('ul', 'acc-list');
+    listbox.hidden = true;
+    container.append(input, toggleBtn, listbox);
+
+    const renderAbort = new AbortController();
+    const picker = mountMottakAccountPicker({
+      container: container as unknown as HTMLElement,
+      input: input as unknown as HTMLInputElement,
+      toggleBtn: toggleBtn as unknown as HTMLButtonElement,
+      listbox: listbox as unknown as HTMLUListElement,
+      onSelect: vi.fn(),
+      signal: renderAbort.signal,
+    });
+    picker.setAccounts(SAMPLE_ACCOUNTS);
+
+    expect(docListeners.size).toBe(1);
+    expect(input.listeners.get('focus')?.size).toBe(1);
+
+    // Open dropdown, verify footer link keeps listbox alive on mousedown and blur-into-container
+    input.dispatch('focus');
+    expect(picker.isOpen()).toBe(true);
+    const footerLi = listbox.children.find((c) => c.className === 'account-combo-footer');
+    const footerLink = footerLi?.children[0];
+    expect(footerLink?.href).toBe('/kontoplan/');
+    const mdPrevent = vi.fn();
+    footerLink?.dispatch('mousedown', { preventDefault: mdPrevent });
+    expect(mdPrevent).toHaveBeenCalledTimes(1);
+    input.dispatch('blur', { relatedTarget: footerLink });
+    expect(picker.isOpen()).toBe(true);
+
+    // Aborting the caller's signal detaches document and input listeners cleanly
+    renderAbort.abort();
+    expect(docListeners.size).toBe(0);
+    expect(input.listeners.get('focus')?.size).toBe(0);
+
+    // destroy() also closes and detaches listeners when no external signal is passed
+    const picker2 = mountMottakAccountPicker({
+      container: container as unknown as HTMLElement,
+      input: input as unknown as HTMLInputElement,
+      toggleBtn: toggleBtn as unknown as HTMLButtonElement,
+      listbox: listbox as unknown as HTMLUListElement,
+      onSelect: vi.fn(),
+    });
+    picker2.setAccounts(SAMPLE_ACCOUNTS);
+    expect(docListeners.size).toBe(1);
+    input.dispatch('focus');
+    expect(picker2.isOpen()).toBe(true);
+    picker2.destroy();
+    expect(picker2.isOpen()).toBe(false);
+    expect(docListeners.size).toBe(0);
   });
 });

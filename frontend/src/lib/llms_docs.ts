@@ -44,11 +44,12 @@ export function parseSkillFrontmatter(markdown: string): { name: string; descrip
   if (!normalized.startsWith('---\n')) {
     return { name: '', description: '' };
   }
-  const end = normalized.indexOf('\n---\n', 4);
-  if (end === -1) {
+  const rest = normalized.slice(4);
+  const closeMatch = /\n---[ \t]*(?:\n|$)/.exec(rest);
+  if (closeMatch === null) {
     return { name: '', description: '' };
   }
-  const header = normalized.slice(4, end);
+  const header = rest.slice(0, closeMatch.index);
   let name = '';
   let description = '';
   for (const line of header.split('\n')) {

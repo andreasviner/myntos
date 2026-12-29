@@ -37,20 +37,34 @@ from typing import Any
 _DEFAULT_MAX_EXPONENT = 15
 _ONE = Decimal("1")
 
-_PLAIN_INT_RE = re.compile(r"^\d+$")
-_SINGLE_DOT_RE = re.compile(r"^\d+\.\d+$")
-_SINGLE_COMMA_RE = re.compile(r"^\d+,\d+$")
-_MULTI_DOT_THOUSANDS_RE = re.compile(r"^\d{1,3}(?:\.\d{3}){2,}$")
-_MULTI_COMMA_THOUSANDS_RE = re.compile(r"^\d{1,3}(?:,\d{3}){2,}$")
-_NO_THOUSANDS_COMMA_DEC_RE = re.compile(r"^\d{1,3}(?:\.\d{3})+,\d+$")
-_US_THOUSANDS_DOT_DEC_RE = re.compile(r"^\d{1,3}(?:,\d{3})+\.\d+$")
-_SPACE_THOUSANDS_RE = re.compile(r"^\d{1,3}(?: \d{3})+(?:[.,]\d+)?$")
+_PLAIN_INT_RE = re.compile(r"^[0-9]+$", re.ASCII)
+_SINGLE_DOT_RE = re.compile(r"^[0-9]+\.[0-9]+$", re.ASCII)
+_SINGLE_COMMA_RE = re.compile(r"^[0-9]+,[0-9]+$", re.ASCII)
+_MULTI_DOT_THOUSANDS_RE = re.compile(r"^[0-9]{1,3}(?:\.[0-9]{3}){2,}$", re.ASCII)
+_MULTI_COMMA_THOUSANDS_RE = re.compile(r"^[0-9]{1,3}(?:,[0-9]{3}){2,}$", re.ASCII)
+_NO_THOUSANDS_COMMA_DEC_RE = re.compile(r"^[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]+$", re.ASCII)
+_US_THOUSANDS_DOT_DEC_RE = re.compile(r"^[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+$", re.ASCII)
+_SPACE_THOUSANDS_RE = re.compile(r"^[0-9]{1,3}(?: [0-9]{3})+(?:[.,][0-9]+)?$", re.ASCII)
+
+
+def _max_precision_digits(max_exponent: int) -> int:
+    # Allows full 28-digit Python Decimal division outputs while bounding
+    # unbounded-precision payloads such as "1." + "0" * 100_000 (whose adjusted() is 0).
+    return max(max_exponent * 2 + 32, 64)
 
 
 def _check_bounds(value: Decimal, *, raw: Any, max_exponent: int) -> Decimal:
     if not value.is_finite():
         raise ValueError(f"ugyldig beløp: {raw!r}")
-    if value != Decimal("0") and abs(value.adjusted()) > max_exponent:
+    dec_tuple = value.as_tuple()
+    max_digits = _max_precision_digits(max_exponent)
+    if (
+        not isinstance(dec_tuple.exponent, int)
+        or abs(dec_tuple.exponent) > max_digits
+        or len(dec_tuple.digits) > max_digits
+    ):
+        raise ValueError("beløpet er utenfor gyldig tallområde")
+    if abs(value.adjusted()) > max_exponent:
         raise ValueError(f"beløpet er utenfor gyldig tallområde: {raw!r}")
     return value
 
@@ -128,6 +142,10 @@ def parse_strict_decimal(
     if isinstance(raw, Decimal):
         return _check_bounds(raw, raw=raw, max_exponent=max_exponent)
     if isinstance(raw, int):
+        if raw != 0 and raw.bit_length() > (max_exponent + 2) * 4:
+            # Avoid formatting raw here: base-10 repr on huge ints is O(n^2) and
+            # raises Python's int_max_str_digits ValueError past 4300 digits.
+            raise ValueError("beløpet er utenfor gyldig tallområde")
         return _check_bounds(Decimal(raw), raw=raw, max_exponent=max_exponent)
     if isinstance(raw, float):
         if not math.isfinite(raw):
@@ -135,6 +153,8 @@ def parse_strict_decimal(
         return _check_bounds(Decimal(str(raw)), raw=raw, max_exponent=max_exponent)
     if not isinstance(raw, str):
         raise ValueError(f"ugyldig beløp: {raw!r}")
+    if len(raw) > _max_precision_digits(max_exponent) * 2:
+        raise ValueError("beløpet er utenfor gyldig tallområde")
 
     canonical = _normalize_str_amount(raw)
     try:
@@ -155,6 +175,18 @@ def parse_optional_decimal(
     if isinstance(raw, str) and not raw.strip():
         return None
     return parse_strict_decimal(raw, max_exponent=max_exponent)
+
+
+def parse_optional_decimal_or_none(
+    raw: Any,
+    *,
+    max_exponent: int = _DEFAULT_MAX_EXPONENT,
+) -> Decimal | None:
+    """Parse ``raw`` strictly into :class:`Decimal`, returning ``None`` when blank or invalid."""
+    try:
+        return parse_optional_decimal(raw, max_exponent=max_exponent)
+    except ValueError:
+        return None
 
 
 def parse_optional_int(

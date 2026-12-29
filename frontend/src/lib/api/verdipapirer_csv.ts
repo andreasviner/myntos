@@ -2,8 +2,15 @@ import { json, request } from './core';
 
 // --- Brokerage trade-history CSV preview & import (GAP-P11) -------------------------
 
-export type BrokerDialect = 'nordnet' | 'generic';
-export type BrokerCsvEventKind = 'kjop' | 'salg' | 'utbytte' | 'overforing' | 'annet';
+export type BrokerDialect = 'nordnet' | 'generisk_csv' | 'generic';
+export type BrokerCsvEventKind =
+  | 'kjop'
+  | 'salg'
+  | 'utbytte'
+  | 'cash_transfer'
+  | 'unsupported'
+  | 'overforing'
+  | 'annet';
 export type BrokerCsvRowStatus = 'ready' | 'duplicate' | 'skipped' | 'needs_review';
 
 export interface PreviewNewSecurity {

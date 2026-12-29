@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger import dimensions as dimension_service
@@ -33,6 +34,7 @@ from myntos.domain.timer.models import Project
 
 _PROSJEKT_CODE = driftsgrener.PROSJEKT
 _PROSJEKT_DESCRIPTION = "Prosjekt"
+_MAX_PG_INT32 = 2_147_483_647
 
 
 async def _ensure_project_dimension_type(db: AsyncSession, company: Company) -> DimensionType:
@@ -44,9 +46,20 @@ async def _ensure_project_dimension_type(db: AsyncSession, company: Company) -> 
             dim.is_active = True
             await db.flush()
         return dim
-    return await dimension_service.create_dimension(
-        db, company=company, code=_PROSJEKT_CODE, description=_PROSJEKT_DESCRIPTION
-    )
+    try:
+        return await dimension_service.create_dimension(
+            db, company=company, code=_PROSJEKT_CODE, description=_PROSJEKT_DESCRIPTION
+        )
+    except dimension_service.DuplicateDimensionError:
+        # Concurrent request created the PROSJEKT dimension first; re-read it.
+        refreshed = await dimension_service._dimensions(db, company, populate_existing=True)
+        dim = dimension_service.find_kind(refreshed, _PROSJEKT_CODE)
+        if dim is None:
+            raise
+        if not dim.is_active:
+            dim.is_active = True
+            await db.flush()
+        return dim
 
 
 def _is_project_dimension_value(value: DimensionValue | None) -> bool:
@@ -79,26 +92,42 @@ async def ensure_project_dimension_value(
     code_value = project.code.strip()[: dimension_service.MAX_VALUE]
     desc_value = project.name.strip()[: dimension_service.MAX_DESCRIPTION]
 
-    claimed_ids = set(
-        await db.scalars(
-            select(Project.dimension_value_id).where(
-                Project.company_id == company.id,
-                Project.dimension_value_id.is_not(None),
-                Project.id != project.id,
+    matched: DimensionValue | None = None
+    for _attempt in range(5):
+        claimed_ids = set(
+            await db.scalars(
+                select(Project.dimension_value_id).where(
+                    Project.company_id == company.id,
+                    Project.dimension_value_id.is_not(None),
+                    Project.id != project.id,
+                )
             )
         )
-    )
 
-    existing_values = list(
-        await db.scalars(select(DimensionValue).where(DimensionValue.dimension_type_id == dim.id))
-    )
-    matched: DimensionValue | None = None
-    for candidate in existing_values:
-        if candidate.value.casefold() == code_value.casefold() and candidate.id not in claimed_ids:
-            matched = candidate
+        existing_values = list(
+            await db.scalars(
+                select(DimensionValue)
+                .where(DimensionValue.dimension_type_id == dim.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        matched = None
+        for candidate in existing_values:
+            if (
+                candidate.value.casefold() == code_value.casefold()
+                and candidate.id not in claimed_ids
+            ):
+                matched = candidate
+                break
+
+        if matched is not None:
+            if project.active and not matched.is_active:
+                matched.is_active = True
+            if not matched.description.strip():
+                matched.description = desc_value
+            await db.flush()
             break
 
-    if matched is None:
         # Guarantee a unique SAF-T AnalysisID within the dimension even if an
         # unrelated manually created value already took the raw code.
         taken_codes = {v.value.casefold() for v in existing_values}
@@ -106,25 +135,44 @@ async def ensure_project_dimension_value(
         if chosen_code.casefold() in taken_codes:
             suffix = 2
             while True:
-                candidate_code = f"{code_value[: dimension_service.MAX_VALUE - 5]}-{suffix}"
+                suffix_str = f"-{suffix}"
+                candidate_code = (
+                    f"{code_value[: dimension_service.MAX_VALUE - len(suffix_str)]}{suffix_str}"
+                )
                 if candidate_code.casefold() not in taken_codes:
                     chosen_code = candidate_code
                     break
                 suffix += 1
-        matched = DimensionValue(
+        candidate_val = DimensionValue(
             dimension_type_id=dim.id,
             value=chosen_code,
             description=desc_value,
             is_active=project.active,
         )
-        db.add(matched)
-        await db.flush()
-    else:
-        if project.active and not matched.is_active:
-            matched.is_active = True
-        if not matched.description.strip():
-            matched.description = desc_value
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(candidate_val)
+                await db.flush()
+            matched = candidate_val
+            break
+        except IntegrityError:
+            # Concurrent caller either linked this project or claimed chosen_code;
+            # check whether this project already has a link before retrying.
+            current_dim_id = await db.scalar(
+                select(Project.dimension_value_id).where(
+                    Project.id == project.id,
+                    Project.company_id == company.id,
+                )
+            )
+            if current_dim_id is not None:
+                project.dimension_value_id = int(current_dim_id)
+                return await dimension_service.get_value(
+                    db, company=company, value_pk=int(current_dim_id)
+                )
+            continue
+
+    if matched is None:
+        raise RuntimeError("could not allocate unique PROSJEKT dimension value")
 
     project.dimension_value_id = matched.id
     await db.flush()
@@ -201,6 +249,8 @@ async def resolve_project_dimension_ids(
     merged = list(dimension_value_ids)
     if project_id is None:
         return None, merged
+    if project_id < 1 or project_id > _MAX_PG_INT32:
+        raise ProjectNotFoundError("finner ikke prosjektet")
 
     project = await db.scalar(
         select(Project).where(Project.id == project_id, Project.company_id == company.id)

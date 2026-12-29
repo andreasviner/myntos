@@ -16,12 +16,13 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.api.v1._open_banking_sca import sca_response as _sca_response
 from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.integrations import ztl_service
 
+from ._auth_guards import PgIdPath, make_human_post_io_verifier, make_post_io_verifier
 from .helpers import (
-    _sca_response,
     _schedule_queued_bank_webhooks,
     extract_psu,
     instruction_response,
@@ -78,7 +79,7 @@ async def list_open_banking_payments(
     openapi_extra=key_psd2_read("se status for en PSD2-betaling"),
 )
 async def get_open_banking_payment_status(
-    instruction_id: int,
+    instruction_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> PaymentInstructionResponse:
@@ -105,7 +106,7 @@ async def get_open_banking_payment_status(
     ),
 )
 async def refresh_open_banking_payment_status(
-    instruction_id: int,
+    instruction_id: PgIdPath,
     request: Request,
     background: BackgroundTasks,
     context: CurrentCompany,
@@ -120,11 +121,20 @@ async def refresh_open_banking_payment_status(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    verify = make_post_io_verifier(
+        db,
+        request,
+        context,
+        permission=Permission.LEDGER_WRITE,
+        require_psd2_access=True,
+        require_non_test=False,
+    )
     row = await ztl_service.refresh_payment_instruction_status(
         db,
         company=context.company,
         instruction_id=instruction_id,
         psu=optional_psu(request),
+        post_io_verify=verify,
     )
     response = instruction_response(row)
     await _schedule_queued_bank_webhooks(db, request, background)
@@ -138,7 +148,8 @@ async def refresh_open_banking_payment_status(
     openapi_extra=key_psd2_read("laste ned betalingsbevis (PDF) fra banken (PSD2)"),
 )
 async def download_open_banking_payment_proof_pdf(
-    instruction_id: int,
+    instruction_id: PgIdPath,
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
 ) -> Response:
@@ -151,10 +162,19 @@ async def download_open_banking_payment_proof_pdf(
     Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    verify = make_post_io_verifier(
+        db,
+        request,
+        context,
+        permission=Permission.LEDGER_READ,
+        require_psd2_access=True,
+        require_non_test=False,
+    )
     res = await ztl_service.download_payment_progress_pdf(
         db,
         company=context.company,
         instruction_id=instruction_id,
+        post_io_verify=verify,
     )
     return file_response(
         res.pdf_bytes,
@@ -175,7 +195,8 @@ async def download_open_banking_payment_proof_pdf(
     ),
 )
 async def archive_open_banking_payment_proof_pdf(
-    instruction_id: int,
+    instruction_id: PgIdPath,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -189,12 +210,21 @@ async def archive_open_banking_payment_proof_pdf(
     ``open_banking_remote``; 503 ``open_banking_not_configured``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    verify = make_post_io_verifier(
+        db,
+        request,
+        context,
+        permission=Permission.LEDGER_WRITE,
+        require_psd2_access=True,
+        require_non_test=False,
+    )
     view, instr, req_id = await ztl_service.archive_payment_progress_pdf(
         db,
         storage,
         company=context.company,
         instruction_id=instruction_id,
         user_id=user.id,
+        post_io_verify=verify,
     )
     doc = view.document
     return ArchivedPaymentProofResponse(
@@ -241,6 +271,7 @@ async def initiate_open_banking_payments(
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     psu = extract_psu(request)
+    verify = make_human_post_io_verifier(db, request, context)
     if payload.payment_batch_id is not None:
         res = await ztl_service.initiate_payments_from_batch(
             db,
@@ -251,6 +282,7 @@ async def initiate_open_banking_payments(
             consent_id=payload.consent_id,
             user_id=user.id,
             confirm_channel_switch=payload.confirm_channel_switch,
+            post_io_verify=verify,
         )
     else:
         lines = [
@@ -285,6 +317,7 @@ async def initiate_open_banking_payments(
             connected_account_id=payload.connected_account_id,
             consent_id=payload.consent_id,
             user_id=user.id,
+            post_io_verify=verify,
         )
     return InitiatePsd2PaymentsResponse(
         company_id=context.company.id,
@@ -345,6 +378,7 @@ async def initiate_open_banking_payroll(
         consent_id=payload.consent_id,
         payroll_run_id=payload.payroll_run_id,
         user_id=user.id,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return InitiatePsd2PayrollResponse(
         company_id=context.company.id,
@@ -411,6 +445,7 @@ async def initiate_open_banking_supplier_invoices(
         connected_account_id=payload.connected_account_id,
         consent_id=payload.consent_id,
         user_id=user.id,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return InitiatePsd2PaymentsResponse(
         company_id=context.company.id,
@@ -430,7 +465,7 @@ async def initiate_open_banking_supplier_invoices(
     ),
 )
 async def initiate_open_banking_payroll_run(
-    payroll_run_id: int,
+    payroll_run_id: PgIdPath,
     request: Request,
     context: CurrentCompany,
     user: CurrentUser,
@@ -467,6 +502,7 @@ async def initiate_open_banking_payroll_run(
         connected_account_id=body.connected_account_id,
         consent_id=body.consent_id,
         user_id=user.id,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return InitiatePsd2PayrollRunResponse(
         company_id=context.company.id,
@@ -495,7 +531,7 @@ async def initiate_open_banking_payroll_run(
     summary="Initiate live PSD2 VAT payment from a filed MVA return (human-only)",
 )
 async def initiate_open_banking_mva_filing(
-    filing_id: int,
+    filing_id: PgIdPath,
     request: Request,
     context: CurrentCompany,
     user: CurrentUser,
@@ -526,6 +562,7 @@ async def initiate_open_banking_mva_filing(
         consent_id=body.consent_id,
         user_id=user.id,
         storage=storage,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return InitiatePsd2PaymentsResponse(
         company_id=context.company.id,
@@ -572,6 +609,7 @@ async def initiate_open_banking_tax_claim(
         connected_account_id=payload.connected_account_id,
         consent_id=payload.consent_id,
         user_id=user.id,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return InitiatePsd2PaymentsResponse(
         company_id=context.company.id,
@@ -612,6 +650,7 @@ async def approve_open_banking_payments(
         psu=extract_psu(request),
         preferred_sca_method=payload.preferred_sca_method,
         fx_terms_accepted=payload.fx_terms_accepted,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return ApprovePsd2InstructionsResponse(
         company_id=context.company.id,
@@ -629,7 +668,7 @@ async def approve_open_banking_payments(
     summary="Request a fresh FX quote for an expired cross-border payment (human-only)",
 )
 async def refresh_open_banking_fx_quote(
-    instruction_id: int,
+    instruction_id: PgIdPath,
     request: Request,
     context: CurrentCompany,
     user: CurrentUser,
@@ -654,6 +693,7 @@ async def refresh_open_banking_fx_quote(
         creditor_city=body.creditor_city,
         creditor_post_code=body.creditor_post_code,
         user_id=user.id,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return instruction_response(new_row)
 
@@ -663,15 +703,19 @@ async def refresh_open_banking_fx_quote(
     summary="Cancel an eligible live PSD2 payment or payroll instruction (human-only)",
 )
 async def cancel_open_banking_payment(
-    instruction_id: int,
+    instruction_id: PgIdPath,
     payload: CancelPsd2InstructionRequest,
     request: Request,
     context: CurrentCompany,
     db: DbSession,
 ) -> CancelPsd2InstructionResponse:
     """Request cancellation of a live PSD2 payment or payroll at the bank via ZTL. Returns
-    an SCA challenge when the bank requires BankID signing to cancel. For initiated forward
-    or FX payments, requires explicit ``confirm_fx_cancellation_fee=true`` confirmation.
+    an SCA challenge when the bank requires BankID signing to cancel (``callback_url`` is
+    required for live bank cancellation). For initiated forward or FX payments, requires
+    explicit ``confirm_fx_cancellation_fee=true`` confirmation. For unconfirmed
+    ``Initiating``/``Unknown`` rows without an external bank payment ID, requires explicit
+    ``confirm_dismiss_unconfirmed=true`` confirmation after checking online banking
+    (``callback_url`` is optional for local dismissal).
 
     **Strictly human-only (no agent/integration keys).** Refusals: 404
     ``open_banking_not_found``; 409 ``open_banking_conflict``. Needs ``organization:manage``.
@@ -685,6 +729,8 @@ async def cancel_open_banking_payment(
         psu=optional_psu(request),
         preferred_sca_method=payload.preferred_sca_method,
         confirm_fx_cancellation_fee=payload.confirm_fx_cancellation_fee,
+        confirm_dismiss_unconfirmed=payload.confirm_dismiss_unconfirmed,
+        post_io_verify=make_human_post_io_verifier(db, request, context),
     )
     return CancelPsd2InstructionResponse(
         company_id=context.company.id,
@@ -702,7 +748,7 @@ async def cancel_open_banking_payment(
     openapi_extra=key_post("bokføre en fullført PSD2-betaling i regnskapet", psd2=True),
 )
 async def book_open_banking_payment(
-    instruction_id: int,
+    instruction_id: PgIdPath,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,

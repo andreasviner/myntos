@@ -42,14 +42,24 @@ either.
 from __future__ import annotations
 
 import logging
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from xml.parsers import expat
 
-from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark, strip_illegal_xml_chars
+from myntos.core.amount_parse import parse_optional_decimal_or_none
+from myntos.core.xml_safe import (
+    DeclarationRefusedError,
+    parse_xml_clark,
+    serialize_xml_bytes,
+    strip_illegal_xml_chars,
+)
+from myntos.core.xml_safe import child_text as _text
+from myntos.core.xml_safe import find_child as _find
+from myntos.core.xml_safe import find_children as _children
 from myntos.domain.mva.codes import (
     DISPLAY_ORDER,
     MVA_CODES,
@@ -76,6 +86,7 @@ MELDING_FILENAME = "mva-melding.xml"
 ZERO = Decimal("0.00")
 _ORE = Decimal("0.01")
 _KRONE = Decimal("1")
+_ORGNR_RE = re.compile(r"^[0-9]{9}$")
 
 
 class MeldingError(ValueError):
@@ -280,9 +291,12 @@ def in_kroner(value: Decimal) -> Decimal:
 
     ``9718.00``, not ``9718``: the snapshot and the fingerprint of a filing
     store amounts as strings, and those of meldinger already filed in whole
-    kroner then stay what they were.
+    kroner then stay what they were. Negative zero (for example ``-0.25``
+    rounded to ``-0``) is normalized to positive ``0.00`` so neither XML nor
+    ``lines_snapshot``/``content_hash`` ever emit ``-0`` / ``-0.00``.
     """
-    return value.quantize(_KRONE, rounding=ROUND_HALF_UP).quantize(_ORE)
+    rounded = value.quantize(_KRONE, rounding=ROUND_HALF_UP)
+    return ZERO if rounded == ZERO else rounded.quantize(_ORE)
 
 
 def _reported(line: Spesifikasjonslinje) -> Spesifikasjonslinje | None:
@@ -326,7 +340,8 @@ def format_amount(value: Decimal) -> str:
     ``.00``. TT02 accepted ``10000.00``, but R082 is about decimals, and a plain
     integer leaves it nothing to read.
     """
-    return format(value.quantize(_KRONE), "f")
+    rounded = value.quantize(_KRONE, rounding=ROUND_HALF_UP)
+    return "0" if rounded == 0 else format(rounded, "f")
 
 
 def format_sats(rate: Decimal) -> str:
@@ -354,6 +369,13 @@ def _period(parent: ET.Element, termin: Termin, tag: str) -> None:
     _sub(period, "aar", str(termin.year))
 
 
+def _require_orgnr(orgnr: str | None) -> str:
+    cleaned = (orgnr or "").strip()
+    if not _ORGNR_RE.fullmatch(cleaned):
+        raise MeldingError("MVA-melding krever et 9-sifret organisasjonsnummer.")
+    return cleaned
+
+
 def melding_xml(
     melding: Melding,
     *,
@@ -366,10 +388,8 @@ def melding_xml(
     ``reference`` is ``regnskapssystemsreferanse``, unique per submission. The
     filing's own id is used, so a melding seen in Altinn can be found again here.
     """
-    if not melding.orgnr:
-        raise MeldingError("MVA-melding krever et 9-sifret organisasjonsnummer.")
+    orgnr = _require_orgnr(melding.orgnr)
     ns = f"{{{MELDING_NAMESPACE}}}"
-    ET.register_namespace("", MELDING_NAMESPACE)
     root = ET.Element(f"{ns}mvaMeldingDto")
 
     innsending = ET.SubElement(root, f"{ns}innsending")
@@ -405,15 +425,15 @@ def melding_xml(
     # Skatteetaten holds for the orgnr.
     ET.SubElement(root, f"{ns}betalingsinformasjon")
     skattepliktig = ET.SubElement(root, f"{ns}skattepliktig")
-    ET.SubElement(skattepliktig, f"{ns}organisasjonsnummer").text = melding.orgnr
+    ET.SubElement(skattepliktig, f"{ns}organisasjonsnummer").text = orgnr
     ET.SubElement(root, f"{ns}meldingskategori").text = melding.category.value
     if merknad:
-        cleaned_merknad = strip_illegal_xml_chars(merknad)[:4000]
+        cleaned_merknad = strip_illegal_xml_chars(merknad).strip()[:4000]
         if cleaned_merknad:
             ET.SubElement(
                 ET.SubElement(root, f"{ns}merknad"), f"{ns}beskrivelse"
             ).text = cleaned_merknad
-    return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(root, default_namespace=MELDING_NAMESPACE)
 
 
 def envelope_xml(
@@ -431,11 +451,10 @@ def envelope_xml(
     answers 409 without it; its value is not read by anything, and Skatteetaten's
     own examples put "Deprecated" there.
     """
-    if not melding.orgnr:
-        raise MeldingError("MVA-melding krever et 9-sifret organisasjonsnummer.")
+    orgnr = _require_orgnr(melding.orgnr)
     timestamp = created_at.isoformat(timespec="seconds")
     root = ET.Element("mvaMeldingInnsending")
-    _sub(_sub(root, "norskIdentifikator"), "organisasjonsnummer", melding.orgnr)
+    _sub(_sub(root, "norskIdentifikator"), "organisasjonsnummer", orgnr)
     _period(root, melding.termin, "skattleggingsperiode")
     _sub(root, "meldingskategori", melding.category.value)
     _sub(root, "innsendingstype", "komplett")
@@ -451,7 +470,7 @@ def envelope_xml(
     _sub(fil, "filnavn", MELDING_FILENAME.removesuffix(".xml"))
     _sub(fil, "filekstensjon", "xml")
     _sub(fil, "filinnhold", "mva-melding")
-    return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(root)
 
 
 # --- Reading Skatteetaten's answers -----------------------------------------------
@@ -465,38 +484,16 @@ def envelope_xml(
 # the filing itself.
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def _find(element: ET.Element, name: str) -> ET.Element | None:
-    for child in element:
-        if _local(child.tag) == name:
-            return child
-    return None
-
-
-def _text(element: ET.Element | None, name: str) -> str | None:
-    if element is None:
-        return None
-    found = _find(element, name)
-    if found is None or found.text is None:
-        return None
-    return found.text.strip() or None
-
-
-def _children(element: ET.Element, name: str) -> list[ET.Element]:
-    return [child for child in element if _local(child.tag) == name]
-
-
-# The two verdicts that mean "this will not be accepted". The older shape spells
-# them in capitals with underscores.
-_BLOCKING = frozenset(
+# The only verdicts Skatteetaten permits submitting (fail-closed: any unknown or
+# unexpected status blocks submission alongside ugyldig/mangelfull). Both the
+# current space-separated spelling and the older underscore-separated spelling
+# are accepted.
+_SUBMITTABLE = frozenset(
     {
-        "ugyldig skattemelding",
-        "mangelfull skattemelding",
-        "ugyldig_skattemelding",
-        "mangelfull_skattemelding",
+        "ingen avvik",
+        "ingen_avvik",
+        "avvikende skattemelding",
+        "avvikende_skattemelding",
     }
 )
 
@@ -517,9 +514,9 @@ class Valideringsresultat:
 
     ``status`` is Skatteetaten's own word for the melding as a whole. ``ingen
     avvik`` may be sent; ``avvikende skattemelding`` may be sent and will be
-    looked at, which the user is told; ``mangelfull`` and ``ugyldig`` will be
-    refused, so they block. An answer that could not be read blocks too: the
-    alternative is submitting on a verdict nobody saw.
+    looked at, which the user is told; ``mangelfull``, ``ugyldig``, and any
+    unrecognised or unreadable answer block submission (fail-closed: never
+    submit on a verdict Myntos does not recognise as accepted).
     """
 
     status: str
@@ -528,11 +525,11 @@ class Valideringsresultat:
 
     @property
     def blocks_submission(self) -> bool:
-        return not self.readable or self.status.lower() in _BLOCKING
+        return not self.readable or self.status.strip().lower() not in _SUBMITTABLE
 
     @property
     def has_findings(self) -> bool:
-        return bool(self.avvik) or self.status.lower() != "ingen avvik"
+        return bool(self.avvik) or self.status.strip().lower() != "ingen avvik"
 
 
 logger = logging.getLogger(__name__)
@@ -598,10 +595,7 @@ def parse_payment(content: bytes) -> Betalingsinformasjon:
         raise MeldingError("betalingsinformasjonen fra Skatteetaten kunne ikke leses") from error
 
     amount_text = _text(root, "beloep")
-    try:
-        amount = Decimal(amount_text) if amount_text is not None else None
-    except InvalidOperation:
-        amount = None
+    amount = parse_optional_decimal_or_none(amount_text)
     due_text = _text(root, "betalingsfrist")
     try:
         due = date.fromisoformat(due_text[:10]) if due_text else None

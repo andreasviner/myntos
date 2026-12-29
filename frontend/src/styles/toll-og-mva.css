@@ -312,18 +312,37 @@
   margin-top: 0.65rem;
 }
 /* Org.nr. har en vanlig label i den delte leverandørboksen, ikke et span i en label. */
-#utvidet-rot .toll-ask .quick-supplier .field > label {
+#utvidet-rot .toll-ask .quick-supplier .field > label,
+#utvidet-rot .prop-supplier-box .quick-supplier .field > label {
   display: block;
   font-weight: 600;
   font-size: 0.9rem;
   margin-bottom: 0.35rem;
+}
+#utvidet-rot .prop-supplier-box {
+  margin: 0.75rem 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+#utvidet-rot .prop-supplier-box .field-hint {
+  max-width: 65ch;
+}
+#utvidet-rot .prop-supplier-box .toll-ask-inline {
+  margin-top: 0.65rem;
+}
+#utvidet-rot .prop-supplier-box .toll-ask-inline + .field-hint,
+#utvidet-rot .prop-supplier-box .quick-supplier + .field-hint {
+  margin-top: 0.65rem;
 }
 #utvidet-rot .toll-ask .status {
   margin: 0.75rem 0 0;
 }
 @media (width < 46rem) {
   #utvidet-rot .toll-ask-buttons .btn,
-  #utvidet-rot .toll-ask-inline .btn {
+  #utvidet-rot .toll-ask-inline .btn,
+  #utvidet-rot .prop-supplier-box .btn {
     min-height: 2.75rem;
   }
 }

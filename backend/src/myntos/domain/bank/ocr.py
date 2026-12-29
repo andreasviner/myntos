@@ -29,22 +29,22 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import camt
 from myntos.domain.bank._ocr_parsers import (
     ParsedOcrPayment as ParsedOcrPayment,
 )
 from myntos.domain.bank._ocr_parsers import (
-    build_nets_ocr_file as build_nets_ocr_file,
-)
-from myntos.domain.bank._ocr_parsers import (
     parse_ocr_file as parse_ocr_file,
 )
 from myntos.domain.bank.errors import (
+    BankStatementConflictError,
     InvalidOcrFileError,
     OcrAlreadySettledError,
     OcrImportNotFoundError,
@@ -54,12 +54,15 @@ from myntos.domain.bank.payment_models import (
     OcrImportFile,
     OcrImportStatus,
 )
+from myntos.domain.bank.service._common import _MAX_PG_INT32
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import DocumentTooLargeError
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.models import DocumentType, SalesDocument
 from myntos.domain.ledger import period_locks
+from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.domain.ledger.posting import ORE, ZERO
@@ -176,48 +179,62 @@ async def _evaluate_items(
         if isinstance(doc_id := item.get("settled_document_id"), int)
     }
 
-    docs_by_kid: dict[str, SalesDocument] = {}
+    docs_by_kid: dict[str, list[SalesDocument]] = {}
     docs_by_id: dict[int, SalesDocument] = {}
-    if kids or settled_doc_ids:
-        match_clauses = []
-        if kids:
-            match_clauses.append(SalesDocument.payment_reference.in_(kids))
-        if settled_doc_ids:
-            match_clauses.append(SalesDocument.id.in_(sorted(settled_doc_ids)))
+    _chunk = 5000
+    if kids:
+        kid_set = set(kids)
+        for i in range(0, len(kids), _chunk):
+            batch_kids = kids[i : i + _chunk]
+            query = (
+                select(SalesDocument)
+                .where(
+                    SalesDocument.company_id == company.id,
+                    SalesDocument.document_number.is_not(None),
+                    SalesDocument.document_type == DocumentType.FAKTURA,
+                    SalesDocument.payment_reference.in_(batch_kids),
+                )
+                .options(selectinload(SalesDocument.lines))
+            )
+            for doc in await db.scalars(query):
+                if doc.id in settled_doc_ids:
+                    docs_by_id[doc.id] = doc
+                if doc.payment_reference and doc.payment_reference in kid_set:
+                    docs_by_kid.setdefault(doc.payment_reference, []).append(doc)
+    missing_settled_ids = sorted(settled_doc_ids - set(docs_by_id))
+    for i in range(0, len(missing_settled_ids), _chunk):
+        batch_ids = missing_settled_ids[i : i + _chunk]
         query = (
             select(SalesDocument)
             .where(
                 SalesDocument.company_id == company.id,
                 SalesDocument.document_number.is_not(None),
                 SalesDocument.document_type == DocumentType.FAKTURA,
-                or_(*match_clauses),
+                SalesDocument.id.in_(batch_ids),
             )
             .options(selectinload(SalesDocument.lines))
         )
-        documents = list(await db.scalars(query))
-        for doc in documents:
-            if doc.id in settled_doc_ids:
-                docs_by_id[doc.id] = doc
-            if doc.payment_reference and doc.payment_reference in kids:
-                docs_by_kid[doc.payment_reference] = doc
+        for doc in await db.scalars(query):
+            docs_by_id[doc.id] = doc
 
-    settled_vids = {
-        int(vid) for item in raw_items if isinstance(vid := item.get("settled_voucher_id"), int)
-    }
+    settled_vids = sorted(
+        {int(vid) for item in raw_items if isinstance(vid := item.get("settled_voucher_id"), int)}
+    )
     reversed_vids: set[int] = set()
-    if settled_vids:
+    for i in range(0, len(settled_vids), _chunk):
+        batch_vids = settled_vids[i : i + _chunk]
         rev_rows = await db.scalars(
             select(Transaction.reverses_transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
-                Transaction.reverses_transaction_pk.in_(settled_vids),
+                Transaction.reverses_transaction_pk.in_(batch_vids),
                 Transaction.posted_at.is_not(None),
             )
         )
-        reversed_vids = {int(pk) for pk in rev_rows if pk is not None}
+        reversed_vids.update(int(pk) for pk in rev_rows if pk is not None)
 
-    all_docs = (*docs_by_kid.values(), *docs_by_id.values())
+    all_docs = [doc for group in docs_by_kid.values() for doc in group] + list(docs_by_id.values())
     matched_docs = list({doc.id: doc for doc in all_docs}.values())
     settlement_map = (
         await faktura_payments.settlements(db, company=company, documents=matched_docs)
@@ -259,7 +276,26 @@ async def _evaluate_items(
         if settled_doc_id is not None:
             matched_doc = docs_by_id.get(settled_doc_id)
         if matched_doc is None and kid_val is not None:
-            matched_doc = docs_by_kid.get(kid_val)
+            candidates = docs_by_kid.get(kid_val, [])
+            if len(candidates) == 1:
+                matched_doc = candidates[0]
+            elif len(candidates) > 1:
+                # Refuse ambiguous KID auto-matching when more than one open
+                # invoice shares the same KID (never silently settle the wrong bill).
+                open_candidates = [
+                    cand
+                    for cand in candidates
+                    if (cand_st := settlement_map.get(cand.id)) is not None
+                    and cand_st.outstanding > ZERO
+                    and cand_st.state
+                    not in {
+                        faktura_payments.PaymentState.BETALT,
+                        faktura_payments.PaymentState.KREDITERT,
+                        faktura_payments.PaymentState.TAPSFORT,
+                    }
+                ]
+                if len(open_candidates) == 1:
+                    matched_doc = open_candidates[0]
 
         outstanding: Decimal | None = None
         if settled_voucher_id is not None:
@@ -270,7 +306,7 @@ async def _evaluate_items(
                 outstanding = settlement_map[matched_doc.id].outstanding
         elif direction is not CashFlowDirection.INN:
             match_status = "utgaende"
-        elif matched_doc is None:
+        elif currency != camt.NOK or matched_doc is None:
             match_status = "ukjent_kid"
         else:
             st = settlement_map.get(matched_doc.id)
@@ -365,6 +401,7 @@ async def import_ocr_file(
     content_type = (
         "application/xml" if parsed.file_format is OcrFileFormat.CAMT054 else "text/plain"
     )
+    await release_db_before_io(db)
     storage_key = await storage.save(
         content=content, filename=display_name, content_type=content_type
     )
@@ -386,8 +423,18 @@ async def import_ocr_file(
         items_json=raw_items,
         uploaded_by_user_id=uploaded_by_user_id,
     )
-    db.add(record)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(record)
+            await db.flush()
+    except IntegrityError as err:
+        await bilag_service.cleanup_orphan_blobs(db, storage, [storage_key])
+        raise BankStatementConflictError(
+            "en annen import av den samme kontoen ble lagret samtidig. Prøv igjen"
+        ) from err
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, [storage_key])
+        raise
 
     return OcrImportView(
         record=record,
@@ -402,6 +449,8 @@ async def list_ocr_imports(
     db: AsyncSession, *, company: Company, limit: int = 50, offset: int = 0
 ) -> list[OcrImportView]:
     """List imported OCR / camt.054 files for ``company`` newest first with live KID matches."""
+    if offset > _MAX_PG_INT32:
+        return []
     records = list(
         await db.scalars(
             select(OcrImportFile)
@@ -443,6 +492,8 @@ async def settle_ocr_import(
     period is locked, any financial year is closed, or any invoice refuses payment,
     the exception rolls back the entire batch with nothing half-posted.
     """
+    if ocr_file_id < 1 or ocr_file_id > _MAX_PG_INT32:
+        raise OcrImportNotFoundError("finner ikke OCR-importfilen")
     record = await db.scalar(
         select(OcrImportFile)
         .where(
@@ -450,6 +501,7 @@ async def settle_ocr_import(
             OcrImportFile.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if record is None:
         raise OcrImportNotFoundError("finner ikke OCR-importfilen")
@@ -486,11 +538,36 @@ async def settle_ocr_import(
     updated_raw = [dict(entry) for entry in record.items_json]
     raw_by_index = {int(str(entry["index"])): entry for entry in updated_raw}
 
+    # Pre-lock all target SalesDocument rows in ascending ID order so raw OCR
+    # file row ordering cannot deadlock AB-BA against multi_match or another batch.
+    target_doc_ids = sorted({item.document_id for item in targets if item.document_id is not None})
+    if target_doc_ids:
+        await db.execute(
+            select(SalesDocument.id)
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.id.in_(target_doc_ids),
+            )
+            .order_by(SalesDocument.id.asc())
+            .with_for_update()
+        )
+
+    # Pre-lock all distinct FinancialYear rows in ascending (year, date) order
+    # BEFORE item 1 acquires Journal(KASSE) FOR UPDATE so cross-year OCR batches
+    # never invert FinancialYear -> Journal against closing/period locks.
+    for payment_day in sorted({item.payment_date for item in targets}):
+        await ledger_service.ensure_financial_year(db, company, payment_day.year, on=payment_day)
+
     vouchers: list[SettledOcrVoucher] = []
     settled_total = ZERO
 
     for item in targets:
         assert item.document_id is not None  # noqa: S101 - guaranteed by filter above
+        if item.currency != camt.NOK:
+            raise InvalidOcrFileError(
+                f"betalingen er i {item.currency} og kan ikke bokføres automatisk fra en NOK "
+                "OCR-fil"
+            )
         target_doc = await db.scalar(
             select(SalesDocument).where(
                 SalesDocument.id == item.document_id,

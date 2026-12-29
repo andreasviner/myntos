@@ -269,7 +269,7 @@ portals (`timelister.myntos.no` and `ansatt.myntos.no`):
   built exclusively by the optional `myntos-ki` plugin's `employee_chat` module
   (which never imports ledger, voucher, invoice, bank, or colleague queries),
   and confirm-before-creating proposals accept only `registrer_timer`.
-- **Remote MCP isolation**: `tools/list` omits all 11 accounting tools for
+- **Remote MCP isolation**: `tools/list` omits all 14 accounting tools for
   callers without `ledger:read`, exposing only the 8 self-scoped employee and
   timelister tools (`list_my_projects`, `get_my_week`, `log_my_hours`,
   `start_my_clock`, `stop_my_clock`, `get_my_shifts`, `get_my_vacation_balance`,

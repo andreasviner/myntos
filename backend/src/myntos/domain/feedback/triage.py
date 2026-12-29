@@ -168,7 +168,9 @@ def main(argv: list[str] | None = None) -> int:
             days = get_settings().feedback_retention_days
             purged = await service.purge_closed(db, retention_days=days, storage=_build_storage)
             return f"Deleted {purged}."
-        item = await service.get(db, args.id)
+        item = await service.get(
+            db, args.id, for_update=(args.command in {"show", "reply", "status", "delete"})
+        )
         if args.command == "show":
             if item.status is FeedbackStatus.NEW:
                 # Read is what showing it is; the unread cap counts what has not been.

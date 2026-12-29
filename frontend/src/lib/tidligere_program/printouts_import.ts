@@ -17,7 +17,7 @@ import {
   type DocumentReview,
   type PrintedVoucher,
 } from '../api';
-import { el, setStatus, show } from '../dom';
+import { createButton as button, createLink as link, createNode as node, el, setStatus, show } from '../dom';
 import { fileSize, isoDate } from '../format';
 import { showsPrintouts, type Program } from '../programs';
 import { canInCompany } from '../session';
@@ -46,30 +46,6 @@ export interface PrintoutsImportController {
   render: () => void;
 }
 
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
-}
-
-function link(href: string, text: string, className = 'btn btn-ghost'): HTMLAnchorElement {
-  const made = node('a', text, className);
-  made.href = href;
-  return made;
-}
-
-function button(text: string, className: string, onClick: () => void): HTMLButtonElement {
-  const made = node('button', text, className);
-  made.type = 'button';
-  made.addEventListener('click', onClick);
-  return made;
-}
-
 function voucherRows(vouchers: PrintedVoucher[], sub: (v: PrintedVoucher) => string): [string, string][] {
   return vouchers.map((voucher) => [`Bilag ${voucher.number}`, sub(voucher)]);
 }
@@ -80,14 +56,17 @@ export function mountPrintoutsImport(deps: PrintoutsImportDeps): PrintoutsImport
   const docsDropzone = el<HTMLLabelElement>('#docs-dropzone');
   let docsChosen: File[] = [];
   let docsJob: DocumentImport | null = null;
+  let actionBusy = false;
 
   function renderChosen(): void {
     const list = el<HTMLUListElement>('#docs-chosen');
     list.replaceChildren(
       ...docsChosen.map((file, index) => {
         const item = node('li');
-        const name = node('span', file.name);
-        name.append(node('span', fileSize(file.size), 'size'));
+        const name = node('span');
+        const filename = node('span', file.name);
+        filename.dataset.noTranslate = 'true';
+        name.append(filename, node('span', fileSize(file.size), 'size'));
         item.append(
           name,
           button('Fjern', 'btn btn-ghost btn-small', () => {
@@ -132,7 +111,9 @@ export function mountPrintoutsImport(deps: PrintoutsImportDeps): PrintoutsImport
     status.dataset.tone = 'error';
     docsBody.append(status);
     const actions = node('div', undefined, 'links');
-    actions.append(button('Forkast', 'btn btn-ghost', () => void discardDocs(job)));
+    const discardBtn = button('Forkast', 'btn btn-ghost', () => void discardDocs(job, discardBtn));
+    discardBtn.disabled = !canInCompany(deps.getCompany(), 'ledger:write');
+    actions.append(discardBtn);
     docsBody.append(actions);
   }
 
@@ -192,9 +173,11 @@ export function mountPrintoutsImport(deps: PrintoutsImportDeps): PrintoutsImport
       );
     }
     const actions = node('div', undefined, 'links');
-    const archive = button(archiveLabel(review), 'btn btn-primary', () => void startArchiving(job));
-    archive.disabled = !job.may_post;
-    actions.append(archive, button('Forkast', 'btn btn-ghost', () => void discardDocs(job)));
+    const archive = button(archiveLabel(review), 'btn btn-primary', () => void startArchiving(job, archive));
+    archive.disabled = !job.may_post || !canInCompany(deps.getCompany(), 'ledger:write');
+    const discardBtn = button('Forkast', 'btn btn-ghost', () => void discardDocs(job, discardBtn));
+    discardBtn.disabled = !canInCompany(deps.getCompany(), 'ledger:write');
+    actions.append(archive, discardBtn);
     confirm.append(actions);
     if (!job.files_kept) {
       confirm.append(
@@ -251,24 +234,33 @@ export function mountPrintoutsImport(deps: PrintoutsImportDeps): PrintoutsImport
     }
   }
 
-  async function discardDocs(job: DocumentImport): Promise<void> {
+  async function discardDocs(job: DocumentImport, trigger?: HTMLButtonElement): Promise<void> {
     const company = deps.getCompany();
+    if (!canInCompany(company, 'ledger:write') || actionBusy) return;
+    actionBusy = true;
+    if (trigger) trigger.disabled = true;
     try {
       await discardDocumentImport(company.id, job.id);
+      docsJob = currentDocumentImport(await listDocumentImports(company.id).catch(() => []));
+      render();
     } catch (error: unknown) {
       setStatus(
         deps.pageStatus,
         error instanceof ApiError ? error.message : 'Vi fikk ikke forkastet utskriftene.',
       );
-      return;
+      if (trigger) trigger.disabled = false;
+    } finally {
+      actionBusy = false;
     }
-    docsJob = currentDocumentImport(await listDocumentImports(company.id).catch(() => []));
-    render();
   }
 
-  async function startArchiving(job: DocumentImport): Promise<void> {
+  async function startArchiving(job: DocumentImport, trigger?: HTMLButtonElement): Promise<void> {
+    const company = deps.getCompany();
+    if (!canInCompany(company, 'ledger:write') || actionBusy) return;
+    actionBusy = true;
+    if (trigger) trigger.disabled = true;
     try {
-      docsJob = await archiveDocumentImport(deps.getCompany().id, job.id);
+      docsJob = await archiveDocumentImport(company.id, job.id);
       render();
       deps.onSchedule();
     } catch (error: unknown) {
@@ -276,6 +268,9 @@ export function mountPrintoutsImport(deps: PrintoutsImportDeps): PrintoutsImport
         deps.pageStatus,
         error instanceof ApiError ? error.message : 'Vi fikk ikke lagt vedleggene i bilagsarkivet.',
       );
+      if (trigger) trigger.disabled = false;
+    } finally {
+      actionBusy = false;
     }
   }
 
@@ -297,19 +292,21 @@ export function mountPrintoutsImport(deps: PrintoutsImportDeps): PrintoutsImport
 
   el<HTMLFormElement>('#docs-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    const company = deps.getCompany();
+    const submit = el<HTMLButtonElement>('#docs-button');
+    if (!canInCompany(company, 'ledger:write') || submit.disabled) return;
     const status = el<HTMLParagraphElement>('#docs-status');
     if (docsChosen.length === 0) {
       setStatus(status, 'Velg utskriften fra Tripletex først.');
       return;
     }
-    const submit = el<HTMLButtonElement>('#docs-button');
     submit.disabled = true;
     setStatus(status, '');
     const progress = el('#docs-progress');
     show(progress, true);
     const text = el('#docs-progress-text');
     text.textContent = 'Laster opp …';
-    uploadPrintouts(deps.getCompany().id, docsChosen, (sent, total) => {
+    uploadPrintouts(company.id, docsChosen, (sent, total) => {
       el<HTMLSpanElement>('#docs-bar').style.width = `${Math.round((sent / total) * 100)}%`;
       text.textContent =
         sent < total

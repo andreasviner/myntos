@@ -22,17 +22,19 @@ from myntos.auth.oauth_models import OAuthAuthCode, OAuthClient
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import BankidAccountError
+from myntos.domain.identity.errors import BankidAccountError, PermissionDeniedError
 from myntos.domain.identity.models import (
     AgentKey,
     AgentKeyScope,
     AgentKeyStop,
     AgentToken,
+    AgentTokenKind,
     User,
     UserSession,
 )
 from myntos.domain.identity.service import is_bankid_account
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.models import Company
 
 from .errors import (
     InvalidAuthCodeError,
@@ -54,22 +56,36 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 def validate_redirect_uri(uri: str) -> str:
     """Validate an OAuth 2.1 redirect URI (HTTPS or RFC 8252 loopback HTTP, no fragments)."""
-    cleaned = uri.strip()
+    # Strip only plain ASCII spaces so trailing CR/LF/TAB/NEL/Unicode line breaks
+    # are rejected rather than silently discarded.
+    cleaned = uri.strip(" ")
     if not cleaned or len(cleaned) > 512:
         raise InvalidOAuthRequestError("redirect_uri må være mellom 1 og 512 tegn")
-    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in cleaned) or "\\" in cleaned:
+    if (
+        any(ord(ch) <= 0x20 or 0x7F <= ord(ch) <= 0x9F or ch.isspace() for ch in cleaned)
+        or "\\" in cleaned
+    ):
         raise InvalidOAuthRequestError("redirect_uri inneholder ugyldige tegn")
-    parsed = urlparse(cleaned)
+    if "#" in cleaned:
+        raise InvalidOAuthRequestError("redirect_uri kan ikke inneholde fragment (#)")
     try:
-        _ = parsed.port
+        parsed = urlparse(cleaned)
+        port = parsed.port
+        host = (parsed.hostname or "").lower()
     except ValueError as err:
-        raise InvalidOAuthRequestError("redirect_uri har ugyldig portnummer") from err
+        msg = (
+            "redirect_uri har ugyldig portnummer"
+            if "port" in str(err).lower()
+            else "redirect_uri må inneholde et gyldig vertsnavn"
+        )
+        raise InvalidOAuthRequestError(msg) from err
+    if port is not None and port < 1:
+        raise InvalidOAuthRequestError("redirect_uri har ugyldig portnummer")
     if parsed.fragment:
         raise InvalidOAuthRequestError("redirect_uri kan ikke inneholde fragment (#)")
     if parsed.username is not None or parsed.password is not None:
         raise InvalidOAuthRequestError("redirect_uri kan ikke inneholde brukernavn eller passord")
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower()
     if not host:
         raise InvalidOAuthRequestError("redirect_uri må inneholde et gyldig vertsnavn")
     if scheme == "https":
@@ -141,6 +157,8 @@ async def register_oauth_client(
     redirect_uris: Sequence[str],
 ) -> OAuthClient:
     """Register a new OAuth 2.1 public client owned by ``user``."""
+    if "\x00" in name:
+        raise InvalidOAuthRequestError("OAuth-klienten må ha et navn uten ugyldige tegn")
     cleaned_name = " ".join(name.split()).strip()
     if not cleaned_name:
         raise InvalidOAuthRequestError("OAuth-klienten må ha et navn")
@@ -150,6 +168,9 @@ async def register_oauth_client(
         raise InvalidOAuthRequestError("maksimalt 10 redirect_uri per OAuth-klient")
 
     valid_uris = list(dict.fromkeys(validate_redirect_uri(u) for u in redirect_uris))
+    # Lock User FOR UPDATE before checking MAX_OAUTH_CLIENTS_PER_USER so
+    # concurrent registrations cannot race past the per-account cap.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     existing = await list_oauth_clients(db, user)
     if len(existing) >= MAX_OAUTH_CLIENTS_PER_USER:
         raise InvalidOAuthRequestError(
@@ -217,6 +238,8 @@ async def register_dynamic_oauth_client(
         if cleaned_responses != ["code"]:
             raise InvalidOAuthRequestError('bare response_types=["code"] støttes')
 
+    if client_name is not None and "\x00" in client_name:
+        raise InvalidOAuthRequestError("ugyldige klientmetadata")
     cleaned_name = " ".join((client_name or "").split()).strip()
     if not cleaned_name:
         cleaned_name = urlparse(valid_uris[0]).hostname or "MCP-klient"
@@ -273,9 +296,12 @@ async def list_oauth_clients(db: AsyncSession, user: User) -> list[OAuthClient]:
 
 async def get_active_oauth_client(db: AsyncSession, client_id: str) -> OAuthClient:
     """Look up an active OAuth client by public ``client_id``."""
+    cleaned_id = client_id.strip()
+    if not cleaned_id or "\x00" in cleaned_id:
+        raise OAuthClientNotFoundError("ukjent eller tilbakekalt OAuth-klient")
     client = await db.scalar(
         select(OAuthClient).where(
-            OAuthClient.client_id == client_id.strip(),
+            OAuthClient.client_id == cleaned_id,
             OAuthClient.revoked_at.is_(None),
         )
     )
@@ -286,12 +312,18 @@ async def get_active_oauth_client(db: AsyncSession, client_id: str) -> OAuthClie
 
 async def revoke_oauth_client(db: AsyncSession, user: User, *, client_id: str) -> None:
     """Revoke an OAuth client owned by ``user`` (404 if absent or owned by someone else)."""
+    cleaned_id = client_id.strip()
+    if not cleaned_id or "\x00" in cleaned_id:
+        raise OAuthClientNotFoundError("fant ingen slik OAuth-klient på kontoen din")
     client = await db.scalar(
-        select(OAuthClient).where(
-            OAuthClient.client_id == client_id.strip(),
+        select(OAuthClient)
+        .where(
+            OAuthClient.client_id == cleaned_id,
             OAuthClient.created_by_user_id == user.id,
             OAuthClient.revoked_at.is_(None),
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if client is None:
         raise OAuthClientNotFoundError("fant ingen slik OAuth-klient på kontoen din")
@@ -308,10 +340,13 @@ async def revoke_oauth_client(db: AsyncSession, user: User, *, client_id: str) -
     # minted by this OAuth client so revoking the client terminates all sessions (SEC-17).
     child_key_ids = list(
         await db.scalars(
-            select(AgentKey.id).where(
+            select(AgentKey.id)
+            .where(
                 AgentKey.oauth_client_id == client.client_id,
                 AgentKey.revoked_at.is_(None),
             )
+            .order_by(AgentKey.id.asc())
+            .with_for_update()
         )
     )
     if child_key_ids:
@@ -337,30 +372,63 @@ async def verify_oauth_refresh_client(
     refresh_token: str,
     client_id: str | None,
 ) -> None:
-    """Validate that an OAuth refresh token belongs to an active matching client (SEC-17)."""
-    token_row = await db.scalar(
-        select(AgentToken).where(AgentToken.token_hash == hash_token(refresh_token.strip()))
-    )
-    if token_row is None:
+    """Validate that an OAuth refresh token belongs to an active matching client (SEC-17).
+
+    Queries scalar ``AgentKey.oauth_client_id`` rather than hydrating ORM
+    ``AgentToken``/``AgentKey`` instances so the subsequent ``FOR UPDATE`` in
+    :func:`myntos.auth.agent_keys.refresh` never sees stale identity-map state.
+    """
+    row = (
+        await db.execute(
+            select(AgentKey.id, AgentKey.oauth_client_id)
+            .join(AgentToken, AgentToken.key_id == AgentKey.id)
+            .where(
+                AgentToken.token_hash == hash_token(refresh_token.strip()),
+                AgentToken.kind == AgentTokenKind.REFRESH,
+            )
+        )
+    ).first()
+    if row is None:
         return
-    key = await db.get(AgentKey, token_row.key_id)
-    if key is None:
-        return
+    _key_id, oauth_client_id = row
     clean_client_id = client_id.strip() if client_id is not None else ""
-    if key.oauth_client_id is None:
+    if oauth_client_id is None:
         if clean_client_id:
             raise InvalidOAuthRequestError("client_id stemmer ikke med utstedt refresh_token")
         return
-    if clean_client_id and clean_client_id != key.oauth_client_id:
+    if clean_client_id and clean_client_id != oauth_client_id:
         raise InvalidOAuthRequestError("client_id stemmer ikke med utstedt refresh_token")
     client = await db.scalar(
-        select(OAuthClient).where(
-            OAuthClient.client_id == key.oauth_client_id,
+        select(OAuthClient)
+        .where(
+            OAuthClient.client_id == oauth_client_id,
             OAuthClient.revoked_at.is_(None),
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if client is None:
         raise OAuthClientNotFoundError("OAuth-klienten er tilbakekalt")
+
+
+async def lock_active_oauth_client(db: AsyncSession, client_id: str) -> bool:
+    """Lock ``OAuthClient`` ``FOR UPDATE`` by ``client_id`` and return whether active.
+
+    Called by :func:`myntos.auth.agent_keys.refresh` BEFORE locking ``AgentKey``
+    and ``AgentToken`` so canonical ``OAuthClient -> Company -> OAuthAuthCode ->
+    AgentKey -> AgentToken`` lock order matches :func:`revoke_oauth_client` with
+    zero AB-BA deadlock and closes the ``/api/v1/agent/token`` revocation gap (SEC-17).
+    """
+    active_id = await db.scalar(
+        select(OAuthClient.id)
+        .where(
+            OAuthClient.client_id == client_id,
+            OAuthClient.revoked_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return active_id is not None
 
 
 async def verify_oauth_authorize_client(
@@ -419,35 +487,68 @@ async def authorize_oauth(
     if not _PKCE_CHALLENGE_RE.match(cleaned_challenge):
         raise InvalidOAuthRequestError("ugyldig PKCE code_challenge (forventet base64url SHA-256)")
 
-    client = await get_active_oauth_client(db, client_id)
+    cleaned_client_id = client_id.strip()
+    if not cleaned_client_id or "\x00" in cleaned_client_id:
+        raise OAuthClientNotFoundError("ukjent eller tilbakekalt OAuth-klient")
+    # Lock User -> OAuthClient -> Company in canonical order (matching erasure.py,
+    # oidc_callback.py, and passwords.py) so concurrent BankID switch, password
+    # change/reset, session revocation, or 2FA removal serializes with consent.
+    locked_user, live_session = await agent_keys.lock_active_user_and_session(
+        db, user_id=user.id, session=session, action="godkjenne OAuth-tilgang"
+    )
+    client = await db.scalar(
+        select(OAuthClient)
+        .where(
+            OAuthClient.client_id == cleaned_client_id,
+            OAuthClient.revoked_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if client is None:
+        raise OAuthClientNotFoundError("ukjent eller tilbakekalt OAuth-klient")
     cleaned_uri = validate_redirect_uri(redirect_uri)
     allowed_uris = parse_redirect_uris(client)
     if cleaned_uri not in allowed_uris:
         raise InvalidOAuthRequestError("redirect_uri er ikke registrert for denne OAuth-klienten")
 
-    # Enforce BankID account restriction before minting an auth code rather than
-    # letting consent succeed and fail only later at token exchange.
-    if await is_bankid_account(db, user.id):
+    # Enforce BankID account restriction under User FOR UPDATE before minting an
+    # auth code rather than letting consent race past a BankID switch.
+    if await is_bankid_account(db, locked_user.id):
         raise BankidAccountError(
             "kontoen logger inn med BankID og kan ikke utstede API- eller OAuth-nøkler"
         )
 
-    company, membership = await ledger_service.get_company_for_user(
-        db, company_id=company_id, user_id=user.id
+    company, _membership = await ledger_service.get_company_for_user(
+        db, company_id=company_id, user_id=locked_user.id
     )
-    from myntos.auth import passkeys as passkey_auth
-
-    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
-    require_permission(membership.role, Permission.AGENT_KEY_CREATE)
-    if not company.agent_access_enabled:
+    # Lock Company FOR UPDATE (canonical User -> OAuthClient -> Company order,
+    # matching exchange_oauth_code -> issue_key) so concurrent PUT /agent-access
+    # {enabled: false}, role demotions, or 2FA policy updates serialize cleanly.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None or not locked_company.agent_access_enabled:
         raise InvalidOAuthRequestError(
             "nøkler for KI-agenter og API er ikke slått på for dette selskapet. "
             "Slå på API-tilgang under Innstillinger for selskapet → Tilgang først."
         )
+    live_role = await agent_keys.live_member_role(
+        db, company_id=locked_company.id, user_id=locked_user.id
+    )
+    if live_role is None:
+        raise PermissionDeniedError("personen har ikke lenger tilgang til dette selskapet")
+    await agent_keys.assert_fresh_company_2fa(
+        db, company=locked_company, user=locked_user, session=live_session
+    )
+    require_permission(live_role, Permission.AGENT_KEY_CREATE)
 
     parsed_scopes = agent_keys.parse_scopes(scopes)
     parsed_approval = agent_keys.parse_approval_scopes(approval_scopes, scopes=parsed_scopes)
-    agent_keys.require_role_allows(membership.role, parsed_scopes | parsed_approval)
+    agent_keys.require_role_allows(live_role, parsed_scopes | parsed_approval)
 
     now = utc_now()
     raw_code = "myntos_ac_" + generate_token()
@@ -456,7 +557,7 @@ async def authorize_oauth(
         OAuthAuthCode(
             code_hash=hash_token(raw_code),
             client_id=client.client_id,
-            user_id=user.id,
+            user_id=locked_user.id,
             company_id=company.id,
             redirect_uri=cleaned_uri,
             scopes=_encode_oauth_scopes(parsed_scopes, parsed_approval),
@@ -496,11 +597,9 @@ async def exchange_oauth_code(
         or auth_row.consumed_at is not None
         or as_utc(auth_row.expires_at) <= now
         or auth_row.client_id != client_id.strip()
-        or auth_row.redirect_uri != redirect_uri.strip()
+        or auth_row.redirect_uri != redirect_uri.strip(" ")
     ):
         raise InvalidAuthCodeError("autorisasjonskoden er ugyldig, utløpt eller allerede brukt")
-
-    client = await get_active_oauth_client(db, auth_row.client_id)
 
     if not verify_pkce_s256(code_verifier.strip(), auth_row.code_challenge):
         # Single-use even on PKCE failure so a leaked code cannot be brute-forced (SEC-17).
@@ -514,6 +613,59 @@ async def exchange_oauth_code(
             "PKCE code_verifier samsvarer ikke med code_challenge (S256)"
         )
 
+    # Lock User -> OAuthClient -> Company -> OAuthAuthCode -> AgentKey in canonical
+    # order (matching erasure.py, oidc_callback.py, authorize_oauth,
+    # revoke_oauth_client, and PUT /agent-access) so concurrent BankID switches,
+    # password resets, 2FA removals, client revocations, or disabling agent access
+    # cannot AB-BA deadlock or race with code exchange (SEC-17).
+    user = await db.scalar(
+        select(User)
+        .where(User.id == auth_row.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    client = await db.scalar(
+        select(OAuthClient)
+        .where(
+            OAuthClient.client_id == auth_row.client_id,
+            OAuthClient.revoked_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if client is None:
+        raise OAuthClientNotFoundError("ukjent eller tilbakekalt OAuth-klient")
+
+    if user is None or not user.is_active or user.deleted_at is not None:
+        raise InvalidAuthCodeError("brukerkontoen er ikke lenger aktiv")
+
+    company, membership = await ledger_service.get_company_for_user(
+        db, company_id=auth_row.company_id, user_id=user.id
+    )
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None or not locked_company.agent_access_enabled:
+        from myntos.domain.identity.errors import AgentAccessDisabledError
+
+        raise AgentAccessDisabledError(
+            "nøkler for KI-agenter og API er ikke slått på for dette selskapet. En eier eller "
+            "administrator slår dem på under Tilgang."
+        )
+    live_role = await agent_keys.live_member_role(db, company_id=locked_company.id, user_id=user.id)
+    if live_role is None:
+        raise InvalidAuthCodeError("brukerkontoen er ikke lenger aktiv")
+    require_permission(live_role, Permission.AGENT_KEY_CREATE)
+    direct_scopes, approval_scopes = _decode_oauth_scopes(auth_row.scopes)
+    agent_keys.require_role_allows(live_role, direct_scopes | approval_scopes)
+    # Re-verify mandatory company 2FA with fresh policy/membership rows in case
+    # policy changed, role was promoted, or the user removed 2FA between consent
+    # and code exchange.
+    await agent_keys.assert_fresh_company_2fa(db, company=locked_company, user=user)
+
     # Atomically consume the authorization code so concurrent replays cannot mint two keys.
     spent = await db.execute(
         update(OAuthAuthCode)
@@ -523,24 +675,11 @@ async def exchange_oauth_code(
     if getattr(spent, "rowcount", 0) != 1:
         raise InvalidAuthCodeError("autorisasjonskoden ble nettopp brukt et annet sted")
 
-    user = await db.get(User, auth_row.user_id)
-    if user is None or not user.is_active or user.deleted_at is not None:
-        raise InvalidAuthCodeError("brukerkontoen er ikke lenger aktiv")
-
-    company, membership = await ledger_service.get_company_for_user(
-        db, company_id=auth_row.company_id, user_id=user.id
-    )
-    from myntos.auth import passkeys as passkey_auth
-
-    # Re-verify mandatory company 2FA at exchange time in case policy changed
-    # or the user removed 2FA between consent and code exchange.
-    await passkey_auth.assert_company_2fa_satisfied(db, company, user)
-    direct_scopes, approval_scopes = _decode_oauth_scopes(auth_row.scopes)
     key_name = f"OAuth: {client.name}"[:64]
 
     issued = await agent_keys.issue_key(
         db,
-        company=company,
+        company=locked_company,
         membership=membership,
         user=user,
         name=key_name,

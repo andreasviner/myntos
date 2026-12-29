@@ -95,8 +95,24 @@ describe('invoiceKidSummaryBadge', () => {
     });
   });
 
-  it('reports OCR off when no account has OCR enabled', () => {
+  it('reports OCR off when no account has OCR enabled and ignores foreign bank OCR flags', () => {
     expect(invoiceKidSummaryBadge({ bank_accounts: [makeAccount()] })).toEqual({
+      text: 'OCR av',
+      active: false,
+    });
+    expect(
+      invoiceKidSummaryBadge({
+        bank_accounts: [
+          makeAccount({ id: 1, is_primary: true, ocr_enabled: false }),
+          makeAccount({
+            id: 2,
+            is_primary: false,
+            account_kind: 'utenlandsk_bank',
+            ocr_enabled: true,
+          }),
+        ],
+      }),
+    ).toEqual({
       text: 'OCR av',
       active: false,
     });

@@ -25,13 +25,16 @@ personal national identity numbers never leave this module.
 from __future__ import annotations
 
 import logging
+import posixpath
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 
 from myntos.core.config import get_settings
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
+from myntos.integrations.altinn.authorized_parties import _text
 from myntos.integrations.altinn.tokens import AltinnAuthError, AltinnError
 
 logger = logging.getLogger(__name__)
@@ -41,6 +44,7 @@ SCOPE = "altinn:clientdelegations/myclients.read"
 _PATH = "/accessmanagement/api/v1/enduser/clientdelegations/my/clients"
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 # Guard against runaway pagination loops from an unexpected upstream response.
 _MAX_PAGES = 20
 
@@ -63,28 +67,100 @@ class DelegatedClient:
     roles: tuple[str, ...] = ()
 
 
+def _has_safe_accessmanagement_path(raw_path: str, decoded_path: str) -> bool:
+    """Verify a pagination path stays strictly under ``/accessmanagement/`` with no traversal."""
+    lower_raw = raw_path.lower()
+    if "%2f" in lower_raw or "%5c" in lower_raw or "\\" in raw_path or "\\" in decoded_path:
+        return False
+    for path_variant in (decoded_path, unquote(raw_path)):
+        if any(
+            ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029"
+            for ch in path_variant
+        ):
+            return False
+        if not path_variant.startswith("/accessmanagement/"):
+            return False
+        if any(segment in {".", ".."} for segment in path_variant.split("/")):
+            return False
+        normalized = posixpath.normpath(path_variant)
+        if not (normalized == "/accessmanagement" or normalized.startswith("/accessmanagement/")):
+            return False
+    return True
+
+
 def _same_origin_next(base: str, next_url: Any) -> str | None:
     """Resolve a pagination ``links.next`` value, refusing any different origin (SEC-27).
 
-    Always validates scheme and netloc on the final resolved URL so inputs like
-    ``/https://evil.example/...`` or protocol-relative ``//evil.example/...``
-    can never forward the user's Altinn bearer token to a third-party host.
+    Always validates scheme, host, effective port, absence of fragments, and
+    traversal-free ``/accessmanagement/`` path scope via both ``urlparse`` and
+    ``httpx.URL`` so inputs like ``/https://evil.example/...``, protocol-relative
+    ``//evil.example/...``, encoded dot-segments (``%2e%2e``), port ``0``, or
+    parser-mismatch URLs can never forward the user's Altinn bearer token to a
+    third-party host or unrelated API.
     """
     if not isinstance(next_url, str) or not next_url.strip():
         return None
     candidate = next_url.strip()
-    if candidate.startswith("//") or "\\" in candidate:
-        logger.warning("Dropped protocol-relative or backslash pagination link from Altinn")
+    if (
+        candidate.startswith("//")
+        or "\\" in candidate
+        or "#" in candidate
+        or any(
+            ord(ch) < 0x20
+            or 0x7F <= ord(ch) <= 0x9F
+            or 0xD800 <= ord(ch) <= 0xDFFF
+            or ch in "\u0085\u2028\u2029"
+            or ch.isspace()
+            for ch in candidate
+        )
+    ):
+        logger.warning("Dropped unsafe pagination link from Altinn")
         return None
     base_parsed = urlparse(base)
     resolved = (
         urljoin(f"{base.rstrip('/')}/", candidate) if candidate.startswith("/") else candidate
     )
-    cand_parsed = urlparse(resolved)
+    try:
+        cand_parsed = urlparse(resolved)
+        cand_port = cand_parsed.port
+        base_port = base_parsed.port
+        httpx_url = httpx.URL(resolved)
+    except (ValueError, httpx.InvalidURL):
+        logger.warning("Dropped malformed pagination link from Altinn")
+        return None
+    if cand_parsed.fragment or httpx_url.fragment:
+        logger.warning("Dropped pagination link with fragment from Altinn")
+        return None
+    if cand_port == 0 or base_port == 0 or httpx_url.port == 0:
+        logger.warning("Dropped pagination link with invalid port from Altinn")
+        return None
+    cand_scheme = cand_parsed.scheme.lower()
+    base_scheme = base_parsed.scheme.lower()
+    default_port = 443 if base_scheme == "https" else 80
+    cand_eff_port = cand_port if cand_port is not None else (443 if cand_scheme == "https" else 80)
+    base_eff_port = base_port if base_port is not None else default_port
+    httpx_eff_port = (
+        httpx_url.port
+        if httpx_url.port is not None
+        else (443 if httpx_url.scheme.lower() == "https" else 80)
+    )
+    cand_host = (cand_parsed.hostname or "").lower()
+    base_host = (base_parsed.hostname or "").lower()
+    httpx_host = (httpx_url.host or "").lower()
     if (
-        cand_parsed.scheme in {"http", "https"}
-        and cand_parsed.scheme == base_parsed.scheme
-        and cand_parsed.netloc == base_parsed.netloc
+        cand_scheme in {"http", "https"}
+        and cand_scheme == base_scheme
+        and httpx_url.scheme.lower() == base_scheme
+        and bool(cand_host)
+        and cand_host == base_host
+        and httpx_host == base_host
+        and cand_eff_port == base_eff_port
+        and httpx_eff_port == base_eff_port
+        and cand_parsed.username is None
+        and cand_parsed.password is None
+        and not httpx_url.username
+        and not httpx_url.password
+        and _has_safe_accessmanagement_path(cand_parsed.path, httpx_url.path)
     ):
         return resolved
     logger.warning("Dropped cross-origin pagination link from Altinn client delegations")
@@ -109,14 +185,26 @@ async def fetch_my_clients(
                 break
             seen_urls.add(next_url)
             try:
-                response = await http.get(
+                response = await send_bounded_request(
+                    http,
+                    "GET",
                     next_url,
+                    max_bytes=_MAX_RESPONSE_BYTES,
                     params=params,
                     headers={
                         "Authorization": f"Bearer {altinn_token}",
                         "Accept": "application/json",
                     },
                 )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "Altinn client delegations response exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise AltinnError(
+                    f"Altinn client-delegations response exceeded {error.max_bytes} bytes"
+                ) from error
             except httpx.HTTPError as error:
                 logger.error(
                     "Altinn client delegations fetch failed: %s",
@@ -153,6 +241,12 @@ async def fetch_my_clients(
             entries, candidate_next = _entries_and_next(payload)
             raw_entries.extend(entries)
             next_url = _same_origin_next(base, candidate_next)
+        else:
+            if next_url is not None and next_url not in seen_urls:
+                logger.warning(
+                    "Altinn client delegations pagination hit cap (%d pages); truncating",
+                    _MAX_PAGES,
+                )
 
     return parse_delegated_clients(raw_entries)
 
@@ -308,14 +402,8 @@ def _dedupe(items: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     return tuple(ordered)
 
 
-def _text(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    return value.strip() or None
-
-
 def _orgnr(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    digits = "".join(ch for ch in value if ch.isdigit())
+    digits = "".join(ch for ch in value if ch.isascii() and ch.isdigit())
     return digits if len(digits) == 9 else None

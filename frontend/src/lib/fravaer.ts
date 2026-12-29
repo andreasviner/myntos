@@ -56,7 +56,7 @@ export const INNTEKTSMELDING_STATUS_OPTIONS: ReadonlyArray<{
   { code: 'sendt_manuelt', label: 'Sendt manuelt til NAV' },
 ];
 
-export const NAV_API_FAMILY_LABELS: Readonly<Record<NavApiFamily, string>> = {
+const NAV_API_FAMILY_LABELS: Readonly<Record<NavApiFamily, string>> = {
   sykepenger: 'Sykepenger',
   foreldrepenger: 'Foreldrepenger',
   sif: 'Sykdom i familien',
@@ -229,7 +229,8 @@ export function milestoneStatusMeta(status: FollowupMilestoneStatus): {
 export function formatDays(value: string | number): string {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return `${value} dager`;
-  const rounded = Math.round(num * 100) / 100;
+  const rawRounded = Math.round(num * 100) / 100;
+  const rounded = rawRounded === 0 ? 0 : rawRounded;
   const text = Number.isInteger(rounded)
     ? String(rounded)
     : rounded.toFixed(2).replace(/0$/, '').replace('.', ',');
@@ -333,7 +334,15 @@ export function parseAbsenceNumericFields(input: {
   | { ok: true; degree_percent: string; workdays: string | null }
   | { ok: false; error: string } {
   const degreeTrim = input.degreeRaw.trim();
-  const degree = degreeTrim === '' ? '100.00' : normaliseDecimalInput(degreeTrim, 2);
+  const degree =
+    degreeTrim === ''
+      ? '100.00'
+      : parseNorwegianAmount(degreeTrim, {
+          decimals: 2,
+          emptyAsZero: false,
+          allowThousandsDot: false,
+          stripCurrency: false,
+        });
   if (degree === null || Number(degree) <= 0 || Number(degree) > 100) {
     return {
       ok: false,
@@ -344,7 +353,15 @@ export function parseAbsenceNumericFields(input: {
     };
   }
   const workdaysTrim = input.workdaysRaw.trim();
-  const workdays = workdaysTrim === '' ? null : normaliseDecimalInput(workdaysTrim, 2);
+  const workdays =
+    workdaysTrim === ''
+      ? null
+      : parseNorwegianAmount(workdaysTrim, {
+          decimals: 2,
+          emptyAsZero: false,
+          allowThousandsDot: false,
+          stripCurrency: false,
+        });
   if (workdaysTrim !== '' && (workdays === null || Number(workdays) < 0)) {
     return {
       ok: false,
@@ -407,5 +424,57 @@ export function parseInntektsmeldingNumericFields(input: {
     overridden_monthly_income: overridden,
     refund_amount_monthly: refund,
     naturalytelser_dropped_monthly: natDropped,
+  };
+}
+
+/** Validate integer day fields for vacation quota updates so blanks never silently become 0. */
+export function parseVacationEntitlementFields(input: {
+  statutoryRaw: string;
+  transferredRaw: string;
+  extraRaw: string;
+}):
+  | { ok: true; statutory_days: number; transferred_days: number; extra_days: number }
+  | { ok: false; error: string } {
+  const parseIntRange = (raw: string, min: number, max: number): number | null => {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const n = Number(trimmed);
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+  const statutory = parseIntRange(input.statutoryRaw, 0, 60);
+  if (statutory === null) {
+    return {
+      ok: false,
+      error: t(
+        'Oppgi et heltall mellom 0 og 60 for lovfestede feriedager.',
+        'Enter a whole number between 0 and 60 for statutory holiday days.',
+      ),
+    };
+  }
+  const transferred = parseIntRange(input.transferredRaw, 0, 12);
+  if (transferred === null) {
+    return {
+      ok: false,
+      error: t(
+        'Overførte feriedager må være et heltall mellom 0 og 12.',
+        'Carried-over holiday days must be a whole number between 0 and 12.',
+      ),
+    };
+  }
+  const extra = parseIntRange(input.extraRaw, 0, 60);
+  if (extra === null) {
+    return {
+      ok: false,
+      error: t(
+        'Ekstra avtalte feriedager må være et heltall mellom 0 og 60.',
+        'Extra agreed holiday days must be a whole number between 0 and 60.',
+      ),
+    };
+  }
+  return {
+    ok: true,
+    statutory_days: statutory,
+    transferred_days: transferred,
+    extra_days: extra,
   };
 }

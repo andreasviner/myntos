@@ -312,7 +312,7 @@ export function startCommerceOAuth(
   payload: { display_name?: string; config?: Record<string, unknown> },
 ): Promise<OAuthStartResponse> {
   return json<OAuthStartResponse>(
-    `/api/v1/companies/${companyId}/koblinger/oauth/${provider}/start`,
+    `/api/v1/companies/${companyId}/koblinger/oauth/${encodeURIComponent(provider)}/start`,
     'POST',
     payload,
   );

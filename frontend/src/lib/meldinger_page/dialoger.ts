@@ -141,16 +141,19 @@ export function dialogCard(companyId: number, item: DialogSummary): HTMLElement 
   toggleBtn.type = 'button';
   toggleBtn.className = 'btn btn-ghost btn-small';
   toggleBtn.textContent = 'Vis detaljer';
+  toggleBtn.setAttribute('aria-expanded', 'false');
 
   let detailLoaded = false;
   toggleBtn.addEventListener('click', () => {
     if (!detailBox.hidden) {
       detailBox.hidden = true;
       toggleBtn.textContent = 'Vis detaljer';
+      toggleBtn.setAttribute('aria-expanded', 'false');
       return;
     }
     detailBox.hidden = false;
     toggleBtn.textContent = 'Skjul detaljer';
+    toggleBtn.setAttribute('aria-expanded', 'true');
     if (detailLoaded) return;
     toggleBtn.disabled = true;
     detailBox.replaceChildren(

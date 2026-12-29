@@ -9,17 +9,20 @@
 import type { Faktura, InvoiceLine, InvoicePayment, Unit } from './api';
 import { isEnglish } from './i18n';
 
+const DECIMAL_TEXT_RE = /^[+-]?\d+(?:[.,]\d+)?$/;
+
 /** True when a decimal string carries any non-zero digit, without converting to float. */
 export function hasNonZeroDecimal(value: string | null | undefined): boolean {
   if (value === null || value === undefined) return false;
-  return /[1-9]/.test(value);
+  const trimmed = value.trim();
+  return DECIMAL_TEXT_RE.test(trimmed) && /[1-9]/.test(trimmed);
 }
 
 /** True when a decimal string represents a strictly positive amount. */
 export function hasPositiveDecimal(value: string | null | undefined): boolean {
   if (value === null || value === undefined) return false;
   const trimmed = value.trim();
-  return !trimmed.startsWith('-') && /[1-9]/.test(trimmed);
+  return DECIMAL_TEXT_RE.test(trimmed) && !trimmed.startsWith('-') && /[1-9]/.test(trimmed);
 }
 
 /**
@@ -99,7 +102,12 @@ export function formatBuyerAddress(
 export function invoiceBilagHref(
   doc: Pick<Faktura, 'voucher_id' | 'issue_date' | 'document_number' | 'document_type'>,
 ): string | null {
-  if (doc.voucher_id === null || doc.issue_date === null || doc.document_number === null) {
+  if (
+    doc.voucher_id === null ||
+    doc.issue_date === null ||
+    !/^\d{4}/.test(doc.issue_date) ||
+    doc.document_number === null
+  ) {
     return null;
   }
   const kind = doc.document_type === 'kreditnota' ? 'Kreditnota' : 'Faktura';

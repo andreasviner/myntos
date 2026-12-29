@@ -313,7 +313,7 @@ def masthead(
     draw_w, draw_h = _logo_box(active_logo)
     rule_x = MARGIN + draw_w + _MASTHEAD_GAP
     name_x = rule_x + _MASTHEAD_RULE_WIDTH + _MASTHEAD_GAP
-    limit = clear_of - _MASTHEAD_CLEARANCE - name_x
+    limit = max(60.0, clear_of - _MASTHEAD_CLEARANCE - name_x)
     lines = wrap(name, _MASTHEAD_NAME_SIZE, limit, bold=True, serif=serif) or [name]
     cap = _CAP_HEIGHT * _MASTHEAD_NAME_SIZE
     name_h = cap + (len(lines) - 1) * _MASTHEAD_LEADING

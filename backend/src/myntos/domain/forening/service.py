@@ -4,8 +4,8 @@ Covers:
 - Member register CRUD (strictly company-scoped).
 - One-click batch annual dues (``kontingent``) draft invoice generator: creates
   a customer :class:`~myntos.domain.ledger.models.Party` if needed and generates
-  exempt (VAT code ``"0"``) draft :class:`~myntos.domain.faktura.models.SalesDocument`
-  invoices.
+  exempt (VAT code ``"6"`` when VAT-registered per mval. § 3-13, else ``"0"``)
+  draft :class:`~myntos.domain.faktura.models.SalesDocument` invoices.
 - Donor gift register with automatic national-ID masking (never stores plaintext
   11-digit fnr!) and annual **Gaveinnberetning** summary applying Norwegian 2026
   500 kr minimum and 25 000 kr maximum deduction limits (skatteloven § 6-50).
@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Final
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +31,7 @@ from sqlalchemy.orm import selectinload
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.service import LineInput
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.forening.errors import (
     AssociationMemberNotFoundError,
@@ -39,7 +41,9 @@ from myntos.domain.forening.errors import (
 )
 from myntos.domain.forening.models import AssociationMember, DonorGift
 from myntos.domain.ledger import parties as party_service
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -48,10 +52,33 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT
 from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.ledger.statutory import today_in_norway
 
 ZERO = Decimal("0.00")
+_MAX_MEMBER_NUMBER_RETRIES: Final[int] = 5
+_MAX_PG_INT32: Final[int] = 2_147_483_647
+_MEMBER_IN_CHUNK_SIZE: Final[int] = 300
+_CREDIT_SUMMARY_CHUNK_SIZE: Final[int] = 500
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return 1 <= value <= _MAX_PG_INT32
+
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> int:
+    """Lock an active (non-closed) ``Company`` row ``FOR NO KEY UPDATE``, or raise 404."""
+    company_id = company.id
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return company_id
+
 
 # 2026 Norwegian Gaveinnberetning limits (skatteloven § 6-50).
 GIFT_MIN_THRESHOLD_NOK = Decimal("500.00")
@@ -64,6 +91,37 @@ MOMSKOMP_TIER1_RATE = Decimal("0.08")
 MOMSKOMP_TIER2_RATE = Decimal("0.06")
 
 
+def _check_money(
+    value: Decimal,
+    *,
+    negative_msg: str,
+    allow_zero: bool = True,
+    zero_msg: str | None = None,
+) -> Decimal:
+    """Validate a finite, bounded, whole-øre monetary Decimal before quantizing."""
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidForeningDataError("beløpet må være et gyldig tall")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidForeningDataError("beløpet er for stort")
+    exponent = value.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -2:
+        raise InvalidForeningDataError("beløpet har brøkdeler av et øre")
+    if value < ZERO:
+        raise InvalidForeningDataError(negative_msg)
+    if not allow_zero and value == ZERO:
+        raise InvalidForeningDataError(zero_msg or negative_msg)
+    if value > _MAX_MONEY_AMOUNT:
+        raise InvalidForeningDataError("beløpet er for stort")
+    return _q2(value)
+
+
+def _is_member_number_collision(error: IntegrityError) -> bool:
+    raw = str(getattr(error, "orig", error)).lower()
+    return "uq_forening_member_co_nr" in raw or (
+        "member_number" in raw and ("unique" in raw or "duplicate" in raw)
+    )
+
+
 def mask_donor_identifier(raw: str | None) -> str | None:
     """Keep 9-digit orgnr as-is, and mask any 11-digit fnr/d-nummer before storage."""
     if raw is None:
@@ -71,7 +129,7 @@ def mask_donor_identifier(raw: str | None) -> str | None:
     cleaned = raw.strip()
     if not cleaned:
         return None
-    digits = "".join(ch for ch in cleaned if ch.isdigit())
+    digits = "".join(ch for ch in cleaned if ch.isascii() and ch.isdigit())
     if len(digits) == 11:
         return f"{digits[:6]}*****"
     if len(digits) == 9 and cleaned.replace(" ", "") == digits:
@@ -153,13 +211,12 @@ class MomskompensasjonResult:
 # --- Members CRUD -----------------------------------------------------------------------
 
 
-async def _next_member_number(db: AsyncSession, company: Company) -> str:
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+async def _next_member_number(db: AsyncSession, company_id: int) -> str:
     count = int(
         (
             await db.scalar(
                 select(func.count(AssociationMember.id)).where(
-                    AssociationMember.company_id == company.id
+                    AssociationMember.company_id == company_id
                 )
             )
         )
@@ -169,7 +226,7 @@ async def _next_member_number(db: AsyncSession, company: Company) -> str:
     existing = set(
         await db.scalars(
             select(AssociationMember.member_number).where(
-                AssociationMember.company_id == company.id
+                AssociationMember.company_id == company_id
             )
         )
     )
@@ -179,22 +236,43 @@ async def _next_member_number(db: AsyncSession, company: Company) -> str:
 
 
 async def list_members(
-    db: AsyncSession, *, company: Company, active_only: bool = False
+    db: AsyncSession,
+    *,
+    company: Company,
+    active_only: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[AssociationMember]:
     query = select(AssociationMember).where(AssociationMember.company_id == company.id)
     if active_only:
         query = query.where(AssociationMember.active.is_(True))
     query = query.order_by(AssociationMember.active.desc(), AssociationMember.member_number)
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
     return list(await db.scalars(query))
 
 
-async def get_member(db: AsyncSession, *, company: Company, member_id: int) -> AssociationMember:
-    row = await db.scalar(
-        select(AssociationMember).where(
-            AssociationMember.id == member_id,
-            AssociationMember.company_id == company.id,
-        )
+async def get_member(
+    db: AsyncSession,
+    *,
+    company: Company,
+    member_id: int,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> AssociationMember:
+    if not _is_valid_pg_int32(member_id):
+        raise AssociationMemberNotFoundError("finner ikke medlemmet")
+    stmt = select(AssociationMember).where(
+        AssociationMember.id == member_id,
+        AssociationMember.company_id == company.id,
     )
+    if for_update:
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise AssociationMemberNotFoundError("finner ikke medlemmet")
     return row
@@ -216,38 +294,72 @@ async def create_member(
     name_clean = full_name.strip()
     if not name_clean:
         raise InvalidForeningDataError("Navn på medlemmet må fylles ut")
-    dues = _q2(annual_dues_nok)
-    if dues < ZERO:
-        raise InvalidForeningDataError("Årskontingent kan ikke være negativ")
+    dues = _check_money(
+        annual_dues_nok,
+        negative_msg="Årskontingent kan ikke være negativ",
+        allow_zero=True,
+    )
     if party_id is not None:
         party = await party_service.get_party(db, company=company, party_pk=party_id)
         if party.party_type is not PartyType.KUNDE:
             raise InvalidForeningDataError("Koblet part for medlem må være en kunde")
 
-    nr = (
-        member_number.strip()
-        if member_number and member_number.strip()
-        else await _next_member_number(db, company)
-    )
-    member = AssociationMember(
-        company_id=company.id,
-        member_number=nr,
-        full_name=name_clean,
-        email=email.strip() if email and email.strip() else None,
-        party_id=party_id,
-        tier_name=tier_name.strip() or "Ordinær",
-        annual_dues_nok=dues,
-        joined_on=joined_on or today_in_norway(),
-        active=active,
-    )
-    db.add(member)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        raise DuplicateMemberNumberError(
-            f"Medlemsnummer {nr} er allerede i bruk i denne foreningen"
-        ) from exc
-    return member
+    cleaned_email = email.strip() if email and email.strip() else None
+    cleaned_tier = tier_name.strip() or "Ordinær"
+    resolved_joined = joined_on or today_in_norway()
+    explicit_nr = member_number.strip() if member_number and member_number.strip() else None
+    company_id = await _lock_open_company(db, company)
+
+    if explicit_nr is not None:
+        member = AssociationMember(
+            company_id=company_id,
+            member_number=explicit_nr,
+            full_name=name_clean,
+            email=cleaned_email,
+            party_id=party_id,
+            tier_name=cleaned_tier,
+            annual_dues_nok=dues,
+            joined_on=resolved_joined,
+            active=active,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(member)
+                await db.flush()
+        except IntegrityError as exc:
+            if _is_member_number_collision(exc):
+                raise DuplicateMemberNumberError(
+                    f"Medlemsnummer {explicit_nr} er allerede i bruk i denne foreningen"
+                ) from exc
+            raise
+        return member
+
+    for attempt in range(_MAX_MEMBER_NUMBER_RETRIES):
+        nr = await _next_member_number(db, company_id)
+        member = AssociationMember(
+            company_id=company_id,
+            member_number=nr,
+            full_name=name_clean,
+            email=cleaned_email,
+            party_id=party_id,
+            tier_name=cleaned_tier,
+            annual_dues_nok=dues,
+            joined_on=resolved_joined,
+            active=active,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(member)
+                await db.flush()
+            return member
+        except IntegrityError as exc:
+            if not _is_member_number_collision(exc):
+                raise
+            if attempt == _MAX_MEMBER_NUMBER_RETRIES - 1:
+                raise DuplicateMemberNumberError(
+                    f"Medlemsnummer {nr} er allerede i bruk i denne foreningen"
+                ) from exc
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def update_member(
@@ -261,7 +373,8 @@ async def update_member(
     annual_dues_nok: Decimal | None = None,
     active: bool | None = None,
 ) -> AssociationMember:
-    member = await get_member(db, company=company, member_id=member_id)
+    await _lock_open_company(db, company)
+    member = await get_member(db, company=company, member_id=member_id, for_update=True)
     if full_name is not None:
         cleaned = full_name.strip()
         if not cleaned:
@@ -272,10 +385,11 @@ async def update_member(
     if tier_name is not None:
         member.tier_name = tier_name.strip() or "Ordinær"
     if annual_dues_nok is not None:
-        dues = _q2(annual_dues_nok)
-        if dues < ZERO:
-            raise InvalidForeningDataError("Årskontingent kan ikke være negativ")
-        member.annual_dues_nok = dues
+        member.annual_dues_nok = _check_money(
+            annual_dues_nok,
+            negative_msg="Årskontingent kan ikke være negativ",
+            allow_zero=True,
+        )
     if active is not None:
         member.active = active
     await db.flush()
@@ -283,7 +397,8 @@ async def update_member(
 
 
 async def delete_member(db: AsyncSession, *, company: Company, member_id: int) -> None:
-    member = await get_member(db, company=company, member_id=member_id)
+    await _lock_open_company(db, company)
+    member = await get_member(db, company=company, member_id=member_id, populate_existing=True)
     await db.delete(member)
     await db.flush()
 
@@ -300,15 +415,42 @@ async def generate_dues_draft_invoices(
     member_ids: Sequence[int] | None = None,
     note: str | None = None,
 ) -> DuesBatchResult:
-    """Create exempt (VAT code '0') draft invoices for active members with dues > 0."""
-    query = select(AssociationMember).where(
-        AssociationMember.company_id == company.id,
-        AssociationMember.active.is_(True),
-    )
-    if member_ids:
-        query = query.where(AssociationMember.id.in_(list(member_ids)))
-    query = query.order_by(AssociationMember.member_number).with_for_update()
-    members = list(await db.scalars(query))
+    """Create exempt (VAT code '6' if VAT-registered, else '0') draft dues invoices."""
+    if not 2000 <= year <= 2100:
+        raise InvalidForeningDataError("Regnskapsår må være mellom 2000 og 2100")
+    await _lock_open_company(db, company)
+    members_raw: list[AssociationMember] = []
+    if member_ids is not None:
+        valid_ids = sorted({mid for mid in member_ids if _is_valid_pg_int32(mid)})
+        if not valid_ids:
+            raise InvalidForeningDataError("Fant ingen aktive medlemmer å fakturere kontingent for")
+        for idx in range(0, len(valid_ids), _MEMBER_IN_CHUNK_SIZE):
+            chunk_ids = valid_ids[idx : idx + _MEMBER_IN_CHUNK_SIZE]
+            rows = await db.scalars(
+                select(AssociationMember)
+                .where(
+                    AssociationMember.company_id == company.id,
+                    AssociationMember.active.is_(True),
+                    AssociationMember.id.in_(chunk_ids),
+                )
+                .order_by(AssociationMember.id.asc())
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+            members_raw.extend(rows)
+    else:
+        rows = await db.scalars(
+            select(AssociationMember)
+            .where(
+                AssociationMember.company_id == company.id,
+                AssociationMember.active.is_(True),
+            )
+            .order_by(AssociationMember.id.asc())
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        members_raw.extend(rows)
+    members = sorted(members_raw, key=lambda m: m.member_number)
 
     if not members:
         raise InvalidForeningDataError("Fant ingen aktive medlemmer å fakturere kontingent for")
@@ -317,28 +459,39 @@ async def generate_dues_draft_invoices(
     default_note_by_member = {
         m.id: note or f"Årskontingent {year} - medlemsnr. {m.member_number}" for m in members
     }
-    member_numbers = [m.member_number for m in members]
-    existing_docs = list(
-        await db.scalars(
+    existing_by_id: dict[int, SalesDocument] = {}
+    for idx in range(0, len(members), _MEMBER_IN_CHUNK_SIZE):
+        chunk = members[idx : idx + _MEMBER_IN_CHUNK_SIZE]
+        chunk_refs = [ref_by_member[m.id] for m in chunk]
+        chunk_numbers = [m.member_number for m in chunk]
+        chunk_notes = list({default_note_by_member[m.id] for m in chunk})
+        chunk_docs = await db.scalars(
             select(SalesDocument)
             .options(selectinload(SalesDocument.lines))
             .where(
                 SalesDocument.company_id == company.id,
                 SalesDocument.document_type == DocumentType.FAKTURA,
                 or_(
-                    SalesDocument.sales_order_reference.in_(list(ref_by_member.values())),
+                    SalesDocument.sales_order_reference.in_(chunk_refs),
                     (
-                        SalesDocument.buyer_reference.in_(member_numbers)
-                        & SalesDocument.note.in_(list(default_note_by_member.values()))
+                        SalesDocument.buyer_reference.in_(chunk_numbers)
+                        & SalesDocument.note.in_(chunk_notes)
                     ),
                 ),
             )
         )
-    )
+        for doc_row in chunk_docs:
+            existing_by_id[doc_row.id] = doc_row
+    existing_docs = list(existing_by_id.values())
     issued_existing_ids = [d.id for d in existing_docs if d.status is InvoiceStatus.UTSTEDT]
     fully_credited_ids: set[int] = set()
     if issued_existing_ids:
-        summaries = await faktura_service.credit_summaries(db, issued_existing_ids)
+        summaries: dict[int, faktura_service.CreditSummary] = {}
+        for idx in range(0, len(issued_existing_ids), _CREDIT_SUMMARY_CHUNK_SIZE):
+            chunk_doc_ids = issued_existing_ids[idx : idx + _CREDIT_SUMMARY_CHUNK_SIZE]
+            summaries.update(
+                await faktura_service.credit_summaries(db, chunk_doc_ids, company_id=company.id)
+            )
         for doc_row in existing_docs:
             if doc_row.status is InvoiceStatus.UTSTEDT:
                 summary = summaries.get(doc_row.id)
@@ -385,6 +538,10 @@ async def generate_dues_draft_invoices(
             member.party_id = party.id
             await db.flush()
 
+        # Exempt membership dues (mval. § 3-13): VAT-registered associations must
+        # use reportable exempt code "6" so invoices do not stamp "ikke registrert
+        # i Merverdiavgiftsregisteret" and exempt turnover appears on the MVA-melding.
+        dues_tax_code = "6" if vatstatus.registered_on(company, today) else "0"
         draft = await faktura_service.create_draft(
             db,
             company=company,
@@ -400,7 +557,7 @@ async def generate_dues_draft_invoices(
                     description=f"Medlemskontingent {year} ({member.tier_name})",
                     quantity=Decimal("1"),
                     unit_price=member.annual_dues_nok,
-                    tax_code="0",
+                    tax_code=dues_tax_code,
                     unit_code="ANN",
                 )
             ],
@@ -439,7 +596,12 @@ async def generate_dues_draft_invoices(
 
 
 async def list_gifts(
-    db: AsyncSession, *, company: Company, financial_year: int | None = None
+    db: AsyncSession,
+    *,
+    company: Company,
+    financial_year: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[DonorGift]:
     query = select(DonorGift).where(DonorGift.company_id == company.id)
     if financial_year is not None:
@@ -450,6 +612,10 @@ async def list_gifts(
             DonorGift.gift_date <= date(financial_year, 12, 31),
         )
     query = query.order_by(DonorGift.gift_date.desc(), DonorGift.id.desc())
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
     return list(await db.scalars(query))
 
 
@@ -469,11 +635,19 @@ async def create_gift(
     cleaned_name = donor_name.strip()
     if not cleaned_name:
         raise InvalidForeningDataError("Navn på giver må fylles ut")
-    amount = _q2(amount_nok)
-    if amount <= ZERO:
-        raise InvalidForeningDataError("Gavebeløp må være større enn null")
+    if not 2000 <= gift_date.year <= 2100:
+        raise InvalidForeningDataError(f"datoen {gift_date.isoformat()} er utenfor gyldig område")
+    amount = _check_money(
+        amount_nok,
+        negative_msg="Gavebeløp må være større enn null",
+        allow_zero=False,
+        zero_msg="Gavebeløp må være større enn null",
+    )
+    await _lock_open_company(db, company)
 
     if transaction_pk is not None:
+        if not _is_valid_pg_int32(transaction_pk):
+            raise InvalidForeningDataError("Finner ikke oppgitt bilag i dette selskapet")
         tx_exists = await db.scalar(
             select(Transaction.id)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -499,8 +673,13 @@ async def create_gift(
 
 
 async def delete_gift(db: AsyncSession, *, company: Company, gift_id: int) -> None:
+    if not _is_valid_pg_int32(gift_id):
+        raise DonorGiftNotFoundError("finner ikke gaven")
+    await _lock_open_company(db, company)
     gift = await db.scalar(
-        select(DonorGift).where(DonorGift.id == gift_id, DonorGift.company_id == company.id)
+        select(DonorGift)
+        .where(DonorGift.id == gift_id, DonorGift.company_id == company.id)
+        .execution_options(populate_existing=True)
     )
     if gift is None:
         raise DonorGiftNotFoundError("finner ikke gaven")
@@ -580,9 +759,13 @@ async def calculate_momskompensasjon(
     override_operating_costs_nok: Decimal | None = None,
 ) -> MomskompensasjonResult:
     """Calculate Norwegian simplified-model momskompensasjon from booked operating costs."""
-    deductions = _q2(deductions_nok)
-    if deductions < ZERO:
-        raise InvalidForeningDataError("Fradragsposter kan ikke være negative")
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidForeningDataError("Regnskapsår må være mellom 2000 og 2100")
+    deductions = _check_money(
+        deductions_nok,
+        negative_msg="Fradragsposter kan ikke være negative",
+        allow_zero=True,
+    )
 
     # Read posted cost accounts 4000-7999 (excluding IB). Depreciation 6000-6099 is separated.
     raw = (
@@ -610,7 +793,7 @@ async def calculate_momskompensasjon(
     depreciation = ZERO
     for acc_no, deb, cred in raw:
         prefix = str(acc_no)[:2]
-        if not prefix.isdigit():
+        if not (prefix.isascii() and prefix.isdigit()):
             continue
         cls = int(prefix)
         net = _q2(Decimal(str(deb)) - Decimal(str(cred)))
@@ -620,9 +803,11 @@ async def calculate_momskompensasjon(
             operating_excl_depr = _q2(operating_excl_depr + net)
 
     if override_operating_costs_nok is not None:
-        used_costs = _q2(override_operating_costs_nok)
-        if used_costs < ZERO:
-            raise InvalidForeningDataError("Driftskostnader kan ikke være negative")
+        used_costs = _check_money(
+            override_operating_costs_nok,
+            negative_msg="Driftskostnader kan ikke være negative",
+            allow_zero=True,
+        )
     else:
         used_costs = max(ZERO, operating_excl_depr)
 

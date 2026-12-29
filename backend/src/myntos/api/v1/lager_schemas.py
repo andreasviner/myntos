@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.core.clock import as_utc
 from myntos.domain.lager.models import (
@@ -16,6 +17,31 @@ from myntos.domain.lager.models import (
     Warehouse,
 )
 from myntos.domain.ledger.posting import ZERO, quantize_money
+
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
+
 
 ValuationMethodLiteral = Literal["vektet_snitt", "fifo"]
 MovementKindLiteral = Literal["mottak", "uttak", "salg", "justering", "telling", "overforing"]
@@ -33,7 +59,7 @@ class WarehouseResponse(BaseModel):
     created_at: datetime
 
 
-class CreateWarehouseRequest(BaseModel):
+class CreateWarehouseRequest(_SafeRequestModel):
     code: str = Field(min_length=1, max_length=32)
     name: str = Field(min_length=1, max_length=160)
     address: str | None = Field(default=None, max_length=255)
@@ -41,7 +67,7 @@ class CreateWarehouseRequest(BaseModel):
     active: bool = True
 
 
-class UpdateWarehouseRequest(BaseModel):
+class UpdateWarehouseRequest(_SafeRequestModel):
     code: str | None = Field(default=None, min_length=1, max_length=32)
     name: str | None = Field(default=None, min_length=1, max_length=160)
     address: str | None = Field(default=None, max_length=255)
@@ -63,7 +89,7 @@ class StockItemSettingsResponse(BaseModel):
     updated_at: datetime
 
 
-class UpsertStockItemSettingsRequest(BaseModel):
+class UpsertStockItemSettingsRequest(_SafeRequestModel):
     track_stock: bool = True
     valuation_method: ValuationMethodLiteral = "vektet_snitt"
     reorder_point: Decimal = Field(default=Decimal("0.000"), ge=0)
@@ -121,7 +147,7 @@ class StockMovementResponse(BaseModel):
     created_at: datetime
 
 
-class CreateStockMovementRequest(BaseModel):
+class CreateStockMovementRequest(_SafeRequestModel):
     warehouse_id: int
     product_id: int
     movement_kind: MovementKindLiteral
@@ -134,7 +160,7 @@ class CreateStockMovementRequest(BaseModel):
     batch_number: str | None = Field(default=None, max_length=64)
 
 
-class TransferStockRequest(BaseModel):
+class TransferStockRequest(_SafeRequestModel):
     from_warehouse_id: int
     to_warehouse_id: int
     product_id: int
@@ -148,9 +174,10 @@ class TransferStockResponse(BaseModel):
     company_id: int
     outgoing: StockMovementResponse
     incoming: StockMovementResponse
+    incoming_movements: list[StockMovementResponse] = Field(default_factory=list)
 
 
-class PurchaseOrderLineRequest(BaseModel):
+class PurchaseOrderLineRequest(_SafeRequestModel):
     product_id: int | None = None
     description: str = Field(min_length=1, max_length=500)
     ordered_qty: Decimal = Field(gt=0)
@@ -192,7 +219,7 @@ class PurchaseOrderResponse(BaseModel):
     lines: list[PurchaseOrderLineResponse]
 
 
-class CreatePurchaseOrderRequest(BaseModel):
+class CreatePurchaseOrderRequest(_SafeRequestModel):
     supplier_id: int
     warehouse_id: int
     order_date: date
@@ -202,7 +229,7 @@ class CreatePurchaseOrderRequest(BaseModel):
     lines: list[PurchaseOrderLineRequest] = Field(min_length=1, max_length=500)
 
 
-class UpdatePurchaseOrderRequest(BaseModel):
+class UpdatePurchaseOrderRequest(_SafeRequestModel):
     supplier_id: int | None = None
     warehouse_id: int | None = None
     order_date: date | None = None
@@ -212,17 +239,17 @@ class UpdatePurchaseOrderRequest(BaseModel):
     lines: list[PurchaseOrderLineRequest] | None = Field(default=None, max_length=500)
 
 
-class UpdatePurchaseOrderStatusRequest(BaseModel):
+class UpdatePurchaseOrderStatusRequest(_SafeRequestModel):
     status: PurchaseOrderStatusActionLiteral
 
 
-class GoodsReceiptLineRequest(BaseModel):
+class GoodsReceiptLineRequest(_SafeRequestModel):
     line_id: int
     receive_qty: Decimal = Field(gt=0)
     unit_cost: Decimal | None = Field(default=None, ge=0)
 
 
-class ReceivePurchaseOrderRequest(BaseModel):
+class ReceivePurchaseOrderRequest(_SafeRequestModel):
     received_on: date
     lines: list[GoodsReceiptLineRequest] = Field(min_length=1, max_length=500)
     reference: str | None = Field(default=None, max_length=120)
@@ -235,13 +262,13 @@ class ReceivePurchaseOrderResponse(BaseModel):
     movements: list[StockMovementResponse]
 
 
-class StocktakeItemRequest(BaseModel):
+class StocktakeItemRequest(_SafeRequestModel):
     product_id: int
     counted_qty: Decimal = Field(ge=0)
     unit_cost_override: Decimal | None = Field(default=None, ge=0)
 
 
-class StocktakeRequest(BaseModel):
+class StocktakeRequest(_SafeRequestModel):
     warehouse_id: int
     counted_on: date
     items: list[StocktakeItemRequest] = Field(min_length=1, max_length=2000)
@@ -315,7 +342,7 @@ class StockCountResponse(BaseModel):
     reversed: bool
 
 
-class ReverseStocktakeRequest(BaseModel):
+class ReverseStocktakeRequest(_SafeRequestModel):
     reason: str = Field(min_length=5, max_length=4000)
 
 

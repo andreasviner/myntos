@@ -584,7 +584,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     computeDraftTotals,
     editableValue,
     emptyDraftRow,
-    formatSignedKroner,
     fromOre,
     isPositiveDraftRow,
     MONTH_LONG_NB,
@@ -596,17 +595,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type DraftBudgetRow,
   } from '../lib/budsjett';
   import {
+    canMutateBudgetScope,
     isBudgetScopeLoaded,
     makeLoadedBudgetScope,
     type LoadedBudgetScope,
   } from '../lib/budsjett_state';
   import {
+    buildEditorFooterRow,
     kindLabel,
     renderBudgetComparisonView,
+    renderScenarioComparisonTable,
     sideHeadings,
-    tableCell,
-    varianceClass,
   } from '../lib/budsjett_view';
+  import { createRequestSequence, refreshAfterWrite, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, kroner } from '../lib/format';
@@ -628,7 +629,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const addAccountSelect = el<HTMLSelectElement>('#add-account-select');
   const addGroupSelect = el<HTMLSelectElement>('#add-group-select');
 
-  let company: Company;
+  let company: Company | undefined;
   let overview: BudgetListResponseV2;
   let financialYears: number[] = [];
   let selectedYear = new Date().getFullYear();
@@ -640,9 +641,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let hasSavedBudget = false;
   let draftRows: DraftBudgetRow[] = [];
   let loadedScope: LoadedBudgetScope | null = null;
+  let mutationInFlight = false;
   let loadSeq = 0;
 
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
 
   function currentScope(): BudgetScope {
     return {
@@ -656,18 +658,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return isBudgetScopeLoaded(loadedScope, selectedYear, currentScope());
   }
 
+  function canMutateCurrentScope(): boolean {
+    return canMutateBudgetScope({
+      loaded: loadedScope,
+      selectedYear,
+      selectedScope: currentScope(),
+      mayWrite: mayWrite(),
+      mutationInFlight,
+    });
+  }
+
   function syncEditorAvailability(): void {
-    const loaded = isCurrentScopeLoaded();
-    const canEdit = mayWrite() && loaded;
+    const canEdit = canMutateCurrentScope();
     nameInput.disabled = !canEdit;
     notesInput.disabled = !canEdit;
     el<HTMLButtonElement>('#save-budget').disabled = !canEdit;
     el<HTMLButtonElement>('#copy-prior').disabled = !canEdit;
     el<HTMLButtonElement>('#delete-budget').disabled = !canEdit;
     el<HTMLButtonElement>('#add-group-btn').disabled = !canEdit;
-    if (!loaded) {
-      el<HTMLButtonElement>('#add-account-btn').disabled = true;
-    }
+    el<HTMLButtonElement>('#add-account-btn').disabled = !canEdit || addAccountSelect.options.length === 0;
   }
 
   function markScopeUnloaded(): void {
@@ -815,7 +824,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           selectedDimensionId = b.dimension_value_id ?? null;
           yearSelect.value = String(selectedYear);
           kindSelect.value = selectedKind;
-          void refreshOverview().then(() => loadSelectedYear());
+          ++loadSeq;
+          comparisonSeq.invalidate();
+          scenariosSeq.invalidate();
+          markScopeUnloaded();
+          void refreshOverview(false).then((ok) => { if (ok) void loadSelectedYear(); });
         });
         return btn;
       }),
@@ -846,6 +859,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function updateExportLinks(): void {
+    if (company === undefined) return;
     const scope = currentScope();
     el<HTMLAnchorElement>('#export-pdf').href = budgetPdfUrlV2(
       company.id,
@@ -865,32 +879,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Budsjettredigering ------------------------------------------------------------
 
-  function buildFooterRow(label: string, annual: string, monthly: string[]): HTMLTableRowElement {
-    const tr = document.createElement('tr');
-    const nameTd = document.createElement('td');
-    nameTd.textContent = label;
-    const yearTd = document.createElement('td');
-    yearTd.className = 'num';
-    yearTd.textContent = kroner(annual);
-    tr.append(nameTd, yearTd);
-    for (let m = 0; m < 12; m++) {
-      const td = document.createElement('td');
-      td.className = 'num';
-      td.textContent = kroner(monthly[m] ?? '0.00');
-      tr.append(td);
-    }
-    tr.append(document.createElement('td'));
-    return tr;
-  }
-
   function refreshEditorTotals(): void {
     const heads = sideHeadings(selectedKind);
     const totals = computeDraftTotals(draftRows, selectedKind);
     el('#income-foot').replaceChildren(
-      buildFooterRow(heads.sum1, totals.totalInntekter, totals.monthlyInntekter),
+      buildEditorFooterRow(heads.sum1, totals.totalInntekter, totals.monthlyInntekter),
     );
     el('#cost-foot').replaceChildren(
-      buildFooterRow(heads.sum2, totals.totalKostnader, totals.monthlyKostnader),
+      buildEditorFooterRow(heads.sum2, totals.totalKostnader, totals.monthlyKostnader),
     );
 
     const summaryRows: [string, string, boolean?][] = [
@@ -933,6 +929,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const syncAnnualField = (): void => {
       const nextAnnual =
         selectedKind === 'balanse' ? (row.maneder[11] ?? '0.00') : sumDecimals(row.maneder);
+      delete yearInput.dataset.invalid;
       yearInput.value = editableValue(nextAnnual);
       refreshEditorTotals();
     };
@@ -941,28 +938,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (selectedKind === 'balanse') {
         const ore = toOre(yearInput.value);
         if (ore === null) {
+          yearInput.dataset.invalid = 'true';
           setStatus(
             editorStatus,
             `Ugyldig saldo på konto ${row.account_number}. Bruk tall, for eksempel 250 000.`,
           );
           return;
         }
+        delete yearInput.dataset.invalid;
         setStatus(editorStatus, '');
         const valStr = fromOre(ore);
         row.maneder = Array<string>(12).fill(valStr);
       } else {
         const split = splitAnnualDecimal(yearInput.value);
         if (split === null) {
+          yearInput.dataset.invalid = 'true';
           setStatus(
             editorStatus,
             `Ugyldig årsbeløp på konto ${row.account_number}. Bruk tall, for eksempel 120 000.`,
           );
           return;
         }
+        delete yearInput.dataset.invalid;
         setStatus(editorStatus, '');
         row.maneder = split;
       }
       monthInputs.forEach((inp, idx) => {
+        delete inp.dataset.invalid;
         inp.value = editableValue(row.maneder[idx] ?? '0.00');
       });
       syncAnnualField();
@@ -984,12 +986,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       inp.addEventListener('change', () => {
         const ore = toOre(inp.value);
         if (ore === null) {
+          inp.dataset.invalid = 'true';
           setStatus(
             editorStatus,
             `Ugyldig beløp i ${MONTH_LONG_NB[m]?.toLowerCase() ?? 'måneden'} på konto ${row.account_number}.`,
           );
           return;
         }
+        delete inp.dataset.invalid;
         setStatus(editorStatus, '');
         row.maneder[m] = fromOre(ore);
         inp.value = editableValue(row.maneder[m]!);
@@ -1069,74 +1073,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateExportLinks();
   }
 
-  async function refreshScenariosTable(): Promise<void> {
-    try {
-      const res = await compareBudgetScenarios(company.id, selectedYear, {
-        tom_maned: selectedThroughMonth,
-      });
-      if (res.scenarier.length < 2) {
-        show(el('#scenarios-section'), false);
-        return;
-      }
-      el('#scenarios-rows').replaceChildren(
-        ...res.scenarier.map((s) => {
-          const tr = document.createElement('tr');
-          const openTd = document.createElement('td');
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn btn-ghost btn-small';
-          btn.textContent = 'Åpne';
-          btn.addEventListener('click', () => {
-            selectedScenario = s.scenario;
-            selectedKind = s.budget_kind;
-            selectedDimensionId = s.dimension_value_id ?? null;
-            kindSelect.value = selectedKind;
-            void refreshOverview().then(() => loadSelectedYear());
-          });
-          openTd.append(btn);
+  const scenariosSeq = createRequestSequence();
+  const comparisonSeq = createRequestSequence();
 
-          tr.append(
-            tableCell(s.scenario),
-            tableCell(kindLabel(s.budget_kind)),
-            tableCell(s.dimension_label ?? 'Hele selskapet'),
-            tableCell(kroner(s.total_inntekter), 'num'),
-            tableCell(kroner(s.total_kostnader), 'num'),
-            tableCell(kroner(s.total_resultat), 'num'),
-            tableCell(
-              formatSignedKroner(s.hittil.resultat.avvik_kr),
-              varianceClass(s.hittil.resultat),
-            ),
-            openTd,
-          );
-          return tr;
-        }),
-      );
-      show(el('#scenarios-section'), true);
+  async function refreshScenariosTable(): Promise<void> {
+    if (company === undefined) return;
+    const ticket = scenariosSeq.next();
+    try {
+      const res = await compareBudgetScenarios(company.id, selectedYear, { tom_maned: selectedThroughMonth });
+      if (!scenariosSeq.isCurrent(ticket)) return;
+      renderScenarioComparisonTable(res.scenarier, (s) => {
+        selectedScenario = s.scenario;
+        selectedKind = s.budget_kind;
+        selectedDimensionId = s.dimension_value_id ?? null;
+        kindSelect.value = selectedKind;
+        ++loadSeq;
+        comparisonSeq.invalidate();
+        scenariosSeq.invalidate();
+        markScopeUnloaded();
+        void refreshOverview(false).then((ok) => { if (ok) void loadSelectedYear(); });
+      });
     } catch (error) {
+      if (!scenariosSeq.isCurrent(ticket)) return;
       reportUnexpectedError(error);
       show(el('#scenarios-section'), false);
     }
   }
 
   // --- Innlasting og handlinger ------------------------------------------------------
+  const overviewSeq = createRequestSequence();
 
-  async function refreshOverview(): Promise<void> {
-    overview = await listBudgetsV2(company.id, selectedKind);
-    renderYearPicker();
-    renderSavedYears();
+  async function refreshOverview(throwOnError = true): Promise<boolean> {
+    if (company === undefined) return false;
+    const companyId = company.id;
+    let ok = false;
+    await runLatest(overviewSeq, () => listBudgetsV2(companyId, selectedKind),
+      (res) => { overview = res; renderYearPicker(); renderSavedYears(); ok = true; },
+      (error) => setStatus(pageStatus, error instanceof ApiError ? error.message : t('Vi fikk ikke hentet budsjettet.', 'Could not load the budget.')),
+      throwOnError);
+    return ok;
   }
 
-  async function loadSelectedYear(): Promise<void> {
+  async function loadSelectedYear(opts?: { preserveStatus?: boolean; throwOnError?: boolean }): Promise<void> {
+    if (company === undefined) return;
+    const companyId = company.id;
     const seq = ++loadSeq;
+    comparisonSeq.invalidate();
+    scenariosSeq.invalidate();
     const targetYear = selectedYear;
     const scope = currentScope();
     // Immediately clear any previously loaded year's grid and disable Save so a
     // slow or failed load can never write last year's figures into the new year.
     markScopeUnloaded();
-    setStatus(pageStatus, '');
-    setStatus(editorStatus, '');
+    if (!opts?.preserveStatus) {
+      setStatus(pageStatus, '');
+      setStatus(editorStatus, '');
+    }
     try {
-      const budget: BudgetResponseV2 = await getBudgetV2(company.id, targetYear, scope);
+      const budget: BudgetResponseV2 = await getBudgetV2(companyId, targetYear, scope);
       if (seq !== loadSeq) return;
       loadedScope = makeLoadedBudgetScope(targetYear, scope);
       hasSavedBudget = true;
@@ -1146,7 +1140,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       renderEditor();
 
       const cutoff = targetYear < overview.current_year ? 12 : selectedThroughMonth;
-      const comparison = await getBudgetComparisonV2(company.id, targetYear, cutoff, scope);
+      const comparison = await getBudgetComparisonV2(companyId, targetYear, cutoff, scope);
       if (seq !== loadSeq) return;
       renderComparison(comparison);
       renderSavedYears();
@@ -1171,32 +1165,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       // Keep the editor unloaded and Save disabled until a load succeeds.
       markScopeUnloaded();
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Vi fikk ikke hentet budsjettet.', 'Could not load the budget.'),
-      );
+      if (opts?.throwOnError) throw error;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Vi fikk ikke hentet budsjettet.', 'Could not load the budget.'));
     }
   }
 
-  yearSelect.addEventListener('change', () => {
-    selectedYear = Number(yearSelect.value);
-    renderScenarioPicker();
-    void loadSelectedYear();
-  });
+  yearSelect.addEventListener('change', () => { selectedYear = Number(yearSelect.value); renderScenarioPicker(); void loadSelectedYear(); });
 
   kindSelect.addEventListener('change', () => {
     selectedKind = kindSelect.value as BudgetKind;
-    void refreshOverview().then(() => loadSelectedYear());
+    ++loadSeq;
+    comparisonSeq.invalidate();
+    scenariosSeq.invalidate();
+    markScopeUnloaded();
+    void refreshOverview(false).then((ok) => { if (ok) void loadSelectedYear(); });
   });
 
-  scenarioSelect.addEventListener('change', () => {
-    selectedScenario = scenarioSelect.value || DEFAULT_SCENARIO;
-    void loadSelectedYear();
-  });
+  scenarioSelect.addEventListener('change', () => { selectedScenario = scenarioSelect.value || DEFAULT_SCENARIO; void loadSelectedYear(); });
 
   el('#new-scenario-btn').addEventListener('click', () => {
+    if (!mayWrite()) return;
     const entered = window.prompt(
       t(
         'Navn på nytt scenario (for eksempel Optimistisk, Konservativt eller Prognose Q3):',
@@ -1222,21 +1210,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   tomManedSelect.addEventListener('change', () => {
     selectedThroughMonth = Number(tomManedSelect.value);
-    if (!hasSavedBudget) return;
-    getBudgetComparisonV2(company.id, selectedYear, selectedThroughMonth, currentScope())
-      .then(async (comp) => {
-        renderComparison(comp);
-        await refreshScenariosTable();
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          pageStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avvikstallene.',
-        );
-      });
+    if (company === undefined || !hasSavedBudget) return;
+    const companyId = company.id;
+    const seq = loadSeq;
+    const targetYear = selectedYear;
+    const targetMonth = selectedThroughMonth;
+    const scope = currentScope();
+    void runLatest(
+      comparisonSeq,
+      () => getBudgetComparisonV2(companyId, targetYear, targetMonth, scope),
+      (comp) => { if (seq !== loadSeq) return; renderComparison(comp); void refreshScenariosTable(); },
+      (error) => setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avvikstallene.'),
+    );
   });
 
   el('#add-account-btn').addEventListener('click', () => {
+    if (!canMutateCurrentScope()) return;
     const number = addAccountSelect.value;
     if (!number) return;
     const acc = accountByNumber(number);
@@ -1246,6 +1235,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#add-group-btn').addEventListener('click', () => {
+    if (!canMutateCurrentScope()) return;
     const key = addGroupSelect.value;
     if (!key) return;
     const acc = defaultAccountForGroup(key);
@@ -1263,6 +1253,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#copy-prior').addEventListener('click', () => {
+    if (company === undefined || !mayWrite() || mutationInFlight) return;
     if (!isCurrentScopeLoaded()) {
       setStatus(
         pageStatus,
@@ -1278,70 +1269,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(pageStatus, 'Justering i prosent må være et tall, for eksempel 5 eller -10.');
       return;
     }
+    const targetYear = selectedYear;
+    const targetScenario = selectedScenario;
+    const targetKind = selectedKind;
+    const targetDimId = selectedDimensionId;
     if (
       hasSavedBudget &&
       !window.confirm(
         t(
-          `Overskrive budsjettet for ${selectedYear} (${selectedScenario}) med bokførte tall fra ${selectedYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
-          `Overwrite the budget for ${selectedYear} (${selectedScenario === DEFAULT_SCENARIO ? 'Main budget' : selectedScenario}) with posted figures from ${selectedYear - 1} (${copyPctInput.value.trim() || '0'}%)?`,
+          `Overskrive budsjettet for ${targetYear} (${targetScenario}) med bokførte tall fra ${targetYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
+          `Overwrite the budget for ${targetYear} (${targetScenario === DEFAULT_SCENARIO ? 'Main budget' : targetScenario}) with posted figures from ${targetYear - 1} (${copyPctInput.value.trim() || '0'}%)?`,
         ),
       )
     ) {
       return;
     }
-    const btn = el<HTMLButtonElement>('#copy-prior');
-    btn.disabled = true;
+    mutationInFlight = true;
+    syncEditorAvailability();
     setStatus(pageStatus, '');
-    copyBudgetFromPriorYearV2(company.id, selectedYear, {
-      scenario: selectedScenario,
-      budget_kind: selectedKind,
-      dimension_value_id: selectedDimensionId,
+    copyBudgetFromPriorYearV2(company.id, targetYear, {
+      scenario: targetScenario,
+      budget_kind: targetKind,
+      dimension_value_id: targetDimId,
       justering_prosent: pct,
-      name: nameInput.value.trim() || `${selectedScenario} ${selectedYear}`,
+      name: nameInput.value.trim() || `${targetScenario} ${targetYear}`,
       notes: notesInput.value.trim() || null,
     })
-      .then(async () => {
-        await refreshOverview();
-        await loadSelectedYear();
-        setStatus(
+      .then(() =>
+        refreshAfterWrite(
+          async () => { await refreshOverview(); await loadSelectedYear({ preserveStatus: true, throwOnError: true }); },
           pageStatus,
-          `Budsjettet for ${selectedYear} (${selectedScenario}) er fylt ut fra ${selectedYear - 1} (${pct.replace('.', ',')} %).`,
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          pageStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke kopiert fra fjoråret.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
+          `Budsjettet for ${targetYear} (${targetScenario}) er fylt ut fra ${targetYear - 1} (${pct.replace('.', ',')} %).`,
+        ),
+      )
+      .catch((error: unknown) => setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke kopiert fra fjoråret.'))
+      .finally(() => { mutationInFlight = false; syncEditorAvailability(); });
   });
 
   el('#save-budget').addEventListener('click', () => {
+    if (company === undefined || !mayWrite() || mutationInFlight) return;
     if (!isCurrentScopeLoaded()) {
-      setStatus(
-        editorStatus,
-        t(
-          'Budsjettet for valgt år er ikke lastet inn ennå. Last inn på nytt før du lagrer.',
-          'The budget for the selected year has not loaded yet. Reload before saving.',
-        ),
-      );
+      setStatus(editorStatus, t('Budsjettet for valgt år er ikke lastet inn ennå. Last inn på nytt før du lagrer.', 'The budget for the selected year has not loaded yet. Reload before saving.'));
       return;
     }
-    const btn = el<HTMLButtonElement>('#save-budget');
-    btn.disabled = true;
+    const invalidCell = el('#editor-tables').querySelector<HTMLInputElement>('input.cell-num[data-invalid="true"]');
+    if (invalidCell !== null) {
+      setStatus(editorStatus, t('Rett ugyldige beløp i tabellen før du lagrer budsjettet.', 'Fix invalid amounts in the table before saving the budget.'));
+      invalidCell.focus();
+      return;
+    }
+    mutationInFlight = true;
+    syncEditorAvailability();
     setStatus(editorStatus, '');
 
     const targetYear = selectedYear;
     const targetScope = currentScope();
     const lines = draftRows.map((row) => {
       const maneder: Record<number, string> = {};
-      for (let m = 0; m < 12; m++) {
-        maneder[m + 1] = row.maneder[m] ?? '0.00';
-      }
+      for (let m = 0; m < 12; m++) maneder[m + 1] = row.maneder[m] ?? '0.00';
       return { account_number: row.account_number, maneder };
     });
 
@@ -1353,49 +1338,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       notes: notesInput.value.trim() || null,
       lines,
     })
-      .then(async () => {
-        await refreshOverview();
-        await loadSelectedYear();
-        setStatus(
+      .then(() =>
+        refreshAfterWrite(
+          async () => { await refreshOverview(); await loadSelectedYear({ preserveStatus: true, throwOnError: true }); },
           editorStatus,
           `Budsjettet for ${targetYear} (${targetScope.scenario}) er lagret.`,
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          editorStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret budsjettet.',
-        );
-      })
-      .finally(() => {
-        syncEditorAvailability();
-      });
+        ),
+      )
+      .catch((error: unknown) => setStatus(editorStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lagret budsjettet.'))
+      .finally(() => { mutationInFlight = false; syncEditorAvailability(); });
   });
 
   el('#delete-budget').addEventListener('click', () => {
-    if (!isCurrentScopeLoaded()) return;
-    if (
-      !window.confirm(
-        t(
-          `Slette budsjettet «${selectedScenario}» for ${selectedYear}?`,
-          `Delete budget "${selectedScenario === DEFAULT_SCENARIO ? 'Main budget' : selectedScenario}" for ${selectedYear}?`,
+    if (company === undefined || !canMutateCurrentScope()) return;
+    const targetYear = selectedYear;
+    const targetScenario = selectedScenario;
+    const targetScope = currentScope();
+    if (!window.confirm(t(`Slette budsjettet «${targetScenario}» for ${targetYear}?`, `Delete budget "${targetScenario === DEFAULT_SCENARIO ? 'Main budget' : targetScenario}" for ${targetYear}?`))) return;
+    mutationInFlight = true;
+    syncEditorAvailability();
+    deleteBudgetV2(company.id, targetYear, targetScope)
+      .then(() =>
+        refreshAfterWrite(
+          async () => { await refreshOverview(); await loadSelectedYear({ preserveStatus: true, throwOnError: true }); },
+          pageStatus,
+          `Budsjettet «${targetScenario}» for ${targetYear} er slettet.`,
         ),
       )
-    )
-      return;
-    deleteBudgetV2(company.id, selectedYear, currentScope())
-      .then(async () => {
-        await refreshOverview();
-        await loadSelectedYear();
-        setStatus(pageStatus, `Budsjettet «${selectedScenario}» for ${selectedYear} er slettet.`, 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          pageStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke slettet budsjettet.',
-        );
-      });
+      .catch((error: unknown) => setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke slettet budsjettet.'))
+      .finally(() => { mutationInFlight = false; syncEditorAvailability(); });
   });
 
   void loadSession().then(async (session) => {
@@ -1424,7 +1395,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       // Støtt direkte lenke som /budsjett/#2026
       const hashYear = /^#(\d{4})$/.exec(window.location.hash);
-      if (hashYear !== null) selectedYear = Number(hashYear[1]);
+      if (hashYear !== null) {
+        const parsedHashYear = Number(hashYear[1]);
+        if (parsedHashYear >= 2000 && parsedHashYear <= 2100) selectedYear = parsedHashYear;
+      }
 
       renderYearPicker();
       renderSavedYears();

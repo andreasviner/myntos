@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
 
@@ -13,7 +14,7 @@ from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.lonn import service as lonn_service
-from myntos.domain.lonn.errors import PayrollRunStateError
+from myntos.domain.lonn.errors import PayrollRunNotFoundError, PayrollRunStateError
 from myntos.domain.lonn.models import (
     Employee,
     PayrollRun,
@@ -21,9 +22,11 @@ from myntos.domain.lonn.models import (
     PayrollRunStatus,
     PayrollVariableKind,
 )
+from myntos.domain.timer import service as timer_service
 from myntos.domain.timer.errors import (
     InvalidTimerDataError,
     TimesheetAlreadyTransferredError,
+    TimesheetPeriodNotFoundError,
     TimesheetStateError,
 )
 from myntos.domain.timer.models import TimeEntry, TimesheetPeriod, TimesheetStatus
@@ -40,6 +43,8 @@ from ._common import (
     TimesheetHoursBreakdown,
     TimesheetPayrollTransferResult,
     TransferredVariableLineSummary,
+    _effective_weekly_hours_for_employment,
+    _select_employment_for_period,
     _summarize_entries,
     logger,
 )
@@ -47,27 +52,44 @@ from .periods import get_timesheet_period
 from .settings import get_employee_time_settings
 
 
-def _derive_hourly_wage(employee: Employee, settings: EmployeeTimeSettingsView) -> Decimal:
+def _derive_hourly_wage(
+    employee: Employee,
+    settings: EmployeeTimeSettingsView,
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> Decimal:
     if settings.hourly_wage_rate is not None and settings.hourly_wage_rate > ZERO:
         return settings.hourly_wage_rate
-    if employee.employments:
-        primary = [e for e in employee.employments if e.is_primary]
-        emp = primary[0] if primary else employee.employments[0]
-        if emp.monthly_salary > ZERO and emp.hours_per_week > ZERO:
-            # Standard Norwegian monthly divisor: hours_per_week * 52 / 12 (162.50 h for 37.5 h/wk).
-            monthly_hours = emp.hours_per_week * _WEEKS_PER_YEAR / _MONTHS_PER_YEAR
+    emp = _select_employment_for_period(
+        employee.employments, period_start=period_start, period_end=period_end
+    )
+    if emp is not None and emp.monthly_salary > ZERO and emp.hours_per_week > ZERO:
+        # Scale 100%-FTE hours_per_week by fte_percent/100 so part-time monthly
+        # salaries yield the true hourly wage (aml. § 10-6): e.g. 50% FTE on
+        # 37.5 h/wk divides by 18.75 * 52 / 12 = 81.25 h instead of 162.50 h.
+        effective_weekly = _effective_weekly_hours_for_employment(emp)
+        if effective_weekly > ZERO:
+            monthly_hours = effective_weekly * _WEEKS_PER_YEAR / _MONTHS_PER_YEAR
             return (emp.monthly_salary / monthly_hours).quantize(
                 _TWO_DECIMALS, rounding=ROUND_HALF_UP
             )
     return ZERO
 
 
-def _is_hourly_salaried(employee: Employee, settings: EmployeeTimeSettingsView) -> bool:
+def _is_hourly_salaried(
+    employee: Employee,
+    settings: EmployeeTimeSettingsView,
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> bool:
     if settings.hourly_wage_rate is not None and settings.hourly_wage_rate > ZERO:
         return True
-    if employee.employments:
-        primary = [e for e in employee.employments if e.is_primary]
-        emp = primary[0] if primary else employee.employments[0]
+    emp = _select_employment_for_period(
+        employee.employments, period_start=period_start, period_end=period_end
+    )
+    if emp is not None:
         return emp.salary_type == "timeloenn"
     return False
 
@@ -81,11 +103,15 @@ def _build_payroll_variable_lines(
     include_normal_hours: bool | None,
 ) -> list[lonn_service.VariableLineInput]:
     """Convert approved timesheet hours into ``lonn_service.VariableLineInput`` rows."""
-    base_hourly = _derive_hourly_wage(employee, settings)
+    base_hourly = _derive_hourly_wage(
+        employee, settings, period_start=period.period_start, period_end=period.period_end
+    )
     transfer_normal = (
         include_normal_hours
         if include_normal_hours is not None
-        else _is_hourly_salaried(employee, settings)
+        else _is_hourly_salaried(
+            employee, settings, period_start=period.period_start, period_end=period.period_end
+        )
     )
     span = f"{period.period_start.isoformat()} - {period.period_end.isoformat()}"
     lines: list[lonn_service.VariableLineInput] = []
@@ -182,13 +208,16 @@ def _build_payroll_variable_lines(
 async def _posted_base_salary_employee_ids(
     db: AsyncSession, *, company: Company, year: int, month: int
 ) -> set[int]:
-    """Return employee IDs that already received posted base salary in ``(year, month)``."""
+    """Return active employee IDs that already received posted base salary in ``(year, month)``."""
     return set(
         await db.scalars(
             select(PayrollRunLine.employee_id)
             .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+            .join(Employee, Employee.id == PayrollRunLine.employee_id)
             .where(
                 PayrollRun.company_id == company.id,
+                Employee.company_id == company.id,
+                Employee.is_active.is_(True),
                 PayrollRun.year == year,
                 PayrollRun.month == month,
                 PayrollRun.status == PayrollRunStatus.BOKFORT.value,
@@ -279,12 +308,28 @@ async def transfer_timesheet_to_payroll(
     ``WHERE payroll_run_id IS NULL`` updates so hours can never be transferred
     twice.
     """
+    if not timer_service._is_valid_pg_id(period_id):
+        raise TimesheetPeriodNotFoundError("finner ikke timelisteperioden")
+    if payroll_run_id is not None and not timer_service._is_valid_pg_id(payroll_run_id):
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
+
+    # Canonical lock order: Company -> PayrollRun (if specified) -> TimesheetPeriod,
+    # matching delete_payroll_run_draft and reverse_payroll_run so zero AB-BA deadlocks occur.
+    await timer_service._lock_open_company(db, company)
+    if payroll_run_id is not None:
+        await db.execute(
+            select(PayrollRun.id)
+            .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
+            .with_for_update()
+        )
     await db.execute(
         select(TimesheetPeriod.id)
         .where(TimesheetPeriod.id == period_id, TimesheetPeriod.company_id == company.id)
         .with_for_update()
     )
-    period = await get_timesheet_period(db, company=company, period_id=period_id)
+    period = await get_timesheet_period(
+        db, company=company, period_id=period_id, populate_existing=True
+    )
     if period.status == TimesheetStatus.OVERFORT_LONN.value or period.payroll_run_id is not None:
         raise TimesheetAlreadyTransferredError(
             "timelisteperioden er allerede overført til en lønnskjøring"
@@ -301,14 +346,21 @@ async def transfer_timesheet_to_payroll(
             "Lønn ennå. Koble brukeren til en ansatt på /lonn/ før overføring til lønnskjøring."
         )
 
+    # Scope strictly to entries linked to this approved timesheet period AND
+    # inside [period_start, period_end] so moved or stray entries are never paid.
     entries = list(
         await db.scalars(
-            select(TimeEntry).where(
+            select(TimeEntry)
+            .where(
                 TimeEntry.company_id == company.id,
                 TimeEntry.employee_id == period.employee_id,
+                TimeEntry.timesheet_period_id == period.id,
                 TimeEntry.worked_on >= period.period_start,
                 TimeEntry.worked_on <= period.period_end,
             )
+            .order_by(TimeEntry.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if not entries:
@@ -319,7 +371,13 @@ async def transfer_timesheet_to_payroll(
         )
 
     employee = period.employee
-    settings_view = await get_employee_time_settings(db, company=company, employee_id=employee.id)
+    settings_view = await get_employee_time_settings(
+        db,
+        company=company,
+        employee_id=employee.id,
+        period_start=period.period_start,
+        period_end=period.period_end,
+    )
     breakdown = _summarize_entries(entries)
     new_var_lines = _build_payroll_variable_lines(
         period=period,
@@ -337,11 +395,6 @@ async def transfer_timesheet_to_payroll(
 
     created_new_draft = False
     if payroll_run_id is not None:
-        await db.execute(
-            select(PayrollRun.id)
-            .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
-            .with_for_update()
-        )
         run = await lonn_service.get_payroll_run(db, company, payroll_run_id)
         if run.status != PayrollRunStatus.UTKAST.value:
             raise PayrollRunStateError(
@@ -360,10 +413,8 @@ async def transfer_timesheet_to_payroll(
     else:
         target_year = year if year is not None else period.period_end.year
         target_month = month if month is not None else period.period_end.month
-        # Serialize per company before looking up an existing draft for this month
-        # so repeated «Overfør til lønn» clicks accumulate into one draft instead
-        # of creating duplicate runs with full monthly salaries.
-        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+        # Company FOR UPDATE is already held at entry so repeated «Overfør til lønn»
+        # clicks serialize cleanly and accumulate into one draft per month.
         existing_draft_id = await db.scalar(
             select(PayrollRun.id)
             .where(

@@ -203,11 +203,13 @@ async def test_order_uses_safe_fallback_email_and_logs_zero_pii_on_for_001(
     cfg = Settings(skatteetaten_api_base_url="https://api.skatteetaten.no")
     seen_body: dict[str, object] = {}
 
+    corr_id = "13a865f5-28f9-47db-9abd-ab78977c79fe"
+
     def handler(request: httpx.Request) -> httpx.Response:
         seen_body.update(json.loads(request.content))
         return httpx.Response(
             400,
-            headers={"X-Correlation-Id": "corr-abc-123"},
+            headers={"X-Correlation-Id": corr_id},
             json={
                 "feilkode": "FOR_001",
                 "beskrivelse": "Request payload validerer ikke",
@@ -244,14 +246,14 @@ async def test_order_uses_safe_fallback_email_and_logs_zero_pii_on_for_001(
     err = exc_info.value
     assert err.status_code == 400
     assert err.code == "FOR_001"
-    assert err.correlation_id == "corr-abc-123"
+    assert err.correlation_id == corr_id
     assert err.detail_keys == ("kontaktinformasjon.epostadresse",)
     # Zero PII in either exception message or logs!
     assert FNR_1 not in err.message
     assert ORGNR not in err.message
     joined_logs = "\n".join(rec.getMessage() for rec in caplog.records)
     assert "FOR_001" in joined_logs
-    assert "corr-abc-123" in joined_logs
+    assert corr_id in joined_logs
     assert "kontaktinformasjon.epostadresse" in joined_logs
     assert "/bestillSkattekort" in joined_logs
     assert FNR_1 not in joined_logs

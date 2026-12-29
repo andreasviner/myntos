@@ -43,4 +43,15 @@ describe('describePrepaidInvoice', () => {
     expect(info.primaryLabel).toBe('Å betale');
     expect(info.noticeText).toBe('');
   });
+
+  it('computes exact integer-øre differences without float rounding drift', () => {
+    const info = describePrepaidInvoice({
+      gross_amount: '19.99',
+      prepaid_amount: '10.05',
+      currency: 'NOK',
+    });
+    expect(info.hasPrepaid).toBe(true);
+    expect(info.payableAmount).toBe('9.94');
+    expect(info.prepaidAmount).toBe('10.05');
+  });
 });

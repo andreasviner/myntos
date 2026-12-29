@@ -158,8 +158,15 @@ _ZTL_USER_REFUSAL_CODES: frozenset[str] = frozenset(
 def _validate_https_url(raw_url: str, *, label: str) -> str:
     cleaned = raw_url.strip()
     parsed = urlparse(cleaned)
+    port_valid = True
+    try:
+        _ = parsed.port
+    except ValueError:
+        port_valid = False
     if (
         not cleaned
+        or "\\" in cleaned
+        or not port_valid
         or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
         or parsed.scheme.lower() != "https"
         or not parsed.hostname
@@ -282,7 +289,7 @@ def _parse_error_detail(response: httpx.Response) -> ZtlErrorDetail:
 
     try:
         body: Any = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         body = None
 
     if isinstance(body, dict):

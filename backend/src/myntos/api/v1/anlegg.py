@@ -28,14 +28,10 @@ is a 404 like one that never was.
 
 from __future__ import annotations
 
-import dataclasses
-from datetime import date, datetime
-from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -46,419 +42,135 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.api.v1._findings import FindingResponse as FindingResponse
 from myntos.api.v1._findings import localize_findings as _findings
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    AccountingEventResponse as AccountingEventResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    AssetTemporaryDifferenceResponse as AssetTemporaryDifferenceResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    MonthlyPostResponse as MonthlyPostResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    MonthlyPreviewItemResponse as MonthlyPreviewItemResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    MonthlyPreviewResponse as MonthlyPreviewResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    MonthlyReversalResponse as MonthlyReversalResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    PostMonthlyRequest as PostMonthlyRequest,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    ReverseMonthlyRequest as ReverseMonthlyRequest,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    ReverseWritedownRequest as ReverseWritedownRequest,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    TemporaryDifferencesResponse as TemporaryDifferencesResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    WritedownRequest as WritedownRequest,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    WritedownReversalResponse as WritedownReversalResponse,
+)
+from myntos.api.v1.anlegg_regnskapsmessig import (
+    router as _regnskapsmessig_router,
+)
+from myntos.api.v1.anlegg_schemas import (
+    AccountShareResponse as AccountShareResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    AssetPatchRequest as AssetPatchRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    AssetRequest as AssetRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    AssetResponse as AssetResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    DepreciationPlanResponse as DepreciationPlanResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    DepreciationRequest as DepreciationRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    DepreciationVoucherResponse as DepreciationVoucherResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    DisposalRequest as DisposalRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    FindingResponse as FindingResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    GainLossResponse as GainLossResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    GroupResponse as GroupResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    OpeningResponse as OpeningResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    OpeningRow as OpeningRow,
+)
+from myntos.api.v1.anlegg_schemas import (
+    OpeningsRequest as OpeningsRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    PlannedLineResponse as PlannedLineResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    PostDepreciationRequest as PostDepreciationRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    PostedVoucherResponse as PostedVoucherResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    RegisterResponse as RegisterResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    ReverseDepreciationRequest as ReverseDepreciationRequest,
+)
+from myntos.api.v1.anlegg_schemas import (
+    SaldoResponse as SaldoResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    SpecificationResponse as SpecificationResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    VariantResponse as VariantResponse,
+)
+from myntos.api.v1.anlegg_schemas import (
+    asset_response as _asset,
+)
+from myntos.api.v1.anlegg_schemas import (
+    opening_response as _opening,
+)
+from myntos.api.v1.anlegg_schemas import (
+    plan_response as _plan,
+)
+from myntos.api.v1.anlegg_schemas import (
+    posted_response as _posted,
+)
+from myntos.api.v1.anlegg_schemas import (
+    specification_response as _specification,
+)
 from myntos.core.clock import oslo_today as _today
-from myntos.domain.anlegg import avskrivning, register, regnskapsmessig, rules, saldo
+from myntos.domain.anlegg import avskrivning, register, rules, saldo
 from myntos.domain.anlegg.errors import DepreciationNotPostableError
-from myntos.domain.anlegg.models import FixedAsset, FixedAssetOpening
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ledger.models import Transaction
 
 router = APIRouter(tags=["anlegg"])
 
-_ZERO = Decimal("0.00")
-
 _Year = Annotated[int, Query(ge=2000, le=2100)]
-_Month = Annotated[int, Query(ge=1, le=12)]
-
-
-# --- Shapes ------------------------------------------------------------------------------
-
-
-class AssetRequest(BaseModel):
-    description: str = Field(min_length=1, max_length=255)
-    saldogruppe: str = Field(min_length=1, max_length=16)
-    account_number: str | None = Field(default=None, max_length=32)
-    acquired_on: date | None = None
-    cost: Decimal | None = None
-    grant: Decimal = _ZERO
-    grant_reduces_cost: bool = True
-    rate_variant: str | None = Field(default=None, max_length=32)
-    voucher_id: int | None = None
-    building_id: int | None = None
-    opening_value: Decimal | None = None
-    useful_life_years: int | None = None
-    accounting_depreciation_method: str = Field(
-        default=rules.ACCOUNTING_METHOD_SALDO, max_length=24
-    )
-    useful_life_months: int | None = Field(default=None, ge=1, le=1200)
-    residual_value: Decimal = Field(default=_ZERO, ge=0)
-    depreciation_start_date: date | None = None
-    note: str | None = Field(default=None, max_length=1000)
-
-    def to_domain(self) -> register.AssetInput:
-        return register.AssetInput(
-            description=self.description,
-            saldogruppe=self.saldogruppe,
-            account_number=self.account_number,
-            acquired_on=self.acquired_on,
-            cost=self.cost,
-            grant=self.grant,
-            grant_reduces_cost=self.grant_reduces_cost,
-            rate_variant=self.rate_variant,
-            transaction_pk=self.voucher_id,
-            building_id=self.building_id,
-            opening_value=self.opening_value,
-            useful_life_years=self.useful_life_years,
-            accounting_depreciation_method=self.accounting_depreciation_method,
-            useful_life_months=self.useful_life_months,
-            residual_value=self.residual_value,
-            depreciation_start_date=self.depreciation_start_date,
-            note=self.note,
-        )
-
-
-class AssetPatchRequest(BaseModel):
-    """Only the fields sent are changed; ``null`` clears an optional one."""
-
-    description: str | None = Field(default=None, min_length=1, max_length=255)
-    saldogruppe: str | None = Field(default=None, max_length=16)
-    account_number: str | None = Field(default=None, max_length=32)
-    acquired_on: date | None = None
-    cost: Decimal | None = None
-    grant: Decimal | None = None
-    grant_reduces_cost: bool | None = None
-    rate_variant: str | None = Field(default=None, max_length=32)
-    voucher_id: int | None = None
-    building_id: int | None = None
-    opening_value: Decimal | None = None
-    useful_life_years: int | None = None
-    accounting_depreciation_method: str | None = Field(default=None, max_length=24)
-    useful_life_months: int | None = Field(default=None, ge=1, le=1200)
-    residual_value: Decimal | None = Field(default=None, ge=0)
-    depreciation_start_date: date | None = None
-    note: str | None = Field(default=None, max_length=1000)
-
-
-_PATCH_FIELDS = {"voucher_id": "transaction_pk"}
-
-
-class AssetResponse(BaseModel):
-    company_id: int
-    id: int
-    description: str
-    saldogruppe: str
-    saldogruppe_label: str
-    rate_variant: str | None
-    account_number: str
-    acquired_on: date
-    cost: Decimal
-    grant: Decimal
-    grant_reduces_cost: bool
-    voucher_id: int | None
-    building_id: int | None
-    opening_year: int | None
-    opening_value: Decimal | None
-    useful_life_years: int | None
-    accounting_depreciation_method: str
-    useful_life_months: int | None
-    residual_value: Decimal
-    depreciation_start_date: date | None
-    disposed_on: date | None
-    disposal_proceeds: Decimal | None
-    note: str | None
-    saldo_key: str
-    created_at: datetime | None
-
-
-def _asset(company_id: int, asset: FixedAsset) -> AssetResponse:
-    return AssetResponse(
-        company_id=company_id,
-        id=asset.id,
-        description=asset.description,
-        saldogruppe=asset.saldogruppe,
-        saldogruppe_label=rules.GROUP_LABELS[rules.Saldogruppe(asset.saldogruppe)],
-        rate_variant=asset.rate_variant,
-        account_number=asset.account_number,
-        acquired_on=asset.acquired_on,
-        cost=asset.cost,
-        grant=asset.grant,
-        grant_reduces_cost=asset.grant_reduces_cost,
-        voucher_id=asset.transaction_pk,
-        building_id=asset.building_id,
-        opening_year=asset.opening_year,
-        opening_value=asset.opening_value,
-        useful_life_years=asset.useful_life_years,
-        accounting_depreciation_method=asset.accounting_depreciation_method,
-        useful_life_months=asset.useful_life_months,
-        residual_value=asset.residual_value,
-        depreciation_start_date=asset.depreciation_start_date,
-        disposed_on=asset.disposed_on,
-        disposal_proceeds=asset.disposal_proceeds,
-        note=asset.note,
-        saldo_key=saldo.saldo_key(asset),
-        created_at=asset.created_at,
-    )
-
-
-class OpeningRow(BaseModel):
-    saldogruppe: str = Field(min_length=1, max_length=16)
-    amount: Decimal
-    account_number: str | None = Field(default=None, max_length=32)
-    building_id: int | None = None
-
-
-class OpeningsRequest(BaseModel):
-    aar: int = Field(ge=2000, le=2100)
-    rows: list[OpeningRow] = Field(max_length=200)
-
-
-class OpeningResponse(OpeningRow):
-    id: int
-    year: int
-
-
-def _opening(row: FixedAssetOpening) -> OpeningResponse:
-    return OpeningResponse(
-        id=row.id,
-        year=row.year,
-        saldogruppe=row.saldogruppe,
-        amount=row.amount,
-        account_number=row.account_number,
-        building_id=row.building_id,
-    )
-
-
-class GroupResponse(BaseModel):
-    code: str
-    label: str
-    rate: Decimal | None
-    collective: bool
-
-
-class VariantResponse(BaseModel):
-    code: str
-    label: str
-    rate: Decimal
-
-
-class RegisterResponse(BaseModel):
-    company_id: int
-    start_year: int | None
-    assets: list[AssetResponse]
-    openings: list[OpeningResponse]
-    groups: list[GroupResponse]
-    variants: list[VariantResponse]
-    capitalisation_limit: Decimal | None
-
-
-class DisposalRequest(BaseModel):
-    disposed_on: date
-    proceeds: Decimal = _ZERO
-
-
-class AccountShareResponse(BaseModel):
-    account_number: str
-    basis: Decimal
-    depreciation: Decimal
-    income: Decimal
-    settled_gain: Decimal
-
-
-class SaldoResponse(BaseModel):
-    key: str
-    saldogruppe: str
-    label: str
-    asset_id: int | None
-    rate_variant: str | None
-    rate: Decimal | None
-    opening: Decimal
-    additions: Decimal
-    grants: Decimal
-    disposals: Decimal
-    basis: Decimal
-    max_depreciation: Decimal
-    min_income: Decimal
-    depreciation: Decimal
-    income: Decimal
-    to_gain_loss_account: Decimal
-    closing: Decimal
-    small_rest: bool
-    accounts: list[AccountShareResponse]
-
-
-class GainLossResponse(BaseModel):
-    opening: Decimal
-    gains: Decimal
-    losses: Decimal
-    basis: Decimal
-    income: Decimal
-    deduction: Decimal
-    closing: Decimal
-
-
-class SpecificationResponse(BaseModel):
-    company_id: int
-    year: int
-    start_year: int
-    rules_from_year: int | None
-    rates_confirmed: bool
-    posted: bool
-    saldi: list[SaldoResponse]
-    gain_loss_account: GainLossResponse
-    unposted_years: list[int]
-
-
-def _specification(company_id: int, spec: saldo.SaldoSpecification) -> SpecificationResponse:
-    return SpecificationResponse(
-        company_id=company_id,
-        year=spec.year,
-        start_year=spec.start_year,
-        rules_from_year=spec.rules_from_year,
-        rates_confirmed=spec.rates_confirmed,
-        posted=spec.posted,
-        saldi=[
-            SaldoResponse(
-                key=s.key,
-                saldogruppe=s.saldogruppe.value,
-                label=s.label,
-                asset_id=s.asset_id,
-                rate_variant=s.rate_variant.value if s.rate_variant is not None else None,
-                rate=s.rate,
-                opening=s.opening,
-                additions=s.additions,
-                grants=s.grants,
-                disposals=s.disposals,
-                basis=s.basis,
-                max_depreciation=s.max_depreciation,
-                min_income=s.min_income,
-                depreciation=s.depreciation,
-                income=s.income,
-                to_gain_loss_account=s.to_gain_loss_account,
-                closing=s.closing,
-                small_rest=s.small_rest,
-                accounts=[
-                    AccountShareResponse(
-                        account_number=a.account_number,
-                        basis=a.basis,
-                        depreciation=a.depreciation,
-                        income=a.income,
-                        settled_gain=a.settled_gain,
-                    )
-                    for a in s.accounts
-                ],
-            )
-            for s in spec.saldi
-        ],
-        gain_loss_account=GainLossResponse(
-            opening=spec.gain_loss_account.opening,
-            gains=spec.gain_loss_account.gains,
-            losses=spec.gain_loss_account.losses,
-            basis=spec.gain_loss_account.basis,
-            income=spec.gain_loss_account.income,
-            deduction=spec.gain_loss_account.deduction,
-            closing=spec.gain_loss_account.closing,
-        ),
-        unposted_years=list(spec.unposted_years),
-    )
-
-
-class PlannedLineResponse(BaseModel):
-    account_number: str
-    description: str
-    debit: Decimal
-    credit: Decimal
-    saldo_key: str
-    kind: str
-
-
-class DepreciationVoucherResponse(BaseModel):
-    id: int
-    voucher_no: str
-    year: int
-    transaction_date: date
-    posted_at: datetime | None
-    is_reversal: bool
-    reversed: bool
-    corrects_id: int | None
-    total: Decimal
-
-
-def _voucher(v: avskrivning.DepreciationVoucher) -> DepreciationVoucherResponse:
-    return DepreciationVoucherResponse(
-        id=v.id,
-        voucher_no=v.voucher_no,
-        year=v.year,
-        transaction_date=v.transaction_date,
-        posted_at=v.posted_at,
-        is_reversal=v.is_reversal,
-        reversed=v.reversed,
-        corrects_id=v.corrects_id,
-        total=v.total,
-    )
-
-
-class DepreciationPlanResponse(BaseModel):
-    company_id: int
-    year: int
-    specification: SpecificationResponse
-    lines: list[PlannedLineResponse]
-    total: Decimal
-    postable: bool
-    findings: list[FindingResponse]
-    standing: DepreciationVoucherResponse | None
-    history: list[DepreciationVoucherResponse]
-
-
-def _plan(company_id: int, plan: avskrivning.DepreciationPlan) -> DepreciationPlanResponse:
-    return DepreciationPlanResponse(
-        company_id=company_id,
-        year=plan.year,
-        specification=_specification(company_id, plan.specification),
-        lines=[
-            PlannedLineResponse(
-                account_number=line.account_number,
-                description=line.description,
-                debit=line.debit,
-                credit=line.credit,
-                saldo_key=line.saldo_key,
-                kind=line.kind,
-            )
-            for line in plan.lines
-        ],
-        total=plan.total,
-        postable=plan.postable,
-        findings=_findings(plan.findings),
-        standing=_voucher(plan.standing) if plan.standing is not None else None,
-        history=[_voucher(v) for v in plan.history],
-    )
-
-
-class DepreciationRequest(BaseModel):
-    aar: int = Field(ge=2000, le=2100)
-    # Saldo key to amount: how much to depreciate where the person takes less
-    # than the maximum, or how much of a negative saldo to take to income.
-    valg: dict[str, Decimal] = Field(default_factory=dict, max_length=500)
-
-
-class PostDepreciationRequest(DepreciationRequest):
-    # Replacing the standing voucher is something the person has to mean.
-    korriger: bool = False
-
-
-class ReverseDepreciationRequest(BaseModel):
-    aar: int = Field(ge=2000, le=2100)
-
-
-class PostedVoucherResponse(BaseModel):
-    company_id: int
-    id: int
-    voucher_no: str
-    transaction_date: date
-    description: str
-    total: Decimal
-
-
-def _posted(company_id: int, transaction: Transaction) -> PostedVoucherResponse:
-    return PostedVoucherResponse(
-        company_id=company_id,
-        id=transaction.id,
-        voucher_no=transaction.transaction_id,
-        transaction_date=transaction.transaction_date,
-        description=transaction.description,
-        total=sum((line.debit for line in transaction.lines), _ZERO),
-    )
 
 
 # --- The register ------------------------------------------------------------------------
@@ -601,25 +313,12 @@ async def update_asset(
     ``fixed_asset_not_found`` for an asset that is not this company's.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    asset = await register.get_asset(db, company=context.company, asset_id=asset_id)
-    merged = dataclasses.asdict(register.as_input(asset))
-    for name, value in payload.model_dump(exclude_unset=True).items():
-        if value is None and name in {"description", "saldogruppe"}:
-            continue  # required: null leaves them as they are
-        merged[_PATCH_FIELDS.get(name, name)] = value
-    if merged.get("grant") is None:
-        merged["grant"] = _ZERO
-    if merged.get("grant_reduces_cost") is None:
-        merged["grant_reduces_cost"] = True
-    if merged.get("accounting_depreciation_method") is None:
-        merged["accounting_depreciation_method"] = rules.ACCOUNTING_METHOD_SALDO
-    if merged.get("residual_value") is None:
-        merged["residual_value"] = _ZERO
     updated = await register.update_asset(
         db,
         company=context.company,
         asset_id=asset_id,
-        data=register.AssetInput(**merged),
+        patch=payload.to_patch(),
+        fields_set=payload.model_fields_set,
     )
     return _asset(context.company.id, updated)
 
@@ -915,428 +614,4 @@ async def reverse_depreciation(
     return _posted(context.company.id, reversal)
 
 
-# --- Accounting depreciation, write-downs & temporary differences ------------------------
-
-
-class AccountingEventResponse(BaseModel):
-    """One posted monthly straight-line depreciation or impairment write-down event."""
-
-    id: int
-    company_id: int
-    asset_id: int
-    asset_description: str
-    event_type: str
-    event_date: date
-    period_year: int
-    period_month: int
-    amount: Decimal
-    expense_account_number: str
-    asset_account_number: str
-    reason: str | None
-    voucher_id: int
-    voucher_no: str
-    reversed: bool
-    reversal_voucher_id: int | None
-    reversal_voucher_no: str | None
-    reversal_reason: str | None
-    created_at: datetime
-
-
-def _event_response(
-    company_id: int, ev: regnskapsmessig.AccountingEventView
-) -> AccountingEventResponse:
-    return AccountingEventResponse(
-        id=ev.id,
-        company_id=company_id,
-        asset_id=ev.asset_id,
-        asset_description=ev.asset_description,
-        event_type=ev.event_type,
-        event_date=ev.event_date,
-        period_year=ev.period_year,
-        period_month=ev.period_month,
-        amount=ev.amount,
-        expense_account_number=ev.expense_account_number,
-        asset_account_number=ev.asset_account_number,
-        reason=ev.reason,
-        voucher_id=ev.voucher_id,
-        voucher_no=ev.voucher_no,
-        reversed=ev.reversed,
-        reversal_voucher_id=ev.reversal_voucher_id,
-        reversal_voucher_no=ev.reversal_voucher_no,
-        reversal_reason=ev.reversal_reason,
-        created_at=ev.created_at,
-    )
-
-
-class MonthlyPreviewItemResponse(BaseModel):
-    asset_id: int
-    description: str
-    saldogruppe: str
-    account_number: str
-    expense_account_number: str
-    useful_life_months: int
-    remaining_months: int
-    residual_value: Decimal
-    carrying_value_before: Decimal
-    amount: Decimal
-    carrying_value_after: Decimal
-    already_posted: bool
-    posted_event_id: int | None
-    posted_voucher_no: str | None
-
-
-class MonthlyPreviewResponse(BaseModel):
-    company_id: int
-    year: int
-    month: int
-    voucher_date: date
-    items: list[MonthlyPreviewItemResponse]
-    total_to_post: Decimal
-    total_already_posted: Decimal
-    events: list[AccountingEventResponse]
-
-
-class PostMonthlyRequest(BaseModel):
-    year: int = Field(ge=2000, le=2100)
-    month: int = Field(ge=1, le=12)
-    asset_ids: list[int] | None = Field(default=None, max_length=500)
-
-
-class MonthlyPostResponse(BaseModel):
-    company_id: int
-    year: int
-    month: int
-    already_posted: bool
-    voucher_id: int
-    voucher_no: str
-    voucher_date: date
-    total: Decimal
-    events: list[AccountingEventResponse]
-
-
-class ReverseMonthlyRequest(BaseModel):
-    reason: str | None = Field(default=None, max_length=1000)
-
-
-class MonthlyReversalResponse(BaseModel):
-    company_id: int
-    reversal: PostedVoucherResponse
-    events: list[AccountingEventResponse]
-
-
-class WritedownRequest(BaseModel):
-    event_date: date
-    amount: Decimal = Field(gt=0)
-    reason: str = Field(min_length=1, max_length=1000)
-
-
-class ReverseWritedownRequest(BaseModel):
-    reason: str = Field(min_length=1, max_length=1000)
-
-
-class WritedownReversalResponse(BaseModel):
-    company_id: int
-    reversal: PostedVoucherResponse
-    event: AccountingEventResponse
-
-
-class AssetTemporaryDifferenceResponse(BaseModel):
-    asset_id: int | None
-    description: str
-    saldogruppe: str
-    saldo_key: str
-    account_number: str | None
-    accounting_method: str
-    accounting_value: Decimal
-    tax_value: Decimal
-    temporary_difference: Decimal
-    accounting_depreciation_year: Decimal
-    tax_depreciation_year: Decimal
-    writedowns_year: Decimal
-    cumulative_writedowns: Decimal
-
-
-class TemporaryDifferencesResponse(BaseModel):
-    company_id: int
-    year: int
-    tax_posted: bool
-    items: list[AssetTemporaryDifferenceResponse]
-    total_accounting_value: Decimal
-    total_tax_value: Decimal
-    total_temporary_difference: Decimal
-    total_accounting_depreciation_year: Decimal
-    total_tax_depreciation_year: Decimal
-    total_writedowns_year: Decimal
-    deferred_tax_rate: Decimal
-    estimated_deferred_tax: Decimal
-    writedowns: list[AccountingEventResponse]
-
-
-@router.get("/companies/{company_id}/anlegg/regnskapsmessig/forhandsvis", openapi_extra=KEY_READ)
-async def preview_monthly_depreciation(
-    year: _Year,
-    month: _Month,
-    context: CurrentCompany,
-    db: DbSession,
-) -> MonthlyPreviewResponse:
-    """Preview monthly straight-line accounting depreciation for ``year`` and ``month``.
-
-    Calculates exact decimal monthly depreciation for every asset configured
-    with ``accounting_depreciation_method="linear_monthly"`` that is active in
-    ``(year, month)``, accounting for grants, ``residual_value``, prior monthly
-    depreciation, and impairment write-downs. Assets already posted for this
-    month are flagged with ``already_posted=true``. Posts nothing. Needs
-    ``ledger:read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    preview = await regnskapsmessig.preview_monthly(
-        db, company=context.company, year=year, month=month
-    )
-    return MonthlyPreviewResponse(
-        company_id=preview.company_id,
-        year=preview.year,
-        month=preview.month,
-        voucher_date=preview.voucher_date,
-        items=[
-            MonthlyPreviewItemResponse(
-                asset_id=item.asset_id,
-                description=item.description,
-                saldogruppe=item.saldogruppe,
-                account_number=item.account_number,
-                expense_account_number=item.expense_account_number,
-                useful_life_months=item.useful_life_months,
-                remaining_months=item.remaining_months,
-                residual_value=item.residual_value,
-                carrying_value_before=item.carrying_value_before,
-                amount=item.amount,
-                carrying_value_after=item.carrying_value_after,
-                already_posted=item.already_posted,
-                posted_event_id=item.posted_event_id,
-                posted_voucher_no=item.posted_voucher_no,
-            )
-            for item in preview.items
-        ],
-        total_to_post=preview.total_to_post,
-        total_already_posted=preview.total_already_posted,
-        events=[_event_response(context.company.id, ev) for ev in preview.events],
-    )
-
-
-@router.post(
-    "/companies/{company_id}/anlegg/regnskapsmessig/for",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("føre månedlig regnskapsmessig avskrivning"),
-)
-async def post_monthly_depreciation(
-    payload: PostMonthlyRequest,
-    context: CurrentCompany,
-    db: DbSession,
-    user: CurrentUser,
-) -> MonthlyPostResponse:
-    """Post balanced monthly straight-line accounting depreciation in journal ``AVSKR``.
-
-    Debits the asset group's depreciation expense account (``6000``/``6010``/
-    ``6015``/``6020``, auto-created on demand) and credits each asset's balance
-    sheet account on the last calendar day of ``(year, month)``. Idempotent
-    against double-booking: calling again when all eligible assets are already
-    posted for the month returns the existing standing events with
-    ``already_posted=true`` and creates no duplicate voucher.
-
-    Tax ``saldogruppe`` figures are left untouched so accounting-vs-tax
-    differences surface cleanly in ``GET .../anlegg/forskjeller``. Refuses
-    locked periods (409 ``period_locked``), closed years (409
-    ``closed_financial_year``), months with nothing to post (409
-    ``no_depreciation``), and foreign asset ids (404
-    ``fixed_asset_not_found``). Needs ``ledger:write`` and the ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    result = await regnskapsmessig.post_monthly(
-        db,
-        company=context.company,
-        year=payload.year,
-        month=payload.month,
-        asset_ids=payload.asset_ids,
-        created_by_user_id=user.id,
-    )
-    return MonthlyPostResponse(
-        company_id=result.company_id,
-        year=result.year,
-        month=result.month,
-        already_posted=result.already_posted,
-        voucher_id=result.voucher_id,
-        voucher_no=result.voucher_no,
-        voucher_date=result.voucher_date,
-        total=result.total,
-        events=[_event_response(context.company.id, ev) for ev in result.events],
-    )
-
-
-@router.post(
-    "/companies/{company_id}/anlegg/regnskapsmessig/{event_id}/reverser",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("reversere månedlig regnskapsmessig avskrivning"),
-)
-async def reverse_monthly_depreciation(
-    event_id: int,
-    context: CurrentCompany,
-    db: DbSession,
-    user: CurrentUser,
-    payload: ReverseMonthlyRequest | None = None,
-) -> MonthlyReversalResponse:
-    """Reverse a posted monthly straight-line accounting depreciation voucher.
-
-    Posts an immutable reversal voucher in journal ``AVSKR`` via
-    ``build_reversal`` and marks every event on that voucher as reversed so the
-    month can be re-posted if needed. Refuses locked periods (409
-    ``period_locked``), closed years (409 ``register_year_closed``), already
-    reversed events (409 ``already_reversed``), and ids outside this company
-    (404 ``accounting_event_not_found``). Needs ``ledger:write`` and ``post``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    body = payload or ReverseMonthlyRequest()
-    reversal, events = await regnskapsmessig.reverse_monthly(
-        db,
-        company=context.company,
-        event_id=event_id,
-        reason=body.reason,
-        created_by_user_id=user.id,
-    )
-    return MonthlyReversalResponse(
-        company_id=context.company.id,
-        reversal=_posted(context.company.id, reversal),
-        events=[_event_response(context.company.id, ev) for ev in events],
-    )
-
-
-@router.get("/companies/{company_id}/anlegg/forskjeller", openapi_extra=KEY_READ)
-async def get_temporary_differences(
-    year: _Year,
-    context: CurrentCompany,
-    db: DbSession,
-) -> TemporaryDifferencesResponse:
-    """Compare accounting carrying values against tax saldo values for ``year``.
-
-    Purely derived from ``saldo.specification`` and posted accounting
-    depreciation and write-down events so figures never drift. Returns per-asset
-    and total ``accounting_value`` (regnskapsmessig verdi), ``tax_value``
-    (skattemessig verdi), ``temporary_difference`` (``accounting_value -
-    tax_value``: positive = taxable temporary difference / deferred tax
-    liability basis, negative = deductible temporary difference / deferred tax
-    asset basis), annual accounting vs. tax depreciation, annual write-downs,
-    and an estimated deferred tax figure at 22 %. Needs ``ledger:read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    report = await regnskapsmessig.temporary_differences(db, company=context.company, year=year)
-    return TemporaryDifferencesResponse(
-        company_id=report.company_id,
-        year=report.year,
-        tax_posted=report.tax_posted,
-        items=[
-            AssetTemporaryDifferenceResponse(
-                asset_id=item.asset_id,
-                description=item.description,
-                saldogruppe=item.saldogruppe,
-                saldo_key=item.saldo_key,
-                account_number=item.account_number,
-                accounting_method=item.accounting_method,
-                accounting_value=item.accounting_value,
-                tax_value=item.tax_value,
-                temporary_difference=item.temporary_difference,
-                accounting_depreciation_year=item.accounting_depreciation_year,
-                tax_depreciation_year=item.tax_depreciation_year,
-                writedowns_year=item.writedowns_year,
-                cumulative_writedowns=item.cumulative_writedowns,
-            )
-            for item in report.items
-        ],
-        total_accounting_value=report.total_accounting_value,
-        total_tax_value=report.total_tax_value,
-        total_temporary_difference=report.total_temporary_difference,
-        total_accounting_depreciation_year=report.total_accounting_depreciation_year,
-        total_tax_depreciation_year=report.total_tax_depreciation_year,
-        total_writedowns_year=report.total_writedowns_year,
-        deferred_tax_rate=report.deferred_tax_rate,
-        estimated_deferred_tax=report.estimated_deferred_tax,
-        writedowns=[_event_response(context.company.id, ev) for ev in report.writedowns],
-    )
-
-
-@router.post(
-    "/companies/{company_id}/anlegg/{asset_id}/nedskrivning",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("føre nedskrivning på anleggsmiddel"),
-)
-async def post_asset_writedown(
-    asset_id: int,
-    payload: WritedownRequest,
-    context: CurrentCompany,
-    db: DbSession,
-    user: CurrentUser,
-) -> AccountingEventResponse:
-    """Post an impairment write-down (nedskrivning, regnskapsloven § 5-3) on one asset.
-
-    Auto-creates expense account ``6050`` («Nedskrivning av varige driftsmidler
-    og immaterielle eiendeler») on demand if missing from the chart, posts an
-    immutable balanced voucher in journal ``AVSKR`` (debit ``6050``, credit the
-    asset's balance sheet account), and records the event with its mandatory
-    written ``reason``. Leaves tax ``saldogruppe`` figures untouched per
-    Norwegian tax law so the write-down surfaces as a negative temporary
-    difference in ``GET .../anlegg/forskjeller``.
-
-    Refuses empty reasons, non-positive amounts, amounts exceeding current
-    accounting carrying value (cannot write below 0.00), or dates before
-    acquisition / after disposal (422 ``invalid_fixed_asset``), locked periods
-    (409 ``period_locked``), closed years (409 ``closed_financial_year``), and
-    asset ids outside this company (404 ``fixed_asset_not_found``). Needs
-    ``ledger:write`` and the ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    event = await regnskapsmessig.post_writedown(
-        db,
-        company=context.company,
-        asset_id=asset_id,
-        event_date=payload.event_date,
-        amount=payload.amount,
-        reason=payload.reason,
-        created_by_user_id=user.id,
-    )
-    return _event_response(context.company.id, event)
-
-
-@router.post(
-    "/companies/{company_id}/anlegg/{asset_id}/nedskrivning/{event_id}/reverser",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("reversere nedskrivning på anleggsmiddel"),
-)
-async def reverse_asset_writedown(
-    asset_id: int,
-    event_id: int,
-    payload: ReverseWritedownRequest,
-    context: CurrentCompany,
-    db: DbSession,
-    user: CurrentUser,
-) -> WritedownReversalResponse:
-    """Reverse a posted impairment write-down on ``asset_id`` with a written reason.
-
-    Posts an immutable reversal voucher in journal ``AVSKR`` via
-    ``build_reversal`` and restores the asset's accounting carrying value.
-    Refuses empty reasons (422 ``invalid_fixed_asset``), already reversed
-    write-downs (409 ``already_reversed``), locked periods (409
-    ``period_locked``), closed years (409 ``register_year_closed``), and asset
-    or event ids outside this company (404 ``fixed_asset_not_found``,
-    ``accounting_event_not_found``). Needs ``ledger:write`` and ``post``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    reversal, event = await regnskapsmessig.reverse_writedown(
-        db,
-        company=context.company,
-        asset_id=asset_id,
-        event_id=event_id,
-        reason=payload.reason,
-        created_by_user_id=user.id,
-    )
-    return WritedownReversalResponse(
-        company_id=context.company.id,
-        reversal=_posted(context.company.id, reversal),
-        event=_event_response(context.company.id, event),
-    )
+router.include_router(_regnskapsmessig_router)

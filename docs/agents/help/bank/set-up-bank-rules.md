@@ -23,7 +23,7 @@ all suggested lines together with «Bokfør alle forslag»).
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» to add, edit or apply rules.
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to add, edit or apply rules.
   A «Leser» can see existing rules and proposals but cannot change or book
   them.
 - A bank statement imported on «Bankavstemming» (`https://myntos.no/bank/`).
@@ -75,7 +75,7 @@ all suggested lines together with «Bokfør alle forslag»).
 | «en bankregel for leverandørgjeld (2400) må ha en valgt leverandør» (or `1500` customer) | Rules targeting subledger control accounts `1500` or `2400` require a fixed customer or supplier | Choose the customer or supplier under «Motpart (valgfritt)» |
 | «Fyll inn minst tekstfilter eller motpart, så regelen ikke treffer alle linjer.» | Neither «Tekst inneholder» nor «Motpart inneholder» was filled in | Add a text or counterparty keyword that identifies the payment |
 | «Kategorien går motsatt vei av retningen på regelen.» | The chosen category is an income type on an outgoing rule, or vice versa | Match «Retning» and «Kategori» |
-| «Måneden er låst» when pressing «Bokfør forslag» | The bank line's booking date falls in a locked accounting period | Unlock the period under «Perioder og logg» first if you need to post there |
+| «Måneden er låst» when pressing «Bokfør forslag» | The bank line's booking date falls in a locked accounting period | Unlock the period under «Periodelås og hendelseslogg» first if you need to post there |
 
 ## Good to know
 

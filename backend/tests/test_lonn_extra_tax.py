@@ -316,7 +316,7 @@ def test_standing_extra_tax_crud_validation_and_skattekort_refresh_preservation(
                 json={
                     "arbeidsgiver": [
                         {
-                            "arbeidsgiveridentifikator": {"organisasjonsnummer": "910000101"},
+                            "arbeidsgiveridentifikator": {"organisasjonsnummer": "910000012"},
                             "arbeidstaker": [
                                 {
                                     "arbeidstakeridentifikator": TENOR_FNR_1,

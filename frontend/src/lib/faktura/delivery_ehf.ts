@@ -10,6 +10,7 @@ import {
   type EhfSending,
   type Faktura,
 } from '../api';
+import { refreshFailedNotice, refreshSafely } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { activateCompanyEhf, startConfirmAndActivateEhf } from '../ehf-setup';
 import { isoDate } from '../format';
@@ -158,9 +159,12 @@ export async function transmit(ctx: FakturaContext,
 
 /** Send the document on the done card, and redraw it as the backend now lists it. */
 export async function sendFromDone(ctx: FakturaContext, item: Faktura, ask: boolean): Promise<void> {
-  el<HTMLButtonElement>('#done-send').disabled = true;
+  const sendBtn = el<HTMLButtonElement>('#done-send');
+  if (ask && sendBtn.disabled) return;
+  sendBtn.disabled = true;
   const status = el('#done-status');
   const sent = ask ? await sendEhf(ctx, item, status) : await transmit(ctx, item, status);
+  if (ctx.state.shown?.id !== item.id) return;
   // Also covers a send another tab got in first; the button comes back only
   // if there is still something to send.
   ctx.state.shown = ctx.state.documents.find((listed) => listed.id === item.id) ?? {
@@ -211,26 +215,44 @@ export async function refreshPending(ctx: FakturaContext): Promise<void> {
   }
 }
 
+const issuingInFlight = new WeakSet<FakturaContext>();
+
 // No confirm(): the review *is* the confirmation, and it says more than a
 // dialog could, including where an EHF goes. What is left is to do it.
 export function issue(ctx: FakturaContext, send: boolean): void {
   const draft = ctx.state.editing;
-  if (draft === null) return;
+  if (draft === null || issuingInFlight.has(ctx)) return;
+  issuingInFlight.add(ctx);
   const how = ctx.state.reviewDelivery;
   ctx.dom.issueButton.disabled = true;
   ctx.dom.issueOnlyButton.disabled = true;
   setStatus(el('#review-status'), t('Utsteder …', 'Issuing …'), 'ok');
   void issueFaktura(ctx.state.company.id, draft.id)
     .then(async (issued) => {
+      issuingInFlight.delete(ctx);
       setStatus(el('#review-status'), '');
-      await ctx.actions.refresh();
+      const refreshed = await refreshSafely(() => ctx.actions.refresh());
       // Cleared, then the preview refreshed, then the result shown, in that
       // order. The issue moved the series on, so the preview has to be asked
       // again; and resetForm() resets state while renderDone() shows the result.
       ctx.actions.resetForm();
-      await Promise.all([ctx.actions.refreshKidPreview(), ctx.actions.refreshNumberSeries()]);
+      await refreshSafely(() =>
+        Promise.all([ctx.actions.refreshKidPreview(), ctx.actions.refreshNumberSeries()]),
+      );
       ctx.actions.activateTab('ny');
       ctx.actions.renderDone(issued, how, send);
+      if (!refreshed) {
+        setStatus(
+          ctx.dom.pageStatus,
+          refreshFailedNotice(
+            t(
+              `Faktura ${issued.document_number ?? ''} er utstedt.`,
+              `Invoice ${issued.document_number ?? ''} has been issued.`,
+            ),
+          ),
+          'ok',
+        );
+      }
       // A second request, after the issue has committed: issuing and booking
       // is one transaction in our database, and handing a file to an access
       // point abroad cannot be part of it. An invoice that could not be sent
@@ -238,6 +260,8 @@ export function issue(ctx: FakturaContext, send: boolean): void {
       if (send) await sendFromDone(ctx, issued, false);
     })
     .catch(async (error: unknown) => {
+      issuingInFlight.delete(ctx);
+      if (ctx.state.editing?.id !== draft.id) return;
       setStatus(
         el('#review-status'),
         error instanceof ApiError
@@ -249,7 +273,9 @@ export function issue(ctx: FakturaContext, send: boolean): void {
       // Re-read the checks so what is listed matches what the backend just
       // refused on, rather than what it said a moment earlier.
       try {
-        ctx.actions.renderReview(draft, await checkFaktura(ctx.state.company.id, draft.id));
+        const freshViolations = await checkFaktura(ctx.state.company.id, draft.id);
+        if (ctx.state.editing?.id !== draft.id) return;
+        ctx.actions.renderReview(draft, freshViolations);
       } catch {
         // The refusal above is the message that matters; a second failure
         // here would only replace it with a less useful one.
@@ -264,6 +290,7 @@ export async function activateEhfInline(ctx: FakturaContext,
   confirmFirst: boolean,
   onActivated: (message: string) => Promise<void>,
 ): Promise<void> {
+  if (button.disabled) return;
   button.disabled = true;
   setStatus(
     status,
@@ -357,6 +384,7 @@ export function bindDeliveryEhfEvents(ctx: FakturaContext): void {
       true,
       async (message) => {
         const freshViolations = await checkFaktura(ctx.state.company.id, draft.id);
+        if (ctx.state.editing?.id !== draft.id) return;
         ctx.actions.renderReview(draft, freshViolations);
         setStatus(el('#review-status'), message, 'ok');
       },
@@ -374,6 +402,7 @@ export function bindDeliveryEhfEvents(ctx: FakturaContext): void {
       false,
       async (message) => {
         const freshViolations = await checkFaktura(ctx.state.company.id, draft.id);
+        if (ctx.state.editing?.id !== draft.id) return;
         ctx.actions.renderReview(draft, freshViolations);
         setStatus(el('#review-status'), message, 'ok');
       },

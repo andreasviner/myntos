@@ -47,9 +47,9 @@ On the company page under «Tilkoblinger» -> «E-faktura» (`/organisasjon/#efa
 ## Steps: enable sending
 
 1. Open the company page: click the company's name at the top right and
-   choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
-   The link «Sett opp e-faktura under Selskap» in the yellow notice at the top
-   of the «Faktura» page leads straight to the card.
+   choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`),
+   or go straight to `https://myntos.no/organisasjon/#efaktura`. (You can also
+   activate EHF directly from the setup prompt on «Faktura» or «Innboks».)
 2. Open the «Tilkoblinger» tab and find the card «E-faktura».
 3. If it says «For å sende eller motta EHF må selskapet først bekreftes med
    ID-porten …», press «Bekreft eierskapet» and confirm the company first, then
@@ -76,7 +76,7 @@ On the company page under «Tilkoblinger» -> «E-faktura» (`/organisasjon/#efa
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «E-faktura» card | This Myntos has no access point configured | Invoices are sent as PDF |
-| «Bare eiere og administratorer kan registrere selskapet for e-faktura eller endre mottak.» | Their role is «Leser» or «Medlem» | Ask an «Administrator» or «Eier» |
+| «Bare eiere og administratorer kan registrere selskapet for e-faktura eller endre mottak.» | Their role is not «Administrator» or «Eier» (for example «Leser», «Revisor», «Medlem» or «Regnskapsfører») | Ask an «Administrator» or «Eier» |
 | «tilgangspunktet trenger selskapets forretningsadresse. Hent opplysningene fra Enhetsregisteret på nytt under Selskap» | Myntos has no business address for the company | [Fetch the company from Enhetsregisteret again](https://myntos.no/llms/help/company-and-access/fetch-from-enhetsregisteret-again.md), then try again |
 | «organisasjonsnummeret er allerede registrert for mottak av e-faktura hos et annet tilgangspunkt …» | Another accounting system still holds the company's Peppol/ELMA registration | Turn off EHF receiving in the previous program (or ask their support to remove the company from ELMA), wait a few minutes to a couple of hours (rarely up to 24 hours for ELMA/DNS updates), then press «Slå på mottak av e-faktura» again |
 | «dette organisasjonsnummeret tar allerede imot e-faktura i et annet regnskap i Myntos …» | Another set of books in Myntos already receives EHF for the same orgnr | Turn off receiving on that company first |

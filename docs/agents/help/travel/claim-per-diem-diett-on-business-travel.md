@@ -18,7 +18,7 @@ Employees (including working owners of an AS) on business trips away from home c
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - **Important for ENK:** sole proprietors (enkeltpersonforetak) cannot claim flat-rate diett or nattillegg under skatteloven § 6-1. Myntos hides those line types for ENK; record actual hotel and meal receipts as «Utlegg» instead.
 
 ## Steps

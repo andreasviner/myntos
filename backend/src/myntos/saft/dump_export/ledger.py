@@ -7,21 +7,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
-
-from myntos.domain.bilag.models import Attachment, VoucherExplanation
 from myntos.domain.bilag.service import sanitise_filename
+from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
-    Account,
-    Company,
     DimensionType,
     FinancialYear,
-    Journal,
     Transaction,
-    TransactionLine,
-    TransactionLineAnalysis,
 )
 from myntos.saft.dump_export.common import (
     _PARTY_TYPE_TO_PORTABLE,
@@ -35,6 +26,7 @@ from myntos.saft.dump_export.common import (
     _load_or_missing,
     _rate_str,
 )
+from myntos.saft.dump_export.snapshot import DumpSnapshot
 from myntos.storage.base import DocumentStorage
 
 
@@ -49,69 +41,22 @@ class _LedgerExportResult:
 
 
 async def _export_vouchers_and_reports(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
-    company: Company,
-    year: int | None,
-    accounts: list[Account],
+    snapshot: DumpSnapshot,
     accounts_json: list[dict[str, Any]],
-    dim_types: list[DimensionType],
     party_key_by_id: dict[int, str],
 ) -> _LedgerExportResult:
     """Export all posted vouchers, bilag attachments/explanations, and per-year CSV reports."""
-    tx_query = (
-        select(Transaction)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .options(
-            selectinload(Transaction.journal),
-            selectinload(Transaction.lines).selectinload(TransactionLine.account),
-            selectinload(Transaction.lines).selectinload(TransactionLine.party),
-            selectinload(Transaction.lines).selectinload(TransactionLine.tax_code),
-            selectinload(Transaction.lines)
-            .selectinload(TransactionLine.analysis)
-            .selectinload(TransactionLineAnalysis.dimension_value),
-        )
-        .where(
-            Journal.company_id == company.id,
-            Transaction.posted_at.is_not(None),
-        )
-    )
-    if year is not None:
-        tx_query = tx_query.where(Transaction.financial_year == year)
-    transactions = list(
-        await db.scalars(
-            tx_query.order_by(
-                Transaction.financial_year,
-                Transaction.gl_posting_date,
-                Transaction.id,
-            )
-        )
-    )
+    transactions = snapshot.transactions
+    dim_type_by_id: dict[int, DimensionType] = {dt.id: dt for dt in snapshot.dim_types}
 
-    dim_type_by_id: dict[int, DimensionType] = {dt.id: dt for dt in dim_types}
-
-    # Load bilag attachments & explanations scoped to company_id
-    att_rows = list(
-        await db.scalars(
-            select(Attachment)
-            .where(Attachment.company_id == company.id, Attachment.removed_at.is_(None))
-            .order_by(Attachment.transaction_pk, Attachment.id)
-        )
-    )
-    atts_by_tx: dict[int, list[Attachment]] = {}
-    for att in att_rows:
+    atts_by_tx: dict[int, list[Any]] = {}
+    for att in snapshot.att_rows:
         atts_by_tx.setdefault(att.transaction_pk, []).append(att)
 
-    expl_rows = list(
-        await db.scalars(
-            select(VoucherExplanation)
-            .where(VoucherExplanation.company_id == company.id)
-            .order_by(VoucherExplanation.transaction_pk, VoucherExplanation.id)
-        )
-    )
-    expl_by_tx: dict[int, str] = {e.transaction_pk: e.text for e in expl_rows}
+    expl_by_tx: dict[int, str] = {e.transaction_pk: e.text for e in snapshot.expl_rows}
 
     reversed_pks: set[int] = {
         tx.reverses_transaction_pk for tx in transactions if tx.reverses_transaction_pk is not None
@@ -274,29 +219,9 @@ async def _export_vouchers_and_reports(
             "\n".join([heading, "=" * len(heading), "", *explanation_lines]).encode("utf-8"),
         )
 
-    # Financial years & per-year human-readable CSV reports
-    fy_rows = list(
-        await db.scalars(
-            select(FinancialYear)
-            .where(FinancialYear.company_id == company.id)
-            .order_by(FinancialYear.year)
-        )
-    )
-    fy_by_year = {fy.year: fy for fy in fy_rows}
-    years_set = set(vouchers_by_year.keys())
-    if year is not None:
-        years_set.add(year)
-    elif not years_set and fy_rows:
-        years_set.update(fy.year for fy in fy_rows)
-    fiscal_years = sorted(years_set)
-
-    # Opening balances per account per year for Saldobalanse CSV
-    ob_by_year_acc: dict[tuple[int, str], Decimal] = {}
-    for acc in accounts:
-        for ob in acc.opening_balances:
-            ob_by_year_acc[(ob.financial_year, acc.account_number)] = (
-                ob.opening_debit - ob.opening_credit
-            )
+    fiscal_years = snapshot.fiscal_years
+    fy_by_year = snapshot.fy_by_year
+    derived_ob = snapshot.openings.account_by_year
 
     for fy in fiscal_years:
         fy_txs = vouchers_by_year.get(fy, [])
@@ -304,23 +229,21 @@ async def _export_vouchers_and_reports(
         acc_meta: dict[str, tuple[str, str]] = {
             a["number"]: (a["name"], a["account_type"]) for a in accounts_json
         }
-        for a in accounts_json:
-            ib_val = ob_by_year_acc.get((fy, a["number"]), ZERO)
-            if ib_val != ZERO:
-                acc_totals[a["number"]] = [ib_val, ZERO, ZERO]
+        for (ob_fy, anum), ib_val in derived_ob.items():
+            if ob_fy == fy and ib_val != ZERO:
+                acc_totals[anum] = [ib_val, ZERO, ZERO]
 
         journal_rows: list[list[Any]] = []
         hovedbok_rows: list[list[Any]] = []
         for tx in fy_txs:
-            is_ib = tx.journal.journal_id == "IB"
+            is_ib = tx.journal.journal_id == OPENING_JOURNAL_ID
             for ln in sorted(tx.lines, key=lambda item: (item.id, item.record_id)):
                 anum = ln.account.account_number
                 if anum not in acc_totals:
                     acc_totals[anum] = [ZERO, ZERO, ZERO]
-                if is_ib:
-                    if ob_by_year_acc.get((fy, anum), ZERO) == ZERO:
-                        acc_totals[anum][0] += ln.debit - ln.credit
-                else:
+                if not is_ib:
+                    # Opening vouchers are already captured in derived_ob (IB column)
+                    # and must not be counted again as period movement.
                     acc_totals[anum][1] += ln.debit
                     acc_totals[anum][2] += ln.credit
                 vat_s = ln.tax_code.standard_tax_code if ln.tax_code else ""

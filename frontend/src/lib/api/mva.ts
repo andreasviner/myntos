@@ -517,32 +517,52 @@ export const fetchMvaFeedback = (companyId: number, filingId: number): Promise<M
     method: 'POST',
   });
 
-export const mvaPeriodXmlUrl = (
+export const mvaPeriodXmlPath = (
   companyId: number,
   year: number,
   termin: number,
   naering?: string | null,
 ): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/mva/termin/xml?aar=${year}&termin=${termin}${naeringQuery(naering)}`;
+  `/api/v1/companies/${companyId}/mva/termin/xml?aar=${year}&termin=${termin}${naeringQuery(naering)}`;
+
+export const downloadMvaPeriodXml = (
+  companyId: number,
+  year: number,
+  termin: number,
+  naering?: string | null,
+): Promise<Blob> => requestBlob(mvaPeriodXmlPath(companyId, year, termin, naering), { cache: 'no-store' });
+
+export const mvaPeriodXmlUrl = (
+  companyId: number,
+  year: number,
+  termin: number,
+  naering?: string | null,
+): string => `${API_BASE_URL}${mvaPeriodXmlPath(companyId, year, termin, naering)}`;
+
+export const mvaFiledXmlPath = (companyId: number, filingId: number): string =>
+  `/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/melding.xml`;
+
+export const downloadMvaFiledXml = (companyId: number, filingId: number): Promise<Blob> =>
+  requestBlob(mvaFiledXmlPath(companyId, filingId), { cache: 'no-store' });
 
 export const mvaFiledXmlUrl = (companyId: number, filingId: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/melding.xml`;
+  `${API_BASE_URL}${mvaFiledXmlPath(companyId, filingId)}`;
 
 /** One filing, with `unpaid` and `paid_by` answered. 404 `filing_not_found` for another company's. */
 export const getMvaFiling = (companyId: number, filingId: number): Promise<MvaFiling> =>
   request<MvaFiling>(`/api/v1/companies/${companyId}/mva/innsendinger/${filingId}`);
 
+export const mvaDocumentPath = (companyId: number, filingId: number, dataType: string): string =>
+  `/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/dokument?type=${encodeURIComponent(dataType)}`;
+
 export const mvaDocumentUrl = (companyId: number, filingId: number, dataType: string): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/dokument?type=${encodeURIComponent(dataType)}`;
+  `${API_BASE_URL}${mvaDocumentPath(companyId, filingId, dataType)}`;
 
 export const downloadMvaDocument = (
   companyId: number,
   filingId: number,
   dataType: string,
-): Promise<Blob> =>
-  requestBlob(
-    `/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/dokument?type=${encodeURIComponent(dataType)}`,
-  );
+): Promise<Blob> => requestBlob(mvaDocumentPath(companyId, filingId, dataType), { cache: 'no-store' });
 
 export interface MvaRegisterStatus {
   company_id: number;

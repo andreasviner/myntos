@@ -398,16 +398,26 @@ export function createLiveThinkingBlock(
     },
   });
 
+  let abortBound = false;
   const onAbort = (): void => {
+    abortBound = false;
     ticker.stop();
   };
-  if (options.signal) {
+  const bindAbort = (): void => {
+    if (!options.signal || abortBound) return;
     if (options.signal.aborted) {
       ticker.stop();
-    } else {
-      options.signal.addEventListener('abort', onAbort, { once: true });
+      return;
     }
-  }
+    options.signal.addEventListener('abort', onAbort, { once: true });
+    abortBound = true;
+  };
+  const unbindAbort = (): void => {
+    if (!options.signal || !abortBound) return;
+    options.signal.removeEventListener('abort', onAbort);
+    abortBound = false;
+  };
+  bindAbort();
 
   function syncActiveStepCopy(): void {
     details.dataset.phase = phase;
@@ -460,7 +470,9 @@ export function createLiveThinkingBlock(
     }
   }
 
-  if (phase === 'tenker') {
+  if (options.signal?.aborted) {
+    labelEl.textContent = thinkingPhaseLabel(phase, activeDetail);
+  } else if (phase === 'tenker') {
     ticker.start();
   } else {
     ticker.handlePhase(phase);
@@ -504,6 +516,7 @@ export function createLiveThinkingBlock(
       detail?: string | null,
       skills?: readonly string[],
     ): void {
+      if (options.signal?.aborted) return;
       if (finished) {
         finished = false;
         details.dataset.active = 'true';
@@ -511,6 +524,7 @@ export function createLiveThinkingBlock(
         if (progressBar) show(progressBar, true);
         show(details, true);
       }
+      bindAbort();
       const nextPhase = normalizePhase(rawPhase);
       phase = nextPhase;
       activeDetail = detail?.trim() ? detail.trim() : null;
@@ -551,7 +565,7 @@ export function createLiveThinkingBlock(
       const hasThinking = trimmed !== '';
       const steps = ticker.steps;
       ticker.stop();
-      options.signal?.removeEventListener('abort', onAbort);
+      unbindAbort();
       if (!finished) {
         finished = true;
         finalLabel = thinkingFinishedLabel(Math.max(0, now() - startedAt));
@@ -601,7 +615,7 @@ export function createLiveThinkingBlock(
 
     stop(): void {
       ticker.stop();
-      options.signal?.removeEventListener('abort', onAbort);
+      unbindAbort();
     },
 
     isOpen(): boolean {

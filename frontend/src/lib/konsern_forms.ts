@@ -8,6 +8,7 @@
 
 import type { GroupMemberRole } from './api_spesial';
 import { el } from './dom';
+import { t } from './i18n';
 import { parseFormDecimalField, parseOptionalFormDecimalField } from './number_parse';
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -21,6 +22,12 @@ export function parseKonsernMemberDraft(input: {
   role: GroupMemberRole;
   ownership_percent: string;
 }> {
+  if (!Number.isInteger(input.memberCompanyId) || input.memberCompanyId <= 0) {
+    return {
+      ok: false,
+      error: t('Velg et selskap å legge til i konsernet.', 'Select a company to add to the group.'),
+    };
+  }
   const ownership = parseFormDecimalField(input.ownershipRaw, 'eierandel (%)', 'ownership (%)', {
     decimals: 2,
     emptyAsZero: false,
@@ -125,13 +132,24 @@ export function parseSkattefunnDraft(input: {
     { decimals: 2, emptyAsZero: true, zeroValue: '0.00' },
   );
   if (!grants.ok) return grants;
+  const rawHeadcount = input.employeeCountRaw.trim();
+  const employeeCount = Number(rawHeadcount);
+  if (rawHeadcount === '' || !Number.isInteger(employeeCount) || employeeCount < 1) {
+    return {
+      ok: false,
+      error: t(
+        'Antall ansatte på prosjektet må være et heltall på minst 1.',
+        'Number of employees on the project must be an integer of at least 1.',
+      ),
+    };
+  }
   return {
     ok: true,
     value: {
       project_number: input.projectNumber.trim(),
       project_name: input.projectName.trim(),
       internal_hours: hours.value,
-      employee_count: Number(input.employeeCountRaw) || 1,
+      employee_count: employeeCount,
       internal_hourly_rate: rate.value,
       external_rd_costs: ext.value,
       other_direct_costs: other.value,

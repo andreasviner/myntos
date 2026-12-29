@@ -1,10 +1,10 @@
 """Generic OAuth 2.0 start and callback endpoints for OAuth-capable commerce adapters.
 
 Activates automatically for any provider whose optional platform client credentials
-are configured in ``.env`` (Shopify, Stripe Connect, Zettle, SumUp). Uses a
-single-use server-side :class:`~myntos.domain.koblinger.models.CommerceOAuthAttempt`
-row paired with the initiating browser's host-only flow cookie (:func:`bind_flow` /
-:func:`started_here`) and live authenticated user session + permission + 2FA check.
+are configured in ``.env``. Uses a single-use server-side
+:class:`~myntos.domain.koblinger.models.CommerceOAuthAttempt` row paired with the
+initiating browser's host-only flow cookie (:func:`bind_flow` / :func:`started_here`)
+and live authenticated user session + permission + 2FA check.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import CursorResult, select, update
 
-from myntos import ext
 from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
@@ -33,14 +32,16 @@ from myntos.api.deps import (
 from myntos.api.deps_cookies import clear_flow
 from myntos.api.v1.koblinger.schemas import OAuthStartRequest, OAuthStartResponse
 from myntos.auth import passkeys
+from myntos.auth.passkey_models import CompanySecurityPolicy
 from myntos.auth.passkeys import PasskeyError
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.auth.tokens import hash_token
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import IdentityError
-from myntos.domain.identity.models import CompanyMembership
+from myntos.domain.identity.models import CompanyMembership, User, UserSession
 from myntos.domain.koblinger import service as koblinger_service
 from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.koblinger.adapters import get_adapter
@@ -63,11 +64,15 @@ _STATE_TTL_SECONDS = 900
 
 
 def _callback_redirect_uri() -> str:
-    return f"{ext.brand().public_api_url.rstrip('/')}/api/v1/koblinger/oauth/callback"
+    from myntos.core import brand
+
+    return f"{brand.public_api_url()}/api/v1/koblinger/oauth/callback"
 
 
 def _frontend_return_url(params: dict[str, str]) -> str:
-    base = ext.brand().website_url.rstrip("/")
+    from myntos.core import brand
+
+    base = brand.public_website_url()
     return f"{base}/organisasjon/?{urlencode(params)}#tredjepart"
 
 
@@ -116,8 +121,19 @@ async def start_connector_oauth(
         config=payload.config,
     )
     clean_cfg = koblinger_service._validate_accounting_config(clean_cfg)
+    cleaned_display_name: str | None = None
+    if payload.display_name is not None and payload.display_name.strip():
+        cleaned_display_name = koblinger_service._clean_display_name(
+            payload.display_name, fallback=adapter.manifest.name
+        )
 
     state = secrets.token_urlsafe(32)
+    url = adapter.build_oauth_authorize_url(
+        settings=settings,
+        state=state,
+        redirect_uri=_callback_redirect_uri(),
+        config=clean_cfg,
+    )
     now = utc_now()
     lifetime = timedelta(seconds=_STATE_TTL_SECONDS)
     attempt = CommerceOAuthAttempt(
@@ -125,7 +141,7 @@ async def start_connector_oauth(
         user_id=user.id,
         provider=adapter.manifest.slug,
         state_hash=hash_token(state),
-        display_name=(payload.display_name or "").strip()[:120] or None,
+        display_name=cleaned_display_name,
         config_json=clean_cfg,
         created_at=now,
         expires_at=now + lifetime,
@@ -134,12 +150,6 @@ async def start_connector_oauth(
     await db.commit()
     bind_flow(response, state, lifetime)
 
-    url = adapter.build_oauth_authorize_url(
-        settings=settings,
-        state=state,
-        redirect_uri=_callback_redirect_uri(),
-        config=clean_cfg,
-    )
     return OAuthStartResponse(authorize_url=url)
 
 
@@ -160,8 +170,24 @@ async def connector_oauth_callback(
     consumption, ``organization:manage`` permission, and company 2FA policy before
     exchanging ``code`` and storing encrypted credentials. Closed to agent keys.
     """
+    # Reject HTTP Parameter Pollution (duplicate OAuth query parameters) fail-closed
+    # across every provider before reading single-value FastAPI parameters.
+    raw_codes = request.query_params.getlist("code")
+    raw_states = request.query_params.getlist("state")
+    raw_errors = request.query_params.getlist("error")
+    if len(raw_codes) > 1 or len(raw_states) > 1 or len(raw_errors) > 1:
+        logger.warning("Commerce OAuth callback rejected: duplicate OAuth query parameters")
+        return _redirect(
+            {"kobling_status": "feil"},
+            clear_state=raw_states[0] if len(raw_states) == 1 else None,
+        )
+
     if error or not code or not state:
         return _redirect({"kobling_status": "avbrutt"}, clear_state=state)
+
+    if len(code) > 4096 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in code):
+        logger.warning("Commerce OAuth callback rejected: malformed authorization code")
+        return _redirect({"kobling_status": "feil"}, clear_state=state)
 
     if not started_here(request, state):
         logger.warning(
@@ -169,9 +195,11 @@ async def connector_oauth_callback(
         )
         return _redirect({"kobling_status": "feil"}, clear_state=state)
 
-    if signed_in is None:
+    if signed_in is None or current_session is None:
         logger.warning("Commerce OAuth callback rejected: no authenticated user session")
         return _redirect({"kobling_status": "feil"}, clear_state=state)
+
+    session_id = current_session.id
 
     provider_hint = "unknown"
     try:
@@ -240,10 +268,66 @@ async def connector_oauth_callback(
                 http_client=http_client,
             )
 
+        # Re-verify user, live session, open company, permission, and 2FA policy
+        # after external HTTP I/O under canonical User -> Company FOR NO KEY UPDATE
+        # locks (with populate_existing=True so expire_on_commit=False never serves
+        # stale identity-map attributes across the OAuth token exchange).
+        live_user = await db.scalar(
+            select(User)
+            .where(
+                User.id == attempt.user_id,
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if live_user is None:
+            raise ConnectorAuthError("brukerkontoen er ikke aktiv")
+        live_session = await db.scalar(
+            select(UserSession)
+            .where(
+                UserSession.id == session_id,
+                UserSession.user_id == live_user.id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if live_session is None or not session_is_live(live_session, now=utc_now()):
+            raise ConnectorAuthError("ikke innlogget")
+        live_company = await db.scalar(
+            select(Company)
+            .where(
+                Company.id == attempt.company_id,
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        live_membership = await db.scalar(
+            select(CompanyMembership)
+            .where(
+                CompanyMembership.company_id == attempt.company_id,
+                CompanyMembership.user_id == live_user.id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if live_membership is None or live_company is None:
+            raise ConnectorAuthError("mangler tilgang til selskapet")
+        require_permission(live_membership.role, Permission.ORGANIZATION_MANAGE)
+        await db.scalar(
+            select(CompanySecurityPolicy)
+            .where(CompanySecurityPolicy.company_id == live_company.id)
+            .execution_options(populate_existing=True)
+        )
+        await passkeys.assert_company_2fa_satisfied(
+            db, live_company, live_user, session=live_session
+        )
+
         await koblinger_service.create_connection(
             db,
-            company=company,
-            user=signed_in,
+            company=live_company,
+            user=live_user,
             provider=adapter.manifest.slug,
             display_name=attempt.display_name,
             auth_mode=AuthMode.OAUTH2,

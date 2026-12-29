@@ -537,7 +537,7 @@ def _parse_dimension_ids_form(raw: str | None) -> list[int]:
         raise InvalidDimensionError("du kan velge høyst ni dimensjonsverdier")
     out: list[int] = []
     for part in parts:
-        if not part.isdigit():
+        if not (part.isascii() and part.isdigit()):
             raise InvalidDimensionError("dimension_value_ids må inneholde heltall")
         out.append(int(part))
     return out

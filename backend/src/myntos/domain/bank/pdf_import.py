@@ -16,6 +16,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal
 
+from myntos.core.clock import oslo_today
 from myntos.core.i18n import current_language
 from myntos.domain.bank import camt, csv_import
 from myntos.domain.bank.errors import InvalidBankStatementError, UnsupportedStatementCurrencyError
@@ -152,11 +153,21 @@ def verify_balances(
     """True only when both balances exist and ``opening + sum(signed) == closing`` exactly."""
     if opening is None or closing is None:
         return False
-    net = sum(
-        (e.amount if e.direction == CashFlowDirection.INN else -e.amount for e in entries),
-        start=ZERO,
-    ).quantize(_ORE)
-    return (opening + net).quantize(_ORE) == closing.quantize(_ORE)
+    if (
+        not opening.is_finite()
+        or not closing.is_finite()
+        or abs(opening.adjusted()) > 15
+        or abs(closing.adjusted()) > 15
+    ):
+        return False
+    try:
+        net = sum(
+            (e.amount if e.direction == CashFlowDirection.INN else -e.amount for e in entries),
+            start=ZERO,
+        ).quantize(_ORE)
+        return (opening + net).quantize(_ORE) == closing.quantize(_ORE)
+    except InvalidOperation:
+        return False
 
 
 def _find_account(text: str) -> str | None:
@@ -207,7 +218,7 @@ def _extract_meta(
     acct = next((f for ln in lines[:60] if _ACCT_LBL.search(ln) and (f := _find_account(ln))), None)
     acct = acct or _find_account("\n".join(lines[:40]))
     p_start = p_end = None
-    def_year, assumed = date.today().year, True
+    def_year, assumed = oslo_today().year, True
     if m := _PERIOD_RE.search(text):
         d1, d2 = csv_import._parse_date(m.group(1)), csv_import._parse_date(m.group(2))
         if d1 and d2 and d2 >= d1:
@@ -363,10 +374,10 @@ def _parse_deterministic(
     ccy = (default_currency or camt.NOK).upper()
     if cm := _CCY_RE.search(text[:3000]):
         ccy = cm.group(1).upper()
-        if ccy not in camt.SUPPORTED_STATEMENT_CURRENCIES:
-            raise UnsupportedStatementCurrencyError(
-                f"kontoutskriften er i {ccy}, som ikke er en støttet kontoutskriftsvaluta"
-            )
+    if ccy not in camt.SUPPORTED_STATEMENT_CURRENCIES:
+        raise UnsupportedStatementCurrencyError(
+            f"kontoutskriften er i {ccy}, som ikke er en støttet kontoutskriftsvaluta"
+        )
     prefer_comma = bool(re.search(r"\d,\d{2}(?!\d)", text))
     hdr, in_unbooked, skipped, prev_bal = _TableHeader(), False, 0, open_bal
     entries: list[camt.ParsedEntry] = []
@@ -463,7 +474,7 @@ def _parse_deterministic(
             "når banken har bokført dem."
         )
     dates = [e.booking_date for e in entries]
-    from_d = min([d for d in (p_start, min(dates) if dates else None) if d], default=date.today())
+    from_d = min([d for d in (p_start, min(dates) if dates else None) if d], default=oslo_today())
     to_d = max([d for d in (p_end, max(dates) if dates else None) if d], default=from_d)
     meta = (bank, acct, from_d, to_d, ccy, open_bal, close_bal, has_ver)
     return ParsedPdfStatement(
@@ -516,7 +527,7 @@ def _dec_value(val: object) -> Decimal | None:
 def _parse_ai_json(
     raw_json: str, *, bank: str, acct: str | None, ccy_fb: str, page_count: int
 ) -> ParsedPdfStatement | None:
-    cleaned = raw_json.strip()
+    cleaned = raw_json.replace("\x00", "").strip()
     if fence := re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL):
         cleaned = fence.group(1)
     try:
@@ -526,7 +537,7 @@ def _parse_ai_json(
             parse_int=Decimal,
             parse_constant=_reject_json_constant,
         )
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or not isinstance(payload.get("transactions"), list):
         return None
@@ -577,7 +588,10 @@ def _parse_ai_json(
             "og lagres derfor ikke som bekreftet sluttbeholdning."
         )
     dates = [e.booking_date for e in entries]
-    name = (str(payload.get("bank") or "").strip() or bank)[:80]
+    raw_bank = payload.get("bank")
+    name = (
+        csv_import._clean_text(raw_bank, limit=80) if isinstance(raw_bank, str) else None
+    ) or bank[:80]
     meta = (name, acct, min(dates), max(dates), ccy, open_bal, close_bal, has_ver)
     return ParsedPdfStatement(*meta, "ai_assisted", page_count, tuple(entries), 0, tuple(warns))
 
@@ -603,32 +617,33 @@ async def parse_pdf_statement(
             "PDF-filen inneholder ingen lesbar tekst (ser ut som et skannet bilde). "
             "Last ned en digital kontoutskrift som PDF, CSV eller camt.053 fra nettbanken"
         )
+    clean_text = ext.text.replace("\x00", "")
     det = _parse_deterministic(
-        ext.text, page_count=ext.page_count, default_currency=default_currency
+        clean_text, page_count=ext.page_count, default_currency=default_currency
     )
     bal_bad = (
         det.opening_balance is not None
         and det.closing_balance is not None
         and not det.has_verified_balance
     )
-    if (
-        (not det.entries or bal_bad)
-        and ai_extract_fn is not None
-        and (raw := await ai_extract_fn(ext.text[:AI_TEXT_MAX_CHARS]))
-    ):
-        ai_res = _parse_ai_json(
-            raw,
-            bank=det.detected_bank,
-            acct=det.detected_account_number,
-            ccy_fb=det.currency,
-            page_count=ext.page_count,
-        )
-        if ai_res is not None and (not det.entries or ai_res.has_verified_balance):
-            return ai_res
+    ai_attempted = False
+    if (not det.entries or bal_bad) and ai_extract_fn is not None:
+        raw = await ai_extract_fn(clean_text[:AI_TEXT_MAX_CHARS])
+        if raw:
+            ai_attempted = True
+            ai_res = _parse_ai_json(
+                raw,
+                bank=det.detected_bank,
+                acct=det.detected_account_number,
+                ccy_fb=det.currency,
+                page_count=ext.page_count,
+            )
+            if ai_res is not None and (not det.entries or ai_res.has_verified_balance):
+                return ai_res
     if not det.entries:
         tail = (
             ", heller ikke med KI-tolkning. Last ned camt.053 eller CSV fra nettbanken i stedet"
-            if ai_extract_fn is not None
+            if ai_attempted
             else ". Kontroller at filen er en digital kontoutskrift, eller last ned camt.053 "
             "eller CSV fra nettbanken"
         )

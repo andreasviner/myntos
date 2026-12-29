@@ -220,20 +220,49 @@ export function formatShares(shares: number): string {
   return new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 }).format(shares);
 }
 
-/** Format a decimal par value string with Norwegian spacing and exact decimals (2–6). */
+/** Format a decimal par value string with Norwegian spacing and exact decimals (2–6), without floats. */
 export function formatParValue(value: string): string {
   const cleaned =
     parseNorwegianAmount(value, { decimals: 6, allowThousandsDot: false }) ??
     value.trim().replace(',', '.');
-  const num = Number(cleaned);
-  if (!cleaned || Number.isNaN(num)) return `${value} kr`;
-  const fracPart = cleaned.includes('.') ? cleaned.split('.')[1].replace(/0+$/, '') : '';
-  const fracDigits = Math.min(6, Math.max(2, fracPart.length));
-  return `${new Intl.NumberFormat('nb-NO', {
-    minimumFractionDigits: fracDigits,
-    maximumFractionDigits: fracDigits,
-  }).format(num)} kr`;
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (!match) return `${value} kr`;
+  const intRaw = match[2].replace(/^0+(?=\d)/, '');
+  const fracRaw = (match[3] ?? '').replace(/0+$/, '');
+  const hasNonZero = /[1-9]/.test(intRaw) || /[1-9]/.test(fracRaw);
+  const sign = match[1] === '-' && hasNonZero ? '-' : '';
+  const intFormatted = intRaw.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  const fracDigits = Math.min(6, Math.max(2, fracRaw.length));
+  const fracFormatted = fracRaw.slice(0, fracDigits).padEnd(fracDigits, '0');
+  return `${sign}${intFormatted},${fracFormatted} kr`;
 }
+
+/** Exact BigInt round-half-up ownership percentage formatted with Norwegian decimal comma ("33,33"). */
+export function formatOwnershipPercent(shares: number, totalShares: number): string {
+  if (!Number.isFinite(shares) || !Number.isFinite(totalShares) || totalShares <= 0 || shares <= 0) {
+    return '0,00';
+  }
+  const s = BigInt(Math.trunc(shares));
+  const total = BigInt(Math.trunc(totalShares));
+  if (s <= 0n || total <= 0n) return '0,00';
+  const bps = (s * 10000n * 2n + total) / (2n * total);
+  return `${bps / 100n},${String(bps % 100n).padStart(2, '0')}`;
+}
+
+/** Exact BigInt øre equality check across decimal strings ("30000" === "30000.00"). */
+export function equalMoneyStrings(a: string | null | undefined, b: string | null | undefined): boolean {
+  const aOre = parseMoneyOre(a);
+  const bOre = parseMoneyOre(b);
+  return aOre !== null && bOre !== null && aOre === bOre;
+}
+
+/** Exact BigInt øre sum of decimal strings formatted to 2 decimals ("1234.50"). */
+export function addMoneyOre(a: bigint, raw: string | null | undefined): bigint {
+  return a + (parseMoneyOre(raw) ?? 0n);
+}
+
+/** Format BigInt øre into a canonical 2-decimal API/display string ("1234.50"). */
+export { formatOreDecimal };
 
 function normalizeCandidateName(name: string): string {
   return name
@@ -518,9 +547,12 @@ export function nextAutoFetchStep(params: {
   return { kind: 'none' };
 }
 
-function parseMoneyOre(value: string | null | undefined): bigint | null {
+function parseMoneyOre(
+  value: string | null | undefined,
+  allowThousandsDot = false,
+): bigint | null {
   if (!value) return null;
-  const cleaned = parseNorwegianAmount(value, { decimals: 6 });
+  const cleaned = parseNorwegianAmount(value, { decimals: 6, allowThousandsDot });
   if (cleaned === null) return null;
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return null;
@@ -579,7 +611,7 @@ export function allocateSharesEvenly(totalShares: number, count: number): number
  * drift), rounded half-up to 2 decimal places (`"15000.00"`).
  */
 export function computeExactLineAmount(shares: number, parValue: string): string {
-  if (!Number.isFinite(shares) || shares <= 0) return '';
+  if (!Number.isSafeInteger(shares) || shares <= 0) return '';
   const cleaned = parseNorwegianAmount(parValue, { decimals: 6, allowThousandsDot: false });
   if (cleaned === null) return '';
   const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
@@ -587,7 +619,7 @@ export function computeExactLineAmount(shares: number, parValue: string): string
   const frac = match[2] ?? '';
   const scale = BigInt(10) ** BigInt(frac.length);
   const parScaled = BigInt(match[1]) * scale + BigInt(frac || '0');
-  const numerator = BigInt(Math.trunc(shares)) * parScaled * 100n;
+  const numerator = BigInt(shares) * parScaled * 100n;
   const half = scale / 2n;
   const ore = (numerator + half) / scale;
   return formatOreDecimal(ore);
@@ -601,9 +633,10 @@ export function computeExactLineAmount(shares: number, parValue: string): string
 export function allocateProportionalMoney(
   totalAmount: string,
   weights: readonly number[],
+  options?: { allowThousandsDot?: boolean },
 ): string[] {
   if (weights.length === 0) return [];
-  const totalOre = parseMoneyOre(totalAmount);
+  const totalOre = parseMoneyOre(totalAmount, options?.allowThousandsDot ?? true);
   if (totalOre === null || totalOre <= 0n) return weights.map(() => '0.00');
   const safeWeights = weights.map((w) => (Number.isFinite(w) && w > 0 ? BigInt(Math.trunc(w)) : 0n));
   const weightSum = safeWeights.reduce((acc, w) => acc + w, 0n);

@@ -56,6 +56,7 @@ export interface ReminderEligibility {
   as_of_date: string;
   days_overdue: number;
   inkassosats: string;
+  inkassosats_is_provisional?: boolean;
   max_legal_fee: string;
   fee_allowed: boolean;
   fee_reason: string | null;
@@ -109,6 +110,7 @@ export interface ReminderPreviewResponse {
   warnings: string[];
   allowed: boolean;
   blocking_reason: string | null;
+  inkassosats_is_provisional?: boolean;
 }
 
 export interface CreateReminderRequest extends ReminderPreviewRequest {
@@ -469,14 +471,6 @@ export const createInvoiceReminder = (
     payload,
   );
 
-/** Direct download URL for an archived reminder PDF. */
-export const reminderPdfUrl = (
-  companyId: number,
-  documentId: number,
-  reminderId: number,
-): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/purringer/${reminderId}/pdf`;
-
 /** Write off the open balance on an unpaid invoice as bad debt (tap på fordring, 7830). */
 export const writeOffInvoice = (
   companyId: number,
@@ -488,9 +482,6 @@ export const writeOffInvoice = (
     'POST',
     payload,
   );
-
-export const fakturaPdfUrl = (companyId: number, documentId: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/pdf`;
 
 export interface MergedFakturaPdfResult {
   blob: Blob;
@@ -525,6 +516,13 @@ function parseFilenameFromDisposition(header: string | null, fallback: string): 
   return plain?.[1] ? sanitizeDownloadFilename(plain[1], fallback) : fallback;
 }
 
+function parseNonNegativeHeaderInt(value: string | null): number {
+  const trimmed = value?.trim() ?? '';
+  if (!/^\d+$/.test(trimmed)) return 0;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
 /**
  * Download an invoice PDF merged on demand with its visual extra attachments,
  * reading optional merge/skip counter headers when exposed by the API.
@@ -534,8 +532,20 @@ export const downloadFakturaMergedPdf = async (
   documentId: number,
   fallbackFilename = 'faktura-med-vedlegg.pdf',
 ): Promise<MergedFakturaPdfResult> => {
-  const path = `/api/v1/companies/${companyId}/faktura/${documentId}/pdf-med-vedlegg`;
   assertActiveCompany(companyId);
+  if (
+    !Number.isSafeInteger(companyId) ||
+    companyId < 1 ||
+    !Number.isSafeInteger(documentId) ||
+    documentId < 1
+  ) {
+    throw new ApiError(
+      0,
+      t('Ugyldig forespørselsadresse.', 'Invalid request path.'),
+      'invalid_path',
+    );
+  }
+  const path = `/api/v1/companies/${companyId}/faktura/${documentId}/pdf-med-vedlegg`;
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -551,7 +561,16 @@ export const downloadFakturaMergedPdf = async (
     );
   }
   if (!response.ok) {
-    const text = await response.text();
+    let text = '';
+    try {
+      text = await response.text();
+    } catch {
+      throw new ApiError(
+        0,
+        t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+        'network',
+      );
+    }
     let body: unknown = null;
     try {
       body = text ? JSON.parse(text) : null;
@@ -579,20 +598,34 @@ export const downloadFakturaMergedPdf = async (
       'invalid_pdf_type',
     );
   }
-  const blob = new Blob([await response.arrayBuffer()], { type: 'application/pdf' });
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await response.arrayBuffer();
+  } catch {
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
+  }
+  assertActiveCompany(companyId);
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const safeFallback = sanitizeDownloadFilename(fallbackFilename, 'faktura-med-vedlegg.pdf');
   const filename = parseFilenameFromDisposition(
     response.headers.get('Content-Disposition'),
-    fallbackFilename,
+    safeFallback,
   );
-  const mergedCount = Number(response.headers.get('X-Merged-Attachments-Count') ?? '0') || 0;
-  const skippedCount = Number(response.headers.get('X-Skipped-Attachments-Count') ?? '0') || 0;
+  const mergedCount = parseNonNegativeHeaderInt(response.headers.get('X-Merged-Attachments-Count'));
+  const skippedCount = parseNonNegativeHeaderInt(
+    response.headers.get('X-Skipped-Attachments-Count'),
+  );
   return { blob, filename, mergedCount, skippedCount };
 };
 
 /**
  * An invoice's PDF as a blob, for showing inside the page, or null.
  *
- * `fakturaPdfUrl` is a download: the API answers it with `Content-Disposition:
+ * The `/pdf` endpoint is a download: the API answers it with `Content-Disposition:
  * attachment` and, like every API answer, `X-Frame-Options: DENY`, so the page
  * cannot frame it from the API's origin. Fetched instead and handed back for
  * an object URL, which a frame on the page's own origin may show. The outward
@@ -611,9 +644,6 @@ export const fetchFakturaPdf = (
     allowedTypes: PDF_FILE_TYPES,
     init: { cache: 'no-store' },
   });
-
-export const fakturaEhfUrl = (companyId: number, documentId: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/ehf`;
 
 /**
  * Sends the issued document's frozen EHF to the customer over Peppol.

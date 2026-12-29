@@ -18,7 +18,7 @@ Under Norwegian bookkeeping law (bokføringsloven), a posted payroll run (`LONN`
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The month of the payroll run must not be locked under «Periodelås og hendelseslogg» (`/perioder/`), and the financial year must still be open.
 
 ## Steps

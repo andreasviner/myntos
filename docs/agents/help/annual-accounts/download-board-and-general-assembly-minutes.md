@@ -18,17 +18,17 @@ Before sending an AS annual accounts (årsregnskap) to Brønnøysundregistrene, 
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to fill in meeting details and save. Any role can download PDFs once saved.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to fill in meeting details and save. Any role can download PDFs once saved.
 - Even a single-owner AS must adopt annual accounts in a board meeting and an annual general meeting (aksjeloven §§ 5-5 and 6-12), and keep the signed minutes for at least five years.
 
 ## Steps
 
 1. Open «Mer» → «Årsregnskap» (`https://myntos.no/aarsregnskap/`) and select the financial year.
-2. Scroll to «Fastsettelse, revisjon og protokoller».
+2. Open the «Selskap og styre» tab and scroll to «Fastsettelse, revisjon og protokoller».
 3. Enter «Fastsettelsesdato (generalforsamling)» and «Bekreftende representant (fullt navn)».
 4. Expand «Opplysninger til styre- og generalforsamlingsprotokoll» and fill in the meeting dates, places, chair, and board members.
 5. Click «Lagre utkast og noter».
-6. Scroll back to the summary card at the top and click «Styreprotokoll (PDF)» and «Generalforsamling (PDF)».
+6. Switch back to the «Oversikt og dokumenter» tab and click «Styreprotokoll (PDF)» and «Generalforsamling (PDF)» on the summary card at the top.
 7. Have the board members and general meeting chair sign the PDFs (on paper or with electronic signature) and store them in the company's archive.
 
 ## Good to know

@@ -43,6 +43,8 @@ from myntos.domain.ledger.errors import InactiveAccountError
 from myntos.domain.ledger.models import Account, Company, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
+from myntos.domain.lonn._guards import is_valid_pg_int32, reject_nul_required, reject_nul_text
 from myntos.domain.lonn.errors import (
     EmployeeNotFoundError,
     InvalidPayrollDataError,
@@ -87,6 +89,7 @@ async def _ensure_accounts(
 
 
 async def _resolve_bank_account(db: AsyncSession, company: Company, code: str) -> Account:
+    reject_nul_required(code)
     cleaned = code.strip() or BANK_ACCOUNT
     account = await db.scalar(
         select(Account).where(Account.company_id == company.id, Account.account_number == cleaned)
@@ -107,6 +110,8 @@ async def _resolve_bank_account(db: AsyncSession, company: Company, code: str) -
 
 async def get_nav_refund(db: AsyncSession, company: Company, claim_id: int) -> NavRefundClaim:
     """Load one NAV refund claim scoped strictly to ``company.id``, or raise 404."""
+    if not is_valid_pg_int32(claim_id):
+        raise NavRefundNotFoundError("finner ikke NAV-refusjonskravet")
     row = await db.scalar(
         select(NavRefundClaim)
         .options(selectinload(NavRefundClaim.employee))
@@ -132,6 +137,8 @@ async def list_nav_refunds(
         .order_by(NavRefundClaim.booked_date.desc(), NavRefundClaim.id.desc())
     )
     if year is not None:
+        if isinstance(year, bool) or not 1 <= year <= 9999:
+            return [], NavRefundSummary(ZERO, ZERO, ZERO)
         query = query.where(
             NavRefundClaim.booked_date >= date(year, 1, 1),
             NavRefundClaim.booked_date <= date(year, 12, 31),
@@ -187,6 +194,8 @@ async def create_nav_refund(
     user_id: int | None = None,
 ) -> NavRefundClaim:
     """Register and book a NAV refund claim in journal ``LONN`` (1579 / 5800|5820 + 2770 / 5400)."""
+    reject_nul_text(reference)
+    reject_nul_text(note)
     if kind not in _VALID_KINDS:
         raise InvalidPayrollDataError(
             f"ugyldig ytelsestype «{kind}». Velg sykepenger, foreldrepenger eller pleiepenger"
@@ -195,10 +204,15 @@ async def create_nav_refund(
         raise InvalidPayrollDataError("til-dato kan ikke være før fra-dato")
 
     clean_refund = ledger_service._check_gross(refund_amount)
+    feriepenger_refund_amount = check_payroll_decimal(
+        feriepenger_refund_amount, max_abs=MAX_PAYROLL_AMOUNT
+    )
     if feriepenger_refund_amount < ZERO:
         raise InvalidPayrollDataError("feriepengerefusjon kan ikke være negativ")
     clean_fp_refund = quantize_money(feriepenger_refund_amount)
 
+    if not is_valid_pg_int32(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
     emp = await db.scalar(
         select(Employee).where(Employee.id == employee_id, Employee.company_id == company.id)
     )
@@ -215,18 +229,23 @@ async def create_nav_refund(
     )
     zone = settings_row.aga_zone if settings_row is not None else "1"
     rule = settings_row.aga_beregningsregel if settings_row is not None else "generelleNaeringer"
-    effective_aga_rate = (
-        aga_rate.quantize(Decimal("0.0001"))
-        if aga_rate is not None
-        else aga.aga_rate(zone, year=posting_date.year, beregningsregel=rule).quantize(
-            Decimal("0.0001")
+    if aga_rate is not None:
+        aga_rate = check_payroll_decimal(
+            aga_rate,
+            error_message="AGA-sats må være mellom 0 og 0.30",
+            max_abs=Decimal("1"),
         )
-    )
+        effective_aga_rate = aga_rate.quantize(Decimal("0.0001"))
+    else:
+        effective_aga_rate = aga.aga_rate(
+            zone, year=posting_date.year, beregningsregel=rule
+        ).quantize(Decimal("0.0001"))
     if effective_aga_rate < ZERO or effective_aga_rate > Decimal("0.3000"):
         raise InvalidPayrollDataError("AGA-sats må være mellom 0 og 0.30")
 
     total_refund = clean_refund + clean_fp_refund
     if aga_refund_amount is not None:
+        aga_refund_amount = check_payroll_decimal(aga_refund_amount, max_abs=MAX_PAYROLL_AMOUNT)
         if aga_refund_amount < ZERO:
             raise InvalidPayrollDataError("AGA-refusjon kan ikke være negativ")
         clean_aga_refund = quantize_money(aga_refund_amount)
@@ -344,6 +363,8 @@ async def mark_nav_refund_paid(
     user_id: int | None = None,
 ) -> NavRefundClaim:
     """Book received NAV payout: Dr 1920 (or bank account) / Cr 1579."""
+    if not is_valid_pg_int32(claim_id):
+        raise NavRefundNotFoundError("finner ikke NAV-refusjonskravet")
     # Lock the NavRefundClaim row before checking status/payout so two simultaneous
     # payout requests cannot both pass the status check and double-book Dr 1920 / Cr 1579.
     locked = await db.scalar(
@@ -420,6 +441,7 @@ async def reverse_nav_refund(
     user_id: int | None = None,
 ) -> NavRefundClaim:
     """Reverse accrual (and payout, if received) vouchers for a NAV refund claim."""
+    reject_nul_required(reason)
     cleaned_reason = reason.strip()
     if len(cleaned_reason) < MIN_REVERSAL_REASON:
         raise InvalidPayrollDataError(
@@ -428,6 +450,8 @@ async def reverse_nav_refund(
     if len(cleaned_reason) > MAX_REVERSAL_REASON:
         raise InvalidPayrollDataError(f"begrunnelsen kan være høyst {MAX_REVERSAL_REASON} tegn")
 
+    if not is_valid_pg_int32(claim_id):
+        raise NavRefundNotFoundError("finner ikke NAV-refusjonskravet")
     # Lock the NavRefundClaim row before checking reversal state so concurrent
     # reversals cannot double-book counter-vouchers.
     locked = await db.scalar(
@@ -454,9 +478,29 @@ async def reverse_nav_refund(
     )
     targets.append(("accrual", accrual_tx))
 
-    # Validate every target period before posting any reversal so a locked month
-    # never leaves a half-reversed NAV claim.
-    for _, orig in targets:
+    # Lock any linked AbsenceRecord rows in ascending id order BEFORE acquiring
+    # FinancialYear / Journal(LONN) so reverse_nav_refund never inverts the
+    # AbsenceRecord -> Journal(LONN) lock order used by create_nav_refund_from_absence.
+    from myntos.domain.fravaer.models import AbsenceRecord
+
+    linked_absences = list(
+        await db.scalars(
+            select(AbsenceRecord)
+            .where(
+                AbsenceRecord.company_id == company.id,
+                AbsenceRecord.nav_refund_claim_id == claim.id,
+            )
+            .order_by(AbsenceRecord.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+    # Validate every target period in canonical ascending year order before posting
+    # any reversal so a locked month never leaves a half-reversed NAV claim.
+    for _, orig in sorted(
+        targets, key=lambda pair: (pair[1].financial_year, pair[1].gl_posting_date)
+    ):
         await ledger_service.ensure_financial_year(
             db, company, orig.financial_year, on=orig.gl_posting_date
         )
@@ -491,5 +535,9 @@ async def reverse_nav_refund(
             claim.reversed_by_voucher_id = reversal.id
 
     claim.status = NavRefundStatus.REVERSERT.value
+    # Unlink any absence records that pointed to this reversed claim so the
+    # absence can be cancelled or linked to a replacement NAV refund claim.
+    for absence in linked_absences:
+        absence.nav_refund_claim_id = None
     await db.flush()
     return await get_nav_refund(db, company, claim.id)

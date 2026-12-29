@@ -11,6 +11,7 @@ readable for five years without external PDF library dependencies.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -18,11 +19,37 @@ from decimal import Decimal
 from myntos.core.formatting import format_decimal, format_kroner
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.core.i18n import Language
-from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
+from myntos.domain.faktura.pdf import (
+    MARGIN,
+    PAGE_HEIGHT,
+    PAGE_WIDTH,
+    _build_pdf,
+    _Page,
+    text_width,
+)
 from myntos.domain.ledger.bankkonto import format_bank_account
 from myntos.domain.ledger.posting import ZERO
 
 RIGHT_X = PAGE_WIDTH - MARGIN
+
+_CTRL_WS_RE = re.compile(r"[\r\n\t]+")
+_CTRL_STRIP_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_text(text: str) -> str:
+    """Normalize whitespace controls and strip C0/DEL bytes before measuring or emitting."""
+    return _CTRL_STRIP_RE.sub("", _CTRL_WS_RE.sub(" ", text)).strip()
+
+
+def _fit_text(text: str, size: float, limit: float, *, bold: bool = False) -> str:
+    """Sanitize and ellipsis-truncate ``text`` using exact regular or bold glyph metrics."""
+    cleaned = _clean_text(text)
+    if text_width(cleaned, size, bold=bold) <= limit:
+        return cleaned
+    ellipsis = "…"
+    while cleaned and text_width(cleaned + ellipsis, size, bold=bold) > limit:
+        cleaned = cleaned[:-1]
+    return cleaned.rstrip() + ellipsis
 
 
 @dataclass(frozen=True)
@@ -36,6 +63,8 @@ class PayslipVariableLine:
     amount: Decimal
     is_net_deduction: bool = False
     taxable: bool = True
+    feriepenger_eligible: bool = True
+    aga_liable: bool = True
 
 
 @dataclass(frozen=True)
@@ -152,12 +181,12 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
     page.right(
         RIGHT_X,
         y + 2,
-        f"Period {data.period}" if en else f"Periode {data.period}",
+        _fit_text(f"Period {data.period}" if en else f"Periode {data.period}", 11, 180, bold=True),
         size=11,
         bold=True,
     )
     y -= 18
-    page.text(MARGIN, y, truncate(data.company_name, 10, 320), size=10, bold=True)
+    page.text(MARGIN, y, _fit_text(data.company_name, 10, 310, bold=True), size=10, bold=True)
     payday_lbl = "Payday" if en else "Utbetalingsdato"
     page.right(RIGHT_X, y, f"{payday_lbl}: {_fmt_date(data.payday, language=language)}", size=9)
     y -= 13
@@ -166,11 +195,11 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         page.text(MARGIN, y, f"{org_lbl} {_fmt_orgnr(data.company_orgnr)}", size=8.5)
     if data.voucher_number:
         v_lbl = "Voucher" if en else "Bilag"
-        page.right(RIGHT_X, y, f"{v_lbl}: {data.voucher_number}", size=8.5)
+        page.right(RIGHT_X, y, _fit_text(f"{v_lbl}: {data.voucher_number}", 8.5, 170), size=8.5)
     if data.company_orgnr or data.voucher_number:
         y -= 12
     if data.company_address:
-        page.text(MARGIN, y, truncate(data.company_address, 8.5, 320), size=8.5)
+        page.text(MARGIN, y, _fit_text(data.company_address, 8.5, 310), size=8.5)
         y -= 12
 
     y -= 6
@@ -187,8 +216,13 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         bold=True,
     )
     y -= 13
-    page.text(MARGIN, y, truncate(data.employee_name, 10, 240), size=10, bold=True)
-    page.text(MARGIN + 260, y, _skattekort_label(data, language=language), size=9)
+    page.text(MARGIN, y, _fit_text(data.employee_name, 10, 245, bold=True), size=10, bold=True)
+    page.text(
+        MARGIN + 260,
+        y,
+        _fit_text(_skattekort_label(data, language=language), 9, 235),
+        size=9,
+    )
     y -= 13
     emp_meta: list[str] = []
     if data.employee_number:
@@ -199,13 +233,17 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         fte_str = format_decimal(data.fte_percent, decimal_sep="." if en else ",", max_decimals=1)
         emp_meta.append(f"FTE: {fte_str}%" if en else f"Stillingsprosent: {fte_str} %")
     if emp_meta:
-        page.text(MARGIN, y, "   ".join(emp_meta), size=8.5)
+        page.text(MARGIN, y, _fit_text("   ".join(emp_meta), 8.5, 245), size=8.5)
     if data.employee_bank_account:
         acct = format_bank_account(data.employee_bank_account)
         page.text(
             MARGIN + 260,
             y,
-            f"Paid to account: {acct}" if en else f"Utbetales til konto: {acct}",
+            _fit_text(
+                f"Paid to account: {acct}" if en else f"Utbetales til konto: {acct}",
+                8.5,
+                235,
+            ),
             size=8.5,
         )
     else:
@@ -344,16 +382,30 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
             )
         )
     if data.holiday_pay_payout != ZERO:
-        rows.append(
-            (
-                "Holiday pay (earned previous year)"
-                if en
-                else "Feriepenger (opptjent foregående år)",
-                "",
-                data.holiday_pay_payout,
-                None,
+        same_year_hp = min(data.holiday_pay_payout, max(ZERO, data.taxable_holiday_pay))
+        prior_year_hp = max(ZERO, data.holiday_pay_payout - same_year_hp)
+        if prior_year_hp > ZERO:
+            rows.append(
+                (
+                    "Holiday pay (earned previous year)"
+                    if en
+                    else "Feriepenger (opptjent foregående år)",
+                    "",
+                    prior_year_hp,
+                    None,
+                )
             )
-        )
+        if same_year_hp > ZERO:
+            rows.append(
+                (
+                    "Holiday pay (earned this year, taxable)"
+                    if en
+                    else "Feriepenger (opptjent inneværende år, trekkpliktig)",
+                    "",
+                    same_year_hp,
+                    None,
+                )
+            )
     if data.travel_tax_free != ZERO:
         rows.append(
             (
@@ -395,23 +447,31 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
             )
         )
     if data.forskuddstrekk != ZERO:
-        non_taxable_gross = sum(
-            (vl.amount for vl in data.variable_lines if not vl.is_net_deduction and not vl.taxable),
-            ZERO,
+        # Reuse the exact single-source-of-truth withholding basis helpers from
+        # _monthly_tax.py so non-taxable gross ``trekk`` deductions and June
+        # negative regular gross + bonus display the same tax basis used by
+        # skattetrekk.compute_withholding.
+        from myntos.domain.lonn.service._monthly_tax import (
+            compute_regular_and_extra_taxable,
+            summarize_variable_lines,
+        )
+
+        var_totals = summarize_variable_lines(data.variable_lines)
+        regular_gross, extra_taxable = compute_regular_and_extra_taxable(
+            base_salary=data.base_salary,
+            bonus=data.bonus,
+            other_taxable=data.other_taxable,
+            vacation_deduction=data.vacation_deduction,
+            taxable_benefits=data.taxable_benefits,
+            travel_taxable=data.travel_taxable,
+            var_totals=var_totals,
         )
         holiday_taxable = (
-            data.holiday_pay_payout
+            max(ZERO, data.holiday_pay_payout)
             if data.skattekort_type == "kildeskatt"
-            else data.taxable_holiday_pay
+            else min(max(ZERO, data.holiday_pay_payout), max(ZERO, data.taxable_holiday_pay))
         )
-        tax_basis = max(
-            ZERO,
-            data.gross_salary
-            - non_taxable_gross
-            + data.travel_taxable
-            + data.taxable_benefits
-            + holiday_taxable,
-        )
+        tax_basis = max(ZERO, regular_gross + max(ZERO, extra_taxable) + holiday_taxable)
         extra_note: str | None = None
         if data.extra_forskuddstrekk > ZERO:
             extra_note = (
@@ -462,14 +522,21 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         page.text(
             MARGIN,
             y,
-            f"PAYSLIP - {data.employee_name}" if en else f"LØNNSSLIPP - {data.employee_name}",
+            _fit_text(
+                f"PAYSLIP - {data.employee_name}" if en else f"LØNNSSLIPP - {data.employee_name}",
+                11,
+                370,
+                bold=True,
+            ),
             size=11,
             bold=True,
         )
         page.right(
             RIGHT_X,
             y,
-            f"Period {data.period}" if en else f"Periode {data.period}",
+            _fit_text(
+                f"Period {data.period}" if en else f"Periode {data.period}", 9.5, 115, bold=True
+            ),
             size=9.5,
             bold=True,
         )
@@ -488,13 +555,13 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         needed = 24 if sub_note else 15
         if y - needed < min_y:
             start_continuation_page(with_table_header=True)
-        page.text(col_desc, y, truncate(desc, 9.5, 290), size=9.5)
+        page.text(col_desc, y, _fit_text(desc, 9.5, 285), size=9.5)
         if basis_str:
-            page.right(col_base, y, basis_str, size=8.5)
+            page.right(col_base, y, _fit_text(basis_str, 8.5, 105), size=8.5)
         page.right(col_amount, y, fmt_amt(amount), size=9.5)
         if sub_note:
             y -= 11
-            page.text(col_desc + 8, y, truncate(sub_note, 8, 320), size=8)
+            page.text(col_desc + 8, y, _fit_text(sub_note, 8, 320), size=8)
             y -= 13
         else:
             y -= 15
@@ -564,9 +631,9 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         )
 
     for label, current_str, ytd_str in summary_rows:
-        page.text(MARGIN, y, label, size=9, bold=True)
-        page.text(MARGIN + 190, y, current_str, size=8.5)
-        page.right(RIGHT_X, y, ytd_str, size=8.5)
+        page.text(MARGIN, y, _fit_text(label, 9, 184, bold=True), size=9, bold=True)
+        page.text(MARGIN + 190, y, _fit_text(current_str, 8.5, 155), size=8.5)
+        page.right(RIGHT_X, y, _fit_text(ytd_str, 8.5, 150), size=8.5)
         y -= 15
 
     # Footer on every page

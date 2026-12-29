@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, cast
 
-from fastapi import APIRouter, BackgroundTasks, Form, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import CursorResult, select, update
 
@@ -19,11 +19,12 @@ from myntos.api.deps import (
 )
 from myntos.api.deps_cookies import clear_flow
 from myntos.api.errors import error_code
-from myntos.auth import agent_keys, idempotency
+from myntos.auth import agent_keys, idempotency, rate_limit
+from myntos.auth.devices import client_class
 from myntos.auth.oidc import OidcClient, OidcError, OidcProfile
 from myntos.auth.oidc.apple import parse_apple_form_user
 from myntos.auth.oidc.providers import LABELS
-from myntos.auth.sessions import issue_session, resolve_session, revoke_all_sessions
+from myntos.auth.sessions import is_live, issue_session, resolve_session, revoke_all_sessions
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core import brand as core_brand
 from myntos.core.clock import as_utc, utc_now
@@ -37,7 +38,11 @@ from myntos.domain.identity import (
     totp_service,
 )
 from myntos.domain.identity.account_mail import security_event_mail, switched_to_bankid_mail
-from myntos.domain.identity.errors import IdentityError, NoLinkedAccountError
+from myntos.domain.identity.errors import (
+    AccountDisabledError,
+    IdentityError,
+    NoLinkedAccountError,
+)
 from myntos.domain.identity.models import (
     AgentKeyStop,
     IdentityProvider,
@@ -54,10 +59,13 @@ from .helpers import (
     _MOBILE_EXCHANGE_NONCE,
     AppleWebClient,
     ProviderClient,
+    _attempt_origin,
+    _decode_link_redirect,
     _extract_mobile_challenge,
     _failed,
     _frontend_url,
     _mobile_failed,
+    _origin_of_redirect,
     _resolve_provider,
     _send_quietly,
     logger,
@@ -75,6 +83,8 @@ async def _finish_link(
     current: UserSession | None,
     post: Mailer,
     background: BackgroundTasks,
+    *,
+    request: Request | None = None,
 ) -> RedirectResponse:
     """Attach the identity to the account that asked, if it is still the one here.
 
@@ -94,44 +104,114 @@ async def _finish_link(
     not do this has to hear it somewhere other than a login page that no
     longer lets them in.
     """
-    if (
-        provider is IdentityProvider.APPLE
-        and signed_in is None
-        and current is None
-        and attempt.user_id is not None
-    ):
-        # Apple's cross-site form_post callback does not receive SameSite=Lax
-        # session cookies; started_here(request, state) already proved this
-        # exact browser ran re-authenticated POST /api/v1/auth/apple/link.
-        candidate = await db.get(User, attempt.user_id)
-        if candidate is not None and candidate.is_active:
-            signed_in = candidate
+    bound_session_id, clean_redirect = _decode_link_redirect(attempt)
+    link_origin = _origin_of_redirect(clean_redirect)
+    now = utc_now()
 
-    if (
-        signed_in is None
-        or (provider is not IdentityProvider.APPLE and current is None)
-        or signed_in.id != attempt.user_id
-    ):
-        return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK])
-    _identity, became_bankid = await service.link_provider(db, signed_in, provider, profile)
+    if attempt.user_id is None:
+        return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin)
+
+    if provider is not IdentityProvider.APPLE:
+        if (
+            signed_in is None
+            or current is None
+            or signed_in.id != attempt.user_id
+            or (bound_session_id is not None and current.id != bound_session_id)
+        ):
+            return _failed(
+                "kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin
+            )
+        target_session_id: int | None = current.id
+    elif current is not None:
+        if (
+            signed_in is None
+            or signed_in.id != attempt.user_id
+            or (bound_session_id is not None and current.id != bound_session_id)
+        ):
+            return _failed(
+                "kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin
+            )
+        target_session_id = current.id
+    else:
+        # Apple's cross-site form_post callback omits SameSite=Lax session
+        # cookies; require the initiating session encoded in the LINK attempt.
+        if signed_in is not None and signed_in.id != attempt.user_id:
+            return _failed(
+                "kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin
+            )
+        target_session_id = bound_session_id
+
+    if target_session_id is None:
+        return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin)
+
+    # Re-verify both the target user (under FOR UPDATE) and the initiating
+    # session directly from the database AFTER the external OIDC token exchange
+    # so a session revoked or an account disabled/deleted mid-flight cannot
+    # link a provider or mint a rotated BankID session cookie.
+    fresh_user = await db.scalar(
+        select(User)
+        .where(User.id == attempt.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if fresh_user is None or not fresh_user.is_active or fresh_user.deleted_at is not None:
+        return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin)
+
+    live_session = await db.scalar(
+        select(UserSession)
+        .where(
+            UserSession.id == target_session_id,
+            UserSession.user_id == fresh_user.id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if live_session is None or not is_live(live_session, now=now):
+        return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin)
+
+    stored_class = client_class(live_session.user_agent)
+    current_class = client_class(request.headers.get("User-Agent") if request is not None else None)
+    if stored_class is not None and current_class is not None and stored_class != current_class:
+        return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK], origin=link_origin)
+
+    _identity, became_bankid = await service.link_provider(db, fresh_user, provider, profile)
+    rotated_token: str | None = None
     if became_bankid:
-        assert current is not None  # noqa: S101 - BankID always has a live session
-        current.auth_method = IdentityProvider.BANKID.value
-        current.mfa_verified_at = utc_now()
-        await revoke_all_sessions(db, signed_in.id, except_session_id=current.id)
+        # Rotate the session on privilege elevation to BankID-only so a
+        # pre-existing password/OAuth cookie can never inherit BankID / MFA state
+        # (session-fixation defence).
+        await revoke_all_sessions(db, fresh_user.id)
+        issued = await issue_session(
+            db,
+            fresh_user,
+            user_agent=(
+                request.headers.get("User-Agent")
+                if request is not None
+                else live_session.user_agent
+            ),
+            ip_address=(
+                (request.client.host if request.client else None)
+                if request is not None
+                else live_session.ip_address
+            ),
+            auth_method=IdentityProvider.BANKID.value,
+            mfa_verified_at=utc_now(),
+        )
+        rotated_token = issued.token
         # A BankID account holds no keys until BankID says its terms allow it
         # (docs/integrations/bankid.md), so the ones it made before go too.
-        await agent_keys.stop_keys(db, reason=AgentKeyStop.BANKID, user_id=signed_in.id)
-        await idempotency.purge_for_user(db, user_id=signed_in.id)
+        await agent_keys.stop_keys(db, reason=AgentKeyStop.BANKID, user_id=fresh_user.id)
+        await idempotency.purge_for_user(db, user_id=fresh_user.id)
         if post.configured:
             background.add_task(
                 _send_quietly,
                 post,
                 switched_to_bankid_mail(
-                    to=signed_in.email,
-                    full_name=signed_in.full_name,
+                    to=fresh_user.email,
+                    full_name=fresh_user.full_name,
                     url=_frontend_url("/konto/"),
-                    language=normalize_language(signed_in.preferred_language),
+                    language=normalize_language(fresh_user.preferred_language),
                 ),
             )
     elif post.configured:
@@ -140,17 +220,20 @@ async def _finish_link(
             _send_quietly,
             post,
             security_event_mail(
-                to=signed_in.email,
-                full_name=signed_in.full_name,
+                to=fresh_user.email,
+                full_name=fresh_user.full_name,
                 event_nb=f"innlogging med {label} ble koblet til kontoen",
                 event_en=f"{label} sign-in was linked to your account",
                 url=_frontend_url("/konto/"),
-                language=normalize_language(signed_in.preferred_language),
+                language=normalize_language(fresh_user.preferred_language),
             ),
         )
-    redirect_url = _frontend_url(attempt.redirect_to or "/konto/")
+    redirect_url = _frontend_url(clean_redirect or "/konto/")
+    response = RedirectResponse(redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+    if rotated_token is not None:
+        set_session_cookie(response, rotated_token)
     await db.commit()
-    return RedirectResponse(redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+    return response
 
 
 async def _unlinked(
@@ -167,12 +250,31 @@ async def _unlinked(
     server log or Referer can see it.
     """
     if attempt.intent is not OAuthIntent.SIGNUP:
-        return _failed(error_code(NoLinkedAccountError), _FAILURE_PAGE[attempt.intent])
+        return _failed(
+            error_code(NoLinkedAccountError),
+            _FAILURE_PAGE[attempt.intent],
+            origin=_attempt_origin(attempt),
+        )
     token = await provider_signup.hold(db, provider, profile, redirect_to=attempt.redirect_to)
     await db.commit()
     return RedirectResponse(
         _frontend_url(f"/fullfor-registrering/#token={token}"),
         status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+def _is_valid_oauth_state(state: str | None) -> bool:
+    """Reject empty, overlong, or control-char OAuth states before querying PostgreSQL.
+
+    Real states come from :func:`generate_token` (43 URL-safe ASCII chars in a
+    ``String(64)`` column). Filtering out NUL bytes and control characters
+    before the ``SELECT`` prevents PostgreSQL ``CharacterNotInRepertoireError``
+    (HTTP 500) on crafted callback URLs.
+    """
+    return (
+        state is not None
+        and 1 <= len(state) <= 64
+        and not any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in state)
     )
 
 
@@ -194,7 +296,7 @@ async def _complete_provider_callback(
     # Looked up before anything is decided, because the attempt is what knows
     # which page the flow started on, and a refusal belongs there.
     attempt = None
-    if state is not None:
+    if _is_valid_oauth_state(state):
         attempt = await db.scalar(
             select(OAuthLoginAttempt).where(
                 OAuthLoginAttempt.state == state,
@@ -207,6 +309,7 @@ async def _complete_provider_callback(
             )
         )
     page = _FAILURE_PAGE[attempt.intent] if attempt is not None else "/logg-inn/"
+    attempt_origin = _attempt_origin(attempt)
     mobile_challenge = _extract_mobile_challenge(attempt)
 
     is_apple = identity_provider is IdentityProvider.APPLE
@@ -218,7 +321,11 @@ async def _complete_provider_callback(
         return resp
 
     def _fail(marker: str, *, clear_cookie: bool = False) -> RedirectResponse:
-        resp = _mobile_failed(marker) if mobile_challenge is not None else _failed(marker, page)
+        resp = (
+            _mobile_failed(marker)
+            if mobile_challenge is not None
+            else _failed(marker, page, origin=attempt_origin)
+        )
         return _finish(resp) if clear_cookie else resp
 
     is_mobile_pkce_login = (
@@ -300,7 +407,9 @@ async def _complete_provider_callback(
     if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
         return _fail("innlogging_utlopt")
     attempt.consumed_at = now
-    await db.flush()
+    # Commit single-use consumption immediately so the DB connection/row lock
+    # is released before external OIDC token exchange and survives cancellation.
+    await db.commit()
 
     # Web flows bind the callback to the browser that started /start via a
     # short-lived flow cookie (login-CSRF defence; see bind_flow). Spent all
@@ -345,7 +454,15 @@ async def _complete_provider_callback(
         if attempt.intent is OAuthIntent.LINK:
             return _finish(
                 await _finish_link(
-                    db, attempt, identity_provider, profile, signed_in, current, post, background
+                    db,
+                    attempt,
+                    identity_provider,
+                    profile,
+                    signed_in,
+                    current,
+                    post,
+                    background,
+                    request=request,
                 )
             )
         if client.asserts_email:
@@ -355,6 +472,8 @@ async def _complete_provider_callback(
                 db, identity_provider, profile, allow_create=mobile_challenge is None
             )
             user = signed.user
+            if not user.is_active or user.deleted_at is not None:
+                raise AccountDisabledError("kontoen er deaktivert")
             created = signed.created
             reclaimed = signed.reclaimed
             if signed.reclaimed:
@@ -371,7 +490,12 @@ async def _complete_provider_callback(
             if linked is None:
                 return _finish(await _unlinked(db, attempt, identity_provider, profile))
             user = linked
+            if not user.is_active or user.deleted_at is not None:
+                raise AccountDisabledError("kontoen er deaktivert")
     except ValueError:
+        # Roll back any post-claim writes so returning a redirect does not let
+        # DbSession commit partial mutations (attempt consumption already committed).
+        await db.rollback()
         logger.exception(
             "a %s sign-in failed while processing the profile", identity_provider.value
         )
@@ -381,7 +505,10 @@ async def _complete_provider_callback(
         # on an address that already has an account, a Google login whose
         # address is a BankID account's, a BankID that belongs to somebody
         # else, or a deactivated account. The marker is our own error code, so
-        # nothing from the provider is reflected into the page.
+        # nothing from the provider is reflected into the page. Roll back any
+        # post-claim mutations (the single-use attempt stays consumed) before
+        # returning a redirect so DbSession cannot commit aborted writes.
+        await db.rollback()
         logger.warning(
             "OAuth sign-in refused on %s: code=%s",
             identity_provider.value,
@@ -409,11 +536,15 @@ async def _complete_provider_callback(
             )
         return _finish(
             RedirectResponse(
-                _frontend_url(f"/logg-inn/#totp_challenge={challenge.token}"),
+                _frontend_url(
+                    f"/logg-inn/#totp_challenge={challenge.token}",
+                    origin=attempt_origin,
+                ),
                 status_code=status.HTTP_303_SEE_OTHER,
             )
         )
 
+    issued_now = utc_now()
     if mobile_challenge is not None:
         # Hand off a 2-minute, single-use, PKCE-bound exchange code in the URL
         # fragment; never put a live session token in a custom-scheme URL and
@@ -426,8 +557,8 @@ async def _complete_provider_callback(
                 nonce=_MOBILE_EXCHANGE_NONCE,
                 code_verifier=mobile_challenge,
                 redirect_to="mobile_exchange",
-                created_at=now,
-                expires_at=now + _MOBILE_EXCHANGE_LIFETIME,
+                created_at=issued_now,
+                expires_at=issued_now + _MOBILE_EXCHANGE_LIFETIME,
                 intent=OAuthIntent.LOGIN,
                 user_id=user.id,
             )
@@ -446,7 +577,7 @@ async def _complete_provider_callback(
         user_agent=request.headers.get("User-Agent"),
         ip_address=request.client.host if request.client else None,
         auth_method=identity_provider.value,
-        mfa_verified_at=now if identity_provider is IdentityProvider.BANKID else None,
+        mfa_verified_at=issued_now if identity_provider is IdentityProvider.BANKID else None,
     )
     target = attempt.redirect_to or "/"
     if created and target == "/":
@@ -460,7 +591,10 @@ async def _complete_provider_callback(
     return _finish(response)
 
 
-@router.post("/apple/callback")
+@router.post(
+    "/apple/callback",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def apple_form_post_callback(
     client: AppleWebClient,
     request: Request,
@@ -488,7 +622,7 @@ async def apple_form_post_callback(
         )
         if current is not None:
             candidate = await db.get(User, current.user_id)
-            if candidate is not None and candidate.is_active:
+            if candidate is not None and candidate.is_active and candidate.deleted_at is None:
                 signed_in = candidate
 
     return await _complete_provider_callback(
@@ -507,7 +641,10 @@ async def apple_form_post_callback(
     )
 
 
-@router.get("/{provider}/callback")
+@router.get(
+    "/{provider}/callback",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def provider_callback(
     provider: str,
     client: ProviderClient,

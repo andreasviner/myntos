@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearPendingIdempotencyKeys, json, request } from './core';
-import { IDEMPOTENCY_HEADER, isIdempotencyForbiddenPath } from './idempotency';
+import {
+  IDEMPOTENCY_HEADER,
+  isActionPath,
+  isIdempotencyForbiddenPath,
+  resourceKeyForPath,
+} from './idempotency';
 
 function readHeader(init: RequestInit | undefined, name: string): string | null {
   const headers = init?.headers;
@@ -174,8 +179,75 @@ describe('Idempotency-Key in frontend request()', () => {
     expect(
       isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/betalinger/godkjenn'),
     ).toBe(true);
+    expect(
+      isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/betalinger/99/avbryt'),
+    ).toBe(true);
+    expect(
+      isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/samtykke/14/oppdater'),
+    ).toBe(true);
+    expect(
+      isIdempotencyForbiddenPath('/api/v1//companies/5/betalinger/bankkobling/samtykke/14/oppdater/#frag'),
+    ).toBe(true);
+    // Dot-segment, percent-encoding, encoded ?/#, backslash, and case bypass attempts.
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/agent-keys/.')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/sletting/tmp/..')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/%61gent-keys')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/%61uth/login')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/API/v1/Auth/Login')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/faktura/..\\agent-keys')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/%3f/agent-keys')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/%23/agent-keys')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/%zz/%61gent-keys')).toBe(true);
+    expect(isActionPath('/api/v1/companies/12/rules/7/%65nable/.')).toBe(true);
+    expect(resourceKeyForPath('/api/v1/companies/12/rules/7/%65nable/.')).toBe(
+      '/api/v1/companies/12/rules/7',
+    );
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/faktura')).toBe(false);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/leverandorfaktura')).toBe(false);
+  });
+
+  it('skips Idempotency-Key on ZTL pattern-forbidden routes and distinguishes URLSearchParams payloads', async () => {
+    const seen: Array<{ url: string; key: string | null }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        seen.push({ url: String(input), key: readHeader(init, IDEMPOTENCY_HEADER) });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    await json('/api/v1/companies/12/betalinger/bankkobling/betalinger/7/avbryt', 'POST', {});
+    await json('/api/v1/companies/12/betalinger/bankkobling/samtykke/3/oppdater', 'POST', {});
+    expect(seen[0]?.key).toBeNull();
+    expect(seen[1]?.key).toBeNull();
+
+    // Distinct URLSearchParams payloads must receive distinct fingerprints/keys.
+    const keys: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        keys.push(readHeader(init, IDEMPOTENCY_HEADER));
+        return new Response('Bad Gateway', { status: 502 });
+      }),
+    );
+    await expect(
+      request('/api/v1/companies/12/custom-form', {
+        method: 'POST',
+        body: new URLSearchParams({ a: '1' }),
+      }),
+    ).rejects.toMatchObject({ status: 502 });
+    await expect(
+      request('/api/v1/companies/12/custom-form', {
+        method: 'POST',
+        body: new URLSearchParams({ a: '2' }),
+      }),
+    ).rejects.toMatchObject({ status: 502 });
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBeTruthy();
+    expect(keys[1]).not.toBe(keys[0]);
   });
 
   it('never replays a switch ON -> OFF -> ON sequence within 5 minutes (even after transient error or overlap)', async () => {

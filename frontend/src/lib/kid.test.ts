@@ -423,5 +423,90 @@ describe('kid preview and OCR helpers', () => {
         modulus: 'mod10',
       }),
     ).toBe(aarVar1);
+    // Trims leading space left after stripping an explicit prefix before unseparated year digits.
+    expect(
+      buildKidPreview('INV 20260001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: null,
+        modulus: 'mod10',
+        prefix: 'INV',
+      }),
+    ).toBe(aarVar1);
+
+    // Fixed-length MOD11 remainder-1 fallback uses '9' (not '1') to stay collision-free with
+    // backend `_complete_mod11` across low/high invoice number pairs.
+    const aarMod11Low = buildKidPreview('2026-0001', {
+      issueDate: '2026-11-25',
+      format: 'aar_faktura',
+      length: 10,
+      modulus: 'mod11',
+    });
+    const aarMod11High = buildKidPreview('2026-10001', {
+      issueDate: '2026-11-25',
+      format: 'aar_faktura',
+      length: 10,
+      modulus: 'mod11',
+    });
+    expect(aarMod11Low).not.toBe(aarMod11High);
+    expect(mod11CheckDigit(aarMod11Low.slice(0, -1))).toBe(aarMod11Low.slice(-1));
+
+    const datoMod11Low = buildKidPreview('8', {
+      issueDate: '2026-11-25',
+      format: 'dato_faktura',
+      length: 11,
+      modulus: 'mod11',
+    });
+    const datoMod11High = buildKidPreview('18', {
+      issueDate: '2026-11-25',
+      format: 'dato_faktura',
+      length: 11,
+      modulus: 'mod11',
+    });
+    expect(datoMod11Low).not.toBe(datoMod11High);
+
+    const fakturaMod11Low = buildKidPreview('6', {
+      issueDate: '2026-11-25',
+      format: 'faktura',
+      length: 5,
+      modulus: 'mod11',
+    });
+    const fakturaMod11High = buildKidPreview('1006', {
+      issueDate: '2026-11-25',
+      format: 'faktura',
+      length: 5,
+      modulus: 'mod11',
+    });
+    expect(fakturaMod11Low).not.toBe(fakturaMod11High);
+
+    // Variable-length MOD11 at max length (24-digit base with remainder 1) must
+    // match backend `_complete_mod11` rather than falling back to MOD10.
+    const dato24 = buildKidPreview('1000000000000013', {
+      issueDate: '2026-11-25',
+      format: 'dato_faktura',
+      length: null,
+      modulus: 'mod11',
+    });
+    expect(dato24).toBe('2026112590000000000000133');
+    expect(dato24).toHaveLength(25);
+    expect(mod11CheckDigit(dato24.slice(0, -1))).toBe(dato24.slice(-1));
+
+    const aar24 = buildKidPreview('10000000000000000008', {
+      issueDate: '2026-11-25',
+      format: 'aar_faktura',
+      length: null,
+      modulus: 'mod11',
+    });
+    expect(aar24).toBe('2026900000000000000000088');
+    expect(aar24).toHaveLength(25);
+    expect(mod11CheckDigit(aar24.slice(0, -1))).toBe(aar24.slice(-1));
+  });
+
+  it('rejects non-ASCII-digit input in check-digit helpers', () => {
+    expect(() => mod10CheckDigit('123a')).toThrow(RangeError);
+    expect(() => mod10CheckDigit('١٢٣')).toThrow(RangeError);
+    expect(mod11CheckDigit('')).toBeNull();
+    expect(mod11CheckDigit('123a')).toBeNull();
+    expect(mod11CheckDigit('١٢٣')).toBeNull();
   });
 });

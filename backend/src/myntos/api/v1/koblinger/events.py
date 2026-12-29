@@ -16,6 +16,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.v1.koblinger._auth_guards import MAX_PG_INT32, EventIdPath
 from myntos.api.v1.koblinger.schemas import (
     BookAllEventsRequest,
     BookedOppgjorResponse,
@@ -72,14 +73,15 @@ async def list_synced_events(
         str,
         Query(
             alias="status",
+            max_length=32,
             description=(
                 "Filter by status: open (pending + needs_review + error), "
                 "pending, needs_review, booked, ignored, or all."
             ),
         ),
     ] = "open",
-    connection_id: Annotated[int | None, Query()] = None,
-    provider: Annotated[str | None, Query()] = None,
+    connection_id: Annotated[int | None, Query(ge=1, le=MAX_PG_INT32)] = None,
+    provider: Annotated[str | None, Query(max_length=40)] = None,
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
@@ -117,7 +119,7 @@ async def list_synced_events(
     openapi_extra=KEY_READ,
 )
 async def get_synced_event(
-    event_id: int,
+    event_id: EventIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> CommerceEventSummaryResponse:
@@ -137,7 +139,7 @@ async def get_synced_event(
     openapi_extra=KEY_PREVIEW,
 )
 async def preview_synced_event(
-    event_id: int,
+    event_id: EventIdPath,
     context: CurrentCompany,
     db: DbSession,
     payload: EventBookingOverridesRequest | None = None,
@@ -170,7 +172,7 @@ async def preview_synced_event(
     openapi_extra=key_post("bokføre synkronisert oppgjør"),
 )
 async def book_synced_event(
-    event_id: int,
+    event_id: EventIdPath,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -236,7 +238,7 @@ async def book_all_ready_synced_events(
     openapi_extra=key_write("ignorere synkronisert oppgjør"),
 )
 async def ignore_synced_event(
-    event_id: int,
+    event_id: EventIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> CommerceEventSummaryResponse:
@@ -258,7 +260,7 @@ async def ignore_synced_event(
     openapi_extra=key_write("gjenopprette ignorert oppgjør"),
 )
 async def restore_synced_event(
-    event_id: int,
+    event_id: EventIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> CommerceEventSummaryResponse:

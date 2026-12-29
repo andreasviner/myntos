@@ -20,7 +20,7 @@ money itself is recorded separately, where it came in.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Record the money under «Bokfør» with the category «Salg av driftsmiddel»,
   on the same balance-sheet account as the asset.
 

@@ -11,7 +11,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow" id="company-name">Produktregister</p>
+      <p class="eyebrow" data-session-company id="company-name">Produktregister</p>
       <h1>Varer og tjenester</h1>
     </div>
     <div class="head-actions">
@@ -43,7 +43,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="card form-card" id="form-card">
       <h2 class="card-title" id="form-title">Nytt produkt</h2>
       <p class="status" id="form-status" hidden></p>
-      <form id="product-form">
+      <form id="product-form" novalidate>
         <div class="field-row">
           <label class="field">
             <span>Produktnr. <span class="muted">(valgfritt)</span></span>
@@ -270,9 +270,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import { formatDecimalInput, formatPriceInput, kroner } from '../lib/format';
-  import { t } from '../lib/i18n';
+  import { isEnglish, t } from '../lib/i18n';
   import { PRODUCT_UNITS, filterProducts, productMargin } from '../lib/produkter';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -292,10 +293,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let company: Company;
   let catalogue: FakturaCatalogue;
-  let mayWrite = false;
-  let canReadBooks = false;
   let allProducts: Product[] = [];
   let editingId: number | null = null;
+  const productsSeq = createRequestSequence();
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'products:write');
+  }
+
+  function canReadBooks(): boolean {
+    return canInCompany(company, 'ledger:read');
+  }
 
   function formInput(name: string): HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
     const control = form.elements.namedItem(name);
@@ -319,13 +327,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     taxSelect.replaceChildren();
-    const visibleTaxOptions = company.vat_registered
-      ? catalogue.tax_options
-      : catalogue.tax_options.filter((opt) => opt.tax_code === '0');
-    for (const option of visibleTaxOptions) {
+    // Hide disallowed VAT codes rather than removing them so editing an existing
+    // product saved under another VAT status never silently clears `taxSelect.value`.
+    for (const option of catalogue.tax_options) {
       const opt = document.createElement('option');
       opt.value = option.tax_code;
       opt.textContent = `${option.tax_code} - ${option.label}`;
+      opt.hidden = !company.vat_registered && option.tax_code !== '0';
       taxSelect.append(opt);
     }
 
@@ -356,6 +364,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function startEdit(product: Product): void {
+    if (submitBtn.disabled || !mayWrite()) return;
     editingId = product.id;
     formTitle.textContent = `Rediger produkt ${product.product_number}`;
     submitBtn.textContent = 'Oppdater produkt';
@@ -374,6 +383,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     unitSelect.value = product.unit;
     formInput('unit_price').value = formatPriceInput(product.unit_price);
     formInput('cost_price').value = product.cost_price ? formatPriceInput(product.cost_price) : '';
+    if (!Array.from(taxSelect.options).some((opt) => opt.value === product.tax_code)) {
+      const customTax = document.createElement('option');
+      customTax.value = product.tax_code;
+      customTax.textContent = product.tax_code;
+      taxSelect.append(customTax);
+    }
     taxSelect.value = product.tax_code;
     formInput('sales_account_number').value = product.sales_account_number;
     const activeInput = formInput('active');
@@ -395,16 +410,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (!product.active) row.className = 'prod-inactive';
 
       const numCell = document.createElement('td');
+      numCell.setAttribute('data-no-translate', '');
       numCell.textContent = product.product_number;
 
       const nameCell = document.createElement('td');
       const nameSpan = document.createElement('span');
       nameSpan.className = 'prod-name';
+      nameSpan.setAttribute('data-no-translate', '');
       nameSpan.textContent = product.name;
       nameCell.append(nameSpan);
       if (product.description) {
         const desc = document.createElement('span');
         desc.className = 'prod-desc';
+        desc.setAttribute('data-no-translate', '');
         desc.textContent = product.description;
         nameCell.append(desc);
       }
@@ -416,16 +434,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       priceCell.className = 'num';
       priceCell.textContent = kroner(product.unit_price);
 
+      const readableBooks = canReadBooks();
       const marginCell = document.createElement('td');
       marginCell.className = 'num';
       marginCell.setAttribute('data-books-only', '');
-      marginCell.hidden = !canReadBooks;
-      if (canReadBooks) {
+      marginCell.hidden = !readableBooks;
+      if (readableBooks) {
         const margin = productMargin(product.unit_price, product.cost_price);
         if (margin === null) {
           marginCell.textContent = '-';
         } else {
-          const pct = margin.marginPercent !== null ? ` (${String(margin.marginPercent).replace('.', ',')} %)` : '';
+          const pctStr =
+            margin.marginPercent !== null
+              ? isEnglish()
+                ? String(margin.marginPercent)
+                : String(margin.marginPercent).replace('.', ',')
+              : null;
+          const pct = pctStr !== null ? ` (${pctStr} %)` : '';
           marginCell.textContent = `${kroner(margin.marginNok.toFixed(2))}${pct}`;
         }
       }
@@ -433,7 +458,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const taxCell = document.createElement('td');
       const taxOpt = catalogue.tax_options.find((o) => o.tax_code === product.tax_code);
       const rateText = taxOpt ? `${formatDecimalInput(taxOpt.rate_percent)} %` : product.tax_code;
-      taxCell.textContent = canReadBooks ? `${rateText} / ${product.sales_account_number}` : rateText;
+      taxCell.textContent = readableBooks ? `${rateText} / ${product.sales_account_number}` : rateText;
 
       const statusCell = document.createElement('td');
       const badge = document.createElement('span');
@@ -442,7 +467,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       statusCell.append(badge);
 
       const actionCell = document.createElement('td');
-      if (mayWrite) {
+      if (mayWrite()) {
         const wrap = document.createElement('div');
         wrap.className = 'prod-actions';
 
@@ -457,7 +482,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         toggleBtn.className = 'btn-link';
         toggleBtn.textContent = product.active ? 'Deaktiver' : 'Aktiver';
         toggleBtn.addEventListener('click', () => {
-          void toggleActive(product);
+          void toggleActive(product, toggleBtn);
         });
 
         const delBtn = document.createElement('button');
@@ -465,7 +490,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.className = 'btn-link';
         delBtn.textContent = 'Slett';
         delBtn.addEventListener('click', () => {
-          void removeProduct(product);
+          void removeProduct(product, delBtn);
         });
 
         wrap.append(editBtn, toggleBtn, delBtn);
@@ -480,20 +505,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refresh(): Promise<void> {
-    allProducts = await listProducts(company.id);
+    const ticket = productsSeq.next();
+    const fetched = await listProducts(company.id);
+    if (!productsSeq.isCurrent(ticket)) return;
+    allProducts = fetched;
     renderTable();
   }
 
-  async function toggleActive(product: Product): Promise<void> {
+  async function toggleActive(product: Product, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
+    trigger.disabled = true;
     try {
-      await updateProduct(company.id, product.id, { active: !product.active });
-      await refresh();
+      const nextActive = !product.active;
+      await updateProduct(company.id, product.id, { active: nextActive });
+      await refreshAfterWrite(
+        refresh,
+        pageStatus,
+        nextActive
+          ? t(`Aktiverte «${product.name}».`, `Activated "${product.name}".`)
+          : t(`Deaktiverte «${product.name}».`, `Deactivated "${product.name}".`),
+      );
     } catch (error: unknown) {
+      trigger.disabled = false;
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke oppdatere produktet.');
     }
   }
 
-  async function removeProduct(product: Product): Promise<void> {
+  async function removeProduct(product: Product, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
     if (
       !window.confirm(
         t(
@@ -503,11 +542,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       )
     )
       return;
+    trigger.disabled = true;
     try {
       await deleteProduct(company.id, product.id);
-      if (editingId === product.id) resetForm();
-      await refresh();
+      if (editingId === product.id && !submitBtn.disabled) resetForm();
+      await refreshAfterWrite(
+        refresh,
+        pageStatus,
+        t(`Slettet «${product.name}».`, `Deleted "${product.name}".`),
+      );
     } catch (error: unknown) {
+      trigger.disabled = false;
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke slette produktet.');
     }
   }
@@ -517,18 +562,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite() || submitBtn.disabled) return;
     setStatus(formStatus, '');
     const data = new FormData(form);
     const name = String(data.get('name') ?? '').trim();
+    if (name === '') {
+      setStatus(formStatus, t('Skriv inn navn på produktet.', 'Enter the product name.'));
+      formInput('name').focus();
+      return;
+    }
     const rawPrice = String(data.get('unit_price') ?? '').trim();
-    const parsedPrice = normaliseAmount(rawPrice);
+    const parsedPrice = rawPrice === '' ? null : normaliseAmount(rawPrice);
     if (parsedPrice === null || parsedPrice.startsWith('-')) {
       setStatus(formStatus, 'Skriv en gyldig enhetspris eks. mva (for eksempel 1250,00).');
       return;
     }
-    const rawCost = canReadBooks ? String(data.get('cost_price') ?? '').trim() : '';
+    const readableBooks = canReadBooks();
+    const rawCost = readableBooks ? String(data.get('cost_price') ?? '').trim() : '';
     let parsedCost: string | null = null;
-    if (canReadBooks && rawCost !== '') {
+    if (readableBooks && rawCost !== '') {
       parsedCost = normaliseAmount(rawCost);
       if (parsedCost === null || parsedCost.startsWith('-')) {
         setStatus(formStatus, 'Skriv en gyldig kostpris eller la feltet stå tomt.');
@@ -540,53 +592,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const rawDesc = String(data.get('description') ?? '').trim();
     const rawAccount = String(data.get('sales_account_number') ?? '').trim();
     const unit = String(data.get('unit') ?? 'stk').trim();
-    const taxCode = String(data.get('tax_code') ?? '3').trim();
+    const taxCode = String(data.get('tax_code') ?? (company.vat_registered ? '3' : '0')).trim();
     const activeInput = formInput('active');
     const active = activeInput instanceof HTMLInputElement ? activeInput.checked : true;
 
+    const wasEdit = editingId !== null;
+    const targetId = editingId;
     submitBtn.disabled = true;
+    cancelBtn.disabled = true;
     const action =
-      editingId === null
+      targetId === null
         ? createProduct(company.id, {
             product_number: rawNumber || null,
             name,
             description: rawDesc || null,
             unit,
             unit_price: parsedPrice,
-            ...(canReadBooks ? { cost_price: parsedCost } : {}),
+            ...(readableBooks ? { cost_price: parsedCost } : {}),
             tax_code: taxCode,
             sales_account_number: rawAccount || null,
           })
-        : updateProduct(company.id, editingId, {
+        : updateProduct(company.id, targetId, {
             product_number: rawNumber || undefined,
             name,
             description: rawDesc || null,
             unit,
             unit_price: parsedPrice,
-            ...(canReadBooks ? { cost_price: parsedCost } : {}),
+            ...(readableBooks ? { cost_price: parsedCost } : {}),
             tax_code: taxCode,
             sales_account_number: rawAccount || undefined,
             active,
           });
 
     void action
-      .then(async (saved) => {
-        const wasEdit = editingId !== null;
+      .then((saved) => {
         resetForm();
-        setStatus(
+        return refreshAfterWrite(
+          refresh,
           formStatus,
           wasEdit
             ? `Oppdaterte ${saved.name} (${saved.product_number}).`
             : `${saved.name} er lagret som produkt nr. ${saved.product_number}.`,
-          'ok',
         );
-        await refresh();
       })
       .catch((error: unknown) => {
         setStatus(formStatus, error instanceof ApiError ? error.message : 'Kunne ikke lagre produktet.');
       })
       .finally(() => {
         submitBtn.disabled = false;
+        cancelBtn.disabled = false;
       });
   });
 
@@ -606,10 +660,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       company = current;
 
       el('#company-name').textContent = company.name;
-      mayWrite = canInCompany(company, 'products:write');
-      canReadBooks = canInCompany(company, 'ledger:read');
-      show(el('#form-card'), mayWrite);
-      show(el('#readonly'), !mayWrite);
+      show(el('#form-card'), mayWrite());
+      show(el('#readonly'), !mayWrite());
 
       catalogue = await getFakturaCatalogue();
       populateSelects();

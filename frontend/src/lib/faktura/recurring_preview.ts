@@ -17,6 +17,7 @@ import { el, setStatus, show, triggerBlobDownload } from '../dom';
 import { isoDate, kontonummer } from '../format';
 import { t } from '../i18n';
 import { normalizePdfStyle, pdfStyleLabel } from '../pdfstyle';
+import { sanitizeDownloadFilename } from './downloads';
 import { formatMoney, localizedLanguageLabel, pdfInline } from './labels';
 import { closeRecurringHistory, openRecurringHistory } from './recurring_history';
 import { openRecurringSettingsSection } from './recurring_settings';
@@ -407,6 +408,7 @@ function renderDeliveryTab(ctx: FakturaContext, preview: RecurringPreviewRespons
     const emailFrame = el<HTMLIFrameElement>('#recurring-email-prev-frame');
     const emailBody = el<HTMLDivElement>('#recurring-email-prev-body');
     if (d.email_html_body) {
+      emailFrame.setAttribute('sandbox', '');
       emailFrame.srcdoc = d.email_html_body;
       emailFrame.classList.remove('is-reloading');
       show(emailFrame, true);
@@ -475,7 +477,7 @@ function updateTopbarButtons(
   if (tpl !== null) {
     if (tpl.automation_mode === 'auto_send') {
       confirmBtn.textContent = t('Kjør og send nå', 'Run and send now');
-      confirmBtn.disabled = preview !== null && !preview.can_auto_send;
+      confirmBtn.disabled = preview === null || !preview.can_auto_send;
     } else {
       confirmBtn.textContent = t('Opprett utkast nå', 'Create draft now');
       confirmBtn.disabled = false;
@@ -683,7 +685,12 @@ export function bindRecurringPreviewEvents(ctx: FakturaContext): void {
   el('#recurring-history-close').addEventListener('click', () => closeRecurringHistory());
 
   el('#recurring-preview-download').addEventListener('click', () => {
-    const filename = session.response?.delivery.pdf_filename ?? 'fast-faktura-forhandsvisning.pdf';
+    const dlBtn = el<HTMLButtonElement>('#recurring-preview-download');
+    if (dlBtn.disabled) return;
+    const filename = sanitizeDownloadFilename(
+      session.response?.delivery.pdf_filename,
+      'fast-faktura-forhandsvisning.pdf',
+    );
     if (session.pdfBlob !== null) {
       triggerBlobDownload(session.pdfBlob, filename);
       return;
@@ -695,9 +702,22 @@ export function bindRecurringPreviewEvents(ctx: FakturaContext): void {
           ? fetchSavedRecurringPreviewPdf(ctx.state.company.id, session.template.id)
           : null;
     if (fetchFresh === null) return;
-    void fetchFresh.then((blob) => {
-      if (blob !== null) triggerBlobDownload(blob, filename);
-    });
+    dlBtn.disabled = true;
+    void fetchFresh
+      .then((blob) => {
+        if (blob !== null) triggerBlobDownload(blob, filename);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          el('#recurring-preview-status'),
+          error instanceof ApiError
+            ? error.message
+            : t('Kunne ikke laste ned eksempel-PDF.', 'Could not download sample PDF.'),
+        );
+      })
+      .finally(() => {
+        dlBtn.disabled = false;
+      });
   });
 
   el('#recurring-preview-edit').addEventListener('click', () => {
@@ -711,6 +731,7 @@ export function bindRecurringPreviewEvents(ctx: FakturaContext): void {
 
   el('#recurring-preview-confirm').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#recurring-preview-confirm');
+    if (btn.disabled) return;
     if (session.mode === 'form' && session.onSaveForm !== null) {
       const save = session.onSaveForm;
       btn.disabled = true;

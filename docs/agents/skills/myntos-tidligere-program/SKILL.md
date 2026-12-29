@@ -118,7 +118,8 @@ repeat a key or token to the person.
   the person approves it on «Godkjenning». The files are already on the server,
   so the request that waits is small whatever their size.
 - When the files need accounts the kontoplan does not have, the post adds them,
-  and only «Administrator» or «Eier» may: `may_post` is false for anyone else.
+  and only «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`) may:
+  `may_post` is false for anyone else.
 - On every write, send `Myntos-Note: <one sentence for the person>`
   (percent-encoded UTF-8), such as `Regnskapet fra Tripletex for 2025 og i år`.
 
@@ -377,7 +378,7 @@ What you must not get wrong:
 
 1. Send the export as in «Steps: bringing the books over»; `review.archives`
    says what will be kept. Show it with the rest and wait for a yes.
-2. Post it (step 4 above). If the document store stopped answering halfway,
+2. Post it (step 5 above). If the document store stopped answering halfway,
    the import still ends `posted`, the books are posted, and `error_code` is
    `documents_not_kept` with the reason in `error`; the files are kept and
    `may_post` is true. Post it again with the same route to keep the rest: it
@@ -505,17 +506,17 @@ worked on, and not an archived one).
 | Code | Severity | Means | Do |
 | --- | --- | --- | --- |
 | `inngaende_balanse_mangler` | feil | No opening balance yet (one-file routes) | Post it from the same file first (myntos-inngaende-balanse), or use the import, which posts it |
-| `kontoplan_krever_administrator` | feil | Accounts to add, and the person may not change the kontoplan | Ask an «Administrator» or «Eier» to post it |
-| `dimensjoner_krever_administrator` | feil | Avdelinger or products to add, and the person may not set up dimensions (`ledger:chart`, as for the kontoplan) | Ask an «Administrator» or «Eier» to post it |
+| `kontoplan_krever_administrator` | feil | Accounts to add, and the person may not change the kontoplan (`ledger:chart`) | Ask a «Regnskapsfører», «Administrator» or «Eier» to post it |
+| `dimensjoner_krever_administrator` | feil | Avdelinger or products to add, and the person may not set up dimensions (`ledger:chart`, as for the kontoplan) | Ask a «Regnskapsfører», «Administrator» or «Eier» to post it |
 | `inngaende_balanse_flyttes` | merknad | The opening balance posted for a later year is replaced by the earliest file's; accounts moved in it are moved again | Say it to the person |
 | `ingen_inngaende_saldoer` | merknad | The earliest file opens at zero: the books began in that year in the old program, so no opening balance is posted (and one standing for a later year is reversed) | Nothing |
 | `aar_lagt_til` | merknad | Years before Myntos's first are added | Say it |
 | `bankkontoer_fordelt` | merknad | The file has two or more active bank sub-accounts sharing a four-digit base (`1920`, `1950`, or `1960`), and Myntos proposes separate four-digit bank accounts (`1920`, `1921`, …) so balances and vouchers stay separated | Show the proposed split from `review.source_accounts`. Use `PUT …/kontokobling` if the person wants different target numbers, custom names, or `{"mappings": []}` to merge them back onto `1920` |
 | `kontoer_slatt_sammen` | merknad | Several source sub-accounts land on the same four-digit Myntos account (with the source account id kept in each line's description) | Mention it; for non-locked, non-farm accounts the person can split them onto separate accounts with `PUT …/kontokobling` before posting |
 | `bankkonto_merket` | merknad | An account whose name carries the company's kontonummer from the file's header (a driftskreditt on 2390, say) is marked as a bank account, so the overview counts the money on it. Nothing is moved; new payments still go to 1920 | Say it. The person can unmark it on «Kontoplan» (myntos-kontoplan) |
-| `bankkonto_utenfor_1920` | merknad | The same account, but the person may not change the kontoplan, so it is not marked | Ask an «Administrator» or «Eier» to mark it as a bank account (myntos-kontoplan) |
+| `bankkonto_utenfor_1920` | merknad | The same account, but the person may not change the kontoplan, so it is not marked | Ask a «Regnskapsfører», «Administrator» or «Eier» to mark it as a bank account (myntos-kontoplan) |
 | `aapning_fra_myntos` | merknad | The files start after Myntos's first year; that year opens with what Myntos has | Nothing |
-| `tidligere_aar_aapne` | merknad | Complete earlier years are open in Myntos | Step 5 |
+| `tidligere_aar_aapne` | merknad | Complete earlier years are open in Myntos | Step 6 |
 | `aaret_er_avsluttet` | feil | The year is closed in Myntos | Nothing can be posted in a closed year; ask the person |
 | `bilag_i_perioden` | feil | Myntos already has vouchers in the period that did not come from the file | Send `til` as the day before the first of them, or have the person reverse them |
 | `kontoer_mangler`, `parter_mangler`, `dimensjoner_mangler` | feil | Accounts, parties or dimension values to add (one-file routes; the import adds them itself) | Add them, or use the import |
@@ -549,7 +550,7 @@ The comparison's two `merknad`s (`sammenlignet_periode`,
 | 422 `saft_wrong_year` (or `failed` with it) | Not one year from 1 January; two files for one year; a year missing between them; a year cut short before the last; a year before a closed one; or (one-file routes) not the company's first year in Myntos | Ask for the files named in `detail` or `error` |
 | 409 `import_busy` | The import is being read or posted, another is being posted, or you tried to change account mappings on an import that is not `ready` (already posted or still reading) | Wait and poll; a posted import's mappings cannot be changed |
 | 422 `invalid_account_mapping` | An account mapping sent to `PUT …/kontokobling` broke a chart or statutory rule (unknown `source_id`, invalid 4-digit NS 4102 target, locked `reskontro`/`mva`/`landbruk_dimensjon` account, balance-sheet vs. P&L cross-map, deactivated target account, or `is_bank_account: true` on a class 3–8 or reserved account) | Read `detail` and fix the mapping entry, reactivate the account under «Kontoplan», or pick another active target number |
-| 422 `import_not_postable` | A `feil` in the review, nothing new, the files gone after 14 days, trying to set account mappings on a comparison import, or accounts to add and the person is not «Administrator» or «Eier» | Read `detail`; upload again if the files are gone |
+| 422 `import_not_postable` | A `feil` in the review, nothing new, the files gone after 14 days, trying to set account mappings on a comparison import, or accounts to add and the person is not «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`) | Read `detail`; upload again if the files are gone |
 | 404 `import_not_found` | No such import in these books (a SAF-T import's id on the documents' routes is not one either) | List them |
 | `posted` with `documents_not_kept` | The books are posted, but not every document in the export was kept; `error` says why | Post the import again to keep the rest; if `error` says the export is gone after 14 days, the person sends it again |
 | 404 `imported_document_not_found` | No such kept document in these books | List them with `…/saft/dokumenter` |
@@ -574,8 +575,10 @@ personal data.
 
 ## What you cannot do here
 
-- **File a VAT return or anything else to Skatteetaten:** no key does. During a
-  parallel run the old program files, and the person decides when that changes.
+- **File a VAT return or anything else to Skatteetaten directly:** any filing
+  initiated by a key waits for the person's approval on «Godkjenning»
+  (`key_send`). During a parallel run the old program files, and the person
+  decides when that changes.
 - **Register or change the company's physical bank account numbers
   (kontonummer):** importing multi-bank SAF-T files creates and marks ledger
   accounts (`1921`, `1922`, …) with `is_bank_account: true`, never

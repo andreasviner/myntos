@@ -9,7 +9,7 @@ skill: myntos-utvidet
 
 Myntos publishes a dedicated public guide at
 **VOEC og import-mva** (`https://myntos.no/voec-og-importmva/`), linked directly
-from the AI analysis panel on **Innboks** (`/innkommende/`) and **Kontantstrøm**
+from the AI analysis panel on **Innboks** (`/innkommende/`) and **Bokfør**
 (`/kontantstrom/`) whenever a receipt contains VOEC VAT (25 % «Sales tax») or
 foreign-currency imports.
 

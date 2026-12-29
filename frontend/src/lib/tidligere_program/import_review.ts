@@ -5,6 +5,7 @@
  * and pair the pre-posting review cleanly with `account_mapping.ts`.
  */
 
+import { createButton as button, createLink as link, createNode as node } from '../dom';
 import type {
   Company,
   SaftAccountMappingUpdateItem,
@@ -52,8 +53,8 @@ export interface RenderReviewOptions {
   company: Company;
   job: SaftImport;
   review: SaftMoveReview;
-  onPost: (job: SaftImport) => void;
-  onDiscard: (job: SaftImport) => void;
+  onPost: (job: SaftImport, trigger?: HTMLButtonElement) => void;
+  onDiscard: (job: SaftImport, trigger?: HTMLButtonElement) => void;
   onSaveMappings: (job: SaftImport, mappings: SaftAccountMappingUpdateItem[]) => Promise<void>;
 }
 
@@ -61,34 +62,10 @@ export interface RenderPostedOptions {
   company: Company;
   job: SaftImport;
   result: SaftMoveReview;
-  onPost: (job: SaftImport) => void;
+  onPost: (job: SaftImport, trigger?: HTMLButtonElement) => void;
 }
 
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
-}
-
-function link(href: string, text: string, className = 'btn btn-ghost'): HTMLAnchorElement {
-  const made = node('a', text, className);
-  made.href = href;
-  return made;
-}
-
-function button(text: string, className: string, onClick: () => void): HTMLButtonElement {
-  const made = node('button', text, className);
-  made.type = 'button';
-  made.addEventListener('click', onClick);
-  return made;
-}
-
-function tag(text: string, tone?: 'accent' | 'gold'): HTMLSpanElement {
+export function tag(text: string, tone?: 'accent' | 'gold'): HTMLSpanElement {
   const made = node('span', text, 'tag');
   if (tone !== undefined) made.dataset.tone = tone;
   return made;
@@ -195,7 +172,8 @@ export function renderWorking(importBody: HTMLElement, job: SaftImport): void {
 export function renderFailed(
   importBody: HTMLElement,
   job: SaftImport,
-  onDiscard: (job: SaftImport) => void,
+  onDiscard: (job: SaftImport, trigger?: HTMLButtonElement) => void,
+  mayDiscard = true,
 ): void {
   importBody.append(node('h2', 'Filene kunne ikke leses', 'card-title'));
   importBody.append(
@@ -205,7 +183,9 @@ export function renderFailed(
   status.dataset.tone = 'error';
   importBody.append(status);
   const actions = node('div', undefined, 'links');
-  actions.append(button('Forkast', 'btn btn-ghost', () => onDiscard(job)));
+  const discardBtn = button('Forkast', 'btn btn-ghost', () => onDiscard(job, discardBtn));
+  discardBtn.disabled = !mayDiscard;
+  actions.append(discardBtn);
   importBody.append(actions);
 }
 
@@ -408,9 +388,12 @@ export function renderReview(importBody: HTMLElement, options: RenderReviewOptio
   confirm.append(unsavedHint);
 
   const actions = node('div', undefined, 'links');
-  const post = button(postLabel(review), 'btn btn-primary', () => onPost(job));
-  post.disabled = !job.may_post;
-  actions.append(post, button('Forkast', 'btn btn-ghost', () => onDiscard(job)));
+  const canWrite = canInCompany(company, 'ledger:write');
+  const post = button(postLabel(review), 'btn btn-primary', () => onPost(job, post));
+  post.disabled = !job.may_post || !canWrite;
+  const discardBtn = button('Forkast', 'btn btn-ghost', () => onDiscard(job, discardBtn));
+  discardBtn.disabled = !canWrite;
+  actions.append(post, discardBtn);
   confirm.append(actions);
 
   if (
@@ -421,7 +404,7 @@ export function renderReview(importBody: HTMLElement, options: RenderReviewOptio
     confirm.append(
       node(
         'p',
-        'Bare en administrator eller eier kan legge til kontoer i kontoplanen og avdelinger, og ' +
+        'Bare en administrator, regnskapsfører eller eier kan legge til kontoer i kontoplanen og avdelinger, og ' +
           'dermed føre dette.',
         'card-hint',
       ),
@@ -441,7 +424,7 @@ export function renderReview(importBody: HTMLElement, options: RenderReviewOptio
     review,
     mayEdit,
     onDirtyChange: (dirty) => {
-      post.disabled = !job.may_post || dirty;
+      post.disabled = !job.may_post || !canWrite || dirty;
       unsavedHint.hidden = !dirty;
     },
     onSave: (mappings) => onSaveMappings(job, mappings),
@@ -473,11 +456,12 @@ export function renderPosted(importBody: HTMLElement, options: RenderPostedOptio
     const stopped = node('p', job.error ?? 'Ikke alle dokumentene ble tatt vare på.', 'status');
     stopped.dataset.tone = 'error';
     importBody.append(stopped);
-    if (job.may_post) {
+    if (job.may_post && canInCompany(company, 'ledger:write')) {
       const again = node('div', undefined, 'links');
-      again.append(
-        button('Ta vare på resten av dokumentene', 'btn btn-primary', () => onPost(job)),
+      const retryBtn = button('Ta vare på resten av dokumentene', 'btn btn-primary', () =>
+        onPost(job, retryBtn),
       );
+      again.append(retryBtn);
       importBody.append(again);
     }
   }

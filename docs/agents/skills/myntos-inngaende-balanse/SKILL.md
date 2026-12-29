@@ -47,14 +47,15 @@ repeat a key or token to the person.
   saldobalanse/årsregnskap PDF preview) need `write`.
   They store nothing, so they run at once even when the key's writes wait for
   the person's approval.
-- Adding the accounts a SAF-T file needs is a write to the kontoplan, and the
-  person must be «Administrator» or «Eier»; adding customers and suppliers is
-  a write too. Both may wait for approval.
+- Adding the accounts a SAF-T file needs is a write to the kontoplan
+  (`ledger:chart`), and the person must be «Regnskapsfører», «Administrator» or
+  «Eier»; adding customers and suppliers is a write too. Both may wait for
+  approval.
 - Posting, correcting and withdrawing need `post`. Look at `scopes` and
   `approval_scopes` in `GET /api/v1/agent/me`: if `post` is only in
   `approval_scopes`, the post waits for the person.
 - The person's own role must allow writing to the books: «Medlem»,
-  «Administrator» or «Eier», not «Leser».
+  «Regnskapsfører», «Administrator» or «Eier», not «Leser» or «Revisor».
 - On every write, send `Myntos-Note: <one sentence for the person>`
   (percent-encoded UTF-8), such as `Inngående balanse fra saldobalansen i
   Tripletex per 31.12.2025`. The person sees it if they are asked to approve.
@@ -70,7 +71,7 @@ never floats, in requests and in answers.
      financial year yet, or the first year is closed). Tell the person. A
      closed year has to be reopened first, which is
      [myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)
-     and needs an «Administrator» or «Eier».
+     and needs a «Regnskapsfører», «Administrator» or «Eier».
    - `standing` not null: an opening balance is already posted. What the person
      wants is a correction (below), not a second one.
 
@@ -191,7 +192,7 @@ each account's balance and each customer's and supplier's open items. It does
    and on a yes create each one:
    - `POST /api/v1/companies/{company_id}/kontoplan` with the entry's `number`,
      `description`, `account_type`, `grouping_category` and `grouping_code`.
-     Needs «Administrator» or «Eier»; see
+     Needs «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`); see
      [myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md).
    - `POST /api/v1/companies/{company_id}/parties` with `party_type`, `name`,
      `orgnr`, `party_id`, `address_line`, `postal_code`, `city`; see
@@ -278,7 +279,7 @@ From a SAF-T file only:
 | 422 `invalid_saft_file` | Not a SAF-T file that can be read (not XML, a DTD, several files in the ZIP, no organisasjonsnummer) | Tell the person what `detail` says; usually downloading the export again fixes it |
 | 409 `opening_balance_exists` | One is posted already and `korriger` was false | If the person means to replace it, correct it (above) |
 | 409 `no_opening_balance` | Nothing standing to correct or withdraw | Post a new one with `korriger: false` |
-| 409 `opening_balance_not_allowed` | No financial year yet, or the first year is closed | Tell the person; reopening is myntos-arsavslutning, for an administrator or owner |
+| 409 `opening_balance_not_allowed` | No financial year yet, or the first year is closed | Tell the person; reopening is myntos-arsavslutning, for a «Regnskapsfører», «Administrator» or «Eier» |
 | 409 `cannot_reverse_here` | You tried the ordinary voucher correction on the opening voucher | Use the correction or withdrawal above |
 | 403 `permission_denied` | The person is «Leser» | Someone with «Medlem» or more has to do it |
 | 403 `missing_scope` | The key lacks `write` or `post` | The person can post it in Myntos at https://myntos.no/inngaende-balanse/ with the lines you checked, or make a key that may post |
@@ -301,7 +302,7 @@ Nothing in this feature is closed to keys outright, but you cannot:
 - post an opening balance into any year but the first one in Myntos, or into a
   closed year. If the first year must be reopened to fix it, that is
   [myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)
-  and needs an «Administrator» or «Eier»;
+  and needs a «Regnskapsfører», «Administrator» or «Eier»;
 - change or delete a posted opening balance: only reverse and replace it.
 
 If the person prefers to do it themselves, the help article

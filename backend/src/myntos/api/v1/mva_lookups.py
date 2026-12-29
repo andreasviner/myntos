@@ -23,7 +23,9 @@ from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.clock import oslo_today as _today
 from myntos.core.config import get_settings
 from myntos.core.formatting import filename_orgnr
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mva import altinn_import, service
@@ -34,6 +36,7 @@ from myntos.integrations.skatteetaten import mva_lookup
 
 from .mva_helpers import (
     _filing_response_with_settlement,
+    _is_overdue,
     _resolve_lookup_token_fn,
     _snapshot_unit,
     _term_applicable,
@@ -62,16 +65,17 @@ def _local_register_fallback(
     melding: str,
 ) -> MvaRegisterStatusResponse:
     category = service.category_of(company).value
+    is_registered = vatstatus.registered_on(company, _today())
     return MvaRegisterStatusResponse(
         company_id=company.id,
         orgnr=company.orgnr,
         kilde="lokal",
         oppslag_status=oppslag_status,
         melding=melding,
-        registered=company.vat_registered,
-        register_status="registrert" if company.vat_registered else "ikke_registrert",
+        registered=is_registered,
+        register_status="registrert" if is_registered else "ikke_registrert",
         registration_date=company.vat_registered_from,
-        deregistration_date=None,
+        deregistration_date=company.vat_registered_until,
         category=category,
         categories=[category],
         period_type=service.period_type_of(company).value,
@@ -114,7 +118,16 @@ async def _local_submission_status_fallback(
                 if summary.filed is not None
                 else None
             )
-        elif summary.deadline < today:
+        elif _is_overdue(
+            company,
+            summary.termin,
+            summary.deadline,
+            summary.closed,
+            today,
+            category=setup.main.category,
+            register_unit=register_unit,
+            has_records=has_records,
+        ):
             term_status = "forfalt"
             submitted_at = None
             reference = None
@@ -197,17 +210,17 @@ async def get_mva_register_status(
                 "installasjonen. Viser lagret lokal registreringsstatus."
             ),
         )
+    orgnr = company.orgnr
     try:
+        await release_db_before_io(db)
         token = await _resolve_lookup_token_fn()(db, company, mva_lookup.REGISTER_SCOPE)
-        remote = await mva_lookup.fetch_mva_register_status(
-            token, orgnr=company.orgnr, settings=settings
-        )
+        await release_db_before_io(db)
+        remote = await mva_lookup.fetch_mva_register_status(token, orgnr=orgnr, settings=settings)
     except (MaskinportenError, mva_lookup.SkatteetatenMvaLookupError) as err:
         logger.warning(
-            "Skatteetaten mvaregisteravgiftssubjekt lookup failed for company %s: %s",
+            "Skatteetaten mvaregisteravgiftssubjekt lookup failed for company %s (%s)",
             company.id,
-            err,
-            exc_info=True,
+            type(err).__name__,
         )
         return _local_register_fallback(
             company,
@@ -286,17 +299,19 @@ async def get_mva_submission_status(
                 "i denne installasjonen. Viser lokal leveringsstatus fra Myntos."
             ),
         )
+    orgnr = company.orgnr
     try:
+        await release_db_before_io(db)
         token = await _resolve_lookup_token_fn()(db, company, mva_lookup.STATUS_SCOPE)
+        await release_db_before_io(db)
         remote = await mva_lookup.fetch_mva_submission_status(
-            token, orgnr=company.orgnr, year=target_year, settings=settings
+            token, orgnr=orgnr, year=target_year, settings=settings
         )
     except (MaskinportenError, mva_lookup.SkatteetatenMvaLookupError) as err:
         logger.warning(
-            "Skatteetaten mvameldinginnsendingstatus lookup failed for company %s: %s",
+            "Skatteetaten mvameldinginnsendingstatus lookup failed for company %s (%s)",
             company.id,
-            err,
-            exc_info=True,
+            type(err).__name__,
         )
         return await _local_submission_status_fallback(
             db,
@@ -636,6 +651,7 @@ async def filed_document(
     document = next((d for d in filing.documents if d.data_type == data_type), None)
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="finner ikke dokumentet")
+    await release_db_before_io(db)
     content = await storage.load(document.storage_key)
     return file_response(
         content,

@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import agent_header, join_company, register, write
+from tests.conftest import agent_header, join_company, register, verify_latest_email, write
 from tests.test_cashflow_api import OTHER_ORGNR, create_company, record, signed_in_company
 
 
@@ -227,6 +227,7 @@ def test_agent_key_cannot_redirect_customer_on_active_auto_send_recurring_invoic
     from tests.test_faktura_api import signed_in_company as faktura_signed_in_company
 
     company = faktura_signed_in_company(client)
+    verify_latest_email(client)
     cid = company["id"]
     setup = write(
         client,

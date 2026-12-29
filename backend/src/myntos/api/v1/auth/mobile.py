@@ -27,6 +27,7 @@ from myntos.domain.identity.models import (
     OAuthIntent,
     OAuthLoginAttempt,
     User,
+    UserIdentity,
 )
 
 from .helpers import (
@@ -105,12 +106,31 @@ async def exchange_mobile_oauth(
         raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
 
     user = await db.get(User, row.user_id)
-    if user is None:
+    if user is None or user.deleted_at is not None:
+        await db.commit()
         raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
     if not user.is_active:
+        await db.commit()
         raise AccountDisabledError("kontoen er deaktivert")
     if await service.is_bankid_account(db, user.id):
+        await db.commit()
         raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
+    # Re-check that the federated identity is still linked and TOTP was not
+    # enabled between the OAuth callback and mobile PKCE redemption (TOCTOU).
+    linked_id = await db.scalar(
+        select(UserIdentity.id).where(
+            UserIdentity.user_id == user.id,
+            UserIdentity.provider == row.provider,
+        )
+    )
+    if linked_id is None:
+        await db.commit()
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
+    if row.provider is not IdentityProvider.BANKID and await totp_service.has_confirmed_totp(
+        db, user.id
+    ):
+        await db.commit()
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
 
     return await _sign_in(
         db,
@@ -158,8 +178,13 @@ async def login_apple_native(
 
     # Enforce single-use replay protection for the verified Apple identity JWT so
     # an intercepted token cannot mint additional sessions within Apple's exp window.
+    # Hash the cryptographically signed JWS signing input (header.payload) rather
+    # than the full string: PyJWT accepts padded base64url on the signature segment,
+    # which would otherwise bypass replay detection with a different full-token hash.
     replay_now = utc_now()
-    replay_marker = hash_token(f"apple_native_v1:{payload.identity_token}")
+    raw_jwt = payload.identity_token.strip()
+    signing_input = raw_jwt.rsplit(".", 1)[0] if raw_jwt.count(".") == 2 else raw_jwt
+    replay_marker = hash_token(f"apple_native_v1:{signing_input}")
     try:
         async with db.begin_nested():
             db.add(
@@ -194,6 +219,8 @@ async def login_apple_native(
         ) from None
 
     user = signed.user
+    if not user.is_active or user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
     if signed.reclaimed:
         await revoke_all_sessions(db, user.id)
         await biometric_service.revoke_all_devices(db, user.id)
@@ -204,6 +231,7 @@ async def login_apple_native(
         challenge = await totp_service.issue_login_challenge(
             db, user, issue_bearer_token=payload.issue_bearer_token
         )
+        await db.commit()
         return TotpChallengeResponse(
             totp_required=True,
             challenge_token=challenge.token,

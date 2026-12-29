@@ -24,7 +24,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Final
 
 from sqlalchemy import select
@@ -36,12 +36,15 @@ from myntos.domain.bank import matching
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
+    BankLineNotFoundError,
     BankRuleNotFoundError,
     BankRuleNotMatchedError,
     DuplicateBankRuleError,
     InvalidBankRuleError,
 )
 from myntos.domain.bank.models import BankRule, BankStatementLine
+from myntos.domain.bank.service._booking_guards import _assert_no_duplicate_obligation_payment
+from myntos.domain.bank.service._common import _MAX_PG_INT32
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.ledger import cashflow, dimensions, landbruk, parties
 from myntos.domain.ledger import service as ledger_service
@@ -145,7 +148,7 @@ class RuleSuggestion:
 def _clean_optional_text(value: str | None, *, max_length: int, label: str) -> str | None:
     if value is None:
         return None
-    cleaned = value.strip()
+    cleaned = value.replace("\x00", "").strip()
     if not cleaned:
         return None
     if len(cleaned) > max_length:
@@ -159,11 +162,16 @@ def _check_optional_amount(value: Decimal | None, *, label: str) -> Decimal | No
     if not isinstance(value, Decimal):  # pragma: no cover - pydantic coerces first
         raise InvalidBankRuleError(f"{label} må være et desimaltall")
     exponent = value.as_tuple().exponent
-    if not isinstance(exponent, int) or exponent < -2:
+    if not value.is_finite() or not isinstance(exponent, int) or exponent < -2:
         raise InvalidBankRuleError(f"{label} kan ikke ha brøkdeler av et øre")
     if value < ZERO:
         raise InvalidBankRuleError(f"{label} kan ikke være negativt")
-    return value.quantize(Decimal("0.01"))
+    if abs(value.adjusted()) > 15:
+        raise InvalidBankRuleError(f"{label} er for stort")
+    try:
+        return value.quantize(Decimal("0.01"))
+    except InvalidOperation as error:
+        raise InvalidBankRuleError(f"{label} er for stort") from error
 
 
 def _dedupe_ids(ids: Sequence[int]) -> list[int]:
@@ -281,6 +289,22 @@ def evaluate_line(
     return None
 
 
+@dataclass(frozen=True)
+class _ValidatedRule:
+    name: str
+    priority: int
+    direction: str
+    match_text: str | None
+    match_counterparty: str | None
+    min_amount: Decimal | None
+    max_amount: Decimal | None
+    type_code: str
+    tax_code: str | None
+    party_id: int | None
+    dimension_value_ids: list[int]
+    description_template: str | None
+
+
 async def _validate_rule_fields(
     db: AsyncSession,
     *,
@@ -297,21 +321,8 @@ async def _validate_rule_fields(
     party_pk: int | None,
     dimension_value_ids: Sequence[int],
     description_template: str | None,
-) -> tuple[
-    str,
-    int,
-    str,
-    str | None,
-    str | None,
-    Decimal | None,
-    Decimal | None,
-    str,
-    str | None,
-    int | None,
-    list[int],
-    str | None,
-]:
-    cleaned_name = name.strip()
+) -> _ValidatedRule:
+    cleaned_name = name.replace("\x00", "").strip()
     if not cleaned_name:
         raise InvalidBankRuleError("regelen må ha et navn")
     if len(cleaned_name) > 120:
@@ -396,19 +407,19 @@ async def _validate_rule_fields(
     cleaned_desc = _clean_optional_text(
         description_template, max_length=_DESCRIPTION_LENGTH, label="beskrivelsesmalen"
     )
-    return (
-        cleaned_name,
-        priority,
-        direction.value,
-        cleaned_text,
-        cleaned_counterparty,
-        checked_min,
-        checked_max,
-        entry_type.code,
-        cleaned_tax,
-        party_pk,
-        deduped_dims,
-        cleaned_desc,
+    return _ValidatedRule(
+        name=cleaned_name,
+        priority=priority,
+        direction=direction.value,
+        match_text=cleaned_text,
+        match_counterparty=cleaned_counterparty,
+        min_amount=checked_min,
+        max_amount=checked_max,
+        type_code=entry_type.code,
+        tax_code=cleaned_tax,
+        party_id=party_pk,
+        dimension_value_ids=deduped_dims,
+        description_template=cleaned_desc,
     )
 
 
@@ -429,6 +440,8 @@ async def list_rules(
 
 async def get_rule(db: AsyncSession, *, company: Company, rule_pk: int) -> BankRule:
     """One bank rule belonging to ``company``, or :class:`BankRuleNotFoundError`."""
+    if rule_pk < 1 or rule_pk > _MAX_PG_INT32:
+        raise BankRuleNotFoundError("finner ikke bankregelen")
     rule = await db.scalar(
         select(BankRule)
         .where(BankRule.id == rule_pk, BankRule.company_id == company.id)
@@ -516,20 +529,7 @@ async def create_rule(
     created_by_user_id: int | None = None,
 ) -> BankRule:
     """Create a per-company bank rule after validating every reference in ``company``."""
-    (
-        cleaned_name,
-        checked_priority,
-        checked_direction,
-        cleaned_text,
-        cleaned_counterparty,
-        checked_min,
-        checked_max,
-        checked_type,
-        cleaned_tax,
-        checked_party,
-        deduped_dims,
-        cleaned_desc,
-    ) = await _validate_rule_fields(
+    v = await _validate_rule_fields(
         db,
         company=company,
         name=name,
@@ -548,28 +548,28 @@ async def create_rule(
     await _assert_no_duplicate_rule(
         db,
         company=company,
-        direction=checked_direction,
-        match_text=cleaned_text,
-        match_counterparty=cleaned_counterparty,
-        min_amount=checked_min,
-        max_amount=checked_max,
-        type_code=checked_type,
+        direction=v.direction,
+        match_text=v.match_text,
+        match_counterparty=v.match_counterparty,
+        min_amount=v.min_amount,
+        max_amount=v.max_amount,
+        type_code=v.type_code,
         active=active,
     )
     rule = BankRule(
         company_id=company.id,
-        name=cleaned_name,
-        priority=checked_priority,
-        direction=checked_direction,
-        match_text=cleaned_text,
-        match_counterparty=cleaned_counterparty,
-        min_amount=checked_min,
-        max_amount=checked_max,
-        type_code=checked_type,
-        tax_code=cleaned_tax,
-        party_id=checked_party,
-        dimension_value_ids=deduped_dims,
-        description_template=cleaned_desc,
+        name=v.name,
+        priority=v.priority,
+        direction=v.direction,
+        match_text=v.match_text,
+        match_counterparty=v.match_counterparty,
+        min_amount=v.min_amount,
+        max_amount=v.max_amount,
+        type_code=v.type_code,
+        tax_code=v.tax_code,
+        party_id=v.party_id,
+        dimension_value_ids=v.dimension_value_ids,
+        description_template=v.description_template,
         active=active,
         created_by_user_id=created_by_user_id,
     )
@@ -599,20 +599,7 @@ async def update_rule(
 ) -> BankRule:
     """Update a bank rule in place. Omitted fields keep their current value."""
     rule = await get_rule(db, company=company, rule_pk=rule_pk)
-    (
-        cleaned_name,
-        checked_priority,
-        checked_direction,
-        cleaned_text,
-        cleaned_counterparty,
-        checked_min,
-        checked_max,
-        checked_type,
-        cleaned_tax,
-        checked_party,
-        deduped_dims,
-        cleaned_desc,
-    ) = await _validate_rule_fields(
+    v = await _validate_rule_fields(
         db,
         company=company,
         name=rule.name if isinstance(name, _UnsetType) else name,
@@ -646,27 +633,27 @@ async def update_rule(
     await _assert_no_duplicate_rule(
         db,
         company=company,
-        direction=checked_direction,
-        match_text=cleaned_text,
-        match_counterparty=cleaned_counterparty,
-        min_amount=checked_min,
-        max_amount=checked_max,
-        type_code=checked_type,
+        direction=v.direction,
+        match_text=v.match_text,
+        match_counterparty=v.match_counterparty,
+        min_amount=v.min_amount,
+        max_amount=v.max_amount,
+        type_code=v.type_code,
         active=next_active,
         exclude_rule_pk=rule.id,
     )
-    rule.name = cleaned_name
-    rule.priority = checked_priority
-    rule.direction = checked_direction
-    rule.match_text = cleaned_text
-    rule.match_counterparty = cleaned_counterparty
-    rule.min_amount = checked_min
-    rule.max_amount = checked_max
-    rule.type_code = checked_type
-    rule.tax_code = cleaned_tax
-    rule.party_id = checked_party
-    rule.dimension_value_ids = deduped_dims
-    rule.description_template = cleaned_desc
+    rule.name = v.name
+    rule.priority = v.priority
+    rule.direction = v.direction
+    rule.match_text = v.match_text
+    rule.match_counterparty = v.match_counterparty
+    rule.min_amount = v.min_amount
+    rule.max_amount = v.max_amount
+    rule.type_code = v.type_code
+    rule.tax_code = v.tax_code
+    rule.party_id = v.party_id
+    rule.dimension_value_ids = v.dimension_value_ids
+    rule.description_template = v.description_template
     rule.active = next_active
     await db.flush()
     return await get_rule(db, company=company, rule_pk=rule.id)
@@ -810,6 +797,7 @@ async def apply_rule_to_line(
     description: str | None = None,
     tax_code: str | None = None,
     created_by_user_id: int | None = None,
+    _prelocked_psd2: Sequence[object] | None = None,
 ) -> tuple[BankStatementLine, BankRule, Transaction]:
     """Post a voucher for ``line_pk`` using a matching bank rule and reconcile atomically.
 
@@ -818,12 +806,20 @@ async def apply_rule_to_line(
     When ``rule_pk`` is omitted, the highest-priority active rule matching the
     line is selected.
     """
+    from myntos.domain.bank.payment_models import BankPaymentInstruction
+
     line = await bank_service.get_line(db, company=company, line_pk=line_pk, for_update=True)
     chosen_rule: BankRule | None = None
     if rule_pk is not None:
         chosen_rule = await get_rule(db, company=company, rule_pk=rule_pk)
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+
+    locked_psd2: list[BankPaymentInstruction] = (
+        [row for row in _prelocked_psd2 if isinstance(row, BankPaymentInstruction)]
+        if _prelocked_psd2 is not None
+        else await bank_service._lock_matching_psd2_instructions(db, company=company, line=line)
+    )
 
     line_facts = bank_service.facts(line)
     enabled_segments = landbruk.segments_for(company)
@@ -857,7 +853,7 @@ async def apply_rule_to_line(
                 f"bankregelen «{chosen_rule.name}» passer ikke denne banklinjen"
             )
 
-    final_description = (description or "").strip() or render_description(
+    final_description = (description or "").replace("\x00", "").strip() or render_description(
         chosen_rule.description_template, line_facts, fallback_name=chosen_rule.name
     )
     # Safe statutory default (mval. § 15-10): a bank rule without an explicit
@@ -870,6 +866,13 @@ async def apply_rule_to_line(
     )
 
     payment_account_number = await bank_service._payment_account_for_line(db, line)
+    await _assert_no_duplicate_obligation_payment(
+        db,
+        company=company,
+        line=line,
+        type_code=chosen_rule.type_code,
+        payment_account_number=payment_account_number,
+    )
     transaction = await ledger_service.record_cash_flow(
         db,
         company=company,
@@ -888,7 +891,11 @@ async def apply_rule_to_line(
         db, line, transaction, kind=bank_service.MATCH_CREATED, user_id=created_by_user_id
     )
     await bank_service._mark_matching_psd2_instruction_settled(
-        db, company=company, line=line, transaction=transaction
+        db,
+        company=company,
+        line=line,
+        transaction=transaction,
+        locked_instructions=locked_psd2,
     )
     return line, chosen_rule, transaction
 
@@ -913,6 +920,49 @@ async def apply_rules_batch(
             raise InvalidBankRuleError("samme banklinje kan ikke være med to ganger i samme liste")
         seen_lines.add(line_pk)
 
+    # Pre-lock all target BankStatementLine rows and their matching Completed
+    # PSD2 instructions in ascending ID order BEFORE item 1 acquires Journal(KASSE)
+    # so concurrent batch/single bookings never AB-BA deadlock on (Journal, BankLine).
+    if any(pk < 1 or pk > _MAX_PG_INT32 for pk in seen_lines):
+        raise BankLineNotFoundError("finner ikke banklinjen")
+    wanted_rule_ids = sorted({rule_pk for _, rule_pk, _ in items})
+    if any(pk < 1 or pk > _MAX_PG_INT32 for pk in wanted_rule_ids):
+        raise BankRuleNotFoundError("finner ikke bankregelen")
+    locked_lines = list(
+        await db.scalars(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company.id,
+                BankStatementLine.id.in_(sorted(seen_lines)),
+            )
+            .order_by(BankStatementLine.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    # Verify every referenced bank line and rule belongs to ``company`` BEFORE
+    # checking period locks or closed years so any foreign ID always answers 404.
+    if len(locked_lines) != len(seen_lines):
+        raise BankLineNotFoundError("finner ikke banklinjen")
+    found_rule_ids = set(
+        await db.scalars(
+            select(BankRule.id).where(
+                BankRule.company_id == company.id,
+                BankRule.id.in_(wanted_rule_ids),
+            )
+        )
+    )
+    if len(found_rule_ids) != len(wanted_rule_ids):
+        raise BankRuleNotFoundError("finner ikke bankregelen")
+
+    prelocked_psd2 = await bank_service._lock_matching_psd2_instructions_for_lines(
+        db, company=company, lines=locked_lines
+    )
+    # Pre-lock all distinct FinancialYear rows in ascending (year, date) order
+    # BEFORE item 1 acquires Journal(KASSE) FOR UPDATE.
+    for booking_day in sorted({ln.booking_date for ln in locked_lines}):
+        await ledger_service.ensure_financial_year(db, company, booking_day.year, on=booking_day)
+
     booked: list[BankStatementLine] = []
     for line_pk, rule_pk, description in items:
         line, _, _ = await apply_rule_to_line(
@@ -922,6 +972,7 @@ async def apply_rules_batch(
             rule_pk=rule_pk,
             description=description,
             created_by_user_id=created_by_user_id,
+            _prelocked_psd2=prelocked_psd2.get(line_pk, ()),
         )
         booked.append(line)
     return booked

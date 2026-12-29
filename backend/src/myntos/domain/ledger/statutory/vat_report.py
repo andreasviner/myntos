@@ -21,7 +21,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.statutory.common import ZERO, _to_decimal
-from myntos.domain.mva.codes import DISPLAY_ORDER, MVA_CODES, CodeKind
+from myntos.domain.mva.codes import DISPLAY_ORDER, MVA_CODES, CodeKind, Meldingskategori
 
 
 @dataclass(frozen=True)
@@ -143,6 +143,8 @@ async def vat_report(
             )
             .where(
                 Journal.company_id == company.id,
+                Account.company_id == company.id,
+                TaxCode.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 Transaction.gl_posting_date >= start_date,
                 Transaction.gl_posting_date <= end_date,
@@ -161,6 +163,7 @@ async def vat_report(
     details: list[VatLineDetail] = []
     total_output = ZERO
     total_input = ZERO
+    reverse_charge_only = company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value
 
     for (
         gl_date,
@@ -222,17 +225,19 @@ async def vat_report(
             bucket.line_count += 1
         elif known is not None and known.kind is CodeKind.OMVENDT:
             # Buyer owes VAT on a purchase: debit basis is positive basis and
-            # positive output VAT; when deductible, an equal input deduction
-            # appears on its own summary row.
+            # positive output VAT; when deductible (and not filing an
+            # output-only omvendtAvgiftsplikt return under mval § 3-30), an
+            # equal input deduction appears on its own summary row.
+            deductible_omvendt = known.deductible and not reverse_charge_only
             line_basis = -signed_base_credit_pos
             line_out = -credit_tax_net
-            line_in = -credit_tax_net if known.deductible else ZERO
+            line_in = -credit_tax_net if deductible_omvendt else ZERO
             out_key = (str(standard_code), str(internal_code), "utgaaende", rate, vat_spec)
             out_bucket = buckets.setdefault(out_key, _VatBucket(str(tax_desc), True))
             out_bucket.basis += line_basis
             out_bucket.vat_amount += line_out
             out_bucket.line_count += 1
-            if known.deductible:
+            if deductible_omvendt:
                 in_key = (str(standard_code), str(internal_code), "inngaaende", rate, vat_spec)
                 in_bucket = buckets.setdefault(in_key, _VatBucket(str(tax_desc), True))
                 in_bucket.vat_amount += credit_tax_net

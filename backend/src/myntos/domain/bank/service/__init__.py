@@ -18,7 +18,6 @@ clause that reads it."""
 from __future__ import annotations
 
 from ._common import (
-    _ORE,
     CSV_CAMT_VERSION,
     CSV_CONTENT_TYPE,
     MATCH_CONFIRMED,
@@ -55,6 +54,8 @@ from .balances import (
     update_bank_account_gl_mapping,
 )
 from .booking import (
+    _lock_matching_psd2_instructions,
+    _lock_matching_psd2_instructions_for_lines,
     _mark_matching_psd2_instruction_settled,
     _payment_account_for_line,
     book_incoming_ehf_from_line,
@@ -78,17 +79,11 @@ from .imports import (
     CsvPreviewResult,
     ImportResult,
     _cut,
-    _display_name,
-    _existing_file,
-    _plan_csv_rows,
-    _resolve_csv_target_account,
-    _resolve_fx_statement,
     import_statement_csv,
     import_statement_file,
     preview_statement_csv,
 )
 from .reconciliation import (
-    _assert_explains,
     _link,
     confirm_match,
     list_unmatched_bank_vouchers,
@@ -106,7 +101,6 @@ from .sources import (
     has_known_balance,
 )
 from .suggestions import (
-    _ACTIVE_CONSENT_STATUSES,
     connected_accounts_by_bank_account,
     facts,
     normalize_end_to_end_id,
@@ -130,8 +124,6 @@ __all__ = [
     "MAX_MULTI_VOUCHER_MATCHES",
     "PSD2_STATEMENT_FORMAT",
     "XML_CONTENT_TYPE",
-    "_ACTIVE_CONSENT_STATUSES",
-    "_ORE",
     "AutoSettleKidResult",
     "BalanceCheckStatus",
     "BankAccountBalanceComparison",
@@ -149,16 +141,12 @@ __all__ = [
     "PlannedRowStatus",
     "SplitVoucherResult",
     "UnmatchedBankVoucher",
-    "_assert_explains",
     "_cut",
-    "_display_name",
-    "_existing_file",
     "_link",
+    "_lock_matching_psd2_instructions",
+    "_lock_matching_psd2_instructions_for_lines",
     "_mark_matching_psd2_instruction_settled",
     "_payment_account_for_line",
-    "_plan_csv_rows",
-    "_resolve_csv_target_account",
-    "_resolve_fx_statement",
     "auto_settle_exact_kid_matches",
     "bank_account_sources",
     "bank_movement",

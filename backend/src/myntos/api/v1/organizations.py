@@ -17,14 +17,28 @@ permission that decides whether the caller may add them.
 """
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
-from myntos.api.deps import CurrentMembership, CurrentUser, DbSession
+from myntos.api.deps import CurrentMembership, CurrentSession, CurrentUser, DbSession
+from myntos.api.v1.account_profile import lock_live_user_and_session
 from myntos.domain.identity import service
 from myntos.domain.identity.access import Permission, permissions_for, require_permission
-from myntos.domain.identity.models import OrganizationMembership
+from myntos.domain.identity.errors import NotAMemberError
+from myntos.domain.identity.models import Organization, OrganizationMembership, User, UserSession
+from myntos.domain.identity.service.common import _is_control_or_line_break, is_valid_pg_int32
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
+
+
+def _validate_organization_name_input(value: str) -> str:
+    if any(_is_control_or_line_break(ch) for ch in value):
+        raise ValueError("navnet kan ikke inneholde linjeskift eller kontrolltegn")
+    cleaned = " ".join(value.split())
+    if not cleaned:
+        raise ValueError("navnet må fylles ut")
+    return cleaned
 
 
 class OrganizationResponse(BaseModel):
@@ -38,11 +52,29 @@ class OrganizationResponse(BaseModel):
 
 
 class CreateOrganizationRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _reject_control_chars(cls, value: object) -> object:
+        if isinstance(value, str):
+            return _validate_organization_name_input(value)
+        return value
 
 
 class UpdateOrganizationRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _reject_control_chars(cls, value: object) -> object:
+        if isinstance(value, str):
+            return _validate_organization_name_input(value)
+        return value
 
 
 def _organization_response(membership: OrganizationMembership) -> OrganizationResponse:
@@ -71,16 +103,24 @@ async def list_organizations(user: CurrentUser, db: DbSession) -> list[Organizat
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_organization(
-    payload: CreateOrganizationRequest, user: CurrentUser, db: DbSession
+    payload: CreateOrganizationRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
 ) -> OrganizationResponse:
     """Create another organization, with the caller as its owner.
 
     A regnskapsfører who takes on a client with separate access needs makes a
     second organization; anyone else never touches this.
     """
-    organization = await service.create_organization(db, name=payload.name, owner=user)
-    membership = await service.get_membership(db, organization_id=organization.id, user_id=user.id)
-    return _organization_response(membership)
+    locked_user, _ = await lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    organization = await service.create_organization(db, name=payload.name, owner=locked_user)
+    membership = await service.get_membership(
+        db, organization_id=organization.id, user_id=locked_user.id
+    )
+    response = _organization_response(membership)
+    await db.commit()
+    return response
 
 
 @router.get("/{organization_id}")
@@ -113,9 +153,54 @@ async def get_organization(membership: CurrentMembership) -> OrganizationRespons
     return _organization_response(membership)
 
 
+async def lock_organization_for_manager(
+    db: DbSession,
+    *,
+    organization_id: int,
+    user_id: int,
+    session_id: int,
+) -> tuple[User, UserSession, Organization, OrganizationMembership]:
+    """Lock ``User -> Organization`` and verify active ``organization:manage`` membership.
+
+    Matches the canonical ``User -> Organization -> Company`` lock order used
+    by ``erasure.py`` so concurrently revoked sessions, deactivated accounts,
+    deleted organizations, or demoted organization members cannot rename an
+    organization or create new companies under it.
+    """
+    locked_user, live_session = await lock_live_user_and_session(
+        db, user_id=user_id, session_id=session_id
+    )
+    if not is_valid_pg_int32(organization_id):
+        raise NotAMemberError(f"no membership in organization {organization_id}")
+    locked_org = await db.scalar(
+        select(Organization)
+        .where(Organization.id == organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_org is None:
+        raise NotAMemberError(f"no membership in organization {organization_id}")
+    fresh_membership = await db.scalar(
+        select(OrganizationMembership)
+        .where(
+            OrganizationMembership.organization_id == locked_org.id,
+            OrganizationMembership.user_id == locked_user.id,
+        )
+        .options(selectinload(OrganizationMembership.organization))
+        .execution_options(populate_existing=True)
+    )
+    if fresh_membership is None:
+        raise NotAMemberError(f"no membership in organization {locked_org.id}")
+    require_permission(fresh_membership.role, Permission.ORGANIZATION_MANAGE)
+    return locked_user, live_session, locked_org, fresh_membership
+
+
 @router.patch("/{organization_id}")
 async def update_organization(
-    payload: UpdateOrganizationRequest, membership: CurrentMembership
+    payload: UpdateOrganizationRequest,
+    membership: CurrentMembership,
+    session: CurrentSession,
+    db: DbSession,
 ) -> OrganizationResponse:
     """Rename the account. ``name`` is 1 to 255 characters.
 
@@ -131,5 +216,13 @@ async def update_organization(
     never reaches above its one company.
     """
     require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
-    service.rename_organization(membership.organization, payload.name)
-    return _organization_response(membership)
+    _, _, locked_org, fresh_membership = await lock_organization_for_manager(
+        db,
+        organization_id=membership.organization_id,
+        user_id=membership.user_id,
+        session_id=session.id,
+    )
+    service.rename_organization(locked_org, payload.name)
+    response = _organization_response(fresh_membership)
+    await db.commit()
+    return response

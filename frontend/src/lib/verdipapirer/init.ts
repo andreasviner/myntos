@@ -8,6 +8,7 @@ import {
   listSecurities,
   type Company,
 } from '../api';
+import { createRequestSequence } from '../async_guards';
 import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus } from '../dom';
 import { companyOrgnrLabel } from '../format';
@@ -34,44 +35,68 @@ import {
 } from './render_securities';
 import { createInitialFlags, type VerdipapirContext } from './state';
 
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2100;
+
 function initialYear(): number {
   const asked = Number(new URLSearchParams(window.location.search).get('aar'));
-  if (Number.isInteger(asked) && asked >= 2000 && asked <= 2100) return asked;
+  if (Number.isInteger(asked) && asked >= MIN_YEAR && asked <= MAX_YEAR) return asked;
   return new Date().getFullYear();
 }
 
 export function initVerdipapirerPage(): void {
   const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const yearPrevBtn = el<HTMLButtonElement>('#year-prev');
+  const yearNextBtn = el<HTMLButtonElement>('#year-next');
+  const refreshSeq = createRequestSequence();
+  const startYear = initialYear();
+  let loadedYear = startYear;
+
+  yearPrevBtn.disabled = true;
+  yearNextBtn.disabled = true;
 
   const ctx: VerdipapirContext = {
     company: undefined as unknown as Company,
-    year: initialYear(),
+    year: startYear,
     securities: [],
     overview: null,
     valuations: [],
     ...createInitialFlags(() => ctx.company),
     refresh: async (reloadCompany = false) => {
-      if (reloadCompany) {
-        const companies = await loadCompanies();
-        const fresh = companies.find((c) => c.id === ctx.company.id) ?? currentCompany(companies);
-        if (fresh) ctx.company = fresh;
+      if (!ctx.company) return;
+      const ticket = refreshSeq.next();
+      const targetYear = ctx.year;
+      try {
+        if (reloadCompany) {
+          const companies = await loadCompanies();
+          if (!refreshSeq.isCurrent(ticket)) return;
+          const fresh = companies.find((c) => c.id === ctx.company.id) ?? currentCompany(companies);
+          if (fresh) ctx.company = fresh;
+        }
+        el('#year').textContent = String(targetYear);
+        el<HTMLAnchorElement>('#to-skattemelding').href = `/skattemelding/#${targetYear}`;
+        const [secList, overview, valList] = await Promise.all([
+          listSecurities(ctx.company.id),
+          getSecuritiesOverview(ctx.company.id, targetYear),
+          listFormueValuations(ctx.company.id, targetYear),
+        ]);
+        if (!refreshSeq.isCurrent(ticket)) return;
+        loadedYear = targetYear;
+        ctx.securities = secList.securities;
+        ctx.overview = overview;
+        ctx.valuations = valList.valuations;
+        renderAccountsSection(ctx);
+        renderSecurities(ctx);
+        renderReconciliationSection(ctx);
+        renderValuations(ctx);
+        renderSummary(ctx);
+        brokerCsv.syncVisibility();
+        yearPrevBtn.disabled = ctx.year <= MIN_YEAR;
+        yearNextBtn.disabled = ctx.year >= MAX_YEAR;
+      } catch (error: unknown) {
+        if (!refreshSeq.isCurrent(ticket)) return;
+        throw error;
       }
-      el('#year').textContent = String(ctx.year);
-      el<HTMLAnchorElement>('#to-skattemelding').href = `/skattemelding/#${ctx.year}`;
-      const [secList, overview, valList] = await Promise.all([
-        listSecurities(ctx.company.id),
-        getSecuritiesOverview(ctx.company.id, ctx.year),
-        listFormueValuations(ctx.company.id, ctx.year),
-      ]);
-      ctx.securities = secList.securities;
-      ctx.overview = overview;
-      ctx.valuations = valList.valuations;
-      renderAccountsSection(ctx);
-      renderSecurities(ctx);
-      renderReconciliationSection(ctx);
-      renderValuations(ctx);
-      renderSummary(ctx);
-      brokerCsv.syncVisibility();
     },
     openSecurityDialog: () => {},
     openTransferReversalDialog: () => {},
@@ -88,9 +113,19 @@ export function initVerdipapirerPage(): void {
   bindFormueForm(ctx);
 
   function changeYear(step: number): void {
-    ctx.year += step;
+    if (!ctx.company) return;
+    const nextYear = ctx.year + step;
+    if (nextYear < MIN_YEAR || nextYear > MAX_YEAR) return;
+    ctx.year = nextYear;
     resetFormueForm();
     void ctx.refresh().catch((error: unknown) => {
+      if (ctx.year === nextYear) {
+        ctx.year = loadedYear;
+        el('#year').textContent = String(loadedYear);
+        el<HTMLAnchorElement>('#to-skattemelding').href = `/skattemelding/#${loadedYear}`;
+        yearPrevBtn.disabled = loadedYear <= MIN_YEAR;
+        yearNextBtn.disabled = loadedYear >= MAX_YEAR;
+      }
       setStatus(
         pageStatus,
         error instanceof ApiError
@@ -100,8 +135,8 @@ export function initVerdipapirerPage(): void {
     });
   }
 
-  el('#year-prev').addEventListener('click', () => changeYear(-1));
-  el('#year-next').addEventListener('click', () => changeYear(1));
+  yearPrevBtn.addEventListener('click', () => changeYear(-1));
+  yearNextBtn.addEventListener('click', () => changeYear(1));
 
   void loadSession().then(async (session) => {
     if (session === null) {

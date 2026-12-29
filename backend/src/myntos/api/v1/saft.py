@@ -39,6 +39,7 @@ from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, file_re
 from myntos.api.v1._findings import FindingResponse as FindingResponse
 from myntos.api.v1._findings import localize_findings as _findings
 from myntos.core.clock import utc_now
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.saft import dump_export, export, repatriation, service, xlsx_export
@@ -199,8 +200,10 @@ async def download_year(
             },
         )
     orgnr = require_company_orgnr(context.company, feature="SAF-T Financial XML")
-    # Offload CPU-bound XML tree serialization off the event loop (snapshot.audit
-    # is an immutable dataclass tree with zero ORM/session references).
+    # Release the DB connection before CPU-bound XML tree serialization on a
+    # worker thread (snapshot.audit is an immutable dataclass tree with zero
+    # ORM/session references).
+    await release_db_before_io(db)
     content = await asyncio.to_thread(export.build_xml, snapshot.audit, version)
     name = export.filename(orgnr, created_at)
     return file_response(
@@ -263,6 +266,7 @@ async def download_complete_export(
     unmasked-fnr statutory filing XMLs).
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    company_id = context.company.id
     built = await repatriation.build_complete_export(
         db,
         storage,
@@ -274,9 +278,14 @@ async def download_complete_export(
         ),
     )
     # Release the database connection back to the pool before streaming a
-    # potentially multi-hundred-MB ZIP archive to a slow client.
-    await db.commit()
-    await db.close()
+    # potentially multi-hundred-MB ZIP archive to a slow client, ensuring the
+    # spooled archive is closed if teardown fails or is cancelled.
+    try:
+        await release_db_before_io(db)
+        await db.close()
+    except BaseException:
+        built.spool.close()
+        raise
 
     def _chunks() -> Iterator[bytes]:
         try:
@@ -284,7 +293,7 @@ async def download_complete_export(
                 yield chunk
         except Exception:
             logging.getLogger(__name__).exception(
-                "Could not stream complete export archive for company %s", context.company.id
+                "Could not stream complete export archive for company %s", company_id
             )
             raise
         finally:
@@ -348,6 +357,7 @@ async def download_regnskap_dump(
     ``ledger:write`` required for unmasked-fnr statutory filing XMLs).
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    company_id = context.company.id
     built = await dump_export.build_regnskap_dump(
         db,
         storage,
@@ -358,8 +368,12 @@ async def download_regnskap_dump(
             context.membership.role, Permission.LEDGER_WRITE
         ),
     )
-    await db.commit()
-    await db.close()
+    try:
+        await release_db_before_io(db)
+        await db.close()
+    except BaseException:
+        built.spool.close()
+        raise
 
     def _chunks() -> Iterator[bytes]:
         try:
@@ -367,7 +381,7 @@ async def download_regnskap_dump(
                 yield chunk
         except Exception:
             logging.getLogger(__name__).exception(
-                "Could not stream regnskap dump archive for company %s", context.company.id
+                "Could not stream regnskap dump archive for company %s", company_id
             )
             raise
         finally:
@@ -391,6 +405,7 @@ async def download_regnskap_dump(
 )
 async def download_section_7_5_letter(
     context: CurrentCompany,
+    db: DbSession,
     fmt: _ExportFormat = "pdf",
 ) -> Response:
     """Download a ready-to-send bokføringsforskriften § 7-5 EEA storage notification letter.
@@ -441,6 +456,7 @@ async def download_section_7_5_letter(
         postal_code=context.company.postal_code,
         city=context.company.city,
     )
+    await release_db_before_io(db)
     pdf_bytes = await asyncio.to_thread(
         repatriation.render_section_7_5_pdf, cast(Any, company_snap)
     )
@@ -491,8 +507,9 @@ async def download_excel_workbook(
         software_version=__version__,
         created_at=utc_now(),
     )
-    # Offload CPU-bound 7-sheet OOXML + ZIP compression off the event loop
-    # (snapshot.audit is a pure frozen dataclass tree with zero ORM objects).
+    # Release the DB connection before CPU-bound 7-sheet OOXML + ZIP compression
+    # on a worker thread (snapshot.audit is a pure frozen dataclass tree).
+    await release_db_before_io(db)
     content = await asyncio.to_thread(xlsx_export.build_workbook, snapshot.audit)
     name = xlsx_export.workbook_filename(
         context.company.orgnr, target_year, company_id=context.company.id

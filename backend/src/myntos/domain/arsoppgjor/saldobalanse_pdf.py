@@ -117,7 +117,12 @@ def render_saldobalanse_pdf(
 
     ordered_lines = sorted(
         transaction.lines,
-        key=lambda li: (int(li.record_id) if (li.record_id or "").isdigit() else 0, li.id),
+        key=lambda li: (
+            int(li.record_id)
+            if (li.record_id or "").isascii() and (li.record_id or "").isdigit()
+            else 0,
+            li.id,
+        ),
     )
     total_debit = _ZERO
     total_credit = _ZERO
@@ -167,7 +172,7 @@ def render_saldobalanse_pdf(
     # Footer on every page
     total_pages = len(pages)
     footer_date = (
-        archived_at.astimezone(_OSLO).date() if archived_at else datetime.now(_OSLO).date()
+        as_utc(archived_at).astimezone(_OSLO).date() if archived_at else datetime.now(_OSLO).date()
     ).strftime("%d.%m.%Y")
     for number, p in enumerate(pages, start=1):
         p.line(MARGIN, MARGIN + 12, _RIGHT_X, width=0.4, grey=0.75)

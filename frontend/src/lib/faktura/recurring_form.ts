@@ -13,24 +13,19 @@ import type {
   RecurringInvoice,
   RecurringPreviewPayload,
 } from '../api';
-import {
-  bankAccountDisplayName,
-  bankAccountKindOf,
-  formatAccountReference,
-  invoiceEligibleBankAccounts,
-} from '../bank_account_kinds';
+import { invoiceEligibleBankAccounts } from '../bank_account_kinds';
 import { el, setStatus, show } from '../dom';
 import { formatDecimalInput, formatPriceInput, todayIso } from '../format';
 import { t } from '../i18n';
-import { normalizeNorwegianDecimal } from '../number_parse';
 import { normalizePdfStyle, pdfStyleLabel } from '../pdfstyle';
 import { productToInvoiceLine } from '../produkter';
 import { focusLineField, value } from './dom';
-import { localizedIntervalLabel, localizedLanguageLabel } from './labels';
+import { decimalSign, localizedIntervalLabel, localizedLanguageLabel } from './labels';
 import {
   clearRecurringAiState,
   notifyRecurringCustomersUpdated,
 } from './recurring_ai';
+import { formFieldInput as recurringInput } from './recurring_ai_markers';
 import {
   bindRecurringCustomersEvents,
   commitPendingDropdownCustomer,
@@ -40,7 +35,12 @@ import {
   setRecurringEmailVisible,
   setSelectedRecurringCustomers,
 } from './recurring_customers';
-import { channelUsesEmail, insertPlaceholderToken } from './recurring_helpers';
+import {
+  channelUsesEmail,
+  insertPlaceholderToken,
+  parseRecurringDocumentDiscount,
+  parseRecurringPaymentTerms,
+} from './recurring_helpers';
 import {
   addRecurringLineRow,
   getTargetRecurringLineDesc,
@@ -53,10 +53,11 @@ import {
   companyRecurringDefaultChannel,
   isRecurringSetupReady,
   openRecurringSettingsSection,
+  populateRecurringBankAccounts,
 } from './recurring_settings';
 import type { FakturaContext } from './state';
 
-export { populateRecurringParties };
+export { populateRecurringBankAccounts, populateRecurringParties };
 
 export interface BuiltRecurringCustomerPayload {
   label: string;
@@ -71,13 +72,6 @@ export type RecurringSetupPart = 1 | 2 | 3;
 export type BuiltRecurringPayloadsResult =
   | { ok: false; part: RecurringSetupPart; message: string; focus?: () => void }
   | { ok: true; items: BuiltRecurringCustomerPayload[] };
-
-function recurringInput<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-  ctx: FakturaContext,
-  name: string,
-): T | null {
-  return ctx.dom.recurringForm.querySelector<T>(`[name="${name}"]`);
-}
 
 function selectedAutomationMode(ctx: FakturaContext): RecurringAutomationMode {
   const checked = ctx.dom.recurringForm.querySelector<HTMLInputElement>(
@@ -197,32 +191,7 @@ export function closeRecurringForm(ctx: FakturaContext): void {
   show(el('#recurring-form-card'), false);
 }
 
-// --- Bankkontoer, automatisering og disclosures ----------------------------------
-
-export function populateRecurringBankAccounts(ctx: FakturaContext): void {
-  const wrap = document.querySelector<HTMLElement>('#recurring-bank-wrap');
-  const select = document.querySelector<HTMLSelectElement>('#recurring-bank-account');
-  if (wrap === null || select === null) return;
-  const accounts = invoiceEligibleBankAccounts(ctx.state.company.bank_accounts);
-  show(wrap, accounts.length > 1);
-  const previous = select.value;
-  select.replaceChildren();
-  const defaultOpt = document.createElement('option');
-  defaultOpt.value = '';
-  defaultOpt.textContent = t('Selskapets hovedkonto', 'Company primary account');
-  select.append(defaultOpt);
-  for (const konto of accounts) {
-    const opt = document.createElement('option');
-    opt.value = String(konto.id);
-    const ref = formatAccountReference(konto.account, bankAccountKindOf(konto));
-    const displayName = bankAccountDisplayName(konto);
-    opt.textContent = displayName === null ? ref : `${ref} · ${displayName}`;
-    select.append(opt);
-  }
-  if (previous && accounts.some((k) => String(k.id) === previous)) {
-    select.value = previous;
-  }
-}
+// --- Automatisering og disclosures -----------------------------------------------
 
 export function syncRecurringAutomationUI(ctx: FakturaContext): void {
   const mode = selectedAutomationMode(ctx);
@@ -451,12 +420,12 @@ export function startEditRecurring(ctx: FakturaContext, tpl: RecurringInvoice): 
     kidCheck.checked = tpl.payment_reference_auto ?? Boolean(account?.ocr_enabled);
   }
 
-  const discPct = Number(tpl.document_discount_percent || '0');
-  const discAmt = Number(tpl.document_discount_amount || '0');
-  if (discPct > 0) {
+  const hasDiscPct = decimalSign(tpl.document_discount_percent) > 0;
+  const hasDiscAmt = decimalSign(tpl.document_discount_amount) > 0;
+  if (hasDiscPct) {
     setRec('document_discount_mode', 'percent');
     setRec('document_discount_value', formatDecimalInput(tpl.document_discount_percent));
-  } else if (discAmt > 0) {
+  } else if (hasDiscAmt) {
     setRec('document_discount_mode', 'amount');
     setRec('document_discount_value', formatPriceInput(tpl.document_discount_amount));
   } else {
@@ -574,15 +543,34 @@ export function buildRecurringPayloads(
     };
   }
 
-  const discMode = value(ctx.dom.recurringForm, 'document_discount_mode');
-  const rawDiscVal = normalizeNorwegianDecimal(
+  const parsedTerms = parseRecurringPaymentTerms(value(ctx.dom.recurringForm, 'payment_terms_days'));
+  if (!parsedTerms.ok) {
+    return {
+      ok: false,
+      part: 3,
+      message: parsedTerms.message,
+      focus: () => {
+        el<HTMLDetailsElement>('#recurring-advanced-details').open = true;
+        recurringInput(ctx, 'payment_terms_days')?.focus();
+      },
+    };
+  }
+  const parsedDiscount = parseRecurringDocumentDiscount(
+    value(ctx.dom.recurringForm, 'document_discount_mode'),
     value(ctx.dom.recurringForm, 'document_discount_value'),
-    { decimals: discMode === 'percent' ? 4 : 2, allowThousandsDot: discMode !== 'percent' },
   );
-  let discountPercent = '0';
-  let discountAmount = '0.00';
-  if (discMode === 'percent' && rawDiscVal !== '') discountPercent = rawDiscVal;
-  else if (discMode === 'amount' && rawDiscVal !== '') discountAmount = rawDiscVal;
+  if (!parsedDiscount.ok) {
+    return {
+      ok: false,
+      part: 3,
+      message: parsedDiscount.message,
+      focus: () => {
+        el<HTMLDetailsElement>('#recurring-advanced-details').open = true;
+        recurringInput(ctx, 'document_discount_value')?.focus();
+      },
+    };
+  }
+  const { discountPercent, discountAmount } = parsedDiscount;
 
   const bankIdRaw = value(ctx.dom.recurringForm, 'bank_account_id');
   const singleCustomer = customers.length === 1;
@@ -593,7 +581,7 @@ export function buildRecurringPayloads(
     interval: (value(ctx.dom.recurringForm, 'interval') || 'maanedlig') as RecurringInterval,
     next_issue_date: nextDate,
     end_date: endDate || null,
-    payment_terms_days: Number(value(ctx.dom.recurringForm, 'payment_terms_days') || 14),
+    payment_terms_days: parsedTerms.days,
     language: (value(ctx.dom.recurringForm, 'language') || 'nb') as InvoiceLanguage,
     pdf_style: selectedRecurringPdfStyle(ctx),
     currency_code: value(ctx.dom.recurringForm, 'currency_code') || 'NOK',

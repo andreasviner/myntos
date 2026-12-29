@@ -13,6 +13,7 @@ from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as faktura_payments
+from myntos.domain.faktura.errors import InvalidDiscountError, InvalidLineError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_UNIT_CODE,
@@ -68,6 +69,27 @@ class FakturaCatalogueResponse(BaseModel):
 # --- Documents ---------------------------------------------------------------------
 
 
+def discount_percent_to_rate(value: Decimal, *, is_document: bool = False) -> Decimal:
+    """Convert a 0..100 wire percentage to a fraction without Decimal overflow."""
+    error_cls: type[Exception] = InvalidDiscountError if is_document else InvalidLineError
+    if not value.is_finite() or not Decimal(0) <= value <= Decimal(100):
+        raise error_cls(
+            "fakturarabatt i prosent må være mellom 0 og 100"
+            if is_document
+            else "rabatten må være mellom 0 og 100 prosent"
+        )
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -4:
+        raise error_cls(
+            "fakturarabatt (%) har for mange desimaler"
+            if is_document
+            else "rabatt har for mange desimaler"
+        )
+    if value == 0:
+        return Decimal(0)
+    return value / 100
+
+
 class LinePayload(BaseModel):
     # Bounds keep payload sizes sane without triggering a Pydantic
     # RequestValidationError (which answers in English and logs at ERROR to
@@ -94,7 +116,7 @@ class LinePayload(BaseModel):
             unit_price=self.unit_price,
             tax_code=self.tax_code,
             unit_code=self.unit_code,
-            discount_rate=self.discount_percent / 100,
+            discount_rate=discount_percent_to_rate(self.discount_percent),
             income_account_number=self.income_account_number,
         )
 
@@ -615,6 +637,7 @@ class NextNumberResponse(BaseModel):
 
     document_number: str
     payment_reference: str
+    prefix: str = ""
 
 
 class InvoiceSeriesResponse(BaseModel):

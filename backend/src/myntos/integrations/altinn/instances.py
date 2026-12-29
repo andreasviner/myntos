@@ -43,7 +43,13 @@ from typing import Any
 
 import httpx
 
-from myntos.integrations._http_safety import safe_path_segment, scrub_fnr_text
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    make_http_client,
+    safe_path_segment,
+    scrub_fnr_text,
+    send_bounded_request,
+)
 from myntos.integrations.altinn.attachments import (
     DEFAULT_ALTINN_RULES,
     DEFAULT_MAX_ATTACHMENT_BYTES,
@@ -65,19 +71,13 @@ _HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 MAX_ATTACHMENTS = DEFAULT_MAX_ATTACHMENTS
 MAX_ATTACHMENT_BYTES = DEFAULT_MAX_ATTACHMENT_BYTES
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB cap for Altinn receipts/validation data elements.
+_MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024
 
 # Altinn instance ids are "{instanceOwnerPartyId}/{guid}". Parsed rather than
 # split blindly so a surprising id is an error here, not a malformed URL later.
-_INSTANCE_ID = re.compile(r"^(?P<party>\d+)/(?P<guid>[0-9a-fA-F-]{36})$")
+_INSTANCE_ID = re.compile(r"^(?P<party>\d+)/(?P<guid>[0-9a-fA-F-]{36})$", re.ASCII)
 
-
-def _client() -> httpx.AsyncClient:
-    """The HTTP client one request runs on.
-
-    Its own function so tests have a seam to replace with a stub transport, and
-    so the timeout is decided in exactly one place.
-    """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
+_client = make_http_client(_HTTP_TIMEOUT)
 
 
 class AltinnInstanceError(Exception):
@@ -333,7 +333,9 @@ class AppInstanceClient:
         if response.status_code != httpx.codes.OK:
             raise AltinnInstanceError(
                 f"GET /instances/{ref.path}/validate failed ({response.status_code}): "
-                f"{scrub_fnr_text(response.text)}"
+                f"{scrub_fnr_text(response.text)}",
+                status_code=response.status_code,
+                uncertain=response.status_code >= 500,
             )
         try:
             payload = response.json()
@@ -380,27 +382,34 @@ class AppInstanceClient:
         headers = {"Authorization": f"Bearer {token}", "Accept": "*/*"}
         async with _client() as http:
             try:
-                async with http.stream("GET", f"{self._base}{path}", headers=headers) as response:
-                    if response.status_code != httpx.codes.OK:
-                        raise AltinnInstanceError(
-                            f"could not download data element {element_id} "
-                            f"({response.status_code})",
-                            status_code=response.status_code,
-                        )
-                    buf = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        buf.extend(chunk)
-                        if len(buf) > max_bytes:
-                            raise AltinnInstanceError(
-                                f"data element {element_id} exceeded {max_bytes} bytes"
-                            )
-                    return bytes(buf)
+                response = await send_bounded_request(
+                    http,
+                    "GET",
+                    f"{self._base}{path}",
+                    max_bytes=max_bytes,
+                    headers=headers,
+                )
+            except ResponseTooLargeError as error:
+                if error.status_code == httpx.codes.OK:
+                    raise AltinnInstanceError(
+                        f"data element {element_id} exceeded {max_bytes} bytes"
+                    ) from error
+                raise AltinnInstanceError(
+                    f"could not download data element {element_id} ({error.status_code})",
+                    status_code=error.status_code,
+                ) from error
             except httpx.HTTPError as error:
                 raise AltinnInstanceError(
                     f"could not reach {self._base}",
                     status_code=None,
                     uncertain=True,
                 ) from error
+        if response.status_code != httpx.codes.OK:
+            raise AltinnInstanceError(
+                f"could not download data element {element_id} ({response.status_code})",
+                status_code=response.status_code,
+            )
+        return response.content
 
     # --- HTTP ---------------------------------------------------------------------
 
@@ -419,14 +428,22 @@ class AppInstanceClient:
         request_headers.update(headers or {})
         async with _client() as http:
             try:
-                return await http.request(
+                return await send_bounded_request(
+                    http,
                     method,
                     f"{self._base}{path}",
+                    max_bytes=_MAX_JSON_RESPONSE_BYTES,
                     params=params,
                     json=json,
                     content=content,
                     headers=request_headers,
                 )
+            except ResponseTooLargeError as error:
+                raise AltinnInstanceError(
+                    f"{method} {path} response exceeded {error.max_bytes} bytes",
+                    status_code=error.status_code,
+                    uncertain=True,
+                ) from error
             except httpx.HTTPError as error:
                 raise AltinnInstanceError(
                     f"could not reach {self._base}",
@@ -506,7 +523,7 @@ def _element_from(payload: dict[str, Any]) -> DataElement:
         id=element_id,
         data_type=data_type,
         content_type=payload.get("contentType"),
-        size=size if isinstance(size, int) else None,
+        size=size if isinstance(size, int) and not isinstance(size, bool) else None,
         filename=payload.get("filename"),
     )
 

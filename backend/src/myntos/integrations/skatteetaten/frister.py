@@ -41,13 +41,16 @@ from typing import Any, Literal
 import httpx
 
 from myntos.core.config import Settings, get_settings
-from myntos.integrations.altinn import systemregister
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.skatteetaten._common import (
     ParsedErrorPayload,
+    ResponseTooLargeError,
     parse_error_payload,
+    parse_json_decimal,
     resolve_dedicated_base_url,
     safe_correlation_id,
     safe_error_code,
+    send_bounded_request,
 )
 from myntos.integrations.skatteetaten._common import clean_text as _clean_text
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
@@ -55,12 +58,12 @@ from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_da
 logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:frister"
-RESOURCE = systemregister.FRISTER_RESOURCE
 RETTIGHETSPAKKE = "regnskapssystem"
 PROD_BASE_URL = "https://frister.api.skatteetaten.no/v1"
 TEST_BASE_URL = "https://frister.api.skatteetaten-test.no/v1"
 _HOST_MARKER = "frister."
 _HTTP_TIMEOUT = httpx.Timeout(20.0, connect=8.0)
+_MAX_FRISTER_RESPONSE_BYTES = 5 * 1024 * 1024
 
 # The only 404 that means «no deadlines registered for this company».
 NOTHING_FOUND_CODE = "FRI-007"
@@ -68,7 +71,7 @@ NOTHING_FOUND_CODE = "FRI-007"
 # The spec sets no upper limit. Myntos never asks for more than its own window.
 MAX_RANGE_DAYS = 366
 
-_ORGNR_RE = re.compile(r"^\d{9}$")
+_ORGNR_RE = re.compile(r"^[0-9]{9}$")
 
 Aktivitetstype = Literal[
     "betalingskrav", "rapporteringskrav", "dokumentasjonskrav", "registreringskrav", "ukjent"
@@ -182,7 +185,7 @@ def _read_frist(raw: Any, *, omraade: FristOmraade, forfalt: bool) -> Skatteetat
     raw_type = raw.get("aktivitetstype")
     return SkatteetatenFrist(
         omraade=omraade,
-        aktivitetstype=_AKTIVITETSTYPER.get(raw_type, "ukjent")
+        aktivitetstype=_AKTIVITETSTYPER.get(raw_type.strip().lower(), "ukjent")
         if isinstance(raw_type, str)
         else "ukjent",
         fristdato=fristdato,
@@ -260,11 +263,14 @@ def _error_from(
         corr_id or "-",
         detail_keys,
     )
+    safe_corr = (
+        scrub_fnr_text(err_payload.correlation_id, limit=64) if err_payload.correlation_id else None
+    )
     return SkatteetatenFristerError(
         message,
         status_code=response.status_code,
         code=err_code,
-        correlation_id=err_payload.correlation_id,
+        correlation_id=safe_corr,
     )
 
 
@@ -276,13 +282,27 @@ async def _get(
     params: dict[str, str] | None = None,
     settings: Settings | None = None,
 ) -> FristerSvar:
-    if not _ORGNR_RE.match(orgnr):
+    if not _ORGNR_RE.fullmatch(orgnr):
         raise SkatteetatenFristerError("Frister krever 9-sifret organisasjonsnummer.")
     url = f"{base_url(settings)}/{RETTIGHETSPAKKE}/{orgnr}/{endpoint}"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     try:
         async with _client() as client:
-            response = await client.get(url, params=params, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                params=params,
+                headers=headers,
+                max_bytes=_MAX_FRISTER_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Skatteetaten Frister API (%s) response exceeded %d bytes", endpoint, err.max_bytes
+        )
+        raise SkatteetatenFristerError(
+            "Svaret fra Skatteetatens Frister API var for stort.", status_code=502
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "Skatteetaten Frister API (%s) request failed: %s", endpoint, type(err).__name__
@@ -300,7 +320,7 @@ async def _get(
             return FristerSvar()
         raise _error_from(response, endpoint=endpoint, parsed=parsed, code=code)
     try:
-        body: Any = response.json()
+        body: Any = parse_json_decimal(response)
     except (UnicodeDecodeError, ValueError, RecursionError) as err:
         logger.error("Skatteetaten Frister API (%s) returned unreadable JSON", endpoint)
         raise _unreadable() from err

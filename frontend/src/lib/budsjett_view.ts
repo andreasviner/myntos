@@ -6,7 +6,11 @@
  */
 
 import type { VarianceFigure } from './api';
-import type { BudgetComparisonResponseV2, BudgetKind } from './api_budsjett_v2';
+import type {
+  BudgetComparisonResponseV2,
+  BudgetKind,
+  ScenarioComparisonItem,
+} from './api_budsjett_v2';
 import {
   formatPercent,
   formatSignedKroner,
@@ -15,7 +19,8 @@ import {
   varianceTone,
 } from './budsjett';
 import { renderChart } from './charts';
-import { el, show } from './dom';
+import { el, show, tableCell } from './dom';
+export { tableCell };
 import { kroner } from './format';
 import { t } from './i18n';
 
@@ -70,13 +75,6 @@ export function varianceClass(fig: VarianceFigure): string {
   return 'num';
 }
 
-export function tableCell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className !== undefined) td.className = className;
-  td.textContent = text;
-  return td;
-}
-
 function buildKpiTile(title: string, ytd: VarianceFigure, full: VarianceFigure): HTMLElement {
   const tile = document.createElement('div');
   tile.className = 'kpi-tile';
@@ -106,6 +104,66 @@ function buildKpiTile(title: string, ytd: VarianceFigure, full: VarianceFigure):
 
   tile.append(h3, main, avvik, sub);
   return tile;
+}
+
+export function buildEditorFooterRow(
+  label: string,
+  annual: string,
+  monthly: string[],
+): HTMLTableRowElement {
+  const tr = document.createElement('tr');
+  const nameTd = document.createElement('td');
+  nameTd.textContent = label;
+  const yearTd = document.createElement('td');
+  yearTd.className = 'num';
+  yearTd.textContent = kroner(annual);
+  tr.append(nameTd, yearTd);
+  for (let m = 0; m < 12; m++) {
+    const td = document.createElement('td');
+    td.className = 'num';
+    td.textContent = kroner(monthly[m] ?? '0.00');
+    tr.append(td);
+  }
+  tr.append(document.createElement('td'));
+  return tr;
+}
+
+export function renderScenarioComparisonTable(
+  scenarier: readonly ScenarioComparisonItem[],
+  onOpen: (item: ScenarioComparisonItem) => void,
+): void {
+  if (scenarier.length < 2) {
+    show(el('#scenarios-section'), false);
+    return;
+  }
+  el('#scenarios-rows').replaceChildren(
+    ...scenarier.map((s) => {
+      const tr = document.createElement('tr');
+      const openTd = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-ghost btn-small';
+      btn.textContent = 'Åpne';
+      btn.addEventListener('click', () => onOpen(s));
+      openTd.append(btn);
+
+      tr.append(
+        tableCell(s.scenario),
+        tableCell(kindLabel(s.budget_kind)),
+        tableCell(s.dimension_label ?? 'Hele selskapet'),
+        tableCell(kroner(s.total_inntekter), 'num'),
+        tableCell(kroner(s.total_kostnader), 'num'),
+        tableCell(kroner(s.total_resultat), 'num'),
+        tableCell(
+          formatSignedKroner(s.hittil.resultat.avvik_kr),
+          varianceClass(s.hittil.resultat),
+        ),
+        openTd,
+      );
+      return tr;
+    }),
+  );
+  show(el('#scenarios-section'), true);
 }
 
 export function renderBudgetComparisonView(

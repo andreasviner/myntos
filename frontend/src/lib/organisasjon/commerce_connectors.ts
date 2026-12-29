@@ -17,6 +17,7 @@ import {
   listCommerceConnections,
   syncCommerceConnection,
 } from '../api';
+import { refreshFailedNotice, refreshSafely } from '../async_guards';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { t } from '../i18n';
 import {
@@ -28,7 +29,7 @@ import {
   filterCatalogProviders,
   formatSyncTimestamp,
 } from '../koblinger';
-import { isTestCompany } from '../session';
+import { canInCompany, isTestCompany } from '../session';
 import { createCommerceConnectorDialog } from './commerce_connectors_dialog';
 import { type OrgContext } from './state';
 
@@ -53,6 +54,7 @@ export function createCommerceConnectors(ctx: OrgContext) {
   let connections: CommerceConnection[] = [];
   let activeCategory: CatalogCategoryFilter = 'alle';
   let loadedCompanyId: number | null = null;
+  let loadSeq = 0;
 
   const dialog = createCommerceConnectorDialog({
     ctx,
@@ -87,9 +89,11 @@ export function createCommerceConnectors(ctx: OrgContext) {
       titleLine.className = 'org-conn-title-line';
       const nameSpan = document.createElement('span');
       nameSpan.className = 'org-conn-name';
+      nameSpan.dataset.noTranslate = 'true';
       nameSpan.textContent = conn.display_name;
       const catTag = document.createElement('span');
       catTag.className = 'org-conn-cat-tag';
+      catTag.dataset.noTranslate = 'true';
       catTag.textContent = conn.provider_name;
       titleLine.append(nameSpan, catTag);
 
@@ -187,6 +191,7 @@ export function createCommerceConnectors(ctx: OrgContext) {
       titleLine.className = 'org-conn-title-line';
       const nameSpan = document.createElement('span');
       nameSpan.className = 'org-conn-name';
+      nameSpan.dataset.noTranslate = 'true';
       nameSpan.textContent = prov.name;
       const catTag = document.createElement('span');
       catTag.className = 'org-conn-cat-tag';
@@ -239,14 +244,15 @@ export function createCommerceConnectors(ctx: OrgContext) {
     btn: HTMLButtonElement,
   ): Promise<void> {
     const company = ctx.state.selskap;
-    if (!company) return;
+    if (!company || !ctx.mayWrite() || btn.disabled) return;
+    const companyId = company.id;
     clearStatus(statusEl);
     btn.disabled = true;
     const prevLabel = btn.textContent ?? '';
     btn.textContent = t('Synkroniserer …', 'Syncing …');
     try {
-      const res = await syncCommerceConnection(company.id, conn.id);
-      await load(company, true);
+      const res = await syncCommerceConnection(companyId, conn.id);
+      if (ctx.state.selskap?.id !== companyId) return;
       const isBankSync = conn.category === 'bank' || (res.statement_ids?.length ?? 0) > 0;
       if (isBankSync) {
         const statementsCount = res.statement_ids?.length ?? 0;
@@ -284,6 +290,12 @@ export function createCommerceConnectors(ctx: OrgContext) {
         link.href = '/bank/';
         link.textContent = t('Gå til Bankavstemming →', 'Go to Bank reconciliation →');
         statusEl.replaceChildren(document.createTextNode(`${parts.join(' ')} `), link);
+        await refreshSafely(
+          () => load(ctx.state.selskap ?? company, true, true),
+          () => {
+            statusEl.append(document.createTextNode(` ${refreshFailedNotice()}`));
+          },
+        );
       } else {
         const msg =
           res.created_count === 0
@@ -306,26 +318,35 @@ export function createCommerceConnectors(ctx: OrgContext) {
                   '.',
               );
         setStatus(statusEl, msg, 'ok');
+        await refreshSafely(
+          () => load(ctx.state.selskap ?? company, true, true),
+          () => setStatus(statusEl, refreshFailedNotice(msg), 'ok'),
+        );
       }
     } catch (error: unknown) {
-      await load(company, true);
+      if (ctx.state.selskap?.id !== companyId) return;
       setStatus(
         statusEl,
         error instanceof ApiError ? error.message : t('Synkroniseringen feilet.', 'Sync failed.'),
         'error',
       );
+      await load(ctx.state.selskap ?? company, true, true).catch(() => undefined);
     } finally {
       btn.disabled = false;
       btn.textContent = prevLabel;
     }
   }
 
-  async function load(company: Company, force = false): Promise<void> {
-    if (isTestCompany(company)) {
+  async function load(company: Company, force = false, throwOnError = false): Promise<void> {
+    if (isTestCompany(company) || !canInCompany(company, 'ledger:read')) {
+      loadSeq += 1;
       providers = [];
       connections = [];
       loadedCompanyId = company.id;
+      activeList.replaceChildren();
+      catalogList.replaceChildren();
       show(activeWrap, false);
+      show(catalogEmpty, false);
       return;
     }
     if (!force && loadedCompanyId === company.id && providers.length > 0) {
@@ -333,18 +354,21 @@ export function createCommerceConnectors(ctx: OrgContext) {
       renderCatalog();
       return;
     }
+    const seq = ++loadSeq;
     try {
       const [catRes, connRes] = await Promise.all([
         getConnectorCatalog(company.id),
         listCommerceConnections(company.id),
       ]);
-      if (ctx.state.selskap?.id !== company.id) return;
+      if (seq !== loadSeq || ctx.state.selskap?.id !== company.id) return;
       providers = catRes.providers;
       connections = connRes.connections;
       loadedCompanyId = company.id;
       renderActiveConnections();
       renderCatalog();
     } catch (error: unknown) {
+      if (seq !== loadSeq || ctx.state.selskap?.id !== company.id) return;
+      if (throwOnError) throw error;
       setStatus(
         statusEl,
         error instanceof ApiError

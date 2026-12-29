@@ -739,4 +739,15 @@ import PdfStylePicker from './PdfStylePicker.astro';
       min-height: 2.5rem;
     }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .rec-acc,
+    .rec-acc-summary,
+    .rec-acc-chevron,
+    .disclosure-summary,
+    .disclosure-chevron,
+    .rec-token-chip,
+    .rec-contact-chips :global(.rec-contact-chip) {
+      transition: none;
+    }
+  }
 </style>

@@ -27,7 +27,7 @@ such as HMRC.
 
 ## Before they start
 
-- Creating supplier bills, sales invoices, or payment batches requires «Medlem»,
+- Creating supplier bills, sales invoices, or payment batches requires «Medlem», «Regnskapsfører»,
   «Administrator», or «Eier». Direct PSD2 cross-border bank payments require
   «Administrator» or «Eier» plus an active paid plan with ZTL Open Banking
   payments enabled under «Innstillinger for selskapet» → «Tilkoblinger» →

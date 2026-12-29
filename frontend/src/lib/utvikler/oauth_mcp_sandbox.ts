@@ -20,12 +20,14 @@ import {
   type OAuthClient,
   type SandboxCompany,
 } from '../api_byraa_dev';
+import { refreshAfterWrite } from '../async_guards';
 import { isValidOAuthRedirectUri, parseRedirectUriLines } from '../byraa';
 import { loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { isoDate, orgnummer } from '../format';
 import { t } from '../i18n';
-import { setActiveCompany } from '../session';
+import { redirectToLogin, setActiveCompany } from '../session';
+import { activeCompanyId, clearActiveCompany } from '../tenant';
 
 export interface DeveloperPlatformCallbacks {
   onMcpEndpointResolved?: (endpointUrl: string) => void;
@@ -133,10 +135,12 @@ export function setupDeveloperPlatformCards(
         const main = document.createElement('div');
         main.className = 'res-main';
         const title = document.createElement('strong');
+        title.setAttribute('data-no-translate', '');
         title.textContent = client.name;
         const meta = document.createElement('span');
         meta.className = 'res-meta';
-        meta.textContent = `client_id: ${client.client_id} · redirect_uri: ${client.redirect_uris.join(', ')} · Opprettet ${isoDate(client.created_at)}`;
+        meta.setAttribute('data-no-translate', '');
+        meta.textContent = `client_id: ${client.client_id} · redirect_uri: ${client.redirect_uris.join(', ')} · ${t('Opprettet', 'Created')} ${isoDate(client.created_at)}`;
         main.append(title, meta);
 
         const actions = document.createElement('div');
@@ -148,6 +152,7 @@ export function setupDeveloperPlatformCards(
         copyBtn.textContent = 'Kopier client_id';
         copyBtn.addEventListener('click', async () => {
           try {
+            if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
             await navigator.clipboard.writeText(client.client_id);
             setStatus(oauthStatus, `Kopierte ${client.client_id}.`, 'ok');
           } catch {
@@ -163,8 +168,8 @@ export function setupDeveloperPlatformCards(
           if (
             !window.confirm(
               t(
-                `Tilbakekalle OAuth-klienten «${client.name}»? Nye godkjenninger og ventende autorisasjonskoder slutter å virke umiddelbart. Eventuelle allerede utstedte tilgangsnøkler må trekkes tilbake under Tilgang på /organisasjon/#tilgang.`,
-                `Revoke the OAuth client "${client.name}"? New authorisations and pending authorisation codes will stop working immediately. Any already issued access tokens must be revoked under Access at /organisasjon/#tilgang.`,
+                `Tilbakekalle OAuth-klienten «${client.name}»? Nye godkjenninger, ventende autorisasjonskoder og allerede utstedte tilgangs- og fornyelsesnøkler for denne klienten slutter å virke umiddelbart.`,
+                `Revoke the OAuth client "${client.name}"? New authorisations, pending authorisation codes, and all existing access and refresh tokens issued for this client will stop working immediately.`,
               ),
             )
           ) {
@@ -172,12 +177,23 @@ export function setupDeveloperPlatformCards(
           }
           delBtn.disabled = true;
           void deleteOAuthClient(client.client_id)
-            .then(() => listOAuthClients())
-            .then((fresh) => {
-              paintOAuthClients(fresh);
-              setStatus(oauthStatus, `OAuth-klienten «${client.name}» er tilbakekalt.`, 'ok');
-            })
+            .then(() =>
+              refreshAfterWrite(
+                async () => {
+                  paintOAuthClients(await listOAuthClients());
+                },
+                oauthStatus,
+                t(
+                  `OAuth-klienten «${client.name}» er tilbakekalt.`,
+                  `OAuth client "${client.name}" revoked.`,
+                ),
+              ),
+            )
             .catch((error: unknown) => {
+              if (error instanceof ApiError && error.isUnauthenticated) {
+                redirectToLogin();
+                return;
+              }
               setStatus(
                 oauthStatus,
                 error instanceof ApiError ? error.message : 'Kunne ikke tilbakekalle klienten.',
@@ -217,6 +233,7 @@ export function setupDeveloperPlatformCards(
         const main = document.createElement('div');
         main.className = 'res-main';
         const title = document.createElement('strong');
+        title.setAttribute('data-no-translate', '');
         title.textContent = `${sb.name} (org.nr. ${orgnummer(sb.orgnr)})`;
         const meta = document.createElement('span');
         meta.className = 'res-meta';
@@ -231,8 +248,25 @@ export function setupDeveloperPlatformCards(
         openBtn.type = 'button';
         openBtn.className = 'btn btn-ghost btn-small';
         openBtn.textContent = 'Åpne i Myntos';
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn btn-ghost btn-small';
+        resetBtn.textContent = 'Nullstill demodata';
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-small btn-danger';
+        delBtn.textContent = 'Slett';
+
+        const setRowBusy = (busy: boolean): void => {
+          openBtn.disabled = busy;
+          resetBtn.disabled = busy;
+          delBtn.disabled = busy;
+        };
+
         openBtn.addEventListener('click', async () => {
-          openBtn.disabled = true;
+          setRowBusy(true);
           try {
             const fresh = await loadCompanies(true);
             const match = fresh.find((c) => c.id === sb.company_id);
@@ -241,7 +275,19 @@ export function setupDeveloperPlatformCards(
               window.location.href = '/';
               return;
             }
+            setStatus(
+              sandboxStatus,
+              t(
+                'Fant ikke sandkasseselskapet på kontoen din. Last siden på nytt.',
+                'Could not find the sandbox company on your account. Reload the page.',
+              ),
+              'error',
+            );
           } catch (error: unknown) {
+            if (error instanceof ApiError && error.isUnauthenticated) {
+              redirectToLogin();
+              return;
+            }
             setStatus(
               sandboxStatus,
               error instanceof ApiError
@@ -250,14 +296,10 @@ export function setupDeveloperPlatformCards(
               'error',
             );
           } finally {
-            openBtn.disabled = false;
+            setRowBusy(false);
           }
         });
 
-        const resetBtn = document.createElement('button');
-        resetBtn.type = 'button';
-        resetBtn.className = 'btn btn-ghost btn-small';
-        resetBtn.textContent = 'Nullstill demodata';
         resetBtn.addEventListener('click', () => {
           if (
             !window.confirm(
@@ -269,33 +311,35 @@ export function setupDeveloperPlatformCards(
           ) {
             return;
           }
-          resetBtn.disabled = true;
+          setRowBusy(true);
           resetBtn.textContent = 'Nullstiller …';
           void resetSandbox(sb.company_id)
-            .then(() => listSandboxes())
-            .then((fresh) => {
-              paintSandboxes(fresh);
-              setStatus(
+            .then(async () => {
+              await refreshAfterWrite(
+                async () => {
+                  paintSandboxes(await listSandboxes());
+                },
                 sandboxStatus,
                 `Sandkassen «${sb.name}» er nullstilt til rene demodata.`,
-                'ok',
               );
+              setRowBusy(false);
+              resetBtn.textContent = 'Nullstill demodata';
             })
             .catch((error: unknown) => {
+              if (error instanceof ApiError && error.isUnauthenticated) {
+                redirectToLogin();
+                return;
+              }
               setStatus(
                 sandboxStatus,
                 error instanceof ApiError ? error.message : 'Kunne ikke nullstille sandkassen.',
                 'error',
               );
-              resetBtn.disabled = false;
+              setRowBusy(false);
               resetBtn.textContent = 'Nullstill demodata';
             });
         });
 
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn btn-ghost btn-small btn-danger';
-        delBtn.textContent = 'Slett';
         delBtn.addEventListener('click', () => {
           if (
             !window.confirm(
@@ -307,20 +351,41 @@ export function setupDeveloperPlatformCards(
           ) {
             return;
           }
-          delBtn.disabled = true;
+          const deletedActive = activeCompanyId() === sb.company_id;
+          setRowBusy(true);
           void deleteSandbox(sb.company_id)
             .then(async () => {
-              const fresh = await listSandboxes();
-              paintSandboxes(fresh);
-              setStatus(sandboxStatus, `Sandkassen «${sb.name}» er slettet.`, 'ok');
+              if (deletedActive) {
+                const surviving = await loadCompanies(true).catch(() => []);
+                const nextCompany = surviving.find((c) => c.id !== sb.company_id);
+                if (nextCompany !== undefined) {
+                  setActiveCompany(nextCompany);
+                  window.location.replace('/utvikler/#sandkasse');
+                } else {
+                  clearActiveCompany();
+                  window.location.replace('/nytt-selskap/');
+                }
+                return;
+              }
+              await refreshAfterWrite(
+                async () => {
+                  paintSandboxes(await listSandboxes());
+                },
+                sandboxStatus,
+                `Sandkassen «${sb.name}» er slettet.`,
+              );
             })
             .catch((error: unknown) => {
+              if (error instanceof ApiError && error.isUnauthenticated) {
+                redirectToLogin();
+                return;
+              }
               setStatus(
                 sandboxStatus,
                 error instanceof ApiError ? error.message : 'Kunne ikke slette sandkassen.',
                 'error',
               );
-              delBtn.disabled = false;
+              setRowBusy(false);
             });
         });
 
@@ -333,6 +398,7 @@ export function setupDeveloperPlatformCards(
 
   async function copyOAuthMetadata(): Promise<void> {
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(oauthMetadataFullUrl);
       setStatus(oauthStatus, 'Kopierte RFC 8414 metadata-URL.', 'ok');
     } catch {
@@ -358,14 +424,22 @@ export function setupDeveloperPlatformCards(
     oauthCreateBtn.disabled = true;
     oauthCreateBtn.textContent = 'Registrerer …';
     void createOAuthClient({ name: oauthNameInput.value.trim(), redirect_uris: uris })
-      .then(() => listOAuthClients())
-      .then((fresh) => {
+      .then(() => {
         oauthNameInput.value = '';
         oauthUrisInput.value = '';
-        paintOAuthClients(fresh);
-        setStatus(oauthStatus, 'Ny OAuth 2.1-klient er registrert.', 'ok');
+        return refreshAfterWrite(
+          async () => {
+            paintOAuthClients(await listOAuthClients());
+          },
+          oauthStatus,
+          t('Ny OAuth 2.1-klient er registrert.', 'New OAuth 2.1 client registered.'),
+        );
       })
       .catch((error: unknown) => {
+        if (error instanceof ApiError && error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
         setStatus(
           oauthStatus,
           error instanceof ApiError ? error.message : 'Kunne ikke registrere OAuth-klienten.',
@@ -384,17 +458,24 @@ export function setupDeveloperPlatformCards(
     sandboxCreateBtn.disabled = true;
     sandboxCreateBtn.textContent = 'Oppretter sandkasse …';
     void createSandbox({ name: sandboxNameInput.value.trim() || null, template: 'as_demo' })
-      .then(() => listSandboxes())
-      .then((fresh) => {
+      .then(() => {
         sandboxNameInput.value = '';
-        paintSandboxes(fresh);
-        setStatus(
+        return refreshAfterWrite(
+          async () => {
+            paintSandboxes(await listSandboxes());
+          },
           sandboxStatus,
-          'Nytt sandkasseselskap med demodata er opprettet og klart for API/MCP-testing.',
-          'ok',
+          t(
+            'Nytt sandkasseselskap med demodata er opprettet og klart for API/MCP-testing.',
+            'New sandbox company with demo data created and ready for API/MCP testing.',
+          ),
         );
       })
       .catch((error: unknown) => {
+        if (error instanceof ApiError && error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
         setStatus(
           sandboxStatus,
           error instanceof ApiError ? error.message : 'Kunne ikke opprette sandkasseselskap.',
@@ -412,18 +493,50 @@ export function setupDeveloperPlatformCards(
 
   return {
     async load(): Promise<void> {
-      const [meta, clients, sandboxes] = await Promise.all([
-        getOAuthMetadata().catch(() => null),
-        listOAuthClients().catch(() => []),
-        listSandboxes().catch(() => []),
+      const [metaRes, clientsRes, sandboxesRes] = await Promise.allSettled([
+        getOAuthMetadata(),
+        listOAuthClients(),
+        listSandboxes(),
       ]);
-      if (meta !== null) {
+      for (const settled of [metaRes, clientsRes, sandboxesRes]) {
+        if (
+          settled.status === 'rejected' &&
+          settled.reason instanceof ApiError &&
+          settled.reason.isUnauthenticated
+        ) {
+          throw settled.reason;
+        }
+      }
+      if (metaRes.status === 'fulfilled') {
+        const meta = metaRes.value;
         oauthMetadataFullUrl = `${meta.issuer.replace(/\/+$/, '')}/.well-known/oauth-authorization-server`;
         callbacks.onMcpEndpointResolved?.(meta.mcp_endpoint);
       }
       oauthMetadataUrlEl.textContent = oauthMetadataFullUrl;
-      paintOAuthClients(clients);
-      paintSandboxes(sandboxes);
+
+      if (clientsRes.status === 'fulfilled') {
+        paintOAuthClients(clientsRes.value);
+      } else {
+        setStatus(
+          oauthStatus,
+          clientsRes.reason instanceof ApiError
+            ? clientsRes.reason.message
+            : t('Kunne ikke hente OAuth-klienter.', 'Could not load OAuth clients.'),
+          'error',
+        );
+      }
+
+      if (sandboxesRes.status === 'fulfilled') {
+        paintSandboxes(sandboxesRes.value);
+      } else {
+        setStatus(
+          sandboxStatus,
+          sandboxesRes.reason instanceof ApiError
+            ? sandboxesRes.reason.message
+            : t('Kunne ikke hente sandkasseselskaper.', 'Could not load sandbox companies.'),
+          'error',
+        );
+      }
     },
     syncFromHash(): void {
       if (window.location.hash === '#oauth-klienter') {

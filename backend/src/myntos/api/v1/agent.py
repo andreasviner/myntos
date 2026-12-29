@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ValidationError, field_validator
+from sqlalchemy import delete, select, update
 
 from myntos import ext
 from myntos.api.deps import (
@@ -32,12 +33,14 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     OutgoingMail,
+    refuse_key,
 )
+from myntos.api.v1.auth.helpers import send_mail_quietly as _send_quietly
 from myntos.api.v1.companies import CompanyResponse, _company_response_with_counts
 from myntos.auth import agent_keys, idempotency, rate_limit
+from myntos.auth.oauth_models import OAuthAuthCode, OAuthClient
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.core.mail import Mail, Mailer
 from myntos.core.security import is_portal_origin
 from myntos.domain.identity.access import (
     Permission,
@@ -57,20 +60,18 @@ from myntos.domain.identity.errors import (
     InvalidGrantError,
     NotYourAgentError,
     PermissionDeniedError,
+    TwoFactorRequiredError,
 )
 from myntos.domain.identity.models import AgentKey, AgentKeyKind, AgentKeyStop, OrganizationRole
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Company
 
 router = APIRouter(tags=["agent"])
 
 
 def _tilgang_url() -> str:
     return get_settings().frontend_base_url.rstrip("/") + "/organisasjon/#tilgang"
-
-
-async def _send_quietly(post: Mailer, mail: Mail) -> None:
-    """Send from a background task; the mailers log failures rather than raise."""
-    await post.send(mail)
 
 
 def _seconds_until(moment: datetime) -> int:
@@ -205,6 +206,15 @@ async def exchange_token(
                 )
             raise agent_keys.reused_error()
         pair = outcome
+    if pair.key.oauth_client_id is not None:
+        oauth_client = await db.scalar(
+            select(OAuthClient)
+            .where(OAuthClient.client_id == pair.key.oauth_client_id)
+            .execution_options(populate_existing=True)
+        )
+        if oauth_client is None or oauth_client.revoked_at is not None:
+            await db.rollback()
+            raise InvalidGrantError("nøkkelen er stoppet eller refresh_token er ugyldig")
     response = TokenResponse(
         access_token=pair.access_token,
         expires_in=_seconds_until(pair.access_expires_at),
@@ -332,7 +342,7 @@ class AgentSelfResponse(BaseModel):
 
 
 @router.get("/agent/me", openapi_extra=KEY_READ)
-async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
+async def who_am_i(caller: CurrentCaller, db: DbSession, post: OutgoingMail) -> AgentSelfResponse:
     """What this key is: which company, whose permissions, which scopes, and key limits.
 
     The second call an agent or program makes, after the exchange. Use
@@ -364,7 +374,10 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
     )
     from myntos.auth import passkeys as passkey_auth
 
-    await passkey_auth.assert_company_2fa_satisfied(db, company, caller.key.user)
+    try:
+        await passkey_auth.assert_company_2fa_satisfied(db, company, caller.key.user)
+    except TwoFactorRequiredError as refusal:
+        await refuse_key(db, post, caller.key, refusal)
     can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
     has_custom_ki = await ext.has_custom_ki_backend(db, company.id) if can_read_books else False
     return AgentSelfResponse(
@@ -496,6 +509,8 @@ class CreateAgentKeyRequest(BaseModel):
     def _one_line(cls, value: str) -> str:
         # Shown in a list and inside «» in a sentence, so it is one line with
         # single spaces, and something has to be left once that is done.
+        if "\x00" in value:
+            raise ValueError("nøkkelnavnet inneholder ugyldige tegn")
         tidy = " ".join(value.split())
         if not tidy:
             raise ValueError("nøkkelen må ha et navn")
@@ -550,6 +565,8 @@ async def create_agent_key(
         name=payload.name,
         scopes=scopes,
         approval_scopes=agent_keys.parse_approval_scopes(payload.approval_scopes, scopes=scopes),
+        lock_user=True,
+        session=context.session,
     )
     if post.configured:
         from myntos.core.i18n import pick_language
@@ -601,7 +618,26 @@ async def stop_agent_key(
     )
     if key.user_id != user.id and not can_manage_others:
         raise AgentKeyNotFoundError("fant ingen slik nøkkel")
-    agent_keys.stop_key(key, AgentKeyStop.PERSON)
+    if key.revoked_at is not None:
+        return
+    # Atomic conditional UPDATE so concurrent security revocations (REUSE / REFUSALS)
+    # keep their original revoked_reason instead of being overwritten with PERSON.
+    await db.execute(
+        update(AgentKey)
+        .where(
+            AgentKey.id == key.id,
+            AgentKey.company_id == context.company.id,
+            AgentKey.kind == AgentKeyKind.AGENT,
+            AgentKey.revoked_at.is_(None),
+        )
+        .values(
+            revoked_at=utc_now(),
+            revoked_reason=AgentKeyStop.PERSON,
+            psd2_read_allowed=False,
+            mottak_mail_read_allowed=False,
+        )
+        .execution_options(synchronize_session=False)
+    )
     await db.commit()
 
 
@@ -609,6 +645,74 @@ class AgentKeyPsd2Request(BaseModel):
     """Enable or disable ongoing direct Open Banking / PSD2 bank access for one agent key."""
 
     allowed: bool
+
+
+_READ_GATE_CONFIG: dict[
+    Literal["psd2_read_allowed", "mottak_mail_read_allowed"], tuple[str, str, str]
+] = {
+    "psd2_read_allowed": (
+        "direkte PSD2-banktilgang for agentnøkler må administreres i Myntos, "
+        "ikke fra ansatt- eller timelisteportalen.",
+        "bare den som laget nøkkelen kan gi direkte PSD2-banktilgang",
+        "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på",
+    ),
+    "mottak_mail_read_allowed": (
+        "direkte lesetilgang til e-post i Innboks for agentnøkler må administreres i Myntos, "
+        "ikke fra ansatt- eller timelisteportalen.",
+        "bare den som laget nøkkelen kan gi direkte lesetilgang til e-post i Innboks",
+        "nøkkelen er stoppet eller utløpt, så direkte e-postlesing kan ikke slås på",
+    ),
+}
+
+
+async def _set_agent_key_read_gate(
+    key_id: int,
+    allowed: bool,
+    request: Request,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    *,
+    attr: Literal["psd2_read_allowed", "mottak_mail_read_allowed"],
+) -> AgentKeyResponse:
+    portal_err, not_owner_err, stopped_err = _READ_GATE_CONFIG[attr]
+    if is_portal_origin(request):
+        raise PermissionDeniedError(portal_err)
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    key = await agent_keys.get_key(
+        db, company_id=context.company.id, key_id=key_id, for_update=True
+    )
+    # Re-verify live role under AgentKey FOR UPDATE so a concurrent demotion
+    # (e.g. member -> revisor/ansatt, which does not stop agent keys) or member
+    # removal cannot race to enable direct PSD2 or Mottatt-mail access.
+    live_role = await agent_keys.live_member_role(
+        db, company_id=context.company.id, user_id=user.id
+    )
+    if live_role is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    require_permission(live_role, Permission.LEDGER_READ)
+    if key.user_id != user.id and not has_permission(live_role, Permission.MEMBER_MANAGE):
+        raise AgentKeyNotFoundError("fant ingen slik nøkkel")
+    if allowed:
+        if key.user_id != user.id:
+            raise NotYourAgentError(not_owner_err)
+        require_permission(live_role, Permission.AGENT_KEY_CREATE)
+        company_enabled = await db.scalar(
+            select(Company.agent_access_enabled).where(
+                Company.id == context.company.id,
+                Company.closed_at.is_(None),
+            )
+        )
+        if not company_enabled or agent_keys.key_state(key, now=utc_now()) not in {
+            "waiting",
+            "active",
+        }:
+            raise AgentKeyStoppedError(stopped_err)
+    setattr(key, attr, allowed)
+    if not allowed:
+        await idempotency.purge_for_key(db, key_id=key.id)
+    await db.flush()
+    return _key_response(key, user_id=user.id)
 
 
 @router.put("/companies/{company_id}/agent-keys/{key_id}/psd2")
@@ -627,34 +731,14 @@ async def set_agent_key_psd2_access(
     key's owner or anyone with ``member:manage`` and immediately causes future
     PSD2 requests from this key to wait on /godkjenning/ again. Turning it
     **on** (``allowed=true``) is restricted to the key's own owner on a live
-    key with ``ledger:read`` (403 ``not_your_agent`` for colleagues; 400
-    ``agent_key_stopped`` for a stopped or expired key).
+    key with ``ledger:read`` and ``agent_key:create`` (403 ``not_your_agent``
+    for colleagues; 400 ``agent_key_stopped`` for a stopped or expired key).
 
     Closed to API keys (403 ``not_for_agent_keys``, rule 5).
     """
-    if is_portal_origin(request):
-        raise PermissionDeniedError(
-            "direkte PSD2-banktilgang for agentnøkler må administreres i Myntos, "
-            "ikke fra ansatt- eller timelisteportalen."
-        )
-    key = await agent_keys.get_key(db, company_id=context.company.id, key_id=key_id)
-    if key.user_id != user.id and not has_permission(
-        context.membership.role, Permission.MEMBER_MANAGE
-    ):
-        raise AgentKeyNotFoundError("fant ingen slik nøkkel")
-    if payload.allowed:
-        if key.user_id != user.id:
-            raise NotYourAgentError("bare den som laget nøkkelen kan gi direkte PSD2-banktilgang")
-        require_permission(context.membership.role, Permission.LEDGER_READ)
-        if agent_keys.key_state(key, now=utc_now()) not in {"waiting", "active"}:
-            raise AgentKeyStoppedError(
-                "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på"
-            )
-    key.psd2_read_allowed = payload.allowed
-    if not payload.allowed:
-        await idempotency.purge_for_key(db, key_id=key.id)
-    await db.flush()
-    return _key_response(key, user_id=user.id)
+    return await _set_agent_key_read_gate(
+        key_id, payload.allowed, request, context, user, db, attr="psd2_read_allowed"
+    )
 
 
 class AgentKeyMottakMailRequest(BaseModel):
@@ -680,37 +764,15 @@ async def set_agent_key_mottak_mail_access(
     (``allowed=false``) is allowed for the key's owner or anyone with
     ``member:manage`` and immediately causes future email reads from this key
     to wait on /godkjenning/ again. Turning it **on** (``allowed=true``) is
-    restricted to the key's own owner on a live key with ``ledger:read``
-    (403 ``not_your_agent`` for colleagues; 400 ``agent_key_stopped`` for a
-    stopped or expired key).
+    restricted to the key's own owner on a live key with ``ledger:read`` and
+    ``agent_key:create`` (403 ``not_your_agent`` for colleagues; 400
+    ``agent_key_stopped`` for a stopped or expired key).
 
     Closed to API keys (403 ``not_for_agent_keys``, rule 5).
     """
-    if is_portal_origin(request):
-        raise PermissionDeniedError(
-            "direkte lesetilgang til e-post i Innboks for agentnøkler må administreres i Myntos, "
-            "ikke fra ansatt- eller timelisteportalen."
-        )
-    key = await agent_keys.get_key(db, company_id=context.company.id, key_id=key_id)
-    if key.user_id != user.id and not has_permission(
-        context.membership.role, Permission.MEMBER_MANAGE
-    ):
-        raise AgentKeyNotFoundError("fant ingen slik nøkkel")
-    if payload.allowed:
-        if key.user_id != user.id:
-            raise NotYourAgentError(
-                "bare den som laget nøkkelen kan gi direkte lesetilgang til e-post i Innboks"
-            )
-        require_permission(context.membership.role, Permission.LEDGER_READ)
-        if agent_keys.key_state(key, now=utc_now()) not in {"waiting", "active"}:
-            raise AgentKeyStoppedError(
-                "nøkkelen er stoppet eller utløpt, så direkte e-postlesing kan ikke slås på"
-            )
-    key.mottak_mail_read_allowed = payload.allowed
-    if not payload.allowed:
-        await idempotency.purge_for_key(db, key_id=key.id)
-    await db.flush()
-    return _key_response(key, user_id=user.id)
+    return await _set_agent_key_read_gate(
+        key_id, payload.allowed, request, context, user, db, attr="mottak_mail_read_allowed"
+    )
 
 
 class AgentAccessRequest(BaseModel):
@@ -735,14 +797,35 @@ async def set_agent_access(
     its own, for a server, and stops each one on its own under Integrasjoner.
     """
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
-    company = context.company
-    if company.agent_access_enabled and not payload.enabled:
-        await agent_keys.stop_keys(
-            db,
-            reason=AgentKeyStop.ACCESS_OFF,
-            company_id=company.id,
-            kind=AgentKeyKind.AGENT,
+    # Lock Company FOR UPDATE (matching agent_keys.issue_key) and re-verify
+    # open company + live MEMBER_MANAGE role so concurrent closure or demotion
+    # cannot re-enable agent access on a closed company or without permission.
+    company = await db.scalar(
+        select(Company)
+        .where(Company.id == context.company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    live_role = await agent_keys.live_member_role(
+        db, company_id=company.id, user_id=context.membership.user_id
+    )
+    if live_role is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    require_permission(live_role, Permission.MEMBER_MANAGE)
+    if not payload.enabled:
+        # Canonical Company -> OAuthAuthCode -> AgentKey order (matches revoke_oauth_client).
+        await db.execute(
+            delete(OAuthAuthCode).where(
+                OAuthAuthCode.company_id == company.id, OAuthAuthCode.consumed_at.is_(None)
+            )
         )
+        stopped = await agent_keys.stop_keys(
+            db, reason=AgentKeyStop.ACCESS_OFF, company_id=company.id, kind=AgentKeyKind.AGENT
+        )
+        if stopped:
+            await idempotency.purge_for_keys(db, key_ids=[k.id for k in stopped])
     company.agent_access_enabled = payload.enabled
     await db.flush()
     return await _company_response_with_counts(db, company, context.membership)

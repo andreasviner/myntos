@@ -15,10 +15,11 @@ import io
 import logging
 import struct
 import sys
-import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
+
+from myntos.domain._concurrency import make_loop_semaphore
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,9 +49,11 @@ _MAX_IMAGE_PDF_BYTES: Final = 8 * 1024 * 1024
 _MAX_STAGED_PDF_BYTES: Final = 16 * 1024 * 1024
 _MAX_TOTAL_STAGED_BYTES: Final = 40 * 1024 * 1024
 _MAX_MERGED_PDF_BYTES: Final = 48 * 1024 * 1024
-_CHILD_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
+_FORBIDDEN_PDF_ANNOT_SUBTYPES: Final = frozenset(
+    {"/Widget", "/Screen", "/RichMedia", "/FileAttachment", "/Movie", "/Sound", "/3D"}
 )
+_SAFE_PDF_URI_SCHEMES: Final = ("http://", "https://", "mailto:")
+_CHILD_SEMAPHORES, _child_semaphore = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,67 @@ def image_bytes_to_a4_pdf(content: bytes, *, max_pixels: int = MAX_IMAGE_PIXELS)
         Image.MAX_IMAGE_PIXELS = previous_limit
 
 
+def _sanitize_staged_page(page: object) -> None:
+    """Strip active scripts, auto-run actions, and unsafe annotations from an untrusted PDF page.
+
+    Untrusted PDF attachments (for example subcontractor timesheets) are merged
+    into Myntos-issued invoice PDFs and opened in local/browser PDF viewers
+    where PDF JavaScript or Launch actions execute outside web CSP. Removing
+    page-level ``/AA``, active annotation subtypes (``/Widget``, ``/RichMedia``,
+    ``/FileAttachment``, ``/Screen``, ``/Movie``, ``/Sound``, ``/3D``),
+    annotation ``/AA``, chained ``/Next`` actions, and any non-safe ``/A``
+    action (keeping only ``/GoTo`` and ``http(s)://`` / ``mailto:`` ``/URI``)
+    eliminates executable payloads while preserving static content and markups.
+    """
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject
+
+    if not isinstance(page, DictionaryObject):
+        return
+    page.pop(NameObject("/AA"), None)
+    raw_annots = page.get(NameObject("/Annots"))
+    if raw_annots is None:
+        return
+    annots_obj = raw_annots.get_object()
+    if not isinstance(annots_obj, list):
+        page.pop(NameObject("/Annots"), None)
+        return
+
+    kept: list[object] = []
+    for item in annots_obj:
+        annot = item.get_object()
+        if not isinstance(annot, DictionaryObject):
+            continue
+        subtype = str(annot.get(NameObject("/Subtype"), ""))
+        if subtype in _FORBIDDEN_PDF_ANNOT_SUBTYPES:
+            continue
+        annot.pop(NameObject("/AA"), None)
+        raw_action = annot.get(NameObject("/A"))
+        stripped_action = False
+        if raw_action is not None:
+            action = raw_action.get_object()
+            safe_action = False
+            if isinstance(action, DictionaryObject):
+                action.pop(NameObject("/Next"), None)
+                action_type = str(action.get(NameObject("/S"), ""))
+                if action_type == "/GoTo":
+                    safe_action = True
+                elif action_type == "/URI":
+                    uri_obj = action.get(NameObject("/URI"))
+                    uri_val = str(uri_obj.get_object() if uri_obj is not None else "")
+                    safe_action = uri_val.strip().lower().startswith(_SAFE_PDF_URI_SCHEMES)
+            if not safe_action:
+                annot.pop(NameObject("/A"), None)
+                stripped_action = True
+        if subtype == "/Link" and stripped_action and NameObject("/Dest") not in annot:
+            continue
+        kept.append(item)
+
+    if kept:
+        page[NameObject("/Annots")] = ArrayObject(kept)
+    else:
+        page.pop(NameObject("/Annots"), None)
+
+
 def _validate_and_stage_pdf(content: bytes, *, remaining_pages: int) -> tuple[bytes, int] | None:
     """Validate and re-serialise a PDF attachment so corrupt objects never poison the merge."""
     from pypdf import PdfReader, PdfWriter
@@ -163,17 +227,13 @@ def _validate_and_stage_pdf(content: bytes, *, remaining_pages: int) -> tuple[by
             return None
         staging = PdfWriter()
         for page in reader.pages:
-            staging.add_page(page)
+            added = staging.add_page(page)
+            _sanitize_staged_page(added)
         staged_buf = io.BytesIO()
         staging.write(staged_buf)
         return staged_buf.getvalue(), page_count
     except (*parse_errs, *struct_errs):
         return None
-
-
-def _child_semaphore() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    return _CHILD_SEMAPHORES.setdefault(loop, asyncio.Semaphore(_CHILD_CONCURRENCY))
 
 
 async def _run_media_child(
@@ -259,7 +319,7 @@ def _pack_pdf_frames(pdf_parts: Sequence[bytes]) -> bytes:
 
 def _concat_pdf_frames(payload: bytes) -> bytes:
     """Append length-framed validated PDFs inside the isolated child worker."""
-    from pypdf import PdfWriter
+    from pypdf import PdfReader, PdfWriter
 
     logging.getLogger("pypdf").setLevel(logging.ERROR)
     if len(payload) < 4:
@@ -274,7 +334,9 @@ def _concat_pdf_frames(payload: bytes) -> bytes:
         offset += 4
         if size <= 0 or offset + size > len(payload):
             raise ValueError("truncated pdf frame body")
-        writer.append(io.BytesIO(payload[offset : offset + size]))
+        part_reader = PdfReader(io.BytesIO(payload[offset : offset + size]), strict=False)
+        for page in part_reader.pages:
+            writer.add_page(page)
         offset += size
     out = io.BytesIO()
     writer.write(out)
@@ -322,16 +384,18 @@ async def build_merged_invoice_pdf(
     parses untrusted bytes in the main API process.
     """
     from myntos.core.clock import as_utc
+    from myntos.db.session import release_db_before_io
     from myntos.domain.faktura import logo as logo_service
     from myntos.domain.faktura import pdf as faktura_pdf
     from myntos.domain.faktura import portal as portal_service
     from myntos.storage.base import ObjectNotFoundError
 
-    logo = await logo_service.load_logo(storage, company=company)
     extras = await portal_service.list_extra_attachments(
         db, company=company, document_pk=document.id
     )
     ordered = sorted(extras, key=lambda item: (as_utc(item.created_at), item.id))
+    await release_db_before_io(db)
+    logo = await logo_service.load_logo(storage, company=company)
     invoice_pdf = faktura_pdf.render(
         document,
         logo=logo,
@@ -399,15 +463,22 @@ def _main() -> int:
     """Child-process entrypoint for isolated image conversion, PDF staging, and concat."""
     from myntos.core.media_subprocess import apply_media_worker_limits
 
-    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE, cpu_seconds=int(_CHILD_TIMEOUT_SECONDS))
     try:
         args = sys.argv[1:]
-        raw = sys.stdin.buffer.read()
+        max_stdin = (
+            _MAX_TOTAL_STAGED_BYTES + 4096
+            if (args and args[0] == "--concat-pdfs")
+            else MAX_ATTACHMENT_BYTES
+        )
+        raw = sys.stdin.buffer.read(max_stdin + 1)
+        if not raw or len(raw) > max_stdin:
+            return 1
         if args and args[0] == "--stage-pdf":
             if len(args) != 2:
                 raise ValueError("missing remaining_pages argument")
             remaining_pages = int(args[1])
-            if remaining_pages <= 0 or len(raw) > MAX_ATTACHMENT_BYTES:
+            if remaining_pages <= 0:
                 return 1
             staged = _validate_and_stage_pdf(raw, remaining_pages=remaining_pages)
             if staged is None:

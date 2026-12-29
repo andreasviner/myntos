@@ -32,7 +32,7 @@ from myntos.core.clock import as_utc, utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.avstemming.service import CheckStatus, ReconciliationReport
-from myntos.domain.faktura.pdf import _kroner, truncate, wrap
+from myntos.domain.faktura.pdf import _kroner, wrap
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.report_csv import (
     _company_header,
@@ -41,8 +41,8 @@ from myntos.domain.ledger.report_csv import (
     _safe_text,
 )
 from myntos.domain.ledger.report_csv import _fmt_date as _csv_date
+from myntos.domain.ledger.report_pdf import _fit, _ReportWriter
 from myntos.domain.ledger.report_pdf import _fmt_date as _pdf_date
-from myntos.domain.ledger.report_pdf import _ReportWriter
 
 STATUS_LABELS: dict[CheckStatus, str] = {
     "avstemt": "Avstemt",
@@ -130,11 +130,17 @@ def render_reconciliation_pdf(
 
     for item in report.checks:
         doc.ensure(15)
-        doc.page.text(x_area, doc.y, truncate(item.title, 8, x_acc - x_area - 8), size=8, bold=True)
+        doc.page.text(
+            x_area,
+            doc.y,
+            _fit(item.title, 8, x_acc - x_area - 8, bold=True),
+            size=8,
+            bold=True,
+        )
         doc.page.text(
             x_acc,
             doc.y,
-            truncate(", ".join(item.accounts), 8, x_gl - x_acc - 95),
+            _fit(", ".join(item.accounts), 8, x_gl - x_acc - 95),
             size=8,
         )
         doc.page.right(x_gl, doc.y, _fmt_opt_amount(item.gl_balance), size=8)
@@ -155,15 +161,21 @@ def render_reconciliation_pdf(
 
         if item.metrics:
             doc.y -= 2
+            metric_value_budget = max(120.0, doc.right_x - (doc.left_x + 440))
             for metric in item.metrics:
                 doc.ensure(12)
                 doc.page.text(
                     doc.left_x + 10,
                     doc.y,
-                    truncate(metric.label, 8, 420),
+                    _fit(metric.label, 8, 420),
                     size=8,
                 )
-                doc.page.right(doc.left_x + 560, doc.y, metric.value, size=8)
+                doc.page.right(
+                    doc.right_x,
+                    doc.y,
+                    _fit(metric.value, 8, metric_value_budget),
+                    size=8,
+                )
                 doc.y -= 11
 
         if item.issues:
@@ -484,7 +496,7 @@ def build_reconciliation_zip(
     generated_at: datetime | None = None,
 ) -> ReconciliationZipPackage:
     """Build the auditor documentation ZIP with PDF, CSVs, and SHA-256 ``manifest.json``."""
-    now = generated_at or utc_now()
+    now = as_utc(generated_at or utc_now())
     generated_date = now.astimezone(_OSLO).date()
     stamp = _zip_datetime(now)
 

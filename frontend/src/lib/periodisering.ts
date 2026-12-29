@@ -5,8 +5,10 @@
  * links and action eligibility rules can be unit-tested directly with Vitest.
  */
 
+import { normaliseAmount, parseOreBigInt } from './amount';
 import type {
   AccrualKind,
+  AccrualPreviewPayload,
   AccrualSchedule,
   AccrualStatus,
   InstallmentStatus,
@@ -201,6 +203,83 @@ export function voucherUrl(year: number, voucherNo: string): string {
 
 export function canCancelSchedule(schedule: Pick<AccrualSchedule, 'remaining_count'>): boolean {
   return schedule.remaining_count > 0;
+}
+
+export interface AccrualDraftInput {
+  kind: AccrualKind;
+  description: string;
+  amountRaw: string;
+  resultAccount: string;
+  balanceAccount: string;
+  startMonth: string;
+  monthsRaw: string;
+  reclassify: boolean;
+  reclassificationDate: string;
+  sourceTransactionRaw: string;
+  partyIdRaw: string;
+  dimensionValueIds: number[];
+  note: string;
+}
+
+export type AccrualDraftResult =
+  | { ok: true; payload: AccrualPreviewPayload }
+  | { ok: false; error: string };
+
+/** Validate accrual form fields using exact integer øre and build the API payload. */
+export function buildAccrualPreviewPayload(input: AccrualDraftInput): AccrualDraftResult {
+  const description = input.description.trim();
+  if (!description) {
+    return { ok: false, error: 'Skriv en beskrivelse for periodiseringen.' };
+  }
+  const amount = normaliseAmount(input.amountRaw);
+  if (amount === null || parseOreBigInt(amount) <= 0n) {
+    return {
+      ok: false,
+      error: 'Oppgi et gyldig nettobeløp større enn null (for eksempel 12 000,00).',
+    };
+  }
+  const startMonth = input.startMonth.trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(startMonth)) {
+    return { ok: false, error: 'Velg startmåned (ÅÅÅÅ-MM).' };
+  }
+  const monthsRaw = input.monthsRaw.trim();
+  const months = /^\d+$/.test(monthsRaw) ? Number.parseInt(monthsRaw, 10) : Number.NaN;
+  if (!Number.isInteger(months) || months < 2 || months > 60) {
+    return { ok: false, error: 'Antall måneder må være mellom 2 og 60.' };
+  }
+  if (!input.resultAccount) {
+    return { ok: false, error: 'Velg en resultatkonto.' };
+  }
+  const rawSource = input.sourceTransactionRaw.trim();
+  let sourceId: number | null = null;
+  if (rawSource) {
+    const parsed = /^\d+$/.test(rawSource) ? Number.parseInt(rawSource, 10) : Number.NaN;
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+      return { ok: false, error: 'Kildebilag-ID må være et positivt heltall.' };
+    }
+    sourceId = parsed;
+  }
+  const rawParty = input.partyIdRaw.trim();
+  const partyId = /^\d+$/.test(rawParty) ? Number.parseInt(rawParty, 10) : null;
+  return {
+    ok: true,
+    payload: {
+      kind: input.kind,
+      description,
+      total_amount: amount,
+      result_account_number: input.resultAccount,
+      balance_account_number: input.balanceAccount || null,
+      start_month: startMonth,
+      months,
+      for_omklassifisering: input.reclassify,
+      reclassification_date:
+        input.reclassify && input.reclassificationDate ? input.reclassificationDate : null,
+      source_transaction_id: sourceId,
+      party_id: partyId !== null && partyId > 0 ? partyId : null,
+      dimension_value_ids: input.dimensionValueIds,
+      note: input.note.trim() || null,
+    },
+  };
 }
 
 export function canReverseSchedule(

@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 from datetime import timedelta
+from typing import Any
 from urllib.parse import urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -17,16 +18,20 @@ from sqlalchemy import select
 from myntos.api.deps import DbSession
 from myntos.api.v1.skatt_schemas import AuthorizedPartyResponse
 from myntos.auth.idporten.client import (
+    DEFAULT_ACR_VALUES,
     IdPortenError,
     IdPortenPurpose,
     required_scopes_for,
     satisfied_purposes,
 )
-from myntos.auth.idporten.vault import derive_domain_fernet_key, open_sealed
+from myntos.auth.idporten.vault import TokenVaultError, derive_domain_fernet_key, open_sealed
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.core import brand as core_brand
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.domain.identity.models import GovernmentLoginAttempt, User
+from myntos.db.session import release_db_before_io
+from myntos.domain.identity.models import GovernmentLoginAttempt, User, UserSession
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.altinn.authorized_parties import AuthorizedParty, flatten
 
 logger = logging.getLogger(__name__)
@@ -36,6 +41,7 @@ logger = logging.getLogger(__name__)
 # can forge either sentinel.
 _MOBILE_PENDING = "mobile:idporten:pending"
 _MOBILE_LAUNCHED = "mobile:idporten:launched"
+_MOBILE_LAUNCHED_PREFIX = f"{_MOBILE_LAUNCHED}:"
 _MOBILE_LAUNCH_LIFETIME = timedelta(minutes=2)
 _MOBILE_LAUNCH_HKDF_INFO = b"myntos.idporten.mobile_launch.v1"
 
@@ -58,7 +64,10 @@ def _safe_redirect_path(candidate: str | None) -> str | None:
     """Keep only site-relative paths, for the reason auth.py spells out."""
     if not candidate or not candidate.startswith("/") or candidate.startswith(("//", "/\\")):
         return None
-    if "\\" in candidate or any(ord(char) < 0x20 or ord(char) == 0x7F for char in candidate):
+    if "\\" in candidate or any(
+        ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or char in "\u0085\u2028\u2029"
+        for char in candidate
+    ):
         return None
     parsed = urlparse(candidate)
     return None if (parsed.scheme or parsed.netloc) else candidate[:512]
@@ -68,8 +77,54 @@ def _frontend_url(path: str) -> str:
     return get_settings().frontend_base_url.rstrip("/") + path
 
 
+def _mobile_launched_redirect(session_id: int | None) -> str:
+    """Encode the initiating mobile session id into the internal launched sentinel."""
+    if session_id is not None and session_id > 0:
+        return f"{_MOBILE_LAUNCHED_PREFIX}{session_id}"
+    return _MOBILE_LAUNCHED
+
+
+def _parse_mobile_launched_session_id(redirect_to: str | None) -> tuple[bool, int | None]:
+    """Return ``(is_mobile_launched, session_id)`` for a stored attempt ``redirect_to``."""
+    if redirect_to == _MOBILE_LAUNCHED:
+        return True, None
+    if redirect_to is not None and redirect_to.startswith(_MOBILE_LAUNCHED_PREFIX):
+        raw_sid = redirect_to.removeprefix(_MOBILE_LAUNCHED_PREFIX)
+        if raw_sid.isascii() and raw_sid.isdigit():
+            sid = int(raw_sid)
+            if sid > 0:
+                return True, sid
+    return False, None
+
+
 def _is_mobile_redirect(redirect_to: str | None) -> bool:
-    return redirect_to in (_MOBILE_PENDING, _MOBILE_LAUNCHED)
+    return redirect_to == _MOBILE_PENDING or _parse_mobile_launched_session_id(redirect_to)[0]
+
+
+async def _mobile_initiator_is_live(
+    db: DbSession,
+    *,
+    user_id: int,
+    session_id: int | None,
+) -> bool:
+    """Check whether the initiating mobile user and session stay live before code exchange."""
+    owner = await db.get(User, user_id)
+    mobile_session = (
+        await db.scalar(
+            select(UserSession).where(
+                UserSession.id == session_id,
+                UserSession.user_id == user_id,
+            )
+        )
+        if session_id is not None
+        else None
+    )
+    await release_db_before_io(db)
+    if owner is None or not owner.is_active or owner.deleted_at is not None:
+        return False
+    return session_id is None or (
+        mobile_session is not None and session_is_live(mobile_session, now=utc_now())
+    )
 
 
 def _mobile_failed(marker: str) -> RedirectResponse:
@@ -87,12 +142,17 @@ def _mobile_launch_cipher() -> Fernet:
     return Fernet(derived)
 
 
-def _seal_mobile_launch(state: str, user_id: int, ui_locales: str) -> str:
-    payload = json.dumps({"s": state, "u": user_id, "l": ui_locales}, separators=(",", ":"))
+def _seal_mobile_launch(
+    state: str, user_id: int, ui_locales: str, *, session_id: int | None = None
+) -> str:
+    body: dict[str, object] = {"s": state, "u": user_id, "l": ui_locales}
+    if session_id is not None:
+        body["sid"] = session_id
+    payload = json.dumps(body, separators=(",", ":"))
     return _mobile_launch_cipher().encrypt(payload.encode("utf-8")).decode("ascii")
 
 
-def _open_mobile_launch(token: str) -> tuple[str, int, str] | None:
+def _open_mobile_launch(token: str) -> tuple[str, int, str, int | None] | None:
     try:
         raw = _mobile_launch_cipher().decrypt(
             token.encode("ascii"), ttl=int(_MOBILE_LAUNCH_LIFETIME.total_seconds())
@@ -113,7 +173,13 @@ def _open_mobile_launch(token: str) -> tuple[str, int, str] | None:
         or not isinstance(ui_locales, str)
     ):
         return None
-    return state, user_id, ui_locales
+    session_id: int | None = None
+    if "sid" in data:
+        raw_sid = data.get("sid")
+        if not isinstance(raw_sid, int) or isinstance(raw_sid, bool) or raw_sid <= 0:
+            return None
+        session_id = raw_sid
+    return state, user_id, ui_locales, session_id
 
 
 def _pkce_challenge(verifier: str) -> str:
@@ -127,8 +193,41 @@ def _pkce_challenge(verifier: str) -> str:
 def _public_api_base(request: Request) -> str:
     settings = get_settings()
     if settings.environment == "production":
-        return core_brand.active_brand().public_api_url.rstrip("/")
+        return core_brand.public_api_url(settings)
     return str(request.base_url).rstrip("/")
+
+
+def _sanitize_callback_desc(raw: str | None) -> str:
+    """Strip control characters and scrub 11-digit fødselsnummer from callback error prose."""
+    if raw is None:
+        return ""
+    cleaned = "".join(
+        " " if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029") else ch
+        for ch in raw
+    )
+    return scrub_fnr_text(" ".join(cleaned.split()), limit=200)
+
+
+async def _build_authorization_url(
+    client: Any,
+    *,
+    state: str,
+    nonce: str,
+    code_challenge: str,
+    ui_locales: str,
+    scope: str | None = None,
+) -> str:
+    """Call ``client.authorization_url`` passing optional kwargs only when non-default."""
+    kwargs: dict[str, Any] = {
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": code_challenge,
+    }
+    if ui_locales != "nb":
+        kwargs["ui_locales"] = ui_locales
+    if scope is not None:
+        kwargs["scope"] = scope
+    return str(await client.authorization_url(**kwargs))
 
 
 def _failed(marker: str, *, redirect_to: str | None = None) -> RedirectResponse:
@@ -158,14 +257,30 @@ def _configured_scope_set() -> set[str]:
     return set(get_settings().idporten_scopes.split())
 
 
+def _can_unseal_token(blob: bytes | None) -> bool:
+    """Whether ``blob`` decrypts cleanly under the active ``GOVERNMENT_TOKEN_KEY``."""
+    if blob is None:
+        return False
+    try:
+        return bool(open_sealed(blob))
+    except TokenVaultError:
+        logger.warning("Ignoring undecryptable stored ID-porten token (vault key changed?)")
+        return False
+
+
 async def _active_attempts(db: DbSession, user: User) -> list[GovernmentLoginAttempt]:
-    """All live, unspent government logins held by ``user``, newest first.
+    """All live, unspent, decryptable government logins held by ``user``, newest first.
 
     No ``LIMIT`` cap: a user may hold concurrent purpose-scoped logins (for
     example ``bekreft`` and ``mva``) alongside earlier expired attempts within
     the same day, so capping the query could silently hide a still-valid token.
+    Verifying decryptability here guarantees that a vault key rotation causes
+    ``GET /skatt/status`` and ``has_usable_login`` to report ``logged_in=False``
+    immediately (keeping held agent approvals pending) instead of advertising a
+    dead token that fails mid-action.
     """
     now = utc_now()
+    required_acr = get_settings().idporten_acr_values.strip() or DEFAULT_ACR_VALUES
     rows = await db.scalars(
         select(GovernmentLoginAttempt)
         .where(
@@ -178,7 +293,10 @@ async def _active_attempts(db: DbSession, user: User) -> list[GovernmentLoginAtt
     return [
         row
         for row in rows
-        if row.token_expires_at is not None and as_utc(row.token_expires_at) > now
+        if row.token_expires_at is not None
+        and as_utc(row.token_expires_at) > now
+        and row.acr == required_acr
+        and _can_unseal_token(row.sealed_token)
     ]
 
 

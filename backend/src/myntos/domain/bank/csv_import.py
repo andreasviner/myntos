@@ -163,7 +163,12 @@ def _detect_delimiter_and_header(
         best_delim = delimiters[0]
         best_headers: list[str] = []
         for delim in delimiters:
-            row = next(csv.reader([lines[forced_skip_rows]], delimiter=delim), [])
+            try:
+                row = next(csv.reader([lines[forced_skip_rows]], delimiter=delim), [])
+            except csv.Error as error:
+                raise InvalidBankStatementError(
+                    "filen ser ikke ut som en gyldig CSV-kontoutskrift med kolonneoverskrifter"
+                ) from error
             if len(row) > len(best_headers):
                 best_delim = delim
                 best_headers = [c.strip() for c in row]
@@ -532,11 +537,23 @@ def parse_csv(
     warnings: list[str] = []
     bad_balance_rows = 0
 
-    for offset, raw_row in enumerate(reader, start=header_idx + 2):
-        if offset - (header_idx + 1) > MAX_CSV_ROWS:
+    def _iter_csv_rows() -> list[tuple[int, list[str]]]:
+        collected: list[tuple[int, list[str]]] = []
+        try:
+            for offset, raw_row in enumerate(reader, start=header_idx + 2):
+                if offset - (header_idx + 1) > MAX_CSV_ROWS:
+                    raise InvalidBankStatementError(
+                        f"CSV-filen har flere enn {MAX_CSV_ROWS} rader. "
+                        "Eksporter en kortere periode"
+                    )
+                collected.append((offset, raw_row))
+        except csv.Error as error:
             raise InvalidBankStatementError(
-                f"CSV-filen har flere enn {MAX_CSV_ROWS} rader. Eksporter en kortere periode"
-            )
+                "filen ser ikke ut som en gyldig CSV-kontoutskrift med kolonneoverskrifter"
+            ) from error
+        return collected
+
+    for offset, raw_row in _iter_csv_rows():
         if not any(cell.strip() for cell in raw_row):
             continue
 

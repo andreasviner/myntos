@@ -12,27 +12,52 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.domain.avtaler._checklists import (
+    HMS_STARTER_PROMPTS as HMS_STARTER_PROMPTS,
+)
+from myntos.domain.avtaler._checklists import (
+    create_checklist as create_checklist,
+)
+from myntos.domain.avtaler._checklists import (
+    create_hms_starter_checklist as create_hms_starter_checklist,
+)
+from myntos.domain.avtaler._checklists import (
+    delete_checklist as delete_checklist,
+)
+from myntos.domain.avtaler._checklists import (
+    get_checklist as get_checklist,
+)
+from myntos.domain.avtaler._checklists import (
+    list_checklists as list_checklists,
+)
+from myntos.domain.avtaler._checklists import (
+    sign_checklist as sign_checklist,
+)
+from myntos.domain.avtaler._checklists import (
+    update_checklist_item as update_checklist_item,
+)
+from myntos.domain.avtaler._validation import (
+    HUNDRED,
+    MAX_AVTALER_AMOUNT,
+    MAX_PG_INT32,
+    ZERO,
+    clean_cpi_index,
+    clean_money,
+    clean_notice_days,
+    clean_share_percent,
+    reject_nul,
+    safe_notice_deadline,
+)
 from myntos.domain.avtaler.errors import (
     ContractNotFoundError,
-    ControlChecklistItemNotFoundError,
-    ControlChecklistNotFoundError,
     InvalidAvtalerDataError,
     PropertyLeaseNotFoundError,
 )
 from myntos.domain.avtaler.models import (
-    VALID_CHECKLIST_KINDS,
-    VALID_CHECKLIST_RESULTS,
-    VALID_CHECKLIST_STATUSES,
     VALID_CONTRACT_KINDS,
     VALID_CONTRACT_STATUSES,
-    ChecklistItemResult,
-    ChecklistKind,
-    ChecklistStatus,
     CompanyContract,
     ContractStatus,
-    ControlChecklist,
-    ControlChecklistItem,
     PropertyLease,
 )
 from myntos.domain.faktura import service as faktura_service
@@ -45,10 +70,6 @@ from myntos.domain.ledger.bankkonto import validate_bank_account
 from myntos.domain.ledger.models import Company, Party, PartyType
 from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.ledger.statutory import today_in_norway
-from myntos.domain.timer.models import Project
-
-ZERO = Decimal("0.00")
-HUNDRED = Decimal("100.00")
 
 _MONTH_NAMES_NB: dict[int, str] = {
     1: "januar",
@@ -64,17 +85,6 @@ _MONTH_NAMES_NB: dict[int, str] = {
     11: "november",
     12: "desember",
 }
-
-HMS_STARTER_PROMPTS: tuple[str, ...] = (
-    "Rømningsveier er frie, merket og belyst; brannslukkingsutstyr er kontrollert.",
-    "Førstehjelpsutstyr er komplett, tilgjengelig og ikke utgått på dato.",
-    "Verneutstyr og ergonomisk arbeidsplassutstyr er tilgjengelig og i bruk.",
-    "Stoffkartotek og sikkerhetsdatablad for eventuelle kjemikalier er oppdatert.",
-    "Elektriske anlegg, kabler og maskiner er visuelt kontrollert uten synlige feil.",
-    "Avvikssystemet er gjennomgått og tidligere meldte HMS-avvik er fulgt opp.",
-    "Nødvendig HMS-opplæring, kurs og sertifikater for ansatte er gyldige.",
-    "Arbeidsmiljø, inneklima, orden og renhold på arbeidsplassen er vurdert.",
-)
 
 
 # --- Data transfer structures -----------------------------------------------------------
@@ -140,17 +150,29 @@ async def list_contracts(
     company: Company,
     contract_kind: str | None = None,
     status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[CompanyContract]:
     query = select(CompanyContract).where(CompanyContract.company_id == company.id)
     if contract_kind:
-        query = query.where(CompanyContract.contract_kind == contract_kind.strip().lower())
+        cleaned_kind = contract_kind.replace("\x00", "").strip().lower()
+        if cleaned_kind:
+            query = query.where(CompanyContract.contract_kind == cleaned_kind)
     if status:
-        query = query.where(CompanyContract.status == status.strip().lower())
+        cleaned_status = status.replace("\x00", "").strip().lower()
+        if cleaned_status:
+            query = query.where(CompanyContract.status == cleaned_status)
     query = query.order_by(CompanyContract.end_date.asc().nulls_last(), CompanyContract.id.desc())
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
     return list(await db.scalars(query))
 
 
 async def get_contract(db: AsyncSession, *, company: Company, contract_id: int) -> CompanyContract:
+    if contract_id < 1 or contract_id > MAX_PG_INT32:
+        raise ContractNotFoundError("finner ikke avtalen")
     row = await db.scalar(
         select(CompanyContract).where(
             CompanyContract.id == contract_id,
@@ -179,6 +201,7 @@ async def create_contract(
     status: str = "aktiv",
     notes: str | None = None,
 ) -> CompanyContract:
+    reject_nul(title, counterparty_name, contract_kind, status, notes)
     title_clean = title.strip()
     cp_clean = counterparty_name.strip()
     if not title_clean or not cp_clean:
@@ -191,11 +214,18 @@ async def create_contract(
         raise InvalidAvtalerDataError(f"Ukjent avtalestatus: {status!r}")
     if end_date is not None and end_date < start_date:
         raise InvalidAvtalerDataError("Sluttdato kan ikke være før startdato")
-    if notice_days < 0:
-        raise InvalidAvtalerDataError("Oppsigelsesfrist (dager) kan ikke være negativ")
-    val = _q2(annual_value_nok) if annual_value_nok is not None else None
-    if val is not None and val < ZERO:
-        raise InvalidAvtalerDataError("Årlig avtaleverdi kan ikke være negativ")
+    notice_days = clean_notice_days(
+        notice_days, negative_message="Oppsigelsesfrist (dager) kan ikke være negativ"
+    )
+    val = (
+        clean_money(
+            annual_value_nok,
+            field="Årlig avtaleverdi",
+            negative_message="Årlig avtaleverdi kan ikke være negativ",
+        )
+        if annual_value_nok is not None
+        else None
+    )
     if party_id is not None:
         await party_service.get_party(db, company=company, party_pk=party_id)
 
@@ -235,6 +265,7 @@ async def update_contract(
     status: str | None = None,
     notes: str | None = None,
 ) -> CompanyContract:
+    reject_nul(title, counterparty_name, contract_kind, status, notes)
     row = await get_contract(db, company=company, contract_id=contract_id)
     if title is not None:
         cleaned = title.strip()
@@ -258,16 +289,17 @@ async def update_contract(
             raise InvalidAvtalerDataError("Sluttdato kan ikke være før startdato")
         row.end_date = end_date
     if notice_days is not None:
-        if notice_days < 0:
-            raise InvalidAvtalerDataError("Oppsigelsesfrist kan ikke være negativ")
-        row.notice_days = notice_days
+        row.notice_days = clean_notice_days(
+            notice_days, negative_message="Oppsigelsesfrist kan ikke være negativ"
+        )
     if auto_renews is not None:
         row.auto_renews = auto_renews
     if annual_value_nok is not None:
-        v = _q2(annual_value_nok)
-        if v < ZERO:
-            raise InvalidAvtalerDataError("Årlig avtaleverdi kan ikke være negativ")
-        row.annual_value_nok = v
+        row.annual_value_nok = clean_money(
+            annual_value_nok,
+            field="Årlig avtaleverdi",
+            negative_message="Årlig avtaleverdi kan ikke være negativ",
+        )
     if status is not None:
         st = status.strip().lower()
         if st not in VALID_CONTRACT_STATUSES:
@@ -301,7 +333,7 @@ async def list_renewal_alerts(
             continue
         if c.end_date is None:
             continue
-        notice_deadline = c.end_date - timedelta(days=c.notice_days)
+        notice_deadline = safe_notice_deadline(c.end_date, c.notice_days)
         days_notice = (notice_deadline - now).days
         days_end = (c.end_date - now).days
         if days_notice <= within_days or days_end <= within_days:
@@ -347,7 +379,31 @@ async def list_leases(
     ]
 
 
-async def get_lease(db: AsyncSession, *, company: Company, lease_id: int) -> LeaseView:
+async def get_lease(
+    db: AsyncSession,
+    *,
+    company: Company,
+    lease_id: int,
+    for_update: bool = False,
+) -> LeaseView:
+    if lease_id < 1 or lease_id > MAX_PG_INT32:
+        raise PropertyLeaseNotFoundError("finner ikke leieforholdet")
+    if for_update:
+        lease = await db.scalar(
+            select(PropertyLease)
+            .where(PropertyLease.id == lease_id, PropertyLease.company_id == company.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if lease is None:
+            raise PropertyLeaseNotFoundError("finner ikke leieforholdet")
+        party = await db.scalar(
+            select(Party).where(Party.id == lease.tenant_party_id, Party.company_id == company.id)
+        )
+        if party is None:
+            raise PropertyLeaseNotFoundError("finner ikke leieforholdet")
+        return LeaseView(lease=lease, tenant_name=party.name, tenant_orgnr=party.orgnr)
+
     row = (
         await db.execute(
             select(PropertyLease, Party)
@@ -382,6 +438,7 @@ async def create_lease(
     cpi_base_index: Decimal = HUNDRED,
     active: bool = True,
 ) -> LeaseView:
+    reject_nul(property_name, unit_label, deposit_account)
     prop_clean = property_name.strip()
     unit_clean = unit_label.strip()
     if not prop_clean or not unit_clean:
@@ -389,16 +446,22 @@ async def create_lease(
     if end_date is not None and end_date < start_date:
         raise InvalidAvtalerDataError("Sluttdato kan ikke være før startdato")
 
-    rent = _q2(monthly_rent_nok)
-    shared = _q2(monthly_shared_cost_nok)
-    deposit = _q2(deposit_amount_nok)
-    cpi = _q2(cpi_base_index)
-    if rent < ZERO or shared < ZERO or deposit < ZERO:
-        raise InvalidAvtalerDataError(
-            "Husleie, felleskostnader og depositum kan ikke være negative"
-        )
-    if cpi <= ZERO:
-        raise InvalidAvtalerDataError("KPI-basisindeks må være større enn null")
+    rent = clean_money(
+        monthly_rent_nok,
+        field="Husleie",
+        negative_message="Husleie, felleskostnader og depositum kan ikke være negative",
+    )
+    shared = clean_money(
+        monthly_shared_cost_nok,
+        field="Felleskostnader",
+        negative_message="Husleie, felleskostnader og depositum kan ikke være negative",
+    )
+    deposit = clean_money(
+        deposit_amount_nok,
+        field="Depositum",
+        negative_message="Husleie, felleskostnader og depositum kan ikke være negative",
+    )
+    cpi = clean_cpi_index(cpi_base_index, field="KPI-basisindeks")
 
     tenant = await party_service.get_party(db, company=company, party_pk=tenant_party_id)
     if tenant.party_type is not PartyType.KUNDE:
@@ -444,7 +507,8 @@ async def update_lease(
     cpi_base_index: Decimal | None = None,
     active: bool | None = None,
 ) -> LeaseView:
-    view = await get_lease(db, company=company, lease_id=lease_id)
+    reject_nul(property_name, unit_label, deposit_account)
+    view = await get_lease(db, company=company, lease_id=lease_id, for_update=True)
     lease = view.lease
     if property_name is not None:
         cleaned = property_name.strip()
@@ -461,31 +525,31 @@ async def update_lease(
             raise InvalidAvtalerDataError("Sluttdato kan ikke være før startdato")
         lease.end_date = end_date
     if monthly_rent_nok is not None:
-        r = _q2(monthly_rent_nok)
-        if r < ZERO:
-            raise InvalidAvtalerDataError("Husleie kan ikke være negativ")
-        lease.monthly_rent_nok = r
+        lease.monthly_rent_nok = clean_money(
+            monthly_rent_nok,
+            field="Husleie",
+            negative_message="Husleie kan ikke være negativ",
+        )
     if monthly_shared_cost_nok is not None:
-        sc = _q2(monthly_shared_cost_nok)
-        if sc < ZERO:
-            raise InvalidAvtalerDataError("Felleskostnader kan ikke være negative")
-        lease.monthly_shared_cost_nok = sc
+        lease.monthly_shared_cost_nok = clean_money(
+            monthly_shared_cost_nok,
+            field="Felleskostnader",
+            negative_message="Felleskostnader kan ikke være negative",
+        )
     if vat_applicable is not None:
         lease.vat_applicable = vat_applicable
     if deposit_amount_nok is not None:
-        dep = _q2(deposit_amount_nok)
-        if dep < ZERO:
-            raise InvalidAvtalerDataError("Depositum kan ikke være negativt")
-        lease.deposit_amount_nok = dep
+        lease.deposit_amount_nok = clean_money(
+            deposit_amount_nok,
+            field="Depositum",
+            negative_message="Depositum kan ikke være negativt",
+        )
     if deposit_account is not None:
         lease.deposit_account = (
             validate_bank_account(deposit_account) if deposit_account.strip() else None
         )
     if cpi_base_index is not None:
-        c = _q2(cpi_base_index)
-        if c <= ZERO:
-            raise InvalidAvtalerDataError("KPI-basisindeks må være større enn null")
-        lease.cpi_base_index = c
+        lease.cpi_base_index = clean_cpi_index(cpi_base_index, field="KPI-basisindeks")
     if active is not None:
         lease.active = active
     await db.flush()
@@ -509,14 +573,10 @@ async def adjust_lease_cpi(
     apply: bool = False,
 ) -> CpiAdjustmentResult:
     """Calculate (and optionally apply) KPI/CPI rent indexation (husleieloven § 4-2)."""
-    view = await get_lease(db, company=company, lease_id=lease_id)
+    view = await get_lease(db, company=company, lease_id=lease_id, for_update=apply)
     lease = view.lease
-    new_idx = _q2(new_cpi_index)
-    share = _q2(share_percent)
-    if new_idx <= ZERO:
-        raise InvalidAvtalerDataError("Ny KPI-indeks må være større enn null")
-    if share <= ZERO or share > HUNDRED:
-        raise InvalidAvtalerDataError("KPI-justeringsandel må være mellom 0,01 og 100 prosent")
+    new_idx = clean_cpi_index(new_cpi_index, field="Ny KPI-indeks")
+    share = clean_share_percent(share_percent)
 
     adj_date = adjustment_date or today_in_norway()
     old_idx = lease.cpi_base_index
@@ -524,8 +584,10 @@ async def adjust_lease_cpi(
 
     raw_ratio = (new_idx - old_idx) / old_idx
     effective_change = raw_ratio * (share / HUNDRED)
-    new_rent = _q2(old_rent * (Decimal("1") + effective_change))
-    new_rent = max(new_rent, ZERO)
+    raw_new_rent = old_rent * (Decimal("1") + effective_change)
+    if not raw_new_rent.is_finite() or raw_new_rent > MAX_AVTALER_AMOUNT:
+        raise InvalidAvtalerDataError("Beregnet ny husleie er for høy")
+    new_rent = max(_q2(raw_new_rent), ZERO)
     change_nok = _q2(new_rent - old_rent)
     change_pct = _q2(effective_change * HUNDRED)
 
@@ -565,7 +627,7 @@ async def generate_monthly_rent_invoices(
         raise InvalidAvtalerDataError("Måned må være mellom 1 og 12")
 
     all_views = await list_leases(db, company=company, active_only=True)
-    if lease_ids:
+    if lease_ids is not None:
         wanted = set(lease_ids)
         targets = [v for v in all_views if v.lease.id in wanted]
     else:
@@ -581,22 +643,44 @@ async def generate_monthly_rent_invoices(
     month_name = _MONTH_NAMES_NB[month]
     is_vat_reg = vatstatus.registered_on(company, delivery)
 
-    # Lock target leases in ascending ID order so concurrent clicks cannot
-    # generate duplicate drafts or deadlock across overlapping lease sets.
+    # Lock target leases in ascending ID order and refresh from the database
+    # with populate_existing=True so concurrent deactivation or rent/term edits
+    # cannot be billed from stale pre-lock ORM state.
     target_ids = sorted({v.lease.id for v in targets})
-    await db.execute(
-        select(PropertyLease.id)
-        .where(PropertyLease.company_id == company.id, PropertyLease.id.in_(target_ids))
-        .order_by(PropertyLease.id.asc())
-        .with_for_update()
-    )
-
-    ref_by_lease = {v.lease.id: f"LEIE-{v.lease.id}-{year}-{month:02d}" for v in targets}
-    note_by_lease = {
-        v.lease.id: (
-            f"Leieperiode {month_name} {year} - {v.lease.property_name} ({v.lease.unit_label})"
+    tenant_names_by_id = {v.lease.tenant_party_id: v.tenant_name for v in targets}
+    locked_leases = list(
+        await db.scalars(
+            select(PropertyLease)
+            .where(PropertyLease.company_id == company.id, PropertyLease.id.in_(target_ids))
+            .order_by(PropertyLease.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        for v in targets
+    )
+    active_leases = [lease for lease in locked_leases if lease.active]
+    if not active_leases:
+        raise InvalidAvtalerDataError("Fant ingen aktive leieforhold å fakturere husleie for")
+
+    missing_tenant_ids = sorted(
+        {
+            lease.tenant_party_id
+            for lease in active_leases
+            if lease.tenant_party_id not in tenant_names_by_id
+        }
+    )
+    if missing_tenant_ids:
+        party_rows = await db.execute(
+            select(Party.id, Party.name).where(
+                Party.company_id == company.id, Party.id.in_(missing_tenant_ids)
+            )
+        )
+        for pid, pname in party_rows.all():
+            tenant_names_by_id[int(pid)] = str(pname)
+
+    ref_by_lease = {lease.id: f"LEIE-{lease.id}-{year}-{month:02d}" for lease in active_leases}
+    note_by_lease = {
+        lease.id: (f"Leieperiode {month_name} {year} - {lease.property_name} ({lease.unit_label})")
+        for lease in active_leases
     }
     existing_docs = list(
         await db.scalars(
@@ -640,8 +724,7 @@ async def generate_monthly_rent_invoices(
     skipped_ended = 0
     skipped_duplicate = 0
 
-    for view in targets:
-        lease = view.lease
+    for lease in active_leases:
         if lease.start_date > period_end:
             skipped_not_started += 1
             continue
@@ -672,7 +755,7 @@ async def generate_monthly_rent_invoices(
                 LineInput(
                     description=(
                         f"Husleie {lease.property_name} - {lease.unit_label} ({month_name} {year})"
-                    ),
+                    )[:500],
                     quantity=Decimal("1"),
                     unit_price=lease.monthly_rent_nok,
                     tax_code=tax_code,
@@ -685,7 +768,7 @@ async def generate_monthly_rent_invoices(
                     description=(
                         f"Felleskostnader {lease.property_name} - {lease.unit_label} "
                         f"({month_name} {year})"
-                    ),
+                    )[:500],
                     quantity=Decimal("1"),
                     unit_price=lease.monthly_shared_cost_nok,
                     tax_code=tax_code,
@@ -713,7 +796,7 @@ async def generate_monthly_rent_invoices(
                 property_name=lease.property_name,
                 unit_label=lease.unit_label,
                 tenant_party_id=lease.tenant_party_id,
-                tenant_name=view.tenant_name,
+                tenant_name=tenant_names_by_id.get(lease.tenant_party_id, ""),
                 document_id=draft.id,
                 tax_code=tax_code,
                 net_amount_nok=net,
@@ -749,187 +832,3 @@ async def generate_monthly_rent_invoices(
         total_net_nok=total_net,
         items=tuple(items),
     )
-
-
-# --- 3. Control & HMS Checklists --------------------------------------------------------
-
-
-async def _verify_project(db: AsyncSession, company: Company, project_id: int | None) -> None:
-    if project_id is None:
-        return
-    exists = await db.scalar(
-        select(Project.id).where(Project.id == project_id, Project.company_id == company.id)
-    )
-    if exists is None:
-        raise InvalidAvtalerDataError("Finner ikke oppgitt prosjekt i dette selskapet")
-
-
-async def list_checklists(
-    db: AsyncSession,
-    *,
-    company: Company,
-    checklist_kind: str | None = None,
-    project_id: int | None = None,
-) -> list[ControlChecklist]:
-    query = (
-        select(ControlChecklist)
-        .options(selectinload(ControlChecklist.items))
-        .where(ControlChecklist.company_id == company.id)
-    )
-    if checklist_kind:
-        query = query.where(ControlChecklist.checklist_kind == checklist_kind.strip().lower())
-    if project_id is not None:
-        query = query.where(ControlChecklist.project_id == project_id)
-    query = query.order_by(ControlChecklist.created_at.desc(), ControlChecklist.id.desc())
-    return list(await db.scalars(query))
-
-
-async def get_checklist(
-    db: AsyncSession, *, company: Company, checklist_id: int
-) -> ControlChecklist:
-    row = await db.scalar(
-        select(ControlChecklist)
-        .options(selectinload(ControlChecklist.items))
-        .where(
-            ControlChecklist.id == checklist_id,
-            ControlChecklist.company_id == company.id,
-        )
-    )
-    if row is None:
-        raise ControlChecklistNotFoundError("finner ikke kontrollskjemaet")
-    return row
-
-
-async def create_checklist(
-    db: AsyncSession,
-    *,
-    company: Company,
-    user_id: int,
-    title: str,
-    checklist_kind: str = ChecklistKind.HMS.value,
-    project_id: int | None = None,
-    prompts: Sequence[str] = (),
-) -> ControlChecklist:
-    cleaned_title = title.strip()
-    if not cleaned_title:
-        raise InvalidAvtalerDataError("Tittel på kontrollskjemaet må fylles ut")
-    kind = checklist_kind.strip().lower()
-    if kind not in VALID_CHECKLIST_KINDS:
-        raise InvalidAvtalerDataError(f"Ukjent skjematype: {checklist_kind!r}")
-    await _verify_project(db, company, project_id)
-
-    checklist = ControlChecklist(
-        company_id=company.id,
-        checklist_kind=kind,
-        title=cleaned_title,
-        project_id=project_id,
-        status=ChecklistStatus.APEN.value,
-        created_by_user_id=user_id,
-    )
-    db.add(checklist)
-    await db.flush()
-
-    for idx, raw_prompt in enumerate(prompts, start=1):
-        prompt = raw_prompt.strip()
-        if not prompt:
-            continue
-        item = ControlChecklistItem(
-            company_id=company.id,
-            checklist_id=checklist.id,
-            prompt=prompt[:300],
-            result=ChecklistItemResult.VENTER.value,
-            sort_order=idx,
-        )
-        db.add(item)
-    await db.flush()
-    return await get_checklist(db, company=company, checklist_id=checklist.id)
-
-
-async def create_hms_starter_checklist(
-    db: AsyncSession,
-    *,
-    company: Company,
-    user_id: int,
-    title: str | None = None,
-    project_id: int | None = None,
-) -> ControlChecklist:
-    """Create a Norwegian statutory HMS vernerunde / internkontroll starter checklist."""
-    today = today_in_norway()
-    resolved_title = (
-        title.strip()
-        if title and title.strip()
-        else f"HMS vernerunde og internkontroll ({today.strftime('%d.%m.%Y')})"
-    )
-    return await create_checklist(
-        db,
-        company=company,
-        user_id=user_id,
-        title=resolved_title,
-        checklist_kind=ChecklistKind.HMS.value,
-        project_id=project_id,
-        prompts=HMS_STARTER_PROMPTS,
-    )
-
-
-async def update_checklist_item(
-    db: AsyncSession,
-    *,
-    company: Company,
-    checklist_id: int,
-    item_id: int,
-    result: str,
-    comment: str | None = None,
-) -> ControlChecklistItem:
-    await get_checklist(db, company=company, checklist_id=checklist_id)
-    cleaned_result = result.strip().lower()
-    if cleaned_result not in VALID_CHECKLIST_RESULTS:
-        raise InvalidAvtalerDataError(f"Ukjent kontrollresultat: {result!r}")
-    item = await db.scalar(
-        select(ControlChecklistItem).where(
-            ControlChecklistItem.id == item_id,
-            ControlChecklistItem.checklist_id == checklist_id,
-            ControlChecklistItem.company_id == company.id,
-        )
-    )
-    if item is None:
-        raise ControlChecklistItemNotFoundError("finner ikke kontrollpunktet")
-    item.result = cleaned_result
-    if comment is not None:
-        item.comment = comment.strip() or None
-    await db.flush()
-    return item
-
-
-async def sign_checklist(
-    db: AsyncSession,
-    *,
-    company: Company,
-    checklist_id: int,
-    signed_by_name: str,
-    status: str = ChecklistStatus.GODKJENT.value,
-) -> ControlChecklist:
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
-    signer = signed_by_name.strip()
-    if not signer:
-        raise InvalidAvtalerDataError("Navn på den som signerer må fylles ut")
-    st = status.strip().lower()
-    if st not in VALID_CHECKLIST_STATUSES or st == ChecklistStatus.APEN.value:
-        raise InvalidAvtalerDataError(
-            "Signering må sette status til 'godkjent' eller 'avvik_lukket'"
-        )
-    pending = [i for i in checklist.items if i.result == ChecklistItemResult.VENTER.value]
-    if pending:
-        raise InvalidAvtalerDataError(
-            f"Kan ikke signere kontrollskjemaet: {len(pending)} punkt(er) står som 'venter'."
-        )
-    checklist.status = st
-    checklist.signed_by_name = signer
-    checklist.signed_at = utc_now()
-    await db.flush()
-    return checklist
-
-
-async def delete_checklist(db: AsyncSession, *, company: Company, checklist_id: int) -> None:
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
-    await db.delete(checklist)
-    await db.flush()

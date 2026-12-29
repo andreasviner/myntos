@@ -31,7 +31,7 @@ prospective customer) can open the page directly.
 1. Open «Databehandleravtale» under «Juridisk» in the footer on any page, or
    go directly to `https://myntos.no/databehandleravtale/`.
 2. Check «Avtalefakta» at the top right for the legal parties, org. no.
-   (`938 193 045`), version date (`2026-12-10`), and contact address
+   (`938 193 045`), version date (`2026-12-21`), and contact address
    (`kontakt@myntos.no`).
 3. Use «Innholdsfortegnelse» on the left to jump to any of the ten GDPR
    Article 28 clauses, including «5. Underdatabehandlere og EØS» for the

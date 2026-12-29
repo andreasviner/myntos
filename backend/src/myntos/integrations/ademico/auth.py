@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import math
 import sys
 import time
 from typing import Literal
@@ -12,6 +14,7 @@ import httpx
 from pydantic import SecretStr
 
 from myntos.core.config import get_settings
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
 
 from .types import (
     _GET_RETRY_DELAY,
@@ -29,6 +32,8 @@ from .types import (
 
 _cached_oauth2_token: _CachedOAuth2Token | None = None
 _token_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+_MAX_TOKEN_RESPONSE_BYTES = 256 * 1024
+_MAX_OAUTH2_TTL_SECONDS = 86400.0
 
 
 def _monotonic() -> float:
@@ -148,7 +153,7 @@ def _error_code_from_response(response: httpx.Response) -> str:
     """Return a static RFC 6749 error code from a failure response without logging body text."""
     try:
         payload: object = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return "unreadable_body"
     if not isinstance(payload, dict):
         return "unexpected_body"
@@ -189,8 +194,12 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
     for attempt in range(max_attempts):
         try:
             async with _pkg_client(_HTTP_TIMEOUT) as client:
-                response = await client.post(
+                response = await send_bounded_request(
+                    client,
+                    "POST",
                     creds.token_url,
+                    max_bytes=_MAX_TOKEN_RESPONSE_BYTES,
+                    max_error_bytes=_MAX_TOKEN_RESPONSE_BYTES,
                     data=form,
                     headers={"Accept": "application/json"},
                     auth=httpx.BasicAuth(creds.client_id, creds.client_secret),
@@ -207,12 +216,21 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
                 if retry_delay > 0:
                     await asyncio.sleep(retry_delay)
                 continue
-            if transient_error is not None and not response.is_error:
+            if transient_error is not None and 200 <= response.status_code < 300:
                 logger.info(
                     "Ademico OAuth2 token fetch recovered on retry after transient %s",
                     transient_error,
                 )
             break
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Ademico OAuth2 token endpoint response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise AdemicoUnavailableError(
+                "uventet svar fra tilgangspunktet", logged=True
+            ) from error
         except (httpx.ConnectTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as error:
             if attempt + 1 < max_attempts:
                 transient_error = type(error).__name__
@@ -260,7 +278,7 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         raise AdemicoUnavailableError(
             "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
         )
-    if response.is_error:
+    if not (200 <= response.status_code < 300):
         logger.error(
             "Ademico OAuth2 token endpoint answered HTTP %d (%s)",
             response.status_code,
@@ -270,7 +288,7 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
 
     try:
         payload: object = response.json()
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         logger.error("Ademico OAuth2 token endpoint returned unreadable JSON", exc_info=error)
         raise AdemicoUnavailableError(
             "uventet svarformat fra tilgangspunktet", logged=True
@@ -282,9 +300,10 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     access_token = payload.get("access_token")
-    if not isinstance(access_token, str) or not access_token.strip():
+    stripped_token = access_token.strip() if isinstance(access_token, str) else ""
+    if not stripped_token or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in stripped_token):
         logger.error(
-            "Ademico OAuth2 token endpoint returned no access_token (keys=%s)",
+            "Ademico OAuth2 token endpoint returned invalid access_token (keys=%s)",
             ",".join(sorted(str(key) for key in payload)[:20]),
         )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
@@ -293,10 +312,12 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         expires_in = float(raw_expires) if raw_expires is not None else 0.0
     except (TypeError, ValueError):
         expires_in = 0.0
-    if isinstance(raw_expires, bool) or expires_in <= 0.0:
+    if isinstance(raw_expires, bool) or not math.isfinite(expires_in) or expires_in <= 0.0:
         expires_in = 0.0
+    else:
+        expires_in = min(expires_in, _MAX_OAUTH2_TTL_SECONDS)
     usable_seconds = max(expires_in - _OAUTH2_EXPIRY_MARGIN_SECONDS, 0.0)
-    return access_token.strip(), usable_seconds
+    return stripped_token, usable_seconds
 
 
 async def _get_oauth2_token(
@@ -304,7 +325,8 @@ async def _get_oauth2_token(
 ) -> str:
     """Return a valid OAuth2 access token, fetching and caching one when needed."""
     global _cached_oauth2_token
-    cache_key = (creds.token_url, creds.client_id, creds.client_secret, creds.scope)
+    secret_digest = hashlib.sha256(creds.client_secret.encode("utf-8")).hexdigest()
+    cache_key = (creds.token_url, creds.client_id, secret_digest, creds.scope)
     cached = _cached_oauth2_token
     if (
         cached is not None

@@ -37,7 +37,6 @@ from .absences import (
     update_absence_record,
     upsert_vacation_entitlement,
 )
-from .helpers import _absence_response
 from .inntektsmelding import (
     create_inntektsmelding_draft,
     download_inntektsmelding_pdf,
@@ -142,7 +141,6 @@ __all__ = [
     "UpsertVacationEntitlementRequest",
     "VacationBalanceListResponse",
     "VacationBalanceResponse",
-    "_absence_response",
     "approve_absence_record",
     "create_absence_record",
     "create_draft_from_nav_forespoersel",

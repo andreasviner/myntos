@@ -28,7 +28,7 @@ list explains what each type assumes. A wrong type is fixed afterwards with
 
 They need the role «Medlem» or more, and the form open on
 `https://myntos.no/kontantstrom/`, either with a bilag uploaded or after
-«Ingen bilag? Fyll inn manuelt».
+«Fyll inn detaljer manuelt».
 
 ## Steps
 
@@ -75,8 +75,12 @@ They need the role «Medlem» or more, and the form open on
 - **A customer paying an invoice issued in Myntos is not a new sale.** The
   invoice already booked the sale and its VAT when it was issued under
   «Faktura». Registering the payment here as «Salg med 25 % mva» books both a
-  second time. Myntos has no type for «the customer paid our invoice» yet, so
-  ask an accountant before registering such a payment here.
+  second time. Instead, mark the invoice paid under «Faktura»
+  ([Register a payment on an invoice](https://myntos.no/llms/help/invoices/register-a-payment-on-an-invoice.md))
+  or match the bank line under «Bankavstemming» (`/bank/`). For an unpaid
+  receivable brought over in an opening balance or SAF-T import (not issued on
+  «Faktura»), choose «Kundefordring (innbetaling, konto 1500)» and select the
+  customer.
 - Money back is not income, and money given back is not a cost. Booking a
   supplier's refund as «Annen inntekt» leaves the cost and the VAT deduction
   standing; the refund type reverses both.

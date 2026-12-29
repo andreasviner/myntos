@@ -7,10 +7,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.models import SalesDocument
 from myntos.domain.faktura.payments import today_in_norway
@@ -21,8 +23,16 @@ from myntos.domain.faktura.portal_errors import (
 )
 from myntos.domain.faktura.portal_models import CustomerGroup, CustomerGroupMember
 from myntos.domain.faktura.service import LineInput
+from myntos.domain.faktura.service._common import _MAX_PG_INT32
 from myntos.domain.ledger import parties as party_service
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Party, PartyType
+
+
+def _require_valid_group_id(group_id: int) -> None:
+    """Reject out-of-range int32 PKs as 404 before querying PostgreSQL ``INT4`` columns."""
+    if group_id < 1 or group_id > _MAX_PG_INT32:
+        raise CustomerGroupNotFoundError("finner ikke kundegruppen")
 
 
 async def list_customer_groups(db: AsyncSession, *, company: Company) -> list[CustomerGroup]:
@@ -38,6 +48,7 @@ async def list_customer_groups(db: AsyncSession, *, company: Company) -> list[Cu
 
 async def get_customer_group(db: AsyncSession, *, company: Company, group_id: int) -> CustomerGroup:
     """Fetch one customer group strictly scoped to ``company`` (404 otherwise)."""
+    _require_valid_group_id(group_id)
     group = await db.scalar(
         select(CustomerGroup)
         .options(selectinload(CustomerGroup.members).selectinload(CustomerGroupMember.party))
@@ -52,12 +63,12 @@ async def get_customer_group(db: AsyncSession, *, company: Company, group_id: in
 def _validate_group_fields(
     name: str, description: str | None, default_payment_terms_days: int
 ) -> tuple[str, str | None, int]:
-    clean_name = name.strip()
+    clean_name = strip_illegal_xml_chars(name).strip()
     if not clean_name:
         raise InvalidCustomerGroupError("navn på kundegruppe kan ikke være tomt")
     if len(clean_name) > 120:
         raise InvalidCustomerGroupError("navn på kundegruppe kan ikke være lengre enn 120 tegn")
-    clean_desc = (description or "").strip()[:500] or None
+    clean_desc = strip_illegal_xml_chars(description or "").strip()[:500] or None
     if not (0 <= default_payment_terms_days <= 365):
         raise InvalidCustomerGroupError("standard betalingsfrist må være mellom 0 og 365 dager")
     return clean_name, clean_desc, default_payment_terms_days
@@ -89,6 +100,16 @@ async def create_customer_group(
     clean_name, clean_desc, terms = _validate_group_fields(
         name, description, default_payment_terms_days
     )
+    # Serialize per-company group creation (FOR NO KEY UPDATE) so concurrent
+    # requests differing only in casing (including Norwegian Æ/Ø/Å) cannot race
+    # past the case-insensitive check against the case-sensitive unique index.
+    locked_company_id = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
     if await _group_name_exists(db, company_id=company.id, name=clean_name):
         raise DuplicateCustomerGroupError(f"det finnes allerede en kundegruppe kalt «{clean_name}»")
 
@@ -101,8 +122,14 @@ async def create_customer_group(
         created_at=now,
         updated_at=now,
     )
-    db.add(group)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(group)
+            await db.flush()
+    except IntegrityError as exc:
+        raise DuplicateCustomerGroupError(
+            f"det finnes allerede en kundegruppe kalt «{clean_name}»"
+        ) from exc
     return await get_customer_group(db, company=company, group_id=group.id)
 
 
@@ -117,6 +144,21 @@ async def update_customer_group(
     default_payment_terms_days: int | None = None,
 ) -> CustomerGroup:
     """Update a customer group belonging to ``company``."""
+    # Canonical lock order: Company (FOR NO KEY UPDATE) -> CustomerGroup (FOR UPDATE)
+    # serializes case-insensitive rename uniqueness without deadlocking child FK inserts.
+    locked_company_id = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    _require_valid_group_id(group_id)
+    await db.execute(
+        select(CustomerGroup.id)
+        .where(CustomerGroup.id == group_id, CustomerGroup.company_id == company.id)
+        .with_for_update()
+    )
     group = await get_customer_group(db, company=company, group_id=group_id)
     next_name = name if name is not None else group.name
     next_desc = description if description_set else group.description
@@ -136,7 +178,13 @@ async def update_customer_group(
     group.description = clean_desc
     group.default_payment_terms_days = terms
     group.updated_at = utc_now()
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            await db.flush()
+    except IntegrityError as exc:
+        raise DuplicateCustomerGroupError(
+            f"det finnes allerede en kundegruppe kalt «{clean_name}»"
+        ) from exc
     return await get_customer_group(db, company=company, group_id=group.id)
 
 
@@ -155,6 +203,12 @@ async def add_group_members(
     party_ids: Sequence[int],
 ) -> CustomerGroup:
     """Idempotently add registered customers of ``company`` to a customer group."""
+    _require_valid_group_id(group_id)
+    await db.execute(
+        select(CustomerGroup.id)
+        .where(CustomerGroup.id == group_id, CustomerGroup.company_id == company.id)
+        .with_for_update()
+    )
     group = await get_customer_group(db, company=company, group_id=group_id)
     if not party_ids:
         raise InvalidCustomerGroupError("velg minst en kunde å legge til i gruppen")
@@ -169,14 +223,19 @@ async def add_group_members(
                 "bare kunder kan legges i kundegrupper"
             )
         if party.id not in existing_party_ids:
-            db.add(
-                CustomerGroupMember(
-                    company_id=company.id,
-                    group_id=group.id,
-                    party_id=party.id,
-                    added_at=now,
-                )
-            )
+            try:
+                async with db.begin_nested():
+                    db.add(
+                        CustomerGroupMember(
+                            company_id=company.id,
+                            group_id=group.id,
+                            party_id=party.id,
+                            added_at=now,
+                        )
+                    )
+                    await db.flush()
+            except IntegrityError:
+                pass
             existing_party_ids.add(party.id)
 
     group.updated_at = now
@@ -193,6 +252,8 @@ async def remove_group_member(
 ) -> None:
     """Remove one customer from a customer group belonging to ``company``."""
     group = await get_customer_group(db, company=company, group_id=group_id)
+    if party_id < 1 or party_id > _MAX_PG_INT32:
+        raise CustomerGroupNotFoundError("kunden er ikke medlem av denne kundegruppen")
     member = await db.scalar(
         select(CustomerGroupMember).where(
             CustomerGroupMember.company_id == company.id,

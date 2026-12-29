@@ -21,7 +21,9 @@ The number never changes, because entries in the books refer to it.
 
 ## Before they start
 
-- Any role in the company, including «Leser».
+- Any company role with book or sales access, including «Leser» and «Revisor».
+  «Tilbud og ordre» and «Salg og faktura» see only customers (never suppliers),
+  while «Ansatt» has no access to this page.
 
 ## Steps
 

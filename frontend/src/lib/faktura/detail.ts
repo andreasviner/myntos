@@ -4,8 +4,6 @@
 import {
   ApiError,
   changeFakturaDueDate,
-  fakturaEhfUrl,
-  fakturaPdfUrl,
   type Faktura,
 } from '../api';
 import { bankAccountDisplayName, resolveInvoiceBankAccount } from '../bank_account_kinds';
@@ -33,10 +31,13 @@ import {
 } from '../format';
 import { t } from '../i18n';
 import { sendable } from '../peppol';
+import { createDownloadButton, downloadFakturaEhf, downloadFakturaPdf } from './downloads';
 import { triggerMergedFakturaPdfDownload } from './merged_pdf';
 import { canOfferWriteOff } from '../purring';
 import { appendDetailRow, appendTotalRow, button, cell } from './dom';
 import {
+  absDecimalString,
+  decimalSign,
   documentLabel,
   formatDecimal,
   formatIbanDisplay,
@@ -87,6 +88,7 @@ export function toggleDetailPdf(ctx: FakturaContext): void {
 }
 
 export async function sendFromDetail(ctx: FakturaContext, item: Faktura, trigger: HTMLButtonElement): Promise<void> {
+  if (trigger.disabled) return;
   trigger.disabled = true;
   await ctx.actions.sendEhf(item, ctx.dom.detailStatus);
   if (ctx.state.viewing?.id === item.id) {
@@ -125,10 +127,11 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
   const actionsBar = el<HTMLDivElement>('#detail-actions');
   actionsBar.replaceChildren();
 
-  const pdfDownload = document.createElement('a');
-  pdfDownload.className = 'btn btn-primary btn-small';
-  pdfDownload.href = fakturaPdfUrl(ctx.state.company.id, item.id);
-  pdfDownload.textContent = t('Last ned PDF', 'Download PDF');
+  const pdfDownload = createDownloadButton(
+    t('Last ned PDF', 'Download PDF'),
+    'btn btn-primary btn-small',
+    (btn) => downloadFakturaPdf(ctx.state.company.id, item, btn, ctx.dom.detailStatus),
+  );
   actionsBar.append(pdfDownload);
 
   if ((item.attachments?.length ?? 0) > 0) {
@@ -155,11 +158,12 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
   }
 
   if (item.has_ehf) {
-    const ehfLink = document.createElement('a');
-    ehfLink.className = 'btn btn-ghost btn-small';
-    ehfLink.href = fakturaEhfUrl(ctx.state.company.id, item.id);
-    ehfLink.textContent = t('Last ned EHF', 'Download EHF');
-    actionsBar.append(ehfLink);
+    const ehfBtn = createDownloadButton(
+      t('Last ned EHF', 'Download EHF'),
+      'btn btn-ghost btn-small',
+      (btn) => downloadFakturaEhf(ctx.state.company.id, item, btn, ctx.dom.detailStatus),
+    );
+    actionsBar.append(ehfBtn);
   }
 
   const bilagHref = ctx.state.mayReadBooks ? invoiceBilagHref(item) : null;
@@ -216,14 +220,15 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
   if (canRedate) {
     addActionBtn(t('Endre fakturadato', 'Change invoice date'), () => ctx.actions.openRedate(item));
   }
-  const remainingCred = Number(
-    item.remaining_creditable ?? (item.credited_by_document_id === null ? item.gross_total : '0'),
-  );
+  const hasRemainingCreditable =
+    decimalSign(
+      item.remaining_creditable ?? (item.credited_by_document_id === null ? item.gross_total : '0'),
+    ) > 0;
   if (
     ctx.state.mayWrite &&
     item.status === 'utstedt' &&
     !isCredit &&
-    remainingCred > 0 &&
+    hasRemainingCreditable &&
     item.payment_state !== 'kreditert' &&
     item.payment_state !== 'tapsfort'
   ) {
@@ -233,8 +238,8 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
     addActionBtn(t('Tapsfør fordring', 'Write off receivable'), () => ctx.actions.openWriteOff(item));
   }
   if (item.status === 'utstedt' && isCredit) {
-    const remRefund = Number(item.remaining_refundable ?? item.gross_total);
-    if (ctx.state.mayWriteBooks && remRefund > 0) {
+    const hasRemainingRefund = decimalSign(item.remaining_refundable ?? item.gross_total) > 0;
+    if (ctx.state.mayWriteBooks && hasRemainingRefund) {
       addActionBtn(t('Registrer utbetaling / refusjon', 'Record payout / refund'), () =>
         ctx.actions.openRefund(item),
       );
@@ -373,6 +378,7 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
 
       dueForm.addEventListener('submit', (event) => {
         event.preventDefault();
+        if (saveBtn.disabled) return;
         const chosen = input.value.trim();
         if (chosen === '') {
           setStatus(ctx.dom.detailStatus, t('Velg en ny forfallsdato.', 'Select a new due date.'));
@@ -383,30 +389,37 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
         setStatus(ctx.dom.detailStatus, '');
         void changeFakturaDueDate(ctx.state.company.id, item.id, chosen)
           .then(async (updated) => {
-            ctx.state.editingDueDate = false;
-            ctx.state.viewing = updated;
+            const stillOpen = ctx.state.viewing?.id === item.id;
+            if (stillOpen) {
+              ctx.state.editingDueDate = false;
+              ctx.state.viewing = updated;
+            }
             try {
               await ctx.actions.refresh();
             } catch {
               // Oppdatering av forfallsdato lyktes; vis det oppdaterte dokumentet.
-              renderDetail(ctx, updated);
+              if (ctx.state.viewing?.id === item.id) renderDetail(ctx, updated);
             }
-            setStatus(
-              ctx.dom.detailStatus,
-              t(
-                `Forfallsdato er oppdatert til ${isoDate(updated.due_date ?? chosen)}.`,
-                `Due date updated to ${isoDate(updated.due_date ?? chosen)}.`,
-              ),
-              'ok',
-            );
+            if (ctx.state.viewing?.id === item.id) {
+              setStatus(
+                ctx.dom.detailStatus,
+                t(
+                  `Forfallsdato er oppdatert til ${isoDate(updated.due_date ?? chosen)}.`,
+                  `Due date updated to ${isoDate(updated.due_date ?? chosen)}.`,
+                ),
+                'ok',
+              );
+            }
           })
           .catch((error: unknown) => {
-            setStatus(
-              ctx.dom.detailStatus,
-              error instanceof ApiError
-                ? error.message
-                : t('Vi fikk ikke oppdatert forfallsdatoen.', 'Could not update the due date.'),
-            );
+            if (ctx.state.viewing?.id === item.id) {
+              setStatus(
+                ctx.dom.detailStatus,
+                error instanceof ApiError
+                  ? error.message
+                  : t('Vi fikk ikke oppdatert forfallsdatoen.', 'Could not update the due date.'),
+              );
+            }
             saveBtn.disabled = false;
             saveBtn.textContent = t('Lagre', 'Save');
           });
@@ -675,21 +688,14 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
       if (isForeign) {
         extras.push(t(`utbetalt ${kroner(entry.paid_nok)}`, `paid out ${kroner(entry.paid_nok)}`));
       }
-      const fxNum = Number(entry.fx_gain_loss ?? '0');
-      if (fxNum > 0) {
-        extras.push(
-          t(
-            `agio 8060: ${kroner(fxNum.toFixed(2))}`,
-            `FX gain 8060: ${kroner(fxNum.toFixed(2))}`,
-          ),
-        );
-      } else if (fxNum < 0) {
-        extras.push(
-          t(
-            `disagio 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`,
-            `FX loss 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`,
-          ),
-        );
+      const fxRaw = entry.fx_gain_loss;
+      const fxSign = decimalSign(fxRaw);
+      if (fxSign > 0 && fxRaw !== undefined && fxRaw !== null) {
+        const formatted = kroner(fxRaw);
+        extras.push(t(`agio 8060: ${formatted}`, `FX gain 8060: ${formatted}`));
+      } else if (fxSign < 0 && fxRaw !== undefined && fxRaw !== null) {
+        const formatted = kroner(absDecimalString(fxRaw));
+        extras.push(t(`disagio 8160: ${formatted}`, `FX loss 8160: ${formatted}`));
       }
       const extraText = extras.length > 0 ? ` (${extras.join(', ')})` : '';
       const meta = document.createElement('span');
@@ -742,7 +748,13 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
 
   // Vedlegg
   const detailAtts = item.attachments ?? [];
-  ctx.actions.renderReadOnlyAttachmentList(el<HTMLUListElement>('#detail-attachments-list'), item, detailAtts);
+  ctx.actions.renderReadOnlyAttachmentList(
+    el<HTMLUListElement>('#detail-attachments-list'),
+    item,
+    detailAtts,
+    undefined,
+    ctx.dom.detailStatus,
+  );
   show(el('#detail-attachments-section'), detailAtts.length > 0);
 }
 

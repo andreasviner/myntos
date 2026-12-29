@@ -104,9 +104,16 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </AnsattLayout>
 
 <script>
-  import { MYNTOS_BASE_URL, api, type Company, type User } from '../lib/api';
-  import { refreshAfterWrite } from '../lib/async_guards';
-  import { ROLE_LABELS, fmtDateNo } from '../lib/format';
+  import {
+    MYNTOS_BASE_URL,
+    api,
+    errorMessage,
+    type AgentKeySummary,
+    type Company,
+    type User,
+  } from '../lib/api';
+  import { createLatestGuard, refreshAfterWrite } from '../lib/async_guards';
+  import { ROLE_LABELS, fmtDateNo, localizeMapLabel } from '../lib/format';
   import {
     LANG_EVENT,
     currentLanguage,
@@ -119,6 +126,9 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
   let company: Company | null = null;
   let currentUser: User | null = null;
+  let cachedKeys: AgentKeySummary[] | null = null;
+  const revokingKeyIds = new Set<number>();
+  const keysGuard = createLatestGuard();
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const INVITE_WARN_KEY_PREFIX = 'myntos_hide_agent_invite_warning:';
 
@@ -151,102 +161,138 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     el.hidden = false;
   }
 
-  function syncDynamicCopy() {
+  function renderAccountMeta() {
     if (!company) {
       $('acc-company').textContent = t('Ingen', 'None');
+      $('acc-role').textContent = '–';
+    } else {
+      $('acc-company').textContent = company.name;
+      $('acc-role').textContent = localizeMapLabel(ROLE_LABELS, company.role);
     }
-    ($<HTMLAnchorElement>('link-full-account')).href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
-    document.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((btn) => {
-      btn.textContent = t('Trekk tilbake', 'Revoke');
-    });
+    $<HTMLAnchorElement>('link-full-account').href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
   }
 
-  async function loadKeys() {
+  function renderKeys() {
+    if (!company || cachedKeys === null) return;
+    const cid = company.id;
+    const ownActive = cachedKeys.filter(
+      (k) => k.is_own && (k.state === 'active' || k.state === 'waiting'),
+    );
+    const box = $('keys-list');
+    if (ownActive.length === 0) {
+      box.textContent = t(
+        'Du har ingen aktive agentnøkler for dette selskapet.',
+        'You have no active agent keys for this company.',
+      );
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    const table = document.createElement('table');
+    table.className = 'data-table';
+    const thead = document.createElement('thead');
+    const hRow = document.createElement('tr');
+    for (const [heading, cls] of [
+      [t('Navn', 'Name'), ''],
+      [t('Tilganger', 'Permissions'), ''],
+      [t('Opprettet', 'Created'), ''],
+      ['', 'actions-col'],
+    ]) {
+      const th = document.createElement('th');
+      if (cls) th.className = cls;
+      th.textContent = heading;
+      hRow.appendChild(th);
+    }
+    thead.appendChild(hRow);
+    const tbody = document.createElement('tbody');
+    for (const k of ownActive) {
+      const tr = document.createElement('tr');
+
+      const tdName = document.createElement('td');
+      const nameStrong = document.createElement('strong');
+      nameStrong.setAttribute('data-no-translate', '');
+      nameStrong.textContent = k.name;
+      tdName.appendChild(nameStrong);
+
+      const tdScopes = document.createElement('td');
+      tdScopes.setAttribute('data-no-translate', '');
+      tdScopes.textContent = k.scopes.join(', ');
+
+      const tdCreated = document.createElement('td');
+      tdCreated.className = 'mono-cell';
+      tdCreated.textContent = fmtDateNo(k.created_at);
+
+      const tdAct = document.createElement('td');
+      tdAct.className = 'actions-col';
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-ghost btn-sm';
+      btn.type = 'button';
+      btn.dataset.rev = String(k.id);
+      btn.setAttribute('data-no-translate', '');
+      const revoking = revokingKeyIds.has(k.id);
+      btn.disabled = revoking;
+      btn.textContent = revoking
+        ? t('Trekker tilbake …', 'Revoking …')
+        : t('Trekk tilbake', 'Revoke');
+      btn.onclick = async () => {
+        if (btn.disabled || revokingKeyIds.has(k.id)) return;
+        revokingKeyIds.add(k.id);
+        $('acc-banner').hidden = true;
+        btn.disabled = true;
+        btn.textContent = t('Trekker tilbake …', 'Revoking …');
+        try {
+          await api.revokeAgentKey(cid, k.id);
+        } catch (err) {
+          revokingKeyIds.delete(k.id);
+          showBanner(
+            errorMessage(
+              err,
+              t('Kunne ikke trekke tilbake nøkkelen.', 'Could not revoke the key.'),
+            ),
+            'err',
+          );
+          btn.disabled = false;
+          btn.textContent = t('Trekk tilbake', 'Revoke');
+          if (cachedKeys !== null) renderKeys();
+          return;
+        }
+        revokingKeyIds.delete(k.id);
+        btn.textContent = t('Trukket tilbake', 'Revoked');
+        const okMsg = t('Agentnøkkelen ble trukket tilbake.', 'The agent key was revoked.');
+        showBanner(okMsg);
+        await refreshAfterWrite(() => loadKeys(true), showBanner, okMsg);
+      };
+      tdAct.appendChild(btn);
+
+      tr.append(tdName, tdScopes, tdCreated, tdAct);
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    wrap.appendChild(table);
+    box.replaceChildren(wrap);
+  }
+
+  async function loadKeys(throwOnError = false) {
     if (!company) return;
     const cid = company.id;
     try {
-      const list = await api.listAgentKeys(cid);
-      const ownActive = list.filter(
-        (k) => k.is_own && (k.state === 'active' || k.state === 'waiting'),
+      await keysGuard.run(
+        () => api.listAgentKeys(cid),
+        (keys) => {
+          cachedKeys = keys;
+          renderKeys();
+        },
       );
-      const box = $('keys-list');
-      if (ownActive.length === 0) {
-        box.textContent = 'Du har ingen aktive agentnøkler for dette selskapet.';
-        return;
-      }
-      const wrap = document.createElement('div');
-      wrap.className = 'table-wrap';
-      const table = document.createElement('table');
-      table.className = 'data-table';
-      const thead = document.createElement('thead');
-      const hRow = document.createElement('tr');
-      for (const [heading, cls] of [
-        [t('Navn', 'Name'), ''],
-        [t('Tilganger', 'Permissions'), ''],
-        [t('Opprettet', 'Created'), ''],
-        ['', 'actions-col'],
-      ]) {
-        const th = document.createElement('th');
-        if (cls) th.className = cls;
-        th.textContent = heading;
-        hRow.appendChild(th);
-      }
-      thead.appendChild(hRow);
-      const tbody = document.createElement('tbody');
-      for (const k of ownActive) {
-        const tr = document.createElement('tr');
-
-        const tdName = document.createElement('td');
-        const nameStrong = document.createElement('strong');
-        nameStrong.setAttribute('data-no-translate', '');
-        nameStrong.textContent = k.name;
-        tdName.appendChild(nameStrong);
-
-        const tdScopes = document.createElement('td');
-        tdScopes.setAttribute('data-no-translate', '');
-        tdScopes.textContent = k.scopes.join(', ');
-
-        const tdCreated = document.createElement('td');
-        tdCreated.className = 'mono-cell';
-        tdCreated.textContent = fmtDateNo(k.created_at);
-
-        const tdAct = document.createElement('td');
-        tdAct.className = 'actions-col';
-        const btn = document.createElement('button');
-        btn.className = 'btn btn-ghost btn-sm';
-        btn.type = 'button';
-        btn.dataset.rev = String(k.id);
-        btn.setAttribute('data-no-translate', '');
-        btn.textContent = t('Trekk tilbake', 'Revoke');
-        btn.onclick = async () => {
-          if (btn.disabled) return;
-          btn.disabled = true;
-          btn.textContent = t('Trekker tilbake …', 'Revoking …');
-          try {
-            await api.revokeAgentKey(cid, k.id);
-          } catch (err) {
-            showBanner(
-              err instanceof Error ? err.message : 'Kunne ikke trekke tilbake nøkkelen.',
-              'err',
-            );
-            btn.disabled = false;
-            btn.textContent = t('Trekk tilbake', 'Revoke');
-            return;
-          }
-          const okMsg = 'Agentnøkkelen ble trukket tilbake.';
-          showBanner(okMsg);
-          await refreshAfterWrite(loadKeys, showBanner, okMsg);
-        };
-        tdAct.appendChild(btn);
-
-        tr.append(tdName, tdScopes, tdCreated, tdAct);
-        tbody.appendChild(tr);
-      }
-      table.append(thead, tbody);
-      wrap.appendChild(table);
-      box.replaceChildren(wrap);
     } catch (err) {
-      showBanner(err instanceof Error ? err.message : 'Kunne ikke hente agentnøkler.', 'err');
+      if (throwOnError) throw err;
+      const errMsg = errorMessage(
+        err,
+        t('Kunne ikke hente agentnøkler.', 'Could not load agent keys.'),
+      );
+      if (cachedKeys === null) {
+        $('keys-list').textContent = errMsg;
+      }
+      showBanner(errMsg, 'err');
     }
   }
 
@@ -256,7 +302,11 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     sprakSelect.value = currentLanguage();
     document.addEventListener(LANG_EVENT, () => {
       sprakSelect.value = currentLanguage();
-      syncDynamicCopy();
+      if (!sprakStatus.hidden) {
+        sprakStatus.textContent = t('Språkinnstillingen er lagret.', 'Language preference saved.');
+      }
+      renderAccountMeta();
+      renderKeys();
     });
     sprakSelect.addEventListener('change', () => {
       const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
@@ -274,9 +324,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       sprakSelect.value = currentLanguage();
       $('acc-name').textContent = ctx.session.user.full_name;
       $('acc-email').textContent = ctx.session.user.email;
-      $('acc-company').textContent = company ? company.name : t('Ingen', 'None');
-      $('acc-role').textContent = company ? (Object.hasOwn(ROLE_LABELS, company.role) ? ROLE_LABELS[company.role] : company.role) : '–';
-      ($<HTMLAnchorElement>('link-full-account')).href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
+      renderAccountMeta();
 
       if (
         company &&
@@ -321,19 +369,36 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           const name = $<HTMLInputElement>('key-name').value.trim();
           const scopes = $<HTMLSelectElement>('key-scope').value.split(',');
           if (!name) return;
-          if (submitBtn) submitBtn.disabled = true;
+          $('acc-banner').hidden = true;
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = t('Oppretter …', 'Creating …');
+          }
+          let createdOk = false;
           try {
             const issued = await api.createAgentKey(company.id, name, scopes);
+            createdOk = true;
             $<HTMLInputElement>('key-name').value = '';
             $('new-key-secret').textContent = issued.connection_key;
             $('new-key-box').hidden = false;
-            await refreshAfterWrite(loadKeys, showBanner);
           } catch (err) {
-            showBanner(err instanceof Error ? err.message : 'Kunne ikke opprette nøkkel.', 'err');
+            showBanner(
+              errorMessage(err, t('Kunne ikke opprette nøkkel.', 'Could not create key.')),
+              'err',
+            );
           } finally {
-            if (submitBtn) submitBtn.disabled = false;
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = t('Opprett nøkkel', 'Create key');
+            }
+          }
+          if (createdOk) {
+            await refreshAfterWrite(() => loadKeys(true), showBanner);
           }
         };
+        warnDialog.addEventListener('click', (ev) => {
+          if (ev.target === warnDialog) warnDialog.close();
+        });
         $('agent-advarsel-lukk').onclick = () => warnDialog.close();
         warnDialog
           .querySelectorAll<HTMLButtonElement>('[data-agent-advarsel-lukk]')
@@ -351,10 +416,10 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         };
         $('key-form').onsubmit = (ev) => {
           ev.preventDefault();
-          if (!company) return;
+          if (!company || submitBtn?.disabled || warnDialog.open) return;
           const keyNameInput = $<HTMLInputElement>('key-name');
           if (!keyNameInput.value.trim()) {
-            showBanner('Oppgi et navn på nøkkelen.', 'err');
+            showBanner(t('Oppgi et navn på nøkkelen.', 'Enter a name for the key.'), 'err');
             keyNameInput.focus();
             return;
           }
@@ -367,7 +432,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         await loadKeys();
       }
     } catch (err) {
-      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste kontoinformasjon.', 'err');
+      showBanner(
+        errorMessage(
+          err,
+          t('Kunne ikke laste kontoinformasjon.', 'Could not load account information.'),
+        ),
+        'err',
+      );
     }
   }
 
@@ -398,6 +469,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   @media (max-width: 34rem) {
     .key-scope-select { flex-basis: 100%; }
   }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
   .portal-advarsel-boks { margin-bottom: 0; color: var(--fg-strong); }
   .portal-advarsel-boks p { margin: 0; }
   .portal-advarsel-boks p + p { margin-top: 0.55rem; }

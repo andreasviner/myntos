@@ -5,7 +5,9 @@
 
 import {
   MYNTOS_BASE_URL,
+  ApiError,
   api,
+  errorMessage,
   type ActivityPreset,
   type CompanyInvitation,
   type CompanyMember,
@@ -22,6 +24,10 @@ import {
   roleLabel,
 } from './format';
 import { t, withLangParam } from './i18n';
+
+const resendingInviteKeys = new Set<string>();
+const revokingInviteKeys = new Set<string>();
+const deletingPresetKeys = new Set<string>();
 
 export function renderTeamWeekPanel(params: {
   overview: TeamWeeklyOverview;
@@ -73,7 +79,9 @@ export function renderTeamWeekPanel(params: {
           ? 'badge-ok'
           : m.period_status === 'innsendt'
             ? 'badge-warn'
-            : '';
+            : m.period_status === 'avvist'
+              ? 'badge-err'
+              : '';
       badge.className = cls ? `badge ${cls}` : 'badge';
       badge.textContent = periodStatusLabel(m.period_status);
       tdStatus.appendChild(badge);
@@ -151,12 +159,21 @@ export function renderInvitationsPanel(params: {
     rowActions.className = 'row-actions';
 
     if (inv.role === 'ansatt') {
+      const invKey = `${companyId}:${inv.id}`;
+      const isResending = resendingInviteKeys.has(invKey);
+      const isRevoking = revokingInviteKeys.has(invKey);
+
       const resendBtn = document.createElement('button');
       resendBtn.className = 'btn btn-ghost btn-sm';
       resendBtn.type = 'button';
-      resendBtn.textContent = t('Ny lenke', 'New link');
+      resendBtn.setAttribute('data-no-translate', '');
+      resendBtn.disabled = isResending;
+      resendBtn.textContent = isResending
+        ? t('Genererer …', 'Generating …')
+        : t('Ny lenke', 'New link');
       resendBtn.onclick = async () => {
-        const idle = resendBtn.textContent ?? '';
+        if (resendBtn.disabled || resendingInviteKeys.has(invKey)) return;
+        resendingInviteKeys.add(invKey);
         resendBtn.disabled = true;
         resendBtn.textContent = t('Genererer …', 'Generating …');
         try {
@@ -168,22 +185,26 @@ export function renderInvitationsPanel(params: {
           onShowBanner(t('Ny invitasjonslenke generert.', 'New invitation link generated.'));
         } catch (err) {
           onShowBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke generere ny lenke.', 'Could not generate new link.'),
+            errorMessage(err, t('Kunne ikke generere ny lenke.', 'Could not generate new link.')),
             'err',
           );
         } finally {
+          resendingInviteKeys.delete(invKey);
           resendBtn.disabled = false;
-          resendBtn.textContent = idle;
+          resendBtn.textContent = t('Ny lenke', 'New link');
         }
       };
 
       const revokeBtn = document.createElement('button');
       revokeBtn.className = 'btn btn-ghost btn-sm';
       revokeBtn.type = 'button';
-      revokeBtn.textContent = t('Trekk tilbake', 'Revoke');
+      revokeBtn.setAttribute('data-no-translate', '');
+      revokeBtn.disabled = isRevoking;
+      revokeBtn.textContent = isRevoking
+        ? t('Trekker tilbake …', 'Revoking …')
+        : t('Trekk tilbake', 'Revoke');
       revokeBtn.onclick = async () => {
+        if (revokeBtn.disabled || revokingInviteKeys.has(invKey)) return;
         if (revokeBtn.dataset.armed !== 'true') {
           revokeBtn.dataset.armed = 'true';
           revokeBtn.className = 'btn btn-danger btn-sm';
@@ -197,15 +218,18 @@ export function renderInvitationsPanel(params: {
           }, 5000);
           return;
         }
+        revokingInviteKeys.add(invKey);
         revokeBtn.disabled = true;
         revokeBtn.textContent = t('Trekker tilbake …', 'Revoking …');
         try {
           await api.revokeInvitation(companyId, inv.id);
         } catch (err) {
+          revokingInviteKeys.delete(invKey);
           onShowBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke trekke tilbake invitasjonen.', 'Could not revoke invitation.'),
+            errorMessage(
+              err,
+              t('Kunne ikke trekke tilbake invitasjonen.', 'Could not revoke invitation.'),
+            ),
             'err',
           );
           revokeBtn.disabled = false;
@@ -214,9 +238,14 @@ export function renderInvitationsPanel(params: {
           revokeBtn.textContent = t('Trekk tilbake', 'Revoke');
           return;
         }
+        revokeBtn.textContent = t('Trukket tilbake', 'Revoked');
         const okMsg = t('Invitasjonen ble trukket tilbake.', 'The invitation was revoked.');
         onShowBanner(okMsg);
-        await refreshAfterWrite(onReloadInvitations, onShowBanner, okMsg);
+        try {
+          await refreshAfterWrite(onReloadInvitations, onShowBanner, okMsg);
+        } finally {
+          revokingInviteKeys.delete(invKey);
+        }
       };
 
       rowActions.append(resendBtn, revokeBtn);
@@ -240,7 +269,196 @@ export function renderInvitationsPanel(params: {
   boxEl.replaceChildren(wrap);
 }
 
-export function renderProjectAccessPanel(params: {
+export function canSaveProjectAccess(
+  access: ProjectAccess | null,
+  selectedProjectId: number,
+  membersLoaded: boolean,
+): boolean {
+  return (
+    membersLoaded &&
+    selectedProjectId > 0 &&
+    access !== null &&
+    access.project_id === selectedProjectId
+  );
+}
+
+export interface ProjectAccessControllerDeps {
+  getCompanyId: () => number | null;
+  getMembers: () => readonly CompanyMember[];
+  isMembersLoaded: () => boolean;
+  getSelectedProjectId: () => number;
+  getRestrictChecked: () => boolean;
+  setRestrictChecked: (checked: boolean) => void;
+  getSelectedUserIds: () => number[];
+  setSaveDisabled: (disabled: boolean) => void;
+  clearMembersBox: () => void;
+  showMembersMissing: () => void;
+  renderAccess: (access: ProjectAccess, members: readonly CompanyMember[]) => void;
+  fetchAccess: (companyId: number, projectId: number) => Promise<ProjectAccess>;
+  saveAccess: (
+    companyId: number,
+    projectId: number,
+    restrictMembers: boolean,
+    userIds: number[],
+  ) => Promise<ProjectAccess>;
+  onShowBanner: (msg: string, kind?: 'ok' | 'warn' | 'err') => void;
+  onUnexpectedError: (err: unknown) => void;
+}
+
+export interface ProjectAccessController {
+  render: () => void;
+  load: (projectId: number) => Promise<void>;
+  save: () => Promise<void>;
+  reset: () => void;
+  getCachedAccess: () => ProjectAccess | null;
+}
+
+export function createProjectAccessController(
+  deps: ProjectAccessControllerDeps,
+): ProjectAccessController {
+  let cachedAccess: ProjectAccess | null = null;
+  let loadGen = 0;
+  let saving = false;
+
+  function syncSaveDisabled(): void {
+    deps.setSaveDisabled(
+      saving ||
+        !canSaveProjectAccess(cachedAccess, deps.getSelectedProjectId(), deps.isMembersLoaded()),
+    );
+  }
+
+  function render(): void {
+    if (!cachedAccess) return;
+    if (!deps.isMembersLoaded()) {
+      deps.showMembersMissing();
+      deps.setSaveDisabled(true);
+      return;
+    }
+    deps.renderAccess(cachedAccess, deps.getMembers());
+  }
+
+  function reset(): void {
+    loadGen++;
+    cachedAccess = null;
+    deps.setRestrictChecked(false);
+    deps.clearMembersBox();
+    deps.setSaveDisabled(true);
+  }
+
+  async function load(projectId: number): Promise<void> {
+    const companyId = deps.getCompanyId();
+    if (companyId === null) return;
+    const gen = ++loadGen;
+    cachedAccess = null;
+    deps.setRestrictChecked(false);
+    deps.clearMembersBox();
+    deps.setSaveDisabled(true);
+    try {
+      const nextAccess = await deps.fetchAccess(companyId, projectId);
+      if (gen !== loadGen) return;
+      cachedAccess = nextAccess;
+      render();
+    } catch (err) {
+      if (gen !== loadGen) return;
+      cachedAccess = null;
+      deps.clearMembersBox();
+      deps.onUnexpectedError(err);
+      deps.onShowBanner(
+        err instanceof ApiError && err.message.trim() !== ''
+          ? err.message
+          : t('Kunne ikke hente prosjekttilgang.', 'Could not load project access.'),
+        'err',
+      );
+    } finally {
+      if (gen === loadGen) syncSaveDisabled();
+    }
+  }
+
+  async function save(): Promise<void> {
+    if (saving) return;
+    const companyId = deps.getCompanyId();
+    const pid = deps.getSelectedProjectId();
+    if (companyId === null || !canSaveProjectAccess(cachedAccess, pid, deps.isMembersLoaded())) {
+      return;
+    }
+    const saveGen = loadGen;
+    const restrict = deps.getRestrictChecked();
+    const userIds = deps.getSelectedUserIds();
+    saving = true;
+    deps.setSaveDisabled(true);
+    try {
+      const updated = await deps.saveAccess(companyId, pid, restrict, userIds);
+      if (saveGen === loadGen && deps.getSelectedProjectId() === updated.project_id) {
+        cachedAccess = updated;
+        render();
+      }
+      deps.onShowBanner(t('Prosjekttilgang oppdatert.', 'Project access updated.'));
+    } catch (err) {
+      deps.onShowBanner(
+        errorMessage(err, t('Kunne ikke lagre tilgang.', 'Could not save access.')),
+        'err',
+      );
+    } finally {
+      saving = false;
+      if (saveGen === loadGen) syncSaveDisabled();
+    }
+  }
+
+  return {
+    render,
+    load,
+    save,
+    reset,
+    getCachedAccess: () => cachedAccess,
+  };
+}
+
+export function createDomProjectAccessController(params: {
+  getCompanyId: () => number | null;
+  getMembers: () => readonly CompanyMember[];
+  isMembersLoaded: () => boolean;
+  onShowBanner: (msg: string, kind?: 'ok' | 'warn' | 'err') => void;
+  onUnexpectedError: (err: unknown) => void;
+}): ProjectAccessController {
+  const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  return createProjectAccessController({
+    ...params,
+    getSelectedProjectId: () => Number(byId<HTMLSelectElement>('pa-project').value),
+    getRestrictChecked: () => byId<HTMLInputElement>('pa-restrict').checked,
+    setRestrictChecked: (checked) => {
+      byId<HTMLInputElement>('pa-restrict').checked = checked;
+    },
+    getSelectedUserIds: () =>
+      Array.from(document.querySelectorAll<HTMLInputElement>('.pa-user-chk:checked')).map((c) =>
+        Number(c.value),
+      ),
+    setSaveDisabled: (disabled) => {
+      byId<HTMLButtonElement>('btn-save-pa').disabled = disabled;
+    },
+    clearMembersBox: () => {
+      byId('pa-members-box').replaceChildren();
+    },
+    showMembersMissing: () => {
+      byId('pa-members-box').textContent = t(
+        'Kunne ikke hente medlemslisten. Last siden på nytt før du endrer prosjekttilgang.',
+        'Could not load the member list. Reload the page before changing project access.',
+      );
+    },
+    renderAccess: (access, companyMembers) => {
+      renderProjectAccessPanel({
+        access,
+        members: companyMembers,
+        restrictCheckboxEl: byId<HTMLInputElement>('pa-restrict'),
+        membersBoxEl: byId('pa-members-box'),
+      });
+    },
+    fetchAccess: (companyId, projectId) => api.getProjectAccess(companyId, projectId),
+    saveAccess: (companyId, projectId, restrict, userIds) =>
+      api.setProjectAccess(companyId, projectId, restrict, userIds),
+  });
+}
+
+function renderProjectAccessPanel(params: {
   access: ProjectAccess;
   members: readonly CompanyMember[];
   restrictCheckboxEl: HTMLInputElement;
@@ -302,6 +520,8 @@ export function renderPresetsPanel(params: {
     nameSpan.setAttribute('data-no-translate', '');
     nameSpan.textContent = p.name;
 
+    const presetKey = `${companyId}:${p.id}`;
+    const isDeleting = deletingPresetKeys.has(presetKey);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'preset-del-btn';
@@ -310,8 +530,10 @@ export function renderPresetsPanel(params: {
       t(`Slett aktivitetsmal ${p.name}`, `Delete preset ${p.name}`),
     );
     btn.title = t('Slett', 'Delete');
+    btn.disabled = isDeleting;
     btn.textContent = '×';
     btn.onclick = async () => {
+      if (btn.disabled || deletingPresetKeys.has(presetKey)) return;
       if (btn.dataset.armed !== 'true') {
         btn.dataset.armed = 'true';
         btn.textContent = '?';
@@ -325,24 +547,33 @@ export function renderPresetsPanel(params: {
         }, 4000);
         return;
       }
+      deletingPresetKeys.add(presetKey);
       btn.disabled = true;
       try {
         await api.deleteActivityPreset(companyId, p.id);
       } catch (err) {
+        deletingPresetKeys.delete(presetKey);
         onShowBanner(
-          err instanceof Error
-            ? err.message
-            : t('Kunne ikke slette aktiviteten.', 'Could not delete activity.'),
+          errorMessage(err, t('Kunne ikke slette aktiviteten.', 'Could not delete activity.')),
           'err',
         );
         btn.disabled = false;
+        delete btn.dataset.armed;
+        btn.textContent = '×';
+        btn.title = t('Slett', 'Delete');
         return;
       }
-      await refreshAfterWrite(
-        onReloadPresets,
-        onShowBanner,
-        t('Aktiviteten ble slettet.', 'Activity deleted.'),
-      );
+      delete btn.dataset.armed;
+      btn.textContent = '×';
+      try {
+        await refreshAfterWrite(
+          onReloadPresets,
+          onShowBanner,
+          t('Aktiviteten ble slettet.', 'Activity deleted.'),
+        );
+      } finally {
+        deletingPresetKeys.delete(presetKey);
+      }
     };
 
     pill.append(nameSpan, document.createTextNode(' '), btn);

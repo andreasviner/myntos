@@ -14,6 +14,7 @@ import { normaliseAmount } from '../amount';
 import { el, setStatus, show } from '../dom';
 import { formatDecimalInput, kroner } from '../format';
 import { t } from '../i18n';
+import { parseNorwegianAmount } from '../number_parse';
 
 export interface MilestoneModalController {
   open: (project: ExtendedTimeProject) => void;
@@ -21,6 +22,7 @@ export interface MilestoneModalController {
 
 export interface MilestoneModalOptions {
   getCompanyId: () => number;
+  canWrite?: () => boolean;
   onCreated: (result: BillMilestoneResult) => Promise<void>;
 }
 
@@ -44,6 +46,7 @@ export function createMilestoneModalController(
   const milestoneCancel = el<HTMLButtonElement>('#milestone-cancel');
 
   let milestoneProject: ExtendedTimeProject | null = null;
+  let isSubmitting = false;
 
   function syncModeFields(): void {
     const isPercent = milestoneModeSelect.value === 'percent';
@@ -53,21 +56,33 @@ export function createMilestoneModalController(
 
   milestoneModeSelect.addEventListener('change', syncModeFields);
   milestoneCancel.addEventListener('click', () => {
+    if (isSubmitting) return;
     milestoneDialog.close();
+  });
+  milestoneDialog.addEventListener('cancel', (event) => {
+    if (isSubmitting) event.preventDefault();
   });
   milestoneDialog.addEventListener('close', () => {
     milestoneProject = null;
+    isSubmitting = false;
   });
+
+  const mayWrite = (): boolean => (options.canWrite ? options.canWrite() : true);
 
   milestoneForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!milestoneProject) return;
+    if (!mayWrite() || !milestoneProject || isSubmitting) return;
     setStatus(milestoneStatus, '');
     const isPercent = milestoneModeSelect.value === 'percent';
     let percent: string | null = null;
     let amountNok: string | null = null;
     if (isPercent) {
-      percent = normaliseAmount(milestonePercentInput.value.trim());
+      percent = parseNorwegianAmount(milestonePercentInput.value.trim(), {
+        decimals: 2,
+        emptyAsZero: false,
+        allowThousandsDot: false,
+        stripCurrency: false,
+      });
       if (
         percent === null ||
         percent.startsWith('-') ||
@@ -98,7 +113,9 @@ export function createMilestoneModalController(
     }
 
     const targetId = milestoneProject.id;
+    isSubmitting = true;
     milestoneSubmit.disabled = true;
+    milestoneCancel.disabled = true;
     void billFixedPriceMilestone(options.getCompanyId(), targetId, {
       percent,
       amount_nok: amountNok,
@@ -107,10 +124,16 @@ export function createMilestoneModalController(
       allow_exceed_contract: milestoneAllowExceed.checked,
     })
       .then(async (res) => {
+        isSubmitting = false;
+        milestoneSubmit.disabled = false;
+        milestoneCancel.disabled = false;
         milestoneDialog.close();
         await options.onCreated(res);
       })
       .catch((error: unknown) => {
+        isSubmitting = false;
+        milestoneSubmit.disabled = false;
+        milestoneCancel.disabled = false;
         setStatus(
           milestoneStatus,
           error instanceof ApiError
@@ -120,15 +143,16 @@ export function createMilestoneModalController(
                 'Could not create the on-account invoice draft.',
               ),
         );
-      })
-      .finally(() => {
-        milestoneSubmit.disabled = false;
       });
   });
 
   return {
     open(proj: ExtendedTimeProject): void {
+      if (!mayWrite()) return;
       milestoneProject = proj;
+      isSubmitting = false;
+      milestoneSubmit.disabled = false;
+      milestoneCancel.disabled = false;
       milestoneForm.reset();
       milestoneModeSelect.value = 'percent';
       milestoneUpdateProgress.checked = true;
@@ -141,7 +165,10 @@ export function createMilestoneModalController(
             `Fixed price ${kroner(proj.fixed_price_amount)} · Progress ${formatDecimalInput(proj.progress_percent)}%`,
           )
         : t('Mangler fastprisbeløp', 'Missing fixed price amount');
-      milestoneDialogDesc.textContent = `${proj.code} ${proj.name} · ${contractText}`;
+      const projSpan = document.createElement('span');
+      projSpan.dataset.noTranslate = '';
+      projSpan.textContent = `${proj.code} ${proj.name}`;
+      milestoneDialogDesc.replaceChildren(projSpan, document.createTextNode(` · ${contractText}`));
       milestoneDialog.showModal();
     },
   };

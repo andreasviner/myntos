@@ -6,36 +6,11 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
-
-const NB_MONTH_NAMES: Record<string, string> = {
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  mai: 'May',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
-
-const NB_MONTH_SHORT: Record<string, string> = {
-  jan: 'Jan',
-  feb: 'Feb',
-  mar: 'Mar',
-  apr: 'Apr',
-  mai: 'May',
-  jun: 'Jun',
-  jul: 'Jul',
-  aug: 'Aug',
-  sep: 'Sep',
-  okt: 'Oct',
-  nov: 'Nov',
-  des: 'Dec',
-};
+import {
+  NB_MONTH_FULL as NB_MONTH_NAMES,
+  NB_MONTH_SHORT,
+  translateDateSegment,
+} from '../helpers';
 
 const NB_WEEKDAY_SHORT: Record<string, string> = {
   Man: 'Mon',
@@ -125,13 +100,17 @@ const AGA_ZONES_EN: Record<string, string> = {
   'Sone 5 (0,0 %, Nord-Troms og Finnmark)': 'Zone 5 (0.0%, Nord-Troms & Finnmark)',
 };
 
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
+
 function translatePeriod(raw: string): string {
   const m =
     /^(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember)\s+(\d{4})(.*)$/i.exec(
       raw.trim(),
     );
   if (!m) return raw;
-  const enMonth = NB_MONTH_NAMES[m[1].toLowerCase()] ?? m[1];
+  const enMonth = ownLookup(NB_MONTH_NAMES, m[1].toLowerCase()) ?? m[1];
   let rest = m[3] ?? '';
   rest = rest
     .replace('erstatningsmelding', 'replacement submission')
@@ -166,13 +145,6 @@ const MEAL_EN: Record<string, string> = {
   lunsj: 'lunch',
   middag: 'dinner',
 };
-
-function translateDateSegment(text: string): string {
-  return text.replace(
-    /\b(\d{1,2})\.\s+(jan|feb|mar|apr|mai|jun|jul|aug|sep|okt|nov|des)\.?\s+(\d{4})\b/gi,
-    (_m, d, mon, y) => `${d} ${NB_MONTH_SHORT[mon.toLowerCase()] ?? mon} ${y}`,
-  );
-}
 
 function decDot(num: string): string {
   return num.replace(',', '.');
@@ -260,13 +232,10 @@ const EXACT: Record<string, string> = {
     'Import employees and employments from Altinn (A07)',
   'Importer a-melding og ansatte fra Altinn (A07 / PDF)':
     'Import A-melding and employees from Altinn (A07 / PDF)',
-  'Hent ansatte, arbeidsforhold med eksakt arbeidsforhold-ID, underenhet og AGA-sone direkte fra Skatteetaten eller ved å laste opp en A07-fil (JSON eller XML) fra Altinn. Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i regnskapet.':
-    'Import employees, employments with exact employment IDs, sub-unit number, and AGA zone directly from Skatteetaten or by uploading an A07 file (JSON or XML) from Altinn. The import does not create a payroll run or payslip and posts nothing to the ledger.',
   'Hent ansatte, arbeidsforhold, underenhet og bekreftede måneder direkte fra Skatteetaten (A07), eller last opp en a-melding eller A07-fil (PDF, JSON eller XML) fra Altinn. Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i regnskapet.':
     'Fetch employees, employments, sub-unit number, and confirmed months directly from Skatteetaten (A07), or upload an A-melding or A07 file (PDF, JSON, or XML) from Altinn. The import does not create a payroll run or payslip and posts nothing to the ledger.',
   'Kilde for A07-import': 'Source for A07 import',
   'Hent direkte fra Skatteetaten (A07)': 'Fetch directly from Skatteetaten (A07)',
-  'Last opp A07-fil fra Altinn (JSON eller XML)': 'Upload A07 file from Altinn (JSON or XML)',
   'Last opp fil fra Altinn (PDF, JSON eller XML)':
     'Upload file from Altinn (PDF, JSON, or XML)',
   'Forhåndsvis import': 'Preview import',
@@ -274,7 +243,6 @@ const EXACT: Record<string, string> = {
     'Direct fetching requires an approved Altinn system user with access to "A-melding avstemmingsinformasjon (A07)" under',
   '. Du kan laste opp en A07-fil fra Altinn uten systembruker.':
     '. You can upload an A07 file from Altinn without a system user.',
-  'A07-fil fra Altinn (JSON eller XML)': 'A07 file from Altinn (JSON or XML)',
   'A-melding eller A07-fil fra Altinn (PDF, JSON eller XML)':
     'A-melding or A07 file from Altinn (PDF, JSON, or XML)',
   'Periode i A07': 'Period in A07',
@@ -298,12 +266,9 @@ const EXACT: Record<string, string> = {
   Eksisterer: 'Exists',
   'Ugyldig fnr': 'Invalid national ID',
   'Ingen arbeidsforhold': 'No employments',
-  'Velg en A07-fil (JSON eller XML) før du forhåndsviser.':
-    'Select an A07 file (JSON or XML) before previewing.',
   'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.':
     'Select an A-melding or A07 file (PDF, JSON, or XML) before previewing.',
   'Henter A07 fra Skatteetaten …': 'Fetching A07 from Skatteetaten …',
-  'Leser A07-filen …': 'Reading the A07 file …',
   'Leser filen …': 'Reading the file …',
   'Importerer fra A07 …': 'Importing from A07 …',
   'Import fullført fra PDF: bekreftede måneder og A07-avstemmingsgrunnlaget er lagret.':
@@ -317,7 +282,6 @@ const EXACT: Record<string, string> = {
   'Lovpålagt årsoppgave til hver ansatt (skatteforvaltningsloven § 7-12), med frist 1. februar året etter. PDF-ene inneholder aldri fødselsnummer.':
     'Statutory annual summary for each employee (Tax Administration Act § 7-12), due 1 February the following year. PDFs never include national ID numbers.',
   'Vis årsoversikt': 'Show annual overview',
-  Måneder: 'Months',
   Feriepengegrunnlag: 'Holiday pay basis',
   'Ingen bokførte lønnskjøringer for valgt inntektsår.':
     'No posted payroll runs for the selected income year.',
@@ -427,7 +391,6 @@ const EXACT: Record<string, string> = {
   Lovfestet: 'Statutory',
   'Overført (maks 12)': 'Carried over (max 12)',
   Ekstra: 'Extra',
-  Brukt: 'Used',
   Gjenstående: 'Remaining',
   'Ingen ansatte registrert ennå. Registrer ansatte under':
     'No employees registered yet. Register employees under',
@@ -461,7 +424,6 @@ const EXACT: Record<string, string> = {
   'Begrunnelse for avslag': 'Reason for rejection',
   'F.eks. bemanningsbehov i valgt uke': 'E.g. staffing needs during the selected week',
   'Bekreft avslag': 'Confirm rejection',
-  Kansellert: 'Cancelled',
   Arbeidsdager: 'Working days',
   'Arbeidsgiver / NAV': 'Employer / NAV',
   'Ingen fraværsregistreringer matcher valgte filtre.':
@@ -541,7 +503,6 @@ const EXACT: Record<string, string> = {
   'Sendt til NAV': 'Sent to NAV',
   'Godkjent av NAV': 'Approved by NAV',
   'Avvist av NAV': 'Rejected by NAV',
-  Besvart: 'Answered',
   Forkastet: 'Discarded',
   'Sykdom i familien': 'Family illness benefits',
   Sykmeldinger: 'Sick notes',
@@ -561,13 +522,11 @@ const EXACT: Record<string, string> = {
   Importert: 'Imported',
   'Ny fra NAV': 'New from NAV',
   'Importer til fravær': 'Import to absences',
-  'Importerer …': 'Importing …',
   'Henter PDF …': 'Fetching PDF …',
   'Velg hvilken ansatt sykmeldingen gjelder før du importerer.':
     'Select which employee the sick note applies to before importing.',
   'Klarte ikke å importere sykmeldingen.': 'Could not import the sick note.',
   'Klarte ikke å laste ned sykmeldings-PDF.': 'Could not download the sick note PDF.',
-  'Utkast opprettet': 'Draft created',
   'Oppretter utkast …': 'Creating draft …',
   'Velg hvilken ansatt forespørselen gjelder før du oppretter utkast.':
     'Select which employee the request applies to before creating a draft.',
@@ -575,13 +534,11 @@ const EXACT: Record<string, string> = {
     'Could not create draft from NAV request.',
   'NAV A-inntekt (3-måneders grunnlag)': 'NAV A-inntekt (3-month basis)',
   'Kontroller før innsending til NAV': 'Review before submitting to NAV',
-  Kontaktperson: 'Contact person',
   'Telefon til kontaktperson': 'Contact phone',
   'Type innsending': 'Submission type',
   Endringsmelding: 'Amendment',
   'Avansert: årsak til avvik fra A-inntekt': 'Advanced: reason for A-inntekt difference',
   'Årsak til endret inntekt (valgfritt)': 'Reason for changed income (optional)',
-  'Ingen valgt': 'None selected',
   'Gjelder fra (valgfritt)': 'Effective from (optional)',
   'Periode fra (valgfritt)': 'Period from (optional)',
   'Periode til (valgfritt)': 'Period to (optional)',
@@ -604,7 +561,6 @@ const EXACT: Record<string, string> = {
   'Henter fra NAV …': 'Fetching from NAV …',
   'Klarte ikke å hente sykmeldinger fra NAV.': 'Could not fetch sick notes from NAV.',
   'Klarte ikke å hente forespørsler fra NAV.': 'Could not fetch requests from NAV.',
-  Klar: 'Ready',
   'Innen 7 dager': 'Within 7 days',
   Kommende: 'Upcoming',
   'Forfalt i går': 'Overdue since yesterday',
@@ -616,7 +572,6 @@ const EXACT: Record<string, string> = {
   '60+ (ekstraferie etter ferieloven § 5)': '60+ (extra holiday under Holiday Act § 5)',
   'Lag inntektsmelding': 'Create income report',
   'Opprett NAV-refusjon': 'Create NAV refund',
-  Kanseller: 'Cancel',
   'Lagre status': 'Save status',
   'Feriekvoten er oppdatert.': 'Holiday allowance has been updated.',
   'Registreringen ble slettet.': 'The record has been deleted.',
@@ -767,13 +722,10 @@ const EXACT: Record<string, string> = {
   Tilkallingsvikar: 'On-call substitute',
   Styreverv: 'Board appointment',
   'Sendt til signering': 'Sent for signature',
-  Signert: 'Signed',
   'Marker signert': 'Mark signed',
   'Send til signering': 'Send for signature',
   Avslutt: 'Terminate',
   'Etter avtale': 'By agreement',
-  'Ikke utfylt': 'Not filled in',
-  'Ikke registrert': 'Not registered',
   'Standard 3 mnd': 'Default 3 months',
   'Ingen utløpsdato': 'No expiry date',
   'Utløper i dag': 'Expires today',
@@ -819,7 +771,6 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   Reiseregninger: 'Travel claims',
   'Gå til a-melding →': 'Go to A-melding →',
-  'Før lønnsutbetaling': 'Record salary payout',
   'Før forskuddstrekk': 'Record withholding tax',
   'Før arbeidsgiveravgift': "Record employer's NIC (AGA)",
   'Før lønnsbetalinger': 'Record payroll payments',
@@ -898,7 +849,6 @@ const EXACT: Record<string, string> = {
     'Written reason (saved on the reversal voucher, at least 5 characters)',
   'For eksempel: Feil månedslønn for en ansatt, erstattes av ny kjøring':
     'For example: Incorrect monthly salary for an employee, replaced by new run',
-  'Bekreft reversering': 'Confirm reversal',
   'Fødselsnummer krypteres i databasen, vises alltid maskert og trykkes aldri på lønnsslipper.':
     'National ID numbers are encrypted in the database, always displayed masked, and never printed on payslips.',
   'Hent skattekort fra Skatteetaten': 'Fetch tax cards from Skatteetaten',
@@ -986,8 +936,6 @@ const EXACT: Record<string, string> = {
   'Skattepliktig verdi per måned (kr)': 'Taxable value per month (NOK)',
   'EKOM: 366,00 kr/mnd (4 392 kr/år). Firmabil beregnes automatisk fra listepris og drivlinje (fra 2027).':
     'EKOM: NOK 366.00/month (NOK 4,392/year). Company car is calculated automatically from list price and drivetrain (from 2027).',
-  'EKOM 2026: 366,00 kr/mnd (4 392 kr/år). Firmabil beregnes automatisk fra listepris.':
-    'EKOM 2026: NOK 366.00/month (NOK 4,392/year). Company car is calculated automatically from list price.',
   'Sluttdato (valgfritt)': 'End date (optional)',
   'Lagre naturalytelse': 'Save benefit in kind',
   'Type og beskrivelse': 'Type & description',
@@ -1050,7 +998,6 @@ const EXACT: Record<string, string> = {
   'F.eks. IM-2026-01': 'E.g. IM-2026-01',
   'Bokfør NAV-refusjonskrav': 'Post NAV refund claim',
   'Ytelse og periode': 'Benefit & period',
-  Refusjon: 'Refund',
   'Redusert AGA': 'Reduced AGA',
   'Ingen NAV-refusjonskrav registrert ennå.': 'No NAV refund claims recorded yet.',
   'Virksomhetsnummer (underenhet), AGA-sone, feriepengesats, OTP og standard utbetalingsdag.':
@@ -1067,8 +1014,6 @@ const EXACT: Record<string, string> = {
   'Enperson-AS (eier som eneste ansatt) er normalt unntatt fra OTP-plikt. Fjern avkryssingen hvis selskapet ikke betaler tjenestepensjon.':
     'One-person limited companies (owner as sole employee) are normally exempt from OTP. Uncheck this if the company does not pay occupational pension.',
   'OTP-sats (%, f.eks. 2,0 for 2 %)': 'OTP pension rate (%, e.g. 2.0 for 2%)',
-  'OTP-sats (desimaltall, f.eks. 0.0200 for 2 %)':
-    'OTP pension rate (decimal, e.g. 0.0200 for 2%)',
   'Standard utbetalingsdag i måneden (1-31)':
     'Default payday of the month (1–31)',
   'OTP-leverandør (valgfritt)': 'OTP provider (optional)',
@@ -1116,8 +1061,6 @@ const EXACT: Record<string, string> = {
   'EKOM (telefon / bredbånd, 366 kr/mnd)':
     'EKOM (phone / broadband, NOK 366/month)',
   'Firmabil (standardregel)': 'Company car (standard rule)',
-  'Firmabil (standardregel 30 % / 20 %)':
-    'Company car (standard rule 30% / 20%)',
   'Skattepliktig forsikring': 'Taxable insurance',
   'Fri bolig / losji': 'Free housing / lodging',
   'Annen naturalytelse': 'Other benefit in kind',
@@ -1138,12 +1081,10 @@ const EXACT: Record<string, string> = {
   'Tillegg (f.eks. ulempetillegg)': 'Allowance (e.g. inconvenience allowance)',
   'Trekk i lønn': 'Salary deduction',
   'Bokført krav (1579)': 'Posted receivable (1579)',
-  'Ikke koblet': 'Not linked',
   'Koble bruker': 'Link user',
   'Registrer utbetalt': 'Mark paid',
   'Juster utkast': 'Adjust draft',
   'Lagre og beregn på nytt': 'Save and recalculate',
-  'Slett utkast': 'Delete draft',
   'Forskuddstrekk, nettolønn, feriepenger, AGA og OTP beregnes på nytt automatisk når du lagrer.':
     "Withholding tax, net pay, holiday pay, employer's NIC (AGA), and OTP are recalculated automatically when you save.",
   'Ingen ansatte har registrert arbeidsforhold ennå. Legg til et arbeidsforhold under Ansatte og skattekort før du kjører lønn.':
@@ -1156,8 +1097,6 @@ const EXACT: Record<string, string> = {
   'Klarte ikke å oppdatere utkastet.': 'Could not update the draft.',
   'Valgfri tekst': 'Optional text',
   'Timesats (kr)': 'Hourly rate (NOK)',
-  'Oppgi listepris som ny for automatisk 2026 firmabilberegning.':
-    'Enter list price as new for automatic 2026 company car calculation.',
   'Oppgi listepris som ny for automatisk firmabilberegning.':
     'Enter list price as new for automatic company car calculation.',
   'Oppgi listepris som ny og velg drivlinje for automatisk firmabilberegning fra 2027.':
@@ -1175,19 +1114,15 @@ const EXACT: Record<string, string> = {
     'Enter a written reason for reversing the NAV refund (at least 5 characters):',
   'Begrunnelsen må være minst 5 tegn.':
     'The reason must be at least 5 characters.',
-  'Beløp (kr)': 'Amount (NOK)',
   'Bokfør lønnskjøring': 'Post payroll run',
   'EKOM: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.':
     'EKOM: max NOK 4,392/year (NOK 366.00/month). Leave blank for the standard rate.',
-  'EKOM 2026: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.':
-    'EKOM 2026: max NOK 4,392/year (NOK 366.00/month). Leave blank for the standard rate.',
   Feriepengeoppgjør: 'Holiday pay settlement',
   'Genereres ved bokføring': 'Generated on posting',
   'Ingen brukerkobling': 'No user linked',
   'Klarte ikke å bokføre NAV-refusjonskravet.':
     'Could not post the NAV refund claim.',
   'Klarte ikke å bokføre NAV-utbetaling.': 'Could not post the NAV payout.',
-  'Klarte ikke å bokføre lønnskjøringen.': 'Could not post the payroll run.',
   'Klarte ikke å forhåndsvise lønnskjøringen.':
     'Could not preview the payroll run.',
   'Klarte ikke å hente ansattlisten.': 'Could not load the employee list.',
@@ -1276,8 +1211,6 @@ const EXACT: Record<string, string> = {
   'Timer per uke for 100 % stilling må være større enn 0 og høyst 168.':
     'Weekly hours for a 100% position must be greater than 0 and at most 168.',
   'Trekk i nettolønn (etter skatt)': 'Net pay deduction (after tax)',
-  'Velg ansatt og fyll ut periode og refusjonsbeløp.':
-    'Select an employee and enter the period and refund amount.',
   'bokført på 2910': 'posted to 2910',
   'godkjent, bokføres i LONN': 'approved, will be posted in LONN',
 
@@ -1294,22 +1227,17 @@ const EXACT: Record<string, string> = {
   ', helt adskilt fra selskapets regnskap.':
     ", completely separate from the company's accounts.",
   'Åpne ansatt.myntos.no →': 'Open ansatt.myntos.no →',
+  'Gå til Konto →': 'Go to Account →',
 
   // =========================================================================
   // /reise/: Travel, expenses & mileage log
   // =========================================================================
   'Reise, utlegg og kjørebok': 'Travel, expenses & mileage log',
-  'Registrer reiseregninger, utlegg og ENK-kjørebok etter norske 2026-satser, med bokføring i':
-    'Record travel claims, expenses, and sole proprietorship (ENK) mileage logs using 2026 Norwegian rates, posted to',
   'og dokumentasjons-PDF.': 'with PDF documentation.',
   'Henter reise og kjørebok …': 'Loading travel claims and mileage log …',
   'Velg visning': 'Select view',
   'Reiseregning og utlegg': 'Travel claims & expenses',
   'Kjørebok (ENK)': 'Mileage log (ENK)',
-  '2026-satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)':
-    '2026 rates & rate calculator (tax-free rate vs. Government Travel Allowance)',
-  'Merk: Satsene for valgt år er foreløpige og bygger på siste bekreftede år (2026).':
-    'Note: Rates for the selected year are provisional and based on the last confirmed year (2026).',
   'Prøv satskalkulator': 'Try rate calculator',
   Kilometer: 'Kilometres',
   'Passasjerer (+1,00 kr/km)': 'Passengers (+NOK 1.00/km)',
@@ -1365,7 +1293,6 @@ const EXACT: Record<string, string> = {
   'I utkast / godkjent': 'In draft / approved',
   'Bokført fradrag (7080)': 'Posted deduction (7080)',
   'Reiseregninger og utlegg': 'Travel claims & expenses',
-  Utbetalt: 'Paid out',
   '+ Ny reiseregning / utlegg': '+ New travel claim / expense',
   'Ingen registreringer funnet for valgt filter.':
     'No records found for the selected filter.',
@@ -1435,7 +1362,6 @@ const EXACT: Record<string, string> = {
   'Antall netter (452 kr/natt)': 'Number of nights (NOK 452/night)',
   'Flybillett, hotell, parkering eller servering':
     'Flight ticket, hotel, parking, or meals',
-  'Beregnes automatisk': 'Calculated automatically',
   'Valgfri (henter Norges Bank)': 'Optional (fetches Norges Bank rate)',
   'Valutakurs (valgfri)': 'Exchange rate (optional)',
   'NOK (valgfri overstyring)': 'NOK (optional override)',
@@ -1448,7 +1374,6 @@ const EXACT: Record<string, string> = {
   'Industriveien 12, Lillestrøm': 'e.g. Industriveien 12, Lillestrøm',
   Kravstiller: 'Claimant',
   Utbetalingsbilag: 'Payout voucher',
-  Reversering: 'Reversal',
   'Importer AutoPASS CSV': 'Import AutoPASS CSV',
   'Registrer utbetaling': 'Record payout',
   'Last opp kvittering': 'Upload receipt',
@@ -1456,9 +1381,7 @@ const EXACT: Record<string, string> = {
   Trekkpliktig: 'Taxable',
   'Handlingen feilet.': 'The action failed.',
   '1920 Bankinnskudd': '1920 Bank account',
-  '1900 Kontanter': '1900 Cash',
   Utbetalingsdato: 'Payout date',
-  Betalingskonto: 'Payment account',
   'Tillegg: passasjer, tilhenger/utstyr, skogs-/anleggsvei':
     'Supplements: passenger, trailer/equipment, forest/construction road',
   'Ulegitimert nattillegg (innland)':
@@ -1480,19 +1403,13 @@ const EXACT: Record<string, string> = {
     '13 - Input VAT 12% (passenger transport, hotel, cinema)',
   '1 - Inngående mva 25 % (ordinære kjøp)':
     '1 - Input VAT 25% (standard purchases)',
-  '11 - Inngående mva 15 % (næringsmidler)':
-    '11 - Input VAT 15% (foodstuffs)',
   '12 - Inngående mva 11,11 % (råfisk)': '12 - Input VAT 11.11% (raw fish)',
   'Antall døgn/dager': 'Number of 24 h periods/days',
   'Begrunnelse (bokføringsforskriften § 5-12)':
     'Reason (Bookkeeping Regulation § 5-12)',
   'Begrunnelse for reversering (minst 10 tegn, lagres på bilaget)':
     'Reason for reversal (at least 10 characters, saved on the voucher)',
-  'Begrunnelsen må være minst 10 tegn.':
-    'The reason must be at least 10 characters.',
-  'Bekreft utbetaling': 'Confirm payout',
   Bokføringsbilag: 'Posting voucher',
-  Bokføringsdato: 'Posting date',
   'Bruttobeløp (kr)': 'Gross amount (NOK)',
   'ENK kjørebok (konto 7080 / 2060)': 'ENK mileage log (account 7080 / 2060)',
   'Formål / beskrivelse': 'Purpose / description',
@@ -1545,6 +1462,7 @@ const EXACT: Record<string, string> = {
   ', slik at ansatte og innleide kan føre timer og bruke timeliste-KI uten innsyn i selskapets bøker.':
     ", so employees and contractors can log hours and use Timesheet AI without access to the company's books.",
   'Åpne timelister.myntos.no →': 'Open timelister.myntos.no →',
+  'Gå til Timer og prosjekter →': 'Go to Time and projects →',
   'Skal du fakturere timer eller se prosjektlønnsomhet? Det ligger fortsatt under':
     'Need to invoice hours or view project profitability? That is still under',
 
@@ -1579,7 +1497,6 @@ const EXACT: Record<string, string> = {
     'Your role lets you view projects, time entries, and expenses, but not log entries or create invoice drafts.',
   'Registrer timer': 'Log hours',
   '+ Nytt prosjekt': '+ New project',
-  Aktivitet: 'Activity',
   'F.eks. Utvikling eller rådgivning': 'E.g. Development or advisory',
   'Timesats eks. mva': 'Hourly rate excl. VAT',
   'Fra prosjekt': 'From project',
@@ -1656,7 +1573,6 @@ const EXACT: Record<string, string> = {
   'Opptjent ikke fakturert (WIP)': 'Earned unbilled (WIP)',
   'Direkte kostnader': 'Direct costs',
   Dekningsbidrag: 'Gross profit',
-  Deaktivert: 'Disabled',
   'Ufakturert eks. mva': 'Unbilled excl. VAT',
   'Ufakturerte utlegg': 'Unbilled expenses',
   'Fakturer a-konto →': 'Invoice on account →',
@@ -1668,10 +1584,8 @@ const EXACT: Record<string, string> = {
   Normaltid: 'Normal hours',
   'Overtid 50 %': 'Overtime 50%',
   'Overtid 100 %': 'Overtime 100%',
-  'Kveld/helg': 'Evening/weekend',
   Innsendt: 'Submitted',
   Avvist: 'Rejected',
-  'Overført til lønn': 'Transferred to payroll',
   'Fastpris eks. mva må være 0 eller høyere.':
     'Fixed price excl. VAT must be 0 or higher.',
   'Fremdrift (%) må være mellom 0 og 100.':
@@ -1712,8 +1626,6 @@ const EXACT: Record<string, string> = {
     'Enter a valid default hourly rate (e.g. 1250.00).',
   'Skriv en gyldig timesats eller la feltet stå tomt.':
     'Enter a valid hourly rate or leave the field blank.',
-  'Skriv et gyldig antall timer (større enn 0, maks 24).':
-    'Enter a valid number of hours (greater than 0, max 24).',
   'Skriv et gyldig beløp eks. mva større enn 0.':
     'Enter a valid amount excl. VAT greater than 0.',
   'Timebudsjett må være et tall større enn 0, eller tomt.':
@@ -1837,15 +1749,12 @@ const EXACT: Record<string, string> = {
   'Avsatt nå': 'Accrued now',
   'Ny sats': 'New rate',
   'Ny avsetning': 'New accrual',
-  Justering: 'Adjustment',
   'Justering feriepenger': 'Holiday pay adjustment',
   'Justering AGA på feriepenger': 'AGA on holiday pay adjustment',
   'Bilagslinjer (regnskapseffekt)': 'Voucher lines (accounting impact)',
   'Tidligere feriepengejusteringer i året': 'Previous holiday pay adjustments this year',
-  'Begrunnelse for reversering': 'Reason for reversal',
   'Minst 5 tegn, f.eks. valgte feil feriepengesats':
     'At least 5 characters, e.g. selected the wrong holiday pay rate',
-  'Oppgi et gyldig inntektsår (2020-2100).': 'Enter a valid income year (2020-2100).',
   'Klarte ikke å forhåndsvise feriepengejustering.':
     'Could not preview the holiday pay adjustment.',
   'Klarte ikke å bokføre feriepengejusteringen.':
@@ -1860,7 +1769,6 @@ const EXACT: Record<string, string> = {
   'Har du kjørt lønn i Myntos for denne måneden, hentes beløpene automatisk. Fyll bare inn her hvis lønnen ble ført i et annet program.':
     'If you ran payroll in Myntos for this month, the amounts are fetched automatically. Only fill in here if payroll was recorded in another program.',
   'Bruttolønn (kr)': 'Gross salary (NOK)',
-  Automatisk: 'Automatic',
   'Forskuddstrekk (kr)': 'Withholding tax (NOK)',
   'Arbeidsgiveravgift (kr)': "Employer's NIC (NOK)",
   'Filtrer lønnskjøringer på år': 'Filter payroll runs by year',
@@ -1898,7 +1806,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern:
       /^(\d{1,2})\.\s+(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember)$/,
-    replace: (_m, n, month) => `${n}. ${NB_MONTH_NAMES[month.toLowerCase()] ?? month}`,
+    replace: (_m, n, month) => `${n}. ${ownLookup(NB_MONTH_NAMES, month.toLowerCase()) ?? month}`,
   },
   {
     pattern:
@@ -1912,6 +1820,15 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1 / missing sub-unit',
   },
   {
+    pattern: /^(.+?)\/mnd \(([\d.,]+) %, fra (.+?), kode (\d+)\)$/,
+    replace: (_m, sal, fte, startDate, code) =>
+      `${sal}/month (${decDot(fte)}%, from ${translateDateSegment(startDate)}, code ${code})`,
+  },
+  {
+    pattern: /^(.+?)\/mnd \(([\d.,]+) %, kode (\d+)\)$/,
+    replace: (_m, sal, fte, code) => `${sal}/month (${decDot(fte)}%, code ${code})`,
+  },
+  {
     pattern: /^[^,]+ \([\d.,]+ %, kode \S+\)(?:, [^,]+ \([\d.,]+ %, kode \S+\))*$/,
     replace: (full) =>
       full.replace(/\(([\d.,]+) %, kode ([^)]+)\)/g, (_m, pct, code) => `(${decDot(pct)}%, code ${code})`),
@@ -1923,7 +1840,7 @@ const PATTERNS: readonly PatternRule[] = [
       full.replace(
         /(Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg|Elektronisk kommunikasjon \(EKOM\)|Firmabil|Skattepliktig del av forsikring|Fri bolig|Styrehonorar \/ godtgjørelse i verv|Honorar \/ frilanser \/ provisjon)(?: \(([\d.,]+) (km|t)\))?( \[trekkfri\])?:/g,
         (_m, label, qty, unit, taxFree) => {
-          const enLabel = INCOME_DESC_EN[label] ?? label;
+          const enLabel = ownLookup(INCOME_DESC_EN, label) ?? label;
           const enQty = qty ? ` (${decDot(qty)} ${unit === 't' ? 'h' : unit})` : '';
           const enTax = taxFree ? ' [tax-free]' : '';
           return `${enLabel}${enQty}${enTax}:`;
@@ -1936,10 +1853,10 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^(Sykepenger|Foreldrepenger|Pleiepenger) \(konto (\d+)\)$/,
-    replace: (_m, kind, acc) => `${YTELSE_EN[kind] ?? kind} (account ${acc})`,
+    replace: (_m, kind, acc) => `${ownLookup(YTELSE_EN, kind) ?? kind} (account ${acc})`,
   },
   {
-    pattern: /^(.+?) \(konto (.+?)\)$/,
+    pattern: /^(?!Skyldig arbeidsgiveravgift\b)(.+?) \(konto (.+?)\)$/,
     replace: '$1 (account $2)',
   },
   {
@@ -2020,12 +1937,12 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^A-melding for (.+?) er sendt til Skatteetaten \(status: (.+?)\)\.$/,
     replace: (_m, period, st) =>
-      `A-melding for ${period} has been submitted to Skatteetaten (status: ${EXACT[st] ?? st}).`,
+      `A-melding for ${period} has been submitted to Skatteetaten (status: ${ownLookup(EXACT, st) ?? st}).`,
   },
   {
     pattern:
       /^(Offisiell A07-avstemmingsrapport fra Skatteetaten|Godkjente a-meldinger lagret i Myntos \(hent A07 for offisiell bekreftelse\))(?: \(ref\. (.+?)\))?\.$/,
-    replace: (_m, src, ref) => `${EXACT[src] ?? src}${ref ? ` (ref. ${ref})` : ''}.`,
+    replace: (_m, src, ref) => `${ownLookup(EXACT, src) ?? src}${ref ? ` (ref. ${ref})` : ''}.`,
   },
   {
     pattern: /^(.+?) · Sone ([1-5]a?) \(oppdateres\)$/,
@@ -2055,7 +1972,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember)\u2013(januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember) (\d{4})$/,
     replace: (_m, m1, m2, yr) =>
-      `${NB_MONTH_NAMES[m1.toLowerCase()] ?? m1}\u2013${NB_MONTH_NAMES[m2.toLowerCase()] ?? m2} ${yr}`,
+      `${ownLookup(NB_MONTH_NAMES, m1.toLowerCase()) ?? m1}\u2013${ownLookup(NB_MONTH_NAMES, m2.toLowerCase()) ?? m2} ${yr}`,
   },
   {
     pattern:
@@ -2084,7 +2001,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(Sone [^·]+) · Sats (.+)$/,
     replace: (_m, zone, rate) =>
-      `${AGA_ZONES_EN[zone] ?? zone.replace(/^Sone /, 'Zone ')} · Rate ${decDot(rate).replace(/\s+%/g, '%')}`,
+      `${ownLookup(AGA_ZONES_EN, zone) ?? zone.replace(/^Sone /, 'Zone ')} · Rate ${decDot(rate).replace(/\s+%/g, '%')}`,
   },
   {
     pattern: /^Tabell (\S+)(?: \/ ([\d.,]+) %)?(?: \((\d{4})\))?$/,
@@ -2120,7 +2037,7 @@ const PATTERNS: readonly PatternRule[] = [
         Bensin: 'Petrol',
       };
       const nok = surcharge.replace(/\s*kr$/, '').replace(/\s+/g, ',');
-      return `Estimated ${yr} company car benefit: ${amt}/month (20% of list price + NOK ${nok}/year for ${fuelEn[fuel] ?? fuel}). Leave blank for automatic calculation per payroll year.`;
+      return `Estimated ${yr} company car benefit: ${amt}/month (20% of list price + NOK ${nok}/year for ${ownLookup(fuelEn, fuel) ?? fuel}). Leave blank for automatic calculation per payroll year.`;
     },
   },
   {
@@ -2142,15 +2059,6 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Bruker #(\d+)$/,
     replace: 'User #$1',
-  },
-  {
-    pattern: /^(.+?)\/mnd \(([\d.,]+) %, fra (.+?), kode (\d+)\)$/,
-    replace: (_m, sal, fte, startDate, code) =>
-      `${sal}/month (${decDot(fte)}%, from ${translateDateSegment(startDate)}, code ${code})`,
-  },
-  {
-    pattern: /^(.+?)\/mnd \(([\d.,]+) %, kode (\d+)\)$/,
-    replace: (_m, sal, fte, code) => `${sal}/month (${decDot(fte)}%, code ${code})`,
   },
   {
     pattern: /^([\d.,]+) % av brutto$/,
@@ -2186,7 +2094,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern:
       /^(Bruttolønn|Forskuddstrekk|Nettolønn|AGA|Feriepenger avsatt|OTP|Reise \/ utlegg|Naturalytelser|Faste trekk): (.+)$/,
-    replace: (_m, label, val) => `${RUN_SUMMARY_LABELS_EN[label] ?? label}: ${val}`,
+    replace: (_m, label, val) => `${ownLookup(RUN_SUMMARY_LABELS_EN, label) ?? label}: ${val}`,
   },
   {
     pattern: /^Inkluderte reiseregninger: (.+)$/,
@@ -2361,7 +2269,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^(Sykepenger|Foreldrepenger|Pleiepenger): (.+?) til (.+?)(?: \(utbetalt (.+?)\))?(?: · Ref\. (.+))?$/,
     replace: (_m, kind, from, to, paid, ref) =>
-      `${YTELSE_EN[kind] ?? kind}: ${from} to ${to}` +
+      `${ownLookup(YTELSE_EN, kind) ?? kind}: ${from} to ${to}` +
       (paid ? ` (paid ${paid})` : '') +
       (ref ? ` · Ref. ${ref}` : ''),
   },
@@ -2372,10 +2280,10 @@ const PATTERNS: readonly PatternRule[] = [
       const taxEn = tax
         .replace('trekkfritt', 'tax-free')
         .replace('trekkpliktig', 'taxable');
-      const bookedEn = EXACT[booked] ?? booked;
+      const bookedEn = ownLookup(EXACT, booked) ?? booked;
       const empEn = emp.startsWith('Ansatt: ')
         ? `Employee: ${emp.slice('Ansatt: '.length)}`
-        : (EXACT[emp] ?? emp);
+        : (ownLookup(EXACT, emp) ?? emp);
       return `#${num} ${head}: ${amt} (${taxEn}) · ${bookedEn} · ${empEn}`;
     },
   },
@@ -2416,7 +2324,8 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern:
       /^Første fraværsdag (.+?) · Sykmeldt til (.+?) · Arbeidsgiverperiode utløper (.+)$/,
-    replace: 'First day of absence $1 · Sick leave until $2 · Employer period ends $3',
+    replace: (_m, firstDay, sickUntil, empEnd) =>
+      `First day of absence ${translateDateSegment(firstDay)} · Sick leave until ${translateDateSegment(sickUntil)} · Employer period ends ${translateDateSegment(empEnd)}`,
   },
   {
     pattern:
@@ -2439,7 +2348,7 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Avslå (.+?) for (.+)$/,
-    replace: (_m, kind, name) => `Reject ${ABSENCE_KINDS_EN[kind] ?? kind} for ${name}`,
+    replace: (_m, kind, name) => `Reject ${ownLookup(ABSENCE_KINDS_EN, kind) ?? kind} for ${name}`,
   },
   {
     pattern: /^Avslått: (.+)$/,
@@ -2460,11 +2369,11 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Registrerte (.+?) \((\d+(?:,\d+)?) (dag|dager)\) for (.+)\.$/,
     replace: (_m, kind, n, unit, name) =>
-      `Recorded ${ABSENCE_KINDS_EN[kind] ?? kind} (${decDot(n)} ${unit === 'dag' ? 'day' : 'days'}) for ${name}.`,
+      `Recorded ${ownLookup(ABSENCE_KINDS_EN, kind) ?? kind} (${decDot(n)} ${unit === 'dag' ? 'day' : 'days'}) for ${name}.`,
   },
   {
     pattern:
-      /^Første fraværsdag (.+?)(?: · Arbeidsgiverperiode (.+?) – (.+?))?(?: · Sendt til NAV (.+))?$/,
+      /^Første fraværsdag ([^·]+?)(?: · Arbeidsgiverperiode (.+?) – (.+?))?(?: · Sendt til NAV (.+))?$/,
     replace: (_m, d, agp1, agp2, sent) =>
       `First day of absence ${translateDateSegment(d)}` +
       (agp1 && agp2
@@ -2504,22 +2413,22 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^(.+?) · (Ferie|Egenmelding|Sykemelding|Omsorgsdager \(sykt barn\)|Foreldrepermisjon|Ulønnet permisjon|Avspasering) \(([\d.,]+) %\)$/,
     replace: (_m, name, kind, pct) =>
-      `${name} · ${ABSENCE_KINDS_EN[kind] ?? kind} (${decDot(pct)}%)`,
+      `${name} · ${ownLookup(ABSENCE_KINDS_EN, kind) ?? kind} (${decDot(pct)}%)`,
   },
   {
     pattern:
       /^(Ferie|Egenmelding|Sykemelding|Omsorgsdager \(sykt barn\)|Foreldrepermisjon|Ulønnet permisjon|Avspasering) \(([\d.,]+) %\)$/,
-    replace: (_m, kind, pct) => `${ABSENCE_KINDS_EN[kind] ?? kind} (${decDot(pct)}%)`,
+    replace: (_m, kind, pct) => `${ownLookup(ABSENCE_KINDS_EN, kind) ?? kind} (${decDot(pct)}%)`,
   },
   {
     pattern:
       /^(Ferie|Egenmelding|Sykemelding|Omsorgsdager \(sykt barn\)|Foreldrepermisjon|Ulønnet permisjon|Avspasering): (.+?) – (.+)$/,
-    replace: (_m, kind, d1, d2) => `${ABSENCE_KINDS_EN[kind] ?? kind}: ${d1} – ${d2}`,
+    replace: (_m, kind, d1, d2) => `${ownLookup(ABSENCE_KINDS_EN, kind) ?? kind}: ${d1} – ${d2}`,
   },
   {
     pattern:
       /^#(\d+) · (.+?) · (Sykepenger|Foreldrepenger|Svangerskapspenger|Pleiepenger|Pleiepenger i livets sluttfase|Opplæringspenger|Omsorgspenger)$/,
-    replace: (_m, id, name, yt) => `#${id} · ${name} · ${YTELSE_EN[yt] ?? yt}`,
+    replace: (_m, id, name, yt) => `#${id} · ${name} · ${ownLookup(YTELSE_EN, yt) ?? yt}`,
   },
   {
     pattern: /^(\d+) ikke importert$/,
@@ -2606,7 +2515,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Inntektsmelding #(\d+) ble sendt til NAV \((.+?)\)\.$/,
     replace: (_m, id, st) =>
-      `Income report #${id} was submitted to NAV (${IM_STATUS_EN[st] ?? st}).`,
+      `Income report #${id} was submitted to NAV (${ownLookup(IM_STATUS_EN, st) ?? st}).`,
   },
   {
     pattern: /^Hentet A-inntekt-grunnlag fra NAV for inntektsmelding #(\d+)\.$/,
@@ -2614,7 +2523,7 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^NAV-status for inntektsmelding #(\d+): (.+?)\.$/,
-    replace: (_m, id, st) => `NAV status for income report #${id}: ${IM_STATUS_EN[st] ?? st}.`,
+    replace: (_m, id, st) => `NAV status for income report #${id}: ${ownLookup(IM_STATUS_EN, st) ?? st}.`,
   },
   {
     pattern: /^Tilbakemelding fra NAV \(([^)]+)\): (.+)$/,
@@ -2673,7 +2582,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern:
       /^(.+?) · (Fast ansettelse|Midlertidig ansettelse|Ekstrahjelp \/ deltid|Tilkallingsvikar|Styreverv)$/,
-    replace: (_m, title, ct) => `${title} · ${CONTRACT_TYPES_EN[ct] ?? ct}`,
+    replace: (_m, title, ct) => `${title} · ${ownLookup(CONTRACT_TYPES_EN, ct) ?? ct}`,
   },
   {
     pattern: /^(.+?)\/mnd$/,
@@ -2731,7 +2640,10 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Diett: (.+)$/,
-    replace: (_m, label) => `Per diem: ${DIETT_LABELS_EN[label] ?? label}`,
+    replace: (full, label) => {
+      const en = ownLookup(DIETT_LABELS_EN, label);
+      return en !== undefined ? `Per diem: ${en}` : full;
+    },
   },
   {
     pattern: /^Linje (\d+)$/,
@@ -2814,7 +2726,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Voucher #$1',
   },
   {
-    pattern: /^Bilag (.+)$/,
+    pattern: /^Bilag ((?=\S*\d)\S+(?:\s*\([^)]+\))?)$/,
     replace: 'Voucher $1',
   },
   {
@@ -2872,7 +2784,7 @@ const PATTERNS: readonly PatternRule[] = [
           if (meals) {
             const enMeals = meals[1]
               .split(', ')
-              .map((m) => MEAL_EN[m.trim()] ?? m.trim())
+              .map((m) => ownLookup(MEAL_EN, m.trim()) ?? m.trim())
               .join(', ');
             return `meal deduction: ${enMeals}`;
           }
@@ -2964,10 +2876,6 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Missing field $1',
   },
   {
-    pattern: /^Fastpris · ([\d,]+) %$/,
-    replace: (_m, pct) => `Fixed price · ${decDot(pct)}%`,
-  },
-  {
     pattern: /^Fastpris (.+)$/,
     replace: 'Fixed price $1',
   },
@@ -3000,7 +2908,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Contract: $1',
   },
   {
-    pattern: /^Faktura (.+)$/,
+    pattern: /^Faktura ((?=\S*\d)\S+)$/,
     replace: 'Invoice $1',
   },
   {
@@ -3065,7 +2973,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(Man|Tir|Ons|Tor|Fre|Lør|Søn) (\d{1,2})\. (jan|feb|mar|apr|mai|jun|jul|aug|sep|okt|nov|des)$/,
     replace: (_m, wd, day, mon) =>
-      `${NB_WEEKDAY_SHORT[wd] ?? wd} ${day} ${NB_MONTH_SHORT[mon] ?? mon}`,
+      `${ownLookup(NB_WEEKDAY_SHORT, wd) ?? wd} ${day} ${ownLookup(NB_MONTH_SHORT, mon) ?? mon}`,
   },
   {
     pattern: /^([\d,]+) t · (.+)$/,
@@ -3187,7 +3095,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^Send a-melding for (januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember) (\d{4})$/i,
     replace: (_m, mon: string, yr: string) =>
-      `Submit a-melding for ${NB_MONTH_NAMES[mon.toLowerCase()] ?? mon} ${yr}`,
+      `Submit a-melding for ${ownLookup(NB_MONTH_NAMES, mon.toLowerCase()) ?? mon} ${yr}`,
   },
   {
     pattern: /^([^:]+): (\d+(?:,\d+)?) t$/,

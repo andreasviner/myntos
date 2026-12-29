@@ -37,12 +37,13 @@ only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - KI switched on for the company under «Innstillinger for selskapet» →
   «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). With KI off,
   «KI-nivå» is not shown at all.
-- For «Medium» or «Smart»: an active KI plan with weekly quota left
-  ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)), **or** an
+- For «Medium», «Smart» or «Ultra»: an active KI plan with weekly quota left
+  («Ultra» requires **KI Pro** or **KI Ekspert**;
+  [Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)), **or** an
   active custom AI backend configured by an owner or administrator under
   «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`,
   [Configure your own AI backend (Egen KI-backend)](https://myntos.no/llms/help/ai/configure-custom-ai-backend.md)).
@@ -50,9 +51,10 @@ only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
 ## Steps
 
 1. Write in the box as usual, or add a picture (below).
-2. Under the box, at «KI-nivå», choose «Lite», «Medium» or «Smart». Holding
-   the pointer over a choice says what it is. «Medium» and «Smart» are
-   greyed out while the company has no plan, or has spent its weekly quota.
+2. Under the box, at «KI-nivå», choose «Lite», «Medium», «Smart» or «Ultra».
+   Holding the pointer over a choice says what it is. «Medium», «Smart» and
+   «Ultra» are greyed out while the company has no plan covering that level, or
+   has spent its weekly quota.
 3. Read the line under the box. It says what the company has, and always ends
    in a link to «KI-planer» (`https://myntos.no/planer/`) or the level overview
    on «Om KI i Myntos» (`https://myntos.no/ki/about/#nivaer`):
@@ -96,10 +98,10 @@ in «Beskrivelse».
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «KI-nivå» under the box | KI is switched off for the company, or this copy of Myntos has no model | Switch KI on on the KI page if wanted; otherwise fill in by hand |
-| «Medium» and «Smart» are greyed out | The company has no KI plan, or this week's quota is spent. The line under the box says which | Carry on with «Lite», wait for Monday reset, or have the owner choose or upgrade a plan with the link under the box |
+| No «KI-nivå» under the box | KI is switched off for the company, or this copy of Myntos has no model | Switch KI on under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) if wanted; otherwise fill in by hand |
+| «Medium», «Smart» or «Ultra» is greyed out | The company has no KI plan covering that level («Ultra» requires KI Pro or KI Ekspert), or this week's quota is spent. The line under the box says which | Carry on with «Lite», wait for Monday reset, or have the owner choose or upgrade a plan with the link under the box |
 | The answer says ««Medium» krever en KI-plan. Svaret kommer fra «Lite». …» | The company's plan ended while the page was open. The boxes move to «Lite» by themselves | Carry on with «Lite», or have the owner choose a plan: «Se KI-planene» under the box leads to the plans |
-| «Ukekvoten i KI-planen er brukt opp, så svaret kommer fra «Lite». …» | This week's quota ran out, perhaps during this answer | Carry on with «Lite», wait until Monday 00:00 when the quota resets, or have the owner switch to a larger plan under «Om KI» |
+| «Ukekvoten i KI-planen er brukt opp, så svaret kommer fra «Lite». …» | This week's quota ran out, perhaps during this answer | Carry on with «Lite», wait until Monday 00:00 when the quota resets, or have the owner switch to a larger plan on «KI-planer» (`https://myntos.no/planer/`) |
 | «Den betalte modellen svarte ikke akkurat nå, så svaret kommer fra «Lite», som ikke teller mot kvoten.» | The larger model was busy or refused, so «Lite» answered in its place | Check the answer as usual, or try again in a moment with the same level |
 | «Vi fant ingen tekst i bildet. Skriv det inn selv.» | The picture has no text Myntos could read | Type it in the box |
 | «Teksten fra bildet er lagt inn, men ble for lang og er kuttet. …» | The text did not fit in the box | Check the end of the box, and remove what is not needed |
@@ -122,7 +124,8 @@ in «Beskrivelse».
   press the button; in KI chat (`/ki/`) and on «Bokfør» (`/kontantstrom/`),
   images are read directly by the selected KI level.
 - A KI plan is the company's, so everyone who may write in it can choose
-  «Medium» or «Smart», not only the owner who bought it.
+  «Medium», «Smart» or «Ultra» (within the company's plan), not only the owner
+  who bought it.
 
 ## Related
 

@@ -74,6 +74,14 @@ export function mountHelper(ctx: PageContext, kind: HelperKind, handlers: Helper
   let watching: { runId: number; stop: () => void } | null = null;
   /** The bar from the press of the button until the run is over. */
   let shown: ProgressBar | null = null;
+  let starting = false;
+  let slowTimer: number | undefined;
+  let finishTimer: number | undefined;
+  let runSeq = 0;
+
+  function defaultStartLabel(): string {
+    return kind === 'dyp' ? t('Start dyp analyse', 'Start deep analysis') : t('Start KI-revisor', 'Start AI auditor');
+  }
 
   function drawState(): void {
     const busy = shown !== null;
@@ -96,6 +104,11 @@ export function mountHelper(ctx: PageContext, kind: HelperKind, handlers: Helper
   }
 
   function endBar(): void {
+    runSeq += 1;
+    window.clearTimeout(slowTimer);
+    slowTimer = undefined;
+    window.clearTimeout(finishTimer);
+    finishTimer = undefined;
     watching?.stop();
     watching = null;
     shown = null;
@@ -178,7 +191,11 @@ export function mountHelper(ctx: PageContext, kind: HelperKind, handlers: Helper
           watching = null;
           drawState();
           progress.finish();
-          window.setTimeout(() => over(ended, last), FINISHED_STAYS_MS);
+          window.clearTimeout(finishTimer);
+          finishTimer = window.setTimeout(() => {
+            finishTimer = undefined;
+            over(ended, last);
+          }, FINISHED_STAYS_MS);
         },
       }),
     };
@@ -196,14 +213,18 @@ export function mountHelper(ctx: PageContext, kind: HelperKind, handlers: Helper
   }
 
   async function begin(period?: AnalysisPeriod): Promise<void> {
-    if (shown !== null) return;
+    if (starting || shown !== null) return;
     const chosen: Dates = period ?? periods[select.selectedIndex] ?? { fra: null, til: null };
+    const seq = ++runSeq;
+    starting = true;
     start.disabled = true;
-    const label = start.textContent;
     start.textContent = t('Starter …', 'Starting …');
     clearStatus(status);
     say([]);
-    const slow = window.setTimeout(() => {
+    window.clearTimeout(slowTimer);
+    slowTimer = window.setTimeout(() => {
+      slowTimer = undefined;
+      if (seq !== runSeq) return;
       shown = mountBar(null);
       drawState();
     }, STARTING_SHOWS_MS);
@@ -217,19 +238,24 @@ export function mountHelper(ctx: PageContext, kind: HelperKind, handlers: Helper
             : {}),
         niva: inputs?.level(levels) ?? 'free',
       });
-      window.clearTimeout(slow);
+      window.clearTimeout(slowTimer);
+      slowTimer = undefined;
+      if (seq !== runSeq) return;
       if (kjoring === null || !isGoing(kjoring.status)) endBar();
       if (rapport !== null) finished(rapport);
       else if (kjoring !== null && isGoing(kjoring.status)) follow(kjoring);
       else if (kjoring?.report_id !== undefined && kjoring.report_id !== null) finished(kjoring.report_id);
       else setStatus(status, runErrorText(kjoring?.status ?? null, kjoring?.error_code ?? null, kind));
     } catch (error: unknown) {
-      window.clearTimeout(slow);
+      window.clearTimeout(slowTimer);
+      slowTimer = undefined;
+      if (seq !== runSeq) return;
       endBar();
       setStatus(status, errorText(error, t('Vi fikk ikke startet. Prøv igjen.', 'We could not start. Try again.')));
     } finally {
+      starting = false;
       start.disabled = false;
-      start.textContent = label;
+      start.textContent = defaultStartLabel();
     }
   }
 
@@ -237,13 +263,16 @@ export function mountHelper(ctx: PageContext, kind: HelperKind, handlers: Helper
   cancel.addEventListener('click', () => {
     if (watching === null) return;
     const { runId } = watching;
+    const seq = runSeq;
     cancel.disabled = true;
     void cancelAnalysisRun(ctx.companyId, runId)
       .then(() => {
+        if (seq !== runSeq || watching?.runId !== runId) return;
         endBar();
         setStatus(status, runErrorText('cancelled', null, kind), 'ok');
       })
       .catch((error: unknown) => {
+        if (seq !== runSeq || watching?.runId !== runId) return;
         setStatus(status, errorText(error, t('Vi fikk ikke avbrutt. Prøv igjen.', 'We could not cancel. Try again.')));
       })
       .finally(drawState);

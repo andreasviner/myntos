@@ -67,6 +67,19 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
     if (added) refreshDuplicateWarning();
   }
 
+  function cancelInFlightRead(): void {
+    if (!ctx.aiFillBusy && ctx.reading.hidden) return;
+    if (typeof ctx.actions.cancelReading === 'function') {
+      ctx.actions.cancelReading();
+      return;
+    }
+    ctx.reads += 1;
+    ctx.reading.hidden = true;
+    ctx.submit.disabled = false;
+    ctx.actions.syncAiFillButton(false);
+    ctx.actions.describing(false);
+  }
+
   function removeChosenFile(file: File): void {
     ctx.chosen = ctx.chosen.filter((candidate) => candidate !== file);
     ctx.readingId = null;
@@ -77,15 +90,9 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
       ctx.duplicateCheckSeq += 1;
       ctx.duplicateMatches = [];
       // If the user removed the only file right after seeing the duplicate
-      // warning while reading was still in flight, stop the stale read from
-      // filling the form with that duplicate document's fields seconds later.
-      if (!ctx.reading.hidden) {
-        ctx.reads += 1;
-        ctx.reading.hidden = true;
-        ctx.submit.disabled = false;
-        ctx.actions.syncAiFillButton(false);
-        ctx.actions.describing(false);
-      }
+      // warning while reading was still in flight, cancel the read (even when
+      // the inline thinking block hid `ctx.reading`) so stale fields never land.
+      cancelInFlightRead();
     }
     showFiles();
     refreshDuplicateWarning();
@@ -229,6 +236,7 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
         const name = document.createElement('span');
         name.className = 'file-name';
         name.textContent = `${file.name} (${fileSize(file.size)})`;
+        name.dataset.noTranslate = '';
         const drop = document.createElement('button');
         drop.type = 'button';
         drop.className = 'btn-link';
@@ -257,6 +265,7 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
     show(ctx.dupWarning, false);
     ctx.lastSuggestion = null;
     ctx.lastWarnedReadingKey = null;
+    cancelInFlightRead();
     showFiles();
     ctx.actions.clearMarks();
     // No bilag, no name off one, so nothing lingers as something the form would

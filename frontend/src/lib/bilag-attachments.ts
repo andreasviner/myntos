@@ -9,7 +9,9 @@
  * - Full Norwegian Bokmål (`nb`) and English (`en`) copy via `t(...)`.
  */
 
-import { ApiError, documentUrl } from './api';
+import { ApiError, requestBlob } from './api';
+import { triggerBlobDownload } from './dom';
+import { sanitizeDownloadFilename } from './faktura/downloads';
 import { fileSize, isoDate } from './format';
 import { t } from './i18n';
 
@@ -60,6 +62,99 @@ export function removeAttachmentErrorText(error: unknown): string {
     : t('Vi fikk ikke fjernet vedlegget.', 'We could not remove the attachment.');
 }
 
+export function downloadAttachmentErrorText(error: unknown): string {
+  return error instanceof ApiError
+    ? error.message
+    : t('Vi fikk ikke lastet ned vedlegget.', 'We could not download the attachment.');
+}
+
+function isPositiveSafeInt(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+export interface DownloadVoucherDocumentOptions {
+  companyId: number;
+  attachmentId: number;
+  filename: string;
+  trigger?: HTMLButtonElement | null;
+  onError?: (error: unknown) => void;
+}
+
+/**
+ * Download one company-scoped voucher document via `requestBlob()` so the
+ * active-company tenant wall, filename sanitization, MIME neutralization, and
+ * `pagehide`-safe object URL revocation are always enforced.
+ */
+export async function downloadVoucherDocument(
+  options: DownloadVoucherDocumentOptions,
+): Promise<void> {
+  const { companyId, attachmentId, filename, trigger = null, onError } = options;
+  if (trigger?.disabled || trigger?.dataset.downloading === 'true') return;
+  if (!isPositiveSafeInt(companyId) || !isPositiveSafeInt(attachmentId)) {
+    onError?.(
+      new ApiError(
+        0,
+        t('Ugyldig vedleggsadresse.', 'Invalid attachment address.'),
+        'invalid_path',
+      ),
+    );
+    return;
+  }
+
+  if (trigger !== null) {
+    trigger.dataset.downloading = 'true';
+    trigger.disabled = true;
+    trigger.setAttribute('aria-busy', 'true');
+  }
+  try {
+    const blob = await requestBlob(
+      `/api/v1/companies/${companyId}/dokument/${attachmentId}`,
+      { cache: 'no-store' },
+    );
+    const safeName = sanitizeDownloadFilename(filename, `vedlegg-${attachmentId}`);
+    triggerBlobDownload(blob, safeName, 4000);
+  } catch (error: unknown) {
+    onError?.(error);
+  } finally {
+    if (trigger !== null) {
+      delete trigger.dataset.downloading;
+      trigger.disabled = false;
+      trigger.removeAttribute('aria-busy');
+    }
+  }
+}
+
+export interface VoucherDocumentButtonOptions {
+  companyId: number;
+  attachmentId: number;
+  filename: string;
+  label?: string;
+  className?: string;
+  onError?: (error: unknown) => void;
+}
+
+/** Create a button that safely downloads a voucher attachment through `requestBlob()`. */
+export function createVoucherDocumentDownloadButton(
+  options: VoucherDocumentButtonOptions,
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = options.className ?? 'btn-link';
+  btn.textContent = options.label ?? options.filename;
+  btn.title = t(`Last ned ${options.filename}`, `Download ${options.filename}`);
+  btn.setAttribute('data-no-translate', '');
+  btn.addEventListener('click', () => {
+    void downloadVoucherDocument({
+      companyId: options.companyId,
+      attachmentId: options.attachmentId,
+      filename: options.filename,
+      trigger: btn,
+      onError: options.onError,
+    });
+  });
+  return btn;
+}
+
 export interface RemoveAttachmentButtonOptions {
   filename: string;
   variant?: 'link' | 'ghost';
@@ -85,12 +180,13 @@ export function createRemoveAttachmentButton(
   button.textContent = idleLabel;
   button.setAttribute('aria-label', t(`Fjern ${options.filename}`, `Remove ${options.filename}`));
   button.addEventListener('click', () => {
+    if (button.disabled) return;
     const ask = options.confirm ?? ((msg: string) => window.confirm(msg));
     if (!ask(removeAttachmentConfirmMessage(options.filename))) return;
     button.disabled = true;
     button.textContent = t('Fjerner …', 'Removing …');
-    void options
-      .onRemove()
+    void Promise.resolve()
+      .then(() => options.onRemove())
       .catch((error: unknown) => {
         button.disabled = false;
         button.textContent = idleLabel;
@@ -98,6 +194,10 @@ export function createRemoveAttachmentButton(
       });
   });
   return button;
+}
+
+export interface RemovedAttachmentsOptions {
+  onDownloadError?: (error: unknown) => void;
 }
 
 /**
@@ -108,6 +208,7 @@ export function syncRemovedAttachmentsDetails(
   details: HTMLDetailsElement,
   companyId: number,
   removed: readonly RemovedAttachmentLike[],
+  options?: RemovedAttachmentsOptions,
 ): void {
   if (removed.length === 0) {
     details.hidden = true;
@@ -122,10 +223,13 @@ export function syncRemovedAttachmentsDetails(
   list.className = 'removed-docs-list';
   for (const item of removed) {
     const li = document.createElement('li');
-    const link = document.createElement('a');
-    link.href = documentUrl(companyId, item.id);
-    link.download = item.filename;
-    link.textContent = item.filename;
+    const button = createVoucherDocumentDownloadButton({
+      companyId,
+      attachmentId: item.id,
+      filename: item.filename,
+      className: 'btn-link removed-doc-btn',
+      onError: options?.onDownloadError,
+    });
 
     const size = document.createElement('span');
     size.className = 'removed-docs-size';
@@ -135,7 +239,7 @@ export function syncRemovedAttachmentsDetails(
     meta.className = 'removed-docs-meta';
     meta.textContent = removedAttachmentMetaText(item);
 
-    li.append(link, size, meta);
+    li.append(button, size, meta);
     list.append(li);
   }
   details.replaceChildren(summary, list);
@@ -145,9 +249,10 @@ export function syncRemovedAttachmentsDetails(
 export function buildRemovedAttachmentsDetails(
   companyId: number,
   removed: readonly RemovedAttachmentLike[],
+  options?: RemovedAttachmentsOptions,
 ): HTMLDetailsElement {
   const details = document.createElement('details');
   details.className = 'removed-docs';
-  syncRemovedAttachmentsDetails(details, companyId, removed);
+  syncRemovedAttachmentsDetails(details, companyId, removed, options);
   return details;
 }

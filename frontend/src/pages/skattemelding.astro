@@ -376,15 +376,15 @@ import '../styles/skattemelding.css';
     </section>
 
     <section class="card" id="vedlegg-card">
-      <h2 class="card-title">Vedlegg til skattemeldingen (PDF)</h2>
+      <h2 class="card-title" id="vedlegg-title">Vedlegg til skattemeldingen (PDF)</h2>
       <p class="card-hint">
         Last opp eventuelle PDF-vedlegg som skal følge med ved innsending i Altinn
         (<code>skattemelding-vedlegg</code>). Filnavn renses og gjøres unike automatisk.
       </p>
       <ul class="vedlegg-list" id="vedlegg-list" hidden></ul>
       <p class="card-hint" id="vedlegg-empty">Ingen PDF-vedlegg er lagt ved for dette året.</p>
-      <form id="vedlegg-form" class="vedlegg-form" hidden>
-        <input type="file" id="vedlegg-file" accept="application/pdf,.pdf" />
+      <form id="vedlegg-form" class="vedlegg-form" novalidate hidden>
+        <input type="file" id="vedlegg-file" accept="application/pdf,.pdf" aria-labelledby="vedlegg-title" />
         <button type="submit" class="btn btn-ghost btn-small" id="vedlegg-upload">
           Last opp PDF-vedlegg
         </button>
@@ -608,6 +608,7 @@ import '../styles/skattemelding.css';
     checkEnkSkattemelding,
     checkSkattemelding,
     deleteSkattemeldingAttachment,
+    downloadSkattemeldingDocument,
     fetchSkattemeldingAnswer,
     fetchSkattemeldingPriorFromSkatteetaten,
     getGovernmentLoginStatus,
@@ -618,7 +619,6 @@ import '../styles/skattemelding.css';
     listFinancialYears,
     pollSkattemeldingValidationJob,
     saveSkattemeldingPriorValues,
-    skattemeldingDocumentUrl,
     submitSkattemelding,
     uploadSkattemeldingAttachment,
     type Company,
@@ -628,15 +628,14 @@ import '../styles/skattemelding.css';
     type SkattemeldingFiling,
     type SkattemeldingFinding,
     type SkattemeldingInnsendingstype,
-    type SkattemeldingTemporaryDifference,
     type SkattemeldingValidationJob,
     type SkattemeldingYear,
   } from '../lib/api';
+  import { isZeroDecimal } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { createRequestSequence, createVisibilityPollController } from '../lib/async_guards';
-  import { el, setStatus, show } from '../lib/dom';
+  import { createRequestSequence, refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../lib/async_guards';
+  import { el, setStatus, show, tableCell as cell, triggerBlobDownload } from '../lib/dom';
   import { t } from '../lib/i18n';
-  import { parseNorwegianAmount } from '../lib/number_parse';
   import {
     forgetErrand,
     needsGovernmentLogin,
@@ -651,21 +650,31 @@ import '../styles/skattemelding.css';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { ASSET_KIND_LABELS, formatByteSize } from '../lib/verdipapirer';
   import {
+    appendSkattemeldingTempDiffRow,
     autoPreValidateAnswer,
     canValidateWithoutIdPorten,
     checkableFrom,
+    createSkattemeldingAsyncJobPoller,
     fixLink,
+    formatSkattemeldingErrorText,
+    formatWholeKronerLabel,
     INNSENDINGSTYPE_LABELS,
     isFiled,
+    isTerminalSkattemeldingPollError,
     needsPersonalHandoff,
     nextStep,
     parseKommunenummer,
     parseOwnerShare,
+    parseResumedEnkErrand,
+    parseSkattemeldingDecimalInput,
     payoutKroner,
     payoutSuggestion,
-    postGroups,
+    pickJumpYear,
+    renderSkattemeldingDefinitionList as renderDefinitionList,
+    renderSkattemeldingPosts as renderPosts,
     sendable,
     skattemeldingAnswerToAutoPoll,
+    skattemeldingDocumentFilename,
     splitAvvik,
     STATUS_LABELS,
     STATUS_TONES,
@@ -694,6 +703,7 @@ import '../styles/skattemelding.css';
   let view: SkattemeldingYear | null = null;
   let renderedFormYear: number | null = null;
   let checkInFlight = false;
+  let submitInFlight = false;
   let checkRequestSeq = 0;
   const attemptedAutoPreValidate = new Set<string>();
   const answerPoller = createStatusPoller();
@@ -711,7 +721,65 @@ import '../styles/skattemelding.css';
   };
 
   // Spurt der det brukes, aldri tatt vare på: selskapet på skjermen kan endre seg.
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
+  const hasLoadedCurrentYear = (): boolean => view !== null && view.year === year;
+
+  function syncYearNavButtons(): void {
+    const prev = el<HTMLButtonElement>('#year-prev');
+    const next = el<HTMLButtonElement>('#year-next');
+    if (submitInFlight) {
+      prev.disabled = true;
+      next.disabled = true;
+      return;
+    }
+    if (view !== null) {
+      prev.disabled = !view.supported_years.includes(view.year - 1);
+      next.disabled = !view.supported_years.includes(view.year + 1);
+      return;
+    }
+    const active = year ?? defaultDisplayYear();
+    const minYear = Math.min(2020, ...companyYears);
+    const maxYear = Math.max(new Date().getFullYear(), ...companyYears);
+    prev.disabled = active <= minYear;
+    next.disabled = active >= maxYear;
+  }
+
+  function clearStaleReviewState(): void {
+    confirmBox.checked = false;
+    submitButton.disabled = true;
+    delete submitButton.dataset.filing;
+    delete submitButton.dataset.figure;
+    show(el('#review'), false);
+    show(el('#enk-handoff'), false);
+    show(el('#changed'), false);
+  }
+
+  async function runDocumentDownload(
+    filing: SkattemeldingFiling,
+    type: string,
+    storedFilename: string | null,
+    button: HTMLButtonElement,
+  ): Promise<void> {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    setStatus(actionStatus, '');
+    try {
+      const blob = await downloadSkattemeldingDocument(company.id, filing.id, type);
+      const filename = skattemeldingDocumentFilename(company, filing, type, storedFilename);
+      triggerBlobDownload(blob, filename, 4000);
+    } catch (error: unknown) {
+      setStatus(
+        actionStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Klarte ikke å laste ned dokumentet.', 'Could not download the document.'),
+      );
+    } finally {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
 
   const DOCUMENTS: [string, string][] = [
     ['naeringsspesifikasjon', 'Næringsspesifikasjonen (XML)'],
@@ -719,23 +787,12 @@ import '../styles/skattemelding.css';
     ['validering', 'Kontrollresultatet'],
   ];
 
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className !== undefined) td.className = className;
-    td.textContent = text;
-    return td;
-  }
-
   function badge(text: string, tone?: string): HTMLSpanElement {
     const span = document.createElement('span');
     span.className = 'badge';
     span.textContent = text;
     if (tone !== undefined) span.dataset.tone = tone;
     return span;
-  }
-
-  function wholeKroner(amount: number): string {
-    return kroner(String(amount)).replace(/,00(?=\s)/, '');
   }
 
   function dateTime(value: string): string {
@@ -831,15 +888,7 @@ import '../styles/skattemelding.css';
         ['Skattefri realisasjonsgevinst', kroner(fm.exempt_realized_gain)],
         ['Ikke-fradragsberettiget realisasjonstap', kroner(fm.non_deductible_realized_loss)],
       ];
-      el('#fritaksmetoden-totals').replaceChildren(
-        ...fmRows.flatMap(([label, value]) => {
-          const dt = document.createElement('dt');
-          dt.textContent = label;
-          const dd = document.createElement('dd');
-          dd.textContent = value;
-          return [dt, dd];
-        }),
-      );
+      renderDefinitionList(el('#fritaksmetoden-totals'), fmRows);
     }
 
     const valuations = current.formue_valuations ?? [];
@@ -864,7 +913,7 @@ import '../styles/skattemelding.css';
     el('#tillegg').textContent = kroner(current.tillegg);
     el('#fradrag').textContent = kroner(current.fradrag);
     const tdChange = current.midlertidig_forskjell_endring ?? '0.00';
-    const hasTdChange = tdChange !== '0.00' && tdChange !== '0';
+    const hasTdChange = !isZeroDecimal(tdChange);
     show(el('#temp-diff-total-dt'), hasTdChange);
     show(el('#temp-diff-total'), hasTdChange);
     el('#temp-diff-total').textContent = kroner(tdChange);
@@ -873,15 +922,15 @@ import '../styles/skattemelding.css';
       !isEnk &&
       current.fremfoert_underskudd !== null &&
       current.fremfoert_underskudd !== undefined &&
-      current.fremfoert_underskudd !== '0.00';
+      !isZeroDecimal(current.fremfoert_underskudd);
     show(el('#loss-carry-dt'), hasLoss);
     show(el('#loss-carry'), hasLoss);
     if (hasLoss && current.fremfoert_underskudd) {
       el('#loss-carry').textContent = kroner(current.fremfoert_underskudd);
     }
-    el('#formue-rabatt').textContent = wholeKroner(current.formue.with_discount);
-    el('#formue-annet').textContent = wholeKroner(current.formue.without_discount);
-    el('#formue-gjeld').textContent = wholeKroner(current.formue.debt);
+    el('#formue-rabatt').textContent = formatWholeKronerLabel(current.formue.with_discount);
+    el('#formue-annet').textContent = formatWholeKronerLabel(current.formue.without_discount);
+    el('#formue-gjeld').textContent = formatWholeKronerLabel(current.formue.debt);
 
     const pi = current.personinntekt ?? null;
     show(el('#personinntekt-card'), isEnk && pi !== null);
@@ -889,13 +938,13 @@ import '../styles/skattemelding.css';
       const piRows: [string, string, boolean?][] = [
         ['Skattemessig resultat', kroner(current.skattemessig_resultat)],
       ];
-      if (pi.kapitalinntekt !== '0.00') {
+      if (!isZeroDecimal(pi.kapitalinntekt)) {
         piRows.push(['Kapitalinntekt trukket fra', `− ${kroner(pi.kapitalinntekt)}`]);
       }
-      if (pi.kapitalkostnad !== '0.00') {
+      if (!isZeroDecimal(pi.kapitalkostnad)) {
         piRows.push(['Kapitalkostnad lagt til', `+ ${kroner(pi.kapitalkostnad)}`]);
       }
-      if (pi.rentekostnad_foretaksgjeld !== '0.00') {
+      if (!isZeroDecimal(pi.rentekostnad_foretaksgjeld)) {
         piRows.push(['Rentekostnad på foretaksgjeld', `− ${kroner(pi.rentekostnad_foretaksgjeld)}`]);
       }
       piRows.push(
@@ -907,16 +956,7 @@ import '../styles/skattemelding.css';
         ],
         ['Beregnet personinntekt', kroner(pi.beregnet_personinntekt), true],
       );
-      el('#personinntekt-totals').replaceChildren(
-        ...piRows.flatMap(([label, value, grand]) => {
-          const dt = document.createElement('dt');
-          dt.textContent = label;
-          const dd = document.createElement('dd');
-          dd.textContent = value;
-          if (grand) dd.className = 'grand';
-          return [dt, dd];
-        }),
-      );
+      renderDefinitionList(el('#personinntekt-totals'), piRows);
       const tbody = el<HTMLTableSectionElement>('#skjerming-rows');
       tbody.replaceChildren(
         ...pi.skjermingsgrunnlag.map((line) => {
@@ -957,127 +997,14 @@ import '../styles/skattemelding.css';
             : 'Vilkår ikke krysset av',
         ],
       ];
-      if (farmCard.jordbruksfradrag_vilkaar_oppfylt && farmCard.ektefelle_andel_prosent !== '0.00') {
+      if (farmCard.jordbruksfradrag_vilkaar_oppfylt && !isZeroDecimal(farmCard.ektefelle_andel_prosent)) {
         farmRows.push([
           `Fordeling (ektefelle ${formatDecimalInput(farmCard.ektefelle_andel_prosent)} %)`,
           `Innehaver ${kroner(farmCard.jordbruksfradrag_innehaver)}, ektefelle ${kroner(farmCard.jordbruksfradrag_ektefelle)}`,
         ]);
       }
-      el('#landbruk-skattekort-totals').replaceChildren(
-        ...farmRows.flatMap(([label, value]) => {
-          const dt = document.createElement('dt');
-          dt.textContent = label;
-          const dd = document.createElement('dd');
-          dd.textContent = value;
-          return [dt, dd];
-        }),
-      );
+      renderDefinitionList(el('#landbruk-skattekort-totals'), farmRows);
     }
-  }
-
-  function renderPosts(current: SkattemeldingYear): void {
-    const body = el<HTMLTableSectionElement>('#posts');
-    body.replaceChildren();
-    let side: boolean | null = null;
-    for (const group of postGroups(current.posts)) {
-      if (group.result !== side) {
-        side = group.result;
-        const row = document.createElement('tr');
-        row.className = 'group side';
-        const th = document.createElement('th');
-        th.colSpan = 3;
-        th.textContent = group.result ? 'Resultatregnskap' : 'Balanse';
-        row.append(th);
-        body.append(row);
-      }
-      const heading = document.createElement('tr');
-      heading.className = 'group';
-      const th = document.createElement('th');
-      th.colSpan = 3;
-      th.textContent = group.title;
-      heading.append(th);
-      body.append(heading);
-      for (const post of group.posts) {
-        const tr = document.createElement('tr');
-        const name = cell(post.name);
-        if (post.subtracted) {
-          const note = document.createElement('span');
-          note.className = 'muted';
-          note.textContent = ' (trekkes fra)';
-          name.append(note);
-        }
-        const accounts = document.createElement('span');
-        accounts.className = 'accounts';
-        accounts.textContent = `${post.accounts.length === 1 ? 'Konto' : 'Kontoer'} ${post.accounts.join(', ')}`;
-        name.append(accounts);
-        tr.append(cell(post.code), name, cell(kroner(post.amount), 'num'));
-        body.append(tr);
-      }
-    }
-    show(el('#posts-empty'), current.posts.length === 0);
-
-    const saldi = el<HTMLTableSectionElement>('#saldi');
-    saldi.replaceChildren(
-      ...current.saldi.map((saldo) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(saldo.label),
-          cell(kroner(saldo.basis), 'num'),
-          cell(kroner(saldo.depreciation), 'num'),
-          cell(`${formatDecimalInput(saldo.rate_percent)} %`, 'num'),
-          cell(kroner(saldo.closing), 'num'),
-        );
-        return tr;
-      }),
-    );
-    show(el('#saldi-block'), current.saldi.length > 0);
-
-    const linear = current.linear_assets ?? [];
-    el<HTMLTableSectionElement>('#linear-assets').replaceChildren(
-      ...linear.map((asset) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(asset.label),
-          cell(kroner(asset.cost), 'num'),
-          cell(kroner(asset.basis), 'num'),
-          cell(kroner(asset.depreciation), 'num'),
-          cell(kroner(asset.closing), 'num'),
-        );
-        return tr;
-      }),
-    );
-    show(el('#linear-assets-block'), linear.length > 0);
-
-    const nonDep = current.non_depreciable_assets ?? [];
-    el<HTMLTableSectionElement>('#non-depreciable-assets').replaceChildren(
-      ...nonDep.map((asset) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(asset.label),
-          cell(kroner(asset.opening), 'num'),
-          cell(kroner(asset.additions), 'num'),
-          cell(kroner(asset.closing), 'num'),
-        );
-        return tr;
-      }),
-    );
-    show(el('#non-depreciable-block'), nonDep.length > 0);
-
-    const equity = el('#equity');
-    const rows: [string, string][] = [['Inngående egenkapital', kroner(current.equity_opening)]];
-    for (const change of current.equity_changes) {
-      rows.push([`${change.name}`, `${change.adds ? '+' : '−'} ${kroner(change.amount)}`]);
-    }
-    rows.push(['Utgående egenkapital', kroner(current.equity_closing)]);
-    equity.replaceChildren(
-      ...rows.flatMap(([label, value]) => {
-        const dt = document.createElement('dt');
-        dt.textContent = label;
-        const dd = document.createElement('dd');
-        dd.textContent = value;
-        return [dt, dd];
-      }),
-    );
   }
 
   // --- Kontroll og innsending ------------------------------------------------------
@@ -1096,35 +1023,39 @@ import '../styles/skattemelding.css';
   }
 
   function startAnswerPolling(filing: SkattemeldingFiling, initialDelayMs = 3500): void {
+    const targetYear = filing.year;
     autoPolledFilingIds.add(filing.id);
     answerPollStatus.textContent = 'Henter svar fra Skatteetaten …';
     show(answerPollStatus, true);
     answerPoller.start({
       poll: () => fetchSkattemeldingAnswer(company.id, filing.id),
       isDone: (updated) => updated.status !== 'sendt',
+      isTerminalError: isTerminalSkattemeldingPollError,
       initialDelayMs,
       intervalMs: 3500,
       maxAttempts: 9,
       onDone: async (updated) => {
+        if (year !== targetYear) return;
         answerPollStatus.textContent = '';
         show(answerPollStatus, false);
-        await refresh({ skipAutoPoll: true, skipAutoPreValidate: true });
-        setStatus(
+        await refreshAfterWrite(
+          () => refresh({ skipAutoPoll: true, skipAutoPreValidate: true }),
           actionStatus,
           updated.status === 'mottatt'
             ? 'Svaret fra Skatteetaten er lagret.'
             : updated.status === 'hos_revisor'
               ? 'Skattemeldingen venter nå på at revisoren bekrefter den i Skatteetatens løsning.'
               : 'Status for skattemeldingen er oppdatert.',
-          'ok',
         );
       },
       onTimeout: () => {
+        if (year !== targetYear) return;
         answerPollStatus.textContent =
           'Skatteetaten har ikke svart ennå. Bruk «Hent svar fra Skatteetaten» igjen om litt.';
         show(answerPollStatus, true);
       },
       onError: () => {
+        if (year !== targetYear) return;
         answerPollStatus.textContent = '';
         show(answerPollStatus, false);
       },
@@ -1157,6 +1088,12 @@ import '../styles/skattemelding.css';
         'input[name="ytelser"], input[name="revisor"]',
       )) {
         radio.checked = false;
+      }
+      el<HTMLInputElement>('input[name="innsendingstype"][value="ikkeKomplett"]').checked = true;
+      for (const id of ['#enk-beskrivelse', '#enk-kommune', '#enk-maaneder', '#enk-andel', '#payout']) {
+        const input = el<HTMLInputElement>(id);
+        input.value = '';
+        delete input.dataset.suggested;
       }
       renderedFormYear = current.year;
     }
@@ -1376,15 +1313,24 @@ import '../styles/skattemelding.css';
       const links = document.createElement('div');
       links.className = 'filing-links';
       if (!(current.er_enk && !mayWrite())) {
-        for (const [type, text] of DOCUMENTS) {
-          const a = link(skattemeldingDocumentUrl(company.id, filing.id, type), text);
-          a.className = 'btn-link';
-          links.append(a);
-        }
+        const addDocBtn = (type: string, label: string, storedFilename: string | null, rawName = false): void => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-link';
+          if (rawName) btn.setAttribute('data-no-translate', '');
+          btn.textContent = label;
+          btn.addEventListener('click', () => void runDocumentDownload(filing, type, storedFilename, btn));
+          links.append(btn);
+        };
+        for (const [type, text] of DOCUMENTS) addDocBtn(type, text, null);
         for (const stored of filing.documents) {
-          const a = link(skattemeldingDocumentUrl(company.id, filing.id, stored.data_type), stored.data_type === 'tilbakemelding' ? 'Svaret fra Skatteetaten' : stored.filename);
-          a.className = 'btn-link';
-          links.append(a);
+          const isFeedback = stored.data_type === 'tilbakemelding';
+          addDocBtn(
+            stored.data_type,
+            isFeedback ? 'Svaret fra Skatteetaten' : stored.filename,
+            stored.filename,
+            !isFeedback,
+          );
         }
       }
       const safeViewerUrl = safeExternalHttpsUrl(filing.viewer_url);
@@ -1421,11 +1367,15 @@ import '../styles/skattemelding.css';
     const items = current.attachments ?? [];
     const list = el<HTMLUListElement>('#vedlegg-list');
     const writable = mayWrite();
+    const targetYear = current.year;
     list.replaceChildren(
       ...items.map((att) => {
         const li = document.createElement('li');
         const info = document.createElement('span');
-        info.textContent = `${att.filename} (${formatByteSize(att.byte_size)})`;
+        const nameSpan = document.createElement('span');
+        nameSpan.setAttribute('data-no-translate', '');
+        nameSpan.textContent = att.filename;
+        info.append(nameSpan, document.createTextNode(` (${formatByteSize(att.byte_size)})`));
         li.append(info);
         if (writable) {
           const del = document.createElement('button');
@@ -1433,17 +1383,16 @@ import '../styles/skattemelding.css';
           del.className = 'btn-link';
           del.textContent = 'Fjern';
           del.addEventListener('click', () => {
+            if (!hasLoadedCurrentYear() || !mayWrite() || del.disabled) return;
             del.disabled = true;
-            void deleteSkattemeldingAttachment(company.id, current.year, att.id)
-              .then(async () => {
-                setStatus(el<HTMLParagraphElement>('#vedlegg-status'), 'Vedlegget er fjernet.', 'ok');
-                await refresh();
+            void deleteSkattemeldingAttachment(company.id, targetYear, att.id)
+              .then(() => {
+                if (year !== targetYear) return;
+                return refreshAfterWrite(() => refresh(), el<HTMLParagraphElement>('#vedlegg-status'), 'Vedlegget er fjernet.');
               })
               .catch((error: unknown) => {
-                setStatus(
-                  el<HTMLParagraphElement>('#vedlegg-status'),
-                  error instanceof ApiError ? error.message : 'Klarte ikke å fjerne vedlegget.',
-                );
+                if (year !== targetYear) return;
+                setStatus(el<HTMLParagraphElement>('#vedlegg-status'), error instanceof ApiError ? error.message : 'Klarte ikke å fjerne vedlegget.');
                 del.disabled = false;
               });
           });
@@ -1457,59 +1406,45 @@ import '../styles/skattemelding.css';
     show(el('#vedlegg-form'), writable);
   }
 
-  let activeAsyncJob: { year: number; jobId: string } | null = null;
-  const asyncPoller = createVisibilityPollController({
-    baseIntervalMs: 3000,
-    maxIntervalMs: 30_000,
-    maxConsecutiveErrors: 5,
-    hasWork: () => activeAsyncJob !== null,
-    poll: () => pollActiveJob(),
-    onStopped: () => setStatus(actionStatus, t('Automatisk statussjekk stoppet etter gjentatte feil. Trykk «Sjekk status nå» for å prøve igjen.', 'Automatic status checks paused after repeated errors. Click "Check status now" to retry.')),
-  });
-  window.addEventListener('pagehide', () => asyncPoller.destroy());
-  const clearAsyncPoll = (): void => asyncPoller.stop();
-
-  async function pollActiveJob(): Promise<void> {
-    if (activeAsyncJob === null || !mayWrite()) return;
-    const { year: jobYear, jobId } = activeAsyncJob;
-    const pollBtn = el<HTMLButtonElement>('#async-job-poll');
-    pollBtn.disabled = true;
-    try {
-      const status = await pollSkattemeldingValidationJob(company.id, jobYear, jobId);
-      if (status.status === 'completed') {
-        activeAsyncJob = null;
-        clearAsyncPoll();
-        show(el('#async-job-box'), false);
-        setStatus(actionStatus, '');
-        await refresh({ skipAutoPoll: true, skipAutoPreValidate: true });
-        el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        return;
-      }
-      if (status.status === 'failed') {
-        activeAsyncJob = null;
-        clearAsyncPoll();
-        show(el('#async-job-box'), false);
-        setStatus(actionStatus, status.error ?? 'Asynkron kontroll hos Skatteetaten feilet.');
-        return;
-      }
+  const asyncPoller = createSkattemeldingAsyncJobPoller({
+    mayWrite,
+    getCompanyId: () => company.id,
+    getActiveYear: () => year,
+    pollJob: pollSkattemeldingValidationJob,
+    onBusyChange: (busy) => {
+      el<HTMLButtonElement>('#async-job-poll').disabled = busy;
+    },
+    onRunning: (status) => {
       el('#async-job-text').textContent =
         `Skatteetaten kontrollerer den store skattemeldingen asynkront (jobb ${status.job_id}, status: ${status.status}). ` +
         'Siden oppdaterer seg automatisk når svaret er klart.';
-    } catch (error: unknown) {
+    },
+    onCompleted: async () => {
+      show(el('#async-job-box'), false);
+      setStatus(actionStatus, '');
+      const ok = await refreshSafely(() => refresh({ skipAutoPoll: true, skipAutoPreValidate: true }));
+      if (!ok) setStatus(actionStatus, refreshFailedNotice(t('Kontrollen er ferdig.', 'Validation complete.')), 'ok');
+      el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    },
+    onFailed: (message) => {
+      show(el('#async-job-box'), false);
+      setStatus(actionStatus, message);
+    },
+    onError: (error) => {
       setStatus(actionStatus, error instanceof ApiError ? error.message : 'Klarte ikke å sjekke status for kontrolljobben.');
-      throw error;
-    } finally {
-      pollBtn.disabled = false;
-    }
-  }
+    },
+    onStopped: (message) => {
+      setStatus(actionStatus, message);
+    },
+  });
+  const clearAsyncPoll = (): void => asyncPoller.stop();
 
   function startAsyncJobPolling(job: SkattemeldingValidationJob): void {
-    activeAsyncJob = { year: job.year, jobId: job.job_id };
     el('#async-job-text').textContent =
       `Skattemeldingen er større enn grenseverdien for synkron kontroll (${formatByteSize(job.payload_bytes)}) ` +
       `og kontrolleres asynkront hos Skatteetaten (jobb ${job.job_id}). Vi sjekker status automatisk.`;
     show(el('#async-job-box'), true);
-    asyncPoller.schedule();
+    asyncPoller.start(job);
   }
 
   el('#async-job-poll').addEventListener('click', () => {
@@ -1518,7 +1453,8 @@ import '../styles/skattemelding.css';
 
   el<HTMLFormElement>('#vedlegg-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (view === null) return;
+    const uploadBtn = el<HTMLButtonElement>('#vedlegg-upload');
+    if (!hasLoadedCurrentYear() || !mayWrite() || uploadBtn.disabled) return;
     const fileInput = el<HTMLInputElement>('#vedlegg-file');
     const file = fileInput.files?.[0];
     const statusEl = el<HTMLParagraphElement>('#vedlegg-status');
@@ -1526,16 +1462,17 @@ import '../styles/skattemelding.css';
       setStatus(statusEl, 'Velg en PDF-fil først.');
       return;
     }
-    const uploadBtn = el<HTMLButtonElement>('#vedlegg-upload');
+    const targetYear = view!.year;
     uploadBtn.disabled = true;
     setStatus(statusEl, 'Laster opp vedlegg …', 'ok');
-    void uploadSkattemeldingAttachment(company.id, view.year, file)
-      .then(async (saved) => {
+    void uploadSkattemeldingAttachment(company.id, targetYear, file)
+      .then((saved) => {
+        if (year !== targetYear) return;
         fileInput.value = '';
-        setStatus(statusEl, `Vedlegget «${saved.filename}» er lagt ved for ${saved.year}.`, 'ok');
-        await refresh();
+        return refreshAfterWrite(() => refresh(), statusEl, `Vedlegget «${saved.filename}» er lagt ved for ${saved.year}.`);
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         setStatus(
           statusEl,
           error instanceof ApiError ? error.message : 'Klarte ikke å laste opp PDF-vedlegget.',
@@ -1550,28 +1487,12 @@ import '../styles/skattemelding.css';
     return new Date().getFullYear() - 1;
   }
 
-  function formatErrorText(message: string): string {
-    const trimmed = message.trim();
-    return trimmed ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : message;
-  }
-
-  function pickJumpYear(missingYear: number): number | null {
-    const later = companyYears.find((y) => y > missingYear);
-    if (later !== undefined) return later;
-    const earlier = [...companyYears].reverse().find((y) => y < missingYear);
-    if (earlier !== undefined) return earlier;
-    if (missingYear < new Date().getFullYear()) return missingYear + 1;
-    return null;
-  }
-
   function renderMissingYear(missingYear: number): void {
     view = null;
     year = missingYear;
+    clearStaleReviewState();
     el('#year').textContent = String(missingYear);
-    const minYear = Math.min(2020, ...companyYears);
-    const maxYear = Math.max(new Date().getFullYear(), ...companyYears);
-    el<HTMLButtonElement>('#year-prev').disabled = missingYear <= minYear;
-    el<HTMLButtonElement>('#year-next').disabled = missingYear >= maxYear;
+    syncYearNavButtons();
 
     show(el('#content'), false);
     setStatus(pageStatus, '');
@@ -1581,7 +1502,7 @@ import '../styles/skattemelding.css';
       'Velg et annet inntektsår for å se skattemeldingen.';
 
     const jumpBtn = el<HTMLButtonElement>('#missing-year-jump');
-    const targetYear = pickJumpYear(missingYear);
+    const targetYear = pickJumpYear(missingYear, companyYears);
     if (targetYear !== null) {
       jumpBtn.dataset.targetYear = String(targetYear);
       jumpBtn.textContent =
@@ -1601,8 +1522,7 @@ import '../styles/skattemelding.css';
     view = current;
     year = current.year;
     el('#year').textContent = String(current.year);
-    el<HTMLButtonElement>('#year-prev').disabled = !current.supported_years.includes(current.year - 1);
-    el<HTMLButtonElement>('#year-next').disabled = !current.supported_years.includes(current.year + 1);
+    syncYearNavButtons();
     setStatus(pageStatus, '');
     show(el('#missing-year'), false);
     show(el('#content'), true);
@@ -1626,71 +1546,6 @@ import '../styles/skattemelding.css';
     }
   }
 
-  function appendTempDiffRow(
-    current: SkattemeldingYear,
-    item?: Partial<SkattemeldingTemporaryDifference>,
-  ): void {
-    const tbody = el<HTMLTableSectionElement>('#temp-diffs-rows');
-    const options = current.midlertidig_forskjellstyper ?? [];
-    const writable = mayWrite();
-    const tr = document.createElement('tr');
-
-    const typeTd = document.createElement('td');
-    const sel = document.createElement('select');
-    sel.className = 'td-type';
-    sel.disabled = !writable;
-    for (const opt of options) {
-      const o = document.createElement('option');
-      o.value = opt.code;
-      o.textContent = opt.name;
-      sel.append(o);
-    }
-    if (item?.type) sel.value = item.type;
-    typeTd.append(sel);
-    tr.append(typeTd);
-
-    const fields: [string, string | null | undefined][] = [
-      ['regnskapsmessig_forrige', item?.regnskapsmessig_forrige],
-      ['skattemessig_forrige', item?.skattemessig_forrige],
-      ['regnskapsmessig', item?.regnskapsmessig],
-      ['skattemessig', item?.skattemessig],
-    ];
-    for (const [name, val] of fields) {
-      const td = document.createElement('td');
-      td.className = 'num';
-      const inp = document.createElement('input');
-      inp.type = 'text';
-      inp.inputMode = 'decimal';
-      inp.className = 'td-num';
-      inp.dataset.field = name;
-      inp.disabled = !writable;
-      inp.value = val !== null && val !== undefined ? val.replace('.', ',') : '';
-      td.append(inp);
-      tr.append(td);
-    }
-
-    tr.append(cell(item?.endring !== undefined ? kroner(item.endring) : '0,00', 'num'));
-
-    const actTd = document.createElement('td');
-    if (writable) {
-      const rm = document.createElement('button');
-      rm.type = 'button';
-      rm.className = 'btn btn-ghost btn-small';
-      rm.textContent = 'Fjern';
-      rm.addEventListener('click', () => {
-        tr.remove();
-        const hasRows = tbody.children.length > 0;
-        show(el('#temp-diffs-table-wrap'), hasRows);
-        show(el('#temp-diffs-empty'), !hasRows);
-      });
-      actTd.append(rm);
-    }
-    tr.append(actTd);
-    tbody.append(tr);
-    show(el('#temp-diffs-table-wrap'), true);
-    show(el('#temp-diffs-empty'), false);
-  }
-
   function renderPriorValues(current: SkattemeldingYear): void {
     const writable = mayWrite();
     const isEnk = current.er_enk === true;
@@ -1707,14 +1562,14 @@ import '../styles/skattemelding.css';
     lossInput.disabled = !writable;
     lossInput.value =
       current.fremfoert_underskudd !== null && current.fremfoert_underskudd !== undefined
-        ? current.fremfoert_underskudd.replace('.', ',')
+        ? formatDecimalInput(current.fremfoert_underskudd)
         : '';
     const eqInput = el<HTMLInputElement>('#prior-equity');
     eqInput.disabled = !writable;
     eqInput.value =
       current.inngaaende_egenkapital_overstyring !== null &&
       current.inngaaende_egenkapital_overstyring !== undefined
-        ? current.inngaaende_egenkapital_overstyring.replace('.', ',')
+        ? formatDecimalInput(current.inngaaende_egenkapital_overstyring)
         : '';
 
     show(el('#temp-diffs-block'), isFull);
@@ -1722,15 +1577,10 @@ import '../styles/skattemelding.css';
     const tbody = el<HTMLTableSectionElement>('#temp-diffs-rows');
     tbody.replaceChildren();
     const rows = current.midlertidige_forskjeller ?? [];
-    for (const row of rows) appendTempDiffRow(current, row);
+    for (const row of rows) appendSkattemeldingTempDiffRow(current, writable, row);
     show(el('#temp-diffs-table-wrap'), rows.length > 0);
     show(el('#temp-diffs-empty'), rows.length === 0);
     show(el('#prior-save-actions'), writable);
-  }
-
-  function parseDecimalInput(raw: string): string | null | undefined {
-    if (!raw.trim()) return null;
-    return parseNorwegianAmount(raw, { decimals: 2 }) ?? undefined;
   }
 
   el('#toggle-skatt-import').addEventListener('click', () => {
@@ -1746,22 +1596,25 @@ import '../styles/skattemelding.css';
   });
 
   el('#add-temp-diff').addEventListener('click', () => {
-    if (view !== null) appendTempDiffRow(view);
+    if (view !== null && mayWrite()) appendSkattemeldingTempDiffRow(view, true);
   });
 
   skattImportForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (view === null) return;
+    const submitBtn = el<HTMLButtonElement>('#skatt-import-submit');
+    if (!hasLoadedCurrentYear() || !mayWrite() || submitBtn.disabled) return;
     const files = Array.from(skattImportFiles.files ?? []);
     if (files.length === 0) {
       setStatus(priorStatus, 'Velg minst en XML- eller ZIP-fil først.');
       return;
     }
-    const submitBtn = el<HTMLButtonElement>('#skatt-import-submit');
+    const targetYear = view!.year;
     submitBtn.disabled = true;
     setStatus(priorStatus, 'Importerer fjorårets skattemelding og næringsspesifikasjon …', 'ok');
-    void importSkattemeldingPriorFiles(company.id, view.year, files)
+    void importSkattemeldingPriorFiles(company.id, targetYear, files)
       .then((res) => {
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         show(skattImportForm, false);
         skattImportFiles.value = '';
         render(res.overview);
@@ -1769,6 +1622,7 @@ import '../styles/skattemelding.css';
         setStatus(priorStatus, `Fjorårsverdier importert.${noteText}`, 'ok');
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         setStatus(
           priorStatus,
           error instanceof ApiError
@@ -1782,22 +1636,25 @@ import '../styles/skattemelding.css';
   });
 
   function runFetchPrior(targetYear: number, resumed = false): void {
-    if (view === null) return;
-    const canSys = canValidateWithoutIdPorten(view);
+    const btn = el<HTMLButtonElement>('#fetch-skatt-prior-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || btn.disabled) return;
+    const canSys = canValidateWithoutIdPorten(view!);
     if (!canSys && !government.logged_in && !resumed) {
       loginThen('hent-fjoraret', { year: targetYear }, targetYear);
       return;
     }
-    const btn = el<HTMLButtonElement>('#fetch-skatt-prior-btn');
     btn.disabled = true;
     setStatus(priorStatus, `Henter fjorårets skattemelding (${targetYear - 1}) fra Skatteetaten …`, 'ok');
     void fetchSkattemeldingPriorFromSkatteetaten(company.id, targetYear)
       .then((res) => {
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         render(res.overview);
         const noteText = res.notes.length > 0 ? ` ${res.notes.join(' ')}` : '';
         setStatus(priorStatus, `Hentet fjorårets verdier fra Skatteetaten.${noteText}`, 'ok');
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         if (needsGovernmentLogin(error) && !resumed) {
           loginThen('hent-fjoraret', { year: targetYear }, targetYear);
           return;
@@ -1821,16 +1678,18 @@ import '../styles/skattemelding.css';
 
   priorValuesForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (view === null || !mayWrite()) return;
-    const isEnk = view.er_enk === true;
+    const saveBtn = el<HTMLButtonElement>('#prior-save-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || saveBtn.disabled) return;
+    const targetYear = view!.year;
+    const isEnk = view!.er_enk === true;
     const rawLoss = el<HTMLInputElement>('#prior-loss').value;
     const rawEq = el<HTMLInputElement>('#prior-equity').value;
-    const parsedLoss = !isEnk ? parseDecimalInput(rawLoss) : null;
+    const parsedLoss = !isEnk ? parseSkattemeldingDecimalInput(rawLoss) : null;
     if (!isEnk && parsedLoss === undefined) {
       setStatus(priorStatus, 'Ugyldig beløp for fremførbart underskudd (bruk f.eks. 42500,00).');
       return;
     }
-    const parsedEq = parseDecimalInput(rawEq);
+    const parsedEq = parseSkattemeldingDecimalInput(rawEq);
     if (parsedEq === undefined) {
       setStatus(priorStatus, 'Ugyldig beløp for inngående egenkapital.');
       return;
@@ -1848,7 +1707,7 @@ import '../styles/skattemelding.css';
       if (!sel?.value) continue;
       const getVal = (field: string): string | null | undefined => {
         const inp = tr.querySelector<HTMLInputElement>(`input[data-field="${field}"]`);
-        return parseDecimalInput(inp?.value ?? '');
+        return parseSkattemeldingDecimalInput(inp?.value ?? '');
       };
       const rPrev = getVal('regnskapsmessig_forrige');
       const sPrev = getVal('skattemessig_forrige');
@@ -1872,22 +1731,24 @@ import '../styles/skattemelding.css';
       });
     }
 
-    const saveBtn = el<HTMLButtonElement>('#prior-save-btn');
     saveBtn.disabled = true;
     setStatus(priorStatus, 'Lagrer fjorårsverdier …', 'ok');
     void saveSkattemeldingPriorValues(company.id, {
-      aar: view.year,
+      aar: targetYear,
       ...(!isEnk ? { fremfoert_underskudd: parsedLoss } : {}),
       inngaaende_egenkapital_overstyring: parsedEq,
-      ...(view.regnskapsplikt === 'fullRegnskapsplikt'
+      ...(view!.regnskapsplikt === 'fullRegnskapsplikt'
         ? { midlertidige_forskjeller: tempRows }
         : {}),
     })
       .then((updated) => {
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         render(updated);
         setStatus(priorStatus, 'Fjorårsverdier og midlertidige forskjeller er lagret.', 'ok');
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         setStatus(
           priorStatus,
           error instanceof ApiError ? error.message : 'Klarte ikke å lagre fjorårsverdier.',
@@ -1928,33 +1789,89 @@ import '../styles/skattemelding.css';
     button: HTMLButtonElement | null,
     resumed = false,
   ): void {
+    if (!hasLoadedCurrentYear() || !mayWrite() || button?.disabled) return;
     stopAnswerPolling();
+    const targetYear = filing.year;
     if (!government.logged_in && !resumed) {
-      loginThen('tilbakemelding', { year: filing.year, filing: filing.id }, filing.year);
+      loginThen('tilbakemelding', { year: targetYear, filing: filing.id }, targetYear);
       return;
     }
     if (button !== null) button.disabled = true;
     setStatus(actionStatus, 'Henter svar fra Skatteetaten …', 'ok');
     void fetchSkattemeldingAnswer(company.id, filing.id)
       .then(async (updated) => {
-        await refresh({ skipAutoPoll: true, skipAutoPreValidate: true });
-        setStatus(
+        if (year !== targetYear) return;
+        const ok = await refreshAfterWrite(
+          () => refresh({ skipAutoPoll: true, skipAutoPreValidate: true }),
           actionStatus,
           updated.status === 'mottatt'
             ? 'Svaret fra Skatteetaten er lagret.'
             : updated.status === 'hos_revisor'
               ? 'Skattemeldingen venter fortsatt på at revisoren bekrefter den.'
               : 'Skatteetaten har ikke svart ennå. Prøv igjen senere.',
-          'ok',
         );
+        if (button !== null && (!ok || updated.status !== 'mottatt')) button.disabled = false;
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         if (needsGovernmentLogin(error) && !resumed) {
-          loginThen('tilbakemelding', { year: filing.year, filing: filing.id }, filing.year);
+          loginThen('tilbakemelding', { year: targetYear, filing: filing.id }, targetYear);
           return;
         }
         setStatus(actionStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet svaret.');
         if (button !== null) button.disabled = false;
+      });
+  }
+
+  function executeValidationCheck(opts: {
+    targetYear: number;
+    background: boolean;
+    resumed: boolean;
+    progressMessage: string;
+    errandData: Errand['data'];
+    run: () => ReturnType<typeof checkSkattemelding>;
+  }): void {
+    const reqId = ++checkRequestSeq;
+    checkInFlight = true;
+    checkButton.disabled = true;
+    submitButton.disabled = true;
+    if (opts.background) {
+      setStatus(actionStatus, '');
+      show(autoValidateBox, true);
+    } else {
+      show(autoValidateBox, false);
+      setStatus(actionStatus, opts.progressMessage, 'ok');
+    }
+    void opts
+      .run()
+      .then(async (result) => {
+        if (reqId !== checkRequestSeq || view?.year !== opts.targetYear) return;
+        show(autoValidateBox, false);
+        setStatus(actionStatus, '');
+        if (isSkattemeldingValidationJob(result)) {
+          startAsyncJobPolling(result);
+          return;
+        }
+        const ok = await refreshSafely(() => refresh({ skipAutoPoll: true, skipAutoPreValidate: true }));
+        if (!ok) setStatus(actionStatus, refreshFailedNotice(t('Kontrollen er ferdig.', 'Validation complete.')), 'ok');
+        if (!opts.background) el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      })
+      .catch((error: unknown) => {
+        if (reqId !== checkRequestSeq) return;
+        show(autoValidateBox, false);
+        if (!opts.background && needsGovernmentLogin(error) && !opts.resumed) {
+          loginThen('kontroll', opts.errandData, opts.targetYear);
+          return;
+        }
+        setStatus(actionStatus, error instanceof ApiError ? error.message : 'Kontrollen feilet.');
+      })
+      .finally(() => {
+        if (reqId === checkRequestSeq) {
+          checkInFlight = false;
+          checkButton.disabled = submitInFlight;
+          submitButton.disabled = submitInFlight || !confirmBox.checked;
+          show(autoValidateBox, false);
+        }
       });
   }
 
@@ -1964,80 +1881,30 @@ import '../styles/skattemelding.css';
     extra: FinalYearAnswers,
     options?: { background?: boolean; resumed?: boolean },
   ): void {
+    if (!mayWrite() || checkInFlight || submitInFlight) return;
     const background = options?.background === true;
     const resumed = options?.resumed === true;
-    const canSys = canValidateWithoutIdPorten(current);
-    if (!canSys && !government.logged_in && !resumed) {
-      if (background) return;
-      loginThen(
-        'kontroll',
-        {
-          kind: 'as',
-          year: current.year,
-          ytelser,
-          likvidasjonsvederlag: extra.likvidasjonsvederlag ?? null,
-          revisor: extra.revisor ?? null,
-        },
-        current.year,
-      );
+    const errandData: Errand['data'] = {
+      kind: 'as',
+      year: current.year,
+      ytelser,
+      likvidasjonsvederlag: extra.likvidasjonsvederlag ?? null,
+      revisor: extra.revisor ?? null,
+    };
+    if (!canValidateWithoutIdPorten(current) && !government.logged_in && !resumed) {
+      if (!background) loginThen('kontroll', errandData, current.year);
       return;
     }
-    const reqId = ++checkRequestSeq;
-    checkInFlight = true;
-    checkButton.disabled = true;
-    if (background) {
-      setStatus(actionStatus, '');
-      show(autoValidateBox, true);
-    } else {
-      show(autoValidateBox, false);
-      setStatus(
-        actionStatus,
-        current.forhaandsfastsetting
-          ? 'Ber Skatteetaten gjøre klar skattemeldingen og sender den til kontroll. Det kan ta et halvt minutt …'
-          : 'Henter skattemeldingen fra Skatteetaten og sender den til kontroll …',
-        'ok',
-      );
-    }
-    void checkSkattemelding(company.id, current.year, ytelser, extra)
-      .then(async (result) => {
-        if (reqId !== checkRequestSeq || view?.year !== current.year) return;
-        show(autoValidateBox, false);
-        setStatus(actionStatus, '');
-        if (isSkattemeldingValidationJob(result)) {
-          startAsyncJobPolling(result);
-          return;
-        }
-        await refresh({ skipAutoPoll: true, skipAutoPreValidate: true });
-        if (!background) {
-          el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      })
-      .catch((error: unknown) => {
-        if (reqId !== checkRequestSeq) return;
-        show(autoValidateBox, false);
-        if (!background && needsGovernmentLogin(error) && !resumed) {
-          loginThen(
-            'kontroll',
-            {
-              kind: 'as',
-              year: current.year,
-              ytelser,
-              likvidasjonsvederlag: extra.likvidasjonsvederlag ?? null,
-              revisor: extra.revisor ?? null,
-            },
-            current.year,
-          );
-          return;
-        }
-        setStatus(actionStatus, error instanceof ApiError ? error.message : 'Kontrollen feilet.');
-      })
-      .finally(() => {
-        if (reqId === checkRequestSeq) {
-          checkInFlight = false;
-          checkButton.disabled = false;
-          show(autoValidateBox, false);
-        }
-      });
+    executeValidationCheck({
+      targetYear: current.year,
+      background,
+      resumed,
+      errandData,
+      progressMessage: current.forhaandsfastsetting
+        ? 'Ber Skatteetaten gjøre klar skattemeldingen og sender den til kontroll. Det kan ta et halvt minutt …'
+        : 'Henter skattemeldingen fra Skatteetaten og sender den til kontroll …',
+      run: () => checkSkattemelding(company.id, current.year, ytelser, extra),
+    });
   }
 
   function runEnkCheck(
@@ -2045,75 +1912,35 @@ import '../styles/skattemelding.css';
     answers: EnkCheckAnswers,
     resumed = false,
   ): void {
+    if (!mayWrite() || checkInFlight || submitInFlight) return;
+    const errandData: Errand['data'] = {
+      kind: 'enk',
+      year: current.year,
+      naeringstype: answers.naeringstype,
+      innsendingstype: answers.innsendingstype,
+      antall_maaneder: answers.antall_maaneder,
+      andel_innehaver: answers.andel_innehaver,
+      kommunenummer: answers.kommunenummer ?? null,
+      naeringsbeskrivelse: answers.naeringsbeskrivelse ?? null,
+      revisor: answers.revisor ?? null,
+    };
     if (!government.logged_in && !resumed) {
-      loginThen(
-        'kontroll',
-        {
-          kind: 'enk',
-          year: current.year,
-          naeringstype: answers.naeringstype,
-          innsendingstype: answers.innsendingstype,
-          antall_maaneder: answers.antall_maaneder,
-          andel_innehaver: answers.andel_innehaver,
-          kommunenummer: answers.kommunenummer ?? null,
-          naeringsbeskrivelse: answers.naeringsbeskrivelse ?? null,
-          revisor: answers.revisor ?? null,
-        },
-        current.year,
-      );
+      loginThen('kontroll', errandData, current.year);
       return;
     }
-    const reqId = ++checkRequestSeq;
-    checkInFlight = true;
-    checkButton.disabled = true;
-    setStatus(
-      actionStatus,
-      'Henter din personlige skattemelding fra Skatteetaten og sender næringsspesifikasjonen til kontroll …',
-      'ok',
-    );
-    void checkEnkSkattemelding(company.id, current.year, answers)
-      .then(async (result) => {
-        if (reqId !== checkRequestSeq || view?.year !== current.year) return;
-        setStatus(actionStatus, '');
-        if (isSkattemeldingValidationJob(result)) {
-          startAsyncJobPolling(result);
-          return;
-        }
-        await refresh({ skipAutoPoll: true, skipAutoPreValidate: true });
-        el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      })
-      .catch((error: unknown) => {
-        if (reqId !== checkRequestSeq) return;
-        if (needsGovernmentLogin(error) && !resumed) {
-          loginThen(
-            'kontroll',
-            {
-              kind: 'enk',
-              year: current.year,
-              naeringstype: answers.naeringstype,
-              innsendingstype: answers.innsendingstype,
-              antall_maaneder: answers.antall_maaneder,
-              andel_innehaver: answers.andel_innehaver,
-              kommunenummer: answers.kommunenummer ?? null,
-              naeringsbeskrivelse: answers.naeringsbeskrivelse ?? null,
-              revisor: answers.revisor ?? null,
-            },
-            current.year,
-          );
-          return;
-        }
-        setStatus(actionStatus, error instanceof ApiError ? error.message : 'Kontrollen feilet.');
-      })
-      .finally(() => {
-        if (reqId === checkRequestSeq) {
-          checkInFlight = false;
-          checkButton.disabled = false;
-        }
-      });
+    executeValidationCheck({
+      targetYear: current.year,
+      background: false,
+      resumed,
+      errandData,
+      progressMessage:
+        'Henter din personlige skattemelding fra Skatteetaten og sender næringsspesifikasjonen til kontroll …',
+      run: () => checkEnkSkattemelding(company.id, current.year, answers),
+    });
   }
 
   function maybeAutoPreValidate(current: SkattemeldingYear): void {
-    if (checkInFlight || activeAsyncJob !== null) return;
+    if (checkInFlight || submitInFlight || asyncPoller.isActive()) return;
     const answer = autoPreValidateAnswer(current, mayWrite(), selectedYtelserAnswer());
     if (answer === null) return;
     const key = `${company.id}:${current.year}:${answer}`;
@@ -2131,8 +1958,8 @@ import '../styles/skattemelding.css';
 
   checkForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (view === null) return;
-    const current = view;
+    if (!hasLoadedCurrentYear() || !mayWrite() || checkInFlight || submitInFlight) return;
+    const current = view!;
     const isEnk = current.er_enk === true;
     let revisorAnswer: boolean | undefined;
     if (current.revisor_unknown) {
@@ -2203,7 +2030,7 @@ import '../styles/skattemelding.css';
   });
 
   confirmBox.addEventListener('change', () => {
-    submitButton.disabled = !confirmBox.checked;
+    submitButton.disabled = submitInFlight || checkInFlight || !confirmBox.checked;
   });
 
   function runSubmit(
@@ -2212,38 +2039,45 @@ import '../styles/skattemelding.css';
     figure: string,
     resumed = false,
   ): void {
-    stopAnswerPolling();
-    if (!government.logged_in && !resumed) {
-      loginThen('send', { year: current.year, filing: filingId, figure }, current.year);
+    if (!mayWrite() || submitInFlight || checkInFlight || !Number.isInteger(filingId) || filingId <= 0) {
       return;
     }
+    stopAnswerPolling();
+    const targetYear = current.year;
+    if (!government.logged_in && !resumed) {
+      loginThen('send', { year: targetYear, filing: filingId, figure }, targetYear);
+      return;
+    }
+    submitInFlight = true;
+    syncYearNavButtons();
     submitButton.disabled = true;
+    checkButton.disabled = true;
     confirmBox.disabled = true;
     setStatus(submitStatus, 'Sender inn …', 'ok');
     void submitSkattemelding(company.id, filingId, figure)
       .then(async (filing) => {
-        await refresh({ skipAutoPoll: true, skipAutoPreValidate: true });
-        setStatus(
+        if (year !== targetYear) return;
+        await refreshAfterWrite(
+          () => refresh({ skipAutoPoll: true, skipAutoPreValidate: true }),
           actionStatus,
           filing.status === 'mottatt'
             ? 'Skattemeldingen er sendt, og svaret fra Skatteetaten er lagret.'
             : filing.status === 'hos_revisor'
               ? 'Skattemeldingen er sendt. Nå må revisoren bekrefte den i Skatteetatens løsning.'
               : 'Skattemeldingen er sendt. Svaret fra Skatteetaten hentes automatisk.',
-          'ok',
         );
-        if (filing.status === 'sendt') {
-          startAnswerPolling(filing, 3500);
-        }
+        if (filing.status === 'sendt' && year === targetYear) startAnswerPolling(filing, 3500);
       })
       .catch(async (error: unknown) => {
+        if (year !== targetYear) return;
         if (needsGovernmentLogin(error) && !resumed) {
-          loginThen('send', { year: current.year, filing: filingId, figure }, current.year);
+          loginThen('send', { year: targetYear, filing: filingId, figure }, targetYear);
           return;
         }
         const message = error instanceof ApiError ? error.message : 'Innsendingen feilet.';
         // Backend vet hvor langt den kom; året hentes på nytt så skjermen viser det.
         await refresh({ skipAutoPoll: true, skipAutoPreValidate: true }).catch(() => undefined);
+        if (year !== targetYear) return;
         if (!el('#review').hidden) {
           setStatus(submitStatus, message);
         } else {
@@ -2251,15 +2085,20 @@ import '../styles/skattemelding.css';
         }
       })
       .finally(() => {
+        submitInFlight = false;
         confirmBox.disabled = false;
+        checkButton.disabled = checkInFlight;
+        submitButton.disabled = checkInFlight || !confirmBox.checked;
+        syncYearNavButtons();
       });
   }
 
   submitButton.addEventListener('click', () => {
-    if (view === null || !confirmBox.checked) return;
+    if (!hasLoadedCurrentYear() || !mayWrite() || submitInFlight || checkInFlight || !confirmBox.checked) return;
     const filingId = Number(submitButton.dataset.filing);
     const figure = submitButton.dataset.figure ?? '';
-    runSubmit(view, filingId, figure);
+    if (!Number.isInteger(filingId) || filingId <= 0) return;
+    runSubmit(view!, filingId, figure);
   });
 
   function resumeAfterLogin(): boolean {
@@ -2281,7 +2120,7 @@ import '../styles/skattemelding.css';
     if (errand.data.year !== current.year) return false;
 
     if (errand.action === 'hent-fjoraret') {
-      if (!el('#fetch-skatt-prior-btn').hidden) {
+      if (mayWrite() && !el('#fetch-skatt-prior-btn').hidden) {
         runFetchPrior(current.year, true);
         return true;
       }
@@ -2289,41 +2128,36 @@ import '../styles/skattemelding.css';
     }
     if (errand.action === 'tilbakemelding') {
       const filing = current.filings.find((item) => item.id === errand.data.filing);
-      if (filing !== undefined && isFiled(filing.status) && filing.status !== 'mottatt') {
+      if (
+        mayWrite() &&
+        government.available &&
+        filing !== undefined &&
+        isFiled(filing.status) &&
+        filing.status !== 'mottatt'
+      ) {
         runFetchAnswer(filing, null, true);
         return true;
       }
       return false;
     }
     if (errand.action === 'kontroll') {
-      if (checkForm.hidden) return false;
+      if (!mayWrite() || checkForm.hidden) return false;
       if (errand.data.kind === 'enk' && current.er_enk === true) {
-        const naeringstype = String(errand.data.naeringstype ?? '');
-        const innsendingstype: SkattemeldingInnsendingstype =
-          errand.data.innsendingstype === 'komplett' ? 'komplett' : 'ikkeKomplett';
-        const months = Number(errand.data.antall_maaneder ?? 12);
-        const share = String(errand.data.andel_innehaver ?? '100');
-        const kommune =
-          typeof errand.data.kommunenummer === 'string' ? errand.data.kommunenummer : '';
-        const desc =
-          typeof errand.data.naeringsbeskrivelse === 'string' ? errand.data.naeringsbeskrivelse : '';
-        el<HTMLSelectElement>('#enk-naeringstype').value = naeringstype;
-        el<HTMLInputElement>('#enk-kommune').value = kommune;
-        el<HTMLInputElement>('#enk-beskrivelse').value = desc;
-        el<HTMLInputElement>('#enk-maaneder').value = String(months);
-        el<HTMLInputElement>('#enk-andel').value = share;
+        const answers = parseResumedEnkErrand(errand.data);
+        if (answers === null) return false;
+        el<HTMLSelectElement>('#enk-naeringstype').value = answers.naeringstype;
+        el<HTMLInputElement>('#enk-kommune').value = answers.kommunenummer ?? '';
+        el<HTMLInputElement>('#enk-beskrivelse').value = answers.naeringsbeskrivelse ?? '';
+        el<HTMLInputElement>('#enk-maaneder').value = String(answers.antall_maaneder);
+        el<HTMLInputElement>('#enk-andel').value = answers.andel_innehaver;
         el<HTMLInputElement>(
-          `input[name="innsendingstype"][value="${innsendingstype}"]`,
+          `input[name="innsendingstype"][value="${answers.innsendingstype}"]`,
         ).checked = true;
-        const answers: EnkCheckAnswers = {
-          naeringstype,
-          innsendingstype,
-          antall_maaneder: months,
-          andel_innehaver: share,
-          ...(kommune !== '' ? { kommunenummer: kommune } : {}),
-          ...(desc !== '' ? { naeringsbeskrivelse: desc } : {}),
-          ...(typeof errand.data.revisor === 'boolean' ? { revisor: errand.data.revisor } : {}),
-        };
+        if (typeof answers.revisor === 'boolean') {
+          el<HTMLInputElement>(
+            `input[name="revisor"][value="${answers.revisor ? 'ja' : 'nei'}"]`,
+          ).checked = true;
+        }
         runEnkCheck(current, answers, true);
         return true;
       }
@@ -2348,15 +2182,19 @@ import '../styles/skattemelding.css';
       return false;
     }
     if (errand.action === 'send') {
+      const filingId = Number(errand.data.filing);
       const still =
+        mayWrite() &&
+        Number.isInteger(filingId) &&
+        filingId > 0 &&
         !el('#review').hidden &&
         !el('#review-send').hidden &&
-        submitButton.dataset.filing === String(errand.data.filing) &&
+        submitButton.dataset.filing === String(filingId) &&
         submitButton.dataset.figure === String(errand.data.figure);
       if (still) {
         confirmBox.checked = true;
         el('#review').scrollIntoView({ block: 'nearest' });
-        runSubmit(current, Number(errand.data.filing), String(errand.data.figure), true);
+        runSubmit(current, filingId, String(errand.data.figure), true);
         return true;
       }
       setStatus(
@@ -2369,23 +2207,31 @@ import '../styles/skattemelding.css';
   }
 
   function selectYear(nextYear: number): void {
+    if (submitInFlight) return;
     stopAnswerPolling();
     clearAsyncPoll();
-    activeAsyncJob = null;
     show(el('#async-job-box'), false);
     checkRequestSeq += 1;
     checkInFlight = false;
-    checkButton.disabled = false;
+    checkButton.disabled = submitInFlight;
     show(autoValidateBox, false);
+    show(skattImportForm, false);
+    skattImportFiles.value = '';
+    view = null;
+    clearStaleReviewState();
     year = nextYear;
     el('#year').textContent = String(nextYear);
+    syncYearNavButtons();
     history.replaceState(null, '', `/skattemelding/#${nextYear}`);
     setStatus(actionStatus, '');
     setStatus(submitStatus, '');
+    setStatus(priorStatus, '');
+    setStatus(el('#vedlegg-status'), '');
     void refresh().catch((error: unknown) => {
+      if (year !== nextYear) return;
       setStatus(
         pageStatus,
-        error instanceof ApiError ? formatErrorText(error.message) : 'Vi fikk ikke hentet året.',
+        error instanceof ApiError ? formatSkattemeldingErrorText(error.message) : 'Vi fikk ikke hentet året.',
       );
     });
   }
@@ -2403,13 +2249,14 @@ import '../styles/skattemelding.css';
   });
 
   window.addEventListener('hashchange', () => {
+    if (company === undefined || submitInFlight) return;
     const wanted = yearFromHash(window.location.hash);
     if (wanted === null || wanted === year) return;
     selectYear(wanted);
   });
   window.addEventListener('pagehide', () => {
     stopAnswerPolling();
-    clearAsyncPoll();
+    asyncPoller.destroy();
   });
   window.addEventListener('beforeunload', () => {
     stopAnswerPolling();
@@ -2455,7 +2302,7 @@ import '../styles/skattemelding.css';
       setStatus(
         pageStatus,
         error instanceof ApiError
-          ? formatErrorText(error.message)
+          ? formatSkattemeldingErrorText(error.message)
           : 'Vi fikk ikke hentet skattemeldingen.',
       );
     }

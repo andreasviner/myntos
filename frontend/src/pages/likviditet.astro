@@ -17,7 +17,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions" id="head-actions" hidden>
-      <a class="btn btn-ghost" id="export-csv" href="#">Last ned CSV</a>
+      <button type="button" class="btn btn-ghost" id="export-csv">Last ned CSV</button>
     </div>
   </header>
 
@@ -26,7 +26,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     lønnsforpliktelser.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" aria-live="polite" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter likviditetsprognose …" />
   </div>
@@ -38,10 +38,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="control-group">
           <span class="control-label">Horisont</span>
           <div class="segmented" id="horizon-buttons" role="group" aria-label="Velg prognosehorisont">
-            <button type="button" class="seg-btn" data-days="30">30 dager</button>
-            <button type="button" class="seg-btn" data-days="60">60 dager</button>
-            <button type="button" class="seg-btn active" data-days="90">90 dager</button>
-            <button type="button" class="seg-btn" data-days="180">180 dager</button>
+            <button type="button" class="seg-btn" data-days="30" aria-pressed="false">30 dager</button>
+            <button type="button" class="seg-btn" data-days="60" aria-pressed="false">60 dager</button>
+            <button type="button" class="seg-btn active" data-days="90" aria-pressed="true">90 dager</button>
+            <button type="button" class="seg-btn" data-days="180" aria-pressed="false">180 dager</button>
           </div>
         </div>
 
@@ -66,8 +66,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="control-group">
           <span class="control-label">Diagramvisning</span>
           <div class="segmented" id="granularity-buttons" role="group" aria-label="Velg tidsoppløsning">
-            <button type="button" class="seg-btn active" data-granularity="uke">Per uke</button>
-            <button type="button" class="seg-btn" data-granularity="maned">Per måned</button>
+            <button type="button" class="seg-btn active" data-granularity="uke" aria-pressed="true">Per uke</button>
+            <button type="button" class="seg-btn" data-granularity="maned" aria-pressed="false">Per måned</button>
           </div>
         </div>
       </div>
@@ -138,11 +138,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <table class="data events-table">
           <thead>
             <tr>
-              <th>Forfallsdato</th>
-              <th>Kategori</th>
-              <th>Beskrivelse</th>
-              <th class="num">Beløp</th>
-              <th>Kilde</th>
+              <th scope="col">Forfallsdato</th>
+              <th scope="col">Kategori</th>
+              <th scope="col">Beskrivelse</th>
+              <th scope="col" class="num">Beløp</th>
+              <th scope="col">Kilde</th>
             </tr>
           </thead>
           <tbody id="overdue-rows"></tbody>
@@ -185,12 +185,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <table class="data events-table">
           <thead>
             <tr>
-              <th>Dato</th>
-              <th>Kategori</th>
-              <th>Beskrivelse</th>
-              <th class="num">Beløp</th>
-              <th class="num" id="running-col-head">Forventet saldo</th>
-              <th>Kilde</th>
+              <th scope="col">Dato</th>
+              <th scope="col">Kategori</th>
+              <th scope="col">Beskrivelse</th>
+              <th scope="col" class="num">Beløp</th>
+              <th scope="col" class="num" id="running-col-head">Forventet saldo</th>
+              <th scope="col">Kilde</th>
             </tr>
           </thead>
           <tbody id="events-rows"></tbody>
@@ -612,286 +612,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import {
-    ApiError,
-    cashForecastCsvUrl,
-    getCashForecast,
-    type CashForecast,
-    type CashForecastCategory,
-    type CashForecastEvent,
-    type Company,
-  } from '../lib/api';
-  import { renderChart } from '../lib/charts';
-  import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
-  import {
-    buildBalanceLineChart,
-    buildCashFlowBarChart,
-    categoryTone,
-    filterEventsByCategory,
-    formatOre,
-    formatSignedKroner,
-    isNegativeAmount,
-    isPositiveAmount,
-    parseOre,
-    sourceRouteLabel,
-    type ForecastGranularity,
-    type HorizonOption,
-  } from '../lib/likviditet';
-  import { renderKpis, renderLiveBankPanel, renderWarnings } from '../lib/likviditet_page';
-  import { loadSession, redirectToLogin, safeNext, setActiveCompany } from '../lib/session';
+  import { mountLikviditetPage } from '../lib/likviditet_page';
 
-  const pageStatus = el<HTMLParagraphElement>('#page-status');
-  const loading = el<HTMLDivElement>('#loading');
-  const forecastBody = el<HTMLDivElement>('#forecast-body');
-  const exportCsv = el<HTMLAnchorElement>('#export-csv');
-  const toggleFaste = el<HTMLInputElement>('#toggle-faste');
-  const toggleLonn = el<HTMLInputElement>('#toggle-lonn');
-  const toggleMva = el<HTMLInputElement>('#toggle-mva');
-  const toggleLiveBank = el<HTMLInputElement>('#toggle-live-bank');
-  const categoryFilter = el<HTMLSelectElement>('#category-filter');
-
-  let company: Company;
-  let currentForecast: CashForecast | null = null;
-  let selectedDays: HorizonOption = 90;
-  let selectedGranularity: ForecastGranularity = 'uke';
-  let selectedCategory: CashForecastCategory | 'alle' = 'alle';
-
-  function currentOptions() {
-    return {
-      dager: selectedDays,
-      inkluder_faste: toggleFaste.checked,
-      inkluder_lonn: toggleLonn.checked,
-      inkluder_mva: toggleMva.checked,
-      bruk_banksaldo: toggleLiveBank.checked,
-    };
-  }
-
-  function syncCsvLink(): void {
-    exportCsv.href = cashForecastCsvUrl(company.id, currentOptions());
-  }
-
-  function renderCharts(forecast: CashForecast): void {
-    const grid = el('#charts-grid');
-    const balanceCard = document.createElement('div');
-    balanceCard.className = 'forecast-chart-card';
-    balanceCard.append(renderChart(buildBalanceLineChart(forecast, selectedGranularity)));
-
-    const flowCard = document.createElement('div');
-    flowCard.className = 'forecast-chart-card';
-    flowCard.append(renderChart(buildCashFlowBarChart(forecast, selectedGranularity)));
-
-    grid.replaceChildren(balanceCard, flowCard);
-  }
-
-  function buildEventRow(ev: CashForecastEvent, runningBalance: string | null): HTMLTableRowElement {
-    const tr = document.createElement('tr');
-
-    const dateTd = document.createElement('td');
-    dateTd.className = 'ev-date';
-    dateTd.textContent = isoDate(ev.event_date);
-
-    const catTd = document.createElement('td');
-    const badge = document.createElement('span');
-    badge.className = 'cat-badge';
-    badge.dataset.tone = categoryTone(ev.category, ev.amount);
-    badge.textContent = ev.category_label;
-    catTd.append(badge);
-
-    const descTd = document.createElement('td');
-    const descWrap = document.createElement('div');
-    descWrap.className = 'ev-desc';
-
-    const titleLine = document.createElement('span');
-    titleLine.textContent = ev.description;
-    const tag = document.createElement('span');
-    tag.className = 'proj-tag';
-    tag.textContent = ev.is_projected ? 'Beregnet' : 'Bokført';
-    titleLine.append(tag);
-    descWrap.append(titleLine);
-
-    const subParts: string[] = [];
-    if (ev.counterparty !== null && ev.counterparty !== '') subParts.push(ev.counterparty);
-    if (ev.currency_note !== null && ev.currency_note !== '') subParts.push(ev.currency_note);
-    if (subParts.length > 0) {
-      const sub = document.createElement('span');
-      sub.className = 'ev-sub';
-      sub.textContent = subParts.join(' · ');
-      descWrap.append(sub);
-    }
-    descTd.append(descWrap);
-
-    const amountTd = document.createElement('td');
-    amountTd.className = `num ${isNegativeAmount(ev.amount) ? 'amount-out' : 'amount-in'}`;
-    amountTd.textContent = formatSignedKroner(ev.amount);
-
-    const linkTd = document.createElement('td');
-    const link = document.createElement('a');
-    link.className = 'source-link';
-    link.href = safeNext(ev.source_route);
-    link.textContent = `${sourceRouteLabel(ev.source_route)} →`;
-    linkTd.append(link);
-
-    if (runningBalance !== null) {
-      const balTd = document.createElement('td');
-      balTd.className = `num ${isNegativeAmount(runningBalance) ? 'amount-out' : ''}`;
-      balTd.textContent = kroner(runningBalance);
-      tr.append(dateTd, catTd, descTd, amountTd, balTd, linkTd);
-    } else {
-      tr.append(dateTd, catTd, descTd, amountTd, linkTd);
-    }
-    return tr;
-  }
-
-  function renderOverdue(forecast: CashForecast): void {
-    const section = el<HTMLDetailsElement>('#overdue-section');
-    if (forecast.overdue_items.length === 0) {
-      show(section, false);
-      return;
-    }
-
-    el('#overdue-summary-title').textContent =
-      `Forfalte poster (${forecast.overdue_items.length})`;
-
-    const parts: string[] = [];
-    if (isPositiveAmount(forecast.overdue_receivables_total)) {
-      parts.push(`Inn til gode: ${kroner(forecast.overdue_receivables_total)}`);
-    }
-    if (isPositiveAmount(forecast.overdue_payables_total)) {
-      parts.push(`Ut å betale: ${kroner(forecast.overdue_payables_total)}`);
-    }
-    el('#overdue-summary-totals').textContent = parts.join(' · ');
-
-    el('#overdue-rows').replaceChildren(
-      ...forecast.overdue_items.map((ev) => buildEventRow(ev, null)),
-    );
-    show(section, true);
-  }
-
-  function renderEvents(forecast: CashForecast): void {
-    const filtered = filterEventsByCategory(forecast.events, selectedCategory);
-    const showRunning = selectedCategory === 'alle';
-    show(el('#running-col-head'), showRunning);
-
-    el('#events-hint').textContent =
-      filtered.length === forecast.events.length
-        ? `${filtered.length} forventede ${filtered.length === 1 ? 'bevegelse' : 'bevegelser'} mellom ${isoDate(forecast.as_of)} og ${isoDate(forecast.horizon_end)}.`
-        : `Viser ${filtered.length} av ${forecast.events.length} bevegelser for valgt kategori.`;
-
-    show(el('#events-empty'), filtered.length === 0);
-    show(el('#events-table-wrap'), filtered.length > 0);
-
-    let runningOre = parseOre(forecast.opening_balance);
-    el('#events-rows').replaceChildren(
-      ...filtered.map((ev) => {
-        if (showRunning) {
-          runningOre += parseOre(ev.amount);
-          return buildEventRow(ev, formatOre(runningOre));
-        }
-        return buildEventRow(ev, null);
-      }),
-    );
-  }
-
-  function renderForecast(forecast: CashForecast): void {
-    currentForecast = forecast;
-    el('#period-meta').textContent =
-      `Periode: ${isoDate(forecast.as_of)} til ${isoDate(forecast.horizon_end)} (${forecast.horizon_days} dager).`;
-    syncCsvLink();
-    renderLiveBankPanel(forecast);
-    renderWarnings(forecast);
-    renderKpis(forecast);
-    renderCharts(forecast);
-    renderOverdue(forecast);
-    renderEvents(forecast);
-    show(el('#head-actions'), true);
-    show(forecastBody, true);
-  }
-
-  async function refreshForecast(): Promise<void> {
-    setStatus(pageStatus, '');
-    try {
-      const forecast = await getCashForecast(company.id, currentOptions());
-      renderForecast(forecast);
-    } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError
-          ? error.message
-          : 'Vi fikk ikke beregnet likviditetsprognosen akkurat nå.',
-      );
-    }
-  }
-
-  // Horisontknapper (30 / 60 / 90 / 180 dager)
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('#horizon-buttons [data-days]')) {
-    btn.addEventListener('click', () => {
-      const days = Number(btn.dataset.days) as HorizonOption;
-      if (days === selectedDays) return;
-      selectedDays = days;
-      for (const other of document.querySelectorAll<HTMLButtonElement>(
-        '#horizon-buttons [data-days]',
-      )) {
-        other.classList.toggle('active', Number(other.dataset.days) === selectedDays);
-      }
-      void refreshForecast();
-    });
-  }
-
-  // Avkrysningsbokser for kilder
-  for (const box of [toggleFaste, toggleLonn, toggleMva, toggleLiveBank]) {
-    box.addEventListener('change', () => {
-      void refreshForecast();
-    });
-  }
-
-  // Tidsoppløsning for diagrammer (uke / måned)
-  for (const btn of document.querySelectorAll<HTMLButtonElement>(
-    '#granularity-buttons [data-granularity]',
-  )) {
-    btn.addEventListener('click', () => {
-      const gran = btn.dataset.granularity as ForecastGranularity;
-      if (gran === selectedGranularity) return;
-      selectedGranularity = gran;
-      for (const other of document.querySelectorAll<HTMLButtonElement>(
-        '#granularity-buttons [data-granularity]',
-      )) {
-        other.classList.toggle('active', other.dataset.granularity === selectedGranularity);
-      }
-      if (currentForecast !== null) renderCharts(currentForecast);
-    });
-  }
-
-  categoryFilter.addEventListener('change', () => {
-    selectedCategory = categoryFilter.value as CashForecastCategory | 'alle';
-    if (currentForecast !== null) renderEvents(currentForecast);
-  });
-
-  void loadSession().then(async (session) => {
-    if (session === null) {
-      redirectToLogin();
-      return;
-    }
-    try {
-      const companies = await loadCompanies();
-      const found = currentCompany(companies);
-      if (found === undefined) {
-        loading.hidden = true;
-        setStatus(pageStatus, 'Du må sette opp et selskap før du kan se likviditetsprognosen.');
-        return;
-      }
-      company = found;
-      setActiveCompany(company);
-      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-      await refreshForecast();
-    } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet siden.',
-      );
-    } finally {
-      loading.hidden = true;
-    }
-  });
+  mountLikviditetPage();
 </script>

@@ -56,6 +56,11 @@ from typing import Any
 import httpx
 
 from myntos.core.config import get_settings
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    make_http_client,
+    send_bounded_request,
+)
 from myntos.integrations.altinn.tokens import AltinnAuthError, AltinnError
 
 # The scope the ID-porten client must carry for the call to be answered. A
@@ -69,15 +74,9 @@ _PATH = "/accessmanagement/api/v1/authorizedparties"
 # The list is a few kilobytes even for a large accounting firm, but Altinn
 # assembles it from several registers and is not fast about it.
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
-
-
-def _client() -> httpx.AsyncClient:
-    """The HTTP client one request runs on.
-
-    Its own function so tests have a seam to replace with a stub transport, and
-    so the timeout is decided in exactly one place.
-    """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
+_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
+_MAX_SUBUNIT_DEPTH = 10
+_client = make_http_client(_HTTP_TIMEOUT)
 
 
 @dataclass(frozen=True)
@@ -178,14 +177,21 @@ async def fetch_authorized_parties(
     }
     async with _client() as http:
         try:
-            response = await http.get(
+            response = await send_bounded_request(
+                http,
+                "GET",
                 url,
+                max_bytes=_MAX_RESPONSE_BYTES,
                 params=params,
                 headers={
                     "Authorization": f"Bearer {altinn_token}",
                     "Accept": "application/json",
                 },
             )
+        except ResponseTooLargeError as error:
+            raise AltinnError(
+                f"Altinn authorized-parties response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             raise AltinnError(f"could not reach Altinn at {base}") from error
 
@@ -230,12 +236,17 @@ def _entries(payload: Any) -> list[dict[str, Any]]:
     raise AltinnError("Altinn's authorized-parties answer was not a list of parties")
 
 
-def _party(entry: dict[str, Any]) -> AuthorizedParty:
+def _party(entry: dict[str, Any], *, _depth: int = 0) -> AuthorizedParty:
     """One party, and its subunits, out of the JSON."""
+    subunits = (
+        tuple(_party(sub, _depth=_depth + 1) for sub in _entries_of(entry.get("subunits")))
+        if _depth < _MAX_SUBUNIT_DEPTH
+        else ()
+    )
     return AuthorizedParty(
         party_id=_int(entry.get("partyId")),
         name=str(entry.get("name") or "").strip(),
-        orgnr=_digits(entry.get("organizationNumber")),
+        orgnr=_orgnr(entry.get("organizationNumber")),
         person_id=_digits(entry.get("personId")),
         party_uuid=_text(entry.get("partyUuid")),
         # Serialized as a string ("Organization", "Person") by the current API
@@ -249,7 +260,7 @@ def _party(entry: dict[str, Any]) -> AuthorizedParty:
         authorized_roles=_strings(entry.get("authorizedRoles")),
         authorized_access_packages=_strings(entry.get("authorizedAccessPackages")),
         authorized_resources=_strings(entry.get("authorizedResources")),
-        subunits=tuple(_party(sub) for sub in _entries_of(entry.get("subunits"))),
+        subunits=subunits,
     )
 
 
@@ -271,6 +282,17 @@ def _text(value: Any) -> str | None:
     return value.strip() or None
 
 
+def _orgnr(value: Any) -> str | None:
+    """A 9-digit Norwegian organisasjonsnummer, or ``None`` for anything else.
+
+    Strictly enforces 9 ASCII digits so an 11-digit fødselsnummer or malformed
+    identifier can never pass :attr:`AuthorizedParty.is_organization` and reach
+    a browser picker.
+    """
+    digits = _digits(value)
+    return digits if digits is not None and len(digits) == 9 else None
+
+
 def _digits(value: Any) -> str | None:
     """An identifier reduced to its digits, or ``None`` when there is none.
 
@@ -280,7 +302,9 @@ def _digits(value: Any) -> str | None:
     """
     if not isinstance(value, str):
         return None
-    digits = "".join(character for character in value if character.isdigit())
+    digits = "".join(
+        character for character in value if character.isascii() and character.isdigit()
+    )
     return digits or None
 
 

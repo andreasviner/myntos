@@ -33,6 +33,7 @@ from datetime import date
 from decimal import Decimal
 
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn._decimals import check_payroll_decimal
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 
 RATE_STATUTORY = Decimal("0.1020")
@@ -163,6 +164,11 @@ def six_g_cap_on(on: date) -> Decimal:
 
 
 def validate_feriepenger_rate(rate: Decimal) -> Decimal:
+    rate = check_payroll_decimal(
+        rate,
+        error_message="oppgi en gyldig feriepengesats (f.eks. 0.1200 for 12 %)",
+        max_abs=Decimal("1"),
+    )
     normalised = rate.quantize(Decimal("0.0001"))
     if normalised not in VALID_FERIEPENGER_RATES:
         raise InvalidPayrollDataError(
@@ -237,12 +243,25 @@ def compute_feriepenger_accrual(
     ytd_feriepenger_basis: Decimal = ZERO,
     year: int = 2026,
 ) -> FeriepengerAccrual:
-    """Accrue feriepenger on ``basis``, enforcing the 6G cap on the +2.3 % 60+ supplement."""
+    """Accrue (or adjust down) feriepenger on signed ``basis``, clamping YTD >= 0.
+
+    Monthly ``basis`` may be negative (for example on a 5-week June holiday
+    settlement where the 30/26 vacation deduction exceeds monthly base salary).
+    Only the cumulative YTD basis is clamped at ``>= 0`` so June's negative
+    4/26 adjustment reverses prior accrual (including rolling back any 60+
+    +2.3 % supplement below the 6G cap) and matches A07 feriepengegrunnlag.
+    """
     norm_rate = validate_feriepenger_rate(rate)
-    positive_basis = max(ZERO, basis)
-    if positive_basis <= ZERO:
+    basis = check_payroll_decimal(basis)
+    ytd_feriepenger_basis = check_payroll_decimal(ytd_feriepenger_basis)
+    signed_basis = quantize_money(basis)
+    prior_effective = max(ZERO, quantize_money(ytd_feriepenger_basis))
+    new_effective = max(ZERO, quantize_money(ytd_feriepenger_basis + signed_basis))
+    effective_delta = new_effective - prior_effective
+
+    if effective_delta == ZERO or norm_rate == RATE_NONE:
         return FeriepengerAccrual(
-            basis=ZERO,
+            basis=signed_basis,
             rate=norm_rate,
             base_amount=ZERO,
             supplement_amount=ZERO,
@@ -253,12 +272,13 @@ def compute_feriepenger_accrual(
     if norm_rate in (RATE_STATUTORY_60_PLUS, RATE_FIVE_WEEKS_60_PLUS):
         base_rate = norm_rate - RATE_AGE_60_SUPPLEMENT
         cap = six_g_cap(year)
-        remaining_under_cap = max(ZERO, cap - max(ZERO, ytd_feriepenger_basis))
-        supplement_basis = min(positive_basis, remaining_under_cap)
-        base_amount = quantize_money(positive_basis * base_rate)
+        prior_supp_basis = min(prior_effective, cap)
+        new_supp_basis = min(new_effective, cap)
+        supplement_basis = new_supp_basis - prior_supp_basis
+        base_amount = quantize_money(effective_delta * base_rate)
         supplement_amount = quantize_money(supplement_basis * RATE_AGE_60_SUPPLEMENT)
         return FeriepengerAccrual(
-            basis=positive_basis,
+            basis=signed_basis,
             rate=norm_rate,
             base_amount=base_amount,
             supplement_amount=supplement_amount,
@@ -266,9 +286,9 @@ def compute_feriepenger_accrual(
             total_accrued=base_amount + supplement_amount,
         )
 
-    base_amount = quantize_money(positive_basis * norm_rate)
+    base_amount = quantize_money(effective_delta * norm_rate)
     return FeriepengerAccrual(
-        basis=positive_basis,
+        basis=signed_basis,
         rate=norm_rate,
         base_amount=base_amount,
         supplement_amount=ZERO,

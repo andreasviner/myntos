@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.core.formatting import format_kroner as _fmt_kr
@@ -98,7 +98,7 @@ def _fmt_date(value: date) -> str:
 
 
 def _fmt_pct(rate: Decimal) -> str:
-    pct = (rate * Decimal("100")).quantize(Decimal("0.1"))
+    pct = (rate * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     return f"{pct}".replace(".", ",") + " %"
 
 
@@ -277,7 +277,9 @@ def render_contract_pdf(data: ContractPdfData) -> bytes:
     writer.clause("5. LØNN, TILLEGG OG UTBETALINGSMÅTE (aml. § 14-6 første ledd i)", salary_parts)
 
     # 6. Arbeidstid, pauser og overtid
-    daily_hours = (data.weekly_hours / Decimal("5")).quantize(Decimal("0.01"))
+    daily_hours = (data.weekly_hours / Decimal("5")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     writer.clause(
         "6. ARBEIDSTID, PAUSER OG OVERTID (aml. § 14-6 første ledd j og k)",
         [

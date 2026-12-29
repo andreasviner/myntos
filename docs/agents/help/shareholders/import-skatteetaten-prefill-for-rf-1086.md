@@ -21,7 +21,7 @@ directly from Skatteetaten as opening balances (`01.01`) for the current year.
 
 ## Before they start
 
-- You need «Medlem», «Administrator», or «Eier» access.
+- You need «Medlem», «Regnskapsfører», «Administrator», or «Eier» access.
 - The company must have an approved Altinn 3 system user for
   Aksjonærregisteroppgaven: see
   [Set up an Altinn system user](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md).

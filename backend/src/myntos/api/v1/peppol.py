@@ -25,9 +25,6 @@ lookup (:mod:`myntos.integrations.peppol_smp`) are called here, never from
 
 from __future__ import annotations
 
-import base64
-import binascii
-import hmac
 import json
 import logging
 from typing import Annotated
@@ -35,7 +32,6 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from myntos import ext
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
     KEY_READ,
@@ -45,6 +41,46 @@ from myntos.api.deps import (
     key_post,
     key_send,
     key_write,
+)
+from myntos.api.v1._altinn_inflight import run_uninterruptible
+from myntos.api.v1.peppol_helpers import (
+    UNAVAILABLE_DETAIL as _UNAVAILABLE,
+)
+from myntos.api.v1.peppol_helpers import (
+    PgIdPath,
+)
+from myntos.api.v1.peppol_helpers import (
+    capture_post_io_actor as _capture_post_io_actor,
+)
+from myntos.api.v1.peppol_helpers import (
+    commit_receiving_state as _commit_receiving_state,
+)
+from myntos.api.v1.peppol_helpers import (
+    ensure_remote_entity as _ensure_remote_entity,
+)
+from myntos.api.v1.peppol_helpers import (
+    execute_reserved_send as _execute_reserved_send,
+)
+from myntos.api.v1.peppol_helpers import (
+    is_ademico as _is_ademico,
+)
+from myntos.api.v1.peppol_helpers import (
+    lock_company_for_peppol_write as _lock_company_for_peppol_write,
+)
+from myntos.api.v1.peppol_helpers import (
+    monthly_usage_response as _monthly_usage_response,
+)
+from myntos.api.v1.peppol_helpers import (
+    refused_error as _refused,
+)
+from myntos.api.v1.peppol_helpers import (
+    require_access_point as _require_access_point,
+)
+from myntos.api.v1.peppol_helpers import (
+    standing_fields as _standing_fields,
+)
+from myntos.api.v1.peppol_helpers import (
+    transmission_response as transmission_response,
 )
 from myntos.api.v1.peppol_incoming import router as _incoming_router
 from myntos.api.v1.peppol_schemas import (
@@ -68,30 +104,20 @@ from myntos.api.v1.peppol_schemas import (
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
 from myntos.core.security import read_bounded_body
-from myntos.domain.faktura.models import DocumentType
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import (
-    AccessPointRefusedError,
     AccessPointUnavailableError,
-    PeppolNotAvailableError,
     ReceivingConflictError,
-    RecipientNotOnPeppolError,
-    SendUncertainError,
 )
-from myntos.domain.peppol.models import (
-    PeppolRegistration,
-    PeppolTransmission,
-    TransmissionStatus,
-)
+from myntos.domain.peppol.models import TransmissionStatus
 from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import ademico, peppol_smp, peppol_sync
 
 router = APIRouter(tags=["e-faktura"])
-
-_UNAVAILABLE = "fikk ikke kontakt med tilgangspunktet for e-faktura. Prøv igjen om litt"
 
 SyncSessions = Annotated[async_sessionmaker[AsyncSession], Depends(get_import_sessions)]
 
@@ -119,89 +145,11 @@ __all__ = [
 ]
 
 
-def transmission_response(transmission: PeppolTransmission) -> TransmissionResponse:
-    return TransmissionResponse(
-        id=transmission.id,
-        status=transmission.status,
-        recipient=transmission.recipient,
-        sent_at=transmission.sent_at,
-        status_checked_at=transmission.status_checked_at,
-        failure_category=transmission.failure_category,
-        failure_message=transmission.failure_message,
-    )
-
-
-def _require_access_point() -> None:
-    if not ademico.is_configured():
-        raise PeppolNotAvailableError("e-faktura er ikke satt opp i denne installasjonen av Myntos")
-
-
-def _refused(
-    what: str, error: ademico.AdemicoRefusedError | ademico.ParticipantConflictError
-) -> AccessPointRefusedError:
-    found = "; ".join(error.problems)
-    detail = f"tilgangspunktet avviste {what}" + (f": {found}" if found else "")
-    return AccessPointRefusedError(detail, error.problems)
-
-
-def _standing_fields(standing: peppol_service.Standing) -> dict[str, bool]:
-    return {
-        "available": standing.available,
-        "company_confirmed": standing.company_confirmed,
-        "registered": standing.registered,
-        "verified": standing.verified,
-        "can_send": standing.can_send,
-        "can_receive": standing.can_receive,
-    }
-
-
-async def _ensure_remote_entity(
-    context: CurrentCompany, db: DbSession, *, initial_receiving: bool = False
-) -> tuple[ademico.RemoteEntity, PeppolRegistration]:
-    """Adopt or create the company's legal entity at Ademico and record it locally."""
-    company = context.company
-    orgnr = require_company_orgnr(company, feature="E-faktura over Peppol (EHF)")
-    address, postal_code, city = peppol_service.registered_address(company)
-    registration = await peppol_service.get_registration(db, company=company)
-    remote = await ademico.find_legal_entity(orgnr)
-    if remote is None:
-        remote = await ademico.create_legal_entity(
-            orgnr=orgnr,
-            name=company.name,
-            address=address,
-            postal_code=postal_code,
-            city=city,
-            receiving=initial_receiving,
-        )
-    # Send registration never silently flips receiving on locally: receiving
-    # is always an explicit choice on PUT …/peppol/mottak so two sets of books
-    # for the same orgnr never hijack each other's inbox.
-    recorded = await peppol_service.record_registration(
-        db,
-        company=company,
-        registration=registration,
-        remote_company_id=remote.legal_entity_id,
-        remote_registration_id=remote.peppol_registration_id,
-        verified=True,
-    )
-    return remote, recorded
-
-
-def _monthly_usage_response(quota: peppol_service.EhfMonthlyQuota) -> EhfMonthlyUsageResponse:
-    return EhfMonthlyUsageResponse(
-        used=quota.used,
-        sent=quota.sent,
-        received=quota.received,
-        limit=quota.limit,
-        remaining=quota.remaining,
-        resets_at=quota.resets_at,
-    )
-
-
 @router.get("/peppol/status", openapi_extra=KEY_READ)
 async def peppol_availability(
     _user: CurrentUser,
-    orgnr: Annotated[str | None, Query(pattern=r"^\d{9}$")] = None,
+    db: DbSession,
+    orgnr: Annotated[str | None, Query(pattern=r"^[0-9]{9}$")] = None,
 ) -> PeppolAvailabilityResponse:
     """Whether Peppol is available, and optionally whether an orgnr already receives EHF.
 
@@ -219,6 +167,7 @@ async def peppol_availability(
             orgnr=orgnr,
             already_receiving_on_peppol=None,
         )
+    await release_db_before_io(db)
     try:
         receives = await peppol_smp.can_receive(orgnr, credit_note=False)
     except peppol_smp.SmpLookupError:
@@ -283,7 +232,9 @@ async def register_peppol(context: CurrentCompany, db: DbSession) -> PeppolRegis
     _require_access_point()
     peppol_service.require_registrable(context.company)
     try:
-        _, registration = await _ensure_remote_entity(context, db, initial_receiving=False)
+        _, registration, fresh_company = await _ensure_remote_entity(
+            context, db, initial_receiving=False
+        )
     except (ademico.AdemicoRefusedError, ademico.ParticipantConflictError) as error:
         raise _refused("registreringen", error) from error
     except ademico.AdemicoError as error:
@@ -292,7 +243,7 @@ async def register_peppol(context: CurrentCompany, db: DbSession) -> PeppolRegis
         available=True, company_confirmed=True, registration=registration
     )
     usage = _monthly_usage_response(
-        await peppol_service.monthly_ehf_quota(db, company_id=context.company.id)
+        await peppol_service.monthly_ehf_quota(db, company_id=fresh_company.id)
     )
     return PeppolRegistrationResponse(
         **_standing_fields(standing), monthly_usage=usage, verification_url=None
@@ -324,35 +275,54 @@ async def set_peppol_receiving(
     _require_access_point()
     company = context.company
     peppol_service.require_registrable(company)
-    address, postal_code, city = peppol_service.registered_address(company)
+    peppol_service.registered_address(company)
+    actor = _capture_post_io_actor(context)
 
     if payload.enabled:
         await peppol_service.require_receiving_claimable(db, company=company)
 
     try:
-        remote, registration = await _ensure_remote_entity(context, db, initial_receiving=False)
-        if remote.peppol_registration_id is None:
-            logger.error(
-                "Ademico legal entity %s has no peppolRegistrationId",
-                remote.legal_entity_id,
-            )
-            raise AccessPointUnavailableError(_UNAVAILABLE)
-        if (
-            remote.receiving_enabled != payload.enabled
-            or remote.publish_in_directory != payload.enabled
-        ):
-            await ademico.set_receiving(
-                remote.legal_entity_id,
-                remote.peppol_registration_id,
-                orgnr=orgnr,
-                name=company.name,
-                address=address,
-                postal_code=postal_code,
-                city=city,
-                enabled=payload.enabled,
-                registration_date=remote.registration_date,
-                update_registration=remote.receiving_enabled != payload.enabled,
-            )
+        remote, registration, fresh_company = await _ensure_remote_entity(
+            context, db, initial_receiving=False
+        )
+        address, postal_code, city = peppol_service.registered_address(fresh_company)
+        company_name = fresh_company.name
+        if payload.enabled:
+            await peppol_service.require_receiving_claimable(db, company=fresh_company)
+        # Another active company sharing this orgnr may own the live ELMA inbox.
+        # Never unpublish the shared Ademico legal entity on their behalf when
+        # a send-only sibling company calls enabled=False.
+        other_owns_receiving = (
+            not payload.enabled
+            and await peppol_service.has_other_receiving_company(db, company=fresh_company)
+        )
+        # Commit the local PeppolRegistration row before calling set_receiving so
+        # no DB row lock or transaction is held across Ademico HTTP and a
+        # ParticipantConflictError never rolls back the newly created legal entity.
+        await db.commit()
+        if not other_owns_receiving:
+            if remote.peppol_registration_id is None:
+                logger.error(
+                    "Ademico legal entity %s has no peppolRegistrationId",
+                    remote.legal_entity_id,
+                )
+                raise AccessPointUnavailableError(_UNAVAILABLE)
+            if (
+                remote.receiving_enabled != payload.enabled
+                or remote.publish_in_directory != payload.enabled
+            ):
+                await ademico.set_receiving(
+                    remote.legal_entity_id,
+                    remote.peppol_registration_id,
+                    orgnr=orgnr,
+                    name=company_name,
+                    address=address,
+                    postal_code=postal_code,
+                    city=city,
+                    enabled=payload.enabled,
+                    registration_date=remote.registration_date,
+                    update_registration=remote.receiving_enabled != payload.enabled,
+                )
     except ademico.ParticipantConflictError as error:
         if payload.enabled:
             raise ReceivingConflictError(
@@ -366,13 +336,16 @@ async def set_peppol_receiving(
     except ademico.AdemicoError as error:
         raise AccessPointUnavailableError(_UNAVAILABLE) from error
 
-    peppol_service.set_receiving_state(registration, enabled=payload.enabled)
-    await db.flush()
+    registration = await run_uninterruptible(
+        _commit_receiving_state(
+            db, registration, enabled=payload.enabled, actor=actor, expected_orgnr=orgnr
+        )
+    )
     standing = peppol_service.Standing(
         available=True, company_confirmed=True, registration=registration
     )
     usage = _monthly_usage_response(
-        await peppol_service.monthly_ehf_quota(db, company_id=company.id)
+        await peppol_service.monthly_ehf_quota(db, company_id=actor.company_id)
     )
     return PeppolStandingResponse(**_standing_fields(standing), monthly_usage=usage)
 
@@ -383,7 +356,8 @@ async def set_peppol_receiving(
 )
 async def peppol_recipient(
     context: CurrentCompany,
-    orgnr: Annotated[str, Query(pattern=r"^\d{9}$")],
+    db: DbSession,
+    orgnr: Annotated[str, Query(pattern=r"^[0-9]{9}$")],
     kreditnota: bool = False,
 ) -> RecipientResponse:
     """Whether a customer can receive an invoice (or credit note) as EHF over Peppol.
@@ -402,6 +376,7 @@ async def peppol_recipient(
     """
     require_permission(context.membership.role, Permission.INVOICES_READ)
     _require_access_point()
+    await release_db_before_io(db)
     try:
         receives = await peppol_smp.can_receive(orgnr, credit_note=kreditnota)
     except peppol_smp.SmpLookupError as error:
@@ -415,7 +390,7 @@ async def peppol_recipient(
     openapi_extra=key_send("sende fakturaen som EHF til kunden") | FAKTURA_INTEGRATION,
 )
 async def send_faktura(
-    document_id: int,
+    document_id: PgIdPath,
     request: Request,
     background: BackgroundTasks,
     context: CurrentCompany,
@@ -460,84 +435,7 @@ async def send_faktura(
     # pool while uq_peppol_transmission_live blocks concurrent duplicate sends.
     await db.commit()
 
-    kind = "kreditnota" if reserved.document_type is DocumentType.KREDITNOTA else "faktura"
-    filename = f"{kind}-{reserved.document_number or reserved.document_id}.xml"
-
-    try:
-        sent = await ademico.send(xml=reserved.xml, filename=filename)
-    except ademico.RecipientUnreachableError as error:
-        await peppol_service.discard_reserved_send(
-            db, company_id=company_id, transmission_id=reserved.transmission_id
-        )
-        await db.commit()
-        raise RecipientNotOnPeppolError(
-            "kunden kan ikke motta e-faktura (EHF), så ingenting ble sendt. "
-            "Send PDF-en til kunden selv"
-        ) from error
-    except (ademico.AdemicoRefusedError, ademico.ParticipantConflictError) as error:
-        refused_err = _refused("fakturaen", error)
-        await peppol_service.fail_reserved_send(
-            db,
-            company_id=company_id,
-            transmission_id=reserved.transmission_id,
-            failure_category="access_point_refused",
-            failure_message=str(refused_err),
-        )
-        await db.commit()
-        raise refused_err from error
-    except ademico.SendTimedOutError as error:
-        uncertain_msg = (
-            "Sendingen fikk et usikkert svar fra tilgangspunktet, så vi vet ikke om fakturaen "
-            "kom frem. Spør kunden om fakturaen har kommet frem før du sender på nytt."
-        )
-        await peppol_service.mark_reserved_send_uncertain(
-            db,
-            company_id=company_id,
-            transmission_id=reserved.transmission_id,
-            document_id=reserved.document_id,
-            failure_category="send_uncertain",
-            failure_message=uncertain_msg,
-        )
-        await ext.record_peppol_ehf_usage(db, company_id=company_id)
-        await db.commit()
-        raise SendUncertainError(uncertain_msg) from error
-    except ademico.AdemicoError as error:
-        await peppol_service.fail_reserved_send(
-            db,
-            company_id=company_id,
-            transmission_id=reserved.transmission_id,
-            failure_category="transport",
-            failure_message=_UNAVAILABLE,
-        )
-        await db.commit()
-        raise AccessPointUnavailableError(_UNAVAILABLE) from error
-    except Exception:
-        uncertain_msg = (
-            "Sendingen fikk et usikkert svar på grunn av en uventet feil under overføring. "
-            "Spør kunden om fakturaen har kommet frem før du sender på nytt."
-        )
-        await peppol_service.mark_reserved_send_uncertain(
-            db,
-            company_id=company_id,
-            transmission_id=reserved.transmission_id,
-            document_id=reserved.document_id,
-            failure_category="send_uncertain",
-            failure_message=uncertain_msg,
-        )
-        await db.commit()
-        raise
-
-    transmission = await peppol_service.complete_reserved_send(
-        db,
-        company_id=company_id,
-        transmission_id=reserved.transmission_id,
-        remote_document_id=sent.id,
-        status=TransmissionStatus(sent.delivery.status),
-        failure_category=sent.delivery.failure_category,
-        failure_message=sent.delivery.failure_message,
-    )
-    if transmission.status != TransmissionStatus.FAILED:
-        await ext.record_peppol_ehf_usage(db, company_id=company_id)
+    transmission = await _execute_reserved_send(db, company_id=company_id, reserved=reserved)
     await webhook_service.schedule_event(
         db,
         request,
@@ -555,7 +453,7 @@ async def send_faktura(
     openapi_extra=KEY_READ | FAKTURA_INTEGRATION,
 )
 async def faktura_transmission(
-    document_id: int, context: CurrentCompany, db: DbSession
+    document_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> TransmissionResponse:
     """Stored EHF delivery status for an invoice sent over Peppol (read-only).
 
@@ -582,7 +480,7 @@ async def faktura_transmission(
     | FAKTURA_INTEGRATION,
 )
 async def refresh_faktura_transmission(
-    document_id: int, context: CurrentCompany, db: DbSession
+    document_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> TransmissionResponse:
     """Poll Ademico live for the latest EHF delivery status of a pending send.
 
@@ -600,24 +498,52 @@ async def refresh_faktura_transmission(
         and not peppol_service.is_uncertain_transmission(latest)
         and ademico.is_configured()
     ):
+        actor = _capture_post_io_actor(context)
+        transmission_id = latest.id
+        remote_document_id = latest.remote_document_id
+        await release_db_before_io(db)
         try:
-            delivery = await ademico.delivery(latest.remote_document_id)
+            delivery = await ademico.delivery(remote_document_id)
         except ademico.AdemicoError as error:
             log = logger.warning if getattr(error, "logged", False) else logger.error
             log(
                 "Could not refresh Peppol delivery status for transmission %s (%s)",
-                latest.id,
+                transmission_id,
                 type(error).__name__,
                 exc_info=None if getattr(error, "logged", False) else error,
             )
             return transmission_response(latest)
+        fresh_company, _, _ = await _lock_company_for_peppol_write(
+            db,
+            actor=actor,
+            required_permission=Permission.INVOICES_WRITE,
+            feature="Oppdatering av leveringsstatus for e-faktura",
+            require_non_test=False,
+        )
+        locked = await peppol_service.get_transmission(
+            db,
+            company=fresh_company,
+            transmission_id=transmission_id,
+            lock=True,
+        )
+        if locked is None:
+            resp = transmission_response(latest)
+            await db.rollback()
+            return resp
+        if locked.status != TransmissionStatus.PENDING or peppol_service.is_uncertain_transmission(
+            locked
+        ):
+            resp = transmission_response(locked)
+            await db.rollback()
+            return resp
         await peppol_service.record_delivery(
             db,
-            latest,
+            locked,
             status=TransmissionStatus(delivery.status),
             failure_category=delivery.failure_category,
             failure_message=delivery.failure_message,
         )
+        latest = locked
     return transmission_response(latest)
 
 
@@ -626,7 +552,7 @@ async def refresh_faktura_transmission(
     openapi_extra=key_post("avklare usikker EHF-sending"),
 )
 async def settle_peppol_transmission(
-    transmission_id: int,
+    transmission_id: PgIdPath,
     payload: SettleTransmissionRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -648,7 +574,7 @@ async def settle_peppol_transmission(
       with an optional ``note`` and unlocks ``POST …/faktura/{id}/send`` for a
       clean retry).
 
-    Requires ``ledger:write`` (agent keys need ``post``). Refusals: 404
+    Requires ``invoices:write`` (agent keys need ``post``). Refusals: 404
     ``transmission_not_found`` when the id does not belong to this company;
     409 ``transmission_not_uncertain`` when the transmission is already settled
     or is not an uncertain pending send.
@@ -665,27 +591,6 @@ async def settle_peppol_transmission(
 
 
 # --- Ademico's webhook --------------------------------------------------------------
-
-
-def _is_ademico(authorization: str | None, secret: str) -> bool:
-    """Whether a request carries the Basic Auth credentials Myntos gave Ademico."""
-    if not authorization:
-        return False
-    scheme, _, encoded = authorization.strip().partition(" ")
-    if scheme.lower() != "basic" or not encoded:
-        return False
-    try:
-        decoded = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    user, sep, password = decoded.partition(":")
-    if not sep:
-        return False
-    # Both halves compared in full whatever the first says, so the time taken
-    # tells a caller nothing about which half was wrong.
-    user_ok = hmac.compare_digest(user.encode(), ademico.WEBHOOK_USER.encode())
-    password_ok = hmac.compare_digest(password.encode(), secret.encode())
-    return user_ok and password_ok
 
 
 @router.post("/webhooks/ademico", include_in_schema=False)
@@ -764,7 +669,11 @@ async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
     "/companies/{company_id}/peppol/synkroniser",
     openapi_extra=key_write("synkronisere e-fakturaer fra Peppol"),
 )
-async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncResponse:
+async def sync_peppol(
+    context: CurrentCompany,
+    db: DbSession,
+    sessions: SyncSessions,
+) -> SyncResponse:
     """Check the access point now for delivery updates and incoming EHF invoices.
 
     Ademico tells Myntos about each received invoice and each delivery as it
@@ -782,13 +691,17 @@ async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncRe
     require_non_test_company(context.company, feature="Synkronisering av e-faktura (Peppol)")
     require_company_orgnr(context.company, feature="Sending av e-faktura over Peppol (EHF)")
     _require_access_point()
+    company_id = context.company.id
+    # Release the request's DB connection before sync_once acquires _sync_lock(),
+    # calls Ademico over HTTP, and checks out nested sessions from ``sessions()``.
+    await release_db_before_io(db)
     try:
         summary = await peppol_sync.sync_once(sessions, respect_cooldown=True)
     except ademico.AdemicoError as error:
         raise AccessPointUnavailableError(_UNAVAILABLE) from error
     return SyncResponse(
-        received=summary.received_for(context.company.id),
-        deliveries_updated=summary.deliveries_updated_for(context.company.id),
+        received=summary.received_for(company_id),
+        deliveries_updated=summary.deliveries_updated_for(company_id),
     )
 
 

@@ -39,6 +39,9 @@ _MIN_DATE = date(2000, 1, 1)
 # Foreign currency tokens that disqualify an unlabeled amount from being treated
 # as NOK unless NOK / kr is explicitly attached to the matched total line.
 _FOREIGN_CURRENCY_RE = re.compile(r"(?i)(?:\b(?:EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY)\b|[€$£])")
+_DECLARED_FOREIGN_CURRENCY_RE = re.compile(
+    r"(?i)\b(?:valuta|currency)\s*[:=]?\s*(?:EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY)\b"
+)
 _NOK_MARKER_RE = re.compile(r"(?i)(?:\bNOK\b|\bkr\.?(?=\s|\d|$))")
 
 # Amount patterns (Norwegian "1 250,00" / "1.250,00" / "250,-" and standard "1,250.00").
@@ -178,9 +181,10 @@ def _parse_amount_str(raw: str) -> Decimal | None:
     return value.quantize(_ORE)
 
 
-def _extract_nok_amount(text: str) -> Decimal | None:
+def _extract_nok_amount(text: str, *, declared_foreign: bool = False) -> Decimal | None:
     if not text.strip():
         return None
+    has_declared_foreign = declared_foreign or bool(_DECLARED_FOREIGN_CURRENCY_RE.search(text))
     for pattern in _TOTAL_PATTERNS:
         matches = list(pattern.finditer(text))
         # Walk matches in reverse: invoice totals usually sit near the bottom of the page.
@@ -188,9 +192,9 @@ def _extract_nok_amount(text: str) -> Decimal | None:
             span_start = max(0, match.start() - 12)
             span_end = min(len(text), match.end() + 12)
             context_slice = text[span_start:span_end]
-            if _FOREIGN_CURRENCY_RE.search(context_slice) and not _NOK_MARKER_RE.search(
-                context_slice
-            ):
+            if (
+                has_declared_foreign or _FOREIGN_CURRENCY_RE.search(context_slice)
+            ) and not _NOK_MARKER_RE.search(context_slice):
                 continue
             parsed = _parse_amount_str(match.group(1))
             if parsed is not None:
@@ -265,10 +269,17 @@ def _extract_invoice_number(text: str) -> str | None:
     return None
 
 
+_CONTROL_AND_BIDI_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    r"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+"
+)
+
+
 def _clean_vendor_candidate(raw: str | None) -> str | None:
     if not raw:
         return None
-    cleaned = " ".join(raw.split()).strip(" -_|·:")
+    stripped = _CONTROL_AND_BIDI_RE.sub("", raw)
+    cleaned = " ".join(stripped.split()).strip(" -_|·:")
     if len(cleaned) < 2:
         return None
     if cleaned.casefold() in _GENERIC_NAMES:
@@ -368,7 +379,7 @@ def extract_hints_from_text(
             own_orgnr=own_orgnr,
         )
         if reading is not None:
-            currency = (reading.currency_code or "NOK").upper()
+            currency = (reading.currency_code or "NOK").strip().upper() or "NOK"
             if currency != "NOK":
                 # Refuse to fall through to regex NOK amount matching when the
                 # document's declared currency is foreign (e.g. "Currency: EUR"
@@ -376,6 +387,7 @@ def extract_hints_from_text(
                 foreign_currency_detected = True
             elif (
                 reading.gross_amount is not None
+                and reading.gross_amount.is_finite()
                 and ZERO < abs(reading.gross_amount) <= _MAX_PLAUSIBLE_AMOUNT
             ):
                 gross_amount = abs(reading.gross_amount).quantize(_ORE)
@@ -385,14 +397,19 @@ def extract_hints_from_text(
                 doc_date = reading.invoice_date
             vendor = _clean_vendor_candidate(reading.seller_name)
             if reading.invoice_number:
-                invoice_number = reading.invoice_number.strip()[:128] or None
+                cleaned_inv_no = _CONTROL_AND_BIDI_RE.sub("", reading.invoice_number).strip()
+                invoice_number = cleaned_inv_no[:128] or None
             is_credit_note = bool(reading.is_credit_note)
 
     combined_text = "\n".join(part for part in (text, subject, body_excerpt or "") if part)
 
     if gross_amount is None and not foreign_currency_detected:
-        gross_amount = _extract_nok_amount(text) or _extract_nok_amount(
-            "\n".join(part for part in (subject, body_excerpt or "") if part)
+        has_declared_foreign = bool(_DECLARED_FOREIGN_CURRENCY_RE.search(combined_text))
+        gross_amount = _extract_nok_amount(
+            text, declared_foreign=has_declared_foreign
+        ) or _extract_nok_amount(
+            "\n".join(part for part in (subject, body_excerpt or "") if part),
+            declared_foreign=has_declared_foreign,
         )
     if doc_date is None:
         doc_date = _extract_date(combined_text, filename, today=ref_today)

@@ -35,6 +35,12 @@ All paths are on `https://api.myntos.no`.
   ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` on every write,
   percent-encoded UTF-8.
+- **Roles:** Listing and reading products accept `products:read` (all roles
+  with sales/accounting access, including «Tilbud og ordre», «Leser» and
+  «Revisor»; `cost_price` is returned only when the role also holds
+  `ledger:read`). Creating, updating, deactivating, and deleting products
+  require `products:write` («Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier»).
 - **Amounts are decimal strings** (`"1250.00"`), never floats. Prices are
   **excluding VAT** (`eks. mva`).
 
@@ -109,7 +115,7 @@ All paths are on `https://api.myntos.no`.
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
 | 403 `missing_scope` | The key may not write | Tell the person they can edit products under «Produktregister» in Myntos, or make a key with `write` |
-| 403 `permission_denied` | The person's role is «Leser» | Tell the person; someone with «Medlem» or higher must do it |
+| 403 `permission_denied` | The person's role lacks `products:write` («Tilbud og ordre», «Leser» or «Revisor») | Tell the person; someone with «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier» must do it |
 | 404 `product_not_found` | Not one of this company's products | List products and use the right `id` |
 | 409 `duplicate_product` | Another product in this company already has that `product_number` | Choose a different number or leave it blank to auto-number |
 | 409 `product_has_stock_movements` | The product has recorded stock movements (inventory history underpins valuation) | Do not delete; deactivate it instead with `PATCH` `{"active": false}` |

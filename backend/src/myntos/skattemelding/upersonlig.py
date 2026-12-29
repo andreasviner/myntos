@@ -44,7 +44,7 @@ A section the utkast already has is kept as Skatteetaten wrote it
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.domain.arsoppgjor.findings import Finding, merknad
@@ -58,8 +58,19 @@ ZERO = Decimal("0")
 # Fast eiendom: valued for formue by Skatteetaten's own rules (formuesverdi,
 # the property calculator), never at book value.
 REAL_ESTATE = frozenset({"1105", "1115", "1120", "1140", "1150", "1160", "1180"})
-# Aksjer and fund units: valued at the issuer's formuesverdi or the market.
-SHARES = frozenset({"1350", "1800", "1810"})
+# Aksjer, konsern-/tilknyttede selskap, SDF-andeler (1895) og fondsandeler:
+# valued at the issuer's formuesverdi or the market, never at accounting book value.
+SHARES = frozenset({"1312", "1313", "1331", "1332", "1350", "1800", "1810", "1895"})
+# Wealth-tax exempt balance assets (skatteloven §§ 4-1, 4-2 (1) e):
+# 1070 Utsatt skattefordel (accounting tax asset) and 1080 Goodwill.
+EXEMPT_WEALTH_ASSETS = frozenset({"1070", "1080"})
+# Non-deductible balance liabilities for wealth tax (skatteloven § 4-3):
+# 2120 Utsatt skatt (deferred tax) and 2800 Avsatt utbytte (proposed dividend).
+NON_DEDUCTIBLE_LIABILITIES = frozenset({"2120", "2800"})
+# 2500 Betalbar skatt, ikke fastsatt: unassessed corporate tax (credit balance)
+# is not deductible debt per 31.12 (sktl. § 4-3 (1) e / FSFIN § 4-12-2 (2)),
+# whereas a debit balance (overpaid advance tax) remains a receivable.
+NON_DEDUCTIBLE_CREDIT_LIABILITIES = frozenset({"2500"})
 
 WITH_DISCOUNT = "formuesobjektOmfattetAvVerdsettingsrabattDriftsmidlerMv"
 WITHOUT_DISCOUNT = "formuesobjektIkkeOmfattetAvVerdsettingsrabatt"
@@ -88,6 +99,11 @@ class Formue:
     with_discount: int
     without_discount: int
     debt: int
+    # Non-comparing metadata populated by personlig.formue() so document_details()
+    # can recompute ENK formue accurately whenever answers.andel_innehaver differs
+    # from the share used during service.prepare() (e.g. 100% preview vs 50% check).
+    _valuations: tuple[FormueEntry, ...] = field(default=(), compare=False, repr=False)
+    _andel_innehaver: Decimal | None = field(default=None, compare=False, repr=False)
 
 
 def _kroner(value: Decimal) -> int:
@@ -110,14 +126,33 @@ def formue(
     code_year = schema_year if schema_year is not None else nsp.effective_schema_year
     posts = codes.posts(code_year)
     with_discount = without_discount = debt = ZERO
-    left_out: dict[str, list[str]] = {"eiendom": [], "aksjer": []}
+    left_out: dict[str, list[str]] = {
+        "eiendom": [],
+        "aksjer": [],
+        "unntatt_eiendel": [],
+        "ikke_fradragsberettiget_gjeld": [],
+    }
     for post in nsp.posts:
         if post.result_side:
             continue
         if post.category in ("kortsiktigGjeld", "langsiktigGjeld"):
-            debt += post.natural
+            if post.code in NON_DEDUCTIBLE_LIABILITIES:
+                left_out["ikke_fradragsberettiget_gjeld"].append(f"{post.code} {post.name}")
+                continue
+            if post.natural < 0:
+                # A debit balance on a liability post (e.g. 2740 MVA til gode or
+                # 2500 overpaid tax) is a receivable owned by the company, not
+                # negative debt.
+                without_discount -= post.natural
+            elif post.code in NON_DEDUCTIBLE_CREDIT_LIABILITIES:
+                left_out["ikke_fradragsberettiget_gjeld"].append(f"{post.code} {post.name}")
+            else:
+                debt += post.natural
             continue
         if not post.category.startswith("balanseverdi"):
+            continue
+        if post.code in EXEMPT_WEALTH_ASSETS:
+            left_out["unntatt_eiendel"].append(f"{post.code} {post.name}")
             continue
         if post.code in REAL_ESTATE:
             left_out["eiendom"].append(f"{post.code} {post.name}")
@@ -194,6 +229,26 @@ def formue(
                 " kr) er tatt med i formuen uten verdsettingsrabatt.",
             )
         )
+    if left_out["unntatt_eiendel"]:
+        findings.append(
+            merknad(
+                "formue_unntatte_eiendeler_utelatt",
+                "Formuesfrie balanseposter er holdt utenfor formuen ("
+                + ", ".join(left_out["unntatt_eiendel"])
+                + "). Utsatt skattefordel og goodwill inngår ikke i skattemessig formue.",
+            )
+        )
+    if left_out["ikke_fradragsberettiget_gjeld"]:
+        findings.append(
+            merknad(
+                "formue_ikke_fradragsberettiget_gjeld_utelatt",
+                "Ikke-fradragsberettigede gjeldsposter er holdt utenfor gjelden i "
+                "formuesberegningen ("
+                + ", ".join(left_out["ikke_fradragsberettiget_gjeld"])
+                + "). Utsatt skatt, avsatt utbytte og ikke fastsatt betalbar skatt gir ikke "
+                "gjeldsfradrag per 31.12.",
+            )
+        )
     findings.append(
         merknad(
             "formue_fra_regnskapet",
@@ -250,11 +305,16 @@ def additions(
                 "beloepSomHeltall": answers.liquidation_payout
             }
         }
-    if fremfoert_underskudd is not None and fremfoert_underskudd > ZERO:
+    loss_kroner = (
+        _kroner(fremfoert_underskudd)
+        if fremfoert_underskudd is not None and fremfoert_underskudd > ZERO
+        else 0
+    )
+    if loss_kroner > 0:
         sections["inntektOgUnderskudd"] = {
             "underskuddTilFremfoering": {
                 "fremfoertUnderskuddFraTidligereAar": {
-                    "beloepSomHeltall": _kroner(fremfoert_underskudd),
+                    "beloepSomHeltall": loss_kroner,
                 }
             }
         }
@@ -279,11 +339,45 @@ def complete(
         schema_year=target_schema_year,
         fremfoert_underskudd=fremfoert_underskudd,
     )
-    content, added = xmlwriter.merge(
-        schema.skattemelding_upersonlig(target_schema_year), melding.content, sections
+    up_schema = schema.skattemelding_upersonlig(target_schema_year)
+    content, added = xmlwriter.merge(up_schema, melding.content, sections)
+    added_set = set(added)
+    # If Skatteetaten's utkast already contains <inntektOgUnderskudd> (e.g.
+    # prefilled interest/income) without <underskuddTilFremfoering> or without
+    # <fremfoertUnderskuddFraTidligereAar>, insert the loss carryforward inside
+    # the existing section in XSD child order so it is never silently dropped.
+    loss_kroner = (
+        _kroner(fremfoert_underskudd)
+        if fremfoert_underskudd is not None and fremfoert_underskudd > ZERO
+        else 0
     )
+    if (
+        "inntektOgUnderskudd" in sections
+        and "inntektOgUnderskudd" not in added_set
+        and loss_kroner > 0
+    ):
+        loss_node = {"beloepSomHeltall": loss_kroner}
+        content, inserted_group = xmlwriter.merge_nested(
+            up_schema,
+            content,
+            ("inntektOgUnderskudd",),
+            "underskuddTilFremfoering",
+            {"fremfoertUnderskuddFraTidligereAar": loss_node},
+        )
+        if inserted_group:
+            added_set.add("inntektOgUnderskudd")
+        else:
+            content, inserted_leaf = xmlwriter.merge_nested(
+                up_schema,
+                content,
+                ("inntektOgUnderskudd", "underskuddTilFremfoering"),
+                "fremfoertUnderskuddFraTidligereAar",
+                loss_node,
+            )
+            if inserted_leaf:
+                added_set.add("inntektOgUnderskudd")
     for name in sections:
-        if name not in added:
+        if name not in added_set:
             findings.append(
                 merknad(
                     f"{name}_fra_skatteetaten",

@@ -54,6 +54,7 @@ from datetime import date
 from typing import Protocol
 
 from myntos.core.i18n import is_english
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura import kid
 from myntos.domain.faktura.models import (
     DocumentType,
@@ -63,7 +64,7 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.vat import REVERSE_CHARGE_MARKING
 from myntos.domain.ledger.posting import ZERO
 
-from .payment import _check_payment, _check_payment_reference
+from .payment import _check_payment
 from .vat_einvoice import _check_attachments, _check_e_invoice, _check_vat
 
 # Lov 19. juni 2026 nr. 39. Sending an e-invoice to a Norwegian bokføringspliktig
@@ -173,11 +174,16 @@ def check(
     return found
 
 
+def _has_text(value: str | None) -> bool:
+    """True when ``value`` contains at least one XML-safe non-whitespace character."""
+    return bool(strip_illegal_xml_chars(value or "").strip())
+
+
 def _check_seller(document: SalesDocument) -> list[Violation]:
     """§ 5-1-2 second paragraph: the seller's own details."""
     en = is_english()
     found: list[Violation] = []
-    if not document.seller_name.strip():
+    if not _has_text(document.seller_name):
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
@@ -193,7 +199,7 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
         # through the buyer's accounts payable is processing it without the
         # need personopplysningsloven § 12 requires. A business buyer that must
         # report the payment in the a-melding asks the seller for it directly.
-        if not (document.seller_address_line and document.seller_address_line.strip()):
+        if not _has_text(document.seller_address_line):
             found.append(
                 Violation(
                     rule="Selgeropplysninger (privatperson)",
@@ -231,7 +237,7 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
                 )
             )
         return found
-    if not document.seller_orgnr:
+    if not _has_text(document.seller_orgnr):
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
@@ -243,7 +249,7 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
                 ),
             )
         )
-    if document.seller_in_foretaksregisteret and not document.seller_address_line:
+    if document.seller_in_foretaksregisteret and not _has_text(document.seller_address_line):
         # The regulation asks for the head-office address alongside the
         # "Foretaksregisteret" marking, so the two are checked together.
         found.append(
@@ -297,7 +303,7 @@ def _check_buyer(document: SalesDocument) -> list[Violation]:
     """§ 5-1-2 first paragraph: the buyer, by name and address or orgnr."""
     en = is_english()
     found: list[Violation] = []
-    if not document.buyer_name.strip():
+    if not _has_text(document.buyer_name):
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
@@ -305,8 +311,8 @@ def _check_buyer(document: SalesDocument) -> list[Violation]:
                 message="buyer name is missing" if en else "kjøperens navn mangler",
             )
         )
-    has_address = bool(document.buyer_address_line or document.buyer_postal_code)
-    if not has_address and not document.buyer_orgnr:
+    has_address = _has_text(document.buyer_address_line) or _has_text(document.buyer_postal_code)
+    if not has_address and not _has_text(document.buyer_orgnr):
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
@@ -347,7 +353,7 @@ def _check_customer_reference(document: SalesDocument) -> list[Violation]:
     party = document.__dict__["party"]
     if party is None or not party.reference_required:
         return []
-    if (document.buyer_reference or "").strip() or (document.order_reference or "").strip():
+    if _has_text(document.buyer_reference) or _has_text(document.order_reference):
         return []
     en = is_english()
     return [
@@ -386,7 +392,7 @@ def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
         ]
     found: list[Violation] = []
     for line in lines:
-        if not line.description.strip():
+        if not _has_text(line.description):
             found.append(
                 Violation(
                     rule="bokføringsforskriften § 5-1-1 nr. 3",
@@ -447,7 +453,7 @@ def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
                 severity=Severity.ADVARSEL,
             )
         )
-    if not document.delivery_place:
+    if not _has_text(document.delivery_place):
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 4",
@@ -490,7 +496,6 @@ __all__ = [
     "_check_e_invoice",
     "_check_lines",
     "_check_payment",
-    "_check_payment_reference",
     "_check_seller",
     "_check_vat",
     "blocking",

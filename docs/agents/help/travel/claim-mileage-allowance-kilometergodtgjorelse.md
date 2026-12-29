@@ -18,7 +18,7 @@ When an employee or owner uses a private car for business trips, they can claim 
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Have the trip date, «Fra», «Til», kilometres driven, purpose, and registration number ready (bokføringsforskriften § 5-6).
 
 ## Steps

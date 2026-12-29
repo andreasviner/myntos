@@ -31,7 +31,8 @@ regnskapet» at the top of the page answers directly above the input
 
 - KI is on for the company ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
 - To start or cancel: a role that may write in the books («Eier»,
-  «Administrator» or «Medlem»). «Leser» can read finished reports.
+  «Administrator», «Regnskapsfører» or «Medlem»). «Leser» and «Revisor» can
+  read finished reports.
 - «Lite» is free and needs no plan. «Medium», «Smart» and «Ultra» need a KI
   plan ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
 
@@ -77,7 +78,7 @@ press «Avbryt» and start again at another level. What has been read is kept.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «KI er av for dette selskapet. Søk, tall og kontroller virker som vanlig.» | KI is switched off, and the reports are hidden while it is | An owner or administrator presses «Slå på KI» |
-| «Bare de som kan føre bilag, kan starte en ny gjennomgang.» | Their role is «Leser» | Read the finished reports, or ask a colleague |
+| «Bare de som kan føre bilag, kan starte en ny gjennomgang.» | Their role is «Leser» or «Revisor» | Read the finished reports, or ask a colleague |
 | «Medium», «Smart» or «Ultra» cannot be chosen | No KI plan that covers it, or this week's quota is spent | Use «Lite», or press «Se KI-planene» |
 | A line saying the report was made at another level than chosen, with «Se KI-planene» | The plan ended, the quota ran out, or the larger model was busy | The report is still complete. Try again later for the higher level |
 | A message that this is only available from «Medium» and up | «Lite» is on its reserve model just then, which cannot do long reports | Try again later, or choose «Medium» or higher with a KI plan |

@@ -25,7 +25,7 @@ explains this itself under «Kan jeg endre eller slette en betaling?» in the
 
 ## Before they start
 
-They need the role «Medlem», «Administrator» or «Eier» to correct or reverse
+They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to correct or reverse
 anything.
 
 ## Steps
@@ -51,9 +51,9 @@ anything.
   remaining preserved in the five-year audit trail under «Vis 1 fjernet vedlegg»
   (bokføringsloven § 13). You can then attach the right file with «Legg ved
   bilag».
-- Files chosen in the form are not stored until «Registrer betaling» is
-  pressed. Before that, «Fjern» or «Fjern alle» takes them out and leaves
-  nothing behind.
+- Files chosen in the form are not stored until «Registrer utgift» (or
+  «Registrer inntekt») is pressed. Before that, «Fjern» or «Fjern alle» takes
+  them out and leaves nothing behind.
 - Nobody can delete an entry, administrators and owners included.
 
 ## Related

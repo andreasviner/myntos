@@ -18,6 +18,7 @@
 
 import { ApiError, getCompanyLogos } from './api';
 import { reportUnexpectedError } from './clienterrors';
+import { safeSessionStorage as sessionStore } from './storage';
 
 /** Maximum raw file size accepted by `PUT /api/v1/companies/{id}/faktura/logo`. */
 export const MAX_LOGO_UPLOAD_BYTES = 2 * 1024 * 1024;
@@ -59,14 +60,6 @@ export interface CompanyLogoRef {
 interface CachedLogoEntry {
   v: string;
   d: string;
-}
-
-function sessionStore(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
 }
 
 export function isSafeLogoDataUrl(value: unknown): value is string {
@@ -174,6 +167,7 @@ export function clearCompanyLogoCache(): void {
 }
 
 export async function blobToLogoDataUrl(blob: Blob): Promise<string | null> {
+  if (blob.size <= 0 || blob.size > MAX_LOGO_UPLOAD_BYTES) return null;
   if (typeof FileReader !== 'undefined') {
     const result = await new Promise<string | null>((resolve) => {
       const reader = new FileReader();
@@ -183,7 +177,7 @@ export async function blobToLogoDataUrl(blob: Blob): Promise<string | null> {
     });
     return isSafeLogoDataUrl(result) ? result : null;
   }
-  const type = blob.type.toLowerCase();
+  const type = blob.type.split(';')[0].trim().toLowerCase();
   if (type !== 'image/jpeg' && type !== 'image/png') return null;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';

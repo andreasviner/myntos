@@ -830,20 +830,26 @@ def test_a_corrected_orgnr_does_not_inherit_the_previous_company_s_answer(
     Correcting an unconfirmed orgnr makes everything stored under the old one an
     accurate answer about a different company, which is worse than none.
     """
-    brreg_answers(lambda _request: httpx.Response(200, json=FULL_UNIT))
+
+    def _matching_unit(request: httpx.Request) -> httpx.Response:
+        req_orgnr = request.url.path.rstrip("/").rsplit("/", 1)[-1]
+        if req_orgnr.isdigit() and len(req_orgnr) == 9:
+            return httpx.Response(200, json={**FULL_UNIT, "organisasjonsnummer": req_orgnr})
+        return httpx.Response(200, json=FULL_UNIT)
+
+    brreg_answers(_matching_unit)
     session = register(client)
     company = _company(client, session)
     assert _register(client, company["id"]).json() is not None
 
-    # Another real orgnr, so the check digit holds. The stub answers for it with
-    # Equinor's entry either way; what matters is that the *old* snapshot is not
-    # what comes back.
+    # Another real orgnr, so the check digit holds. Updating orgnr clears the
+    # old snapshot and fetches a fresh snapshot whose unit.orgnr matches 914778271.
     moved = write(
         client, "PATCH", f"/api/v1/companies/{company['id']}", json={"orgnr": "914778271"}
     )
     assert moved.status_code == 200, moved.text
     assert moved.json()["orgnr"] == "914778271"
-    assert _register(client, company["id"]).json()["unit"]["orgnr"] == ORGNR
+    assert _register(client, company["id"]).json()["unit"]["orgnr"] == "914778271"
 
 
 def test_reading_the_stored_answer_is_open_to_everyone_on_the_books(

@@ -125,8 +125,10 @@ Code in `backend/src/myntos/domain/anlegg/regnskapsmessig.py`, table
 
 ## What is not built
 
-- A saldo per næring and per kommune (§ 14-41 (4)): Myntos keeps one per group
-  per company.
+- Separate tax-saldo schedules per næring and per kommune inside `anlegg/saldo.py`
+  (§ 14-41 (4)): the core register keeps one saldo per group per company
+  (per-næring and per-kommune fixed-asset grouping tags and summary tables live
+  under `/toll-og-mva/`, `domain/skatt_ekstra/mva_ekstra.py`).
 - The § 14-44 (1) choice to take a sale price to income at once.
 - Choosing more or less than the default on the gevinst- og tapskonto.
 - Anything before 2024.

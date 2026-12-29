@@ -81,7 +81,7 @@ export function asksForSaft(plan: ClosurePlan): boolean {
 
 /** Years from `plan` that have an individual SAF-T XML check/download on `/saft/`. */
 export function saftExportableYears(plan: ClosurePlan): number[] {
-  return plan.years.filter((year) => year >= FIRST_SAFT_EXPORT_YEAR);
+  return plan.years.filter((year) => Number.isInteger(year) && year >= FIRST_SAFT_EXPORT_YEAR);
 }
 
 /** Whether every question the deletion will ask has an answer on the page. */

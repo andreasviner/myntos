@@ -20,15 +20,21 @@ spellings (such as ``opptjentEgenkaiptal`` and
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from decimal import ROUND_HALF_UP, Decimal
 
+from myntos.aarsregnskap._xmlwriter_notes import (
+    UNDER_NS,
+    _bool_str,
+    _clean_text,
+    _el,
+    _fmt_decimal_2,
+    append_notes,
+)
 from myntos.aarsregnskap.compute import ComputedAarsregnskap
-from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.core.xml_safe import serialize_xml_str
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 
 HOVED_NS = "http://schema.brreg.no/regnsys/aarsregnskap_vanlig"
-UNDER_NS = "http://schema.brreg.no/regnsys/aarsregnskap_vanlig/underskjema"
 
 HOVED_DATA_FORMAT_ID = "1266"
 HOVED_DATA_FORMAT_VERSION = "51820"
@@ -39,37 +45,24 @@ SYSTEM_NAME = "Myntos"
 # Brreg's official code for machine-readable notes in RR-0002-U (NYDOK Postman).
 NOTE_MASKINELL_BEHANDLING = "20"
 
+__all__ = [
+    "HOVED_DATA_FORMAT_ID",
+    "HOVED_DATA_FORMAT_VERSION",
+    "HOVED_NS",
+    "NOTE_MASKINELL_BEHANDLING",
+    "SYSTEM_NAME",
+    "UNDER_DATA_FORMAT_ID",
+    "UNDER_DATA_FORMAT_VERSION",
+    "UNDER_NS",
+    "_bool_str",
+    "_fmt_decimal_2",
+    "render_hovedskjema",
+    "render_underskjema",
+]
+
 
 def _ja_nei(flag: bool) -> str:
     return "ja" if flag else "nei"
-
-
-def _bool_str(flag: bool) -> str:
-    return "true" if flag else "false"
-
-
-def _fmt_decimal_2(value: Decimal) -> str:
-    """Format a decimal value matching both live string and Jan 2027 xs:decimal(9,2)."""
-    quantized = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    text = format(quantized, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return text or "0"
-
-
-def _el(
-    parent: ET.Element,
-    ns: str,
-    tag: str,
-    text: str | None = None,
-    *,
-    orid: int | None = None,
-) -> ET.Element:
-    attrs = {"orid": str(orid)} if orid is not None else {}
-    node = ET.SubElement(parent, f"{{{ns}}}{tag}", attrs)
-    if text is not None:
-        node.text = strip_illegal_xml_chars(text)
-    return node
 
 
 def _post(
@@ -92,10 +85,12 @@ def _post(
     if not always and not curr_nz and not prior_nz:
         return None
     node = _el(parent, UNDER_NS, tag)
-    if desc and orid_desc is not None:
-        _el(node, UNDER_NS, "beskrivelse", desc[:70], orid=orid_desc)
-    if note and orid_note is not None:
-        _el(node, UNDER_NS, "note", note[:35], orid=orid_note)
+    clean_desc = _clean_text(desc)
+    if clean_desc and orid_desc is not None:
+        _el(node, UNDER_NS, "beskrivelse", clean_desc[:70], orid=orid_desc)
+    clean_note = _clean_text(note)
+    if clean_note and orid_note is not None:
+        _el(node, UNDER_NS, "note", clean_note[:35], orid=orid_note)
     if curr is not None:
         _el(node, UNDER_NS, "aarets", str(int(curr)), orid=orid_curr)
     if prior is not None:
@@ -104,9 +99,7 @@ def _post(
 
 
 def _serialize(root: ET.Element, ns: str) -> str:
-    ET.register_namespace("", ns)
-    ET.indent(root, space="  ")
-    return ET.tostring(root, encoding="unicode", xml_declaration=True)
+    return serialize_xml_str(root, default_namespace=ns, indent_space="  ")
 
 
 def render_hovedskjema(company: Company, computed: ComputedAarsregnskap) -> str:
@@ -126,11 +119,11 @@ def render_hovedskjema(company: Company, computed: ComputedAarsregnskap) -> str:
     innsender = _el(root, HOVED_NS, "Innsender")
     enhet = _el(innsender, HOVED_NS, "enhet")
     _el(enhet, HOVED_NS, "organisasjonsnummer", orgnr.strip()[:9], orid=18)
-    org_form = (computed.organisation_form or "AS")[:35]
+    org_form = (_clean_text(computed.organisation_form) or "AS")[:35]
     _el(enhet, HOVED_NS, "organisasjonsform", org_form, orid=756)
-    _el(enhet, HOVED_NS, "navn", company.name.strip()[:175], orid=1)
+    _el(enhet, HOVED_NS, "navn", _clean_text(company.name)[:175], orid=1)
 
-    email = (draft.contact_email or "").strip()
+    email = _clean_text(draft.contact_email)
     if email:
         kontakt = _el(innsender, HOVED_NS, "kontaktperson")
         _el(kontakt, HOVED_NS, "e-post", email[:70], orid=19022)
@@ -169,7 +162,7 @@ def render_hovedskjema(company: Company, computed: ComputedAarsregnskap) -> str:
     fastsettelse = _el(innhold, HOVED_NS, "fastsettelse")
     approval_date = draft.approval_date or computed.end_date
     _el(fastsettelse, HOVED_NS, "fastsettelsedato", approval_date.isoformat(), orid=17105)
-    rep = (draft.confirming_representative or company.name).strip()[:70]
+    rep = (_clean_text(draft.confirming_representative) or _clean_text(company.name))[:70]
     _el(fastsettelse, HOVED_NS, "bekreftendeSelskapsrepresentant", rep, orid=19023)
 
     revisjon = _el(innhold, HOVED_NS, "revisjonRegnskapsfoerer")
@@ -279,19 +272,31 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
     _p(kostnad, "annenDriftskostnad", "annen_driftskostnad", 82, 7023)
     _p(kostnad, "sumDriftskostnad", "sum_driftskostnader", 17126, 17127, always=True)
 
+    def _any_nz(*keys: str) -> bool:
+        return any(c.get(k, 0) != 0 or (p.get(k) or 0) != 0 for k in keys)
+
     # --- 2. Resultatregnskap: Finansposter ---
-    has_fin = any(
-        (c.get(k, 0) != 0 or (p.get(k) or 0) != 0)
-        for k in (
-            "sum_finansinntekter",
-            "sum_finanskostnader",
-            "netto_finans",
-        )
+    has_fin_in = _any_nz(
+        "finansinntekt_konsern",
+        "finansinntekt_andre_inv",
+        "renteinntekt_konsern",
+        "annen_renteinntekt",
+        "annen_finansinntekt",
+        "sum_finansinntekter",
     )
+    has_fin_ut = _any_nz(
+        "verdireduksjon_fin_instr",
+        "nedskrivning_fin_eiendeler",
+        "rentekostnad_konsern",
+        "annen_rentekostnad",
+        "annen_finanskostnad",
+        "sum_finanskostnader",
+    )
+    has_fin = has_fin_in or has_fin_ut or _any_nz("netto_finans")
     if has_fin:
         fin = _el(innhold, UNDER_NS, "resultatregnskapFinansinntekt")
         _p(fin, "nettoFinans", "netto_finans", 158, 7999, always=True)
-        if c.get("sum_finansinntekter", 0) != 0 or (p.get("sum_finansinntekter") or 0) != 0:
+        if has_fin_in:
             fin_in = _el(fin, UNDER_NS, "finansinntekt")
             _p(
                 fin_in,
@@ -305,7 +310,7 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
             _p(fin_in, "annenRenteinntekt", "annen_renteinntekt", 150, 7030)
             _p(fin_in, "annenFinansinntekt", "annen_finansinntekt", 152, 7032)
             _p(fin_in, "sumFinansinntekter", "sum_finansinntekter", 153, 7993, always=True)
-        if c.get("sum_finanskostnader", 0) != 0 or (p.get("sum_finanskostnader") or 0) != 0:
+        if has_fin_ut:
             fin_ut = _el(fin, UNDER_NS, "finanskostnad")
             _p(
                 fin_ut,
@@ -335,7 +340,15 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
     )
     _p(res, "aarsresultat", "aarsresultat", 172, 7054, always=True)
 
-    if c.get("sum_overfoeringer", 0) != 0 or (p.get("sum_overfoeringer") or 0) != 0:
+    if _any_nz(
+        "disp_fond",
+        "disp_utbytte",
+        "disp_konsernbidrag_mottatt",
+        "disp_konsernbidrag_avgitt",
+        "disp_udekket_tap",
+        "disp_annen_egenkapital",
+        "sum_overfoeringer",
+    ):
         overf = _el(res_wrap, UNDER_NS, "overfoeringer")
         _p(overf, "overfoeringTilFraFond", "disp_fond", 7055, 7056)
         _p(overf, "utbytte", "disp_utbytte", 6112, 9952)
@@ -349,15 +362,36 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
     eiendeler = _el(innhold, UNDER_NS, "balanseAnleggsmidlerOmloepsmidler")
     _p(eiendeler, "sumEiendeler", "sum_eiendeler", 219, 7127, always=True)
 
-    has_anlegg = c.get("sum_anleggsmidler", 0) != 0 or (p.get("sum_anleggsmidler") or 0) != 0
+    has_imm = _any_nz(
+        "utvikling",
+        "konsesjoner_rettigheter",
+        "utsatt_skattefordel",
+        "goodwill",
+        "sum_immaterielle",
+    )
+    has_var = _any_nz(
+        "tomter_bygninger",
+        "maskiner_anlegg",
+        "skip_rigg_fly",
+        "driftslosore_inventar",
+        "sum_varige_driftsmidler",
+    )
+    has_fin_anl = _any_nz(
+        "inv_datterselskap",
+        "inv_samme_konsern",
+        "laan_samme_konsern",
+        "inv_tilknyttet",
+        "laan_tilknyttet",
+        "inv_aksjer_andeler",
+        "obligasjoner",
+        "andre_langsiktige_fordringer",
+        "sum_finansielle_anleggsmidler",
+    )
+    has_anlegg = has_imm or has_var or has_fin_anl or _any_nz("sum_anleggsmidler")
     if has_anlegg:
         anlegg = _el(eiendeler, UNDER_NS, "balanseAnleggsmidler")
         _p(anlegg, "sumAnleggsmidler", "sum_anleggsmidler", 217, 7108, always=True)
 
-        has_imm = c.get("sum_immaterielle", 0) != 0 or (p.get("sum_immaterielle") or 0) != 0
-        has_var = (
-            c.get("sum_varige_driftsmidler", 0) != 0 or (p.get("sum_varige_driftsmidler") or 0) != 0
-        )
         if has_imm or has_var:
             im_var = _el(anlegg, UNDER_NS, "immaterielleEiendelerVarigeDriftsmidler")
             if has_imm:
@@ -399,10 +433,6 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
                 )
                 _p(var, "sumVarigeDriftsmidler", "sum_varige_driftsmidler", 47, 8010, always=True)
 
-        has_fin_anl = (
-            c.get("sum_finansielle_anleggsmidler", 0) != 0
-            or (p.get("sum_finansielle_anleggsmidler") or 0) != 0
-        )
         if has_fin_anl:
             fa = _el(anlegg, UNDER_NS, "balanseFinansielleAnleggsmidler")
             _p(fa, "investeringDatterselskap", "inv_datterselskap", 9686, 10289)
@@ -428,13 +458,20 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
                 always=True,
             )
 
-    has_omlop = c.get("sum_omlopsmidler", 0) != 0 or (p.get("sum_omlopsmidler") or 0) != 0
+    has_varer = _any_nz("varer", "sum_varer")
+    has_fordr = _any_nz(
+        "kundefordringer",
+        "andre_kortsiktige_fordringer",
+        "konsernfordringer",
+        "sum_fordringer",
+    )
+    has_inv = _any_nz("markedsbaserte_aksjer", "andre_fin_instrumenter", "sum_investeringer")
+    has_bank = _any_nz("bankinnskudd_kontanter", "sum_bankinnskudd")
+    has_omlop = has_varer or has_fordr or has_inv or has_bank or _any_nz("sum_omlopsmidler")
     if has_omlop:
         omlop = _el(eiendeler, UNDER_NS, "balanseOmloepsmidler")
         _p(omlop, "sumOmloepsmidler", "sum_omlopsmidler", 194, 7126, always=True)
 
-        has_varer = c.get("sum_varer", 0) != 0 or (p.get("sum_varer") or 0) != 0
-        has_fordr = c.get("sum_fordringer", 0) != 0 or (p.get("sum_fordringer") or 0) != 0
         if has_varer or has_fordr:
             vf = _el(omlop, UNDER_NS, "balanseOmloepsmidlerVarerFordringer")
             if has_varer:
@@ -448,8 +485,6 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
                 _p(fordr, "konsernfordringer", "konsernfordringer", 7128, 6946)
                 _p(fordr, "sumFordringer", "sum_fordringer", 80, 8015, always=True)
 
-        has_inv = c.get("sum_investeringer", 0) != 0 or (p.get("sum_investeringer") or 0) != 0
-        has_bank = c.get("sum_bankinnskudd", 0) != 0 or (p.get("sum_bankinnskudd") or 0) != 0
         if has_inv or has_bank:
             ib = _el(omlop, UNDER_NS, "balanseOmloepsmidlerInvesteringerBankinnskuddKontanter")
             if has_inv:
@@ -499,14 +534,37 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
     _p(opptjent, "sumOpptjentEgenkapital", "sum_opptjent_egenkapital", 9702, 9985, always=True)
     _p(opptjent, "sumEgenkapital", "sum_egenkapital", 250, 7142, always=True)
 
-    has_gjeld = c.get("sum_gjeld", 0) != 0 or (p.get("sum_gjeld") or 0) != 0
+    has_avs = _any_nz(
+        "pensjonsforpliktelser",
+        "utsatt_skatt",
+        "andre_avsetninger",
+        "sum_avsetninger",
+    )
+    has_al = _any_nz(
+        "konvertible_laan_lang",
+        "obligasjonslaan",
+        "gjeld_kredittinst_lang",
+        "langsiktig_konserngjeld",
+        "ansvarlig_laanekapital",
+        "ovrig_langsiktig_gjeld",
+        "sum_annen_langsiktig_gjeld",
+    )
+    has_lang = has_avs or has_al or _any_nz("sum_langsiktig_gjeld")
+    has_kort = _any_nz(
+        "gjeld_kredittinst_kort",
+        "leverandorgjeld",
+        "betalbar_skatt",
+        "skyldige_offentlige_avgifter",
+        "utbytte_gjeld",
+        "kortsiktig_konserngjeld",
+        "annen_kortsiktig_gjeld",
+        "sum_kortsiktig_gjeld",
+    )
+    has_gjeld = has_lang or has_kort or _any_nz("sum_gjeld")
     if has_gjeld:
         gjeld = _el(ek_gjeld, UNDER_NS, "balanseGjeldOversikt")
         _p(gjeld, "sumGjeld", "sum_gjeld", 1119, 7184, always=True)
 
-        has_lang = (
-            c.get("sum_langsiktig_gjeld", 0) != 0 or (p.get("sum_langsiktig_gjeld") or 0) != 0
-        )
         if has_lang:
             lang = _el(
                 gjeld,
@@ -515,7 +573,6 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
             )
             _p(lang, "sumLangsiktigGjeld", "sum_langsiktig_gjeld", 86, 7156, always=True)
 
-            has_avs = c.get("sum_avsetninger", 0) != 0 or (p.get("sum_avsetninger") or 0) != 0
             if has_avs:
                 avs = _el(lang, UNDER_NS, "avsetningForpliktelser")
                 _p(avs, "pensjonsforpliktelse", "pensjonsforpliktelser", 238, 6685)
@@ -523,10 +580,6 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
                 _p(avs, "andreAvsetningerForpliktelser", "andre_avsetninger", 7157, 7146)
                 _p(avs, "sumAvsetningerForpliktelser", "sum_avsetninger", 7231, 7230, always=True)
 
-            has_al = (
-                c.get("sum_annen_langsiktig_gjeld", 0) != 0
-                or (p.get("sum_annen_langsiktig_gjeld") or 0) != 0
-            )
             if has_al:
                 al = _el(lang, UNDER_NS, "annenLangsiktigGjeld")
                 _p(al, "konvertibleLaan", "konvertible_laan_lang", 7147, 7148)
@@ -544,9 +597,6 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
                     always=True,
                 )
 
-        has_kort = (
-            c.get("sum_kortsiktig_gjeld", 0) != 0 or (p.get("sum_kortsiktig_gjeld") or 0) != 0
-        )
         if has_kort:
             kort = _el(gjeld, UNDER_NS, "balanseKortsiktigGjeld")
             _p(kort, "gjeldKredittinstitusjoner", "gjeld_kredittinst_kort", 10926, 13203)
@@ -567,451 +617,12 @@ def render_underskjema(computed: ComputedAarsregnskap) -> str:
             _p(kort, "sumKortsiktigGjeld", "sum_kortsiktig_gjeld", 85, 7183, always=True)
 
     # --- 6. Poster utenom balansen (optional) ---
-    if (
-        c.get("garantistillelser", 0) != 0
-        or c.get("pantstillelser", 0) != 0
-        or (p.get("garantistillelser") or 0) != 0
-        or (p.get("pantstillelser") or 0) != 0
-    ):
+    if _any_nz("garantistillelser", "pantstillelser"):
         utenom = _el(innhold, UNDER_NS, "posterUtenomBalansen")
         _p(utenom, "garantistillelser", "garantistillelser", 16920, 16921)
         _p(utenom, "pantstillelser", "pantstillelser", 16922, 16923)
 
     # --- 7. Noter (structured small-company notes per regnskapsloven § 7-35 ff.) ---
-    noter = _el(innhold, UNDER_NS, "noter")
-
-    # Note 1: Regnskapsprinsipper og fortsatt drift
-    n_prins = _el(noter, UNDER_NS, "noteRegnskapsPrinsipp")
-    _el(n_prins, UNDER_NS, "noteNummerRegnskapsPrinsipp", "1", orid=39009)
-    _el(
-        n_prins,
-        UNDER_NS,
-        "regnskapsPrinsippFritekst",
-        notes.regnskapsprinsipper[:30000],
-        orid=37442,
-    )
-    if notes.usikkerhet_fortsatt_drift:
-        _el(n_prins, UNDER_NS, "noteNummerUsikkerhetFortsattDrift", "1", orid=39010)
-    _el(
-        n_prins,
-        UNDER_NS,
-        "usikkerhetDrift",
-        _bool_str(notes.usikkerhet_fortsatt_drift),
-        orid=37443,
-    )
-    if notes.usikkerhet_fortsatt_drift and notes.usikkerhet_fortsatt_drift_tekst:
-        _el(
-            n_prins,
-            UNDER_NS,
-            "usikkerhetDriftFritekst",
-            notes.usikkerhet_fortsatt_drift_tekst[:30000],
-            orid=37444,
-        )
-
-    # Note 3: Aksjekapital og aksjonærer
-    if notes.aksjekapital_tekst or notes.egne_aksjer_antall > 0:
-        n_aksje = _el(noter, UNDER_NS, "noteAksjeOpplysninger")
-        _el(n_aksje, UNDER_NS, "noteNummerAksjer", "3", orid=39011)
-        if notes.egne_aksjer_antall > 0:
-            beh = _el(n_aksje, UNDER_NS, "beholdningEgneAksjer")
-            _el(beh, UNDER_NS, "egneAksjerAntall", str(notes.egne_aksjer_antall), orid=39939)
-        if notes.aksjekapital_tekst:
-            _el(
-                n_aksje,
-                UNDER_NS,
-                "antallAksjerFritekst",
-                notes.aksjekapital_tekst[:30000],
-                orid=37455,
-            )
-
-    # Note 2: Antall årsverk (mandatory by Brreg VAL_37467 for small companies)
-    n_aarsverk = _el(noter, UNDER_NS, "noteAarsverkTjenestePensjon")
-    _el(n_aarsverk, UNDER_NS, "noteNummerAarsverk", "2", orid=39016)
-    _el(n_aarsverk, UNDER_NS, "antallAarsverk", _fmt_decimal_2(notes.antall_aarsverk), orid=37467)
-
-    # Lån og sikkerhetsstillelse til ledende personer (if any)
-    has_laan = any(
-        [
-            notes.laan_til_styret,
-            notes.laan_til_daglig_leder,
-            notes.sikkerhet_styret,
-            notes.sikkerhet_daglig_leder,
-            notes.laan_fritekst,
-        ]
-    )
-    if has_laan:
-        n_laan = _el(noter, UNDER_NS, "noteLaanLedendePerson")
-        _el(n_laan, UNDER_NS, "noteNummerLaanSikkerhetLedendePerson", "7", orid=39018)
-        if notes.laan_til_styret:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "samletLaanMedlemmerStyret",
-                str(notes.laan_til_styret),
-                orid=39889,
-            )
-        if notes.laan_til_daglig_leder:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "samletLaanAndreMedlemmer",
-                str(notes.laan_til_daglig_leder),
-                orid=39890,
-            )
-        if notes.sikkerhet_styret:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "samletSikkerhetsstillelseMedlemmerStyret",
-                str(notes.sikkerhet_styret),
-                orid=39891,
-            )
-        if notes.sikkerhet_daglig_leder:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "samletSikkerhetsstillelseAndreMedlemmer",
-                str(notes.sikkerhet_daglig_leder),
-                orid=39892,
-            )
-        if notes.laan_rentesats_styret is not None:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "rentesatsMedlemmerStyret",
-                _fmt_decimal_2(notes.laan_rentesats_styret),
-                orid=39893,
-            )
-        if notes.laan_rentesats_daglig_leder is not None:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "rentesatsAndreMedlemmer",
-                _fmt_decimal_2(notes.laan_rentesats_daglig_leder),
-                orid=39894,
-            )
-        if notes.laan_vilkaar_styret:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "hovedvilkaarMedlemmerStyret",
-                notes.laan_vilkaar_styret[:3000],
-                orid=39895,
-            )
-        if notes.laan_vilkaar_daglig_leder:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "hovedvilkaarAndreMedlemmer",
-                notes.laan_vilkaar_daglig_leder[:3000],
-                orid=39896,
-            )
-        if notes.laan_fritekst:
-            _el(
-                n_laan,
-                UNDER_NS,
-                "laanSikkerhetLedendeFritekst",
-                notes.laan_fritekst[:30000],
-                orid=37477,
-            )
-
-    # Note 2: Spesifisering av lønnskostnader og OTP
-    if (
-        notes.sum_lonnskostnad_aarets != 0
-        or (notes.sum_lonnskostnad_fjoraarets or 0) != 0
-        or notes.lonnskostnad_fritekst
-    ):
-        n_lonn = _el(noter, UNDER_NS, "noteSpesifiseringResultatregnskap")
-        _el(n_lonn, UNDER_NS, "noteNummerSpesifiseringResultat", "2", orid=39022)
-        if notes.lonn_aarets != 0:
-            _el(n_lonn, UNDER_NS, "noteLoennAarets", str(notes.lonn_aarets), orid=37525)
-        if notes.lonn_fjoraarets:
-            _el(n_lonn, UNDER_NS, "noteLoennFjoraarets", str(notes.lonn_fjoraarets), orid=37526)
-        if notes.arbeidsgiveravgift_aarets != 0:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "noteArbGivAvgAarets",
-                str(notes.arbeidsgiveravgift_aarets),
-                orid=37527,
-            )
-        if notes.arbeidsgiveravgift_fjoraarets:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "noteArbGivAvgFjoraarets",
-                str(notes.arbeidsgiveravgift_fjoraarets),
-                orid=37528,
-            )
-        if notes.pensjon_aarets != 0:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "notePensjonskostnaderAarets",
-                str(notes.pensjon_aarets),
-                orid=37529,
-            )
-        if notes.pensjon_fjoraarets:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "notePensjonskostnaderFjoraarets",
-                str(notes.pensjon_fjoraarets),
-                orid=37530,
-            )
-        if notes.andre_ytelser_aarets != 0:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "noteAndreYtelserAarets",
-                str(notes.andre_ytelser_aarets),
-                orid=37531,
-            )
-        if notes.andre_ytelser_fjoraarets:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "noteAndreYtelserFjoraarets",
-                str(notes.andre_ytelser_fjoraarets),
-                orid=37532,
-            )
-        if notes.sum_lonnskostnad_aarets != 0:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "noteSumLoennAarets",
-                str(notes.sum_lonnskostnad_aarets),
-                orid=37533,
-            )
-        if notes.sum_lonnskostnad_fjoraarets:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "noteSumLoennFjoraarets",
-                str(notes.sum_lonnskostnad_fjoraarets),
-                orid=37534,
-            )
-        if notes.lonnskostnad_fritekst:
-            _el(
-                n_lonn,
-                UNDER_NS,
-                "spesifiseringResultatregnskapFritekst",
-                notes.lonnskostnad_fritekst[:30000],
-                orid=37494,
-            )
-
-    # Note 7: Gjeld, pantstillelser, garantier og bundne bankinnskudd
-    has_gjeld_note = any(
-        [
-            notes.gjeld_over_fem_aar,
-            notes.pantstillelser_gjeld,
-            notes.pantsatte_eiendeler_verdi,
-            notes.garantiforpliktelser,
-            notes.gjeld_fritekst,
-        ]
-    )
-    if has_gjeld_note:
-        n_gjeld = _el(noter, UNDER_NS, "noteGjeld")
-        _el(n_gjeld, UNDER_NS, "noteNummerGjeld", "7", orid=39026)
-        if notes.gjeld_over_fem_aar:
-            _el(
-                n_gjeld,
-                UNDER_NS,
-                "noteGjeldForfallerEtterFemAar",
-                str(notes.gjeld_over_fem_aar),
-                orid=40005,
-            )
-        if notes.pantstillelser_gjeld:
-            _el(
-                n_gjeld,
-                UNDER_NS,
-                "noteGjeldMedSikkerhetIRegnskapsplEiendeler",
-                str(notes.pantstillelser_gjeld),
-                orid=40006,
-            )
-        if notes.pantsatte_eiendeler_verdi:
-            _el(
-                n_gjeld,
-                UNDER_NS,
-                "noteGjeldBalansefoertVerdiPantsatteEiendeler",
-                str(notes.pantsatte_eiendeler_verdi),
-                orid=40008,
-            )
-        if notes.garantiforpliktelser:
-            _el(
-                n_gjeld,
-                UNDER_NS,
-                "sumGarantiforpliktelserIkkeRegnskapsfoert",
-                str(notes.garantiforpliktelser),
-                orid=39936,
-            )
-        if notes.gjeld_fritekst:
-            _el(
-                n_gjeld,
-                UNDER_NS,
-                "noteMerOmGjeldFritekst",
-                notes.gjeld_fritekst[:30000],
-                orid=38601,
-            )
-
-    # Note 4: Varige driftsmidler og immaterielle eiendeler
-    assets_note = notes.anleggsmidler
-    has_tangible_note = any(
-        [
-            assets_note.tangible_opening_cost,
-            assets_note.tangible_additions,
-            assets_note.tangible_disposals,
-            assets_note.tangible_closing_cost,
-            assets_note.tangible_year_depreciation,
-            assets_note.tangible_carrying_value,
-        ]
-    )
-    has_intangible_note = any(
-        [
-            assets_note.intangible_opening_cost,
-            assets_note.intangible_additions,
-            assets_note.intangible_disposals,
-            assets_note.intangible_closing_cost,
-            assets_note.intangible_year_depreciation,
-            assets_note.intangible_carrying_value,
-        ]
-    )
-    if has_tangible_note or has_intangible_note or notes.anleggsmidler_fritekst:
-        n_anl = _el(noter, UNDER_NS, "noteAnleggsmidlerDriftsmidler")
-        _el(n_anl, UNDER_NS, "noteNummerDriftsmidlerAnleggsmidler", "4", orid=39029)
-        if has_tangible_note:
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAnskaffelseskostJanuarVarigeDriftsmidler",
-                str(assets_note.tangible_opening_cost),
-                orid=39982,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteTilgangAaretsVarigeDriftsmidler",
-                str(assets_note.tangible_additions),
-                orid=39983,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAvgangAaretsVarigeDriftsmidler",
-                str(assets_note.tangible_disposals),
-                orid=39984,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAnskaffelseskostDesemberVarigeDriftsmidler",
-                str(assets_note.tangible_closing_cost),
-                orid=39985,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAaretsAvNedskrivningerReverseringVarigeDriftsmidler",
-                str(assets_note.tangible_year_depreciation),
-                orid=39987,
-            )
-            # Official Brreg XSD spelling: ``Vedi`` (not Verdi).
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteBalansefoertVediDesemberVarigeDriftsmidler",
-                str(assets_note.tangible_carrying_value),
-                orid=39999,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteSamledeAvNedskrivningerReverseringVarigeDriftsmidler",
-                str(assets_note.tangible_accumulated_depreciation),
-                orid=39986,
-            )
-        if has_intangible_note:
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAnskaffelseskostJanuarImmaterielleEiendeler",
-                str(assets_note.intangible_opening_cost),
-                orid=39998,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteTilgangAaretsImmaterielleEiendeler",
-                str(assets_note.intangible_additions),
-                orid=39988,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAvgangAaretsImmaterielleEiendeler",
-                str(assets_note.intangible_disposals),
-                orid=39989,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAnskaffelseskostDesemberImmaterielleEiendeler",
-                str(assets_note.intangible_closing_cost),
-                orid=39990,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteAaretsAvNedskrivningerReverseringImmaterielleEiendeler",
-                str(assets_note.intangible_year_depreciation),
-                orid=39992,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteBalansefoertVediDesemberImmaterielleEiendeler",
-                str(assets_note.intangible_carrying_value),
-                orid=40000,
-            )
-            _el(
-                n_anl,
-                UNDER_NS,
-                "noteSamledeAvNedskrivningerReverseringImmaterielleEiendeler",
-                str(assets_note.intangible_accumulated_depreciation),
-                orid=39991,
-            )
-        if notes.anleggsmidler_fritekst:
-            _el(
-                n_anl,
-                UNDER_NS,
-                "anleggsmidlerFritekst",
-                notes.anleggsmidler_fritekst[:30000],
-                orid=37496,
-            )
-
-    # Note 5 (Skatt), Note 6 (Egenkapital), custom notes, and additional disclosures.
-    extra_sections: list[str] = []
-    if notes.skatt_tekst:
-        extra_sections.append(f"Note 5 - Skatt:\n{notes.skatt_tekst}")
-    ek_summary = (
-        f"Note 6 - Egenkapital:\n"
-        f"Egenkapital per 01.01.{computed.year}: kr {notes.egenkapital_ib:,}\n"
-        f"Årsresultat: kr {notes.egenkapital_aarsresultat:,}\n"
-        f"Avsatt utbytte: kr {notes.egenkapital_utbytte:,}\n"
-        f"Andre egenkapitalendringer: kr {notes.egenkapital_andre_endringer:,}\n"
-        f"Egenkapital per 31.12.{computed.year}: kr {notes.egenkapital_ub:,}"
-    ).replace(",", " ")
-    extra_sections.append(ek_summary)
-    for idx, item in enumerate(notes.egendefinerte_noter, start=8):
-        title = item.get("tittel") or f"Tilleggsnote {idx}"
-        body = item.get("tekst") or ""
-        extra_sections.append(f"Note {idx} - {title}:\n{body}")
-    if notes.ytterligere_opplysninger:
-        extra_sections.append(notes.ytterligere_opplysninger)
-
-    combined_extra = "\n\n".join(extra_sections).strip()
-    if combined_extra:
-        _el(noter, UNDER_NS, "noteNummerUtenforMinimumskravSmaaForetak", "5-8", orid=39031)
-        _el(noter, UNDER_NS, "noteYtterligereOpplysninger", combined_extra[:30000], orid=37551)
+    append_notes(innhold, computed)
 
     return _serialize(root, UNDER_NS)

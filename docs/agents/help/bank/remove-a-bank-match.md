@@ -20,7 +20,7 @@ match never deletes or reverses anything in the books.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -39,7 +39,7 @@ match never deletes or reverses anything in the books.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Fjern avstemmingen» button | Their role is «Leser» | Ask a «Medlem» or more |
-| A locked-period or closed-year message | The bank line (or a paired transfer/split line) falls in a locked accounting month or closed financial year | Unlock the month under «Perioder og logg» or reopen the year under «Årsavslutning» before removing the match |
+| A locked-period or closed-year message | The bank line (or a paired transfer/split line) falls in a locked accounting month or closed financial year | Unlock the month under «Periodelås og hendelseslogg» or reopen the year under «Årsavslutning» before removing the match |
 | «Vi fikk ikke fjernet avstemmingen.» | The request failed | Reload the page and try again |
 
 ## Good to know

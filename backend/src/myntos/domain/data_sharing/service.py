@@ -11,6 +11,7 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.data_sharing.models import ORDER, DataSharingChoice, DataSharingLevel
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.test_company import require_non_test_company
 
@@ -20,9 +21,10 @@ def level_of(company: Company) -> DataSharingLevel:
 
     A level withdrawn from the list in a later release must not be read as
     the one above it: a company's yes covers what it was shown, and nothing
-    it was not. Test companies never share data with Myntos.
+    it was not. Test companies and closed companies never share data with
+    Myntos.
     """
-    if getattr(company, "is_test", False):
+    if getattr(company, "is_test", False) or getattr(company, "closed_at", None) is not None:
         return DataSharingLevel.NONE
     try:
         return DataSharingLevel(company.data_sharing)
@@ -46,6 +48,8 @@ async def choose(
     twice does not read as two decisions.
     """
     if level is not DataSharingLevel.NONE:
+        if getattr(company, "closed_at", None) is not None:
+            raise CompanyNotFoundError("finner ikke selskapet")
         require_non_test_company(company, feature="Datadeling")
     if company.data_sharing == level.value:
         return company

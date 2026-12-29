@@ -29,12 +29,17 @@ from __future__ import annotations
 import base64
 import binascii
 import enum
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from decimal import Decimal
 from xml.parsers import expat
 
+from myntos.core.amount_parse import parse_optional_decimal_or_none as _amount
 from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
+from myntos.core.xml_safe import child_text as _text
+from myntos.core.xml_safe import find_child as _child
+from myntos.core.xml_safe import find_children as _children
 from myntos.skattemelding import schema, xmlwriter
 
 # The name a submitting system gives itself in ``opprettetAv``.
@@ -63,30 +68,6 @@ class Innsendingstype(enum.StrEnum):
     IKKE_KOMPLETT = "ikkeKomplett"
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def _child(element: ET.Element, name: str) -> ET.Element | None:
-    for child in element:
-        if _local(child.tag) == name:
-            return child
-    return None
-
-
-def _children(element: ET.Element, name: str) -> list[ET.Element]:
-    return [child for child in element if _local(child.tag) == name]
-
-
-def _text(element: ET.Element | None, name: str) -> str | None:
-    if element is None:
-        return None
-    found = _child(element, name)
-    if found is None or found.text is None:
-        return None
-    return found.text.strip() or None
-
-
 def _parse(content: bytes, what: str) -> ET.Element:
     try:
         return parse_xml_clark(content)
@@ -94,12 +75,17 @@ def _parse(content: bytes, what: str) -> ET.Element:
         raise EnvelopeError(f"{what} er ikke lesbar XML") from error
 
 
+_WHITESPACE_RE = re.compile(r"\s+")
+_MAX_INT64 = (1 << 63) - 1
+
+
 def _decoded(element: ET.Element, what: str) -> bytes:
     raw = _text(element, "content")
     if raw is None:
         raise EnvelopeError(f"{what} har ikke noe innhold")
+    cleaned = _WHITESPACE_RE.sub("", raw)
     try:
-        return base64.b64decode(raw, validate=False)
+        return base64.b64decode(cleaned, validate=True)
     except (binascii.Error, ValueError) as error:
         raise EnvelopeError(f"{what} er ikke gyldig base64") from error
 
@@ -154,10 +140,12 @@ class FetchedMelding:
         """
         root = _parse(self.content, "skattemeldingen")
         value = _text(root, "partsnummer") or _text(root, "partsreferanse")
-        try:
-            return int(value) if value is not None else None
-        except ValueError:
+        if value is None or not value.isascii() or not value.isdigit():
             return None
+        parsed = int(value)
+        if parsed <= 0 or parsed > _MAX_INT64:
+            return None
+        return parsed
 
 
 def parse_fetch(content: bytes) -> FetchedMelding:
@@ -209,6 +197,8 @@ def request_xml(
         }
         if forhaandsfastsetting:
             root = _parse(content, kind)
+            if not root.tag.startswith("{") or "}" not in root.tag:
+                raise EnvelopeError(f"{kind} mangler navnerom")
             entry["navneromVedForhaandsfastsetting"] = root.tag[1:].split("}", 1)[0]
         return entry
 
@@ -297,15 +287,6 @@ class Validering:
     @property
     def errors(self) -> tuple[Veiledning, ...]:
         return tuple(item for item in self.veiledninger if item.is_error)
-
-
-def _amount(value: str | None) -> Decimal | None:
-    from myntos.core.amount_parse import parse_optional_decimal
-
-    try:
-        return parse_optional_decimal(value)
-    except ValueError:
-        return None
 
 
 def _computed_tax(documents: dict[str, bytes]) -> Decimal | None:

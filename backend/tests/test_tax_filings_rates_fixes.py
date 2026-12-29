@@ -407,7 +407,7 @@ def test_skattemelding_crash_after_altinn_submit_preserves_sendt_and_blocks_resu
     async def crashing_store(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("simulated feedback storage crash")
 
-    monkeypatch.setattr(skatt_submission, "_store_answer", crashing_store)
+    monkeypatch.setattr(skatt_submission, "_record_answer", crashing_store)
     res = skatt_send(client, company["id"], filing)
     assert res.status_code == 200, res.text
     body = res.json()
@@ -700,7 +700,7 @@ def test_aksjonaer_refuses_unchanged_refiling_and_allows_correction(
         json={
             "share_class_id": sc_id,
             "event_type": "utbytte",
-            "subtype": "ordinart",
+            "subtype": "Y",
             "event_date": f"{PRIOR_YEAR}-06-15",
             "total_amount": "10000.00",
             "lines": [

@@ -190,6 +190,7 @@ export function createWithdrawElsewhereDialog(): WithdrawDialogController {
 
   return {
     open(companyId: number, sub: AmeldingSubmission, onWithdrawn: () => Promise<void>): void {
+      if (busy) return;
       resetDialog();
       activeCompanyId = companyId;
       activeSub = sub;

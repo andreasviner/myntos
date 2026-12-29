@@ -16,19 +16,25 @@ Logging uses ``%s`` formatting (never f-strings) and never emits secrets or PII.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlparse
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.auth.company_2fa import assert_company_2fa_satisfied
+from myntos.auth.passkey_models import CompanySecurityPolicy
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.i18n import current_language
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import camt
 from myntos.domain.bank.errors import (
     InvalidOpenBankingRequestError,
@@ -41,10 +47,14 @@ from myntos.domain.bank.payment_models import (
     BankOnboarding,
     OpenBankingProviderCode,
 )
+from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import AccountDisabledError
+from myntos.domain.identity.models import CompanyMembership, User, UserSession
 from myntos.domain.ledger.cashflow import CashFlowDirection
-from myntos.domain.ledger.errors import BankAccountNotFoundError
+from myntos.domain.ledger.errors import BankAccountNotFoundError, CompanyNotFoundError
 from myntos.domain.ledger.models import Company, CompanyBankAccount
 from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations._open_banking_health import (
     ConnectedAccountRef as ConnectedAccountRef,
 )
@@ -62,6 +72,78 @@ from myntos.integrations._open_banking_health import (
 )
 
 logger = logging.getLogger(__name__)
+_PG_INT32_MAX = 2_147_483_647
+
+
+async def _reverify_consent_post_io(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    user_id: int | None,
+    session_id: int | None = None,
+    lock: bool = True,
+) -> Company:
+    """Acquire canonical ``User -> Company`` locks and re-verify live caller/2FA/open company.
+
+    Called after external PSD2 consent HTTP I/O when no richer route-level
+    ``post_io_verify`` callback was supplied so a concurrently closed company,
+    deactivated user, revoked session, demoted/removed member, or newly enabled
+    mandatory 2FA policy can never persist a new :class:`BankConsent`.
+    """
+    fresh_user: User | None = None
+    live_session: UserSession | None = None
+    if user_id is not None:
+        user_stmt = select(User).where(User.id == user_id).execution_options(populate_existing=True)
+        if lock:
+            user_stmt = user_stmt.with_for_update(key_share=True)
+        fresh_user = await db.scalar(user_stmt)
+        if fresh_user is None or not fresh_user.is_active or fresh_user.deleted_at is not None:
+            raise AccountDisabledError("kontoen er deaktivert")
+        if session_id is not None:
+            live_session = await db.scalar(
+                select(UserSession)
+                .where(UserSession.id == session_id, UserSession.user_id == fresh_user.id)
+                .execution_options(populate_existing=True)
+            )
+            if live_session is None or not session_is_live(live_session, now=utc_now()):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Not signed in." if current_language() == "en" else "ikke innlogget",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+    company_stmt = (
+        select(Company)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        company_stmt = company_stmt.with_for_update(key_share=True)
+    fresh_company = await db.scalar(company_stmt)
+    if fresh_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    require_non_test_company(fresh_company, feature="Automatisk bankkobling (PSD2)")
+
+    if fresh_user is not None:
+        membership = await db.scalar(
+            select(CompanyMembership)
+            .where(
+                CompanyMembership.company_id == fresh_company.id,
+                CompanyMembership.user_id == fresh_user.id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if membership is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
+        await db.scalar(
+            select(CompanySecurityPolicy)
+            .where(CompanySecurityPolicy.company_id == fresh_company.id)
+            .execution_options(populate_existing=True)
+        )
+        await assert_company_2fa_satisfied(db, fresh_company, fresh_user, session=live_session)
+
+    return fresh_company
 
 
 @dataclass(frozen=True)
@@ -84,6 +166,26 @@ class ConsentInitiationResult:
     external_consent_id: str
     consent_url: str
     expires_at: datetime
+
+
+@runtime_checkable
+class OpenBankingScaChallenge(Protocol):
+    """Provider-agnostic SCA challenge (redirect URL or QR payload) from a PSD2 flow."""
+
+    @property
+    def sca_type(self) -> str: ...
+
+    @property
+    def url(self) -> str | None: ...
+
+    @property
+    def qr_image(self) -> str | None: ...
+
+    @property
+    def qr_code(self) -> str | None: ...
+
+    @property
+    def qr_type(self) -> str | None: ...
 
 
 @dataclass(frozen=True)
@@ -161,6 +263,8 @@ class OpenBankingProvider(Protocol):
         usage: str = "BUSINESS",
         preferred_sca_method: str = "Redirect",
         organization_number_override: str | None = None,
+        session_id: int | None = None,
+        post_io_verify: Callable[[bool], Awaitable[None]] | None = None,
     ) -> tuple[BankConsent, ConsentHealth, Any]:
         """Create and persist a company PSD2 consent, returning optional SCA challenge metadata."""
         ...
@@ -272,6 +376,8 @@ class ZtlOpenBankingProvider:
         usage: str = "BUSINESS",
         preferred_sca_method: str = "Redirect",
         organization_number_override: str | None = None,
+        session_id: int | None = None,
+        post_io_verify: Callable[[bool], Awaitable[None]] | None = None,
     ) -> tuple[BankConsent, ConsentHealth, Any]:
         if not (bic and bic.strip()):
             if not self.is_configured():
@@ -296,6 +402,8 @@ class ZtlOpenBankingProvider:
             preferred_sca_method=preferred_sca_method,
             organization_number_override=organization_number_override,
             user_id=user_id,
+            session_id=session_id,
+            post_io_verify=post_io_verify,
         )
 
     async def cancel_company_subscription(
@@ -381,6 +489,8 @@ class _UnintegratedOpenBankingProvider:
         usage: str = "BUSINESS",
         preferred_sca_method: str = "Redirect",
         organization_number_override: str | None = None,
+        session_id: int | None = None,
+        post_io_verify: Callable[[bool], Awaitable[None]] | None = None,
     ) -> tuple[BankConsent, ConsentHealth, Any]:
         del (
             bic,
@@ -400,6 +510,8 @@ class _UnintegratedOpenBankingProvider:
             bank_account_id=bank_account_id,
             valid_days=valid_days,
             user_id=user_id,
+            session_id=session_id,
+            post_io_verify=post_io_verify,
         )
         return consent, health, None
 
@@ -520,12 +632,10 @@ def resolve_environment(provider_code: str | None = None) -> str:
     return get_provider(code).runtime_environment()
 
 
-async def cancel_company_subscriptions(db: AsyncSession, company_id: int) -> None:
-    """Stop per-company billing across all registered PSD2 providers on company closure.
-
-    Best-effort: remote or transport errors are logged without PII, orgnr, or
-    secrets so company closure always succeeds cleanly.
-    """
+async def collect_company_subscription_targets(
+    db: AsyncSession, company_id: int
+) -> list[tuple[str, str, str]]:
+    """Collect deduplicated ``(provider_code, country_code, orgnr)`` targets to cancel."""
     accepted = list(
         await db.scalars(
             select(BankOnboarding).where(
@@ -534,9 +644,8 @@ async def cancel_company_subscriptions(db: AsyncSession, company_id: int) -> Non
             )
         )
     )
-    if not accepted:
-        return
-    seen_targets: set[tuple[str, str, str]] = set()
+    targets: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
     for onboarding in accepted:
         provider = PROVIDER_REGISTRY.get((onboarding.provider or "").strip().lower())
         if provider is None or not provider.is_configured():
@@ -544,9 +653,21 @@ async def cancel_company_subscriptions(db: AsyncSession, company_id: int) -> Non
         cc = (onboarding.country_code or "NO").strip().upper()
         orgnr = (onboarding.organization_number or "").strip()
         key = (provider.code, cc, orgnr)
-        if not orgnr or key in seen_targets:
+        if not orgnr or key in seen:
             continue
-        seen_targets.add(key)
+        seen.add(key)
+        targets.append(key)
+    return targets
+
+
+async def cancel_subscription_targets(
+    targets: Sequence[tuple[str, str, str]], *, company_id: int
+) -> None:
+    """Best-effort cancel external PSD2 subscriptions outside any DB lock/transaction."""
+    for provider_code, cc, orgnr in targets:
+        provider = PROVIDER_REGISTRY.get(provider_code)
+        if provider is None or not provider.is_configured():
+            continue
         try:
             await provider.cancel_company_subscription(country_code=cc, organization_number=orgnr)
         except Exception:
@@ -575,6 +696,8 @@ async def initiate_company_consent_flow(
     usage: str = "BUSINESS",
     preferred_sca_method: str = "Redirect",
     organization_number_override: str | None = None,
+    session_id: int | None = None,
+    post_io_verify: Callable[[bool], Awaitable[None]] | None = None,
 ) -> tuple[BankConsent, ConsentHealth, Any]:
     """Dispatch PSD2 consent initiation through the registered provider's capability."""
     provider = get_provider(provider_code)
@@ -593,6 +716,8 @@ async def initiate_company_consent_flow(
         usage=usage,
         preferred_sca_method=preferred_sca_method,
         organization_number_override=organization_number_override,
+        session_id=session_id,
+        post_io_verify=post_io_verify,
     )
 
 
@@ -607,7 +732,16 @@ def provider_transaction_to_parsed_entry(tx: ProviderTransaction) -> camt.Parsed
     deduplicates live PSD2 syncs identically to manual ``camt.053`` imports.
     """
     ccy = tx.currency.strip().upper() or camt.NOK
-    amt = abs(tx.amount).quantize(ORE)
+    if not tx.amount.is_finite() or abs(tx.amount.adjusted()) > 12:
+        raise InvalidOpenBankingRequestError(
+            "transaksjonsbeløp fra bankleverandør må være over null"
+        )
+    try:
+        amt = abs(tx.amount).quantize(ORE)
+    except InvalidOperation as error:
+        raise InvalidOpenBankingRequestError(
+            "transaksjonsbeløp fra bankleverandør må være over null"
+        ) from error
     if amt <= ZERO:
         raise InvalidOpenBankingRequestError(
             "transaksjonsbeløp fra bankleverandør må være over null"
@@ -733,6 +867,8 @@ async def initiate_company_consent(
     bank_account_id: int | None,
     valid_days: int = 180,
     user_id: int | None = None,
+    session_id: int | None = None,
+    post_io_verify: Callable[[bool], Awaitable[None]] | None = None,
 ) -> tuple[BankConsent, ConsentHealth]:
     """Initiate a PSD2 Open Banking consent flow for ``company`` and persist its record."""
     provider = get_provider(provider_code)
@@ -744,6 +880,8 @@ async def initiate_company_consent(
 
     bank_account: CompanyBankAccount | None = None
     if bank_account_id is not None:
+        if not (1 <= bank_account_id <= _PG_INT32_MAX):
+            raise BankAccountNotFoundError("finner ikke bankkontoen")
         bank_account = await db.scalar(
             select(CompanyBankAccount).where(
                 CompanyBankAccount.id == bank_account_id,
@@ -753,16 +891,37 @@ async def initiate_company_consent(
         if bank_account is None:
             raise BankAccountNotFoundError("finner ikke bankkontoen")
 
+    company_id = company.id
+    bank_account_number = bank_account.account if bank_account is not None else None
+    company_orgnr = company.orgnr
+    await release_db_before_io(db)
     # Fails with OpenBankingNotConfiguredError (503) with Norwegian instructions when unconfigured.
     result = await provider.initiate_consent(
-        company_orgnr=company.orgnr,
+        company_orgnr=company_orgnr,
         redirect_uri=safe_redirect,
-        bank_account=bank_account.account if bank_account is not None else None,
+        bank_account=bank_account_number,
         valid_days=valid_days,
     )
+    if post_io_verify is not None:
+        await post_io_verify(True)
+    else:
+        await _reverify_consent_post_io(
+            db, company_id=company_id, user_id=user_id, session_id=session_id, lock=True
+        )
+    if bank_account_id is not None:
+        bank_account = await db.scalar(
+            select(CompanyBankAccount)
+            .where(
+                CompanyBankAccount.id == bank_account_id,
+                CompanyBankAccount.company_id == company_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if bank_account is None:
+            raise BankAccountNotFoundError("finner ikke bankkontoen")
 
     consent = BankConsent(
-        company_id=company.id,
+        company_id=company_id,
         provider=provider.code,
         bank_account_id=bank_account.id if bank_account is not None else None,
         external_consent_id=result.external_consent_id[:128],

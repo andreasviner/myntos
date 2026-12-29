@@ -22,7 +22,8 @@ key shows the person who made the key, followed by the key's name.
 
 ## Before they start
 
-Anyone with access to the company can see it, whatever their role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can see it.
 
 ## Steps
 

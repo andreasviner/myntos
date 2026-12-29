@@ -13,10 +13,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from myntos import ext
 from myntos.auth.agent_keys import is_agent_credential
 from myntos.auth.approvals import REPLAY_SCOPE, ApprovalHeld
 from myntos.auth.idempotency import IDEMPOTENCY_REPLAYED_HEADER, IdempotencyReplayedError
 from myntos.auth.integration_keys import is_integration_key
+from myntos.auth.oidc.client import ProviderMisconfiguredError, ProviderNotConfiguredError
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.error_messages_en import translate_http_detail
@@ -77,13 +79,30 @@ async def http_error_handler(request: Request, exc: Exception) -> Response:
         raise exc
     route = _route_template(request)
     if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
-        _logger.error(
-            "HTTP %d error on %s",
-            exc.status_code,
-            route or f"{request.method} <unmatched>",
-            exc_info=exc,
-            extra={ROUTE_ATTRIBUTE: route},
-        )
+        if (
+            exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+            and isinstance(exc.__cause__, ProviderNotConfiguredError)
+            and not isinstance(exc.__cause__, ProviderMisconfiguredError)
+        ):
+            # Optional OIDC providers (e.g. BankID) that a deployment has
+            # intentionally left unconfigured are omitted from /auth/providers,
+            # so crawler/bot probes of /auth/{provider}/callback or /start log
+            # at WARNING only and never inject /drift/ rows or arm the alert
+            # quiet window. Broken/unreadable keys raise ProviderMisconfiguredError
+            # and still log at ERROR below.
+            _logger.warning(
+                "HTTP %d unavailable (provider_not_configured) on %s",
+                exc.status_code,
+                route or f"{request.method} <unmatched>",
+            )
+        else:
+            _logger.error(
+                "HTTP %d error on %s",
+                exc.status_code,
+                route or f"{request.method} <unmatched>",
+                exc_info=exc,
+                extra={ROUTE_ATTRIBUTE: route},
+            )
     elif exc.status_code >= status.HTTP_400_BAD_REQUEST:
         _logger.warning(
             "HTTP %d refusal on %s",
@@ -256,9 +275,48 @@ async def validation_error_handler(request: Request, exc: Exception) -> Response
         _localize_validation_issue(dict(item), language=lang) if isinstance(item, dict) else item
         for item in exc.errors()
     ]
-    return await request_validation_exception_handler(
-        request, RequestValidationError(errors=localized_errors)
-    )
+    try:
+        return await request_validation_exception_handler(
+            request, RequestValidationError(errors=localized_errors)
+        )
+    except (RecursionError, TypeError, ValueError, UnicodeDecodeError):
+        # Deeply nested JSON (RecursionError), non-finite JSON floats such as
+        # NaN/Infinity (ValueError from json.dumps(allow_nan=False)), unserializable
+        # context/input objects (TypeError), or raw non-UTF-8 bytes in ``input``
+        # (UnicodeDecodeError from jsonable_encoder) must still return a clean 422
+        # rather than crashing with HTTP 500.
+        stripped_errors = [
+            {k: v for k, v in item.items() if k != "input"} if isinstance(item, dict) else item
+            for item in localized_errors
+        ]
+        try:
+            return await request_validation_exception_handler(
+                request, RequestValidationError(errors=stripped_errors)
+            )
+        except (RecursionError, TypeError, ValueError, UnicodeDecodeError):
+            minimal_errors = []
+            for item in localized_errors:
+                if isinstance(item, dict):
+                    raw_loc = item.get("loc", ())
+                    safe_loc = (
+                        tuple(seg if isinstance(seg, (str, int)) else str(seg) for seg in raw_loc)
+                        if isinstance(raw_loc, (list, tuple))
+                        else ()
+                    )
+                    minimal_errors.append(
+                        {
+                            "loc": safe_loc,
+                            "msg": str(item.get("msg") or "Invalid input"),
+                            "type": str(item.get("type") or "value_error"),
+                        }
+                    )
+                else:
+                    minimal_errors.append(
+                        {"loc": (), "msg": "Invalid input", "type": "value_error"}
+                    )
+            return await request_validation_exception_handler(
+                request, RequestValidationError(errors=minimal_errors)
+            )
 
 
 # Handled 4xx write/posting refusals that should never escape a read-only
@@ -366,15 +424,16 @@ async def approval_held_handler(request: Request, exc: Exception) -> JSONRespons
     if not isinstance(exc, ApprovalHeld):  # pragma: no cover - registered for this type
         raise exc
     base = get_settings().frontend_base_url.rstrip("/")
+    brand_name = ext.brand().name
     location = f"/api/v1/companies/{exc.company_id}/godkjenninger/{exc.approval_id}"
     lang = current_language()
     detail = (
-        "This has not been executed yet. It is waiting for approval under Approvals in Myntos. "
-        "Do not resend; poll the URL in Location for status."
+        "This has not been executed yet. It is waiting for approval under Approvals in "
+        f"{brand_name}. Do not resend; poll the URL in Location for status."
         if lang == "en"
         else (
             "Dette er ikke gjort ennå. Det venter på at personen godkjenner det under "
-            "Godkjenning i Myntos. Ikke send det på nytt; spør etter status på adressen i "
+            f"Godkjenning i {brand_name}. Ikke send det på nytt; spør etter status på adressen i "
             "Location."
         )
     )

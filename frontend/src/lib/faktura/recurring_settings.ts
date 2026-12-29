@@ -3,11 +3,42 @@
  * `/faktura/#innstillinger-faste` plus prerequisite-gate evaluation.
  */
 import { ApiError, updateCompany, type Company, type RecurringDeliveryChannel } from '../api';
-import { invoiceEligibleBankAccounts } from '../bank_account_kinds';
+import {
+  bankAccountDisplayName,
+  bankAccountKindOf,
+  formatAccountReference,
+  invoiceEligibleBankAccounts,
+} from '../bank_account_kinds';
 import { setStatus, show } from '../dom';
 import { t } from '../i18n';
 import { setActiveCompany } from '../session';
 import type { FakturaContext } from './state';
+
+/** Populate the bank-account picker inside the recurring invoice form. */
+export function populateRecurringBankAccounts(ctx: FakturaContext): void {
+  const wrap = document.querySelector<HTMLElement>('#recurring-bank-wrap');
+  const select = document.querySelector<HTMLSelectElement>('#recurring-bank-account');
+  if (wrap === null || select === null) return;
+  const accounts = invoiceEligibleBankAccounts(ctx.state.company.bank_accounts);
+  show(wrap, accounts.length > 1);
+  const previous = select.value;
+  select.replaceChildren();
+  const defaultOpt = document.createElement('option');
+  defaultOpt.value = '';
+  defaultOpt.textContent = t('Selskapets hovedkonto', 'Company primary account');
+  select.append(defaultOpt);
+  for (const konto of accounts) {
+    const opt = document.createElement('option');
+    opt.value = String(konto.id);
+    const ref = formatAccountReference(konto.account, bankAccountKindOf(konto));
+    const displayName = bankAccountDisplayName(konto);
+    opt.textContent = displayName === null ? ref : `${ref} · ${displayName}`;
+    select.append(opt);
+  }
+  if (previous && accounts.some((k) => String(k.id) === previous)) {
+    select.value = previous;
+  }
+}
 
 /** True when all company prerequisites for creating/using recurring invoices are complete. */
 export function isRecurringSetupReady(company: Company | undefined): boolean {
@@ -143,7 +174,15 @@ export function bindRecurringSettingsEvents(
 
   form?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!ctx.state.mayRegister || !emailInput || !bccInput || !channelSelect || !saveBtn || !statusEl) {
+    if (
+      !ctx.state.mayRegister ||
+      !emailInput ||
+      !bccInput ||
+      !channelSelect ||
+      !saveBtn ||
+      saveBtn.disabled ||
+      !statusEl
+    ) {
       return;
     }
 

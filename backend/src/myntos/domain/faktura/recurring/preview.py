@@ -23,6 +23,7 @@ from myntos.core import doc_mail
 from myntos.core.brand import brand_name
 from myntos.core.config import get_settings
 from myntos.core.i18n import is_english
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura import compliance, kid
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import pdf as faktura_pdf
@@ -31,6 +32,7 @@ from myntos.domain.faktura.errors import NotACustomerError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
+    MAX_INVOICE_NOTE_LENGTH,
     DocumentSeries,
     DocumentType,
     InvoiceStatus,
@@ -48,6 +50,7 @@ from myntos.domain.faktura.portal_email import (
     email_logo_data_url,
     format_email_date,
     format_norwegian_account,
+    is_norwegian_bban,
 )
 from myntos.domain.faktura.portal_email import (
     format_email_amount as _format_nok,
@@ -58,11 +61,13 @@ from myntos.domain.faktura.service.validation import (
     _snapshot_seller,
     company_pdf_style_of,
     effective_email_style_of,
+    validate_language,
 )
 from myntos.domain.faktura.totals import DocumentTotals, totals
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.bankkonto import format_iban
+from myntos.domain.ledger.company_submodels import BankAccountKind
 from myntos.domain.ledger.models import Company, CompanyBankAccount, Party, PartyType
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.peppol import service as peppol_service
@@ -76,10 +81,11 @@ from .templates import (
     _check_currency,
     _check_delivery_channel,
     _check_discount,
-    _check_language,
     _check_payment_terms,
     _check_pdf_style,
     _check_recipient_email,
+    _check_recurring_date,
+    _resolve_recurring_buyer_is_business,
     parse_lines,
 )
 
@@ -246,7 +252,10 @@ async def _resolve_bank_account(
                 "mottakerkonto på faktura"
             )
         return chosen_bank
-    return company.primary_bank_account
+    primary_bank = company.primary_bank_account
+    if primary_bank is not None and getattr(primary_bank, "is_invoice_eligible", True):
+        return primary_bank
+    return None
 
 
 async def build_preview_document(
@@ -261,14 +270,14 @@ async def build_preview_document(
         raise NotACustomerError("en fast faktura kan bare knyttes til en kunde")
 
     terms = _check_payment_terms(spec.payment_terms_days)
-    resolved_lang = _check_language(
+    _check_recurring_date(spec.next_issue_date, field_label="neste fakturadato")
+    if spec.end_date is not None:
+        _check_recurring_date(spec.end_date, field_label="sluttdato")
+    resolved_lang = validate_language(
         spec.language if spec.language is not None else (party.invoice_language or DEFAULT_LANGUAGE)
     )
     resolved_style = _check_pdf_style(spec.pdf_style) or company_pdf_style_of(company).value
     resolved_currency = _check_currency(spec.currency_code)
-    checked_rate, checked_amount = _check_discount(
-        spec.document_discount_rate, spec.document_discount_amount
-    )
     effective_bank = await _resolve_bank_account(db, company, spec.bank_account_id)
 
     issue_for = spec.next_issue_date
@@ -282,6 +291,9 @@ async def build_preview_document(
         language=resolved_lang,
     )
     built_lines = await _build_lines(db, company, expanded_lines, priced_on=issue_for)
+    checked_rate, checked_amount = _check_discount(
+        spec.document_discount_rate, spec.document_discount_amount, lines=expanded_lines
+    )
 
     buyer_ref_raw = spec.buyer_reference
     order_ref_raw = spec.order_reference
@@ -345,9 +357,7 @@ async def build_preview_document(
             prefix=series_prefix,
         )
 
-    resolved_buyer_is_business = (
-        bool(party.orgnr) if spec.buyer_is_business is None else bool(spec.buyer_is_business)
-    )
+    resolved_buyer_is_business = _resolve_recurring_buyer_is_business(party, spec.buyer_is_business)
 
     document = SalesDocument(
         company_id=company.id,
@@ -368,7 +378,7 @@ async def build_preview_document(
         payment_reference=preview_kid,
         payment_reference_auto=auto_kid,
         bank_account_id=effective_bank.id if effective_bank is not None else None,
-        note=rendered_note,
+        note=rendered_note[:MAX_INVOICE_NOTE_LENGTH] if rendered_note else None,
         reverse_charge=spec.reverse_charge,
         document_discount_rate=checked_rate,
         document_discount_amount=checked_amount,
@@ -380,7 +390,14 @@ async def build_preview_document(
     )
     _snapshot_seller(document, company, on=issue_for)
     if effective_bank is not None:
-        document.seller_bank_account = effective_bank.account
+        if (
+            getattr(effective_bank, "account_kind", BankAccountKind.NORSK_BANK.value)
+            == BankAccountKind.UTENLANDSK_BANK.value
+            and effective_bank.iban
+        ):
+            document.seller_bank_account = effective_bank.iban
+        else:
+            document.seller_bank_account = effective_bank.account[:34]
         document.seller_iban = effective_bank.iban
         document.seller_bic = effective_bank.bic
     _snapshot_buyer(document, party)
@@ -403,6 +420,7 @@ def _compose_invoice_email_preview(
     email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
     currency_code = (document.currency_code or "NOK").upper()
     doc_no = document.document_number or "2026-0001"
+    has_norwegian_account = is_norwegian_bban(document.seller_bank_account)
     summary_lines: list[str] = []
     if email_language == "en":
         default_subject = f"Invoice {doc_no} from {company.name}"
@@ -412,7 +430,7 @@ def _compose_invoice_email_preview(
         )
         if document.due_date is not None:
             summary_lines.append(f"Due date: {format_email_date(document.due_date, language='en')}")
-        if document.seller_bank_account:
+        if document.seller_bank_account and (has_norwegian_account or not document.seller_iban):
             summary_lines.append(
                 f"Account number: {format_norwegian_account(document.seller_bank_account)}"
             )
@@ -430,11 +448,11 @@ def _compose_invoice_email_preview(
             summary_lines.append(
                 f"Forfallsdato: {format_email_date(document.due_date, language='nb')}"
             )
-        if document.seller_bank_account:
+        if document.seller_bank_account and (has_norwegian_account or not document.seller_iban):
             summary_lines.append(
                 f"Kontonummer: {format_norwegian_account(document.seller_bank_account)}"
             )
-        if currency_code != "NOK":
+        if currency_code != "NOK" or not has_norwegian_account:
             if document.seller_iban:
                 summary_lines.append(f"IBAN: {format_iban(document.seller_iban)}")
             if document.seller_bic:
@@ -486,6 +504,8 @@ async def preview_recurring(
     document, party, effective_bank, preview_no, preview_kid = await build_preview_document(
         db, company=company, spec=spec
     )
+    if recipient_email is None and (party.email or "").strip():
+        recipient_email = _check_recipient_email(party.email)
     computed = totals(document)
 
     is_test = bool(getattr(company, "is_test", False))
@@ -519,15 +539,18 @@ async def preview_recurring(
     )
 
     buyer_can_receive_ehf: bool | None = None
+    smp_lookup_failed = False
+    await release_db_before_io(db)
     if check_peppol_smp and peppol_configured and party.orgnr:
         try:
             buyer_can_receive_ehf = await peppol_smp.can_receive(party.orgnr, credit_note=False)
         except peppol_smp.SmpLookupError:
             buyer_can_receive_ehf = None
+            smp_lookup_failed = True
 
     mail_settings = doc_mail.get_eea_doc_mail_settings()
     mail_provider = doc_mail.eea_doc_mail_provider(mail_settings)
-    eea_email_configured = mail_provider != "none"
+    eea_email_configured = mail_provider != "none" and not is_test
     from_email = (
         mail_settings.effective_smtp_from
         if mail_provider == "smtp"
@@ -582,8 +605,39 @@ async def preview_recurring(
     warnings: list[str] = []
 
     if mode == RecurringAutomationMode.AUTO_SEND.value:
-        if channel == RecurringDeliveryChannel.AUTO.value:
+        if is_test:
+            blockers.append(
+                (
+                    "Test companies cannot automatically issue and send recurring invoices. "
+                    "Choose manual or automatic draft instead."
+                )
+                if en
+                else (
+                    "Testforetak kan ikke utstede og sende faste fakturaer automatisk. "
+                    "Velg manuelt eller automatisk utkast i stedet."
+                )
+            )
+        elif channel == RecurringDeliveryChannel.AUTO.value:
             if ehf_ready:
+                will_send_ehf = True
+            elif (
+                smp_lookup_failed
+                and peppol_configured
+                and company_peppol_verified
+                and party.orgnr
+                and document.buyer_is_business
+            ):
+                warnings.append(
+                    (
+                        f"Could not confirm Peppol reception right now; {brand} will check again "
+                        "at dispatch time instead of falling back to email."
+                    )
+                    if en
+                    else (
+                        f"Kunne ikke bekrefte Peppol-mottak akkurat nå; {brand} sjekker på nytt "
+                        "ved utsending i stedet for å falle tilbake til e-post."
+                    )
+                )
                 will_send_ehf = True
             elif email_ready:
                 will_send_email = True
@@ -915,6 +969,11 @@ async def render_preview_pdf(
     # Mark status UTSTEDT purely in memory so the preview PDF renders the
     # upcoming invoice number and KID rather than the literal word "utkast".
     document.status = InvoiceStatus.UTSTEDT
+    await release_db_before_io(db)
     logo = await logo_service.load_logo(storage, company=company)
-    pdf_bytes = faktura_pdf.render(document, logo=logo)
+    pdf_bytes = faktura_pdf.render(
+        document,
+        logo=logo,
+        is_test=bool(getattr(company, "is_test", False)),
+    )
     return pdf_bytes, faktura_pdf.filename_for(document)

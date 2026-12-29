@@ -54,8 +54,9 @@ The things you must not get wrong:
 
 You have an access token and the `company_id` (myntos-connect). The company
 must have the farming add-on (myntos-landbruk); otherwise every route here
-answers 409 `segment_not_enabled`. Reading and the two `kontroll` routes need
-`read` (they store nothing). Posting, correcting and withdrawing need `post`
+answers 409 `segment_not_enabled`. Reading needs `read`, and the two
+`kontroll` routes use `KEY_PREVIEW` (`write` scope; they store nothing and run
+at once without approval). Posting, correcting and withdrawing need `post`
 and may answer 202 `approval_pending` (myntos-godkjenning). Send every
 quantity and value as a decimal **string** (`"2.5"`, `"1.70"`), never a float.
 

@@ -45,31 +45,70 @@ export interface AiStreamHandlers {
   signal?: AbortSignal;
 }
 
+const PATH_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError') {
+    return true;
+  }
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function createAbortError(signal?: AbortSignal): unknown {
+  if (signal?.reason !== undefined) return signal.reason;
+  if (typeof DOMException !== 'undefined') return new DOMException('Aborted', 'AbortError');
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function assertSafeStreamPath(path: string): void {
+  if (
+    !path.startsWith('/') ||
+    path.startsWith('//') ||
+    path.includes('\\') ||
+    PATH_CONTROL_CHARS_RE.test(path)
+  ) {
+    throw new ApiError(
+      0,
+      t('Ugyldig forespørselsadresse.', 'Invalid request path.'),
+      'invalid_path',
+    );
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 /**
- * POST to a Myntos KI SSE endpoint and resolve with its final `forslag`
- * (or `ferdig`) JSON payload while forwarding live `status` and `thinking`
- * events to `handlers`.
+ * Low-level POST SSE transport shared by all Myntos KI streaming endpoints.
+ *
+ * Enforces active-company scope and relative-path safety before sending,
+ * normalizes CRLF across chunk boundaries so split `\r\n\r\n` separators never
+ * merge two frames, cancels the reader on early exit/abort, and parses JSON
+ * event payloads safely. Returns the scoped company ID from `path`, if any.
  */
-export async function streamAiEndpoint<TResult>(
+export async function streamSsePost(
   path: string,
   init: RequestInit,
-  handlers: AiStreamHandlers = {},
-  options: { resultEvents?: readonly string[] } = {},
-): Promise<TResult> {
+  onEvent: (event: string, payload: unknown, scope: number | null) => void,
+  signal?: AbortSignal,
+): Promise<number | null> {
   const scope = companyInPath(path);
   if (scope !== null) assertActiveCompany(scope);
+  assertSafeStreamPath(path);
 
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: 'POST',
       credentials: 'include',
-      ...withLanguageInit({ ...init, signal: handlers.signal }),
+      ...withLanguageInit({ ...init, signal }),
     });
   } catch (err) {
-    if (handlers.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw err;
-    }
+    if (isAbortError(err, signal)) throw err;
     throw new ApiError(
       0,
       t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
@@ -78,7 +117,17 @@ export async function streamAiEndpoint<TResult>(
   }
 
   if (!response.ok) {
-    const text = await response.text();
+    let text = '';
+    try {
+      text = await response.text();
+    } catch (err) {
+      if (isAbortError(err, signal)) throw err;
+      throw new ApiError(
+        0,
+        t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+        'network',
+      );
+    }
     let body: unknown = null;
     try {
       body = text ? JSON.parse(text) : null;
@@ -86,8 +135,8 @@ export async function streamAiEndpoint<TResult>(
       body = null;
     }
     const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
+      isRecord(body) && typeof body.code === 'string'
+        ? body.code
         : null;
     const err = new ApiError(response.status, messageFrom(response.status, body), code);
     if (response.status >= 500 && body === null) {
@@ -104,19 +153,23 @@ export async function streamAiEndpoint<TResult>(
     );
   }
 
-  const resultEvents = options.resultEvents ?? ['forslag', 'ferdig'];
-  let result: TResult | null = null;
-  let failure: string | null = null;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let streamDone = false;
 
-  const handleFrame = (frame: string): void => {
+  const dispatchFrame = (frame: string): void => {
+    if (signal?.aborted) throw createAbortError(signal);
+    if (scope !== null) assertActiveCompany(scope);
     let name = '';
     const data: string[] = [];
     for (const line of frame.split('\n')) {
-      if (line.startsWith('event: ')) name = line.slice('event: '.length).trim();
-      else if (line.startsWith('data: ')) data.push(line.slice('data: '.length));
+      if (line.startsWith('event:')) {
+        name = line.slice('event:'.length).trim();
+      } else if (line.startsWith('data:')) {
+        const raw = line.slice('data:'.length);
+        data.push(raw.startsWith(' ') ? raw.slice(1) : raw);
+      }
     }
     if (data.length === 0) return;
     let payload: unknown;
@@ -126,46 +179,103 @@ export async function streamAiEndpoint<TResult>(
       reportClientError('sse_corrupt_frame', error);
       return;
     }
-    if (name === 'status' && typeof payload === 'object' && payload !== null) {
-      handlers.onStatus?.(payload as AiStreamStatusEvent);
-    } else if (name === 'thinking' && typeof payload === 'object' && payload !== null) {
-      const text = (payload as { tekst?: unknown }).tekst;
-      if (typeof text === 'string' && text !== '') handlers.onThinking?.(text);
-    } else if (name === 'dokumenter') {
-      handlers.onDocuments?.(payload as DocumentRead[]);
-    } else if (name === 'advarsel' && typeof payload === 'object' && payload !== null) {
-      const msg = (payload as { melding?: unknown }).melding;
-      if (typeof msg === 'string') handlers.onNotice?.(msg);
-    } else if (name === 'beskrivelse' && typeof payload === 'object' && payload !== null) {
-      const text = (payload as { tekst?: unknown }).tekst;
-      if (typeof text === 'string') handlers.onDescription?.(text);
-    } else if (resultEvents.includes(name)) {
-      result = payload as TResult;
-    } else if (name === 'feil' && typeof payload === 'object' && payload !== null) {
-      const msg = (payload as { melding?: unknown }).melding;
-      if (typeof msg === 'string') failure = msg;
-    }
+    onEvent(name, payload, scope);
   };
 
   try {
     while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+      if (signal?.aborted) throw createAbortError(signal);
+      let readResult: ReadableStreamReadResult<Uint8Array>;
+      try {
+        readResult = await reader.read();
+      } catch (err) {
+        if (isAbortError(err, signal)) throw err;
+        throw new ApiError(
+          0,
+          t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+          'network',
+        );
+      }
+      const { value, done } = readResult;
+      // Normalize CRLF and bare CR (keeping a trailing CR until the next chunk
+      // so a `\r\n` pair split across read boundaries never double-breaks).
+      buffer = (buffer + decoder.decode(value ?? new Uint8Array(), { stream: !done }))
+        .replace(/\r\n/g, '\n')
+        .replace(/\r(?!$)/g, '\n');
+      if (done) {
+        streamDone = true;
+        buffer = buffer.replace(/\r/g, '\n');
+      }
       let boundary = buffer.indexOf('\n\n');
       while (boundary !== -1) {
+        if (signal?.aborted) throw createAbortError(signal);
         const frame = buffer.slice(0, boundary).trim();
         buffer = buffer.slice(boundary + 2);
-        if (frame !== '') handleFrame(frame);
+        if (frame !== '') dispatchFrame(frame);
         boundary = buffer.indexOf('\n\n');
       }
       if (done) {
-        if (buffer.trim() !== '') handleFrame(buffer.trim());
+        if (signal?.aborted) throw createAbortError(signal);
+        if (buffer.trim() !== '') dispatchFrame(buffer.trim());
         break;
       }
     }
   } finally {
+    if (!streamDone) {
+      void reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
+
+  if (scope !== null) assertActiveCompany(scope);
+  return scope;
+}
+
+/**
+ * POST to a Myntos KI SSE endpoint and resolve with its final `forslag`
+ * (or `ferdig`) JSON payload while forwarding live `status` and `thinking`
+ * events to `handlers`.
+ */
+export async function streamAiEndpoint<TResult>(
+  path: string,
+  init: RequestInit,
+  handlers: AiStreamHandlers = {},
+  options: { resultEvents?: readonly string[] } = {},
+): Promise<TResult> {
+  const resultEvents = options.resultEvents ?? ['forslag', 'ferdig'];
+  let result: TResult | null = null;
+  let failure: string | null = null;
+
+  const scope = await streamSsePost(
+    path,
+    init,
+    (name, payload, companyScope) => {
+      if (name === 'status' && isRecord(payload)) {
+        handlers.onStatus?.(payload as unknown as AiStreamStatusEvent);
+      } else if (name === 'thinking' && isRecord(payload)) {
+        const text = payload.tekst;
+        if (typeof text === 'string' && text !== '') handlers.onThinking?.(text);
+      } else if (name === 'dokumenter' && Array.isArray(payload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, payload);
+        handlers.onDocuments?.(payload as DocumentRead[]);
+      } else if (name === 'advarsel' && isRecord(payload)) {
+        const msg = payload.melding;
+        if (typeof msg === 'string') handlers.onNotice?.(msg);
+      } else if (name === 'beskrivelse' && isRecord(payload)) {
+        const text = payload.tekst;
+        if (typeof text === 'string') handlers.onDescription?.(text);
+      } else if (resultEvents.includes(name)) {
+        result = payload as TResult;
+      } else if (name === 'feil') {
+        const msg = isRecord(payload) ? payload.melding : undefined;
+        failure =
+          typeof msg === 'string' && msg.trim() !== ''
+            ? msg
+            : t('KI svarte ikke akkurat nå.', 'AI did not respond right now.');
+      }
+    },
+    handlers.signal,
+  );
 
   if (failure !== null) throw new ApiError(502, failure, 'ai_stream_error');
   if (result === null) {

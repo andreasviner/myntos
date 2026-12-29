@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -1198,8 +1198,9 @@ def test_refresh_fx_quote_cancels_old_payment_at_ztl_and_handles_cancel_refusal(
     assert old_1_after["cancellation_status"] == "ACCEPTED"
     assert "kansellert hos ztl" in (old_1_after["error_detail"] or "").lower()
 
-    # 2) When ZTL refuses to cancel an unsigned/expired FX payment, refresh still succeeds
-    #    and records LOCAL_ONLY clearly on the superseded instruction.
+    # 2) When ZTL refuses to cancel a STILL-ACTIVE (non-expired) Unsigned FX quote,
+    #    refresh MUST fail closed (409) so we never create a duplicate live FX payment.
+    #    Once the quote is expired (and no BankID approval was started), LOCAL_ONLY succeeds.
     old_2_id = refreshed_1.json()["id"]
     orig_cancel = ztl.ZTL_CLIENT.cancel_payment
 
@@ -1210,6 +1211,31 @@ def test_refresh_fx_quote_cancels_old_payment_at_ztl_and_handles_cancel_refusal(
 
     monkeypatch.setattr(ztl.ZTL_CLIENT, "cancel_payment", _refuse_cancel)
     try:
+        refused_active = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{old_2_id}/oppdater-kurs",
+            json={
+                "creditor_street": "Friedrichstrasse 12",
+                "creditor_post_code": "10117",
+                "creditor_city": "Berlin",
+            },
+            headers=hdr,
+        )
+        assert refused_active.status_code == 409, refused_active.text
+
+        # Expire old_2's FX quote (confirmed Unsigned at ZTL, no external_approval_id).
+        assert client.portal is not None
+
+        async def _expire_quote() -> None:
+            async with _sessions(client)() as db:
+                row = await db.get(BankPaymentInstruction, old_2_id)
+                assert row is not None
+                row.quote_expires_at = datetime.now(UTC) - timedelta(seconds=30)
+                await db.commit()
+
+        client.portal.call(_expire_quote)
+
         refreshed_2 = write(
             client,
             "POST",

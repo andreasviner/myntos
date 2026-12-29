@@ -54,6 +54,12 @@ def hours_to_seconds(hours: Decimal) -> int:
 
     Every 2-decimal hour (0.01 h = 36 s) maps to an exact integer number of seconds.
     """
+    if not isinstance(hours, Decimal) or not hours.is_finite():
+        raise InvalidTimerDataError("timer må være et gyldig tall")
+    if hours <= ZERO or hours > _MAX_HOURS:
+        raise InvalidTimerDataError(
+            "antall timer må være større enn 0 og høyst 24 per registrering"
+        )
     exponent = hours.as_tuple().exponent
     if not isinstance(exponent, int):
         raise InvalidTimerDataError("timer må være et gyldig tall")

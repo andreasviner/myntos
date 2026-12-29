@@ -3,7 +3,10 @@ import type { BatchIssuedClientKey, ClientAgentKeyItem, ClientApiKeysRow } from 
 import {
   clientKeyEligibility,
   filterClientApiKeyRows,
+  formatClientApiKeysSummary,
+  formatConnectionExchangeExample,
   formatConnectionKeysJson,
+  formatStoppedKeysMessage,
   incompatibleScopeClients,
   sharedStoppableKeyGroups,
 } from './klienter_nokler';
@@ -63,17 +66,22 @@ describe('clientKeyEligibility', () => {
     expect(needsOn.needsEnableAccess).toBe(true);
   });
 
-  it('blocks BankID accounts, revisor role, and non-admin when access is off', () => {
+  it('blocks BankID accounts, non-key-creating roles, and non-admin when access is off', () => {
     expect(clientKeyEligibility(makeRow(), true).selectable).toBe(false);
-    expect(clientKeyEligibility(makeRow({ can_create_key: false, role: 'revisor' }), false).selectable).toBe(
-      false,
-    );
+    const revisor = clientKeyEligibility(makeRow({ can_create_key: false, role: 'revisor' }), false);
+    expect(revisor.selectable).toBe(false);
+    expect(revisor.reasonNb).toContain('Revisor');
+    const otherRole = clientKeyEligibility(makeRow({ can_create_key: false, role: 'tilbud' }), false);
+    expect(otherRole.selectable).toBe(false);
+    expect(otherRole.reasonNb).not.toContain('Revisor');
     expect(
       clientKeyEligibility(
         makeRow({ agent_access_enabled: false, can_manage_access: false }),
         false,
       ).selectable,
     ).toBe(false);
+    expect(formatStoppedKeysMessage(1)).toBe('1 nøkkel ble stoppet.');
+    expect(formatStoppedKeysMessage(3)).toBe('3 nøkler ble stoppet.');
   });
 });
 
@@ -172,5 +180,21 @@ describe('formatConnectionKeysJson', () => {
     expect(parsed.keys).toHaveLength(1);
     expect(parsed.keys[0]?.company_id).toBe(10);
     expect(parsed.keys[0]?.connection_key).toBe('myntos_ck_DIN_TESTNOKKEL');
+  });
+
+  it('formats client API-key summary and curl exchange example', () => {
+    expect(
+      formatClientApiKeysSummary({
+        total_clients: 4,
+        access_enabled_clients: 2,
+        active_keys_count: 3,
+        waiting_keys_count: 1,
+        expiring_soon_keys_count: 1,
+        pending_approvals_total: 0,
+      }),
+    ).toBe('2 av 4 med nøkler på · 3 aktive · 1 venter · 1 utløper snart');
+    expect(formatConnectionExchangeExample('https://api.myntos.no/')).toContain(
+      'https://api.myntos.no/api/v1/agent/token',
+    );
   });
 });

@@ -29,8 +29,10 @@ at once, with no confirmation step. It applies to this company only.
 1. Open the company page: click the company's name at the top right and
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
 2. Under «Tilgang», in the table «Medlemmer i …», find the person.
-3. In the «Rolle» column, pick the new role from the list: «Leser»,
-   «Medlem», «Administrator» or «Eier». It is saved as soon as it is picked.
+3. In the «Rolle» column, pick the new role from the list: «Ansatt (kun
+   timelister)», «Tilbud og ordre», «Salg og faktura», «Leser», «Revisor»,
+   «Medlem», «Regnskapsfører», «Administrator» or «Eier». It is saved as soon
+   as it is picked.
 
 To hand over ownership: first make the other person «Eier», then change one's
 own role (or give up access).
@@ -42,7 +44,7 @@ role that is still in force.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| The role is plain text, with no list | Their role is «Leser» or «Medlem» | Ask an «Administrator» or «Eier» |
+| The role is plain text, with no list | Their role lacks member management («Ansatt», «Tilbud og ordre», «Salg og faktura», «Leser», «Revisor», «Medlem» or «Regnskapsfører») | Ask an «Administrator» or «Eier» |
 | «only an owner can grant the owner role» | An «Administrator» tried to make someone «Eier» | Ask an «Eier» |
 | «only an owner can modify another owner» | An «Administrator» tried to change an «Eier» | Ask an «Eier» |
 | «the organization would be left without an owner; appoint another owner first» | This is the last «Eier» | Make someone else «Eier» first |

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sys
 from collections.abc import Sequence
 from datetime import date
@@ -12,27 +11,35 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import ext
+from myntos.core.clock import oslo_today as today_oslo
 from myntos.core.error_messages_en import translate_error_detail
 from myntos.core.formatting import format_decimal
 from myntos.core.i18n import current_language
+from myntos.db.session import release_db_before_io
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag import text as bilag_text
 from myntos.domain.ledger import posting, vatstatus
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
-from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.models import Account, Company, TaxCode
-from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak import service as mottak_service
+from myntos.domain.mottak import voucher_state
 from myntos.domain.mottak.autopost_models import (
     AutopostCodingSource,
     AutopostSettings,
     AutopostSourceKind,
     SupplierCodingRule,
 )
-from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
+from myntos.domain.mottak.models import (
+    CompanyInboxAddress,
+    IncomingMailDocument,
+    MailDocumentStatus,
+)
 from myntos.domain.mottak.service import SenderTrust
 from myntos.domain.mva.codes import CodeKind, kind_of
 from myntos.domain.parter import warnings as parter_warnings
+from myntos.domain.peppol import ubl_reader
 from myntos.domain.peppol.models import (
     IncomingDocumentType,
     IncomingStatus,
@@ -41,11 +48,18 @@ from myntos.domain.peppol.models import (
 from myntos.storage.base import DocumentStorage
 
 from .gates import (
+    _check_ehf_mixed_negative_lines_reason,
     _check_period_open_reason,
+    _check_supplier_vat_registration_reason,
+    _check_vat_consistency_reasons,
+    _ehf_totals_mismatch_reason,
     _find_duplicate_reason,
     _load_valid_purchase_accounts_and_tax,
 )
-from .parsing import _ki_suggest_line, _parse_ehf_lines, _tax_code_rate_percent
+from .gates import (
+    _mail_buyer_mismatch_reason as _mail_buyer_mismatch_reason,
+)
+from .parsing import _ki_suggest_line, _parse_ehf_lines, _parse_ehf_mixed_negative_lines
 from .rules import get_settings, list_rules, match_coding_rules
 from .types import (
     _ROUNDING_TOLERANCE_NOK,
@@ -57,95 +71,7 @@ from .types import (
     _clean_orgnr_for_match,
     _kr,
     logger,
-    today_oslo,
 )
-
-_NAME_TOKEN_RE = re.compile(r"[a-z0-9æøå]+")
-_LEGAL_SUFFIX_TOKENS = frozenset(
-    {"as", "asa", "enk", "ans", "da", "nuf", "sa", "ba", "ks", "sti", "fl", "org"}
-)
-
-
-def _name_tokens(value: str) -> set[str]:
-    return {
-        tok
-        for tok in _NAME_TOKEN_RE.findall(value.casefold())
-        if len(tok) >= 2 and tok not in _LEGAL_SUFFIX_TOKENS
-    }
-
-
-def _mail_buyer_mismatch_reason(
-    company: Company,
-    reading: ext.MailPdfReading,
-    extracted_text: str,
-    *,
-    is_en: bool,
-) -> str | None:
-    """Detect invoices addressed to a private person or a different organisation."""
-    own_orgnr = _clean_orgnr_for_match(company.orgnr)
-    reading_orgnrs = {
-        cleaned for raw in (reading.orgnrs or ()) if (cleaned := _clean_orgnr_for_match(raw))
-    }
-    buyer_orgnr = _clean_orgnr_for_match(reading.buyer_orgnr)
-
-    if reading.buyer_mismatch:
-        return (
-            "Invoice recipient does not match this company: held for manual review"
-            if is_en
-            else "Fakturamottakeren ser ikke ut til å stemme med dette selskapet: "
-            "holdt tilbake for manuell kontroll"
-        )
-
-    if buyer_orgnr is not None:
-        if own_orgnr is None or buyer_orgnr != own_orgnr:
-            return (
-                f"Invoice is addressed to another organisation number ({buyer_orgnr}): "
-                "held for manual review"
-                if is_en
-                else f"Fakturaen er adressert til et annet organisasjonsnummer ({buyer_orgnr}): "
-                "holdt tilbake for manuell kontroll"
-            )
-        return None
-
-    # If the company's own org.nr. appears on the document, buyer identity matches.
-    if own_orgnr is not None:
-        if own_orgnr in reading_orgnrs:
-            return None
-        if extracted_text and own_orgnr in re.sub(r"\D", "", extracted_text):
-            return None
-
-    buyer_name = (reading.buyer_name or "").strip()
-    if not buyer_name:
-        return None
-
-    company_tokens = _name_tokens(company.name or "")
-    buyer_tokens = _name_tokens(buyer_name)
-    if company_tokens and buyer_tokens and (company_tokens & buyer_tokens):
-        return None
-
-    # Guard against a misread seller name sitting in buyer_name.
-    seller_tokens = _name_tokens(reading.seller_name or "")
-    if seller_tokens and buyer_tokens and (seller_tokens & buyer_tokens):
-        return None
-
-    # If the company's own name appears verbatim in the PDF text, do not flag a
-    # secondary contact/attention line.
-    norm_company = " ".join(sorted(company_tokens))
-    if (
-        extracted_text.strip()
-        and norm_company
-        and company.name
-        and company.name.strip().casefold() in extracted_text.casefold()
-    ):
-        return None
-
-    return (
-        f"Invoice is addressed to {buyer_name} rather than {company.name}: "
-        "held for manual review (check whether private outlay)"
-        if is_en
-        else f"Fakturaen er adressert til {buyer_name} og ikke {company.name}: "
-        "holdt tilbake for manuell kontroll (kontroller om kjøpet er privat utlegg)"
-    )
 
 
 def _pkg_today_oslo() -> date:
@@ -178,11 +104,14 @@ async def _evaluate_parsed_invoice(
     lines: Sequence[IncomingLineForCoding],
     lines_match_total: bool,
     verify_printed_vat: bool = False,
+    doc_vat_amount: Decimal | None = None,
+    has_multiple_tax_subtotals: bool = False,
     extra_hold_reasons: Sequence[str] = (),
     payment_reference: str | None = None,
     supplier_bank_account: str | None = None,
     brreg_lookup_fn: parter_warnings.LookupFn | None = None,
     ki_ask_fn: KiAskFn | None = None,
+    brreg_cache: dict[str, parter_warnings.CounterpartyCheckResult] | None = None,
 ) -> IncomingEvaluation:
     """Evaluate coding and every deterministic safety gate for one incoming invoice."""
     lang = current_language()
@@ -225,10 +154,18 @@ async def _evaluate_parsed_invoice(
     )
     final_lines: list[CodedLineProposal] = list(match_res.lines)
 
-    # 3. Optional Løynd KI fallback ONLY when company.ki_enabled and not require_supplier_rule
+    # 3. Optional KI fallback ONLY when a KI plugin (or test hook) is active,
+    # company.ki_enabled is true, and require_supplier_rule is false.
+    ki_available = ki_ask_fn is not None or ext.has_ki_plugin()
     used_ki = False
     used_rule = any(ln.source is AutopostCodingSource.REGEL for ln in final_lines)
-    if not match_res.all_matched and not settings.require_supplier_rule and company.ki_enabled:
+    if (
+        not match_res.all_matched
+        and not settings.require_supplier_rule
+        and company.ki_enabled
+        and ki_available
+    ):
+        await release_db_before_io(db)
         for idx, proposal in enumerate(final_lines):
             if proposal.account_number is not None:
                 continue
@@ -287,11 +224,19 @@ async def _evaluate_parsed_invoice(
                 else "Ingen aktiv leverandørregel traff alle linjene på fakturaen, og "
                 "innstillingen krever leverandørregel"
             )
-        elif not company.ki_enabled:
+        elif not company.ki_enabled or not ki_available:
             hold_reasons.append(
-                "No supplier rule matched the invoice, and AI is turned off for this company"
+                (
+                    "No supplier rule matched the invoice, and AI is turned off for this company"
+                    if not company.ki_enabled
+                    else "No supplier rule matched the invoice"
+                )
                 if is_en
-                else "Ingen leverandørregel traff fakturaen, og KI er slått av for selskapet"
+                else (
+                    "Ingen leverandørregel traff fakturaen, og KI er slått av for selskapet"
+                    if not company.ki_enabled
+                    else "Ingen leverandørregel traff fakturaen"
+                )
             )
         else:
             hold_reasons.append(
@@ -339,27 +284,6 @@ async def _evaluate_parsed_invoice(
                     if is_en
                     else f"Mva-kode {ln.tax_code} i regelen er ikke gyldig for kjøp"
                 )
-        elif (
-            verify_printed_vat
-            and ln.tax_code is not None
-            and ln.gross_amount > ZERO
-            and (tc := valid_tax_codes.get(ln.tax_code)) is not None
-            and kind_of(tc.standard_tax_code) is CodeKind.INNGAAENDE
-        ):
-            tc_pct = _tax_code_rate_percent(tc, invoice_date)
-            if tc_pct is not None and tc_pct > ZERO:
-                _, calc_vat = posting.split_gross(ln.gross_amount, tc_pct / Decimal("100"))
-                if abs(calc_vat - ln.vat_amount) > _ROUNDING_TOLERANCE_NOK or (
-                    ln.vat_amount == ZERO and calc_vat > ZERO
-                ):
-                    hold_reasons.append(
-                        f"Printed VAT ({_kr(ln.vat_amount)} NOK) deviates from VAT calculated "
-                        f"for code {ln.tax_code} ({_kr(calc_vat)} NOK): held for manual review"
-                        if is_en
-                        else f"Mva-beløpet på fakturaen ({_kr(ln.vat_amount)} kr) avviker fra "
-                        f"beregnet mva for mva-kode {ln.tax_code} ({_kr(calc_vat)} kr): "
-                        "holdt tilbake for manuell kontroll"
-                    )
         if ln.dimension_value_id is not None and ln.dimension_value_id not in active_dim_ids:
             hold_reasons.append(
                 f"Dimension value (#{ln.dimension_value_id}) in the rule is deactivated or deleted"
@@ -367,6 +291,22 @@ async def _evaluate_parsed_invoice(
                 else f"Dimensjonsverdien (#{ln.dimension_value_id}) i regelen er deaktivert "
                 "eller slettet"
             )
+
+    hold_reasons.extend(
+        _check_vat_consistency_reasons(
+            final_lines=final_lines,
+            raw_lines=lines,
+            distinct_codings=distinct_codings,
+            valid_tax_codes=valid_tax_codes,
+            invoice_date=invoice_date,
+            amount_nok=amount_nok,
+            verify_printed_vat=verify_printed_vat,
+            doc_vat_amount=doc_vat_amount,
+            has_multiple_tax_subtotals=has_multiple_tax_subtotals,
+            lines_match_total=lines_match_total,
+            is_en=is_en,
+        )
+    )
 
     # Multi-line coding requires booking as supplier invoice (2400)
     if not settings.book_as_supplier_invoice and len(distinct_codings) > 1:
@@ -451,59 +391,15 @@ async def _evaluate_parsed_invoice(
         and vatstatus.registered_on(company, invoice_date)
         and settings.require_vat_registered_supplier
     ):
-        norm_orgnr = _clean_orgnr_for_match(supplier_orgnr)
-        if norm_orgnr is None:
-            hold_reasons.append(
-                "Supplier is missing a valid organisation number: cannot confirm VAT "
-                "registration in the Bronnoysund Register Centre before claiming input VAT "
-                "(VAT Act section 8-1)"
-                if is_en
-                else "Mangler gyldig organisasjonsnummer på leverandøren: kan ikke bekrefte "
-                "mva-registrering i Brønnøysundregistrene før inngående mva føres "
-                "(merverdiavgiftsloven § 8-1)"
-            )
-        else:
-            try:
-                valid_supplier_orgnr = validate_orgnr(norm_orgnr)
-            except InvalidOrgnrError:
-                hold_reasons.append(
-                    f"Supplier organisation number ({norm_orgnr}) has an invalid check digit: "
-                    "cannot confirm VAT registration"
-                    if is_en
-                    else f"Leverandørens organisasjonsnummer ({norm_orgnr}) har ugyldig "
-                    "kontrollsiffer: kan ikke bekrefte mva-registrering"
-                )
-            else:
-                check = await parter_warnings.check_orgnr(
-                    valid_supplier_orgnr,
-                    charges_vat=True,
-                    lookup_fn=brreg_lookup_fn,
-                )
-                if check.register_status == "utilgjengelig":
-                    hold_reasons.append(
-                        "Could not verify the supplier's VAT registration in Enhetsregisteret "
-                        "right now: held for manual review"
-                        if is_en
-                        else "Fikk ikke bekreftet leverandørens mva-registrering i "
-                        "Enhetsregisteret akkurat nå: holdt tilbake for manuell kontroll"
-                    )
-                elif check.register_status in ("slettet", "ikke_funnet") or check.bankrupt:
-                    hold_reasons.append(
-                        "Supplier is deleted, in bankruptcy proceedings, or not found in "
-                        "Enhetsregisteret: held for manual review"
-                        if is_en
-                        else "Leverandøren er slettet, under konkursbehandling eller ikke funnet "
-                        "i Enhetsregisteret: holdt tilbake for manuell kontroll"
-                    )
-                elif check.registered_in_vat_register is False:
-                    hold_reasons.append(
-                        "Supplier is not registered in the VAT Register at the Bronnoysund "
-                        "Register Centre: input VAT deduction is held back (VAT Act section 8-1)"
-                        if is_en
-                        else "Leverandøren er ikke registrert i Merverdiavgiftsregisteret i "
-                        "Brønnøysundregistrene: fradrag for inngående mva holdes tilbake "
-                        "(merverdiavgiftsloven § 8-1)"
-                    )
+        vat_reg_reason = await _check_supplier_vat_registration_reason(
+            db,
+            supplier_orgnr=supplier_orgnr,
+            brreg_lookup_fn=brreg_lookup_fn,
+            brreg_cache=brreg_cache,
+            is_en=is_en,
+        )
+        if vat_reg_reason is not None:
+            hold_reasons.append(vat_reg_reason)
 
     # Credit notes cannot be booked via direct outflow cash-flow (record_cash_flow
     # always posts CashFlowDirection.UT, which would invert the sign of expenses,
@@ -541,6 +437,13 @@ async def _evaluate_parsed_invoice(
     )
 
 
+def _has_conflicting_signs(*values: Decimal | None) -> bool:
+    """True when non-zero amounts carry both positive and negative signs."""
+    has_pos = any(v is not None and v > ZERO for v in values)
+    has_neg = any(v is not None and v < ZERO for v in values)
+    return has_pos and has_neg
+
+
 async def _evaluate_ehf_document(
     db: AsyncSession,
     *,
@@ -553,9 +456,101 @@ async def _evaluate_ehf_document(
     ehf_doc: PeppolIncomingDocument,
     brreg_lookup_fn: parter_warnings.LookupFn | None = None,
     ki_ask_fn: KiAskFn | None = None,
+    brreg_cache: dict[str, parter_warnings.CounterpartyCheckResult] | None = None,
 ) -> IncomingEvaluation:
+    is_en = current_language() == "en"
+    extra_holds: list[str] = []
+    if _has_conflicting_signs(ehf_doc.gross_amount, ehf_doc.net_amount, ehf_doc.vat_amount):
+        extra_holds.append(
+            "Invoice totals have conflicting signs (net, VAT, and total): held for manual review"
+            if is_en
+            else "Beløpene på fakturaen har motstridende fortegn (netto, mva og totalt): "
+            "holdt tilbake for manuell kontroll"
+        )
+    elif (
+        totals_reason := _ehf_totals_mismatch_reason(
+            net_amount=ehf_doc.net_amount,
+            vat_amount=ehf_doc.vat_amount,
+            gross_amount=ehf_doc.gross_amount,
+            is_en=is_en,
+        )
+    ) is not None:
+        extra_holds.append(totals_reason)
+    if ehf_doc.ehf_xml and "PrepaidAmount" in ehf_doc.ehf_xml:
+        try:
+            parsed_ehf = ubl_reader.parse_ehf(
+                ehf_doc.ehf_xml.encode("utf-8"), fallback_sender=ehf_doc.seller_peppol_id
+            )
+            if parsed_ehf.prepaid_amount != ZERO:
+                prepaid_abs = abs(parsed_ehf.prepaid_amount)
+                extra_holds.append(
+                    f"Invoice carries a prepaid amount ({_kr(prepaid_abs)} "
+                    f"{ehf_doc.currency}) and requires manual review to avoid double payment"
+                    if is_en
+                    else f"Fakturaen har et forhåndsbetalt beløp ({_kr(prepaid_abs)} "
+                    f"{ehf_doc.currency}) og krever manuell kontroll for å unngå dobbeltbetaling"
+                )
+        except ubl_reader.InvalidEhfXmlError:
+            extra_holds.append(
+                "Invoice contains PrepaidAmount that could not be verified: held for manual review"
+                if is_en
+                else "Fakturaen inneholder forhåndsbetalt beløp som ikke kunne kontrolleres: "
+                "holdt tilbake for manuell kontroll"
+            )
+
+    # Mirror peppol.incoming_service: a UBL Invoice (380) with negative totals
+    # is economically a credit note and must never be auto-booked as a positive expense.
+    is_credit_note = (
+        ehf_doc.document_type is IncomingDocumentType.KREDITNOTA
+        or ehf_doc.gross_amount < ZERO
+        or (ehf_doc.gross_amount == ZERO and ehf_doc.net_amount < ZERO)
+    )
     lines, lines_match_total = _parse_ehf_lines(ehf_doc)
+    mixed_neg_lines, has_same_sign_lines = _parse_ehf_mixed_negative_lines(ehf_doc)
+    subtotals_raw = ehf_doc.tax_subtotals_json or "[]"
+    subtotal_rates = ubl_reader.tax_subtotal_rates(subtotals_raw)
+    multi_subtotals = ubl_reader.has_multiple_tax_subtotals(subtotals_raw)
+    if len(subtotal_rates) == 1:
+        single_rate = subtotal_rates[0].quantize(Decimal("0.01"))
+        lines = [
+            IncomingLineForCoding(
+                line_id=ln.line_id,
+                description=ln.description,
+                net_amount=ln.net_amount,
+                vat_amount=ln.vat_amount,
+                gross_amount=ln.gross_amount,
+                vat_percent=single_rate,
+            )
+            if ln.vat_percent is None
+            else ln
+            for ln in lines
+        ]
+    cleaned_seller_name = (
+        email_parser._clean_single_line(ehf_doc.seller_name, limit=255) or "Ukjent leverandør"
+    )
+    cleaned_invoice_number = (
+        email_parser._clean_single_line(ehf_doc.invoice_number, limit=128) or None
+    )
+    cleaned_payment_ref = (
+        email_parser._clean_single_line(ehf_doc.payment_reference, limit=64) or None
+    )
     amount_nok = quantize_money(abs(ehf_doc.gross_amount)) if ehf_doc.currency == "NOK" else ZERO
+    if mixed_neg_lines:
+        neg_reason = _check_ehf_mixed_negative_lines_reason(
+            positive_lines=lines,
+            negative_lines=mixed_neg_lines,
+            has_same_sign_lines=has_same_sign_lines,
+            rules=rules,
+            supplier_orgnr=ehf_doc.seller_orgnr,
+            supplier_name=cleaned_seller_name,
+            valid_tax_codes=valid_tax_codes,
+            invoice_date=ehf_doc.issue_date,
+            amount_nok=amount_nok,
+            min_confidence=settings.min_confidence,
+            is_en=is_en,
+        )
+        if neg_reason is not None:
+            extra_holds.append(neg_reason)
     return await _evaluate_parsed_invoice(
         db,
         company=company,
@@ -566,20 +561,27 @@ async def _evaluate_ehf_document(
         active_dim_ids=active_dim_ids,
         source_kind=AutopostSourceKind.EHF,
         source_id=ehf_doc.id,
-        invoice_number=ehf_doc.invoice_number,
+        invoice_number=cleaned_invoice_number,
         invoice_date=ehf_doc.issue_date,
         due_date=ehf_doc.due_date,
-        supplier_name=ehf_doc.seller_name,
+        supplier_name=cleaned_seller_name,
         supplier_orgnr=ehf_doc.seller_orgnr,
         currency=ehf_doc.currency,
         amount_nok=amount_nok,
-        is_credit_note=ehf_doc.document_type is IncomingDocumentType.KREDITNOTA,
+        is_credit_note=is_credit_note,
         lines=lines,
         lines_match_total=lines_match_total,
-        payment_reference=ehf_doc.payment_reference,
+        verify_printed_vat=True,
+        doc_vat_amount=quantize_money(abs(ehf_doc.vat_amount))
+        if ehf_doc.currency == "NOK"
+        else None,
+        has_multiple_tax_subtotals=multi_subtotals,
+        extra_hold_reasons=extra_holds,
+        payment_reference=cleaned_payment_ref,
         supplier_bank_account=ehf_doc.seller_bank_account,
         brreg_lookup_fn=brreg_lookup_fn,
         ki_ask_fn=ki_ask_fn,
+        brreg_cache=brreg_cache,
     )
 
 
@@ -598,6 +600,7 @@ async def _evaluate_mail_document(
     allowed_senders: Sequence[str],
     brreg_lookup_fn: parter_warnings.LookupFn | None = None,
     ki_ask_fn: KiAskFn | None = None,
+    brreg_cache: dict[str, parter_warnings.CounterpartyCheckResult] | None = None,
 ) -> IncomingEvaluation:
     extra_holds: list[str] = []
     trust = mottak_service.evaluate_sender_trust(
@@ -632,6 +635,7 @@ async def _evaluate_mail_document(
     reading = None
     extracted_text = ""
     if storage is not None and mail_doc.content_type == "application/pdf":
+        await release_db_before_io(db)
         try:
             raw_bytes = await storage.load(mail_doc.storage_key)
             extracted = await bilag_text.extract_text_isolated(raw_bytes)
@@ -646,23 +650,38 @@ async def _evaluate_mail_document(
         except Exception:
             logger.exception("Could not read attachment bytes for incoming mail %s", mail_doc.id)
 
+    cleaned_seller = (
+        email_parser._clean_single_line(reading.seller_name, limit=255)
+        if reading and reading.seller_name
+        else ""
+    )
     supplier_name = (
-        (reading.seller_name if reading and reading.seller_name else None)
-        or mail_doc.sender_name
+        cleaned_seller
+        or email_parser._clean_single_line(mail_doc.hint_vendor, limit=255)
+        or email_parser._clean_single_line(mail_doc.sender_name, limit=255)
         or mail_doc.sender_email
     )[:255]
     supplier_orgnr: str | None = None
+    own_orgnr_clean = _clean_orgnr_for_match(company.orgnr)
     if reading and reading.orgnrs:
         for candidate in reading.orgnrs:
-            if candidate != company.orgnr:
-                supplier_orgnr = candidate
+            cand_clean = _clean_orgnr_for_match(candidate)
+            if cand_clean is not None and cand_clean != own_orgnr_clean:
+                supplier_orgnr = cand_clean
                 break
 
-    currency = (reading.currency_code if reading and reading.currency_code else "NOK") or "NOK"
+    currency = (
+        (reading.currency_code if reading and reading.currency_code else "NOK") or "NOK"
+    ).strip().upper() or "NOK"
+    hint_gross = (
+        quantize_money(abs(mail_doc.hint_gross_amount))
+        if mail_doc.hint_gross_amount is not None
+        else ZERO
+    )
     gross = (
         quantize_money(abs(reading.gross_amount))
         if reading and reading.gross_amount is not None
-        else ZERO
+        else hint_gross
     )
     net = (
         quantize_money(abs(reading.net_amount))
@@ -676,6 +695,14 @@ async def _evaluate_mail_document(
     )
 
     if reading is not None:
+        if _has_conflicting_signs(reading.gross_amount, reading.net_amount, reading.vat_amount):
+            extra_holds.append(
+                "PDF invoice totals have conflicting signs (net, VAT, and total): "
+                "held for manual review"
+                if is_en
+                else "Beløpene på PDF-fakturaen har motstridende fortegn (netto, mva og totalt): "
+                "holdt tilbake for manuell kontroll"
+            )
         if len(reading.printed_rates) > 1:
             rates_fmt = ", ".join(
                 f"{format_decimal(r * Decimal('100'), decimal_sep='.' if is_en else ',')} %"
@@ -687,7 +714,7 @@ async def _evaluate_mail_document(
                 else f"PDF-fakturaen har flere ulike mva-satser ({rates_fmt}): "
                 "holdt tilbake for manuell kontroll"
             )
-        if reading.gross_amount is not None and gross > ZERO:
+        if gross > ZERO:
             if reading.vat_amount is not None and reading.vat_rate is not None:
                 _, expected_vat = posting.split_gross(gross, reading.vat_rate)
                 if abs(vat - expected_vat) > _ROUNDING_TOLERANCE_NOK:
@@ -711,20 +738,77 @@ async def _evaluate_mail_document(
                     else "Sum netto + mva på PDF-fakturaen stemmer ikke med totalsummen: "
                     "holdt tilbake for manuell kontroll"
                 )
+            elif (
+                reading.net_amount is not None
+                and reading.vat_amount is None
+                and net > gross + _ROUNDING_TOLERANCE_NOK
+            ):
+                extra_holds.append(
+                    "Net amount on the PDF invoice exceeds the total: held for manual review"
+                    if is_en
+                    else "Nettobeløpet på PDF-fakturaen overstiger totalsummen: "
+                    "holdt tilbake for manuell kontroll"
+                )
         buyer_reason = _mail_buyer_mismatch_reason(company, reading, extracted_text, is_en=is_en)
         if buyer_reason is not None:
             extra_holds.append(buyer_reason)
 
-    invoice_date = reading.invoice_date if reading else None
+    invoice_date = (reading.invoice_date if reading else None) or mail_doc.hint_date
     due_date = reading.due_date if reading else None
-    invoice_number = reading.invoice_number if reading else None
-    is_credit = bool(reading.is_credit_note) if reading else False
+    cleaned_reading_inv = (
+        email_parser._clean_single_line(reading.invoice_number, limit=128)
+        if reading and reading.invoice_number
+        else ""
+    )
+    invoice_number = (
+        cleaned_reading_inv
+        or email_parser._clean_single_line(mail_doc.hint_invoice_number, limit=128)
+        or None
+    )
+    raw_signed_gross = (
+        reading.gross_amount
+        if reading and reading.gross_amount is not None
+        else mail_doc.hint_gross_amount
+    )
+    is_credit = (
+        bool(reading.is_credit_note) if reading else bool(mail_doc.hint_is_credit_note)
+    ) or (raw_signed_gross is not None and raw_signed_gross < ZERO)
+    if reading is not None and not is_credit and mail_doc.hint_is_credit_note:
+        extra_holds.append(
+            "Email subject or filename suggests a credit note, but the PDF text does not "
+            "confirm a credit note: held for manual review"
+            if is_en
+            else "E-postens emne eller filnavn tyder på kreditnota, mens PDF-en ikke bekrefter "
+            "kreditnota: holdt tilbake for manuell kontroll"
+        )
+    cleaned_item_text = (
+        email_parser._clean_single_line(reading.item_text, limit=255)
+        if reading and reading.item_text
+        else ""
+    )
     desc_parts = [
-        reading.item_text if reading and reading.item_text else "",
+        cleaned_item_text,
         mail_doc.subject or "",
         mail_doc.filename or "",
     ]
-    line_desc = " ".join(p.strip() for p in desc_parts if p and p.strip())[:255] or supplier_name
+    line_desc = (
+        email_parser._clean_single_line(" ".join(p for p in desc_parts if p.strip()), limit=255)
+        or supplier_name
+    )
+
+    if mail_doc.sha256:
+        existing_file_hits = await bilag_service.find_duplicate_attachments(
+            db, company=company, digests=[mail_doc.sha256]
+        )
+        if existing_file_hits:
+            hit = existing_file_hits[0]
+            extra_holds.append(
+                f"Possible duplicate: exact same file is already attached to voucher "
+                f"{hit.voucher_no}"
+                if is_en
+                else f"Mulig duplikat: nøyaktig samme fil er allerede vedlagt bilag "
+                f"{hit.voucher_no}"
+            )
 
     lines = [
         IncomingLineForCoding(
@@ -740,6 +824,13 @@ async def _evaluate_mail_document(
             ),
         )
     ]
+    has_verified_vat = bool(
+        reading is not None
+        and (
+            reading.vat_amount is not None
+            or (reading.net_amount is not None and reading.gross_amount is not None)
+        )
+    )
     return await _evaluate_parsed_invoice(
         db,
         company=company,
@@ -760,10 +851,12 @@ async def _evaluate_mail_document(
         is_credit_note=is_credit,
         lines=lines,
         lines_match_total=True,
-        verify_printed_vat=bool(reading is not None and reading.vat_amount is not None),
+        verify_printed_vat=has_verified_vat,
+        doc_vat_amount=(vat if (has_verified_vat and currency == "NOK") else None),
         extra_hold_reasons=extra_holds,
         brreg_lookup_fn=brreg_lookup_fn,
         ki_ask_fn=ki_ask_fn,
+        brreg_cache=brreg_cache,
     )
 
 
@@ -773,86 +866,124 @@ async def preview_incoming_batch(
     *,
     company: Company,
     source_kind: AutopostSourceKind | None = None,
+    ehf_ids: Sequence[int] | None = None,
+    mail_ids: Sequence[int] | None = None,
     include_email: bool = True,
     brreg_lookup_fn: parter_warnings.LookupFn | None = None,
     ki_ask_fn: KiAskFn | None = None,
 ) -> AutopostPreviewBatch:
     """Preview coding & hold reasons for all unbooked Mottatt items (works even when off)."""
+    # Snapshot all read-only DB state upfront before any R2, PDF subprocess, LLM,
+    # or Brreg HTTP I/O so Neon connections are never held idle in transaction.
     settings = await get_settings(db, company=company)
     rules = await list_rules(db, company=company, active_only=True)
     valid_accounts, valid_tax_codes, active_dim_ids = await _load_valid_purchase_accounts_and_tax(
         db, company
     )
-
-    items: list[IncomingEvaluation] = []
-    if source_kind in (None, AutopostSourceKind.EHF):
-        ehf_docs = list(
-            await db.scalars(
-                select(PeppolIncomingDocument)
-                .where(
-                    PeppolIncomingDocument.company_id == company.id,
-                    PeppolIncomingDocument.status == IncomingStatus.NY,
-                )
-                .order_by(
-                    PeppolIncomingDocument.received_at.desc(),
-                    PeppolIncomingDocument.id.desc(),
-                )
-                .limit(100)
-            )
+    if ehf_ids is not None and mail_ids is None:
+        mail_ids = ()
+    elif mail_ids is not None and ehf_ids is None:
+        ehf_ids = ()
+    ehf_docs: list[PeppolIncomingDocument] = []
+    ehf_id_set = sorted({int(eid) for eid in ehf_ids}) if ehf_ids is not None else None
+    if source_kind in (None, AutopostSourceKind.EHF) and (ehf_id_set is None or ehf_id_set):
+        reopened_ehf = await voucher_state.reversed_booked_peppol_vouchers(
+            db, company_id=company.id
         )
-        for ehf_doc in ehf_docs:
-            items.append(
-                await _evaluate_ehf_document(
-                    db,
-                    company=company,
-                    settings=settings,
-                    rules=rules,
-                    valid_accounts=valid_accounts,
-                    valid_tax_codes=valid_tax_codes,
-                    active_dim_ids=active_dim_ids,
-                    ehf_doc=ehf_doc,
-                    brreg_lookup_fn=brreg_lookup_fn,
-                    ki_ask_fn=ki_ask_fn,
-                )
-            )
-
-    if include_email and source_kind in (None, AutopostSourceKind.EPOST):
-        mail_docs = list(
-            await db.scalars(
-                select(IncomingMailDocument)
-                .where(
-                    IncomingMailDocument.company_id == company.id,
-                    IncomingMailDocument.status == MailDocumentStatus.NY,
-                )
-                .order_by(IncomingMailDocument.received_at.desc(), IncomingMailDocument.id.desc())
-                .limit(100)
-            )
+        ehf_stmt = voucher_state.apply_status_filter(
+            select(PeppolIncomingDocument).where(PeppolIncomingDocument.company_id == company.id),
+            PeppolIncomingDocument,
+            status=IncomingStatus.NY,
+            ny_status=IncomingStatus.NY,
+            bokfort_status=IncomingStatus.BOKFORT,
+            reopened_vids=reopened_ehf,
         )
+        if ehf_id_set is not None:
+            ehf_stmt = ehf_stmt.where(PeppolIncomingDocument.id.in_(ehf_id_set))
+        ehf_stmt = ehf_stmt.order_by(
+            PeppolIncomingDocument.received_at.desc(),
+            PeppolIncomingDocument.id.desc(),
+        )
+        if ehf_id_set is None:
+            ehf_stmt = ehf_stmt.limit(100)
+        ehf_docs = list(await db.scalars(ehf_stmt))
+
+    mail_docs: list[IncomingMailDocument] = []
+    member_emails: frozenset[str] = frozenset()
+    allowed_senders: list[str] = []
+    mail_id_set = sorted({int(mid) for mid in mail_ids}) if mail_ids is not None else None
+    if (
+        include_email
+        and source_kind in (None, AutopostSourceKind.EPOST)
+        and (mail_id_set is None or mail_id_set)
+    ):
+        reopened_mail = await voucher_state.reversed_booked_mail_vouchers(db, company_id=company.id)
+        mail_stmt = voucher_state.apply_status_filter(
+            select(IncomingMailDocument).where(IncomingMailDocument.company_id == company.id),
+            IncomingMailDocument,
+            status=MailDocumentStatus.NY,
+            ny_status=MailDocumentStatus.NY,
+            bokfort_status=MailDocumentStatus.BOKFORT,
+            reopened_vids=reopened_mail,
+        )
+        if mail_id_set is not None:
+            mail_stmt = mail_stmt.where(IncomingMailDocument.id.in_(mail_id_set))
+        mail_stmt = mail_stmt.order_by(
+            IncomingMailDocument.received_at.desc(), IncomingMailDocument.id.desc()
+        )
+        if mail_id_set is None:
+            mail_stmt = mail_stmt.limit(100)
+        mail_docs = list(await db.scalars(mail_stmt))
         if mail_docs:
             member_emails = await mottak_service.verified_member_emails(db, company_id=company.id)
-            if getattr(company, "is_test", False):
-                allowed_senders: list[str] = []
-            else:
-                inbox = await mottak_service.ensure_inbox_address(db, company=company)
-                allowed_senders = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
-            for mail_doc in mail_docs:
-                items.append(
-                    await _evaluate_mail_document(
-                        db,
-                        storage,
-                        company=company,
-                        settings=settings,
-                        rules=rules,
-                        valid_accounts=valid_accounts,
-                        valid_tax_codes=valid_tax_codes,
-                        active_dim_ids=active_dim_ids,
-                        mail_doc=mail_doc,
-                        member_emails=member_emails,
-                        allowed_senders=allowed_senders,
-                        brreg_lookup_fn=brreg_lookup_fn,
-                        ki_ask_fn=ki_ask_fn,
+            if not getattr(company, "is_test", False):
+                raw_allowed = await db.scalar(
+                    select(CompanyInboxAddress.allowed_senders_json).where(
+                        CompanyInboxAddress.company_id == company.id
                     )
                 )
+                if raw_allowed:
+                    allowed_senders = mottak_service.parse_allowed_senders(raw_allowed)
+
+    await release_db_before_io(db)
+    brreg_cache: dict[str, parter_warnings.CounterpartyCheckResult] = {}
+    items: list[IncomingEvaluation] = []
+    for ehf_doc in ehf_docs:
+        items.append(
+            await _evaluate_ehf_document(
+                db,
+                company=company,
+                settings=settings,
+                rules=rules,
+                valid_accounts=valid_accounts,
+                valid_tax_codes=valid_tax_codes,
+                active_dim_ids=active_dim_ids,
+                ehf_doc=ehf_doc,
+                brreg_lookup_fn=brreg_lookup_fn,
+                ki_ask_fn=ki_ask_fn,
+                brreg_cache=brreg_cache,
+            )
+        )
+
+    for mail_doc in mail_docs:
+        items.append(
+            await _evaluate_mail_document(
+                db,
+                storage,
+                company=company,
+                settings=settings,
+                rules=rules,
+                valid_accounts=valid_accounts,
+                valid_tax_codes=valid_tax_codes,
+                active_dim_ids=active_dim_ids,
+                mail_doc=mail_doc,
+                member_emails=member_emails,
+                allowed_senders=allowed_senders,
+                brreg_lookup_fn=brreg_lookup_fn,
+                ki_ask_fn=ki_ask_fn,
+                brreg_cache=brreg_cache,
+            )
+        )
 
     eligible_count = sum(1 for item in items if item.eligible)
     held_count = len(items) - eligible_count

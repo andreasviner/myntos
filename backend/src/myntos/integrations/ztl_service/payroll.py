@@ -10,18 +10,22 @@ from datetime import (
     datetime,
     timedelta,
 )
+from decimal import Decimal
 from typing import Any
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.holidays import next_norwegian_business_day
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.bank import pain001 as pain001_module
 from myntos.domain.bank.errors import (
     InvalidOpenBankingRequestError,
     OpenBankingConflictError,
     OpenBankingNotFoundError,
+    OpenBankingRemoteError,
 )
 from myntos.domain.bank.pain001_guards import (
     ActivePayrollRecipient,
@@ -31,8 +35,6 @@ from myntos.domain.bank.pain001_guards import (
 )
 from myntos.domain.bank.payment_models import (
     BankPaymentInstruction,
-    BankPaymentKind,
-    OpenBankingProviderCode,
 )
 from myntos.domain.faktura import kid as kid_module
 from myntos.domain.ledger.bankkonto import validate_bank_account
@@ -59,14 +61,12 @@ from ._common import (
     InitiatePayrollRunResult,
     PaymentLineInput,
     PayrollRecipientInput,
-    _aggregate_payroll_status,
+    PostIoVerify,
+    _safe_quantize_amount,
     logger,
 )
 from ._common import (
     pkg_oslo_now as oslo_now,
-)
-from ._common import (
-    pkg_utc_now as utc_now,
 )
 from ._guards import (
     find_active_payroll_payment as _find_active_payroll_payment,
@@ -76,6 +76,13 @@ from ._guards import (
 )
 from ._guards import (
     raise_payroll_conflict as _raise_payroll_conflict,
+)
+from ._payment_reservation import (
+    cancel_payment_reservation,
+    finalize_payroll_reservation_success,
+    mark_payroll_reservation_unknown,
+    persist_post_http_recovery,
+    reserve_payroll_instruction,
 )
 from .gating import (
     require_payment_fee_agreement,
@@ -121,6 +128,7 @@ async def initiate_payroll(
     user_id: int | None = None,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePayrollResult:
     """Initiate live Norway NOK payroll via ``POST /api/v2/payroll`` (Tests #24-28).
 
@@ -147,17 +155,21 @@ async def initiate_payroll(
 
     if payroll_run_id is not None:
         run = await db.scalar(
-            select(PayrollRun)
-            .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
-            .with_for_update()
+            select(PayrollRun).where(
+                PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id
+            )
         )
         if run is None:
             raise OpenBankingNotFoundError("Fant ikke lønnskjøringen for dette selskapet.")
+        if run.status != PayrollRunStatus.BOKFORT.value:
+            raise OpenBankingConflictError(
+                "Lønnskjøringen må være bokført før utbetaling kan sendes til banken via PSD2."
+            )
 
     domestic: list[PayrollRecipientInput] = []
     international: list[PayrollRecipientInput] = []
     for r in recipients:
-        if r.amount <= ZERO:
+        if _safe_quantize_amount(r.amount) <= ZERO:
             raise InvalidOpenBankingRequestError(f"Lønnsbeløp for {r.name} må være over null.")
         if r.country.strip().upper() == "NO" and r.currency.strip().upper() == "NOK":
             domestic.append(r)
@@ -191,9 +203,11 @@ async def initiate_payroll(
             if existing_intl is not None:
                 _raise_payroll_conflict(existing_intl, is_tax=False)
 
-    # Check available balance against total salary (Test #28).
+    # Release DB before external balance & bank-constraint HTTP calls (Test #28).
+    await release_db_before_io(db)
     warnings: list[str] = []
     available_balance = source_acct.available_balance
+    balance_snapshot: tuple[Decimal | None, Decimal | None, str | None] | None = None
     try:
         bal = await client.get_account_balance(
             consent_id=consent.external_consent_id or "",
@@ -202,13 +216,15 @@ async def initiate_payroll(
         )
         if bal.available_amount is not None:
             available_balance = bal.available_amount
-            source_acct.available_balance = bal.available_amount
-            source_acct.booked_balance = bal.booked_amount
-            source_acct.balance_fetched_at = utc_now()
+            balance_snapshot = (
+                bal.available_amount,
+                bal.booked_amount,
+                bal.available_currency or source_acct.currency,
+            )
     except Exception:
         logger.debug("Pre-payroll balance check skipped for connected account %s", source_acct.id)
 
-    total_nok_domestic = sum((r.amount.quantize(ORE) for r in domestic), ZERO)
+    total_nok_domestic = sum((_safe_quantize_amount(r.amount) for r in domestic), ZERO)
     today = oslo_now(now).date()
 
     # Pre-validate ALL domestic AND international lines before contacting ZTL
@@ -299,6 +315,7 @@ async def initiate_payroll(
                 creditor_post_code=rec.post_code,
                 end_to_end_id=rec.end_to_end_id,
                 payroll_run_id=payroll_run_id,
+                employee_id=rec.employee_id,
             )
             _validate_line_basic(
                 intl_line,
@@ -312,7 +329,6 @@ async def initiate_payroll(
             intl_inputs.append(intl_line)
 
     payroll_row: BankPaymentInstruction | None = None
-    now_ts = utc_now()
 
     if domestic:
         from_block: dict[str, Any] = {
@@ -322,58 +338,113 @@ async def initiate_payroll(
         if company.orgnr:
             from_block["organizationNumber"] = re.sub(r"\s+", "", company.orgnr)
 
-        created_pr = await client.create_payroll(
-            consent_id=consent.external_consent_id or "",
-            psu=psu,
-            payload={
-                "dueDate": due_date.isoformat(),
-                "purposeCode": "SALA",
-                "from": from_block,
-                "transactions": tx_payloads,
-            },
-        )
-        status_by_e2e = {t.end_to_end_id: t for t in created_pr.transactions}
-        for entry in tx_meta:
-            st = status_by_e2e.get(str(entry["endToEndId"]))
-            if st is not None:
-                entry["status"] = st.status
-                entry["statusReason"] = st.status_reason
-
-        overall_status = _aggregate_payroll_status(tx_meta)
-        payroll_row = BankPaymentInstruction(
-            company_id=company.id,
-            provider=OpenBankingProviderCode.ZTL.value,
-            kind=BankPaymentKind.PAYROLL.value,
+        payroll_e2e = f"PAYROLL-{uuid.uuid4().hex[:12].upper()}"
+        # Lock PayrollRun FOR UPDATE, re-verify active duplicate guards, and commit a
+        # durable Initiating reservation BEFORE calling ZTL so zero DB locks are held
+        # across HTTP I/O and dropped responses can never trigger double payrolls.
+        reservation = await reserve_payroll_instruction(
+            db,
+            company=company,
             consent_id=consent.id,
-            connected_account_id=source_acct.id,
-            payroll_run_id=payroll_run_id,
-            external_payment_id=created_pr.payroll_id[:128],
-            end_to_end_id=f"PAYROLL-{uuid.uuid4().hex[:12].upper()}",
-            source_account=src_bban[:34],
-            source_currency="NOK",
-            creditor_name=(
-                domestic[0].name.strip()[:140] if len(domestic) == 1 else f"{len(domestic)} ansatte"
-            ),
-            creditor_account=str(tx_meta[0]["account"])[:34],
-            creditor_country="NO",
-            amount=total_nok_domestic,
-            currency="NOK",
+            source_acct=source_acct,
+            src_bban=src_bban,
             due_date=due_date,
-            remittance_type="payroll",
-            message=timing_note[:255],
-            purpose_code="SALA",
-            status=overall_status,
-            payroll_transactions_json=tx_meta,
-            last_ztl_request_id=created_pr.ztl_request_id,
-            last_status_at=now_ts,
-            created_by_user_id=user_id,
-            created_at=now_ts,
-            updated_at=now_ts,
+            domestic=domestic,
+            tx_meta=tx_meta,
+            total_nok_domestic=total_nok_domestic,
+            timing_note=timing_note,
+            payroll_run_id=payroll_run_id,
+            user_id=user_id,
+            e2e=payroll_e2e,
+            balance_snapshot=balance_snapshot,
+            post_io_verify=post_io_verify,
         )
-        db.add(payroll_row)
-        # Commit immediately once ZTL created the domestic payroll so any failure
-        # in subsequent cross-border or tax transfers cannot lose the bank record.
-        await db.commit()
+        reservation_id = reservation.id
+
+        try:
+            created_pr = await client.create_payroll(
+                consent_id=consent.external_consent_id or "",
+                psu=psu,
+                payload={
+                    "dueDate": due_date.isoformat(),
+                    "purposeCode": "SALA",
+                    "from": from_block,
+                    "transactions": tx_payloads,
+                },
+            )
+        except (InvalidOpenBankingRequestError, OpenBankingConflictError):
+            await run_uninterruptible(
+                cancel_payment_reservation(db, company_id=company.id, reservation_id=reservation_id)
+            )
+            raise
+        except (httpx.HTTPError, OpenBankingRemoteError) as remote_err:
+            is_timeout = isinstance(remote_err, httpx.TimeoutException) or isinstance(
+                remote_err.__cause__, httpx.TimeoutException
+            )
+            await run_uninterruptible(
+                mark_payroll_reservation_unknown(
+                    db,
+                    company_id=company.id,
+                    reservation_id=reservation_id,
+                    remote_err=remote_err,
+                    is_timeout=is_timeout,
+                )
+            )
+            if isinstance(remote_err, OpenBankingRemoteError):
+                raise
+            raise OpenBankingRemoteError(
+                "Fikk ikke kontakt med ZTL Payment under opprettelse av lønnsutbetaling. "
+                "Utbetalingen er lagret med ukjent status; kontroller nettbanken før du "
+                "prøver igjen."
+            ) from remote_err
+        except Exception:
+            await run_uninterruptible(
+                cancel_payment_reservation(db, company_id=company.id, reservation_id=reservation_id)
+            )
+            raise
+        except BaseException as base_err:
+            await run_uninterruptible(
+                mark_payroll_reservation_unknown(
+                    db,
+                    company_id=company.id,
+                    reservation_id=reservation_id,
+                    remote_err=base_err,
+                    is_timeout=False,
+                )
+            )
+            raise
+
+        # Finalize OUTSIDE the pre-acceptance cancel catch: ZTL already accepted
+        # ``created_pr.payroll_id``, so a DB failure or cancellation here must NEVER
+        # delete the row or lose ``created_pr.payroll_id``.
+        payroll_finalized = False
+
+        async def _finalize_payroll() -> BankPaymentInstruction:
+            nonlocal payroll_finalized
+            committed = await finalize_payroll_reservation_success(
+                db,
+                company_id=company.id,
+                reservation_id=reservation_id,
+                created_pr=created_pr,
+                tx_meta=tx_meta,
+            )
+            payroll_finalized = True
+            return committed
+
+        try:
+            payroll_row = await run_uninterruptible(_finalize_payroll())
+        except BaseException:
+            if not payroll_finalized:
+                await run_uninterruptible(
+                    persist_post_http_recovery(
+                        db,
+                        company_id=company.id,
+                        reservation_id=reservation_id,
+                        external_payment_id=created_pr.payroll_id,
+                        ztl_request_id=created_pr.ztl_request_id,
+                    )
+                )
+            raise
 
     intl_rows: list[BankPaymentInstruction] = []
     if intl_inputs:
@@ -387,6 +458,7 @@ async def initiate_payroll(
             user_id=user_id,
             now=now,
             client=client,
+            post_io_verify=post_io_verify,
         )
         intl_rows.extend(intl_res.instructions)
         warnings.extend(w for w in intl_res.warnings if w not in warnings)
@@ -414,7 +486,10 @@ async def initiate_payroll(
             "med to egne BankID-godkjenninger."
         )
 
-    await db.flush()
+    if not db.in_nested_transaction():
+        await db.commit()
+    else:
+        await db.flush()
     return InitiatePayrollResult(
         payroll_instruction=payroll_row,
         international_instructions=tuple(intl_rows),
@@ -439,6 +514,7 @@ async def initiate_payroll_from_run(
     user_id: int | None = None,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePayrollRunResult:
     """Initiate live PSD2 salary payout (and optional 2026 forskuddstrekk) from a payroll run.
 
@@ -457,7 +533,6 @@ async def initiate_payroll_from_run(
         select(PayrollRun)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
         .options(selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee))
-        .with_for_update()
     )
     if run is None:
         raise OpenBankingNotFoundError("Fant ikke lønnskjøringen for dette selskapet.")
@@ -603,6 +678,7 @@ async def initiate_payroll_from_run(
         user_id=user_id,
         now=now,
         client=client,
+        post_io_verify=post_io_verify,
     )
 
     warnings = [*pre_warnings, *(w for w in salary_res.warnings if w not in pre_warnings)]
@@ -652,6 +728,7 @@ async def initiate_payroll_from_run(
             user_id=user_id,
             now=now,
             client=client,
+            post_io_verify=post_io_verify,
         )
         if tax_res.instructions:
             forskuddstrekk_row = tax_res.instructions[0]

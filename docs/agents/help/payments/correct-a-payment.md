@@ -25,7 +25,7 @@ and only a detail is wrong; a payment that should not be there at all is
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The payment's financial year must still be open. A payment in a year that
   has been closed («Årsavslutning») cannot be corrected until an
   administrator reopens the year.

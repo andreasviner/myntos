@@ -152,6 +152,7 @@ async def list_konsern_groups(
         company=context.company,
         user_id=user.id,
         pinned_company_id=context.company.id if context.agent_key is not None else None,
+        session=context.session,
     )
     return [_group_resp(g) for g in groups]
 

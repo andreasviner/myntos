@@ -7,7 +7,9 @@
  * isolation wall and credentials handling stay enforced without editing `api.ts`.
  */
 
-import { json, request, type KiChatMessage } from './api';
+import { json, request, type KiChatMessage, type KiContextUsage } from './api';
+
+export type { KiContextUsage };
 
 // --- Automatic posting of incoming invoices & EHF line coding (#46) ------------
 

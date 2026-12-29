@@ -21,7 +21,7 @@ avstemmingen» on the bank page does not undo it; that only removes the link.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The voucher number, shown on the bank line as «Ført fra denne linjen som
   bilag …».
 

@@ -156,7 +156,8 @@ export interface DocumentEmailLogItem {
   id: number;
   company_id: number;
   document_kind: DocumentEmailKind;
-  document_ref_id: number;
+  document_ref_id: number | null;
+  staged_sales_document_id?: number | null;
   recipient_email: string;
   subject: string;
   status: DocumentEmailStatus;

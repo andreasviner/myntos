@@ -323,6 +323,10 @@ dialog.verd-dialog::backdrop {
   position: relative;
   cursor: pointer;
 }
+.verd-page .verd-csv-trigger:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .verd-page .verd-csv-filename {
   font-size: 0.86rem;
   overflow-wrap: anywhere;

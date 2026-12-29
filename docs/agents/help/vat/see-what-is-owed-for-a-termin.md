@@ -22,7 +22,8 @@ behind it is corrected; the melding is never edited directly.
 
 ## Before they start
 
-- Any role can read the page («Leser» and up).
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can read the page.
 - The company named at the top of the page is the one shown; check it is the
   right one.
 
@@ -47,7 +48,7 @@ behind it is corrected; the melding is never edited directly.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret, og da sendes det ingen mva-melding.» | The company is marked as not VAT-registered | If that is wrong: [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md) |
+| «Selskapet er ikke registrert i Merverdiavgiftsregisteret. …» | The company is marked as not VAT-registered | If that is wrong: [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md), or choose «Omvendt avgiftsplikt» if filing quarterly reverse-charge VAT |
 | «Ingenting å rapportere i terminen. Meldingen skal likevel sendes, med null.» | Nothing with VAT was entered in the termin | The melding must still be sent, with zero |
 | «Meldingen og mva-kontoene 2700 og 2710 er ikke enige: …» | Something was booked to a VAT account without a VAT code | Find that entry before sending: [Find out why the VAT return cannot be sent](https://myntos.no/llms/help/vat/find-out-why-the-vat-return-cannot-be-sent.md) |
 
@@ -58,8 +59,8 @@ behind it is corrected; the melding is never edited directly.
   «Endret etter innsending».
 - An entry counts in the termin of its posting date.
 - Uttak, tap på krav and the other VAT adjustments come in on lines of their
-  own; they are entered on a separate page, linked in the text at the top
-  («på en egen side»).
+  own; they are entered on a separate page, linked as «MVA-justeringer» in the
+  text at the top of `/mva/` (`https://myntos.no/mva-justeringer/`).
 
 ## Related
 

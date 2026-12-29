@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
+from myntos.core.xml_safe import serialize_xml_bytes
 from myntos.domain.ledger.posting import ORE
 from myntos.saft.xlsx_export import col_letters as _col_letters
 from myntos.saft.xlsx_export import sanitize_cell_text
@@ -43,14 +44,8 @@ def _format_decimal(value: Decimal) -> str:
     return "0.00" if text == "-0.00" else text
 
 
-def _xml_bytes(root: ET.Element) -> bytes:
-    payload: bytes = ET.tostring(root, encoding="utf-8")
-    return b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + payload
-
-
 def _styles_xml() -> bytes:
     """Build ``xl/styles.xml`` with Myntos ledger-green headers and clean tabular formats."""
-    ET.register_namespace("", _NS_MAIN)
     ss = ET.Element(f"{{{_NS_MAIN}}}styleSheet")
 
     num_fmts = ET.SubElement(ss, f"{{{_NS_MAIN}}}numFmts", {"count": "1"})
@@ -227,7 +222,7 @@ def _styles_xml() -> bytes:
     )
     ET.SubElement(xf7, f"{{{_NS_MAIN}}}alignment", {"horizontal": "right"})
 
-    return _xml_bytes(ss)
+    return serialize_xml_bytes(ss, default_namespace=_NS_MAIN, xml_declaration=True)
 
 
 def _build_worksheet_xml(
@@ -241,7 +236,6 @@ def _build_worksheet_xml(
     tab_selected: bool = False,
 ) -> bytes:
     """Build one OOXML worksheet with elements in strict ECMA-376 XSD order."""
-    ET.register_namespace("", _NS_MAIN)
     ws = ET.Element(f"{{{_NS_MAIN}}}worksheet")
 
     # 1. sheetViews (frozen header pane)
@@ -338,11 +332,10 @@ def _build_worksheet_xml(
             f1 = ET.SubElement(dv_el, f"{{{_NS_MAIN}}}formula1")
             f1.text = dv.formula1
 
-    return _xml_bytes(ws)
+    return serialize_xml_bytes(ws, default_namespace=_NS_MAIN, xml_declaration=True)
 
 
 def _content_types_xml(sheet_count: int) -> bytes:
-    ET.register_namespace("", _NS_CONTENT_TYPES)
     root = ET.Element(f"{{{_NS_CONTENT_TYPES}}}Types")
     ET.SubElement(
         root,
@@ -386,23 +379,20 @@ def _content_types_xml(sheet_count: int) -> bytes:
                 ),
             },
         )
-    return _xml_bytes(root)
+    return serialize_xml_bytes(root, default_namespace=_NS_CONTENT_TYPES, xml_declaration=True)
 
 
 def _root_rels_xml() -> bytes:
-    ET.register_namespace("", _NS_RELS)
     root = ET.Element(f"{{{_NS_RELS}}}Relationships")
     ET.SubElement(
         root,
         f"{{{_NS_RELS}}}Relationship",
         {"Id": "rId1", "Type": _REL_OFFICE_DOC, "Target": "xl/workbook.xml"},
     )
-    return _xml_bytes(root)
+    return serialize_xml_bytes(root, default_namespace=_NS_RELS, xml_declaration=True)
 
 
 def _workbook_xml(sheet_names: Sequence[str]) -> bytes:
-    ET.register_namespace("", _NS_MAIN)
-    ET.register_namespace("r", _NS_DOC_RELS)
     wb = ET.Element(f"{{{_NS_MAIN}}}workbook")
     sheets_el = ET.SubElement(wb, f"{{{_NS_MAIN}}}sheets")
     for idx, name in enumerate(sheet_names, start=1):
@@ -411,11 +401,15 @@ def _workbook_xml(sheet_names: Sequence[str]) -> bytes:
             f"{{{_NS_MAIN}}}sheet",
             {"name": name, "sheetId": str(idx), f"{{{_NS_DOC_RELS}}}id": f"rId{idx}"},
         )
-    return _xml_bytes(wb)
+    return serialize_xml_bytes(
+        wb,
+        default_namespace=_NS_MAIN,
+        namespaces={"r": _NS_DOC_RELS},
+        xml_declaration=True,
+    )
 
 
 def _workbook_rels_xml(sheet_count: int) -> bytes:
-    ET.register_namespace("", _NS_RELS)
     root = ET.Element(f"{{{_NS_RELS}}}Relationships")
     for idx in range(1, sheet_count + 1):
         ET.SubElement(
@@ -428,4 +422,4 @@ def _workbook_rels_xml(sheet_count: int) -> bytes:
         f"{{{_NS_RELS}}}Relationship",
         {"Id": f"rId{sheet_count + 1}", "Type": _REL_STYLES, "Target": "styles.xml"},
     )
-    return _xml_bytes(root)
+    return serialize_xml_bytes(root, default_namespace=_NS_RELS, xml_declaration=True)

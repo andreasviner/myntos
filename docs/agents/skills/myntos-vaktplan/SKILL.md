@@ -28,9 +28,15 @@ All paths are on `https://api.myntos.no`.
 ## Before you start
 
 - You have an access token and the `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)).
-- Reading weekly rosters, swap requests, and capacity matrices needs `read`.
-- Creating/updating/deleting/publishing shifts, handling swap requests, and
-  saving/deleting resource allocations need `write`.
+- Reading weekly rosters, swap requests, and capacity matrices needs `read`
+  (`ledger:read`, any company role including «Leser»).
+- Creating/updating/deleting/publishing shifts, requesting a shift swap, and
+  saving/deleting resource allocations need `write` (`ledger:write`: «Medlem»,
+  «Regnskapsfører», «Administrator», or «Eier»).
+- **Approving or rejecting a shift swap request**
+  (`POST /api/v1/companies/{company_id}/vaktplan/bytter/{swap_id}/behandle`)
+  requires **`ledger:close`** («Regnskapsfører», «Administrator», or «Eier»)
+  in addition to scope `write`.
 - **Every call that writes may answer 202 `approval_pending`**. Do not retry;
   tell the person it waits under «Godkjenning» ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` on every write call.
@@ -65,6 +71,8 @@ All paths are on `https://api.myntos.no`.
      `POST /api/v1/companies/{company_id}/vaktplan/bytter/{swap_id}/behandle`
      Body: `{"approve": true, "to_employee_id": ...}` (approving atomically
      updates `WorkShift.employee_id` and restores status to `publisert`).
+     Requires `ledger:close` («Regnskapsfører», «Administrator», or «Eier»)
+     and `write` scope.
 
 4. **Plan consultancy project capacity and detect overbooking (> 100 %).**
    - Read capacity matrix: `GET /api/v1/companies/{company_id}/vaktplan/kapasitet`
@@ -83,6 +91,7 @@ All paths are on `https://api.myntos.no`.
 | --- | --- | --- |
 | 202 `approval_pending` | Request waits for human approval | Do not retry; tell the person it waits under «Godkjenning» |
 | 403 `missing_scope` | Key lacks `write` | Tell the person a `write` key is required |
+| 403 `permission_denied` | Role lacks `ledger:write` (e.g. «Leser») or lacks `ledger:close` when approving/rejecting a shift swap (e.g. «Medlem») | Ask «Medlem»+ for shift edits, or «Regnskapsfører», «Administrator», or «Eier» (`ledger:close`) to approve/reject shift swaps |
 | 404 `employee_not_found` | Employee id not in this company | List employees via myntos-lonn |
 | 404 `project_not_found` | Project id not in this company | List projects via myntos-timer |
 | 404 `work_shift_not_found` | Shift id not in this company | Fetch weekly roster first |

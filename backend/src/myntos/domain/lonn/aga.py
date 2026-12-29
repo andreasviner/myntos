@@ -36,6 +36,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.core.holidays import next_norwegian_business_day
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn._decimals import check_payroll_decimal
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 
 VALID_AGA_ZONES: tuple[str, ...] = ("1", "1a", "2", "3", "4", "4a", "5")
@@ -163,28 +164,57 @@ def compute_aga(
     """
     z = validate_aga_zone(zone)
     rule = validate_aga_rule(beregningsregel)
+    basis = check_payroll_decimal(basis)
+    ytd_zone_1a_basis = check_payroll_decimal(ytd_zone_1a_basis)
     low_rate = aga_rate(z, year=year, beregningsregel=rule)
     high_rate = aga_rate("1", year=year, beregningsregel=rule)
 
-    if z == "1a" and rule == "generelleNaeringer" and basis > ZERO:
-        remaining_cap = max(ZERO, ZONE_1A_BASIS_CAP - max(ZERO, ytd_zone_1a_basis))
-        low_basis = min(basis, remaining_cap)
-        high_basis = basis - low_basis
-        amount = quantize_money(low_basis * low_rate + high_basis * high_rate)
-        fribelop_used = quantize_money(low_basis * (high_rate - low_rate))
-        return AgaCalculation(
-            zone=z,
-            beregningsregel=rule,
-            basis=basis,
-            nominal_rate=low_rate,
-            high_rate=high_rate,
-            low_basis=low_basis,
-            high_basis=high_basis,
-            amount=amount,
-            fribelop_used=fribelop_used,
-        )
+    if z == "1a" and rule == "generelleNaeringer":
+        if basis > ZERO:
+            remaining_cap = max(ZERO, ZONE_1A_BASIS_CAP - max(ZERO, ytd_zone_1a_basis))
+            low_basis = min(basis, remaining_cap)
+            high_basis = basis - low_basis
+            amount = quantize_money(low_basis * low_rate + high_basis * high_rate)
+            fribelop_used = quantize_money(low_basis * (high_rate - low_rate))
+            return AgaCalculation(
+                zone=z,
+                beregningsregel=rule,
+                basis=basis,
+                nominal_rate=low_rate,
+                high_rate=high_rate,
+                low_basis=low_basis,
+                high_basis=high_basis,
+                amount=amount,
+                fribelop_used=fribelop_used,
+            )
+        if basis < ZERO and ytd_zone_1a_basis > ZONE_1A_BASIS_CAP:
+            # Reduce the 14.1 % tier above the fribeløp cap first so negative
+            # adjustments credit back the exact rate originally paid.
+            high_tier_used = ytd_zone_1a_basis - ZONE_1A_BASIS_CAP
+            high_reduction = min(-basis, high_tier_used)
+            high_basis = -high_reduction
+            low_basis = basis - high_basis
+            amount = quantize_money(low_basis * low_rate + high_basis * high_rate)
+            fribelop_used = quantize_money(low_basis * (high_rate - low_rate))
+            return AgaCalculation(
+                zone=z,
+                beregningsregel=rule,
+                basis=basis,
+                nominal_rate=low_rate,
+                high_rate=high_rate,
+                low_basis=low_basis,
+                high_basis=high_basis,
+                amount=amount,
+                fribelop_used=fribelop_used,
+            )
 
     amount = quantize_money(basis * low_rate)
+    raw_fribelop = (
+        quantize_money(basis * (high_rate - low_rate))
+        if z == "1a" and rule == "generelleNaeringer"
+        else ZERO
+    )
+    fribelop_used = ZERO if raw_fribelop == ZERO else raw_fribelop
     return AgaCalculation(
         zone=z,
         beregningsregel=rule,
@@ -194,12 +224,14 @@ def compute_aga(
         low_basis=basis,
         high_basis=ZERO,
         amount=amount,
-        fribelop_used=ZERO,
+        fribelop_used=fribelop_used,
     )
 
 
 def forskuddstrekk_due_date(payday: date) -> date:
     """2026 direct payment deadline for forskuddstrekk: next Norwegian business day after payday."""
+    if payday >= date(9999, 12, 31):
+        raise InvalidPayrollDataError("oppgi en gyldig utbetalingsdato (ÅÅÅÅ-MM-DD)")
     return next_norwegian_business_day(payday + timedelta(days=1))
 
 
@@ -215,7 +247,9 @@ def bimonthly_aga_due_date(year: int, month: int) -> date:
     - Nov-Dec (11-12) -> 15 January of year + 1
     Shifted off weekends and Norwegian public holidays.
     """
-    if not 1 <= month <= 12:
+    if isinstance(year, bool) or not 1 <= year <= 9998:
+        raise InvalidPayrollDataError(f"ugyldig inntektsår: {year}")
+    if isinstance(month, bool) or not 1 <= month <= 12:
         raise InvalidPayrollDataError(f"ugyldig måned: {month}")
     if month <= 2:
         raw = date(year, 3, 15)

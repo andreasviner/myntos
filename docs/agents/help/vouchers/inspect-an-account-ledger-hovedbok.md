@@ -18,7 +18,7 @@ When an amount in your profit & loss statement or balance sheet looks unexpected
 
 ## Before they start
 
-- Every role («Leser», «Revisor», «Medlem», «Administrator», and «Eier») can inspect the hovedbok.
+- Any role with access to the books («Leser», «Revisor», «Medlem», «Regnskapsfører», «Administrator», and «Eier») can inspect the hovedbok.
 
 ## Steps
 

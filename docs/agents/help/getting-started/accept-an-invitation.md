@@ -35,8 +35,8 @@ company's books, nothing else of the sender's.
    with the invited address already filled in and the hint «Invitasjonen
    gjelder denne adressen.» (and the name, if the sender wrote one). Keep that
    address, choose a password, and press «Opprett konto». Signing up with
-   Google or Microsoft from there works too, if that provider's address is
-   the invited one. See
+   Google, Microsoft or Apple from there works too, if that provider's address
+   is the invited one. See
    [Create a Myntos account](https://myntos.no/llms/help/getting-started/create-an-account.md).
 3. **Already has an account with that address:** press «Jeg har konto» and
    sign in.
@@ -62,9 +62,12 @@ link, step 4 happens at once.
 
 - **The roles**, as the page writes them:
   - «Ansatt: du kan føre egne timer på timelister.myntos.no og bruke ansatt.myntos.no, uten innsyn i selskapets regnskap eller kollegers lønn»
+  - «Tilbud og ordre: du kan lage og sende tilbud og ordrebekreftelser, administrere kunder og se produktregisteret, uten innsyn i regnskap eller faktura»
+  - «Salg og faktura: du kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud og ordrebekreftelser, samt administrere kunder og produkter, uten innsyn i regnskapet»
   - «Revisor: du kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe»
   - «Leser: du ser regnskapet, inkludert lønn og sykefravær, men kan ikke endre noe»
   - «Medlem: du kan føre bilag og lage fakturaer»
+  - «Regnskapsfører: full regnskapstilgang inkludert kontoplan og årsavslutning, uten å styre selskapsinnstillinger eller medlemmer»
   - «Administrator: du kan også styre selskaper og medlemmer»
   - «Eier: du kan alt, også abonnementet»
 - **One company only.** If the sender has other companies, the person sees

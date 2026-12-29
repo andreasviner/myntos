@@ -40,6 +40,7 @@ from decimal import Decimal
 from types import MappingProxyType
 
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn._decimals import check_payroll_decimal
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 
 FIRMABIL_FUEL_TYPES: frozenset[str] = frozenset({"elbil", "ladbar_hybrid", "diesel", "bensin"})
@@ -201,6 +202,10 @@ def compute_ekom_monthly_value(
     cap = benefit_rates_for_year(year).ekom_monthly_cap
     if requested_monthly is None:
         return cap
+    requested_monthly = check_payroll_decimal(
+        requested_monthly,
+        error_message="oppgi en gyldig skattepliktig verdi per måned i kroner",
+    )
     if requested_monthly < ZERO:
         raise InvalidPayrollDataError("månedlig skattepliktig EKOM-verdi kan ikke være negativ")
     return min(quantize_money(requested_monthly), cap)
@@ -257,7 +262,11 @@ def compute_firmabil_annual_value(
       3 years on 1 January) plus fixed annual drivetrain surcharge (not
       reduced by 75 %). Requires ``car_fuel_type`` (never guessed).
     """
-    if car_list_price <= ZERO:
+    car_list_price = check_payroll_decimal(
+        car_list_price,
+        error_message="oppgi en gyldig listepris for firmabil i kroner",
+    )
+    if car_list_price <= ZERO or quantize_money(car_list_price) <= ZERO:
         raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
     if car_first_reg_year is not None and not 1950 <= car_first_reg_year <= 2100:
         raise InvalidPayrollDataError("ugyldig førstegangsregistreringsår for firmabil")
@@ -323,6 +332,10 @@ def resolve_benefit_monthly_value(
         return compute_ekom_monthly_value(monthly_taxable_value, year=year)
     if benefit_kind == "firmabil":
         if monthly_taxable_value is not None:
+            monthly_taxable_value = check_payroll_decimal(
+                monthly_taxable_value,
+                error_message="oppgi en gyldig skattepliktig verdi per måned i kroner",
+            )
             if monthly_taxable_value < ZERO:
                 raise InvalidPayrollDataError("månedlig skattepliktig verdi kan ikke være negativ")
             return quantize_money(monthly_taxable_value)
@@ -342,7 +355,15 @@ def resolve_benefit_monthly_value(
             car_fuel_type=fuel,
             year=year,
         )
-    if monthly_taxable_value is None or monthly_taxable_value < ZERO:
+    if monthly_taxable_value is None:
+        raise InvalidPayrollDataError(
+            "naturalytelse krever en ikke-negativ månedlig skattepliktig verdi"
+        )
+    monthly_taxable_value = check_payroll_decimal(
+        monthly_taxable_value,
+        error_message="oppgi en gyldig skattepliktig verdi per måned i kroner",
+    )
+    if monthly_taxable_value < ZERO:
         raise InvalidPayrollDataError(
             "naturalytelse krever en ikke-negativ månedlig skattepliktig verdi"
         )
@@ -439,6 +460,15 @@ def resolve_benefit_for_year(
     is kept and ``missing_car_fuel_type=True`` signals callers to warn clearly.
     Explicit manual overrides are preserved.
     """
+    stored_monthly_value = check_payroll_decimal(
+        stored_monthly_value,
+        error_message="oppgi en gyldig skattepliktig verdi per måned i kroner",
+    )
+    if car_list_price is not None:
+        car_list_price = check_payroll_decimal(
+            car_list_price,
+            error_message="oppgi en gyldig listepris for firmabil i kroner",
+        )
     rates = benefit_rates_for_year(year)
     fuel = normalize_car_fuel_type(car_fuel_type)
     if benefit_kind == "firmabil" and car_list_price is not None:
@@ -509,9 +539,21 @@ def compute_deduction_amount(
     deducted_so_far: Decimal,
 ) -> Decimal:
     """Compute one period's garnishment/deduction, capped at remaining debt balance."""
+    gross_salary = check_payroll_decimal(gross_salary)
+    deducted_so_far = check_payroll_decimal(
+        deducted_so_far, error_message="oppgi et gyldig trukket beløp hittil i kroner"
+    )
     if monthly_amount is not None:
+        monthly_amount = check_payroll_decimal(
+            monthly_amount, error_message="oppgi et gyldig månedlig trekkbeløp i kroner"
+        )
         raw = quantize_money(monthly_amount)
     elif percent_of_gross is not None:
+        percent_of_gross = check_payroll_decimal(
+            percent_of_gross,
+            error_message="oppgi en gyldig trekkprosent mellom 0 og 100",
+            max_abs=Decimal("100"),
+        )
         raw = quantize_money(max(ZERO, gross_salary) * percent_of_gross / Decimal("100"))
     else:
         return ZERO
@@ -519,6 +561,9 @@ def compute_deduction_amount(
     if raw <= ZERO:
         return ZERO
     if total_debt_amount is not None:
+        total_debt_amount = check_payroll_decimal(
+            total_debt_amount, error_message="oppgi et gyldig samlet gjeldsbeløp i kroner"
+        )
         remaining = max(ZERO, quantize_money(total_debt_amount - deducted_so_far))
         return min(raw, remaining)
     return raw

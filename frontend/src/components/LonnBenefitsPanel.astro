@@ -48,12 +48,19 @@ import Mascot from './Mascot.astro';
               id="ben-desc"
               maxlength="200"
               placeholder="F.eks. Mobiltelefon og internett (EKOM)"
+              autocomplete="off"
               required
             />
           </label>
           <label class="field" id="ben-car-price-wrap" hidden>
             <span>Listepris som ny (kr)</span>
-            <input type="text" id="ben-car-price" inputmode="decimal" placeholder="550000,00" />
+            <input
+              type="text"
+              id="ben-car-price"
+              inputmode="decimal"
+              placeholder="550000,00"
+              autocomplete="off"
+            />
           </label>
           <label class="field" id="ben-car-year-wrap" hidden>
             <span>Førstegangsregistrert (år)</span>
@@ -71,7 +78,13 @@ import Mascot from './Mascot.astro';
           </label>
           <label class="field">
             <span>Skattepliktig verdi per måned (kr)</span>
-            <input type="text" id="ben-value" inputmode="decimal" placeholder="366,00" />
+            <input
+              type="text"
+              id="ben-value"
+              inputmode="decimal"
+              placeholder="366,00"
+              autocomplete="off"
+            />
             <span class="field-hint" id="ben-value-hint">
               EKOM: 366,00 kr/mnd (4 392 kr/år). Firmabil beregnes automatisk fra listepris og
               drivlinje (fra 2027).
@@ -141,6 +154,7 @@ import Mascot from './Mascot.astro';
               id="ded-creditor"
               maxlength="160"
               placeholder="F.eks. Namsfogden i Oslo"
+              autocomplete="off"
               required
             />
           </label>
@@ -152,23 +166,48 @@ import Mascot from './Mascot.astro';
               inputmode="numeric"
               maxlength="15"
               autocomplete="off"
+              spellcheck="false"
             />
           </label>
           <label class="field">
             <span>KID (valgfritt)</span>
-            <input type="text" id="ded-kid" maxlength="32" autocomplete="off" />
+            <input
+              type="text"
+              id="ded-kid"
+              maxlength="32"
+              autocomplete="off"
+              spellcheck="false"
+            />
           </label>
           <label class="field">
             <span>Fast beløp per måned (kr)</span>
-            <input type="text" id="ded-amount" inputmode="decimal" placeholder="2500,00" />
+            <input
+              type="text"
+              id="ded-amount"
+              inputmode="decimal"
+              placeholder="2500,00"
+              autocomplete="off"
+            />
           </label>
           <label class="field">
             <span>Eller prosent av bruttolønn (%)</span>
-            <input type="text" id="ded-percent" inputmode="decimal" placeholder="10,00" />
+            <input
+              type="text"
+              id="ded-percent"
+              inputmode="decimal"
+              placeholder="10,00"
+              autocomplete="off"
+            />
           </label>
           <label class="field">
             <span>Total gjeld / maksbeløp (kr, valgfritt)</span>
-            <input type="text" id="ded-total-debt" inputmode="decimal" placeholder="15000,00" />
+            <input
+              type="text"
+              id="ded-total-debt"
+              inputmode="decimal"
+              placeholder="15000,00"
+              autocomplete="off"
+            />
             <span class="field-hint">Trekket stopper automatisk når gjelden er nedbetalt.</span>
           </label>
           <label class="field">
@@ -353,20 +392,39 @@ import Mascot from './Mascot.astro';
         </label>
         <label class="field">
           <span>Refusjonsbeløp lønn (kr)</span>
-          <input type="text" id="nav-refund" inputmode="decimal" placeholder="20000,00" required />
+          <input
+            type="text"
+            id="nav-refund"
+            inputmode="decimal"
+            placeholder="20000,00"
+            autocomplete="off"
+            required
+          />
         </label>
         <label class="field">
           <span>Refusjon feriepenger (kr, valgfritt)</span>
-          <input type="text" id="nav-fp-refund" inputmode="decimal" value="0,00" />
+          <input
+            type="text"
+            id="nav-fp-refund"
+            inputmode="decimal"
+            value="0,00"
+            autocomplete="off"
+          />
         </label>
         <label class="field">
           <span>Referanse (valgfritt)</span>
-          <input type="text" id="nav-ref" maxlength="128" placeholder="F.eks. IM-2026-01" />
+          <input
+            type="text"
+            id="nav-ref"
+            maxlength="128"
+            placeholder="F.eks. IM-2026-01"
+            autocomplete="off"
+          />
         </label>
       </div>
       <label class="field nav-note-field">
         <span>Merknad (valgfritt)</span>
-        <input type="text" id="nav-note" maxlength="500" />
+        <input type="text" id="nav-note" maxlength="500" autocomplete="off" />
       </label>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary btn-small" id="nav-save-btn">

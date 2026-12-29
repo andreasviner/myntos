@@ -13,6 +13,9 @@ import { t } from '../i18n';
 import { basisPreview, declarationAmounts, importRowBreakdown, type TypedAmounts } from './customs_basis';
 import { errorMessage, importRowBadge, importRowDetail, type CustomsContext } from './shared';
 
+/** Matches backend `MAX_CUSTOMS_ZIP_TOTAL_BYTES` (20 MiB). */
+const MAX_CUSTOMS_UPLOAD_BYTES = 20 * 1024 * 1024;
+
 function typedAmounts(form: HTMLFormElement): TypedAmounts {
   const data = new FormData(form);
   const field = (name: string): string => String(data.get(name) ?? '');
@@ -33,10 +36,11 @@ function showBasisPreview(form: HTMLFormElement): void {
 async function register(
   context: CustomsContext,
   form: HTMLFormElement,
-  reload: () => Promise<void>,
+  reload: (throwOnError?: boolean) => Promise<void>,
 ): Promise<void> {
-  const statusNode = el('#toll-form-status');
   const submitButton = el<HTMLButtonElement>('#toll-submit');
+  if (!context.mayWrite() || submitButton.disabled) return;
+  const statusNode = el('#toll-form-status');
   setStatus(statusNode, '');
   const amounts = declarationAmounts(typedAmounts(form));
   if (!amounts.ok) {
@@ -60,7 +64,7 @@ async function register(
     el<HTMLInputElement>('#toll-date').value = todayIso();
     showBasisPreview(form);
     await refreshAfterWrite(
-      reload,
+      () => reload(true),
       statusNode,
       `Tolldeklarasjon ${created.declaration_number} registrert (mva ${kroner(created.vat_amount_nok)}).`,
     );
@@ -74,7 +78,15 @@ async function register(
 function importRowItem(row: CustomsImportRow): HTMLLIElement {
   const item = document.createElement('li');
   const label = document.createElement('span');
-  label.textContent = `Rad ${row.row_number}: ${row.declaration_number || '(mangler nr)'}`;
+  label.append(document.createTextNode(`Rad ${row.row_number}: `));
+  const decl = document.createElement('span');
+  if (row.declaration_number) {
+    decl.dataset.noTranslate = 'true';
+    decl.textContent = row.declaration_number;
+  } else {
+    decl.textContent = '(mangler nr)';
+  }
+  label.append(decl);
   item.append(importRowBadge(row), label);
 
   const usable = row.status === 'preview' || row.status === 'imported';
@@ -102,17 +114,32 @@ function importRowItem(row: CustomsImportRow): HTMLLIElement {
 async function runCustomsImport(
   context: CustomsContext,
   dryRun: boolean,
-  reload: () => Promise<void>,
+  reload: (throwOnError?: boolean) => Promise<void>,
 ): Promise<void> {
+  const previewButton = el<HTMLButtonElement>('#toll-import-preview');
+  const importButton = el<HTMLButtonElement>('#toll-import-submit');
+  if (!context.mayWrite() || previewButton.disabled || importButton.disabled) return;
   const fileInput = el<HTMLInputElement>('#toll-import-file');
   const statusNode = el('#toll-import-status');
   const resultBox = el('#toll-import-result');
-  const previewButton = el<HTMLButtonElement>('#toll-import-preview');
-  const importButton = el<HTMLButtonElement>('#toll-import-submit');
   setStatus(statusNode, '');
   const file = fileInput.files?.[0];
   if (!file) {
     setStatus(statusNode, 'Velg en XML-, CSV- eller ZIP-fil først.');
+    return;
+  }
+  if (file.size === 0) {
+    setStatus(statusNode, t('Filen er tom.', 'The file is empty.'));
+    return;
+  }
+  if (file.size > MAX_CUSTOMS_UPLOAD_BYTES) {
+    setStatus(
+      statusNode,
+      t(
+        'Filen er større enn 20 MB og kan ikke lastes opp.',
+        'The file exceeds 20 MB and cannot be uploaded.',
+      ),
+    );
     return;
   }
   previewButton.disabled = true;
@@ -152,7 +179,10 @@ async function runCustomsImport(
 }
 
 /** Wire up both cards. `reload` refreshes the declaration table after a write. */
-export function initCustomsFiles(context: CustomsContext, reload: () => Promise<void>): void {
+export function initCustomsFiles(
+  context: CustomsContext,
+  reload: (throwOnError?: boolean) => Promise<void>,
+): void {
   const form = el<HTMLFormElement>('#toll-form');
   form.addEventListener('input', () => showBasisPreview(form));
   form.addEventListener('submit', (event) => {

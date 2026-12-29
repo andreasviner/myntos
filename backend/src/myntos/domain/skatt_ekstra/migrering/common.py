@@ -86,14 +86,6 @@ class BulkCsvImportResult:
     rows: tuple[CsvRowOutcome, ...]
 
 
-def _pick(row: dict[str, str], *keys: str) -> str:
-    for key in keys:
-        val = row.get(key)
-        if val:
-            return val
-    return ""
-
-
 def _parse_bool(raw: str, *, default: bool = True) -> bool:
     if not raw.strip():
         return default
@@ -106,49 +98,107 @@ def _parse_bool(raw: str, *, default: bool = True) -> bool:
 
 
 def _normalize_sales_tax_code(raw: str, *, vat_registered: bool) -> str:
-    cleaned = raw.strip().replace("%", "").replace(",", ".")
+    """Map an explicit VAT code or rate token to a SAF-T sales tax code.
+
+    Uses exact token matching (never substring matching like ``"25" in text``,
+    which misclassified ``"125%"`` as 25 % code ``"3"``). Maps ambiguous
+    ``"exempt"`` / ``"ingen mva"`` / ``"0"`` strings to the legally safe kap. 3
+    code ``"6"`` (outside the VAT act) when VAT-registered rather than kap. 6
+    zero-rated ``"5"`` (which grants input VAT deduction).
+    """
+    cleaned = raw.strip().replace("%", "").replace(",", ".").strip()
     if not cleaned:
         return "3" if vat_registered else "0"
-    if cleaned in SALES_TAX_OPTIONS_BY_CODE:
+    if cleaned in SALES_TAX_OPTIONS_BY_CODE and (cleaned != "0" or not vat_registered):
         return cleaned
-    lowered = cleaned.lower()
-    if (
-        lowered
-        in {
-            "25",
-            "25.0",
-            "25.00",
-            "0.25",
-            "høy",
-            "hoy",
-            "high",
-            "standard",
-            "output2",
-            "tax on sales",
-        }
-        or "25" in lowered
-    ):
+    lowered = " ".join(cleaned.lower().split())
+    if lowered in {
+        "25",
+        "25.0",
+        "25.00",
+        "0.25",
+        "25 (mva)",
+        "25 mva",
+        "25 (vat)",
+        "25 vat",
+        "mva 25",
+        "vat 25",
+        "høy",
+        "hoy",
+        "høy sats",
+        "hoy sats",
+        "high",
+        "standard",
+        "output2",
+        "tax on sales",
+    }:
         return "3"
-    if lowered in {"15", "15.0", "15.00", "0.15", "middels", "mat"} or "15" in lowered:
+    if lowered in {
+        "15",
+        "15.0",
+        "15.00",
+        "0.15",
+        "15 (mva)",
+        "15 mva",
+        "15 (vat)",
+        "15 vat",
+        "mva 15",
+        "vat 15",
+        "middels",
+        "middels sats",
+        "mat",
+        "naring",
+        "næring",
+    }:
         return "31"
-    if lowered in {"12", "12.0", "12.00", "0.12", "lav", "low"} or "12" in lowered:
+    if lowered in {
+        "12",
+        "12.0",
+        "12.00",
+        "0.12",
+        "12 (mva)",
+        "12 mva",
+        "12 (vat)",
+        "12 vat",
+        "mva 12",
+        "vat 12",
+        "lav",
+        "lav sats",
+        "low",
+    }:
         return "33"
+    if lowered in {"11.11", "0.1111", "11.11 (mva)", "11.11 mva"}:
+        return "32"
+    if lowered in {
+        "fritatt",
+        "mva-fritatt",
+        "mva fritatt",
+        "avgiftsfri",
+        "zero rated",
+        "zero-rated",
+        "nullsats",
+    }:
+        return "5" if vat_registered else "0"
     if lowered in {
         "0",
         "0.0",
         "0.00",
+        "0 (mva)",
+        "0 mva",
+        "0 (ingen mva)",
         "ingen",
         "ingen mva",
-        "fritatt",
-        "avgiftsfri",
-        "zero rated",
+        "unntatt",
+        "unntatt mva",
+        "utenfor",
+        "utenfor mva",
         "zero",
         "exempt",
         "tax exempt",
         "none",
         "no vat",
     }:
-        return "5" if vat_registered else "0"
+        return "6" if vat_registered else "0"
     return cleaned
 
 

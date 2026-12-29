@@ -23,8 +23,9 @@ register folds them into one line so one payment does not look like three.
 
 ## Before they start
 
-Anyone with access to the company can read the register, whatever their
-role. It is the register of the company named at the top right of the screen.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can read the register. It is the
+register of the company named at the top right of the screen.
 
 ## Steps
 
@@ -39,8 +40,9 @@ role. It is the register of the company named at the top right of the screen.
    - «Beløp»: the amount, VAT included, coloured for money in and money out.
    - «Bilagsfil»: the attached files, or «Legg ved bilag» when there are none.
 3. Click «Vis info» at the end of a line for the rest: «Motpart», «Type»,
-   «Konto», «Netto», «Mva», «Mva-kode», «Betalt via» («Bankkonto» or
-   «Kontant»), «Ført av», and the list of files. «Skjul info» closes it.
+   «Konto», «Netto», «Mva», «Mva-kode», «Betalt via» («Bankkonto»,
+   «Kredittkort» or «Kontant»), «Ført av», and the list of files. «Skjul info»
+   closes it.
    A payment split into lines (a settlement, a payout less fees) says «Type:
    Sammensatt bilag, 4 linjer», and under «Linjer» lists each line with its
    account, VAT code and amount, + for money in and − for money out:

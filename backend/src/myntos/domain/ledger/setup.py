@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import ext
@@ -42,11 +42,15 @@ from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.i18n import is_english
 from myntos.domain.altinn.models import CompanySystemUser
-from myntos.domain.bank.payment_models import BankConsent, BankConsentStatus, BankOnboarding
+from myntos.domain.bank.payment_models import (
+    BankConnectedAccount,
+    BankConsent,
+    BankConsentStatus,
+    BankOnboarding,
+)
 from myntos.domain.bank.service import direct_bank_names_by_company
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership
-from myntos.domain.ledger.company_submodels import INVOICE_ELIGIBLE_BANK_ACCOUNT_KINDS
 from myntos.domain.ledger.models import Company
 from myntos.domain.peppol.models import PeppolRegistration
 from myntos.integrations import open_banking
@@ -178,6 +182,7 @@ def _localize_plan_label(label: str | None, *, en: bool) -> str | None:
 def _evaluate_bank_integration_step(
     *,
     consents: Sequence[BankConsent],
+    connected_accounts: Sequence[BankConnectedAccount] | None = None,
     latest_onboarding: BankOnboarding | None,
     paid_plan_label: str | None,
     can_complete: bool,
@@ -201,7 +206,9 @@ def _evaluate_bank_integration_step(
         )
         title = "Bankintegrasjon"
 
-    evaluated = open_banking.evaluate_company_consents(consents, now=now)
+    evaluated = open_banking.evaluate_company_consents(
+        consents, connected_accounts=connected_accounts, now=now
+    )
     active_consents = [
         (c, h) for c, h in evaluated if h.effective_status in _ACTIVE_CONSENT_STATUSES
     ]
@@ -396,10 +403,7 @@ async def get_company_setup_status(
 
     steps: list[CompanySetupStep] = []
 
-    has_bank_account = any(
-        getattr(acct, "account_kind", "norsk_bank") in INVOICE_ELIGIBLE_BANK_ACCOUNT_KINDS
-        for acct in company.bank_accounts
-    )
+    has_bank_account = any(acct.is_invoice_eligible for acct in company.bank_accounts)
     steps.append(
         CompanySetupStep(
             code=SetupStepCode.BANKKONTO,
@@ -631,6 +635,16 @@ async def get_company_setup_status(
                     .order_by(BankConsent.id.desc())
                 )
             )
+            connected_accounts: list[BankConnectedAccount] = []
+            if consents:
+                connected_accounts = list(
+                    await db.scalars(
+                        select(BankConnectedAccount).where(
+                            BankConnectedAccount.company_id == company.id,
+                            BankConnectedAccount.consent_id.in_([c.id for c in consents]),
+                        )
+                    )
+                )
             latest_onboarding = await db.scalar(
                 select(BankOnboarding)
                 .where(BankOnboarding.company_id == company.id)
@@ -639,6 +653,7 @@ async def get_company_setup_status(
             )
             bank_step = _evaluate_bank_integration_step(
                 consents=consents,
+                connected_accounts=connected_accounts,
                 latest_onboarding=latest_onboarding,
                 paid_plan_label=localized_plan_label,
                 can_complete=can_manage,
@@ -810,7 +825,7 @@ async def pending_setup_steps_by_company(
             select(CompanySystemUser.company_id)
             .where(
                 CompanySystemUser.company_id.in_(business_ids),
-                CompanySystemUser.status == "accepted",
+                func.lower(CompanySystemUser.status) == "accepted",
             )
             .distinct()
         )
@@ -840,7 +855,7 @@ async def pending_setup_steps_by_company(
 
     for company in eligible:
         pending: list[str] = []
-        if len(company.bank_accounts) == 0:
+        if not any(acct.is_invoice_eligible for acct in company.bank_accounts):
             pending.append(SetupStepCode.BANKKONTO.value)
         if not _has_complete_address(company):
             pending.append(SetupStepCode.ADRESSE.value)

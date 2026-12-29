@@ -8,11 +8,12 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import Select, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.brand import brand_name
-from myntos.domain.ledger import cashflow, dimensions, kontoplan, posting, vatstatus
+from myntos.domain.ledger import cashflow, dimensions, kontoplan, landbruk, posting, vatstatus
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     ADVANCE_TAX_ACCOUNT,
@@ -63,18 +64,18 @@ from myntos.domain.ledger.models import (
     TransactionLine,
     TransactionLineAnalysis,
 )
+from myntos.domain.mva.codes import CodeKind, kind_of
 
-from ._common import ZERO, PaymentMethod
+from ._common import _MAX_PG_INT32, ZERO, PaymentMethod
 
 # --- Recording a payment --------------------------------------------------------
 
 
 async def _cash_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == CASH_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == CASH_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         # A company created before the register existed, or one built by hand.
         journal = Journal(
@@ -83,18 +84,23 @@ async def _cash_journal(db: AsyncSession, company: Company) -> Journal:
             description=CASH_JOURNAL_DESCRIPTION,
             journal_type=CASH_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
 async def purchase_journal(db: AsyncSession, company: Company) -> Journal:
     """The company's purchase journal (KJOP) for supplier invoices, created on demand."""
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == PURCHASE_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == PURCHASE_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -102,8 +108,14 @@ async def purchase_journal(db: AsyncSession, company: Company) -> Journal:
             description=PURCHASE_JOURNAL_DESCRIPTION,
             journal_type=PURCHASE_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -113,6 +125,9 @@ async def _accounts_by_number(db: AsyncSession, company: Company) -> dict[str, A
 
 
 async def _resolve_tax_code(db: AsyncSession, company: Company, code: str) -> TaxCode:
+    if "\x00" in code:
+        safe_code = code.replace("\x00", "")
+        raise UnknownTaxCodeError(f"mva-koden {safe_code!r} finnes ikke for dette selskapet")
     tax_code = await db.scalar(
         select(TaxCode)
         .where(TaxCode.company_id == company.id, TaxCode.code == code)
@@ -134,22 +149,32 @@ async def _next_voucher_number(db: AsyncSession, journal_id: int, year: int) -> 
     """
     # Serialize concurrent postings into the same journal by locking the parent
     # Journal row before computing the next sequential voucher number (C2).
+    # Scope strictly by (journal_id, transaction_id prefix), matching the
+    # unique constraint ``uq_gl_transaction_journal_id``, so a voucher whose
+    # financial_year differs from its transaction_id prefix can never cause a
+    # duplicate-number collision.
     await db.execute(select(Journal.id).where(Journal.id == journal_id).with_for_update())
     prefix = f"{year}-"
     existing_ids = await db.scalars(
         select(Transaction.transaction_id).where(
             Transaction.journal_id == journal_id,
-            Transaction.financial_year == year,
             Transaction.transaction_id.like(f"{prefix}%"),
         )
     )
     highest_num = 0
     for tx_id in existing_ids:
         suffix = str(tx_id)[len(prefix) :]
-        if suffix.isdigit():
+        if suffix.isascii() and suffix.isdigit():
             val = int(suffix)
             highest_num = max(highest_num, val)
     return f"{year}-{highest_num + 1:04d}"
+
+
+def _require_account(accounts: dict[str, Account], number: str) -> Account:
+    account = accounts.get(number)
+    if account is None:
+        raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+    return account
 
 
 def _basis_account(
@@ -172,18 +197,21 @@ def _basis_account(
     if default is None:
         raise ChartIncompleteError(f"kontoplanen mangler konto {catalogue_number}")
     account = default
-    if chosen is not None and chosen != catalogue_number:
-        picked = accounts.get(chosen)
+    cleaned_chosen = (chosen or "").strip() or None
+    if cleaned_chosen is not None and cleaned_chosen != catalogue_number:
+        picked = accounts.get(cleaned_chosen)
         if picked is None:
-            raise AccountNotFoundError(f"kontoplanen har ingen konto {chosen}")
+            safe_chosen = cleaned_chosen.replace("\x00", "")
+            raise AccountNotFoundError(f"kontoplanen har ingen konto {safe_chosen}")
         if picked.account_number in kontoplan.LOCKED_ACCOUNTS:
             raise InvalidAccountNumberError(
-                f"konto {chosen} brukes av {brand_name()} selv og kan ikke velges for en betaling"
+                f"konto {cleaned_chosen} brukes av {brand_name()} selv og kan ikke velges for en "
+                "betaling"
             )
         if picked.account_type is not default.account_type:
             raise InvalidAccountNumberError(
-                f"konto {chosen} er en {picked.account_type.value}skonto, og typen du valgte "
-                f"føres på en {default.account_type.value}skonto"
+                f"konto {cleaned_chosen} er en {picked.account_type.value}skonto, og typen du "
+                f"valgte føres på en {default.account_type.value}skonto"
             )
         account = picked
     if not account.is_active:
@@ -196,10 +224,14 @@ def _basis_account(
 
 def _check_gross(amount: Decimal) -> Decimal:
     if not isinstance(amount, Decimal):  # pragma: no cover - pydantic coerces first
-        raise InvalidAmountError("beløpet må være et desimaltall")
+        raise InvalidAmountError("beløpet må være et gyldig tall")
+    if not amount.is_finite():
+        raise InvalidAmountError("beløpet må være et gyldig tall")
     exponent = amount.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidAmountError("beløpet kan ikke ha brøkdeler av et øre")
+    if abs(amount.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+        raise InvalidAmountError("beløpet er for stort")
     if amount <= ZERO:
         raise InvalidAmountError("beløpet må være større enn null")
     return amount
@@ -241,11 +273,21 @@ def resolve_explicit_vat(
     ``taxable_net == gross``, ``vat_free == 0`` for reverse-charge and
     vat-only codes).
     """
+    gross = _check_gross(gross)
+    if (
+        not isinstance(rate, Decimal)
+        or not rate.is_finite()
+        or rate < ZERO
+        or abs(rate.adjusted()) > posting.MAX_DECIMAL_EXPONENT
+    ):
+        raise InvalidAmountError("sats er for stort")
     if not isinstance(vat_amount, Decimal) or not vat_amount.is_finite():
         raise InvalidAmountError("mva-beløpet må være et gyldig desimaltall")
     exponent = vat_amount.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidAmountError("mva-beløpet kan ikke ha brøkdeler av et øre")
+    if abs(vat_amount.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+        raise InvalidAmountError("beløpet er for stort")
     if vat_amount < ZERO:
         raise InvalidAmountError("mva-beløpet kan ikke være negativt")
     vat = posting.quantize_money(vat_amount)
@@ -293,7 +335,13 @@ def resolve_explicit_vat(
     if full_vat <= vat <= full_vat + Decimal("0.02"):
         return gross - vat, vat, ZERO
 
-    taxable_net = posting.quantize_money(vat / rate)
+    raw_taxable_net = vat / rate
+    if (
+        not raw_taxable_net.is_finite()
+        or abs(raw_taxable_net.adjusted()) > posting.MAX_DECIMAL_EXPONENT
+    ):
+        raise InvalidAmountError("beløpet er for stort")
+    taxable_net = posting.quantize_money(raw_taxable_net)
     if taxable_net <= ZERO:
         return gross - vat, vat, ZERO
     if vat < full_vat and taxable_net + vat >= gross:
@@ -351,8 +399,9 @@ async def _accounts_for(
             accounts[on_demand_account] = await kontoplan.ensure_seeded_account(
                 db, company=company, number=on_demand_account
             )
+    farm_enabled = landbruk.is_enabled(company)
     for entry_type, chosen in wanted:
-        if entry_type.segment is None:
+        if entry_type.segment is None and not farm_enabled:
             continue
         for number in (entry_type.account_number, chosen):
             if number is None or number in accounts or number not in LANDBRUK_ACCOUNTS_BY_NUMBER:
@@ -423,6 +472,7 @@ async def _trade(
     party: Party | None,
     accounts: dict[str, Account],
     vat_amount: Decimal | None = None,
+    unallocated_consumed: dict[str, Decimal] | None = None,
 ) -> _Trade:
     """The basis and VAT lines for one category, as both kinds of entry book them.
 
@@ -463,6 +513,12 @@ async def _trade(
                 "oppgjør mot kundefordringer (1500) eller leverandørgjeld (2400) føres alltid "
                 "uten mva (kode 0), fordi mva allerede er ført på fakturaen"
             )
+    elif entry_type.account_number == INPUT_VAT_ACCOUNT:
+        cleaned_chosen = (account_number or "").strip() or None
+        if cleaned_chosen is not None and cleaned_chosen != entry_type.account_number:
+            raise InvalidAccountNumberError(
+                f"«{entry_type.label}» føres alltid på konto {entry_type.account_number}"
+            )
     basis_account = _basis_account(accounts, entry_type.account_number, account_number)
     if cashflow.is_subledger_settlement(entry_type):
         if party is None:
@@ -472,7 +528,12 @@ async def _trade(
                 account_id=basis_account.id,
                 account_number=basis_account.account_number,
             )
-            if unallocated < gross:
+            consumed = (
+                unallocated_consumed.get(basis_account.account_number, ZERO)
+                if unallocated_consumed is not None
+                else ZERO
+            )
+            if unallocated - consumed < gross:
                 if basis_account.account_number == RECEIVABLES_ACCOUNT:
                     raise InvalidAccountNumberError(
                         "konto 1500 (Kundefordringer) krever at du velger kunde, eller "
@@ -482,6 +543,8 @@ async def _trade(
                     "konto 2400 (Leverandørgjeld) krever at du velger leverandør, eller "
                     "avstemmer banklinjen mot en åpen leverandørfaktura"
                 )
+            if unallocated_consumed is not None:
+                unallocated_consumed[basis_account.account_number] = consumed + gross
         elif party.balance_account_id != basis_account.id:
             if basis_account.account_number == RECEIVABLES_ACCOUNT:
                 raise InvalidAccountNumberError(
@@ -494,9 +557,27 @@ async def _trade(
             )
     tax = await _resolve_tax_code(db, company, code)
     rate = posting.rate_on(tax, occurred_on)
-    seed = TAX_CODES_BY_CODE.get(code)
+    seed = TAX_CODES_BY_CODE.get(code) or TAX_CODES_BY_CODE.get(tax.standard_tax_code)
     reverse_charge = seed is not None and seed.reverse_charge
     vat_only = seed is not None and seed.vat_only
+    if entry_type.account_number == INPUT_VAT_ACCOUNT and not vat_only:
+        raise TaxCodeNotAllowedError(
+            "mva betalt ved innførsel (tollpass) føres alltid med mva-kode 14 (25 %) "
+            "eller 15 (15 %)"
+        )
+    # Match VAT-code side to the trade's side (books_as): otherwise GL posts
+    # onto 2700/2710 using books_as while MVA-melding aggregates by CodeKind,
+    # permanently breaking 2700/2710 reconciliation and inverting reverse charge.
+    code_kind = kind_of(tax.standard_tax_code) or kind_of(code)
+    if code_kind is not None:
+        if entry_type.books_as is CashFlowDirection.INN and code_kind is not CodeKind.UTGAAENDE:
+            raise TaxCodeNotAllowedError(
+                f"mva-kode {code} gjelder kjøp, ikke salg (bruk f.eks. 3, 31, 33, 6 eller 0)"
+            )
+        if entry_type.books_as is CashFlowDirection.UT and code_kind is CodeKind.UTGAAENDE:
+            raise TaxCodeNotAllowedError(
+                f"mva-kode {code} gjelder salg, ikke kjøp (bruk f.eks. 1, 11, 13 eller 0)"
+            )
     vat_free = ZERO
     if vat_amount is not None:
         net, vat, vat_free = resolve_explicit_vat(
@@ -530,17 +611,18 @@ async def _trade(
             # reading.
             net, vat = gross, ZERO
 
+    clean_description = description.replace("\x00", "").strip()[:255]
     is_incoming = entry_type.direction is CashFlowDirection.INN
     basis_line = TransactionLine(
         # Whatever the category says, a vat-only code lands on 2710: picking 14
         # under "Varekjøp" means the bill was the border VAT, and booking it to
         # 4000 would make a deductible tax a cost.
-        account=accounts[INPUT_VAT_ACCOUNT] if vat_only else basis_account,
+        account=_require_account(accounts, INPUT_VAT_ACCOUNT) if vat_only else basis_account,
         # On the basis line, like the tax information: SAF-T puts
         # CustomerID/SupplierID on the line describing the trade, not on the
         # one describing the money movement.
         party=party,
-        description=description,
+        description=clean_description,
         debit=ZERO if is_incoming else net,
         credit=net if is_incoming else ZERO,
         # What this line was booked as, so a composite entry reads back line
@@ -549,7 +631,13 @@ async def _trade(
     )
     # On the basis line, never on the VAT line (see posting.set_tax_information).
     # The one exception is a vat-only code, where the two are the same line.
-    basis = posting.quantize_money(gross / rate) if vat_only and rate > ZERO else net
+    if vat_only and rate > ZERO:
+        raw_basis = gross / rate
+        if not raw_basis.is_finite() or abs(raw_basis.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+            raise InvalidAmountError("beløpet er for stort")
+        basis = posting.quantize_money(raw_basis)
+    else:
+        basis = net
     posting.set_tax_information(basis_line, tax_code=tax, rate=rate, basis=basis, amount=vat)
     lines = [basis_line]
 
@@ -573,7 +661,7 @@ async def _trade(
         undone = entry_type.is_refund and is_incoming
         lines.append(
             TransactionLine(
-                account=accounts[OUTPUT_VAT_ACCOUNT],
+                account=_require_account(accounts, OUTPUT_VAT_ACCOUNT),
                 description=f"Beregnet mva ved innførsel, kode {code}",
                 debit=vat if undone else ZERO,
                 credit=ZERO if undone else vat,
@@ -582,7 +670,7 @@ async def _trade(
         if seed is not None and seed.deductible:
             lines.append(
                 TransactionLine(
-                    account=accounts[INPUT_VAT_ACCOUNT],
+                    account=_require_account(accounts, INPUT_VAT_ACCOUNT),
                     description=f"Fradrag innførselsmva, kode {code}",
                     debit=ZERO if undone else vat,
                     credit=vat if undone else ZERO,
@@ -616,7 +704,9 @@ async def _trade(
         owed_on_a_sale = entry_type.books_as is CashFlowDirection.INN
         lines.append(
             TransactionLine(
-                account=accounts[OUTPUT_VAT_ACCOUNT if owed_on_a_sale else INPUT_VAT_ACCOUNT],
+                account=_require_account(
+                    accounts, OUTPUT_VAT_ACCOUNT if owed_on_a_sale else INPUT_VAT_ACCOUNT
+                ),
                 description=f"Mva {code}",
                 debit=ZERO if is_incoming else vat,
                 credit=vat if is_incoming else ZERO,
@@ -640,7 +730,7 @@ async def _trade(
         no_vat_line = TransactionLine(
             account=basis_account,
             party=party,
-            description=f"{description} {free_suffix}"[:255],
+            description=f"{clean_description} {free_suffix}"[:255],
             debit=ZERO if free_on_credit else abs_free,
             credit=abs_free if free_on_credit else ZERO,
             entry_type=entry_type.code,
@@ -677,6 +767,8 @@ def _allocate(trade: _Trade, values: Sequence[DimensionValue]) -> None:
 
 async def get_voucher(db: AsyncSession, *, company: Company, voucher_pk: int) -> Transaction:
     """One voucher belonging to ``company``, with its lines and accounts loaded."""
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise VoucherNotFoundError("finner ikke bilaget")
     transaction = await db.scalar(
         _voucher_query().where(Transaction.id == voucher_pk, Journal.company_id == company.id)
     )

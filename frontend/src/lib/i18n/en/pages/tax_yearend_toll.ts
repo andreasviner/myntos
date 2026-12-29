@@ -54,6 +54,15 @@ export const TOLL_EXACT: TranslationDict = {
   'Åpne manuelt bilag': 'Open manual journal entry',
   'Åpne Periodelås': 'Open Period lock',
 
+  // Proportional VAT (mval. § 8-2) supplier selection for account 2400
+  'Hvem skal ha betalt på konto 2400?': 'Who is owed on account 2400?',
+  'Leverandørgjeld på konto 2400 må knyttes til en leverandør slik at hovedboken og leverandørreskontroen stemmer overens. Velg leverandør, opprett en ny, eller bruk konto 2990 inntil du vet hvem det er.':
+    'Accounts payable on account 2400 must be linked to a supplier so the general ledger and the supplier ledger agree. Choose a supplier, add a new one, or use account 2990 until you know who is owed.',
+  'Velg leverandør': 'Select supplier',
+  'Bruk konto 2990 inntil videre': 'Use account 2990 for now',
+  'Velger du konto 2990 (Annen kortsiktig gjeld), unngår du at konto 2400 og leverandørreskontroen kommer i utakt frem til du vet hvem som skal ha betalt.':
+    'If you choose account 2990 (Other short-term liabilities), account 2400 and the supplier ledger stay in sync until you know who is owed.',
+
   // Rows in a file or an overview from Altinn
   'Omberegning (hoppet over)': 'Correction (skipped)',
   'Hoppet over': 'Skipped',

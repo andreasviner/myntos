@@ -1,19 +1,21 @@
 import {
   bookSmartBankLines,
-  reconcileInternalTransfer,
   reconcileInternalTransfersBatch,
   triageBankLinesWithKi,
-  type BankLine,
-  type BankLineKiProposal,
 } from '../api';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kontonummer, kroner } from '../format';
-import { t, translateText } from '../i18n';
-import { mayWrite, message, node, signedFromDecimal, type BankPageContext } from './state';
+import { isKiAvailable } from '../features';
+import { t } from '../i18n';
 import {
-  compactBankAccountLabel,
+  isLineMatched,
+  mayWrite,
+  message,
+  node,
+  signedFromDecimal,
+  type BankPageContext,
+} from './state';
+import {
   formatOreAsDecimal,
-  shortTransferAccountName,
   summarizeSelectedSmartLines,
   summarizeTriageLines,
   transferPairKey,
@@ -21,236 +23,15 @@ import {
 } from './triage_logic';
 import { buildSmartReviewDrawer, buildTransferReviewDrawer } from './triage_review';
 
+export {
+  bankAccountPill,
+  internalTransferRow,
+  kiProposalRow,
+  refundHintRow,
+  smartSuggestionRow,
+} from './triage_rows';
+
 const MAX_KI_TRIAGE_BATCH = 25;
-
-/** Subtle bank-account badge on a row when the company holds 2+ bank accounts. */
-export function bankAccountPill(ctx: BankPageContext, line: BankLine): HTMLSpanElement | null {
-  const accounts = ctx.company?.bank_accounts ?? [];
-  if (accounts.length <= 1) return null;
-  const acct = accounts.find((item) => item.id === line.bank_account_id);
-  if (!acct) return null;
-  const pill = node('span', compactBankAccountLabel(acct), 'bank-acct-pill');
-  const gl = acct.ledger_account_number || '1920';
-  pill.title = `${kontonummer(acct.account)} · ${t(`konto ${gl}`, `account ${gl}`)}`;
-  return pill;
-}
-
-/** Inline card for a detected internal transfer pair between two own bank accounts. */
-export function internalTransferRow(ctx: BankPageContext, line: BankLine): HTMLElement | null {
-  const transfer = line.internal_transfer_suggestion ?? null;
-  if (transfer === null) return null;
-  const box = node('div', undefined, 'transfer-proposal');
-  const info = node('div', undefined, 'suggestion-body');
-
-  const fromName = shortTransferAccountName(transfer.from_account_label, transfer.from_account);
-  const toName = shortTransferAccountName(transfer.to_account_label, transfer.to_account);
-  const head = node('div', undefined, 'proposal-head');
-  head.append(
-    node('span', t('Intern overføring', 'Internal transfer'), 'transfer-badge'),
-    node(
-      'strong',
-      t(`${fromName} til ${toName}`, `${fromName} to ${toName}`),
-    ),
-  );
-
-  const metaParts: string[] = [];
-  if (transfer.same_ledger_account) {
-    metaParts.push(
-      t(
-        `Begge på konto ${transfer.from_ledger_account} · ingen endring i hovedboken`,
-        `Both on account ${transfer.from_ledger_account} · no general ledger entry needed`,
-      ),
-    );
-  } else {
-    metaParts.push(
-      t(
-        `Føres fra ${transfer.from_ledger_account} til ${transfer.to_ledger_account} uten mva`,
-        `Posts from ${transfer.from_ledger_account} to ${transfer.to_ledger_account} without VAT`,
-      ),
-    );
-  }
-  const counterpartSign = line.direction === 'ut' ? '+' : '−';
-  metaParts.push(
-    t(
-      `Matcher ${counterpartSign}${kroner(transfer.amount)} (${isoDate(transfer.paired_booking_date)})`,
-      `Matches ${counterpartSign}${kroner(transfer.amount)} (${isoDate(transfer.paired_booking_date)})`,
-    ),
-  );
-  info.append(head, node('div', metaParts.join(' · '), 'muted suggestion-reasons'));
-  box.append(info);
-
-  if (mayWrite(ctx)) {
-    const btn = node(
-      'button',
-      t('Avstem overføring', 'Reconcile transfer'),
-      'btn btn-primary btn-tiny',
-    );
-    btn.type = 'button';
-    btn.addEventListener('click', () => {
-      btn.disabled = true;
-      btn.textContent = t('Avstemmer …', 'Reconciling …');
-      setStatus(ctx.linesStatus, '');
-      reconcileInternalTransfer(ctx.company.id, {
-        from_line_id: transfer.from_line_id,
-        to_line_id: transfer.to_line_id,
-      })
-        .then(async (res) => {
-          setStatus(
-            ctx.linesStatus,
-            res.voucher_no
-              ? t(
-                  `Avstemte intern overføring som bilag ${res.voucher_no} (2 linjer).`,
-                  `Reconciled internal transfer as voucher ${res.voucher_no} (2 lines).`,
-                )
-              : t(
-                  'Avstemte intern overføring mellom egne kontoer (2 linjer).',
-                  'Reconciled internal transfer between own accounts (2 lines).',
-                ),
-            'ok',
-          );
-          await ctx.actions.refreshLines();
-        })
-        .catch((error: unknown) => {
-          btn.disabled = false;
-          btn.textContent = t('Avstem overføring', 'Reconcile transfer');
-          setStatus(
-            ctx.linesStatus,
-            message(
-              error,
-              t('Vi fikk ikke avstemt overføringen.', 'Could not reconcile the transfer.'),
-            ),
-          );
-        });
-    });
-    box.append(btn);
-  }
-
-  return box;
-}
-
-/** Inline card for a built-in deterministic bank fee or bank interest suggestion. */
-export function smartSuggestionRow(ctx: BankPageContext, line: BankLine): HTMLElement | null {
-  const smart = line.smart_suggestion ?? null;
-  if (smart === null) return null;
-  const box = node('div', undefined, 'smart-proposal');
-  const info = node('div', undefined, 'suggestion-body');
-
-  const badgeText =
-    smart.kind === 'bankgebyr'
-      ? t('Bankgebyr', 'Bank fee')
-      : smart.kind === 'renteinntekt'
-        ? t('Renteinntekt', 'Interest income')
-        : t('Rentekostnad', 'Interest expense');
-  const head = node('div', undefined, 'proposal-head');
-  head.append(
-    node('span', badgeText, 'smart-badge'),
-    node('strong', translateText(smart.type_label)),
-    document.createTextNode(
-      ` · ${t(`mva-kode ${smart.tax_code}`, `VAT code ${smart.tax_code}`)}`,
-    ),
-  );
-  info.append(head, node('div', translateText(smart.reason), 'muted suggestion-reasons'));
-  box.append(info);
-
-  if (mayWrite(ctx)) {
-    const btn = node('button', t('Bokfør', 'Post'), 'btn btn-primary btn-tiny');
-    btn.type = 'button';
-    btn.addEventListener('click', () => {
-      btn.disabled = true;
-      btn.textContent = t('Bokfører …', 'Posting …');
-      setStatus(ctx.linesStatus, '');
-      bookSmartBankLines(ctx.company.id, [line.id], false)
-        .then(async () => {
-          setStatus(
-            ctx.linesStatus,
-            t('Bokførte og avstemte banklinjen.', 'Posted and reconciled the bank line.'),
-            'ok',
-          );
-          await ctx.actions.refreshLines();
-        })
-        .catch((error: unknown) => {
-          btn.disabled = false;
-          btn.textContent = t('Bokfør', 'Post');
-          setStatus(
-            ctx.linesStatus,
-            message(error, t('Vi fikk ikke bokført banklinjen.', 'Could not post the bank line.')),
-          );
-        });
-    });
-    box.append(btn);
-  }
-
-  return box;
-}
-
-/** Quiet advisory note when a card purchase and refund cancel on the same bank account. */
-export function refundHintRow(line: BankLine): HTMLElement | null {
-  const hint = line.refund_hint ?? null;
-  if (hint === null) return null;
-  const text =
-    hint.role === 'refusjon'
-      ? t(
-          `Mulig refusjon av kjøp ${isoDate(hint.paired_booking_date)} (−${kroner(line.amount)})`,
-          `Possible refund of purchase on ${isoDate(hint.paired_booking_date)} (−${kroner(line.amount)})`,
-        )
-      : t(
-          `Mulig refundert ${isoDate(hint.paired_booking_date)} (+${kroner(line.amount)})`,
-          `Possibly refunded on ${isoDate(hint.paired_booking_date)} (+${kroner(line.amount)})`,
-        );
-  return node('div', text, 'muted line-meta refund-hint-note');
-}
-
-/** Inline card showing an on-demand KI triage suggestion for an unexplained bank line. */
-export function kiProposalRow(
-  ctx: BankPageContext,
-  line: BankLine,
-  onApply: (proposal: BankLineKiProposal) => void,
-): HTMLElement | null {
-  const proposal = ctx.kiProposals.get(line.id);
-  if (!proposal) return null;
-  const box = node('div', undefined, 'ki-proposal-card');
-  const info = node('div', undefined, 'suggestion-body');
-
-  const head = node('div', undefined, 'proposal-head');
-  head.append(node('span', t('KI-forslag', 'AI suggestion'), 'ki-badge'));
-  if (proposal.type_label) {
-    head.append(node('strong', translateText(proposal.type_label)));
-  } else if (proposal.action === 'sjekk_faktura') {
-    head.append(node('strong', t('Sjekk faktura eller bilag', 'Check invoice or voucher')));
-  } else {
-    head.append(node('strong', t('Trenger vurdering', 'Needs review')));
-  }
-  if (proposal.tax_code) {
-    head.append(
-      document.createTextNode(
-        ` · ${t(`mva-kode ${proposal.tax_code}`, `VAT code ${proposal.tax_code}`)}`,
-      ),
-    );
-  }
-  if (proposal.needs_receipt) {
-    head.append(node('span', t('Krever kvittering', 'Receipt required'), 'ki-receipt-pill'));
-  } else {
-    head.append(node('span', t('Uten vedlegg', 'No receipt needed'), 'ki-noreceipt-pill'));
-  }
-
-  info.append(head, node('div', proposal.explanation, 'muted suggestion-reasons'));
-  box.append(info);
-
-  if (mayWrite(ctx)) {
-    const useBtn = node(
-      'button',
-      proposal.suggested_ehf_id !== null || proposal.suggested_mail_id !== null
-        ? t('Åpne med forslag', 'Open with suggestion')
-        : t('Bruk forslag', 'Apply suggestion'),
-      'btn btn-soft btn-tiny',
-    );
-    useBtn.type = 'button';
-    useBtn.addEventListener('click', () => onApply(proposal));
-    box.append(useBtn);
-  }
-
-  return box;
-}
 
 export interface TriagePanelController {
   updateTriagePanel(): void;
@@ -258,7 +39,7 @@ export interface TriagePanelController {
 
 export function createTriagePanelController(
   ctx: BankPageContext,
-  onFilterChanged: () => void,
+  onFilterChanged: (resetVisible?: boolean) => void,
 ): TriagePanelController {
   const panelEl = el<HTMLDivElement>('#triage-panel');
   const chipsEl = el<HTMLDivElement>('#triage-chips');
@@ -266,6 +47,8 @@ export function createTriagePanelController(
 
   let reviewTransfersOpen = false;
   let reviewSmartOpen = false;
+  let transferBatchBusy = false;
+  let smartBatchBusy = false;
   const excludedTransferKeys = new Set<string>();
   const excludedSmartLineIds = new Set<number>();
 
@@ -407,15 +190,18 @@ export function createTriagePanelController(
         );
         reviewBtn.type = 'button';
         reviewBtn.id = 'triage-review-transfers-btn';
+        reviewBtn.disabled = ctx.batchActionBusy;
         reviewBtn.setAttribute('aria-expanded', String(reviewTransfersOpen));
         reviewBtn.setAttribute('aria-controls', 'triage-review-transfers');
         reviewBtn.addEventListener('click', () => {
+          if (ctx.batchActionBusy) return;
           reviewTransfersOpen = !reviewTransfersOpen;
           rerenderPreservingFocus('#triage-review-transfers-btn');
         });
 
-        const confirmLabel =
-          pairCount === 1
+        const confirmLabel = transferBatchBusy
+          ? t('Avstemmer …', 'Reconciling …')
+          : pairCount === 1
             ? t('Avstem overføring', 'Reconcile transfer')
             : allSelected
               ? t(`Avstem alle (${pairCount})`, `Reconcile all (${pairCount})`)
@@ -423,21 +209,30 @@ export function createTriagePanelController(
 
         const btn = node('button', confirmLabel, 'btn btn-primary btn-tiny');
         btn.type = 'button';
-        btn.disabled = selectedCount === 0;
+        btn.disabled = selectedCount === 0 || ctx.batchActionBusy;
         btn.addEventListener('click', () => {
-          if (selectedPairs.length === 0) return;
-          btn.disabled = true;
-          reviewBtn.disabled = true;
-          btn.textContent = t('Avstemmer …', 'Reconciling …');
+          if (
+            selectedPairs.length === 0 ||
+            !mayWrite(ctx) ||
+            ctx.batchActionBusy ||
+            ctx.busyLineIds.size > 0
+          ) {
+            return;
+          }
+          const companyId = ctx.company.id;
+          ctx.batchActionBusy = true;
+          transferBatchBusy = true;
+          updateTriagePanel();
           setStatus(ctx.linesStatus, '');
           reconcileInternalTransfersBatch(
-            ctx.company.id,
+            companyId,
             selectedPairs.map((pair) => ({
               from_line_id: pair.from_line_id,
               to_line_id: pair.to_line_id,
             })),
           )
             .then(async (res) => {
+              if (ctx.company?.id !== companyId) return;
               const suffix =
                 res.vouchers_created > 0
                   ? t(
@@ -453,12 +248,10 @@ export function createTriagePanelController(
                 ),
                 'ok',
               );
-              await ctx.actions.refreshLines();
+              await ctx.actions.refreshLines({ preserveStatus: true });
             })
             .catch((error: unknown) => {
-              btn.disabled = false;
-              reviewBtn.disabled = false;
-              btn.textContent = confirmLabel;
+              if (ctx.company?.id !== companyId) return;
               setStatus(
                 ctx.linesStatus,
                 message(
@@ -469,6 +262,11 @@ export function createTriagePanelController(
                   ),
                 ),
               );
+            })
+            .finally(() => {
+              ctx.batchActionBusy = false;
+              transferBatchBusy = false;
+              updateTriagePanel();
             });
         });
 
@@ -556,15 +354,18 @@ export function createTriagePanelController(
         );
         reviewBtn.type = 'button';
         reviewBtn.id = 'triage-review-smart-btn';
+        reviewBtn.disabled = ctx.batchActionBusy;
         reviewBtn.setAttribute('aria-expanded', String(reviewSmartOpen));
         reviewBtn.setAttribute('aria-controls', 'triage-review-smart');
         reviewBtn.addEventListener('click', () => {
+          if (ctx.batchActionBusy) return;
           reviewSmartOpen = !reviewSmartOpen;
           rerenderPreservingFocus('#triage-review-smart-btn');
         });
 
-        const confirmLabel =
-          smartCount === 1
+        const confirmLabel = smartBatchBusy
+          ? t('Bokfører …', 'Posting …')
+          : smartCount === 1
             ? t('Bokfør gebyr/rente', 'Post fee/interest')
             : allSelected
               ? t(`Bokfør alle (${smartCount})`, `Post all (${smartCount})`)
@@ -572,19 +373,28 @@ export function createTriagePanelController(
 
         const btn = node('button', confirmLabel, 'btn btn-primary btn-tiny');
         btn.type = 'button';
-        btn.disabled = selectedCount === 0;
+        btn.disabled = selectedCount === 0 || ctx.batchActionBusy;
         btn.addEventListener('click', () => {
-          if (smartSelection.selectedLines.length === 0) return;
-          btn.disabled = true;
-          reviewBtn.disabled = true;
-          btn.textContent = t('Bokfører …', 'Posting …');
+          if (
+            smartSelection.selectedLines.length === 0 ||
+            !mayWrite(ctx) ||
+            ctx.batchActionBusy ||
+            ctx.busyLineIds.size > 0
+          ) {
+            return;
+          }
+          const companyId = ctx.company.id;
+          ctx.batchActionBusy = true;
+          smartBatchBusy = true;
+          updateTriagePanel();
           setStatus(ctx.linesStatus, '');
           bookSmartBankLines(
-            ctx.company.id,
+            companyId,
             smartSelection.selectedLines.map((ln) => ln.id),
             true,
           )
             .then(async (res) => {
+              if (ctx.company?.id !== companyId) return;
               setStatus(
                 ctx.linesStatus,
                 t(
@@ -593,12 +403,10 @@ export function createTriagePanelController(
                 ),
                 'ok',
               );
-              await ctx.actions.refreshLines();
+              await ctx.actions.refreshLines({ preserveStatus: true });
             })
             .catch((error: unknown) => {
-              btn.disabled = false;
-              reviewBtn.disabled = false;
-              btn.textContent = confirmLabel;
+              if (ctx.company?.id !== companyId) return;
               setStatus(
                 ctx.linesStatus,
                 message(
@@ -606,6 +414,11 @@ export function createTriagePanelController(
                   t('Vi fikk ikke bokført gebyrene.', 'Could not post the fees/interest.'),
                 ),
               );
+            })
+            .finally(() => {
+              ctx.batchActionBusy = false;
+              smartBatchBusy = false;
+              updateTriagePanel();
             });
         });
 
@@ -642,7 +455,7 @@ export function createTriagePanelController(
         actionNodes.push(block);
       }
 
-      if (ctx.company.ki_enabled && summary.needsReviewLines.length > 0) {
+      if (isKiAvailable() && ctx.company.ki_enabled && summary.needsReviewLines.length > 0) {
         const unanalyzed = summary.needsReviewLines.filter(
           (ln) => !ctx.kiProposals.has(ln.id),
         );
@@ -677,32 +490,43 @@ export function createTriagePanelController(
         btn.type = 'button';
         btn.disabled = ctx.kiTriageBusy;
         btn.addEventListener('click', () => {
+          if (ctx.kiTriageBusy || !mayWrite(ctx)) return;
+          const companyId = ctx.company.id;
           ctx.kiTriageBusy = true;
           updateTriagePanel();
           setStatus(ctx.linesStatus, '');
           triageBankLinesWithKi(
-            ctx.company.id,
+            companyId,
             targets.map((ln) => ln.id),
             'free',
           )
             .then((res) => {
+              if (ctx.company?.id !== companyId) return;
+              const openIds = new Set(
+                ctx.currentLines.filter((ln) => !isLineMatched(ln)).map((ln) => ln.id),
+              );
+              let appliedCount = 0;
               for (const item of res.items) {
-                ctx.kiProposals.set(item.line_id, item);
+                if (openIds.has(item.line_id)) {
+                  ctx.kiProposals.set(item.line_id, item);
+                  appliedCount += 1;
+                }
               }
-              if (res.warnings.length > 0 && res.items.length === 0) {
+              if (res.warnings.length > 0 && appliedCount === 0) {
                 setStatus(ctx.linesStatus, res.warnings.join(' '));
-              } else if (res.items.length > 0) {
+              } else if (appliedCount > 0) {
                 setStatus(
                   ctx.linesStatus,
                   t(
-                    `KI laget forslag for ${res.items.length} banklinjer. Klikk «Bruk forslag» på en linje for å kontrollere og bokføre.`,
-                    `AI prepared suggestions for ${res.items.length} bank lines. Click "Apply suggestion" on a line to review and book.`,
+                    `KI laget forslag for ${appliedCount} banklinjer. Klikk «Bruk forslag» på en linje for å kontrollere og bokføre.`,
+                    `AI prepared suggestions for ${appliedCount} bank lines. Click "Apply suggestion" on a line to review and book.`,
                   ),
                   'ok',
                 );
               }
             })
             .catch((error: unknown) => {
+              if (ctx.company?.id !== companyId) return;
               setStatus(
                 ctx.linesStatus,
                 message(
@@ -716,7 +540,7 @@ export function createTriagePanelController(
             })
             .finally(() => {
               ctx.kiTriageBusy = false;
-              onFilterChanged();
+              if (ctx.company?.id === companyId) onFilterChanged(false);
             });
         });
         row.append(label, btn);

@@ -24,7 +24,8 @@ from myntos.domain.fravaer.models import (
     NavApiFamily,
 )
 from myntos.domain.ledger.models import Company
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT
 from myntos.domain.lonn.errors import EmployeeNotFoundError
 from myntos.domain.lonn.feriepenger import turns_60_in_or_before
 from myntos.domain.lonn.models import Employee, Employment
@@ -35,7 +36,47 @@ STATUTORY_VACATION_DAYS = 25
 STATUTORY_VACATION_DAYS_60_PLUS = 31
 MAX_TRANSFERRED_VACATION_DAYS = 12
 EMPLOYER_SICK_PERIOD_DAYS = 16
-STANDARD_WORKDAYS_PER_MONTH = Decimal("21.67")
+NAV_WEEKDAYS_PER_YEAR = Decimal("260")
+MIN_VALID_YEAR = 1900
+MAX_VALID_YEAR = 2150
+_MAX_PG_INT32 = 2_147_483_647
+# 3 full calendar years (including leap day): caps single absence spans well
+# within the 999.99 workday ceiling and keeps business-day iteration O(1 ms).
+MAX_ABSENCE_SPAN_DAYS = 1096
+
+
+def _is_valid_pg_id(value: int) -> bool:
+    """Return True if ``value`` is a valid PostgreSQL positive INT4 primary/foreign key."""
+    return not isinstance(value, bool) and 1 <= value <= _MAX_PG_INT32
+
+
+def _reject_nul(value: str | None) -> str | None:
+    """Reject NUL bytes that PostgreSQL UTF-8 VARCHAR/TEXT columns refuse with 500."""
+    if value is not None and "\x00" in value:
+        raise InvalidAbsenceDataError("feltet inneholder ugyldige tegn")
+    return value
+
+
+def _clean_fravaer_text(value: str | None, *, max_len: int) -> str | None:
+    """Reject NUL bytes, strip whitespace, bound length, and normalize blanks to ``None``."""
+    if value is None:
+        return None
+    _reject_nul(value)
+    return value.strip()[:max_len] or None
+
+
+def _reject_nested_nul(obj: Any) -> None:
+    if isinstance(obj, str):
+        if "\x00" in obj:
+            raise InvalidAbsenceDataError("feltet inneholder ugyldige tegn")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _reject_nested_nul(k)
+            _reject_nested_nul(v)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _reject_nested_nul(item)
+
 
 _VALID_ABSENCE_KINDS = frozenset(k.value for k in AbsenceKind)
 _VALID_ABSENCE_STATUSES = frozenset(s.value for s in AbsenceStatus)
@@ -103,6 +144,7 @@ def encode_json_list(items: list[dict[str, Any]] | None) -> str | None:
     """Serialize an optional structured list to compact UTF-8 JSON for encrypted storage."""
     if items is None:
         return None
+    _reject_nested_nul(items)
     return json.dumps(items, ensure_ascii=False, default=_json_default)
 
 
@@ -190,6 +232,29 @@ class ThreeMonthIncomeResult:
 # --- Pure Norwegian calendar & rule helpers -------------------------------------------
 
 
+def _check_date_in_range(value: date, *, label: str = "dato") -> date:
+    """Reject extreme calendar years so downstream timedelta arithmetic cannot overflow."""
+    if value.year < MIN_VALID_YEAR or value.year > MAX_VALID_YEAR:
+        raise InvalidAbsenceDataError(
+            f"{label} må ligge mellom år {MIN_VALID_YEAR} og {MAX_VALID_YEAR}"
+        )
+    return value
+
+
+def _check_fravaer_decimal(
+    value: Decimal,
+    *,
+    error_message: str,
+    max_abs: Decimal = MAX_PAYROLL_AMOUNT,
+) -> Decimal:
+    """Validate that ``value`` is a finite, bounded ``Decimal`` safe for quantization."""
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidAbsenceDataError(error_message)
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT or abs(value) > max_abs:
+        raise InvalidAbsenceDataError(error_message)
+    return value
+
+
 def default_statutory_vacation_days(birth_date: date | None, year: int) -> int:
     """Return 31 days for employees turning 60 in or before ``year``, else 25 (ferieloven § 5)."""
     if turns_60_in_or_before(birth_date, year):
@@ -204,8 +269,19 @@ def count_norwegian_workdays(
     degree_percent: Decimal = Decimal("100.00"),
 ) -> Decimal:
     """Count Norwegian business days (excluding weekends & public holidays), scaled by degree %."""
+    _check_date_in_range(start_date, label="startdato")
+    _check_date_in_range(end_date, label="sluttdato")
     if end_date < start_date:
         raise InvalidAbsenceDataError("sluttdato kan ikke være før startdato")
+    if (end_date - start_date).days + 1 > MAX_ABSENCE_SPAN_DAYS:
+        raise InvalidAbsenceDataError(
+            f"en enkelt fraværsregistrering kan ikke overstige {MAX_ABSENCE_SPAN_DAYS} dager"
+        )
+    _check_fravaer_decimal(
+        degree_percent,
+        error_message="gradering må være mellom 0,01 % og 100 %",
+        max_abs=Decimal("100.00"),
+    )
     if degree_percent <= ZERO or degree_percent > Decimal("100"):
         raise InvalidAbsenceDataError("gradering må være mellom 0,01 % og 100 %")
 
@@ -220,14 +296,50 @@ def count_norwegian_workdays(
     return scaled.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def build_sick_leave_milestones(first_day: date, as_of: date) -> tuple[FollowupMilestone, ...]:
+def count_nav_weekdays(
+    start_date: date,
+    end_date: date,
+    *,
+    degree_percent: Decimal = Decimal("100.00"),
+) -> Decimal:
+    """Count Mon-Fri NAV benefit days (including weekday public holidays), scaled by degree %.
+
+    Under folketrygdloven § 8-10 / § 8-11 / § 14-7, NAV pays sykepenger and
+    foreldrepenger for 5 weekdays per week (260 days/year), including public
+    holidays falling Monday through Friday.
+    """
+    if end_date < start_date:
+        raise InvalidAbsenceDataError("sluttdato kan ikke være før startdato")
+    _check_fravaer_decimal(
+        degree_percent,
+        error_message="gradering må være mellom 0,01 % og 100 %",
+        max_abs=Decimal("100.00"),
+    )
+    if degree_percent <= ZERO or degree_percent > Decimal("100"):
+        raise InvalidAbsenceDataError("gradering må være mellom 0,01 % og 100 %")
+
+    total_days = (end_date - start_date).days + 1
+    full_weeks, rem = divmod(total_days, 7)
+    start_wd = start_date.weekday()
+    weekdays = full_weeks * 5 + sum(1 for offset in range(rem) if (start_wd + offset) % 7 < 5)
+
+    return Decimal(weekdays) * degree_percent / Decimal("100")
+
+
+def build_sick_leave_milestones(
+    first_day: date,
+    as_of: date,
+    *,
+    employer_period_end: date | None = None,
+) -> tuple[FollowupMilestone, ...]:
     """Build the 5 statutory Norwegian sick-leave follow-up milestones from ``first_day``."""
-    specs: tuple[tuple[str, str, str, int, str], ...] = (
+    _check_date_in_range(first_day, label="første fraværsdag")
+    specs: tuple[tuple[str, str, str, date, str], ...] = (
         (
             "arbeidsgiverperiode_slutt",
             "Arbeidsgiverperiode slutt (dag 16)",
             "Folketrygdloven § 8-19",
-            15,
+            employer_period_end or (first_day + timedelta(days=15)),
             "Send inntektsmelding til NAV hvis sykefraværet varer utover 16 kalenderdager, "
             "og registrer eventuelt krav om NAV-refusjon.",
         ),
@@ -235,7 +347,7 @@ def build_sick_leave_milestones(first_day: date, as_of: date) -> tuple[FollowupM
             "oppfolgingsplan_uke_4",
             "Oppfølgingsplan (uke 4)",
             "Arbeidsmiljøloven § 4-6 (3)",
-            28,
+            first_day + timedelta(days=28),
             "Utarbeid oppfølgingsplan sammen med den ansatte om tilrettelegging og "
             "arbeidsoppgaver.",
         ),
@@ -243,27 +355,26 @@ def build_sick_leave_milestones(first_day: date, as_of: date) -> tuple[FollowupM
             "dialogmote_1_uke_7",
             "Dialogmøte 1 (uke 7)",
             "Arbeidsmiljøloven § 4-6 (4)",
-            49,
+            first_day + timedelta(days=49),
             "Innkall til og gjennomfør dialogmøte 1 med den ansatte (og eventuelt sykmelder).",
         ),
         (
             "dialogmote_2_uke_26",
             "Dialogmøte 2 med NAV (uke 26)",
             "Folketrygdloven § 8-7 a",
-            182,
+            first_day + timedelta(days=182),
             "Send oppdatert oppfølgingsplan til NAV senest en uke før dialogmøte 2.",
         ),
         (
             "maksdato_sykepenger_uke_52",
             "Maksdato sykepenger (uke 52)",
             "Folketrygdloven § 8-12",
-            364,
+            first_day + timedelta(days=364),
             "Sykepengeretten nærmer seg maksdato (52 uker). Avklar overgang til arbeid eller AAP.",
         ),
     )
     milestones: list[FollowupMilestone] = []
-    for code, title, legal_ref, offset_days, hint in specs:
-        due = first_day + timedelta(days=offset_days)
+    for code, title, legal_ref, due, hint in specs:
         delta = (due - as_of).days
         if delta < 0:
             m_status = "forfalt"
@@ -304,6 +415,8 @@ def _three_preceding_months(first_absence_day: date) -> tuple[tuple[int, int], .
 
 
 async def _load_employee(db: AsyncSession, company: Company, employee_id: int) -> Employee:
+    if not _is_valid_pg_id(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
     emp = await db.scalar(
         select(Employee)
         .options(selectinload(Employee.employments))
@@ -324,8 +437,3 @@ def _primary_employment(employee: Employee) -> Employment | None:
         if af.is_primary:
             return af
     return employee.employments[0]
-
-
-def _company_address_line(company: Company) -> str | None:
-    parts = [p.strip() for p in (company.address_line, company.postal_code, company.city) if p]
-    return ", ".join(parts) if parts else None

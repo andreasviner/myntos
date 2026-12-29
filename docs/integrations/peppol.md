@@ -203,7 +203,8 @@ Mollie's webhook in the optional `myntos-ki` plugin takes the same stance.
 **The sweep is not optional.** Ademico V2 retries a non-2xx webhook delivery
 every 30 minutes for up to 6 hours and retains unacknowledged notifications in
 the pull queue for 60 days, and every `./update.sh` is a window in which a push
-meets a closed port. So every `PEPPOL_SWEEP_INTERVAL_SECONDS` (900), and on
+meets a closed port. So every `PEPPOL_SWEEP_INTERVAL_SECONDS` (1800, wall-clock
+aligned on UTC `:00`/`:30` ticks), and on
 `POST …/peppol/synkroniser` (API fallback),
 `peppol_sync.sync_once`:
 1. drains `GET /api/peppol/v2/notifications` as the old poller did, catching
@@ -287,7 +288,7 @@ ADEMICO_WEBHOOK_SECRET=…     # openssl rand -hex 32
 # ADEMICO_OAUTH2_SCOPE=peppol/document
 # ADEMICO_WEBHOOK_URL=https://api.myntos.no/api/v1/webhooks/ademico
 # PEPPOL_SML_ZONE=participant.sml.prod.tech.peppol.org
-# PEPPOL_SWEEP_INTERVAL_SECONDS=900
+# PEPPOL_SWEEP_INTERVAL_SECONDS=1800
 ```
 
 Legacy Basic Auth fallback (used only when `ADEMICO_CLIENT_ID` and

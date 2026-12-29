@@ -27,7 +27,7 @@ the person or their accountant decides them.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The year must still be open. If it is already closed, see
   [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md).
 - The figures, from a stock count, a depreciation schedule, a loan statement
@@ -63,7 +63,7 @@ the person or their accountant decides them.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Regnskapsåret … er avsluttet og tar ikke imot nye bilag. Det gjenåpnes under Årsavslutning.» | The year was closed before the adjustments | An «Administrator» or «Eier» reopens it, if the annual accounts are not yet adopted |
+| «Regnskapsåret … er avsluttet og tar ikke imot nye bilag. Det gjenåpnes under Årsavslutning.» | The year was closed before the adjustments | A «Regnskapsfører», «Administrator» or «Eier» reopens it, if the annual accounts are not yet adopted |
 | A red message about 8300, 8800, 8960 or 8990 | The tax cost and the year's result are posted by closing the year | Leave them out; the tax is entered on «Årsavslutning» |
 | A red message that an account is not in the kontoplan | The company has not got 1400, 4090 or the like yet | Add it: [Add an account](https://myntos.no/llms/help/chart-of-accounts/add-an-account.md) |
 

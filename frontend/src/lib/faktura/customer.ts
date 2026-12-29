@@ -30,7 +30,7 @@ import {
 } from './buyer_fields';
 import { blank, kidWanted, setChecked, setField, value } from './dom';
 import { syncBuyerContactSuggestions, syncContactChipActiveState } from './buyer_contacts';
-import { ORGNR_HINT, describe, digitsOf } from './labels';
+import { describe, digitsOf, localizedOrgnrHint } from './labels';
 import type { BuyerOptionItem, FakturaContext } from './state';
 
 export function selectedParty(ctx: FakturaContext): Party | null {
@@ -80,6 +80,13 @@ export function fillFromRegister(ctx: FakturaContext, unit: RegisteredUnit): voi
 let buyerLookupTimer: ReturnType<typeof setTimeout> | undefined;
 let buyerLookupTicket = 0;
 
+/** Cancel any pending or in-flight Enhetsregisteret lookup for buyer_orgnr. */
+export function cancelBuyerOrgnrLookup(): void {
+  clearTimeout(buyerLookupTimer);
+  buyerLookupTimer = undefined;
+  buyerLookupTicket += 1;
+}
+
 /**
  * Look up a 9-digit organisasjonsnummer in Enhetsregisteret and fill blank buyer fields.
  *
@@ -93,7 +100,7 @@ export function lookupBuyerOrgnr(ctx: FakturaContext, rawOrgnr: string, delayMs 
   const orgnr = digitsOf(rawOrgnr);
   if (orgnr.length !== 9) {
     buyerLookupTicket += 1;
-    ctx.dom.orgnrHint.textContent = ORGNR_HINT;
+    ctx.dom.orgnrHint.textContent = localizedOrgnrHint();
     return;
   }
   const run = (): void => {
@@ -325,6 +332,7 @@ export function updateBuyerContext(ctx: FakturaContext): void {
 
 export function closeBuyerResults(ctx: FakturaContext): void {
   clearTimeout(ctx.state.buyerSearchTimer);
+  ctx.state.buyerSearchTicket += 1;
   ctx.dom.buyerResults.hidden = true;
   ctx.dom.buyerSearchInput.setAttribute('aria-expanded', 'false');
   ctx.dom.buyerSearchInput.removeAttribute('aria-activedescendant');
@@ -332,6 +340,7 @@ export function closeBuyerResults(ctx: FakturaContext): void {
 }
 
 export function applySelectedParty(ctx: FakturaContext, party: Party): void {
+  cancelBuyerOrgnrLookup();
   delete ctx.dom.partyNote.dataset.saveError;
   ctx.dom.partySelect.value = String(party.id);
   ctx.state.registered = null;
@@ -344,6 +353,7 @@ export function applySelectedParty(ctx: FakturaContext, party: Party): void {
 }
 
 export function applySelectedRegisterUnit(ctx: FakturaContext, unit: RegisteredUnit): void {
+  cancelBuyerOrgnrLookup();
   delete ctx.dom.partyNote.dataset.saveError;
   ctx.dom.partySelect.value = '';
   ctx.state.untouchedPartyId = undefined;
@@ -445,6 +455,7 @@ export function renderBuyerDropdown(ctx: FakturaContext,
     const nameEl = document.createElement('span');
     nameEl.className = 'buyer-option-name';
     nameEl.textContent = name;
+    nameEl.setAttribute('data-no-translate', '');
     top.append(nameEl);
 
     if (orgnr) {
@@ -465,6 +476,7 @@ export function renderBuyerDropdown(ctx: FakturaContext,
       const sub = document.createElement('span');
       sub.className = 'buyer-option-sub';
       sub.textContent = address;
+      sub.setAttribute('data-no-translate', '');
       btn.append(sub);
     }
 

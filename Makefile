@@ -29,8 +29,8 @@ test:
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests
 	cd frontend && pnpm check && pnpm check:workers && pnpm build && pnpm check:seo && pnpm check:i18n --strict
-	cd timelister && pnpm check && pnpm build && pnpm check:i18n
-	cd ansatt && pnpm check && pnpm build && pnpm check:i18n
+	cd timelister && pnpm check:shared && pnpm check && pnpm build && pnpm check:i18n
+	cd ansatt && pnpm check:shared && pnpm check && pnpm build && pnpm check:i18n
 
 format:
 	cd backend && uv run ruff check --fix . && uv run ruff format .

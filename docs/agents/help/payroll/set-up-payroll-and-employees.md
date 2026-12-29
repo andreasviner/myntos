@@ -23,7 +23,7 @@ one.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to edit payroll
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to edit payroll
   settings, employees, employments, and tax cards («Leser» and «Revisor» can
   only view).
 - Have the company's 9-digit **virksomhetsnummer (underenhet / bedriftsnummer)**
@@ -34,8 +34,7 @@ one.
 
 ## Steps
 
-1. Open the company menu in the top right and click «Lønn»
-   (`https://myntos.no/lonn/`).
+1. Open «Mer» in the top menu → «Lønn» (`https://myntos.no/lonn/`).
 2. Under «Lønnsinnstillinger», fill in «Virksomhetsnummer (underenhet, 9
    siffer)», choose «AGA-sone» (for example «Sone 1 (14,1 %)») and «AGA
    beregningsregel», pick «Standard feriepengesats» (10,2 %, 12,0 %, 12,5 % or

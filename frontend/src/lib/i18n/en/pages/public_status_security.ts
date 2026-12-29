@@ -14,7 +14,7 @@ const EXACT: Record<string, string> = {
   'Oppdater nå': 'Refresh now',
   'Meld en feil': 'Report an issue',
   'Sjekker tjenestene …': 'Checking services …',
-  'Henter sanntidsstatus fra api.myntos.no.': 'Fetching live status from api.myntos.no.',
+  'Henter sanntidsstatus fra API-et.': 'Fetching live status from the API.',
   'Oppetid siste 90 dager': 'Uptime over the last 90 days',
   'Aktive driftsmeldinger': 'Active service notices',
   'Hver stolpe er en kalenderdag i norsk tid. Velg en dag for detaljer.':
@@ -50,7 +50,6 @@ const EXACT: Record<string, string> = {
   'Regnskap, bilag og lønnsdata krever mer enn bare HTTPS. Her står nøyaktig hvordan Myntos krypterer data under overføring og ved lagring, hvor dataene ligger i EØS, og hva kryptering beskytter mot ved et eventuelt datainnbrudd.':
     'Accounting, receipts, and payroll data require more than HTTPS alone. Here is exactly how Myntos encrypts data in transit and at rest, where data is stored in the EEA, and what encryption protects against in the event of a breach.',
   'Se driftsstatus': 'View system status',
-  Personvernerklæring: 'Privacy policy',
   'Aktiv kryptering i produksjon': 'Active production encryption',
   'Bekreftes direkte mot tjenesten (kun ja/nei-flagg, aldri nøkler eller kundedata).':
     'Verified live against the service (boolean flags only, never keys or customer data).',

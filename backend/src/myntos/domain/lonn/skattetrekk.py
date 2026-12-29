@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Literal
 
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn._decimals import check_payroll_decimal
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 
 WHOLE_KR = Decimal("1")
@@ -300,6 +301,7 @@ class VoluntaryExtraTaxResult:
 
 def round_whole_kr(value: Decimal) -> Decimal:
     """Round a tax amount to whole Norwegian kroner, formatted with ``.00``."""
+    value = check_payroll_decimal(value)
     if value <= ZERO:
         return ZERO
     return value.quantize(WHOLE_KR, rounding=ROUND_HALF_UP).quantize(ORE)
@@ -322,7 +324,7 @@ def parse_tabellnummer(raw: str | None) -> TaxTableSpec:
     - Legacy ``7100`` is accepted as an alias for ``8000``.
     """
     cleaned = (raw or "").strip()
-    if not cleaned.isdigit() or len(cleaned) != 4:
+    if not cleaned.isascii() or not cleaned.isdigit() or len(cleaned) != 4:
         raise InvalidPayrollDataError(
             f"ugyldig tabellnummer «{raw}». Oppgi en 4-sifret trekktabell (for eksempel 8000)."
         )
@@ -399,6 +401,7 @@ def compute_tabelltrekk(
     """
     params = tax_params(year)
     spec = parse_tabellnummer(tabellnummer)
+    monthly_gross = check_payroll_decimal(monthly_gross)
     if monthly_gross <= ZERO:
         return ZERO
 
@@ -470,6 +473,24 @@ def compute_withholding(
     - ``mangler``: 50 % statutory fallback on
       ``regular_gross + extra_taxable + taxable_holiday_pay``.
     """
+    regular_gross = check_payroll_decimal(regular_gross)
+    extra_taxable = check_payroll_decimal(extra_taxable)
+    holiday_pay_payout = check_payroll_decimal(holiday_pay_payout)
+    taxable_holiday_pay = check_payroll_decimal(taxable_holiday_pay)
+    prior_month_regular_gross = check_payroll_decimal(prior_month_regular_gross)
+    prior_month_table_tax = check_payroll_decimal(prior_month_table_tax)
+    if card.prosent is not None:
+        check_payroll_decimal(
+            card.prosent,
+            error_message="prosentsats må være mellom 0 og 100",
+            max_abs=HUNDRED,
+        )
+        if card.prosent < ZERO or card.prosent > HUNDRED:
+            raise InvalidPayrollDataError("prosentsats må være mellom 0 og 100")
+    if card.frikort_belop is not None:
+        check_payroll_decimal(card.frikort_belop)
+    check_payroll_decimal(card.frikort_brukt)
+
     reg = max(ZERO, regular_gross)
     ext = max(ZERO, extra_taxable) + max(ZERO, taxable_holiday_pay)
     hol = max(ZERO, holiday_pay_payout)
@@ -605,8 +626,16 @@ def apply_voluntary_extra_withholding(
        employee net pay (``max_payable_before_tax - total_tax``) does not go
        below ``0``, without ever reducing below ``base_tax``.
     """
+    base_tax = check_payroll_decimal(base_tax)
+    taxable_base = check_payroll_decimal(taxable_base)
+    if max_payable_before_tax is not None:
+        max_payable_before_tax = check_payroll_decimal(max_payable_before_tax)
     statutory_floor = max(ZERO, base_tax)
     if target_total_tax is not None:
+        target_total_tax = check_payroll_decimal(
+            target_total_tax,
+            error_message="oppgi et gyldig skattetrekk i kroner (0 eller høyere)",
+        )
         if target_total_tax < ZERO:
             raise InvalidPayrollDataError("skattetrekk denne måneden kan ikke være negativt")
         rounded_target = round_whole_kr(target_total_tax)
@@ -619,14 +648,23 @@ def apply_voluntary_extra_withholding(
             )
         desired_tax = rounded_target
     else:
-        if extra_tax_amount is not None and extra_tax_amount < ZERO:
-            raise InvalidPayrollDataError(
-                "frivillig ekstra skattetrekk (beløp) kan ikke være negativt"
+        if extra_tax_amount is not None:
+            extra_tax_amount = check_payroll_decimal(
+                extra_tax_amount,
+                error_message="oppgi et gyldig ekstra skattetrekk i kroner (0 eller høyere)",
             )
-        if extra_tax_min_percent is not None and (
-            extra_tax_min_percent < ZERO or extra_tax_min_percent > HUNDRED
-        ):
-            raise InvalidPayrollDataError("minimum skatteprosent må være mellom 0 og 100")
+            if extra_tax_amount < ZERO:
+                raise InvalidPayrollDataError(
+                    "frivillig ekstra skattetrekk (beløp) kan ikke være negativt"
+                )
+        if extra_tax_min_percent is not None:
+            extra_tax_min_percent = check_payroll_decimal(
+                extra_tax_min_percent,
+                error_message="minimum skatteprosent må være mellom 0 og 100",
+                max_abs=HUNDRED,
+            )
+            if extra_tax_min_percent < ZERO or extra_tax_min_percent > HUNDRED:
+                raise InvalidPayrollDataError("minimum skatteprosent må være mellom 0 og 100")
 
         eff_pct = (
             extra_tax_min_percent

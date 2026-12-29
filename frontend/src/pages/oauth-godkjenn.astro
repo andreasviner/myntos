@@ -35,13 +35,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <form id="oauth-form" class="oauth-form" novalidate hidden>
       <div class="oauth-meta">
-        <p><strong>Klient:</strong> <span id="oauth-client-name"></span> (<code id="oauth-client-id"></code>)</p>
-        <p><strong>Tilbakekoblingsadresse:</strong> <code id="oauth-redirect-uri"></code></p>
+        <p><strong>Klient:</strong> <span id="oauth-client-name" data-no-translate></span> (<code id="oauth-client-id" data-no-translate></code>)</p>
+        <p><strong>Tilbakekoblingsadresse:</strong> <code id="oauth-redirect-uri" data-no-translate></code></p>
       </div>
 
       <label class="field">
         <span>Velg hvilket selskap tilgangen skal gjelde for</span>
-        <select id="oauth-company"></select>
+        <select id="oauth-company" data-no-translate></select>
         <span class="field-hint">
           Tilgangen låses strengt til dette ene selskapet og følger dine rettigheter og Myntos sine
           regler for API-nøkler.
@@ -312,6 +312,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     rememberAgentInviteWarningHidden,
   } from '../lib/agentkeys';
   import { authorizeOAuth, getOAuthAuthorizeInfo } from '../lib/api_byraa_dev';
+  import { createRequestSequence } from '../lib/async_guards';
   import {
     buildOAuthCallbackUrl,
     parseOAuthQueryParams,
@@ -320,6 +321,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { orgnummer } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
   import { activeCompanyId } from '../lib/tenant';
 
@@ -352,6 +354,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let verifiedRedirectUri: string | null = null;
   let verifiedIssuer: string | null = null;
   let allCompanies: Company[] = [];
+  let authorizing = false;
+  let enablingAccess = false;
+  const enableSeq = createRequestSequence();
+
+  function formatCompanyOptionLabel(company: Company): string {
+    const orgLabel = company.orgnr
+      ? orgnummer(company.orgnr)
+      : t('Privatperson', 'Private individual');
+    const offSuffix = company.agent_access_enabled ? '' : t(' – API avslått', ' – API off');
+    return `${company.name} (${orgLabel})${offSuffix}`;
+  }
 
   function selectedCompany(): Company | undefined {
     const id = Number(companySelect.value);
@@ -378,61 +391,104 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       enableConfirm.checked = false;
       enableBtn.disabled = true;
     } else {
-      enableBtn.disabled = !enableConfirm.checked;
+      enableBtn.disabled = authorizing || enablingAccess || !enableConfirm.checked;
     }
-    scopeWrite.disabled = !mayWrite;
+    companySelect.disabled = authorizing;
+    cancelBtn.disabled = authorizing;
+    scopeWrite.disabled = authorizing || !mayWrite;
     if (!mayWrite) scopeWrite.checked = false;
-    scopePost.disabled = !mayPost || !scopeWrite.checked;
+    approvalWrite.disabled = authorizing || !scopeWrite.checked;
+    scopePost.disabled = authorizing || !mayPost || !scopeWrite.checked;
     if (!mayPost || !scopeWrite.checked) scopePost.checked = false;
+
+    // Bokføring kan aldri nå lenger enn forberedelse: krever «write» godkjenning,
+    // må også «post» kreve godkjenning og vises ærlig som låst på.
+    if (scopePost.checked && approvalWrite.checked) {
+      approvalPost.checked = true;
+    }
+    approvalPost.disabled = authorizing || !scopePost.checked || approvalWrite.checked;
 
     show(approvalWriteRow, scopeWrite.checked);
     show(approvalPostRow, scopePost.checked);
     approveBtn.disabled =
-      verifiedRedirectUri === null || company === undefined || !apiEnabled || !mayCreate;
+      authorizing || verifiedRedirectUri === null || company === undefined || !apiEnabled || !mayCreate;
+    if (!authorizing && company !== undefined && apiEnabled && !mayCreate) {
+      setStatus(
+        statusBox,
+        t(
+          'Rollen din i dette selskapet kan ikke opprette API- eller OAuth-nøkler.',
+          'Your role in this company cannot create API or OAuth keys.',
+        ),
+      );
+    }
   }
 
   companySelect.addEventListener('change', () => {
-    const chosen = selectedCompany();
-    if (chosen !== undefined) setActiveCompany(chosen);
+    if (authorizing) return;
+    enableSeq.invalidate();
+    enablingAccess = false;
+    enableBtn.textContent = t('Slå på KI-tilgang for selskapet', 'Enable AI access for company');
+    clearStatus(statusBox);
     syncScopeControls();
   });
   scopeWrite.addEventListener('change', syncScopeControls);
+  approvalWrite.addEventListener('change', syncScopeControls);
   scopePost.addEventListener('change', syncScopeControls);
   enableConfirm.addEventListener('change', () => {
-    enableBtn.disabled = !enableConfirm.checked;
+    enableBtn.disabled = authorizing || enablingAccess || !enableConfirm.checked;
   });
   enableBtn.addEventListener('click', () => {
+    if (authorizing || enablingAccess) return;
     const company = selectedCompany();
     if (company === undefined || !enableConfirm.checked) return;
+    const targetId = company.id;
+    const ticket = enableSeq.next();
+    enablingAccess = true;
     clearStatus(statusBox);
     setActiveCompany(company);
     enableBtn.disabled = true;
-    enableBtn.textContent = 'Slår på …';
-    void setAgentAccess(company.id, true)
+    enableBtn.textContent = t('Slår på …', 'Enabling …');
+    void setAgentAccess(targetId, true)
       .then((saved) => {
         allCompanies = allCompanies.map((c) => (c.id === saved.id ? saved : c));
-        setActiveCompany(saved);
         const opt = companySelect.querySelector<HTMLOptionElement>(`option[value="${saved.id}"]`);
         if (opt !== null) {
-          const orgLabel = saved.orgnr ? orgnummer(saved.orgnr) : 'Privatperson';
-          opt.textContent = `${saved.name} (${orgLabel})`;
+          opt.textContent = formatCompanyOptionLabel(saved);
         }
-        enableBtn.textContent = 'Slå på KI-tilgang for selskapet';
-        setStatus(statusBox, 'KI-tilgang er slått på. Du kan nå godkjenne klienten.', 'ok');
+        if (!enableSeq.isCurrent(ticket) || selectedCompany()?.id !== targetId) return;
+        enablingAccess = false;
+        setActiveCompany(saved);
+        enableBtn.textContent = t('Slå på KI-tilgang for selskapet', 'Enable AI access for company');
+        setStatus(
+          statusBox,
+          t(
+            'KI-tilgang er slått på. Du kan nå godkjenne klienten.',
+            'AI access is enabled. You can now approve the client.',
+          ),
+          'ok',
+        );
         syncScopeControls();
       })
       .catch((error: unknown) => {
-        enableBtn.textContent = 'Slå på KI-tilgang for selskapet';
+        if (error instanceof ApiError && error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
+        if (!enableSeq.isCurrent(ticket) || selectedCompany()?.id !== targetId) return;
+        enablingAccess = false;
+        enableBtn.textContent = t('Slå på KI-tilgang for selskapet', 'Enable AI access for company');
         enableBtn.disabled = !enableConfirm.checked;
         setStatus(
           statusBox,
-          error instanceof ApiError ? error.message : 'Kunne ikke slå på KI-tilgang.',
+          error instanceof ApiError
+            ? error.message
+            : t('Kunne ikke slå på KI-tilgang.', 'Could not enable AI access.'),
         );
       });
   });
 
   cancelBtn.addEventListener('click', () => {
-    if (parsedQuery === null || verifiedRedirectUri === null) return;
+    if (authorizing || parsedQuery === null || verifiedRedirectUri === null) return;
     window.location.assign(
       buildOAuthCallbackUrl(verifiedRedirectUri, {
         error: 'access_denied',
@@ -443,12 +499,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   function submitAuthorization(): void {
-    if (parsedQuery === null || verifiedRedirectUri === null) return;
+    if (authorizing || parsedQuery === null || verifiedRedirectUri === null) return;
     const company = selectedCompany();
-    if (company === undefined) return;
+    if (company === undefined || !company.agent_access_enabled || !canInCompany(company, 'agent_key:create')) {
+      return;
+    }
+    authorizing = true;
+    enableSeq.invalidate();
     clearStatus(statusBox);
-    approveBtn.disabled = true;
-    approveBtn.textContent = 'Godkjenner …';
+    approveBtn.textContent = t('Godkjenner …', 'Approving …');
+    syncScopeControls();
 
     const scopes: string[] = ['read'];
     const approvalScopes: string[] = [];
@@ -474,8 +534,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       resource: parsedQuery.resource,
     })
       .then((res) => {
+        if (res.redirect_uri !== verifiedRedirectUri) {
+          throw new Error('OAuth redirect_uri mismatch');
+        }
         window.location.assign(
-          buildOAuthCallbackUrl(res.redirect_uri, {
+          buildOAuthCallbackUrl(verifiedRedirectUri, {
             code: res.code,
             state: res.state,
             iss: res.issuer || verifiedIssuer,
@@ -483,11 +546,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       })
       .catch((error: unknown) => {
+        if (error instanceof ApiError && error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
+        authorizing = false;
         setStatus(
           statusBox,
-          error instanceof ApiError ? error.message : 'Kunne ikke utstede OAuth-kode.',
+          error instanceof ApiError
+            ? error.message
+            : t('Kunne ikke utstede OAuth-kode.', 'Could not issue OAuth code.'),
         );
-        approveBtn.textContent = 'Godkjenn og send tilbake';
+        approveBtn.textContent = t('Godkjenn og send tilbake', 'Approve and return');
         syncScopeControls();
       });
   }
@@ -499,10 +569,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btn.addEventListener('click', () => warningDialog.close());
   }
   warningContinueBtn.addEventListener('click', () => {
+    if (authorizing) return;
     warningDialog.close();
     submitAuthorization();
   });
   warningSkipBtn.addEventListener('click', () => {
+    if (authorizing) return;
     warningDialog.close();
     if (currentUser !== null) {
       currentUser = { ...currentUser, hide_agent_invite_warning: true };
@@ -516,8 +588,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (parsedQuery === null || verifiedRedirectUri === null) return;
-    if (selectedCompany() === undefined) return;
+    if (authorizing || parsedQuery === null || verifiedRedirectUri === null) return;
+    const company = selectedCompany();
+    if (company === undefined || !company.agent_access_enabled || !canInCompany(company, 'agent_key:create')) {
+      return;
+    }
     if (isAgentInviteWarningHidden(currentUser)) {
       submitAuthorization();
     } else {
@@ -581,8 +656,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ...allCompanies.map((c) => {
           const opt = document.createElement('option');
           opt.value = String(c.id);
-          const orgLabel = c.orgnr ? orgnummer(c.orgnr) : 'Privatperson';
-          opt.textContent = `${c.name} (${orgLabel})${c.agent_access_enabled ? '' : ' – API avslått'}`;
+          opt.textContent = formatCompanyOptionLabel(c);
           return opt;
         }),
       );
@@ -593,7 +667,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         allCompanies[0];
       if (defaultCompany !== undefined) {
         companySelect.value = String(defaultCompany.id);
-        setActiveCompany(defaultCompany);
       }
 
       scopeWrite.checked = parsedQuery.requestedScopes.includes('write');

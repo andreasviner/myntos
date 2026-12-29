@@ -46,7 +46,7 @@ documents are not touched.**
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Lagrede KI-analyser» on the page | Their role is «Medlem» or «Leser» | Ask an owner or administrator |
+| No «Lagrede KI-analyser» on the page | Their role is not «Eier» or «Administrator» (for example «Medlem», «Regnskapsfører», «Leser» or «Revisor») | Ask an owner or administrator |
 | «Det var ingen lagrede KI-analyser å slette.» | Nothing was stored | Nothing more to do |
 | Vouchers are read again afterwards | KI is still on for the company | Switch KI off under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`), then delete again |
 

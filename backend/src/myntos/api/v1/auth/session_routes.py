@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
+from sqlalchemy import delete
 
 from myntos.api.deps import (
     CurrentSession,
@@ -14,22 +15,28 @@ from myntos.api.deps import (
 from myntos.auth import agent_keys, idempotency, rate_limit
 from myntos.auth.oidc import configured_providers
 from myntos.auth.sessions import revoke_all_sessions, revoke_session
+from myntos.auth.tokens import hash_token
 from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, normalize_language
 from myntos.core.turnstile import verify_turnstile
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.identity import biometric_service, email_tokens, service, totp_service
 from myntos.domain.identity.account_mail import login_code_mail, security_event_mail
 from myntos.domain.identity.errors import (
     AccountDisabledError,
     AccountLockedError,
     EmailDeliveryUnavailableError,
+    InvalidBiometricChallengeError,
+    InvalidBiometricDeviceError,
+    InvalidBiometricSignatureError,
     InvalidCredentialsError,
     InvalidTotpChallengeError,
     InvalidTotpCodeError,
 )
-from myntos.domain.identity.models import AgentKeyKind, AgentKeyStop
+from myntos.domain.identity.models import AgentKeyKind, AgentKeyStop, TotpLoginChallenge
 
 from .helpers import (
+    _clean_optional_org_name,
     _frontend_url,
     _send_quietly,
     _session_response,
@@ -99,6 +106,7 @@ async def register(
         )
     )
     if not has_valid_invitation:
+        await release_db_before_io(db)
         await verify_turnstile(
             payload.turnstile_token,
             remote_ip=rate_limit.client_ip(request),
@@ -109,7 +117,7 @@ async def register(
         email=payload.email,
         full_name=payload.full_name,
         password=payload.password,
-        organization_name=payload.organization_name,
+        organization_name=_clean_optional_org_name(payload.organization_name),
         preferred_language=chosen_lang,
     )
     if post.configured:
@@ -190,6 +198,8 @@ async def login(
             password=payload.password,
             expect_email_otp=email_otp_enabled,
         )
+        if user.deleted_at is not None:
+            raise AccountDisabledError("kontoen er deaktivert")
     except (InvalidCredentialsError, AccountLockedError, AccountDisabledError):
         rate_limit.record_failed_login_attempt(request)
         raise
@@ -213,24 +223,45 @@ async def login(
         email_challenge = await totp_service.issue_email_otp_challenge(
             db, user, issue_bearer_token=payload.issue_bearer_token
         )
+        user_id = user.id
+        user_email = user.email
+        user_full_name = user.full_name
         mail_lang = normalize_language(user.preferred_language)
         if current_language() == "en":
             mail_lang = "en"
-        delivery = await post.send(
-            login_code_mail(
-                to=user.email,
-                full_name=user.full_name,
-                code=email_challenge.code,
-                minutes=settings.email_otp_lifetime_minutes,
-                language=mail_lang,
-            )
-        )
-        if not delivery.sent:
+        challenge_token_hash = hash_token(email_challenge.token)
+        # Commit challenge BEFORE external mail delivery so no write tx/row
+        # lock is held across SMTP/HTTP I/O; retire it if delivery fails.
+        await db.commit()
+
+        async def _retire_challenge() -> None:
             await db.rollback()
+            await db.execute(
+                delete(TotpLoginChallenge).where(
+                    TotpLoginChallenge.user_id == user_id,
+                    TotpLoginChallenge.token_hash == challenge_token_hash,
+                )
+            )
+            await db.commit()
+
+        try:
+            delivery = await post.send(
+                login_code_mail(
+                    to=user_email,
+                    full_name=user_full_name,
+                    code=email_challenge.code,
+                    minutes=settings.email_otp_lifetime_minutes,
+                    language=mail_lang,
+                )
+            )
+        except BaseException:
+            await run_uninterruptible(_retire_challenge())
+            raise
+        if not delivery.sent:
+            await run_uninterruptible(_retire_challenge())
             raise EmailDeliveryUnavailableError(
                 "vi fikk ikke sendt engangskoden på e-post. Prøv igjen om litt."
             )
-        await db.commit()
         return TotpChallengeResponse(
             totp_required=True,
             challenge_token=email_challenge.token,
@@ -291,6 +322,8 @@ async def login_totp(
         verified = await totp_service.verify_login_challenge(
             db, challenge_token=payload.challenge_token, code=payload.code
         )
+        if verified.user.deleted_at is not None:
+            raise AccountDisabledError("kontoen er deaktivert")
     except (
         InvalidTotpCodeError,
         InvalidTotpChallengeError,
@@ -320,7 +353,7 @@ async def login_totp(
     dependencies=[Depends(rate_limit.check_login_rate_limit)],
 )
 async def biometric_challenge(
-    payload: BiometricChallengeRequest, db: DbSession
+    payload: BiometricChallengeRequest, request: Request, db: DbSession
 ) -> BiometricChallengeResponse:
     """Issue a 2-minute single-use challenge for mobile Face ID / Android Biometric sign-in.
 
@@ -334,7 +367,13 @@ async def biometric_challenge(
     - 403 ``account_disabled``: account is deactivated.
     - 409 ``bankid_account``: account uses BankID only.
     """
-    issued = await biometric_service.issue_login_challenge(db, device_key_id=payload.device_key_id)
+    try:
+        issued = await biometric_service.issue_login_challenge(
+            db, device_key_id=payload.device_key_id
+        )
+    except (InvalidBiometricDeviceError, AccountDisabledError):
+        rate_limit.record_failed_login_attempt(request)
+        raise
     await db.commit()
     return BiometricChallengeResponse(
         challenge_token=issued.challenge_token,
@@ -369,12 +408,21 @@ async def biometric_verify(
     - 403 ``account_disabled``: account is deactivated.
     - 409 ``bankid_account``: account switched to BankID.
     """
-    user = await biometric_service.verify_login_challenge(
-        db,
-        device_key_id=payload.device_key_id,
-        challenge_token=payload.challenge_token,
-        signature=payload.signature,
-    )
+    try:
+        user = await biometric_service.verify_login_challenge(
+            db,
+            device_key_id=payload.device_key_id,
+            challenge_token=payload.challenge_token,
+            signature=payload.signature,
+        )
+    except (
+        InvalidBiometricDeviceError,
+        InvalidBiometricChallengeError,
+        InvalidBiometricSignatureError,
+        AccountDisabledError,
+    ):
+        rate_limit.record_failed_login_attempt(request)
+        raise
     return await _sign_in(
         db,
         request,

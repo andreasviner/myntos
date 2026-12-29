@@ -110,16 +110,25 @@ const NON_COUNTRY_REGION_CODES = new Set([
   'ZZ',
 ]);
 
+const displayNamesCache: Partial<Record<'nb' | 'en', Intl.DisplayNames | null>> = {};
+
 function makeDisplayNames(lang: 'nb' | 'en'): Intl.DisplayNames | null {
+  if (Object.hasOwn(displayNamesCache, lang)) {
+    return displayNamesCache[lang] ?? null;
+  }
   try {
     if (typeof Intl === 'undefined' || typeof Intl.DisplayNames !== 'function') {
+      displayNamesCache[lang] = null;
       return null;
     }
-    return new Intl.DisplayNames([lang === 'en' ? 'en' : 'nb'], {
+    const created = new Intl.DisplayNames([lang === 'en' ? 'en' : 'nb'], {
       type: 'region',
       fallback: 'none',
     });
+    displayNamesCache[lang] = created;
+    return created;
   } catch {
+    displayNamesCache[lang] = null;
     return null;
   }
 }

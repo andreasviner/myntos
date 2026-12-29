@@ -85,7 +85,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   if (token === null) {
     finish('#ugyldig');
   } else {
-    forgetFragment();
     void confirmEmailChange(token)
       .then(({ email }) => {
         el('#ny-epost').textContent = email;

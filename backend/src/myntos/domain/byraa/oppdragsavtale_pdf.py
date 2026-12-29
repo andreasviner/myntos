@@ -8,6 +8,7 @@ Produces a clean, print-ready engagement letter compliant with Norwegian
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -62,6 +63,13 @@ class EngagementLetterPdfData:
     generated_on: date
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _clean_line(value: str) -> str:
+    return " ".join(_CONTROL_CHARS_RE.sub(" ", value).split())
+
+
 def _fmt_date(value: date) -> str:
     return value.strftime("%d.%m.%Y")
 
@@ -114,10 +122,16 @@ class _AgreementWriter:
 
 def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
     """Render an A4 Norwegian GRFS-compliant Oppdragsavtale as PDF bytes."""
-    status_label = _STATUS_LABELS.get(data.status, data.status)
+    status_label = _STATUS_LABELS.get(data.status, _clean_line(data.status))
+    firm_name = _clean_line(data.firm_name)
+    client_name = _clean_line(data.client_name)
+    accountant_name = _clean_line(data.accountant_name)
+    client_signer_name = _clean_line(data.client_signer_name)
+    client_address = _clean_line(data.client_address) if data.client_address else None
+
     writer = _AgreementWriter(
         header_title="OPPDRAGSAVTALE (GRFS)",
-        header_sub=f"{data.firm_name} / {data.client_name}",
+        header_sub=truncate(f"{firm_name} / {client_name}", 8.5, CONTENT_WIDTH - 140),
     )
 
     # Top title banner
@@ -138,17 +152,14 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
 
     # Parties two-column summary box
     col_mid = MARGIN + CONTENT_WIDTH / 2 + 6
-    box_top = writer.y + 4
     p.text(MARGIN, writer.y, "OPPDRAGSTAKER (REGNSKAPSFORETAK)", size=8.2, bold=True)
     p.text(col_mid, writer.y, "OPPDRAGSGIVER (KLIENT)", size=8.2, bold=True)
     writer.y -= 13
-    p.text(
-        MARGIN, writer.y, truncate(data.firm_name, 10, CONTENT_WIDTH / 2 - 12), size=10, bold=True
-    )
+    p.text(MARGIN, writer.y, truncate(firm_name, 10, CONTENT_WIDTH / 2 - 12), size=10, bold=True)
     p.text(
         col_mid,
         writer.y,
-        truncate(data.client_name, 10, CONTENT_WIDTH / 2 - 12),
+        truncate(client_name, 10, CONTENT_WIDTH / 2 - 12),
         size=10,
         bold=True,
     )
@@ -164,23 +175,20 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
     p.text(
         MARGIN,
         writer.y,
-        truncate(f"Oppdragsansvarlig: {data.accountant_name}", 9, CONTENT_WIDTH / 2 - 12),
+        truncate(f"Oppdragsansvarlig: {accountant_name}", 9, CONTENT_WIDTH / 2 - 12),
         size=9,
     )
     client_line = (
-        f"Signatar: {data.client_signer_name}"
-        if data.client_signer_name.strip()
-        else (data.client_address or "Adresse registrert i Enhetsregisteret")
+        f"Signatar: {client_signer_name}"
+        if client_signer_name
+        else (client_address or "Adresse registrert i Enhetsregisteret")
     )
     p.text(col_mid, writer.y, truncate(client_line, 9, CONTENT_WIDTH / 2 - 12), size=9)
-    if data.client_address and data.client_signer_name.strip():
+    if client_address and client_signer_name:
         writer.y -= 12.5
-        p.text(
-            col_mid, writer.y, truncate(data.client_address, 8.8, CONTENT_WIDTH / 2 - 12), size=8.8
-        )
+        p.text(col_mid, writer.y, truncate(client_address, 8.8, CONTENT_WIDTH / 2 - 12), size=8.8)
     writer.y -= 10
     p.line(MARGIN, writer.y, RIGHT_X, width=0.5, grey=0.75)
-    _ = box_top
     writer.y -= 16
 
     # Clause 1: Purpose & legal framework
@@ -193,15 +201,15 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
         "1. Formål og rettslig grunnlag",
         [
             (
-                f"Denne oppdragsavtalen regulerer regnskapsoppdraget mellom {data.firm_name} "
+                f"Denne oppdragsavtalen regulerer regnskapsoppdraget mellom {firm_name} "
                 f"(org.nr. {_fmt_orgnr(data.firm_orgnr)}, heretter kalt oppdragstaker) og "
-                f"{data.client_name} {client_clause_id}. Oppdraget utføres i samsvar med "
+                f"{client_name} {client_clause_id}. Oppdraget utføres i samsvar med "
                 "regnskapsførerloven, bokføringsloven, regnskapsloven og God "
                 "regnskapsføringsskikk (GRFS)."
             ),
             (
                 f"Utpekt oppdragsansvarlig statsautorisert regnskapsfører hos oppdragstaker er "
-                f"{data.accountant_name}. Oppdragsansvarlig har ansvaret for kvalitetskontroll "
+                f"{accountant_name}. Oppdragsansvarlig har ansvaret for kvalitetskontroll "
                 "og faglig oppfølging av oppdraget."
             ),
         ],
@@ -298,8 +306,10 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
     )
 
     # Optional Clause 6: Notes
-    if data.notes.strip():
-        writer.clause("6. Særlige vilkår og merknader", [data.notes.strip()])
+    note_paragraphs = [_clean_line(par) for par in re.split(r"\r\n|\r|\n", data.notes)]
+    note_paragraphs = [par for par in note_paragraphs if par]
+    if note_paragraphs:
+        writer.clause("6. Særlige vilkår og merknader", note_paragraphs)
 
     # Signature block
     writer.ensure_space(105)
@@ -319,21 +329,19 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
     p.text(
         MARGIN,
         writer.y - 36,
-        f"For {truncate(data.firm_name, 8.8, CONTENT_WIDTH / 2 - 20)}",
+        f"For {truncate(firm_name, 8.8, CONTENT_WIDTH / 2 - 20)}",
         size=8.8,
         bold=True,
     )
     p.text(
         right_start,
         writer.y - 36,
-        f"For {truncate(data.client_name, 8.8, CONTENT_WIDTH / 2 - 20)}",
+        f"For {truncate(client_name, 8.8, CONTENT_WIDTH / 2 - 20)}",
         size=8.8,
         bold=True,
     )
-    p.text(
-        MARGIN, writer.y - 48, truncate(data.accountant_name, 8.5, CONTENT_WIDTH / 2 - 20), size=8.5
-    )
-    signer_caption = data.client_signer_name.strip() or "Daglig leder / styreleder"
+    p.text(MARGIN, writer.y - 48, truncate(accountant_name, 8.5, CONTENT_WIDTH / 2 - 20), size=8.5)
+    signer_caption = client_signer_name or "Daglig leder / styreleder"
     p.text(
         right_start, writer.y - 48, truncate(signer_caption, 8.5, CONTENT_WIDTH / 2 - 20), size=8.5
     )

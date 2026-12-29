@@ -36,7 +36,6 @@ from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.bilag.models import VoucherExplanation
 from myntos.domain.faktura.errors import PaymentExceedsOutstandingError
 from myntos.domain.ledger import kontoplan, posting
@@ -46,6 +45,7 @@ from myntos.domain.ledger.chart import (
     FX_LOSS_ACCOUNT,
     SUPPLIER_CREDIT_NOTE_OFFSET_VOUCHER_TYPE,
 )
+from myntos.domain.ledger.errors import InactiveAccountError, InvalidAmountError
 from myntos.domain.ledger.models import Company, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.leverandor import service as leverandor_service
@@ -59,11 +59,20 @@ from myntos.domain.leverandor.errors import (
     SupplierInvoiceNotPayableError,
 )
 from myntos.domain.leverandor.models import SupplierCreditNoteApplication, SupplierInvoice
-from myntos.domain.leverandor.service import SupplierPaymentState, SupplierSettlement
+from myntos.domain.leverandor.service import (
+    SupplierPaymentState,
+    SupplierSettlement,
+)
+from myntos.domain.leverandor.service import (
+    format_money as _format_money,
+)
+from myntos.domain.leverandor.settlements import _MAX_PG_INT32
 
 MIN_REVERSAL_REASON = 5
 MAX_REVERSAL_REASON = 4000
 _DESCRIPTION_LENGTH = 255
+# Matches SupplierCreditNoteApplication.applied_amount Numeric(14, 2).
+_MAX_CREDIT_NOTE_OFFSET = Decimal("999999999999.99")
 
 
 @dataclass(frozen=True)
@@ -113,13 +122,9 @@ class CreditNoteOffsetResult:
     invoice_settlement: SupplierSettlement
 
 
-def _format_money(currency: str, value: Decimal) -> str:
-    if currency == "NOK":
-        return f"{_kroner(value)} kr"
-    return f"{currency} {_kroner(value)}"
-
-
 def _check_reason(reason: str) -> str:
+    if "\x00" in reason:
+        raise InvalidCreditNoteOffsetError("feltet inneholder ugyldige tegn")
     cleaned = reason.strip()
     if len(cleaned) < MIN_REVERSAL_REASON:
         raise InvalidCreditNoteOffsetError(
@@ -172,6 +177,8 @@ async def get_application_row(
     db: AsyncSession, *, company: Company, application_id: int
 ) -> SupplierCreditNoteApplication:
     """Load one credit-note offset application scoped strictly to ``company.id``, or raise 404."""
+    if application_id < 1 or application_id > _MAX_PG_INT32:
+        raise SupplierCreditNoteApplicationNotFoundError("finner ikke kreditnotaavregningen")
     row = await db.scalar(
         _application_query()
         .where(
@@ -198,14 +205,15 @@ def _carrying_nok_for_offset(
         # Final settlement relieves the exact remaining NOK carrying value on
         # 2400 so prior partial-offset rounding never leaves øre dust.
         return settlement.outstanding_nok
-    max_partial_nok = (
-        settlement.outstanding_nok - Decimal("0.01")
-        if settlement.outstanding_nok > Decimal("0.01")
-        else settlement.outstanding_nok
-    )
+    if settlement.outstanding_nok <= Decimal("0.01"):
+        raise InvalidAmountError(
+            "gjenstående bokført beløp i NOK er 0,01 kr og kan ikke delavregnes videre; "
+            "avregn hele restbeløpet"
+        )
+    max_partial_nok = settlement.outstanding_nok - Decimal("0.01")
     relieved = min(quantize_money(applied_amount * doc.exchange_rate), max_partial_nok)
-    if relieved <= ZERO and settlement.outstanding_nok > ZERO:
-        relieved = min(Decimal("0.01"), settlement.outstanding_nok)
+    if relieved <= ZERO:
+        relieved = Decimal("0.01")
     return relieved
 
 
@@ -330,6 +338,10 @@ async def apply_credit_note(
     """
     # Lock both supplier_invoice rows in ascending ID order so concurrent
     # requests against the same pair never deadlock on PostgreSQL.
+    if credit_note_id < 1 or credit_note_id > _MAX_PG_INT32:
+        raise SupplierInvoiceNotFoundError("finner ikke leverandørkreditnotaen")
+    if supplier_invoice_id < 1 or supplier_invoice_id > _MAX_PG_INT32:
+        raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
     lock_ids = sorted({credit_note_id, supplier_invoice_id})
     locked = set(
         await db.scalars(
@@ -348,10 +360,10 @@ async def apply_credit_note(
         raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
 
     credit_note = await leverandor_service.get_supplier_invoice(
-        db, company=company, supplier_invoice_id=credit_note_id
+        db, company=company, supplier_invoice_id=credit_note_id, populate_existing=True
     )
     invoice = await leverandor_service.get_supplier_invoice(
-        db, company=company, supplier_invoice_id=supplier_invoice_id
+        db, company=company, supplier_invoice_id=supplier_invoice_id, populate_existing=True
     )
 
     if not credit_note.is_credit_note:
@@ -416,6 +428,8 @@ async def apply_credit_note(
                 f"igjen på leverandørfaktura {invoice.invoice_number} "
                 f"({_format_money(invoice.currency, inv_st.outstanding)})"
             )
+    if gross > _MAX_CREDIT_NOTE_OFFSET:
+        raise InvalidAmountError("beløpet er for stort")
 
     effective_date = applied_date or leverandor_service.today_in_norway()
     financial_year = await ledger_service.ensure_financial_year(
@@ -426,6 +440,8 @@ async def apply_credit_note(
     is_foreign = invoice.currency != "NOK"
     inv_nok = _carrying_nok_for_offset(invoice, inv_st, applied_amount=gross)
     cn_nok = _carrying_nok_for_offset(credit_note, cn_st, applied_amount=gross)
+    if inv_nok <= ZERO or cn_nok <= ZERO:
+        raise InvalidAmountError("omregnet beløp i NOK må være større enn null")
     fx_diff = inv_nok - cn_nok
 
     desc = (
@@ -461,6 +477,10 @@ async def apply_credit_note(
         fx_gain_account = await kontoplan.ensure_seeded_account(
             db, company=company, number=FX_GAIN_ACCOUNT
         )
+        if not fx_gain_account.is_active:
+            raise InactiveAccountError(
+                f"konto {FX_GAIN_ACCOUNT} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
         lines.append(
             TransactionLine(
                 account=fx_gain_account,
@@ -474,6 +494,10 @@ async def apply_credit_note(
         fx_loss_account = await kontoplan.ensure_seeded_account(
             db, company=company, number=FX_LOSS_ACCOUNT
         )
+        if not fx_loss_account.is_active:
+            raise InactiveAccountError(
+                f"konto {FX_LOSS_ACCOUNT} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
         lines.append(
             TransactionLine(
                 account=fx_loss_account,
@@ -545,6 +569,34 @@ async def reverse_credit_note_application(
 ) -> CreditNoteOffsetResult:
     """Reverse one supplier credit-note offset via ``posting.build_reversal`` with a reason."""
     cleaned_reason = _check_reason(reason)
+    if application_id < 1 or application_id > _MAX_PG_INT32:
+        raise SupplierCreditNoteApplicationNotFoundError("finner ikke kreditnotaavregningen")
+    # Canonical lock order: SupplierInvoice (ASC) -> SupplierCreditNoteApplication ->
+    # FinancialYear -> Journal(KJOP), matching apply_credit_note and reverse_supplier_invoice.
+    ref = (
+        await db.execute(
+            select(
+                SupplierCreditNoteApplication.credit_note_id,
+                SupplierCreditNoteApplication.supplier_invoice_id,
+            ).where(
+                SupplierCreditNoteApplication.id == application_id,
+                SupplierCreditNoteApplication.company_id == company.id,
+            )
+        )
+    ).first()
+    if ref is None:
+        raise SupplierCreditNoteApplicationNotFoundError("finner ikke kreditnotaavregningen")
+
+    lock_ids = sorted({int(ref[0]), int(ref[1])})
+    await db.execute(
+        select(SupplierInvoice.id)
+        .where(
+            SupplierInvoice.company_id == company.id,
+            SupplierInvoice.id.in_(lock_ids),
+        )
+        .order_by(SupplierInvoice.id.asc())
+        .with_for_update()
+    )
     locked_app = await db.scalar(
         select(SupplierCreditNoteApplication.id)
         .where(
@@ -557,16 +609,6 @@ async def reverse_credit_note_application(
         raise SupplierCreditNoteApplicationNotFoundError("finner ikke kreditnotaavregningen")
 
     application = await get_application_row(db, company=company, application_id=application_id)
-    lock_ids = sorted({application.credit_note_id, application.supplier_invoice_id})
-    await db.execute(
-        select(SupplierInvoice.id)
-        .where(
-            SupplierInvoice.company_id == company.id,
-            SupplierInvoice.id.in_(lock_ids),
-        )
-        .order_by(SupplierInvoice.id)
-        .with_for_update()
-    )
     if application.reversed_by_voucher_id is not None:
         raise CreditNoteOffsetAlreadyReversedError(
             "denne kreditnotaavregningen er allerede reversert"

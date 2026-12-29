@@ -46,8 +46,9 @@ attachments to imported vouchers, and unmatched files are archived safely.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». When the files need accounts
-  the chart of accounts does not have, only «Administrator» or «Eier» can post.
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». When the
+  files need accounts the chart of accounts does not have, `ledger:chart`
+  («Regnskapsfører», «Administrator» or «Eier») is required to post.
 - The export files from the old program: SAF-T (v1.10–v1.40, including both
   v1.30 and v1.40; one per year, each from
   1 January, the years one after another with none missing, every year but the
@@ -68,11 +69,11 @@ attachments to imported vouchers, and unmatched files are archived safely.
 
 ## Steps
 
-1. Open `https://myntos.no/tidligere-program/`: the button «Hent regnskapet» on
-   «Oversikt» (shown while the books are empty), on «Inngående balanse», on
-   the move guides under «Kom i gang», or the link «Hent regnskapet fra et
-   annet program» in the note at the bottom of «Oversikt». A move guide's
-   «Hent regnskapet» opens it with that program chosen.
+1. Open `https://myntos.no/tidligere-program/`: from «Mer» in the top menu →
+   «Tidligere program», the button «Hent regnskapet» on «Oversikt» (shown while
+   the books are empty), on «Inngående balanse», or on the move guides under
+   «Kom i gang». A move guide's «Hent regnskapet» opens it with that program
+   chosen.
 2. Optionally choose the program under «Programmet du kommer fra» (20 named
    programs plus «Annet program», including Kronel and Myntos regnskapsdump). It adds a link to the move guide for finding
    the export files in that program, says what becomes of the documents behind
@@ -223,7 +224,7 @@ eller utgifter fra Excel / CSV»** on `https://myntos.no/tidligere-program/`:
 | «Filen har flere bankkontoer under samme hovedkonto, og Myntos foreslår egne bankkontoer …» | The previous program exported multiple bank sub-accounts under one four-digit prefix (such as Fiken's `1920:01` and `1920:02`). Myntos proposes separate bank accounts (`1920`, `1921`, …) so each keeps its own balance and vouchers. Review or adjust them under «Bankkontoer i filen» before posting, or press «Slå alle sammen på 1920» to combine them |
 | «Filen har flere underkontoer under samme firesifrede konto …» | Several sub-accounts from the file land on the same four-digit Myntos account, with the source account code preserved in each line's description. Open «Andre underkontoer som slås sammen» or «Alle kontoer i filen» to split any of them onto separate accounts before posting |
 | «Konto … er bankkontoen …, og er merket som bankkonto …» | The old program kept the company's bank on another account than 1920 (Tripletex keeps a farm's driftskreditt on 2390), and the file says so. The account is marked as a bank account, so «Oversikt» counts the money on it. Nothing is moved; it can be undone with «Ikke bankkonto» on «Kontoplan»: [Mark an account as a bank account](https://myntos.no/llms/help/chart-of-accounts/mark-an-account-as-a-bank-account.md) |
-| «Konto … er bankkontoen …. Be en administrator eller eier merke den …» | The same, but the person may not change the kontoplan | An «Administrator» or «Eier» presses «Merk som bankkonto» on «Kontoplan» |
+| «Konto … er bankkontoen …. Be en administrator eller eier merke den …» | The same, but the person may not change the kontoplan | A «Regnskapsfører», «Administrator» or «Eier» presses «Merk som bankkonto» on «Kontoplan» |
 | «Regnskapet i Myntos starter i …, ikke i …» | The files go further back than the books in Myntos did; those years are added |
 | «Filen for … har ingen saldoer per 1. januar …» | The books began in that year in the old program (the farm's Tripletex books began in June). Nothing to post as opening balance; everything is in the vouchers |
 | «Inngående balanse for … (bilag …) reverseres, og en ny føres per 1. januar …» | An opening balance posted for a later year is replaced by one from the earliest file, so nothing counts twice. Accounts the person had moved in it (the driftskreditt to 1920) are moved in the new one too |
@@ -249,14 +250,14 @@ eller utgifter fra Excel / CSV»** on `https://myntos.no/tidligere-program/`:
 | «filen sier at den har … bilag, men Myntos fant …» | The download was cut short | Download the file again |
 | «SAF-T-filen er delt i … deler …» | The program split a large file | Export a shorter period |
 | «… har ingen SAF-T-fil i seg», «… er et regneark …», «… har dokumenter, men ingen SAF-T-fil» | A ZIP or workbook without the SAF-T files: from Fiken, «fiken-bilag-…», «fiken-dokumenter-…» or the Excel workbook | Upload the SAF-T file for each year, or Fiken's complete export |
-| «… er en PDF, ikke en SAF-T-fil» | A printout or a receipt sent as a SAF-T file | Tripletex's printout goes in «Vedlegg fra Tripletex»; from other programs the PDFs stay in the old program's archive |
+| «… er en PDF, ikke en SAF-T-fil» | A printout or a receipt sent as a SAF-T file | Tripletex's printout goes in «Vedlegg fra Tripletex»; for individual receipts or invoices, attach them on the voucher under «Bilag» (`/bilag/`), or pack multiple PDFs into a `.zip` archive to upload as a bilag ZIP |
 | «… har mer enn 300 000 bilagslinjer …» or «… er mer enn 1 GB XML …» | One year is more than Myntos reads from a file | Export a shorter period from the old program |
 | «Myntos leser høyst 100 SAF-T-filer …» or «Filene har til sammen mer enn 1 000 000 bilagslinjer …» | More than 100 annual files or more than 1 000 000 cumulative voucher lines in one upload | Choose a start year under «Flere valg» → «Fra og med år (valgfritt)» to import newer years |
 | «Ingen av SAF-T-filene gjelder fra og med …» or «Filene gjelder …, og ingen av dem er fra og med …» | Chosen start year is later than every year in the uploaded files | Lower «Fra og med år (valgfritt)» under «Flere valg» or leave it blank |
 | «Myntos har allerede … bilag fra … til … som ikke kom fra filen.» (in red) | Payments already registered in Myntos for those months | «Forkast», upload again with «Til og med» the day before the first of them |
 | «… av linjene har flere mva-koder med grunnlag som til sammen er mer enn linjens beløp …» (in red) | A line's VAT codes cover more than the line itself. Myntos cannot tell how much of the line each code is for, and guessing would put the wrong VAT on the melding | Report it under «Meld feil eller ønsker», naming the bilag the message lists: [Report a bug or ask for something](https://myntos.no/llms/help/feedback/report-a-bug-or-ask-for-something.md). Meanwhile, «Til og med» the day before the first of them brings over everything before it |
 | «Ingenting ble ført: regnskapet har endret seg siden filene ble lest.» | Something was registered between reading and posting | Read the new review, and post again if it is right |
-| «Før …» is greyed out, with «Bare en administrator eller eier kan legge til kontoer …» | The person is «Medlem» and the files need new accounts | Ask an administrator or owner to post it |
+| «Før …» is greyed out, with «Bare en administrator, regnskapsfører eller eier kan legge til kontoer …» | The person is «Medlem» and the files need new accounts | Ask a «Regnskapsfører», «Administrator» or «Eier» to post it |
 | «Regnskapsåret … er avsluttet i Myntos …» | A year in the files is closed in Myntos | Reopen it under «Årsavslutning», or leave its file out |
 | «Regnskapet er ført, men ikke alle dokumentene i eksporten ble tatt vare på. …» | The books are posted; storing the export's documents stopped halfway | Press «Ta vare på resten av dokumentene»; what is kept already is not kept twice |
 
@@ -281,10 +282,11 @@ eller utgifter fra Excel / CSV»** on `https://myntos.no/tidligere-program/`:
   selskapet» (`/organisasjon/#selskap`) when setting up bank reconciliation or
   invoicing.
 - Myntos keeps the uploaded files only until they are posted or thrown away,
-  and at most 14 days. From Fiken's complete export it keeps every document
-  for good once the books are posted, on no voucher. From other programs the
-  documents stay in the old program's archive; keep it, with the SAF-T files:
-  they are the documentation of those years.
+  and at most 14 days. From Fiken's complete export (or a generic bilag ZIP
+  dropped on `/tidligere-program/`) it keeps every document for good once
+  posted, and individual PDFs can also be attached directly to any imported
+  voucher under «Bilag» (`/bilag/`). Always keep your original SAF-T files and
+  previous-program archive for the five-year statutory retention period.
 - An opening balance on its own, without vouchers, is entered on «Inngående
   balanse»:
   [Import the opening balance from a SAF-T file](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saf-t-file.md).

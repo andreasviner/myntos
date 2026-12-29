@@ -16,6 +16,11 @@ from __future__ import annotations
 
 import re
 
+from myntos.core._error_messages_wave16_en import (
+    WAVE16_EXTRA_EXACT_EN,
+    WAVE16_EXTRA_PATTERNS_EN,
+)
+
 WAVES_EXTRA_EXACT_EN: dict[str, str] = {
     # --- GAP-P1: Bank statement PDF import ---
     ("filen er ikke en gyldig PDF-fil (mangler %PDF-signatur). Last opp en PDF-kontoutskrift"): (
@@ -265,6 +270,7 @@ WAVES_EXTRA_EXACT_EN: dict[str, str] = {
         "Missing a valid quantity of shares/units for buy/sell."
     ),
     "Mangler gyldig kjøpesum i NOK.": "Missing a valid purchase amount in NOK.",
+    "Mangler gyldig salgssum i NOK.": "Missing a valid sale proceeds amount in NOK.",
     "Mangler gyldig brutto utbytte i NOK.": "Missing a valid gross dividend in NOK.",
     "Kildeskatt er større enn eller lik brutto utbytte.": (
         "Withholding tax is greater than or equal to the gross dividend."
@@ -353,6 +359,56 @@ WAVES_EXTRA_EXACT_EN: dict[str, str] = {
     "merknad for ekstern omsetning kan være høyst 255 tegn": (
         "Note for external prior turnover may be at most 255 characters."
     ),
+    # --- Wave 15 (#545: w15-ops errors & commerce review warnings) ---
+    (
+        "kan ikke endre gjeldskonto på et firmakort som har bokførte transaksjoner. "
+        "Reverser de bokførte transaksjonene først eller opprett et nytt kort"
+    ): (
+        "Cannot change the liability account on a corporate card that has posted "
+        "transactions. Reverse the posted transactions first or create a new card."
+    ),
+    "kan ikke bokføre verdiendring når beholdningen er 0 andeler": (
+        "Cannot post a valuation change when the holding is 0 shares."
+    ),
+    (
+        "kan ikke endre balansekonto på et driftsmiddel som har bokførte regnskapsmessige "
+        "avskrivninger eller nedskrivninger. Reverser hendelsene først"
+    ): (
+        "Cannot change the balance sheet account on a fixed asset that has posted "
+        "accounting depreciation or write-downs. Reverse those events first."
+    ),
+    (
+        "kan ikke endre regnskapsmessig avskrivningsmetode på et driftsmiddel som har "
+        "bokførte regnskapsmessige avskrivninger eller nedskrivninger. "
+        "Reverser hendelsene først"
+    ): (
+        "Cannot change the accounting depreciation method on a fixed asset that has "
+        "posted accounting depreciation or write-downs. Reverse those events first."
+    ),
+    (
+        "kan ikke reversere utbetalingen så lenge det finnes aktive avdrag, utvidelser "
+        "eller renteføringer på lånet. Reverser disse først"
+    ): (
+        "Cannot reverse the disbursement while active repayments, additions, or interest "
+        "postings exist on the loan. Reverse those first."
+    ),
+    (
+        "Refusjonen inneholder en manuell justering uten mva-fordeling. "
+        "Kontroller mva-koden før bokføring."
+    ): (
+        "The refund contains a manual adjustment without a VAT breakdown. "
+        "Review the VAT code before booking."
+    ),
+    (
+        "Refusjonsbeløpet er lavere enn summen av refunderte vare- og fraktlinjer "
+        "(for eksempel retur- eller håndteringsgebyr). Kontroller mva-koden på "
+        "differansen før bokføring."
+    ): (
+        "The refund amount is lower than the sum of refunded item and shipping lines "
+        "(for example a restocking or handling fee). Review the VAT code on the "
+        "difference before booking."
+    ),
+    **WAVE16_EXTRA_EXACT_EN,
 }
 
 WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -473,7 +529,10 @@ WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"No accounts were found in \1 for this connection.",
     ),
     (
-        re.compile(r"^Fant ikke kontonummer (.+?) i (.+) \(fant: (.+)\)$"),
+        re.compile(
+            r"^Fant ikke kontonummer ((?>(?:(?! i ).)+)) i "
+            r"((?>(?:(?! \(fant: ).)+)) \(fant: ([^)]+)\)$"
+        ),
         r"Account number \1 was not found in \2 (found: \3).",
     ),
     (
@@ -492,7 +551,8 @@ WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+?)-konto (.+?) ble hoppet over fordi flere bankkontoer i Myntos deler "
+            r"^((?>(?:(?!-konto ).)+))-konto ((?>(?:(?! ble hoppet over ).)+)) "
+            r"ble hoppet over fordi flere bankkontoer i Myntos deler "
             r"hovedbokskonto (\d+)\. Registrer kontonummeret under Selskapet for "
             r"entydig kobling\.$"
         ),
@@ -502,7 +562,8 @@ WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+?)-konto (.+?) ble hoppet over fordi den ikke er registrert på selskapet "
+            r"^((?>(?:(?!-konto ).)+))-konto ((?>(?:(?! ble hoppet over ).)+)) "
+            r"ble hoppet over fordi den ikke er registrert på selskapet "
             r"og ingen entydig bankkonto på hovedbokskonto (\d+) ble funnet\.$"
         ),
         r"\1 account \2 was skipped because it is not registered on the company and no "
@@ -510,7 +571,8 @@ WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+?)-konto (.+?) ble hoppet over fordi den ikke er registrert på selskapet\. "
+            r"^((?>(?:(?!-konto ).)+))-konto ((?>(?:(?! ble hoppet over ).)+)) "
+            r"ble hoppet over fordi den ikke er registrert på selskapet\. "
             r"Legg til kontonummeret under Selskapet eller velg et kontonummer i tilkoblingen\.$"
         ),
         r"\1 account \2 was skipped because it is not registered on the company. "
@@ -583,7 +645,10 @@ WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # --- GAP-P13: Supplier credit-note offset ---
     (
         re.compile(
-            r"^leverandørkreditnota (.+?) tilhører (.+?), men faktura (.+?) tilhører (.+?)\. "
+            r"^leverandørkreditnota ((?>(?:(?! tilhører ).)+)) tilhører "
+            r"((?>(?:(?!, men faktura ).)+)), men faktura "
+            r"((?>(?:(?! tilhører ).)+)) tilhører "
+            r"((?>(?:(?!\. Kreditnota ).)+))\. "
             r"Kreditnota kan bare avregnes mot fakturaer fra samme leverandør$"
         ),
         r"Supplier credit note \1 belongs to \2, but invoice \3 belongs to \4. "
@@ -591,26 +656,46 @@ WAVES_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^leverandørkreditnota (.+?) \(([A-Z]{3})\) og leverandørfaktura (.+?) "
-            r"\(([A-Z]{3})\) har ulike valutaer og kan ikke avregnes direkte mot hverandre$"
+            r"^leverandørkreditnota ((?>(?:(?! \().)+)) \(([A-Z]{3})\) og "
+            r"leverandørfaktura ((?>(?:(?! \().)+)) \(([A-Z]{3})\) har ulike valutaer "
+            r"og kan ikke avregnes direkte mot hverandre$"
         ),
         r"Supplier credit note \1 (\2) and supplier invoice \3 (\4) have different currencies "
         r"and cannot be offset directly against each other.",
     ),
     (
         re.compile(
-            r"^beløpet \((.+?)\) overstiger gjenstående beløp på leverandørkreditnota (.+?) "
-            r"\((.+?)\)$"
+            r"^beløpet \(([^)]+)\) overstiger gjenstående beløp på leverandørkreditnota "
+            r"((?>(?:(?! \().)+)) \(([^)]+)\)$"
         ),
         r"The amount (\1) exceeds the remaining balance on supplier credit note \2 (\3).",
     ),
     (
         re.compile(
-            r"^beløpet \((.+?)\) er høyere enn det som står igjen på leverandørfaktura (.+?) "
-            r"\((.+?)\)$"
+            r"^beløpet \(([^)]+)\) er høyere enn det som står igjen på leverandørfaktura "
+            r"((?>(?:(?! \().)+)) \(([^)]+)\)$"
         ),
         r"The amount (\1) exceeds the remaining unpaid balance on supplier invoice \2 (\3).",
     ),
+    # --- Wave 15 (#545: w15-ops parameterized errors) ---
+    (
+        re.compile(
+            r"^ikke nok beholdning på ((?>(?:(?! etter ).)+)) etter (\S+) "
+            r"\(tilgjengelig uten negativ fremtidig beholdning: ([^,)]+), "
+            r"forsøkt overført: ([^)]+)\)\.?$"
+        ),
+        r"Insufficient stock at \1 after \2 (available without negative future stock: "
+        r"\3, attempted transfer: \4).",
+    ),
+    (
+        re.compile(
+            r"^kostpris kan ikke settes lavere enn allerede bokførte regnskapsmessige "
+            r"avskrivninger og nedskrivninger \((.+?) kr\)\.?$"
+        ),
+        r"Cost price cannot be set lower than already posted accounting depreciation and "
+        r"write-downs (\1 NOK).",
+    ),
+    *WAVE16_EXTRA_PATTERNS_EN,
 )
 
 WAVES_BY_CODE_EN: dict[str, str] = {

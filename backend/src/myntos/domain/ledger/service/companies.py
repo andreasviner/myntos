@@ -8,11 +8,11 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
 from myntos.domain.altinn.errors import SystemUserOrgnrMismatchError
-from myntos.domain.identity.models import CompanyMembership, Organization, OrganizationRole
-from myntos.domain.ledger import landbruk, vatstatus
+from myntos.domain.identity.models import CompanyMembership, Organization, OrganizationRole, User
 from myntos.domain.ledger.bankkonto import validate_bank_account
 from myntos.domain.ledger.chart import (
     CASH_JOURNAL_DESCRIPTION,
@@ -27,6 +27,7 @@ from myntos.domain.ledger.errors import (
     CompanyOrgnrLockedError,
     CompanyOrgnrRequiredError,
     DuplicateCompanyError,
+    InvalidFirstFinancialYearError,
     InvalidOrgnrError,
     InvalidRecurringSetupError,
     InvalidVatPeriodError,
@@ -40,7 +41,6 @@ from myntos.domain.ledger.models import (
     Account,
     Company,
     CompanyBankAccount,
-    CompanyRegisterSnapshot,
     Journal,
     TaxCode,
     TaxRate,
@@ -57,9 +57,25 @@ from myntos.domain.ledger.test_company import (
     require_non_test_company,
 )
 from myntos.domain.mottak.allocation import ensure_inbox_address
-from myntos.integrations.brreg import RegisteredUnit
 
-from ._common import _seeded_tax_rate_valid_from
+from ._common import (
+    _MAX_PG_INT32,
+    FIRST_FINANCIAL_YEAR_MAX,
+    FIRST_FINANCIAL_YEAR_MIN,
+    _seeded_tax_rate_valid_from,
+)
+from .company_register import (
+    REGISTER_FIELDS as REGISTER_FIELDS,
+)
+from .company_register import (
+    get_register_snapshot as get_register_snapshot,
+)
+from .company_register import (
+    refresh_company_from_register as refresh_company_from_register,
+)
+from .company_register import (
+    store_register_snapshot as store_register_snapshot,
+)
 from .financial_years import _open_financial_year
 
 # --- Companies ------------------------------------------------------------------
@@ -113,21 +129,36 @@ async def create_company(
     it is why colleagues are invited to *this* company rather than to the
     account.
     """
+    if (
+        first_financial_year < FIRST_FINANCIAL_YEAR_MIN
+        or first_financial_year > FIRST_FINANCIAL_YEAR_MAX
+    ):
+        raise InvalidFirstFinancialYearError(
+            f"første regnskapsår må være mellom {FIRST_FINANCIAL_YEAR_MIN} og "
+            f"{FIRST_FINANCIAL_YEAR_MAX}"
+        )
+
     cleaned_orgnr = orgnr.strip() if isinstance(orgnr, str) else None
-    form_upper = (organisation_form or "").strip().upper()
-    cleaned_name = (name or "").strip()
+    cleaned_org_form = (organisation_form or "").replace("\x00", "").strip()
+    form_upper = cleaned_org_form.upper()
+    cleaned_name = (name or "").replace("\x00", "").strip()
 
     normalised: str | None
     resolved_form: str | None
-    resolved_address = address_line.strip() if address_line else None
-    resolved_postal_code = postal_code.strip() if postal_code else None
-    resolved_city = city.strip() if city else None
+    auto_generated_orgnr = False
+    taken_orgnrs: set[str] = set()
+    resolved_address = address_line.replace("\x00", "").strip() or None if address_line else None
+    resolved_postal_code = postal_code.replace("\x00", "").strip() or None if postal_code else None
+    resolved_city = city.replace("\x00", "").strip() or None if city else None
     resolved_bank_account = bank_account
 
     if is_test:
         if not allow_over_test_cap:
             from myntos.auth.oauth_models import SandboxCompany
 
+            # Serialize concurrent test-company creations per user so the cap
+            # cannot be exceeded via parallel requests.
+            await db.scalar(select(User.id).where(User.id == created_by_user_id).with_for_update())
             sandbox_ids = select(SandboxCompany.company_id).scalar_subquery()
             active_test_count = len(
                 (
@@ -170,7 +201,7 @@ async def create_company(
             resolved_form = PRIVATE_ORG_FORM
         else:
             resolved_form = (
-                form_upper if form_upper in {"AS", "ENK"} else (organisation_form or "AS")
+                form_upper if form_upper in {"AS", "ENK"} else (cleaned_org_form or "AS")
             )
             if cleaned_orgnr:
                 validated = validate_orgnr(cleaned_orgnr)
@@ -194,6 +225,7 @@ async def create_company(
                     if val is not None
                 }
                 normalised = next_synthetic_orgnr(taken_orgnrs)
+                auto_generated_orgnr = True
 
         if not cleaned_name:
             existing_names = list(
@@ -245,7 +277,7 @@ async def create_company(
             resolved_form = PRIVATE_ORG_FORM
         else:
             normalised = validate_orgnr(cleaned_orgnr or "")
-            resolved_form = organisation_form
+            resolved_form = cleaned_org_form or None
 
     # Checked here rather than after the insert, so a transposed pair is a 422
     # about the account number and not a company that half exists. The signup
@@ -253,36 +285,43 @@ async def create_company(
     # :func:`add_bank_account`, and this one is the primary because it is the
     # only one.
     account_number = validate_bank_account(resolved_bank_account) if resolved_bank_account else None
-    company = Company(
-        organization_id=organization.id,
-        orgnr=normalised,
-        name=cleaned_name,
-        address_line=resolved_address,
-        postal_code=resolved_postal_code,
-        city=resolved_city,
-        vat_registered=vat_registered,
-        in_foretaksregisteret=in_foretaksregisteret,
-        organisation_form=resolved_form,
-        is_test=is_test,
-        # Through the relationship and before the flush, unlike the kontoplan
-        # below, which is added row by row. Setting a collection on an object
-        # that is still transient is what marks it *loaded*: the caller reads
-        # ``company.bank_accounts`` to build its response, and on a persistent
-        # object an unloaded collection is a lazy load, which under asyncio is
-        # not a slow query, it is a MissingGreenlet.
-        bank_accounts=(
-            []
-            if account_number is None
-            else [CompanyBankAccount(account=account_number, is_primary=True)]
-        ),
-    )
-    db.add(company)
-    try:
-        await db.flush()
-    except IntegrityError as error:
-        raise DuplicateCompanyError(
-            f"organisasjonen fører allerede regnskap for {normalised}"
-        ) from error
+    max_attempts = 5 if auto_generated_orgnr else 1
+    company: Company | None = None
+    for attempt in range(max_attempts):
+        # Set ``bank_accounts`` on the transient object so the collection is
+        # marked loaded (avoiding async MissingGreenlet when callers read it).
+        candidate = Company(
+            organization_id=organization.id,
+            orgnr=normalised,
+            name=cleaned_name,
+            address_line=resolved_address,
+            postal_code=resolved_postal_code,
+            city=resolved_city,
+            vat_registered=vat_registered,
+            in_foretaksregisteret=in_foretaksregisteret,
+            organisation_form=resolved_form,
+            is_test=is_test,
+            bank_accounts=(
+                []
+                if account_number is None
+                else [CompanyBankAccount(account=account_number, is_primary=True)]
+            ),
+        )
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+            company = candidate
+            break
+        except IntegrityError as error:
+            if auto_generated_orgnr and normalised is not None and attempt + 1 < max_attempts:
+                taken_orgnrs.add(normalised)
+                normalised = next_synthetic_orgnr(taken_orgnrs)
+                continue
+            raise DuplicateCompanyError(
+                f"organisasjonen fører allerede regnskap for {normalised}"
+            ) from error
+    assert company is not None  # noqa: S101
 
     await _seed_chart_of_accounts(db, company, first_financial_year)
     await _seed_tax_codes(db, company, first_financial_year)
@@ -352,6 +391,29 @@ async def _seed_tax_codes(db: AsyncSession, company: Company, year: int) -> None
     await db.flush()
 
 
+async def _lock_open_company(
+    db: AsyncSession,
+    company_id: int,
+    *,
+    with_bank_accounts: bool = False,
+) -> Company:
+    """Lock and reload an active (non-closed) ``Company`` row ``FOR UPDATE``."""
+    if company_id < 1 or company_id > _MAX_PG_INT32:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    stmt = (
+        select(Company)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if with_bank_accounts:
+        stmt = stmt.options(selectinload(Company.bank_accounts))
+    locked = await db.scalar(stmt)
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return locked
+
+
 async def update_company_profile(
     db: AsyncSession,
     *,
@@ -400,9 +462,11 @@ async def update_company_profile(
     that took one number would only ever be able to describe the first of them.
     :func:`add_bank_account` and its neighbours below own that.
     """
-    # Held in a local, because the message below is built after a failed flush,
-    # and reading it off the instance there would send SQLAlchemy to a
-    # connection the IntegrityError has already broken.
+    company = await _lock_open_company(
+        db,
+        company.id,
+        with_bank_accounts=complete_recurring_setup is True,
+    )
     number: str | None = company.orgnr
     upgraded_from_private = False
     if orgnr is not None:
@@ -418,46 +482,48 @@ async def update_company_profile(
                     "i Altinn. Et annet nummer er et annet selskap, og trenger sitt eget regnskap"
                 )
             upgraded_from_private = company.orgnr is None
-            company.orgnr = number
-    if name is not None:
-        company.name = name.strip()
-    if address_line is not None:
-        cleaned_address = address_line.strip() or None
-        if company.orgnr is None and cleaned_address is None:
-            raise PrivateAddressRequiredError(
-                "privatperson uten organisasjonsnummer må ha en gateadresse registrert"
-            )
-        company.address_line = cleaned_address
-    if postal_code is not None:
-        company.postal_code = postal_code.strip() or None
-    if city is not None:
-        company.city = city.strip() or None
-    if clear_email:
-        company.email = None
-    elif email is not None:
-        company.email = email.strip() or None
-    if clear_invoice_bcc_email:
-        company.invoice_bcc_email = None
-    elif invoice_bcc_email is not None:
-        company.invoice_bcc_email = invoice_bcc_email.strip() or None
+    next_address = (
+        address_line.replace("\x00", "").strip() or None
+        if address_line is not None
+        else company.address_line
+    )
+    if address_line is not None and number is None and next_address is None:
+        raise PrivateAddressRequiredError(
+            "privatperson uten organisasjonsnummer må ha en gateadresse registrert"
+        )
+    next_email = (
+        None
+        if clear_email
+        else (email.replace("\x00", "").strip() or None if email is not None else company.email)
+    )
+    next_bcc = (
+        None
+        if clear_invoice_bcc_email
+        else (
+            invoice_bcc_email.replace("\x00", "").strip() or None
+            if invoice_bcc_email is not None
+            else company.invoice_bcc_email
+        )
+    )
+    next_channel = company.recurring_default_channel
     if recurring_default_channel is not None:
-        allowed_channels = {"auto", "ehf", "epost", "ehf_og_epost", "ingen"}
         cleaned_channel = recurring_default_channel.strip()
-        if cleaned_channel not in allowed_channels:
+        if cleaned_channel not in {"auto", "ehf", "epost", "ehf_og_epost", "ingen"}:
             raise InvalidRecurringSetupError("ugyldig standard leveringsmåte for faste fakturaer")
-        company.recurring_default_channel = cleaned_channel
+        next_channel = cleaned_channel
+    next_recurring_at = company.recurring_setup_completed_at
     if complete_recurring_setup is True:
-        if not (company.email or "").strip():
+        if not (next_email or "").strip():
             raise InvalidRecurringSetupError(
                 "legg inn selskapets svaradresse (e-post) før du aktiverer faste fakturaer"
             )
-        if len(company.bank_accounts) == 0:
+        if not any(acct.is_invoice_eligible for acct in company.bank_accounts):
             raise InvalidRecurringSetupError(
                 "legg til minst en bankkonto for selskapet før du aktiverer faste fakturaer"
             )
-        company.recurring_setup_completed_at = utc_now()
+        next_recurring_at = utc_now()
     elif complete_recurring_setup is False:
-        company.recurring_setup_completed_at = None
+        next_recurring_at = None
     next_from = (
         None
         if clear_vat_registered_from
@@ -474,7 +540,7 @@ async def update_company_profile(
             else company.vat_registered_until
         )
     )
-    if company.orgnr is None:
+    if number is None:
         if vat_registered or next_from is not None or next_until is not None:
             raise CompanyOrgnrRequiredError(
                 "privatperson uten organisasjonsnummer kan ikke være mva-registrert"
@@ -489,205 +555,47 @@ async def update_company_profile(
             "sluttdato for mva-registrering (registrert til) kan ikke være før "
             "startdatoen (registrert fra)"
         )
-    if vat_registered is not None:
-        # Future entries only. Every voucher already posted carries its own
-        # tax code and rate and stays exactly as it is; what moves is what the
-        # register proposes and accepts from now on (see .vatstatus).
-        company.vat_registered = vat_registered
-    company.vat_registered_from = next_from
-    company.vat_registered_until = next_until
-    if in_foretaksregisteret is not None:
-        company.in_foretaksregisteret = in_foretaksregisteret
-    if ki_enabled is not None:
-        company.ki_enabled = ki_enabled
+    next_org_form = company.organisation_form
     if organisation_form is not None:
-        cleaned_form = organisation_form.strip() or None
-        if company.orgnr is None and cleaned_form and cleaned_form.upper() != PRIVATE_ORG_FORM:
+        cleaned_form = organisation_form.replace("\x00", "").strip() or None
+        if number is None and cleaned_form and cleaned_form.upper() != PRIVATE_ORG_FORM:
             raise CompanyOrgnrRequiredError(
                 f"organisasjonsformen {cleaned_form} krever et 9-sifret organisasjonsnummer"
             )
-        company.organisation_form = PRIVATE_ORG_FORM if company.orgnr is None else cleaned_form
+        next_org_form = PRIVATE_ORG_FORM if number is None else cleaned_form
     elif upgraded_from_private and (company.organisation_form or "").upper() == PRIVATE_ORG_FORM:
-        # Upgrading a private profile to a registered business clears the
-        # PRIVAT marker so Enhetsregisteret refresh can populate ENK/AS/etc.
-        company.organisation_form = None
+        next_org_form = None
+    # Mutate ``company`` strictly inside the savepoint so ``begin_nested()``'s
+    # snapshot autoflush cannot flush a colliding orgnr into the outer tx.
     try:
-        await db.flush()
+        async with db.begin_nested():
+            company.orgnr = number
+            if name is not None:
+                company.name = name.replace("\x00", "").strip()
+            company.address_line = next_address
+            if postal_code is not None:
+                company.postal_code = postal_code.replace("\x00", "").strip() or None
+            if city is not None:
+                company.city = city.replace("\x00", "").strip() or None
+            company.email = next_email
+            company.invoice_bcc_email = next_bcc
+            company.recurring_default_channel = next_channel
+            company.recurring_setup_completed_at = next_recurring_at
+            if vat_registered is not None:
+                company.vat_registered = vat_registered
+            company.vat_registered_from = next_from
+            company.vat_registered_until = next_until
+            if in_foretaksregisteret is not None:
+                company.in_foretaksregisteret = in_foretaksregisteret
+            if ki_enabled is not None:
+                company.ki_enabled = ki_enabled
+            company.organisation_form = next_org_form
+            await db.flush()
     except IntegrityError as error:
-        # The only constraint an edit can reach: this organization already keeps
-        # a second set of books under the orgnr just typed. Same answer as
-        # creating one, because it is the same collision.
         raise DuplicateCompanyError(
             f"organisasjonen fører allerede regnskap for {number}"
         ) from error
     return company
-
-
-# --- What the register says ------------------------------------------------------
-
-
-# The fields Enhetsregisteret is the authority for, and which therefore get
-# overwritten by a refresh rather than merged with what is stored. Two of them
-# decide what a salgsdokument may claim (§ 5-1-2 and merverdiavgiftsloven), and
-# a stale copy of those is worse than no copy: it is a wrong claim, repeated on
-# every invoice, that nobody would think to check.
-#
-# Deliberately **not** in this set:
-#
-# - ``bank_account``, which the register does not hold at all.
-# - ``ki_enabled`` and the confirmation columns, which are ours.
-# - ``name``, which is the one field a person may reasonably keep their own
-#   version of: a sole trader whose registered name is "OLA NORDMANN" in block
-#   capitals should not have it shouted back at them on every invoice. It is
-#   taken over only when it is still what we last wrote, the same rule
-#   ``adopt_name_if_placeholder`` follows for organizations.
-# Company attribute → the attribute on RegisteredUnit it is copied from. Two of
-# them are spelled differently on each side, and a plain list of names would
-# have silently skipped exactly those two: the VAT and Foretaksregisteret
-# markings, which are the pair that decides what an invoice may claim.
-REGISTER_FIELDS: dict[str, str] = {
-    "address_line": "address_line",
-    "postal_code": "postal_code",
-    "city": "city",
-    "organisation_form": "organisation_form",
-    "vat_registered": "registered_in_vat_register",
-    "in_foretaksregisteret": "registered_in_foretaksregisteret",
-    "industry_code": "industry_code",
-    "industry_description": "industry_description",
-    "website": "website",
-    "phone": "phone",
-    "email": "email",
-    "parent_orgnr": "parent_orgnr",
-}
-
-
-async def refresh_company_from_register(
-    db: AsyncSession, *, company: Company, unit: RegisteredUnit
-) -> list[str]:
-    """Copy what Enhetsregisteret says onto ``company``, and report what moved.
-
-    ``unit`` is passed in rather than fetched here for the reason every other
-    integration result is: the domain owns the rule about what may be written,
-    the API layer owns the network call and the failure modes that come with it.
-
-    The list of changed field names is the point of the return value. A refresh
-    that silently rewrote the VAT flag would be a change to what every future
-    invoice claims, made without anybody being told; the caller shows the list.
-
-    The **name is never overwritten**, which is why it is not in the set above.
-    Two things are indistinguishable from here (a name somebody edited on
-    purpose and a name that has simply gone stale), and one of those is a
-    deliberate choice a refresh has no business undoing. A sole trader whose
-    registered name is "OLA NORDMANN" in block capitals is the ordinary case,
-    and having it shouted back onto every invoice by a background refresh is not
-    a service. The register's name is shown next to the stored one instead, and
-    adopting it is a click.
-    """
-    changed: list[str] = []
-    for field, source in REGISTER_FIELDS.items():
-        fresh = getattr(unit, source)
-        # A register that has stopped holding a value does not clear ours. It
-        # answers with nulls for fields it simply never had, and treating that
-        # as "delete the address" would lose data on a lookup.
-        if fresh is None or fresh == getattr(company, field):
-            continue
-        # Preserve any reply-to email the company explicitly saved in Myntos;
-        # only populate from Enhetsregisteret when company.email is still empty.
-        if field == "email" and company.email:
-            continue
-        setattr(company, field, fresh)
-        changed.append(field)
-
-    # Populate ``vat_registered_from`` from Brønnøysund's MVA registration date
-    # only when unset so a company registered mid-year does not treat earlier
-    # months as VAT-registered, while preserving any date the user set by hand
-    # (for instance an earlier retroactive effective date from Skatteetaten).
-    if (
-        company.vat_registered
-        and company.vat_registered_from is None
-        and unit.registered_in_vat_register_on is not None
-    ):
-        parsed_vat_from = vatstatus.parse_register_date(unit.registered_in_vat_register_on)
-        if parsed_vat_from is not None and (
-            company.vat_registered_until is None or parsed_vat_from <= company.vat_registered_until
-        ):
-            company.vat_registered_from = parsed_vat_from
-            changed.append("vat_registered_from")
-
-    company.register_synced_at = utc_now()
-    await db.flush()
-    # A næringskode that makes these books a farm, and nobody has said
-    # otherwise: the farm's accounts go in now, the way switching the add-on on
-    # would add them. A farm moving to Myntos brings an opening balance with
-    # buskap on 1450 and its share in Tine on 1355 before anything is posted,
-    # and those accounts have to be there to receive it.
-    if "industry_code" in changed and landbruk.is_enabled(company):
-        await landbruk.ensure_accounts(db, company=company)
-    return changed
-
-
-async def store_register_snapshot(
-    db: AsyncSession,
-    *,
-    company: Company,
-    unit: dict[str, object],
-    roles: list[dict[str, object]] | None,
-) -> CompanyRegisterSnapshot:
-    """Keep the register's whole answer, not just the fields we read by name.
-
-    The columns on :class:`Company` are what the system uses; this is everything
-    else it said (styre, revisor, kapital, formål, tidligere navn), so that
-    wanting one of them later is a question to the database rather than a second
-    round trip to Brønnøysund.
-
-    ``unit`` and ``roles`` arrive already reduced to JSON by the API layer, in
-    exactly the shape the API serves them in. That is deliberate: the stored
-    answer and the freshly fetched one are then the same document, and the page
-    that renders one renders the other without knowing which it got.
-
-    Replaced, never appended. This is the current picture of a business, and a
-    superseded register answer describes our fetching rather than the company.
-
-    ``roles`` of ``None`` means the role lookup did not answer (a separate
-    request from the unit's, and one that fails on its own). The roles already
-    stored are kept then, because an old board is a better answer than no board,
-    and the ``fetched_at`` beside it says how old.
-    """
-    require_non_test_company(company, feature="Oppslag mot Enhetsregisteret")
-    orgnr = require_company_orgnr(company, feature="Oppslag mot Enhetsregisteret")
-    snapshot = await db.scalar(
-        select(CompanyRegisterSnapshot).where(CompanyRegisterSnapshot.company_id == company.id)
-    )
-    if snapshot is None:
-        snapshot = CompanyRegisterSnapshot(company_id=company.id, orgnr=orgnr, roles=[])
-        db.add(snapshot)
-    snapshot.orgnr = orgnr
-    snapshot.unit = unit
-    if roles is not None:
-        snapshot.roles = roles
-    snapshot.fetched_at = utc_now()
-    await db.flush()
-    return snapshot
-
-
-async def get_register_snapshot(
-    db: AsyncSession, *, company: Company
-) -> CompanyRegisterSnapshot | None:
-    """The stored register answer for this company, if one has been kept.
-
-    Returns nothing for a snapshot taken under a different orgnr. An unconfirmed
-    company's number can still be corrected, and the board of the company that
-    was there before is not a stale answer about this one; it is an answer
-    about somebody else.
-    """
-    if company.orgnr is None:
-        return None
-    snapshot = await db.scalar(
-        select(CompanyRegisterSnapshot).where(CompanyRegisterSnapshot.company_id == company.id)
-    )
-    if snapshot is None or snapshot.orgnr != company.orgnr:
-        return None
-    return snapshot
 
 
 # --- Confirmed ownership ---------------------------------------------------------
@@ -791,6 +699,7 @@ async def confirm_company_ownership(
     other. Altinn is asked either way: the yes covers the other books, never
     the rights.
     """
+    company = await _lock_open_company(db, company.id)
     require_non_test_company(company, feature="Eierskapsbekreftelse i Altinn")
     orgnr = require_company_orgnr(company, feature="Eierskapsbekreftelse i Altinn")
     party_id = authorized_parties.get(orgnr)
@@ -838,6 +747,7 @@ async def confirm_company_via_system_user(
     an orgnr edit between creating the request and polling approval can never
     verify a different company.
     """
+    company = await _lock_open_company(db, company.id)
     require_non_test_company(company, feature="Altinn 3 systembruker")
     orgnr = require_company_orgnr(company, feature="Altinn 3 systembruker")
     if confirmed_orgnr.strip() != orgnr:
@@ -903,6 +813,8 @@ async def get_company_for_user(
     few routes that do reach them (seeing and reopening them) resolve them
     themselves, in myntos.domain.identity.closure.
     """
+    if company_id < 1 or company_id > _MAX_PG_INT32:
+        raise CompanyNotFoundError("finner ikke selskapet")
     row = (
         await db.execute(
             select(Company, CompanyMembership)

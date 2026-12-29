@@ -250,4 +250,63 @@ describe('docpreview', () => {
     expect(status?.hidden).toBe(false);
     expect(status?.textContent).toContain('Last ned');
   });
+
+  it('refuses scriptable or mismatched Blob MIME types without creating a blob URL', async () => {
+    installFakeDom('nb');
+    const createSpy = vi.fn(() => 'blob:should-not-happen');
+    vi.stubGlobal('URL', {
+      createObjectURL: createSpy,
+      revokeObjectURL: vi.fn(),
+    });
+
+    const preview = createAttachmentPreview({
+      companyId: 12,
+      attachment: samplePdf,
+      fetchBlob: vi.fn(async () => new Blob(['<script>alert(1)</script>'], { type: 'text/html' })),
+      inlinePdfSupported: true,
+    });
+
+    (preview.toggleButton as unknown as FakeNode).click();
+    await flushMicrotasks();
+
+    expect(createSpy).not.toHaveBeenCalled();
+    const frame = findAll(preview.pane as unknown as FakeNode, (n) => n.tagName === 'IFRAME')[0];
+    expect(frame?.src).toBe('');
+    expect(frame?.hidden).toBe(true);
+  });
+
+  it('does not leak a blob URL if urlRegistry.revokeAll() fires while fetch is in flight', async () => {
+    const { revoked } = installFakeDom('nb');
+    const registry = createPdfUrlRegistry();
+    const createSpy = vi.fn(() => 'blob:leaked-after-revoke');
+    vi.stubGlobal('URL', {
+      createObjectURL: createSpy,
+      revokeObjectURL: (url: string) => revoked.push(url),
+    });
+
+    let resolveFetch!: (blob: Blob | null) => void;
+    const fetchBlob = vi.fn(
+      () =>
+        new Promise<Blob | null>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const preview = createAttachmentPreview({
+      companyId: 12,
+      attachment: samplePdf,
+      urlRegistry: registry,
+      fetchBlob,
+      inlinePdfSupported: true,
+    });
+
+    (preview.toggleButton as unknown as FakeNode).click();
+    registry.revokeAll();
+    resolveFetch(new Blob(['%PDF-1.7'], { type: 'application/pdf' }));
+    await flushMicrotasks();
+
+    expect(createSpy).not.toHaveBeenCalled();
+    const frame = findAll(preview.pane as unknown as FakeNode, (n) => n.tagName === 'IFRAME')[0];
+    expect(frame?.src).toBe('');
+  });
 });

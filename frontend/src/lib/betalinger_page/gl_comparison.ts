@@ -8,10 +8,10 @@
  * against the shared GL balance using exact BigInt øre arithmetic.
  */
 
+import { formatOreBigInt, parseOreBigInt } from '../amount';
 import type { BalanceCheckStatus, BankAccountBalanceComparison } from '../api_bank_payments';
 import { kontonummer, kroner } from '../format';
 import { t } from '../i18n';
-import { parseNorwegianAmount } from '../number_parse';
 
 export interface SharedLedgerAccountGroup {
   ledgerAccountNumber: string;
@@ -22,25 +22,6 @@ export interface SharedLedgerAccountGroup {
   combinedDifference: string | null;
   missingStatementCount: number;
   status: BalanceCheckStatus;
-}
-
-function toBigIntOre(raw: string): bigint {
-  const parsed = parseNorwegianAmount(raw, { decimals: 2, emptyAsZero: false });
-  if (parsed === null) return 0n;
-  const negative = parsed.startsWith('-');
-  const unsigned = negative ? parsed.slice(1) : parsed;
-  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
-  const cents = fracPart.padEnd(2, '0').slice(0, 2);
-  const ore = BigInt(wholePart || '0') * 100n + BigInt(cents);
-  return negative ? -ore : ore;
-}
-
-function fromBigIntOre(ore: bigint): string {
-  const negative = ore < 0n;
-  const abs = negative ? -ore : ore;
-  const whole = abs / 100n;
-  const cents = (abs % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole.toString()}.${cents}`;
 }
 
 /**
@@ -96,13 +77,13 @@ export function groupSharedLedgerAccounts(
 
     let combinedBankOre = 0n;
     for (const r of withStmt) {
-      combinedBankOre += toBigIntOre(r.statement_closing_balance!);
+      combinedBankOre += parseOreBigInt(r.statement_closing_balance!);
     }
-    const combinedBankBalance = serverCombinedBank ?? fromBigIntOre(combinedBankOre);
-    const diffOre = toBigIntOre(glBalance) - toBigIntOre(combinedBankBalance);
-    const combinedDifference = serverCombinedDiff ?? fromBigIntOre(diffOre);
+    const combinedBankBalance = serverCombinedBank ?? formatOreBigInt(combinedBankOre);
+    const diffOre = parseOreBigInt(glBalance) - parseOreBigInt(combinedBankBalance);
+    const combinedDifference = serverCombinedDiff ?? formatOreBigInt(diffOre);
     const status: BalanceCheckStatus =
-      toBigIntOre(combinedDifference) === 0n ? 'avstemt' : 'avvik';
+      parseOreBigInt(combinedDifference) === 0n ? 'avstemt' : 'avvik';
 
     groups.push({
       ledgerAccountNumber,

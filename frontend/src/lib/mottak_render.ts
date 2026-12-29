@@ -60,7 +60,7 @@ const PUBLIC_WEBMAIL_DOMAINS = new Set([
   '@online.no',
 ]);
 
-function formatMoney(amount: string, currency: string): string {
+export function formatMoney(amount: string, currency: string): string {
   if (currency === 'NOK') return kroner(amount);
   return `${formatDecimalInput(amount, { group: true, minFractionDigitsIfNonInteger: 2 })} ${currency}`;
 }
@@ -376,7 +376,7 @@ export function renderMailSecurityPanel(
   const domainAlreadyApproved =
     domainRule !== null &&
     emailSettings !== null &&
-    emailSettings.allowed_senders.includes(domainRule);
+    emailSettings.allowed_senders.some((entry) => entry.trim().toLowerCase() === domainRule);
   const showApprove = !isUpload && mayManage && !alreadyApproved;
   show(el('#mail-approve-row'), showApprove);
   if (showApprove) {
@@ -528,17 +528,24 @@ export function renderSpamClusterBanner(
   }
 }
 
-/** Render the compact `@myntos.no` email bar and form inputs inside `#mail-settings-panel`. */
+/** Render the compact email intake bar and form inputs inside `#mail-settings-panel`. */
 export function renderEmailChannelBar(
   emailSettings: InboundEmailSettings,
   options: { mayManage: boolean; kiEnabled: boolean },
 ): void {
-  el('#mail-address').textContent = emailSettings.address;
+  const hasAddress = emailSettings.address.trim() !== '';
+  el('#mail-address').textContent = hasAddress
+    ? emailSettings.address
+    : t('Ikke satt opp', 'Not configured');
+  const copyBtn = document.querySelector<HTMLElement>('#copy-address-btn');
+  if (copyBtn !== null) show(copyBtn, hasAddress);
   const mailBadge = el('#mail-channel-badge');
   if (!emailSettings.available) {
-    mailBadge.textContent = t('Reservert', 'Reserved');
+    mailBadge.textContent = hasAddress ? t('Reservert', 'Reserved') : t('Av', 'Off');
     mailBadge.dataset.tone = 'muted';
-    el('#mail-channel-hint').textContent = t('Ikke aktivert ennå', 'Not enabled yet');
+    el('#mail-channel-hint').textContent = hasAddress
+      ? t('Ikke aktivert ennå', 'Not enabled yet')
+      : t('E-postmottak er ikke satt opp', 'Email intake is not configured');
   } else if (!emailSettings.enabled) {
     mailBadge.textContent = t('Avskrudd', 'Turned off');
     mailBadge.dataset.tone = 'muted';

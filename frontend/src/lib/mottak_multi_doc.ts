@@ -16,6 +16,7 @@ import {
   type TimeProject,
   type Voucher,
 } from './api';
+import { refreshSafely } from './async_guards';
 import { setStatus, show } from './dom';
 import { isoDate, kroner } from './format';
 import { t } from './i18n';
@@ -290,6 +291,8 @@ export interface AttachToVoucherController {
     mayWrite: boolean;
     allOpenMails: readonly IncomingMailSummary[];
   }) => void;
+  /** Hide and cancel pending voucher searches when leaving or switching detail items. */
+  reset: () => void;
 }
 
 /**
@@ -310,6 +313,7 @@ export function createAttachToVoucherController(options: {
   let vouchers: Voucher[] = [];
   let searchTimer: number | null = null;
   let loadSeq = 0;
+  let attaching = false;
 
   const details = document.createElement('details');
   details.className = 'form-more-details mottak-attach-voucher';
@@ -435,8 +439,15 @@ export function createAttachToVoucherController(options: {
       cb.checked = extraSelected.has(doc.id);
       cb.disabled = !cb.checked && extraSelected.size >= MAX_EXTRA_MAIL_IDS - 1;
       cb.addEventListener('change', () => {
-        if (cb.checked) extraSelected.add(doc.id);
-        else extraSelected.delete(doc.id);
+        if (cb.checked) {
+          if (extraSelected.size >= MAX_EXTRA_MAIL_IDS - 1) {
+            cb.checked = false;
+            return;
+          }
+          extraSelected.add(doc.id);
+        } else {
+          extraSelected.delete(doc.id);
+        }
         renderExtrasChecklist();
       });
       const name = document.createElement('span');
@@ -493,9 +504,11 @@ export function createAttachToVoucherController(options: {
   });
 
   submitBtn.addEventListener('click', () => {
-    if (currentMailId === null || !voucherSelect.value) return;
+    if (attaching || currentMailId === null || !voucherSelect.value) return;
+    const mailId = currentMailId;
     const voucherId = Number(voucherSelect.value);
-    const mailIds = [currentMailId, ...extraSelected];
+    const mailIds = [mailId, ...extraSelected];
+    attaching = true;
     submitBtn.disabled = true;
     setStatus(statusEl, '');
     void attachInboxDocumentsToVoucher(getCompanyId(), {
@@ -503,11 +516,14 @@ export function createAttachToVoucherController(options: {
       mail_ids: mailIds,
     })
       .then(async (res) => {
-        details.open = false;
-        extraSelected = new Set();
-        await onAttached(res.voucher_no, res.attached_count);
+        if (currentMailId === mailId) {
+          details.open = false;
+          extraSelected = new Set();
+        }
+        await refreshSafely(() => onAttached(res.voucher_no, res.attached_count));
       })
       .catch((error: unknown) => {
+        if (currentMailId !== mailId) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -516,12 +532,22 @@ export function createAttachToVoucherController(options: {
         );
       })
       .finally(() => {
+        attaching = false;
         submitBtn.disabled = !voucherSelect.value;
       });
   });
 
+  const cancelPendingVoucherFetch = (): void => {
+    if (searchTimer !== null) {
+      window.clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    loadSeq += 1;
+  };
+
   return {
     syncForMail({ mailId, status, messageId, mayWrite, allOpenMails }): void {
+      cancelPendingVoucherFetch();
       currentMailId = mailId;
       extraSelected = new Set();
       setStatus(statusEl, '');
@@ -539,6 +565,15 @@ export function createAttachToVoucherController(options: {
         return aSib - bSib;
       });
       renderExtrasChecklist();
+    },
+    reset(): void {
+      cancelPendingVoucherFetch();
+      currentMailId = null;
+      extraSelected = new Set();
+      setStatus(statusEl, '');
+      details.open = false;
+      show(details, false);
+      show(container, false);
     },
   };
 }

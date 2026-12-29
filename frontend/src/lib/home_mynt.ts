@@ -30,6 +30,10 @@ export function createHomeMynt(): HomeMynt {
       asked = true;
       void import('./mynt_overview')
         .then(({ startOverviewMynt }) => {
+          if (!welcome.isConnected || welcome.hidden) {
+            asked = false;
+            return;
+          }
           tell = startOverviewMynt(welcome);
           if (work === 'working') tell(work);
         })

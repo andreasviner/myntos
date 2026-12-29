@@ -77,8 +77,11 @@ def resolve_costs(
     )
     freight = None if freight_nok is None else checked(freight_nok, "frakt", allow_zero=True)
     if freight_duty_nok is None:
+        combined_total = checked(
+            (charges or ZERO) + (freight or ZERO), "frakt og toll", allow_zero=True
+        )
         return ImportCosts(
-            total=(charges or ZERO) + (freight or ZERO),
+            total=combined_total,
             charges=charges if charges is not None else ZERO,
         )
 
@@ -107,7 +110,7 @@ def resolve_basis(
         return given_basis
     if costs.charges is None:
         return None
-    return customs_value + costs.charges
+    return checked(customs_value + costs.charges, "mva-grunnlaget", allow_zero=False)
 
 
 def basis_source(row: CustomsDeclaration) -> VatBasisSource:

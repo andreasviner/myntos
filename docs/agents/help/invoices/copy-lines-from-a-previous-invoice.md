@@ -24,7 +24,7 @@ and a fresh KID when issued.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - At least one existing invoice, draft, or credit note on the «Faktura» page.
 
 ## Steps: copy any existing invoice into a new draft
@@ -57,7 +57,7 @@ customer and fills in «Deres referanse / kontaktperson» if empty.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Kopier» button | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
+| No «Kopier» button | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for «Salg og faktura», «Medlem» or higher |
 
 ## Good to know
 

@@ -50,6 +50,7 @@ from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.findings import Finding, merknad
 from myntos.domain.ledger.chart import (
     CLOSING_JOURNAL_ID,
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OPENING_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
@@ -70,6 +71,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.periods import Termin, termin_for
 from myntos.saft.errors import SaftWrongYearError
+from myntos.saft.formats.common import format_day_nb as _day
 from myntos.saft.mapping import load_company_mappings
 from myntos.saft.opening_import import check_company, match_party, target_account
 from myntos.saft.reader import PartyKind, SaftEntries
@@ -148,10 +150,6 @@ class Comparison:
         return not (self.accounts or self.parties or self.vat)
 
 
-def _day(value: date) -> str:
-    return f"{value.day}.{value.month}.{value.year}"
-
-
 async def _vat_accounts(db: AsyncSession, company: Company, year: int) -> set[str]:
     numbers = set(
         await db.scalars(
@@ -165,7 +163,12 @@ async def _vat_accounts(db: AsyncSession, company: Company, year: int) -> set[st
             )
         )
     )
-    return numbers | {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, VAT_ACCOUNT}
+    return numbers | {
+        OUTPUT_VAT_ACCOUNT,
+        INPUT_VAT_ACCOUNT,
+        IMPORT_INPUT_VAT_ACCOUNT,
+        VAT_ACCOUNT,
+    }
 
 
 def _differences(
@@ -198,6 +201,14 @@ async def compare(
             f"filen gjelder {balances.start.isoformat()} til {balances.end.isoformat()}. "
             "Sammenligningen trenger en fil fra 1. januar: ta ut SAF-T-filen for hele året"
         )
+    if balances.end < start or balances.end.year != year:
+        raise SaftWrongYearError(
+            f"filen gjelder {balances.start.isoformat()} til {balances.end.isoformat()}. "
+            "Sammenligningen trenger en fil for ett regnskapsår: ta ut SAF-T-filen for ett år om "
+            "gangen"
+        )
+    if til is not None and til < start:
+        raise SaftWrongYearError(f"«Til og med» må være 1. januar {year} eller senere")
     dated = [
         (on, lines)
         for transaction in found.transactions
@@ -285,7 +296,7 @@ async def compare(
         .join(TransactionLine, TransactionLine.account_id == Account.id)
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
-        .where(*window)
+        .where(*window, Account.company_id == company.id)
         .group_by(Account.account_number, Transaction.gl_posting_date)
     )
     for number, on, debit, credit in rows:
@@ -303,6 +314,7 @@ async def compare(
         .join(Account, Account.id == TransactionLine.account_id)
         .where(
             *window,
+            Account.company_id == company.id,
             TransactionLine.party_id.is_not(None),
             Account.account_number.in_(_SUB_LEDGER),
         )

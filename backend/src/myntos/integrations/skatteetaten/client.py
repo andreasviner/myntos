@@ -41,7 +41,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from xml.parsers import expat
 
 import httpx
@@ -49,6 +49,7 @@ import httpx
 from myntos.auth.maskinporten import TokenProvider, get_token_provider
 from myntos.core.config import Settings, get_settings
 from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
+from myntos.integrations._http_safety import make_http_client, scrub_fnr_text
 from myntos.integrations.altinn.attachments import SKATTEMELDING_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AppInstanceClient,
@@ -56,6 +57,14 @@ from myntos.integrations.altinn.instances import (
     Instance,
     InstanceRef,
 )
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    parse_json_decimal,
+    send_bounded_request,
+    strip_control_chars,
+)
+
+_MAX_SKATTEMELDING_RESPONSE_BYTES = 25 * 1024 * 1024
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +73,14 @@ logger = logging.getLogger(__name__)
 # organization access, in test as well as in production.
 SCOPE = "skatteetaten:formueinntekt/skattemelding"
 
-_IDENTIFIER_RE = re.compile(r"^(?:\d{9}|\d{11})$")
+_IDENTIFIER_RE = re.compile(r"^(?:[0-9]{9}|[0-9]{11})$")
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_MAX_POLL_AFTER_SECONDS = 300
+
+
+def _is_valid_job_id(value: str) -> bool:
+    """Validate an async validation job id before interpolating it into a URL path."""
+    return bool(_JOB_ID_RE.fullmatch(value)) and value != "." and ".." not in value
 
 
 def _validate_identifier(identifier: str) -> str:
@@ -116,21 +131,22 @@ Variant = Literal["gjeldende", "utkast", "fastsatt"]
 # different to the person (PART_HAR_GJELDENDE, PART_HAR_UGYLDIG_STATUS_I_ER, …).
 PREPARED = "OK"
 
-
-def _client() -> httpx.AsyncClient:
-    """The HTTP client one request runs on.
-
-    Its own function so tests have a seam to replace with a stub transport, and
-    so the timeout is decided in exactly one place.
-    """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
+_client = make_http_client(_HTTP_TIMEOUT)
 
 
-_PID_RE = re.compile(r"(?<=/)\d{11}(?=/|$)|\b\d{11}\b")
+_PID_RE = re.compile(r"(?<=/)[0-9]{11}(?=/|$)|(?<![0-9])[0-9]{11}(?![0-9])")
 _ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _XML_CODE_RE = re.compile(
     r"<(?:[A-Za-z0-9_-]+:)?kode>\s*([A-Za-z0-9._-]{1,64})\s*</", re.IGNORECASE
 )
+
+
+def _safe_error_code(raw: str) -> str | None:
+    """Accept a short structured error code while rejecting 11-digit national IDs."""
+    cleaned = raw.strip()
+    if not _ERROR_CODE_RE.fullmatch(cleaned) or _PID_RE.search(cleaned):
+        return None
+    return cleaned
 
 
 def _redact_path(path: str) -> str:
@@ -141,17 +157,19 @@ def _redact_path(path: str) -> str:
 def _extract_error_code(response: httpx.Response) -> str | None:
     """Extract a short, safe error code without quoting raw taxpayer response bodies."""
     try:
-        body = response.json()
-    except ValueError:
+        body = parse_json_decimal(response)
+    except (UnicodeDecodeError, ValueError, RecursionError):
         body = None
     if isinstance(body, dict):
-        for key in ("kode", "code", "errorCode", "status"):
+        for key in ("kode", "feilkode", "code", "errorCode", "status"):
             val = body.get(key)
-            if isinstance(val, str) and _ERROR_CODE_RE.fullmatch(val.strip()):
-                return val.strip()
+            if isinstance(val, str):
+                code = _safe_error_code(val)
+                if code is not None:
+                    return code
     match = _XML_CODE_RE.search(response.text[:2048])
     if match is not None:
-        return match.group(1)
+        return _safe_error_code(match.group(1))
     return None
 
 
@@ -253,8 +271,8 @@ class SkattemeldingAnswer:
             return None, None
         label, description = substatus.get("label"), substatus.get("description")
         return (
-            label if isinstance(label, str) else None,
-            description if isinstance(description, str) else None,
+            strip_control_chars(label) if isinstance(label, str) else None,
+            strip_control_chars(description) if isinstance(description, str) else None,
         )
 
 
@@ -308,6 +326,8 @@ class SkattemeldingClient:
         Altinn 3 systembruker via Maskinporten.
         """
         safe_identifier = _validate_identifier(identifier)
+        if variant not in ("gjeldende", "utkast", "fastsatt"):
+            raise SkatteetatenError("ugyldig skattemelding-variant")
         path = f"/api/skattemelding/v2/{inntektsaar}/{safe_identifier}"
         if variant != "gjeldende":
             path = f"/api/skattemelding/v2/{variant}/{inntektsaar}/{safe_identifier}"
@@ -363,11 +383,12 @@ class SkattemeldingClient:
                 return error.refusal
             raise
         try:
-            answer = response.json()
-        except ValueError as error:
+            answer = parse_json_decimal(response)
+        except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise SkatteetatenError(f"POST {_redact_path(path)}: the answer is not JSON") from error
-        status = answer.get("status") if isinstance(answer, dict) else None
-        if not isinstance(status, str):
+        raw_status = answer.get("status") if isinstance(answer, dict) else None
+        status = _safe_error_code(raw_status) if isinstance(raw_status, str) else None
+        if status is None:
             raise SkatteetatenError(f"POST {_redact_path(path)}: the answer has no status")
         return status
 
@@ -438,7 +459,14 @@ class SkattemeldingClient:
                 f"POST {_redact_path(path)}: async validation response missing job id"
             )
         retry_after = response.headers.get("retry-after")
-        poll_after = int(retry_after) if retry_after and retry_after.isdigit() else None
+        retry_clean = retry_after.strip() if isinstance(retry_after, str) else ""
+        poll_after: int | None = None
+        if retry_clean.isascii() and retry_clean.isdigit():
+            stripped_zeros = retry_clean.lstrip("0") or "0"
+            if len(stripped_zeros) > 6:
+                poll_after = _MAX_POLL_AFTER_SECONDS
+            else:
+                poll_after = max(1, min(int(stripped_zeros), _MAX_POLL_AFTER_SECONDS))
         return AsyncValidationJob(job_id=job_id, status="pending", poll_after_seconds=poll_after)
 
     async def validate_async_status(
@@ -456,7 +484,7 @@ class SkattemeldingClient:
         JSON envelope carrying base64 XML or a completed status) when done.
         """
         safe_job_id = job_id.strip()
-        if not _JOB_ID_RE.fullmatch(safe_job_id) or safe_job_id == "." or ".." in safe_job_id:
+        if not _is_valid_job_id(safe_job_id):
             raise SkatteetatenError("invalid async validation job id")
         path = f"/api/skattemelding/v2/valider/asynkron/{quote(safe_job_id, safe='')}"
         response = await self._request(
@@ -470,7 +498,14 @@ class SkattemeldingClient:
         ctype = (response.headers.get("content-type") or "").lower()
         if response.status_code == httpx.codes.ACCEPTED:
             return AsyncValidationStatus(job_id=safe_job_id, status="running")
-        if "xml" in ctype or response.content.lstrip().startswith(b"<"):
+        if "xml" in ctype or response.content.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(
+            b"<"
+        ):
+            if not response.content.strip():
+                raise SkatteetatenError(
+                    f"GET {_redact_path(path)} returned empty body",
+                    status_code=response.status_code,
+                )
             return AsyncValidationStatus(
                 job_id=safe_job_id,
                 status="completed",
@@ -480,8 +515,8 @@ class SkattemeldingClient:
                 ),
             )
         try:
-            body = response.json()
-        except ValueError as error:
+            body = parse_json_decimal(response)
+        except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise SkatteetatenError(
                 f"GET {_redact_path(path)}: unreadable async validation status"
             ) from error
@@ -500,12 +535,11 @@ class SkattemeldingClient:
             return AsyncValidationStatus(job_id=safe_job_id, status="running")
         if raw_status in {"failed", "error", "feilet", "avbrutt"}:
             err = body.get("feilmelding") or body.get("error") or body.get("message")
+            clean_err = strip_control_chars(err).strip() if isinstance(err, str) else ""
             return AsyncValidationStatus(
                 job_id=safe_job_id,
                 status="failed",
-                error=str(err)[:500]
-                if isinstance(err, str) and err.strip()
-                else "validering feilet",
+                error=scrub_fnr_text(clean_err, limit=500) if clean_err else "validering feilet",
             )
         # Completed JSON payload: either embedded XML / base64 XML, or fetch /resultat.
         xml_bytes = _extract_async_xml(body)
@@ -518,6 +552,13 @@ class SkattemeldingClient:
                 systemuser_org=systemuser_org,
                 external_ref=external_ref,
             )
+            if result_resp.status_code == httpx.codes.ACCEPTED:
+                return AsyncValidationStatus(job_id=safe_job_id, status="running")
+            if not result_resp.content.strip():
+                raise SkatteetatenError(
+                    f"GET {_redact_path(path)}/resultat returned empty body",
+                    status_code=result_resp.status_code,
+                )
             xml_bytes = result_resp.content
             result_ctype = result_resp.headers.get("content-type")
         else:
@@ -696,9 +737,18 @@ class SkattemeldingClient:
             headers["Content-Type"] = content_type
         async with _client() as http:
             try:
-                response = await http.request(
-                    method, f"{base_url}{path}", content=content, headers=headers
+                response = await send_bounded_request(
+                    http,
+                    method,
+                    f"{base_url}{path}",
+                    content=content,
+                    headers=headers,
+                    max_bytes=_MAX_SKATTEMELDING_RESPONSE_BYTES,
                 )
+            except ResponseTooLargeError as error:
+                raise SkatteetatenError(
+                    f"{method} {_redact_path(path)} response exceeded {error.max_bytes} bytes"
+                ) from None
             except httpx.HTTPError as error:
                 # Do not chain the raw httpx.HTTPError: its message embeds the
                 # full request URL, which carries an ENK taxpayer's 11-digit
@@ -706,17 +756,17 @@ class SkattemeldingClient:
                 raise SkatteetatenError(
                     f"could not reach {base_url} ({type(error).__name__})"
                 ) from None
-        if response.is_error:
+        if not (200 <= response.status_code < 300):
             # The klargjør calls refuse with a 400 whose JSON names the reason;
             # kept on the error so the caller can return it as an answer.
             refusal = None
             if accept == "application/json" and response.status_code == httpx.codes.BAD_REQUEST:
                 try:
-                    body = response.json()
-                except ValueError:
+                    body = parse_json_decimal(response)
+                except (UnicodeDecodeError, ValueError, RecursionError):
                     body = None
                 if isinstance(body, dict) and isinstance(body.get("status"), str):
-                    refusal = body["status"]
+                    refusal = _safe_error_code(body["status"])
             error_code = _extract_error_code(response)
             safe_path = _redact_path(path)
             suffix = f" ({error_code})" if error_code else ""
@@ -732,19 +782,24 @@ class SkattemeldingClient:
 def _extract_job_id(response: httpx.Response) -> str | None:
     """Extract an async validation job identifier from JSON, XML, or Location header."""
     try:
-        body = response.json()
-    except ValueError:
+        body = parse_json_decimal(response)
+    except (UnicodeDecodeError, ValueError, RecursionError):
         body = None
     if isinstance(body, dict):
         for key in ("jobbId", "jobId", "job_id", "id", "referanse"):
             val = body.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip()[:128]
-    if response.content.lstrip().startswith(b"<"):
+            if isinstance(val, str):
+                cand = val.strip()
+                if _is_valid_job_id(cand):
+                    return cand
+    stripped_xml = response.content.removeprefix(b"\xef\xbb\xbf").lstrip()
+    if stripped_xml.startswith(b"<"):
         try:
-            root = parse_xml_clark(response.content)
-        except (DeclarationRefusedError, expat.ExpatError, ET.ParseError):
-            logger.exception("Skatteetaten async validation job XML was unreadable")
+            root = parse_xml_clark(stripped_xml)
+        except (DeclarationRefusedError, expat.ExpatError, ET.ParseError) as err:
+            logger.warning(
+                "Skatteetaten async validation job XML was unreadable (%s)", type(err).__name__
+            )
             root = None
         if root is not None:
             for elem in root.iter():
@@ -752,14 +807,15 @@ def _extract_job_id(response: httpx.Response) -> str | None:
                 if (
                     local in {"jobbid", "jobid", "id", "referanse"}
                     and elem.text
-                    and elem.text.strip()
+                    and _is_valid_job_id(elem.text.strip())
                 ):
-                    return elem.text.strip()[:128]
+                    return elem.text.strip()
     location = response.headers.get("location")
-    if isinstance(location, str) and location:
-        tail = location.rstrip("/").rsplit("/", 1)[-1].strip()
-        if tail:
-            return str(tail[:128])
+    if isinstance(location, str) and location.strip():
+        loc_path = urlparse(location.strip()).path
+        tail = loc_path.rstrip("/").rsplit("/", 1)[-1].strip()
+        if tail and _is_valid_job_id(tail):
+            return tail
     return None
 
 
@@ -768,15 +824,18 @@ def _extract_async_xml(body: dict[str, object]) -> bytes | None:
     for key in ("resultatXml", "resultXml", "xml", "resultat"):
         raw = body.get(key)
         if isinstance(raw, str) and raw.strip():
-            stripped = raw.strip()
+            stripped = raw.removeprefix("\ufeff").strip()
             if stripped.startswith("<"):
                 return stripped.encode("utf-8")
+            compact = "".join(stripped.split())
             try:
-                decoded = base64.b64decode(stripped, validate=True)
-                if decoded.lstrip().startswith(b"<"):
+                decoded = base64.b64decode(compact, validate=True)
+                if decoded.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
                     return decoded
             except ValueError:
-                logger.exception("Skatteetaten async validation result base64 was unreadable")
+                logger.warning(
+                    "Skatteetaten async validation field %s was not valid base64 XML", key
+                )
     return None
 
 

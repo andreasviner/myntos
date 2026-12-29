@@ -78,4 +78,24 @@ describe('performServerLogout', () => {
     expect(succeeded).toBe(true);
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
+
+  it('deduplicates overlapping runLogoutFlow calls into a single server logout request', async () => {
+    let resolveLogout!: () => void;
+    const logoutFn = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
+    const onSuccess = vi.fn();
+    const retry = vi.fn();
+
+    const p1 = runLogoutFlow({ logoutFn, onSuccess, retry });
+    const p2 = runLogoutFlow({ logoutFn, onSuccess, retry });
+    expect(logoutFn).toHaveBeenCalledTimes(1);
+
+    resolveLogout();
+    expect(await Promise.all([p1, p2])).toEqual([true, true]);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 });

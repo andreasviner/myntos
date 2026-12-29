@@ -1,4 +1,4 @@
-"""Self-service account profile and verified email-change request endpoints.
+"""Self-service account profile, email-update, and email-change endpoints.
 
 Kept alongside :mod:`myntos.api.v1.account` to stay within the FastAPI router
 size budget while mounting cleanly under ``/api/v1/account``. Every route here
@@ -9,16 +9,19 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
+from sqlalchemy import select
 
 from myntos.api.deps import CurrentSession, CurrentUser, DbSession, OutgoingMail
 from myntos.api.v1.account_schemas import (
     EmailChangeRequest,
     EmailChangeRequestResponse,
     UpdateAccountProfileRequest,
+    UpdateUnconfirmedEmailRequest,
 )
-from myntos.api.v1.auth import UserResponse, build_user_response
-from myntos.core.clock import as_utc
+from myntos.api.v1.auth import UserResponse, build_user_response, verification_message
+from myntos.auth.sessions import is_live as session_is_live
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, normalize_language
 from myntos.core.mail import Mail, Mailer
@@ -27,10 +30,43 @@ from myntos.domain.identity.account_mail import (
     email_change_confirm_mail,
     email_change_requested_alert_mail,
 )
+from myntos.domain.identity.errors import AccountDisabledError, AccountMailRateLimitedError
+from myntos.domain.identity.models import User, UserSession
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def lock_live_user_and_session(
+    db: DbSession, *, user_id: int, session_id: int
+) -> tuple[User, UserSession]:
+    """Lock ``app_user`` ``FOR UPDATE`` and confirm both account and caller session stay live.
+
+    Prevents a concurrently revoked session from winning a TOCTOU race to
+    revoke the victim's live session, confirm an attacker-staged TOTP seed,
+    unlink providers, alter profile/email, or revoke biometric devices.
+    """
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    live_session = await db.scalar(
+        select(UserSession)
+        .where(UserSession.id == session_id, UserSession.user_id == locked_user.id)
+        .execution_options(populate_existing=True)
+    )
+    if live_session is None or not session_is_live(live_session, now=utc_now()):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not signed in." if current_language() == "en" else "ikke innlogget",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return locked_user, live_session
 
 
 async def _send_quietly(post: Mailer, message: Mail, *, context: str) -> None:
@@ -48,6 +84,7 @@ async def _send_quietly(post: Mailer, message: Mail, *, context: str) -> None:
 async def update_profile(
     payload: UpdateAccountProfileRequest,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
 ) -> UserResponse:
     """Update the signed-in person's display name («Navn» under «Din konto»).
@@ -64,7 +101,66 @@ async def update_profile(
       longer than 120 characters, or contains line breaks/control characters.
     - 403 ``not_for_agent_keys``: called with an agent or integration key.
     """
-    updated = await service.update_full_name(db, user, full_name=payload.full_name)
+    locked_user, _ = await lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    updated = await service.update_full_name(db, locked_user, full_name=payload.full_name)
+    body = await build_user_response(db, updated)
+    await db.commit()
+    return body
+
+
+@router.put(
+    "/email",
+    status_code=status.HTTP_200_OK,
+    summary="Update unconfirmed email address on a BankID account",
+)
+async def update_unconfirmed_email(
+    payload: UpdateUnconfirmedEmailRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+) -> UserResponse:
+    """Set or replace an unconfirmed email address on a BankID account («Endre e-postadresse»).
+
+    Intended for BankID accounts whose email address has never been confirmed
+    (for example after a typo at signup, or after the real owner of a mistyped
+    address released it via ``POST /api/v1/auth/email/release``, leaving
+    ``email_released: true``).
+
+    Validates and normalises ``email``, ensures no other account holds it,
+    retires any open email tokens for the account, and leaves ``email_verified``
+    false. When outgoing mail is configured and the address changed, queues a
+    fresh confirmation link to the new address in the background (within the
+    hourly mail limit) so the user can confirm it right away. Browser sessions
+    only; closed to API keys (403 ``not_for_agent_keys``).
+
+    Refusals:
+
+    - 409 ``email_already_verified``: the account's email address is already
+      confirmed and cannot be changed through this endpoint.
+    - 404 ``identity_not_found``: only BankID accounts with an unconfirmed
+      email address may update their address here.
+    - 409 ``email_already_registered``: another account already uses ``email``.
+    - 422 ``invalid_email``: ``email`` is empty or syntactically invalid
+      (including reserved ``.invalid`` placeholder domains).
+    """
+    locked, _ = await lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
+    previous_email = locked.email
+    updated = await email_tokens.update_unconfirmed_bankid_email(
+        db, locked, new_email=payload.email
+    )
+    if post.configured and updated.email != previous_email:
+        try:
+            link = await email_tokens.issue_verification_link(db, updated)
+        except AccountMailRateLimitedError:
+            # Keep the corrected address saved even if the hourly mail cap was
+            # already spent; the user can request a new confirmation link later.
+            pass
+        else:
+            background.add_task(
+                _send_quietly, post, verification_message(link), context="verification"
+            )
     body = await build_user_response(db, updated)
     await db.commit()
     return body
@@ -129,14 +225,15 @@ async def request_email_change(
     )
     await totp_service.verify_second_factor(db, user, code=payload.totp_code)
 
+    link = await email_tokens.request_email_change(db, user, new_email=payload.new_email)
+    # Read fresh user attributes AFTER request_email_change locked and refreshed
+    # the User row (post-Argon2) so alert delivery reflects current DB state.
     old_email = user.email
     old_email_verified = user.email_verified
     full_name = user.full_name
     mail_lang = normalize_language(user.preferred_language)
     if current_language() == "en":
         mail_lang = "en"
-
-    link = await email_tokens.request_email_change(db, user, new_email=payload.new_email)
     await db.commit()
 
     if post.configured:

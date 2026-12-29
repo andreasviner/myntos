@@ -21,7 +21,7 @@ export const REMINDER_KIND_LABELS: Record<ReminderKind, string> = {
 };
 
 export function reminderKindLabel(kind: ReminderKind): string {
-  return REMINDER_KIND_LABELS[kind];
+  return Object.hasOwn(REMINDER_KIND_LABELS, kind) ? REMINDER_KIND_LABELS[kind] : kind;
 }
 
 export function reminderKindHint(kind: ReminderKind): string {
@@ -108,13 +108,13 @@ export function defaultReminderKind(
  */
 export function formatRatePercent(rateFraction: string): string {
   const trimmed = rateFraction.trim();
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
   if (match === null) return `${trimmed} %`;
-  const sign = match[1] ?? '';
   const whole = match[2] ?? '0';
   const frac = (match[3] ?? '').padEnd(2, '0');
   const pctWhole = String(BigInt(`${whole}${frac.slice(0, 2)}`));
   const pctFrac = frac.slice(2).replace(/0+$/, '');
+  const sign = match[1] === '-' && (pctWhole !== '0' || pctFrac !== '') ? '-' : '';
   return pctFrac === '' ? `${sign}${pctWhole} %` : `${sign}${pctWhole},${pctFrac} %`;
 }
 

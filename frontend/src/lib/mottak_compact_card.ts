@@ -2,6 +2,7 @@
  * Compact "Bekreft og bokfør" card controller for incoming EHF and
  * email/uploaded documents on /innkommende/.
  */
+import { parseDecimalToOreBigInt } from './amount';
 import type {
   CompanyCatalogue,
   IncomingEhfDetail,
@@ -29,8 +30,8 @@ import { el, setStatus, show } from './dom';
 import { t, translateText } from './i18n';
 import { safeInternalPath } from './links';
 import type { MottakAccountPickerController } from './mottak_account_picker';
-import { normalizeSuggestionNotes } from './mottak_ai_panel';
-import { parseNorwegianNumber } from './number_parse';
+import { actionableSuggestionQuestions, normalizeSuggestionNotes } from './mottak_ai_panel';
+import { describePrepaidInvoice } from './mottak_prepaid';
 
 export interface CompactNoteItem {
   severity: NoteSeverity;
@@ -80,6 +81,7 @@ export function canShowMottakCompactCard(options: {
   taxCode?: string;
   currency?: string;
   supplierModeNeedsInfo?: boolean;
+  hasUnresolvedQuestions?: boolean;
   composite?: {
     lineCount: number;
     allComplete: boolean;
@@ -91,16 +93,17 @@ export function canShowMottakCompactCard(options: {
   if (options.currency && options.currency.toUpperCase() !== 'NOK') return false;
   if (options.occurredOn.trim() === '') return false;
   if (options.supplierModeNeedsInfo) return false;
+  if (options.hasUnresolvedQuestions) return false;
   if (options.composite !== undefined) {
     if (options.composite.lineCount < 2 || !options.composite.allComplete) return false;
     if (options.composite.netDirection === null) return false;
-    const netNum = parseNorwegianNumber(options.composite.netAmount, { decimals: 2 });
-    return netNum !== null && netNum > 0;
+    const netOre = parseDecimalToOreBigInt(options.composite.netAmount);
+    return netOre !== null && netOre > 0n;
   }
   if (!options.hasAccountOrType) return false;
   if (options.taxCode !== undefined && options.taxCode.trim() === '') return false;
-  const numeric = parseNorwegianNumber(options.amount, { decimals: 2 });
-  return numeric !== null && numeric > 0;
+  const amountOre = parseDecimalToOreBigInt(options.amount);
+  return amountOre !== null && amountOre > 0n;
 }
 
 /** Build the compact subtitle line for an incoming EHF or email/uploaded bill. */
@@ -280,6 +283,8 @@ export function createMottakCompactController(
     form: HTMLFormElement;
     sourceStatusEl: HTMLElement;
     sourceSubmitBtn: HTMLButtonElement;
+    sourcePayNowBtn?: HTMLButtonElement;
+    sourceDismissBtn?: HTMLButtonElement;
     returnRow: HTMLElement;
     returnBtn: HTMLButtonElement;
     onViewAttachment: () => void;
@@ -421,7 +426,13 @@ export function createMottakCompactController(
   }
 
   function syncMirrorState(): void {
-    submitBtn.disabled = callbacks.sourceSubmitBtn.disabled;
+    const busy =
+      callbacks.sourceSubmitBtn.disabled ||
+      callbacks.sourcePayNowBtn?.disabled === true ||
+      callbacks.sourceDismissBtn?.disabled === true;
+    submitBtn.disabled = busy;
+    payNowBtn.disabled = busy;
+    dismissBtn.disabled = busy;
     const msg = callbacks.sourceStatusEl.textContent?.trim() ?? '';
     const tone = callbacks.sourceStatusEl.dataset.tone === 'ok' ? 'ok' : 'error';
     if (!callbacks.sourceStatusEl.hidden && msg !== '') {
@@ -445,6 +456,18 @@ export function createMottakCompactController(
     attributes: true,
     attributeFilter: ['disabled'],
   });
+  if (callbacks.sourcePayNowBtn !== undefined) {
+    mirrorObserver.observe(callbacks.sourcePayNowBtn, {
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+  }
+  if (callbacks.sourceDismissBtn !== undefined) {
+    mirrorObserver.observe(callbacks.sourceDismissBtn, {
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+  }
 
   function showCompact(): void {
     userOpenedFullForm = false;
@@ -547,6 +570,7 @@ export interface MottakSnapshotInputs {
   mailPartySelect: HTMLSelectElement;
   postingPreviewEl: HTMLElement;
   compositeDraftLines?: readonly CompositeLineDraft[];
+  answeredQuestionKeys?: ReadonlySet<string>;
 }
 
 const EMPTY_SNAPSHOT: MottakCompactSnapshot = {
@@ -591,14 +615,14 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
     const picked = inputs.accountPicker?.getSelectedAccount() ?? null;
     if (picked !== null) {
       accountNumber = picked.number;
-      accountLabel = picked.description;
+      accountLabel = translateText(picked.description);
       isIncome = picked.account_type === 'inntekt';
     }
   } else {
     const entry = inputs.catalogue.types.find((item) => item.code === inputs.typeSelect.value) ?? null;
     if (entry !== null) {
       accountNumber = entry.account_number;
-      accountLabel = entry.label;
+      accountLabel = translateText(entry.label);
       isIncome = entry.books_as === 'inn';
     }
   }
@@ -616,6 +640,10 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
       ? summarizeCompositeLines(inputs.compositeDraftLines, inputs.catalogue, mailDesc)
       : null;
 
+  const hasUnresolvedQuestions =
+    mailDoc !== null &&
+    actionableSuggestionQuestions(mailDoc.ai_suggestion, inputs.answeredQuestionKeys).length > 0;
+
   const eligible = canShowMottakCompactCard({
     status: doc.status,
     mayWrite: inputs.mayWrite,
@@ -625,6 +653,7 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
     taxCode: compSummary ? undefined : taxCode,
     currency: ehfDoc?.currency ?? 'NOK',
     supplierModeNeedsInfo,
+    hasUnresolvedQuestions,
     composite:
       compSummary === null
         ? undefined
@@ -659,6 +688,26 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
             : t('Allerede betalt (Bank)', 'Already paid (Bank)');
 
   const warningParts: string[] = [];
+  if (ehfDoc) {
+    const prepaid = describePrepaidInvoice({
+      gross_amount: ehfDoc.gross_amount,
+      prepaid_amount: ehfDoc.prepaid_amount,
+      payable_amount: ehfDoc.payable_amount,
+      currency: ehfDoc.currency,
+      isCreditNote: ehfDoc.document_type === 'kreditnota',
+    });
+    if (prepaid.hasPrepaid && prepaid.noticeText) {
+      warningParts.push(prepaid.noticeText);
+    }
+    if (ehfDoc.has_mixed_vat) {
+      warningParts.push(
+        t(
+          'E-fakturaen har flere mva-satser. Kontroller mva-beløpet før du bokfører.',
+          'This e-invoice has multiple VAT rates. Check the VAT amount before posting.',
+        ),
+      );
+    }
+  }
   if (mailDoc) {
     if (!el('#mail-duplicate-banner').hidden) {
       warningParts.push(

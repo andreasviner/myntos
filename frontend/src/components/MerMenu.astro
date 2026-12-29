@@ -126,7 +126,7 @@ let itemOrder = 0;
                       data-mer-home-group={group.id}
                       data-mer-order={String(order)}
                       data-mer-specialty={item.specialty}
-                      data-mer-search={`${item.label} ${item.enLabel ?? ''} ${item.group} ${item.enGroup ?? ''} ${item.keywords} ${item.enKeywords ?? ''}`}
+                      data-mer-search={`${item.label} ${item.enLabel ?? ''} ${item.group} ${item.enGroup ?? ''} ${item.keywords} ${item.enKeywords ?? ''} ${item.href}`}
                     >
                       <a
                         class="nav-menu-handling"
@@ -197,7 +197,7 @@ let itemOrder = 0;
       </summary>
       <div class="nav-mer-specialty-grid" data-mer-specialty-grid></div>
     </details>
-    <p class="nav-menu-tom" data-mer-empty hidden>Ingen sider passer med søket.</p>
+    <p class="nav-menu-tom" data-mer-empty role="status" aria-live="polite" hidden>Ingen sider passer med søket.</p>
     <a
       class="nav-mer-kronel"
       href="https://kronel.no"

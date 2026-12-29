@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { KI_PLANS } from '../data/kiplaner';
 import type { KiBillingInvoice, KiPeriod, KiStatus, KiSubscription, KiWeeklyUsage } from './api';
@@ -462,5 +462,119 @@ describe('yearly billing quotes (1 month free)', () => {
     expect(switchToMonthly.kind).toBe('interval');
     expect(switchToMonthly.dueNowExclOre).toBe(0);
     expect(switchToMonthly.monthlyLine).toContain('49 kr / md');
+  });
+
+  describe('English mode formatting (no mixed NOK/kr or Norwegian plan names)', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    function enableEnglish(): void {
+      vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    }
+
+    it('formats new yearly quotes with NOK and English plan names', () => {
+      enableEnglish();
+      const noSub = status({
+        subscription_available: true,
+        can_manage_subscription: true,
+        subscription: null,
+      });
+      const yearlyStart = planChangeQuote(startPlan!, noSub, 'yearly', TODAY);
+      expect(yearlyStart.dialogTitle).toBe('Confirm AI Start (yearly)');
+      expect(yearlyStart.monthlyLine).toBe(
+        'NOK 539 / yr excl. VAT (NOK 673.75 incl. VAT, 1 month free)',
+      );
+      expect(yearlyStart.confirmButtonLabel).toBe(
+        'Confirm yearly order (NOK 673.75/yr incl. VAT)',
+      );
+      expect(yearlyStart.monthlyLine).not.toContain(' kr');
+      expect(yearlyStart.confirmButtonLabel).not.toContain(' kr');
+
+      const ekspertPlan = KI_PLANS[3]!;
+      const yearlyEkspert = planChangeQuote(ekspertPlan, noSub, 'yearly', TODAY);
+      expect(yearlyEkspert.dialogTitle).toBe('Confirm AI Expert (yearly)');
+      expect(yearlyEkspert.monthlyLine).toBe(
+        'NOK 21,989 / yr excl. VAT (NOK 27,486.25 incl. VAT, 1 month free)',
+      );
+      expect(yearlyEkspert.confirmButtonLabel).toBe(
+        'Confirm yearly order (NOK 27,486.25/yr incl. VAT)',
+      );
+    });
+
+    it('formats monthly-to-yearly switch quotes with NOK credits and English plan names', () => {
+      enableEnglish();
+      const onMonthlyPluss = status({
+        subscription_available: true,
+        can_manage_subscription: true,
+        subscription: subscription({
+          plan: 'pluss',
+          plan_name: 'KI Pluss',
+          billing_interval: 'monthly',
+          current_period_interval: 'monthly',
+          price_excl_vat: '149.00',
+          billed_excl_vat: '149.00',
+          current_period_start: '2026-11-25T10:00:00Z',
+          current_period_end: '2026-12-25T10:00:00Z',
+        }),
+      });
+      const toYearlySame = planChangeQuote(plussPlan!, onMonthlyPluss, 'yearly', TODAY);
+      expect(toYearlySame.buttonLabel).toBe('Switch to AI Plus (yearly)');
+      expect(toYearlySame.dialogTitle).toBe('Switch to yearly billing (AI Plus)');
+      expect(toYearlySame.cardDeltaNote).toBe(
+        'NOK 1,490 excl. VAT now (minus NOK 149 unused month credit)',
+      );
+      expect(toYearlySame.dueNowLine).toBe(
+        'NOK 1,490 excl. VAT (NOK 1,862.50 incl. VAT) after NOK 149 unused-month credit',
+      );
+      expect(toYearlySame.monthlyLine).toBe(
+        'NOK 1,639 / yr excl. VAT (NOK 2,048.75 incl. VAT, 1 month free)',
+      );
+      expect(toYearlySame.confirmButtonLabel).toBe(
+        'Confirm yearly plan (NOK 1,862.50 incl. VAT now)',
+      );
+
+      // Zero unused credit (end of period) + tier upgrade to AI Pro.
+      const endOfMonth = new Date('2026-12-25T10:00:00Z');
+      const toYearlyPro = planChangeQuote(proPlan!, onMonthlyPluss, 'yearly', endOfMonth);
+      expect(toYearlyPro.buttonLabel).toBe('Upgrade to AI Pro (yearly)');
+      expect(toYearlyPro.dialogTitle).toBe('Upgrade to AI Pro (yearly)');
+      expect(toYearlyPro.cardDeltaNote).toBe(
+        'NOK 4,389 excl. VAT (NOK 5,486.25 incl. VAT) for 12 mo',
+      );
+      expect(toYearlyPro.confirmButtonLabel).toBe(
+        'Confirm yearly plan (NOK 5,486.25 incl. VAT now)',
+      );
+    });
+
+    it('formats yearly-to-monthly renewal toggle and mid-year upgrade with NOK in English', () => {
+      enableEnglish();
+      const onYearlyStart = status({
+        subscription_available: true,
+        can_manage_subscription: true,
+        subscription: subscription({
+          plan: 'start',
+          plan_name: 'KI Start',
+          billing_interval: 'yearly',
+          current_period_interval: 'yearly',
+          price_excl_vat: '539.00',
+          vat_amount: '134.75',
+          price_incl_vat: '673.75',
+          billed_excl_vat: '539.00',
+          current_period_start: '2026-06-01T10:00:00Z',
+          current_period_end: '2027-06-01T10:00:00Z',
+        }),
+      });
+      const midpoint = new Date('2026-12-01T10:00:00Z');
+
+      const switchToMonthly = planChangeQuote(startPlan!, onYearlyStart, 'monthly', midpoint);
+      expect(switchToMonthly.dialogTitle).toBe('Switch to monthly (AI Start)');
+
+      const upgradeToPro = planChangeQuote(proPlan!, onYearlyStart, 'yearly', midpoint);
+      expect(upgradeToPro.dueNowLine).toBe(
+        '+NOK 1,919.73 excl. VAT (+NOK 2,399.66 incl. VAT) pro-rata for the rest of the year',
+      );
+      expect(upgradeToPro.dueNowLine).not.toContain(' kr');
+    });
   });
 });

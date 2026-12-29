@@ -16,6 +16,8 @@ ORE = Decimal("0.01")
 
 #: Hard ceiling on uploaded settlement CSV size (5 MB).
 MAX_SETTLEMENT_CSV_BYTES = 5 * 1024 * 1024
+#: Hard ceiling on parsed data rows per settlement CSV (guards memory & CPU DoS).
+MAX_SETTLEMENT_ROWS = 50_000
 
 ProviderChoice = Literal["auto", "vipps", "stripe", "klarna", "zettle", "sumup", "shopify"]
 
@@ -111,6 +113,11 @@ def _normalise_header(name: str) -> str:
 
 def _decode_csv(content: bytes | str) -> str:
     if isinstance(content, str):
+        if (
+            len(content) > MAX_SETTLEMENT_CSV_BYTES
+            or len(content.encode("utf-8")) > MAX_SETTLEMENT_CSV_BYTES
+        ):
+            raise InvalidOppgjorError("CSV-filen er for stor (maks 5 MB)")
         text = content.lstrip("\ufeff")
     else:
         if len(content) > MAX_SETTLEMENT_CSV_BYTES:

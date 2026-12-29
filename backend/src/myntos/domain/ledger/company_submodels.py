@@ -58,9 +58,6 @@ class BankAccountKind(enum.StrEnum):
     ANNET = "annet"
 
 
-INVOICE_ELIGIBLE_BANK_ACCOUNT_KINDS: frozenset[str] = frozenset(
-    {BankAccountKind.NORSK_BANK.value, BankAccountKind.UTENLANDSK_BANK.value}
-)
 EXTERNAL_BANK_ACCOUNT_KINDS: frozenset[str] = frozenset(
     {
         BankAccountKind.AKSJEMEGLER.value,
@@ -148,7 +145,7 @@ class CompanyBankAccount(Base):
     @property
     def is_invoice_eligible(self) -> bool:
         """Whether customer invoices may direct payment to this account."""
-        kind = getattr(self, "account_kind", BankAccountKind.NORSK_BANK.value)
+        kind = getattr(self, "account_kind", None) or BankAccountKind.NORSK_BANK.value
         if kind == BankAccountKind.NORSK_BANK.value:
             return True
         if kind == BankAccountKind.UTENLANDSK_BANK.value:

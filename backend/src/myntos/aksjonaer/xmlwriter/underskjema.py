@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import xml.etree.ElementTree as ET
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -12,12 +13,19 @@ from myntos.aksjonaer.codes import (
     EventType,
     ShareholderKind,
 )
-from myntos.aksjonaer.compute import ComputedShareClass, ShareholderYearState, event_details
+from myntos.aksjonaer.compute import (
+    ComputedShareClass,
+    ShareholderYearEvent,
+    ShareholderYearState,
+    event_details,
+)
+from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.aksjonaer.xmlwriter.common import (
     _ZERO,
     BuiltFilingXml,
     ContactInfo,
     _add,
+    _clean_xml_text,
     _dec_d,
     _event_dt,
     _fmt_decimal,
@@ -30,6 +38,35 @@ from myntos.aksjonaer.xmlwriter.common import (
 from myntos.aksjonaer.xmlwriter.hovedskjema import build_hovedskjema
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
+
+_COUNTRY_2 = re.compile(r"^[A-Z]{2}$")
+
+
+def _par_delta_for_line(
+    computed: ComputedShareClass,
+    event_after_map: dict[int, tuple[int, Decimal]],
+    se: ShareholderYearEvent,
+) -> Decimal:
+    """Resolve par-value change per share matching Hovedskjema Post 15/17.
+
+    Par-value events often store ``line.shares == 0`` because share counts do not
+    change; falling back to ``ev.total_amount / shares_at`` ensures Underskjema
+    Post 27/29 never emits ``0`` when Hovedskjema reports a positive par delta.
+    """
+    ev = se.event
+    if ev.amount_per_share is not None:
+        return ev.amount_per_share
+    amt = se.line.amount or _ZERO
+    if se.line.shares > 0:
+        return amt / Decimal(se.line.shares)
+    shares_at, par_after = event_after_map.get(ev.id, (0, _ZERO))
+    shares_before, par_before = computed.event_before_state.get(ev.id, (0, _ZERO))
+    effective_shares = shares_at if shares_at > 0 else shares_before
+    if effective_shares > 0 and ev.total_amount is not None:
+        return ev.total_amount / Decimal(effective_shares)
+    if effective_shares > 0:
+        return abs(par_after - par_before)
+    return _ZERO
 
 
 def build_underskjema(
@@ -57,41 +94,49 @@ def build_underskjema(
     sid = _grp(top, "Selskapsidentifikasjon-grp-3986", gruppeid="3986")
     _add(sid, "EnhetOrganisasjonsnummer-datadef-18", orid="18", text=orgnr)
     _add(sid, "AksjeType-datadef-17659", orid="17659", text=sc.code)
-    if sc.isin:
-        _add(sid, "EnhetISINNummer-datadef-17513", orid="17513", text=sc.isin[:35])
+    c_isin = _clean_xml_text(sc.isin)[:35]
+    if c_isin:
+        _add(sid, "EnhetISINNummer-datadef-17513", orid="17513", text=c_isin)
     _add(sid, "Inntektsar-datadef-692", orid="692", text=str(computed.year))
 
     aksj = _grp(top, "NorskUtenlandskAksjonar-grp-3988", gruppeid="3988")
     # Skatteetaten rule: emit at most ONE identifier (fnr OR orgnr OR UTL id).
-    if holder.kind == ShareholderKind.PERSON.value and holder.national_id:
-        _add(aksj, "AksjonarFodselsnummer-datadef-1156", orid="1156", text=holder.national_id)
-    elif holder.kind == ShareholderKind.SELSKAP.value and holder.orgnr:
-        _add(aksj, "AksjonarOrganisasjonsnummer-datadef-7597", orid="7597", text=holder.orgnr)
-    elif holder.kind == ShareholderKind.UTENLANDSK.value and holder.foreign_id:
+    h_fnr = _clean_xml_text(holder.national_id)
+    h_org = _clean_xml_text(holder.orgnr)
+    h_utl = _clean_xml_text(holder.foreign_id)
+    if holder.kind == ShareholderKind.PERSON.value and h_fnr:
+        _add(aksj, "AksjonarFodselsnummer-datadef-1156", orid="1156", text=h_fnr)
+    elif holder.kind == ShareholderKind.SELSKAP.value and h_org:
+        _add(aksj, "AksjonarOrganisasjonsnummer-datadef-7597", orid="7597", text=h_org)
+    elif holder.kind == ShareholderKind.UTENLANDSK.value and h_utl:
         _add(
             aksj,
             "AksjonarUtenlandskIdenifikasjonsnummer-datadef-26626",
             orid="26626",
-            text=holder.foreign_id,
+            text=h_utl,
         )
 
-    if holder.name:
-        _add(aksj, "AksjonarNavn-datadef-1153", orid="1153", text=holder.name.strip()[:35])
-    if holder.postal_code:
+    h_name = _clean_xml_text(holder.name)[:35]
+    if h_name:
+        _add(aksj, "AksjonarNavn-datadef-1153", orid="1153", text=h_name)
+    h_postal = _clean_xml_text(holder.postal_code)[:15]
+    if h_postal:
         _add(
             aksj,
             "AksjonarPostnummer-datadef-7598",
             orid="7598",
-            text=holder.postal_code.strip()[:15],
+            text=h_postal,
         )
-    if holder.city:
-        _add(aksj, "AksjonarPoststed-datadef-7599", orid="7599", text=holder.city.strip()[:35])
-    if holder.country_code:
+    h_city = _clean_xml_text(holder.city)[:35]
+    if h_city:
+        _add(aksj, "AksjonarPoststed-datadef-7599", orid="7599", text=h_city)
+    h_country = _clean_xml_text(holder.country_code).upper()
+    if _COUNTRY_2.match(h_country):
         _add(
             aksj,
             "AksjonarLandkode-datadef-17740",
             orid="17740",
-            text=holder.country_code.strip().upper(),
+            text=h_country,
         )
     for addr_line in _split_address(holder.address):
         addr_grp = _grp(aksj, "Adresse-grp-7722", gruppeid="7722")
@@ -132,13 +177,28 @@ def build_underskjema(
         if se.line.withholding_tax is not None:
             wt_whole = int(se.line.withholding_tax.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             _add(u_grp, "Kildeskatt-datadef-17743", orid="17743", text=str(wt_whole))
-            wt_country = se.line.withholding_tax_country
-            wt_rate = se.line.withholding_tax_rate
+            raw_country = _clean_xml_text(se.line.withholding_tax_country).upper()
+            line_country = raw_country if _COUNTRY_2.match(raw_country) else None
+            raw_rate = se.line.withholding_tax_rate
+            line_rate = raw_rate if (raw_rate is not None and 0 <= raw_rate <= 100) else None
+            if line_country is not None and line_rate is not None:
+                if (
+                    wt_country is not None
+                    and wt_rate is not None
+                    and (line_country != wt_country or line_rate != wt_rate)
+                ):
+                    raise InvalidAksjonaerDataError(
+                        f"Aksjonæren «{holder.name}» har ulike kildeskattesatser eller "
+                        "landkoder på flere utbytter i samme år. Skatteetatens RF-1086-U "
+                        "tillater bare en kildeskattesats og landkode per aksjonær i året."
+                    )
+                wt_country = line_country
+                wt_rate = line_rate
         _add(u_grp, "AutomatiskMotregningOnskerIkke-datadef-37159", orid="37159", text="0")
 
     if wt_country and wt_rate is not None:
         ks_grp = _grp(ant_utb, "UtdeltUtbytteKildeskatt-grp-9347", gruppeid="9347")
-        _add(ks_grp, "KildeskattLandkode-datadef-17744", orid="17744", text=wt_country.upper())
+        _add(ks_grp, "KildeskattLandkode-datadef-17744", orid="17744", text=wt_country)
         _add(ks_grp, "KildeskattProsent-datadef-2280", orid="2280", text=str(wt_rate))
 
     # Post 22: Tilbakebetaling av tidligere innbetalt kapital.
@@ -176,10 +236,13 @@ def build_underskjema(
     post23 = [
         se
         for se in state.events
-        if se.event.event_type in (EventType.STIFTELSE.value, EventType.NYEMISJON.value)
-        or (
-            se.event.event_type == EventType.OVERDRAGELSE.value
-            and se.line.role == EventLineRole.MOTTAKER.value
+        if se.line.shares > 0
+        and (
+            se.event.event_type in (EventType.STIFTELSE.value, EventType.NYEMISJON.value)
+            or (
+                se.event.event_type == EventType.OVERDRAGELSE.value
+                and se.line.role == EventLineRole.MOTTAKER.value
+            )
         )
     ]
     if post23:
@@ -189,10 +252,10 @@ def build_underskjema(
             row = _grp(kjop_wrap, "AntallAksjerITilgang-grp-3998", gruppeid="3998")
             if se.event.event_type == EventType.OVERDRAGELSE.value:
                 in_code, _, _ = OVERDRAGELSE_SUBTYPES.get(
-                    se.event.subtype or "salg", ("K", "R", "")
+                    (se.event.subtype or "salg").strip().casefold(), ("K", "R", "")
                 )
             else:
-                in_code = se.event.subtype or "N"
+                in_code = (se.event.subtype or "N").strip().upper()
             _add(row, "AksjerKjopAntall-datadef-12153", orid="12153", text=str(se.line.shares))
             _add(row, "AksjeErvervType-datadef-17745", orid="17745", text=in_code)
             _add(
@@ -227,19 +290,22 @@ def build_underskjema(
     post24 = [
         se
         for se in state.events
-        if se.event.event_type
-        in (
-            EventType.SPLITT.value,
-            EventType.FUSJON_TILGANG.value,
-            EventType.FISJON_TILGANG.value,
-        )
-        or (
-            se.event.event_type == EventType.FONDSEMISJON.value
-            and (se.event.subtype or "nye_aksjer") == "nye_aksjer"
-        )
-        or (
-            se.event.event_type == EventType.KLASSEENDRING.value
-            and (se.event.subtype or "SD_INN").upper() == "SD_INN"
+        if se.line.shares > 0
+        and (
+            se.event.event_type
+            in (
+                EventType.SPLITT.value,
+                EventType.FUSJON_TILGANG.value,
+                EventType.FISJON_TILGANG.value,
+            )
+            or (
+                se.event.event_type == EventType.FONDSEMISJON.value
+                and (se.event.subtype or "nye_aksjer").strip().casefold() == "nye_aksjer"
+            )
+            or (
+                se.event.event_type == EventType.KLASSEENDRING.value
+                and (se.event.subtype or "SD_INN").strip().upper() == "SD_INN"
+            )
         )
     ]
     if post24:
@@ -256,9 +322,9 @@ def build_underskjema(
             elif se.event.event_type == EventType.FONDSEMISJON.value:
                 code = "E"
             elif se.event.event_type == EventType.FUSJON_TILGANG.value:
-                code = (se.event.subtype or "U").upper()
+                code = (se.event.subtype or "").strip().upper() or "U"
             elif se.event.event_type == EventType.FISJON_TILGANG.value:
-                code = (se.event.subtype or "I").upper()
+                code = (se.event.subtype or "").strip().upper() or "I"
             else:
                 code = "SD"
             _add(
@@ -311,10 +377,13 @@ def build_underskjema(
     post25 = [
         se
         for se in state.events
-        if se.event.event_type == EventType.LIKVIDASJON.value
-        or (
-            se.event.event_type == EventType.OVERDRAGELSE.value
-            and se.line.role == EventLineRole.AVGIVER.value
+        if se.line.shares > 0
+        and (
+            se.event.event_type == EventType.LIKVIDASJON.value
+            or (
+                se.event.event_type == EventType.OVERDRAGELSE.value
+                and se.line.role == EventLineRole.AVGIVER.value
+            )
         )
     ]
     if post25:
@@ -327,7 +396,7 @@ def build_underskjema(
                 out_code = (se.event.subtype or "L").strip().upper()
             else:
                 _, out_code, _ = OVERDRAGELSE_SUBTYPES.get(
-                    se.event.subtype or "salg", ("K", "R", "")
+                    (se.event.subtype or "salg").strip().casefold(), ("K", "R", "")
                 )
             _add(
                 row, "AksjerArvMvOmsattAntall-datadef-17752", orid="17752", text=str(se.line.shares)
@@ -365,15 +434,18 @@ def build_underskjema(
     post26 = [
         se
         for se in state.events
-        if se.event.event_type
-        in (
-            EventType.SPLEIS.value,
-            EventType.FUSJON_AVGANG.value,
-            EventType.FISJON_AVGANG.value,
-        )
-        or (
-            se.event.event_type == EventType.KLASSEENDRING.value
-            and (se.event.subtype or "").upper() == "SD_UT"
+        if se.line.shares > 0
+        and (
+            se.event.event_type
+            in (
+                EventType.SPLEIS.value,
+                EventType.FUSJON_AVGANG.value,
+                EventType.FISJON_AVGANG.value,
+            )
+            or (
+                se.event.event_type == EventType.KLASSEENDRING.value
+                and (se.event.subtype or "").strip().upper() == "SD_UT"
+            )
         )
     ]
     if post26:
@@ -384,9 +456,9 @@ def build_underskjema(
             if se.event.event_type == EventType.SPLEIS.value:
                 code = "V"
             elif se.event.event_type == EventType.FUSJON_AVGANG.value:
-                code = (se.event.subtype or "U").upper()
+                code = (se.event.subtype or "").strip().upper() or "U"
             elif se.event.event_type == EventType.FISJON_AVGANG.value:
-                code = (se.event.subtype or "I").upper()
+                code = (se.event.subtype or "").strip().upper() or "I"
             else:
                 code = "SD"
             _add(
@@ -447,13 +519,13 @@ def build_underskjema(
         se
         for se in state.events
         if se.event.event_type == EventType.KAPITALNEDSETTELSE.value
-        and (se.event.subtype or "utbetaling") == "utbetaling"
+        and (se.event.subtype or "utbetaling").strip().casefold() == "utbetaling"
     ]
     post28 = [
         se
         for se in state.events
         if se.event.event_type == EventType.KAPITALNEDSETTELSE.value
-        and se.event.subtype == "overkurs"
+        and (se.event.subtype or "").strip().casefold() == "overkurs"
     ]
     post29 = [
         se
@@ -464,6 +536,9 @@ def build_underskjema(
         se for se in state.events if se.event.event_type == EventType.UTFISJONERING_PALYDENDE.value
     ]
     if any((post27, post28, post29, post30)):
+        event_after_map = {
+            ev.id: (shares_at, par_after) for ev, shares_at, par_after in computed.year_events
+        }
         endr = _grp(root, "EndringerIAksjekapitalOgOverkurs-grp-3997", gruppeid="3997")
         for se in post27:
             row = _grp(
@@ -472,9 +547,7 @@ def build_underskjema(
                 gruppeid="4000",
             )
             amt = se.line.amount or _ZERO
-            delta_par = se.event.amount_per_share or (
-                amt / Decimal(se.line.shares) if se.line.shares > 0 else _ZERO
-            )
+            delta_par = _par_delta_for_line(computed, event_after_map, se)
             _add(
                 row,
                 "AksjekapitalNedsettelseTilbakebetalt-datadef-17761",
@@ -513,9 +586,7 @@ def build_underskjema(
             d = event_details(se.event)
             row = _grp(endr, "ForhoyelseAvInnbetaltAksjekapitalVedOkning-grp-4987", gruppeid="4987")
             amt = se.line.amount or _ZERO
-            delta_par = se.event.amount_per_share or (
-                amt / Decimal(se.line.shares) if se.line.shares > 0 else _ZERO
-            )
+            delta_par = _par_delta_for_line(computed, event_after_map, se)
             _add(
                 row,
                 "AksjekapitalNyemisjonForhoyelseAksjonar-datadef-22073",
@@ -539,7 +610,7 @@ def build_underskjema(
                 row,
                 "AksjekapitalNyemisjonForhoyelsePalydendeTransaksjonstype-datadef-28267",
                 orid="28267",
-                text=se.event.subtype or "6",
+                text=(se.event.subtype or "6").strip(),
             )
             _add(
                 row,

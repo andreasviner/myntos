@@ -514,10 +514,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(calendarRevokeBtn, canManage && info.active);
   }
 
-  async function handleCreateOrRotate(button: HTMLButtonElement, isRotate: boolean): Promise<void> {
-    if (activeCompany === null) return;
+  let calendarActionBusy = false;
+
+  function setCalendarButtonsDisabled(disabled: boolean): void {
+    calendarActivateBtn.disabled = disabled;
+    calendarRotateBtn.disabled = disabled;
+    calendarRevokeBtn.disabled = disabled;
+  }
+
+  async function handleCreateOrRotate(isRotate: boolean): Promise<void> {
+    if (
+      activeCompany === null ||
+      !canInCompany(activeCompany, 'organization:manage') ||
+      calendarActionBusy
+    ) {
+      return;
+    }
+    calendarActionBusy = true;
     clearStatus(calendarStatus);
-    button.disabled = true;
+    setCalendarButtonsDisabled(true);
     try {
       const created = await createOrRotateCalendarFeed(activeCompany.id);
       renderCalendarStatus(created, created.feed_url);
@@ -534,26 +549,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         error instanceof ApiError ? error.message : 'Kunne ikke opprette kalenderlenke.',
       );
     } finally {
-      button.disabled = false;
+      calendarActionBusy = false;
+      setCalendarButtonsDisabled(false);
     }
   }
 
   calendarActivateBtn.addEventListener('click', () => {
-    void handleCreateOrRotate(calendarActivateBtn, false);
+    void handleCreateOrRotate(false);
   });
 
   calendarRotateBtn.addEventListener('click', () => {
-    void handleCreateOrRotate(calendarRotateBtn, true);
+    void handleCreateOrRotate(true);
   });
 
   calendarRevokeBtn.addEventListener('click', () => {
-    if (activeCompany === null) return;
+    if (
+      activeCompany === null ||
+      !canInCompany(activeCompany, 'organization:manage') ||
+      calendarActionBusy
+    ) {
+      return;
+    }
+    const companyId = activeCompany.id;
+    calendarActionBusy = true;
     clearStatus(calendarStatus);
-    calendarRevokeBtn.disabled = true;
-    void revokeCalendarFeed(activeCompany.id)
+    setCalendarButtonsDisabled(true);
+    void revokeCalendarFeed(companyId)
       .then(() => {
         renderCalendarStatus(
-          { company_id: activeCompany!.id, active: false, created_at: null, rotated_at: null },
+          { company_id: companyId, active: false, created_at: null, rotated_at: null },
           null,
         );
         setStatus(
@@ -569,8 +593,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       })
       .finally(() => {
-        calendarRevokeBtn.disabled = false;
+        calendarActionBusy = false;
+        setCalendarButtonsDisabled(false);
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    calendarUrlInput.value = '';
+    show(calendarUrlBox, false);
   });
 
   skeFristerBtn.addEventListener('click', () => {

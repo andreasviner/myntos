@@ -7,6 +7,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from myntos.domain.ledger.posting import ZERO
+from myntos.integrations._http_safety import _FNR_RE, scrub_fnr_text
+from myntos.integrations.skatteetaten._common import clean_text, strip_control_chars
 
 from .types import (
     _VALID_AGA_ZONES,
@@ -63,7 +65,10 @@ _NB_MONTHS: dict[str, int] = {
 
 _PDF_AMOUNT_TOKEN_RE = re.compile(
     r"(?<![\d.,/\-])"
-    r"((?:[+-][ \t]{0,3})?(?=\d)(?:\d{1,3}(?:[ .]\d{3})+|\d+)(?:,\d{1,2}|\.\d{1,2})?)"
+    r"((?:[+-][ \t]{0,3})?(?=\d)(?:"
+    r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?"
+    r"|(?:\d{1,3}(?:[ .]\d{3})+|\d+)(?:,\d{1,2}|\.\d{1,2})?"
+    r"))"
     r"(?!\.\d{4}\b)"
     r"(?!-\d{2}\b)"
     r"(?![ \t]{0,3}%)"
@@ -92,23 +97,45 @@ _PDF_NON_PERIOD_LINE_RE = re.compile(
 _PDF_DAY_OF_MONTH_PREFIX_RE = re.compile(r"\b\d{1,2}\.?\s*$")
 
 
+_INTL_GROUPED_DEC_RE = re.compile(r"^[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+\.[0-9]+$")
+_NB_GROUPED_DEC_RE = re.compile(r"^[+-]?[1-9][0-9]{0,2}(?:\.[0-9]{3})+,[0-9]+$")
+_COMMA_GROUPED_INT_RE = re.compile(r"^[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+$")
+_DOT_GROUPED_INT_RE = re.compile(r"^[+-]?[1-9][0-9]{0,2}(?:\.[0-9]{3})+$")
+_COMMA_DECIMAL_RE = re.compile(r"^[+-]?[0-9]+,[0-9]+$")
+_DOT_DECIMAL_RE = re.compile(r"^[+-]?[0-9]+\.[0-9]+$")
+_PLAIN_INT_RE = re.compile(r"^[+-]?[0-9]+$")
+
+
 def _parse_pdf_amount(raw: str) -> Decimal | None:
     """Parse a Norwegian or international currency string into a 2-decimal ``Decimal``."""
     cleaned = re.sub(r"[\s\u00a0\u202f]+", "", raw.strip().replace("\u2212", "-"))
-    if not cleaned:
+    if not cleaned or len(cleaned) > 64:
         return None
     if "," in cleaned and "." in cleaned:
-        # Assume Norwegian grouping: 125.000,50 -> 125000.50
-        cleaned = cleaned.replace(".", "").replace(",", ".")
+        if _INTL_GROUPED_DEC_RE.fullmatch(cleaned):
+            # International grouping: 125,000.50 -> 125000.50
+            cleaned = cleaned.replace(",", "")
+        elif _NB_GROUPED_DEC_RE.fullmatch(cleaned):
+            # Norwegian grouping: 125.000,50 -> 125000.50
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            return None
     elif "," in cleaned:
-        cleaned = cleaned.replace(",", ".")
-    elif cleaned.count(".") > 1:
-        cleaned = cleaned.replace(".", "")
+        if _COMMA_GROUPED_INT_RE.fullmatch(cleaned):
+            # Thousands grouping (never leading-zero like "0,500" or malformed "1,2,3").
+            cleaned = cleaned.replace(",", "")
+        elif _COMMA_DECIMAL_RE.fullmatch(cleaned):
+            cleaned = cleaned.replace(",", ".")
+        else:
+            return None
     elif "." in cleaned:
-        head, tail = cleaned.split(".", 1)
-        # 125.000 (3 trailing digits) is a thousands separator, not decimals.
-        if len(tail) == 3 and tail.isdigit():
-            cleaned = head + tail
+        if _DOT_GROUPED_INT_RE.fullmatch(cleaned):
+            # Norwegian thousands grouping (never leading-zero like "0.500" or "1.2.3").
+            cleaned = cleaned.replace(".", "")
+        elif not _DOT_DECIMAL_RE.fullmatch(cleaned):
+            return None
+    elif not _PLAIN_INT_RE.fullmatch(cleaned):
+        return None
     try:
         dec = Decimal(cleaned)
     except InvalidOperation:
@@ -252,7 +279,7 @@ def parse_amelding_pdf_text(text: str, *, reference: str | None = None) -> A07De
     tax, employer national insurance contributions, and AGA basis) without
     ever storing raw PDF text or personal identity numbers in ``safe_raw``.
     """
-    normalized = (
+    normalized = strip_control_chars(
         text.replace("\u00a0", " ")
         .replace("\u202f", " ")
         .replace("\u2212", "-")
@@ -289,7 +316,14 @@ def parse_amelding_pdf_text(text: str, *, reference: str | None = None) -> A07De
         normalized,
         re.IGNORECASE,
     )
-    parsed_ref = reference or (ref_match.group(1).strip() if ref_match else None)
+    extracted_ref: str | None = None
+    if ref_match is not None:
+        cand_ref = ref_match.group(1).strip()
+        if cand_ref and not _FNR_RE.search(cand_ref):
+            extracted_ref = cand_ref
+    clean_ref = clean_text(reference, max_len=128) if isinstance(reference, str) else None
+    parsed_ref = clean_ref or extracted_ref
+    safe_ref = scrub_fnr_text(parsed_ref, limit=128).strip() or None if parsed_ref else None
 
     zone_match = re.search(
         r"(?:avgiftssone|sone)\s*[:\s]?\s*(1a|4a|[1-5])\b",
@@ -385,7 +419,7 @@ def parse_amelding_pdf_text(text: str, *, reference: str | None = None) -> A07De
     # Keep safe_raw strictly zero-PII and zero-orgnr, matching a07_parser.py's maaneder schema.
     safe_raw: dict[str, Any] = {
         "format": "pdf",
-        "avstemmingsreferanse": parsed_ref,
+        "avstemmingsreferanse": safe_ref,
         "aga_sone": aga_zone,
         "antall_inntektsmottakere": 0,
         "maaneder": [

@@ -9,6 +9,7 @@ from datetime import date
 
 from myntos.domain.ledger.models import Company
 from myntos.saft.errors import SaftWrongYearError
+from myntos.saft.formats.common import format_day_nb as _day
 from myntos.saft.move.types import MAX_FILES, SourceFile
 from myntos.saft.opening_import import check_company
 
@@ -18,10 +19,6 @@ logger = logging.getLogger(__name__)
 def _max_files() -> int:
     pkg = sys.modules.get("myntos.saft.move")
     return int(getattr(pkg, "MAX_FILES", MAX_FILES)) if pkg is not None else MAX_FILES
-
-
-def _day(value: date) -> str:
-    return f"{value.day}.{value.month}.{value.year}"
 
 
 def _year_span(years: Sequence[int]) -> str:

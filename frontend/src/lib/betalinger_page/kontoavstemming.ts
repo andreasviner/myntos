@@ -5,6 +5,7 @@
  * - Many-to-one voucher split across multiple bank statement lines
  */
 
+import { parseOreBigInt } from '../amount';
 import {
   listBankLines,
   listUnmatchedBankVouchers,
@@ -20,6 +21,12 @@ import {
   type BalanceCheckStatus,
   type BankAccountBalanceComparison,
 } from '../api_bank_payments';
+import {
+  createRequestSequence,
+  refreshAfterWrite,
+  refreshFailedNotice,
+  refreshSafely,
+} from '../async_guards';
 import { sumDecimalStrings, type StatusBadge } from '../bank_payments';
 import { formatLiveTimestamp } from '../betalinger_dates';
 import { clearStatus, el, setStatus, show } from '../dom';
@@ -54,6 +61,9 @@ export interface KontoavstemmingController {
 export function createKontoavstemmingController(
   deps: KontoavstemmingDeps,
 ): KontoavstemmingController {
+  const glCompareSeq = createRequestSequence();
+  const savingBankAccounts = new Set<number>();
+  let isSplittingVoucher = false;
   function renderSharedSummary(rows: BankAccountBalanceComparison[]): void {
     const box = el<HTMLElement>('#gl-compare-shared-summary');
     const groups = groupSharedLedgerAccounts(rows);
@@ -234,7 +244,7 @@ export function createKontoavstemmingController(
       }
       if (row.live_gl_difference !== null && row.live_gl_difference !== undefined) {
         const liveDiffEl = document.createElement('div');
-        const isZeroLive = row.live_gl_difference === '0.00' || row.live_gl_difference === '-0.00';
+        const isZeroLive = parseOreBigInt(row.live_gl_difference) === 0n;
         liveDiffEl.className = `small-note ${isZeroLive ? 'psd2-live-diff-ok' : 'psd2-live-diff-warn'}`;
         liveDiffEl.textContent = `Live PSD2: ${kroner(row.live_gl_difference)}`;
         tdDiff.append(liveDiffEl);
@@ -285,6 +295,13 @@ export function createKontoavstemmingController(
           if (code === row.currency) opt.selected = true;
           ccySelect.append(opt);
         }
+        if (row.currency && !CURRENCIES.includes(row.currency)) {
+          const opt = document.createElement('option');
+          opt.value = row.currency;
+          opt.textContent = row.currency;
+          opt.selected = true;
+          ccySelect.append(opt);
+        }
 
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
@@ -292,9 +309,12 @@ export function createKontoavstemmingController(
         saveBtn.textContent = t('Lagre kobling', 'Save mapping');
         saveBtn.addEventListener('click', async () => {
           const company = deps.getCompany();
-          if (company === null) return;
+          if (company === null || !deps.mayManage() || savingBankAccounts.has(row.bank_account_id)) {
+            return;
+          }
           const st = el<HTMLElement>('#gl-compare-status');
           clearStatus(st);
+          savingBankAccounts.add(row.bank_account_id);
           saveBtn.disabled = true;
           saveBtn.textContent = t('Lagrer …', 'Saving …');
           try {
@@ -302,15 +322,14 @@ export function createKontoavstemmingController(
               ledger_account_number: glSelect.value,
               currency: ccySelect.value,
             });
-            setStatus(
+            await refreshAfterWrite(
+              reloadGlComparison,
               st,
               t(
                 `Oppdaterte kobling for ${kontonummer(row.account)} til konto ${glSelect.value} (${ccySelect.value}).`,
                 `Updated mapping for ${kontonummer(row.account)} to account ${glSelect.value} (${ccySelect.value}).`,
               ),
-              'ok',
             );
-            await reloadGlComparison();
           } catch (error) {
             setStatus(
               st,
@@ -320,6 +339,7 @@ export function createKontoavstemmingController(
               ),
             );
           } finally {
+            savingBankAccounts.delete(row.bank_account_id);
             saveBtn.disabled = false;
             saveBtn.textContent = t('Lagre kobling', 'Save mapping');
           }
@@ -352,8 +372,10 @@ export function createKontoavstemmingController(
   async function reloadGlComparison(): Promise<void> {
     const company = deps.getCompany();
     if (company === null) return;
+    const ticket = glCompareSeq.next();
     const cutoff = el<HTMLInputElement>('#gl-compare-date').value || undefined;
     const rows = await getBankAccountReconciliation(company.id, cutoff);
+    if (!glCompareSeq.isCurrent(ticket)) return;
     renderGlComparison(rows);
   }
 
@@ -432,7 +454,7 @@ export function createKontoavstemmingController(
   el<HTMLFormElement>('#split-voucher-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const company = deps.getCompany();
-    if (company === null) return;
+    if (company === null || !deps.mayWrite() || isSplittingVoucher) return;
     const statusNode = el<HTMLElement>('#split-voucher-status');
     const btn = el<HTMLButtonElement>('#split-voucher-submit');
     clearStatus(statusNode);
@@ -440,7 +462,17 @@ export function createKontoavstemmingController(
     const voucherId = Number(el<HTMLSelectElement>('#split-voucher-select').value);
     const lineIds = Array.from(
       document.querySelectorAll<HTMLInputElement>('#split-lines-list input[type="checkbox"]:checked'),
-    ).map((c) => Number(c.value));
+    )
+      .map((c) => Number(c.value))
+      .filter((id) => Number.isInteger(id) && id > 0);
+
+    if (!Number.isInteger(voucherId) || voucherId <= 0) {
+      setStatus(
+        statusNode,
+        t('Velg et uavstemt bankbilag først.', 'Select an unreconciled bank voucher first.'),
+      );
+      return;
+    }
 
     if (lineIds.length < 2) {
       setStatus(
@@ -452,6 +484,7 @@ export function createKontoavstemmingController(
       );
       return;
     }
+    isSplittingVoucher = true;
     btn.disabled = true;
     btn.textContent = t('Avstemmer …', 'Reconciling …');
     try {
@@ -459,22 +492,31 @@ export function createKontoavstemmingController(
         voucher_id: voucherId,
         line_ids: lineIds,
       });
-      setStatus(
-        statusNode,
-        t(
-          `Bilag ${res.voucher_no} (${kroner(res.total_amount)}) er avstemt mot ${res.lines.length} banklinjer.`,
-          `Voucher ${res.voucher_no} (${kroner(res.total_amount)}) has been reconciled against ${res.lines.length} bank lines.`,
-        ),
-        'ok',
+      const splitMsg = t(
+        `Bilag ${res.voucher_no} (${kroner(res.total_amount)}) er avstemt mot ${res.lines.length} banklinjer.`,
+        `Voucher ${res.voucher_no} (${kroner(res.total_amount)}) has been reconciled against ${res.lines.length} bank lines.`,
       );
-      const [nextVouchers, nextLines] = await Promise.all([
-        listUnmatchedBankVouchers(company.id),
-        listBankLines(company.id, 'uavstemt'),
-      ]);
-      deps.setUnmatchedVouchers(nextVouchers);
-      deps.setUnmatchedBankLines(nextLines);
-      renderSplitVoucherHelper();
-      await reloadGlComparison();
+      const visibleStatus = (): HTMLElement =>
+        el<HTMLElement>('#split-voucher-card').hidden
+          ? el<HTMLElement>('#gl-compare-status')
+          : statusNode;
+      setStatus(statusNode, splitMsg, 'ok');
+      await refreshSafely(
+        async () => {
+          const [nextVouchers, nextLines] = await Promise.all([
+            listUnmatchedBankVouchers(company.id),
+            listBankLines(company.id, 'uavstemt'),
+          ]);
+          deps.setUnmatchedVouchers(nextVouchers);
+          deps.setUnmatchedBankLines(nextLines);
+          renderSplitVoucherHelper();
+          if (el<HTMLElement>('#split-voucher-card').hidden) {
+            setStatus(el<HTMLElement>('#gl-compare-status'), splitMsg, 'ok');
+          }
+          await reloadGlComparison();
+        },
+        () => setStatus(visibleStatus(), refreshFailedNotice(splitMsg), 'ok'),
+      );
     } catch (error) {
       setStatus(
         statusNode,
@@ -487,6 +529,7 @@ export function createKontoavstemmingController(
         ),
       );
     } finally {
+      isSplittingVoucher = false;
       btn.disabled = false;
       btn.textContent = t('Avstem valgte linjer', 'Reconcile selected lines');
     }

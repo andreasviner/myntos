@@ -36,8 +36,8 @@ export interface RenderProjectsParams {
   ) => void;
   onOpenProfitability: (proj: ExtendedTimeProject) => void;
   onEditProject: (proj: ExtendedTimeProject) => void;
-  onToggleProject: (proj: ExtendedTimeProject) => void;
-  onDeleteProject: (proj: ExtendedTimeProject) => void;
+  onToggleProject: (proj: ExtendedTimeProject, trigger: HTMLButtonElement) => void;
+  onDeleteProject: (proj: ExtendedTimeProject, trigger: HTMLButtonElement) => void;
 }
 
 function projectDurationSeconds(
@@ -69,14 +69,26 @@ export function renderProjectsGrid(params: RenderProjectsParams): void {
     const titleWrap = document.createElement('div');
     const codeEl = document.createElement('span');
     codeEl.className = 'proj-code';
-    codeEl.textContent = proj.parent_project_code
-      ? t(
-          `${proj.code} (under ${proj.parent_project_code})`,
-          `${proj.code} (under ${proj.parent_project_code})`,
-        )
-      : proj.code;
+    if (proj.parent_project_code) {
+      const codePart = document.createElement('span');
+      codePart.dataset.noTranslate = '';
+      codePart.textContent = proj.code;
+      const parentPart = document.createElement('span');
+      parentPart.dataset.noTranslate = '';
+      parentPart.textContent = proj.parent_project_code;
+      codeEl.append(
+        codePart,
+        document.createTextNode(t(' (under ', ' (under ')),
+        parentPart,
+        document.createTextNode(')'),
+      );
+    } else {
+      codeEl.dataset.noTranslate = '';
+      codeEl.textContent = proj.code;
+    }
     const nameEl = document.createElement('h3');
     nameEl.className = 'proj-name';
+    nameEl.dataset.noTranslate = '';
     nameEl.textContent = proj.name;
     titleWrap.append(codeEl, nameEl);
 
@@ -102,9 +114,14 @@ export function renderProjectsGrid(params: RenderProjectsParams): void {
     const meta = document.createElement('p');
     meta.className = 'proj-meta';
     const custSpan = document.createElement('span');
-    custSpan.textContent = proj.party_name
-      ? t(`Kunde: ${proj.party_name}`, `Customer: ${proj.party_name}`)
-      : t('Ingen kunde valgt', 'No customer selected');
+    if (proj.party_name) {
+      const partyNameSpan = document.createElement('span');
+      partyNameSpan.dataset.noTranslate = '';
+      partyNameSpan.textContent = proj.party_name;
+      custSpan.append(document.createTextNode(t('Kunde: ', 'Customer: ')), partyNameSpan);
+    } else {
+      custSpan.textContent = t('Ingen kunde valgt', 'No customer selected');
+    }
     const rateSpan = document.createElement('span');
     rateSpan.textContent =
       proj.billing_type === 'fastpris' && proj.fixed_price_amount
@@ -119,10 +136,10 @@ export function renderProjectsGrid(params: RenderProjectsParams): void {
     meta.append(custSpan, rateSpan);
     if (proj.dimension_label) {
       const dimSpan = document.createElement('span');
-      dimSpan.textContent = t(
-        `Dimensjon: ${proj.dimension_label}`,
-        `Dimension: ${proj.dimension_label}`,
-      );
+      const dimVal = document.createElement('span');
+      dimVal.dataset.noTranslate = '';
+      dimVal.textContent = proj.dimension_label;
+      dimSpan.append(document.createTextNode(t('Dimensjon: ', 'Dimension: ')), dimVal);
       meta.append(dimSpan);
     }
 
@@ -292,13 +309,13 @@ export function renderProjectsGrid(params: RenderProjectsParams): void {
       toggleBtn.textContent = proj.active
         ? t('Deaktiver', 'Disable')
         : t('Aktiver', 'Enable');
-      toggleBtn.addEventListener('click', () => params.onToggleProject(proj));
+      toggleBtn.addEventListener('click', () => params.onToggleProject(proj, toggleBtn));
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-link';
       delBtn.textContent = t('Slett', 'Delete');
-      delBtn.addEventListener('click', () => params.onDeleteProject(proj));
+      delBtn.addEventListener('click', () => params.onDeleteProject(proj, delBtn));
 
       actions.append(editBtn, toggleBtn, delBtn);
     }
@@ -317,7 +334,7 @@ export interface RenderEntriesParams {
   writable: boolean;
   tbody: HTMLElement;
   emptyBox: HTMLElement;
-  onDeleteEntry: (entry: TimeEntry) => void;
+  onDeleteEntry: (entry: TimeEntry, trigger: HTMLButtonElement) => void;
 }
 
 /** Render the filtered time entries table inside `#entries-body`. */
@@ -335,15 +352,18 @@ export function renderEntriesTable(params: RenderEntriesParams): void {
     dateCell.textContent = isoDate(entry.worked_on);
 
     const projCell = document.createElement('td');
+    projCell.dataset.noTranslate = '';
     projCell.textContent = `${entry.project_code} ${entry.project_name}`;
 
     const actCell = document.createElement('td');
     const actStrong = document.createElement('strong');
+    actStrong.dataset.noTranslate = '';
     actStrong.textContent = entry.activity;
     actCell.append(actStrong);
     if (entry.description) {
       const desc = document.createElement('span');
       desc.className = 'entry-desc';
+      desc.dataset.noTranslate = '';
       desc.textContent = entry.description;
       actCell.append(desc);
     }
@@ -383,7 +403,7 @@ export function renderEntriesTable(params: RenderEntriesParams): void {
       delBtn.type = 'button';
       delBtn.className = 'btn-link';
       delBtn.textContent = t('Slett', 'Delete');
-      delBtn.addEventListener('click', () => params.onDeleteEntry(entry));
+      delBtn.addEventListener('click', () => params.onDeleteEntry(entry, delBtn));
       actionCell.append(delBtn);
     }
 
@@ -408,7 +428,7 @@ export interface RenderExpensesParams {
   writable: boolean;
   tbody: HTMLElement;
   emptyBox: HTMLElement;
-  onDeleteExpense: (exp: RebillExpense) => void;
+  onDeleteExpense: (exp: RebillExpense, trigger: HTMLButtonElement) => void;
 }
 
 /** Render the rebill expenses table inside `#expenses-body`. */
@@ -419,10 +439,14 @@ export function renderExpensesTable(params: RenderExpensesParams): void {
     const row = document.createElement('tr');
 
     const projCell = document.createElement('td');
+    projCell.dataset.noTranslate = '';
     projCell.textContent = `${exp.project_code} ${exp.project_name}`;
 
     const descCell = document.createElement('td');
-    descCell.textContent = exp.description;
+    const descSpan = document.createElement('span');
+    descSpan.dataset.noTranslate = '';
+    descSpan.textContent = exp.description;
+    descCell.append(descSpan);
     if (exp.transaction_pk !== null) {
       const ref = document.createElement('span');
       ref.className = 'entry-desc';
@@ -465,7 +489,7 @@ export function renderExpensesTable(params: RenderExpensesParams): void {
       delBtn.type = 'button';
       delBtn.className = 'btn-link';
       delBtn.textContent = t('Slett', 'Delete');
-      delBtn.addEventListener('click', () => params.onDeleteExpense(exp));
+      delBtn.addEventListener('click', () => params.onDeleteExpense(exp, delBtn));
       actionCell.append(delBtn);
     }
 

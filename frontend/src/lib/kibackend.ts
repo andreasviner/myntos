@@ -31,6 +31,8 @@ export function previewChatUrl(raw: string): string | null {
     return null;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.hostname === '') return null;
+  if (parsed.username !== '' || parsed.password !== '') return null;
   if (parsed.search !== '' || parsed.hash !== '') return null;
   const path = parsed.pathname.replace(/\/+$/, '');
   const lower = path.toLowerCase();
@@ -59,23 +61,39 @@ export function parseJsonObject(raw: string, label: string): ParseResult<Record<
   return { ok: true, value: parsed as Record<string, unknown> };
 }
 
+const HEADER_CONTROL_RE = /[\r\n\u0000-\u001f\u007f]/;
+const UNSAFE_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function validateHeaderEntries(raw: Record<string, unknown>, fromQuickJson = false): ParseResult<Record<string, string>> {
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const trimmedKey = key.trim();
+    if (trimmedKey === '' || UNSAFE_HEADER_KEYS.has(trimmedKey) || HEADER_CONTROL_RE.test(trimmedKey) || /\s/.test(trimmedKey)) {
+      return { ok: false, error: `Ugyldig headernavn «${key}».` };
+    }
+    if (typeof value !== 'string') {
+      return {
+        ok: false,
+        error: fromQuickJson
+          ? `Headerverdien for «${key}» i JSON må være tekst.`
+          : `Verdien for headeren «${key}» må være tekst (i anførselstegn).`,
+      };
+    }
+    if (HEADER_CONTROL_RE.test(value)) {
+      return { ok: false, error: `Headerverdien for «${key}» kan ikke inneholde linjeskift.` };
+    }
+    headers[trimmedKey] = value;
+  }
+  return { ok: true, value: headers };
+}
+
 /** Parse an optional JSON object of string HTTP headers (empty string -> `null`, meaning unchanged). */
 export function parseExtraHeadersJson(raw: string): ParseResult<Record<string, string> | null> {
   const trimmed = raw.trim();
   if (trimmed === '') return { ok: true, value: null };
   const base = parseJsonObject(trimmed, 'Ekstra HTTP-headere');
   if (!base.ok) return base;
-  const headers: Record<string, string> = {};
-  for (const [key, value] of Object.entries(base.value)) {
-    if (typeof value !== 'string') {
-      return {
-        ok: false,
-        error: `Verdien for headeren «${key}» må være tekst (i anførselstegn).`,
-      };
-    }
-    headers[key] = value;
-  }
-  return { ok: true, value: headers };
+  return validateHeaderEntries(base.value, false);
 }
 
 export interface QuickSetupConfig {
@@ -168,14 +186,9 @@ export function parseQuickSetupJson(raw: string): ParseResult<QuickSetupConfig> 
 
   const extraHeadersRaw = asRecord(root.extra_headers);
   if (extraHeadersRaw !== undefined) {
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(extraHeadersRaw)) {
-      if (typeof v !== 'string') {
-        return { ok: false, error: `Headerverdien for «${k}» i JSON må være tekst.` };
-      }
-      headers[k] = v;
-    }
-    out.extra_headers = headers;
+    const validated = validateHeaderEntries(extraHeadersRaw, true);
+    if (!validated.ok) return validated;
+    out.extra_headers = validated.value;
   }
 
   if (typeof root.timeout_seconds === 'number' && Number.isInteger(root.timeout_seconds)) {

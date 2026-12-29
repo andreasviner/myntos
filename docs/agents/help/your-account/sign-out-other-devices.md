@@ -21,8 +21,9 @@ whoever is on that device may know it.
 
 ## Steps
 
-1. Open the menu at the top right and press «Din konto»
-   (`https://myntos.no/konto/`).
+1. Open the menu at the top right, press «Din konto»
+   (`https://myntos.no/konto/`), and select the «Enheter og økter» tab
+   (`https://myntos.no/konto/#enheter`).
 2. Under «Innloggingene dine», each row is one device: its browser and
    system (or «Ukjent nettleser»), «Logget inn …, sist brukt …», and «Denne
    enheten» on the one they are using.

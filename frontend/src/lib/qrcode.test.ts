@@ -6,9 +6,13 @@
  * authenticator app can always scan what /konto/ renders.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { encodeQrMatrix, qrToSvgPath } from './qrcode';
+import { encodeQrMatrix, qrToSvgPath, renderQrSvg } from './qrcode';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function assertFinderAt(matrix: boolean[][], top: number, left: number): void {
   for (let dr = 0; dr < 7; dr++) {
@@ -70,8 +74,61 @@ describe('encodeQrMatrix', () => {
     expect(matrix[size - 8]![8]).toBe(true);
   });
 
-  it('rejects payloads exceeding Version 14 Level M capacity', () => {
-    expect(() => encodeQrMatrix('A'.repeat(400))).toThrow(RangeError);
+  it('rejects payloads exceeding Version 14 Level M capacity including multi-byte UTF-8 and handles exact boundary', () => {
+    // Exact V14 Level M boundary (362 bytes) succeeds cleanly.
+    const maxMatrix = encodeQrMatrix('A'.repeat(362));
+    expect(maxMatrix).toHaveLength(73);
+    // 363 ASCII bytes overflows.
+    expect(() => encodeQrMatrix('A'.repeat(363))).toThrow(RangeError);
+    // 182 two-byte UTF-8 chars ('ø' = 2 bytes) = 364 bytes overflows even though string length < 362.
+    expect(() => encodeQrMatrix('ø'.repeat(182))).toThrow(RangeError);
+    // Empty string encodes cleanly as Version 1.
+    expect(encodeQrMatrix('')).toHaveLength(21);
+    // Invalid quietZone values are refused.
+    expect(() => qrToSvgPath(maxMatrix, -1)).toThrow(RangeError);
+    expect(() => qrToSvgPath(maxMatrix, 1.5)).toThrow(RangeError);
+  });
+
+  it('builds SVG safely via createElementNS without innerHTML and escapes arbitrary aria-label text', () => {
+    interface FakeSvgNode {
+      ns: string;
+      tag: string;
+      attrs: Record<string, string>;
+      children: FakeSvgNode[];
+      setAttribute: (k: string, v: string) => void;
+      append: (...nodes: FakeSvgNode[]) => void;
+    }
+    const created: FakeSvgNode[] = [];
+    vi.stubGlobal('document', {
+      createElementNS(ns: string, tag: string): FakeSvgNode {
+        const node: FakeSvgNode = {
+          ns,
+          tag,
+          attrs: {},
+          children: [],
+          setAttribute(k, v) {
+            this.attrs[k] = v;
+          },
+          append(...nodes) {
+            this.children.push(...nodes);
+          },
+        };
+        created.push(node);
+        return node;
+      },
+    });
+
+    const unsafeLabel = '"><script>alert(1)</script>';
+    const svg = renderQrSvg('Myntos 2FA', unsafeLabel) as unknown as FakeSvgNode;
+    expect(svg.ns).toBe('http://www.w3.org/2000/svg');
+    expect(svg.tag).toBe('svg');
+    expect(svg.attrs['aria-label']).toBe(unsafeLabel);
+    expect(svg.attrs.role).toBe('img');
+    expect(svg.children).toHaveLength(2);
+    expect(svg.children[0]!.tag).toBe('rect');
+    expect(svg.children[1]!.tag).toBe('path');
+    expect(svg.children[1]!.attrs.d).toMatch(/^[Mhvz0-9,-]+$/);
+    expect(created).toHaveLength(3);
   });
 
   it('round-trips format bits, version bits, Reed-Solomon syndromes, and payload bytes', () => {

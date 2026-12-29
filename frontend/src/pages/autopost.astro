@@ -31,7 +31,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     <div class="head-actions">
       <a class="btn btn-ghost" href="/innkommende/">Innboks</a>
       <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
-      <a class="btn btn-ghost" href="/organisasjon/#ki">KI-innstillinger</a>
+      <a class="btn btn-ghost" href="/organisasjon/#ki" data-ki-only>KI-innstillinger</a>
     </div>
   </header>
 
@@ -74,7 +74,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
         administrere regler etter tilgangen din.
       </p>
 
-      <p class="notice" id="autopost-ki-off-notice" hidden>
+      <p class="notice" id="autopost-ki-off-notice" data-ki-only hidden>
         KI er slått av for dette selskapet under <a href="/organisasjon/#ki">KI-innstillinger</a>.
         Automatisk bokføring bruker derfor bare deterministiske leverandør- og linjeregler.
       </p>
@@ -758,19 +758,22 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     type SupplierCodingRule,
   } from '../lib/api_autopost';
   import {
-    codingSourceLabel,
+    buildAutopostAuditRow,
+    buildAutopostPreviewRow,
+    clearDynamicSelectOptions,
     confidencePercent,
-    decisionLabel,
+    ensureSelectOption,
     filterAuditEntries,
     normaliseMoneyInput,
     percentToConfidenceDecimal,
     ruleMatcherSummary,
-    sourceKindLabel,
     validateRuleDraft,
   } from '../lib/autopost';
+  import { createRequestSequence, refreshAfterWrite, refreshFailedNotice, refreshSafely, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies, showIncomingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
+  import { isKiAvailable } from '../lib/features';
+  import { companyOrgnrLabel, kroner } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -840,19 +843,9 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
   let auditEntries: AutopostAuditEntry[] = [];
   let dimensionLabels = new Map<number, string>();
   let editingRuleId: number | null = null;
-
-  function formatTimestamp(iso: string): string {
-    const dt = new Date(iso);
-    if (Number.isNaN(dt.getTime())) return iso;
-    return new Intl.DateTimeFormat('nb-NO', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Europe/Oslo',
-    }).format(dt);
-  }
+  let savingSettings = false;
+  let savingRule = false;
+  let runningAutopost = false;
 
   function applySettingsToForm(settings: AutopostSettings): void {
     currentSettings = settings;
@@ -862,7 +855,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     enabledBadge.textContent = settings.enabled ? 'På' : 'Av (standard)';
     enabledBadge.dataset.tone = settings.enabled ? 'ok' : 'muted';
     show(adminNotice, !canManage);
-    show(kiOffNotice, !settings.ki_enabled);
+    show(kiOffNotice, isKiAvailable() && !settings.ki_enabled);
 
     settingEnabled.checked = settings.enabled;
     settingMinConf.value = String(confidencePercent(settings.min_confidence));
@@ -892,95 +885,8 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     previewTbody.replaceChildren();
     show(previewEmpty, data.items.length === 0);
     show(previewTableWrap, data.items.length > 0);
-
     for (const item of data.items) {
-      const tr = document.createElement('tr');
-
-      // Kilde
-      const tdSource = document.createElement('td');
-      const srcPill = document.createElement('span');
-      srcPill.className = 'pill-muted';
-      srcPill.textContent = sourceKindLabel(item.source_kind);
-      tdSource.append(srcPill);
-
-      // Leverandør og faktura
-      const tdSupplier = document.createElement('td');
-      const supStrong = document.createElement('strong');
-      supStrong.textContent = item.supplier_name;
-      const meta = document.createElement('span');
-      meta.className = 'sub-meta';
-      const metaBits: string[] = [];
-      if (item.invoice_number) metaBits.push(`Faktura ${item.invoice_number}`);
-      if (item.invoice_date) metaBits.push(isoDate(item.invoice_date));
-      if (item.supplier_orgnr) metaBits.push(`orgnr ${orgnummer(item.supplier_orgnr)}`);
-      meta.textContent = metaBits.join(' · ') || `Dokument #${item.source_id}`;
-      tdSupplier.append(supStrong, meta);
-
-      // Beløp
-      const tdAmount = document.createElement('td');
-      tdAmount.className = 'num';
-      tdAmount.textContent =
-        item.currency === 'NOK' ? kroner(item.amount_nok) : `${item.currency} (manuell)`;
-
-      // Foreslått kontering per linje
-      const tdCoding = document.createElement('td');
-      const lineUl = document.createElement('ul');
-      lineUl.className = 'line-list';
-      for (const ln of item.lines) {
-        const li = document.createElement('li');
-        li.className = 'line-item';
-        const accTxt = ln.account_number
-          ? `Konto ${ln.account_number} · mva ${ln.tax_code ?? '0'}`
-          : 'Ikke kontert';
-        const dimTxt =
-          ln.dimension_value_id !== null
-            ? ` · ${dimensionLabels.get(ln.dimension_value_id) ?? `Dim #${ln.dimension_value_id}`}`
-            : '';
-        const strong = document.createElement('strong');
-        strong.textContent = `${accTxt}${dimTxt}`;
-        const descSpan = document.createElement('span');
-        descSpan.className = 'sub-meta';
-        descSpan.textContent = `${ln.description} (${kroner(ln.gross_amount)})`;
-        li.append(strong, descSpan);
-        lineUl.append(li);
-      }
-      tdCoding.append(lineUl);
-
-      // Sikkerhet
-      const tdConf = document.createElement('td');
-      const confPct = confidencePercent(item.confidence);
-      const confStrong = document.createElement('strong');
-      confStrong.textContent = `${confPct} %`;
-      const confMeta = document.createElement('span');
-      confMeta.className = 'sub-meta';
-      confMeta.textContent = codingSourceLabel(item.coding_source);
-      tdConf.append(confStrong, confMeta);
-
-      // Vurdering / stoppgrunn
-      const tdDecision = document.createElement('td');
-      const badge = document.createElement('span');
-      if (item.eligible) {
-        badge.className = 'pill-ok';
-        badge.textContent = 'Klar til bokføring';
-        tdDecision.append(badge);
-      } else {
-        badge.className = 'pill-hold';
-        badge.textContent = 'Holdes tilbake';
-        tdDecision.append(badge);
-        if (item.hold_reasons.length > 0) {
-          const ul = document.createElement('ul');
-          ul.className = 'hold-list';
-          for (const reason of item.hold_reasons) {
-            const li = document.createElement('li');
-            li.textContent = reason;
-            ul.append(li);
-          }
-          tdDecision.append(ul);
-        }
-      }
-
-      tr.append(tdSource, tdSupplier, tdAmount, tdCoding, tdConf, tdDecision);
-      previewTbody.append(tr);
+      previewTbody.append(buildAutopostPreviewRow(item, dimensionLabels));
     }
   }
 
@@ -994,7 +900,9 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     ruleName.value = '';
     ruleKeyword.value = '';
     ruleAccount.value = '';
+    clearDynamicSelectOptions(ruleTaxCode);
     ruleTaxCode.value = '1';
+    clearDynamicSelectOptions(ruleDimension);
     ruleDimension.value = '';
     ruleMaxAmount.value = '';
     ruleActive.checked = true;
@@ -1011,8 +919,18 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     ruleName.value = rule.supplier_name_contains ?? '';
     ruleKeyword.value = rule.line_keyword ?? '';
     ruleAccount.value = rule.account_number;
-    ruleTaxCode.value = rule.tax_code;
-    ruleDimension.value = rule.dimension_value_id !== null ? String(rule.dimension_value_id) : '';
+    clearDynamicSelectOptions(ruleTaxCode);
+    ensureSelectOption(ruleTaxCode, rule.tax_code, t(`Kode ${rule.tax_code}`, `Code ${rule.tax_code}`));
+    clearDynamicSelectOptions(ruleDimension);
+    if (rule.dimension_value_id !== null) {
+      const dimId = String(rule.dimension_value_id);
+      const dimLabel =
+        dimensionLabels.get(rule.dimension_value_id) ??
+        t(`Dimensjon #${rule.dimension_value_id} (deaktivert)`, `Dimension #${rule.dimension_value_id} (disabled)`);
+      ensureSelectOption(ruleDimension, dimId, dimLabel);
+    } else {
+      ruleDimension.value = '';
+    }
     ruleMaxAmount.value = rule.max_amount_nok ?? '';
     ruleActive.checked = rule.active;
     clearStatus(ruleFormStatus);
@@ -1073,7 +991,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
         toggleBtn.className = 'btn btn-ghost btn-tiny';
         toggleBtn.textContent = rule.active ? 'Deaktiver' : 'Aktiver';
         toggleBtn.addEventListener('click', () => {
-          void toggleRuleActive(rule);
+          void toggleRuleActive(rule, toggleBtn);
         });
 
         const delBtn = document.createElement('button');
@@ -1087,7 +1005,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
             )
           )
             return;
-          void removeRule(rule.id);
+          void removeRule(rule.id, delBtn);
         });
 
         wrap.append(editBtn, toggleBtn, delBtn);
@@ -1113,78 +1031,21 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     auditTbody.replaceChildren();
     show(auditEmpty, filtered.length === 0);
     show(auditTableWrap, filtered.length > 0);
-
     for (const entry of filtered) {
-      const tr = document.createElement('tr');
-
-      const tdTime = document.createElement('td');
-      tdTime.textContent = formatTimestamp(entry.created_at);
-
-      const tdSource = document.createElement('td');
-      const srcPill = document.createElement('span');
-      srcPill.className = 'pill-muted';
-      srcPill.textContent = sourceKindLabel(entry.source_kind);
-      tdSource.append(srcPill);
-
-      const tdSupplier = document.createElement('td');
-      tdSupplier.textContent = entry.supplier_name;
-
-      const tdAmount = document.createElement('td');
-      tdAmount.className = 'num';
-      tdAmount.textContent = kroner(entry.amount_nok);
-
-      const tdDecision = document.createElement('td');
-      const badge = document.createElement('span');
-      badge.className =
-        entry.decision === 'bokfort'
-          ? 'pill-ok'
-          : entry.decision === 'holdt_tilbake'
-            ? 'pill-hold'
-            : 'pill-fail';
-      badge.textContent = decisionLabel(entry.decision);
-      tdDecision.append(badge);
-
-      const tdConf = document.createElement('td');
-      tdConf.textContent = `${confidencePercent(entry.confidence)} % (${codingSourceLabel(entry.coding_source)})`;
-
-      const tdReason = document.createElement('td');
-      const reasonText = document.createElement('span');
-      reasonText.textContent = entry.reason || '–';
-      tdReason.append(reasonText);
-
-      if (entry.supplier_invoice_id !== null) {
-        const link = document.createElement('a');
-        link.className = 'audit-link';
-        link.href = `/leverandorfaktura/#faktura-${entry.supplier_invoice_id}`;
-        link.textContent = 'Åpne leverandørfaktura →';
-        tdReason.append(document.createElement('br'), link);
-      } else if (entry.transaction_pk !== null) {
-        const link = document.createElement('a');
-        link.className = 'audit-link';
-        link.href = `/kontantstrom/#bilag-${entry.transaction_pk}`;
-        link.textContent = 'Åpne bilag →';
-        tdReason.append(document.createElement('br'), link);
-      }
-
-      tr.append(tdTime, tdSource, tdSupplier, tdAmount, tdDecision, tdConf, tdReason);
-      auditTbody.append(tr);
+      auditTbody.append(buildAutopostAuditRow(entry));
     }
   }
 
-  async function refreshPreview(): Promise<void> {
+  const previewSeq = createRequestSequence();
+  const auditSeq = createRequestSequence();
+
+  async function refreshPreview(throwOnError = false): Promise<void> {
     if (company === undefined) return;
+    const activeId = company.id;
     const rawKind = previewSourceFilter.value;
-    const kind: AutopostSourceKind | null =
-      rawKind === 'ehf' || rawKind === 'epost' ? rawKind : null;
-    try {
-      const data = await previewAutopost(company.id, kind);
-      renderPreview(data);
-    } catch (error) {
-      setStatus(
-        runStatus,
-        error instanceof ApiError ? error.message : 'Fikk ikke hentet forhåndsvisning.',
-      );
-    }
+    const kind: AutopostSourceKind | null = rawKind === 'ehf' || rawKind === 'epost' ? rawKind : null;
+    await runLatest(previewSeq, () => previewAutopost(activeId, kind), renderPreview, (error) =>
+      setStatus(runStatus, error instanceof ApiError ? error.message : 'Fikk ikke hentet forhåndsvisning.'), throwOnError);
   }
 
   async function refreshRules(): Promise<void> {
@@ -1196,58 +1057,76 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
   const AUDIT_PAGE_SIZE = 200;
   let auditHasMore = false;
 
-  async function refreshAudit(append = false): Promise<void> {
+  async function refreshAudit(append = false, throwOnError = false): Promise<void> {
     if (company === undefined) return;
+    const activeId = company.id;
+    const ticket = auditSeq.next();
+    const moreBtn = el<HTMLButtonElement>('#audit-more-btn');
+    moreBtn.disabled = true;
+    if (!append) show(el('#audit-pager'), false);
     const decisionVal = auditDecisionFilter.value;
     const sourceVal = auditSourceFilter.value;
     const offset = append ? auditEntries.length : 0;
-    const fetched = await listAutopostAuditLog(company.id, {
-      decision:
-        decisionVal === 'bokfort' || decisionVal === 'holdt_tilbake' || decisionVal === 'feilet'
-          ? decisionVal
-          : null,
-      sourceKind: sourceVal === 'ehf' || sourceVal === 'epost' ? sourceVal : null,
-      limit: AUDIT_PAGE_SIZE,
-      offset,
-    });
-    auditEntries = append ? [...auditEntries, ...fetched] : fetched;
-    auditHasMore = fetched.length >= AUDIT_PAGE_SIZE;
-    show(el('#audit-pager'), auditHasMore);
-    renderAuditLog();
-  }
-
-  async function toggleRuleActive(rule: SupplierCodingRule): Promise<void> {
-    if (company === undefined) return;
-    clearStatus(ruleFormStatus);
     try {
-      await updateAutopostRule(company.id, rule.id, { active: !rule.active });
-      await Promise.all([refreshRules(), refreshPreview()]);
-    } catch (error) {
-      setStatus(
-        ruleFormStatus,
-        error instanceof ApiError ? error.message : 'Fikk ikke oppdatert regelen.',
-      );
+      const fetched = await listAutopostAuditLog(activeId, {
+        decision: decisionVal === 'bokfort' || decisionVal === 'holdt_tilbake' || decisionVal === 'feilet' ? decisionVal : null,
+        sourceKind: sourceVal === 'ehf' || sourceVal === 'epost' ? sourceVal : null,
+        limit: AUDIT_PAGE_SIZE, offset,
+      });
+      if (!auditSeq.isCurrent(ticket)) return;
+      auditEntries = append ? [...auditEntries, ...fetched] : fetched;
+      auditHasMore = fetched.length >= AUDIT_PAGE_SIZE;
+      show(el('#audit-pager'), auditHasMore);
+      renderAuditLog();
+    } catch (error: unknown) {
+      if (!auditSeq.isCurrent(ticket)) return;
+      if (throwOnError) throw error;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : t('Fikk ikke hentet hendelsesloggen.', 'Could not load the audit log.'));
+    } finally {
+      if (auditSeq.isCurrent(ticket)) moreBtn.disabled = false;
     }
   }
 
-  async function removeRule(ruleId: number): Promise<void> {
-    if (company === undefined) return;
+  async function toggleRuleActive(rule: SupplierCodingRule, trigger: HTMLButtonElement): Promise<void> {
+    if (company === undefined || trigger.disabled || !canInCompany(company, 'ledger:write')) return;
     clearStatus(ruleFormStatus);
+    trigger.disabled = true;
+    try {
+      await updateAutopostRule(company.id, rule.id, { active: !rule.active });
+    } catch (error) {
+      trigger.disabled = false;
+      setStatus(ruleFormStatus, error instanceof ApiError ? error.message : 'Fikk ikke oppdatert regelen.');
+      return;
+    }
+    await refreshAfterWrite(() => Promise.all([refreshRules(), refreshPreview(true)]), ruleFormStatus,
+      rule.active ? t('Leverandørregelen er deaktivert.', 'Supplier rule deactivated.') : t('Leverandørregelen er aktivert.', 'Supplier rule activated.'));
+    trigger.disabled = false;
+  }
+
+  async function removeRule(ruleId: number, trigger: HTMLButtonElement): Promise<void> {
+    if (company === undefined || trigger.disabled || !canInCompany(company, 'ledger:write')) return;
+    clearStatus(ruleFormStatus);
+    trigger.disabled = true;
     try {
       await deleteAutopostRule(company.id, ruleId);
       if (editingRuleId === ruleId) resetRuleForm();
-      await Promise.all([refreshRules(), refreshPreview()]);
     } catch (error) {
-      setStatus(
-        ruleFormStatus,
-        error instanceof ApiError ? error.message : 'Fikk ikke slettet regelen.',
-      );
+      trigger.disabled = false;
+      setStatus(ruleFormStatus, error instanceof ApiError ? error.message : 'Fikk ikke slettet regelen.');
+      return;
     }
+    await refreshAfterWrite(() => Promise.all([refreshRules(), refreshPreview(true)]), ruleFormStatus, t('Leverandørregelen er slettet.', 'Supplier rule deleted.'));
   }
 
   settingsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (company === undefined) return;
+    if (
+      company === undefined ||
+      savingSettings ||
+      !canInCompany(company, 'organization:manage')
+    ) {
+      return;
+    }
     clearStatus(settingsStatus);
 
     const confPct = Number(settingMinConf.value);
@@ -1261,6 +1140,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
       return;
     }
 
+    savingSettings = true;
     settingsSaveBtn.disabled = true;
     try {
       const updated = await updateAutopostSettings(company.id, {
@@ -1272,21 +1152,18 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
         book_as_supplier_invoice: settingBookAp.checked,
       });
       applySettingsToForm(updated);
-      setStatus(settingsStatus, 'Innstillingene for automatisk bokføring er lagret.', 'ok');
-      await refreshPreview();
+      await refreshAfterWrite(() => refreshPreview(true), settingsStatus, 'Innstillingene for automatisk bokføring er lagret.');
     } catch (error) {
-      setStatus(
-        settingsStatus,
-        error instanceof ApiError ? error.message : 'Fikk ikke lagret innstillingene.',
-      );
+      setStatus(settingsStatus, error instanceof ApiError ? error.message : 'Fikk ikke lagret innstillingene.');
     } finally {
+      savingSettings = false;
       settingsSaveBtn.disabled = false;
     }
   });
 
   ruleForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (company === undefined) return;
+    if (company === undefined || savingRule || !canInCompany(company, 'ledger:write')) return;
     clearStatus(ruleFormStatus);
 
     const validationError = validateRuleDraft({
@@ -1311,7 +1188,9 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
       : null;
     const dimId = ruleDimension.value ? Number(ruleDimension.value) : null;
 
+    savingRule = true;
     ruleSubmitBtn.disabled = true;
+    const isEdit = editingRuleId !== null;
     try {
       const payload = {
         priority: Number(rulePriority.value),
@@ -1324,21 +1203,23 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
         max_amount_nok: cleanMax,
         active: ruleActive.checked,
       };
-      if (editingRuleId !== null) {
-        await updateAutopostRule(company.id, editingRuleId, payload);
-        setStatus(ruleFormStatus, 'Leverandørregelen er oppdatert.', 'ok');
-      } else {
-        await createAutopostRule(company.id, payload);
-        setStatus(ruleFormStatus, 'Leverandørregelen er opprettet.', 'ok');
-      }
+      if (editingRuleId !== null) await updateAutopostRule(company.id, editingRuleId, payload);
+      else await createAutopostRule(company.id, payload);
       resetRuleForm();
-      await Promise.all([refreshRules(), refreshPreview()]);
     } catch (error) {
-      setStatus(
+      setStatus(ruleFormStatus, error instanceof ApiError ? error.message : 'Fikk ikke lagret leverandørregelen.');
+      savingRule = false;
+      ruleSubmitBtn.disabled = false;
+      return;
+    }
+    try {
+      await refreshAfterWrite(
+        () => Promise.all([refreshRules(), refreshPreview(true)]),
         ruleFormStatus,
-        error instanceof ApiError ? error.message : 'Fikk ikke lagret leverandørregelen.',
+        isEdit ? 'Leverandørregelen er oppdatert.' : 'Leverandørregelen er opprettet.',
       );
     } finally {
+      savingRule = false;
       ruleSubmitBtn.disabled = false;
     }
   });
@@ -1351,8 +1232,17 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
   });
 
   runAutopostBtn.addEventListener('click', async () => {
-    if (company === undefined || currentSettings === null || !currentSettings.enabled) return;
+    if (
+      company === undefined ||
+      runningAutopost ||
+      currentSettings === null ||
+      !currentSettings.enabled ||
+      !canInCompany(company, 'ledger:write')
+    ) {
+      return;
+    }
     clearStatus(runStatus);
+    runningAutopost = true;
     runAutopostBtn.disabled = true;
     runAutopostBtn.textContent = 'Kjører …';
     try {
@@ -1360,23 +1250,17 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
       const sourceKind: AutopostSourceKind | null =
         rawKind === 'ehf' || rawKind === 'epost' ? rawKind : null;
       const result = await runAutopost(company.id, { source_kind: sourceKind });
-      setStatus(
-        runStatus,
-        `Kjøring fullført: ${result.booked_count} bokført, ${result.held_count} holdt tilbake, ${result.failed_count} feilet.`,
-        result.failed_count > 0 ? 'error' : 'ok',
-      );
-      await Promise.all([refreshPreview(), refreshAudit()]);
+      const runMsg = `Kjøring fullført: ${result.booked_count} bokført, ${result.held_count} holdt tilbake, ${result.failed_count} feilet.`;
+      const tone = result.failed_count > 0 ? 'error' : 'ok';
+      setStatus(runStatus, runMsg, tone);
+      await refreshSafely(() => Promise.all([refreshPreview(true), refreshAudit(false, true)]), () => setStatus(runStatus, refreshFailedNotice(runMsg), tone));
       void getIncomingCounts(company.id)
         .then((counts) => showIncomingCount(counts.total))
         .catch((error: unknown) => reportUnexpectedError(error));
     } catch (error) {
-      setStatus(
-        runStatus,
-        error instanceof ApiError
-          ? error.message
-          : 'Fikk ikke kjørt automatisk bokføring akkurat nå.',
-      );
+      setStatus(runStatus, error instanceof ApiError ? error.message : 'Fikk ikke kjørt automatisk bokføring akkurat nå.');
     } finally {
+      runningAutopost = false;
       runAutopostBtn.textContent = 'Kjør nå';
       const canWrite = company !== undefined && canInCompany(company, 'ledger:write');
       runAutopostBtn.disabled = !currentSettings?.enabled || !canWrite;
@@ -1460,6 +1344,17 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     }
 
     orgnrNode.textContent = companyOrgnrLabel(company.orgnr);
+    if (!canInCompany(company, 'ledger:read')) {
+      show(loadingBox, false);
+      setStatus(
+        pageStatus,
+        t(
+          'Du har ikke tilgang til å lese automatisk bokføring.',
+          'You do not have permission to view automatic posting.',
+        ),
+      );
+      return;
+    }
 
     try {
       const [settings, ruleList, preview, audit] = await Promise.all([

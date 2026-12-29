@@ -12,21 +12,24 @@ import {
   createKiChatThread,
   streamRouteKiIntent,
   type Company,
-  type FakturaDraft,
   type KiChatAttachmentInput,
   type KiChatAttachmentSummary,
   type KiLevel,
   type KiRouteDecision,
 } from './api';
-import { el, setStatus, show } from './dom';
-import { mountInlineInvoiceFromDraft } from './faktura/inline_invoice_card';
+import { setStatus, show } from './dom';
+import { renderChatActionGroup } from './chat_cards/inline_batch_stack';
 import {
   appendArchivedHomeTurn,
   attachCloseToLastArchivedTurn,
   buildHomeFollowupContext,
   clearArchivedCloseButtons,
   clearHomeKiHistory,
+  defaultHomeKiPlaceholder,
+  homeActiveTurnSlots,
   hydrateSeededProposals,
+  invoiceDraftHomeKiPlaceholder,
+  queryHomeKiElements,
   renderHomeAnswerActions,
   renderHomeAnswerMetaSlots,
   resetHomeActiveTurnSlots,
@@ -35,14 +38,19 @@ import {
   type HomeKiCompletedTurn,
 } from './home_ki_history';
 import { showHomeKiPrompt } from './home_ki_prompt';
-import { renderHomeRouteSuggestion, tryForwardHomeRecurringPrefill } from './home_ki_route';
+import {
+  continueHomeTurnInChat,
+  renderHomeInlineInvoiceTurn,
+  renderHomeRouteSuggestion,
+  tryForwardHomeRecurringPrefill,
+} from './home_ki_route';
 import type { KiWork } from './home_mynt';
 import { t } from './i18n';
-import { renderChatActionCard, type ChatActionCardHost } from './ki_chat_action_card';
+import type { ChatActionCardHost } from './ki_chat_action_card';
+import { createKiContextWarning } from './ki_context_warning';
 import { defaultAttachmentQuestion } from './kiattachments';
 import { renderMarkdown } from './kichat';
-import { mountKiInputs, type KiInputs } from './kiinput';
-import { buildOpenChatThreadHandoff, storeKiHandoff } from './kirouter';
+import { isAvailable, mountKiInputs, type KiInputs } from './kiinput';
 import { createLiveThinkingBlock, type LiveThinkingController } from './kithinking';
 import { canInCompany } from './session';
 
@@ -61,24 +69,14 @@ export function mountHomeKiController(
   getCompany: () => Company | null,
   controllerOptions: HomeKiControllerOptions = {},
 ): HomeKiController {
-  const kiWelcome = el('#ki-welcome');
-  const kiHomeForm = el<HTMLFormElement>('#ki-home-form');
-  const kiHomeInput = el<HTMLTextAreaElement>('#ki-home-input');
-  const kiHomeSend = el<HTMLButtonElement>('#ki-home-send');
-  const kiHomeStatus = el<HTMLParagraphElement>('#ki-home-status');
-  const kiHomeThread = el<HTMLDivElement>('#ki-home-thread');
-  const kiHomeHistory = el<HTMLDivElement>('#ki-home-history');
-  const kiHomePrompt = el<HTMLDivElement>('#ki-home-prompt');
-  const kiHomeAnswer = el<HTMLDivElement>('#ki-home-answer');
-  const kiHomeAnswerTitle = el<HTMLSpanElement>('#ki-home-answer-title');
-  const kiHomeAnswerLevel = el<HTMLSpanElement>('#ki-home-answer-level');
-  const kiHomeAnswerClose = el<HTMLButtonElement>('#ki-home-answer-close');
-  const kiHomeAnswerThinking = el<HTMLDivElement>('#ki-home-answer-thinking');
-  const kiHomeAnswerBody = el<HTMLDivElement>('#ki-home-answer-body');
-  const kiHomeAnswerProposals = el<HTMLDivElement>('#ki-home-answer-proposals');
-  const kiHomeAnswerNotices = el<HTMLUListElement>('#ki-home-answer-notices');
-  const kiHomeAnswerActions = el<HTMLDivElement>('#ki-home-answer-actions');
-  const defaultHomePlaceholder = kiHomeInput.placeholder;
+  const dom = queryHomeKiElements();
+  const {
+    kiWelcome, kiHomeForm, kiHomeInput, kiHomeSend, kiHomeStatus,
+    kiHomeThread, kiHomeHistory, kiHomePrompt, kiHomeAnswer,
+    kiHomeAnswerTitle, kiHomeAnswerLevel, kiHomeAnswerClose,
+    kiHomeAnswerThinking, kiHomeAnswerBody, kiHomeAnswerProposals,
+    kiHomeAnswerNotices, kiHomeAnswerActions, contextSlot,
+  } = dom;
   const onWork = controllerOptions.onWork ?? (() => {});
 
   let kiInputs: KiInputs | null = null;
@@ -86,13 +84,35 @@ export function mountHomeKiController(
   let activeRouteController: AbortController | null = null;
   let activeLiveThink: LiveThinkingController | null = null;
   let movingToChat = false;
+  let sessionGen = 0;
   let movedThreadId: number | null = null;
   let movedThreadTurnCount = 0;
-  let pendingThreadPromise: Promise<number | null> | null = null;
+  let pendingThread: { gen: number; turns: number; promise: Promise<number | null> } | null = null;
   let activeInvoiceDraftId: number | null = null;
+  let lastCompanyId: number | null = null;
+  let attachHiddenByRole = false;
   let completedTurns: HomeKiCompletedTurn[] = [];
   let activeTurnState: HomeKiCompletedTurn | null = null;
+  const metaSlots = {
+    levelEl: kiHomeAnswerLevel,
+    thinkingEl: kiHomeAnswerThinking,
+    noticesEl: kiHomeAnswerNotices,
+  };
   const emptyVoucherFiles = new Map<number, File[]>();
+  const contextWarning = createKiContextWarning({
+    slot: contextSlot,
+    isLevelAvailable: (lv) => {
+      const st = kiInputs?.status() ?? null;
+      return st !== null && isAvailable(lv, st);
+    },
+    onSwitchLevel: (lv) => {
+      kiInputs?.setLevel?.(lv);
+    },
+    onNewChat: () => {
+      clearInlineAnswer();
+      kiHomeInput.focus();
+    },
+  });
 
   function allInlineTurns(): HomeKiCompletedTurn[] {
     return [...completedTurns, ...(activeTurnState !== null ? [activeTurnState] : [])];
@@ -108,70 +128,121 @@ export function mountHomeKiController(
     return kiHomeThread.scrollHeight - kiHomeThread.scrollTop - kiHomeThread.clientHeight < 80;
   }
 
-  async function ensureActiveThread(options?: { includeAllTurns?: boolean }): Promise<number | null> {
+  async function ensureActiveThread(): Promise<number | null> {
     const turns = allInlineTurns();
     const initialTurns = toInitialChatTurns(turns);
     if (initialTurns.length === 0) return null;
-    const reuseExisting =
-      movedThreadId !== null &&
-      (!options?.includeAllTurns || movedThreadTurnCount === initialTurns.length);
-    if (reuseExisting) return movedThreadId;
-    if (pendingThreadPromise !== null) return pendingThreadPromise;
+    if (movedThreadId !== null && movedThreadTurnCount === initialTurns.length) return movedThreadId;
+    if (pendingThread?.gen === sessionGen && pendingThread.turns === initialTurns.length) {
+      return pendingThread.promise;
+    }
     const activeCompany = getCompany();
     if (activeCompany === null) return null;
     const companyId = activeCompany.id;
+    const gen = sessionGen;
+    const turnCount = initialTurns.length;
     const payload =
-      initialTurns.length === 1
-        ? { initial_turn: initialTurns[0] }
-        : { initial_turns: initialTurns };
+      turnCount === 1 ? { initial_turn: initialTurns[0] } : { initial_turns: initialTurns };
     const latestTurn = activeTurnState;
-    pendingThreadPromise = (async () => {
+    const promise = (async () => {
       const created = await createKiChatThread(companyId, payload);
+      if (gen !== sessionGen || getCompany()?.id !== companyId) return null;
       movedThreadId = created.id;
-      movedThreadTurnCount = initialTurns.length;
+      movedThreadTurnCount = turnCount;
       hydrateSeededProposals(latestTurn, created);
       return created.id;
     })();
+    pendingThread = { gen, turns: turnCount, promise };
     try {
-      return await pendingThreadPromise;
+      return await promise;
     } finally {
-      pendingThreadPromise = null;
+      if (pendingThread?.promise === promise) pendingThread = null;
     }
   }
 
   function makeActionCardHost(chosenLevel: KiLevel): ChatActionCardHost {
+    const hostGen = sessionGen;
+    let hostDraftId: number | null = null;
     return {
       surface: 'frontpage',
       getCompany: () => getCompany() ?? undefined,
-      getActiveThreadId: () => movedThreadId,
+      getActiveThreadId: () =>
+        movedThreadId !== null && movedThreadTurnCount === allInlineTurns().length ? movedThreadId : null,
       ensureThread: ensureActiveThread,
       getLevel: () => chosenLevel,
       pendingVoucherFiles: emptyVoucherFiles,
       clearThreadVoucherFiles: () => {},
       onInvoiceDraftReady: (draft) => {
+        if (hostGen !== sessionGen) return;
+        hostDraftId = draft.id;
         activeInvoiceDraftId = draft.id;
-        kiHomeInput.placeholder = t(
-          'Skriv endringer på fakturaen (f.eks. ny pris eller forfall), eller spør om noe nytt …',
-          'Type invoice changes (e.g. new price or due date), or ask something new …',
-        );
+        kiHomeInput.placeholder = invoiceDraftHomeKiPlaceholder();
       },
       onInvoiceIssued: () => {
-        activeInvoiceDraftId = null;
-        if (defaultHomePlaceholder !== '') {
-          kiHomeInput.placeholder = defaultHomePlaceholder;
-        }
+        clearActiveDraftPointer(hostGen, hostDraftId);
         controllerOptions.onInvoiceIssued?.();
       },
       onInvoiceDiscarded: () => {
-        activeInvoiceDraftId = null;
-        if (defaultHomePlaceholder !== '') {
-          kiHomeInput.placeholder = defaultHomePlaceholder;
-        }
+        clearActiveDraftPointer(hostGen, hostDraftId);
       },
       onClarificationReply: (replyText) => {
+        if (hostGen !== sessionGen) return;
         void submitHomeKi(replyText);
       },
     };
+  }
+
+  function clearActiveDraftPointer(turnGen: number, draftId: number | null): void {
+    if (turnGen !== sessionGen) return;
+    if (activeInvoiceDraftId !== null && draftId !== null && activeInvoiceDraftId !== draftId) return;
+    activeInvoiceDraftId = null;
+    kiHomeInput.placeholder = defaultHomeKiPlaceholder();
+  }
+
+  function resetComposerInput(): void {
+    kiHomeInput.value = '';
+    kiHomeInput.style.height = 'auto';
+  }
+
+  function attachArchivedClose(): void {
+    attachCloseToLastArchivedTurn(kiHomeHistory, () => {
+      clearInlineAnswer();
+      kiHomeInput.focus();
+    });
+  }
+
+  function syncAttachPermission(company: Company, restoreWhenWritable: boolean): void {
+    const attach = kiWelcome.querySelector<HTMLElement>('[data-ki-attach]');
+    if (!canInCompany(company, 'ledger:write')) {
+      if (attach !== null) attach.hidden = true;
+      attachHiddenByRole = true;
+      kiInputs?.clearAttachments('forside-ki');
+      return;
+    }
+    if (restoreWhenWritable && attachHiddenByRole && attach !== null) {
+      attach.hidden = false;
+    }
+    attachHiddenByRole = false;
+  }
+
+  function notifyKiAnswered(
+    company: Company,
+    asked: KiLevel,
+    used: KiLevel | null | undefined,
+  ): void {
+    if (canInCompany(company, 'ledger:write')) {
+      kiInputs?.answered(asked, used);
+      return;
+    }
+    const needsRefresh =
+      asked !== 'free' || (used !== null && used !== undefined && used !== asked);
+    if (!needsRefresh || kiInputs === null) return;
+    const companyId = company.id;
+    void kiInputs.refresh().then(() => {
+      const latest = getCompany();
+      if (latest === null || latest.id !== companyId) return;
+      syncAttachPermission(latest, false);
+    });
   }
 
   function abortActiveRoute(): void {
@@ -186,37 +257,37 @@ export function mountHomeKiController(
     }
   }
 
-  const activeTurnSlots = {
-    promptEl: kiHomePrompt,
-    answerEl: kiHomeAnswer,
-    titleEl: kiHomeAnswerTitle,
-    levelEl: kiHomeAnswerLevel,
-    thinkingEl: kiHomeAnswerThinking,
-    bodyEl: kiHomeAnswerBody,
-    proposalsEl: kiHomeAnswerProposals,
-    noticesEl: kiHomeAnswerNotices,
-    actionsEl: kiHomeAnswerActions,
-  };
+  const activeTurnSlots = homeActiveTurnSlots(dom);
 
   function resetActiveTurnSlots(): void {
     resetHomeActiveTurnSlots(activeTurnSlots);
   }
 
+  function unlockComposer(): void {
+    routing = false;
+    kiHomeSend.disabled = false;
+    kiHomeSend.textContent = t('Send', 'Send');
+    kiHomeInput.disabled = false;
+    kiInputs?.setAttachmentsDisabled('forside-ki', false);
+  }
+
   /** Clear the entire front-page conversation (history + active turn). */
   function clearInlineAnswer(): void {
     abortActiveRoute();
+    sessionGen += 1;
+    unlockComposer();
     movedThreadId = null;
     movedThreadTurnCount = 0;
-    pendingThreadPromise = null;
+    pendingThread = null;
     movingToChat = false;
     activeInvoiceDraftId = null;
     completedTurns = [];
     activeTurnState = null;
+    contextWarning.reset();
     resetActiveTurnSlots();
     clearHomeKiHistory(kiHomeThread, kiHomeHistory);
-    if (defaultHomePlaceholder !== '') {
-      kiHomeInput.placeholder = defaultHomePlaceholder;
-    }
+    setStatus(kiHomeStatus, '');
+    kiHomeInput.placeholder = defaultHomeKiPlaceholder();
   }
 
   function renderInlineAnswer(
@@ -238,6 +309,7 @@ export function mountHomeKiController(
         clearInlineAnswer();
       } else {
         resetActiveTurnSlots();
+        attachArchivedClose();
       }
       return;
     }
@@ -246,17 +318,10 @@ export function mountHomeKiController(
     kiHomeAnswerTitle.textContent = titleText;
     const resolvedLevel = decision.ki_level ?? null;
     const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
-    renderHomeAnswerMetaSlots(
-      {
-        levelEl: kiHomeAnswerLevel,
-        thinkingEl: kiHomeAnswerThinking,
-        noticesEl: kiHomeAnswerNotices,
-      },
-      resolvedLevel,
-      thinkingText,
-      decision.notices,
-      { open: options?.thinkingOpen, label: options?.thinkingLabel },
-    );
+    renderHomeAnswerMetaSlots(metaSlots, resolvedLevel, thinkingText, decision.notices, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
 
     activeTurnState = {
       kind: 'inline',
@@ -283,10 +348,9 @@ export function mountHomeKiController(
 
     kiHomeAnswerProposals.replaceChildren();
     if (proposals.length > 0) {
-      const host = makeActionCardHost(chosenLevel);
-      for (const proposal of proposals) {
-        kiHomeAnswerProposals.append(renderChatActionCard(proposal, host));
-      }
+      kiHomeAnswerProposals.replaceChildren(
+        renderChatActionGroup(proposals, makeActionCardHost(chosenLevel)),
+      );
       show(kiHomeAnswerProposals, true);
     } else {
       show(kiHomeAnswerProposals, false);
@@ -301,127 +365,24 @@ export function mountHomeKiController(
       canContinue
         ? async (continueBtn) => {
             if (movingToChat) return;
+            const gen = sessionGen;
             movingToChat = true;
-            continueBtn.disabled = true;
-            const originalLabel = continueBtn.textContent ?? '';
-            continueBtn.textContent = t('Åpner KI-chat …', 'Opening AI chat …');
-            setStatus(kiHomeStatus, '');
-            try {
-              const threadId = await ensureActiveThread({ includeAllTurns: true });
-              if (threadId === null) {
-                throw new Error('no_thread');
-              }
-              storeKiHandoff(buildOpenChatThreadHandoff(activeCompany.id, threadId, chosenLevel));
-              window.location.href = '/ki/';
-            } catch (error: unknown) {
-              movingToChat = false;
-              continueBtn.disabled = false;
-              continueBtn.textContent = originalLabel;
-              setStatus(
-                kiHomeStatus,
-                error instanceof ApiError
-                  ? error.message
-                  : t(
-                      'Fikk ikke åpnet samtalen i KI-chat. Prøv igjen.',
-                      'Could not open the conversation in AI chat. Please try again.',
-                    ),
-              );
-            }
+            await continueHomeTurnInChat({
+              button: continueBtn,
+              companyId: activeCompany.id,
+              chosenLevel,
+              statusEl: kiHomeStatus,
+              ensureThread: ensureActiveThread,
+              isStillCurrent: () =>
+                gen === sessionGen && getCompany()?.id === activeCompany.id,
+              onFailed: () => {
+                movingToChat = false;
+              },
+            });
           }
         : null,
     );
 
-    show(kiHomeThread, true);
-    show(kiHomeAnswer, true);
-    scrollThreadToBottom();
-  }
-
-  function renderInlineInvoiceDecision(
-    decision: KiRouteDecision,
-    draft: FakturaDraft,
-    promptText: string,
-    chosenLevel: KiLevel,
-    options?: {
-      thinkingOpen?: boolean;
-      thinkingLabel?: string;
-      fallbackThinking?: string;
-      attachmentSummaries?: KiChatAttachmentSummary[];
-    },
-  ): void {
-    kiHomeAnswer.dataset.mode = 'invoice';
-    const titleText = t('Fakturautkast', 'Invoice draft');
-    kiHomeAnswerTitle.textContent = titleText;
-    const resolvedLevel = decision.ki_level ?? draft.ki_level ?? null;
-    const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
-    renderHomeAnswerMetaSlots(
-      {
-        levelEl: kiHomeAnswerLevel,
-        thinkingEl: kiHomeAnswerThinking,
-        noticesEl: kiHomeAnswerNotices,
-      },
-      resolvedLevel,
-      thinkingText,
-      decision.notices,
-      { open: options?.thinkingOpen, label: options?.thinkingLabel },
-    );
-
-    kiHomeAnswerBody.classList.remove('ki-home-streaming');
-    kiHomeAnswerBody.replaceChildren();
-    show(kiHomeAnswerBody, false);
-
-    const editDraftId = draft.edit_draft_id ?? null;
-    // Prevent two live issue buttons if this turn revised an earlier archived draft.
-    supersedeArchivedInvoiceDrafts(completedTurns, editDraftId);
-
-    const cardEl = mountInlineInvoiceFromDraft(draft, {
-      surface: 'frontpage',
-      getCompany,
-      promptText,
-      onDraftReady: (saved) => {
-        activeInvoiceDraftId = saved.id;
-        if (activeTurnState !== null && activeTurnState.kind === 'invoice') {
-          activeTurnState.invoiceDraftId = saved.id;
-        }
-        supersedeArchivedInvoiceDrafts(completedTurns, saved.id);
-        kiHomeInput.placeholder = t(
-          'Skriv endringer på fakturaen (f.eks. ny pris eller forfall), eller spør om noe nytt …',
-          'Type invoice changes (e.g. new price or due date), or ask something new …',
-        );
-      },
-      onDraftIssued: () => {
-        activeInvoiceDraftId = null;
-        if (defaultHomePlaceholder !== '') {
-          kiHomeInput.placeholder = defaultHomePlaceholder;
-        }
-        controllerOptions.onInvoiceIssued?.();
-      },
-      onDraftDiscarded: () => {
-        activeInvoiceDraftId = null;
-        if (defaultHomePlaceholder !== '') {
-          kiHomeInput.placeholder = defaultHomePlaceholder;
-        }
-      },
-      onClarificationReply: (replyText) => {
-        void submitHomeKi(replyText);
-      },
-    });
-    kiHomeAnswerProposals.replaceChildren(cardEl);
-    show(kiHomeAnswerProposals, true);
-
-    kiHomeAnswerActions.replaceChildren();
-    activeTurnState = {
-      kind: 'invoice',
-      promptText,
-      answerText: decision.summary,
-      titleText,
-      decision,
-      chosenLevel,
-      resolvedLevel,
-      thinkingText,
-      attachmentSummaries: options?.attachmentSummaries,
-      proposals: [],
-      invoiceDraftId: editDraftId,
-    };
     show(kiHomeThread, true);
     show(kiHomeAnswer, true);
     scrollThreadToBottom();
@@ -433,6 +394,7 @@ export function mountHomeKiController(
     levelEl: kiHomeAnswerLevel,
     thinkingEl: kiHomeAnswerThinking,
     bodyEl: kiHomeAnswerBody,
+    proposalsEl: kiHomeAnswerProposals,
     noticesEl: kiHomeAnswerNotices,
     actionsEl: kiHomeAnswerActions,
     statusEl: kiHomeStatus,
@@ -441,6 +403,7 @@ export function mountHomeKiController(
   async function submitHomeKi(overrideText?: string): Promise<void> {
     const activeCompanyRecord = getCompany();
     if (routing || activeCompanyRecord === null) return;
+    const gen = sessionGen;
     if (kiInputs?.isReadingFiles('forside-ki')) {
       routing = true;
       kiHomeSend.disabled = true;
@@ -448,12 +411,12 @@ export function mountHomeKiController(
       kiHomeInput.disabled = true;
       kiInputs.setAttachmentsDisabled('forside-ki', true);
       setStatus(kiHomeStatus, '');
-      await kiInputs.waitForPendingReads('forside-ki');
-      routing = false;
-      kiHomeSend.disabled = false;
-      kiHomeSend.textContent = t('Send', 'Send');
-      kiHomeInput.disabled = false;
-      kiInputs.setAttachmentsDisabled('forside-ki', false);
+      try {
+        await kiInputs.waitForPendingReads('forside-ki');
+      } finally {
+        if (gen === sessionGen) unlockComposer();
+      }
+      if (gen !== sessionGen || getCompany()?.id !== activeCompanyRecord.id) return;
     }
     const attachments = kiInputs?.attachments('forside-ki') ?? [];
     const summaries = kiInputs?.attachmentSummaries('forside-ki') ?? [];
@@ -484,15 +447,15 @@ export function mountHomeKiController(
       });
       completedTurns.push(activeTurnState);
       activeTurnState = null;
+      movedThreadId = null;
+      movedThreadTurnCount = 0;
+      pendingThread = null;
       kiHomeThread.dataset.multiTurn = 'true';
     }
     const followupContext = buildHomeFollowupContext(completedTurns);
     clearArchivedCloseButtons(kiHomeHistory);
     resetActiveTurnSlots();
-    if (fromComposer) {
-      kiHomeInput.value = '';
-      kiHomeInput.style.height = 'auto';
-    }
+    if (fromComposer) resetComposerInput();
     show(kiHomeThread, true);
     showHomeKiPrompt(kiHomePrompt, displayText, summaries);
 
@@ -516,6 +479,7 @@ export function mountHomeKiController(
     onWork('working');
 
     let streamedText = '';
+    let streamedProposals: NonNullable<KiRouteDecision['proposed_actions']> = [];
     try {
       const decision = await streamRouteKiIntent(
         activeCompanyRecord.id,
@@ -551,14 +515,17 @@ export function mountHomeKiController(
               liveThink.finish();
               onWork('answering');
             }
-            const host = makeActionCardHost(chosenLevel);
-            kiHomeAnswerProposals.append(renderChatActionCard(proposal, host));
+            streamedProposals.push(proposal);
+            kiHomeAnswerProposals.replaceChildren(
+              renderChatActionGroup(streamedProposals, makeActionCardHost(chosenLevel)),
+            );
             show(kiHomeAnswerProposals, true);
             if (followScroll) scrollThreadToBottom();
           },
           onReset: () => {
             if (controller.signal.aborted) return;
             streamedText = '';
+            streamedProposals = [];
             kiHomeAnswerBody.replaceChildren();
             show(kiHomeAnswerBody, false);
             kiHomeAnswerProposals.replaceChildren();
@@ -572,18 +539,22 @@ export function mountHomeKiController(
         attachments,
         priorInvoiceDraftId,
       );
-      if (controller.signal.aborted) return;
+      if (
+        controller.signal.aborted ||
+        gen !== sessionGen ||
+        getCompany()?.id !== activeCompanyRecord.id
+      ) {
+        if (gen === sessionGen) unlockComposer();
+        return;
+      }
       if (activeRouteController === controller) activeRouteController = null;
       if (activeLiveThink === liveThink) activeLiveThink = null;
       const thought = liveThink.finish();
       onWork('answering');
-      routing = false;
-      kiHomeSend.disabled = false;
-      kiHomeSend.textContent = t('Send', 'Send');
-      kiHomeInput.disabled = false;
-      kiInputs?.setAttachmentsDisabled('forside-ki', false);
+      unlockComposer();
       kiInputs?.clearAttachments('forside-ki');
       setStatus(kiHomeStatus, '');
+      contextWarning.update(decision.context_usage);
 
       const resolvedPrompt =
         decision.prompt !== undefined && decision.prompt !== null && decision.prompt.trim() !== ''
@@ -605,13 +576,12 @@ export function mountHomeKiController(
           attachments,
           attachmentSummaries: summaries,
         });
-        kiHomeInput.value = '';
-        kiHomeInput.style.height = 'auto';
+        resetComposerInput();
         kiHomeInput.placeholder = t(
           'Svar videre, eller spør om noe nytt …',
           'Reply to follow up, or ask something new …',
         );
-        kiInputs?.answered(chosenLevel, decision.ki_level);
+        notifyKiAnswered(activeCompanyRecord, chosenLevel, decision.ki_level);
         return;
       }
 
@@ -621,17 +591,51 @@ export function mountHomeKiController(
         decision.faktura !== null &&
         canInCompany(activeCompanyRecord, 'ledger:write')
       ) {
-        renderInlineInvoiceDecision(decision, decision.faktura, resolvedPrompt, chosenLevel, {
-          thinkingOpen: thought.wasOpen,
-          thinkingLabel: thought.label,
-          fallbackThinking: thought.thinking,
-          attachmentSummaries: summaries,
-        });
-        kiHomeInput.value = '';
-        kiHomeInput.style.height = 'auto';
+        const turnGen = sessionGen;
+        activeTurnState = renderHomeInlineInvoiceTurn(
+          homeRouteElements,
+          decision,
+          decision.faktura,
+          resolvedPrompt,
+          chosenLevel,
+          {
+            getCompany,
+            completedTurns,
+            onDraftReady: (turn, savedId) => {
+              if (turnGen !== sessionGen) return;
+              turn.invoiceDraftId = savedId;
+              supersedeArchivedInvoiceDrafts(completedTurns, savedId);
+              if (activeTurnState === turn) {
+                activeInvoiceDraftId = savedId;
+                kiHomeInput.placeholder = invoiceDraftHomeKiPlaceholder();
+              }
+            },
+            onDraftIssued: (turn) => {
+              clearActiveDraftPointer(turnGen, turn.invoiceDraftId ?? null);
+              controllerOptions.onInvoiceIssued?.();
+            },
+            onDraftDiscarded: (turn) => {
+              clearActiveDraftPointer(turnGen, turn.invoiceDraftId ?? null);
+            },
+            onClarificationReply: (replyText) => {
+              if (turnGen !== sessionGen) return;
+              void submitHomeKi(replyText);
+            },
+          },
+          {
+            thinkingOpen: thought.wasOpen,
+            thinkingLabel: thought.label,
+            fallbackThinking: thought.thinking,
+            attachmentSummaries: summaries,
+          },
+        );
+        show(kiHomeThread, true);
+        show(kiHomeAnswer, true);
+        scrollThreadToBottom();
+        resetComposerInput();
         const usedLevel = decision.ki_level ?? decision.faktura.ki_level;
         if (usedLevel !== null && usedLevel !== undefined) {
-          kiInputs?.answered(chosenLevel, usedLevel);
+          notifyKiAnswered(activeCompanyRecord, chosenLevel, usedLevel);
         }
         return;
       }
@@ -673,23 +677,20 @@ export function mountHomeKiController(
       };
       show(kiHomeThread, true);
       scrollThreadToBottom();
-      kiHomeInput.value = '';
-      kiHomeInput.style.height = 'auto';
-      if (defaultHomePlaceholder !== '') {
-        kiHomeInput.placeholder = defaultHomePlaceholder;
-      }
+      resetComposerInput();
+      kiHomeInput.placeholder = defaultHomeKiPlaceholder();
       if (decision.ki_level !== null && decision.ki_level !== undefined) {
-        kiInputs?.answered(chosenLevel, decision.ki_level);
+        notifyKiAnswered(activeCompanyRecord, chosenLevel, decision.ki_level);
       }
     } catch (error: unknown) {
       if (activeRouteController === controller) activeRouteController = null;
       if (activeLiveThink === liveThink) activeLiveThink = null;
-      routing = false;
-      kiHomeSend.disabled = false;
-      kiHomeSend.textContent = t('Send', 'Send');
-      kiHomeInput.disabled = false;
-      kiInputs?.setAttachmentsDisabled('forside-ki', false);
-      if (error instanceof DOMException && error.name === 'AbortError') {
+      if (gen !== sessionGen) {
+        liveThink.stop();
+        return;
+      }
+      unlockComposer();
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
         liveThink.stop();
         return;
       }
@@ -701,10 +702,7 @@ export function mountHomeKiController(
           clearInlineAnswer();
         } else {
           resetActiveTurnSlots();
-          attachCloseToLastArchivedTurn(kiHomeHistory, () => {
-            clearInlineAnswer();
-            kiHomeInput.focus();
-          });
+          attachArchivedClose();
         }
         activeInvoiceDraftId = priorInvoiceDraftId;
         if (fromComposer && trimmed !== '' && kiHomeInput.value === '') {
@@ -749,30 +747,34 @@ export function mountHomeKiController(
   });
 
   // Back/forward cache can restore the page with buttons locked mid-navigation.
+  // Only recover on persisted restores so initial load's pageshow never aborts a live query.
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted || routing || movingToChat) {
-      abortActiveRoute();
-      routing = false;
-      movingToChat = false;
-      kiHomeSend.disabled = false;
-      kiHomeSend.textContent = t('Send', 'Send');
-      kiHomeInput.disabled = false;
-      const continueBtn = kiHomeAnswerActions.querySelector<HTMLButtonElement>(
-        '[data-continue-chat]',
-      );
-      if (continueBtn !== null) {
-        continueBtn.disabled = false;
-        continueBtn.textContent = t('Fortsett i KI-chat →', 'Continue in AI chat →');
-      }
-      setStatus(kiHomeStatus, '');
+    if (!event.persisted) return;
+    abortActiveRoute();
+    movingToChat = false;
+    unlockComposer();
+    const continueBtn = kiHomeAnswerActions.querySelector<HTMLButtonElement>(
+      '[data-continue-chat]',
+    );
+    if (continueBtn !== null) {
+      continueBtn.disabled = false;
+      continueBtn.textContent = t('Fortsett i KI-chat →', 'Continue in AI chat →');
     }
+    setStatus(kiHomeStatus, '');
   });
 
   return {
     clear: clearInlineAnswer,
 
     setCompany(company: Company | null, kiAvailable: boolean): void {
+      const nextId = company?.id ?? null;
+      const companyChanged = nextId !== lastCompanyId;
+      lastCompanyId = nextId;
       clearInlineAnswer();
+      if (companyChanged) {
+        kiInputs?.clearAttachments('forside-ki');
+        resetComposerInput();
+      }
       const kiOn = company !== null && kiAvailable && company.ki_enabled !== false;
       show(kiWelcome, kiOn);
       if (!kiOn || company === null) return;
@@ -780,12 +782,12 @@ export function mountHomeKiController(
       if (kiInputs === null) {
         kiInputs = mountKiInputs(() => getCompany()?.id ?? currentId, kiWelcome);
       }
-      const canReadImages = canInCompany(company, 'ledger:write');
+      syncAttachPermission(company, true);
       void kiInputs.refresh().then(() => {
-        if (!canReadImages) {
-          const attach = kiWelcome.querySelector<HTMLElement>('[data-ki-attach]');
-          if (attach !== null) attach.hidden = true;
-        }
+        const latest = getCompany();
+        if (latest === null || latest.id !== currentId) return;
+        syncAttachPermission(latest, false);
+        contextWarning.rerender();
       });
     },
   };

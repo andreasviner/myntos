@@ -16,7 +16,6 @@ from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.error_messages_en import translate_error_detail
 from myntos.core.i18n import current_language
-from myntos.core.mail import Mail, Mailer
 
 from .schemas import OAuthMetadataResponse, OAuthProtectedResourceMetadataResponse
 
@@ -31,47 +30,54 @@ def _tilgang_url() -> str:
     return get_settings().frontend_base_url.rstrip("/") + "/organisasjon/#tilgang"
 
 
-async def _send_quietly(post: Mailer, mail: Mail) -> None:
-    """Send from a background task; the mailers log failures rather than raise."""
-    await post.send(mail)
-
-
 def _trusted_api_base(request: Request) -> str:
     """Return a canonical API origin, ignoring forged Host headers in production."""
     settings = get_settings()
     raw_base = str(request.base_url).rstrip("/")
-    parsed_raw = urlparse(raw_base)
-    req_host = (parsed_raw.hostname or "").lower()
     frontend = settings.frontend_base_url.rstrip("/")
+    explicit_api = (getattr(settings, "public_api_base_url", None) or "").strip().rstrip("/")
+    try:
+        parsed_raw = urlparse(raw_base)
+        req_host = (parsed_raw.hostname or "").lower()
+    except ValueError:
+        return explicit_api or frontend
     parsed_frontend = urlparse(frontend)
     frontend_host = (parsed_frontend.hostname or "").lower()
+    trusted_origins: list[str] = [frontend, *settings.all_cors_origins]
+    if explicit_api:
+        trusted_origins.append(explicit_api)
+    brand_api = (ext.brand().public_api_url or "").strip().rstrip("/")
+    if brand_api:
+        trusted_origins.append(brand_api)
     trusted_hosts = {
         (urlparse(origin).hostname or "").lower()
-        for origin in (frontend, *settings.all_cors_origins)
+        for origin in trusted_origins
         if origin and origin != "*"
     }
-    if (
-        settings.environment != "production"
-        or req_host in trusted_hosts
-        or (frontend_host and req_host.endswith(f".{frontend_host}"))
-    ):
+    if frontend_host and frontend_host not in {"localhost", "127.0.0.1", "::1"}:
+        trusted_hosts.add(f"api.{frontend_host}")
+    if settings.environment != "production" or (req_host and req_host in trusted_hosts):
         # Behind Caddy TLS termination, uvicorn may run without --proxy-headers,
         # leaving request.base_url with scheme="http". Upgrade trusted non-loopback
-        # HTTPS origins so RFC 8414 / RFC 9728 metadata never advertises http:// URLs.
+        # HTTPS origins (and strip any forged non-default ports in production) so
+        # RFC 8414 / RFC 9728 metadata never advertises http:// or arbitrary ports.
         forwarded_proto = (
             (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
         )
-        if (
-            parsed_raw.scheme == "http"
-            and req_host not in {"localhost", "127.0.0.1", "::1"}
-            and (
-                forwarded_proto == "https"
-                or (settings.environment == "production" and parsed_frontend.scheme == "https")
+        host_for_url = f"[{req_host}]" if ":" in req_host else req_host
+        if req_host not in {"localhost", "127.0.0.1", "::1"} and (
+            (
+                parsed_raw.scheme == "http"
+                and (
+                    forwarded_proto == "https"
+                    or (settings.environment == "production" and parsed_frontend.scheme == "https")
+                )
             )
+            or (settings.environment == "production" and parsed_raw.scheme == "https")
         ):
-            return f"https://{req_host}"
+            return f"https://{host_for_url}"
         return raw_base
-    return frontend
+    return explicit_api or frontend
 
 
 def _mcp_www_authenticate(request: Request, *, error: str | None = None) -> str:
@@ -128,10 +134,28 @@ def _validate_resource_indicator(resource: str | None, api_base: str) -> None:
     cleaned = resource.strip().rstrip("/")
     if not cleaned:
         return
-    parsed = urlparse(cleaned)
+    # RFC 8707 §2 forbids fragment components; also reject query/params/userinfo
+    # (including empty trailing '?', ';', or '#' delimiters).
+    if "#" in cleaned or "?" in cleaned or ";" in cleaned:
+        raise InvalidOAuthRequestError(
+            "ugyldig resource-parameter: peker ikke mot denne MCP-serveren"
+        )
+    try:
+        parsed = urlparse(cleaned)
+        _ = parsed.hostname
+        _ = parsed.port
+    except ValueError as err:
+        raise InvalidOAuthRequestError(
+            "ugyldig resource-parameter: peker ikke mot denne MCP-serveren"
+        ) from err
     api_parsed = urlparse(api_base.rstrip("/"))
     if (
-        parsed.scheme.lower() != api_parsed.scheme.lower()
+        parsed.fragment
+        or parsed.query
+        or parsed.params
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.scheme.lower() != api_parsed.scheme.lower()
         or (parsed.netloc or "").lower() != (api_parsed.netloc or "").lower()
     ):
         raise InvalidOAuthRequestError(

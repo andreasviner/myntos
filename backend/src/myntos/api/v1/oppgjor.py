@@ -35,6 +35,8 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.files import read_upload_capped
+from myntos.core.error_messages_en import localize_list
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import BANK_ACCOUNT, PAYMENT_FEE_ACCOUNT
 from myntos.domain.oppgjor.common import BookedOppgjorVoucher, PlannedVoucherLine
@@ -326,7 +328,7 @@ def _z_preview_response(company_id: int, preview: ZReportPreview) -> ZReportPrev
         total_credit=preview.total_credit,
         is_balanced=preview.is_balanced,
         lines=[_line_response(line) for line in preview.lines],
-        warnings=list(preview.warnings),
+        warnings=localize_list(preview.warnings),
         will_create_accounts=list(preview.will_create_accounts),
     )
 
@@ -361,7 +363,7 @@ def _parsed_response(parsed: ParsedSettlement) -> ParsedSettlementResponse:
         discrepancy=parsed.discrepancy,
         transaction_count=parsed.transaction_count,
         rows=[_row_response(r) for r in parsed.rows],
-        warnings=list(parsed.warnings),
+        warnings=localize_list(parsed.warnings),
     )
 
 
@@ -386,7 +388,7 @@ def _settlement_preview_response(preview: SettlementPreview) -> SettlementPrevie
         total_debit=preview.total_debit,
         total_credit=preview.total_credit,
         lines=[_line_response(line) for line in preview.lines],
-        warnings=list(preview.warnings),
+        warnings=localize_list(preview.warnings),
         will_create_accounts=list(preview.will_create_accounts),
     )
 
@@ -458,7 +460,8 @@ async def book_zreport_endpoint(
     bokføringsloven and can only be undone with
     ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``.
 
-    Refuses closed financial years (409 ``closed_financial_year``), locked calendar
+    Refuses already-booked duplicate Z-reports (409 ``duplicate_settlement``),
+    closed financial years (409 ``closed_financial_year``), locked calendar
     months (409 ``period_locked``), dates before the company's first year in Myntos
     (422 ``period_outside_books``), unbalanced totals when variance is disallowed
     (422 ``unbalanced_z_report``), disallowed VAT codes (422 ``tax_code_not_allowed``),
@@ -486,12 +489,12 @@ async def parse_settlement_endpoint(
     db: DbSession,
     file: Annotated[UploadFile, File()],
     provider: Annotated[ProviderChoice, Form()] = "auto",
-    tax_code: Annotated[str | None, Form()] = None,
-    income_account: Annotated[str | None, Form()] = None,
-    payout_account: Annotated[str, Form()] = BANK_ACCOUNT,
-    fee_account: Annotated[str, Form()] = PAYMENT_FEE_ACCOUNT,
+    tax_code: Annotated[str | None, Form(max_length=16)] = None,
+    income_account: Annotated[str | None, Form(max_length=16)] = None,
+    payout_account: Annotated[str, Form(max_length=16)] = BANK_ACCOUNT,
+    fee_account: Annotated[str, Form(max_length=16)] = PAYMENT_FEE_ACCOUNT,
     use_clearing_account: Annotated[bool, Form()] = False,
-    description: Annotated[str | None, Form()] = None,
+    description: Annotated[str | None, Form(max_length=255)] = None,
 ) -> SettlementParsePreviewResponse:
     """Upload a payment-service settlement CSV (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify).
 
@@ -513,6 +516,7 @@ async def parse_settlement_endpoint(
     Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_SETTLEMENT_CSV_BYTES)
     parsed = parse_settlement_csv(content, provider=provider, filename=file.filename)
     preview = await preview_settlement(

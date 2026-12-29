@@ -22,7 +22,7 @@ closed: a closed year takes no new vouchers.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» to post; a «Leser» sees the
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to post; a «Leser» sees the
   figures only.
 - The year's purchases and sales registered:
   [Register a fixed asset](https://myntos.no/llms/help/opening-balance-and-year-end/register-a-fixed-asset.md).

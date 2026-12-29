@@ -82,7 +82,7 @@ repeat a key or token to the person.
   runs at once.
 - Posting, correcting and reversing the depreciation need `post`, and may
   answer 202 `approval_pending`.
-- The person must be «Medlem», «Administrator» or «Eier» to write.
+- The person must be «Medlem», «Regnskapsfører», «Administrator» or «Eier» to write.
 - On every write, send `Myntos-Note: <one sentence for the person>`
   (percent-encoded UTF-8), such as `Avskrivninger 2025 fra anleggsregisteret`.
 
@@ -239,7 +239,7 @@ creates those accounts the first time it needs them.
 | 422 `invalid_fixed_asset` | A field is missing or contradicts another (the message says which): a grant above the cost, a raised rate outside h, an account that is not 1000-1299, an asset from before the register without `opening_value` | Fix the field with the person and send again |
 | 404 `fixed_asset_not_found` | No such asset in this company (or the building for j) | Read `GET /anlegg` again |
 | 404 `voucher_not_found` | The `voucher_id` is not this company's | Find the right voucher, or send account, cost and date instead |
-| 409 `register_year_closed` | The change would alter a closed year's saldo, which its skattemelding was filed from | The year must be reopened first ([myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)); an «Administrator» or «Eier» decides |
+| 409 `register_year_closed` | The change would alter a closed year's saldo, which its skattemelding was filed from | The year must be reopened first ([myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)); a «Regnskapsfører», «Administrator» or «Eier» decides |
 | 422 `invalid_opening_saldo` | A row has a group that is not a-d, j or gtk, no account, a non-asset account, a year without a financial year or before 2024 | Fix the row |
 | 422 `depreciation_not_postable` | A `feil` finding; `findings` lists them | Below |
 | 409 `depreciation_exists` | The year is posted already | Send `korriger: true` if the person wants it replaced |

@@ -652,7 +652,8 @@ export function buildCodeSnippet(
       lines.push(`  -H "${k}: ${v}"`);
     }
     if (exampleBody !== null) {
-      lines.push(`  -d '${JSON.stringify(exampleBody, null, 2)}'`);
+      const escapedBody = JSON.stringify(exampleBody, null, 2).replace(/'/g, "'\\''");
+      lines.push(`  -d '${escapedBody}'`);
     }
     return lines.join(' \\\n');
   }
@@ -673,8 +674,29 @@ export function buildCodeSnippet(
     .map(([k, v]) => `    "${k}": "${v}",`)
     .join('\n');
   const pyBody =
-    exampleBody !== null
-      ? `\n    json=${JSON.stringify(exampleBody, null, 4).replace(/\n/g, '\n    ').replace(/\btrue\b/g, 'True').replace(/\bfalse\b/g, 'False').replace(/\bnull\b/g, 'None')},`
-      : '';
+    exampleBody !== null ? `\n    json=${toPythonLiteral(exampleBody, 4)},` : '';
   return `import httpx\n\nresponse = httpx.request(\n    "${op.method}",\n    "${url}",\n    headers={\n${pyHeaders}\n    },${pyBody}\n)\nresponse.raise_for_status()\nprint(response.json())`;
+}
+
+/** Serialize a JSON-compatible value as a Python literal without corrupting strings. */
+function toPythonLiteral(value: unknown, baseIndent: number): string {
+  if (value === null || value === undefined) return 'None';
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  if (typeof value === 'number' || typeof value === 'string') return JSON.stringify(value);
+  const pad = ' '.repeat(baseIndent);
+  const childPad = ' '.repeat(baseIndent + 4);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    const items = value.map((item) => `${childPad}${toPythonLiteral(item, baseIndent + 4)}`);
+    return `[\n${items.join(',\n')}\n${pad}]`;
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return '{}';
+    const lines = entries.map(
+      ([k, v]) => `${childPad}${JSON.stringify(k)}: ${toPythonLiteral(v, baseIndent + 4)}`,
+    );
+    return `{\n${lines.join(',\n')}\n${pad}}`;
+  }
+  return 'None';
 }

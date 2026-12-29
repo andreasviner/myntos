@@ -33,7 +33,7 @@ def _recurring_setup_response(company: Company, *, can_complete: bool) -> Recurr
         default_channel = RecurringDeliveryChannel.AUTO
     return RecurringSetupResponse(
         ready=company.is_recurring_setup_complete,
-        has_bank_account=len(company.bank_accounts) > 0,
+        has_bank_account=any(acct.is_invoice_eligible for acct in company.bank_accounts),
         email=company.email,
         invoice_bcc_email=company.invoice_bcc_email,
         recurring_default_channel=default_channel,

@@ -58,6 +58,10 @@
   background: var(--surface-2);
   border-color: var(--border-strong);
 }
+.lonn-page .lonn-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .lonn-page .lonn-tab[aria-selected='true'] {
   background: var(--accent-fill);
   border-color: var(--accent-fill);

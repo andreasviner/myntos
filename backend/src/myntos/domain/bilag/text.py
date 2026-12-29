@@ -23,13 +23,15 @@ import asyncio
 import json
 import logging
 import sys
-import weakref
+import zlib
 from dataclasses import dataclass
 from io import SEEK_END, BytesIO
 from typing import BinaryIO, Final
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
+
+from myntos.domain._concurrency import make_loop_semaphore
 
 logger = logging.getLogger(__name__)
 
@@ -38,18 +40,9 @@ MAX_TEXT_CHARS = 200_000
 _MAX_STDIN_PDF_BYTES: Final = 200 * 1024 * 1024
 _CHILD_ADDRESS_SPACE: Final = 1024 * 1024 * 1024
 _CHILD_TIMEOUT_SECONDS: Final = 15.0
+_MAX_TEXT_STDOUT_BYTES: Final = 4 * 1024 * 1024
 _CHILD_CONCURRENCY: Final = 2
-_children: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _limiter() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    limiter = _children.get(loop)
-    if limiter is None:
-        limiter = _children[loop] = asyncio.Semaphore(_CHILD_CONCURRENCY)
-    return limiter
+_children, _limiter = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 
 @dataclass(frozen=True)
@@ -88,7 +81,19 @@ def extract_text_stream(stream: BinaryIO, *, max_pages: int = MAX_PAGES) -> Extr
         parts = [page.extract_text() or "" for page in pages]
         page_count = len(reader.pages)
         title = _title(reader)
-    except (PyPdfError, ValueError, OSError, RecursionError):
+    except (
+        PyPdfError,
+        ValueError,
+        OSError,
+        RecursionError,
+        KeyError,
+        TypeError,
+        IndexError,
+        AttributeError,
+        OverflowError,
+        ZeroDivisionError,
+        zlib.error,
+    ):
         # Damaged, truncated or hostile. Logged rather than raised: the upload
         # itself is still a valid PDF as far as the archive is concerned.
         logger.info("could not extract text from an uploaded PDF", exc_info=True)
@@ -139,11 +144,17 @@ async def extract_text_isolated(content: bytes, *, max_pages: int = MAX_PAGES) -
     child process with ``RLIMIT_AS`` and a strict timeout prevents a single
     malformed file from freezing or OOM-killing the shared API process.
     """
+    if not content or len(content) > _MAX_STDIN_PDF_BYTES:
+        return ExtractedText(text="", page_count=0, unreadable=True)
     page_limit = max(1, max_pages)
     cmd = [sys.executable, "-I", "-m", "myntos.domain.bilag.text"]
     if page_limit != MAX_PAGES:
         cmd.append(str(page_limit))
-    from myntos.core.media_subprocess import safe_media_subprocess_env
+    from myntos.core.media_subprocess import (
+        SubprocessOutputLimitError,
+        communicate_bounded,
+        safe_media_subprocess_env,
+    )
 
     async with _limiter():
         process = await asyncio.create_subprocess_exec(
@@ -154,19 +165,18 @@ async def extract_text_isolated(content: bytes, *, max_pages: int = MAX_PAGES) -
             env=safe_media_subprocess_env(),
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(content), timeout=_CHILD_TIMEOUT_SECONDS
+            stdout, stderr = await communicate_bounded(
+                process,
+                content,
+                timeout_seconds=_CHILD_TIMEOUT_SECONDS,
+                max_stdout_bytes=_MAX_TEXT_STDOUT_BYTES,
             )
         except TimeoutError:
-            process.kill()
-            await process.wait()
             logger.warning("PDF text extraction timed out in isolated child process")
             return ExtractedText(text="", page_count=0, unreadable=True)
-        except BaseException:
-            # Ensure cancelled requests / shutdowns never leave zombie pypdf children behind.
-            process.kill()
-            await process.wait()
-            raise
+        except SubprocessOutputLimitError:
+            logger.warning("PDF text extraction exceeded stdout ceiling in isolated child process")
+            return ExtractedText(text="", page_count=0, unreadable=True)
     if process.returncode != 0 or not stdout:
         logger.info(
             "PDF text extraction failed in child (exit %s, %s)",
@@ -197,7 +207,7 @@ def _main() -> int:
             max_pages = max(1, int(sys.argv[1]))
         except ValueError:
             max_pages = MAX_PAGES
-    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE, cpu_seconds=int(_CHILD_TIMEOUT_SECONDS))
     try:
         stdin_buf = sys.stdin.buffer
         if stdin_buf.seekable():

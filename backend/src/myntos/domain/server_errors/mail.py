@@ -48,17 +48,25 @@ def failure_notice(*, to: str, failures: Sequence[Failure], open_now: int, page:
         if len(failures) == 1
         else f"{len(failures)} feil som ikke var åpne fra før"
     )
+    from myntos.core.config import get_settings
+
     product = brand.brand_name()
     waiting = "Den er den eneste åpne nå." if open_now <= 1 else f"{open_now} er åpne nå."
+    settings = get_settings()
+    mail_privacy_note = (
+        "E-post går gjennom Cloudflare\nuten noe løfte om EØS"
+        if not settings.smtp_configured and settings.cloudflare_mail_configured
+        else "Vanlig e-post er ikke kryptert ende-til-ende"
+    )
     text = f"""Serveren i {product} har logget {first}:
 
 {named}
 {more}
 {waiting} Les dem på {page}
 
-Verdiene står ikke her, bare koden som feilet. E-post går gjennom Cloudflare
-uten noe løfte om EØS, og verdiene i en feil er ofte noens regnskap. Hver feil
-på siden har kommandoen som henter resten fra journalen på maskinen.
+Verdiene står ikke her, bare koden som feilet. {mail_privacy_note},
+og verdiene i en feil er ofte noens regnskap. Hver feil på siden har kommandoen
+som henter resten fra journalen på maskinen.
 
 Flere nye feil den neste timen får ingen egen e-post.
 

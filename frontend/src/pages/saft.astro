@@ -251,19 +251,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     checkSaft,
-    dumpExportUrl,
-    excelExportUrl,
-    fullExportUrl,
-    saftFileUrl,
-    section75Url,
+    dumpExportPath,
+    excelExportPath,
+    fullExportPath,
+    saftFilePath,
+    section75Path,
     type Company,
     type SaftCheck,
     type SaftVersion,
   } from '../lib/api';
   import { createRequestSequence } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
+  import { el, renderMessageList as list, setStatus, show } from '../lib/dom';
+  import { bindDownloadAnchor, downloadCompanyBlob } from '../lib/faktura/downloads';
   import { companyOrgnrLabel, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
+  import {
+    dumpExportFilename,
+    excelExportFilename,
+    fullExportFilename,
+    saftExportFilename,
+    section75Filename,
+  } from '../lib/saftimport';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -283,20 +292,105 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let year = Number.isInteger(asked) && asked >= 1900 && asked <= 9999 ? asked : new Date().getFullYear();
   // null til personen har valgt selv: da bestemmer backend versjonen ut fra året.
   let chosen: SaftVersion | null = null;
+  let checkedYear = year;
+  let checkedExportable = false;
   const refreshSeq = createRequestSequence();
 
-  function list(target: HTMLElement, messages: string[]): void {
-    target.replaceChildren(
-      ...messages.map((message) => {
-        const item = document.createElement('li');
-        item.textContent = message;
-        return item;
-      }),
-    );
-    show(target, messages.length > 0);
+  function wireDownloads(): void {
+    bindDownloadAnchor(download, async () => {
+      if (!canInCompany(company, 'ledger:read') || !checkedExportable) return;
+      await downloadCompanyBlob({
+        path: saftFilePath(company.id, checkedYear, chosen),
+        filename: saftExportFilename(company),
+        fallbackFilename: 'SAF-T.xml',
+        fallbackError: t('Vi fikk ikke lastet ned SAF-T-filen.', 'Could not download the SAF-T file.'),
+        trigger: download,
+        statusEl: pageStatus,
+      });
+    });
+    bindDownloadAnchor(downloadExcel, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: excelExportPath(company.id, checkedYear),
+        filename: excelExportFilename(company, checkedYear),
+        fallbackFilename: `regnskap_${checkedYear}.xlsx`,
+        fallbackError: t(
+          'Vi fikk ikke lastet ned Excel-arbeidsboken.',
+          'Could not download the Excel workbook.',
+        ),
+        trigger: downloadExcel,
+        statusEl: pageStatus,
+      });
+    });
+    bindDownloadAnchor(downloadDumpAll, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: dumpExportPath(company.id),
+        filename: dumpExportFilename(company),
+        fallbackFilename: 'myntos-dump.zip',
+        fallbackError: t(
+          'Vi fikk ikke lastet ned regnskapsdumpen.',
+          'Could not download the accounting dump.',
+        ),
+        trigger: downloadDumpAll,
+        statusEl: pageStatus,
+      });
+    });
+    bindDownloadAnchor(downloadDumpYear, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: dumpExportPath(company.id, year),
+        filename: dumpExportFilename(company, year),
+        fallbackFilename: `myntos-dump-${year}.zip`,
+        fallbackError: t(
+          'Vi fikk ikke lastet ned regnskapsdumpen for året.',
+          'Could not download the accounting dump for this year.',
+        ),
+        trigger: downloadDumpYear,
+        statusEl: pageStatus,
+      });
+    });
+    bindDownloadAnchor(downloadKomplett, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: fullExportPath(company.id),
+        filename: fullExportFilename(company),
+        fallbackFilename: 'myntos-eksport.zip',
+        fallbackError: t(
+          'Vi fikk ikke lastet ned komplett eksport.',
+          'Could not download the complete export.',
+        ),
+        trigger: downloadKomplett,
+        statusEl: pageStatus,
+      });
+    });
+    bindDownloadAnchor(download75Pdf, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: section75Path(company.id, 'pdf'),
+        filename: section75Filename(company, 'pdf'),
+        fallbackFilename: 'paragraf-7-5.pdf',
+        fallbackError: t('Vi fikk ikke lastet ned brevet.', 'Could not download the letter.'),
+        trigger: download75Pdf,
+        statusEl: pageStatus,
+      });
+    });
+    bindDownloadAnchor(download75Txt, async () => {
+      if (!canInCompany(company, 'ledger:read')) return;
+      await downloadCompanyBlob({
+        path: section75Path(company.id, 'txt'),
+        filename: section75Filename(company, 'txt'),
+        fallbackFilename: 'paragraf-7-5.txt',
+        fallbackError: t('Vi fikk ikke lastet ned brevet.', 'Could not download the letter.'),
+        trigger: download75Txt,
+        statusEl: pageStatus,
+      });
+    });
   }
 
   function render(check: SaftCheck): void {
+    checkedYear = check.year;
+    checkedExportable = check.exportable;
     el('#entries').textContent = String(check.number_of_entries);
     el('#totals').textContent = kroner(check.total_debit);
 
@@ -323,8 +417,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Lese-tilgang er nok, med vilje: den som oftest trenger filen, er en
     // revisor som bare har fått lese. Spurt her og ikke tatt vare på.
     const mayRead = canInCompany(company, 'ledger:read');
-    download.href = saftFileUrl(company.id, check.year, chosen);
-    downloadExcel.href = excelExportUrl(company.id, check.year);
     show(download, check.exportable && mayRead);
     show(downloadExcel, mayRead);
     const blockedEl = el('#blocked');
@@ -341,8 +433,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const requestedVersion = chosen;
     el('#year').textContent = String(requestedYear);
     if (canInCompany(company, 'ledger:read')) {
-      downloadDumpYear.href = dumpExportUrl(company.id, requestedYear);
-      downloadDumpYear.textContent = `Last ned dump for ${requestedYear} (ZIP)`;
+      downloadDumpYear.textContent = t(
+        `Last ned dump for ${requestedYear} (ZIP)`,
+        `Download dump for ${requestedYear} (ZIP)`,
+      );
     }
     setStatus(pageStatus, '');
     try {
@@ -352,6 +446,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#content'), true);
     } catch (error: unknown) {
       if (!refreshSeq.isCurrent(ticket)) return;
+      checkedExportable = false;
       show(el('#content'), false);
       if (error instanceof ApiError && error.code === 'saft_year_not_found') {
         setStatus(pageStatus, `Selskapet har ikke noe regnskap for ${requestedYear} i Myntos.`);
@@ -389,16 +484,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (current === undefined) return;
       company = current;
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+      wireDownloads();
       // Komplett eksport og § 7-5-brevet gjelder hele selskapet uavhengig av
       // hvilket år som er valgt over, og trenger bare lesetilgang.
       const mayRead = canInCompany(company, 'ledger:read');
       if (mayRead) {
-        downloadDumpAll.href = dumpExportUrl(company.id);
-        downloadDumpYear.href = dumpExportUrl(company.id, year);
-        downloadDumpYear.textContent = `Last ned dump for ${year} (ZIP)`;
-        downloadKomplett.href = fullExportUrl(company.id);
-        download75Pdf.href = section75Url(company.id, 'pdf');
-        download75Txt.href = section75Url(company.id, 'txt');
+        downloadDumpYear.textContent = t(
+          `Last ned dump for ${year} (ZIP)`,
+          `Download dump for ${year} (ZIP)`,
+        );
       }
       show(el('#regnskapsdump'), mayRead);
       show(el('#kronel-export-wrap'), mayRead);

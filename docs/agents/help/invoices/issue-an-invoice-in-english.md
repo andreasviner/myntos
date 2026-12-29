@@ -23,7 +23,8 @@ document.
 
 ## Before they start
 
-- Creating invoices or quotes requires «Medlem», «Administrator», or «Eier».
+- Creating invoices requires «Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator», or «Eier» (creating quotes also allows «Tilbud og ordre»).
 - Remember that your own line descriptions («Beskrivelse») and free text
   («Fritekst på fakturaen» / «Innledningstekst» / «Vilkår») are not
   auto-translated; write those in English when issuing an English PDF.
@@ -65,12 +66,13 @@ document.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | Headings on the PDF are English, but line items are in Norwegian | Only document labels and headings are switched by «Språk på faktura-PDF»; line text is whatever you typed | Edit the draft before issuing and type the line descriptions and «Fritekst på fakturaen» in English |
-| Need IBAN / SWIFT on the invoice for a foreign customer | Foreign banks cannot pay to a Norwegian 11-digit account number alone | Add your IBAN and BIC/SWIFT in «Fritekst på fakturaen» (or configure your bank account details under `/organisasjon/`) |
+| Need IBAN / SWIFT on the invoice for a foreign customer | Foreign banks cannot pay to a Norwegian 11-digit account number alone | Configure IBAN and BIC/SWIFT on your bank account under `/organisasjon/#selskap` (which prints them automatically on foreign-currency invoices and EHF), or add them in «Fritekst på fakturaen» |
 
 ## Good to know
 
-- «Norske lovkrav (org.nr., MVA, Foretaksregisteret) beholdes på engelsk PDF» so
-  your English invoices still comply with bokføringsforskriften § 5-1-1.
+- Norwegian statutory details (org.nr., MVA, Foretaksregisteret) are kept on
+  English PDFs so your English invoices still comply with
+  bokføringsforskriften § 5-1-1.
 - You cannot change the language after an invoice is issued; credit and reissue
   if you accidentally issued a Norwegian PDF to a customer who requires English.
 

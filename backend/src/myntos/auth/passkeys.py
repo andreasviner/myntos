@@ -22,43 +22,39 @@ from datetime import datetime, timedelta
 from typing import Any, Final
 from urllib.parse import urlparse
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.biometric import p1363_ecdsa_to_der
 from myntos.auth.company_2fa import (
     CompanyTwoFactorSummary as CompanyTwoFactorSummary,
 )
-from myntos.auth.company_2fa import (
-    assert_company_2fa_satisfied as assert_company_2fa_satisfied,
-)
+from myntos.auth.company_2fa import assert_company_2fa_satisfied as assert_company_2fa_satisfied
 from myntos.auth.company_2fa import (
     evaluate_company_2fa_compliance as evaluate_company_2fa_compliance,
 )
-from myntos.auth.company_2fa import (
-    get_company_security_policy as get_company_security_policy,
-)
+from myntos.auth.company_2fa import get_company_security_policy as get_company_security_policy
 from myntos.auth.company_2fa import (
     summarize_company_2fa_compliance as summarize_company_2fa_compliance,
 )
-from myntos.auth.company_2fa import (
-    upsert_company_security_policy as upsert_company_security_policy,
-)
+from myntos.auth.company_2fa import upsert_company_security_policy as upsert_company_security_policy
 from myntos.auth.passkey_models import (
     PasskeyChallenge,
     PasskeyCredential,
 )
 from myntos.core.clock import as_utc, utc_now
-from myntos.core.config import get_settings
+from myntos.core.config import Settings, get_settings
+from myntos.core.security import is_insecure_production_origin
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.errors import (
     AccountDisabledError,
     BankidAccountError,
 )
-from myntos.domain.identity.models import User
+from myntos.domain.identity.models import User, UserSession, UserTotp
 
 COSE_ALG_ES256: Final[int] = -7
 COSE_ALG_RS256: Final[int] = -257
@@ -68,6 +64,8 @@ CHALLENGE_LIFETIME: Final[timedelta] = timedelta(minutes=5)
 MAX_PASSKEYS_PER_USER: Final[int] = 15
 _MAX_CBOR_DEPTH: Final[int] = 32
 _MAX_PAYLOAD_BYTES: Final[int] = 64 * 1024
+# PasskeyCredential.sign_count is a signed 32-bit PostgreSQL INTEGER (int4).
+_MAX_SIGN_COUNT: Final[int] = (1 << 31) - 1
 _FLAG_USER_PRESENT: Final[int] = 0x01
 _FLAG_USER_VERIFIED: Final[int] = 0x04
 _FLAG_ATTESTED_CREDENTIAL_DATA: Final[int] = 0x40
@@ -207,8 +205,10 @@ def decode_cbor(buf: bytes, offset: int = 0, depth: int = 0) -> tuple[Any, int]:
         for _ in range(count):
             key, offset = decode_cbor(buf, offset, depth + 1)
             val, offset = decode_cbor(buf, offset, depth + 1)
-            if not isinstance(key, (int, str, bytes)):
+            if isinstance(key, bool) or not isinstance(key, (int, str, bytes)):
                 raise InvalidPasskeyPayloadError("ugyldig nøkkeltype i CBOR-kart")
+            if key in mapping:
+                raise InvalidPasskeyPayloadError("duplisert nøkkel i CBOR-kart")
             mapping[key] = val
         return mapping, offset
     if major == 6:  # semantic tag
@@ -251,7 +251,7 @@ def cose_key_to_public_key_pem(cose_map: dict[Any, Any]) -> tuple[str, int]:
     """
     alg = cose_map.get(3)
     kty = cose_map.get(1)
-    if not isinstance(alg, int) or alg not in SUPPORTED_COSE_ALGORITHMS:
+    if isinstance(alg, bool) or not isinstance(alg, int) or alg not in SUPPORTED_COSE_ALGORITHMS:
         raise InvalidPasskeyPayloadError(
             "passnøkkel-algoritmen støttes ikke (støtter ES256/-7 og RS256/-257)"
         )
@@ -260,7 +260,7 @@ def cose_key_to_public_key_pem(cose_map: dict[Any, Any]) -> tuple[str, int]:
         crv = cose_map.get(-1)
         x_raw = cose_map.get(-2)
         y_raw = cose_map.get(-3)
-        if kty != 2 or crv != 1:
+        if isinstance(kty, bool) or isinstance(crv, bool) or kty != 2 or crv != 1:
             raise InvalidPasskeyPayloadError("ugyldig COSE EC2/P-256-nøkkel")
         if not isinstance(x_raw, bytes) or not isinstance(y_raw, bytes):
             raise InvalidPasskeyPayloadError("mangler x/y-koordinater i COSE EC2-nøkkel")
@@ -283,15 +283,22 @@ def cose_key_to_public_key_pem(cose_map: dict[Any, Any]) -> tuple[str, int]:
     # RS256 (-257)
     n_raw = cose_map.get(-1)
     e_raw = cose_map.get(-2)
-    if kty != 3 or not isinstance(n_raw, bytes) or not isinstance(e_raw, bytes):
+    if (
+        isinstance(kty, bool)
+        or kty != 3
+        or not isinstance(n_raw, bytes)
+        or not isinstance(e_raw, bytes)
+    ):
         raise InvalidPasskeyPayloadError("ugyldig COSE RSA-nøkkel")
-    if len(e_raw) < 1:
-        raise InvalidPasskeyPayloadError("ugyldig RSA-eksponent")
+    if len(e_raw) < 1 or len(e_raw) > 33 or len(n_raw) > 1025:
+        raise InvalidPasskeyPayloadError("ugyldige RSA-parametere")
     n_int = int.from_bytes(n_raw, "big")
     e_int = int.from_bytes(e_raw, "big")
     if not (2048 <= n_int.bit_length() <= 8192):
         raise InvalidPasskeyPayloadError("RSA-nøkkel må være mellom 2048 og 8192 bit")
-    if e_int < 3 or e_int % 2 == 0:
+    # Cap RSA public exponent at 256 bits (NIST SP 800-56B / FIPS 186-4) so
+    # crafted huge exponents cannot amplify signature-verification CPU cost.
+    if e_int < 3 or e_int % 2 == 0 or e_int.bit_length() > 256 or e_int >= n_int:
         raise InvalidPasskeyPayloadError("ugyldig RSA-eksponent")
     try:
         pub_rsa = rsa.RSAPublicNumbers(e_int, n_int).public_key()
@@ -331,6 +338,8 @@ def parse_auth_data(auth_data: bytes, *, expect_attested_credential: bool) -> Pa
     rp_id_hash = auth_data[0:32]
     flags = auth_data[32]
     sign_count = int.from_bytes(auth_data[33:37], "big")
+    if sign_count > _MAX_SIGN_COUNT:
+        raise InvalidPasskeyPayloadError("ugyldig signaturteller i authenticatorData")
 
     if not expect_attested_credential:
         return ParsedAuthData(rp_id_hash=rp_id_hash, flags=flags, sign_count=sign_count)
@@ -343,7 +352,9 @@ def parse_auth_data(auth_data: bytes, *, expect_attested_credential: bool) -> Pa
         raise InvalidPasskeyPayloadError("avkortet attestedCredentialData i authenticatorData")
     # bytes 37..53 = 16-byte AAGUID
     cred_id_len = int.from_bytes(auth_data[53:55], "big")
-    if cred_id_len == 0 or 55 + cred_id_len >= len(auth_data):
+    # PasskeyCredential.credential_id is String(512) (unpadded base64url), which
+    # holds at most 384 raw bytes; reject larger IDs cleanly before hitting DB.
+    if cred_id_len == 0 or cred_id_len > 384 or 55 + cred_id_len >= len(auth_data):
         raise InvalidPasskeyPayloadError("ugyldig lengde på credentialId i authenticatorData")
     cred_id = auth_data[55 : 55 + cred_id_len]
     cose_offset = 55 + cred_id_len
@@ -373,7 +384,7 @@ def verify_webauthn_signature(
     signed_data = authenticator_data + hashlib.sha256(client_data_json).digest()
     try:
         key = serialization.load_pem_public_key(public_key_pem.encode("ascii"))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, UnsupportedAlgorithm):
         return False
 
     try:
@@ -406,6 +417,15 @@ def verify_webauthn_signature(
 # --- RP ID & allowed origins --------------------------------------------------
 
 
+def _safe_frontend_origin(settings: Settings) -> str | None:
+    raw = settings.frontend_base_url.strip().rstrip("/")
+    if not raw or raw == "*":
+        return None
+    if settings.environment == "production" and is_insecure_production_origin(raw):
+        return None
+    return raw
+
+
 def resolve_rp_id(origin_header: str | None = None) -> str:
     """Determine the WebAuthn Relying Party ID (hostname) for this deployment.
 
@@ -416,12 +436,12 @@ def resolve_rp_id(origin_header: str | None = None) -> str:
     so callers cannot poison the ``rp_id`` persisted in ``PasskeyChallenge``.
     """
     settings = get_settings()
-    base_host = (urlparse(settings.frontend_base_url).hostname or "").lower()
+    safe_frontend = _safe_frontend_origin(settings)
+    base_host = (urlparse(safe_frontend).hostname or "").lower() if safe_frontend else ""
     allowed = allowed_webauthn_origins()
+    normalized_origin = origin_header.strip().rstrip("/").lower() if origin_header else None
     trusted_origin = (
-        origin_header.rstrip("/")
-        if origin_header and origin_header.rstrip("/") in allowed
-        else None
+        normalized_origin if normalized_origin and normalized_origin in allowed else None
     )
     if trusted_origin:
         origin_host = (urlparse(trusted_origin).hostname or "").lower()
@@ -431,7 +451,7 @@ def resolve_rp_id(origin_header: str | None = None) -> str:
             and (origin_host == base_host or origin_host.endswith(f".{base_host}"))
         ):
             return base_host
-    candidates = [trusted_origin, settings.frontend_base_url, *settings.all_cors_origins]
+    candidates = [trusted_origin, safe_frontend, *settings.all_cors_origins]
     for raw in candidates:
         if not raw:
             continue
@@ -446,9 +466,10 @@ def allowed_webauthn_origins(origin_header: str | None = None) -> frozenset[str]
     del origin_header
     settings = get_settings()
     origins: set[str] = set()
-    for raw in (settings.frontend_base_url, *settings.all_cors_origins):
+    safe_frontend = _safe_frontend_origin(settings)
+    for raw in (safe_frontend, *settings.all_cors_origins):
         if raw and raw != "*":
-            origins.add(raw.rstrip("/"))
+            origins.add(raw.strip().rstrip("/").lower())
     return frozenset(origins)
 
 
@@ -470,9 +491,10 @@ def _parse_client_data(
             f"feil WebAuthn-type i clientDataJSON (forventet {expected_type})"
         )
     origin = parsed.get("origin")
-    if not isinstance(origin, str) or origin.rstrip("/") not in allowed_origins:
+    normalised_allowed = {o.strip().rstrip("/").lower() for o in allowed_origins}
+    if not isinstance(origin, str) or origin.strip().rstrip("/").lower() not in normalised_allowed:
         raise PasskeyVerificationError("ugyldig opphav (origin) i WebAuthn-svar")
-    if parsed.get("crossOrigin") is True:
+    if parsed.get("crossOrigin") not in (None, False):
         raise PasskeyVerificationError("crossOrigin WebAuthn-svar er ikke tillatt")
     challenge = parsed.get("challenge")
     if not isinstance(challenge, str) or not challenge.strip():
@@ -573,6 +595,16 @@ async def begin_registration(
     )
 
 
+_MAX_CHALLENGE_LENGTH: Final[int] = 128
+
+
+def _is_valid_challenge_token(value: str) -> bool:
+    """Reject overlong or control-char WebAuthn challenges before querying PostgreSQL."""
+    return 1 <= len(value) <= _MAX_CHALLENGE_LENGTH and not any(
+        ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value
+    )
+
+
 async def finish_registration(
     db: AsyncSession,
     user: User,
@@ -587,7 +619,13 @@ async def finish_registration(
     """Verify WebAuthn registration attestation and persist the passkey public key."""
     if await identity_service.is_bankid_account(db, user.id):
         raise BankidAccountError("kontoen logger inn med BankID og kan ikke bruke passnøkler")
-    cleaned_name = " ".join(device_name.split()).strip()
+    # Strip C0/C1/DEL control characters and Unicode line breaks (including NUL
+    # bytes, which crash PostgreSQL UTF-8 text columns) before whitespace collapse.
+    sanitized_name = "".join(
+        " " if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029") else ch
+        for ch in device_name
+    )
+    cleaned_name = " ".join(sanitized_name.split()).strip()
     if not cleaned_name:
         raise InvalidPasskeyPayloadError("gi passnøkkelen et navn (for eksempel «MacBook Pro»)")
 
@@ -596,6 +634,10 @@ async def finish_registration(
         expected_type="webauthn.create",
         allowed_origins=allowed_origins,
     )
+    if not _is_valid_challenge_token(challenge_str):
+        raise PasskeyChallengeError(
+            "registreringsutfordringen er ugyldig eller utløpt. Prøv igjen."
+        )
     now = utc_now()
     challenge_row = await db.scalar(
         select(PasskeyChallenge).where(
@@ -638,13 +680,26 @@ async def finish_registration(
     if not hmac.compare_digest(canonical_cred_id, submitted_cred_id):
         raise PasskeyVerificationError("credentialId samsvarer ikke med authenticatorData")
 
+    # Serialize against concurrent BankID switches and parallel registrations
+    # on the same account before checking BankID exclusivity and the passkey cap.
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if await identity_service.is_bankid_account(db, user.id):
+        raise BankidAccountError("kontoen logger inn med BankID og kan ikke bruke passnøkler")
+
     dup = await db.scalar(
         select(PasskeyCredential.id).where(PasskeyCredential.credential_id == canonical_cred_id)
     )
     if dup is not None:
         raise DuplicatePasskeyError("denne passnøkkelen er allerede registrert")
 
-    # Re-check the per-user passkey cap at finish time so parallel
+    # Re-check the per-user passkey cap under lock so parallel
     # begin_registration calls cannot register past MAX_PASSKEYS_PER_USER.
     if len(await list_user_passkeys(db, user.id)) >= MAX_PASSKEYS_PER_USER:
         raise PasskeyLimitError(
@@ -661,7 +716,21 @@ async def finish_registration(
     if getattr(spent, "rowcount", 0) != 1:
         raise PasskeyChallengeError("registreringsutfordringen er allerede brukt")
 
-    clean_transports = ",".join(sorted({t.strip().lower() for t in transports if t.strip()}))[:120]
+    clean_transports = ",".join(
+        sorted(
+            {
+                token
+                for raw_t in transports
+                if (
+                    token := "".join(
+                        ch
+                        for ch in raw_t.strip().lower()
+                        if ch.isascii() and (ch.isalnum() or ch == "-")
+                    )[:32]
+                )
+            }
+        )
+    )[:120]
     cred = PasskeyCredential(
         user_id=user.id,
         credential_id=canonical_cred_id,
@@ -673,12 +742,25 @@ async def finish_registration(
         created_at=now,
     )
     db.add(cred)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise DuplicatePasskeyError("denne passnøkkelen er allerede registrert") from exc
     return cred
 
 
 async def revoke_passkey(db: AsyncSession, *, user_id: int, passkey_id: int) -> None:
-    """Revoke one active passkey owned by ``user_id``."""
+    """Revoke one active passkey owned by ``user_id``.
+
+    Purges pending ``PasskeyChallenge`` rows for ``user_id`` and clears
+    passkey-derived ``UserSession.mfa_verified_at`` markers so a revoked
+    passkey can never continue satisfying a company's mandatory 2FA policy
+    (neither when TOTP is also enabled on the account nor via a stale
+    enrollment-upgraded session if another passkey is later added).
+    """
+    # Lock User first (matching finish_registration / finish_login / totp_service)
+    # to serialize against concurrent registrations and TOTP state transitions.
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update())
     row = await db.scalar(
         select(PasskeyCredential).where(
             PasskeyCredential.id == passkey_id,
@@ -689,6 +771,33 @@ async def revoke_passkey(db: AsyncSession, *, user_id: int, passkey_id: int) -> 
     if row is None:
         raise PasskeyNotFoundError("fant ingen slik aktiv passnøkkel på kontoen din")
     row.revoked_at = utc_now()
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user_id))
+
+    has_confirmed_totp = (
+        await db.scalar(
+            select(UserTotp.id).where(
+                UserTotp.user_id == user_id,
+                UserTotp.confirmed_at.is_not(None),
+            )
+        )
+        is not None
+    )
+    session_filter = (
+        UserSession.auth_method == "passkey"
+        if has_confirmed_totp
+        else or_(UserSession.auth_method.is_(None), UserSession.auth_method != "bankid")
+    )
+    await db.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.mfa_verified_at.is_not(None),
+            session_filter,
+        )
+        .values(mfa_verified_at=None)
+        .execution_options(synchronize_session="fetch")
+    )
     await db.flush()
 
 
@@ -760,6 +869,8 @@ async def finish_login(
         expected_type="webauthn.get",
         allowed_origins=allowed_origins,
     )
+    if not _is_valid_challenge_token(challenge_str):
+        raise PasskeyChallengeError("innloggingsutfordringen er ugyldig eller utløpt. Prøv igjen.")
     now = utc_now()
     challenge_row = await db.scalar(
         select(PasskeyChallenge).where(
@@ -773,8 +884,30 @@ async def finish_login(
         or as_utc(challenge_row.expires_at) <= now
     ):
         raise PasskeyChallengeError("innloggingsutfordringen er ugyldig eller utløpt. Prøv igjen.")
+    challenge_id = challenge_row.id
 
+    # Decode and validate the entire WebAuthn assertion payload (base64url,
+    # authenticatorData, rpIdHash, UP, UV, signature encoding) BEFORE looking up
+    # ``PasskeyCredential`` so malformed payloads or missing flags cannot create
+    # a 422-vs-401 credential-existence oracle (SEC-21).
     canonical_cred_id = b64url_encode(b64url_decode(credential_id))
+    auth_data_bytes = b64url_decode(authenticator_data_b64)
+    parsed_auth = parse_auth_data(auth_data_bytes, expect_attested_credential=False)
+    sig_bytes = b64url_decode(signature_b64)
+
+    expected_rp_hash = hashlib.sha256(challenge_row.rp_id.encode("utf-8")).digest()
+    if not hmac.compare_digest(parsed_auth.rp_id_hash, expected_rp_hash):
+        await _consume_failed_login_challenge(db, challenge_id, now)
+        raise PasskeyVerificationError("rpIdHash stemmer ikke med forventet domene")
+    if not parsed_auth.user_present:
+        await _consume_failed_login_challenge(db, challenge_id, now)
+        raise PasskeyVerificationError("brukerbekreftelse (UP) mangler i WebAuthn-svar")
+    if not parsed_auth.user_verified:
+        await _consume_failed_login_challenge(db, challenge_id, now)
+        raise PasskeyVerificationError(
+            "passnøkkel-innlogging krever brukerverifisering (PIN eller biometri)"
+        )
+
     cred = await db.scalar(
         select(PasskeyCredential).where(
             PasskeyCredential.credential_id == canonical_cred_id,
@@ -782,29 +915,9 @@ async def finish_login(
         )
     )
     if cred is None:
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
+        await _consume_failed_login_challenge(db, challenge_id, now)
         raise PasskeyVerificationError("ukjent eller tilbakekalt passnøkkel")
 
-    # Verify the cryptographic WebAuthn assertion BEFORE checking any account
-    # binding or account state so an unauthenticated caller holding only a
-    # credential_id cannot probe whether an account exists, is active, or uses
-    # BankID (SEC-21).
-    auth_data_bytes = b64url_decode(authenticator_data_b64)
-    parsed_auth = parse_auth_data(auth_data_bytes, expect_attested_credential=False)
-    expected_rp_hash = hashlib.sha256(challenge_row.rp_id.encode("utf-8")).digest()
-    if not hmac.compare_digest(parsed_auth.rp_id_hash, expected_rp_hash):
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
-        raise PasskeyVerificationError("rpIdHash stemmer ikke med forventet domene")
-    if not parsed_auth.user_present:
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
-        raise PasskeyVerificationError("brukerbekreftelse (UP) mangler i WebAuthn-svar")
-    if not parsed_auth.user_verified:
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
-        raise PasskeyVerificationError(
-            "passnøkkel-innlogging krever brukerverifisering (PIN eller biometri)"
-        )
-
-    sig_bytes = b64url_decode(signature_b64)
     if not verify_webauthn_signature(
         public_key_pem=cred.public_key_pem,
         algorithm=cred.algorithm,
@@ -812,37 +925,89 @@ async def finish_login(
         client_data_json=client_data_bytes,
         signature=sig_bytes,
     ):
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
+        await _consume_failed_login_challenge(db, challenge_id, now)
         raise PasskeyVerificationError("ugyldig WebAuthn-signatur for passnøkkelen")
     if challenge_row.user_id is not None and cred.user_id != challenge_row.user_id:
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
+        await _consume_failed_login_challenge(db, challenge_id, now)
         raise PasskeyVerificationError("ugyldig WebAuthn-signatur for passnøkkelen")
 
     # Anti-cloning monotonic counter check (WebAuthn §7.2: 0 -> 0 is permitted for synced passkeys).
     if (cred.sign_count > 0 or parsed_auth.sign_count > 0) and (
         parsed_auth.sign_count <= cred.sign_count
     ):
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
+        await _consume_failed_login_challenge(db, challenge_id, now)
         raise PasskeyVerificationError(
             "signaturtelleren økte ikke (mulig klonet sikkerhetsnøkkel). Passnøkkelen ble avvist."
         )
 
     spent = await db.execute(
         update(PasskeyChallenge)
-        .where(PasskeyChallenge.id == challenge_row.id, PasskeyChallenge.consumed_at.is_(None))
+        .where(PasskeyChallenge.id == challenge_id, PasskeyChallenge.consumed_at.is_(None))
         .values(consumed_at=now)
     )
     if getattr(spent, "rowcount", 0) != 1:
         raise PasskeyChallengeError("innloggingsutfordringen er allerede brukt")
 
-    user = await db.get(User, cred.user_id)
+    # Lock the User row BEFORE locking PasskeyCredential (matching link_provider,
+    # finish_registration, totp_service, and biometric_service) to avoid AB-BA
+    # deadlocks against concurrent BankID switches and ensure fresh account state.
+    user = await db.scalar(
+        select(User)
+        .where(User.id == cred.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if user is None or not user.is_active or user.deleted_at is not None:
+        await db.rollback()
+        await _consume_failed_login_challenge(db, challenge_id, now)
         raise AccountDisabledError("kontoen er deaktivert")
     if await identity_service.is_bankid_account(db, user.id):
+        await db.rollback()
+        await _consume_failed_login_challenge(db, challenge_id, now)
         raise BankidAccountError("kontoen logger inn med BankID")
 
-    cred.sign_count = parsed_auth.sign_count
-    cred.last_used_at = now
+    # Re-lock the credential row and atomically guard revocation + monotonic
+    # sign_count so concurrent revocation or cloned-key replays cannot race past
+    # the initial unlocked read.
+    locked_cred = await db.scalar(
+        select(PasskeyCredential)
+        .where(PasskeyCredential.id == cred.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_cred is None or locked_cred.revoked_at is not None:
+        await db.rollback()
+        await _consume_failed_login_challenge(db, challenge_id, now)
+        raise PasskeyVerificationError("ukjent eller tilbakekalt passnøkkel")
+    if (locked_cred.sign_count > 0 or parsed_auth.sign_count > 0) and (
+        parsed_auth.sign_count <= locked_cred.sign_count
+    ):
+        await db.rollback()
+        await _consume_failed_login_challenge(db, challenge_id, now)
+        raise PasskeyVerificationError(
+            "signaturtelleren økte ikke (mulig klonet sikkerhetsnøkkel). Passnøkkelen ble avvist."
+        )
+    cred_guards = [
+        PasskeyCredential.id == locked_cred.id,
+        PasskeyCredential.revoked_at.is_(None),
+        (
+            PasskeyCredential.sign_count == 0
+            if parsed_auth.sign_count == 0
+            else PasskeyCredential.sign_count < parsed_auth.sign_count
+        ),
+    ]
+    updated_cred = await db.execute(
+        update(PasskeyCredential)
+        .where(*cred_guards)
+        .values(sign_count=parsed_auth.sign_count, last_used_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if getattr(updated_cred, "rowcount", 0) != 1:
+        await db.rollback()
+        await _consume_failed_login_challenge(db, challenge_id, now)
+        raise PasskeyVerificationError("ukjent eller tilbakekalt passnøkkel")
+    locked_cred.sign_count = parsed_auth.sign_count
+    locked_cred.last_used_at = now
     user.last_login_at = now
     user.failed_login_attempts = 0
     user.locked_until = None

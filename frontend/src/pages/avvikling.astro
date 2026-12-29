@@ -36,19 +36,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   <div id="avvikling-rot" hidden>
     <div class="tabs" role="tablist" aria-label="Avvikling, selvstendig årsoppgjør og migrering">
-      <button type="button" role="tab" class="tab" data-tab="avvikling" aria-selected="true">
+      <button type="button" role="tab" id="tab-avvikling" class="tab" data-tab="avvikling" aria-controls="panel-avvikling" aria-selected="true">
         Avvikling av AS
       </button>
-      <button type="button" role="tab" class="tab" data-tab="selvstendig" aria-selected="false">
+      <button type="button" role="tab" id="tab-selvstendig" class="tab" data-tab="selvstendig" aria-controls="panel-selvstendig" aria-selected="false">
         Selvstendig årsoppgjør (SAF-T)
       </button>
-      <button type="button" role="tab" class="tab" data-tab="migrering" aria-selected="false">
+      <button type="button" role="tab" id="tab-migrering" class="tab" data-tab="migrering" aria-controls="panel-migrering" aria-selected="false">
         Migrering og bytte
       </button>
     </div>
 
     {/* --- Fane 1: Avvikling av AS --- */}
-    <section id="panel-avvikling" class="tab-panel" role="tabpanel">
+    <section id="panel-avvikling" class="tab-panel" role="tabpanel" aria-labelledby="tab-avvikling">
       <div class="countdown-box" id="creditor-box">
         <div>
           <p class="countdown-eyebrow">Kreditorvarsel (aksjeloven § 16-4 · 6 uker)</p>
@@ -136,18 +136,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Last ned ferdig utfylte A4-maler med selskapsnavn, org.nr., datoer og aksjonærliste for
             signering.
           </p>
-          <div class="field">
+          <label class="field">
             <span>Møtested</span>
             <input type="text" id="pdf-place" maxlength="120" placeholder="Oslo" />
-          </div>
-          <div class="field">
+          </label>
+          <label class="field">
             <span>Møteleder / styreleder</span>
             <input type="text" id="pdf-chair" maxlength="120" placeholder="Navn på styreleder" />
-          </div>
-          <div class="field">
+          </label>
+          <label class="field">
             <span>Medundertegner</span>
             <input type="text" id="pdf-cosigner" maxlength="120" placeholder="Navn på medundertegner" />
-          </div>
+          </label>
           <div class="actions">
             <button type="button" class="btn btn-ghost" id="pdf-styre-btn">
               Last ned styrevedtak (PDF)
@@ -162,7 +162,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </section>
 
     {/* --- Fane 2: Selvstendig årsoppgjør (SAF-T) --- */}
-    <section id="panel-selvstendig" class="tab-panel" role="tabpanel" hidden>
+    <section id="panel-selvstendig" class="tab-panel" role="tabpanel" aria-labelledby="tab-selvstendig" hidden>
       <section class="card">
         <div class="toolbar">
           <div>
@@ -174,13 +174,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
           <label class="field inline-field">
             <span>Regnskapsår</span>
-            <input type="number" id="sa-year" min="2020" max="2100" />
+            <input type="text" id="sa-year" inputmode="numeric" maxlength="4" />
           </label>
           <button type="button" class="btn btn-ghost" id="sa-refresh">Oppdater status</button>
         </div>
         <p class="status" id="sa-status" hidden></p>
         <div class="progress-wrap" id="sa-progress-wrap">
-          <div class="progress-track"><span id="sa-progress-bar"></span></div>
+          <div
+            class="progress-track"
+            id="sa-progress-track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-labelledby="sa-progress-text"
+          >
+            <span id="sa-progress-bar"></span>
+          </div>
           <p class="card-hint" id="sa-progress-text"></p>
         </div>
         <ol class="step-list" id="sa-steps"></ol>
@@ -188,7 +198,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </section>
 
     {/* --- Fane 3: Migrering og bytte --- */}
-    <section id="panel-migrering" class="tab-panel" role="tabpanel" hidden>
+    <section id="panel-migrering" class="tab-panel" role="tabpanel" aria-labelledby="tab-migrering" hidden>
+      <p class="card-hint" id="migrering-readonly-note" hidden>Du har lesetilgang for dette selskapet. Import av CSV/ZIP og endring av fakturanummerserie krever skrivetilgang.</p>
       <div class="split-grid">
         <section class="card">
           <h2 class="card-title">Importer produkter fra CSV</h2>
@@ -532,13 +543,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     upsertLiquidationCase,
   } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
+  import { el, selectTabPanel, setStatus, show, triggerBlobDownload } from '../lib/dom';
   import { formatInvoicePreview, modeBounds, validateSeriesInput } from '../lib/faktura-series';
-  import { companyFileSlug, companyOrgnrLabel, todayIso } from '../lib/format';
-  import { canInCompany, loadSession, redirectToLogin, safeNext } from '../lib/session';
+  import { companyFileSlug, companyOrgnrLabel, osloToday } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
+    clampProgressPercent,
     computeCreditorDeadlineIso,
+    createChecklistStepRow as createStepRow,
     describeCreditorCountdown,
+    parseStandaloneYearInput,
+    renderPlainResultLines as renderResultLines,
     standaloneStepLabel,
   } from '../lib/skatt_ekstra';
 
@@ -547,22 +563,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const root = el('#avvikling-rot');
 
   let company: Company;
+  let pdfInFlight = false;
+  const standaloneSeq = createRequestSequence();
 
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
 
   function errorMessage(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
-  }
-
-  function triggerDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // --- Fanebytte ---
@@ -573,20 +580,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     migrering: el('#panel-migrering'),
   };
 
-  function selectTab(name: string): void {
-    for (const tab of tabs) {
-      tab.setAttribute('aria-selected', tab.dataset.tab === name ? 'true' : 'false');
-    }
-    for (const [key, panel] of Object.entries(panels)) {
-      show(panel, key === name);
-    }
-  }
+  const selectTab = (name: string): void => selectTabPanel(tabs, panels, name);
 
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
       if (tab.dataset.tab) selectTab(tab.dataset.tab);
     });
+    tab.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const idx = tabs.indexOf(tab);
+      const next = tabs[(idx + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      if (!next) return;
+      next.focus();
+      if (next.dataset.tab) selectTab(next.dataset.tab);
+    });
   }
+
+  const MILESTONE_KEYS = [
+    'board_resolution_done',
+    'gm_resolution_done',
+    'final_mva_done',
+    'closing_done',
+    'forhaandsfastsetting_done',
+    'rf1086_likvidasjon_done',
+    'archive_exported_done',
+  ] as const;
 
   // --- Fane 1: Avvikling av AS ---
   async function loadLiquidation(): Promise<void> {
@@ -603,62 +622,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const list = el<HTMLOListElement>('#liq-steps');
     list.replaceChildren(
-      ...status.steps.map((step) => {
-        const li = document.createElement('li');
-        li.className = 'step-row';
-
-        const left = document.createElement('div');
-        left.className = 'step-body';
-        const title = document.createElement('p');
-        title.className = 'step-title';
-        title.textContent = `${step.order}. ${step.title}`;
-        const detail = document.createElement('p');
-        detail.className = 'step-detail';
-        detail.textContent = `${step.legal_ref} · ${step.detail}`;
-        left.append(title, detail);
-
-        const right = document.createElement('div');
-        right.className = 'step-meta';
-        const badge = document.createElement('span');
-        badge.className = step.done ? 'step-badge step-badge-done' : 'step-badge';
-        badge.textContent = step.done
-          ? step.auto_detected
-            ? 'Fullført (automatisk)'
-            : 'Fullført'
-          : 'Gjenstår';
-        right.append(badge);
-
-        if (step.action_url) {
-          const link = document.createElement('a');
-          link.href = safeNext(step.action_url);
-          link.className = 'btn btn-ghost btn-small';
-          link.textContent = 'Åpne';
-          right.append(link);
-        }
-
-        li.append(left, right);
-        return li;
-      }),
+      ...status.steps.map((step) =>
+        createStepRow({
+          title: `${step.order}. ${step.title}`,
+          detail: `${step.legal_ref} · ${step.detail}`,
+          badgeText: step.done
+            ? step.auto_detected
+              ? 'Fullført (automatisk)'
+              : 'Fullført'
+            : 'Gjenstår',
+          done: step.done,
+          actionHref: step.action_url,
+          actionLabel: 'Åpne',
+        }),
+      ),
     );
 
     const form = el<HTMLFormElement>('#liq-form');
     show(el('#liq-form-card'), mayWrite());
     el<HTMLInputElement>('#liq-decision-date').value =
-      status.dissolution_decision_date ?? todayIso();
+      status.dissolution_decision_date ?? osloToday();
     el<HTMLInputElement>('#liq-brreg-date').value = status.brreg_notice_filed_date ?? '';
     el<HTMLInputElement>('#liq-deletion-date').value = status.brreg_deletion_filed_date ?? '';
-    (form.elements.namedItem('board_resolution_done') as HTMLInputElement).checked =
-      status.board_resolution_done;
-    (form.elements.namedItem('gm_resolution_done') as HTMLInputElement).checked =
-      status.gm_resolution_done;
-    (form.elements.namedItem('final_mva_done') as HTMLInputElement).checked = status.final_mva_done;
-    (form.elements.namedItem('closing_done') as HTMLInputElement).checked = status.closing_done;
-    (form.elements.namedItem('forhaandsfastsetting_done') as HTMLInputElement).checked =
-      status.forhaandsfastsetting_done;
-    (form.elements.namedItem('rf1086_likvidasjon_done') as HTMLInputElement).checked =
-      status.rf1086_likvidasjon_done;
-    (form.elements.namedItem('archive_exported_done') as HTMLInputElement).checked =
-      status.archive_exported_done;
+    for (const key of MILESTONE_KEYS) {
+      (form.elements.namedItem(key) as HTMLInputElement).checked = status[key];
+    }
     (form.elements.namedItem('notes') as HTMLTextAreaElement).value = status.notes;
     updateDeadlineHint();
   }
@@ -675,40 +663,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#liq-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    const submitBtn = el<HTMLButtonElement>('#liq-submit');
+    if (!mayWrite() || submitBtn.disabled) return;
     const form = event.currentTarget as HTMLFormElement;
     const statusNode = el('#liq-form-status');
-    const submitBtn = el<HTMLButtonElement>('#liq-submit');
     setStatus(statusNode, '');
     const decisionDate = el<HTMLInputElement>('#liq-decision-date').value;
     if (!decisionDate) {
       setStatus(statusNode, 'Velg dato for oppløsningsvedtaket.');
       return;
     }
+    const milestones = Object.fromEntries(
+      MILESTONE_KEYS.map((key) => [key, (form.elements.namedItem(key) as HTMLInputElement).checked]),
+    ) as Record<(typeof MILESTONE_KEYS)[number], boolean>;
     submitBtn.disabled = true;
     try {
       await upsertLiquidationCase(company.id, {
         dissolution_decision_date: decisionDate,
         brreg_notice_filed_date: el<HTMLInputElement>('#liq-brreg-date').value || null,
-        board_resolution_done: (form.elements.namedItem('board_resolution_done') as HTMLInputElement)
-          .checked,
-        gm_resolution_done: (form.elements.namedItem('gm_resolution_done') as HTMLInputElement)
-          .checked,
-        final_mva_done: (form.elements.namedItem('final_mva_done') as HTMLInputElement).checked,
-        closing_done: (form.elements.namedItem('closing_done') as HTMLInputElement).checked,
-        forhaandsfastsetting_done: (
-          form.elements.namedItem('forhaandsfastsetting_done') as HTMLInputElement
-        ).checked,
-        rf1086_likvidasjon_done: (
-          form.elements.namedItem('rf1086_likvidasjon_done') as HTMLInputElement
-        ).checked,
-        archive_exported_done: (
-          form.elements.namedItem('archive_exported_done') as HTMLInputElement
-        ).checked,
+        ...milestones,
         brreg_deletion_filed_date: el<HTMLInputElement>('#liq-deletion-date').value || null,
         notes: (form.elements.namedItem('notes') as HTMLTextAreaElement).value,
       });
-      setStatus(statusNode, 'Avviklingssaken ble oppdatert.', 'ok');
-      await loadLiquidation();
+      await refreshAfterWrite(loadLiquidation, statusNode, 'Avviklingssaken ble oppdatert.');
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke lagre avviklingssaken.'));
     } finally {
@@ -717,8 +694,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   async function fetchProtocol(kind: 'styre' | 'generalforsamling'): Promise<void> {
+    if (company === undefined || pdfInFlight) return;
     const statusNode = el('#pdf-status');
+    const styreBtn = el<HTMLButtonElement>('#pdf-styre-btn');
+    const gfBtn = el<HTMLButtonElement>('#pdf-gf-btn');
     setStatus(statusNode, '');
+    pdfInFlight = true;
+    styreBtn.disabled = true;
+    gfBtn.disabled = true;
     try {
       const blob = await downloadLiquidationProtocolPdf(company.id, kind, {
         sted: el<HTMLInputElement>('#pdf-place').value.trim() || undefined,
@@ -726,9 +709,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         medundertegner: el<HTMLInputElement>('#pdf-cosigner').value.trim() || undefined,
       });
       const prefix = kind === 'styre' ? 'styrevedtak-opplosning' : 'generalforsamlingsprotokoll-opplosning';
-      triggerDownload(blob, `${prefix}-${companyFileSlug(company)}.pdf`);
+      triggerBlobDownload(blob, `${prefix}-${companyFileSlug(company)}.pdf`);
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke generere protokoll-PDF.'));
+    } finally {
+      pdfInFlight = false;
+      styreBtn.disabled = false;
+      gfBtn.disabled = false;
     }
   }
 
@@ -739,47 +726,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function loadStandaloneYearEnd(): Promise<void> {
     const statusNode = el('#sa-status');
     setStatus(statusNode, '');
-    const yearVal = Number(el<HTMLInputElement>('#sa-year').value) || new Date().getFullYear() - 1;
+    const parsedYear = parseStandaloneYearInput(
+      el<HTMLInputElement>('#sa-year').value,
+      new Date().getFullYear() - 1,
+    );
+    if (!parsedYear.ok) {
+      setStatus(statusNode, parsedYear.error);
+      return;
+    }
+    const ticket = standaloneSeq.next();
     try {
-      const data = await getStandaloneYearEndStatus(company.id, yearVal);
-      el('#sa-progress-bar').style.width = `${data.completion_percent}%`;
+      const data = await getStandaloneYearEndStatus(company.id, parsedYear.year);
+      if (!standaloneSeq.isCurrent(ticket)) return;
+      const pct = clampProgressPercent(data.completion_percent);
+      el('#sa-progress-bar').style.width = `${pct}%`;
+      el('#sa-progress-track').setAttribute('aria-valuenow', String(pct));
       el('#sa-progress-text').textContent =
-        `${data.completed_steps} av ${data.applicable_steps} gjeldende steg fullført (${data.completion_percent} %) · ${data.voucher_count} bokførte bilag for ${data.year}.`;
+        `${data.completed_steps} av ${data.applicable_steps} gjeldende steg fullført (${pct} %) · ${data.voucher_count} bokførte bilag for ${data.year}.`;
       el<HTMLOListElement>('#sa-steps').replaceChildren(
-        ...data.steps.map((step) => {
-          const li = document.createElement('li');
-          li.className = 'step-row';
-
-          const left = document.createElement('div');
-          left.className = 'step-body';
-          const title = document.createElement('p');
-          title.className = 'step-title';
-          title.textContent = `${step.order}. ${step.title}`;
-          const detail = document.createElement('p');
-          detail.className = 'step-detail';
-          detail.textContent = step.detail;
-          left.append(title, detail);
-
-          const right = document.createElement('div');
-          right.className = 'step-meta';
-          const badge = document.createElement('span');
-          badge.className = step.status === 'done' ? 'step-badge step-badge-done' : 'step-badge';
-          badge.textContent = standaloneStepLabel(step.status);
-          right.append(badge);
-
-          if (step.status !== 'not_applicable') {
-            const link = document.createElement('a');
-            link.href = safeNext(step.action_url);
-            link.className = 'btn btn-ghost btn-small';
-            link.textContent = 'Gå til steg';
-            right.append(link);
-          }
-
-          li.append(left, right);
-          return li;
-        }),
+        ...data.steps.map((step) =>
+          createStepRow({
+            title: `${step.order}. ${step.title}`,
+            detail: step.detail,
+            badgeText: standaloneStepLabel(step.status),
+            done: step.status === 'done',
+            actionHref: step.status !== 'not_applicable' ? step.action_url : null,
+            actionLabel: 'Gå til steg',
+          }),
+        ),
       );
     } catch (err) {
+      if (!standaloneSeq.isCurrent(ticket)) return;
       setStatus(statusNode, errorMessage(err, 'Kunne ikke hente status for selvstendig årsoppgjør.'));
     }
   }
@@ -787,95 +764,72 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#sa-refresh').addEventListener('click', () => void loadStandaloneYearEnd());
 
   // --- Fane 3: Migrering og bytte ---
-  async function runProductsCsv(dryRun: boolean): Promise<void> {
-    const file = el<HTMLInputElement>('#csv-prod-file').files?.[0];
-    const statusNode = el('#csv-prod-status');
-    const resultBox = el('#csv-prod-result');
+  async function runCsvImport(
+    kind: 'prod' | 'party',
+    dryRun: boolean,
+  ): Promise<void> {
+    const b1 = el<HTMLButtonElement>(`#csv-${kind}-preview`);
+    const b2 = el<HTMLButtonElement>(`#csv-${kind}-submit`);
+    if (!mayWrite() || b1.disabled || b2.disabled) return;
+    const file = el<HTMLInputElement>(`#csv-${kind}-file`).files?.[0];
+    const statusNode = el(`#csv-${kind}-status`);
+    const resultBox = el(`#csv-${kind}-result`);
     setStatus(statusNode, '');
     if (!file) {
-      setStatus(statusNode, 'Velg en produkt-CSV først.');
+      setStatus(
+        statusNode,
+        kind === 'prod'
+          ? 'Velg en produkt-CSV først.'
+          : 'Velg en CSV-fil med kunder eller leverandører først.',
+      );
       return;
     }
-    const b1 = el<HTMLButtonElement>('#csv-prod-preview');
-    const b2 = el<HTMLButtonElement>('#csv-prod-submit');
     b1.disabled = true;
     b2.disabled = true;
     try {
-      const res = await importProductsCsv(company.id, file, dryRun);
+      const res =
+        kind === 'prod'
+          ? await importProductsCsv(company.id, file, dryRun)
+          : await importPartiesCsv(company.id, file, {
+              defaultType: el<HTMLSelectElement>('#csv-party-type').value as 'kunde' | 'leverandor',
+              dryRun,
+            });
       setStatus(
         statusNode,
         dryRun
           ? `Forhåndsvisning: ${res.valid_rows} gyldige, ${res.skipped_count} duplikater, ${res.error_count} feil.`
-          : `Opprettet ${res.created_count} produkter (${res.skipped_count} duplikater, ${res.error_count} feil).`,
+          : kind === 'prod'
+            ? `Opprettet ${res.created_count} produkter (${res.skipped_count} duplikater, ${res.error_count} feil).`
+            : `Opprettet ${res.created_count} parter (${res.skipped_count} duplikater, ${res.error_count} feil).`,
         res.error_count === 0 ? 'ok' : 'error',
       );
-      const ul = document.createElement('ul');
-      ul.className = 'result-list';
-      for (const r of res.rows.slice(0, 20)) {
-        const li = document.createElement('li');
-        li.textContent = `Rad ${r.row_number}: ${r.identifier} ${r.name} – ${r.message}`;
-        ul.append(li);
-      }
-      resultBox.replaceChildren(ul);
-      show(resultBox, res.rows.length > 0);
+      renderResultLines(
+        resultBox,
+        res.rows.slice(0, 20).map((r) => `Rad ${r.row_number}: ${r.identifier} ${r.name} – ${r.message}`),
+      );
     } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke importere produkt-CSV.'));
+      setStatus(
+        statusNode,
+        errorMessage(
+          err,
+          kind === 'prod' ? 'Kunne ikke importere produkt-CSV.' : 'Kunne ikke importere parter-CSV.',
+        ),
+      );
     } finally {
       b1.disabled = false;
       b2.disabled = false;
     }
   }
 
-  el('#csv-prod-preview').addEventListener('click', () => void runProductsCsv(true));
+  el('#csv-prod-preview').addEventListener('click', () => void runCsvImport('prod', true));
   el<HTMLFormElement>('#csv-prod-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    void runProductsCsv(false);
+    void runCsvImport('prod', false);
   });
-
-  async function runPartiesCsv(dryRun: boolean): Promise<void> {
-    const file = el<HTMLInputElement>('#csv-party-file').files?.[0];
-    const statusNode = el('#csv-party-status');
-    const resultBox = el('#csv-party-result');
-    setStatus(statusNode, '');
-    if (!file) {
-      setStatus(statusNode, 'Velg en CSV-fil med kunder eller leverandører først.');
-      return;
-    }
-    const b1 = el<HTMLButtonElement>('#csv-party-preview');
-    const b2 = el<HTMLButtonElement>('#csv-party-submit');
-    b1.disabled = true;
-    b2.disabled = true;
-    try {
-      const defaultType = el<HTMLSelectElement>('#csv-party-type').value as 'kunde' | 'leverandor';
-      const res = await importPartiesCsv(company.id, file, { defaultType, dryRun });
-      setStatus(
-        statusNode,
-        dryRun
-          ? `Forhåndsvisning: ${res.valid_rows} gyldige, ${res.skipped_count} duplikater, ${res.error_count} feil.`
-          : `Opprettet ${res.created_count} parter (${res.skipped_count} duplikater, ${res.error_count} feil).`,
-        res.error_count === 0 ? 'ok' : 'error',
-      );
-      const ul = document.createElement('ul');
-      ul.className = 'result-list';
-      for (const r of res.rows.slice(0, 20)) {
-        const li = document.createElement('li');
-        li.textContent = `Rad ${r.row_number}: ${r.identifier} ${r.name} – ${r.message}`;
-        ul.append(li);
-      }
-      resultBox.replaceChildren(ul);
-      show(resultBox, res.rows.length > 0);
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke importere parter-CSV.'));
-    } finally {
-      b1.disabled = false;
-      b2.disabled = false;
-    }
-  }
-
-  el('#csv-party-preview').addEventListener('click', () => void runPartiesCsv(true));
+  el('#csv-party-preview').addEventListener('click', () => void runCsvImport('party', true));
   el<HTMLFormElement>('#csv-party-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    void runPartiesCsv(false);
+    void runCsvImport('party', false);
   });
 
   let invSeries: InvoiceNumberSeries | null = null;
@@ -922,8 +876,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#inv-start-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const statusNode = el('#inv-start-status');
     const btn = el<HTMLButtonElement>('#inv-start-submit');
+    if (!mayWrite() || btn.disabled) return;
+    const statusNode = el('#inv-start-status');
     setStatus(statusNode, '');
     const fmt = el<HTMLSelectElement>('#inv-format-select').value as InvoiceNumberFormat;
     const year = invSeries?.current_year ?? new Date().getFullYear();
@@ -962,6 +917,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   async function runBilagZip(dryRun: boolean): Promise<void> {
+    const b1 = el<HTMLButtonElement>('#zip-preview');
+    const b2 = el<HTMLButtonElement>('#zip-submit');
+    if (!mayWrite() || b1.disabled || b2.disabled) return;
     const file = el<HTMLInputElement>('#zip-file').files?.[0];
     const statusNode = el('#zip-status');
     const resultBox = el('#zip-result');
@@ -970,8 +928,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(statusNode, 'Velg en ZIP-fil først.');
       return;
     }
-    const b1 = el<HTMLButtonElement>('#zip-preview');
-    const b2 = el<HTMLButtonElement>('#zip-submit');
     b1.disabled = true;
     b2.disabled = true;
     try {
@@ -984,15 +940,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : `Ferdig: ${res.matched_count} vedlagt bilag, ${res.archived_unmatched_count} lagret i bilagsarkiv, ${res.skipped_count} hoppet over.`,
         'ok',
       );
-      const ul = document.createElement('ul');
-      ul.className = 'result-list';
-      for (const item of res.items.slice(0, 25)) {
-        const li = document.createElement('li');
-        li.textContent = `${item.path} – ${item.message}`;
-        ul.append(li);
-      }
-      resultBox.replaceChildren(ul);
-      show(resultBox, res.items.length > 0);
+      renderResultLines(
+        resultBox,
+        res.items.slice(0, 25).map((item) => `${item.path} – ${item.message}`),
+      );
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke lese bilags-ZIP.'));
     } finally {
@@ -1006,6 +957,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ev.preventDefault();
     void runBilagZip(false);
   });
+
+  // Keep the four inline migration forms compactly gated in init()
+  const MIGRATION_FORMS = ['#csv-prod-form', '#csv-party-form', '#inv-start-form', '#zip-form'] as const;
 
   async function init(): Promise<void> {
     const session = await loadSession();
@@ -1022,6 +976,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       company = found;
+      const writable = mayWrite();
+      show(el('#migrering-readonly-note'), !writable);
+      for (const id of MIGRATION_FORMS) show(el(id), writable);
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       el<HTMLInputElement>('#sa-year').value = String(new Date().getFullYear());
       await Promise.all([loadLiquidation(), loadStandaloneYearEnd(), loadInvSeries()]);

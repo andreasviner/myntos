@@ -37,13 +37,13 @@ export function decodeHtml(raw) {
   return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity) => {
     if (entity.startsWith('#x') || entity.startsWith('#X')) {
       const cp = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
     }
     if (entity.startsWith('#')) {
       const cp = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
     }
-    return NAMED_ENTITIES[entity] ?? full;
+    return Object.hasOwn(NAMED_ENTITIES, entity) ? NAMED_ENTITIES[entity] : full;
   });
 }
 

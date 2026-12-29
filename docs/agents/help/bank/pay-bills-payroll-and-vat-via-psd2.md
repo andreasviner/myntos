@@ -40,7 +40,7 @@ payment, Myntos matches it automatically by `EndToEndId` for 1-click booking.
   configured per-transaction fees with a direct «Gå til gebyravtale» link to
   `/organisasjon/#bankgebyr`. Executed payments cost **2.50 kr** per domestic
   payment, **5.00 kr** per domestic salary transaction, and **0 kr** for
-  international payments (excl. VAT, configured via `.env`), accruing across
+  international payments (excl. VAT), accruing across
   months and invoiced monthly only once accrued fees reach **100 kr excl. VAT**.
   Cancelled, rejected, or unexecuted payments cost 0 kr.
 - Full PSD2 payment initiation (PIS) enabled on the company (not read-only AIS)

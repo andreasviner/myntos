@@ -52,6 +52,7 @@ from myntos.domain.mva import etterfakturering as etter_domain
 from myntos.domain.mva import registration as reg_domain
 from myntos.domain.mva import registration_diagnostics as reg_diag
 from myntos.domain.mva import tilbakegaaende as retro_domain
+from myntos.domain.mva.errors import InvalidPeriodError
 
 router = APIRouter(tags=["mva"])
 
@@ -460,6 +461,8 @@ async def get_mva_registration_overview(
     as decimal strings. Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if dato is not None and not 2000 <= dato.year <= 2100:
+        raise InvalidPeriodError(f"året {dato.year} er utenfor gyldig område (2000-2100)")
     unit = await _snapshot_unit(db, context.company)
     overview = await reg_domain.get_registration_overview(
         db, company=context.company, as_of=dato, register_unit=unit
@@ -592,7 +595,7 @@ async def preview_etterfakturering(
     automatically on account 1500 (so only the unpaid VAT remains open), and
     all compliance findings before anything is posted. Lines originally booked
     to exempt account 3200-3299 automatically default to code ``6`` (0 % exempt);
-    pass ``line_tax_codes`` (accepting ``3``, ``31``, ``33``, ``32``, ``5``,
+    pass ``line_tax_codes`` (accepting ``3``, ``31``, ``33``, ``5``,
     ``52``, ``6``) to override individual lines on mixed invoices.
 
     Call this before ``POST …/mva/registrering/etterfakturer`` and show the

@@ -174,9 +174,14 @@ export function contractStatusMeta(status: string): { label: string; tone: Statu
   }
 }
 
+function divRoundHalfUpBigInt(numerator: bigint, denominator: bigint): bigint {
+  return (numerator + denominator / 2n) / denominator;
+}
+
 /**
  * Estimate monthly taxable company-car benefit (firmabil) for live form preview.
- * Mirrors backend `myntos.domain.lonn.benefits.compute_firmabil_monthly_value`:
+ * Mirrors backend `myntos.domain.lonn.benefits.compute_firmabil_monthly_value`
+ * using exact BigInt øre arithmetic (zero IEEE-754 float drift):
  * - `incomeYear <= 2026`: 30 % up to 370 300 kr (2026; 362 300 kr in 2025) +
  *   20 % above, with 75 % basis when car is older than 3 years on Jan 1.
  * - `incomeYear >= 2027`: flat 20 % of list price (75 %-reduced only on this
@@ -192,28 +197,38 @@ export function estimateFirmabilMonthly(
   carFuelType?: CarFuelType | null,
 ): string | null {
   if (!Number.isFinite(listPriceNok) || listPriceNok <= 0) return null;
+  const scaledPriceOre = Math.round(listPriceNok * 100);
+  if (!Number.isSafeInteger(scaledPriceOre) || scaledPriceOre <= 0) return null;
+  const priceOre = BigInt(scaledPriceOre);
+
   const isOlderThan3Years =
     typeof firstRegYear === 'number' &&
     Number.isFinite(firstRegYear) &&
     incomeYear - firstRegYear > 3;
-  const basis = isOlderThan3Years
-    ? Math.round(listPriceNok * 0.75 * 100) / 100
-    : Math.round(listPriceNok * 100) / 100;
+  // Exact 75 % reduction with ROUND_HALF_UP to integer øre.
+  const basisOre = isOlderThan3Years ? divRoundHalfUpBigInt(priceOre * 3n, 4n) : priceOre;
+
+  let annualOre: bigint;
   if (incomeYear >= 2027) {
     if (!carFuelType || !(carFuelType in FIRMABIL_2027_DRIVETRAIN_SURCHARGES)) {
       return null;
     }
-    const surcharge = FIRMABIL_2027_DRIVETRAIN_SURCHARGES[carFuelType];
-    const annual = Math.round((basis * FIRMABIL_2027_LIST_PRICE_RATE + surcharge) * 100) / 100;
-    const monthly = Math.round((annual / 12) * 100) / 100;
-    return monthly.toFixed(2);
+    const surchargeOre = BigInt(FIRMABIL_2027_DRIVETRAIN_SURCHARGES[carFuelType]) * 100n;
+    // 20 % = 1/5 of basisOre + fixed annual drivetrain surcharge.
+    annualOre = divRoundHalfUpBigInt(basisOre, 5n) + surchargeOre;
+  } else {
+    const bracketOre =
+      BigInt(incomeYear <= 2025 ? FIRMABIL_BRACKET_2025 : FIRMABIL_BRACKET_2026) * 100n;
+    const lowOre = basisOre < bracketOre ? basisOre : bracketOre;
+    const highOre = basisOre > bracketOre ? basisOre - bracketOre : 0n;
+    // 30 % of lowOre + 20 % of highOre = (3 * lowOre + 2 * highOre) / 10.
+    annualOre = divRoundHalfUpBigInt(lowOre * 3n + highOre * 2n, 10n);
   }
-  const bracket = incomeYear <= 2025 ? FIRMABIL_BRACKET_2025 : FIRMABIL_BRACKET_2026;
-  const low = Math.min(basis, bracket);
-  const high = Math.max(0, basis - bracket);
-  const annual = Math.round((low * 0.3 + high * 0.2) * 100) / 100;
-  const monthly = Math.round((annual / 12) * 100) / 100;
-  return monthly.toFixed(2);
+
+  const monthlyOre = divRoundHalfUpBigInt(annualOre, 12n);
+  const whole = monthlyOre / 100n;
+  const cents = (monthlyOre % 100n).toString().padStart(2, '0');
+  return `${whole.toString()}.${cents}`;
 }
 
 /** Classify a certificate's expiry date relative to `todayIso` (YYYY-MM-DD). */

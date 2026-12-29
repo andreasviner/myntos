@@ -10,7 +10,7 @@
 
 import { getProviders, providerStartUrl, type ProviderIntent } from './api';
 import { maybe, setStatus } from './dom';
-import { isEnglish, t } from './i18n';
+import { isEnglish, LANG_EVENT, t } from './i18n';
 
 /** Messages for the markers a failed callback redirects back with. */
 export const CALLBACK_ERRORS: Record<string, string> = {
@@ -71,6 +71,8 @@ export const CALLBACK_ERRORS: Record<string, string> = {
   // button on /konto/, which asks for the password first.
   bytte_ikke_bekreftet:
     'Bytte til BankID må startes fra «Din konto», der du bekrefter det med passordet ditt.',
+  email_already_registered:
+    'Det finnes allerede en Myntos-konto med denne e-postadressen. Prøv å logge inn på nytt.',
 };
 
 export const CALLBACK_ERRORS_EN: Record<string, string> = {
@@ -100,6 +102,8 @@ export const CALLBACK_ERRORS_EN: Record<string, string> = {
     'The account with this email address signs in with BankID. Sign in with BankID instead.',
   bytte_ikke_bekreftet:
     'Switching to BankID must be started from "Your account", where you confirm with your password.',
+  email_already_registered:
+    'A Myntos account already exists with this email address. Please try signing in again.',
 };
 
 function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
@@ -133,6 +137,19 @@ function markFor(code: string): SVGElement | null {
  * uses it to say, next to BankID, that an account made with it signs in only
  * with BankID: a consequence somebody should read before pressing, not after.
  */
+export function formatProviderLabel(rawTemplate: string, providerLabel: string): string {
+  const template = isEnglish()
+    ? rawTemplate === 'Logg inn med %s'
+      ? 'Sign in with %s'
+      : rawTemplate === 'Registrer med %s'
+        ? 'Sign up with %s'
+        : rawTemplate === 'Fortsett med %s'
+          ? 'Continue with %s'
+          : rawTemplate
+    : rawTemplate;
+  return template.replace('%s', providerLabel);
+}
+
 export async function renderProviderButtons(
   redirectTo: string,
   intent: ProviderIntent = 'login',
@@ -145,15 +162,6 @@ export async function renderProviderButtons(
 
   const rawTemplate = block.dataset.labelTemplate ?? 'Fortsett med %s';
   const compactMobile = block.dataset.compactMobile === 'true';
-  const template = isEnglish()
-    ? rawTemplate === 'Logg inn med %s'
-      ? 'Sign in with %s'
-      : rawTemplate === 'Registrer med %s'
-        ? 'Sign up with %s'
-        : rawTemplate === 'Fortsett med %s'
-          ? 'Continue with %s'
-          : rawTemplate
-    : rawTemplate;
 
   let providers;
   try {
@@ -172,6 +180,7 @@ export async function renderProviderButtons(
   }
   if (providers.length === 0) return;
 
+  const syncLabels: Array<{ target: Text | HTMLElement; label: string }> = [];
   list.replaceChildren();
   let compactCount = 0;
   for (const provider of providers) {
@@ -185,11 +194,13 @@ export async function renderProviderButtons(
     link.href = providerStartUrl(provider.code, redirectTo, intent);
     if (mark !== null) link.append(mark);
     // textContent, never innerHTML: the label comes from the API.
-    const fullText = template.replace('%s', provider.label);
+    const fullText = formatProviderLabel(rawTemplate, provider.label);
     if (useCompact) {
       const fullSpan = document.createElement('span');
       fullSpan.className = 'provider-label-full';
+      fullSpan.setAttribute('data-no-translate', '');
       fullSpan.textContent = fullText;
+      syncLabels.push({ target: fullSpan, label: provider.label });
       const shortSpan = document.createElement('span');
       shortSpan.className = 'provider-label-short';
       shortSpan.setAttribute('aria-hidden', 'true');
@@ -197,10 +208,14 @@ export async function renderProviderButtons(
       shortSpan.textContent = provider.label;
       link.append(fullSpan, shortSpan);
     } else {
-      link.append(document.createTextNode(fullText));
+      const labelSpan = document.createElement('span');
+      labelSpan.setAttribute('data-no-translate', '');
+      labelSpan.textContent = fullText;
+      syncLabels.push({ target: labelSpan, label: provider.label });
+      link.append(labelSpan);
     }
     list.append(link);
-    const hint = hints[provider.code];
+    const hint = ownLookup(hints, provider.code);
     if (hint !== undefined) {
       const line = document.createElement('p');
       line.className = 'provider-hint';
@@ -213,5 +228,10 @@ export async function renderProviderButtons(
   } else {
     delete list.dataset.compactCount;
   }
+  document.addEventListener(LANG_EVENT, () => {
+    for (const item of syncLabels) {
+      item.target.textContent = formatProviderLabel(rawTemplate, item.label);
+    }
+  });
   block.hidden = false;
 }

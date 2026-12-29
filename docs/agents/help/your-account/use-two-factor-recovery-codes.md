@@ -6,7 +6,7 @@ pages: /konto/ /logg-inn/
 
 # Use and regenerate two-factor authentication (2FA) recovery codes
 
-When you enable «Tofaktorautentisering (2FA)» on «Min konto» (`/konto/`),
+When you enable «Tofaktorautentisering (2FA)» on «Din konto» (`/konto/`),
 Myntos gives you a set of one-time recovery codes (`gjenopprettingskoder`) so
 you can still sign in if you lose your phone or switch to a new authenticator
 app. Each recovery code works once and is shown only when generated.
@@ -21,9 +21,10 @@ app. Each recovery code works once and is shown only when generated.
 
 ## Before they start
 
-- Open «Min konto» (`https://myntos.no/konto/`) and scroll to
+- Open «Din konto» (`https://myntos.no/konto/`) and scroll to
   «Tofaktorautentisering (2FA)».
-- Regenerating codes requires your current Myntos password.
+- Regenerating codes requires your current Myntos password and a valid 6-digit
+  app code or unused recovery code.
 - Store your recovery codes somewhere safe outside your phone (for example a
   password manager or printed copy in a locked drawer).
 
@@ -44,9 +45,11 @@ app. Each recovery code works once and is shown only when generated.
    section. It shows how many unused codes (`ubrukte gjenopprettingskoder`) you
    have left.
 2. Press «Lag nye gjenopprettingskoder».
-3. Enter «Passordet ditt» and press «Lag nye koder».
-4. Myntos generates a fresh set and immediately invalidates all previous codes
-   («Nye gjenopprettingskoder er laget. De gamle virker ikke lenger.»).
+3. Enter «Passordet ditt» and a valid code in «Engangskode fra appen eller
+   gjenopprettingskode», then press «Lag nye koder».
+4. Myntos generates a fresh set, signs out all other sessions, and immediately
+   invalidates all previous codes («Nye gjenopprettingskoder er laget. De gamle
+   virker ikke lenger.»).
 5. Press «Kopier kodene» or «Last ned som tekstfil», then press «Jeg har lagret
    kodene».
 
@@ -63,7 +66,7 @@ app. Each recovery code works once and is shown only when generated.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | Old recovery code is rejected during login | That code was already used once, or you generated a new set with «Lag nye gjenopprettingskoder» | Try a different unused code from your latest saved file |
-| Lost both authenticator app and all recovery codes | Without either factor, 2FA cannot be bypassed automatically from the login form | Sign in via BankID if linked, or contact Myntos support to verify identity and reset access |
+| Lost both authenticator app and all recovery codes | Without either factor, 2FA cannot be bypassed from the password login form (and BankID cannot be linked alongside password/2FA) | If you previously registered a passkey, you can still sign in with it; otherwise contact `kontakt@myntos.no` to verify your identity and reset 2FA (disabling or rotating 2FA on `/konto/` requires an app or recovery code) |
 
 ## Good to know
 

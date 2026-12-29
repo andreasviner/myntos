@@ -41,6 +41,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank.errors import (
     BankStatementError,
     OpenBankingRateLimitedError,
@@ -65,32 +66,15 @@ from myntos.integrations.ztl_service import (
 )
 from myntos.integrations.ztl_service._sync_schedule import (
     _current_day_slot_utc,
-    _default_auto_sync_slots,
     _min_auto_sync_gap,
-    _next_slot_utc,
     _next_sweep_sleep_seconds,
     _resolve_auto_sync_slots,
-    _slot_dt_utc,
     clear_ais_failure_backoff,
     is_ais_in_failure_backoff,
     record_ais_failure,
     reset_ais_failure_backoff,
 )
-from myntos.integrations.ztl_sync_cli import (
-    _cmd_check,
-    _cmd_deliveries,
-    _cmd_off,
-    _cmd_on,
-    _cmd_retry,
-    _cmd_rotate_secret,
-    _cmd_status,
-    _cmd_sweep,
-    _cmd_test,
-    _resolve_bearer_from_env,
-    _select_subscription,
-    _write_secret_file,
-    main,
-)
+from myntos.integrations.ztl_sync_cli import main
 from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
@@ -168,31 +152,21 @@ async def _sweep_onboardings(
                     continue
                 if ob.status in FINAL_ONBOARDING_STATUSES:
                     continue
-                old_state = (ob.status, ob.signing_status, ob.international_payments_status)
-                st = await client.get_onboarding_status(ob.external_onboarding_id)
-                ob.status = st.status
-                ob.signing_status = st.signing_status
-                ob.signers_json = [
-                    {
-                        "name": s.name,
-                        "status": s.status,
-                        "signing_url": s.signing_url,
-                        "signed_time": s.signed_time,
-                    }
-                    for s in st.signers
-                ]
-                ob.last_ztl_request_id = st.ztl_request_id or ob.last_ztl_request_id
-                ob.last_checked_at = ref_now
-                ob.updated_at = ref_now
+                ext_onboarding_id = ob.external_onboarding_id
+                country_code = ob.country_code
+                organization_number = ob.organization_number
 
-                if ob.status == "Accepted":
+                # Release DB before slow ZTL HTTP calls, then re-lock FOR UPDATE
+                # so concurrent cancel/webhook transitions are never overwritten.
+                await release_db_before_io(db)
+                st = await client.get_onboarding_status(ext_onboarding_id)
+                intl_status: str | None = None
+                if st.status == "Accepted":
                     try:
                         intl_status, _ = await client.get_international_payments_status(
-                            country_code=ob.country_code,
-                            organization_number=ob.organization_number,
+                            country_code=country_code,
+                            organization_number=organization_number,
                         )
-                        if intl_status:
-                            ob.international_payments_status = intl_status
                     except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError):
                         logger.debug(
                             "ZTL international payments status unavailable during sweep "
@@ -201,8 +175,46 @@ async def _sweep_onboardings(
                             ob_id,
                         )
 
+                locked_ob = await db.scalar(
+                    select(BankOnboarding)
+                    .where(
+                        BankOnboarding.id == ob_id,
+                        BankOnboarding.company_id == company_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if locked_ob is None or locked_ob.status in FINAL_ONBOARDING_STATUSES:
+                    await db.rollback()
+                    continue
+                old_state = (
+                    locked_ob.status,
+                    locked_ob.signing_status,
+                    locked_ob.international_payments_status,
+                )
+                locked_ob.status = st.status
+                locked_ob.signing_status = st.signing_status
+                locked_ob.signers_json = [
+                    {
+                        "name": s.name,
+                        "status": s.status,
+                        "signing_url": s.signing_url,
+                        "signed_time": s.signed_time,
+                    }
+                    for s in st.signers
+                ]
+                locked_ob.last_ztl_request_id = st.ztl_request_id or locked_ob.last_ztl_request_id
+                locked_ob.last_checked_at = ref_now
+                locked_ob.updated_at = ref_now
+                if intl_status:
+                    locked_ob.international_payments_status = intl_status
+
                 await db.commit()
-                if (ob.status, ob.signing_status, ob.international_payments_status) != old_state:
+                if (
+                    locked_ob.status,
+                    locked_ob.signing_status,
+                    locked_ob.international_payments_status,
+                ) != old_state:
                     updated += 1
             except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError) as exc:
                 await db.rollback()
@@ -375,7 +387,7 @@ async def _sweep_consents(
                         BankConsent.company_id == company.id,
                     )
                 )
-                if consent is None:
+                if consent is None or consent.status == BankConsentStatus.TILBAKEKALT.value:
                     continue
                 initial_status = consent.status
                 was_granted = open_banking.consent_was_granted(consent)
@@ -397,23 +409,69 @@ async def _sweep_consents(
                             if consent.status != prev_status:
                                 changed = True
                     elif consent.expires_at is not None and as_utc(consent.expires_at) <= ref_now:
-                        consent.status = BankConsentStatus.UTLOPT.value
-                        changed = True
+                        locked = await db.scalar(
+                            select(BankConsent)
+                            .where(
+                                BankConsent.id == consent_id,
+                                BankConsent.company_id == company.id,
+                            )
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                        if locked is None or locked.status == BankConsentStatus.TILBAKEKALT.value:
+                            await db.rollback()
+                            continue
+                        consent = locked
+                        if (
+                            consent.status == BankConsentStatus.VENTER.value
+                            and consent.expires_at is not None
+                            and as_utc(consent.expires_at) <= ref_now
+                        ):
+                            consent.status = BankConsentStatus.UTLOPT.value
+                            changed = True
 
                 if consent.status in ACTIVE_CONSENT_STATUSES:
                     health = open_banking.evaluate_consent_health(consent, now=ref_now)
-                    if health.effective_status == BankConsentStatus.UTLOPT.value:
-                        if consent.granted_at is None:
-                            consent.granted_at = consent.created_at
-                        consent.status = BankConsentStatus.UTLOPT.value
-                        changed = True
-                    elif health.effective_status == BankConsentStatus.UTLOP_SNART.value:
+                    needs_status_write = (
+                        health.effective_status == BankConsentStatus.UTLOPT.value
+                        or (
+                            health.effective_status == BankConsentStatus.UTLOP_SNART.value
+                            and consent.status != BankConsentStatus.UTLOP_SNART.value
+                        )
+                    )
+                    if (
+                        health.effective_status == BankConsentStatus.UTLOP_SNART.value
+                        and not needs_status_write
+                    ):
                         consents_expiring_soon += 1
-                        if consent.status != BankConsentStatus.UTLOP_SNART.value:
-                            consent.status = BankConsentStatus.UTLOP_SNART.value
-                            changed = True
+                    elif needs_status_write:
+                        locked = await db.scalar(
+                            select(BankConsent)
+                            .where(
+                                BankConsent.id == consent_id,
+                                BankConsent.company_id == company.id,
+                            )
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                        if locked is None or locked.status == BankConsentStatus.TILBAKEKALT.value:
+                            await db.rollback()
+                            continue
+                        consent = locked
+                        if consent.status in ACTIVE_CONSENT_STATUSES:
+                            health = open_banking.evaluate_consent_health(consent, now=ref_now)
+                            if health.effective_status == BankConsentStatus.UTLOPT.value:
+                                if consent.granted_at is None:
+                                    consent.granted_at = consent.created_at
+                                consent.status = BankConsentStatus.UTLOPT.value
+                                changed = True
+                            elif health.effective_status == BankConsentStatus.UTLOP_SNART.value:
+                                consents_expiring_soon += 1
+                                if consent.status != BankConsentStatus.UTLOP_SNART.value:
+                                    consent.status = BankConsentStatus.UTLOP_SNART.value
+                                    changed = True
 
-                if changed:
+                if changed and consent.status != BankConsentStatus.TILBAKEKALT.value:
                     # Only emit ``bank.samtykke_utloper`` for consents that were
                     # actually granted; an abandoned ``venter`` BankID attempt
                     # timing out to ``EXPIRED`` is not a lost bank connection.
@@ -599,8 +657,6 @@ async def _sweep_ais_accounts(
                     )
                     if matched_ba is None:
                         continue
-                    acct.company_bank_account_id = matched_ba.id
-                    acct.company_bank_account = matched_ba
 
                 plan_access = await ztl_service.evaluate_plan_access(
                     db, company=company, now=ref_now
@@ -925,25 +981,10 @@ async def sweep_regularly(
 
 __all__ = [
     "ZtlSweepSummary",
-    "_cmd_check",
-    "_cmd_deliveries",
-    "_cmd_off",
-    "_cmd_on",
-    "_cmd_retry",
-    "_cmd_rotate_secret",
-    "_cmd_status",
-    "_cmd_sweep",
-    "_cmd_test",
     "_current_day_slot_utc",
-    "_default_auto_sync_slots",
     "_min_auto_sync_gap",
-    "_next_slot_utc",
     "_next_sweep_sleep_seconds",
     "_resolve_auto_sync_slots",
-    "_resolve_bearer_from_env",
-    "_select_subscription",
-    "_slot_dt_utc",
-    "_write_secret_file",
     "clear_ais_failure_backoff",
     "is_ais_in_failure_backoff",
     "main",

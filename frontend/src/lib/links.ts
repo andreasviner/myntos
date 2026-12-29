@@ -11,6 +11,9 @@
  * wrong half of the URL fails silently, with every link "invalid".
  */
 
+import { el, setStatus, show } from './dom';
+import { t } from './i18n';
+
 /** The `token` in a `#token=…` fragment, or null when there is none. */
 export function tokenFromFragment(hash: string): string | null {
   const fragment = hash.startsWith('#') ? hash.slice(1) : hash;
@@ -33,8 +36,20 @@ export function forgetFragment(): void {
   }
 }
 
+/** Switch an email-token auth page into its expired/invalid-link state. */
+export function showDeadTokenLink(form: HTMLElement, status: HTMLElement): void {
+  forgetFragment();
+  el('#head-title').textContent = t('Lenken virker ikke lenger', 'This link no longer works');
+  show(el('#head-lead'), false);
+  show(el('#head-mascot'), false);
+  show(form, false);
+  setStatus(status, '');
+  show(el('#dead'), true);
+}
+
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 const ENCODED_SLASH_PREFIX_RE = /^\/(?:%2f|%5c)/i;
+const ENCODED_UNSAFE_PATH_RE = /(?:%5c|%0[0-9a-f]|%1[0-9a-f]|%7f)/i;
 // Fallback origin when running without `window.location.origin` (e.g. Vitest).
 const FALLBACK_RELATIVE_ORIGIN = 'https://myntos.invalid';
 
@@ -103,7 +118,8 @@ export function safeInternalPath(raw: unknown): string | null {
     !parsed.pathname.startsWith('/') ||
     parsed.pathname.startsWith('//') ||
     parsed.pathname.includes('\\') ||
-    ENCODED_SLASH_PREFIX_RE.test(parsed.pathname)
+    ENCODED_SLASH_PREFIX_RE.test(parsed.pathname) ||
+    ENCODED_UNSAFE_PATH_RE.test(parsed.pathname)
   ) {
     return null;
   }

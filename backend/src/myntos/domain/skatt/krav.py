@@ -419,13 +419,14 @@ async def fetch_for_company(
             til_dato=end,
         )
 
+    external_ref = sysuser.external_ref
     # The lookup is up to four requests to two hosts. No connection waits for them.
     await release_db_before_io(db)
     try:
         token = await get_token_provider().get_access_token(
             [ske_krav.SCOPE],
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=external_ref,
         )
         snapshot = await ske_krav.fetch_krav_og_betalinger(
             token,

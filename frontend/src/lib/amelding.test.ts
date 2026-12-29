@@ -48,12 +48,13 @@ describe('A-melding helpers', () => {
     expect(defaultElsewhereFiledDate(2026, 4, '2026-04-10')).toBe('2026-04-10');
   });
 
-  it('detects 1 øre discrepancies accurately', () => {
+  it('detects 1 øre discrepancies accurately using exact BigInt øre arithmetic', () => {
     expect(hasDiscrepancy('0.00')).toBe(false);
     expect(hasDiscrepancy('-0.00')).toBe(false);
     expect(hasDiscrepancy('0.01')).toBe(true);
     expect(hasDiscrepancy('-0.01')).toBe(true);
     expect(hasDiscrepancy('1500.00')).toBe(true);
+    expect(hasDiscrepancy('9007199254740993.01')).toBe(true);
   });
 
   it('labels reconciliation sources and income descriptions', () => {

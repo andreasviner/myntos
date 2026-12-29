@@ -24,7 +24,7 @@ self-service access on «Min lønn».
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to edit payroll
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to edit payroll
   configuration («Leser» and «Revisor» can only view).
 - Employees must already be registered under «Ansatte og skattekort».
 

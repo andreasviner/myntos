@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogProvider, CommerceConnection, CommerceEventSummary } from './api';
 import {
   COMMERCE_TAX_CODE_OPTIONS,
@@ -139,12 +139,30 @@ describe('koblinger helpers', () => {
 
     expect(authMethodLabel(makeProvider({ auth_modes: ['webhook'] }))).toBe('Signert webhook');
     expect(authMethodLabel(makeProvider({ oauth_available: true }))).toBe('OAuth / API-nøkkel');
+    expect(
+      authMethodLabel(
+        makeProvider({ auth_modes: ['oauth2'], oauth_available: true, supports_webhooks: false }),
+      ),
+    ).toBe('OAuth');
+    expect(
+      authMethodLabel(
+        makeProvider({
+          auth_modes: ['oauth2', 'webhook'],
+          oauth_available: true,
+          supports_webhooks: true,
+        }),
+      ),
+    ).toBe('OAuth / webhook');
     expect(authMethodLabel(makeProvider({ supports_webhooks: true }))).toBe('API-nøkkel / webhook');
     expect(authMethodLabel(makeProvider({}))).toBe('API-nøkkel');
   });
 
   it('prioritizes connection and event status badges properly', () => {
     expect(connectionStatusBadge(makeConnection({ status: 'error' })).tone).toBe('err');
+    expect(connectionStatusBadge(makeConnection({ status: 'pending_oauth' }))).toEqual({
+      label: 'Venter på godkjenning',
+      tone: 'warn',
+    });
     expect(connectionStatusBadge(makeConnection({ status: 'paused' })).tone).toBe('neutral');
     expect(
       connectionStatusBadge(makeConnection({ needs_review_events: 2, pending_events: 5 })).tone,
@@ -212,5 +230,45 @@ describe('koblinger helpers', () => {
       expect(svg.attrs['aria-hidden']).toBe('true');
       expect(svg.children).toHaveLength(shapes.length);
     }
+  });
+});
+
+describe('api/koblinger startCommerceOAuth URL encoding', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('percent-encodes the provider slug in the OAuth start path', async () => {
+    const urls: string[] = [];
+    const data = new Map<string, string>([
+      ['myntos.company', JSON.stringify({ id: 10, name: 'Test AS', verified: true })],
+    ]);
+    vi.stubGlobal('window', {
+      localStorage: {
+        get length() {
+          return data.size;
+        },
+        clear: () => data.clear(),
+        getItem: (k: string) => data.get(k) ?? null,
+        key: (i: number) => [...data.keys()][i] ?? null,
+        removeItem: (k: string) => data.delete(k),
+        setItem: (k: string, v: string) => data.set(k, v),
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return new Response(JSON.stringify({ authorize_url: 'https://provider.example/auth' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    vi.resetModules();
+    const { startCommerceOAuth } = await import('./api/koblinger');
+    await startCommerceOAuth(10, '../evil/slug', {});
+    expect(urls[0]).toMatch(/\/api\/v1\/companies\/10\/koblinger\/oauth\/\.\.%2Fevil%2Fslug\/start$/);
   });
 });

@@ -15,7 +15,7 @@ import { el, setStatus, show } from '../dom';
 import { formatIban, isoDate, kroner } from '../format';
 import { t } from '../i18n';
 import { formatOcrSummaryBadge } from '../kid';
-import { canInCompany } from '../session';
+import { canInCompany, isTestCompany } from '../session';
 import { buildBankAccountForm } from './bank_account_form';
 import { pencil, type OrgContext } from './state';
 
@@ -42,6 +42,7 @@ export function createBankAccounts(ctx: OrgContext) {
   /** Adopt a company the account endpoints answered with, and redraw. */
   function kontoLagret(saved: Company, melding: string): void {
     ctx.state.companies = ctx.state.companies.map((item) => (item.id === saved.id ? saved : item));
+    if (ctx.state.selskap?.id !== saved.id) return;
     ctx.state.selskap = saved;
     redigererKonto = null;
     ctx.state.orgSeriesCompanyId = null;
@@ -56,10 +57,13 @@ export function createBankAccounts(ctx: OrgContext) {
     button.className = 'btn btn-ghost btn-small';
     button.textContent = tekst;
     button.addEventListener('click', () => {
+      if (button.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       button.disabled = true;
       setStatus(kontoStatus, '');
       void handling()
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(kontoStatus, error instanceof ApiError ? error.message : 'Ble ikke lagret.');
         })
         .finally(() => {
@@ -80,11 +84,12 @@ export function createBankAccounts(ctx: OrgContext) {
   function kontoSkjema(company: Company, konto: BankAccount | null): HTMLFormElement {
     return buildBankAccountForm(company, konto, {
       kontoStatus,
+      isActiveCompany: () => ctx.state.selskap?.id === company.id,
       onSaved: (saved, melding) => kontoLagret(saved, melding),
       onCancel: () => {
         redigererKonto = null;
         setStatus(kontoStatus, '');
-        showKontoer(company);
+        if (ctx.state.selskap !== null) showKontoer(ctx.state.selskap);
       },
     });
   }
@@ -160,13 +165,7 @@ export function createBankAccounts(ctx: OrgContext) {
         return;
       }
       event.preventDefault();
-      ctx.actions.setActiveOrgTab('tilkoblinger', { updateHash: false });
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}#bankintegrasjon`,
-      );
-      ctx.actions.scrollToOrgSubAnchor('#bankintegrasjon');
+      ctx.actions.jumpToOrgAnchor('#bankintegrasjon', { highlight: true });
     });
     linje.append(lenke);
 
@@ -177,7 +176,12 @@ export function createBankAccounts(ctx: OrgContext) {
     if (!force && psd2AccountsCompanyId === company.id) return;
     psd2AccountsCompanyId = company.id;
     psd2AccountsByBankId = new Map();
-    if (company.bank_accounts.length === 0 || !canInCompany(company, 'ledger:read')) {
+    if (
+      company.bank_accounts.length === 0 ||
+      isTestCompany(company) ||
+      !canInCompany(company, 'ledger:read')
+    ) {
+      psd2AccountsLoadSeq += 1;
       return;
     }
     const seq = ++psd2AccountsLoadSeq;
@@ -221,6 +225,7 @@ export function createBankAccounts(ctx: OrgContext) {
     if (konto.label !== null) {
       const navn = document.createElement('span');
       navn.className = 'org-konto-navn';
+      navn.dataset.noTranslate = 'true';
       navn.textContent = konto.label;
       rad.append(navn);
     }
@@ -372,9 +377,10 @@ export function createBankAccounts(ctx: OrgContext) {
 
   /** Open the add form, and put the cursor in it. */
   function nyKonto(): void {
+    if (ctx.state.selskap === null || !ctx.mayAdmin()) return;
     redigererKonto = 'ny';
     setStatus(kontoStatus, '');
-    if (ctx.state.selskap !== null) showKontoer(ctx.state.selskap);
+    showKontoer(ctx.state.selskap);
     el<HTMLInputElement>('.org-endre input', el('#konto-liste')).focus();
   }
 

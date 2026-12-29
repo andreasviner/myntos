@@ -10,7 +10,7 @@
  * a refund paid out in February «til gode» in October.
  */
 
-import { isZeroDecimal } from './amount';
+import { isZeroDecimal, parseOreBigInt } from './amount';
 import type { ReportLine, ReportYear, Summary } from './api';
 
 export type Statement = 'resultat' | 'balanse';
@@ -113,6 +113,16 @@ export function isZeroAmount(amount: string | null | undefined): boolean {
   return isZeroDecimal(amount, { emptyIsZero: true });
 }
 
+/** Exact øre equality check for two decimal totals (normalizing formatting and `-0.00`). */
+export function areDecimalTotalsEqual(a: string, b: string): boolean {
+  return parseOreBigInt(a) === parseOreBigInt(b);
+}
+
+/** True only when a VAT net figure is strictly negative (never true for `"-0.00"`). */
+export function isNetVatRefund(netVat: string): boolean {
+  return !isZeroAmount(netVat) && netVat.trim().startsWith('-');
+}
+
 /** Bokmål display label for a ledger account type. */
 export function accountTypeLabel(type: string): string {
   switch (type) {
@@ -159,7 +169,8 @@ export function formatVatRate(rate: string): string {
   // Multiply by 100 by shifting the decimal point two places right.
   const intPart = (whole + frac.slice(0, 2)).replace(/^0+(?=\d)/, '');
   const decPart = frac.slice(2).replace(/0+$/, '');
-  return decPart === '' ? `${sign}${intPart} %` : `${sign}${intPart},${decPart} %`;
+  const prefix = intPart === '0' && decPart === '' ? '' : sign;
+  return decPart === '' ? `${prefix}${intPart} %` : `${prefix}${intPart},${decPart} %`;
 }
 
 /** Where the books stop, when they stop far enough back that the overview must say so. */

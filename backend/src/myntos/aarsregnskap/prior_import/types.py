@@ -17,6 +17,14 @@ from myntos.aarsregnskap.compute import (
     _compute_totals,
     round_kr,
 )
+from myntos.aarsregnskap.compute.engine import (
+    _absorb_rounding_residual,
+    _max_rounding_residual,
+)
+from myntos.aarsregnskap.compute.schema import MAX_TALLRESTRIKSJON
+from myntos.aarsregnskap.errors import InvalidAarsregnskapDataError
+from myntos.core.amount_parse import parse_optional_decimal_or_none
+from myntos.core.xml_safe import local_name
 from myntos.domain.ledger.models import AccountType
 
 ZERO = Decimal("0")
@@ -144,21 +152,12 @@ def _effective_limit(name: str, default: int) -> int:
     return int(val)
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
-
-
 def _digits(raw: str | None) -> str:
-    return "".join(ch for ch in (raw or "") if ch.isdigit())
+    return "".join(ch for ch in (raw or "") if "0" <= ch <= "9")
 
 
-def _parse_amount(raw: Any) -> Decimal | None:
-    from myntos.core.amount_parse import parse_optional_decimal
-
-    try:
-        return parse_optional_decimal(raw)
-    except ValueError:
-        return None
+_local = local_name
+_parse_amount = parse_optional_decimal_or_none
 
 
 def _round_opt(raw: Any) -> int | None:
@@ -197,10 +196,22 @@ def _balances_to_overrides(
     exact, _payroll, _extras, _acc_map, _assignments = _aggregate_year(
         movements, cumulative, account_mapping=account_mapping
     )
-    leaf = {key: round_kr(val) for key, val in exact.items()}
+    leaf: dict[str, int] = {}
+    for key, val in exact.items():
+        try:
+            rounded = round_kr(val)
+        except (InvalidOperation, ValueError, OverflowError) as err:
+            raise InvalidAarsregnskapDataError(
+                f"sammenligningstall for {key} overstiger maksgrense på 15 siffer"
+            ) from err
+        if abs(rounded) > MAX_TALLRESTRIKSJON:
+            raise InvalidAarsregnskapDataError(
+                f"sammenligningstall for {key} overstiger maksgrense på 15 siffer"
+            )
+        leaf[key] = rounded
     totals = _compute_totals(leaf)
 
-    # Absorb any 1-5 kr whole-krone rounding residual when exact balance matches.
+    # Absorb whole-krone rounding residual when exact balance matches.
     exact_assets = sum((exact[k] for k in BALANCE_LEAF_KEYS[:23]), ZERO)
     exact_eq_liab = (
         sum((exact[k] for k in BALANCE_LEAF_KEYS[23:] if k != "udekket_tap"), ZERO)
@@ -211,10 +222,7 @@ def _balances_to_overrides(
         and totals["sum_eiendeler"] != totals["sum_egenkapital_og_gjeld"]
     ):
         diff = totals["sum_eiendeler"] - totals["sum_egenkapital_og_gjeld"]
-        if abs(diff) <= 5:
-            if leaf["annen_egenkapital"] != 0 or leaf["udekket_tap"] == 0:
-                leaf["annen_egenkapital"] += diff
-            else:
-                leaf["udekket_tap"] -= diff
+        if abs(diff) <= _max_rounding_residual(exact, BALANCE_LEAF_KEYS):
+            _absorb_rounding_residual(leaf, diff)
 
     return {k: v for k, v in leaf.items() if k in ALL_OVERRIDE_KEYS and v != 0}

@@ -42,8 +42,21 @@ export function mountAttention(ctx: PageContext): Attention {
 
   let kiStatus: KiStatus | null = null;
   let shownFor: Dates | null = null;
+  let periodFrom: string | undefined;
   let asked = 0;
   let watching: Array<() => void> = [];
+  let panelCleanups = new Set<() => void>();
+  let resourceEpoch = 0;
+
+  function stopRowResources(): void {
+    resourceEpoch += 1;
+    for (const stop of watching) stop();
+    watching = [];
+    for (const cleanup of panelCleanups) cleanup();
+    panelCleanups = new Set();
+  }
+
+  window.addEventListener('pagehide', stopRowResources);
 
   async function load(dates: Dates, again = false): Promise<void> {
     if (
@@ -59,19 +72,19 @@ export function mountAttention(ctx: PageContext): Attention {
     const ask = ++asked;
     list.setAttribute('aria-busy', 'true');
     try {
-      const { funn } = await getAnalysisAttention(ctx.companyId, {
+      const { periode, funn } = await getAnalysisAttention(ctx.companyId, {
         ...(dates.fra === null ? {} : { fra: dates.fra }),
         ...(dates.til === null ? {} : { til: dates.til }),
         ...(dates.allTid === true && dates.fra === null && dates.til === null ? { all_tid: true } : {}),
       });
       if (ask !== asked) return;
-      for (const stop of watching) stop();
-      watching = [];
+      periodFrom = periode.fra;
       draw(funn, false);
       show(section, true);
     } catch (error: unknown) {
       if (ask !== asked) return;
       // The figures above stand without it.
+      stopRowResources();
       show(section, false);
       shownFor = null;
       reportUnexpectedError(error);
@@ -84,6 +97,7 @@ export function mountAttention(ctx: PageContext): Attention {
   }
 
   function draw(items: AnalysisAttention[], all: boolean): void {
+    stopRowResources();
     const shown = all ? items.map((item) => ({ item, alike: 0 })) : shortList(items, TOP);
     list.replaceChildren(...shown.map(row));
     if (items.length === 0) {
@@ -109,8 +123,11 @@ export function mountAttention(ctx: PageContext): Attention {
     const failed = (error: unknown): void =>
       say(errorText(error, t('Det gikk ikke. Prøv igjen.', 'That did not work. Try again.')));
 
+    let closeActivePanel: (() => void) | null = null;
+
     /** Settled: the row stays, quieter, so the list does not jump under the finger. */
     const settled = (text: string, undo?: HTMLElement): void => {
+      closeActivePanel?.();
       node.dataset.settled = '';
       show(actions, false);
       show(below, false);
@@ -172,35 +189,55 @@ export function mountAttention(ctx: PageContext): Attention {
     }
 
     function drawDocumentActions(documentId: number): void {
+      let activePanelDestroy: (() => void) | null = null;
+      const closePanel = (): void => {
+        if (activePanelDestroy !== null) {
+          panelCleanups.delete(activePanelDestroy);
+          activePanelDestroy();
+          activePanelDestroy = null;
+        }
+        show(below, false);
+        below.replaceChildren();
+        correct.setAttribute('aria-expanded', 'false');
+      };
+      closeActivePanel = closePanel;
       const correct = pressable(t('Rett opp', 'Correct it'), 'btn btn-ghost btn-small', () => {
         const open = below.hidden;
-        correct.setAttribute('aria-expanded', String(open));
-        show(below, open);
+        if (!open) {
+          closePanel();
+          return;
+        }
+        correct.setAttribute('aria-expanded', 'true');
+        show(below, true);
         below.replaceChildren();
-        if (!open) return;
-        below.append(
-          documentPanel(ctx, documentId, {
-            onSaved: () => {
-              settled(t('Rettet og lagret. Det brukes i alle svar fra nå av.', 'Corrected and saved. All answers use it from now on.'));
-              ctx.refresh();
-            },
-            onClose: () => {
-              show(below, false);
-              below.replaceChildren();
-              correct.setAttribute('aria-expanded', 'false');
-              correct.focus();
-            },
-          }),
-        );
+        const panel = documentPanel(ctx, documentId, {
+          onSaved: () => {
+            if (activePanelDestroy !== null) {
+              panelCleanups.delete(activePanelDestroy);
+              activePanelDestroy = null;
+            }
+            settled(t('Rettet og lagret. Det brukes i alle svar fra nå av.', 'Corrected and saved. All answers use it from now on.'));
+            ctx.refresh();
+          },
+          onClose: () => {
+            closePanel();
+            correct.focus();
+          },
+        });
+        activePanelDestroy = panel.destroy;
+        panelCleanups.add(panel.destroy);
+        below.append(panel.element);
       });
       correct.setAttribute('aria-expanded', 'false');
       actions.append(
         pressable(t('Stemmer', 'That is right'), 'btn btn-ghost btn-small', () => {
           say();
+          const epoch = resourceEpoch;
           void whileBusy(
             actions,
             async () => {
               await confirmAnalysisDocument(ctx.companyId, documentId, null);
+              if (epoch !== resourceEpoch || !node.isConnected) return;
               settled(t('Bekreftet. KI leser ikke dette dokumentet på nytt.', 'Confirmed. AI will not read this document again.'));
               ctx.refresh();
             },
@@ -221,7 +258,9 @@ export function mountAttention(ctx: PageContext): Attention {
 
     /** Free first when it has not been tried. A level that spends the plan is asked about before it starts. */
     async function chooseLevel(documentId: number): Promise<void> {
+      const epoch = resourceEpoch;
       const read = await getAnalysisDocument(ctx.companyId, documentId);
+      if (epoch !== resourceEpoch || !node.isConnected) return;
       const next = nextReading(read.niva, kiStatus);
       if (next === null) {
         say(t('Den sterkeste KI-en har alt lest dette. Se på dokumentet og rett det opp.', 'The strongest AI has already read this. Look at the document and correct it.'));
@@ -253,11 +292,14 @@ export function mountAttention(ctx: PageContext): Attention {
     }
 
     async function readAgain(level: KiLevel): Promise<void> {
+      const epoch = resourceEpoch;
       const { kjoring } = await startDocumentReading(ctx.companyId, item.bilag.map((voucher) => voucher.id), level);
+      if (epoch !== resourceEpoch || !node.isConnected) return;
       if (kjoring === null) {
         say(t('Det var ingenting å lese på nytt.', 'There was nothing to read again.'));
         return;
       }
+      closeActivePanel?.();
       show(actions, false);
       const name = KI_LEVEL_NAMES[level];
       const place = h('div', {});
@@ -286,9 +328,10 @@ export function mountAttention(ctx: PageContext): Attention {
 
     /** After a new reading the backend knows whether the document still needs a person. */
     async function readingEnded(notices: string[]): Promise<void> {
-      if (item.dokument_id === null) return;
+      if (item.dokument_id === null || !node.isConnected) return;
       try {
         const read = await getAnalysisDocument(ctx.companyId, item.dokument_id);
+        if (!node.isConnected) return;
         const settledNow = read.sikkerhet === 'sikker' || read.sikkerhet === 'bekreftet';
         if (settledNow) {
           settled(t('Lest på nytt. Nå stemmer lesingen med bilaget.', 'Read again. The reading now agrees with the voucher.'));
@@ -299,6 +342,7 @@ export function mountAttention(ctx: PageContext): Attention {
           [...notices, t('Lest på nytt, men KI er fortsatt usikker. Se på dokumentet og rett det opp.', 'Read again, but AI is still not sure. Look at the document and correct it.')].join(' '),
         );
       } catch (error: unknown) {
+        if (!node.isConnected) return;
         show(actions, true);
         failed(error);
       }
@@ -313,7 +357,7 @@ export function mountAttention(ctx: PageContext): Attention {
       { class: 'an-vouchers' },
       t('Bilag ', numbers.length === 1 ? 'Voucher ' : 'Vouchers '),
       ...numbers.flatMap((number, at) => {
-        const link = linkTo(voucherHref(number), number);
+        const link = linkTo(voucherHref(number, periodFrom), number);
         link.setAttribute('data-no-translate', '');
         return at === 0 ? [link] : [', ', link];
       }),

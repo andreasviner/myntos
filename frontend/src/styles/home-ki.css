@@ -363,7 +363,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ki-home-prompt-msg,
-  .ki-home-answer-body.ki-home-streaming::after {
+  .ki-home-answer-body.ki-home-streaming::after,
+  [data-asleep] .mynt-z {
     animation: none;
   }
 }

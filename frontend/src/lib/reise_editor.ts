@@ -10,20 +10,27 @@
  *    forces `0` before the user finishes editing the date.
  */
 
-import type {
-  Company,
-  TravelDiettType,
-  TravelItemKind,
-  TravelRateScheme,
-  TravelRatesResponse,
+import { normaliseAmount } from './amount';
+import {
+  ApiError,
+  requestBlob,
+  type Company,
+  type TravelDiettType,
+  type TravelItemKind,
+  type TravelRateScheme,
+  type TravelRatesResponse,
 } from './api';
 import { COMMON_TRAVEL_CURRENCIES, type ForeignDiettRate } from './api_reise_utland';
-import { kroner, todayIso } from './format';
+import { clearStatus, setStatus, triggerBlobDownload } from './dom';
+import { sanitizeDownloadFilename } from './faktura/downloads';
+import { formatDecimalInput, kroner, todayIso } from './format';
 import { t } from './i18n';
 import { isVatActiveOn } from './oppgjor';
 import {
   OUTLAY_ACCOUNTS,
   allowedOutlayTaxCodes,
+  estimateKjoring,
+  formatKm,
   itemKindLabel,
   type SplitEstimate,
 } from './reise';
@@ -369,8 +376,12 @@ export function renderReiseDraftLines(options: RenderDraftLinesOptions): void {
           line.description = descIn.value;
         });
 
+        const nightRateFmt = formatDecimalInput(rates.nattillegg_ulegitimert);
         fields.append(
-          buildField(t('Antall netter (452 kr/natt)', 'Number of nights (452 NOK/night)'), qtyIn),
+          buildField(
+            t(`Antall netter (${nightRateFmt} kr/natt)`, `Number of nights (NOK ${nightRateFmt}/night)`),
+            qtyIn,
+          ),
           buildField(t('Beskrivelse', 'Description'), descIn),
         );
       } else {
@@ -485,4 +496,205 @@ export function renderReiseDraftLines(options: RenderDraftLinesOptions): void {
     }),
   );
   onSummaryChange();
+}
+
+export interface RenderKjorebokTripsOptions {
+  container: HTMLElement;
+  tripLines: DraftLineState[];
+  rates: Omit<TravelRatesResponse, 'company_id' | 'is_enk'>;
+  onSummaryChange: () => void;
+  onRerender: () => void;
+}
+
+/** Render the interactive ENK kjørebok trip rows inside `#trip-items`. */
+export function renderKjorebokTripLines(options: RenderKjorebokTripsOptions): void {
+  const { container, tripLines, rates, onSummaryChange, onRerender } = options;
+  container.replaceChildren(
+    ...tripLines.map((trip, index) => {
+      const row = document.createElement('div');
+      row.className = 'line-row';
+
+      const head = document.createElement('div');
+      head.className = 'line-row-head';
+      const heading = document.createElement('strong');
+      heading.textContent = t(`Tur ${index + 1}`, `Trip ${index + 1}`);
+      const previewSpan = document.createElement('span');
+      previewSpan.className = 'line-row-preview';
+
+      const refreshTrip = (): void => {
+        const km = normaliseAmount(trip.km, 2) ?? '0';
+        const split = estimateKjoring(
+          {
+            km,
+            scheme: 'skatteetaten_trekkfri',
+            passengers: trip.passengers,
+            trailer: trip.trailer,
+            offRoad: trip.off_road,
+          },
+          rates,
+        );
+        previewSpan.textContent = `${formatKm(km)} = ${kroner(split.gross)}`;
+        onSummaryChange();
+      };
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-ghost btn-small';
+      removeBtn.textContent = t('Fjern', 'Remove');
+      removeBtn.disabled = tripLines.length <= 1;
+      removeBtn.addEventListener('click', () => {
+        tripLines.splice(index, 1);
+        onRerender();
+      });
+
+      head.append(heading, previewSpan, removeBtn);
+
+      const fields = document.createElement('div');
+      fields.className = 'line-fields';
+
+      const dateIn = document.createElement('input');
+      dateIn.type = 'date';
+      dateIn.value = trip.occurred_on;
+      dateIn.addEventListener('input', () => {
+        trip.occurred_on = dateIn.value;
+      });
+
+      const fromIn = document.createElement('input');
+      fromIn.type = 'text';
+      fromIn.value = trip.from_place;
+      fromIn.placeholder = t('Storgata 1, Oslo', 'e.g. Storgata 1, Oslo');
+      fromIn.addEventListener('input', () => {
+        trip.from_place = fromIn.value;
+      });
+
+      const toIn = document.createElement('input');
+      toIn.type = 'text';
+      toIn.value = trip.to_place;
+      toIn.placeholder = t('Industriveien 12, Lillestrøm', 'e.g. Industriveien 12, Lillestrøm');
+      toIn.addEventListener('input', () => {
+        trip.to_place = toIn.value;
+      });
+
+      const purposeIn = document.createElement('input');
+      purposeIn.type = 'text';
+      purposeIn.value = trip.description;
+      purposeIn.placeholder = t('Kundemøte / befaring', 'Client meeting / site visit');
+      purposeIn.addEventListener('input', () => {
+        trip.description = purposeIn.value;
+      });
+
+      const kmIn = document.createElement('input');
+      kmIn.type = 'text';
+      kmIn.inputMode = 'decimal';
+      kmIn.value = trip.km;
+      kmIn.placeholder = '48';
+      kmIn.addEventListener('input', () => {
+        trip.km = kmIn.value;
+        refreshTrip();
+      });
+
+      const passIn = document.createElement('input');
+      passIn.type = 'number';
+      passIn.min = '0';
+      passIn.max = '20';
+      passIn.value = String(trip.passengers);
+      passIn.addEventListener('input', () => {
+        trip.passengers = Math.max(0, Number(passIn.value) || 0);
+        refreshTrip();
+      });
+
+      fields.append(
+        buildField(t('Dato', 'Date'), dateIn),
+        buildField(t('Fra-adresse', 'From address'), fromIn),
+        buildField(t('Til-adresse', 'To address'), toIn),
+        buildField(t('Formål', 'Purpose'), purposeIn),
+        buildField(t('Kilometer', 'Kilometres'), kmIn),
+        buildField(t('Passasjerer', 'Passengers'), passIn),
+      );
+
+      const checksWrap = document.createElement('div');
+      checksWrap.className = 'line-checks';
+      checksWrap.append(
+        buildCheck(t('Tilhenger / utstyr (+1,00 kr/km)', 'Trailer / equipment (+1.00 NOK/km)'), trip.trailer, (v) => {
+          trip.trailer = v;
+          refreshTrip();
+        }),
+        buildCheck(t('Skogs- / anleggsvei (+1,00 kr/km)', 'Forest / construction road (+1.00 NOK/km)'), trip.off_road, (v) => {
+          trip.off_road = v;
+          refreshTrip();
+        }),
+      );
+
+      row.append(head, fields, checksWrap);
+      refreshTrip();
+      return row;
+    }),
+  );
+  onSummaryChange();
+}
+
+/** Download a company-checked travel PDF blob with filename sanitization and `pagehide` revocation. */
+export function triggerReisePdfDownload(blob: Blob, filename: string): void {
+  triggerBlobDownload(blob, sanitizeDownloadFilename(filename, 'reiseregning.pdf'), 4000);
+}
+
+function isPositiveSafeInt(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+/**
+ * Download a travel-claim receipt attachment via `requestBlob()` so the active-company
+ * tenant wall (`assertActiveCompany()` before and after fetch), explicit language header,
+ * MIME neutralization, filename sanitization, and `pagehide`-safe revocation are enforced.
+ */
+export async function downloadTravelClaimAttachment(options: {
+  companyId: number;
+  attachmentId: number;
+  filename: string;
+  trigger?: HTMLButtonElement | null;
+  statusEl?: HTMLElement | null;
+}): Promise<void> {
+  const { companyId, attachmentId, filename, trigger = null, statusEl = null } = options;
+  if (trigger?.disabled || trigger?.dataset.downloading === 'true') return;
+
+  if (!isPositiveSafeInt(companyId) || !isPositiveSafeInt(attachmentId)) {
+    if (statusEl) {
+      setStatus(
+        statusEl,
+        t('Ugyldig vedleggsadresse.', 'Invalid attachment address.'),
+      );
+    }
+    return;
+  }
+
+  if (trigger !== null) {
+    trigger.dataset.downloading = 'true';
+    trigger.disabled = true;
+    trigger.setAttribute('aria-busy', 'true');
+  }
+  if (statusEl) clearStatus(statusEl);
+
+  try {
+    const blob = await requestBlob(
+      `/api/v1/companies/${companyId}/dokument/${attachmentId}`,
+      { cache: 'no-store' },
+    );
+    const safeName = sanitizeDownloadFilename(filename, `vedlegg-${attachmentId}`);
+    triggerBlobDownload(blob, safeName, 4000);
+  } catch (error: unknown) {
+    if (statusEl) {
+      setStatus(
+        statusEl,
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke laste ned vedlegget.', 'Could not download the attachment.'),
+      );
+    }
+  } finally {
+    if (trigger !== null) {
+      delete trigger.dataset.downloading;
+      trigger.disabled = false;
+      trigger.removeAttribute('aria-busy');
+    }
+  }
 }

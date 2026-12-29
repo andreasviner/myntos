@@ -192,6 +192,59 @@ describe('planFill', () => {
     delete older.order_reference;
     expect(planFill(older, blankForm(), []).fields).toEqual({});
   });
+
+  it('clears stale untouched buyer fields when a later proposal names a different buyer', () => {
+    const form = blankForm({
+      buyer_name: 'Fjord Aluminium AS',
+      buyer_orgnr: '910000039',
+      buyer_address_line: 'Postboks 53',
+      buyer_postal_code: '6601',
+      buyer_city: 'Sunndalsøra',
+    });
+    form.untouched.buyer_name = 'Fjord Aluminium AS';
+    form.untouched.buyer_orgnr = '910000039';
+    form.untouched.buyer_address_line = 'Postboks 53';
+    form.untouched.buyer_postal_code = '6601';
+    form.untouched.buyer_city = 'Sunndalsøra';
+
+    const next = proposal({
+      buyer_name: 'Kari Nordmann',
+      buyer_is_business: false,
+    });
+    const plan = planFill(next, form, []);
+    expect(plan.fields).toEqual({
+      buyer_name: 'Kari Nordmann',
+      buyer_orgnr: '',
+      buyer_address_line: '',
+      buyer_postal_code: '',
+      buyer_city: '',
+    });
+    expect(plan.business).toBe(false);
+  });
+
+  it('preserves untouched Enhetsregisteret address when the same orgnr is proposed again', () => {
+    const form = blankForm({
+      buyer_name: 'Fjord Aluminium AS',
+      buyer_orgnr: '910000039',
+      buyer_address_line: 'Postboks 53',
+      buyer_postal_code: '6601',
+      buyer_city: 'Sunndalsøra',
+    });
+    form.untouched.buyer_name = 'Fjord Aluminium AS';
+    form.untouched.buyer_orgnr = '910000039';
+    form.untouched.buyer_address_line = 'Postboks 53';
+    form.untouched.buyer_postal_code = '6601';
+    form.untouched.buyer_city = 'Sunndalsøra';
+
+    const repeat = proposal({
+      buyer_name: 'Fjord Aluminium AS',
+      buyer_orgnr: '910 000 039',
+      buyer_is_business: true,
+    });
+    const plan = planFill(repeat, form, []);
+    expect(plan.fields.buyer_address_line).toBeUndefined();
+    expect(plan.fields.buyer_city).toBeUndefined();
+  });
 });
 
 describe('describeFill', () => {
@@ -341,6 +394,56 @@ describe('register AS buyer suggestion', () => {
     expect(shouldAutoAcceptRegisterBuyerSuggestion(bare, alreadyConfirmed)).toBe(true);
     expect(shouldAutoAcceptRegisterBuyerSuggestion(bare, blankForm())).toBe(false);
   });
+
+  it('does not ask for AS confirmation when the proposal already carries an orgnr and treats whitespace address as empty', () => {
+    const withOrgnr = proposal({
+      buyer_name: 'LINDEMAN TECHNOLOGIES AS',
+      buyer_orgnr: '938193045',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const plan = planFill(withOrgnr, blankForm({ buyer_orgnr: '938193045' }), []);
+    expect(shouldAskRegisterBuyerSuggestion(withOrgnr, plan)).toBe(false);
+
+    const blankAddr = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_address_line: '   ',
+      buyer_postal_code: '',
+      buyer_city: '  ',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const accepted = acceptRegisterBuyerSuggestion(blankAddr, []);
+    expect(accepted.buyer_address_line).toBe('Kaigata 4');
+    expect(accepted.buyer_postal_code).toBe('7010');
+    expect(accepted.buyer_city).toBe('TRONDHEIM');
+  });
+
+  it('does not ask for AS confirmation when a saved party is already matched or when only a suggestion arrives over a typed buyer', () => {
+    const matchedParty = proposal({
+      party_id: 7,
+      buyer_name: 'Fjord AS',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const samePartyForm: FormState = { ...blankForm(), partyId: '7', untouchedPartyId: '7' };
+    const samePartyPlan = planFill(matchedParty, samePartyForm, [customer(7, 'Fjord AS')]);
+    expect(shouldAskRegisterBuyerSuggestion(matchedParty, samePartyPlan)).toBe(false);
+
+    const suggestionOnly = proposal({ buyer_register_suggestion: AS_SUGGESTION });
+    const typedBuyerPlan = planFill(suggestionOnly, blankForm({ buyer_name: 'Typed AS' }), []);
+    expect(typedBuyerPlan.buyerKept).toBe(true);
+    expect(shouldAskRegisterBuyerSuggestion(suggestionOnly, typedBuyerPlan)).toBe(false);
+  });
+
+  it('updates buyer_is_business on untouched buyer even when buyer_name stays unchanged', () => {
+    const form = blankForm({ buyer_name: 'Kari Nordmann' });
+    form.untouched.buyer_name = 'Kari Nordmann';
+    const plan = planFill(
+      proposal({ buyer_name: 'Kari Nordmann', buyer_is_business: false }),
+      form,
+      [],
+    );
+    expect(plan.fields).toEqual({});
+    expect(plan.business).toBe(false);
+  });
 });
 
 describe('free text (note) fill', () => {
@@ -453,5 +556,71 @@ describe('planLineFill', () => {
     expect(plan.removeIndices).toEqual([]);
     expect(plan.linesToAdd).toEqual([]);
     expect(plan.replacedKiLines).toBe(false);
+  });
+
+  it('uses exact Decimal normalization without float loss and never removes non-blank unparseable price rows', () => {
+    // Beyond Number.MAX_SAFE_INTEGER: float conversion would falsely equate .01 and .02.
+    const hugeKept: ExistingFormLine = {
+      description: 'Stort beløp',
+      quantity: '1',
+      unit_code: 'EA',
+      unit_price: '9007199254740993.01',
+      tax_code: '3',
+    };
+    const hugeProposed: DraftedLine = {
+      description: 'Stort beløp',
+      quantity: '1',
+      unit_code: 'EA',
+      unit_price: '9007199254740993.02',
+      tax_code: '3',
+    };
+    const planHuge = planLineFill([hugeKept], [hugeProposed]);
+    expect(planHuge.removeIndices).toEqual([]);
+    expect(planHuge.linesToAdd).toEqual([hugeProposed]);
+
+    // A row where the user typed an unparseable non-empty unit_price is NOT blank and must be kept.
+    const halfTyped: ExistingFormLine = {
+      description: '',
+      quantity: '1',
+      unit_code: 'EA',
+      unit_price: '500 kr?',
+      tax_code: '3',
+    };
+    const planHalfTyped = planLineFill([halfTyped], [kiLine]);
+    expect(planHalfTyped.removeIndices).toEqual([]);
+    expect(planHalfTyped.linesToAdd).toEqual([kiLine]);
+  });
+
+  it('parses canonical 3-decimal API lines with allowThousandsDot: false (no 1000x duplication or collision)', () => {
+    // Canonical API quantity "1.000" and unit_price "1.500" must match form "1" and "1,50" (not 1000 and 1500).
+    const keptFormRow: ExistingFormLine = {
+      description: 'Konsulenttime',
+      quantity: '1',
+      unit_code: 'HUR',
+      unit_price: '1,50',
+      tax_code: '3',
+    };
+    const apiCanonicalLine: DraftedLine = {
+      description: 'Konsulenttime',
+      quantity: '1.000',
+      unit_code: 'HUR',
+      unit_price: '1.500',
+      tax_code: '3',
+    };
+    const samePlan = planLineFill([keptFormRow], [apiCanonicalLine]);
+    expect(samePlan.removeIndices).toEqual([]);
+    expect(samePlan.linesToAdd).toEqual([]);
+
+    // Conversely, a user line for 1000 units at 1500 NOK must NOT collide with canonical 1.000 at 1.500.
+    const keptThousandRow: ExistingFormLine = {
+      description: 'Konsulenttime',
+      quantity: '1000',
+      unit_code: 'HUR',
+      unit_price: '1500',
+      tax_code: '3',
+    };
+    const distinctPlan = planLineFill([keptThousandRow], [apiCanonicalLine]);
+    expect(distinctPlan.removeIndices).toEqual([]);
+    expect(distinctPlan.linesToAdd).toEqual([apiCanonicalLine]);
   });
 });

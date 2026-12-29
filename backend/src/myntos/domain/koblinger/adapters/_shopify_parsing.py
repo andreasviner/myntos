@@ -15,8 +15,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from myntos.core.clock import oslo_today
-from myntos.domain.koblinger.adapters.base import to_oslo_date
+from myntos.domain.koblinger.adapters.base import money_field, to_oslo_date
 from myntos.domain.koblinger.canonical import (
+    MAX_COMMERCE_MONEY,
     ZERO,
     CanonicalCommerceEvent,
     CanonicalPaymentLine,
@@ -46,6 +47,23 @@ def shopify_gateway_method(gateway: str) -> str:
     return "bankkort"
 
 
+def _as_dict(raw: Any) -> dict[str, Any]:
+    return raw if isinstance(raw, dict) else {}
+
+
+def _as_dict_list(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("forventet en liste i Shopify-data")
+    out: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError("forventet et JSON-objekt i Shopify-liste")
+        out.append(entry)
+    return out
+
+
 def safe_decimal(raw: Any, default: str = "0") -> Decimal:
     """Parse a finite Decimal from a Shopify payload field or raise ValueError."""
     if raw is None or isinstance(raw, bool):
@@ -54,7 +72,7 @@ def safe_decimal(raw: Any, default: str = "0") -> Decimal:
         dec = raw if isinstance(raw, Decimal) else Decimal(str(raw).strip())
     except InvalidOperation as err:
         raise ValueError(f"ugyldig tallverdi: {raw!r}") from err
-    if not dec.is_finite():
+    if not dec.is_finite() or abs(dec) > Decimal("1000000000"):
         raise ValueError(f"ugyldig tallverdi: {raw!r}")
     return dec
 
@@ -67,6 +85,8 @@ def shopify_rate_pct(tax_lines: list[dict[str, Any]]) -> Decimal:
         (safe_decimal(tl.get("rate"), "0") * Decimal("100") for tl in tax_lines),
         start=Decimal("0"),
     )
+    if total_rate < Decimal("0") or total_rate > Decimal("100"):
+        raise ValueError("ugyldig mva-sats")
     return total_rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
@@ -90,10 +110,10 @@ def line_item_discount(item: dict[str, Any]) -> Decimal:
                 shop_money = amount_set.get("shop_money") if isinstance(amount_set, dict) else None
                 if isinstance(shop_money, dict):
                     raw_amt = shop_money.get("amount")
-            if raw_amt is not None:
-                total += quantize_money(str(raw_amt))
+            if raw_amt is not None and not (isinstance(raw_amt, str) and not raw_amt.strip()):
+                total += quantize_money(raw_amt)
         return total
-    return quantize_money(str(item.get("total_discount") or "0.00"))
+    return money_field(item, "total_discount")
 
 
 def order_is_paid_sale(order: dict[str, Any]) -> bool:
@@ -138,10 +158,13 @@ def extract_shopify_next_url(
         if (
             parsed.scheme != "https"
             or (parsed.hostname or "").lower() != expected_domain.lower()
+            or (parsed.netloc or "").lower() != expected_domain.lower()
             or parsed.port is not None
             or parsed.username is not None
             or parsed.password is not None
             or parsed.path != expected_path
+            or parsed.params
+            or parsed.fragment
         ):
             raise ConnectorSyncError("Shopify returnerte en ugyldig pagineringslenke")
         return url_candidate
@@ -191,23 +214,24 @@ def aggregate_orders_by_day(
             curr = str(order.get("currency") or "NOK").upper()
             currencies.add(curr)
             ship_country = str(
-                ((order.get("shipping_address") or {}).get("country_code"))
-                or ((order.get("billing_address") or {}).get("country_code"))
+                _as_dict(order.get("shipping_address")).get("country_code")
+                or _as_dict(order.get("billing_address")).get("country_code")
                 or "NO"
             ).upper()
             is_export = ship_country != "NO"
             taxes_included = bool(order.get("taxes_included", True))
 
-            for item in order.get("line_items") or []:
+            for item in _as_dict_list(order.get("line_items")):
                 qty = safe_decimal(item.get("quantity"), "1")
-                price = quantize_money(str(item.get("price") or "0.00"))
+                price = money_field(item, "price")
                 discount = line_item_discount(item)
-                line_base = ((price * qty) - discount).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                )
-                tax_lines = item.get("tax_lines") or []
+                raw_line_base = (price * qty) - discount
+                if abs(raw_line_base) > MAX_COMMERCE_MONEY:
+                    raise ValueError("beløpet er utenfor tillatt område")
+                line_base = raw_line_base.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                tax_lines = _as_dict_list(item.get("tax_lines"))
                 line_tax = sum(
-                    (quantize_money(str(tl.get("price", "0.00"))) for tl in tax_lines),
+                    (money_field(tl, "price") for tl in tax_lines),
                     start=ZERO,
                 )
                 gross = line_base if taxes_included else (line_base + line_tax)
@@ -219,16 +243,15 @@ def aggregate_orders_by_day(
                 sale_buckets[(category, rate_pct, is_export and rate_pct == ZERO)] += gross
                 gross_sales += gross
 
-            for ship in order.get("shipping_lines") or []:
-                raw_ship = (
-                    ship.get("discounted_price")
+            for ship in _as_dict_list(order.get("shipping_lines")):
+                ship_price = (
+                    money_field(ship, "discounted_price")
                     if ship.get("discounted_price") is not None
-                    else ship.get("price")
+                    else money_field(ship, "price")
                 )
-                ship_price = quantize_money(str(raw_ship if raw_ship is not None else "0.00"))
-                ship_tax_lines = ship.get("tax_lines") or []
+                ship_tax_lines = _as_dict_list(ship.get("tax_lines"))
                 ship_tax = sum(
-                    (quantize_money(str(tl.get("price", "0.00"))) for tl in ship_tax_lines),
+                    (money_field(tl, "price") for tl in ship_tax_lines),
                     start=ZERO,
                 )
                 ship_gross = ship_price if taxes_included else (ship_price + ship_tax)
@@ -243,8 +266,13 @@ def aggregate_orders_by_day(
             # Payments reflect gross/original order amount; every refund is emitted
             # once as its own standalone refund event keyed by refund_id so refunds
             # near order creation are never double-booked across overlapping windows.
-            order_total = quantize_money(str(order.get("total_price", "0.00")))
-            gateways = order.get("payment_gateway_names") or ["shopify_payments"]
+            order_total = money_field(order, "total_price")
+            raw_gateways = order.get("payment_gateway_names")
+            gateways = (
+                raw_gateways
+                if isinstance(raw_gateways, list) and raw_gateways
+                else ["shopify_payments"]
+            )
             method = shopify_gateway_method(str(gateways[0]))
             payment_buckets[method] += order_total
 
@@ -334,16 +362,18 @@ def build_refund_event(
         return None
     refund_ts = refund.get("created_at") or (order.get("updated_at") if order else None)
     refund_day = to_oslo_date(refund_ts) if refund_ts else oslo_today()
+    order_dict = _as_dict(order)
     ship_country = str(
-        (((order or {}).get("shipping_address") or {}).get("country_code"))
-        or (((order or {}).get("billing_address") or {}).get("country_code"))
+        _as_dict(order_dict.get("shipping_address")).get("country_code")
+        or _as_dict(order_dict.get("billing_address")).get("country_code")
         or "NO"
     ).upper()
     is_export = ship_country != "NO"
+    refund_txs = _as_dict_list(refund.get("transactions"))
     currency = str(
-        (order.get("currency") if order else None)
+        (order_dict.get("currency") if order else None)
         or next(
-            (t.get("currency") for t in (refund.get("transactions") or []) if t.get("currency")),
+            (t.get("currency") for t in refund_txs if t.get("currency")),
             None,
         )
         or "NOK"
@@ -355,43 +385,68 @@ def build_refund_event(
     warnings: list[str] = []
     refund_total = ZERO
 
-    for rli in refund.get("refund_line_items") or []:
-        sub = quantize_money(str(rli.get("subtotal", "0.00")))
-        r_tax = quantize_money(str(rli.get("total_tax", "0.00")))
+    for rli in _as_dict_list(refund.get("refund_line_items")):
+        sub = money_field(rli, "subtotal")
+        r_tax = money_field(rli, "total_tax")
         r_gross = sub + r_tax
         if r_gross == ZERO:
             continue
-        orig_item = rli.get("line_item") or {}
+        orig_item = _as_dict(rli.get("line_item"))
         is_gc = bool(orig_item.get("gift_card"))
         category = SaleLineCategory.GIFT_CARD if is_gc else SaleLineCategory.PRODUCT
-        rate_pct = Decimal("0") if is_gc else shopify_rate_pct(orig_item.get("tax_lines") or [])
+        rate_pct = (
+            Decimal("0") if is_gc else shopify_rate_pct(_as_dict_list(orig_item.get("tax_lines")))
+        )
         sale_buckets[(category, rate_pct, is_export and rate_pct == ZERO)] -= r_gross
         refund_total += r_gross
 
-    for adj in refund.get("order_adjustments") or []:
+    for adj in _as_dict_list(refund.get("order_adjustments")):
         kind = str(adj.get("kind") or "").lower()
-        if kind != "shipping_refund":
-            continue
-        adj_amt = abs(quantize_money(str(adj.get("amount", "0.00"))))
-        adj_tax = abs(quantize_money(str(adj.get("tax_amount", "0.00"))))
-        adj_gross = adj_amt + adj_tax
-        if adj_gross == ZERO:
-            continue
-        rate_pct = Decimal("0")
-        if adj_amt > ZERO and adj_tax > ZERO:
-            rate_pct = ((adj_tax / adj_amt) * Decimal("100")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+        if kind == "shipping_refund":
+            adj_amt = abs(money_field(adj, "amount"))
+            adj_tax = abs(money_field(adj, "tax_amount"))
+            adj_gross = adj_amt + adj_tax
+            if adj_gross == ZERO:
+                continue
+            rate_pct = Decimal("0")
+            if adj_amt > ZERO and adj_tax > ZERO:
+                rate_pct = ((adj_tax / adj_amt) * Decimal("100")).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            sale_buckets[(SaleLineCategory.SHIPPING, rate_pct, is_export and rate_pct == ZERO)] -= (
+                adj_gross
             )
-        sale_buckets[(SaleLineCategory.SHIPPING, rate_pct, is_export and rate_pct == ZERO)] -= (
-            adj_gross
-        )
-        refund_total += adj_gross
+            refund_total += adj_gross
+        else:
+            # Non-shipping order_adjustments (e.g. refund_discrepancy): signed
+            # amounts where negative increases the refund and positive reduces it
+            # (such as a restocking/handling fee). Include so sales_lines stay
+            # balanced with payment_lines, flagging review when VAT is unspecified.
+            signed_amt = money_field(adj, "amount")
+            signed_tax = money_field(adj, "tax_amount")
+            signed_gross = signed_amt + signed_tax
+            if signed_gross == ZERO:
+                continue
+            if signed_amt != ZERO and signed_tax != ZERO:
+                adj_rate = ((abs(signed_tax) / abs(signed_amt)) * Decimal("100")).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                sale_buckets[
+                    (SaleLineCategory.PRODUCT, adj_rate, is_export and adj_rate == ZERO)
+                ] += signed_gross
+            else:
+                sale_buckets[(SaleLineCategory.PRODUCT, None, False)] += signed_gross
+                warnings.append(
+                    "Refusjonen inneholder en manuell justering uten mva-fordeling. "
+                    "Kontroller mva-koden før bokføring."
+                )
+            refund_total -= signed_gross
 
     if refund_total == ZERO:
         tx_sum = sum(
             (
-                abs(quantize_money(str(t.get("amount", "0.00"))))
-                for t in (refund.get("transactions") or [])
+                abs(money_field(t, "amount"))
+                for t in refund_txs
                 if str(t.get("status") or "success").lower() == "success"
             ),
             start=ZERO,
@@ -400,7 +455,10 @@ def build_refund_event(
             return None
         refund_total = tx_sum
         order_rates = (
-            {shopify_rate_pct(li.get("tax_lines") or []) for li in (order.get("line_items") or [])}
+            {
+                shopify_rate_pct(_as_dict_list(li.get("tax_lines")))
+                for li in _as_dict_list(order_dict.get("line_items"))
+            }
             if order
             else set()
         )
@@ -415,10 +473,13 @@ def build_refund_event(
                 "Refusjonen mangler linjefordeling for mva. Kontroller mva-koden før bokføring."
             )
 
-    tx_gateways = [
-        str(t.get("gateway")) for t in (refund.get("transactions") or []) if t.get("gateway")
-    ]
-    default_gateways = (order or {}).get("payment_gateway_names") or ["shopify_payments"]
+    tx_gateways = [str(t.get("gateway")) for t in refund_txs if t.get("gateway")]
+    raw_default_gateways = order_dict.get("payment_gateway_names")
+    default_gateways = (
+        raw_default_gateways
+        if isinstance(raw_default_gateways, list) and raw_default_gateways
+        else ["shopify_payments"]
+    )
     gateways = tx_gateways or default_gateways
     method = shopify_gateway_method(str(gateways[0]))
     order_id = str(refund.get("order_id") or (order.get("id") if order else "") or "").strip()
@@ -500,7 +561,7 @@ def extract_standalone_refund_events(
     for order in orders:
         if order.get("test"):
             continue
-        for refund in order.get("refunds") or []:
+        for refund in _as_dict_list(order.get("refunds")):
             rid = str(refund.get("id") or "").strip()
             if not rid or rid in seen_refund_ids:
                 continue

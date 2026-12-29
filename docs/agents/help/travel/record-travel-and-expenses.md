@@ -18,15 +18,15 @@ A **reiseregning** combines mileage (`Kjøring`), per-diem (`Diett`), unsubstant
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator», or «Eier» to create, approve, book, pay out, or reverse claims. A «Leser» or «Revisor» can view claims and download PDFs.
+- They need the role «Medlem», «Regnskapsfører», «Administrator», or «Eier» to create, approve, book, pay out, or reverse claims. A «Leser» or «Revisor» can view claims and download PDFs.
 - For an **ENK** (enkeltpersonforetak), flat-rate «Diett» and «Nattillegg» are not permitted under skatteloven § 6-1 and are hidden in the form; record actual hotel and meal receipts as «Utlegg» on account `7140` or `7160` instead, and use the «Kjørebok (ENK)» tab for private car mileage.
 
 ## Steps
 
-1. Click the company's name at the top right and open «Reise og kjørebok» (`https://myntos.no/reise/`).
+1. Open «Mer» in the top menu → «Reise og kjørebok» (`https://myntos.no/reise/`).
 2. Make sure the tab «Reiseregning og utlegg» is selected.
 3. Optional: open «Satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)» to compare Skatteetaten's tax-free rates (`3,50 kr/km`, diett) against Statens reiseregulativ (`5,30 kr/km` in 2026; `5,71 kr/km` from 1 January 2027, plus diett with taxable/AGA excess).
-4. In «Ny reiseregning eller utleggsrapport», choose «Type krav» («Reiseregning (kjøring, diett, utlegg)» or «Utleggsrapport (kvitteringsutlegg)»).
+4. In «Ny reiseregning eller utleggsrapport» (if previous claims are already listed, press «+ Ny reiseregning / utlegg» first to open the form), choose «Type krav» («Reiseregning (kjøring, diett, utlegg)» or «Utleggsrapport (kvitteringsutlegg)»).
 5. For a reiseregning, choose «Satsordning»: «Trekkfrie satser (Skatteetaten)» or «Statens reiseregulativ» (`5,30 kr/km` in 2026; `5,71 kr/km` in 2027).
 6. Fill in «Navn på den som krever» (and optionally link «Koblet til ansatt i lønn (valgfritt)» on AS companies so the approved claim can be paid out and reported in A-melding via «Lønn»), «Tittel», and optionally «Reisemål (valgfritt)», «Formål med reisen eller utlegget», «Avreise (valgfritt)», and «Hjemkomst (valgfritt)».
 7. Fill in the lines under «Linjer» (click «+ Legg til linje» to add more):

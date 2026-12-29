@@ -29,6 +29,7 @@ from myntos.domain.koblinger.adapters.base import (
     ConnectorManifest,
     compute_expires_at,
     fetch_bounded_bytes,
+    minor_field,
     oslo_date_range_to_utc,
     parse_decimal_json,
     require_non_empty,
@@ -43,7 +44,6 @@ from myntos.domain.koblinger.canonical import (
     CanonicalSaleLine,
     ConnectorCategory,
     EventKind,
-    minor_units_to_decimal,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -65,14 +65,27 @@ def _stripe_headers(api_key: str) -> dict[str, str]:
     }
 
 
+_MAX_TIMESTAMP_DIGITS = 15
+_MAX_STRIPE_SIGNATURES = 10
+
+
 def _parse_stripe_signature(header_value: str) -> tuple[int, list[str]]:
     timestamp: int | None = None
     signatures: list[str] = []
     for part in header_value.split(","):
         key, _, val = part.strip().partition("=")
-        if key == "t" and val.isascii() and val.isdigit():
+        if key == "t":
+            if (
+                timestamp is not None
+                or not val
+                or len(val) > _MAX_TIMESTAMP_DIGITS
+                or not (val.isascii() and val.isdigit())
+            ):
+                raise ConnectorAuthError("ugyldig Stripe-Signature-header")
             timestamp = int(val)
         elif key == "v1" and val:
+            if len(signatures) >= _MAX_STRIPE_SIGNATURES:
+                raise ConnectorAuthError("ugyldig Stripe-Signature-header")
             signatures.append(val.strip().lower())
     if timestamp is None or not signatures:
         raise ConnectorAuthError("ugyldig Stripe-Signature-header")
@@ -250,7 +263,7 @@ class StripeAdapter(BaseConnectorAdapter):
         currency = str(payout.get("currency") or "nok").upper()
         arrival = payout.get("arrival_date") or payout.get("created")
         event_date = to_oslo_date(arrival) if arrival is not None else oslo_today()
-        reported_net = minor_units_to_decimal(payout.get("amount", 0))
+        reported_net = minor_field(payout, "amount")
 
         gross_sales = ZERO
         refunds = ZERO
@@ -263,8 +276,8 @@ class StripeAdapter(BaseConnectorAdapter):
             if tx_type == "payout":
                 continue
             tx_count += 1
-            amt = minor_units_to_decimal(tx.get("amount", 0))
-            fee = minor_units_to_decimal(tx.get("fee", 0))
+            amt = minor_field(tx, "amount")
+            fee = minor_field(tx, "fee")
             fees += fee
             if tx_type in {"charge", "payment"}:
                 if amt >= ZERO:
@@ -486,7 +499,15 @@ class StripeAdapter(BaseConnectorAdapter):
             return []
         try:
             return [self._translate_payout(payout, [])]
-        except (ValueError, InvalidOperation, KeyError, TypeError, OverflowError, OSError) as err:
+        except (
+            ValueError,
+            InvalidOperation,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            OSError,
+        ) as err:
             raise InvalidConnectorConfigError("ugyldig utbetalingsdata i Stripe webhook") from err
 
     def build_oauth_authorize_url(

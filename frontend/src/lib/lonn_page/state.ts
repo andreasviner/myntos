@@ -1,3 +1,4 @@
+import { parseDecimalToOreBigInt, parseOreBigInt } from '../amount';
 import type {
   Company,
   Employment,
@@ -15,7 +16,8 @@ import type {
   ExtendedPayrollRun,
 } from '../api_hr';
 import { ApiError } from '../api';
-import { el, setStatus, show } from '../dom';
+import { el, setStatus, show, tableCell as cell } from '../dom';
+export { cell };
 import { kroner } from '../format';
 import { t } from '../i18n';
 import { normalizeNorwegianDecimal } from '../number_parse';
@@ -55,7 +57,7 @@ export interface LonnPageActions {
   refreshAll(): Promise<void>;
   renderSettings(s: PayrollSettings): void;
   loadFeriepengerAdjustmentPreview(quiet?: boolean): Promise<void>;
-  renderEmployees(list: ExtendedEmployee[]): void;
+  renderEmployees(list: ExtendedEmployee[], options?: { syncRunOverrides?: boolean }): void;
   openEmploymentForm(emp: ExtendedEmployee, existingAf?: Employment): void;
   syncBenefitFields(): void;
   syncPayCodeCategoryDefaults(): void;
@@ -187,16 +189,22 @@ export function createLonnPageContext(): LonnPageContext {
   };
 }
 
+export function dataCell(text: string, style?: boolean | string): HTMLTableCellElement {
+  const td = cell(text, style);
+  td.setAttribute('data-no-translate', '');
+  return td;
+}
+
 export function mayWrite(ctx: LonnPageContext): boolean {
-  return canInCompany(ctx.company, 'ledger:write');
+  return Boolean(ctx.company) && canInCompany(ctx.company, 'ledger:write');
 }
 
 export function mayManage(ctx: LonnPageContext): boolean {
-  return canInCompany(ctx.company, 'organization:manage');
+  return Boolean(ctx.company) && canInCompany(ctx.company, 'organization:manage');
 }
 
 export function mayManageMembers(ctx: LonnPageContext): boolean {
-  return canInCompany(ctx.company, 'member:manage');
+  return Boolean(ctx.company) && canInCompany(ctx.company, 'member:manage');
 }
 
 /**
@@ -217,18 +225,11 @@ export function refreshSafely(ctx: LonnPageContext): Promise<void> {
   });
 }
 
-export function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className) td.className = className;
-  td.textContent = text;
-  return td;
-}
-
 export function taxAmountCell(total: string, extra?: string): HTMLTableCellElement {
   const td = document.createElement('td');
   td.className = 'num';
   td.append(document.createTextNode(kroner(total)));
-  if (extra && Number(extra) > 0) {
+  if (extra && parseOreBigInt(extra) > 0n) {
     const note = document.createElement('span');
     note.className = 'draft-line-note';
     note.textContent = `inkl. ekstra ${kroner(extra)}`;
@@ -238,9 +239,9 @@ export function taxAmountCell(total: string, extra?: string): HTMLTableCellEleme
 }
 
 export function signedKroner(raw: string): string {
-  const num = Number(raw);
-  if (!Number.isFinite(num) || num === 0) return kroner('0.00');
-  return num > 0 ? `+${kroner(raw)}` : kroner(raw);
+  const ore = parseDecimalToOreBigInt(raw);
+  if (ore === null || ore === 0n) return kroner('0.00');
+  return ore > 0n ? `+${kroner(raw)}` : kroner(raw);
 }
 
 export function normalizeDecimal(raw: string): string {

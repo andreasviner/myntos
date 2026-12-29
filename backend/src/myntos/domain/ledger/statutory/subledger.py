@@ -10,7 +10,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.faktura.models import InvoiceStatus, SalesDocument
+from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.ledger.chart import (
     OPENING_JOURNAL_ID,
     PAYABLES_ACCOUNT,
@@ -184,9 +184,22 @@ def _compute_party_open_items(
         if is_customer:
             root_doc_id: int | None = None
             if line.settles_document_pk is not None and line.settles_document_pk in docs_by_id:
-                root_doc_id = line.settles_document_pk
+                target = docs_by_id[line.settles_document_pk]
+                if (
+                    target.credits_document_pk is not None
+                    and target.credits_document_pk in docs_by_id
+                ):
+                    root_doc_id = target.credits_document_pk
+                else:
+                    root_doc_id = target.id
             elif line.tx_pk in tx_to_doc:
                 doc = tx_to_doc[line.tx_pk]
+                if doc.credits_document_pk is not None and doc.credits_document_pk in docs_by_id:
+                    root_doc_id = doc.credits_document_pk
+                else:
+                    root_doc_id = doc.id
+            elif line.reverses_tx_pk is not None and line.reverses_tx_pk in tx_to_doc:
+                doc = tx_to_doc[line.reverses_tx_pk]
                 if doc.credits_document_pk is not None and doc.credits_document_pk in docs_by_id:
                     root_doc_id = doc.credits_document_pk
                 else:
@@ -220,7 +233,10 @@ def _compute_party_open_items(
         doc = docs_by_id[doc_id]
         doc_date = doc.issue_date or group_lines[0].tx_date
         due_date = doc.due_date or doc_date
-        ref = f"Faktura {doc.document_number}" if doc.document_number else group_lines[0].voucher_no
+        prefix = "Kreditnota" if doc.document_type is DocumentType.KREDITNOTA else "Faktura"
+        ref = (
+            f"{prefix} {doc.document_number}" if doc.document_number else group_lines[0].voucher_no
+        )
         linked_items.append(
             _MutableOpenItem(
                 reference=ref,
@@ -404,7 +420,9 @@ async def subledger(
     parties_by_id = {party.id: party for party in parties}
 
     default_number = RECEIVABLES_ACCOUNT if party_type is PartyType.KUNDE else PAYABLES_ACCOUNT
-    control_ids: set[int] = {party.balance_account_id for party in parties}
+    control_ids: set[int] = {
+        party.balance_account_id for party in parties if party.balance_account_id in accounts_by_id
+    }
     for acc in accounts_by_id.values():
         if acc.account_number == default_number:
             control_ids.add(acc.id)
@@ -449,8 +467,10 @@ async def subledger(
             )
             .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
+            .join(Account, Account.id == TransactionLine.account_id)
             .where(
                 Journal.company_id == company.id,
+                Account.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 TransactionLine.account_id.in_(control_ids),
                 Transaction.transaction_date <= cutoff,

@@ -26,7 +26,7 @@ from myntos.domain.faktura.models import (
     SalesDocument,
     SalesDocumentLine,
 )
-from myntos.domain.faktura.totals import breakdown, line_net, totals
+from myntos.domain.faktura.totals import line_net, totals
 from myntos.domain.faktura.vat import (
     UnsupportedSalesTaxCodeError,
     VatCategory,
@@ -187,7 +187,7 @@ def test_breakdown_separates_rates_and_categories() -> None:
             make_line(4, unit_price="100.00", tax_code="52"),
         ]
     )
-    groups = breakdown(document, document.lines)
+    groups = totals(document, document.lines).subtotals
     by_key = {(group.category, group.rate): group for group in groups}
 
     assert len(groups) == 3
@@ -204,7 +204,7 @@ def test_breakdown_separates_rates_and_categories() -> None:
 
 def test_reverse_charge_overrides_every_line_category() -> None:
     document = make_document(reverse_charge=True)
-    groups = breakdown(document, document.lines)
+    groups = totals(document, document.lines).subtotals
     assert [group.category for group in groups] == [VatCategory.REVERSE_CHARGE]
     assert groups[0].tax_amount == Decimal("0.00")
     assert totals(document).tax_total == Decimal("0.00")
@@ -327,7 +327,7 @@ def test_unntatt_omsetning_may_share_an_invoice_with_taxable_sales() -> None:
     """
     document = make_document(lines=[make_line(1, tax_code="3"), make_line(2, tax_code="6")])
     assert blocking(check(document, today=TODAY)) == []
-    assert {group.category for group in breakdown(document, document.lines)} == {
+    assert {group.category for group in totals(document, document.lines).subtotals} == {
         VatCategory.STANDARD,
         VatCategory.EXEMPT,
     }

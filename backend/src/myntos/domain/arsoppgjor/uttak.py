@@ -69,7 +69,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor import takseringsregler as regler
-from myntos.domain.arsoppgjor._years import find_financial_year as _financial_year
+from myntos.domain.arsoppgjor._years import (
+    decimal_problem as _decimal_problem,
+)
+from myntos.domain.arsoppgjor._years import (
+    find_financial_year as _financial_year,
+)
+from myntos.domain.arsoppgjor._years import (
+    reverse_standing_voucher,
+)
 from myntos.domain.arsoppgjor.buskap import catalogue, year_refusal
 from myntos.domain.arsoppgjor.closing import normalised_form
 from myntos.domain.arsoppgjor.errors import (
@@ -94,7 +102,6 @@ from myntos.domain.ledger.models import (
     Account,
     AccountType,
     Company,
-    FinancialYear,
     Journal,
     Transaction,
     TransactionLine,
@@ -308,14 +315,6 @@ async def state(db: AsyncSession, *, company: Company, year: int) -> UttakState:
 # --- The review -------------------------------------------------------------------
 
 
-def _decimal_problem(value: Decimal, step: Decimal, what: str) -> str | None:
-    if value < 0:
-        return f"{what} kan ikke være negativ"
-    if value != value.quantize(step):
-        return f"{what} har for mange desimaler"
-    return None
-
-
 def _vat_code(
     company: Company,
     meldinger: naering.Naeringer,
@@ -348,7 +347,10 @@ async def review(
     if refusal is not None:
         findings.append(feil("aar_ikke_aapent", refusal[0].upper() + refusal[1:] + "."))
     day = occurred_on or (fiscal.end_date if fiscal is not None else None)
-    if fiscal is not None and day is not None and not fiscal.start_date <= day <= fiscal.end_date:
+    day_in_fiscal = (
+        fiscal is not None and day is not None and fiscal.start_date <= day <= fiscal.end_date
+    )
+    if fiscal is not None and day is not None and not day_in_fiscal:
         findings.append(
             feil(
                 "dato_utenfor_aaret",
@@ -402,6 +404,7 @@ async def review(
         if problem is not None:
             findings.append(feil("ugyldig_mengde", f"{where}: {problem}."))
             continue
+        deviated_from_norm = False
         if product.value is not None:
             if rates is None:
                 findings.append(
@@ -424,14 +427,8 @@ async def review(
                         )
                     )
                     continue
-                findings.append(
-                    merknad(
-                        "avvik_fra_norm",
-                        f"{where}: normen for {product.label.lower()} er {product.value} kr, "
-                        f"og listen bruker {line.unit_value} kr ({line.description.strip()}).",
-                    )
-                )
                 unit_value = line.unit_value
+                deviated_from_norm = True
         else:
             if line.unit_value is None:
                 findings.append(
@@ -450,24 +447,48 @@ async def review(
             continue
         account_number = (line.account_number or "").strip() or product.account
         account = accounts.get(account_number)
-        if account is None and account_number not in KNOWN_ACCOUNTS:
-            findings.append(
-                feil(
-                    "ukjent_konto",
-                    f"{where}: konto {account_number} finnes ikke i kontoplanen.",
+        if account is None:
+            seed_account = KNOWN_ACCOUNTS.get(account_number)
+            if seed_account is None:
+                findings.append(
+                    feil(
+                        "ukjent_konto",
+                        f"{where}: konto {account_number} finnes ikke i kontoplanen.",
+                    )
                 )
-            )
-            continue
-        if account is not None and account.account_type is not AccountType.INNTEKT:
-            findings.append(
-                feil(
-                    "ikke_inntektskonto",
-                    f"{where}: et uttak er en inntekt, og konto {account_number} er ikke en "
-                    "inntektskonto.",
+                continue
+            if seed_account.account_type is not AccountType.INNTEKT:
+                findings.append(
+                    feil(
+                        "ikke_inntektskonto",
+                        f"{where}: et uttak er en inntekt, og konto {account_number} er ikke en "
+                        "inntektskonto.",
+                    )
                 )
-            )
+                continue
+        else:
+            if account.account_type is not AccountType.INNTEKT:
+                findings.append(
+                    feil(
+                        "ikke_inntektskonto",
+                        f"{where}: et uttak er en inntekt, og konto {account_number} er ikke en "
+                        "inntektskonto.",
+                    )
+                )
+                continue
+            if not account.is_active:
+                findings.append(
+                    feil(
+                        "inaktiv_konto",
+                        f"{where}: konto {account_number} er deaktivert i kontoplanen.",
+                    )
+                )
+                continue
+        raw_value = line.quantity * unit_value
+        if raw_value > Decimal("999999999999.99"):
+            findings.append(feil("ugyldig_verdi", f"{where}: verdien er for stor."))
             continue
-        value = posting.quantize_money(line.quantity * unit_value)
+        value = posting.quantize_money(raw_value)
         if value <= ZERO:
             findings.append(
                 feil(
@@ -476,12 +497,20 @@ async def review(
                 )
             )
             continue
+        if deviated_from_norm:
+            findings.append(
+                merknad(
+                    "avvik_fra_norm",
+                    f"{where}: normen for {product.label.lower()} er {product.value} kr, "
+                    f"og listen bruker {unit_value} kr ({line.description.strip()}).",
+                )
+            )
         tax_code: str | None = None
         rate: Decimal | None = None
         vat = ZERO
-        if day is not None:
+        if day_in_fiscal and day is not None:
             tax_code = _vat_code(company, meldinger, day, account_number, product)
-        if tax_code is not None and day is not None:
+        if tax_code is not None and day_in_fiscal and day is not None:
             tax = await ledger_service._resolve_tax_code(db, company, tax_code)
             rate = posting.rate_on(tax, day)
             vat = posting.compute_tax(value, rate)
@@ -577,22 +606,24 @@ async def _post_voucher(
             record_id="1",
             account=accounts[PRIVATE_ACCOUNT],
             description=text,
-            debit=checked.total_value + checked.total_vat,
+            debit=posting.quantize_money(checked.total_value + checked.total_vat),
             credit=ZERO,
         )
     ]
     for position, line in enumerate(checked.lines, start=2):
+        line_value = posting.quantize_money(line.value)
+        line_vat = posting.quantize_money(line.vat)
         row = TransactionLine(
             record_id=str(position),
             account=accounts[line.account_number],
             description=(line.description or line.label)[:255],
             debit=ZERO,
-            credit=line.value,
+            credit=line_value,
         )
         if line.tax_code is not None and line.vat_rate is not None:
             tax = await ledger_service._resolve_tax_code(db, company, line.tax_code)
             posting.set_tax_information(
-                row, tax_code=tax, rate=line.vat_rate, basis=line.value, amount=line.vat
+                row, tax_code=tax, rate=line.vat_rate, basis=line_value, amount=line_vat
             )
             if line.tax_code in SPESIFIKASJON_CODES[Spesifikasjon.UTTAK]:
                 row.vat_specification = Spesifikasjon.UTTAK.value
@@ -604,7 +635,7 @@ async def _post_voucher(
                 account=accounts[OUTPUT_VAT_ACCOUNT],
                 description=text,
                 debit=ZERO,
-                credit=checked.total_vat,
+                credit=posting.quantize_money(checked.total_vat),
             )
         )
     transaction = Transaction(
@@ -629,24 +660,13 @@ async def _post_voucher(
 async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
-    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
-    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, original.journal_id, original.financial_year
-        ),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=original.financial_year,
-        description=f"Reversering av private uttak {original.transaction_id}",
+    return await reverse_standing_voucher(
+        db,
+        company=company,
+        voucher_pk=voucher_pk,
+        description_prefix="Reversering av private uttak",
+        created_by_user_id=created_by_user_id,
     )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = created_by_user_id
-    posting.post(reversal)
-    db.add(reversal)
-    await db.flush()
-    return reversal
 
 
 async def post_uttak(
@@ -659,12 +679,10 @@ async def post_uttak(
     correct: bool = False,
     created_by_user_id: int | None = None,
 ) -> FarmWithdrawal:
-    """Store the list and post its voucher; with ``correct`` replace the standing one."""
-    await db.execute(
-        select(FinancialYear.id)
-        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
-        .with_for_update()
-    )
+    """Store the list and post its voucher under Company -> FinancialYear lock."""
+    _require_landbruk(company)
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    await _financial_year(db, company, year, for_update=True)
     checked = await review(db, company=company, year=year, lines=lines, occurred_on=occurred_on)
     problems = blocking(checked.findings)
     if problems:
@@ -727,7 +745,8 @@ async def withdraw_uttak(
 ) -> FarmWithdrawal:
     """Withdraw the standing list: reverse its voucher, store an empty list in its place."""
     _require_landbruk(company)
-    fiscal = await _financial_year(db, company, year)
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    fiscal = await _financial_year(db, company, year, for_update=True)
     refusal = year_refusal(fiscal, year)
     if refusal is not None or fiscal is None:
         raise FarmYearNotOpenError(refusal or f"regnskapsåret {year} finnes ikke")

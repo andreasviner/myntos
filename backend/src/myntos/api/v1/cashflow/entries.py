@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Path, Query, Request, status
 
 from myntos.api.deps import (
     ATTACH_TO_VOUCHER,
@@ -20,13 +20,21 @@ from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
+from myntos.domain.ledger.errors import CannotReverseHereError
 from myntos.domain.mva import naering as mva_naering
 from myntos.domain.notifications import mva_threshold as mva_threshold_notifications
 from myntos.domain.timer import project_dimension
 from myntos.domain.webhooks import service as webhook_service
 
-from .helpers import _cash_flow_response, _composite_parts, _label_for, _oslo_today, _via
+from .helpers import (
+    _cash_flow_response,
+    _composite_parts,
+    _label_for,
+    _oslo_today,
+    _prelock_edit_financial_years,
+    _via,
+)
 from .schemas import (
     CashFlowResponse,
     CreateCashFlowRequest,
@@ -37,20 +45,23 @@ from .schemas import (
 
 router = APIRouter(tags=["kontantstrøm"])
 
+_MAX_PG_INT32 = 2_147_483_647
+VoucherIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
+
 
 @router.get("/companies/{company_id}/cashflow", openapi_extra=KEY_READ)
 async def list_entries(
     context: CurrentCompany,
     db: DbSession,
-    financial_year: int | None = None,
+    financial_year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
     direction: CashFlowDirection | None = None,
     fra: Annotated[date | None, Query()] = None,
     til: Annotated[date | None, Query()] = None,
-    party_id: Annotated[int | None, Query()] = None,
+    party_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
     include_reversed: Annotated[bool, Query()] = True,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=_MAX_PG_INT32),
 ) -> list[CashFlowResponse]:
     """The payment register (kontantstrøm): every payment in and out, newest first.
 
@@ -94,7 +105,7 @@ async def list_entries(
         from_date=fra,
         to_date=til,
         party_pk=party_id,
-        search=sok,
+        search=sok.replace("\x00", "") if sok is not None else None,
         include_reversed=include_reversed,
         limit=limit,
         offset=offset,
@@ -258,8 +269,10 @@ async def record_entry(
     openapi_extra=key_post("rette en betaling", attachments=ATTACH_TO_VOUCHER),
 )
 async def edit_entry(
-    voucher_id: int,
+    voucher_id: VoucherIdPath,
     payload: CreateCashFlowRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
@@ -313,6 +326,23 @@ async def edit_entry(
         project_id=payload.project_id,
         dimension_value_ids=payload.dimension_value_ids,
     )
+    entry_type = CASH_FLOW_TYPES.get(payload.type_code)
+    needed_accounts = [
+        num
+        for num in (
+            entry_type.account_number if entry_type is not None else None,
+            payload.account_number,
+            payload.payment_method.account_number,
+        )
+        if num
+    ]
+    await _prelock_edit_financial_years(
+        db,
+        company=context.company,
+        voucher_pk=voucher_id,
+        target_date=payload.occurred_on,
+        needed_accounts=needed_accounts,
+    )
     # Both new vouchers are this person's work, the reversal included: they are
     # the one correcting the entry, whoever made it.
     await ledger_service.reverse_cash_flow(
@@ -353,6 +383,19 @@ async def edit_entry(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
     assert view is not None  # noqa: S101
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="bilag.bokfort",
+        resource_type="voucher",
+        resource_id=transaction.id,
+    )
+    if view.direction is CashFlowDirection.INN:
+        await mva_threshold_notifications.schedule_mva_threshold_push(
+            db, request, background, company=context.company
+        )
     return _cash_flow_response(view, internal_note=saved_ctx.human_note if saved_ctx else None)
 
 
@@ -441,7 +484,9 @@ async def record_composite(
         resource_type="voucher",
         resource_id=transaction.id,
     )
-    if view.direction is CashFlowDirection.INN:
+    if view.direction is CashFlowDirection.INN or any(
+        part.direction is CashFlowDirection.INN for part in view.parts
+    ):
         await mva_threshold_notifications.schedule_mva_threshold_push(
             db, request, background, company=context.company
         )
@@ -454,8 +499,10 @@ async def record_composite(
     openapi_extra=key_post("rette et sammensatt bilag", attachments=ATTACH_TO_VOUCHER),
 )
 async def edit_composite(
-    voucher_id: int,
+    voucher_id: VoucherIdPath,
     payload: CreateCompositeRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
@@ -477,6 +524,20 @@ async def edit_composite(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     parts = await _composite_parts(db, company=context.company, payload=payload)
+    comp_needed: list[str] = [payload.payment_method.account_number]
+    for line in payload.lines:
+        line_type = CASH_FLOW_TYPES.get(line.type_code)
+        if line_type is not None:
+            comp_needed.append(line_type.account_number)
+        if line.account_number:
+            comp_needed.append(line.account_number)
+    await _prelock_edit_financial_years(
+        db,
+        company=context.company,
+        voucher_pk=voucher_id,
+        target_date=payload.occurred_on,
+        needed_accounts=comp_needed,
+    )
     await ledger_service.reverse_cash_flow(
         db,
         company=context.company,
@@ -507,12 +568,29 @@ async def edit_composite(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
     assert view is not None  # noqa: S101
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="bilag.bokfort",
+        resource_type="voucher",
+        resource_id=transaction.id,
+    )
+    if view.direction is CashFlowDirection.INN or any(
+        part.direction is CashFlowDirection.INN for part in view.parts
+    ):
+        await mva_threshold_notifications.schedule_mva_threshold_push(
+            db, request, background, company=context.company
+        )
     return _cash_flow_response(view, internal_note=saved_ctx.human_note if saved_ctx else None)
 
 
 @router.get("/companies/{company_id}/cashflow/summary", openapi_extra=KEY_READ)
 async def summary(
-    context: CurrentCompany, db: DbSession, financial_year: int | None = None
+    context: CurrentCompany,
+    db: DbSession,
+    financial_year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
 ) -> SummaryResponse:
     """The figures on the overview (oversikten): one year's totals, and two positions today.
 
@@ -568,7 +646,8 @@ async def summary(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     # The year in Norway: in UTC, the first hour of 1 January is still December.
-    year = financial_year if financial_year is not None else _oslo_today().year
+    today = _oslo_today()
+    year = financial_year if financial_year is not None else today.year
     totals = await ledger_service.summarise(db, company=context.company, financial_year=year)
     return SummaryResponse(
         financial_year=totals.financial_year,
@@ -586,7 +665,7 @@ async def summary(
         books_through=totals.books_through,
         positions_as_of=(
             totals.books_through
-            if mva_naering.books_behind(context.company, totals.books_through, _oslo_today())
+            if mva_naering.books_behind(context.company, totals.books_through, today)
             else None
         ),
         by_type=[
@@ -608,7 +687,7 @@ async def summary(
     openapi_extra=key_post("reversere en betaling"),
 )
 async def reverse(
-    voucher_id: int,
+    voucher_id: VoucherIdPath,
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
@@ -653,5 +732,6 @@ async def reverse(
     view = ledger_service.describe(
         reversal, created_by_name=user.full_name, created_via=_via(context)
     )
-    assert view is not None  # noqa: S101
+    if view is None:
+        raise CannotReverseHereError("bilaget kan ikke reverseres i betalingsregisteret")
     return _cash_flow_response(view)

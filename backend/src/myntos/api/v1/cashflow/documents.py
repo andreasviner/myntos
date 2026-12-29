@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Path, Response, UploadFile, status
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -16,11 +16,13 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.files import FILE_SECURITY_HEADERS, file_response, read_upload_capped
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.bilag import derived
 from myntos.domain.bilag import service as bilag_service
-from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.errors import VoucherNotFoundError
 
 from .helpers import (
     _attachment_response,
@@ -37,6 +39,10 @@ from .schemas import (
 
 router = APIRouter(tags=["kontantstrøm"])
 
+_MAX_PG_INT32 = 2_147_483_647
+VoucherIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
+AttachmentIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
+
 
 @router.post(
     "/companies/{company_id}/cashflow/{voucher_id}/dokument",
@@ -44,7 +50,7 @@ router = APIRouter(tags=["kontantstrøm"])
     openapi_extra=key_post("legge et dokument i bilagsarkivet"),
 )
 async def upload_document(
-    voucher_id: int,
+    voucher_id: VoucherIdPath,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -74,19 +80,42 @@ async def upload_document(
     ``voucher_not_found``). Needs the role Medlem or above.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    transaction = await ledger_service.get_voucher(
-        db, company=context.company, voucher_pk=voucher_id
-    )
+    existing = await ledger_service.get_voucher(db, company=context.company, voucher_pk=voucher_id)
+    if not existing.is_posted:
+        raise VoucherNotFoundError("finner ikke bilaget")
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
-    attachment = await bilag_service.attach_document(
-        db,
+    prepared = await bilag_service.prepare_attachment(
         storage,
-        company=context.company,
-        transaction=transaction,
         content=content,
-        filename=filename or file.filename or "bilag.pdf",
-        uploaded_by_user_id=user.id,
+        filename=(filename or "").strip() or (file.filename or "").strip(),
     )
+    committed = False
+    try:
+
+        async def _commit_link() -> Attachment:
+            nonlocal committed
+            transaction = await ledger_service.get_voucher(
+                db, company=context.company, voucher_pk=voucher_id
+            )
+            if not transaction.is_posted:
+                raise VoucherNotFoundError("finner ikke bilaget")
+            att = await bilag_service.link_prepared_attachment(
+                db,
+                company=context.company,
+                transaction=transaction,
+                prepared=prepared,
+                uploaded_by_user_id=user.id,
+            )
+            await db.commit()
+            committed = True
+            return att
+
+        attachment = await run_uninterruptible(_commit_link())
+    except BaseException:
+        if not committed:
+            await bilag_service.cleanup_orphan_blobs(db, storage, [prepared.storage_key])
+        raise
     return _attachment_response(attachment)
 
 
@@ -138,7 +167,7 @@ async def check_duplicate_documents(
     openapi_extra=key_post("merke et dokument i bilagsarkivet som fjernet"),
 )
 async def remove_document(
-    attachment_id: int,
+    attachment_id: AttachmentIdPath,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -179,7 +208,7 @@ async def remove_document(
 
 @router.get("/companies/{company_id}/dokument/{attachment_id}", openapi_extra=KEY_READ)
 async def download_document(
-    attachment_id: int, context: CurrentCompany, db: DbSession, storage: Storage
+    attachment_id: AttachmentIdPath, context: CurrentCompany, db: DbSession, storage: Storage
 ) -> Response:
     """Download one document from the bilag archive, exactly as it was attached.
 
@@ -201,6 +230,7 @@ async def download_document(
     attachment = await bilag_service.get_attachment(
         db, company=context.company, attachment_id=attachment_id
     )
+    await release_db_before_io(db)
     content = await storage.load(attachment.storage_key)
     return file_response(
         content,
@@ -208,12 +238,13 @@ async def download_document(
         filename=attachment.filename,
         disposition="attachment",
         fallback="bilag",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 
 @router.get("/companies/{company_id}/dokument/{attachment_id}/miniatyr", openapi_extra=KEY_READ)
 async def document_thumbnail(
-    attachment_id: int, context: CurrentCompany, db: DbSession, storage: Storage
+    attachment_id: AttachmentIdPath, context: CurrentCompany, db: DbSession, storage: Storage
 ) -> Response:
     """A small picture of a photographed bilag, for the register's listing.
 
@@ -234,6 +265,7 @@ async def document_thumbnail(
     attachment = await bilag_service.get_attachment(
         db, company=context.company, attachment_id=attachment_id
     )
+    await release_db_before_io(db)
     picture = await bilag_service.thumbnail_of(storage, attachment)
     return Response(
         content=picture,

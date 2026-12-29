@@ -135,7 +135,7 @@ async def schedule_mottak_auto_analysis(
     company = await db.scalar(
         select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
     )
-    if company is None or not company.ki_enabled:
+    if company is None or not company.ki_enabled or getattr(company, "is_test", False):
         return
     inbox = await db.scalar(
         select(CompanyInboxAddress).where(CompanyInboxAddress.company_id == company_id)

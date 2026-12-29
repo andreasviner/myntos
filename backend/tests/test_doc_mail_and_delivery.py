@@ -56,7 +56,6 @@ from myntos.domain.faktura.logo import EmailLogoLayout
 from myntos.domain.faktura.models import PdfStyle, SalesDocument
 from myntos.domain.faktura.pdf.render import build_sample_document
 from myntos.domain.faktura.portal_email import (
-    EMAIL_LOGO_CONTENT_ID,
     compose_email_bodies,
     email_logo_content_id,
 )
@@ -248,13 +247,13 @@ def test_mime_combines_text_html_cid_logo_pdf_bcc_and_norwegian_headers() -> Non
         recipient_email="kunde@sorvindu.no",
         subject="Faktura 2027-0001 - Østfold Rør & Varme\nInjected: yes",
         text_body="Faktura 2027-0001\nBeløp: 9 596,25 kr",
-        html_body=f'<html><body><img src="cid:{EMAIL_LOGO_CONTENT_ID}">9 596,25 kr</body></html>',
+        html_body=f'<html><body><img src="cid:{email_logo_content_id()}">9 596,25 kr</body></html>',
         reply_to="post@ostfold-ror.no",
         bcc_email="kopi@ostfold-ror.no",
         attachments=[DocumentAttachment(filename="faktura-2027-0001.pdf", data=pdf_bytes)],
         inline_images=[
             InlineImage(
-                content_id=EMAIL_LOGO_CONTENT_ID,
+                content_id=email_logo_content_id(),
                 filename="firmalogo.png",
                 data=logo_bytes,
                 content_type="image/png",
@@ -287,7 +286,7 @@ def test_mime_combines_text_html_cid_logo_pdf_bcc_and_norwegian_headers() -> Non
 
     img_parts = [p for p in msg.walk() if p.get_content_type() == "image/png"]
     assert len(img_parts) == 1
-    assert img_parts[0].get("Content-ID") == f"<{EMAIL_LOGO_CONTENT_ID}>"
+    assert img_parts[0].get("Content-ID") == f"<{email_logo_content_id()}>"
     assert img_parts[0].get_payload(decode=True) == logo_bytes
 
 
@@ -930,7 +929,7 @@ def test_compose_email_bodies_all_100_style_logo_lang_reply_combos_valid_html() 
                         language=lang,
                         reply_to=reply_to,
                         style=style,
-                        logo_src=f"cid:{EMAIL_LOGO_CONTENT_ID}"
+                        logo_src=f"cid:{email_logo_content_id()}"
                         if layout is not EmailLogoLayout.NONE
                         else None,
                         logo_layout=layout,
@@ -1034,7 +1033,6 @@ def test_doc_mail_and_faktura_brand_helpers_respect_custom_brand_config(
 ) -> None:
     """Doc mail, logo CID, sample PDF, KID compliance, recurring preview & purreplan use brand."""
     # Default brand preserves exact Myntos defaults and English translation parity.
-    assert EMAIL_LOGO_CONTENT_ID == "company-logo@myntos.no"
     assert email_logo_content_id() == "company-logo@myntos.no"
     default_err = DocumentMailNotConfiguredError()
     assert "midlertidig utilgjengelig" in str(default_err)

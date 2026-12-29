@@ -78,7 +78,8 @@ class OwnedSecurity(Base):
     book_value_adjustment: Mapped[Decimal] = mapped_column(
         MONEY, default=Decimal("0.00"), server_default="0.00"
     )
-    fritaksmetoden_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Rule 12 safe default: never grant sktl. § 2-38 fritaksmetoden implicitly.
+    fritaksmetoden_eligible: Mapped[bool] = mapped_column(Boolean, default=False)
     acquired_on: Mapped[date | None] = mapped_column(Date)
     disposed_on: Mapped[date | None] = mapped_column(Date)
     realized_gain_loss: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))

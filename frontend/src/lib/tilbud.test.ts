@@ -12,6 +12,8 @@ import {
   filterQuotes,
   formatQuoteTaxOptionLabel,
   mapTilbudPrefillLines,
+  parseDocumentDiscountAmount,
+  parseDocumentDiscountPercent,
   productToQuoteLine,
   toQuoteLinePayload,
 } from './tilbud';
@@ -246,6 +248,35 @@ describe('product conversion, date helper, transitions, and filtering', () => {
     expect(allowedStatusActions(declined)).toEqual(['utkast']);
     const explicitlyExpired: QuoteResponse = { ...base, id: 5, quote_number: 'T-5', status: 'utlopt' };
     expect(allowedStatusActions(explicitlyExpired)).toContain('utkast');
+    const accepted: QuoteResponse = { ...base, id: 6, quote_number: 'T-6', status: 'akseptert' };
+    expect(canEditQuote(accepted)).toBe(false);
+    expect(canConvertQuote(accepted)).toBe(true);
+  });
+
+  it('rejects zero-decimal quantities, >100% discounts, and malformed dates', () => {
+    const validLine = {
+      product_id: null,
+      description: 'Tjeneste',
+      quantity: '1',
+      unit: 'stk',
+      unit_price: '100',
+      discount_percent: '0',
+      tax_code: '3',
+      income_account_number: '3000',
+    };
+    expect(toQuoteLinePayload({ ...validLine, quantity: '0,00' })).toBeNull();
+    expect(toQuoteLinePayload({ ...validLine, quantity: '0.000000' })).toBeNull();
+    expect(toQuoteLinePayload({ ...validLine, quantity: '-0' })).toBeNull();
+    expect(toQuoteLinePayload({ ...validLine, discount_percent: '100,01' })).toBeNull();
+    expect(toQuoteLinePayload({ ...validLine, discount_percent: '150' })).toBeNull();
+    expect(toQuoteLinePayload({ ...validLine, discount_percent: '100' })).not.toBeNull();
+
+    expect(parseDocumentDiscountPercent('100')).toBe('100');
+    expect(parseDocumentDiscountPercent('100,01')).toBeNull();
+    expect(parseDocumentDiscountPercent('-5')).toBeNull();
+    expect(parseDocumentDiscountAmount('250,50')).toBe('250.50');
+    expect(parseDocumentDiscountAmount('-1')).toBeNull();
+    expect(addDaysIso('bad-date-val', 14)).toBe('bad-date-val');
   });
 
   it('filters quote VAT codes for unregistered companies and keeps unset AI tax_code unconfirmed', () => {
@@ -279,5 +310,47 @@ describe('product conversion, date helper, transitions, and filtering', () => {
     expect(mapped[0]?.tax_code).toBe('');
     expect(mapped[0]?.quantity).toBe('2,5');
     expect(toQuoteLinePayload(mapped[0]!)).toBeNull();
+  });
+
+  it('never double-parses 3-decimal canonical VAT rates or comma decimals as thousands', () => {
+    const threeDecTaxOptions: SalesTaxOption[] = [
+      { tax_code: '3', label: '25 %', income_account: '3000', note: '', rate_percent: '25.000' },
+      { tax_code: '31', label: '15 %', income_account: '3010', note: '', rate_percent: '15.000' },
+    ];
+    const totals = computeQuoteTotals(
+      [
+        {
+          description: 'Tjeneste',
+          quantity: '1,500',
+          unit: 'time',
+          unit_price: '100,00',
+          discount_percent: '1,500',
+          tax_code: '3',
+        },
+      ],
+      threeDecTaxOptions,
+    );
+    // 1.5 * 100 * (1 - 0.015) = 147.75; 25% VAT = 36.9375 -> 36.94
+    expect(totals.netTotal).toBe('147.75');
+    expect(totals.vatTotal).toBe('36.94');
+    expect(totals.grossTotal).toBe('184.69');
+
+    const payload = toQuoteLinePayload({
+      product_id: null,
+      description: 'Tjeneste',
+      quantity: '1,500',
+      unit: 'time',
+      unit_price: '12,500',
+      discount_percent: '1,500',
+      tax_code: '3',
+      income_account_number: '3000',
+    });
+    expect(payload).not.toBeNull();
+    expect(payload?.quantity).toBe('1.500');
+    expect(payload?.unit_price).toBe('12.500');
+    expect(payload?.discount_percent).toBe('1.500');
+
+    expect(parseDocumentDiscountPercent('1,500')).toBe('1.500');
+    expect(parseDocumentDiscountPercent('12,500')).toBe('12.500');
   });
 });

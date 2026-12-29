@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.errors import (
+    CompanyNotFoundError,
     FirstFinancialYearChangeBlockedError,
     FirstFinancialYearClosedYearError,
     FirstFinancialYearEntriesExistError,
@@ -117,7 +118,7 @@ async def _find_year_record_blocker(
     domain modules that import from :mod:`myntos.domain.ledger.service`.
     """
     from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
-    from myntos.aksjonaer.models import AksjonaerFiling
+    from myntos.aksjonaer.models import AksjonaerFiling, ShareEvent
     from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
     from myntos.domain.anlegg.models import (
         FixedAsset,
@@ -133,17 +134,32 @@ async def _find_year_record_blocker(
     from myntos.domain.arsoppgjor.models import FinancialYearEvent
     from myntos.domain.bank.models import BankStatement
     from myntos.domain.budsjett.models import Budget
-    from myntos.domain.faktura.models import SalesDocument
+    from myntos.domain.faktura.models import DocumentYearSeries, SalesDocument
+    from myntos.domain.firmakort.models import CardTransaction
+    from myntos.domain.forening.models import DonorGift
     from myntos.domain.fravaer.models import VacationEntitlement
     from myntos.domain.klima.models import ClimateActivityOverride
+    from myntos.domain.koblinger.models import CommerceEvent
     from myntos.domain.konsern.models import AdvancedTaxSchedule, IntercompanyElimination
-    from myntos.domain.laan.models import DividendDecision
-    from myntos.domain.leverandor.models import SupplierInvoice
-    from myntos.domain.lonn.models import PayrollRun
-    from myntos.domain.mva.models import MvaFiling
+    from myntos.domain.laan.models import CompanyLoanEvent, DividendDecision, DividendPayout
+    from myntos.domain.lager.models import StockCount, StockMovement
+    from myntos.domain.leverandor.models import (
+        SupplierCreditNoteApplication,
+        SupplierInvoice,
+        SupplierPrepayment,
+        SupplierPrepaymentApplication,
+    )
+    from myntos.domain.lonn.models import FeriepengerAdjustment, NavRefundClaim, PayrollRun
+    from myntos.domain.lonn.tax_card_models import EmployeeTaxCard
+    from myntos.domain.mva.models import MvaFiling, MvaRetroactiveClaim
     from myntos.domain.periodisering.models import AccrualInstallment, AccrualSchedule
     from myntos.domain.reise.models import TravelClaimItem
-    from myntos.domain.verdipapirer.models import FormueValuation
+    from myntos.domain.skatt_ekstra.models import CustomsDeclaration
+    from myntos.domain.verdipapirer.models import (
+        FormueValuation,
+        OwnedSecurity,
+        SecurityTransaction,
+    )
     from myntos.saft.models import ImportStatus, SaftImport, SaftImportFile
     from myntos.skattemelding.models import (
         SkattemeldingAttachment,
@@ -279,6 +295,11 @@ async def _find_year_record_blocker(
             None if before_year is None else PayrollRun.year < before_year,
         ),
         (
+            "a-meldinger eller lønnskjøringer",
+            FeriepengerAdjustment.company_id == company_id,
+            None if before_year is None else FeriepengerAdjustment.year < before_year,
+        ),
+        (
             "feriedager",
             VacationEntitlement.company_id == company_id,
             None if before_year is None else VacationEntitlement.year < before_year,
@@ -338,6 +359,16 @@ async def _find_year_record_blocker(
             FormueValuation.company_id == company_id,
             None if before_year is None else FormueValuation.tax_year < before_year,
         ),
+        (
+            "fakturanummerserier",
+            DocumentYearSeries.company_id == company_id,
+            None if before_year is None else DocumentYearSeries.year < before_year,
+        ),
+        (
+            "skattekort",
+            EmployeeTaxCard.company_id == company_id,
+            None if before_year is None else EmployeeTaxCard.year < before_year,
+        ),
     ]
     for label, company_cond, year_cond in year_checks:
         cond = company_cond if year_cond is None else and_(company_cond, year_cond)
@@ -371,6 +402,32 @@ async def _find_year_record_blocker(
         ):
             return "anleggsmidler"
 
+    # Owned securities: mirror FixedAsset rules so holdings acquired in the
+    # trimmed years or disposed before cutoff are never orphaned.
+    if before_year is None:
+        if await db.scalar(select(exists().where(OwnedSecurity.company_id == company_id))):
+            return "verdipapirer"
+    elif cutoff is not None:
+        sec_conds: list[ColumnElement[bool]] = [
+            and_(OwnedSecurity.disposed_on.is_not(None), OwnedSecurity.disposed_on < cutoff),
+        ]
+        if old_first_year is not None:
+            sec_conds.append(
+                and_(
+                    OwnedSecurity.acquired_on.is_not(None),
+                    OwnedSecurity.acquired_on >= date(old_first_year, 1, 1),
+                    OwnedSecurity.acquired_on < cutoff,
+                )
+            )
+        else:
+            sec_conds.append(
+                and_(OwnedSecurity.acquired_on.is_not(None), OwnedSecurity.acquired_on < cutoff)
+            )
+        if await db.scalar(
+            select(exists().where(OwnedSecurity.company_id == company_id, or_(*sec_conds)))
+        ):
+            return "verdipapirer"
+
     # Date-keyed operational documents that belong to a financial year.
     if cutoff is None:
         date_checks: list[tuple[str, ColumnElement[bool]]] = [
@@ -379,8 +436,23 @@ async def _find_year_record_blocker(
                 and_(SalesDocument.company_id == company_id, SalesDocument.issue_date.is_not(None)),
             ),
             ("leverandørfakturaer", SupplierInvoice.company_id == company_id),
+            ("leverandørforskudd", SupplierPrepayment.company_id == company_id),
+            ("leverandørforskudd", SupplierPrepaymentApplication.company_id == company_id),
+            ("leverandørfakturaer", SupplierCreditNoteApplication.company_id == company_id),
             ("bankutskrifter", BankStatement.company_id == company_id),
+            ("firmakorttransaksjoner", CardTransaction.company_id == company_id),
             ("reiseregninger", TravelClaimItem.company_id == company_id),
+            ("NAV-refusjoner", NavRefundClaim.company_id == company_id),
+            ("varetellinger", StockCount.company_id == company_id),
+            ("lagerbevegelser", StockMovement.company_id == company_id),
+            ("tolldeklarasjoner", CustomsDeclaration.company_id == company_id),
+            ("MVA-meldinger", MvaRetroactiveClaim.company_id == company_id),
+            ("gaver (gaveinnberetning)", DonorGift.company_id == company_id),
+            ("aksjonærhendelser", ShareEvent.company_id == company_id),
+            ("lånehendelser", CompanyLoanEvent.company_id == company_id),
+            ("utbytteutbetalinger", DividendPayout.company_id == company_id),
+            ("verdipapirtransaksjoner", SecurityTransaction.company_id == company_id),
+            ("handelshendelser", CommerceEvent.company_id == company_id),
         ]
     else:
         date_checks = [
@@ -396,8 +468,33 @@ async def _find_year_record_blocker(
                 ),
             ),
             (
+                "leverandørforskudd",
+                and_(
+                    SupplierPrepayment.company_id == company_id,
+                    SupplierPrepayment.payment_date < cutoff,
+                ),
+            ),
+            (
+                "leverandørforskudd",
+                and_(
+                    SupplierPrepaymentApplication.company_id == company_id,
+                    SupplierPrepaymentApplication.applied_date < cutoff,
+                ),
+            ),
+            (
+                "leverandørfakturaer",
+                and_(
+                    SupplierCreditNoteApplication.company_id == company_id,
+                    SupplierCreditNoteApplication.applied_date < cutoff,
+                ),
+            ),
+            (
                 "bankutskrifter",
                 and_(BankStatement.company_id == company_id, BankStatement.from_date < cutoff),
+            ),
+            (
+                "firmakorttransaksjoner",
+                and_(CardTransaction.company_id == company_id, CardTransaction.tx_date < cutoff),
             ),
             (
                 "reiseregninger",
@@ -405,6 +502,67 @@ async def _find_year_record_blocker(
                     TravelClaimItem.company_id == company_id,
                     TravelClaimItem.occurred_on < cutoff,
                 ),
+            ),
+            (
+                "NAV-refusjoner",
+                and_(
+                    NavRefundClaim.company_id == company_id,
+                    or_(
+                        NavRefundClaim.booked_date < cutoff,
+                        NavRefundClaim.period_from < cutoff,
+                    ),
+                ),
+            ),
+            (
+                "varetellinger",
+                and_(StockCount.company_id == company_id, StockCount.counted_on < cutoff),
+            ),
+            (
+                "lagerbevegelser",
+                and_(StockMovement.company_id == company_id, StockMovement.moved_on < cutoff),
+            ),
+            (
+                "tolldeklarasjoner",
+                and_(
+                    CustomsDeclaration.company_id == company_id,
+                    CustomsDeclaration.declaration_date < cutoff,
+                ),
+            ),
+            (
+                "MVA-meldinger",
+                and_(
+                    MvaRetroactiveClaim.company_id == company_id,
+                    MvaRetroactiveClaim.occurred_on < cutoff,
+                ),
+            ),
+            (
+                "gaver (gaveinnberetning)",
+                and_(DonorGift.company_id == company_id, DonorGift.gift_date < cutoff),
+            ),
+            (
+                "aksjonærhendelser",
+                and_(ShareEvent.company_id == company_id, ShareEvent.event_date < cutoff),
+            ),
+            (
+                "lånehendelser",
+                and_(
+                    CompanyLoanEvent.company_id == company_id, CompanyLoanEvent.event_date < cutoff
+                ),
+            ),
+            (
+                "utbytteutbetalinger",
+                and_(DividendPayout.company_id == company_id, DividendPayout.paid_on < cutoff),
+            ),
+            (
+                "verdipapirtransaksjoner",
+                and_(
+                    SecurityTransaction.company_id == company_id,
+                    SecurityTransaction.event_date < cutoff,
+                ),
+            ),
+            (
+                "handelshendelser",
+                and_(CommerceEvent.company_id == company_id, CommerceEvent.event_date < cutoff),
             ),
         ]
     for label, cond in date_checks:
@@ -463,14 +621,26 @@ async def change_first_financial_year(
             f"{FIRST_FINANCIAL_YEAR_MAX}"
         )
 
-    # Serialise concurrent start-year edits on PostgreSQL (ignored on SQLite).
-    await db.scalar(select(Company.id).where(Company.id == company.id).with_for_update())
+    # Canonical lock order: Company -> FinancialYear (ASC) so concurrent
+    # post_opening or voucher postings (FinancialYear FOR SHARE) cannot land
+    # in a financial year being deleted or shifted. Also guard against mutating
+    # a closed company and reload wound_up_on under the lock.
+    locked_company_id = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    await db.refresh(company, attribute_names=["wound_up_on"])
 
     years = list(
         await db.scalars(
             select(FinancialYear)
             .where(FinancialYear.company_id == company.id)
-            .order_by(FinancialYear.year)
+            .order_by(FinancialYear.year.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if not years:
@@ -683,6 +853,11 @@ async def change_first_financial_year(
             f"{blocker} før {new_year}"
         )
 
+    # Open ``new_year`` BEFORE deleting trimmed ``< new_year`` rows so
+    # user-chosen and custom-account SAF-T groupings inherit cleanly.
+    if not any(fy.year == new_year for fy in years):
+        await _open_financial_year(db, company, new_year)
+
     account_ids = list(await db.scalars(select(Account.id).where(Account.company_id == company.id)))
     if account_ids:
         await db.execute(
@@ -695,9 +870,6 @@ async def change_first_financial_year(
         if fy.year < new_year:
             await db.delete(fy)
     await db.flush()
-
-    if not any(fy.year == new_year for fy in years):
-        await _open_financial_year(db, company, new_year)
 
     for account in await db.scalars(
         select(Account).where(Account.company_id == company.id, Account.created_date == old_start)

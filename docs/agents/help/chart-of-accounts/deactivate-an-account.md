@@ -1,6 +1,6 @@
 ---
 title: Deactivate or reactivate an account
-description: How an administrator hides an account from new entries with Deaktiver on the Kontoplan page in Myntos, or brings it back with Aktiver, and what happens to the entries already on it. Use when someone wants to stop using an account, hide accounts they do not need, or a payment is refused because an account is deactivated.
+description: How a regnskapsfører, administrator, or owner hides an account from new entries with Deaktiver on the Kontoplan page in Myntos, or brings it back with Aktiver, and what happens to the entries already on it. Use when someone wants to stop using an account, hide accounts they do not need, or a payment is refused because an account is deactivated.
 pages: /kontoplan/
 skill: myntos-kontoplan
 ---
@@ -22,7 +22,7 @@ time. Accounts Myntos uses itself («Brukes av Myntos») cannot be deactivated.
 
 ## Before they start
 
-- The role «Administrator» or «Eier»:
+- The role «Regnskapsfører», «Administrator», or «Eier» (`ledger:chart`):
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 
 ## Steps
@@ -41,7 +41,7 @@ time. Accounts Myntos uses itself («Brukes av Myntos») cannot be deactivated.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Deaktiver» on the row, status «Brukes av Myntos» | Myntos posts to that account itself (bank, cash, VAT, customers, suppliers, equity, year-end); switched off, every payment would be refused | Leave it on. It can still be renamed |
-| No buttons at all | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| No buttons at all | Their role is «Medlem», «Leser», or «Revisor» | Ask a «Regnskapsfører», «Administrator», or «Eier» |
 | Under «Bokfør» or «Bankavstemming»: «konto … er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto» | A payment category books to an account that has been switched off | Press «Aktiver» on that account here, or choose another category |
 
 ## Good to know

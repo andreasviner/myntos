@@ -6,14 +6,98 @@ import {
   type PdfStatementPreview,
   type PdfTransactionOverride,
 } from '../api';
+import {
+  bankAccountDisplayName,
+  bankAccountKindOf,
+  formatAccountReference,
+} from '../bank_account_kinds';
 import { el, setStatus, show } from '../dom';
-import { fileSize, isoDate, kontonummer, kroner } from '../format';
+import { fileSize, isoDate, kroner } from '../format';
 import { t } from '../i18n';
-import { message, node, type BankPageContext } from './state';
+import { formatApiErrorSentence, mayWrite, message, node, type BankPageContext } from './state';
 
 export interface PdfImportController {
   loadPdfFile(file: File): void;
   syncOnLangChange(): void;
+}
+
+/**
+ * Build options for `POST .../bank/pdf` from a preview without double-applying FX.
+ *
+ * `/bank/pdf/forhandsvis` already converts preview amounts and balances to NOK
+ * (`transactions[].currency === 'NOK'` with `original_currency` and
+ * `original_amount` preserving the pre-conversion foreign figures). Sending
+ * NOK-converted balances or foreign-tagged NOK rows back to `/bank/pdf` would
+ * double-convert FX, while dropping `original_currency` / `original_amount` on
+ * partial overrides would lose foreign-currency metadata and cross-source dedup:
+ * - When all rows are kept (`excludedIndices.size === 0`), omit `transactions`,
+ *   `opening_balance`, and `closing_balance` so the backend parses the raw PDF
+ *   and applies FX once consistently.
+ * - When the user excluded rows (`excludedIndices.size > 0`), send the kept
+ *   NOK-converted rows tagged as `'NOK'` alongside any non-NOK
+ *   `original_currency` / `original_amount`, and omit `opening_balance`,
+ *   `closing_balance`, and `exchange_rate`.
+ */
+export function buildPdfImportRequestOptions(
+  preview: PdfStatementPreview,
+  args: {
+    bankAccountId: number;
+    excludedIndices: ReadonlySet<number>;
+    skipExistingMatches: boolean;
+    rawExchangeRate: string;
+  },
+): {
+  bank_account_id: number;
+  transactions: PdfTransactionOverride[] | null;
+  opening_balance: string | null;
+  closing_balance: string | null;
+  skip_existing_matches: boolean;
+  exchange_rate: string | null;
+} {
+  const normalizedRate = args.rawExchangeRate.trim().replace(',', '.') || null;
+  if (args.excludedIndices.size === 0) {
+    return {
+      bank_account_id: args.bankAccountId,
+      transactions: null,
+      opening_balance: null,
+      closing_balance: null,
+      skip_existing_matches: args.skipExistingMatches,
+      exchange_rate: normalizedRate,
+    };
+  }
+  const kept: PdfTransactionOverride[] = preview.transactions
+    .filter((_, idx) => !args.excludedIndices.has(idx))
+    .map((row) => {
+      const origCcy =
+        row.original_currency && row.original_currency.trim().toUpperCase() !== 'NOK'
+          ? row.original_currency.trim().toUpperCase()
+          : null;
+      return {
+        booking_date: row.booking_date,
+        value_date: row.value_date,
+        direction: row.direction,
+        amount: row.amount,
+        // Preview amounts are already converted to NOK by `/bank/pdf/forhandsvis`.
+        currency: 'NOK',
+        ...(origCcy !== null ? { original_currency: origCcy } : {}),
+        ...(origCcy !== null && row.original_amount != null
+          ? { original_amount: row.original_amount }
+          : {}),
+        counterparty_name: row.counterparty_name,
+        remittance: row.remittance,
+        kid: row.kid,
+        bank_reference: row.bank_reference,
+        additional_info: row.additional_info,
+      };
+    });
+  return {
+    bank_account_id: args.bankAccountId,
+    transactions: kept,
+    opening_balance: null,
+    closing_balance: null,
+    skip_existing_matches: args.skipExistingMatches,
+    exchange_rate: null,
+  };
 }
 
 export function createPdfImportController(ctx: BankPageContext): PdfImportController {
@@ -49,6 +133,7 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
   let currentPreview: PdfStatementPreview | null = null;
   let excludedIndices = new Set<number>();
   let requestSeq = 0;
+  let isImporting = false;
 
   function populateAccountSelect(selectedId: number | null): void {
     accountSelect.replaceChildren();
@@ -63,8 +148,9 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
     for (const acc of accounts) {
       const opt = document.createElement('option');
       opt.value = String(acc.id);
-      const formatted = kontonummer(acc.account);
-      opt.textContent = acc.label ? `${formatted} (${acc.label})` : formatted;
+      const formatted = formatAccountReference(acc.account, bankAccountKindOf(acc));
+      const displayName = bankAccountDisplayName(acc);
+      opt.textContent = displayName ? `${formatted} (${displayName})` : formatted;
       accountSelect.append(opt);
     }
     const targetId =
@@ -76,9 +162,11 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
 
   function updateSubmitButton(): void {
     const hasAccounts = (ctx.company?.bank_accounts ?? []).length > 0;
-    if (!currentFile || !currentPreview || !hasAccounts) {
+    if (isImporting || !currentFile || !currentPreview || !hasAccounts) {
       submitBtn.disabled = true;
-      submitBtn.textContent = t('Importer fra PDF', 'Import from PDF');
+      submitBtn.textContent = isImporting
+        ? t('Importerer …', 'Importing …')
+        : t('Importer fra PDF', 'Import from PDF');
       return;
     }
     const selectedCount = currentPreview.transactions.length - excludedIndices.size;
@@ -180,6 +268,14 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
       const descParts = [line.counterparty_name, line.remittance, line.additional_info].filter(
         (v): v is string => Boolean(v),
       );
+      if (
+        line.original_currency &&
+        line.original_amount &&
+        line.original_currency.toUpperCase() !== 'NOK' &&
+        !descParts.some((p) => p.includes(line.original_currency!))
+      ) {
+        descParts.push(`${line.original_amount} ${line.original_currency.toUpperCase()}`);
+      }
       const descText = descParts.join(' · ') || t('Bankbevegelse', 'Bank transaction');
       const signedAmount =
         line.direction === 'inn' ? `+${kroner(line.amount)}` : `−${kroner(line.amount)}`;
@@ -221,7 +317,8 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
   }
 
   async function runPreview(): Promise<void> {
-    if (!ctx.company || !currentFile) return;
+    if (!ctx.company || !mayWrite(ctx) || !currentFile || isImporting) return;
+    const companyId = ctx.company.id;
     const seq = ++requestSeq;
     show(unknownAccountEl, false);
     setStatus(statusEl, t('Forhåndsviser PDF-kontoutskrift …', 'Previewing PDF bank statement …'));
@@ -232,17 +329,17 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
       accountSelect.value && !accountSelect.disabled ? Number(accountSelect.value) : null;
     const rawRate = fxInput.value.trim().replace(',', '.');
     try {
-      const preview = await previewBankStatementPdf(ctx.company.id, currentFile, {
+      const preview = await previewBankStatementPdf(companyId, currentFile, {
         bank_account_id: chosenAccountId,
         skip_existing_matches: skipExistingInput.checked,
         exchange_rate: rawRate || null,
       });
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || ctx.company?.id !== companyId || isImporting) return;
       excludedIndices = new Set<number>();
       setStatus(statusEl, '');
       renderPreview(preview);
     } catch (error: unknown) {
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || ctx.company?.id !== companyId) return;
       currentPreview = null;
       show(previewPanel, false);
       setStatus(
@@ -252,12 +349,13 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
       updateSubmitButton();
     } finally {
       if (seq === requestSeq) {
-        previewBtn.disabled = currentFile === null;
+        previewBtn.disabled = currentFile === null || isImporting;
       }
     }
   }
 
   function setSelectedFile(file: File | null, autoPreview: boolean): void {
+    if (isImporting) return;
     currentFile = file;
     setStatus(statusEl, '');
     show(unknownAccountEl, false);
@@ -293,40 +391,33 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
   });
 
   accountSelect.addEventListener('change', () => {
-    if (currentPreview !== null) void runPreview();
+    if (currentPreview !== null && !isImporting) void runPreview();
   });
 
   skipExistingInput.addEventListener('change', () => {
-    if (currentPreview !== null) void runPreview();
+    if (currentPreview !== null && !isImporting) void runPreview();
+  });
+
+  fxInput.addEventListener('change', () => {
+    if (currentPreview !== null && !isImporting) void runPreview();
   });
 
   submitBtn.addEventListener('click', () => {
-    if (!ctx.company || !currentFile || !currentPreview) return;
+    if (!ctx.company || !mayWrite(ctx) || !currentFile || !currentPreview || isImporting) return;
     const selectedAccountId = Number(accountSelect.value);
     if (!selectedAccountId || Number.isNaN(selectedAccountId)) {
       show(noAccountsNotice, true);
       return;
     }
 
-    const reviewedTransactions: PdfTransactionOverride[] | null =
-      excludedIndices.size > 0
-        ? currentPreview.transactions
-            .filter((_, idx) => !excludedIndices.has(idx))
-            .map((row) => ({
-              booking_date: row.booking_date,
-              value_date: row.value_date,
-              direction: row.direction,
-              amount: row.amount,
-              currency: row.currency,
-              counterparty_name: row.counterparty_name,
-              remittance: row.remittance,
-              kid: row.kid,
-              bank_reference: row.bank_reference,
-              additional_info: row.additional_info,
-            }))
-        : null;
+    const importOptions = buildPdfImportRequestOptions(currentPreview, {
+      bankAccountId: selectedAccountId,
+      excludedIndices,
+      skipExistingMatches: skipExistingInput.checked,
+      rawExchangeRate: fxInput.value,
+    });
 
-    if (reviewedTransactions !== null && reviewedTransactions.length === 0) {
+    if (importOptions.transactions !== null && importOptions.transactions.length === 0) {
       setStatus(
         statusEl,
         t(
@@ -337,21 +428,18 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
       return;
     }
 
-    const rawRate = fxInput.value.trim().replace(',', '.');
-    submitBtn.disabled = true;
-    submitBtn.textContent = t('Importerer …', 'Importing …');
+    const companyId = ctx.company.id;
+    isImporting = true;
+    requestSeq += 1;
+    previewBtn.disabled = true;
+    clearBtn.disabled = true;
+    updateSubmitButton();
     setStatus(statusEl, '');
     show(unknownAccountEl, false);
 
-    void importBankStatementPdf(ctx.company.id, currentFile, {
-      bank_account_id: selectedAccountId,
-      transactions: reviewedTransactions,
-      opening_balance: currentPreview.opening_balance,
-      closing_balance: currentPreview.closing_balance,
-      skip_existing_matches: skipExistingInput.checked,
-      exchange_rate: rawRate || null,
-    })
+    void importBankStatementPdf(companyId, currentFile, importOptions)
       .then(async (result) => {
+        if (ctx.company?.id !== companyId) return;
         const added = result.statements.reduce((sum, s) => sum + s.lines_new, 0);
         const known = result.statements.reduce((sum, s) => sum + s.lines_known, 0);
         let text = result.already_imported
@@ -371,13 +459,15 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
               `${result.skipped_unbooked} not yet booked by the bank were skipped.`,
             );
         }
+        isImporting = false;
         setSelectedFile(null, false);
         setStatus(statusEl, text, 'ok');
         await Promise.all([ctx.actions.refreshLines(), ctx.actions.refreshStatements()]);
       })
       .catch((error: unknown) => {
+        if (ctx.company?.id !== companyId) return;
         if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
-          unknownAccountText.textContent = `${error.message}.`;
+          unknownAccountText.textContent = formatApiErrorSentence(error.message);
           show(unknownAccountEl, true);
           return;
         }
@@ -390,12 +480,16 @@ export function createPdfImportController(ctx: BankPageContext): PdfImportContro
         );
       })
       .finally(() => {
+        isImporting = false;
+        clearBtn.disabled = false;
+        previewBtn.disabled = currentFile === null;
         updateSubmitButton();
       });
   });
 
   return {
     loadPdfFile(file: File): void {
+      if (!ctx.company || !mayWrite(ctx) || isImporting) return;
       setSelectedFile(file, true);
       el('#pdf-import-section').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     },

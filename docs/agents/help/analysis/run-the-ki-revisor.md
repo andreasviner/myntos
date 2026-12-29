@@ -38,7 +38,8 @@ law asks for an audit, the company needs a state-authorised auditor.
 
 - KI is on for the company ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
 - To start or cancel: a role that may write in the books («Eier»,
-  «Administrator» or «Medlem»). «Leser» can read finished reports.
+  «Administrator», «Regnskapsfører» or «Medlem»). «Leser» and «Revisor» can
+  read finished reports.
 - «Lite» is free and needs no plan. «Medium», «Smart» and «Ultra» need a KI
   plan ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
   The fixed checks are the same at every level.
@@ -147,7 +148,7 @@ finding against the company.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «KI er av for dette selskapet. Søk, tall og kontroller virker som vanlig.» | KI is switched off | An owner or administrator presses «Slå på KI». The fixed checks under «Verdt en titt» work without KI |
-| «Bare de som kan føre bilag, kan starte en ny gjennomgang.» | Their role is «Leser» | Read the finished reports, or ask a colleague |
+| «Bare de som kan føre bilag, kan starte en ny gjennomgang.» | Their role is «Leser» or «Revisor» | Read the finished reports, or ask a colleague |
 | «Vi har ingen banktall å sammenligne med. …» | No bank figures for the period | Upload a bank statement under «Bank» and run the review again |
 | A line saying the review was made at another level than chosen | The plan ended, the quota ran out, or the larger model was busy | The checks are the same. Try again later for the higher level |
 | A message that this is only available from «Medium» and up | «Lite» is on its reserve model just then, which cannot do long reports | Try again later, or choose «Medium» or higher with a KI plan |

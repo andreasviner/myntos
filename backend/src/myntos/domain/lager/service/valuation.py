@@ -17,6 +17,7 @@ from myntos.domain.lager.service.types import (
     StockLevelRow,
     StockOverview,
     ValuationResult,
+    _is_valid_pg_int32,
 )
 from myntos.domain.lager.service.warehouses import list_item_settings, list_warehouses
 from myntos.domain.ledger.models import Company
@@ -126,40 +127,118 @@ def _compute_valuation_entries(
     )
 
 
+_STOCKTAKE_REV_BATCH_PREFIX = "REV-VARETELLING-"
+
+
+def _explicit_zero_indices(movs: Sequence[StockMovement]) -> set[int]:
+    """Identify positive movements whose ``0.00`` unit cost is an explicit zero valuation.
+
+    Honors 0 kr valuations on:
+    - warehouse transfers (``overforing``) carrying a source 0 kr layer,
+    - stocktake counts/write-downs (``telling``), both paired resets and
+      single-row ``0.00`` entries when book quantity was ``<= 0``, and
+    - stocktake reversals (``justering`` with ``REV-VARETELLING-*`` batch).
+    """
+    explicit_zero: set[int] = set()
+    for idx, mov in enumerate(movs):
+        if mov.quantity_delta <= QTY_ZERO or mov.unit_cost != ZERO:
+            continue
+        if mov.movement_kind in (MovementKind.OVERFORING.value, MovementKind.TELLING.value) or (
+            mov.movement_kind == MovementKind.JUSTERING.value
+            and (mov.batch_number or "").startswith(_STOCKTAKE_REV_BATCH_PREFIX)
+        ):
+            explicit_zero.add(idx)
+    return explicit_zero
+
+
+def fifo_popped_layers(
+    movs: Sequence[StockMovement],
+    *,
+    issue_qty: Decimal,
+    fallback_unit_cost: Decimal = ZERO,
+) -> list[tuple[Decimal, Decimal]]:
+    """Return ``[(qty, unit_cost), ...]`` layers popped by issuing ``issue_qty`` under FIFO.
+
+    Consecutive popped slices with identical ``unit_cost`` are merged so a
+    single-cost issue produces one entry while multi-layer issues preserve each
+    layer's exact cost without averaging or rounding drift.
+    """
+    if issue_qty <= QTY_ZERO:
+        return []
+    explicit_zero = _explicit_zero_indices(movs)
+    layers: deque[list[Decimal]] = deque()
+    on_hand = QTY_ZERO
+    last_known_cost = fallback_unit_cost
+    for idx, mov in enumerate(movs):
+        delta = mov.quantity_delta
+        raw_cost = mov.unit_cost
+        is_explicit_zero = idx in explicit_zero
+        if delta > QTY_ZERO:
+            effective_cost = raw_cost if (raw_cost > ZERO or is_explicit_zero) else last_known_cost
+            if effective_cost > ZERO or is_explicit_zero:
+                last_known_cost = effective_cost
+            if on_hand < QTY_ZERO:
+                deficit = -on_hand
+                if delta <= deficit:
+                    on_hand += delta
+                    continue
+                remaining_in = delta - deficit
+                on_hand = remaining_in
+                layers.append([remaining_in, effective_cost])
+            else:
+                on_hand += delta
+                layers.append([delta, effective_cost])
+        elif delta < QTY_ZERO:
+            to_issue = -delta
+            on_hand += delta
+            while to_issue > QTY_ZERO and layers:
+                layer_qty, layer_cost = layers[0]
+                last_known_cost = layer_cost
+                if layer_qty <= to_issue:
+                    to_issue -= layer_qty
+                    layers.popleft()
+                else:
+                    layers[0][0] = layer_qty - to_issue
+                    to_issue = QTY_ZERO
+
+    popped: list[tuple[Decimal, Decimal]] = []
+    remaining = issue_qty
+    while remaining > QTY_ZERO and layers:
+        layer_qty, layer_cost = layers[0]
+        take = min(layer_qty, remaining)
+        cost_q = quantize_money(layer_cost)
+        if popped and popped[-1][1] == cost_q:
+            popped[-1] = (
+                (popped[-1][0] + take).quantize(QTY_STEP, rounding=ROUND_HALF_UP),
+                cost_q,
+            )
+        else:
+            popped.append((take.quantize(QTY_STEP, rounding=ROUND_HALF_UP), cost_q))
+        if layer_qty <= remaining:
+            layers.popleft()
+        else:
+            layers[0][0] = layer_qty - take
+        remaining -= take
+    if remaining > QTY_ZERO:
+        cost_q = quantize_money(last_known_cost)
+        if popped and popped[-1][1] == cost_q:
+            popped[-1] = (
+                (popped[-1][0] + remaining).quantize(QTY_STEP, rounding=ROUND_HALF_UP),
+                cost_q,
+            )
+        else:
+            popped.append((remaining.quantize(QTY_STEP, rounding=ROUND_HALF_UP), cost_q))
+    return popped
+
+
 def valuation_from_movements(
     movs: Sequence[StockMovement],
     *,
     method: str,
     fallback_unit_cost: Decimal = ZERO,
 ) -> ValuationResult:
-    """Compute stock valuation from ORM movements, honoring 0 kr write-downs and transfers.
-
-    A stocktake ``unit_cost_override=0`` persists a paired ``telling`` out/in
-    reset (``-book_qty`` followed immediately by ``+counted_qty @ 0.00``), and
-    a warehouse transfer (``overforing``) always records the source warehouse's
-    computed unit cost (which may be ``0.00`` after a write-down). Both mark
-    their positive entry with ``explicit_zero_cost=True`` so neither live stock
-    overviews nor warehouse transfers resurrect the pre-write-down unit cost.
-    """
-    explicit_zero_indices: set[int] = set()
-    for idx, mov in enumerate(movs):
-        if (
-            mov.movement_kind == MovementKind.OVERFORING.value
-            and mov.quantity_delta > QTY_ZERO
-            and mov.unit_cost == ZERO
-        ):
-            explicit_zero_indices.add(idx)
-        if idx + 1 < len(movs):
-            next_m = movs[idx + 1]
-            if (
-                mov.movement_kind == MovementKind.TELLING.value
-                and next_m.movement_kind == MovementKind.TELLING.value
-                and mov.moved_on == next_m.moved_on
-                and mov.quantity_delta < QTY_ZERO
-                and next_m.quantity_delta > QTY_ZERO
-                and next_m.unit_cost == ZERO
-            ):
-                explicit_zero_indices.add(idx + 1)
+    """Compute stock valuation from ORM movements, honoring 0 kr write-downs and transfers."""
+    explicit_zero_indices = _explicit_zero_indices(movs)
     return _compute_valuation_entries(
         [
             (m.quantity_delta, m.unit_cost, idx in explicit_zero_indices)
@@ -178,6 +257,8 @@ async def get_stock_overview(
     low_stock_only: bool = False,
 ) -> StockOverview:
     """Derive live stock balances, valuation, and reorder alerts from movements."""
+    if warehouse_id is not None and not _is_valid_pg_int32(warehouse_id):
+        raise WarehouseNotFoundError("finner ikke lagerstedet")
     warehouses = await list_warehouses(db, company=company)
     if warehouse_id is not None:
         if not any(w.id == warehouse_id for w in warehouses):

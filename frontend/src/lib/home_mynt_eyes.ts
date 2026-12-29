@@ -29,6 +29,7 @@ export function eyesIn(root: ParentNode | null): Eyes | null {
       eyes.style.translate = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
     },
     blink: () => {
+      if (typeof eyes.animate !== 'function') return;
       eyes.animate([{ scale: '1 1' }, { scale: '1 0.1' }, { scale: '1 1' }], {
         duration: BLINK_MS,
         delay: BLINK_MS,
@@ -44,11 +45,12 @@ export function initLastCardGreeting(): void {
   const eyes = eyesIn(card);
   if (card === null || eyes === null) return;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (typeof IntersectionObserver === 'undefined') return;
   let up = false;
   new IntersectionObserver(
     (entries) => {
       const entry = entries.at(-1);
-      if (entry === undefined) return;
+      if (entry === undefined || entry.boundingClientRect.height === 0) return;
       const below = !entry.isIntersecting && entry.boundingClientRect.top > 0;
       eyes.look({ x: 0, y: below ? -4 : 0 });
       if (up && !below) eyes.blink();

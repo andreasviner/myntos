@@ -24,7 +24,8 @@ compared; nothing in either program changes.
 
 ## Before they start
 
-- Any role, «Leser» included.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier»).
 - A fresh SAF-T file from the old program for the year, from 1 January, as ZIP
   or XML, in one part.
 - For the comparison to mean anything, the year so far must be in Myntos:

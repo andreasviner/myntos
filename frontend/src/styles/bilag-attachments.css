@@ -6,6 +6,22 @@
   gap: 0.35rem;
 }
 
+button.bilag-file-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+button.bilag-file-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-small);
+}
+
 .bilag-file-actions {
   display: flex;
   flex-wrap: wrap;
@@ -188,15 +204,20 @@
   gap: 0.25rem 0.5rem;
 }
 
-.removed-docs-list a {
+.removed-docs-list a,
+.removed-docs-list .removed-doc-btn {
   color: var(--muted);
   text-decoration: line-through;
   text-underline-offset: 2px;
   word-break: break-word;
+  text-align: left;
+  font-size: inherit;
 }
 
 .removed-docs-list a:hover,
-.removed-docs-list a:focus-visible {
+.removed-docs-list a:focus-visible,
+.removed-docs-list .removed-doc-btn:hover,
+.removed-docs-list .removed-doc-btn:focus-visible {
   color: var(--fg);
   text-decoration: underline;
 }

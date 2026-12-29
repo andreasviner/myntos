@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.domain.ledger import cashflow, dimensions, kontoplan, landbruk, parties, posting
 from myntos.domain.ledger.chart import (
     ACCRUAL_JOURNAL_ID,
+    ADVANCE_TAX_VOUCHER_TYPE,
     BAD_DEBT_VOUCHER_TYPE,
     CLOSING_JOURNAL_ID,
     COUNT_JOURNAL_ID,
@@ -26,6 +27,7 @@ from myntos.domain.ledger.chart import (
     LAAN_JOURNAL_ID,
     MANUAL_JOURNAL_ID,
     OPENING_JOURNAL_ID,
+    PAYMENT_ACCOUNTS,
     PAYMENT_REALLOCATION_VOUCHER_TYPE,
     PAYMENT_SETTLEMENT_VOUCHER_TYPE,
     PAYROLL_JOURNAL_ID,
@@ -35,11 +37,15 @@ from myntos.domain.ledger.chart import (
     REMINDER_VOUCHER_TYPE,
     SETTLEMENT_JOURNAL_ID,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
+    TAX_JOURNAL_ID,
+    TAX_SETTLEMENT_VOUCHER_TYPE,
     VERDIPAPIR_JOURNAL_ID,
+    VERDIPAPIR_TRANSFER_VOUCHER_TYPE,
     WITHDRAWAL_JOURNAL_ID,
     Z_REPORT_VOUCHER_TYPE,
 )
 from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
     AlreadyReversedError,
     CannotReverseHereError,
     CashFlowTypeNotAllowedError,
@@ -49,9 +55,17 @@ from myntos.domain.ledger.errors import (
     InvalidCompositeEntryError,
     VoucherNotFoundError,
 )
-from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
+from myntos.domain.ledger.models import (
+    Account,
+    Company,
+    FinancialYear,
+    Journal,
+    Party,
+    Transaction,
+    TransactionLine,
+)
 
-from ._common import COMPOSITE_TYPE, MAX_COMPOSITE_PARTS, ZERO, PaymentMethod
+from ._common import _MAX_PG_INT32, COMPOSITE_TYPE, MAX_COMPOSITE_PARTS, ZERO, PaymentMethod
 from .allocation import (
     _accounts_for,
     _allocate,
@@ -63,6 +77,50 @@ from .allocation import (
     get_voucher,
 )
 from .financial_years import ensure_financial_year
+
+
+def _resolve_payment_account(
+    accounts: dict[str, Account],
+    *,
+    payment_method: PaymentMethod,
+    payment_account_number: str | None,
+) -> Account:
+    """Resolve and validate the payment/settlement GL account for a cash-flow voucher.
+
+    Missing default system accounts (1920/1900/2385) remain ``ChartIncompleteError``
+    (500), whereas an explicit caller-supplied ``payment_account_number`` that does
+    not exist in the chart returns ``AccountNotFoundError`` (404).
+    """
+    cleaned_override = (
+        payment_account_number.replace("\x00", "").strip() if payment_account_number else ""
+    )
+    has_custom_override = bool(
+        cleaned_override and cleaned_override != payment_method.account_number
+    )
+    if has_custom_override and payment_method is not PaymentMethod.BANK:
+        raise InvalidAccountNumberError(
+            "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank"
+        )
+    resolved_number = cleaned_override if has_custom_override else payment_method.account_number
+    payment_account = accounts.get(resolved_number)
+    if payment_account is None:
+        if has_custom_override:
+            raise AccountNotFoundError(f"kontoplanen har ingen konto {resolved_number}")
+        raise ChartIncompleteError(f"kontoplanen mangler konto {resolved_number}")
+    if not payment_account.is_active:
+        raise InactiveAccountError(
+            f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
+            "eller velg en annen betalingsmåte"
+        )
+    if has_custom_override and (
+        payment_account.account_number == CREDIT_CARD_ACCOUNT
+        or not kontoplan.counts_as_bank(payment_account)
+    ):
+        raise InvalidAccountNumberError(
+            f"konto {payment_account.account_number} er ikke en bank- eller meglerkonto "
+            "(bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen, f.eks. 1960)"
+        )
+    return payment_account
 
 
 async def record_cash_flow(
@@ -133,42 +191,28 @@ async def record_cash_flow(
         )
     landbruk.require_segment(company, entry_type.segment)
     gross = _check_gross(gross_amount)
-    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
-    journal = await _cash_journal(db, company)
+    cleaned_account_number = (account_number or "").strip() or None
+    cleaned_description = description.replace("\x00", "").strip()[:255]
+    # Seed any missing on-demand accounts BEFORE locking ``occurred_on.year``:
+    # ``kontoplan.create_account`` locks open ``FinancialYear`` rows FOR SHARE
+    # in ascending order, so calling it after locking a later year would invert
+    # the lock order and risk an AB-BA deadlock against multi-year FOR UPDATE
+    # locks (e.g. ``change_first_financial_year``). If ``ensure_financial_year``
+    # refuses the date, the enclosing transaction rolls back cleanly.
     accounts = await _accounts_for(
         db,
         company,
-        [(entry_type, account_number)],
+        [(entry_type, cleaned_account_number)],
         payment_method=payment_method,
     )
-    resolved_payment_number = (
-        payment_account_number.strip()
-        if payment_account_number and payment_account_number.strip()
-        else payment_method.account_number
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
+    payment_account = _resolve_payment_account(
+        accounts,
+        payment_method=payment_method,
+        payment_account_number=payment_account_number,
     )
-    payment_account = accounts.get(resolved_payment_number)
-    if payment_account is None:
-        raise ChartIncompleteError(f"kontoplanen mangler konto {resolved_payment_number}")
-    if not payment_account.is_active:
-        raise InactiveAccountError(
-            f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
-            "eller velg en annen betalingsmåte"
-        )
-    if (
-        payment_account_number
-        and payment_account_number.strip()
-        and payment_account.account_number != payment_method.account_number
-    ):
-        if payment_method is not PaymentMethod.BANK:
-            raise InvalidAccountNumberError(
-                "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank"
-            )
-        if not kontoplan.counts_as_bank(payment_account):
-            raise InvalidAccountNumberError(
-                f"konto {payment_account.account_number} er ikke en bank- eller meglerkonto "
-                "(bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen, f.eks. 1960)"
-            )
-    effective_basis_no = account_number or entry_type.account_number
+    effective_basis_no = cleaned_account_number or entry_type.account_number
     if payment_method is PaymentMethod.KREDITTKORT and effective_basis_no == CREDIT_CARD_ACCOUNT:
         raise InvalidAccountNumberError(
             "betaling av kredittkort må føres via bankkonto eller kontant, ikke kredittkort"
@@ -176,6 +220,11 @@ async def record_cash_flow(
     if payment_method is PaymentMethod.KREDITTKORT and effective_basis_no == RECEIVABLES_ACCOUNT:
         raise InvalidAccountNumberError(
             "innbetaling på kundefordring må føres via bankkonto eller kontant, ikke kredittkort"
+        )
+    if effective_basis_no == payment_account.account_number:
+        raise InvalidAccountNumberError(
+            f"konto {payment_account.account_number} kan ikke brukes både som motkonto og "
+            "betalingskonto"
         )
     # Resolved through the company, so a party id belonging to another tenant
     # is not found rather than quietly attached.
@@ -185,15 +234,20 @@ async def record_cash_flow(
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
     chosen = await dimensions.resolve(db, company=company, value_ids=dimension_value_ids)
+    if party is None and cashflow.is_subledger_settlement(entry_type):
+        # Serialize unallocated 1500/2400 balance checks on the cash journal
+        # (preserving FinancialYear FOR SHARE -> Journal FOR UPDATE order) so
+        # concurrent party-less settlements cannot overspend unallocated balance.
+        await db.execute(select(Journal.id).where(Journal.id == journal.id).with_for_update())
     trade = await _trade(
         db,
         company=company,
         entry_type=entry_type,
         occurred_on=occurred_on,
         gross=gross,
-        description=description,
+        description=cleaned_description,
         tax_code=tax_code,
-        account_number=account_number,
+        account_number=cleaned_account_number,
         party=party,
         accounts=accounts,
         vat_amount=vat_amount,
@@ -202,12 +256,14 @@ async def record_cash_flow(
     is_incoming = trade.cash > ZERO
     payment_line = TransactionLine(
         account=payment_account,
-        description=description,
+        description=cleaned_description,
         debit=gross if is_incoming else ZERO,
         credit=ZERO if is_incoming else gross,
     )
 
     if corrects_pk is not None:
+        if corrects_pk < 1 or corrects_pk > _MAX_PG_INT32:
+            raise VoucherNotFoundError("finner ikke bilaget som rettes")
         owned_original = await db.scalar(
             select(Transaction.id)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -222,7 +278,7 @@ async def record_cash_flow(
         period=occurred_on.month,
         transaction_date=occurred_on,
         gl_posting_date=occurred_on,
-        description=description.strip(),
+        description=cleaned_description,
         # SAF-T TransactionType. Storing the catalogue code here is what lets a
         # voucher be read back as the category the user chose, without a
         # parallel table that could disagree with the postings. A partial-VAT
@@ -314,54 +370,44 @@ async def record_composite(
             )
         landbruk.require_segment(company, entry_type.segment)
     grosses = [_check_gross(part.gross_amount) for part in parts]
-    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
-    journal = await _cash_journal(db, company)
+    cleaned_accounts = [(part.account_number or "").strip() or None for part in parts]
+    cleaned_description = description.replace("\x00", "").strip()[:255]
+    # Seed any missing on-demand accounts before locking ``occurred_on.year``
+    # (see ``record_cash_flow`` for the canonical ascending FY lock order).
     accounts = await _accounts_for(
         db,
         company,
-        [(t, part.account_number) for t, part in zip(types, parts, strict=True)],
+        list(zip(types, cleaned_accounts, strict=True)),
         payment_method=payment_method,
     )
-    resolved_payment_number = (
-        payment_account_number.strip()
-        if payment_account_number and payment_account_number.strip()
-        else payment_method.account_number
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
+    payment_account = _resolve_payment_account(
+        accounts,
+        payment_method=payment_method,
+        payment_account_number=payment_account_number,
     )
-    payment_account = accounts.get(resolved_payment_number)
-    if payment_account is None:
-        raise ChartIncompleteError(f"kontoplanen mangler konto {resolved_payment_number}")
-    if not payment_account.is_active:
-        raise InactiveAccountError(
-            f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
-            "eller velg en annen betalingsmåte"
-        )
-    if (
-        payment_account_number
-        and payment_account_number.strip()
-        and payment_account.account_number != payment_method.account_number
-    ):
-        if payment_method is not PaymentMethod.BANK:
-            raise InvalidAccountNumberError(
-                "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank"
-            )
-        if not kontoplan.counts_as_bank(payment_account):
-            raise InvalidAccountNumberError(
-                f"konto {payment_account.account_number} er ikke en bank- eller meglerkonto "
-                "(bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen, f.eks. 1960)"
-            )
     if payment_method is PaymentMethod.KREDITTKORT and any(
-        (part.account_number or entry_type.account_number) == CREDIT_CARD_ACCOUNT
-        for entry_type, part in zip(types, parts, strict=True)
+        (cleaned_acct or entry_type.account_number) == CREDIT_CARD_ACCOUNT
+        for entry_type, cleaned_acct in zip(types, cleaned_accounts, strict=True)
     ):
         raise InvalidAccountNumberError(
             "betaling av kredittkort må føres via bankkonto eller kontant, ikke kredittkort"
         )
     if payment_method is PaymentMethod.KREDITTKORT and any(
-        (part.account_number or entry_type.account_number) == RECEIVABLES_ACCOUNT
-        for entry_type, part in zip(types, parts, strict=True)
+        (cleaned_acct or entry_type.account_number) == RECEIVABLES_ACCOUNT
+        for entry_type, cleaned_acct in zip(types, cleaned_accounts, strict=True)
     ):
         raise InvalidAccountNumberError(
             "innbetaling på kundefordring må føres via bankkonto eller kontant, ikke kredittkort"
+        )
+    if any(
+        (cleaned_acct or entry_type.account_number) == payment_account.account_number
+        for entry_type, cleaned_acct in zip(types, cleaned_accounts, strict=True)
+    ):
+        raise InvalidAccountNumberError(
+            f"konto {payment_account.account_number} kan ikke brukes både som motkonto og "
+            "betalingskonto"
         )
     party = (
         None
@@ -380,6 +426,14 @@ async def record_composite(
         await dimensions.resolve(db, company=company, value_ids=part.dimension_value_ids)
         for part in parts
     ]
+    if any(
+        part_party is None and cashflow.is_subledger_settlement(entry_type)
+        for entry_type, part_party in zip(types, part_parties, strict=True)
+    ):
+        # Serialize unallocated 1500/2400 balance checks on the cash journal
+        # (preserving FinancialYear FOR SHARE -> Journal FOR UPDATE order).
+        await db.execute(select(Journal.id).where(Journal.id == journal.id).with_for_update())
+    unallocated_consumed: dict[str, Decimal] = {}
     trades = [
         await _trade(
             db,
@@ -387,14 +441,17 @@ async def record_composite(
             entry_type=entry_type,
             occurred_on=occurred_on,
             gross=gross,
-            description=(part.description or "").strip() or description,
+            description=(
+                (part.description or "").replace("\x00", "").strip() or cleaned_description
+            )[:255],
             tax_code=part.tax_code,
-            account_number=part.account_number,
+            account_number=cleaned_acct,
             party=part_party,
             accounts=accounts,
+            unallocated_consumed=unallocated_consumed,
         )
-        for entry_type, part, gross, part_party in zip(
-            types, parts, grosses, part_parties, strict=True
+        for entry_type, part, gross, part_party, cleaned_acct in zip(
+            types, parts, grosses, part_parties, cleaned_accounts, strict=True
         )
     ]
     for trade, values in zip(trades, chosen, strict=True):
@@ -407,11 +464,13 @@ async def record_composite(
         )
     payment_line = TransactionLine(
         account=payment_account,
-        description=description,
+        description=cleaned_description,
         debit=max(ZERO, net),
         credit=-net if net < ZERO else ZERO,
     )
     if corrects_pk is not None:
+        if corrects_pk < 1 or corrects_pk > _MAX_PG_INT32:
+            raise VoucherNotFoundError("finner ikke bilaget som rettes")
         owned_original = await db.scalar(
             select(Transaction.id)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -426,7 +485,7 @@ async def record_composite(
         period=occurred_on.month,
         transaction_date=occurred_on,
         gl_posting_date=occurred_on,
-        description=description.strip(),
+        description=cleaned_description,
         voucher_type=COMPOSITE_TYPE,
         corrects_transaction_pk=corrects_pk,
         created_by_user_id=created_by_user_id,
@@ -438,6 +497,16 @@ async def record_composite(
     db.add(transaction)
     await db.flush()
     return transaction
+
+
+def _has_payment_line(transaction: Transaction) -> bool:
+    """Whether ``transaction`` carries a bank, cash, or credit-card line."""
+    return any(
+        line.account.account_number in PAYMENT_ACCOUNTS
+        or line.account.is_bank_account
+        or line.account.account_number == CREDIT_CARD_ACCOUNT
+        for line in transaction.lines
+    )
 
 
 async def reverse_cash_flow(
@@ -473,6 +542,11 @@ async def reverse_cash_flow(
     unpaid and its money booked as something else.
     """
     original = await get_voucher(db, company=company, voucher_pk=voucher_pk)
+    if not original.is_posted:
+        raise VoucherNotFoundError("finner ikke bilaget")
+    journal_code = await db.scalar(
+        select(Journal.journal_id).where(Journal.id == original.journal_id)
+    )
     if replacing and original.voucher_type == INVOICE_PAYMENT_VOUCHER_TYPE:
         raise CannotReverseHereError(
             "en innbetaling på en faktura rettes ikke i registeret: reverser den, og "
@@ -506,14 +580,38 @@ async def reverse_cash_flow(
             "dagsoppgjør, betalingsoppgjør og valutavurdering rettes ikke i betalingsregisteret: "
             "reverser bilaget i stedet"
         )
+    if replacing and original.voucher_type in {
+        VERDIPAPIR_TRANSFER_VOUCHER_TYPE,
+        "firmakort_oppgjor",
+    }:
+        raise CannotReverseHereError(
+            "kontooverføring og firmakortoppgjør rettes ikke i betalingsregisteret: "
+            "reverser bilaget i stedet"
+        )
+    if original.voucher_type == TAX_SETTLEMENT_VOUCHER_TYPE:
+        if not _has_payment_line(original):
+            raise CannotReverseHereError(
+                "skatteoppgjør uten bankoppgjør kan ikke reverseres i betalingsregisteret"
+            )
+        if replacing:
+            raise CannotReverseHereError(
+                "skatteoppgjør rettes ikke i betalingsregisteret: reverser bilaget i stedet"
+            )
+    if original.voucher_type == ADVANCE_TAX_VOUCHER_TYPE and journal_code == TAX_JOURNAL_ID:
+        if not _has_payment_line(original):
+            raise CannotReverseHereError(
+                "forskuddsskatt uten bankoppgjør kan ikke reverseres i betalingsregisteret"
+            )
+        if replacing:
+            raise CannotReverseHereError(
+                "forskuddsskatt ført under Avstemming rettes ikke i betalingsregisteret: "
+                "reverser bilaget i stedet"
+            )
     # The opening balance and the year-end closing have corrections of their
     # own (myntos.domain.arsoppgjor): replacing an opening balance reverses and
     # reposts in one step, and a closing is undone only by reopening the year,
     # which is logged with a reason. Reversed from here they would be undone
     # without either.
-    journal_code = await db.scalar(
-        select(Journal.journal_id).where(Journal.id == original.journal_id)
-    )
     if journal_code in {OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID}:
         raise CannotReverseHereError(
             "inngående balanse og årsavslutning rettes fra sine egne sider, ikke fra registeret"
@@ -589,6 +687,20 @@ async def reverse_cash_flow(
             "tolldeklarasjonsbilag reverseres under Toll, spesial-mva og fiskeri, "
             "ikke i betalingsregisteret"
         )
+    if journal_code == TAX_JOURNAL_ID:
+        if replacing:
+            raise CannotReverseHereError(
+                "dette bilaget rettes ikke i betalingsregisteret: reverser bilaget i stedet"
+            )
+        if original.voucher_type not in {
+            Z_REPORT_VOUCHER_TYPE,
+            PAYMENT_SETTLEMENT_VOUCHER_TYPE,
+            FX_REVALUATION_VOUCHER_TYPE,
+            "tolldeklarasjon",
+            "forholdsmessig_mva",
+            "fiskerioppgjor",
+        } and not _has_payment_line(original):
+            raise CannotReverseHereError("bilaget kan ikke reverseres i betalingsregisteret")
     if journal_code == "KORT":
         from myntos.domain.firmakort.models import CardTransaction
 
@@ -614,6 +726,7 @@ async def reverse_cash_flow(
     if already is not None:
         raise AlreadyReversedError("bilaget er allerede reversert")
 
+    use_rev_date_as_tx_date = reversal_date_override is not None
     if reversal_date_override is not None:
         if reversal_date_override < original.gl_posting_date:
             raise CannotReverseHereError(
@@ -627,18 +740,41 @@ async def reverse_cash_flow(
             if fx_reversal_mode == "rett"
             else date(original.gl_posting_date.year + 1, 1, 1)
         )
+        use_rev_date_as_tx_date = rev_date != original.gl_posting_date
     else:
         rev_date = original.gl_posting_date
-    financial_year = await ensure_financial_year(db, company, rev_date.year, on=rev_date)
+    rev_tx_date = rev_date if use_rev_date_as_tx_date else original.transaction_date
+    # Guard both gl_posting_date and transaction_date in canonical ascending
+    # year order before locking the Journal so a reversal can never land a
+    # transaction_date inside a closed financial year or locked month.
+    years_by_num: dict[int, FinancialYear] = {}
+    for guard_day in sorted({rev_date, rev_tx_date}, key=lambda d: (d.year, d)):
+        years_by_num[guard_day.year] = await ensure_financial_year(
+            db, company, guard_day.year, on=guard_day
+        )
+    financial_year = years_by_num[rev_date.year]
+    # Lock the target journal (matching FinancialYear -> Journal order) and
+    # re-verify the reversal check so concurrent double-reversals return 409
+    # AlreadyReversedError instead of tripping a 500 IntegrityError.
+    await db.execute(select(Journal.id).where(Journal.id == original.journal_id).with_for_update())
+    already_locked = await db.scalar(
+        select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
+    )
+    if already_locked is not None:
+        raise AlreadyReversedError("bilaget er allerede reversert")
     reversal = posting.build_reversal(
         original,
         transaction_id=await _next_voucher_number(db, original.journal_id, financial_year.year),
         gl_posting_date=rev_date,
         period=rev_date.month,
         financial_year=financial_year.year,
-        description=description_override,
+        description=(
+            description_override.replace("\x00", "").strip() or None
+            if description_override is not None
+            else None
+        ),
     )
-    if rev_date != original.gl_posting_date:
+    if use_rev_date_as_tx_date:
         reversal.transaction_date = rev_date
     reversal.reverses_transaction_pk = original.id
     # Set here rather than in posting.build_reversal, for the same reason the

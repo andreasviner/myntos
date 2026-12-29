@@ -15,7 +15,6 @@ EXACT_EN: dict[str, str] = {
     "Oppdaterer gjennomgang med ny kontokobling": "Updating review with new account mapping",
     # mapping.py & lifecycle.py
     "ugyldig kildekonto i kontokoblingen": "Invalid source account in account mapping.",
-    "Ugyldig kildekonto i kontokoblingen.": "Invalid source account in account mapping.",
     "kontokobling gjelder bare ved import, ikke sammenligning": (
         "Account mapping only applies to imports, not comparisons."
     ),
@@ -26,6 +25,7 @@ EXACT_EN: dict[str, str] = {
         "Account mapping can only be changed before the books are posted."
     ),
     # move.py & planner.py
+    "Selskapet har ikke noe regnskapsår.": "The company does not have a financial year.",
     "Bilagene har mva, og Mva-siden i Myntos regner dem med i terminene sine. Har det "
     "gamle programmet sendt mva-meldingen for en termin, skal den ikke sendes på nytt fra "
     "Myntos: merk den «Sendt fra et annet program» på Mva-siden, der Myntos foreslår "
@@ -151,6 +151,14 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Account \1 is a VAT account and must be posted to \2.",
     ),
     (
+        re.compile(r"^[Kk]onto (\S+) kan ikke kobles til reskontrokonto (\S+)\.?$"),
+        r"Account \1 cannot be mapped to subledger account \2.",
+    ),
+    (
+        re.compile(r"^[Kk]onto (\S+) kan ikke kobles til mva-konto (\S+)\.?$"),
+        r"Account \1 cannot be mapped to VAT account \2.",
+    ),
+    (
         re.compile(
             r"^[Kk]onto (\S+) har avdeling eller produkt i kontonummeret og må føres på (\d{4})\.?$"
         ),
@@ -207,10 +215,9 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Account \1: only an account in class 1 (assets) or class 2 (liabilities, such as a "
         r"credit facility) can be marked as a bank account.",
     ),
-    (
-        re.compile(r"^[Kk]onto (\S+): (.+)$"),
-        r"Account \1: \2",
-    ),
+    # Note: generic ``konto <id>: <inner>`` wrapping is handled by
+    # ``_split_account_wrapper`` in ``error_messages_en`` so unknown Norwegian
+    # tails are never silently returned half-translated.
     # --- move.py ---------------------------------------------------------------------
     (
         re.compile(
@@ -226,7 +233,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Konto (\d{4}) (.+) er bankkontoen ([^.]+)\. Be en administrator eller "
+            r"^Konto (\d{4}) (.+) er bankkontoen (.+?)\. Be en administrator eller "
             r"eier merke den som bankkonto under Kontoplan, så regner oversikten pengene "
             r"der med i banken\.$"
         ),
@@ -427,7 +434,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+) er bankkontoen ([^.]+)\. Merk konto (\d{4}) som bankkonto under "
+            r"^(.+) er bankkontoen (.+?)\. Merk konto (\d{4}) som bankkonto under "
             r"Kontoplan, så regner oversikten pengene der med i banken\. Bilagene blir "
             r"stående på kontoen\. Vil regnskapsføreren heller ha saldoen på 1920 "
             r"Bankinnskudd, endre kontoen på linja til 1920\.$"
@@ -507,7 +514,7 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Sammenlignet fra (.+) til ([^.]+)\. Inngående balanse er holdt utenfor "
+            r"^Sammenlignet fra (.+?) til (.+?)\. Inngående balanse er holdt utenfor "
             r"på begge sider\.$"
         ),
         r"Compared from \1 to \2. Opening balances are excluded on both sides.",
@@ -531,15 +538,12 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"open year.",
     ),
     (
-        re.compile(r"^«Til og med» må være 1\. januar (\d{4}) eller senere\.$"),
-        r"'Through date' must be 1 January \1 or later.",
-    ),
-    (
         re.compile(
-            r"^Myntos har allerede (\d+) bilag fra (.+) til (.+) som ikke kom fra filen\. "
+            r"^Myntos har allerede (\d+) bilag fra ((?>(?:(?! til ).)+)) til "
+            r"((?>(?:(?! som ikke kom fra filen\.).)+)) som ikke kom fra filen\. "
             r"Bilagene i filen ville kommet i tillegg, og de samme kjøpene og salgene "
-            r"ville stått to ganger\. Hent bilagene til og med dagen før (.+), eller "
-            r"reverser bilagene i Myntos først\.$"
+            r"ville stått to ganger\. Hent bilagene til og med dagen før "
+            r"((?>(?:(?!, eller reverser ).)+)), eller reverser bilagene i Myntos først\.$"
         ),
         r"Myntos already has \1 vouchers from \2 to \3 that did not come from this file. "
         r"Importing the file would duplicate purchases and sales. Import vouchers up to "
@@ -734,5 +738,45 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"The SAF-T file is split into \1 parts, and vouchers can only be read from a "
         r"single unsplit file. Export the file for a shorter period, such as six months.",
+    ),
+    (
+        re.compile(
+            r"^1 bilag i filen har en linje med 0,00 kr i beløp og mva-beløp samtidig, "
+            r"som ikke kan føres: (.+?)\. Rett bilaget i det gamle programmet eller ta ut "
+            r"filen på nytt\.$"
+        ),
+        r"1 voucher in the file has a line with both NOK 0.00 amount and a VAT amount, "
+        r"which cannot be posted: \1. Fix the voucher in the previous system or export "
+        r"the file again.",
+    ),
+    (
+        re.compile(
+            r"^(\d+) bilag i filen har en linje med 0,00 kr i beløp og mva-beløp samtidig, "
+            r"som ikke kan føres: (.+?)\. Rett bilaget i det gamle programmet eller ta ut "
+            r"filen på nytt\.$"
+        ),
+        r"\1 vouchers in the file have a line with both NOK 0.00 amount and a VAT amount, "
+        r"which cannot be posted: \2. Fix the vouchers in the previous system or export "
+        r"the file again.",
+    ),
+    (
+        re.compile(
+            r"^1 bilag i filen har en ugyldig mva-sats som ikke kan føres: (.+?)\. "
+            r"Rett bilaget i det gamle programmet eller ta ut filen på nytt\.?$"
+        ),
+        r"1 voucher in the file has an invalid VAT rate that cannot be posted: \1. "
+        r"Fix the voucher in the previous system or export the file again.",
+    ),
+    (
+        re.compile(
+            r"^(\d+) bilag i filen har en ugyldig mva-sats som ikke kan føres: (.+?)\. "
+            r"Rett bilaget i det gamle programmet eller ta ut filen på nytt\.?$"
+        ),
+        r"\1 vouchers in the file have an invalid VAT rate that cannot be posted: \2. "
+        r"Fix the vouchers in the previous system or export the file again.",
+    ),
+    (
+        re.compile(r"^kildekonto (.+?) er oppgitt flere ganger i kontokoblingen$"),
+        r"Source account \1 is specified multiple times in the account mapping.",
     ),
 )

@@ -49,6 +49,7 @@ from myntos.domain.identity.models import (
     BiometricPlatform,
     User,
 )
+from myntos.domain.identity.service.common import _clean_name, is_valid_pg_int32
 
 # Generous enough for a phone, a work phone, and an iPad, low enough to prevent
 # unbounded growth from a misbehaving client.
@@ -82,14 +83,21 @@ async def clear_challenges_for_user(db: AsyncSession, user_id: int) -> None:
 
 
 async def revoke_all_devices(db: AsyncSession, user_id: int) -> int:
-    """Revoke every active biometric device for ``user_id`` and clear challenges."""
+    """Revoke every active biometric device for ``user_id`` and clear challenges.
+
+    Locks ``app_user`` ``FOR UPDATE`` first (canonical ``User -> BiometricDevice
+    -> BiometricLoginChallenge`` lock order) so bulk revocation serializes cleanly
+    against concurrent enrollment, challenge issuance, and signature verification.
+    """
     now = utc_now()
-    await clear_challenges_for_user(db, user_id)
+    await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
     result = await db.execute(
         update(BiometricDevice)
         .where(BiometricDevice.user_id == user_id, BiometricDevice.revoked_at.is_(None))
         .values(revoked_at=now)
+        .execution_options(synchronize_session="fetch")
     )
+    await clear_challenges_for_user(db, user_id)
     return int(getattr(result, "rowcount", 0) or 0)
 
 
@@ -116,7 +124,17 @@ async def enroll_device(
     public_key_spki: str,
 ) -> EnrolledBiometricDevice:
     """Register a mobile device's P-256 public key for biometric sign-in."""
-    if await service.is_bankid_account(db, user.id):
+    # Serialize enrollment against concurrent device enrollments (10-device cap),
+    # concurrent BankID account switches, and account deactivation/erasure.
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if await service.is_bankid_account(db, locked_user.id):
         raise BankidAccountError(
             "kontoen logger inn med BankID og kan ikke sette opp biometrisk nøkkel her. "
             "BankID er den eneste måten inn på kontoen."
@@ -128,7 +146,7 @@ async def enroll_device(
             "ugyldig offentlig nøkkel: forventet en NIST P-256 (SPKI) nøkkel"
         )
 
-    cleaned_name = " ".join(device_name.split()).strip()[:120]
+    cleaned_name = (_clean_name(device_name) or "")[:120]
     if not cleaned_name:
         cleaned_name = "iPhone eller iPad" if platform == BiometricPlatform.IOS else "Android-enhet"
 
@@ -162,18 +180,27 @@ async def revoke_device(db: AsyncSession, *, user_id: int, device_id: int) -> No
     """Revoke one active biometric device belonging to ``user_id``.
 
     Looks up ``user_id`` in the same query so naming another person's device id
-    returns the same 404 as an unknown id.
+    returns the same 404 as an unknown id. Acquires ``User -> BiometricDevice
+    -> BiometricLoginChallenge`` in canonical lock order to prevent AB-BA
+    deadlocks and TOCTOU sign-in races against concurrent verification.
     """
+    await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+    if not is_valid_pg_int32(device_id):
+        raise BiometricDeviceNotFoundError("fant ingen slik mobilenhet")
     device = await db.scalar(
-        select(BiometricDevice).where(
+        select(BiometricDevice)
+        .where(
             BiometricDevice.id == device_id,
             BiometricDevice.user_id == user_id,
             BiometricDevice.revoked_at.is_(None),
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if device is None:
         raise BiometricDeviceNotFoundError("fant ingen slik mobilenhet")
     device.revoked_at = utc_now()
+    await db.flush()
     await db.execute(
         delete(BiometricLoginChallenge).where(BiometricLoginChallenge.device_id == device.id)
     )
@@ -181,27 +208,58 @@ async def revoke_device(db: AsyncSession, *, user_id: int, device_id: int) -> No
 
 
 async def _resolve_active_device_and_user(
-    db: AsyncSession, *, device_key_id: str
+    db: AsyncSession,
+    *,
+    device_key_id: str,
+    lock_user: bool = False,
 ) -> tuple[BiometricDevice, User]:
     """Load an active enrolled device and validate its owner may sign in."""
-    if not device_key_id.strip():
+    cleaned = device_key_id.strip()
+    if not cleaned:
         raise InvalidBiometricDeviceError("biometrisk innlogging er ikke aktiv for denne enheten")
     device = await db.scalar(
-        select(BiometricDevice).where(
-            BiometricDevice.key_id_hash == hash_token(device_key_id.strip()),
+        select(BiometricDevice)
+        .where(
+            BiometricDevice.key_id_hash == hash_token(cleaned),
             BiometricDevice.revoked_at.is_(None),
         )
+        .execution_options(populate_existing=True)
     )
     if device is None:
         raise InvalidBiometricDeviceError("biometrisk innlogging er ikke aktiv for denne enheten")
 
-    user = await db.get(User, device.user_id)
+    user_stmt = (
+        select(User).where(User.id == device.user_id).execution_options(populate_existing=True)
+    )
+    if lock_user:
+        # Lock User FOR UPDATE BEFORE mutating BiometricLoginChallenge so lock
+        # order (User -> BiometricDevice -> BiometricLoginChallenge) matches
+        # enrollment/revocation/BankID-switch paths and observes concurrent
+        # deactivation, erasure, BankID switches, or device revocation.
+        user_stmt = user_stmt.with_for_update()
+    user = await db.scalar(user_stmt)
     if user is None or user.deleted_at is not None:
         raise InvalidBiometricDeviceError("biometrisk innlogging er ikke aktiv for denne enheten")
     if not user.is_active:
         raise AccountDisabledError("kontoen er deaktivert")
     if await service.is_bankid_account(db, user.id):
         raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
+
+    if lock_user:
+        device = await db.scalar(
+            select(BiometricDevice)
+            .where(
+                BiometricDevice.id == device.id,
+                BiometricDevice.user_id == user.id,
+                BiometricDevice.revoked_at.is_(None),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if device is None:
+            raise InvalidBiometricDeviceError(
+                "biometrisk innlogging er ikke aktiv for denne enheten"
+            )
     # SEC-20: password lockout (``user.locked_until``) intentionally does not
     # block cryptographic P-256 biometric sign-in (matching ``auth/passkeys.py``),
     # so remote password brute-force against a victim's email cannot DoS their
@@ -213,14 +271,18 @@ async def issue_login_challenge(
     db: AsyncSession, *, device_key_id: str
 ) -> IssuedBiometricChallenge:
     """Mint a fresh two-minute single-use challenge for an enrolled mobile device."""
-    device, user = await _resolve_active_device_and_user(db, device_key_id=device_key_id)
+    device, user = await _resolve_active_device_and_user(
+        db, device_key_id=device_key_id, lock_user=True
+    )
     now = utc_now()
     # Clean up expired challenges for this device while issuing a fresh one.
     await db.execute(
-        delete(BiometricLoginChallenge).where(
+        delete(BiometricLoginChallenge)
+        .where(
             BiometricLoginChallenge.device_id == device.id,
             BiometricLoginChallenge.expires_at <= now,
         )
+        .execution_options(synchronize_session=False)
     )
     challenge_token = generate_token()
     nonce = generate_token()
@@ -253,14 +315,18 @@ async def verify_login_challenge(
 ) -> User:
     """Verify the device's ECDSA-SHA256 signature and consume the challenge atomically."""
     cleaned_device_key = device_key_id.strip()
-    device, user = await _resolve_active_device_and_user(db, device_key_id=cleaned_device_key)
+    device, user = await _resolve_active_device_and_user(
+        db, device_key_id=cleaned_device_key, lock_user=True
+    )
     now = utc_now()
 
     challenge = await db.scalar(
-        select(BiometricLoginChallenge).where(
+        select(BiometricLoginChallenge)
+        .where(
             BiometricLoginChallenge.token_hash == hash_token(challenge_token.strip()),
             BiometricLoginChallenge.device_id == device.id,
         )
+        .execution_options(populate_existing=True)
     )
     if (
         challenge is None
@@ -317,8 +383,10 @@ async def verify_login_challenge(
         .where(
             BiometricLoginChallenge.id == challenge.id,
             BiometricLoginChallenge.consumed_at.is_(None),
+            BiometricLoginChallenge.expires_at > now,
         )
         .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
     )
     if int(getattr(consumed, "rowcount", 0) or 0) != 1:
         raise InvalidBiometricChallengeError(

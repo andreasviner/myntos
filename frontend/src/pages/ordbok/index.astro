@@ -62,7 +62,7 @@ const schema = [
     </div>
   </div>
 
-  <div class="jump-bar" aria-label="Hopp til tema">
+  <nav class="jump-bar" aria-label="Hopp til tema">
     {
       ordbokKategorier.map((kat) => (
         <a class="chip" href={`#${kat.id}`}>
@@ -70,7 +70,7 @@ const schema = [
         </a>
       ))
     }
-  </div>
+  </nav>
 
   {
     ordbokKategorier.map((kat) => {

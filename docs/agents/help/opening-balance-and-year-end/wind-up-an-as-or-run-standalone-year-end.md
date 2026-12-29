@@ -30,11 +30,11 @@ The page «Avvikling, selvstendig årsoppgjør og migrering»
 
 ## Before they start
 
-- Role «Medlem», «Administrator» or «Eier» to update the liquidation case or run
+- Role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to update the liquidation case or run
   migrations. A «Leser» can inspect the checklists and download protocol PDFs.
 - To actually end the books on the company's last day (for forhåndsfastsetting),
   also follow [End the books when the company is dissolved](https://myntos.no/llms/help/opening-balance-and-year-end/end-the-books-when-the-company-is-dissolved.md)
-  on `/arsavslutning/` (requires «Administrator» or «Eier»).
+  on `/arsavslutning/` (requires «Regnskapsfører», «Administrator» or «Eier»).
 
 ## Steps
 

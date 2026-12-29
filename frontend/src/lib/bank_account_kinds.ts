@@ -35,13 +35,26 @@ export const COMMON_BANK_CURRENCIES: readonly string[] = [
   'PLN',
 ];
 
+/** NS 4102 credit card liability account: never a bank/deposit or invoice account. */
+export const CREDIT_CARD_LIABILITY_ACCOUNT = '2385';
+
+/** True when `ledgerAccountNumber` is the credit-card liability account (`2385`). */
+export function isCreditCardLiabilityAccount(
+  ledgerAccountNumber: string | null | undefined,
+): boolean {
+  return ledgerAccountNumber?.trim() === CREDIT_CARD_LIABILITY_ACCOUNT;
+}
+
 export function bankAccountKindOf(account: Pick<BankAccount, 'account_kind'>): BankAccountKind {
   return account.account_kind ?? 'norsk_bank';
 }
 
 export function isInvoiceEligibleBankAccount(
-  account: Pick<BankAccount, 'account_kind' | 'iban'>,
+  account: Pick<BankAccount, 'account_kind' | 'iban'> & {
+    ledger_account_number?: string | null;
+  },
 ): boolean {
+  if (isCreditCardLiabilityAccount(account.ledger_account_number)) return false;
   const kind = bankAccountKindOf(account);
   if (kind === 'norsk_bank') return true;
   if (kind === 'utenlandsk_bank') return Boolean(account.iban && account.iban.trim() !== '');
@@ -88,6 +101,11 @@ export function bankAccountDisplayName(
   return synced || null;
 }
 
+function normaliseAccountKey(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw.replace(/[\s.-]+/g, '').toUpperCase();
+}
+
 /** Resolve the company BankAccount referenced by an invoice or draft. */
 export function resolveInvoiceBankAccount(
   saved: { bank_account_id?: number | null; seller_bank_account: string | null },
@@ -98,7 +116,11 @@ export function resolveInvoiceBankAccount(
     if (byId) return byId;
   }
   if (!saved.seller_bank_account) return undefined;
-  const targetDigits = saved.seller_bank_account.replace(/\D+/g, '');
-  if (!targetDigits) return undefined;
-  return accounts.find((a) => a.account.replace(/\D+/g, '') === targetDigits);
+  const targetKey = normaliseAccountKey(saved.seller_bank_account);
+  if (!targetKey) return undefined;
+  return accounts.find(
+    (a) =>
+      normaliseAccountKey(a.account) === targetKey ||
+      (a.iban ? normaliseAccountKey(a.iban) === targetKey : false),
+  );
 }

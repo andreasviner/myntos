@@ -5,6 +5,7 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
+import { nbDateToEn } from '../helpers';
 
 const NB_CHECKLIST_STATUS: Record<string, string> = {
   Åpen: 'Open',
@@ -18,6 +19,10 @@ const NB_CHECKLIST_KIND: Record<string, string> = {
   Sjekkliste: 'Checklist',
   Avviksbehandling: 'Non-conformity handling',
 };
+
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
 
 const PATTERNS: readonly PatternRule[] = [
   // --- Shared across specialist pages ---
@@ -49,7 +54,11 @@ const PATTERNS: readonly PatternRule[] = [
   // --- Periods and signed checklists ---
   {
     pattern: /^(\d{2}\.\d{2}\.\d{4}|\d{1,2}\.?\s+[A-Za-zæøåÆØÅ]{3,9}\.?\s+\d{4}) til (\d{2}\.\d{2}\.\d{4}|\d{1,2}\.?\s+[A-Za-zæøåÆØÅ]{3,9}\.?\s+\d{4})$/,
-    replace: '$1 to $2',
+    replace: (_m, from, to) => `${nbDateToEn(from)} to ${nbDateToEn(to)}`,
+  },
+  {
+    pattern: /^Periode: (.+?) til (.+?)$/,
+    replace: (_m, from, to) => `Period: ${nbDateToEn(from)} to ${nbDateToEn(to)}`,
   },
   {
     pattern: /^Periode: (.+)$/,
@@ -59,7 +68,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^Status: (.+?) \| OK: (\d+), Avvik: (\d+), Venter: (\d+)(?: \| Signert av (.+))?$/,
     replace: (_m, st, ok, dev, wait, signer) =>
-      `Status: ${NB_CHECKLIST_STATUS[st] ?? st} | OK: ${ok}, Deviations: ${dev}, Pending: ${wait}${signer ? ` | Signed by ${signer}` : ''}`,
+      `Status: ${ownLookup(NB_CHECKLIST_STATUS, st) ?? st} | OK: ${ok}, Deviations: ${dev}, Pending: ${wait}${signer ? ` | Signed by ${signer}` : ''}`,
   },
 
   // --- /ki/ chat dynamic labels & action cards ---
@@ -78,10 +87,6 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Slett samtalen (.+)$/,
     replace: 'Delete conversation $1',
-  },
-  {
-    pattern: /^Periode: (.+?) til (.+?)$/,
-    replace: 'Period: $1 to $2',
   },
   {
     pattern: /^Forfall om (\d+) dager$/,
@@ -134,7 +139,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Close: $1',
   },
   {
-    pattern: /^Tilbud (.+)$/,
+    pattern: /^Tilbud ((?=\S*\d)\S+)$/,
     replace: 'Quote $1',
   },
   {
@@ -207,16 +212,8 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Passed $1 days ago',
   },
   {
-    pattern: /^Status: (.+?) \| OK: (\d+), Avvik: (\d+), Venter: (\d+)( \| Signert av (.+))?$/,
-    replace: (_m, st, ok, dev, pend, _signedPart, signer) => {
-      const enStatus = NB_CHECKLIST_STATUS[st] ?? st;
-      const base = `Status: ${enStatus} | OK: ${ok}, Non-conformities: ${dev}, Pending: ${pend}`;
-      return signer ? `${base} | Signed by ${signer}` : base;
-    },
-  },
-  {
     pattern: /^(.+?) \((HMS \/ vernerunde|Kvalitetskontroll|Sjekkliste|Avviksbehandling)\)$/,
-    replace: (_m, title, kind) => `${title} (${NB_CHECKLIST_KIND[kind] ?? kind})`,
+    replace: (_m, title, kind) => `${title} (${ownLookup(NB_CHECKLIST_KIND, kind) ?? kind})`,
   },
 
   // --- /forening/ dynamic dues & VAT compensation summaries ---
@@ -400,16 +397,12 @@ const EXACT: Record<string, string> = {
   'Analyse | Myntos': 'Analysis | Myntos',
   'Spør KI om grafer og tall, kjør dyp analyse og KI-revisor, og følg nøkkeltallene i Myntos.':
     'Ask AI for charts and figures, run deep analysis and AI auditor, and track key figures in Myntos.',
-  'Spør regnskapet i Myntos om inntekter, kostnader, leverandører og prosjekter, og se bilagene bak svaret.':
-    'Ask your accounts in Myntos about revenue, expenses, suppliers and projects, and see the vouchers behind the answer.',
   'Lag grafer og spør KI om regnskapet': 'Create charts and ask AI about your books',
   'Be om en graf over lønn, kostnader, leverandører eller utvikling over tid, og fortsett samtalen videre.':
     'Ask for a chart of payroll, expenses, suppliers or trends over time, and continue the conversation.',
   'Spør om en graf eller regnskapet, f.eks. «Vis meg en graf over lønn i år»':
     'Ask for a chart or about your books, e.g. "Show me a graph of payroll this year"',
   'Ny samtale': 'New chat',
-  'Spør regnskapet om noe': 'Ask your accounts something',
-  'Spør om tall, eller skriv «Lag en faktura til …»': 'Ask about figures, or write "Make an invoice to …"',
   'Dyp analyse og KI-revisor': 'Deep analysis and AI auditor',
   'Grundige gjennomganger av en valgt periode eller hele regnskapet.':
     'Thorough reviews of a chosen period or your entire accounting history.',
@@ -437,13 +430,10 @@ const EXACT: Record<string, string> = {
   'Ingen inntekter eller kostnader er ført ennå': 'No revenue or expenses have been posted yet',
   'Når det første bilaget er ført, kan du spørre KI om grafer og tall, kjøre dyp analyse og følge nøkkeltallene her.':
     'Once the first voucher is posted, you can ask AI for charts and figures, run deep analysis and follow your key figures here.',
-  'Når det første bilaget er ført, kan du spørre om det her: hva dere tjener, hva pengene går til, og hvem dere kjøper fra.':
-    'Once the first voucher is posted, you can ask about it here: what you earn, where the money goes, and who you buy from.',
   'Før det første bilaget': 'Post the first voucher',
   'Verdt en titt': 'Worth a look',
   'Ting i perioden som et menneske bør avgjøre. Ingenting endres før du sier det.':
     'Things in the period that a person should decide. Nothing changes until you say so.',
-  'La KI se nærmere på det': 'Let AI take a closer look',
   'Bare de som kan føre bilag, kan starte en ny gjennomgang.':
     'Only people who can post vouchers can start a new review.',
   'Ser etter mønstre, faste kostnader og endringer i perioden, og sier hva som kan være verdt å følge opp.':
@@ -469,7 +459,6 @@ const EXACT: Record<string, string> = {
   'Ja, slett alt': 'Yes, delete everything',
 
   // --- /ki/ ---
-  'KI-chat': 'AI chat',
   'Tidligere samtaler': 'Previous conversations',
   '+ Ny samtale': '+ New conversation',
   'Ingen lagrede samtaler ennå.': 'No saved conversations yet.',
@@ -502,14 +491,12 @@ const EXACT: Record<string, string> = {
     'Could not execute the proposal right now. Please try again.',
   'Fikk ikke åpnet samtalen.': 'Could not open the conversation.',
   'Fikk ikke slettet samtalen.': 'Could not delete the conversation.',
-  'Fikk ikke startet ny samtale.': 'Could not start a new conversation.',
   'KI svarte ikke akkurat nå. Prøv igjen.': 'AI did not respond right now. Please try again.',
   'Opprett eller velg et selskap før du bruker KI-chat.':
     'Create or select a company before using AI chat.',
   'Svarer …': 'Replying …',
   'Slett samtale': 'Delete conversation',
   'Forslag – krever bekreftelse': 'Proposal – requires confirmation',
-  Fakturautkast: 'Invoice draft',
   Tilbudsutkast: 'Quote draft',
   'Kontantstrøm-bilag': 'Cash flow voucher',
   'Reversering av bilag': 'Voucher reversal',
@@ -517,7 +504,6 @@ const EXACT: Record<string, string> = {
   'Bekreft og reverser': 'Confirm and reverse',
   'Godkjenn og utfør': 'Approve and execute',
   'Godkjent og utført': 'Approved and executed',
-  'Utfører …': 'Executing …',
   'Åpne fakturautkast': 'Open invoice draft',
   'Åpne tilbudsutkast': 'Open quote draft',
   'Åpne manuelt bilag': 'Open manual journal entry',
@@ -551,7 +537,6 @@ const EXACT: Record<string, string> = {
   '+ Ny mulighet': '+ New opportunity',
   'Ny salgsmulighet': 'New sales opportunity',
   'F.eks. Årsavtale rådgivning': 'E.g. Annual advisory contract',
-  Kontaktperson: 'Contact person',
   Kontaktet: 'Contacted',
   'Tilbud sendt': 'Quote sent',
   Forhandling: 'Negotiation',
@@ -589,7 +574,6 @@ const EXACT: Record<string, string> = {
   'Ingen aktiviteter registrert ennå.': 'No activities registered yet.',
   // Dynamic /crm/ strings
   'Ingen i denne fasen': 'None in this stage',
-  'Ingen valgt': 'None selected',
   'Alle parter': 'All parties',
   'Velg kunde / leverandør …': 'Select customer / supplier …',
   'Kunne ikke hente CRM-data.': 'Could not load CRM data.',
@@ -630,7 +614,6 @@ const EXACT: Record<string, string> = {
   'Lagerinnstillinger per produkt': 'Stock settings per product',
   Verdsettelsesmetode: 'Valuation method',
   'Vektet gjennomsnitt': 'Weighted average',
-  'FIFO (først inn, først ut)': 'FIFO (first in, first out)',
   Hylleplass: 'Bin location',
   'F.eks. A-02-1': 'E.g. A-02-1',
   'Strekkode (EAN / GTIN)': 'Barcode (EAN / GTIN)',
@@ -695,15 +678,12 @@ const EXACT: Record<string, string> = {
   'Tomt på lager': 'Out of stock',
   'På lager': 'In stock',
   'Delvis mottatt': 'Partially received',
-  Kansellert: 'Cancelled',
-  Kanseller: 'Cancel',
   'Plukkliste PDF': 'Pick list PDF',
   'Sett standard': 'Set default',
   'Marker sendt': 'Mark as sent',
   'Mottar nå': 'Receiving now',
   Varemottak: 'Goods receipt',
   Salg: 'Sale',
-  Justering: 'Adjustment',
   Varetelling: 'Stocktake',
   Overføring: 'Transfer',
   'Lagerinnstillinger er lagret.': 'Inventory settings saved.',
@@ -714,9 +694,7 @@ const EXACT: Record<string, string> = {
   'Kunne ikke hente lagerdata.': 'Could not load inventory data.',
   'Kunne ikke kansellere.': 'Could not cancel.',
   'Kunne ikke lagre innstillinger.': 'Could not save settings.',
-  'Kunne ikke laste ned PDF.': 'Could not download PDF.',
   'Kunne ikke laste ned plukkliste.': 'Could not download pick list.',
-  'Kunne ikke oppdatere status.': 'Could not update status.',
   'Kunne ikke oppdatere.': 'Could not update.',
   'Kunne ikke opprette innkjøpsordre.': 'Could not create purchase order.',
   'Kunne ikke opprette lagersted.': 'Could not create warehouse.',
@@ -804,20 +782,11 @@ const EXACT: Record<string, string> = {
   'Haster (≤ 30 dager)': 'Urgent (≤ 30 days)',
   'Kommer snart': 'Coming up',
   'HMS / vernerunde': 'HSE / safety walk',
-  Kvalitetskontroll: 'Quality control',
   Sjekkliste: 'Checklist',
   Avviksbehandling: 'Non-conformity handling',
   'Godkjent og signert': 'Approved & signed',
   'Avvik lukket': 'Non-conformity closed',
   Avvik: 'Non-conformity',
-  'Ikke relevant': 'Not applicable',
-  Januar: 'January',
-  Februar: 'February',
-  Mars: 'March',
-  Juni: 'June',
-  Juli: 'July',
-  Oktober: 'October',
-  Desember: 'December',
   'Marker oppsagt': 'Mark terminated',
   '25 % (frivillig reg.)': '25% (voluntarily reg.)',
   Unntatt: 'Exempt',
@@ -845,7 +814,6 @@ const EXACT: Record<string, string> = {
   // --- /forening/ ---
   'Lag og forening | Myntos': 'Associations & nonprofits | Myntos',
   'Lag og forening': 'Associations & nonprofits',
-  Regnskap: 'Accounting',
   'Hold oversikt over medlemmer, opprett utkast til kontingentfakturaer uten mva. med ett klikk, registrer gaver med automatisk gaveinnberetning (500 kr minstegrense / 25 000 kr maks fradrag) og beregn momskompensasjon etter forenklet modell.':
     'Manage members, create VAT-exempt membership dues draft invoices in one click, record donations with automatic tax reporting (NOK 500 threshold / NOK 25,000 max deduction), and calculate VAT compensation under the simplified model.',
   'Henter foreningsregisteret …': 'Loading association register …',
@@ -1187,11 +1155,9 @@ const EXACT: Record<string, string> = {
     'Supports UTF-8 and Windows-1252 with semicolon or comma delimiters (sku, name, unit, price, cost price, VAT, revenue account).',
   'Produktfil (CSV)': 'Product file (CSV)',
   'Forhåndsvis produkt-CSV': 'Preview product CSV',
-  'Importer produkter': 'Import products',
   'Importer kunder og leverandører fra CSV': 'Import customers & suppliers from CSV',
   'Validerer organisasjonsnummer (modulus 11) og støtter blandede filer med kolonnen «type» (kunde/leverandor) samt landkode.':
     'Validates organisation numbers (modulus 11) and supports mixed files with a "type" column (kunde/leverandor) and country code.',
-  'Standard partstype': 'Default party type',
   'Kunde-/leverandørfil (CSV)': 'Customer/supplier file (CSV)',
   'Forhåndsvis parter-CSV': 'Preview parties CSV',
   'Importer parter': 'Import parties',
@@ -1222,7 +1188,6 @@ const EXACT: Record<string, string> = {
   'Kreditorfristen er utløpt': 'Creditor notice period has expired',
   'Du har ingen selskap å vise ennå.': 'You have no companies to show yet.',
   'Fullført (automatisk)': 'Completed (automatic)',
-  Gjenstår: 'Remaining',
   'Gjelder ikke': 'Not applicable',
   'Gå til steg': 'Go to step',
   'Avviklingssaken ble oppdatert.': 'Liquidation case updated.',
@@ -1241,18 +1206,18 @@ const EXACT: Record<string, string> = {
     'Select a CSV file with customers or suppliers first.',
   'Velg en ZIP-fil først.': 'Select a ZIP file first.',
   'Velg en produkt-CSV først.': 'Select a product CSV file first.',
+  'Du har lesetilgang for dette selskapet. Import av CSV/ZIP og endring av fakturanummerserie krever skrivetilgang.':
+    'You have read-only access for this company. Importing CSV/ZIP files and updating the invoice number series require write access.',
 
   // Standalone self-hosted empty states (/ki/ and /analyse/)
   'Innebygd KI er ikke installert her': 'Built-in AI is not installed here',
   'Denne selvhostede installasjonen kjører kjernen i Myntos uten det valgfrie KI-tillegget. Du kan fortsatt koble din egen KI-agent (for eksempel Claude, ChatGPT eller en lokal MCP-klient) rett mot regnskapet via API og Remote MCP.':
     'This self-hosted installation runs the Myntos core without the optional AI add-on. You can still connect your own AI agent (such as Claude, ChatGPT, or a local MCP client) directly to the books via the API and Remote MCP.',
   'API og MCP-oppsett': 'API & MCP setup',
-  'Guide til selvhosting': 'Self-hosting guide',
   'Analyse krever KI-tillegget': 'Analysis requires the AI add-on',
   'Denne selvhostede installasjonen kjører Myntos uten det valgfrie KI-tillegget. Alle regnskapsrapporter, budsjetter, likviditetsprognoser og avstemminger fungerer som vanlig.':
     'This self-hosted installation runs Myntos without the optional AI add-on. All statutory accounting reports, budgets, cash flow forecasts, and reconciliations work as normal.',
   'Åpne regnskapsrapporter': 'Open financial reports',
-  Likviditet: 'Cash flow',
 };
 
 const bundle: TranslationBundle = {

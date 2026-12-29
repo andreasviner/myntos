@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 def _code_problem(code: str, tax: TaxCode | None, company: Company, day: date) -> str | None:
     if tax is None:
-        return f"mva-kode {code} finnes ikke for dette selskapet"
+        safe_code = code.replace("\x00", "")
+        return f"mva-kode {safe_code} finnes ikke for dette selskapet"
     seed = TAX_CODES_BY_CODE.get(code)
     if seed is None:
         return (

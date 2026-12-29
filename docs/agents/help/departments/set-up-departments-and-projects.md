@@ -1,6 +1,6 @@
 ---
 title: Set up avdelinger and prosjekter
-description: How an administrator sets up dimensions (avdelinger, prosjekter, or a sorting of their own) and their values on the Avdelinger page in Myntos, so payments can be put on them and the result seen per department or project. Use when someone asks how to add a department, a project or a cost centre in Myntos.
+description: How a regnskapsfører, administrator or owner sets up dimensions (avdelinger, prosjekter, or a sorting of their own) and their values on the Avdelinger page in Myntos, so payments can be put on them and the result seen per department or project. Use when someone asks how to add a department, a project or a cost centre in Myntos.
 pages: /avdelinger/
 skill: myntos-avdelinger
 ---
@@ -23,9 +23,10 @@ afterwards**, because it is written into the SAF-T file.
 
 ## Before they start
 
-- The role «Administrator» or «Eier». A «Medlem» or «Leser» sees «Bare en
-  administrator eller eier kan sette opp avdelinger, prosjekter og
-  driftsgrener.» instead of the box «Sett opp».
+- The role «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`). A
+  «Medlem», «Leser» or «Revisor» sees «Bare en administrator, regnskapsfører
+  eller eier kan sette opp avdelinger, prosjekter og driftsgrener.» instead of
+  the box «Sett opp».
 - A farm with the farming add-on can start from NIBIO's codes instead:
   [Set up driftsgrener from NIBIO's list](https://myntos.no/llms/help/farming/set-up-driftsgrener.md).
 
@@ -49,7 +50,7 @@ afterwards**, because it is written into the SAF-T file.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No box «Sett opp» | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| No box «Sett opp» | Their role lacks `ledger:chart` («Medlem», «Leser» or «Revisor») | Ask a «Regnskapsfører», «Administrator» or «Eier» |
 | «selskapet har allerede en dimensjon …», or ««Avdeling» har allerede 20. Er den deaktivert, slå den på igjen» | The dimension, or the value in it, exists, perhaps «Deaktivert» | Use it, or press «Aktiver» on it |
 | «koden må være 1 til 9 bokstaver eller tall …» or «koden kan ha høyst 35 tegn …» | The code has a space or a character SAF-T cannot carry, or is too long | Letters, digits, «-» and «_» only |
 

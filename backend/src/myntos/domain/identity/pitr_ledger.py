@@ -30,9 +30,12 @@ erasure or company purge.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
+import os
 import re
+import stat
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -56,7 +59,13 @@ from myntos.storage.base import DocumentStorage, StorageError
 from myntos.storage.crypto import StorageCipher, is_encrypted_blob, resolve_storage_cipher
 from myntos.storage.local import LocalDocumentStorage
 from myntos.storage.r2 import REGION, SERVICE, TIMEOUT, R2DocumentStorage, host_header
-from myntos.storage.sigv4 import EMPTY_PAYLOAD_HASH, canonical_query, payload_hash, sign
+from myntos.storage.sigv4 import (
+    EMPTY_PAYLOAD_HASH,
+    canonical_path,
+    canonical_query,
+    payload_hash,
+    sign,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +78,9 @@ LEDGER_KEY_PATTERN = re.compile(
 )
 
 _S3 = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+_MAX_PG_INT32 = 2_147_483_647  # PostgreSQL int4 max; out-of-range ids are corrupt ledger entries.
 _PENDING_INFO_KEY = "_myntos_pitr_ledger_pending"
+_READY_INFO_KEY = "_myntos_pitr_ledger_ready"
 _HOOKED_INFO_KEY = "_myntos_pitr_ledger_hooked"
 
 LedgerEntryKind = Literal["user_erasure", "company_purge"]
@@ -119,8 +130,9 @@ class ErasureLedgerEntry:
                 not isinstance(self.user_id, int)
                 or isinstance(self.user_id, bool)
                 or self.user_id <= 0
+                or self.user_id > _MAX_PG_INT32
             ):
-                raise ValueError("user_erasure requires a positive integer user_id")
+                raise ValueError("user_erasure requires a valid positive int32 user_id")
             if not isinstance(self.keeps_name, bool):
                 raise ValueError("user_erasure requires a boolean keeps_name")
             if not isinstance(self.erased_at, datetime):
@@ -132,8 +144,9 @@ class ErasureLedgerEntry:
                 not isinstance(self.company_id, int)
                 or isinstance(self.company_id, bool)
                 or self.company_id <= 0
+                or self.company_id > _MAX_PG_INT32
             ):
-                raise ValueError("company_purge requires a positive integer company_id")
+                raise ValueError("company_purge requires a valid positive int32 company_id")
             if not isinstance(self.purged_at, datetime):
                 raise ValueError("company_purge requires a purged_at datetime")
             if (
@@ -248,12 +261,31 @@ class LocalErasureLedgerStore:
     async def put(self, key: str, payload: bytes) -> None:
         await asyncio.to_thread(self.put_sync, key, payload)
 
-    async def get(self, key: str) -> bytes | None:
+    def _read_sync(self, key: str) -> bytes | None:
         path = self._path(key)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
-            return await asyncio.to_thread(path.read_bytes)
+            fd = os.open(path, flags)
         except FileNotFoundError:
             return None
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                return None
+            raise
+        opened_file = False
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            handle = os.fdopen(fd, "rb")
+            opened_file = True
+            with handle:
+                return handle.read()
+        finally:
+            if not opened_file:
+                os.close(fd)
+
+    async def get(self, key: str) -> bytes | None:
+        return await asyncio.to_thread(self._read_sync, key)
 
     async def list_keys(self) -> list[str]:
         return await asyncio.to_thread(self._list_sync)
@@ -264,7 +296,7 @@ class LocalErasureLedgerStore:
             return []
         keys: list[str] = []
         for path in sorted(folder.iterdir()):
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
                 continue
             candidate = f"{LEDGER_PREFIX}{path.name}"
             if LEDGER_KEY_PATTERN.match(candidate):
@@ -359,7 +391,8 @@ class R2ErasureLedgerStore:
             service=SERVICE,
             now=utc_now(),
         )
-        raw_path = path + (f"?{query_string}" if query_string else "")
+        encoded_path = canonical_path(path)
+        raw_path = encoded_path + (f"?{query_string}" if query_string else "")
         url = self._endpoint.copy_with(raw_path=raw_path.encode("ascii"))
         try:
             return await self._client.request(method, url, headers=signed, content=body)
@@ -399,6 +432,7 @@ class R2ErasureLedgerStore:
     async def list_keys(self) -> list[str]:
         found: list[str] = []
         token: str | None = None
+        seen_tokens: set[str] = set()
         for _ in range(1000):
             query = {"list-type": "2", "prefix": LEDGER_PREFIX}
             if token is not None:
@@ -416,9 +450,13 @@ class R2ErasureLedgerStore:
                 key = item.findtext(f"{_S3}Key") or ""
                 if LEDGER_KEY_PATTERN.match(key):
                     found.append(key)
+            is_truncated = (page.findtext(f"{_S3}IsTruncated") or "").strip().lower() == "true"
             token = page.findtext(f"{_S3}NextContinuationToken")
-            if page.findtext(f"{_S3}IsTruncated") != "true" or not token:
-                return sorted(found)
+            if not is_truncated:
+                return sorted(dict.fromkeys(found))
+            if not token or token in seen_tokens:
+                raise StorageError("R2 erasure ledger listing truncated without continuation token")
+            seen_tokens.add(token)
         raise StorageError("R2 erasure ledger listing exceeded page limit")
 
     async def delete(self, key: str) -> None:
@@ -564,17 +602,97 @@ async def record_company_purge(
         await _close_if_owned(store, owned)
 
 
-def _run_after_commit(session: Session) -> None:
-    callbacks: list[Callable[[], Awaitable[None]]] = list(session.info.pop(_PENDING_INFO_KEY, ()))
+def _pending_buckets(
+    session: Session,
+) -> dict[int, list[Callable[[], Awaitable[None]]]]:
+    buckets: dict[int, list[Callable[[], Awaitable[None]]]] = session.info.setdefault(
+        _PENDING_INFO_KEY, {}
+    )
+    return buckets
+
+
+def _on_after_commit(session: Session) -> None:
+    buckets = _pending_buckets(session)
+    if session.in_nested_transaction():
+        nested_tx = session.get_nested_transaction()
+        if nested_tx is None:
+            return
+        nested_cbs = buckets.pop(id(nested_tx), [])
+        if nested_cbs:
+            parent_key = id(nested_tx.parent) if nested_tx.parent is not None else 0
+            buckets.setdefault(parent_key, []).extend(nested_cbs)
+        return
+    outer_tx = session.get_transaction()
+    ready: list[Callable[[], Awaitable[None]]] = session.info.setdefault(_READY_INFO_KEY, [])
+    if outer_tx is not None:
+        ready.extend(buckets.pop(id(outer_tx), ()))
+    ready.extend(buckets.pop(0, ()))
+
+
+def _on_after_rollback(session: Session) -> None:
+    if session.in_nested_transaction():
+        nested_tx = session.get_nested_transaction()
+        if nested_tx is not None:
+            _pending_buckets(session).pop(id(nested_tx), None)
+        return
+    session.info.pop(_PENDING_INFO_KEY, None)
+    session.info.pop(_READY_INFO_KEY, None)
+
+
+def _on_after_soft_rollback(session: Session, previous_transaction: Any) -> None:
+    buckets = session.info.get(_PENDING_INFO_KEY)
+    if isinstance(buckets, dict):
+        buckets.pop(id(previous_transaction), None)
+    if not session.in_transaction():
+        session.info.pop(_PENDING_INFO_KEY, None)
+        session.info.pop(_READY_INFO_KEY, None)
+
+
+def _on_after_transaction_end(session: Session, transaction: Any) -> None:
+    buckets = session.info.get(_PENDING_INFO_KEY)
+    if isinstance(buckets, dict):
+        buckets.pop(id(transaction), None)
+    if getattr(transaction, "nested", False) or session.in_transaction():
+        return
+    # Outer transaction has ended: clear any unpromoted pending buckets
+    # (including pre-autobegin sentinel key 0) so a closed-without-commit
+    # transaction can never leak callbacks into a later commit on the session.
+    session.info.pop(_PENDING_INFO_KEY, None)
+    callbacks: list[Callable[[], Awaitable[None]]] = list(session.info.pop(_READY_INFO_KEY, ()))
+    if not callbacks:
+        return
+    deferred_base_exc: BaseException | None = None
     for callback in callbacks:
         try:
             await_only(callback())
         except Exception:
-            logger.exception("Failed to execute post-commit PITR erasure ledger hook")
+            logger.exception("Failed to execute post-commit cleanup hook")
+        except BaseException as exc:
+            if deferred_base_exc is None:
+                deferred_base_exc = exc
+            logger.warning("Post-commit cleanup hook interrupted by %s", type(exc).__name__)
+    if deferred_base_exc is not None:
+        raise deferred_base_exc
 
 
-def _clear_on_rollback(session: Session) -> None:
-    session.info.pop(_PENDING_INFO_KEY, None)
+def schedule_post_commit(db: AsyncSession, callback: Callable[[], Awaitable[None]]) -> None:
+    """Queue a best-effort async callback to run strictly after the outer commit finishes.
+
+    - Ignores savepoint commits (promotes nested callbacks to the parent transaction
+      and discards them if the savepoint or outer transaction rolls back).
+    - Runs in ``after_transaction_end`` strictly after the DB connection has been
+      returned to the pool, so external HTTP/R2 I/O never pins a pool connection.
+    """
+    sync_session = db.sync_session
+    active_tx = sync_session.get_nested_transaction() or sync_session.get_transaction()
+    tx_key = id(active_tx) if active_tx is not None else 0
+    _pending_buckets(sync_session).setdefault(tx_key, []).append(callback)
+    if not sync_session.info.get(_HOOKED_INFO_KEY):
+        sync_session.info[_HOOKED_INFO_KEY] = True
+        event.listen(sync_session, "after_commit", _on_after_commit)
+        event.listen(sync_session, "after_rollback", _on_after_rollback)
+        event.listen(sync_session, "after_soft_rollback", _on_after_soft_rollback)
+        event.listen(sync_session, "after_transaction_end", _on_after_transaction_end)
 
 
 def schedule_user_erasure(
@@ -592,10 +710,6 @@ def schedule_user_erasure(
     on ``db.rollback()`` so an aborted transaction never creates a false
     erasure marker in the external ledger.
     """
-    sync_session = db.sync_session
-    pending: list[Callable[[], Awaitable[None]]] = sync_session.info.setdefault(
-        _PENDING_INFO_KEY, []
-    )
 
     async def _write() -> None:
         await record_user_erasure(
@@ -606,11 +720,7 @@ def schedule_user_erasure(
             settings=settings,
         )
 
-    pending.append(_write)
-    if not sync_session.info.get(_HOOKED_INFO_KEY):
-        sync_session.info[_HOOKED_INFO_KEY] = True
-        event.listen(sync_session, "after_commit", _run_after_commit)
-        event.listen(sync_session, "after_rollback", _clear_on_rollback)
+    schedule_post_commit(db, _write)
 
 
 def schedule_company_purge(
@@ -627,10 +737,6 @@ def schedule_company_purge(
     on ``db.rollback()`` so an aborted transaction never creates a false purge
     marker in the external ledger.
     """
-    sync_session = db.sync_session
-    pending: list[Callable[[], Awaitable[None]]] = sync_session.info.setdefault(
-        _PENDING_INFO_KEY, []
-    )
 
     async def _write() -> None:
         await record_company_purge(
@@ -640,11 +746,7 @@ def schedule_company_purge(
             settings=settings,
         )
 
-    pending.append(_write)
-    if not sync_session.info.get(_HOOKED_INFO_KEY):
-        sync_session.info[_HOOKED_INFO_KEY] = True
-        event.listen(sync_session, "after_commit", _run_after_commit)
-        event.listen(sync_session, "after_rollback", _clear_on_rollback)
+    schedule_post_commit(db, _write)
 
 
 async def read_entries(
@@ -656,6 +758,8 @@ async def read_entries(
     now: datetime | None = None,
 ) -> list[ErasureLedgerEntry]:
     """Read valid ledger entries ordered oldest-first, optionally filtered to ``retention_days``."""
+    if retention_days is not None and retention_days < 0:
+        raise ValueError("retention_days must be non-negative")
     store, owned = resolve_ledger_store(
         storage=storage, ledger_store=ledger_store, settings=settings
     )
@@ -697,6 +801,8 @@ async def prune_expired_entries(
     """Delete external ledger entries older than ``retention_days`` (default 35 days)."""
     cfg = settings or get_settings()
     days = retention_days if retention_days is not None else cfg.erasure_ledger_retention_days
+    if days < 0:
+        raise ValueError("retention_days must be non-negative")
     cutoff = _as_utc(now or utc_now()) - timedelta(days=days)
     store, owned = resolve_ledger_store(storage=storage, ledger_store=ledger_store, settings=cfg)
     if store is None:

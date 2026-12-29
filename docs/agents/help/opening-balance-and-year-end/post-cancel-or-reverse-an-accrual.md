@@ -18,7 +18,7 @@ After an accrual schedule (periodiseringsplan) is created, you post monthly inst
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to post, cancel or reverse. A «Leser» can inspect schedules and follow links to posted vouchers.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to post, cancel or reverse. A «Leser» can inspect schedules and follow links to posted vouchers.
 - The financial year of any installment being posted or reversed must be open.
 
 ## Steps

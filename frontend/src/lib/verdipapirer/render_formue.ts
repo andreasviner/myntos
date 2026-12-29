@@ -9,6 +9,7 @@ import {
   type FormueAssetKind,
   type FormueValuation,
 } from '../api';
+import { refreshAfterWrite } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { kroner } from '../format';
 import { t } from '../i18n';
@@ -19,7 +20,7 @@ import {
   securityTypeLabel,
   validateKommuneNr,
 } from '../verdipapirer';
-import { cell, decimalInput, type VerdipapirContext } from './state';
+import { cell, decimalInput, markNoTranslate, type VerdipapirContext } from './state';
 
 export function syncAssetKindFields(): void {
   const kind = el<HTMLSelectElement>('#val-kind').value as FormueAssetKind;
@@ -51,6 +52,7 @@ export function refreshSecuritySelect(ctx: VerdipapirContext): void {
       const option = document.createElement('option');
       option.value = String(sec.id);
       option.textContent = `${sec.name} (${securityTypeLabel(sec.security_type)})`;
+      markNoTranslate(option);
       return option;
     }),
   );
@@ -100,6 +102,7 @@ export function renderValuations(ctx: VerdipapirContext): void {
         delBtn.className = 'btn-link';
         delBtn.textContent = t('Slett', 'Delete');
         delBtn.addEventListener('click', () => {
+          if (delBtn.disabled || !ctx.mayWrite()) return;
           if (
             !window.confirm(
               t(
@@ -110,12 +113,20 @@ export function renderValuations(ctx: VerdipapirContext): void {
           ) {
             return;
           }
+          delBtn.disabled = true;
           void deleteFormueValuation(ctx.company.id, val.id)
-            .then(async () => {
-              setStatus(valStatus, t('Formuesverdien er slettet.', 'The wealth valuation has been deleted.'), 'ok');
-              await ctx.refresh();
+            .then(() => {
+              if (el<HTMLInputElement>('#val-id').value === String(val.id)) {
+                resetFormueForm();
+              }
+              return refreshAfterWrite(
+                () => ctx.refresh(),
+                valStatus,
+                t('Formuesverdien er slettet.', 'The wealth valuation has been deleted.'),
+              );
             })
             .catch((error: unknown) => {
+              delBtn.disabled = false;
               setStatus(
                 valStatus,
                 error instanceof ApiError
@@ -127,10 +138,14 @@ export function renderValuations(ctx: VerdipapirContext): void {
         actions.append(editBtn, delBtn);
       }
 
+      const labelTd = cell(val.label);
+      markNoTranslate(labelTd);
+      const placeTd = cell(place);
+      if (place) markNoTranslate(placeTd);
       tr.append(
-        cell(val.label),
+        labelTd,
         cell(assetKindLabel(val.asset_kind)),
-        cell(place),
+        placeTd,
         cell(kroner(val.book_value), 'num'),
         cell(kroner(val.formue_value), 'num'),
         actions,
@@ -169,6 +184,9 @@ export function bindFormueForm(ctx: VerdipapirContext): void {
 
   valForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!ctx.mayWrite()) return;
+    const saveBtn = el<HTMLButtonElement>('#val-save');
+    if (saveBtn.disabled) return;
     setStatus(valStatus, '');
     const kind = el<HTMLSelectElement>('#val-kind').value as FormueAssetKind;
     const label = el<HTMLInputElement>('#val-label').value.trim();
@@ -186,7 +204,9 @@ export function bindFormueForm(ctx: VerdipapirContext): void {
     const formueOre = parseDecimalToOre(el<HTMLInputElement>('#val-formue').value);
     if (
       bookOre === null ||
+      bookOre < 0n ||
       formueOre === null ||
+      formueOre < 0n ||
       el<HTMLInputElement>('#val-formue').value.trim() === ''
     ) {
       setStatus(
@@ -213,7 +233,6 @@ export function bindFormueForm(ctx: VerdipapirContext): void {
     };
 
     const existingId = el<HTMLInputElement>('#val-id').value;
-    const saveBtn = el<HTMLButtonElement>('#val-save');
     saveBtn.disabled = true;
     const req =
       existingId === ''
@@ -221,10 +240,13 @@ export function bindFormueForm(ctx: VerdipapirContext): void {
         : updateFormueValuation(ctx.company.id, Number(existingId), payload);
 
     void req
-      .then(async () => {
+      .then(() => {
         resetFormueForm();
-        setStatus(valStatus, t('Formuesverdien er lagret.', 'The wealth valuation has been saved.'), 'ok');
-        await ctx.refresh();
+        return refreshAfterWrite(
+          () => ctx.refresh(),
+          valStatus,
+          t('Formuesverdien er lagret.', 'The wealth valuation has been saved.'),
+        );
       })
       .catch((error: unknown) => {
         setStatus(

@@ -1,6 +1,6 @@
 ---
 title: Book equipment under and over 30 000 kr (expense vs. fixed asset)
-description: How to decide whether a computer, phone, tool, or machine should be expensed immediately (6540/6551 under 30 000 kr ex. VAT) on /kontantstrom/ or capitalized on 12xx and registered in Anleggsregister (/anlegg/) at 30 000 kr or more. Use when someone asks how to book a PC, Mac, phone, or equipment purchase in Myntos.
+description: How to decide whether a computer, phone, tool, or machine should be expensed immediately (6540/6551 under 30 000 kr ex. VAT) on /kontantstrom/ or capitalized on 12xx and registered under Anlegg og avskrivning (/anlegg/) at 30 000 kr or more. Use when someone asks how to book a PC, Mac, phone, or equipment purchase in Myntos.
 pages: /kontantstrom/ /anlegg/
 skill: myntos-kontantstrom
 ---
@@ -58,7 +58,7 @@ useful life.
    - **`1250` Inventar** (office furniture, fittings; saldogruppe `d`, 20 %)
    - **`1200` Maskiner og anlegg** (production machinery; saldogruppe `d`, 20 %)
    - **`1230` Biler / varebiler** (vehicles; saldogruppe `c` or `d`)
-2. Open «Anleggsregister» (`https://myntos.no/anlegg/`), press «Registrer
+2. Open «Anlegg og avskrivning» (`https://myntos.no/anlegg/`), press «Registrer
    driftsmiddel», and register the same asset with its «Saldogruppe», «Konto»,
    «Levert» date, and «Kostpris» (ex. VAT if deductible).
 3. Depreciate the asset annually (or monthly via «Lineær månedlig avskrivning»)
@@ -80,7 +80,7 @@ useful life.
   income in the purchase year: any resulting tax loss carries forward without
   time limit under skatteloven § 14-6 (`fremførbart underskudd`).
 - When you later sell or scrap a capitalized asset, record both the sale payment
-  and the disposal («Avgang») in «Anleggsregister» (`/anlegg/`).
+  and the disposal («Avgang») under «Anlegg og avskrivning» (`/anlegg/`).
 
 ## Related
 

@@ -13,10 +13,13 @@ from myntos.core.clock import utc_now
 from myntos.domain._sql import ilike_pattern
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.models import DEFAULT_UNIT_CODE
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Account, AccountType, Company
-from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.parties import _clean_optional_text as _clean_text
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
 from myntos.domain.produkter.errors import (
     DuplicateProductError,
     InvalidProductError,
@@ -26,6 +29,27 @@ from myntos.domain.produkter.errors import (
 from myntos.domain.produkter.models import Product
 
 _FIRST_PRODUCT_NUMBER: Final[int] = 1001
+_MAX_NUMBER_RETRIES: Final[int] = 5
+_MAX_AUTO_SEQUENCE_DIGITS: Final[int] = 18
+_MAX_PG_INT32: Final[int] = 2_147_483_647
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return 1 <= value <= _MAX_PG_INT32
+
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> int:
+    """Lock an active (non-closed) ``Company`` row ``FOR NO KEY UPDATE``, or raise 404."""
+    company_id = company.id
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return company_id
+
 
 # Maps common Norwegian unit labels to UN/ECE Recommendation 20 codes used by
 # EN 16931 / EHF invoices. Unknown custom labels fall back to "EA" (each).
@@ -77,32 +101,43 @@ def _check_money(value: Decimal, *, field: str) -> Decimal:
     if not isinstance(value, Decimal):  # pragma: no cover - pydantic coerces first
         raise InvalidProductError(f"{field} må være et tall")
     exponent = value.as_tuple().exponent
-    if not isinstance(exponent, int):
+    if not isinstance(exponent, int) or not value.is_finite():
         raise InvalidProductError(f"{field} er ikke et gyldig tall")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidProductError("beløpet er for stort")
     if exponent < -2:
         raise InvalidProductError(f"{field} kan ha maks to desimaler (øre)")
     if value < ZERO:
         raise InvalidProductError(f"{field} kan ikke være negativ")
-    return value
+    if value > _MAX_MONEY_AMOUNT:
+        raise InvalidProductError("beløpet er for stort")
+    return quantize_money(value)
 
 
-def _clean_text(value: str | None) -> str | None:
-    if value is None:
-        return None
-    stripped = value.strip()
-    return stripped or None
+def _is_product_number_collision(error: IntegrityError) -> bool:
+    raw = str(getattr(error, "orig", error)).lower()
+    return "uq_product_company_id" in raw or (
+        "product_number" in raw and ("unique" in raw or "duplicate" in raw)
+    )
 
 
-async def _next_product_number(db: AsyncSession, company: Company) -> str:
-    """Return the next sequential numeric product number for ``company``."""
-    existing = await db.scalars(
-        select(Product.product_number).where(Product.company_id == company.id)
+async def _next_product_number(db: AsyncSession, company_id: int) -> str:
+    """Return the next sequential numeric product number for ``company_id``.
+
+    Ignores oversized numeric product numbers (> 18 digits) so an imported
+    64-digit numeric string can never overflow ``VARCHAR(64)`` on increment.
+    """
+    existing = set(
+        await db.scalars(select(Product.product_number).where(Product.company_id == company_id))
     )
     highest = _FIRST_PRODUCT_NUMBER - 1
     for value in existing:
-        if value.isdigit():
+        if value.isascii() and value.isdigit() and len(value) <= _MAX_AUTO_SEQUENCE_DIGITS:
             highest = max(highest, int(value))
-    return str(highest + 1)
+    candidate = highest + 1
+    while str(candidate) in existing:
+        candidate += 1
+    return str(candidate)
 
 
 async def _validate_sales_account(db: AsyncSession, company: Company, account_number: str) -> str:
@@ -146,7 +181,7 @@ async def list_products(
     query = select(Product).where(Product.company_id == company.id)
     if active_only:
         query = query.where(Product.active.is_(True))
-    term = _clean_text(search)
+    term = _clean_text(search.replace("\x00", "") if search is not None else None)
     if term is not None:
         pattern = ilike_pattern(term)
         query = query.where(
@@ -165,11 +200,23 @@ async def list_products(
     return list(result)
 
 
-async def get_product(db: AsyncSession, *, company: Company, product_id: int) -> Product:
+async def get_product(
+    db: AsyncSession,
+    *,
+    company: Company,
+    product_id: int,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> Product:
     """Fetch one product strictly scoped to ``company``."""
-    product = await db.scalar(
-        select(Product).where(Product.id == product_id, Product.company_id == company.id)
-    )
+    if not _is_valid_pg_int32(product_id):
+        raise ProductNotFoundError("finner ikke produktet")
+    stmt = select(Product).where(Product.id == product_id, Product.company_id == company.id)
+    if for_update:
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    product = await db.scalar(stmt)
     if product is None:
         raise ProductNotFoundError("finner ikke produktet")
     return product
@@ -208,33 +255,68 @@ async def create_product(
     checked_account = await _validate_sales_account(db, company, chosen_account)
 
     cleaned_number = _clean_text(product_number)
-    resolved_number = (
-        cleaned_number if cleaned_number is not None else await _next_product_number(db, company)
-    )
-
+    cleaned_description = _clean_text(description)
     now = utc_now()
-    product = Product(
-        company_id=company.id,
-        product_number=resolved_number,
-        name=cleaned_name,
-        description=_clean_text(description),
-        unit=cleaned_unit,
-        unit_price=checked_price,
-        cost_price=checked_cost,
-        tax_code=checked_tax,
-        sales_account_number=checked_account,
-        active=active,
-        created_at=now,
-        updated_at=now,
-    )
-    db.add(product)
-    try:
-        await db.flush()
-    except IntegrityError as error:
-        raise DuplicateProductError(
-            f"produktnummeret {resolved_number!r} er allerede i bruk"
-        ) from error
-    return product
+    company_id = await _lock_open_company(db, company)
+
+    if cleaned_number is not None:
+        product = Product(
+            company_id=company_id,
+            product_number=cleaned_number,
+            name=cleaned_name,
+            description=cleaned_description,
+            unit=cleaned_unit,
+            unit_price=checked_price,
+            cost_price=checked_cost,
+            tax_code=checked_tax,
+            sales_account_number=checked_account,
+            active=active,
+            created_at=now,
+            updated_at=now,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(product)
+                await db.flush()
+        except IntegrityError as error:
+            if _is_product_number_collision(error):
+                raise DuplicateProductError(
+                    f"produktnummeret {cleaned_number!r} er allerede i bruk"
+                ) from error
+            raise
+        return product
+
+    # Auto-assigned numbers serialize on the open Company row FOR NO KEY UPDATE
+    # (PostgreSQL) with a savepoint retry loop as a SQLite/concurrency backstop.
+    for attempt in range(_MAX_NUMBER_RETRIES):
+        resolved_number = await _next_product_number(db, company_id)
+        product = Product(
+            company_id=company_id,
+            product_number=resolved_number,
+            name=cleaned_name,
+            description=cleaned_description,
+            unit=cleaned_unit,
+            unit_price=checked_price,
+            cost_price=checked_cost,
+            tax_code=checked_tax,
+            sales_account_number=checked_account,
+            active=active,
+            created_at=now,
+            updated_at=now,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(product)
+                await db.flush()
+            return product
+        except IntegrityError as error:
+            if not _is_product_number_collision(error):
+                raise
+            if attempt == _MAX_NUMBER_RETRIES - 1:
+                raise DuplicateProductError(
+                    f"produktnummeret {resolved_number!r} er allerede i bruk"
+                ) from error
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def update_product(
@@ -253,7 +335,8 @@ async def update_product(
     active: bool | _UnsetType = UNSET,
 ) -> Product:
     """Update fields on an existing product."""
-    product = await get_product(db, company=company, product_id=product_id)
+    await _lock_open_company(db, company)
+    product = await get_product(db, company=company, product_id=product_id, for_update=True)
 
     if not isinstance(product_number, _UnsetType):
         cleaned_number = _clean_text(product_number)
@@ -289,11 +372,14 @@ async def update_product(
 
     product.updated_at = utc_now()
     try:
-        await db.flush()
+        async with db.begin_nested():
+            await db.flush()
     except IntegrityError as error:
-        raise DuplicateProductError(
-            f"produktnummeret {product.product_number!r} er allerede i bruk"
-        ) from error
+        if _is_product_number_collision(error):
+            raise DuplicateProductError(
+                f"produktnummeret {product.product_number!r} er allerede i bruk"
+            ) from error
+        raise
     return product
 
 
@@ -310,7 +396,8 @@ async def delete_product(db: AsyncSession, *, company: Company, product_id: int)
     """
     from myntos.domain.lager.models import StockMovement
 
-    product = await get_product(db, company=company, product_id=product_id)
+    await _lock_open_company(db, company)
+    product = await get_product(db, company=company, product_id=product_id, populate_existing=True)
     has_movements = await db.scalar(
         select(StockMovement.id)
         .where(

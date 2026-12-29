@@ -1,9 +1,9 @@
 ---
-import '../styles/klienter.css';
+import BaseLayout from '../layouts/BaseLayout.astro';
 import KlienterApiKeysSection from '../components/KlienterApiKeysSection.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
-import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/klienter.css';
 ---
 
 {/*
@@ -37,7 +37,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </header>
 
-    <p class="status" id="side-status" hidden></p>
+    <p class="status" id="side-status" role="status" hidden></p>
     <div class="loading-box" id="laster">
       <Loader variant="screen" label="Henter klientoversikten …" />
     </div>
@@ -167,7 +167,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
-        <p class="status" id="altinn-status" hidden></p>
+        <p class="status" id="altinn-status" role="status" hidden></p>
         <p class="note" id="altinn-ikke-konfigurert" hidden>
           Innlogging med ID-porten er ikke slått på i denne Myntos-installasjonen, så klientlisten
           fra Altinn kan ikke hentes her.
@@ -205,6 +205,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ClientOverviewRow,
     type Company,
   } from '../lib/api';
+  import { createRequestSequence } from '../lib/async_guards';
   import { loadCompanies } from '../lib/company';
   import {
     ensureCompanyLogos,
@@ -248,9 +249,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let activeFilter: ClientFilter = 'alle';
   let activeSort: ClientSort = 'hast';
   let canCreateCompanies = false;
+  const openSeq = createRequestSequence();
 
   /** Bytt aktivt selskap og åpne valgt side for klienten. */
   async function apneKlient(companyId: number, path: string): Promise<void> {
+    const ticket = openSeq.next();
     let company = companiesById.get(companyId);
     if (company === undefined) {
       try {
@@ -261,6 +264,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // Hvis listen feiler, lar vi feilmeldingen vises under.
       }
     }
+    if (!openSeq.isCurrent(ticket)) return;
     if (company === undefined) {
       setStatus(sideStatus, 'Fant ikke selskapet på kontoen din. Last siden på nytt.');
       return;
@@ -328,6 +332,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const tdSelskap = document.createElement('td');
       const navn = document.createElement('span');
       navn.className = 'klient-navn';
+      navn.setAttribute('data-no-translate', '');
       navn.textContent = row.name;
       const meta = document.createElement('div');
       meta.className = 'klient-meta';
@@ -570,6 +575,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
       void altinnUi.setup(autoFetchAltinn);
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       laster.hidden = true;
       setStatus(
         sideStatus,

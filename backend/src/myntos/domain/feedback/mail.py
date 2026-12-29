@@ -69,14 +69,22 @@ def _format_oslo_date(moment: datetime) -> str:
 def feedback_notice(
     *, to: str, number: int, kind: FeedbackKind, source: FeedbackSource, unread: int
 ) -> Mail:
+    from myntos.core.config import get_settings
+
     product = brand.brand_name()
     label = KIND_LABELS[kind]
     sender = "en agent" if source is FeedbackSource.AGENT else "en person"
     waiting = "Den er den eneste uleste." if unread <= 1 else f"{unread} er uleste nå."
+    settings = get_settings()
+    mail_privacy_note = (
+        "E-post går gjennom Cloudflare uten noe løfte om EØS, og"
+        if not settings.smtp_configured and settings.cloudflare_mail_configured
+        else "Vanlig e-post er ikke kryptert ende-til-ende, og"
+    )
     text = f"""Ny tilbakemelding i {product}: nummer {number}, «{label}», fra {sender}.
 {waiting}
 
-Teksten står ikke her. E-post går gjennom Cloudflare uten noe løfte om EØS, og
+Teksten står ikke her. {mail_privacy_note}
 folk skriver det de ser på, som ofte er noens regnskap. Les den på maskinen,
 fra backend/:
 
@@ -107,8 +115,8 @@ def feedback_reply(
     cid = brand.logo_cid()
     width = brand.logo_width()
     btn = brand.button_color()
-    reply_to = brand.contact_email()
-    review_url = brand.trustpilot_url()
+    reply_to = brand.effective_contact_email()
+    review_url = brand.effective_trustpilot_url()
     kind_noun = _KIND_NOUNS[kind]
     date_part = f", sendt {_format_oslo_date(created_at)}" if created_at is not None else ""
     # The subject already thanks them, and the operator's own text usually does
@@ -117,6 +125,16 @@ def feedback_reply(
     follow_up = (
         f"Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten "
         f"eller skrive til {reply_to}."
+        if reply_to
+        else "Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten."
+    )
+    follow_up_html = (
+        "        Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten eller "
+        "skrive til\n"
+        f'        <a href="mailto:{html.escape(reply_to, quote=True)}" style="color:{btn};">'
+        f"{html.escape(reply_to)}</a>."
+        if reply_to
+        else "        Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten."
     )
     review_text = (
         f"\nVil du dele erfaringen din? En kort vurdering av {product} på Trustpilot "
@@ -182,8 +200,7 @@ Hilsen {product}
         {reply_html}
       </div>
       <p style="margin:0 0 14px;font-size:0.88rem;color:{_QUIET};">
-        Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten eller skrive til
-        <a href="mailto:{reply_to}" style="color:{btn};">{reply_to}</a>.
+{follow_up_html}
       </p>
 {review_html}      <p style="margin:14px 0 0;padding-top:14px;border-top:1px solid {_RULE};
                 font-size:0.85rem;color:{_FAINT};">

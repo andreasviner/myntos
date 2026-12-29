@@ -6,7 +6,7 @@ import calendar
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
 from myntos.domain.ledger.chart import (
@@ -30,6 +30,23 @@ from myntos.domain.periodisering.models import (
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
+_MAX_ACCRUAL_AMOUNT = Decimal("999999999999.99")
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_SINGLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL_MULTI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_PG_INT32
+
+
+def _reject_control_chars(value: str | None, *, multiline: bool = False) -> None:
+    if value is None:
+        return
+    pattern = _CTRL_MULTI_RE if multiline else _CTRL_SINGLE_RE
+    if pattern.search(value):
+        raise InvalidAccrualError("feltet inneholder ugyldige tegn")
+
 
 MIN_MONTHS = 2
 MAX_MONTHS = 60
@@ -259,13 +276,15 @@ def split_amount(total_amount: Decimal, months: int) -> list[Decimal]:
     so the sum of installments equals ``total_amount`` to the exact øre and
     every installment is strictly positive.
     """
-    if not isinstance(total_amount, Decimal):
+    if not isinstance(total_amount, Decimal) or not total_amount.is_finite():
         raise InvalidAmountError("beløpet må være et desimaltall")
     exponent = total_amount.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidAmountError("beløpet kan ikke ha brøkdeler av et øre")
     if total_amount <= ZERO:
         raise InvalidAmountError("beløpet må være større enn null")
+    if total_amount > _MAX_ACCRUAL_AMOUNT:
+        raise InvalidAmountError("beløpet er for stort")
     if not MIN_MONTHS <= months <= MAX_MONTHS:
         raise InvalidAccrualError(f"antall måneder må være mellom {MIN_MONTHS} og {MAX_MONTHS}")
     minimum_total = ORE * months
@@ -275,7 +294,10 @@ def split_amount(total_amount: Decimal, months: int) -> list[Decimal]:
             f"(minst {minimum_total:.2f} kr, ett øre per måned)"
         )
 
-    quantised_total = total_amount.quantize(ORE)
+    try:
+        quantised_total = total_amount.quantize(ORE)
+    except InvalidOperation:
+        raise InvalidAmountError("beløpet er for stort") from None
     base = (quantised_total / Decimal(months)).quantize(ORE, rounding=ROUND_HALF_UP)
     last = quantised_total - base * (months - 1)
     if last <= ZERO:
@@ -306,6 +328,8 @@ def build_installment_plan(
                 amount=amount,
             )
         )
+    if plan and plan[-1].period_year > 2100:
+        raise InvalidAccrualError("periodiseringen kan ikke løpe forbi år 2100")
     return plan
 
 
@@ -313,18 +337,53 @@ def _month_end(year: int, month: int) -> date:
     return date(year, month, calendar.monthrange(year, month)[1])
 
 
+def _has_standing_clearing_voucher(schedule: AccrualSchedule) -> bool:
+    return any(
+        item.status == InstallmentStatus.AVBRUTT.value
+        and item.transaction_pk is not None
+        and item.reversal_transaction_pk is None
+        for item in schedule.installments
+    )
+
+
+def is_fully_reversed(schedule: AccrualSchedule) -> bool:
+    """Return True when every posted voucher on ``schedule`` has been reversed."""
+    statuses = {InstallmentStatus(item.status) for item in schedule.installments}
+    if InstallmentStatus.PLANLAGT in statuses or InstallmentStatus.BOKFORT in statuses:
+        return False
+    if _has_standing_clearing_voucher(schedule):
+        return False
+    if (
+        schedule.reclassification_transaction_pk is not None
+        and schedule.reclassification_reversal_transaction_pk is None
+    ):
+        return False
+    if schedule.reclassification_reversal_transaction_pk is not None:
+        return True
+    # Without an upfront reclassification voucher, full reversal holds once
+    # zero posted/planned/clearing vouchers remain and at least one installment
+    # or clearing voucher was reversed (distinguishing reversed schedules from
+    # schedules cancelled before anything was ever posted).
+    return any(
+        item.reversal_transaction_pk is not None or item.status == InstallmentStatus.REVERSERT.value
+        for item in schedule.installments
+    )
+
+
 def derive_status(schedule: AccrualSchedule) -> AccrualStatus:
-    """Derive overall schedule status from its installment states."""
+    """Derive overall schedule status from its installment and voucher states."""
     statuses = {InstallmentStatus(item.status) for item in schedule.installments}
     if InstallmentStatus.PLANLAGT in statuses:
         return AccrualStatus.AKTIV
-    if InstallmentStatus.BOKFORT in statuses:
-        if InstallmentStatus.AVBRUTT in statuses or schedule.cancelled_at is not None:
-            return AccrualStatus.AVBRUTT
-        return AccrualStatus.FULLFORT
-    if (
-        InstallmentStatus.REVERSERT in statuses
-        or schedule.reclassification_reversal_transaction_pk is not None
-    ):
+    if is_fully_reversed(schedule):
         return AccrualStatus.REVERSERT
+    if InstallmentStatus.AVBRUTT in statuses or schedule.cancelled_at is not None:
+        return AccrualStatus.AVBRUTT
+    if statuses == {InstallmentStatus.BOKFORT}:
+        return AccrualStatus.FULLFORT
+    # Partial reversal left unreleased deferral balance (e.g. {BOKFORT, REVERSERT}
+    # or {REVERSERT} with an unreversed reclassification): stay AKTIV so the
+    # remaining balance on 1700/2970 stays visible and actionable.
+    if InstallmentStatus.BOKFORT in statuses or InstallmentStatus.REVERSERT in statuses:
+        return AccrualStatus.AKTIV
     return AccrualStatus.AVBRUTT

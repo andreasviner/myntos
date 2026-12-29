@@ -69,7 +69,7 @@ export function invoiceKidSummaryBadge(
         : t(`OCR aktiv · ${modLabel}`, `OCR active · ${modLabel}`);
     return { text, active: true };
   }
-  const activeCount = accounts.filter((konto) => konto.ocr_enabled).length;
+  const activeCount = domestic.filter((konto) => konto.ocr_enabled).length;
   if (activeCount > 0) {
     return {
       text:

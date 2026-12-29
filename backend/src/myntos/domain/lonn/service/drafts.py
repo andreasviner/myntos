@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -26,6 +26,8 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
+from myntos.domain.lonn._guards import is_valid_pg_int32
 from myntos.domain.lonn.errors import (
     PayrollRunConflictError,
     PayrollRunNotFoundError,
@@ -40,10 +42,15 @@ from myntos.domain.lonn.models import (
     PayrollRunStatus,
     PayrollVariableLine,
 )
+from myntos.domain.reise.errors import TravelClaimNotFoundError
 from myntos.domain.reise.models import TravelClaim
-from myntos.domain.timer.models import TimeEntry, TimesheetPeriod, TimesheetStatus
 
-from ._common import DraftLineOverridePatch, LineOverrideInput, VariableLineInput
+from ._common import (
+    DraftLineOverridePatch,
+    LineOverrideInput,
+    VariableLineInput,
+    _release_payroll_run_timesheets,
+)
 from ._preview_rules import existing_period_run_statuses
 from .preview import _compute_payroll_preview
 
@@ -85,6 +92,8 @@ async def create_payroll_run_draft(
                 "en ekstra kjøring."
             )
     if travel_claim_ids:
+        if any(not is_valid_pg_int32(cid) for cid in travel_claim_ids):
+            raise TravelClaimNotFoundError("finner ikke reiseregningen i dette selskapet")
         # Lock targeted travel claims up front so two concurrent draft runs
         # cannot attach the same claim to different payroll runs.
         await db.execute(
@@ -257,11 +266,15 @@ async def list_payroll_runs(
         .order_by(PayrollRun.year.desc(), PayrollRun.month.desc(), PayrollRun.id.desc())
     )
     if year is not None:
+        if isinstance(year, bool) or not 1 <= year <= 9999:
+            return []
         query = query.where(PayrollRun.year == year)
     return list(await db.scalars(query))
 
 
 async def get_payroll_run(db: AsyncSession, company: Company, payroll_run_id: int) -> PayrollRun:
+    if not is_valid_pg_int32(payroll_run_id):
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
     row = await db.scalar(
         select(PayrollRun)
         .options(
@@ -432,10 +445,16 @@ async def update_payroll_run_draft(
     the draft's current value while recomputing withholding tax, holiday pay,
     AGA, and OTP against the company's current settings and tax cards.
     """
+    # Canonical lock order: Company -> PayrollRun -> TravelClaim (id ASC),
+    # matching create_payroll_run_draft, post_payroll_run, and delete_payroll_run_draft.
+    if not is_valid_pg_int32(payroll_run_id):
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     locked = await db.scalar(
         select(PayrollRun)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if locked is None:
         raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
@@ -529,34 +548,41 @@ async def update_payroll_run_draft(
                     else (prev.target_forskuddstrekk if prev is not None else None)
                 )
             )
-            next_hp = (
-                patch.holiday_pay_payout
+            patch_hp = (
+                check_payroll_decimal(patch.holiday_pay_payout, max_abs=MAX_PAYROLL_AMOUNT)
                 if patch.holiday_pay_payout is not None
+                else None
+            )
+            patch_hp_prior = (
+                check_payroll_decimal(patch.holiday_pay_prior_year_part, max_abs=MAX_PAYROLL_AMOUNT)
+                if patch.holiday_pay_prior_year_part is not None
+                else None
+            )
+            patch_hp_same = (
+                check_payroll_decimal(patch.holiday_pay_same_year_part, max_abs=MAX_PAYROLL_AMOUNT)
+                if patch.holiday_pay_same_year_part is not None
+                else None
+            )
+            next_hp = (
+                patch_hp
+                if patch_hp is not None
                 else (prev.holiday_pay_payout if prev is not None else None)
             )
             hp_changed = (
-                patch.holiday_pay_payout is not None
+                patch_hp is not None
                 and prev is not None
                 and prev.holiday_pay_payout is not None
-                and quantize_money(patch.holiday_pay_payout)
-                != quantize_money(prev.holiday_pay_payout)
+                and quantize_money(patch_hp) != quantize_money(prev.holiday_pay_payout)
             )
             if patch.holiday_pay_earning_year is not None:
                 next_hp_year: str | int | None = patch.holiday_pay_earning_year
                 next_hp_prior: Decimal | None = None
                 next_hp_same: Decimal | None = None
-            elif (
-                patch.holiday_pay_prior_year_part is not None
-                or patch.holiday_pay_same_year_part is not None
-            ):
+            elif patch_hp_prior is not None or patch_hp_same is not None:
                 next_hp_year = None
-                next_hp_prior = patch.holiday_pay_prior_year_part
-                next_hp_same = patch.holiday_pay_same_year_part
-                if (
-                    patch.holiday_pay_payout is None
-                    and next_hp_prior is not None
-                    and next_hp_same is not None
-                ):
+                next_hp_prior = patch_hp_prior
+                next_hp_same = patch_hp_same
+                if patch_hp is None and next_hp_prior is not None and next_hp_same is not None:
                     next_hp = quantize_money(next_hp_prior + next_hp_same)
             elif hp_changed:
                 next_hp_year = None
@@ -622,9 +648,9 @@ async def update_payroll_run_draft(
                     )
                 )
 
-    current_claims = list(
+    current_claim_ids = list(
         await db.scalars(
-            select(TravelClaim)
+            select(TravelClaim.id)
             .where(
                 TravelClaim.company_id == company.id,
                 TravelClaim.payroll_run_id == run.id,
@@ -633,18 +659,38 @@ async def update_payroll_run_draft(
         )
     )
     effective_claim_ids = (
-        list(travel_claim_ids) if travel_claim_ids is not None else [c.id for c in current_claims]
+        list(travel_claim_ids) if travel_claim_ids is not None else list(current_claim_ids)
     )
-    if effective_claim_ids:
+    if any(not is_valid_pg_int32(cid) for cid in effective_claim_ids):
+        raise TravelClaimNotFoundError("finner ikke reiseregningen i dette selskapet")
+    # Lock the union of currently linked claims (including any being unlinked)
+    # and newly requested claims in ascending id order so claim swaps never AB-BA deadlock.
+    claim_ids_to_lock = sorted(set(current_claim_ids) | set(effective_claim_ids))
+    if claim_ids_to_lock:
         await db.execute(
             select(TravelClaim.id)
             .where(
                 TravelClaim.company_id == company.id,
-                TravelClaim.id.in_(sorted(set(effective_claim_ids))),
+                TravelClaim.id.in_(claim_ids_to_lock),
             )
             .order_by(TravelClaim.id.asc())
             .with_for_update()
         )
+    current_claims = (
+        list(
+            await db.scalars(
+                select(TravelClaim)
+                .where(
+                    TravelClaim.company_id == company.id,
+                    TravelClaim.payroll_run_id == run.id,
+                )
+                .order_by(TravelClaim.id.asc())
+                .execution_options(populate_existing=True)
+            )
+        )
+        if current_claim_ids
+        else []
+    )
 
     preview, resolved_claims = await _compute_payroll_preview(
         db,
@@ -658,6 +704,7 @@ async def update_payroll_run_draft(
         variable_lines=effective_var_lines,
         travel_claim_ids=effective_claim_ids,
         allow_run_id=run.id,
+        include_employee_ids={ln.employee_id for ln in run.lines},
     )
 
     run.payday = preview.payday
@@ -797,6 +844,10 @@ async def delete_payroll_run_draft(
     db: AsyncSession, *, company: Company, payroll_run_id: int
 ) -> None:
     """Delete an unposted ``utkast`` payroll run. Posted runs are immutable."""
+    if not is_valid_pg_int32(payroll_run_id):
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
+    # Canonical lock order: Company -> PayrollRun -> TimesheetPeriod.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     await db.execute(
         select(PayrollRun.id)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
@@ -810,32 +861,23 @@ async def delete_payroll_run_draft(
         )
     linked_claims = list(
         await db.scalars(
-            select(TravelClaim).where(
+            select(TravelClaim)
+            .where(
                 TravelClaim.company_id == company.id,
                 TravelClaim.payroll_run_id == run.id,
             )
+            .order_by(TravelClaim.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     for claim in linked_claims:
         claim.payroll_run_id = None
 
     # Release any transferred timesheet periods and entries linked to this draft
-    # so hours are never stranded in ``overfort_lonn`` / locked after deletion.
-    await db.execute(
-        update(TimeEntry)
-        .where(TimeEntry.company_id == company.id, TimeEntry.payroll_run_id == run.id)
-        .values(payroll_run_id=None)
-        .execution_options(synchronize_session="fetch")
-    )
-    await db.execute(
-        update(TimesheetPeriod)
-        .where(
-            TimesheetPeriod.company_id == company.id,
-            TimesheetPeriod.payroll_run_id == run.id,
-        )
-        .values(payroll_run_id=None, status=TimesheetStatus.GODKJENT.value)
-        .execution_options(synchronize_session="fetch")
-    )
+    # in canonical TimesheetPeriod (id ASC) -> TimeEntry (id ASC) lock order so
+    # hours are never stranded in ``overfort_lonn`` / locked after deletion.
+    await _release_payroll_run_timesheets(db, company_id=company.id, payroll_run_id=run.id)
 
     await db.delete(run)
     await db.flush()

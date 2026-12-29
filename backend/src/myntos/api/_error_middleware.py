@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from fastapi import status
 from fastapi.responses import JSONResponse
@@ -10,17 +11,27 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from myntos.core.i18n import current_language
+from myntos.core.security import redact_access_log_value
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE, bind_request_scope
 
 _logger = logging.getLogger("myntos.api.errors")
 _ERROR_LOGGED_SCOPE_KEY = "_myntos_error_logged"
 
 
+_MULTI_SLASH_RE = re.compile(r"/+")
+
+
 def _safe_log_path(path: str, route: str | None) -> str:
-    """Redact raw paths carrying anonymous feedback references in journal logs."""
-    if path.startswith("/api/v1/tilbakemeldinger"):
-        return route or "/api/v1/tilbakemeldinger/<redacted>"
-    return path
+    """Redact raw bearer URL tokens and anonymous feedback references in journal logs."""
+    if route:
+        _, _, route_path = route.partition(" ")
+        if route_path:
+            return route_path
+        return route
+    normalized = _MULTI_SLASH_RE.sub("/", path)
+    if normalized.startswith("/api/v1/tilbakemeldinger"):
+        return "/api/v1/tilbakemeldinger/<redacted>"
+    return redact_access_log_value(normalized)
 
 
 def _route_template_from_scope(scope: Scope) -> str | None:

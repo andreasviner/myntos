@@ -464,4 +464,12 @@
       padding: 0.3rem 0.7rem;
     }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .rec-acc,
+    .rec-acc-summary,
+    .rec-acc-chevron,
+    .rec-selected-list :global(.rec-cust-chip) {
+      transition: none;
+    }
+  }
 </style>

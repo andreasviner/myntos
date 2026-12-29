@@ -4,7 +4,7 @@
 
 import { ApiError, type Company, deleteFakturaLogo, fetchFakturaLogo, type InvoiceNumberSeries, uploadFakturaLogo } from '../api';
 import { syncUploadedCompanyLogo } from '../company';
-import { blobToLogoDataUrl, MAX_LOGO_UPLOAD_BYTES, readCachedCompanyLogo, renderCompanyAvatar } from '../companylogo';
+import { blobToLogoDataUrl, isSafeLogoDataUrl, MAX_LOGO_UPLOAD_BYTES, readCachedCompanyLogo, renderCompanyAvatar } from '../companylogo';
 import { el, setStatus, show } from '../dom';
 import { mountCompanyEmailLogoPicker, mountCompanyEmailStylePicker } from '../emailstyle';
 import { orgnummer } from '../format';
@@ -20,7 +20,7 @@ import {
 import { mountLogoLayoutPicker } from '../logolayout';
 import { mountKidSettingsEditor } from '../ocr_kid_settings';
 import { mountCompanyPdfStylePicker, normalizePdfStyle } from '../pdfstyle';
-import { setActiveCompany } from '../session';
+import { canInCompany, setActiveCompany } from '../session';
 import { type OrgContext } from './state';
 
 export function createTilpasningLogo(ctx: OrgContext) {
@@ -40,6 +40,9 @@ export function createTilpasningLogo(ctx: OrgContext) {
   const orgLogoFile = el<HTMLInputElement>('#org-logo-file');
   const orgLogoUploadBtn = el<HTMLButtonElement>('#org-logo-upload');
   const orgLogoDeleteBtn = el<HTMLButtonElement>('#org-logo-delete');
+  let currentLogoCompanyId: number | null = null;
+  let currentLogoDataUrl: string | null = null;
+
   const orgLogoLayoutPicker = mountLogoLayoutPicker(
     el<HTMLElement>('#org-logo-layout-picker'),
     (nextLayout) => {
@@ -50,13 +53,17 @@ export function createTilpasningLogo(ctx: OrgContext) {
       );
       setActiveCompany(ctx.state.selskap);
       if (ctx.state.selskap.email_logo_layout == null) {
+        const safeLogo =
+          currentLogoCompanyId === ctx.state.selskap.id && isSafeLogoDataUrl(currentLogoDataUrl)
+            ? currentLogoDataUrl
+            : null;
         orgEmailLogoLayoutPicker.sync({
           companyId: ctx.state.selskap.id,
           companyName: ctx.state.selskap.name,
           orgnrText: ctx.state.selskap.orgnr
             ? `Org.nr. ${orgnummer(ctx.state.selskap.orgnr)}`
             : 'Privatperson',
-          dataUrl: orgLogoRamme.querySelector('img')?.src ?? null,
+          dataUrl: safeLogo,
           layout: nextLayout,
           writable: ctx.mayWrite(),
         });
@@ -141,8 +148,12 @@ export function createTilpasningLogo(ctx: OrgContext) {
   }
 
   let orgLogoLoadSeq = 0;
+  let logoBusy = false;
 
   function paintOrgLogo(company: Company, dataUrl: string | null): void {
+    const safeDataUrl = isSafeLogoDataUrl(dataUrl) ? dataUrl : null;
+    currentLogoCompanyId = company.id;
+    currentLogoDataUrl = safeDataUrl;
     paintTilpasningSummaryLogo(company);
     paintTilpasningSummaryStyle(company);
     const canEdit = ctx.mayWrite();
@@ -156,7 +167,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
       companyId: company.id,
       companyName: company.name,
       orgnrText,
-      dataUrl,
+      dataUrl: safeDataUrl,
       layout: company.logo_layout,
       writable: canEdit,
     });
@@ -164,11 +175,11 @@ export function createTilpasningLogo(ctx: OrgContext) {
       companyId: company.id,
       companyName: company.name,
       orgnrText,
-      dataUrl,
+      dataUrl: safeDataUrl,
       layout: company.email_logo_layout ?? company.logo_layout,
       writable: canEdit,
     });
-    if (dataUrl === null) {
+    if (safeDataUrl === null) {
       orgLogoRamme.replaceChildren();
       show(orgLogoPreview, false);
       show(orgLogoDropHint, false);
@@ -180,11 +191,11 @@ export function createTilpasningLogo(ctx: OrgContext) {
     }
     const previewImg = document.createElement('img');
     previewImg.alt = t('Gjeldende firmalogo', 'Current company logo');
-    previewImg.src = dataUrl;
+    previewImg.src = safeDataUrl;
     orgLogoRamme.replaceChildren(previewImg);
     renderCompanyAvatar(orgLogoVelgerAvatar, {
       name: company.name,
-      dataUrl,
+      dataUrl: safeDataUrl,
       showInitialsFallback: true,
     });
     show(orgLogoPreview, true);
@@ -197,7 +208,10 @@ export function createTilpasningLogo(ctx: OrgContext) {
 
   function showLogo(company: Company): void {
     const seq = ++orgLogoLoadSeq;
-    if (!company.has_logo) {
+    if (
+      !company.has_logo ||
+      (!canInCompany(company, 'ledger:read') && !canInCompany(company, 'quotes:read'))
+    ) {
       paintOrgLogo(company, null);
       return;
     }
@@ -215,11 +229,14 @@ export function createTilpasningLogo(ctx: OrgContext) {
       .then((dataUrl) => {
         if (seq !== orgLogoLoadSeq || ctx.state.selskap?.id !== company.id) return;
         paintOrgLogo(company, dataUrl);
-      });
+      })
+      .catch(() => undefined);
   }
 
   async function doUploadOrgLogo(file: File): Promise<void> {
-    const company = ctx.bokene();
+    if (logoBusy || !ctx.mayWrite() || ctx.state.selskap === null) return;
+    const company = ctx.state.selskap;
+    const companyId = company.id;
     setStatus(orgLogoStatus, '');
     if (file.size > MAX_LOGO_UPLOAD_BYTES) {
       setStatus(
@@ -228,32 +245,34 @@ export function createTilpasningLogo(ctx: OrgContext) {
       );
       return;
     }
+    logoBusy = true;
     orgLogoUploadBtn.disabled = true;
     orgLogoDeleteBtn.disabled = true;
     orgLogoEmptyDrop.disabled = true;
     orgLogoUploadBtn.textContent = t('Laster opp …', 'Uploading …');
     try {
-      const uploaded = await uploadFakturaLogo(company.id, file);
-      const blob = await fetchFakturaLogo(company.id);
-      const dataUrl = blob === null ? null : await blobToLogoDataUrl(blob);
-      const version = uploaded.logo_version ?? company.logo_version ?? '1';
-      company.has_logo = uploaded.has_logo ?? true;
-      company.logo_version = version;
-      if (uploaded.logo_layout !== undefined) company.logo_layout = uploaded.logo_layout;
-      ctx.state.companies = ctx.state.companies.map((item) =>
-        item.id === company.id
-          ? {
-              ...item,
-              has_logo: company.has_logo,
-              logo_version: company.logo_version,
-              logo_layout: company.logo_layout,
-            }
-          : item,
-      );
+      const uploaded = await uploadFakturaLogo(companyId, file);
+      // Upload succeeded; never report a follow-up preview GET failure as a
+      // failed upload (`docs/frontend-conventions.md`).
+      const dataUrl = await fetchFakturaLogo(companyId)
+        .then((blob) => (blob === null ? null : blobToLogoDataUrl(blob)))
+        .catch(() => null);
+      const latestCompany =
+        ctx.state.companies.find((item) => item.id === companyId) ?? company;
+      const version = uploaded.logo_version ?? latestCompany.logo_version ?? '1';
+      const updatedCompany: Company = {
+        ...latestCompany,
+        has_logo: uploaded.has_logo ?? true,
+        logo_version: version,
+        ...(uploaded.logo_layout !== undefined ? { logo_layout: uploaded.logo_layout } : {}),
+      };
+      ctx.nyttSelskap(updatedCompany);
       orgLogoFile.value = '';
-      syncUploadedCompanyLogo(company, version, dataUrl);
-      paintOrgLogo(company, dataUrl);
-      void ctx.actions.loadOppsett(company, true);
+      if (ctx.state.selskap?.id !== companyId) return;
+      orgLogoLoadSeq += 1;
+      syncUploadedCompanyLogo(updatedCompany, version, dataUrl);
+      paintOrgLogo(updatedCompany, dataUrl);
+      void ctx.actions.loadOppsett(updatedCompany, true);
       setStatus(
         orgLogoStatus,
         t(
@@ -264,6 +283,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
       );
     } catch (error: unknown) {
       orgLogoFile.value = '';
+      if (ctx.state.selskap?.id !== companyId) return;
       orgLogoUploadBtn.textContent = company.has_logo
         ? t('Bytt logo', 'Replace logo')
         : t('Last opp firmalogo', 'Upload company logo');
@@ -274,6 +294,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
           : t('Kunne ikke laste opp logoen.', 'Could not upload the logo.'),
       );
     } finally {
+      logoBusy = false;
       orgLogoUploadBtn.disabled = false;
       orgLogoDeleteBtn.disabled = false;
       orgLogoEmptyDrop.disabled = false;
@@ -281,7 +302,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
   }
 
   function openOrgLogoPicker(): void {
-    if (!ctx.mayWrite() || orgLogoUploadBtn.disabled) return;
+    if (logoBusy || !ctx.mayWrite() || orgLogoUploadBtn.disabled) return;
     orgLogoFile.click();
   }
 
@@ -296,7 +317,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
   });
 
   orgLogoDropzone.addEventListener('dragover', (event) => {
-    if (!ctx.mayWrite()) return;
+    if (logoBusy || !ctx.mayWrite()) return;
     event.preventDefault();
     orgLogoDropzone.dataset.dragover = 'true';
   });
@@ -306,7 +327,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
     }
   });
   orgLogoDropzone.addEventListener('drop', (event) => {
-    if (!ctx.mayWrite()) return;
+    if (logoBusy || !ctx.mayWrite()) return;
     event.preventDefault();
     delete orgLogoDropzone.dataset.dragover;
     const dropped = event.dataTransfer?.files?.[0];
@@ -316,7 +337,9 @@ export function createTilpasningLogo(ctx: OrgContext) {
   });
 
   orgLogoDeleteBtn.addEventListener('click', () => {
-    const company = ctx.bokene();
+    if (logoBusy || !ctx.mayWrite() || ctx.state.selskap === null) return;
+    const company = ctx.state.selskap;
+    const companyId = company.id;
     if (
       !window.confirm(
         t(
@@ -327,23 +350,30 @@ export function createTilpasningLogo(ctx: OrgContext) {
     ) {
       return;
     }
+    logoBusy = true;
     orgLogoDeleteBtn.disabled = true;
     orgLogoUploadBtn.disabled = true;
     orgLogoEmptyDrop.disabled = true;
     setStatus(orgLogoStatus, '');
-    void deleteFakturaLogo(company.id)
+    void deleteFakturaLogo(companyId)
       .then(() => {
-        company.has_logo = false;
-        company.logo_version = null;
-        ctx.state.companies = ctx.state.companies.map((item) =>
-          item.id === company.id ? { ...item, has_logo: false, logo_version: null } : item,
-        );
-        syncUploadedCompanyLogo(company, null, null);
-        paintOrgLogo(company, null);
-        void ctx.actions.loadOppsett(company, true);
+        const latestCompany =
+          ctx.state.companies.find((item) => item.id === companyId) ?? company;
+        const updatedCompany: Company = {
+          ...latestCompany,
+          has_logo: false,
+          logo_version: null,
+        };
+        ctx.nyttSelskap(updatedCompany);
+        if (ctx.state.selskap?.id !== companyId) return;
+        orgLogoLoadSeq += 1;
+        syncUploadedCompanyLogo(updatedCompany, null, null);
+        paintOrgLogo(updatedCompany, null);
+        void ctx.actions.loadOppsett(updatedCompany, true);
         setStatus(orgLogoStatus, t('Firmalogoen er fjernet.', 'The company logo has been removed.'), 'ok');
       })
       .catch((error: unknown) => {
+        if (ctx.state.selskap?.id !== companyId) return;
         setStatus(
           orgLogoStatus,
           error instanceof ApiError
@@ -352,6 +382,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
         );
       })
       .finally(() => {
+        logoBusy = false;
         orgLogoDeleteBtn.disabled = false;
         orgLogoUploadBtn.disabled = false;
         orgLogoEmptyDrop.disabled = false;
@@ -414,6 +445,7 @@ export function createTilpasningLogo(ctx: OrgContext) {
       ctx.state.orgKidController = mountKidSettingsEditor(kidHost, {
         company,
         nextDocumentNumber: ctx.state.orgCurrentSeries?.next_document_number ?? null,
+        prefix: ctx.state.orgCurrentSeries?.prefix ?? '',
         mode: 'inline',
         showGuideLink: true,
         showManageAccountsLink: false,

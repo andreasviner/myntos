@@ -48,9 +48,10 @@ flowchart LR
 ## Accounts, organizations and login
 
 Myntos has its own accounts, entirely separate from the government auth below.
-A user signs in with **email and password**, with **Google** or **Microsoft**,
-or with **BankID** through a broker; all of them land in the same account
-model. BankID here is a login to Myntos and nothing more: it is not ID-porten,
+A user signs in with **email and password**, with **Google**, **Microsoft**,
+or **Apple**, or with **BankID** through a broker; all of them land in the same
+account model. BankID here is a login to Myntos and nothing more: it is not
+ID-porten,
 and **ID-porten is never a way to sign in**, because Digdir's terms for private
 customers allow it for reaching public services (the filings below), not as a
 product's own login. Nobody should try to make it one.
@@ -59,7 +60,7 @@ product's own login. Nobody should try to make it one.
 
 ```
 Organization ─── OrganizationMembership ── User ─┬─ password hash
-  (an account)      (may add companies)          ├─ UserIdentity (google, microsoft, bankid)
+  (an account)      (may add companies)          ├─ UserIdentity (google, microsoft, apple, bankid)
         │                                        │
         └─ Company (orgnr) ─┬─ CompanyMembership ┘  (role, access, per company)
               (plan)        └─ ledger, bilag, MVA
@@ -82,9 +83,11 @@ account, so what it actually granted was invisible. See
   one thing that is globally unique (see below). Everything the row says about
   the entity itself comes from Enhetsregisteret rather than from a form.
 - **`CompanyMembership`** is what grants access: one row per person per company,
-  carrying the role. Roles are `owner`, `admin`, `member`, `viewer`, and the
-  role → permission table lives in exactly one place
-  (`domain/identity/access.py`); no endpoint compares roles itself. Two rules
+  carrying the role. Roles are `owner`, `admin`, `regnskapsforer`, `member`,
+  `viewer`, read-only `revisor`, sales-only `faktura` and `tilbud`, and
+  zero-books `ansatt`, and the role → permission table lives in exactly one
+  place (`domain/identity/access.py`); no endpoint compares roles itself. Two
+  rules
   are load-bearing: only an owner may create, demote or remove an owner (else
   the owner/admin split is decorative), and the last owner may not leave (books
   nobody owns can be neither billed nor shared). The same person can own their
@@ -347,16 +350,21 @@ to `Konto {id}`, and leaves a name somebody chose alone.
   15-minute access token and a rotating refresh token (`myntos_ck_`,
   `myntos_at_`, `myntos_rt_`; SHA-256 digests only, like sessions). A key
   reaches only the routes that declare a key scope, in its own company only,
-  with its person's role as it stands on each request, and some routes no key
-  reaches at all: filing, money, access, the account. The rules and the
+  with its person's role as it stands on each request; routes that send outside
+  Myntos (`key_send`, such as government filings) always hold for human approval
+  on `/godkjenning/` (with the person's ID-porten login where required), and
+  some routes no key reaches at all: moving money or changing bank accounts,
+  managing access, and deleting the account or a company. The rules and the
   reasons are in [agents-and-api.md](agents-and-api.md).
 - **The operator key** is a fourth, and belongs to no person and no company:
   one per deployment, `myntos_op_` and 256 random bits, its SHA-256 digest in
   `OPERATOR_KEY_SHA256`. It opens `/drift/` (aggregate deployment statistics,
-  every stranger's feedback, and the server's failures) and nothing else, and
-  no session or company key opens that. Unset, the routes answer 404. A leaked
-  one can set a status and no more; replying, publishing and deleting feedback
-  stay in the shell. See [operator.md](operator.md).
+  every stranger's feedback, public status notices, and the server's failures)
+  and nothing else, and no session or company key opens that. Unset, the routes
+  answer 404. A leaked one can set statuses, manage public `/status/` notices,
+  and send a thank-you email to a feedback item's own `contact_email`; feedback
+  is never published publicly, and deleting feedback stays in the shell. See
+  [operator.md](operator.md).
 - A person sees and ends their own sessions at `/konto/`
   (`GET /account/sessions`, one or all the others). The list shows a coarse
   "Firefox på Linux" derived from the stored user agent, never the raw string
@@ -479,10 +487,12 @@ straight back in. A Google or Microsoft login that vouches for the address does
 the same when it lands on an unconfirmed account
 (`service.sign_in_with_provider`, `ProviderSignIn.reclaimed`): stamping the
 address confirmed and keeping the squatter's password would have handed them
-every set of books the owner was later invited to. **Not
-for a BankID signup**, which a reset never reaches: an address squatted that way
-stays squatted until a release for unconfirmed addresses exists (a gap,
-[integrations/bankid.md](integrations/bankid.md#gaps)).
+every set of books the owner was later invited to. **For a BankID signup** with
+an unconfirmed address, "Glemt passord" never sends a reset link; instead it
+mails a single-use release link to `/frigjor-epost/`
+(`POST /api/v1/auth/email/release`) so the real email owner can free their
+address without touching the BankID account or its books
+([integrations/bankid.md](integrations/bankid.md#releasing-an-unconfirmed-bankid-email-address)).
 
 ### What the mail provider sees
 
@@ -878,8 +888,10 @@ computed from the original's key rather than stored, made on first request and
 regenerable at any time. `save_derived` is the one write that may replace an
 object, and it only accepts that prefix, so it cannot be pointed at a bilag.
 
-- **local**: filesystem, development only. The production host writes only to
-  the unit's `ReadWritePaths`, and nothing is backed up from there.
+- **local**: filesystem, used for local development and single-server
+  self-hosting (mounted at `./data` in Docker; back up alongside PostgreSQL
+  and `.env` encryption keys to satisfy bokføringsloven § 13). On hosted
+  `myntos.no`, the production host writes only to `r2`.
 - **r2**: Cloudflare R2 over its S3 API, signed with SigV4. The
   **jurisdiction is part of the endpoint hostname**
   (`<account>.eu.r2.cloudflarestorage.com`), fixed when the bucket is created
@@ -991,8 +1003,10 @@ numbered per year. Three rules carry the weight:
   `/bilag/` lists them, and the summary and bank matching count them.
 
 **Årsavslutning.** At most two vouchers in the `AVS` journal on the year's last day: the
-**tax cost** an AS states (8300/2500; Myntos does not compute tax or deferred
-tax, and says so when an AS with a profit states none), and the
+**tax cost** an AS states (`8300`/`2500`, plus optional 22 % **deferred tax**
+`utsatt skatt` on `1070`/`2120`/`8320` when temporary differences are supplied;
+Myntos does not compute payable corporate tax automatically, and says so when an
+AS with a profit states none), and the
 **disposition**, read off `company.organisation_form`:
 
 | Form | Profit | Loss | Also |
@@ -1021,9 +1035,9 @@ reopening touches no posted voucher: it **reverses** the closing vouchers, clear
 the lock, and logs who and why. Only the latest closed year, and only with a
 written reason and a confirmation that the årsregnskap has not been fastsatt.
 After adoption an error is corrected in the open year against equity, which
-Myntos cannot yet verify (Regnskapsregisteret is phase 6), so the confirmation is
-the person's for now. Refusing outright would have pushed the ordinary late
-supplier invoice into the wrong year.
+depends on the general meeting's adoption outside the ledger, so the
+confirmation is the person's. Refusing outright would have pushed the ordinary
+late supplier invoice into the wrong year.
 
 Accounts 2000, 2080, 2500, 8300, 8800, 8960 and 8990 joined the seed chart for
 this, and migration `c3f9a2d71e58` backfills them with the year log table.
@@ -1156,18 +1170,18 @@ sentence explaining that lives in the banner on `/organisasjon/`, rather than
 being read again on every page. `lib/company.ts` holds the one `/companies`
 request the header and the page below it share.
 
-The signed-in nav is deliberately short: Oversikt, Betaling
-(`/kontantstrom/`), Faktura, Mottatt (`/innkommende/`), Analyse and KI
+The signed-in nav is deliberately short: Oversikt, Bokfør
+(`/kontantstrom/`), Faktura, Innboks (`/innkommende/`), Analyse and KI
 (`/ki/`, saved KI chat over the company's books), plus Godkjenning while the
 company has keys switched on, and the cog. `/ki/about/` carries the public
 overview of Myntos's built-in KI (Løynd in Norway/EU, Vertex AI EU for «Ultra»,
 custom backends, and privacy guarantees; monthly KI plans and weekly quotas live
 on `/planer/`), reached from where KI is used, the company menu «Om KI og KI-plan»
 and the footer, while the company's KI on/off switch (`Company.ki_enabled`) lives
-in company settings (`/organisasjon/#ki`). «Betaling» rather than
-«Kontantstrøm», because it is the word on the button people already press on
-the overview and it names what they are about to do rather than the report it
-ends in. It is not a table of contents: `/parter/` is reached from the invoice
+in company settings (`/organisasjon/#ki`). «Bokfør» rather than
+«Kontantstrøm», because it names the action people are about to take rather than
+the report it ends in. It is not a table of contents: `/parter/` is reached from
+the invoice
 and the cashflow entry, where a customer is actually needed; `/mva/` from the
 VAT figure on the overview; and the rarer pages (`/bank/`, `/saft/`, the year's
 opening and close) from the note under the overview's figures. A link present
@@ -1206,14 +1220,14 @@ everywhere is no easier to find than one present where you are.
 | `/godkjenning/` | What keys for agents and programs asked to do and that waits for the key's person: approve (runs the stored request as the key), decline with a reason the agent reads, or go to the MVA or Skattemelding page for a request to file. A request that sends something out of Myntos (`key_send`: a check or a filing with Skatteetaten) always lands here, and the card asks for the person's ID-porten login before «Godkjenn» when it goes with it. Decided ones below. In the top menu only while the company has keys switched on, with a count of what waits. See [agents-and-api.md](agents-and-api.md) rule 13 |
 | `/nytt-selskap/` | Setting up books for another company: orgnr (pre-fillable via `?orgnr=`, or Altinn's list of companies the person may act for), then the books, then inviting colleagues or a `revisor`. Reached from «Legg til selskap» in the company menu, and only for an account holder with `organization:manage` |
 | `/klienter/` | Multi-client portfolio overview («Klientoversikt») for accountants, auditors (`revisor`) and multi-company owners (`GET /api/v1/klienter`, closed to agent keys): summary tiles, search/filter/sort across every active `CompanyMembership`, next statutory deadline and overdue counts, unbooked incoming Peppol/email bilag, open receivables/payables, latest voucher date, latest locked period month, one-click company switching, Altinn 3 client delegations (`GET /api/v1/skatt/altinn/klienter`, scope `altinn:clientdelegations/myclients.read`), and a collapsed-by-default multi-client API key administration section (`#api-nokler`, `GET /api/v1/klienter/api-nokler`, `POST .../opprett`, `POST .../stopp`, human-only, shown for 2+ companies; every key remains strictly pinned to one company). Reached from «Klientoversikt» in the company menu |
-| `/logg-inn/`, `/registrer/` | Password sign-in, and one button per provider the deployment has configured (Google, Microsoft, BankID); a provider without credentials has no button. `/registrer/` starts a BankID flow with `intent=signup` |
+| `/logg-inn/`, `/registrer/` | Password sign-in, and one button per provider the deployment has configured (Google, Microsoft, Apple, BankID); a provider without credentials has no button. `/registrer/` starts a BankID flow with `intent=signup` |
 | `/fullfor-registrering/` | The second step of a BankID signup: the name BankID gave, and the address the person types. Token in the fragment. An address that has an account is refused, with the way to link BankID instead |
 | `/invitasjon/` | Accepts an invitation token, sending the recipient to sign in first if needed |
 | `/konto/` | The **person**, not a company: how they sign in (password, linked providers, «Koble til BankID», and removing one while another way in remains), where they are signed in (end one device, or all the others), and deleting the account, with what is deleted and what stays with each company stated before the button. Reached from the company menu as «Din konto». See [gdpr.md](gdpr.md) |
 | `/slett-selskap/` | Deleting the active company, for an owner: a SAF-T link for every year with entries, what will happen (deleted at once when nothing is entered, otherwise locked until the date bokføringsloven § 13 sets and purged the day after), the same proof as deleting the account, and two boxes. Reached from the red «Slett selskapet …» in the last section of `/organisasjon/`, owners only; a deleted company is opened again from «Slettede selskaper» on `/konto/`. See [gdpr.md § Deleting a company](gdpr.md#deleting-a-company) |
 | `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/` | Address confirmation and password reset, from links in the fragment. The front page carries a notice (`components/VerifyEmailNotice.astro`) while the address is unconfirmed and the deployment sends mail. See [Credentials and sessions](#credentials-and-sessions) |
 | `/organisasjon/` | Everything about **one company**, organised into five tabs (`Oppsett`, `Selskapet`, `Tilpasning`, `Tilgang`, `Tilkoblinger`) with an instant bilingual settings search bar (`lib/orgsearch.ts`) at the end of the tab bar. `Selskapet` holds company details (the only place bank accounts, VAT registration, Foretaksregisteret and address are edited), Altinn ownership confirmation, `Fra Enhetsregisteret` (board list with access marks: [register-access.md](register-access.md), plus full registry dump), data sharing (`Company.data_sharing`: [data-sharing.md](data-sharing.md)), and `Slett selskapet` (owners only). `Tilpasning` (`#tilpasning`) collects company logo and PDF header layout (`#selskap-logo`), default invoice PDF style (`#utseende`), invoice numbering series (`#nummerserie`), inline KID/OCR configuration (`#kid`), automatic reminder schedule (`#purreplan`), the built-in KI toggle (`#ki`), and the farming add-on (`#landbruk`). `Tilgang` (`#tilgang`) manages members, invitations, AI agent keys, and owner server integration keys. `Tilkoblinger` (`#tilkoblinger`) holds Altinn 3 system user (`#altinn`), E-faktura / Peppol (`#efaktura`, [integrations/peppol.md](integrations/peppol.md)), PSD2 bank integration (`#bankintegrasjon`), and read-only connected email mailboxes for KI (`#ki-epost`). Legacy deep links (`#ki`, `#efaktura`, `#enhetsregisteret`, `#logo`) remain backward-compatible. No account is shown here: see [company-isolation.md](company-isolation.md#the-account-is-not-a-company) |
-| `/tilbakemelding/` | Bug reports, improvements and wishes from anybody, signed in or not, kept without a name: the form, the reference shown once, one item read back or withdrawn by its `#ref=`, and the list the operator chose to publish in its own words. Linked from the footer and from `/funksjoner/`. See [feedback.md](feedback.md) |
+| `/tilbakemelding/` | Bug reports, improvements and wishes from anybody, signed in or not, kept without a name (optional `contact_email` and screenshot only by choice): the form, the reference shown once, and one item read back or withdrawn by its `#ref=` (nothing submitted is ever shown publicly). Linked from the floating feedback button, the footer and `/funksjoner/`. See [feedback.md](feedback.md) |
 | `/drift/` | The operator's page, opened by the deployment's operator key and by no session or company key: aggregate deployment statistics (companies, KI tiers, invoices, EHF, bookkeeping and filings, without naming any company or person), every feedback item with the sender's text and its status, and the server's recorded failures, kept without anybody's data, with the `journalctl` command for the details. Not linked from anywhere, noindex. See [operator.md](operator.md) |
 | `/priser/`, `/bankpriser/`, `/funksjoner/`, `/about/`, `/kom-i-gang/` (and one guide per program under it), `/ansvar/`, `/personvern/`, `/databehandleravtale/`, `/vilkar/` | Marketing and legal pages, readable signed out: prices, a comparison of business banks, features, moving from another program, the disclaimer, the privacy policy, the GDPR Art. 28 data processing agreement and the terms. `/personvern/`, `/databehandleravtale/` (fed from `frontend/src/data/underdatabehandlere.ts`) and `/ki/about/` carry the public promise about KI ([§ KI](#ki-optional-in-process-plugin-myntos-ki-løynd-by-default--vertex-ai-eu-for-ultra)) |
 
@@ -2194,6 +2208,11 @@ buyer, not the company, not the ledger. The question does not need them.
 
 ## Deployment (decided July 2026)
 
+> **Self-hosting:** To run Myntos on your own Linux server, NAS, or workstation
+> with Docker Compose + PostgreSQL + Caddy (or bare-metal systemd), see
+> [docs/self-hosting.md](self-hosting.md). The section below describes the
+> hosted `myntos.no` production setup.
+
 - **Frontends:** three static Astro 7 + `@astrojs/cloudflare` v14 apps
   (`myntos.no`, `timelister.myntos.no`, `ansatt.myntos.no`) on **Cloudflare
   Workers** with static assets. Pages is in maintenance mode; the adapter no
@@ -2341,8 +2360,12 @@ ordered to store in Norway after a compliance breach.
   tokens, agent keys and their tokens, and the operator key, as SHA-256
   digests of 256-bit random values.
 - **Outbound webhooks (`domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`):**
-  company-scoped event subscriptions (`faktura.utstedt`, `faktura.betalt`,
-  `bilag.bokfort`, `innkommende.mottatt`, `periodelas.endret`) with
+  company-scoped event subscriptions across 12 accounting and Open Banking
+  events (`faktura.utstedt`, `faktura.betalt`, `faktura.kreditert`,
+  `faktura.sendt`, `bilag.bokfort`, `leverandorfaktura.bokfort`,
+  `leverandorfaktura.betalt`, `innkommende.mottatt`, `periodelas.endret`,
+  `bank.transaksjoner_synkronisert`, `bank.betaling_oppdatert`,
+  `bank.samtykke_utloper`) with
   Fernet-encrypted `whsec_...` signing secrets (`WEBHOOK_ENCRYPTION_KEY`, with
   fallback to `TOTP_ENCRYPTION_KEY` / `GOVERNMENT_TOKEN_KEY`; fail-closed 503
   if none is configured; raw secret shown once on create or rotation). Every

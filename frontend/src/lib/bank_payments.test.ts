@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { BankAccountBalanceComparison } from './api_bank_payments';
 import {
+  buildLegacyBankkoblingRedirect,
+  safePain001Filename,
+  validatePaymentAccountInput,
+} from './betalinger_page/labels';
+import {
   SUPPORTED_PAYMENT_CURRENCIES,
   bankAccountDisplayName,
   batchKindLabel,
@@ -56,9 +61,36 @@ describe('Norwegian mod-11 bank account & KID validation', () => {
     expect(isValidNorwegianAccount('15062033158')).toBe(true);
     expect(isValidNorwegianAccount('1506.20.33158')).toBe(true);
     expect(isValidNorwegianAccount('NO6515062033158')).toBe(true);
+    expect(isValidNorwegianAccount('NO93 8601 1117 947')).toBe(true);
+    expect(isValidNorwegianAccount('NO0015062033158')).toBe(false); // bad IBAN mod-97 check digits
     expect(isValidNorwegianAccount('7694.05.24802')).toBe(true);
     expect(isValidNorwegianAccount('15062033518')).toBe(false);
     expect(isValidNorwegianAccount('12345')).toBe(false);
+  });
+
+  it('validates payment form accounts (including NO IBANs), pain.001 filenames, and legacy redirects', () => {
+    expect(validatePaymentAccountInput('1506.20.33158', 'NO')).toBeNull();
+    expect(validatePaymentAccountInput('NO6515062033158', 'NO')).toBeNull();
+    expect(validatePaymentAccountInput('DE89370400440532013000', 'DE')).toBeNull();
+    expect(validatePaymentAccountInput('NO0015062033158', 'NO')).not.toBeNull();
+    expect(validatePaymentAccountInput('NO9312345', 'NO')).not.toBeNull();
+    expect(validatePaymentAccountInput('15062033518', 'NO')).not.toBeNull();
+    expect(validatePaymentAccountInput('12345', 'NO')).not.toBeNull();
+    expect(validatePaymentAccountInput('150620331580', 'NO')).not.toBeNull();
+    expect(validatePaymentAccountInput('12345678', 'US')).toBeNull();
+    expect(validatePaymentAccountInput('DE89370400440532013001', 'DE')).not.toBeNull();
+
+    expect(safePain001Filename('BUNT-2026-001')).toBe('pain001-BUNT-2026-001.xml');
+    expect(safePain001Filename('../bad/ref\r\n')).toBe('pain001-bad-ref.xml');
+    expect(safePain001Filename('   ')).toBe('pain001-bunt.xml');
+
+    expect(buildLegacyBankkoblingRedirect('', '')).toBeNull();
+    expect(buildLegacyBankkoblingRedirect('', '#bankkobling')).toBe(
+      '/organisasjon/#bankintegrasjon',
+    );
+    expect(
+      buildLegacyBankkoblingRedirect('?bank_flow=approve&bank_ids=12,bad,-1,34&status=ok', ''),
+    ).toBe('/organisasjon/?bank_flow=approve&status=ok&bank_ids=12%2C34#bankintegrasjon');
   });
 
   it('validates MOD10 and MOD11 KID references', () => {
@@ -100,14 +132,17 @@ describe('payment batch approval and export rules', () => {
     expect(evaluateBatchApproval(batch, 11, true)).toEqual({ allowed: true, reason: null });
   });
 
-  it('allows single-person approval when two-person control is turned off', () => {
+  it('allows single-person approval for managers when two-person control is turned off and blocks non-managers', () => {
     const batch = {
       status: 'utkast' as const,
       require_two_person_approval: false,
       created_by_user_id: 10,
     };
     expect(evaluateBatchApproval(batch, 10, true)).toEqual({ allowed: true, reason: null });
-    expect(evaluateBatchApproval(batch, 10, false).allowed).toBe(false);
+    const blocked = evaluateBatchApproval(batch, 10, false);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reason).toBe('Bare Administrator eller Eier kan godkjenne betalingsbunter.');
+    expect(blocked.reason).not.toContain('\u2014');
   });
 
   it('gates pain.001 export and pain.002 upload on lifecycle status', () => {

@@ -3,27 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import exists, func, not_, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from myntos.core.clock import utc_now
 from myntos.core.formatting import format_kroner as _kroner
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import account_booking as bank_account_booking
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
     BankMatchMismatchError,
-    BankStatementConflictError,
 )
-from myntos.domain.bank.models import (
-    BankLineTransferPair,
-    BankLineVoucherMatch,
-    BankStatementLine,
-)
-from myntos.domain.bank.payment_models import BankPaymentInstruction, BankVoucherSplitLine
+from myntos.domain.bank.models import BankStatementLine
+from myntos.domain.bank.payment_models import BankPaymentInstruction
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import UnsupportedDocumentError
 from myntos.domain.faktura import payments as faktura_payments
@@ -32,26 +26,19 @@ from myntos.domain.faktura.service import get_document
 from myntos.domain.ledger import cashflow
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
-from myntos.domain.ledger.chart import (
-    AGA_PAYABLE_ACCOUNT,
-    BANK_ACCOUNT,
-    SALARY_PAYABLE_ACCOUNT,
-    VAT_SETTLEMENT_ACCOUNT,
-    WITHHOLDING_TAX_ACCOUNT,
-)
+from myntos.domain.ledger.chart import BANK_ACCOUNT
+from myntos.domain.ledger.errors import InvalidAmountError
 from myntos.domain.ledger.models import (
-    Account,
     Company,
     CompanyBankAccount,
-    Journal,
     Transaction,
-    TransactionLine,
 )
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import CompositePart, PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak import service as mottak_service
+from myntos.domain.mottak import voucher_state
 from myntos.domain.mottak.errors import (
     MailDocumentAlreadyBookedError,
     MailDocumentDismissedError,
@@ -60,6 +47,10 @@ from myntos.domain.mottak.errors import (
 )
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.domain.peppol import service as peppol_service
+from myntos.domain.peppol._incoming_attachments import (
+    link_prepared_ehf_attachments,
+    prepare_incoming_ehf_attachments,
+)
 from myntos.domain.peppol.errors import (
     IncomingInvoiceAlreadyBookedError,
     IncomingInvoiceDismissedError,
@@ -69,17 +60,20 @@ from myntos.domain.peppol.errors import (
 from myntos.domain.peppol.models import IncomingDocumentType, IncomingStatus, PeppolIncomingDocument
 from myntos.storage.base import DocumentStorage
 
-from ._common import MATCH_CREATED, get_line, logger
+from ._booking_guards import (
+    _assert_no_duplicate_obligation_payment as _assert_no_duplicate_obligation_payment,
+)
+from ._booking_guards import (
+    _lock_matching_psd2_instructions as _lock_matching_psd2_instructions,
+)
+from ._booking_guards import (
+    _lock_matching_psd2_instructions_for_lines as _lock_matching_psd2_instructions_for_lines,
+)
+from ._booking_guards import (
+    _mark_matching_psd2_instruction_settled as _mark_matching_psd2_instruction_settled,
+)
+from ._common import _MAX_PG_INT32, MATCH_CREATED, get_line
 from .reconciliation import _link
-from .suggestions import normalize_end_to_end_id
-
-_OBLIGATION_TYPE_ACCOUNTS: dict[str, tuple[str, str]] = {
-    "mva_oppgjor": (VAT_SETTLEMENT_ACCOUNT, "mva-betaling"),
-    "mva_tilgode": (VAT_SETTLEMENT_ACCOUNT, "mva-tilbakebetaling"),
-    "lonn_utbetaling": (SALARY_PAYABLE_ACCOUNT, "lønnsutbetaling"),
-    "forskuddstrekk": (WITHHOLDING_TAX_ACCOUNT, "forskuddstrekk"),
-    "arbeidsgiveravgift_oppgjor": (AGA_PAYABLE_ACCOUNT, "arbeidsgiveravgift"),
-}
 
 
 async def _payment_account_for_line(db: AsyncSession, line: BankStatementLine) -> str | None:
@@ -96,230 +90,6 @@ async def _payment_account_for_line(db: AsyncSession, line: BankStatementLine) -
         return None
     effective = bank_acct.effective_ledger_account
     return None if effective == BANK_ACCOUNT else effective
-
-
-async def _mark_matching_psd2_instruction_settled(
-    db: AsyncSession,
-    *,
-    company: Company,
-    line: BankStatementLine,
-    transaction: Transaction,
-    supplier_invoice_id: int | None = None,
-) -> None:
-    """Mark a matching outgoing PSD2 payment instruction as settled by ``transaction``.
-
-    Matches primarily on ``EndToEndId``; when a bank omits ``EndToEndId`` on the
-    booked statement line for a supplier-invoice settlement, falls back cleanly
-    to an unambiguous ``Completed`` unsettled PSD2 payment matching the exact
-    ``supplier_invoice_id`` and NOK amount so part-paid bills never stay stuck.
-    """
-    if line.direction is not CashFlowDirection.UT:
-        return
-    e2e = normalize_end_to_end_id(line.end_to_end_id)
-    instr: BankPaymentInstruction | None = None
-    if e2e is not None:
-        instr = await db.scalar(
-            select(BankPaymentInstruction)
-            .where(
-                BankPaymentInstruction.company_id == company.id,
-                func.upper(func.trim(BankPaymentInstruction.end_to_end_id)) == e2e,
-                BankPaymentInstruction.settled_transaction_pk.is_(None),
-            )
-            .order_by(BankPaymentInstruction.id.desc())
-            .limit(1)
-        )
-    elif supplier_invoice_id is not None:
-        from myntos.domain.bank.payment_models import PaymentBatchItem
-
-        candidates = list(
-            await db.scalars(
-                select(BankPaymentInstruction)
-                .outerjoin(
-                    PaymentBatchItem,
-                    BankPaymentInstruction.payment_batch_item_id == PaymentBatchItem.id,
-                )
-                .where(
-                    BankPaymentInstruction.company_id == company.id,
-                    or_(
-                        BankPaymentInstruction.supplier_invoice_id == supplier_invoice_id,
-                        (
-                            (PaymentBatchItem.company_id == company.id)
-                            & (PaymentBatchItem.supplier_invoice_id == supplier_invoice_id)
-                        ),
-                    ),
-                    BankPaymentInstruction.status == "Completed",
-                    BankPaymentInstruction.settled_transaction_pk.is_(None),
-                    BankPaymentInstruction.currency == "NOK",
-                    BankPaymentInstruction.amount == line.amount,
-                )
-                .order_by(BankPaymentInstruction.id.desc())
-                .limit(2)
-            )
-        )
-        if len(candidates) == 1:
-            instr = candidates[0]
-    if instr is not None:
-        instr.settled_transaction_pk = transaction.id
-        instr.updated_at = utc_now()
-        await db.flush()
-
-
-async def _assert_no_duplicate_obligation_payment(
-    db: AsyncSession,
-    *,
-    company: Company,
-    line: BankStatementLine,
-    type_code: str,
-    payment_account_number: str | None,
-) -> None:
-    """Block duplicate booking of a VAT or payroll payment already posted in the ledger."""
-    spec = _OBLIGATION_TYPE_ACCOUNTS.get(type_code)
-    if spec is None:
-        return
-    obligation_account, label = spec
-
-    rev = aliased(Transaction)
-    rev_journal = aliased(Journal)
-    if line.direction is CashFlowDirection.UT:
-        e2e = normalize_end_to_end_id(line.end_to_end_id)
-        if e2e is not None:
-            settled_pk = await db.scalar(
-                select(BankPaymentInstruction.settled_transaction_pk)
-                .where(
-                    BankPaymentInstruction.company_id == company.id,
-                    func.upper(func.trim(BankPaymentInstruction.end_to_end_id)) == e2e,
-                    BankPaymentInstruction.settled_transaction_pk.is_not(None),
-                )
-                .order_by(BankPaymentInstruction.id.desc())
-                .limit(1)
-            )
-            if settled_pk is not None:
-                settled_tx = await db.scalar(
-                    select(Transaction)
-                    .join(Journal, Journal.id == Transaction.journal_id)
-                    .where(
-                        Journal.company_id == company.id,
-                        Transaction.id == settled_pk,
-                        Transaction.posted_at.is_not(None),
-                        Transaction.reverses_transaction_pk.is_(None),
-                        not_(
-                            exists(
-                                select(rev.id)
-                                .join(rev_journal, rev_journal.id == rev.journal_id)
-                                .where(
-                                    rev_journal.company_id == company.id,
-                                    rev.reverses_transaction_pk == Transaction.id,
-                                    rev.posted_at.is_not(None),
-                                )
-                            )
-                        ),
-                    )
-                )
-                if settled_tx is not None:
-                    raise BankStatementConflictError(
-                        f"Betalingen er allerede bokført (bilag {settled_tx.transaction_id}). "
-                        "Avstem banklinjen mot det eksisterende bilaget i stedet for å bokføre "
-                        "på nytt."
-                    )
-
-    bank_gl = payment_account_number or BANK_ACCOUNT
-    obl_line = aliased(TransactionLine)
-    obl_acct = aliased(Account)
-    bank_line = aliased(TransactionLine)
-    bank_acct = aliased(Account)
-
-    if line.direction is CashFlowDirection.UT:
-        obl_amount_cond = obl_line.debit == line.amount
-        bank_dir_cond = bank_line.credit > ZERO
-    else:
-        obl_amount_cond = obl_line.credit == line.amount
-        bank_dir_cond = bank_line.debit > ZERO
-
-    claimed_single = (
-        select(BankStatementLine.transaction_pk)
-        .where(
-            BankStatementLine.company_id == company.id,
-            BankStatementLine.transaction_pk.is_not(None),
-        )
-        .scalar_subquery()
-    )
-    claimed_multi = (
-        select(BankLineVoucherMatch.transaction_pk)
-        .where(BankLineVoucherMatch.company_id == company.id)
-        .scalar_subquery()
-    )
-    claimed_split = (
-        select(BankVoucherSplitLine.transaction_pk)
-        .where(BankVoucherSplitLine.company_id == company.id)
-        .scalar_subquery()
-    )
-    claimed_transfer = (
-        select(BankLineTransferPair.transaction_pk)
-        .where(
-            BankLineTransferPair.company_id == company.id,
-            BankLineTransferPair.transaction_pk.is_not(None),
-        )
-        .scalar_subquery()
-    )
-
-    existing = await db.scalar(
-        select(Transaction)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(
-            Journal.company_id == company.id,
-            Transaction.posted_at.is_not(None),
-            Transaction.reverses_transaction_pk.is_(None),
-            Transaction.transaction_date >= line.booking_date - timedelta(days=14),
-            Transaction.transaction_date <= line.booking_date + timedelta(days=14),
-            Transaction.id.not_in(claimed_single),
-            Transaction.id.not_in(claimed_multi),
-            Transaction.id.not_in(claimed_split),
-            Transaction.id.not_in(claimed_transfer),
-            not_(
-                exists(
-                    select(rev.id)
-                    .join(rev_journal, rev_journal.id == rev.journal_id)
-                    .where(
-                        rev_journal.company_id == company.id,
-                        rev.reverses_transaction_pk == Transaction.id,
-                        rev.posted_at.is_not(None),
-                    )
-                )
-            ),
-            exists(
-                select(obl_line.id)
-                .join(obl_acct, obl_acct.id == obl_line.account_id)
-                .where(
-                    obl_line.transaction_pk == Transaction.id,
-                    obl_acct.company_id == company.id,
-                    obl_acct.account_number == obligation_account,
-                    obl_amount_cond,
-                )
-            ),
-            exists(
-                select(bank_line.id)
-                .join(bank_acct, bank_acct.id == bank_line.account_id)
-                .where(
-                    bank_line.transaction_pk == Transaction.id,
-                    bank_acct.company_id == company.id,
-                    bank_dir_cond,
-                    or_(
-                        bank_acct.account_number == bank_gl,
-                        bank_acct.account_number == BANK_ACCOUNT,
-                        bank_acct.is_bank_account.is_(True),
-                    ),
-                )
-            ),
-        )
-        .order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
-        .limit(1)
-    )
-    if existing is not None:
-        raise BankStatementConflictError(
-            f"Det finnes allerede et uavstemt bilag for {label} på {_kroner(line.amount)} kr "
-            f"(bilag {existing.transaction_id}, {existing.transaction_date.isoformat()}). "
-            "Avstem banklinjen mot det eksisterende bilaget i stedet for å bokføre på nytt."
-        )
 
 
 async def create_entry_from_line(
@@ -350,6 +120,7 @@ async def create_entry_from_line(
     line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+    locked_psd2 = await _lock_matching_psd2_instructions(db, company=company, line=line)
     resolved = await bank_account_booking.resolve_bank_booking_target(
         db,
         company=company,
@@ -380,7 +151,7 @@ async def create_entry_from_line(
         type_code=resolved.type_code,
         occurred_on=line.booking_date,
         gross_amount=line.amount,
-        description=description,
+        description=description.replace("\x00", ""),
         tax_code=resolved.tax_code,
         payment_method=PaymentMethod.BANK,
         payment_account_number=payment_account_number,
@@ -391,7 +162,11 @@ async def create_entry_from_line(
     )
     await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
     await _mark_matching_psd2_instruction_settled(
-        db, company=company, line=line, transaction=transaction
+        db,
+        company=company,
+        line=line,
+        transaction=transaction,
+        locked_instructions=locked_psd2,
     )
     return line, transaction
 
@@ -413,20 +188,16 @@ async def create_entry_from_line_with_attachments(
 ) -> tuple[BankStatementLine, Transaction]:
     """Post a voucher from a bank line, archive 1-10 receipt files, and reconcile atomically.
 
-    Every uploaded file is validated via :func:`bilag_service.validate_document`
-    BEFORE posting the voucher, so an empty, oversized, or unsupported file
-    never posts an undocumented voucher.
+    Validates and pre-uploads every file OUTSIDE ``FOR UPDATE`` locks so no DB
+    lock spans R2 round trips, and rolls back strictly before deleting orphan
+    blobs on failure.
     """
-    line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
-    if line.is_matched:
-        raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     if not files:
         raise UnsupportedDocumentError("velg minst ett vedlegg for å føre bilag med vedlegg")
     if len(files) > mottak_service.MAX_DIRECT_UPLOAD_FILES:
         raise UnsupportedDocumentError(
             f"du kan legge ved høyst {mottak_service.MAX_DIRECT_UPLOAD_FILES} filer samtidig"
         )
-
     validated: list[tuple[str, str, bytes]] = []
     for raw_name, content in files:
         sniffed = bilag_service.validate_document(content)
@@ -435,72 +206,95 @@ async def create_entry_from_line_with_attachments(
         )
         validated.append((display_name, sniffed, content))
 
-    resolved = await bank_account_booking.resolve_bank_booking_target(
-        db,
-        company=company,
-        direction=line.direction,
-        type_code=type_code,
-        account_number=account_number,
-        tax_code=tax_code,
-        occurred_on=line.booking_date,
-    )
-    entry_type = cashflow.get_type(resolved.type_code)
-    if entry_type.direction is not line.direction:
-        wanted = "en innbetaling" if line.direction is CashFlowDirection.INN else "en utbetaling"
-        raise BankMatchMismatchError(
-            f"«{entry_type.label}» går feil vei: banklinjen er {wanted}. Velg en type for "
-            f"{'penger inn' if line.direction is CashFlowDirection.INN else 'penger ut'}"
-        )
+    # Read-only preflight before uploading blobs outside locks.
+    pre_line = await get_line(db, company=company, line_pk=line_pk, for_update=False)
+    if pre_line.is_matched:
+        raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+    await release_db_before_io(db)
 
-    payment_account_number = await _payment_account_for_line(db, line)
-    await _assert_no_duplicate_obligation_payment(
-        db,
-        company=company,
-        line=line,
-        type_code=resolved.type_code,
-        payment_account_number=payment_account_number,
-    )
-    transaction = await ledger_service.record_cash_flow(
-        db,
-        company=company,
-        type_code=resolved.type_code,
-        occurred_on=line.booking_date,
-        gross_amount=line.amount,
-        description=description,
-        tax_code=resolved.tax_code,
-        payment_method=PaymentMethod.BANK,
-        payment_account_number=payment_account_number,
-        party_pk=party_pk,
-        account_number=resolved.account_number,
-        dimension_value_ids=dimension_value_ids,
-        created_by_user_id=created_by_user_id,
-    )
+    prepared: list[bilag_service.PreparedAttachment] = []
     saved_keys: list[str] = []
     try:
         for display_name, sniffed, content in validated:
-            attachment = await bilag_service.attach_document(
+            att = await bilag_service.prepare_attachment(
+                storage, content=content, filename=display_name, content_type=sniffed
+            )
+            prepared.append(att)
+            saved_keys.append(att.storage_key)
+
+        line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
+        if line.is_matched:
+            raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+        locked_psd2 = await _lock_matching_psd2_instructions(db, company=company, line=line)
+
+        resolved = await bank_account_booking.resolve_bank_booking_target(
+            db,
+            company=company,
+            direction=line.direction,
+            type_code=type_code,
+            account_number=account_number,
+            tax_code=tax_code,
+            occurred_on=line.booking_date,
+        )
+        entry_type = cashflow.get_type(resolved.type_code)
+        if entry_type.direction is not line.direction:
+            wanted = (
+                "en innbetaling" if line.direction is CashFlowDirection.INN else "en utbetaling"
+            )
+            raise BankMatchMismatchError(
+                f"«{entry_type.label}» går feil vei: banklinjen er {wanted}. Velg en type for "
+                f"{'penger inn' if line.direction is CashFlowDirection.INN else 'penger ut'}"
+            )
+
+        payment_account_number = await _payment_account_for_line(db, line)
+        await _assert_no_duplicate_obligation_payment(
+            db,
+            company=company,
+            line=line,
+            type_code=resolved.type_code,
+            payment_account_number=payment_account_number,
+        )
+        transaction = await ledger_service.record_cash_flow(
+            db,
+            company=company,
+            type_code=resolved.type_code,
+            occurred_on=line.booking_date,
+            gross_amount=line.amount,
+            description=description,
+            tax_code=resolved.tax_code,
+            payment_method=PaymentMethod.BANK,
+            payment_account_number=payment_account_number,
+            party_pk=party_pk,
+            account_number=resolved.account_number,
+            dimension_value_ids=dimension_value_ids,
+            created_by_user_id=created_by_user_id,
+        )
+        for pre_att in prepared:
+            await bilag_service.link_prepared_attachment(
                 db,
-                storage,
                 company=company,
                 transaction=transaction,
-                content=content,
-                filename=display_name,
+                prepared=pre_att,
                 uploaded_by_user_id=created_by_user_id,
-                content_type=sniffed,
             )
-            saved_keys.append(attachment.storage_key)
         await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
         await _mark_matching_psd2_instruction_settled(
-            db, company=company, line=line, transaction=transaction
+            db,
+            company=company,
+            line=line,
+            transaction=transaction,
+            locked_instructions=locked_psd2,
         )
-    except Exception:
-        for key in saved_keys:
-            try:
-                await storage.delete(key)
-            except Exception:
-                logger.warning("Could not clean up orphaned attachment blob %s", key, exc_info=True)
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
         raise
     return line, transaction
+
+
+def _check_bounded_amount(amount: Decimal, *, message: str = "beløpet er for stort") -> Decimal:
+    if not amount.is_finite() or abs(amount.adjusted()) > 15:
+        raise InvalidAmountError(message)
+    return amount
 
 
 async def _validate_composite_line_parts(
@@ -530,7 +324,7 @@ async def _validate_composite_line_parts(
                 f"retningen på linjen for «{entry_type.label}» stemmer ikke med kategorien "
                 f"({entry_type.direction.value})"
             )
-        gross = ledger_service._check_gross(part.gross_amount)
+        gross = _check_bounded_amount(ledger_service._check_gross(part.gross_amount))
         net_signed += gross if entry_type.direction is CashFlowDirection.INN else -gross
         built_parts.append(
             CompositePart(
@@ -581,142 +375,191 @@ async def book_incoming_ehf_from_line(
     always answers 404. Uses the bank line's authoritative booking date, amount,
     and direction so the ledger and bank statement match to the exact øre.
     """
-    line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
-    document = await db.scalar(
-        select(PeppolIncomingDocument)
-        .where(
+    # Phase 1: read-only preflight + lock-free EHF PDF pre-upload.
+    pre_line = await get_line(db, company=company, line_pk=line_pk, for_update=False)
+    if incoming_id < 1 or incoming_id > _MAX_PG_INT32:
+        raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
+    pre_doc = await db.scalar(
+        select(PeppolIncomingDocument).where(
             PeppolIncomingDocument.id == incoming_id,
             PeppolIncomingDocument.company_id == company.id,
         )
-        .with_for_update()
     )
-    if document is None:
+    if pre_doc is None:
         raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
-    if line.is_matched:
+    if pre_line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
-    if document.status is IncomingStatus.BOKFORT:
+    if pre_doc.status is IncomingStatus.BOKFORT and not await voucher_state.is_voucher_reversed(
+        db, company_id=company.id, voucher_id=pre_doc.voucher_id
+    ):
         raise IncomingInvoiceAlreadyBookedError("e-fakturaen er allerede bokført")
-    if document.status is IncomingStatus.AVVIST:
+    if pre_doc.status is IncomingStatus.AVVIST:
         raise IncomingInvoiceDismissedError(
             "e-fakturaen er avvist. Åpne den på nytt før du bokfører den"
         )
+    await release_db_before_io(db)
+    prepared_ehf = await prepare_incoming_ehf_attachments(storage, document=pre_doc)
+    saved_keys = [item.storage_key for item in prepared_ehf]
 
-    expected_direction = (
-        CashFlowDirection.INN
-        if document.document_type is IncomingDocumentType.KREDITNOTA
-        else CashFlowDirection.UT
-    )
-    if line.direction is not expected_direction:
-        if document.document_type is IncomingDocumentType.KREDITNOTA:
-            raise BankMatchMismatchError(
-                "banklinjen er en utbetaling, mens en innkommende kreditnota gir penger inn"
+    try:
+        # Phase 2: acquire FOR UPDATE locks and book + link purely in DB.
+        line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
+        locked_psd2 = await _lock_matching_psd2_instructions(db, company=company, line=line)
+        document = await db.scalar(
+            select(PeppolIncomingDocument)
+            .where(
+                PeppolIncomingDocument.id == incoming_id,
+                PeppolIncomingDocument.company_id == company.id,
             )
-        raise BankMatchMismatchError(
-            "banklinjen er en innbetaling, mens en innkommende leverandørfaktura gir penger ut"
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
+        if document is None:
+            raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
+        if line.is_matched:
+            raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+        if (
+            document.status is IncomingStatus.BOKFORT
+            and not await voucher_state.is_voucher_reversed(
+                db, company_id=company.id, voucher_id=document.voucher_id
+            )
+        ):
+            raise IncomingInvoiceAlreadyBookedError("e-fakturaen er allerede bokført")
+        if document.status is IncomingStatus.AVVIST:
+            raise IncomingInvoiceDismissedError(
+                "e-fakturaen er avvist. Åpne den på nytt før du bokfører den"
+            )
 
-    has_lines = lines is not None and len(lines) > 0
-    if has_lines and vat_amount is not None:
-        raise IncomingInvoiceInvalidError(
-            "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
+        expected_direction = (
+            CashFlowDirection.INN
+            if document.document_type is IncomingDocumentType.KREDITNOTA
+            else CashFlowDirection.UT
         )
+        if line.direction is not expected_direction:
+            if document.document_type is IncomingDocumentType.KREDITNOTA:
+                raise BankMatchMismatchError(
+                    "banklinjen er en utbetaling, mens en innkommende kreditnota gir penger inn"
+                )
+            raise BankMatchMismatchError(
+                "banklinjen er en innbetaling, mens en innkommende leverandørfaktura gir penger ut"
+            )
 
-    kind = "kreditnota" if document.document_type is IncomingDocumentType.KREDITNOTA else "faktura"
-    text = (description or f"{document.seller_name}, {kind} {document.invoice_number}").strip()[
-        :255
-    ]
-
-    resolved_party_id = party_pk
-    if resolved_party_id is None and create_supplier:
-        resolved_party_id = await peppol_service._resolve_or_create_supplier(
-            db, company=company, document=document
-        )
-
-    payment_account_number = await _payment_account_for_line(db, line)
-    if has_lines:
-        assert lines is not None  # noqa: S101 - guarded by has_lines
-        built_parts = await _validate_composite_line_parts(
-            db, company=company, line=line, parts=lines
-        )
-        voucher = await ledger_service.record_composite(
-            db,
-            company=company,
-            occurred_on=line.booking_date,
-            description=text,
-            parts=built_parts,
-            payment_method=PaymentMethod.BANK,
-            payment_account_number=payment_account_number,
-            party_pk=resolved_party_id,
-            created_by_user_id=created_by_user_id,
-        )
-    else:
-        if not ((type_code and type_code.strip()) or (account_number and account_number.strip())):
+        has_lines = lines is not None and len(lines) > 0
+        if has_lines and vat_amount is not None:
             raise IncomingInvoiceInvalidError(
-                "oppgi kategori (type_code), kontonummer (account_number) eller linjer (lines)"
+                "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
             )
-        resolved = await bank_account_booking.resolve_bank_booking_target(
+        if vat_amount is not None:
+            _check_bounded_amount(vat_amount, message="mva-beløpet er for stort")
+
+        kind = (
+            "kreditnota" if document.document_type is IncomingDocumentType.KREDITNOTA else "faktura"
+        )
+        text = (
+            (description or f"{document.seller_name}, {kind} {document.invoice_number}")
+            .replace("\x00", "")
+            .strip()[:255]
+        )
+
+        resolved_party_id = party_pk
+        if resolved_party_id is None and create_supplier:
+            resolved_party_id = await peppol_service._resolve_or_create_supplier(
+                db, company=company, document=document
+            )
+
+        payment_account_number = await _payment_account_for_line(db, line)
+        if has_lines:
+            assert lines is not None  # noqa: S101 - guarded by has_lines
+            built_parts = await _validate_composite_line_parts(
+                db, company=company, line=line, parts=lines
+            )
+            voucher = await ledger_service.record_composite(
+                db,
+                company=company,
+                occurred_on=line.booking_date,
+                description=text,
+                parts=built_parts,
+                payment_method=PaymentMethod.BANK,
+                payment_account_number=payment_account_number,
+                party_pk=resolved_party_id,
+                created_by_user_id=created_by_user_id,
+            )
+        else:
+            if not (
+                (type_code and type_code.strip()) or (account_number and account_number.strip())
+            ):
+                raise IncomingInvoiceInvalidError(
+                    "oppgi kategori (type_code), kontonummer (account_number) eller linjer (lines)"
+                )
+            resolved = await bank_account_booking.resolve_bank_booking_target(
+                db,
+                company=company,
+                direction=line.direction,
+                type_code=type_code,
+                account_number=account_number,
+                tax_code=tax_code,
+                occurred_on=line.booking_date,
+                forbid_income=document.document_type is not IncomingDocumentType.KREDITNOTA,
+            )
+            entry_type = cashflow.get_type(resolved.type_code)
+            if entry_type.direction is not line.direction:
+                wanted = (
+                    "en innbetaling" if line.direction is CashFlowDirection.INN else "en utbetaling"
+                )
+                raise BankMatchMismatchError(
+                    f"«{entry_type.label}» går feil vei: banklinjen er {wanted}. Velg en type for "
+                    f"{'penger inn' if line.direction is CashFlowDirection.INN else 'penger ut'}"
+                )
+            peppol_service.check_single_rate_ehf_booking(
+                company=company,
+                document=document,
+                type_code=resolved.type_code,
+                tax_code=resolved.tax_code,
+                booking_date=line.booking_date,
+                vat_amount=vat_amount,
+            )
+            voucher = await ledger_service.record_cash_flow(
+                db,
+                company=company,
+                type_code=resolved.type_code,
+                occurred_on=line.booking_date,
+                gross_amount=line.amount,
+                description=text,
+                tax_code=resolved.tax_code,
+                vat_amount=vat_amount,
+                payment_method=PaymentMethod.BANK,
+                payment_account_number=payment_account_number,
+                party_pk=resolved_party_id,
+                account_number=resolved.account_number,
+                dimension_value_ids=dimension_value_ids,
+                created_by_user_id=created_by_user_id,
+            )
+        if created_via_agent_key_id is not None:
+            voucher.created_via_agent_key_id = created_via_agent_key_id
+
+        await link_prepared_ehf_attachments(
             db,
             company=company,
-            direction=line.direction,
-            type_code=type_code,
-            account_number=account_number,
-            tax_code=tax_code,
-            occurred_on=line.booking_date,
-            forbid_income=document.document_type is not IncomingDocumentType.KREDITNOTA,
+            voucher=voucher,
+            prepared=prepared_ehf,
+            uploaded_by_user_id=created_by_user_id,
         )
-        entry_type = cashflow.get_type(resolved.type_code)
-        if entry_type.direction is not line.direction:
-            wanted = (
-                "en innbetaling" if line.direction is CashFlowDirection.INN else "en utbetaling"
-            )
-            raise BankMatchMismatchError(
-                f"«{entry_type.label}» går feil vei: banklinjen er {wanted}. Velg en type for "
-                f"{'penger inn' if line.direction is CashFlowDirection.INN else 'penger ut'}"
-            )
-        peppol_service.check_single_rate_ehf_booking(
-            company=company,
-            document=document,
-            type_code=resolved.type_code,
-            tax_code=resolved.tax_code,
-            booking_date=line.booking_date,
-            vat_amount=vat_amount,
-        )
-        voucher = await ledger_service.record_cash_flow(
+
+        document.status = IncomingStatus.BOKFORT
+        document.voucher_id = voucher.id
+        document.booked_at = utc_now()
+        await _link(db, line, voucher, kind=MATCH_CREATED, user_id=created_by_user_id)
+        await _mark_matching_psd2_instruction_settled(
             db,
             company=company,
-            type_code=resolved.type_code,
-            occurred_on=line.booking_date,
-            gross_amount=line.amount,
-            description=text,
-            tax_code=resolved.tax_code,
-            vat_amount=vat_amount,
-            payment_method=PaymentMethod.BANK,
-            payment_account_number=payment_account_number,
-            party_pk=resolved_party_id,
-            account_number=resolved.account_number,
-            dimension_value_ids=dimension_value_ids,
-            created_by_user_id=created_by_user_id,
+            line=line,
+            transaction=voucher,
+            locked_instructions=locked_psd2,
         )
-    if created_via_agent_key_id is not None:
-        voucher.created_via_agent_key_id = created_via_agent_key_id
-
-    await peppol_service.attach_incoming_ehf_documents(
-        db,
-        storage,
-        company=company,
-        voucher=voucher,
-        document=document,
-        uploaded_by_user_id=created_by_user_id,
-    )
-
-    document.status = IncomingStatus.BOKFORT
-    document.voucher_id = voucher.id
-    document.booked_at = utc_now()
-    await _link(db, line, voucher, kind=MATCH_CREATED, user_id=created_by_user_id)
-    await _mark_matching_psd2_instruction_settled(
-        db, company=company, line=line, transaction=voucher
-    )
-    await db.flush()
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+        raise
     return line, document, voucher
 
 
@@ -746,116 +589,166 @@ async def book_incoming_mail_from_line(
     bilag archive, marks the Mottatt row ``bokfort``, and links the bank line
     in one transaction.
     """
-    line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
-    doc = await db.scalar(
-        select(IncomingMailDocument)
-        .where(
+    # Phase 1: read-only preflight + lock-free R2 load & pre-upload.
+    pre_line = await get_line(db, company=company, line_pk=line_pk, for_update=False)
+    if mail_id < 1 or mail_id > _MAX_PG_INT32:
+        raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
+    pre_doc = await db.scalar(
+        select(IncomingMailDocument).where(
             IncomingMailDocument.id == mail_id,
             IncomingMailDocument.company_id == company.id,
         )
-        .with_for_update()
     )
-    if doc is None:
+    if pre_doc is None:
         raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
-    if line.is_matched:
+    if pre_line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
-    if doc.status is MailDocumentStatus.BOKFORT:
+    if pre_doc.status is MailDocumentStatus.BOKFORT and not await voucher_state.is_voucher_reversed(
+        db, company_id=company.id, voucher_id=pre_doc.voucher_id
+    ):
         raise MailDocumentAlreadyBookedError("e-postfakturaen er allerede bokført")
-    if doc.status is MailDocumentStatus.SPAM:
+    if pre_doc.status is MailDocumentStatus.SPAM:
         raise MailDocumentInSpamError(
             "e-posten ligger i søppelpost. Flytt den til Innboks før du bokfører den"
         )
-    if doc.status is MailDocumentStatus.AVVIST:
+    if pre_doc.status is MailDocumentStatus.AVVIST:
         raise MailDocumentDismissedError(
             "e-postfakturaen er avvist. Åpne den på nytt før du bokfører den"
         )
+    pre_storage_key = pre_doc.storage_key
+    pre_filename = pre_doc.filename
+    await release_db_before_io(db)
 
-    has_lines = lines is not None and len(lines) > 0
-    if has_lines and vat_amount is not None:
-        raise BankMatchMismatchError(
-            "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
-        )
-
-    fallback_text = doc.subject or doc.filename or doc.sender_email
-    text = (description or fallback_text).strip()[:255]
-    payment_account_number = await _payment_account_for_line(db, line)
-    if has_lines:
-        assert lines is not None  # noqa: S101 - guarded by has_lines
-        built_parts = await _validate_composite_line_parts(
-            db, company=company, line=line, parts=lines
-        )
-        voucher = await ledger_service.record_composite(
-            db,
-            company=company,
-            occurred_on=line.booking_date,
-            description=text,
-            parts=built_parts,
-            payment_method=PaymentMethod.BANK,
-            payment_account_number=payment_account_number,
-            party_pk=party_pk,
-            created_by_user_id=created_by_user_id,
-        )
-    else:
-        if not ((type_code and type_code.strip()) or (account_number and account_number.strip())):
-            raise BankMatchMismatchError(
-                "oppgi kategori (type_code), kontonummer (account_number) eller linjer (lines)"
-            )
-        resolved = await bank_account_booking.resolve_bank_booking_target(
-            db,
-            company=company,
-            direction=line.direction,
-            type_code=type_code,
-            account_number=account_number,
-            tax_code=tax_code,
-            occurred_on=line.booking_date,
-        )
-        entry_type = cashflow.get_type(resolved.type_code)
-        if entry_type.direction is not line.direction:
-            wanted = (
-                "en innbetaling" if line.direction is CashFlowDirection.INN else "en utbetaling"
-            )
-            raise BankMatchMismatchError(
-                f"«{entry_type.label}» går feil vei: banklinjen er {wanted}. Velg en type for "
-                f"{'penger inn' if line.direction is CashFlowDirection.INN else 'penger ut'}"
-            )
-        voucher = await ledger_service.record_cash_flow(
-            db,
-            company=company,
-            type_code=resolved.type_code,
-            occurred_on=line.booking_date,
-            gross_amount=line.amount,
-            description=text,
-            tax_code=resolved.tax_code,
-            vat_amount=vat_amount,
-            payment_method=PaymentMethod.BANK,
-            payment_account_number=payment_account_number,
-            party_pk=party_pk,
-            account_number=resolved.account_number,
-            dimension_value_ids=dimension_value_ids,
-            created_by_user_id=created_by_user_id,
-        )
-    if created_via_agent_key_id is not None:
-        voucher.created_via_agent_key_id = created_via_agent_key_id
-
-    raw_bytes = await storage.load(doc.storage_key)
-    await bilag_service.attach_document(
-        db,
-        storage,
-        company=company,
-        transaction=voucher,
-        content=raw_bytes,
-        filename=doc.filename,
-        uploaded_by_user_id=created_by_user_id,
+    raw_bytes = await storage.load(pre_storage_key)
+    prepared_att = await bilag_service.prepare_attachment(
+        storage, content=raw_bytes, filename=pre_filename
     )
+    saved_keys = [prepared_att.storage_key]
 
-    doc.status = MailDocumentStatus.BOKFORT
-    doc.voucher_id = voucher.id
-    doc.booked_at = utc_now()
-    await _link(db, line, voucher, kind=MATCH_CREATED, user_id=created_by_user_id)
-    await _mark_matching_psd2_instruction_settled(
-        db, company=company, line=line, transaction=voucher
-    )
-    await db.flush()
+    try:
+        # Phase 2: lock rows, re-verify status, post voucher, and link purely in DB.
+        line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
+        locked_psd2 = await _lock_matching_psd2_instructions(db, company=company, line=line)
+        doc = await db.scalar(
+            select(IncomingMailDocument)
+            .where(
+                IncomingMailDocument.id == mail_id,
+                IncomingMailDocument.company_id == company.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if doc is None:
+            raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
+        if line.is_matched:
+            raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+        if doc.status is MailDocumentStatus.BOKFORT and not await voucher_state.is_voucher_reversed(
+            db, company_id=company.id, voucher_id=doc.voucher_id
+        ):
+            raise MailDocumentAlreadyBookedError("e-postfakturaen er allerede bokført")
+        if doc.status is MailDocumentStatus.SPAM:
+            raise MailDocumentInSpamError(
+                "e-posten ligger i søppelpost. Flytt den til Innboks før du bokfører den"
+            )
+        if doc.status is MailDocumentStatus.AVVIST:
+            raise MailDocumentDismissedError(
+                "e-postfakturaen er avvist. Åpne den på nytt før du bokfører den"
+            )
+
+        has_lines = lines is not None and len(lines) > 0
+        if has_lines and vat_amount is not None:
+            raise BankMatchMismatchError(
+                "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
+            )
+        if vat_amount is not None:
+            _check_bounded_amount(vat_amount, message="mva-beløpet er for stort")
+
+        fallback_text = doc.subject or doc.filename or doc.sender_email
+        text = (description or fallback_text).replace("\x00", "").strip()[:255]
+        payment_account_number = await _payment_account_for_line(db, line)
+        if has_lines:
+            assert lines is not None  # noqa: S101 - guarded by has_lines
+            built_parts = await _validate_composite_line_parts(
+                db, company=company, line=line, parts=lines
+            )
+            voucher = await ledger_service.record_composite(
+                db,
+                company=company,
+                occurred_on=line.booking_date,
+                description=text,
+                parts=built_parts,
+                payment_method=PaymentMethod.BANK,
+                payment_account_number=payment_account_number,
+                party_pk=party_pk,
+                created_by_user_id=created_by_user_id,
+            )
+        else:
+            if not (
+                (type_code and type_code.strip()) or (account_number and account_number.strip())
+            ):
+                raise BankMatchMismatchError(
+                    "oppgi kategori (type_code), kontonummer (account_number) eller linjer (lines)"
+                )
+            resolved = await bank_account_booking.resolve_bank_booking_target(
+                db,
+                company=company,
+                direction=line.direction,
+                type_code=type_code,
+                account_number=account_number,
+                tax_code=tax_code,
+                occurred_on=line.booking_date,
+            )
+            entry_type = cashflow.get_type(resolved.type_code)
+            if entry_type.direction is not line.direction:
+                wanted = (
+                    "en innbetaling" if line.direction is CashFlowDirection.INN else "en utbetaling"
+                )
+                raise BankMatchMismatchError(
+                    f"«{entry_type.label}» går feil vei: banklinjen er {wanted}. Velg en type for "
+                    f"{'penger inn' if line.direction is CashFlowDirection.INN else 'penger ut'}"
+                )
+            voucher = await ledger_service.record_cash_flow(
+                db,
+                company=company,
+                type_code=resolved.type_code,
+                occurred_on=line.booking_date,
+                gross_amount=line.amount,
+                description=text,
+                tax_code=resolved.tax_code,
+                vat_amount=vat_amount,
+                payment_method=PaymentMethod.BANK,
+                payment_account_number=payment_account_number,
+                party_pk=party_pk,
+                account_number=resolved.account_number,
+                dimension_value_ids=dimension_value_ids,
+                created_by_user_id=created_by_user_id,
+            )
+        if created_via_agent_key_id is not None:
+            voucher.created_via_agent_key_id = created_via_agent_key_id
+
+        await bilag_service.link_prepared_attachment(
+            db,
+            company=company,
+            transaction=voucher,
+            prepared=prepared_att,
+            uploaded_by_user_id=created_by_user_id,
+        )
+
+        doc.status = MailDocumentStatus.BOKFORT
+        doc.voucher_id = voucher.id
+        doc.booked_at = utc_now()
+        await _link(db, line, voucher, kind=MATCH_CREATED, user_id=created_by_user_id)
+        await _mark_matching_psd2_instruction_settled(
+            db,
+            company=company,
+            line=line,
+            transaction=voucher,
+            locked_instructions=locked_psd2,
+        )
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+        raise
     return line, doc, voucher
 
 
@@ -881,6 +774,7 @@ async def create_composite_from_line(
     line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+    locked_psd2 = await _lock_matching_psd2_instructions(db, company=company, line=line)
 
     built_parts = await _validate_composite_line_parts(db, company=company, line=line, parts=parts)
     payment_account_number = await _payment_account_for_line(db, line)
@@ -889,7 +783,7 @@ async def create_composite_from_line(
         db,
         company=company,
         occurred_on=line.booking_date,
-        description=description,
+        description=description.replace("\x00", ""),
         parts=built_parts,
         payment_method=PaymentMethod.BANK,
         payment_account_number=payment_account_number,
@@ -898,7 +792,11 @@ async def create_composite_from_line(
     )
     await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
     await _mark_matching_psd2_instruction_settled(
-        db, company=company, line=line, transaction=transaction
+        db,
+        company=company,
+        line=line,
+        transaction=transaction,
+        locked_instructions=locked_psd2,
     )
     return line, transaction
 
@@ -979,6 +877,7 @@ async def settle_supplier_invoice_from_line(
     line_pk: int,
     supplier_invoice_pk: int,
     created_by_user_id: int | None,
+    _prelocked_psd2: Sequence[BankPaymentInstruction] | None = None,
 ) -> tuple[BankStatementLine, SupplierInvoice, Transaction]:
     """Register a bank line as payment of an open supplier invoice or refund of a credit note."""
     line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
@@ -1005,6 +904,13 @@ async def settle_supplier_invoice_from_line(
             "Registrer betalingen direkte på leverandørfakturaen slik at både NOK-beløp og "
             "oppgjort valutabeløp blir ført med riktig agio/disagio"
         )
+    locked_psd2 = (
+        list(_prelocked_psd2)
+        if _prelocked_psd2 is not None
+        else await _lock_matching_psd2_instructions(
+            db, company=company, line=line, supplier_invoice_id=supplier_invoice_pk
+        )
+    )
     payment_account_number = await _payment_account_for_line(db, line)
     invoice, transaction, _ = await leverandor_service.register_payment(
         db,
@@ -1023,5 +929,6 @@ async def settle_supplier_invoice_from_line(
         line=line,
         transaction=transaction,
         supplier_invoice_id=supplier_invoice_pk,
+        locked_instructions=locked_psd2,
     )
     return line, invoice, transaction

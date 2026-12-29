@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Any
-from zoneinfo import ZoneInfo
+
+from fastapi.responses import JSONResponse
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import select
+from sqlalchemy.orm.state import InstanceState
 
 from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aarsregnskap.compute import (
@@ -22,27 +27,45 @@ from myntos.aarsregnskap.errors import (
     AarsregnskapChangedError,
     AarsregnskapConfirmationRequiredError,
     AarsregnskapNotReadyError,
+    AarsregnskapNotSubmittableError,
     AarsregnskapSubmissionNotAvailableError,
 )
-from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingDocument
+from myntos.aarsregnskap.models import (
+    AarsregnskapFiling,
+    AarsregnskapFilingDocument,
+    AarsregnskapFilingStatus,
+)
 from myntos.api.deps import CurrentCompany, CurrentUser, DbSession
+from myntos.api.v1._altinn_inflight import (
+    SIGNING_INFLIGHT_CONFLICT_NB,
+    is_active_signing_inflight_marker,
+    is_signing_inflight_marker,
+    make_signing_inflight_marker,
+    run_uninterruptible,
+)
 from myntos.api.v1.skatt import government_login_for, has_usable_login
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.auth.idporten.client import is_configured as idporten_is_configured
 from myntos.auth.idporten.vault import is_configured as vault_is_configured
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.core.config import get_settings
-from myntos.core.error_messages_en import localize_text
+from myntos.core.error_messages_en import localize_text, translate_error_detail
 from myntos.core.i18n import current_language
 from myntos.core.urls import safe_https_url
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.identity.models import User
+from myntos.domain.ledger.models import Company
 from myntos.integrations import brreg as brreg_client
-from myntos.integrations.aarsregnskap import AarsregnskapClient, AarsregnskapClientError
+from myntos.integrations.aarsregnskap import (
+    AarsregnskapClient,
+    AarsregnskapClientError,
+    InstanceStatusResult,
+)
 from myntos.integrations.altinn import systemregister
-from myntos.integrations.altinn.instances import AltinnInstanceError
+from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
 from myntos.integrations.altinn.tokens import (
+    AltinnError,
     AltinnToken,
     MachineTokenSource,
     exchange_id_porten_token,
@@ -65,11 +88,9 @@ from .schemas import (
 
 logger = logging.getLogger("myntos.api.v1.aarsregnskap")
 
-_OSLO = ZoneInfo("Europe/Oslo")
-
 
 def _today_norway() -> date:
-    return utc_now().astimezone(_OSLO).date()
+    return oslo_today()
 
 
 def _default_year() -> int:
@@ -228,7 +249,11 @@ def _filing_resp(
         locked_at=filing.locked_at,
         signed_at=filing.signed_at,
         receipt_received_at=filing.receipt_received_at,
-        error=localize_text(filing.error) if filing.error else None,
+        error=(
+            None
+            if is_signing_inflight_marker(filing.error)
+            else (localize_text(filing.error) if filing.error else None)
+        ),
         documents=[_doc_resp(d) for d in filing.documents],
     )
 
@@ -491,3 +516,190 @@ def _require_ready_and_confirmed(
             "Regnskapet eller utkastet har endret seg siden tallene ble vist. Last siden på "
             "nytt og kontroller tallene før innsending."
         )
+
+
+async def lock_company_and_aarsregnskap_filing(
+    db: DbSession, company: Company, filing_id: int
+) -> AarsregnskapFiling:
+    """Acquire canonical ``Company -> AarsregnskapFiling FOR UPDATE`` with fresh state."""
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    return await aarsregnskap_service.get_filing(db, company, filing_id, lock=True)
+
+
+_FILED_AARSREGNSKAP_STATUSES = (
+    AarsregnskapFilingStatus.SIGNERT.value,
+    AarsregnskapFilingStatus.MOTTATT.value,
+)
+
+
+def _remote_sign_error_response(
+    detail_nb: str, *, filing_id: int, altinn_instance_id: str | None
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=502,
+        content={
+            "detail": translate_error_detail(
+                "aarsregnskap_remote",
+                detail_nb,
+                language=current_language(),
+            ),
+            "code": "aarsregnskap_remote",
+            "filing_id": filing_id,
+            "altinn_instance_id": altinn_instance_id,
+        },
+    )
+
+
+async def execute_locked_sign_and_submit(
+    db: DbSession,
+    *,
+    company: Company,
+    user: User,
+    filing_id: int,
+    altinn_instance_id: str,
+    ref: InstanceRef,
+    client: AarsregnskapClient,
+    altinn_token: str,
+    expected_content_hash: str | None,
+    failure_detail_nb: str,
+) -> InstanceStatusResult | JSONResponse:
+    """Reserve in-flight signing under canonical lock, call Altinn, and commit ``SIGNERT``.
+
+    Never holds DB locks across Altinn HTTP, runs cancellation-critical commits
+    via :func:`run_uninterruptible`, keeps ``KLARGJORT`` when ``confirm`` fails
+    before signing starts, and refuses to downgrade ``SIGNERT``/``MOTTATT``.
+    """
+    # A best-effort archive rollback right before signing expires session-attached
+    # ORM instances (including ``user``); reload them before accessing attributes.
+    for obj in (company, user):
+        state = sa_inspect(obj, raiseerr=False)
+        if isinstance(state, InstanceState) and state.expired:
+            await db.refresh(obj)
+    locked = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+    if locked.status not in (
+        AarsregnskapFilingStatus.LAAST.value,
+        AarsregnskapFilingStatus.KLARGJORT.value,
+    ):
+        raise AarsregnskapNotSubmittableError(
+            f"Innsendingen har status «{locked.status}» og kan ikke signeres på nytt."
+        )
+    if not locked.altinn_instance_id:
+        raise AarsregnskapNotSubmittableError(
+            "Innsendingen mangler Altinn-instans-ID og kan ikke signeres."
+        )
+    if is_active_signing_inflight_marker(locked.error):
+        raise AarsregnskapNotSubmittableError(SIGNING_INFLIGHT_CONFLICT_NB)
+    if expected_content_hash is not None and locked.content_hash != expected_content_hash:
+        raise AarsregnskapChangedError(
+            "Regnskapet eller notene er endret etter at denne innsendingen ble klargjort. "
+            "Klargjør en ny innsending med oppdaterte tall før signering."
+        )
+    needs_confirm_lock = locked.status == AarsregnskapFilingStatus.KLARGJORT.value
+    confirm_completed = not needs_confirm_lock
+    signing_attempted = False
+    signer_user_id = user.id
+    signer_full_name = user.full_name
+    locked.error = make_signing_inflight_marker()
+    await db.commit()
+
+    async def _persist_confirmed_lock() -> str:
+        row = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+        if row.status == AarsregnskapFilingStatus.KLARGJORT.value:
+            row.status = AarsregnskapFilingStatus.LAAST.value
+            row.locked_at = row.locked_at or utc_now()
+        status_after = row.status
+        if status_after != AarsregnskapFilingStatus.LAAST.value and is_signing_inflight_marker(
+            row.error
+        ):
+            row.error = None
+        # Always commit to release Company + AarsregnskapFiling FOR UPDATE locks
+        # without expiring caller ORM objects (expire_on_commit=False) or opening
+        # a fresh transaction via db.refresh() before sign_and_submit HTTP.
+        await db.commit()
+        return status_after
+
+    async def _record_error(err: BaseException, *, uncertain: bool, during_sign: bool) -> str:
+        await db.rollback()
+        await db.refresh(company)
+        row = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+        if row.status in _FILED_AARSREGNSKAP_STATUSES:
+            if is_signing_inflight_marker(row.error):
+                row.error = None
+            await db.commit()
+            return _UNCERTAIN_SIGN_DETAIL if (uncertain and during_sign) else failure_detail_nb
+        if not during_sign:
+            if uncertain:
+                # Confirm failed or was cancelled before signing ever started:
+                # never promote KLARGJORT -> LAAST or write uncertain-sign copy.
+                row.error = None if isinstance(err, asyncio.CancelledError) else str(err)[:1000]
+            else:
+                row.status = AarsregnskapFilingStatus.FEILET.value
+                row.error = str(err)[:1000]
+            await db.commit()
+            return failure_detail_nb
+        if uncertain:
+            row.status = AarsregnskapFilingStatus.LAAST.value
+            row.error = f"{_UNCERTAIN_SIGN_DETAIL} ({str(err) or type(err).__name__})"[:1000]
+            await db.commit()
+            return _UNCERTAIN_SIGN_DETAIL
+        row.status = AarsregnskapFilingStatus.FEILET.value
+        row.error = str(err)[:1000]
+        await db.commit()
+        return failure_detail_nb
+
+    async def _commit_signed() -> None:
+        now = utc_now()
+        row = await lock_company_and_aarsregnskap_filing(db, company, filing_id)
+        if row.status != AarsregnskapFilingStatus.MOTTATT.value:
+            row.status = AarsregnskapFilingStatus.SIGNERT.value
+        row.signed_by_user_id = row.signed_by_user_id or signer_user_id
+        row.signed_by_name = row.signed_by_name or signer_full_name
+        row.signed_at = row.signed_at or now
+        row.error = None
+        await db.commit()
+
+    if needs_confirm_lock:
+        try:
+            await client._apps.process_next(ref, token=altinn_token, action="confirm")
+            confirm_completed = True
+        except (AarsregnskapClientError, AltinnInstanceError, AltinnError) as err:
+            logger.exception("Årsregnskap confirm lock failed for filing %s", filing_id)
+            uncertain = _is_uncertain_signing_error(err)
+            detail_nb = await run_uninterruptible(
+                _record_error(err, uncertain=uncertain, during_sign=False)
+            )
+            return _remote_sign_error_response(
+                detail_nb, filing_id=filing_id, altinn_instance_id=altinn_instance_id
+            )
+        except BaseException as err:
+            await run_uninterruptible(_record_error(err, uncertain=True, during_sign=False))
+            raise
+        try:
+            status_after = await run_uninterruptible(_persist_confirmed_lock())
+        except BaseException as err:
+            await run_uninterruptible(_record_error(err, uncertain=True, during_sign=False))
+            raise
+        if status_after != AarsregnskapFilingStatus.LAAST.value:
+            raise AarsregnskapNotSubmittableError(
+                f"Innsendingen har status «{status_after}» og kan ikke signeres på nytt."
+            )
+
+    assert confirm_completed  # noqa: S101
+    try:
+        signing_attempted = True
+        result = await client.sign_and_submit(ref, id_porten_altinn_token=altinn_token)
+    except (AarsregnskapClientError, AltinnInstanceError, AltinnError) as err:
+        logger.exception("Årsregnskap signing failed for filing %s", filing_id)
+        uncertain = _is_uncertain_signing_error(err)
+        detail_nb = await run_uninterruptible(
+            _record_error(err, uncertain=uncertain, during_sign=signing_attempted)
+        )
+        return _remote_sign_error_response(
+            detail_nb, filing_id=filing_id, altinn_instance_id=altinn_instance_id
+        )
+    except BaseException as err:
+        await run_uninterruptible(_record_error(err, uncertain=True, during_sign=signing_attempted))
+        raise
+
+    await run_uninterruptible(_commit_signed())
+    return result

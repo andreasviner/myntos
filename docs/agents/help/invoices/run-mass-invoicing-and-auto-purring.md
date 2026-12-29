@@ -32,9 +32,12 @@ high-volume invoicing workflows in one workspace:
 
 - Customers registered under «Parter» (only parties of type customer can be added to a
   customer group).
-- The role «Medlem», «Administrator» or «Eier» to create groups, generate mass invoice
-  drafts, save the purring plan, or run due reminders. A «Leser» can inspect groups, preview
-  overdue notices, and export the read-only inkasso package.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+  «Eier» to create customer groups, generate mass invoice drafts, or run due
+  reminders. Saving changes to the company purring plan requires accounting
+  write access («Medlem», «Regnskapsfører», «Administrator» or «Eier»). A
+  «Leser» or «Revisor» can inspect groups, preview overdue notices, and export
+  the read-only inkasso package.
 
 ## Steps: create a customer group and generate mass invoice drafts
 

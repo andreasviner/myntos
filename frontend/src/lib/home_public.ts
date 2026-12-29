@@ -71,16 +71,23 @@ function openFaqTarget(targetId: string, scroll: boolean): void {
   const target = document.getElementById(targetId);
   if (target === null) return;
   const moreGroup = document.getElementById('faq-more-group');
+  const wasCollapsedInMore =
+    moreGroup instanceof HTMLDetailsElement && !moreGroup.open && moreGroup.contains(target);
   if (moreGroup instanceof HTMLDetailsElement && moreGroup.contains(target)) {
     moreGroup.open = true;
   }
   if (target instanceof HTMLDetailsElement) {
     target.open = true;
   }
-  if (scroll) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const summary = target.querySelector<HTMLElement>('summary');
-    summary?.focus({ preventScroll: true });
+  if (scroll || wasCollapsedInMore) {
+    const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+    target.scrollIntoView({ behavior, block: 'center' });
+    if (scroll) {
+      const summary = target.querySelector<HTMLElement>('summary');
+      summary?.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -135,10 +142,12 @@ export function initHomePublic(): void {
     invSendBtn.addEventListener('click', () => {
       invoiceSent = true;
       paintInvoiceState();
+      invSentPill.focus();
     });
     invSentPill.addEventListener('click', () => {
       invoiceSent = false;
       paintInvoiceState();
+      invSendBtn.focus();
     });
   }
 
@@ -154,8 +163,14 @@ export function initHomePublic(): void {
       if (kiMascotDefault !== null) kiMascotDefault.hidden = booked;
       if (kiMascotDone !== null) kiMascotDone.hidden = !booked;
     };
-    kiConfirmBtn.addEventListener('click', () => setBooked(true));
-    kiConfirmedPill.addEventListener('click', () => setBooked(false));
+    kiConfirmBtn.addEventListener('click', () => {
+      setBooked(true);
+      kiConfirmedPill.focus();
+    });
+    kiConfirmedPill.addEventListener('click', () => {
+      setBooked(false);
+      kiConfirmBtn.focus();
+    });
   }
 
   // 6. Dark-mode ChatGPT / Claude / Gemini simulator switcher.
@@ -168,7 +183,12 @@ export function initHomePublic(): void {
     const cfg = getHostCopy(host);
     surface.dataset.host = host;
     for (const tab of hostTabs) {
-      tab.setAttribute('aria-selected', String(tab.dataset.aiHost === host));
+      const selected = tab.dataset.aiHost === host;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && tab.id !== '') {
+        surface.setAttribute('aria-labelledby', tab.id);
+      }
     }
     const titleEl = surface.querySelector<HTMLElement>('[data-sim-title]');
     const modelEl = surface.querySelector<HTMLElement>('[data-sim-model]');
@@ -198,13 +218,14 @@ export function initHomePublic(): void {
         }
       });
       tab.addEventListener('keydown', (event) => {
-        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-        event.preventDefault();
         const idx = hostTabs.indexOf(tab);
-        const nextIdx =
-          event.key === 'ArrowRight'
-            ? (idx + 1) % hostTabs.length
-            : (idx - 1 + hostTabs.length) % hostTabs.length;
+        let nextIdx: number | null = null;
+        if (event.key === 'ArrowRight') nextIdx = (idx + 1) % hostTabs.length;
+        else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + hostTabs.length) % hostTabs.length;
+        else if (event.key === 'Home') nextIdx = 0;
+        else if (event.key === 'End') nextIdx = hostTabs.length - 1;
+        if (nextIdx === null) return;
+        event.preventDefault();
         const nextTab = hostTabs[nextIdx];
         if (nextTab === undefined) return;
         nextTab.focus();
@@ -218,7 +239,7 @@ export function initHomePublic(): void {
 
   // Keep dynamic labels in sync when the visitor toggles NO / EN.
   document.addEventListener(LANG_EVENT, () => {
-    if (invoiceSent) paintInvoiceState();
+    paintInvoiceState();
     if (surface !== null) paintHost(activeHost);
   });
 

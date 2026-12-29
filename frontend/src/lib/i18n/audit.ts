@@ -17,7 +17,8 @@ export type SystemAlertSlot = 'findings' | 'violations' | 'status' | 'alert' | '
 const NORWEGIAN_CLAUSE_RE =
   /\b(?:har ingen|finner ikke|finnes ikke|kan ikke|er ikke|skal ikke|må ikke|bør ikke|blir ikke|ble ikke|var ikke|går ikke|tar ikke|gir ikke|stemmer ikke|tilhører ikke|hører ikke|passer ikke|støtter ikke|tillater ikke|bruker ikke|godtar ikke|overføres ikke|regner ikke|trenger ikke|vet ikke|må være|må oppgis|må velges|må legges|må sendes|må føres|må rettes|må bekrefte|må inneholde|må ha|kan bare|skal være|skal føres|skal sendes|er allerede|er avsluttet|er lukket|er låst|er deaktivert|er ugyldig|er utløpt|er oppløst|er slettet|er for lang|er for stor|er lengre enn|er tidligere enn|er større enn|er mindre enn|er ikke i|avviker fra|krever minst|mangler kontonummer|i kontoplanen|før innsending|ved innsending|under årsavslutning|under kontoplan|under periodelås|under anlegg|fra enhetsregisteret|av regnskapsåret|for regnskapsåret|et avsluttet år|et åpent år|i regnskapet|i filen|i registeret|av linjene|i stedet for|hvis du|når du|før du|som ikke er|som ikke finnes|går ikke i null|hører ikke hjemme|kan ikke brukes|kan ikke bokføres|kan ikke reverseres|kan ikke endres|er ikke åpnet|er ikke ført|er ikke satt opp|er ikke registrert|er ikke publisert|er ikke kontrollert|er ikke gjort opp|er ikke med i|har saldo|men ingen|i næringsspesifikasjonen)\b/i;
 
-const QUOTED_SPAN_RE = /«[^»]{1,120}»|'[^']{1,120}'|"[^"]{1,120}"/g;
+const QUOTED_SPAN_RE =
+  /«[^»]{1,120}»|(?<![A-Za-zÆØÅæøå])'[^']{1,120}'(?![A-Za-zÆØÅæøå])|"[^"]{1,120}"/g;
 const WORD_RE = /[A-Za-zÆØÅæøå]+(?:-[A-Za-zÆØÅæøå]+)*/g;
 
 const NORWEGIAN_WORDS = new Set([
@@ -160,7 +161,8 @@ export function looksLikeUntranslatedNorwegian(text: string): boolean {
 export function detectSystemAlertSlot(el: Element | null): SystemAlertSlot | null {
   let cur: Element | null = el;
   let depth = 0;
-  while (cur !== null && depth < 6) {
+  let matched: SystemAlertSlot | null = null;
+  while (cur !== null) {
     if (
       cur.hasAttribute('data-no-translate') ||
       cur.hasAttribute('data-user-content') ||
@@ -168,29 +170,30 @@ export function detectSystemAlertSlot(el: Element | null): SystemAlertSlot | nul
     ) {
       return null;
     }
-    const id = cur.id;
-    if (
-      cur.classList.contains('findings-box') ||
-      cur.classList.contains('findings-list') ||
-      cur.classList.contains('findings') ||
-      id === 'errors-box' ||
-      id === 'notes-box'
-    ) {
-      return 'findings';
-    }
-    if (cur.classList.contains('violations') || id === 'violations') {
-      return 'violations';
-    }
-    if (id === 'errors' || cur.classList.contains('errors')) {
-      return 'errors';
-    }
-    const role = cur.getAttribute('role');
-    if (role === 'alert') return 'alert';
-    if (role === 'status' || cur.classList.contains('status') || id.endsWith('-status')) {
-      return 'status';
+    if (matched === null && depth < 6) {
+      const id = cur.id;
+      if (
+        cur.classList.contains('findings-box') ||
+        cur.classList.contains('findings-list') ||
+        cur.classList.contains('findings') ||
+        id === 'errors-box' ||
+        id === 'notes-box'
+      ) {
+        matched = 'findings';
+      } else if (cur.classList.contains('violations') || id === 'violations') {
+        matched = 'violations';
+      } else if (id === 'errors' || cur.classList.contains('errors')) {
+        matched = 'errors';
+      } else {
+        const role = cur.getAttribute('role');
+        if (role === 'alert') matched = 'alert';
+        else if (role === 'status' || cur.classList.contains('status') || id.endsWith('-status')) {
+          matched = 'status';
+        }
+      }
     }
     cur = cur.parentElement;
     depth += 1;
   }
-  return null;
+  return matched;
 }

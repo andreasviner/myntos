@@ -6,7 +6,6 @@ from collections import Counter
 
 from fastapi import APIRouter, Request, Response, status
 
-from myntos import ext
 from myntos.api.deps import (
     KEY_READ,
     CurrentCaller,
@@ -18,6 +17,7 @@ from myntos.api.deps import (
     key_write,
     require_key_post_scope,
 )
+from myntos.api.v1.koblinger._auth_guards import ConnectionIdPath, reverify_caller_after_io
 from myntos.api.v1.koblinger.schemas import (
     CommerceConnectionListResponse,
     CommerceConnectionResponse,
@@ -50,7 +50,9 @@ router = APIRouter(tags=["tilkoblinger"])
 
 
 def _public_api_url() -> str:
-    return ext.brand().public_api_url
+    from myntos.core import brand
+
+    return brand.public_api_url()
 
 
 @router.get(
@@ -162,9 +164,28 @@ async def create_company_connection(
         config=payload.config,
     )
     clean_cfg = koblinger_service._validate_accounting_config(clean_cfg)
+    koblinger_service._clean_display_name(payload.display_name, fallback=adapter.manifest.name)
+    koblinger_service._clean_sync_interval(
+        payload.sync_interval_minutes, supports_polling=adapter.manifest.supports_polling
+    )
+    if (
+        adapter.manifest.supports_webhooks
+        and payload.webhook_secret
+        and payload.webhook_secret.strip()
+    ):
+        koblinger_service._validate_custom_webhook_secret(payload.webhook_secret)
+    if clean_creds or adapter.manifest.supports_webhooks:
+        koblinger_service._require_secret_encryption_in_production()
 
     test_res: ConnectionTestResponse | None = None
+    target_company = context.company
+    target_user = user
     if payload.verify_connection and effective_auth is AuthMode.API_KEY:
+        company_id = context.company.id
+        membership_id = context.membership.id
+        user_id = user.id
+        session_id = context.session.id if context.session is not None else None
+        agent_key_id = context.agent_key.id if context.agent_key is not None else None
         await release_db_before_io(db)
         raw_res = await koblinger_sync.test_connection_live(
             provider=adapter.manifest.slug,
@@ -172,11 +193,21 @@ async def create_company_connection(
             config=clean_cfg,
         )
         test_res = test_result_response(raw_res, is_en=current_language() == "en")
+        target_company, _, target_user = await reverify_caller_after_io(
+            db,
+            company_id=company_id,
+            membership_id=membership_id,
+            user_id=user_id,
+            session_id=session_id,
+            agent_key_id=agent_key_id,
+            permission=Permission.ORGANIZATION_MANAGE,
+            lock=True,
+        )
 
     created = await koblinger_service.create_connection(
         db,
-        company=context.company,
-        user=user,
+        company=target_company,
+        user=target_user,
         provider=adapter.manifest.slug,
         display_name=payload.display_name,
         auth_mode=effective_auth,
@@ -202,7 +233,7 @@ async def create_company_connection(
     response_model=CommerceConnectionResponse,
 )
 async def update_company_connection(
-    connection_id: int,
+    connection_id: ConnectionIdPath,
     payload: UpdateConnectionRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -237,7 +268,7 @@ async def update_company_connection(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_company_connection(
-    connection_id: int,
+    connection_id: ConnectionIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> Response:
@@ -260,8 +291,9 @@ async def delete_company_connection(
     response_model=ConnectionTestResponse,
 )
 async def test_company_connection(
-    connection_id: int,
+    connection_id: ConnectionIdPath,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
 ) -> ConnectionTestResponse:
     """Verify live API connectivity for an existing third-party connection.
@@ -272,8 +304,23 @@ async def test_company_connection(
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     require_non_test_company(context.company, feature="tredjepartstilkoblinger")
+    company_id = context.company.id
+    membership_id = context.membership.id
+    user_id = user.id
+    session_id = context.session.id if context.session is not None else None
+    agent_key_id = context.agent_key.id if context.agent_key is not None else None
     conn = await koblinger_service.get_connection(db, context.company, connection_id)
     result = await koblinger_sync.test_saved_connection_live(db, connection=conn)
+    await reverify_caller_after_io(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=user_id,
+        session_id=session_id,
+        agent_key_id=agent_key_id,
+        permission=Permission.ORGANIZATION_MANAGE,
+        lock=False,
+    )
     return test_result_response(result, is_en=current_language() == "en")
 
 
@@ -282,7 +329,7 @@ async def test_company_connection(
     response_model=RotateWebhookSecretResponse,
 )
 async def rotate_connection_webhook_secret(
-    connection_id: int,
+    connection_id: ConnectionIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> RotateWebhookSecretResponse:
@@ -310,7 +357,7 @@ async def rotate_connection_webhook_secret(
     openapi_extra=key_write("synkronisere tilkoblet nettbutikk eller kassasystem"),
 )
 async def sync_company_connection(
-    connection_id: int,
+    connection_id: ConnectionIdPath,
     request: Request,
     caller: CurrentCaller,
     context: CurrentCompany,
@@ -337,6 +384,11 @@ async def sync_company_connection(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="tredjepartstilkoblinger")
+    company_id = context.company.id
+    membership_id = context.membership.id
+    user_id = user.id
+    session_id = context.session.id if context.session is not None else None
+    agent_key_id = context.agent_key.id if context.agent_key is not None else None
     conn = await koblinger_service.get_connection(db, context.company, connection_id)
     adapter = get_adapter(conn.provider)
     if isinstance(adapter, BankConnectorAdapter):
@@ -344,6 +396,19 @@ async def sync_company_connection(
     # A write-only agent key may stage synced events into the review queue, but
     # must never bypass the `post` scope gate by triggering irreversible auto_post.
     allow_auto_post = has_key_post_scope(caller, request)
+
+    async def _post_io_verify() -> None:
+        await reverify_caller_after_io(
+            db,
+            company_id=company_id,
+            membership_id=membership_id,
+            user_id=user_id,
+            session_id=session_id,
+            agent_key_id=agent_key_id,
+            permission=Permission.LEDGER_WRITE,
+            lock=True,
+        )
+
     result = await koblinger_sync.sync_connection(
         db,
         company=context.company,
@@ -352,6 +417,7 @@ async def sync_company_connection(
         until=payload.until if payload else None,
         allow_auto_post=allow_auto_post,
         storage=storage,
-        user_id=user.id,
+        user_id=user_id,
+        post_io_verify=_post_io_verify,
     )
-    return sync_response(context.company.id, conn.id, result)
+    return sync_response(company_id, conn.id, result)

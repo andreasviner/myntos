@@ -47,7 +47,7 @@ loan rules under aksjeloven § 8-7).
   employee) and `2915 Kortsiktig gjeld til aksjonær` / `2910 Gjeld til ansatte`
   on an AS, and archives the receipt on the posted voucher in `MANUELT`.
 - **In an AS (with reimbursement):**
-  1. Either submit the receipt on «Reise og utlegg» (`/reise/`) if you are on
+  1. Either submit the receipt on «Reise og kjørebok» (`/reise/`) if you are on
      payroll, OR book it via «Bokfør» (`/kontantstrom/`) / «Manuelt bilag»
      (`/manuelt-bilag/`): Debit the expense account (plus any deductible input
      VAT) / Credit **`2915` Kortsiktig gjeld til eiere og styremedlemmer** (or

@@ -26,15 +26,17 @@ account behind it.
 
 ## Before they start
 
-- Any role in the company can read the page; «Leser» too.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can read the page.
 - The year is closed on «Årsavslutning»:
   [Close a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/close-a-financial-year.md).
 
 ## Steps
 
-1. Open `https://myntos.no/skattemelding/`. It is linked from «Oversikt» (the
-   note at the bottom, «Skattemelding») and from «Årsavslutning» once a year
-   is closed. The year shown is last year; «‹» and «›» beside it change it.
+1. Open «Mer» in the top menu → «Skattemelding»
+   (`https://myntos.no/skattemelding/`; also linked from «Årsavslutning» once a
+   year is closed, and from «Frister»). The year shown is last year; «‹» and
+   «›» beside it change it.
 2. Read the card «Inntektsåret …»: «Årsresultat», «Lagt til», «Trukket fra»
    and «Skattemessig resultat». For an AS, the tax cost booked at the close is
    added back because it is not deductible. For an ENK, no corporate tax is

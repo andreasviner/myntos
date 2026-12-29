@@ -150,6 +150,7 @@ describe('chatpdf formatting helpers', () => {
     expect(pdfKindLabel('dokument')).toBe('PDF-dokument');
 
     vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(formatPdfBytes(1_572_864)).toBe('1.5 MB');
     expect(formatPdfMeta(sampleDoc({ page_count: 2 }))).toBe('2 pages · 14 kB · kvartalsnotat-q4.pdf');
     expect(pdfKindLabel('rapport')).toBe('Accounting report');
   });
@@ -283,5 +284,69 @@ describe('renderChatPdfCard', () => {
     const enCard = renderBuildingPdfCard('Building PDF …') as unknown as FakeNode;
     const enText = findAll(enCard, (n) => n.className === 'chat-pdf-building-text')[0];
     expect(enText?.textContent).toBe('Building PDF …');
+  });
+
+  it('retries after a transient null fetch and refuses non-PDF blobs before creating object URLs', async () => {
+    const { opened } = installFakeDom();
+    const fetchPdf = vi
+      .fn<() => Promise<Blob | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(new Blob(['<html>xss</html>'], { type: 'text/html' }))
+      .mockResolvedValueOnce(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+
+    const card = renderChatPdfCard(sampleDoc({ display_mode: 'nedlasting' }), {
+      companyId: 12,
+      threadId: 7,
+      fetchPdf,
+      inlineViewerSupported: true,
+    }) as unknown as FakeNode;
+
+    const openTabBtn = findAll(card, (n) => n.tagName === 'BUTTON')[1];
+    // 1st click: transient null -> shows error without permanently caching null.
+    openTabBtn?.click();
+    await flushMicrotasks();
+    expect(opened).toEqual([]);
+
+    // 2nd click: HTML blob is rejected before URL.createObjectURL / window.open.
+    openTabBtn?.click();
+    await flushMicrotasks();
+    expect(opened).toEqual([]);
+
+    // 3rd click: valid PDF succeeds cleanly.
+    openTabBtn?.click();
+    await flushMicrotasks();
+    expect(fetchPdf).toHaveBeenCalledTimes(3);
+    expect(opened).toEqual([['blob:myntos-test/1', '_blank', 'noopener,noreferrer']]);
+  });
+
+  it('does not leak a blob URL if revokeAll runs while fetchPdf is still in flight', async () => {
+    const { revoked } = installFakeDom();
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL');
+    let resolveBlob!: (blob: Blob | null) => void;
+    const fetchPdf = vi.fn(
+      () =>
+        new Promise<Blob | null>((resolve) => {
+          resolveBlob = resolve;
+        }),
+    );
+    const registry = createPdfUrlRegistry();
+
+    const card = renderChatPdfCard(sampleDoc({ display_mode: 'forhandsvisning' }), {
+      companyId: 12,
+      threadId: 7,
+      urlRegistry: registry,
+      fetchPdf,
+      inlineViewerSupported: true,
+    }) as unknown as FakeNode;
+
+    // User switches thread before the PDF arrives.
+    registry.revokeAll();
+    resolveBlob(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+    await flushMicrotasks();
+
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+    expect(revoked).toEqual([]);
+    const iframe = findAll(card, (n) => n.tagName === 'IFRAME')[0];
+    expect(iframe?.src).toBe('');
   });
 });

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.auth.agent_keys import KeyAccess
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.fravaer import service as fravaer_service
+from myntos.domain.fravaer.errors import FravaerError
 from myntos.domain.fravaer.models import AbsenceRecord
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.errors import InvalidIdempotencyKeyError
@@ -28,25 +29,55 @@ from myntos.domain.timer.duration import (
 )
 from myntos.domain.timer.errors import TimerError
 from myntos.domain.timer.models import TimeEntryKind
+from myntos.domain.vaktplan import service as vaktplan_service
+from myntos.domain.vaktplan.errors import InvalidVaktplanDataError
 from myntos.domain.vaktplan.models import WorkShift, WorkShiftStatus
 
 from .mcp_accounting import _mcp_tool_err, _mcp_tool_ok, _parse_decimal_arg
-from .mcp_idempotency import run_idempotent_mcp_tool, validate_mcp_idempotency_key
+from .mcp_idempotency import (
+    MAX_PG_INT32,
+    parse_mcp_bool_arg,
+    parse_mcp_int_arg,
+    parse_mcp_year_arg,
+    run_idempotent_mcp_tool,
+    validate_mcp_idempotency_key,
+)
 
 _OSLO_TZ = ZoneInfo("Europe/Oslo")
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
-def _parse_int_arg(raw: Any, field: str) -> int:
-    if isinstance(raw, (bool, float)):
-        raise ValueError(f"{field} må være et heltall")
-    return int(raw)
+def _parse_int_arg(
+    raw: Any,
+    field: str,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> int:
+    kwargs: dict[str, int] = {}
+    if min_value is not None:
+        kwargs["min_value"] = min_value
+    if max_value is not None:
+        kwargs["max_value"] = max_value
+    return parse_mcp_int_arg(raw, field, **kwargs)
+
+
+def _parse_optional_text_arg(raw: Any, field: str, *, default: str = "") -> str:
+    if raw is None:
+        return default
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} må være en tekststreng")
+    if "\x00" in raw:
+        raise ValueError("ugyldige kontrolltegn i tekstfelt")
+    return raw.strip()
 
 
 def _parse_mcp_clock_or_iso(raw: Any, *, worked_on: date) -> datetime | None:
     if raw is None or raw == "":
         return None
-    text = str(raw).strip()
+    if not isinstance(raw, str):
+        raise ValueError("klokkeslett må være en tekststreng (HH:MM eller ISO-8601)")
+    text = raw.strip()
     match = _HHMM_RE.match(text)
     if match:
         return datetime.combine(
@@ -98,14 +129,21 @@ async def _call_employee_mcp_tool(
         if not has_permission(membership.role, Permission.TIME_SELF_READ):
             return _mcp_tool_err("manglende tilgang til egen timeliste", "permission_denied")
         target_day = utc_now().astimezone(_OSLO_TZ).date()
-        if arguments.get("week_date"):
+        raw_week_date = arguments.get("week_date")
+        if raw_week_date is not None and raw_week_date != "":
+            if not isinstance(raw_week_date, str):
+                return _mcp_tool_err("ugyldig week_date (bruk YYYY-MM-DD)", "invalid_date")
             try:
-                target_day = date.fromisoformat(str(arguments["week_date"]))
+                target_day = date.fromisoformat(raw_week_date.strip())
             except ValueError:
                 return _mcp_tool_err("ugyldig week_date (bruk YYYY-MM-DD)", "invalid_date")
-        week = await timer_self_service.get_self_weekly_timesheet(
-            db, company=company, user=access.user, week_date=target_day
-        )
+        try:
+            week = await timer_self_service.get_self_weekly_timesheet(
+                db, company=company, user=access.user, week_date=target_day
+            )
+        except TimerError as exc:
+            await db.rollback()
+            return _mcp_tool_err(str(exc), "timer_error")
         return _mcp_tool_ok(
             {
                 "company_id": company.id,
@@ -152,7 +190,11 @@ async def _call_employee_mcp_tool(
                                 "description": e.description,
                                 "entry_kind": e.entry_kind,
                                 "billable": e.billable,
-                                "locked": e.invoiced_document_id is not None,
+                                "locked": (
+                                    e.invoiced_document_id is not None
+                                    or e.payroll_run_id is not None
+                                    or e.worked_on in week.locked_dates
+                                ),
                             }
                             for e in d.entries
                         ],
@@ -182,8 +224,13 @@ async def _call_employee_mcp_tool(
         except InvalidIdempotencyKeyError as exc:
             return _mcp_tool_err(str(exc), "invalid_idempotency_key")
         try:
-            project_id = _parse_int_arg(arguments["project_id"], "project_id")
-            worked_on = date.fromisoformat(str(arguments["worked_on"]))
+            project_id = _parse_int_arg(
+                arguments["project_id"], "project_id", min_value=1, max_value=MAX_PG_INT32
+            )
+            raw_worked_on = arguments["worked_on"]
+            if not isinstance(raw_worked_on, str):
+                raise ValueError("worked_on må være en dato (YYYY-MM-DD)")
+            worked_on = date.fromisoformat(raw_worked_on.strip())
             hours_arg = (
                 _parse_decimal_arg(arguments["hours"], "hours")
                 if arguments.get("hours") is not None and arguments.get("hours") != ""
@@ -198,7 +245,12 @@ async def _call_employee_mcp_tool(
                 raise ValueError("duration må være en tekststreng (for eksempel '1:20')")
             raw_duration_minutes = arguments.get("duration_minutes")
             duration_minutes_arg = (
-                _parse_int_arg(raw_duration_minutes, "duration_minutes")
+                _parse_int_arg(
+                    raw_duration_minutes,
+                    "duration_minutes",
+                    min_value=-1_000_000,
+                    max_value=1_000_000,
+                )
                 if raw_duration_minutes is not None and raw_duration_minutes != ""
                 else None
             )
@@ -206,14 +258,27 @@ async def _call_employee_mcp_tool(
             ended_dt = _parse_mcp_clock_or_iso(arguments.get("ended_at"), worked_on=worked_on)
             raw_break = arguments.get("break_minutes")
             break_minutes = (
-                _parse_int_arg(raw_break, "break_minutes")
+                _parse_int_arg(
+                    raw_break,
+                    "break_minutes",
+                    min_value=-1_000_000,
+                    max_value=1_000_000,
+                )
                 if raw_break is not None and raw_break != ""
                 else 0
             )
-            entry_kind = str(arguments.get("entry_kind") or TimeEntryKind.NORMAL.value)
-            activity = str(arguments.get("activity") or "").strip()
-            description = str(arguments.get("description") or "").strip()
-            billable = bool(arguments.get("billable", True))
+            raw_entry_kind = arguments.get("entry_kind")
+            if raw_entry_kind is None or raw_entry_kind == "":
+                entry_kind = TimeEntryKind.NORMAL.value
+            elif isinstance(raw_entry_kind, str):
+                if "\x00" in raw_entry_kind:
+                    raise ValueError("ugyldige kontrolltegn i tekstfelt")
+                entry_kind = raw_entry_kind.strip() or TimeEntryKind.NORMAL.value
+            else:
+                raise ValueError("entry_kind må være en tekststreng")
+            activity = _parse_optional_text_arg(arguments.get("activity"), "activity")
+            description = _parse_optional_text_arg(arguments.get("description"), "description")
+            billable = parse_mcp_bool_arg(arguments.get("billable"), "billable", default=True)
         except (KeyError, ValueError, TypeError) as exc:
             return _mcp_tool_err(f"ugyldige parametre: {exc}", "invalid_params")
 
@@ -227,6 +292,7 @@ async def _call_employee_mcp_tool(
                 break_minutes=break_minutes,
             )
         except TimerError as exc:
+            await db.rollback()
             return _mcp_tool_err(str(exc), "timer_error")
 
         company_id = company.id
@@ -295,6 +361,7 @@ async def _call_employee_mcp_tool(
                 refresh_objects=(company, access.user),
             )
         except TimerError as exc:
+            await db.rollback()
             return _mcp_tool_err(str(exc), "timer_error")
 
     if tool_name == "start_my_clock":
@@ -311,14 +378,21 @@ async def _call_employee_mcp_tool(
                 "nøkkelen mangler tilgangen «write» for å starte stempling", "missing_scope"
             )
         try:
-            raw_pid = arguments["project_id"]
-            if isinstance(raw_pid, bool):
-                raise ValueError("project_id kan ikke være boolsk")
-            project_id = int(raw_pid)
-            activity = str(arguments.get("activity") or "").strip()
-            description = str(arguments.get("description") or "").strip()
-            entry_kind = str(arguments.get("entry_kind") or TimeEntryKind.NORMAL.value)
-            billable = bool(arguments.get("billable", True))
+            project_id = _parse_int_arg(
+                arguments["project_id"], "project_id", min_value=1, max_value=MAX_PG_INT32
+            )
+            activity = _parse_optional_text_arg(arguments.get("activity"), "activity")
+            description = _parse_optional_text_arg(arguments.get("description"), "description")
+            raw_entry_kind = arguments.get("entry_kind")
+            if raw_entry_kind is None or raw_entry_kind == "":
+                entry_kind = TimeEntryKind.NORMAL.value
+            elif isinstance(raw_entry_kind, str):
+                if "\x00" in raw_entry_kind:
+                    raise ValueError("ugyldige kontrolltegn i tekstfelt")
+                entry_kind = raw_entry_kind.strip() or TimeEntryKind.NORMAL.value
+            else:
+                raise ValueError("entry_kind må være en tekststreng")
+            billable = parse_mcp_bool_arg(arguments.get("billable"), "billable", default=True)
         except (KeyError, ValueError, TypeError) as exc:
             return _mcp_tool_err(f"ugyldige parametre: {exc}", "invalid_params")
         try:
@@ -340,6 +414,7 @@ async def _call_employee_mcp_tool(
                 entry_kind=entry_kind,
             )
         except TimerError as exc:
+            await db.rollback()
             return _mcp_tool_err(str(exc), "timer_error")
         return _mcp_tool_ok(
             {
@@ -369,19 +444,33 @@ async def _call_employee_mcp_tool(
             )
         try:
             raw_break = arguments.get("break_minutes")
-            if isinstance(raw_break, bool):
-                raise ValueError("break_minutes kan ikke være boolsk")
-            break_minutes = int(raw_break or 0)
-            stop_activity = (
-                str(arguments["activity"]).strip()
-                if arguments.get("activity") is not None
-                else None
+            break_minutes = (
+                _parse_int_arg(
+                    raw_break,
+                    "break_minutes",
+                    min_value=-1_000_000,
+                    max_value=1_000_000,
+                )
+                if raw_break is not None and raw_break != ""
+                else 0
             )
+            raw_stop_activity = arguments.get("activity")
+            raw_stop_description = arguments.get("description")
+            if raw_stop_activity is not None and not isinstance(raw_stop_activity, str):
+                return _mcp_tool_err("activity må være en tekststreng", "invalid_params")
+            if raw_stop_description is not None and not isinstance(raw_stop_description, str):
+                return _mcp_tool_err("description må være en tekststreng", "invalid_params")
+            stop_activity = raw_stop_activity.strip() if raw_stop_activity is not None else None
             stop_description = (
-                str(arguments["description"]).strip()
-                if arguments.get("description") is not None
-                else None
+                raw_stop_description.strip() if raw_stop_description is not None else None
             )
+            if (stop_activity is not None and "\x00" in stop_activity) or (
+                stop_description is not None and "\x00" in stop_description
+            ):
+                return _mcp_tool_err("ugyldige kontrolltegn i tekstfelt", "invalid_params")
+        except (ValueError, TypeError) as exc:
+            return _mcp_tool_err(str(exc), "timer_error")
+        try:
             own_emp = await timer_self_service.resolve_own_employee(
                 db, company_id=company.id, user_id=access.user.id
             )
@@ -395,7 +484,8 @@ async def _call_employee_mcp_tool(
                 description=stop_description,
                 own_only=True,
             )
-        except (ValueError, TypeError, TimerError) as exc:
+        except TimerError as exc:
+            await db.rollback()
             return _mcp_tool_err(str(exc), "timer_error")
         return _mcp_tool_ok(
             {
@@ -418,19 +508,27 @@ async def _call_employee_mcp_tool(
         if not has_permission(membership.role, Permission.EMPLOYEE_SELF_READ):
             return _mcp_tool_err("manglende tilgang til egne vakter", "permission_denied")
         today = utc_now().astimezone(_OSLO_TZ).date()
+        raw_from = arguments.get("date_from")
+        raw_to = arguments.get("date_to")
         try:
-            d_from = (
-                date.fromisoformat(str(arguments["date_from"]))
-                if arguments.get("date_from")
-                else today
-            )
-            d_to = (
-                date.fromisoformat(str(arguments["date_to"]))
-                if arguments.get("date_to")
-                else d_from + timedelta(days=28)
-            )
+            if raw_from is not None and raw_from != "":
+                if not isinstance(raw_from, str):
+                    raise ValueError("date_from")
+                d_from = date.fromisoformat(raw_from.strip())
+                vaktplan_service._check_vaktplan_date(d_from, label="date_from")
+            else:
+                d_from = today
+            if raw_to is not None and raw_to != "":
+                if not isinstance(raw_to, str):
+                    raise ValueError("date_to")
+                d_to = date.fromisoformat(raw_to.strip())
+                vaktplan_service._check_vaktplan_date(d_to, label="date_to")
+            else:
+                d_to = d_from + timedelta(days=28)
         except ValueError:
             return _mcp_tool_err("ugyldig datoformat (bruk YYYY-MM-DD)", "invalid_date")
+        except InvalidVaktplanDataError as exc:
+            return _mcp_tool_err(str(exc), "invalid_date")
         if d_to < d_from:
             return _mcp_tool_err("date_to må være lik eller etter date_from", "invalid_date")
         if (d_to - d_from).days > 366:
@@ -515,7 +613,15 @@ async def _call_employee_mcp_tool(
     if tool_name == "get_my_vacation_balance":
         if not has_permission(membership.role, Permission.EMPLOYEE_SELF_READ):
             return _mcp_tool_err("manglende tilgang til egen feriesaldo", "permission_denied")
-        year = int(arguments.get("year") or utc_now().astimezone(_OSLO_TZ).year)
+        try:
+            year = parse_mcp_year_arg(
+                arguments.get("year"),
+                default=utc_now().astimezone(_OSLO_TZ).year,
+                min_value=2000,
+                max_value=2150,
+            )
+        except ValueError as exc:
+            return _mcp_tool_err(str(exc), "invalid_params")
         own_emp = await timer_self_service.resolve_own_employee(
             db, company_id=company.id, user_id=access.user.id
         )
@@ -529,7 +635,10 @@ async def _call_employee_mcp_tool(
                     "absences": [],
                 }
             )
-        balances = await fravaer_service.get_vacation_balances(db, company, year)
+        try:
+            balances = await fravaer_service.get_vacation_balances(db, company, year)
+        except FravaerError as exc:
+            return _mcp_tool_err(str(exc), "fravaer_error")
         own_bal = next((b for b in balances if b.employee_id == own_emp.id), None)
         absences = list(
             await db.scalars(

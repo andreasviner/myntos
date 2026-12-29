@@ -96,7 +96,7 @@ DEFAULT_OPAQUE_LENGTH = 10
 # but truncation in build() is cheaper than a rejected payment file.
 MAX_LENGTH = 25
 
-_DIGITS = re.compile(r"\d+")
+_DIGITS = re.compile(r"\d+", re.ASCII)
 _TEST_PREFIX_RE = re.compile(r"^\s*TEST-", re.ASCII)
 _PREFIX_BEFORE_YEAR = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,7}?(?=(?:19|20)\d{2}-\d+$)", re.ASCII)
 _PREFIX_WITH_HYPHEN = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,7}-", re.ASCII)
@@ -118,7 +118,7 @@ def _strip_alphanumeric_prefix(document_number: str, *, prefix: str = "") -> str
         candidate = core[len(clean_prefix) :]
         if _DIGITS.search(candidate):
             return candidate
-    if core and not core[0].isdigit():
+    if core and not (core[0].isascii() and core[0].isdigit()):
         for pattern in (_PREFIX_BEFORE_YEAR, _PREFIX_WITH_HYPHEN, _PREFIX_ALPHA):
             match = pattern.match(core)
             if match is not None:
@@ -270,8 +270,9 @@ def _complete_mod11(
     padding position while preserving fixed length when requested:
 
     - Fixed length: replace the leftmost padding ``0`` after ``prefix_len`` with
-      ``1`` (guaranteed to shift the weighted sum by ``w != 0 mod 11``). If no
-      padding zero exists, bump the first digit cyclically until valid.
+      ``9`` (highest digit, keeping the adjusted KID disjoint from sequential
+      invoice numbers ``1..89,999``). If no padding zero exists, adjust from
+      ``9`` downwards until valid.
     - Variable length with a date prefix: insert separator ``0``(s) right after
       ``prefix_len`` (shifting the date weights; disjoint from normal bases whose
       invoice number never starts with ``0``).
@@ -285,13 +286,13 @@ def _complete_mod11(
     if fixed_length is not None:
         tail = base[prefix_len:]
         if tail.startswith("0"):
-            cand = base[:prefix_len] + "1" + tail[1:]
+            cand = base[:prefix_len] + "9" + tail[1:]
             check = mod11_check_digit(cand)
             if check is not None:
                 return cand + check
         # Fallback when all digits in tail are already occupied.
         for pos in range(prefix_len, len(base)):
-            for replacement in "1234567890":
+            for replacement in "9876543210":
                 if replacement == base[pos]:
                     continue
                 cand = base[:pos] + replacement + base[pos + 1 :]
@@ -321,6 +322,24 @@ def _complete_mod11(
                 check = mod11_check_digit(cand)
                 if check is not None:
                     return cand + check
+        # At MAX_LENGTH - 2..MAX_LENGTH - 1 where separator digits do not fit,
+        # adjust a digit in tail (then prefix) so the result still carries a
+        # genuine MOD11 check digit within Nets' 25-digit ceiling.
+        for pos in range(prefix_len, len(base)):
+            for replacement in "9876543210":
+                if replacement == base[pos]:
+                    continue
+                cand = base[:pos] + replacement + base[pos + 1 :]
+                check = mod11_check_digit(cand)
+                if check is not None:
+                    return cand + check
+        for replacement in "9876543210":
+            if replacement == base[0]:
+                continue
+            cand = replacement + base[1:]
+            check = mod11_check_digit(cand)
+            if check is not None:
+                return cand + check
     else:
         # Normal variable-length faktura bases either have len == 3 (1..999)
         # or len >= 4 starting with 1..9, so prefixing "0" + marker (len >= 5,
@@ -407,12 +426,23 @@ def generate_opaque(
     """
     cfg = validate_config(kid_format="unik", kid_length=length, modulus=modulus)
     target_len = cfg.effective_length or DEFAULT_OPAQUE_LENGTH
-    payload_len = target_len - 1
+    return generate_random_kid(length=target_len, modulus=cfg.modulus)
+
+
+def generate_random_kid(
+    *,
+    length: int,
+    modulus: KidModulus = DEFAULT_KID_MODULUS,
+) -> str:
+    """Generate a random valid KID of exact ``length`` (4..25) under ``modulus``."""
+    if not (MIN_FIXED_LENGTH <= length <= MAX_LENGTH):
+        raise ValueError(f"KID-lengde må være mellom {MIN_FIXED_LENGTH} og {MAX_LENGTH} siffer")
+    payload_len = length - 1
     while True:
         first = str(secrets.randbelow(9) + 1)
         rest = "".join(str(secrets.randbelow(10)) for _ in range(payload_len - 1))
         base = first + rest
-        if cfg.modulus == "mod11":
+        if modulus == "mod11":
             check = mod11_check_digit(base)
             if check is not None:
                 return base + check
@@ -455,7 +485,7 @@ def build(
     number = _digits_of(core_number).lstrip("0") or "0"
 
     if cfg.kid_format == "dato_faktura":
-        date_prefix = issue_date.strftime("%Y%m%d")
+        date_prefix = f"{issue_date.year:04d}{issue_date.month:02d}{issue_date.day:02d}"
         if cfg.kid_length is None:
             max_number_digits = MAX_LENGTH - 1 - len(date_prefix)
             base = date_prefix + number[-max_number_digits:]
@@ -464,20 +494,22 @@ def build(
             base = date_prefix + number[-num_width:].rjust(num_width, "0")
         prefix_len = len(date_prefix)
     elif cfg.kid_format == "aar_faktura":
-        year_prefix = issue_date.strftime("%Y")
+        year_prefix = f"{issue_date.year:04d}"
         # Avoid repeating the year when using yearly invoice numbers like
         # "2026-0001", "INV-2026-0001", "INV2026-0001", or unseparated
         # "20260001" / "F20260001" (year_separator="").
         year_sep_match = re.match(
             rf"^\s*(?:[A-Za-z][A-Za-z0-9]{{0,7}})?{re.escape(year_prefix)}\D+(\d+)\s*$",
             core_number,
+            re.ASCII,
         )
         if year_sep_match is not None:
             year_number = year_sep_match.group(1).lstrip("0") or "0"
         else:
             stripped_core = core_number.strip()
             if (
-                stripped_core.isdigit()
+                stripped_core.isascii()
+                and stripped_core.isdigit()
                 and len(stripped_core) >= 6
                 and stripped_core.startswith(year_prefix)
             ):
@@ -509,7 +541,7 @@ def build(
 def is_valid_for_modulus(kid: str, modulus: KidModulus) -> bool:
     """Whether ``kid`` carries a valid check digit specifically under ``modulus``."""
     cleaned = kid.strip()
-    if not cleaned.isdigit() or not 2 <= len(cleaned) <= MAX_LENGTH:
+    if not (cleaned.isascii() and cleaned.isdigit()) or not 2 <= len(cleaned) <= MAX_LENGTH:
         return False
     base, check = cleaned[:-1], cleaned[-1]
     if modulus == "mod11":
@@ -526,7 +558,7 @@ def is_valid(kid: str) -> bool:
     something about, not enough to refuse an invoice over.
     """
     cleaned = kid.strip()
-    if not cleaned.isdigit() or not 2 <= len(cleaned) <= MAX_LENGTH:
+    if not (cleaned.isascii() and cleaned.isdigit()) or not 2 <= len(cleaned) <= MAX_LENGTH:
         return False
     base, check = cleaned[:-1], cleaned[-1]
     return check in (mod10_check_digit(base), mod11_check_digit(base))

@@ -11,24 +11,42 @@ from decimal import Decimal
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.models import Company, Transaction
+from myntos.domain.ledger.errors import VoucherNotFoundError
+from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.domain.ledger.service import CompositePart, PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.service import SupplierInvoiceLineInput
 from myntos.domain.mottak import account_booking as mottak_account_booking
 from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak import auto_ki as mottak_auto_ki
+from myntos.domain.mottak import hints as mottak_hints
+from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak import private_outlay as mottak_private_outlay
 from myntos.domain.mottak import spam as mottak_spam
 from myntos.domain.mottak import voucher_state
+from myntos.domain.mottak._mail_attachments import (
+    link_prepared_mail_documents as link_prepared_mail_documents,
+)
+from myntos.domain.mottak._mail_attachments import (
+    lock_extra_mail_documents as lock_extra_mail_documents,
+)
+from myntos.domain.mottak._mail_attachments import (
+    preflight_extra_mail_documents as preflight_extra_mail_documents,
+)
+from myntos.domain.mottak._mail_attachments import (
+    prepare_extra_mail_blobs as prepare_extra_mail_blobs,
+)
+from myntos.domain.mottak._mail_attachments import (
+    verify_bookable_mail_doc as _verify_bookable_mail_doc,
+)
 from myntos.domain.mottak.allocation import ensure_inbox_address as ensure_inbox_address
 from myntos.domain.mottak.errors import (
     InvalidAllowedSenderError,
     MailDocumentAlreadyBookedError,
-    MailDocumentDismissedError,
     MailDocumentInSpamError,
     MailDocumentInvalidError,
     MailDocumentNotFoundError,
@@ -72,6 +90,18 @@ from myntos.storage.base import DocumentStorage
 MAX_ALLOWED_SENDERS = 200
 
 
+async def _lock_inbox_address(db: AsyncSession, *, company: Company) -> CompanyInboxAddress:
+    """Ensure the company's inbox row exists, then lock it ``FOR UPDATE`` before mutating."""
+    inbox = await ensure_inbox_address(db, company=company)
+    locked = await db.scalar(
+        select(CompanyInboxAddress)
+        .where(CompanyInboxAddress.id == inbox.id, CompanyInboxAddress.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return locked if locked is not None else inbox
+
+
 async def update_inbox_settings(
     db: AsyncSession,
     *,
@@ -83,7 +113,7 @@ async def update_inbox_settings(
     auto_analyze_level: str | None = None,
 ) -> CompanyInboxAddress:
     """Update the company's email intake switch, sender policy, allowlist, and auto-KI settings."""
-    inbox = await ensure_inbox_address(db, company=company)
+    inbox = await _lock_inbox_address(db, company=company)
     if enabled is not None:
         inbox.enabled = enabled
     if sender_policy is not None:
@@ -117,7 +147,7 @@ async def set_bulk_import_window(
     hours: int = mottak_spam.DEFAULT_BULK_IMPORT_HOURS,
 ) -> CompanyInboxAddress:
     """Enable (1-72 hours) or disable the temporary hourly-limit override for ``company``."""
-    inbox = await ensure_inbox_address(db, company=company)
+    inbox = await _lock_inbox_address(db, company=company)
     if enabled:
         if hours < 1 or hours > mottak_spam.MAX_BULK_IMPORT_HOURS:
             raise MailDocumentInvalidError(
@@ -139,6 +169,40 @@ class AddAllowedSenderResult:
     rescued_doc_ids: tuple[int, ...] = ()
 
 
+def _populate_hints_from_metadata(*, company: Company, doc: IncomingMailDocument) -> None:
+    """Backfill deterministic local hints from stored text/metadata when rescuing Søppelpost."""
+    if (
+        doc.hint_gross_amount is not None
+        and doc.hint_date is not None
+        and doc.hint_vendor is not None
+        and doc.hint_invoice_number is not None
+        and doc.hint_kid is not None
+    ):
+        return
+    readable_excerpt = email_parser.readable_body_excerpt(doc.body_excerpt)
+    extracted = mottak_hints.extract_hints_from_text(
+        text=readable_excerpt or "",
+        subject=doc.subject,
+        body_excerpt=readable_excerpt,
+        sender_name=doc.sender_name,
+        filename=doc.filename,
+        own_orgnr=company.orgnr,
+        today=as_utc(doc.received_at).date() if doc.received_at is not None else None,
+    )
+    if doc.hint_gross_amount is None:
+        doc.hint_gross_amount = extracted.gross_amount
+    if doc.hint_date is None:
+        doc.hint_date = extracted.doc_date
+    if doc.hint_vendor is None:
+        doc.hint_vendor = extracted.vendor
+    if doc.hint_invoice_number is None:
+        doc.hint_invoice_number = extracted.invoice_number
+    if doc.hint_kid is None:
+        doc.hint_kid = extracted.kid
+    if not doc.hint_is_credit_note and extracted.is_credit_note:
+        doc.hint_is_credit_note = True
+
+
 async def add_allowed_sender(
     db: AsyncSession,
     *,
@@ -152,7 +216,7 @@ async def add_allowed_sender(
     rule straight into Mottatt (``status = ny``, clearing ``spam_expires_at``).
     """
     normalised = address_rules.normalise_allowed_sender(sender)
-    inbox = await ensure_inbox_address(db, company=company)
+    inbox = await _lock_inbox_address(db, company=company)
     existing = parse_allowed_senders(inbox.allowed_senders_json)
     already_approved = normalised in existing
     if not already_approved:
@@ -170,6 +234,7 @@ async def add_allowed_sender(
             db, company_id=company.id, rule=normalised
         )
         for doc in rescued_docs:
+            _populate_hints_from_metadata(company=company, doc=doc)
             await annotate_duplicate_on_doc(db, company=company, doc=doc)
         if rescued_docs:
             await db.flush()
@@ -214,7 +279,7 @@ async def list_mail_documents(
         stmt = stmt.where(
             IncomingMailDocument.received_at >= datetime(fra.year, fra.month, fra.day, tzinfo=UTC)
         )
-    if til is not None:
+    if til is not None and til < date.max:
         next_day = til + timedelta(days=1)
         stmt = stmt.where(
             IncomingMailDocument.received_at
@@ -277,6 +342,7 @@ async def dismiss_mail_document(
             IncomingMailDocument.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if doc is None:
         raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
@@ -309,6 +375,7 @@ async def reopen_mail_document(
             IncomingMailDocument.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if doc is None:
         raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
@@ -329,6 +396,7 @@ async def reopen_mail_document(
         doc.dismissed_at = None
         doc.spam_expires_at = None
         if was_spam:
+            _populate_hints_from_metadata(company=company, doc=doc)
             await annotate_duplicate_on_doc(db, company=company, doc=doc)
         await db.flush()
     return doc
@@ -363,328 +431,268 @@ async def book_mail_document(
     extra_mail_ids: Sequence[int] = (),
     created_by_user_id: int | None = None,
     created_via_agent_key_id: int | None = None,
+    uploaded_keys: list[str] | None = None,
 ) -> tuple[IncomingMailDocument, Transaction]:
     """Book a received email attachment (plus optional extra inbox docs) into the ledger."""
     if paid_privately and as_supplier_invoice:
         raise MailDocumentInvalidError(
             "et bilag kan ikke føres både som ubetalt leverandørfaktura og som privat utlegg"
         )
-    # Lock primary and any extra inbox documents together in ascending ID order
-    # so concurrent bookings with swapped (mail_id, extra_mail_ids) cannot deadlock.
     extra_unique_ids = list(dict.fromkeys(eid for eid in extra_mail_ids if eid != mail_id))
     if len(extra_unique_ids) > MAX_DIRECT_UPLOAD_FILES:
         raise MailDocumentInvalidError(
             f"du kan koble høyst {MAX_DIRECT_UPLOAD_FILES} dokumenter fra Innboks samtidig"
         )
     lock_ids = sorted({mail_id, *extra_unique_ids})
-    locked_docs = list(
-        await db.scalars(
-            select(IncomingMailDocument)
-            .where(
-                IncomingMailDocument.company_id == company.id,
-                IncomingMailDocument.id.in_(lock_ids),
+
+    # Phase 1: read-only preflight + lock-free R2 load & pre-upload.
+    pre_meta = await preflight_extra_mail_documents(
+        db, company=company, mail_ids=[mail_id, *extra_unique_ids], allow_limit_plus_one=True
+    )
+    await release_db_before_io(db)
+    prepared_by_id = await prepare_extra_mail_blobs(storage, meta=pre_meta)
+    saved_keys = [item.storage_key for item in prepared_by_id.values()]
+
+    try:
+        # Phase 2: lock primary and extra inbox docs in ascending ID order so
+        # concurrent bookings with swapped (mail_id, extra_mail_ids) cannot deadlock.
+        locked_docs = list(
+            await db.scalars(
+                select(IncomingMailDocument)
+                .where(
+                    IncomingMailDocument.company_id == company.id,
+                    IncomingMailDocument.id.in_(lock_ids),
+                )
+                .order_by(IncomingMailDocument.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            .order_by(IncomingMailDocument.id.asc())
-            .with_for_update()
         )
-    )
-    doc = next((row for row in locked_docs if row.id == mail_id), None)
-    if doc is None:
-        raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
-    if doc.status is MailDocumentStatus.BOKFORT:
-        if not await voucher_state.is_voucher_reversed(
-            db, company_id=company.id, voucher_id=doc.voucher_id
-        ):
-            raise MailDocumentAlreadyBookedError("e-postfakturaen er allerede bokført")
-        doc.voucher_id = None
-        doc.booked_at = None
-    if doc.status is MailDocumentStatus.SPAM:
-        raise MailDocumentInSpamError(
-            "e-posten ligger i søppelpost. Flytt den til Mottatt før du bokfører den"
-        )
-    if doc.status is MailDocumentStatus.AVVIST:
-        raise MailDocumentDismissedError(
-            "e-postfakturaen er avvist. Åpne den på nytt før du bokfører den"
-        )
+        locked_by_id = {row.id: row for row in locked_docs}
+        doc = locked_by_id.get(mail_id)
+        if doc is None:
+            raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
+        await _verify_bookable_mail_doc(db, company=company, doc=doc, is_extra=False)
+        locked_extras: list[IncomingMailDocument] = []
+        for eid in extra_unique_ids:
+            extra = locked_by_id.get(eid)
+            if extra is None:
+                raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
+            await _verify_bookable_mail_doc(db, company=company, doc=extra, is_extra=True)
+            locked_extras.append(extra)
 
-    # Lock and pre-load all blobs BEFORE posting so a missing/invalid extra
-    # inbox document never leaves an irreversible voucher with partial files.
-    primary_bytes = await storage.load(doc.storage_key)
-    extra_loaded = await lock_and_load_extra_mail_documents(
-        db,
-        storage,
-        company=company,
-        mail_ids=extra_mail_ids,
-        exclude_id=doc.id,
-    )
+        fallback_text = email_parser._clean_single_line(
+            doc.subject or doc.filename or doc.sender_email or "", limit=255
+        ) or (f"Bilag #{doc.id}")
+        cleaned_desc = email_parser._clean_single_line(description, limit=255)
+        text = cleaned_desc or fallback_text
 
-    fallback_text = doc.subject or doc.filename or doc.sender_email
-    text = (description or fallback_text).strip()[:255]
-
-    if paid_privately:
-        voucher = await mottak_private_outlay.record_private_outlay(
-            db,
-            company=company,
-            occurred_on=occurred_on,
-            description=text,
-            gross_amount=gross_amount,
-            type_code=type_code,
-            account_number=account_number,
-            tax_code=tax_code,
-            lines=lines,
-            party_id=party_id,
-            dimension_value_ids=dimension_value_ids,
-            is_credit_note=is_credit_note,
-            paid_by_role=paid_by_role,
-            paid_by_name=paid_by_name,
-            created_by_user_id=created_by_user_id,
-        )
-    elif lines is not None and len(lines) > 0:
-        if as_supplier_invoice:
-            if party_id is None:
-                raise MailDocumentInvalidError(
-                    "velg en leverandør for å bokføre som ubetalt leverandørfaktura"
-                )
-            cleaned_number = (invoice_number or "").strip()
-            if not cleaned_number:
-                raise MailDocumentInvalidError(
-                    "oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura"
-                )
-            resolved_due_date = due_date or occurred_on
-            supplier_invoice = await leverandor_service.register_supplier_invoice(
+        if paid_privately:
+            voucher = await mottak_private_outlay.record_private_outlay(
                 db,
                 company=company,
+                occurred_on=occurred_on,
+                description=text,
+                gross_amount=gross_amount,
+                type_code=type_code,
+                account_number=account_number,
+                tax_code=tax_code,
+                lines=lines,
                 party_id=party_id,
-                invoice_number=cleaned_number,
-                invoice_date=occurred_on,
-                due_date=resolved_due_date,
-                lines=[
-                    SupplierInvoiceLineInput(
+                dimension_value_ids=dimension_value_ids,
+                is_credit_note=is_credit_note,
+                paid_by_role=paid_by_role,
+                paid_by_name=paid_by_name,
+                created_by_user_id=created_by_user_id,
+            )
+        elif lines is not None and len(lines) > 0:
+            await mottak_account_booking.ensure_line_accounts_seeded(
+                db,
+                company=company,
+                account_numbers=[part.account_number for part in lines],
+            )
+            if as_supplier_invoice:
+                if party_id is None:
+                    raise MailDocumentInvalidError(
+                        "velg en leverandør for å bokføre som ubetalt leverandørfaktura"
+                    )
+                cleaned_number = email_parser._clean_single_line(invoice_number, limit=128)
+                if not cleaned_number:
+                    raise MailDocumentInvalidError(
+                        "oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura"
+                    )
+                cleaned_payment_ref = (
+                    email_parser._clean_single_line(payment_reference, limit=64) or None
+                )
+                resolved_due_date = due_date or occurred_on
+                supplier_invoice = await leverandor_service.register_supplier_invoice(
+                    db,
+                    company=company,
+                    party_id=party_id,
+                    invoice_number=cleaned_number,
+                    invoice_date=occurred_on,
+                    due_date=resolved_due_date,
+                    lines=[
+                        SupplierInvoiceLineInput(
+                            type_code=part.type_code,
+                            gross_amount=part.gross_amount,
+                            tax_code=part.tax_code,
+                            account_number=part.account_number,
+                            description=(
+                                email_parser._clean_single_line(part.description, limit=255) or text
+                            ),
+                            dimension_value_ids=tuple(part.dimension_value_ids),
+                        )
+                        for part in lines
+                    ],
+                    description=text,
+                    payment_reference=cleaned_payment_ref,
+                    supplier_bank_account=supplier_bank_account,
+                    currency="NOK",
+                    is_credit_note=is_credit_note,
+                    allow_duplicate=allow_duplicate,
+                    created_by_user_id=created_by_user_id,
+                )
+                voucher = supplier_invoice.transaction
+            else:
+                sanitised_parts = [
+                    CompositePart(
                         type_code=part.type_code,
                         gross_amount=part.gross_amount,
                         tax_code=part.tax_code,
                         account_number=part.account_number,
-                        description=part.description or text,
-                        dimension_value_ids=tuple(part.dimension_value_ids),
+                        description=(
+                            email_parser._clean_single_line(part.description, limit=255) or text
+                        ),
+                        dimension_value_ids=part.dimension_value_ids,
+                        party_pk=part.party_pk,
                     )
                     for part in lines
-                ],
-                description=text,
-                payment_reference=payment_reference,
-                supplier_bank_account=supplier_bank_account,
-                currency="NOK",
-                is_credit_note=is_credit_note,
-                allow_duplicate=allow_duplicate,
-                created_by_user_id=created_by_user_id,
-            )
-            voucher = supplier_invoice.transaction
+                ]
+                effective_parts = (
+                    mottak_account_booking.resolve_credit_note_composite_parts(sanitised_parts)
+                    if is_credit_note
+                    else sanitised_parts
+                )
+                voucher = await ledger_service.record_composite(
+                    db,
+                    company=company,
+                    occurred_on=occurred_on,
+                    description=text,
+                    parts=effective_parts,
+                    payment_method=payment_method,
+                    party_pk=party_id,
+                    created_by_user_id=created_by_user_id,
+                )
         else:
-            voucher = await ledger_service.record_composite(
+            if gross_amount is None:
+                raise MailDocumentInvalidError(
+                    "oppgi beløp (gross_amount) når du ikke sender linjer (lines)"
+                )
+            resolved = await mottak_account_booking.resolve_booking_target(
                 db,
                 company=company,
+                type_code=type_code,
+                account_number=account_number,
+                tax_code=tax_code,
                 occurred_on=occurred_on,
-                description=text,
-                parts=lines,
-                payment_method=payment_method,
-                party_pk=party_id,
-                created_by_user_id=created_by_user_id,
+                as_supplier_invoice=as_supplier_invoice,
+                is_credit_note=is_credit_note,
+                forbid_income=False,
             )
-    else:
-        if gross_amount is None:
-            raise MailDocumentInvalidError(
-                "oppgi beløp (gross_amount) når du ikke sender linjer (lines)"
-            )
-        resolved = await mottak_account_booking.resolve_booking_target(
-            db,
-            company=company,
-            type_code=type_code,
-            account_number=account_number,
-            tax_code=tax_code,
-            occurred_on=occurred_on,
-            as_supplier_invoice=as_supplier_invoice,
-            is_credit_note=is_credit_note,
-            forbid_income=False,
-        )
 
-        if as_supplier_invoice:
-            if party_id is None:
-                raise MailDocumentInvalidError(
-                    "velg en leverandør for å bokføre som ubetalt leverandørfaktura"
-                )
-            cleaned_number = (invoice_number or "").strip()
-            if not cleaned_number:
-                raise MailDocumentInvalidError(
-                    "oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura"
-                )
-            resolved_due_date = due_date or occurred_on
-            supplier_invoice = await leverandor_service.register_supplier_invoice(
-                db,
-                company=company,
-                party_id=party_id,
-                invoice_number=cleaned_number,
-                invoice_date=occurred_on,
-                due_date=resolved_due_date,
-                lines=[
-                    SupplierInvoiceLineInput(
-                        type_code=resolved.type_code,
-                        gross_amount=gross_amount,
-                        tax_code=resolved.tax_code,
-                        account_number=resolved.account_number,
-                        description=text,
-                        dimension_value_ids=tuple(dimension_value_ids),
+            if as_supplier_invoice:
+                if party_id is None:
+                    raise MailDocumentInvalidError(
+                        "velg en leverandør for å bokføre som ubetalt leverandørfaktura"
                     )
-                ],
-                description=text,
-                payment_reference=payment_reference,
-                supplier_bank_account=supplier_bank_account,
-                currency="NOK",
-                is_credit_note=is_credit_note,
-                allow_duplicate=allow_duplicate,
-                created_by_user_id=created_by_user_id,
-            )
-            voucher = supplier_invoice.transaction
-        else:
-            voucher = await ledger_service.record_cash_flow(
-                db,
-                company=company,
-                type_code=resolved.type_code,
-                occurred_on=occurred_on,
-                gross_amount=gross_amount,
-                description=text,
-                tax_code=resolved.tax_code,
-                payment_method=payment_method,
-                party_pk=party_id,
-                created_by_user_id=created_by_user_id,
-                account_number=resolved.account_number,
-                dimension_value_ids=dimension_value_ids,
-            )
-    if created_via_agent_key_id is not None:
-        voucher.created_via_agent_key_id = created_via_agent_key_id
-
-    await bilag_service.attach_document(
-        db,
-        storage,
-        company=company,
-        transaction=voucher,
-        content=primary_bytes,
-        filename=doc.filename,
-        uploaded_by_user_id=created_by_user_id,
-    )
-
-    now = utc_now()
-    doc.status = MailDocumentStatus.BOKFORT
-    doc.voucher_id = voucher.id
-    doc.booked_at = now
-    await attach_loaded_mail_documents(
-        db,
-        storage,
-        company=company,
-        voucher=voucher,
-        loaded_docs=extra_loaded,
-        uploaded_by_user_id=created_by_user_id,
-        booked_at=now,
-    )
-    await db.flush()
-    return doc, voucher
-
-
-async def lock_and_load_extra_mail_documents(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    mail_ids: Sequence[int],
-    exclude_id: int | None = None,
-) -> list[tuple[IncomingMailDocument, bytes]]:
-    """Lock and load unhandled (``ny``) inbox docs in ``company`` prior to booking/attaching.
-
-    Validates company ownership and status for every requested ID in deterministic
-    order to avoid lock-order deadlocks and ensures every blob is readable before
-    any ledger write or archive commit runs.
-    """
-    unique_ids: list[int] = []
-    seen: set[int] = set()
-    for raw_id in mail_ids:
-        if exclude_id is not None and raw_id == exclude_id:
-            continue
-        if raw_id not in seen:
-            seen.add(raw_id)
-            unique_ids.append(raw_id)
-    if not unique_ids:
-        return []
-    if len(unique_ids) > MAX_DIRECT_UPLOAD_FILES:
-        raise MailDocumentInvalidError(
-            f"du kan koble høyst {MAX_DIRECT_UPLOAD_FILES} dokumenter fra Innboks samtidig"
-        )
-
-    rows = list(
-        await db.scalars(
-            select(IncomingMailDocument)
-            .where(
-                IncomingMailDocument.company_id == company.id,
-                IncomingMailDocument.id.in_(sorted(unique_ids)),
-            )
-            .order_by(IncomingMailDocument.id)
-            .with_for_update()
-        )
-    )
-    by_id = {row.id: row for row in rows}
-    loaded: list[tuple[IncomingMailDocument, bytes]] = []
-    for target_id in unique_ids:
-        extra = by_id.get(target_id)
-        if extra is None:
-            raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
-        if extra.status is MailDocumentStatus.BOKFORT:
-            if not await voucher_state.is_voucher_reversed(
-                db, company_id=company.id, voucher_id=extra.voucher_id
-            ):
-                raise MailDocumentAlreadyBookedError(
-                    f"dokumentet «{extra.filename}» i Innboks er allerede bokført"
+                cleaned_number = email_parser._clean_single_line(invoice_number, limit=128)
+                if not cleaned_number:
+                    raise MailDocumentInvalidError(
+                        "oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura"
+                    )
+                cleaned_payment_ref = (
+                    email_parser._clean_single_line(payment_reference, limit=64) or None
                 )
-            extra.voucher_id = None
-            extra.booked_at = None
-        if extra.status is MailDocumentStatus.SPAM:
-            raise MailDocumentInSpamError(
-                f"dokumentet «{extra.filename}» ligger i søppelpost. "
-                "Flytt det til Innboks før du kobler det til et bilag"
-            )
-        if extra.status is MailDocumentStatus.AVVIST:
-            raise MailDocumentDismissedError(
-                f"dokumentet «{extra.filename}» er avvist. Åpne det på nytt før du kobler det"
-            )
-        content = await storage.load(extra.storage_key)
-        loaded.append((extra, content))
-    return loaded
+                resolved_due_date = due_date or occurred_on
+                supplier_invoice = await leverandor_service.register_supplier_invoice(
+                    db,
+                    company=company,
+                    party_id=party_id,
+                    invoice_number=cleaned_number,
+                    invoice_date=occurred_on,
+                    due_date=resolved_due_date,
+                    lines=[
+                        SupplierInvoiceLineInput(
+                            type_code=resolved.type_code,
+                            gross_amount=gross_amount,
+                            tax_code=resolved.tax_code,
+                            account_number=resolved.account_number,
+                            description=text,
+                            dimension_value_ids=tuple(dimension_value_ids),
+                        )
+                    ],
+                    description=text,
+                    payment_reference=cleaned_payment_ref,
+                    supplier_bank_account=supplier_bank_account,
+                    currency="NOK",
+                    is_credit_note=is_credit_note,
+                    allow_duplicate=allow_duplicate,
+                    created_by_user_id=created_by_user_id,
+                )
+                voucher = supplier_invoice.transaction
+            else:
+                booking_type_code = (
+                    mottak_account_booking.resolve_credit_note_cashflow_type(resolved.type_code)
+                    if is_credit_note
+                    else resolved.type_code
+                )
+                voucher = await ledger_service.record_cash_flow(
+                    db,
+                    company=company,
+                    type_code=booking_type_code,
+                    occurred_on=occurred_on,
+                    gross_amount=gross_amount,
+                    description=text,
+                    tax_code=resolved.tax_code,
+                    payment_method=payment_method,
+                    party_pk=party_id,
+                    created_by_user_id=created_by_user_id,
+                    account_number=resolved.account_number,
+                    dimension_value_ids=dimension_value_ids,
+                )
+        if created_via_agent_key_id is not None:
+            voucher.created_via_agent_key_id = created_via_agent_key_id
 
-
-async def attach_loaded_mail_documents(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    voucher: Transaction,
-    loaded_docs: Sequence[tuple[IncomingMailDocument, bytes]],
-    uploaded_by_user_id: int | None,
-    booked_at: datetime | None = None,
-) -> list[IncomingMailDocument]:
-    """Archive pre-loaded inbox documents onto ``voucher`` and mark each ``bokfort``."""
-    stamp = booked_at or utc_now()
-    attached: list[IncomingMailDocument] = []
-    for extra, raw_bytes in loaded_docs:
-        await bilag_service.attach_document(
+        await bilag_service.link_prepared_attachment(
             db,
-            storage,
             company=company,
             transaction=voucher,
-            content=raw_bytes,
-            filename=extra.filename,
-            uploaded_by_user_id=uploaded_by_user_id,
+            prepared=prepared_by_id[doc.id],
+            uploaded_by_user_id=created_by_user_id,
         )
-        extra.status = MailDocumentStatus.BOKFORT
-        extra.voucher_id = voucher.id
-        extra.booked_at = stamp
-        attached.append(extra)
-    return attached
+
+        now = utc_now()
+        doc.status = MailDocumentStatus.BOKFORT
+        doc.voucher_id = voucher.id
+        doc.booked_at = now
+        if locked_extras:
+            await link_prepared_mail_documents(
+                db,
+                company=company,
+                voucher=voucher,
+                locked_docs=locked_extras,
+                prepared_by_id=prepared_by_id,
+                uploaded_by_user_id=created_by_user_id,
+                booked_at=now,
+            )
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+        raise
+    if uploaded_keys is not None and saved_keys:
+        uploaded_keys.extend(saved_keys)
+    return doc, voucher
 
 
 async def attach_mail_documents_to_voucher(
@@ -695,30 +703,56 @@ async def attach_mail_documents_to_voucher(
     voucher_id: int,
     mail_ids: Sequence[int],
     uploaded_by_user_id: int | None = None,
+    uploaded_keys: list[str] | None = None,
 ) -> tuple[Transaction, list[IncomingMailDocument]]:
     """Attach 1 to 10 unhandled inbox documents onto an existing posted voucher.
 
-    Archives each file into the append-only bilag archive (bokføringsloven § 13)
-    and marks every linked inbox item ``bokfort`` pointing at ``voucher_id``.
+    Pre-loads and pre-uploads files OUTSIDE ``FOR UPDATE`` locks, then locks
+    every inbox document in ascending ID order, links the archived rows, and
+    rolls back before deleting orphan blobs on failure.
     """
     if not mail_ids:
         raise MailDocumentInvalidError("velg minst ett dokument fra Innboks å koble til bilaget")
     voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
-    loaded = await lock_and_load_extra_mail_documents(
-        db,
-        storage,
-        company=company,
-        mail_ids=mail_ids,
-    )
-    attached = await attach_loaded_mail_documents(
-        db,
-        storage,
-        company=company,
-        voucher=voucher,
-        loaded_docs=loaded,
-        uploaded_by_user_id=uploaded_by_user_id,
-    )
-    await db.flush()
+    if not voucher.is_posted:
+        raise VoucherNotFoundError("finner ikke bilaget")
+    if await voucher_state.is_transaction_reversed(db, company_id=company.id, voucher=voucher):
+        raise MailDocumentInvalidError("kan ikke koble dokumenter til et reversert bilag")
+    pre_meta = await preflight_extra_mail_documents(db, company=company, mail_ids=mail_ids)
+    await release_db_before_io(db)
+    prepared_by_id = await prepare_extra_mail_blobs(storage, meta=pre_meta)
+    saved_keys = [item.storage_key for item in prepared_by_id.values()]
+    try:
+        locked = await lock_extra_mail_documents(db, company=company, mail_ids=mail_ids)
+        # Lock the voucher's journal FOR SHARE (matching IncomingMailDocument -> Journal
+        # lock order) before re-verifying posted/reversal state so a concurrent reversal
+        # (which takes Journal FOR UPDATE) cannot interleave before commit.
+        locked_journal_id = await db.scalar(
+            select(Journal.id)
+            .where(Journal.id == voucher.journal_id, Journal.company_id == company.id)
+            .with_for_update(read=True)
+        )
+        if locked_journal_id is None:
+            raise VoucherNotFoundError("finner ikke bilaget")
+        voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
+        if not voucher.is_posted:
+            raise VoucherNotFoundError("finner ikke bilaget")
+        if await voucher_state.is_transaction_reversed(db, company_id=company.id, voucher=voucher):
+            raise MailDocumentInvalidError("kan ikke koble dokumenter til et reversert bilag")
+        attached = await link_prepared_mail_documents(
+            db,
+            company=company,
+            voucher=voucher,
+            locked_docs=locked,
+            prepared_by_id=prepared_by_id,
+            uploaded_by_user_id=uploaded_by_user_id,
+        )
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+        raise
+    if uploaded_keys is not None and saved_keys:
+        uploaded_keys.extend(saved_keys)
     return voucher, attached
 
 
@@ -770,35 +804,6 @@ async def count_unbooked_incoming(db: AsyncSession, *, company_id: int) -> Incom
     by_status: dict[MailDocumentStatus, int] = {
         status_val: int(cnt) for status_val, cnt in status_rows
     }
-    dup_count = int(
-        (
-            await db.scalar(
-                select(func.count()).where(
-                    IncomingMailDocument.company_id == company_id,
-                    IncomingMailDocument.status == MailDocumentStatus.NY,
-                    IncomingMailDocument.possible_duplicate_reason.is_not(None),
-                )
-            )
-        )
-        or 0
-    )
-    ehf_reopened_vids = await voucher_state.reversed_booked_peppol_vouchers(
-        db, company_id=company_id
-    )
-    ehf_reopened = 0
-    if ehf_reopened_vids:
-        ehf_reopened = int(
-            (
-                await db.scalar(
-                    select(func.count()).where(
-                        PeppolIncomingDocument.company_id == company_id,
-                        PeppolIncomingDocument.status == IncomingStatus.BOKFORT,
-                        PeppolIncomingDocument.voucher_id.in_(ehf_reopened_vids),
-                    )
-                )
-            )
-            or 0
-        )
     mail_reopened_vids = await voucher_state.reversed_booked_mail_vouchers(
         db, company_id=company_id
     )
@@ -811,6 +816,35 @@ async def count_unbooked_incoming(db: AsyncSession, *, company_id: int) -> Incom
                         IncomingMailDocument.company_id == company_id,
                         IncomingMailDocument.status == MailDocumentStatus.BOKFORT,
                         IncomingMailDocument.voucher_id.in_(mail_reopened_vids),
+                    )
+                )
+            )
+            or 0
+        )
+    dup_stmt = voucher_state.apply_status_filter(
+        select(func.count()).where(
+            IncomingMailDocument.company_id == company_id,
+            IncomingMailDocument.possible_duplicate_reason.is_not(None),
+        ),
+        IncomingMailDocument,
+        status=MailDocumentStatus.NY,
+        ny_status=MailDocumentStatus.NY,
+        bokfort_status=MailDocumentStatus.BOKFORT,
+        reopened_vids=mail_reopened_vids,
+    )
+    dup_count = int((await db.scalar(dup_stmt)) or 0)
+    ehf_reopened_vids = await voucher_state.reversed_booked_peppol_vouchers(
+        db, company_id=company_id
+    )
+    ehf_reopened = 0
+    if ehf_reopened_vids:
+        ehf_reopened = int(
+            (
+                await db.scalar(
+                    select(func.count()).where(
+                        PeppolIncomingDocument.company_id == company_id,
+                        PeppolIncomingDocument.status == IncomingStatus.BOKFORT,
+                        PeppolIncomingDocument.voucher_id.in_(ehf_reopened_vids),
                     )
                 )
             )

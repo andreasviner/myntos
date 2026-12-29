@@ -71,6 +71,7 @@ function parseIsoUtc(iso: string): Date | null {
   const y = Number(m[1]);
   const mo = Number(m[2]);
   const d = Number(m[3]);
+  if (y < 1583) return null;
   const dt = new Date(Date.UTC(y, mo - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) {
     return null;
@@ -90,22 +91,22 @@ export function isNorwegianBusinessDay(iso: string): boolean {
 export function previousNorwegianBusinessDay(iso: string): string {
   let dt = parseIsoUtc(iso);
   if (!dt) return '';
-  let current = toIsoUtc(dt);
-  while (!isNorwegianBusinessDay(current)) {
+  for (let steps = 0; steps < 30; steps += 1) {
+    const current = toIsoUtc(dt);
+    if (isNorwegianBusinessDay(current)) return current;
     dt = addDaysUtc(dt, -1);
-    current = toIsoUtc(dt);
   }
-  return current;
+  return '';
 }
 
 /** Return `iso` if it is a Norwegian business day, else the next one. */
 export function nextNorwegianBusinessDay(iso: string): string {
   let dt = parseIsoUtc(iso);
   if (!dt) return '';
-  let current = toIsoUtc(dt);
-  while (!isNorwegianBusinessDay(current)) {
+  for (let steps = 0; steps < 30; steps += 1) {
+    const current = toIsoUtc(dt);
+    if (isNorwegianBusinessDay(current)) return current;
     dt = addDaysUtc(dt, 1);
-    current = toIsoUtc(dt);
   }
-  return current;
+  return '';
 }

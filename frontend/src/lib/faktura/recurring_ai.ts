@@ -19,6 +19,7 @@ import { t } from '../i18n';
 import { mountInlineThinking, type LiveThinkingController } from '../kithinking';
 import { normalizePdfStyle } from '../pdfstyle';
 import { value } from './dom';
+import { decimalSign } from './labels';
 import {
   clearAllRecurringVisualMarks,
   clearFieldKi,
@@ -26,7 +27,6 @@ import {
   formFieldInput,
   markFieldKi,
   paintRecurringMissingMarkers,
-  summarizePartMissingBadge,
   type EvaluatedMissingItem,
   type RecurringMissingSnapshot,
 } from './recurring_ai_markers';
@@ -52,13 +52,6 @@ import {
 import { clearRecurringPreview } from './recurring_preview';
 import type { FakturaContext } from './state';
 
-export {
-  evaluateRecurringMissingItems,
-  summarizePartMissingBadge,
-  type EvaluatedMissingItem,
-  type RecurringMissingSnapshot,
-};
-
 interface RecurringAiSessionState {
   active: boolean;
   bannerDismissed: boolean;
@@ -78,8 +71,24 @@ const aiState: RecurringAiSessionState = {
 };
 
 let applyingAiDraft = false;
+let recurringAiSeq = 0;
 
 export function clearRecurringAiState(ctx?: FakturaContext): void {
+  if (!applyingAiDraft) {
+    recurringAiSeq += 1;
+    activeRecurringThinking?.stop();
+    activeRecurringThinking = null;
+    if (recurringThinkingSlot !== null && recurringThinkingSlot.isConnected) {
+      recurringThinkingSlot.replaceChildren();
+      show(recurringThinkingSlot, false);
+    }
+    const fillBtn = document.querySelector<HTMLButtonElement>('#recurring-fill-btn');
+    if (fillBtn) {
+      fillBtn.disabled = false;
+      fillBtn.textContent = t('Fyll ut oppsettet', 'Fill in setup');
+    }
+    ctx?.widgets.ki.setAttachmentsDisabled('recurring-fyll', false);
+  }
   aiState.active = false;
   aiState.bannerDismissed = false;
   aiState.intervalUnconfirmed = false;
@@ -254,10 +263,10 @@ export function applyRecurringAiDraft(
     if (draft.order_reference) setFieldVal('order_reference', draft.order_reference);
     if (draft.project_reference) setFieldVal('project_reference', draft.project_reference);
 
-    if (draft.document_discount_percent && Number(draft.document_discount_percent) > 0) {
+    if (draft.document_discount_percent && decimalSign(draft.document_discount_percent) > 0) {
       setFieldVal('document_discount_mode', 'percent');
       setFieldVal('document_discount_value', formatDecimalInput(draft.document_discount_percent));
-    } else if (draft.document_discount_amount && Number(draft.document_discount_amount) > 0) {
+    } else if (draft.document_discount_amount && decimalSign(draft.document_discount_amount) > 0) {
       setFieldVal('document_discount_mode', 'amount');
       setFieldVal('document_discount_value', formatPriceInput(draft.document_discount_amount));
     }
@@ -339,12 +348,19 @@ export async function requestRecurringAiProposal(
   const fillText = document.querySelector<HTMLTextAreaElement>('#recurring-fill-text');
   const fillBtn = document.querySelector<HTMLButtonElement>('#recurring-fill-btn');
   const fillStatus = document.querySelector<HTMLElement>('#recurring-fill-status');
-  if (!fillText || !fillBtn || !fillStatus) return;
+  if (!fillText || !fillBtn || !fillStatus || fillBtn.disabled) return;
+  const ticket = ++recurringAiSeq;
+  const companyId = ctx.state.company.id;
 
   if (ctx.widgets.ki.isReadingFiles('recurring-fyll')) {
     fillBtn.disabled = true;
     fillBtn.textContent = t('Leser fil …', 'Reading file …');
     await ctx.widgets.ki.waitForPendingReads('recurring-fyll');
+    if (ticket !== recurringAiSeq || ctx.state.company.id !== companyId) {
+      fillBtn.disabled = false;
+      fillBtn.textContent = t('Fyll ut oppsettet', 'Fill in setup');
+      return;
+    }
   }
 
   const text = fillText.value.trim();
@@ -380,15 +396,23 @@ export async function requestRecurringAiProposal(
   activeRecurringThinking = thinking;
   try {
     const proposal = await draftRecurringFakturaStreaming(
-      ctx.state.company.id,
+      companyId,
       text,
       chosenLevel,
       {
-        onStatus: (st) => thinking.pushStatus(st),
-        onThinking: (piece) => thinking.appendThinking(piece),
+        onStatus: (st) => {
+          if (ticket === recurringAiSeq) thinking.pushStatus(st);
+        },
+        onThinking: (piece) => {
+          if (ticket === recurringAiSeq) thinking.appendThinking(piece);
+        },
       },
       attachments,
     );
+    if (ticket !== recurringAiSeq || ctx.state.company.id !== companyId) {
+      thinking.stop();
+      return;
+    }
     const done = thinking.finish();
     if (!done.hasThinking && done.steps.length === 0) {
       slot.replaceChildren();
@@ -402,6 +426,7 @@ export async function requestRecurringAiProposal(
     }
   } catch (error: unknown) {
     thinking.stop();
+    if (ticket !== recurringAiSeq || ctx.state.company.id !== companyId) return;
     slot.replaceChildren();
     show(slot, false);
     activeRecurringThinking = null;
@@ -415,9 +440,11 @@ export async function requestRecurringAiProposal(
           ),
     );
   } finally {
-    ctx.widgets.ki.setAttachmentsDisabled('recurring-fyll', false);
-    fillBtn.disabled = false;
-    fillBtn.textContent = t('Fyll ut oppsettet', 'Fill in setup');
+    if (ticket === recurringAiSeq) {
+      ctx.widgets.ki.setAttachmentsDisabled('recurring-fyll', false);
+      fillBtn.disabled = false;
+      fillBtn.textContent = t('Fyll ut oppsettet', 'Fill in setup');
+    }
   }
 }
 
@@ -440,8 +467,10 @@ export function bindRecurringAiEvents(ctx: FakturaContext): void {
   });
   fillText?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      void requestRecurringAiProposal(ctx);
+      if (fillBtn && !fillBtn.disabled) {
+        event.preventDefault();
+        void requestRecurringAiProposal(ctx);
+      }
     }
   });
   dismissBtn?.addEventListener('click', () => {

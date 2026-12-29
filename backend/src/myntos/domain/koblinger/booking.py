@@ -31,6 +31,7 @@ from myntos.core.clock import utc_now
 from myntos.domain.identity.models import User
 from myntos.domain.koblinger.canonical import (
     ALLOWED_COMMERCE_TAX_CODES,
+    MAX_COMMERCE_MONEY,
     ORE,
     ZERO,
     CanonicalSaleLine,
@@ -247,7 +248,7 @@ def _resolve_sale_line_tax_code(
                 f"Leverandøren foreslo mva-kode {suggested}, men selskapet er ikke "
                 "mva-registrert på oppgjørsdatoen. Bekreft riktig mva-kode før bokføring.",
             )
-        if vat_registered and suggested == NO_VAT_CODE and line.vat_rate_pct is not None:
+        if vat_registered and suggested == NO_VAT_CODE:
             if override_default:
                 return (override_default, False, None)
             return (
@@ -284,6 +285,13 @@ def _resolve_sale_line_tax_code(
                 True,
                 f"Standard mva-kode ({configured_default}) på tilkoblingen stemmer ikke med at "
                 "selskapet ikke er mva-registrert på oppgjørsdatoen.",
+            )
+        if vat_registered and configured_default == NO_VAT_CODE:
+            return (
+                None,
+                True,
+                "Standard mva-kode på tilkoblingen er 0, men selskapet er mva-registrert på "
+                "oppgjørsdatoen. Velg mva-kode 3, 31, 33, 5, 6 eller 52 før bokføring.",
             )
         return (configured_default, False, None)
 
@@ -335,6 +343,21 @@ async def _resolve_account(
     return resolved_num, desc
 
 
+def _reject_nul_overrides(overrides: BookingOverrides | None) -> None:
+    if overrides is None:
+        return
+    for val in (
+        overrides.default_tax_code,
+        overrides.income_account,
+        overrides.payout_account,
+        overrides.fee_account,
+        overrides.description,
+        *overrides.tax_code_overrides.values(),
+    ):
+        if val is not None and "\x00" in val:
+            raise InvalidConnectorConfigError("feltet inneholder ugyldige tegn")
+
+
 async def plan_canonical_voucher(
     db: AsyncSession,
     company: Company,
@@ -345,6 +368,7 @@ async def plan_canonical_voucher(
     for_booking: bool = False,
 ) -> tuple[CanonicalBookingPreview, dict[str, Account], dict[str, TaxCode]]:
     """Build a balanced double-entry preview (or booking plan) for a stored event."""
+    _reject_nul_overrides(overrides)
     canonical = deserialize_canonical_event(event_row.canonical_payload)
     description = (
         overrides.description.strip()[:255]
@@ -382,8 +406,8 @@ async def plan_canonical_voucher(
             config=config,
             overrides=overrides,
         )
-        if code:
-            wanted_tax_codes.add(code)
+        if code and code.strip() in ALLOWED_COMMERCE_TAX_CODES:
+            wanted_tax_codes.add(code.strip())
         sale_resolutions.append((idx, line, code, line_needs_review, reason))
 
     tax_codes = await load_tax_codes_by_code(db, company, wanted_tax_codes)
@@ -674,6 +698,17 @@ async def plan_canonical_voucher(
     # 4. Check double-entry balance and tiny rounding differences (<= 0.50 kr).
     total_debit = sum((ln.debit for ln in planned), start=ZERO).quantize(ORE)
     total_credit = sum((ln.credit for ln in planned), start=ZERO).quantize(ORE)
+    if (
+        not total_debit.is_finite()
+        or abs(total_debit) > MAX_COMMERCE_MONEY
+        or not total_credit.is_finite()
+        or abs(total_credit) > MAX_COMMERCE_MONEY
+    ):
+        if for_booking:
+            raise InvalidConnectorConfigError(
+                "hendelsen har beløp eller antall utenfor tillatt område"
+            )
+        blocking.append("hendelsen har beløp eller antall utenfor tillatt område")
     diff = (total_debit - total_credit).quantize(ORE)
 
     if not blocking and diff != ZERO:
@@ -809,7 +844,7 @@ async def book_commerce_event(
         raise ConnectorEventNotFoundError("finner ikke oppgjøret")
     event_row = locked
 
-    if event_row.status == "booked":
+    if event_row.status == "booked" or event_row.booked_voucher_id is not None:
         if event_row.booked_voucher_id is None:
             voucher_no = event_row.booked_voucher_no or ""
             raise ConnectorEventAlreadyBookedError(
@@ -820,6 +855,7 @@ async def book_commerce_event(
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
                 Transaction.reverses_transaction_pk == event_row.booked_voucher_id,
             )
             .limit(1)

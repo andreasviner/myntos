@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    send_bounded_request,
+)
 
 from ._common import (
     MvaRegisterStatus,
     SkatteetatenMvaLookupError,
     _clean_text,
+    _first_present,
     _normalize_category,
     _normalize_period_type,
     _parse_date,
@@ -20,9 +26,12 @@ from ._common import (
     _parse_json_decimal,
     _pkg_client,
     _validate_orgnr,
+    _verify_response_orgnr,
     logger,
     register_base_url,
 )
+
+_MAX_REGISTER_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 def parse_register_response(orgnr: str, payload: Any) -> MvaRegisterStatus:
@@ -34,6 +43,17 @@ def parse_register_response(orgnr: str, payload: Any) -> MvaRegisterStatus:
 
     subject = payload.get("avgiftssubjekt")
     root = subject if isinstance(subject, dict) else payload
+
+    raw_resp_orgnr = _first_present(
+        root.get("organisasjonsnummer"),
+        root.get("orgnr"),
+        payload.get("organisasjonsnummer"),
+        payload.get("orgnr"),
+    )
+    if raw_resp_orgnr is None:
+        ident = _first_present(root.get("norskIdentifikator"), payload.get("norskIdentifikator"))
+        raw_resp_orgnr = ident.get("organisasjonsnummer") if isinstance(ident, dict) else ident
+    _verify_response_orgnr(raw_resp_orgnr, expected_orgnr=orgnr, label="MVA-register API")
 
     raw_reg = root.get("registrertIMvaregisteret")
     if raw_reg is None:
@@ -118,11 +138,19 @@ def parse_register_response(orgnr: str, payload: Any) -> MvaRegisterStatus:
                 dereg_date = _parse_date(entry.get("tom") or entry.get("slettedato"))
 
     raw_status = (_clean_text(root.get("registreringsstatus") or root.get("status")) or "").lower()
+    compact_status = re.sub(r"[\s_-]+", "", raw_status)
     if isinstance(raw_reg, bool):
         registered = raw_reg
-    elif raw_status in ("registrert", "aktiv", "active"):
+    elif compact_status in ("registrert", "aktiv", "active"):
         registered = True
-    elif raw_status in ("slettet", "avregistrert", "ikke_registrert"):
+    elif compact_status in (
+        "slettet",
+        "avregistrert",
+        "ikkeregistrert",
+        "notregistered",
+        "inaktiv",
+        "inactive",
+    ):
         registered = False
     else:
         registered = reg_date is not None and dereg_date is None
@@ -167,7 +195,22 @@ async def fetch_mva_register_status(
     }
     try:
         async with _pkg_client() as client:
-            response = await client.get(url, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                headers=headers,
+                max_bytes=_MAX_REGISTER_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Skatteetaten MVA-register API response exceeded %d bytes",
+            err.max_bytes,
+        )
+        raise SkatteetatenMvaLookupError(
+            "Svaret fra Skatteetatens MVA-register API var for stort.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "Skatteetaten MVA-register API request failed: %s", type(err).__name__, exc_info=err
@@ -188,7 +231,7 @@ async def fetch_mva_register_status(
             period_type=None,
             fetched_at=utc_now(),
         )
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403):
             logger.warning("Skatteetaten MVA-register API answered HTTP %d", response.status_code)
         else:

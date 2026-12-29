@@ -90,7 +90,7 @@
   --sim-bubble-radius: 20px;
   --sim-composer-bg: #303030;
   --sim-composer-border: rgb(255 255 255 / 0.11);
-  --sim-composer-radius: 24px;
+  --sim-composer-radius: 12px;
   --sim-chip-bg: #212121;
   --sim-chip-border: rgb(255 255 255 / 0.14);
   --sim-chip-fg: #ececec;
@@ -124,7 +124,7 @@
   --sim-bubble-radius: 14px;
   --sim-composer-bg: #30302e;
   --sim-composer-border: rgb(255 245 235 / 0.13);
-  --sim-composer-radius: 16px;
+  --sim-composer-radius: 12px;
   --sim-chip-bg: #262624;
   --sim-chip-border: rgb(255 245 235 / 0.14);
   --sim-chip-fg: #f0eee6;
@@ -146,7 +146,7 @@
   --sim-bubble-radius: 20px 4px 20px 20px;
   --sim-composer-bg: #1e1f20;
   --sim-composer-border: #3c4043;
-  --sim-composer-radius: 28px;
+  --sim-composer-radius: 12px;
   --sim-chip-bg: rgb(138 180 248 / 0.13);
   --sim-chip-border: rgb(138 180 248 / 0.34);
   --sim-chip-fg: #c2d9ff;
@@ -467,7 +467,7 @@
 }
 
 [data-home-section='public'] .chat-sim-composer {
-  margin: 0.25rem 1.05rem 1.05rem;
+  margin: 0.25rem 1.25rem 1.25rem;
   padding: 0.7rem 0.88rem 0.62rem;
   background: var(--sim-composer-bg);
   border: 1px solid var(--sim-composer-border);
@@ -516,7 +516,6 @@
   padding: 0.2rem 0.62rem;
   border-radius: var(--radius-pill);
   background: var(--sim-chip-bg);
-  border: 1px solid var(--sim-chip-border);
   font-size: 0.77rem;
   font-weight: 600;
   color: var(--sim-chip-fg);
@@ -576,7 +575,7 @@
   }
 
   [data-home-section='public'] .chat-sim-composer {
-    margin: 0.15rem 0.85rem 0.85rem;
+    margin: 0.15rem 1rem 1rem;
     padding: 0.62rem 0.78rem 0.56rem;
   }
 }

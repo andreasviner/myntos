@@ -28,7 +28,7 @@ and post unrealized FX revaluation across all open foreign customer invoices
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to register invoices,
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to register invoices,
   record payments, or post a revaluation voucher (a «Leser» or «Revisor» can
   still view invoices and preview the year-end FX revaluation without posting).
 - Check that the supplier exists under «Leverandør» (or add them inline with

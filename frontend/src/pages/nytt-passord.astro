@@ -72,7 +72,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import { ApiError, getProviders, resetPassword } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
-  import { forgetFragment, tokenFromFragment } from '../lib/links';
+  import { forgetFragment, showDeadTokenLink, tokenFromFragment } from '../lib/links';
   import { clearClientSessionState } from '../lib/session';
 
   const status = el<HTMLParagraphElement>('#status');
@@ -82,19 +82,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // Lenken blir stående i adresselinjen til den er brukt eller avvist: en
   // omlasting midt i skrivingen skal ikke koste en ny e-post.
-  const token = tokenFromFragment(window.location.hash);
+  let token: string | null = tokenFromFragment(window.location.hash);
 
-  function dead(): void {
-    forgetFragment();
-    el('#head-title').textContent = 'Lenken virker ikke lenger';
-    show(el('#head-lead'), false);
-    show(el('#head-mascot'), false);
-    show(form, false);
-    setStatus(status, '');
-    show(el('#dead'), true);
-  }
-
-  if (token === null) dead();
+  if (token === null) showDeadTokenLink(form, status);
 
   // Minstelengden kommer fra backend, som håndhever den, slik som på /registrer/.
   void getProviders()
@@ -108,13 +98,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (token === null) return;
+    if (token === null || submit.disabled) return;
     const password = String(new FormData(form).get('password') ?? '');
 
     submit.disabled = true;
     setStatus(status, '');
     void resetPassword(token, password)
       .then(() => {
+        token = null;
+        form.reset();
         forgetFragment();
         clearClientSessionState();
         el('#head-title').textContent = 'Passordet er byttet';
@@ -125,7 +117,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       })
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.code === 'invalid_email_token') {
-          dead();
+          token = null;
+          form.reset();
+          showDeadTokenLink(form, status);
           return;
         }
         // Et for kort passord bruker ikke opp lenken, så man kan prøve igjen.
@@ -135,5 +129,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
         submit.disabled = false;
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    form.reset();
   });
 </script>

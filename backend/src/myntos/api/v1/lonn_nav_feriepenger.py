@@ -10,7 +10,6 @@ from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
-    KEY_PREVIEW,
     KEY_READ,
     CurrentCompany,
     CurrentUser,
@@ -365,7 +364,7 @@ async def reverse_nav_refund(
 @router.post(
     "/companies/{company_id}/lonn/feriepenger-justering/forhandsvis",
     summary="Preview year-to-date feriepenger accrual adjustment",
-    openapi_extra=KEY_PREVIEW,
+    openapi_extra=KEY_READ,
 )
 async def preview_feriepenger_adjustment(
     payload: FeriepengerAdjustmentPreviewRequest,

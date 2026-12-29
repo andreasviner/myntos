@@ -1,6 +1,6 @@
 ---
 title: Lock and unlock a month (periodelås)
-description: How an administrator or owner in Myntos locks individual accounting months or every month up to a cutoff month («Periodelås og hendelseslogg»), and unlocks a locked month with a mandatory written reason. Use when someone wants to freeze closed months after MVA filing or bank reconciliation, or gets an error that a period is locked.
+description: How a regnskapsfører, administrator or owner in Myntos locks individual accounting months or every month up to a cutoff month («Periodelås og hendelseslogg»), and unlocks a locked month with a mandatory written reason. Use when someone wants to freeze closed months after MVA filing or bank reconciliation, or gets an error that a period is locked.
 pages: /perioder/
 skill: myntos-perioder
 ---
@@ -22,9 +22,10 @@ event log.
 
 ## Before they start
 
-- Anyone with access to the company can read which months are locked and view
-  the lock history.
-- Only an «Eier» or «Administrator» can lock or unlock months.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can read which months are locked
+  and view the lock history.
+- Only a «Regnskapsfører», «Administrator» or «Eier» can lock or unlock months.
 - If the whole financial year is already closed under «Årsavslutning», monthly
   locks cannot be changed until the year is reopened.
 
@@ -32,9 +33,8 @@ event log.
 
 ### Open Periodelås
 
-1. Click the company name in the top right corner and choose «Periodelås og
-   hendelseslogg», or click «Periodelås og hendelseslogg» in the note at the
-   bottom of «Oversikt», or open `https://myntos.no/perioder/`.
+1. Open «Mer» in the top menu → «Periodelås og hendelseslogg»
+   (`https://myntos.no/perioder/`).
 2. If the company has more than one financial year, pick the year in
    «Regnskapsår».
 
@@ -67,7 +67,7 @@ event log.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang her. Bare eier eller administrator kan låse eller låse opp måneder.» | Their role is «Medlem» or «Leser» | Ask an «Eier» or «Administrator» to lock or unlock the period |
+| «Du har lesetilgang her. Bare eier, administrator eller regnskapsfører kan låse eller låse opp måneder.» | Their role is «Medlem», «Leser» or «Revisor» | Ask a «Regnskapsfører», «Administrator» or «Eier» to lock or unlock the period |
 | «Dette regnskapsåret er avsluttet under Årsavslutning.» | The whole financial year is closed | Reopen the year under «Årsavslutning» if an adjustment really belongs in that year |
 | «perioden YYYY-MM er låst» when posting or reversing a voucher | That calendar month is currently locked | Unlock the month with a reason on `/perioder/`, post the entry or reversal, then lock the month again |
 | «Skriv en begrunnelse før du låser opp perioden.» | The reason box was left blank | Write a real explanation for the audit log and click «Bekreft opplåsing» |

@@ -12,11 +12,15 @@ import {
   approvalStateLabel,
   consequence,
   isFinal,
+  outcomeBanner,
   outcomeText,
+  pageFor,
+  type OutcomeBanner,
 } from './approvals';
-import { isEnglish } from './i18n';
+import { isEnglish, t } from './i18n';
 
 const PAGE_LABELS_EN: Readonly<Record<string, string>> = {
+  'Mva-registrering': 'VAT registration',
   'Mva-justeringer': 'VAT adjustments',
   Skattemelding: 'Tax return',
   Aksjonærregisteroppgave: 'Shareholder register return',
@@ -130,4 +134,97 @@ export function localizedOutcomeText(approval: Approval): string {
     return 'It was started, but we do not know whether it finished. Check the books before asking again.';
   }
   return localizedStateLabel(approval.status);
+}
+
+/** Localized version of `outcomeBanner` for `/godkjenning/`. */
+export function localizedOutcomeBanner(
+  done: Approval,
+  options: { enabledPsd2Future?: boolean; enabledMottakMailFuture?: boolean } = {},
+): OutcomeBanner {
+  const banner = outcomeBanner(done, options);
+  const baseMessage = localizedOutcomeText(done);
+  const enabledPsd2 = options.enabledPsd2Future === true && done.status === 'done';
+  const enabledMottakMail = options.enabledMottakMailFuture === true && done.status === 'done';
+  let message = baseMessage;
+  if (enabledPsd2) {
+    message = t(
+      banner.message,
+      `${baseMessage} Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.`,
+    );
+  } else if (enabledMottakMail) {
+    message = t(
+      banner.message,
+      `${baseMessage} Direct Inbox email read access is now enabled for this key until you turn it off under Settings → Access.`,
+    );
+  }
+  let link = banner.link;
+  if (link !== null) {
+    if (enabledPsd2 || enabledMottakMail) {
+      link = { href: link.href, label: t('Administrer tilgang', 'Manage access') };
+    } else {
+      const page = pageFor(done.path);
+      if (page !== null) {
+        link = {
+          href: link.href,
+          label: t(`Se ${page.label}`, `View ${localizedPageLabel(page.label)}`),
+        };
+      }
+    }
+  }
+  return { tone: banner.tone, heading: localizedHeading(done), message, link };
+}
+
+/** Localized metadata subtitle shown beneath each pending approval heading. */
+export function localizedApprovalMeta(
+  approval: Pick<Approval, 'key_name' | 'is_own' | 'person_name' | 'created_at' | 'expires_at'>,
+  formatDate: (value: string) => string,
+): string {
+  return t(
+    `${approval.key_name} er ${approval.is_own ? 'din nøkkel' : `${approval.person_name} sin nøkkel`} · bedt om ${formatDate(approval.created_at)} · går ut ${formatDate(approval.expires_at)}`,
+    `${approval.key_name} is ${approval.is_own ? 'your key' : `${approval.person_name}'s key`} · requested ${formatDate(approval.created_at)} · expires ${formatDate(approval.expires_at)}`,
+  );
+}
+
+/** Localized outcome + optional decline reason for a row in the decided list. */
+export function localizedDecidedOutcome(approval: Approval): string {
+  const outcome =
+    approval.status === 'done' || approval.status === 'failed' || approval.status === 'running'
+      ? localizedOutcomeText(approval)
+      : localizedStateLabel(approval.status);
+  const reason =
+    approval.decision_note === null
+      ? ''
+      : t(` («${approval.decision_note}»)`, ` ("${approval.decision_note}")`);
+  return `${outcome}${reason}`;
+}
+
+/** Append unseen approvals matching the waiting/decided partition in place. */
+export function appendUniqueApprovals(
+  target: Approval[],
+  batch: readonly Approval[],
+  wantWaiting: boolean,
+): void {
+  const seen = new Set(target.map((item) => item.id));
+  for (const item of batch) {
+    if ((item.status === 'pending') === wantWaiting && !seen.has(item.id)) {
+      target.push(item);
+      seen.add(item.id);
+    }
+  }
+}
+
+/** Localized pagination hint for the pending or decided approval list. */
+export function localizedPagerInfo(kind: 'waiting' | 'decided', count: number): string {
+  if (kind === 'waiting') {
+    return t(
+      `Viser ${count} ventende forespørsler. Flere kan lastes inn.`,
+      `Showing ${count} pending requests. More can be loaded.`,
+    );
+  }
+  return count > 0
+    ? t(
+        `Viser ${count} avgjorte forespørsler. Flere kan lastes inn.`,
+        `Showing ${count} decided requests. More can be loaded.`,
+      )
+    : t('Flere historiske forespørsler kan lastes inn.', 'More historical requests can be loaded.');
 }

@@ -3,32 +3,96 @@
  * modular.
  */
 
-import type { TemporaryDifferencesReport } from './api';
-import { describeTemporaryDifference } from './anlegg';
-import { el, show } from './dom';
+import { parseOreBigInt } from './amount';
+import type {
+  FixedAssetAccountingEvent,
+  MonthlyDepreciationPreview,
+  TemporaryDifferencesReport,
+} from './api';
+import { describeTemporaryDifference, monthName } from './anlegg';
+import { createButton, el, show, tableCell as cell } from './dom';
 import { isoDate, kroner } from './format';
 
-function cell(text: string, numeric = false): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.textContent = text;
-  if (numeric) td.className = 'num';
-  return td;
-}
+export function renderMonthlyDepreciationSection(
+  preview: MonthlyDepreciationPreview,
+  options: {
+    mayWrite: boolean;
+    onReverseEvent: (ev: FixedAssetAccountingEvent, trigger: HTMLButtonElement) => void;
+  },
+): void {
+  el('#monthly-title').textContent = `Månedlig regnskapsmessig avskrivning (${monthName(preview.month)} ${preview.year})`;
+  const hasItems = preview.items.length > 0;
+  show(el('#monthly-empty'), !hasItems);
+  show(el('#monthly-table'), hasItems);
+  el('#monthly-rows').replaceChildren(
+    ...preview.items.map((item) => {
+      const tr = document.createElement('tr');
+      tr.append(
+        cell(item.description),
+        cell(`${item.expense_account_number} / ${item.account_number}`),
+        cell(String(item.remaining_months), true),
+        cell(kroner(item.carrying_value_before), true),
+        cell(kroner(item.amount), true),
+        cell(kroner(item.carrying_value_after), true),
+        cell(
+          item.already_posted
+            ? `Ført (bilag ${item.posted_voucher_no ?? ''})`
+            : 'Klar til føring',
+        ),
+      );
+      return tr;
+    }),
+  );
 
-function button(label: string, onClick: () => void): HTMLButtonElement {
-  const node = document.createElement('button');
-  node.type = 'button';
-  node.className = 'btn btn-ghost btn-small';
-  node.textContent = label;
-  node.addEventListener('click', onClick);
-  return node;
+  const toPostCount = preview.items.filter((i) => !i.already_posted).length;
+  const summaryParts: string[] = [];
+  if (toPostCount > 0) {
+    summaryParts.push(
+      `Klar til føring per ${isoDate(preview.voucher_date)}: ${kroner(preview.total_to_post)} (${toPostCount} driftsmidler).`,
+    );
+  }
+  if (parseOreBigInt(preview.total_already_posted) > 0n) {
+    summaryParts.push(`Allerede ført for måneden: ${kroner(preview.total_already_posted)}.`);
+  }
+  el('#monthly-summary').textContent = summaryParts.join(' ');
+
+  const postBtn = el<HTMLButtonElement>('#monthly-post');
+  show(el('#monthly-actions'), options.mayWrite && hasItems);
+  postBtn.disabled = toPostCount === 0;
+
+  el('#monthly-events').replaceChildren(
+    ...preview.events.map((ev) => {
+      const li = document.createElement('li');
+      const row = document.createElement('div');
+      row.className = 'history-row';
+      const statusText = ev.reversed
+        ? ` (reversert med bilag ${ev.reversal_voucher_no ?? ''})`
+        : '';
+      const text = document.createElement('span');
+      text.textContent =
+        `Bilag ${ev.voucher_no}, ${isoDate(ev.event_date)}: ${ev.asset_description}, ` +
+        `${kroner(ev.amount)}${statusText}`;
+      row.append(text);
+      if (!ev.reversed && options.mayWrite) {
+        const revBtn = createButton('Reverser', 'btn btn-ghost btn-small', () =>
+          options.onReverseEvent(ev, revBtn),
+        );
+        row.append(revBtn);
+      }
+      li.append(row);
+      return li;
+    }),
+  );
 }
 
 export function renderTemporaryDifferencesSection(
   report: TemporaryDifferencesReport,
   options: {
     mayWrite: boolean;
-    onReverseWritedown: (ev: TemporaryDifferencesReport['writedowns'][number]) => void;
+    onReverseWritedown: (
+      ev: TemporaryDifferencesReport['writedowns'][number],
+      trigger: HTMLButtonElement,
+    ) => void;
   },
 ): void {
   el('#diff-title').textContent = `Regnskapsmessige og skattemessige forskjeller ${report.year}`;
@@ -99,7 +163,10 @@ export function renderTemporaryDifferencesSection(
         `${kroner(ev.amount)}${reasonPart}${revPart}`;
       row.append(span);
       if (!ev.reversed && options.mayWrite) {
-        row.append(button('Reverser nedskrivning', () => options.onReverseWritedown(ev)));
+        const revBtn = createButton('Reverser nedskrivning', 'btn btn-ghost btn-small', () =>
+          options.onReverseWritedown(ev, revBtn),
+        );
+        row.append(revBtn);
       }
       li.append(row);
       return li;

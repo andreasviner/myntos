@@ -39,10 +39,7 @@ from sqlalchemy import select, update
 from myntos.api.deps import (
     KEY_APPROVAL_ATTACHMENTS_EXTENSION,
     KEY_ID_PORTEN_EXTENSION,
-    KEY_MOTTAK_MAIL_EXTENSION,
-    KEY_PSD2_EXTENSION,
     KEY_READ,
-    KEY_SEND_EXTENSION,
     CompanyContext,
     CurrentCaller,
     CurrentCompany,
@@ -50,8 +47,12 @@ from myntos.api.deps import (
     DbSession,
 )
 from myntos.api.files import file_response
+from myntos.api.v1._altinn_inflight import run_uninterruptible
 from myntos.api.v1.approvals_filing import (
     mva_filing_request as _mva_request,
+)
+from myntos.api.v1.approvals_filing import (
+    settle_filings as _settle_filings,
 )
 from myntos.api.v1.approvals_filing import (
     skattemelding_filing_request as _skattemelding_request,
@@ -63,10 +64,28 @@ from myntos.api.v1.approvals_render import (
     build_shown_response as _shown,
 )
 from myntos.api.v1.approvals_render import (
+    commit_approval_outcome as _commit_approval_outcome,
+)
+from myntos.api.v1.approvals_render import (
     declared_operation as _declared,
 )
 from myntos.api.v1.approvals_render import (
+    grant_key_future_access as _grant_key_future_access,
+)
+from myntos.api.v1.approvals_render import (
     id_porten_purpose as _id_porten_purpose,
+)
+from myntos.api.v1.approvals_render import (
+    lock_approval_for_update as _lock_approval_for_update,
+)
+from myntos.api.v1.approvals_render import (
+    mark_approval_aborted as _mark_approval_aborted,
+)
+from myntos.api.v1.approvals_render import (
+    read_and_validate_attachment as _read_and_validate_attachment,
+)
+from myntos.api.v1.approvals_render import (
+    validate_approve_authorization as _validate_approve_authorization,
 )
 from myntos.api.v1.approvals_schemas import (
     ApprovalResponse as ApprovalResponse,
@@ -84,10 +103,10 @@ from myntos.api.v1.skatt import has_usable_login
 from myntos.auth import approval_fingerprints, approvals
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
-from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import sniff_content_type
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import (
+    AgentAccessDisabledError,
     AgentKeyRequiredError,
     ApprovalChangedError,
     ApprovalNotFoundError,
@@ -96,7 +115,7 @@ from myntos.domain.identity.errors import (
     AttachmentsNotAcceptedError,
     FilingIsDoneOnThePageError,
     IdPortenLoginRequiredError,
-    InvalidAgentScopeError,
+    NotForAgentKeysError,
     NotYourAgentError,
 )
 from myntos.domain.identity.models import (
@@ -207,8 +226,9 @@ async def list_approvals(
         limit=limit,
         offset=offset,
     )
-    await approvals.settle_filings(db, found)
-    await db.flush()
+    if has_permission(context.membership.role, Permission.LEDGER_READ):
+        await _settle_filings(db, found)
+        await db.flush()
     shown = [
         await _shown(db, request.app, context, item, user_id=_user_id(caller, user))
         for item in found
@@ -239,8 +259,9 @@ async def get_approval(
     if not has_permission(context.membership.role, Permission.LEDGER_READ):
         require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     approval = await _visible(db, caller, context, approval_id)
-    await approvals.settle_filings(db, [approval])
-    await db.flush()
+    if has_permission(context.membership.role, Permission.LEDGER_READ):
+        await _settle_filings(db, [approval])
+        await db.flush()
     return await _shown(db, request.app, context, approval, user_id=_user_id(caller, user))
 
 
@@ -265,6 +286,8 @@ async def get_approval_file(
     if not has_permission(context.membership.role, Permission.LEDGER_READ):
         require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     approval = await _visible(db, caller, context, approval_id)
+    if approvals.status_of(approval, now=utc_now()) != "pending":
+        raise ApprovalNotFoundError("filen er ikke lagret her lenger")
     item = next((each for each in approval.files if each.id == file_id), None)
     if item is None or item.content is None:
         raise ApprovalNotFoundError("filen er ikke lagret her lenger")
@@ -363,6 +386,7 @@ async def add_attachment(
     file checks as the archive (415 ``unsupported_document``, 413
     ``document_too_large``).
     """
+    require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     approval = await _visible(db, caller, context, approval_id)
     if caller.key is None and approval.key.user_id != user.id:
         raise NotYourAgentError("bare den som laget nøkkelen kan legge til i det den ba om")
@@ -371,17 +395,43 @@ async def add_attachment(
         raise AttachmentsNotAcceptedError(
             "denne forespørselen lager ikke et bilag som dokumenter kan legges ved"
         )
-    stored = sum(item.size for item in approval.files) + len(approval.body or b"")
-    remaining = get_settings().agent_approval_max_bytes - stored
-    content = await approvals.read_upload_bounded(
-        file,
-        remaining=remaining,
-        message="forespørselen kan ikke bære flere filer",
-    )
-    content_type = bilag_service.validate_document(content)
-    if stored + len(content) > get_settings().agent_approval_max_bytes:
+    if (
+        len(approval.files) >= approvals.MAX_APPROVAL_FILES
+        or sum(1 for item in approval.files if item.attach) >= approvals.MAX_APPROVAL_ATTACHMENTS
+    ):
         raise ApprovalTooLargeError("forespørselen kan ikke bære flere filer")
-    approval.files.append(
+    max_bytes = get_settings().agent_approval_max_bytes
+    initial_stored = (
+        sum(item.size for item in approval.files)
+        + len(approval.body or b"")
+        + len((approval.form or "").encode("utf-8"))
+    )
+    content, content_type = await _read_and_validate_attachment(
+        file, remaining=max_bytes - initial_stored
+    )
+    # Lock AgentApproval FOR UPDATE after streaming/validating so concurrent uploads cannot
+    # exceed agent_approval_max_bytes and concurrent approve/decline/withdraw cannot orphan bytes.
+    locked = await _lock_approval_for_update(
+        db, company_id=context.company.id, approval_id=approval_id
+    )
+    if locked is None or not _may_see(locked, caller, context):
+        raise ApprovalNotFoundError("fant ingen slik forespørsel")
+    if caller.key is None and locked.key.user_id != user.id:
+        raise NotYourAgentError("bare den som laget nøkkelen kan legge til i det den ba om")
+    _require_pending(locked)
+    if (
+        len(locked.files) >= approvals.MAX_APPROVAL_FILES
+        or sum(1 for item in locked.files if item.attach) >= approvals.MAX_APPROVAL_ATTACHMENTS
+    ):
+        raise ApprovalTooLargeError("forespørselen kan ikke bære flere filer")
+    stored = (
+        sum(item.size for item in locked.files)
+        + len(locked.body or b"")
+        + len((locked.form or "").encode("utf-8"))
+    )
+    if stored + len(content) > max_bytes:
+        raise ApprovalTooLargeError("forespørselen kan ikke bære flere filer")
+    locked.files.append(
         AgentApprovalFile(
             field="file",
             attach=True,
@@ -392,7 +442,7 @@ async def add_attachment(
         )
     )
     await db.flush()
-    return await _shown(db, request.app, context, approval, user_id=_user_id(caller, user))
+    return await _shown(db, request.app, context, locked, user_id=_user_id(caller, user))
 
 
 @router.post("/companies/{company_id}/godkjenninger/innsending", openapi_extra=KEY_READ)
@@ -556,7 +606,11 @@ async def approve(
     Refused with 422 ``invalid_agent_scope`` on mismatched or outbound
     ``sends_out`` requests.
     """
-    approval = await _visible(db, caller, context, approval_id)
+    approval = await _lock_approval_for_update(
+        db, company_id=context.company.id, approval_id=approval_id
+    )
+    if approval is None or not _may_see(approval, caller, context):
+        raise ApprovalNotFoundError("fant ingen slik forespørsel")
     if approval.kind is AgentApprovalKind.FILING:
         raise FilingIsDoneOnThePageError(
             "en mva-melding sender du selv på MVA-siden, med din egen ID-porten-innlogging"
@@ -565,14 +619,26 @@ async def approve(
         raise NotYourAgentError(
             f"bare {approval.key.user.full_name}, som laget nøkkelen, kan godkjenne det den ber om"
         )
+    require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
+    if not context.company.agent_access_enabled:
+        raise AgentAccessDisabledError("selskapet har slått av nøkler for KI-agenter og API")
     _require_pending(approval)
+    app = request.app
+    # Validate route openness, key scopes, caller's current role permissions,
+    # and future-access flags BEFORE checking files or computing live target
+    # fingerprints so demoted users (viewer/ansatt) or closed endpoints get 403
+    # immediately and cannot use 409 approval_target_changed as a mutation oracle.
+    matched = approvals.match_operation(app, approval.method, approval.path)
+    if matched is None:
+        raise NotForAgentKeysError("godkjenningen gjelder ikke dette endepunktet")
+    route_template, declared = matched
+    _validate_approve_authorization(context, approval, declared, payload)
     # Against the files loaded here, which are the ones Claimed.of copies below
     # and the run sends, so a file added after this check is not run either.
     if sorted(payload.files) != sorted(item.id for item in approval.files):
         raise ApprovalChangedError(
             "forespørselen har fått andre filer enn dem du så. Se over den igjen før du godkjenner."
         )
-    app = request.app
     if approval.target_fingerprint is not None:
         current_fp = await approval_fingerprints.compute_target_fingerprint(
             db,
@@ -581,29 +647,17 @@ async def approve(
             approval.method,
             approval.path,
             body=approval.body,
+            query=approval.query,
+            form=approval.form,
+            files=approval.files,
+            role=context.membership.role,
+            user_id=context.membership.user_id,
         )
         if current_fp != approval.target_fingerprint:
             raise approval_fingerprints.ApprovalTargetChangedError(
                 "grunnlaget for forespørselen er endret etter at den ble sendt til godkjenning. "
                 "Avvis denne forespørselen og be agenten sende en ny forespørsel."
             )
-    declared = _declared(app, approval)
-    is_psd2 = bool(approval.is_psd2 or declared.get(KEY_PSD2_EXTENSION) is True)
-    is_mottak_mail = bool(
-        approval.is_mottak_mail or declared.get(KEY_MOTTAK_MAIL_EXTENSION) is True
-    )
-    sends_out = declared.get(KEY_SEND_EXTENSION) is True
-    if payload.allow_psd2_future or payload.allow_mottak_mail_future:
-        require_permission(context.membership.role, Permission.LEDGER_READ)
-    if payload.allow_psd2_future and (not is_psd2 or sends_out):
-        raise InvalidAgentScopeError(
-            "fremtidig banktilgang kan bare gis når du godkjenner en PSD2-forespørsel om bankdata"
-        )
-    if payload.allow_mottak_mail_future and (not is_mottak_mail or sends_out):
-        raise InvalidAgentScopeError(
-            "fremtidig e-postlesing kan bare gis når du godkjenner en forespørsel om å lese "
-            "e-post i Innboks"
-        )
     if declared.get(KEY_ID_PORTEN_EXTENSION) is True:
         purpose = _id_porten_purpose(declared)
         usable = (
@@ -616,10 +670,11 @@ async def approve(
                 "dette sendes til Skatteetaten med din egen ID-porten-innlogging. Logg inn med "
                 "ID-porten, og godkjenn så igjen."
             )
+    attach_target = declared.get(KEY_APPROVAL_ATTACHMENTS_EXTENSION)
     claimed = approvals.Claimed.of(
         approval,
-        _attachments_route(request, approval),
-        route_template=approvals.route_template_for(app, approval.method, approval.path),
+        attach_target if isinstance(attach_target, str) else None,
+        route_template=route_template,
     )
 
     # Claimed and committed before it runs, so a second press, or a second tab,
@@ -642,20 +697,13 @@ async def approve(
     )
     if getattr(claim, "rowcount", 0) != 1:
         raise ApprovalNotPendingError("forespørselen ble avgjort i samme øyeblikk et annet sted")
-    if payload.allow_psd2_future:
-        await db.execute(
-            update(AgentKey)
-            .where(AgentKey.id == approval.key_id, AgentKey.company_id == approval.company_id)
-            .values(psd2_read_allowed=True)
-            .execution_options(synchronize_session=False)
-        )
-    if payload.allow_mottak_mail_future:
-        await db.execute(
-            update(AgentKey)
-            .where(AgentKey.id == approval.key_id, AgentKey.company_id == approval.company_id)
-            .values(mottak_mail_read_allowed=True)
-            .execution_options(synchronize_session=False)
-        )
+    await _grant_key_future_access(
+        db,
+        company_id=approval.company_id,
+        key_id=approval.key_id,
+        allow_psd2_future=payload.allow_psd2_future,
+        allow_mottak_mail_future=payload.allow_mottak_mail_future,
+    )
     await db.commit()
 
     try:
@@ -663,59 +711,24 @@ async def approve(
     except BaseException:
         # Never leave an approval wedged in RUNNING (or retain uploaded bytes)
         # if the client cancels mid-replay or the server shuts down.
-        import asyncio
-
-        async def _mark_aborted() -> None:
-            try:
-                await db.rollback()
-                await db.execute(
-                    update(AgentApproval)
-                    .where(
-                        AgentApproval.id == claimed.replay.approval_id,
-                        AgentApproval.company_id == claimed.company_id,
-                        AgentApproval.status == AgentApprovalStatus.RUNNING,
-                    )
-                    .values(
-                        status=AgentApprovalStatus.FAILED,
-                        result_status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    )
-                    .execution_options(synchronize_session=False)
-                )
-                await db.execute(
-                    update(AgentApprovalFile)
-                    .where(AgentApprovalFile.approval_id == claimed.replay.approval_id)
-                    .values(content=None)
-                    .execution_options(synchronize_session=False)
-                )
-                await db.commit()
-            except Exception:
-                logger.warning(
-                    "Could not mark aborted approval %s as FAILED",
-                    claimed.replay.approval_id,
-                    exc_info=True,
-                )
-
-        await asyncio.shield(_mark_aborted())
+        await run_uninterruptible(
+            _mark_approval_aborted(
+                db,
+                company_id=claimed.company_id,
+                approval_id=claimed.replay.approval_id,
+            )
+        )
         raise
 
-    await db.execute(
-        update(AgentApproval)
-        .where(
-            AgentApproval.id == claimed.replay.approval_id,
-            AgentApproval.company_id == claimed.company_id,
+    # Persist DONE/FAILED and wipe held upload bytes durably before returning so
+    # client disconnect right after replay never leaves the row wedged in RUNNING.
+    await run_uninterruptible(
+        _commit_approval_outcome(
+            db,
+            company_id=claimed.company_id,
+            approval_id=claimed.replay.approval_id,
+            outcome=outcome,
         )
-        .values(
-            status=AgentApprovalStatus.DONE if outcome.ok else AgentApprovalStatus.FAILED,
-            result_status=outcome.status,
-            result=outcome.result,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    await db.execute(
-        update(AgentApprovalFile)
-        .where(AgentApprovalFile.approval_id == claimed.replay.approval_id)
-        .values(content=None)
-        .execution_options(synchronize_session=False)
     )
     fresh = await approvals.get_approval(
         db, company_id=claimed.company_id, approval_id=claimed.replay.approval_id, reload=True
@@ -744,8 +757,7 @@ async def decline(
         context.membership.role, Permission.MEMBER_MANAGE
     ):
         raise NotYourAgentError("bare den som laget nøkkelen kan avvise det den ber om")
-    if approval.status is not AgentApprovalStatus.PENDING:
-        raise ApprovalNotPendingError("forespørselen er allerede avgjort")
+    _require_pending(approval)
     note = " ".join((payload.note or "").split())
     # Atomic conditional UPDATE matching approve(): if another request just
     # claimed the row for execution, return 409 instead of reporting declined

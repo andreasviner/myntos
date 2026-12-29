@@ -24,15 +24,15 @@ journal (`5020`/`2940` and `5401`/`2780`).
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» can preview but not post.
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» can preview but not post.
 - At least one posted payroll run (`Bokført`) in the income year to adjust.
 - The posting date («Bokføringsdato») must fall in an open month in that income
   year (not locked under «Periodelås» and not in a closed financial year).
 
 ## Steps
 
-1. Open «Lønn» in the top menu (`https://myntos.no/lonn/`) and click the tab
-   «Lønnsinnstillinger».
+1. Open «Mer» in the top menu → «Lønn» (`https://myntos.no/lonn/`) and click
+   the tab «Lønnsinnstillinger».
 2. Scroll to «Etterberegn feriepenger for året».
 3. Choose «Inntektsår», «Ny feriepengesats» (either «Gjeldende satser (ansatte
    og innstillinger)» if you already updated rates on the company or employee

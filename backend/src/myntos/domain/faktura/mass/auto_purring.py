@@ -2,36 +2,65 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
-import os
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Final
-from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import as_utc, utc_now
-from myntos.core.config import get_settings
-from myntos.core.doc_mail import is_eea_doc_mail_configured
-from myntos.core.schedule import is_oslo_quiet_hours, seconds_until_aligned_tick
+from myntos.core.clock import as_utc
+from myntos.core.clock import utc_now as utc_now
+from myntos.core.doc_mail import (
+    is_eea_doc_mail_configured as is_eea_doc_mail_configured,
+)
+from myntos.core.i18n import is_english
+from myntos.core.mail_guard import is_recipient_suppressed
+from myntos.db.session import release_db_before_io, run_uninterruptible
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import portal as portal_service
+from myntos.domain.faktura import portal_delivery
 from myntos.domain.faktura import reminders as reminder_service
+from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    DEFAULT_AUTO_PURRING_SWEEP_INTERVAL_SECONDS as DEFAULT_AUTO_PURRING_SWEEP_INTERVAL_SECONDS,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    AutoPurringSweepSummary as AutoPurringSweepSummary,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    _auto_purring_sweep_interval_seconds as _auto_purring_sweep_interval_seconds,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    _run_manual_auto_purring as _run_manual_auto_purring,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    _try_company_sweep_lock as _try_company_sweep_lock,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    preupload_manual_purring_pdfs as preupload_manual_purring_pdfs,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    sweep_due_auto_purring as sweep_due_auto_purring,
+)
+from myntos.domain.faktura.mass._auto_purring_sweeper import (
+    sweep_regularly as sweep_regularly,
+)
 from myntos.domain.faktura.models import (
     DocumentType,
+    InvoiceReminder,
     InvoiceStatus,
     ReminderKind,
     SalesDocument,
 )
-from myntos.domain.faktura.payments import PaymentState, today_in_norway
+from myntos.domain.faktura.payments import PaymentState
+from myntos.domain.faktura.payments import today_in_norway as today_in_norway
 from myntos.domain.faktura.portal_errors import InvalidAutoPurringPlanError
 from myntos.domain.faktura.portal_models import (
     AutoPurringPlan,
@@ -39,18 +68,46 @@ from myntos.domain.faktura.portal_models import (
     DocumentEmailLog,
     DocumentEmailStatus,
 )
-from myntos.domain.ledger.models import Company, Party
+from myntos.domain.ledger import period_locks
+from myntos.domain.ledger.chart import (
+    INTEREST_INCOME_ACCOUNT,
+    RECEIVABLES_ACCOUNT,
+    REMINDER_FEE_ACCOUNT,
+)
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Account, Company, Party
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
 
+_ORPHANED_STAGED_PURRING_REASON: Final = (
+    "en automatisk purring ble sendt på e-post, men purringsposten ble ikke lagret; "
+    "opprett purringen manuelt for å fullføre og koble e-postloggen"
+)
+_ORPHANED_STAGED_PURRING_REASON_EN: Final = (
+    "An automatic reminder was emailed, but the reminder record was not saved; "
+    "create the reminder manually to complete and link the email log."
+)
 _MIN_STATUTORY_DAYS: Final = reminder_service.MIN_DAYS_BEFORE_FEE  # 14 days
-_OSLO = ZoneInfo("Europe/Oslo")
-# Hourly wall-clock-aligned sweep (>= 5 min to preserve Neon scale-to-zero).
-DEFAULT_AUTO_PURRING_SWEEP_INTERVAL_SECONDS: Final = 3600
-_MIN_SWEEP_INTERVAL_SECONDS: Final = 300
-_FIRST_SWEEP_DELAY_SECONDS: Final = 120
+
+
+def _build_email_map(
+    items: Sequence[DueAutoPurringItem],
+    recipient_emails: Mapping[int, str] | None,
+) -> dict[int, str]:
+    email_map: dict[int, str] = {}
+    for item in items:
+        if item.recipient_email:
+            email_map[item.document_id] = item.recipient_email
+    if recipient_emails is not None:
+        for doc_id, addr in recipient_emails.items():
+            if addr and addr.strip():
+                email_map[int(doc_id)] = addr.strip()
+            else:
+                email_map.pop(int(doc_id), None)
+    return email_map
 
 
 @dataclass(frozen=True)
@@ -116,18 +173,6 @@ class AutoPurringRunResult:
     skipped_missing_email_document_ids: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True)
-class AutoPurringSweepSummary:
-    """Zero-PII counts from one background auto-purring sweep across companies."""
-
-    companies_checked: int = 0
-    reminders_created: int = 0
-    emails_sent: int = 0
-    skipped_missing_email: int = 0
-    skipped_email_disabled: int = 0
-    failed: int = 0
-
-
 def _plan_to_view(company_id: int, plan: AutoPurringPlan | None) -> AutoPurringPlanView:
     if plan is None:
         return AutoPurringPlanView(
@@ -191,8 +236,25 @@ async def upsert_auto_purring_plan(
             "inkassovarsel må planlegges minst 14 dager etter formell purring for å overholde "
             "14-dagersfristen i inkassoforskriften § 1-3"
         )
+    if auto_email_via_eea:
+        require_non_test_company(company, feature="Utsending av dokument på e-post")
 
-    plan = await db.scalar(select(AutoPurringPlan).where(AutoPurringPlan.company_id == company.id))
+    # Canonical lock order: Company (FOR NO KEY UPDATE) -> AutoPurringPlan so
+    # concurrent first upserts serialize cleanly without deadlocking against
+    # PostgreSQL FOR KEY SHARE locks acquired by child-table INSERTs.
+    locked_company_id = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    plan = await db.scalar(
+        select(AutoPurringPlan)
+        .where(AutoPurringPlan.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     now = utc_now()
     if plan is None:
         plan = AutoPurringPlan(
@@ -231,33 +293,40 @@ def _recommended_next_kind(
     """Decide which reminder stage is next due under ``plan`` and Norwegian 14-day rules."""
     if days_overdue <= 0:
         return None
-    sent_kinds = {rec.reminder.kind for rec in records}
-    if ReminderKind.INKASSOVARSEL in sent_kinds:
+    active_records = [rec for rec in records if not rec.voucher_reversed]
+    active_kinds = {rec.reminder.kind for rec in active_records}
+    if ReminderKind.INKASSOVARSEL in active_kinds:
         return None
 
     last_sent = max((rec.reminder.sent_date for rec in records), default=None)
     if last_sent is not None and last_sent >= as_of:
         return None
 
+    # Never escalate before an active notice's promised payment deadline has
+    # arrived (inkassoloven § 8 / god inkassoskikk).
+    latest_active_due = max((rec.reminder.new_due_date for rec in active_records), default=None)
+    if latest_active_due is not None and as_of < latest_active_due:
+        return None
+
     # Enforce progressive escalation: never jump straight to an inkassovarsel as
     # the very first notice on an older overdue invoice with zero prior notices.
-    has_prior_notice = any(not rec.voucher_reversed for rec in records)
+    has_prior_notice = bool(active_records)
     if has_prior_notice and days_overdue >= plan.inkassovarsel_days_after_due:
         # Respect the 14-day waiting window after a formal purring so we never
         # escalate to inkassovarsel before the customer's statutory deadline expires.
         purring_dates = [
             rec.reminder.sent_date
-            for rec in records
-            if rec.reminder.kind is ReminderKind.PURRING and not rec.voucher_reversed
+            for rec in active_records
+            if rec.reminder.kind is ReminderKind.PURRING
         ]
         if purring_dates and (as_of - max(purring_dates)).days < _MIN_STATUTORY_DAYS:
             return None
         return ReminderKind.INKASSOVARSEL
 
-    if ReminderKind.PURRING not in sent_kinds and days_overdue >= plan.purring_days_after_due:
+    if ReminderKind.PURRING not in active_kinds and days_overdue >= plan.purring_days_after_due:
         return ReminderKind.PURRING
 
-    if not records and days_overdue >= plan.reminder_days_after_due:
+    if not active_records and days_overdue >= plan.reminder_days_after_due:
         return ReminderKind.BETALINGSPAMINNELSE
 
     return None
@@ -297,6 +366,18 @@ async def preview_due_auto_purring(
     known_emails = await _last_sent_invoice_emails(
         db, company_id=company.id, document_ids=[doc.id for doc in overdue_docs]
     )
+    orphaned_staged_refs: set[tuple[int, int | None]] = set()
+    for ref_id in await db.scalars(
+        select(DocumentEmailLog.document_ref_id).where(
+            DocumentEmailLog.company_id == company.id,
+            DocumentEmailLog.document_kind == DocumentEmailKind.PURRING,
+            DocumentEmailLog.document_ref_id < 0,
+            DocumentEmailLog.status == DocumentEmailStatus.SENDT,
+        )
+    ):
+        decoded_doc_id, decoded_seq = portal_delivery.decode_staged_purring_ref_id(int(ref_id))
+        if decoded_doc_id is not None:
+            orphaned_staged_refs.add((decoded_doc_id, decoded_seq))
     items: list[DueAutoPurringItem] = []
 
     for doc in overdue_docs:
@@ -331,6 +412,15 @@ async def preview_due_auto_purring(
             today=as_of,
             strict=False,
         )
+        has_orphaned_staged = (doc.id, preview.sequence_no) in orphaned_staged_refs or (
+            doc.id,
+            None,
+        ) in orphaned_staged_refs
+        allowed = preview.allowed and not has_orphaned_staged
+        orphaned_reason = (
+            _ORPHANED_STAGED_PURRING_REASON_EN if is_english() else _ORPHANED_STAGED_PURRING_REASON
+        )
+        blocking_reason = orphaned_reason if has_orphaned_staged else preview.blocking_reason
         items.append(
             DueAutoPurringItem(
                 document_id=doc.id,
@@ -345,8 +435,8 @@ async def preview_due_auto_purring(
                 fee_amount=preview.fee_amount,
                 interest_amount=preview.interest_amount,
                 total_amount=preview.total_amount,
-                allowed=preview.allowed,
-                blocking_reason=preview.blocking_reason,
+                allowed=allowed,
+                blocking_reason=blocking_reason,
                 warnings=preview.warnings,
                 recipient_email=known_emails.get(doc.id),
             )
@@ -485,6 +575,47 @@ async def _notify_missing_email_invoices(
         )
 
 
+async def _can_book_reminder_voucher(
+    db: AsyncSession,
+    *,
+    company: Company,
+    sent_date: date,
+    fee_amount: Decimal,
+    interest_amount: Decimal,
+) -> bool:
+    """Read-only, lock-free preflight checking whether a fee/interest voucher can be booked.
+
+    Called in automated sweeps strictly BEFORE emailing a customer a statutory
+    fee/interest demand so a closed financial year, locked accounting period,
+    wound-up company, or deactivated GL account never leaves a customer holding
+    an emailed fee notice with no matching ledger voucher or reminder record.
+    """
+    if await period_locks.check_date_postable_readonly(db, company, sent_date) is not None:
+        return False
+    needed = {RECEIVABLES_ACCOUNT}
+    if fee_amount > ZERO:
+        needed.add(REMINDER_FEE_ACCOUNT)
+    if interest_amount > ZERO:
+        needed.add(INTEREST_INCOME_ACCOUNT)
+    accounts = {
+        acc.account_number: acc
+        for acc in await db.scalars(
+            select(Account).where(
+                Account.company_id == company.id,
+                Account.account_number.in_(needed),
+            )
+        )
+    }
+    receivables = accounts.get(RECEIVABLES_ACCOUNT)
+    if receivables is None or not receivables.is_active:
+        return False
+    for opt_number in needed - {RECEIVABLES_ACCOUNT}:
+        acct = accounts.get(opt_number)
+        if acct is not None and not acct.is_active:
+            return False
+    return True
+
+
 async def run_due_auto_purring(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -496,34 +627,43 @@ async def run_due_auto_purring(
     created_by_user_id: int | None = None,
     today: date | None = None,
     manual: bool = True,
+    email_rate_limit_check: Callable[[], None] | None = None,
+    respect_plan_auto_email: bool = True,
 ) -> AutoPurringRunResult:
     """Issue due reminders according to the company's auto-purring plan.
 
-    Delegates every creation to :func:`myntos.domain.faktura.reminders.create_reminder`,
-    archiving each PDF and posting balanced 1500/3900/8050 vouchers whenever
-    purregebyr or forsinkelsesrente is non-zero.
-
-    When ``manual=False`` (unattended background sweep), reminders are strictly
-    email-delivery-gated: if ``plan.auto_email_via_eea`` is off, EEA document
-    email is unconfigured, the invoice has no resolved recipient email, or the
-    outbound email fails, **no** :class:`InvoiceReminder` is persisted and **no**
-    fee/interest voucher is booked on 1500/3900/8050.
+    Unattended sweeps (``manual=False``) are email-delivery-gated: no reminder or
+    fee voucher is booked unless the staged email succeeds. Both manual and
+    automated runs serialize under ``_try_company_sweep_lock``.
     """
-    from myntos.domain.faktura.errors import InvalidReminderError
+    from myntos.domain.faktura.errors import InvalidReminderError, ReminderNotAllowedError
 
     as_of = today or today_in_norway()
+    if manual:
+        # Acquire the same company sweep lock as automated sweeps so a manual run
+        # can never race with an in-flight background SMTP send and double-email.
+        async with _try_company_sweep_lock(db, company.id) as acquired:
+            if not acquired:
+                raise ReminderNotAllowedError(
+                    "en automatisk purringskjøring pågår allerede for dette selskapet; "
+                    "prøv igjen om et øyeblikk"
+                )
+            return await _run_manual_auto_purring(
+                db,
+                storage,
+                company=company,
+                as_of=as_of,
+                document_ids=document_ids,
+                recipient_emails=recipient_emails,
+                send_emails=send_emails,
+                created_by_user_id=created_by_user_id,
+                email_rate_limit_check=email_rate_limit_check,
+                respect_plan_auto_email=respect_plan_auto_email,
+            )
+
     preview_result = await preview_due_auto_purring(db, company=company, today=as_of)
     selected_ids = set(document_ids) if document_ids is not None else None
-    email_map: dict[int, str] = {}
-    for item in preview_result.items:
-        if item.recipient_email:
-            email_map[item.document_id] = item.recipient_email
-    if recipient_emails is not None:
-        for doc_id, addr in recipient_emails.items():
-            if addr and addr.strip():
-                email_map[int(doc_id)] = addr.strip()
-            else:
-                email_map.pop(int(doc_id), None)
+    email_map = _build_email_map(preview_result.items, recipient_emails)
 
     created: list[CreatedAutoPurringRecord] = []
     skipped: list[int] = []
@@ -531,38 +671,175 @@ async def run_due_auto_purring(
 
     if not manual:
         # Automated sweep: never charge customers for reminders nobody delivered.
-        if not preview_result.plan.auto_email_via_eea or not is_eea_doc_mail_configured():
+        if (
+            not preview_result.plan.enabled
+            or not preview_result.plan.auto_email_via_eea
+            or not is_eea_doc_mail_configured()
+        ):
+            for item in preview_result.items:
+                if selected_ids is None or item.document_id in selected_ids:
+                    skipped.append(item.document_id)
+            return AutoPurringRunResult(
+                as_of_date=as_of, created=(), skipped_document_ids=tuple(skipped)
+            )
+
+        await release_db_before_io(db)
+        async with _try_company_sweep_lock(db, company.id) as acquired:
+            if not acquired:
+                logger.info(
+                    "Skipping concurrent auto-purring sweep already running for company_id=%s",
+                    company.id,
+                )
+                for item in preview_result.items:
+                    if selected_ids is None or item.document_id in selected_ids:
+                        skipped.append(item.document_id)
+                return AutoPurringRunResult(
+                    as_of_date=as_of, created=(), skipped_document_ids=tuple(skipped)
+                )
+
+            preview_result = await preview_due_auto_purring(db, company=company, today=as_of)
+            await release_db_before_io(db)
+            if (
+                not preview_result.plan.enabled
+                or not preview_result.plan.auto_email_via_eea
+                or not is_eea_doc_mail_configured()
+            ):
+                for item in preview_result.items:
+                    if selected_ids is None or item.document_id in selected_ids:
+                        skipped.append(item.document_id)
+                return AutoPurringRunResult(
+                    as_of_date=as_of, created=(), skipped_document_ids=tuple(skipped)
+                )
+            email_map = _build_email_map(preview_result.items, recipient_emails)
+
             for item in preview_result.items:
                 if selected_ids is not None and item.document_id not in selected_ids:
                     continue
-                skipped.append(item.document_id)
-            return AutoPurringRunResult(
-                as_of_date=as_of,
-                created=(),
-                skipped_document_ids=tuple(skipped),
-                skipped_missing_email_document_ids=(),
-            )
+                if not item.allowed:
+                    skipped.append(item.document_id)
+                    continue
+                target_email = (email_map.get(item.document_id) or "").strip()
+                if not target_email:
+                    skipped.append(item.document_id)
+                    skipped_missing_email.append(item.document_id)
+                    continue
+                if is_recipient_suppressed(target_email):
+                    skipped.append(item.document_id)
+                    continue
 
-        for item in preview_result.items:
-            if selected_ids is not None and item.document_id not in selected_ids:
-                continue
-            if not item.allowed:
-                skipped.append(item.document_id)
-                continue
-            target_email = (email_map.get(item.document_id) or "").strip()
-            if not target_email:
-                skipped.append(item.document_id)
-                skipped_missing_email.append(item.document_id)
-                continue
+                # Never re-email if an earlier sweep delivered a staged purring email
+                # for this exact (sales_document_id, sequence_no) whose post-send
+                # reminder persistence failed (or legacy unsequenced -doc.id sentinel).
+                lookup_refs = portal_delivery.staged_purring_lookup_ref_ids(
+                    item.document_id, item.sequence_no
+                )
+                orphaned_sendt = await db.scalar(
+                    select(DocumentEmailLog.id)
+                    .where(
+                        DocumentEmailLog.company_id == company.id,
+                        DocumentEmailLog.document_kind == DocumentEmailKind.PURRING,
+                        DocumentEmailLog.document_ref_id.in_(lookup_refs),
+                        DocumentEmailLog.status == DocumentEmailStatus.SENDT,
+                    )
+                    .limit(1)
+                )
+                if orphaned_sendt is not None:
+                    skipped.append(item.document_id)
+                    continue
 
-            include_interest = (
-                preview_result.plan.include_default_interest
-                and item.recommended_kind in {ReminderKind.PURRING, ReminderKind.INKASSOVARSEL}
-            )
-            pdf_key_to_cleanup: str | None = None
-            delivered = False
-            try:
-                async with db.begin_nested() as sp:
+                include_interest = (
+                    preview_result.plan.include_default_interest
+                    and item.recommended_kind in {ReminderKind.PURRING, ReminderKind.INKASSOVARSEL}
+                )
+                # Stage & send the purring email *before* booking any InvoiceReminder,
+                # SALG fee voucher, or R2 PDF blob. Zero DB locks are held across network
+                # I/O, and failed/bounced deliveries leave zero GL/R2/share-link pollution.
+                try:
+                    document = await faktura_service.get_document(
+                        db, company=company, document_pk=item.document_id
+                    )
+                    preview = await reminder_service.preview_reminder(
+                        db,
+                        company=company,
+                        document_pk=item.document_id,
+                        kind=item.recommended_kind,
+                        sent_date=as_of,
+                        include_interest=include_interest,
+                        today=as_of,
+                    )
+                except (InvalidReminderError, ReminderNotAllowedError):
+                    skipped.append(item.document_id)
+                    continue
+                if not preview.allowed or (
+                    preview.will_post_voucher and document.currency_code != "NOK"
+                ):
+                    skipped.append(item.document_id)
+                    continue
+                if preview.will_post_voucher and not await _can_book_reminder_voucher(
+                    db,
+                    company=company,
+                    sent_date=as_of,
+                    fee_amount=preview.fee_amount,
+                    interest_amount=preview.interest_amount,
+                ):
+                    logger.warning(
+                        "Skipping automated purring before email send because GL voucher cannot "
+                        "be booked (closed year, locked period, or inactive account): "
+                        "company_id=%s document_id=%s",
+                        company.id,
+                        item.document_id,
+                    )
+                    skipped.append(item.document_id)
+                    continue
+                await release_db_before_io(db)
+
+                sent_ok = False
+                email_log_id: int | None = None
+                try:
+                    email_log, _ = await portal_delivery.send_staged_purring_email(
+                        db,
+                        storage,
+                        company=company,
+                        document=document,
+                        preview=preview,
+                        recipient_email=target_email,
+                        include_share_link=True,
+                        include_pdf=True,
+                        sent_by_user_id=created_by_user_id,
+                        portal_url_for_token=portal_service.portal_url_for_token,
+                    )
+                    sent_ok = email_log.status is DocumentEmailStatus.SENDT
+                    email_log_id = email_log.id
+                except Exception:
+                    logger.warning(
+                        "Automated purring email delivery raised for company_id=%s document_id=%s",
+                        company.id,
+                        item.document_id,
+                    )
+                    with contextlib.suppress(Exception):
+                        await db.rollback()
+                        await db.refresh(company)
+                    skipped.append(item.document_id)
+                    continue
+
+                if not sent_ok:
+                    # Persist DocumentEmailLog(feilet); zero vouchers/R2/share-links created.
+                    with contextlib.suppress(Exception):
+                        await run_uninterruptible(db.commit())
+                    skipped.append(item.document_id)
+                    continue
+
+                # Commit the delivered DocumentShareLink and DocumentEmailLog(SENDT)
+                # IMMEDIATELY and uninterruptibly so cancellation or a post-send error
+                # during create_reminder can never roll back the customer's live 30-day
+                # portal link or SENDT audit row.
+                await run_uninterruptible(db.commit())
+
+                # Provider accepted delivery: now book the reminder + fee voucher in a
+                # fresh transaction and point the SENDT log at record.reminder.id.
+                reminder_uploaded_keys: list[str] = []
+                reminder_committed = False
+                try:
                     record = await reminder_service.create_reminder(
                         db,
                         storage,
@@ -573,59 +850,105 @@ async def run_due_auto_purring(
                         include_interest=include_interest,
                         created_by_user_id=created_by_user_id,
                         today=as_of,
+                        expected_sequence_no=preview.sequence_no,
+                        expected_fee_amount=preview.fee_amount,
+                        uploaded_keys=reminder_uploaded_keys,
                     )
-                    pdf_key_to_cleanup = record.reminder.pdf_storage_key
-                    log, _ = await portal_service.send_company_document_email(
-                        db,
-                        storage,
-                        company=company,
-                        document_kind=DocumentEmailKind.PURRING,
-                        document_ref_id=record.reminder.id,
-                        recipient_email=target_email,
-                        include_share_link=True,
-                        include_pdf=True,
-                        sent_by_user_id=created_by_user_id,
-                    )
-                    if log.status is not DocumentEmailStatus.SENDT:
-                        await sp.rollback()
-                    else:
-                        delivered = True
-                        created.append(
-                            CreatedAutoPurringRecord(
-                                document_id=item.document_id,
-                                document_number=item.document_number,
-                                buyer_name=item.buyer_name,
-                                reminder_id=record.reminder.id,
-                                kind=record.reminder.kind,
-                                sequence_no=record.reminder.sequence_no,
-                                fee_amount=record.reminder.fee_amount,
-                                interest_amount=record.reminder.interest_amount,
-                                total_amount=record.reminder.total_amount,
-                                voucher_no=record.voucher_no,
-                                email_sent=True,
-                                email_error=None,
+                    if email_log_id is not None:
+                        await db.execute(
+                            update(DocumentEmailLog)
+                            .where(
+                                DocumentEmailLog.id == email_log_id,
+                                DocumentEmailLog.company_id == company.id,
                             )
+                            .values(document_ref_id=record.reminder.id)
                         )
-            except InvalidReminderError:
-                skipped.append(item.document_id)
-                continue
-            except Exception:
-                logger.warning(
-                    "Automated purring email delivery raised for company_id=%s document_id=%s",
-                    company.id,
-                    item.document_id,
-                )
-                delivered = False
 
-            if delivered:
-                # Commit each delivered reminder immediately so a failure on a
-                # later invoice can never roll back an email already sent.
-                await db.commit()
-            else:
-                skipped.append(item.document_id)
-                if pdf_key_to_cleanup:
+                    async def _commit_reminder() -> None:
+                        nonlocal reminder_committed
+                        await db.commit()
+                        reminder_committed = True
+
+                    await run_uninterruptible(_commit_reminder())
+                except (InvalidReminderError, ReminderNotAllowedError):
+                    logger.warning(
+                        "Invoice state changed mid-flight after purring email delivery "
+                        "for company_id=%s document_id=%s",
+                        company.id,
+                        item.document_id,
+                    )
+                    if reminder_uploaded_keys and not reminder_committed:
+                        await bilag_service.cleanup_orphan_blobs(
+                            db, storage, reminder_uploaded_keys
+                        )
+                    else:
+                        with contextlib.suppress(Exception):
+                            await db.rollback()
                     with contextlib.suppress(Exception):
-                        await storage.delete(pdf_key_to_cleanup)
+                        await db.refresh(company)
+                    # If the same stage was already created concurrently, link the
+                    # delivered log onto that reminder so later stages stay unblocked.
+                    if email_log_id is not None:
+                        with contextlib.suppress(Exception):
+                            existing_rem_id = await db.scalar(
+                                select(InvoiceReminder.id).where(
+                                    InvoiceReminder.company_id == company.id,
+                                    InvoiceReminder.sales_document_id == item.document_id,
+                                    InvoiceReminder.sequence_no == preview.sequence_no,
+                                )
+                            )
+                            if existing_rem_id is not None:
+                                await db.execute(
+                                    update(DocumentEmailLog)
+                                    .where(
+                                        DocumentEmailLog.id == email_log_id,
+                                        DocumentEmailLog.company_id == company.id,
+                                    )
+                                    .values(document_ref_id=existing_rem_id)
+                                )
+                                await run_uninterruptible(db.commit())
+                    skipped.append(item.document_id)
+                    continue
+                except Exception:
+                    logger.warning(
+                        "Post-send reminder persistence failed for company_id=%s document_id=%s",
+                        company.id,
+                        item.document_id,
+                    )
+                    if reminder_uploaded_keys and not reminder_committed:
+                        await bilag_service.cleanup_orphan_blobs(
+                            db, storage, reminder_uploaded_keys
+                        )
+                    else:
+                        with contextlib.suppress(Exception):
+                            await db.rollback()
+                    with contextlib.suppress(Exception):
+                        await db.refresh(company)
+                    skipped.append(item.document_id)
+                    continue
+                except BaseException:
+                    if reminder_uploaded_keys and not reminder_committed:
+                        await bilag_service.cleanup_orphan_blobs(
+                            db, storage, reminder_uploaded_keys
+                        )
+                    raise
+
+                created.append(
+                    CreatedAutoPurringRecord(
+                        document_id=item.document_id,
+                        document_number=item.document_number,
+                        buyer_name=item.buyer_name,
+                        reminder_id=record.reminder.id,
+                        kind=record.reminder.kind,
+                        sequence_no=record.reminder.sequence_no,
+                        fee_amount=record.reminder.fee_amount,
+                        interest_amount=record.reminder.interest_amount,
+                        total_amount=record.reminder.total_amount,
+                        voucher_no=record.voucher_no,
+                        email_sent=True,
+                        email_error=None,
+                    )
+                )
 
         return AutoPurringRunResult(
             as_of_date=as_of,
@@ -633,295 +956,4 @@ async def run_due_auto_purring(
             skipped_document_ids=tuple(skipped),
             skipped_missing_email_document_ids=tuple(skipped_missing_email),
         )
-
-    pending_emails: list[tuple[int, int, str]] = []
-    should_email = send_emails or preview_result.plan.auto_email_via_eea
-
-    # Phase 1 (interactive manual run): create and persist each selected reminder
-    # inside a savepoint so a validation failure on a later invoice can never
-    # roll back reminders already created.
-    for item in preview_result.items:
-        if selected_ids is not None and item.document_id not in selected_ids:
-            continue
-        if not item.allowed:
-            skipped.append(item.document_id)
-            continue
-
-        include_interest = (
-            preview_result.plan.include_default_interest
-            and item.recommended_kind in {ReminderKind.PURRING, ReminderKind.INKASSOVARSEL}
-        )
-
-        try:
-            async with db.begin_nested():
-                record = await reminder_service.create_reminder(
-                    db,
-                    storage,
-                    company=company,
-                    document_pk=item.document_id,
-                    kind=item.recommended_kind,
-                    sent_date=as_of,
-                    include_interest=include_interest,
-                    created_by_user_id=created_by_user_id,
-                    today=as_of,
-                )
-        except InvalidReminderError:
-            skipped.append(item.document_id)
-            continue
-
-        idx = len(created)
-        target_email = (email_map.get(item.document_id) or "").strip()
-        email_error: str | None = None
-        if should_email:
-            if not target_email:
-                skipped_missing_email.append(item.document_id)
-                email_error = "Kunden mangler registrert e-postadresse"
-            elif not is_eea_doc_mail_configured():
-                email_error = "E-postutsending av dokumenter er midlertidig utilgjengelig"
-            else:
-                pending_emails.append((idx, record.reminder.id, target_email))
-
-        created.append(
-            CreatedAutoPurringRecord(
-                document_id=item.document_id,
-                document_number=item.document_number,
-                buyer_name=item.buyer_name,
-                reminder_id=record.reminder.id,
-                kind=record.reminder.kind,
-                sequence_no=record.reminder.sequence_no,
-                fee_amount=record.reminder.fee_amount,
-                interest_amount=record.reminder.interest_amount,
-                total_amount=record.reminder.total_amount,
-                voucher_no=record.voucher_no,
-                email_sent=False,
-                email_error=email_error,
-            )
-        )
-
-    # Phase 2: flush/commit persisted reminders before dispatching external emails.
-    if pending_emails:
-        await db.commit()
-        for idx, reminder_id, target_email in pending_emails:
-            log, _ = await portal_service.send_company_document_email(
-                db,
-                storage,
-                company=company,
-                document_kind=DocumentEmailKind.PURRING,
-                document_ref_id=reminder_id,
-                recipient_email=target_email,
-                include_share_link=True,
-                include_pdf=True,
-                sent_by_user_id=created_by_user_id,
-            )
-            prev = created[idx]
-            created[idx] = CreatedAutoPurringRecord(
-                document_id=prev.document_id,
-                document_number=prev.document_number,
-                buyer_name=prev.buyer_name,
-                reminder_id=prev.reminder_id,
-                kind=prev.kind,
-                sequence_no=prev.sequence_no,
-                fee_amount=prev.fee_amount,
-                interest_amount=prev.interest_amount,
-                total_amount=prev.total_amount,
-                voucher_no=prev.voucher_no,
-                email_sent=log.status.value == "sendt",
-                email_error=log.error_message,
-            )
-
-    return AutoPurringRunResult(
-        as_of_date=as_of,
-        created=tuple(created),
-        skipped_document_ids=tuple(skipped),
-        skipped_missing_email_document_ids=tuple(skipped_missing_email),
-    )
-
-
-def _auto_purring_sweep_interval_seconds() -> int:
-    """Resolve the background auto-purring sweep interval in seconds (0 disables)."""
-    configured = getattr(get_settings(), "auto_purring_sweep_interval_seconds", None)
-    if configured is not None:
-        return int(configured)
-    raw = os.environ.get("AUTO_PURRING_SWEEP_INTERVAL_SECONDS")
-    if raw is not None and raw.strip():
-        try:
-            return int(raw.strip())
-        except ValueError:
-            logger.warning("Ignoring invalid AUTO_PURRING_SWEEP_INTERVAL_SECONDS value")
-    return DEFAULT_AUTO_PURRING_SWEEP_INTERVAL_SECONDS
-
-
-async def sweep_due_auto_purring(
-    sessions: async_sessionmaker[AsyncSession],
-    storage_factory: Callable[[], DocumentStorage],
-    *,
-    today: date | None = None,
-) -> AutoPurringSweepSummary:
-    """Run scheduled auto-purring for every active company with an enabled plan.
-
-    Each company executes inside its own isolated database session so a locked
-    period or missing configuration in one company never interrupts others.
-    Test/sandbox companies and closed companies are skipped, and storage is
-    constructed lazily only when at least one reminder is actually due.
-    """
-    as_of = today or today_in_norway()
-    async with sessions() as db:
-        enabled_company_ids = list(
-            await db.scalars(
-                select(AutoPurringPlan.company_id)
-                .join(Company, Company.id == AutoPurringPlan.company_id)
-                .where(
-                    AutoPurringPlan.enabled.is_(True),
-                    Company.closed_at.is_(None),
-                    Company.is_test.is_(False),
-                )
-                .order_by(AutoPurringPlan.company_id.asc())
-            )
-        )
-
-    if not enabled_company_ids:
-        return AutoPurringSweepSummary()
-
-    storage: DocumentStorage | None = None
-    companies_checked = 0
-    reminders_created = 0
-    emails_sent = 0
-    skipped_missing_email = 0
-    skipped_email_disabled = 0
-    failed = 0
-
-    for company_id in enabled_company_ids:
-        companies_checked += 1
-        try:
-            async with sessions() as db:
-                company = await db.scalar(
-                    select(Company)
-                    .options(selectinload(Company.bank_accounts))
-                    .where(
-                        Company.id == company_id,
-                        Company.closed_at.is_(None),
-                        Company.is_test.is_(False),
-                    )
-                )
-                if company is None:
-                    continue
-                plan = await db.scalar(
-                    select(AutoPurringPlan).where(
-                        AutoPurringPlan.company_id == company.id,
-                        AutoPurringPlan.enabled.is_(True),
-                    )
-                )
-                if plan is None:
-                    continue
-
-                if not plan.auto_email_via_eea or not is_eea_doc_mail_configured():
-                    # Never create reminders or book fees/interest in an unattended
-                    # background sweep when outbound EEA email is off or unconfigured.
-                    skipped_email_disabled += 1
-                    continue
-
-                preview_result = await preview_due_auto_purring(db, company=company, today=as_of)
-                allowed_ids = [item.document_id for item in preview_result.items if item.allowed]
-                if not allowed_ids:
-                    continue
-
-                if storage is None:
-                    storage = storage_factory()
-
-                recipient_emails = await _last_sent_invoice_emails(
-                    db, company_id=company.id, document_ids=allowed_ids
-                )
-
-                run_result = await run_due_auto_purring(
-                    db,
-                    storage,
-                    company=company,
-                    document_ids=allowed_ids,
-                    recipient_emails=recipient_emails,
-                    send_emails=True,
-                    created_by_user_id=plan.updated_by_user_id,
-                    today=as_of,
-                    manual=False,
-                )
-                if run_result.skipped_missing_email_document_ids:
-                    skipped_missing_email += len(run_result.skipped_missing_email_document_ids)
-                    await _notify_missing_email_invoices(
-                        db,
-                        company=company,
-                        missing_count=len(run_result.skipped_missing_email_document_ids),
-                        as_of=as_of,
-                    )
-                await db.commit()
-                reminders_created += len(run_result.created)
-                emails_sent += sum(1 for item in run_result.created if item.email_sent)
-        except Exception:
-            failed += 1
-            logger.exception("Scheduled auto-purring sweep failed for company_id=%s", company_id)
-
-    return AutoPurringSweepSummary(
-        companies_checked=companies_checked,
-        reminders_created=reminders_created,
-        emails_sent=emails_sent,
-        skipped_missing_email=skipped_missing_email,
-        skipped_email_disabled=skipped_email_disabled,
-        failed=failed,
-    )
-
-
-async def sweep_regularly(
-    sessions: Callable[[], async_sessionmaker[AsyncSession]],
-    storage_factory: Callable[[], DocumentStorage],
-) -> None:
-    """Background loop issuing scheduled auto-purring reminders during daytime Oslo hours.
-
-    Uses UTC wall-clock alignment (``seconds_until_aligned_tick``, minimum 5
-    minutes) and skips Norwegian overnight quiet hours (20:00-07:59 Oslo) so
-    serverless Postgres can scale to zero between sweeps and customers never
-    receive payment reminders in the middle of the night.
-    """
-    initial_interval = _auto_purring_sweep_interval_seconds()
-    if initial_interval <= 0:
-        return
-    logger.info(
-        "Auto-purring background sweeper enabled: interval_s=%d",
-        max(_MIN_SWEEP_INTERVAL_SECONDS, int(initial_interval)),
-    )
-    await asyncio.sleep(_FIRST_SWEEP_DELAY_SECONDS)
-    while True:
-        interval = _auto_purring_sweep_interval_seconds()
-        if interval <= 0:
-            return
-        try:
-            now_oslo = utc_now().astimezone(_OSLO)
-            if not is_oslo_quiet_hours(now_oslo, start_hour=20, end_hour=8):
-                sweep_started = time.monotonic()
-                summary = await sweep_due_auto_purring(
-                    sessions(),
-                    storage_factory,
-                    today=now_oslo.date(),
-                )
-                sweep_ms = round((time.monotonic() - sweep_started) * 1000)
-                if summary.failed:
-                    logger.warning(
-                        "Auto-purring sweep finished with failures: "
-                        "companies=%d created=%d emailed=%d failed=%d duration_ms=%d",
-                        summary.companies_checked,
-                        summary.reminders_created,
-                        summary.emails_sent,
-                        summary.failed,
-                        sweep_ms,
-                    )
-                elif summary.reminders_created:
-                    logger.info(
-                        "Auto-purring sweep finished: "
-                        "companies=%d created=%d emailed=%d duration_ms=%d",
-                        summary.companies_checked,
-                        summary.reminders_created,
-                        summary.emails_sent,
-                        sweep_ms,
-                    )
-        except Exception:
-            logger.exception("Auto-purring background sweep failed")
-        await asyncio.sleep(
-            seconds_until_aligned_tick(max(_MIN_SWEEP_INTERVAL_SECONDS, int(interval)))
-        )
+    return AutoPurringRunResult(as_of_date=as_of, created=(), skipped_document_ids=())

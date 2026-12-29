@@ -10,12 +10,12 @@
 import type { CashForecast, Company, Frist, Frister, Summary } from './api';
 import type { OpenBankingOverviewResponse } from './api_bank_payments';
 import { formatPsd2AccountAmount } from './dashboard_psd2';
-import { isoDate, kontonummer, kroner } from './format';
+import { isoDate, isoToUtcDayMs as utcDayMs, kontonummer, kroner } from './format';
 import { placeFor } from './frister';
 import { t } from './i18n';
 import { formatOre, formatSignedKroner, parseOre } from './likviditet';
 import { booksBehind } from './regnskap';
-import { canInCompany } from './session';
+import { canInCompany, isTestCompany } from './session';
 
 export type HubActionTone = 'over' | 'warn' | 'neutral';
 
@@ -80,11 +80,6 @@ export interface HubDataInput {
 const MAX_VISIBLE_ACTIONS = 6;
 const IMMINENT_DEADLINE_DAYS = 14;
 const MAX_BOOKED_ACCOUNTS = 4;
-
-function utcDayMs(iso: string): number {
-  const [year, month, day] = iso.split('-').map(Number);
-  return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
-}
 
 function daysBetween(targetIso: string, todayIso: string): number {
   return Math.round((utcDayMs(targetIso) - utcDayMs(todayIso)) / 86_400_000);
@@ -341,6 +336,7 @@ export function buildHubActionQueue(input: HubDataInput): HubActionQueueModel {
         imminent.push({ frist, days });
       }
     }
+    imminent.sort((a, b) => a.days - b.days);
     const nextImminent = imminent[0];
     if (nextImminent !== undefined) {
       const place = placeFor(nextImminent.frist);
@@ -373,16 +369,25 @@ export function buildHubActionQueue(input: HubDataInput): HubActionQueueModel {
           `${totalCount} ${totalCount === 1 ? 'item' : 'items'}`,
         );
 
-  const footerLinks: HubLink[] = isPrivate
-    ? [
-        { label: t('Lag faktura →', 'Create invoice →'), href: '/faktura/' },
-        { label: t('Registrer inntekt →', 'Record income →'), href: '/kontantstrom/?retning=inn' },
-      ]
-    : [
-        { label: t('Lag faktura →', 'Create invoice →'), href: '/faktura/' },
-        { label: t('Innboks →', 'Inbox →'), href: '/innkommende/' },
-        { label: t('Frister →', 'Deadlines →'), href: '/frister/' },
-      ];
+  const canWriteLedger = canInCompany(company, 'ledger:write');
+  const canWriteInvoices = canInCompany(company, 'invoices:write') || canWriteLedger;
+  const footerLinks: HubLink[] = [];
+  if (canWriteInvoices) {
+    footerLinks.push({ label: t('Lag faktura →', 'Create invoice →'), href: '/faktura/' });
+  }
+  if (isPrivate) {
+    if (canWriteLedger) {
+      footerLinks.push({
+        label: t('Registrer inntekt →', 'Record income →'),
+        href: '/kontantstrom/?retning=inn',
+      });
+    }
+  } else {
+    footerLinks.push(
+      { label: t('Innboks →', 'Inbox →'), href: '/innkommende/' },
+      { label: t('Frister →', 'Deadlines →'), href: '/frister/' },
+    );
+  }
 
   return {
     items: visibleItems,
@@ -449,13 +454,15 @@ function buildBooksThroughMetric(summary: Summary): HubBankMetric | null {
 
 function buildPendingLiabilitiesMetric(summary: Summary): HubBankMetric | null {
   const payrollOre = parseOre(summary.payroll_payable ?? '0');
-  const cardOre = parseOre(summary.credit_card_balance);
-  const pendingOre = payrollOre + cardOre;
+  const cardOre = parseOre(summary.credit_card_balance ?? '0');
+  const posPayroll = payrollOre > 0n ? payrollOre : 0n;
+  const posCard = cardOre > 0n ? cardOre : 0n;
+  const pendingOre = posPayroll + posCard;
   if (pendingOre <= 0n) return null;
   const note =
-    payrollOre > 0n && cardOre > 0n
+    posPayroll > 0n && posCard > 0n
       ? t('Skyldig lønn/trekk og kredittkort', 'Payroll/tax and credit card payable')
-      : payrollOre > 0n
+      : posPayroll > 0n
         ? t('Skyldig lønn og skattetrekk', 'Payroll and withholding tax payable')
         : t('Ubetalt kredittkortgjeld', 'Unpaid credit card balance');
   return {
@@ -716,12 +723,16 @@ export function buildHubBankModel(input: HubDataInput): HubBankModel {
     });
   }
 
-  const footerLinks: HubLink[] = [
-    { label: t('Last opp kontoutskrift →', 'Upload bank statement →'), href: '/bank/' },
-  ];
+  const footerLinks: HubLink[] = [];
+  if (canInCompany(company, 'ledger:write')) {
+    footerLinks.push({
+      label: t('Last opp kontoutskrift →', 'Upload bank statement →'),
+      href: '/bank/',
+    });
+  }
   if (!isPrivate) {
     footerLinks.push({ label: t('Betalinger →', 'Payments →'), href: '/betalinger/' });
-    if (company.is_test !== true && canInCompany(company, 'organization:manage')) {
+    if (!isTestCompany(company) && canInCompany(company, 'organization:manage')) {
       footerLinks.push({
         label: t('Koble til bank →', 'Connect bank →'),
         href: '/organisasjon/#bankintegrasjon',

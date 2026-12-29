@@ -14,6 +14,7 @@ from myntos.aksjonaer.xmlwriter.common import (
     ContactInfo,
     _add,
     _clean_phone,
+    _clean_xml_text,
     _dec_d,
     _event_dt,
     _fmt_decimal,
@@ -51,23 +52,27 @@ def build_hovedskjema(
     gen = _grp(root, "GenerellInformasjon-grp-2587", gruppeid="2587")
     selskap = _grp(gen, "Selskap-grp-2588", gruppeid="2588")
     _add(selskap, "EnhetOrganisasjonsnummer-datadef-18", orid="18", text=orgnr)
-    if company.name:
-        _add(selskap, "EnhetNavn-datadef-1", orid="1", text=company.name.strip()[:175])
-    if company.address_line:
-        _add(selskap, "EnhetAdresse-datadef-15", orid="15", text=company.address_line.strip()[:105])
-    postal = (company.postal_code or "").strip()
+    c_company_name = _clean_xml_text(company.name)[:175]
+    if c_company_name:
+        _add(selskap, "EnhetNavn-datadef-1", orid="1", text=c_company_name)
+    c_address = _clean_xml_text(company.address_line)[:105]
+    if c_address:
+        _add(selskap, "EnhetAdresse-datadef-15", orid="15", text=c_address)
+    postal = _clean_xml_text(company.postal_code)
     if _POSTAL_4.match(postal):
         _add(selskap, "EnhetPostnummer-datadef-6673", orid="6673", text=postal)
-    if company.city:
-        _add(selskap, "EnhetPoststed-datadef-6674", orid="6674", text=company.city.strip()[:35])
-    if sc.isin:
-        _add(selskap, "EnhetISINNummer-datadef-17513", orid="17513", text=sc.isin[:35])
+    c_city = _clean_xml_text(company.city)[:35]
+    if c_city:
+        _add(selskap, "EnhetPoststed-datadef-6674", orid="6674", text=c_city)
+    c_isin = _clean_xml_text(sc.isin)[:35]
+    if c_isin:
+        _add(selskap, "EnhetISINNummer-datadef-17513", orid="17513", text=c_isin)
     _add(selskap, "AksjeType-datadef-17659", orid="17659", text=sc.code)
     _add(selskap, "Inntektsar-datadef-692", orid="692", text=str(computed.year))
 
-    c_email = ((contact.email if contact else None) or company.email or "").strip()[:100]
-    c_name = ((contact.name if contact else None) or "").strip()[:150]
-    c_role = ((contact.role if contact else None) or "").strip()[:40]
+    c_email = _clean_xml_text((contact.email if contact else None) or company.email)[:100]
+    c_name = _clean_xml_text(contact.name if contact else None)[:150]
+    c_role = _clean_xml_text(contact.role if contact else None)[:40]
     c_phone = _clean_phone((contact.phone if contact else None) or company.phone)
     if any((c_name, c_role, c_email, c_phone)):
         kp = _grp(gen, "Kontaktperson-grp-3442", gruppeid="3442")
@@ -185,11 +190,11 @@ def build_hovedskjema(
         )
         or (
             item[0].event_type == EventType.FONDSEMISJON.value
-            and (item[0].subtype or "nye_aksjer") == "nye_aksjer"
+            and (item[0].subtype or "nye_aksjer").strip().casefold() == "nye_aksjer"
         )
         or (
             item[0].event_type == EventType.KLASSEENDRING.value
-            and (item[0].subtype or "SD_INN").upper() in ("SD_INN", "C")
+            and (item[0].subtype or "SD_INN").strip().upper() in ("SD_INN", "C")
         )
     ]
     post11_evs = [
@@ -206,20 +211,20 @@ def build_hovedskjema(
         )
         or (
             item[0].event_type == EventType.KLASSEENDRING.value
-            and (item[0].subtype or "").upper() == "SD_UT"
+            and (item[0].subtype or "").strip().upper() == "SD_UT"
         )
     ]
     post13_evs = [
         item
         for item in computed.year_events
         if item[0].event_type == EventType.KAPITALNEDSETTELSE.value
-        and item[0].subtype == "overkurs"
+        and (item[0].subtype or "").strip().casefold() == "overkurs"
     ]
     post14_evs = [
         item
         for item in computed.year_events
         if item[0].event_type == EventType.FONDSEMISJON.value
-        and item[0].subtype == "okning_palydende"
+        and (item[0].subtype or "").strip().casefold() == "okning_palydende"
     ]
     post15_evs = [
         item
@@ -230,13 +235,13 @@ def build_hovedskjema(
         item
         for item in computed.year_events
         if item[0].event_type == EventType.KAPITALNEDSETTELSE.value
-        and item[0].subtype == "tapsdekning"
+        and (item[0].subtype or "").strip().casefold() == "tapsdekning"
     ]
     post17_evs = [
         item
         for item in computed.year_events
         if item[0].event_type == EventType.KAPITALNEDSETTELSE.value
-        and (item[0].subtype or "utbetaling") == "utbetaling"
+        and (item[0].subtype or "utbetaling").strip().casefold() == "utbetaling"
     ]
     post18_evs = [
         item
@@ -254,7 +259,7 @@ def build_hovedskjema(
                 gruppeid="3451",
             )
             total = ev.total_amount or _ZERO
-            sub = ev.subtype or "Y"
+            sub = (ev.subtype or "Y").strip().upper()
             _add(
                 row,
                 "AksjeUtbytteISINAksjetype-datadef-17665",
@@ -264,10 +269,30 @@ def build_hovedskjema(
             if sub == "Y":
                 if ev.amount_per_share is not None:
                     per_share = ev.amount_per_share
-                elif shares_at > 0:
-                    per_share = (total / Decimal(shares_at)).quantize(_SIX, rounding=ROUND_HALF_UP)
                 else:
-                    per_share = _ZERO
+                    # Divide by dividend-bearing shares (excluding egne aksjer which
+                    # receive no dividend under aksjeloven § 8-1 / § 9-2).
+                    dividend_shares = sum(
+                        int(line.shares or 0)
+                        for line in ev.lines
+                        if int(line.shares or 0) > 0 and (line.amount or _ZERO) > _ZERO
+                    )
+                    if dividend_shares <= 0:
+                        dividend_shares = sum(
+                            int(line.shares or 0) for line in ev.lines if int(line.shares or 0) > 0
+                        )
+                    if dividend_shares <= 0:
+                        own_shares = sum(
+                            hs.closing_shares
+                            for hs in computed.shareholders
+                            if hs.shareholder.is_own_shares
+                        )
+                        dividend_shares = max(0, shares_at - own_shares) or shares_at
+                    per_share = (
+                        (total / Decimal(dividend_shares)).quantize(_SIX, rounding=ROUND_HALF_UP)
+                        if dividend_shares > 0
+                        else _ZERO
+                    )
                 _add(
                     row,
                     "AksjeUtbyttePerAksje-datadef-23946",
@@ -289,14 +314,19 @@ def build_hovedskjema(
             d = event_details(ev)
             row = _grp(p9_wrap, "AntallNyutstedteAksjer-grp-3453", gruppeid="3453")
             new_cnt = int(ev.total_shares or 0)
-            sub = ev.subtype or "N"
+            sub = (ev.subtype or "N").strip().upper()
             _add(
                 row,
                 "AksjerNyutstedteStiftelseMvAntall-datadef-17668",
                 orid="17668",
                 text=str(new_cnt),
             )
-            _add(row, "AksjerStiftelseMvAntall-datadef-17669", orid="17669", text=str(shares_after))
+            _add(
+                row,
+                "AksjerStiftelseMvAntall-datadef-17669",
+                orid="17669",
+                text=str(max(1, shares_after)),
+            )
             _add(row, "AksjerNyutstedteStiftelseMvType-datadef-17670", orid="17670", text=sub)
             _add(
                 row,
@@ -341,11 +371,11 @@ def build_hovedskjema(
             elif ev.event_type == EventType.FONDSEMISJON.value:
                 code = "E"
             elif ev.event_type == EventType.FUSJON_TILGANG.value:
-                code = (ev.subtype or "U").upper()
+                code = (ev.subtype or "").strip().upper() or "U"
             elif ev.event_type == EventType.FISJON_TILGANG.value:
-                code = (ev.subtype or "I").upper()
+                code = (ev.subtype or "").strip().upper() or "I"
             else:
-                code = "C" if (ev.subtype or "").upper() == "C" else "SD"
+                code = "C" if (ev.subtype or "").strip().upper() == "C" else "SD"
 
             if code != "C":
                 _add(
@@ -439,8 +469,11 @@ def build_hovedskjema(
         for ev, shares_after, _ in post11_evs:
             d = event_details(ev)
             row = _grp(p11_wrap, "SlettedeAksjerAvgang-grp-3457", gruppeid="3457")
-            deleted = max(1, int(ev.total_shares or computed.opening.shares or 1))
-            par_deleted = ev.amount_per_share or computed.opening.par_value
+            shares_before, par_before = computed.event_before_state.get(
+                ev.id, (computed.opening.shares, computed.opening.par_value)
+            )
+            deleted = max(1, int(ev.total_shares or shares_before or 1))
+            par_deleted = ev.amount_per_share if ev.amount_per_share is not None else par_before
             sub = (ev.subtype or "L").strip().upper()
             _add(
                 row,
@@ -488,13 +521,16 @@ def build_hovedskjema(
         for ev, shares_after, par_after in post12_evs:
             d = event_details(ev)
             row = _grp(p12_wrap, "SlettedeAksjerOmfordeling-grp-3459", gruppeid="3459")
-            deleted = max(1, int(ev.total_shares or 1))
+            shares_before, par_before = computed.event_before_state.get(
+                ev.id, (computed.opening.shares, computed.opening.par_value)
+            )
+            deleted = max(1, int(ev.total_shares or shares_before or 1))
             if ev.event_type == EventType.SPLEIS.value:
                 code = "V"
             elif ev.event_type == EventType.FUSJON_AVGANG.value:
-                code = (ev.subtype or "U").upper()
+                code = (ev.subtype or "").strip().upper() or "U"
             elif ev.event_type == EventType.FISJON_AVGANG.value:
-                code = (ev.subtype or "I").upper()
+                code = (ev.subtype or "").strip().upper() or "I"
             else:
                 code = "SD"
             _add(row, "AksjerSlettedeSpleisMvAntall-datadef-17693", orid="17693", text=str(deleted))
@@ -514,7 +550,7 @@ def build_hovedskjema(
                     text=_fmt_decimal(par_after, max_decimals=6),
                 )
             else:
-                par_deleted = ev.amount_per_share or computed.opening.par_value
+                par_deleted = ev.amount_per_share if ev.amount_per_share is not None else par_before
                 _add(
                     row,
                     "AksjerSlettedeFisjonPalydende-datadef-23952",

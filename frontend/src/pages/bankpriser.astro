@@ -22,6 +22,7 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   day: 'numeric',
   month: 'long',
   year: 'numeric',
+  timeZone: 'Europe/Oslo',
 });
 
 const gebyrKlasse = (niva: SkjulteGebyrer) => `gebyr-niva gebyr-niva-${gebyrRangering[niva]}`;

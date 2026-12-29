@@ -16,6 +16,8 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import read_upload_capped
+from myntos.api.v1.skatt_ekstra._auth_guards import make_post_io_company_verifier
 from myntos.api.v1.skatt_ekstra.schemas import (
     AltinnCorrespondenceSummaryResponse,
     AltinnCustomsPullResponse,
@@ -202,7 +204,7 @@ async def import_customs_declarations(
     or ``default_mva_code`` is not in 81-85. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read(toll.MAX_CUSTOMS_ZIP_TOTAL_BYTES + 1)
+    raw = await read_upload_capped(file, max_bytes=toll.MAX_CUSTOMS_ZIP_TOTAL_BYTES)
     result = await toll.import_declarations(
         db,
         company=context.company,
@@ -210,6 +212,12 @@ async def import_customs_declarations(
         default_mva_code=default_mva_code,
         dry_run=dry_run,
         created_by_user_id=user.id,
+        post_io_verify=make_post_io_company_verifier(
+            context,
+            user,
+            permission=Permission.LEDGER_WRITE,
+            expected_orgnr=context.company.orgnr if context.company.has_orgnr else None,
+        ),
     )
     return CustomsImportResponse(
         company_id=context.company.id,
@@ -465,6 +473,14 @@ async def pull_customs_from_altinn(
         default_mva_code=body.default_mva_code,
         dry_run=body.dry_run,
         created_by_user_id=user.id,
+        post_io_verify=make_post_io_company_verifier(
+            context,
+            user,
+            permission=Permission.LEDGER_WRITE,
+            require_non_test=True,
+            feature="Henting av tolldeklarasjoner fra Altinn",
+            expected_orgnr=context.company.orgnr,
+        ),
     )
     return AltinnCustomsPullResponse(
         company_id=context.company.id,

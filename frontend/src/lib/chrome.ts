@@ -20,12 +20,26 @@ import {
   filterQuickNav,
   type NavModuleItem,
 } from './quicknav';
+import { safeLocalStorage as storage } from './storage';
 
 /** Fired after deferred signed-in chrome templates are unwrapped into the live DOM. */
 export const CHROME_HYDRATED_EVENT = 'myntos:chrome-hydrated';
 
+/** Return true when the signed-in global quick-nav palette (Cmd/Ctrl+K) is permitted. */
+export function isQuickNavAllowed(dataset: Record<string, string | undefined>): boolean {
+  if (dataset.auth !== 'inn') return false;
+  return (
+    dataset.portalOnly !== 'true' &&
+    dataset.salesOnly !== 'true' &&
+    dataset.quotesOnly !== 'true' &&
+    dataset.books !== 'nei'
+  );
+}
+
 let navDocumentListenersBound = false;
 let quickNavBound = false;
+let themeLangListenerBound = false;
+let openQuickNavDialog: (() => void) | null = null;
 
 /**
  * Unwrap any `<template data-auth-inn-template>` blocks placed on public pages
@@ -50,14 +64,6 @@ export function hydrateSignedInChrome(): boolean {
 export type Theme = 'dark' | 'light';
 
 const THEME_KEY = 'myntos.theme';
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 export function currentTheme(): Theme {
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
@@ -98,13 +104,18 @@ export function applyTheme(theme: Theme, remember = true): void {
 export function initThemeToggle(): void {
   applyTheme(currentTheme(), false);
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]')) {
+    if (button.dataset.themeBound === 'true') continue;
+    button.dataset.themeBound = 'true';
     button.addEventListener('click', () => {
       applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
     });
   }
-  document.addEventListener(LANG_EVENT, () => {
-    applyTheme(currentTheme(), false);
-  });
+  if (!themeLangListenerBound) {
+    themeLangListenerBound = true;
+    document.addEventListener(LANG_EVENT, () => {
+      applyTheme(currentTheme(), false);
+    });
+  }
 }
 
 function triggers(): HTMLButtonElement[] {
@@ -323,9 +334,25 @@ function initMerFilter(): void {
   });
 }
 
+function bindQuickNavTriggers(): void {
+  if (openQuickNavDialog === null) return;
+  const open = openQuickNavDialog;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-quicknav-trigger]')) {
+    if (button.dataset.quicknavBound === 'true') continue;
+    button.dataset.quicknavBound = 'true';
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      open();
+    });
+  }
+}
+
 /** Global Cmd/Ctrl+K quick-jump palette for signed-in users. */
 function initQuickNavPalette(): void {
-  if (quickNavBound) return;
+  if (quickNavBound) {
+    bindQuickNavTriggers();
+    return;
+  }
   const dialog = document.getElementById('hurtigmeny') as HTMLDialogElement | null;
   if (dialog === null) return;
   const input = dialog.querySelector<HTMLInputElement>('[data-quicknav-input]');
@@ -401,6 +428,7 @@ function initQuickNavPalette(): void {
   }
 
   function openPalette(): void {
+    if (!isQuickNavAllowed(document.documentElement.dataset)) return;
     closeMenus();
     input!.value = '';
     render('');
@@ -408,12 +436,8 @@ function initQuickNavPalette(): void {
     input!.focus();
   }
 
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-quicknav-trigger]')) {
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      openPalette();
-    });
-  }
+  openQuickNavDialog = openPalette;
+  bindQuickNavTriggers();
 
   dialog.querySelector('[data-quicknav-close]')?.addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', (event) => {
@@ -445,8 +469,7 @@ function initQuickNavPalette(): void {
   });
 
   document.addEventListener('keydown', (event) => {
-    if (document.documentElement.dataset.auth !== 'inn') return;
-    if (document.documentElement.dataset.portalOnly === 'true') return;
+    if (!isQuickNavAllowed(document.documentElement.dataset)) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       if (dialog.open) dialog.close();

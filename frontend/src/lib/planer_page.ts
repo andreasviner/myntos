@@ -22,7 +22,7 @@ import { reportUnexpectedError } from './clienterrors';
 import { currentCompany, hasBooksAccess, loadCompanies, refreshSetupBadge } from './company';
 import { el, maybe, setStatus, show } from './dom';
 import { isKiAvailable } from './features';
-import { t } from './i18n';
+import { isEnglish, LANG_EVENT, t } from './i18n';
 import { formatDay } from './kiinput';
 import {
   buyNote,
@@ -36,20 +36,36 @@ import {
   returnedReference,
   STILL_OPEN,
 } from './kiplan';
+import { isoDateDotted as formatIsoDate } from './format';
 import { safeExternalHttpsUrl } from './links';
 import { can, loadSession } from './session';
 
 const PLANS_BY_CODE = new Map<string, PrintedKiPlan>(KI_PLANS.map((p) => [p.code, p]));
+const EN_PLAN_NAMES: Readonly<Record<string, string>> = {
+  'KI Start': 'AI Start',
+  'KI Pluss': 'AI Plus',
+  'KI Pro': 'AI Pro',
+  'KI Ekspert': 'AI Expert',
+};
 
-function formatIsoDate(iso: string): string {
-  const parts = iso.split('-');
-  if (parts.length !== 3) return iso;
-  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+function formatPlanPrice(amount: string, en: boolean): string {
+  if (!en) return planPrice(amount);
+  const [rawWhole = '0', frac] = amount.replace(/\.00$/, '').split('.');
+  const whole = rawWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return frac === undefined ? `NOK ${whole}` : `NOK ${whole}.${frac}`;
 }
 
 function formatAmount(value: string): string {
   const num = Number(value);
-  if (Number.isNaN(num)) return `${value} kr`;
+  if (isEnglish()) {
+    if (!Number.isFinite(num)) return `NOK ${value}`;
+    const abs = new Intl.NumberFormat('en-GB', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(Math.abs(num));
+    return num < 0 ? `−NOK ${abs}` : `NOK ${abs}`;
+  }
+  if (!Number.isFinite(num)) return `${value} kr`;
   return `${new Intl.NumberFormat('nb-NO', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -84,6 +100,7 @@ export async function mountPlanerPage(): Promise<void> {
 
   let activeKiStatus: KiStatus | null = null;
   let activeCompany: Company | null = null;
+  let activeInvoices: KiBillingInvoice[] = [];
   let pendingPlanCode: string | null = null;
   let defaultBillingEmail = '';
   let selectedInterval: KiBillingInterval = 'monthly';
@@ -108,6 +125,7 @@ export async function mountPlanerPage(): Promise<void> {
           );
     }
 
+    const en = isEnglish();
     for (const card of document.querySelectorAll<HTMLElement>('[data-plan-card]')) {
       const code = card.dataset.planCard ?? '';
       const plan = PLANS_BY_CODE.get(code);
@@ -116,21 +134,24 @@ export async function mountPlanerPage(): Promise<void> {
       const unitEl = card.querySelector<HTMLElement>('[data-plan-unit]');
       const inclEl = card.querySelector<HTMLElement>('[data-plan-incl]');
       const saveEl = card.querySelector<HTMLElement>('[data-plan-savings]');
+      const exclAmt = isYearly ? plan.yearlyPriceExclVat : plan.priceExclVat;
+      const inclAmt = isYearly ? plan.yearlyPriceInclVat : plan.priceInclVat;
       if (amountEl !== null) {
-        amountEl.textContent = planPrice(isYearly ? plan.yearlyPriceExclVat : plan.priceExclVat);
+        amountEl.textContent = formatPlanPrice(exclAmt, en);
       }
       if (unitEl !== null) {
         unitEl.textContent = isYearly ? t('/ år eks. mva', '/ yr excl. VAT') : t('/ md eks. mva', '/ mo excl. VAT');
       }
       if (inclEl !== null) {
-        const inclStr = planPrice(isYearly ? plan.yearlyPriceInclVat : plan.priceInclVat);
-        inclEl.textContent = t(`${inclStr} inkl. mva`, `${inclStr} incl. VAT`);
+        inclEl.textContent = t(
+          `${formatPlanPrice(inclAmt, false)} inkl. mva`,
+          `${formatPlanPrice(inclAmt, true)} incl. VAT`,
+        );
       }
       if (saveEl !== null) {
-        const saveStr = planPrice(plan.yearlySavingsExclVat);
         saveEl.textContent = t(
-          `Spar ${saveStr} i året (1 mnd gratis)`,
-          `Save ${saveStr} per year (1 month free)`,
+          `Spar ${formatPlanPrice(plan.yearlySavingsExclVat, false)} i året (1 mnd gratis)`,
+          `Save ${formatPlanPrice(plan.yearlySavingsExclVat, true)} per year (1 month free)`,
         );
         show(saveEl, isYearly);
       }
@@ -182,13 +203,15 @@ export async function mountPlanerPage(): Promise<void> {
     el('#plan-month').textContent = monthLine(ki);
     const meter = el<HTMLMeterElement>('#plan-meter');
     if (ki.weekly !== null) {
+      const pct = Number.isFinite(ki.weekly.remaining_percent) ? ki.weekly.remaining_percent : 0;
       meter.max = 100;
-      meter.value = Math.max(0, Math.min(100, ki.weekly.remaining_percent));
+      meter.value = Math.max(0, Math.min(100, pct));
       meter.setAttribute('aria-label', t('Kvote igjen denne uken i prosent', 'Remaining weekly quota in percent'));
       show(meter, true);
     } else if (ki.current !== null) {
+      const pct = Number.isFinite(ki.current.remaining_percent) ? ki.current.remaining_percent : 0;
       meter.max = 100;
-      meter.value = Math.max(0, Math.min(100, ki.current.remaining_percent));
+      meter.value = Math.max(0, Math.min(100, pct));
       meter.setAttribute('aria-label', t('Kvote igjen denne måneden i prosent', 'Remaining monthly quota in percent'));
       show(meter, true);
     } else {
@@ -268,7 +291,10 @@ export async function mountPlanerPage(): Promise<void> {
           show(button, true);
         }
       } else if (canAny) {
-        button.textContent = `Kjøp ${button.closest('.plan')?.querySelector('.plan-name')?.textContent ?? code}`;
+        // Read canonical plan name from KI_PLANS rather than translated DOM text.
+        const planName = plan?.name ?? code;
+        const enName = Object.hasOwn(EN_PLAN_NAMES, planName) ? EN_PLAN_NAMES[planName] : planName;
+        button.textContent = t(`Kjøp ${planName}`, `Buy ${enName}`);
         show(button, true);
       } else {
         show(button, false);
@@ -338,6 +364,7 @@ export async function mountPlanerPage(): Promise<void> {
           return [] as KiBillingInvoice[];
         }),
       ]);
+      activeInvoices = invoices;
       drawPlans(company, ki);
       drawInvoices(company.id, invoices);
     } catch (error) {
@@ -378,6 +405,13 @@ export async function mountPlanerPage(): Promise<void> {
       }
     });
   }
+  document.addEventListener(LANG_EVENT, () => {
+    renderCardPrices();
+    if (activeCompany !== null && activeKiStatus !== null) {
+      drawPlans(activeCompany, activeKiStatus);
+      drawInvoices(activeCompany.id, activeInvoices);
+    }
+  });
   renderCardPrices();
 
   const session = await loadSession();
@@ -476,14 +510,13 @@ export async function mountPlanerPage(): Promise<void> {
         })
         .catch(() => undefined);
     } catch (error) {
-      setStatus(
-        confirmStatus,
+      const errorMsg =
         error instanceof ApiError && error.status === 403
           ? `Bare eieren av ${targetCompany.name} kan endre KI-plan.`
           : error instanceof ApiError
             ? `Kunne ikke oppdatere planen: ${error.message}`
-            : 'Kunne ikke oppdatere planen. Prøv igjen.',
-      );
+            : 'Kunne ikke oppdatere planen. Prøv igjen.';
+      setStatus(confirmDialog.open ? confirmStatus : planStatus, errorMsg);
       confirmSubmit.disabled = !confirmAccept.checked;
     } finally {
       confirmCancelBtn.disabled = false;
@@ -568,6 +601,6 @@ export async function mountPlanerPage(): Promise<void> {
   });
 
   const reference = returnedReference(window.location.search);
-  if (reference !== null) await settleReturn(company, reference);
+  if (reference !== null && isKiAvailable()) await settleReturn(company, reference);
   await refreshPlans(company);
 }

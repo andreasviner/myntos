@@ -44,7 +44,11 @@ from myntos.auth.oidc.client import (
     OidcError,
     OidcProfile,
     ProviderConfig,
+    ProviderMisconfiguredError,
     ProviderNotConfiguredError,
+    clean_oidc_email,
+    clean_oidc_name,
+    clean_oidc_subject,
     exact_issuer,
 )
 from myntos.auth.signing_keys import (
@@ -75,7 +79,7 @@ GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"
 # Microsoft's discovery document for the shared endpoints returns this literal
 # placeholder in the issuer, to be replaced with the signing tenant's id.
 _TENANT_PLACEHOLDER = "{tenantid}"
-_GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+_GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
 
 
 # --- Google ---------------------------------------------------------------------
@@ -116,27 +120,26 @@ def microsoft_profile(claims: dict[str, Any]) -> OidcProfile:
     which does not block them from getting an account, only from being attached
     to an account that already exists.
     """
-    subject = claims.get("sub")
-    if not isinstance(subject, str):
-        raise OidcError("id_token is missing 'sub'")
+    subject = clean_oidc_subject(claims.get("sub"))
 
-    email = claims.get("email")
-    if not isinstance(email, str) or "@" not in email:
+    email = clean_oidc_email(claims.get("email"))
+    from_email_claim = email is not None
+    if email is None:
         # Work and school accounts often carry the address here instead.
-        candidate = claims.get("preferred_username")
-        email = candidate if isinstance(candidate, str) and "@" in candidate else None
+        # Microsoft's ``xms_edov`` claim certifies only ``email``, never the
+        # mutable ``preferred_username`` fallback.
+        email = clean_oidc_email(claims.get("preferred_username"))
     if email is None:
         raise OidcError(
             "id_token carries no email address: add the 'email' optional claim "
             "to the app registration"
         )
 
-    name = claims.get("name")
     return OidcProfile(
         subject=subject,
         email=email,
-        email_verified=claims.get("xms_edov") is True,
-        full_name=name if isinstance(name, str) and name.strip() else None,
+        email_verified=from_email_claim and claims.get("xms_edov") is True,
+        full_name=clean_oidc_name(claims.get("name")),
     )
 
 
@@ -157,6 +160,33 @@ def microsoft_well_known(tenant: str) -> str:
 # token examples (https://docs.idura.app/verify/e-ids/norwegian-bankid/).
 IDURA_NORWEGIAN_BANKID = "nobankid-oidc"
 _DEFAULT_BANKID_ACR = "urn:grn:authn:no:bankid:substantial"
+# Idura represents BankID level HIGH with the base URN ``urn:grn:authn:no:bankid``
+# (and its ``:high`` / ``:central`` / ``:mobile`` variants) while level
+# SUBSTANTIAL (BankID Biometrics) uses the longer URN
+# ``urn:grn:authn:no:bankid:substantial``. Explicit tier matching prevents
+# ``startswith("urn:grn:authn:no:bankid:")`` from accepting a SUBSTANTIAL
+# downgrade when a deployment configures HIGH.
+_BANKID_HIGH_ACRS = frozenset(
+    {
+        "urn:grn:authn:no:bankid",
+        "urn:grn:authn:no:bankid:high",
+        "urn:grn:authn:no:bankid:central",
+        "urn:grn:authn:no:bankid:mobile",
+    }
+)
+
+
+def _bankid_acr_satisfies(actual: str, configured_acr_values: str) -> bool:
+    """Whether ``actual`` satisfies the configured BankID ``acr_values`` floor."""
+    expected_tokens = configured_acr_values.split() or [_DEFAULT_BANKID_ACR]
+    for expected in expected_tokens:
+        if actual == expected:
+            return True
+        if expected in _BANKID_HIGH_ACRS and actual in _BANKID_HIGH_ACRS:
+            return True
+        if expected == _DEFAULT_BANKID_ACR and actual in _BANKID_HIGH_ACRS:
+            return True
+    return False
 
 
 def bankid_issuer(configured: str) -> str:
@@ -194,9 +224,7 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
     The birth date, ``uniqueuserid`` and the certificate fields Idura also
     sends are not read at all.
     """
-    subject = claims.get("sub")
-    if not isinstance(subject, str) or not subject.strip():
-        raise OidcError("id_token is missing 'sub'")
+    subject = clean_oidc_subject(claims.get("sub"))
 
     scheme = claims.get("identityscheme")
     if scheme is not None and scheme != IDURA_NORWEGIAN_BANKID:
@@ -207,9 +235,7 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
         actual = claims.get(claim_name)
         if actual is None:
             continue
-        if not isinstance(actual, str) or not (
-            actual == expected_acr or actual.startswith(f"{expected_acr}:")
-        ):
+        if not isinstance(actual, str) or not _bankid_acr_satisfies(actual, expected_acr):
             raise OidcError(
                 f"the broker authenticated with {claim_name}='{actual}', "
                 f"which does not satisfy '{expected_acr}'"
@@ -239,10 +265,14 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
             "discarded; check that the application does not request SSN."
         )
 
-    name = claims.get("name")
-    if not isinstance(name, str) or not name.strip():
-        parts = [claims.get("given_name"), claims.get("family_name")]
-        name = " ".join(part.strip() for part in parts if isinstance(part, str) and part.strip())
+    name = clean_oidc_name(claims.get("name"))
+    if name is None:
+        parts = [
+            cleaned
+            for part in (claims.get("given_name"), claims.get("family_name"))
+            if (cleaned := clean_oidc_name(part)) is not None
+        ]
+        name = " ".join(parts)[:255] if parts else None
     if not name:
         raise OidcError(
             "id_token carries no name. Idura always releases it; another broker "
@@ -250,10 +280,10 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
         )
 
     return OidcProfile(
-        subject=subject.strip(),
+        subject=subject,
         email=None,
         email_verified=False,
-        full_name=name.strip(),
+        full_name=name,
     )
 
 
@@ -272,7 +302,7 @@ def _bankid_key(settings: Settings) -> SigningKey | None:
         if settings.bankid_key_file is not None:
             return load_signing_key(settings.bankid_key_file, kid=settings.bankid_kid)
     except SigningKeyError as error:
-        raise ProviderNotConfiguredError(f"the BankID client key is unusable: {error}") from error
+        raise ProviderMisconfiguredError(f"the BankID client key is unusable: {error}") from error
     return None
 
 

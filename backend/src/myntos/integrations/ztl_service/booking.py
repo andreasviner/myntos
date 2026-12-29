@@ -32,13 +32,15 @@ from myntos.domain.bank.errors import (
     OpenBankingConflictError,
     OpenBankingNotFoundError,
 )
-from myntos.domain.bank.models import BankStatementLine
+from myntos.domain.bank.models import BankLineTransferPair, BankStatementLine
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankPaymentInstruction,
     BankPaymentKind,
+    BankVoucherSplitLine,
     PaymentBatchItem,
 )
+from myntos.domain.bank.service._booking_guards import expected_psd2_nok_band, parse_fx_rate
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.ledger import (
     cashflow,
@@ -86,7 +88,7 @@ from ._common import (
 # --- 1-Click Booking of Completed PSD2 Payments --------------------------------
 
 
-def _normalize_source_account_key(raw: str | None) -> str:
+def normalize_source_account_key(raw: str | None) -> str:
     """Normalize a BBAN or Norwegian IBAN to digits/uppercase for account lookup."""
     if not raw:
         return ""
@@ -96,29 +98,21 @@ def _normalize_source_account_key(raw: str | None) -> str:
     return cleaned
 
 
-def _parse_exchange_rate_decimal(raw: str | None) -> Decimal | None:
-    if not raw:
-        return None
-    cleaned = raw.strip().replace(",", ".")
-    if not cleaned:
-        return None
-    try:
-        value = Decimal(cleaned)
-    except InvalidOperation:
-        return None
-    return value if value > ZERO else None
-
-
 def _resolve_bank_nok_amount(instruction: BankPaymentInstruction) -> Decimal:
     """Resolve the settled NOK amount debited from the bank for a PSD2 instruction."""
     if instruction.currency.upper() == "NOK":
         return instruction.amount.quantize(ORE)
     cost_ccy = (instruction.cost_currency or instruction.source_currency or "NOK").upper()
-    if instruction.cost_amount is not None and cost_ccy == "NOK":
+    if instruction.cost_amount is not None and instruction.cost_amount > ZERO and cost_ccy == "NOK":
         return instruction.cost_amount.quantize(ORE)
-    parsed_rate = _parse_exchange_rate_decimal(instruction.exchange_rate)
+    parsed_rate = parse_fx_rate(instruction.exchange_rate)
     if parsed_rate is not None:
-        return (instruction.amount * parsed_rate).quantize(ORE, rounding=ROUND_HALF_UP)
+        try:
+            product = instruction.amount * parsed_rate
+            if product.is_finite() and abs(product.adjusted()) <= 12:
+                return product.quantize(ORE, rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            pass
     raise InvalidOpenBankingRequestError(
         "Utenlandsbetalingen mangler belastet NOK-beløp eller valutakurs fra banken. "
         "Bokfør betalingen fra Bankavstemming når transaksjonen er synkronisert."
@@ -144,7 +138,7 @@ async def _resolve_instruction_bank_gl_account(
         if conn is not None and conn.company_bank_account is not None:
             return conn.company_bank_account.effective_ledger_account
 
-    norm_source = _normalize_source_account_key(instruction.source_account)
+    norm_source = normalize_source_account_key(instruction.source_account)
     if norm_source:
         company_accounts = list(
             await db.scalars(
@@ -152,7 +146,7 @@ async def _resolve_instruction_bank_gl_account(
             )
         )
         for acct in company_accounts:
-            if _normalize_source_account_key(acct.account) == norm_source:
+            if normalize_source_account_key(acct.account) == norm_source:
                 return acct.effective_ledger_account
     return BANK_ACCOUNT
 
@@ -173,25 +167,39 @@ async def _try_auto_link_psd2_bank_line(
     tx: Transaction,
     booked_bank_nok: Decimal,
     user_id: int | None,
+    locked_lines: list[BankStatementLine] | None = None,
 ) -> int | None:
-    """Atomically reconcile an unmatched synced bank line matching ``EndToEndId`` + NOK amount."""
+    """Atomically reconcile an unmatched synced bank line matching ``EndToEndId`` + NOK amount.
+
+    When ``locked_lines`` is supplied (already locked ``FOR UPDATE`` in ascending ID order
+    before ``BankPaymentInstruction`` and ``Journal``), no new ``BankStatementLine`` lock is
+    acquired after posting the voucher, preserving canonical lock order.
+    """
     norm_e2e = bank_service.normalize_end_to_end_id(instruction.end_to_end_id)
     if norm_e2e is None:
         return None
-    line = await db.scalar(
-        select(BankStatementLine)
-        .where(
-            BankStatementLine.company_id == company.id,
-            func.upper(func.trim(BankStatementLine.end_to_end_id)) == norm_e2e,
-            BankStatementLine.direction == CashFlowDirection.UT,
-            BankStatementLine.amount == booked_bank_nok,
-            ~bank_service.is_line_matched_clause(),
+    line: BankStatementLine | None = None
+    if locked_lines is not None:
+        for candidate in reversed(locked_lines):
+            if not candidate.is_matched and candidate.amount == booked_bank_nok:
+                line = candidate
+                break
+    else:
+        line = await db.scalar(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company.id,
+                func.upper(func.trim(BankStatementLine.end_to_end_id)) == norm_e2e,
+                BankStatementLine.direction == CashFlowDirection.UT,
+                BankStatementLine.amount == booked_bank_nok,
+                ~bank_service.is_line_matched_clause(),
+            )
+            .options(selectinload(BankStatementLine.voucher_matches))
+            .order_by(BankStatementLine.id.desc())
+            .limit(1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        .options(selectinload(BankStatementLine.voucher_matches))
-        .order_by(BankStatementLine.id.desc())
-        .limit(1)
-        .with_for_update()
-    )
     if line is None or line.is_matched:
         return None
 
@@ -221,29 +229,62 @@ async def _find_matched_e2e_voucher(
     *,
     company: Company,
     norm_e2e: str | None,
+    expected_nok: Decimal | None = None,
+    expected_nok_band: tuple[Decimal, Decimal] | None = None,
 ) -> Transaction | None:
     """Return a standing voucher already matched to a bank line with ``norm_e2e``."""
     if norm_e2e is None:
         return None
+    query = select(BankStatementLine).where(
+        BankStatementLine.company_id == company.id,
+        func.upper(func.trim(BankStatementLine.end_to_end_id)) == norm_e2e,
+        BankStatementLine.direction == CashFlowDirection.UT,
+        bank_service.is_line_matched_clause(),
+    )
+    band = (
+        expected_nok_band
+        if expected_nok_band is not None
+        else ((expected_nok, expected_nok) if expected_nok is not None else None)
+    )
+    if band is not None:
+        low, high = band
+        query = query.where(
+            BankStatementLine.amount >= low,
+            BankStatementLine.amount <= high,
+        )
     lines = list(
         await db.scalars(
-            select(BankStatementLine)
-            .where(
-                BankStatementLine.company_id == company.id,
-                func.upper(func.trim(BankStatementLine.end_to_end_id)) == norm_e2e,
-                BankStatementLine.direction == CashFlowDirection.UT,
-                bank_service.is_line_matched_clause(),
+            query.options(selectinload(BankStatementLine.voucher_matches)).order_by(
+                BankStatementLine.id.desc()
             )
-            .options(selectinload(BankStatementLine.voucher_matches))
-            .order_by(BankStatementLine.id.desc())
         )
     )
     candidate_ids: list[int] = []
+    line_ids = [line.id for line in lines]
     for line in lines:
         if line.transaction_pk is not None:
             candidate_ids.append(line.transaction_pk)
         for m in line.voucher_matches:
             candidate_ids.append(m.transaction_pk)
+    if line_ids:
+        split_tx_ids = await db.scalars(
+            select(BankVoucherSplitLine.transaction_pk).where(
+                BankVoucherSplitLine.company_id == company.id,
+                BankVoucherSplitLine.bank_line_id.in_(line_ids),
+            )
+        )
+        candidate_ids.extend(int(tx_pk) for tx_pk in split_tx_ids)
+        transfer_tx_ids = await db.scalars(
+            select(BankLineTransferPair.transaction_pk).where(
+                BankLineTransferPair.company_id == company.id,
+                BankLineTransferPair.transaction_pk.is_not(None),
+                or_(
+                    BankLineTransferPair.from_line_id.in_(line_ids),
+                    BankLineTransferPair.to_line_id.in_(line_ids),
+                ),
+            )
+        )
+        candidate_ids.extend(int(tx_pk) for tx_pk in transfer_tx_ids if tx_pk is not None)
     if not candidate_ids:
         return None
 
@@ -392,6 +433,38 @@ async def book_completed_payment_instruction(
     matching synced ``BankStatementLine`` atomically by ``end_to_end_id`` + NOK amount,
     and records ``settled_transaction_pk`` on the instruction to prevent double booking.
     """
+    # Enforce canonical BankStatementLine -> BankPaymentInstruction -> SupplierInvoice ->
+    # FinancialYear -> Journal lock order so concurrent bank-line booking/reconciliation
+    # cannot deadlock AB-BA against PSD2 payment booking.
+    pre_row = (
+        await db.execute(
+            select(BankPaymentInstruction.id, BankPaymentInstruction.end_to_end_id).where(
+                BankPaymentInstruction.id == instruction_id,
+                BankPaymentInstruction.company_id == company.id,
+            )
+        )
+    ).first()
+    if pre_row is None:
+        raise OpenBankingNotFoundError("Fant ikke PSD2-betalingen for dette selskapet.")
+
+    pre_norm_e2e = bank_service.normalize_end_to_end_id(pre_row.end_to_end_id)
+    locked_e2e_lines: list[BankStatementLine] = []
+    if pre_norm_e2e is not None:
+        locked_e2e_lines = list(
+            await db.scalars(
+                select(BankStatementLine)
+                .where(
+                    BankStatementLine.company_id == company.id,
+                    func.upper(func.trim(BankStatementLine.end_to_end_id)) == pre_norm_e2e,
+                    BankStatementLine.direction == CashFlowDirection.UT,
+                )
+                .options(selectinload(BankStatementLine.voucher_matches))
+                .order_by(BankStatementLine.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+
     instruction = await db.scalar(
         select(BankPaymentInstruction)
         .where(
@@ -399,6 +472,7 @@ async def book_completed_payment_instruction(
             BankPaymentInstruction.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if instruction is None:
         raise OpenBankingNotFoundError("Fant ikke PSD2-betalingen for dette selskapet.")
@@ -454,7 +528,10 @@ async def book_completed_payment_instruction(
     )
 
     norm_e2e = bank_service.normalize_end_to_end_id(instruction.end_to_end_id)
-    already_matched_tx = await _find_matched_e2e_voucher(db, company=company, norm_e2e=norm_e2e)
+    expected_band = expected_psd2_nok_band(instruction)
+    already_matched_tx = await _find_matched_e2e_voucher(
+        db, company=company, norm_e2e=norm_e2e, expected_nok_band=expected_band
+    )
     if already_matched_tx is not None:
         raise OpenBankingConflictError(
             "Betalingen er allerede bokført fra banklinjen "
@@ -462,16 +539,29 @@ async def book_completed_payment_instruction(
         )
     matched_line_date: date | None = None
     if paid_on is None and norm_e2e is not None:
-        matched_line_date = await db.scalar(
-            select(BankStatementLine.booking_date)
-            .where(
+        if norm_e2e == pre_norm_e2e and locked_e2e_lines:
+            for candidate_line in reversed(locked_e2e_lines):
+                if not candidate_line.is_matched and (
+                    expected_band is None
+                    or (expected_band[0] <= candidate_line.amount <= expected_band[1])
+                ):
+                    matched_line_date = candidate_line.booking_date
+                    break
+        else:
+            date_query = select(BankStatementLine.booking_date).where(
                 BankStatementLine.company_id == company.id,
                 func.upper(func.trim(BankStatementLine.end_to_end_id)) == norm_e2e,
                 BankStatementLine.direction == CashFlowDirection.UT,
+                ~bank_service.is_line_matched_clause(),
             )
-            .order_by(BankStatementLine.id.desc())
-            .limit(1)
-        )
+            if expected_band is not None:
+                date_query = date_query.where(
+                    BankStatementLine.amount >= expected_band[0],
+                    BankStatementLine.amount <= expected_band[1],
+                )
+            matched_line_date = await db.scalar(
+                date_query.order_by(BankStatementLine.id.desc()).limit(1)
+            )
     booked_on = (
         paid_on
         or matched_line_date
@@ -487,18 +577,28 @@ async def book_completed_payment_instruction(
         payment_exchange_rate: Decimal | None = None
         if invoice.currency != "NOK":
             cost_ccy = (instruction.cost_currency or instruction.source_currency or "NOK").upper()
-            if instruction.cost_amount is not None and cost_ccy == "NOK":
+            if (
+                instruction.cost_amount is not None
+                and instruction.cost_amount > ZERO
+                and cost_ccy == "NOK"
+            ):
                 nok_paid_amount = instruction.cost_amount.quantize(ORE)
             else:
-                parsed_rate = _parse_exchange_rate_decimal(instruction.exchange_rate)
+                parsed_rate = parse_fx_rate(instruction.exchange_rate)
                 if parsed_rate is None:
                     raise InvalidOpenBankingRequestError(
                         "Utenlandsbetalingen mangler belastet NOK-beløp eller valutakurs fra "
                         "banken. Registrer betalingen manuelt på leverandørfakturaen."
                     )
-                payment_exchange_rate = parsed_rate.quantize(
-                    Decimal("0.000001"), rounding=ROUND_HALF_UP
-                )
+                try:
+                    payment_exchange_rate = parsed_rate.quantize(
+                        Decimal("0.000001"), rounding=ROUND_HALF_UP
+                    )
+                except InvalidOperation as error:
+                    raise InvalidOpenBankingRequestError(
+                        "Utenlandsbetalingen mangler belastet NOK-beløp eller valutakurs fra "
+                        "banken. Registrer betalingen manuelt på leverandørfakturaen."
+                    ) from error
         _, tx, _ = await leverandor_service.register_payment(
             db,
             company=company,
@@ -775,6 +875,7 @@ async def book_completed_payment_instruction(
         tx=tx,
         booked_bank_nok=booked_bank_nok,
         user_id=user_id,
+        locked_lines=locked_e2e_lines if norm_e2e == pre_norm_e2e else [],
     )
     instruction.settled_transaction_pk = tx.id
     instruction.updated_at = utc_now()

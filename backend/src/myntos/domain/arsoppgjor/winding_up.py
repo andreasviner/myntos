@@ -69,6 +69,17 @@ async def end_books(
     created_by_user_id: int | None,
 ) -> WindingUp:
     """End the books on ``last_day``: the year ends there, and nothing comes after it."""
+    # Canonical lock order: Company -> FinancialYear (matching close_year,
+    # reopen_year, and voucher posting) so winding up cannot race with closing,
+    # concurrent end_books calls, voucher posting, or forhåndsfastsetting.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is not None:
+        company = locked_company
     if company.wound_up_on is not None:
         raise WindingUpConflictError(
             f"regnskapet slutter allerede {company.wound_up_on:%d.%m.%Y}. Angre det først "
@@ -79,7 +90,7 @@ async def end_books(
             "siste dag i regnskapet kan ikke være etter i dag. Velg dagen da det siste "
             "skjedde i selskapet, som utbetalingen til aksjonærene"
         )
-    financial_year = await _year(db, company, last_day.year)
+    financial_year = await _year(db, company, last_day.year, for_update=True)
     if last_day <= financial_year.start_date:
         # end_date > start_date is a constraint on the table, and a company
         # that ended on 1 January did nothing in that year: its last year is
@@ -139,10 +150,18 @@ async def end_books(
 
 async def undo(db: AsyncSession, *, company: Company, created_by_user_id: int | None) -> WindingUp:
     """Let the books run to 31 December again, while the last year is still open."""
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is not None:
+        company = locked_company
     last_day = company.wound_up_on
     if last_day is None:
         raise WindingUpConflictError("regnskapet er ikke avsluttet ved oppløsning")
-    financial_year = await _year(db, company, last_day.year)
+    financial_year = await _year(db, company, last_day.year, for_update=True)
     if financial_year.closed_at is not None:
         raise WindingUpConflictError(
             f"regnskapsåret {last_day.year} er avsluttet. Gjenåpne det under Årsavslutning først"

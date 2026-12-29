@@ -40,13 +40,6 @@
   text-wrap: balance;
 }
 
-.his-subtitle {
-  margin: 0.48rem 0 0;
-  font-size: clamp(0.95rem, 0.91rem + 0.16vw, 1.04rem);
-  line-height: 1.48;
-  color: var(--muted);
-}
-
 /* --- Svevende pillefaner ------------------------------------------------ */
 .his-tabs-wrap {
   display: flex;
@@ -148,6 +141,7 @@
   padding: 0 1.05rem;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+  border-radius: 19px 19px 0 0;
 }
 
 .his-browser-dots {
@@ -229,6 +223,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
+  border-radius: 0 0 19px 19px;
   cursor: default;
 }
 
@@ -423,16 +418,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.6rem 1rem;
   margin-top: 0.85rem;
   padding: 0 0.25rem;
   font-size: 0.82rem;
   color: var(--muted);
-}
-
-.his-footnote-note {
-  margin: 0;
 }
 
 .his-footnote-controls {
@@ -491,8 +482,18 @@
     font-size: 0.72rem;
   }
 
+  .his-chrome-replay-btn {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+
   .his-chrome-replay-btn span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .his-tabs {
@@ -502,8 +503,14 @@
   }
 
   .his-tab {
+    min-height: 2.5rem;
     padding: 0.46rem 0.82rem;
     font-size: 0.83rem;
+  }
+
+  .his-link-btn {
+    min-height: 2.75rem;
+    padding-inline: 0.25rem;
   }
 
   .his-pdf-backdrop {
@@ -518,7 +525,24 @@
 @media (prefers-reduced-motion: reduce) {
   .his-tab-indicator,
   .his-scene-panel,
-  .his-cursor {
+  .his-cursor,
+  .his-pdf-backdrop,
+  .his-progress-fill,
+  .his-chat-msg,
+  .his-think,
+  .his-think-dot,
+  .his-posted-receipt,
+  .his-compact-card,
+  .his-inline-receipt,
+  .his-ledger-reply,
+  .his-phone-body,
+  .his-phone-scan-stack,
+  .his-phone-camera-view,
+  .his-phone-doc-sheet,
+  .his-phone-doc-beam,
+  .his-phone-shutter-flash,
+  .his-phone-posted-notice,
+  .his-phone-vp-card {
     animation: none !important;
     transition: none !important;
   }

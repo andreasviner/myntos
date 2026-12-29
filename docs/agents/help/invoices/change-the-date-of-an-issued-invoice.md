@@ -24,7 +24,7 @@ without touching bank reconciliation (account 1920).
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» cannot change dates.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» or «Revisor» cannot change dates.
 - The invoice must be an issued sales invoice (`faktura`) that has not been
   credited (in full or in part), written off as bad debt, or charged reminder
   fees.
@@ -63,10 +63,10 @@ without touching bank reconciliation (account 1920).
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Endre dato» or «Endre fakturadato» button | The invoice is a draft, credit note, already credited, written off, or the role is «Leser» | For a draft, open «Endre» and edit «Fakturadato» directly |
+| No «Endre dato» or «Endre fakturadato» button | The invoice is a draft, credit note, already credited, written off, or the role is «Leser» or «Revisor» | For a draft, open «Endre» and edit «Fakturadato» directly |
 | «Perioden … er låst» | Either today's month or the target month is locked | Unlock the period under «Periodelås» first, if permitted |
 | «Regnskapsåret … er lukket» | The target year is closed | Reopen the year under «Årsavslutning» first |
-| Warning about «bokføringsforskriften § 5-1-3» | New sales documents should normally be dated today, or on the last day of the preceding month within the first 15 business days | If the invoice was actually issued earlier in another program, credit the Myntos invoice and book the original PDF under «Betalinger» or «Hent regnskap» instead |
+| Warning about «bokføringsforskriften § 5-1-3» | New sales documents should normally be dated today, or on the last day of the preceding month within the first 15 business days | If the invoice was actually issued earlier in another program, credit the Myntos invoice and book the original PDF under «Bokfør» (`/kontantstrom/`) or «Hent regnskapet fra et annet program» (`/tidligere-program/`) instead |
 
 ## Good to know
 

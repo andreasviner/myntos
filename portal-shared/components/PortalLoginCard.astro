@@ -1,0 +1,95 @@
+---
+interface Props {
+  heading: string;
+  lead: string;
+  continueLabel: string;
+  forgotHref?: string;
+}
+
+const {
+  heading,
+  lead,
+  continueLabel,
+  forgotHref = 'https://myntos.no/glemt-passord/',
+} = Astro.props;
+---
+
+<section class="card auth-card">
+  <h1 class="auth-title">{heading}</h1>
+  <p class="muted-sm auth-lead">{lead}</p>
+
+  <div id="login-err" class="notice notice-err" role="alert" hidden></div>
+  <div id="provider-warn" class="notice notice-warn" role="status" hidden></div>
+
+  <div id="already-signed-in" class="already-signed-in" role="status" hidden>
+    <p class="already-signed-in-text">
+      Du er allerede logget inn som <strong id="already-signed-in-user" data-no-translate></strong>.
+    </p>
+    <div class="already-signed-in-actions">
+      <a id="btn-already-continue" class="btn btn-primary btn-block" href="/">
+        {continueLabel}
+      </a>
+      <button id="btn-already-logout" class="btn btn-ghost btn-block" type="button">
+        Logg ut
+      </button>
+    </div>
+  </div>
+
+  <div id="login-step">
+    <div id="oauth-providers" class="oauth-stack" hidden></div>
+
+    <form id="login-form" class="form-stack" novalidate>
+      <div class="field">
+        <label for="email">E-postadresse</label>
+        <input id="email" class="input" type="email" required autocomplete="email" />
+      </div>
+      <div class="field">
+        <label for="password">Passord</label>
+        <input id="password" class="input" type="password" required autocomplete="current-password" />
+      </div>
+      <button id="btn-login" class="btn btn-primary btn-block" type="submit">Logg inn</button>
+      <p class="auth-forgot">
+        <a id="link-forgot" href={forgotHref}>Glemt passordet?</a>
+      </p>
+    </form>
+  </div>
+
+  <form id="totp-form" class="form-stack" novalidate hidden>
+    <p id="totp-intro" class="muted-sm totp-intro">
+      Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.
+    </p>
+    <div class="field">
+      <label id="totp-label" for="totp-code">Engangskode eller gjenopprettingskode</label>
+      <input
+        id="totp-code"
+        class="input num"
+        type="text"
+        inputmode="text"
+        autocomplete="one-time-code"
+        autocapitalize="characters"
+        spellcheck="false"
+        required
+        maxlength="32"
+      />
+    </div>
+    <button id="btn-totp" class="btn btn-primary btn-block" type="submit">Bekreft kode</button>
+    <button id="btn-totp-back" class="btn btn-ghost btn-block" type="button">
+      Tilbake til innlogging
+    </button>
+  </form>
+</section>
+
+<style>
+  .auth-card { padding: 1.6rem 1.7rem; }
+  .already-signed-in {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .already-signed-in-text { margin: 0; font-size: 0.94rem; color: var(--fg); }
+  .already-signed-in-actions { display: flex; flex-direction: column; gap: 0.5rem; }
+  .form-stack, .oauth-stack { display: flex; flex-direction: column; gap: 0.85rem; }
+  .oauth-stack { margin-bottom: 1.1rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border); }
+  .auth-forgot { margin: 0.25rem 0 0; text-align: center; font-size: 0.88rem; }
+  .totp-intro { margin: 0; }
+</style>

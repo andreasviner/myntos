@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import Select, and_, case, func, select
+from sqlalchemy import Select, and_, case, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,17 +20,25 @@ from myntos.domain.fravaer.errors import (
 from myntos.domain.fravaer.models import AbsenceKind, AbsenceRecord, AbsenceStatus
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn.models import Employee
 
 from ._common import (
     _INACTIVE_ABSENCE_STATUSES,
     _KIND_LABELS_NB,
+    _MAX_PG_INT32,
     _SICK_KINDS,
     _VALID_ABSENCE_KINDS,
     _VALID_ABSENCE_STATUSES,
     _VALID_CREATE_STATUSES,
     EMPLOYER_SICK_PERIOD_DAYS,
+    MAX_ABSENCE_SPAN_DAYS,
     SickLeaveFollowupCase,
+    _check_date_in_range,
+    _check_fravaer_decimal,
+    _clean_fravaer_text,
+    _is_valid_pg_id,
     _load_employee,
+    _reject_nul,
     build_sick_leave_milestones,
     count_norwegian_workdays,
 )
@@ -45,18 +54,34 @@ def _validate_absence_fields(
 ) -> tuple[Decimal, Decimal]:
     if kind not in _VALID_ABSENCE_KINDS:
         raise InvalidAbsenceDataError(f"ugyldig fraværstype «{kind}»")
+    _check_date_in_range(start_date, label="startdato")
+    _check_date_in_range(end_date, label="sluttdato")
     if end_date < start_date:
         raise InvalidAbsenceDataError("sluttdato kan ikke være før startdato")
+    if (end_date - start_date).days + 1 > MAX_ABSENCE_SPAN_DAYS:
+        raise InvalidAbsenceDataError(
+            f"en enkelt fraværsregistrering kan ikke overstige {MAX_ABSENCE_SPAN_DAYS} dager"
+        )
+    _check_fravaer_decimal(
+        degree_percent,
+        error_message="fraværsgrad må være større enn 0 % og høyst 100 %",
+        max_abs=Decimal("100.00"),
+    )
     clean_degree = degree_percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if clean_degree <= ZERO or clean_degree > Decimal("100.00"):
         raise InvalidAbsenceDataError("fraværsgrad må være større enn 0 % og høyst 100 %")
 
     if workdays is not None:
+        _check_fravaer_decimal(
+            workdays,
+            error_message="antall arbeidsdager må være mellom 0 og 999,99",
+            max_abs=Decimal("999.99"),
+        )
         clean_workdays = workdays.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if clean_workdays < ZERO or clean_workdays > Decimal("999.99"):
-            raise InvalidAbsenceDataError("antall arbeidsdager må være mellom 0 og 999,99")
     else:
         clean_workdays = count_norwegian_workdays(start_date, end_date, degree_percent=clean_degree)
+    if clean_workdays < ZERO or clean_workdays > Decimal("999.99"):
+        raise InvalidAbsenceDataError("antall arbeidsdager må være mellom 0 og 999,99")
     return clean_degree, clean_workdays
 
 
@@ -87,6 +112,17 @@ async def _assert_no_overlap(
         )
 
 
+async def _lock_employee_for_absences(
+    db: AsyncSession, *, company_id: int, employee_id: int
+) -> None:
+    """Serialize all absence writes & sick-period recomputations per employee."""
+    await db.execute(
+        select(Employee.id)
+        .where(Employee.id == employee_id, Employee.company_id == company_id)
+        .with_for_update()
+    )
+
+
 async def _recompute_employee_sick_periods(
     db: AsyncSession,
     *,
@@ -110,6 +146,7 @@ async def _recompute_employee_sick_periods(
                 AbsenceRecord.kind.in_(tuple(_SICK_KINDS)),
             )
             .order_by(AbsenceRecord.start_date.asc(), AbsenceRecord.id.asc())
+            .execution_options(populate_existing=True)
         )
     )
     used_employer_days = 0
@@ -178,13 +215,24 @@ async def _sick_spell_first_day(
     return record.start_date
 
 
-async def get_absence(db: AsyncSession, company: Company, absence_id: int) -> AbsenceRecord:
+async def get_absence(
+    db: AsyncSession,
+    company: Company,
+    absence_id: int,
+    *,
+    for_update: bool = False,
+) -> AbsenceRecord:
     """Load one absence record strictly scoped to ``company.id``, or raise 404."""
-    row = await db.scalar(
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    stmt = (
         select(AbsenceRecord)
         .options(selectinload(AbsenceRecord.employee), selectinload(AbsenceRecord.nav_refund_claim))
         .where(AbsenceRecord.id == absence_id, AbsenceRecord.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
     return row
@@ -204,10 +252,15 @@ def _filtered_absence_query(
         raise InvalidAbsenceDataError(f"ugyldig fraværstype «{kind}»")
     if status is not None and status not in _VALID_ABSENCE_STATUSES:
         raise InvalidAbsenceDataError(f"ugyldig status «{status}»")
+    if year is not None and (isinstance(year, bool) or year < 2000 or year > 2150):
+        raise InvalidAbsenceDataError("årstall må være mellom 2000 og 2150")
 
     query = select(AbsenceRecord).where(AbsenceRecord.company_id == company.id)
     if employee_id is not None:
-        query = query.where(AbsenceRecord.employee_id == employee_id)
+        if not _is_valid_pg_id(employee_id):
+            query = query.where(false())
+        else:
+            query = query.where(AbsenceRecord.employee_id == employee_id)
     if kind is not None:
         query = query.where(AbsenceRecord.kind == kind)
     if status is not None:
@@ -287,6 +340,11 @@ async def list_absences(
     offset: int = 0,
 ) -> list[AbsenceRecord]:
     """List absence records for ``company`` with optional filters."""
+    if isinstance(offset, bool) or offset < 0:
+        raise InvalidAbsenceDataError("offset og limit må være gyldige ikke-negative heltall")
+    if limit is not None and (isinstance(limit, bool) or limit < 0 or limit > _MAX_PG_INT32):
+        raise InvalidAbsenceDataError("offset og limit må være gyldige ikke-negative heltall")
+
     query = (
         _filtered_absence_query(
             company,
@@ -300,6 +358,8 @@ async def list_absences(
         .options(selectinload(AbsenceRecord.employee), selectinload(AbsenceRecord.nav_refund_claim))
         .order_by(AbsenceRecord.start_date.desc(), AbsenceRecord.id.desc())
     )
+    if offset > _MAX_PG_INT32:
+        return []
     if offset > 0:
         query = query.offset(offset)
     if limit is not None:
@@ -328,6 +388,7 @@ async def create_absence(
             "ny registrering må opprettes med status «utkast» eller «sokt»"
         )
     emp = await _load_employee(db, company, employee_id)
+    await _lock_employee_for_absences(db, company_id=company.id, employee_id=emp.id)
     clean_degree, clean_workdays = _validate_absence_fields(
         kind=kind,
         start_date=start_date,
@@ -343,6 +404,7 @@ async def create_absence(
         end_date=end_date,
     )
 
+    clean_notes = _clean_fravaer_text(notes, max_len=1000)
     cal_days = (end_date - start_date).days + 1
     nav_days_initial = cal_days if kind == AbsenceKind.FORELDREPERMISJON.value else 0
 
@@ -357,7 +419,7 @@ async def create_absence(
         degree_percent=clean_degree,
         employer_period_days=0,
         nav_period_days=nav_days_initial,
-        notes=(notes or "").strip()[:1000] or None,
+        notes=clean_notes,
         requested_by_user_id=user_id,
         created_at=utc_now(),
     )
@@ -386,7 +448,18 @@ async def update_absence(
     status: str | None = None,
 ) -> AbsenceRecord:
     """Update an editable absence record, or cancel an existing one."""
-    record = await get_absence(db, company, absence_id)
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    clean_notes = _clean_fravaer_text(notes, max_len=1000) if notes is not None else None
+    emp_id = await db.scalar(
+        select(AbsenceRecord.employee_id).where(
+            AbsenceRecord.id == absence_id, AbsenceRecord.company_id == company.id
+        )
+    )
+    if emp_id is None:
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    await _lock_employee_for_absences(db, company_id=company.id, employee_id=int(emp_id))
+    record = await get_absence(db, company, absence_id, for_update=True)
     was_sick = record.kind in _SICK_KINDS
 
     if status == AbsenceStatus.KANSELLERT.value:
@@ -398,7 +471,10 @@ async def update_absence(
         if clear_notes:
             record.notes = None
         elif notes is not None:
-            record.notes = notes.strip()[:1000] or None
+            record.notes = clean_notes
+        if not was_sick:
+            record.employer_period_days = 0
+            record.nav_period_days = 0
         await db.flush()
         if was_sick:
             await _recompute_employee_sick_periods(
@@ -460,7 +536,7 @@ async def update_absence(
     if clear_notes:
         record.notes = None
     elif notes is not None:
-        record.notes = notes.strip()[:1000] or None
+        record.notes = clean_notes
 
     if new_kind == AbsenceKind.FORELDREPERMISJON.value:
         record.employer_period_days = 0
@@ -476,9 +552,33 @@ async def update_absence(
     return await get_absence(db, company, record.id)
 
 
-async def delete_absence(db: AsyncSession, *, company: Company, absence_id: int) -> None:
-    """Delete an unapproved, rejected, or cancelled absence record."""
-    record = await get_absence(db, company, absence_id)
+async def delete_absence(
+    db: AsyncSession,
+    *,
+    company: Company,
+    absence_id: int,
+    allowed_statuses: Collection[str] | None = None,
+) -> None:
+    """Delete an unapproved, rejected, or cancelled absence record.
+
+    When ``allowed_statuses`` is supplied (for example ``(SOKT, UTKAST)`` from
+    employee self-service), the status gate is enforced under the canonical
+    employee + absence ``FOR UPDATE`` lock so concurrent approvals/rejections
+    cannot be deleted via TOCTOU.
+    """
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    emp_id_lookup = await db.scalar(
+        select(AbsenceRecord.employee_id).where(
+            AbsenceRecord.id == absence_id, AbsenceRecord.company_id == company.id
+        )
+    )
+    if emp_id_lookup is None:
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    await _lock_employee_for_absences(db, company_id=company.id, employee_id=int(emp_id_lookup))
+    record = await get_absence(db, company, absence_id, for_update=True)
+    if allowed_statuses is not None and record.status not in allowed_statuses:
+        raise AbsenceStateError("bare ubehandlede søknader kan trekkes tilbake")
     if record.status == AbsenceStatus.GODKJENT.value:
         raise AbsenceStateError(
             "godkjente fravær kan ikke slettes direkte; sett status til «kansellert» i stedet"
@@ -501,7 +601,17 @@ async def approve_absence(
     user_id: int | None = None,
 ) -> AbsenceRecord:
     """Approve a pending (``utkast`` or ``sokt``) absence request."""
-    record = await get_absence(db, company, absence_id)
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    emp_id = await db.scalar(
+        select(AbsenceRecord.employee_id).where(
+            AbsenceRecord.id == absence_id, AbsenceRecord.company_id == company.id
+        )
+    )
+    if emp_id is None:
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    await _lock_employee_for_absences(db, company_id=company.id, employee_id=int(emp_id))
+    record = await get_absence(db, company, absence_id, for_update=True)
     if record.status not in (AbsenceStatus.UTKAST.value, AbsenceStatus.SOKT.value):
         raise AbsenceStateError(
             "bare registreringer med status «utkast» eller «sokt» kan godkjennes"
@@ -547,10 +657,21 @@ async def reject_absence(
     user_id: int | None = None,
 ) -> AbsenceRecord:
     """Reject a pending absence request with a written reason."""
+    _reject_nul(reason)
     cleaned = reason.strip()
     if not cleaned:
         raise InvalidAbsenceDataError("avslag krever en skriftlig begrunnelse")
-    record = await get_absence(db, company, absence_id)
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    emp_id = await db.scalar(
+        select(AbsenceRecord.employee_id).where(
+            AbsenceRecord.id == absence_id, AbsenceRecord.company_id == company.id
+        )
+    )
+    if emp_id is None:
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    await _lock_employee_for_absences(db, company_id=company.id, employee_id=int(emp_id))
+    record = await get_absence(db, company, absence_id, for_update=True)
     if record.status not in (AbsenceStatus.UTKAST.value, AbsenceStatus.SOKT.value):
         raise AbsenceStateError("bare registreringer med status «utkast» eller «sokt» kan avslås")
 
@@ -558,6 +679,9 @@ async def reject_absence(
     record.approved_by_user_id = user_id
     record.approved_at = utc_now()
     record.rejection_reason = cleaned[:500]
+    if record.kind not in _SICK_KINDS:
+        record.employer_period_days = 0
+        record.nav_period_days = 0
     await db.flush()
     if record.kind in _SICK_KINDS:
         await _recompute_employee_sick_periods(db, company=company, employee_id=record.employee_id)
@@ -625,11 +749,37 @@ async def get_sick_leave_followups(
             if not (first_day <= ref_date <= last_day):
                 continue
 
+            # Merge overlapping sick records in the spell so return-to-work gaps
+            # (< 16 days) are excluded from sick-day counts and AGP end date.
+            merged: list[tuple[date, date]] = []
+            for rec in sorted(spell, key=lambda r: (r.start_date, r.end_date)):
+                if not merged or rec.start_date > merged[-1][1] + timedelta(days=1):
+                    merged.append((rec.start_date, rec.end_date))
+                else:
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], rec.end_date))
+
+            days_sick = sum(
+                (min(end, ref_date) - start).days + 1 for start, end in merged if start <= ref_date
+            )
+            total_spell_days = sum((end - start).days + 1 for start, end in merged)
+
+            remaining_agp = EMPLOYER_SICK_PERIOD_DAYS
+            agp_end = first_day + timedelta(days=EMPLOYER_SICK_PERIOD_DAYS - 1)
+            for start, end in merged:
+                seg_days = (end - start).days + 1
+                if seg_days >= remaining_agp:
+                    agp_end = start + timedelta(days=remaining_agp - 1)
+                    remaining_agp = 0
+                    break
+                remaining_agp -= seg_days
+            if remaining_agp > 0:
+                agp_end = last_day + timedelta(days=remaining_agp)
+
             latest = spell[-1]
             emp = latest.employee
-            days_sick = (ref_date - first_day).days + 1
-            total_spell_days = (last_day - first_day).days + 1
-            milestones = build_sick_leave_milestones(first_day, ref_date)
+            milestones = build_sick_leave_milestones(
+                first_day, ref_date, employer_period_end=agp_end
+            )
 
             next_ms = next((m for m in milestones if m.days_until_due >= 0), None)
             if next_ms is None and milestones:
@@ -647,7 +797,7 @@ async def get_sick_leave_followups(
                     first_absence_day=first_day,
                     current_end_date=last_day,
                     days_sick=days_sick,
-                    employer_period_end=first_day + timedelta(days=EMPLOYER_SICK_PERIOD_DAYS - 1),
+                    employer_period_end=agp_end,
                     requires_inntektsmelding=total_spell_days > EMPLOYER_SICK_PERIOD_DAYS,
                     has_nav_refund_claim=any(r.nav_refund_claim_id is not None for r in spell),
                     next_milestone_code=next_ms.code if next_ms else None,

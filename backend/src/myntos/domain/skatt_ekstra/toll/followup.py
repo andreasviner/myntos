@@ -31,6 +31,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.mva import naering
+from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.skatt_ekstra._common import ZERO
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 
@@ -91,6 +92,7 @@ async def follow_ups(
             ),
             vat_return_filed=any(
                 termin.contains(day)
+                and category != Meldingskategori.OMVENDT_AVGIFTSPLIKT.value
                 and (
                     not setup.is_split or category == setup.of_line(day, voucher.cost_account).value
                 )
@@ -139,7 +141,12 @@ async def _last_payment_without_supplier(db: AsyncSession, company: Company) -> 
             Journal.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_(None),
-            ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+            ~select(reversal.id)
+            .where(
+                reversal.reverses_transaction_pk == Transaction.id,
+                reversal.posted_at.is_not(None),
+            )
+            .exists(),
             Account.account_number == PAYABLES_ACCOUNT,
             TransactionLine.party_id.is_(None),
             TransactionLine.debit > ZERO,

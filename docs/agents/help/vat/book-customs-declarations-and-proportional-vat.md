@@ -42,7 +42,7 @@ into the ledger and the MVA-melding:
 
 ## Before they start
 
-- Role «Medlem», «Administrator» or «Eier» to fetch from Altinn, import,
+- Role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to fetch from Altinn, import,
   register, or book entries. A «Leser» can inspect Altinn readiness, tables,
   previews, and exports.
 - To fetch monthly TVINN declaration summaries directly from Altinn, the company
@@ -101,7 +101,7 @@ for example after a free repair, there is no import VAT to book.
    customs warehouse («Hoppet over»).
 5. Press «Hent og importer fra Altinn» to save new import declarations with
    status «Registrert». Nothing is posted to the general ledger automatically.
-6. Go on with «Check the basis and book» below.
+6. Go on with "Check the basis and book" below.
 
 ### 2. Upload Tolletaten XML, CSV, or ZIP or enter manually
 
@@ -186,9 +186,13 @@ wrong:
 2. Under «Forholdsmessig fradrag (mval. § 8-2)», fill in «Dato», «Bruttobeløp
    (NOK)», «Mva-sats» (25 %, 15 % or 12 %), «Fradragsprosent (%)»,
    «Kostnadskonto», «Motkonto», and «Tekst».
-3. Press «Forhåndsvis bilag» to inspect the exact split in «Kontroller før
+3. If «Motkonto» (or «Kostnadskonto») is `2400`, pick the supplier under
+   «Leverandør» (or press «Ny leverandør» to add one). If nobody knows yet,
+   press «Bruk konto 2990 inntil videre» so the amount waits on account 2990
+   instead of crediting 2400 without a supplier.
+4. Press «Forhåndsvis bilag» to inspect the exact split in «Kontroller før
    bokføring».
-4. Press «Bokfør bilag» to post the single balanced voucher.
+5. Press «Bokfør bilag» to post the single balanced voucher.
 
 ### 6. MVA compensation, EU OSS/VOEC and fixed asset scope grouping
 

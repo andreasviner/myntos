@@ -48,6 +48,7 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from myntos.core.clock import add_years as _years_after
 from myntos.domain.anlegg import rules
 from myntos.domain.anlegg.models import FixedAsset, FixedAssetDepreciation, FixedAssetOpening
 from myntos.domain.anlegg.rules import (
@@ -62,6 +63,7 @@ from myntos.domain.anlegg.rules import (
 from myntos.domain.ledger.models import Company, FinancialYear, Transaction
 
 _CENT = Decimal("0.01")
+_MAX_SALDO_AMOUNT = Decimal("999999999999.99")
 
 #: The opening row of the gevinst- og tapskonto.
 GTK = "gtk"
@@ -100,6 +102,23 @@ def grant_deducted(asset: FixedAsset) -> Decimal:
     return asset.grant if asset.grant_reduces_cost else ZERO
 
 
+def grant_clawback_for_tax(asset: FixedAsset) -> Decimal:
+    """Tax-free grant added back to disposal proceeds within five years (§ 14-44 (1)).
+
+    Only applies to the tax saldo and gevinst- og tapskonto (Skatte-ABC T-11-4.3):
+    the accounting GL account only received ``disposal_proceeds`` on sale and must
+    not be debited with the clawed-back grant.
+    """
+    if (
+        not asset.grant_reduces_cost
+        and asset.grant > ZERO
+        and asset.disposed_on is not None
+        and asset.disposed_on < _years_after(asset.acquired_on, 5)
+    ):
+        return asset.grant
+    return ZERO
+
+
 def proceeds_for_tax(asset: FixedAsset) -> Decimal:
     """What the saldo is reduced by when the asset leaves.
 
@@ -108,22 +127,7 @@ def proceeds_for_tax(asset: FixedAsset) -> Decimal:
     did not keep, and § 14-44 første ledd annet punktum counts it as part of
     the price (Skatte-ABC T-11-4.3).
     """
-    proceeds = asset.disposal_proceeds or ZERO
-    if (
-        not asset.grant_reduces_cost
-        and asset.grant > ZERO
-        and asset.disposed_on is not None
-        and asset.disposed_on < _years_after(asset.acquired_on, 5)
-    ):
-        proceeds += asset.grant
-    return proceeds
-
-
-def _years_after(day: date, years: int) -> date:
-    try:
-        return day.replace(year=day.year + years)
-    except ValueError:  # 29 February
-        return day.replace(year=day.year + years, day=28)
+    return (asset.disposal_proceeds or ZERO) + grant_clawback_for_tax(asset)
 
 
 # --- What comes out ----------------------------------------------------------------------
@@ -140,6 +144,9 @@ class AccountShare:
     # The value cleared off the account when the asset left: positive is a
     # gain (more was received than the saldo held), negative a loss.
     settled_gain: Decimal = ZERO
+    # Tax-only 5-year grant clawback included in ``settled_gain`` (§ 14-44 (1)).
+    # Subtracted when building GL clearing lines so the asset account clears to 0.
+    grant_clawback: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -249,7 +256,11 @@ async def start_year(db: AsyncSession, company: Company) -> int | None:
     first = await db.scalar(
         select(func.min(FinancialYear.year)).where(FinancialYear.company_id == company.id)
     )
-    return int(first) if first is not None else None
+    if first is None:
+        return None
+    # Clamp to rules.earliest_year() so historical pre-2024 financial years
+    # imported without FixedAssetOpening rows do not abort 2024+ roll-forward.
+    return max(int(first), rules.earliest_year())
 
 
 def standing_transaction_filter() -> tuple[ColumnElement[bool], ...]:
@@ -257,7 +268,12 @@ def standing_transaction_filter() -> tuple[ColumnElement[bool], ...]:
     reversal = aliased(Transaction, name="depreciation_reversal")
     return (
         Transaction.posted_at.is_not(None),
-        ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+        ~select(reversal.id)
+        .where(
+            reversal.reverses_transaction_pk == Transaction.id,
+            reversal.posted_at.is_not(None),
+        )
+        .exists(),
     )
 
 
@@ -353,8 +369,10 @@ def _linear_share(asset: FixedAsset, year: int, basis: Decimal) -> Decimal:
     months = rules.started_months(start, year)
     share = (annual * Decimal(months) / Decimal(12)).quantize(Decimal("1"), rounding=ROUND_FLOOR)
     # The last year takes what is left, so a right that has run out is at zero
-    # and not at the øre the rounding left behind.
-    ends = start.year + life if start.month > 1 or start.day > 1 else start.year + life - 1
+    # and not at the øre the rounding left behind. Any acquisition in January
+    # receives all 12 started months in year 1 (D-4-2.2.3), so the final year
+    # is start.year + life - 1 regardless of start.day.
+    ends = start.year + life if start.month > 1 else start.year + life - 1
     if year >= ends or share >= basis:
         return basis
     return share.quantize(_CENT)
@@ -380,6 +398,7 @@ def _compute_year(
     additions: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
     grants: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
     disposals: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
+    clawback: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
     leaving: set[str] = set()
     gain_loss_opening = gain_loss
 
@@ -435,6 +454,7 @@ def _compute_year(
         if leaves and key in running and not running[key].closed:
             disposals[key][asset.account_number] += proceeds_for_tax(asset)
             if group not in SALE_REDUCES_SALDO:
+                clawback[key][asset.account_number] += grant_clawback_for_tax(asset)
                 leaving.add(key)
 
     results: list[SaldoYear] = []
@@ -451,12 +471,23 @@ def _compute_year(
             else None
         )
         rate = rules.rate_for(year_rules, group, variant)
+        posted = register.posted.get((year, key), {})
+        posted_accounts = (
+            {
+                a
+                for a, kinds in posted.items()
+                if kinds.get(DEPRECIATION, ZERO) != ZERO or kinds.get(NEGATIVE_SALDO, ZERO) != ZERO
+            }
+            if use_posted
+            else set()
+        )
         accounts = (
             set(state.by_account)
             | set(opening[key])
             | set(additions[key])
             | set(grants[key])
             | set(disposals[key])
+            | posted_accounts
         )
         start_by_account = {a: state.by_account[a] + opening[key][a] for a in accounts}
         basis_by_account = {
@@ -482,12 +513,25 @@ def _compute_year(
             small = -basis < year_rules.rest_limit
             min_income = -basis if small else rules.min_share(-basis, rate)
 
-        posted = register.posted.get((year, key), {})
         if use_posted:
             dep_by_account = {a: kinds.get(DEPRECIATION, ZERO) for a, kinds in posted.items()}
             income_by_account = {a: kinds.get(NEGATIVE_SALDO, ZERO) for a, kinds in posted.items()}
         else:
             chosen = None if choices is None else choices.get(key)
+            if chosen is not None:
+                if (
+                    not isinstance(chosen, Decimal)
+                    or not chosen.is_finite()
+                    or chosen < ZERO
+                    or abs(chosen) > _MAX_SALDO_AMOUNT
+                ):
+                    # Ignore non-finite, negative, or unbounded choices here so roll_forward
+                    # never crashes before avskrivning._findings surfaces ``ugyldig_valg``.
+                    chosen = None
+                elif chosen != chosen.quantize(_CENT):
+                    # Ignore sub-øre choices so preview lines stay øre-exact while
+                    # avskrivning._findings surfaces ``ugyldig_valg``.
+                    chosen = None
             if max_dep > ZERO:
                 dep = max_dep if chosen is None else min(max(chosen, ZERO), max_dep)
                 dep_by_account = allocate(dep, basis_by_account)
@@ -504,10 +548,17 @@ def _compute_year(
         settled_by_account: dict[str, Decimal] = {}
         to_gain_loss = ZERO
         if settle:
-            # The saldo is closed: what is left on each account is the gain
-            # (negative basis) or loss (positive) of the asset that left.
-            settled_by_account = {a: -v for a, v in basis_by_account.items() if v != ZERO}
-            to_gain_loss = -basis
+            # The saldo is closed: what is left on each account after any posted
+            # depreciation/income is the gain (negative remaining) or loss (positive)
+            # of the asset that left, keeping closing == 0.00 and state.by_account clean.
+            remaining_by_account = {
+                a: basis_by_account[a]
+                - dep_by_account.get(a, ZERO)
+                + income_by_account.get(a, ZERO)
+                for a in accounts
+            }
+            settled_by_account = {a: -v for a, v in remaining_by_account.items() if v != ZERO}
+            to_gain_loss = -(basis - depreciation + income)
             if to_gain_loss > ZERO:
                 gains += to_gain_loss
             else:
@@ -519,6 +570,7 @@ def _compute_year(
                 depreciation=dep_by_account.get(a, ZERO),
                 income=income_by_account.get(a, ZERO),
                 settled_gain=settled_by_account.get(a, ZERO),
+                grant_clawback=clawback[key].get(a, ZERO),
             )
             for a in sorted(accounts)
         )
@@ -527,7 +579,10 @@ def _compute_year(
                 share.basis - share.depreciation + share.income + share.settled_gain
             )
         closing = basis - depreciation + income + to_gain_loss
-        if settle:
+        # Only per-asset leaving saldi close permanently. Collective Saldogruppe B
+        # transfers a negative balance to gevinst- og tapskonto and resets to 0,
+        # staying open for future goodwill acquisitions/disposals.
+        if key in leaving:
             state.closed = True
         results.append(
             SaldoYear(

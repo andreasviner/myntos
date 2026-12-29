@@ -402,24 +402,6 @@
   margin-bottom: 0.4rem;
 }
 
-/* --- Altinn-listen -------------------------------------------------------
-   Selve grunnen til at dette arket er globalt: hver rad her er laget i
-   JavaScript. Navnet på én linje, nummeret og enhetstypen under, rollene
-   dempet til slutt, i stedet for alt sammen i én midtstilt klump, som er
-   det en knapp gjør når ingen har sagt noe annet. */
-
-.org-altinn {
-  margin: 1.2rem 0;
-  padding-bottom: 1.4rem;
-  border-bottom: 1px solid var(--border);
-}
-.org-altinn h3 {
-  margin: 0 0 0.3rem;
-}
-.org-altinn > .btn {
-  margin-top: 0.9rem;
-}
-
 /* --- Medlemmer ----------------------------------------------------------- */
 
 .org select.role {

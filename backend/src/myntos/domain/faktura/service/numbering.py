@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import oslo_today
@@ -82,7 +83,7 @@ def strip_document_prefix(
     core = strip_test_document_prefix(document_number)
     if prefix and core.startswith(prefix):
         return core[len(prefix) :]
-    if core and not core[0].isdigit():
+    if core and not (core[0].isascii() and core[0].isdigit()):
         year_match = _FALLBACK_YEAR_PREFIX_RE.match(core)
         if year_match is not None:
             return core[year_match.end() :]
@@ -167,7 +168,7 @@ def _unseparated_year_sequence(
     floor calculation (so switching to ``sequential`` does not force a jump
     past 20 260 001).
     """
-    if not num.isdigit() or issue_date is None or len(num) < 6:
+    if not (num.isascii() and num.isdigit()) or issue_date is None or len(num) < 6:
         return None
     year_prefix = str(issue_date.year)
     if not num.startswith(year_prefix):
@@ -196,7 +197,8 @@ def _highest_issued_in_mode(
         parsed = [
             int(num)
             for num, doc_date in normalised_docs
-            if num.isdigit()
+            if num.isascii()
+            and num.isdigit()
             and _unseparated_year_sequence(num, doc_date, year_series_by_year) is None
         ]
         return max(parsed) if parsed else None
@@ -236,45 +238,78 @@ async def _year_series_map(db: AsyncSession, company: Company) -> dict[int, int]
     return {int(year): int(nxt) for year, nxt in rows}
 
 
+async def _lock_or_create_document_series(db: AsyncSession, company_id: int) -> DocumentSeries:
+    """Lock or race-safely create the company's ``DocumentSeries`` counter row."""
+    stmt = (
+        select(DocumentSeries)
+        .where(DocumentSeries.company_id == company_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    series = await db.scalar(stmt)
+    if series is not None:
+        return series
+    try:
+        async with db.begin_nested():
+            created = DocumentSeries(
+                company_id=company_id,
+                number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+                prefix=DEFAULT_DOCUMENT_PREFIX,
+                year_digits=DEFAULT_YEAR_DIGITS,
+                year_separator=DEFAULT_YEAR_SEPARATOR,
+                sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
+                next_number=1,
+            )
+            db.add(created)
+            await db.flush()
+    except IntegrityError:
+        pass
+    locked = await db.scalar(stmt)
+    assert locked is not None  # noqa: S101
+    return locked
+
+
+async def _lock_or_create_year_series(
+    db: AsyncSession, company_id: int, year: int
+) -> DocumentYearSeries:
+    """Lock or race-safely create ``DocumentYearSeries(company_id, year)``."""
+    stmt = (
+        select(DocumentYearSeries)
+        .where(
+            DocumentYearSeries.company_id == company_id,
+            DocumentYearSeries.year == year,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    year_series = await db.scalar(stmt)
+    if year_series is not None:
+        return year_series
+    try:
+        async with db.begin_nested():
+            created = DocumentYearSeries(company_id=company_id, year=year, next_number=1)
+            db.add(created)
+            await db.flush()
+    except IntegrityError:
+        pass
+    locked = await db.scalar(stmt)
+    assert locked is not None  # noqa: S101
+    return locked
+
+
 async def _next_document_number(db: AsyncSession, company: Company, *, issue_date: date) -> str:
     """Take the next number from the company's series for ``issue_date``.
 
     ``with_for_update`` locks the counter row for the rest of the transaction, so
-    two concurrent issues queue rather than both reading the same value. SQLite
-    renders no locking clause and ignores it, which is fine: the unique
-    constraint on ``(company_id, document_number)`` is the backstop that turns a
-    race into a failed request instead of two invoices sharing a number.
+    two concurrent issues queue rather than both reading the same value. First-ever
+    row creation uses a savepoint retry on ``IntegrityError`` so concurrent first
+    invoices never 500 on unique-constraint collisions.
     """
-    series = await db.scalar(
-        select(DocumentSeries).where(DocumentSeries.company_id == company.id).with_for_update()
-    )
-    if series is None:
-        series = DocumentSeries(
-            company_id=company.id,
-            number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
-            prefix=DEFAULT_DOCUMENT_PREFIX,
-            year_digits=DEFAULT_YEAR_DIGITS,
-            year_separator=DEFAULT_YEAR_SEPARATOR,
-            sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
-            next_number=1,
-        )
-        db.add(series)
-        await db.flush()
+    series = await _lock_or_create_document_series(db, company.id)
 
     if series.number_format is DocumentNumberFormat.YEAR_SEQUENCE:
         year = issue_date.year
-        year_series = await db.scalar(
-            select(DocumentYearSeries)
-            .where(
-                DocumentYearSeries.company_id == company.id,
-                DocumentYearSeries.year == year,
-            )
-            .with_for_update()
-        )
-        if year_series is None:
-            year_series = DocumentYearSeries(company_id=company.id, year=year, next_number=1)
-            db.add(year_series)
-            await db.flush()
+        year_series = await _lock_or_create_year_series(db, company.id, year)
         number = year_series.next_number
         year_series.next_number = number + 1
         await db.flush()
@@ -481,21 +516,7 @@ async def update_number_series(
 
     normalised_prefix = normalize_document_prefix(prefix) if prefix is not None else None
 
-    series = await db.scalar(
-        select(DocumentSeries).where(DocumentSeries.company_id == company.id).with_for_update()
-    )
-    if series is None:
-        series = DocumentSeries(
-            company_id=company.id,
-            number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
-            prefix=DEFAULT_DOCUMENT_PREFIX,
-            year_digits=DEFAULT_YEAR_DIGITS,
-            year_separator=DEFAULT_YEAR_SEPARATOR,
-            sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
-            next_number=1,
-        )
-        db.add(series)
-        await db.flush()
+    series = await _lock_or_create_document_series(db, company.id)
 
     target_format = number_format if number_format is not None else series.number_format
     target_prefix = normalised_prefix if normalised_prefix is not None else series.prefix
@@ -557,15 +578,8 @@ async def update_number_series(
     is_test = bool(getattr(company, "is_test", False))
 
     if target_format is DocumentNumberFormat.YEAR_SEQUENCE:
-        year_series = await db.scalar(
-            select(DocumentYearSeries)
-            .where(
-                DocumentYearSeries.company_id == company.id,
-                DocumentYearSeries.year == target_year,
-            )
-            .with_for_update()
-        )
-        current_counter = year_series.next_number if year_series is not None else 1
+        year_series = await _lock_or_create_year_series(db, company.id, target_year)
+        current_counter = year_series.next_number
         highest_issued = _highest_issued_in_mode(
             issued_docs,
             number_format=DocumentNumberFormat.YEAR_SEQUENCE,
@@ -573,6 +587,41 @@ async def update_number_series(
             year_series_by_year=year_series_by_year,
             prefix=target_prefix,
         )
+        # When switching to unseparated YYYYNNNN format, avoid colliding with
+        # already-issued sequential numbers sharing either target_year or any
+        # other calendar year (otherwise the first issue in that year would hit
+        # uq_sales_document_company_id with a 500 IntegrityError).
+        if target_year_separator == "":
+            for raw_num, _ in issued_docs:
+                core = strip_document_prefix(raw_num, prefix=target_prefix)
+                if not (core.isascii() and core.isdigit() and len(core) >= 5):
+                    continue
+                prefix_year = int(core[:4])
+                if not (1900 <= prefix_year <= 9999):
+                    continue
+                seq = int(core[4:])
+                if seq < 1:
+                    continue
+                if (
+                    format_document_number(
+                        DocumentNumberFormat.YEAR_SEQUENCE,
+                        seq,
+                        year=prefix_year,
+                        year_digits=target_year_digits,
+                        year_separator="",
+                        prefix=target_prefix,
+                        is_test=is_test,
+                    )
+                    != raw_num
+                ):
+                    continue
+                if prefix_year == target_year:
+                    highest_issued = seq if highest_issued is None else max(highest_issued, seq)
+                elif seq >= year_series_by_year.get(prefix_year, 1):
+                    raise NumberSeriesConflictError(
+                        f"fakturanummer {raw_num} er allerede utstedt; velg et høyere neste "
+                        f"nummer eller et annet format"
+                    )
         minimum_allowed = max(
             current_counter, (highest_issued + 1) if highest_issued is not None else 1
         )
@@ -610,13 +659,7 @@ async def update_number_series(
         series.prefix = target_prefix
         series.year_digits = target_year_digits
         series.year_separator = target_year_separator
-        if year_series is None:
-            year_series = DocumentYearSeries(
-                company_id=company.id, year=target_year, next_number=desired
-            )
-            db.add(year_series)
-        else:
-            year_series.next_number = desired
+        year_series.next_number = desired
     else:
         current_counter = series.next_number
         highest_issued = _highest_issued_in_mode(

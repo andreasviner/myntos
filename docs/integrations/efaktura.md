@@ -211,9 +211,10 @@ digits for the invoice number inside Nets' 25-digit limit so high-volume senders
 never collide or run out of space. The customer number still buys nothing the
 invoice number does not already give: a partial payment, two invoices in one
 transfer and a number off an old reminder all still carry some invoice's KID,
-and that invoice names its buyer. Myntos still does not model a bank's
-KID-avtale, and a seller who has one with a different format types their own KID
-(manual, below). Reading a KID back is a lookup of `payment_reference` on the
+and that invoice names its buyer. Per-account OCR agreements (`ocr_enabled`,
+`ocr_kid_format`, `ocr_kid_length`, `ocr_kid_modulus`) are configured on each
+bank account (below), and a seller whose bank uses another custom format can
+still type their own KID (manual, below). Reading a KID back is a lookup of `payment_reference` on the
 issued documents, not a parse by position, so invoices issued before any change
 keep the KID they were issued with.
 

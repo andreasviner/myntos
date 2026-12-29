@@ -34,8 +34,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,7 +82,9 @@ from myntos.domain.mva.models import MvaRetroactiveClaim
 
 ZERO = Decimal("0.00")
 _ORE = Decimal("0.01")
+_MAX_PG_INT32 = 2_147_483_647
 _STD_RATE = Decimal("0.25")
+_MAX_GROSS_AMOUNT = Decimal("999999999999.99")
 
 #: Voucher type for tilbakegående avgiftsoppgjør postings in journal MVAJ.
 RETROACTIVE_VOUCHER_TYPE = "mva_tilbakegaaende"
@@ -123,6 +125,8 @@ _BLOCKED_CONTRA_ACCOUNTS: frozenset[str] = frozenset(
 def years_before(anchor: date, years: int) -> date:
     """Return the date ``years`` calendar years prior to ``anchor`` (clamping Feb 29 -> Feb 28)."""
     target_year = anchor.year - years
+    if target_year < 1:
+        return date.min
     try:
         return anchor.replace(year=target_year)
     except ValueError:
@@ -245,16 +249,19 @@ async def list_retroactive_state(
     """Scan eligible pre-registration purchases (3-year § 8-6 window) and list posted claims."""
     today = as_of or oslo_today()
     reg_from = effective_registered_from(company, register_unit)
-    if company.vat_registered and reg_from is not None:
+    is_registered_today = registered_on(company, today)
+    if is_registered_today and reg_from is not None:
         window_end = reg_from
         window_start = years_before(reg_from, RETROACTIVE_LOOKBACK_YEARS)
         exclusive_end = True
     else:
-        # Before registration (or if registered without an explicit start date),
-        # preview purchases from the last 3 years up to today so the user sees
-        # the estimated VAT they can reclaim once registered.
+        # Before registration (or if deregistered / registered without an explicit start date),
+        # preview purchases from the last 3 years up to today, excluding entries on or before
+        # a prior vat_registered_until so deregistered periods are never suggested again.
         window_end = today
         window_start = years_before(today, RETROACTIVE_LOOKBACK_YEARS)
+        if company.vat_registered_until is not None and today > company.vat_registered_until:
+            window_start = max(window_start, company.vat_registered_until + timedelta(days=1))
         exclusive_end = False
 
     claimed_sources, claims_by_tx = await _active_claimed_source_ids(db, company)
@@ -360,18 +367,33 @@ async def list_retroactive_state(
     reversed_sources = (
         await ledger_service._reversal_map(db, candidate_tx_ids) if candidate_tx_ids else {}
     )
+    # Match record_retroactive_claim's guard across ALL lines of each candidate
+    # voucher (including credit lines and custom reportable codes) so a voucher
+    # with any reportable or non-zero VAT code is never suggested only to 422.
+    tx_has_reportable_vat: set[int] = set()
+    if candidate_tx_ids:
+        vat_coded_pks = await db.scalars(
+            select(TransactionLine.transaction_pk)
+            .join(TaxCode, TaxCode.id == TransactionLine.tax_code_id)
+            .where(
+                TransactionLine.transaction_pk.in_(candidate_tx_ids),
+                TaxCode.company_id == company.id,
+                TaxCode.is_reportable.is_(True) | (TaxCode.code != "0"),
+            )
+            .distinct()
+        )
+        tx_has_reportable_vat.update(int(pk) for pk in vat_coded_pks)
 
     # Group eligible uncoded debit lines per source voucher (in case one voucher
     # splits a purchase across multiple expense lines on the same account).
     grouped: dict[int, tuple[str, date, str, str, str, Decimal]] = {}
-    tx_has_reportable_vat: set[int] = set()
     for row in raw_rows:
         tx_pk = int(row[0])
         tax_code_str = row[9]
         if tax_code_str is not None and tax_code_str != "0":
             tx_has_reportable_vat.add(tx_pk)
             continue
-        if tx_pk in reversed_sources or tx_pk in claimed_sources:
+        if tx_pk in tx_has_reportable_vat or tx_pk in reversed_sources or tx_pk in claimed_sources:
             continue
         acc_num = str(row[5])
         acc_type = row[7]
@@ -447,6 +469,19 @@ async def record_retroactive_claim(
     created_by_user_id: int | None = None,
 ) -> RetroactiveClaimVoucherView:
     """Post a consolidated tilbakegående avgiftsoppgjør (§ 8-6) voucher in journal MVAJ."""
+    if not items:
+        raise InvalidAdjustmentError("velg minst ett kjøp å føre tilbakegående avgiftsoppgjør for")
+    if len(items) > MAX_RETROACTIVE_ITEMS:
+        raise InvalidAdjustmentError(
+            f"du kan føre maksimalt {MAX_RETROACTIVE_ITEMS} linjer i ett tilbakegående oppgjør"
+        )
+
+    # Serialize retroactive § 8-6 input-VAT claims per company (Company ->
+    # FinancialYear -> Journal) and refresh Company attributes under lock so
+    # concurrent registration/category changes are observed before validating.
+    from myntos.domain.mva import naering as naering_module
+
+    company = await naering_module.lock_company(db, company)
     if company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
         raise InvalidAdjustmentError(
             "tilbakegående avgiftsoppgjør gjelder alminnelig eller primærnærings-mva-melding, "
@@ -457,24 +492,25 @@ async def record_retroactive_claim(
             f"selskapet var ikke mva-registrert {occurred_on.isoformat()}. "
             "Tilbakegående avgiftsoppgjør må bokføres på en dato fra og med registreringsdatoen"
         )
-    if not items:
-        raise InvalidAdjustmentError("velg minst ett kjøp å føre tilbakegående avgiftsoppgjør for")
-    if len(items) > MAX_RETROACTIVE_ITEMS:
-        raise InvalidAdjustmentError(
-            f"du kan føre maksimalt {MAX_RETROACTIVE_ITEMS} linjer i ett tilbakegående oppgjør"
-        )
-
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, occurred_on.year, on=occurred_on
-    )
+    # Auto-seed 2710 before locking FinancialYear so kontoplan.create_account
+    # preserves ascending open-year FOR SHARE lock order.
     accounts = await ledger_service._accounts_by_number(db, company)
     if INPUT_VAT_ACCOUNT not in accounts:
         await kontoplan.ensure_seeded_account(db, company=company, number=INPUT_VAT_ACCOUNT)
         accounts = await ledger_service._accounts_by_number(db, company)
+    financial_year = await ledger_service.ensure_financial_year(
+        db, company, occurred_on.year, on=occurred_on
+    )
 
     claimed_sources, _ = await _active_claimed_source_ids(db, company)
     seen_sources: set[int] = set()
     reg_from = company.vat_registered_from
+    if reg_from is None:
+        snapshot = await ledger_service.get_register_snapshot(db, company=company)
+        snapshot_unit = (
+            snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else None
+        )
+        reg_from = effective_registered_from(company, snapshot_unit)
     lookback_floor = (
         years_before(reg_from, RETROACTIVE_LOOKBACK_YEARS) if reg_from is not None else None
     )
@@ -511,6 +547,24 @@ async def record_retroactive_claim(
             )
 
         orig_gross = item.original_gross_amount
+        if orig_gross is not None:
+            if not orig_gross.is_finite():
+                raise InvalidAdjustmentError("opprinnelig kjøpsbeløp må være et gyldig beløp")
+            if orig_gross < ZERO:
+                raise InvalidAdjustmentError("opprinnelig kjøpsbeløp kan ikke være negativt")
+            if orig_gross > _MAX_GROSS_AMOUNT:
+                raise InvalidAdjustmentError(
+                    "opprinnelig kjøpsbeløp overstiger maksimalt tillatt beløp"
+                )
+            try:
+                quantized_gross = orig_gross.quantize(_ORE)
+            except InvalidOperation as exc:
+                raise InvalidAdjustmentError(
+                    "opprinnelig kjøpsbeløp kan ha høyst to desimaler"
+                ) from exc
+            if orig_gross != quantized_gross:
+                raise InvalidAdjustmentError("opprinnelig kjøpsbeløp kan ha høyst to desimaler")
+            orig_gross = quantized_gross
         src_pk = item.source_transaction_id
         if src_pk is not None:
             if src_pk in seen_sources:
@@ -521,6 +575,31 @@ async def record_retroactive_claim(
                 )
             seen_sources.add(src_pk)
             src_tx = await ledger_service.get_voucher(db, company=company, voucher_pk=src_pk)
+            if src_tx.posted_at is None:
+                raise InvalidAdjustmentError("et upostert bilag kan ikke inngå i oppgjøret")
+            src_journal_id = await db.scalar(
+                select(Journal.journal_id).where(
+                    Journal.id == src_tx.journal_id,
+                    Journal.company_id == company.id,
+                )
+            )
+            if src_journal_id in (OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID, ADJUSTMENT_JOURNAL_ID):
+                raise InvalidAdjustmentError(
+                    f"bilag {src_tx.transaction_id} fra journal {src_journal_id} kan ikke inngå i "
+                    "oppgjøret"
+                )
+            if src_tx.voucher_type == SETTLEMENT_VOUCHER_TYPE:
+                raise InvalidAdjustmentError(
+                    f"mva-oppgjørsbilag {src_tx.transaction_id} kan ikke inngå i oppgjøret"
+                )
+            if any(
+                ln.tax_code is not None and (ln.tax_code.is_reportable or ln.tax_code.code != "0")
+                for ln in src_tx.lines
+            ):
+                raise InvalidAdjustmentError(
+                    f"bilag {src_tx.transaction_id} er allerede bokført med mva og kan ikke "
+                    "inngå i tilbakegående avgiftsoppgjør"
+                )
             src_rev = await ledger_service._reversal_map(db, [src_tx.id])
             if src_tx.id in src_rev or src_tx.reverses_transaction_pk is not None:
                 raise InvalidAdjustmentError("et reversert bilag kan ikke inngå i oppgjøret")
@@ -529,6 +608,12 @@ async def record_retroactive_claim(
                     f"bilag {src_tx.transaction_id} er datert "
                     f"{src_tx.gl_posting_date.isoformat()}, "
                     "som ikke er før mva-registreringsdatoen"
+                )
+            if src_tx.gl_posting_date > occurred_on:
+                raise InvalidAdjustmentError(
+                    f"bilag {src_tx.transaction_id} er datert "
+                    f"{src_tx.gl_posting_date.isoformat()}, "
+                    f"som er etter oppgjørsdatoen {occurred_on.isoformat()}"
                 )
             if lookback_floor is not None and src_tx.gl_posting_date < lookback_floor:
                 raise InvalidAdjustmentError(
@@ -540,17 +625,25 @@ async def record_retroactive_claim(
                     ln.debit or ZERO
                     for ln in src_tx.lines
                     if ln.account.account_type in {AccountType.KOSTNAD, AccountType.EIENDEL}
+                    and ln.account.account_number not in _BLOCKED_CONTRA_ACCOUNTS
                     and (ln.debit or ZERO) > ZERO
                 ),
                 start=ZERO,
             )
-            if source_gross > ZERO and vat_amt >= source_gross:
+            if source_gross <= ZERO:
+                raise InvalidAdjustmentError(
+                    f"bilag {src_tx.transaction_id} har ingen kostnads- eller eiendelslinjer "
+                    "som kan inngå i tilbakegående avgiftsoppgjør"
+                )
+            if vat_amt >= source_gross:
                 raise InvalidAdjustmentError(
                     f"mva-beløpet på bilag {src_tx.transaction_id} må være lavere enn "
                     "opprinnelig kjøpsbeløp"
                 )
-            if orig_gross is None and source_gross > ZERO:
+            if orig_gross is None:
                 orig_gross = source_gross
+        if orig_gross is not None and vat_amt >= orig_gross:
+            raise InvalidAdjustmentError("mva-beløpet må være lavere enn opprinnelig kjøpsbeløp")
 
         if code not in tax_cache:
             tax_obj = await ledger_service._resolve_tax_code(db, company, code)
@@ -649,6 +742,8 @@ async def reverse_retroactive_claim(
     created_by_user_id: int | None,
 ) -> RetroactiveClaimVoucherView:
     """Reverse a posted tilbakegående avgiftsoppgjør voucher so source purchases unlock again."""
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise AdjustmentNotFoundError("finner ikke det tilbakegående avgiftsoppgjøret")
     found = await db.scalar(
         select(Transaction.id)
         .join(Journal, Journal.id == Transaction.journal_id)

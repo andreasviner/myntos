@@ -20,7 +20,7 @@ The «Ferie og fravær» page (`/fravaer/`) tracks every employee's annual vacat
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to edit entitlements, register or approve absences, and book NAV refunds. «Leser» and «Revisor» can view balances and calendars.
+- They need the role «Medlem», «Regnskapsfører», «Administrator», or «Eier» to edit entitlements, register absences, and book NAV refunds. Approving or rejecting absences requires «Regnskapsfører», «Administrator», or «Eier» (`ledger:close`). «Leser» and «Revisor» can view balances and calendars.
 - Employees must first be registered under «Lønn» (`https://myntos.no/lonn/`). Birth dates are used automatically to grant 31 statutory vacation days from the year an employee turns 60.
 
 ## Steps

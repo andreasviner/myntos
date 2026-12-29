@@ -36,6 +36,7 @@ export function buildQuoteLineRow(opts: BuildQuoteLineRowOptions): HTMLTableRowE
   descInput.className = 'line-desc';
   descInput.maxLength = 500;
   descInput.placeholder = t('Vare eller tjeneste', 'Item or service');
+  descInput.setAttribute('aria-label', t('Beskrivelse', 'Description'));
   descInput.value = line.description;
   descInput.addEventListener('input', () => {
     line.description = descInput.value;
@@ -48,6 +49,7 @@ export function buildQuoteLineRow(opts: BuildQuoteLineRowOptions): HTMLTableRowE
   qtyInput.type = 'text';
   qtyInput.inputMode = 'decimal';
   qtyInput.className = 'line-qty';
+  qtyInput.setAttribute('aria-label', t('Antall', 'Quantity'));
   qtyInput.value = line.quantity;
   qtyInput.addEventListener('input', () => {
     line.quantity = qtyInput.value;
@@ -58,6 +60,7 @@ export function buildQuoteLineRow(opts: BuildQuoteLineRowOptions): HTMLTableRowE
   const unitTd = document.createElement('td');
   const unitSelect = document.createElement('select');
   unitSelect.className = 'line-unit';
+  unitSelect.setAttribute('aria-label', t('Enhet', 'Unit'));
   for (const unitOpt of PRODUCT_UNITS) {
     const opt = document.createElement('option');
     opt.value = unitOpt.value;
@@ -83,6 +86,7 @@ export function buildQuoteLineRow(opts: BuildQuoteLineRowOptions): HTMLTableRowE
   priceInput.inputMode = 'decimal';
   priceInput.className = 'line-price';
   priceInput.placeholder = t('0,00', '0.00');
+  priceInput.setAttribute('aria-label', t('Pris eks. mva', 'Price excl. VAT'));
   priceInput.value = line.unit_price;
   priceInput.addEventListener('input', () => {
     line.unit_price = priceInput.value;
@@ -97,6 +101,7 @@ export function buildQuoteLineRow(opts: BuildQuoteLineRowOptions): HTMLTableRowE
   discInput.inputMode = 'decimal';
   discInput.className = 'line-disc';
   discInput.placeholder = '0';
+  discInput.setAttribute('aria-label', t('Rabatt %', 'Discount %'));
   discInput.value = line.discount_percent;
   discInput.addEventListener('input', () => {
     line.discount_percent = discInput.value;
@@ -107,9 +112,12 @@ export function buildQuoteLineRow(opts: BuildQuoteLineRowOptions): HTMLTableRowE
   const taxTd = document.createElement('td');
   const taxSelect = document.createElement('select');
   taxSelect.className = 'line-tax';
+  taxSelect.setAttribute('aria-label', t('Mva-kode', 'VAT code'));
   const allowedOpts = allowedQuoteTaxOptions(taxOptions, vatActive);
   if (line.tax_code !== '' && !allowedOpts.some((opt) => opt.tax_code === line.tax_code)) {
     line.tax_code = vatActive ? '' : '0';
+    const resetMatch = allowedOpts.find((o) => o.tax_code === line.tax_code);
+    line.income_account_number = resetMatch ? resetMatch.income_account : null;
   }
   if (line.tax_code === '') {
     const placeholder = document.createElement('option');

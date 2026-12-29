@@ -238,8 +238,16 @@ def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
         parsed_date = parse_date(start_raw)
         if parsed_date is not None:
             year = parsed_date.year
-    if year is None and period_year_raw and period_year_raw.isdigit():
-        year = int(period_year_raw)
+    if (
+        year is None
+        and period_year_raw
+        and period_year_raw.isascii()
+        and period_year_raw.isdigit()
+        and len(period_year_raw) == 4
+    ):
+        candidate_year = int(period_year_raw)
+        if 1900 <= candidate_year <= 2100:
+            year = candidate_year
     return _SaftHeaderMeta(
         software=software,
         software_id=software_id,
@@ -493,8 +501,17 @@ def _detect_zip(
         if direct or nested:
             metas: list[_SaftHeaderMeta] = []
             for info in direct:
-                with archive.open(info) as member:
-                    metas.append(_sniff_saft_header(member))
+                try:
+                    with archive.open(info) as member:
+                        metas.append(_sniff_saft_header(member))
+                except (
+                    zipfile.BadZipFile,
+                    EOFError,
+                    RuntimeError,
+                    zlib.error,
+                    NotImplementedError,
+                ):
+                    continue
             # Group nested entries by outer inner-ZIP filename so each inner ZIP
             # is decompressed at most once into a SpooledTemporaryFile within a
             # cumulative uncompressed byte ceiling across the detection request.

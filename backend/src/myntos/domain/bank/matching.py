@@ -133,7 +133,12 @@ def _parse_decimal_amount(raw: str) -> Decimal | None:
         parsed = Decimal(cleaned)
     except InvalidOperation:
         return None
-    return parsed.quantize(Decimal("0.01")) if parsed.is_finite() and parsed > 0 else None
+    if not parsed.is_finite() or parsed <= 0 or abs(parsed.adjusted()) > 15:
+        return None
+    try:
+        return parsed.quantize(Decimal("0.01"))
+    except InvalidOperation:
+        return None
 
 
 def extract_foreign_amounts(text: str | None) -> list[tuple[str, Decimal]]:

@@ -118,6 +118,17 @@ describe('filterOrgSettings', () => {
     const pos = filterOrgSettings('zettle', ALL_VISIBLE)[0];
     expect(pos?.item.tab).toBe('tilkoblinger');
     expect(pos?.item.anchorId).toBe('tredjepart');
+
+    const folio = filterOrgSettings('folio', ALL_VISIBLE)[0];
+    expect(folio?.item.tab).toBe('tilkoblinger');
+    expect(folio?.item.anchorId).toBe('tredjepart');
+    // Visible connector title/subtitle stay provider-agnostic; provider names live in keywords only.
+    for (const brand of ['Shopify', 'WooCommerce', 'Stripe', 'Vipps', 'Klarna', 'Zettle', 'SumUp', 'Folio']) {
+      expect(folio?.item.titleNb).not.toContain(brand);
+      expect(folio?.item.titleEn).not.toContain(brand);
+      expect(folio?.item.subtitleNb).not.toContain(brand);
+      expect(folio?.item.subtitleEn).not.toContain(brand);
+    }
   });
 
   it('respects visibility flags for KI, integrations, and private profiles', () => {
@@ -147,6 +158,52 @@ describe('filterOrgSettings', () => {
     );
     expect(filterOrgSettings('blindkopi', minimal)[0]?.item.href).toBe(
       '/faktura/#innstillinger-faste',
+    );
+  });
+
+  it('hides tilkoblinger, register, and datadeling when isTestCompany is true', () => {
+    const testVis: OrgSearchVisibility = { ...ALL_VISIBLE, isTestCompany: true };
+    expect(filterOrgSettings('enhetsregisteret', testVis)).toEqual([]);
+    expect(filterOrgSettings('stiftet kommune', testVis)).toEqual([]);
+    expect(filterOrgSettings('datadeling', testVis)).toEqual([]);
+    expect(filterOrgSettings('altinn', testVis).map((m) => m.item.id)).not.toContain('altinn');
+    expect(filterOrgSettings('peppol', testVis)).toEqual([]);
+    expect(filterOrgSettings('bankintegrasjon', testVis)).toEqual([]);
+    expect(filterOrgSettings('bankgebyr', testVis)).toEqual([]);
+    expect(filterOrgSettings('outlook', testVis)).toEqual([]);
+    expect(filterOrgSettings('shopify', testVis)).toEqual([]);
+
+    // Non-connection settings and ownership explanation remain searchable on test companies.
+    expect(filterOrgSettings('selskap navn', testVis).map((m) => m.item.id)).toContain(
+      'selskap-detaljer',
+    );
+    expect(filterOrgSettings('eierskap', testVis).map((m) => m.item.id)).toContain('eierskap');
+    expect(filterOrgSettings('ki-agent', testVis).map((m) => m.item.id)).toContain('agenter');
+
+    // Even custom tilkoblinger items without their own isVisible gate are filtered out.
+    expect(
+      filterOrgSettings('custom', testVis, [
+        {
+          id: 'custom-conn',
+          titleNb: 'Custom',
+          titleEn: 'Custom',
+          subtitleNb: 'Custom',
+          subtitleEn: 'Custom',
+          tab: 'tilkoblinger',
+          keywordsNb: 'custom',
+          keywordsEn: 'custom',
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('hides agenter when canSeeAgents is false while keeping omission backwards-compatible', () => {
+    expect(filterOrgSettings('ki-agent', ALL_VISIBLE).map((m) => m.item.id)).toContain('agenter');
+    const noAgents: OrgSearchVisibility = { ...ALL_VISIBLE, canSeeAgents: false };
+    expect(filterOrgSettings('ki-agent', noAgents).map((m) => m.item.id)).not.toContain('agenter');
+    expect(filterOrgSettings('medlemmer', noAgents).map((m) => m.item.id)).toContain('medlemmer');
+    expect(filterOrgSettings('integrasjonsnøkkel', noAgents).map((m) => m.item.id)).toContain(
+      'integrasjoner',
     );
   });
 });

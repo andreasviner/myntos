@@ -25,7 +25,7 @@ just the same when KI is switched off).
 
 - Any role that can read the books («Leser» and up) sees the check.
 - To fix an entry or book an unbooked invoice before filing, they need write
-  access («Medlem», «Administrator» or «Eier»).
+  access («Medlem», «Regnskapsfører», «Administrator» or «Eier»).
 
 ## Steps
 

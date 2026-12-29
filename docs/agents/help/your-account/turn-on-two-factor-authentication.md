@@ -32,8 +32,9 @@ provider.
 - The account must have a **password**. If they only have Google or Microsoft
   sign-in, they either use 2FA with that provider or set a password first:
   [Change or set your password](https://myntos.no/llms/help/your-account/change-or-set-your-password.md).
-- They need their current password to start setup, make new recovery codes, or
-  turn 2FA off.
+- They need their current password to start setup, and both their current
+  password and a valid 6-digit app code or recovery code to make new recovery
+  codes or turn 2FA off.
 - They need an authenticator app on their phone or password manager.
 - **BankID accounts** cannot turn on TOTP here: BankID is already the account's
   sole, two-factor sign-in method.
@@ -60,8 +61,9 @@ provider.
 1. On «Din konto» under «Tofaktorautentisering (2FA)», press «Lag nye
    gjenopprettingskoder».
 2. Read the warning («De gamle gjenopprettingskodene slutter å virke så snart du
-   lager nye.»), type their password in «Passordet ditt», and press «Lag nye
-   koder».
+   lager nye.»), type their password in «Passordet ditt» and a valid code in
+   «Engangskode fra appen eller gjenopprettingskode», and press «Lag nye
+   koder». Other devices are signed out automatically.
 3. Save the eight new codes with «Kopier kodene» or «Last ned som tekstfil»,
    then press «Jeg har lagret kodene».
 
@@ -69,9 +71,11 @@ provider.
 
 1. On «Din konto» under «Tofaktorautentisering (2FA)», press «Slå av
    tofaktorautentisering».
-2. Type their password in «Passordet ditt».
+2. Type their password in «Passordet ditt» and a valid code in «Engangskode
+   fra appen eller gjenopprettingskode».
 3. Tick «Jeg forstår at kontoen bare vil være beskyttet med passord etterpå.»
-4. Press «Slå av 2FA». The TOTP secret and all recovery codes are deleted.
+4. Press «Slå av 2FA». The TOTP secret and all recovery codes are deleted, and
+   other devices are signed out automatically.
 
 ## If something stops them
 

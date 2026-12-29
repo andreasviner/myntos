@@ -38,6 +38,7 @@ from sqlalchemy import select
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings
+from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
 from myntos.integrations.altinn import instances as instances_module
 from myntos.integrations.altinn import systemregister
@@ -268,6 +269,40 @@ def test_season_and_config_guards_avoid_db_wakeups() -> None:
 # --- Happy path, dedup, rejection, and stored answers -----------------------
 
 
+async def _seed_human_benefits_answer(
+    sessions: Any,
+    company_id: int,
+    *,
+    answer: bool = False,
+) -> None:
+    """Seed a prior human-initiated filing carrying an explicit ytelser answer."""
+    async with sessions() as db:
+        user_id = await db.scalar(select(User.id).order_by(User.id).limit(1))
+        assert user_id is not None
+        db.add(
+            SkattemeldingFiling(
+                company_id=company_id,
+                year=LAST_YEAR,
+                status=SkattemeldingStatus.AVVIST.value,
+                melding_id="SKI:HUMAN-PRIOR",
+                partsnummer=3001570199,
+                request_xml="<old/>",
+                content_hash="0" * 64,
+                answers={"ytelser_til_aksjonaerer": answer, "skjema_aar": LAST_YEAR},
+                has_auditor=False,
+                aarsresultat=0,
+                skattemessig_resultat=0,
+                beregnet_skatt=None,
+                findings=[],
+                validation_status="validertMedFeil",
+                validation_xml="<old/>",
+                validated_at=utc_now() - timedelta(days=1),
+                created_by_user_id=int(user_id),
+            )
+        )
+        await db.commit()
+
+
 def test_scheduled_prefetch_validates_eligible_as_and_deduplicates_by_hash(
     client: TestClient,
     database_url: str,
@@ -287,11 +322,18 @@ def test_scheduled_prefetch_validates_eligible_as_and_deduplicates_by_hash(
     skatt_client, tokens = _wire_stub(monkeypatch, stub)
     sessions = _sessions(client)
 
-    async def run_twice() -> tuple[
+    async def run_flow() -> tuple[
+        scheduled.ScheduledPrefetchSummary,
         scheduled.ScheduledPrefetchSummary,
         scheduled.ScheduledPrefetchSummary,
         list[SkattemeldingFiling],
     ]:
+        # Without an explicit human answer to ytelser_til_aksjonaerer, scheduled
+        # pre-fetch MUST skip instead of fabricating False on a submittable filing.
+        unanswered = await scheduled.prefetch_and_validate_due(
+            sessions, today=IN_SEASON, client=skatt_client
+        )
+        await _seed_human_benefits_answer(sessions, company_id, answer=False)
         first = await scheduled.prefetch_and_validate_due(
             sessions, today=IN_SEASON, client=skatt_client
         )
@@ -306,9 +348,13 @@ def test_scheduled_prefetch_validates_eligible_as_and_deduplicates_by_hash(
                     .order_by(SkattemeldingFiling.id)
                 )
             )
-        return first, second, rows
+        return unanswered, first, second, rows
 
-    first, second, filings = _run_on_portal(client, run_twice)
+    unanswered, first, second, filings = _run_on_portal(client, run_flow)
+
+    assert unanswered.evaluated == 1
+    assert unanswered.skipped_blocked == 1
+    assert unanswered.validated == 0
 
     assert first.year == LAST_YEAR
     assert first.evaluated == 1
@@ -321,8 +367,8 @@ def test_scheduled_prefetch_validates_eligible_as_and_deduplicates_by_hash(
     assert all(org == company["orgnr"] and ref == "ext-as-valid" for _, org, ref in tokens.calls)
 
     # Persisted filing has created_by_user_id=None, status=validert, never submitted.
-    assert len(filings) == 1
-    filing = filings[0]
+    assert len(filings) == 2
+    filing = filings[-1]
     assert filing.status == SkattemeldingStatus.VALIDERT.value
     assert filing.validation_status == "validertOK"
     assert filing.created_by_user_id is None
@@ -364,30 +410,8 @@ def test_scheduled_prefetch_persists_rejected_and_preserves_stored_benefits_answ
         scheduled.ScheduledPrefetchSummary,
         list[SkattemeldingFiling],
     ]:
-        # Seed a prior AVVIST filing with a stale content_hash and ytelser_til_aksjonaerer=True.
-        async with sessions() as db:
-            db.add(
-                SkattemeldingFiling(
-                    company_id=company_id,
-                    year=LAST_YEAR,
-                    status=SkattemeldingStatus.AVVIST.value,
-                    melding_id="SKI:OLD",
-                    partsnummer=3001570199,
-                    request_xml="<old/>",
-                    content_hash="0" * 64,
-                    answers={"ytelser_til_aksjonaerer": True, "skjema_aar": LAST_YEAR},
-                    has_auditor=False,
-                    aarsresultat=0,
-                    skattemessig_resultat=0,
-                    beregnet_skatt=None,
-                    findings=[],
-                    validation_status="validertMedFeil",
-                    validation_xml="<old/>",
-                    validated_at=utc_now() - timedelta(days=1),
-                    created_by_user_id=None,
-                )
-            )
-            await db.commit()
+        # Seed a prior human-answered AVVIST filing with stale hash and ytelser=True.
+        await _seed_human_benefits_answer(sessions, company_id, answer=True)
 
         first = await scheduled.prefetch_and_validate_due(
             sessions, today=IN_SEASON, client=skatt_client
@@ -597,6 +621,7 @@ def test_scheduled_prefetch_handles_async_validation_and_resumes_pending_job(
         list[SkattemeldingValidationJob],
         list[SkattemeldingFiling],
     ]:
+        await _seed_human_benefits_answer(sessions, company_id, answer=False)
         first = await scheduled.prefetch_and_validate_due(
             sessions,
             today=IN_SEASON,
@@ -637,10 +662,10 @@ def test_scheduled_prefetch_handles_async_validation_and_resumes_pending_job(
     assert len(jobs) == 1
     assert jobs[0].status == "completed"
     assert jobs[0].created_by_user_id is None
-    assert len(filings) == 1
-    assert filings[0].id == jobs[0].filing_id
-    assert filings[0].status == SkattemeldingStatus.VALIDERT.value
-    assert filings[0].created_by_user_id is None
+    validated_filings = [f for f in filings if f.status == SkattemeldingStatus.VALIDERT.value]
+    assert len(validated_filings) == 1
+    assert validated_filings[0].id == jobs[0].filing_id
+    assert validated_filings[0].created_by_user_id is None
 
 
 # --- Per-company error containment & 403 draft-not-ready --------------------
@@ -673,11 +698,19 @@ def test_scheduled_prefetch_isolates_failures_and_handles_not_available(
     caplog.set_level(logging.WARNING, logger="myntos.skattemelding.scheduled")
 
     async def exercise() -> tuple[scheduled.ScheduledPrefetchSummary, list[SkattemeldingFiling]]:
+        for c in (failing_as, not_ready_as, healthy_as):
+            await _seed_human_benefits_answer(sessions, int(c["id"]), answer=False)
         summary = await scheduled.prefetch_and_validate_due(
             sessions, today=IN_SEASON, client=skatt_client
         )
         async with sessions() as db:
-            rows = list(await db.scalars(select(SkattemeldingFiling)))
+            rows = list(
+                await db.scalars(
+                    select(SkattemeldingFiling).where(
+                        SkattemeldingFiling.status == SkattemeldingStatus.VALIDERT.value
+                    )
+                )
+            )
         return summary, rows
 
     summary, filings = _run_on_portal(client, exercise)

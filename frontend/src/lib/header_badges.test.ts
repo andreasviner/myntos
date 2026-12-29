@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from './api';
+import { ApiError, WrongCompanyError } from './api';
 import {
   BADGE_IDLE_PAUSE_MS,
   BADGE_POLL_INTERVAL_MS,
@@ -181,6 +181,75 @@ describe('startHeaderBadgeWatcher', () => {
       isSameCompany: () => true,
       fetchIncomingCount: failingFetch,
       fetchWaitingCount,
+      onIncomingCount: () => {},
+      onWaitingCount: () => {},
+      onError,
+      now: () => clock,
+    });
+    clock += BADGE_POLL_INTERVAL_MS;
+    env.tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(handle2.isStopped()).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale out-of-order responses and stops cleanly on WrongCompanyError or mid-flight switch', async () => {
+    const env = createBrowserEnv();
+    let clock = 3_000_000;
+    let sameCompany = true;
+    const incomingCounts: number[] = [];
+    const resolvers: Array<(n: number) => void> = [];
+    const fetchIncomingCount = vi.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+
+    const handle = startHeaderBadgeWatcher({
+      companyId: 11,
+      agentAccessEnabled: false,
+      isSameCompany: () => sameCompany,
+      fetchIncomingCount,
+      fetchWaitingCount: vi.fn(async () => 0),
+      onIncomingCount: (c) => incomingCounts.push(c),
+      onWaitingCount: () => {},
+      now: () => clock,
+    });
+
+    // First refresh starts, then second refresh starts after cooldown while first is still slow.
+    clock += BADGE_POLL_INTERVAL_MS;
+    env.tick();
+    clock += BADGE_VISIBILITY_COOLDOWN_MS + 1;
+    env.emitWin('focus');
+    expect(resolvers).toHaveLength(2);
+
+    // Second resolves first with newer count 5; slow first resolves later with stale count 1 -> ignored.
+    resolvers[1]!(5);
+    await Promise.resolve();
+    resolvers[0]!(1);
+    await Promise.resolve();
+    expect(incomingCounts).toEqual([5]);
+
+    // Third refresh starts, then company switches before it resolves -> stops and ignores result.
+    clock += BADGE_POLL_INTERVAL_MS;
+    env.tick();
+    sameCompany = false;
+    resolvers[2]!(9);
+    await Promise.resolve();
+    expect(incomingCounts).toEqual([5]);
+    expect(handle.isStopped()).toBe(true);
+
+    // WrongCompanyError is terminal and never reported as an unexpected client error.
+    const onError = vi.fn();
+    const handle2 = startHeaderBadgeWatcher({
+      companyId: 11,
+      agentAccessEnabled: false,
+      isSameCompany: () => true,
+      fetchIncomingCount: vi.fn(async () => {
+        throw new WrongCompanyError('Feil selskap', 11, 12);
+      }),
+      fetchWaitingCount: vi.fn(async () => 0),
       onIncomingCount: () => {},
       onWaitingCount: () => {},
       onError,

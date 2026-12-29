@@ -107,41 +107,10 @@ copies; :mod:`myntos.saft.compare` is what says whether the two programs agree.
 from __future__ import annotations
 
 from myntos.saft.voucher_import.dimensions import (
-    _company_dimensions as _company_dimensions,
-)
-from myntos.saft.voucher_import.dimensions import (
-    _Dimensions as _Dimensions,
-)
-from myntos.saft.voucher_import.dimensions import (
-    _journal as _journal,
-)
-from myntos.saft.voucher_import.dimensions import (
     account_map,
 )
 from myntos.saft.voucher_import.planner import plan
-from myntos.saft.voucher_import.poster import _line as _line
 from myntos.saft.voucher_import.poster import post
-from myntos.saft.voucher_import.types import (
-    _BASE_ROUNDING as _BASE_ROUNDING,
-)
-from myntos.saft.voucher_import.types import (
-    _FARM_ACCOUNT as _FARM_ACCOUNT,
-)
-from myntos.saft.voucher_import.types import (
-    _NAMED as _NAMED,
-)
-from myntos.saft.voucher_import.types import (
-    _PARENTHETICAL as _PARENTHETICAL,
-)
-from myntos.saft.voucher_import.types import (
-    _RATE as _RATE,
-)
-from myntos.saft.voucher_import.types import (
-    _SILENT_CODES as _SILENT_CODES,
-)
-from myntos.saft.voucher_import.types import (
-    _SPESIFIKASJON_PREFIXES as _SPESIFIKASJON_PREFIXES,
-)
 from myntos.saft.voucher_import.types import (
     VAT_SETTLEMENT_ACCOUNT as VAT_SETTLEMENT_ACCOUNT,
 )
@@ -158,15 +127,6 @@ from myntos.saft.voucher_import.types import (
     VoucherImport,
     parts_by_date,
     voucher_number,
-)
-from myntos.saft.voucher_import.types import (
-    _day as _day,
-)
-from myntos.saft.voucher_import.types import (
-    _document as _document,
-)
-from myntos.saft.voucher_import.types import (
-    _record_id as _record_id,
 )
 from myntos.saft.voucher_import.types import (
     _settles_vat as _settles_vat,

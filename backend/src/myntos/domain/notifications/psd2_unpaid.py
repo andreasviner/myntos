@@ -32,36 +32,36 @@ module exists to prevent false alarms:
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.bank.models import BankStatementLine
 from myntos.domain.bank.payment_models import BankConsent, BankConsentStatus
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
-from myntos.domain.faktura.payments import PaymentState, Settlement
+from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.notifications import service as notifications_service
 from myntos.domain.notifications._psd2_eligibility import eligible_company_ids_for_push
-from myntos.domain.notifications.deadlines import OSLO_TZ
+from myntos.domain.notifications.deadlines import as_oslo
 from myntos.domain.notifications.models import (
     NotificationPreference,
 )
 from myntos.domain.notifications.service import SweepSummary
 
-_UTC = ZoneInfo("UTC")
+logger = logging.getLogger(__name__)
 
 #: Norwegian daytime window during which unpaid-invoice pushes may be sent.
 CIVIL_HOUR_START = 8
@@ -102,19 +102,9 @@ class IncomingBankLine:
     kid: str | None
 
 
-def _as_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=_UTC)
-    return dt.astimezone(_UTC)
-
-
-def _as_oslo(dt: datetime) -> datetime:
-    return _as_utc(dt).astimezone(OSLO_TZ)
-
-
 def is_civil_hours(now: datetime) -> bool:
     """Return True when ``now`` is within Norwegian daytime hours (08:00-21:00 Oslo)."""
-    now_oslo = _as_oslo(now)
+    now_oslo = as_oslo(now)
     return CIVIL_HOUR_START <= now_oslo.hour < CIVIL_HOUR_END
 
 
@@ -145,7 +135,7 @@ def stage_for_days_overdue(days_overdue: int) -> str | None:
 
 def is_sync_fresh_for_due_date(latest_sync_at: datetime, due_date: date) -> bool:
     """True when PSD2 synced on an Oslo calendar day strictly after ``due_date``."""
-    return _as_oslo(latest_sync_at).date() >= due_date + timedelta(days=1)
+    return as_oslo(latest_sync_at).date() >= due_date + timedelta(days=1)
 
 
 def has_matching_unmatched_bank_line(
@@ -203,7 +193,7 @@ def _effective_issue_date(doc: SalesDocument) -> date | None:
     if doc.issue_date is not None:
         return doc.issue_date
     if doc.issued_at is not None:
-        return _as_oslo(doc.issued_at).date()
+        return as_oslo(doc.issued_at).date()
     return None
 
 
@@ -238,15 +228,15 @@ async def _latest_psd2_sync_by_company(
     for consent in consents:
         # Compare in Python after normalizing to UTC so SQLite's naive
         # DateTime(timezone=True) round-trip cannot skew timezone offsets.
-        if consent.expires_at is not None and _as_utc(consent.expires_at) <= now_utc:
+        if consent.expires_at is not None and as_utc(consent.expires_at) <= now_utc:
             continue
 
         sync_timestamps: list[datetime] = []
         if consent.last_synced_at is not None:
-            sync_timestamps.append(_as_utc(consent.last_synced_at))
+            sync_timestamps.append(as_utc(consent.last_synced_at))
         for account in consent.connected_accounts:
             if account.company_id == consent.company_id and account.last_synced_at is not None:
-                sync_timestamps.append(_as_utc(account.last_synced_at))
+                sync_timestamps.append(as_utc(account.last_synced_at))
 
         if not sync_timestamps:
             continue
@@ -317,7 +307,7 @@ async def sweep_unpaid_invoices(
     if not candidate_company_ids:
         return SweepSummary()
 
-    now_utc = _as_utc(current)
+    now_utc = as_utc(current)
     latest_sync_by_company = await _latest_psd2_sync_by_company(
         db,
         candidate_company_ids,
@@ -327,9 +317,9 @@ async def sweep_unpaid_invoices(
         return SweepSummary()
 
     qualifying_ids = sorted(latest_sync_by_company)
-    companies = list(
+    open_company_ids = list(
         await db.scalars(
-            select(Company)
+            select(Company.id)
             .where(
                 Company.id.in_(qualifying_ids),
                 Company.closed_at.is_(None),
@@ -338,28 +328,38 @@ async def sweep_unpaid_invoices(
             .order_by(Company.id)
         )
     )
-    if not companies:
+    if not open_company_ids:
         return SweepSummary()
 
-    today_oslo = _as_oslo(current).date()
+    today_oslo = as_oslo(current).date()
     earliest_due = today_oslo - timedelta(days=MAX_DAYS_OVERDUE)
     latest_due = today_oslo - timedelta(days=MIN_DAYS_OVERDUE)
 
     sent_count = 0
     skipped_count = 0
 
-    for company in companies:
-        latest_sync_at = latest_sync_by_company[company.id]
-        sync_date_oslo = _as_oslo(latest_sync_at).date()
+    for company_id in open_company_ids:
+        latest_sync_at = latest_sync_by_company[company_id]
+        sync_date_oslo = as_oslo(latest_sync_at).date()
         max_fresh_due = min(latest_due, sync_date_oslo - timedelta(days=1))
         if max_fresh_due < earliest_due:
+            continue
+
+        company = await db.scalar(
+            select(Company).where(
+                Company.id == company_id,
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
+        )
+        if company is None:
             continue
 
         candidate_docs = list(
             await db.scalars(
                 select(SalesDocument)
                 .where(
-                    SalesDocument.company_id == company.id,
+                    SalesDocument.company_id == company_id,
                     SalesDocument.document_type == DocumentType.FAKTURA,
                     SalesDocument.status == InvoiceStatus.UTSTEDT,
                     SalesDocument.due_date.is_not(None),
@@ -380,7 +380,10 @@ async def sweep_unpaid_invoices(
             documents=candidate_docs,
         )
 
-        unpaid_pairs: list[tuple[SalesDocument, Settlement]] = []
+        # Snapshot plain scalar invoice fields before entering the commit/rollback
+        # dispatch loop so rolling back one failed notification never expires
+        # subsequent ORM SalesDocument rows (MissingGreenlet).
+        unpaid_items: list[tuple[int, date, date | None, str | None, str, Decimal, Decimal]] = []
         for doc in candidate_docs:
             if doc.due_date is None or not is_sync_fresh_for_due_date(latest_sync_at, doc.due_date):
                 continue
@@ -391,12 +394,22 @@ async def sweep_unpaid_invoices(
                 or settlement.outstanding <= ZERO
             ):
                 continue
-            unpaid_pairs.append((doc, settlement))
+            unpaid_items.append(
+                (
+                    doc.id,
+                    doc.due_date,
+                    _effective_issue_date(doc),
+                    doc.payment_reference,
+                    doc.currency_code,
+                    settlement.outstanding,
+                    settlement.outstanding_nok,
+                )
+            )
 
-        if not unpaid_pairs:
+        if not unpaid_items:
             continue
 
-        issue_floors = [_effective_issue_date(doc) for doc, _ in unpaid_pairs]
+        issue_floors = [item[2] for item in unpaid_items]
         since_date = (
             min(floor for floor in issue_floors if floor is not None)
             if all(floor is not None for floor in issue_floors)
@@ -404,47 +417,65 @@ async def sweep_unpaid_invoices(
         )
         bank_lines = await _unmatched_incoming_bank_lines(
             db,
-            company.id,
+            company_id,
             since_date=since_date,
         )
 
-        for doc, settlement in unpaid_pairs:
-            if doc.due_date is None:
-                continue
-            days_overdue = (today_oslo - doc.due_date).days
+        for (
+            doc_id,
+            due_date,
+            issue_date,
+            payment_reference,
+            currency_code,
+            outstanding,
+            outstanding_nok,
+        ) in unpaid_items:
+            days_overdue = (today_oslo - due_date).days
             stage = stage_for_days_overdue(days_overdue)
             if stage is None:
                 continue
 
             if bank_lines and has_matching_unmatched_bank_line(
-                issue_date=_effective_issue_date(doc),
-                payment_reference=doc.payment_reference,
-                remaining_amount=settlement.outstanding,
-                currency_code=doc.currency_code,
-                remaining_nok=settlement.outstanding_nok,
+                issue_date=issue_date,
+                payment_reference=payment_reference,
+                remaining_amount=outstanding,
+                currency_code=currency_code,
+                remaining_nok=outstanding_nok,
                 bank_lines=bank_lines,
             ):
                 skipped_count += 1
                 continue
 
-            sent = await notifications_service.notify_unpaid_invoice(
-                db,
-                company_id=company.id,
-                sales_document_id=doc.id,
-                days_overdue=days_overdue,
-                stage=stage,
-                settings=cfg,
-            )
+            try:
+                sent = await notifications_service.notify_unpaid_invoice(
+                    db,
+                    company_id=company_id,
+                    sales_document_id=doc_id,
+                    days_overdue=days_overdue,
+                    stage=stage,
+                    settings=cfg,
+                )
+                await db.commit()
+            except Exception as exc:
+                await db.rollback()
+                logger.warning(
+                    "Unpaid invoice notification failed for company %d: %s",
+                    company_id,
+                    type(exc).__name__,
+                    exc_info=True,
+                )
+                skipped_count += 1
+                continue
             if sent > 0:
                 sent_count += sent
             else:
                 skipped_count += 1
 
     return SweepSummary(
-        companies_checked=len(companies),
+        companies_checked=len(open_company_ids),
         notifications_sent=sent_count,
         notifications_skipped=skipped_count,
         notifications_failed=0,
-        unpaid_companies_checked=len(companies),
+        unpaid_companies_checked=len(open_company_ids),
         unpaid_notifications_sent=sent_count,
     )

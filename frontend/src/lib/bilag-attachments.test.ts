@@ -1,8 +1,33 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const apiMocks = vi.hoisted(() => ({
+  requestBlob: vi.fn(),
+}));
+const domMocks = vi.hoisted(() => ({
+  triggerBlobDownload: vi.fn(),
+}));
+
+vi.mock('./api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api')>();
+  return {
+    ...actual,
+    requestBlob: (...args: unknown[]) => apiMocks.requestBlob(...args),
+  };
+});
+
+vi.mock('./dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./dom')>();
+  return {
+    ...actual,
+    triggerBlobDownload: (...args: unknown[]) => domMocks.triggerBlobDownload(...args),
+  };
+});
+
 import {
   buildRemovedAttachmentsDetails,
   createRemoveAttachmentButton,
+  createVoucherDocumentDownloadButton,
+  downloadVoucherDocument,
   removeAttachmentConfirmMessage,
   removedAttachmentMetaText,
   removedAttachmentsSummaryLabel,
@@ -15,12 +40,14 @@ interface FakeNode {
   tagName: string;
   className: string;
   textContent: string;
+  title: string;
   hidden: boolean;
   open: boolean;
   disabled: boolean;
   href: string;
   download: string;
   type: string;
+  dataset: Record<string, string>;
   attributes: Record<string, string>;
   children: FakeNode[];
   listeners: Record<string, Array<() => void>>;
@@ -28,6 +55,7 @@ interface FakeNode {
   replaceChildren: (...nodes: Array<FakeNode | string>) => void;
   setAttribute: (name: string, value: string) => void;
   getAttribute: (name: string) => string | null;
+  removeAttribute: (name: string) => void;
   addEventListener: (event: string, fn: () => void) => void;
   click: () => void;
 }
@@ -37,12 +65,14 @@ function makeNode(tag: string): FakeNode {
     tagName: tag.toUpperCase(),
     className: '',
     textContent: '',
+    title: '',
     hidden: false,
     open: false,
     disabled: false,
     href: '',
     download: '',
     type: '',
+    dataset: {},
     attributes: {},
     children: [],
     listeners: {},
@@ -60,6 +90,9 @@ function makeNode(tag: string): FakeNode {
     },
     getAttribute(name) {
       return node.attributes[name] ?? null;
+    },
+    removeAttribute(name) {
+      delete node.attributes[name];
     },
     addEventListener(event, fn) {
       (node.listeners[event] ??= []).push(fn);
@@ -81,6 +114,8 @@ function installFakeDom(lang: 'nb' | 'en' = 'nb'): void {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  apiMocks.requestBlob.mockReset();
+  domMocks.triggerBlobDownload.mockReset();
 });
 
 const SAMPLE_REMOVED: RemovedAttachmentLike = {
@@ -160,21 +195,108 @@ describe('bilag-attachments helpers', () => {
     expect(onError).toHaveBeenCalledWith(err);
   });
 
-  it('builds and syncs collapsible removed-attachments audit drawer', () => {
+  it('builds and syncs collapsible removed-attachments audit drawer with tenant-walled blob downloads', async () => {
     installFakeDom('nb');
+    const blob = new Blob(['%PDF-1.7'], { type: 'application/pdf' });
+    apiMocks.requestBlob.mockResolvedValue(blob);
+    const onDownloadError = vi.fn();
+
     const empty = buildRemovedAttachmentsDetails(12, []) as unknown as FakeNode;
     expect(empty.hidden).toBe(true);
     expect(empty.children).toHaveLength(0);
 
-    syncRemovedAttachmentsDetails(empty as unknown as HTMLDetailsElement, 12, [SAMPLE_REMOVED]);
+    syncRemovedAttachmentsDetails(
+      empty as unknown as HTMLDetailsElement,
+      12,
+      [{ ...SAMPLE_REMOVED, filename: '../../feil\r\n-faktura.pdf' }],
+      { onDownloadError },
+    );
     expect(empty.hidden).toBe(false);
     expect(empty.children).toHaveLength(2);
     expect(empty.children[0]?.textContent).toBe('Vis 1 fjernet vedlegg');
     const item = empty.children[1]?.children[0];
-    expect(item?.children[0]?.href).toContain('/api/v1/companies/12/dokument/77');
-    expect(item?.children[0]?.textContent).toBe('feil-faktura.pdf');
+    const btn = item?.children[0];
+    expect(btn?.tagName).toBe('BUTTON');
+    expect(btn?.href).toBe('');
+    expect(btn?.textContent).toBe('../../feil\r\n-faktura.pdf');
+    expect(btn?.getAttribute('data-no-translate')).toBe('');
     expect(item?.children[2]?.textContent).toBe(
       `Fjernet ${isoDate('2026-12-16')} av Kari Nordmann · Feil PDF`,
     );
+
+    btn?.click();
+    await vi.waitFor(() => expect(domMocks.triggerBlobDownload).toHaveBeenCalledTimes(1));
+    expect(apiMocks.requestBlob).toHaveBeenCalledWith('/api/v1/companies/12/dokument/77', {
+      cache: 'no-store',
+    });
+    expect(domMocks.triggerBlobDownload).toHaveBeenCalledWith(blob, '_.._feil-faktura.pdf', 4000);
+    expect(onDownloadError).not.toHaveBeenCalled();
+  });
+
+  it('guards voucher document downloads against invalid IDs, double-clicks, and network errors', async () => {
+    installFakeDom('nb');
+    const onError = vi.fn();
+    await downloadVoucherDocument({
+      companyId: 0,
+      attachmentId: 77,
+      filename: 'bad.pdf',
+      onError,
+    });
+    expect(apiMocks.requestBlob).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    let resolveBlob!: (blob: Blob) => void;
+    apiMocks.requestBlob.mockImplementation(
+      () => new Promise<Blob>((resolve) => { resolveBlob = resolve; }),
+    );
+    const btn = createVoucherDocumentDownloadButton({
+      companyId: 12,
+      attachmentId: 88,
+      filename: 'kvittering.pdf',
+      onError,
+    }) as unknown as FakeNode;
+    btn.click();
+    btn.click();
+    expect(apiMocks.requestBlob).toHaveBeenCalledTimes(1);
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute('aria-busy')).toBe('true');
+    const blob = new Blob(['ok'], { type: 'application/pdf' });
+    resolveBlob(blob);
+    await vi.waitFor(() => expect(domMocks.triggerBlobDownload).toHaveBeenCalledTimes(1));
+    expect(btn.disabled).toBe(false);
+    expect(btn.getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('prevents double-click re-entrancy and recovers if onRemove throws synchronously', async () => {
+    installFakeDom('nb');
+    let resolveRemove!: () => void;
+    const onRemove = vi.fn(() => new Promise<void>((res) => { resolveRemove = res; }));
+    const btn = createRemoveAttachmentButton({
+      filename: 'feil.pdf',
+      onRemove,
+      confirm: () => true,
+    }) as unknown as FakeNode;
+
+    btn.click();
+    btn.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    resolveRemove();
+
+    const onError = vi.fn();
+    const syncThrowBtn = createRemoveAttachmentButton({
+      filename: 'feil.pdf',
+      onRemove: () => {
+        throw new Error('sync failure');
+      },
+      onError,
+      confirm: () => true,
+    }) as unknown as FakeNode;
+
+    syncThrowBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(syncThrowBtn.disabled).toBe(false);
+    expect(syncThrowBtn.textContent).toBe('Fjern');
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });

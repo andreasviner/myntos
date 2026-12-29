@@ -149,11 +149,13 @@ export function isSenderApproved(
   const normalised = senderEmail.trim().toLowerCase();
   if (!normalised) return false;
   if (settings.member_emails.some((m) => m.toLowerCase() === normalised)) return true;
+  const atIdx = normalised.lastIndexOf('@');
+  const domainPart = atIdx > 0 ? normalised.slice(atIdx) : null;
   for (const rawRule of settings.allowed_senders) {
     const rule = rawRule.trim().toLowerCase();
     if (!rule) continue;
     if (rule.startsWith('@')) {
-      if (normalised.endsWith(rule)) return true;
+      if (domainPart !== null && domainPart === rule) return true;
     } else if (normalised === rule) {
       return true;
     }

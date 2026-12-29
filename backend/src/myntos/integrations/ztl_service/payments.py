@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import replace
@@ -11,14 +10,14 @@ from datetime import (
     time,
     timedelta,
 )
+from decimal import Decimal
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.domain.attestering import service as attestering_service
-from myntos.domain.attestering.errors import ApprovalRequiredBeforePaymentError
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.bank.errors import (
     InvalidOpenBankingRequestError,
     OpenBankingConflictError,
@@ -36,60 +35,30 @@ from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
     BankPaymentInstruction,
-    BankPaymentKind,
     OpenBankingProviderCode,
     PaymentBatch,
     PaymentBatchStatus,
     PaymentItemStatus,
 )
-from myntos.domain.bank.service import _cut
 from myntos.domain.ledger.models import Company
-from myntos.domain.ledger.posting import (
-    ORE,
-    ZERO,
-)
-from myntos.domain.leverandor.models import SupplierInvoice
-from myntos.domain.lonn.models import PayrollRun
-from myntos.domain.mva.models import MvaFiling
+from myntos.domain.ledger.posting import ZERO
 from myntos.integrations import ztl
 from myntos.integrations.ztl import (
     ZTL_CLIENT,
     PsuContext,
     ZtlClient,
+    ZtlPaymentCreation,
 )
 
 from ._common import (
     ACTIVE_CONSENT_STATUSES,
     InitiatePaymentsResult,
     PaymentLineInput,
+    PostIoVerify,
     logger,
 )
 from ._common import (
     pkg_oslo_now as oslo_now,
-)
-from ._common import (
-    pkg_utc_now as utc_now,
-)
-from ._guards import (
-    find_active_batch_item_payment as _find_active_batch_item_payment,
-)
-from ._guards import (
-    find_active_mva_filing_payment as _find_active_mva_filing_payment,
-)
-from ._guards import (
-    find_active_payroll_payment as _find_active_payroll_payment,
-)
-from ._guards import (
-    find_active_supplier_invoice_payment as _find_active_supplier_invoice_payment,
-)
-from ._guards import (
-    normalize_creditor_account_key as _normalize_creditor_account_key,
-)
-from ._guards import (
-    raise_payroll_conflict as _raise_payroll_conflict,
-)
-from ._guards import (
-    raise_supplier_invoice_conflict as _raise_supplier_invoice_conflict,
 )
 from ._payloads import (
     _build_creditor_cross_border_address as _build_creditor_cross_border_address,
@@ -104,13 +73,19 @@ from ._payloads import (
     _build_domestic_payload as _build_domestic_payload,
 )
 from ._payloads import (
-    _is_cross_border as _is_cross_border,
-)
-from ._payloads import (
     _normalise_payment_account as _normalise_payment_account,
 )
 from ._payloads import (
     _validate_line_basic as _validate_line_basic,
+)
+from ._payment_reservation import (
+    cancel_payment_reservation,
+    finalize_payment_reservation_success,
+    mark_payment_reservation_failed,
+    mark_payment_reservation_unknown,
+    persist_post_http_recovery,
+    reserve_payment_line,
+    validate_payment_lines,
 )
 from .consents import get_connected_account
 from .gating import (
@@ -119,7 +94,6 @@ from .gating import (
 )
 from .onboarding import get_onboarding_capabilities
 from .sync import _bank_constraints_for_consent
-from .timing import evaluate_cross_border_timing
 
 # --- Outgoing Payments, Baskets & Payroll (Tests #4, #9-35) ---------------------
 
@@ -185,110 +159,6 @@ async def _require_pis_onboarding(db: AsyncSession, *, company: Company) -> None
         )
 
 
-async def _reverify_line_before_send(
-    db: AsyncSession,
-    *,
-    company_id: int,
-    item: PaymentLineInput,
-    payment_batch_id: int | None,
-    exclude_instruction_id: int | None,
-    locked_invoices: dict[int, SupplierInvoice],
-    skip_existing_batch_items: bool,
-) -> bool:
-    """Re-acquire row locks and re-check duplicate guards immediately before calling ZTL.
-
-    Because each accepted line commits immediately so bank-created payments are
-    never rolled back, prior row locks are released after line 1. Re-acquiring
-    locks per line prevents concurrent double-clicks or channel races from
-    creating duplicate payments at ZTL.
-
-    Returns ``True`` when the line should be skipped (already sent/uncertain
-    for this batch item during an idempotent batch retry), ``False`` when safe
-    to send.
-    """
-    if payment_batch_id is not None:
-        await db.execute(
-            select(PaymentBatch.id)
-            .where(PaymentBatch.id == payment_batch_id, PaymentBatch.company_id == company_id)
-            .with_for_update()
-        )
-    if item.payment_batch_item_id is not None:
-        existing_item = await _find_active_batch_item_payment(
-            db,
-            company_id=company_id,
-            payment_batch_item_id=item.payment_batch_item_id,
-            exclude_instruction_id=exclude_instruction_id,
-        )
-        if existing_item is not None:
-            if skip_existing_batch_items:
-                return True
-            raise OpenBankingConflictError(
-                "Betalingslinjen har allerede en aktiv eller ukjent PSD2-betaling "
-                f"(status: {existing_item.status})."
-            )
-    if item.supplier_invoice_id is not None:
-        await db.execute(
-            select(SupplierInvoice.id)
-            .where(
-                SupplierInvoice.id == item.supplier_invoice_id,
-                SupplierInvoice.company_id == company_id,
-            )
-            .with_for_update()
-        )
-        owned_inv = locked_invoices[item.supplier_invoice_id]
-        existing_payment = await _find_active_supplier_invoice_payment(
-            db,
-            company_id=company_id,
-            supplier_invoice_id=owned_inv.id,
-            exclude_instruction_id=exclude_instruction_id,
-            exclude_batch_id=payment_batch_id,
-            invoice_total=owned_inv.gross_amount,
-            requested_amount=item.amount,
-        )
-        if existing_payment is not None:
-            _raise_supplier_invoice_conflict(
-                existing_payment, invoice_number=owned_inv.invoice_number
-            )
-    if item.mva_filing_id is not None:
-        await db.execute(
-            select(MvaFiling.id)
-            .where(MvaFiling.id == item.mva_filing_id, MvaFiling.company_id == company_id)
-            .with_for_update()
-        )
-        existing_mva = await _find_active_mva_filing_payment(
-            db,
-            company_id=company_id,
-            mva_filing_id=item.mva_filing_id,
-            exclude_instruction_id=exclude_instruction_id,
-        )
-        if existing_mva is not None:
-            raise OpenBankingConflictError(
-                "Mva-meldingen har allerede en aktiv eller fullført bankbetaling "
-                f"(status: {existing_mva.status}). "
-                "Avbryt eller bokfør den eksisterende betalingen før du oppretter en ny."
-            )
-    if item.payroll_run_id is not None:
-        await db.execute(
-            select(PayrollRun.id)
-            .where(PayrollRun.id == item.payroll_run_id, PayrollRun.company_id == company_id)
-            .with_for_update()
-        )
-        norm_purpose = (item.purpose_code or "SALA").strip().upper()
-        norm_acct = _normalize_creditor_account_key(item.creditor_account)
-        existing_pr = await _find_active_payroll_payment(
-            db,
-            company_id=company_id,
-            payroll_run_id=item.payroll_run_id,
-            purpose_code=norm_purpose,
-            creditor_account=norm_acct or None if norm_purpose != "TAXS" else None,
-            exclude_instruction_id=exclude_instruction_id,
-            exclude_batch_id=payment_batch_id,
-        )
-        if existing_pr is not None:
-            _raise_payroll_conflict(existing_pr, is_tax=(norm_purpose == "TAXS"))
-    return False
-
-
 async def initiate_payments(
     db: AsyncSession,
     *,
@@ -301,8 +171,10 @@ async def initiate_payments(
     user_id: int | None = None,
     exclude_instruction_id: int | None = None,
     skip_existing_batch_items: bool = False,
+    confirm_channel_switch: bool = False,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePaymentsResult:
     """Create one or more live PSD2 domestic / cross-border payments via ZTL V2.
 
@@ -310,6 +182,9 @@ async def initiate_payments(
     - Refuses with 409 ``open_banking_consent_required`` when no active consent exists.
     - Checks bank ``maxBasketSize`` before sending multi-item baskets.
     - Rejects past due dates & invalid/missing account numbers cleanly.
+    - Commits a durable ``status="Initiating"`` reservation row BEFORE each ZTL
+      HTTP call so zero DB row locks are held across external network I/O while
+      concurrent duplicate initiations remain blocked.
     - For multi-item baskets, isolates per-item ZTL failures (e.g. KID on a
       non-OCR account) so remaining valid payments can still be approved.
     - Checks available balance for due-today (or tomorrow after 16:00) payments
@@ -327,6 +202,9 @@ async def initiate_payments(
         connected_account_id=connected_account_id,
         consent_id=consent_id,
     )
+    # Release any read-only transaction/locks (including from initiate_payments_from_batch)
+    # before calling external ZTL bank-info or balance APIs.
+    await release_db_before_io(db)
     bank_info, constraints = await _bank_constraints_for_consent(consent, client=client)
 
     # Check bank basket limit (Test #15).
@@ -341,194 +219,26 @@ async def initiate_payments(
 
     local = oslo_now(now)
     today = local.date()
-    warnings: list[str] = []
-    item_meta: list[tuple[PaymentLineInput, bool, bool]] = []
 
-    # Canonical lock order: PaymentBatch -> SupplierInvoice (ASC) -> MvaFiling (ASC) ->
-    # PayrollRun (ASC), matching initiate_payments_from_batch and approve_payment_batch.
-    if payment_batch_id is not None:
-        await db.execute(
-            select(PaymentBatch.id)
-            .where(
-                PaymentBatch.id == payment_batch_id,
-                PaymentBatch.company_id == company.id,
-            )
-            .with_for_update()
-        )
-
-    # Validate all lines up front for past due dates, account format, and weekend closures
-    # (Tests #19, #20, #21, #32, #33), plus company ownership of any linked records.
-    supplier_inv_ids = sorted(
-        {item.supplier_invoice_id for item in items if item.supplier_invoice_id is not None}
+    # Read-only upfront validation of all lines so invalid inputs fail fast
+    # without issuing any ZTL balance or payment HTTP requests.
+    item_meta, warnings = await validate_payment_lines(
+        db,
+        company=company,
+        consent=consent,
+        source_acct=source_acct,
+        constraints=constraints,
+        items=items,
+        payment_batch_id=payment_batch_id,
+        exclude_instruction_id=exclude_instruction_id,
+        today=today,
+        now=now,
     )
-    locked_invoices: dict[int, SupplierInvoice] = {}
-    if supplier_inv_ids:
-        inv_rows = list(
-            await db.scalars(
-                select(SupplierInvoice)
-                .where(
-                    SupplierInvoice.company_id == company.id,
-                    SupplierInvoice.id.in_(supplier_inv_ids),
-                )
-                .order_by(SupplierInvoice.id.asc())
-                .with_for_update()
-            )
-        )
-        locked_invoices = {row.id: row for row in inv_rows}
 
-    mva_filing_ids = sorted(
-        {item.mva_filing_id for item in items if item.mva_filing_id is not None}
-    )
-    locked_mva_ids: set[int] = set()
-    if mva_filing_ids:
-        locked_mva_ids = set(
-            await db.scalars(
-                select(MvaFiling.id)
-                .where(
-                    MvaFiling.company_id == company.id,
-                    MvaFiling.id.in_(mva_filing_ids),
-                )
-                .order_by(MvaFiling.id.asc())
-                .with_for_update()
-            )
-        )
-
-    payroll_run_ids = sorted(
-        {item.payroll_run_id for item in items if item.payroll_run_id is not None}
-    )
-    locked_payroll_ids: set[int] = set()
-    if payroll_run_ids:
-        locked_payroll_ids = set(
-            await db.scalars(
-                select(PayrollRun.id)
-                .where(
-                    PayrollRun.company_id == company.id,
-                    PayrollRun.id.in_(payroll_run_ids),
-                )
-                .order_by(PayrollRun.id.asc())
-                .with_for_update()
-            )
-        )
-
-    seen_supplier_invoice_ids: set[int] = set()
-    seen_mva_filing_ids: set[int] = set()
-    seen_payroll_tax_runs: set[int] = set()
-    seen_payroll_salary_keys: set[tuple[int, str]] = set()
-    for item in items:
-        if item.supplier_invoice_id is not None:
-            owned_inv = locked_invoices.get(item.supplier_invoice_id)
-            if owned_inv is None:
-                raise OpenBankingNotFoundError(
-                    "Fant ikke leverandørfakturaen som betalingen peker på."
-                )
-            if item.supplier_invoice_id in seen_supplier_invoice_ids:
-                raise OpenBankingConflictError(
-                    f"Leverandørfaktura {owned_inv.invoice_number} er oppgitt flere ganger "
-                    "i samme betalingsforespørsel."
-                )
-            seen_supplier_invoice_ids.add(item.supplier_invoice_id)
-            try:
-                await attestering_service.assert_supplier_invoice_approved_for_payment(
-                    db,
-                    company,
-                    owned_inv,
-                    payment_account=item.creditor_account,
-                )
-            except ApprovalRequiredBeforePaymentError as err:
-                raise OpenBankingConflictError(str(err)) from err
-            existing_payment = await _find_active_supplier_invoice_payment(
-                db,
-                company_id=company.id,
-                supplier_invoice_id=owned_inv.id,
-                exclude_instruction_id=exclude_instruction_id,
-                exclude_batch_id=payment_batch_id,
-                invoice_total=owned_inv.gross_amount,
-                requested_amount=item.amount,
-            )
-            if existing_payment is not None:
-                _raise_supplier_invoice_conflict(
-                    existing_payment, invoice_number=owned_inv.invoice_number
-                )
-        if item.mva_filing_id is not None:
-            if item.mva_filing_id not in locked_mva_ids:
-                raise OpenBankingNotFoundError("Fant ikke mva-meldingen som betalingen peker på.")
-            if item.mva_filing_id in seen_mva_filing_ids:
-                raise OpenBankingConflictError(
-                    "Mva-meldingen er oppgitt flere ganger i samme betalingsforespørsel."
-                )
-            seen_mva_filing_ids.add(item.mva_filing_id)
-            existing_mva_payment = await _find_active_mva_filing_payment(
-                db,
-                company_id=company.id,
-                mva_filing_id=item.mva_filing_id,
-                exclude_instruction_id=exclude_instruction_id,
-            )
-            if existing_mva_payment is not None:
-                raise OpenBankingConflictError(
-                    "Mva-meldingen har allerede en aktiv eller fullført bankbetaling "
-                    f"(status: {existing_mva_payment.status}). "
-                    "Avbryt eller bokfør den eksisterende betalingen før du oppretter en ny."
-                )
-        if item.payroll_run_id is not None:
-            if item.payroll_run_id not in locked_payroll_ids:
-                raise OpenBankingNotFoundError("Fant ikke lønnskjøringen som betalingen peker på.")
-            norm_purpose = (item.purpose_code or "SALA").strip().upper()
-            if norm_purpose == "TAXS":
-                if item.payroll_run_id in seen_payroll_tax_runs:
-                    raise OpenBankingConflictError(
-                        "Forskuddstrekk for denne lønnskjøringen er oppgitt flere ganger "
-                        "i samme betalingsforespørsel."
-                    )
-                seen_payroll_tax_runs.add(item.payroll_run_id)
-                existing_tax_payment = await _find_active_payroll_payment(
-                    db,
-                    company_id=company.id,
-                    payroll_run_id=item.payroll_run_id,
-                    purpose_code="TAXS",
-                    exclude_instruction_id=exclude_instruction_id,
-                    exclude_batch_id=payment_batch_id,
-                )
-                if existing_tax_payment is not None:
-                    _raise_payroll_conflict(existing_tax_payment, is_tax=True)
-            else:
-                norm_acct = _normalize_creditor_account_key(item.creditor_account)
-                sal_key = (item.payroll_run_id, norm_acct)
-                if norm_acct and sal_key in seen_payroll_salary_keys:
-                    raise OpenBankingConflictError(
-                        "Lønnsutbetaling til samme mottaker i denne lønnskjøringen er oppgitt "
-                        "flere ganger i samme betalingsforespørsel."
-                    )
-                if norm_acct:
-                    seen_payroll_salary_keys.add(sal_key)
-                existing_salary_payment = await _find_active_payroll_payment(
-                    db,
-                    company_id=company.id,
-                    payroll_run_id=item.payroll_run_id,
-                    purpose_code=norm_purpose,
-                    creditor_account=norm_acct or None,
-                    exclude_instruction_id=exclude_instruction_id,
-                    exclude_batch_id=payment_batch_id,
-                )
-                if existing_salary_payment is not None:
-                    _raise_payroll_conflict(existing_salary_payment, is_tax=False)
-        cross_border = _validate_line_basic(
-            item,
-            company=company,
-            consent=consent,
-            source_acct=source_acct,
-            constraints=constraints,
-            today=today,
-        )
-        is_forward = False
-        if cross_border:
-            is_forward, fx_notices = evaluate_cross_border_timing(item.due_date, now=now)
-            for msg in fx_notices:
-                if msg not in warnings:
-                    warnings.append(msg)
-        item_meta.append((item, cross_border, is_forward))
-
-    # Best-effort live available balance check (Test #35).
+    # Release DB before external balance-check HTTP call (Test #35).
+    await release_db_before_io(db)
     available_balance = source_acct.available_balance
+    balance_snapshot: tuple[Decimal | None, Decimal | None, str | None] | None = None
     try:
         bal = await client.get_account_balance(
             consent_id=consent.external_consent_id or "",
@@ -537,10 +247,11 @@ async def initiate_payments(
         )
         if bal.available_amount is not None:
             available_balance = bal.available_amount
-            source_acct.available_balance = bal.available_amount
-            source_acct.booked_balance = bal.booked_amount
-            source_acct.balance_currency = bal.available_currency or source_acct.currency
-            source_acct.balance_fetched_at = utc_now()
+            balance_snapshot = (
+                bal.available_amount,
+                bal.booked_amount,
+                bal.available_currency or source_acct.currency,
+            )
     except Exception:
         logger.debug("Pre-payment balance check skipped for connected account %s", source_acct.id)
 
@@ -555,22 +266,36 @@ async def initiate_payments(
         or (item.due_date == today + timedelta(days=1) and local.time() >= time(16, 0))
         for item, _, _ in item_meta
     )
+    balance_persisted = False
 
     for item, cross_border, is_forward in item_meta:
-        should_skip = await _reverify_line_before_send(
-            db,
-            company_id=company.id,
-            item=item,
-            payment_batch_id=payment_batch_id,
-            exclude_instruction_id=exclude_instruction_id,
-            locked_invoices=locked_invoices,
-            skip_existing_batch_items=skip_existing_batch_items,
-        )
-        if should_skip:
-            continue
-
         e2e = (item.end_to_end_id or f"MYN-{uuid.uuid4().hex[:16].upper()}")[:35]
-        now_ts = utc_now()
+        # Acquire canonical FOR UPDATE locks, re-verify approvals & duplicate
+        # guards, and commit a durable Initiating row BEFORE calling ZTL so
+        # zero DB locks are held during external HTTP I/O.
+        reservation = await reserve_payment_line(
+            db,
+            company=company,
+            consent_id=consent.id,
+            source_acct=source_acct,
+            item=item,
+            cross_border=cross_border,
+            is_forward=is_forward,
+            e2e=e2e,
+            basket_group_id=basket_group_id,
+            payment_batch_id=payment_batch_id,
+            user_id=user_id,
+            exclude_instruction_id=exclude_instruction_id,
+            skip_existing_batch_items=skip_existing_batch_items,
+            confirm_channel_switch=confirm_channel_switch,
+            balance_snapshot=balance_snapshot if not balance_persisted else None,
+            post_io_verify=post_io_verify,
+        )
+        if reservation is None:
+            continue
+        balance_persisted = True
+        reservation_id = reservation.id
+
         effective_kid = item.kid
         effective_message = item.message
         try:
@@ -629,13 +354,13 @@ async def initiate_payments(
                             item=fallback_item,
                             end_to_end_id=e2e,
                         )
+                        effective_kid = None
+                        effective_message = fallback_text
                         res = await client.create_domestic_payment(
                             consent_id=consent.external_consent_id or "",
                             psu=psu,
                             payload=fallback_payload,
                         )
-                        effective_kid = None
-                        effective_message = fallback_text
                         warnings.append(
                             f"Mottakerkontoen til {item.creditor_name.strip()} mangler OCR-avtale "
                             f"for KID ({item.kid.strip()}). Betalingen er i stedet klargjort med "
@@ -650,180 +375,115 @@ async def initiate_payments(
                 item.due_date == today + timedelta(days=1) and local.time() >= time(16, 0)
             ):
                 total_immediate_cost += cost_for_balance
-
-            row = BankPaymentInstruction(
-                company_id=company.id,
-                provider=OpenBankingProviderCode.ZTL.value,
-                kind=(
-                    BankPaymentKind.CROSS_BORDER.value
-                    if cross_border
-                    else BankPaymentKind.DOMESTIC.value
-                ),
-                basket_group_id=basket_group_id,
-                payment_batch_id=payment_batch_id,
-                payment_batch_item_id=item.payment_batch_item_id,
-                supplier_invoice_id=item.supplier_invoice_id,
-                mva_filing_id=item.mva_filing_id,
-                payroll_run_id=item.payroll_run_id,
-                consent_id=consent.id,
-                connected_account_id=source_acct.id,
-                external_payment_id=res.payment_id[:128],
-                end_to_end_id=e2e,
-                source_account=_cut(
-                    source_acct.bban or source_acct.iban or source_acct.external_account_id, 34
-                )
-                or "",
-                source_currency=source_acct.currency,
-                creditor_name=item.creditor_name.strip()[:140],
-                creditor_account=re.sub(r"[\s.-]+", "", item.creditor_account.strip().upper())[:34],
-                creditor_bic=item.creditor_bic.strip().upper()[:11] if item.creditor_bic else None,
-                creditor_country=item.creditor_country.strip().upper()[:2],
-                amount=item.amount.quantize(ORE),
-                currency=item.currency.strip().upper()[:3],
-                due_date=item.due_date,
-                remittance_type=(
-                    "cross_border" if cross_border else ("ocr" if effective_kid else "message")
-                ),
-                kid=effective_kid.strip()[:25] if effective_kid else None,
-                message=effective_message.strip()[:255] if effective_message else None,
-                purpose_code=(item.purpose_code or "SUPP")[:8],
-                cost_amount=res.cost_amount,
-                cost_currency=res.cost_currency,
-                exchange_rate=res.exchange_rate,
-                quote_expires_at=res.quote_expires_at,
-                is_forward=is_forward,
-                status=res.payment_status.status[:32],
-                status_reason=res.payment_status.status_reason,
-                status_reason_text=res.payment_status.status_reason_text,
-                last_ztl_request_id=res.ztl_request_id,
-                last_status_at=res.payment_status.timestamp or now_ts,
-                created_by_user_id=user_id,
-                created_at=now_ts,
-                updated_at=now_ts,
-            )
-            db.add(row)
-            # Commit immediately once ZTL has accepted this payment so a mid-batch
-            # failure on a later item can never roll back and lose track of payments
-            # already created at the bank.
-            await db.commit()
-            created_rows.append(row)
-            succeeded += 1
         except (InvalidOpenBankingRequestError, OpenBankingConflictError) as err:
             if not is_basket:
+                await run_uninterruptible(
+                    cancel_payment_reservation(
+                        db, company_id=company.id, reservation_id=reservation_id
+                    )
+                )
                 raise
             # Partial basket resilience (Test #18): record the faulty item with its error message
             # so the remaining valid transactions can still be approved cleanly.
             failed += 1
-            row = BankPaymentInstruction(
-                company_id=company.id,
-                provider=OpenBankingProviderCode.ZTL.value,
-                kind=(
-                    BankPaymentKind.CROSS_BORDER.value
-                    if cross_border
-                    else BankPaymentKind.DOMESTIC.value
-                ),
-                basket_group_id=basket_group_id,
-                payment_batch_id=payment_batch_id,
-                payment_batch_item_id=item.payment_batch_item_id,
-                supplier_invoice_id=item.supplier_invoice_id,
-                mva_filing_id=item.mva_filing_id,
-                payroll_run_id=item.payroll_run_id,
-                consent_id=consent.id,
-                connected_account_id=source_acct.id,
-                end_to_end_id=e2e,
-                source_account=_cut(
-                    source_acct.bban or source_acct.iban or source_acct.external_account_id, 34
+            row = await run_uninterruptible(
+                mark_payment_reservation_failed(
+                    db, company_id=company.id, reservation_id=reservation_id, err=err
                 )
-                or "",
-                source_currency=source_acct.currency,
-                creditor_name=item.creditor_name.strip()[:140],
-                creditor_account=re.sub(r"[\s.-]+", "", item.creditor_account.strip().upper())[:34],
-                creditor_bic=item.creditor_bic.strip().upper()[:11] if item.creditor_bic else None,
-                creditor_country=item.creditor_country.strip().upper()[:2],
-                amount=item.amount.quantize(ORE),
-                currency=item.currency.strip().upper()[:3],
-                due_date=item.due_date,
-                remittance_type=(
-                    "cross_border" if cross_border else ("ocr" if item.kid else "message")
-                ),
-                kid=item.kid.strip()[:25] if item.kid else None,
-                message=item.message.strip()[:255] if item.message else None,
-                purpose_code=(item.purpose_code or "SUPP")[:8],
-                is_forward=is_forward,
-                status="Failed",
-                error_code=type(err).__name__[:64],
-                error_detail=str(err)[:500],
-                created_by_user_id=user_id,
-                created_at=now_ts,
-                updated_at=now_ts,
             )
-            db.add(row)
-            await db.commit()
             created_rows.append(row)
+            continue
         except (httpx.HTTPError, OpenBankingRemoteError) as remote_err:
-            # Persist an uncertain ("Unknown") instruction immediately when a
+            # Transition the Initiating reservation to Unknown immediately when a
             # network timeout or transport error occurs toward ZTL so a retry
             # never double-creates VAT/manual or invoice lines that may have
             # already been accepted upstream.
             is_timeout = isinstance(remote_err, httpx.TimeoutException) or isinstance(
                 remote_err.__cause__, httpx.TimeoutException
             )
-            unknown_row = BankPaymentInstruction(
-                company_id=company.id,
-                provider=OpenBankingProviderCode.ZTL.value,
-                kind=(
-                    BankPaymentKind.CROSS_BORDER.value
-                    if cross_border
-                    else BankPaymentKind.DOMESTIC.value
-                ),
-                basket_group_id=basket_group_id,
-                payment_batch_id=payment_batch_id,
-                payment_batch_item_id=item.payment_batch_item_id,
-                supplier_invoice_id=item.supplier_invoice_id,
-                mva_filing_id=item.mva_filing_id,
-                payroll_run_id=item.payroll_run_id,
-                consent_id=consent.id,
-                connected_account_id=source_acct.id,
-                external_payment_id=None,
-                end_to_end_id=e2e,
-                source_account=_cut(
-                    source_acct.bban or source_acct.iban or source_acct.external_account_id, 34
+            await run_uninterruptible(
+                mark_payment_reservation_unknown(
+                    db,
+                    company_id=company.id,
+                    reservation_id=reservation_id,
+                    remote_err=remote_err,
+                    is_timeout=is_timeout,
+                    cross_border=cross_border,
+                    effective_kid=effective_kid,
+                    effective_message=effective_message,
                 )
-                or "",
-                source_currency=source_acct.currency,
-                creditor_name=item.creditor_name.strip()[:140],
-                creditor_account=re.sub(r"[\s.-]+", "", item.creditor_account.strip().upper())[:34],
-                creditor_bic=item.creditor_bic.strip().upper()[:11] if item.creditor_bic else None,
-                creditor_country=item.creditor_country.strip().upper()[:2],
-                amount=item.amount.quantize(ORE),
-                currency=item.currency.strip().upper()[:3],
-                due_date=item.due_date,
-                remittance_type=(
-                    "cross_border" if cross_border else ("ocr" if effective_kid else "message")
-                ),
-                kid=effective_kid.strip()[:25] if effective_kid else None,
-                message=effective_message.strip()[:255] if effective_message else None,
-                purpose_code=(item.purpose_code or "SUPP")[:8],
-                is_forward=is_forward,
-                status="Unknown",
-                status_reason="NetworkTimeout" if is_timeout else "TransportError",
-                error_code=type(remote_err).__name__[:64],
-                error_detail=(
-                    "Ukjent status etter nettverksfeil eller tidsavbrudd mot ZTL. "
-                    "Kontroller nettbanken før du eventuelt oppretter betalingen på nytt."
-                ),
-                created_by_user_id=user_id,
-                created_at=now_ts,
-                updated_at=now_ts,
             )
-            db.add(unknown_row)
-            await db.commit()
             if isinstance(remote_err, OpenBankingRemoteError):
                 raise
             raise OpenBankingRemoteError(
                 "Fikk ikke kontakt med ZTL Payment under opprettelse av betaling. "
                 "Betalingen er lagret med ukjent status; kontroller nettbanken før du prøver igjen."
             ) from remote_err
+        except Exception:
+            await run_uninterruptible(
+                cancel_payment_reservation(db, company_id=company.id, reservation_id=reservation_id)
+            )
+            raise
+        except BaseException as base_err:
+            # Task cancellation during ZTL HTTP: the request may already have
+            # reached ZTL and created a live payment, so persist Unknown inside
+            # run_uninterruptible instead of leaving the row stuck in Initiating.
+            await run_uninterruptible(
+                mark_payment_reservation_unknown(
+                    db,
+                    company_id=company.id,
+                    reservation_id=reservation_id,
+                    remote_err=base_err,
+                    is_timeout=False,
+                    cross_border=cross_border,
+                    effective_kid=effective_kid,
+                    effective_message=effective_message,
+                )
+            )
+            raise
+
+        # Finalize OUTSIDE the pre-acceptance cancel catch: ZTL already accepted
+        # ``res.payment_id``, so a DB failure or cancellation here must NEVER
+        # delete the reservation or lose ``res.payment_id``.
+        finalized = False
+
+        async def _finalize_payment(
+            *,
+            res_id: int = reservation_id,
+            created: ZtlPaymentCreation = res,
+            is_cb: bool = cross_border,
+            kid_val: str | None = effective_kid,
+            msg_val: str | None = effective_message,
+        ) -> BankPaymentInstruction:
+            nonlocal finalized
+            committed = await finalize_payment_reservation_success(
+                db,
+                company_id=company.id,
+                reservation_id=res_id,
+                res=created,
+                cross_border=is_cb,
+                effective_kid=kid_val,
+                effective_message=msg_val,
+            )
+            finalized = True
+            return committed
+
+        try:
+            row = await run_uninterruptible(_finalize_payment())
+        except BaseException:
+            if not finalized:
+                await run_uninterruptible(
+                    persist_post_http_recovery(
+                        db,
+                        company_id=company.id,
+                        reservation_id=reservation_id,
+                        external_payment_id=res.payment_id,
+                        ztl_request_id=res.ztl_request_id,
+                    )
+                )
+            raise
+        created_rows.append(row)
+        succeeded += 1
 
     if (
         needs_balance_check
@@ -862,6 +522,7 @@ async def initiate_payments_from_batch(
     confirm_channel_switch: bool = False,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePaymentsResult:
     """Send an approved Myntos ``PaymentBatch`` directly to ZTL V2 as live PSD2 payments.
 
@@ -876,7 +537,7 @@ async def initiate_payments_from_batch(
         select(PaymentBatch)
         .where(PaymentBatch.id == batch_id, PaymentBatch.company_id == company.id)
         .options(selectinload(PaymentBatch.items))
-        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if batch is None:
         raise OpenBankingNotFoundError("Fant ikke betalingsbunten for dette selskapet.")
@@ -960,8 +621,10 @@ async def initiate_payments_from_batch(
         payment_batch_id=batch.id,
         user_id=user_id,
         skip_existing_batch_items=True,
+        confirm_channel_switch=confirm_channel_switch,
         now=now,
         client=client,
+        post_io_verify=post_io_verify,
     )
 
     extra_warnings: list[str] = list(res.warnings)
@@ -979,8 +642,13 @@ async def initiate_payments_from_batch(
     if res.succeeded_count > 0 or skipped_active > 0:
         locked_batch = await db.scalar(
             select(PaymentBatch)
+            .options(
+                selectinload(PaymentBatch.items),
+                selectinload(PaymentBatch.source_bank_account),
+            )
             .where(PaymentBatch.id == batch.id, PaymentBatch.company_id == company.id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if locked_batch is not None and locked_batch.status in {
             PaymentBatchStatus.GODKJENT.value,

@@ -196,7 +196,8 @@ export function animateScrollTop(
     signal.addEventListener('abort', onAbort, { once: true });
 
     function tick(now: number): void {
-      const ratio = Math.min(1, (now - startTime) / durationMs);
+      if (signal.aborted) return;
+      const ratio = Math.max(0, Math.min(1, (now - startTime) / durationMs));
       const eased = ratio < 0.5 ? 2 * ratio * ratio : 1 - Math.pow(-2 * ratio + 2, 2) / 2;
       if (el !== null) el.scrollTop = Math.round(startTop + delta * eased);
       if (ratio < 1) {

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.core.clock import as_utc
@@ -23,7 +24,7 @@ from myntos.domain.ledger.errors import (
     TaxCodeNotAllowedError,
 )
 from myntos.domain.ledger.models import Account, AccountType, Company
-from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ORE, ZERO
 from myntos.domain.reise import rates as rate_rules
 from myntos.domain.reise.errors import EnkDiettNotAllowedError, InvalidTravelClaimError
 from myntos.domain.reise.models import (
@@ -40,11 +41,16 @@ from ._common import (
     _FORBIDDEN_OUTLAY_ACCOUNTS,
     _RATE_QUANT,
     ALLOWED_OUTLAY_TAX_CODES,
+    MAX_CLAIM_TOTAL_AMOUNT,
     MAX_DESCRIPTION,
+    MAX_EXCHANGE_RATE,
+    MAX_ODOMETER,
     MAX_PLACE,
+    MAX_TRAVEL_AMOUNT,
     ClaimItemInput,
     _check_positive_money,
     _clean_text,
+    _normalize_utc,
     is_enk,
     normalise_vehicle_reg,
 )
@@ -82,13 +88,77 @@ def _check_positive_rate(value: Decimal, *, field: str) -> Decimal:
         raise InvalidAmountError(f"{field} kan ha høyst seks desimaler")
     if value <= ZERO:
         raise InvalidAmountError(f"{field} må være større enn null")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT or value > MAX_EXCHANGE_RATE:
+        raise InvalidAmountError(f"{field} er for stort")
     return value.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
 
 
-async def _resolve_fx_item(item: ClaimItemInput) -> ClaimItemInput:
+def _fx_lookup_pairs(items: Sequence[ClaimItemInput]) -> list[tuple[str, date]]:
+    """Validate FX preconditions and return deduplicated ``(currency, date)`` pairs needing HTTP."""
+    pairs: list[tuple[str, date]] = []
+    seen: set[tuple[str, date]] = set()
+    for item in items:
+        currency = (item.currency or "NOK").strip().upper()
+        if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+            raise InvalidTravelClaimError(
+                f"ugyldig valutakode «{item.currency}». "
+                "Bruk tresifret ISO 4217-kode som NOK, EUR, USD"
+            )
+        if item.item_kind is not ItemKind.UTLEGG:
+            if (
+                currency != "NOK"
+                or item.foreign_amount is not None
+                or item.exchange_rate is not None
+            ):
+                raise InvalidTravelClaimError(
+                    "valutaomregning (currency, foreign_amount, exchange_rate) gjelder bare "
+                    "utleggslinjer"
+                )
+            continue
+        if currency == "NOK":
+            if item.foreign_amount is not None or item.exchange_rate is not None:
+                raise InvalidTravelClaimError(
+                    "foreign_amount og exchange_rate kan bare oppgis når valuta ikke er NOK"
+                )
+            continue
+        _check_positive_money(item.foreign_amount, field="beløp i utenlandsk valuta")
+        if item.tax_code is not None and item.tax_code.strip() not in ("", NO_VAT_CODE):
+            raise InvalidTravelClaimError(
+                "utenlandske utlegg i fremmed valuta gir ikke norsk mva-fradrag. Bruk mva-kode 0"
+            )
+        if item.exchange_rate is None and item.gross_amount is None:
+            pair = (currency, item.occurred_on)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    return pairs
+
+
+async def prefetch_fx_rates(
+    items: Sequence[ClaimItemInput],
+) -> dict[tuple[str, date], norgesbank.Rate]:
+    """Fetch any needed Norges Bank midkurs values before acquiring DB write/row locks."""
+    pairs = _fx_lookup_pairs(items)
+    rates: dict[tuple[str, date], norgesbank.Rate] = {}
+    for currency, occurred_on in pairs:
+        try:
+            rates[(currency, occurred_on)] = await norgesbank.rate_for(currency, on=occurred_on)
+        except norgesbank.RateUnavailableError as exc:
+            raise InvalidTravelClaimError(
+                f"Fant ikke Norges Bank-midkurs for {currency} rundt "
+                f"{occurred_on.isoformat()}. Oppgi valutakurs (exchange_rate) manuelt."
+            ) from exc
+    return rates
+
+
+async def _resolve_fx_item(
+    item: ClaimItemInput,
+    *,
+    prefetched_rates: Mapping[tuple[str, date], norgesbank.Rate] | None = None,
+) -> ClaimItemInput:
     """Normalize currency and convert foreign-currency outlays via Norges Bank midkurs."""
     currency = (item.currency or "NOK").strip().upper()
-    if len(currency) != 3 or not currency.isalpha():
+    if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
         raise InvalidTravelClaimError(
             f"ugyldig valutakode «{item.currency}». Bruk tresifret ISO 4217-kode som NOK, EUR, USD"
         )
@@ -121,23 +191,39 @@ async def _resolve_fx_item(item: ClaimItemInput) -> ClaimItemInput:
                 item.gross_amount, field="bruttobeløp for utlegg"
             )
         else:
-            resolved_gross = posting.quantize_money(fx_amt * resolved_rate)
+            raw_nok = fx_amt * resolved_rate
+            if not raw_nok.is_finite() or raw_nok > MAX_TRAVEL_AMOUNT:
+                raise InvalidAmountError("omregnet beløp i NOK er for stort")
+            resolved_gross = posting.quantize_money(raw_nok)
             if resolved_gross <= ZERO:
                 raise InvalidAmountError("omregnet beløp i NOK må være større enn null")
     elif item.gross_amount is not None:
         resolved_gross = _check_positive_money(item.gross_amount, field="bruttobeløp for utlegg")
-        resolved_rate = (resolved_gross / fx_amt).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+        raw_rate = resolved_gross / fx_amt
+        if not raw_rate.is_finite() or raw_rate > MAX_EXCHANGE_RATE:
+            raise InvalidAmountError("beregnet valutakurs er for høy")
+        resolved_rate = raw_rate.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
         if resolved_rate <= ZERO:
             raise InvalidAmountError("beregnet valutakurs må være større enn null")
     else:
-        try:
-            nb_rate = await norgesbank.rate_for(currency, on=item.occurred_on)
-        except norgesbank.RateUnavailableError as exc:
-            raise InvalidTravelClaimError(
-                f"Fant ikke Norges Bank-midkurs for {currency} rundt "
-                f"{item.occurred_on.isoformat()}. Oppgi valutakurs (exchange_rate) manuelt."
-            ) from exc
+        pair = (currency, item.occurred_on)
+        nb_rate = prefetched_rates.get(pair) if prefetched_rates is not None else None
+        if nb_rate is None:
+            try:
+                nb_rate = await norgesbank.rate_for(currency, on=item.occurred_on)
+            except norgesbank.RateUnavailableError as exc:
+                raise InvalidTravelClaimError(
+                    f"Fant ikke Norges Bank-midkurs for {currency} rundt "
+                    f"{item.occurred_on.isoformat()}. Oppgi valutakurs (exchange_rate) manuelt."
+                ) from exc
+        if not nb_rate.kroner_per_unit.is_finite() or nb_rate.kroner_per_unit > MAX_EXCHANGE_RATE:
+            raise InvalidAmountError("beregnet valutakurs er for høy")
         resolved_rate = nb_rate.kroner_per_unit.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+        if resolved_rate <= ZERO:
+            raise InvalidAmountError("beregnet valutakurs må være større enn null")
+        raw_nok = fx_amt * nb_rate.kroner_per_unit
+        if not raw_nok.is_finite() or raw_nok > MAX_TRAVEL_AMOUNT:
+            raise InvalidAmountError("omregnet beløp i NOK er for stort")
         resolved_gross = nb_rate.to_kroner(fx_amt)
         if resolved_gross <= ZERO:
             raise InvalidAmountError("omregnet beløp i NOK må være større enn null")
@@ -159,6 +245,8 @@ def _check_optional_odometer(value: Decimal | None, *, field: str) -> Decimal | 
         raise InvalidAmountError(f"{field} må være et gyldig desimaltall")
     if value < ZERO:
         raise InvalidAmountError(f"{field} kan ikke være negativ")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT or value > MAX_ODOMETER:
+        raise InvalidAmountError(f"{field} er for stort")
     return value.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
 
 
@@ -300,8 +388,8 @@ def _build_item(
             to_place=to_place,
             vehicle_reg=vehicle_reg,
             km=item.km.quantize(ORE),
-            started_at=item.started_at,
-            ended_at=item.ended_at,
+            started_at=_normalize_utc(item.started_at),
+            ended_at=_normalize_utc(item.ended_at),
             odometer_start=odo_start,
             odometer_end=odo_end,
             tracking_source=tracking_source,
@@ -315,6 +403,9 @@ def _build_item(
             lunch_covered=False,
             dinner_covered=False,
             gross_amount=split.total,
+            currency="NOK",
+            foreign_amount=None,
+            exchange_rate=None,
             tax_code=NO_VAT_CODE,
             account_number=account_number,
             tax_free_amount=split.tax_free,
@@ -432,6 +523,9 @@ def _build_item(
             lunch_covered=False,
             dinner_covered=False,
             gross_amount=split.total,
+            currency="NOK",
+            foreign_amount=None,
+            exchange_rate=None,
             tax_code=NO_VAT_CODE,
             account_number=account_number,
             tax_free_amount=split.tax_free,
@@ -469,6 +563,7 @@ def _build_item(
         to_place=None,
         vehicle_reg=None,
         km=None,
+        project_id=item.project_id,
         passengers=0,
         trailer=False,
         off_road=False,
@@ -490,6 +585,9 @@ def _build_item(
 
 
 def _apply_totals(claim: TravelClaim, items: Sequence[TravelClaimItem]) -> None:
-    claim.total_amount = sum((item.gross_amount for item in items), start=ZERO)
+    total = sum((item.gross_amount for item in items), start=ZERO)
+    if total > MAX_CLAIM_TOTAL_AMOUNT:
+        raise InvalidAmountError("samlet beløp på kravet er for stort")
+    claim.total_amount = total
     claim.tax_free_amount = sum((item.tax_free_amount for item in items), start=ZERO)
     claim.taxable_amount = sum((item.taxable_amount for item in items), start=ZERO)

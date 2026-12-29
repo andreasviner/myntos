@@ -185,9 +185,13 @@ function run(company: Company): void {
   /** The parameters of a typed question. It starts over: what was chosen before does not follow along. */
   function questionParams(question: string): URLSearchParams {
     const params = new URLSearchParams({ sporsmal: question });
-    if (!namesPeriod(question) && filters.fra !== null && filters.til !== null) {
-      params.set('fra', filters.fra);
-      params.set('til', filters.til);
+    if (!namesPeriod(question)) {
+      if (filters.fra !== null && filters.til !== null) {
+        params.set('fra', filters.fra);
+        params.set('til', filters.til);
+      } else if (filters.allTid === true) {
+        params.set('all_tid', 'true');
+      }
     }
     return params;
   }

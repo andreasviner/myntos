@@ -226,6 +226,7 @@ export function renderSelectedCustomers(ctx: FakturaContext): void {
     ident.className = 'rec-cust-ident';
     const nameEl = document.createElement('strong');
     nameEl.textContent = entry.name;
+    nameEl.setAttribute('data-no-translate', '');
     const metaEl = document.createElement('span');
     metaEl.className = 'rec-cust-meta';
     metaEl.textContent =
@@ -308,10 +309,20 @@ function addPartyToSelection(ctx: FakturaContext, party: Party, initialEmail = '
   // If the customer has no saved Party.email and none was typed manually, fall back to CRM contacts.
   if (!resolvedInitialEmail) {
     fetchPartyContacts(ctx, party.id, (contacts) => {
+      if (!selectedCustomers.includes(entry)) return;
       const primary = sortPartyContacts(contacts).find((c) => (c.email ?? '').trim() !== '');
       if (primary && entry.recipientEmail === '') {
-        entry.recipientEmail = (primary.email ?? '').trim();
-        renderSelectedCustomers(ctx);
+        const email = (primary.email ?? '').trim();
+        entry.recipientEmail = email;
+        const existingInput = document.querySelector<HTMLInputElement>(
+          `#rec-cust-email-${entry.partyId}`,
+        );
+        if (existingInput !== null && document.activeElement !== existingInput && existingInput.value === '') {
+          existingInput.value = email;
+          onCustomersChanged?.();
+        } else if (existingInput === null) {
+          renderSelectedCustomers(ctx);
+        }
       }
     });
   }
@@ -396,6 +407,8 @@ export function bindRecurringCustomersEvents(
   });
 
   el('#recurring-new-customer-save').addEventListener('click', () => {
+    const saveBtn = el<HTMLButtonElement>('#recurring-new-customer-save');
+    if (saveBtn.disabled) return;
     const statusEl = el('#recurring-new-customer-status');
     setStatus(statusEl, '');
     const nameInput = el<HTMLInputElement>('#recurring-new-cust-name');
@@ -422,9 +435,9 @@ export function bindRecurringCustomersEvents(
     const postalCode = el<HTMLInputElement>('#recurring-new-cust-postal').value.trim() || null;
     const city = el<HTMLInputElement>('#recurring-new-cust-city').value.trim() || null;
 
-    const saveBtn = el<HTMLButtonElement>('#recurring-new-customer-save');
+    const companyId = ctx.state.company.id;
     saveBtn.disabled = true;
-    void createParty(ctx.state.company.id, {
+    void createParty(companyId, {
       party_type: 'kunde',
       name,
       orgnr: orgnrDigits || null,
@@ -434,6 +447,7 @@ export function bindRecurringCustomersEvents(
       city,
     })
       .then((created) => {
+        if (ctx.state.company.id !== companyId) return;
         ctx.state.parties.push(created);
         ctx.actions.addPartyOption(created);
         addPartyToSelection(ctx, created, email);
@@ -441,6 +455,7 @@ export function bindRecurringCustomersEvents(
         closeNewCustomerPanel();
       })
       .catch((error: unknown) => {
+        if (ctx.state.company.id !== companyId) return;
         setStatus(
           statusEl,
           error instanceof ApiError

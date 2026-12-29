@@ -257,23 +257,32 @@ const schema = [
   import type { EncryptionPostureView } from '../lib/api';
   import { el } from '../lib/dom';
   import { LANG_EVENT, currentLanguage } from '../lib/i18n';
-  import { fetchResilientStatus, formatIsoTimestamp } from '../lib/status';
+  import { runtimeApiHost } from '../lib/selfhost_urls';
+  import {
+    fetchResilientStatus,
+    formatIsoTimestamp,
+    type StatusLoadResult,
+  } from '../lib/status';
 
   const note = el<HTMLElement>('#live-posture-note');
   const grid = el<HTMLElement>('#posture-grid');
+  const apiHost = runtimeApiHost();
+  let lastResult: StatusLoadResult | null = null;
+  let requestSeq = 0;
 
-  async function verifyPosture(): Promise<void> {
+  function renderPosture(result: StatusLoadResult): void {
     const lang = currentLanguage();
-    const result = await fetchResilientStatus();
     if (!result.ok || !result.data.encryption) {
       note.textContent =
         lang === 'en'
-          ? 'Could not reach api.myntos.no right now to verify live flags.'
-          : 'Kunne ikke nå api.myntos.no akkurat nå for å lese live-flagg.';
+          ? `Could not reach ${apiHost} right now to verify live flags.`
+          : `Kunne ikke nå ${apiHost} akkurat nå for å lese live-flagg.`;
       for (const node of grid.querySelectorAll<HTMLElement>('[data-posture-key] .posture-state')) {
-        if (node.dataset.state === 'checking') {
+        if (node.dataset.state === 'checking' || node.dataset.state === 'unknown') {
           node.dataset.state = 'unknown';
           node.textContent = lang === 'en' ? 'Unavailable' : 'Utilgjengelig';
+        } else if (node.dataset.state === 'active') {
+          node.textContent = lang === 'en' ? 'Active' : 'Aktiv';
         }
       }
       return;
@@ -282,13 +291,13 @@ const schema = [
     const posture: EncryptionPostureView = result.data.encryption;
     note.textContent =
       lang === 'en'
-        ? `Verified live against api.myntos.no (${formatIsoTimestamp(result.data.checked_at, lang)}).`
-        : `Verifisert live mot api.myntos.no (${formatIsoTimestamp(result.data.checked_at, lang)}).`;
+        ? `Verified live against ${apiHost} (${formatIsoTimestamp(result.data.checked_at, lang)}).`
+        : `Verifisert live mot ${apiHost} (${formatIsoTimestamp(result.data.checked_at, lang)}).`;
 
     for (const row of grid.querySelectorAll<HTMLElement>('[data-posture-key]')) {
       const key = row.dataset.postureKey as keyof EncryptionPostureView | undefined;
       const badge = row.querySelector<HTMLElement>('.posture-state');
-      if (!key || !badge) continue;
+      if (!key || !badge || !Object.hasOwn(posture, key)) continue;
       const enabled = Boolean(posture[key]);
       badge.dataset.state = enabled ? 'active' : 'off';
       badge.textContent = enabled
@@ -301,8 +310,23 @@ const schema = [
     }
   }
 
-  window.addEventListener(LANG_EVENT, () => {
-    void verifyPosture();
+  async function verifyPosture(): Promise<void> {
+    const seq = ++requestSeq;
+    let result: StatusLoadResult;
+    try {
+      result = await fetchResilientStatus();
+    } catch {
+      result = { ok: false, checkedAt: new Date().toISOString() };
+    }
+    if (seq !== requestSeq) return;
+    lastResult = result;
+    renderPosture(result);
+  }
+
+  document.addEventListener(LANG_EVENT, () => {
+    if (lastResult !== null) {
+      renderPosture(lastResult);
+    }
   });
 
   void verifyPosture();

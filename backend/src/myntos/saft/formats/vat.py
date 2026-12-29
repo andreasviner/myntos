@@ -49,7 +49,7 @@ _NO_VAT_TOKENS = frozenset(
     }
 )
 _COMPENSATION_RE = re.compile(r"^0*(\d{1,2})\s*[-\u2013\u2014]\s*k(?:\b|[\s(:/-]|$)", re.IGNORECASE)
-_PERCENT_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*%$")
+_PERCENT_RE = re.compile(r"^([0-9]{1,5}(?:[.,][0-9]{1,4})?)\s*%$")
 _DECIMAL_ZERO_CODE_RE = re.compile(r"^0*(\d{1,2})[.,]0+$")
 _PREFIXED_CODE_RE = re.compile(r"^(?:mva|kode|vat)[\s:-]*0*(\d{1,2})$", re.IGNORECASE)
 _SPESIFIKASJON_RE = re.compile(
@@ -288,9 +288,17 @@ def infer_vat_code_from_rate(
     *, account_number: str, amount: Decimal, vat_amount: Decimal
 ) -> tuple[str, Decimal] | None:
     """Infer standard Norwegian VAT code and rate when only net amount and VAT amount exist."""
+    if not amount.is_finite() or not vat_amount.is_finite():
+        return None
     if ZERO in (amount, vat_amount):
         return None
-    ratio = (abs(vat_amount) / abs(amount) * Decimal("100")).quantize(Decimal("0.1"))
+    abs_amt = abs(amount)
+    abs_vat = abs(vat_amount)
+    # Standard Norwegian VAT rates are 11.11%-25%; short-circuit ratios > 100%
+    # before dividing/quantizing so extreme values never raise InvalidOperation.
+    if abs_vat > abs_amt:
+        return None
+    ratio = (abs_vat / abs_amt * Decimal("100")).quantize(Decimal("0.1"))
     is_sale = _is_sale_line(account_number, amount)
     if Decimal("24.5") <= ratio <= Decimal("25.5"):
         return ("3" if is_sale else "1"), Decimal("25.00")

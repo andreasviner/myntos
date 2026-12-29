@@ -200,6 +200,9 @@ export function computeZReportBalance(
       return invalidSummary();
     }
     totalSalesOre += ore;
+    if (!Number.isSafeInteger(totalSalesOre)) {
+      return invalidSummary();
+    }
   }
 
   for (const raw of paymentAmounts) {
@@ -210,9 +213,15 @@ export function computeZReportBalance(
       return invalidSummary();
     }
     totalPaymentsOre += ore;
+    if (!Number.isSafeInteger(totalPaymentsOre)) {
+      return invalidSummary();
+    }
   }
 
   const varianceOre = totalPaymentsOre - totalSalesOre;
+  if (!Number.isSafeInteger(varianceOre)) {
+    return invalidSummary();
+  }
   let status: ZReportBalanceStatus;
   let varianceAccount: '7790' | '3900' | null = null;
   if (totalSalesOre === 0 && totalPaymentsOre === 0) {

@@ -112,10 +112,20 @@ def _is_party_subledger_account(party_type: PartyType, account_number: str) -> b
     if party_type is PartyType.KUNDE:
         if account_number in _CUSTOMER_ADVANCE_ACCOUNTS:
             return True
-        return account_number.isdigit() and 1500 <= int(account_number) <= 1569
+        return (
+            len(account_number) == 4
+            and account_number.isascii()
+            and account_number.isdigit()
+            and 1500 <= int(account_number) <= 1569
+        )
     if account_number in _SUPPLIER_PREPAYMENT_ACCOUNTS:
         return True
-    return account_number.isdigit() and 2400 <= int(account_number) <= 2499
+    return (
+        len(account_number) == 4
+        and account_number.isascii()
+        and account_number.isdigit()
+        and 2400 <= int(account_number) <= 2499
+    )
 
 
 def _saft_journal_type(journal_type: str) -> str:
@@ -601,7 +611,11 @@ async def load(
             )
     rates = sorted(
         rates_list,
-        key=lambda r: (int(r.code) if r.code.isdigit() else 10_000, r.code, r.valid_from),
+        key=lambda r: (
+            int(r.code) if r.code.isascii() and r.code.isdigit() and len(r.code) <= 10 else 10_000,
+            r.code,
+            r.valid_from,
+        ),
     )
 
     # --- Dimensions ---------------------------------------------------------------
@@ -690,7 +704,11 @@ async def load(
                     for line in sorted(
                         transaction.lines,
                         key=lambda li: (
-                            int(li.record_id) if li.record_id.isdigit() else 0,
+                            int(li.record_id)
+                            if li.record_id.isascii()
+                            and li.record_id.isdigit()
+                            and len(li.record_id) <= 18
+                            else 0,
                             li.record_id,
                         ),
                     )

@@ -145,10 +145,21 @@ function cleanTick(value: number): number {
 export function niceTicks(min: number, max: number, count = 5, integer = false): number[] {
   const lo = Math.min(0, min);
   const hi = Math.max(0, max);
-  if (!(hi > lo)) return [0];
+  if (
+    !Number.isFinite(lo) ||
+    !Number.isFinite(hi) ||
+    !(hi > lo) ||
+    !Number.isFinite(hi - lo) ||
+    !Number.isFinite(count) ||
+    count <= 0
+  ) {
+    return [0];
+  }
   const step = niceStep((hi - lo) / count, integer);
+  if (!Number.isFinite(step) || step <= 0) return [0];
   const first = Math.floor(lo / step + 1e-9);
   const last = Math.ceil(hi / step - 1e-9);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last - first > 100) return [0];
   const ticks: number[] = [];
   for (let i = first; i <= last; i++) ticks.push(cleanTick(i * step));
   return ticks;

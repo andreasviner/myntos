@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.db.session import release_db_before_io
 from myntos.domain.attestering import service as attestering_service
 from myntos.domain.attestering.errors import ApprovalRequiredBeforePaymentError
 from myntos.domain.bank import pain001 as pain001_module
@@ -44,6 +45,8 @@ from ._common import (
     _IBAN_PREFIX_RE,
     InitiatePaymentsResult,
     PaymentLineInput,
+    PostIoVerify,
+    _safe_quantize_amount,
     logger,
 )
 from ._common import (
@@ -93,6 +96,7 @@ async def initiate_supplier_invoice_payments(
     user_id: int | None = None,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePaymentsResult:
     """Initiate live PSD2 payment(s) for one or more open supplier invoices (human-only).
 
@@ -112,17 +116,6 @@ async def initiate_supplier_invoice_payments(
         raise InvalidOpenBankingRequestError(
             "Du kan betale maksimalt 500 leverandørfakturaer samtidig."
         )
-
-    # Lock target invoices in ascending PK order to serialize concurrent payment attempts.
-    await db.scalars(
-        select(SupplierInvoice.id)
-        .where(
-            SupplierInvoice.company_id == company.id,
-            SupplierInvoice.id.in_(sorted(unique_ids)),
-        )
-        .order_by(SupplierInvoice.id.asc())
-        .with_for_update()
-    )
 
     loaded_invoices: list[SupplierInvoice] = []
     for inv_id in unique_ids:
@@ -162,7 +155,9 @@ async def initiate_supplier_invoice_payments(
         currency = (inv.currency or "NOK").strip().upper()
         override_amt = amount_overrides.get(inv.id)
         pay_amount = (
-            override_amt.quantize(ORE) if override_amt is not None else st.outstanding.quantize(ORE)
+            _safe_quantize_amount(override_amt)
+            if override_amt is not None
+            else st.outstanding.quantize(ORE)
         )
         if pay_amount <= ZERO or pay_amount > st.outstanding:
             raise InvalidOpenBankingRequestError(
@@ -176,6 +171,7 @@ async def initiate_supplier_invoice_payments(
             supplier_invoice_id=inv.id,
             invoice_total=inv.gross_amount,
             requested_amount=pay_amount,
+            invoice_currency=currency,
         )
         if existing_payment is not None:
             _raise_supplier_invoice_conflict(existing_payment, invoice_number=inv.invoice_number)
@@ -266,6 +262,7 @@ async def initiate_supplier_invoice_payments(
         user_id=user_id,
         now=now,
         client=client,
+        post_io_verify=post_io_verify,
     )
 
 
@@ -283,6 +280,7 @@ async def initiate_mva_filing_payment(
     storage: DocumentStorage | None = None,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePaymentsResult:
     """Initiate a live PSD2 VAT payment (``VATX``) from a filed MVA return's payment info."""
     await require_plan_access(db, company=company, now=now)
@@ -306,11 +304,14 @@ async def initiate_mva_filing_payment(
             None,
         )
         if payment_doc is not None:
+            payment_doc_key = payment_doc.storage_key
+            payment_doc_id = payment_doc.id
+            await release_db_before_io(db)
             try:
-                raw_xml = await storage.load(payment_doc.storage_key)
+                raw_xml = await storage.load(payment_doc_key)
                 parsed_pay = mva_melding.parse_payment(raw_xml)
             except Exception:
-                logger.exception("Failed to load or parse MVA payment document %s", payment_doc.id)
+                logger.exception("Failed to load or parse MVA payment document %s", payment_doc_id)
                 parsed_pay = None
             if parsed_pay is not None:
                 pay_account = pay_account or (parsed_pay.kontonummer or "").strip() or None
@@ -338,9 +339,9 @@ async def initiate_mva_filing_payment(
         )
 
     effective_amount = (
-        amount.quantize(ORE)
+        _safe_quantize_amount(amount)
         if amount is not None
-        else (pay_amount.quantize(ORE) if pay_amount is not None else ZERO)
+        else (_safe_quantize_amount(pay_amount) if pay_amount is not None else ZERO)
     )
     if effective_amount <= ZERO:
         raise InvalidOpenBankingRequestError("Betalingsbeløpet må være større enn null.")
@@ -373,6 +374,7 @@ async def initiate_mva_filing_payment(
         user_id=user_id,
         now=now,
         client=client,
+        post_io_verify=post_io_verify,
     )
 
 
@@ -393,6 +395,7 @@ async def initiate_tax_claim_payment(
     user_id: int | None = None,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> InitiatePaymentsResult:
     """Initiate a live PSD2 domestic payment (``TAXS`` / ``VATX``) for a Skatteetaten claim."""
     await require_plan_access(db, company=company, now=now)
@@ -407,7 +410,7 @@ async def initiate_tax_claim_payment(
             "Skattekrav må betales til et norsk 11-sifret kontonummer."
         )
 
-    quantized_amount = amount.quantize(ORE)
+    quantized_amount = _safe_quantize_amount(amount)
     if quantized_amount <= ZERO:
         raise InvalidOpenBankingRequestError("Betalingsbeløpet må være større enn null.")
 
@@ -444,4 +447,5 @@ async def initiate_tax_claim_payment(
         user_id=user_id,
         now=now,
         client=client,
+        post_io_verify=post_io_verify,
     )

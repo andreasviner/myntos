@@ -31,14 +31,15 @@ from myntos.domain.bank.models import (
 )
 from myntos.domain.bank.payment_models import BankConnectedAccount, BankVoucherSplitLine
 from myntos.domain.faktura import payments as faktura_payments
-from myntos.domain.ledger import period_locks
+from myntos.domain.ledger import kontoplan, period_locks
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
-from myntos.domain.ledger.chart import BANK_ACCOUNT, CASH_ACCOUNT
+from myntos.domain.ledger.chart import BANK_ACCOUNT, CASH_ACCOUNT, CREDIT_CARD_ACCOUNT
 from myntos.domain.ledger.errors import (
     AccountNotFoundError,
     BankAccountNotFoundError,
     ClosedFinancialYearError,
+    CompanyNotFoundError,
     InactiveAccountError,
 )
 from myntos.domain.ledger.models import (
@@ -54,6 +55,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 
 from ._common import (
+    _MAX_PG_INT32,
     _ORE,
     MATCH_SPLIT_VOUCHER,
     MAX_MULTI_VOUCHER_MATCHES,
@@ -131,11 +133,23 @@ async def update_bank_account_gl_mapping(
     are also flagged ``is_bank_account = True`` so bank matching and cash-flow
     summaries count their movements consistently.
     """
+    if bank_account_pk < 1 or bank_account_pk > _MAX_PG_INT32:
+        raise BankAccountNotFoundError("finner ikke bankkontoen")
+    locked_company = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+
     bank_account = await db.scalar(
-        select(CompanyBankAccount).where(
+        select(CompanyBankAccount)
+        .where(
             CompanyBankAccount.id == bank_account_pk,
             CompanyBankAccount.company_id == company.id,
         )
+        .execution_options(populate_existing=True)
     )
     if bank_account is None:
         raise BankAccountNotFoundError("finner ikke bankkontoen")
@@ -145,11 +159,17 @@ async def update_bank_account_gl_mapping(
         cleaned_gl = None
 
     if cleaned_gl is not None:
+        if "\x00" in cleaned_gl:
+            raise AccountNotFoundError(
+                f"finner ikke hovedbokskonto {cleaned_gl.replace(chr(0), '')} i kontoplanen"
+            )
         gl_account = await db.scalar(
-            select(Account).where(
+            select(Account)
+            .where(
                 Account.company_id == company.id,
                 Account.account_number == cleaned_gl,
             )
+            .execution_options(populate_existing=True)
         )
         if gl_account is None:
             raise AccountNotFoundError(f"finner ikke hovedbokskonto {cleaned_gl} i kontoplanen")
@@ -157,13 +177,17 @@ async def update_bank_account_gl_mapping(
             raise InactiveAccountError(
                 f"hovedbokskonto {cleaned_gl} er deaktivert. Aktiver den i kontoplanen først"
             )
-        if gl_account.account_type not in {AccountType.EIENDEL, AccountType.GJELD}:
+        if gl_account.account_type not in {
+            AccountType.EIENDEL,
+            AccountType.GJELD,
+        } or gl_account.account_number in {CASH_ACCOUNT, CREDIT_CARD_ACCOUNT}:
             raise InvalidBankStatementError(
                 f"konto {cleaned_gl} ({gl_account.description}) er ikke en balansekonto for bank "
                 "eller driftskreditt. Velg en eiendels- eller gjeldskonto (for eksempel 1920, "
                 "1921, 1925 eller 2390)"
             )
-        if gl_account.account_number not in {BANK_ACCOUNT, CASH_ACCOUNT}:
+        kontoplan.check_may_be_bank(gl_account)
+        if gl_account.account_number not in {BANK_ACCOUNT, CASH_ACCOUNT, CREDIT_CARD_ACCOUNT}:
             gl_account.is_bank_account = True
 
     if currency is not None:
@@ -560,10 +584,9 @@ async def split_voucher_across_lines(
             f"ett bilag kan fordeles på høyst {MAX_MULTI_VOUCHER_MATCHES} banklinjer samtidig"
         )
 
-    # Resolve and lock voucher + every line scoped to company in deterministic ID order
-    # so foreign IDs always 404 and concurrent split/match requests cannot double-reconcile.
-    voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
-    await db.scalar(select(Transaction.id).where(Transaction.id == voucher.id).with_for_update())
+    # Enforce canonical BankStatementLine (ASC) -> Transaction lock order (matching
+    # confirm_match and match_multiple_vouchers) so foreign IDs still 404 and
+    # concurrent split/match requests cannot AB-BA deadlock on PG FK triggers.
     unique_line_pks = list(dict.fromkeys(line_pks))
     locked_by_pk: dict[int, BankStatementLine] = {}
     for line_pk in sorted(unique_line_pks):
@@ -571,6 +594,8 @@ async def split_voucher_across_lines(
             db, company=company, line_pk=line_pk, for_update=True
         )
     lines: list[BankStatementLine] = [locked_by_pk[pk] for pk in unique_line_pks]
+    voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    await db.scalar(select(Transaction.id).where(Transaction.id == voucher.id).with_for_update())
 
     if len(unique_line_pks) != len(line_pks):
         raise BankMatchMismatchError("samme banklinje kan ikke velges to ganger for ett bilag")
@@ -647,10 +672,13 @@ async def split_voucher_across_lines(
             raise BankLineAlreadyMatchedError(f"banklinje {line.id} er allerede avstemt")
         await period_locks.require_period_open(db, company=company, on=line.booking_date)
         fy = await db.scalar(
-            select(FinancialYear).where(
+            select(FinancialYear)
+            .where(
                 FinancialYear.company_id == company.id,
                 FinancialYear.year == line.booking_date.year,
             )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
         )
         if fy is not None and fy.closed_at is not None:
             raise ClosedFinancialYearError(

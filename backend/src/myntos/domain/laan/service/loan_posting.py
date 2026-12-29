@@ -6,8 +6,10 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.laan import schedule as schedule_engine
 from myntos.domain.laan.errors import InvalidLoanDataError, LoanStateError
 from myntos.domain.laan.models import (
     CompanyLoan,
@@ -38,6 +40,8 @@ from ._common import (
     _check_money,
     _ensure_known_active_account,
     _laan_journal,
+    _lock_open_company,
+    _reject_control_chars,
     _resolve_interest_account_for_posting,
     _resolve_liability_account_for_posting,
     _resolve_payment_account,
@@ -55,6 +59,8 @@ async def book_drawdown(
     description: str | None = None,
     booked_by_user_id: int | None = None,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
+    company = await _lock_open_company(db, company)
+    _reject_control_chars(description, multiline=True)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke motta ny utbetaling")
@@ -84,9 +90,8 @@ async def book_drawdown(
         )
 
     journal = await _laan_journal(db, company)
-    voucher_text = (description or f"Låneutbetaling: {loan.name} ({loan.lender_name})").strip()[
-        :255
-    ]
+    cleaned_desc = (description or "").strip()
+    voucher_text = (cleaned_desc or f"Låneutbetaling: {loan.name} ({loan.lender_name})")[:255]
     amount = loan.principal_amount.quantize(ORE)
 
     tx = Transaction(
@@ -163,11 +168,16 @@ async def book_expansion(
     booked_by_user_id: int | None = None,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
     """Post an additional borrowing (utvidelse) increasing an existing loan's balance."""
+    company = await _lock_open_company(db, company)
+    _reject_control_chars(description, multiline=True)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke utvides")
 
     expansion_amount = _check_money(amount, label="beløp", allow_zero=False)
+    _, principal_expanded, _, _, _, _, _, _ = _loan_metrics(loan)
+    if loan.principal_amount + principal_expanded + expansion_amount > schedule_engine.MAX_MONEY:
+        raise InvalidLoanDataError("beløpet er for stort")
     financial_year = await ledger_service.ensure_financial_year(
         db, company, event_date.year, on=event_date
     )
@@ -182,9 +192,8 @@ async def book_expansion(
         )
 
     journal = await _laan_journal(db, company)
-    voucher_text = (description or f"Utvidelse av lån: {loan.name} ({loan.lender_name})").strip()[
-        :255
-    ]
+    cleaned_desc = (description or "").strip()
+    voucher_text = (cleaned_desc or f"Utvidelse av lån: {loan.name} ({loan.lender_name})")[:255]
 
     tx = Transaction(
         journal_id=journal.id,
@@ -264,6 +273,9 @@ async def book_instalment(
     booked_by_user_id: int | None = None,
     allow_duplicate: bool = False,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
+    company = await _lock_open_company(db, company)
+    _reject_control_chars(description, multiline=True)
+    _reject_control_chars(interest_account_number)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke bokføre flere betalinger")
@@ -276,6 +288,8 @@ async def book_instalment(
     total = principal + interest + fee
     if total <= ZERO:
         raise InvalidLoanDataError("summen av avdrag, renter og gebyr må være større enn null")
+    if total > schedule_engine.MAX_MONEY:
+        raise InvalidLoanDataError("beløpet er for stort")
 
     if not allow_duplicate:
         for ev in loan.events:
@@ -351,7 +365,8 @@ async def book_instalment(
 
     journal = await _laan_journal(db, company)
     default_prefix = "Ekstra avdrag" if event_type is LoanEventType.EKSTRA_AVDRAG else "Lånetermin"
-    voucher_text = (description or f"{default_prefix}: {loan.name}").strip()[:255]
+    cleaned_desc = (description or "").strip()
+    voucher_text = (cleaned_desc or f"{default_prefix}: {loan.name}")[:255]
 
     lines: list[TransactionLine] = []
     line_no = 1
@@ -466,6 +481,9 @@ async def book_interest(
     booked_by_user_id: int | None = None,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
     """Post standalone loan interest and/or fees (paid from bank, capitalized, or accrued)."""
+    company = await _lock_open_company(db, company)
+    _reject_control_chars(description, multiline=True)
+    _reject_control_chars(interest_account_number)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke bokføre renter eller gebyr")
@@ -475,6 +493,12 @@ async def book_interest(
     total = interest + fee
     if total <= ZERO:
         raise InvalidLoanDataError("summen av renter og gebyr må være større enn null")
+    if total > schedule_engine.MAX_MONEY:
+        raise InvalidLoanDataError("beløpet er for stort")
+    if settlement_mode is LoanInterestSettlement.KAPITALISERT:
+        _, principal_expanded, _, _, _, _, _, _ = _loan_metrics(loan)
+        if loan.principal_amount + principal_expanded + total > schedule_engine.MAX_MONEY:
+            raise InvalidLoanDataError("beløpet er for stort")
     if settlement_mode is LoanInterestSettlement.PAALOPT and fee > ZERO:
         raise InvalidLoanDataError(
             "påløpt rente mot konto 2960 kan ikke kombineres med gebyr. "
@@ -534,7 +558,8 @@ async def book_interest(
         default_prefix = "Påløpte renter"
 
     journal = await _laan_journal(db, company)
-    voucher_text = (description or f"{default_prefix}: {loan.name}").strip()[:255]
+    cleaned_desc = (description or "").strip()
+    voucher_text = (cleaned_desc or f"{default_prefix}: {loan.name}")[:255]
 
     lines: list[TransactionLine] = []
     line_no = 1
@@ -626,15 +651,44 @@ async def reverse_loan_event(
     explanation: str,
     reversed_by_user_id: int | None = None,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
-    # Resolve both IDs under company_id before judging state so sibling-company
-    # probes always receive 404 regardless of state.
+    # Lock Company -> CompanyLoan -> CompanyLoanEvent in canonical order and
+    # resolve both IDs under company_id so sibling-company probes always return 404.
+    company = await _lock_open_company(db, company)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     event = await get_loan_event_row(
-        db, company=company, loan_event_id=loan_event_id, loan_id=loan.id
+        db, company=company, loan_event_id=loan_event_id, loan_id=loan.id, for_update=True
     )
     cleaned = _check_explanation(explanation)
     if event.transaction_pk is None or event.reversal_transaction_pk is not None:
         raise LoanStateError("lånehendelsen er allerede reversert eller har ikke noe bilag")
+
+    # Never allow reversing the initial drawdown while any other unreversed loan
+    # event (repayment, expansion, or interest) stands on the loan, which would
+    # push GL liability 2220 into a negative/debit balance.
+    if event.event_type == LoanEventType.UTBETALING.value:
+        dependent_event_id = await db.scalar(
+            select(CompanyLoanEvent.id)
+            .where(
+                CompanyLoanEvent.company_id == company.id,
+                CompanyLoanEvent.loan_id == loan.id,
+                CompanyLoanEvent.id != event.id,
+                CompanyLoanEvent.reversal_transaction_pk.is_(None),
+                CompanyLoanEvent.event_type.in_(
+                    (
+                        LoanEventType.TERMIN.value,
+                        LoanEventType.EKSTRA_AVDRAG.value,
+                        LoanEventType.UTVIDELSE.value,
+                        LoanEventType.RENTER.value,
+                    )
+                ),
+            )
+            .limit(1)
+        )
+        if dependent_event_id is not None:
+            raise LoanStateError(
+                "kan ikke reversere utbetalingen så lenge det finnes aktive avdrag, "
+                "utvidelser eller renteføringer på lånet. Reverser disse først"
+            )
 
     # Never allow reversing an expansion or capitalized interest event if active
     # repayments already rely on that principal, which would leave remaining
@@ -675,7 +729,12 @@ async def reverse_loan_event(
     reversal.created_by_user_id = reversed_by_user_id
     posting.post(reversal)
     db.add(reversal)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise LoanStateError(
+            "lånehendelsen er allerede reversert eller har ikke noe bilag"
+        ) from error
     await _write_explanation(db, company, reversal, cleaned)
 
     event.reversal_transaction_pk = reversal.id

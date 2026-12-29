@@ -68,8 +68,9 @@ invoice that has been issued can only be corrected with a credit note
    payments stay compatible).
 6. Only tick «Kontoen har OCR-avtale (KID) i banken» if your bank has an active
    Nets OCR/KID agreement on this account. When ticked (or whenever custom KID
-   settings are saved), choose «KID-stil» («Dato + fakturanummer», «År +
-   fakturanummer» or «Kun fakturanummer»), «KID-lengde» («Automatisk (variabel
+   settings are saved), choose «KID-stil» («Unik KID (uten mønster)» as the
+   default, «Dato + fakturanummer», «År + fakturanummer», or «Kun
+   fakturanummer»), «KID-lengde» («Automatisk (variabel
    lengde)» or a fixed length matching your bank's OCR form, e.g. 10, 12, or 15
    digits), and «Modulus (kontrollsiffer)» («Modulus 10 (standard)» or «Modulus
    11»). The live preview and bank setup hint show exactly what to register in

@@ -28,9 +28,9 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Request, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
 
-from myntos.api.deps import CurrentCompany, CurrentUser, DbSession, OutgoingMail
+from myntos.api.deps import CurrentCompany, CurrentSession, CurrentUser, DbSession, OutgoingMail
+from myntos.api.v1.account_profile import lock_live_user_and_session
 from myntos.api.v1.integration_keys import tell_owner_stopped
 from myntos.auth import agent_keys, rate_limit
 from myntos.core.clock import as_utc
@@ -40,6 +40,7 @@ from myntos.core.security import is_portal_origin
 from myntos.domain.identity import service
 from myntos.domain.identity.access import (
     Permission,
+    has_permission,
     permissions_for,
     require_can_grant_role,
     require_permission,
@@ -183,8 +184,10 @@ def _invitation_response(
     )
 
 
-def _member_response(member: CompanyMembership, *, is_self: bool) -> MemberResponse:
-    identity = member.user.government_identity
+def _member_response(
+    member: CompanyMembership, *, is_self: bool, include_government: bool = True
+) -> MemberResponse:
+    identity = member.user.government_identity if include_government else None
     return MemberResponse(
         user_id=member.user_id,
         email=member.user.email,
@@ -199,7 +202,9 @@ def _member_response(member: CompanyMembership, *, is_self: bool) -> MemberRespo
 
 
 @router.get("/companies/{company_id}/members")
-async def list_members(context: CurrentCompany, db: DbSession) -> list[MemberResponse]:
+async def list_members(
+    request: Request, context: CurrentCompany, db: DbSession
+) -> list[MemberResponse]:
     """Everyone who can open these books («Medlemmer», under «Tilgang» on /organisasjon/).
 
     One row per person, with the role they hold over this company: ``owner``
@@ -217,17 +222,35 @@ async def list_members(context: CurrentCompany, db: DbSession) -> list[MemberRes
     it happened and the name; the fødselsnummer (national identity number)
     behind it never leaves the server.
 
-    Every role may read the list. 404 ``company_not_found`` for a company the
+    Every role with ``member:read`` may read the list from the primary app.
+    From separated portal origins (``timelister.myntos.no``), requires
+    ``ledger:close`` or ``member:manage`` and omits ID-porten government
+    identity metadata (SEC-31). 404 ``company_not_found`` for a company the
     caller cannot open, the same answer whether or not it exists. No key may
     read it (403 ``not_for_agent_keys``): who has access is access
     management, which is never a key's (docs/agents-and-api.md rule 5). An
     agent that needs to know whose rights it works with asks
     ``GET /api/v1/agent/me``.
     """
-    require_permission(context.membership.role, Permission.MEMBER_READ)
+    portal_origin = is_portal_origin(request)
+    if portal_origin:
+        role = context.membership.role
+        if not (
+            has_permission(role, Permission.LEDGER_CLOSE)
+            or has_permission(role, Permission.MEMBER_MANAGE)
+        ):
+            raise PermissionDeniedError(
+                f"role '{role.value}' lacks permission '{Permission.MEMBER_MANAGE.value}'"
+            )
+    else:
+        require_permission(context.membership.role, Permission.MEMBER_READ)
     members = await service.list_company_members(db, context.company.id)
     return [
-        _member_response(member, is_self=member.user_id == context.membership.user_id)
+        _member_response(
+            member,
+            is_self=member.user_id == context.membership.user_id,
+            include_government=not portal_origin,
+        )
         for member in members
     ]
 
@@ -259,38 +282,13 @@ async def list_invitations(
     return [_invitation_response(invitation) for invitation in invitations]
 
 
-async def _require_portal_employee_invitation(
-    db: DbSession,
-    *,
-    request: Request,
-    company_id: int,
-    invitation_id: int,
-    actor_role: OrganizationRole,
-) -> None:
-    """Restrict separated portal origins to employee-role invitations only (SEC-31)."""
-    if not is_portal_origin(request):
-        return
-    require_permission(actor_role, Permission.MEMBER_MANAGE)
-    invitation = await db.scalar(
-        select(OrganizationInvitation).where(
-            OrganizationInvitation.id == invitation_id,
-            OrganizationInvitation.company_id == company_id,
-            OrganizationInvitation.accepted_at.is_(None),
-        )
-    )
-    if invitation is not None and invitation.role is not OrganizationRole.EMPLOYEE:
-        raise PermissionDeniedError(
-            "fra ansatt- eller timelisteportalen kan du bare administrere invitasjoner "
-            "med rollen Ansatt. Administrer andre roller under Innstillinger og Tilgang i Myntos."
-        )
-
-
 @router.post("/companies/{company_id}/invitations", status_code=status.HTTP_201_CREATED)
 async def invite_member(
     payload: InviteRequest,
     request: Request,
     context: CurrentCompany,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
 ) -> InvitationResponse:
@@ -318,10 +316,11 @@ async def invite_member(
             "fra ansatt- eller timelisteportalen kan du bare invitere med rollen Ansatt. "
             "Inviter andre roller under Innstillinger og Tilgang i Myntos."
         )
+    locked_user, _ = await lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
     rate_limit.check_invitation_rate_limit(
-        user_id=user.id,
+        user_id=locked_user.id,
         company_id=context.company.id,
-        email_verified=user.email_verified,
+        email_verified=locked_user.email_verified,
     )
     invitation, token = await service.invite_member(
         db,
@@ -332,13 +331,14 @@ async def invite_member(
         full_name=payload.full_name,
         employee_id=payload.employee_id,
         portal=payload.portal,
+        portal_only=is_portal_origin(request),
     )
     await db.commit()
     delivery = await _post_invitation(
-        post, invitation, token=token, company=context.company.name, sender=user
+        post, invitation, token=token, company=context.company.name, sender=locked_user
     )
     return _invitation_response(
-        invitation, token=token, email_sent=delivery.sent, inviter=user.full_name
+        invitation, token=token, email_sent=delivery.sent, inviter=locked_user.full_name
     )
 
 
@@ -348,6 +348,7 @@ async def resend_invitation(
     request: Request,
     context: CurrentCompany,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
 ) -> InvitationResponse:
@@ -366,25 +367,20 @@ async def resend_invitation(
     exactly once, and ``email_sent`` means what it does when inviting: false is
     certain, true is handed over, not arrived.
     """
-    await _require_portal_employee_invitation(
-        db,
-        request=request,
-        company_id=context.company.id,
-        invitation_id=invitation_id,
-        actor_role=context.membership.role,
-    )
     require_non_test_company(context.company, feature="Invitasjon av brukere")
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
+    locked_user, _ = await lock_live_user_and_session(db, user_id=user.id, session_id=session.id)
     rate_limit.check_invitation_rate_limit(
-        user_id=user.id,
+        user_id=locked_user.id,
         company_id=context.company.id,
-        email_verified=user.email_verified,
+        email_verified=locked_user.email_verified,
     )
     invitation, token = await service.resend_invitation(
         db,
         company_id=context.company.id,
         invitation_id=invitation_id,
         actor=context.membership,
+        portal_only=is_portal_origin(request),
     )
     await db.commit()
     delivery = await _post_invitation(
@@ -392,11 +388,11 @@ async def resend_invitation(
         invitation,
         token=token,
         company=context.company.name,
-        sender=user,
+        sender=locked_user,
         resent=True,
     )
     return _invitation_response(
-        invitation, token=token, email_sent=delivery.sent, inviter=user.full_name
+        invitation, token=token, email_sent=delivery.sent, inviter=locked_user.full_name
     )
 
 
@@ -444,7 +440,11 @@ async def _post_invitation(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def revoke_invitation(
-    invitation_id: int, request: Request, context: CurrentCompany, db: DbSession
+    invitation_id: int,
+    request: Request,
+    context: CurrentCompany,
+    session: CurrentSession,
+    db: DbSession,
 ) -> None:
     """Withdraw an invitation nobody has accepted yet («Trekk tilbake»).
 
@@ -463,19 +463,14 @@ async def revoke_invitation(
     ``company_not_found`` for a company the caller cannot open. No key may
     call it (403 ``not_for_agent_keys``): who is let in is access management.
     """
-    await _require_portal_employee_invitation(
-        db,
-        request=request,
-        company_id=context.company.id,
-        invitation_id=invitation_id,
-        actor_role=context.membership.role,
-    )
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
+    await lock_live_user_and_session(db, user_id=context.membership.user_id, session_id=session.id)
     await service.revoke_invitation(
         db,
         company_id=context.company.id,
         invitation_id=invitation_id,
         actor=context.membership,
+        portal_only=is_portal_origin(request),
     )
 
 
@@ -484,6 +479,7 @@ async def change_member_role(
     user_id: int,
     payload: ChangeRoleRequest,
     context: CurrentCompany,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
@@ -512,10 +508,13 @@ async def change_member_role(
     managing access is never a key's (docs/agents-and-api.md rule 5).
     """
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
+    await lock_live_user_and_session(db, user_id=context.membership.user_id, session_id=session.id)
     target = await service.get_company_membership(
         db, company_id=context.company.id, user_id=user_id
     )
-    await service.change_member_role(db, actor=context.membership, target=target, role=payload.role)
+    target = await service.change_member_role(
+        db, actor=context.membership, target=target, role=payload.role
+    )
     await db.refresh(target, attribute_names=["user"])
     await db.refresh(target.user, attribute_names=["government_identity"])
     if payload.role is not OrganizationRole.OWNER:
@@ -543,6 +542,7 @@ async def change_member_role(
 async def remove_member(
     user_id: int,
     context: CurrentCompany,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
@@ -562,6 +562,7 @@ async def remove_member(
     """
     if user_id != context.membership.user_id:
         require_permission(context.membership.role, Permission.MEMBER_MANAGE)
+    await lock_live_user_and_session(db, user_id=context.membership.user_id, session_id=session.id)
     target = await service.get_company_membership(
         db, company_id=context.company.id, user_id=user_id
     )

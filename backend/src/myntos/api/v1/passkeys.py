@@ -14,7 +14,16 @@ import logging
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -55,7 +64,7 @@ def reset_passkey_login_rate_limits() -> None:
 
 def _check_passkey_login_rate_limit(request: Request) -> None:
     """Per-IP rolling-minute rate limit on unauthenticated passkey login endpoints (SEC-21)."""
-    allowed, _retry = _PASSKEY_LOGIN_LIMITER.allow(
+    allowed, retry = _PASSKEY_LOGIN_LIMITER.allow(
         rate_limit.rate_limit_ip(request),
         limit=_PASSKEY_LOGIN_RATE_LIMIT,
     )
@@ -63,6 +72,7 @@ def _check_passkey_login_rate_limit(request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="for mange innloggingsforsøk med passnøkkel. Vent et øyeblikk og prøv igjen.",
+            headers={"Retry-After": str(max(1, retry))},
         )
 
 
@@ -257,6 +267,11 @@ async def passkeys_register_begin(
             "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du registrerer "
             "en passnøkkel"
         )
+    if len(await passkeys.list_user_passkeys(db, user.id)) >= passkeys.MAX_PASSKEYS_PER_USER:
+        raise passkeys.PasskeyLimitError(
+            f"kontoen har allerede maks antall passnøkler ({passkeys.MAX_PASSKEYS_PER_USER}). "
+            "Fjern en gammel passnøkkel før du legger til en ny."
+        )
     req = payload or PasskeyRegisterBeginRequest()
     await identity_service.confirm_identity(
         db,
@@ -265,7 +280,8 @@ async def passkeys_register_begin(
         session=session,
         action="registrere en passnøkkel",
     )
-    await totp_service.verify_second_factor(db, user, code=req.totp_code)
+    if await totp_service.verify_second_factor(db, user, code=req.totp_code):
+        await db.commit()
     rp_id = passkeys.resolve_rp_id(request.headers.get("Origin"))
     opts = await passkeys.begin_registration(db, user, rp_id=rp_id)
     return PasskeyRegisterBeginResponse(
@@ -353,15 +369,21 @@ async def passkeys_register_finish(
 async def passkeys_revoke_own(
     passkey_id: int,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
 ) -> None:
     """Revoke one registered passkey on the caller's account immediately.
 
-    Returns 404 ``passkey_not_found`` for an unknown, already-revoked, or another
-    user's passkey id. Browser sessions only; closed to API keys.
+    Purges pending passkey registration challenges for the account, clears
+    passkey-derived ``mfa_verified_at`` markers on live sessions so a revoked
+    passkey cannot keep satisfying mandatory company 2FA, and clears cached
+    idempotency responses. Returns 404 ``passkey_not_found`` for an unknown,
+    already-revoked, or another user's passkey id. Browser sessions only;
+    closed to API keys.
     """
+    del session
     await passkeys.revoke_passkey(db, user_id=user.id, passkey_id=passkey_id)
     await idempotency.purge_for_user(db, user_id=user.id)
     _notify_passkey_event(
@@ -371,6 +393,7 @@ async def passkeys_revoke_own(
         event_nb="en passnøkkel ble fjernet",
         event_en="a passkey was revoked",
     )
+    await db.commit()
 
 
 # --- Public passkey sign-in routes (closed to agent keys) ---------------------
@@ -380,6 +403,7 @@ async def passkeys_revoke_own(
     "/auth/passkeys/login/begin",
     tags=["auth"],
     summary="Begin WebAuthn passkey sign-in",
+    dependencies=[Depends(_check_passkey_login_rate_limit)],
 )
 async def passkeys_login_begin(
     payload: PasskeyLoginBeginRequest,
@@ -391,7 +415,6 @@ async def passkeys_login_begin(
     Never populates ``allowCredentials`` for unauthenticated callers so the route
     cannot be used to enumerate accounts or credential IDs (SEC-21).
     """
-    _check_passkey_login_rate_limit(request)
     rp_id = passkeys.resolve_rp_id(request.headers.get("Origin"))
     opts = await passkeys.begin_login(db, rp_id=rp_id, email=payload.email)
     await db.commit()
@@ -408,6 +431,7 @@ async def passkeys_login_begin(
     "/auth/passkeys/login/finish",
     tags=["auth"],
     summary="Complete WebAuthn passkey sign-in",
+    dependencies=[Depends(_check_passkey_login_rate_limit)],
 )
 async def passkeys_login_finish(
     payload: PasskeyLoginFinishRequest,
@@ -422,7 +446,6 @@ async def passkeys_login_finish(
     user presence, user verification, and monotonic sign counter, consumes the
     challenge atomically, and sets the HttpOnly ``myntos_session`` cookie.
     """
-    _check_passkey_login_rate_limit(request)
     origins = passkeys.allowed_webauthn_origins(request.headers.get("Origin"))
     user = await passkeys.finish_login(
         db,

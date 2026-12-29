@@ -15,6 +15,7 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mva import service as mva_service
 
+from .mcp_idempotency import parse_mcp_limit_arg, parse_mcp_year_arg
 from .mcp_widgets import tool_meta_for_widget, widget_uri_for_tool
 
 
@@ -54,7 +55,7 @@ async def call_purchases_or_vat_mcp_tool(
     if tool_name == "list_purchases":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return err_fn("manglende lesetilgang til selskapet", "permission_denied")
-        limit = min(max(int(arguments.get("limit") or 25), 1), 100)
+        limit = parse_mcp_limit_arg(arguments.get("limit"), default=25, maximum=100)
         raw_status = str(arguments.get("status") or "all").strip().lower()
         status_filter = _PURCHASE_STATUS_MAP.get(raw_status)
         if status_filter is None:
@@ -63,6 +64,8 @@ async def call_purchases_or_vat_mcp_tool(
                 "invalid_params",
             )
         search_arg = str(arguments["search"]).strip() if arguments.get("search") else None
+        if search_arg is not None and "\x00" in search_arg:
+            return err_fn("search inneholder ugyldige tegn", "invalid_params")
         as_of = leverandor_service.today_in_norway()
         rows, summary = await leverandor_service.list_supplier_invoices(
             db,
@@ -108,7 +111,7 @@ async def call_purchases_or_vat_mcp_tool(
     if tool_name == "get_vat_summary":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return err_fn("manglende lesetilgang til selskapet", "permission_denied")
-        year = int(arguments.get("year") or oslo_today().year)
+        year = parse_mcp_year_arg(arguments.get("year"), default=oslo_today().year)
         as_of = leverandor_service.today_in_norway()
         periods = await mva_service.year_overview(db, company=company, year=year)
         settlement_balance = await mva_service.settlement_account_balance(db, company=company)

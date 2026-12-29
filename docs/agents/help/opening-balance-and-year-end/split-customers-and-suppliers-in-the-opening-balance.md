@@ -25,7 +25,7 @@ a customer, or none does.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - A list of the unpaid invoices at the turn of the year, per customer and per
   supplier, from the old program's customer and supplier ledger
   (kundereskontro, leverandørreskontro). The lines must add up to the 1500 and

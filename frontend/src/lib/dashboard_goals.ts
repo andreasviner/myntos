@@ -5,6 +5,7 @@
  * `#mva-goal-card` cleanly without mutating translated static copy in place.
  */
 
+import { isZeroDecimal } from './amount';
 import {
   ApiError,
   getMvaRegistration,
@@ -33,7 +34,8 @@ export function statusTone(status: MvaRegistrationStatus): 'accent' | 'warn' {
 }
 
 export function describeMvaGoal(data: MvaRegistrationOverview): MvaGoalPresentation {
-  const barPercent = Math.max(0, Math.min(100, data.progress_percent));
+  const rawPercent = Number.isFinite(data.progress_percent) ? data.progress_percent : 0;
+  const barPercent = Math.max(0, Math.min(100, rawPercent));
   const tone = statusTone(data.status);
 
   let badgeText: string;
@@ -53,7 +55,7 @@ export function describeMvaGoal(data: MvaRegistrationOverview): MvaGoalPresentat
         ),
       );
     }
-    if (data.total_claimed_vat === '0.00' && data.retroactive_candidates.length > 0) {
+    if (isZeroDecimal(data.total_claimed_vat) && data.retroactive_candidates.length > 0) {
       const n = data.retroactive_candidates.length;
       pendingParts.push(
         t(
@@ -160,7 +162,8 @@ export function renderMvaGoalCard(company: Company, data: MvaRegistrationOvervie
     `av ${kroner(data.threshold_amount)}`,
     `of ${kroner(data.threshold_amount)}`,
   );
-  el<HTMLSpanElement>('#mva-goal-percent').textContent = `${data.progress_percent} %`;
+  const displayPercent = Number.isFinite(data.progress_percent) ? data.progress_percent : 0;
+  el<HTMLSpanElement>('#mva-goal-percent').textContent = `${displayPercent} %`;
   el<HTMLSpanElement>('#mva-goal-right').textContent = view.summaryRight;
 
   const bar = el<HTMLDivElement>('#mva-goal-bar');
@@ -226,7 +229,7 @@ export function loadDashboardMvaGoal(
   show(card, false);
   // Registered companies and private individuals never show the "become VAT-registered" goal
   // on the overview, so skip the extra /mva/registrering round-trip completely.
-  if (company.orgnr === null || company.vat_registered) return;
+  if (company.is_private === true || company.orgnr === null || company.vat_registered) return;
   const targetId = company.id;
   void getMvaRegistration(targetId)
     .then((data) => {

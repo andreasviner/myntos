@@ -28,6 +28,7 @@ from myntos.saft.reader.types import (
     MAX_DOCUMENT_BYTES,
     MAX_HEAD_BYTES,
     MAX_LINES,
+    MAX_TRANSACTIONS,
     ZERO,
     AnalysisRecord,
     PartyKind,
@@ -73,6 +74,9 @@ _ENTRY_TOTALS = frozenset({"NumberOfEntries", "TotalDebit", "TotalCredit"})
 _MAX_VOUCHER_ELEMENTS = 10_000
 _MAX_VOUCHER_TEXT_CHARS = 16 * 1024 * 1024
 _MAX_CAPTURED_TEXT_CHARS = 256
+# Ceiling on elements materialized into ``head`` (Header + MasterFiles) so a
+# 64 MB file packed with 16 million empty tags cannot exhaust worker RAM.
+_MAX_HEAD_ELEMENTS = 1_500_000
 
 
 class _Reader:
@@ -89,10 +93,13 @@ class _Reader:
         self.in_entries = False
         self.voucher: ET.TreeBuilder | None = None
         self.head_depth = 0
+        self.head_elements = 0
+        self.entries_depth = 0
         self.depth = 0
         self.voucher_elements = 0
         self.voucher_text_chars = 0
         self.line_count = 0
+        self.transaction_count = 0
         self.totals: dict[str, str] = {}
         self.current_journal_id: str | None = None
         self._capture: str | None = None
@@ -138,7 +145,21 @@ class _Reader:
                 raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
             self.voucher.start(tag, attributes)
         elif self.in_entries:
+            self.entries_depth += 1
+            if self.entries_depth > DEFAULT_MAX_XML_DEPTH:
+                raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
             if name == "Transaction":
+                self.transaction_count += 1
+                if self.transaction_count > MAX_TRANSACTIONS:
+                    logger.error(
+                        "SAF-T import rejected: single file exceeded MAX_TRANSACTIONS (limit=%d)",
+                        MAX_TRANSACTIONS,
+                    )
+                    raise InvalidSaftFileError(
+                        f"filen har mer enn {MAX_TRANSACTIONS:,} bilag".replace(",", "\u00a0")
+                        + ", som er flere enn Myntos henter på en gang. Ta ut SAF-T-filen for "
+                        "en kortere periode"
+                    )
                 self.voucher = ET.TreeBuilder()
                 self.voucher.start(tag, attributes)
                 self.depth = 1
@@ -160,10 +181,21 @@ class _Reader:
             if self.on_voucher is None:
                 raise _HeadReadError
             self.in_entries = True
+            self.entries_depth = 1
         else:
             self.head_depth += 1
             if self.head_depth > DEFAULT_MAX_XML_DEPTH:
                 raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
+            self.head_elements += 1
+            if self.head_elements > _MAX_HEAD_ELEMENTS:
+                logger.error(
+                    "SAF-T import rejected: head exceeded element cap (limit=%d)",
+                    _MAX_HEAD_ELEMENTS,
+                )
+                raise InvalidSaftFileError(
+                    "kontoplanen og kunde- og leverandørlistene i filen er for store til å "
+                    "leses her"
+                )
             element = self.head.start(tag, attributes)
             if self.root is None:
                 self.root = element
@@ -175,9 +207,11 @@ class _Reader:
             if self.depth == 0:
                 element = self.voucher.close()
                 self.voucher = None
+                self.entries_depth -= 1
                 assert self.on_voucher is not None  # noqa: S101 - guarded on GeneralLedgerEntries start
                 self.on_voucher(element, self.current_journal_id)
         elif self.in_entries:
+            self.entries_depth -= 1
             name = _local(tag)
             if name == "GeneralLedgerEntries":
                 # SourceDocuments may follow, the invoices again in another
@@ -372,25 +406,39 @@ def _date(raw: str | None, what: str, *, field: str) -> date:
         )
 
 
+def _ascii_period_int(raw: str | None) -> int:
+    if raw is None or not raw or len(raw) > 4 or not (raw.isascii() and raw.isdigit()):
+        raise ValueError("invalid period integer")
+    return int(raw)
+
+
 def _period(header: ET.Element | None) -> tuple[date, date]:
     """The span the file covers, by date or by period number."""
     criteria = _child(header, "SelectionCriteria")
     start = _text(criteria, "SelectionStartDate")
     end = _text(criteria, "SelectionEndDate")
     if start is not None or end is not None:
-        return (
-            _date(start, "når utvalget starter", field="SelectionStartDate"),
-            _date(end, "når utvalget slutter", field="SelectionEndDate"),
-        )
+        begins = _date(start, "når utvalget starter", field="SelectionStartDate")
+        ends = _date(end, "når utvalget slutter", field="SelectionEndDate")
+        if begins > ends:
+            _fail_auditfile(
+                "invalid_period",
+                "filen sier ikke hvilken periode den gjelder",
+                field="SelectionCriteria",
+            )
+        return begins, ends
     try:
-        first_month = int(_text(criteria, "PeriodStart") or "")
-        first_year = int(_text(criteria, "PeriodStartYear") or "")
-        last_month = int(_text(criteria, "PeriodEnd") or "")
-        last_year = int(_text(criteria, "PeriodEndYear") or "")
+        first_month = _ascii_period_int(_text(criteria, "PeriodStart"))
+        first_year = _ascii_period_int(_text(criteria, "PeriodStartYear"))
+        last_month = _ascii_period_int(_text(criteria, "PeriodEnd"))
+        last_year = _ascii_period_int(_text(criteria, "PeriodEndYear"))
+        if not 1 <= first_month <= 12 or not 1 <= last_month <= 13:
+            raise ValueError("period month out of range")
         begins = date(first_year, first_month, 1)
         following = (
             date(last_year + 1, 1, 1) if last_month >= 12 else date(last_year, last_month + 1, 1)
         )
+        ends = date.fromordinal(following.toordinal() - 1)
     except ValueError as error:
         _fail_auditfile(
             "invalid_period",
@@ -398,7 +446,13 @@ def _period(header: ET.Element | None) -> tuple[date, date]:
             field="SelectionCriteria",
             cause=error,
         )
-    return begins, date.fromordinal(following.toordinal() - 1)
+    if begins > ends:
+        _fail_auditfile(
+            "invalid_period",
+            "filen sier ikke hvilken periode den gjelder",
+            field="SelectionCriteria",
+        )
+    return begins, ends
 
 
 def _orgnr(raw: str | None) -> str | None:
@@ -602,10 +656,24 @@ def _tax(element: ET.Element, side_is_debit: bool) -> SourceTax:
         debit_tax, credit_tax = net_tax, ZERO
     else:
         debit_tax, credit_tax = ZERO, -net_tax
+    percentage = (
+        _decimal(_text(element, "TaxPercentage"), "mva-satsen", field="TaxPercentage") or ZERO
+    )
+    if (
+        percentage < ZERO
+        or percentage >= Decimal("100000")
+        or (percentage / Decimal("100")).quantize(Decimal("0.000001")) >= Decimal("1000")
+    ):
+        _fail_auditfile(
+            "invalid_tax_percentage",
+            f"mva-satsen i filen, {percentage}, er ugyldig",
+            field="TaxPercentage",
+        )
+    if percentage == ZERO:
+        percentage = ZERO
     return SourceTax(
         code=_text(element, "TaxCode") or "",
-        percentage=_decimal(_text(element, "TaxPercentage"), "mva-satsen", field="TaxPercentage")
-        or ZERO,
+        percentage=percentage,
         base=abs(_amount(element, "TaxBase")),
         debit_tax=debit_tax,
         credit_tax=credit_tax,
@@ -637,7 +705,17 @@ def _line(element: ET.Element, voucher: str, on: date) -> tuple[SourceLine, Deci
     )
     value_date = _text(element, "ValueDate")
     currency = _text(side, "CurrencyCode")
-    foreign = currency is not None and currency.upper() != "NOK"
+    if currency is not None:
+        currency_upper = currency.upper()
+        if len(currency_upper) != 3 or not (currency_upper.isascii() and currency_upper.isalpha()):
+            _fail_auditfile(
+                "invalid_currency_code",
+                f"valutakoden {currency[:20]!r} på bilag {voucher} er ugyldig",
+                field="CurrencyCode",
+            )
+    else:
+        currency_upper = None
+    foreign = currency_upper is not None and currency_upper != "NOK"
     return (
         SourceLine(
             record_id=_text(element, "RecordID") or "",
@@ -652,7 +730,7 @@ def _line(element: ET.Element, voucher: str, on: date) -> tuple[SourceLine, Deci
             party_kind=party_kind,
             party_id=customer if customer is not None else supplier,
             taxes=tuple(_tax(tax, side_is_debit) for tax in _children(element, "TaxInformation")),
-            currency_code=currency.upper() if foreign and currency is not None else None,
+            currency_code=currency_upper if foreign else None,
             currency_amount=_amount(side, "CurrencyAmount") if foreign else None,
             exchange_rate=(
                 _decimal(_text(side, "ExchangeRate"), "valutakursen", field="ExchangeRate")
@@ -687,7 +765,11 @@ def _voucher(
     return (
         SourceTransaction(
             transaction_id=transaction_id,
-            period_year=int(year) if year is not None and year.isdigit() else None,
+            period_year=(
+                int(year)
+                if year is not None and len(year) <= 4 and year.isascii() and year.isdigit()
+                else None
+            ),
             on=on,
             posted_on=(
                 _date(posted, f"føringsdatoen på bilag {transaction_id}", field="GLPostingDate")
@@ -791,6 +873,16 @@ def read_entries_xml(stream: Readable) -> SaftEntries:
 
     def take(element: ET.Element, journal_id: str | None) -> None:
         nonlocal lines, raw_debit
+        if len(transactions) >= MAX_TRANSACTIONS:
+            logger.error(
+                "SAF-T import rejected: single file exceeded MAX_TRANSACTIONS (limit=%d)",
+                MAX_TRANSACTIONS,
+            )
+            raise InvalidSaftFileError(
+                f"filen har mer enn {MAX_TRANSACTIONS:,} bilag".replace(",", "\u00a0")
+                + ", som er flere enn Myntos henter på en gang. Ta ut SAF-T-filen for en "
+                "kortere periode"
+            )
         voucher, voucher_raw_debit = _voucher(element, journal_id=journal_id)
         lines += len(voucher.lines)
         raw_debit += voucher_raw_debit
@@ -810,11 +902,17 @@ def read_entries_xml(stream: Readable) -> SaftEntries:
     root = _parse(stream, reader)
     balances = _balances(root)
     stated = reader.totals.get("NumberOfEntries")
-    if stated is not None and stated.isdigit() and int(stated) != len(transactions):
+    if (
+        stated is not None
+        and stated.isascii()
+        and stated.isdigit()
+        and (len(stated) > 10 or int(stated) != len(transactions))
+    ):
+        stated_display = stated if len(stated) <= 20 else f"{stated[:20]}..."
         _fail_auditfile(
             "entry_count_mismatch",
-            f"filen sier at den har {stated} bilag, men Myntos fant {len(transactions)}. Den kan "
-            "være avkortet: last den ned på nytt",
+            f"filen sier at den har {stated_display} bilag, men Myntos fant {len(transactions)}. "
+            "Den kan være avkortet: last den ned på nytt",
             field="NumberOfEntries",
         )
     stated_debit = _decimal(reader.totals.get("TotalDebit"), "TotalDebit", field="TotalDebit")

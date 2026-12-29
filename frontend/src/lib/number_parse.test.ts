@@ -30,6 +30,9 @@ describe('parseNorwegianAmount', () => {
     expect(parseNorwegianAmount('100 000')).toBe('100000');
     expect(parseNorwegianAmount('100\u00a0000,50 kr')).toBe('100000.50');
     expect(parseNorwegianAmount('NOK 1.500')).toBe('1500');
+    expect(parseNorwegianAmount('NOK -1.500')).toBe('-1500');
+    expect(parseNorwegianAmount('-NOK\u00a01,234.50')).toBe('-1234.50');
+    expect(parseNorwegianAmount('\u2212kr 500,50')).toBe('-500.50');
     expect(parseNorwegianAmount('kr. 25.000,00')).toBe('25000.00');
     expect(parseNorwegianAmount('1\u202f234,56')).toBe('1234.56');
   });
@@ -93,6 +96,16 @@ describe('parseNorwegianAmount', () => {
     expect(parseNorwegianAmount('1.2.3')).toBeNull();
     expect(parseNorwegianAmount('1,005', { decimals: 2 })).toBeNull();
     expect(parseNorwegianAmount('1..000,50')).toBeNull();
+    expect(parseNorwegianAmount('100.00,50')).toBeNull();
+    expect(parseNorwegianAmount('12.34,50')).toBeNull();
+    expect(parseNorwegianAmount('1000.000,50')).toBeNull();
+    expect(parseNorwegianAmount('0.500,50')).toBeNull();
+    expect(parseNorwegianAmount('0,500.50')).toBeNull();
+    expect(parseNorwegianAmount('1,2.50')).toBeNull();
+    expect(parseNorwegianAmount('-NOK -500')).toBeNull();
+    expect(parseNorwegianAmount('--500')).toBeNull();
+    expect(parseNorwegianAmount('kr', { emptyAsZero: true })).toBeNull();
+    expect(parseNorwegianAmount('-NOK', { emptyAsZero: true })).toBeNull();
     expect(parseNorwegianAmount('.500')).toBeNull();
   });
 });

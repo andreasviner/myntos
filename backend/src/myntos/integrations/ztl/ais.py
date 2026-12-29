@@ -655,48 +655,43 @@ class _ZtlAisMixin(_ZtlTransportBase):
             debt_raw = row.get("debtor")
             debt: dict[str, Any] = debt_raw if isinstance(debt_raw, dict) else {}
             unstructured_raw = remit.get("unstructured")
+
+            def _clean_text(val: Any) -> str | None:
+                if not val:
+                    return None
+                cleaned = str(val).replace("\x00", "").strip()
+                return cleaned or None
+
             if isinstance(unstructured_raw, list):
                 unstructured_text = (
                     " ".join(
-                        str(item).strip()
+                        cleaned
                         for item in unstructured_raw
-                        if item is not None and str(item).strip()
+                        if item is not None and (cleaned := str(item).replace("\x00", "").strip())
                     )
                     or None
                 )
             elif unstructured_raw:
-                unstructured_text = str(unstructured_raw).strip() or None
+                unstructured_text = _clean_text(unstructured_raw)
             else:
                 unstructured_text = None
             entries.append(
                 ZtlAccountEntry(
-                    transaction_id=(
-                        str(row["transactionId"]).strip() if row.get("transactionId") else None
-                    ),
+                    transaction_id=_clean_text(row.get("transactionId")),
                     amount=abs(amount).quantize(ORE),
-                    currency=currency,
-                    entry_type=str(row.get("type") or "Debit").strip(),
-                    status=str(row.get("status") or "Booked").strip(),
+                    currency=currency.replace("\x00", ""),
+                    entry_type=str(row.get("type") or "Debit").replace("\x00", "").strip(),
+                    status=str(row.get("status") or "Booked").replace("\x00", "").strip(),
                     booking_date=_parse_date(row.get("bookingDateTime")),
                     value_date=_parse_date(row.get("valueDateTime")),
-                    purpose_text=(
-                        str(row["purposeText"]).strip() if row.get("purposeText") else None
-                    ),
-                    remittance_reference=(
-                        str(remit["reference"]).strip() if remit.get("reference") else None
-                    ),
+                    purpose_text=_clean_text(row.get("purposeText")),
+                    remittance_reference=_clean_text(remit.get("reference")),
                     remittance_unstructured=unstructured_text,
-                    creditor_name=str(cred["name"]).strip() if cred.get("name") else None,
-                    creditor_account=(
-                        str(cred.get("bban") or cred.get("iban") or "").strip() or None
-                    ),
-                    debtor_name=str(debt["name"]).strip() if debt.get("name") else None,
-                    debtor_account=(
-                        str(debt.get("bban") or debt.get("iban") or "").strip() or None
-                    ),
-                    end_to_end_id=(
-                        str(row["endToEndId"]).strip() if row.get("endToEndId") else None
-                    ),
+                    creditor_name=_clean_text(cred.get("name")),
+                    creditor_account=_clean_text(cred.get("bban") or cred.get("iban")),
+                    debtor_name=_clean_text(debt.get("name")),
+                    debtor_account=_clean_text(debt.get("bban") or debt.get("iban")),
+                    end_to_end_id=_clean_text(row.get("endToEndId")),
                 )
             )
         return entries, req_id

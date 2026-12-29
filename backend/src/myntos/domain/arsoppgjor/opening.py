@@ -70,6 +70,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from myntos.domain.arsoppgjor import saldobalanse
+from myntos.domain.arsoppgjor._years import reverse_standing_voucher
 from myntos.domain.arsoppgjor.errors import (
     InvalidOpeningBalanceError,
     NoOpeningBalanceError,
@@ -100,7 +101,6 @@ from myntos.domain.ledger.models import (
 )
 
 ZERO = Decimal("0.00")
-_CENT = Decimal("0.01")
 
 # SAF-T TransactionType on the opening voucher and its reversals.
 OPENING_VOUCHER_TYPE = "inngaende_balanse"
@@ -283,19 +283,6 @@ async def state(db: AsyncSession, *, company: Company) -> OpeningState:
 # --- The review -------------------------------------------------------------------
 
 
-def _amount_problem(line: OpeningLineInput) -> str | None:
-    for value in (line.debit, line.credit):
-        if value < ZERO:
-            return "et beløp kan ikke være negativt; før det på motsatt side i stedet"
-        if value != value.quantize(_CENT):
-            return "beløpet har brøkdeler av et øre"
-    if line.debit > ZERO and line.credit > ZERO:
-        return "en linje har beløp enten i debet eller i kredit, ikke begge"
-    if line.debit == ZERO and line.credit == ZERO:
-        return "linjen har ikke noe beløp"
-    return None
-
-
 async def review(
     db: AsyncSession, *, company: Company, lines: Sequence[OpeningLineInput]
 ) -> OpeningReview:
@@ -339,12 +326,16 @@ async def review(
         where = f"Linje {number} (konto {account_number})" if account_number else f"Linje {number}"
         account = accounts.get(account_number) if account_number else None
         party = parties.get(line.party_pk) if line.party_pk is not None else None
-        problem = _amount_problem(line)
+        problem = posting.validate_debit_credit_line(line.debit, line.credit)
         if problem is not None:
             findings.append(feil("ugyldig_belop", f"{where}: {problem}."))
+            shown_debit = line.debit
+            shown_credit = line.credit
         else:
-            total_debit += line.debit
-            total_credit += line.credit
+            shown_debit = posting.quantize_money(line.debit)
+            shown_credit = posting.quantize_money(line.credit)
+            total_debit += shown_debit
+            total_credit += shown_credit
         if not account_number:
             findings.append(
                 feil(
@@ -353,7 +344,7 @@ async def review(
                 )
             )
         elif account is None:
-            if len(account_number) == 4 and account_number.isdigit():
+            if len(account_number) == 4 and account_number.isascii() and account_number.isdigit():
                 first = account_number[0]
                 if first in ("1", "2"):
                     findings.append(
@@ -446,8 +437,8 @@ async def review(
             ReviewLine(
                 account_number=account_number,
                 account_description=account.description if account is not None else None,
-                debit=line.debit,
-                credit=line.credit,
+                debit=shown_debit,
+                credit=shown_credit,
                 party_pk=line.party_pk if party is not None else None,
                 party_name=party.name if party is not None else None,
                 description=(line.description or "").strip() or None,
@@ -563,11 +554,11 @@ async def _post(
     transaction.lines = [
         TransactionLine(
             record_id=str(number),
-            account=accounts[line.account_number],
+            account=accounts[line.account_number.strip()],
             party=parties[line.party_pk] if line.party_pk is not None else None,
             description=(line.description or "").strip()[:255] or "Inngående balanse",
-            debit=line.debit,
-            credit=line.credit,
+            debit=posting.quantize_money(line.debit),
+            credit=posting.quantize_money(line.credit),
         )
         for number, line in enumerate(lines, start=1)
     ]
@@ -580,24 +571,13 @@ async def _post(
 async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
-    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
-    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, original.journal_id, original.financial_year
-        ),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=original.financial_year,
-        description=f"Reversering av inngående balanse {original.transaction_id}",
+    return await reverse_standing_voucher(
+        db,
+        company=company,
+        voucher_pk=voucher_pk,
+        description_prefix="Reversering av inngående balanse",
+        created_by_user_id=created_by_user_id,
     )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = created_by_user_id
-    posting.post(reversal)
-    db.add(reversal)
-    await db.flush()
-    return reversal
 
 
 async def post_opening(
@@ -613,6 +593,9 @@ async def post_opening(
     The review runs again here, on the lines actually being posted, so the
     button the page enabled and the rule the server enforces are the same rule.
     """
+    # Lock Company -> FinancialYear in canonical order so post_opening serializes
+    # with change_first_financial_year, close_year, and concurrent opening posts.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     year = await db.scalar(
         select(FinancialYear)
         .where(FinancialYear.company_id == company.id)
@@ -656,6 +639,9 @@ async def reverse_opening(
     db: AsyncSession, *, company: Company, created_by_user_id: int | None = None
 ) -> Transaction:
     """Withdraw the standing opening balance without replacing it."""
+    # Lock Company -> FinancialYear in canonical order so post_opening serializes
+    # with change_first_financial_year, close_year, and concurrent opening posts.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     year = await db.scalar(
         select(FinancialYear)
         .where(FinancialYear.company_id == company.id)

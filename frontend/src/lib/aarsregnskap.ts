@@ -5,7 +5,14 @@
  * prior-year parsing, and signing preconditions are unit-tested without a DOM.
  */
 
-import type { AarsregnskapFiling, AarsregnskapFilingStatus, AarsregnskapOverview } from './api';
+import type {
+  AarsregnskapFiling,
+  AarsregnskapFilingStatus,
+  AarsregnskapOverview,
+  Company,
+  FinancialYearStatus,
+} from './api';
+import { t } from './i18n';
 
 const FILING_STATUS_LABELS: Record<AarsregnskapFilingStatus, string> = {
   klargjort: 'Klargjort i Altinn (ikke låst)',
@@ -42,20 +49,21 @@ export function documentTypeLabel(docType: string): string {
 
 /** Format a whole NOK integer in Norwegian style (`125 000`, `-4 500`, or `-` for null). */
 export function formatWholeKr(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
+  if (value === null || value === undefined || !Number.isFinite(value)) return '-';
   const sign = value < 0 ? '-' : '';
   const digits = Math.abs(Math.trunc(value)).toString();
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   return `${sign}${grouped}`;
 }
 
-/** Parse a Norwegian whole-krone input string (`"125 000"` or `"-4500"`) into an integer or null. */
+/** Parse a Norwegian whole-krone input string (`"125 000"`, `"-4500"`, or `"−45 200"`) into an integer or null. */
 export function parseWholeKrInput(raw: string): number | null {
-  const cleaned = raw.replace(/\s+/g, '').replace(/\u00a0/g, '').trim();
+  const cleaned = raw.replace(/[\s\u00a0\u202f]+/g, '').replace(/\u2212/g, '-').trim();
   if (!cleaned) return null;
-  if (!/^-?\d+$/.test(cleaned)) return null;
+  if (!/^[+-]?\d+$/.test(cleaned)) return null;
   const parsed = Number.parseInt(cleaned, 10);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+  if (!Number.isSafeInteger(parsed)) return null;
+  return parsed === 0 ? 0 : parsed;
 }
 
 /** Parse a year from `#2025`, falling back to `fallback`. */
@@ -155,4 +163,249 @@ export function parseBoardMembersText(raw: string): { name: string; role: string
     }
   }
   return out;
+}
+
+export type AarsregnskapWorkspaceTab = 'oversikt' | 'selskap' | 'noter' | 'innsending';
+
+export type AarsregnskapFindingAction =
+  | { kind: 'link'; href: string; label: string }
+  | { kind: 'tab'; tab: AarsregnskapWorkspaceTab; focusSelector?: string; label: string };
+
+/** Pick the default financial year to open on `/aarsregnskap/`. */
+export function computeDefaultAarsregnskapYear(
+  activeCompany: Pick<Company, 'first_financial_year'>,
+  years: readonly Pick<FinancialYearStatus, 'year'>[] | null,
+  currentYear = new Date().getFullYear(),
+): number {
+  const previousYear = currentYear - 1;
+  const availableYears = years ? years.map((fy) => fy.year).sort((a, b) => a - b) : [];
+  const fySet = new Set(availableYears);
+
+  if (fySet.has(previousYear)) return previousYear;
+
+  const firstFy =
+    activeCompany.first_financial_year ?? (availableYears.length > 0 ? availableYears[0]! : null);
+  if (firstFy !== null && previousYear < firstFy) {
+    if (fySet.has(currentYear)) return currentYear;
+    if (availableYears.length > 0) return availableYears[0]!;
+    return firstFy;
+  }
+
+  if (availableYears.length > 0) {
+    if (fySet.has(currentYear)) return currentYear;
+    return availableYears[availableYears.length - 1]!;
+  }
+  return previousYear;
+}
+
+/** Map an årsregnskap finding code to the link or workspace tab that fixes it. */
+export function findingActionForAarsregnskap(
+  code: string,
+  year: number,
+  yearMissing: boolean,
+): AarsregnskapFindingAction | null {
+  switch (code) {
+    case 'organisasjonsform_ikke_stottet':
+      return {
+        kind: 'link',
+        href: '/organisasjon/#selskap',
+        label: t('Gå til selskapsopplysninger', 'Go to company details'),
+      };
+    case 'aar_ikke_avsluttet':
+      return {
+        kind: 'link',
+        href: `/arsavslutning/#${year}`,
+        label: t('Gå til årsavslutning', 'Go to year-end close'),
+      };
+    case 'balanse_stemmer_ikke':
+      return {
+        kind: 'link',
+        href: `/regnskap/#${year}`,
+        label: t('Åpne hovedbok og saldobalanse', 'Open ledger and trial balance'),
+      };
+    case 'tomt_regnskap':
+      return yearMissing
+        ? {
+            kind: 'link',
+            href: '/tidligere-program/',
+            label: t('Importer fra tidligere program', 'Import from previous program'),
+          }
+        : {
+            kind: 'link',
+            href: '/bilag/',
+            label: t('Registrer bilag', 'Record voucher'),
+          };
+    case 'mangler_fastsettelsedato':
+      return {
+        kind: 'tab',
+        tab: 'selskap',
+        focusSelector: '#d-approval-date',
+        label: t('Fyll inn fastsettelsesdato', 'Fill in approval date'),
+      };
+    case 'fastsettelsedato_for_tidlig':
+      return {
+        kind: 'tab',
+        tab: 'selskap',
+        focusSelector: '#d-approval-date',
+        label: t('Rett fastsettelsesdato', 'Fix approval date'),
+      };
+    case 'mangler_bekreftende_representant':
+      return {
+        kind: 'tab',
+        tab: 'selskap',
+        focusSelector: '#d-rep',
+        label: t('Fyll inn representant', 'Fill in representative'),
+      };
+    case 'negativt_aarsverk':
+      return {
+        kind: 'tab',
+        tab: 'noter',
+        focusSelector: '#n-aarsverk',
+        label: t('Rett årsverk i Noter', 'Fix FTEs in Notes'),
+      };
+    case 'mangler_fortsatt_drift_beskrivelse':
+      return {
+        kind: 'tab',
+        tab: 'noter',
+        focusSelector: '#n-usikker-tekst',
+        label: t('Beskriv i Note 1', 'Describe in Note 1'),
+      };
+    case 'lav_aksjekapital':
+      return {
+        kind: 'link',
+        href: '/aksjonaer/',
+        label: t('Åpne aksjeeierbok', 'Open shareholder register'),
+      };
+    case 'revisjonsplikt_terskel':
+    case 'revisjonsberetning_kreves':
+      return {
+        kind: 'tab',
+        tab: 'selskap',
+        focusSelector: '#d-no-audit',
+        label: t('Kontroller revisjonsvalg', 'Check audit setting'),
+      };
+    case 'mangler_sammenligningstall':
+      return {
+        kind: 'tab',
+        tab: 'oversikt',
+        focusSelector: '#fetch-brreg-btn',
+        label: t('Hent eller legg inn fjorårstall', 'Fetch or enter prior-year figures'),
+      };
+    case 'negativ_egenkapital':
+      return {
+        kind: 'tab',
+        tab: 'noter',
+        focusSelector: '#n-usikker-drift',
+        label: t('Vurder fortsatt drift i Note 1', 'Review going concern in Note 1'),
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Fail-closed check before resuming an ID-porten signing errand after redirect.
+ * Requires write permission and submission availability in addition to filing state.
+ */
+export function canResumeAarsregnskapSign(
+  filing: Pick<AarsregnskapFiling, 'status' | 'stale'> | undefined,
+  overview: Pick<AarsregnskapOverview, 'submission_available' | 'id_porten_available'>,
+  mayWrite: boolean,
+  sjekkEndringer: unknown,
+): boolean {
+  if (!mayWrite || !overview.submission_available || !overview.id_porten_available) return false;
+  if (filing === undefined || !awaitingSignature(filing)) return false;
+  return !filing.stale || sjekkEndringer === false;
+}
+
+/** Fail-closed check before resuming an ID-porten status refresh errand after redirect. */
+export function canResumeAarsregnskapStatus(
+  filing: Pick<AarsregnskapFiling, 'status' | 'altinn_instance_id'> | undefined,
+  overview: Pick<AarsregnskapOverview, 'submission_available' | 'id_porten_available'>,
+  mayWrite: boolean,
+): boolean {
+  if (!mayWrite || !overview.submission_available || !overview.id_porten_available) return false;
+  return (
+    filing !== undefined &&
+    typeof filing.altinn_instance_id === 'string' &&
+    filing.altinn_instance_id.length > 0 &&
+    filing.status !== 'mottatt'
+  );
+}
+
+export type AarsregnskapPdfKind = 'aarsregnskap' | 'styreprotokoll' | 'generalforsamling';
+export type AarsregnskapXmlPart = 'hovedskjema' | 'underskjema';
+
+function assertSafePositiveInt(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`Invalid ${label}`);
+  }
+}
+
+function assertSafeYear(year: number): void {
+  if (!Number.isSafeInteger(year) || year < 1980 || year > 2100) {
+    throw new RangeError('Invalid financial year');
+  }
+}
+
+/** Relative API path for downloading an årsregnskap PDF through `requestBlob()`. */
+export function aarsregnskapPdfPath(
+  companyId: number,
+  year: number,
+  doc: AarsregnskapPdfKind,
+): string {
+  assertSafePositiveInt(companyId, 'companyId');
+  assertSafeYear(year);
+  return `/api/v1/companies/${companyId}/aarsregnskap/pdf?aar=${year}&dokument=${encodeURIComponent(doc)}`;
+}
+
+/** Relative API path for downloading RR-0002 / RR-0002-U XML through `requestBlob()`. */
+export function aarsregnskapXmlPath(
+  companyId: number,
+  year: number,
+  part: AarsregnskapXmlPart,
+): string {
+  assertSafePositiveInt(companyId, 'companyId');
+  assertSafeYear(year);
+  return `/api/v1/companies/${companyId}/aarsregnskap/xml?aar=${year}&del=${encodeURIComponent(part)}`;
+}
+
+/** Relative API path for downloading an archived filing document through `requestBlob()`. */
+export function aarsregnskapDocumentPath(
+  companyId: number,
+  filingId: number,
+  documentType: string,
+): string {
+  assertSafePositiveInt(companyId, 'companyId');
+  assertSafePositiveInt(filingId, 'filingId');
+  const trimmedType = documentType.trim();
+  if (!trimmedType) throw new RangeError('Invalid documentType');
+  return `/api/v1/companies/${companyId}/aarsregnskap/innsendinger/${filingId}/dokument?type=${encodeURIComponent(trimmedType)}`;
+}
+
+export function aarsregnskapPdfFilename(year: number, doc: AarsregnskapPdfKind): string {
+  if (doc === 'styreprotokoll') return `styreprotokoll-${year}.pdf`;
+  if (doc === 'generalforsamling') return `generalforsamlingsprotokoll-${year}.pdf`;
+  return `aarsregnskap-${year}.pdf`;
+}
+
+export function aarsregnskapXmlFilename(year: number, part: AarsregnskapXmlPart): string {
+  return part === 'hovedskjema'
+    ? `aarsregnskap-${year}-hovedskjema.xml`
+    : `aarsregnskap-${year}-selskapsregnskap.xml`;
+}
+
+export function aarsregnskapDocumentFilename(
+  year: number,
+  documentType: string,
+  filename?: string | null,
+): string {
+  if (filename && filename.trim() !== '') return filename.trim();
+  const safeType = documentType.replace(/[^A-Za-z0-9_-]+/g, '-') || 'dokument';
+  const ext = documentType.endsWith('_pdf')
+    ? 'pdf'
+    : documentType.endsWith('_json')
+      ? 'json'
+      : 'xml';
+  return `aarsregnskap-${year}-${safeType}.${ext}`;
 }

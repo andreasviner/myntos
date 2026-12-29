@@ -43,10 +43,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 
 if TYPE_CHECKING:
     from myntos.core.config import Settings
@@ -157,7 +158,12 @@ def _from_jwk(document: dict[str, Any], *, fallback_kid: str | None, source: str
     except Exception as error:  # PyJWT raises several unrelated types here
         raise SigningKeyError(f"{source} is not a usable RSA JWK: {error}") from error
 
-    kid = document.get("kid") or fallback_kid
+    raw_doc_kid = document.get("kid")
+    kid = (
+        raw_doc_kid.strip()
+        if isinstance(raw_doc_kid, str) and raw_doc_kid.strip()
+        else fallback_kid
+    )
     if not isinstance(kid, str) or not kid.strip():
         raise SigningKeyError(
             f"{source} carries no 'kid' - set the key id this client was "
@@ -169,7 +175,7 @@ def _from_jwk(document: dict[str, Any], *, fallback_kid: str | None, source: str
 def _from_pem(raw: bytes, *, kid: str | None, source: str) -> SigningKey:
     try:
         key = load_pem_private_key(raw, password=None)
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, UnsupportedAlgorithm) as error:
         raise SigningKeyError(
             f"{source} is neither a JWK document nor an unencrypted PEM private key"
         ) from error
@@ -305,7 +311,7 @@ def check_key_file_age(
     except OSError as error:
         raise SigningKeyError(f"could not stat the client key at {path}: {error}") from error
     modified_at = datetime.fromtimestamp(mtime, tz=UTC)
-    current = now or utc_now()
+    current = as_utc(now) if now is not None else utc_now()
     age_days = max(0, int((current - modified_at).total_seconds() // 86400))
     days_remaining = max_age_days - age_days
     if age_days >= max_age_days:

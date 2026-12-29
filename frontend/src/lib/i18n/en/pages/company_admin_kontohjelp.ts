@@ -9,94 +9,51 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
-import { GLOSSARY_SHARED_EXACT } from './glossary_shared';
+import { EN_COMMON } from '../common';
+import { ACCOUNT_DESCRIPTIONS_EN } from '../ledger_catalog';
+import { GLOSSARY_SHARED_EXACT, GLOSSARY_SHARED_PATTERNS } from './glossary_shared';
 
 const HELP_TOPIC_LABELS: Record<string, string> = {
   'Alle temaer': 'All topics',
-  'Kom i gang': 'Get started',
   'Oversikt og frister': 'Overview and deadlines',
   'Bokfør og bilag': 'Post and vouchers',
   'Reise og kjørebok': 'Travel and mileage log',
-  Bilag: 'Vouchers',
   'Regnskap og budsjett': 'Financial reports and budget',
   'Analyse og KI-revisor': 'Analysis and AI auditor',
   'Faktura, tilbud og timer': 'Invoices, quotes, and time',
   'Kunder og leverandører': 'Customers and suppliers',
-  Bankavstemming: 'Bank reconciliation',
-  'Merverdiavgift (MVA)': 'Value-added tax (VAT)',
   'Årsavslutning og periodisering': 'Year-end closing and accruals',
-  Skattemelding: 'Tax return',
   'Aksjonærregister (RF-1086)': 'Shareholder register (RF-1086)',
-  'Årsregnskap (RR-0002)': 'Annual accounts (RR-0002)',
-  'Lønn og a-melding': 'Payroll and A-melding',
-  Kontoplan: 'Chart of accounts',
   'Avdelinger og prosjekter': 'Departments and projects',
-  Landbruk: 'Agriculture',
   'SAF-T og eksport': 'SAF-T and export',
   'Selskap og tilgang': 'Company and access',
   'KI og integrasjoner': 'AI and integrations',
-  'Din konto': 'Your account',
-  Tilbakemelding: 'Feedback',
 };
 
 const ACCOUNT_DESCRIPTIONS: Record<string, string> = {
   'Inventar og utstyr': 'Furniture, fixtures and equipment',
-  Kundefordringer: 'Accounts receivable',
-  Kontanter: 'Cash on hand',
-  Bankinnskudd: 'Bank deposits',
-  Aksjekapital: 'Share capital',
   'Annen egenkapital': 'Other equity',
   Privatkonto: "Owner's equity / private account (ENK)",
-  'Udekket tap': 'Uncovered loss',
   'Gjeld til kredittinstitusjoner': 'Debt to financial institutions',
-  Leverandørgjeld: 'Accounts payable',
   'Betalbar skatt, ikke fastsatt': 'Tax payable, not yet assessed',
   Forskuddstrekk: 'Withholding tax (forskuddstrekk)',
-  'Utgående merverdiavgift': 'Output VAT',
-  'Inngående merverdiavgift': 'Input VAT',
-  'Oppgjørskonto merverdiavgift': 'VAT settlement account',
   'Salgsinntekt, avgiftspliktig høy sats': 'Sales revenue, taxable standard rate (25%)',
   'Salgsinntekt, avgiftspliktig middels sats': 'Sales revenue, taxable reduced rate (15%)',
   'Salgsinntekt, avgiftspliktig lav sats': 'Sales revenue, taxable low rate (12%)',
-  'Salgsinntekt, avgiftsfri (0 % mva)': 'Sales revenue, zero-rated (0% VAT)',
-  'Salgsinntekt, utenfor merverdiavgiftsloven': 'Sales revenue, outside the VAT Act',
   'Salgsinntekt, utførsel (avgiftsfri)': 'Sales revenue, exports (zero-rated)',
-  'Salgsinntekt, unntatt merverdiavgift': 'Sales revenue, exempt from VAT (outside VAT Act)',
-  'Annen driftsinntekt': 'Other operating income',
-  Renteinntekt: 'Interest income',
-  Valutagevinst: 'Foreign exchange gain',
   Varekjøp: 'Purchases of goods (COGS)',
-  'Lønn til ansatte': 'Employee salaries',
   Arbeidsgiveravgift: "Employer's national insurance contribution (AGA)",
   'Leie av lokaler': 'Rent of premises',
   'Lys, varme og strøm': 'Electricity, heating, and utilities',
   'Verktøy og inventar': 'Tools, fixtures, and equipment',
-  'Fremmed tjeneste (regnskap, revisjon, juridisk)': 'External services (accounting, audit, legal)',
-  Kontorrekvisita: 'Office supplies',
   'Datakostnad og programvare': 'IT and software expenses',
-  'Telefon og internett': 'Phone and internet',
-  'Drivstoff og bilkostnad': 'Fuel and vehicle expenses',
-  Reisekostnad: 'Travel expenses',
-  'Reklame og markedsføring': 'Advertising and marketing',
-  Forsikringspremie: 'Insurance premiums',
-  Øreavrunding: 'Rounding differences',
-  'Bank- og kortgebyr': 'Bank and card fees',
   'Annen driftskostnad': 'Other operating expenses',
   'Tap på fordringer': 'Bad debt write-offs',
-  Rentekostnad: 'Interest expense',
-  Valutatap: 'Foreign exchange loss',
   'Betalbar skatt': 'Payable income tax',
   'Årsresultat overført egenkapital': 'Net profit/loss transferred to equity',
   'Overføringer annen egenkapital': 'Transfers to/from other equity',
-  'Melkekvote, kjøpt': 'Milk quota, purchased',
   'Driftsbygninger (saldogruppe h)': 'Farm and commercial buildings (depreciation group h)',
-  Jordbrukseiendom: 'Agricultural real estate',
-  'Traktorer, maskiner og redskap (saldogruppe d)': 'Tractors, machinery, and implements (depreciation group d)',
-  'Vare- og lastebiler (saldogruppe c)': 'Vans and lorries (depreciation group c)',
-  'Andeler i samvirke (Tine, Nortura, Felleskjøpet)': 'Cooperative shares (Tine, Nortura, Felleskjøpet)',
   'Lager av innkjøpt fôr, gjødsel og såvarer': 'Inventory of purchased feed, fertiliser, and seed',
-  'Buskap (husdyr)': 'Livestock',
-  'Egenproduserte varer til eget bruk (fôr, såkorn)': 'Self-produced goods for own use (feed, seed grain)',
   'Salg av korn og frø (25 %)': 'Sale of grain and seed (25% VAT)',
   'Salg av høy, halm og grovfôr (25 %)': 'Sale of hay, straw, and roughage (25% VAT)',
   'Salg av poteter (15 %)': 'Sale of potatoes (15% VAT)',
@@ -119,86 +76,53 @@ const ACCOUNT_DESCRIPTIONS: Record<string, string> = {
   'Uttak av ved og virke fra egen skog til privat bruk': 'Private withdrawal of firewood and timber from own forest',
   'Uttak av stallplass og grovfôr til privat hest': 'Private withdrawal of stabling and forage for private horse',
   'Produksjonstilskudd, areal og planteproduksjon': 'Production subsidies, acreage and crop production',
-  Kulturlandskapstilskudd: 'Cultural landscape subsidy',
   'Produksjonstilskudd, grovfôrareal': 'Production subsidy, forage acreage',
   Avløsertilskudd: 'Relief worker subsidy (avløsertilskudd)',
   'Tilskudd til avløsning ved sykdom': 'Sick-leave farm relief subsidy',
-  'Produksjonstilskudd, husdyr': 'Production subsidy, livestock',
   'Driftstilskudd melk': 'Dairy operating subsidy',
-  'Tilskudd til dyr på beite': 'Grazing livestock subsidy',
-  'Miljøtilskudd (RMP, økologisk)': 'Environmental subsidy (RMP, organic)',
-  'Andre tilskudd': 'Other subsidies',
   'Bunnfradrag og avkorting i tilskudd': 'Base deduction and reductions in subsidies',
   'Jordleie, beiteleie og forpaktning (uten mva)': 'Land lease, grazing lease, and tenancy (no VAT)',
   'Utleie av jakt og fiske (25 %)': 'Hunting and fishing rights rental (25% VAT)',
   'Utleie av melkekvote (25 %)': 'Milk quota leasing income (25% VAT)',
   'Erstatning for avlingsskade og tap av dyr': 'Compensation for crop damage and livestock loss',
   'Skogfond frigitt (utbetalt fra skogfondskonto)': 'Forestry fund released (paid out from Skogfond account)',
-  'Såvarer og settepoteter': 'Seeds and seed potatoes',
   Kraftfôr: 'Concentrated animal feed',
-  'Grovfôr og halm': 'Roughage and straw',
   'Annet fôr (mineraler, tilskuddsfôr)': 'Other feed (minerals, feed supplements)',
   'Beholdningsendring innkjøpt fôr, gjødsel og såvarer':
     'Inventory change: purchased feed, fertiliser, and seed',
-  'Beholdningsendring egenproduserte varer (fôr, korn, poteter)':
-    'Inventory change: self-produced goods (feed, grain, potatoes)',
-  Plantevernmidler: 'Plant protection products',
   'Medisin til dyr': 'Veterinary medicines',
   'Forbruksmateriell (plast, strø, garn)': 'Consumables (bale wrap, bedding, twine)',
-  Handelsgjødsel: 'Commercial fertiliser',
   Kalk: 'Agricultural lime',
   Konserveringsmidler: 'Silage preservatives',
   Veterinær: 'Veterinary services',
   'Inseminering og sædavgift': 'Artificial insemination and breeding fees',
   Husdyrkontroll: 'Livestock recording and milk testing (Husdyrkontroll)',
-  'Kjøpt leiekjøring (pressing, tresking, jordarbeid)':
-    'Hired contract work (baling, harvesting, tillage)',
   Avløserlag: 'Farm relief cooperative (avløserlag)',
   Landbruksvikar: 'Agricultural relief worker (landbruksvikar)',
-  'Kjøp av dyr til buskapen': 'Purchase of livestock',
   'Beholdningsendring buskap': 'Change in livestock inventory',
   'Leie av jord og beite (uten mva)': 'Lease of farmland and pasture (no VAT)',
-  Forpaktningsavgift: 'Farm tenancy fee',
   'Leie av melkekvote': 'Lease of milk quota',
   'Avsetning til skogfond (trukket i tømmeroppgjør)':
     'Allocation to forestry fund / Skogfond (deducted in timber settlement)',
-  'Gevinst ved avgang av driftsmidler': 'Gain on disposal of fixed assets',
-  'Inntekt fra negativ saldo': 'Income from negative depreciation balance',
   'Avskrivning på bygninger og anlegg': 'Depreciation of buildings and plant',
-  'Avskrivning på transportmidler': 'Depreciation of vehicles',
   'Avskrivning på maskiner, inventar og utstyr': 'Depreciation of machinery, fixtures, and equipment',
-  'Avskrivning på immaterielle eiendeler': 'Amortisation of intangible assets',
-  'Nedskrivning av varige driftsmidler og immaterielle eiendeler':
-    'Impairment of fixed and intangible assets',
-  'Tap ved avgang av driftsmidler': 'Loss on disposal of fixed assets',
-  'Forskuddsbetalte kostnader': 'Prepaid expenses',
-  'Forskudd fra kunder': 'Customer prepayments',
   'Uopptjent inntekt': 'Deferred (unearned) revenue',
   'Bilgodtgjørelse, opplysningspliktig': 'Mileage allowance, reportable on A-melding',
   'Reisekostnad, opplysningspliktig': 'Travel expenses, reportable on A-melding',
   'Diettkostnad, opplysningspliktig': 'Per diem allowance, reportable on A-melding',
   'Diettkostnad, ikke opplysningspliktig': 'Meals on business travel, non-reportable',
-  'Bruk av privat bil i næring (ENK)': 'Business use of private car (ENK)',
   'Gjeld til ansatte (utlegg og reiseregninger)':
     'Amounts owed to employees (expense outlays and travel claims)',
   Feriepenger: 'Holiday pay (feriepenger)',
   'Arbeidsgiveravgift av feriepenger': "Employer's NIC (AGA) on holiday pay",
-  'Obligatorisk tjenestepensjon (OTP)': 'Mandatory occupational pension (OTP)',
-  'Skyldig arbeidsgiveravgift': "Employer's NIC (AGA) payable",
   'Påløpt arbeidsgiveravgift på feriepenger': "Accrued employer's NIC (AGA) on holiday pay",
-  'Skyldig lønn': 'Salaries payable',
-  'Skyldige feriepenger': 'Holiday pay payable',
   'Skyldig OTP / pensjon': 'OTP / pension payable',
   'Krav på refusjon fra NAV': 'NAV reimbursement receivable',
   'Refusjon av sykepenger': 'Sick-pay reimbursement (NAV)',
   'Refusjon av foreldrepenger og andre NAV-ytelser':
     'Parental-leave and other NAV benefit reimbursements',
-  'Forskuddsbetaling til leverandører': 'Prepayments to suppliers',
-  'Andre kortsiktige fordringer / forskudd leverandører':
-    'Other short-term receivables / supplier prepayments',
   Pantelån: 'Mortgage / secured loan',
   'Gjeld til eiere og styremedlemmer': 'Debt to shareholders and board members',
-  'Annen langsiktig gjeld': 'Other long-term debt',
   'Kortsiktig gjeld til kredittinstitusjoner': 'Short-term debt to financial institutions',
   'Avsatt utbytte': 'Proposed / accrued dividends',
   'Kontormaskiner o.l. (saldogruppe a)': 'Office equipment and computers (depreciation group a)',
@@ -219,27 +143,15 @@ const ACCOUNT_DESCRIPTIONS: Record<string, string> = {
   'Reparasjon og vedlikehold av utstyr': 'Repair and maintenance of equipment',
   'Honorar for økonomisk og juridisk bistand (advokat)':
     'Fees for financial and legal advice (lawyers)',
-  'Aviser, tidsskrifter og faglitteratur':
-    'Newspapers, journals, and professional literature',
   'Møte, kurs og oppdatering': 'Meetings, courses, and professional development',
-  Porto: 'Postage',
-  'Vedlikehold av bil': 'Vehicle maintenance',
-  'Forsikring og trafikkforsikringsavgift bil':
-    'Vehicle insurance and road traffic insurance tax',
   'Representasjon, fradragsberettiget': 'Client entertainment (representasjon), tax-deductible',
   'Representasjon, ikke fradragsberettiget':
     'Client entertainment (representasjon), non-deductible',
   'Kontingenter, fradragsberettiget': 'Membership dues, tax-deductible',
-  'Kontingenter, ikke fradragsberettiget': 'Membership dues, non-deductible',
   'Gaver, fradragsberettiget': 'Gifts, tax-deductible',
-  'Gaver, ikke fradragsberettiget': 'Gifts, non-deductible',
-  'Annen kostnad, ikke fradragsberettiget': 'Other expenses, non-deductible',
   'Fordringer på kortselskap og betalingsformidlere':
     'Receivables from card acquirers and payment providers',
   Forskuddsskatt: 'Advance tax (forskuddsskatt)',
-  'Utsatt skattefordel': 'Deferred tax asset',
-  'Utsatt skatt': 'Deferred tax liability',
-  'Endring i utsatt skatt': 'Change in deferred tax',
 };
 
 const EXACT: Record<string, string> = {
@@ -310,13 +222,9 @@ const EXACT: Record<string, string> = {
   'Aktiv i din kontoplan': 'Active in your chart of accounts',
   'Legg til på Kontoplan →': 'Add in Chart of accounts →',
   Eiendel: 'Asset',
-  Deaktivert: 'Disabled',
   'Egen konto': 'Custom account',
   Standardkonto: 'Standard account',
   'Relevante hjelpeartikler': 'Relevant help articles',
-  'Tenker og sjekker regnskapet …': 'Thinking and checking the books …',
-  'Myntos KI svarte ikke akkurat nå. Prøv igjen.':
-    'Myntos AI did not respond right now. Please try again.',
   'Kunne ikke laste hjelpeartikkelen.': 'Could not load the help article.',
   'Rollen din kan søke i Kontohjelp og hjelpeartikler, men ikke starte KI-chat.':
     'Your role can search Account Help and help articles, but cannot start AI chat.',
@@ -417,7 +325,6 @@ const EXACT: Record<string, string> = {
   'Gå til Inngående balanse →': 'Go to Opening balance →',
   'Før manuelt bilag': 'Post manual journal entry',
   'Før manuelt bilag →': 'Post manual journal entry →',
-  'Se Likviditetsprognose': 'View Cash flow forecast',
   'Se Likviditetsprognose →': 'View Cash flow forecast →',
   'Gå til Oppgjør og Z-rapport': 'Go to Settlements and Z-reports',
   'Gå til Oppgjør og Z-rapport →': 'Go to Settlements and Z-reports →',
@@ -503,49 +410,8 @@ const EXACT: Record<string, string> = {
   'artikler på engelsk, laget for både deg og KI-assistenter).':
     'articles in English, written for both you and AI assistants).',
   'Filtrer hjelpeartikler etter tema': 'Filter help articles by topic',
-  'Alle temaer (350)': 'All topics (350)',
-  'Kom i gang (14)': 'Get started (14)',
-  'Oversikt og frister (12)': 'Overview and deadlines (12)',
-  'Bokfør og bilag (26)': 'Post and vouchers (26)',
-  'Reise og kjørebok (7)': 'Travel and mileage log (7)',
-  'Bilag (6)': 'Vouchers (6)',
-  'Regnskap og budsjett (14)': 'Financial reports and budget (14)',
-  'Analyse og KI-revisor (5)': 'Analysis and AI auditor (5)',
-  'Faktura, tilbud og timer (45)': 'Invoices, quotes, and time (45)',
-  'Kunder og leverandører (8)': 'Customers and suppliers (8)',
-  'Bankavstemming (15)': 'Bank reconciliation (15)',
-  'Merverdiavgift (MVA) (25)': 'Value-added tax (VAT) (25)',
-  'Årsavslutning og periodisering (39)': 'Year-end closing and accruals (39)',
-  'Skattemelding (8)': 'Tax return (8)',
-  'Aksjonærregister (RF-1086) (7)': 'Shareholder register (RF-1086) (7)',
-  'Årsregnskap (RR-0002) (6)': 'Annual accounts (RR-0002) (6)',
-  'Lønn og a-melding (18)': 'Payroll and A-melding (18)',
-  'Kontoplan (8)': 'Chart of accounts (8)',
-  'Avdelinger og prosjekter (3)': 'Departments and projects (3)',
-  'Landbruk (9)': 'Agriculture (9)',
-  'SAF-T og eksport (8)': 'SAF-T and export (8)',
-  'Selskap og tilgang (28)': 'Company and access (28)',
-  'KI og integrasjoner (24)': 'AI and integrations (24)',
-  'Din konto (13)': 'Your account (13)',
-  'Tilbakemelding (2)': 'Feedback (2)',
   'Søk i hjelpeartikler': 'Search help articles',
   'Filtrer artikler …': 'Filter articles …',
-  'Vis alle 14 artikler': 'Show all 14 articles',
-  'Vis alle 12 artikler': 'Show all 12 articles',
-  'Vis alle 26 artikler': 'Show all 26 articles',
-  'Vis alle 7 artikler': 'Show all 7 articles',
-  'Vis alle 6 artikler': 'Show all 6 articles',
-  'Vis alle 45 artikler': 'Show all 45 articles',
-  'Vis alle 8 artikler': 'Show all 8 articles',
-  'Vis alle 15 artikler': 'Show all 15 articles',
-  'Vis alle 25 artikler': 'Show all 25 articles',
-  'Vis alle 39 artikler': 'Show all 39 articles',
-  'Vis alle 18 artikler': 'Show all 18 articles',
-  'Vis alle 9 artikler': 'Show all 9 articles',
-  'Vis alle 28 artikler': 'Show all 28 articles',
-  'Vis alle 24 artikler': 'Show all 24 articles',
-  'Vis alle 13 artikler': 'Show all 13 articles',
-  'Vis alle 24 temaer (350 artikler)': 'Show all 24 topics (350 articles)',
   'Ingen hjelpeartikler matchet søket.': 'No help articles matched your search.',
 
   // --- Bottom NS 4102 structure guide & disclaimer ---
@@ -601,11 +467,12 @@ const EXACT: Record<string, string> = {
     '25% input VAT (code 1) on the business share. No deduction for private use (code 0).',
 
   'Hjemmekontor i enkeltpersonforetak (ENK)': 'Home office in a sole proprietorship (ENK)',
-  'I ENK kan du kreve fradrag for eget rom i boligen som utelukkende brukes til næringsvirksomhet. Du velger hvert år mellom standardfradraget på 2 250 kr eller faktiske, dokumenterte utgifter (strøm, forsikring, kommunale avgifter) fordelt etter areal. Føres vanligvis ved årsslutt mot privatkonto 2060 via manuelt bilag.':
-    'In an ENK you may deduct a dedicated room in your home used exclusively for business. Each year you choose between the standard deduction of NOK 2,250 or actual documented costs (electricity, insurance, municipal fees) allocated by floor area. Usually posted at year-end against 2060 via a manual journal entry.',
+  'I ENK kan du kreve fradrag for eget rom i boligen som utelukkende brukes til næringsvirksomhet. Du velger hvert år mellom standardfradraget på 2 240 kr per år (2026-sats) eller faktiske, dokumenterte utgifter (strøm, forsikring, kommunale avgifter) fordelt etter areal. Føres vanligvis ved årsslutt mot privatkonto 2060 via manuelt bilag.':
+    'In an ENK you may deduct a dedicated room in your home used exclusively for business. Each year you choose between the standard deduction of NOK 2,240 per year (2026 rate) or actual documented costs (electricity, insurance, municipal fees) allocated by floor area. Usually posted at year-end against 2060 via a manual journal entry.',
   'Ingen merverdiavgift (kode 0). Privat bolig er utenfor mva-området.':
     'No VAT (code 0). A private residence is outside the scope of VAT.',
   'Skatteloven § 6-1, FSFIN § 6-1-3': 'Tax Act (Skatteloven) § 6-1, FSFIN § 6-1-3',
+  'Skatteloven § 6-1, FSFIN § 6-13-2': 'Tax Act (Skatteloven) § 6-1, FSFIN § 6-13-2',
 
   'Hjemmekontor i aksjeselskap (AS)': 'Home office in a limited company (AS)',
   'Et AS kan leie eget kontorrom hjemme hos eier eller ansatt når det foreligger en skriftlig leieavtale, reelt behov og markedsleie. Leieinntekten er skattefri for utleier når vilkårene for skattefri utleie av egen bolig er oppfylt, men vær oppmerksom på reglene om utleie til eget selskap og mulig skatteplikt ved utleie til arbeidsgiver utenfor vanlig boligutleie.':
@@ -649,8 +516,10 @@ const EXACT: Record<string, string> = {
     'Tax Act (Skatteloven) § 6-1, VAT Act (mval.) §§ 3-30 and 8-1',
 
   'PC, mobil og utstyr under 30 000 kr': 'PC, mobile phone, and equipment under NOK 30,000',
-  'Utstyr og datautstyr som koster under 30 000 kr (ekskl. mva hvis du har mva-fradrag, inkl. mva hvis du ikke har fradrag), eller har kortere levetid enn 3 år, kan kostnadsføres direkte i kjøpsåret. Bruk 6551 Datautstyr eller 6500 Verktøy og inventar.':
-    'Equipment and IT hardware costing under NOK 30,000 (excl. VAT if you can deduct VAT, incl. VAT otherwise), or with a useful life shorter than 3 years, can be expensed directly in the year of purchase. Use 6551 IT equipment or 6500 Tools, fixtures, and equipment.',
+  'PC, mobil, verktøy og utstyr under 30 000 kr':
+    'PC, mobile phone, tools, and equipment under NOK 30,000',
+  'Verktøy, utstyr og datautstyr som koster under 30 000 kr (ekskl. mva hvis du har mva-fradrag, inkl. mva hvis du ikke har fradrag), eller har kortere levetid enn 3 år, kan kostnadsføres direkte i kjøpsåret. Bruk 6500 Verktøy og inventar eller 6551 Datautstyr.':
+    'Tools, equipment, and IT hardware costing under NOK 30,000 (excl. VAT if you can deduct VAT, incl. VAT otherwise), or with a useful life shorter than 3 years, can be expensed directly in the year of purchase. Use 6500 Tools, fixtures, and equipment or 6551 IT equipment.',
   '25 % inngående mva (kode 1) for avgiftspliktig virksomhet.':
     '25% input VAT (code 1) for VAT-liable businesses.',
   'Skatteloven § 14-40 (beløpsgrense 30 000 kr fra inntektsåret 2024)':
@@ -702,16 +571,16 @@ const EXACT: Record<string, string> = {
 
   'Representasjon, kundemiddag og forretningslunsj':
     'Client entertainment (representasjon), client dinners, and business lunches',
-  'Utgifter til mat og drikke for kunder, leverandører og forretningsforbindelser (representasjon) er som hovedregel IKKE skattemessig fradragsberettiget og gir ALDRI fradrag for mva. Før på 7360 Representasjon, ikke fradragsberettiget. Kun beskjeden bevertning innenfor beløpsgrensen (uten brennevin, i forretningstiden eller i direkte tilknytning til forhandlinger) kan føres på 7350 med skattefradrag. Noter alltid navn på deltakere, bedrift og formål på bilaget.':
-    'Food and drink for clients, suppliers, and business contacts (representasjon) is generally NOT tax-deductible and NEVER qualifies for VAT deduction. Post to 7360 Client entertainment, non-deductible. Only modest hospitality within the statutory limit (no spirits, during business hours or directly tied to negotiations) may be posted to 7350 as tax-deductible. Always note attendee names, company, and purpose on the voucher.',
+  'Utgifter til mat og drikke for kunder, leverandører og forretningsforbindelser (representasjon) er som hovedregel IKKE skattemessig fradragsberettiget og gir ALDRI fradrag for mva (mval. § 8-3). Før på 7360 Representasjon, ikke fradragsberettiget. Kun beskjeden bevertning innenfor beløpsgrensen på 592 kr per person i 2026 og 608 kr per person i 2027 (FSFIN § 6-21-2, i forretningstiden eller i direkte tilknytning til forhandlinger, og helt uten brennevin; øl og vin i rimelig mengde kan inngå) gir skattefradrag på 7350. Grensen er absolutt: overstiges beløpsgrensen per person (592 kr i 2026 / 608 kr i 2027) eller serveres det brennevin, faller skattefradraget bort for hele beløpet. Noter alltid navn på deltakere, bedrift og formål på kvitteringen (bokføringsforskriften § 5-11).':
+    'Food and drink for clients, suppliers, and business contacts (representasjon) is generally NOT tax-deductible and NEVER qualifies for VAT deduction (VAT Act § 8-3). Post to 7360 Client entertainment, non-deductible. Only modest hospitality within the statutory limit of NOK 592 per person in 2026 and NOK 608 per person in 2027 (FSFIN § 6-21-2, during business hours or directly tied to negotiations, with no spirits; beer and wine in modest amounts may be included) is tax-deductible on 7350. The limit is strict: if the per-person limit (NOK 592 in 2026 / NOK 608 in 2027) is exceeded or spirits are served, the tax deduction is disallowed for the entire bill. Always note attendee names, company, and purpose on the receipt (Bookkeeping Regulations § 5-11).',
   'Ingen mva-fradrag (kode 0). Servering og representasjon er avskåret fra fradrag.':
     'No VAT deduction (code 0). Catering and client entertainment are excluded from VAT deduction.',
   'Skatteloven § 6-21, FSFIN § 6-21-2, bokføringsforskriften § 5-11, mval. § 8-3':
     'Tax Act (Skatteloven) § 6-21, FSFIN § 6-21-2, Bookkeeping Regulations § 5-11, VAT Act (mval.) § 8-3',
 
   'Overtidsmat til ansatte': 'Overtime meals for employees',
-  'Arbeidsgiver kan dekke overtidsmat skattefritt opptil 200 kr per dag når den ansatte har sammenhengende fravær fra hjemmet på minst 10 timer (arbeidstid + reisevei). Føres på 5910 Kantinekostnad og overtidsmat (eller 7790). Det er ikke mva-fradrag på mat og servering til ansatte.':
-    'Employers may cover overtime meals tax-free up to NOK 200 per day when the employee is continuously away from home for at least 10 hours (work + commute). Post to 5910 Canteen costs and overtime meals (or 7790). There is no VAT deduction on meals and catering for employees.',
+  'Arbeidsgiver kan dekke overtidsmat skattefritt opptil 200 kr per døgn (2026-sats) når den ansatte har sammenhengende fravær fra hjemmet på minst 10 timer (arbeidstid + reisevei). Føres på 5910 Kantinekostnad og overtidsmat (eller 7790). Det er ikke mva-fradrag på mat og servering til ansatte.':
+    'Employers may cover overtime meals tax-free up to NOK 200 per day (2026 rate) when the employee is continuously away from home for at least 10 hours (work + commute). Post to 5910 Canteen costs and overtime meals (or 7790). There is no VAT deduction on meals and catering for employees.',
   'Ingen mva-fradrag (kode 0). Servering og kost til ansatte gir ikke fradrag.':
     'No VAT deduction (code 0). Catering and meals for employees are not deductible for VAT.',
   'FSFIN § 5-15-5, mval. § 8-3 første ledd bokstav d':
@@ -728,8 +597,8 @@ const EXACT: Record<string, string> = {
 
   'Gaver til ansatte (jul, bursdag, jubileum)':
     'Gifts to employees (Christmas, birthdays, anniversaries)',
-  'Bedriften kan gi skattefrie gaver til ansatte opptil 5 000 kr per år i alminnelige gaver (må være naturalytelse eller gavekort som ikke kan veksles inn i kontanter). I tillegg finnes egne satser for jubileums- og anledningsgaver (for eksempel bryllup, rundt tall fra 50 år, 20 års tjenestetid). Før på 5900 Gaver til ansatte. Ingen mva-fradrag på gaver.':
-    'The company may give tax-free general gifts to employees up to NOK 5,000 per year (must be non-cash items or non-redeemable gift cards). Separate allowances also apply for milestone and occasion gifts (e.g. wedding, 50th+ milestone birthdays, 20 years of service). Post to 5900 Gifts to employees. No VAT deduction on gifts.',
+  'Bedriften kan gi skattefrie alminnelige gaver til ansatte opptil 5 000 kr per år (2026, må være naturalytelse eller gavekort som ikke kan veksles inn i kontanter). I tillegg gjelder egne skattefrie satser for anlednings- og oppmerksomhetsgaver opptil 4 000 kr (bryllup, 50-, 60-, 70-, 75- eller 80-årsdag, pensjonering eller slutt etter minst 10 år, og bedriftens 25-årsjubileum mfl.) og opptil 8 000 kr ved lang tjenestetid (20 år i bedriften, og deretter hvert 10. år). Før på 5900 Gaver til ansatte. Ingen mva-fradrag på gaver.':
+    'The company may give tax-free general gifts to employees up to NOK 5,000 per year (2026, must be non-cash items or non-redeemable gift cards). Separate tax-free limits apply for occasion and recognition gifts up to NOK 4,000 (wedding, 50th, 60th, 70th, 75th, or 80th birthday, retirement or leaving after at least 10 years, and the company 25th anniversary, etc.) and up to NOK 8,000 for long service (20 years with the company, and every 10 years thereafter). Post to 5900 Gifts to employees. No VAT deduction on gifts.',
   'Ingen mva-fradrag (kode 0). Gaver er avskåret fra mva-fradrag.':
     'No VAT deduction (code 0). Gifts are excluded from VAT deduction.',
   'FSFIN § 5-15-1, mval. § 8-3 første ledd bokstav f':
@@ -737,10 +606,10 @@ const EXACT: Record<string, string> = {
 
   'Gaver og reklameartikler til kunder og samarbeidspartnere':
     'Gifts and promotional items for clients and partners',
-  'Gaver til kunder er som hovedregel ikke fradragsberettiget (konto 7430, ingen mva-fradrag). Unntaket er enkle reklamegjenstander med firmalogo og bagatellmessig verdi (inntil 316 kr inkl. mva for skatt, og maks 100 kr inkl. mva for mva-fradrag på profilartikler). Slike reklameartikler føres på 7420 eller 7320.':
-    'Gifts to clients are generally non-deductible (account 7430, no VAT deduction). The exception is simple promotional items bearing the company logo of trivial value (up to NOK 316 incl. VAT for tax, and max NOK 100 incl. VAT for VAT deduction on branded items). Post such promotional items to 7420 or 7320.',
-  'Ingen mva-fradrag (kode 0) på gaver over 100 kr inkl. mva. Reklameartikler med verdi inntil 100 kr kan gi 25 % mva-fradrag (kode 1).':
-    'No VAT deduction (code 0) on gifts over NOK 100 incl. VAT. Promotional items up to NOK 100 may qualify for 25% input VAT (code 1).',
+  'Gaver til kunder er som hovedregel ikke fradragsberettiget (konto 7430, ingen mva-fradrag). Unntaket er enkle reklamegjenstander med firmalogo og bagatellmessig verdi (inntil 324 kr inkl. mva i 2026 og 333 kr inkl. mva i 2027 for skatt etter FSFIN § 6-21-5, og maks 100 kr inkl. mva for mva-fradrag på profilartikler etter mval. § 8-3). Slike reklameartikler føres på 7420 eller 7320.':
+    'Gifts to clients are generally non-deductible (account 7430, no VAT deduction). The exception is simple promotional items bearing the company logo of trivial value (up to NOK 324 incl. VAT in 2026 and NOK 333 incl. VAT in 2027 for tax under FSFIN § 6-21-5, and max NOK 100 incl. VAT for VAT deduction on branded items under VAT Act § 8-3). Post such promotional items to 7420 or 7320.',
+  'Ingen mva-fradrag (kode 0) på gaver over 100 kr inkl. mva. Reklameartikler med verdi inntil 100 kr inkl. mva kan gi 25 % mva-fradrag (kode 1).':
+    'No VAT deduction (code 0) on gifts over NOK 100 incl. VAT. Promotional items up to NOK 100 incl. VAT may qualify for 25% input VAT (code 1).',
   'Skatteloven § 6-21, FSFIN § 6-21-5, mval. § 8-3 bokstav f, FMVA § 1-3-6':
     'Tax Act (Skatteloven) § 6-21, FSFIN § 6-21-5, VAT Act (mval.) § 8-3(f), FMVA § 1-3-6',
 
@@ -850,10 +719,10 @@ const EXACT: Record<string, string> = {
     '25% input VAT (code 1), or 15% (code 11) for foodstuffs.',
 
   'Vareimport fra utlandet og innførselsmva': 'Importing goods from abroad and import VAT',
-  'Når en mva-registrert bedrift importerer varer fra utlandet, fakturerer leverandøren uten norsk mva. Selve varekjøpet føres på 4000 med kode 81 (25 % innførselsmva med fradragsrett) eller kode 83 (15 % matvarer) basert på tolldeklarasjonen. Har du betalt mva ved grensen på faktura fra speditør eller Tolletaten (ikke-registrert eller eldre ordning), brukes typen «Mva betalt ved innførsel» mot konto 2710 med kode 14 (eller 15).':
-    'When a VAT-registered company imports goods from abroad, the supplier invoices without Norwegian VAT. Post the goods purchase to 4000 with code 81 (25% deductible import VAT) or code 83 (15% foodstuffs) based on the customs declaration. If you paid VAT at the border via a freight forwarder or Norwegian Customs (unregistered or legacy scheme), use "VAT paid on import" against account 2710 with code 14 (or 15).',
-  'Innførsel med omvendt avgiftsplikt: kode 81 (25 %, fradragsrett) eller kode 83 (15 %, mat). Ren mva-faktura fra speditør/tollpass: kode 14 (25 %) eller 15 (15 %).':
-    'Reverse-charge import: code 81 (25%, deductible) or code 83 (15%, food). Pure VAT invoice from freight forwarder/customs: code 14 (25%) or 15 (15%).',
+  'Når en mva-registrert bedrift importerer varer fra utlandet (for eksempel fra Kina, EU, USA, AliExpress, Temu eller Amazon), fakturerer leverandøren uten norsk mva (VOEC-ordningen gjelder bare forbrukere, ikke næringsdrivende). Selve varekjøpet føres på 4000 med kode 81 (25 % innførselsmva med fradragsrett) eller kode 83 (15 % matvarer) basert på tolldeklarasjonen. Får du regning fra speditør (UPS, DHL, FedEx eller Posten) med både «Utlegg MVA» og mva-fritt «Utleggsgebyr» / omfortolling, føres det som et sammensatt bilag: mva-beløpet på 2710 med kode 14 (eller 15) og utleggsgebyret på 4000 (eller 6100) med kode 0.':
+    'When a VAT-registered company imports goods from abroad (for example from China, the EU, the US, AliExpress, Temu, or Amazon), the supplier invoices without Norwegian VAT (the VOEC scheme applies only to consumers, not businesses). Post the goods purchase to 4000 with code 81 (25% deductible import VAT) or code 83 (15% foodstuffs) based on the customs declaration. If you receive an invoice from a courier (UPS, DHL, FedEx, or Posten) with both "VAT outlay" and a VAT-free customs handling fee, record it as a composite voucher: the VAT amount on 2710 with code 14 (or 15) and the handling fee on 4000 (or 6100) with code 0.',
+  'Innførsel med omvendt avgiftsplikt: kode 81 (25 %, fradragsrett) eller kode 83 (15 %, mat). Ren mva-faktura fra speditør/tollpass: kode 14 (25 %) eller 15 (15 %), og kode 0 på mva-fritt utleggsgebyr.':
+    'Reverse-charge import: code 81 (25%, deductible) or code 83 (15%, food). Pure VAT invoice from freight forwarder/customs: code 14 (25%) or 15 (15%), and code 0 on the VAT-free handling fee.',
   'Merverdiavgiftsloven § 11-1 annet ledd og § 8-1':
     'VAT Act (Merverdiavgiftsloven) §§ 11-1(2) and 8-1',
 
@@ -877,23 +746,33 @@ const EXACT: Record<string, string> = {
 
   'Fastlønn, feriepenger, arbeidsgiveravgift og OTP':
     "Salaries, holiday pay, employer's NIC (AGA), and occupational pension (OTP)",
-  'Lønn til ansatte (inkludert deg selv hvis du er ansatt i eget AS) skal kjøres gjennom /lonn/ og innrapporteres i a-meldingen på /amelding/. Myntos posterer bruttolønn på 5000, feriepenger på 5020, arbeidsgiveravgift på 5400/5401 og OTP på 5940 automatisk. Fra 1. januar 2026 er skattetrekkskonto (1950) avviklet: forskuddstrekk på 2600 betales direkte til Skatteetaten senest første virkedag etter lønnsutbetaling.':
-    "Salaries to employees (including yourself if employed by your own AS) must be run through /lonn/ and reported in the A-melding on /amelding/. Myntos automatically posts gross salary to 5000, holiday pay to 5020, employer's NIC (AGA) to 5400/5401, and OTP to 5940. From 1 January 2026 the tax withholding bank account (1950) is abolished: withholding tax on 2600 is paid directly to Skatteetaten no later than the first business day after payday.",
+  'Lønn til ansatte (inkludert deg selv når du vil ta ut penger fra eget AS) skal kjøres gjennom /lonn/ og innrapporteres i a-meldingen på /amelding/. Myntos posterer bruttolønn på 5000, feriepenger på 5020, arbeidsgiveravgift på 5400/5401 og OTP på 5940 automatisk. Fra 1. januar 2026 er skattetrekkskonto (1950) avviklet: forskuddstrekk på 2600 betales direkte til Skatteetaten senest første virkedag etter lønnsutbetaling.':
+    "Salaries to employees (including yourself when drawing money from your own AS) must be run through /lonn/ and reported in the A-melding on /amelding/. Myntos automatically posts gross salary to 5000, holiday pay to 5020, employer's NIC (AGA) to 5400/5401, and OTP to 5940. From 1 January 2026 the tax withholding bank account (1950) is abolished: withholding tax on 2600 is paid directly to Skatteetaten no later than the first business day after payday.",
   'Ingen merverdiavgift (kode 0). Lønn og personalkostnader er utenfor mva-loven.':
     'No VAT (code 0). Payroll and personnel costs are outside the VAT Act.',
   'Skattebetalingsloven § 5-12 (2026-reformen), a-opplysningsloven, OTP-loven':
     'Tax Payment Act § 5-12 (2026 reform), A-melding Act, Mandatory Occupational Pension (OTP) Act',
 
-  'Utbytte til aksjonærer i AS': 'Dividends to shareholders in an AS',
-  'Utbytte i et AS er disponering av overskudd, ikke en kostnad i selskapet. Ved årsavslutning avsettes utbytte ved å debitere 8920 Avsatt utbytte og kreditere 2800 Avsatt utbytte (gjeld til aksjonærer). Når pengene utbetales etter vedtak på generalforsamling, debiteres 2800 og krediteres 1920 Bankinnskudd. Utbytte må registreres på /aksjonaer/ for riktig Aksjonærregisteroppgave (RF-1086).':
-    'Dividends in an AS are an allocation of profit, not a deductible expense. At year-end, accrue dividends by debiting 8920 Proposed dividends and crediting 2800 Dividends payable (liability to shareholders). Once paid after general meeting approval, debit 2800 and credit 1920 Bank deposits. Register dividends on /aksjonaer/ for an accurate Shareholder Register Statement (RF-1086).',
-  'Aksjeloven § 8-1 og § 8-2, skatteforvaltningsloven § 7-7 (RF-1086)':
-    'Limited Liability Companies Act (Aksjeloven) §§ 8-1 and 8-2, Tax Administration Act § 7-7 (RF-1086)',
+  'Sykepenger, arbeidsgiverperiode (16 dager) og refusjon fra NAV':
+    'Sick pay, employer period (16 days), and NAV reimbursement',
+  'Når en ansatt er sykmeldt, betaler arbeidsgiver sykepenger i arbeidsgiverperioden de første 16 kalenderdagene som vanlig lønn på konto 5000 (med arbeidsgiveravgift på 5400 og feriepenger på 5020). Fra og med dag 17 overtar NAV sykepengene etter at du sender inntektsmelding fra /fravaer/ (begrenset oppad til 6G). Forskutterer bedriften lønn utover dag 16, bokføres refusjonskravet mot NAV på debet 1579 Krav på refusjon fra NAV mot kredit 5800 Refusjon av sykepenger (samt tilhørende reduksjon av arbeidsgiveravgift på 5400). NAV dekker feriepenger av sykepenger kun for de første 48 sykepengedagene i opptjeningsåret. I et ENK har eier uten ansatte 16 dagers ventetid før eventuell utbetaling direkte fra NAV.':
+    "When an employee is on sick leave, the employer pays sick pay during the 16-calendar-day employer period as ordinary salary on account 5000 (with employer's NIC on 5400 and holiday pay on 5020). From day 17 onwards, NAV takes over sick pay after you submit an income report from /fravaer/ (capped at 6G). If the company advances salary beyond day 16, book the NAV reimbursement claim as debit 1579 Claims for NAV reimbursement and credit 5800 Sick pay reimbursement (plus the corresponding employer's NIC reduction on 5400). NAV covers holiday pay on sick pay only for the first 48 sick-leave days in the earning year. In an ENK without employees, the owner has a 16-day waiting period before any direct NAV payout.",
+  'Ingen merverdiavgift (kode 0). Lønn og NAV-refusjoner er utenfor mva-loven.':
+    'No VAT (code 0). Payroll and NAV reimbursements are outside the VAT Act.',
+  'Folketrygdloven § 8-19, § 8-22 og § 8-33, ferieloven § 10 nr. 4':
+    'National Insurance Act §§ 8-19, 8-22, and 8-33, Holiday Act § 10(4)',
+
+  'Utbytte og uttak av penger til aksjonærer i AS':
+    'Dividends and drawing money for shareholders in an AS',
+  'I et AS er selskapet en egen juridisk person, så du kan ikke gjøre vanlig privatuttak slik som i ENK. Lovlige måter å ta ut penger fra et AS på er vanlig lønn (5000 via /lonn/), vedtatt utbytte fra fri egenkapital, eller tilbakebetaling av dokumenterte utlegg (2910) og lån du tidligere har gitt selskapet (2255/2915). Utbytte er disponering av overskudd (ikke kostnad): ved årsavslutning debiteres 8920 og krediteres 2800 Avsatt utbytte, og ved utbetaling etter generalforsamlingsvedtak debiteres 2800 mot 1920 Bankinnskudd. Registrer utbytte på /aksjonaer/ for riktig RF-1086. Advarsel: lån eller uformelle uttak fra AS til personlig aksjonær (aksjonærlån) beskattes som hovedregel umiddelbart som utbytte etter skatteloven § 10-11 uten fradrag for selskapet.':
+    'In an AS, the company is a separate legal entity, so you cannot make ordinary private drawings as in an ENK. Lawful ways to take money out of an AS are ordinary salary (5000 via /lonn/), approved dividends from distributable equity, or repayment of documented outlays (2910) and loans you previously made to the company (2255/2915). Dividends are an allocation of profit (not an expense): at year-end debit 8920 and credit 2800 Proposed dividends, and on payment after general meeting approval debit 2800 against 1920 Bank deposits. Register dividends on /aksjonaer/ for accurate RF-1086 reporting. Warning: loans or informal withdrawals from an AS to a personal shareholder (shareholder loans) are generally taxed immediately as dividends under Tax Act § 10-11 with no deduction for the company.',
+  'Aksjeloven § 8-1 og § 8-2, skatteloven § 10-11, skatteforvaltningsloven § 7-7 (RF-1086)':
+    'Limited Liability Companies Act (Aksjeloven) §§ 8-1 and 8-2, Tax Act § 10-11, Tax Administration Act § 7-7 (RF-1086)',
 
   'Privatuttak og innskudd av egne penger (ENK)':
     'Private withdrawals and owner deposits (ENK)',
-  'I et enkeltpersonforetak (ENK) kan du ikke ansette deg selv eller ta ut lønn. Penger du overfører fra firmakonto til privat bruk føres som «Uttak til eier» på 2060 Privatkonto (ikke en kostnad). Setter du inn egne penger i foretaket, føres det som «Innskudd fra eier» på 2050 (ikke inntekt). Du skatter av overskuddet i foretaket uansett hvor mye du tar ut.':
-    "In a sole proprietorship (ENK) you cannot employ yourself or draw a salary. Transfers from the business account for private use are recorded as an owner withdrawal on 2060 Owner's private account (not an expense). Injecting your own funds is recorded as an owner deposit on 2050 (not income). You are taxed on the business profit regardless of how much you withdraw.",
+  'I et enkeltpersonforetak (ENK) kan du ikke ansette deg selv eller ta ut lønn. Penger du overfører fra firmakonto til privat forbruk føres som «Uttak til eier» på 2060 Privatkonto (ikke en kostnad). Setter du inn egne penger i foretaket, føres det som «Innskudd fra eier» på 2050 (ikke inntekt). Du skatter av overskuddet i foretaket uansett hvor mye du tar ut.':
+    "In a sole proprietorship (ENK) you cannot employ yourself or draw a salary. Transfers from the business account for private consumption are recorded as an owner withdrawal on 2060 Owner's private account (not an expense). Injecting your own funds is recorded as an owner deposit on 2050 (not income). You are taxed on the business profit regardless of how much you withdraw.",
   'Skatteloven § 12-10, regnskapsloven / NS 4102 klasse 2':
     'Tax Act (Skatteloven) § 12-10, Accounting Act / NS 4102 class 2',
 
@@ -942,12 +821,20 @@ const EXACT: Record<string, string> = {
   'Skatteloven § 6-19 og § 6-20, mval. § 3-13':
     'Tax Act (Skatteloven) §§ 6-19 and 6-20, VAT Act (mval.) § 3-13',
 
-  'Bøter, parkeringsgebyr og forsinkelsesgebyr til det offentlige':
-    'Fines, parking tickets, and public late-filing penalties',
-  'Bøter, fartsbøter, parkeringsgebyrer, tvangsmulkt og forsinkelsesgebyr til Skatteetaten eller Brønnøysund gir IKKE skattefradrag. Før på 7798 Annen kostnad, ikke fradragsberettiget (eller egen ikke-fradragsberettiget konto i 779x) slik at den er enkel å skille ut ved skattemeldingen.':
-    'Fines, speeding tickets, parking penalties, coercive fines (tvangsmulkt), and late fees paid to Skatteetaten or Brønnøysundregistrene are NOT tax-deductible. Post to 7798 Other expenses, non-deductible (or another dedicated non-deductible 779x account) so they are easily excluded on the tax return.',
+  'Bøter, parkeringsbot og fartsbot': 'Fines, parking tickets, and speeding tickets',
+  'Bøter, fartsbøter, parkeringsgebyrer og kontrollsanksjoner gir IKKE skattefradrag (det samme gjelder tvangsmulkt og forsinkelsesgebyr til det offentlige). Før på 7798 Annen kostnad, ikke fradragsberettiget slik at posten er enkel å skille ut ved skattemeldingen.':
+    'Fines, speeding tickets, parking charges, and penalty fares are NOT tax-deductible (the same applies to coercive fines and public late fees). Post to 7798 Other expenses, non-deductible so the amount is easy to exclude on the tax return.',
   'Skatteloven § 6-1 (ikke-fradragsberettigede sanksjoner)':
     'Tax Act (Skatteloven) § 6-1 (non-deductible penalties)',
+
+  'Tvangsmulkt, forsinkelsesgebyr og tilleggsskatt':
+    'Coercive fines, late-filing penalties, and additional tax',
+  'Tvangsmulkt fra Skatteetaten (ved for sen mva-melding, a-melding, aksjonærregisteroppgave eller skattemelding), forsinkelsesgebyr fra Brønnøysundregistrene (ved for sent årsregnskap) og tilleggsskatt gir IKKE skattefradrag (skatteloven § 6-1). Før beløpet på 7798 Annen kostnad, ikke fradragsberettiget med kode 0. Satsene beregnes i rettsgebyr (R), der 1 R er 1 380 kr i 2027 (1 345 kr i 2026): tvangsmulkt hos Skatteetaten er normalt 0,5 R per dag (0,1 R per ansatt per dag for a-melding), mens forsinkelsesgebyr for årsregnskap er 1 R per uke (uke 1-8), 2 R per uke (uke 9-18) og 3 R per uke (uke 19-26). Følg alle lovpålagte frister på /frister/ for å unngå gebyrer.':
+    'Coercive fines from Skatteetaten (for late VAT returns, A-melding, shareholder register statements, or tax returns), late-filing penalties from Brønnøysundregistrene (for late annual accounts), and additional tax are NOT tax-deductible (Tax Act § 6-1). Post to 7798 Other expenses, non-deductible with code 0. Rates are set in court fee units (R), where 1 R is NOK 1,380 in 2027 (NOK 1,345 in 2026): Skatteetaten coercive fines are normally 0.5 R per day (0.1 R per employee per day for A-melding), while late penalties for annual accounts are 1 R per week (weeks 1-8), 2 R per week (weeks 9-18), and 3 R per week (weeks 19-26). Track all statutory deadlines on /frister/ to avoid penalties.',
+  'Ingen merverdiavgift (kode 0). Offentlige sanksjoner er utenfor mva-loven.':
+    'No VAT (code 0). Public penalties are outside the VAT Act.',
+  'Skatteloven § 6-1, skatteforvaltningsloven § 14-1, regnskapsloven § 8-3, rettsgebyrloven § 1 (2027: 1 R = 1 380 kr; 2026: 1 345 kr)':
+    'Tax Act § 6-1, Tax Administration Act § 14-1, Accounting Act § 8-3, Court Fees Act § 1 (2027: 1 R = NOK 1,380; 2026: NOK 1,345)',
 
   'Salgsinntekt (varer og tjenester, med eller uten mva)':
     'Sales revenue (goods and services, with or without VAT)',
@@ -968,12 +855,30 @@ const EXACT: Record<string, string> = {
 
   'Purregebyr og forsinkelsesrente til kunde':
     'Payment reminder fee and late-payment interest charged to a customer',
-  'Purregebyr føres på 3900 Annen driftsinntekt og forsinkelsesrente på 8050 Renteinntekt. Begge deler er unntatt mva (erstatning/finans) og skal faktureres uten mva. Send purring og inkassovarsel direkte fra den forfalte fakturaen på /faktura/.':
-    'Reminder fees go to 3900 Other operating income and late-payment interest goes to 8050 Interest income. Both are VAT-exempt (compensation/finance) and must be billed without VAT. Send payment reminders and debt collection notices directly from the overdue invoice on /faktura/.',
+  'Purregebyr og B2B standardkompensasjon føres på 3900 Annen driftsinntekt og forsinkelsesrente på 8050 Renteinntekt, begge uten mva. Maksimalt purregebyr er 38 kr (1/20 av inkassosatsen på 750 kr fra 2026, tidligst 14 dager etter forfall med minst 14 dagers ny frist, maks to gebyrbelagte varsler). Ved salg til næringsdrivende (B2B) kan du i stedet kreve standardkompensasjon på 420 kr i 1. halvår 2027 (2026: 460 kr i 1. halvår og 430 kr i 2. halvår), som ikke kan kombineres med purregebyr på samme krav. Lovbestemt forsinkelsesrente er 12,50 % p.a. i 1. halvår 2027 (FOR-2026-12-17-2976; 2026: 12,00 % i 1. halvår og 12,25 % i 2. halvår). Send purring og inkassovarsel direkte fra den forfalte fakturaen på /faktura/.':
+    'Reminder fees and B2B standard compensation go to 3900 Other operating income and late-payment interest goes to 8050 Interest income, both without VAT. The maximum reminder fee is NOK 38 (1/20 of the NOK 750 debt collection rate from 2026, no earlier than 14 days after due date with at least 14 days new deadline, max two fee-bearing notices). On B2B sales you may instead claim standard compensation of NOK 420 in H1 2027 (2026: NOK 460 in H1 and NOK 430 in H2), which cannot be combined with a reminder fee on the same claim. Statutory late-payment interest is 12.50% p.a. in H1 2027 (FOR-2026-12-17-2976; 2026: 12.00% in H1 and 12.25% in H2). Send payment reminders and debt collection notices directly from the overdue invoice on /faktura/.',
   'Ingen merverdiavgift (kode 0). Purregebyr og forsinkelsesrente er unntatt mva.':
     'No VAT (code 0). Reminder fees and late-payment interest are exempt from VAT.',
-  'Inkassoforskriften § 1-2, forsinkelsesrenteloven, mval. § 3-6':
-    'Debt Collection Regulations § 1-2, Late Payment Interest Act, VAT Act (mval.) § 3-6',
+  'Inkassoforskriften § 1-2 og § 1-3, forsinkelsesrenteloven § 3 og § 3a, FOR-2026-12-17-2976, mval. § 3-6':
+    'Debt Collection Regulations §§ 1-2 and 1-3, Late Payment Interest Act §§ 3 and 3a, FOR-2026-12-17-2976, VAT Act (mval.) § 3-6',
+
+  'Sammensatt bilag (dele opp én betaling på flere linjer eller mva-satser)':
+    'Composite voucher (splitting one payment across multiple lines or VAT rates)',
+  'Når én betaling eller kvittering gjelder to eller flere kostnadstyper eller ulike mva-satser, fører du et sammensatt bilag på /kontantstrom/ («Legg til linje») slik at hver del får riktig konto og mva-kode. Typiske eksempler er faktura fra UPS, DHL eller FedEx der «Utlegg MVA» føres på 2710 med kode 14 (25 % innførselsmva) og mva-fritt «Utleggsgebyr» føres på 4000 (eller 6100) med kode 0, kvittering med både 15 % mat og 25 % utstyr, hotellregning (rom 12 % kode 13, frokost kode 0), lånetrekk (avdrag på 2220 og renter på 8150) eller gårdsavregninger fra Tine og Nortura med trekk og tillegg.':
+    'When one payment or receipt covers two or more expense types or different VAT rates, record a composite voucher on /kontantstrom/ ("Add line") so each part gets the right account and VAT code. Typical examples are invoices from UPS, DHL, or FedEx where "VAT outlay" goes to 2710 with code 14 (25% import VAT) and the VAT-free handling fee goes to 4000 (or 6100) with code 0, receipts with both 15% food and 25% equipment, hotel bills (room 12% code 13, breakfast code 0), loan instalments (principal on 2220 and interest on 8150), or farm settlements from Tine and Nortura with deductions and supplements.',
+  'Velg riktig mva-kode på hver linje (for eksempel kode 14 på 2710 for utlegg mva og kode 0 på 4000 for utleggsgebyr, eller kode 11 for 15 % og kode 1 for 25 %).':
+    'Choose the right VAT code on each line (for example code 14 on 2710 for import VAT outlay and code 0 on 4000 for handling fee, or code 11 for 15% and code 1 for 25%).',
+  'Bokføringsloven § 7, bokføringsforskriften § 5-1, mval. § 8-1':
+    'Bookkeeping Act § 7, Bookkeeping Regulations § 5-1, VAT Act (mval.) § 8-1',
+
+  'Rette feil eller reversere bokført bilag (kan ikke slettes)':
+    'Correcting mistakes or reversing a posted voucher (cannot be deleted)',
+  'Etter bokføringsloven kan et bokført bilag aldri slettes eller endres i ettertid, fordi hele revisjonssporet må bevares i fem år. Gjorde du en feil (feil beløp, dato, konto eller mva-kode), reverserer du bilaget med et motbilag som nuller det ut, og fører deretter et nytt, riktig bilag med kryssreferanse. På /kontantstrom/ velger du «Rett opp / reverser» på betalingen, på /leverandorfaktura/ og /manuelt-bilag/ klikker du «Reverser», og en utstedt salgsfaktura på /faktura/ må alltid rettes med kreditnota.':
+    'Under the Norwegian Bookkeeping Act, a posted voucher can never be deleted or altered after the fact because the full audit trail must be preserved for five years. If you made a mistake (wrong amount, date, account, or VAT code), reverse the voucher with a contra-entry that zeroes it out, then post a new corrected voucher with a cross-reference. On /kontantstrom/ choose "Correct / reverse" on the payment, on /leverandorfaktura/ and /manuelt-bilag/ click "Reverse", and an issued sales invoice on /faktura/ must always be corrected with a credit note.',
+  'Reverseringen bruker samme mva-kode med motsatt fortegn slik at mva-meldingen korrigeres automatisk.':
+    'The reversal uses the same VAT code with the opposite sign so the VAT return is adjusted automatically.',
+  'Bokføringsloven § 9 og § 13, bokføringsforskriften § 5-1 og § 5-2-8':
+    'Bookkeeping Act §§ 9 and 13, Bookkeeping Regulations §§ 5-1 and 5-2-8',
 
   'Mva-oppgjør (betale eller få tilbake mva fra Skatteetaten)':
     'VAT settlement (paying VAT to or receiving a refund from Skatteetaten)',
@@ -984,8 +889,8 @@ const EXACT: Record<string, string> = {
   'Bokføringsloven, NS 4102 konto 2740': 'Bookkeeping Act, NS 4102 account 2740',
 
   'Lån, nedbetaling (avdrag) og rentekostnader': 'Loans, principal repayments, and interest expense',
-  'Opptak av lån føres på 2220 Gjeld til kredittinstitusjoner (ikke inntekt). Når du betaler et terminbeløp, må det deles i to linjer: selve avdraget reduserer gjelden på 2220 (ikke kostnad), mens rentene føres på 8150 Rentekostnad (gir skattefradrag). Termingebyr føres på 7770 Bank- og kortgebyr.':
-    'Drawing down a loan is posted to 2220 Debt to financial institutions (not income). Each instalment must be split: the principal repayment reduces the liability on 2220 (not an expense), while interest is posted to 8150 Interest expense (tax-deductible). Instalment fees go to 7770 Bank and card fees.',
+  'Opptak av bank- eller utstyrslån føres på 2220 Gjeld til kredittinstitusjoner (eller 2240 Pantelån / 2290 Annen langsiktig gjeld / 2380 Kortsiktig gjeld), aldri på 2400 Leverandørgjeld og aldri som inntekt. I ENK føres private lån skutt inn i foretaket mot 2060 Privatkonto / 2050 Annen egenkapital. Ved terminbeløp deles betalingen i avdrag på 2220 (reduserer gjeld, ikke kostnad), renter på 8150 Rentekostnad (skattefradrag) og termingebyr på 7770 Bank- og kortgebyr. Bruk /laan/ eller /kontantstrom/.':
+    'Bank or equipment loan drawdowns are posted to 2220 Debt to financial institutions (or 2240 Mortgage loans / 2290 Other long-term debt / 2380 Short-term bank debt), never to 2400 Accounts payable and never as income. In an ENK, personal loans contributed into the business are posted against 2060 Owner drawings / 2050 Other equity. Each instalment is split into principal on 2220 (reduces debt, not an expense), interest on 8150 Interest expense (tax-deductible), and fees on 7770 Bank and card fees. Use /laan/ or /kontantstrom/.',
   'Ingen merverdiavgift (kode 0). Lån og renter er unntatt mva.':
     'No VAT (code 0). Loans and interest are exempt from VAT.',
   'Skatteloven § 6-40 (rentefradrag), mval. § 3-6':
@@ -1039,14 +944,14 @@ const EXACT: Record<string, string> = {
   'Inngående balanse (startverdier) ved oppstart med bankkontoer og egenkapital':
     'Opening balance (starting figures) with bank accounts and equity',
   'Startverdier (inngående balanse) ved oppstart i Myntos føres på /inngaende-balanse/, ikke som vanlig manuelt bilag. Før bankbeholdningen i debet på 1920 Bankinnskudd (brukskonto). Har foreningen eller bedriften også en sparekonto, opprett for eksempel 1921 Sparekonto på /kontoplan/, klikk «Merk som bankkonto», registrer begge kontonumrene på /organisasjon/#selskap og koble dem under /betalinger/ -> Kontoavstemming. Før motposten i kredit på egenkapital: 2050 Annen egenkapital for forening og stiftelse (2000 Aksjekapital / 2050 for AS, 2050 / 2060 for ENK), samt eventuell gjeld på riktige 2xxx-kontoer. Bruk aldri 1500 Kundefordringer eller 8xxx-kontoer som egenkapital.':
-    'Enter starting figures (opening balance) on /inngaende-balanse/, not as an ordinary manual voucher. Debit bank funds to 1920 Bank deposits (operating account). If the association or business also has a savings account, create e.g. 1921 Savings account on /kontoplan/, click «Mark as bank account», register both bank account numbers under /organisasjon/#selskap, and link them under /betalinger/ -> Account reconciliation. Credit equity on 2050 Other equity for associations and foundations (2000 Share capital / 2050 for AS, 2050 / 2060 for ENK), plus any liabilities on the relevant 2xxx accounts. Never use 1500 Accounts receivable or 8xxx accounts for equity.',
+    'Enter starting figures (opening balance) on /inngaende-balanse/, not as an ordinary manual voucher. Debit bank funds to 1920 Bank deposits (operating account). If the association or business also has a savings account, create e.g. 1921 Savings account on /kontoplan/, click "Mark as bank account", register both bank account numbers under /organisasjon/#selskap, and link them under /betalinger/ -> Account reconciliation. Credit equity on 2050 Other equity for associations and foundations (2000 Share capital / 2050 for AS, 2050 / 2060 for ENK), plus any liabilities on the relevant 2xxx accounts. Never use 1500 Accounts receivable or 8xxx accounts for equity.',
   'Ingen mva-kode på inngående balanse (ubetalt mva fra tidligere år føres på 2740, ikke 2700 eller 2710).':
     'No VAT code on opening balances (unsettled VAT from prior years goes on 2740, not 2700 or 2710).',
   'Bokføringsloven § 4, regnskapsloven § 6-2':
     'Bookkeeping Act § 4, Accounting Act § 6-2',
   'Merk en konto som bankkonto': 'Mark an account as a bank account',
   'Se bedriftens kontoer etter NS 4102, legg til nye kontoer (for eksempel 1921 Sparekonto), merk ekstra bankkontoer med «Merk som bankkonto», deaktiver ubrukte kontoer og velg riktig post i næringsspesifikasjonen for hvert år.':
-    "View the company's NS 4102 accounts, add new accounts (for example 1921 Savings account), mark additional bank accounts with «Mark as bank account», deactivate unused accounts, and choose the right tax-return mapping for each year.",
+    "View the company's NS 4102 accounts, add new accounts (for example 1921 Savings account), mark additional bank accounts with \"Mark as bank account\", deactivate unused accounts, and choose the right tax-return mapping for each year.",
   'Legg inn startverdier og startbalanse fra forrige regnskapsår eller forrige program (inkludert brukskonto, sparekonto og egenkapital), enten manuelt, fra saldobalanse eller fra en SAF-T-fil.':
     'Enter starting values and opening balances from the prior financial year or previous program (including operating account, savings account, and equity), manually, from a trial balance, or from a SAF-T file.',
 
@@ -1335,8 +1240,6 @@ const EXACT: Record<string, string> = {
   'Connect your bank with Open Banking (PSD2)': 'Connect your bank with Open Banking (PSD2)',
   'Download an imported bank statement': 'Download an imported bank statement',
   'Export an ISO 20022 pain.001 payment file': 'Export an ISO 20022 pain.001 payment file',
-  'Get a camt.053 file from the bank': 'Get a camt.053 file from the bank',
-  'Get a camt.053 or CSV file from the bank': 'Get a camt.053 or CSV file from the bank',
   'Handle an invoice payment in the bank': 'Handle an invoice payment in the bank',
   'Import a bank statement': 'Import a bank statement',
   'Import OCR Giro and camt.054 KID payments': 'Import OCR Giro and camt.054 KID payments',
@@ -1380,8 +1283,6 @@ const EXACT: Record<string, string> = {
   'Reverse a VAT adjustment': 'Reverse a VAT adjustment',
   'See what is owed for a VAT period': 'See what is owed for a VAT period',
   'Understand the VAT settlement voucher': 'Understand the VAT settlement voucher',
-  'Book a loan drawdown, instalments, and interest':
-    'Book a loan drawdown, instalments, and interest',
   'Book a loan drawdown, expansions, repayments, and interest':
     'Book a loan drawdown, expansions, repayments, and interest',
   'Book advance tax (forskuddsskatt) and final tax settlement (skatteoppgjør)':
@@ -1586,13 +1487,10 @@ const EXACT: Record<string, string> = {
 };
 
 const PATTERNS: readonly PatternRule[] = [
+  ...GLOSSARY_SHARED_PATTERNS,
   {
     pattern: /^Kopier kontonummer (\d+)$/,
     replace: 'Copy account number $1',
-  },
-  {
-    pattern: /^(\d+) kontoer$/,
-    replace: '$1 accounts',
   },
   {
     pattern: /^Vis alle (\d+) situasjoner$/,
@@ -1625,20 +1523,26 @@ const PATTERNS: readonly PatternRule[] = [
       'AI is turned off for $1. The search box still searches Account Help and all help articles.',
   },
   {
-    pattern: /^Åpne (\/.*)$/,
-    replace: 'Open $1',
-  },
-  {
     pattern: /^(.+?) \((\d+)\)$/,
     replace: (match, label, count) => {
-      const translated = HELP_TOPIC_LABELS[label];
+      const translated = Object.hasOwn(HELP_TOPIC_LABELS, label)
+        ? HELP_TOPIC_LABELS[label]
+        : Object.hasOwn(EN_COMMON.exact, label)
+          ? EN_COMMON.exact[label]
+          : undefined;
       return translated ? `${translated} (${count})` : match;
     },
   },
   {
     pattern: /^(\d{4}) (.+)$/,
     replace: (match, accountNumber, description) => {
-      const translated = ACCOUNT_DESCRIPTIONS[description];
+      const translated = Object.hasOwn(ACCOUNT_DESCRIPTIONS, description)
+        ? ACCOUNT_DESCRIPTIONS[description]
+        : Object.hasOwn(ACCOUNT_DESCRIPTIONS_EN, description)
+          ? ACCOUNT_DESCRIPTIONS_EN[description]
+          : Object.hasOwn(EN_COMMON.exact, description)
+            ? EN_COMMON.exact[description]
+            : undefined;
       return translated ? `${accountNumber} ${translated}` : match;
     },
   },

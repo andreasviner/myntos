@@ -76,7 +76,7 @@ const defaultRows = estimateAnnualCosts({ form: 'as', employees: 0, bank: 'fil' 
           <th scope="col">Hva som er med og eventuelle forbehold</th>
         </tr>
       </thead>
-      <tbody id="estimator-tbody">
+      <tbody id="estimator-tbody" aria-live="polite">
         {
           defaultRows.map((row) => (
             <tr class:list={[row.highlight && 'est-row-highlight', !row.fullFit && 'est-row-gap']}>

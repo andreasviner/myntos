@@ -10,6 +10,8 @@ import {
   formatIban,
   formatPriceInput,
   isoDate,
+  isoDateDotted,
+  isoToUtcDayMs,
   kontonummer,
   kroner,
   orgnummer,
@@ -47,13 +49,21 @@ describe('format helpers', () => {
       expect(isoDate('not-a-date')).toBe('not-a-date');
       expect(isoDate('2026-03-xx')).toBe('2026-03-xx');
       expect(isoDate('14.03.2026')).toBe('14.03.2026');
+      expect(isoDate('2026-03-14foo')).toBe('2026-03-14foo');
     });
   });
 
   describe('other formatters', () => {
     it('formats kroner, kontonummer, orgnummer and fileSize', () => {
       expect(kroner('1234.50')).toContain('234,50');
+      expect(kroner('-0.00')).toBe(kroner('0.00'));
       expect(kroner('invalid')).toBe('invalid kr');
+      expect(isoDateDotted('2026-03-14')).toBe('14.03.2026');
+      expect(isoDateDotted('2026-03-14T12:34:56Z')).toBe('14.03.2026');
+      expect(isoDateDotted('2026-02-30')).toBe('2026-02-30');
+      expect(isoDateDotted('2026-03-14foo')).toBe('2026-03-14foo');
+      expect(isoDateDotted('not-a-date')).toBe('not-a-date');
+      expect(isoToUtcDayMs('2026-03-14T12:34:56Z')).toBe(isoToUtcDayMs('2026-03-14'));
       expect(kontonummer('15062033158')).toBe('1506.20.33158');
       expect(kontonummer('DE89370400440532013000')).toBe('DE89 3704 0044 0532 0130 00');
       expect(kontonummer('1234')).toBe('1234');
@@ -83,6 +93,7 @@ describe('format helpers', () => {
       };
       try {
         expect(kroner('1234.50')).toContain('1,234.50');
+        expect(kroner('-0.00')).toBe(kroner('0.00'));
         expect(kroner('invalid')).toBe('NOK invalid');
         const date = isoDate('2026-05-14');
         expect(date).toContain('14');

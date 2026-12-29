@@ -93,4 +93,15 @@ describe('bankpriser sorting, filtering, and summary stats', () => {
     expect(stats.ocrPerKidMax).toBe(2.75);
     expect(stats.withoutKidBanks.map((b) => b.id)).toEqual(['lunar']);
   });
+
+  it('handles empty bank arrays safely without Infinity or NaN', () => {
+    const empty = computeBankSummary([]);
+    expect(empty.totalCount).toBe(0);
+    expect(empty.apiMin).toBe(0);
+    expect(empty.apiMax).toBe(0);
+    expect(empty.apiRatioNb).toBe('0');
+    expect(empty.ocrMonthlyMin).toBe(0);
+    expect(empty.ocrSetupMax).toBe(0);
+    expect(empty.withoutKidBanks).toEqual([]);
+  });
 });

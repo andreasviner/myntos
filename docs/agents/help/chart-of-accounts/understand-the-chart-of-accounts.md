@@ -29,7 +29,7 @@ post is written into the SAF-T file.
 
 ## Before they start
 
-- Any role can look. Only «Administrator» and «Eier» can change it:
+- Any role with access to the books can look. Only «Regnskapsfører», «Administrator», and «Eier» (`ledger:chart`) can change it:
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 
 ## Steps
@@ -57,7 +57,7 @@ post is written into the SAF-T file.
      or «Brukes av Myntos» (Myntos posts to it itself, such as the bank
      account 1920 and the VAT accounts, so it can never be switched off or
      deleted).
-4. An «Administrator» or «Eier» also sees the box «Legg til konto» and, on
+4. A «Regnskapsfører», «Administrator», or «Eier» also sees the box «Legg til konto» and, on
    each row, the buttons «Endre navn», «Endre post», «Deaktiver» or «Aktiver»,
    «Merk som bankkonto» or «Ikke bankkonto» (accounts in class 1 and 2), and
    «Slett».
@@ -69,7 +69,7 @@ post is written into the SAF-T file.
 | «selskapet har ikke noe regnskapsår 2027 i Myntos» | That year has not started in the books yet | Press «‹» to go back to a year the company has |
 | «Regnskapsåret er avsluttet. Næringsspesifikasjonen for det er levert med disse postene, så de endres ikke her. …» | The year is closed | Its posts are frozen: [Change an account's post](https://myntos.no/llms/help/chart-of-accounts/change-an-accounts-post.md) |
 | «Skatteetaten har ikke publisert postene for … ennå. Valgene under er fra listen for …» | The tax authority has not published that year's list of posts yet | Nothing to do; Myntos uses the latest published list |
-| No buttons, no «Legg til konto» | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| No buttons, no «Legg til konto» | Their role is «Medlem», «Leser», or «Revisor» | Ask a «Regnskapsfører», «Administrator», or «Eier» |
 
 ## Good to know
 

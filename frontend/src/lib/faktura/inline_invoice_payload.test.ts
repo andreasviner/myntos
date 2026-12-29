@@ -339,6 +339,59 @@ describe('buildFakturaPayloadFromDraft', () => {
     expect(switchedToPercent.document_discount_amount).toBe('0');
     expect(switchedToPercent.lines?.[0]?.income_account_number).toBe('3120');
   });
+
+  it('disables automatic KID for foreign saved customers even when currency is NOK', () => {
+    const foreignParty: Party = {
+      id: 77,
+      party_type: 'kunde',
+      party_id: 'K-77',
+      name: 'Svensk Kund AB',
+      orgnr: null,
+      address_line: 'Kungsgatan 1',
+      postal_code: '11143',
+      city: 'Stockholm',
+      country: 'SE',
+      invoice_language: 'en',
+      balance_account_id: 1,
+    };
+    const payload = buildFakturaPayloadFromDraft(
+      { ...BASE_DRAFT, party_id: 77, currency_code: 'NOK' },
+      { company: BASE_COMPANY, catalogue: BASE_CATALOGUE, parties: [foreignParty], today: '2026-12-21' },
+    );
+    expect(payload.payment_reference_auto).toBe(false);
+  });
+
+  it('maps tax_code 6 on unregistered businesses to tax_code 0 + account 3200, and keeps private sellers on 0', () => {
+    const exemptDraft: FakturaDraft = {
+      ...BASE_DRAFT,
+      lines: [
+        {
+          description: 'Undervisning',
+          quantity: '1',
+          unit_code: 'HUR',
+          unit_price: '800.00',
+          tax_code: '6',
+        },
+      ],
+    };
+    const unregBusinessPayload = buildFakturaPayloadFromDraft(exemptDraft, {
+      company: { ...BASE_COMPANY, vat_registered: false, orgnr: '938386730' },
+      catalogue: BASE_CATALOGUE,
+      parties: [],
+      today: '2026-12-21',
+    });
+    expect(unregBusinessPayload.lines?.[0]?.tax_code).toBe('0');
+    expect(unregBusinessPayload.lines?.[0]?.income_account_number).toBe('3200');
+
+    const unregPrivatePayload = buildFakturaPayloadFromDraft(exemptDraft, {
+      company: { ...BASE_COMPANY, vat_registered: false, orgnr: null },
+      catalogue: BASE_CATALOGUE,
+      parties: [],
+      today: '2026-12-21',
+    });
+    expect(unregPrivatePayload.lines?.[0]?.tax_code).toBe('0');
+    expect(unregPrivatePayload.lines?.[0]?.income_account_number).toBeUndefined();
+  });
 });
 
 describe('extractBuyerSuggestionFromAction', () => {

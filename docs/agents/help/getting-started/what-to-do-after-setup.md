@@ -36,10 +36,13 @@ On the «Ferdig» step («Regnskapet for … er satt opp»):
 2. **Invite colleagues or an accountant (optional, for real businesses).**
    Expand «Inviter kollega eller regnskapsfører (valgfritt)», fill in
    «E-postadresse», pick a «Rolle» and press «Send invitasjon». The roles are:
+   - «Tilbud og ordre: kan lage og sende tilbud og ordrebekreftelser, kunder og produkter (intet innsyn i regnskap eller faktura)»
+   - «Salg og faktura: kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud, kunder og produkter (intet innsyn i regnskapet)»
    - «Revisor: kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese
      hendelsesloggen, men ikke endre noe»
    - «Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke endre noe»
    - «Medlem: kan føre bilag og lage fakturaer» (preselected)
+   - «Regnskapsfører: full regnskapstilgang inkl. kontoplan og årsavslutning (kan ikke styre selskap eller medlemmer)»
    - «Administrator: kan også styre selskaper og medlemmer»
    - «Eier: kan alt, også abonnementet»
 
@@ -81,9 +84,10 @@ Then, in roughly this order:
 - **An AI as a helper.** To let an AI agent work in the books, the person
   makes it a key of its own. Never give an AI the password:
   [Invite an AI](https://myntos.no/llms/help/ai/invite-an-ai.md).
-- **History stays where it is.** Entries from before the first financial year
-  in Myntos are not posted again; they stay in the old program's SAF-T file
-  and archive:
+- **Earlier financial years.** Entries from earlier years can either be brought
+  into Myntos automatically by uploading their SAF-T files on «Hent regnskapet
+  fra et annet program» (`https://myntos.no/tidligere-program/`), or kept in
+  the previous program's exported SAF-T files and archive:
   [Move your books to Myntos](https://myntos.no/llms/help/getting-started/move-your-books-to-myntos.md).
 
 ## Related

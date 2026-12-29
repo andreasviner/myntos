@@ -6,8 +6,12 @@ html[data-app-view='1'] .skip-link,
 html[data-app-view='1'] .site-header,
 html[data-app-view='1'] .site-footer,
 html[data-app-view='1'] .kronel-banner,
+html[data-app-view='1'] .testforetak-banner,
+html[data-app-view='1'] .selskap-byttet,
 html[data-app-view='1'] .feedback-fab,
-html[data-app-view='1'] #feedback-dialog,
+html[data-app-view='1'] #tilbakemelding-dialog,
+html[data-app-view='1'] .feedback-dialog,
+html[data-app-view='1'] .quicknav-dialog,
 html[data-app-view='1'] .hjelp-skuff,
 html[data-app-view='1'] .tilkobling-feil {
   display: none !important;

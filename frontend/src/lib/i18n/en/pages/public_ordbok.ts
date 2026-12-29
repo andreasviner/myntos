@@ -19,8 +19,6 @@ const EXACT: Record<string, string> = {
   'Norsk regnskapsordbok': 'Norwegian accounting glossary',
   'Korte forklaringer og konkrete bokføringseksempler på de viktigste begrepene i norsk regnskap, mva, lønn og årsoppgjør. Trenger du også hjelp med å finne riktig konto i NS 4102, finner du søket under':
     'Clear explanations and practical bookkeeping examples for the key concepts in Norwegian accounting, VAT, payroll, and year-end. If you also need help finding the right NS 4102 account, use the lookup in',
-  Kontohjelp: 'Account Help',
-  'Hopp til tema': 'Jump to topic',
   'Grunnbegreper og bokføring': 'Core concepts and bookkeeping',
   'Debet, kredit, bilag, balanse, resultatregnskap, kontoplan og avskrivning.':
     'Debit, credit, vouchers, balance sheet, income statement, chart of accounts, and depreciation.',
@@ -44,34 +42,38 @@ const EXACT: Record<string, string> = {
   'Myntos er et gratis norsk regnskapsprogram (0 kr for alltid) for AS og ENK, bygget rundt norske bokføringsregler, NS 4102 og direkte innlevering til Altinn og Skatteetaten.':
     'Myntos is a free Norwegian accounting program (NOK 0 forever) for AS and ENK, built around Norwegian bookkeeping law, NS 4102, and direct filing to Altinn and Skatteetaten.',
   'Se funksjonen i Myntos': 'See the feature in Myntos',
-  'Søk i Kontohjelp': 'Search Account Help',
   'Relaterte regnskapsbegreper': 'Related accounting terms',
   'Alle begreper i ordboken →': 'All glossary terms →',
   'Prøv Myntos gratis': 'Try Myntos for free',
-  '0 kr for alltid for både AS og ENK, uten kort og uten bindingstid.':
-    'NOK 0 forever for both AS and ENK, no card and no lock-in.',
 
 };
+
+function lookupGlossaryTitle(term: string): string | undefined {
+  return Object.hasOwn(GLOSSARY_TERM_TITLES_EN, term) ? GLOSSARY_TERM_TITLES_EN[term] : undefined;
+}
 
 const PATTERNS: readonly PatternRule[] = [
   ...(ordbokUtdypning.patterns ?? []),
   {
     pattern: /^(.+): enkelt forklart med eksempel \| Myntos$/,
     replace: (_m, term: string) =>
-      `${GLOSSARY_TERM_TITLES_EN[term] ?? term}: explained with example | Myntos`,
+      `${lookupGlossaryTitle(term) ?? term}: explained with example | Myntos`,
   },
   {
     pattern: /^(.+): forklaring og eksempel \| Myntos$/,
     replace: (_m, term: string) =>
-      `${GLOSSARY_TERM_TITLES_EN[term] ?? term}: guide & example | Myntos`,
+      `${lookupGlossaryTitle(term) ?? term}: guide & example | Myntos`,
   },
   {
     pattern: /^(.+) – (?:regnskaps)?ordbok \| Myntos$/,
-    replace: (_m, term: string) => `${GLOSSARY_TERM_TITLES_EN[term] ?? term} – glossary | Myntos`,
+    replace: (_m, term: string) => `${lookupGlossaryTitle(term) ?? term} – glossary | Myntos`,
   },
   {
     pattern: /^(.+) \| Myntos$/,
-    replace: (_m, term: string) => `${GLOSSARY_TERM_TITLES_EN[term] ?? term} | Myntos`,
+    replace: (full, term: string) => {
+      const hit = lookupGlossaryTitle(term);
+      return hit ? `${hit} | Myntos` : full;
+    },
   },
 ];
 

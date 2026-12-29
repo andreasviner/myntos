@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc, utc_now
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 CLIENT_LOGGER_PREFIX = "myntos.frontend."
 #: Maximum distinct open browser error rows in ``server_error`` (SEC-29).
 MAX_OPEN_CLIENT_ERRORS = 50
+_MAX_PG_INT32 = 2_147_483_647
 
 
 class ServerErrorStatus(enum.StrEnum):
@@ -52,9 +54,14 @@ async def store(db: AsyncSession, occurrences: Iterable[Occurrence]) -> list[Ser
     """
     news: list[ServerError] = []
     open_client_errors: int | None = None
-    for seen in occurrences:
+    # Deterministic lock order across concurrent workers prevents deadlocks when
+    # two processes flush overlapping fingerprints in the same window.
+    for seen in sorted(occurrences, key=lambda item: item.fingerprint):
         row = await db.scalar(
-            select(ServerError).where(ServerError.fingerprint == seen.fingerprint)
+            select(ServerError)
+            .where(ServerError.fingerprint == seen.fingerprint)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if row is None:
             if seen.logger.startswith(CLIENT_LOGGER_PREFIX):
@@ -73,6 +80,8 @@ async def store(db: AsyncSession, occurrences: Iterable[Occurrence]) -> list[Ser
                 if open_client_errors >= MAX_OPEN_CLIENT_ERRORS:
                     continue
                 open_client_errors += 1
+            seen_first = as_utc(seen.first_seen_at)
+            seen_last = as_utc(seen.last_seen_at)
             row = ServerError(
                 fingerprint=seen.fingerprint,
                 logger=seen.logger,
@@ -81,18 +90,31 @@ async def store(db: AsyncSession, occurrences: Iterable[Occurrence]) -> list[Ser
                 exception=seen.exception,
                 causes=seen.causes,
                 frames=seen.frames,
-                count=seen.count,
-                first_seen_at=seen.first_seen_at,
-                last_seen_at=seen.last_seen_at,
+                count=min(max(seen.count, 1), _MAX_PG_INT32),
+                first_seen_at=seen_first,
+                last_seen_at=seen_last,
             )
-            db.add(row)
-            news.append(row)
-            continue
-        row.count += seen.count
-        if seen.last_seen_at >= as_utc(row.last_seen_at):
-            row.last_seen_at = seen.last_seen_at
+            try:
+                async with db.begin_nested():
+                    db.add(row)
+                    await db.flush()
+                news.append(row)
+                continue
+            except IntegrityError:
+                row = await db.scalar(
+                    select(ServerError)
+                    .where(ServerError.fingerprint == seen.fingerprint)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if row is None:
+                    raise
+        row.count = min(row.count + max(seen.count, 0), _MAX_PG_INT32)
+        seen_last = as_utc(seen.last_seen_at)
+        if seen_last >= as_utc(row.last_seen_at):
+            row.last_seen_at = seen_last
             row.frames = seen.frames
-        if row.resolved_at is not None and seen.last_seen_at > as_utc(row.resolved_at):
+        if row.resolved_at is not None and seen_last > as_utc(row.resolved_at):
             row.resolved_at = None
             news.append(row)
     await db.flush()
@@ -120,10 +142,15 @@ async def open_count(db: AsyncSession) -> int:
     )
 
 
-async def get(db: AsyncSession, number: int) -> ServerError:
+async def get(db: AsyncSession, number: int, *, for_update: bool = False) -> ServerError:
+    if number < 1 or number > _MAX_PG_INT32:
+        raise ServerErrorNotFoundError(f"Ingen feil har nummer {number}.")
     # A select rather than db.get, as in feedback.service.get: not
     # company-scoped either way, and only the operator names a row by number.
-    row = await db.scalar(select(ServerError).where(ServerError.id == number))
+    stmt = select(ServerError).where(ServerError.id == number)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise ServerErrorNotFoundError(f"Ingen feil har nummer {number}.")
     return row
@@ -132,7 +159,7 @@ async def get(db: AsyncSession, number: int) -> ServerError:
 def set_status(row: ServerError, status: ServerErrorStatus, *, now: datetime | None = None) -> None:
     if status is ServerErrorStatus.RESOLVED:
         if row.resolved_at is None:
-            row.resolved_at = now or utc_now()
+            row.resolved_at = as_utc(now) if now is not None else utc_now()
     else:
         row.resolved_at = None
 
@@ -144,6 +171,6 @@ async def purge(db: AsyncSession, *, retention_days: int, now: datetime | None =
     journal has gone further back than anybody will look. The count is
     returned for the log line.
     """
-    cutoff = (now or utc_now()) - timedelta(days=retention_days)
+    cutoff = (as_utc(now) if now is not None else utc_now()) - timedelta(days=retention_days)
     result = await db.execute(delete(ServerError).where(ServerError.last_seen_at < cutoff))
     return int(getattr(result, "rowcount", 0) or 0)

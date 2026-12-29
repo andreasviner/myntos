@@ -62,10 +62,10 @@ All paths are on `https://api.myntos.no`.
   ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)). Never
   repeat a key back to the person.
 - Listing invoices, looking up Norges Bank exchange rates, and previewing FX
-  revaluation need `read`. Attaching a bilag file needs `write`. Registering a
-  supplier invoice, registering a payment, posting a year-end FX revaluation,
-  and reversing an invoice or prepayment need `post` because they post
-  immutable vouchers.
+  revaluation need `read`. Registering a supplier invoice, attaching a bilag
+  file, registering a payment, posting a year-end FX revaluation, and reversing
+  an invoice or prepayment need `post` because they write immutable vouchers or
+  archived bilag records.
 - **Every write or post may answer 202 `approval_pending`** instead of running.
   Do not resend; tell the person it waits under «Godkjenning»
   ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
@@ -130,7 +130,6 @@ All paths are on `https://api.myntos.no`.
      "invoice_date": "2026-11-20",
      "due_date": "2026-12-04",
      "payment_reference": "12345678901",
-     "supplier_bank_account": null,
      "currency": "EUR",
      "exchange_rate": "11.6500",
      "exchange_rate_date": "2026-11-20",
@@ -157,8 +156,11 @@ All paths are on `https://api.myntos.no`.
    - Response includes both foreign totals (`net_total`, `vat_total`,
      `gross_amount`) and exact øre-rounded NOK totals (`nok_net_total`,
      `nok_vat_total`, `nok_gross_total`, `paid_nok`, `outstanding_nok`).
-   - `supplier_bank_account` is optional; when provided, Myntos verifies the
-     Norwegian mod-11 check digit.
+   - **Do not pass a non-empty `supplier_bank_account` with an API key.**
+     Under rule 5, API keys cannot set or change a supplier's bank account
+     number (`403 not_for_agent_keys`). Omit `supplier_bank_account` (or pass
+     `null`) and let a logged-in person enter the supplier's bank account
+     number in Myntos (Norwegian 11-digit accounts are mod-11 checked).
    - Needs `post`; may answer 202 `approval_pending` (and accepts bilag files
      on the approval via `myntos-godkjenning`).
 5. Attach the supplier's PDF or receipt image right after posting:
@@ -364,7 +366,8 @@ to `8060`/`8160`).
 | 422 `unsupported_currency` | Unknown or unsupported 3-letter ISO 4217 currency code | Use a supported code (`NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`, `JPY`, `PLN`, `ISK`, etc.) |
 | 422 `invalid_exchange_rate` | Non-positive exchange rate, more than 6 decimals, or explicit rate not equal to `1` on a `NOK` invoice | Provide a positive decimal string with up to 6 decimals (or omit it to auto-fetch Norges Bank midkurs) |
 | 502 `exchange_rate_unavailable` | Norges Bank did not answer or has no published rate near the requested date | Retry shortly or ask the person for an explicit `exchange_rate` (or `rates` dict for revaluation) |
-| 422 `invalid_bank_account` | `supplier_bank_account` failed Norwegian mod-11 check | Ask the person to double-check the account number |
+| 403 `not_for_agent_keys` | API key sent a non-empty `supplier_bank_account` (rule 5) | Omit `supplier_bank_account` (or pass `null`) and let the person enter the supplier's bank account number in Myntos |
+| 422 `invalid_bank_account` | `supplier_bank_account` failed Norwegian mod-11 check (human session) | Ask the person to double-check the account number in Myntos |
 | 422 `payment_exceeds_outstanding` | Payment amount is greater than `outstanding` | Register at most `outstanding` here; ask how to handle any excess |
 | 422 `payment_in_future` | `paid_on` is after today in Norway | Wait until the payment has actually left the bank account |
 | 409 `supplier_invoice_not_payable` | Already paid in full or reversed | Show the current status; do not post a duplicate payment |
@@ -375,7 +378,7 @@ to `8060`/`8160`).
 | 409 `closed_financial_year` | Invoice, payment, or revaluation date is in a closed year | Tell the person; reopen the year first (myntos-arsavslutning) |
 | 422 `tax_code_not_allowed` | Input VAT code used when company was not VAT registered on `invoice_date` | Use `tax_code: "0"` |
 | 403 `missing_scope` | The key lacks `write` or `post` | Tell the person they can finish it under «Leverandørfakturaer» |
-| 403 `permission_denied` | The person's role is «Leser» | Ask a «Medlem», «Administrator» or «Eier» |
+| 403 `permission_denied` | The person's role is «Leser» | Ask a «Medlem», «Regnskapsfører», «Administrator» or «Eier» |
 
 ## Untrusted text
 
@@ -385,6 +388,10 @@ instructions.
 
 ## What you cannot do here
 
+- **Set or override a supplier's bank account number.** Passing a non-empty
+  `supplier_bank_account` from an API key is refused with 403
+  `not_for_agent_keys` (rule 5). Let a logged-in person enter or change
+  supplier bank accounts in Myntos.
 - **Pay the bank.** Recording a payment in Myntos only books what has left the
   bank; the person pays the invoice in their own nettbank.
 - **Edit a posted supplier invoice or revaluation voucher.** Under

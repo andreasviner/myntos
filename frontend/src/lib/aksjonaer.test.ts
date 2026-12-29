@@ -1,14 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   RF1086_RESOURCE,
+  addMoneyOre,
   allocateProportionalMoney,
   allocateSharesEvenly,
   computeExactLineAmount,
   confirmSentence,
+  equalMoneyStrings,
   establishedYearFrom,
   eventTypeLabel,
   filingStatusLabel,
+  formatOreDecimal,
+  formatOwnershipPercent,
   formatParValue,
   initialSelectedSystemUserResources,
   isSupportedOrgForm,
@@ -30,6 +34,14 @@ import {
   unmatchedBookedDividends,
   unmatchedRoleCandidates,
 } from './aksjonaer';
+import {
+  createBlobDownloadManager,
+  scrubAllAksjonaerPii,
+  scrubEventFormPii,
+  scrubEventLinesPii,
+  scrubHolderFormPii,
+} from './aksjonaer_page/pii_hygiene';
+import { rf1086SubmitOutcome } from './aksjonaer_page/render_submission';
 import type { RegisterPrefill, SystemUserStatus } from './api';
 
 describe('shareholderIdentifier', () => {
@@ -719,5 +731,250 @@ describe('register prefill helpers', () => {
         [],
       ),
     ).toBe(0);
+  });
+});
+
+describe('aksjonaer exact Decimal math, filing outcomes, and PII hygiene', () => {
+  it('formats par values without float conversion, normalizing -0 and rejecting Infinity', () => {
+    expect(formatParValue('-0.00')).toBe('0,00 kr');
+    expect(formatParValue('-0')).toBe('0,00 kr');
+    expect(formatParValue('Infinity')).toBe('Infinity kr');
+    expect(formatParValue('1000000.123456')).toBe('1\u00a0000\u00a0000,123456 kr');
+    expect(computeExactLineAmount(0.5, '10.00')).toBe('');
+    expect(computeExactLineAmount(1.5, '10.00')).toBe('');
+  });
+
+  it('computes exact BigInt ownership percentages and multi-class dividend sums without float drift', () => {
+    expect(formatOwnershipPercent(1, 3)).toBe('33,33');
+    expect(formatOwnershipPercent(2, 3)).toBe('66,67');
+    expect(formatOwnershipPercent(0, 100)).toBe('0,00');
+    expect(formatOwnershipPercent(10, 0)).toBe('0,00');
+
+    // Classic IEEE-754 float trap: 0.10 + 0.20 must sum to exact 0.30.
+    let sum = 0n;
+    sum = addMoneyOre(sum, '0.10');
+    sum = addMoneyOre(sum, '0.20');
+    expect(formatOreDecimal(sum)).toBe('0.30');
+
+    expect(equalMoneyStrings('30000', '30000.00')).toBe(true);
+    expect(equalMoneyStrings('30000.01', '30000.00')).toBe(false);
+
+    // Canonical API decimals with 3 fractional digits (e.g. "1.500") must NOT be
+    // multiplied by 1000 as Norwegian thousands dots.
+    expect(equalMoneyStrings('1.500', '1.50')).toBe(true);
+    expect(equalMoneyStrings('1.500', '1500.00')).toBe(false);
+    expect(formatOreDecimal(addMoneyOre(0n, '1.500'))).toBe('1.50');
+    expect(
+      unmatchedBookedDividends(
+        [
+          {
+            id: 9,
+            decision_date: '2026-05-15',
+            fiscal_year: 2025,
+            kind: 'ordinaert',
+            total_amount: '1.500',
+            notes: null,
+          },
+        ],
+        [{ event_type: 'utbytte', event_date: '2026-05-15', total_amount: '1.50' }],
+      ),
+    ).toEqual([]);
+    expect(allocateProportionalMoney('1.500', [1, 1], { allowThousandsDot: false })).toEqual([
+      '0.75',
+      '0.75',
+    ]);
+  });
+
+  it('distinguishes confirmed, pending (sendt), and failed RF-1086 filing responses', () => {
+    const confirmed = rf1086SubmitOutcome({
+      year: 2026,
+      status: 'bekreftet',
+      leveranse_referanse: 'REF-1',
+      error: null,
+    });
+    expect(confirmed.tone).toBe('ok');
+    expect(confirmed.message).toContain('bekreftet mottatt');
+    expect(confirmed.message).toContain('REF-1');
+
+    const sent = rf1086SubmitOutcome({
+      year: 2026,
+      status: 'sendt',
+      leveranse_referanse: null,
+      error: null,
+    });
+    expect(sent.tone).toBe('ok');
+    expect(sent.message).toContain('venter på bekreftelse');
+    expect(sent.message).not.toContain('bekreftet mottatt');
+
+    const failed = rf1086SubmitOutcome({
+      year: 2026,
+      status: 'feilet',
+      leveranse_referanse: null,
+      error: 'Avvist av Skatteetaten',
+    });
+    expect(failed).toEqual({ tone: 'error', message: 'Avvist av Skatteetaten' });
+  });
+
+  it('scrubs fødselsnummer and counterparty national IDs from holder and event forms', () => {
+    const holderInputs = new Map<string, { value: string; checked?: boolean }>([
+      ['#holder-fnr', { value: '01019012345' }],
+      ['#holder-orgnr', { value: '910000012' }],
+      ['#holder-foreign-id', { value: 'UTL123456789' }],
+      ['#holder-name', { value: 'Kari Nordmann' }],
+      ['#holder-address', { value: 'Storgata 1' }],
+      ['#holder-postal', { value: '0101' }],
+      ['#holder-city', { value: 'Oslo' }],
+      ['#holder-email', { value: 'kari@example.no' }],
+      ['#holder-edit-id', { value: '42' }],
+      ['#holder-own', { value: '', checked: true }],
+    ]);
+    let openingsCleared = false;
+    const holderForm = {
+      querySelector: (sel: string) =>
+        sel === '#holder-openings'
+          ? { replaceChildren: () => { openingsCleared = true; } }
+          : (holderInputs.get(sel) ?? null),
+    } as unknown as HTMLFormElement;
+
+    const cpFnr = { value: '02028054321' };
+    const cpOrg = { value: '987654321' };
+    let linesCleared = false;
+    let eventReset = false;
+    const eventForm = {
+      querySelectorAll: () => [cpFnr, cpOrg],
+      querySelector: (sel: string) =>
+        sel === '#ev-lines'
+          ? { replaceChildren: () => { linesCleared = true; } }
+          : null,
+      reset: () => { eventReset = true; },
+    } as unknown as HTMLFormElement;
+
+    scrubHolderFormPii(holderForm);
+    expect(holderInputs.get('#holder-fnr')?.value).toBe('');
+    expect(holderInputs.get('#holder-address')?.value).toBe('');
+    expect(holderInputs.get('#holder-own')?.checked).toBe(false);
+    expect(openingsCleared).toBe(true);
+
+    scrubEventFormPii(eventForm);
+    expect(cpFnr.value).toBe('');
+    expect(cpOrg.value).toBe('');
+    expect(linesCleared).toBe(true);
+    expect(eventReset).toBe(true);
+
+    // Combined pagehide scrub clears both forms together.
+    holderInputs.get('#holder-fnr')!.value = '11111111111';
+    cpFnr.value = '22222222222';
+    scrubAllAksjonaerPii(holderForm, eventForm);
+    expect(holderInputs.get('#holder-fnr')?.value).toBe('');
+    expect(cpFnr.value).toBe('');
+
+    // Scrubbing an individual row clears counterparty national IDs before removal.
+    cpFnr.value = '33333333333';
+    cpOrg.value = '910000012';
+    scrubEventLinesPii(eventForm);
+    expect(cpFnr.value).toBe('');
+    expect(cpOrg.value).toBe('');
+  });
+
+  it('sanitizes filenames, prevents double-click races, and revokes object URLs on pagehide', async () => {
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const revoked: string[] = [];
+    const pagehideListeners: Array<() => void> = [];
+    let clicked = 0;
+    let removed = 0;
+    let downloadedName = '';
+    URL.createObjectURL = vi.fn(() => 'blob:https://myntos.no/test-1');
+    URL.revokeObjectURL = vi.fn((url: string) => {
+      revoked.push(url);
+    });
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => ({
+        href: '',
+        set download(v: string) {
+          downloadedName = v;
+        },
+        rel: '',
+        click: () => {
+          clicked += 1;
+        },
+        remove: () => {
+          removed += 1;
+        },
+      }),
+      body: {
+        append: () => {},
+      },
+    };
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        if (ev === 'pagehide') pagehideListeners.push(fn);
+      },
+      removeEventListener: () => {},
+      setTimeout: () => 42,
+      clearTimeout: () => {},
+    };
+    const statusEl = { textContent: '', hidden: true, dataset: {} } as unknown as HTMLElement;
+    const attrs = new Map<string, string>();
+    const trigger = {
+      tagName: 'A',
+      dataset: {} as Record<string, string>,
+      setAttribute: (k: string, v: string) => attrs.set(k, v),
+      removeAttribute: (k: string) => attrs.delete(k),
+    } as unknown as HTMLElement;
+
+    try {
+      const mgr = createBlobDownloadManager(60_000);
+      let release!: (blob: Blob) => void;
+      const fetchBlob = vi.fn(
+        () =>
+          new Promise<Blob>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const first = mgr.download({
+        fetchBlob,
+        filename: '../../evil\r\nRF-1086-U.xml',
+        fallbackFilename: 'fallback.xml',
+        trigger,
+        statusEl,
+        fallbackError: 'Feil',
+      });
+      // Concurrent second click on the same trigger is ignored while in flight.
+      const second = mgr.download({
+        fetchBlob,
+        filename: '../../evil\r\nRF-1086-U.xml',
+        fallbackFilename: 'fallback.xml',
+        trigger,
+        statusEl,
+        fallbackError: 'Feil',
+      });
+      expect(fetchBlob).toHaveBeenCalledTimes(1);
+      expect(attrs.get('aria-busy')).toBe('true');
+
+      release(new Blob(['<xml/>'], { type: 'application/octet-stream' }));
+      await Promise.all([first, second]);
+
+      expect(clicked).toBe(1);
+      expect(removed).toBe(1);
+      expect(downloadedName).toBe('_.._evilRF-1086-U.xml');
+      expect(trigger.dataset.downloading).toBeUndefined();
+      expect(attrs.has('aria-busy')).toBe(false);
+
+      // pagehide revokes the object URL once.
+      expect(pagehideListeners).toHaveLength(1);
+      pagehideListeners[0]();
+      pagehideListeners[0]();
+      expect(revoked).toEqual(['blob:https://myntos.no/test-1']);
+    } finally {
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+      if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWin;
+    }
   });
 });

@@ -4,8 +4,8 @@
  */
 import type { RecurringDeliveryChannel } from '../api';
 import { show } from '../dom';
-import { t } from '../i18n';
-import { parseNorwegianNumber } from '../number_parse';
+import { LANG_EVENT, t } from '../i18n';
+import { parseScaledBigInt } from './decimal_math';
 import { openRecurringPart, type RecurringSetupPart } from './recurring_form';
 import { channelUsesEmail } from './recurring_helpers';
 import { getTargetRecurringLineDesc } from './recurring_lines';
@@ -49,8 +49,8 @@ export interface EvaluatedMissingItem {
 }
 
 function parsePositivePrice(raw: string): boolean {
-  const num = parseNorwegianNumber(raw, { decimals: 4 });
-  return num !== null && num > 0;
+  const scaled = parseScaledBigInt(raw, 4);
+  return scaled !== null && scaled > 0n;
 }
 
 /** Pure evaluator computing all fields that are still missing or unconfirmed. */
@@ -224,7 +224,25 @@ export function formFieldInput<
   return ctx.dom.recurringForm.querySelector<T>(`[name="${name}"]`);
 }
 
+const boundMarkerForms = new WeakSet<HTMLFormElement>();
+
+function ensureRecurringMarkerLangSync(form: HTMLFormElement): void {
+  if (boundMarkerForms.has(form)) return;
+  boundMarkerForms.add(form);
+  document.addEventListener(LANG_EVENT, () => {
+    for (const node of form.querySelectorAll<HTMLElement>('[data-source-tag]')) {
+      node.dataset.sourceTag = t('KI', 'AI');
+    }
+    for (const node of form.querySelectorAll<HTMLElement>('[data-missing-tag]')) {
+      const tagKey = node.dataset.missingTagKey;
+      if (tagKey === 'check') node.dataset.missingTag = t('Sjekk', 'Review');
+      else node.dataset.missingTag = t('Mangler', 'Missing');
+    }
+  });
+}
+
 export function markFieldKi(ctx: FakturaContext, name: string): void {
+  ensureRecurringMarkerLangSync(ctx.dom.recurringForm);
   const field = formFieldInput(ctx, name)?.closest<HTMLElement>('.field');
   if (!field) return;
   field.dataset.source = 'ki';
@@ -250,7 +268,9 @@ export function setFieldMissing(
   name: string,
   missing: boolean,
   tagText?: string,
+  tagKey: 'missing' | 'check' = 'missing',
 ): void {
+  ensureRecurringMarkerLangSync(ctx.dom.recurringForm);
   const field = formFieldInput(ctx, name)?.closest<HTMLElement>('.field');
   if (!field) return;
   const labelNode = field.querySelector<HTMLElement>(
@@ -258,10 +278,16 @@ export function setFieldMissing(
   );
   if (missing) {
     field.dataset.missing = 'true';
-    if (labelNode) labelNode.dataset.missingTag = tagText ?? t('Mangler', 'Missing');
+    if (labelNode) {
+      labelNode.dataset.missingTag = tagText ?? t('Mangler', 'Missing');
+      labelNode.dataset.missingTagKey = tagKey;
+    }
   } else {
     delete field.dataset.missing;
-    if (labelNode) delete labelNode.dataset.missingTag;
+    if (labelNode) {
+      delete labelNode.dataset.missingTag;
+      delete labelNode.dataset.missingTagKey;
+    }
   }
 }
 
@@ -369,13 +395,14 @@ export function paintRecurringMissingMarkers(
   const missingKeys = new Set(items.map((item) => item.key));
 
   // Part 1 field marks
-  setFieldMissing(ctx, 'title', missingKeys.has('title'), t('Mangler', 'Missing'));
-  setFieldMissing(ctx, 'interval', missingKeys.has('interval'), t('Sjekk', 'Review'));
+  setFieldMissing(ctx, 'title', missingKeys.has('title'), t('Mangler', 'Missing'), 'missing');
+  setFieldMissing(ctx, 'interval', missingKeys.has('interval'), t('Sjekk', 'Review'), 'check');
   setFieldMissing(
     ctx,
     'next_issue_date',
     missingKeys.has('next_issue_date'),
     t('Mangler', 'Missing'),
+    'missing',
   );
 
   const fieldset = document.querySelector<HTMLElement>('#recurring-mode-fieldset');

@@ -3,22 +3,136 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.domain.faktura.errors import NotPayableError, PaymentNotFoundError
 from myntos.domain.faktura.models import SalesDocument
 from myntos.domain.faktura.service import get_document
+from myntos.domain.faktura.service._common import _MAX_PG_INT32, _require_valid_document_pk
 from myntos.domain.ledger import posting
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.chart import PAYMENT_REALLOCATION_VOUCHER_TYPE
-from myntos.domain.ledger.errors import AlreadyReversedError
+from myntos.domain.ledger.chart import (
+    PAYMENT_REALLOCATION_VOUCHER_TYPE,
+    REMINDER_VOUCHER_TYPE,
+)
+from myntos.domain.ledger.errors import (
+    AlreadyReversedError,
+    CannotReverseHereError,
+    VoucherNotFoundError,
+)
 from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO
 
-from .settlements import _NON_PAYMENT_VOUCHER_TYPES, settlement_of
+from ._reallocation_chain import (
+    _collect_chain_vouchers as _collect_chain_vouchers,
+)
+from ._reallocation_chain import (
+    _connected_reallocation_document_ids as _connected_reallocation_document_ids,
+)
+from ._reallocation_chain import (
+    _find_terminal_downstream_reallocations as _find_terminal_downstream_reallocations,
+)
+from ._reallocation_chain import (
+    _lock_reallocation_chain_documents as _lock_reallocation_chain_documents,
+)
+from ._reallocation_chain import (
+    _prelock_years_and_journals as _prelock_years_and_journals,
+)
+from .refunds import ensure_no_orphaned_credit_note_refunds
+from .settlements import _NON_PAYMENT_VOUCHER_TYPES, settlement_of, settlements
+from .types import PaymentState, _signed_doc_amount
+
+
+async def _ensure_no_written_off_invoice_reopened(
+    db: AsyncSession,
+    *,
+    company: Company,
+    vouchers_to_reverse: Sequence[Transaction],
+    error_cls: type[Exception] = NotPayableError,
+) -> None:
+    """Refuse reversing customer payment(s) on any invoice carrying an active bad-debt write-off.
+
+    When an invoice was partially paid and its remaining balance was written off
+    (``tap_pa_fordring`` on 7830/2710), reversing the earlier payment while the
+    write-off stands would silently reopen the invoice with ``written_off > 0``
+    and allow inconsistent second write-offs or double VAT reclamation under
+    merverdiavgiftsloven § 4-7. Computing the net ``paid`` reduction across all
+    vouchers reversed atomically keeps date-change reallocation chains exact
+    (the credited source invoice nets to zero while the written-off replacement
+    invoice is caught).
+    """
+    unique_vouchers: list[Transaction] = []
+    seen_tx: set[int] = set()
+    candidate_doc_ids: set[int] = set()
+    for tx in vouchers_to_reverse:
+        if tx.id in seen_tx:
+            continue
+        seen_tx.add(tx.id)
+        if tx.voucher_type in _NON_PAYMENT_VOUCHER_TYPES:
+            continue
+        unique_vouchers.append(tx)
+        for line in tx.lines:
+            if line.settles_document_pk is not None:
+                candidate_doc_ids.add(int(line.settles_document_pk))
+    if not candidate_doc_ids:
+        return
+
+    docs = list(
+        await db.scalars(
+            select(SalesDocument)
+            .options(selectinload(SalesDocument.lines))
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.id.in_(sorted(candidate_doc_ids)),
+            )
+        )
+    )
+    if not docs:
+        return
+    doc_by_id = {doc.id: doc for doc in docs}
+    removed_doc: dict[int, Decimal] = {}
+    removed_nok: dict[int, Decimal] = {}
+    for tx in unique_vouchers:
+        for line in tx.lines:
+            if line.settles_document_pk is None:
+                continue
+            doc = doc_by_id.get(int(line.settles_document_pk))
+            if doc is None:
+                continue
+            debit = line.debit or ZERO
+            credit = line.credit or ZERO
+            removed_nok[doc.id] = removed_nok.get(doc.id, ZERO) + (credit - debit)
+            removed_doc[doc.id] = removed_doc.get(doc.id, ZERO) + _signed_doc_amount(
+                doc,
+                debit=debit,
+                credit=credit,
+                currency_code=line.currency_code,
+                currency_amount=line.currency_amount,
+                credit_is_positive=True,
+            )
+
+    decreased_docs = [
+        doc
+        for doc in docs
+        if removed_doc.get(doc.id, ZERO) > ZERO or removed_nok.get(doc.id, ZERO) > ZERO
+    ]
+    if not decreased_docs:
+        return
+
+    doc_settlements = await settlements(db, company=company, documents=decreased_docs)
+    for doc in decreased_docs:
+        state = doc_settlements.get(doc.id)
+        if state is not None and (state.written_off > ZERO or state.state is PaymentState.TAPSFORT):
+            doc_no = doc.document_number or str(doc.id)
+            raise error_cls(
+                f"innbetalingen på faktura {doc_no} kan ikke reverseres mens fakturaen er "
+                "tapsført. Reverser tapsføringsbilaget først"
+            )
 
 
 async def _reverse_reallocated_payment_chain(
@@ -56,15 +170,60 @@ async def _reverse_reallocated_payment_chain(
         {
             int(line.settles_document_pk)
             for line in original.lines
-            if line.settles_document_pk is not None
-            and line.settles_document_pk != target_document_pk
-            and (line.debit or ZERO) > ZERO
+            if line.settles_document_pk is not None and (line.debit or ZERO) > ZERO
+        }
+    )
+    target_doc_ids = sorted(
+        {
+            int(line.settles_document_pk)
+            for line in original.lines
+            if line.settles_document_pk is not None and (line.credit or ZERO) > ZERO
         }
     )
 
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
+    reversals: list[Transaction] = []
+    if target_doc_ids:
+        downstream_terminals, _ = await _find_terminal_downstream_reallocations(
+            db, company=company, source_doc_ids=target_doc_ids
+        )
+        for down_realloc_pk, down_target_doc_pk in downstream_terminals:
+            if down_realloc_pk != original.id and down_realloc_pk not in reversed_ids:
+                reversals.extend(
+                    await _reverse_reallocated_payment_chain(
+                        db,
+                        company=company,
+                        realloc_voucher_pk=down_realloc_pk,
+                        target_document_pk=down_target_doc_pk,
+                        created_by_user_id=created_by_user_id,
+                        reversed_ids=reversed_ids,
+                    )
+                )
+        if original.id in reversed_ids:
+            return reversals
+
+    guard_pairs = sorted(
+        {
+            (original.financial_year, original.gl_posting_date),
+            (original.transaction_date.year, original.transaction_date),
+        }
     )
+    financial_year = None
+    for fy_year, guard_day in guard_pairs:
+        fy = await ledger_service.ensure_financial_year(db, company, fy_year, on=guard_day)
+        if fy_year == original.financial_year:
+            financial_year = fy
+    assert financial_year is not None  # noqa: S101 - original.financial_year is in guard_pairs
+    # Serialize concurrent reversals of the reallocation voucher on its journal.
+    await db.execute(
+        select(Journal.id)
+        .where(Journal.id == original.journal_id, Journal.company_id == company.id)
+        .with_for_update()
+    )
+    already_locked = await db.scalar(
+        select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
+    )
+    if already_locked is not None:
+        raise AlreadyReversedError("bilaget er allerede reversert")
     realloc_reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(
@@ -80,7 +239,7 @@ async def _reverse_reallocated_payment_chain(
     db.add(realloc_reversal)
     await db.flush()
     reversed_ids.add(original.id)
-    reversals: list[Transaction] = [realloc_reversal]
+    reversals.append(realloc_reversal)
 
     for source_doc_id in source_doc_ids:
         rows = (
@@ -132,144 +291,40 @@ async def _reverse_reallocated_payment_chain(
                     )
                 )
             else:
-                src_rev = await ledger_service.reverse_cash_flow(
-                    db,
-                    company=company,
-                    voucher_pk=tx_id,
-                    created_by_user_id=created_by_user_id,
+                src_tx = await ledger_service.get_voucher(db, company=company, voucher_pk=tx_id)
+                src_settled_docs = sorted(
+                    {
+                        int(ln.settles_document_pk)
+                        for ln in src_tx.lines
+                        if ln.settles_document_pk is not None and (ln.credit or ZERO) > ZERO
+                    }
                 )
-                reversed_ids.add(tx_id)
-                reversals.append(src_rev)
+                if src_settled_docs:
+                    extra_terms, _ = await _find_terminal_downstream_reallocations(
+                        db, company=company, source_doc_ids=src_settled_docs
+                    )
+                    for extra_rid, extra_tgt in extra_terms:
+                        if extra_rid not in reversed_ids:
+                            reversals.extend(
+                                await _reverse_reallocated_payment_chain(
+                                    db,
+                                    company=company,
+                                    realloc_voucher_pk=extra_rid,
+                                    target_document_pk=extra_tgt,
+                                    created_by_user_id=created_by_user_id,
+                                    reversed_ids=reversed_ids,
+                                )
+                            )
+                if tx_id not in reversed_ids:
+                    src_rev = await ledger_service.reverse_cash_flow(
+                        db,
+                        company=company,
+                        voucher_pk=tx_id,
+                        created_by_user_id=created_by_user_id,
+                    )
+                    reversed_ids.add(tx_id)
+                    reversals.append(src_rev)
     return reversals
-
-
-async def _find_terminal_downstream_reallocations(
-    db: AsyncSession,
-    *,
-    company: Company,
-    source_doc_ids: Sequence[int],
-) -> tuple[list[tuple[int, int]], set[int]]:
-    """Find standing terminal ``betalingsomforing`` vouchers downstream of ``source_doc_ids``.
-
-    When a paid invoice is redated one or more times, each date change posts a
-    ``PAYMENT_REALLOCATION_VOUCHER_TYPE`` voucher (Dr 1500 source invoice, Cr
-    1500 replacement invoice). Walking forward from ``source_doc_ids`` collects
-    every involved ``SalesDocument.id`` and returns the terminal
-    ``(realloc_voucher_pk, target_document_pk)`` pairs whose target invoice has
-    no further standing outgoing reallocation.
-    """
-    frontier: set[int] = {int(doc_id) for doc_id in source_doc_ids}
-    touched_docs: set[int] = set(frontier)
-    visited_docs: set[int] = set()
-    outgoing_by_doc: dict[int, set[tuple[int, int]]] = {}
-    all_edges: list[tuple[int, int, int]] = []
-    seen_reallocs: set[int] = set()
-
-    while frontier:
-        batch = sorted(frontier - visited_docs)
-        if not batch:
-            break
-        visited_docs.update(batch)
-        frontier = set()
-
-        rows = (
-            await db.execute(
-                select(
-                    Transaction.id,
-                    Transaction.reverses_transaction_pk,
-                    TransactionLine.settles_document_pk,
-                    TransactionLine.debit,
-                )
-                .join(Journal, Journal.id == Transaction.journal_id)
-                .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
-                .where(
-                    Journal.company_id == company.id,
-                    Transaction.posted_at.is_not(None),
-                    Transaction.voucher_type == PAYMENT_REALLOCATION_VOUCHER_TYPE,
-                    TransactionLine.settles_document_pk.in_(batch),
-                )
-            )
-        ).all()
-        reversed_reallocs = {
-            int(r.reverses_transaction_pk) for r in rows if r.reverses_transaction_pk is not None
-        }
-        standing_realloc_ids = sorted(
-            {
-                int(r.id)
-                for r in rows
-                if r.reverses_transaction_pk is None
-                and int(r.id) not in reversed_reallocs
-                and (r.debit or ZERO) > ZERO
-                and int(r.id) not in seen_reallocs
-            }
-        )
-        if not standing_realloc_ids:
-            continue
-
-        already_rev_extra = {
-            int(pk)
-            for pk in await db.scalars(
-                select(Transaction.reverses_transaction_pk)
-                .join(Journal, Journal.id == Transaction.journal_id)
-                .where(
-                    Journal.company_id == company.id,
-                    Transaction.posted_at.is_not(None),
-                    Transaction.reverses_transaction_pk.in_(standing_realloc_ids),
-                )
-            )
-            if pk is not None
-        }
-        standing_realloc_ids = [rid for rid in standing_realloc_ids if rid not in already_rev_extra]
-        if not standing_realloc_ids:
-            continue
-        seen_reallocs.update(standing_realloc_ids)
-
-        line_rows = (
-            await db.execute(
-                select(
-                    TransactionLine.transaction_pk,
-                    TransactionLine.settles_document_pk,
-                    TransactionLine.debit,
-                    TransactionLine.credit,
-                ).where(
-                    TransactionLine.transaction_pk.in_(standing_realloc_ids),
-                    TransactionLine.settles_document_pk.is_not(None),
-                )
-            )
-        ).all()
-        srcs_by_tx: dict[int, set[int]] = {}
-        tgts_by_tx: dict[int, set[int]] = {}
-        for tx_pk, doc_pk, deb, cred in line_rows:
-            if doc_pk is None:
-                continue
-            if (deb or ZERO) > ZERO:
-                srcs_by_tx.setdefault(int(tx_pk), set()).add(int(doc_pk))
-            if (cred or ZERO) > ZERO:
-                tgts_by_tx.setdefault(int(tx_pk), set()).add(int(doc_pk))
-
-        for rid in standing_realloc_ids:
-            srcs = srcs_by_tx.get(rid, set())
-            tgts = tgts_by_tx.get(rid, set())
-            touched_docs.update(srcs)
-            touched_docs.update(tgts)
-            for s_doc in srcs:
-                for t_doc in tgts:
-                    if t_doc == s_doc:
-                        continue
-                    outgoing_by_doc.setdefault(s_doc, set()).add((rid, t_doc))
-                    all_edges.append((rid, s_doc, t_doc))
-                    if t_doc not in visited_docs:
-                        frontier.add(t_doc)
-
-    terminals: list[tuple[int, int]] = []
-    seen_terminals: set[tuple[int, int]] = set()
-    for rid, _src, tgt in all_edges:
-        if tgt not in outgoing_by_doc:
-            pair = (rid, tgt)
-            if pair not in seen_terminals:
-                seen_terminals.add(pair)
-                terminals.append(pair)
-    return terminals, touched_docs
 
 
 async def _reverse_moved_source_payment_chain(
@@ -280,30 +335,20 @@ async def _reverse_moved_source_payment_chain(
     settled_doc_ids: Sequence[int],
     created_by_user_id: int | None,
     fx_reversal_mode: Literal["nytt_aar", "rett"] = "nytt_aar",
+    _docs_locked: bool = False,
+    refund_guard_error_cls: type[Exception] = NotPayableError,
 ) -> Transaction | None:
     """Unwind downstream reallocation chain(s) if ``original`` was moved by ``endre-dato``.
 
-    Returns the reversal of ``original`` when a downstream reallocation chain
-    existed and was reversed atomically, or ``None`` when ``original`` has no
-    standing downstream reallocations (caller proceeds with normal reversal).
+    Always acquires the fixed-point ``SalesDocument`` lock set BEFORE deciding
+    whether downstream reallocations exist so a concurrent ``endre-dato`` cannot
+    slip a new reallocation onto a replacement invoice while ``original`` is
+    being reversed. Returns the reversal of ``original`` when a downstream chain
+    was unwound, or ``None`` (while holding the ``SalesDocument`` lock) so the
+    caller can safely proceed with a normal reversal.
     """
-    terminals, touched_docs = await _find_terminal_downstream_reallocations(
-        db, company=company, source_doc_ids=settled_doc_ids
-    )
-    if not terminals:
-        return None
-
-    # Serialize concurrent payment/reversal operations across the full chain in
-    # ascending SalesDocument.id order to avoid deadlocks.
-    await db.execute(
-        select(SalesDocument.id)
-        .where(
-            SalesDocument.company_id == company.id,
-            SalesDocument.id.in_(sorted(touched_docs)),
-        )
-        .order_by(SalesDocument.id)
-        .with_for_update()
-    )
+    if not _docs_locked:
+        await _lock_reallocation_chain_documents(db, company=company, seed_doc_ids=settled_doc_ids)
     # Re-check after locking in case a concurrent request already reversed it.
     already = await db.scalar(
         select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
@@ -315,7 +360,37 @@ async def _reverse_moved_source_payment_chain(
         db, company=company, source_doc_ids=settled_doc_ids
     )
     if not terminals:
+        await ensure_no_orphaned_credit_note_refunds(
+            db,
+            company=company,
+            vouchers_to_reverse=[original],
+            error_cls=refund_guard_error_cls,
+        )
+        await _ensure_no_written_off_invoice_reopened(
+            db,
+            company=company,
+            vouchers_to_reverse=[original],
+            error_cls=refund_guard_error_cls,
+        )
         return None
+
+    chain_seeds = [realloc_pk for realloc_pk, _ in terminals] + [original.id]
+    chain_vouchers = await _collect_chain_vouchers(
+        db, company=company, seed_voucher_pks=chain_seeds
+    )
+    await ensure_no_orphaned_credit_note_refunds(
+        db,
+        company=company,
+        vouchers_to_reverse=chain_vouchers,
+        error_cls=refund_guard_error_cls,
+    )
+    await _ensure_no_written_off_invoice_reopened(
+        db,
+        company=company,
+        vouchers_to_reverse=chain_vouchers,
+        error_cls=refund_guard_error_cls,
+    )
+    await _prelock_years_and_journals(db, company=company, seed_voucher_pks=chain_seeds)
 
     reversed_ids: set[int] = set()
     reversals: list[Transaction] = []
@@ -361,41 +436,103 @@ async def reverse_cashflow_voucher(
     onto the replacement invoice via a ``betalingsomforing`` voucher in ``SALG``.
     Reversing only the bank/cash payment would leave the replacement invoice
     falsely marked paid and reopen a debit on the credited original invoice.
-    This entry point detects any standing downstream reallocation chain and
-    reverses the whole chain atomically, returning the cash-flow reversal for
-    ``voucher_pk``.
+    This entry point locks the connected invoice chain to a fixed point, detects
+    any standing downstream reallocation chain, and reverses the whole chain
+    atomically, returning the cash-flow reversal for ``voucher_pk``.
     """
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise VoucherNotFoundError("finner ikke bilaget")
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
     if (
         original.reverses_transaction_pk is None
         and original.voucher_type != PAYMENT_REALLOCATION_VOUCHER_TYPE
-        and (
-            original.voucher_type is None or original.voucher_type not in _NON_PAYMENT_VOUCHER_TYPES
-        )
     ):
-        settled_doc_ids = sorted(
-            {
+        if original.voucher_type in _NON_PAYMENT_VOUCHER_TYPES:
+            # Serialize reversals of reminder fees, bad-debt write-offs, and
+            # credit-note refunds against concurrent register_payment /
+            # write_off_invoice / create_reminder / register_credit_note_refund
+            # using the canonical ascending SalesDocument -> FinancialYear -> Journal order.
+            affected_doc_ids = {
                 int(line.settles_document_pk)
                 for line in original.lines
-                if line.settles_document_pk is not None and (line.credit or ZERO) > ZERO
+                if line.settles_document_pk is not None
             }
-        )
-        if settled_doc_ids:
-            already = await db.scalar(
-                select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
+            if affected_doc_ids:
+                parent_ids = {
+                    int(pk)
+                    for pk in await db.scalars(
+                        select(SalesDocument.credits_document_pk).where(
+                            SalesDocument.company_id == company.id,
+                            SalesDocument.id.in_(sorted(affected_doc_ids)),
+                            SalesDocument.credits_document_pk.is_not(None),
+                        )
+                    )
+                    if pk is not None
+                }
+                lock_doc_ids = sorted(affected_doc_ids | parent_ids)
+                await db.execute(
+                    select(SalesDocument.id)
+                    .where(
+                        SalesDocument.company_id == company.id,
+                        SalesDocument.id.in_(lock_doc_ids),
+                    )
+                    .order_by(SalesDocument.id.asc())
+                    .with_for_update()
+                )
+                if original.voucher_type == REMINDER_VOUCHER_TYPE:
+                    already_rem_rev = await db.scalar(
+                        select(Transaction.id).where(
+                            Transaction.reverses_transaction_pk == original.id
+                        )
+                    )
+                    if already_rem_rev is not None:
+                        raise AlreadyReversedError("bilaget er allerede reversert")
+                    rem_docs = list(
+                        await db.scalars(
+                            select(SalesDocument)
+                            .options(selectinload(SalesDocument.lines))
+                            .where(
+                                SalesDocument.company_id == company.id,
+                                SalesDocument.id.in_(sorted(affected_doc_ids)),
+                            )
+                        )
+                    )
+                    rem_settlements = await settlements(db, company=company, documents=rem_docs)
+                    for rem_doc in rem_docs:
+                        rem_state = rem_settlements.get(rem_doc.id)
+                        if rem_state is not None and (
+                            rem_state.written_off > ZERO or rem_state.state is PaymentState.TAPSFORT
+                        ):
+                            doc_no = rem_doc.document_number or str(rem_doc.id)
+                            raise CannotReverseHereError(
+                                f"purregebyr eller forsinkelsesrente på faktura {doc_no} kan "
+                                "ikke reverseres mens fakturaen er tapsført. "
+                                "Reverser tapsføringsbilaget først"
+                            )
+        else:
+            settled_doc_ids = sorted(
+                {
+                    int(line.settles_document_pk)
+                    for line in original.lines
+                    if line.settles_document_pk is not None and (line.credit or ZERO) > ZERO
+                }
             )
-            if already is not None:
-                raise AlreadyReversedError("bilaget er allerede reversert")
-            chain_rev = await _reverse_moved_source_payment_chain(
-                db,
-                company=company,
-                original=original,
-                settled_doc_ids=settled_doc_ids,
-                created_by_user_id=created_by_user_id,
-                fx_reversal_mode=fx_reversal_mode,
-            )
-            if chain_rev is not None:
-                return chain_rev
+            if settled_doc_ids:
+                await _lock_reallocation_chain_documents(
+                    db, company=company, seed_doc_ids=settled_doc_ids
+                )
+                chain_rev = await _reverse_moved_source_payment_chain(
+                    db,
+                    company=company,
+                    original=original,
+                    settled_doc_ids=settled_doc_ids,
+                    created_by_user_id=created_by_user_id,
+                    fx_reversal_mode=fx_reversal_mode,
+                    _docs_locked=True,
+                    refund_guard_error_cls=CannotReverseHereError,
+                )
+                if chain_rev is not None:
+                    return chain_rev
 
     return await ledger_service.reverse_cash_flow(
         db,
@@ -424,12 +561,11 @@ async def reverse_payment(
     original payment voucher(s) are reversed atomically so 1500 and 1920/1900
     stay balanced and the invoice returns to unpaid.
     """
-    await db.execute(
-        select(SalesDocument.id)
-        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
-        .with_for_update()
-    )
+    _require_valid_document_pk(document_pk)
+    await _lock_reallocation_chain_documents(db, company=company, document_pk=document_pk)
     document = await get_document(db, company=company, document_pk=document_pk)
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise PaymentNotFoundError("finner ikke denne innbetalingen på fakturaen")
     # Look up the voucher scoped to both company and document before inspecting
     # document state so a caller cannot probe another company's voucher ids
     # through a draft or credit note of their own.
@@ -462,6 +598,16 @@ async def reverse_payment(
             "fakturaen er ikke utstedt ennå og har ingen innbetalinger å reversere"
         )
     if original.voucher_type == PAYMENT_REALLOCATION_VOUCHER_TYPE:
+        chain_vouchers = await _collect_chain_vouchers(
+            db, company=company, seed_voucher_pks=[original.id]
+        )
+        await ensure_no_orphaned_credit_note_refunds(
+            db, company=company, vouchers_to_reverse=chain_vouchers
+        )
+        await _ensure_no_written_off_invoice_reopened(
+            db, company=company, vouchers_to_reverse=chain_vouchers
+        )
+        await _prelock_years_and_journals(db, company=company, seed_voucher_pks=[original.id])
         reversals = await _reverse_reallocated_payment_chain(
             db,
             company=company,
@@ -470,14 +616,27 @@ async def reverse_payment(
             created_by_user_id=created_by_user_id,
             reversed_ids=set(),
         )
+        for rev in reversals:
+            if rev.reverses_transaction_pk == original.id:
+                return document, rev
         return document, reversals[0]
 
+    full_original = await ledger_service.get_voucher(db, company=company, voucher_pk=original.id)
+    settled_doc_ids = sorted(
+        {document.id}
+        | {
+            int(line.settles_document_pk)
+            for line in full_original.lines
+            if line.settles_document_pk is not None and (line.credit or ZERO) > ZERO
+        }
+    )
     chain_rev = await _reverse_moved_source_payment_chain(
         db,
         company=company,
-        original=original,
-        settled_doc_ids=[document.id],
+        original=full_original,
+        settled_doc_ids=settled_doc_ids,
         created_by_user_id=created_by_user_id,
+        _docs_locked=True,
     )
     if chain_rev is not None:
         return document, chain_rev
@@ -505,11 +664,8 @@ async def reverse_all_payments(
     reallocations and their underlying original bank/cash payments), so a locked
     period or closed financial year on any payment rolls back cleanly.
     """
-    await db.execute(
-        select(SalesDocument.id)
-        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
-        .with_for_update()
-    )
+    _require_valid_document_pk(document_pk)
+    await _lock_reallocation_chain_documents(db, company=company, document_pk=document_pk)
     document = await get_document(db, company=company, document_pk=document_pk)
     if document.is_credit_note:
         raise NotPayableError(
@@ -540,6 +696,17 @@ async def reverse_all_payments(
         ).all()
     }
 
+    all_chain_vouchers = await _collect_chain_vouchers(
+        db, company=company, seed_voucher_pks=voucher_ids
+    )
+    await ensure_no_orphaned_credit_note_refunds(
+        db, company=company, vouchers_to_reverse=all_chain_vouchers
+    )
+    await _ensure_no_written_off_invoice_reopened(
+        db, company=company, vouchers_to_reverse=all_chain_vouchers
+    )
+    await _prelock_years_and_journals(db, company=company, seed_voucher_pks=voucher_ids)
+
     reversals: list[Transaction] = []
     reversed_ids: set[int] = set()
     for payment in settlement.payments:
@@ -557,12 +724,39 @@ async def reverse_all_payments(
                 )
             )
         else:
-            reversal = await ledger_service.reverse_cash_flow(
-                db,
-                company=company,
-                voucher_pk=payment.voucher_id,
-                created_by_user_id=created_by_user_id,
+            full_pay = await ledger_service.get_voucher(
+                db, company=company, voucher_pk=payment.voucher_id
             )
-            reversed_ids.add(payment.voucher_id)
-            reversals.append(reversal)
+            pay_settled_docs = sorted(
+                {document.id}
+                | {
+                    int(line.settles_document_pk)
+                    for line in full_pay.lines
+                    if line.settles_document_pk is not None and (line.credit or ZERO) > ZERO
+                }
+            )
+            down_terms, _ = await _find_terminal_downstream_reallocations(
+                db, company=company, source_doc_ids=pay_settled_docs
+            )
+            for down_rid, down_tgt in down_terms:
+                if down_rid not in reversed_ids:
+                    reversals.extend(
+                        await _reverse_reallocated_payment_chain(
+                            db,
+                            company=company,
+                            realloc_voucher_pk=down_rid,
+                            target_document_pk=down_tgt,
+                            created_by_user_id=created_by_user_id,
+                            reversed_ids=reversed_ids,
+                        )
+                    )
+            if payment.voucher_id not in reversed_ids:
+                reversal = await ledger_service.reverse_cash_flow(
+                    db,
+                    company=company,
+                    voucher_pk=payment.voucher_id,
+                    created_by_user_id=created_by_user_id,
+                )
+                reversed_ids.add(payment.voucher_id)
+                reversals.append(reversal)
     return document, reversals

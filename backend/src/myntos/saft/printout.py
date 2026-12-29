@@ -50,7 +50,6 @@ import logging
 import re
 import struct
 import sys
-import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -61,6 +60,7 @@ from typing import Final
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 
+from myntos.domain._concurrency import make_loop_semaphore
 from myntos.saft.errors import InvalidPrintoutError
 
 logger = logging.getLogger(__name__)
@@ -70,17 +70,7 @@ _CHILD_TIMEOUT_SECONDS: Final = 120.0
 _CHILD_CONCURRENCY: Final = 2
 _MAX_READ_STDOUT_BYTES: Final = 16 * 1024 * 1024
 _MAX_CUT_STDOUT_BYTES: Final = 300 * 1024 * 1024
-_children: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _limiter() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    limiter = _children.get(loop)
-    if limiter is None:
-        limiter = _children[loop] = asyncio.Semaphore(_CHILD_CONCURRENCY)
-    return limiter
+_children, _limiter = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 
 ZERO = Decimal("0.00")
@@ -111,7 +101,16 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 # Errors pypdf raises on a damaged or hostile file, beyond its own: it is a
 # parser walking a stranger's object graph, and these are how that goes wrong.
-_PDF_ERRORS = (PyPdfError, ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError)
+_PDF_ERRORS = (
+    PyPdfError,
+    ValueError,
+    TypeError,
+    KeyError,
+    IndexError,
+    AttributeError,
+    OSError,
+    RecursionError,
+)
 
 # The cover page's own words. Matched on the text with Tripletex's no-break
 # spaces made plain; the amounts are read from the text as it is (below).
@@ -123,8 +122,8 @@ _LINE_START = re.compile(r"^\d{4}-\d{2}-\d{2} ")
 # Tripletex writes the thousands of an amount with a no-break space and puts a
 # plain space between the columns, so «1 1 371,50» (VAT code 1, then the
 # amount) is read as the amount it is only when the two are told apart.
-_AMOUNT_AT_END = re.compile(r"(-?\d{1,3}(?:\u00a0\d{3})*,\d{2})\s*$")
-_SUM_DEBIT = re.compile(r"^Sum debet\s+(-?\d{1,3}(?:[ \u00a0]\d{3})*,\d{2})\s*$", re.MULTILINE)
+_AMOUNT_AT_END = re.compile(r"(-?\d{1,3}(?:\u00a0\d{3}){0,5},\d{2})\s*$")
+_SUM_DEBIT = re.compile(r"^Sum debet\s+(-?\d{1,3}(?:[ \u00a0]\d{3}){0,5},\d{2})\s*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)

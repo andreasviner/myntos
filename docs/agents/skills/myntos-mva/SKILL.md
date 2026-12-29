@@ -33,9 +33,16 @@ withdrawn, only replaced by a newer one for the same termin.
 
 ## Before you start
 
-You have an access token and the `company_id` (myntos-connect). Everything
-here is reading, which every key may do, except changing the settings, which
-needs the `write` scope and the person's role «Administrator» or «Eier».
+You have an access token and the `company_id` (myntos-connect).
+- Reading periods, previews, filings, receipts, and XML downloads needs `read`.
+- Changing VAT settings (`PUT .../mva/innstillinger`, «Administrator» or
+  «Eier»), setting up a second melding (`.../andre-melding`), and recording or
+  undoing a period filed from another program without booking a settlement
+  voucher (`book_settlement: false` / `reverse_settlement: false`) need `write`.
+- Checking, filing, fetching receipts, or syncing from Altinn (`key_send`,
+  which always wait for the person's approval on «Godkjenning»), and recording,
+  undoing, or importing XML with a settlement/reversal voucher
+  (`book_settlement: true` / `reverse_settlement: true`) need `post`.
 `GET /api/v1/agent/me` says what your key may do directly (`scopes`) and
 what only with the person's approval (`approval_scopes`).
 
@@ -103,10 +110,10 @@ No key can change `vat_registered`.
 **Deadlines.** Read `deadline`; do not work it out. For orientation: one month
 and ten days after the termin ends (1. termin, January–February, is due
 10 April), except 3. termin (May–June), due 31 August; a yearly melding is due
-10 March the year after (10 April for primærnæring). A deadline on a weekend
-moves to the Monday. Public holidays are not taken into account, so the date
-Myntos gives is never later than the real one. It is the deadline for both
-filing and paying.
+10 March the year after (10 April for primærnæring). A deadline falling on a
+Saturday, Sunday, or official Norwegian public holiday moves automatically to
+the next Norwegian business day (skatteforvaltningsloven § 5-5). It is the
+deadline for both filing and paying.
 
 ### 2. Read and review the termin
 
@@ -535,7 +542,7 @@ it will do.
 | 404 `filing_not_found` | No such filing in this company | Take the id from `filings` |
 | 404, detail «finner ikke dokumentet» | Skatteetaten's documents are not fetched yet | Ask to fetch them (`…/tilbakemelding`, step 4), or ask the person to press «Hent kvittering» on the MVA page |
 | 422 `invalid_period` | No such termin for the period length (termin 7 when two-monthly), or an unknown `period_type` | Use the termin numbers from step 1 |
-| 422 `unsupported_category` | Not `alminnelig` or `primaernaering` | Myntos files only those two; tell the person |
+| 422 `unsupported_category` | Not `alminnelig`, `primaernaering`, or `omvendtAvgiftsplikt` | Myntos supports those three melding categories; tell the person |
 | 422 `unknown_naering` | `naering` names a melding the company does not file | Use a `category` from `naeringer` |
 | 422 `invalid_naering_setup` | An account the chart does not have, a VAT account (2700, 2710, 2740), or an impossible date | Add the account first (myntos-kontoplan) or choose another |
 | 409 `filed_lines_would_move` | The change would move VAT into or out of a termin already filed or recorded | Leave the setup; correct a wrongly booked entry with a reversal and a new entry |

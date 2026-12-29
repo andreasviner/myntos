@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from datetime import datetime
+import re
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 ALGORITHM = "AWS4-HMAC-SHA256"
+_MULTISPACE_RE = re.compile(r"[ \t]+")
 
 # SHA-256 of the empty string, which every request without a body must send as
 # its payload hash.
@@ -66,10 +68,10 @@ def canonical_query(params: dict[str, str]) -> str:
     signs the query too. A parameter with no value is ``name=``. The same
     string goes on the URL, so what is signed is byte for byte what is sent.
     """
-    return "&".join(
-        f"{quote(name, safe='-_.~')}={quote(value, safe='-_.~')}"
-        for name, value in sorted(params.items())
+    encoded = sorted(
+        (quote(name, safe="-_.~"), quote(value, safe="-_.~")) for name, value in params.items()
     )
+    return "&".join(f"{name}={value}" for name, value in encoded)
 
 
 def canonical_request(
@@ -85,7 +87,7 @@ def canonical_request(
         method.upper(),
         canonical_path(path),
         query,
-        *(f"{name}:{headers[name].strip()}" for name in signed_headers),
+        *(f"{name}:{_MULTISPACE_RE.sub(' ', headers[name].strip())}" for name in signed_headers),
         "",
         ";".join(signed_headers),
         content_hash,
@@ -114,8 +116,9 @@ def sign(
     differs in case from the one sent is the classic way to get a 403 that
     looks like a credentials problem.
     """
-    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
-    date_stamp = now.strftime("%Y%m%d")
+    utc_now = now.astimezone(UTC) if now.tzinfo is not None else now
+    amz_date = utc_now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = utc_now.strftime("%Y%m%d")
 
     complete = {name.lower(): value for name, value in headers.items()}
     complete["x-amz-date"] = amz_date

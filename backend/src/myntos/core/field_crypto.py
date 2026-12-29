@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -42,6 +43,8 @@ from sqlalchemy import Text, TypeDecorator
 from sqlalchemy.engine import Dialect
 
 from myntos.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 FIELD_ENC_PREFIX = "myntos:enc:v1:"
 # Sentinel used exclusively when field encryption is unconfigured so a literal
@@ -160,61 +163,125 @@ class FieldCipher:
         return raw[:_KID_LEN] != self._primary.kid
 
 
+_ALL_LEGACY_KDF_INFOS: tuple[bytes, ...] = (
+    _PRIMARY_KDF_INFO,
+    _FALLBACK_STORAGE_KDF_INFO,
+    _FALLBACK_PAYROLL_KDF_INFO,
+    _FALLBACK_GOV_KDF_INFO,
+)
+_STORAGE_LEGACY_KDF_INFOS: tuple[bytes, ...] = (
+    _FALLBACK_STORAGE_KDF_INFO,
+    _FALLBACK_GOV_KDF_INFO,
+)
+
+
+def _append_fallback_key(
+    candidates: list[_FieldKey],
+    raw_value: str,
+    *,
+    info: bytes,
+    setting_name: str,
+    allow_skip: bool,
+) -> None:
+    """Append a fallback key, failing closed only when it would be the primary key."""
+    if not raw_value.strip():
+        return
+    try:
+        candidates.append(_derive_key(raw_value, info=info, setting_name=setting_name))
+    except FieldEncryptionError:
+        if not allow_skip:
+            raise
+        logger.warning(
+            "Ignoring malformed fallback field-encryption key from %s while primary key is active",
+            setting_name,
+        )
+
+
 def resolve_field_cipher(settings: Settings | None = None) -> FieldCipher | None:
-    """Resolve the active :class:`FieldCipher`, or ``None`` if no key is configured."""
+    """Resolve the active :class:`FieldCipher`, or ``None`` if no active key is configured.
+
+    Active keys are evaluated strictly ahead of legacy rotation keys so a
+    retired key in ``DATA_ENCRYPTION_LEGACY_KEYS`` or
+    ``STORAGE_ENCRYPTION_LEGACY_KEYS`` can never become the primary encryptor
+    when a fallback active key is configured (or when no active key is set).
+    Legacy keys derive all applicable fallback HKDF domains so rows originally
+    encrypted under ``GOVERNMENT_TOKEN_KEY``, ``PAYROLL_PII_ENCRYPTION_KEY``,
+    or ``STORAGE_ENCRYPTION_KEY`` remain decryptable after rotation.
+    """
     cfg = settings or get_settings()
-    candidates: list[_FieldKey] = []
+    active_keys: list[_FieldKey] = []
 
     if cfg.data_encryption_key.strip():
-        candidates.append(
+        active_keys.append(
             _derive_key(
                 cfg.data_encryption_key,
                 info=_PRIMARY_KDF_INFO,
                 setting_name="DATA_ENCRYPTION_KEY",
             )
         )
+    _append_fallback_key(
+        active_keys,
+        cfg.storage_encryption_key,
+        info=_FALLBACK_STORAGE_KDF_INFO,
+        setting_name="STORAGE_ENCRYPTION_KEY",
+        allow_skip=bool(active_keys),
+    )
+    _append_fallback_key(
+        active_keys,
+        cfg.payroll_pii_encryption_key,
+        info=_FALLBACK_PAYROLL_KDF_INFO,
+        setting_name="PAYROLL_PII_ENCRYPTION_KEY",
+        allow_skip=bool(active_keys),
+    )
+    _append_fallback_key(
+        active_keys,
+        cfg.government_token_key,
+        info=_FALLBACK_GOV_KDF_INFO,
+        setting_name="GOVERNMENT_TOKEN_KEY",
+        allow_skip=bool(active_keys),
+    )
+
+    legacy_keys: list[_FieldKey] = []
     for raw_legacy in cfg.data_encryption_legacy_keys.split(","):
         if raw_legacy.strip():
-            candidates.append(
-                _derive_key(
-                    raw_legacy,
-                    info=_PRIMARY_KDF_INFO,
-                    setting_name="DATA_ENCRYPTION_LEGACY_KEYS",
+            for kdf_info in _ALL_LEGACY_KDF_INFOS:
+                legacy_keys.append(
+                    _derive_key(
+                        raw_legacy,
+                        info=kdf_info,
+                        setting_name="DATA_ENCRYPTION_LEGACY_KEYS",
+                    )
                 )
-            )
-    if cfg.storage_encryption_key.strip():
-        candidates.append(
-            _derive_key(
-                cfg.storage_encryption_key,
-                info=_FALLBACK_STORAGE_KDF_INFO,
-                setting_name="STORAGE_ENCRYPTION_KEY",
-            )
-        )
-    if cfg.payroll_pii_encryption_key.strip():
-        candidates.append(
-            _derive_key(
-                cfg.payroll_pii_encryption_key,
-                info=_FALLBACK_PAYROLL_KDF_INFO,
-                setting_name="PAYROLL_PII_ENCRYPTION_KEY",
-            )
-        )
-    if cfg.government_token_key.strip():
-        candidates.append(
-            _derive_key(
-                cfg.government_token_key,
-                info=_FALLBACK_GOV_KDF_INFO,
-                setting_name="GOVERNMENT_TOKEN_KEY",
-            )
-        )
 
-    if not candidates:
+    if not active_keys:
         if cfg.data_encryption_required:
             raise FieldEncryptionError(
                 "DATA_ENCRYPTION_REQUIRED er aktivert, men ingen krypteringsnøkkel er konfigurert"
             )
         return None
 
-    return FieldCipher(candidates[0], legacy=tuple(candidates[1:]))
+    for raw_legacy_storage in cfg.storage_encryption_legacy_keys.split(","):
+        if not raw_legacy_storage.strip():
+            continue
+        before = len(legacy_keys)
+        _append_fallback_key(
+            legacy_keys,
+            raw_legacy_storage,
+            info=_STORAGE_LEGACY_KDF_INFOS[0],
+            setting_name="STORAGE_ENCRYPTION_LEGACY_KEYS",
+            allow_skip=True,
+        )
+        if len(legacy_keys) > before:
+            for extra_info in _STORAGE_LEGACY_KDF_INFOS[1:]:
+                legacy_keys.append(
+                    _derive_key(
+                        raw_legacy_storage,
+                        info=extra_info,
+                        setting_name="STORAGE_ENCRYPTION_LEGACY_KEYS",
+                    )
+                )
+
+    return FieldCipher(active_keys[0], legacy=tuple(active_keys[1:] + legacy_keys))
 
 
 def is_field_encryption_configured(settings: Settings | None = None) -> bool:

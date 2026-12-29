@@ -505,7 +505,9 @@ export const deleteHrContract = (companyId: number, contractId: number): Promise
   });
 
 export const fetchHrContractPdf = (companyId: number, contractId: number): Promise<Blob> =>
-  requestBlob(`/api/v1/companies/${companyId}/hr/kontrakter/${contractId}/pdf`);
+  requestBlob(`/api/v1/companies/${companyId}/hr/kontrakter/${contractId}/pdf`, {
+    cache: 'no-store',
+  });
 
 export const listHrChecklist = (
   companyId: number,

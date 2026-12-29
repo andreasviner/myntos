@@ -127,13 +127,24 @@ export function initBankpriserPage(): void {
 
   function showBankPanel(bankId: string): void {
     activeBankId = bankId;
+    let matchedTitleId: string | null = null;
     for (const panel of panels) {
       const match = panel.dataset.bankPanel === bankId;
       show(panel, match);
       if (match) {
         const body = panel.querySelector<HTMLElement>('.bank-modal-body');
         if (body) body.scrollTop = 0;
+        const heading = panel.querySelector<HTMLElement>('.bank-modal-title');
+        if (heading) {
+          if (!heading.id) heading.id = `bank-modal-title-${bankId}`;
+          matchedTitleId = heading.id;
+        }
       }
+    }
+    if (matchedTitleId) {
+      dialog!.setAttribute('aria-labelledby', matchedTitleId);
+    } else {
+      dialog!.removeAttribute('aria-labelledby');
     }
     syncModalNav();
   }
@@ -145,9 +156,8 @@ export function initBankpriserPage(): void {
     if (!dialog!.open) {
       dialog!.showModal();
     }
-    const activeClose = dialog!.querySelector<HTMLButtonElement>(
-      `[data-bank-panel="${CSS.escape(bankId)}"] [data-modal-close]`,
-    );
+    const activePanel = panels.find((panel) => panel.dataset.bankPanel === bankId);
+    const activeClose = activePanel?.querySelector<HTMLButtonElement>('[data-modal-close]');
     activeClose?.focus();
   }
 
@@ -226,6 +236,7 @@ export function initBankpriserPage(): void {
 
   dialog.addEventListener('close', () => {
     activeBankId = null;
+    dialog.removeAttribute('aria-labelledby');
     for (const panel of panels) show(panel, false);
     if (lastTrigger && document.contains(lastTrigger)) {
       lastTrigger.focus();

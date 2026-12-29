@@ -28,8 +28,8 @@ books.**
 ## Before they start
 
 - KI is on for the company. With KI off, no documents are listed.
-- A role that may write in the books. With «Leser» the list is shown without
-  buttons.
+- A role that may write in the books. With «Leser» or «Revisor» the list is
+  shown without buttons.
 - «Medium», «Smart» and «Ultra» need a KI plan
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
   Confirming and correcting cost nothing.
@@ -49,7 +49,7 @@ books.**
      them. Press «Lagre».
    - **«Les på nytt med sterkere KI»** to have a stronger level try. Myntos
      says what it costs before a paid level starts, and waits for «Les med
-     Medium» or «Les med Smart».
+     Medium», «Les med Smart» or «Les med Ultra».
 4. The line then says how it went, for example «Rettet og lagret. Det brukes i
    alle svar fra nå av.»
 

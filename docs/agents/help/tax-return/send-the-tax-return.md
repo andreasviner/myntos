@@ -71,9 +71,8 @@ year after.
 
 ## Good to know
 
-- **An ENK hand-off:** the link «Åpne skattemeldingen på skatteetaten.no» also
-  stays on the filing under «Skattemeldinger for året», so the owner can open
-  it later.
+- **An ENK hand-off:** the link «Fullfør på skatteetaten.no» also stays on the
+  filing under «Skattemeldinger for året», so the owner can open it later.
 - **A company with a revisor:** the box says «Revisoren må bekrefte
   næringsspesifikasjonen i Skatteetatens løsning etter at du har sendt.» The
   revisor confirms in Skatteetaten's own viewer («Åpne hos Skatteetaten» on

@@ -32,7 +32,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.core.xml_safe import serialize_xml_bytes, strip_illegal_xml_chars
 
 NAMESPACE = "urn:StandardAuditFile-Taxation-Financial:NO"
 
@@ -735,7 +735,6 @@ def _entries(root: ET.Element, audit: AuditFile, version: SaftVersion) -> None:
 
 def build_xml(audit: AuditFile, version: SaftVersion) -> bytes:
     """The whole file, UTF-8 with an uppercase double-quoted XML declaration."""
-    ET.register_namespace("", NAMESPACE)
     root = ET.Element(_tag("AuditFile"))
     _header(root, audit, version)
     if audit.accounts or audit.parties or audit.tax_rates or audit.analysis_values or audit.owners:
@@ -748,9 +747,9 @@ def build_xml(audit: AuditFile, version: SaftVersion) -> bytes:
         _owners(master, audit.owners)
     _entries(root, audit, version)
     # Skatteetaten's technical description specifies UTF-8 with an uppercase
-    # double-quoted XML declaration; ElementTree's xml_declaration=True emits
-    # single-quoted lowercase utf-8.
-    body = bytes(ET.tostring(root, encoding="utf-8", xml_declaration=False))
+    # double-quoted XML declaration; serialize_xml_bytes avoids process-global
+    # ET.register_namespace so concurrent threadpool exports never race.
+    body = serialize_xml_bytes(root, default_namespace=NAMESPACE, xml_declaration=False)
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + body
 
 

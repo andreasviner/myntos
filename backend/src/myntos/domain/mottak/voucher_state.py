@@ -97,6 +97,28 @@ async def reversed_voucher_ids(
     return fully_reversed
 
 
+async def is_transaction_reversed(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    voucher: Transaction,
+) -> bool:
+    """True when ``voucher`` is itself a reversal or has a posted reversal in ``company_id``."""
+    if voucher.reverses_transaction_pk is not None:
+        return True
+    rev_pk = await db.scalar(
+        select(Transaction.id)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company_id,
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk == voucher.id,
+        )
+        .limit(1)
+    )
+    return rev_pk is not None
+
+
 async def is_voucher_reversed(
     db: AsyncSession,
     *,

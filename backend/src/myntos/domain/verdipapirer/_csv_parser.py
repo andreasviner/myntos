@@ -20,10 +20,21 @@ from typing import Literal
 
 from myntos.domain.bilag.errors import DocumentTooLargeError
 from myntos.domain.verdipapirer.errors import InvalidOwnedSecurityError
-from myntos.domain.verdipapirer.service._common import _CENT, _QTY_QUANT, _ZERO_QTY, ZERO
+from myntos.domain.verdipapirer.service._common import (
+    _CENT,
+    _QTY_QUANT,
+    _ZERO_QTY,
+    MAX_MONEY,
+    MAX_QTY,
+    ZERO,
+)
 
 MAX_CSV_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_CSV_ROWS = 10_000
+MAX_CSV_PHYSICAL_ROWS = MAX_CSV_ROWS * 5
+MAX_CSV_COLUMNS = 200
+_MAX_HEADER_LINE_CHARS = 65_536
+_CTRL_TEXT_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
 
 BrokerDialect = Literal["nordnet", "generisk_csv"]
 CsvEventKind = Literal["kjop", "salg", "utbytte", "cash_transfer", "unsupported"]
@@ -180,11 +191,26 @@ def norm_tok(text: str) -> str:
     return _SPACE_RE.sub(" ", text.lstrip("\ufeff").strip()).translate(_FOLD).lower()
 
 
+_MAX_CSV_MONEY = MAX_MONEY
+_MAX_CSV_QTY = MAX_QTY
+
+
 def q2(val: Decimal) -> Decimal:
+    if not val.is_finite() or abs(val) > _MAX_CSV_MONEY:
+        raise InvalidOwnedSecurityError("ugyldig beløp i CSV-filen")
     try:
         return val.quantize(_CENT, rounding=ROUND_HALF_UP)
     except InvalidOperation as error:
         raise InvalidOwnedSecurityError("ugyldig beløp i CSV-filen") from error
+
+
+def q6(val: Decimal) -> Decimal:
+    if not val.is_finite() or abs(val) > _MAX_CSV_QTY:
+        raise InvalidOwnedSecurityError("ugyldig antall eller kurs i CSV-filen")
+    try:
+        return val.quantize(_QTY_QUANT, rounding=ROUND_HALF_UP)
+    except InvalidOperation as error:
+        raise InvalidOwnedSecurityError("ugyldig antall eller kurs i CSV-filen") from error
 
 
 def norm_name(name: str) -> str:
@@ -235,27 +261,56 @@ def _decode_bytes(content: bytes) -> tuple[str, str]:
     raise InvalidOwnedSecurityError("kunne ikke lese tegnsettet i CSV-filen")
 
 
+def _clean_csv_text(raw: str) -> str:
+    return _CTRL_TEXT_RE.sub("", raw).strip()
+
+
 def _detect_dialect(text: str) -> tuple[str, int, dict[str, int], BrokerDialect]:
-    lines = text.splitlines()
+    if "\x00" in text:
+        raise InvalidOwnedSecurityError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
+    # Stream only the first 15 lines (never text.splitlines() over 10 MB) so a
+    # newline- or semicolon-bomb upload cannot exhaust RAM or block the event loop.
+    sample_lines: list[str] = []
+    stream = io.StringIO(text)
+    for _ in range(15):
+        raw_line = stream.readline(_MAX_HEADER_LINE_CHARS + 1)
+        if not raw_line:
+            break
+        if len(raw_line) > _MAX_HEADER_LINE_CHARS and not raw_line.endswith(("\n", "\r")):
+            raise InvalidOwnedSecurityError(
+                "CSV-filen har for mange kolonner eller en ugyldig lang overskriftslinje"
+            )
+        sample_lines.append(raw_line.rstrip("\r\n"))
+
     best: tuple[int, int, str, int, list[str], dict[str, int]] | None = None
     for delim in ("\t", ";", ","):
-        for idx, line in enumerate(lines[:15]):
+        for idx, line in enumerate(sample_lines):
             if not line.strip():
                 continue
-            parsed = next(csv.reader([line], delimiter=delim), [])
-            if len(parsed) < 3:
+            try:
+                parsed = next(csv.reader([line], delimiter=delim), [])
+            except csv.Error as error:
+                raise InvalidOwnedSecurityError(
+                    "CSV-filen er skadet eller har ugyldige anførselstegn"
+                ) from error
+            if len(parsed) < 3 or len(parsed) > MAX_CSV_COLUMNS:
                 continue
             norm = [norm_tok(h) for h in parsed]
+            first_idx: dict[str, int] = {}
+            for col_i, tok in enumerate(norm):
+                first_idx.setdefault(tok, col_i)
             cmap = {
-                k: norm.index(a)
+                k: first_idx[a]
                 for k, aliases in _HEADERS.items()
-                if (a := next((x for x in aliases if x in norm), None)) is not None
+                if (a := next((x for x in aliases if x in first_idx), None)) is not None
             }
             if ("trade_date" in cmap or "book_date" in cmap) and "tx_type" in cmap:
                 cand = (len(cmap) * 10 + (2 if delim != "," else 0), -idx, delim, idx, norm, cmap)
                 if best is None or cand[:2] > best[:2]:
                     best = cand
-            break
+                break
     if best is None:
         raise InvalidOwnedSecurityError(
             "fant ingen gjenkjennelig kolonneoverskrift i CSV-filen "
@@ -356,25 +411,39 @@ def _trade_amounts(
     tot_nok: Decimal | None,
     fee: Decimal,
 ) -> tuple[Decimal, Decimal]:
-    sign = Decimal("1") if kind == "kjop" else Decimal("-1")
     comp = (
         q2(qty * abs(price) * fx)
         if price and price > ZERO and qty > _ZERO_QTY and fx and fx > ZERO
         else None
     )
     if tot_nok is None:
-        g = comp or ZERO
-        return g.quantize(_CENT), (g + sign * fee).quantize(_CENT)
-    t, tol = abs(tot_nok).quantize(_CENT), Decimal("0.05")
-    if comp is not None and abs(t - max(ZERO, comp + sign * fee)) <= tol:
-        g = max(ZERO, (t - sign * fee).quantize(_CENT))
+        g = q2(comp or ZERO)
+        net = q2(g + fee) if kind == "kjop" else q2(g - fee)
+        return g, net
+    tol = Decimal("0.05")
+    if kind == "salg":
+        # Preserve tot_nok's sign for sales so negative-net sales (fee > gross)
+        # do not flip sign and overstate proceeds by 2 * abs(tot_nok).
+        net_val = q2(tot_nok)
+        if comp is not None and abs(net_val - q2(comp - fee)) <= tol:
+            g = max(ZERO, q2(net_val + fee))
+        elif comp is not None and abs(net_val - comp) <= tol:
+            g = max(ZERO, net_val)
+        elif net_val < ZERO or broker == "nordnet":
+            g = max(ZERO, q2(net_val + fee))
+        else:
+            g = net_val
+        return g, q2(g - fee)
+    t = q2(abs(tot_nok))
+    if comp is not None and abs(t - q2(comp + fee)) <= tol:
+        g = max(ZERO, q2(t - fee))
     elif comp is not None and abs(t - comp) <= tol:
         g = t
-    elif broker == "nordnet" and (kind == "salg" or t > fee):
-        g = max(ZERO, (t - sign * fee).quantize(_CENT))
+    elif broker == "nordnet" and t > fee:
+        g = max(ZERO, q2(t - fee))
     else:
         g = t
-    return g, (g + sign * fee).quantize(_CENT)
+    return g, q2(g + fee)
 
 
 def _to_row(
@@ -450,6 +519,9 @@ def _to_row(
             if kind == "kjop" and gross <= ZERO:
                 warns.append("Mangler gyldig kjøpesum i NOK.")
                 review = True
+            elif kind == "salg" and e.tot_nok is None and e.price is None:
+                warns.append("Mangler gyldig salgssum i NOK.")
+                review = True
     elif not miss_fx:
         gross = q2(abs(e.tot_nok or ZERO))
         if gross <= ZERO:
@@ -460,11 +532,7 @@ def _to_row(
             review = True
         net = max(ZERO, q2(gross - wht))
 
-    ppu = (
-        (gross / qty).quantize(_QTY_QUANT, rounding=ROUND_HALF_UP)
-        if kind != "utbytte" and qty > _ZERO_QTY and gross > ZERO
-        else None
-    )
+    ppu = q6(gross / qty) if kind != "utbytte" and qty > _ZERO_QTY and gross > ZERO else None
     lines = tuple([e.line_no] + [x.line_no for x in whts] + [x.line_no for x in fees])
     return BrokerCsvRow(
         0,
@@ -497,65 +565,84 @@ def parse_broker_csv(content: bytes, *, filename: str | None = None) -> BrokerCs
     _ = filename
     text, encoding = _decode_bytes(content)
     delim, h_idx, cmap, broker = _detect_dialect(text)
-    reader = csv.reader(io.StringIO("\n".join(text.splitlines()[h_idx + 1 :])), delimiter=delim)
+    stream = io.StringIO(text)
+    for _ in range(h_idx + 1):
+        if not stream.readline():
+            break
+    reader = csv.reader(stream, delimiter=delim)
 
     def cell(r: Sequence[str], k: str) -> str:
         idx = cmap.get(k)
-        return r[idx].strip() if idx is not None and idx < len(r) else ""
+        return _clean_csv_text(r[idx]) if idx is not None and idx < len(r) else ""
 
     entries: list[_Entry] = []
-    for line_no, raw_row in enumerate(reader, start=h_idx + 2):
-        if not any(c.strip() for c in raw_row):
-            continue
-        if len(entries) >= MAX_CSV_ROWS:
-            raise InvalidOwnedSecurityError(
-                f"CSV-filen har mer enn {MAX_CSV_ROWS} rader. Del eksporten opp i mindre perioder"
-            )
-        rt, raw_ccy = cell(raw_row, "tx_type"), cell(raw_row, "ccy").upper()
-        ccy = raw_ccy if _CCY_RE.match(raw_ccy) else "NOK"
-        fx = _parse_dec(cell(raw_row, "fx"))
-        tot, fee, wht, warns, miss_fx = _to_nok(
-            ccy,
-            _parse_dec(cell(raw_row, "amount")),
-            _parse_dec(cell(raw_row, "amount_nok")),
-            abs(_parse_dec(cell(raw_row, "fee")) or ZERO),
-            abs(_parse_dec(cell(raw_row, "wht")) or ZERO),
-            fx,
-        )
-        qty = abs(_parse_dec(cell(raw_row, "qty")) or _ZERO_QTY).quantize(
-            _QTY_QUANT, rounding=ROUND_HALF_UP
-        )
-        ev_date = _parse_date(cell(raw_row, "trade_date")) or _parse_date(
-            cell(raw_row, "book_date")
-        )
-        entries.append(
-            _Entry(
-                line_no,
-                clean_ext_id(cell(raw_row, "ext_id")),
-                rt,
-                norm_tok(rt),
-                ev_date,
-                cell(raw_row, "name"),
-                clean_isin(cell(raw_row, "isin")),
-                qty,
-                _parse_dec(cell(raw_row, "price")),
-                tot,
-                fee,
-                wht,
+    physical_rows = 0
+    try:
+        for line_no, raw_row in enumerate(reader, start=h_idx + 2):
+            physical_rows += 1
+            if physical_rows > MAX_CSV_PHYSICAL_ROWS:
+                raise InvalidOwnedSecurityError(
+                    f"CSV-filen har mer enn {MAX_CSV_ROWS} rader. "
+                    "Del eksporten opp i mindre perioder"
+                )
+            if len(raw_row) > MAX_CSV_COLUMNS:
+                raise InvalidOwnedSecurityError(
+                    "CSV-filen har for mange kolonner eller en ugyldig lang overskriftslinje"
+                )
+            if not any(c.strip() for c in raw_row):
+                continue
+            if len(entries) >= MAX_CSV_ROWS:
+                raise InvalidOwnedSecurityError(
+                    f"CSV-filen har mer enn {MAX_CSV_ROWS} rader. "
+                    "Del eksporten opp i mindre perioder"
+                )
+            rt, raw_ccy = cell(raw_row, "tx_type"), cell(raw_row, "ccy").upper()
+            ccy = raw_ccy if _CCY_RE.match(raw_ccy) else "NOK"
+            fx = _parse_dec(cell(raw_row, "fx"))
+            tot, fee, wht, warns, miss_fx = _to_nok(
                 ccy,
+                _parse_dec(cell(raw_row, "amount")),
+                _parse_dec(cell(raw_row, "amount_nok")),
+                abs(_parse_dec(cell(raw_row, "fee")) or ZERO),
+                abs(_parse_dec(cell(raw_row, "wht")) or ZERO),
                 fx,
-                cell(raw_row, "note") or None,
-                bool(cell(raw_row, "cancelled")),
-                miss_fx,
-                warns,
             )
-        )
+            qty = q6(abs(_parse_dec(cell(raw_row, "qty")) or _ZERO_QTY))
+            ev_date = _parse_date(cell(raw_row, "trade_date")) or _parse_date(
+                cell(raw_row, "book_date")
+            )
+            entries.append(
+                _Entry(
+                    line_no,
+                    clean_ext_id(cell(raw_row, "ext_id")),
+                    rt,
+                    norm_tok(rt),
+                    ev_date,
+                    cell(raw_row, "name"),
+                    clean_isin(cell(raw_row, "isin")),
+                    qty,
+                    _parse_dec(cell(raw_row, "price")),
+                    tot,
+                    fee,
+                    wht,
+                    ccy,
+                    fx,
+                    cell(raw_row, "note") or None,
+                    bool(cell(raw_row, "cancelled")),
+                    miss_fx,
+                    warns,
+                )
+            )
+    except csv.Error as error:
+        raise InvalidOwnedSecurityError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
 
-    divs: dict[tuple[date | None, str], list[int]] = {}
-    trades: dict[tuple[date | None, str], list[int]] = {}
+    divs: dict[tuple[date, str], list[int]] = {}
+    trades: dict[tuple[date, str], list[int]] = {}
     for i, e in enumerate(entries):
         ident = e.isin or norm_core(e.name)
-        if e.cancelled or not ident:
+        if e.cancelled or e.ev_date is None or not ident:
             continue
         if e.norm_type in _DIV:
             divs.setdefault((e.ev_date, ident), []).append(i)
@@ -566,10 +653,10 @@ def parse_broker_csv(content: bytes, *, filename: str | None = None) -> BrokerCs
     extra_fee: dict[int, list[_Entry]] = {}
     consumed: set[int] = set()
     for i, e in enumerate(entries):
-        if e.cancelled:
+        if e.cancelled or e.ev_date is None:
             continue
         key = (e.ev_date, e.isin or norm_core(e.name))
-        if e.norm_type in _WHT and key in divs:
+        if e.norm_type in _WHT and len(divs.get(key, ())) == 1:
             extra_wht.setdefault(divs[key][0], []).append(e)
             consumed.add(i)
         elif (

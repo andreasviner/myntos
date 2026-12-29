@@ -21,8 +21,8 @@ work for any date range, and export cleanly to PDF and Norwegian Excel CSV.
 
 ## Before they start
 
-Anyone with access to the company can view and download both reports, whatever
-their role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can view and download both reports.
 
 ## Steps
 

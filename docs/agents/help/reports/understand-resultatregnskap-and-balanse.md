@@ -22,8 +22,9 @@ any custom date range («Valgt periode»).
 
 ## Before they start
 
-- Anyone with access to the company (including «Leser» and «Revisor») can view
-  and download reports on `/regnskap/`.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can view and download reports on
+  `/regnskap/`.
 - Open «Regnskap» from the «Mer» menu (or go to `https://myntos.no/regnskap/`).
 
 ## Steps

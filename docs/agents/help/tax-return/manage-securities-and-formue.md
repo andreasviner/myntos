@@ -28,8 +28,9 @@ annual tax-wealth values (**skattemessige formuesverdier**) for
 
 ### Add a brokerage or foreign bank account (sub-account of 1960)
 
-1. Open the company menu in the top right and select **Verdipapirer og formue**
-   (or go to **Innstillinger for selskapet** → **Selskapet** → **Kontonummer**).
+1. Open «Mer» in the top menu → «Verdipapirer og formue»
+   (`https://myntos.no/verdipapirer/`, also linked from **Innstillinger for
+   selskapet** → **Selskapet** → **Kontonummer**).
 2. Under **Megler- og bankkontoer (1960)**, open **Legg til megler- eller
    utenlandsk konto (1960)** (requires role «Administrator» or «Eier»).
 3. Choose **Kontotype**:
@@ -64,8 +65,12 @@ annual tax-wealth values (**skattemessige formuesverdier**) for
      `0` and **Inngående kostpris** at `0,00`.
    - For an existing holding already in your opening balance, enter its opening
      quantity and historical cost basis.
-3. Check or uncheck **Omfattet av fritaksmetoden (skatteloven § 2-38, gjelder
-   aksjeselskap)** as appropriate, then press **Lagre verdipapir**.
+3. Leave **Omfattet av fritaksmetoden (skatteloven § 2-38, gjelder
+   aksjeselskap)** unchecked by default (`false`, the safe statutory default),
+   and tick it only when the holding qualifies under skatteloven § 2-38 (for
+   example EEA shares or equity funds with at least 80 % equity share held by
+   an AS; bonds and debt instruments never qualify), then press **Lagre
+   verdipapir**.
 4. Use the action buttons on the security row to post vouchers directly in
    journal `VERD`:
    - **Kjøp**: enter **Handelsdato**, **Antall andeler / aksjer**, **Kjøpesum

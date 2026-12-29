@@ -6,24 +6,32 @@
  * they find: the half-done one if there is one, never a finished one hiding it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError, WrongCompanyError } from './api/core';
 import type { MvaPeriodRow, SaftArchive, SaftImport, SaftMoveReview } from './api';
+import * as saftImportApi from './api/saft_import';
 import {
   archiveLine,
   currentComparison,
   currentImport,
   defaultFiledOn,
+  dumpExportFilename,
+  excelExportFilename,
+  fullExportFilename,
   isWorking,
   keepingDocuments,
   keptSummary,
   postLabel,
   postedSummary,
+  saftExportFilename,
+  section75Filename,
   skipReason,
   summary,
   termsToConfirm,
   yearsToClose,
 } from './saftimport';
+import { createImportPoller, isTerminalImportPollError } from './saftimport_poll';
 
 function review(overrides: Partial<SaftMoveReview> = {}): SaftMoveReview {
   const year = (value: number, complete: boolean) => ({
@@ -256,5 +264,228 @@ describe('the VAT terms the old program filed', () => {
   it('records the deadline once it has passed, and today before then', () => {
     expect(defaultFiledOn(term(1), '2026-10-15')).toBe('2025-04-10');
     expect(defaultFiledOn(term(1), '2025-03-20')).toBe('2025-03-20');
+  });
+});
+
+describe('SAF-T import poller bounds, terminal errors, and company isolation', () => {
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    (globalThis as { window?: unknown }).window = {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    };
+    const listeners = new Map<string, Set<() => void>>();
+    (globalThis as { document?: unknown }).document = {
+      hidden: false,
+      addEventListener: (name: string, fn: () => void) => {
+        const set = listeners.get(name) ?? new Set();
+        set.add(fn);
+        listeners.set(name, set);
+      },
+      removeEventListener: (name: string, fn: () => void) => {
+        listeners.get(name)?.delete(fn);
+      },
+      _emit: (name: string) => {
+        for (const fn of listeners.get(name) ?? []) fn();
+      },
+    };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    (globalThis as { window?: unknown }).window = origWindow;
+    (globalThis as { document?: unknown }).document = origDocument;
+  });
+
+  it('classifies auth, permission, 404, and tenant errors as terminal', () => {
+    expect(isTerminalImportPollError(new ApiError(401, 'unauth', null))).toBe(true);
+    expect(isTerminalImportPollError(new ApiError(403, 'forbidden', null))).toBe(true);
+    expect(isTerminalImportPollError(new ApiError(404, 'missing', null))).toBe(true);
+    expect(isTerminalImportPollError(new WrongCompanyError('wrong company', 1, 2))).toBe(true);
+    expect(isTerminalImportPollError(new ApiError(503, 'unavailable', null))).toBe(false);
+    expect(isTerminalImportPollError(new Error('network'))).toBe(false);
+  });
+
+  it('stops polling after maxPolls so a stuck job never keeps Neon awake', async () => {
+    const stuckJob = job(10, { status: 'reading' });
+    const spy = vi.spyOn(saftImportApi, 'getSaftImport').mockResolvedValue(stuckJob);
+    const onStopped = vi.fn();
+    const onUpdated = vi.fn();
+
+    const poller = createImportPoller({
+      baseIntervalMs: 100,
+      maxPolls: 2,
+      getCompanyId: () => 1,
+      getImportJob: () => stuckJob,
+      getCompareJob: () => null,
+      getDocumentJob: () => null,
+      onJobsUpdated: onUpdated,
+      onError: vi.fn(),
+      onStopped,
+    });
+
+    poller.schedule();
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(onStopped).toHaveBeenCalledTimes(1);
+    poller.destroy();
+  });
+
+  it('stops immediately on terminal 403/401/WrongCompanyError without retrying', async () => {
+    const workingJob = job(11, { status: 'posting' });
+    const spy = vi
+      .spyOn(saftImportApi, 'getSaftImport')
+      .mockRejectedValue(new ApiError(403, 'Ingen tilgang', null));
+    const onError = vi.fn();
+    const onStopped = vi.fn();
+
+    const poller = createImportPoller({
+      baseIntervalMs: 100,
+      getCompanyId: () => 1,
+      getImportJob: () => workingJob,
+      getCompareJob: () => null,
+      getDocumentJob: () => null,
+      onJobsUpdated: vi.fn(),
+      onError,
+      onStopped,
+    });
+
+    poller.schedule();
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onStopped).toHaveBeenCalledWith('Ingen tilgang');
+    poller.destroy();
+  });
+
+  it('cancels and discards stale poll results when active company changes mid-flight', async () => {
+    let activeCompanyId = 1;
+    const workingJob = job(12, { status: 'reading' });
+    let resolvePoll!: (value: SaftImport) => void;
+    vi.spyOn(saftImportApi, 'getSaftImport').mockImplementation(
+      () =>
+        new Promise<SaftImport>((resolve) => {
+          resolvePoll = resolve;
+        }),
+    );
+    const onUpdated = vi.fn();
+
+    const poller = createImportPoller({
+      baseIntervalMs: 100,
+      getCompanyId: () => activeCompanyId,
+      getImportJob: () => workingJob,
+      getCompareJob: () => null,
+      getDocumentJob: () => null,
+      onJobsUpdated: onUpdated,
+      onError: vi.fn(),
+      onStopped: vi.fn(),
+    });
+
+    poller.schedule();
+    await vi.advanceTimersByTimeAsync(100);
+    activeCompanyId = 2;
+    resolvePoll(job(12, { status: 'ready' }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onUpdated).not.toHaveBeenCalled();
+    poller.destroy();
+  });
+
+  it('stops polling when maxDurationMs is exceeded', async () => {
+    let clock = 1_000;
+    const stuckJob = job(13, { status: 'reading' });
+    const spy = vi.spyOn(saftImportApi, 'getSaftImport').mockResolvedValue(stuckJob);
+    const onStopped = vi.fn();
+
+    const poller = createImportPoller({
+      baseIntervalMs: 100,
+      maxPolls: 100,
+      maxDurationMs: 500,
+      now: () => clock,
+      getCompanyId: () => 1,
+      getImportJob: () => stuckJob,
+      getCompareJob: () => null,
+      getDocumentJob: () => null,
+      onJobsUpdated: vi.fn(),
+      onError: vi.fn(),
+      onStopped,
+    });
+
+    poller.schedule();
+    clock += 600;
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(spy).toHaveBeenCalledTimes(0);
+    expect(onStopped).toHaveBeenCalledTimes(1);
+    poller.destroy();
+  });
+
+  it('discards stale poll responses if the job was discarded or replaced mid-flight', async () => {
+    let activeImport: SaftImport | null = job(20, { status: 'reading' });
+    let resolvePoll!: (value: SaftImport) => void;
+    vi.spyOn(saftImportApi, 'getSaftImport').mockImplementation(
+      () =>
+        new Promise<SaftImport>((resolve) => {
+          resolvePoll = resolve;
+        }),
+    );
+    const onUpdated = vi.fn();
+
+    const poller = createImportPoller({
+      baseIntervalMs: 100,
+      getCompanyId: () => 1,
+      getImportJob: () => activeImport,
+      getCompareJob: () => null,
+      getDocumentJob: () => null,
+      onJobsUpdated: onUpdated,
+      onError: vi.fn(),
+      onStopped: vi.fn(),
+    });
+
+    poller.schedule();
+    await vi.advanceTimersByTimeAsync(100);
+    // User discards job 20 while GET /innlesing/20 is still in flight.
+    activeImport = null;
+    resolvePoll(job(20, { status: 'ready' }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onUpdated).not.toHaveBeenCalled();
+    poller.destroy();
+  });
+});
+
+describe('SAF-T and export download filenames', () => {
+  it('builds RF-1363 Oslo-time SAF-T filenames and sanitized export names', () => {
+    const company = { id: 4, orgnr: '912 345 678' };
+    const fixedDate = new Date('2026-06-15T12:30:45Z'); // CEST = UTC+2 -> 14:30:45
+    expect(saftExportFilename(company, fixedDate)).toBe(
+      'SAF-T Financial_912345678_20260615143045_1_1.xml',
+    );
+    expect(excelExportFilename(company, 2026)).toBe('regnskap_912345678_2026.xlsx');
+    expect(dumpExportFilename(company, undefined, '2026-06-15')).toBe(
+      'myntos-dump-912345678-20260615.zip',
+    );
+    expect(dumpExportFilename(company, 2025, '2026-06-15')).toBe(
+      'myntos-dump-912345678-2025-20260615.zip',
+    );
+    expect(fullExportFilename(company, '2026-06-15')).toBe(
+      'myntos-eksport-912345678-20260615.zip',
+    );
+    expect(section75Filename(company, 'pdf')).toBe('melding-paragraf-7-5-912345678.pdf');
+    expect(section75Filename({ id: 4, orgnr: null }, 'txt')).toBe(
+      'melding-paragraf-7-5-privat-4.txt',
+    );
   });
 });

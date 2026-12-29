@@ -2,6 +2,7 @@
  * Overview KPI, books-behind, recent cash-flow, and SAF-T import invite
  * renderers extracted from `src/pages/index.astro`.
  */
+import { formatOreBigInt, parseOreBigInt } from './amount';
 import {
   listSaftImports,
   type CashFlowEntry,
@@ -15,7 +16,7 @@ import { isoDate, kroner } from './format';
 import { t } from './i18n';
 import { booksBehind, type BooksBehind } from './regnskap';
 import { currentImport, isWorking } from './saftimport';
-import { canInCompany } from './session';
+import { canInCompany, isTestCompany } from './session';
 
 function text(value: string): Text {
   return document.createTextNode(value);
@@ -63,10 +64,10 @@ export function renderHomeSummary(
   el('#stat-out').textContent = kroner(summary.total_out);
 
   const outNote = el('#stat-out-note');
-  const payrollPayable = Number(summary.payroll_payable ?? '0');
-  const cardBalance = Number(summary.credit_card_balance ?? '0');
+  const payrollOre = parseOreBigInt(summary.payroll_payable ?? '0');
+  const cardOre = parseOreBigInt(summary.credit_card_balance ?? '0');
   const pendingParts: string[] = [];
-  if (payrollPayable > 0 && summary.payroll_payable !== undefined) {
+  if (payrollOre > 0n && summary.payroll_payable !== undefined) {
     pendingParts.push(
       t(
         `${kroner(summary.payroll_payable)} skyldig lønn/trekk`,
@@ -74,7 +75,7 @@ export function renderHomeSummary(
       ),
     );
   }
-  if (cardBalance > 0) {
+  if (cardOre > 0n) {
     pendingParts.push(
       t(
         `${kroner(summary.credit_card_balance)} kredittkort`,
@@ -95,25 +96,26 @@ export function renderHomeSummary(
 
   const net = el('#stat-net');
   net.textContent = kroner(summary.net);
-  net.className = `stat-value ${Number(summary.net) < 0 ? 'amount-out' : 'amount-in'}`;
+  net.className = `stat-value ${parseOreBigInt(summary.net) < 0n ? 'amount-out' : 'amount-in'}`;
   el('#stat-count').textContent =
     `${summary.entry_count} ${summary.entry_count === 1 ? 'føring' : 'føringer'} i ${summary.financial_year}`;
 
   const vatCell = el('#ledger-cell-vat');
   const vatLink = el<HTMLAnchorElement>('#ledger-vat-link');
   const isPrivate = activeCompany?.is_private === true || activeCompany?.orgnr === null;
-  const vat = Number(summary.vat_position);
+  const vatOre = parseOreBigInt(summary.vat_position);
   const behind = booksBehind(summary);
   const vatValue = el('#stat-vat');
-  const settled = summary.vat_settled.replace(/^-/, '');
+  const settledOre = parseOreBigInt(summary.vat_settled);
+  const settledAbs = formatOreBigInt(settledOre < 0n ? -settledOre : settledOre);
   if (isPrivate) {
     show(vatCell, false);
   } else if (
     activeCompany !== null &&
     !activeCompany.vat_registered &&
     behind === null &&
-    vat === 0 &&
-    Number(settled) === 0
+    vatOre === 0n &&
+    settledOre === 0n
   ) {
     show(vatCell, true);
     vatValue.dataset.stale = 'true';
@@ -132,15 +134,15 @@ export function renderHomeSummary(
     } else {
       vatValue.textContent = kroner(summary.vat_position);
       const vatBase =
-        vat >= 0
+        vatOre >= 0n
           ? t('anslått å betale', 'estimated to pay')
           : t('anslått til gode', 'estimated refund');
       el('#stat-vat-note').textContent =
         vatBase +
-        (Number(settled) !== 0 && vat !== 0
+        (settledOre !== 0n && vatOre !== 0n
           ? t(
-              `, herav ${kroner(settled)} levert og ikke ført betalt`,
-              `, of which ${kroner(settled)} is filed and not yet recorded paid`,
+              `, herav ${kroner(settledAbs)} levert og ikke ført betalt`,
+              `, of which ${kroner(settledAbs)} is filed and not yet recorded paid`,
             )
           : '');
     }
@@ -211,13 +213,19 @@ export function renderHomeImportInvite(
   const copy = el('#start-import-text');
   const link = el<HTMLAnchorElement>('#start-import-link');
   const dismissBtn = el<HTMLButtonElement>('#start-import-dismiss');
+  const canWrite =
+    activeCompany !== null && canInCompany(activeCompany, 'ledger:write');
+  if (!canWrite) {
+    show(dismissBtn, false);
+    show(card, false);
+    return;
+  }
   if (job === null) {
     const hideInvite =
       firstRunVisible ||
-      activeCompany === null ||
       activeCompany.is_private === true ||
       activeCompany.orgnr === null ||
-      activeCompany.is_test === true ||
+      isTestCompany(activeCompany) ||
       isImportInviteDismissed(activeCompany.id);
     show(dismissBtn, !hideInvite);
     show(card, !hideInvite);

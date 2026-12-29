@@ -53,7 +53,7 @@ import '../styles/verdipapirer.css';
       </div>
     </details>
 
-    <p class="status" id="page-status" hidden></p>
+    <p class="status" id="page-status" role="status" hidden></p>
     <div class="loading-box" id="loading">
       <Loader variant="screen" label="Henter verdipapirer og formue …" />
     </div>
@@ -155,7 +155,7 @@ import '../styles/verdipapirer.css';
               <button type="submit" class="btn btn-primary" id="tr-submit">Bokfør overføring</button>
             </div>
           </form>
-          <p class="status" id="transfer-status" hidden></p>
+          <p class="status" id="transfer-status" role="status" hidden></p>
         </details>
 
         <details class="form-details" id="add-broker-details" hidden>
@@ -207,7 +207,7 @@ import '../styles/verdipapirer.css';
               </button>
             </div>
           </form>
-          <p class="status" id="add-broker-status" hidden></p>
+          <p class="status" id="add-broker-status" role="status" hidden></p>
         </details>
 
         <details class="form-details" id="recent-transfers-details" hidden>
@@ -351,7 +351,7 @@ import '../styles/verdipapirer.css';
               <input type="date" id="sec-disposed" />
             </label>
             <label class="check full-width">
-              <input type="checkbox" id="sec-fritak" checked />
+              <input type="checkbox" id="sec-fritak" />
               <span>Omfattet av fritaksmetoden (skatteloven § 2-38, gjelder aksjeselskap)</span>
             </label>
             <label class="field full-width">
@@ -363,8 +363,8 @@ import '../styles/verdipapirer.css';
               <button type="button" class="btn btn-ghost" id="sec-cancel" hidden>Avbryt redigering</button>
             </div>
           </form>
-          <p class="status" id="sec-status" hidden></p>
         </details>
+        <p class="status" id="sec-status" role="status" hidden></p>
 
         <VerdipapirerCsvImport />
       </section>
@@ -479,8 +479,8 @@ import '../styles/verdipapirer.css';
               <button type="button" class="btn btn-ghost" id="val-cancel" hidden>Avbryt redigering</button>
             </div>
           </form>
-          <p class="status" id="val-status" hidden></p>
         </details>
+        <p class="status" id="val-status" role="status" hidden></p>
       </section>
     </div>
 
@@ -490,7 +490,7 @@ import '../styles/verdipapirer.css';
         <button type="button" class="btn btn-ghost btn-small" id="dlg-close" aria-label="Lukk">Lukk</button>
       </div>
       <p class="verd-dialog-sub" id="dlg-sub"></p>
-      <p class="status" id="dlg-status" hidden></p>
+      <p class="status" id="dlg-status" role="status" hidden></p>
 
       <div id="dlg-panel-kjop" hidden>
         <form id="form-kjop" class="grid-form" novalidate>

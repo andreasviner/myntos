@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from myntos.core.clock import as_utc
 from myntos.core.i18n import normalize_language
 from myntos.domain.frister.rules import Kind
 from myntos.domain.frister.service import Frist
@@ -100,10 +101,9 @@ class DueDeadlineNotification:
     route: str
 
 
-def _as_oslo(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(OSLO_TZ)
-    return dt.astimezone(OSLO_TZ)
+def as_oslo(dt: datetime) -> datetime:
+    """Convert ``dt`` (treating naive datetimes as UTC) to ``Europe/Oslo``."""
+    return as_utc(dt).astimezone(OSLO_TZ)
 
 
 def _nudge_to_civil_hours(dt_oslo: datetime) -> datetime:
@@ -140,7 +140,7 @@ def first_deliverable_at(frist: Frist, ctx: CompanyDeadlineContext) -> datetime 
             return None
         posted_at = ctx.payroll_posted_at.get((frist.year, frist.termin))
         if posted_at is not None:
-            return _as_oslo(posted_at)
+            return as_oslo(posted_at)
         # No posted payroll run yet: month becomes complete on the 1st of the next month.
         next_year, next_month = (
             (frist.year + 1, 1) if frist.termin == 12 else (frist.year, frist.termin + 1)
@@ -165,7 +165,7 @@ def first_deliverable_at(frist: Frist, ctx: CompanyDeadlineContext) -> datetime 
         if closed_at is None:
             return None
         year_end_open = datetime(frist.year + 1, 1, 1, 0, 0, tzinfo=OSLO_TZ)
-        closed_oslo = _as_oslo(closed_at)
+        closed_oslo = as_oslo(closed_at)
         return max(year_end_open, closed_oslo)
 
     return None
@@ -223,7 +223,7 @@ def evaluate_due_for_frist(
     if frist.done is True:
         return []
 
-    now_oslo = _as_oslo(now)
+    now_oslo = as_oslo(now)
     # Statutory Norwegian filing deadlines expire at 23:59:59 Oslo on ``frist.deadline``.
     deadline_cutoff = datetime.combine(
         frist.deadline + timedelta(days=1), time(0, 0), tzinfo=OSLO_TZ
@@ -341,7 +341,7 @@ def build_deadline_payload(
 ) -> PushPayload:
     """Render a localized, zero-PII push notification for ``item``."""
     lang = normalize_language(language)
-    now_oslo = _as_oslo(now)
+    now_oslo = as_oslo(now)
     brand = brand_display_name()
     label = display_label(item.frist, lang)
     deadline_nb = item.frist.deadline.strftime("%d.%m.%Y")

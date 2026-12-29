@@ -11,8 +11,12 @@ from typing import Any, Literal, cast
 from fastapi import BackgroundTasks, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.api.deps import Storage
 from myntos.api.v1.cashflow.schemas import CompositeLineRequest
 from myntos.api.v1.mottak_schemas import (
+    AttachInboxDocumentsRequest,
+    AttachInboxDocumentsResponse,
+    BookIncomingMailRequest,
     InboundEmailSettingsResponse,
     IncomingMailDetailResponse,
     IncomingMailSummaryResponse,
@@ -20,6 +24,8 @@ from myntos.api.v1.mottak_schemas import (
 )
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.db.session import run_uninterruptible
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.service import CompositePart
 from myntos.domain.leverandor import service as leverandor_service
@@ -49,8 +55,23 @@ def build_settings_response(
     spam_cluster_count: int | None = None,
     spam_sender_clusters: list[mottak_spam.SpamSenderCluster] | None = None,
 ) -> InboundEmailSettingsResponse:
+    from myntos.core import brand
+
     settings = get_settings()
-    domain = settings.inbound_email_domain.strip().lower()
+    raw_domain = settings.inbound_email_domain.strip().lower()
+    # On self-hosted instances where inbound email is NOT configured and the
+    # default hosted ``myntos.no`` domain was left untouched, never expose a
+    # ``<slug>@myntos.no`` address that would route user emails to hosted
+    # myntos.no instead of their own server.
+    hide_hosted_domain = (
+        not settings.inbound_email_configured
+        and brand.is_self_hosted_deployment(settings)
+        and raw_domain == "myntos.no"
+    )
+    domain = "" if hide_hosted_domain else raw_domain
+    address = (
+        "" if hide_hosted_domain else address_rules.format_inbox_address(inbox.local_part, domain)
+    )
     active_bulk_until = (
         as_utc(inbox.bulk_import_until)
         if inbox.bulk_import_until is not None and mottak_service.is_bulk_import_active(inbox)
@@ -65,7 +86,7 @@ def build_settings_response(
     )
     return InboundEmailSettingsResponse(
         available=settings.inbound_email_configured,
-        address=address_rules.format_inbox_address(inbox.local_part, domain),
+        address=address,
         local_part=inbox.local_part,
         domain=domain,
         enabled=inbox.enabled,
@@ -245,10 +266,10 @@ def parse_webhook_auth_headers(
     """Validate timestamp skew and signature format BEFORE reading the request body."""
     if not timestamp_header or not signature_header:
         raise InvalidWebhookSignatureError("manglende signatur eller tidsstempel")
-    try:
-        sent_at = int(timestamp_header.strip())
-    except ValueError as error:
-        raise InvalidWebhookSignatureError("ugyldig tidsstempel-header") from error
+    ts_raw = timestamp_header.strip()
+    if not ts_raw or len(ts_raw) > 20 or not ts_raw.isascii() or not ts_raw.isdigit():
+        raise InvalidWebhookSignatureError("ugyldig tidsstempel-header")
+    sent_at = int(ts_raw)
     if abs(int(time.time()) - sent_at) > _WEBHOOK_MAX_SKEW_SECONDS:
         raise InvalidWebhookSignatureError("webhook-tidsstempelet er utløpt")
 
@@ -263,6 +284,10 @@ def parse_webhook_auth_headers(
     return sent_at, digest_hex.lower()
 
 
+def _has_control_char(value: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
 def verify_webhook_signature(
     *,
     secret: str,
@@ -272,7 +297,7 @@ def verify_webhook_signature(
     envelope_from: str,
     raw_body: bytes,
 ) -> None:
-    if "\r" in envelope_to or "\n" in envelope_to or "\r" in envelope_from or "\n" in envelope_from:
+    if _has_control_char(envelope_to) or _has_control_char(envelope_from):
         raise InvalidWebhookSignatureError("ugyldige konvolutt-headere")
     signing_prefix = f"{sent_at}\n{envelope_to.strip().lower()}\n{envelope_from.strip().lower()}\n"
     expected = hmac.new(
@@ -437,3 +462,245 @@ async def schedule_inbound_email_side_effects(
             company_id=result.company_id,
             mail_ids=result.auto_analyze_document_ids,
         )
+
+
+async def ingest_and_commit_inbound_email(
+    db: AsyncSession,
+    storage: Storage,
+    request: Request,
+    background: BackgroundTasks,
+    *,
+    raw_mime: bytes,
+    envelope_from: str,
+    envelope_to: str,
+    domain: str,
+    max_per_hour: int,
+    spam_retention_days: int,
+) -> Any:
+    """Ingest inbound email, commit atomically before side effects, and clean orphans on abort."""
+    uploaded_keys: list[str] = []
+    committed = False
+    try:
+        result = await mottak_service.ingest_inbound_email(
+            db,
+            storage,
+            raw_mime=raw_mime,
+            envelope_from=envelope_from,
+            envelope_to=envelope_to,
+            domain=domain,
+            max_per_hour=max_per_hour,
+            spam_retention_days=spam_retention_days,
+            uploaded_keys=uploaded_keys,
+        )
+        if not db.in_nested_transaction():
+
+            async def _commit_ingest() -> None:
+                nonlocal committed
+                await db.commit()
+                committed = True
+
+            await run_uninterruptible(_commit_ingest())
+        else:
+            committed = True
+    except BaseException:
+        if not committed and uploaded_keys:
+            await bilag_service.cleanup_orphan_blobs(db, storage, uploaded_keys)
+        raise
+
+    await schedule_inbound_email_side_effects(db, request, background, result=result)
+    return result
+
+
+async def upload_and_commit_direct_documents(
+    db: AsyncSession,
+    storage: Storage,
+    request: Request,
+    background: BackgroundTasks,
+    *,
+    company: Company,
+    user_email: str,
+    user_name: str,
+    uploads: list[tuple[str | None, bytes]],
+    note: str | None,
+) -> list[IncomingMailSummaryResponse]:
+    """Upload Mottatt receipts and commit atomically with orphan-blob cleanup on abort."""
+    from myntos.core import brand
+
+    settings = get_settings()
+    raw_domain = settings.inbound_email_domain.strip().lower()
+    upload_domain = (
+        "local"
+        if (
+            not settings.inbound_email_configured
+            and brand.is_self_hosted_deployment(settings)
+            and raw_domain == "myntos.no"
+        )
+        else raw_domain
+    )
+    uploaded_keys: list[str] = []
+    committed = False
+    try:
+        docs = await mottak_service.upload_mail_documents(
+            db,
+            storage,
+            company=company,
+            files=uploads,
+            uploader_email=user_email,
+            uploader_name=user_name,
+            domain=upload_domain,
+            note=note,
+            uploaded_keys=uploaded_keys,
+        )
+        summaries = await build_company_mail_summaries(
+            db, company=company, docs=docs, include_ap_links=False
+        )
+        doc_ids = [doc.id for doc in docs]
+
+        # Commit the uploaded rows strictly BEFORE calling webhook/auto-KI
+        # schedulers (which commit internally), so a failure or cancellation in
+        # a scheduler can NEVER trigger orphan-blob cleanup on committed blobs.
+        if not db.in_nested_transaction():
+
+            async def _commit_upload() -> None:
+                nonlocal committed
+                await db.commit()
+                committed = True
+
+            await run_uninterruptible(_commit_upload())
+        else:
+            committed = True
+    except BaseException:
+        if not committed and uploaded_keys:
+            await bilag_service.cleanup_orphan_blobs(db, storage, uploaded_keys)
+        raise
+
+    for doc_id in doc_ids:
+        await webhook_service.schedule_event(
+            db,
+            request,
+            background,
+            company_id=company.id,
+            event_type="innkommende.mottatt",
+            resource_type="incoming_document",
+            resource_id=doc_id,
+        )
+    if not getattr(company, "is_test", False):
+        await mottak_auto_ki.schedule_mottak_auto_analysis(
+            db,
+            request,
+            background,
+            company_id=company.id,
+            mail_ids=doc_ids,
+        )
+    return summaries
+
+
+async def book_and_commit_mail_document(
+    db: AsyncSession,
+    storage: Storage,
+    *,
+    company: Company,
+    mail_id: int,
+    payload: BookIncomingMailRequest,
+    resolved_dims: list[int],
+    resolved_lines: list[CompositePart] | None,
+    user_id: int,
+    agent_key_id: int | None,
+) -> IncomingMailDetailResponse:
+    """Book an inbox document, commit atomically via ``run_uninterruptible``, and build detail."""
+    uploaded_keys: list[str] = []
+    committed = False
+    try:
+        doc, _ = await mottak_service.book_mail_document(
+            db,
+            storage,
+            company=company,
+            mail_id=mail_id,
+            type_code=payload.type_code,
+            occurred_on=payload.occurred_on,
+            gross_amount=payload.gross_amount,
+            lines=resolved_lines,
+            description=payload.description,
+            tax_code=payload.tax_code,
+            payment_method=payload.payment_method,
+            party_id=payload.party_id,
+            account_number=payload.account_number,
+            dimension_value_ids=resolved_dims,
+            as_supplier_invoice=payload.as_supplier_invoice,
+            paid_privately=payload.paid_privately,
+            paid_by_role=payload.paid_by_role,
+            paid_by_name=payload.paid_by_name,
+            invoice_number=payload.invoice_number,
+            due_date=payload.due_date,
+            payment_reference=payload.payment_reference,
+            supplier_bank_account=payload.supplier_bank_account,
+            is_credit_note=payload.is_credit_note,
+            allow_duplicate=payload.allow_duplicate,
+            extra_mail_ids=payload.extra_mail_ids,
+            created_by_user_id=user_id,
+            created_via_agent_key_id=agent_key_id,
+            uploaded_keys=uploaded_keys,
+        )
+        if not db.in_nested_transaction():
+
+            async def _commit_booking() -> None:
+                nonlocal committed
+                await db.commit()
+                committed = True
+
+            await run_uninterruptible(_commit_booking())
+        else:
+            committed = True
+    except BaseException:
+        if not committed and uploaded_keys:
+            await bilag_service.cleanup_orphan_blobs(db, storage, uploaded_keys)
+        raise
+
+    return await build_company_mail_detail(db, company=company, doc=doc, include_ap_links=True)
+
+
+async def attach_and_commit_mail_documents(
+    db: AsyncSession,
+    storage: Storage,
+    *,
+    company: Company,
+    payload: AttachInboxDocumentsRequest,
+    user_id: int,
+) -> AttachInboxDocumentsResponse:
+    """Attach inbox documents onto an existing voucher with atomic commit & orphan cleanup."""
+    uploaded_keys: list[str] = []
+    committed = False
+    try:
+        voucher, attached = await mottak_service.attach_mail_documents_to_voucher(
+            db,
+            storage,
+            company=company,
+            voucher_id=payload.voucher_id,
+            mail_ids=payload.mail_ids,
+            uploaded_by_user_id=user_id,
+            uploaded_keys=uploaded_keys,
+        )
+        if not db.in_nested_transaction():
+
+            async def _commit_attach() -> None:
+                nonlocal committed
+                await db.commit()
+                committed = True
+
+            await run_uninterruptible(_commit_attach())
+        else:
+            committed = True
+    except BaseException:
+        if not committed and uploaded_keys:
+            await bilag_service.cleanup_orphan_blobs(db, storage, uploaded_keys)
+        raise
+
+    items = await build_company_mail_summaries(
+        db, company=company, docs=attached, include_ap_links=True
+    )
+    return AttachInboxDocumentsResponse(
+        voucher_id=voucher.id,
+        voucher_no=voucher.transaction_id,
+        attached_count=len(attached),
+        items=items,
+    )

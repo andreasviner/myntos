@@ -32,7 +32,10 @@ Windows Hello, a passkey-capable password manager, or a physical security key
 1. Open `https://myntos.no/konto/#passnokler` and find the card «Passnøkler
    (WebAuthn / Face ID / Touch ID)».
 2. Enter a recognizable label under «Navn på passnøkkel» (for example «MacBook
-   Pro Touch ID» or «iPhone Face ID»).
+   Pro Touch ID» or «iPhone Face ID»). If the account has a password, confirm
+   it in «Bekreft passordet ditt» (passwordless Google, Microsoft, or Apple
+   accounts instead need a recent sign-in within the last 10 minutes), and enter
+   a code in «Engangskode (2FA)» if two-factor authentication is active.
 3. Press «Registrer ny passnøkkel».
 4. Confirm with Face ID, Touch ID, Windows Hello, your password manager, or your
    hardware security key when the browser prompts you.
@@ -45,8 +48,9 @@ Windows Hello, a passkey-capable password manager, or a physical security key
    to revoke.
 2. Press «Fjern» beside that passkey. Myntos immediately invalidates it and
    confirms «Passnøkkelen «<navn>» er fjernet.».
-3. If the device was lost or stolen, also scroll down to «Innloggingene dine» on
-   `/konto/` and press «Logg ut alle andre enheter».
+3. If the device was lost or stolen, also open the «Enheter og økter» tab on
+   `/konto/#enheter` under «Innloggingene dine» and press «Logg ut alle andre
+   enheter».
 
 ## If something stops them
 

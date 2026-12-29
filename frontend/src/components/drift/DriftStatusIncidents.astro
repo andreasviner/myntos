@@ -1,0 +1,85 @@
+---
+import Mascot from '../Mascot.astro';
+---
+
+{/* Offentlige driftsmeldinger på /drift/. Drives av lib/drift_status_incidents.ts. */}
+<section class="block" aria-labelledby="status-incidents-title">
+  <div class="block-head">
+    <h2 id="status-incidents-title">
+      Driftsmeldinger <span class="tally" id="status-incidents-tally"></span>
+    </h2>
+    <a class="btn btn-ghost btn-small" href="/status/">Åpne /status/</a>
+  </div>
+  <p class="card-hint">
+    Publiser og oppdater offentlige driftsmeldinger eller planlagt vedlikehold som vises på
+    <a href="/status/">/status/</a>.
+  </p>
+  <p class="status" id="status-incidents-status" hidden></p>
+
+  <form class="card incident-form" id="status-incident-form" novalidate>
+    <div class="incident-form-grid">
+      <label class="field">
+        <span>Tittel</span>
+        <input
+          type="text"
+          name="title"
+          id="incident-title"
+          maxlength="200"
+          placeholder="F.eks. Planlagt databasevedlikehold"
+          required
+        />
+      </label>
+      <label class="field">
+        <span>Status</span>
+        <select name="status" id="incident-status">
+          <option value="investigating">Undersøker</option>
+          <option value="identified">Identifisert</option>
+          <option value="monitoring">Overvåker</option>
+          <option value="scheduled">Planlagt</option>
+          <option value="resolved">Løst</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Påvirkning</span>
+        <select name="impact" id="incident-impact">
+          <option value="minor">Mindre påvirkning</option>
+          <option value="major">Større avbrudd</option>
+          <option value="maintenance">Vedlikehold</option>
+          <option value="none">Melding</option>
+        </select>
+      </label>
+    </div>
+    <fieldset class="incident-components">
+      <legend>Berørte komponenter</legend>
+      <label><input type="checkbox" name="components" value="api" /> API</label>
+      <label><input type="checkbox" name="components" value="database" /> Database</label>
+      <label><input type="checkbox" name="components" value="storage" /> Dokumentlager</label>
+      <label><input type="checkbox" name="components" value="auth" /> Innlogging</label>
+      <label><input type="checkbox" name="components" value="peppol" /> EHF / Peppol</label>
+      <label><input type="checkbox" name="components" value="government" /> Altinn / Skatteetaten</label>
+      <label><input type="checkbox" name="components" value="ki" /> KI</label>
+    </fieldset>
+    <label class="field">
+      <span>Meldingstekst</span>
+      <textarea
+        name="body"
+        id="incident-body"
+        rows="3"
+        maxlength="4000"
+        placeholder="Kort og konkret forklaring til kundene …"
+        required
+      ></textarea>
+    </label>
+    <div class="incident-form-actions">
+      <button class="btn btn-primary btn-small" type="submit" id="incident-submit">
+        Publiser driftsmelding
+      </button>
+    </div>
+  </form>
+
+  <ul class="rows" id="status-incidents-list"></ul>
+  <div class="empty-box empty-box-compact" id="status-incidents-empty" hidden>
+    <Mascot pose="skjold" width={84} />
+    <p>Ingen driftsmeldinger publisert.</p>
+  </div>
+</section>

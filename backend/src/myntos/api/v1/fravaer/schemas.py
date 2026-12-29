@@ -6,9 +6,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT
 
 # --- Schemas: Vacation balances & entitlements ----------------------------------------
 
@@ -187,6 +188,12 @@ class NavEndringAarsakItem(BaseModel):
     gjelder_fra: date | None = None
     ble_kjent_fra: date | None = None
 
+    @model_validator(mode="after")
+    def _validate_dates(self) -> NavEndringAarsakItem:
+        if self.fom is not None and self.tom is not None and self.tom < self.fom:
+            raise ValueError("til-dato kan ikke være før fra-dato")
+        return self
+
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"aarsak": self.aarsak}
         if self.fom is not None:
@@ -202,9 +209,15 @@ class NavEndringAarsakItem(BaseModel):
 
 class NavNaturalytelseItem(BaseModel):
     naturalytelse: str = Field(min_length=1, max_length=64)
-    beloep_per_maaned: Decimal = Field(ge=ZERO)
+    beloep_per_maaned: Decimal = Field(ge=ZERO, le=MAX_PAYROLL_AMOUNT, allow_inf_nan=False)
     bortfaller_fra: date
     bortfaller_til: date | None = None
+
+    @model_validator(mode="after")
+    def _validate_dates(self) -> NavNaturalytelseItem:
+        if self.bortfaller_til is not None and self.bortfaller_til < self.bortfaller_fra:
+            raise ValueError("til-dato kan ikke være før fra-dato")
+        return self
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -218,7 +231,7 @@ class NavNaturalytelseItem(BaseModel):
 
 
 class NavRefusjonEndringItem(BaseModel):
-    beloep_per_maaned: Decimal = Field(ge=ZERO)
+    beloep_per_maaned: Decimal = Field(ge=ZERO, le=MAX_PAYROLL_AMOUNT, allow_inf_nan=False)
     startdato: date
 
     def to_dict(self) -> dict[str, Any]:
@@ -232,13 +245,19 @@ class NavDatePeriodItem(BaseModel):
     fom: date
     tom: date
 
+    @model_validator(mode="after")
+    def _validate_dates(self) -> NavDatePeriodItem:
+        if self.tom < self.fom:
+            raise ValueError("til-dato kan ikke være før fra-dato")
+        return self
+
     def to_dict(self) -> dict[str, str]:
         return {"fom": self.fom.isoformat(), "tom": self.tom.isoformat()}
 
 
 class NavPartialDayItem(BaseModel):
     dato: date
-    timer: Decimal = Field(gt=ZERO, le=Decimal("24.00"))
+    timer: Decimal = Field(gt=ZERO, le=Decimal("24.00"), allow_inf_nan=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {"dato": self.dato.isoformat(), "timer": f"{quantize_money(self.timer):.2f}"}

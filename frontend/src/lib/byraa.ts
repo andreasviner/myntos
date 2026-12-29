@@ -56,9 +56,44 @@ export function summarizeEngagementScopes(letter: EngagementLetter): string[] {
   return scopes;
 }
 
+export type ByraaTab = 'aml' | 'oppdragsavtale' | 'sjekklister' | 'kommentarer-2fa';
+
+/** Resolve a URL hash fragment on `/byraa/` to its owning tab. */
+export function byraaTabForHash(rawHash: string): ByraaTab | null {
+  const key = rawHash.replace(/^#/, '').toLowerCase();
+  switch (key) {
+    case 'aml':
+    case 'kyc':
+      return 'aml';
+    case 'oppdragsavtale':
+    case 'grfs':
+      return 'oppdragsavtale';
+    case 'sjekklister':
+    case 'kvalitetskontroll':
+      return 'sjekklister';
+    case 'kommentarer-2fa':
+    case 'bilagskommentarer':
+    case 'sikkerhet-2fa':
+    case '2fa':
+      return 'kommentarer-2fa';
+    default:
+      return null;
+  }
+}
+
+/** Suggest a default Norwegian accounting period label for a checklist kind. */
+export function defaultPeriodForKind(kind: ChecklistKind, now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const termin = Math.ceil((now.getMonth() + 1) / 2);
+  if (kind === 'mva') return `${y}-T${termin}`;
+  if (kind === 'arsoppgjor') return `Årsoppgjør ${y}`;
+  return `${y}-${m}`;
+}
+
 export function checklistProgressPercent(checklist: Pick<ClientChecklist, 'completed_count' | 'total_count'>): number {
   if (checklist.total_count <= 0) return 0;
-  return Math.round((checklist.completed_count / checklist.total_count) * 100);
+  return Math.min(100, Math.max(0, Math.round((checklist.completed_count / checklist.total_count) * 100)));
 }
 
 /** Parse Norwegian decimal fee input ("4 500,00" or "4500.00") into API string or null. */
@@ -113,9 +148,15 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * `data:`, and other scriptable schemes as well as non-loopback `http://`.
  */
 export function isValidOAuthRedirectUri(raw: string): boolean {
-  const value = raw.trim();
+  // Strip only plain ASCII spaces (matching backend `validate_redirect_uri`) so
+  // leading/trailing CR, LF, TAB, or Unicode line breaks are rejected rather
+  // than silently trimmed away.
+  const value = raw.replace(/^ +| +$/g, '');
   if (!value || value.length > 512) return false;
-  if (value.includes('\\') || /[\x00-\x1f\x7f]/.test(value)) return false;
+  // Reject bare trailing `#` too: WHATWG `new URL('https://a.test/cb#').hash` is `""`.
+  if (value.includes('#') || value.includes('\\') || /[\x00-\x20\x7f-\x9f\s]/.test(value)) {
+    return false;
+  }
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -125,6 +166,7 @@ export function isValidOAuthRedirectUri(raw: string): boolean {
   if (parsed.username !== '' || parsed.password !== '') return false;
   if (parsed.hash !== '') return false;
   if (!parsed.hostname) return false;
+  if (parsed.port === '0') return false;
   if (parsed.protocol === 'https:') return true;
   if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
     return true;
@@ -148,7 +190,7 @@ export function parseOAuthQueryParams(
   const params = new URLSearchParams(search);
   const responseType = (params.get('response_type') ?? '').trim();
   const clientId = (params.get('client_id') ?? '').trim();
-  const redirectUri = (params.get('redirect_uri') ?? '').trim();
+  const redirectUri = (params.get('redirect_uri') ?? '').replace(/^ +| +$/g, '');
   const codeChallenge = (params.get('code_challenge') ?? '').trim();
   const method = (params.get('code_challenge_method') ?? '').trim();
   const state = params.get('state');
@@ -178,7 +220,7 @@ export function parseOAuthQueryParams(
       error: 'Myntos krever OAuth 2.1 med PKCE S256 (code_challenge_method=S256).',
     };
   }
-  if (codeChallenge.length < 43) {
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
     return { ok: false, error: 'Ugyldig eller for kort PKCE code_challenge.' };
   }
 

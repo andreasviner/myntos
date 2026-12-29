@@ -9,20 +9,28 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import HTTPException, Query, status
+from fastapi.responses import JSONResponse
 
-from myntos.api.deps import DbSession
+from myntos.api.deps import DbSession, Storage
+from myntos.api.errors import localized_error_detail
+from myntos.api.v1._altinn_inflight import (
+    STALE_PENDING_ERROR_NB,
+    is_pending_instance_marker,
+    is_stale_pending_instance_marker,
+)
 from myntos.api.v1.skatt import government_login_for
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.core.clock import oslo_today as _today
+from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.core.error_messages_en import localize_text
 from myntos.core.urls import safe_https_url
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.arsoppgjor.findings import Finding
-from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.models import GovernmentLoginAttempt, User
 from myntos.domain.ledger.models import Company
 from myntos.integrations.altinn import systemregister
@@ -37,6 +45,7 @@ from myntos.skattemelding import (
     service,
     xmlwriter,
 )
+from myntos.skattemelding.errors import SkattemeldingNotSubmittableError
 from myntos.skattemelding.models import (
     SkattemeldingAttachment,
     SkattemeldingFiling,
@@ -76,7 +85,7 @@ _APP_ID = "skd/formueinntekt-skattemelding-v2"
 
 _Year = Annotated[int | None, Query(ge=2000, le=2100)]
 
-_PID_RE = re.compile(r"\b\d{11}\b")
+_PID_RE = re.compile(r"(?<![0-9])[0-9]{11}(?![0-9])")
 
 
 def _attachment_response(row: SkattemeldingAttachment) -> SkattemeldingAttachmentResponse:
@@ -121,7 +130,7 @@ def _finding(finding: Finding) -> FindingResponse:
 
 
 def _redact_text(text: str) -> str:
-    return _PID_RE.sub("<redacted-id>", text)
+    return _PID_RE.sub("<redacted-id>", text.replace("\x00", ""))
 
 
 def _viewer_url(instance_id: str | None) -> str | None:
@@ -129,7 +138,7 @@ def _viewer_url(instance_id: str | None) -> str | None:
         return None
     app_url = get_settings().altinn_skattemelding_app_url or ""
     host = _VIEWER["test" if "tt02" in app_url else "prod"]
-    return safe_https_url(f"{host}?appId={_APP_ID}&instansId={instance_id}")
+    return safe_https_url(f"{host}?appId={_APP_ID}&instansId={quote(instance_id, safe='/')}")
 
 
 def _portal_url(year: int) -> str | None:
@@ -244,8 +253,16 @@ def _filing_response(
         veiledninger=veiledninger,
         reasons=reasons,
         matches_books=matches,
-        altinn_instance_id=filing.altinn_instance_id,
-        viewer_url=_viewer_url(filing.altinn_instance_id),
+        altinn_instance_id=(
+            None
+            if is_pending_instance_marker(filing.altinn_instance_id)
+            else filing.altinn_instance_id
+        ),
+        viewer_url=_viewer_url(
+            None
+            if is_pending_instance_marker(filing.altinn_instance_id)
+            else filing.altinn_instance_id
+        ),
         submitted_at=filing.submitted_at,
         submitted_by_name=filing.submitted_by_name,
         outcome=filing.outcome,
@@ -281,14 +298,6 @@ def _client() -> skattemelding_integration.SkattemeldingClient:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="innsending av skattemelding er ikke satt opp på denne installasjonen",
         ) from None
-
-
-async def _filer_name(db: DbSession, user: User) -> str:
-    """Who sent it, as ID-porten named them when it did; the MVA-melding's rule."""
-    identity = await identity_service.government_identity_for(db, user.id)
-    if identity is not None and identity.full_name:
-        return identity.full_name
-    return user.full_name
 
 
 def _default_year(company: Company, today: date) -> int:
@@ -477,7 +486,7 @@ def _require_pid(attempt: GovernmentLoginAttempt | None) -> str:
     from myntos.api.v1.skatt import open_attempt_pid
 
     pid = (open_attempt_pid(attempt) or "").strip()
-    if len(pid) != 11 or not pid.isdigit():
+    if len(pid) != 11 or not pid.isascii() or not pid.isdigit():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -486,3 +495,154 @@ def _require_pid(attempt: GovernmentLoginAttempt | None) -> str:
             ),
         )
     return pid
+
+
+@dataclass(frozen=True)
+class UploadedAnswerDoc:
+    filename: str
+    content_type: str
+    content: bytes
+    storage_key: str
+
+
+async def upload_answer_blob(
+    storage: Storage,
+    answer: skattemelding_integration.SkattemeldingAnswer,
+    *,
+    already_stored: bool,
+) -> UploadedAnswerDoc | None:
+    """Upload Skatteetaten's feedback XML to object storage BEFORE locking DB."""
+    if answer.content is None or already_stored:
+        return None
+    element = answer.element
+    media = ((element.content_type if element else None) or "application/xml").split(";")[0].strip()
+    filename = (element.filename if element else None) or "tilbakemelding.xml"
+    key = await storage.save(content=answer.content, filename=filename, content_type=media)
+    return UploadedAnswerDoc(
+        filename=filename,
+        content_type=media,
+        content=answer.content,
+        storage_key=key,
+    )
+
+
+async def record_answer_document(
+    db: DbSession,
+    filing: SkattemeldingFiling,
+    answer: skattemelding_integration.SkattemeldingAnswer,
+    uploaded: UploadedAnswerDoc | None,
+) -> list[str]:
+    """Attach a pre-uploaded feedback blob under lock; return orphaned duplicate keys."""
+    have = {document.data_type for document in filing.documents}
+    orphan_keys: list[str] = []
+    if uploaded is not None:
+        if skattemelding_integration.FEEDBACK_DATA_TYPE in have:
+            orphan_keys.append(uploaded.storage_key)
+        else:
+            await service.record_document(
+                db,
+                filing,
+                data_type=skattemelding_integration.FEEDBACK_DATA_TYPE,
+                filename=uploaded.filename,
+                content_type=uploaded.content_type,
+                content=uploaded.content,
+                storage_key=uploaded.storage_key,
+            )
+    already_received = filing.status == SkattemeldingStatus.MOTTATT.value
+    label, text = answer.outcome
+    if label is not None and (not already_received or answer.content is not None):
+        filing.outcome = label.replace("\x00", "")[:255]
+        filing.outcome_text = text.replace("\x00", "") if text is not None else None
+    if answer.content is not None:
+        try:
+            final = envelope.parse_validation(answer.content)
+        except envelope.EnvelopeError:
+            logger.exception("Skatteetaten final skattemelding feedback XML could not be parsed")
+            final = None
+        if final is not None and final.computed_tax is not None:
+            filing.beregnet_skatt = final.computed_tax
+        filing.status = SkattemeldingStatus.MOTTATT.value
+        if filing.feedback_received_at is None:
+            filing.feedback_received_at = utc_now()
+    elif not already_received:
+        if answer.waits_for_revisor:
+            filing.status = SkattemeldingStatus.HOS_REVISOR.value
+        elif filing.status == SkattemeldingStatus.HOS_REVISOR.value:
+            filing.status = SkattemeldingStatus.SENDT.value
+    await db.flush()
+    return orphan_keys
+
+
+def refuse_if_already_filed(
+    filings: list[SkattemeldingFiling],
+    filing: SkattemeldingFiling,
+    *,
+    erstatning: bool,
+) -> None:
+    already_filed = service.latest_filed(filings)
+    if already_filed is None or erstatning:
+        return
+    if already_filed.content_hash == filing.content_hash:
+        raise SkattemeldingNotSubmittableError(
+            f"skattemeldingen for {filing.year} er allerede sendt med de samme tallene. "
+            "Gjør endringer i regnskapet eller grunnlaget og bekreft erstatningsmelding "
+            "hvis du skal sende en ny"
+        )
+    raise SkattemeldingNotSubmittableError(
+        f"skattemeldingen for {filing.year} er allerede sendt til Skatteetaten. "
+        "Bekreft eksplisitt erstatningsmelding (erstatning=true) for å erstatte den "
+        "tidligere innsendingen"
+    )
+
+
+def refuse_if_inflight_skattemelding(
+    filings: list[SkattemeldingFiling],
+    *,
+    exclude_filing_id: int | None = None,
+    recover: bool = False,
+) -> None:
+    """Stop concurrent sends for the same income year while an instance is in flight."""
+    for existing in filings:
+        if exclude_filing_id is not None and existing.id == exclude_filing_id:
+            continue
+        if (
+            existing.status != SkattemeldingStatus.VALIDERT.value
+            or existing.altinn_instance_id is None
+        ):
+            continue
+        if is_stale_pending_instance_marker(
+            existing.altinn_instance_id, fallback_started_at=existing.validated_at
+        ):
+            if recover:
+                existing.altinn_instance_id = None
+                existing.status = SkattemeldingStatus.FEILET.value
+                existing.error = STALE_PENDING_ERROR_NB
+            continue
+        raise SkattemeldingNotSubmittableError(
+            "det pågår allerede en innsending av skattemelding for dette året; "
+            "kontroller status i Altinn før du prøver igjen"
+        )
+
+
+def failed_skattemelding_response(
+    filing: SkattemeldingFiling, message: str, *, is_enk: bool = False
+) -> JSONResponse:
+    """A 502 that keeps the row: see ``skattemelding.submission`` docstring."""
+    filing.status = SkattemeldingStatus.FEILET.value
+    filing.error = _redact_text(message)[:1000]
+    detail = (
+        "Ingenting ble sendt: Altinn fikk ikke opprettet innsendingen. "
+        "Kontroller skattemeldingen på nytt og send igjen."
+        if filing.altinn_instance_id is None
+        else "Innsendingen stoppet underveis. Ingenting er bekreftet sendt. "
+        "Se i innboksen til selskapet på altinn.no før du prøver igjen, "
+        "og kontroller skattemeldingen på nytt."
+    )
+    return JSONResponse(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        content={
+            "detail": localized_error_detail("submission_failed", detail),
+            "code": "submission_failed",
+            "filing": _filing_response(filing, is_enk=is_enk).model_dump(mode="json"),
+        },
+    )

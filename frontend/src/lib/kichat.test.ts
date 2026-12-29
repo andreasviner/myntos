@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Chart } from './api';
+import type { Chart, Company } from './api';
+import { streamAiEndpoint } from './api/ai_stream';
+import { streamRouteKiIntent } from './api/ki';
+import { streamKiChatMessage } from './api/ki_chat_analyse';
+import { readSuggestionPrompt } from './ki_chat_page';
+import { clearActiveCompany, setActiveCompany } from './tenant';
 import {
   CHAT_SUGGESTIONS,
   chartPeriodLabel,
@@ -175,6 +180,21 @@ describe('kichat markdown parser', () => {
     ]);
   });
 
+  it('reads the visible translated suggestion chip text rather than stale Norwegian attributes', () => {
+    const translatedChip = {
+      textContent: '  Can you show a chart of revenue and expenses by month this year?  ',
+    };
+    expect(readSuggestionPrompt(translatedChip)).toBe(
+      'Can you show a chart of revenue and expenses by month this year?',
+    );
+    const restoredChip = {
+      textContent: 'Kan du vise en graf over inntekter og kostnader per måned i år?',
+    };
+    expect(readSuggestionPrompt(restoredChip)).toBe(
+      'Kan du vise en graf over inntekter og kostnader per måned i år?',
+    );
+  });
+
   it('provides non-empty Norwegian starter suggestions', () => {
     expect(CHAT_SUGGESTIONS.length).toBeGreaterThanOrEqual(3);
     for (const s of CHAT_SUGGESTIONS) {
@@ -257,5 +277,248 @@ describe('kichat markdown parser', () => {
     } finally {
       globalThis.document = origDocument;
     }
+  });
+
+  it('normalizes bare CR and Unicode line separators in parseBlocks without stalling', () => {
+    const md = '## Overskrift\rAvsnitt\u2028- Punkt 1\r- Punkt 2\u20291. Steg 1\r2. Steg 2';
+    expect(parseBlocks(md)).toEqual([
+      { kind: 'heading', level: 2, text: 'Overskrift' },
+      { kind: 'paragraph', text: 'Avsnitt' },
+      { kind: 'ul', items: ['Punkt 1', 'Punkt 2'] },
+      { kind: 'ol', start: 1, items: [{ text: 'Steg 1' }, { text: 'Steg 2' }] },
+    ]);
+  });
+});
+
+describe('KI SSE stream framing, cancellation, and payload guards', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function chunkedSseResponse(chunks: string[], onCancel?: () => void): Response {
+    const encoder = new TextEncoder();
+    let idx = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (idx < chunks.length) {
+          controller.enqueue(encoder.encode(chunks[idx]!));
+          idx += 1;
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        onCancel?.();
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  }
+
+  it('parses SSE frames when CRLF boundaries are split across read chunks', async () => {
+    const statuses: string[] = [];
+    const thoughts: string[] = [];
+    // Split `\r\n\r\n` in both `\r` + `\n\r\n` and `\r\n\r` + `\n` positions.
+    const chunks = [
+      'event: status\r\ndata: {"fase":"tenker","melding":"A"}\r',
+      '\n\r\nevent:thinking\r\ndata:{"tekst":"Tankerekke"}\r\n\r',
+      '\nevent: forslag\r\ndata: {"ok":true}\r\n\r\n',
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => chunkedSseResponse(chunks)),
+    );
+
+    const result = await streamAiEndpoint<{ ok: boolean }>(
+      '/api/v1/companies/12/faktura/forslag/strom',
+      { body: '{}' },
+      {
+        onStatus: (s) => statuses.push(s.melding ?? ''),
+        onThinking: (t) => thoughts.push(t),
+      },
+    );
+
+    expect(statuses).toEqual(['A']);
+    expect(thoughts).toEqual(['Tankerekke']);
+    expect(result).toEqual({ ok: true });
+  });
+
+  it('cancels the underlying stream reader when exiting early on abort or handler error', async () => {
+    const cancelled = vi.fn();
+    const encoder = new TextEncoder();
+    let pullCount = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pullCount += 1;
+        if (pullCount === 1) {
+          controller.enqueue(
+            encoder.encode('event: status\ndata: {"fase":"tenker"}\n\n'),
+          );
+        }
+      },
+      cancel() {
+        cancelled();
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          }),
+      ),
+    );
+
+    await expect(
+      streamAiEndpoint('/api/v1/companies/12/faktura/forslag/strom', { body: '{}' }, {
+        onStatus: () => {
+          throw new Error('stop_early');
+        },
+      }),
+    ).rejects.toThrow('stop_early');
+
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores malformed null/non-string SSE frames in streamRouteKiIntent and streamKiChatMessage', async () => {
+    const deltas: string[] = [];
+    const routeSse = [
+      'event: delta\ndata: null\n\n',
+      'event: delta\ndata: {}\n\n',
+      'event: delta\ndata: {"tekst":"Hei"}\n\n',
+      'event: ferdig\ndata: {"kind":"inline_answer","href":"/ki/","label":"KI","summary":"ok","ki_used":true,"prompt":null,"answer":"Hei","links":[],"ki_level":"free","notices":[],"tilbud":null,"kontantstrom":null,"manuelt_bilag":null}\n\n',
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => chunkedSseResponse(routeSse)),
+    );
+
+    const decision = await streamRouteKiIntent(12, 'Hei', 'free', {
+      onDelta: (piece) => deltas.push(piece),
+    });
+    expect(deltas).toEqual(['Hei']);
+    expect(decision.answer).toBe('Hei');
+
+    // Empty feil payload falls back to a readable localized error instead of undefined.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => chunkedSseResponse(['event: feil\ndata: {}\n\n'])),
+    );
+    await expect(streamKiChatMessage(12, 4, 'Hei', 'free')).rejects.toThrow(
+      'KI svarte ikke akkurat nå.',
+    );
+  });
+
+  it('rejects protocol-relative stream paths before calling fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(streamAiEndpoint('//evil.example/api', {})).rejects.toThrow(
+      'Ugyldig forespørselsadresse.',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('aborts mid-stream and cancels the reader if the active company switches via setActiveCompany', async () => {
+    setActiveCompany({
+      id: 12,
+      name: 'Selskap A',
+      orgnr: '123456789',
+      verified: true,
+    } as unknown as Company);
+
+    const cancelled = vi.fn();
+    const seenStatuses: string[] = [];
+    const encoder = new TextEncoder();
+    let pullCount = 0;
+    const streamBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pullCount += 1;
+        if (pullCount === 1) {
+          controller.enqueue(
+            encoder.encode('event: status\ndata: {"fase":"tenker","melding":"Start"}\n\n'),
+          );
+        } else if (pullCount === 2) {
+          controller.enqueue(encoder.encode('event: forslag\ndata: {"ok":true}\n\n'));
+        }
+      },
+      cancel() {
+        cancelled();
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(streamBody, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          }),
+      ),
+    );
+
+    try {
+      await expect(
+        streamAiEndpoint(
+          '/api/v1/companies/12/faktura/forslag/strom',
+          { body: '{}' },
+          {
+            onStatus: (s) => {
+              seenStatuses.push(s.melding ?? '');
+              setActiveCompany({
+                id: 99,
+                name: 'Selskap B',
+                orgnr: '987654321',
+                verified: true,
+              } as unknown as Company);
+            },
+          },
+        ),
+      ).rejects.toMatchObject({ name: 'WrongCompanyError', code: 'wrong-company' });
+
+      expect(seenStatuses).toEqual(['Start']);
+      expect(cancelled).toHaveBeenCalledTimes(1);
+    } finally {
+      clearActiveCompany();
+    }
+  });
+
+  it('stops dispatching remaining buffered frames in a chunk once aborted and handles bare CR + null feil', async () => {
+    const controller = new AbortController();
+    const seen: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        chunkedSseResponse([
+          'event: status\rdata: {"fase":"tenker","melding":"One"}\r\revent: status\rdata: {"fase":"tenker","melding":"Two"}\r\r',
+        ]),
+      ),
+    );
+
+    await expect(
+      streamAiEndpoint(
+        '/api/v1/companies/12/faktura/forslag/strom',
+        { body: '{}' },
+        {
+          signal: controller.signal,
+          onStatus: (s) => {
+            seen.push(s.melding ?? '');
+            controller.abort();
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(seen).toEqual(['One']);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => chunkedSseResponse(['event: feil\ndata: null\n\n'])),
+    );
+    await expect(
+      streamAiEndpoint('/api/v1/companies/12/faktura/forslag/strom', { body: '{}' }),
+    ).rejects.toMatchObject({ code: 'ai_stream_error' });
   });
 });

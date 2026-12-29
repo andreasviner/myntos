@@ -192,8 +192,8 @@ def _first_name(full_name: str | None) -> str | None:
     """
     if full_name is None:
         return None
-    first = full_name.strip().split(" ")[0] if full_name.strip() else ""
-    return first or None
+    parts = full_name.split()
+    return parts[0] if parts else None
 
 
 def _detail_row(label: str, value: str, *, last: bool = False) -> str:

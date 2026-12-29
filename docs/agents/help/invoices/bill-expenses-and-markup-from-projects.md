@@ -21,7 +21,7 @@ straight into a customer invoice draft alongside your unbilled hours.
 
 ## Before they start
 
-- You need «Medlem», «Administrator», or «Eier» access.
+- You need «Medlem», «Regnskapsfører», «Administrator», or «Eier» access.
 - The project must already exist under «Prosjekter» on `/timer/` and have a
   «Kunde (kreves for fakturering)» selected.
 - Remember to book the original supplier receipt or supplier invoice in the

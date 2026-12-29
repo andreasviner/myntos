@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from fastapi import BackgroundTasks, Request
@@ -15,7 +15,7 @@ from myntos.auth.agent_keys import KeyAccess
 from myntos.core.clock import oslo_today
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import service as faktura_service
-from myntos.domain.faktura.models import InvoiceStatus
+from myntos.domain.faktura.models import MAX_INVOICE_NOTE_LENGTH, InvoiceStatus
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.frister import service as frister_service
@@ -33,7 +33,13 @@ from myntos.domain.timer.duration import format_duration
 from myntos.storage.base import DocumentStorage
 
 from .mcp_idempotency import (
+    MAX_PG_INT32,
     canonical_decimal,
+    parse_mcp_bool_arg,
+    parse_mcp_decimal_arg,
+    parse_mcp_int_arg,
+    parse_mcp_limit_arg,
+    parse_mcp_year_arg,
     run_idempotent_mcp_tool,
     validate_mcp_idempotency_key,
 )
@@ -45,6 +51,27 @@ from .mcp_widgets import tool_meta_for_widget, widget_uri_for_tool
 _ACCOUNTING_DRAFT_WRITE_TOOLS: frozenset[str] = frozenset(
     {"create_invoice_draft", "upload_to_mottak"}
 )
+_MAX_MCP_INVOICE_LINES = 500
+_MAX_MCP_LINE_DESCRIPTION_LEN = 500
+_MAX_MCP_BUYER_NAME_LEN = 255
+_MAX_MCP_PROJECT_REF_LEN = 128
+
+
+def _optional_str_arg(arguments: dict[str, Any], field: str, *, max_length: int) -> str | None:
+    raw = arguments.get(field)
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} må være en tekststreng")
+    if "\x00" in raw:
+        raise ValueError(f"{field} inneholder ugyldige tegn")
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_length:
+        raise ValueError(f"{field} kan ha høyst {max_length} tegn")
+    return cleaned
+
 
 _NEVER_ALLOWED_AGENT_ACTIONS: tuple[str, ...] = (
     "send_invoices_without_human_approval",
@@ -132,12 +159,7 @@ def _mcp_tool_err(message: str, code: str) -> dict[str, Any]:
 
 
 def _parse_decimal_arg(raw: Any, field: str) -> Decimal:
-    if isinstance(raw, bool):
-        raise ValueError(f"{field} må være et desimaltall")
-    try:
-        return Decimal(str(raw).strip())
-    except (InvalidOperation, AttributeError) as exc:
-        raise ValueError(f"{field} må være et gyldig desimaltall") from exc
+    return parse_mcp_decimal_arg(raw, field)
 
 
 async def _call_accounting_mcp_tool(
@@ -158,7 +180,7 @@ async def _call_accounting_mcp_tool(
     if tool_name == "get_company_overview":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        year = int(arguments.get("year") or oslo_today().year)
+        year = parse_mcp_year_arg(arguments.get("year"), default=oslo_today().year)
         summary = await ledger_service.summarise(db, company=company, financial_year=year)
         uri = widget_uri_for_tool("get_company_overview")
         return _mcp_tool_ok(
@@ -182,14 +204,21 @@ async def _call_accounting_mcp_tool(
     if tool_name == "list_vouchers":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        limit = min(max(int(arguments.get("limit") or 25), 1), 100)
+        limit = parse_mcp_limit_arg(arguments.get("limit"), default=25, maximum=100)
         year_arg = arguments.get("year")
         search_arg = arguments.get("search")
+        search_text = str(search_arg) if search_arg else None
+        if search_text is not None and "\x00" in search_text:
+            return _mcp_tool_err("search inneholder ugyldige tegn", "invalid_params")
         views = await ledger_service.list_cash_flows(
             db,
             company=company,
-            financial_year=int(year_arg) if year_arg is not None else None,
-            search=str(search_arg) if search_arg else None,
+            financial_year=(
+                parse_mcp_year_arg(year_arg, default=oslo_today().year)
+                if year_arg is not None and year_arg != ""
+                else None
+            ),
+            search=search_text,
             limit=limit,
         )
         return _mcp_tool_ok(
@@ -219,14 +248,24 @@ async def _call_accounting_mcp_tool(
     if tool_name == "get_resultat_balanse":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        if arguments.get("from_date") and arguments.get("to_date"):
+        raw_from = arguments.get("from_date")
+        raw_to = arguments.get("to_date")
+        has_from = raw_from is not None and raw_from != ""
+        has_to = raw_to is not None and raw_to != ""
+        if has_from or has_to:
+            if not (has_from and has_to):
+                return _mcp_tool_err(
+                    "oppgi både from_date og to_date, eller bruk year", "invalid_date"
+                )
+            if not isinstance(raw_from, str) or not isinstance(raw_to, str):
+                return _mcp_tool_err("ugyldig datoformat (bruk YYYY-MM-DD)", "invalid_date")
             try:
-                start = date.fromisoformat(str(arguments["from_date"]))
-                end = date.fromisoformat(str(arguments["to_date"]))
+                start = date.fromisoformat(raw_from.strip())
+                end = date.fromisoformat(raw_to.strip())
             except ValueError:
                 return _mcp_tool_err("ugyldig datoformat (bruk YYYY-MM-DD)", "invalid_date")
         else:
-            year = int(arguments.get("year") or oslo_today().year)
+            year = parse_mcp_year_arg(arguments.get("year"), default=oslo_today().year)
             start = date(year, 1, 1)
             end = date(year, 12, 31)
         period = await report_service.for_period(
@@ -262,8 +301,17 @@ async def _call_accounting_mcp_tool(
     if tool_name == "list_invoices":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        limit = min(max(int(arguments.get("limit") or 25), 1), 100)
+        limit = parse_mcp_limit_arg(arguments.get("limit"), default=25, maximum=100)
         status_arg = arguments.get("status")
+        if (
+            status_arg is not None
+            and status_arg != ""
+            and (not isinstance(status_arg, str) or status_arg not in {"utkast", "utstedt"})
+        ):
+            return _mcp_tool_err(
+                "ugyldig status (bruk utkast eller utstedt)",
+                "invalid_params",
+            )
         payment_status = str(arguments.get("payment_status") or "all").strip().lower()
         valid_payment_filters = {"all", "unpaid", "overdue", "paid", "partial", "credited"}
         if payment_status not in valid_payment_filters:
@@ -274,14 +322,17 @@ async def _call_accounting_mcp_tool(
         inv_status = (
             InvoiceStatus.UTSTEDT
             if payment_status != "all"
-            else (InvoiceStatus(str(status_arg)) if status_arg in {"utkast", "utstedt"} else None)
+            else (InvoiceStatus(status_arg) if isinstance(status_arg, str) and status_arg else None)
         )
         fetch_limit = 500 if payment_status != "all" else limit
+        inv_search = str(arguments["search"]) if arguments.get("search") else None
+        if inv_search is not None and "\x00" in inv_search:
+            return _mcp_tool_err("search inneholder ugyldige tegn", "invalid_params")
         docs = await faktura_service.list_documents(
             db,
             company=company,
             status=inv_status,
-            search=str(arguments["search"]) if arguments.get("search") else None,
+            search=inv_search,
             limit=fetch_limit,
         )
         settled_map = await faktura_payments.settlements(db, company=company, documents=docs)
@@ -394,7 +445,7 @@ async def _call_accounting_mcp_tool(
         query_text = str(arguments.get("query") or "").strip()
         if not query_text:
             return _mcp_tool_err("query mangler", "invalid_params")
-        limit = min(max(int(arguments.get("limit") or 5), 1), 20)
+        limit = parse_mcp_limit_arg(arguments.get("limit"), default=5, maximum=20)
         accounts = list(await db.scalars(select(Account).where(Account.company_id == company.id)))
         res = kontohjelp_service.search_kontohjelp(
             query_text,
@@ -479,7 +530,12 @@ async def _call_accounting_mcp_tool(
     if tool_name == "list_projects":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        active_only = bool(arguments.get("active_only", False))
+        try:
+            active_only = parse_mcp_bool_arg(
+                arguments.get("active_only"), "active_only", default=False
+            )
+        except ValueError as exc:
+            return _mcp_tool_err(str(exc), "invalid_params")
         items = await timer_service.list_projects(db, company=company, active_only=active_only)
         return _mcp_tool_ok(
             {
@@ -544,20 +600,32 @@ async def _call_accounting_mcp_tool(
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
         raw_project_id = arguments.get("project_id")
         if raw_project_id is not None:
-            if isinstance(raw_project_id, bool):
-                return _mcp_tool_err("project_id må være et heltall", "invalid_params")
+            try:
+                project_pk = parse_mcp_int_arg(
+                    raw_project_id, "project_id", min_value=1, max_value=MAX_PG_INT32
+                )
+                include_subprojects = parse_mcp_bool_arg(
+                    arguments.get("include_subprojects"), "include_subprojects", default=False
+                )
+            except ValueError as exc:
+                return _mcp_tool_err(str(exc), "invalid_params")
             prof = await prosjekt_service.project_profitability(
                 db,
                 company=company,
-                project_id=int(raw_project_id),
-                include_subprojects=bool(arguments.get("include_subprojects", False)),
+                project_id=project_pk,
+                include_subprojects=include_subprojects,
             )
             serialized = [_serialize_project_profitability(prof)]
             sum_rev = prof.total_revenue_nok
             sum_cost = prof.total_cost_nok
             sum_margin = prof.gross_margin_nok
         else:
-            active_only = bool(arguments.get("active_only", False))
+            try:
+                active_only = parse_mcp_bool_arg(
+                    arguments.get("active_only"), "active_only", default=False
+                )
+            except ValueError as exc:
+                return _mcp_tool_err(str(exc), "invalid_params")
             rows = await prosjekt_service.list_projects_profitability(
                 db, company=company, active_only=active_only
             )
@@ -581,7 +649,7 @@ async def _call_accounting_mcp_tool(
     if tool_name == "get_dimension_report":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        year = int(arguments.get("year") or oslo_today().year)
+        year = parse_mcp_year_arg(arguments.get("year"), default=oslo_today().year)
         code_filter = str(arguments.get("dimension_code") or "").strip().upper()
         all_dims = await dimension_service.list_dimensions(db, company=company)
         if code_filter:
@@ -663,17 +731,41 @@ async def _call_accounting_mcp_tool(
         raw_lines = arguments.get("lines")
         if not isinstance(raw_lines, list) or not raw_lines:
             return _mcp_tool_err("lines må inneholde minst en fakturalinje", "invalid_params")
+        if len(raw_lines) > _MAX_MCP_INVOICE_LINES:
+            return _mcp_tool_err(
+                f"lines kan inneholde høyst {_MAX_MCP_INVOICE_LINES} fakturalinjer",
+                "invalid_params",
+            )
         line_inputs: list[faktura_service.LineInput] = []
         try:
             for item in raw_lines:
                 if not isinstance(item, dict):
                     raise ValueError("hver linje må være et objekt")
-                desc = str(item.get("description") or "").strip()
-                if not desc:
+                raw_desc = item.get("description")
+                if not isinstance(raw_desc, str) or not raw_desc.strip():
                     raise ValueError("beskrivelse mangler på fakturalinje")
+                if "\x00" in raw_desc:
+                    raise ValueError("beskrivelse på fakturalinje inneholder ugyldige tegn")
+                desc = raw_desc.strip()
+                if len(desc) > _MAX_MCP_LINE_DESCRIPTION_LEN:
+                    raise ValueError(
+                        f"beskrivelse på fakturalinje kan ha høyst "
+                        f"{_MAX_MCP_LINE_DESCRIPTION_LEN} tegn"
+                    )
                 qty = _parse_decimal_arg(item.get("quantity"), "quantity")
                 price = _parse_decimal_arg(item.get("unit_price"), "unit_price")
-                tax_code = str(item.get("tax_code") or ("3" if company.vat_registered else "0"))
+                raw_tax_code = item.get("tax_code")
+                if raw_tax_code is not None and not isinstance(raw_tax_code, str):
+                    raise ValueError("tax_code må være en tekststreng")
+                if isinstance(raw_tax_code, str) and "\x00" in raw_tax_code:
+                    raise ValueError("tax_code inneholder ugyldige tegn")
+                tax_code = (
+                    raw_tax_code.strip()
+                    if isinstance(raw_tax_code, str) and raw_tax_code.strip()
+                    else ("3" if company.vat_registered else "0")
+                )
+                if len(tax_code) > 32:
+                    raise ValueError("tax_code kan ha høyst 32 tegn")
                 line_inputs.append(
                     faktura_service.LineInput(
                         description=desc,
@@ -686,9 +778,12 @@ async def _call_accounting_mcp_tool(
             return _mcp_tool_err(str(exc), "invalid_params")
 
         due_date: date | None = None
-        if arguments.get("due_date"):
+        raw_due_date = arguments.get("due_date")
+        if raw_due_date is not None and raw_due_date != "":
+            if not isinstance(raw_due_date, str):
+                return _mcp_tool_err("ugyldig due_date (bruk YYYY-MM-DD)", "invalid_date")
             try:
-                due_date = date.fromisoformat(str(arguments["due_date"]))
+                due_date = date.fromisoformat(raw_due_date.strip())
             except ValueError:
                 return _mcp_tool_err("ugyldig due_date (bruk YYYY-MM-DD)", "invalid_date")
 
@@ -701,30 +796,29 @@ async def _call_accounting_mcp_tool(
 
         raw_party_id = arguments.get("party_id")
         if raw_party_id is not None:
-            if isinstance(raw_party_id, (bool, float)):
-                return _mcp_tool_err("party_id må være et heltall", "invalid_params")
             try:
-                party_pk: int | None = int(raw_party_id)
-            except (ValueError, TypeError):
-                return _mcp_tool_err("party_id må være et heltall", "invalid_params")
+                party_pk: int | None = parse_mcp_int_arg(
+                    raw_party_id, "party_id", min_value=1, max_value=MAX_PG_INT32
+                )
+            except ValueError as exc:
+                return _mcp_tool_err(str(exc), "invalid_params")
         else:
             party_pk = None
-        buyer_name = str(arguments["buyer_name"]).strip() if arguments.get("buyer_name") else None
-        buyer_country = (
-            str(arguments["buyer_country"]).strip() if arguments.get("buyer_country") else None
-        )
-        currency_code = (
-            str(arguments["currency_code"]).strip().upper()
-            if arguments.get("currency_code")
-            else "NOK"
-        )
-        language = str(arguments["language"]).strip().lower() if arguments.get("language") else None
-        project_reference = (
-            str(arguments["project_reference"]).strip()
-            if arguments.get("project_reference")
-            else None
-        )
-        note = str(arguments["note"]).strip() if arguments.get("note") else None
+        try:
+            buyer_name = _optional_str_arg(
+                arguments, "buyer_name", max_length=_MAX_MCP_BUYER_NAME_LEN
+            )
+            buyer_country = _optional_str_arg(arguments, "buyer_country", max_length=16)
+            raw_currency = _optional_str_arg(arguments, "currency_code", max_length=16)
+            currency_code = raw_currency.upper() if raw_currency else "NOK"
+            raw_language = _optional_str_arg(arguments, "language", max_length=16)
+            language = raw_language.lower() if raw_language else None
+            project_reference = _optional_str_arg(
+                arguments, "project_reference", max_length=_MAX_MCP_PROJECT_REF_LEN
+            )
+            note = _optional_str_arg(arguments, "note", max_length=MAX_INVOICE_NOTE_LENGTH)
+        except ValueError as exc:
+            return _mcp_tool_err(str(exc), "invalid_params")
 
         company_id = company.id
         user_id = access.user.id

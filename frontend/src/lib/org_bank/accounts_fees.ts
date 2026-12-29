@@ -13,6 +13,7 @@ import {
   type ConnectedBankAccount,
   type Psd2FeeStatus,
 } from '../api_bank_payments';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { formatSingleAccountSyncSummary, formatSyncAllSummary } from '../bank_payments';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { isoDate, kontonummer, kroner } from '../format';
@@ -20,6 +21,7 @@ import { t } from '../i18n';
 import { parseOre } from '../meldinger';
 import {
   errorMessage,
+  feeAccrualMeterValues,
   feeEntryKindLabel,
   formatAmount,
   formatFeeRateLabel,
@@ -34,28 +36,50 @@ export async function handleSyncAll(
   statusNode: HTMLElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (
+    company === null ||
+    !ctx.mayWrite() ||
+    !ctx.state.latestStatus?.plan_allowed ||
+    ctx.state.syncAllInFlight
+  ) {
+    return;
+  }
+  const companyId = company.id;
+  ctx.state.syncAllInFlight = true;
   clearStatus(statusNode);
-  btn.disabled = true;
+  const topBtn = document.getElementById('bank-sync-all-top') as HTMLButtonElement | null;
+  const panelBtn = document.getElementById('bank-accounts-sync-all') as HTMLButtonElement | null;
+  const buttons = [topBtn, panelBtn, btn].filter(
+    (b, idx, arr): b is HTMLButtonElement => b !== null && arr.indexOf(b) === idx,
+  );
   const origLabel = btn.textContent || 'Synkroniser alle kontoer';
+  for (const b of buttons) b.disabled = true;
   btn.textContent = 'Synkroniserer alle …';
   try {
     const fromDate = el<HTMLInputElement>('#bank-sync-from').value || null;
     const toDate = el<HTMLInputElement>('#bank-sync-to').value || null;
-    const res = await syncAllOpenBankingAccounts(company.id, {
+    const res = await syncAllOpenBankingAccounts(companyId, {
       from_date: fromDate,
       to_date: toDate,
     });
-    setStatus(
-      statusNode,
-      formatSyncAllSummary(res, { includeKnown: true }),
-      res.accounts_failed > 0 && res.accounts_synced === 0 ? 'error' : 'ok',
+    if (ctx.currentCompany()?.id !== companyId) return;
+    const summary = formatSyncAllSummary(res, { includeKnown: true });
+    const tone: 'ok' | 'error' =
+      res.accounts_failed > 0 && res.accounts_synced === 0 ? 'error' : 'ok';
+    setStatus(statusNode, summary, tone);
+    await refreshSafely(
+      () => ctx.actions.reload(true),
+      () => {
+        if (ctx.currentCompany()?.id !== companyId) return;
+        setStatus(statusNode, refreshFailedNotice(summary), tone);
+      },
     );
-    await ctx.actions.reload(true);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke synkronisert alle bankkontoene.'));
   } finally {
-    btn.disabled = false;
+    ctx.state.syncAllInFlight = false;
+    for (const b of buttons) b.disabled = false;
     btn.textContent = origLabel;
   }
 }
@@ -66,13 +90,17 @@ export async function handleRegisterConnectedAccount(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayManage() || !ctx.state.latestStatus?.plan_allowed || btn.disabled) {
+    return;
+  }
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-accounts-status');
   clearStatus(statusNode);
   btn.disabled = true;
   btn.textContent = 'Registrerer …';
   try {
-    const res = await registerConnectedBankAccount(company.id, connectedAccountId);
+    const res = await registerConnectedBankAccount(companyId, connectedAccountId);
+    if (ctx.currentCompany()?.id !== companyId) return;
     let msg = res.created
       ? `Bankkonto ${kontonummer(res.account_number)} ble registrert i selskapet (hovedbokskonto ${res.ledger_account_number || '1920'}).`
       : `Bankkonto ${kontonummer(res.account_number)} ble koblet til eksisterende konto i selskapet.`;
@@ -90,18 +118,21 @@ export async function handleRegisterConnectedAccount(
       );
       try {
         const syncRes = await syncConnectedAccountTransactions(
-          company.id,
+          companyId,
           connectedAccountId,
           {},
         );
+        if (ctx.currentCompany()?.id !== companyId) return;
         msg = `${msg} ${formatSingleAccountSyncSummary(syncRes)}`;
       } catch {
+        if (ctx.currentCompany()?.id !== companyId) return;
         // Account registration succeeded; keep the success message if initial sync fails.
       }
     }
-    setStatus(statusNode, msg, 'ok');
-    await ctx.actions.reload(true);
+    btn.textContent = t('Registrert', 'Registered');
+    await refreshAfterWrite(() => ctx.actions.reload(true), statusNode, msg);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke registrert bankkontoen i selskapet.'));
     btn.disabled = false;
     btn.textContent = 'Registrer i selskapet';
@@ -114,23 +145,25 @@ export async function handleFetchBalance(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null || !ctx.mayWrite()) return;
+  if (company === null || !ctx.mayWrite() || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-accounts-status');
   clearStatus(statusNode);
   btn.disabled = true;
   try {
-    const updated = await fetchConnectedAccountBalance(company.id, connectedAccountId);
+    const updated = await fetchConnectedAccountBalance(companyId, connectedAccountId);
+    if (ctx.currentCompany()?.id !== companyId) return;
     const ccy = updated.balance_currency || updated.currency;
     const booked = updated.booked_balance !== null ? formatAmount(updated.booked_balance, ccy) : '–';
     const avail =
       updated.available_balance !== null ? formatAmount(updated.available_balance, ccy) : '–';
-    setStatus(
+    await refreshAfterWrite(
+      () => ctx.actions.reload(true),
       statusNode,
       `Sanntidssaldo oppdatert: bokført ${booked}, disponibel ${avail}.`,
-      'ok',
     );
-    await ctx.actions.reload(true);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet kontosaldo.'));
   } finally {
     btn.disabled = false;
@@ -143,7 +176,8 @@ export async function handleSyncTransactions(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite() || btn.disabled) return;
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-accounts-status');
   clearStatus(statusNode);
   btn.disabled = true;
@@ -151,13 +185,18 @@ export async function handleSyncTransactions(
   try {
     const fromDate = el<HTMLInputElement>('#bank-sync-from').value || null;
     const toDate = el<HTMLInputElement>('#bank-sync-to').value || null;
-    const res = await syncConnectedAccountTransactions(company.id, connectedAccountId, {
+    const res = await syncConnectedAccountTransactions(companyId, connectedAccountId, {
       from_date: fromDate,
       to_date: toDate,
     });
-    setStatus(statusNode, formatSingleAccountSyncSummary(res), 'ok');
-    await ctx.actions.reload(true);
+    if (ctx.currentCompany()?.id !== companyId) return;
+    await refreshAfterWrite(
+      () => ctx.actions.reload(true),
+      statusNode,
+      formatSingleAccountSyncSummary(res),
+    );
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(
       statusNode,
       errorMessage(error, 'Fikk ikke synkronisert transaksjoner fra banken.'),
@@ -172,6 +211,7 @@ export function renderConnectedAccounts(
   ctx: OrgBankContext,
   accounts: ConnectedBankAccount[],
   planAllowed: boolean,
+  aisReady = true,
 ): void {
   const list = el<HTMLElement>('#bank-accounts-list');
   list.replaceChildren();
@@ -205,7 +245,7 @@ export function renderConnectedAccounts(
   );
   show(
     el<HTMLButtonElement>('#bank-sync-all-top'),
-    ctx.mayWrite() && planAllowed && hasSyncableAccounts,
+    aisReady && ctx.mayWrite() && planAllowed && hasSyncableAccounts,
   );
 
   const summaryEl = el<HTMLElement>('#bank-summary');
@@ -222,6 +262,7 @@ export function renderConnectedAccounts(
     summaryEl.append(countText);
     for (const a of activeAccounts.slice(0, 3)) {
       const chip = document.createElement('span');
+      chip.dataset.noTranslate = '';
       const num = a.bban ? kontonummer(a.bban) : a.iban ?? a.external_account_id;
       const ccy = a.balance_currency || a.currency;
       const bal = a.booked_balance !== null ? ` · ${formatAmount(a.booked_balance, ccy)}` : '';
@@ -246,12 +287,13 @@ export function renderConnectedAccounts(
     for (const a of payableAccounts) {
       const opt = document.createElement('option');
       opt.value = String(a.id);
+      opt.dataset.noTranslate = '';
       const num = a.bban ? kontonummer(a.bban) : a.iban ?? a.external_account_id;
       const avail =
         a.available_balance !== null
-          ? ` · Disp. ${formatAmount(a.available_balance, a.balance_currency || a.currency)}`
+          ? ` · ${t('Disp.', 'Avail.')} ${formatAmount(a.available_balance, a.balance_currency || a.currency)}`
           : '';
-      opt.textContent = `${a.name || 'Bankkonto'} (${num}, ${a.currency})${avail}`;
+      opt.textContent = `${a.name || t('Bankkonto', 'Bank account')} (${num}, ${a.currency})${avail}`;
       srcSel.append(opt);
     }
     if (prevSrc && payableAccounts.some((a) => String(a.id) === prevSrc)) {
@@ -270,8 +312,9 @@ export function renderConnectedAccounts(
     head.className = 'org-bank-item-head';
     const left = document.createElement('div');
     const title = document.createElement('strong');
+    title.dataset.noTranslate = '';
     const num = acct.bban ? kontonummer(acct.bban) : acct.iban ?? acct.external_account_id;
-    title.textContent = `${acct.name || 'Bankkonto'} · ${num} (${acct.currency})`;
+    title.textContent = `${acct.name || t('Bankkonto', 'Bank account')} · ${num} (${acct.currency})`;
     const meta = document.createElement('p');
     meta.className = 'org-bank-item-meta org-bank-mono';
     const balParts: string[] = [];
@@ -390,7 +433,13 @@ export function renderFeePanel(
   ctx.state.latestFeeStatus = fee;
   const panel = el<HTMLElement>('#bank-fee-panel');
   show(panel, fee !== null);
-  if (fee === null) return;
+  if (fee === null) {
+    show(el<HTMLElement>('#bank-pay-fee-gate-notice'), false);
+    el<HTMLElement>('#bank-fee-entries-list').replaceChildren();
+    show(el<HTMLDetailsElement>('#bank-fee-entries-details'), false);
+    updatePayFeeEstimate(ctx);
+    return;
+  }
 
   const badge = el<HTMLElement>('#bank-fee-badge');
   if (fee.accepted) {
@@ -419,10 +468,12 @@ export function renderFeePanel(
     fee.international_fee_nok,
   );
 
-  const thrNum = Math.max(1, Number(fee.billing_threshold_nok) || 100);
-  const accruedNum = Math.max(0, Number(fee.unbilled_total_excl_vat) || 0);
+  const meterValues = feeAccrualMeterValues(
+    fee.unbilled_total_excl_vat,
+    fee.billing_threshold_nok,
+  );
   el<HTMLElement>('#bank-fee-summary-sub').textContent =
-    fee.accepted && accruedNum > 0
+    fee.accepted && meterValues.hasAccrued
       ? `Påløpt ${kroner(fee.unbilled_total_excl_vat)} av ${kroner(fee.billing_threshold_nok)} eks. mva.`
       : 'Priser per betaling, påløpte gebyrer og godkjenning av vilkår.';
 
@@ -433,8 +484,8 @@ export function renderFeePanel(
     : `${kroner(fee.remaining_to_threshold_nok)} igjen til fakturering`;
 
   const meter = el<HTMLMeterElement>('#bank-fee-meter');
-  meter.max = thrNum;
-  meter.value = Math.min(thrNum, accruedNum);
+  meter.max = meterValues.max;
+  meter.value = meterValues.value;
 
   el<HTMLElement>('#bank-fee-breakdown').textContent =
     `${fee.unbilled_domestic_count} innenlands betalinger · ` +
@@ -534,16 +585,24 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
 
   el<HTMLButtonElement>('#bank-accounts-refresh').addEventListener('click', async () => {
     const company = ctx.currentCompany();
-    if (company === null || !ctx.mayWrite()) return;
-    const statusNode = el<HTMLElement>('#bank-accounts-status');
     const btn = el<HTMLButtonElement>('#bank-accounts-refresh');
+    if (company === null || !ctx.mayWrite() || !ctx.state.latestStatus?.plan_allowed || btn.disabled) {
+      return;
+    }
+    const companyId = company.id;
+    const statusNode = el<HTMLElement>('#bank-accounts-status');
     clearStatus(statusNode);
     btn.disabled = true;
     try {
-      const accts = await listConnectedBankAccounts(company.id, true);
-      setStatus(statusNode, `Fant ${accts.length} tilkoblede konto(er).`, 'ok');
-      await ctx.actions.reload(true);
+      const accts = await listConnectedBankAccounts(companyId, true);
+      if (ctx.currentCompany()?.id !== companyId) return;
+      await refreshAfterWrite(
+        () => ctx.actions.reload(true),
+        statusNode,
+        `Fant ${accts.length} tilkoblede konto(er).`,
+      );
     } catch (error) {
+      if (ctx.currentCompany()?.id !== companyId) return;
       setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet bankkontoer fra banken.'));
     } finally {
       btn.disabled = false;
@@ -557,10 +616,19 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
 
   el<HTMLButtonElement>('#bank-fee-accept-btn').addEventListener('click', async () => {
     const company = ctx.currentCompany();
-    if (company === null || ctx.state.latestFeeStatus === null) return;
+    const btn = el<HTMLButtonElement>('#bank-fee-accept-btn');
+    if (
+      company === null ||
+      ctx.state.latestFeeStatus === null ||
+      !ctx.state.latestStatus?.plan_allowed ||
+      !ctx.mayManageBilling() ||
+      btn.disabled
+    ) {
+      return;
+    }
+    const companyId = company.id;
     const cb = el<HTMLInputElement>('#bank-fee-accept-checkbox');
     const statusNode = el<HTMLElement>('#bank-fee-status');
-    const btn = el<HTMLButtonElement>('#bank-fee-accept-btn');
     clearStatus(statusNode);
     if (!cb.checked) {
       setStatus(statusNode, 'Kryss av for å bekrefte prisene før du godtar gebyravtalen.');
@@ -570,10 +638,11 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
     btn.disabled = true;
     try {
       const updated = await acceptPsd2FeeAgreement(
-        company.id,
+        companyId,
         ctx.state.latestFeeStatus.terms_version,
         emailRaw ? emailRaw : null,
       );
+      if (ctx.currentCompany()?.id !== companyId) return;
       cb.checked = false;
       setStatus(
         statusNode,
@@ -582,7 +651,9 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
       );
       renderFeePanel(ctx, updated, Boolean(ctx.state.latestStatus?.plan_allowed));
     } catch (error) {
+      if (ctx.currentCompany()?.id !== companyId) return;
       setStatus(statusNode, errorMessage(error, 'Fikk ikke lagret gebyravtalen.'));
+    } finally {
       btn.disabled = !cb.checked;
     }
   });
@@ -599,13 +670,15 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
 
   el<HTMLButtonElement>('#bank-fee-revoke-submit').addEventListener('click', async () => {
     const company = ctx.currentCompany();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#bank-fee-status');
     const btn = el<HTMLButtonElement>('#bank-fee-revoke-submit');
+    if (company === null || !ctx.mayManageBilling() || btn.disabled) return;
+    const companyId = company.id;
+    const statusNode = el<HTMLElement>('#bank-fee-status');
     clearStatus(statusNode);
     btn.disabled = true;
     try {
-      const updated = await revokePsd2FeeAgreement(company.id);
+      const updated = await revokePsd2FeeAgreement(companyId);
+      if (ctx.currentCompany()?.id !== companyId) return;
       setStatus(
         statusNode,
         'Gebyravtalen er trukket tilbake. Nye utgående bankbetalinger krever nytt samtykke.',
@@ -613,6 +686,7 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
       );
       renderFeePanel(ctx, updated, Boolean(ctx.state.latestStatus?.plan_allowed));
     } catch (error) {
+      if (ctx.currentCompany()?.id !== companyId) return;
       setStatus(statusNode, errorMessage(error, 'Fikk ikke trukket tilbake gebyravtalen.'));
     } finally {
       btn.disabled = false;

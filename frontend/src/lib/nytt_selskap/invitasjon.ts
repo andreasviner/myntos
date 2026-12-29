@@ -5,6 +5,7 @@
 import { ApiError, inviteMember, type Company, type Invitation } from '../api';
 import { el, setStatus, show } from '../dom';
 import { t } from '../i18n';
+import { canInCompany } from '../session';
 
 export function mountStep3Invitations(getCreatedCompany: () => Company | null): void {
   const invitasjonForm = el<HTMLFormElement>('#invitasjon-form');
@@ -18,6 +19,7 @@ export function mountStep3Invitations(getCreatedCompany: () => Company | null): 
     top.className = 'oppsett-invitert-topp';
     const address = document.createElement('span');
     address.className = 'oppsett-invitert-adresse';
+    address.dataset.noTranslate = '';
     address.textContent = invitation.email;
     const answer = document.createElement('span');
     answer.className = 'oppsett-invitert-svar';
@@ -35,7 +37,7 @@ export function mountStep3Invitations(getCreatedCompany: () => Company | null): 
     top.append(address, answer);
     row.append(top);
 
-    if (invitation.invite_url !== null) {
+    if (invitation.invite_url !== null && invitation.invite_url !== '') {
       const copyRow = document.createElement('div');
       copyRow.className = 'oppsett-kopirad';
       const field = document.createElement('input');
@@ -51,12 +53,16 @@ export function mountStep3Invitations(getCreatedCompany: () => Company | null): 
       copy.className = 'btn btn-ghost btn-small';
       copy.textContent = t('Kopier', 'Copy');
       copy.addEventListener('click', () => {
-        void navigator.clipboard.writeText(field.value).then(
-          () => {
-            copy.textContent = t('Kopiert', 'Copied');
-          },
-          () => field.select(),
-        );
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(field.value).then(
+            () => {
+              copy.textContent = t('Kopiert', 'Copied');
+            },
+            () => field.select(),
+          );
+        } else {
+          field.select();
+        }
       });
       copyRow.append(field, copy);
       row.append(copyRow);
@@ -68,8 +74,10 @@ export function mountStep3Invitations(getCreatedCompany: () => Company | null): 
 
   invitasjonForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (inviterKnapp.disabled) return;
     const company = getCreatedCompany();
-    if (company === null) return;
+    if (company === null || !canInCompany(company, 'member:manage')) return;
+    const companyId = company.id;
     const data = new FormData(invitasjonForm);
     const email = String(data.get('email') ?? '').trim();
     if (email === '') {
@@ -85,13 +93,15 @@ export function mountStep3Invitations(getCreatedCompany: () => Company | null): 
     }
     inviterKnapp.disabled = true;
     setStatus(invitasjonStatus, '');
-    void inviteMember(company.id, email, String(data.get('role') ?? 'member'))
+    void inviteMember(companyId, email, String(data.get('role') ?? 'member'))
       .then((invitation) => {
+        if (getCreatedCompany()?.id !== companyId) return;
         tegnInvitasjon(invitation);
         invitasjonForm.reset();
         el<HTMLInputElement>('input[name="email"]', invitasjonForm).focus();
       })
       .catch((error: unknown) => {
+        if (getCreatedCompany()?.id !== companyId) return;
         setStatus(
           invitasjonStatus,
           error instanceof ApiError

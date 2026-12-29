@@ -16,22 +16,26 @@ from myntos.api.deps import (
     DbSession,
     key_write,
 )
-from myntos.core.clock import as_utc
+from myntos.core.clock import as_utc, oslo_today
 from myntos.domain.fravaer import service as fravaer_service
-from myntos.domain.fravaer.errors import AbsenceNotFoundError, AbsenceStateError
+from myntos.domain.fravaer.errors import AbsenceNotFoundError
 from myntos.domain.fravaer.models import AbsenceKind, AbsenceRecord, AbsenceStatus
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import DimensionValue
 from myntos.domain.vaktplan import service as vaktplan_service
-from myntos.domain.vaktplan.errors import ShiftStateError, WorkShiftNotFoundError
+from myntos.domain.vaktplan.errors import (
+    InvalidVaktplanDataError,
+    ShiftStateError,
+    WorkShiftNotFoundError,
+)
 from myntos.domain.vaktplan.models import ShiftSwapRequest, WorkShift, WorkShiftStatus
 
 from .helpers import (
     _absence_response,
     _find_own_employee,
+    _is_valid_pg_id,
     _require_own_employee,
     _shift_response,
-    _today_oslo,
 )
 from .schemas import (
     CreateSelfAbsenceRequest,
@@ -69,9 +73,15 @@ async def list_own_shifts(
     Requires ``employee:self:read``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_READ)
-    today = _today_oslo()
+    today = oslo_today()
+    if fra is not None:
+        vaktplan_service._check_vaktplan_date(fra, label="fra-dato")
+    if til is not None:
+        vaktplan_service._check_vaktplan_date(til, label="til-dato")
     date_from = fra if fra is not None else (today - timedelta(days=today.weekday()))
     date_to = til if til is not None else (date_from + timedelta(days=27))
+    if date_to < date_from:
+        raise InvalidVaktplanDataError("til-dato kan ikke være før fra-dato")
     emp = await _find_own_employee(db, company_id=context.company.id, user_id=user.id)
     if emp is None:
         return PortalShiftListResponse(
@@ -147,6 +157,8 @@ async def claim_open_shift(
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
     emp = await _require_own_employee(db, company_id=context.company.id, user_id=user.id)
+    if not _is_valid_pg_id(shift_id):
+        raise WorkShiftNotFoundError("finner ikke noen ledig vakt med denne id-en")
     shift = await db.scalar(
         select(WorkShift)
         .options(selectinload(WorkShift.dimension_value))
@@ -155,7 +167,11 @@ async def claim_open_shift(
             WorkShift.company_id == context.company.id,
         )
     )
-    if shift is None or shift.employee_id is not None:
+    if (
+        shift is None
+        or shift.employee_id is not None
+        or shift.status == WorkShiftStatus.UTKAST.value
+    ):
         raise WorkShiftNotFoundError("finner ikke noen ledig vakt med denne id-en")
     if shift.status != WorkShiftStatus.PUBLISERT.value:
         raise ShiftStateError("bare publiserte, ledige vakter kan tas av ansatte")
@@ -175,8 +191,17 @@ async def claim_open_shift(
     )
     if int(getattr(claimed, "rowcount", 0) or 0) != 1:
         raise WorkShiftNotFoundError("vakten ble nettopp tatt av en annen ansatt")
-    await db.refresh(shift)
-    return _shift_response(shift, own_emp_id=emp.id)
+    # Re-fetch with selectinload instead of db.refresh(shift), which expires
+    # relationships and triggers MissingGreenlet when dimension_value_id is set.
+    updated_shift = await db.scalar(
+        select(WorkShift)
+        .options(selectinload(WorkShift.dimension_value))
+        .where(WorkShift.id == shift_id, WorkShift.company_id == context.company.id)
+        .execution_options(populate_existing=True)
+    )
+    if updated_shift is None:
+        raise WorkShiftNotFoundError("finner ikke vakten")
+    return _shift_response(updated_shift, own_emp_id=emp.id)
 
 
 @router.get(
@@ -253,15 +278,22 @@ async def request_own_shift_swap(
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
     emp = await _require_own_employee(db, company_id=context.company.id, user_id=user.id)
+    if not _is_valid_pg_id(shift_id):
+        raise WorkShiftNotFoundError("finner ikke vakten din")
     shift = await db.scalar(
-        select(WorkShift).where(
+        select(WorkShift)
+        .where(
             WorkShift.id == shift_id,
             WorkShift.company_id == context.company.id,
             WorkShift.employee_id == emp.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if shift is None:
+    if shift is None or shift.status == WorkShiftStatus.UTKAST.value:
         raise WorkShiftNotFoundError("finner ikke vakten din")
+    if shift.status != WorkShiftStatus.PUBLISERT.value:
+        raise ShiftStateError("kan bare be om bytte på en publisert vakt")
     swap = await vaktplan_service.create_swap_request(
         db,
         company=context.company,
@@ -306,7 +338,7 @@ async def get_own_ferie_overview(
     colleagues' absences or sick leaves. Requires ``employee:self:read``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_READ)
-    year = aar if aar is not None else _today_oslo().year
+    year = aar if aar is not None else oslo_today().year
     emp = await _find_own_employee(db, company_id=context.company.id, user_id=user.id)
     if emp is None:
         return PortalFerieOverviewResponse(
@@ -405,6 +437,8 @@ async def cancel_own_absence(
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
     emp = await _require_own_employee(db, company_id=context.company.id, user_id=user.id)
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværssøknaden din")
     rec = await db.scalar(
         select(AbsenceRecord).where(
             AbsenceRecord.id == absence_id,
@@ -414,6 +448,9 @@ async def cancel_own_absence(
     )
     if rec is None:
         raise AbsenceNotFoundError("finner ikke fraværssøknaden din")
-    if rec.status not in (AbsenceStatus.SOKT.value, AbsenceStatus.UTKAST.value):
-        raise AbsenceStateError("bare ubehandlede søknader kan trekkes tilbake")
-    await fravaer_service.delete_absence(db, company=context.company, absence_id=rec.id)
+    await fravaer_service.delete_absence(
+        db,
+        company=context.company,
+        absence_id=rec.id,
+        allowed_statuses=(AbsenceStatus.SOKT.value, AbsenceStatus.UTKAST.value),
+    )

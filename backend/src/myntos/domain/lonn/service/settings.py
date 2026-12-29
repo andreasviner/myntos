@@ -14,6 +14,8 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn import aga, feriepenger
+from myntos.domain.lonn._decimals import check_payroll_decimal
+from myntos.domain.lonn._guards import reject_nul_text
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 from myntos.domain.lonn.models import PayrollSettings
 
@@ -57,9 +59,15 @@ async def upsert_settings(
     zone = aga.validate_aga_zone(aga_zone)
     rule = aga.validate_aga_rule(aga_beregningsregel)
     fp_rate = feriepenger.validate_feriepenger_rate(default_feriepenger_rate)
+    otp_rate = check_payroll_decimal(
+        otp_rate,
+        error_message="OTP-sats må være mellom 0 % og 25 % (0.00 til 0.25)",
+        max_abs=Decimal("1"),
+    )
     if otp_rate < ZERO or otp_rate > Decimal("0.2500"):
         raise InvalidPayrollDataError("OTP-sats må være mellom 0 % og 25 % (0.00 til 0.25)")
-    if not 1 <= default_payday_day <= 31:
+    clean_otp_rate = otp_rate.quantize(Decimal("0.0001"))
+    if isinstance(default_payday_day, bool) or not 1 <= default_payday_day <= 31:
         raise InvalidPayrollDataError("standard utbetalingsdag må være mellom 1 og 31")
 
     clean_underenhet: str | None = None
@@ -76,6 +84,7 @@ async def upsert_settings(
         except InvalidOrgnrError as err:
             raise InvalidPayrollDataError(f"ugyldig org.nr. for OTP-leverandør: {err}") from err
 
+    reject_nul_text(otp_provider_name)
     clean_otp_name = (otp_provider_name or "").strip()[:128] or None
 
     row = await db.scalar(select(PayrollSettings).where(PayrollSettings.company_id == company.id))
@@ -87,7 +96,7 @@ async def upsert_settings(
             aga_zone=zone,
             aga_beregningsregel=rule,
             default_feriepenger_rate=fp_rate,
-            otp_rate=otp_rate.quantize(Decimal("0.0001")),
+            otp_rate=clean_otp_rate,
             otp_provider_name=clean_otp_name,
             otp_provider_orgnr=clean_otp_orgnr,
             default_payday_day=default_payday_day,
@@ -110,7 +119,7 @@ async def upsert_settings(
             row.aga_zone = zone
             row.aga_beregningsregel = rule
             row.default_feriepenger_rate = fp_rate
-            row.otp_rate = otp_rate.quantize(Decimal("0.0001"))
+            row.otp_rate = clean_otp_rate
             row.otp_provider_name = clean_otp_name
             row.otp_provider_orgnr = clean_otp_orgnr
             row.default_payday_day = default_payday_day
@@ -123,7 +132,7 @@ async def upsert_settings(
         row.aga_zone = zone
         row.aga_beregningsregel = rule
         row.default_feriepenger_rate = fp_rate
-        row.otp_rate = otp_rate.quantize(Decimal("0.0001"))
+        row.otp_rate = clean_otp_rate
         row.otp_provider_name = clean_otp_name
         row.otp_provider_orgnr = clean_otp_orgnr
         row.default_payday_day = default_payday_day

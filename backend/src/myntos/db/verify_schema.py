@@ -58,7 +58,7 @@ from myntos.db.base import Base
 from myntos.db.models import load_all_core_models
 from myntos.db.session import is_pooled_database_url
 
-_SAFE_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
+_SAFE_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*\Z")
 
 
 @dataclass(frozen=True)
@@ -211,7 +211,14 @@ def _check_alembic_targets(
         try:
             version_col: sa.ColumnClause[str] = sa.column("version_num", sa.String)
             version_stmt = sa.select(version_col).select_from(sa.table(version_table))
-            current_rows = connection.execute(version_stmt).scalars().all()
+            # Isolate each probe in a SAVEPOINT when already in a transaction so
+            # a missing/unreadable version table on PostgreSQL never aborts the
+            # enclosing transaction for subsequent --alembic-dir chains or callers.
+            if connection.in_transaction():
+                with connection.begin_nested():
+                    current_rows = connection.execute(version_stmt).scalars().all()
+            else:
+                current_rows = connection.execute(version_stmt).scalars().all()
         except Exception as exc:
             mismatches.append(
                 f"{alembic_dir} ({version_table}): could not read version table "
@@ -508,7 +515,9 @@ async def _run_live_check(alembic_targets: Sequence[tuple[Path, str]]) -> int:
     ext.load_plugins()
     url = get_settings().database_url
     connect_args: dict[str, object] = (
-        {"statement_cache_size": 0} if is_pooled_database_url(url) else {}
+        {"statement_cache_size": 0}
+        if not url.strip().lower().startswith("sqlite") and is_pooled_database_url(url)
+        else {}
     )
     engine = create_async_engine(url, connect_args=connect_args)
     try:
@@ -564,8 +573,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             else Path(deployed_src).read_text(encoding="utf-8")
         )
         deployed = json.loads(raw) if raw.strip() else {}
-        if not isinstance(deployed, dict):
-            print("error: deployed migration fingerprints must be a JSON object", file=sys.stderr)
+        if not isinstance(deployed, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in deployed.items()
+        ):
+            print(
+                "error: deployed migration fingerprints must be a JSON object of string digests",
+                file=sys.stderr,
+            )
             return 2
         try:
             local = fingerprint_migrations_dir(Path(local_dir))

@@ -33,7 +33,7 @@ Regnskap (Unimicro), see
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees the page but no
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees the page but no
   form.
 - The balances at the end of the last year kept elsewhere, per account,
   preferably from the saldobalanse the previous accountant made **after** the
@@ -45,8 +45,7 @@ Regnskap (Unimicro), see
 
 ## Steps
 
-1. Open «Oversikt» in the top menu (`https://myntos.no/`) and, in the note
-   under «Største poster i år», click «Inngående balanse»
+1. Open «Mer» in the top menu → «Inngående balanse»
    (`https://myntos.no/inngaende-balanse/`).
 2. In the card «Saldoer per 1. januar …», either upload a digital prior-year
    saldobalanse or årsregnskap PDF via **«Forhåndsvis fra PDF»** (Myntos
@@ -80,7 +79,7 @@ Regnskap (Unimicro), see
 | The card «Ført inngående balanse» instead of the form | A balance is already posted | Correct it: [Correct an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/correct-an-opening-balance.md) |
 | «Beløpet på linje … kan ikke leses.» | An amount is not a number | Type digits with a comma for øre |
 | «Før inngående balanse» cannot be pressed | The review found errors (in red) | Fix them via «Tilbake til skjemaet», then «Kontroller» again |
-| «Regnskapsåret … er avsluttet, og inngående balanse kan bare føres i et åpent år. …» | The first year is closed | An «Administrator» or «Eier» reopens it first |
+| «Regnskapsåret … er avsluttet, og inngående balanse kan bare føres i et åpent år. …» | The first year is closed | A «Regnskapsfører», «Administrator» or «Eier» reopens it first |
 | «Selskapet har ikke noe regnskapsår i Myntos.» | The company has no books in Myntos yet; a year opens with the first entry | Enter the first payment or invoice, then come back |
 | «selskapet har allerede en inngående balanse. …» | One was posted meanwhile | Use «Rett inngående balanse» |
 
@@ -107,8 +106,8 @@ Regnskap (Unimicro), see
 - The file or figures they typed from are not stored; keep the previous year's
   approved annual accounts and saldobalanse as the documentation.
 - If they would rather have their own AI do it, they can invite it with
-  «Inviter en KI» under «Selskapet» → «Tilgang»; never paste a password into a
-  chat.
+  «Inviter en KI» under «Innstillinger for selskapet» → «Tilgang»; never paste
+  a password into a chat.
 
 ## Related
 

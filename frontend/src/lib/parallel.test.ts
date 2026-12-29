@@ -67,11 +67,16 @@ describe('settleLimited', () => {
     expect(seen).toEqual([1, 2, 3]);
   });
 
-  it('treats a limit below one as one, rather than doing nothing', async () => {
+  it('treats a limit below one or non-finite NaN as one, rather than doing nothing', async () => {
     const results = await settleLimited([1, 2], 0, async (n) => n * 2);
     expect(results).toEqual([
       { status: 'fulfilled', value: 2 },
       { status: 'fulfilled', value: 4 },
+    ]);
+    const nanResults = await settleLimited([3, 4], Number.NaN, async (n) => n * 2);
+    expect(nanResults).toEqual([
+      { status: 'fulfilled', value: 6 },
+      { status: 'fulfilled', value: 8 },
     ]);
   });
 

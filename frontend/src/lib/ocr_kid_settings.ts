@@ -17,16 +17,12 @@ import {
   updateBankAccount,
   type BankAccount,
   type Company,
-  type OcrKidFormat,
-  type OcrKidModulus,
 } from './api';
 import { bankAccountKindOf } from './bank_account_kinds';
 import { clearStatus, setStatus, show } from './dom';
-import { kontonummer, todayIso } from './format';
+import { kontonummer, osloToday } from './format';
 import { t } from './i18n';
 import {
-  buildKidPreview,
-  describeKidRule,
   KID_DEFAULT_OPAQUE_LENGTH,
   KID_MAX_LENGTH,
   minKidLengthForFormat,
@@ -35,9 +31,27 @@ import {
   ocrBankFormSpec,
 } from './kid';
 import { createExistingKidDetector } from './ocr_kid_detector';
+import {
+  accountOptionLabel,
+  buildKidPreviewRows,
+  readKidSettingsSelection,
+  resolveInitialBankAccount,
+  summarizeAccountKidSettings,
+  type KidPreviewRow,
+} from './ocr_kid_settings_helpers';
 import { canInCompany, setActiveCompany } from './session';
+import { activeCompanyId } from './tenant';
+
+export {
+  buildKidPreviewRows,
+  readKidSettingsSelection,
+  resolveInitialBankAccount,
+  summarizeAccountKidSettings,
+  type KidPreviewRow,
+};
 
 const DIALOG_ID = 'myntos-kid-settings-dialog';
+let dialogOpenSeq = 0;
 
 export interface KidSettingsEditorOptions {
   company: Company;
@@ -45,6 +59,8 @@ export interface KidSettingsEditorOptions {
   initialBankAccountId?: number | null;
   /** Optional upcoming invoice number (e.g. "5" or "2026-0001") shown first in the live preview. */
   nextDocumentNumber?: string | null;
+  /** Optional configured invoice-series prefix (e.g. "B2B1") so digit-bearing prefixes strip cleanly in live previews. */
+  prefix?: string;
   /** Optional ISO date (YYYY-MM-DD) used for date/year-based KID previews. */
   issueDate?: string;
   mode: 'dialog' | 'inline';
@@ -63,102 +79,8 @@ export interface KidSettingsEditorOptions {
 export interface KidSettingsController {
   /** Replace the company data shown in the editor (e.g. after external updates). */
   updateCompany: (company: Company, preferredBankAccountId?: number | null) => void;
-  /** Update the optional upcoming invoice number displayed in the preview table. */
-  setNextDocumentNumber: (nextDocumentNumber: string | null) => void;
-}
-
-export interface KidPreviewRow {
-  label: string;
-  kid: string;
-  length: number;
-}
-
-/** Pick the bank account that should be selected by default for a company. */
-export function resolveInitialBankAccount(
-  company: Company,
-  preferredId?: number | null,
-): BankAccount | null {
-  const accounts = company.bank_accounts.filter(
-    (konto) => bankAccountKindOf(konto) === 'norsk_bank',
-  );
-  if (accounts.length === 0) return null;
-  if (preferredId !== null && preferredId !== undefined) {
-    const exact = accounts.find((konto) => konto.id === preferredId);
-    if (exact !== undefined) return exact;
-  }
-  return accounts.find((konto) => konto.is_primary) ?? accounts[0] ?? null;
-}
-
-/**
- * Build the live preview rows shown inside the KID settings editor.
- *
- * Includes the company's real upcoming invoice number when known, followed by
- * representative sample numbers (`5`, `42`, `1000`) deduplicated by numeric
- * value so the user can see immediately whether digit length stays fixed or
- * grows as invoice numbers increase.
- */
-export function buildKidPreviewRows(opts: {
-  nextDocumentNumber?: string | null;
-  issueDate: string;
-  format: OcrKidFormat;
-  length: number | null;
-  modulus: OcrKidModulus;
-}): KidPreviewRow[] {
-  const rows: KidPreviewRow[] = [];
-  const seenDocs = new Set<string>();
-
-  const pushSample = (docNumber: string, label: string) => {
-    const trimmed = docNumber.trim();
-    if (trimmed === '' || seenDocs.has(trimmed)) return;
-    seenDocs.add(trimmed);
-    const value = buildKidPreview(trimmed, {
-      issueDate: opts.issueDate,
-      format: opts.format,
-      length: opts.length,
-      modulus: opts.modulus,
-    });
-    rows.push({ label, kid: value, length: value.length });
-  };
-
-  if (opts.nextDocumentNumber && opts.nextDocumentNumber.trim() !== '') {
-    const next = opts.nextDocumentNumber.trim();
-    pushSample(next, t(`Neste faktura (${next})`, `Next invoice (${next})`));
-  } else {
-    pushSample('5', t('Faktura 5', 'Invoice 5'));
-  }
-
-  pushSample('42', t('Faktura 42', 'Invoice 42'));
-  pushSample('1000', t('Faktura 1 000', 'Invoice 1,000'));
-
-  return rows;
-}
-
-/** Concise one-line account + KID summary used on `/faktura/` (Innstillinger) and `/betalinger/`. */
-export function summarizeAccountKidSettings(account: BankAccount | null | undefined): string {
-  if (!account) {
-    return t(
-      'Ingen bankkonto registrert ennå.',
-      'No bank account registered yet.',
-    );
-  }
-  const acctNo = kontonummer(account.account);
-  const ocrState = account.ocr_enabled
-    ? t('OCR aktiv', 'OCR active')
-    : t('OCR ikke aktivert', 'OCR not enabled');
-  const rule = describeKidRule({
-    format: account.ocr_kid_format,
-    length: account.ocr_kid_length,
-    modulus: account.ocr_kid_modulus,
-  });
-  return `${acctNo} · ${ocrState} · ${rule}`;
-}
-
-function accountOptionLabel(konto: BankAccount): string {
-  const num = kontonummer(konto.account);
-  const parts = [num];
-  if (konto.label) parts.push(konto.label);
-  if (konto.is_primary) parts.push(t('Hovedkonto', 'Primary account'));
-  return parts.join(' · ');
+  /** Update the optional upcoming invoice number (and optional prefix) displayed in the preview table. */
+  setNextDocumentNumber: (nextDocumentNumber: string | null, prefix?: string) => void;
 }
 
 /**
@@ -173,10 +95,14 @@ export function mountKidSettingsEditor(
 ): KidSettingsController {
   let activeCompany = options.company;
   let nextDocNumber = options.nextDocumentNumber ?? null;
+  let docPrefix = options.prefix ?? '';
   let selectedAccountId: number | null =
     resolveInitialBankAccount(activeCompany, options.initialBankAccountId)?.id ?? null;
+  let saveSeq = 0;
+  let saving = false;
+  const containerWasConnected = Boolean(container.isConnected);
 
-  const issueDate = options.issueDate || todayIso();
+  const issueDate = options.issueDate || osloToday();
   const showGuideLink = options.showGuideLink ?? true;
   const showManageAccountsLink = options.showManageAccountsLink ?? true;
   const closeOnSave = options.closeOnSave ?? options.mode === 'dialog';
@@ -398,8 +324,9 @@ export function mountKidSettingsEditor(
 
   const existingKidDetector = createExistingKidDetector({
     getCurrentFormat: () => normalizeKidFormat(formatSelect.value),
-    isEditable: mayManage,
+    isEditable: () => mayManage() && !saving,
     onApply: (suggested) => {
+      if (saving) return;
       formatSelect.value = suggested.format;
       modulusSelect.value = suggested.modulus;
       rebuildLengthOptions(suggested.length);
@@ -422,18 +349,19 @@ export function mountKidSettingsEditor(
   root.append(emptyBox, form);
   container.replaceChildren(root);
 
-  const currentSelection = (): {
-    format: OcrKidFormat;
-    length: number | null;
-    modulus: OcrKidModulus;
-  } => {
-    const format = normalizeKidFormat(formatSelect.value);
-    const rawLen = lengthSelect.value.trim();
-    const parsedLen = rawLen === '' ? null : Number.parseInt(rawLen, 10);
-    const length = parsedLen !== null && Number.isFinite(parsedLen) ? parsedLen : null;
-    const modulus = normalizeKidModulus(modulusSelect.value);
-    return { format, length, modulus };
+  const isMounted = (): boolean =>
+    containerWasConnected ? root.isConnected : container.contains(root);
+  const syncControlsDisabled = (): void => {
+    const locked = !mayManage() || saving;
+    accountSelect.disabled = saving;
+    ocrCheck.disabled = locked;
+    formatSelect.disabled = locked;
+    lengthSelect.disabled = locked;
+    modulusSelect.disabled = locked;
+    existingKidDetector.syncEditable();
   };
+
+  const currentSelection = () => readKidSettingsSelection(formatSelect, lengthSelect, modulusSelect);
 
   const rebuildLengthOptions = (desiredLength: number | null): void => {
     const format = normalizeKidFormat(formatSelect.value);
@@ -491,6 +419,7 @@ export function mountKidSettingsEditor(
 
     const previewRows = buildKidPreviewRows({
       nextDocumentNumber: nextDocNumber,
+      prefix: docPrefix,
       issueDate,
       format: cfg.format,
       length: cfg.length,
@@ -568,10 +497,7 @@ export function mountKidSettingsEditor(
       singleAccountVal.textContent = accountOptionLabel(account);
     }
 
-    ocrCheck.disabled = !editable;
-    formatSelect.disabled = !editable;
-    lengthSelect.disabled = !editable;
-    modulusSelect.disabled = !editable;
+    syncControlsDisabled();
     show(saveBtn, editable);
     show(readOnlyNote, !editable);
     show(closeBtn, options.mode === 'dialog');
@@ -581,58 +507,82 @@ export function mountKidSettingsEditor(
   };
 
   accountSelect.addEventListener('change', () => {
+    if (saving) return;
     const id = Number.parseInt(accountSelect.value, 10);
     const chosen = activeCompany.bank_accounts.find((konto) => konto.id === id);
     if (chosen) loadAccountIntoForm(chosen);
   });
 
-  ocrCheck.addEventListener('change', () => {
-    clearStatus(statusEl);
-    syncDerivedUi();
-  });
-
+  ocrCheck.addEventListener('change', () => { clearStatus(statusEl); syncDerivedUi(); });
   formatSelect.addEventListener('change', () => {
     clearStatus(statusEl);
-    const prevLen = currentSelection().length;
-    rebuildLengthOptions(prevLen);
+    rebuildLengthOptions(currentSelection().length);
     syncDerivedUi();
   });
-
-  lengthSelect.addEventListener('change', () => {
-    clearStatus(statusEl);
-    syncDerivedUi();
-  });
-
-  modulusSelect.addEventListener('change', () => {
-    clearStatus(statusEl);
-    syncDerivedUi();
-  });
+  lengthSelect.addEventListener('change', () => { clearStatus(statusEl); syncDerivedUi(); });
+  modulusSelect.addEventListener('change', () => { clearStatus(statusEl); syncDerivedUi(); });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const account = currentAccount();
-    if (account === null || !mayManage() || saveBtn.disabled) return;
+    if (account === null || !mayManage() || saving || saveBtn.disabled) return;
     clearStatus(statusEl);
 
     const cfg = currentSelection();
+    const requestCompanyId = activeCompany.id;
+    const mySeq = ++saveSeq;
     const defaultLabel = t('Lagre KID-innstillinger', 'Save KID settings');
+    saving = true;
     saveBtn.disabled = true;
     saveBtn.textContent = t('Lagrer …', 'Saving …');
+    syncControlsDisabled();
+
+    const isStale = (): boolean => {
+      const currentTenant = activeCompanyId();
+      return (
+        mySeq !== saveSeq ||
+        !isMounted() ||
+        activeCompany.id !== requestCompanyId ||
+        (currentTenant !== null && currentTenant !== requestCompanyId)
+      );
+    };
 
     try {
-      const saved = await updateBankAccount(activeCompany.id, account.id, {
-        ocr_enabled: ocrCheck.checked,
-        ocr_kid_format: cfg.format,
-        ocr_kid_length: cfg.length,
-        ocr_kid_modulus: cfg.modulus,
-      });
+      let saved: Company;
+      try {
+        saved = await updateBankAccount(requestCompanyId, account.id, {
+          ocr_enabled: ocrCheck.checked,
+          ocr_kid_format: cfg.format,
+          ocr_kid_length: cfg.length,
+          ocr_kid_modulus: cfg.modulus,
+        });
+      } catch (error) {
+        if (!isStale()) {
+          setStatus(
+            statusEl,
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke lagret KID-innstillingene.', 'Could not save KID settings.'),
+            'error',
+          );
+        }
+        return;
+      }
+
+      if (isStale()) return;
       activeCompany = saved;
       setActiveCompany(saved);
       const updatedAcct = resolveInitialBankAccount(saved, account.id);
       if (updatedAcct) {
         loadAccountIntoForm(updatedAcct);
+        if (accountSelect.options.length > 0) accountSelect.value = String(updatedAcct.id);
       }
-      await options.onSaved?.(saved, account.id);
+      try {
+        await options.onSaved?.(saved, account.id);
+      } catch {
+        // Post-save page refresh failures must not report the already-saved change as failed.
+      }
+      if (isStale()) return;
 
       if (closeOnSave && options.onClose) {
         options.onClose();
@@ -646,17 +596,13 @@ export function mountKidSettingsEditor(
           'ok',
         );
       }
-    } catch (error) {
-      setStatus(
-        statusEl,
-        error instanceof ApiError
-          ? error.message
-          : t('Fikk ikke lagret KID-innstillingene.', 'Could not save KID settings.'),
-        'error',
-      );
     } finally {
-      saveBtn.disabled = false;
-      saveBtn.textContent = defaultLabel;
+      if (mySeq === saveSeq) {
+        saving = false;
+        saveBtn.disabled = false;
+        saveBtn.textContent = defaultLabel;
+        syncControlsDisabled();
+      }
     }
   });
 
@@ -664,14 +610,23 @@ export function mountKidSettingsEditor(
 
   return {
     updateCompany(nextCompany: Company, preferredBankAccountId?: number | null) {
+      if (nextCompany.id !== activeCompany.id) {
+        saveSeq += 1;
+        saving = false;
+        saveBtn.disabled = false;
+        saveBtn.textContent = t('Lagre KID-innstillinger', 'Save KID settings');
+      }
       activeCompany = nextCompany;
       if (preferredBankAccountId !== undefined) {
         selectedAccountId = preferredBankAccountId;
       }
       syncCompanyUi();
     },
-    setNextDocumentNumber(next: string | null) {
+    setNextDocumentNumber(next: string | null, prefix?: string) {
       nextDocNumber = next;
+      if (prefix !== undefined) {
+        docPrefix = prefix;
+      }
       if (
         activeCompany.bank_accounts.some((konto) => bankAccountKindOf(konto) === 'norsk_bank')
       ) {
@@ -685,6 +640,7 @@ export interface OpenKidSettingsDialogOptions {
   company: Company;
   bankAccountId?: number | null;
   nextDocumentNumber?: string | null;
+  prefix?: string;
   issueDate?: string;
   showGuideLink?: boolean;
   showManageAccountsLink?: boolean;
@@ -726,11 +682,16 @@ export function openKidSettingsDialog(options: OpenKidSettingsDialogOptions): vo
   );
   titleWrap.append(title, subtitle);
 
+  const myDialogSeq = ++dialogOpenSeq;
+  const closeCurrentDialog = () => {
+    if (dialogOpenSeq === myDialogSeq && dialog.open) dialog.close();
+  };
+
   const xBtn = document.createElement('button');
   xBtn.type = 'button';
   xBtn.className = 'btn btn-ghost btn-small';
   xBtn.textContent = t('Lukk', 'Close');
-  xBtn.addEventListener('click', () => dialog?.close());
+  xBtn.addEventListener('click', closeCurrentDialog);
 
   head.append(titleWrap, xBtn);
 
@@ -743,13 +704,17 @@ export function openKidSettingsDialog(options: OpenKidSettingsDialogOptions): vo
     company: options.company,
     initialBankAccountId: options.bankAccountId,
     nextDocumentNumber: options.nextDocumentNumber,
+    prefix: options.prefix,
     issueDate: options.issueDate,
     mode: 'dialog',
     showGuideLink: options.showGuideLink ?? true,
     showManageAccountsLink: options.showManageAccountsLink ?? true,
     closeOnSave: true,
-    onClose: () => dialog?.close(),
-    onSaved: options.onSaved,
+    onClose: closeCurrentDialog,
+    onSaved: async (savedCompany, updatedAccountId) => {
+      if (dialogOpenSeq !== myDialogSeq) return;
+      await options.onSaved?.(savedCompany, updatedAccountId);
+    },
   });
 
   if (!dialog.open) {

@@ -402,16 +402,26 @@ async def compare_scenarios(
 
     for b in budgets:
         b_kind = BudgetKind(b.budget_kind)
-        cache_key = (b_kind, b.dimension_value_id)
-        if cache_key not in actuals_cache:
-            actuals_cache[cache_key] = await _actuals_by_account_month(
-                db,
-                company=company,
-                year=year,
-                budget_kind=b_kind,
-                dimension_value_id=b.dimension_value_id,
+        # Defense-in-depth for legacy rows whose dimension value was previously
+        # deleted (ON DELETE SET NULL leaving scope_key "...:<old_id>"): never
+        # compare an orphaned dimension budget against whole-company actuals.
+        is_orphaned_dim = b.dimension_value_id is None and not b.scope_key.endswith(":0")
+        if is_orphaned_dim:
+            _, by_number = await _actuals_by_account_month(
+                db, company=company, year=year, budget_kind=b_kind, dimension_value_id=-1
             )
-        actuals, by_number = actuals_cache[cache_key]
+            actuals: dict[str, list[Decimal]] = {}
+        else:
+            cache_key = (b_kind, b.dimension_value_id)
+            if cache_key not in actuals_cache:
+                actuals_cache[cache_key] = await _actuals_by_account_month(
+                    db,
+                    company=company,
+                    year=year,
+                    budget_kind=b_kind,
+                    dimension_value_id=b.dimension_value_id,
+                )
+            actuals, by_number = actuals_cache[cache_key]
         d_label = dim_labels.get(b.dimension_value_id) if b.dimension_value_id is not None else None
         comp = _compute_comparison_for_budget(
             b, actuals, by_number, ytd_month=ytd_month, dimension_label=d_label

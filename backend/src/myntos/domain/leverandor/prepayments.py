@@ -43,10 +43,11 @@ from myntos.domain.ledger.chart import (
     SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE,
     SUPPLIER_PREPAYMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import InactiveAccountError
+from myntos.domain.ledger.errors import InactiveAccountError, PartyNotFoundError
 from myntos.domain.ledger.models import (
     Account,
     Company,
+    Party,
     PartyType,
     Transaction,
     TransactionLine,
@@ -72,6 +73,7 @@ from myntos.domain.leverandor.models import (
     SupplierPrepaymentApplication,
 )
 from myntos.domain.leverandor.service import SupplierPaymentState
+from myntos.domain.leverandor.settlements import _MAX_PG_INT32
 
 ALLOWED_PREPAYMENT_ACCOUNTS: frozenset[str] = frozenset(
     {SUPPLIER_PREPAYMENT_ACCOUNT, SUPPLIER_PREPAYMENT_ALT_ACCOUNT}
@@ -164,6 +166,8 @@ async def get_prepayment_row(
     db: AsyncSession, *, company: Company, prepayment_id: int
 ) -> SupplierPrepayment:
     """Load one supplier prepayment scoped strictly to ``company.id``, or raise 404."""
+    if prepayment_id < 1 or prepayment_id > _MAX_PG_INT32:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
     row = await db.scalar(
         _prepayment_query()
         .where(
@@ -181,6 +185,8 @@ async def get_application_row(
     db: AsyncSession, *, company: Company, application_id: int
 ) -> SupplierPrepaymentApplication:
     """Load one prepayment application scoped strictly to ``company.id``, or raise 404."""
+    if application_id < 1 or application_id > _MAX_PG_INT32:
+        raise SupplierPrepaymentApplicationNotFoundError("finner ikke forskuddsavregningen")
     row = await db.scalar(
         select(SupplierPrepaymentApplication)
         .options(
@@ -191,6 +197,7 @@ async def get_application_row(
             SupplierPrepaymentApplication.id == application_id,
             SupplierPrepaymentApplication.company_id == company.id,
         )
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise SupplierPrepaymentApplicationNotFoundError("finner ikke forskuddsavregningen")
@@ -318,14 +325,30 @@ async def record_prepayment(
     created_by_user_id: int | None = None,
 ) -> PrepaymentView:
     """Book a supplier advance payment: Dr 1480 (or 1570) / Cr 1920 (or chosen bank account)."""
+    for opt_text in (description, reference, prepayment_account_code, payment_account_code):
+        if opt_text is not None and "\x00" in opt_text:
+            raise InvalidSupplierPrepaymentError("feltet inneholder ugyldige tegn")
     party = await parties.get_party(db, company=company, party_pk=party_id)
     if party.party_type is not PartyType.LEVERANDOR:
         raise NotASupplierError(
             f"«{party.name}» er registrert som kunde, ikke leverandør. "
             "Velg en leverandør for forskuddsbetaling"
         )
-
     gross = ledger_service._check_gross(amount)
+    locked_party = await db.scalar(
+        select(Party)
+        .where(Party.id == party.id, Party.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_party is None:
+        raise PartyNotFoundError("finner ikke kunden eller leverandøren")
+    party = locked_party
+    if party.party_type is not PartyType.LEVERANDOR:
+        raise NotASupplierError(
+            f"«{party.name}» er registrert som kunde, ikke leverandør. "
+            "Velg en leverandør for forskuddsbetaling"
+        )
     financial_year = await ledger_service.ensure_financial_year(
         db, company, payment_date.year, on=payment_date
     )
@@ -409,6 +432,8 @@ async def list_prepayments(
     status_filter: str | None = None,
 ) -> tuple[list[PrepaymentView], PrepaymentSummary]:
     """List supplier prepayments with derived applied/remaining amounts and open totals."""
+    if party_id is not None and (party_id < 1 or party_id > _MAX_PG_INT32):
+        return [], PrepaymentSummary(open_total=ZERO, open_count=0)
     query = _prepayment_query().where(SupplierPrepayment.company_id == company.id)
     if party_id is not None:
         query = query.where(SupplierPrepayment.party_id == party_id)
@@ -449,16 +474,26 @@ async def apply_prepayment(
     amount: Decimal,
     applied_date: date,
     created_by_user_id: int | None = None,
+    skip_attestering_check: bool = False,
 ) -> tuple[PrepaymentView, SupplierPrepaymentApplication]:
     """Apply an open supplier prepayment against an unpaid 2400 supplier invoice.
 
     Posts a balanced VAT-free voucher in journal ``KJOP``:
     ``Dr 2400`` (carrying ``party_id`` and ``settles_supplier_invoice_pk``) /
     ``Cr 1480`` (or ``1570``, carrying ``party_id``).
+
+    ``skip_attestering_check`` is reserved exclusively for internal incoming-EHF
+    ``PrepaidAmount`` registration offsets in the same booking transaction where
+    money was already prepaid prior to invoice arrival and the brand-new
+    ``SupplierInvoice`` cannot yet carry an approval request.
     """
     # Canonical lock order: SupplierInvoice -> SupplierPrepayment ->
     # SupplierPrepaymentApplication -> Journal(KJOP) (shared with
     # reverse_supplier_invoice, reverse_application, reverse_prepayment).
+    if supplier_invoice_id < 1 or supplier_invoice_id > _MAX_PG_INT32:
+        raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
+    if prepayment_id < 1 or prepayment_id > _MAX_PG_INT32:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
     locked_inv = await db.scalar(
         select(SupplierInvoice.id)
         .where(
@@ -483,11 +518,12 @@ async def apply_prepayment(
 
     prepayment = await get_prepayment_row(db, company=company, prepayment_id=prepayment_id)
     invoice = await leverandor_service.get_supplier_invoice(
-        db, company=company, supplier_invoice_id=supplier_invoice_id
+        db, company=company, supplier_invoice_id=supplier_invoice_id, populate_existing=True
     )
-    from myntos.domain.attestering import service as attestering_service
+    if not skip_attestering_check:
+        from myntos.domain.attestering import service as attestering_service
 
-    await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, invoice)
+        await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, invoice)
 
     if prepayment.reversed_by_voucher_id is not None:
         raise PrepaymentAlreadyReversedError(
@@ -611,6 +647,8 @@ async def apply_prepayment(
 
 
 def _check_reason(reason: str) -> str:
+    if "\x00" in reason:
+        raise InvalidSupplierPrepaymentError("feltet inneholder ugyldige tegn")
     cleaned = reason.strip()
     if len(cleaned) < MIN_REVERSAL_REASON:
         raise InvalidSupplierPrepaymentError(
@@ -634,6 +672,10 @@ async def reverse_application(
 ) -> PrepaymentView:
     """Reverse one prepayment application via ``posting.build_reversal`` with a written reason."""
     cleaned_reason = _check_reason(reason)
+    if prepayment_id < 1 or prepayment_id > _MAX_PG_INT32:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
+    if application_id < 1 or application_id > _MAX_PG_INT32:
+        raise SupplierPrepaymentApplicationNotFoundError("finner ikke forskuddsavregningen")
     locked_prep = await db.scalar(
         select(SupplierPrepayment.id)
         .where(
@@ -721,6 +763,8 @@ async def reverse_prepayment(
 ) -> PrepaymentView:
     """Reverse a supplier prepayment if no non-reversed applications remain against it."""
     cleaned_reason = _check_reason(reason)
+    if prepayment_id < 1 or prepayment_id > _MAX_PG_INT32:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
     locked_prep = await db.scalar(
         select(SupplierPrepayment.id)
         .where(

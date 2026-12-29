@@ -493,7 +493,7 @@ def test_skattemelding_post_commit_feedback_rollback_no_crash(
     async def crashing_store(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("simulated storage error after commit")
 
-    monkeypatch.setattr(skatt_submission, "_store_answer", crashing_store)
+    monkeypatch.setattr(skatt_submission, "_record_answer", crashing_store)
     res = skatt_send(client, company["id"], checked.json())
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "sendt"

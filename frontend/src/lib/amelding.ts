@@ -2,6 +2,7 @@
  * Pure formatting and reconciliation display helpers for A-melding (`/amelding/`).
  */
 
+import { parseDecimalToOreBigInt } from './amount';
 import type { AmeldingSubmission } from './api';
 import {
   BANK_KID_WARNING,
@@ -80,6 +81,8 @@ export function reconciliationSourceLabel(source: string): string {
 }
 
 export function hasDiscrepancy(diff: string): boolean {
+  const ore = parseDecimalToOreBigInt(diff);
+  if (ore !== null) return ore !== 0n;
   const n = Number(diff);
   return Number.isFinite(n) && Math.abs(n) >= 0.005;
 }

@@ -14,21 +14,7 @@
  */
 
 import type { PatternRule, TranslationDict } from '../types';
-
-const NB_FULL_MONTHS: Record<string, string> = {
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  mai: 'May',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
+import { NB_MONTH_FULL as NB_FULL_MONTHS } from './helpers';
 
 const NB_NAERING_LABELS: Record<string, string> = {
   'Alminnelig næring': 'General business',
@@ -43,25 +29,29 @@ const NB_NAERING_LABELS: Record<string, string> = {
   'e-handel (VOEC)': 'e-commerce (VOEC)',
 };
 
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
+
 function enMonth(raw: string): string {
-  return NB_FULL_MONTHS[raw.trim().toLowerCase()] ?? raw;
+  return ownLookup(NB_FULL_MONTHS, raw.trim().toLowerCase()) ?? raw;
 }
 
 function enMonthSpan(raw: string): string {
   return raw
-    .split('-')
+    .split(/[-–]/)
     .map((m) => enMonth(m))
     .join('–');
 }
 
 function enKrNumber(raw: string): string {
   const cleaned = raw.trim().replace(/\u00a0/g, ' ');
-  const m = /^([−-])?([\d ]+),(\d{2})$/.exec(cleaned);
-  if (!m) return raw;
+  const m = /^([−-])?([\d ]+)(?:,(\d{2}))?$/.exec(cleaned);
+  if (!m) return `NOK ${raw}`;
   const sign = m[1] ? '−' : '';
   const digits = m[2]!.replace(/ /g, '');
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${sign}NOK ${grouped}.${m[3]}`;
+  return `${sign}NOK ${grouped}${m[3] !== undefined ? `.${m[3]}` : ''}`;
 }
 
 function enDmyDate(raw: string): string {
@@ -94,13 +84,14 @@ function lowercaseInitialUnlessAcronym(text: string): string {
   return text[0]!.toLowerCase() + text.slice(1);
 }
 
-/** Special system voucher labels (`backend/src/myntos/domain/ledger/chart.py` & `service.py`). */
+/** Special system voucher labels (`backend/src/myntos/api/v1/cashflow/helpers.py`). */
 export const SPECIAL_VOUCHER_LABELS_EN: TranslationDict = {
   'Sammensatt bilag': 'Composite voucher',
   'Bilag fra tidligere program': 'Voucher from previous program',
   'Manuelt bilag': 'Manual voucher',
   'Innbetaling på faktura': 'Invoice payment',
   'Betaling av leverandørfaktura': 'Supplier invoice payment',
+  'Forskuddsbetaling til leverandør': 'Supplier prepayment',
   'Purregebyr og forsinkelsesrente': 'Reminder fee and default interest',
   'Tap på fordring': 'Bad-debt write-off',
   'Utbetaling av kreditnota': 'Credit note refund',
@@ -108,6 +99,25 @@ export const SPECIAL_VOUCHER_LABELS_EN: TranslationDict = {
   'Dagsoppgjør (Z-rapport)': 'Daily cash Z-report',
   Betalingsoppgjør: 'Payment settlement',
   Valutavurdering: 'Currency revaluation',
+  Skatteoppgjør: 'Tax assessment',
+  Kontooverføring: 'Account transfer',
+  Firmakortkjøp: 'Corporate card purchase',
+  Firmakortoppgjør: 'Corporate card settlement',
+  'Utbetaling av reiseregning og utlegg': 'Travel claim and expense payout',
+  'Utbetaling av NAV-refusjon': 'NAV refund payout',
+  Låneutbetaling: 'Loan drawdown',
+  Låneutvidelse: 'Loan increase',
+  'Terminbeløp på lån': 'Loan instalment',
+  'Ekstraordinært avdrag på lån': 'Extra loan repayment',
+  'Renter på lån': 'Loan interest',
+  Utbytteutbetaling: 'Dividend payout',
+  'Kjøp av verdipapir': 'Purchase of security',
+  'Salg av verdipapir': 'Sale of security',
+  'Utbytte fra verdipapir': 'Dividend from security',
+  Fiskerioppgjør: 'Fisheries settlement',
+  'Forholdsmessig mva-fradrag': 'Proportional VAT deduction',
+  Tolldeklarasjon: 'Customs declaration',
+  Lønnsutbetaling: 'Salary payout',
 };
 
 /** Base and agriculture cash-flow category labels (`backend/src/myntos/domain/ledger/cashflow/`). */
@@ -392,7 +402,6 @@ export const ACCOUNT_DESCRIPTIONS_EN: TranslationDict = {
   'Leiekjøring og maskinarbeid (25 %)': 'Contract machinery work (25%)',
   'Salg av tømmer, ved og annet skogsvirke (25 %)': 'Sale of timber, firewood, and forestry (25%)',
   'Salgsinntekt, avgiftsfri (0 % mva)': 'Sales revenue, zero-rated (0% VAT)',
-  'Salgsinntekt, utenfor merverdiavgiftsloven': 'Sales revenue, outside the VAT Act',
   'Salgsinntekt, utførsel (avgiftsfri)': 'Sales revenue, export (zero-rated)',
   'Salgsinntekt, unntatt merverdiavgift': 'Sales revenue, exempt from VAT (outside VAT Act)',
   'Uttak av planteprodukter til privat bruk': 'Withdrawal of crop produce for private use',
@@ -569,7 +578,6 @@ export const DOMAIN_STATUS_AND_LABELS_EN: TranslationDict = {
   'Ikke gjenkjent format': 'Unrecognised format',
 
   // Country optgroups (`lib/countries.ts`)
-  'Vanligste land': 'Most common countries',
   'Alle land': 'All countries',
 
   // Subledger settlement category notes (used dynamically on /bank/ and /kontantstrom/)
@@ -579,10 +587,20 @@ export const DOMAIN_STATUS_AND_LABELS_EN: TranslationDict = {
     'Outgoing payment to a supplier that settles open accounts payable on account 2400 without VAT, for example from an opening balance. Select the supplier so the supplier subledger zeroes out. For supplier invoices recorded in Myntos, post the payment against the supplier invoice instead.',
 };
 
+const { 'Manuelt bilag': _manueltBilag, ...SPECIAL_VOUCHER_LABELS_FOR_COMMON } =
+  SPECIAL_VOUCHER_LABELS_EN;
+const { Forskuddsskatt: _cashFlowForskuddsskatt, ...CASH_FLOW_LABELS_FOR_COMMON } =
+  CASH_FLOW_LABELS_EN;
+const {
+  Periodisering: _periodisering,
+  'Lån og utbytte': _laanOgUtbytte,
+  ...JOURNAL_DESCRIPTIONS_FOR_COMMON
+} = JOURNAL_DESCRIPTIONS_EN;
+
 export const LEDGER_CATALOG_EXACT: TranslationDict = {
-  ...SPECIAL_VOUCHER_LABELS_EN,
-  ...CASH_FLOW_LABELS_EN,
-  ...JOURNAL_DESCRIPTIONS_EN,
+  ...SPECIAL_VOUCHER_LABELS_FOR_COMMON,
+  ...CASH_FLOW_LABELS_FOR_COMMON,
+  ...JOURNAL_DESCRIPTIONS_FOR_COMMON,
   ...TAX_CODE_DESCRIPTIONS_EN,
   ...ACCOUNT_DESCRIPTIONS_EN,
   ...DOMAIN_STATUS_AND_LABELS_EN,
@@ -596,7 +614,7 @@ function translateMvaTerminPart(raw: string): string {
     return `Term ${termRange[1]} ${termRange[2]} (${enMonthSpan(termRange[3]!)})`;
   }
   const monthYear = /^([A-Za-zæøåÆØÅ]+) (\d{4})$/.exec(raw);
-  if (monthYear && NB_FULL_MONTHS[monthYear[1]!.toLowerCase()]) {
+  if (monthYear && ownLookup(NB_FULL_MONTHS, monthYear[1]!.toLowerCase()) !== undefined) {
     return `${enMonth(monthYear[1]!)} ${monthYear[2]}`;
   }
   return raw;
@@ -607,7 +625,7 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(Refusjon|Kreditnota): (.+)$/,
     replace: (full, prefix, rest) => {
-      const hit = CASH_FLOW_LOOKUP_LOWER[rest.trim().toLowerCase()];
+      const hit = ownLookup(CASH_FLOW_LOOKUP_LOWER, rest.trim().toLowerCase());
       if (!hit) return full;
       const enPrefix = prefix === 'Refusjon' ? 'Refund' : 'Credit note';
       return `${enPrefix}: ${lowercaseInitialUnlessAcronym(hit)}`;
@@ -619,7 +637,7 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
     replace: (full, code, rate, desc) => {
       const head = `Code ${code} (VAT only · ${rate.replace(',', '.')}%)`;
       if (!desc) return head;
-      const enDesc = TAX_CODE_DESCRIPTIONS_EN[desc.trim()];
+      const enDesc = ownLookup(TAX_CODE_DESCRIPTIONS_EN, desc.trim());
       return enDesc ? `${head} – ${enDesc}` : full;
     },
   },
@@ -628,7 +646,7 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
     replace: (full, code, desc) => {
       const head = `Code ${code} (VAT only)`;
       if (!desc) return head;
-      const enDesc = TAX_CODE_DESCRIPTIONS_EN[desc.trim()];
+      const enDesc = ownLookup(TAX_CODE_DESCRIPTIONS_EN, desc.trim());
       return enDesc ? `${head} – ${enDesc}` : full;
     },
   },
@@ -636,7 +654,7 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d+): (\d+(?:,\d+)?) % – (.+)$/,
     replace: (full, code, rate, desc) => {
-      const enDesc = TAX_CODE_DESCRIPTIONS_EN[desc.trim()];
+      const enDesc = ownLookup(TAX_CODE_DESCRIPTIONS_EN, desc.trim());
       if (!enDesc) return full;
       return `${code}: ${rate.replace(',', '.')}% – ${enDesc}`;
     },
@@ -644,7 +662,7 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d+): (.+)$/,
     replace: (full, code, desc) => {
-      const enDesc = TAX_CODE_DESCRIPTIONS_EN[desc.trim()];
+      const enDesc = ownLookup(TAX_CODE_DESCRIPTIONS_EN, desc.trim());
       if (!enDesc) return full;
       return `${code}: ${enDesc}`;
     },
@@ -653,7 +671,8 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d{4})(\s+–\s+|\s+)(.+)$/,
     replace: (full, num, sep, desc) => {
-      const enDesc = ACCOUNT_DESCRIPTIONS_EN[desc.trim()] ?? CASH_FLOW_LABELS_EN[desc.trim()];
+      const trimmed = desc.trim();
+      const enDesc = ownLookup(ACCOUNT_DESCRIPTIONS_EN, trimmed) ?? ownLookup(CASH_FLOW_LABELS_EN, trimmed);
       if (!enDesc) return full;
       return `${num}${sep}${enDesc}`;
     },
@@ -664,7 +683,8 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
     replace: (_m, terminPart, naeringPart) => {
       const enTermin = translateMvaTerminPart(terminPart.trim());
       if (naeringPart) {
-        const enNaering = NB_NAERING_LABELS[naeringPart.trim()] ?? naeringPart.trim();
+        const trimmedNaering = naeringPart.trim();
+        const enNaering = ownLookup(NB_NAERING_LABELS, trimmedNaering) ?? trimmedNaering;
         return `VAT return for ${enTermin}, ${enNaering}`;
       }
       return `VAT return for ${enTermin}`;
@@ -781,15 +801,17 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
     replace: (_m, term) => `Estimated employer's NIC (AGA) ${translateMvaTerminPart(term)}`,
   },
   {
-    pattern: /^Faktura ([^,]+), (.+)$/,
+    // Invoice number (`doc_no` / `inv.invoice_number`) is a single token containing
+    // at least one digit, never multi-word prose like "Faktura med KID, purringer, ...".
+    pattern: /^Faktura (\S*\d\S*), (.+)$/,
     replace: 'Invoice $1, $2',
   },
   {
-    pattern: /^Leverandørfaktura ([^,]+), (.+)$/,
+    pattern: /^Leverandørfaktura (\S*\d\S*), (.+)$/,
     replace: 'Supplier invoice $1, $2',
   },
   {
-    pattern: /^Leverandørkreditnota ([^,]+), (.+)$/,
+    pattern: /^Leverandørkreditnota (\S*\d\S*), (.+)$/,
     replace: 'Supplier credit note $1, $2',
   },
 ];

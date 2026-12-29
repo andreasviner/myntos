@@ -146,9 +146,15 @@ def test_party_update_locks_recurring_invoices_in_deterministic_id_order(
 ) -> None:
     """Item 9: parties.update_party orders FOR UPDATE locks by RecurringInvoice.id ASC."""
     source = inspect.getsource(parties.update_party)
-    assert ".order_by(RecurringInvoice.id.asc())" in source
-    assert ".with_for_update()" in source
-    assert source.index(".order_by(RecurringInvoice.id.asc())") < source.index(".with_for_update()")
+    rec_start = source.index("select(RecurringInvoice)")
+    plan_start = source.index("select(AutoPurringPlan)")
+    rec_slice = source[rec_start:plan_start]
+    assert ".order_by(RecurringInvoice.id.asc())" in rec_slice
+    assert ".with_for_update()" in rec_slice
+    assert rec_slice.index(".order_by(RecurringInvoice.id.asc())") < rec_slice.index(
+        ".with_for_update()"
+    )
+    assert source.index("select(Company.id)") < rec_start < plan_start
 
     _, cid = _setup_as(client, email="party-lock@example.no")
     acct = write(

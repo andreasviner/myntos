@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
+from myntos.db.session import run_uninterruptible
 from myntos.domain.bilag import derived
 from myntos.domain.bilag.errors import (
     AttachmentAlreadyRemovedError,
@@ -35,6 +36,7 @@ from myntos.domain.bilag.models import (
     sniff_content_type,
 )
 from myntos.domain.identity.models import User
+from myntos.domain.ledger.errors import CompanyNotFoundError, VoucherNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
 from myntos.storage.keys import thumbnail_key
@@ -48,6 +50,7 @@ _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
 _FILENAME_MAX_LENGTH = 200
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _MAX_CORRECTION_HOPS = 20
+_MAX_PG_INT32 = 2_147_483_647
 
 
 #: Fallback name per format, for an upload that arrived with no usable one at
@@ -92,6 +95,105 @@ def validate_document(content: bytes) -> str:
     return content_type
 
 
+@dataclass(frozen=True)
+class PreparedAttachment:
+    """Validated bilag blob already persisted in object storage outside DB row locks."""
+
+    filename: str
+    content_type: str
+    byte_size: int
+    sha256: str
+    storage_key: str
+
+
+async def prepare_attachment(
+    storage: DocumentStorage,
+    *,
+    content: bytes,
+    filename: str,
+    content_type: str | None = None,
+) -> PreparedAttachment:
+    """Validate and upload one bilag blob BEFORE acquiring DB ``FOR UPDATE`` locks."""
+    sniffed = validate_document(content)
+    if content_type is not None and content_type != sniffed:
+        raise UnsupportedDocumentError("filtypen stemmer ikke med innholdet")
+    display_name = sanitise_filename(filename, content_type=sniffed)
+    key = await storage.save(content=content, filename=display_name, content_type=sniffed)
+    return PreparedAttachment(
+        filename=display_name,
+        content_type=sniffed,
+        byte_size=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+        storage_key=key,
+    )
+
+
+async def link_prepared_attachment(
+    db: AsyncSession,
+    *,
+    company: Company,
+    transaction: Transaction,
+    prepared: PreparedAttachment,
+    uploaded_by_user_id: int | None,
+) -> Attachment:
+    """Persist an :class:`Attachment` row for a blob uploaded via :func:`prepare_attachment`.
+
+    Re-verifies (lock-free, avoiding ``Journal -> Company`` lock inversions with
+    upstream voucher posters) that ``company`` is still open and that
+    ``transaction`` belongs to ``company``'s own journal before writing the
+    append-only archive row.
+    """
+    open_company_id = await db.scalar(
+        select(Company.id).where(Company.id == company.id, Company.closed_at.is_(None))
+    )
+    if open_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    tx_company_id = await db.scalar(
+        select(Journal.company_id).where(Journal.id == transaction.journal_id)
+    )
+    if tx_company_id != company.id:
+        raise VoucherNotFoundError("finner ikke bilaget")
+    attachment = Attachment(
+        company_id=company.id,
+        transaction_pk=transaction.id,
+        filename=prepared.filename,
+        content_type=prepared.content_type,
+        byte_size=prepared.byte_size,
+        sha256=prepared.sha256,
+        storage_key=prepared.storage_key,
+        uploaded_by_user_id=uploaded_by_user_id,
+    )
+    db.add(attachment)
+    await db.flush()
+    return attachment
+
+
+async def cleanup_orphan_blobs(
+    db: AsyncSession,
+    storage: DocumentStorage,
+    keys: Sequence[str],
+) -> None:
+    """Roll back ``db`` (when not inside a savepoint) strictly before deleting orphan blobs.
+
+    Runs inside :func:`run_uninterruptible` when invoked from cancellation paths
+    so zero DB connections or ``FOR UPDATE`` locks remain held across R2 DELETE
+    calls and orphaned objects are still removed cleanly.
+    """
+    if not keys:
+        return
+
+    async def _run() -> None:
+        if db.in_transaction() and not db.in_nested_transaction():
+            await db.rollback()
+        for key in keys:
+            try:
+                await storage.delete(key)
+            except Exception:
+                logger.warning("Could not clean up orphaned storage blob %s", key, exc_info=True)
+
+    await run_uninterruptible(_run())
+
+
 async def attach_document(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -110,29 +212,32 @@ async def attach_document(
     failed transaction) is the harmless direction: it wastes bytes, where the
     other loses a legally required document.
     """
+    # Fail fast before uploading to object storage if the company is already
+    # closed or the target voucher does not belong to this company.
+    if company.closed_at is not None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    tx_company_id = await db.scalar(
+        select(Journal.company_id).where(Journal.id == transaction.journal_id)
+    )
+    if tx_company_id != company.id:
+        raise VoucherNotFoundError("finner ikke bilaget")
     # Validated here even when the caller already did it. Attaching is the step
     # that makes a document part of an append-only legal archive, and a check the
     # caller might have skipped is not a check.
-    sniffed = validate_document(content)
-    # A caller may narrow the answer but never widen it: passing PDF for a JPEG
-    # would put a lie in a column an auditor reads.
-    if content_type is not None and content_type != sniffed:
-        raise UnsupportedDocumentError("filtypen stemmer ikke med innholdet")
-    display_name = sanitise_filename(filename, content_type=sniffed)
-    key = await storage.save(content=content, filename=display_name, content_type=sniffed)
-    attachment = Attachment(
-        company_id=company.id,
-        transaction_pk=transaction.id,
-        filename=display_name,
-        content_type=sniffed,
-        byte_size=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
-        storage_key=key,
-        uploaded_by_user_id=uploaded_by_user_id,
+    prepared = await prepare_attachment(
+        storage, content=content, filename=filename, content_type=content_type
     )
-    db.add(attachment)
-    await db.flush()
-    return attachment
+    try:
+        return await link_prepared_attachment(
+            db,
+            company=company,
+            transaction=transaction,
+            prepared=prepared,
+            uploaded_by_user_id=uploaded_by_user_id,
+        )
+    except BaseException:
+        await cleanup_orphan_blobs(db, storage, [prepared.storage_key])
+        raise
 
 
 async def list_attachments(
@@ -193,17 +298,22 @@ async def actor_names(db: AsyncSession, user_ids: Sequence[int | None]) -> dict[
     return {int(uid): str(name) for uid, name in rows}
 
 
-async def get_attachment(db: AsyncSession, *, company: Company, attachment_id: int) -> Attachment:
+async def get_attachment(
+    db: AsyncSession, *, company: Company, attachment_id: int, for_update: bool = False
+) -> Attachment:
     """One document belonging to ``company``, or :class:`AttachmentNotFoundError`.
 
     Includes soft-removed documents so auditors and users inspecting the audit
     history can still download the preserved original bytes.
     """
-    attachment = await db.scalar(
-        select(Attachment).where(
-            Attachment.id == attachment_id, Attachment.company_id == company.id
-        )
+    if attachment_id < 1 or attachment_id > _MAX_PG_INT32:
+        raise AttachmentNotFoundError("finner ikke dokumentet")
+    stmt = select(Attachment).where(
+        Attachment.id == attachment_id, Attachment.company_id == company.id
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    attachment = await db.scalar(stmt)
     if attachment is None:
         raise AttachmentNotFoundError("finner ikke dokumentet")
     return attachment
@@ -223,10 +333,23 @@ async def remove_attachment(
     five-year retention under bokføringsloven § 13, while ``removed_at`` hides
     the file from active voucher views, duplicate checks and AI reading.
     """
-    attachment = await get_attachment(db, company=company, attachment_id=attachment_id)
+    # Lock Company FOR SHARE before Attachment FOR UPDATE (canonical
+    # Company -> child order) so concurrent company deletion cannot race with
+    # mutating the § 13 removal audit trail, and concurrent removals serialize
+    # into 409 AttachmentAlreadyRemovedError instead of overwriting the record.
+    open_company_id = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(read=True)
+    )
+    if open_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    attachment = await get_attachment(
+        db, company=company, attachment_id=attachment_id, for_update=True
+    )
     if attachment.removed_at is not None:
         raise AttachmentAlreadyRemovedError("dokumentet er allerede fjernet fra bilaget")
-    cleaned_reason = (reason or "").strip()[:255] or None
+    cleaned_reason = (reason or "").replace("\x00", "").strip()[:255] or None
     attachment.removed_at = utc_now()
     attachment.removed_by_user_id = removed_by_user_id
     attachment.removed_reason = cleaned_reason
@@ -332,6 +455,7 @@ async def find_duplicate_attachments(
                 Journal.company_id == company.id,
                 Attachment.removed_at.is_(None),
                 Attachment.sha256.in_(normalised),
+                Transaction.posted_at.is_not(None),
                 Transaction.reverses_transaction_pk.is_(None),
             )
             .order_by(Attachment.uploaded_at.desc(), Attachment.id.desc())
@@ -348,6 +472,7 @@ async def find_duplicate_attachments(
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
                 Transaction.reverses_transaction_pk.in_(tx_ids),
             )
         )
@@ -368,6 +493,7 @@ async def find_duplicate_attachments(
                 .join(Journal, Journal.id == Transaction.journal_id)
                 .where(
                     Journal.company_id == company.id,
+                    Transaction.posted_at.is_not(None),
                     Transaction.corrects_transaction_pk.in_(frontier),
                 )
                 .order_by(Transaction.id.desc())
@@ -394,6 +520,7 @@ async def find_duplicate_attachments(
                 .join(Journal, Journal.id == Transaction.journal_id)
                 .where(
                     Journal.company_id == company.id,
+                    Transaction.posted_at.is_not(None),
                     Transaction.reverses_transaction_pk.in_(rep_ids),
                 )
             )

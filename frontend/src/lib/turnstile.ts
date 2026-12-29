@@ -70,7 +70,15 @@ function loadTurnstileScript(): Promise<TurnstileApi | null> {
     );
     if (existing !== null) {
       existing.addEventListener('load', () => resolve(window.turnstile ?? null), { once: true });
-      existing.addEventListener('error', () => resolve(null), { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          existing.remove();
+          scriptLoadPromise = null;
+          resolve(null);
+        },
+        { once: true },
+      );
       return;
     }
     const script = document.createElement('script');
@@ -81,6 +89,7 @@ function loadTurnstileScript(): Promise<TurnstileApi | null> {
     script.addEventListener(
       'error',
       () => {
+        script.remove();
         scriptLoadPromise = null;
         resolve(null);
       },
@@ -121,21 +130,26 @@ export function mountTurnstile(
 
   void loadTurnstileScript().then((api) => {
     if (destroyed || api === null) return;
-    widgetId = api.render(container, {
-      sitekey: siteKey,
-      theme: options.theme ?? 'auto',
-      language: options.language ?? 'nb',
-      size: 'flexible',
-      callback: (token: string) => {
-        currentToken = token.trim() || null;
-      },
-      'expired-callback': () => {
-        currentToken = null;
-      },
-      'error-callback': () => {
-        currentToken = null;
-      },
-    });
+    try {
+      widgetId = api.render(container, {
+        sitekey: siteKey,
+        theme: options.theme ?? 'auto',
+        language: options.language ?? 'nb',
+        size: 'flexible',
+        callback: (token: string) => {
+          currentToken = token.trim() || null;
+        },
+        'expired-callback': () => {
+          currentToken = null;
+        },
+        'error-callback': () => {
+          currentToken = null;
+        },
+      });
+    } catch {
+      widgetId = null;
+      currentToken = null;
+    }
   });
 
   return {
@@ -144,14 +158,22 @@ export function mountTurnstile(
     reset: () => {
       currentToken = null;
       if (widgetId !== null && window.turnstile !== undefined) {
-        window.turnstile.reset(widgetId);
+        try {
+          window.turnstile.reset(widgetId);
+        } catch {
+          // Blocked or detached widget must never crash error recovery or freeze submit buttons.
+        }
       }
     },
     destroy: () => {
       destroyed = true;
       currentToken = null;
       if (widgetId !== null && window.turnstile !== undefined) {
-        window.turnstile.remove(widgetId);
+        try {
+          window.turnstile.remove(widgetId);
+        } catch {
+          // Ignore teardown errors if the widget or slot was already removed.
+        }
         widgetId = null;
       }
       container.hidden = true;

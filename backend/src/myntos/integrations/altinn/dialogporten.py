@@ -34,6 +34,7 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
 from myntos.integrations._http_safety import parse_iso_datetime as _parse_datetime
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 SCOPE = "digdir:dialogporten"
 _ENDUSER_PATH = "/dialogporten/api/v1/enduser/dialogs"
 _HTTP_TIMEOUT = httpx.Timeout(20.0, connect=8.0)
+_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 _PRODUCTION_HOST = "platform.altinn.no"
 
 _ORG_NAMES: dict[str, str] = {
@@ -536,12 +538,26 @@ async def list_dialogs(
     }
     try:
         async with _client() as client:
-            response = await client.get(url, params=params, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                max_bytes=_MAX_RESPONSE_BYTES,
+                params=params,
+                headers=headers,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Altinn Dialogporten list response exceeded %d bytes (HTTP %d)",
+            err.max_bytes,
+            err.status_code,
+        )
+        raise DialogportenError("Uventet svar fra Altinn Dialogporten.") from err
     except httpx.HTTPError as err:
         logger.error("Altinn Dialogporten list failed: %s", type(err).__name__, exc_info=err)
         raise DialogportenError("Klarte ikke å nå Altinn Dialogporten.") from err
 
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403, 404):
             logger.warning("Altinn Dialogporten list answered HTTP %d", response.status_code)
         else:
@@ -585,14 +601,27 @@ async def get_dialog(
     }
     try:
         async with _client() as client:
-            response = await client.get(url, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                max_bytes=_MAX_RESPONSE_BYTES,
+                headers=headers,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Altinn Dialogporten detail response exceeded %d bytes (HTTP %d)",
+            err.max_bytes,
+            err.status_code,
+        )
+        raise DialogportenError("Uventet svar fra Altinn Dialogporten.") from err
     except httpx.HTTPError as err:
         logger.error("Altinn Dialogporten detail failed: %s", type(err).__name__, exc_info=err)
         raise DialogportenError("Klarte ikke å nå Altinn Dialogporten.") from err
 
     if response.status_code == httpx.codes.NOT_FOUND:
         return None
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403):
             logger.warning("Altinn Dialogporten detail answered HTTP %d", response.status_code)
         else:

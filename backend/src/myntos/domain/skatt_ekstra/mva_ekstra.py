@@ -27,41 +27,70 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.anlegg import saldo as anlegg_saldo
-from myntos.domain.anlegg.models import FixedAsset
+from myntos import __version__
+from myntos.core.xml_safe import serialize_xml_str
 from myntos.domain.ledger import parties, period_locks, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     INPUT_VAT_ACCOUNT,
     OPENING_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
+    PAYABLES_ACCOUNT,
+    RECEIVABLES_ACCOUNT,
     SETTLEMENT_JOURNAL_ID,
+    VAT_SETTLEMENT_ACCOUNT,
 )
 from myntos.domain.ledger.errors import InactiveAccountError
 from myntos.domain.ledger.models import (
     Account,
     Company,
     Journal,
+    PartyType,
     TaxCode,
     Transaction,
     TransactionLine,
 )
 from myntos.domain.ledger.orgnr import require_company_orgnr
-from myntos.domain.mva.codes import Meldingskategori, Spesifikasjon
+from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.errors import NotVatRegisteredError
-from myntos.domain.mva.melding import MELDING_NAMESPACE, in_kroner
+from myntos.domain.mva.melding import (
+    MELDING_NAMESPACE,
+    SYSTEM_NAME,
+    format_amount,
+    in_kroner,
+)
+from myntos.domain.mva.periods import PeriodType, Termin
+from myntos.domain.skatt_ekstra._asset_scope import (
+    AssetScopeSummary as AssetScopeSummary,
+)
+from myntos.domain.skatt_ekstra._asset_scope import (
+    AssetScopeTagView as AssetScopeTagView,
+)
+from myntos.domain.skatt_ekstra._asset_scope import (
+    ScopeSaldoBucket as ScopeSaldoBucket,
+)
+from myntos.domain.skatt_ekstra._asset_scope import (
+    _require_asset as _require_asset,
+)
+from myntos.domain.skatt_ekstra._asset_scope import (
+    get_asset_scope_tag as get_asset_scope_tag,
+)
+from myntos.domain.skatt_ekstra._asset_scope import (
+    summarize_assets_by_scope as summarize_assets_by_scope,
+)
+from myntos.domain.skatt_ekstra._asset_scope import (
+    upsert_asset_scope_tag as upsert_asset_scope_tag,
+)
 from myntos.domain.skatt_ekstra._common import (
     IMPORT_INPUT_VAT_ACCOUNT,
     ZERO,
     check_money,
     ensure_bilag_journal,
+    has_nul_byte,
 )
 from myntos.domain.skatt_ekstra.errors import (
-    FixedAssetScopeNotFoundError,
-    InvalidFixedAssetScopeError,
     InvalidProportionalVatError,
 )
-from myntos.domain.skatt_ekstra.models import FixedAssetScopeTag
 from myntos.domain.skatt_ekstra.oss_voec import (
     OssVoecCountryRow as OssVoecCountryRow,
 )
@@ -81,9 +110,10 @@ RATE_TO_INPUT_CODE: dict[Decimal, str] = {
     Decimal("12"): "13",
 }
 
-#: Codes eligible for MVA compensation reporting.
+#: Codes eligible for MVA compensation reporting (``<kompensasjon>SANN</kompensasjon>``
+#: in Skatteetaten's ``mvaKodeSAFT.xml`` kodeliste).
 COMPENSATION_ELIGIBLE_CODES: frozenset[str] = frozenset(
-    {"1", "11", "12", "13", "14", "15", "81", "83"}
+    {"1", "11", "13", "14", "15", "81", "83", "86", "88", "91"}
 )
 
 #: Statutory minimum annual claim for non-municipal claimants (mva-komp.loven § 6).
@@ -123,6 +153,10 @@ class ProportionalVatPreview:
 
 
 def _resolve_rate_percent(vat_rate_percent: Decimal) -> tuple[Decimal, Decimal, str]:
+    if not vat_rate_percent.is_finite() or abs(vat_rate_percent.adjusted()) > 15:
+        raise InvalidProportionalVatError(
+            "mva-sats for forholdsmessig fradrag må være 25, 15 eller 12 prosent"
+        )
     normalized = vat_rate_percent.normalize()
     for rate_pct, code in RATE_TO_INPUT_CODE.items():
         if normalized == rate_pct:
@@ -133,7 +167,7 @@ def _resolve_rate_percent(vat_rate_percent: Decimal) -> tuple[Decimal, Decimal, 
 
 
 def _check_deductible_percent(value: Decimal) -> Decimal:
-    if not value.is_finite():
+    if not value.is_finite() or abs(value.adjusted()) > 15:
         raise InvalidProportionalVatError("fradragsprosenten er ikke et gyldig tall")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
@@ -184,16 +218,28 @@ def compute_proportional_split(
     )
 
 
+_BLOCKED_PROP_ACCOUNTS: frozenset[str] = frozenset(
+    {
+        OUTPUT_VAT_ACCOUNT,
+        INPUT_VAT_ACCOUNT,
+        IMPORT_INPUT_VAT_ACCOUNT,
+        VAT_SETTLEMENT_ACCOUNT,
+    }
+)
+
+
 def _validate_prop_accounts(
     accounts: dict[str, Account],
     cost_account_number: str,
     contra_account_number: str,
+    *,
+    require_input_vat: bool = True,
 ) -> tuple[Account, Account, Account]:
     cost_no = cost_account_number.strip()
     contra_no = contra_account_number.strip()
-    if cost_no in {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT}:
+    if cost_no in _BLOCKED_PROP_ACCOUNTS:
         raise InvalidProportionalVatError(f"konto {cost_no} kan ikke brukes som kostnadskonto")
-    if contra_no in {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT}:
+    if contra_no in _BLOCKED_PROP_ACCOUNTS:
         raise InvalidProportionalVatError(f"konto {contra_no} kan ikke brukes som motkonto")
     cost = accounts.get(cost_no)
     if cost is None:
@@ -208,6 +254,8 @@ def _validate_prop_accounts(
     input_vat = accounts.get(INPUT_VAT_ACCOUNT)
     if input_vat is None:
         raise InvalidProportionalVatError("kontoplanen mangler konto 2710 for inngående mva")
+    if require_input_vat and not input_vat.is_active:
+        raise InactiveAccountError(f"konto {INPUT_VAT_ACCOUNT} er deaktivert i kontoplanen")
     return cost, contra, input_vat
 
 
@@ -224,6 +272,8 @@ async def preview_proportional_vat(
     description: str = "Forholdsmessig mva-fradrag",
 ) -> ProportionalVatPreview:
     """Preview the balanced voucher lines for a proportional input VAT purchase."""
+    if any(has_nul_byte(v) for v in (description, cost_account_number, contra_account_number)):
+        raise InvalidProportionalVatError("feltet inneholder ugyldige tegn")
     (
         rate_pct,
         _rate_fraction,
@@ -240,7 +290,10 @@ async def preview_proportional_vat(
     )
     accounts = await ledger_service._accounts_by_number(db, company)
     cost, contra, input_vat = _validate_prop_accounts(
-        accounts, cost_account_number, contra_account_number
+        accounts,
+        cost_account_number,
+        contra_account_number,
+        require_input_vat=deductible_vat > ZERO,
     )
     checked_gross = gross_amount.quantize(Decimal("0.01"))
     text = description.strip() or "Forholdsmessig mva-fradrag"
@@ -334,7 +387,9 @@ async def book_proportional_vat(
         contra_account_number=contra_account_number,
         description=description,
     )
-    if preview.deductible_vat > ZERO and not vatstatus.registered_on(company, occurred_on):
+    if (
+        preview.deductible_net > ZERO or preview.deductible_vat > ZERO
+    ) and not vatstatus.registered_on(company, occurred_on):
         raise NotVatRegisteredError(
             f"selskapet var ikke mva-registrert {occurred_on.isoformat()}, og kan ikke "
             "kreve forholdsmessig mva-fradrag"
@@ -347,19 +402,45 @@ async def book_proportional_vat(
 
     accounts = await ledger_service._accounts_by_number(db, company)
     cost, contra, input_vat = _validate_prop_accounts(
-        accounts, cost_account_number, contra_account_number
+        accounts,
+        cost_account_number,
+        contra_account_number,
+        require_input_vat=preview.deductible_vat > ZERO,
     )
     party = (
         None
         if party_pk is None
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
+    for acct in (cost, contra):
+        if acct.account_number == PAYABLES_ACCOUNT:
+            if party is None:
+                raise InvalidProportionalVatError(
+                    f"konto {acct.account_number} krever at motpart oppgis"
+                )
+            if party.party_type is not PartyType.LEVERANDOR:
+                raise InvalidProportionalVatError("konto 2400 krever en leverandør som motpart")
+        elif acct.account_number == RECEIVABLES_ACCOUNT:
+            if party is None:
+                raise InvalidProportionalVatError(
+                    f"konto {acct.account_number} krever at motpart oppgis"
+                )
+            if party.party_type is not PartyType.KUNDE:
+                raise InvalidProportionalVatError("konto 1500 krever en kunde som motpart")
 
     lines: list[TransactionLine] = []
     rec_no = 1
     if preview.deductible_net > ZERO:
         tax_ded = await ledger_service._resolve_tax_code(db, company, preview.input_tax_code)
         rate = posting.rate_on(tax_ded, occurred_on)
+        expected_rate = preview.vat_rate_percent / Decimal("100")
+        if rate != expected_rate:
+            actual_pct = format((rate * Decimal("100")).normalize(), "f")
+            expected_pct = format(preview.vat_rate_percent.normalize(), "f")
+            raise InvalidProportionalVatError(
+                f"mva-kode {preview.input_tax_code} har sats {actual_pct} % på "
+                f"{occurred_on.isoformat()}, ikke {expected_pct} %"
+            )
         ded_line = TransactionLine(
             record_id=str(rec_no),
             account=cost,
@@ -416,7 +497,9 @@ async def book_proportional_vat(
         TransactionLine(
             record_id=str(rec_no),
             account=contra,
-            party=party if contra.account_number == "2400" else None,
+            party=(
+                party if contra.account_number in {PAYABLES_ACCOUNT, RECEIVABLES_ACCOUNT} else None
+            ),
             description=preview.description[:255],
             debit=ZERO,
             credit=preview.gross_amount,
@@ -472,6 +555,8 @@ class MvaCompensationSummary:
 
 
 def _period_date_range(year: int, period: int | None) -> tuple[date, date]:
+    if not 2000 <= year <= 2100:
+        raise InvalidProportionalVatError(f"ugyldig regnskapsår: {year}")
     if period is None:
         return date(year, 1, 1), date(year, 12, 31)
     if not 1 <= period <= 6:
@@ -493,49 +578,68 @@ def _build_compensation_xml(
     lines: tuple[CompensationCodeLine, ...],
     total_kr: Decimal,
 ) -> str:
-    root = ET.Element("mvaMeldingDto", {"xmlns": MELDING_NAMESPACE})
-    innsending = ET.SubElement(root, "innsending")
-    ET.SubElement(innsending, "regnskapssystemnavn").text = "Myntos"
-    skattegrunnlag = ET.SubElement(root, "skattegrunnlagOgBeregnetSkatt")
-    skattepliktig = ET.SubElement(root, "skattepliktig")
-    ET.SubElement(skattepliktig, "organisasjonsnummer").text = orgnr
-    ET.SubElement(root, "meldingskategori").text = Meldingskategori.KOMPENSASJON.value
-    periode_el = ET.SubElement(root, "skattleggingsperiode")
-    ET.SubElement(periode_el, "skattleggingsperiodetype").text = (
-        "toMaaneder" if period is not None else "aar"
+    """Serialize ``mvaMeldingDto`` XML matching Skatteetaten's v1.0 XSD."""
+    termin = (
+        Termin(PeriodType.TO_MAANEDER, year, period)
+        if period is not None
+        else Termin(PeriodType.AAR, year, 1)
     )
-    ET.SubElement(periode_el, "skattleggingsperiode").text = (
-        f"{period}. termin" if period is not None else "aarlig"
-    )
-    ET.SubElement(periode_el, "aar").text = str(year)
+    ns = f"{{{MELDING_NAMESPACE}}}"
+    root = ET.Element(f"{ns}mvaMeldingDto")
+
+    innsending = ET.SubElement(root, f"{ns}innsending")
+    ET.SubElement(
+        innsending, f"{ns}regnskapssystemsreferanse"
+    ).text = f"myntos-komp-{orgnr}-{year}-{period if period is not None else 'aar'}"
+    system = ET.SubElement(innsending, f"{ns}regnskapssystem")
+    ET.SubElement(system, f"{ns}systemnavn").text = SYSTEM_NAME
+    ET.SubElement(system, f"{ns}systemversjon").text = __version__
+
+    grunnlag = ET.SubElement(root, f"{ns}skattegrunnlagOgBeregnetSkatt")
+    periode_el = ET.SubElement(grunnlag, f"{ns}skattleggingsperiode")
+    ET.SubElement(
+        ET.SubElement(periode_el, f"{ns}periode"), f"{ns}{termin.period_type.element}"
+    ).text = termin.name
+    ET.SubElement(periode_el, f"{ns}aar").text = str(termin.year)
+    ET.SubElement(grunnlag, f"{ns}fastsattMerverdiavgift").text = format_amount(-total_kr)
 
     for line in lines:
         if line.rounded_vat_kr == ZERO:
             continue
-        spec = ET.SubElement(skattegrunnlag, "mvaSpesifikasjonslinje")
-        ET.SubElement(spec, "mvaKode").text = line.mva_kode
-        ET.SubElement(spec, "spesifikasjon").text = Spesifikasjon.KOMPENSASJONSRETT.value
+        spec = ET.SubElement(grunnlag, f"{ns}mvaSpesifikasjonslinje")
+        ET.SubElement(spec, f"{ns}mvaKode").text = line.mva_kode
+        # Per Skatteetaten's mvaSpesifikasjon.xml, ``kompensasjonsrett`` is valid
+        # only on alminneligPrimær / omvendtAvgiftsplikt returns, never on ordinary
+        # lines inside ``<meldingskategori>kompensasjon</meldingskategori>``.
         # Compensation claimed back is reported negative on the melding (refund).
-        ET.SubElement(spec, "merverdiavgift").text = str(int(-line.rounded_vat_kr))
+        ET.SubElement(spec, f"{ns}merverdiavgift").text = format_amount(-line.rounded_vat_kr)
 
-    ET.SubElement(root, "fastsattMerverdiavgift").text = str(int(-total_kr))
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+    ET.SubElement(root, f"{ns}betalingsinformasjon")
+    skattepliktig = ET.SubElement(root, f"{ns}skattepliktig")
+    ET.SubElement(skattepliktig, f"{ns}organisasjonsnummer").text = orgnr
+    ET.SubElement(root, f"{ns}meldingskategori").text = Meldingskategori.KOMPENSASJON.value
+    return serialize_xml_str(root, default_namespace=MELDING_NAMESPACE)
 
 
-async def compute_mva_kompensasjon(
+async def _compensation_rows_for_range(
     db: AsyncSession,
     *,
     company: Company,
-    year: int,
-    period: int | None = None,
-) -> MvaCompensationSummary:
-    """Compute eligible MVA compensation per code and build Skatteetaten-aligned XML."""
-    orgnr = require_company_orgnr(company, feature="MVA-kompensasjon")
-    from_date, to_date = _period_date_range(year, period)
-    rows = (
+    from_date: date,
+    to_date: date,
+) -> list[
+    tuple[str, Decimal | None, Decimal | None, Decimal | None, Decimal | None, Decimal | None]
+]:
+    """Fetch posted ordinary reportable compensation-eligible input VAT lines.
+
+    Excludes lines carrying a ``vat_specification`` (``tapPåKrav``, ``justering``,
+    ``tilbakeføringAvInngåendeMerverdiavgift``, etc.) so ordinary VAT adjustments
+    cannot leak into MVA compensation totals.
+    """
+    result = (
         await db.execute(
             select(
-                TaxCode.code,
+                TaxCode.standard_tax_code,
                 TransactionLine.debit,
                 TransactionLine.credit,
                 TransactionLine.tax_base,
@@ -551,10 +655,31 @@ async def compute_mva_kompensasjon(
                 Transaction.posted_at.is_not(None),
                 Transaction.gl_posting_date >= from_date,
                 Transaction.gl_posting_date <= to_date,
-                TaxCode.code.in_(COMPENSATION_ELIGIBLE_CODES),
+                TaxCode.is_reportable.is_(True),
+                TaxCode.standard_tax_code.in_(COMPENSATION_ELIGIBLE_CODES),
+                TransactionLine.vat_specification.is_(None),
             )
         )
     ).all()
+    return [
+        (str(code), debit, credit, tax_base, debit_tax, credit_tax)
+        for code, debit, credit, tax_base, debit_tax, credit_tax in result
+    ]
+
+
+async def compute_mva_kompensasjon(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    period: int | None = None,
+) -> MvaCompensationSummary:
+    """Compute eligible MVA compensation per code and build XSD-valid Skatteetaten XML."""
+    orgnr = require_company_orgnr(company, feature="MVA-kompensasjon")
+    from_date, to_date = _period_date_range(year, period)
+    rows = await _compensation_rows_for_range(
+        db, company=company, from_date=from_date, to_date=to_date
+    )
 
     basis_by_code: dict[str, Decimal] = defaultdict(lambda: ZERO)
     vat_by_code: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -565,9 +690,9 @@ async def compute_mva_kompensasjon(
         signed_base = (
             (tax_base or ZERO) if (debit or ZERO) > (credit or ZERO) else -(tax_base or ZERO)
         )
-        basis_by_code[str(code)] += signed_base
-        vat_by_code[str(code)] += net_vat
-        count_by_code[str(code)] += 1
+        basis_by_code[code] += signed_base
+        vat_by_code[code] += net_vat
+        count_by_code[code] += 1
 
     code_lines: list[CompensationCodeLine] = []
     for code in sorted(vat_by_code.keys(), key=int):
@@ -588,6 +713,26 @@ async def compute_mva_kompensasjon(
     total_basis = sum((ln.basis_nok for ln in code_lines), start=ZERO)
     total_vat = sum((ln.vat_amount_nok for ln in code_lines), start=ZERO)
     total_kr = sum((ln.rounded_vat_kr for ln in code_lines), start=ZERO)
+
+    # Statutory minimum threshold (mva-komp.loven § 6, 20 000 kr) applies per
+    # full calendar year, not per individual 2-month termin.
+    if period is None:
+        annual_eligible_vat = total_vat
+    else:
+        year_rows = await _compensation_rows_for_range(
+            db,
+            company=company,
+            from_date=date(year, 1, 1),
+            to_date=date(year, 12, 31),
+        )
+        annual_eligible_vat = sum(
+            (
+                (debit_tax or ZERO) - (credit_tax or ZERO)
+                for _, _, _, _, debit_tax, credit_tax in year_rows
+            ),
+            start=ZERO,
+        ).quantize(Decimal("0.01"))
+
     xml = _build_compensation_xml(
         orgnr=orgnr,
         year=year,
@@ -606,7 +751,7 @@ async def compute_mva_kompensasjon(
         total_eligible_vat_nok=total_vat,
         kompensasjonsbelop_kr=total_kr,
         minimum_threshold_nok=COMPENSATION_MINIMUM_THRESHOLD,
-        over_minimum_threshold=total_vat >= COMPENSATION_MINIMUM_THRESHOLD,
+        over_minimum_threshold=annual_eligible_vat >= COMPENSATION_MINIMUM_THRESHOLD,
         xml=xml,
     )
 
@@ -615,260 +760,4 @@ async def compute_mva_kompensasjon(
 
 
 # --- 4. Per-næring / per-kommune fixed asset grouping (#83) ----------------------
-
-
-@dataclass(frozen=True)
-class AssetScopeTagView:
-    asset_id: int
-    description: str
-    saldogruppe: str
-    account_number: str
-    naering_code: str | None
-    naering_name: str | None
-    kommune_number: str | None
-    kommune_name: str | None
-
-
-@dataclass(frozen=True)
-class ScopeSaldoBucket:
-    naering_code: str | None
-    naering_name: str | None
-    kommune_number: str | None
-    kommune_name: str | None
-    saldogruppe: str
-    asset_count: int
-    total_cost: Decimal
-    total_grants: Decimal
-    total_disposals: Decimal
-    net_cost_basis: Decimal
-    estimated_tax_closing: Decimal
-
-
-@dataclass(frozen=True)
-class AssetScopeSummary:
-    year: int
-    total_assets: int
-    tagged_assets: int
-    buckets: tuple[ScopeSaldoBucket, ...]
-
-
-async def _require_asset(db: AsyncSession, company: Company, asset_id: int) -> FixedAsset:
-    asset = await db.scalar(
-        select(FixedAsset).where(
-            FixedAsset.id == asset_id,
-            FixedAsset.company_id == company.id,
-        )
-    )
-    if asset is None:
-        raise FixedAssetScopeNotFoundError("finner ikke driftsmiddelet")
-    return asset
-
-
-async def get_asset_scope_tag(
-    db: AsyncSession, *, company: Company, asset_id: int
-) -> AssetScopeTagView:
-    """Fetch næring and kommune scope tag for one fixed asset owned by ``company``."""
-    asset = await _require_asset(db, company, asset_id)
-    tag = await db.scalar(
-        select(FixedAssetScopeTag).where(
-            FixedAssetScopeTag.company_id == company.id,
-            FixedAssetScopeTag.asset_id == asset.id,
-        )
-    )
-    return AssetScopeTagView(
-        asset_id=asset.id,
-        description=asset.description,
-        saldogruppe=asset.saldogruppe,
-        account_number=asset.account_number,
-        naering_code=tag.naering_code if tag is not None else None,
-        naering_name=tag.naering_name if tag is not None else None,
-        kommune_number=tag.kommune_number if tag is not None else None,
-        kommune_name=tag.kommune_name if tag is not None else None,
-    )
-
-
-async def upsert_asset_scope_tag(
-    db: AsyncSession,
-    *,
-    company: Company,
-    asset_id: int,
-    naering_code: str | None = None,
-    naering_name: str | None = None,
-    kommune_number: str | None = None,
-    kommune_name: str | None = None,
-) -> AssetScopeTagView:
-    """Create or update the per-næring / per-kommune grouping tag for a fixed asset."""
-    asset = await _require_asset(db, company, asset_id)
-    cleaned_kommune = kommune_number.strip() if kommune_number else None
-    if cleaned_kommune is not None and (len(cleaned_kommune) != 4 or not cleaned_kommune.isdigit()):
-        raise InvalidFixedAssetScopeError("kommunenummer må bestå av nøyaktig 4 sifre")
-
-    cleaned_naering_code = (naering_code.strip()[:32] or None) if naering_code else None
-    cleaned_naering_name = (naering_name.strip()[:120] or None) if naering_name else None
-    cleaned_kommune_name = (kommune_name.strip()[:120] or None) if kommune_name else None
-
-    tag = await db.scalar(
-        select(FixedAssetScopeTag).where(
-            FixedAssetScopeTag.company_id == company.id,
-            FixedAssetScopeTag.asset_id == asset.id,
-        )
-    )
-    if tag is None:
-        tag = FixedAssetScopeTag(
-            company_id=company.id,
-            asset_id=asset.id,
-            naering_code=cleaned_naering_code,
-            naering_name=cleaned_naering_name,
-            kommune_number=cleaned_kommune,
-            kommune_name=cleaned_kommune_name,
-        )
-        db.add(tag)
-    else:
-        tag.naering_code = cleaned_naering_code
-        tag.naering_name = cleaned_naering_name
-        tag.kommune_number = cleaned_kommune
-        tag.kommune_name = cleaned_kommune_name
-    await db.flush()
-
-    return AssetScopeTagView(
-        asset_id=asset.id,
-        description=asset.description,
-        saldogruppe=asset.saldogruppe,
-        account_number=asset.account_number,
-        naering_code=tag.naering_code,
-        naering_name=tag.naering_name,
-        kommune_number=tag.kommune_number,
-        kommune_name=tag.kommune_name,
-    )
-
-
-async def summarize_assets_by_scope(
-    db: AsyncSession, *, company: Company, year: int
-) -> AssetScopeSummary:
-    """Summarize fixed assets and tax saldo closing figures per næring, kommune, and saldogruppe."""
-    assets = list(
-        await db.scalars(
-            select(FixedAsset)
-            .where(FixedAsset.company_id == company.id)
-            .order_by(FixedAsset.saldogruppe, FixedAsset.id)
-        )
-    )
-    tags = list(
-        await db.scalars(
-            select(FixedAssetScopeTag).where(FixedAssetScopeTag.company_id == company.id)
-        )
-    )
-    tag_by_asset = {t.asset_id: t for t in tags}
-
-    # Pull tax closing values per asset / collective saldogruppe where available.
-    spec = await anlegg_saldo.specification(db, company=company, year=year)
-    closing_by_asset_id: dict[int, Decimal] = {}
-    closing_by_group: dict[str, Decimal] = {}
-    for row in spec.saldi:
-        if row.asset_id is not None:
-            closing_by_asset_id[row.asset_id] = row.closing
-        else:
-            closing_by_group[row.saldogruppe.value] = (
-                closing_by_group.get(row.saldogruppe.value, ZERO) + row.closing
-            )
-
-    # Active assets up to and including ``year`` for each collective group, used to
-    # allocate collective saldo closing proportionally when split across næring/kommune.
-    group_basis_total: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    active_assets: list[FixedAsset] = []
-    for asset in assets:
-        if asset.acquired_on.year > year:
-            continue
-        active_assets.append(asset)
-        net_asset_basis = max(
-            ZERO,
-            asset.cost
-            - anlegg_saldo.grant_deducted(asset)
-            - (
-                anlegg_saldo.proceeds_for_tax(asset)
-                if asset.disposed_on is not None and asset.disposed_on.year <= year
-                else ZERO
-            ),
-        )
-        group_basis_total[asset.saldogruppe] += net_asset_basis
-
-    grouped: dict[tuple[str | None, str | None, str | None, str | None, str], list[FixedAsset]] = (
-        defaultdict(list)
-    )
-    tagged_count = 0
-
-    for asset in active_assets:
-        tag = tag_by_asset.get(asset.id)
-        if tag is not None and (tag.naering_code or tag.kommune_number):
-            tagged_count += 1
-        key = (
-            tag.naering_code if tag is not None else None,
-            tag.naering_name if tag is not None else None,
-            tag.kommune_number if tag is not None else None,
-            tag.kommune_name if tag is not None else None,
-            asset.saldogruppe,
-        )
-        grouped[key].append(asset)
-
-    buckets: list[ScopeSaldoBucket] = []
-    for (ncode, nname, knum, kname, grp), grp_assets in sorted(
-        grouped.items(),
-        key=lambda item: (
-            item[0][0] or "zzzz",
-            item[0][2] or "9999",
-            item[0][4],
-        ),
-    ):
-        total_cost = sum((a.cost for a in grp_assets), start=ZERO)
-        total_grants = sum((anlegg_saldo.grant_deducted(a) for a in grp_assets), start=ZERO)
-        total_disposals = sum(
-            (
-                anlegg_saldo.proceeds_for_tax(a)
-                if a.disposed_on is not None and a.disposed_on.year <= year
-                else ZERO
-                for a in grp_assets
-            ),
-            start=ZERO,
-        )
-        net_basis = (total_cost - total_grants - total_disposals).quantize(Decimal("0.01"))
-
-        est_closing = ZERO
-        for a in grp_assets:
-            if a.id in closing_by_asset_id:
-                est_closing += closing_by_asset_id[a.id]
-            elif a.saldogruppe in closing_by_group and group_basis_total[a.saldogruppe] > ZERO:
-                a_basis = max(
-                    ZERO,
-                    a.cost
-                    - anlegg_saldo.grant_deducted(a)
-                    - (
-                        anlegg_saldo.proceeds_for_tax(a)
-                        if a.disposed_on is not None and a.disposed_on.year <= year
-                        else ZERO
-                    ),
-                )
-                share = a_basis / group_basis_total[a.saldogruppe]
-                est_closing += posting.quantize_money(closing_by_group[a.saldogruppe] * share)
-
-        buckets.append(
-            ScopeSaldoBucket(
-                naering_code=ncode,
-                naering_name=nname,
-                kommune_number=knum,
-                kommune_name=kname,
-                saldogruppe=grp,
-                asset_count=len(grp_assets),
-                total_cost=total_cost.quantize(Decimal("0.01")),
-                total_grants=total_grants.quantize(Decimal("0.01")),
-                total_disposals=total_disposals.quantize(Decimal("0.01")),
-                net_cost_basis=net_basis,
-                estimated_tax_closing=est_closing.quantize(Decimal("0.01")),
-            )
-        )
-
-    return AssetScopeSummary(
-        year=year,
-        total_assets=len(active_assets),
-        tagged_assets=tagged_count,
-        buckets=tuple(buckets),
-    )
+# Implemented in _asset_scope.py and re-exported above.

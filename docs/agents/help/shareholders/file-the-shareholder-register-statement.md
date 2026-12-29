@@ -18,12 +18,13 @@ company's approved Altinn 3 system user, and archives the submitted XML files.
 
 - «Hvordan sender jeg inn aksjonærregisteroppgaven i Myntos?»
 - «Hvordan leverer jeg RF-1086 til Skatteetaten?»
+- «Selskapet er meldt for sletting eller likvidasjon. Hvordan leverer jeg RF-1086?»
 - «Hvor finner jeg kvittering og XML for innsendt aksjonærregisteroppgave?»
 - "How do I file the shareholder register statement in Myntos?"
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to file.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to file.
 - The shareholder register must be up to date with no red errors at the top of
   `/aksjonaer/`: see
   [Keep the shareholder register](https://myntos.no/llms/help/shareholders/keep-the-shareholder-register.md).
@@ -87,12 +88,23 @@ company's approved Altinn 3 system user, and archives the submitted XML files.
   year are final (a later submission replaces an earlier one). When 31 January
   falls on a weekend (such as Sunday 31 January 2027), the statutory deadline
   shifts to the next business day (Monday 1 February 2027).
+- **Dissolution and liquidation (`likvidasjon` / `sletting`):** When an AS is
+  dissolved during the year, record «Likvidasjon / partiell likvidasjon /
+  sletting» (subtype `L`, «Likvidasjon (oppløsning og sletting av hele
+  selskapet)») under «Hendelser i året» on `/aksjonaer/` so closing shares and
+  share capital become `0`. To file RF-1086 for the current income year before
+  year-end, first register the company's dissolution last day under «Oppløsning»
+  on `/arsavslutning/` (or follow the full liquidation checklist on
+  `/avvikling/`). Myntos then unlocks same-year RF-1086 submission directly to
+  Skatteetaten via Altinn 3 system user.
 - Archived XML documents are kept with the company's books for five years
   (bokføringsloven § 13).
 
 ## Related
 
 - [Keep the shareholder register](https://myntos.no/llms/help/shareholders/keep-the-shareholder-register.md)
+- [Record share transfers and capital changes](https://myntos.no/llms/help/shareholders/record-share-transfers-and-capital-changes.md)
+- [End the books when the company is dissolved](https://myntos.no/llms/help/opening-balance-and-year-end/end-the-books-when-the-company-is-dissolved.md)
 - [Set up an Altinn system user](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md)
 - [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md)
 - An agent with a key can prepare the statement and submit it for your approval:

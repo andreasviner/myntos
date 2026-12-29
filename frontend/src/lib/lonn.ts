@@ -5,26 +5,16 @@
  * 2026 forskuddstrekk reform copy, AGA zone descriptions, and status badges.
  */
 
-import { normaliseAmount } from './amount';
+import { normaliseAmount, parseDecimalToOreBigInt, parseOreBigInt } from './amount';
 import type { PayrollRunPaymentItemStatus, PayrollRunPaymentStatus } from './api';
 import { formatDecimalDisplay, formatDecimalInput } from './format';
-import {
-  activeEmploymentsForPeriod,
-  defaultBaseSalaryForPeriod,
-  type DefaultBaseSalaryResult,
-  type ProrationEmploymentLike,
-} from './lonn_proration';
+import { defaultBaseSalaryForPeriod } from './lonn_proration';
 import {
   nextNorwegianBusinessDay,
   previousNorwegianBusinessDay,
 } from './norwegian_holidays';
 
-export {
-  activeEmploymentsForPeriod,
-  defaultBaseSalaryForPeriod,
-  type DefaultBaseSalaryResult,
-  type ProrationEmploymentLike,
-};
+export { defaultBaseSalaryForPeriod };
 
 export const BANK_KID_WARNING =
   'Viktig ved betaling til Skatteetaten (7694 05 24802): Merk aldri bankoverføringen med ' +
@@ -75,10 +65,39 @@ export function formatAgaZone(zone: string): string {
   return found ? found.label : `Sone ${zone}`;
 }
 
+function isValidCalendarIsoDate(raw: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day
+  );
+}
+
 export function formatPercent(rate: string | number): string {
+  if (typeof rate === 'string') {
+    const trimmed = rate.trim();
+    const m = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+    if (m) {
+      const neg = m[1] === '-';
+      const frac = (m[3] ?? '').padEnd(4, '0');
+      let tenths = BigInt(m[2] ?? '0') * 1000n + BigInt(frac.slice(0, 3));
+      if (Number(frac[3] ?? '0') >= 5) tenths += 1n;
+      const whole = tenths / 10n;
+      const dec = tenths % 10n;
+      const sign = neg && tenths > 0n ? '-' : '';
+      return `${sign}${whole.toString()},${dec.toString()} %`;
+    }
+  }
   const numeric = typeof rate === 'number' ? rate : Number(rate);
   if (!Number.isFinite(numeric)) return '0,0 %';
-  return `${(numeric * 100).toFixed(1).replace('.', ',')} %`;
+  const scaled = numeric * 100;
+  const normalized = Math.abs(scaled) < 0.05 ? 0 : scaled;
+  return `${normalized.toFixed(1).replace('.', ',')} %`;
 }
 
 export function formatAccountNumber(raw: string | null | undefined): string {
@@ -251,7 +270,7 @@ export type EmploymentDraftValidation =
  */
 export function validateEmploymentDraft(input: EmploymentDraftInput): EmploymentDraftValidation {
   const startDate = input.startDate.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+  if (!isValidCalendarIsoDate(startDate)) {
     return { ok: false, error: 'Oppgi en gyldig startdato.' };
   }
 
@@ -264,7 +283,7 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
   const endDateRaw = (input.endDate ?? '').trim();
   let endDate: string | null = null;
   if (endDateRaw !== '') {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDateRaw)) {
+    if (!isValidCalendarIsoDate(endDateRaw)) {
       return { ok: false, error: 'Oppgi en gyldig sluttdato.' };
     }
     if (endDateRaw < startDate) {
@@ -293,7 +312,13 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
     return { ok: false, error: 'Oppgi stillingsprosent mellom 0 og 100.' };
   }
   const ftePercent = normaliseAmount(input.ftePercent, 2);
-  if (ftePercent === null || ftePercent.startsWith('-') || Number(ftePercent) > 100) {
+  const fteHundredths = ftePercent === null ? null : parseDecimalToOreBigInt(ftePercent);
+  if (
+    ftePercent === null ||
+    ftePercent.startsWith('-') ||
+    fteHundredths === null ||
+    fteHundredths > 10000n
+  ) {
     return { ok: false, error: 'Stillingsprosent må være et tall mellom 0 og 100.' };
   }
 
@@ -301,11 +326,13 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
     return { ok: false, error: 'Oppgi antall timer per uke for 100 % stilling.' };
   }
   const hoursPerWeek = normaliseAmount(input.hoursPerWeek, 2);
+  const hoursHundredths = hoursPerWeek === null ? null : parseDecimalToOreBigInt(hoursPerWeek);
   if (
     hoursPerWeek === null ||
     hoursPerWeek.startsWith('-') ||
-    Number(hoursPerWeek) <= 0 ||
-    Number(hoursPerWeek) > 168
+    hoursHundredths === null ||
+    hoursHundredths <= 0n ||
+    hoursHundredths > 16800n
   ) {
     return {
       ok: false,
@@ -372,13 +399,23 @@ export function defaultPaydayForPeriod(year: number, month: number, preferredDay
  * input string (e.g. `"2.0"` or `"0"`).
  */
 export function otpDecimalToPercent(rate: string | number): string {
+  if (typeof rate === 'string') {
+    const m = /^(\d+)(?:\.(\d+))?$/.exec(rate.trim());
+    if (m) {
+      const frac = (m[2] ?? '').padEnd(5, '0');
+      let bp = BigInt(m[1] ?? '0') * 10000n + BigInt(frac.slice(0, 4));
+      if (Number(frac[4] ?? '0') >= 5) bp += 1n;
+      if (bp <= 0n) return '0';
+      const whole = bp / 100n;
+      const dec = (bp % 100n).toString().padStart(2, '0');
+      return dec.endsWith('0') ? `${whole}.${dec[0]}` : `${whole}.${dec}`;
+    }
+  }
   const numeric = typeof rate === 'number' ? rate : Number(rate);
   if (!Number.isFinite(numeric) || numeric <= 0) return '0';
   const pct = numeric * 100;
-  // Preserve up to two decimals (backend stores 4 decimals on the fraction), dropping trailing zeros beyond 1 decimal.
   const fixed2 = pct.toFixed(2);
-  if (fixed2.endsWith('0')) return pct.toFixed(1);
-  return fixed2;
+  return fixed2.endsWith('0') ? pct.toFixed(1) : fixed2;
 }
 
 /**
@@ -395,11 +432,13 @@ export function parseOtpPercentInput(
   if (cleaned === null || cleaned === '' || cleaned.startsWith('-')) {
     return { ok: false, error: 'Oppgi en gyldig OTP-sats i prosent mellom 0 og 25.' };
   }
-  const pct = Number(cleaned);
-  if (!Number.isFinite(pct) || pct < 0 || pct > 25) {
+  const bp = parseDecimalToOreBigInt(cleaned);
+  if (bp === null || bp < 0n || bp > 2500n) {
     return { ok: false, error: 'OTP-sats må være mellom 0 % og 25 %.' };
   }
-  return { ok: true, decimal: (pct / 100).toFixed(4) };
+  const whole = bp / 10000n;
+  const frac = (bp % 10000n).toString().padStart(4, '0');
+  return { ok: true, decimal: `${whole}.${frac}` };
 }
 
 /**
@@ -458,207 +497,18 @@ export function parseNonNegativeAmount(
   return { ok: true, value: norm };
 }
 
-function padTwoDecimals(canonical: string): string {
-  const [intRaw = '0', decRaw = ''] = canonical.split('.');
-  const cleanInt = intRaw.replace(/^0+(?=\d)/, '') || '0';
-  const cleanDec = `${decRaw}00`.slice(0, 2);
-  return `${cleanInt}.${cleanDec}`;
-}
-
-function isCanonicalZero(canonical: string): boolean {
-  return /^0+(?:\.0+)?$/.test(canonical);
-}
-
-/**
- * Format a canonical decimal string (e.g. `"1500.00"` or `"42.50"`) for compact
- * Norwegian display without trailing `.00` noise.
- */
-function formatCompactNorwegianDecimal(raw: string, groupThousands = false): string {
-  const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return raw;
-  const padded = padTwoDecimals(trimmed);
-  const [intRaw = '0', decRaw = '00'] = padded.split('.');
-  const intPart = groupThousands ? intRaw.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : intRaw;
-  if (decRaw === '00') return intPart;
-  const trimmedDec = decRaw.endsWith('0') ? decRaw.slice(0, 1) : decRaw;
-  return `${intPart},${trimmedDec}`;
-}
-
-/**
- * Format an optional standing extra-tax percentage for display/input (`"40.00"` -> `"40"`).
- */
-export function formatExtraTaxPercentDisplay(raw: string | null | undefined): string {
-  if (!raw) return '';
-  const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed) || isCanonicalZero(trimmed)) return '';
-  return formatCompactNorwegianDecimal(trimmed, false);
-}
-
-/**
- * Format an optional standing extra-tax NOK amount for display (`"1500.00"` -> `"1 500"`).
- */
-export function formatExtraTaxAmountDisplay(raw: string | null | undefined): string {
-  if (!raw) return '';
-  const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed) || isCanonicalZero(trimmed)) return '';
-  return formatCompactNorwegianDecimal(trimmed, true);
-}
-
-/**
- * Format a persisted per-run extra-tax override value for an input field.
- * `null`/`undefined` -> `""` (inherit); `"0.00"` -> `"0"` (explicit disable); positive -> compact decimal.
- */
-export function formatExtraTaxOverrideInput(raw: string | null | undefined): string {
-  if (raw === null || raw === undefined) return '';
-  const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return '';
-  if (isCanonicalZero(trimmed)) return '0';
-  return formatCompactNorwegianDecimal(trimmed, false);
-}
-
-/**
- * Whether an employee has an active standing voluntary extra tax setting.
- */
-export function hasStandingExtraTax(emp: {
-  extra_tax_amount?: string | null;
-  extra_tax_min_percent?: string | null;
-}): boolean {
-  return (
-    formatExtraTaxAmountDisplay(emp.extra_tax_amount) !== '' ||
-    formatExtraTaxPercentDisplay(emp.extra_tax_min_percent) !== ''
-  );
-}
-
-/**
- * Compact Norwegian summary of an employee's standing voluntary extra tax withholding,
- * or `null` when none is configured.
- */
-export function formatExtraTaxSummary(emp: {
-  extra_tax_amount?: string | null;
-  extra_tax_min_percent?: string | null;
-}): string | null {
-  const amtDisp = formatExtraTaxAmountDisplay(emp.extra_tax_amount);
-  const pctDisp = formatExtraTaxPercentDisplay(emp.extra_tax_min_percent);
-  if (!amtDisp && !pctDisp) return null;
-  if (amtDisp && pctDisp) return `+${amtDisp} kr/mnd · Min. ${pctDisp} %`;
-  if (amtDisp) return `+${amtDisp} kr/mnd`;
-  return `Min. ${pctDisp} % skatt`;
-}
-
-/**
- * Parse standing employee voluntary extra withholding amount in NOK.
- * Blank or `0` resolves to `null` (disabled); negative or malformed inputs fail.
- */
-export function parseStandingExtraTaxAmount(
-  raw: string,
-): { ok: true; value: string | null } | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, value: null };
-  const norm = normaliseAmount(trimmed, 2);
-  if (norm === null || norm.startsWith('-')) {
-    return { ok: false, error: 'Ekstra skattetrekk i kroner må være 0 eller høyere.' };
-  }
-  if (isCanonicalZero(norm)) return { ok: true, value: null };
-  return { ok: true, value: padTwoDecimals(norm) };
-}
-
-/**
- * Parse standing employee voluntary minimum tax rate in percent (`> 0` and `<= 100`).
- * Blank resolves to `null` (disabled); `0`, negative, or `> 100` fail.
- */
-export function parseStandingExtraTaxMinPercent(
-  raw: string,
-): { ok: true; value: string | null } | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, value: null };
-  const norm = normaliseAmount(trimmed, 2);
-  if (norm === null || norm.startsWith('-')) {
-    return { ok: false, error: 'Minimum skatteprosent må være større enn 0 og høyst 100 %.' };
-  }
-  const num = Number(norm);
-  if (!Number.isFinite(num) || num <= 0 || num > 100) {
-    return { ok: false, error: 'Minimum skatteprosent må være større enn 0 og høyst 100 %.' };
-  }
-  return { ok: true, value: padTwoDecimals(norm) };
-}
-
-/**
- * Parse an optional per-run extra-tax NOK override input.
- * Blank -> not provided (inherit standing); `0` -> provided `"0.00"` (explicit disable);
- * positive -> provided amount.
- */
-export function parseOverrideExtraTaxAmount(
-  raw: string,
-  empName: string,
-):
-  | { ok: true; provided: false; value: null }
-  | { ok: true; provided: true; value: string }
-  | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, provided: false, value: null };
-  const norm = normaliseAmount(trimmed, 2);
-  if (norm === null || norm.startsWith('-')) {
-    return {
-      ok: false,
-      error: `Ekstra skattetrekk i kroner for ${empName} må være 0 eller høyere.`,
-    };
-  }
-  return { ok: true, provided: true, value: padTwoDecimals(norm) };
-}
-
-/**
- * Parse an optional per-run minimum tax rate override input (`0..100`).
- * Blank -> not provided (inherit standing); `0` -> provided `"0.00"` (explicit disable);
- * `> 0..100` -> provided minimum percent.
- */
-export function parseOverrideExtraTaxMinPercent(
-  raw: string,
-  empName: string,
-):
-  | { ok: true; provided: false; value: null }
-  | { ok: true; provided: true; value: string }
-  | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, provided: false, value: null };
-  const norm = normaliseAmount(trimmed, 2);
-  if (norm === null || norm.startsWith('-')) {
-    return {
-      ok: false,
-      error: `Minimum skatteprosent for ${empName} må være mellom 0 og 100 %.`,
-    };
-  }
-  const num = Number(norm);
-  if (!Number.isFinite(num) || num < 0 || num > 100) {
-    return {
-      ok: false,
-      error: `Minimum skatteprosent for ${empName} må være mellom 0 og 100 %.`,
-    };
-  }
-  return { ok: true, provided: true, value: padTwoDecimals(norm) };
-}
-
-/**
- * Parse an optional per-run target total withholding tax input in NOK.
- * Blank -> not provided (use automatic tax card calculation); non-negative -> provided amount.
- */
-export function parseOverrideTargetTax(
-  raw: string,
-  empName: string,
-):
-  | { ok: true; provided: false; value: null }
-  | { ok: true; provided: true; value: string }
-  | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, provided: false, value: null };
-  const norm = normaliseAmount(trimmed, 2);
-  if (norm === null || norm.startsWith('-')) {
-    return {
-      ok: false,
-      error: `Skattetrekk i kroner for ${empName} må være 0 eller høyere.`,
-    };
-  }
-  return { ok: true, provided: true, value: padTwoDecimals(norm) };
-}
+export {
+  formatExtraTaxAmountDisplay,
+  formatExtraTaxOverrideInput,
+  formatExtraTaxPercentDisplay,
+  formatExtraTaxSummary,
+  hasStandingExtraTax,
+  parseOverrideExtraTaxAmount,
+  parseOverrideExtraTaxMinPercent,
+  parseOverrideTargetTax,
+  parseStandingExtraTaxAmount,
+  parseStandingExtraTaxMinPercent,
+} from './lonn_page/extra_tax';
 
 export type PayrollPayoutKey = 'net_salary' | 'forskuddstrekk' | 'aga';
 
@@ -727,7 +577,7 @@ export function buildPayrollPayoutPlan(run: {
     defaultDescriptionEn: string,
     statusItem: PayrollRunPaymentItemStatus | undefined,
   ): void => {
-    if (Number(runAmount) <= 0) return;
+    if (parseOreBigInt(runAmount) <= 0n) return;
     const status: 'open' | 'partial' | 'paid' =
       statusItem &&
       (statusItem.status === 'paid' ||

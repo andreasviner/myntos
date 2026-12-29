@@ -1,4 +1,5 @@
 ---
+import NoPortalAccess from '../components/NoPortalAccess.astro';
 import PortalLayout from '../layouts/PortalLayout.astro';
 import '../styles/week-page.css';
 ---
@@ -26,9 +27,11 @@ import '../styles/week-page.css';
     </p>
   </section>
 
+  <NoPortalAccess />
+
   <div id="workspace" hidden>
     <!-- Live stempling (persistent stopwatch med pause/gjenoppta) -->
-    <section class="card clock-card" aria-label="Live stempling">
+    <section id="clock-card" class="card clock-card" aria-label="Live stempling">
       <div class="clock-row">
         <div class="clock-left">
           <div class="clock-label">Live stempling</div>
@@ -128,7 +131,7 @@ import '../styles/week-page.css';
     <section class="card">
       <div class="card-head">
         <h2>Ukesskjema (Man–Søn)</h2>
-        <div class="grid-add-bar">
+        <div id="grid-add-bar" class="grid-add-bar">
           <select id="grid-add-project" class="input grid-add-project" aria-label="Prosjekt for ny rad"></select>
           <input
             id="grid-add-activity"
@@ -165,7 +168,7 @@ import '../styles/week-page.css';
           </tfoot>
         </table>
       </div>
-      <p class="muted-sm grid-tip">
+      <p id="grid-tip" class="muted-sm grid-tip">
         Tips: Skriv timer direkte i en celle (f.eks. <code>7,5</code> eller <code>1:20</code>) og
         trykk Enter eller Tab for å lagre. Sett <code>0</code> for å fjerne registreringen. Markerte
         dager (★) er norske helligdager.
@@ -173,7 +176,7 @@ import '../styles/week-page.css';
     </section>
 
     <!-- Hurtigregistrering (støtter desimaltimer, TT:MM og Fra–Til klokkeslett) -->
-    <details class="card detail-entry-disclosure">
+    <details id="detail-entry-disclosure" class="card detail-entry-disclosure">
       <summary class="detail-entry-summary">
         <span class="detail-entry-summary-title"><h2>Detaljregistrering (timer, TT:MM eller fra–til)</h2></span>
         <span class="muted-sm">Åpne for klokkeslett, pause og beskrivelse</span>
@@ -298,8 +301,8 @@ import '../styles/week-page.css';
 
 <script>
   import {
-    ApiError,
     api,
+    errorMessage,
     type Company,
     type EntryKind,
     type SelfProject,
@@ -307,7 +310,7 @@ import '../styles/week-page.css';
     type SelfTimesheetPeriod,
     type SelfWeeklyTimesheet,
   } from '../lib/api';
-  import { refreshAfterWrite } from '../lib/async_guards';
+  import { createLatestGuard, refreshAfterWrite } from '../lib/async_guards';
   import {
     addDaysIso,
     fmtDateNo,
@@ -315,29 +318,34 @@ import '../styles/week-page.css';
     fmtShortDateNo,
     fmtSignedHoursUnit,
     formatDuration,
+    isValidIsoDate,
     isoDate,
     periodStatusLabel,
     resolveDurationSeconds,
   } from '../lib/format';
   import { LANG_EVENT, t } from '../lib/i18n';
-  import { requirePortalContext } from '../lib/session';
+  import { canInCompany, requirePortalContext, showNoPortalAccess } from '../lib/session';
   import { createWeekClockAndEntryController } from '../lib/week_clock_and_entry';
-  import { renderWeekGrid, type GridRow } from '../lib/week_grid';
+  import { gridRowKey, renderWeekGrid, type GridRow } from '../lib/week_grid';
   import {
+    populateWeekProjectSelects,
     renderPeriodsPanel,
     renderSummaryPanel,
     renderWeekEntriesPanel,
+    renderWeekPresetChips,
   } from '../lib/week_panels';
 
   let company: Company | null = null;
   let projects: SelfProject[] = [];
   let weekly: SelfWeeklyTimesheet | null = null;
+  let pendingSubmitWeek: SelfWeeklyTimesheet | null = null;
   let cachedPeriods: SelfTimesheetPeriod[] | null = null;
   let cachedSummary: SelfSummary | null = null;
   let currentDateIso = isoDate(new Date());
   let bannerSeq = 0;
-  let weekLoadGen = 0;
-  let summaryLoadGen = 0;
+  let copyingPrevWeek = false;
+  const weekLoadGuard = createLatestGuard();
+  const summaryLoadGuard = createLatestGuard();
   const draftRows: GridRow[] = [];
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -356,6 +364,7 @@ import '../styles/week-page.css';
       }
       return;
     }
+    if (kind === 'warn') return;
     window.setTimeout(() => {
       if (bannerSeq === seq) el.hidden = true;
     }, 6000);
@@ -369,55 +378,6 @@ import '../styles/week-page.css';
       currentDateIso = iso;
     },
   });
-
-  function populateProjectSelects() {
-    const ids = ['clock-project', 'grid-add-project', 'qe-project'];
-    for (const id of ids) {
-      const sel = $<HTMLSelectElement>(id);
-      const prev = sel.value;
-      sel.replaceChildren();
-      for (const p of projects) {
-        const opt = document.createElement('option');
-        opt.value = String(p.id);
-        opt.setAttribute('data-no-translate', '');
-        opt.textContent = `${p.code} · ${p.name}`;
-        sel.appendChild(opt);
-      }
-      if (prev && projects.some((p) => String(p.id) === prev)) {
-        sel.value = prev;
-      }
-    }
-    $('no-projects-hint').hidden = projects.length > 0;
-    renderPresetChips('clock-project', 'clock-presets', 'clock-activity');
-    renderPresetChips('qe-project', 'entry-presets', 'qe-activity', 'qe-billable');
-  }
-
-  function renderPresetChips(
-    projectSelectId: string,
-    containerId: string,
-    activityInputId: string,
-    billableId?: string,
-  ) {
-    const sel = $<HTMLSelectElement>(projectSelectId);
-    const box = $(containerId);
-    const proj = projects.find((p) => String(p.id) === sel.value);
-    box.replaceChildren();
-    if (!proj || proj.activities.length === 0) return;
-    for (const act of proj.activities) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chip';
-      btn.setAttribute('data-no-translate', '');
-      btn.textContent = act.name;
-      btn.onclick = () => {
-        $<HTMLInputElement>(activityInputId).value = act.name;
-        if (billableId) {
-          $<HTMLInputElement>(billableId).checked = act.default_billable;
-        }
-      };
-      box.appendChild(btn);
-    }
-  }
 
   function renderWeek() {
     if (!weekly || !company) return;
@@ -437,9 +397,17 @@ import '../styles/week-page.css';
             ? 'badge badge-err'
             : 'badge';
 
+    const canWrite = canInCompany(company, 'time:self:write');
     const lockedWeek = status === 'godkjent' || status === 'overfort_lonn';
+    const copyBtn = $<HTMLButtonElement>('btn-copy-prev');
+    copyBtn.hidden = !canWrite;
+    copyBtn.disabled = !canWrite || lockedWeek || copyingPrevWeek;
+    copyBtn.textContent = copyingPrevWeek
+      ? t('Kopierer …', 'Copying …')
+      : t('Kopier forrige uke', 'Copy previous week');
     const submitBtn = $<HTMLButtonElement>('btn-submit-week');
-    submitBtn.disabled = lockedWeek || status === 'innsendt';
+    submitBtn.hidden = !canWrite;
+    submitBtn.disabled = !canWrite || lockedWeek || status === 'innsendt';
     submitBtn.textContent =
       status === 'innsendt'
         ? t('Sendt til godkjenning', 'Submitted for approval')
@@ -485,7 +453,7 @@ import '../styles/week-page.css';
       weekly: w,
       projects,
       draftRows,
-      lockedWeek,
+      lockedWeek: lockedWeek || !canWrite,
       headRow: $('week-grid-head'),
       bodyEl: $('week-grid-body'),
       footRow: $('week-grid-foot'),
@@ -497,6 +465,7 @@ import '../styles/week-page.css';
       companyId: cid,
       entries: w.days.flatMap((d) => d.entries),
       lockedWeek,
+      readOnly: !canWrite,
       bodyEl: $('week-entries-body'),
       onShowBanner: showBanner,
       onRefreshWeek: refreshWeek,
@@ -505,38 +474,22 @@ import '../styles/week-page.css';
 
   async function refreshWeek() {
     if (!company) return;
-    const gen = ++weekLoadGen;
-    const active = document.activeElement;
-    const focusCoord =
-      active instanceof HTMLInputElement && active.classList.contains('grid-cell-input')
-        ? { rowKey: active.dataset.rowKey, workedOn: active.dataset.workedOn }
-        : null;
-    const nextWeekly = await api.getMyWeek(company.id, currentDateIso);
-    if (gen !== weekLoadGen) return;
-    weekly = nextWeekly;
-    renderWeek();
-    if (focusCoord?.rowKey && focusCoord.workedOn) {
-      const target = Array.from(
-        document.querySelectorAll<HTMLInputElement>('#week-grid-body input.grid-cell-input'),
-      ).find(
-        (el) => el.dataset.rowKey === focusCoord.rowKey && el.dataset.workedOn === focusCoord.workedOn,
-      );
-      if (target && !target.disabled && document.activeElement !== target) {
-        target.focus({ preventScroll: true });
-      }
-    }
-    await loadPeriods();
+    const cid = company.id;
+    const targetDate = currentDateIso;
+    await weekLoadGuard.run(
+      () => Promise.all([api.getMyWeek(cid, targetDate), api.listMyPeriods(cid)]),
+      ([nextWeekly, nextPeriods]) => {
+        weekly = nextWeekly;
+        cachedPeriods = nextPeriods;
+        renderWeek();
+        renderPeriods();
+      },
+    );
   }
 
   function renderPeriods() {
     if (cachedPeriods === null) return;
     renderPeriodsPanel($('periods-list'), cachedPeriods);
-  }
-
-  async function loadPeriods() {
-    if (!company) return;
-    cachedPeriods = await api.listMyPeriods(company.id);
-    renderPeriods();
   }
 
   function renderSummary() {
@@ -546,22 +499,25 @@ import '../styles/week-page.css';
 
   async function loadSummary() {
     if (!company) return;
+    const cid = company.id;
     const fra = $<HTMLInputElement>('sum-from').value;
     const til = $<HTMLInputElement>('sum-to').value;
     if (!fra || !til) return;
-    const gen = ++summaryLoadGen;
-    const nextSummary = await api.getMySummary(company.id, fra, til);
-    if (gen !== summaryLoadGen) return;
-    cachedSummary = nextSummary;
-    renderSummary();
+    await summaryLoadGuard.run(
+      () => api.getMySummary(cid, fra, til),
+      (nextSummary) => {
+        cachedSummary = nextSummary;
+        renderSummary();
+      },
+    );
   }
 
   function wireEvents() {
     $('clock-project').addEventListener('change', () =>
-      renderPresetChips('clock-project', 'clock-presets', 'clock-activity'),
+      renderWeekPresetChips(projects, 'clock-project', 'clock-presets', 'clock-activity'),
     );
     $('qe-project').addEventListener('change', () =>
-      renderPresetChips('qe-project', 'entry-presets', 'qe-activity', 'qe-billable'),
+      renderWeekPresetChips(projects, 'qe-project', 'entry-presets', 'qe-activity', 'qe-billable'),
     );
 
     clockAndEntry.wireEvents();
@@ -572,12 +528,16 @@ import '../styles/week-page.css';
       renderPeriods();
       renderSummary();
       clockAndEntry.updateRangePreview();
+      const submitConfirmBtn = $<HTMLButtonElement>('btn-submit-week-confirm');
+      if (!submitConfirmBtn.disabled) {
+        submitConfirmBtn.textContent = t('Send inn til godkjenning', 'Submit for approval');
+      }
     });
 
     const runWeekNav = () => {
       void refreshWeek().catch((err: unknown) => {
         showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke laste uken.', 'Could not load week.'),
+          errorMessage(err, t('Kunne ikke laste uken.', 'Could not load week.')),
           'err',
         );
       });
@@ -596,34 +556,58 @@ import '../styles/week-page.css';
     });
 
     $('btn-copy-prev').addEventListener('click', async () => {
-      if (!company || !weekly) return;
+      if (!company || !weekly || !canInCompany(company, 'time:self:write') || copyingPrevWeek) return;
       const btn = $<HTMLButtonElement>('btn-copy-prev');
-      const idle = btn.textContent ?? '';
+      if (btn.disabled) return;
+      copyingPrevWeek = true;
       btn.disabled = true;
       btn.textContent = t('Kopierer …', 'Copying …');
+      let copyMsg: string | null = null;
       try {
         const res = await api.copyPreviousWeek(company.id, weekly.week_start);
-        const copyMsg = t(
-          `Kopierte ${res.copied_count} registreringer fra forrige uke.`,
+        copyMsg = t(
+          `Kopierte ${res.copied_count} ${res.copied_count === 1 ? 'registrering' : 'registreringer'} fra forrige uke.`,
           `Copied ${res.copied_count} ${res.copied_count === 1 ? 'entry' : 'entries'} from the previous week.`,
         );
-        showBanner(copyMsg);
-        await refreshAfterWrite(refreshWeek, showBanner, copyMsg);
       } catch (err) {
         showBanner(
-          err instanceof Error
-            ? err.message
-            : t('Kunne ikke kopiere forrige uke.', 'Could not copy the previous week.'),
+          errorMessage(
+            err,
+            t('Kunne ikke kopiere forrige uke.', 'Could not copy the previous week.'),
+          ),
           'err',
         );
       } finally {
-        btn.disabled = false;
-        btn.textContent = idle;
+        copyingPrevWeek = false;
+        const status = weekly?.period?.status ?? 'ikke_sendt';
+        btn.disabled =
+          !canInCompany(company, 'time:self:write') ||
+          status === 'godkjent' ||
+          status === 'overfort_lonn';
+        btn.textContent = t('Kopier forrige uke', 'Copy previous week');
+      }
+      if (copyMsg !== null) {
+        showBanner(copyMsg);
+        await refreshAfterWrite(refreshWeek, showBanner, copyMsg);
       }
     });
 
+    const submitDialog = $<HTMLDialogElement>('submit-week-dialog');
+    submitDialog.addEventListener('close', () => {
+      pendingSubmitWeek = null;
+    });
+
     $('btn-submit-week').addEventListener('click', () => {
-      if (!company || !weekly) return;
+      if (
+        !company ||
+        !weekly ||
+        !canInCompany(company, 'time:self:write') ||
+        submitDialog.open ||
+        $<HTMLButtonElement>('btn-submit-week-confirm').disabled
+      ) {
+        return;
+      }
+      pendingSubmitWeek = weekly;
       const totalSec = resolveDurationSeconds(
         weekly.total_worked_duration_seconds,
         weekly.total_worked_hours,
@@ -632,48 +616,56 @@ import '../styles/week-page.css';
         `Du sender inn uke ${weekly.iso_week} (${fmtShortDateNo(weekly.week_start)}–${fmtDateNo(weekly.week_end)}) med totalt ${formatDuration(totalSec, 'nb')} til leder for godkjenning.`,
         `You are submitting week ${weekly.iso_week} (${fmtShortDateNo(weekly.week_start)}–${fmtDateNo(weekly.week_end)}) totaling ${formatDuration(totalSec, 'en')} to your manager for approval.`,
       );
-      ($<HTMLDialogElement>('submit-week-dialog')).showModal();
+      submitDialog.showModal();
     });
 
     $('btn-submit-week-cancel').addEventListener('click', () => {
-      ($<HTMLDialogElement>('submit-week-dialog')).close();
+      submitDialog.close();
     });
 
     $('submit-week-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!company || !weekly) return;
+      const targetWeek = pendingSubmitWeek ?? weekly;
+      if (!company || !targetWeek || !canInCompany(company, 'time:self:write')) return;
       const btn = $<HTMLButtonElement>('btn-submit-week-confirm');
-      const idle = btn.textContent ?? '';
+      if (btn.disabled) return;
       btn.disabled = true;
       btn.textContent = t('Sender inn …', 'Submitting …');
+      let subMsg: string | null = null;
       try {
-        await api.submitMyPeriod(company.id, weekly.week_start, weekly.week_end);
-        ($<HTMLDialogElement>('submit-week-dialog')).close();
-        const subMsg = t(
-          `Uke ${weekly.iso_week} er sendt inn til godkjenning.`,
-          `Week ${weekly.iso_week} has been submitted for approval.`,
+        await api.submitMyPeriod(company.id, targetWeek.week_start, targetWeek.week_end);
+        subMsg = t(
+          `Uke ${targetWeek.iso_week} er sendt inn til godkjenning.`,
+          `Week ${targetWeek.iso_week} has been submitted for approval.`,
         );
-        showBanner(subMsg);
-        await refreshAfterWrite(refreshWeek, showBanner, subMsg);
       } catch (err) {
-        ($<HTMLDialogElement>('submit-week-dialog')).close();
         showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke sende inn uken.', 'Could not submit the week.'),
+          errorMessage(err, t('Kunne ikke sende inn uken.', 'Could not submit the week.')),
           'err',
         );
       } finally {
+        if (submitDialog.open) submitDialog.close();
         btn.disabled = false;
-        btn.textContent = idle;
+        btn.textContent = t('Send inn til godkjenning', 'Submit for approval');
+      }
+      if (subMsg !== null) {
+        showBanner(subMsg);
+        await refreshAfterWrite(refreshWeek, showBanner, subMsg);
       }
     });
 
     $('btn-add-row').addEventListener('click', () => {
+      if (!company || !canInCompany(company, 'time:self:write')) return;
       const pid = Number($<HTMLSelectElement>('grid-add-project').value);
       const proj = projects.find((p) => p.id === pid);
       if (!proj) return;
       const activity = $<HTMLInputElement>('grid-add-activity').value.trim() || t('Arbeid', 'Work');
       const entry_kind = $<HTMLSelectElement>('grid-add-kind').value as EntryKind;
-      const key = `${proj.id}|${activity}|${entry_kind}|true`;
+      const matchedPreset = proj.activities.find(
+        (a) => a.name.toLowerCase() === activity.toLowerCase(),
+      );
+      const billable = matchedPreset?.default_billable ?? true;
+      const key = gridRowKey(proj.id, activity, entry_kind, billable);
       if (!draftRows.some((r) => r.key === key)) {
         draftRows.push({
           key,
@@ -682,7 +674,7 @@ import '../styles/week-page.css';
           project_name: proj.name,
           activity,
           entry_kind,
-          billable: true,
+          billable,
           byDate: {},
         });
       }
@@ -691,11 +683,22 @@ import '../styles/week-page.css';
     });
 
     $('btn-load-summary').addEventListener('click', () => {
+      const fra = $<HTMLInputElement>('sum-from').value;
+      const til = $<HTMLInputElement>('sum-to').value;
+      if (!fra || !til) {
+        showBanner(t('Velg både fra- og til-dato.', 'Choose both start and end dates.'), 'err');
+        return;
+      }
+      if (fra > til) {
+        showBanner(
+          t('Fra-dato kan ikke være etter til-dato.', 'Start date cannot be after end date.'),
+          'err',
+        );
+        return;
+      }
       void loadSummary().catch((err: unknown) => {
         showBanner(
-          err instanceof Error
-            ? err.message
-            : t('Kunne ikke laste oppsummeringen.', 'Could not load summary.'),
+          errorMessage(err, t('Kunne ikke laste oppsummeringen.', 'Could not load summary.')),
           'err',
         );
       });
@@ -714,9 +717,14 @@ import '../styles/week-page.css';
       }
 
       $('week-company').textContent = company.name;
+      if (!canInCompany(company, 'time:self:read')) {
+        $('workspace-loading').hidden = true;
+        showNoPortalAccess(company);
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const ukeParam = params.get('uke');
-      if (ukeParam && /^\d{4}-\d{2}-\d{2}$/.test(ukeParam)) {
+      if (ukeParam && isValidIsoDate(ukeParam)) {
         currentDateIso = ukeParam;
       }
 
@@ -726,20 +734,31 @@ import '../styles/week-page.css';
       $<HTMLInputElement>('sum-from').value = firstOfMonth;
       $<HTMLInputElement>('sum-to').value = isoDate(now);
 
+      const canWrite = canInCompany(company, 'time:self:write');
+      $('clock-card').hidden = !canWrite;
+      $('grid-add-bar').hidden = !canWrite;
+      $('grid-tip').hidden = !canWrite;
+      $('detail-entry-disclosure').hidden = !canWrite;
+      $('btn-copy-prev').hidden = !canWrite;
+      $('btn-submit-week').hidden = !canWrite;
+
       wireEvents();
       projects = await api.listMyProjects(company.id);
-      populateProjectSelects();
-      await Promise.all([refreshWeek(), clockAndEntry.refreshClock(), loadSummary()]);
+      populateWeekProjectSelects(projects);
+      if (!canWrite) $('no-projects-hint').hidden = true;
+      await Promise.all([
+        refreshWeek(),
+        ...(canWrite ? [clockAndEntry.refreshClock()] : []),
+        loadSummary(),
+      ]);
       $('workspace-loading').hidden = true;
       $('workspace').hidden = false;
     } catch (err) {
       $('workspace-loading').hidden = true;
-      if (!(err instanceof ApiError && err.isUnauthenticated)) {
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke laste timelister.', 'Could not load timesheets.'),
-          'err',
-        );
-      }
+      showBanner(
+        errorMessage(err, t('Kunne ikke laste timelister.', 'Could not load timesheets.')),
+        'err',
+      );
     }
   }
 

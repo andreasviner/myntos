@@ -11,13 +11,29 @@
  * place»).
  */
 
-import type {
-  SkattemeldingAvvik,
-  SkattemeldingFiling,
-  SkattemeldingInnsendingstype,
-  SkattemeldingPost,
-  SkattemeldingStatus,
-  SkattemeldingYear,
+import {
+  createVisibilityPollController,
+  latestSentFilingToAutoPoll,
+  type VisibilityPollController,
+} from './async_guards';
+import { isZeroDecimal } from './amount';
+import { el, show, tableCell as cell } from './dom';
+import { sanitizeDownloadFilename } from './faktura/downloads';
+import { companyFileSlug, formatDecimalInput, kroner } from './format';
+import { t } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
+import {
+  ApiError,
+  WrongCompanyError,
+  type EnkCheckAnswers,
+  type SkattemeldingAvvik,
+  type SkattemeldingFiling,
+  type SkattemeldingInnsendingstype,
+  type SkattemeldingPost,
+  type SkattemeldingStatus,
+  type SkattemeldingTemporaryDifference,
+  type SkattemeldingValidationJob,
+  type SkattemeldingYear,
 } from './api';
 
 export const INNSENDINGSTYPE_LABELS: Record<SkattemeldingInnsendingstype, string> = {
@@ -203,10 +219,7 @@ export function skattemeldingAnswerToAutoPoll<T extends Pick<SkattemeldingFiling
   governmentLoggedIn: boolean,
   mayWrite: boolean,
 ): T | null {
-  if (!mayWrite || !governmentLoggedIn) return null;
-  const latest = filings[0];
-  if (latest === undefined || latest.status !== 'sendt') return null;
-  return latest;
+  return latestSentFilingToAutoPoll(filings, governmentLoggedIn, mayWrite);
 }
 
 /**
@@ -240,8 +253,10 @@ export function splitAvvik(avvik: SkattemeldingAvvik[]): {
 
 /** The year a visit lands on: the one in the address, else the API's own choice. */
 export function yearFromHash(hash: string): number | null {
-  const match = /^#(\d{4})$/.exec(hash);
-  return match === null ? null : Number(match[1]);
+  const match = /^#(\d{4})$/.exec(hash.trim());
+  if (match === null) return null;
+  const yr = Number(match[1]);
+  return yr >= 1980 && yr <= 2100 ? yr : null;
 }
 
 /**
@@ -251,13 +266,32 @@ export function yearFromHash(hash: string): number | null {
  */
 export function payoutSuggestion(decimal: string | null): string {
   if (decimal === null) return '';
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(decimal.trim());
+  const trimmed = decimal.trim();
+  if (isZeroDecimal(trimmed)) return '0';
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
   if (match === null) return '';
   const [, sign, whole, fraction = ''] = match;
   if (sign === '-') return '';
   const roundUp = Number((fraction + '0').charAt(0)) >= 5;
   if (!roundUp) return String(BigInt(whole ?? '0'));
   return String(BigInt(whole ?? '0') + 1n);
+}
+
+/** Format a whole-krone integer in active UI locale without trailing `,00` or `.00`. */
+export function formatWholeKronerLabel(amount: number): string {
+  return kroner(String(amount)).replace(/[.,]00(?=\s|$)/, '');
+}
+
+/** Build a sanitized download filename for a skattemelding filing document. */
+export function skattemeldingDocumentFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  filing: { id: number; year: number },
+  type: string,
+  storedFilename?: string | null,
+): string {
+  const safeType = type.replace(/[^A-Za-z0-9_-]+/g, '-') || 'dokument';
+  const fallback = `${safeType}-${companyFileSlug(company)}-${filing.year}-${filing.id}.xml`;
+  return sanitizeDownloadFilename(storedFilename, fallback);
 }
 
 /**
@@ -276,8 +310,20 @@ export function payoutKroner(text: string): number | null {
 
 /** The first day the year can be checked: the day after its last day. */
 export function checkableFrom(lastDay: string): string {
-  const [year, month, day] = lastDay.split('-').map(Number);
-  if (year === undefined || month === undefined || day === undefined) return lastDay;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(lastDay.trim());
+  if (match === null) return lastDay;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const base = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(base.getTime()) ||
+    base.getUTCFullYear() !== year ||
+    base.getUTCMonth() !== month - 1 ||
+    base.getUTCDate() !== day
+  ) {
+    return lastDay;
+  }
   const next = new Date(Date.UTC(year, month - 1, day + 1));
   return next.toISOString().slice(0, 10);
 }
@@ -316,4 +362,418 @@ export function needsPersonalHandoff(
     typeof filing.skatteetaten_portal_url === 'string' &&
     filing.skatteetaten_portal_url.length > 0
   );
+}
+
+/**
+ * Parse a prior-year or temporary-difference decimal input string:
+ * blank -> `null`, valid 2-decimal amount -> canonical string (normalizing `-0` to `'0'`),
+ * invalid non-empty text -> `undefined`.
+ */
+export function parseSkattemeldingDecimalInput(raw: string): string | null | undefined {
+  if (!raw.trim()) return null;
+  const parsed = parseNorwegianAmount(raw, { decimals: 2 });
+  if (parsed === null) return undefined;
+  return isZeroDecimal(parsed) ? '0' : parsed;
+}
+
+/** Pick the nearest existing financial year to jump to when the requested year is missing. */
+export function pickJumpYear(
+  missingYear: number,
+  companyYears: readonly number[],
+  currentYear = new Date().getFullYear(),
+): number | null {
+  const later = companyYears.find((y) => y > missingYear);
+  if (later !== undefined) return later;
+  const earlier = [...companyYears].reverse().find((y) => y < missingYear);
+  if (earlier !== undefined) return earlier;
+  if (missingYear < currentYear) return missingYear + 1;
+  return null;
+}
+
+export function formatSkattemeldingErrorText(message: string): string {
+  const trimmed = message.trim();
+  return trimmed ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : message;
+}
+
+/**
+ * Strictly validate ENK check parameters restored from `sessionStorage` after ID-porten login.
+ * Returns `null` if any required field is missing or malformed.
+ */
+export function parseResumedEnkErrand(
+  data: Record<string, string | number | boolean | null>,
+): EnkCheckAnswers | null {
+  const naeringstype = typeof data.naeringstype === 'string' ? data.naeringstype.trim() : '';
+  if (naeringstype === '') return null;
+  const months = Number(data.antall_maaneder ?? 12);
+  if (!Number.isInteger(months) || months < 1 || months > 12) return null;
+  const share = parseOwnerShare(String(data.andel_innehaver ?? '100'));
+  if (share === null) return null;
+  const rawKommune = typeof data.kommunenummer === 'string' ? data.kommunenummer : '';
+  const kommune = parseKommunenummer(rawKommune);
+  if (kommune === null) return null;
+  const innsendingstype: SkattemeldingInnsendingstype =
+    data.innsendingstype === 'komplett' ? 'komplett' : 'ikkeKomplett';
+  const desc = typeof data.naeringsbeskrivelse === 'string' ? data.naeringsbeskrivelse.trim() : '';
+  return {
+    naeringstype,
+    innsendingstype,
+    antall_maaneder: months,
+    andel_innehaver: share,
+    ...(kommune !== '' ? { kommunenummer: kommune } : {}),
+    ...(desc !== '' ? { naeringsbeskrivelse: desc } : {}),
+    ...(typeof data.revisor === 'boolean' ? { revisor: data.revisor } : {}),
+  };
+}
+
+export const DEFAULT_ASYNC_VALIDATION_MAX_POLLS = 120;
+export const DEFAULT_ASYNC_VALIDATION_MAX_DURATION_MS = 10 * 60_000;
+
+/** Auth, permission, conflict, missing-job, or tenant errors stop async validation polling immediately. */
+export function isTerminalSkattemeldingPollError(error: unknown): boolean {
+  if (error instanceof WrongCompanyError) return true;
+  if (error instanceof ApiError) {
+    return error.status === 401 || error.status === 403 || error.status === 404 || error.status === 409;
+  }
+  return false;
+}
+
+export interface AsyncJobPollerHost {
+  mayWrite: () => boolean;
+  getCompanyId: () => number;
+  getActiveYear: () => number | null;
+  pollJob: (companyId: number, year: number, jobId: string) => Promise<SkattemeldingValidationJob>;
+  onBusyChange: (busy: boolean) => void;
+  onRunning: (status: SkattemeldingValidationJob) => void;
+  onCompleted: (status: SkattemeldingValidationJob) => Promise<void> | void;
+  onFailed: (message: string) => void;
+  onError: (error: unknown) => void;
+  onStopped: (message: string) => void;
+  baseIntervalMs?: number;
+  maxPolls?: number;
+  maxDurationMs?: number;
+  now?: () => number;
+}
+
+export interface AsyncJobPoller {
+  start(job: Pick<SkattemeldingValidationJob, 'year' | 'job_id'>): void;
+  stop(): void;
+  triggerNow(): void;
+  destroy(): void;
+  isActive(): boolean;
+}
+
+/**
+ * Bounded, visibility-aware poller for large (>10 MB) asynchronous Skatteetaten
+ * validation jobs. Pauses on hidden tabs, stops on terminal errors or year
+ * switches, and enforces poll-count and wall-clock caps so a stuck job can
+ * never keep Neon awake indefinitely.
+ */
+export function createSkattemeldingAsyncJobPoller(host: AsyncJobPollerHost): AsyncJobPoller {
+  const maxPolls = host.maxPolls ?? DEFAULT_ASYNC_VALIDATION_MAX_POLLS;
+  const maxDurationMs = host.maxDurationMs ?? DEFAULT_ASYNC_VALIDATION_MAX_DURATION_MS;
+  const now = host.now ?? (() => Date.now());
+
+  let activeJob: { year: number; jobId: string } | null = null;
+  let pollCount = 0;
+  let startedAt = 0;
+  let pollSeq = 0;
+  let controller!: VisibilityPollController;
+
+  const isSameActiveJob = (jobYear: number, jobId: string): boolean =>
+    activeJob !== null &&
+    activeJob.year === jobYear &&
+    activeJob.jobId === jobId &&
+    host.getActiveYear() === jobYear;
+
+  const stop = (): void => {
+    pollSeq += 1;
+    activeJob = null;
+    pollCount = 0;
+    startedAt = 0;
+    controller.stop();
+    host.onBusyChange(false);
+  };
+
+  controller = createVisibilityPollController({
+    baseIntervalMs: host.baseIntervalMs ?? 3000,
+    maxIntervalMs: 30_000,
+    maxConsecutiveErrors: 5,
+    hasWork: () => activeJob !== null,
+    poll: async () => {
+      if (activeJob === null || !host.mayWrite()) {
+        stop();
+        return;
+      }
+      const { year: jobYear, jobId } = activeJob;
+      if (host.getActiveYear() !== jobYear) {
+        stop();
+        return;
+      }
+      if (pollCount >= maxPolls || now() - startedAt >= maxDurationMs) {
+        controller.stop();
+        host.onStopped(
+          t(
+            'Kontrollen hos Skatteetaten tar lengre tid enn vanlig. Trykk «Sjekk status nå» eller last siden på nytt om litt.',
+            'Validation at Skatteetaten is taking longer than usual. Click "Check status now" or reload the page shortly.',
+          ),
+        );
+        return;
+      }
+      pollCount += 1;
+      const mySeq = ++pollSeq;
+      host.onBusyChange(true);
+      try {
+        const status = await host.pollJob(host.getCompanyId(), jobYear, jobId);
+        if (mySeq !== pollSeq || !isSameActiveJob(jobYear, jobId)) return;
+        if (status.status === 'completed') {
+          stop();
+          await host.onCompleted(status);
+          return;
+        }
+        if (status.status === 'failed') {
+          stop();
+          host.onFailed(
+            status.error ??
+              t(
+                'Asynkron kontroll hos Skatteetaten feilet.',
+                'Asynchronous validation at Skatteetaten failed.',
+              ),
+          );
+          return;
+        }
+        host.onRunning(status);
+      } catch (error: unknown) {
+        if (mySeq !== pollSeq || !isSameActiveJob(jobYear, jobId)) return;
+        host.onError(error);
+        if (isTerminalSkattemeldingPollError(error)) {
+          stop();
+          return;
+        }
+        throw error;
+      } finally {
+        if (mySeq === pollSeq) host.onBusyChange(false);
+      }
+    },
+    onStopped: () => {
+      host.onStopped(
+        t(
+          'Automatisk statussjekk stoppet etter gjentatte feil. Trykk «Sjekk status nå» for å prøve igjen.',
+          'Automatic status checks paused after repeated errors. Click "Check status now" to retry.',
+        ),
+      );
+    },
+  });
+
+  return {
+    start(job) {
+      pollSeq += 1;
+      activeJob = { year: job.year, jobId: job.job_id };
+      pollCount = 0;
+      startedAt = now();
+      controller.schedule();
+    },
+    stop,
+    triggerNow() {
+      if (activeJob === null) return;
+      pollSeq += 1;
+      pollCount = 0;
+      startedAt = now();
+      controller.triggerNow();
+    },
+    destroy() {
+      pollSeq += 1;
+      activeJob = null;
+      pollCount = 0;
+      startedAt = 0;
+      controller.destroy();
+      host.onBusyChange(false);
+    },
+    isActive() {
+      return activeJob !== null;
+    },
+  };
+}
+
+export function renderSkattemeldingDefinitionList(
+  target: HTMLElement,
+  rows: readonly [string, string, boolean?][],
+): void {
+  target.replaceChildren(
+    ...rows.flatMap(([label, value, grand]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      if (grand) dd.className = 'grand';
+      return [dt, dd];
+    }),
+  );
+}
+
+export function renderSkattemeldingPosts(current: SkattemeldingYear): void {
+  const body = el<HTMLTableSectionElement>('#posts');
+  body.replaceChildren();
+  let side: boolean | null = null;
+  for (const group of postGroups(current.posts)) {
+    if (group.result !== side) {
+      side = group.result;
+      const row = document.createElement('tr');
+      row.className = 'group side';
+      const th = document.createElement('th');
+      th.colSpan = 3;
+      th.textContent = group.result
+        ? t('Resultatregnskap', 'Income statement')
+        : t('Balanse', 'Balance sheet');
+      row.append(th);
+      body.append(row);
+    }
+    const heading = document.createElement('tr');
+    heading.className = 'group';
+    const th = document.createElement('th');
+    th.colSpan = 3;
+    th.textContent = group.title;
+    heading.append(th);
+    body.append(heading);
+    for (const post of group.posts) {
+      const tr = document.createElement('tr');
+      const name = cell(post.name);
+      if (post.subtracted) {
+        const note = document.createElement('span');
+        note.className = 'muted';
+        note.textContent = t(' (trekkes fra)', ' (deducted)');
+        name.append(note);
+      }
+      const accounts = document.createElement('span');
+      accounts.className = 'accounts';
+      accounts.textContent = `${
+        post.accounts.length === 1 ? t('Konto', 'Account') : t('Kontoer', 'Accounts')
+      } ${post.accounts.join(', ')}`;
+      name.append(accounts);
+      tr.append(cell(post.code), name, cell(kroner(post.amount), 'num'));
+      body.append(tr);
+    }
+  }
+  show(el('#posts-empty'), current.posts.length === 0);
+
+  el<HTMLTableSectionElement>('#saldi').replaceChildren(
+    ...current.saldi.map((saldo) => {
+      const tr = document.createElement('tr');
+      tr.append(
+        cell(saldo.label),
+        cell(kroner(saldo.basis), 'num'),
+        cell(kroner(saldo.depreciation), 'num'),
+        cell(`${formatDecimalInput(saldo.rate_percent)} %`, 'num'),
+        cell(kroner(saldo.closing), 'num'),
+      );
+      return tr;
+    }),
+  );
+  show(el('#saldi-block'), current.saldi.length > 0);
+
+  const linear = current.linear_assets ?? [];
+  el<HTMLTableSectionElement>('#linear-assets').replaceChildren(
+    ...linear.map((asset) => {
+      const tr = document.createElement('tr');
+      tr.append(
+        cell(asset.label),
+        cell(kroner(asset.cost), 'num'),
+        cell(kroner(asset.basis), 'num'),
+        cell(kroner(asset.depreciation), 'num'),
+        cell(kroner(asset.closing), 'num'),
+      );
+      return tr;
+    }),
+  );
+  show(el('#linear-assets-block'), linear.length > 0);
+
+  const nonDep = current.non_depreciable_assets ?? [];
+  el<HTMLTableSectionElement>('#non-depreciable-assets').replaceChildren(
+    ...nonDep.map((asset) => {
+      const tr = document.createElement('tr');
+      tr.append(
+        cell(asset.label),
+        cell(kroner(asset.opening), 'num'),
+        cell(kroner(asset.additions), 'num'),
+        cell(kroner(asset.closing), 'num'),
+      );
+      return tr;
+    }),
+  );
+  show(el('#non-depreciable-block'), nonDep.length > 0);
+
+  const rows: [string, string][] = [
+    [t('Inngående egenkapital', 'Opening equity'), kroner(current.equity_opening)],
+  ];
+  for (const change of current.equity_changes) {
+    rows.push([change.name, `${change.adds ? '+' : '−'} ${kroner(change.amount)}`]);
+  }
+  rows.push([t('Utgående egenkapital', 'Closing equity'), kroner(current.equity_closing)]);
+  renderSkattemeldingDefinitionList(el('#equity'), rows);
+}
+
+export function appendSkattemeldingTempDiffRow(
+  current: SkattemeldingYear,
+  writable: boolean,
+  item?: Partial<SkattemeldingTemporaryDifference>,
+): void {
+  const tbody = el<HTMLTableSectionElement>('#temp-diffs-rows');
+  const options = current.midlertidig_forskjellstyper ?? [];
+  const tr = document.createElement('tr');
+
+  const typeTd = document.createElement('td');
+  const sel = document.createElement('select');
+  sel.className = 'td-type';
+  sel.setAttribute('aria-label', t('Forskjellstype', 'Difference type'));
+  sel.disabled = !writable;
+  for (const opt of options) {
+    const o = document.createElement('option');
+    o.value = opt.code;
+    o.textContent = opt.name;
+    sel.append(o);
+  }
+  if (item?.type) sel.value = item.type;
+  typeTd.append(sel);
+  tr.append(typeTd);
+
+  const fields: [string, string | null | undefined, string][] = [
+    ['regnskapsmessig_forrige', item?.regnskapsmessig_forrige, t('Regnskapsmessig fjorår', 'Accounting prior year')],
+    ['skattemessig_forrige', item?.skattemessig_forrige, t('Skattemessig fjorår', 'Tax prior year')],
+    ['regnskapsmessig', item?.regnskapsmessig, t('Regnskapsmessig i år', 'Accounting current year')],
+    ['skattemessig', item?.skattemessig, t('Skattemessig i år', 'Tax current year')],
+  ];
+  for (const [name, val, ariaLabel] of fields) {
+    const td = document.createElement('td');
+    td.className = 'num';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.inputMode = 'decimal';
+    inp.className = 'td-num';
+    inp.dataset.field = name;
+    inp.setAttribute('aria-label', ariaLabel);
+    inp.disabled = !writable;
+    inp.value = val !== null && val !== undefined ? formatDecimalInput(val) : '';
+    td.append(inp);
+    tr.append(td);
+  }
+
+  tr.append(cell(item?.endring !== undefined ? kroner(item.endring) : '0,00', 'num'));
+
+  const actTd = document.createElement('td');
+  if (writable) {
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'btn btn-ghost btn-small';
+    rm.textContent = t('Fjern', 'Remove');
+    rm.addEventListener('click', () => {
+      tr.remove();
+      const hasRows = tbody.children.length > 0;
+      show(el('#temp-diffs-table-wrap'), hasRows);
+      show(el('#temp-diffs-empty'), !hasRows);
+    });
+    actTd.append(rm);
+  }
+  tr.append(actTd);
+  tbody.append(tr);
+  show(el('#temp-diffs-table-wrap'), true);
+  show(el('#temp-diffs-empty'), false);
 }

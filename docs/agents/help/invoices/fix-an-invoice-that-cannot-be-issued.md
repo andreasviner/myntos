@@ -25,7 +25,7 @@ invoice cannot be edited, only credited and written again.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». Some fixes are on the company
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier». Some fixes are on the company
   page and need «Administrator» or «Eier»; the table says which.
 
 ## Steps

@@ -1,9 +1,9 @@
 ---
-import '../styles/utvikler.css';
+import BaseLayout from '../layouts/BaseLayout.astro';
 import Loader from '../components/Loader.astro';
 import KiBackendSection from '../components/utvikler/KiBackendSection.astro';
 import McpSection from '../components/utvikler/McpSection.astro';
-import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/utvikler.css';
 
 /**
  * Utviklerinnstillinger for selskapet (`/utvikler/`).
@@ -263,9 +263,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </p>
             <div class="inline-actions">
               <a class="btn btn-ghost btn-small" href="/api/">API-portal og utforsker</a>
-              <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Guide til selvhosting</a>
+              <a class="btn btn-ghost btn-small" href="/ki/selvhosting/" data-ki-only>Guide til selvhosting</a>
               <a class="btn btn-ghost btn-small" href="/llms.txt">llms.txt</a>
               <a
+                id="utvikler-openapi-link"
                 class="btn btn-ghost btn-small"
                 href="https://api.myntos.no/api/v1/openapi.json"
                 target="_blank"
@@ -285,10 +286,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { ApiError } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
+  import { runtimeApiOrigin } from '../lib/selfhost_urls';
   import { loadSession, redirectToLogin } from '../lib/session';
   import { setupKiBackendCard } from '../lib/utvikler/ki_backend';
   import { setupMcpCard } from '../lib/utvikler/mcp_setup';
   import { setupDeveloperPlatformCards } from '../lib/utvikler/oauth_mcp_sandbox';
+
+  const openApiLink = document.getElementById('utvikler-openapi-link') as HTMLAnchorElement | null;
+  if (openApiLink) openApiLink.href = `${runtimeApiOrigin()}/api/v1/openapi.json`;
 
   const loading = el<HTMLElement>('#dev-loading');
   const content = el<HTMLElement>('#dev-content');

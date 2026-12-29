@@ -1,5 +1,5 @@
 import { currentLanguage } from '../i18n';
-import { API_BASE_URL, json, queryString, request } from './core';
+import { API_BASE_URL, json, queryString, request, requestBlob } from './core';
 
 // --- Payroll (lønn) and A-melding (A02/A03/A07) ----------------------------------------
 
@@ -707,6 +707,7 @@ export const reverseFeriepengerAdjustment = (
     { reason },
   );
 
+/** @deprecated Prefer `fetchPayslipPdf` so downloads stay behind `requestBlob` and `assertActiveCompany`. */
 export const payslipPdfUrl = (
   companyId: number,
   payrollRunId: number,
@@ -715,6 +716,18 @@ export const payslipPdfUrl = (
   `${API_BASE_URL}/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}/lonnsslipp/${payrollLineId}/pdf${queryString({
     lang: currentLanguage(),
   })}`;
+
+export const fetchPayslipPdf = (
+  companyId: number,
+  payrollRunId: number,
+  payrollLineId: number,
+): Promise<Blob> =>
+  requestBlob(
+    `/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}/lonnsslipp/${payrollLineId}/pdf${queryString({
+      lang: currentLanguage(),
+    })}`,
+    { cache: 'no-store' },
+  );
 
 export const listNavRefunds = (
   companyId: number,

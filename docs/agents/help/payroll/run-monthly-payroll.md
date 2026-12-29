@@ -22,7 +22,7 @@ the run with a written reason and creating a new run.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to preview, create,
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to preview, create,
   post, or reverse payroll runs («Leser» and «Revisor» can view runs and
   download payslips).
 - Payroll settings, at least one active employee, an employment contract, and

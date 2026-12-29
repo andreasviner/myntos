@@ -35,6 +35,9 @@ OWED_VAT_ACCOUNTS = frozenset(
 
 ZERO = Decimal("0.00")
 
+#: Signed 32-bit integer ceiling matching PostgreSQL ``INTEGER`` primary keys.
+_MAX_PG_INT32 = 2_147_483_647
+
 #: Bounds enforced on ``first_financial_year`` across company setup and changes.
 FIRST_FINANCIAL_YEAR_MIN = 2000
 FIRST_FINANCIAL_YEAR_MAX = 2100

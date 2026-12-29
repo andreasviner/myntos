@@ -10,6 +10,7 @@
  * overview.
  */
 
+import { isZeroDecimal } from './amount';
 import {
   getCompanySetup,
   type CashForecast,
@@ -20,7 +21,7 @@ import {
 } from './api';
 import { el, show } from './dom';
 import { t } from './i18n';
-import { canInCompany } from './session';
+import { canInCompany, isTestCompany } from './session';
 
 const FIRST_RUN_DISMISSED_KEY = 'myntos.first-run-dismissed';
 const IMPORT_DISMISSED_KEY = 'myntos.import-invite-dismissed';
@@ -72,10 +73,10 @@ export function dismissImportInvite(companyId: number): void {
 /** True when a 90-day cash forecast contains only zeros and no warnings. */
 export function isZeroForecast(forecast: CashForecast): boolean {
   return (
-    Number(forecast.opening_balance) === 0 &&
-    Number(forecast.ending_balance) === 0 &&
-    Number(forecast.total_inflows) === 0 &&
-    Number(forecast.total_outflows) === 0 &&
+    isZeroDecimal(forecast.opening_balance) &&
+    isZeroDecimal(forecast.ending_balance) &&
+    isZeroDecimal(forecast.total_inflows) &&
+    isZeroDecimal(forecast.total_outflows) &&
     forecast.warnings.length === 0
   );
 }
@@ -105,7 +106,7 @@ export function shouldShowFirstRunHub(input: FirstRunDecisionInput): boolean {
 
 /** Build tailored Day-1 next-step links for real companies, private individuals, or test companies. */
 export function firstRunActionsFor(company: Company): FirstRunAction[] {
-  if (company.is_test === true) {
+  if (isTestCompany(company)) {
     return [
       {
         href: '/faktura/',
@@ -185,7 +186,14 @@ export function firstRunActionsFor(company: Company): FirstRunAction[] {
 
 function renderSetupSummary(setup: CompanySetupStatus): void {
   const row = el('#first-run-setup');
-  if (setup.all_done || setup.total_count <= 0 || setup.remaining_count <= 0) {
+  if (
+    setup.all_done ||
+    !Number.isFinite(setup.total_count) ||
+    !Number.isFinite(setup.completed_count) ||
+    !Number.isFinite(setup.remaining_count) ||
+    setup.total_count <= 0 ||
+    setup.remaining_count <= 0
+  ) {
     show(row, false);
     return;
   }
@@ -266,11 +274,13 @@ export function createDashboardFirstRun(
       dismissed: isFirstRunDismissed(params.company.id),
     });
     if (!showHub) {
+      setupTicket += 1;
+      show(el('#first-run-setup'), false);
       applyVisibility(false);
       return false;
     }
 
-    const isTest = params.company.is_test === true;
+    const isTest = isTestCompany(params.company);
     const isPrivate = params.company.is_private === true || params.company.orgnr === null;
     el('#first-run-title').textContent = isTest
       ? t('Kom i gang med testforetaket', 'Get started with the test company')

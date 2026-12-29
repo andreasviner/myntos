@@ -36,8 +36,14 @@ All paths are on `https://api.myntos.no`.
 - Send `Myntos-Note: <one sentence for the person>` on every write,
   percent-encoded UTF-8, such as «Ny kunde: Bygg AS, orgnr 912 345 678». The
   person reads it if the request waits for them.
-- The person's own role must allow writing («Medlem», «Administrator» or
-  «Eier»).
+- The person's own role must allow writing the party type:
+  - Customers (`party_type: "kunde"`) accept `customers:write` («Tilbud og
+    ordre», «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+    «Eier»).
+  - Suppliers (`party_type: "leverandor"`) require `ledger:write` («Medlem»,
+    «Regnskapsfører», «Administrator» or «Eier»).
+  - «Leser» and «Revisor» can only read (including `parter/registerkontroll`,
+    which needs `ledger:read`).
 
 ## Steps
 
@@ -170,7 +176,7 @@ All paths are on `https://api.myntos.no`.
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
 | 403 `missing_scope` | The key may not write | Tell the person they can add it in Myntos under «Kunder og leverandører» |
-| 403 `permission_denied` | The person's role is «Leser» | Tell the person; someone with a higher role must do it |
+| 403 `permission_denied` | The person's role lacks `customers:write` (for customers) or `ledger:write` (for suppliers) | Tell the person; customers accept «Tilbud og ordre» or higher, suppliers require «Medlem», «Regnskapsfører», «Administrator» or «Eier» |
 | 404 `party_not_found` | Not one of this company's parties | List again and use the `id` |
 | 409 `duplicate_party` | That `party_id` is taken for this type | Leave `party_id` out and let Myntos number it |
 | 422 `invalid_orgnr` | Not nine digits, or the check digit is wrong | Look it up in Enhetsregisteret or ask the person; leave it out if there is none |

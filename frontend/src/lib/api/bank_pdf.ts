@@ -42,6 +42,8 @@ export interface PdfTransactionOverride {
   direction: CsvPreviewLine['direction'];
   amount: string;
   currency?: string;
+  original_currency?: string | null;
+  original_amount?: string | null;
   counterparty_name?: string | null;
   remittance?: string | null;
   kid?: string | null;

@@ -37,6 +37,7 @@ from myntos.domain.ledger import period_locks
 from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["perioder"])
+_MAX_PG_INT32 = 2_147_483_647
 
 
 # --- Period lock schemas ------------------------------------------------------------
@@ -353,7 +354,7 @@ async def get_audit_log(
     til: date | None = None,
     type: Annotated[AuditCategory | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> AuditLogResponse:
     """Chronological event and audit log (hendelseslogg) for one company.
 
@@ -374,7 +375,8 @@ async def get_audit_log(
         fra=fra,
         til=til,
         category=type,
-        include_members=is_human,
+        include_members=is_human
+        and has_permission(context.membership.role, Permission.MEMBER_READ),
         include_invitations=is_human
         and has_permission(context.membership.role, Permission.MEMBER_MANAGE),
         limit=limit,
@@ -430,7 +432,8 @@ async def download_audit_log_csv(
         fra=fra,
         til=til,
         category=type,
-        include_members=is_human,
+        include_members=is_human
+        and has_permission(context.membership.role, Permission.MEMBER_READ),
         include_invitations=is_human
         and has_permission(context.membership.role, Permission.MEMBER_MANAGE),
         limit=None,

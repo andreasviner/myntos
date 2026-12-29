@@ -12,8 +12,8 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from myntos.domain.bank.payment_models import BankConsentStatus
-from myntos.domain.identity.access import Permission, has_permission
-from myntos.domain.identity.models import OrganizationRole, User
+from myntos.domain.identity.models import User
+from myntos.domain.notifications._psd2_eligibility import role_has_ledger_read
 from myntos.domain.notifications.errors import InvalidPushDeviceError
 from myntos.domain.notifications.models import (
     ALLOWED_DEADLINE_STAGES,
@@ -131,7 +131,7 @@ def serialize_supplier_due_hours(hours: Sequence[int]) -> str:
     """Validate and canonically serialize a user's selected due-date reminder hours."""
     selected: set[int] = set()
     for h in hours:
-        if h not in ALLOWED_SUPPLIER_DUE_HOURS:
+        if isinstance(h, bool) or h not in ALLOWED_SUPPLIER_DUE_HOURS:
             raise InvalidPushDeviceError(
                 "Ugyldig påminnelsestidspunkt. Tillatte verdier er 48, 24, 6 og 0 timer."
             )
@@ -195,9 +195,4 @@ def _category_enabled(prefs: NotificationPreference | None, category: Notificati
     return bool(getattr(prefs, category.value, True))
 
 
-def _role_has_ledger_read(role_str: str) -> bool:
-    try:
-        role = OrganizationRole(role_str)
-    except ValueError:
-        return False
-    return has_permission(role, Permission.LEDGER_READ)
+_role_has_ledger_read = role_has_ledger_read

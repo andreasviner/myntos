@@ -10,7 +10,7 @@
  */
 
 import { formatOreNumber } from './amount';
-import { isEnglish, t } from './i18n';
+import { currentLocale, isEnglish, t } from './i18n';
 import type {
   TravelClaim,
   TravelClaimStatus,
@@ -199,33 +199,45 @@ export function allowedOutlayTaxCodes(
   return OUTLAY_TAX_CODES;
 }
 
-/** Parse a canonical decimal string (e.g. "3.50" or "1234.56") into integer øre. */
+/** Parse a canonical decimal string (e.g. "3.50" or "1234.56") into safe integer øre. */
 export function decimalToOre(value: string): number {
-  const clean = value.trim().replace(',', '.');
-  if (!/^-?\d+(\.\d+)?$/.test(clean)) return 0;
-  const negative = clean.startsWith('-');
-  const unsigned = negative ? clean.slice(1) : clean;
-  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
-  const fracPadded = (fracPart + '000').slice(0, 3);
-  const twoDigits = Number(fracPadded.slice(0, 2));
-  const thirdDigit = Number(fracPadded[2] ?? '0');
-  const rounded = twoDigits + (thirdDigit >= 5 ? 1 : 0);
-  const ore = Number(wholePart) * 100 + rounded;
-  return negative ? -ore : ore;
+  const scaled = decimalToScaledBigInt(value, 2);
+  if (scaled === null) return 0;
+  const ore = Number(scaled);
+  if (!Number.isSafeInteger(ore)) return 0;
+  return ore === 0 ? 0 : ore;
 }
 
 /** Format integer øre back to a canonical 2-decimal string ("1234.50"). */
 export function oreToDecimal(ore: number): string {
-  return formatOreNumber(ore);
+  return Number.isSafeInteger(ore) ? formatOreNumber(ore) : '0.00';
 }
 
-/** Round half-up for positive integer division (numerator / denominator). */
-function roundHalfUp(numerator: number, denominator: number): number {
-  return Math.floor((numerator + Math.floor(denominator / 2)) / denominator);
+/** Exact half-up division for non-negative integer ratios using BigInt, null on unsafe overflow. */
+function roundHalfUpSafe(numerator: bigint, denominator: bigint): number | null {
+  const rounded = (numerator + denominator / 2n) / denominator;
+  const num = Number(rounded);
+  return Number.isSafeInteger(num) ? num : null;
+}
+
+/** Parse a canonical decimal string to scaled BigInt integer units (`10^scale`), rounding half-up. */
+function decimalToScaledBigInt(value: string, scale: number): bigint | null {
+  const clean = value.trim().replace(',', '.');
+  if (!/^-?\d+(\.\d+)?$/.test(clean)) return null;
+  const negative = clean.startsWith('-');
+  const unsigned = negative ? clean.slice(1) : clean;
+  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
+  const padded = fracPart.padEnd(scale + 1, '0');
+  const mainFrac = scale > 0 ? padded.slice(0, scale) : '';
+  const roundDigit = Number(padded[scale] ?? '0');
+  const factor = 10n ** BigInt(scale);
+  let scaled = BigInt(wholePart) * factor + (mainFrac ? BigInt(mainFrac) : 0n);
+  if (roundDigit >= 5) scaled += 1n;
+  return negative && scaled !== 0n ? -scaled : scaled;
 }
 
 /**
- * Preview mileage allowance (kilometergodtgjørelse) using exact integer arithmetic.
+ * Preview mileage allowance (kilometergodtgjørelse) using exact BigInt arithmetic.
  * Mirrors backend `domain/reise/rates.py::calculate_kjoring`.
  */
 export function estimateKjoring(
@@ -245,21 +257,22 @@ export function estimateKjoring(
     | 'km_off_road_supplement'
   > = DEFAULT_RATES_2026,
 ): SplitEstimate {
-  const kmScaled = decimalToOre(input.km); // km * 100
-  if (kmScaled <= 0) {
+  const kmScaled = decimalToScaledBigInt(input.km, 2); // km * 100
+  if (kmScaled === null || kmScaled <= 0n) {
     return zeroSplit();
   }
-  const baseTaxFreeOre = decimalToOre(rates.km_tax_free);
+  const baseTaxFreeOre = BigInt(decimalToOre(rates.km_tax_free));
   const baseAppliedOre =
-    input.scheme === 'statens_sats' ? decimalToOre(rates.km_statens) : baseTaxFreeOre;
-  const passengers = Math.max(0, Math.floor(input.passengers ?? 0));
+    input.scheme === 'statens_sats' ? BigInt(decimalToOre(rates.km_statens)) : baseTaxFreeOre;
+  const passengers = BigInt(Math.max(0, Math.floor(input.passengers ?? 0)));
   const supplementOre =
-    passengers * decimalToOre(rates.km_passenger_supplement) +
-    (input.trailer ? decimalToOre(rates.km_trailer_supplement) : 0) +
-    (input.offRoad ? decimalToOre(rates.km_off_road_supplement) : 0);
+    passengers * BigInt(decimalToOre(rates.km_passenger_supplement)) +
+    (input.trailer ? BigInt(decimalToOre(rates.km_trailer_supplement)) : 0n) +
+    (input.offRoad ? BigInt(decimalToOre(rates.km_off_road_supplement)) : 0n);
 
-  const grossOre = roundHalfUp(kmScaled * (baseAppliedOre + supplementOre), 100);
-  const taxFreeOre = roundHalfUp(kmScaled * (baseTaxFreeOre + supplementOre), 100);
+  const grossOre = roundHalfUpSafe(kmScaled * (baseAppliedOre + supplementOre), 100n);
+  const taxFreeOre = roundHalfUpSafe(kmScaled * (baseTaxFreeOre + supplementOre), 100n);
+  if (grossOre === null || taxFreeOre === null) return zeroSplit();
   const taxableOre = Math.max(0, grossOre - taxFreeOre);
   return toSplit(grossOre, taxFreeOre, taxableOre);
 }
@@ -289,16 +302,19 @@ export function estimateDiett(
   const bPct = input.breakfastCovered ? decimalToOre(rates.meal_deduction_breakfast) : 0; // 20 = 20%
   const lPct = input.lunchCovered ? decimalToOre(rates.meal_deduction_lunch) : 0; // 30 = 30%
   const dPct = input.dinnerCovered ? decimalToOre(rates.meal_deduction_dinner) : 0; // 50 = 50%
-  const remainingPct = Math.max(0, 100 - bPct - lPct - dPct);
+  const remainingPct = BigInt(Math.max(0, 100 - bPct - lPct - dPct));
 
-  const baseTaxFreeOre = decimalToOre(row.tax_free);
+  const baseTaxFreeOre = BigInt(decimalToOre(row.tax_free));
   const baseAppliedOre =
-    input.scheme === 'statens_sats' ? decimalToOre(row.statens) : baseTaxFreeOre;
+    input.scheme === 'statens_sats' ? BigInt(decimalToOre(row.statens)) : baseTaxFreeOre;
 
-  const perDayGross = roundHalfUp(baseAppliedOre * remainingPct, 100);
-  const perDayTaxFree = roundHalfUp(baseTaxFreeOre * remainingPct, 100);
+  const perDayGross = roundHalfUpSafe(baseAppliedOre * remainingPct, 100n);
+  const perDayTaxFree = roundHalfUpSafe(baseTaxFreeOre * remainingPct, 100n);
+  if (perDayGross === null || perDayTaxFree === null) return zeroSplit();
   const grossOre = perDayGross * qty;
-  const taxFreeOre = Math.min(grossOre, perDayTaxFree * qty);
+  const taxFreeRaw = perDayTaxFree * qty;
+  if (!Number.isSafeInteger(grossOre) || !Number.isSafeInteger(taxFreeRaw)) return zeroSplit();
+  const taxFreeOre = Math.min(grossOre, taxFreeRaw);
   const taxableOre = Math.max(0, grossOre - taxFreeOre);
   return toSplit(grossOre, taxFreeOre, taxableOre);
 }
@@ -313,6 +329,7 @@ export function estimateNattillegg(
 ): SplitEstimate {
   const qty = Math.max(1, Math.floor(quantity));
   const grossOre = decimalToOre(rates.nattillegg_ulegitimert) * qty;
+  if (!Number.isSafeInteger(grossOre)) return zeroSplit();
   return toSplit(grossOre, grossOre, 0);
 }
 
@@ -322,16 +339,47 @@ export function estimateUtlegg(grossAmount: string): SplitEstimate {
   return toSplit(grossOre, grossOre, 0);
 }
 
-export function sumSplits(splits: SplitEstimate[]): SplitEstimate {
-  let grossOre = 0;
-  let taxFreeOre = 0;
-  let taxableOre = 0;
-  for (const s of splits) {
-    grossOre += s.grossOre;
-    taxFreeOre += s.taxFreeOre;
-    taxableOre += s.taxableOre;
+/**
+ * Convert a foreign-currency outlay amount (`2 dp`) at `exchangeRate` (`<= 6 dp`)
+ * into exact integer NOK øre using BigInt arithmetic (zero IEEE-754 float drift).
+ */
+export function estimateForeignOutlayNok(
+  foreignAmount: string,
+  exchangeRate: string,
+): SplitEstimate {
+  const amtOre = decimalToScaledBigInt(foreignAmount, 2);
+  const rateMicro = decimalToScaledBigInt(exchangeRate, 6);
+  if (amtOre === null || rateMicro === null || amtOre <= 0n || rateMicro <= 0n) {
+    return zeroSplit();
   }
-  return toSplit(grossOre, taxFreeOre, taxableOre);
+  const grossOre = roundHalfUpSafe(amtOre * rateMicro, 1_000_000n);
+  if (grossOre === null) return zeroSplit();
+  return toSplit(grossOre, grossOre, 0);
+}
+
+export function sumSplits(splits: SplitEstimate[]): SplitEstimate {
+  let grossOre = 0n;
+  let taxFreeOre = 0n;
+  let taxableOre = 0n;
+  for (const s of splits) {
+    if (
+      !Number.isSafeInteger(s.grossOre) ||
+      !Number.isSafeInteger(s.taxFreeOre) ||
+      !Number.isSafeInteger(s.taxableOre)
+    ) {
+      return zeroSplit();
+    }
+    grossOre += BigInt(s.grossOre);
+    taxFreeOre += BigInt(s.taxFreeOre);
+    taxableOre += BigInt(s.taxableOre);
+  }
+  const g = Number(grossOre);
+  const tf = Number(taxFreeOre);
+  const tx = Number(taxableOre);
+  if (!Number.isSafeInteger(g) || !Number.isSafeInteger(tf) || !Number.isSafeInteger(tx)) {
+    return zeroSplit();
+  }
+  return toSplit(g, tf, tx);
 }
 
 function zeroSplit(): SplitEstimate {
@@ -512,9 +560,10 @@ export function formatKm(km: string | null): string {
   if (!km) return '0 km';
   const value = Number(km);
   if (!Number.isFinite(value)) return `${km} km`;
-  const formatted = new Intl.NumberFormat('nb-NO', {
-    minimumFractionDigits: Number.isInteger(value) ? 0 : 1,
+  const normalized = value === 0 ? 0 : value;
+  const formatted = new Intl.NumberFormat(currentLocale(), {
+    minimumFractionDigits: Number.isInteger(normalized) ? 0 : 1,
     maximumFractionDigits: 2,
-  }).format(value);
+  }).format(normalized);
   return `${formatted} km`;
 }

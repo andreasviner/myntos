@@ -42,7 +42,7 @@ from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import Scope
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mailer, build_mailer
 from myntos.domain.server_errors import service
@@ -62,6 +62,8 @@ STORE_EVERY_SECONDS = 10.0
 # Deterministic poison-pill errors drop after 3 attempts; transient DB outages
 # (connection drops, Neon wakes, operational/timeout errors) use a separate
 # higher ceiling so a multi-minute DB hiccup never discards `/drift/` errors.
+# Cap retry-tracking maps so prolonged poison-pill churn never leaks memory.
+MAX_RETRY_MAP_SIZE = 1000
 MAX_POISON_PILL_ATTEMPTS = 3
 MAX_TRANSIENT_DB_ATTEMPTS = 180
 _TRANSIENT_DB_ERRORS: tuple[type[BaseException], ...] = (
@@ -179,6 +181,33 @@ def current_route_template() -> str | None:
     return None
 
 
+def _pg_safe(value: str) -> str:
+    """Strip PostgreSQL-fatal NUL bytes and lone UTF-16 surrogates from stored code strings."""
+    cleaned = value.replace("\x00", "")
+    try:
+        cleaned.encode("utf-8")
+        return cleaned
+    except UnicodeEncodeError:
+        return cleaned.encode("utf-8", errors="replace").decode("utf-8")
+
+
+def _sanitize_frames(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sanitized: list[dict[str, Any]] = []
+    for frame in frames[:MAX_FRAMES]:
+        raw_line = frame.get("line")
+        line = raw_line if isinstance(raw_line, int) and not isinstance(raw_line, bool) else 0
+        raw_code = frame.get("code")
+        sanitized.append(
+            {
+                "file": _pg_safe(str(frame.get("file") or "")),
+                "line": line,
+                "function": _pg_safe(str(frame.get("function") or "<unknown>")),
+                "code": _pg_safe(raw_code) if isinstance(raw_code, str) else None,
+            }
+        )
+    return sanitized
+
+
 @dataclass
 class Occurrence:
     """What may be kept of one or more ERROR records that are the same failure."""
@@ -197,9 +226,12 @@ class Occurrence:
     def absorb(self, later: Occurrence) -> None:
         """Count ``later`` into this one, keeping its frames: they are of the code running now."""
         self.count += later.count
-        self.first_seen_at = min(self.first_seen_at, later.first_seen_at)
-        if later.last_seen_at >= self.last_seen_at:
-            self.last_seen_at = later.last_seen_at
+        self_first = as_utc(self.first_seen_at)
+        later_first = as_utc(later.first_seen_at)
+        self.first_seen_at = min(self_first, later_first)
+        later_last = as_utc(later.last_seen_at)
+        if later_last >= as_utc(self.last_seen_at):
+            self.last_seen_at = later_last
             self.frames = later.frames
 
 
@@ -217,12 +249,13 @@ def _qualified(kind: type[BaseException]) -> str:
     name = kind.__qualname__
     module = kind.__module__
     qualified = name if module in {"builtins", "__main__"} else f"{module}.{name}"
-    return qualified[:EXCEPTION_LENGTH]
+    return _pg_safe(qualified)[:EXCEPTION_LENGTH]
 
 
 def _causes(error: BaseException) -> list[str]:
     """The types the error was raised from, outermost first. Types only: never their words."""
     found: list[str] = []
+    seen: set[int] = {id(error)}
     current: BaseException | None = error
     while current is not None and len(found) < MAX_CAUSES:
         if isinstance(current, BaseExceptionGroup) and current.exceptions:
@@ -233,8 +266,10 @@ def _causes(error: BaseException) -> list[str]:
             nxt = current.__context__
         else:
             nxt = None
-        if nxt is not None:
-            found.append(_qualified(type(nxt)))
+        if nxt is None or id(nxt) in seen:
+            break
+        seen.add(id(nxt))
+        found.append(_qualified(type(nxt)))
         current = nxt
     return found
 
@@ -250,19 +285,24 @@ def _frames(error: BaseException | None, record: logging.LogRecord) -> list[dict
         summary = traceback.extract_tb(error.__traceback__)[-MAX_FRAMES:]
         return [
             {
-                "file": _short_path(frame.filename),
-                "line": frame.lineno,
-                "function": frame.name,
-                "code": (frame.line or "").strip() or None,
+                "file": _pg_safe(_short_path(frame.filename)),
+                "line": frame.lineno if isinstance(frame.lineno, int) else 0,
+                "function": _pg_safe(frame.name or "<unknown>"),
+                "code": _pg_safe(frame.line.strip()) if frame.line and frame.line.strip() else None,
             }
             for frame in summary
         ]
-    code = linecache.getline(record.pathname, record.lineno).strip() or None
+    pathname = record.pathname if isinstance(record.pathname, str) else ""
+    lineno = record.lineno if isinstance(record.lineno, int) else 0
+    raw_code = linecache.getline(pathname, lineno).strip() if pathname else ""
+    code = _pg_safe(raw_code) if raw_code else None
     return [
         {
-            "file": _short_path(record.pathname),
-            "line": record.lineno,
-            "function": record.funcName,
+            "file": _pg_safe(_short_path(pathname)) if pathname else "<unknown>",
+            "line": lineno,
+            "function": _pg_safe(record.funcName)
+            if isinstance(record.funcName, str)
+            else "<unknown>",
             "code": code,
         }
     ]
@@ -297,18 +337,24 @@ def boil_down(record: logging.LogRecord) -> Occurrence:
     ``logger.error(some_object)``, and the object's text is data, so only its
     type is kept.
     """
-    error = record.exc_info[1] if record.exc_info else None
-    template = (record.msg if isinstance(record.msg, str) else f"<{type(record.msg).__name__}>")[
-        :TEMPLATE_LENGTH
-    ]
+    exc_info = record.exc_info
+    error = (
+        exc_info[1]
+        if isinstance(exc_info, tuple)
+        and len(exc_info) >= 2
+        and isinstance(exc_info[1], BaseException)
+        else None
+    )
+    raw_template = record.msg if isinstance(record.msg, str) else f"<{type(record.msg).__name__}>"
+    template = _pg_safe(raw_template)[:TEMPLATE_LENGTH]
     route = getattr(record, ROUTE_ATTRIBUTE, None)
     if not isinstance(route, str) or not route:
         route = current_route_template()
-    route = route[:ROUTE_LENGTH] if isinstance(route, str) else None
+    route = _pg_safe(route)[:ROUTE_LENGTH] if isinstance(route, str) else None
     exception = _qualified(type(error)) if error is not None else None
     causes = _causes(error) if error is not None else []
     frames = _frames(error, record)
-    name = record.name[:LOGGER_LENGTH]
+    name = _pg_safe(record.name)[:LOGGER_LENGTH]
     when = datetime.fromtimestamp(record.created, UTC)
     return Occurrence(
         fingerprint=_fingerprint(name, template, route, exception, causes, frames),
@@ -407,6 +453,8 @@ class ErrorRecorder(logging.Handler):
                     dropped += 1
                     continue
                 counter[seen.fingerprint] = attempts
+                while len(counter) > MAX_RETRY_MAP_SIZE:
+                    counter.pop(next(iter(counter)), None)
                 self._add(replace(seen))
         return dropped
 
@@ -442,18 +490,19 @@ def record_client_error(
     and exception messages by the ingestion route.
     """
     when = utc_now()
-    name = logger_name[:LOGGER_LENGTH]
-    safe_template = template[:TEMPLATE_LENGTH]
-    safe_route = route[:ROUTE_LENGTH]
-    safe_exception = exception[:EXCEPTION_LENGTH]
+    name = _pg_safe(logger_name)[:LOGGER_LENGTH]
+    safe_template = _pg_safe(template)[:TEMPLATE_LENGTH]
+    safe_route = _pg_safe(route)[:ROUTE_LENGTH]
+    safe_exception = _pg_safe(exception)[:EXCEPTION_LENGTH]
+    safe_frames = _sanitize_frames(frames)
     seen = Occurrence(
-        fingerprint=_fingerprint(name, safe_template, safe_route, safe_exception, [], frames),
+        fingerprint=_fingerprint(name, safe_template, safe_route, safe_exception, [], safe_frames),
         logger=name,
         template=safe_template,
         route=safe_route,
         exception=safe_exception,
         causes=[],
-        frames=frames[:MAX_FRAMES],
+        frames=safe_frames,
         first_seen_at=when,
         last_seen_at=when,
     )
@@ -475,21 +524,34 @@ async def store_pending(
     taken = RECORDER.take()
     if not taken:
         return 0
+    committed = False
     try:
-        async with sessions() as db:
-            news = [
-                Failure(
-                    number=row.id,
-                    logger=row.logger,
-                    template=row.template,
-                    route=row.route,
-                    exception=row.exception,
+        with suppress_recording():
+            async with sessions() as db:
+                news = [
+                    Failure(
+                        number=row.id,
+                        logger=row.logger,
+                        template=row.template,
+                        route=row.route,
+                        exception=row.exception,
+                    )
+                    for row in await service.store(db, taken)
+                ]
+                has_backend_news = any(
+                    not item.logger.startswith(CLIENT_LOGGER_PREFIX) for item in news
                 )
-                for row in await service.store(db, taken)
-            ]
-            open_now = await service.open_count(db) if news else 0
-            await db.commit()
+                open_now = await service.open_count(db) if has_backend_news else 0
+                await db.commit()
+                committed = True
         RECORDER.mark_stored([item.fingerprint for item in taken])
+    except asyncio.CancelledError:
+        # Preserve taken occurrences when store_regularly is cancelled mid-flush
+        # during shutdown so the final shutdown flush persists them cleanly.
+        if not committed:
+            for item in taken:
+                RECORDER.record(replace(item))
+        raise
     except Exception as error:
         logger.warning(
             "Could not store %d recorded failures: %s",
@@ -517,26 +579,34 @@ async def store_pending(
             open_now = 0
             poison_items: list[Occurrence] = []
             transient_items: list[Occurrence] = []
-            for item in taken:
+            for idx, item in enumerate(taken):
+                item_committed = False
                 try:
-                    async with sessions() as db:
-                        rows = await service.store(db, [item])
-                        item_news = [
-                            Failure(
-                                number=row.id,
-                                logger=row.logger,
-                                template=row.template,
-                                route=row.route,
-                                exception=row.exception,
-                            )
-                            for row in rows
-                        ]
-                        if item_news:
-                            open_now = await service.open_count(db)
-                            news.extend(item_news)
-                        await db.commit()
+                    with suppress_recording():
+                        async with sessions() as db:
+                            rows = await service.store(db, [item])
+                            item_news = [
+                                Failure(
+                                    number=row.id,
+                                    logger=row.logger,
+                                    template=row.template,
+                                    route=row.route,
+                                    exception=row.exception,
+                                )
+                                for row in rows
+                            ]
+                            if item_news:
+                                open_now = await service.open_count(db)
+                                news.extend(item_news)
+                            await db.commit()
+                            item_committed = True
                     RECORDER.mark_stored([item.fingerprint])
                     stored_count += 1
+                except asyncio.CancelledError:
+                    remaining = taken[idx + (1 if item_committed else 0) :]
+                    for pending_item in (*transient_items, *poison_items, *remaining):
+                        RECORDER.record(replace(pending_item))
+                    raise
                 except Exception as item_error:
                     if _is_transient_db_error(item_error):
                         transient_items.append(item)

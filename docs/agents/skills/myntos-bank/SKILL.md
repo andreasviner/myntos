@@ -408,6 +408,10 @@ receipt or PDF), book the voucher, archive the receipt, mark the Innboks item
      (`x-myntos-key-mottak-mail`) so agent keys without human-approved Innboks
      mail access hold for approval on `/godkjenning/`.
 
+   Both routes use the bank line's exact `booking_date`, `amount`, and
+   `direction`, and return the reconciled `LineResponse` with
+   `match_kind: "opprettet"`.
+
 ### Ask built-in KI to triage unexplained bank lines (preview only)
 
 When a company has built-in KI enabled (`ki_enabled`) and you want a structured
@@ -423,9 +427,6 @@ the person:
   `suggested_ehf_id` / `suggested_mail_id`, `confidence`, and `explanation`.
   When the company has PSD2 statements and `psd2_read_allowed` is off, the
   request holds on `/godkjenning/`.
-
-Both routes use the bank line's exact `booking_date`, `amount`, and `direction`,
-and return the reconciled `LineResponse` with `match_kind: "opprettet"`.
 
 ### Register a line as a customer's payment of an invoice
 

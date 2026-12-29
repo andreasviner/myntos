@@ -19,9 +19,9 @@ from myntos.core.doc_mail import (
 from myntos.domain.faktura.logo import EmailLogoImage, EmailLogoLayout
 from myntos.domain.faktura.models import PdfStyle
 from myntos.domain.faktura.portal_email import (
-    EMAIL_LOGO_CONTENT_ID,
     build_sample_email_preview,
     compose_email_bodies,
+    email_logo_content_id,
     email_logo_data_url,
 )
 from tests.conftest import join_company, register, verify_latest_email, write
@@ -80,7 +80,7 @@ def _inline_images_of(msg: EmailMessage) -> list[tuple[str | None, str, bytes]]:
 
 def test_compose_email_bodies_supports_all_styles_and_logo_layouts() -> None:
     """Every style + logo placement renders valid HTML and respects Kontrast framing and `none`."""
-    fake_src = f"cid:{EMAIL_LOGO_CONTENT_ID}"
+    fake_src = f"cid:{email_logo_content_id()}"
     for style in PdfStyle:
         for layout in EmailLogoLayout:
             _text, html = compose_email_bodies(
@@ -171,7 +171,8 @@ def test_build_document_mime_message_embeds_cid_inline_image_with_pdf() -> None:
         subject="Faktura 2026-0001 fra Nordlys AS",
         text_body="Hei, her er fakturaen.",
         html_body=(
-            f'<html><body><img src="cid:{EMAIL_LOGO_CONTENT_ID}" alt="Nordlys AS" /></body></html>'
+            f'<html><body><img src="cid:{email_logo_content_id()}" '
+            'alt="Nordlys AS" /></body></html>'
         ),
         attachments=(
             DocumentAttachment(
@@ -182,7 +183,7 @@ def test_build_document_mime_message_embeds_cid_inline_image_with_pdf() -> None:
         ),
         inline_images=(
             InlineImage(
-                content_id=EMAIL_LOGO_CONTENT_ID,
+                content_id=email_logo_content_id(),
                 filename="firmalogo.jpg",
                 data=logo_bytes,
                 content_type="image/jpeg",
@@ -193,7 +194,7 @@ def test_build_document_mime_message_embeds_cid_inline_image_with_pdf() -> None:
     inline_imgs = _inline_images_of(msg)
     assert len(inline_imgs) == 1
     cid, content_type, raw = inline_imgs[0]
-    assert cid == f"<{EMAIL_LOGO_CONTENT_ID}>"
+    assert cid == f"<{email_logo_content_id()}>"
     assert content_type == "image/jpeg"
     assert raw == logo_bytes
 
@@ -419,13 +420,13 @@ def test_outbound_document_email_embeds_cid_logo_and_honours_email_style(
     assert sent1.status_code == 201, sent1.text
     assert len(captured) == 1
     html1 = _html_body_of(captured[0])
-    assert f'src="cid:{EMAIL_LOGO_CONTENT_ID}"' in html1
+    assert f'src="cid:{email_logo_content_id()}"' in html1
     assert 'align="right" valign="top"' in html1
     assert "#1b2e4b" in html1  # Kontrast dark navy header
     assert "background:#ffffff;" in html1  # White badge around logo on dark header
     inline1 = _inline_images_of(captured[0])
     assert len(inline1) == 1
-    assert inline1[0][0] == f"<{EMAIL_LOGO_CONTENT_ID}>"
+    assert inline1[0][0] == f"<{email_logo_content_id()}>"
     assert inline1[0][1] == "image/jpeg"
     assert len(list(captured[0].iter_attachments())) == 1  # Invoice PDF only
 

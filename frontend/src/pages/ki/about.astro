@@ -675,6 +675,7 @@ const schema = [
 </BaseLayout>
 
 <script>
+  import { openHashedDetails } from '../../lib/dom';
   import { returnedReference } from '../../lib/kiplan';
 
   /* Eldre Mollie-returlenker til /ki/about/?betaling=... sendes videre til /planer/. */
@@ -684,18 +685,6 @@ const schema = [
   }
 
   /* Åpner et lukket <details>-element automatisk når et anker peker på det (f.eks. #analyse). */
-  function openHashedDetails(): void {
-    const hash = window.location.hash.slice(1);
-    if (!hash) return;
-    const target = document.getElementById(hash);
-    if (target instanceof HTMLDetailsElement) {
-      target.open = true;
-    } else {
-      const parent = target?.closest('details');
-      if (parent instanceof HTMLDetailsElement) parent.open = true;
-    }
-  }
-
   openHashedDetails();
   window.addEventListener('hashchange', openHashedDetails);
 

@@ -5,6 +5,7 @@
  * below the frontend file-size soft cap.
  */
 
+import { isZeroDecimal } from './amount';
 import {
   quotePdfUrl,
   type QuoteKind,
@@ -74,10 +75,10 @@ export interface RenderQuotesTableOptions {
   onToggleExpand: (quoteId: number) => void;
   onOpenPdfPreview: (quote: QuoteResponse) => void;
   onEdit: (quote: QuoteResponse) => void;
-  onStatusAction: (quote: QuoteResponse, action: QuoteStatusAction) => void;
+  onStatusAction: (quote: QuoteResponse, action: QuoteStatusAction, trigger: HTMLButtonElement) => void;
   onConvert: (quote: QuoteResponse, trigger: HTMLButtonElement) => void;
   onRequestDelete: (quoteId: number | null) => void;
-  onConfirmDelete: (quote: QuoteResponse) => void;
+  onConfirmDelete: (quote: QuoteResponse, trigger: HTMLButtonElement) => void;
 }
 
 export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
@@ -118,6 +119,7 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
 
     const numTd = document.createElement('td');
     numTd.className = 'quote-num';
+    numTd.setAttribute('data-no-translate', '');
     numTd.textContent = quote.quote_number;
 
     const kindTd = document.createElement('td');
@@ -128,12 +130,16 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
 
     const buyerTd = document.createElement('td');
     const buyerStrong = document.createElement('strong');
+    buyerStrong.setAttribute('data-no-translate', '');
     buyerStrong.textContent = quote.buyer_name;
     buyerTd.append(buyerStrong);
     if (quote.buyer_reference) {
       const refSpan = document.createElement('span');
       refSpan.className = 'quote-sub';
-      refSpan.textContent = `${t('Ref.:', 'Ref.:')} ${quote.buyer_reference}`;
+      const refVal = document.createElement('span');
+      refVal.setAttribute('data-no-translate', '');
+      refVal.textContent = quote.buyer_reference;
+      refSpan.append(`${t('Ref.:', 'Ref.:')} `, refVal);
       buyerTd.append(refSpan);
     }
 
@@ -180,6 +186,7 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'btn-link';
+    toggleBtn.setAttribute('aria-expanded', String(expandedQuoteId === quote.id));
     toggleBtn.textContent =
       expandedQuoteId === quote.id ? t('Skjul', 'Hide') : t('Handlinger', 'Actions');
     toggleBtn.addEventListener('click', () => onToggleExpand(quote.id));
@@ -220,7 +227,7 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
           ? t('1 linje', '1 line')
           : t(`${quote.lines.length} linjer`, `${quote.lines.length} lines`);
       metaDiv.append(langSpan, linesSpan);
-      if (quote.allowance_total !== '0.00') {
+      if (!isZeroDecimal(quote.allowance_total)) {
         const discSpan = document.createElement('span');
         discSpan.textContent = `${t('Dokumentrabatt:', 'Document discount:')} -${kroner(quote.allowance_total)}`;
         metaDiv.append(discSpan);
@@ -229,6 +236,7 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
 
       if (quote.intro_text) {
         const introP = document.createElement('p');
+        introP.setAttribute('data-no-translate', '');
         introP.textContent = quote.intro_text;
         detailTd.append(introP);
       }
@@ -258,7 +266,7 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
           btn.type = 'button';
           btn.className = 'btn btn-ghost btn-small';
           btn.textContent = statusButtonLabel(action);
-          btn.addEventListener('click', () => onStatusAction(quote, action));
+          btn.addEventListener('click', () => onStatusAction(quote, action, btn));
           btnRow.append(btn);
         }
 
@@ -268,7 +276,7 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
             confirmBtn.type = 'button';
             confirmBtn.className = 'btn btn-primary btn-small';
             confirmBtn.textContent = t('Bekreft sletting', 'Confirm delete');
-            confirmBtn.addEventListener('click', () => onConfirmDelete(quote));
+            confirmBtn.addEventListener('click', () => onConfirmDelete(quote, confirmBtn));
             const cancelBtn = document.createElement('button');
             cancelBtn.type = 'button';
             cancelBtn.className = 'btn btn-ghost btn-small';

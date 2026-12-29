@@ -21,7 +21,7 @@ account `2400` (Leverandørgjeld) never ends up with a stray negative balance.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Check whether the original invoice was booked as an unpaid bill under
   «Leverandørfakturaer» (`2400`) or directly against bank under «Bokfør»
   (`KONTANT`, `1920`).

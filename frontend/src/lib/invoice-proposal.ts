@@ -30,7 +30,7 @@
  */
 
 import type { DraftedLine, FakturaDraft, Party } from './api';
-import { parseNorwegianNumber } from './number_parse';
+import { parseNorwegianAmount } from './number_parse';
 
 /** The form's fields a proposal may fill, by their `name` in the form. */
 export type FillableField =
@@ -122,7 +122,11 @@ function isUntouched(form: FormState, name: FillableField): boolean {
 
 /** Whether the proposal says anything about who the buyer is. */
 function namesBuyer(proposal: FakturaDraft): boolean {
-  return proposal.party_id !== null || BUYER_FIELDS.some((name) => proposal[name] !== null);
+  return (
+    proposal.party_id !== null ||
+    proposal.buyer_register_suggestion != null ||
+    BUYER_FIELDS.some((name) => proposal[name] !== null)
+  );
 }
 
 /**
@@ -141,18 +145,33 @@ export function planFill(proposal: FakturaDraft, form: FormState, parties: Party
   if (buyerFree) {
     const party =
       proposal.party_id === null ? undefined : parties.find((p) => p.id === proposal.party_id);
+    const hasProposedBuyerFields = BUYER_FIELDS.some((name) => proposal[name] !== null);
     if (party !== undefined) {
       if (String(party.id) !== form.partyId) {
         plan.partyId = party.id;
       }
-    } else if (BUYER_FIELDS.some((name) => proposal[name] !== null)) {
+    } else if (hasProposedBuyerFields) {
       if (form.partyId !== '') plan.clearParty = true;
+      const proposedOrgnrDigits = digitsOnly(proposal.buyer_orgnr);
+      const sameOrgnr =
+        proposedOrgnrDigits.length === 9 &&
+        proposedOrgnrDigits === digitsOnly(form.values.buyer_orgnr);
       for (const name of BUYER_FIELDS) {
         const value = proposal[name];
-        if (value !== null && value !== form.values[name]) plan.fields[name] = value;
+        if (value !== null) {
+          if (value !== form.values[name]) plan.fields[name] = value;
+        } else if (
+          !sameOrgnr &&
+          form.values[name].trim() !== '' &&
+          form.values[name] === form.untouched[name]
+        ) {
+          // Clear untouched buyer fields left over from an earlier KI proposal
+          // so re-running KI for a different buyer never mixes their details.
+          plan.fields[name] = '';
+        }
       }
     }
-    if (plan.partyId !== null || Object.keys(plan.fields).length > 0) {
+    if (party !== undefined || hasProposedBuyerFields) {
       plan.business = proposal.buyer_is_business;
     }
   } else {
@@ -201,9 +220,11 @@ export function shouldAutoAcceptRegisterBuyerSuggestion(
  */
 export function shouldAskRegisterBuyerSuggestion(proposal: FakturaDraft, plan: FillPlan): boolean {
   if (proposal.buyer_register_suggestion == null) return false;
+  if (proposal.party_id !== null) return false;
+  if (proposal.buyer_orgnr !== null && proposal.buyer_orgnr.trim() !== '') return false;
   if (plan.buyerKept) return false;
   if (plan.partyId !== null) return false;
-  if (plan.fields.buyer_orgnr !== undefined) return false;
+  if (plan.fields.buyer_orgnr !== undefined && plan.fields.buyer_orgnr !== '') return false;
   return true;
 }
 
@@ -241,10 +262,11 @@ export function acceptRegisterBuyerSuggestion(
     };
   }
 
-  const hasTextAddress =
-    proposal.buyer_address_line !== null ||
-    proposal.buyer_postal_code !== null ||
-    proposal.buyer_city !== null;
+  const hasTextAddress = Boolean(
+    proposal.buyer_address_line?.trim() ||
+      proposal.buyer_postal_code?.trim() ||
+      proposal.buyer_city?.trim(),
+  );
 
   return {
     ...proposal,
@@ -265,33 +287,47 @@ export function dismissRegisterBuyerSuggestion(proposal: FakturaDraft): FakturaD
   return { ...proposal, buyer_register_suggestion: null };
 }
 
-function normaliseNumericKey(raw: string): string {
-  const num = parseNorwegianNumber(raw, { decimals: 6 });
-  if (num !== null) return String(num);
+function canonicalDecimalString(parsed: string): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(parsed);
+  if (match === null) return parsed;
+  const intPart = match[2]!.replace(/^0+(?=\d)/, '');
+  const fracPart = (match[3] ?? '').replace(/0+$/, '');
+  if (intPart === '0' && fracPart === '') return '0';
+  const sign = match[1] === '-' ? '-' : '';
+  return fracPart === '' ? `${sign}${intPart}` : `${sign}${intPart}.${fracPart}`;
+}
+
+function normaliseNumericKey(raw: string, allowThousandsDot: boolean): string {
+  const parsed = parseNorwegianAmount(raw, { decimals: 8, allowThousandsDot });
+  if (parsed !== null) return canonicalDecimalString(parsed);
   const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
   if (cleaned === '') return '0';
   return cleaned;
 }
 
 function isBlankLine(line: ExistingFormLine): boolean {
-  return (
-    line.description.trim() === '' &&
-    (parseNorwegianNumber(line.unit_price, { decimals: 4 }) ?? 0) === 0
-  );
+  if (line.description.trim() !== '') return false;
+  const trimmedPrice = line.unit_price.trim();
+  if (trimmedPrice === '') return true;
+  const parsed = parseNorwegianAmount(trimmedPrice, { decimals: 8, allowThousandsDot: false });
+  return parsed !== null && canonicalDecimalString(parsed) === '0';
 }
 
-function lineSignature(line: {
-  description: string;
-  quantity: string;
-  unit_code: string;
-  unit_price: string;
-  tax_code: string;
-}): string {
+function lineSignature(
+  line: {
+    description: string;
+    quantity: string;
+    unit_code: string;
+    unit_price: string;
+    tax_code: string;
+  },
+  allowThousandsDot: boolean,
+): string {
   return [
     line.description.trim().replace(/\s+/g, ' ').toLocaleLowerCase('nb'),
-    normaliseNumericKey(line.quantity),
+    normaliseNumericKey(line.quantity, allowThousandsDot),
     line.unit_code.trim().toUpperCase(),
-    normaliseNumericKey(line.unit_price),
+    normaliseNumericKey(line.unit_price, allowThousandsDot),
     line.tax_code.trim(),
   ].join('\u0000');
 }
@@ -328,13 +364,16 @@ export function planLineFill(
       removeIndices.push(index);
       return;
     }
-    const sig = lineSignature(row);
+    // User-entered form lines may use Norwegian thousands dots (e.g. "1.500").
+    const sig = lineSignature(row, true);
     keptCounts.set(sig, (keptCounts.get(sig) ?? 0) + 1);
   });
 
   const linesToAdd: DraftedLine[] = [];
   for (const line of proposedLines) {
-    const sig = lineSignature(line);
+    // Proposed lines from the API are canonical dot-decimal strings (e.g. "1.000", "1.500"),
+    // never Norwegian thousands grouping, so `allowThousandsDot` must stay false.
+    const sig = lineSignature(line, false);
     const alreadyKept = keptCounts.get(sig) ?? 0;
     if (alreadyKept > 0) {
       keptCounts.set(sig, alreadyKept - 1);

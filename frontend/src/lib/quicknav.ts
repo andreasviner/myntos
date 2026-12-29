@@ -6,6 +6,7 @@
  * and shared between BaseLayout's template and the client-side controller.
  */
 
+import { normaliseSearchText as normaliseQuery } from './format';
 import { isEnglish } from './i18n';
 
 export type NavSpecialtyRule =
@@ -100,8 +101,8 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enLabel: 'Company cards',
         group: 'Bank og betaling',
         enGroup: 'Bank and payments',
-        keywords: 'kredittkort eurocard pleo mynt kvittering 2490',
-        enKeywords: 'credit card corporate card receipts 2490',
+        keywords: 'kredittkort eurocard pleo mynt kvittering 2385',
+        enKeywords: 'credit card corporate card receipts 2385',
         specialty: 'always',
       },
       {
@@ -649,10 +650,6 @@ export const ALL_QUICK_NAV_ITEMS: readonly NavModuleItem[] = [
   ...APP_MODULE_GROUPS.flatMap((group) => group.items),
 ];
 
-function normaliseQuery(value: string): string {
-  return value.trim().toLowerCase().normalize('NFKC');
-}
-
 function scoreLabel(label: string, needle: string, tokens: readonly string[]): number {
   const labelWords = label.split(/[\s\-/(),]+/).filter(Boolean);
   if (label === needle) return 600;
@@ -719,7 +716,9 @@ export function filterQuickNav(
 /** Whether a top-level nav href represents the current pathname. */
 export function isActiveNavPath(pathname: string, href: string): boolean {
   const cleanPath = pathname === '' ? '/' : pathname.endsWith('/') ? pathname : `${pathname}/`;
-  const cleanHref = href.split('#')[0] ?? '/';
+  const rawHref = href.split('#')[0] ?? '/';
+  if (rawHref.includes('?')) return false;
+  const cleanHref = rawHref === '' ? '/' : rawHref.endsWith('/') ? rawHref : `${rawHref}/`;
   if (cleanHref === '/') return cleanPath === '/';
   return cleanPath === cleanHref || cleanPath.startsWith(cleanHref);
 }

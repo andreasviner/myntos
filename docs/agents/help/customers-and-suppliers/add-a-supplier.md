@@ -22,7 +22,7 @@ a supplier cannot be deleted, so check the list first.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -40,15 +40,20 @@ a supplier cannot be deleted, so check the list first.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang» and no form | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| «Du har lesetilgang» and no form | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for a role that may write |
 | «organisasjonsnummeret har feil kontrollsiffer» or «organisasjonsnummer må være ni siffer» | The number is mistyped | Check it in Enhetsregisteret, or leave it empty for a foreign supplier |
 
 ## Good to know
 
 - Recording a payment works without a supplier too; the page says «Føringen
   går fint uten.» A supplier makes the entry traceable.
-- Myntos keeps no bank account number for suppliers. Paying them happens in
-  the bank, not in Myntos.
+- «Kunder og leverandører» does not store a default bank account number per
+  supplier; instead, supplier account numbers or IBANs are entered per bill
+  under «Leverandørfakturaer» (or read automatically from incoming EHF/PDF
+  invoices in «Innboks»). From there, bills can be paid directly via BankID
+  Open Banking (PSD2, paid plans), exported as an ISO 20022 `pain.001` payment
+  file under «Betalinger» (free on all plans), or paid manually in online
+  banking.
 - A supplier cannot be chosen as the buyer on an invoice; register them as a
   customer as well if the company also sells to them.
 

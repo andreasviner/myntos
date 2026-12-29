@@ -1,11 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   WEBHOOK_EVENT_OPTIONS,
   deliveryErrorLabel,
   deliveryStatusPresentation,
+  localizedDeliveryError,
+  localizedDeliveryStatus,
+  localizedWebhookEventLabel,
+  localizedWebhookUrlValidation,
   validateWebhookUrlClient,
   webhookEventLabel,
 } from './webhooks';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('webhook event catalogue and labels', () => {
   it('exposes the twelve closed-set business events plus test event label', () => {
@@ -56,11 +64,29 @@ describe('validateWebhookUrlClient', () => {
     expect(validateWebhookUrlClient('https://hooks.example.no/myntos')).toBeNull();
   });
 
-  it('rejects HTTP, credentials, localhost, and single-label hosts', () => {
+  it('rejects HTTP, credentials, localhost, single-label, internal suffixes, and private IPv4 hosts', () => {
     expect(validateWebhookUrlClient('')).not.toBeNull();
     expect(validateWebhookUrlClient('http://hooks.example.no/myntos')).not.toBeNull();
     expect(validateWebhookUrlClient('https://user:pw@hooks.example.no/myntos')).not.toBeNull();
     expect(validateWebhookUrlClient('https://localhost/hook')).not.toBeNull();
     expect(validateWebhookUrlClient('https://metadata/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://app.internal/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://printer.local/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://127.0.0.1/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://10.0.0.5/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://192.168.1.1/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://172.16.0.1/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://169.254.169.254/latest/meta-data')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://100.64.0.1/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://0.0.0.0/hook')).not.toBeNull();
+    expect(validateWebhookUrlClient('https://8.8.8.8/hook')).toBeNull();
+  });
+
+  it('localizes webhook labels and validation messages in English mode', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(localizedWebhookEventLabel('faktura.utstedt')).toBe('Invoice issued');
+    expect(localizedDeliveryStatus('delivered')).toEqual({ label: 'Delivered', tone: 'ok' });
+    expect(localizedDeliveryError('ssrf_blocked', null)).toContain('security check');
+    expect(localizedWebhookUrlValidation('https://127.0.0.1/hook')).toContain('public domain');
   });
 });

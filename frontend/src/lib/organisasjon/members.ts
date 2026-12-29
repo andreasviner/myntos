@@ -3,10 +3,12 @@
  */
 
 import { ApiError, changeMemberRole, governmentLoginStartUrl, type Invitation, inviteMember, listInvitations, listMembers, type Member, removeMember, resendInvitation, revokeInvitation } from '../api';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { isoDate } from '../format';
 import { t } from '../i18n';
-import { isTestCompany } from '../session';
+import { canInCompany, isTestCompany } from '../session';
+import { clearActiveCompany } from '../tenant';
 import { ROLES, cell, roleLabel, type OrgContext } from './state';
 
 export function createMembers(ctx: OrgContext) {
@@ -32,13 +34,25 @@ export function createMembers(ctx: OrgContext) {
   // name apart. Warning about the collision was a plaster; not showing an
   // account at all is the fix. See docs/company-isolation.md.
 
+  let membersLoadSeq = 0;
+
+  function clearInviteLink(): void {
+    const link = document.querySelector<HTMLInputElement>('#invite-link');
+    const linkBox = document.querySelector<HTMLDivElement>('#invite-link-box');
+    if (link !== null) link.value = '';
+    if (linkBox !== null) show(linkBox, false);
+  }
+
   function renderMembers(members: Member[]): void {
     memberBody.replaceChildren();
     for (const member of members) {
       const row = document.createElement('tr');
 
       const who = document.createElement('td');
-      who.textContent = member.full_name;
+      const fullNameSpan = document.createElement('span');
+      fullNameSpan.dataset.noTranslate = 'true';
+      fullNameSpan.textContent = member.full_name;
+      who.append(fullNameSpan);
       if (member.is_self) {
         const you = document.createElement('span');
         you.className = 'org-deg';
@@ -50,6 +64,10 @@ export function createMembers(ctx: OrgContext) {
       if (ctx.mayManage()) {
         const select = document.createElement('select');
         select.className = 'role';
+        select.setAttribute(
+          'aria-label',
+          t(`Rolle for ${member.full_name}`, `Role for ${member.full_name}`),
+        );
         for (const [value, label] of ROLES) {
           const node = document.createElement('option');
           node.value = value;
@@ -58,14 +76,31 @@ export function createMembers(ctx: OrgContext) {
           select.append(node);
         }
         select.addEventListener('change', () => {
-          void changeMemberRole(ctx.bokene().id, member.user_id, select.value)
-            .then(() => refresh())
+          if (!ctx.mayManage() || ctx.state.selskap === null) {
+            select.value = member.role;
+            return;
+          }
+          const companyId = ctx.state.selskap.id;
+          select.disabled = true;
+          void changeMemberRole(companyId, member.user_id, select.value)
+            .then(() => {
+              if (ctx.state.selskap?.id !== companyId) return undefined;
+              return refreshAfterWrite(
+                refresh,
+                ctx.pageStatus,
+                t('Rollen er oppdatert.', 'Role updated.'),
+              );
+            })
             .catch((error: unknown) => {
+              if (ctx.state.selskap?.id !== companyId) return;
               // The server refused: the last owner, or granting owner as an
               // admin. Put the select back so it never shows a role that is
               // not the one in force.
               select.value = member.role;
               ctx.report(error, 'Rollen kunne ikke endres.');
+            })
+            .finally(() => {
+              select.disabled = false;
             });
         });
         role.append(select);
@@ -80,12 +115,14 @@ export function createMembers(ctx: OrgContext) {
         button.className = 'btn-link';
         button.textContent = member.is_self ? 'Gi fra deg tilgangen' : 'Fjern';
         button.addEventListener('click', () => {
-          void leave(member);
+          void leave(member, button);
         });
         actions.append(button);
       }
 
-      row.append(who, cell(member.email), role, governmentCell(member), actions);
+      const emailCell = cell(member.email);
+      emailCell.dataset.noTranslate = 'true';
+      row.append(who, emailCell, role, governmentCell(member), actions);
       memberBody.append(row);
     }
   }
@@ -116,6 +153,7 @@ export function createMembers(ctx: OrgContext) {
       if (member.government_name !== null && member.government_name !== member.full_name) {
         const name = document.createElement('span');
         name.className = 'org-tilgang-detalj';
+        name.dataset.noTranslate = 'true';
         name.textContent = member.government_name;
         td.append(name);
       }
@@ -142,7 +180,9 @@ export function createMembers(ctx: OrgContext) {
     return td;
   }
 
-  async function leave(member: Member): Promise<void> {
+  async function leave(member: Member, trigger: HTMLButtonElement): Promise<void> {
+    if (trigger.disabled || ctx.state.selskap === null) return;
+    if (!member.is_self && !ctx.mayManage()) return;
     const question = member.is_self
       ? t(
           'Gi fra deg tilgangen til dette regnskapet? Du kommer ikke inn i det igjen uten en ny invitasjon.',
@@ -153,15 +193,28 @@ export function createMembers(ctx: OrgContext) {
           `Remove ${member.full_name}'s access to this company?`,
         );
     if (!window.confirm(question)) return;
+    const companyId = ctx.state.selskap.id;
+    trigger.disabled = true;
     try {
-      await removeMember(ctx.bokene().id, member.user_id);
+      await removeMember(companyId, member.user_id);
       if (member.is_self) {
+        // Clear stored active company before leaving so the next page never
+        // pre-paints the company the caller just gave up access to.
+        clearActiveCompany();
         window.location.href = '/';
         return;
       }
-      await refresh();
+      if (ctx.state.selskap?.id !== companyId) return;
+      await refreshAfterWrite(
+        refresh,
+        ctx.pageStatus,
+        t(`${member.full_name} er fjernet fra selskapet.`, `${member.full_name} removed from the company.`),
+      );
     } catch (error: unknown) {
-      ctx.report(error, 'Medlemmet kunne ikke fjernes.');
+      trigger.disabled = false;
+      if (ctx.state.selskap?.id === companyId) {
+        ctx.report(error, 'Medlemmet kunne ikke fjernes.');
+      }
     }
   }
 
@@ -178,11 +231,13 @@ export function createMembers(ctx: OrgContext) {
       if (invitation.full_name !== null) {
         const name = document.createElement('span');
         name.className = 'org-roller-navn';
+        name.dataset.noTranslate = 'true';
         name.textContent = invitation.full_name;
         who.append(name);
       }
       const address = document.createElement('span');
       address.className = invitation.full_name === null ? '' : 'org-roller-orgnr';
+      address.dataset.noTranslate = 'true';
       address.textContent = invitation.email;
       who.append(address);
 
@@ -195,16 +250,25 @@ export function createMembers(ctx: OrgContext) {
       again.className = 'btn-link';
       again.textContent = 'Send på nytt';
       again.addEventListener('click', () => {
+        if (again.disabled || !ctx.mayManage() || ctx.state.selskap === null) return;
+        const companyId = ctx.state.selskap.id;
         again.disabled = true;
-        void resendInvitation(ctx.bokene().id, invitation.id)
-          .then(async (sent) => {
-            reportInvitationSend(sent, {
+        void resendInvitation(companyId, invitation.id)
+          .then((sent) => {
+            if (ctx.state.selskap?.id !== companyId) return undefined;
+            const msg = reportInvitationSend(sent, {
               ok: `Invitasjonen er sendt på nytt til ${sent.email}.`,
               failed: `Vi fikk ikke sendt e-posten til ${sent.email} på nytt.`,
             });
-            await refresh();
+            return refreshSafely(refresh, () =>
+              setStatus(inviteStatus, refreshFailedNotice(msg.text), msg.tone),
+            );
           })
-          .catch((error: unknown) => ctx.report(error, 'Invitasjonen kunne ikke sendes på nytt.'))
+          .catch((error: unknown) => {
+            if (ctx.state.selskap?.id === companyId) {
+              ctx.report(error, 'Invitasjonen kunne ikke sendes på nytt.');
+            }
+          })
           .finally(() => {
             again.disabled = false;
           });
@@ -214,16 +278,33 @@ export function createMembers(ctx: OrgContext) {
       withdraw.className = 'btn-link';
       withdraw.textContent = 'Trekk tilbake';
       withdraw.addEventListener('click', () => {
-        void revokeInvitation(ctx.bokene().id, invitation.id)
-          .then(() => refresh())
-          .catch((error: unknown) => ctx.report(error, 'Invitasjonen kunne ikke trekkes tilbake.'));
+        if (withdraw.disabled || !ctx.mayManage() || ctx.state.selskap === null) return;
+        const companyId = ctx.state.selskap.id;
+        withdraw.disabled = true;
+        void revokeInvitation(companyId, invitation.id)
+          .then(() => {
+            if (ctx.state.selskap?.id !== companyId) return undefined;
+            return refreshAfterWrite(
+              refresh,
+              ctx.pageStatus,
+              t(`Invitasjonen til ${invitation.email} er trukket tilbake.`, `Invitation to ${invitation.email} withdrawn.`),
+            );
+          })
+          .catch((error: unknown) => {
+            withdraw.disabled = false;
+            if (ctx.state.selskap?.id === companyId) {
+              ctx.report(error, 'Invitasjonen kunne ikke trekkes tilbake.');
+            }
+          });
       });
       actions.append(again, withdraw);
 
+      const inviterCell = cell(invitation.invited_by ?? 'Ukjent');
+      if (invitation.invited_by !== null) inviterCell.dataset.noTranslate = 'true';
       row.append(
         who,
         cell(roleLabel(invitation.role)),
-        cell(invitation.invited_by ?? 'Ukjent'),
+        inviterCell,
         cell(isoDate(invitation.expires_at.slice(0, 10))),
         actions,
       );
@@ -235,13 +316,34 @@ export function createMembers(ctx: OrgContext) {
   }
 
   async function refresh(): Promise<void> {
-    const isTest = isTestCompany(ctx.state.selskap);
-    renderMembers(await listMembers(ctx.bokene().id));
-    if (ctx.mayManage() && !isTest) renderInvitations(await listInvitations(ctx.bokene().id));
-    else show(el('#invitations-card'), false);
+    const company = ctx.state.selskap;
+    if (company === null || !canInCompany(company, 'member:read')) {
+      membersLoadSeq += 1;
+      memberBody.replaceChildren();
+      invitationBody.replaceChildren();
+      clearInviteLink();
+      show(el('#invitations-card'), false);
+      return;
+    }
+    const seq = ++membersLoadSeq;
+    const companyId = company.id;
+    const isTest = isTestCompany(company);
+    const members = await listMembers(companyId);
+    if (seq !== membersLoadSeq || ctx.state.selskap?.id !== companyId) return;
+    renderMembers(members);
+    if (ctx.mayManage() && !isTest) {
+      const invitations = await listInvitations(companyId);
+      if (seq !== membersLoadSeq || ctx.state.selskap?.id !== companyId) return;
+      renderInvitations(invitations);
+    } else {
+      invitationBody.replaceChildren();
+      clearInviteLink();
+      show(el('#invitations-card'), false);
+    }
     if (isTest) {
       show(el('#invite-vis'), false);
       show(el('#invite'), false);
+      clearInviteLink();
       setStatus(
         inviteStatus,
         t(
@@ -251,7 +353,9 @@ export function createMembers(ctx: OrgContext) {
         'ok',
       );
     }
-    if (ctx.state.selskap !== null) await ctx.actions.loadStoredRegister(ctx.state.selskap);
+    if (ctx.state.selskap?.id === companyId) {
+      await ctx.actions.loadStoredRegister(ctx.state.selskap);
+    }
   }
 
   /**
@@ -269,6 +373,7 @@ export function createMembers(ctx: OrgContext) {
    * cannot ride along on the next one.
    */
   function openInvite(fullName?: string): void {
+    if (!ctx.mayManage() || isTestCompany(ctx.state.selskap)) return;
     ctx.actions.setActiveOrgTab('tilgang', { updateHash: true });
     const form = el<HTMLFormElement>('#invite-form');
     const nameField = form.querySelector<HTMLInputElement>('[name="full_name"]');
@@ -276,7 +381,7 @@ export function createMembers(ctx: OrgContext) {
     const forWhom = el<HTMLParagraphElement>('#invite-for');
 
     setStatus(inviteStatus, '');
-    show(el('#invite-link-box'), false);
+    clearInviteLink();
     if (nameField !== null) nameField.value = fullName ?? '';
     if (fullName !== undefined) {
       forWhom.textContent = `Invitasjon til ${fullName}, fra styret i Enhetsregisteret.`;
@@ -302,7 +407,7 @@ export function createMembers(ctx: OrgContext) {
   function reportInvitationSend(
     invitation: Invitation,
     words: { ok: string; failed: string },
-  ): void {
+  ): { text: string; tone: 'ok' | 'error' } {
     const linkBox = el<HTMLDivElement>('#invite-link-box');
     const link = el<HTMLInputElement>('#invite-link');
     const sent = invitation.email_sent === true;
@@ -315,9 +420,13 @@ export function createMembers(ctx: OrgContext) {
       show(el('#invite'), true);
       show(linkBox, true);
     } else {
+      link.value = '';
       show(linkBox, false);
     }
-    setStatus(inviteStatus, sent ? words.ok : words.failed, sent ? 'ok' : 'error');
+    const text = sent ? words.ok : words.failed;
+    const tone: 'ok' | 'error' = sent ? 'ok' : 'error';
+    setStatus(inviteStatus, text, tone);
+    return { text, tone };
   }
 
   function wireInviteForm(): void {
@@ -328,10 +437,13 @@ export function createMembers(ctx: OrgContext) {
     const linkBox = el<HTMLDivElement>('#invite-link-box');
     const link = el<HTMLInputElement>('#invite-link');
 
+    link.setAttribute('aria-label', t('Invitasjonslenke', 'Invitation link'));
+    window.addEventListener('pagehide', clearInviteLink);
+
     open.addEventListener('click', () => openInvite());
     el<HTMLButtonElement>('#invite-avbryt').addEventListener('click', () => {
       form.reset();
-      show(linkBox, false);
+      clearInviteLink();
       show(el('#invite-for'), false);
       setStatus(inviteStatus, '');
       show(panel, false);
@@ -356,6 +468,10 @@ export function createMembers(ctx: OrgContext) {
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (submit.disabled || !ctx.mayManage() || isTestCompany(ctx.state.selskap) || ctx.state.selskap === null) {
+        return;
+      }
+      const companyId = ctx.state.selskap.id;
       const data = new FormData(form);
       const email = String(data.get('email') ?? '').trim();
       const fullName = String(data.get('full_name') ?? '').trim();
@@ -368,22 +484,27 @@ export function createMembers(ctx: OrgContext) {
       submit.disabled = true;
       setStatus(inviteStatus, '');
       void inviteMember(
-        ctx.bokene().id,
+        companyId,
         email,
         role,
         fullName === '' ? null : fullName,
         portal ? { portal } : undefined,
       )
-        .then(async (invitation) => {
-          reportInvitationSend(invitation, {
+        .then((invitation) => {
+          if (ctx.state.selskap?.id !== companyId) return undefined;
+          const msg = reportInvitationSend(invitation, {
             ok: `Invitasjonen er sendt til ${invitation.email}.`,
             failed: `Invitasjonen for ${invitation.email} er opprettet, men e-posten gikk ikke ut.`,
           });
           form.reset();
+          syncPortalVisibility();
           show(el('#invite-for'), false);
-          await refresh();
+          return refreshSafely(refresh, () =>
+            setStatus(inviteStatus, refreshFailedNotice(msg.text), msg.tone),
+          );
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             inviteStatus,
             error instanceof ApiError ? error.message : 'Invitasjonen ble ikke opprettet.',

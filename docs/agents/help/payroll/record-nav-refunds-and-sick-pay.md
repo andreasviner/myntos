@@ -18,7 +18,7 @@ When an employer continues paying full salary while an employee is on sick leave
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Have the NAV refund decision (vedtak / utbetalingsmelding) showing the employee, period, refund type, and gross amount.
 
 ## Steps

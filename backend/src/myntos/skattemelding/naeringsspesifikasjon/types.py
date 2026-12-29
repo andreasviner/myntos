@@ -197,7 +197,8 @@ _TAX = "skattekostnad"
 
 
 def _money(value: Decimal) -> Decimal:
-    return value.quantize(_CENT)
+    quantized = value.quantize(_CENT)
+    return ZERO if quantized == 0 else quantized
 
 
 # --- What goes in ------------------------------------------------------------------------

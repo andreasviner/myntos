@@ -25,7 +25,7 @@ registered again.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The payment's financial year must still be open.
 
 ## Steps

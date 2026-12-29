@@ -26,6 +26,8 @@ import type {
 import { dateLong } from './charts';
 import { formatCount, type ActivityFact } from './drift_facts';
 import type { FeedbackKind, FeedbackStatus } from './feedback';
+import { t } from './i18n';
+import { safeSessionStorage as session } from './storage';
 
 export const OPERATOR_KEY_PREFIX = 'myntos_op_';
 
@@ -33,16 +35,6 @@ export const OPERATOR_KEY_PREFIX = 'myntos_op_';
 // so it is kept for as long as the tab is open and no longer. Closing the tab,
 // or «Lås», is the whole of signing out.
 const STORAGE_KEY = 'myntos.operator-key';
-
-function session(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    // Blocked storage (a private window, a strict setting): the page still
-    // works, it asks for the key on every load.
-    return null;
-  }
-}
 
 export function storedKey(storage: Storage | null = session()): string | null {
   try {
@@ -260,9 +252,10 @@ export function isFrontendError(entry: Pick<ServerErrorEntry, 'logger'>): boolea
   return entry.logger.startsWith('myntos.frontend.');
 }
 
-/** Human label distinguishing server-side failures from browser-side failures. */
+/** Human label distinguishing server-side failures from browser/app failures. */
 export function errorSourceLabel(entry: Pick<ServerErrorEntry, 'logger'>): string {
   if (!isFrontendError(entry)) return 'Server';
+  if (entry.logger === 'myntos.frontend.mobile') return t('Mobilapp', 'Mobile app');
   return FRONTEND_APP_LABELS[entry.logger] ?? 'Nettleser';
 }
 
@@ -324,6 +317,7 @@ function utcMinute(epochMs: number): string {
  */
 export function journalCommand(entry: Pick<ServerErrorEntry, 'last_seen_at'>): string {
   const last = new Date(entry.last_seen_at).getTime();
+  if (Number.isNaN(last)) return 'journalctl -u myntos-backend';
   const since = utcMinute(last - 60_000);
   const until = utcMinute(last + 120_000);
   return `journalctl -u myntos-backend --since "${since} UTC" --until "${until} UTC"`;
@@ -331,7 +325,7 @@ export function journalCommand(entry: Pick<ServerErrorEntry, 'last_seen_at'>): s
 
 // --- Deployment statistics ----------------------------------------------------------
 
-export { formatCount, type ActivityFact };
+export { formatCount };
 
 export function sharePercent(part: number, total: number): number {
   if (total <= 0 || part <= 0) return 0;
@@ -515,10 +509,6 @@ export function openBankingRows(stats: OperatorOpenBankingStats): ActivityFact[]
 // --- KI analysis deployment metrics (WP8) -------------------------------------------
 
 export {
-  KI_KIND_LABELS,
-  KI_STATUS_LABELS,
-  KI_ERROR_CODE_LABELS,
-  type KiWindowRow,
   kiWindowKinds,
   kiWindowStatuses,
   kiWindowRows,
@@ -530,19 +520,15 @@ export {
 
 export {
   isValidKiTriageStatus,
-  KI_OUTCOME_LABELS,
-  KI_SURFACE_LABELS,
   KI_TRIAGE_HANDLED_ORDER,
   KI_TRIAGE_OPEN_ORDER,
   KI_TRIAGE_STATUS_LABELS,
-  KI_TRIAGE_STATUS_ORDER,
   kiOutcomeLabel,
   kiPaginationSummary,
   kiQuestionsSummary,
   kiSurfaceLabel,
   kiTriageStatusLabel,
   kiTriageStatusTone,
-  type KiTriageTone,
 } from './drift_ki_questions';
 
 // --- Companies over time chart ------------------------------------------------------

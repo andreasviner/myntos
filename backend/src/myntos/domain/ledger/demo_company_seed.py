@@ -22,7 +22,8 @@ from myntos.core.clock import oslo_today
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.models import Company, PartyType
+from myntos.domain.ledger.models import PRIVATE_ORG_FORM, Company, PartyType
+from myntos.domain.ledger.service._common import SEEDED_VAT_RATES_FIRST_YEAR
 from myntos.domain.produkter import service as produkter_service
 
 # Synthetic Mod-11 orgnrs reserved in ``test_company._RESERVED_SYNTHETIC_ORGNRS``
@@ -56,10 +57,19 @@ async def seed_test_company_sample_data(
 
     today = oslo_today()
     vat_registered = bool(company.vat_registered)
-    is_enk = (company.organisation_form or "").strip().upper() == "ENK"
-    sale_tax_code = "3" if vat_registered else "0"
-    sale_type_code = "salg_hoy_sats" if vat_registered else "salg_utenfor_loven"
-    expense_tax_code = None if vat_registered else "0"
+    # Positive seeded VAT rates start on 2022-01-01 (SEEDED_VAT_RATES_FIRST_YEAR),
+    # so sample data in an earlier historical year stays VAT-free (kode 0) rather
+    # than failing with TaxRateNotFoundError.
+    use_vat = vat_registered and financial_year >= SEEDED_VAT_RATES_FIRST_YEAR
+    form_upper = (company.organisation_form or "").strip().upper()
+    is_enk = form_upper == "ENK"
+    is_private = bool(company.is_private) or form_upper == PRIVATE_ORG_FORM
+    sale_tax_code = "3" if use_vat else "0"
+    sale_type_code = "salg_hoy_sats" if use_vat else "salg_utenfor_loven"
+    expense_tax_code = None if use_vat else "0"
+    # Anchor invoice drafts inside financial_year when seeding a future year so
+    # VAT rates (valid from date(financial_year, 1, 1)) resolve cleanly.
+    draft_today = max(today, date(financial_year, 1, 1))
 
     customer_1 = await party_service.create_party(
         db,
@@ -117,17 +127,23 @@ async def seed_test_company_sample_data(
     d4 = _sample_date(financial_year, 3, 5, today=today)
     d5 = _sample_date(financial_year, 3, 18, today=today)
 
+    if is_private:
+        equity_amount = Decimal("25000.00")
+        equity_description = "Privat innskudd (eksempel)"
+    elif is_enk:
+        equity_amount = Decimal("25000.00")
+        equity_description = "Privat innskudd i foretaket (eksempel)"
+    else:
+        equity_amount = Decimal("100000.00")
+        equity_description = "Innskudd aksjekapital (eksempel)"
+
     await ledger_service.record_cash_flow(
         db,
         company=company,
         type_code="egenkapitalinnskudd",
         occurred_on=d1,
-        gross_amount=Decimal("25000.00") if is_enk else Decimal("100000.00"),
-        description=(
-            "Privat innskudd i foretaket (eksempel)"
-            if is_enk
-            else "Innskudd aksjekapital (eksempel)"
-        ),
+        gross_amount=equity_amount,
+        description=equity_description,
         created_by_user_id=user_id,
     )
     await ledger_service.record_cash_flow(
@@ -135,9 +151,9 @@ async def seed_test_company_sample_data(
         company=company,
         type_code=sale_type_code,
         occurred_on=d2,
-        gross_amount=Decimal("31250.00") if vat_registered else Decimal("25000.00"),
+        gross_amount=Decimal("31250.00") if use_vat else Decimal("25000.00"),
         description="Rådgivningshonorar, Nordlys Konsult AS",
-        tax_code=None if vat_registered else "0",
+        tax_code=None if use_vat else "0",
         party_pk=customer_1.id,
         created_by_user_id=user_id,
     )
@@ -146,9 +162,9 @@ async def seed_test_company_sample_data(
         company=company,
         type_code=sale_type_code,
         occurred_on=d3,
-        gross_amount=Decimal("18750.00") if vat_registered else Decimal("15000.00"),
+        gross_amount=Decimal("18750.00") if use_vat else Decimal("15000.00"),
         description="Designleveranse, Fjord Design AS",
-        tax_code=None if vat_registered else "0",
+        tax_code=None if use_vat else "0",
         party_pk=customer_2.id,
         created_by_user_id=user_id,
     )
@@ -178,7 +194,7 @@ async def seed_test_company_sample_data(
         db,
         company=company,
         party_pk=customer_1.id,
-        due_date=today + timedelta(days=14),
+        due_date=draft_today + timedelta(days=14),
         note=(
             "Eksempelfaktura i testforetaket. Du kan redigere, slette eller utstede "
             "den som testfaktura."
@@ -191,13 +207,13 @@ async def seed_test_company_sample_data(
                 tax_code=sale_tax_code,
             )
         ],
-        today=today,
+        today=draft_today,
     )
     await faktura_service.create_draft(
         db,
         company=company,
         party_pk=customer_2.id,
-        due_date=today + timedelta(days=14),
+        due_date=draft_today + timedelta(days=14),
         note="Eksempelfaktura i testforetaket.",
         lines=[
             faktura_service.LineInput(
@@ -207,6 +223,6 @@ async def seed_test_company_sample_data(
                 tax_code=sale_tax_code,
             )
         ],
-        today=today,
+        today=draft_today,
     )
     await db.flush()

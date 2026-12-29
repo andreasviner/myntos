@@ -9,9 +9,14 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.chart import VAT_SETTLEMENT_ACCOUNT
+from myntos.domain.ledger.chart import (
+    CLOSING_JOURNAL_ID,
+    OPENING_JOURNAL_ID,
+    VAT_SETTLEMENT_ACCOUNT,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -48,7 +53,7 @@ class Settlement:
     paid_by: Payment | None
 
 
-def _termin_of_filing(filing: MvaFiling) -> Termin:
+def termin_of_filing(filing: MvaFiling) -> Termin:
     return Termin(parse_period_type(filing.period_type), filing.year, filing.period_index)
 
 
@@ -148,14 +153,19 @@ async def payments(
     if not filed:
         return {}
     wanted = {(f.year, f.period_type, f.period_index, f.category) for f in filed}
+    max_wanted_year = max(key[0] for key in wanted)
     trackable_statuses = [s.value for s in FilingStatus if s.is_filed] + [
         FilingStatus.ANNET_PROGRAM.value
     ]
+    # Load every trackable filing up through ``max_wanted_year`` so earlier terms
+    # consume their own (including late) 2740 payments before later requested
+    # terms are matched.
     every = await db.scalars(
         select(MvaFiling)
+        .options(selectinload(MvaFiling.elsewhere))
         .where(
             MvaFiling.company_id == company.id,
-            MvaFiling.year.in_(sorted({key[0] for key in wanted})),
+            MvaFiling.year <= max_wanted_year,
             MvaFiling.status.in_(trackable_statuses),
         )
         .order_by(MvaFiling.id)
@@ -163,16 +173,23 @@ async def payments(
     chains: dict[tuple[int, str, int, str], list[MvaFiling]] = {}
     for filing in every:
         key = (filing.year, filing.period_type, filing.period_index, filing.category)
-        if key in wanted and _payable_amount(filing) is not None:
+        if _payable_amount(filing) is not None:
             chains.setdefault(key, []).append(filing)
-    terms = sorted(chains.values(), key=lambda chain: _termin_of_filing(chain[0]).end)
+    if not any(key in chains for key in wanted):
+        return {}
+    terms = sorted(
+        chains.items(),
+        key=lambda item: (termin_of_filing(item[1][0]).end, item[1][0].id),
+    )
     if not terms:
         return {}
+    earliest_end = termin_of_filing(terms[0][1][0]).end
     reversed_ = (
         select(Transaction.reverses_transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
         .where(
             Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_not(None),
         )
     )
@@ -191,10 +208,11 @@ async def payments(
         .join(Journal, Journal.id == Transaction.journal_id)
         .where(
             Journal.company_id == company.id,
+            Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
             Account.company_id == company.id,
             Account.account_number == VAT_SETTLEMENT_ACCOUNT,
             Transaction.posted_at.is_not(None),
-            Transaction.transaction_date > _termin_of_filing(terms[0][0]).end,
+            Transaction.transaction_date > earliest_end,
             Transaction.reverses_transaction_pk.is_(None),
             Transaction.id.not_in(reversed_),
             *ledger_service.not_a_settlement(),
@@ -218,8 +236,8 @@ async def payments(
     ]
     found: dict[int, Settlement] = {}
     used: set[int] = set()
-    for chain in terms:
-        end = _termin_of_filing(chain[0]).end
+    for key, chain in terms:
+        end = termin_of_filing(chain[0]).end
         paid = ZERO
         last: Payment | None = None
         for filing in chain:
@@ -235,6 +253,8 @@ async def payments(
                     paid += amount
                     last = Payment(voucher_pk=pk, voucher_no=no, date=day)
                     break
+        if key not in wanted:
+            continue
         latest = chain[-1]
         latest_target = _payable_amount(latest)
         if latest_target is None:

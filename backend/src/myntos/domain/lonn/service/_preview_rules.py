@@ -20,11 +20,12 @@ from myntos.domain.lonn.models import (
     PayrollRun,
     PayrollRunLine,
     PayrollRunStatus,
+    PayrollVariableKind,
+    PayrollVariableLine,
 )
 from myntos.domain.lonn.skattetrekk import SkattekortType
 from myntos.domain.lonn.tax_card_models import EmployeeTaxCard
 
-from ._holiday_pay import compute_holiday_pay_state
 from .feriepenger import standing_feriepenger_adjustments_by_employee
 
 
@@ -418,6 +419,7 @@ async def _ytd_totals_for_year(
     ) in rows:
         by_emp[int(emp_id)] = {
             "gross": Decimal(str(gross)),
+            "taxable_gross": Decimal(str(gross)),
             "taxable_benefits": Decimal(str(benefits_tax)),
             "travel_taxable": Decimal(str(travel_tax)),
             "forskuddstrekk": Decimal(str(tax)),
@@ -427,6 +429,40 @@ async def _ytd_totals_for_year(
             "otp_basis": Decimal(str(otp_basis_ytd)),
         }
         company_aga_basis += Decimal(str(aga_basis))
+
+    # Exclude non-taxable variable earnings (taxable=False, kind != 'trekk') and
+    # add back non-taxable gross deductions so frikort ceilings only count
+    # skattepliktig income.
+    non_tax_rows = (
+        await db.execute(
+            select(
+                PayrollVariableLine.employee_id,
+                PayrollVariableLine.kind,
+                PayrollVariableLine.is_net_deduction,
+                func.coalesce(func.sum(PayrollVariableLine.amount), ZERO),
+            )
+            .join(PayrollRun, PayrollRun.id == PayrollVariableLine.payroll_run_id)
+            .where(
+                *run_filters,
+                PayrollVariableLine.company_id == company.id,
+                PayrollVariableLine.taxable.is_(False),
+            )
+            .group_by(
+                PayrollVariableLine.employee_id,
+                PayrollVariableLine.kind,
+                PayrollVariableLine.is_net_deduction,
+            )
+        )
+    ).all()
+    for emp_id, kind, is_net_ded, amt in non_tax_rows:
+        emp_entry = by_emp.get(int(emp_id))
+        if emp_entry is None:
+            continue
+        val = Decimal(str(amt))
+        if kind != PayrollVariableKind.TREKK.value:
+            emp_entry["taxable_gross"] = quantize_money(emp_entry["taxable_gross"] - val)
+        elif not is_net_ded:
+            emp_entry["taxable_gross"] = quantize_money(emp_entry["taxable_gross"] + val)
 
     adj_up_to = (
         date(year, max_month, calendar.monthrange(year, max_month)[1])
@@ -442,16 +478,3 @@ async def _ytd_totals_for_year(
                 by_emp[emp_id]["feriepenger_accrued"] + fp_delta
             )
     return by_emp, company_aga_basis
-
-
-async def _prior_year_accrued_feriepenger(
-    db: AsyncSession, company: Company, prior_year: int
-) -> dict[int, tuple[Decimal, Decimal]]:
-    """Return remaining unpaid ``{employee_id: (feriepenger, aga)}`` for ``prior_year``.
-
-    Subtracts holiday pay already paid out for ``prior_year`` both in final
-    settlements (sluttoppgjør) during ``prior_year`` and in posted ``prior_year + 1``
-    runs so holiday pay and accrued AGA on 2780 are never paid or released twice.
-    """
-    state = await compute_holiday_pay_state(db, company, up_to_year=prior_year + 1)
-    return state.remaining_map_for_year(prior_year)

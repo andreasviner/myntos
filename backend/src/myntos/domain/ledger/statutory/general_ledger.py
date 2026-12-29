@@ -79,7 +79,12 @@ async def general_ledger(
     if start_date > end_date:
         raise InvalidReportPeriodError("fra-dato kan ikke være etter til-dato")
 
-    account_filter = account_number.strip() if account_number else None
+    account_filter = (account_number or "").strip() or None
+    if account_filter is not None and "\x00" in account_filter:
+        # PostgreSQL rejects NUL bytes in UTF-8 text parameters with DataError;
+        # guard direct non-HTTP callers before binding into the query.
+        safe_filter = account_filter.replace("\x00", "").strip()
+        raise AccountNotFoundError(f"kontoplanen har ingen konto {safe_filter}")
     account_query = select(Account).where(Account.company_id == company.id)
     if account_filter:
         account_query = account_query.where(Account.account_number == account_filter)
@@ -87,8 +92,7 @@ async def general_ledger(
     if account_filter and not accounts:
         raise AccountNotFoundError(f"kontoplanen har ingen konto {account_filter}")
 
-    account_ids = [account.id for account in accounts]
-    if not account_ids:
+    if not accounts:
         return GeneralLedger(
             start_date=start_date,
             end_date=end_date,
@@ -98,6 +102,13 @@ async def general_ledger(
             total_credit=ZERO,
             line_count=0,
         )
+
+    # Only bind an account_id filter when narrowed to a single account; when
+    # reading the whole ledger, Account.company_id == company.id already scopes
+    # the join and avoids hitting SQLite bind-parameter limits on large charts.
+    single_account_filter = (
+        (TransactionLine.account_id == accounts[0].id,) if account_filter is not None else ()
+    )
 
     year_start = date(start_date.year, 1, 1)
 
@@ -112,10 +123,12 @@ async def general_ledger(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
-            TransactionLine.account_id.in_(account_ids),
+            *single_account_filter,
             Transaction.transaction_date < year_start,
         )
         .group_by(TransactionLine.account_id)
@@ -131,10 +144,12 @@ async def general_ledger(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
-            TransactionLine.account_id.in_(account_ids),
+            *single_account_filter,
             Transaction.transaction_date >= year_start,
             (
                 (Transaction.transaction_date < start_date)
@@ -168,6 +183,7 @@ async def general_ledger(
             )
             .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
+            .join(Account, Account.id == TransactionLine.account_id)
             .outerjoin(
                 Party,
                 (Party.id == TransactionLine.party_id) & (Party.company_id == company.id),
@@ -178,8 +194,9 @@ async def general_ledger(
             )
             .where(
                 Journal.company_id == company.id,
+                Account.company_id == company.id,
                 Transaction.posted_at.is_not(None),
-                TransactionLine.account_id.in_(account_ids),
+                *single_account_filter,
                 Transaction.transaction_date >= start_date,
                 Transaction.transaction_date <= end_date,
                 ~(

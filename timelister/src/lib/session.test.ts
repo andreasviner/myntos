@@ -210,4 +210,89 @@ describe('requirePortalContext (timelister)', () => {
     expect(sess.map.get('unrelated')).toBe('keep');
     expect(dataset.auth).toBeUndefined();
   });
+
+  it('prefers a company with time:self:read over a revisor/faktura/tilbud companies[0] when no company is saved', async () => {
+    const { storage } = setupStorage({});
+    const sess = setupStorage({});
+    vi.stubGlobal('window', {
+      localStorage: storage,
+      sessionStorage: sess.storage,
+      location: { pathname: '/', search: '', replace: vi.fn() },
+      addEventListener: vi.fn(),
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {} },
+      getElementById: () => null,
+      querySelectorAll: () => [],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            user: { id: 1, email: 'u@example.com', full_name: 'User', email_verified: true },
+            memberships: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/companies')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              name: 'Salg AS',
+              orgnr: '911111111',
+              role: 'faktura',
+              permissions: ['invoices:read', 'invoices:write', 'quotes:read'],
+            },
+            {
+              id: 2,
+              name: 'Eget Selskap AS',
+              orgnr: '922222222',
+              role: 'ansatt',
+              permissions: ['time:self:read', 'time:self:write', 'employee:self:read'],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const { myntosReturnUrl, requirePortalContext } = await import('./session');
+    const ctx = await requirePortalContext();
+    expect(ctx?.company?.id).toBe(2);
+
+    expect(
+      myntosReturnUrl({
+        id: 10,
+        name: 'Faktura AS',
+        orgnr: '911111111',
+        role: 'faktura',
+        permissions: ['invoices:read', 'quotes:read'],
+      } as never),
+    ).toBe('https://myntos.no/faktura/');
+    expect(
+      myntosReturnUrl({
+        id: 11,
+        name: 'Tilbud AS',
+        orgnr: '911111111',
+        role: 'tilbud',
+        permissions: ['quotes:read'],
+      } as never),
+    ).toBe('https://myntos.no/tilbud/');
+    expect(
+      myntosReturnUrl({
+        id: 12,
+        name: 'Revisor AS',
+        orgnr: '911111111',
+        role: 'revisor',
+        permissions: ['ledger:read', 'invoices:read'],
+      } as never),
+    ).toBe('https://myntos.no/');
+  });
 });

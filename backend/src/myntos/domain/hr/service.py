@@ -11,37 +11,73 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.hr import contract_pdf
+from myntos.domain.hr._records import (
+    create_certificate as create_certificate,
+)
+from myntos.domain.hr._records import (
+    create_equipment as create_equipment,
+)
+from myntos.domain.hr._records import (
+    delete_certificate as delete_certificate,
+)
+from myntos.domain.hr._records import (
+    delete_equipment as delete_equipment,
+)
+from myntos.domain.hr._records import (
+    get_certificate as get_certificate,
+)
+from myntos.domain.hr._records import (
+    get_equipment as get_equipment,
+)
+from myntos.domain.hr._records import (
+    list_certificates as list_certificates,
+)
+from myntos.domain.hr._records import (
+    list_equipment as list_equipment,
+)
+from myntos.domain.hr._records import (
+    load_hr_employee as _load_hr_employee,
+)
+from myntos.domain.hr._records import (
+    update_certificate as update_certificate,
+)
+from myntos.domain.hr._records import (
+    update_equipment as update_equipment,
+)
+from myntos.domain.hr._validation import (
+    check_hr_date,
+    check_opt_hr_date,
+    clean_hr_text,
+    is_valid_pg_id,
+    quantize_contract_numbers,
+    require_hr_text,
+    validate_contract_terms,
+)
 from myntos.domain.hr.errors import (
-    HrCertificateNotFoundError,
     HrChecklistItemNotFoundError,
     HrContractNotFoundError,
     HrContractStateError,
-    HrEquipmentNotFoundError,
     HrProfileNotFoundError,
     InvalidHrDataError,
 )
 from myntos.domain.hr.models import (
-    HrCertificate,
     HrChecklistItem,
     HrChecklistPhase,
     HrContract,
     HrContractStatus,
     HrContractType,
     HrEmployeeProfile,
-    HrEquipment,
 )
 from myntos.domain.ledger.models import Company
-from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import Employee
 
-_VALID_CONTRACT_TYPES = {c.value for c in HrContractType}
-_VALID_CONTRACT_STATUSES = {s.value for s in HrContractStatus}
 _VALID_PHASES = {p.value for p in HrChecklistPhase}
 
 # Standard Norwegian starter checklists (title, offset_days relative to start/end date).
@@ -94,7 +130,7 @@ async def get_hr_overview(
     db: AsyncSession, company: Company, *, today: date | None = None
 ) -> HrOverviewSummary:
     """Compute HR dashboard KPIs for ``company``."""
-    ref_day = today or oslo_today()
+    ref_day = check_hr_date(today or oslo_today(), label="dato")
     soon_cutoff = ref_day + timedelta(days=60)
 
     employees = await lonn_service.list_employees(db, company, include_inactive=False)
@@ -152,6 +188,8 @@ async def list_profiles(db: AsyncSession, company: Company) -> list[HrEmployeePr
 
 
 async def get_profile(db: AsyncSession, company: Company, employee_id: int) -> HrEmployeeProfile:
+    if not is_valid_pg_id(employee_id):
+        raise HrProfileNotFoundError("finner ikke personalmappen for den ansatte")
     row = await db.scalar(
         select(HrEmployeeProfile)
         .options(selectinload(HrEmployeeProfile.employee))
@@ -182,9 +220,39 @@ async def upsert_profile(
     notes: str | None = None,
 ) -> HrEmployeeProfile:
     """Create or update an employee's HR personnel file."""
-    emp = await lonn_service.get_employee(db, company, employee_id)
-    if not 0 <= notice_period_months <= 24:
+    emp = await _load_hr_employee(db, company, employee_id)
+    if isinstance(notice_period_months, bool) or not 0 <= notice_period_months <= 24:
         raise InvalidHrDataError("oppsigelsestid må være mellom 0 og 24 måneder")
+    check_opt_hr_date(probation_end_date, label="prøvetidens sluttdato")
+    clean_job_title = clean_hr_text(job_title, max_len=160)
+    clean_department = clean_hr_text(department_name, max_len=120)
+    clean_manager = clean_hr_text(manager_name, max_len=160)
+    clean_kin_name = clean_hr_text(next_of_kin_name, max_len=160)
+    clean_kin_phone = clean_hr_text(next_of_kin_phone, max_len=40)
+    clean_kin_relation = clean_hr_text(next_of_kin_relation, max_len=80)
+    clean_notes = clean_hr_text(notes, max_len=2000)
+
+    # Serialize concurrent profile upserts per employee and recover via
+    # savepoint if two requests race to insert the first HrEmployeeProfile row.
+    await db.execute(
+        select(Employee.id)
+        .where(Employee.id == emp.id, Employee.company_id == company.id)
+        .with_for_update()
+    )
+    now = utc_now()
+
+    def _apply_fields(target: HrEmployeeProfile) -> None:
+        target.job_title = clean_job_title
+        target.department_name = clean_department
+        target.manager_name = clean_manager
+        target.next_of_kin_name = clean_kin_name
+        target.next_of_kin_phone = clean_kin_phone
+        target.next_of_kin_relation = clean_kin_relation
+        target.probation_end_date = probation_end_date
+        target.notice_period_months = notice_period_months
+        target.notes = clean_notes
+        target.updated_at = now
+        target.updated_by_user_id = user_id
 
     row = await db.scalar(
         select(HrEmployeeProfile)
@@ -193,87 +261,45 @@ async def upsert_profile(
             HrEmployeeProfile.company_id == company.id,
             HrEmployeeProfile.employee_id == emp.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    now = utc_now()
     if row is None:
-        row = HrEmployeeProfile(
-            company_id=company.id,
-            employee_id=emp.id,
-        )
-        db.add(row)
-
-    row.job_title = (job_title or "").strip()[:160] or None
-    row.department_name = (department_name or "").strip()[:120] or None
-    row.manager_name = (manager_name or "").strip()[:160] or None
-    row.next_of_kin_name = (next_of_kin_name or "").strip()[:160] or None
-    row.next_of_kin_phone = (next_of_kin_phone or "").strip()[:40] or None
-    row.next_of_kin_relation = (next_of_kin_relation or "").strip()[:80] or None
-    row.probation_end_date = probation_end_date
-    row.notice_period_months = notice_period_months
-    row.notes = (notes or "").strip()[:2000] or None
-    row.updated_at = now
-    row.updated_by_user_id = user_id
-
-    await db.flush()
+        candidate = HrEmployeeProfile(company_id=company.id, employee_id=emp.id)
+        _apply_fields(candidate)
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+        except IntegrityError:
+            row = await db.scalar(
+                select(HrEmployeeProfile)
+                .options(selectinload(HrEmployeeProfile.employee))
+                .where(
+                    HrEmployeeProfile.company_id == company.id,
+                    HrEmployeeProfile.employee_id == emp.id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if row is None:  # pragma: no cover - defensive
+                raise
+            _apply_fields(row)
+            await db.flush()
+    else:
+        _apply_fields(row)
+        await db.flush()
     return await get_profile(db, company, emp.id)
 
 
 # --- Employment Contracts (HrContract) --------------------------------------------------
 
 
-def _validate_contract_terms(
-    *,
-    contract_type: str,
-    start_date: date,
-    end_date: date | None,
-    weekly_hours: Decimal,
-    monthly_salary: Decimal | None,
-    hourly_rate: Decimal | None,
-    probation_months: int,
-    notice_months: int,
-    status: str,
-) -> None:
-    if contract_type not in _VALID_CONTRACT_TYPES:
-        raise InvalidHrDataError(
-            f"ugyldig avtaletype «{contract_type}». Velg fast, midlertidig, ekstrahjelp, "
-            "tilkalling eller styreverv."
-        )
-    if status not in _VALID_CONTRACT_STATUSES:
-        raise InvalidHrDataError(
-            f"ugyldig avtalestatus «{status}». Velg utkast, sendt, signert eller avsluttet."
-        )
-    if end_date is not None and end_date < start_date:
-        raise InvalidHrDataError("sluttdato kan ikke være før startdato")
-    if weekly_hours <= ZERO or weekly_hours > Decimal("168"):
-        raise InvalidHrDataError("ukentlig arbeidstid må være over 0 og maksimalt 168 timer")
-    if monthly_salary is not None and monthly_salary < ZERO:
-        raise InvalidHrDataError("månedslønn kan ikke være negativ")
-    if hourly_rate is not None and hourly_rate < ZERO:
-        raise InvalidHrDataError("timesats kan ikke være negativ")
-    if not 0 <= probation_months <= 6:
-        raise InvalidHrDataError(
-            "prøvetid kan maksimalt være 6 måneder etter arbeidsmiljøloven § 15-6"
-        )
-    if not 0 <= notice_months <= 24:
-        raise InvalidHrDataError("oppsigelsestid må være mellom 0 og 24 måneder")
-    # Post-July-2024 aml. § 15-6 (3): fixed-term probation cannot exceed half the duration.
-    if (
-        contract_type == HrContractType.MIDLERTIDIG.value
-        and end_date is not None
-        and probation_months > 0
-    ):
-        duration_days = (end_date - start_date).days + 1
-        max_probation_days = duration_days / 2
-        if probation_months * 30 > max_probation_days + 15:
-            raise InvalidHrDataError(
-                "ved midlertidig ansettelse kan prøvetiden ikke overstige halvparten av "
-                "ansettelsesforholdets varighet (arbeidsmiljøloven § 15-6 fra 1. juli 2024)"
-            )
-
-
 async def list_contracts(
     db: AsyncSession, company: Company, *, employee_id: int | None = None
 ) -> list[HrContract]:
+    if employee_id is not None and not is_valid_pg_id(employee_id):
+        return []
     query = (
         select(HrContract)
         .options(selectinload(HrContract.employee))
@@ -285,12 +311,19 @@ async def list_contracts(
     return list(await db.scalars(query))
 
 
-async def get_contract(db: AsyncSession, company: Company, contract_id: int) -> HrContract:
-    row = await db.scalar(
+async def get_contract(
+    db: AsyncSession, company: Company, contract_id: int, *, for_update: bool = False
+) -> HrContract:
+    if not is_valid_pg_id(contract_id):
+        raise HrContractNotFoundError("finner ikke arbeidsavtalen")
+    query = (
         select(HrContract)
         .options(selectinload(HrContract.employee))
         .where(HrContract.id == contract_id, HrContract.company_id == company.id)
     )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(query)
     if row is None:
         raise HrContractNotFoundError("finner ikke arbeidsavtalen")
     return row
@@ -316,17 +349,20 @@ async def create_contract(
     status: str = HrContractStatus.UTKAST.value,
 ) -> HrContract:
     """Create a Norwegian aml. § 14-6 employment contract."""
-    emp = await lonn_service.get_employee(db, company, employee_id)
-    clean_title = title.strip()[:160]
-    if not clean_title:
-        raise InvalidHrDataError("arbeidsavtalen må ha en stillingstittel")
-    clean_workplace = workplace.strip()[:255]
-    if not clean_workplace:
-        raise InvalidHrDataError("arbeidsavtalen må oppgi arbeidssted (aml. § 14-6)")
+    emp = await _load_hr_employee(db, company, employee_id)
+    clean_title = require_hr_text(
+        title, max_len=160, error_message="arbeidsavtalen må ha en stillingstittel"
+    )
+    clean_workplace = require_hr_text(
+        workplace,
+        max_len=255,
+        error_message="arbeidsavtalen må oppgi arbeidssted (aml. § 14-6)",
+    )
+    clean_tariff = clean_hr_text(tariff_agreement, max_len=160)
 
     ctype = contract_type.strip()
     cstatus = status.strip()
-    _validate_contract_terms(
+    clean_hours, clean_salary, clean_hourly = validate_contract_terms(
         contract_type=ctype,
         start_date=start_date,
         end_date=end_date,
@@ -346,12 +382,12 @@ async def create_contract(
         start_date=start_date,
         end_date=end_date,
         workplace=clean_workplace,
-        weekly_hours=weekly_hours.quantize(Decimal("0.01")),
-        monthly_salary=quantize_money(monthly_salary) if monthly_salary is not None else None,
-        hourly_rate=quantize_money(hourly_rate) if hourly_rate is not None else None,
+        weekly_hours=clean_hours,
+        monthly_salary=clean_salary,
+        hourly_rate=clean_hourly,
         probation_months=probation_months,
         notice_months=notice_months,
-        tariff_agreement=(tariff_agreement or "").strip()[:160] or None,
+        tariff_agreement=clean_tariff,
         status=cstatus,
         signed_at=now if cstatus == HrContractStatus.SIGNERT.value else None,
         created_by_user_id=user_id,
@@ -383,7 +419,7 @@ async def update_contract(
     tariff_agreement: str | None = None,
     status: str | None = None,
 ) -> HrContract:
-    row = await get_contract(db, company, contract_id)
+    row = await get_contract(db, company, contract_id, for_update=True)
     next_type = contract_type.strip() if contract_type is not None else row.contract_type
     next_start = start_date if start_date is not None else row.start_date
     next_end = None if clear_end_date else (end_date if end_date is not None else row.end_date)
@@ -393,20 +429,22 @@ async def update_contract(
     next_prob = probation_months if probation_months is not None else row.probation_months
     next_notice = notice_months if notice_months is not None else row.notice_months
     next_status = status.strip() if status is not None else row.status
-    next_title = row.title
-    if title is not None:
-        cleaned_title = title.strip()[:160]
-        if not cleaned_title:
-            raise InvalidHrDataError("arbeidsavtalen må ha en stillingstittel")
-        next_title = cleaned_title
-    next_workplace = row.workplace
-    if workplace is not None:
-        cleaned_wp = workplace.strip()[:255]
-        if not cleaned_wp:
-            raise InvalidHrDataError("arbeidsavtalen må oppgi arbeidssted (aml. § 14-6)")
-        next_workplace = cleaned_wp
+    next_title = (
+        require_hr_text(title, max_len=160, error_message="arbeidsavtalen må ha en stillingstittel")
+        if title is not None
+        else row.title
+    )
+    next_workplace = (
+        require_hr_text(
+            workplace,
+            max_len=255,
+            error_message="arbeidsavtalen må oppgi arbeidssted (aml. § 14-6)",
+        )
+        if workplace is not None
+        else row.workplace
+    )
     next_tariff = (
-        tariff_agreement.strip()[:160] or None
+        clean_hr_text(tariff_agreement, max_len=160)
         if tariff_agreement is not None
         else row.tariff_agreement
     )
@@ -415,6 +453,7 @@ async def update_contract(
         HrContractStatus.SIGNERT.value,
         HrContractStatus.AVSLUTTET.value,
     )
+    is_terminating = False
     if is_locked_contract:
         if next_status in (HrContractStatus.UTKAST.value, HrContractStatus.SENDT.value):
             raise HrContractStateError(
@@ -433,9 +472,11 @@ async def update_contract(
             and next_status == HrContractStatus.AVSLUTTET.value
         )
         end_date_disallowed = clear_end_date or (next_end != row.end_date and not is_terminating)
-        next_salary_q = quantize_money(next_salary) if next_salary is not None else None
-        next_hourly_q = quantize_money(next_hourly) if next_hourly is not None else None
-        next_hours_q = next_hours.quantize(Decimal("0.01"))
+        next_hours_q, next_salary_q, next_hourly_q = quantize_contract_numbers(
+            weekly_hours=next_hours,
+            monthly_salary=next_salary,
+            hourly_rate=next_hourly,
+        )
         terms_changed = (
             next_type != row.contract_type
             or next_title != row.title
@@ -456,7 +497,7 @@ async def update_contract(
                 "ved opphør."
             )
 
-    _validate_contract_terms(
+    clean_hours, clean_salary, clean_hourly = validate_contract_terms(
         contract_type=next_type,
         start_date=next_start,
         end_date=next_end,
@@ -466,6 +507,7 @@ async def update_contract(
         probation_months=next_prob,
         notice_months=next_notice,
         status=next_status,
+        skip_fixed_term_probation_check=is_locked_contract and is_terminating,
     )
 
     row.title = next_title
@@ -473,9 +515,9 @@ async def update_contract(
     row.contract_type = next_type
     row.start_date = next_start
     row.end_date = next_end
-    row.weekly_hours = next_hours.quantize(Decimal("0.01"))
-    row.monthly_salary = quantize_money(next_salary) if next_salary is not None else None
-    row.hourly_rate = quantize_money(next_hourly) if next_hourly is not None else None
+    row.weekly_hours = clean_hours
+    row.monthly_salary = clean_salary
+    row.hourly_rate = clean_hourly
     row.probation_months = next_prob
     row.notice_months = next_notice
     row.tariff_agreement = next_tariff
@@ -489,7 +531,7 @@ async def update_contract(
 
 async def delete_contract(db: AsyncSession, *, company: Company, contract_id: int) -> None:
     """Delete an unsigned contract draft. Signed or terminated contracts cannot be deleted."""
-    row = await get_contract(db, company, contract_id)
+    row = await get_contract(db, company, contract_id, for_update=True)
     if row.signed_at is not None or row.status in (
         HrContractStatus.SIGNERT.value,
         HrContractStatus.AVSLUTTET.value,
@@ -566,6 +608,8 @@ async def list_checklist_items(
     employee_id: int | None = None,
     phase: str | None = None,
 ) -> list[HrChecklistItem]:
+    if employee_id is not None and not is_valid_pg_id(employee_id):
+        return []
     query = (
         select(HrChecklistItem)
         .options(selectinload(HrChecklistItem.employee))
@@ -586,12 +630,19 @@ async def list_checklist_items(
     return list(await db.scalars(query))
 
 
-async def get_checklist_item(db: AsyncSession, company: Company, item_id: int) -> HrChecklistItem:
-    row = await db.scalar(
+async def get_checklist_item(
+    db: AsyncSession, company: Company, item_id: int, *, for_update: bool = False
+) -> HrChecklistItem:
+    if not is_valid_pg_id(item_id):
+        raise HrChecklistItemNotFoundError("finner ikke sjekklistepunktet")
+    stmt = (
         select(HrChecklistItem)
         .options(selectinload(HrChecklistItem.employee))
         .where(HrChecklistItem.id == item_id, HrChecklistItem.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise HrChecklistItemNotFoundError("finner ikke sjekklistepunktet")
     return row
@@ -606,13 +657,14 @@ async def create_checklist_item(
     title: str,
     due_date: date | None = None,
 ) -> HrChecklistItem:
-    emp = await lonn_service.get_employee(db, company, employee_id)
+    emp = await _load_hr_employee(db, company, employee_id)
     clean_phase = phase.strip()
     if clean_phase not in _VALID_PHASES:
         raise InvalidHrDataError("fase må være «onboarding» eller «offboarding»")
-    clean_title = title.strip()[:200]
-    if not clean_title:
-        raise InvalidHrDataError("sjekklistepunktet må ha en tittel")
+    clean_title = require_hr_text(
+        title, max_len=200, error_message="sjekklistepunktet må ha en tittel"
+    )
+    check_opt_hr_date(due_date, label="forfallsdato")
     row = HrChecklistItem(
         company_id=company.id,
         employee_id=emp.id,
@@ -635,11 +687,11 @@ async def apply_checklist_template(
     reference_date: date | None = None,
 ) -> list[HrChecklistItem]:
     """Create the standard Norwegian onboarding or offboarding checklist for an employee."""
-    emp = await lonn_service.get_employee(db, company, employee_id)
+    emp = await _load_hr_employee(db, company, employee_id)
     clean_phase = phase.strip()
     if clean_phase not in _VALID_PHASES:
         raise InvalidHrDataError("fase må være «onboarding» eller «offboarding»")
-    base_date = reference_date or oslo_today()
+    base_date = check_hr_date(reference_date or oslo_today(), label="referansedato")
     template = (
         ONBOARDING_TEMPLATE
         if clean_phase == HrChecklistPhase.ONBOARDING.value
@@ -682,12 +734,15 @@ async def update_checklist_item(
     clear_due_date: bool = False,
     completed: bool | None = None,
 ) -> HrChecklistItem:
-    row = await get_checklist_item(db, company, item_id)
-    if title is not None:
-        cleaned = title.strip()[:200]
-        if not cleaned:
-            raise InvalidHrDataError("sjekklistepunktet må ha en tittel")
-        row.title = cleaned
+    row = await get_checklist_item(db, company, item_id, for_update=True)
+    next_title = (
+        require_hr_text(title, max_len=200, error_message="sjekklistepunktet må ha en tittel")
+        if title is not None
+        else row.title
+    )
+    if not clear_due_date:
+        check_opt_hr_date(due_date, label="forfallsdato")
+    row.title = next_title
     if clear_due_date:
         row.due_date = None
     elif due_date is not None:
@@ -705,243 +760,6 @@ async def update_checklist_item(
 
 
 async def delete_checklist_item(db: AsyncSession, *, company: Company, item_id: int) -> None:
-    row = await get_checklist_item(db, company, item_id)
-    await db.delete(row)
-    await db.flush()
-
-
-# --- Certificates & Courses (HrCertificate) ---------------------------------------------
-
-
-async def list_certificates(
-    db: AsyncSession,
-    company: Company,
-    *,
-    employee_id: int | None = None,
-    expiring_within_days: int | None = None,
-    today: date | None = None,
-) -> list[HrCertificate]:
-    query = (
-        select(HrCertificate)
-        .options(selectinload(HrCertificate.employee))
-        .where(HrCertificate.company_id == company.id)
-        .order_by(HrCertificate.expires_at.asc().nullslast(), HrCertificate.name.asc())
-    )
-    if employee_id is not None:
-        query = query.where(HrCertificate.employee_id == employee_id)
-    if expiring_within_days is not None:
-        if expiring_within_days < 0:
-            raise InvalidHrDataError("expiring_within_days kan ikke være negativt")
-        cutoff = (today or oslo_today()) + timedelta(days=expiring_within_days)
-        query = query.where(
-            HrCertificate.expires_at.is_not(None),
-            HrCertificate.expires_at <= cutoff,
-        )
-    return list(await db.scalars(query))
-
-
-async def get_certificate(db: AsyncSession, company: Company, certificate_id: int) -> HrCertificate:
-    row = await db.scalar(
-        select(HrCertificate)
-        .options(selectinload(HrCertificate.employee))
-        .where(HrCertificate.id == certificate_id, HrCertificate.company_id == company.id)
-    )
-    if row is None:
-        raise HrCertificateNotFoundError("finner ikke kurset eller sertifikatet")
-    return row
-
-
-async def create_certificate(
-    db: AsyncSession,
-    *,
-    company: Company,
-    employee_id: int,
-    name: str,
-    issuer: str | None = None,
-    issued_date: date | None = None,
-    expires_at: date | None = None,
-    certificate_number: str | None = None,
-    notes: str | None = None,
-) -> HrCertificate:
-    emp = await lonn_service.get_employee(db, company, employee_id)
-    clean_name = name.strip()[:160]
-    if not clean_name:
-        raise InvalidHrDataError("sertifikatet eller kurset må ha et navn")
-    if issued_date is not None and expires_at is not None and expires_at < issued_date:
-        raise InvalidHrDataError("utløpsdato kan ikke være før utstedelsesdato")
-    row = HrCertificate(
-        company_id=company.id,
-        employee_id=emp.id,
-        name=clean_name,
-        issuer=(issuer or "").strip()[:160] or None,
-        issued_date=issued_date,
-        expires_at=expires_at,
-        certificate_number=(certificate_number or "").strip()[:80] or None,
-        notes=(notes or "").strip()[:500] or None,
-        created_at=utc_now(),
-    )
-    db.add(row)
-    await db.flush()
-    return await get_certificate(db, company, row.id)
-
-
-async def update_certificate(
-    db: AsyncSession,
-    *,
-    company: Company,
-    certificate_id: int,
-    name: str | None = None,
-    issuer: str | None = None,
-    issued_date: date | None = None,
-    expires_at: date | None = None,
-    clear_expires_at: bool = False,
-    certificate_number: str | None = None,
-    notes: str | None = None,
-) -> HrCertificate:
-    row = await get_certificate(db, company, certificate_id)
-    if name is not None:
-        cleaned = name.strip()[:160]
-        if not cleaned:
-            raise InvalidHrDataError("sertifikatet eller kurset må ha et navn")
-        row.name = cleaned
-    if issuer is not None:
-        row.issuer = issuer.strip()[:160] or None
-    if issued_date is not None:
-        row.issued_date = issued_date
-    if clear_expires_at:
-        row.expires_at = None
-    elif expires_at is not None:
-        row.expires_at = expires_at
-    if (
-        row.issued_date is not None
-        and row.expires_at is not None
-        and row.expires_at < row.issued_date
-    ):
-        raise InvalidHrDataError("utløpsdato kan ikke være før utstedelsesdato")
-    if certificate_number is not None:
-        row.certificate_number = certificate_number.strip()[:80] or None
-    if notes is not None:
-        row.notes = notes.strip()[:500] or None
-    await db.flush()
-    return row
-
-
-async def delete_certificate(db: AsyncSession, *, company: Company, certificate_id: int) -> None:
-    row = await get_certificate(db, company, certificate_id)
-    await db.delete(row)
-    await db.flush()
-
-
-# --- Equipment Register (HrEquipment) ---------------------------------------------------
-
-
-async def list_equipment(
-    db: AsyncSession,
-    company: Company,
-    *,
-    employee_id: int | None = None,
-    unreturned_only: bool = False,
-) -> list[HrEquipment]:
-    query = (
-        select(HrEquipment)
-        .options(selectinload(HrEquipment.employee))
-        .where(HrEquipment.company_id == company.id)
-        .order_by(HrEquipment.returned_on.asc().nullsfirst(), HrEquipment.handed_out_on.desc())
-    )
-    if employee_id is not None:
-        query = query.where(HrEquipment.employee_id == employee_id)
-    if unreturned_only:
-        query = query.where(HrEquipment.returned_on.is_(None))
-    return list(await db.scalars(query))
-
-
-async def get_equipment(db: AsyncSession, company: Company, equipment_id: int) -> HrEquipment:
-    row = await db.scalar(
-        select(HrEquipment)
-        .options(selectinload(HrEquipment.employee))
-        .where(HrEquipment.id == equipment_id, HrEquipment.company_id == company.id)
-    )
-    if row is None:
-        raise HrEquipmentNotFoundError("finner ikke utstyrsregistreringen")
-    return row
-
-
-async def create_equipment(
-    db: AsyncSession,
-    *,
-    company: Company,
-    employee_id: int,
-    item_name: str,
-    handed_out_on: date,
-    serial_number: str | None = None,
-    returned_on: date | None = None,
-    value_nok: Decimal | None = None,
-    notes: str | None = None,
-) -> HrEquipment:
-    emp = await lonn_service.get_employee(db, company, employee_id)
-    clean_name = item_name.strip()[:160]
-    if not clean_name:
-        raise InvalidHrDataError("utstyret må ha et navn")
-    if returned_on is not None and returned_on < handed_out_on:
-        raise InvalidHrDataError("innleveringsdato kan ikke være før utleveringsdato")
-    if value_nok is not None and value_nok < ZERO:
-        raise InvalidHrDataError("verdi i NOK kan ikke være negativ")
-    row = HrEquipment(
-        company_id=company.id,
-        employee_id=emp.id,
-        item_name=clean_name,
-        serial_number=(serial_number or "").strip()[:120] or None,
-        handed_out_on=handed_out_on,
-        returned_on=returned_on,
-        value_nok=quantize_money(value_nok) if value_nok is not None else None,
-        notes=(notes or "").strip()[:500] or None,
-        created_at=utc_now(),
-    )
-    db.add(row)
-    await db.flush()
-    return await get_equipment(db, company, row.id)
-
-
-async def update_equipment(
-    db: AsyncSession,
-    *,
-    company: Company,
-    equipment_id: int,
-    item_name: str | None = None,
-    serial_number: str | None = None,
-    handed_out_on: date | None = None,
-    returned_on: date | None = None,
-    clear_returned_on: bool = False,
-    value_nok: Decimal | None = None,
-    notes: str | None = None,
-) -> HrEquipment:
-    row = await get_equipment(db, company, equipment_id)
-    if item_name is not None:
-        cleaned = item_name.strip()[:160]
-        if not cleaned:
-            raise InvalidHrDataError("utstyret må ha et navn")
-        row.item_name = cleaned
-    if serial_number is not None:
-        row.serial_number = serial_number.strip()[:120] or None
-    if handed_out_on is not None:
-        row.handed_out_on = handed_out_on
-    if clear_returned_on:
-        row.returned_on = None
-    elif returned_on is not None:
-        row.returned_on = returned_on
-    if row.returned_on is not None and row.returned_on < row.handed_out_on:
-        raise InvalidHrDataError("innleveringsdato kan ikke være før utleveringsdato")
-    if value_nok is not None:
-        if value_nok < ZERO:
-            raise InvalidHrDataError("verdi i NOK kan ikke være negativ")
-        row.value_nok = quantize_money(value_nok)
-    if notes is not None:
-        row.notes = notes.strip()[:500] or None
-    await db.flush()
-    return row
-
-
-async def delete_equipment(db: AsyncSession, *, company: Company, equipment_id: int) -> None:
-    row = await get_equipment(db, company, equipment_id)
+    row = await get_checklist_item(db, company, item_id, for_update=True)
     await db.delete(row)
     await db.flush()

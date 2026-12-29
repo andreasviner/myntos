@@ -22,7 +22,7 @@ Myntos, and nobody else (no colleague, no AI) can do it for them.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees no buttons.
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees no buttons.
 - BankID, Buypass or Commfides. MinID is not enough: Skatteetaten needs the
   high security level.
 - The right to report VAT for the company in Altinn: the daglig leder usually

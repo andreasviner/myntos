@@ -300,10 +300,12 @@ export interface OperatorStats {
 const DRIFT = '/api/v1/drift';
 
 function asOperator(key: string, init: RequestInit = {}): RequestInit {
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${key}`);
   return {
     ...init,
     credentials: 'omit',
-    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${key}` },
+    headers,
   };
 }
 
@@ -325,7 +327,10 @@ export const listOperatorFeedback = (
   key: string,
   status: FeedbackStatus | 'all' = 'all',
 ): Promise<OperatorFeedback[]> =>
-  request<OperatorFeedback[]>(`${DRIFT}/tilbakemeldinger?status=${status}`, asOperator(key));
+  request<OperatorFeedback[]>(
+    `${DRIFT}/tilbakemeldinger?status=${encodeURIComponent(status)}`,
+    asOperator(key),
+  );
 
 export const fetchOperatorFeedbackScreenshot = (key: string, number: number): Promise<Blob> =>
   requestSafeScreenshotBlob(`${DRIFT}/tilbakemeldinger/${number}/skjermbilde`, asOperator(key));
@@ -356,7 +361,7 @@ export const listServerErrors = (
   key: string,
   status: ServerErrorStatus | 'all' = 'open',
 ): Promise<ServerErrorEntry[]> =>
-  request<ServerErrorEntry[]>(`${DRIFT}/feil?status=${status}`, asOperator(key));
+  request<ServerErrorEntry[]>(`${DRIFT}/feil?status=${encodeURIComponent(status)}`, asOperator(key));
 
 export type KiQuestionSurface =
   | 'frontpage'

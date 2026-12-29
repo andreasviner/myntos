@@ -43,6 +43,7 @@ export interface BillingModalController {
 
 export interface BillingModalOptions {
   getCompanyId: () => number;
+  canWrite?: () => boolean;
   onBilled: (result: InvoiceProjectResult) => Promise<void>;
 }
 
@@ -152,12 +153,14 @@ export function createBillingModalController(
     dateSpan.textContent = isoDate(entry.worked_on);
     const titleSpan = document.createElement('span');
     titleSpan.className = 'billing-row-title';
+    titleSpan.dataset.noTranslate = '';
     titleSpan.textContent = entry.activity;
     top.append(dateSpan, titleSpan);
     main.append(top);
     if (entry.description) {
       const sub = document.createElement('span');
       sub.className = 'billing-row-sub';
+      sub.dataset.noTranslate = '';
       sub.textContent = entry.description;
       main.append(sub);
     }
@@ -206,6 +209,7 @@ export function createBillingModalController(
     dateSpan.textContent = isoDate(exp.created_at);
     const titleSpan = document.createElement('span');
     titleSpan.className = 'billing-row-title';
+    titleSpan.dataset.noTranslate = '';
     titleSpan.textContent = exp.description;
     top.append(dateSpan, titleSpan);
     main.append(top);
@@ -441,6 +445,9 @@ export function createBillingModalController(
   }
   closeXBtn.addEventListener('click', closeModal);
   cancelBtn.addEventListener('click', closeModal);
+  dialog.addEventListener('cancel', (event) => {
+    if (isSubmitting) event.preventDefault();
+  });
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) closeModal();
   });
@@ -455,9 +462,11 @@ export function createBillingModalController(
     setStatus(statusEl, '');
   });
 
+  const mayWrite = (): boolean => (options.canWrite ? options.canWrite() : true);
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!activeProject || isSubmitting || isRangeInvalid()) return;
+    if (!mayWrite() || !activeProject || isSubmitting || isRangeInvalid()) return;
     const entryIds = allEntries.filter((e) => selectedEntryIds.has(e.id)).map((e) => e.id);
     const expenseIds = allExpenses.filter((x) => selectedExpenseIds.has(x.id)).map((x) => x.id);
     if (entryIds.length === 0 && expenseIds.length === 0) return;
@@ -502,16 +511,31 @@ export function createBillingModalController(
 
   function updateSubtitle(): void {
     if (!activeProject) return;
-    const customerPart = activeProject.party_name
-      ? t(`Kunde: ${activeProject.party_name}`, `Customer: ${activeProject.party_name}`)
-      : t('Ingen kunde valgt', 'No customer selected');
-    subtitle.textContent = `${activeProject.code} ${activeProject.name} · ${customerPart}`;
+    const projSpan = document.createElement('span');
+    projSpan.dataset.noTranslate = '';
+    projSpan.textContent = `${activeProject.code} ${activeProject.name}`;
+    if (activeProject.party_name) {
+      const custSpan = document.createElement('span');
+      custSpan.dataset.noTranslate = '';
+      custSpan.textContent = activeProject.party_name;
+      subtitle.replaceChildren(
+        projSpan,
+        document.createTextNode(t(' · Kunde: ', ' · Customer: ')),
+        custSpan,
+      );
+    } else {
+      subtitle.replaceChildren(
+        projSpan,
+        document.createTextNode(t(' · Ingen kunde valgt', ' · No customer selected')),
+      );
+    }
   }
 
   async function open(
     project: ExtendedTimeProject,
     initialOptions: { groupBy: TimeInvoiceGroupBy; currencyCode: string },
   ): Promise<void> {
+    if (!mayWrite()) return;
     const gen = ++openGeneration;
     activeProject = project;
     allEntries = [];

@@ -20,12 +20,12 @@ export type AppViewLinkAction =
   | { kind: 'legal'; href: string }
   | { kind: 'delink' };
 
-/** Normalize a pathname to leading + trailing slash form (e.g. `/personvern/`). */
+/** Normalize a pathname to leading + single trailing slash form (e.g. `/personvern/`). */
 export function normalizeAppViewPath(pathname: string): string {
   const trimmed = pathname.trim().toLowerCase();
-  if (trimmed === '' || trimmed === '/') return '/';
-  const withLead = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return withLead.endsWith('/') ? withLead : `${withLead}/`;
+  if (trimmed === '' || /^\/+$/.test(trimmed)) return '/';
+  const stripped = trimmed.replace(/^\/+|\/+$/g, '');
+  return `/${stripped}/`;
 }
 
 /** True when `?app=1` is present in the URL query string. */
@@ -46,6 +46,13 @@ function readOptionalThemeParam(search: string): 'light' | 'dark' | null {
   if (query === '') return null;
   const theme = new URLSearchParams(query).get('theme');
   return theme === 'light' || theme === 'dark' ? theme : null;
+}
+
+function readOptionalLangParam(search: string): 'nb' | 'en' | null {
+  const query = search.startsWith('?') ? search.slice(1) : search;
+  if (query === '') return null;
+  const lang = new URLSearchParams(query).get('lang');
+  return lang === 'nb' || lang === 'en' ? lang : null;
 }
 
 /**
@@ -96,6 +103,10 @@ export function classifyAppViewLink(
     const theme = readOptionalThemeParam(options?.currentSearch ?? '');
     if (theme && !params.has('theme')) {
       params.set('theme', theme);
+    }
+    const lang = readOptionalLangParam(options?.currentSearch ?? '');
+    if (lang && !params.has('lang')) {
+      params.set('lang', lang);
     }
     return {
       kind: 'legal',

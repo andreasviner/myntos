@@ -1,0 +1,18 @@
+---
+interface Props {
+  heading: string;
+  body: string;
+}
+
+const { heading, body } = Astro.props;
+---
+
+<section id="no-portal-access" class="card" hidden>
+  <h2>{heading}</h2>
+  <p class="muted">{body}</p>
+  <p class="no-margin">
+    <a id="no-portal-access-link" class="btn btn-primary btn-sm" href="https://myntos.no/">
+      Åpne Myntos ↗
+    </a>
+  </p>
+</section>

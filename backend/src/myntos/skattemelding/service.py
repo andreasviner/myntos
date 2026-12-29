@@ -41,12 +41,12 @@ from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from myntos import __version__
 from myntos.core.clock import utc_now
 from myntos.domain.anlegg import saldo as saldo_module
 from myntos.domain.arsoppgjor import buskap, skattekort
+from myntos.domain.arsoppgjor._years import income_year_last_day
 from myntos.domain.arsoppgjor.errors import FinancialYearNotFoundError
 from myntos.domain.arsoppgjor.findings import Finding, Severity, feil, merknad
 from myntos.domain.identity.models import User
@@ -66,35 +66,30 @@ from myntos.domain.verdipapirer.models import FormueValuation
 from myntos.domain.verdipapirer.service import FritaksmetodenSummary
 from myntos.saft import service as saft_service
 from myntos.skattemelding import codes, personlig, schema, upersonlig, xmlwriter
-from myntos.skattemelding.envelope import FetchedMelding, Innsendingstype, Validering
-from myntos.skattemelding.errors import (
-    SkattemeldingFilingNotFoundError,
-    SkattemeldingYearNotSupportedError,
-)
+from myntos.skattemelding.envelope import Innsendingstype
+from myntos.skattemelding.errors import SkattemeldingYearNotSupportedError
 from myntos.skattemelding.filings_store import (
     create_attachment,
     create_validation_job,
     delete_attachment,
+    filings_for,
     get_attachment,
+    get_filing,
     get_validation_job,
+    latest_filed,
     list_attachments,
+    record_document,
+    record_validation,
     record_validation_from_job,
 )
 from myntos.skattemelding.grunnlag_store import (
-    _SALDO_DEFAULT_ACCOUNTS,
     _decode_temp_diffs,
-    _encode_temp_diffs,
-    _opt_decimal,
-    _pick_asset_account,
     apply_prior_year_import,
     get_grunnlag_row,
+    populate_existing_scope,
     upsert_grunnlag,
 )
-from myntos.skattemelding.models import (
-    SkattemeldingFiling,
-    SkattemeldingFilingDocument,
-    SkattemeldingStatus,
-)
+from myntos.skattemelding.models import SkattemeldingGrunnlag
 from myntos.skattemelding.naeringsspesifikasjon import (
     ZERO,
     AccountFigures,
@@ -109,13 +104,9 @@ from myntos.skattemelding.naeringsspesifikasjon import (
 )
 
 __all__ = [
-    "_SALDO_DEFAULT_ACCOUNTS",
     "Auditor",
     "Prepared",
     "_decode_temp_diffs",
-    "_encode_temp_diffs",
-    "_opt_decimal",
-    "_pick_asset_account",
     "answers_json",
     "apply_prior_year_import",
     "auditor",
@@ -205,12 +196,7 @@ def default_schema_year(year: int, *, company: Company | None = None) -> int:
     return year if year in supported_years() else year - 1
 
 
-def last_day(company: Company, year: int) -> date:
-    """The income year's last day: 31 December, or a wound-up company's last day."""
-    wound_up = company.wound_up_on
-    if wound_up is not None and wound_up.year == year:
-        return wound_up
-    return date(year, 12, 31)
+last_day = income_year_last_day
 
 
 def is_final(company: Company, year: int) -> bool:
@@ -268,7 +254,8 @@ async def auditor(db: AsyncSession, company: Company, *, answer: bool | None = N
     for it), which would read as "no revisor"; that is a guess, so it is
     ``None`` until the person answers.
     """
-    snapshot = await ledger_service.get_register_snapshot(db, company=company)
+    with populate_existing_scope(db):
+        snapshot = await ledger_service.get_register_snapshot(db, company=company)
     if snapshot is None:
         return Auditor(has_auditor=None)
     unit = snapshot.unit if isinstance(snapshot.unit, dict) else {}
@@ -380,6 +367,133 @@ async def _private_movements(
     return withdrawals, injections
 
 
+async def _load_grunnlag(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    user: User,
+    found: Auditor,
+    schema_year: int | None = None,
+) -> tuple[Grunnlag, SkattemeldingGrunnlag | None, skattekort.FarmTaxCardState | None]:
+    """Load plain figures plus reusable ``saved_grunnlag`` and ``farm_card`` rows."""
+    with populate_existing_scope(db):
+        financial_year = await db.scalar(
+            select(FinancialYear)
+            .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+            .execution_options(populate_existing=True)
+        )
+        if financial_year is None:
+            raise FinancialYearNotFoundError(f"selskapet har ikke noe regnskapsår {year} i Myntos")
+        snapshot = await saft_service.load(
+            db,
+            company=company,
+            year=year,
+            exported_by=user,
+            software_version=__version__,
+            created_at=utc_now(),
+        )
+        accounts = tuple(
+            AccountFigures(
+                number=account.account_id,
+                name=account.description,
+                category=account.grouping_category,
+                code=account.grouping_code,
+                opening=account.opening.net,
+                closing=account.closing.net,
+            )
+            for account in snapshot.audit.accounts
+        )
+        private_withdrawals = ZERO
+        private_injections = ZERO
+        farm_count_totals: tuple[tuple[str, Decimal], ...] = ()
+        jordbrukskonto_spec: JordbrukskontoSpec | None = None
+        toemmerkonto_spec: ToemmerkontoSpec | None = None
+        farm_card: skattekort.FarmTaxCardState | None = None
+        if is_enk(company):
+            private_withdrawals, private_injections = await _private_movements(
+                db, company=company, year=year
+            )
+            if landbruk.is_enabled(company):
+                count = await buskap.year_count(db, company=company, year=year)
+                if count is not None:
+                    farm_count_totals = tuple(
+                        (item.naeringsspesifikasjon, item.closing)
+                        for item in count.totals
+                        if item.closing > ZERO
+                    )
+                farm_card = await skattekort.get_state(db, company=company, year=year)
+                if farm_card.saved:
+                    if farm_card.jordbrukskonto.aktiv:
+                        jk = farm_card.jordbrukskonto
+                        jordbrukskonto_spec = JordbrukskontoSpec(
+                            driftsenhet=farm_card.driftsenhet,
+                            kommunenummer=farm_card.kommunenummer,
+                            opening=jk.inngaaende_saldo,
+                            transferred=jk.overfoert_fra_drift,
+                            rate_percent=jk.valgt_sats,
+                            basis=jk.grunnlag,
+                            income=jk.inntektsfoering,
+                            deduction=jk.fradragsfoering,
+                            closing=jk.utgaaende_saldo,
+                        )
+                    if farm_card.toemmerkonto.aktiv:
+                        tk = farm_card.toemmerkonto
+                        toemmerkonto_spec = ToemmerkontoSpec(
+                            driftsenhet=farm_card.driftsenhet,
+                            opening=tk.inngaaende_saldo,
+                            transferred=tk.overfoert_fra_skogbruk,
+                            rate_percent=tk.valgt_sats,
+                            basis=tk.grunnlag,
+                            income=tk.inntektsfoering,
+                            deduction=tk.fradragsfoering,
+                            closing=tk.utgaaende_saldo,
+                        )
+        fritaksmetoden_summary: FritaksmetodenSummary | None = None
+        if not is_enk(company):
+            securities = await verdipapirer_service.list_securities(
+                db, company=company, populate_existing=True
+            )
+            if securities:
+                fritaksmetoden_summary = verdipapirer_service.summarize_fritaksmetoden(
+                    securities, year=year
+                )
+        saved_grunnlag = await get_grunnlag_row(db, company=company, year=year)
+        temp_diffs = _decode_temp_diffs(
+            saved_grunnlag.midlertidige_forskjeller if saved_grunnlag else []
+        )
+        opening_equity_override = (
+            saved_grunnlag.inngaaende_egenkapital_overstyring
+            if saved_grunnlag is not None
+            else None
+        )
+        saldo_spec = await saldo_module.specification(db, company=company, year=year)
+    return (
+        Grunnlag(
+            year=year,
+            start=financial_year.start_date,
+            end=financial_year.end_date,
+            organisation_form=company.organisation_form,
+            year_closed=financial_year.closed_at is not None,
+            has_auditor=bool(found.has_auditor),
+            accounts=accounts,
+            saldo=saldo_spec,
+            wound_up=is_final(company, year),
+            private_withdrawals=private_withdrawals,
+            private_injections=private_injections,
+            farm_count_totals=farm_count_totals,
+            jordbrukskonto=jordbrukskonto_spec,
+            toemmerkonto=toemmerkonto_spec,
+            fritaksmetoden=fritaksmetoden_summary,
+            temporary_differences=temp_diffs,
+            opening_equity_override=opening_equity_override,
+            schema_year=schema_year,
+        ),
+        saved_grunnlag,
+        farm_card,
+    )
+
+
 async def grunnlag(
     db: AsyncSession,
     *,
@@ -390,110 +504,10 @@ async def grunnlag(
     schema_year: int | None = None,
 ) -> Grunnlag:
     """The year's figures from the books, as plain values."""
-    financial_year = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
+    raw, _, _ = await _load_grunnlag(
+        db, company=company, year=year, user=user, found=found, schema_year=schema_year
     )
-    if financial_year is None:
-        raise FinancialYearNotFoundError(f"selskapet har ikke noe regnskapsår {year} i Myntos")
-    snapshot = await saft_service.load(
-        db,
-        company=company,
-        year=year,
-        exported_by=user,
-        software_version=__version__,
-        created_at=utc_now(),
-    )
-    accounts = tuple(
-        AccountFigures(
-            number=account.account_id,
-            name=account.description,
-            category=account.grouping_category,
-            code=account.grouping_code,
-            opening=account.opening.net,
-            closing=account.closing.net,
-        )
-        for account in snapshot.audit.accounts
-    )
-    private_withdrawals = ZERO
-    private_injections = ZERO
-    farm_count_totals: tuple[tuple[str, Decimal], ...] = ()
-    jordbrukskonto_spec: JordbrukskontoSpec | None = None
-    toemmerkonto_spec: ToemmerkontoSpec | None = None
-    if is_enk(company):
-        private_withdrawals, private_injections = await _private_movements(
-            db, company=company, year=year
-        )
-        if landbruk.is_enabled(company):
-            count = await buskap.year_count(db, company=company, year=year)
-            if count is not None:
-                farm_count_totals = tuple(
-                    (item.naeringsspesifikasjon, item.closing)
-                    for item in count.totals
-                    if item.closing > ZERO
-                )
-            card_state = await skattekort.get_state(db, company=company, year=year)
-            if card_state.saved:
-                if card_state.jordbrukskonto.aktiv:
-                    jk = card_state.jordbrukskonto
-                    jordbrukskonto_spec = JordbrukskontoSpec(
-                        driftsenhet=card_state.driftsenhet,
-                        kommunenummer=card_state.kommunenummer,
-                        opening=jk.inngaaende_saldo,
-                        transferred=jk.overfoert_fra_drift,
-                        rate_percent=jk.valgt_sats,
-                        basis=jk.grunnlag,
-                        income=jk.inntektsfoering,
-                        deduction=jk.fradragsfoering,
-                        closing=jk.utgaaende_saldo,
-                    )
-                if card_state.toemmerkonto.aktiv:
-                    tk = card_state.toemmerkonto
-                    toemmerkonto_spec = ToemmerkontoSpec(
-                        driftsenhet=card_state.driftsenhet,
-                        opening=tk.inngaaende_saldo,
-                        transferred=tk.overfoert_fra_skogbruk,
-                        rate_percent=tk.valgt_sats,
-                        basis=tk.grunnlag,
-                        income=tk.inntektsfoering,
-                        deduction=tk.fradragsfoering,
-                        closing=tk.utgaaende_saldo,
-                    )
-    fritaksmetoden_summary: FritaksmetodenSummary | None = None
-    if not is_enk(company):
-        securities = await verdipapirer_service.list_securities(db, company=company)
-        if securities:
-            fritaksmetoden_summary = verdipapirer_service.summarize_fritaksmetoden(
-                securities, year=year
-            )
-    saved_grunnlag = await get_grunnlag_row(db, company=company, year=year)
-    temp_diffs = _decode_temp_diffs(
-        saved_grunnlag.midlertidige_forskjeller if saved_grunnlag else []
-    )
-    opening_equity_override = (
-        saved_grunnlag.inngaaende_egenkapital_overstyring if saved_grunnlag is not None else None
-    )
-    return Grunnlag(
-        year=year,
-        start=financial_year.start_date,
-        end=financial_year.end_date,
-        organisation_form=company.organisation_form,
-        year_closed=financial_year.closed_at is not None,
-        has_auditor=bool(found.has_auditor),
-        accounts=accounts,
-        saldo=await saldo_module.specification(db, company=company, year=year),
-        wound_up=is_final(company, year),
-        private_withdrawals=private_withdrawals,
-        private_injections=private_injections,
-        farm_count_totals=farm_count_totals,
-        jordbrukskonto=jordbrukskonto_spec,
-        toemmerkonto=toemmerkonto_spec,
-        fritaksmetoden=fritaksmetoden_summary,
-        temporary_differences=temp_diffs,
-        opening_equity_override=opening_equity_override,
-        schema_year=schema_year,
-    )
+    return raw
 
 
 @dataclass(frozen=True)
@@ -540,17 +554,20 @@ async def prepare(
     )
     if target_schema_year not in supported_years():
         require_supported(target_schema_year)
-    found = await auditor(db, company, answer=auditor_answer)
-    raw = await grunnlag(
-        db,
-        company=company,
-        year=year,
-        user=user,
-        found=found,
-        schema_year=target_schema_year,
-    )
+    with populate_existing_scope(db):
+        found = await auditor(db, company, answer=auditor_answer)
+        raw, saved_grunnlag, farm_card = await _load_grunnlag(
+            db,
+            company=company,
+            year=year,
+            user=user,
+            found=found,
+            schema_year=target_schema_year,
+        )
+        valuations = await verdipapirer_service.list_formue_valuations(
+            db, company=company, tax_year=year
+        )
     nsp = build(raw)
-    saved_grunnlag = await get_grunnlag_row(db, company=company, year=year)
     fremfoert_underskudd = (
         saved_grunnlag.fremfoert_underskudd if saved_grunnlag is not None else None
     )
@@ -559,9 +576,6 @@ async def prepare(
     )
     prior_import_source = (
         dict(saved_grunnlag.source_info or {}) if saved_grunnlag is not None else {}
-    )
-    valuations = await verdipapirer_service.list_formue_valuations(
-        db, company=company, tax_year=year
     )
     formue_entries = verdipapirer_service.to_formue_entries(valuations)
     if nsp.is_enk:
@@ -572,6 +586,7 @@ async def prepare(
             found.municipality_number
             if found.municipality_number
             and len(found.municipality_number) == 4
+            and found.municipality_number.isascii()
             and found.municipality_number.isdigit()
             else None
         )
@@ -582,11 +597,6 @@ async def prepare(
             13 - found.established_on.month
             if found.established_on is not None and found.established_on.year == year
             else personlig.DEFAULT_MONTHS
-        )
-        farm_card = (
-            await skattekort.get_state(db, company=company, year=year)
-            if landbruk.is_enabled(company)
-            else None
         )
         andel_innehaver_forslag = (
             farm_card.jordbruksfradrag.innehaver_andel_prosent
@@ -603,7 +613,11 @@ async def prepare(
             antall_maaneder=antall_maaneder_forslag,
             andel_innehaver=andel_innehaver_forslag,
         )
-        formue_values, formue_findings = personlig.formue(nsp, valuations=formue_entries)
+        formue_values, formue_findings = personlig.formue(
+            nsp,
+            valuations=formue_entries,
+            andel_innehaver=effective.andel_innehaver,
+        )
         pi, pi_findings = personlig.compute_personinntekt(
             nsp, accounts=raw.accounts, answers=effective
         )
@@ -695,25 +709,28 @@ def content_hash(
     opening_equity_override: Decimal | None = None,
     temporary_differences: Sequence[TemporaryDifferenceInput] = (),
     formue_valuations: Sequence[FormueValuation] = (),
+    farm_tax_card: skattekort.FarmTaxCardState | None = None,
 ) -> str:
     """SHA-256 of the næringsspesifikasjon plus manual SkattemeldingGrunnlag overrides.
 
-    ``fremfoert_underskudd`` and tax ``formue_valuations`` live in
-    ``skattemeldingUpersonlig`` rather than ``naeringsspesifikasjon``, so
-    hashing ``nsp_xml`` alone missed edits to carried-forward losses or formue
-    valuations after validation. When all override inputs are empty/None, keeps
-    the exact legacy ``sha256(nsp_xml)`` digest so existing stored filings stay
-    valid until any override changes.
+    ``fremfoert_underskudd``, tax ``formue_valuations``, and ENK
+    ``jordbruksfradrag`` from ``farm_tax_card`` live in the skattemelding XML
+    rather than ``naeringsspesifikasjon``, so hashing ``nsp_xml`` alone missed
+    edits to them after validation. When all override inputs are empty/None,
+    keeps the exact legacy ``sha256(nsp_xml)`` digest so existing stored filings
+    stay valid until any override changes.
     """
     hasher = hashlib.sha256(nsp_xml)
+    saved_farm_card = farm_tax_card if (farm_tax_card is not None and farm_tax_card.saved) else None
     has_overrides = (
         fremfoert_underskudd is not None
         or opening_equity_override is not None
         or bool(temporary_differences)
         or bool(formue_valuations)
+        or saved_farm_card is not None
     )
     if has_overrides:
-        override_payload = {
+        override_payload: dict[str, Any] = {
             "fremfoert_underskudd": _fmt_opt_money(fremfoert_underskudd),
             "opening_equity_override": _fmt_opt_money(opening_equity_override),
             "temporary_differences": [
@@ -737,6 +754,19 @@ def content_hash(
                 for v in formue_valuations
             ),
         }
+        if saved_farm_card is not None:
+            override_payload["farm_tax_card"] = {
+                "driftsenhet": saved_farm_card.driftsenhet,
+                "kommunenummer": saved_farm_card.kommunenummer,
+                "jordbruksfradrag_vilkaar_oppfylt": (
+                    saved_farm_card.jordbruksfradrag.vilkaar_oppfylt
+                ),
+                "ektefelle_andel_prosent": _fmt_opt_money(
+                    saved_farm_card.jordbruksfradrag.ektefelle_andel_prosent
+                ),
+                "jordbrukskonto_aktiv": saved_farm_card.jordbrukskonto.aktiv,
+                "toemmerkonto_aktiv": saved_farm_card.toemmerkonto.aktiv,
+            }
         hasher.update(b"\x00")
         hasher.update(json.dumps(override_payload, sort_keys=True, separators=(",", ":")).encode())
     return hasher.hexdigest()
@@ -751,47 +781,11 @@ def prepared_content_hash(prepared: Prepared, nsp_xml: bytes) -> str:
         opening_equity_override=prepared.opening_equity_override,
         temporary_differences=temp_diffs,
         formue_valuations=prepared.formue_valuations,
+        farm_tax_card=prepared.farm_tax_card,
     )
 
 
-# --- Filings ------------------------------------------------------------------------------
-
-
-async def filings_for(db: AsyncSession, company: Company, year: int) -> list[SkattemeldingFiling]:
-    """The year's filings, newest first."""
-    return list(
-        await db.scalars(
-            select(SkattemeldingFiling)
-            .where(SkattemeldingFiling.company_id == company.id, SkattemeldingFiling.year == year)
-            .options(selectinload(SkattemeldingFiling.documents))
-            .order_by(SkattemeldingFiling.id.desc())
-        )
-    )
-
-
-def latest_filed(filings: Sequence[SkattemeldingFiling]) -> SkattemeldingFiling | None:
-    """The newest filing that was sent, which is the one Skatteetaten holds."""
-    return next(
-        (f for f in filings if SkattemeldingStatus(f.status).is_filed),
-        None,
-    )
-
-
-async def get_filing(
-    db: AsyncSession, company: Company, filing_id: int, *, lock: bool = False
-) -> SkattemeldingFiling:
-    """One filing, through its company. ``lock`` for the reason MVA's ``get_filing`` gives."""
-    query = (
-        select(SkattemeldingFiling)
-        .where(SkattemeldingFiling.id == filing_id, SkattemeldingFiling.company_id == company.id)
-        .options(selectinload(SkattemeldingFiling.documents))
-    )
-    if lock:
-        query = query.with_for_update(of=SkattemeldingFiling)
-    filing = await db.scalar(query)
-    if filing is None:
-        raise SkattemeldingFilingNotFoundError("finner ikke skattemeldingen")
-    return filing
+# --- Answers serialization ----------------------------------------------------------------
 
 
 def answers_json(
@@ -852,7 +846,9 @@ def enk_answers_from(stored: dict[str, Any]) -> personlig.EnkAnswers:
     raw_months = stored.get("antall_maaneder")
     months = (
         raw_months
-        if isinstance(raw_months, int) and 1 <= raw_months <= 12
+        if isinstance(raw_months, int)
+        and not isinstance(raw_months, bool)
+        and 1 <= raw_months <= 12
         else personlig.DEFAULT_MONTHS
     )
     raw_naering = stored.get("naeringstype")
@@ -878,87 +874,24 @@ def enk_answers_from(stored: dict[str, Any]) -> personlig.EnkAnswers:
 def payout_from(stored: dict[str, Any]) -> int | None:
     """The payout the person stated, from a filing's answers; None before there was one."""
     payout = stored.get("likvidasjonsvederlag")
-    return payout if isinstance(payout, int) else None
+    return payout if isinstance(payout, int) and not isinstance(payout, bool) else None
 
 
-async def record_validation(
-    db: AsyncSession,
-    *,
-    company: Company,
+def _resolved_findings_for_answers(
     prepared: Prepared,
-    melding: FetchedMelding,
-    partsnummer: int,
     answers: upersonlig.Answers | personlig.EnkAnswers,
-    nsp_xml: bytes,
-    request_xml: bytes,
-    validation_xml: bytes,
-    result: Validering,
-    user_id: int | None,
-    forhaandsfastsetting: bool = False,
-    schema_year: int | None = None,
-    forhaandsfastsetting_format: str | None = None,
-) -> SkattemeldingFiling:
-    nsp = prepared.nsp
-    stored_answers = (
-        enk_answers_json(answers)
-        if isinstance(answers, personlig.EnkAnswers)
-        else answers_json(
-            answers,
-            forhaandsfastsetting=forhaandsfastsetting,
-            schema_year=schema_year if schema_year is not None else nsp.effective_schema_year,
-            forhaandsfastsetting_format=forhaandsfastsetting_format,
+) -> tuple[Finding, ...]:
+    """Ensure persisted ENK formue findings match ``answers.andel_innehaver``."""
+    if (
+        isinstance(answers, personlig.EnkAnswers)
+        and prepared.nsp.is_enk
+        and prepared.formue._andel_innehaver is not None
+        and prepared.formue._andel_innehaver != answers.andel_innehaver
+    ):
+        return personlig.reconcile_formue_findings(
+            prepared.findings,
+            prepared.nsp,
+            valuations=verdipapirer_service.to_formue_entries(prepared.formue_valuations),
+            andel_innehaver=answers.andel_innehaver,
         )
-    )
-    filing = SkattemeldingFiling(
-        company_id=company.id,
-        year=nsp.year,
-        status=(
-            SkattemeldingStatus.VALIDERT if result.accepted else SkattemeldingStatus.AVVIST
-        ).value,
-        melding_id=melding.id[:64],
-        partsnummer=partsnummer,
-        request_xml=request_xml.decode("utf-8"),
-        content_hash=prepared_content_hash(prepared, nsp_xml),
-        answers=stored_answers,
-        has_auditor=bool(prepared.auditor.has_auditor),
-        aarsresultat=nsp.result,
-        skattemessig_resultat=nsp.taxable_result,
-        beregnet_skatt=result.computed_tax,
-        findings=[
-            {"severity": f.severity.value, "code": f.code, "message": f.message}
-            for f in prepared.findings
-        ],
-        validation_status=result.result[:64],
-        validation_xml=validation_xml.decode("utf-8", errors="replace"),
-        validated_at=utc_now(),
-        created_by_user_id=user_id,
-        documents=[],
-    )
-    db.add(filing)
-    await db.flush()
-    return filing
-
-
-async def record_document(
-    db: AsyncSession,
-    filing: SkattemeldingFiling,
-    *,
-    data_type: str,
-    filename: str,
-    content_type: str,
-    content: bytes,
-    storage_key: str,
-) -> SkattemeldingFilingDocument:
-    stored = SkattemeldingFilingDocument(
-        filing_id=filing.id,
-        data_type=data_type,
-        filename=filename,
-        content_type=content_type,
-        byte_size=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
-        storage_key=storage_key,
-        fetched_at=utc_now(),
-    )
-    filing.documents.append(stored)
-    await db.flush()
-    return stored
+    return prepared.findings

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date as calendar_date
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -385,7 +385,9 @@ class OperatorStatusIncidentCreate(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
     status: IncidentStatus = IncidentStatus.INVESTIGATING
     impact: IncidentImpact = IncidentImpact.MINOR
-    affected_components: list[str] = Field(default_factory=list)
+    affected_components: list[Annotated[str, Field(max_length=64)]] = Field(
+        default_factory=list, max_length=20
+    )
     started_at: datetime | None = None
 
 
@@ -394,4 +396,6 @@ class OperatorStatusIncidentUpdate(BaseModel):
     body: str | None = Field(default=None, min_length=1, max_length=4000)
     status: IncidentStatus | None = None
     impact: IncidentImpact | None = None
-    affected_components: list[str] | None = None
+    affected_components: list[Annotated[str, Field(max_length=64)]] | None = Field(
+        default=None, max_length=20
+    )

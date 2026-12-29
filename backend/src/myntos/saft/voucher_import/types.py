@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from myntos.domain.arsoppgjor.findings import Finding, blocking
 from myntos.domain.ledger.chart import IMPORT_VOUCHER_TYPE
@@ -173,10 +173,6 @@ class ImportedVouchers:
     last_date: date
 
 
-def _day(value: date) -> str:
-    return f"{value.day}.{value.month}.{value.year}"
-
-
 def voucher_number(
     transaction: SourceTransaction, on: date, *, include_journal: bool = False
 ) -> str:
@@ -255,8 +251,15 @@ def _record_id(line: SourceLine, index: int, part: int, taken: set[str]) -> str:
 
 def _shared(total: Decimal, parts: Sequence[Decimal]) -> list[Decimal]:
     """``total`` split as ``parts`` split their sum, to the øre, the rounding on the largest."""
+    if not parts:
+        return []
     whole = sum((abs(part) for part in parts), ZERO)
-    shares = [(total * abs(part) / whole).quantize(ZERO) for part in parts]
+    if whole == ZERO or not total.is_finite() or not whole.is_finite():
+        return [ZERO] * len(parts)
+    try:
+        shares = [(total * abs(part) / whole).quantize(ZERO) for part in parts]
+    except InvalidOperation:
+        return [ZERO] * len(parts)
     largest = max(range(len(parts)), key=lambda index: abs(parts[index]))
     shares[largest] += total - sum(shares, ZERO)
     return shares

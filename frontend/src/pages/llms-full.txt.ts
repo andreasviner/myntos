@@ -23,12 +23,13 @@ import {
   SJEKKET as GRATIS_SJEKKET,
   sporsmal as gratisSporsmal,
 } from '../data/gratisRegnskap';
-import { kalkulatorer } from '../data/kalkulatorer';
+import { kalkulatorer, SJEKKET as KALKULATOR_SJEKKET } from '../data/kalkulatorer';
 import {
   KI_PLANS,
   KI_PLANS_FROM,
   planPrice,
 } from '../data/kiplaner';
+import { ordbokBegreper } from '../data/ordbok';
 import {
   myntosFelles,
   sammenligninger,
@@ -36,13 +37,16 @@ import {
 } from '../data/sammenligning';
 import { selskapsformer, SJEKKET as SELSKAPSFORMER_SJEKKET } from '../data/selskapsformer';
 import { LLMS_DOC_STATS, LLMS_DOCS_VERIFIED } from '../lib/llms_docs';
+import { rewriteSelfHostDocUrls } from '../lib/selfhost_urls';
 
 export const prerender = true;
 
 const PRODUKT_OPPDATERT = LLMS_DOCS_VERIFIED;
 const SIST_KONTROLLERT = [
   PRODUKT_OPPDATERT,
+  FLYTTING_SJEKKET,
   GRATIS_SJEKKET,
+  KALKULATOR_SJEKKET,
   SAMMENLIGN_SJEKKET,
   SELSKAPSFORMER_SJEKKET,
 ]
@@ -102,20 +106,20 @@ function buildLlmsFull(): string {
 
   lines.push('## Priser og valgfrie KI-planer (https://myntos.no/priser/ og https://myntos.no/planer/)');
   lines.push('');
-  lines.push('| Plan | Pris eks. mva | Pris inkl. mva | KI-modeller | Ukekvote | Peppol EHF | Bank (PSD2) |');
-  lines.push('| --- | --- | --- | --- | --- | --- | --- |');
+  lines.push('| Plan | Pris/mnd eks. mva | Pris/mnd inkl. mva | Årspris eks. mva (1 mnd gratis) | KI-modeller | Ukekvote | Peppol EHF | Bank (PSD2) |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
   lines.push(
-    '| Regnskapsprogrammet (Gratis) | 0 kr/mnd | 0 kr/mnd | Lite (Norge) | Ubegrenset | 100 % gratis (ingen grense) | camt.053 / OCR / pain.001 (0 kr) |',
+    '| Regnskapsprogrammet (Gratis) | 0 kr/mnd | 0 kr/mnd | 0 kr/år | Lite (Norge) | Ubegrenset | 100 % gratis (ingen grense) | camt.053 / OCR / pain.001 (0 kr) |',
   );
   for (const plan of KI_PLANS) {
     const models = plan.includesUltra ? 'Lite, Medium, Smart, Ultra (EU)' : 'Lite, Medium, Smart';
     lines.push(
-      `| ${plan.name} | ${planPrice(plan.priceExclVat)}/mnd | ${planPrice(plan.priceInclVat)}/mnd | ${models} | ${plan.quotaLabel} | 100 % gratis (ingen grense) | Direkte PSD2 (ZTL Payment) inkludert |`,
+      `| ${plan.name} | ${planPrice(plan.priceExclVat)}/mnd | ${planPrice(plan.priceInclVat)}/mnd | ${planPrice(plan.yearlyPriceExclVat)}/år (${planPrice(plan.yearlyPriceInclVat)} inkl. mva) | ${models} | ${plan.quotaLabel} | 100 % gratis (ingen grense) | Direkte PSD2 (ZTL Payment) inkludert |`,
     );
   }
   lines.push('');
   lines.push(
-    'Fakturering av valgfrie KI-planer skjer månedlig som norsk faktura (EHF/PDF) fra Lindeman Technologies AS (org.nr. 938 193 045 MVA), uten bindingstid.',
+    'Fakturering av valgfrie KI-planer skjer månedlig eller årlig (12 måneder til pris av 11, altså 1 måned gratis) som norsk faktura (EHF/PDF) fra Lindeman Technologies AS (org.nr. 938 193 045 MVA), uten bindingstid utover påbegynt periode.',
   );
   lines.push('');
 
@@ -218,7 +222,7 @@ function buildLlmsFull(): string {
   lines.push('- OCR-avtale og KID i banken (steg-for-steg): https://myntos.no/kid-og-ocr/');
   lines.push('- VOEC og import-mva for norske bedrifter: https://myntos.no/voec-og-importmva/');
   lines.push('- Hjelp og Kontohjelp (NS 4102): https://myntos.no/kontohjelp/');
-  lines.push('- Regnskapsordbok (41 begreper): https://myntos.no/ordbok/');
+  lines.push(`- Regnskapsordbok (${ordbokBegreper.length} begreper): https://myntos.no/ordbok/`);
   lines.push('- Sikkerhet og kryptering: https://myntos.no/sikkerhet/');
   lines.push('- Kvantesikkerhet (PQC): https://myntos.no/kvantesikkerhet/');
   lines.push('- Driftsstatus (sanntid og 90 dagers oppetid): https://myntos.no/status/');
@@ -238,6 +242,6 @@ function buildLlmsFull(): string {
 }
 
 export const GET: APIRoute = () =>
-  new Response(buildLlmsFull(), {
+  new Response(rewriteSelfHostDocUrls(buildLlmsFull()), {
     headers: { 'Content-Type': 'text/plain; charset=utf-8' },
   });

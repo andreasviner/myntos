@@ -22,8 +22,10 @@ never changes invoices that have already been issued.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» can view the list
-  but sees «Du har lesetilgang» instead of the form.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+  «Eier». «Tilbud og ordre», «Leser» and «Revisor» can view the list but see
+  «Du har lesetilgang» instead of the form (cost price is hidden for roles
+  without accounting read access).
 
 ## Steps: add a product
 
@@ -69,7 +71,7 @@ never changes invoices that have already been issued.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang» | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| «Du har lesetilgang» | Their role is read-only for products («Tilbud og ordre», «Leser» or «Revisor») | Ask an «Administrator» or «Eier» for a role that may manage products (such as «Salg og faktura» or «Medlem») |
 | «Produktnr. er allerede i bruk» | Another product in the company uses that number | Pick a different number or leave «Produktnr.» blank |
 | «Ugyldig salgskonto» | The account number does not exist, is inactive, or is not an income account | Open «Kontoplan» and check that the account is active and of type income (`3xxx`) |
 | «produktet har lagerbevegelser og kan ikke slettes …» | Inventory movements exist for this product | Press «Endre», untick «Aktivt produkt (synlig i fakturaskjemaet)», and press «Lagre endringer» to deactivate it instead |

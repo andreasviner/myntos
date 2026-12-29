@@ -88,6 +88,8 @@ class OssVoecSummary:
 
 
 def _quarter_date_range(year: int, quarter: int | None) -> tuple[date, date]:
+    if not 2000 <= year <= 2100:
+        raise InvalidProportionalVatError(f"ugyldig regnskapsår: {year}")
     if quarter is None:
         return date(year, 1, 1), date(year, 12, 31)
     if not 1 <= quarter <= 4:
@@ -178,10 +180,16 @@ async def compute_oss_voec_summary(
     cn_docs: dict[tuple[str, str, Decimal], set[int]] = defaultdict(set)
 
     for doc in docs:
-        country = (doc.buyer_country or "NO").strip().upper()
+        country = ((doc.buyer_country or "").strip() or "NO").upper()
         scheme = classify_b2c_scheme(country)
         sign = Decimal("-1") if doc.document_type is DocumentType.KREDITNOTA else Decimal("1")
-        fx = doc.exchange_rate if doc.currency_code != "NOK" and doc.exchange_rate else Decimal("1")
+        fx = (
+            doc.exchange_rate
+            if doc.currency_code != "NOK"
+            and doc.exchange_rate is not None
+            and doc.exchange_rate > ZERO
+            else Decimal("1")
+        )
 
         # Use document-level NOK restatement subtotals when available.
         computed = invoice_totals(doc)

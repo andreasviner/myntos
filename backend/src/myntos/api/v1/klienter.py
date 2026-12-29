@@ -11,11 +11,13 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from myntos.api.deps import CurrentSession, CurrentUser, DbSession
 from myntos.core.clock import as_utc
+from myntos.core.security import is_portal_origin
+from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.klienter import service as klienter_service
 
 router = APIRouter(tags=["klienter"])
@@ -76,6 +78,7 @@ class ClientOverviewResponse(BaseModel):
 
 @router.get("/klienter")
 async def list_clients(
+    request: Request,
     user: CurrentUser,
     session: CurrentSession,
     db: DbSession,
@@ -104,6 +107,10 @@ async def list_clients(
     Requires a human login session. Agent keys are strictly scoped to one
     company and always receive 403 ``not_for_agent_keys`` here.
     """
+    if is_portal_origin(request):
+        raise PermissionDeniedError(
+            "klientoversikten må åpnes i Myntos, ikke fra ansatt- eller timelisteportalen."
+        )
     overview = await klienter_service.overview_for_user(
         db, user_id=user.id, search=sok, session=session
     )

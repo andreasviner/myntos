@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/compact-cards.css';
+import '../styles/ki-batch-and-context.css';
 import '../styles/innkommende.css';
 import '../styles/innkommende-detail.css';
 import '../styles/innkommende-booking.css';
@@ -185,7 +186,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
           </div>
         </div>
 
-        <div class="trusted-block auto-ki-block">
+        <div class="trusted-block auto-ki-block" data-ki-only>
           <p class="field-label">Automatisk KI-lesing av mottatte bilag</p>
           <label class="checkbox-row" for="mail-auto-ki-enabled">
             <input type="checkbox" id="mail-auto-ki-enabled" checked />
@@ -503,8 +504,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
               </select>
             </label>
 
-            <div class="mail-composite-box" id="ehf-composite-box" hidden></div>
-
             <div class="field account-or-type-field" id="ehf-single-target-wrap">
               <div class="field-head-row">
                 <label for="book-type" id="book-type-label">Hva gjaldt fakturaen?</label>
@@ -805,7 +804,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
             </p>
             <h2 class="fs-form-title">Bokfør som bilag</h2>
 
-            <section class="mail-ki-surface" id="mail-ki-section" aria-label="KI-analyse av vedlegg" hidden>
+            <section class="mail-ki-surface" id="mail-ki-section" aria-label="KI-analyse av vedlegg" data-ki-only hidden>
               <div class="mail-ki-head">
                 <div class="mail-ki-head-left" id="mail-ki-head-left">
                   <span class="mail-ki-title">
@@ -1062,8 +1061,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
 <script>
   import {
     ApiError,
-    addApprovedEmailSender,
-    fetchIncomingMailBlob,
     getCompanyCatalogue,
     getInboundEmailSettings,
     getIncomingCounts,
@@ -1078,7 +1075,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     listIncomingMail,
     listParties,
     listTimeProjects,
-    type CashFlowType,
     type Company,
     type CompanyCatalogue,
     type InboundEmailSettings,
@@ -1091,12 +1087,15 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     type MailDocumentStatus,
     type Party,
     type PeppolStanding,
+    type SuggestionOption,
+    type SuggestionQuestion,
     type TimeProject,
     type User,
   } from '../lib/api';
   import { currentCompany, loadCompanies, showIncomingCount } from '../lib/company';
   import { toCompositeLineValues } from '../lib/composite_lines';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isKiAvailable } from '../lib/features';
   import {
     checkCompanyExternalReceiving,
     completeConfirmAndActivateEhf,
@@ -1125,8 +1124,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   } from '../lib/mottak';
   import {
     allCatalogueDirectAccounts,
-    booksAsForDirectAccount,
-    defaultTaxCodeForDirectAccount,
     eligibleDirectAccounts,
     isMottakDirectAccountEnabled,
     matchingCategoryForAccount,
@@ -1154,9 +1151,13 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   } from '../lib/mottak_compact_card';
   import {
     applyMailAiSuggestion,
+    applyMailClarificationOption,
     clearMailKiThinking,
+    renderMailAiOutput,
     type MailKiThinkingController,
   } from '../lib/mottak_ai_panel';
+  import { createMailPreviewController } from '../lib/mottak_preview';
+  import { createMottakSenderActions } from '../lib/mottak_sender_actions';
   import {
     createMottakCompositeController,
     type MottakCompositeController,
@@ -1167,11 +1168,15 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     wireMottakInboxControls,
   } from '../lib/mottak_inbox_controls';
   import {
+    applyMottakDirectAccountTax,
     parseMailBookingMode,
     parseMailPaymentMethod,
     parsePaidByRole,
+    populateMottakTypeSelect,
     syncEhfBookingModeDom,
     syncMailBookingModeDom,
+    syncMottakDirectAccountModeDom,
+    syncMottakMoreDetailsBadgesDom,
   } from '../lib/mottak_booking_mode';
   import { renderEhfAmountStrip } from '../lib/mottak_prepaid';
   import { wireMailDetailActions } from '../lib/mottak_mail_actions';
@@ -1199,7 +1204,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     takePendingEhfSetup,
     type ExternalReceivingState,
   } from '../lib/peppol';
-  import { canPreviewPdfInline } from '../lib/chatpdf';
   import { wireEhfDetailActions } from '../lib/mottak_ehf_actions';
   import {
     handlePsd2PaymentReturn,
@@ -1345,9 +1349,19 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   let selectedKey: string | null = null;
   let selectedEhf: IncomingEhfDetail | null = null;
   let selectedMail: IncomingMailDetail | null = null;
+  let answeredMailQuestionKeys = new Set<string>();
   let lastUnreadIndex = 0;
   let detailRequestSeq = 0;
-  let currentPreviewUrl: string | null = null;
+
+  const mailPreviewCtrl = createMailPreviewController({
+    dom: {
+      wrap: el('#mail-preview-wrap'),
+      imgSlot: el('#mail-preview-img-slot'),
+      pdfFrame: el<HTMLIFrameElement>('#mail-preview-pdf'),
+      pdfFallback: el('#mail-preview-pdf-fallback'),
+    },
+    isStillSelected: (mailId) => selectedMail !== null && selectedMail.id === mailId,
+  });
 
   type HistorySyncMode = 'push' | 'replace' | 'none';
 
@@ -1487,17 +1501,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   }
 
   function revokePreview(): void {
-    if (currentPreviewUrl !== null) {
-      URL.revokeObjectURL(currentPreviewUrl);
-      currentPreviewUrl = null;
-    }
-    const imgSlot = el('#mail-preview-img-slot');
-    imgSlot.replaceChildren();
-    el<HTMLIFrameElement>('#mail-preview-pdf').removeAttribute('src');
-    show(imgSlot, false);
-    show(el('#mail-preview-pdf'), false);
-    show(el('#mail-preview-pdf-fallback'), false);
-    show(el('#mail-preview-wrap'), false);
+    mailPreviewCtrl.revoke();
   }
 
   function clearAllEhfStatuses(): void {
@@ -1514,17 +1518,22 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     clearStatus(mailSecurityStatus);
   }
 
-  function closeDetail(historyMode: HistorySyncMode = 'replace'): void {
-    detailRequestSeq += 1;
-    const prevKey = selectedKey;
-    selectedKey = null;
+  function clearActiveDetailTransientState(): void {
     selectedEhf = null;
     selectedMail = null;
     ehfAccountPicker?.close();
     mailAccountPicker?.close();
     mailQuickSupplier?.reset();
+    mailAttachVoucherCtrl?.reset();
     activeMailThinking = clearMailKiThinking(activeMailThinking);
     revokePreview();
+  }
+
+  function closeDetail(historyMode: HistorySyncMode = 'replace'): void {
+    detailRequestSeq += 1;
+    const prevKey = selectedKey;
+    selectedKey = null;
+    clearActiveDetailTransientState();
     show(el('#fs-loading'), false);
     show(el('#fs-error'), false);
     show(el('#ehf-detail-card'), false);
@@ -1579,7 +1588,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
 
     // --- Compact email bar ---
     if (emailSettings !== null) {
-      renderEmailChannelBar(emailSettings, { mayManage, kiEnabled: company.ki_enabled });
+      renderEmailChannelBar(emailSettings, { mayManage, kiEnabled: isKiAvailable() && company.ki_enabled });
       updateSpamTabCount();
       draftAllowlist = [...emailSettings.allowed_senders];
       drawAllowlistChips();
@@ -1587,13 +1596,29 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     }
   }
 
+  const senderActions = createMottakSenderActions({
+    pageStatus,
+    spamClusterStatus,
+    mailSecurityStatus,
+    mailSpamStatus,
+    getCompanyId: () => activeCompany().id,
+    getEmailSettings: () => emailSettings,
+    setEmailSettings: (next) => {
+      emailSettings = next;
+    },
+    getSelectedMail: () => selectedMail,
+    drawChannelCards,
+    drawMailDetail,
+    refreshList,
+  });
+
   function drawSpamClusterBanner(): void {
     const company = selskap;
     renderSpamClusterBanner(emailSettings, {
       mayManage: company !== null && canInCompany(company, 'organization:manage'),
       isSpamView: activeFilter === 'spam',
       onApproveSender: (sender, triggerBtn) => {
-        void approveSenderFromClusterBanner(sender, triggerBtn);
+        void senderActions.approveFromClusterBanner(sender, triggerBtn);
       },
       onShowSpam: () => {
         activeFilter = 'spam';
@@ -1604,45 +1629,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
         void refreshList(false);
       },
     });
-  }
-
-  async function approveSenderFromClusterBanner(
-    sender: string,
-    triggerBtn: HTMLButtonElement,
-  ): Promise<void> {
-    triggerBtn.disabled = true;
-    clearStatus(spamClusterStatus);
-    try {
-      const res = await addApprovedEmailSender(activeCompany().id, {
-        sender,
-        move_spam_to_inbox: true,
-      });
-      emailSettings = res.settings;
-      drawChannelCards();
-      await refreshList(false);
-      setStatus(
-        pageStatus,
-        res.rescued_from_spam === 1
-          ? t(
-              `Godkjente ${res.sender} og flyttet 1 e-post fra Søppelpost til Innboks.`,
-              `Approved ${res.sender} and moved 1 email from Spam to Inbox.`,
-            )
-          : t(
-              `Godkjente ${res.sender} og flyttet ${res.rescued_from_spam} e-poster fra Søppelpost til Innboks.`,
-              `Approved ${res.sender} and moved ${res.rescued_from_spam} emails from Spam to Inbox.`,
-            ),
-        'ok',
-      );
-    } catch (error) {
-      setStatus(
-        spamClusterStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Fikk ikke godkjent avsenderen.', 'Could not approve the sender.'),
-      );
-    } finally {
-      triggerBtn.disabled = false;
-    }
   }
 
   function drawAllowlistChips(): void {
@@ -1746,40 +1732,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   }
 
   function populateTypeSelect(select: HTMLSelectElement, kind: 'faktura' | 'kreditnota'): void {
-    select.replaceChildren();
-    if (catalogue === null) return;
-    const wantedDirection = kind === 'kreditnota' ? 'inn' : 'ut';
-    const matching = catalogue.types.filter((entry) =>
-      kind === 'kreditnota'
-        ? entry.direction === 'inn' && entry.reverses !== null
-        : entry.direction === wantedDirection,
-    );
-    const ordered: CashFlowType[] =
-      matching.length > 0
-        ? matching
-        : catalogue.types.filter((entry) => entry.direction === wantedDirection);
-    const rest = catalogue.types.filter((entry) => !ordered.includes(entry));
-
-    const addGroup = (label: string, groupTypes: CashFlowType[]): void => {
-      if (groupTypes.length === 0) return;
-      const group = document.createElement('optgroup');
-      group.label = label;
-      for (const item of groupTypes) {
-        const option = document.createElement('option');
-        option.value = item.code;
-        option.textContent = `${translateText(item.label)} (${item.account_number})`;
-        group.append(option);
-      }
-      select.append(group);
-    };
-
-    addGroup(
-      kind === 'kreditnota'
-        ? t('Kreditering / refusjon', 'Credit / refund')
-        : t('Utgifter og kjøp', 'Expenses and purchases'),
-      ordered,
-    );
-    addGroup(t('Andre kategorier', 'Other categories'), rest);
+    populateMottakTypeSelect(select, catalogue, kind);
   }
 
   function syncEhfReverseChargeHint(): void {
@@ -1820,24 +1773,14 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     account: CatalogueAccount | null,
     opts?: { preserveTax?: boolean },
   ): void {
-    if (catalogue === null) return;
-    const taxSel = target === 'ehf' ? ehfTaxSelect : mailTaxSelect;
-    const userPicked = target === 'ehf' ? ehfTaxUserPicked : mailTaxUserPicked;
-    const isCreditNote = target === 'ehf' && selectedEhf?.document_type === 'kreditnota';
-    if (account === null) {
-      narrowTaxSelect(taxSel, 'ut');
-    } else {
-      const side = booksAsForDirectAccount(account);
-      const prevValue = taxSel.value;
-      narrowTaxSelect(taxSel, side);
-      const currentOption = [...taxSel.options].find((o) => o.value === prevValue);
-      const prevStillValid = currentOption !== undefined && !currentOption.hidden;
-      if (!opts?.preserveTax && (!userPicked || !prevStillValid)) {
-        taxSel.value = defaultTaxCodeForDirectAccount(account, catalogue, { isCreditNote });
-      } else if (!prevStillValid) {
-        taxSel.value = defaultTaxCodeForDirectAccount(account, catalogue, { isCreditNote });
-      }
-    }
+    applyMottakDirectAccountTax({
+      catalogue,
+      taxSelect: target === 'ehf' ? ehfTaxSelect : mailTaxSelect,
+      account,
+      userPicked: target === 'ehf' ? ehfTaxUserPicked : mailTaxUserPicked,
+      isCreditNote: target === 'ehf' && selectedEhf?.document_type === 'kreditnota',
+      preserveTax: opts?.preserveTax,
+    });
     if (target === 'ehf') {
       syncEhfReverseChargeHint();
     } else {
@@ -1847,32 +1790,19 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   }
 
   function syncDirectAccountModeUi(): void {
-    const toggleLabel = directAccountMode
-      ? t('Bruk kategori', 'Use category')
-      : t('Velg konto direkte', 'Choose account directly');
-
-    ehfTypeLabel.textContent = directAccountMode
-      ? t('Kontonummer', 'Account number')
-      : t('Hva gjaldt fakturaen?', 'What was the invoice for?');
-    ehfTypeLabel.htmlFor = directAccountMode ? 'book-account-input' : 'book-type';
-    ehfAccountModeBtn.textContent = toggleLabel;
-    show(ehfTypeSelect, !directAccountMode);
-    ehfTypeSelect.required = !directAccountMode;
-    show(ehfAccountWrap, directAccountMode);
-
-    mailTypeLabel.textContent = directAccountMode
-      ? t('Kontonummer', 'Account number')
-      : t('Hva gjaldt fakturaen?', 'What was the invoice for?');
-    mailTypeLabel.htmlFor = directAccountMode ? 'mail-book-account-input' : 'mail-book-type';
-    mailAccountModeBtn.textContent = toggleLabel;
-    show(mailTypeSelect, !directAccountMode);
-    mailTypeSelect.required = !directAccountMode;
-    show(mailAccountWrap, directAccountMode);
-
-    if (!directAccountMode) {
-      ehfAccountPicker?.close();
-      mailAccountPicker?.close();
-    }
+    syncMottakDirectAccountModeDom({
+      directAccountMode,
+      ehfTypeLabel,
+      ehfAccountModeBtn,
+      ehfTypeSelect,
+      ehfAccountWrap,
+      mailTypeLabel,
+      mailAccountModeBtn,
+      mailTypeSelect,
+      mailAccountWrap,
+      ehfAccountPicker,
+      mailAccountPicker,
+    });
     syncMailIncomeNote();
     syncPostingPreviews();
   }
@@ -1974,6 +1904,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       mailPartySelect,
       postingPreviewEl: isEhf ? ehfPostingPreview : mailPostingPreview,
       compositeDraftLines: !isEhf && mailCompositeCtrl?.isActive() ? mailCompositeCtrl.getDraftLines() : undefined,
+      answeredQuestionKeys: !isEhf ? answeredMailQuestionKeys : undefined,
     });
     if (openIfReady) {
       ctrl.openIfReady(snapshot);
@@ -1988,16 +1919,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   }
 
   function syncMoreDetailsBadges(): void {
-    const ehfKid = el<HTMLInputElement>('#book-kid').value.trim();
-    const ehfAsAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
-    ehfMoreBadge.textContent = ehfAsAp && ehfKid ? t('KID utfylt', 'KID filled') : '';
-    show(ehfMoreBadge, Boolean(ehfMoreBadge.textContent));
-
-    const mailKid = el<HTMLInputElement>('#mail-book-kid').value.trim();
-    const mailBank = el<HTMLInputElement>('#mail-book-bank-account').value.trim();
-    mailMoreBadge.textContent =
-      mailKid || mailBank ? t('Utfylt', 'Filled') : '';
-    show(mailMoreBadge, Boolean(mailMoreBadge.textContent));
+    syncMottakMoreDetailsBadgesDom(ehfMoreBadge, mailMoreBadge);
   }
 
   function setMailKiPickerOpen(open: boolean): void {
@@ -2180,7 +2102,8 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
           ? `${baseText} ${t('Ført som leverandørfaktura på konto 2400.', 'Recorded as a supplier invoice on account 2400.')}`
           : baseText;
     }
-    show(el('#detail-reopen-box'), doc.status === 'avvist' && mayWrite);
+    show(el('#detail-reopen-box'), doc.status === 'avvist');
+    show(el('#reopen-btn'), doc.status === 'avvist' && mayWrite);
     show(el('#detail-readonly-box'), doc.status === 'ny' && !mayWrite);
     show(el('#book-form'), doc.status === 'ny' && mayWrite);
 
@@ -2234,44 +2157,64 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     updateUnreadNavigation();
   }
 
-  const SAFE_PREVIEW_IMAGE_TYPES = new Set([
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-    'image/gif',
-  ]);
-
-  async function loadMailPreview(companyId: number, mailId: number, _contentType: string): Promise<void> {
-    revokePreview();
-    const blob = await fetchIncomingMailBlob(companyId, mailId);
-    // Ignore stale preview if user clicked another document while fetching.
-    if (blob === null || selectedMail === null || selectedMail.id !== mailId) return;
-    currentPreviewUrl = URL.createObjectURL(blob);
-    const safeType = blob.type.toLowerCase();
-    if (safeType === 'application/pdf') {
-      const frame = el<HTMLIFrameElement>('#mail-preview-pdf');
-      const fallback = el<HTMLParagraphElement>('#mail-preview-pdf-fallback');
-      if (canPreviewPdfInline()) {
-        frame.src = `${currentPreviewUrl}#navpanes=0`;
-        show(frame, true);
-        show(fallback, false);
-      } else {
-        show(frame, false);
-        show(fallback, true);
-      }
-      show(el('#mail-preview-wrap'), true);
-    } else if (SAFE_PREVIEW_IMAGE_TYPES.has(safeType)) {
-      const imgSlot = el('#mail-preview-img-slot');
-      const img = document.createElement('img');
-      img.alt = t('Forhåndsvisning av mottatt vedlegg', 'Preview of received attachment');
-      img.src = currentPreviewUrl;
-      imgSlot.replaceChildren(img);
-      show(imgSlot, true);
-      show(el('#mail-preview-wrap'), true);
-    }
+  function handleMailClarificationOption(
+    question: SuggestionQuestion,
+    option: SuggestionOption,
+  ): void {
+    const doc = selectedMail;
+    if (doc === null || !doc.ai_suggestion) return;
+    const { navigated } = applyMailClarificationOption(option, {
+      mailModeSelect: el<HTMLSelectElement>('#mail-book-mode'),
+      mailTypeSelect,
+      mailTaxSelect,
+      syncBookingMode: syncMailBookingMode,
+      syncTax: () => {
+        if (directAccountMode) {
+          applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+            preserveTax: true,
+          });
+        } else {
+          syncTaxSelect(mailTypeSelect, mailTaxSelect);
+        }
+      },
+      syncReverseCharge: syncMailReverseChargeHint,
+      onTaxPicked: () => {
+        mailTaxUserPicked = true;
+      },
+      onTypeSuggested: () => syncAccountPickerFromType('mail'),
+      onAccountSuggested: (accountNumber) => {
+        mailAccountPicker?.selectByNumber(accountNumber, { silent: true });
+        if (directAccountMode) {
+          applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+            preserveTax: true,
+          });
+        }
+      },
+      onSingleSuggested: () => mailCompositeCtrl?.close(),
+      onOpenSplit: () => {
+        mailCompositeCtrl?.openFromSingle({
+          typeCode: mailTypeSelect.value,
+          amount: el<HTMLInputElement>('#mail-book-amount').value,
+          taxCode: mailTaxSelect.value,
+        });
+      },
+    });
+    if (navigated) return;
+    answeredMailQuestionKeys.add(question.key);
+    renderMailAiOutput(el('#mail-ki-output'), doc.ai_suggestion, {
+      automatic: el<HTMLButtonElement>('#mail-ki-btn').dataset.analyzed !== 'true',
+      analyzedLevel: doc.ai_analyzed_level,
+      answeredQuestionKeys: answeredMailQuestionKeys,
+      onAnswerOption: handleMailClarificationOption,
+    });
+    placeMailKiLevelToggle(el<HTMLButtonElement>('#mail-ki-btn').dataset.analyzed === 'true');
+    updatePostingPreview('mail');
   }
 
   function drawMailDetail(doc: IncomingMailDetail): void {
+    if (selectedMail?.id !== doc.id) {
+      answeredMailQuestionKeys = new Set();
+    }
     selectedMail = doc;
     selectedEhf = null;
     selectedKey = `epost-${doc.id}`;
@@ -2311,7 +2254,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     el('#mail-excerpt').textContent = doc.body_excerpt ?? '';
     show(excerptWrap, Boolean(doc.body_excerpt) && doc.rendered_from_body !== true);
 
-    void loadMailPreview(company.id, doc.id, doc.content_type);
+    void mailPreviewCtrl.load(company.id, doc.id);
 
     show(el('#mail-booked-box'), doc.status === 'bokfort');
     show(el('#mail-ap-link'), doc.status === 'bokfort' && doc.supplier_invoice_id !== null);
@@ -2328,10 +2271,18 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
           ? `${baseText} ${t('Ført som leverandørfaktura på konto 2400.', 'Recorded as a supplier invoice on account 2400.')}`
           : baseText;
     }
-    show(el('#mail-reopen-box'), doc.status === 'avvist' && mayWrite);
+    show(el('#mail-reopen-box'), doc.status === 'avvist');
+    show(el('#mail-reopen-btn'), doc.status === 'avvist' && mayWrite);
     show(el('#mail-spam-box'), doc.status === 'spam' && mayWrite);
     show(el('#mail-readonly-box'), (doc.status === 'ny' || doc.status === 'spam') && !mayWrite);
     show(el('#mail-book-form'), doc.status === 'ny' && mayWrite);
+    mailAttachVoucherCtrl?.syncForMail({
+      mailId: doc.id,
+      status: doc.status,
+      messageId: doc.message_id ?? null,
+      mayWrite,
+      allOpenMails: unreadMailItems,
+    });
 
     if (doc.status === 'spam' && mayWrite) {
       const countdown = formatSpamCountdown(doc.spam_expires_at);
@@ -2376,13 +2327,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
         currentMessageId: doc.message_id ?? null,
         allOpenMails: unreadMailItems,
       });
-      mailAttachVoucherCtrl?.syncForMail({
-        mailId: doc.id,
-        status: doc.status,
-        messageId: doc.message_id ?? null,
-        mayWrite,
-        allOpenMails: unreadMailItems,
-      });
       syncAccountPickerFromType('mail');
       syncDirectAccountModeUi();
       fillTaxSelect(mailTaxSelect, catalogue.tax_codes);
@@ -2406,7 +2350,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
           ? `${doc.hint_vendor}, ${baseDesc}`
           : baseDesc;
       el<HTMLInputElement>('#mail-book-desc').value = hintedDesc.slice(0, 255);
-      show(el('#mail-ki-section'), company.ki_enabled);
+      show(el('#mail-ki-section'), isKiAvailable() && company.ki_enabled);
       const kiBtn = el<HTMLButtonElement>('#mail-ki-btn');
       const kiOutput = el('#mail-ki-output');
       show(el('#mail-ki-thinking'), false);
@@ -2429,12 +2373,22 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
           },
           syncReverseCharge: syncMailReverseChargeHint,
           onTypeSuggested: () => syncAccountPickerFromType('mail'),
+          onAccountSuggested: (accountNumber) => {
+            mailAccountPicker?.selectByNumber(accountNumber, { silent: true });
+            if (directAccountMode) {
+              applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+                preserveTax: true,
+              });
+            }
+          },
           onCompositeSuggested: (suggestedLines) => {
             if (catalogue !== null) {
               mailCompositeCtrl?.openWithLines(toCompositeLineValues(suggestedLines, catalogue));
             }
           },
           onSingleSuggested: () => mailCompositeCtrl?.close(),
+          answeredQuestionKeys: answeredMailQuestionKeys,
+          onAnswerOption: handleMailClarificationOption,
           automatic: true,
           analyzedLevel: doc.ai_analyzed_level,
         });
@@ -2463,6 +2417,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   ): Promise<void> {
     clearStatus(pageStatus);
     const seq = ++detailRequestSeq;
+    clearActiveDetailTransientState();
     selectedKey = `ehf-${incomingId}`;
     rememberUnreadPosition(selectedKey);
     syncUrlForDetail({ source: 'ehf', id: incomingId }, historyMode);
@@ -2489,6 +2444,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   ): Promise<void> {
     clearStatus(pageStatus);
     const seq = ++detailRequestSeq;
+    clearActiveDetailTransientState();
     selectedKey = `epost-${mailId}`;
     rememberUnreadPosition(selectedKey);
     syncUrlForDetail({ source: 'epost', id: mailId }, historyMode);
@@ -2666,62 +2622,6 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     }
   }
 
-  async function approveSenderEntry(entry: string): Promise<void> {
-    if (emailSettings === null || selectedMail === null) return;
-    const mailId = selectedMail.id;
-    const approveBtn = el<HTMLButtonElement>('#approve-sender-btn');
-    const domainBtn = el<HTMLButtonElement>('#approve-domain-btn');
-    const spamApproveBtn = el<HTMLButtonElement>('#mail-spam-approve-btn');
-    const spamRescueBtn = el<HTMLButtonElement>('#mail-spam-rescue-btn');
-    approveBtn.disabled = true;
-    domainBtn.disabled = true;
-    spamApproveBtn.disabled = true;
-    spamRescueBtn.disabled = true;
-    clearStatus(mailSecurityStatus);
-    clearStatus(mailSpamStatus);
-    try {
-      const res = await addApprovedEmailSender(activeCompany().id, {
-        sender: entry,
-        move_spam_to_inbox: true,
-      });
-      emailSettings = res.settings;
-      drawChannelCards();
-      await refreshList();
-      if (selectedMail === null || selectedMail.id !== mailId) return;
-      const refreshed = await getIncomingMail(activeCompany().id, mailId);
-      if (selectedMail === null || selectedMail.id !== mailId) return;
-      drawMailDetail(refreshed);
-      const message =
-        res.rescued_from_spam > 0
-          ? res.rescued_from_spam === 1
-            ? t(
-                `La til ${res.sender} i godkjente avsendere og flyttet 1 e-post fra Søppelpost til Innboks.`,
-                `Added ${res.sender} to approved senders and moved 1 email from Spam to Inbox.`,
-              )
-            : t(
-                `La til ${res.sender} i godkjente avsendere og flyttet ${res.rescued_from_spam} e-poster fra Søppelpost til Innboks.`,
-                `Added ${res.sender} to approved senders and moved ${res.rescued_from_spam} emails from Spam to Inbox.`,
-              )
-          : res.already_approved
-            ? t(`${res.sender} var allerede godkjent.`, `${res.sender} was already approved.`)
-            : t(`La til ${res.sender} i godkjente avsendere.`, `Added ${res.sender} to approved senders.`);
-      setStatus(mailSecurityStatus, message, 'ok');
-    } catch (error) {
-      if (selectedMail === null || selectedMail.id !== mailId) return;
-      setStatus(
-        mailSecurityStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Fikk ikke lagret godkjent avsender.', 'Could not save approved sender.'),
-      );
-    } finally {
-      approveBtn.disabled = false;
-      domainBtn.disabled = false;
-      spamApproveBtn.disabled = false;
-      spamRescueBtn.disabled = false;
-    }
-  }
-
   function wireControls(): void {
     // Open first unread invoice from inbox header
     el<HTMLButtonElement>('#start-review-btn').addEventListener('click', () => {
@@ -2807,6 +2707,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
           suppliers = [...suppliers, party].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
         }
         populateSupplierSelect(party.id);
+        updatePostingPreview('mail');
         setStatus(
           mailDetailStatus,
           mode === 'created'
@@ -2961,6 +2862,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       mailCompositeCtrl?.refreshLabels();
       syncEhfReverseChargeHint();
       syncMailReverseChargeHint();
+      syncEhfBookingMode();
       syncMailBookingMode();
       syncMoreDetailsBadges();
       syncPostingPreviews();
@@ -2973,6 +2875,8 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       form: el<HTMLFormElement>('#book-form'),
       sourceStatusEl: detailStatus,
       sourceSubmitBtn: el<HTMLButtonElement>('#book-submit'),
+      sourcePayNowBtn: el<HTMLButtonElement>('#book-pay-now-btn'),
+      sourceDismissBtn: el<HTMLButtonElement>('#dismiss-btn'),
       returnRow: el('#ehf-compact-return-row'),
       returnBtn: el<HTMLButtonElement>('#ehf-compact-return'),
       onViewAttachment: () => {
@@ -2989,6 +2893,8 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       form: el<HTMLFormElement>('#mail-book-form'),
       sourceStatusEl: mailDetailStatus,
       sourceSubmitBtn: el<HTMLButtonElement>('#mail-book-submit'),
+      sourcePayNowBtn: el<HTMLButtonElement>('#mail-book-pay-now-btn'),
+      sourceDismissBtn: el<HTMLButtonElement>('#mail-dismiss-btn'),
       returnRow: el('#mail-compact-return-row'),
       returnBtn: el<HTMLButtonElement>('#mail-compact-return'),
       onViewAttachment: () => {
@@ -3005,18 +2911,20 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       container: el('#mail-attach-voucher-slot'),
       getCompanyId: () => activeCompany().id,
       onAttached: async (voucherNo, attachedCount) => {
-        const current = selectedMail;
+        const currentId = selectedMail?.id ?? null;
         await refreshList();
-        if (current !== null) {
-          await openMailDetail(current.id, 'replace');
-          setStatus(
-            mailBookedStatus,
-            t(
-              `La ved ${attachedCount} dokument${attachedCount === 1 ? '' : 'er'} på bilag ${voucherNo}.`,
-              `Attached ${attachedCount} document${attachedCount === 1 ? '' : 's'} to voucher ${voucherNo}.`,
-            ),
-            'ok',
-          );
+        if (currentId !== null && selectedMail?.id === currentId) {
+          await openMailDetail(currentId, 'replace');
+          if (selectedMail?.id === currentId) {
+            setStatus(
+              mailBookedStatus,
+              t(
+                `La ved ${attachedCount} dokument${attachedCount === 1 ? '' : 'er'} på bilag ${voucherNo}.`,
+                `Attached ${attachedCount} document${attachedCount === 1 ? '' : 's'} to voucher ${voucherNo}.`,
+              ),
+              'ok',
+            );
+          }
         }
       },
     });
@@ -3059,7 +2967,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       setSelectedMail: (doc) => {
         selectedMail = doc;
       },
-      getCurrentPreviewUrl: () => currentPreviewUrl,
+      getCurrentPreviewUrl: () => mailPreviewCtrl.getCurrentUrl(),
       isDirectAccountMode: () => directAccountMode,
       getAccountPicker: () => mailAccountPicker,
       getSelectedProjectId: () =>
@@ -3077,7 +2985,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       canPayViaPsd2,
       getPsd2Readiness: () => psd2Readiness,
       clearAllMailStatuses,
-      approveSenderEntry,
+      approveSenderEntry: (entry) => senderActions.approveSenderEntry(entry),
       setMailKiPickerOpen,
       placeMailKiLevelToggle,
       syncMailTax: () => {
@@ -3091,6 +2999,19 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       },
       syncMailReverseChargeHint,
       syncAccountPickerFromType: () => syncAccountPickerFromType('mail'),
+      onAccountSuggested: (accountNumber) => {
+        mailAccountPicker?.selectByNumber(accountNumber, { silent: true });
+        if (directAccountMode) {
+          applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+            preserveTax: true,
+          });
+        }
+      },
+      getAnsweredQuestionKeys: () => answeredMailQuestionKeys,
+      onResetAnsweredQuestions: () => {
+        answeredMailQuestionKeys = new Set();
+      },
+      onAnswerOption: handleMailClarificationOption,
       updatePostingPreview: () => updatePostingPreview('mail'),
       syncMottakCompact: (openIfReady) => syncMottakCompact('mail', openIfReady),
       drawChannelCards,
@@ -3235,8 +3156,10 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
         })
       ) {
         void checkCompanyExternalReceiving(company.id, company.orgnr).then((detected) => {
-          externalReceiving = detected;
-          drawChannelCards();
+          if (externalReceiving === 'unknown') {
+            externalReceiving = detected;
+            drawChannelCards();
+          }
         });
       }
       await refreshList();
@@ -3253,7 +3176,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
         show(inboxBody, true);
       }
       void handlePsd2PaymentReturn(company.id, {
-        canWrite: mayWrite,
+        canWrite: mayWrite, canManage: mayManage,
         onBooked: async () => {
           await refreshList();
           if (selectedEhf !== null) {

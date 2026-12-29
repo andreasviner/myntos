@@ -32,6 +32,7 @@ import base64
 import hashlib
 import ipaddress
 import logging
+import re
 import socket
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, unquote, urlparse
@@ -44,11 +45,16 @@ import httpx
 
 from myntos.core.config import get_settings
 from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_bytes
+from myntos.integrations._http_safety import (
+    _hosts_agree_with_httpx,
+    _is_blocked_discovery_host,
+)
 
 logger = logging.getLogger(__name__)
 
 NORWEGIAN_SCHEME = "0192"
 META_SCHEME = "iso6523-actorid-upis"
+_ORGNR_RE = re.compile(r"^[0-9]{9}$")
 
 # Peppol BIS Billing 3.0 (EHF 3.0) document type identifiers in SMP hrefs.
 INVOICE_DOCTYPE = (
@@ -63,6 +69,7 @@ CREDIT_NOTE_DOCTYPE = (
 _HTTP_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
 _DNS_TIMEOUT = 5.0
 MAX_SMP_XML_BYTES = 1024 * 1024  # 1 MiB cap for external SMP ServiceGroup XML.
+_MAX_SMP_URL_LENGTH = 500
 _ALLOWED_SMP_PORTS = frozenset({80, 443})
 
 _IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -83,8 +90,11 @@ def _parse_xml(content: bytes) -> ET.Element:
 
 def bdxl_hostname(orgnr: str, *, sml_zone: str | None = None) -> str:
     """The BDXL DNS name for ``0192:<orgnr>`` under ``sml_zone``."""
+    cleaned = orgnr.strip()
+    if not _ORGNR_RE.fullmatch(cleaned):
+        raise SmpLookupError("ugyldig organisasjonsnummer")
     zone = (sml_zone or get_settings().peppol_sml_zone).strip().rstrip(".")
-    participant = f"{NORWEGIAN_SCHEME}:{orgnr}".lower().encode("ascii")
+    participant = f"{NORWEGIAN_SCHEME}:{cleaned}".lower().encode("ascii")
     digest = base64.b32encode(hashlib.sha256(participant).digest()).decode("ascii").rstrip("=")
     return f"{digest.lower()}.{META_SCHEME}.{zone}"
 
@@ -116,8 +126,18 @@ async def _resolve_host_ips(hostname: str, port: int) -> list[_IPAddress]:
     return ips
 
 
+def _has_traversal_segments(path: str) -> bool:
+    if not path:
+        return False
+    decoded = unquote(path)
+    segments = decoded.split("/")
+    return ".." in segments or "." in segments
+
+
 async def _validate_smp_target(url: str) -> None:
-    """Reject non-HTTP(S), non-standard ports, credentials, and non-global SMP IPs."""
+    """Reject non-HTTP(S), non-standard ports, credentials, local hosts, and non-global IPs."""
+    if "\\" in url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        raise SmpLookupError("ugyldig SMP-adresse")
     try:
         parsed = urlparse(url)
         scheme = parsed.scheme.lower()
@@ -125,15 +145,27 @@ async def _validate_smp_target(url: str) -> None:
     except ValueError as error:
         raise SmpLookupError("ugyldig SMP-adresse") from error
 
-    hostname = (parsed.hostname or "").strip().rstrip(".")
+    raw_hostname = (parsed.hostname or "").strip()
+    hostname = raw_hostname.rstrip(".")
     if (
         scheme not in ("http", "https")
         or not hostname
+        or ".." in raw_hostname
+        or "%" in raw_hostname
         or parsed.username is not None
         or parsed.password is not None
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+        or _has_traversal_segments(parsed.path)
         or port is None
+        or not _hosts_agree_with_httpx(url, scheme, hostname, parsed.port)
     ):
         raise SmpLookupError("ugyldig SMP-adresse")
+
+    if _is_blocked_discovery_host(hostname):
+        logger.warning("Refused blocked Peppol SMP target host")
+        raise SmpLookupError("SMP-adressen peker til et ikke-offentlig nettverk")
 
     try:
         literal_ip = ipaddress.ip_address(hostname)
@@ -172,7 +204,12 @@ def _extract_smp_url(service: str, regexp: str) -> str | None:
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_candidate):
         return None
     candidate = raw_candidate.strip()
-    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in candidate):
+    if (
+        not candidate
+        or len(candidate) > _MAX_SMP_URL_LENGTH
+        or "\\" in candidate
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in candidate)
+    ):
         return None
     try:
         parsed = urlparse(candidate)
@@ -180,14 +217,22 @@ def _extract_smp_url(service: str, regexp: str) -> str | None:
         port = _parse_smp_port(scheme=scheme, port=parsed.port)
     except ValueError:
         return None
+    raw_hostname = (parsed.hostname or "").strip()
+    hostname = raw_hostname.rstrip(".")
     if (
         scheme not in ("http", "https")
-        or not parsed.hostname
+        or not hostname
+        or ".." in raw_hostname
+        or "%" in raw_hostname
         or parsed.username is not None
         or parsed.password is not None
+        or parsed.params
         or parsed.query
         or parsed.fragment
+        or _has_traversal_segments(parsed.path)
         or port is None
+        or not _hosts_agree_with_httpx(candidate, scheme, hostname, parsed.port)
+        or _is_blocked_discovery_host(hostname)
     ):
         return None
     return candidate.rstrip("/")
@@ -199,17 +244,21 @@ async def _resolve_smp_url(hostname: str) -> str | None:
     Kept as a small helper so tests can replace DNS lookup without mocking
     dnspython internals.
     """
-    resolver = dns.asyncresolver.Resolver()
-    resolver.lifetime = _DNS_TIMEOUT
     try:
+        resolver = dns.asyncresolver.Resolver()
+        resolver.lifetime = _DNS_TIMEOUT
         answer = await resolver.resolve(hostname, "NAPTR")
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
         return None
-    except dns.exception.DNSException as error:
+    except (dns.exception.DNSException, OSError, TimeoutError) as error:
         logger.error("Peppol SML DNS lookup failed: %s", type(error).__name__, exc_info=error)
         raise SmpLookupError("fikk ikke svar fra Peppol SML") from error
 
-    for record in answer:
+    ordered = sorted(
+        answer,
+        key=lambda rec: (getattr(rec, "order", 0), getattr(rec, "preference", 0)),
+    )
+    for record in ordered:
         raw_service = getattr(record, "service", b"")
         raw_regexp = getattr(record, "regexp", b"")
         service = (
@@ -289,8 +338,15 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
 
             content_length = response.headers.get("content-length")
             if content_length is not None:
+                stripped_len = content_length.strip()
+                if not stripped_len.isascii():
+                    logger.error(
+                        "Peppol SMP %s returned non-ASCII Content-Length header",
+                        smp_host,
+                    )
+                    raise SmpLookupError("ugyldig Content-Length fra SMP")
                 try:
-                    declared = int(content_length.strip())
+                    declared = int(stripped_len)
                 except ValueError as error:
                     logger.error(
                         "Peppol SMP %s returned invalid Content-Length header",
@@ -298,6 +354,12 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
                         exc_info=error,
                     )
                     raise SmpLookupError("ugyldig Content-Length fra SMP") from error
+                if declared < 0:
+                    logger.error(
+                        "Peppol SMP %s returned negative Content-Length header",
+                        smp_host,
+                    )
+                    raise SmpLookupError("ugyldig Content-Length fra SMP")
                 if declared > MAX_SMP_XML_BYTES:
                     logger.error(
                         "Peppol SMP %s declared oversized response (%d bytes)",
@@ -318,7 +380,7 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
                     )
                     raise SmpLookupError("svaret fra mottakerens SMP er for stort")
                 chunks.append(chunk)
-    except (httpx.HTTPError, httpx.InvalidURL) as error:
+    except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as error:
         logger.error(
             "Peppol SMP %s lookup failed: %s",
             smp_host,

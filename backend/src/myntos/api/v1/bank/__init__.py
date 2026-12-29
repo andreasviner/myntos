@@ -28,7 +28,6 @@ from myntos.api.v1.bank.booking import (
     settle_multiple_invoices_from_line,
     settle_supplier_invoice_from_line,
 )
-from myntos.api.v1.bank.helpers import _line_response
 from myntos.api.v1.bank.pdf_statements import (
     PdfPeriodResponse,
     PdfPreviewResponse,
@@ -168,7 +167,6 @@ __all__ = [
     "SupplierInvoiceSuggestionResponse",
     "UnmatchedBankVoucherResponse",
     "UpdateBankRuleRequest",
-    "_line_response",
     "apply_rule_to_line",
     "batch_apply_rule_proposals",
     "book_incoming_ehf_from_line",

@@ -18,7 +18,7 @@ Myntos blocks sending RR-0002 when required fields or legal prerequisites are mi
 
 ## Before they start
 
-- Check that you are signed in with a role that can submit («Medlem», «Administrator», or «Eier») and that the signer holds an eligible role in Brønnøysund (styreleder, styremedlem, daglig leder, or Altinn «Regnskapsmedarbeider» / «Utfyller/Innsender» for årsregnskap).
+- Check that you are signed in with a role that can submit («Medlem», «Regnskapsfører», «Administrator», or «Eier») and that the signer holds an eligible role in Brønnøysund (styreleder, styremedlem, daglig leder, or Altinn «Regnskapsmedarbeider» / «Utfyller/Innsender» for årsregnskap).
 
 ## Steps
 
@@ -32,10 +32,10 @@ Myntos blocks sending RR-0002 when required fields or legal prerequisites are mi
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Regnskapsåret … er ikke avsluttet ennå» | Year-end closing has not been posted | Open «Årsavslutning» (`/arsavslutning/`), review tax and profit allocation, and close the year |
-| «Oppgi dato for fastsettelse av årsregnskapet» | General meeting adoption date is empty | Fill in «Fastsettelsesdato (generalforsamling)» under «Fastsettelse, revisjon og protokoller» and click «Lagre utkast og noter» |
+| «Oppgi dato for fastsettelse av årsregnskapet» | General meeting adoption date is empty | Open the «Selskap og styre» tab, fill in «Fastsettelsesdato (generalforsamling)» under «Fastsettelse, revisjon og protokoller», and click «Lagre utkast og noter» |
 | «Oppgi fullt navn på representant» | Confirming representative name is blank | Enter «Bekreftende representant (fullt navn)» and click «Lagre utkast og noter» |
 | «Regnskapet er endret siden klargjøring» | Vouchers or notes were modified after preparing the Altinn instance | Click «Klargjør og lås i Altinn (systembruker)» or «Klargjør i Altinn (ID-porten)» again to create a fresh instance |
-| Systembruker not authorized / 403 from Altinn | The Altinn system user lacks the «Årsregnskap» access package or is not approved yet | Open «Innstillinger for selskapet» (`/organisasjon/#selskap`) and verify «Altinn-tilkobling (systembruker)», or submit directly with «Send og signer med ID-porten» |
+| Systembruker not authorized / 403 from Altinn | The Altinn system user lacks the «Årsregnskap» access package or is not approved yet | Open «Innstillinger for selskapet» → «Tilkoblinger» (`/organisasjon/#altinn`) and verify «Altinn-tilkobling (systembruker)», or submit directly with «Send og signer med ID-porten» |
 
 ## Good to know
 

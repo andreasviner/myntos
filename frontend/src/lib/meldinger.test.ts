@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DialogSummary, KravItem } from './api';
+import { externalLink } from './meldinger_page/dom';
 import {
   dialogStatusLabel,
   dialogStatusTone,
@@ -99,12 +100,14 @@ describe('Dialogporten helpers', () => {
     );
   });
 
-  it('rejects non-https external URLs', () => {
+  it('rejects non-https external URLs and guards externalLink against unsafe schemes', () => {
     expect(isSafeExternalUrl('https://af.altinn.no/inbox/123')).toBe(true);
     expect(isSafeExternalUrl('http://af.altinn.no/inbox/123')).toBe(false);
     expect(isSafeExternalUrl('javascript:alert(1)')).toBe(false);
     expect(isSafeExternalUrl('data:text/html,hi')).toBe(false);
     expect(isSafeExternalUrl(null)).toBe(false);
+    expect(() => externalLink('javascript:alert(1)', 'Ond')).toThrow(TypeError);
+    expect(() => externalLink('http://af.altinn.no/inbox/123', 'Utrygg')).toThrow(TypeError);
   });
 });
 
@@ -112,6 +115,8 @@ describe('Krav og betalinger decimal and status helpers', () => {
   it('adds decimal amounts in integer ore without floating-point drift', () => {
     expect(parseOre('0.10')).toBe(10n);
     expect(parseOre('-42.50')).toBe(-4250n);
+    expect(parseOre('-0.00')).toBe(0n);
+    expect(parseOre('1.2.3')).toBe(0n);
     // 0.1 + 0.2 in JS float is 0.30000000000000004; BigInt ore is exact.
     expect(sumDecimalStrings(['0.10', '0.20'])).toBe('0.30');
     expect(
@@ -145,6 +150,28 @@ describe('Krav og betalinger decimal and status helpers', () => {
     const paid = sampleKrav({ gjenstaaende_belop: '0.00', renter_belop: '0.00', status: 'betalt' });
     expect(kravStatusLabel(paid, today)).toBe('Betalt');
     expect(kravStatusTone(paid, today)).toBe('done');
+
+    const feeOnlyOpen = sampleKrav({
+      gjenstaaende_belop: '0.00',
+      renter_belop: '0.00',
+      gebyr_belop: '500.00',
+      forfallsdato: '2026-12-10',
+      status: 'aapen',
+    });
+    expect(kravStatusLabel(feeOnlyOpen, today)).toBe('Åpent');
+    expect(kravStatusTone(feeOnlyOpen, today)).toBe('open');
+    expect(isKravOverdue(feeOnlyOpen, today)).toBe(false);
+
+    const feeOnlyOverdue = sampleKrav({
+      gjenstaaende_belop: '0.00',
+      renter_belop: '0.00',
+      gebyr_belop: '500.00',
+      forfallsdato: '2026-11-01',
+      status: 'aapen',
+    });
+    expect(isKravOverdue(feeOnlyOverdue, today)).toBe(true);
+    expect(kravStatusLabel(feeOnlyOverdue, today)).toBe('Forfalt');
+    expect(kravStatusTone(feeOnlyOverdue, today)).toBe('over');
   });
 
   it('formats 11-digit Norwegian bank accounts', () => {

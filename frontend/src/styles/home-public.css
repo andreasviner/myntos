@@ -386,8 +386,8 @@ html[data-auth='ut'][data-home-transparent-header='true'] .nav-auth-ut .btn-ghos
 
 /* --- Avsluttende CTA ---------------------------------------------------- */
 [data-home-section='public'] .cta {
-  background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
-  border-color: var(--accent-line);
+  background: var(--bg-tint);
+  border-color: var(--border);
 }
 
 [data-home-section='public'] .cta-title {
@@ -483,5 +483,159 @@ html[data-auth='ut'][data-home-transparent-header='true'] .nav-auth-ut .btn-ghos
   [data-home-section='public'] .cta-banner .btn {
     width: 100%;
     min-height: 2.95rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-auth='ut'][data-home-transparent-header='true'] .site-header,
+  [data-home-section='public'] .feature,
+  [data-home-section='public'] .reason-item,
+  [data-home-section='public'] .faq-more-chevron {
+    transition: none;
+  }
+
+  [data-home-section='public'] .feature:hover {
+    transform: none;
+  }
+}
+
+/* --- Enhetlig typografisk skala på offentlig forside (6 trinn) -----------
+   Samler tidligere 0,5 px-variasjoner til seks tydelige nivåer på forsiden:
+   Display (hero h1), seksjonstittel (h2), ingress/undertittel (1.25rem / 20px),
+   brødtekst og hovedknapper (1rem / 16px), kompakt UI (0.875rem / 14px) og
+   metadata/etiketter (0.75rem / 12px). */
+html[data-auth='ut'][data-home-transparent-header='true'] .site-header .nav-link,
+html[data-auth='ut'][data-home-transparent-header='true'] .nav-auth-ut .btn,
+html[data-auth='ut'][data-home-transparent-header='true'] .site-footer a,
+html[data-auth='ut'][data-home-transparent-header='true'] .site-footer .meta,
+html[data-auth='ut'][data-home-transparent-header='true'] .site-footer .footer-tagline {
+  font-size: 0.875rem;
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .site-footer h2 {
+  font-size: 0.75rem;
+}
+
+main.page [data-home-section='public'] :is(
+    .home-section > h2,
+    .section-head-row h2,
+    .ai-copy h2,
+    .open-code-copy h2,
+    .sibling-head h2,
+    .his-title,
+    .faq-head h2
+  ) {
+  font-size: clamp(1.625rem, 1.25rem + 1.05vw, 2.125rem);
+  line-height: 1.14;
+}
+
+main.page [data-home-section='public'] .hero-lead {
+  font-size: calc(1.25 * var(--hero-unit));
+}
+
+main.page [data-home-section='public'] :is(.cta-title, .his-chat-welcome h3) {
+  font-size: 1.25rem;
+}
+
+main.page [data-home-section='public'] :is(
+    .hero-actions .btn,
+    .card-title,
+    .pane-name,
+    .ai-lead,
+    .open-code-text,
+    .sibling-lead,
+    .faq-accordion summary,
+    .cta-banner .btn
+  ) {
+  font-size: 1rem;
+}
+
+main.page [data-home-section='public'] :is(
+    .hero-subnote,
+    .hero-ai-pill,
+    .section-more,
+    .card-hint,
+    .ai-points,
+    .text-action-link,
+    .pane-sub,
+    .pane-list,
+    .inv-head-id strong,
+    .inv-meta-value,
+    .inv-line,
+    .inv-line--total,
+    .filing-name strong,
+    .filing-price,
+    .filing-total,
+    .ki-convo-brand strong,
+    .ki-msg,
+    .ki-proposal-line strong,
+    .ki-confirm-btn,
+    .ki-confirmed-pill,
+    .ai-host-tab,
+    .chat-sim-title,
+    .chat-sim-user-bubble,
+    .chat-sim-reply,
+    .chat-sim-widget-brand,
+    .chat-sim-doc strong,
+    .chat-sim-amount,
+    .chat-sim-placeholder,
+    .his-tab,
+    .his-scene-caption,
+    .his-chat-welcome p,
+    .his-chat-bubble,
+    .his-think,
+    .his-inline-receipt__title,
+    .his-inline-receipt__amount,
+    .his-ledger-lead,
+    .his-mva-cta__copy,
+    .his-ki-input-box textarea,
+    .his-btn,
+    .his-btn-small,
+    .his-footnote,
+    .his-link-btn,
+    .faq-more-btn,
+    .faq-accordion .faq-answer,
+    .open-code-actions .btn,
+    .pane-cta .btn
+  ) {
+  font-size: 0.875rem;
+}
+
+main.page [data-home-section='public'] :is(
+    .inv-head-id small,
+    .inv-ehf-pill,
+    .inv-meta-label,
+    .inv-meta-sub,
+    .inv-line-sub,
+    .inv-line--muted,
+    .inv-check-note,
+    .filing-name small,
+    .ki-convo-brand small,
+    .ki-convo-tag,
+    .ki-proposal-line span,
+    .chat-sim-model,
+    .chat-sim-badge,
+    .chat-sim-tool-row,
+    .chat-sim-widget-meta,
+    .chat-sim-doc small,
+    .chat-sim-chip,
+    .chat-sim-composer-model,
+    .pane-tag,
+    .his-browser-url,
+    .his-chrome-replay-btn,
+    .his-ki-input-attach,
+    .his-ki-level-title,
+    .his-ki-level-opt,
+    .his-inline-receipt__badge,
+    .his-inline-receipt__sub,
+    .his-ledger-table,
+    .his-compact-badge
+  ) {
+  font-size: 0.75rem;
+}
+
+@media (max-width: 45rem) {
+  main.page [data-home-section='public'] .hero-lead {
+    font-size: 1rem;
   }
 }

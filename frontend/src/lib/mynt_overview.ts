@@ -68,13 +68,61 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
   if (!svg || !area || !box) return () => {};
 
   const mynt = new Actor({});
-  const shown = stage(svg, area, mynt);
   const pen = document.createElement('canvas').getContext('2d');
   let work: KiWork = 'stopped';
   let asleep = false;
   let timer = 0;
+  let pointing = 0;
+  let tornDown = false;
+  let filesObserver: MutationObserver | null = null;
+
+  const clearTimer = (): void => {
+    if (timer !== 0) {
+      window.clearTimeout(timer);
+      timer = 0;
+    }
+  };
+
+  const clearSleepState = (): void => {
+    if (!asleep) return;
+    asleep = false;
+    mynt.base = {};
+    mynt.awakeMs = Actor.AWAKE_MS;
+    delete svg.dataset.asleep;
+  };
+
+  const canWaitForQuiet = (): boolean =>
+    !tornDown && !asleep && !document.hidden && shown.onScreen && work !== 'working';
+
+  const teardown = (): void => {
+    if (tornDown) return;
+    tornDown = true;
+    clearTimer();
+    window.clearTimeout(pointing);
+    pointing = 0;
+    for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
+      document.removeEventListener(event, touched, { capture: true });
+    }
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    filesObserver?.disconnect();
+    filesObserver = null;
+    shown.stop();
+  };
+
+  const shown = stage(
+    svg,
+    area,
+    mynt,
+    () => {
+      if (canWaitForQuiet()) waitForQuiet();
+    },
+    () => {
+      clearTimer();
+    },
+  );
 
   const act = (what: Act, goesOn = false): void => {
+    if (tornDown) return;
     mynt.play(what, goesOn);
     shown.wake();
   };
@@ -82,11 +130,16 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
   // --- Minutes without a touch ---
 
   const wait = (then: () => void, ms: number): void => {
-    window.clearTimeout(timer);
+    clearTimer();
+    if (!canWaitForQuiet()) return;
     timer = window.setTimeout(() => {
-      // Nobody would see it, or he is busy with an answer: wait once more.
-      if (document.hidden || !shown.onScreen || work === 'working') waitForQuiet();
-      else then();
+      timer = 0;
+      if ('isConnected' in svg && !svg.isConnected) {
+        teardown();
+        return;
+      }
+      if (!canWaitForQuiet()) return;
+      then();
     }, ms);
   };
   const waitForQuiet = (): void =>
@@ -95,6 +148,7 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
       wait(sleep, SLEEPY_AFTER_MS);
     }, BORED_AFTER_MS);
   const sleep = (): void => {
+    clearTimer();
     asleep = true;
     mynt.look(null);
     mynt.base = ASLEEP;
@@ -103,23 +157,34 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
     act(DOZE_OFF);
   };
   const touched = (event?: Event): void => {
+    if (tornDown) return;
+    if ('isConnected' in svg && !svg.isConnected) {
+      teardown();
+      return;
+    }
     // Browsers also report a pointer that lies still when the page moves under it.
     if (event instanceof PointerEvent && event.type === 'pointermove') {
       if (event.movementX === 0 && event.movementY === 0) return;
     }
     if (asleep) {
-      asleep = false;
-      mynt.base = {};
-      mynt.awakeMs = Actor.AWAKE_MS;
-      delete svg.dataset.asleep;
+      clearSleepState();
       act(shown.onScreen ? WAKE_UP : AT_EASE);
     }
     waitForQuiet();
   };
+  const onVisibilityChange = (): void => {
+    if (tornDown) return;
+    if ('isConnected' in svg && !svg.isConnected) {
+      teardown();
+      return;
+    }
+    if (document.hidden) clearTimer();
+    else if (canWaitForQuiet()) waitForQuiet();
+  };
   for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
     document.addEventListener(event, touched, { passive: true, capture: true });
   }
-  document.addEventListener('visibilitychange', waitForQuiet);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   // --- The question box ---
 
@@ -131,6 +196,7 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
   };
   const follow = (): void => {
     touched();
+    if (tornDown) return;
     const { left, top } = box.getBoundingClientRect();
     const at = towards(left + caretAlong(box, pen), top + 24);
     mynt.base = leaning(at.x);
@@ -140,32 +206,42 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
   box.addEventListener('focus', follow);
   box.addEventListener('input', follow);
   box.addEventListener('blur', () => {
-    if (asleep) return;
+    if (asleep || tornDown) return;
     mynt.base = {};
     mynt.look(null);
     shown.wake();
   });
 
   const files = welcome.querySelector('[data-ki-attachments]');
-  if (files !== null) {
+  if (files !== null && typeof MutationObserver !== 'undefined') {
     let count = files.childElementCount;
-    new MutationObserver(() => {
+    filesObserver = new MutationObserver(() => {
       const before = count;
       count = files.childElementCount;
-      if (count > before && work !== 'working') act(PEEK);
-    }).observe(files, { childList: true });
+      if (count > before && work !== 'working') {
+        clearSleepState();
+        act(PEEK);
+        waitForQuiet();
+      }
+    });
+    filesObserver.observe(files, { childList: true });
   }
 
   // --- The pointer on him ---
 
-  let pointing = 0;
   const greet = (): void => {
-    if (!mynt.busy) act(GREET);
+    if (!tornDown && !mynt.busy && !asleep && work !== 'working') act(GREET);
   };
   area.addEventListener('pointerenter', ({ pointerType }) => {
-    if (pointerType === 'mouse') pointing = window.setTimeout(greet, POINT_DELAY_MS);
+    if (pointerType === 'mouse' && !tornDown) {
+      window.clearTimeout(pointing);
+      pointing = window.setTimeout(greet, POINT_DELAY_MS);
+    }
   });
-  area.addEventListener('pointerleave', () => window.clearTimeout(pointing));
+  area.addEventListener('pointerleave', () => {
+    window.clearTimeout(pointing);
+    pointing = 0;
+  });
   area.addEventListener('click', greet);
 
   waitForQuiet();
@@ -174,9 +250,11 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
   else shown.wake();
 
   return (next) => {
-    if (next === work) return;
+    if (tornDown || next === work) return;
     work = next;
     if (next === 'working') {
+      clearSleepState();
+      clearTimer();
       mynt.keep(CALCULATE);
       act(FETCH_CALCULATOR);
       return;
@@ -185,5 +263,6 @@ export function startOverviewMynt(welcome: HTMLElement): (work: KiWork) => void 
     if (next === 'stopped') act(AT_EASE);
     else if (mynt.finger) act(ANSWER, true);
     else act(NOD);
+    waitForQuiet();
   };
 }

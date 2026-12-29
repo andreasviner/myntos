@@ -53,6 +53,20 @@ EXACT_EN: dict[str, str] = {
         "The accounts or draft have changed since these figures were shown. Reload the page "
         "and review the figures before submitting."
     ),
+    # Wave 15 (#523 #35): aarsregnskap schema validation messages
+    "egendefinerte_noter må være en liste": "Custom notes must be a list.",
+    "hver egendefinert note må være et objekt": "Each custom note must be an object.",
+    # Wave 15 (#562): RR-0002 prior-import & XSD numeric limit errors/findings
+    "RR-0002-filen inneholder et beløp utenfor gyldig tallområde.": (
+        "The RR-0002 file contains an amount outside the valid numeric range."
+    ),
+    (
+        "En eller flere regnskapslinjer overstiger Brønnøysundregistrenes maksgrense "
+        "på 15 siffer (999 999 999 999 999) i RR-0002-U."
+    ): (
+        "One or more financial statement lines exceed the Brønnøysund Register Centre "
+        "maximum of 15 digits (999,999,999,999,999) in RR-0002-U."
+    ),
 }
 
 PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -137,7 +151,174 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Section 6-6).",
     ),
     (
+        re.compile(
+            r"^Sum overføringer og disponeringer \(([^)]+) kr\) stemmer ikke med "
+            r"årsresultatet \(([^)]+) kr\)\. Differanse: (.+?) kr\.$"
+        ),
+        r"Total transfers and allocations (\1 NOK) do not match the profit/loss for the "
+        r"year (\2 NOK). Difference: \3 NOK.",
+    ),
+    *(
+        (
+            re.compile(
+                rf"^Noteteksten for {re.escape(nb_label)} er (\d+) tegn, men "
+                r"Brønnøysundregistrene tillater maks (\d+) tegn\. "
+                r"Forkort teksten før innsending\.$"
+            ),
+            f"The note text for {en_label} is \\1 characters, but the Brønnøysund Register "
+            "Centre allows at most \\2 characters. Shorten the text before submitting.",
+        )
+        for nb_label, en_label in (
+            ("Note 1 (regnskapsprinsipper)", "Note 1 (accounting principles)"),
+            ("Note 1 (usikkerhet om fortsatt drift)", "Note 1 (going-concern uncertainty)"),
+            ("Note 2 (lønnskostnader)", "Note 2 (payroll expenses)"),
+            ("Note 3 (aksjekapital og aksjonærer)", "Note 3 (share capital and shareholders)"),
+            ("Note 4 (anleggsmidler)", "Note 4 (fixed assets)"),
+            ("Note 7 (gjeld og sikkerhetsstillelse)", "Note 7 (liabilities and collateral)"),
+            ("Note 7 (lån til ledende personer)", "Note 7 (loans to senior executives)"),
+            (
+                "Note 5-8 (skatt, egenkapital og tilleggsnoter)",
+                "Note 5-8 (tax, equity, and additional notes)",
+            ),
+            ("Note 7 (hovedvilkår lån til styret)", "Note 7 (key terms for board loans)"),
+            (
+                "Note 7 (hovedvilkår lån til daglig leder)",
+                "Note 7 (key terms for CEO loan)",
+            ),
+        )
+    ),
+    (
+        re.compile(
+            r"^Noteteksten for (.+?) er (\d+) tegn, men Brønnøysundregistrene tillater "
+            r"maks (\d+) tegn\. Forkort teksten før innsending\.$"
+        ),
+        r"The note text for \1 is \2 characters, but the Brønnøysund Register Centre allows "
+        r"at most \3 characters. Shorten the text before submitting.",
+    ),
+    (
         re.compile(r"^Årsregnskapet har feil som må rettes før innsending: (.+)$"),
         r"The annual accounts have errors that must be fixed before submission: \1",
+    ),
+    # Wave 15 (#523 #35): aarsregnskap/schemas.py Pydantic 422 validator messages
+    (
+        re.compile(r"^ugyldig boolsk verdi for (\S+)$"),
+        r"Invalid boolean value for \1.",
+    ),
+    (
+        re.compile(r"^ukjent notefelt: (.+)$"),
+        r"Unknown note field: \1.",
+    ),
+    (
+        re.compile(
+            r"^(regnskapsprinsipper|usikkerhet_fortsatt_drift_tekst|otp_tekst|"
+            r"lonnskostnad_fritekst|aksjekapital_tekst|anleggsmidler_fritekst|"
+            r"gjeld_fritekst|laan_vilkaar_styret|laan_vilkaar_daglig_leder|"
+            r"laan_fritekst|skatt_tekst|ytterligere_opplysninger) må være tekst$"
+        ),
+        r"\1 must be text.",
+    ),
+    (
+        re.compile(
+            r"^(regnskapsprinsipper|usikkerhet_fortsatt_drift_tekst|otp_tekst|"
+            r"lonnskostnad_fritekst|aksjekapital_tekst|anleggsmidler_fritekst|"
+            r"gjeld_fritekst|laan_vilkaar_styret|laan_vilkaar_daglig_leder|"
+            r"laan_fritekst|skatt_tekst|ytterligere_opplysninger) kan være høyst (\d+) tegn$"
+        ),
+        r"\1 can be at most \2 characters.",
+    ),
+    (
+        re.compile(r"^du kan ha høyst (\d+) egendefinerte noter$"),
+        r"You can have at most \1 custom notes.",
+    ),
+    (
+        re.compile(r"^tittel på egendefinert note kan være høyst (\d+) tegn$"),
+        r"Custom note title can be at most \1 characters.",
+    ),
+    (
+        re.compile(r"^tekst i egendefinert note kan være høyst (\d+) tegn$"),
+        r"Custom note text can be at most \1 characters.",
+    ),
+    # Wave 15 (#562): RR-0002 prior-import & XSD numeric bounds
+    (
+        re.compile(
+            r"^RR-0002-filen er oppgitt i (.+?), men Myntos støtter bare import av "
+            r"årsregnskap i NOK\.$"
+        ),
+        r"The RR-0002 file is denominated in \1, but Myntos only supports importing "
+        r"annual accounts in NOK.",
+    ),
+    (
+        re.compile(r"^Ukjent valør «([^»]+)» i RR-0002-filen \(forventet H, T eller M\)\.$"),
+        r"Unknown unit scale '\1' in the RR-0002 file (expected H, T, or M).",
+    ),
+    (
+        re.compile(r"^sammenligningstall for (\S+) overstiger maksgrense på 15 siffer\.?$"),
+        r"Comparative figure for \1 exceeds the 15-digit limit.",
+    ),
+    (
+        re.compile(r"^beløp for (\S+) overstiger maksgrense på 15 siffer\.?$"),
+        r"Amount for \1 exceeds the 15-digit limit.",
+    ),
+    (
+        re.compile(r"^verdi for (\S+) overstiger maks 9 siffer \(inntil 2 desimaler\)\.?$"),
+        r"Value for \1 exceeds the maximum of 9 digits (up to 2 decimal places).",
+    ),
+    *(
+        (
+            re.compile(
+                rf"^{re.escape(nb_label)} \(([^)]+)\) overstiger "
+                r"Brønnøysundregistrenes grense på maks 9 siffer "
+                r"\(med inntil 2 desimaler\) i RR-0002-U\.$"
+            ),
+            f"{en_label} (\\1) exceeds the Brønnøysund Register Centre limit of at most "
+            "9 digits (with up to 2 decimal places) in RR-0002-U.",
+        )
+        for nb_label, en_label in (
+            ("Antall årsverk", "Full-time equivalents (FTEs)"),
+            ("Rentesats lån til styret", "Interest rate on board loans"),
+            ("Rentesats lån til daglig leder", "Interest rate on CEO loan"),
+        )
+    ),
+    (
+        re.compile(
+            r"^(.+?) \(([^)]+)\) overstiger Brønnøysundregistrenes grense på maks "
+            r"9 siffer \(med inntil 2 desimaler\) i RR-0002-U\.$"
+        ),
+        r"\1 (\2) exceeds the Brønnøysund Register Centre limit of at most 9 digits "
+        r"(with up to 2 decimal places) in RR-0002-U.",
+    ),
+    *(
+        (
+            re.compile(
+                rf"^{re.escape(nb_label)} \(([^)]+)\) overstiger "
+                r"Brønnøysundregistrenes maksgrense på 15 siffer "
+                r"\(999 999 999 999 999\) i RR-0002-U\.$"
+            ),
+            f"{en_label} (\\1) exceeds the Brønnøysund Register Centre maximum of 15 "
+            "digits (999,999,999,999,999) in RR-0002-U.",
+        )
+        for nb_label, en_label in (
+            ("Egne aksjer (antall)", "Treasury shares (count)"),
+            ("Bundne bankinnskudd", "Restricted bank deposits"),
+            ("Gjeld over fem år", "Debt maturing after five years"),
+            ("Pantstillelser (gjeld)", "Pledged debt"),
+            ("Pantsatte eiendeler (verdi)", "Pledged assets (value)"),
+            ("Garantiforpliktelser", "Guarantee obligations"),
+            ("Lån til styret", "Loans to the board"),
+            ("Lån til daglig leder", "Loan to the CEO"),
+            ("Sikkerhetsstillelse for styret", "Security provided for the board"),
+            ("Sikkerhetsstillelse for daglig leder", "Security provided for the CEO"),
+            ("Note 4 (varige driftsmidler)", "Note 4 (tangible fixed assets)"),
+            ("Note 4 (immaterielle eiendeler)", "Note 4 (intangible assets)"),
+            ("Note 2 (lønnskostnader)", "Note 2 (payroll expenses)"),
+        )
+    ),
+    (
+        re.compile(
+            r"^(.+?) \(([^)]+)\) overstiger Brønnøysundregistrenes maksgrense på "
+            r"15 siffer \(999 999 999 999 999\) i RR-0002-U\.$"
+        ),
+        r"\1 (\2) exceeds the Brønnøysund Register Centre maximum of 15 digits "
+        r"(999,999,999,999,999) in RR-0002-U.",
     ),
 )

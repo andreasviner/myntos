@@ -53,8 +53,10 @@ ZERO = Decimal("0.00")
 # Excel workbook.
 MAX_BYTES = 10 * 1024 * 1024
 
-_ACCOUNT = re.compile(r"^\d{3,10}$")
-_DOTTED_ACCOUNT = re.compile(r"^([1-8]\d{3})(?:\.\d+)+$")
+_ACCOUNT = re.compile(r"^\d{3,10}$", re.ASCII)
+_DOTTED_ACCOUNT = re.compile(r"^([1-8]\d{3})(?:\.\d+)+$", re.ASCII)
+_ACC_RANGE_RE = re.compile(r"^[0-9]{4}\s*[-\u2013]\s*[0-9]{4}\b")
+_SUMMARY_WORD_RE = re.compile(r"^(?:sum|delsum|subtotal|total|totalt)\b", re.IGNORECASE)
 _SALDO_SHEET_KEYWORDS = ("saldobalanse", "trial balance", "trialbalance", "balanse", "saldo")
 
 
@@ -80,9 +82,13 @@ def parse_amount(raw: str) -> Decimal:
         negative, text = True, text[1:-1].strip()
     if text.endswith("-"):
         # Some exports put the sign last.
+        if negative:
+            raise ValueError(f"kan ikke lese beløpet {raw!r}")
         negative, text = True, text[:-1].strip()
     if not text:
         raise ValueError("tomt beløp")
+    if negative and text[0] in "+-":
+        raise ValueError(f"kan ikke lese beløpet {raw!r}")
     try:
         value = parse_strict_decimal(text)
     except ValueError as exc:
@@ -184,6 +190,7 @@ def _find_columns(header: list[str]) -> tuple[int, int | None, int | None, int |
             in {
                 "utgåendedebet",
                 "utgaendedebet",
+                "utgaaendedebet",
                 "ytddebit",
                 "endingdebit",
                 "closingdebit",
@@ -201,6 +208,7 @@ def _find_columns(header: list[str]) -> tuple[int, int | None, int | None, int |
             in {
                 "utgåendekredit",
                 "utgaendekredit",
+                "utgaaendekredit",
                 "ytdcredit",
                 "endingcredit",
                 "closingcredit",
@@ -212,23 +220,49 @@ def _find_columns(header: list[str]) -> tuple[int, int | None, int | None, int |
     )
     if closing_debit is not None and closing_credit is not None:
         return account, name, None, closing_debit, closing_credit
+    # Prefer an explicit closing-balance column ("Utgående saldo", "UB",
+    # "Ending Balance") over bare "Debet"/"Kredit" columns: Norwegian trial
+    # balances exported with IB + Debet + Kredit + UB carry period movements in
+    # Debet/Kredit and the actual closing balance in UB.
+    explicit_closing = next(
+        (
+            i
+            for i, n in enumerate(names)
+            if i != account
+            and (
+                (
+                    n.startswith(("utgående", "utgaende", "utgaaende"))
+                    and not n.endswith(("debet", "debit", "kredit", "credit"))
+                )
+                or n
+                in {
+                    "ub",
+                    "utgåendebalanse",
+                    "utgaendebalanse",
+                    "utgaaendebalanse",
+                    "sluttsaldo",
+                    "endingbalance",
+                    "closingbalance",
+                }
+            )
+        ),
+        None,
+    )
+    if explicit_closing is not None:
+        return account, name, explicit_closing, None, None
     debit = next((i for i, n in enumerate(names) if n in {"debet", "debit"}), None)
     credit = next((i for i, n in enumerate(names) if n in {"kredit", "credit"}), None)
     if debit is not None and credit is not None:
         return account, name, None, debit, credit
-    # The closing balance, most explicit wording first. "Saldo" alone comes
+    # Fallback balance columns, most explicit wording first. "Saldo" alone comes
     # last, because a file with both an opening and a closing column labels
     # them "Inngående saldo" and "Utgående saldo", and both contain it.
     preferences: tuple[Callable[[str], bool], ...] = (
-        lambda n: (
-            n.startswith(("utgående", "utgaende"))
-            or n in {"ub", "utgåendebalanse", "utgaendebalanse", "endingbalance", "closingbalance"}
-        ),
         lambda n: n in {"closing", "ytd", "netbalance", "netmovement"},
         lambda n: n in {"saldo", "beløp", "belop", "balanse", "balance", "sum", "amount"},
         lambda n: (
             ("saldo" in n or "balance" in n)
-            and not n.startswith(("inngående", "inngaende", "opening", "ib"))
+            and not n.startswith(("inngående", "inngaende", "inngaaende", "opening", "ib"))
         ),
     )
     for wanted in preferences:
@@ -315,6 +349,8 @@ def parse(content: bytes) -> list[SaldoRow]:
     parsed: list[SaldoRow] = []
     for line_no, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
         account = cell(row, account_col)
+        if _ACC_RANGE_RE.match(account):
+            continue
         # "1920 Bankinnskudd" in one cell is common enough to accept.
         raw_number, _, rest = account.partition(" ")
         dotted = _DOTTED_ACCOUNT.match(raw_number)
@@ -325,6 +361,9 @@ def parse(content: bytes) -> list[SaldoRow]:
             number = raw_number
             extra_tag = ""
         else:
+            continue
+        base_name = cell(row, name_col) or rest.strip() or None
+        if base_name and _SUMMARY_WORD_RE.match(base_name):
             continue
         try:
             if amount_col is not None:
@@ -357,7 +396,6 @@ def parse(content: bytes) -> list[SaldoRow]:
         signed = quantized
         if signed == ZERO:
             continue
-        base_name = cell(row, name_col) or rest.strip() or None
         full_name = (
             f"{base_name}{extra_tag}"
             if (base_name and extra_tag)

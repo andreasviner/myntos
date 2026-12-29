@@ -55,8 +55,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import smtplib
 import ssl
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from email.headerregistry import Address
@@ -156,39 +158,90 @@ class Mailer(Protocol):
 
 
 def _header_safe(value: str) -> str:
-    """Strip CR/LF, C0 controls, DEL, and Unicode line separators from header values.
+    """Strip control chars, lone surrogates, and Unicode line separators from header values.
 
     Names arrive from user input (an organization's name, a person's full name)
-    and end up in Subject and From. A CR, LF, C0 control, or Unicode line
-    separator in either can inject extra headers or break MIME folding.
+    and end up in Subject and From. CR/LF, C0/C1 controls, and Unicode line
+    separators can inject extra headers or break MIME folding, and lone UTF-16
+    surrogates (accepted by ``json.loads``) crash UTF-8 MIME serialization.
     """
     cleaned = "".join(
-        " " if (ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "\u0085\u2028\u2029") else ch
+        " "
+        if (
+            ord(ch) < 0x20
+            or 0x7F <= ord(ch) <= 0x9F
+            or 0xD800 <= ord(ch) <= 0xDFFF
+            or ch in "\u2028\u2029"
+        )
+        else ch
         for ch in value
     )
     return cleaned.strip()
 
 
+def _utf8_safe(value: str) -> str:
+    """Replace lone UTF-16 surrogates so MIME body and JSON UTF-8 encoding never crash."""
+    try:
+        value.encode("utf-8")
+        return value
+    except UnicodeEncodeError:
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+
+
 _FORBIDDEN_RECIPIENT_CHARS = frozenset(",;<>\"'\\()[] \t\r\n")
+_MIME_TOKEN_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
+_CLOUDFLARE_ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_ASCII_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _sanitize_mime_type(
+    maintype: str,
+    subtype: str,
+    *,
+    default_maintype: str,
+    default_subtype: str,
+    required_maintype: str | None = None,
+) -> tuple[str, str]:
+    """Validate RFC 2045 MIME type tokens so untrusted metadata cannot inject headers."""
+    clean_main = maintype.strip().lower()
+    clean_sub = subtype.split(";", 1)[0].strip().lower()
+    if (
+        not _MIME_TOKEN_RE.fullmatch(clean_main)
+        or not _MIME_TOKEN_RE.fullmatch(clean_sub)
+        or (required_maintype is not None and clean_main != required_maintype)
+    ):
+        return default_maintype, default_subtype
+    return clean_main, clean_sub
 
 
 def _validate_address(raw: str, *, role: str = "recipient") -> str:
-    # Reject control characters BEFORE stripping so leading/trailing CRLF or NUL
-    # cannot silently reshape a recipient header.
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+    # Reject control characters, lone surrogates, Unicode line separators, and
+    # invisible format characters (Cf, e.g. zero-width spaces) BEFORE stripping
+    # so they cannot reshape a header, spoof a domain, or crash
+    # ``email.headerregistry.Address``.
+    if any(
+        ord(ch) < 0x20
+        or 0x7F <= ord(ch) <= 0x9F
+        or 0xD800 <= ord(ch) <= 0xDFFF
+        or ch in "\u2028\u2029"
+        or unicodedata.category(ch) == "Cf"
+        for ch in raw
+    ):
         raise ValueError(f"invalid {role} email address")
     address = raw.strip()
     if (
         not address
         or len(address) > 255
-        or any(ch in _FORBIDDEN_RECIPIENT_CHARS for ch in address)
+        or any(ch in _FORBIDDEN_RECIPIENT_CHARS or ch.isspace() for ch in address)
         or address.count("@") != 1
     ):
         raise ValueError(f"invalid {role} email address")
     local, _, domain = address.partition("@")
     if (
         not local
+        or len(local) > 64
         or not domain
+        or len(domain) > 253
         or "." not in domain
         or local.startswith(".")
         or local.endswith(".")
@@ -198,7 +251,56 @@ def _validate_address(raw: str, *, role: str = "recipient") -> str:
         or ".." in domain
     ):
         raise ValueError(f"invalid {role} email address")
+    ascii_labels: list[str] = []
+    for label in domain.split("."):
+        try:
+            ascii_label = label.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            raise ValueError(f"invalid {role} email address") from None
+        if not _ASCII_DNS_LABEL_RE.fullmatch(ascii_label):
+            raise ValueError(f"invalid {role} email address")
+        ascii_labels.append(ascii_label)
+    if len(".".join(ascii_labels)) > 253:
+        raise ValueError(f"invalid {role} email address")
+    try:
+        parsed = Address(addr_spec=address)
+    except (ValueError, IndexError):
+        # Never chain ``Address``'s internal ValueError: it quotes the raw
+        # address string verbatim and would leak recipient PII via ``exc_info``.
+        raise ValueError(f"invalid {role} email address") from None
+    if parsed.username != local or parsed.domain != domain:
+        raise ValueError(f"invalid {role} email address")
     return address
+
+
+def _wire_address(address: str) -> str:
+    """Convert any IDN domain in an email address to ASCII Punycode for wire transport.
+
+    Python's default ``EmailMessage`` serialization encodes non-ASCII domains as
+    RFC 2047 encoded-words (``ola@=?utf-8?q?...?=.no``, illegal per RFC 2047 § 5),
+    ``make_msgid`` emits non-ASCII Message-IDs that fail ``as_bytes()``, and
+    ``smtplib.SMTP.send_message`` fails with ``SMTPNotSupportedError`` against any
+    relay without ``SMTPUTF8``. Converting non-ASCII domain labels to lowercase
+    A-labels (Punycode) keeps ASCII addresses unchanged while making Norwegian
+    IDN domains (``æ``, ``ø``, ``å``) deliverable across SMTP, Cloudflare, and
+    HTTP relays.
+    """
+    local, sep, domain = address.partition("@")
+    if not sep or domain.isascii():
+        return address
+    ascii_domain = ".".join(
+        label.encode("idna").decode("ascii").lower() for label in domain.split(".")
+    )
+    return f"{local}@{ascii_domain}"
+
+
+def _wire_address_key(address: str) -> str:
+    """Case-insensitive, IDN-normalized address key for matching relay bounce/delivery lists."""
+    cleaned = address.strip()
+    try:
+        return _wire_address(cleaned).casefold()
+    except UnicodeError:
+        return cleaned.casefold()
 
 
 def resolve_sender(mail: Mail, settings: Settings) -> str:
@@ -216,8 +318,8 @@ def resolve_sender(mail: Mail, settings: Settings) -> str:
     if mail.from_address is None:
         return default_sender
     requested = _validate_address(mail.from_address, role="sender")
-    _, _, default_domain = default_sender.partition("@")
-    _, _, requested_domain = requested.partition("@")
+    _, _, default_domain = _wire_address(default_sender).partition("@")
+    _, _, requested_domain = _wire_address(requested).partition("@")
     if requested_domain.casefold() == default_domain.casefold():
         return requested
     return default_sender
@@ -230,12 +332,12 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     server, and so a deployment with no SMTP host can still be checked for what
     it *would* have said.
     """
-    sender = resolve_sender(mail, settings)
+    sender = _wire_address(resolve_sender(mail, settings))
 
     message = EmailMessage()
     local, _, domain = sender.partition("@")
     message["From"] = Address(_header_safe(settings.mail_from_name), local, domain)
-    recipient = _validate_address(mail.to, role="recipient")
+    recipient = _wire_address(_validate_address(mail.to, role="recipient"))
     message["To"] = Address(addr_spec=recipient)
     message["Subject"] = _header_safe(mail.subject)
     # Both required of a message by RFC 5322, and both absent from everything
@@ -246,21 +348,28 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     # that reads the message before that, and for an SMTP relay that adds none.
     message["Date"] = formatdate(usegmt=True)
     message["Message-ID"] = make_msgid(domain=domain)
-    reply_to = mail.reply_to or settings.mail_reply_to
+    reply_to = (mail.reply_to or settings.mail_reply_to or "").strip() or None
     if reply_to is not None:
-        message["Reply-To"] = _header_safe(reply_to)
+        valid_reply_to = _wire_address(_validate_address(reply_to, role="reply-to"))
+        message["Reply-To"] = Address(addr_spec=valid_reply_to)
     # Text first, then HTML as the alternative: a client that renders neither
     # still shows something a person can read and act on.
-    message.set_content(mail.text)
+    message.set_content(_utf8_safe(mail.text))
     if mail.html is not None:
-        message.add_alternative(mail.html, subtype="html")
+        message.add_alternative(_utf8_safe(mail.html), subtype="html")
         _relate_images(message, mail.images)
     for attachment in mail.attachments:
+        maintype, subtype = _sanitize_mime_type(
+            attachment.maintype,
+            attachment.subtype,
+            default_maintype="application",
+            default_subtype="octet-stream",
+        )
         message.add_attachment(
             attachment.data,
-            maintype=attachment.maintype,
-            subtype=attachment.subtype,
-            filename=_header_safe(attachment.filename),
+            maintype=maintype,
+            subtype=subtype,
+            filename=_header_safe(attachment.filename) or "vedlegg",
         )
     return message
 
@@ -283,17 +392,27 @@ def _relate_images(message: EmailMessage, images: Sequence[InlineImage]) -> None
     if html_part is None:  # pragma: no cover - build_message just added one
         return
     for image in images:
+        clean_cid = _header_safe(image.cid).strip("<>")
+        if not clean_cid:
+            continue
+        _, clean_subtype = _sanitize_mime_type(
+            "image",
+            image.subtype,
+            default_maintype="image",
+            default_subtype="png",
+            required_maintype="image",
+        )
         html_part.add_related(
             image.data,
             maintype="image",
-            subtype=image.subtype,
+            subtype=clean_subtype,
             # Angle brackets: RFC 2392 addresses ``cid:x`` to a part whose
             # Content-ID header is ``<x>``. add_related adds them if they are
             # missing, but writing them is what makes the pairing readable.
-            cid=f"<{image.cid}>",
+            cid=f"<{clean_cid}>",
             # Named, because a client that lists parts anyway should list
             # something a person recognises rather than a bare id.
-            filename=f"{image.cid}.{image.subtype}",
+            filename=f"{clean_cid}.{clean_subtype}",
         )
 
 
@@ -348,8 +467,9 @@ class SmtpMailer:
             # Logged at ERROR (without recipient address) so SMTP relay outages
             # and broken credentials reach /drift/; recorder._notify wraps its
             # own calls in suppress_recording() to avoid recursion.
-            # Never pass exc_info for SMTPRecipientsRefused because its repr
-            # embeds the recipient email address verbatim.
+            # Never pass exc_info for SMTPRecipientsRefused or SMTPResponseException
+            # subclasses (SMTPDataError, SMTPSenderRefused, SMTPAuthenticationError,
+            # etc.) because their raw reply text can embed recipient addresses verbatim.
             if isinstance(error, smtplib.SMTPRecipientsRefused):
                 if any(
                     isinstance(code, int) and 500 <= code < 600
@@ -357,6 +477,12 @@ class SmtpMailer:
                 ):
                     record_recipient_bounce(recipient, settings=self._settings)
                 logger.error("could not send mail via SMTP: %s", type(error).__name__)
+            elif isinstance(error, smtplib.SMTPResponseException):
+                logger.error(
+                    "could not send mail via SMTP: %s (code=%s)",
+                    type(error).__name__,
+                    error.smtp_code,
+                )
             else:
                 logger.error(
                     "could not send mail via SMTP: %s", type(error).__name__, exc_info=error
@@ -386,8 +512,14 @@ class SmtpMailer:
                 # create_default_context does. A relay whose certificate does
                 # not check out is a relay reading the mail.
                 client.starttls(context=ssl.create_default_context())
-            if settings.smtp_username is not None and settings.smtp_password is not None:
-                client.login(settings.smtp_username, settings.smtp_password.get_secret_value())
+            smtp_user = (settings.smtp_username or "").strip()
+            smtp_pass = (
+                settings.smtp_password.get_secret_value()
+                if settings.smtp_password is not None
+                else ""
+            )
+            if smtp_user and smtp_pass:
+                client.login(smtp_user, smtp_pass)
             client.send_message(message)
 
 
@@ -429,7 +561,7 @@ class CloudflareMailer:
     async def send(self, mail: Mail) -> Delivery:
         settings = self._settings
         try:
-            sender = resolve_sender(mail, settings)
+            sender = _wire_address(resolve_sender(mail, settings))
             message = build_message(mail, settings)
         except ValueError as error:
             logger.error(
@@ -439,11 +571,16 @@ class CloudflareMailer:
         assert settings.cloudflare_account_id is not None  # noqa: S101 - see mail_configured
         assert settings.cloudflare_email_token is not None  # noqa: S101 - see mail_configured
         assert settings.mail_from is not None  # noqa: S101 - see mail_configured
-        url = (
-            "https://api.cloudflare.com/client/v4/accounts/"
-            f"{settings.cloudflare_account_id}/email/sending/send_raw"
-        )
-        recipient = mail.to.strip()
+        account_id = settings.cloudflare_account_id.strip()
+        if (
+            not account_id
+            or ".." in account_id
+            or not _CLOUDFLARE_ACCOUNT_ID_RE.fullmatch(account_id)
+        ):
+            logger.error("invalid Cloudflare account ID configured for mail")
+            return Delivery(sent=False, error="invalid Cloudflare account ID")
+        url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/email/sending/send_raw"
+        recipient = _wire_address(mail.to.strip())
         decision = await guard_outbound_mail(
             recipient=recipient,
             subject=mail.subject,
@@ -451,15 +588,12 @@ class CloudflareMailer:
         )
         if not decision.allowed:
             return Delivery(sent=False, error=decision.reason)
+        token = settings.cloudflare_email_token.get_secret_value().strip()
         try:
             async with _client() as client:
                 response = await client.post(
                     url,
-                    headers={
-                        "Authorization": (
-                            f"Bearer {settings.cloudflare_email_token.get_secret_value()}"
-                        )
-                    },
+                    headers={"Authorization": f"Bearer {token}"},
                     json={
                         "from": sender,
                         "recipients": [recipient],
@@ -496,8 +630,8 @@ class CloudflareMailer:
         result = response.json().get("result")
         if not isinstance(result, dict):
             result = {}
-        delivered_lower = {str(addr).strip().casefold() for addr in (result.get("delivered") or [])}
-        outcome = "delivered" if recipient.casefold() in delivered_lower else "queued"
+        delivered_lower = {_wire_address_key(str(addr)) for addr in (result.get("delivered") or [])}
+        outcome = "delivered" if _wire_address_key(recipient) in delivered_lower else "queued"
         logger.info("mail %s by Cloudflare: %s", outcome, result.get("message_id"))
         return Delivery(sent=True)
 
@@ -514,7 +648,7 @@ def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> tuple[st
     Guessing "probably fine" here would tell an inviter their colleague was
     emailed on the strength of a response nobody could read.
     """
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         # Log HTTP status and provider error codes only, never raw response
         # text, which can echo recipient email addresses into ERROR logs.
         error_codes = ""
@@ -547,9 +681,9 @@ def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> tuple[st
         detail = f"codes={','.join(codes)}" if codes else "refused without saying why"
         return detail, False
     result = body.get("result")
-    recipient_key = recipient.strip().casefold()
+    recipient_key = _wire_address_key(recipient)
     bounced = {
-        str(addr).strip().casefold()
+        _wire_address_key(str(addr))
         for addr in (result.get("permanent_bounces") or [] if isinstance(result, dict) else [])
     }
     if recipient_key in bounced:
@@ -562,7 +696,7 @@ def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> tuple[st
     # otherwise the request fails outright and the branch above catches it.
     # Checked against the send_raw reference, 2026-10-09.
     suppressed = {
-        str(addr).strip().casefold()
+        _wire_address_key(str(addr))
         for addr in (result.get("suppressed_recipients") or [] if isinstance(result, dict) else [])
     }
     if recipient_key in suppressed:

@@ -50,6 +50,7 @@ from typing import IO, BinaryIO
 
 from starlette.datastructures import UploadFile
 
+from myntos.db.session import run_uninterruptible
 from myntos.saft import archive as export_archive
 from myntos.saft import formats, move, printout, reader
 from myntos.saft.errors import InvalidPrintoutError, InvalidSaftFileError, SaftNotPrintoutError
@@ -91,6 +92,14 @@ _TRIPLETEX_REPORT_PREFIXES = (
     "ansattspesifikasjon",
 )
 _MAX_SNIFF_XLSX_BYTES = 50 * 1024 * 1024
+
+
+def _clean_filename(raw: str | None, fallback: str) -> str:
+    """Strip NUL/C0/control bytes from untrusted filenames before DB/JSONB storage."""
+    if not raw:
+        return fallback
+    cleaned = "".join(ch for ch in raw if ch.isprintable()).strip()
+    return cleaned[:255] or fallback
 
 
 @dataclass(frozen=True)
@@ -151,8 +160,8 @@ async def keep_saft_files(
                 "Velg et tidligere startår, eller la startår stå tomt"
             )
         _check_count(purpose, _read(kept))
-    except Exception:
-        await forget(store, [file.key for file in kept])
+    except BaseException:
+        await run_uninterruptible(forget(store, [file.key for file in kept]))
         raise
     return kept
 
@@ -166,21 +175,33 @@ async def keep_printouts(store: WorkingStore, uploads: Sequence[UploadFile]) -> 
             f"Myntos leser høyst {printout.MAX_FILES} utskrifter i samme opplasting. Last opp "
             "resten etterpå"
         )
+    known_total = 0
     for upload in uploads:
         _check_size(upload, printout.MAX_UPLOAD_BYTES, InvalidPrintoutError)
+        if upload.size is not None:
+            known_total += upload.size
+            if known_total > printout.MAX_UPLOAD_BYTES:
+                name = upload.filename or "utskriften"
+                raise InvalidPrintoutError(
+                    f"«{name}» er større enn {_size(printout.MAX_UPLOAD_BYTES)}. "
+                    "Skriv ut en kortere periode om gangen"
+                )
         await asyncio.to_thread(_refuse_unless_pdf, upload.file, upload.filename or "Filen")
     kept: list[KeptFile] = []
+    total_stored = 0
     try:
         for index, upload in enumerate(uploads):
-            filename = upload.filename or f"utskrift-{index + 1}.pdf"
+            filename = _clean_filename(upload.filename, f"utskrift-{index + 1}.pdf")
+            remaining = max(0, printout.MAX_UPLOAD_BYTES - total_stored)
             stored = await store.save(
                 _pieces(
                     upload.file,
-                    max_bytes=printout.MAX_UPLOAD_BYTES,
+                    max_bytes=remaining,
                     error_cls=InvalidPrintoutError,
                     name=filename,
                 )
             )
+            total_stored += stored.size
             kept.append(
                 KeptFile(
                     filename=filename,
@@ -188,8 +209,8 @@ async def keep_printouts(store: WorkingStore, uploads: Sequence[UploadFile]) -> 
                     size=stored.size,
                 )
             )
-    except Exception:
-        await forget(store, [file.key for file in kept])
+    except BaseException:
+        await run_uninterruptible(forget(store, [file.key for file in kept]))
         raise
     return kept
 
@@ -281,7 +302,7 @@ def _meta_header(format_override: str, software_hint: str | None) -> bytes:
 def _is_tripletex_companion_csv(name: str, sample: bytes) -> bool:
     if formats.is_tripletex_ledger_csv(sample):
         return True
-    base = name.rsplit("/", 1)[-1].lower()
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
     return base.endswith(".csv") and base.startswith(_TRIPLETEX_REPORT_PREFIXES)
 
 
@@ -314,9 +335,21 @@ async def _bundle_loose_tripletex_csvs(
     _check_count(purpose, _read(kept) + 1)
     buf = io.BytesIO()
     total_raw = 0
+    used_names: set[str] = set()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for idx, upload in enumerate(companions):
-            member_name = (upload.filename or f"tripletex-{idx + 1}.csv").rsplit("/", 1)[-1]
+            raw_base = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+            base = _clean_filename(raw_base, f"tripletex-{idx + 1}.csv")
+            if base in {".", ".."}:
+                base = f"tripletex-{idx + 1}.csv"
+            if not base.lower().endswith(".csv"):
+                base = f"{base}.csv"
+            member_name = base
+            suffix_num = idx + 1
+            while member_name.lower() in used_names:
+                member_name = f"{base[:-4]}-{suffix_num}.csv"
+                suffix_num += 1
+            used_names.add(member_name.lower())
             remaining = reader.MAX_UPLOAD_BYTES - total_raw
             data = await asyncio.to_thread(_read_bounded_seek0, upload.file, remaining)
             if data is None:
@@ -473,8 +506,10 @@ async def _keep_saft(
     skipped_years: list[int] | None = None,
 ) -> None:
     """Store the ledger files of one upload, appending each to ``kept`` as it is stored."""
-    name = upload.filename or "saft.xml"
+    name = _clean_filename(upload.filename, "saft.xml")
     head = await asyncio.to_thread(_head, upload.file)
+    if not head:
+        raise InvalidSaftFileError(f"«{name}» er tom")
     if head != _ZIP:
         if format_override in {"kronel_dump", "myntos_dump"}:
             raise InvalidSaftFileError(f"«{name}» er ikke en gyldig regnskapsdump (.zip)")
@@ -602,7 +637,7 @@ async def _keep_saft(
             # refused for being a thousand, not after the first batch is stored.
             _check_count(purpose, _read(kept) + len(selected_members))
             for info in selected_members:
-                member_name = info.filename.rsplit("/", 1)[-1]
+                member_name = _clean_filename(info.filename.rsplit("/", 1)[-1], "saft.xml")
                 try:
                     member = await asyncio.to_thread(archive.open, info)
                     with member:
@@ -658,9 +693,14 @@ async def _keep_saft(
                     return
             _check_count(purpose, _read(kept) + len(selected_nested))
             for item in selected_nested:
+                display_name = _clean_filename(item.display_name, "saft.xml")
                 try:
-                    with reader.open_nested_saft_stream(archive, item) as nested_stream:
-                        stored, size = await _gzipped_into(store, nested_stream, item.display_name)
+                    ctx = reader.open_nested_saft_stream(archive, item)
+                    nested_stream = await asyncio.to_thread(ctx.__enter__)
+                    try:
+                        stored, size = await _gzipped_into(store, nested_stream, display_name)
+                    finally:
+                        await asyncio.to_thread(ctx.__exit__, None, None, None)
                 except (
                     zipfile.BadZipFile,
                     EOFError,
@@ -674,10 +714,10 @@ async def _keep_saft(
                         type(error).__name__,
                     )
                     raise InvalidSaftFileError(
-                        f"«{item.display_name}» i «{name}» kan ikke pakkes ut. "
+                        f"«{display_name}» i «{name}» kan ikke pakkes ut. "
                         "Last ZIP-filen ned på nytt"
                     ) from error
-                kept.append(KeptFile(filename=item.display_name, key=stored.key, size=size))
+                kept.append(KeptFile(filename=display_name, key=stored.key, size=size))
             outer_taken = [item.outer for item in nested]
             if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
                 export_archive.has_documents, archive, outer_taken
@@ -760,7 +800,7 @@ async def _keep_saft(
                     _check_count(purpose, _read(kept) + len(ledger_members))
                     prefix = _meta_header(format_override, software_hint)
                     for info in ledger_members:
-                        member_name = info.filename.rsplit("/", 1)[-1]
+                        member_name = _clean_filename(info.filename.rsplit("/", 1)[-1], "fil")
                         try:
                             member = await asyncio.to_thread(archive.open, info)
                             with member:

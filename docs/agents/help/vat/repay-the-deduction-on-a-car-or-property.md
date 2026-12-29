@@ -23,14 +23,14 @@ reversed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The amount to pay back, worked out already. Ask an accountant whether it is
   a tilbakeføring or a yearly adjustment if unsure.
 
 ## Steps
 
-1. Open `https://myntos.no/mva-justeringer/`, or on the MVA page click «på en
-   egen side» in the text at the top.
+1. Open `https://myntos.no/mva-justeringer/` (from «Mer» → «MVA-justeringer»,
+   or click «MVA-justeringer» in the text at the top of `/mva/`).
 2. In «Før en mva-justering», under «Hva gjelder det?», choose «Tilbakeføring
    for personbil eller fast eiendom».
 3. «Dato»: the date it applies from. It decides which termin's melding it

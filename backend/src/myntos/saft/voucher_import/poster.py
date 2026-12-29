@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.domain.arsoppgjor.findings import blocking
 from myntos.domain.ledger import dimensions, period_locks, posting
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -37,12 +38,25 @@ async def post(
     created_by_user_id: int | None,
     year: int | None = None,
     planned: VoucherImport | None = None,
+    lock_company: bool = True,
+    preview: bool = False,
 ) -> ImportedVouchers:
     """Post what :func:`plan` proposes, all of it or nothing. Cannot be undone, only reversed.
 
     ``planned`` is a plan the caller has just made in the same transaction, so a
-    move of several years does not read each one twice.
+    move of several years does not read each one twice. Acquires
+    ``Company FOR UPDATE`` before planning/posting unless the caller already
+    holds it (``lock_company=False``) or is running a rolled-back preview
+    (``preview=True``).
     """
+    if lock_company and not preview:
+        locked = await db.scalar(
+            select(Company.id)
+            .where(Company.id == company.id, Company.closed_at.is_(None))
+            .with_for_update()
+        )
+        if locked is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
     if planned is None:
         pkg = sys.modules.get("myntos.saft.voucher_import")
         plan_fn = getattr(pkg, "plan", plan) if pkg is not None else plan
@@ -86,7 +100,9 @@ async def post(
         if prev is None or voucher.on > prev:
             latest_by_year[voucher.on.year] = voucher.on
     years = {
-        year: await ledger_service.ensure_financial_year(db, company, year, on=latest_on)
+        year: await ledger_service.ensure_financial_year(
+            db, company, year, on=None if preview else latest_on
+        )
         for year, latest_on in latest_by_year.items()
     }
     seen_months: set[tuple[int, int]] = set()

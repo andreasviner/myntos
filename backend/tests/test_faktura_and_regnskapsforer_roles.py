@@ -430,11 +430,150 @@ def test_faktura_workflow_products_customers_and_zero_books_boundaries(client: T
             f"Expected 403 for faktura on {method} {path}, got {resp.status_code}"
         )
 
+    # Zero-books role must never appear in /klienter or /klienter/api-nokler
+    klienter_res = seller_client.get("/api/v1/klienter")
+    assert klienter_res.status_code == 200, klienter_res.text
+    assert klienter_res.json()["clients"] == []
+    klienter_keys_res = seller_client.get("/api/v1/klienter/api-nokler")
+    assert klienter_keys_res.status_code == 200, klienter_keys_res.text
+    assert klienter_keys_res.json()["clients"] == []
+    assert (
+        write(
+            seller_client,
+            "POST",
+            "/api/v1/klienter/api-nokler/opprett",
+            json={"company_ids": [cid], "name": "bot", "scopes": ["read"]},
+        ).status_code
+        == 403
+    )
+    assert (
+        write(
+            seller_client,
+            "POST",
+            "/api/v1/klienter/api-nokler/stopp",
+            json={"keys": [{"company_id": cid, "key_id": 1}]},
+        ).status_code
+        == 403
+    )
+
+
+# Independent allowlist of company-scoped routes reachable by ``OrganizationRole.FAKTURA``.
+# Maintained independently of ``deps_key_admission._is_allowed_faktura_path`` so any
+# accidental widening of the production allowlist fails the exhaustive 403 sweep.
+_ALLOWED_FAKTURA_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/v1/companies/{company_id}"),
+        ("GET", "/api/v1/companies/{company_id}/faktura"),
+        ("POST", "/api/v1/companies/{company_id}/faktura"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/epost-utseende/eksempel"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/logo"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/neste-nummer"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/nummerserie"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/utseende/eksempel"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/valutakurs"),
+        ("DELETE", "/api/v1/companies/{company_id}/faktura/{document_id}"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/faktura/{document_id}"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/ehf"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/endre-dato"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/endre-dato/forhandsvis"),
+        ("PATCH", "/api/v1/companies/{company_id}/faktura/{document_id}/forfallsdato"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/forsendelse"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/forsendelse/oppdater"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/kontroll"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/kopier"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/kreditnota"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/pdf"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/pdf-med-vedlegg"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/purringer"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/purringer"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/purringer/forhandsvis"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/{document_id}/purringer/{reminder_id}/pdf"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/send"),
+        ("POST", "/api/v1/companies/{company_id}/faktura/{document_id}/utsted"),
+        ("GET", "/api/v1/companies/{company_id}/faste-fakturaer"),
+        ("POST", "/api/v1/companies/{company_id}/faste-fakturaer"),
+        ("POST", "/api/v1/companies/{company_id}/faste-fakturaer/forhandsvis"),
+        ("POST", "/api/v1/companies/{company_id}/faste-fakturaer/forhandsvis-pdf"),
+        ("POST", "/api/v1/companies/{company_id}/faste-fakturaer/generer-forfalte"),
+        ("GET", "/api/v1/companies/{company_id}/faste-fakturaer/oppsett"),
+        ("DELETE", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}"),
+        ("PUT", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/automatisering"),
+        ("GET", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/forhandsvis"),
+        ("GET", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/forhandsvis-pdf"),
+        ("POST", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/generer"),
+        ("GET", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/historikk"),
+        ("POST", "/api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/kjor"),
+        ("GET", "/api/v1/companies/{company_id}/parties"),
+        ("POST", "/api/v1/companies/{company_id}/parties"),
+        ("GET", "/api/v1/companies/{company_id}/parties/{party_pk}"),
+        ("PATCH", "/api/v1/companies/{company_id}/parties/{party_pk}"),
+        ("GET", "/api/v1/companies/{company_id}/peppol"),
+        ("GET", "/api/v1/companies/{company_id}/peppol/mottaker"),
+        ("POST", "/api/v1/companies/{company_id}/peppol/sendinger/{transmission_id}/avklar"),
+        ("GET", "/api/v1/companies/{company_id}/produkter"),
+        ("POST", "/api/v1/companies/{company_id}/produkter"),
+        ("DELETE", "/api/v1/companies/{company_id}/produkter/{product_id}"),
+        ("GET", "/api/v1/companies/{company_id}/produkter/{product_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/produkter/{product_id}"),
+        ("GET", "/api/v1/companies/{company_id}/sikkerhet/2fa-policy"),
+        ("GET", "/api/v1/companies/{company_id}/tilbud"),
+        ("POST", "/api/v1/companies/{company_id}/tilbud"),
+        ("DELETE", "/api/v1/companies/{company_id}/tilbud/{quote_id}"),
+        ("GET", "/api/v1/companies/{company_id}/tilbud/{quote_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/tilbud/{quote_id}"),
+        ("GET", "/api/v1/companies/{company_id}/tilbud/{quote_id}/pdf"),
+        ("POST", "/api/v1/companies/{company_id}/tilbud/{quote_id}/status"),
+        ("POST", "/api/v1/companies/{company_id}/tilbud/{quote_id}/til-faktura"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/delingslenker"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/delingslenker"),
+        ("DELETE", "/api/v1/companies/{company_id}/utsendelse/delingslenker/{link_id}"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/epost/logg"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/epost/send"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/epost/status"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/pakkseddel.pdf"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg"),
+        (
+            "DELETE",
+            "/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}",
+        ),
+        (
+            "GET",
+            "/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}",
+        ),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/inkasso/eksport"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/kundegrupper"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/kundegrupper"),
+        ("DELETE", "/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}/massefakturer"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}/medlemmer"),
+        (
+            "DELETE",
+            "/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}/medlemmer/{party_id}",
+        ),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/purreplan"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/purreplan/forfalte"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/purreplan/kjor"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/tilbud/{quote_id}/pakkseddel.pdf"),
+    }
+)
+
+
+_NON_STANDARD_COMPANY_ID_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/v1/companies/slettede/{company_id}/gjenapne"),
+        ("DELETE", "/api/v1/sandbox/{company_id}"),
+        ("POST", "/api/v1/sandbox/{company_id}/nullstill"),
+    }
+)
+
 
 def test_faktura_exhaustive_openapi_zero_books_wall(client: TestClient) -> None:
-    """Every company route outside ``_is_allowed_faktura_path`` must return 403 for ``faktura``."""
-    from myntos.api.deps_key_admission import _is_allowed_faktura_path
-
+    """Every company route outside ``_ALLOWED_FAKTURA_ROUTES`` must return 403 for ``faktura``."""
     company = _setup_owner_company(client, email="eier-faktura-wall@nordlys.no")
     cid = int(company["id"])
     seller_client, _ = _invite_and_accept_role(
@@ -446,28 +585,49 @@ def test_faktura_exhaustive_openapi_zero_books_wall(client: TestClient) -> None:
     )
 
     schema = app_openapi_schema()
+    all_company_id_routes = {
+        (method.upper(), raw_path)
+        for raw_path, operations in schema["paths"].items()
+        if "{company_id}" in raw_path
+        for method in operations
+        if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    }
+    live_company_routes = {
+        pair
+        for pair in all_company_id_routes
+        if pair[1].startswith("/api/v1/companies/{company_id}")
+    }
+    other_company_id_routes = all_company_id_routes - live_company_routes
+    assert other_company_id_routes == _NON_STANDARD_COMPANY_ID_ROUTES, (
+        "Unexpected {company_id} routes outside /api/v1/companies/{company_id}: "
+        f"unexpected={sorted(other_company_id_routes - _NON_STANDARD_COMPANY_ID_ROUTES)}, "
+        f"missing={sorted(_NON_STANDARD_COMPANY_ID_ROUTES - other_company_id_routes)}"
+    )
+    stale = sorted(_ALLOWED_FAKTURA_ROUTES - live_company_routes)
+    assert not stale, f"_ALLOWED_FAKTURA_ROUTES contains removed routes: {stale}"
+
+    for verb, raw_path in sorted(other_company_id_routes):
+        concrete_path = re.sub(r"\{[^}]+\}", "1", raw_path.replace("{company_id}", str(cid)))
+        resp = write(seller_client, verb, concrete_path, json={})
+        assert resp.status_code in {403, 404}, (
+            f"FAKTURA zero-books breach on {verb} {raw_path}: got {resp.status_code} "
+            f"{resp.text[:200]}"
+        )
+
     checked = 0
-    for raw_path, operations in schema["paths"].items():
-        if not raw_path.startswith("/api/v1/companies/{company_id}"):
+    for verb, raw_path in sorted(live_company_routes):
+        if (verb, raw_path) in _ALLOWED_FAKTURA_ROUTES:
             continue
-        concrete_path = raw_path.replace("{company_id}", str(cid))
-        concrete_path = re.sub(r"\{[^}]+\}", "1", concrete_path)
-        subpath = concrete_path.removeprefix(f"/api/v1/companies/{cid}").rstrip("/")
-        for method in operations:
-            verb = method.upper()
-            if verb not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-                continue
-            if _is_allowed_faktura_path(verb, subpath):
-                continue
-            checked += 1
-            if verb == "GET":
-                resp = seller_client.get(concrete_path)
-            else:
-                resp = write(seller_client, verb, concrete_path, json={})
-            assert resp.status_code == 403, (
-                f"FAKTURA zero-books breach on {verb} {raw_path} (subpath={subpath!r}): "
-                f"got {resp.status_code} {resp.text[:200]}"
-            )
+        concrete_path = re.sub(r"\{[^}]+\}", "1", raw_path.replace("{company_id}", str(cid)))
+        checked += 1
+        if verb == "GET":
+            resp = seller_client.get(concrete_path)
+        else:
+            resp = write(seller_client, verb, concrete_path, json={})
+        assert resp.status_code == 403, (
+            f"FAKTURA zero-books breach on {verb} {raw_path}: got {resp.status_code} "
+            f"{resp.text[:200]}"
+        )
     assert checked >= 200
 
 
@@ -526,6 +686,30 @@ def test_regnskapsforer_full_accounting_without_admin_or_delete(client: TestClie
     assert acc_client.get(f"/api/v1/companies/{cid}/members").status_code == 200
     for method, path, payload in (
         ("PATCH", f"/api/v1/companies/{cid}", {"name": "Hacked AS"}),
+        ("PUT", f"/api/v1/companies/{cid}/agent-access", {"enabled": True}),
+        (
+            "PUT",
+            f"/api/v1/companies/{cid}/sikkerhet/2fa-policy",
+            {"require_2fa_all": False, "require_2fa_accountants": False},
+        ),
+        ("PUT", f"/api/v1/companies/{cid}/datadeling", {"level": "none"}),
+        (
+            "POST",
+            f"/api/v1/companies/{cid}/bankkontoer",
+            {"account": "98765432103", "label": "Ny konto"},
+        ),
+        (
+            "POST",
+            f"/api/v1/companies/{cid}/webhooks",
+            {
+                "name": "hook",
+                "url": "https://hooks.example.com/myntos",
+                "events": ["faktura.utstedt"],
+            },
+        ),
+        ("PUT", f"/api/v1/companies/{cid}/autopost/innstillinger", {"enabled": True}),
+        ("PUT", f"/api/v1/companies/{cid}/mottak/epost-innstillinger", {"enabled": False}),
+        ("PUT", f"/api/v1/companies/{cid}/peppol/mottak", {"enabled": True}),
         (
             "POST",
             f"/api/v1/companies/{cid}/invitations",
@@ -543,6 +727,7 @@ def test_regnskapsforer_full_accounting_without_admin_or_delete(client: TestClie
             {"name": "srv", "purpose": "faktura", "allowed_ips": ["1.2.3.4"]},
         ),
         ("GET", f"/api/v1/companies/{cid}/sletting", None),
+        ("POST", f"/api/v1/companies/{cid}/sletting", {"company_name": "Nordlys Drift AS"}),
     ):
         resp = (
             acc_client.get(path)

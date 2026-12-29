@@ -20,9 +20,17 @@ import { orgnummer } from '../format';
 import { t } from '../i18n';
 import { askClaimedAnyway, formatPartyAccess } from '../ownership';
 import { standing } from '../register';
-import { setActiveCompany } from '../session';
+import { canInCompany, setActiveCompany } from '../session';
 
 export const digitsOf = (value: string): string => value.replace(/[^0-9]+/g, '');
+
+/** Choose the landing route for an existing company based on its backend permissions. */
+export function existingCompanyEntryPath(company: Company): string {
+  if (canInCompany(company, 'ledger:read')) return '/';
+  if (canInCompany(company, 'invoices:read')) return '/faktura/';
+  if (canInCompany(company, 'quotes:read')) return '/tilbud/';
+  return '/timelister/';
+}
 
 /** What the register says about a unit, in one line under the orgnr field. */
 export function describeRegisteredUnit(unit: RegisteredUnit): string {
@@ -54,11 +62,21 @@ export function wireOrgnrLookup(form: HTMLFormElement, settled: () => void): Org
   let pending: ReturnType<typeof setTimeout> | undefined;
   let latest = 0;
   let ourName: string | null = null;
+  let ourNameOrgnr: string | null = null;
 
-  const setName = (value: string): void => {
+  const setName = (value: string, forOrgnr: string): void => {
     if (nameField.value.trim() === '' || nameField.value === ourName) {
       nameField.value = value;
       ourName = value;
+      ourNameOrgnr = forOrgnr;
+    }
+  };
+
+  const clearStaleAutoName = (currentOrgnr: string): void => {
+    if (ourName !== null && ourNameOrgnr !== currentOrgnr && nameField.value === ourName) {
+      nameField.value = '';
+      ourName = null;
+      ourNameOrgnr = null;
     }
   };
 
@@ -68,7 +86,7 @@ export function wireOrgnrLookup(form: HTMLFormElement, settled: () => void): Org
     void lookupUnit(orgnr)
       .then((unit) => {
         if (ticket !== latest) return;
-        setName(unit.name);
+        setName(unit.name, orgnr);
         found = unit;
         hint.textContent = describeRegisteredUnit(unit);
         settled();
@@ -76,6 +94,7 @@ export function wireOrgnrLookup(form: HTMLFormElement, settled: () => void): Org
       .catch((error: unknown) => {
         if (ticket !== latest) return;
         found = null;
+        clearStaleAutoName(orgnr);
         hint.textContent =
           error instanceof ApiError
             ? t(
@@ -92,9 +111,15 @@ export function wireOrgnrLookup(form: HTMLFormElement, settled: () => void): Org
 
   orgnrField.addEventListener('input', () => {
     clearTimeout(pending);
+    // Invalidate any in-flight lookup immediately, including 9-digit -> 9-digit pastes,
+    // so an older slower response can never overwrite the newly typed organisation number.
+    latest += 1;
     const orgnr = digitsOf(orgnrField.value);
+    if (found !== null && found.orgnr !== orgnr) {
+      found = null;
+    }
+    clearStaleAutoName(orgnr);
     if (orgnr.length !== 9) {
-      latest += 1;
       hint.textContent = t(
         'Vi henter navnet fra Enhetsregisteret.',
         'We fetch the name from Enhetsregisteret.',
@@ -110,8 +135,11 @@ export function wireOrgnrLookup(form: HTMLFormElement, settled: () => void): Org
       clearTimeout(pending);
       orgnrField.value = orgnr;
       found = null;
-      ourName = null;
-      setName(name);
+      // Explicit selection (Altinn picker or URL prefill) always replaces any previous
+      // company's name so switching parties never leaves the prior company's name behind.
+      nameField.value = name;
+      ourName = name;
+      ourNameOrgnr = orgnr;
       lookup(orgnr);
     },
   };
@@ -250,14 +278,14 @@ export function mountAltinnPicker(options: AltinnMountOptions): void {
 
       const actions = document.createElement('span');
       actions.className = 'oppsett-part-knapper';
-      const hasBooks = existing.permissions.includes('ledger:read');
+      const hasBooks = canInCompany(existing, 'ledger:read');
 
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'btn btn-ghost btn-small';
       openBtn.textContent = t('Åpne', 'Open');
       openBtn.addEventListener('click', () => {
-        openExisting(existing, hasBooks ? '/' : '/timelister/');
+        openExisting(existing, existingCompanyEntryPath(existing));
       });
       actions.append(openBtn);
 

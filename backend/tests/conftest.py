@@ -32,8 +32,10 @@ from typing import Any
 # Disable .env auto-discovery BEFORE importing any myntos.* module: importing
 # myntos.main creates the default app at import time, which would otherwise
 # read live production .env database and mail settings before session fixtures
-# run.
+# run. Keep setdefault for callers asserting the import-time guard, then force
+# blank so an exported shell MYNTOS_ENV_FILE never leaks live .env into tests.
 os.environ.setdefault("MYNTOS_ENV_FILE", "")
+os.environ["MYNTOS_ENV_FILE"] = ""
 
 import httpx
 import pytest
@@ -45,9 +47,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from myntos import ext
-from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401  (registers tables)
-from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401  (registers tables)
-from myntos.amelding import models as amelding_models  # noqa: F401  (registers tables)
 from myntos.api.deps import (
     get_document_storage,
     get_mailer,
@@ -57,15 +56,8 @@ from myntos.api.v1 import autopost as autopost_api
 from myntos.api.v1 import client_errors as client_errors_api
 from myntos.api.v1 import passkeys as passkeys_api
 from myntos.api.v1.saft_innlesing import get_import_sessions
-from myntos.auth import (
-    agent_keys,
-    oauth_models,  # noqa: F401  (registers tables)
-    passkey_models,  # noqa: F401  (registers tables)
-    passwords,
-)
-from myntos.auth import (
-    rate_limit as auth_rate_limit,
-)
+from myntos.auth import agent_keys, passwords
+from myntos.auth import rate_limit as auth_rate_limit
 from myntos.auth.idporten import client as idporten_client
 from myntos.auth.maskinporten import client as maskinporten_client
 from myntos.auth.oidc import providers as oidc_providers
@@ -74,85 +66,15 @@ from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.mail import Delivery, Mail
 from myntos.db.base import Base
-from myntos.db.session import get_session
-from myntos.domain.altinn import models as altinn_models  # noqa: F401  (registers tables)
-from myntos.domain.anlegg import models as anlegg_models  # noqa: F401  (registers tables)
-from myntos.domain.arsoppgjor import (
-    landbruk_models as arsoppgjor_landbruk_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.arsoppgjor import models as arsoppgjor_models  # noqa: F401  (registers tables)
-from myntos.domain.attestering import models as attestering_models  # noqa: F401  (registers tables)
-from myntos.domain.avtaler import models as avtaler_models  # noqa: F401  (registers tables)
-from myntos.domain.bank import models as bank_models  # noqa: F401  (registers tables)
-from myntos.domain.bank import (
-    payment_models as bank_payment_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.bilag import (
-    context_models as bilag_context_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.bilag import models as bilag_models  # noqa: F401  (registers tables)
-from myntos.domain.budsjett import models as budsjett_models  # noqa: F401  (registers tables)
-from myntos.domain.byraa import models as byraa_models  # noqa: F401  (registers tables)
-from myntos.domain.crm import models as crm_models  # noqa: F401  (registers tables)
-from myntos.domain.data_sharing import (
-    models as data_sharing_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.dokumentarkiv import (
-    models as dokumentarkiv_models,  # noqa: F401  (registers tables)
-)
+from myntos.db.models import load_all_core_models
+from myntos.db.session import get_session, install_sqlite_savepoint_support
 from myntos.domain.faktura import logo as faktura_logo
-from myntos.domain.faktura import models as faktura_models  # noqa: F401  (registers tables)
-from myntos.domain.faktura import (
-    portal_models as faktura_portal_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.feedback import models as feedback_models  # noqa: F401  (registers tables)
 from myntos.domain.feedback import service as feedback_service
-from myntos.domain.firmakort import models as firmakort_models  # noqa: F401  (registers tables)
-from myntos.domain.forening import models as forening_models  # noqa: F401  (registers tables)
-from myntos.domain.fravaer import models as fravaer_models  # noqa: F401  (registers tables)
-from myntos.domain.frister import models as frister_models  # noqa: F401  (registers tables)
-from myntos.domain.hr import models as hr_models  # noqa: F401  (registers tables)
-from myntos.domain.identity import models as identity_models  # noqa: F401  (registers tables)
-from myntos.domain.klima import models as klima_models  # noqa: F401  (registers tables)
-from myntos.domain.konsern import models as konsern_models  # noqa: F401  (registers tables)
-from myntos.domain.laan import models as laan_models  # noqa: F401  (registers tables)
-from myntos.domain.lager import models as lager_models  # noqa: F401  (registers tables)
-from myntos.domain.ledger import models as ledger_models  # noqa: F401  (registers tables)
-from myntos.domain.leverandor import models as leverandor_models  # noqa: F401  (registers tables)
-from myntos.domain.lonn import models as lonn_models  # noqa: F401  (registers tables)
-from myntos.domain.mottak import autopost_models  # noqa: F401  (registers tables)
-from myntos.domain.mottak import models as mottak_models  # noqa: F401  (registers tables)
-from myntos.domain.mva import models as mva_models  # noqa: F401  (registers tables)
-from myntos.domain.notifications import (
-    models as notifications_models,  # noqa: F401  (registers tables)
-)
 from myntos.domain.parter import warnings as parter_warnings
-from myntos.domain.peppol import models as peppol_models  # noqa: F401  (registers tables)
-from myntos.domain.periodisering import (
-    models as periodisering_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.produkter import models as produkter_models  # noqa: F401  (registers tables)
-from myntos.domain.reise import models as reise_models  # noqa: F401  (registers tables)
-from myntos.domain.server_errors import (
-    models as server_error_models,  # noqa: F401  (registers tables)
-)
 from myntos.domain.server_errors.recorder import RECORDER
-from myntos.domain.skatt_ekstra import (
-    models as skatt_ekstra_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.status import models as status_models  # noqa: F401  (registers tables)
-from myntos.domain.tilbud import models as tilbud_models  # noqa: F401  (registers tables)
-from myntos.domain.timer import models as timer_models  # noqa: F401  (registers tables)
-from myntos.domain.vaktplan import models as vaktplan_models  # noqa: F401  (registers tables)
-from myntos.domain.verdipapirer import (
-    models as verdipapirer_models,  # noqa: F401  (registers tables)
-)
-from myntos.domain.webhooks import models as webhooks_models  # noqa: F401  (registers tables)
 from myntos.integrations import ademico, brreg, norgesbank, peppol_smp, peppol_sync, ztl
 from myntos.integrations.altinn import tokens as altinn_tokens
 from myntos.main import create_app
-from myntos.saft import models as saft_models  # noqa: F401  (registers tables)
-from myntos.skattemelding import models as skattemelding_models  # noqa: F401  (registers tables)
 from myntos.storage import get_storage, get_working_store
 from myntos.storage.local import LocalDocumentStorage
 from myntos.storage.working import LocalWorkingStore
@@ -202,6 +124,10 @@ from tests._agent_helpers import (
     write as write,
 )
 
+# Register every core ORM table from the single canonical registry so the
+# SQLite test schema stays in lockstep with Alembic and verify_schema.
+load_all_core_models()
+
 # Register explicit SQLite date/datetime adapters matching SQLAlchemy's default
 # ISO format so raw ``sa.text()`` parameter binds in tests do not emit Python
 # 3.12's deprecated default-adapter warnings.
@@ -228,6 +154,7 @@ def test_settings() -> Iterator[None]:
     # to move .env aside before every run, and a run interrupted halfway left
     # production without its configuration at the next restart.
     patcher.setitem(Settings.model_config, "env_file", None)
+    patcher.setenv("MYNTOS_ENV_FILE", "")
     patcher.setenv("ENVIRONMENT", "test")
     patcher.setenv("CORS_ORIGINS", f'["{TEST_ORIGIN}"]')
     patcher.setenv("FRONTEND_BASE_URL", "https://app.example")
@@ -311,12 +238,94 @@ def test_settings() -> Iterator[None]:
     patcher.setenv("INVITATION_MAX_PER_USER_PER_HOUR", "0")
     patcher.setenv("INVITATION_MAX_PER_COMPANY_PER_HOUR", "0")
     patcher.setenv("INVITATION_UNVERIFIED_MAX_PER_HOUR", "0")
-    for name in ("ADEMICO_OAUTH2_TOKEN_URL", "ADEMICO_OAUTH2_SCOPE"):
+    for name in (
+        "DATABASE_URL",
+        "DB_DISABLE_STATEMENT_CACHE",
+        "MYNTOS_BACKGROUND_TASKS",
+        "LOCAL_STORAGE_PATH",
+        "LOCAL_WORKING_PATH",
+        "ERASURE_LEDGER_DIR",
+        "STORAGE_ENCRYPTION_REQUIRED",
+        "DATA_ENCRYPTION_REQUIRED",
+        "ADEMICO_OAUTH2_TOKEN_URL",
+        "ADEMICO_OAUTH2_SCOPE",
+        "ADEMICO_WEBHOOK_URL",
+        "PUBLIC_API_BASE_URL",
+        "TIMELISTER_BASE_URL",
+        "ANSATT_BASE_URL",
+        "SESSION_COOKIE_DOMAIN",
+        "OPERATOR_KEY_SHA256",
+        "FEEDBACK_NOTIFY_TO",
+        "OPENAI_APPS_CHALLENGE_TOKEN",
+        "IDPORTEN_JWK",
+        "IDPORTEN_WELL_KNOWN_URL",
+        "MASKINPORTEN_SCOPES",
+        "MASKINPORTEN_KID",
+        "MASKINPORTEN_CONSUMER_ORG",
+        "MASKINPORTEN_WELL_KNOWN_URL",
+        "ALTINN_PLATFORM_BASE_URL",
+        "ALTINN_SYSTEM_REDIRECT_URL",
+        "ALTINN_SKATTEMELDING_APP_URL",
+        "ALTINN_MVA_APP_URL",
+        "ALTINN_AARSREGNSKAP_APP_URL",
+        "SKATTEETATEN_IDPORTEN_API_BASE_URL",
+        "SKATTEETATEN_MVA_API_BASE_URL",
+        "SKATTEETATEN_MVA_REGISTER_API_BASE_URL",
+        "SKATTEETATEN_MVA_STATUS_API_BASE_URL",
+        "SKATTEETATEN_AMELDING_TILBAKEMELDING_API_BASE_URL",
+        "SKATTEETATEN_AMELDING_AVSTEMMING_API_BASE_URL",
+        "NAV_SYKEPENGER_API_BASE_URL",
+        "NAV_FORELDREPENGER_API_BASE_URL",
+        "NAV_SIF_API_BASE_URL",
+        "APPLE_BUNDLE_ID",
+        "APPLE_CLIENT_ID",
+        "APPLE_TEAM_ID",
+        "APPLE_KEY_ID",
+        "APPLE_PRIVATE_KEY",
+        "APPLE_PRIVATE_KEY_PATH",
+        "APPLE_REDIRECT_URI",
+        "MICROSOFT_TENANT",
+        "MICROSOFT_WELL_KNOWN_URL",
+        "SMTP_USERNAME",
+        "SMTP_PASSWORD",
+        "SMTP_TLS_MODE",
+        "MAIL_REPLY_TO",
+        "EEA_DOC_MAIL_SMTP_PORT",
+        "EEA_DOC_MAIL_SMTP_USE_TLS",
+        "EEA_DOC_MAIL_SMTP_USERNAME",
+        "EEA_DOC_MAIL_SMTP_PASSWORD",
+        "EEA_DOC_MAIL_SMTP_FROM",
+        "EEA_DOC_MAIL_HTTP_API_KEY",
+        "EEA_DOC_MAIL_API_KEY",
+        "EEA_DOC_MAIL_HTTP_FROM",
+        "EEA_DOC_MAIL_FROM",
+        "WEBHOOK_ALLOW_INSECURE_URLS",
+        "EMAIL_LOGIN_2FA_ENABLED",
+        "BRREG_API_BASE_URL",
+        "BRREG_REGNSKAP_API_BASE_URL",
+        "SHOPIFY_CLIENT_ID",
+        "SHOPIFY_CLIENT_SECRET",
+        "STRIPE_CONNECT_CLIENT_ID",
+        "STRIPE_CONNECT_CLIENT_SECRET",
+        "ZETTLE_CLIENT_ID",
+        "ZETTLE_CLIENT_SECRET",
+        "SUMUP_CLIENT_ID",
+        "SUMUP_CLIENT_SECRET",
+        "R2_ACCOUNT_ID",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "R2_BUCKET",
+        "R2_WORKING_BUCKET",
+        "R2_ENDPOINT_URL",
+    ):
         patcher.delenv(name, raising=False)
-    # Never start background Ademico, ZTL, KI billing, auto-purring, notification, or status
-    # check loops inside unrelated tests.
+    patcher.setenv("STORAGE_BACKEND", "local")
+    # Never start background Ademico, ZTL, KI billing, recurring, connector, auto-purring,
+    # notification, or status check loops inside unrelated tests.
     patcher.setenv("PEPPOL_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("ZTL_SWEEP_INTERVAL_SECONDS", "0")
+    patcher.setenv("RECURRING_INVOICE_SWEEP_INTERVAL_SECONDS", "0")
+    patcher.setenv("CONNECTOR_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("AUTO_PURRING_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("NOTIFICATION_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("STATUS_CHECK_INTERVAL_SECONDS", "0")
@@ -348,7 +357,12 @@ def test_settings() -> Iterator[None]:
         "ZTL_WEBHOOK_BEARER_TOKEN",
     ):
         patcher.setenv(name, "")
-    for name in ("ZTL_ENVIRONMENT", "ZTL_REQUIRE_PAID_PLAN"):
+    for name in (
+        "ZTL_ENVIRONMENT",
+        "ZTL_REQUIRE_PAID_PLAN",
+        "ZTL_REQUIRE_FEE_AGREEMENT",
+        "ZTL_WEBHOOK_URL",
+    ):
         patcher.delenv(name, raising=False)
     patcher.setenv("KI_BILLING_COMPANY_ID", "")
     patcher.setenv("KI_BILLING_INTERVAL_SECONDS", "0")
@@ -419,45 +433,31 @@ def fresh_key_counters() -> Iterator[None]:
     this, the boundary tests' refusals would add up across tests until some
     unrelated test's key was stopped for probing.
     """
-    agent_keys.forget_counts()
-    auth_rate_limit.reset_auth_rate_limits()
-    mail_guard.reset_mail_guard()
-    feedback_service.forget_rate_limits()
-    client_errors_api.reset_rate_limit()
-    passkeys_api.reset_passkey_login_rate_limits()
-    autopost_api._preview_calls.clear()
-    ext.reset_plugin_test_state()
-    faktura_logo._CHILD_SEMAPHORES.clear()
-    parter_warnings.clear_cache()
-    norgesbank._CACHE.clear()
-    altinn_tokens.reset_machine_tokens()
-    peppol_sync.reset_sync_throttle()
-    ztl.ZTL_CLIENT.clear_caches()
-    oidc_providers.reset_clients()
-    idporten_client.reset_client()
-    maskinporten_client.reset_provider()
-    get_storage.cache_clear()
-    get_working_store.cache_clear()
+
+    def _reset() -> None:
+        agent_keys.forget_counts()
+        auth_rate_limit.reset_auth_rate_limits()
+        mail_guard.reset_mail_guard()
+        feedback_service.forget_rate_limits()
+        client_errors_api.reset_rate_limit()
+        passkeys_api.reset_passkey_login_rate_limits()
+        autopost_api._preview_calls.clear()
+        ext.reset_plugin_test_state()
+        faktura_logo._CHILD_SEMAPHORES.clear()
+        parter_warnings.clear_cache()
+        norgesbank._CACHE.clear()
+        altinn_tokens.reset_machine_tokens()
+        peppol_sync.reset_sync_throttle()
+        ztl.ZTL_CLIENT.clear_caches()
+        oidc_providers.reset_clients()
+        idporten_client.reset_client()
+        maskinporten_client.reset_provider()
+        get_storage.cache_clear()
+        get_working_store.cache_clear()
+
+    _reset()
     yield
-    agent_keys.forget_counts()
-    auth_rate_limit.reset_auth_rate_limits()
-    mail_guard.reset_mail_guard()
-    feedback_service.forget_rate_limits()
-    client_errors_api.reset_rate_limit()
-    passkeys_api.reset_passkey_login_rate_limits()
-    autopost_api._preview_calls.clear()
-    ext.reset_plugin_test_state()
-    faktura_logo._CHILD_SEMAPHORES.clear()
-    parter_warnings.clear_cache()
-    norgesbank._CACHE.clear()
-    altinn_tokens.reset_machine_tokens()
-    peppol_sync.reset_sync_throttle()
-    ztl.ZTL_CLIENT.clear_caches()
-    oidc_providers.reset_clients()
-    idporten_client.reset_client()
-    maskinporten_client.reset_provider()
-    get_storage.cache_clear()
-    get_working_store.cache_clear()
+    _reset()
 
 
 @pytest.fixture(autouse=True)
@@ -574,6 +574,7 @@ _TEMPLATE_DBS: dict[frozenset[str], Path] = {}
 
 def schema_template_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build and cache a per-worker empty SQLite schema template."""
+    load_all_core_models()
     ext.load_plugins()
     table_key = frozenset(Base.metadata.tables)
     template = _TEMPLATE_DBS.get(table_key)
@@ -640,6 +641,7 @@ def open_test_client(
     # connections in a queue pool that fail with MissingGreenlet during sync
     # engine teardown or deadlock across event loops.
     engine = create_async_engine(database_url, poolclass=NullPool)
+    install_sqlite_savepoint_support(engine)
 
     # SQLite ignores foreign keys unless asked, and half of what the identity
     # schema relies on is ON DELETE behaviour. Synchronous/journal pragmas stay

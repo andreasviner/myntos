@@ -6,6 +6,7 @@
  * formatting rule, checklist state computation, and partner ownership check.
  */
 
+import { formatOreBigInt, parseDecimalToOreBigInt } from './amount';
 import { triggerBlobDownload } from './dom';
 import type {
   ChecklistItemResult,
@@ -101,20 +102,30 @@ const NUM_3 = new Intl.NumberFormat('nb-NO', {
   maximumFractionDigits: 3,
 });
 
+function sanitizeZero(val: number, halfStep: number): number {
+  return Math.abs(val) < halfStep ? 0 : val;
+}
+
 export function formatKgCo2e(kgStr: string): string {
-  const val = Number(kgStr);
-  return Number.isFinite(val) ? `${NUM_2.format(val)} kg CO2e` : `${kgStr} kg CO2e`;
+  const trimmed = kgStr.trim();
+  if (trimmed === '') return `${kgStr} kg CO2e`;
+  const val = Number(trimmed);
+  return Number.isFinite(val) ? `${NUM_2.format(sanitizeZero(val, 0.005))} kg CO2e` : `${kgStr} kg CO2e`;
 }
 
 export function formatTonnesCo2e(tonnesStr: string): string {
-  const val = Number(tonnesStr);
-  return Number.isFinite(val) ? `${NUM_3.format(val)} t CO2e` : `${tonnesStr} t CO2e`;
+  const trimmed = tonnesStr.trim();
+  if (trimmed === '') return `${tonnesStr} t CO2e`;
+  const val = Number(trimmed);
+  return Number.isFinite(val) ? `${NUM_3.format(sanitizeZero(val, 0.0005))} t CO2e` : `${tonnesStr} t CO2e`;
 }
 
 export function formatPercent(pctStr: string | null): string {
-  if (pctStr === null || pctStr === '') return '-';
-  const val = Number(pctStr);
-  return Number.isFinite(val) ? `${NUM_2.format(val)} %` : `${pctStr} %`;
+  if (pctStr === null) return '-';
+  const trimmed = pctStr.trim();
+  if (trimmed === '') return '-';
+  const val = Number(trimmed);
+  return Number.isFinite(val) ? `${NUM_2.format(sanitizeZero(val, 0.005))} %` : `${pctStr} %`;
 }
 
 export interface ChecklistSummary {
@@ -150,22 +161,21 @@ export function summarizeChecklist(
   };
 }
 
-/** Verify DA/ANS partner ownership percentages sum to 100.00 % (integer hundredths). */
+/** Verify DA/ANS partner ownership percentages sum to 100.00 % (exact integer hundredths). */
 export function validatePartnerOwnershipTotal(percentages: readonly string[]): {
   valid: boolean;
   totalPercent: string;
 } {
-  let hundredths = 0;
+  let hundredths = 0n;
   for (const raw of percentages) {
-    const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-    const parsed = Number(cleaned);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    const parsed = parseDecimalToOreBigInt(raw, { emptyAsZero: false });
+    if (parsed === null || parsed <= 0n) {
       return { valid: false, totalPercent: '0.00' };
     }
-    hundredths += Math.round(parsed * 100);
+    hundredths += parsed;
   }
-  const total = (hundredths / 100).toFixed(2);
-  return { valid: percentages.length > 0 && hundredths === 10000, totalPercent: total };
+  const total = formatOreBigInt(hundredths);
+  return { valid: percentages.length > 0 && hundredths === 10000n, totalPercent: total };
 }
 
 /** Describe remaining notice days in clear bokmål without stress accents. */

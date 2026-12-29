@@ -337,8 +337,8 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+) har ugyldig valutakurs \(([^)]+)\)\. Valutakurs må være større "
-            r"enn null\.$"
+            r"^((?>(?:(?! har ugyldig valutakurs ).)+)) har ugyldig valutakurs "
+            r"\(([^)]+)\)\. Valutakurs må være større enn null\.$"
         ),
         r"\1 has invalid exchange rate (\2). Exchange rate must be greater than zero.",
     ),

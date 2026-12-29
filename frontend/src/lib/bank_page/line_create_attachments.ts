@@ -7,6 +7,7 @@ import {
   type BankLine,
 } from '../api';
 import { setStatus, show } from '../dom';
+import { isKiAvailable } from '../features';
 import { fileSize, kroner } from '../format';
 import { t } from '../i18n';
 import { mountInlineThinking, type LiveThinkingController } from '../kithinking';
@@ -28,6 +29,8 @@ export interface LineAttachmentsArgs {
   text: HTMLInputElement;
   partySelect: HTMLSelectElement;
   status: HTMLElement;
+  getEffectiveTypeCode: () => string;
+  syncAccountPickerFromCategory: () => void;
   populateLineTaxSelect: (keepSelected: boolean) => void;
   syncLineReverseHint: () => void;
   updateNote: () => void;
@@ -54,6 +57,8 @@ export function createLineAttachmentsController(
     text,
     partySelect,
     status,
+    getEffectiveTypeCode,
+    syncAccountPickerFromCategory,
     populateLineTaxSelect,
     syncLineReverseHint,
     updateNote,
@@ -164,50 +169,19 @@ export function createLineAttachmentsController(
 
   const syncKiButtonVisibility = (): void => {
     const hasAttachmentSource = selectedFiles.length > 0 || mottakSelect.value !== '';
-    show(formKiBtn, ctx.company.ki_enabled && hasAttachmentSource);
+    show(formKiBtn, isKiAvailable() && ctx.company.ki_enabled && hasAttachmentSource);
   };
 
   const runFormKiRead = async (): Promise<void> => {
-    if (!ctx.company.ki_enabled) return;
-    const seq = ++kiRequestSeq;
-    let filesToRead: File[] = [];
-    let hintText = describe(line);
-
-    if (selectedFiles.length > 0) {
-      filesToRead = [...selectedFiles];
-    } else if (mottakSelect.value.startsWith('ehf:')) {
-      const ehfId = Number(mottakSelect.value.slice(4));
-      const ehf = compatibleEhfs.find((item) => item.id === ehfId);
-      const blob = await fetchIncomingEhfPdfBlob(ctx.company.id, ehfId);
-      if (blob === null) {
-        throw new Error(
-          t(
-            'Fikk ikke hentet PDF-en fra EHF-fakturaen.',
-            'Could not fetch the PDF from the EHF invoice.',
-          ),
-        );
-      }
-      filesToRead = [
-        new File([blob], `ehf-${ehf?.invoice_number || ehfId}.pdf`, { type: 'application/pdf' }),
-      ];
-      if (ehf) hintText = `${ehf.seller_name} ${ehf.invoice_number}`.trim();
-    } else if (mottakSelect.value.startsWith('mail:')) {
-      const mailId = Number(mottakSelect.value.slice(5));
-      const mail = ctx.openIncomingMails.find((item) => item.id === mailId);
-      const blob = await fetchIncomingMailBlob(ctx.company.id, mailId);
-      if (blob === null) {
-        throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
-      }
-      filesToRead = [
-        new File([blob], mail?.filename ?? `bilag-${mailId}.pdf`, {
-          type: mail?.content_type ?? 'application/pdf',
-        }),
-      ];
-      if (mail?.subject) hintText = mail.subject;
-    } else {
+    if (!isKiAvailable() || !ctx.company.ki_enabled) return;
+    const hasFiles = selectedFiles.length > 0;
+    const pickedMottak = mottakSelect.value;
+    if (!hasFiles && !pickedMottak.startsWith('ehf:') && !pickedMottak.startsWith('mail:')) {
       return;
     }
 
+    const companyId = ctx.company.id;
+    const seq = ++kiRequestSeq;
     formKiBtn.disabled = true;
     formKiBtn.textContent = t('Leser …', 'Reading …');
     status.hidden = true;
@@ -219,11 +193,51 @@ export function createLineAttachmentsController(
     const thinking = mountInlineThinking(formKiThinkingSlot, {
       hasAttachments: true,
       initialLabel: t('Leser vedlegget med KI …', 'Reading the attachment with AI …'),
+      signal: ctx.renderAbort.signal,
     });
     activeKiThinking = thinking;
+
     try {
+      let filesToRead: File[] = [];
+      let hintText = describe(line);
+
+      if (hasFiles) {
+        filesToRead = [...selectedFiles];
+      } else if (pickedMottak.startsWith('ehf:')) {
+        const ehfId = Number(pickedMottak.slice(4));
+        const ehf = compatibleEhfs.find((item) => item.id === ehfId);
+        const blob = await fetchIncomingEhfPdfBlob(companyId, ehfId);
+        if (seq !== kiRequestSeq || !dropzone.isConnected || ctx.company?.id !== companyId) return;
+        if (blob === null) {
+          throw new Error(
+            t(
+              'Fikk ikke hentet PDF-en fra EHF-fakturaen.',
+              'Could not fetch the PDF from the EHF invoice.',
+            ),
+          );
+        }
+        filesToRead = [
+          new File([blob], `ehf-${ehf?.invoice_number || ehfId}.pdf`, { type: 'application/pdf' }),
+        ];
+        if (ehf) hintText = `${ehf.seller_name} ${ehf.invoice_number}`.trim();
+      } else if (pickedMottak.startsWith('mail:')) {
+        const mailId = Number(pickedMottak.slice(5));
+        const mail = ctx.openIncomingMails.find((item) => item.id === mailId);
+        const blob = await fetchIncomingMailBlob(companyId, mailId);
+        if (seq !== kiRequestSeq || !dropzone.isConnected || ctx.company?.id !== companyId) return;
+        if (blob === null) {
+          throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
+        }
+        filesToRead = [
+          new File([blob], mail?.filename ?? `bilag-${mailId}.pdf`, {
+            type: mail?.content_type ?? 'application/pdf',
+          }),
+        ];
+        if (mail?.subject) hintText = mail.subject;
+      }
+
       const proposal = await interpretDocumentStreaming(
-        ctx.company.id,
+        companyId,
         filesToRead,
         hintText,
         {
@@ -240,7 +254,7 @@ export function createLineAttachmentsController(
           },
         },
       );
-      if (seq !== kiRequestSeq) return;
+      if (seq !== kiRequestSeq || !dropzone.isConnected || ctx.company?.id !== companyId) return;
       const done = thinking.finish();
       if (!done.hasThinking && done.steps.length === 0) {
         formKiThinkingSlot.replaceChildren();
@@ -257,7 +271,10 @@ export function createLineAttachmentsController(
         partySelect,
         populateLineTaxSelect,
         syncLineReverseHint,
-        updateNote,
+        () => {
+          if (ctx.directAccountMode) syncAccountPickerFromCategory();
+          updateNote();
+        },
       );
       syncPartyField(true);
       formKiNote.textContent =
@@ -269,7 +286,7 @@ export function createLineAttachmentsController(
             );
       show(formKiNote, true);
     } catch (error: unknown) {
-      if (seq !== kiRequestSeq) return;
+      if (seq !== kiRequestSeq || !dropzone.isConnected || ctx.company?.id !== companyId) return;
       thinking.stop();
       formKiThinkingSlot.replaceChildren();
       show(formKiThinkingSlot, false);
@@ -284,6 +301,10 @@ export function createLineAttachmentsController(
       );
     } finally {
       if (seq === kiRequestSeq) {
+        if (activeKiThinking === thinking) {
+          thinking.stop();
+          activeKiThinking = null;
+        }
         formKiBtn.disabled = false;
         formKiBtn.textContent = t('Les med KI', 'Read with AI');
       }
@@ -300,10 +321,19 @@ export function createLineAttachmentsController(
       rm.type = 'button';
       rm.setAttribute('aria-label', t(`Fjern ${file.name}`, `Remove ${file.name}`));
       rm.addEventListener('click', () => {
+        kiRequestSeq += 1;
+        if (activeKiThinking !== null) {
+          activeKiThinking.stop();
+          activeKiThinking = null;
+        }
+        formKiThinkingSlot.replaceChildren();
+        show(formKiThinkingSlot, false);
+        formKiBtn.disabled = false;
+        formKiBtn.textContent = t('Les med KI', 'Read with AI');
         selectedFiles = selectedFiles.filter((_, i) => i !== idx);
         renderFileChips();
         syncKiButtonVisibility();
-        if (selectedFiles.length === 0) show(formKiNote, false);
+        show(formKiNote, false);
       });
       li.append(rm);
       fileChipList.append(li);
@@ -332,7 +362,7 @@ export function createLineAttachmentsController(
     }
     renderFileChips();
     syncKiButtonVisibility();
-    if (ctx.company.ki_enabled) {
+    if (isKiAvailable() && ctx.company.ki_enabled) {
       void runFormKiRead();
     }
   };
@@ -371,10 +401,14 @@ export function createLineAttachmentsController(
   });
 
   formKiBtn.addEventListener('click', () => {
+    if (formKiBtn.disabled) return;
     void runFormKiRead();
   });
 
   mottakSelect.addEventListener('change', () => {
+    kiRequestSeq += 1;
+    formKiBtn.disabled = false;
+    formKiBtn.textContent = t('Les med KI', 'Read with AI');
     const picked = mottakSelect.value;
     show(mottakPreviewBtn, picked !== '');
     show(formKiNote, false);
@@ -404,7 +438,7 @@ export function createLineAttachmentsController(
         text.value = label.slice(0, 255);
         if (
           vatActiveOnLineDate &&
-          !isSubledgerSettlementType(typeSelect.value) &&
+          !isSubledgerSettlementType(getEffectiveTypeCode()) &&
           ehf.suggested_tax_code &&
           Array.from(taxSelect.options).some(
             (opt) => !opt.hidden && opt.value === ehf.suggested_tax_code,

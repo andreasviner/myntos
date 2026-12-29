@@ -60,16 +60,24 @@ const PERIOD_STATUS_LABELS_EN: Record<string, string> = {
 const ROLE_LABELS: Record<string, string> = {
   owner: 'Eier',
   admin: 'Administrator',
+  regnskapsforer: 'Regnskapsfører',
   member: 'Medlem',
   viewer: 'Leser',
+  revisor: 'Revisor',
+  faktura: 'Salg og faktura',
+  tilbud: 'Tilbud og ordre',
   ansatt: 'Ansatt (kun timelister & ansattportal)',
 };
 
 const ROLE_LABELS_EN: Record<string, string> = {
   owner: 'Owner',
   admin: 'Administrator',
+  regnskapsforer: 'Accountant',
   member: 'Member',
   viewer: 'Viewer',
+  revisor: 'Auditor',
+  faktura: 'Sales & invoicing',
+  tilbud: 'Quotes & orders',
   ansatt: 'Employee (timesheets & employee portal only)',
 };
 
@@ -124,14 +132,16 @@ function hourUnit(): 't' | 'h' {
 }
 
 export function fmtHours(value: string | number | null | undefined): string {
-  const num = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
-  const formatted = Number.isFinite(num) ? num.toFixed(2) : '0.00';
+  const raw = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
+  const num = Number.isFinite(raw) ? (Math.abs(raw) < 0.005 ? 0 : raw) : 0;
+  const formatted = num.toFixed(2);
   return isEnglish() ? formatted : formatted.replace('.', ',');
 }
 
 export function fmtSignedHours(value: string | number | null | undefined): string {
-  const num = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
-  if (!Number.isFinite(num)) return isEnglish() ? '0.00' : '0,00';
+  const raw = typeof value === 'number' ? value : Number(String(value ?? '0').replace(',', '.'));
+  if (!Number.isFinite(raw)) return isEnglish() ? '0.00' : '0,00';
+  const num = Math.abs(raw) < 0.005 ? 0 : raw;
   const sign = num > 0 ? '+' : '';
   const formatted = `${sign}${num.toFixed(2)}`;
   return isEnglish() ? formatted : formatted.replace('.', ',');
@@ -210,13 +220,17 @@ export function formatDuration(seconds: number, locale?: DurationLocale): string
 export function formatGridCellDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '';
   const rounded = Math.round(seconds);
+  if (rounded <= 0) return '';
   if (rounded % SECONDS_PER_MINUTE === 0 && rounded % 36 !== 0) {
     const totalMinutes = rounded / SECONDS_PER_MINUTE;
     const h = Math.floor(totalMinutes / 60);
     const m = totalMinutes % 60;
     return `${h}:${String(m).padStart(2, '0')}`;
   }
-  return fmtHours(rounded / SECONDS_PER_HOUR);
+  let hundredths = Math.floor((rounded * 100 + 1800) / SECONDS_PER_HOUR);
+  if (hundredths === 0) hundredths = 1;
+  const dec = fromHundredths(hundredths);
+  return isEnglish() ? dec : dec.replace('.', ',');
 }
 
 /**
@@ -294,15 +308,25 @@ export function isoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function parseIsoDate(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
+export function isValidIsoDate(raw: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
 export function addDaysIso(iso: string, days: number): string {
-  const d = parseIsoDate(iso);
-  d.setDate(d.getDate() + days);
-  return isoDate(d);
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  const yy = String(dt.getUTCFullYear()).padStart(4, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 export function fmtDateNo(iso: string | null | undefined): string {
@@ -334,14 +358,20 @@ export function computeRangeSeconds(
   endHHMM: string,
   breakMin: number,
 ): number | null {
+  if (!Number.isFinite(breakMin) || breakMin < 0) return null;
   const m1 = /^(\d{2}):(\d{2})$/.exec(startHHMM.trim());
   const m2 = /^(\d{2}):(\d{2})$/.exec(endHHMM.trim());
   if (!m1 || !m2) return null;
-  const s = Number(m1[1]) * 60 + Number(m1[2]);
-  const e = Number(m2[1]) * 60 + Number(m2[2]);
-  const netMin = e - s - Math.max(0, breakMin);
-  if (netMin <= 0) return null;
-  return netMin * SECONDS_PER_MINUTE;
+  const h1 = Number(m1[1]);
+  const min1 = Number(m1[2]);
+  const h2 = Number(m2[1]);
+  const min2 = Number(m2[2]);
+  if (h1 > 23 || min1 > 59 || min2 > 59 || h2 > 24 || (h2 === 24 && min2 > 0)) return null;
+  const s = h1 * 60 + min1;
+  const e = h2 * 60 + min2;
+  const netMin = e - s - breakMin;
+  if (!Number.isFinite(netMin) || netMin <= 0) return null;
+  return Math.round(netMin) * SECONDS_PER_MINUTE;
 }
 
 export function safeFilenameSegment(raw: string | undefined, fallback = 'fil'): string {

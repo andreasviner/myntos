@@ -2,6 +2,7 @@
  * Bank account selector and automatic/manual KID payment reference management.
  */
 import { getNextFakturaNumber, type Company } from '../api';
+import { createRequestSequence, type RequestSequence } from '../async_guards';
 import {
   bankAccountDisplayName,
   formatAccountReference,
@@ -138,15 +139,30 @@ export function renderKid(ctx: FakturaContext): void {
     ) + extraNotes;
 }
 
+const kidPreviewSequences = new WeakMap<FakturaContext, RequestSequence>();
+
+function kidPreviewSequence(ctx: FakturaContext): RequestSequence {
+  let seq = kidPreviewSequences.get(ctx);
+  if (seq === undefined) {
+    seq = createRequestSequence();
+    kidPreviewSequences.set(ctx, seq);
+  }
+  return seq;
+}
+
 /** Refresh the preview. Quiet on failure: the field explains itself in words. */
 export async function refreshKidPreview(ctx: FakturaContext): Promise<void> {
+  const seq = kidPreviewSequence(ctx);
+  const ticket = seq.next();
   const onDate = blank(ctx.dom, 'issue_date') ?? undefined;
   const bankAccountId = selectedBankAccount(ctx)?.id ?? null;
   try {
     const next = await getNextFakturaNumber(ctx.state.company.id, onDate, bankAccountId);
+    if (!seq.isCurrent(ticket)) return;
     ctx.state.nextKid = next.payment_reference;
     ctx.state.nextDocNumber = next.document_number;
   } catch {
+    if (!seq.isCurrent(ticket)) return;
     ctx.state.nextKid = '';
   }
   renderKid(ctx);
@@ -181,10 +197,12 @@ export function renderSeriesKidSummary(ctx: FakturaContext): void {
   const kidHost = document.querySelector<HTMLElement>('#faktura-kid-editor');
   if (kidHost === null) return;
   const nextDoc = ctx.state.nextDocNumber || ctx.state.currentSeries?.next_document_number || null;
+  const seriesPrefix = ctx.state.currentSeries?.prefix ?? '';
   if (ctx.state.settingsKidController === null) {
     ctx.state.settingsKidController = mountKidSettingsEditor(kidHost, {
       company: ctx.state.company,
       nextDocumentNumber: nextDoc,
+      prefix: seriesPrefix,
       issueDate: blank(ctx.dom, 'issue_date') ?? todayIso(),
       mode: 'inline',
       showGuideLink: true,
@@ -195,7 +213,7 @@ export function renderSeriesKidSummary(ctx: FakturaContext): void {
     });
   } else {
     ctx.state.settingsKidController.updateCompany(ctx.state.company);
-    ctx.state.settingsKidController.setNextDocumentNumber(nextDoc);
+    ctx.state.settingsKidController.setNextDocumentNumber(nextDoc, seriesPrefix);
   }
 }
 
@@ -204,6 +222,7 @@ export function openFakturaKidSettings(ctx: FakturaContext, bankAccountId: numbe
     company: ctx.state.company,
     bankAccountId,
     nextDocumentNumber: ctx.state.nextDocNumber || ctx.state.currentSeries?.next_document_number || null,
+    prefix: ctx.state.currentSeries?.prefix ?? '',
     issueDate: blank(ctx.dom, 'issue_date') ?? todayIso(),
     onSaved: async (saved) => {
       await applySavedKidCompany(ctx, saved);

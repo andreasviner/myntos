@@ -39,3 +39,22 @@ export function isBudgetScopeLoaded(
     loaded.dimension_value_id === (selectedScope.dimension_value_id ?? null)
   );
 }
+
+/**
+ * True only when the user may mutate the mounted budget grid: has write
+ * permission, the current scope finished loading, and no save/copy/delete
+ * request is already in flight.
+ */
+export function canMutateBudgetScope(params: {
+  loaded: LoadedBudgetScope | null;
+  selectedYear: number;
+  selectedScope: BudgetScope;
+  mayWrite: boolean;
+  mutationInFlight: boolean;
+}): boolean {
+  return (
+    params.mayWrite &&
+    !params.mutationInFlight &&
+    isBudgetScopeLoaded(params.loaded, params.selectedYear, params.selectedScope)
+  );
+}

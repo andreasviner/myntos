@@ -11,6 +11,9 @@ import type {
   FishingDeductionKind,
   QuantityUnit,
 } from './api_skatt_ekstra';
+import { show } from './dom';
+import { t } from './i18n';
+import { safeNext } from './session';
 
 export interface CustomsCodeOption {
   code: CustomsMvaCode;
@@ -131,6 +134,7 @@ export function describeCreditorCountdown(
 
 /**
  * Compute an ISO date 42 days (6 weeks) after `brregNoticeIso` without timezone drift.
+ * Rejects impossible calendar dates (such as `2026-02-31` or `2026-13-01`).
  */
 export function computeCreditorDeadlineIso(brregNoticeIso: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(brregNoticeIso.trim());
@@ -138,12 +142,52 @@ export function computeCreditorDeadlineIso(brregNoticeIso: string): string | nul
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
+  const base = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(base.getTime()) ||
+    base.getUTCFullYear() !== year ||
+    base.getUTCMonth() !== month - 1 ||
+    base.getUTCDate() !== day
+  ) {
+    return null;
+  }
   const dt = new Date(Date.UTC(year, month - 1, day + 42));
-  if (Number.isNaN(dt.getTime())) return null;
   const y = dt.getUTCFullYear();
   const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
   const d = String(dt.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+/**
+ * Parse and validate the standalone SAF-T year-end year input (`2000..2100`).
+ * Empty input falls back to `fallbackYear`; invalid text or out-of-range values fail closed.
+ */
+export function parseStandaloneYearInput(
+  raw: string,
+  fallbackYear: number,
+): { ok: true; year: number } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === '') return { ok: true, year: fallbackYear };
+  if (!/^\d{4}$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: t(
+        'Regnskapsår må være et gyldig årstall mellom 2000 og 2100.',
+        'Financial year must be a valid year between 2000 and 2100.',
+      ),
+    };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 2000 || parsed > 2100) {
+    return {
+      ok: false,
+      error: t(
+        'Regnskapsår må være et gyldig årstall mellom 2000 og 2100.',
+        'Financial year must be a valid year between 2000 and 2100.',
+      ),
+    };
+  }
+  return { ok: true, year: parsed };
 }
 
 export function standaloneStepLabel(status: 'done' | 'pending' | 'not_applicable'): string {
@@ -155,6 +199,12 @@ export function standaloneStepLabel(status: 'done' | 'pending' | 'not_applicable
     case 'not_applicable':
       return 'Gjelder ikke';
   }
+}
+
+/** Clamp a completion percentage to `[0, 100]` so progress bars stay valid even on unexpected payloads. */
+export function clampProgressPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value)));
 }
 
 export function validateKommuneNumber(raw: string): string | null {
@@ -177,4 +227,54 @@ export function validateDeductiblePercent(raw: string): string | null {
     return 'Fradragsprosent må være mellom 0 og 100.';
   }
   return null;
+}
+
+/** Render plain-text summary lines into a result container (XSS-safe `textContent` only). */
+export function renderPlainResultLines(resultBox: HTMLElement, lines: readonly string[]): void {
+  const ul = document.createElement('ul');
+  ul.className = 'result-list';
+  for (const line of lines) {
+    const li = document.createElement('li');
+    li.textContent = line;
+    ul.append(li);
+  }
+  resultBox.replaceChildren(ul);
+  show(resultBox, lines.length > 0);
+}
+
+/** Build one checklist row for `/avvikling/` with sanitized internal action links. */
+export function createChecklistStepRow(opts: {
+  title: string;
+  detail: string;
+  badgeText: string;
+  done: boolean;
+  actionHref?: string | null;
+  actionLabel?: string;
+}): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = 'step-row';
+  const left = document.createElement('div');
+  left.className = 'step-body';
+  const title = Object.assign(document.createElement('p'), { className: 'step-title', textContent: opts.title });
+  const detail = Object.assign(document.createElement('p'), { className: 'step-detail', textContent: opts.detail });
+  left.append(title, detail);
+  const right = document.createElement('div');
+  right.className = 'step-meta';
+  right.append(
+    Object.assign(document.createElement('span'), {
+      className: opts.done ? 'step-badge step-badge-done' : 'step-badge',
+      textContent: opts.badgeText,
+    }),
+  );
+  if (opts.actionHref && opts.actionLabel) {
+    right.append(
+      Object.assign(document.createElement('a'), {
+        href: safeNext(opts.actionHref),
+        className: 'btn btn-ghost btn-small',
+        textContent: opts.actionLabel,
+      }),
+    );
+  }
+  li.append(left, right);
+  return li;
 }

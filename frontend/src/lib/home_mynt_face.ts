@@ -15,7 +15,8 @@ export function withEyes(
 ): string {
   const face = MASCOT_EXPRESSIONS[expression](cx, cy);
   // In the faces used here the mouth is the last path, and the eyes come before it.
-  const eyes = face.slice(0, face.lastIndexOf('<path'));
-  if (!svg.includes(eyes)) throw new Error(`Found no ${expression} eyes to move`);
+  const mouthIdx = face.lastIndexOf('<path');
+  const eyes = mouthIdx > 0 ? face.slice(0, mouthIdx) : '';
+  if (eyes === '' || !svg.includes(eyes)) throw new Error(`Found no ${expression} eyes to move`);
   return svg.replace(eyes, `<g class="mynt-eyes">${eyes}</g>`);
 }

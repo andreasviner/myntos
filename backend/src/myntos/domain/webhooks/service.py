@@ -198,6 +198,7 @@ MAX_ENDPOINTS_PER_COMPANY = 20
 MAX_NAME_LENGTH = 120
 DEFAULT_DELIVERY_LIMIT = 50
 MAX_DELIVERY_LIMIT = 200
+_MAX_PG_INT32 = 2_147_483_647
 
 
 class _Unset:
@@ -229,6 +230,8 @@ class EndpointWithLastDelivery:
 
 
 def _validate_name(name: str) -> str:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in name if ch not in "\t\n\r"):
+        raise InvalidWebhookDataError("feltet inneholder ugyldige tegn")
     cleaned = " ".join(name.split())
     if not cleaned:
         raise InvalidWebhookDataError("webhook-endepunktet må ha et navn")
@@ -285,6 +288,8 @@ def build_event_payload(
 
 async def get_endpoint(db: AsyncSession, *, company: Company, webhook_id: int) -> WebhookEndpoint:
     """One webhook endpoint belonging to ``company``; another company's is 404."""
+    if webhook_id < 1 or webhook_id > _MAX_PG_INT32:
+        raise WebhookNotFoundError("finner ikke webhook-endepunktet")
     endpoint = await db.scalar(
         select(WebhookEndpoint).where(
             WebhookEndpoint.id == webhook_id,
@@ -361,6 +366,9 @@ async def create_endpoint(
     cleaned_url = validate_webhook_url(url, allow_insecure=cfg.webhook_allow_insecure_urls)
     cleaned_events = validate_events(events)
 
+    # Serialize concurrent endpoint creations per company so MAX_ENDPOINTS_PER_COMPANY
+    # cannot be bypassed by parallel POST requests.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     existing_count = await db.scalar(
         select(func.count())
         .select_from(WebhookEndpoint)
@@ -454,6 +462,12 @@ async def list_deliveries(
 ) -> list[WebhookDelivery]:
     """List recent deliveries for one company-owned endpoint, newest first."""
     endpoint = await get_endpoint(db, company=company, webhook_id=webhook_id)
+    if offset > _MAX_PG_INT32:
+        return []
+    if (status is not None and "\x00" in status) or (
+        event_type is not None and "\x00" in event_type
+    ):
+        return []
     bounded = max(1, min(limit, MAX_DELIVERY_LIMIT))
     safe_offset = max(0, offset)
     query = select(WebhookDelivery).where(

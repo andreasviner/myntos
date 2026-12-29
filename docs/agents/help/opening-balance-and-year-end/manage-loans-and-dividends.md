@@ -22,9 +22,9 @@ The «Lån og utbytte» page (`https://myntos.no/laan/`) has two tabs: «Lån og
 
 ## Before they start
 
-- Open «Lån og utbytte» from the company menu (`https://myntos.no/laan/`).
-- Creating loans, expanding debt, booking drawdowns, repayments, interest, or dividends require the role «Medlem», «Administrator» or «Eier». A «Leser» or «Revisor» can view loans, schedules, dividends, and linked vouchers.
-- The financial year and month for any posting or reversal date must be open (not closed under «Årsavslutning» or locked under «Perioder og logg»).
+- Open «Mer» in the top menu → «Lån og utbytte» (`https://myntos.no/laan/`).
+- Creating loans, expanding debt, booking drawdowns, repayments, interest, or dividends require the role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» or «Revisor» can view loans, schedules, dividends, and linked vouchers.
+- The financial year and month for any posting or reversal date must be open (not closed under «Årsavslutning» or locked under «Periodelås og hendelseslogg»).
 
 ## Steps
 
@@ -69,7 +69,7 @@ The «Lån og utbytte» page (`https://myntos.no/laan/`) has two tabs: «Lån og
 | «Utbytte gjelder aksjeselskap (AS)» | The company is registered as an ENK | Use «Før privatuttak under Bokfør» against `2060 Privatkonto` |
 | «Begrunnelsen må være minst 10 tegn.» | Bokføringsforskriften § 5-12 requires a documented reason for reversals | Write a short sentence explaining why the voucher is being reversed |
 | Cannot reverse an expansion or capitalized interest event | Active principal repayments rely on that added balance | Reverse the repayment event(s) first, then reverse the expansion or capitalized interest |
-| Period or year locked error when booking or reversing | The target month is locked or the financial year is closed | Unlock the month on «Perioder og logg» (`/perioder/`) or reopen the year on «Årsavslutning» (`/arsavslutning/`) if årsregnskapet is not adopted |
+| Period or year locked error when booking or reversing | The target month is locked or the financial year is closed | Unlock the month on «Periodelås og hendelseslogg» (`/perioder/`) or reopen the year on «Årsavslutning» (`/arsavslutning/`) if årsregnskapet is not adopted |
 | Cannot reverse dividend provision | One or more payouts are still active | Reverse every payout under «Utbetalingshistorikk» first, then click «Reverser avsetning» |
 
 ## Good to know

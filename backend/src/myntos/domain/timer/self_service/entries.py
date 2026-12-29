@@ -15,6 +15,7 @@ from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import OrganizationRole, User
 from myntos.domain.ledger.models import Company
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.entries import _lock_and_check_periods
 from myntos.domain.timer.errors import (
     InvalidTimerDataError,
     ProjectInactiveError,
@@ -123,6 +124,8 @@ async def assert_project_allowed(
     project_id: int,
 ) -> Project:
     """Return ``Project`` if active and accessible to ``user``, else 404 ``project_not_found``."""
+    if not timer_service._is_valid_pg_id(project_id):
+        raise ProjectNotFoundError("finner ikke prosjektet")
     project = await db.scalar(
         select(Project).where(Project.id == project_id, Project.company_id == company.id)
     )
@@ -217,10 +220,9 @@ async def update_self_time_entry(
     if not _is_own_entry(entry, user_id=user.id, own_emp_id=own_emp_id):
         raise TimeEntryNotFoundError("finner ikke timeregistreringen")
 
-    target_date = entry.worked_on if isinstance(worked_on, timer_service._Unset) else worked_on
-    await timer_service.assert_date_not_in_locked_period(
-        db, company=company, employee_id=entry.employee_id, worked_on=target_date, user_id=user.id
-    )
+    # Delegate period locking to timer_service.update_time_entry so both source
+    # and destination periods lock together in canonical TimesheetPeriod.id ASC order,
+    # and re-verify ownership under TimeEntry FOR UPDATE against concurrent reassignments.
     return await timer_service.update_time_entry(
         db,
         company=company,
@@ -238,6 +240,7 @@ async def update_self_time_entry(
         ended_at=ended_at,
         break_minutes=break_minutes,
         entry_kind=entry_kind,
+        owner_check=lambda locked: _is_own_entry(locked, user_id=user.id, own_emp_id=own_emp_id),
     )
 
 
@@ -254,14 +257,14 @@ async def delete_self_time_entry(
     entry = await timer_service.get_time_entry(db, company=company, entry_id=entry_id)
     if not _is_own_entry(entry, user_id=user.id, own_emp_id=own_emp_id):
         raise TimeEntryNotFoundError("finner ikke timeregistreringen")
-    await timer_service.assert_date_not_in_locked_period(
+    # timer_service.delete_time_entry locks overlapping periods in id ASC order
+    # and re-verifies ownership under TimeEntry FOR UPDATE.
+    await timer_service.delete_time_entry(
         db,
         company=company,
-        employee_id=entry.employee_id,
-        worked_on=entry.worked_on,
-        user_id=user.id,
+        entry_id=entry.id,
+        owner_check=lambda locked: _is_own_entry(locked, user_id=user.id, own_emp_id=own_emp_id),
     )
-    await timer_service.delete_time_entry(db, company=company, entry_id=entry.id)
 
 
 async def copy_previous_week(
@@ -278,6 +281,7 @@ async def copy_previous_week(
     that are no longer active or accessible to ``user``, skips public holidays
     in the target week, and refuses if the target week is locked.
     """
+    timer_service._check_timer_date(target_week_date, field="dato")
     week_start = target_week_date - timedelta(days=target_week_date.weekday())
     week_end = week_start + timedelta(days=6)
     prev_start = week_start - timedelta(days=7)
@@ -286,14 +290,14 @@ async def copy_previous_week(
     own_emp = await resolve_own_employee(db, company_id=company.id, user_id=user.id)
     own_emp_id = own_emp.id if own_emp is not None else None
 
-    for offset in range(7):
-        await timer_service.assert_date_not_in_locked_period(
-            db,
-            company=company,
-            employee_id=own_emp_id,
-            worked_on=week_start + timedelta(days=offset),
-            user_id=user.id,
-        )
+    # Lock all overlapping periods across the entire 7-day target week in a
+    # single canonical TimesheetPeriod.id ASC query to avoid AB-BA deadlocks.
+    await _lock_and_check_periods(
+        db,
+        company=company,
+        checks=[(own_emp_id, user.id, week_start + timedelta(days=offset)) for offset in range(7)],
+        lock_periods=True,
+    )
 
     prev_entries = list(
         await db.scalars(

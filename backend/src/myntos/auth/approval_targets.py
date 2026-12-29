@@ -18,7 +18,7 @@ the request will be refused for the same reason when it runs.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -31,6 +31,7 @@ from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aksjonaer import service as aksjonaer_service
 from myntos.amelding import service as amelding_service
 from myntos.api.errors import is_handled_error
+from myntos.auth._approval_fingerprints_body import coerce_body_int
 from myntos.auth._approval_targets_extra import (
     EXTRA_DESCRIBE,
     EXTRA_GONE,
@@ -49,6 +50,7 @@ from myntos.auth._approval_targets_extra import (
     own_absence,
     own_shift,
 )
+from myntos.auth._approval_targets_ops import describe_skattemelding_filing_with_attachments
 from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.anlegg import regnskapsmessig as anlegg_regnskapsmessig
 from myntos.domain.anlegg.register import get_asset
@@ -180,7 +182,7 @@ async def _filing(db: AsyncSession, company: Company, path: str, pk: int) -> str
     # One parameter name for two tables: the path says which.
     if "/skattemelding/" in path:
         melding = await skattemelding_service.get_filing(db, company, pk)
-        return f"Skattemeldingen for {melding.year}"
+        return await describe_skattemelding_filing_with_attachments(db, company, melding.year)
     filing = await mva_service.get_filing(db, company, pk)
     period = (
         f"{filing.year}"
@@ -669,7 +671,8 @@ async def _connected_account(db: AsyncSession, company: Company, path: str, pk: 
 async def _bank_consent(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     consent = await ztl_service.get_company_consent(db, company=company, consent_id=pk)
     bank = consent.bank_name or consent.bic or consent.provider
-    return f"PSD2-banksamtykket hos {bank} (status {consent.status})"
+    sync_note = "autosynk på" if consent.auto_sync_enabled else "autosynk av"
+    return f"PSD2-banksamtykket hos {bank} (status {consent.status}, {sync_note})"
 
 
 async def _bank_statement(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -869,9 +872,14 @@ def path_parameters(app: Any, method: str, path: str) -> dict[str, str]:
 
 
 def _is_allowed_employee_target_path(company: Company, path: str) -> bool:
-    company_prefix = f"/api/v1/companies/{company.id}"
+    if "//" in path:
+        return False
     normalized = path.rstrip("/")
-    if not normalized.startswith(company_prefix):
+    segments = normalized.split("/")
+    if "." in segments or ".." in segments:
+        return False
+    company_prefix = f"/api/v1/companies/{company.id}"
+    if not normalized.startswith(company_prefix + "/"):
         return False
     subpath = normalized.removeprefix(company_prefix)
     return subpath.startswith(("/ansatt/", "/timelister/meg/"))
@@ -887,6 +895,9 @@ async def describe(
     role: OrganizationRole | None = None,
     user_id: int | None = None,
     body: bytes | None = None,
+    query: str | None = None,
+    form: str | None = None,
+    files: Sequence[Any] | None = None,
 ) -> list[str]:
     """One line for each record the request's path or JSON body names, the company aside.
 
@@ -901,12 +912,18 @@ async def describe(
     lines: list[str] = []
     resolvers = {**_DESCRIBE, **ext.approval_target_resolvers()}
     fallbacks = {**_GONE, **ext.approval_fallback_labels()}
-    for name, raw in path_parameters(app, method, path).items():
+    raw_params = path_parameters(app, method, path)
+    for name, raw in raw_params.items():
         if name == "company_id":
             continue
         if name == "job_id" and "/skattemelding/" in path:
             if can_read_books and raw.strip():
-                lines.append(await describe_skattemelding_validation_job(db, company, raw.strip()))
+                path_year = coerce_body_int(raw_params.get("year") or raw_params.get("aar"))
+                lines.append(
+                    await describe_skattemelding_validation_job(
+                        db, company, raw.strip(), year=path_year
+                    )
+                )
             continue
         if name == "transaction_id" and "/betalinger/bankkobling/" in path:
             if can_read_books:
@@ -959,7 +976,11 @@ async def describe(
                 company,
                 path,
                 body,
+                query=query,
+                form=form,
+                files=files,
                 describe_sales_document=_document,
+                describe_supplier_invoice=_supplier_invoice,
                 describe_quote=_quote,
                 describe_reminder_with_invoice=describe_reminder_with_invoice,
                 describe_payslip_line=describe_payslip_line,

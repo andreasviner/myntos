@@ -8,12 +8,14 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 
 from myntos import ext
 from myntos.core.clock import utc_now
 from myntos.domain.ledger import landbruk
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Account, Company
 from myntos.saft import intake
 from myntos.saft.mapping import serialize_mappings, validate_account_mappings
@@ -47,6 +49,102 @@ from .state import (
     _running,
     logger,
 )
+
+_PENDING_RUNNING_KEY = "myntos_saft_pending_running"
+_IN_CHUNK_SIZE = 5_000
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _discard_pks(pks: set[int]) -> None:
+    for pk in pks:
+        _running.discard(pk)
+
+
+def _on_running_after_commit(session: Session) -> None:
+    pending: dict[int, set[int]] | None = session.info.get(_PENDING_RUNNING_KEY)
+    if not pending:
+        return
+    if session.in_nested_transaction():
+        nested_tx = session.get_nested_transaction()
+        if nested_tx is not None:
+            pks = pending.pop(id(nested_tx), None)
+            if pks:
+                parent_key = id(nested_tx.parent) if nested_tx.parent is not None else 0
+                pending.setdefault(parent_key, set()).update(pks)
+        if not pending:
+            session.info.pop(_PENDING_RUNNING_KEY, None)
+    else:
+        session.info.pop(_PENDING_RUNNING_KEY, None)
+
+
+def _on_running_after_rollback(session: Session) -> None:
+    pending: dict[int, set[int]] | None = session.info.get(_PENDING_RUNNING_KEY)
+    if not pending:
+        return
+    if session.in_nested_transaction():
+        nested_tx = session.get_nested_transaction()
+        if nested_tx is not None:
+            _discard_pks(pending.pop(id(nested_tx), set()))
+        if not pending:
+            session.info.pop(_PENDING_RUNNING_KEY, None)
+    else:
+        for pks in pending.values():
+            _discard_pks(pks)
+        session.info.pop(_PENDING_RUNNING_KEY, None)
+
+
+def _on_running_after_soft_rollback(
+    session: Session, previous_transaction: SessionTransaction
+) -> None:
+    pending: dict[int, set[int]] | None = session.info.get(_PENDING_RUNNING_KEY)
+    if not pending:
+        return
+    _discard_pks(pending.pop(id(previous_transaction), set()))
+    if not previous_transaction.nested or not session.in_transaction():
+        for pks in pending.values():
+            _discard_pks(pks)
+        session.info.pop(_PENDING_RUNNING_KEY, None)
+    elif not pending:
+        session.info.pop(_PENDING_RUNNING_KEY, None)
+
+
+def _on_running_after_transaction_end(session: Session, transaction: SessionTransaction) -> None:
+    """Discard uncommitted running PKs when a tx ends without committing (e.g. cancel/close)."""
+    pending: dict[int, set[int]] | None = session.info.get(_PENDING_RUNNING_KEY)
+    if not pending:
+        return
+    _discard_pks(pending.pop(id(transaction), set()))
+    if not session.in_transaction():
+        for pks in pending.values():
+            _discard_pks(pks)
+        session.info.pop(_PENDING_RUNNING_KEY, None)
+    elif not pending:
+        session.info.pop(_PENDING_RUNNING_KEY, None)
+
+
+def _install_running_tx_listeners() -> None:
+    for event_name, listener in (
+        ("after_commit", _on_running_after_commit),
+        ("after_rollback", _on_running_after_rollback),
+        ("after_soft_rollback", _on_running_after_soft_rollback),
+        ("after_transaction_end", _on_running_after_transaction_end),
+    ):
+        if not event.contains(Session, event_name, listener):
+            event.listen(Session, event_name, listener)
+
+
+_install_running_tx_listeners()
+
+
+def _mark_running_in_tx(db: AsyncSession, import_pk: int) -> None:
+    """Track ``import_pk`` in ``_running`` and auto-discard it if the enclosing tx rolls back."""
+    sync_sess = getattr(db, "sync_session", None)
+    if sync_sess is not None and db.in_transaction():
+        tx = sync_sess.get_nested_transaction() or sync_sess.get_transaction()
+        tx_key = id(tx) if tx is not None else 0
+        pending = sync_sess.info.setdefault(_PENDING_RUNNING_KEY, {})
+        pending.setdefault(tx_key, set()).add(import_pk)
+    _running.add(import_pk)
 
 
 async def create(
@@ -89,7 +187,7 @@ async def create(
     )
     db.add(job)
     await db.flush()
-    _running.add(job.id)
+    _mark_running_in_tx(db, job.id)
     return job
 
 
@@ -106,13 +204,15 @@ async def get(
     Only of the kinds ``purposes`` names: the SAF-T routes and the documents'
     each see their own, so one cannot read, post or throw away the other's.
     """
+    if import_pk < 1 or import_pk > _MAX_PG_INT32:
+        raise ImportNotFoundError("finner ikke innlesingen")
     stmt = select(SaftImport).where(
         SaftImport.id == import_pk,
         SaftImport.company_id == company.id,
         SaftImport.purpose.in_([purpose.value for purpose in purposes]),
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     job = await db.scalar(stmt)
     if job is None:
         raise ImportNotFoundError("finner ikke innlesingen")
@@ -143,6 +243,16 @@ async def list_for(
     return jobs
 
 
+async def _let_go_stale_imports(db: AsyncSession, stale: Sequence[int]) -> None:
+    """Clear stored file keys for settled stale imports in asyncpg-safe ``IN`` chunks."""
+    for offset in range(0, len(stale), _IN_CHUNK_SIZE):
+        batch = stale[offset : offset + _IN_CHUNK_SIZE]
+        settled_ids = select(SaftImport.id).where(
+            SaftImport.id.in_(batch), SaftImport.status.in_(_SETTLED)
+        )
+        await db.execute(_let_go(SaftImportFile.import_id.in_(settled_ids)))
+
+
 async def _expire(db: AsyncSession, jobs: Sequence[SaftImport]) -> None:
     """Let go of the files of imports uploaded more than :data:`FILE_LIFETIME` ago.
 
@@ -151,9 +261,13 @@ async def _expire(db: AsyncSession, jobs: Sequence[SaftImport]) -> None:
     deleted by :func:`sweep`, which also does this for imports nobody looks at.
     """
     cutoff = utc_now() - _pkg_file_lifetime()
-    stale = [job.id for job in jobs if job.status in _SETTLED and _aware(job.created_at) < cutoff]
+    stale = [
+        job.id
+        for job in jobs
+        if job.status in _SETTLED and job.id not in _running and _aware(job.created_at) < cutoff
+    ]
     if stale:
-        await db.execute(_let_go(SaftImportFile.import_id.in_(stale)))
+        await _let_go_stale_imports(db, stale)
 
 
 async def files_kept(db: AsyncSession, job: SaftImport) -> bool:
@@ -234,6 +348,13 @@ async def start_mapping_update(
     without discarding the existing review.
     """
     lifetime_days = _pkg_file_lifetime().days
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
     job = await get(db, company=company, import_pk=import_pk, for_update=True)
     if job.purpose != ImportPurpose.IMPORT.value:
         raise ImportNotPostableError("kontokobling gjelder bare ved import, ikke sammenligning")
@@ -281,7 +402,7 @@ async def start_mapping_update(
     job.total = len(job.files)
     job.updated_at = utc_now()
     await db.flush()
-    _running.add(job.id)
+    _mark_running_in_tx(db, job.id)
     return job
 
 
@@ -301,8 +422,14 @@ async def start_posting(
     which :func:`post_documents` does; the same states and the same guards.
     """
     lifetime_days = _pkg_file_lifetime().days
-    # Serialize concurrent posting starts on the same company before reading job state.
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    # Serialize concurrent posting starts on the same open company before reading job state.
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
     job = await get(db, company=company, import_pk=import_pk, purposes=purposes, for_update=True)
     if job.purpose == ImportPurpose.SAMMENLIGNING.value:
         raise ImportNotPostableError("en sammenligning fører ingenting")
@@ -380,7 +507,7 @@ async def _mark_posting(
     )
     job.updated_at = utc_now()
     await db.flush()
-    _running.add(job.id)
+    _mark_running_in_tx(db, job.id)
     return job
 
 
@@ -453,17 +580,27 @@ async def sweep(sessions: Sessions, working: WorkingStore) -> int:
     """
     cutoff = utc_now() - _pkg_file_lifetime()
     async with sessions() as db:
+        # Lock settled candidate rows FOR UPDATE SKIP LOCKED in canonical order
+        # so an import transitioning READY -> POSTING under start_posting() is
+        # never raced, and re-guard the UPDATE with status IN _SETTLED.
         settled = (
             await db.execute(
-                select(SaftImport.id, SaftImport.created_at).where(
+                select(SaftImport.id, SaftImport.created_at)
+                .where(
                     SaftImport.status.in_(_SETTLED),
                     SaftImport.id.in_(select(SaftImportFile.import_id).where(_kept())),
                 )
+                .order_by(SaftImport.id.asc())
+                .with_for_update(skip_locked=True)
             )
         ).tuples()
-        stale = [import_pk for import_pk, created in settled if _aware(created) < cutoff]
+        stale = [
+            import_pk
+            for import_pk, created in settled
+            if import_pk not in _running and _aware(created) < cutoff
+        ]
         if stale:
-            await db.execute(_let_go(SaftImportFile.import_id.in_(stale)))
+            await _let_go_stale_imports(db, stale)
             await db.commit()
         referenced = set(await _keys(db))
         referenced.update(await ext.collect_working_storage_keys(db))

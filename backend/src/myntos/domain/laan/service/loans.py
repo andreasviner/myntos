@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,6 +30,7 @@ from myntos.domain.laan.models import (
 from myntos.domain.ledger import parties, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import INTEREST_EXPENSE_ACCOUNT, LAAN_JOURNAL_ID
+from myntos.domain.ledger.errors import PartyNotFoundError
 from myntos.domain.ledger.lookups import (
     user_names_by_id as _user_names,
 )
@@ -46,11 +49,15 @@ from ._common import (
     ZERO,
     LoanCreateInput,
     LoanEventView,
+    LoanPatchInput,
     LoanUpdateInput,
     LoanView,
     _check_explanation,
     _check_money,
+    _is_valid_pg_int32,
+    _lock_open_company,
     _party_names,
+    _reject_control_chars,
     _validate_interest_account,
     _validate_liability_account,
 )
@@ -245,6 +252,8 @@ def _build_loan_view(
 async def get_loan_row(
     db: AsyncSession, *, company: Company, loan_id: int, for_update: bool = False
 ) -> CompanyLoan:
+    if not _is_valid_pg_int32(loan_id):
+        raise LoanNotFoundError("finner ikke lånet i dette regnskapet")
     stmt = (
         select(CompanyLoan)
         .options(selectinload(CompanyLoan.events))
@@ -260,14 +269,25 @@ async def get_loan_row(
 
 
 async def get_loan_event_row(
-    db: AsyncSession, *, company: Company, loan_event_id: int, loan_id: int | None = None
+    db: AsyncSession,
+    *,
+    company: Company,
+    loan_event_id: int,
+    loan_id: int | None = None,
+    for_update: bool = False,
 ) -> CompanyLoanEvent:
+    if not _is_valid_pg_int32(loan_event_id) or (
+        loan_id is not None and not _is_valid_pg_int32(loan_id)
+    ):
+        raise LoanEventNotFoundError("finner ikke lånehendelsen i dette regnskapet")
     query = select(CompanyLoanEvent).where(
         CompanyLoanEvent.id == loan_event_id,
         CompanyLoanEvent.company_id == company.id,
     )
     if loan_id is not None:
         query = query.where(CompanyLoanEvent.loan_id == loan_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
     event = await db.scalar(query)
     if event is None:
         raise LoanEventNotFoundError("finner ikke lånehendelsen i dette regnskapet")
@@ -408,6 +428,10 @@ async def create_loan(
     data: LoanCreateInput,
     created_by_user_id: int | None,
 ) -> CompanyLoan:
+    company = await _lock_open_company(db, company)
+    _reject_control_chars(data.name)
+    _reject_control_chars(data.lender_name)
+    _reject_control_chars(data.notes, multiline=True)
     name = data.name.strip()
     if not name or len(name) > MAX_NAME:
         raise InvalidLoanDataError(f"lånenavnet må være mellom 1 og {MAX_NAME} tegn")
@@ -447,6 +471,8 @@ async def create_loan(
 
     party: Party | None = None
     if data.party_id is not None:
+        if not _is_valid_pg_int32(data.party_id):
+            raise PartyNotFoundError("finner ikke motparten")
         party = await parties.get_party(db, company=company, party_pk=data.party_id)
 
     loan = CompanyLoan(
@@ -473,12 +499,77 @@ async def create_loan(
     return loan
 
 
+def _merge_loan_patch(
+    existing: CompanyLoan, patch: LoanPatchInput, fields_set: AbstractSet[str]
+) -> LoanUpdateInput:
+    """Merge a partial PATCH onto the locked ``existing`` loan row."""
+    return LoanUpdateInput(
+        name=patch.name if "name" in fields_set and patch.name is not None else existing.name,
+        lender_name=(
+            patch.lender_name
+            if "lender_name" in fields_set and patch.lender_name is not None
+            else existing.lender_name
+        ),
+        loan_type=(
+            patch.loan_type
+            if "loan_type" in fields_set and patch.loan_type is not None
+            else LoanType(existing.loan_type)
+        ),
+        liability_account_number=(
+            patch.liability_account_number
+            if "liability_account_number" in fields_set
+            and patch.liability_account_number is not None
+            else existing.liability_account_number
+        ),
+        interest_account_number=(
+            patch.interest_account_number
+            if "interest_account_number" in fields_set and patch.interest_account_number is not None
+            else existing.interest_account_number
+        ),
+        party_id=patch.party_id if "party_id" in fields_set else existing.party_id,
+        principal_amount=(
+            patch.principal_amount
+            if "principal_amount" in fields_set and patch.principal_amount is not None
+            else existing.principal_amount
+        ),
+        annual_interest_rate=(
+            patch.annual_interest_rate
+            if "annual_interest_rate" in fields_set and patch.annual_interest_rate is not None
+            else existing.annual_interest_rate
+        ),
+        term_months=patch.term_months if "term_months" in fields_set else existing.term_months,
+        repayment_type=(
+            patch.repayment_type
+            if "repayment_type" in fields_set and patch.repayment_type is not None
+            else RepaymentType(existing.repayment_type)
+        ),
+        start_date=(
+            patch.start_date
+            if "start_date" in fields_set and patch.start_date is not None
+            else existing.start_date
+        ),
+        first_payment_date=(
+            patch.first_payment_date
+            if "first_payment_date" in fields_set
+            else existing.first_payment_date
+        ),
+        monthly_fee=(
+            patch.monthly_fee
+            if "monthly_fee" in fields_set and patch.monthly_fee is not None
+            else existing.monthly_fee
+        ),
+        notes=patch.notes if "notes" in fields_set else existing.notes,
+    )
+
+
 async def update_loan(
     db: AsyncSession,
     *,
     company: Company,
     loan_id: int,
-    data: LoanUpdateInput,
+    data: LoanUpdateInput | None = None,
+    patch: LoanPatchInput | None = None,
+    fields_set: AbstractSet[str] | None = None,
 ) -> CompanyLoan:
     """Update contract parameters on an existing loan without altering posted vouchers.
 
@@ -488,35 +579,50 @@ async def update_loan(
     liability account and initial principal are locked once active booked events
     depend on them.
     """
+    if (data is None) == (patch is None):
+        raise ValueError("pass either data or patch to update_loan")
+    company = await _lock_open_company(db, company)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke endres")
 
-    name = data.name.strip()
+    effective = (
+        data
+        if data is not None
+        else _merge_loan_patch(
+            loan,
+            patch,  # type: ignore[arg-type]
+            fields_set if fields_set is not None else frozenset(),
+        )
+    )
+    _reject_control_chars(effective.name)
+    _reject_control_chars(effective.lender_name)
+    _reject_control_chars(effective.notes, multiline=True)
+    name = effective.name.strip()
     if not name or len(name) > MAX_NAME:
         raise InvalidLoanDataError(f"lånenavnet må være mellom 1 og {MAX_NAME} tegn")
-    lender_name = data.lender_name.strip()
+    lender_name = effective.lender_name.strip()
     if not lender_name or len(lender_name) > MAX_NAME:
         raise InvalidLoanDataError(f"långiver må være mellom 1 og {MAX_NAME} tegn")
-    notes = (data.notes or "").strip() or None
+    notes = (effective.notes or "").strip() or None
     if notes is not None and len(notes) > MAX_NOTES:
         raise InvalidLoanDataError(f"notatet kan være høyst {MAX_NOTES} tegn")
 
     principal, rate, term_months, first_payment_date, monthly_fee = _validate_loan_terms(
-        repayment_type=data.repayment_type,
-        principal_amount=data.principal_amount,
-        annual_interest_rate=data.annual_interest_rate,
-        term_months=data.term_months,
-        start_date=data.start_date,
-        first_payment_date=data.first_payment_date,
-        monthly_fee=data.monthly_fee,
+        repayment_type=effective.repayment_type,
+        principal_amount=effective.principal_amount,
+        annual_interest_rate=effective.annual_interest_rate,
+        term_months=effective.term_months,
+        start_date=effective.start_date,
+        first_payment_date=effective.first_payment_date,
+        monthly_fee=effective.monthly_fee,
     )
 
     active_events = [ev for ev in loan.events if ev.reversal_transaction_pk is None]
     has_active_events = bool(active_events) or loan.drawdown_transaction_pk is not None
     drawdown_booked, principal_expanded, principal_repaid, _, _, _, _, _ = _loan_metrics(loan)
 
-    liability_number = data.liability_account_number.strip()
+    liability_number = effective.liability_account_number.strip()
     if liability_number != loan.liability_account_number:
         if has_active_events:
             raise LoanStateError(
@@ -527,7 +633,7 @@ async def update_loan(
         )
 
     interest_number = await _validate_interest_account(
-        db, company=company, account_number=data.interest_account_number
+        db, company=company, account_number=effective.interest_account_number
     )
 
     if principal != loan.principal_amount:
@@ -542,20 +648,22 @@ async def update_loan(
             )
 
     party: Party | None = None
-    if data.party_id is not None:
-        party = await parties.get_party(db, company=company, party_pk=data.party_id)
+    if effective.party_id is not None:
+        if not _is_valid_pg_int32(effective.party_id):
+            raise PartyNotFoundError("finner ikke motparten")
+        party = await parties.get_party(db, company=company, party_pk=effective.party_id)
 
     loan.name = name
     loan.lender_name = lender_name
     loan.party_id = party.id if party is not None else None
-    loan.loan_type = data.loan_type.value
+    loan.loan_type = effective.loan_type.value
     loan.liability_account_number = liability_number
     loan.interest_account_number = interest_number
     loan.principal_amount = principal
     loan.annual_interest_rate = rate
     loan.term_months = term_months
-    loan.repayment_type = data.repayment_type.value
-    loan.start_date = data.start_date
+    loan.repayment_type = effective.repayment_type.value
+    loan.start_date = effective.start_date
     loan.first_payment_date = first_payment_date
     loan.monthly_fee = monthly_fee
     loan.notes = notes
@@ -575,6 +683,7 @@ async def delete_loan(db: AsyncSession, *, company: Company, loan_id: int) -> No
     can be orphaned without a reversal path; use :func:`reverse_and_delete_loan`
     to reverse them atomically before removing the loan.
     """
+    company = await _lock_open_company(db, company)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     active_events = [ev for ev in loan.events if ev.reversal_transaction_pk is None]
     if active_events or loan.drawdown_transaction_pk is not None:
@@ -602,6 +711,7 @@ async def reverse_and_delete_loan(
     voucher and its mirror reversal remain immutable in the ``LAAN`` journal
     with the supplied written explanation (bokføringsforskriften § 5-12).
     """
+    company = await _lock_open_company(db, company)
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     cleaned = _check_explanation(explanation)
 
@@ -624,38 +734,57 @@ async def reverse_and_delete_loan(
             "lånet har ingen aktive bokførte hendelser å reversere. Slett lånet direkte i stedet"
         )
 
-    # Validate every original voucher, financial year, and period lock upfront
-    # so the operation is strictly all-or-nothing.
-    targets: list[tuple[Transaction, int]] = []
+    # Validate every original voucher, reversal state, financial year, and
+    # period lock upfront in canonical ascending year order so multi-year loans
+    # cannot deadlock with concurrent year-end closing and remain all-or-nothing.
+    originals: list[Transaction] = []
     for tx_pk in active_tx_pks:
         original = await ledger_service.get_voucher(db, company=company, voucher_pk=tx_pk)
-        financial_year = await ledger_service.ensure_financial_year(
-            db, company, original.financial_year, on=original.gl_posting_date
+        already = await db.scalar(
+            select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
         )
-        targets.append((original, financial_year.year))
+        if already is not None:
+            raise LoanStateError("lånehendelsen er allerede reversert eller har ikke noe bilag")
+        originals.append(original)
+
+    fy_years: dict[int, int] = {}
+    for orig in sorted(originals, key=lambda t: (t.financial_year, t.gl_posting_date, t.id)):
+        financial_year = await ledger_service.ensure_financial_year(
+            db, company, orig.financial_year, on=orig.gl_posting_date
+        )
+        fy_years[orig.id] = financial_year.year
 
     reversals: list[Transaction] = []
-    for original, fy_year in targets:
-        reversal = posting.build_reversal(
-            original,
-            transaction_id=await ledger_service._next_voucher_number(
-                db, original.journal_id, fy_year
-            ),
-            gl_posting_date=original.gl_posting_date,
-            period=original.period,
-            financial_year=fy_year,
-            description=f"Reversering av {original.transaction_id}: {original.description}"[:255],
-        )
-        reversal.reverses_transaction_pk = original.id
-        reversal.created_by_user_id = reversed_by_user_id
-        posting.post(reversal)
-        db.add(reversal)
-        await db.flush()
-        await _write_explanation(db, company, reversal, cleaned)
-        reversals.append(reversal)
-
     deleted_id = loan.id
     deleted_name = loan.name
-    await db.delete(loan)
-    await db.flush()
+    async with db.begin_nested():
+        for original in originals:
+            fy_year = fy_years[original.id]
+            reversal = posting.build_reversal(
+                original,
+                transaction_id=await ledger_service._next_voucher_number(
+                    db, original.journal_id, fy_year
+                ),
+                gl_posting_date=original.gl_posting_date,
+                period=original.period,
+                financial_year=fy_year,
+                description=f"Reversering av {original.transaction_id}: {original.description}"[
+                    :255
+                ],
+            )
+            reversal.reverses_transaction_pk = original.id
+            reversal.created_by_user_id = reversed_by_user_id
+            posting.post(reversal)
+            db.add(reversal)
+            try:
+                await db.flush()
+            except IntegrityError as error:
+                raise LoanStateError(
+                    "lånehendelsen er allerede reversert eller har ikke noe bilag"
+                ) from error
+            await _write_explanation(db, company, reversal, cleaned)
+            reversals.append(reversal)
+
+        await db.delete(loan)
+        await db.flush()
     return deleted_id, deleted_name, reversals

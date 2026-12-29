@@ -33,6 +33,7 @@ from myntos.domain.bank import rules as bank_rules
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank import subledger_suggestions as bank_subledger
 from myntos.domain.bank import transfers as bank_transfers
+from myntos.domain.bank.service._common import _MAX_PG_INT32
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["bank"])
@@ -158,7 +159,7 @@ async def list_rule_proposals(
     context: CurrentCompany,
     db: DbSession,
     limit: int = Query(default=200, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=_MAX_PG_INT32),
 ) -> list[BankRuleLineProposalResponse]:
     """List unmatched bank lines that match an active bank rule (regelforslag).
 

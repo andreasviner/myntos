@@ -29,8 +29,7 @@ from myntos.domain.faktura.pdf import (
 )
 from myntos.domain.peppol.models import IncomingDocumentType, PeppolIncomingDocument
 from myntos.domain.peppol.ubl_reader import (
-    extract_document_extras,
-    extract_embedded_attachments,
+    extract_attachments_and_extras,
     extract_visual_invoice_pdf,
 )
 
@@ -46,14 +45,46 @@ def _amount(value: Decimal | str | None, currency: str = "") -> str:
     if value is None:
         return "-"
     if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 64:
+            return "-"
         try:
-            num = Decimal(value)
+            num = Decimal(cleaned)
         except InvalidOperation:
-            return value
+            return value[:64]
     else:
         num = value
-    formatted = f"{num.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
+    if not num.is_finite():
+        return "-"
+    try:
+        quantized = num.quantize(Decimal("0.01"))
+    except InvalidOperation:
+        return "-"
+    formatted = f"{quantized:,.2f}".replace(",", " ").replace(".", ",")
     return f"{formatted} {currency}".strip()
+
+
+def _safe_fmt_dec(value: object, *, default: str = "") -> str:
+    """Format a numeric string/Decimal safely, falling back on corrupted or non-finite values."""
+    if value is None or value == "" or isinstance(value, bool):
+        return default
+    if isinstance(value, Decimal):
+        num = value
+    elif isinstance(value, int):
+        num = Decimal(value)
+    elif isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 64:
+            return default
+        try:
+            num = Decimal(cleaned)
+        except InvalidOperation:
+            return default
+    else:
+        return default
+    if not num.is_finite() or (num != 0 and (num.adjusted() > 12 or num.adjusted() < -15)):
+        return default
+    return _fmt_dec(num)
 
 
 def filename_for(document: PeppolIncomingDocument) -> str:
@@ -92,12 +123,8 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
     if not isinstance(subtotals, list):
         subtotals = []
 
-    extras = extract_document_extras(document.ehf_xml)
-    supporting_filenames = [
-        att.filename
-        for att in extract_embedded_attachments(document.ehf_xml)
-        if not att.is_invoice_pdf
-    ]
+    embedded_attachments, extras = extract_attachments_and_extras(document.ehf_xml)
+    supporting_filenames = [att.filename for att in embedded_attachments if not att.is_invoice_pdf]
 
     pages: list[_Page] = []
 
@@ -168,10 +195,11 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
         desc = truncate(str(item.get("description") or ""), 9, 255)
         raw_unit = str(item.get("unit_code") or "")
         raw_qty = item.get("quantity")
-        qty_str = _fmt_dec(raw_qty) if raw_qty not in (None, "") else ""
+        qty_str = _safe_fmt_dec(raw_qty)
         qty = f"{qty_str} {unit_label(raw_unit, lang='nb', compact=True)}".strip()
         raw_vat = item.get("vat_percent")
-        vat = f"{_fmt_dec(raw_vat)} %" if raw_vat not in (None, "") else "-"
+        vat_str = _safe_fmt_dec(raw_vat)
+        vat = f"{vat_str} %" if vat_str else "-"
         net = _amount(item.get("net_amount"))
         page.text(MARGIN, y, desc, size=9)
         page.right(MARGIN + 320, y, truncate(qty, 8.5, 65), size=8.5)
@@ -202,7 +230,8 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
         if not isinstance(sub, dict):
             continue
         raw_pct = sub.get("percent")
-        rate = f"{_fmt_dec(raw_pct)} %" if raw_pct not in (None, "") else "0 %"
+        pct_str = _safe_fmt_dec(raw_pct)
+        rate = f"{pct_str} %" if pct_str else "0 %"
         cat = str(sub.get("category") or "")
         label = f"Mva-grunnlag ({rate}" + (f", {cat})" if cat else ")")
         page.text(MARGIN, y, label, size=8.5)

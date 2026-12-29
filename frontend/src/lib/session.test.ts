@@ -117,6 +117,8 @@ describe('clearClientSessionState', () => {
       ['myntos.setup-dismissed.1', '1'],
       ['myntos_hide_agent_invite_warning:42', '1'],
       ['myntos_hide_psd2_fee_confirm:42', '1'],
+      ['myntos.ki-niva', 'thinking'],
+      ['myntos.community-card-dismissed', '1'],
       ['myntos.theme', 'dark'],
     ]);
     const sess = new Map<string, string>([
@@ -161,6 +163,8 @@ describe('clearClientSessionState', () => {
     expect(local.has('myntos.setup-dismissed.1')).toBe(false);
     expect(local.has('myntos_hide_agent_invite_warning:42')).toBe(false);
     expect(local.has('myntos_hide_psd2_fee_confirm:42')).toBe(false);
+    expect(local.has('myntos.ki-niva')).toBe(false);
+    expect(local.has('myntos.community-card-dismissed')).toBe(false);
     expect(local.get('myntos.theme')).toBe('dark');
     expect(sess.has('myntos.pending-invite')).toBe(false);
     expect(sess.has('myntos.ki.handoff')).toBe(false);
@@ -564,5 +568,125 @@ describe('session resilience during transient network / 5xx outages', () => {
 
     mod.clearClientSessionState();
     expect(window.sessionStorage.getItem('myntos.pending-invite')).toBeNull();
+  });
+
+  it('prevents an in-flight loadSession() from resurrecting state after clearClientSessionState() and scrubs dataset/window hints', async () => {
+    const env = setupSessionDom({ signedIn: true, pathname: '/faktura/' });
+    env.dataset.company = '7';
+    env.dataset.portalOnly = 'true';
+    env.dataset.salesOnly = 'true';
+    env.dataset.quotesOnly = 'true';
+    (window as unknown as { myntosCompany?: unknown; myntosHint?: unknown }).myntosCompany = {
+      id: 7,
+      name: 'Eksempel AS',
+    };
+    (window as unknown as { myntosHint?: unknown }).myntosHint = { user: 'Ada', companies: 1 };
+
+    let resolveFetch!: (res: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      ),
+    );
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const inflight = mod.loadSession();
+
+    // Sign out before the slow /auth/me response returns.
+    mod.clearClientSessionState();
+    expect(env.dataset.company).toBeUndefined();
+    expect(env.dataset.portalOnly).toBeUndefined();
+    expect(env.dataset.salesOnly).toBeUndefined();
+    expect(env.dataset.quotesOnly).toBeUndefined();
+    expect((window as unknown as { myntosCompany?: unknown }).myntosCompany).toBeUndefined();
+    expect((window as unknown as { myntosHint?: unknown }).myntosHint).toBeUndefined();
+
+    // Late resolution from the pre-logout request must not restore authenticated status.
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          user: {
+            id: 1,
+            email: 'ada@example.no',
+            full_name: 'Ada',
+            email_verified: true,
+            has_password: true,
+            providers: [],
+          },
+          memberships: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const settled = await inflight;
+    expect(settled).toBeNull();
+    expect(mod.sessionStatus()).toBe('unauthenticated');
+  });
+
+  it('clears [data-session-company] and [data-session-name] DOM slots on confirmed 401 in applyChrome(null)', async () => {
+    const companySlot = { textContent: 'Eksempel AS' };
+    const nameSlot = { textContent: 'Ada Lovelace' };
+    const env = setupSessionDom({ signedIn: true, pathname: '/faktura/' });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: env.dataset },
+      querySelector: () => null,
+      querySelectorAll: (sel: string) =>
+        sel === '[data-session-company]'
+          ? [companySlot]
+          : sel === '[data-session-name]'
+            ? [nameSlot]
+            : [],
+      dispatchEvent: () => true,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: 'Ikke innlogget', code: 'unauthenticated' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const clearHook = vi.fn();
+    mod.registerSessionClearHook(clearHook);
+    env.dataset.books = 'ja';
+    env.dataset.portalOnly = 'true';
+    (window as unknown as { myntosCompany?: unknown; myntosHint?: unknown }).myntosCompany = {
+      id: 7,
+      name: 'Eksempel AS',
+    };
+    (window as unknown as { myntosHint?: unknown }).myntosHint = { user: 'Ada', companies: 1 };
+
+    const session = await mod.loadSession();
+    mod.applyChrome(session);
+
+    expect(companySlot.textContent).toBe('');
+    expect(nameSlot.textContent).toBe('');
+    expect(env.dataset.books).toBeUndefined();
+    expect(env.dataset.portalOnly).toBeUndefined();
+    expect((window as unknown as { myntosCompany?: unknown }).myntosCompany).toBeUndefined();
+    expect((window as unknown as { myntosHint?: unknown }).myntosHint).toBeUndefined();
+    expect(clearHook).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns false from signedInHint() if localStorage.getItem throws', async () => {
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem() {
+          throw new Error('storage blocked');
+        },
+      },
+    });
+    vi.resetModules();
+    const mod = await import('./session');
+    expect(mod.signedInHint()).toBe(false);
   });
 });

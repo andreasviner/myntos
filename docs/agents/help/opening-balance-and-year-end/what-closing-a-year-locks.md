@@ -10,7 +10,7 @@ skill: myntos-arsavslutning
 Closing a year on «Årsavslutning» posts the result onto equity and then locks
 the year, so the figures the next year starts from cannot drift. The lock is
 for everyone with access to the company's books, not only the person who
-closed it. It is not permanent: an «Administrator» or «Eier» can reopen the
+closed it. It is not permanent: a «Regnskapsfører», «Administrator» or «Eier» can reopen the
 year with a written reason, as long as the annual accounts have not been
 adopted.
 

@@ -6,12 +6,13 @@ Every route is strictly scoped to ``company_id`` via :data:`CurrentCompany`.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, key_write
 from myntos.core.clock import as_utc
@@ -20,6 +21,30 @@ from myntos.domain.produkter import service as produkt_service
 from myntos.domain.produkter.models import Product
 
 router = APIRouter(tags=["produkter"])
+
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
 
 
 class ProductResponse(BaseModel):
@@ -39,7 +64,7 @@ class ProductResponse(BaseModel):
     updated_at: datetime
 
 
-class CreateProductRequest(BaseModel):
+class CreateProductRequest(_SafeRequestModel):
     product_number: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
@@ -51,7 +76,7 @@ class CreateProductRequest(BaseModel):
     active: bool = True
 
 
-class UpdateProductRequest(BaseModel):
+class UpdateProductRequest(_SafeRequestModel):
     product_number: str | None = Field(default=None, max_length=64)
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
@@ -88,7 +113,7 @@ async def list_produkter(
     active_only: Annotated[bool, Query()] = False,
     sok: Annotated[str | None, Query(max_length=120)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[ProductResponse]:
     """List the company's registered products and services for invoicing.
 
@@ -112,7 +137,7 @@ async def list_produkter(
         db,
         company=context.company,
         active_only=active_only,
-        search=sok,
+        search=sok.replace("\x00", "") if sok is not None else None,
         limit=limit,
         offset=offset,
     )

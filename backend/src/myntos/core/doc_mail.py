@@ -37,24 +37,57 @@ import smtplib
 import ssl
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from email.headerregistry import Address
 from email.message import EmailMessage
 from email.policy import default as default_email_policy
 from email.utils import formatdate, getaddresses, make_msgid
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.brand import brand_name
 from myntos.core.clock import utc_now
-from myntos.core.config import Settings, active_env_files
+from myntos.core.config import get_settings
+from myntos.core.doc_mail_settings import (
+    MAX_DOCUMENT_EMAIL_ATTACHMENTS_BYTES as MAX_DOCUMENT_EMAIL_ATTACHMENTS_BYTES,
+)
+from myntos.core.doc_mail_settings import (
+    DocumentAttachment as DocumentAttachment,
+)
+from myntos.core.doc_mail_settings import (
+    DocumentMailNotConfiguredError as DocumentMailNotConfiguredError,
+)
+from myntos.core.doc_mail_settings import (
+    DocumentMailResult as DocumentMailResult,
+)
+from myntos.core.doc_mail_settings import (
+    EeaDocMailSettings as EeaDocMailSettings,
+)
+from myntos.core.doc_mail_settings import (
+    InlineImage as InlineImage,
+)
+from myntos.core.doc_mail_settings import (
+    _default_not_configured_message as _default_not_configured_message,
+)
+from myntos.core.doc_mail_settings import (
+    _is_loopback_host as _is_loopback_host,
+)
+from myntos.core.doc_mail_settings import (
+    _parse_mime_type as _parse_mime_type,
+)
+from myntos.core.doc_mail_settings import (
+    eea_doc_mail_provider as eea_doc_mail_provider,
+)
+from myntos.core.doc_mail_settings import (
+    get_eea_doc_mail_settings as get_eea_doc_mail_settings,
+)
+from myntos.core.doc_mail_settings import (
+    is_eea_doc_mail_configured as is_eea_doc_mail_configured,
+)
 from myntos.core.mail import _header_safe as _header_safe
-from myntos.core.mail import _validate_address
+from myntos.core.mail import _utf8_safe, _validate_address, _wire_address, _wire_address_key
 from myntos.core.mail_guard import (
     is_recipient_suppressed,
     non_deliverable_reason,
@@ -65,173 +98,8 @@ from myntos.domain.faktura.portal_models import (
     DocumentEmailLog,
     DocumentEmailStatus,
 )
-from myntos.domain.identity.errors import EmailDeliveryUnavailableError
 
 logger = logging.getLogger(__name__)
-
-
-def _default_not_configured_message() -> str:
-    return (
-        "E-postutsending av dokumenter er midlertidig utilgjengelig. "
-        "Prøv igjen senere, eller bruk kundelenke eller last ned PDF i stedet."
-    )
-
-
-class DocumentMailNotConfiguredError(EmailDeliveryUnavailableError):
-    """No EEA outbound document mail provider is configured (HTTP 503)."""
-
-    def __init__(self, message: str | None = None) -> None:
-        super().__init__(_default_not_configured_message() if message is None else message)
-
-
-class EeaDocMailSettings(BaseSettings):
-    """Runtime settings for the EEA outbound document email client.
-
-    Reads only ``EEA_DOC_MAIL_*`` variables and deliberately never inspects
-    ``SMTP_*``, ``CLOUDFLARE_*``, or ``MAIL_FROM`` so account mail cannot
-    silently leak into document delivery.
-    """
-
-    model_config = SettingsConfigDict(
-        env_file=None,
-        env_file_encoding="utf-8",
-        extra="ignore",
-    )
-
-    eea_doc_mail_smtp_host: str | None = None
-    eea_doc_mail_smtp_port: int = 587
-    eea_doc_mail_smtp_username: str | None = None
-    eea_doc_mail_smtp_password: SecretStr | None = None
-    eea_doc_mail_smtp_from: str | None = None
-    eea_doc_mail_smtp_from_name: str = Field(default_factory=brand_name)
-    eea_doc_mail_smtp_use_tls: bool = True
-    eea_doc_mail_smtp_timeout_seconds: float = 20.0
-
-    eea_doc_mail_http_url: str | None = None
-    eea_doc_mail_http_api_key: SecretStr | None = None
-    eea_doc_mail_api_key: SecretStr | None = None
-    eea_doc_mail_http_from: str | None = None
-    eea_doc_mail_from: str | None = None
-    eea_doc_mail_http_timeout_seconds: float = 20.0
-
-    @field_validator(
-        "eea_doc_mail_smtp_host",
-        "eea_doc_mail_smtp_username",
-        "eea_doc_mail_smtp_from",
-        "eea_doc_mail_http_url",
-        "eea_doc_mail_http_from",
-        "eea_doc_mail_from",
-        mode="before",
-    )
-    @classmethod
-    def _blank_str_is_none(cls, value: object) -> object:
-        if isinstance(value, str):
-            stripped = value.strip()
-            return stripped or None
-        return value
-
-    @field_validator("eea_doc_mail_smtp_from_name", mode="before")
-    @classmethod
-    def _blank_from_name_uses_brand(cls, value: object) -> object:
-        if value is None:
-            return brand_name()
-        if isinstance(value, str):
-            stripped = value.strip()
-            return stripped or brand_name()
-        return value
-
-    @field_validator(
-        "eea_doc_mail_smtp_password",
-        "eea_doc_mail_http_api_key",
-        "eea_doc_mail_api_key",
-        mode="before",
-    )
-    @classmethod
-    def _blank_secret_is_none(cls, value: object) -> object:
-        if isinstance(value, str) and not value.strip():
-            return None
-        return value
-
-    @property
-    def effective_smtp_from(self) -> str | None:
-        return self.eea_doc_mail_smtp_from or self.eea_doc_mail_from
-
-    @property
-    def effective_http_from(self) -> str | None:
-        return self.eea_doc_mail_http_from or self.eea_doc_mail_smtp_from or self.eea_doc_mail_from
-
-    @property
-    def effective_http_api_key(self) -> str | None:
-        secret = self.eea_doc_mail_http_api_key or self.eea_doc_mail_api_key
-        if secret is None:
-            return None
-        val = secret.get_secret_value().strip()
-        return val or None
-
-    @property
-    def smtp_configured(self) -> bool:
-        return bool(self.eea_doc_mail_smtp_host and self.effective_smtp_from)
-
-    @property
-    def http_configured(self) -> bool:
-        return bool(
-            self.eea_doc_mail_http_url and self.effective_http_api_key and self.effective_http_from
-        )
-
-
-def get_eea_doc_mail_settings() -> EeaDocMailSettings:
-    """Load EEA document mail settings, honoring the same ``env_file`` policy as core Settings."""
-    if Settings.model_config.get("env_file") is None:
-        return EeaDocMailSettings(_env_file=None)
-    return EeaDocMailSettings(_env_file=active_env_files())
-
-
-def is_eea_doc_mail_configured(settings: EeaDocMailSettings | None = None) -> bool:
-    """Whether an EEA-compliant SMTP or HTTP document mail transport is configured."""
-    resolved = settings if settings is not None else get_eea_doc_mail_settings()
-    return resolved.smtp_configured or resolved.http_configured
-
-
-def eea_doc_mail_provider(
-    settings: EeaDocMailSettings | None = None,
-) -> Literal["smtp", "http", "none"]:
-    """Which EEA document transport is active (SMTP takes precedence over HTTP)."""
-    resolved = settings if settings is not None else get_eea_doc_mail_settings()
-    if resolved.smtp_configured:
-        return "smtp"
-    if resolved.http_configured:
-        return "http"
-    return "none"
-
-
-@dataclass(frozen=True, slots=True)
-class DocumentAttachment:
-    """A binary file attached to an outbound business document email."""
-
-    filename: str
-    data: bytes
-    content_type: str = "application/pdf"
-
-
-@dataclass(frozen=True, slots=True)
-class InlineImage:
-    """An inline CID image embedded inside an HTML email via ``multipart/related``."""
-
-    content_id: str
-    filename: str
-    data: bytes
-    content_type: str = "image/jpeg"
-
-
-@dataclass(frozen=True, slots=True)
-class DocumentMailResult:
-    """Result of one EEA outbound document email attempt, paired with its audit log row."""
-
-    log: DocumentEmailLog
-    sent: bool
-    provider: Literal["smtp", "http"]
-    error: str | None = None
-    partial_refusals: int = 0
 
 
 class _SmtpStageError(RuntimeError):
@@ -249,6 +117,10 @@ class _HttpRelayStatusError(RuntimeError):
     def __init__(self, status_code: int) -> None:
         self.status_code = status_code
         super().__init__(f"HTTP {status_code}")
+
+
+class _NonDeliverableDomainError(RuntimeError):
+    """Recipient or BCC targets a reserved/placeholder domain (logged at WARNING, not ERROR)."""
 
 
 def log_eea_doc_mail_startup_status(settings: EeaDocMailSettings | None = None) -> None:
@@ -311,12 +183,16 @@ def build_document_mime_message(
     stored on the message's ``Bcc`` header so :meth:`smtplib.SMTP.send_message`
     delivers an envelope copy while stripping the ``Bcc`` header before sending.
     """
-    clean_sender = _validate_email_address(sender_email, field_label="avsenderadressen")
-    clean_recipient = _validate_email_address(recipient_email)
+    clean_sender = _wire_address(
+        _validate_email_address(sender_email, field_label="avsenderadressen")
+    )
+    clean_recipient = _wire_address(_validate_email_address(recipient_email))
     clean_bcc: str | None = None
     if bcc_email and bcc_email.strip():
-        candidate = _validate_email_address(bcc_email, field_label="blindkopi-adressen")
-        if candidate.lower() != clean_recipient.lower():
+        candidate = _wire_address(
+            _validate_email_address(bcc_email, field_label="blindkopi-adressen")
+        )
+        if _wire_address_key(candidate) != _wire_address_key(clean_recipient):
             clean_bcc = candidate
 
     local, _, domain = clean_sender.partition("@")
@@ -334,40 +210,54 @@ def build_document_mime_message(
     message["Message-ID"] = make_msgid(domain=domain)
     if reply_to:
         message["Reply-To"] = Address(
-            addr_spec=_validate_email_address(reply_to, field_label="svaradressen")
+            addr_spec=_wire_address(_validate_email_address(reply_to, field_label="svaradressen"))
         )
 
-    message.set_content(text_body)
+    total_attachment_bytes = sum(len(att.data) for att in attachments) + sum(
+        len(img.data) for img in inline_images
+    )
+    if total_attachment_bytes > MAX_DOCUMENT_EMAIL_ATTACHMENTS_BYTES:
+        from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
+
+        max_mb = MAX_DOCUMENT_EMAIL_ATTACHMENTS_BYTES // (1024 * 1024)
+        raise InvalidPortalRequestError(
+            f"samlet størrelse på e-postvedlegg kan ikke overstige {max_mb} MB"
+        )
+
+    message.set_content(_utf8_safe(text_body))
     if html_body:
-        message.add_alternative(html_body, subtype="html")
+        message.add_alternative(_utf8_safe(html_body), subtype="html")
         if inline_images:
-            payload_parts = message.get_payload()
-            if isinstance(payload_parts, list) and payload_parts:
-                html_part = payload_parts[-1]
-                if isinstance(html_part, EmailMessage):
-                    for image in inline_images:
-                        maintype, sep, subtype = image.content_type.partition("/")
-                        if not sep or not maintype or not subtype:
-                            maintype, subtype = "image", "jpeg"
-                        clean_cid = _header_safe(image.content_id).strip("<>")
-                        if not clean_cid:
-                            continue
-                        html_part.add_related(
-                            image.data,
-                            maintype=maintype.strip().lower(),
-                            subtype=subtype.strip().lower(),
-                            cid=f"<{clean_cid}>",
-                            filename=_header_safe(image.filename) or "firmalogo.jpg",
-                        )
+            html_part = message.get_body(preferencelist=("html",))
+            if isinstance(html_part, EmailMessage):
+                for image in inline_images:
+                    maintype, subtype = _parse_mime_type(
+                        image.content_type,
+                        default_maintype="image",
+                        default_subtype="jpeg",
+                        required_maintype="image",
+                    )
+                    clean_cid = _header_safe(image.content_id).strip("<>")
+                    if not clean_cid:
+                        continue
+                    html_part.add_related(
+                        image.data,
+                        maintype=maintype,
+                        subtype=subtype,
+                        cid=f"<{clean_cid}>",
+                        filename=_header_safe(image.filename) or "firmalogo.jpg",
+                    )
 
     for attachment in attachments:
-        maintype, sep, subtype = attachment.content_type.partition("/")
-        if not sep or not maintype or not subtype:
-            maintype, subtype = "application", "octet-stream"
+        maintype, subtype = _parse_mime_type(
+            attachment.content_type,
+            default_maintype="application",
+            default_subtype="octet-stream",
+        )
         message.add_attachment(
             attachment.data,
-            maintype=maintype.strip().lower(),
-            subtype=subtype.strip().lower(),
+            maintype=maintype,
+            subtype=subtype,
             filename=_header_safe(attachment.filename) or "dokument.pdf",
         )
     return message
@@ -413,6 +303,14 @@ def _deliver_smtp_once(
     host = settings.eea_doc_mail_smtp_host
     if not host:  # pragma: no cover - guarded by smtp_configured
         raise DocumentMailNotConfiguredError
+    if (
+        not settings.eea_doc_mail_smtp_use_tls
+        and get_settings().environment == "production"
+        and not _is_loopback_host(host)
+    ):
+        raise RuntimeError(
+            "EEA_DOC_MAIL_SMTP_USE_TLS=false is forbidden for non-loopback SMTP in production"
+        )
 
     port = settings.eea_doc_mail_smtp_port
     timeout = settings.eea_doc_mail_smtp_timeout_seconds
@@ -477,15 +375,15 @@ def _deliver_smtp(
 
     to_addresses = _extract_header_addresses(message, "To")
     if not to_addresses:
-        raise RuntimeError("invalid recipient domain")
+        raise _NonDeliverableDomainError("invalid recipient domain")
     for addr in to_addresses:
         problem = non_deliverable_reason(addr)
         if problem is not None:
-            raise RuntimeError(problem)
+            raise _NonDeliverableDomainError(problem)
     for addr in _extract_header_addresses(message, "Bcc"):
         bcc_problem = non_deliverable_reason(addr)
         if bcc_problem is not None:
-            raise RuntimeError(bcc_problem)
+            raise _NonDeliverableDomainError(bcc_problem)
 
     has_user = settings.eea_doc_mail_smtp_username is not None
     has_pass = settings.eea_doc_mail_smtp_password is not None
@@ -543,50 +441,109 @@ async def _deliver_http(
     api_key = settings.effective_http_api_key
     if not url or not api_key:  # pragma: no cover - guarded by http_configured
         raise DocumentMailNotConfiguredError
+    # Reject control characters, whitespace, and authority backslashes before
+    # ``urlsplit`` so Python's silent ``\r``/``\n``/``\t`` stripping cannot
+    # smuggle malformed URLs past host/scheme checks.
+    if "\\" in url.split("?", 1)[0].split("#", 1)[0] or any(
+        ord(ch) < 0x20
+        or 0x7F <= ord(ch) <= 0x9F
+        or 0xD800 <= ord(ch) <= 0xDFFF
+        or ch in "\u0085\u2028\u2029"
+        or ch.isspace()
+        for ch in url
+    ):
+        raise RuntimeError("invalid EEA HTTP relay URL")
+    try:
+        parsed_url = urlsplit(url)
+        _ = parsed_url.port
+    except ValueError as err:
+        raise RuntimeError("invalid EEA HTTP relay URL") from err
+    scheme = parsed_url.scheme.lower()
+    host = parsed_url.hostname or ""
+    if (
+        scheme not in ("http", "https")
+        or not host
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+    ):
+        raise RuntimeError("invalid EEA HTTP relay URL")
+    if (
+        scheme != "https"
+        and get_settings().environment == "production"
+        and not _is_loopback_host(host)
+    ):
+        raise RuntimeError(
+            "plain HTTP EEA_DOC_MAIL_HTTP_URL is forbidden for non-loopback hosts in production"
+        )
     problem = non_deliverable_reason(recipient_email)
     if problem is not None:
-        raise RuntimeError(problem)
+        raise _NonDeliverableDomainError(problem)
     if bcc_email:
         bcc_problem = non_deliverable_reason(bcc_email)
         if bcc_problem is not None:
-            raise RuntimeError(bcc_problem)
+            raise _NonDeliverableDomainError(bcc_problem)
 
     # Never embed Bcc inside the transmitted MIME text sent to HTTP relays;
     # deepcopy so the caller's message headers list is never mutated in place.
     wire_message = copy.deepcopy(message)
     del wire_message["Bcc"]
 
-    payload: dict[str, object] = {
-        "from": sender_email,
-        "to": [recipient_email],
-        "subject": subject,
-        "text": text_body,
-        "mime_message": wire_message.as_string(),
-        "attachments": [
+    safe_attachments = []
+    for att in attachments:
+        maintype, subtype = _parse_mime_type(
+            att.content_type,
+            default_maintype="application",
+            default_subtype="octet-stream",
+        )
+        safe_attachments.append(
             {
                 "filename": _header_safe(att.filename) or "dokument.pdf",
-                "content_type": att.content_type,
+                "content_type": f"{maintype}/{subtype}",
                 "content_base64": base64.b64encode(att.data).decode("ascii"),
             }
-            for att in attachments
-        ],
+        )
+
+    wire_sender = _wire_address(sender_email.strip())
+    wire_recipient = _wire_address(recipient_email.strip())
+    wire_reply_to = _wire_address(reply_to.strip()) if reply_to and reply_to.strip() else None
+    wire_bcc = _wire_address(bcc_email.strip()) if bcc_email and bcc_email.strip() else None
+
+    payload: dict[str, object] = {
+        "from": wire_sender,
+        "to": [wire_recipient],
+        "subject": _header_safe(subject)[:255],
+        "text": _utf8_safe(text_body),
+        "mime_message": wire_message.as_string(),
+        "attachments": safe_attachments,
     }
-    if reply_to:
-        payload["reply_to"] = reply_to
-    if bcc_email:
-        payload["bcc"] = [bcc_email]
+    if wire_reply_to:
+        payload["reply_to"] = wire_reply_to
+    if wire_bcc:
+        payload["bcc"] = [wire_bcc]
     if html_body:
-        payload["html"] = html_body
+        payload["html"] = _utf8_safe(html_body)
     if inline_images:
-        payload["inline_images"] = [
-            {
-                "content_id": _header_safe(img.content_id).strip("<>"),
-                "filename": _header_safe(img.filename) or "firmalogo.jpg",
-                "content_type": img.content_type,
-                "content_base64": base64.b64encode(img.data).decode("ascii"),
-            }
-            for img in inline_images
-        ]
+        safe_inline_images = []
+        for img in inline_images:
+            clean_cid = _header_safe(img.content_id).strip("<>")
+            if not clean_cid:
+                continue
+            maintype, subtype = _parse_mime_type(
+                img.content_type,
+                default_maintype="image",
+                default_subtype="jpeg",
+                required_maintype="image",
+            )
+            safe_inline_images.append(
+                {
+                    "content_id": clean_cid,
+                    "filename": _header_safe(img.filename) or "firmalogo.jpg",
+                    "content_type": f"{maintype}/{subtype}",
+                    "content_base64": base64.b64encode(img.data).decode("ascii"),
+                }
+            )
+        if safe_inline_images:
+            payload["inline_images"] = safe_inline_images
 
     async with _http_client(settings.eea_doc_mail_http_timeout_seconds) as client:
         response = await client.post(
@@ -594,7 +551,7 @@ async def _deliver_http(
             headers={"Authorization": f"Bearer {api_key}"},
             json=payload,
         )
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         raise _HttpRelayStatusError(response.status_code)
 
 
@@ -756,7 +713,7 @@ async def send_document_email(
     clean_bcc: str | None = None
     if bcc_email and bcc_email.strip():
         candidate = _validate_email_address(bcc_email, field_label="blindkopi-adressen")
-        if candidate.lower() != clean_recipient.lower():
+        if _wire_address_key(candidate) != _wire_address_key(clean_recipient):
             clean_bcc = candidate
     clean_subject = _header_safe(subject)[:255]
     if not clean_subject:
@@ -774,6 +731,27 @@ async def send_document_email(
     if reply_to and reply_to.strip():
         clean_reply_to = _validate_email_address(reply_to, field_label="svaradressen")
 
+    app_settings = get_settings()
+    recipient_suppressed = app_settings.mail_guard_enabled and is_recipient_suppressed(
+        clean_recipient
+    )
+    bcc_suppressed = False
+    effective_bcc = clean_bcc
+    if (
+        not recipient_suppressed
+        and clean_bcc is not None
+        and app_settings.mail_guard_enabled
+        and is_recipient_suppressed(clean_bcc)
+    ):
+        bcc_suppressed = True
+        effective_bcc = None
+        logger.warning(
+            "EEA document email BCC suppressed (recent bounce): company_id=%s kind=%s ref=%s",
+            company_id,
+            kind.value,
+            document_ref_id,
+        )
+
     message = build_document_mime_message(
         sender_email=sender_email,
         sender_name=sender_name or resolved.eea_doc_mail_smtp_from_name or brand_name(),
@@ -782,7 +760,7 @@ async def send_document_email(
         text_body=text_body,
         html_body=html_body,
         reply_to=clean_reply_to,
-        bcc_email=clean_bcc,
+        bcc_email=effective_bcc,
         attachments=attachments,
         inline_images=inline_images,
     )
@@ -791,7 +769,7 @@ async def send_document_email(
     sent = False
     partial_refusals = 0
     started = time.monotonic()
-    if is_recipient_suppressed(clean_recipient):
+    if recipient_suppressed:
         logger.warning(
             "EEA document email suppressed (recent bounce): company_id=%s kind=%s ref=%s",
             company_id,
@@ -808,11 +786,12 @@ async def send_document_email(
                 if refused:
                     partial_refusals = len(refused)
                     refused_lower = {
-                        addr.lower(): (code, msg) for addr, (code, msg) in refused.items()
+                        _wire_address_key(addr): (code, msg)
+                        for addr, (code, msg) in refused.items()
                     }
                     for addr, (code, _msg) in refused.items():
                         if isinstance(code, int) and 500 <= code < 600:
-                            record_recipient_bounce(addr)
+                            record_recipient_bounce(addr, settings=app_settings)
                     refused_codes = sorted({code for code, _ in refused.values()})
                     logger.warning(
                         "EEA document email partially refused via smtp: company_id=%s kind=%s "
@@ -822,18 +801,22 @@ async def send_document_email(
                         document_ref_id,
                         partial_refusals,
                         refused_codes,
-                        clean_bcc is not None,
+                        effective_bcc is not None,
                         message["Message-ID"],
                     )
-                    if clean_recipient.lower() in refused_lower:
-                        rc_code, _ = refused_lower[clean_recipient.lower()]
+                    recipient_key = _wire_address_key(clean_recipient)
+                    if recipient_key in refused_lower:
+                        rc_code, _ = refused_lower[recipient_key]
                         error_text = f"Mottakeradressen ble avvist av posttjeneren (SMTP {rc_code})"
                         sent = False
                     else:
                         # Primary customer address succeeded; only the optional BCC was refused.
                         sent = True
-                        if clean_bcc is not None and clean_bcc.lower() in refused_lower:
-                            bcc_code, _ = refused_lower[clean_bcc.lower()]
+                        if (
+                            effective_bcc is not None
+                            and _wire_address_key(effective_bcc) in refused_lower
+                        ):
+                            bcc_code, _ = refused_lower[_wire_address_key(effective_bcc)]
                             error_text = (
                                 "Sendt til kunden, men blindkopi (BCC) ble avvist "
                                 f"(SMTP {bcc_code})"
@@ -846,7 +829,7 @@ async def send_document_email(
                     sender_email=sender_email,
                     recipient_email=clean_recipient,
                     reply_to=clean_reply_to,
-                    bcc_email=clean_bcc,
+                    bcc_email=effective_bcc,
                     subject=clean_subject,
                     text_body=text_body,
                     html_body=html_body,
@@ -855,6 +838,11 @@ async def send_document_email(
                     settings=resolved,
                 )
                 sent = True
+            if sent and bcc_suppressed and error_text is None:
+                error_text = (
+                    "Sendt til kunden, men blindkopi (BCC) ble hoppet over etter tidligere "
+                    "permanent retur (bounce)."
+                )
             duration_ms = round((time.monotonic() - started) * 1000)
             logger.info(
                 "EEA document email %s via %s: company_id=%s kind=%s ref=%s "
@@ -868,7 +856,7 @@ async def send_document_email(
                 duration_ms,
                 len(attachments),
                 len(inline_images),
-                clean_bcc is not None,
+                effective_bcc is not None,
                 clean_reply_to is not None,
                 partial_refusals,
                 message["Message-ID"],
@@ -882,9 +870,18 @@ async def send_document_email(
             if isinstance(root_exc, smtplib.SMTPRecipientsRefused):
                 for addr, (code, _msg) in root_exc.recipients.items():
                     if isinstance(code, int) and 500 <= code < 600:
-                        record_recipient_bounce(addr)
+                        record_recipient_bounce(addr, settings=app_settings)
             error_text = summary[:500]
-            if include_exc_info:
+            if isinstance(root_exc, _NonDeliverableDomainError):
+                logger.warning(
+                    "EEA document email blocked (non-deliverable domain) via %s: "
+                    "company_id=%s kind=%s ref=%s",
+                    provider,
+                    company_id,
+                    kind.value,
+                    document_ref_id,
+                )
+            elif include_exc_info:
                 logger.error(
                     "EEA document email failed via %s: company_id=%s kind=%s ref=%s "
                     "category=%s stage=%s status_code=%s duration_ms=%d error_type=%s",

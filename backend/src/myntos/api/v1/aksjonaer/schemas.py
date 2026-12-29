@@ -4,11 +4,42 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from myntos.aksjonaer._bounds import MAX_DB_INT32
 from myntos.aksjonaer.codes import EventLineRole
+
+PgId = Annotated[int, Field(ge=1, le=MAX_DB_INT32)]
+
+
+def _reject_nul(value: str | None) -> str | None:
+    if value is not None and "\x00" in value:
+        raise ValueError("feltet inneholder ugyldige tegn")
+    return value
+
+
+def _contains_nul(value: Any, *, depth: int = 0) -> bool:
+    if depth > 6:
+        return False
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(
+            _contains_nul(k, depth=depth + 1) or _contains_nul(v, depth=depth + 1)
+            for k, v in value.items()
+        )
+    if isinstance(value, list | tuple):
+        return any(_contains_nul(item, depth=depth + 1) for item in value)
+    return False
+
+
+def _reject_nul_in_details(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    if value is not None and _contains_nul(value):
+        raise ValueError("feltet inneholder ugyldige tegn")
+    return value
+
 
 # --- Response models --------------------------------------------------------------
 
@@ -261,6 +292,11 @@ class CreateShareClassBody(BaseModel):
     opening_paid_in_capital: Decimal = Field(default=Decimal("0.00"))
     opening_paid_in_premium: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
 
+    @field_validator("code", "name", "isin")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
+
 
 class UpdateShareClassBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -273,6 +309,11 @@ class UpdateShareClassBody(BaseModel):
     opening_share_capital: Decimal | None = Field(default=None, ge=Decimal("0"))
     opening_paid_in_capital: Decimal | None = None
     opening_paid_in_premium: Decimal | None = Field(default=None, ge=Decimal("0"))
+
+    @field_validator("name", "isin")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
 
 
 class CreateShareholderBody(BaseModel):
@@ -288,7 +329,22 @@ class CreateShareholderBody(BaseModel):
     email: str | None = Field(default=None, max_length=150)
     is_own_shares: bool = False
     # Map of share_class_id (as integer) -> opening share count.
-    opening_holdings: dict[int, int] | None = Field(default=None, max_length=100)
+    opening_holdings: dict[PgId, int] | None = Field(default=None, max_length=100)
+
+    @field_validator(
+        "name",
+        "national_id",
+        "orgnr",
+        "foreign_id",
+        "address",
+        "postal_code",
+        "city",
+        "country_code",
+        "email",
+    )
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
 
 
 class UpdateShareholderBody(BaseModel):
@@ -303,11 +359,26 @@ class UpdateShareholderBody(BaseModel):
     country_code: str | None = Field(default=None, min_length=2, max_length=2)
     email: str | None = Field(default=None, max_length=150)
     is_own_shares: bool | None = None
-    opening_holdings: dict[int, int] | None = Field(default=None, max_length=100)
+    opening_holdings: dict[PgId, int] | None = Field(default=None, max_length=100)
+
+    @field_validator(
+        "name",
+        "national_id",
+        "orgnr",
+        "foreign_id",
+        "address",
+        "postal_code",
+        "city",
+        "country_code",
+        "email",
+    )
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
 
 
 class CreateEventLineBody(BaseModel):
-    shareholder_id: int
+    shareholder_id: PgId
     role: Literal["mottaker", "avgiver"] = EventLineRole.MOTTAKER.value
     shares: int = Field(default=0, ge=0)
     amount: Decimal | None = None
@@ -318,9 +389,14 @@ class CreateEventLineBody(BaseModel):
     counterparty_national_id: str | None = Field(default=None, max_length=20)
     counterparty_orgnr: str | None = Field(default=None, max_length=20)
 
+    @field_validator("withholding_tax_country", "counterparty_national_id", "counterparty_orgnr")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
+
 
 class CreateShareEventBody(BaseModel):
-    share_class_id: int
+    share_class_id: PgId
     event_type: str = Field(min_length=1, max_length=32)
     subtype: str | None = Field(default=None, max_length=32)
     event_date: date
@@ -332,6 +408,16 @@ class CreateShareEventBody(BaseModel):
     amount_per_share: Decimal | None = None
     details: dict[str, Any] | None = Field(default=None, max_length=50)
     lines: list[CreateEventLineBody] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("event_type", "subtype", "description")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
+
+    @field_validator("details")
+    @classmethod
+    def _no_nul_details(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _reject_nul_in_details(value)
 
 
 class PrefillBody(BaseModel):
@@ -345,7 +431,7 @@ class RegisterPrefillBody(BaseModel):
 
 class SendAksjonaerBody(BaseModel):
     aar: int = Field(ge=2000, le=2100)
-    share_class_id: int | None = None
+    share_class_id: PgId | None = None
     contact_email: str | None = Field(default=None, max_length=150)
     contact_name: str | None = Field(default=None, max_length=150)
     contact_role: str | None = Field(default=None, max_length=40)
@@ -353,3 +439,8 @@ class SendAksjonaerBody(BaseModel):
     bekreftet: bool
     # Explicit retry flag to recover an interrupted unconfirmed in-flight send.
     prov_paa_nytt: bool = False
+
+    @field_validator("contact_email", "contact_name", "contact_role", "contact_phone")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)

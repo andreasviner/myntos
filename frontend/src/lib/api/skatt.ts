@@ -1,4 +1,5 @@
-import { API_BASE_URL, json, queryString, request } from './core';
+import { ApiError, json, queryString, request, requestBlob } from './core';
+import { t } from '../i18n';
 
 // --- Skattemelding ---------------------------------------------------------------
 //
@@ -514,9 +515,28 @@ export const fetchSkattemeldingAnswer = (
     { method: 'POST' },
   );
 
-/** `naeringsspesifikasjon`, `skattemelding`, `forespoersel`, `validering`, or a stored document's type. */
-export const skattemeldingDocumentUrl = (companyId: number, filingId: number, type: string): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/skattemelding/innsendinger/${filingId}/dokument?type=${encodeURIComponent(type)}`;
+/**
+ * Download one document of a skattemelding filing through the company-scope wall
+ * and scriptable-MIME guard (`requestBlob`).
+ *
+ * `type` is `naeringsspesifikasjon`, `skattemelding`, `forespoersel`, `validering`,
+ * or a stored document's `data_type`.
+ */
+export const downloadSkattemeldingDocument = (
+  companyId: number,
+  filingId: number,
+  type: string,
+): Promise<Blob> => {
+  if (!Number.isSafeInteger(companyId) || companyId < 1 || !Number.isSafeInteger(filingId) || filingId < 1) {
+    return Promise.reject(
+      new ApiError(0, t('Ugyldig forespørselsadresse.', 'Invalid request path.'), 'invalid_path'),
+    );
+  }
+  return requestBlob(
+    `/api/v1/companies/${companyId}/skattemelding/innsendinger/${filingId}/dokument?type=${encodeURIComponent(type)}`,
+    { cache: 'no-store' },
+  );
+};
 
 // --- Altinn 3 systembruker -------------------------------------------------------
 

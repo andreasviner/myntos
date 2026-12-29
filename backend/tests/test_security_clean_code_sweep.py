@@ -1035,14 +1035,23 @@ def test_recurring_non_canonical_path_cannot_bypass_toctou_guard(client: TestCli
     tid = created.json()["id"]
 
     headers = agent_header(client, cid, scopes=["read", "write", "post"])
-    # Queue key_send approval using a non-canonical leading-zero path segment.
-    held = client.put(
+    auto_payload = {
+        "automation_mode": "auto_send",
+        "delivery_channel": "epost",
+        "recipient_email": "kunde@example.no",
+    }
+    # Non-canonical leading-zero path segments are refused upfront with 422 before holding.
+    non_canonical = client.put(
         f"/api/v1/companies/{cid}/faste-fakturaer/0{tid}/automatisering",
-        json={
-            "automation_mode": "auto_send",
-            "delivery_channel": "epost",
-            "recipient_email": "kunde@example.no",
-        },
+        json=auto_payload,
+        headers=headers,
+    )
+    assert non_canonical.status_code == 422, non_canonical.text
+
+    # Queue key_send approval on the canonical path and verify pending-approval mutation guards.
+    held = client.put(
+        f"/api/v1/companies/{cid}/faste-fakturaer/{tid}/automatisering",
+        json=auto_payload,
         headers=headers,
     )
     assert held.status_code == 202, held.text
@@ -1139,13 +1148,21 @@ def test_selfhost_caddyfile_and_init_script_invariants() -> None:
     active_caddy = "\n".join(
         line for line in caddyfile.splitlines() if not line.lstrip().startswith("#")
     )
-    assert "@http not protocol https" in active_caddy
+    assert "trusted_proxies static private_ranges" in active_caddy
+    trusted_https_expr = (
+        '{http.request.tls.version} != "" || '
+        '(remote_ip("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", '
+        '"192.168.0.0/16", "::1/128", "fc00::/7") && {header.X-Forwarded-Proto} == "https")'
+    )
+    assert f"@http expression `!({trusted_https_expr})`" in active_caddy
+    assert f"@https expression `{trusted_https_expr}`" in active_caddy
     assert "header @http {" in active_caddy
+    assert "header @https {" in active_caddy
     assert "handle @missingAsset {" in active_caddy
     assert "file_server" in active_caddy
     assert "try_files" not in active_caddy
     expected_csp = (
-        "connect-src 'self' https://challenges.cloudflare.com; "
+        "connect-src 'self' {$MYNTOS_API_ORIGIN:} https://challenges.cloudflare.com; "
         "img-src 'self' data: blob:; "
         "font-src 'self'; "
         "frame-src 'self' blob: https://challenges.cloudflare.com; "
@@ -1154,10 +1171,12 @@ def test_selfhost_caddyfile_and_init_script_invariants() -> None:
     csp_lines = [line for line in active_caddy.splitlines() if "Content-Security-Policy" in line]
     assert len(csp_lines) == 4
     assert all(expected_csp in line for line in csp_lines)
+    assert sum("upgrade-insecure-requests" in line for line in csp_lines) == 2
 
     init_sh = (repo_root / "scripts" / "init-selfhost.sh").read_text(encoding="utf-8")
     assert "STORAGE_ENCRYPTION_KEY=" in init_sh
     assert "DATA_ENCRYPTION_KEY=" in init_sh
+    assert "WEBHOOK_ENCRYPTION_KEY=" in init_sh
 
 
 def test_bankid_link_and_unverified_reclaim_purge_all_non_federated_credentials(

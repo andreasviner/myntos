@@ -21,7 +21,7 @@ Skatteetaten pre-fills each shareholder's personal tax return through RF-1086.
 
 ## Before they start
 
-- You need «Medlem», «Administrator», or «Eier» access to add events on
+- You need «Medlem», «Regnskapsfører», «Administrator», or «Eier» access to add events on
   `/aksjonaer/`.
 - Remember Skatteetaten's year rule for RF-1086: dividends are reported in the
   **income year in which the general meeting resolved the dividend** (typically

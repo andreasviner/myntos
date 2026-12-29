@@ -5,11 +5,23 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from myntos.domain.data_sharing.models import DataSharingLevel
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import PdfStyle
+from myntos.domain.identity.service.common import _is_control_or_line_break
+from myntos.domain.ledger import setup as setup_service
+
+
+def _reject_control_chars_value(value: object, *, is_name: bool = False) -> object:
+    if isinstance(value, str) and any(_is_control_or_line_break(ch) for ch in value):
+        raise ValueError(
+            "navnet kan ikke inneholde linjeskift eller kontrolltegn"
+            if is_name
+            else "feltet kan ikke inneholde linjeskift eller kontrolltegn"
+        )
+    return value
 
 
 class BankAccountResponse(BaseModel):
@@ -118,6 +130,16 @@ class CreateCompanyRequest(BaseModel):
         default=None, max_length=320, json_schema_extra={"format": "email"}
     )
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _reject_name_control_chars(cls, value: object) -> object:
+        return _reject_control_chars_value(value, is_name=True)
+
+    @field_validator("address_line", "postal_code", "city", "organisation_form", mode="before")
+    @classmethod
+    def _reject_field_control_chars(cls, value: object) -> object:
+        return _reject_control_chars_value(value)
+
     @model_validator(mode="after")
     def _validate_company_mode(self) -> CreateCompanyRequest:
         if not self.is_test and not (self.name and self.name.strip()):
@@ -178,6 +200,23 @@ class UpdateCompanyRequest(BaseModel):
     # safeguards (see :func:`myntos.domain.ledger.service.change_first_financial_year`).
     first_financial_year: int | None = Field(default=None, ge=2000, le=2100)
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _reject_name_control_chars(cls, value: object) -> object:
+        return _reject_control_chars_value(value, is_name=True)
+
+    @field_validator("address_line", "postal_code", "city", "organisation_form", mode="before")
+    @classmethod
+    def _reject_field_control_chars(cls, value: object) -> object:
+        return _reject_control_chars_value(value)
+
+    @field_validator("name")
+    @classmethod
+    def _reject_blank_name(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Selskapsnavn må fylles ut")
+        return value
+
 
 class CompanyLogoItemResponse(BaseModel):
     """One company's logo packaged as a data URL for the multi-company selector."""
@@ -211,6 +250,24 @@ class CompanySetupStepResponse(BaseModel):
     info_label: str | None = None
 
 
+def setup_step_response(step: setup_service.CompanySetupStep) -> CompanySetupStepResponse:
+    """Convert a domain :class:`CompanySetupStep` into its API response schema."""
+    return CompanySetupStepResponse(
+        code=step.code.value,
+        title=step.title,
+        description=step.description,
+        completed=step.completed,
+        status=step.status,
+        status_note=step.status_note,
+        href=step.href,
+        action_label=step.action_label,
+        required_permission=step.required_permission,
+        can_complete=step.can_complete,
+        info_href=step.info_href,
+        info_label=step.info_label,
+    )
+
+
 class CompanySetupResponse(BaseModel):
     """Guided account setup checklist («Oppsett») for one company."""
 
@@ -225,3 +282,42 @@ class CompanySetupResponse(BaseModel):
     all_done: bool
     steps: list[CompanySetupStepResponse]
     advanced_steps: list[CompanySetupStepResponse] = Field(default_factory=list)
+
+
+class DataSharingRequest(BaseModel):
+    level: DataSharingLevel
+
+
+MAX_LOGO_BATCH_IDS = 50
+
+RecurringChannel = Literal["auto", "ehf", "epost", "ehf_og_epost", "ingen"]
+_RECURRING_CHANNELS: dict[str, RecurringChannel] = {
+    "auto": "auto",
+    "ehf": "ehf",
+    "epost": "epost",
+    "ehf_og_epost": "ehf_og_epost",
+    "ingen": "ingen",
+}
+
+
+def recurring_channel_of(company: object) -> RecurringChannel:
+    """Return a validated recurring-invoice default channel for ``company``."""
+    raw = (getattr(company, "recurring_default_channel", None) or "auto").strip()
+    return _RECURRING_CHANNELS.get(raw, "auto")
+
+
+def parse_company_ids_param(raw: str | None) -> set[int] | None:
+    """Parse up to ``MAX_LOGO_BATCH_IDS`` positive ASCII integer IDs from a CSV query param."""
+    if raw is None or not raw.strip():
+        return None
+    parsed: set[int] = set()
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if not cleaned or not cleaned.isascii() or not cleaned.isdigit():
+            continue
+        value = int(cleaned)
+        if value > 0:
+            parsed.add(value)
+            if len(parsed) >= MAX_LOGO_BATCH_IDS:
+                break
+    return parsed

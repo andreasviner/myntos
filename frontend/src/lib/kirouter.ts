@@ -13,9 +13,11 @@
  *   page never replays the action.
  */
 
+import { safeSessionStorage as defaultStore } from './storage';
 import type {
   FakturaDraft,
   KiChatAttachmentInput,
+  KiContextUsage,
   KiLevel,
   KiRouteDecision,
   KontantstromPrefill,
@@ -23,6 +25,8 @@ import type {
   RecurringFakturaDraft,
   TilbudPrefill,
 } from './api';
+
+export type { KiContextUsage };
 import { isKiLevel } from './kiinput';
 import { safeInternalPath } from './links';
 
@@ -181,14 +185,6 @@ export function describeRouteSuggestion(
     href,
     usesHandoff: false,
   };
-}
-
-function defaultStore(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.sessionStorage;
-  } catch {
-    return null;
-  }
 }
 
 /**

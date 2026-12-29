@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -41,6 +42,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 from myntos.auth.signing_keys import (
+    _MINIMUM_KEY_SIZE,
     DIGDIR_KEY_MAX_AGE_DAYS,
     DIGDIR_KEY_WARN_BEFORE_DAYS,
     KeyAgeState,
@@ -93,9 +95,11 @@ def _show(client: str) -> int:
     except SigningKeyError as error:
         print(f"{error}", file=sys.stderr)
         # A PEM without a kid still has a registrable public half, and printing
-        # it is the whole point of being asked. The thumbprint is offered as the
-        # kid to register precisely because it is derived from the key.
-        return _show_unregistered(path)
+        # it is the whole point of being asked. Only fall through when no kid
+        # was configured, so a rejected weak/invalid key is never described as fine.
+        if kid is None or not kid.strip():
+            return _show_unregistered(path)
+        return 1
 
     jwk = public_jwk(signing_key.key, kid=signing_key.kid)
     print(f"{client}: {path}")
@@ -112,13 +116,14 @@ def _show(client: str) -> int:
 
 def _show_unregistered(path: Path) -> int:
     """Print the public JWK for a key with no usable ``kid`` configured."""
+    from cryptography.exceptions import UnsupportedAlgorithm
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
     try:
         key = load_pem_private_key(path.read_bytes(), password=None)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
         return 1
-    if not isinstance(key, rsa.RSAPrivateKey):
+    if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < _MINIMUM_KEY_SIZE:
         return 1
 
     jwk = public_jwk(key)
@@ -146,10 +151,25 @@ def _generate(out: Path) -> int:
         encryption_algorithm=NoEncryption(),
     )
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(pem)
-    # Owner-only. A no-op on Windows, where the directory's ACL is what governs,
-    # and the reason ./secrets/ is gitignored rather than merely conventional.
-    out.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    # Create atomically with owner-only mode (0600) and O_EXCL so the private
+    # key is never world-readable even briefly and an existing file or symlink
+    # can never be overwritten via TOCTOU.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(out, flags, stat.S_IRUSR | stat.S_IWUSR)
+    except FileExistsError:
+        print(
+            f"{out} already exists. Refusing to overwrite it: a key file may "
+            "be the only copy of a key some registration depends on.",
+            file=sys.stderr,
+        )
+        return 1
+    with os.fdopen(fd, "wb") as handle:
+        if hasattr(os, "fchmod"):
+            os.fchmod(handle.fileno(), stat.S_IRUSR | stat.S_IWUSR)
+        handle.write(pem)
 
     jwk = public_jwk(key)
     # The public half goes to a file of its own, next to the key. Copying a

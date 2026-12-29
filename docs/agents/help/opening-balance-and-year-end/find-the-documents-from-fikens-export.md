@@ -34,8 +34,10 @@ after the year.
   Books brought over before Myntos kept the documents can have them added: upload the
   complete export again, and the review shows nothing new to post and
   «Dokumentene i eksporten»; press «Ta vare på … dokumenter».
-- Any role in the company can see and download them. Uploading and keeping
-  them needs «Medlem», «Administrator» or «Eier».
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can see and download them.
+  Uploading and keeping them needs «Medlem», «Regnskapsfører», «Administrator»
+  or «Eier».
 
 ## Steps
 
@@ -51,7 +53,7 @@ after the year.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No card «Dokumenter fra eksporten» | Nothing is kept: the books came from the SAF-T files alone, or the export has not been posted yet | Upload Fiken's complete export as under «Before they start» |
+| No card «Dokumenter fra eksporten» | Nothing is kept: the books came from the SAF-T files alone, or the export has not been posted yet | Upload Fiken's complete export as under "Before they start" |
 | «Regnskapet er ført, men ikke alle dokumentene i eksporten ble tatt vare på. …» | The books are posted, but storing the documents stopped halfway | Press «Ta vare på resten av dokumentene». What is kept already is not kept twice |
 | The same, saying the export was deleted after 14 days | Myntos keeps an upload at most 14 days | Upload the complete export again; only what is missing is kept |
 | «Ingen dokumenter passer søket.» | Nothing in a folder or file name matches | Try a shorter word; the search looks in names, not inside the documents |

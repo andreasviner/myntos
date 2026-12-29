@@ -251,7 +251,14 @@ async def test_unreadable_json_is_a_failure(
 # --- The overlay --------------------------------------------------------------------
 
 
-def _computed(kind: Kind, deadline: date, label: str, **changes: Any) -> Frist:
+def _computed(
+    kind: Kind,
+    deadline: date,
+    label: str,
+    *,
+    done: bool | None = None,
+    **changes: Any,
+) -> Frist:
     return Frist(
         kind=kind,
         deadline=deadline,
@@ -259,7 +266,8 @@ def _computed(kind: Kind, deadline: date, label: str, **changes: Any) -> Frist:
         year=2026,
         recipient=Recipient.SKATTEETATEN,
         files_from_myntos=True,
-        **{"done": None, **changes},
+        done=done,
+        **changes,
     )
 
 

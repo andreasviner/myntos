@@ -816,14 +816,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type TrialBalance,
     type VatReport,
   } from '../lib/api';
+  import { createRequestSequence } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
     accountTypeLabel,
+    areDecimalTotalsEqual,
     defaultDateRange,
     formatVatRate,
+    isNetVatRefund,
     isZeroAmount,
     parseReportTab,
     rowsOf,
@@ -1120,8 +1123,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
+  const reportSeqs = { rb: createRequestSequence(), sb: createRequestSequence(), hb: createRequestSequence(), res: createRequestSequence(), mva: createRequestSequence() };
+
   async function loadPeriodReport(): Promise<void> {
     if (activeCompany === null) return;
+    const ticket = reportSeqs.rb.next();
     const fra = el<HTMLInputElement>('#rb-fra').value;
     const til = el<HTMLInputElement>('#rb-til').value;
     const statusNode = el<HTMLParagraphElement>('#rb-status');
@@ -1130,16 +1136,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     submitBtn.disabled = true;
     try {
       const data = await getAccounts(activeCompany.id, { fra, til });
+      if (!reportSeqs.rb.isCurrent(ticket)) return;
       years = data.years;
       loadedPeriod = data.period;
       drawResultatBalanse();
     } catch (error: unknown) {
-      setStatus(
-        statusNode,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet perioderapporten.',
-      );
+      if (!reportSeqs.rb.isCurrent(ticket)) return;
+      setStatus(statusNode, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet perioderapporten.');
     } finally {
-      submitBtn.disabled = false;
+      if (reportSeqs.rb.isCurrent(ticket)) submitBtn.disabled = false;
     }
   }
 
@@ -1226,12 +1231,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tdSumLabel.textContent = 'Sum';
       const tdIbCheck = document.createElement('td');
       tdIbCheck.className = 'num';
-      tdIbCheck.textContent =
-        data.totals.opening_debit === data.totals.opening_credit ? kroner('0') : 'Avvik';
+      tdIbCheck.textContent = areDecimalTotalsEqual(data.totals.opening_debit, data.totals.opening_credit) ? kroner('0') : 'Avvik';
       const tdUbCheck = document.createElement('td');
       tdUbCheck.className = 'num';
-      tdUbCheck.textContent =
-        data.totals.closing_debit === data.totals.closing_credit ? kroner('0') : 'Avvik';
+      tdUbCheck.textContent = areDecimalTotalsEqual(data.totals.closing_debit, data.totals.closing_credit) ? kroner('0') : 'Avvik';
       sumTr.append(
         tdSumLabel,
         tdIbCheck,
@@ -1247,26 +1250,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function loadTrialBalance(): Promise<void> {
     if (activeCompany === null) return;
+    const ticket = reportSeqs.sb.next();
     const statusNode = el<HTMLParagraphElement>('#sb-status');
     const submitBtn = el<HTMLButtonElement>('#sb-submit');
     setStatus(statusNode, '');
     updateSbLinks();
     submitBtn.disabled = true;
     try {
-      const data = await getTrialBalance(activeCompany.id, {
-        fra: el<HTMLInputElement>('#sb-fra').value,
-        til: el<HTMLInputElement>('#sb-til').value,
-        inkluderNull: el<HTMLInputElement>('#sb-include-zero').checked,
-      });
+      const data = await getTrialBalance(activeCompany.id, { fra: el<HTMLInputElement>('#sb-fra').value, til: el<HTMLInputElement>('#sb-til').value, inkluderNull: el<HTMLInputElement>('#sb-include-zero').checked });
+      if (!reportSeqs.sb.isCurrent(ticket)) return;
       renderTrialBalance(data);
       loadedTabs.add('saldobalanse');
     } catch (error: unknown) {
-      setStatus(
-        statusNode,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet saldobalansen.',
-      );
+      if (!reportSeqs.sb.isCurrent(ticket)) return;
+      setStatus(statusNode, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet saldobalansen.');
     } finally {
-      submitBtn.disabled = false;
+      if (reportSeqs.sb.isCurrent(ticket)) submitBtn.disabled = false;
     }
   }
 
@@ -1426,6 +1425,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function loadGeneralLedger(): Promise<void> {
     if (activeCompany === null) return;
+    const ticket = reportSeqs.hb.next();
     const statusNode = el<HTMLParagraphElement>('#hb-status');
     const submitBtn = el<HTMLButtonElement>('#hb-submit');
     setStatus(statusNode, '');
@@ -1437,15 +1437,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         til: el<HTMLInputElement>('#hb-til').value,
         konto: el<HTMLInputElement>('#hb-konto').value.trim() || undefined,
       });
+      if (!reportSeqs.hb.isCurrent(ticket)) return;
       renderGeneralLedger(data);
       loadedTabs.add('hovedbok');
     } catch (error: unknown) {
-      setStatus(
-        statusNode,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet hovedboken.',
-      );
+      if (!reportSeqs.hb.isCurrent(ticket)) return;
+      setStatus(statusNode, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet hovedboken.');
     } finally {
-      submitBtn.disabled = false;
+      if (reportSeqs.hb.isCurrent(ticket)) submitBtn.disabled = false;
     }
   }
 
@@ -1591,6 +1590,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function loadSubledger(): Promise<void> {
     if (activeCompany === null) return;
+    const ticket = reportSeqs.res.next();
     const statusNode = el<HTMLParagraphElement>('#res-status');
     const submitBtn = el<HTMLButtonElement>('#res-submit');
     setStatus(statusNode, '');
@@ -1604,17 +1604,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         fra: el<HTMLInputElement>('#res-fra').value || undefined,
         inkluderNull: el<HTMLInputElement>('#res-include-zero').checked,
       });
+      if (!reportSeqs.res.isCurrent(ticket)) return;
       renderSubledger(data);
       loadedTabs.add('reskontro');
     } catch (error: unknown) {
-      setStatus(
-        statusNode,
-        error instanceof ApiError
-          ? error.message
-          : 'Vi fikk ikke hentet kunde- og leverandørspesifikasjonen.',
-      );
+      if (!reportSeqs.res.isCurrent(ticket)) return;
+      setStatus(statusNode, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet kunde- og leverandørspesifikasjonen.');
     } finally {
-      submitBtn.disabled = false;
+      if (reportSeqs.res.isCurrent(ticket)) submitBtn.disabled = false;
     }
   }
 
@@ -1631,8 +1628,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function renderVatReport(data: VatReport): void {
-    const netIsNegative = data.net_vat.startsWith('-');
-    const netLabel = netIsNegative ? 'Netto mva til gode' : 'Netto mva å betale';
+    const netLabel = isNetVatRefund(data.net_vat) ? 'Netto mva til gode' : 'Netto mva å betale';
     el('#mva-summary-strip').replaceChildren(
       makeStatBox('Sum utgående mva', kroner(data.total_output_vat)),
       makeStatBox('Sum inngående mva (fradrag)', kroner(data.total_input_vat)),
@@ -1740,6 +1736,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function loadVatReport(): Promise<void> {
     if (activeCompany === null) return;
+    const ticket = reportSeqs.mva.next();
     const statusNode = el<HTMLParagraphElement>('#mva-status');
     const submitBtn = el<HTMLButtonElement>('#mva-submit');
     setStatus(statusNode, '');
@@ -1750,15 +1747,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         fra: el<HTMLInputElement>('#mva-fra').value,
         til: el<HTMLInputElement>('#mva-til').value,
       });
+      if (!reportSeqs.mva.isCurrent(ticket)) return;
       renderVatReport(data);
       loadedTabs.add('mva');
     } catch (error: unknown) {
-      setStatus(
-        statusNode,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet mva-spesifikasjonen.',
-      );
+      if (!reportSeqs.mva.isCurrent(ticket)) return;
+      setStatus(statusNode, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet mva-spesifikasjonen.');
     } finally {
-      submitBtn.disabled = false;
+      if (reportSeqs.mva.isCurrent(ticket)) submitBtn.disabled = false;
     }
   }
 
@@ -1807,6 +1803,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLButtonElement>('#rb-mode-yearly').addEventListener('click', () => {
     rbMode = 'yearly';
+    reportSeqs.rb.invalidate();
+    el<HTMLButtonElement>('#rb-submit').disabled = false;
     setStatus(el<HTMLParagraphElement>('#rb-status'), '');
     drawResultatBalanse();
   });
@@ -1852,21 +1850,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   // Hold nedlastingslenker oppdatert idet datoer eller valg endres.
-  for (const id of ['#rb-fra', '#rb-til']) {
-    el(id).addEventListener('change', updateRbDownloadLinks);
-  }
-  for (const id of ['#sb-fra', '#sb-til', '#sb-include-zero']) {
-    el(id).addEventListener('change', updateSbLinks);
-  }
-  for (const id of ['#hb-fra', '#hb-til', '#hb-konto']) {
-    el(id).addEventListener('change', updateHbLinks);
-  }
-  for (const id of ['#res-type', '#res-per', '#res-fra', '#res-include-zero']) {
-    el(id).addEventListener('change', updateResLinks);
-  }
-  for (const id of ['#mva-fra', '#mva-til']) {
-    el(id).addEventListener('change', updateMvaLinks);
-  }
+  for (const id of ['#rb-fra', '#rb-til']) el(id).addEventListener('change', updateRbDownloadLinks);
+  for (const id of ['#sb-fra', '#sb-til', '#sb-include-zero']) el(id).addEventListener('change', updateSbLinks);
+  for (const id of ['#hb-fra', '#hb-til', '#hb-konto']) el(id).addEventListener('change', updateHbLinks);
+  el('#hb-konto').addEventListener('input', updateHbLinks);
+  for (const id of ['#res-type', '#res-per', '#res-fra', '#res-include-zero']) el(id).addEventListener('change', updateResLinks);
+  for (const id of ['#mva-fra', '#mva-til']) el(id).addEventListener('change', updateMvaLinks);
 
   void loadSession().then(async (session) => {
     if (session === null) {

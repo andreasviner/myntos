@@ -90,9 +90,6 @@ def test_dedicated_amelding_base_urls_resolve_prod_test_and_overrides() -> None:
         == "https://innrapporteringamelding.api.skatteetaten.no/v1"
     )
     assert (
-        ske_amelding.base_url(prod_cfg) == "https://innrapporteringamelding.api.skatteetaten.no/v1"
-    )
-    assert (
         ske_amelding.tilbakemelding_base_url(prod_cfg)
         == "https://ameldingtilbakemelding.api.skatteetaten.no/v1"
     )

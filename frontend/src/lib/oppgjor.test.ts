@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   availableSalesTaxCodes,
   bilagUrl,
@@ -19,6 +19,7 @@ describe('decimalToOre and oreToDecimal', () => {
     expect(decimalToOre('500')).toBe(50000);
     expect(decimalToOre('0,5')).toBe(50);
     expect(decimalToOre('')).toBe(0);
+    expect(Object.is(decimalToOre('-0,00'), 0)).toBe(true);
     expect(decimalToOre('-12,34')).toBe(-1234);
     expect(decimalToOre('abc')).toBeNull();
     expect(decimalToOre('12,345')).toBeNull();
@@ -61,10 +62,14 @@ describe('computeZReportBalance', () => {
     expect(result.varianceAccount).toBe('3900');
   });
 
-  it('handles empty and malformed rows cleanly', () => {
+  it('handles empty, malformed, and integer-overflow rows cleanly', () => {
     expect(computeZReportBalance(['', ' '], ['']).status).toBe('empty');
     expect(computeZReportBalance(['100,00'], ['-50,00']).status).toBe('invalid');
     expect(computeZReportBalance(['ikke-tall'], ['100,00']).status).toBe('invalid');
+    // Two safe-integer amounts whose sum exceeds Number.MAX_SAFE_INTEGER must not silently drift.
+    expect(
+      computeZReportBalance(['90071992547400.00', '90071992547400.00'], ['100.00']).status,
+    ).toBe('invalid');
   });
 });
 
@@ -144,5 +149,72 @@ describe('VAT helpers and account defaults', () => {
   it('builds bilag filter links safely', () => {
     expect(bilagUrl()).toBe('/bilag/');
     expect(bilagUrl('2026-0042')).toBe('/bilag/?q=2026-0042');
+  });
+});
+
+describe('listSupplierInvoicesFx pagination options', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('forwards optional limit and offset query params while remaining backwards-compatible', async () => {
+    vi.resetModules();
+    const store = new Map<string, string>([
+      ['myntos.company', JSON.stringify({ id: 12, name: 'Test AS', verified: true })],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        store.set(key, val);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    });
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        urls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        return new Response(
+          JSON.stringify({
+            company_id: 12,
+            unpaid_total: '0.00',
+            unpaid_count: 0,
+            overdue_total: '0.00',
+            overdue_count: 0,
+            items: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    const { listSupplierInvoicesFx } = await import('./api_valuta_oppgjor');
+
+    await listSupplierInvoicesFx(12, 'ubetalt', null);
+    await listSupplierInvoicesFx(12, 'ubetalt', 4, {
+      fra: '2026-01-01',
+      til: '2026-12-31',
+      sok: 'faktura',
+      limit: 500,
+      offset: 100,
+    });
+    await listSupplierInvoicesFx(12, 'alle', null, { limit: 250, offset: 0 });
+
+    expect(urls[0]).toMatch(/\/api\/v1\/companies\/12\/leverandorfakturaer\?status=ubetalt$/);
+    const url1 = new URL(urls[1]!, 'https://myntos.invalid');
+    expect(url1.searchParams.get('status')).toBe('ubetalt');
+    expect(url1.searchParams.get('party_id')).toBe('4');
+    expect(url1.searchParams.get('fra')).toBe('2026-01-01');
+    expect(url1.searchParams.get('til')).toBe('2026-12-31');
+    expect(url1.searchParams.get('sok')).toBe('faktura');
+    expect(url1.searchParams.get('limit')).toBe('500');
+    expect(url1.searchParams.get('offset')).toBe('100');
+
+    const url2 = new URL(urls[2]!, 'https://myntos.invalid');
+    expect(url2.searchParams.get('limit')).toBe('250');
+    expect(url2.searchParams.has('offset')).toBe(false);
   });
 });

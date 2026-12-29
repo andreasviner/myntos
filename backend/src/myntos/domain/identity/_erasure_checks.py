@@ -15,8 +15,8 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
-from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
-from myntos.amelding.models import AmeldingSubmission
+from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent, Shareholder
+from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.domain.anlegg.models import (
     FixedAsset,
     FixedAssetAccountingEvent,
@@ -33,6 +33,7 @@ from myntos.domain.bank.models import (
     BankStatementLine,
 )
 from myntos.domain.bank.payment_models import (
+    BankPaymentFeeEntry,
     BankPaymentInstruction,
     BankVoucherSplitLine,
     OcrImportFile,
@@ -44,8 +45,13 @@ from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLeve
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
 from myntos.domain.firmakort.models import CardTransaction
 from myntos.domain.forening.models import DonorGift
-from myntos.domain.fravaer.models import InntektsmeldingDraft
+from myntos.domain.fravaer.models import (
+    InntektsmeldingDraft,
+    NavForespoersel,
+    NavSykmelding,
+)
 from myntos.domain.koblinger.models import CommerceEvent
+from myntos.domain.konsern.models import AdvancedTaxSchedule, IntercompanyElimination
 from myntos.domain.laan.models import (
     CompanyLoan,
     CompanyLoanEvent,
@@ -82,7 +88,7 @@ from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.domain.periodisering.models import AccrualSchedule
 from myntos.domain.reise.models import TravelClaim
-from myntos.domain.skatt_ekstra.models import CustomsDeclaration
+from myntos.domain.skatt_ekstra.models import CustomsDeclaration, LiquidationCase
 from myntos.domain.verdipapirer.models import (
     FormueValuation,
     OwnedSecurity,
@@ -128,6 +134,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(BankStatementFile.company_id == company_id),
         exists().where(FinancialYearEvent.company_id == company_id),
         exists().where(PeriodLockEvent.company_id == company_id),
+        exists().where(PeriodLock.company_id == company_id),
         # Received EHF invoices and emailed bilag are archived primary documentation (§ 13).
         # Unconfirmed HTML-only emails quarantined in Søppelpost (30-day auto-purge)
         # are not accounting records and must not lock an empty company into 5-year retention.
@@ -138,6 +145,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         ),
         # Aksjeeierbok (aksjeloven § 4-5) and RF-1086 filings are statutory company records.
         exists().where(ShareClass.company_id == company_id),
+        exists().where(Shareholder.company_id == company_id),
         exists().where(AksjonaerFiling.company_id == company_id),
         # Annual accounts (regnskapsloven § 3-1) and RR-0002 filings are statutory records.
         exists().where(AarsregnskapDraft.company_id == company_id),
@@ -157,6 +165,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(NavRefundClaim.company_id == company_id),
         exists().where(FeriepengerAdjustment.company_id == company_id),
         exists().where(AmeldingSubmission.company_id == company_id),
+        exists().where(AmeldingReconciliation.company_id == company_id),
         # Registered company loans, loan events, and AS dividend decisions/payouts.
         exists().where(CompanyLoan.company_id == company_id),
         exists().where(CompanyLoanEvent.company_id == company_id),
@@ -188,12 +197,19 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(OwnedSecurity.company_id == company_id),
         exists().where(FormueValuation.company_id == company_id),
         # Historical commerce events, imported card statements, outgoing bank payments,
-        # statutory donor gift receipts, and registered company contracts.
+        # statutory donor gift receipts, registered contracts, NAV notices, liquidation
+        # cases, and group/deferred tax schedules.
         exists().where(CommerceEvent.company_id == company_id),
         exists().where(CardTransaction.company_id == company_id),
         exists().where(BankPaymentInstruction.company_id == company_id),
+        exists().where(BankPaymentFeeEntry.company_id == company_id),
         exists().where(DonorGift.company_id == company_id),
         exists().where(CompanyContract.company_id == company_id),
+        exists().where(NavSykmelding.company_id == company_id),
+        exists().where(NavForespoersel.company_id == company_id),
+        exists().where(LiquidationCase.company_id == company_id),
+        exists().where(IntercompanyElimination.company_id == company_id),
+        exists().where(AdvancedTaxSchedule.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):

@@ -25,7 +25,7 @@ counts.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» in the company. A
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» in the company. A
   «Leser» sees the card «Du har lesetilgang» instead of the form.
 - The company named at the top right of the screen is the one the payment is
   booked in. If it is the wrong one, switch first:
@@ -94,7 +94,7 @@ counts.
    - «Mva-kode»: proposed from the type. Change it only if the receipt says
      otherwise.
    - «Konto», shown only when the company has other accounts of the same kind.
-   - «Betalt via»: «Bankkonto» or «Kontant».
+   - «Betalt via»: «Bankkonto», «Kredittkort» (`2385`), or «Kontant».
 6. If a question appears in a framed box under «Beskrivelse» (above «Penger
    inn» / «Penger ut»), answer it right under the question: with one of its
    buttons, or by writing the answer and pressing «Neste» («Send svar» on the

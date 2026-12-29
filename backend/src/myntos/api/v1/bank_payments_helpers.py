@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import re
 
-from myntos.api.v1 import open_banking_ztl as ztl_api
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.api.deps import CompanyContext
+from myntos.api.v1._open_banking_sca import sca_response as _sca_response
 from myntos.api.v1.bank_payments_schemas import (
     BankAccountBalanceResponse,
     BankConsentResponse,
+    CreatePaymentBatchRequest,
     OcrImportResponse,
     OcrItemResponse,
     PaymentBatchItemResponse,
     PaymentBatchResponse,
 )
-from myntos.core.error_messages_en import translate_error_detail
+from myntos.auth.company_2fa import assert_company_2fa_satisfied
+from myntos.auth.passkey_models import CompanySecurityPolicy
+from myntos.auth.sessions import is_live as session_is_live
+from myntos.core.clock import as_utc, utc_now
+from myntos.core.error_messages_en import _translate_known_en, translate_error_detail
 from myntos.core.i18n import current_language
 from myntos.domain.bank import ocr as ocr_service
 from myntos.domain.bank import service as bank_service
@@ -22,7 +32,22 @@ from myntos.domain.bank.payment_models import (
     PaymentBatch,
     PaymentBatchItem,
 )
-from myntos.integrations import open_banking, ztl
+from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.errors import (
+    AccountDisabledError,
+    AgentAccessDisabledError,
+    AgentKeyStoppedError,
+    NotForAgentKeysError,
+)
+from myntos.domain.identity.models import (
+    AgentKey,
+    CompanyMembership,
+    User,
+    UserSession,
+)
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Company
+from myntos.integrations import open_banking
 
 _RENEWAL_EXPIRED_RE = re.compile(r"^PSD2-samtykket \((\d+) dager\) har utløpt\.")
 _RENEWAL_SOON_RE = re.compile(r"^PSD2-samtykket utløper om (\d+) dager\.")
@@ -171,8 +196,11 @@ def _localize_open_banking_message(message: str | None) -> str | None:
     lang = current_language()
     if lang != "en":
         return message
-    translated = translate_error_detail("", message, language=lang)
-    if translated != message:
+    # Look up canonical translations without logging an audit miss yet so the
+    # helper's own pattern fallbacks run before ``translate_error_detail`` emits
+    # a zero-PII ``i18n_audit`` error for genuinely untranslated Norwegian prose.
+    translated = _translate_known_en(message.strip())
+    if translated is not None:
         return translated
     if match := _RENEWAL_EXPIRED_RE.match(message):
         return (
@@ -196,6 +224,12 @@ def _localize_open_banking_message(message: str | None) -> str | None:
             "to enable automatic bank connection (PSD2). In the meantime, you can import "
             "camt.053 bank statements and OCR/camt.054 files manually."
         )
+    if "Automatisk bankkobling (PSD2) er ikke tilgjengelig i et testforetak" in message:
+        return (
+            "Automatic bank connection (PSD2) is not available in a test company. "
+            "You can still import bank statements manually (CSV or camt.053) "
+            "to test bank reconciliation."
+        )
     if "Automatisk bankkobling (PSD2) krever en betalt plan" in message:
         return (
             "Automatic bank connection (PSD2) requires a paid plan in production. "
@@ -204,14 +238,14 @@ def _localize_open_banking_message(message: str | None) -> str | None:
         )
     if "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement" in message:
         return "Automatic bank connection (PSD2) requires an active paid subscription."
-    return translated
+    return translate_error_detail("", message, language=lang)
 
 
 def _consent_response(
     consent: BankConsent,
     health: open_banking.ConsentHealth,
     *,
-    sca: ztl.ZtlScaChallenge | None = None,
+    sca: open_banking.OpenBankingScaChallenge | None = None,
 ) -> BankConsentResponse:
     acct = consent.__dict__.get("bank_account")
     return BankConsentResponse(
@@ -230,7 +264,7 @@ def _consent_response(
         status=consent.status,
         effective_status=health.effective_status,
         consent_url=consent.consent_url,
-        sca=ztl_api._sca_response(sca),
+        sca=_sca_response(sca),
         valid_days=consent.valid_days,
         granted_at=consent.granted_at,
         expires_at=consent.expires_at,
@@ -242,3 +276,139 @@ def _consent_response(
         renewal_message=_localize_open_banking_message(health.renewal_message),
         created_at=consent.created_at,
     )
+
+
+async def lock_and_verify_payment_actor(
+    db: AsyncSession,
+    *,
+    context: CompanyContext,
+    user: User,
+    permission: Permission,
+) -> tuple[Company, CompanyMembership, User]:
+    """Acquire canonical ``User -> Company FOR NO KEY UPDATE`` and re-verify live auth.
+
+    Prevents concurrent user deactivation/erasure, session logout, company
+    closure, membership demotion/removal, mandatory 2FA activation, or agent-key
+    revocation from racing past money-movement payment batch mutations.
+    """
+    fresh_user = await db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if fresh_user is None or not fresh_user.is_active or fresh_user.deleted_at is not None:
+        if context.agent_key is not None:
+            raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+        raise AccountDisabledError("kontoen er deaktivert")
+
+    fresh_session: UserSession | None = None
+    if context.agent_key is None and context.session is not None:
+        live_session = await db.scalar(
+            select(UserSession)
+            .where(UserSession.id == context.session.id, UserSession.user_id == fresh_user.id)
+            .execution_options(populate_existing=True)
+        )
+        if live_session is None or not session_is_live(live_session, now=utc_now()):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not signed in." if current_language() == "en" else "ikke innlogget",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        fresh_session = live_session
+
+    fresh_company = await db.scalar(
+        select(Company)
+        .where(Company.id == context.company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if fresh_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+
+    fresh_membership = await db.scalar(
+        select(CompanyMembership)
+        .where(
+            CompanyMembership.id == context.membership.id,
+            CompanyMembership.company_id == fresh_company.id,
+            CompanyMembership.user_id == fresh_user.id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if fresh_membership is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    require_permission(fresh_membership.role, permission)
+
+    await db.scalar(
+        select(CompanySecurityPolicy)
+        .where(CompanySecurityPolicy.company_id == fresh_company.id)
+        .execution_options(populate_existing=True)
+    )
+    await assert_company_2fa_satisfied(db, fresh_company, fresh_user, session=fresh_session)
+
+    if context.agent_key is not None:
+        if not fresh_company.agent_access_enabled:
+            raise AgentAccessDisabledError(
+                "nøkler for KI-agenter og API er ikke slått på for dette selskapet. "
+                "Slå på API-tilgang under Innstillinger for selskapet → Tilgang først."
+            )
+        if not has_permission(fresh_membership.role, Permission.AGENT_KEY_CREATE):
+            raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+        fresh_key = await db.scalar(
+            select(AgentKey)
+            .where(
+                AgentKey.id == context.agent_key.id,
+                AgentKey.company_id == fresh_company.id,
+                AgentKey.user_id == fresh_user.id,
+                AgentKey.revoked_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if fresh_key is None or (
+            fresh_key.expires_at is not None and as_utc(fresh_key.expires_at) <= utc_now()
+        ):
+            raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+
+    return fresh_company, fresh_membership, fresh_user
+
+
+def resolve_payment_batch_create_permission(
+    context: CompanyContext,
+    payload: CreatePaymentBatchRequest,
+) -> Permission:
+    """Enforce Rule 5 agent-key walls and return the required role permission for batch creation."""
+    has_creditor_override = any(
+        (item.creditor_account or "").strip()
+        or (item.creditor_bic or "").strip()
+        or (item.creditor_country or "").strip()
+        for item in payload.supplier_items
+    )
+    if context.agent_key is not None:
+        # Rule 5: API keys may stage a draft batch only from verified open
+        # supplier invoices or posted payroll runs, never override payee bank
+        # accounts/BIC/country, inject arbitrary manual payouts, change tax KID,
+        # or turn off four-eyes human approval.
+        if has_creditor_override:
+            raise NotForAgentKeysError(
+                "en API-nøkkel kan ikke overstyre mottakers kontonummer, BIC/SWIFT eller land "
+                "i en betalingsbunt. Personen må gjøre dette selv i Myntos."
+            )
+        if payload.manual_items:
+            raise NotForAgentKeysError(
+                "en API-nøkkel kan ikke legge til manuelle betalingslinjer i en betalingsbunt. "
+                "Personen må legge inn slike utbetalinger selv i Myntos."
+            )
+        if not payload.require_two_person_approval:
+            raise NotForAgentKeysError(
+                "en API-nøkkel kan ikke slå av to-personers godkjenning på en betalingsbunt."
+            )
+        if (payload.forskuddstrekk_kid or "").strip():
+            raise NotForAgentKeysError(
+                "en API-nøkkel kan ikke sette KID for forskuddstrekk i en betalingsbunt."
+            )
+        return Permission.LEDGER_WRITE
+    if has_creditor_override or payload.manual_items or not payload.require_two_person_approval:
+        # SEC-13: Only Admin/Owner may override payee bank accounts, add manual
+        # arbitrary payment lines, or waive four-eyes payment batch approval.
+        return Permission.ORGANIZATION_MANAGE
+    return Permission.LEDGER_WRITE

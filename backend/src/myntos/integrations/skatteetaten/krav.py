@@ -29,7 +29,6 @@ account owners and the upstream error texts are neither returned nor logged.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from collections.abc import Awaitable, Iterable
@@ -43,13 +42,17 @@ import httpx
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.i18n import current_language
-from myntos.integrations.altinn import systemregister
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.skatteetaten._common import (
     ParsedErrorPayload,
+    ResponseTooLargeError,
     parse_error_payload,
+    parse_json_decimal,
     resolve_dedicated_base_url,
     safe_correlation_id,
     safe_error_code,
+    send_bounded_request,
+    strip_control_chars,
 )
 from myntos.integrations.skatteetaten._common import clean_text as _clean_text
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
@@ -57,12 +60,12 @@ from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_da
 logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:kravogbetalinger"
-RESOURCE = systemregister.KRAV_OG_BETALINGER_RESOURCE
 RETTIGHETSPAKKE = "regnskapssystem"
 PROD_BASE_URL = "https://kravogbetalinger.api.skatteetaten.no/v1"
 TEST_BASE_URL = "https://kravogbetalinger.api.skatteetaten-test.no/v1"
 _HOST_MARKER = "kravogbetalinger"
 _HTTP_TIMEOUT = httpx.Timeout(20.0, connect=8.0)
+_MAX_KRAV_RESPONSE_BYTES = 10 * 1024 * 1024
 _TWO_PLACES = Decimal("0.01")
 _ZERO = Decimal("0.00")
 
@@ -74,11 +77,12 @@ UNKNOWN_IDENTIFIER_CODE = "KB-009"
 # Skatteetaten answers for at most one year (365 inclusive days) per lookup.
 MAX_RANGE_DAYS = 365
 
-_AMOUNT_RE = re.compile(r"^-?\d{1,15}(?:\.\d+)?$")
+_AMOUNT_RE = re.compile(r"^-?[0-9]{1,15}(?:\.[0-9]+)?$")
 # The spec's ``Kundeidentifikator``. A trailing hyphen is a real control
 # character in a KID (modulus 11), so it is part of the number.
-_KID_RE = re.compile(r"^\d{1,24}-$|^\d{1,25}$")
-_ORGNR_RE = re.compile(r"^\d{9}$")
+_KID_RE = re.compile(r"^[0-9]{1,24}-$|^[0-9]{1,25}$")
+_ORGNR_RE = re.compile(r"^[0-9]{9}$")
+_FNR_RE = re.compile(r"^[0-9]{11}$")
 _PREFERRED_LANGUAGES = {"en": ("en", "nb", "no", "nn"), "nb": ("nb", "no", "nn")}
 
 KravOmraade = Literal["krav", "innbetalinger", "utbetalinger"]
@@ -232,11 +236,14 @@ def _amount(value: Any) -> Decimal | None:
     """
     if isinstance(value, bool) or not isinstance(value, (Decimal, int, str)):
         return None
-    if isinstance(value, str) and not _AMOUNT_RE.match(value.strip()):
-        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if len(stripped) > 64 or not _AMOUNT_RE.fullmatch(stripped):
+            return None
+        value = stripped
     try:
-        amount = Decimal(value.strip() if isinstance(value, str) else value)
-        if not amount.is_finite() or amount.adjusted() > 14:
+        amount = Decimal(value)
+        if not amount.is_finite() or amount.adjusted() > 14 or amount.adjusted() < -15:
             return None
         return amount.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
     except InvalidOperation:
@@ -247,7 +254,7 @@ def _kid(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = "".join(value.split())
-    return cleaned if _KID_RE.match(cleaned) else None
+    return cleaned if _KID_RE.fullmatch(cleaned) else None
 
 
 def _kontonummer(value: Any) -> str | None:
@@ -255,7 +262,7 @@ def _kontonummer(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = re.sub(r"[\s.]", "", value)
-    return cleaned if len(cleaned) == 11 and cleaned.isdecimal() else None
+    return cleaned if len(cleaned) == 11 and cleaned.isascii() and cleaned.isdigit() else None
 
 
 def _own_text(nb: str, en: str) -> str:
@@ -289,7 +296,7 @@ def _spraaktekst(value: Any, *, max_len: int = 240) -> str | None:
         language = _object(entry).get("spraak")
         key = language.strip().lower()[:2] if isinstance(language, str) else ""
         texts.setdefault(key, text)
-    for language in _PREFERRED_LANGUAGES[current_language()]:
+    for language in _PREFERRED_LANGUAGES.get(current_language(), _PREFERRED_LANGUAGES["nb"]):
         if language in texts:
             return texts[language]
     return next(iter(texts.values()), None)
@@ -299,8 +306,12 @@ def _periode(value: Any) -> str | None:
     """The period in words. ``aar`` is added when the text alone does not say which year."""
     period = _object(value)
     raw_year = period.get("aar")
-    year = str(raw_year).strip() if isinstance(raw_year, (str, int)) else ""
-    if not re.fullmatch(r"\d{4}", year):
+    year = (
+        str(raw_year).strip()
+        if isinstance(raw_year, (str, int)) and not isinstance(raw_year, bool)
+        else ""
+    )
+    if not re.fullmatch(r"[0-9]{4}", year):
         year = ""
     text = _spraaktekst(period.get("periodeBeskrivelse"), max_len=48) or _clean_text(
         period.get("terminTekniskNavn"), max_len=48
@@ -317,7 +328,10 @@ def _periode(value: Any) -> str | None:
 
 def _is_other_party(raw: dict[str, Any], orgnr: str) -> bool:
     party = raw.get("partIdentifikator")
-    return isinstance(party, str) and bool(party.strip()) and party.strip() != orgnr
+    if not isinstance(party, str):
+        return False
+    cleaned = re.sub(r"\s+", "", strip_control_chars(party))
+    return bool(cleaned) and cleaned != orgnr
 
 
 # --- Reading claims -----------------------------------------------------------------
@@ -551,9 +565,15 @@ def _read_envelope(payload: Any, *, orgnr: str, omraade: KravOmraade) -> set[Man
         raise _unreadable()
     party = payload.get("partIdentifikator")
     shielded = payload.get("skjermet")
-    if not isinstance(party, str) or not isinstance(shielded, bool):
+    if (
+        not isinstance(party, str)
+        or not party.strip()
+        or strip_control_chars(party) != party
+        or not isinstance(shielded, bool)
+    ):
         raise _unreadable()
-    if _ORGNR_RE.match(party.strip()) and party.strip() != orgnr:
+    party_digits = re.sub(r"\s+", "", party)
+    if party_digits != orgnr and not _FNR_RE.fullmatch(party_digits):
         logger.error("Skatteetaten Krav og betalinger answered for another organisation")
         raise _unreadable()
 
@@ -640,10 +660,6 @@ def parse_utbetalinger(payload: Any, *, orgnr: str) -> BetalingSvar:
 # --- HTTP ---------------------------------------------------------------------------
 
 
-def _reject_constant(name: str) -> Any:
-    raise ValueError(f"unexpected JSON constant {name}")
-
-
 def _error_from(
     response: httpx.Response,
     *,
@@ -667,11 +683,14 @@ def _error_from(
         corr_id or "-",
         detail_keys,
     )
+    safe_corr = (
+        scrub_fnr_text(err_payload.correlation_id, limit=64) if err_payload.correlation_id else None
+    )
     return SkatteetatenKravError(
         message,
         status_code=response.status_code,
         code=err_code,
-        correlation_id=err_payload.correlation_id,
+        correlation_id=safe_corr,
     )
 
 
@@ -684,13 +703,30 @@ async def _get(
     settings: Settings | None = None,
 ) -> Any | None:
     """GET one endpoint. ``None`` only when Skatteetaten says nothing is registered."""
-    if not _ORGNR_RE.match(orgnr):
+    if not _ORGNR_RE.fullmatch(orgnr):
         raise SkatteetatenKravError("Krav og betalinger krever 9-sifret organisasjonsnummer.")
     url = f"{base_url(settings)}/{RETTIGHETSPAKKE}/{orgnr}/{endpoint}"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     try:
         async with _client() as client:
-            response = await client.get(url, params=params, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                params=params,
+                headers=headers,
+                max_bytes=_MAX_KRAV_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Skatteetaten Krav og betalinger (%s) response exceeded %d bytes",
+            endpoint,
+            err.max_bytes,
+        )
+        raise SkatteetatenKravError(
+            "Svaret fra Skatteetatens tjeneste for krav og betalinger var for stort.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "Skatteetaten Krav og betalinger (%s) request failed: %s", endpoint, type(err).__name__
@@ -713,11 +749,7 @@ async def _get(
         raise _error_from(response, endpoint=endpoint, parsed=parsed, code=code)
     try:
         # Numbers go straight to Decimal, so a float never touches an amount.
-        body = json.loads(
-            response.content.decode("utf-8"),
-            parse_float=Decimal,
-            parse_constant=_reject_constant,
-        )
+        body = parse_json_decimal(response)
     except (UnicodeDecodeError, ValueError, RecursionError) as err:
         logger.error("Skatteetaten Krav og betalinger (%s) returned unreadable JSON", endpoint)
         raise _unreadable() from err
@@ -818,6 +850,8 @@ async def fetch_krav_og_betalinger(
     :class:`SkatteetatenKravError`. The payments are history beside it: when
     one of them fails, the snapshot is returned with that part in ``mangler``.
     """
+    # Validate the period before hitting aapnekrav so invalid ranges never leave Myntos.
+    _period_params(from_date, to_date)
     aapne = await fetch_aapne_krav(token, orgnr=orgnr, settings=settings)
 
     inn, ut = await asyncio.gather(

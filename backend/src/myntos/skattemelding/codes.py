@@ -47,6 +47,11 @@ TAX_RATES = "satserIFormuesOgInntektsskatt"
 SAFT_ONLY_CATEGORY = "resultatDisponeringForSAF-T"
 
 
+# Skatteetaten marks enacted statutory rates with either ``verifisertILov`` or
+# ``verifisertIForskriftEllerVedtak``; everything else is provisional.
+_FINAL_VERIFICATION_STATUSES = frozenset({"verifisertIForskriftEllerVedtak", "verifisertILov"})
+
+
 class CodeListError(Exception):
     """No list for the year, or a list Myntos cannot read."""
 
@@ -81,7 +86,8 @@ class Code:
     #: True when ``forskjellstypeGjelderPetroleum`` restricts the code to petroleum companies.
     petroleum_only: bool = False
     #: Verification status from ``satserIFormuesOgInntektsskatt`` (``verifiseringsstatus``),
-    #: e.g. ``verifisertIForskriftEllerVedtak`` (final) or ``verifisertInntilVidere`` (provisional).
+    #: e.g. ``verifisertIForskriftEllerVedtak`` / ``verifisertILov`` (final) or
+    #: ``verifisertInntilVidere`` (provisional).
     verification_status: str | None = None
 
     @property
@@ -89,7 +95,7 @@ class Code:
         """Whether Skatteetaten marks this rate as provisional rather than finally adopted."""
         return (
             self.verification_status is not None
-            and self.verification_status != "verifisertIForskriftEllerVedtak"
+            and self.verification_status not in _FINAL_VERIFICATION_STATUSES
         )
 
     def allows(self, *, regnskapsplikt: str, business_type: str) -> bool:
@@ -143,7 +149,7 @@ def _vendored_files() -> dict[tuple[int, str], Path]:
     for candidate in _DIR.glob("*.xml.gz"):
         stem = candidate.name.removesuffix(".xml.gz")
         year_str, sep, list_name = stem.partition("_")
-        if sep and year_str.isdigit() and (year := int(year_str)) in YEARS:
+        if sep and year_str.isascii() and year_str.isdigit() and (year := int(year_str)) in YEARS:
             files[(year, list_name)] = candidate
     return files
 
@@ -189,10 +195,3 @@ def skjermingsrente_info(year: int) -> tuple[Decimal, bool]:
         return Decimal(entry.rate_value), entry.is_provisional
     except InvalidOperation as error:
         raise CodeListError(f"ugyldig skjermingsrente {entry.rate_value!r} for {year}") from error
-
-
-@cache
-def skjermingsrente(year: int) -> Decimal:
-    """The shielding interest rate (skjermingsrente, percent) for ENK personinntekt."""
-    rate, _ = skjermingsrente_info(year)
-    return rate

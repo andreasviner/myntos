@@ -32,7 +32,7 @@ from myntos.domain.ledger.errors import InvalidBankAccountError
 # What people type between the groups: 1506.20.33158, 1506 20 33158.
 _SEPARATORS = re.compile(r"[\s.\-]")
 # A Norwegian IBAN prefix, which is followed by the account number itself.
-_NORWEGIAN_IBAN = re.compile(r"^NO\d{2}(?=\d{11}$)", re.IGNORECASE)
+_NORWEGIAN_IBAN = re.compile(r"^NO\d{2}(?=\d{11}$)", re.IGNORECASE | re.ASCII)
 
 
 def validate_bank_account(value: str) -> str:
@@ -45,7 +45,7 @@ def validate_bank_account(value: str) -> str:
     cleaned = _NORWEGIAN_IBAN.sub("", _SEPARATORS.sub("", value.strip()))
     if not cleaned:
         raise InvalidBankAccountError("kontonummeret er tomt")
-    if len(cleaned) != 11 or not cleaned.isdigit():
+    if len(cleaned) != 11 or not (cleaned.isascii() and cleaned.isdigit()):
         raise InvalidBankAccountError(
             "kontonummeret må være elleve siffer. Utenlandske kontonumre og IBAN "
             "utenfor Norge støttes ikke ennå"
@@ -66,7 +66,7 @@ def format_bank_account(account: str) -> str:
     shown as it is rather than mangled into a shape it does not have.
     """
     digits = _SEPARATORS.sub("", account)
-    if len(digits) != 11 or not digits.isdigit():
+    if len(digits) != 11 or not (digits.isascii() and digits.isdigit()):
         return account
     return f"{digits[:4]}.{digits[4:6]}.{digits[6:]}"
 
@@ -111,7 +111,7 @@ _IBAN_LENGTHS: dict[str, int] = {
     "SK": 24,
 }
 
-_IBAN_SHAPE = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$")
+_IBAN_SHAPE = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$", re.ASCII)
 # ISO 9362 (SWIFT/BIC): 4-letter bank code, 2-letter country code, 2-char
 # location code, and an optional 3-char branch code.
 _BIC_SHAPE = re.compile(r"^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$")
@@ -180,7 +180,7 @@ def validate_bic(value: str) -> str:
 
 
 _EXTERNAL_REF_RE = re.compile(r"^[A-Za-z0-9._/\- ]{1,64}$")
-_IBAN_PREFIX_RE = re.compile(r"^[A-Z]{2}\d{2}")
+_IBAN_PREFIX_RE = re.compile(r"^[A-Z]{2}\d{2}", re.ASCII)
 
 
 def validate_external_account(
@@ -214,7 +214,12 @@ def validate_external_account(
         compact = _SEPARATORS.sub("", raw_value).upper()
         if _IBAN_PREFIX_RE.match(compact) and len(compact) >= 15:
             checked_iban = validate_iban(compact)
-            return checked_iban, normalised_iban or checked_iban
+            if normalised_iban is not None and normalised_iban != checked_iban:
+                raise InvalidBankAccountError(
+                    "kontonummeret og IBAN-feltet inneholder to ulike IBAN-numre. "
+                    "Oppgi samme IBAN, eller la det ene feltet stå tomt"
+                )
+            return checked_iban, checked_iban
         if not _EXTERNAL_REF_RE.match(raw_value) or len(compact) < 3:
             raise InvalidBankAccountError(
                 "kontonummeret for utenlandsk bankkonto må være et gyldig IBAN eller "
@@ -231,7 +236,7 @@ def validate_external_account(
             "(for eksempel «Nordnet Aksje- og fondskonto»)"
         )
     compact = _SEPARATORS.sub("", raw_value)
-    if len(compact) == 11 and compact.isdigit():
+    if len(compact) == 11 and compact.isascii() and compact.isdigit():
         # Preserve clean 11-digit formatting when a broker provides a Norwegian
         # BBAN deposit account (such as Nordnet's deposit account).
         return compact, normalised_iban

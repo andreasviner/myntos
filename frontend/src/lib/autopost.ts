@@ -8,11 +8,13 @@ import type {
   AutopostAuditEntry,
   AutopostCodingSource,
   AutopostDecision,
+  AutopostPreviewItem,
   AutopostSourceKind,
   ChatActionProposal,
   ChatActionType,
   SupplierCodingRule,
 } from './api_autopost';
+import { formatOreBigInt, parseDecimalToOreBigInt } from './amount';
 import { formatDecimalDisplay, isoDate, kroner, orgnummer } from './format';
 import { t } from './i18n';
 import { parseNorwegianAmount, parseNorwegianNumber } from './number_parse';
@@ -131,9 +133,45 @@ export function validateRuleDraft(input: RuleDraftInput): string | null {
 export function normaliseMoneyInput(raw: string): string | null {
   const parsed = parseNorwegianAmount(raw, { decimals: 2, emptyAsZero: false });
   if (parsed === null || parsed.startsWith('-')) return null;
-  const num = Number(parsed);
-  if (!Number.isFinite(num) || num <= 0) return null;
+  const ore = parseDecimalToOreBigInt(parsed, { emptyAsZero: false });
+  if (ore === null || ore <= 0n) return null;
   return parsed;
+}
+
+/**
+ * Compute a line's net amount string (`"1234.50"`) using exact BigInt scaled
+ * arithmetic so invoice/quote chat previews never suffer float drift or `NaN`.
+ */
+export function computePreviewLineNet(
+  qtyRaw: string,
+  priceRaw: string,
+  discountRaw = '0',
+): string | null {
+  const toScaled = (raw: string, scale: number): bigint | null => {
+    const parsed = parseNorwegianAmount(raw, {
+      decimals: scale,
+      emptyAsZero: false,
+      allowThousandsDot: false,
+    });
+    if (parsed === null) return null;
+    const negative = parsed.startsWith('-');
+    const unsigned = negative ? parsed.slice(1) : parsed;
+    const [whole = '0', frac = ''] = unsigned.split('.');
+    const padded = frac.padEnd(scale, '0').slice(0, scale);
+    const mag = BigInt(whole || '0') * 10n ** BigInt(scale) + BigInt(padded || '0');
+    return negative ? -mag : mag;
+  };
+  const qty = toScaled(qtyRaw, 4);
+  const price = toScaled(priceRaw, 4);
+  if (qty === null || price === null) return null;
+  const disc = toScaled(discountRaw.trim() === '' ? '0' : discountRaw, 4);
+  const factor = disc !== null && disc > 0n && disc <= 1_000_000n ? 1_000_000n - disc : 1_000_000n;
+  // qty (1e4) * price (1e4) * factor (1e6) = 1e14; divide by 1e12 (half-up) -> integer øre (1e2).
+  const scaled = qty * price * factor;
+  const divisor = 1_000_000_000_000n;
+  const half = divisor / 2n;
+  const ore = scaled >= 0n ? (scaled + half) / divisor : -((-scaled + half) / divisor);
+  return formatOreBigInt(ore);
 }
 
 export interface AuditFilterOptions {
@@ -205,26 +243,26 @@ export function actionConfirmButtonLabel(actionType: ChatActionType): string {
 }
 
 export function actionOpenLinkLabel(resultKind: string | null): string {
-  switch (resultKind) {
-    case 'faktura_utkast':
-      return t('Åpne fakturautkast', 'Open invoice draft');
-    case 'kreditnota':
-      return t('Åpne kreditnota', 'Open credit note');
-    case 'tilbud_utkast':
-      return t('Åpne tilbudsutkast', 'Open quote draft');
-    case 'manuelt_bilag':
-      return t('Åpne manuelt bilag', 'Open manual voucher');
-    case 'kontantstrom':
-      return t('Åpne bilag i kontantstrøm', 'Open payment voucher');
-    case 'reversering':
-      return t('Åpne reverseringsbilag', 'Open reversal voucher');
-    case 'fast_faktura_forslag':
-      return t('Åpne Faste fakturaer', 'Open Recurring invoices');
-    case 'api_handling':
-      return t('Åpne side', 'Open page');
-    default:
-      return t('Åpne opprettet dokument', 'Open created document');
-  }
+  const labels: Record<string, [string, string]> = {
+    faktura_utkast: ['Åpne fakturautkast', 'Open invoice draft'],
+    kreditnota: ['Åpne kreditnota', 'Open credit note'],
+    tilbud_utkast: ['Åpne tilbudsutkast', 'Open quote draft'],
+    manuelt_bilag: ['Åpne manuelt bilag', 'Open manual voucher'],
+    kontantstrom: ['Åpne bilag i kontantstrøm', 'Open payment voucher'],
+    reversering: ['Åpne reverseringsbilag', 'Open reversal voucher'],
+    fast_faktura_forslag: ['Åpne Faste fakturaer', 'Open Recurring invoices'],
+    produkt: ['Åpne i Produkter', 'Open in Products'],
+    kunde: ['Åpne i Kunder', 'Open in Customers'],
+    leverandor: ['Åpne i Leverandører', 'Open in Suppliers'],
+    prosjekt: ['Åpne i Timer og prosjekter', 'Open in Time & projects'],
+    dimensjon: ['Åpne i Avdelinger', 'Open in Departments'],
+    avtale: ['Åpne i Avtaler', 'Open in Agreements'],
+    crm: ['Åpne i CRM', 'Open in CRM'],
+    konto: ['Åpne i Kontoplan', 'Open in Chart of accounts'],
+    api_handling: ['Åpne side', 'Open page'],
+  };
+  const hit = resultKind ? labels[resultKind] : undefined;
+  return hit ? t(hit[0], hit[1]) : t('Åpne opprettet dokument', 'Open created document');
 }
 
 export interface ActionPreviewRow {
@@ -398,18 +436,19 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
       const qty = asString(line.quantity) || '1';
       const price = asString(line.unit_price) || '0.00';
       const tax = asString(line.tax_code) || '3';
-      const discount = Number(asString(line.discount_percent) || '0');
-      const netVal =
-        Number(qty) * Number(price) * (Number.isFinite(discount) && discount > 0 ? 1 - discount / 100 : 1);
+      const discountRaw = asString(line.discount_percent) || '0';
+      const discount =
+        parseNorwegianNumber(discountRaw, { decimals: 4, allowThousandsDot: false }) ?? 0;
+      const netStr = computePreviewLineNet(qty, price, discountRaw);
       const detailParts = [
         `${formatDecimalDisplay(qty)} × ${kroner(price)}`,
-        Number.isFinite(discount) && discount > 0 ? t(`${discount} % rabatt`, `${discount}% discount`) : '',
+        discount > 0 ? t(`${discount} % rabatt`, `${discount}% discount`) : '',
         t(`mva-kode ${tax}`, `VAT code ${tax}`),
       ].filter(Boolean);
       rows.push({
         label: desc,
         detail: detailParts.join(' · '),
-        amount: kroner(String(netVal)),
+        amount: netStr !== null ? kroner(netStr) : '',
       });
     }
     return rows;
@@ -533,6 +572,7 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
       const desc = asString(line.description) || t('Mangler beskrivelse', 'Missing description');
       const qty = asString(line.quantity) || '1';
       const price = asString(line.unit_price);
+      const netStr = price !== '' ? computePreviewLineNet(qty, price) : null;
       rows.push({
         label: desc,
         detail:
@@ -540,9 +580,7 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
             ? `${formatDecimalDisplay(qty)} × ${kroner(price)}`
             : t('Mangler pris eks. mva', 'Missing price excl. VAT'),
         amount:
-          price !== ''
-            ? kroner(String(Number(qty) * Number(price)))
-            : t('Mangler pris', 'Missing price'),
+          netStr !== null ? kroner(netStr) : t('Mangler pris', 'Missing price'),
       });
     }
     return rows;
@@ -596,4 +634,176 @@ export function parseActionHashId(
   if (match === null) return null;
   const parsed = Number(match[1]);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+// --- /autopost/ page helpers & table row builders -----------------------------
+
+export function formatAutopostTimestamp(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return new Intl.DateTimeFormat('nb-NO', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Oslo',
+  }).format(dt);
+}
+
+/**
+ * Ensure `value` exists as an `<option>` on `select` before setting `select.value`.
+ * Prevents silently blanking a non-standard VAT code or deactivated dimension
+ * when opening an existing supplier rule for editing.
+ */
+export function ensureSelectOption(
+  select: HTMLSelectElement,
+  value: string,
+  label: string,
+): void {
+  if (value === '') {
+    select.value = '';
+    return;
+  }
+  const hasOption = [...select.options].some((opt) => opt.value === value);
+  if (!hasOption) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    opt.dataset.dynamicOption = 'true';
+    select.append(opt);
+  }
+  select.value = value;
+}
+
+/** Remove any temporary preserved options inserted by {@link ensureSelectOption}. */
+export function clearDynamicSelectOptions(select: HTMLSelectElement): void {
+  for (const opt of [...select.querySelectorAll<HTMLOptionElement>('option[data-dynamic-option="true"]')]) {
+    opt.remove();
+  }
+}
+
+function elText<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text: string,
+  className?: string,
+  noTranslate = false,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  if (noTranslate) node.dataset.noTranslate = '';
+  return node;
+}
+
+function tdWith(...children: (Node | string)[]): HTMLTableCellElement {
+  const td = document.createElement('td');
+  td.append(...children);
+  return td;
+}
+
+/** Render one preview table row on `/autopost/`. */
+export function buildAutopostPreviewRow(
+  item: AutopostPreviewItem,
+  dimensionLabels: ReadonlyMap<number, string>,
+): HTMLTableRowElement {
+  const tr = document.createElement('tr');
+  const metaBits = [
+    item.invoice_number ? `Faktura ${item.invoice_number}` : '',
+    item.invoice_date ? isoDate(item.invoice_date) : '',
+    item.supplier_orgnr ? `orgnr ${orgnummer(item.supplier_orgnr)}` : '',
+  ].filter(Boolean);
+
+  const lineUl = document.createElement('ul');
+  lineUl.className = 'line-list';
+  for (const ln of item.lines) {
+    const li = document.createElement('li');
+    li.className = 'line-item';
+    const accTxt = ln.account_number
+      ? `Konto ${ln.account_number} · mva ${ln.tax_code ?? '0'}`
+      : 'Ikke kontert';
+    const dimTxt =
+      ln.dimension_value_id !== null
+        ? ` · ${dimensionLabels.get(ln.dimension_value_id) ?? `Dim #${ln.dimension_value_id}`}`
+        : '';
+    li.append(
+      elText('strong', `${accTxt}${dimTxt}`),
+      elText('span', `${ln.description} (${kroner(ln.gross_amount)})`, 'sub-meta'),
+    );
+    lineUl.append(li);
+  }
+
+  const tdDecision = document.createElement('td');
+  if (item.eligible) {
+    tdDecision.append(elText('span', t('Klar til bokføring', 'Ready to book'), 'pill-ok'));
+  } else {
+    tdDecision.append(elText('span', t('Holdes tilbake', 'Held back'), 'pill-hold'));
+    if (item.hold_reasons.length > 0) {
+      const ul = document.createElement('ul');
+      ul.className = 'hold-list';
+      for (const reason of item.hold_reasons) ul.append(elText('li', reason));
+      tdDecision.append(ul);
+    }
+  }
+
+  tr.append(
+    tdWith(elText('span', sourceKindLabel(item.source_kind), 'pill-muted')),
+    tdWith(
+      elText('strong', item.supplier_name, undefined, true),
+      elText(
+        'span',
+        metaBits.join(' · ') || t(`Dokument #${item.source_id}`, `Document #${item.source_id}`),
+        'sub-meta',
+      ),
+    ),
+    elText(
+      'td',
+      item.currency === 'NOK'
+        ? kroner(item.amount_nok)
+        : t(`${item.currency} (manuell)`, `${item.currency} (manual)`),
+      'num',
+    ),
+    tdWith(lineUl),
+    tdWith(
+      elText('strong', `${confidencePercent(item.confidence)} %`),
+      elText('span', codingSourceLabel(item.coding_source), 'sub-meta'),
+    ),
+    tdDecision,
+  );
+  return tr;
+}
+
+/** Render one audit-log table row on `/autopost/`. */
+export function buildAutopostAuditRow(entry: AutopostAuditEntry): HTMLTableRowElement {
+  const tr = document.createElement('tr');
+  const pillClass =
+    entry.decision === 'bokfort'
+      ? 'pill-ok'
+      : entry.decision === 'holdt_tilbake'
+        ? 'pill-hold'
+        : 'pill-fail';
+  const tdReason = tdWith(elText('span', entry.reason || '–'));
+  if (entry.supplier_invoice_id !== null || entry.transaction_pk !== null) {
+    const link = document.createElement('a');
+    link.className = 'audit-link';
+    link.href =
+      entry.supplier_invoice_id !== null
+        ? `/leverandorfaktura/#faktura-${entry.supplier_invoice_id}`
+        : `/kontantstrom/#bilag-${entry.transaction_pk}`;
+    link.textContent =
+      entry.supplier_invoice_id !== null
+        ? t('Åpne leverandørfaktura →', 'Open supplier invoice →')
+        : t('Åpne bilag →', 'Open voucher →');
+    tdReason.append(document.createElement('br'), link);
+  }
+  tr.append(
+    elText('td', formatAutopostTimestamp(entry.created_at)),
+    tdWith(elText('span', sourceKindLabel(entry.source_kind), 'pill-muted')),
+    elText('td', entry.supplier_name, undefined, true),
+    elText('td', kroner(entry.amount_nok), 'num'),
+    tdWith(elText('span', decisionLabel(entry.decision), pillClass)),
+    elText('td', `${confidencePercent(entry.confidence)} % (${codingSourceLabel(entry.coding_source)})`),
+    tdReason,
+  );
+  return tr;
 }

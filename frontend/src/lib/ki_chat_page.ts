@@ -25,6 +25,15 @@ import { mountKiInputs, type KiInputs } from './kiinput';
 import { consumeKiHandoff } from './kirouter';
 import { canInCompany, loadSession, redirectToLogin } from './session';
 
+/**
+ * Read the prompt text directly from the visible starter chip label so the
+ * translated English text is sent when the UI is in English (and restored
+ * Norwegian text is sent when switched back to Bokmål).
+ */
+export function readSuggestionPrompt(button: Pick<HTMLElement, 'textContent'>): string {
+  return (button.textContent ?? '').trim();
+}
+
 export function initKiChatPage(): void {
   const pageStatus = el<HTMLParagraphElement>('#chat-page-status');
   const shell = el('#chat-shell');
@@ -45,6 +54,8 @@ export function initKiChatPage(): void {
   let company: Company | undefined;
   let kiInputs: KiInputs | null = null;
   let threads: KiChatThreadSummary[] = [];
+  let openingThreadId: number | null = null;
+  const deletingThreads = new Set<number>();
 
   const conversation: Conversation = mountConversation({
     composer: mountComposer(chatForm, chatInput, () => void conversation.ask()),
@@ -56,11 +67,17 @@ export function initKiChatPage(): void {
     list: messageList,
     error: chatError,
     scroller: messagesScroller,
+    contextSlot: el('#chat-context-warning'),
     onOpen: (open) => {
       welcome.dataset.compact = String(open);
       show(messageList, open);
     },
     onBusy: drawBox,
+    onNewChat: () => {
+      openingThreadId = null;
+      renderThreads();
+      chatInput.focus();
+    },
     onThread: (thread) => {
       threads = [thread, ...threads.filter((item) => item.id !== thread.id)];
       renderThreads();
@@ -86,23 +103,26 @@ export function initKiChatPage(): void {
     const canDelete = company !== undefined && canInCompany(company, 'ledger:write');
 
     for (const thread of threads) {
+      const isActive = thread.id === conversation.threadId();
       const row = document.createElement('div');
       row.className = 'thread-row';
       row.setAttribute('role', 'listitem');
-      row.dataset.active = thread.id === conversation.threadId() ? 'true' : 'false';
+      row.dataset.active = isActive ? 'true' : 'false';
 
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'thread-open';
+      if (isActive) openBtn.setAttribute('aria-current', 'true');
       const titleSpan = document.createElement('span');
       titleSpan.className = 'thread-title';
+      titleSpan.setAttribute('data-no-translate', '');
       titleSpan.textContent = thread.title;
       const metaSpan = document.createElement('span');
       metaSpan.className = 'thread-meta';
       metaSpan.textContent = formatThreadTime(thread.updated_at);
       openBtn.append(titleSpan, metaSpan);
       openBtn.addEventListener('click', () => {
-        if (conversation.isBusy()) return;
+        if (conversation.isBusy() || deletingThreads.has(thread.id)) return;
         closeSidebar();
         void openThread(thread.id);
       });
@@ -115,15 +135,17 @@ export function initKiChatPage(): void {
         delBtn.title = 'Slett samtale';
         delBtn.setAttribute('aria-label', `Slett samtalen ${thread.title}`);
         delBtn.textContent = '×';
+        delBtn.disabled = deletingThreads.has(thread.id);
         delBtn.addEventListener('click', (event) => {
           event.stopPropagation();
-          if (conversation.isBusy()) return;
+          if (conversation.isBusy() || deletingThreads.has(thread.id)) return;
           if (
             !window.confirm(
               t(`Slette samtalen «${thread.title}»?`, `Delete conversation "${thread.title}"?`),
             )
           )
             return;
+          delBtn.disabled = true;
           void removeThread(thread.id);
         });
         row.append(delBtn);
@@ -139,30 +161,46 @@ export function initKiChatPage(): void {
   }
 
   function startFreshView(): void {
+    openingThreadId = null;
     conversation.clear();
     renderThreads();
     chatInput.focus();
   }
 
   async function openThread(threadId: number): Promise<void> {
-    await conversation.open(threadId);
+    openingThreadId = threadId;
+    try {
+      await conversation.open(threadId);
+    } finally {
+      if (openingThreadId === threadId) openingThreadId = null;
+    }
     renderThreads();
   }
 
   async function removeThread(threadId: number): Promise<void> {
-    if (company === undefined) return;
+    if (company === undefined || deletingThreads.has(threadId)) return;
+    deletingThreads.add(threadId);
     clearStatus(chatError);
+    let removed = false;
     try {
       await deleteKiChatThread(company.id, threadId);
-      threads = threads.filter((item) => item.id !== threadId);
-      if (conversation.threadId() === threadId) startFreshView();
-      else renderThreads();
+      removed = true;
     } catch (error) {
       setStatus(
         chatError,
         error instanceof ApiError ? error.message : 'Fikk ikke slettet samtalen.',
       );
+    } finally {
+      deletingThreads.delete(threadId);
     }
+    if (removed) {
+      threads = threads.filter((item) => item.id !== threadId);
+      if (conversation.threadId() === threadId || openingThreadId === threadId) {
+        startFreshView();
+        return;
+      }
+    }
+    renderThreads();
   }
 
   newChatBtn.addEventListener('click', () => {
@@ -179,7 +217,7 @@ export function initKiChatPage(): void {
 
   for (const btn of suggestionButtons) {
     btn.addEventListener('click', () => {
-      const prompt = btn.dataset.suggestion ?? '';
+      const prompt = readSuggestionPrompt(btn);
       if (prompt !== '') void conversation.ask(prompt);
     });
   }
@@ -217,9 +255,9 @@ export function initKiChatPage(): void {
     el('#chat-subtitle').textContent =
       `Svarene bygger direkte på resultatregnskapet, balansen, fakturaene, fristene og bilagene til ${company.name}.`;
     const isAdmin = canInCompany(company, 'organization:manage');
-    // Match `#agent-vis` on `/organisasjon/#tilgang`: any company member who
-    // can read the books can invite their own AI assistant with an API key.
-    show(el('#sidebar-invite-ai-link'), canInCompany(company, 'ledger:read'));
+    // Match `#agent-vis` on `/organisasjon/#tilgang`: only roles with
+    // `agent_key:create` can invite their own AI assistant with an API key.
+    show(el('#sidebar-invite-ai-link'), canInCompany(company, 'agent_key:create'));
     show(el('#sidebar-settings-link'), isAdmin);
 
     const kiOn = company.ki_enabled !== false;
@@ -232,10 +270,10 @@ export function initKiChatPage(): void {
 
     show(el('#chat-loading'), false);
     show(shell, true);
-    drawBox(false);
 
     const companyId = company.id;
     kiInputs = mountKiInputs(() => companyId);
+    drawBox(false);
     await Promise.all([
       listKiChatThreads(companyId)
         .then((list) => {
@@ -248,9 +286,11 @@ export function initKiChatPage(): void {
         }),
       kiInputs.refresh(),
     ]);
+    drawBox(conversation.isBusy());
 
     const threadHandoff = consumeKiHandoff('ki_chat_thread', company.id);
     if (threadHandoff !== null) {
+      kiInputs.setLevel?.(threadHandoff.level);
       await openThread(threadHandoff.threadId);
       if (!threads.some((item) => item.id === threadHandoff.threadId)) {
         try {

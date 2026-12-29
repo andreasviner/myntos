@@ -21,7 +21,9 @@ account, with which KID and by when.
 
 ## Before they start
 
-- Any role can see and download what has been fetched.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can see and download what has
+  been fetched.
 - Fetching a receipt that has not arrived needs «Medlem» or above and an
   ID-porten login, which the button asks for itself.
 

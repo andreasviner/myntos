@@ -47,8 +47,9 @@ still needs; they hand those over, or delete the company, first.
 
 ## Steps
 
-1. Open the menu at the top right and press «Din konto»
-   (`https://myntos.no/konto/`), and scroll to «Slett kontoen».
+1. Open the menu at the top right, press «Din konto»
+   (`https://myntos.no/konto/`), select the «Konto og sletting» tab
+   (`https://myntos.no/konto/#slett`), and scroll to «Slett kontoen».
 2. Read the two lists. «Dette slettes»: «E-postadressen og passordet ditt»,
    «Tofaktorautentisering og gjenopprettingskoder», «Innlogging med Google,
    Microsoft eller BankID», «Koblingen til ID-porten,

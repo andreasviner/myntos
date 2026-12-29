@@ -425,6 +425,11 @@ describe('faktura-filter', () => {
       13, 14, 10, 12, 11,
     ]);
 
+    // Malformed amounts stay at the bottom in both asc and desc directions.
+    const withBad = [...rows, doc({ id: 99, gross_total: 'N/A', gross_total_nok: null })];
+    expect(sortInvoices(withBad, { column: 'amount', direction: 'desc' }).at(-1)?.id).toBe(99);
+    expect(sortInvoices(withBad, { column: 'amount', direction: 'asc' }).at(-1)?.id).toBe(99);
+
     // Status: overdue -> unpaid -> draft -> paid -> credit note.
     expect(sortInvoices(rows, { column: 'status', direction: 'asc' }).map((d) => d.id)).toEqual([
       11, 12, 13, 10, 14,
@@ -480,6 +485,11 @@ describe('faktura-filter', () => {
 
     // Corrupt JSON and contradictory saved values fall back safely.
     store.set('myntos.faktura-list-state.v1:9', '{not-json');
+    expect(loadSavedFakturaListState(9, memStorage)).toEqual({
+      filter: DEFAULT_FAKTURA_FILTER,
+      sort: DEFAULT_FAKTURA_SORT,
+    });
+    store.set('myntos.faktura-list-state.v1:9', '[]');
     expect(loadSavedFakturaListState(9, memStorage)).toEqual({
       filter: DEFAULT_FAKTURA_FILTER,
       sort: DEFAULT_FAKTURA_SORT,

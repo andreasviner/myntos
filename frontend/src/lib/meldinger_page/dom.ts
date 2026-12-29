@@ -1,5 +1,7 @@
 /** Small element helpers for `/meldinger/`. Text from Altinn and Skatteetaten is never HTML. */
 
+import { safeExternalHttpsUrl } from '../links';
+
 export function textEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   text: string,
@@ -12,8 +14,12 @@ export function textEl<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function externalLink(href: string, label: string, className?: string): HTMLAnchorElement {
+  const safe = safeExternalHttpsUrl(href);
+  if (safe === null) {
+    throw new TypeError(`Ugyldig ekstern lenkeadresse: ${href}`);
+  }
   const link = document.createElement('a');
-  link.href = href;
+  link.href = safe;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   if (className !== undefined) link.className = className;

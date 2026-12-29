@@ -1,6 +1,6 @@
 ---
 title: Change the VAT period or category
-description: How an administrator changes how often the company files its VAT return (terminlengde: monthly, every two months or yearly) and the kind of return (meldingstype) on the Mva-melding page in Myntos. Use when someone has been granted monthly or yearly VAT periods by Skatteetaten, is in primærnæring, or asks how to change the mva termin in Myntos.
+description: How an administrator changes how often the company files its VAT return (terminlengde: monthly, every two months, quarterly for omvendt avgiftsplikt, or yearly) and the kind of return (meldingstype: Alminnelig næring, Primærnæring, or Omvendt avgiftsplikt) on the Mva-melding page in Myntos. Use when someone has been granted monthly or yearly VAT periods by Skatteetaten, is in primærnæring, files quarterly reverse-charge VAT, or asks how to change the mva termin in Myntos.
 pages: /mva/
 skill: myntos-mva
 ---
@@ -31,9 +31,11 @@ said yes.
 1. Open `https://myntos.no/mva/` (from «Oversikt», the card «Merverdiavgift»,
    «Mva-meldingen →»).
 2. In the box at the top, under «Terminlengde», choose «Månedlig»,
-   «Annenhver måned (vanlig)» or «Årlig».
-3. Under «Meldingstype», choose «Alminnelig næring» or «Primærnæring (jord,
-   skog, fiske)».
+   «Annenhver måned (vanlig)», «Kvartalsvis (omvendt avgiftsplikt)» or «Årlig».
+3. Under «Meldingstype», choose «Alminnelig næring», «Primærnæring (jord,
+   skog, fiske)» or «Omvendt avgiftsplikt» (for non-VAT-registered companies
+   that buy remotely delivered services from abroad above 2 000 kr/quarter,
+   mval. § 3-30).
 4. There is no save button: the choice is saved as soon as it is made, and the
    page says «Lagret.» The table of termins is rebuilt for the new length.
 
@@ -46,14 +48,19 @@ said yes.
 
 ## Good to know
 
-- The page's own hint: «Annenhver måned er det vanlige. Månedlig og årlig
-  termin får man etter søknad hos Skatteetaten, så velg det bare når de har
-  sagt ja.»
+- The page's guide («Om terminlengde, omvendt avgiftsplikt og
+  registreringsdatoer»): «Annenhver måned er det vanlige. Månedlig og årlig
+  termin får man etter søknad hos Skatteetaten. Selskaper som ikke er
+  mva-registrert, men kjøper fjernleverbare tjenester fra utlandet (mval §
+  3-30), velger «Omvendt avgiftsplikt» med kvartalsvis rapportering.»
 - Changing the length renumbers the termins of every year, and the page then
   only lists meldinger sent under the new length. Meldinger already sent are
   kept, but do not switch back and forth.
-- Myntos files only «Alminnelig næring» and «Primærnæring». Other kinds of
-  melding (kompensasjon, omvendt avgiftsplikt, VOEC) are not supported.
+- Myntos files «Alminnelig næring», «Primærnæring (jord, skog, fiske)», and
+  «Omvendt avgiftsplikt» directly on `/mva/`. For MVA compensation XML and EU
+  OSS/VOEC B2C CSV exports, see «Toll, forholdsmessig mva og fiskeri»
+  (`/toll-og-mva/`):
+  [Book customs declarations, proportional VAT and fishing settlements](https://myntos.no/llms/help/vat/book-customs-declarations-and-proportional-vat.md).
 - These settings are the main melding's. A farm with other business above
   30 000 kroner files a second, alminnelig melding beside it, set up in the
   card «Den andre meldingen»

@@ -12,7 +12,7 @@ import {
   driftKeyCmd,
   mcpConfigSnippet,
   prodInitCmd,
-  prodPortsSnippet,
+  prodProxyInitCmd,
   reverseProxyCaddy,
   selvhostingSchema,
   upgradeCmd,
@@ -34,7 +34,7 @@ import '../styles/selvhosting.css';
   description="Selvhost regnskapsprogrammet Myntos på egen server med Docker Compose, PostgreSQL og Caddy. Full bokføring, faktura, lønn, SAF-T, REST-API og MCP."
   width="wide"
   schema={selvhostingSchema}
-  dateModified="2026-12-18"
+  dateModified="2026-12-28"
 >
   <div class="selfhost-page">
   <header class="page-banner selfhost-hero">
@@ -228,8 +228,9 @@ import '../styles/selvhosting.css';
           <div class="step-body">
             <h3>Generer konfigurasjon og krypteringsnøkler</h3>
             <p>
-              Skriptet lager en minimal <code>.env</code> med eget databasepassord og tre
-              Fernet-nøkler (brukt til 2FA, kryptering av fødselsnummer i lønn og webhooks). Det
+              Skriptet lager en minimal <code>.env</code> med eget databasepassord og seks
+              dedikerte Fernet-nøkler (brukt til 2FA, ID-porten-tokens, kryptering av
+              fødselsnummer i lønn, kryptert bilagsarkiv, databasefelter og webhooks). Det
               overskriver aldri en eksisterende <code>.env</code>.
             </p>
             <div class="code-box">
@@ -325,15 +326,18 @@ import '../styles/selvhosting.css';
 
         <li class="tutorial-step">
           <div class="step-body">
-            <h3>Kjør oppsettsskriptet med HTTPS-adressen</h3>
+            <h3>Start med automatisk HTTPS via Caddy</h3>
             <p>
               Når du sender inn en <code>https://</code>-adresse, setter skriptet automatisk
               <code>ENVIRONMENT=production</code>, riktig <code>CORS_ORIGINS</code>,
-              <code>MYNTOS_SITE_ADDRESS</code> og port <code>80</code>.
+              <code>MYNTOS_SITE_ADDRESS</code>, port <code>80</code> og
+              <code>COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml</code> (slik at
+              port <code>443</code> åpnes uten å endre <code>docker-compose.yml</code>, og
+              fremtidige <code>git pull</code>-oppdateringer går uten konflikt).
             </p>
             <div class="code-box">
               <div class="code-box-head">
-                <span>Terminal</span>
+                <span>Direkte HTTPS på port 80 og 443</span>
                 <button
                   type="button"
                   class="btn btn-ghost btn-small"
@@ -349,32 +353,26 @@ import '../styles/selvhosting.css';
 
         <li class="tutorial-step">
           <div class="step-body">
-            <h3>Åpne port 443 for Caddy (eller bruk eksisterende proxy)</h3>
+            <h3>Alternativ: bak eksisterende reverse proxy</h3>
             <p>
-              Kjører Myntos direkte på serveren, fjerner du kommentartegnet foran
-              <code>443:443</code> under <code>web:</code> i <code>docker-compose.yml</code> og
-              starter stakken med <code>docker compose up -d --build</code>:
+              Har du allerede Caddy, Nginx eller Traefik på port 80/443? Send med
+              <code>--behind-proxy</code>, så binder Docker-stakken seg til
+              <code>127.0.0.1:8080</code> og stoler på <code>X-Forwarded-For</code> og
+              <code>X-Forwarded-Proto</code> fra vertsmaskinens proxy:
             </p>
             <div class="code-box">
               <div class="code-box-head">
-                <span>docker-compose.yml</span>
+                <span>Terminal (bak egen proxy)</span>
                 <button
                   type="button"
                   class="btn btn-ghost btn-small"
-                  data-copy-target="#cmd-prod-ports"
+                  data-copy-target="#cmd-prod-proxy"
                 >
                   Kopier
                 </button>
               </div>
-              <pre id="cmd-prod-ports" data-no-translate><code>{prodPortsSnippet}</code></pre>
+              <pre id="cmd-prod-proxy" data-no-translate><code>{prodProxyInitCmd}</code></pre>
             </div>
-            <p class="step-note">
-              Har du allerede Caddy, Nginx eller Traefik på port 80/443? La
-              <code>MYNTOS_SITE_ADDRESS=:80</code> og <code>MYNTOS_HTTP_PORT=8080</code> stå i
-              <code>.env</code>, behold <code>ENVIRONMENT=production</code> og
-              <code>FRONTEND_BASE_URL=https://regnskap.dittdomene.no</code>, og send trafikken til
-              <code>127.0.0.1:8080</code>:
-            </p>
             <div class="code-box">
               <div class="code-box-head">
                 <span>Eksisterende Caddy på vertsmaskinen</span>
@@ -403,7 +401,7 @@ import '../styles/selvhosting.css';
       <p class="prereq-line">
         <strong>Krav:</strong> Ubuntu eller Debian med Python 3.12+,
         <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener noreferrer">uv ↗</a>,
-        Node 22+, <a href="https://pnpm.io/" target="_blank" rel="noopener noreferrer">pnpm ↗</a>,
+        Node 22.23.5+, <a href="https://pnpm.io/" target="_blank" rel="noopener noreferrer">pnpm ↗</a>,
         PostgreSQL 16+ og Caddy.
       </p>
 
@@ -545,9 +543,9 @@ import '../styles/selvhosting.css';
       <table class="data integrations-table">
         <thead>
           <tr>
-            <th>Funksjon</th>
-            <th>Hva du får</th>
-            <th>Nøkler i .env</th>
+            <th scope="col">Funksjon</th>
+            <th scope="col">Hva du får</th>
+            <th scope="col">Nøkler i .env</th>
           </tr>
         </thead>
         <tbody>
@@ -557,14 +555,19 @@ import '../styles/selvhosting.css';
             <td><code>OPERATOR_KEY_SHA256</code></td>
           </tr>
           <tr>
-            <td><strong>Utgående e-post (SMTP)</strong></td>
-            <td>Bekreftelse av e-post, glemt passord og invitasjoner sendt på e-post</td>
-            <td><code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>MAIL_FROM</code></td>
+            <td><strong>Konto-e-post (SMTP)</strong></td>
+            <td>Bekreftelse av e-post, innloggingskoder, glemt passord og invitasjoner</td>
+            <td><code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USERNAME</code>, <code>SMTP_PASSWORD</code>, <code>MAIL_FROM</code></td>
+          </tr>
+          <tr>
+            <td><strong>Dokument-e-post (EØS)</strong></td>
+            <td>Sending av faktura, tilbud, purring og lønnsslipp på e-post (eget EØS-relé)</td>
+            <td><code>EEA_DOC_MAIL_SMTP_HOST</code>, <code>EEA_DOC_MAIL_SMTP_FROM</code></td>
           </tr>
           <tr>
             <td><strong>Objektlagring (S3 / R2)</strong></td>
             <td>Bilagsarkiv utenfor lokal disk (støtter Cloudflare R2 EU og MinIO/S3)</td>
-            <td><code>STORAGE_BACKEND=r2</code>, <code>R2_BUCKET</code>, <code>R2_WORKING_BUCKET</code></td>
+            <td><code>STORAGE_BACKEND=r2</code>, <code>R2_ACCESS_KEY_ID</code>, <code>R2_SECRET_ACCESS_KEY</code>, <code>R2_BUCKET</code>, <code>R2_WORKING_BUCKET</code></td>
           </tr>
           <tr>
             <td><strong>Altinn og Skatteetaten</strong></td>
@@ -595,7 +598,8 @@ import '../styles/selvhosting.css';
         <h3>Slik slår du på /drift/ på egen server</h3>
         <p>
           Kjør kommandoen under, legg <code>OPERATOR_KEY_SHA256=…</code> inn i <code>.env</code>,
-          start backend på nytt og logg inn på <code>/drift/</code> med nøkkelen som skrives ut:
+          oppdater containeren med <code>docker compose up -d backend</code> og logg inn på
+          <code>/drift/</code> med nøkkelen som skrives ut:
         </p>
       </div>
       <div class="code-box">
@@ -632,8 +636,8 @@ import '../styles/selvhosting.css';
         <p>
           PostgreSQL inneholder bokføringen, <code>data/bilag</code> inneholder alle opplastede
           PDF-er og kvitteringsbilder, og <code>.env</code> inneholder Fernet-nøklene som dekrypterer
-          2FA-hemmeligheter og fødselsnummer i lønnsmodulen. Mister du <code>.env</code>, kan ikke
-          krypterte felter leses tilbake.
+          lagrede bilagsfiler, 2FA-hemmeligheter, fødselsnummer i lønn og krypterte databasefelter.
+          Mister du <code>.env</code>, kan ikke krypterte filer eller felter leses tilbake.
         </p>
         <div class="code-box">
           <div class="code-box-head">
@@ -702,6 +706,7 @@ import '../styles/selvhosting.css';
       <a class="btn btn-ghost" href="/funksjoner/">Se alle funksjoner</a>
     </div>
   </section>
+  <p class="sh-copy-status" id="sh-copy-status" role="status" aria-live="polite"></p>
   </div>
 </BaseLayout>
 
@@ -728,10 +733,15 @@ import '../styles/selvhosting.css';
       if (btn.dataset.shTab) selectTab(btn.dataset.shTab);
     });
     btn.addEventListener('keydown', (event) => {
-      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      let targetIndex: number | null = null;
+      if (event.key === 'ArrowRight') targetIndex = (index + 1) % tabButtons.length;
+      else if (event.key === 'ArrowLeft')
+        targetIndex = (index - 1 + tabButtons.length) % tabButtons.length;
+      else if (event.key === 'Home') targetIndex = 0;
+      else if (event.key === 'End') targetIndex = tabButtons.length - 1;
+      if (targetIndex === null) return;
       event.preventDefault();
-      const delta = event.key === 'ArrowRight' ? 1 : -1;
-      const next = tabButtons[(index + delta + tabButtons.length) % tabButtons.length];
+      const next = tabButtons[targetIndex];
       if (next?.dataset.shTab) {
         selectTab(next.dataset.shTab);
         next.focus();
@@ -739,23 +749,36 @@ import '../styles/selvhosting.css';
     });
   }
 
+  const copyStatus = document.getElementById('sh-copy-status');
+  let copyStatusTimer: number | undefined;
+  const announceCopy = (msg: string): void => {
+    if (!copyStatus) return;
+    copyStatus.textContent = msg;
+    window.clearTimeout(copyStatusTimer);
+    copyStatusTimer = window.setTimeout(() => { copyStatus.textContent = ''; }, 2000);
+  };
+  const copyFailMsg = () => t(
+    'Kunne ikke kopiere automatisk. Marker teksten og kopier manuelt.',
+    'Could not copy automatically. Select the text and copy it manually.',
+  );
+
   for (const copyBtn of document.querySelectorAll<HTMLButtonElement>('[data-copy-target]')) {
+    let resetTimer: number | undefined;
     copyBtn.addEventListener('click', () => {
       const selector = copyBtn.dataset.copyTarget;
       if (!selector) return;
-      const source = document.querySelector<HTMLElement>(selector);
-      const text = source?.textContent?.trim() ?? '';
-      if (text === '' || !navigator.clipboard?.writeText) return;
-      const original = copyBtn.textContent ?? t('Kopier', 'Copy');
+      const text = document.querySelector<HTMLElement>(selector)?.textContent?.trim() ?? '';
+      if (text === '') return;
+      if (!navigator.clipboard?.writeText) { announceCopy(copyFailMsg()); return; }
       void navigator.clipboard
         .writeText(text)
         .then(() => {
           copyBtn.textContent = t('Kopiert!', 'Copied!');
-          window.setTimeout(() => {
-            copyBtn.textContent = original;
-          }, 1800);
+          announceCopy(t('Kopiert til utklippstavlen.', 'Copied to clipboard.'));
+          window.clearTimeout(resetTimer);
+          resetTimer = window.setTimeout(() => { copyBtn.textContent = t('Kopier', 'Copy'); }, 1800);
         })
-        .catch(() => undefined);
+        .catch(() => announceCopy(copyFailMsg()));
     });
   }
 </script>

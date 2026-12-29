@@ -23,8 +23,12 @@ export interface DriftScreenshotRegistry {
 
 export function createDriftScreenshotRegistry(): DriftScreenshotRegistry {
   const objectUrls = new Set<string>();
+  // Incremented on revokeAll() so in-flight fetches started before lock or re-render
+  // never allocate blob URLs or mutate detached DOM.
+  let generation = 0;
 
   function revokeAll(): void {
+    generation += 1;
     for (const url of objectUrls) {
       URL.revokeObjectURL(url);
     }
@@ -56,11 +60,13 @@ export function createDriftScreenshotRegistry(): DriftScreenshotRegistry {
       if (!details.open || state !== 'idle') return;
       const key = getKey();
       if (key === null) return;
+      const gen = generation;
       state = 'loading';
       setStatus(statusEl, t('Laster skjermbilde …', 'Loading screenshot ...'), 'ok');
 
       void fetchOperatorFeedbackScreenshot(key, itemNumber)
         .then((blob) => {
+          if (gen !== generation || getKey() === null) return;
           const url = URL.createObjectURL(blob);
           objectUrls.add(url);
           state = 'loaded';
@@ -93,6 +99,7 @@ export function createDriftScreenshotRegistry(): DriftScreenshotRegistry {
         })
         .catch((error: unknown) => {
           state = 'idle';
+          if (gen !== generation || getKey() === null) return;
           if (onAuthError(error)) return;
           setStatus(
             statusEl,

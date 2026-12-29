@@ -4,6 +4,7 @@
  * KI re-analysis, sender approval, dismiss, duplicate-jump, spam rescue, and reopen.
  */
 
+import { formatOreBigInt, parseDecimalToOreBigInt } from './amount';
 import {
   ApiError,
   bookIncomingMail,
@@ -14,17 +15,22 @@ import {
   reopenIncomingMail,
   type Company,
   type CompanyCatalogue,
+  type Direction,
   type InboundEmailSettings,
   type IncomingMailDetail,
   type InvoiceSuggestion,
   type KiLevel,
   type SuggestedCompositeLine,
+  type SuggestionOption,
+  type SuggestionQuestion,
 } from './api';
+import { refreshSafely } from './async_guards';
 import { toCompositeLineValues } from './composite_lines';
-import { clearStatus, el, setStatus } from './dom';
+import { el, setStatus } from './dom';
 import { postWithDuplicateConfirm } from './duplicate_supplier_confirm';
 import { t } from './i18n';
 import type { KiInputs } from './kiinput';
+import { netOf } from './lines';
 import { parseOre } from './meldinger';
 import { extractSenderDomainRule } from './mottak';
 import { normalizeNorwegianDecimal } from './number_parse';
@@ -39,7 +45,10 @@ import {
   parsePaidByRole,
 } from './mottak_booking_mode';
 import type { MottakCompositeController } from './mottak_composite';
-import { supplierInvoiceToPsd2Summary } from './mottak_ehf_actions';
+import {
+  supplierInvoiceToPsd2Summary,
+  wireBookedSupplierInvoicePayButton,
+} from './mottak_ehf_actions';
 import {
   confirmPsd2PaymentEntry,
   estimatePsd2TargetFee,
@@ -82,6 +91,10 @@ export interface WireMailDetailActionsOptions {
   syncMailTax: () => void;
   syncMailReverseChargeHint: () => void;
   syncAccountPickerFromType: () => void;
+  onAccountSuggested?: (accountNumber: string) => void;
+  getAnsweredQuestionKeys?: () => ReadonlySet<string>;
+  onResetAnsweredQuestions?: () => void;
+  onAnswerOption?: (question: SuggestionQuestion, option: SuggestionOption) => void;
   updatePostingPreview: () => void;
   syncMottakCompact: (openIfReady: boolean) => void;
   drawChannelCards: () => void;
@@ -126,6 +139,10 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
     syncMailTax,
     syncMailReverseChargeHint,
     syncAccountPickerFromType,
+    onAccountSuggested,
+    getAnsweredQuestionKeys,
+    onResetAnsweredQuestions,
+    onAnswerOption,
     updatePostingPreview,
     syncMottakCompact,
     drawChannelCards,
@@ -181,6 +198,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
     if (selectedMail === null) return;
     const readiness = getPsd2Readiness();
     placeMailKiLevelToggle(false);
+    onResetAnsweredQuestions?.();
     runMailKiAnalysis({
       companyId: getCompany().id,
       doc: selectedMail,
@@ -195,6 +213,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
       syncTax: syncMailTax,
       syncReverseCharge: syncMailReverseChargeHint,
       onTypeSuggested: () => syncAccountPickerFromType(),
+      onAccountSuggested,
       onCompositeSuggested: (suggestedLines: SuggestedCompositeLine[]) => {
         const cat = getCatalogue();
         const comp = getCompositeCtrl();
@@ -205,6 +224,8 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
       onSingleSuggested: () => {
         getCompositeCtrl()?.close();
       },
+      getAnsweredQuestionKeys,
+      onAnswerOption,
       isStillSelected: (docId) => getSelectedMail()?.id === docId,
       onAnswered: (requested, actual) => ki.answered(requested, actual),
       onSuggestionApplied: (suggestion: InvoiceSuggestion, actualLevel: KiLevel) => {
@@ -213,7 +234,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         setSelectedMail({ ...cur, ai_suggestion: suggestion, ai_analyzed_level: actualLevel });
         mailKiBtn.dataset.analyzed = 'true';
         setMailKiPickerOpen(false);
-        queueMicrotask(() => placeMailKiLevelToggle(true));
+        placeMailKiLevelToggle(true);
         updatePostingPreview();
         syncMottakCompact(true);
       },
@@ -247,8 +268,28 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
 
   const mailBookForm = el<HTMLFormElement>('#mail-book-form');
   const mailBookSubmit = el<HTMLButtonElement>('#mail-book-submit');
+  const mailBookPayNowBtn = el<HTMLButtonElement>('#mail-book-pay-now-btn');
+  const mailDismissBtn = el<HTMLButtonElement>('#mail-dismiss-btn');
+  const mailDupDismissBtn = el<HTMLButtonElement>('#mail-duplicate-dismiss-btn');
+  const mailSpamApproveBtn = el<HTMLButtonElement>('#mail-spam-approve-btn');
+  const mailSpamRescueBtn = el<HTMLButtonElement>('#mail-spam-rescue-btn');
+  const mailReopenBtn = el<HTMLButtonElement>('#mail-reopen-btn');
+
+  let actionInFlight = false;
+  const setActionBusy = (busy: boolean): void => {
+    actionInFlight = busy;
+    mailBookSubmit.disabled = busy;
+    mailBookPayNowBtn.disabled = busy;
+    mailDismissBtn.disabled = busy;
+    mailDupDismissBtn.disabled = busy;
+    mailSpamApproveBtn.disabled = busy;
+    mailSpamRescueBtn.disabled = busy;
+    mailReopenBtn.disabled = busy;
+  };
+
   mailBookForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (actionInFlight) return;
     const selectedMail = getSelectedMail();
     if (selectedMail === null) return;
     const mailId = selectedMail.id;
@@ -318,7 +359,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
       }
     }
 
-    mailBookSubmit.disabled = true;
+    setActionBusy(true);
     const projectId = getSelectedProjectId?.() ?? null;
     const extraMailIds = getExtraMailIds?.() ?? [];
     const paidByRole = paidPrivately
@@ -376,7 +417,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         if (getSelectedMail()?.id === mailId) {
           drawMailDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
       })
       .catch((error: unknown) => {
         if (getSelectedMail()?.id !== mailId) return;
@@ -388,12 +429,12 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         );
       })
       .finally(() => {
-        mailBookSubmit.disabled = false;
+        setActionBusy(false);
       });
   });
 
-  const mailBookPayNowBtn = el<HTMLButtonElement>('#mail-book-pay-now-btn');
   mailBookPayNowBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const selectedMail = getSelectedMail();
     if (selectedMail === null || !canPayViaPsd2()) return;
     const mailId = selectedMail.id;
@@ -430,14 +471,44 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         return;
       }
       payloadLines = checked;
-      rawAmount = checked.reduce((acc, l) => acc + Number(l.gross_amount), 0).toFixed(2);
+      const cat = getCatalogue();
+      if (cat !== null) {
+        const net = netOf(
+          checked.map((line) => ({
+            amount: line.gross_amount,
+            direction: (cat.types.find((c) => c.code === line.type_code)?.direction ?? null) as
+              | Direction
+              | null,
+          })),
+        );
+        if (net.unreadable.length > 0 || net.direction !== 'ut') {
+          setStatus(
+            mailDetailStatus,
+            net.direction === 'inn'
+              ? t(
+                  'En kreditering eller innbetaling kan ikke betales ut fra banken.',
+                  'A credit or incoming refund cannot be paid out from the bank.',
+                )
+              : t(
+                  'Linjene går i null. Et bilag må flytte penger inn eller ut.',
+                  'The lines net to zero. A voucher must move money in or out.',
+                ),
+          );
+          return;
+        }
+        rawAmount = net.amount;
+      } else {
+        const totalOre = checked.reduce((acc, line) => acc + parseOre(line.gross_amount), 0n);
+        rawAmount = formatOreBigInt(totalOre);
+      }
     } else {
       target = resolveMailBookingTarget();
       if (target === null) return;
       rawAmount = normalizeNorwegianDecimal(el<HTMLInputElement>('#mail-book-amount').value, {
         decimals: 2,
       });
-      if (!rawAmount) {
+      const amountOre = parseDecimalToOreBigInt(rawAmount);
+      if (amountOre === null || amountOre <= 0n) {
         setStatus(
           mailDetailStatus,
           t(
@@ -480,19 +551,18 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
       readiness.feeStatus,
     );
 
+    setActionBusy(true);
     void (async () => {
-      const confirmed = await confirmPsd2PaymentEntry({
-        amountDisplay: formatMoneyWithCurrency(rawAmount, 'NOK'),
-        feeExclVat: feeEst.totalExclVat,
-        feeExclVatOre: feeEst.totalExclVatOre,
-        readiness,
-      });
-      if (!confirmed || getSelectedMail()?.id !== mailId) return;
-
-      mailBookPayNowBtn.disabled = true;
-      mailBookSubmit.disabled = true;
-      mailBookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
       try {
+        const confirmed = await confirmPsd2PaymentEntry({
+          amountDisplay: formatMoneyWithCurrency(rawAmount, 'NOK'),
+          feeExclVat: feeEst.totalExclVat,
+          feeExclVatOre: feeEst.totalExclVatOre,
+          readiness,
+        });
+        if (!confirmed || getSelectedMail()?.id !== mailId) return;
+
+        mailBookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
         const companyId = getCompany().id;
         const projectId = getSelectedProjectId?.() ?? null;
         const extraMailIds = getExtraMailIds?.() ?? [];
@@ -532,11 +602,12 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         if (getSelectedMail()?.id === mailId) {
           drawMailDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
 
-        if (updated.supplier_invoice_id !== null) {
+        if (updated.supplier_invoice_id !== null && getSelectedMail()?.id === mailId) {
           try {
             const supplierInv = await getSupplierInvoice(companyId, updated.supplier_invoice_id);
+            if (getSelectedMail()?.id !== mailId) return;
             openPsd2PayDialog(
               {
                 kind: 'supplier_invoices',
@@ -547,6 +618,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
               { skipEntryGate: true },
             );
           } catch {
+            if (getSelectedMail()?.id !== mailId) return;
             setStatus(
               mailBookedStatus,
               t(
@@ -565,73 +637,34 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
             : t('Fikk ikke bokført e-postfakturaen.', 'Could not post the email invoice.'),
         );
       } finally {
-        mailBookPayNowBtn.disabled = false;
-        mailBookSubmit.disabled = false;
+        setActionBusy(false);
         mailBookPayNowBtn.textContent = t('Godkjenn og betal nå', 'Approve and pay now');
       }
     })();
   });
 
-  const mailPayPsd2Btn = el<HTMLButtonElement>('#mail-pay-psd2-btn');
-  mailPayPsd2Btn.addEventListener('click', () => {
-    const selectedMail = getSelectedMail();
-    if (selectedMail === null || selectedMail.supplier_invoice_id === null || !canPayViaPsd2()) {
-      return;
-    }
-    const companyId = getCompany().id;
-    const supplierInvId = selectedMail.supplier_invoice_id;
-    mailPayPsd2Btn.disabled = true;
-    clearStatus(mailBookedStatus);
-    void getSupplierInvoice(companyId, supplierInvId)
-      .then((invoice) => {
-        if (
-          invoice.is_credit_note ||
-          invoice.payment_state === 'betalt' ||
-          parseOre(invoice.outstanding) <= 0n
-        ) {
-          setStatus(
-            mailBookedStatus,
-            t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
-          );
-          return;
-        }
-        openPsd2PayDialog(
-          {
-            kind: 'supplier_invoices',
-            companyId,
-            invoices: [supplierInvoiceToPsd2Summary(invoice)],
-          },
-          getPsd2Readiness(),
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          mailBookedStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
-        );
-      })
-      .finally(() => {
-        mailPayPsd2Btn.disabled = false;
-      });
+  wireBookedSupplierInvoicePayButton({
+    button: el<HTMLButtonElement>('#mail-pay-psd2-btn'),
+    statusEl: mailBookedStatus,
+    getCompanyId: () => getCompany().id,
+    getTarget: getSelectedMail,
+    canPayViaPsd2,
+    getPsd2Readiness,
   });
 
-  const mailDismissBtn = el<HTMLButtonElement>('#mail-dismiss-btn');
-  const mailDupDismissBtn = el<HTMLButtonElement>('#mail-duplicate-dismiss-btn');
   const runDismissSelectedMail = (): void => {
+    if (actionInFlight) return;
     const selectedMail = getSelectedMail();
     if (selectedMail === null) return;
     const mailId = selectedMail.id;
-    mailDismissBtn.disabled = true;
-    mailDupDismissBtn.disabled = true;
+    setActionBusy(true);
     clearAllMailStatuses();
     void dismissIncomingMail(getCompany().id, mailId)
       .then(async (updated) => {
         if (getSelectedMail()?.id === mailId) {
           drawMailDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
       })
       .catch((error: unknown) => {
         if (getSelectedMail()?.id !== mailId) return;
@@ -643,8 +676,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         );
       })
       .finally(() => {
-        mailDismissBtn.disabled = false;
-        mailDupDismissBtn.disabled = false;
+        setActionBusy(false);
       });
   };
   mailDismissBtn.addEventListener('click', runDismissSelectedMail);
@@ -658,32 +690,33 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
     }
   });
 
-  const mailSpamApproveBtn = el<HTMLButtonElement>('#mail-spam-approve-btn');
   mailSpamApproveBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const selectedMail = getSelectedMail();
     if (selectedMail === null) return;
     void approveSenderEntry(selectedMail.sender_email);
   });
 
-  const mailSpamRescueBtn = el<HTMLButtonElement>('#mail-spam-rescue-btn');
   mailSpamRescueBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const selectedMail = getSelectedMail();
     if (selectedMail === null) return;
     const mailId = selectedMail.id;
-    mailSpamRescueBtn.disabled = true;
-    mailSpamApproveBtn.disabled = true;
+    setActionBusy(true);
     clearAllMailStatuses();
     void reopenIncomingMail(getCompany().id, mailId)
       .then(async (updated) => {
-        const nextSettings = await getInboundEmailSettings(getCompany().id).catch(() =>
-          getEmailSettings(),
-        );
-        setEmailSettings(nextSettings);
-        drawChannelCards();
-        if (getSelectedMail()?.id === mailId) {
-          drawMailDetail(updated);
-        }
-        await refreshList();
+        await refreshSafely(async () => {
+          const nextSettings = await getInboundEmailSettings(getCompany().id).catch(() =>
+            getEmailSettings(),
+          );
+          setEmailSettings(nextSettings);
+          drawChannelCards();
+          if (getSelectedMail()?.id === mailId) {
+            drawMailDetail(updated);
+          }
+          await refreshList();
+        });
       })
       .catch((error: unknown) => {
         if (getSelectedMail()?.id !== mailId) return;
@@ -698,24 +731,23 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         );
       })
       .finally(() => {
-        mailSpamRescueBtn.disabled = false;
-        mailSpamApproveBtn.disabled = false;
+        setActionBusy(false);
       });
   });
 
-  const mailReopenBtn = el<HTMLButtonElement>('#mail-reopen-btn');
   mailReopenBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const selectedMail = getSelectedMail();
     if (selectedMail === null) return;
     const mailId = selectedMail.id;
-    mailReopenBtn.disabled = true;
+    setActionBusy(true);
     clearAllMailStatuses();
     void reopenIncomingMail(getCompany().id, mailId)
       .then(async (updated) => {
         if (getSelectedMail()?.id === mailId) {
           drawMailDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
       })
       .catch((error: unknown) => {
         if (getSelectedMail()?.id !== mailId) return;
@@ -727,7 +759,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         );
       })
       .finally(() => {
-        mailReopenBtn.disabled = false;
+        setActionBusy(false);
       });
   });
 }

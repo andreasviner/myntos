@@ -50,6 +50,7 @@ from dataclasses import dataclass
 
 import dns.asyncresolver
 import dns.exception
+import dns.name
 import dns.resolver
 
 from myntos.core.config import Settings
@@ -114,32 +115,67 @@ class MailGuardDecision:
 
 
 def _digest(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+
+
+# RFC 3490 § 3.1 label separators treated as "." by IDNA decoders.
+_IDNA_DOT_TRANSLATION = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+
+def _normalize_domain(domain: str) -> str:
+    """Normalize a domain to lowercase ASCII Punycode so IDN variants collide cleanly."""
+    cleaned = domain.strip().translate(_IDNA_DOT_TRANSLATION).rstrip(".").casefold()
+    if not cleaned or cleaned.isascii():
+        return cleaned
+    labels: list[str] = []
+    for label in cleaned.split("."):
+        if not label:
+            return cleaned
+        try:
+            labels.append(label.encode("idna").decode("ascii").lower())
+        except UnicodeError:
+            return cleaned
+    return ".".join(labels).rstrip(".")
+
+
+def _normalize_address(address: str) -> str:
+    cleaned = address.strip()
+    if cleaned.count("@") != 1:
+        return cleaned.casefold()
+    local, _, domain = cleaned.partition("@")
+    return f"{local.casefold()}@{_normalize_domain(domain)}"
 
 
 def _recipient_key(address: str) -> str:
-    return _digest(address.strip().casefold())
+    return _digest(_normalize_address(address))
 
 
 def _duplicate_key(address: str, subject: str) -> str:
-    norm_addr = address.strip().casefold()
+    norm_addr = _normalize_address(address)
     norm_subj = " ".join(subject.strip().casefold().split())
     return _digest(f"{norm_addr}\x00{norm_subj}")
 
 
 def extract_domain(address: str) -> str:
-    """Return the normalized lowercase domain part of an email address (empty if invalid)."""
+    """Return the normalized lowercase ASCII domain part of an email address (empty if invalid)."""
     cleaned = address.strip()
     if cleaned.count("@") != 1:
         return ""
     _, _, domain = cleaned.partition("@")
-    return domain.strip().rstrip(".").casefold()
+    return _normalize_domain(domain)
 
 
 def is_non_deliverable_domain(domain: str) -> bool:
     """Whether ``domain`` is reserved, placeholder, malformed, or an IP literal."""
-    cleaned = domain.strip().rstrip(".").casefold()
-    if not cleaned or "." not in cleaned:
+    cleaned = _normalize_domain(domain)
+    if (
+        not cleaned
+        or "." not in cleaned
+        or not cleaned.isascii()
+        or cleaned.startswith(".")
+        or ".." in cleaned
+        or any(ord(ch) < 0x20 or ord(ch) >= 0x7F or ch.isspace() for ch in cleaned)
+    ):
         return True
     if cleaned.startswith("[") and cleaned.endswith("]"):
         return True
@@ -211,7 +247,7 @@ class _MailGuardState:
             return True
 
     def get_mx_cached(self, domain: str, *, now: float) -> bool | None:
-        key = domain.strip().rstrip(".").casefold()
+        key = _normalize_domain(domain)
         with self._lock:
             entry = self._mx_cache.get(key)
             if entry is None:
@@ -224,7 +260,7 @@ class _MailGuardState:
             return deliverable
 
     def set_mx_cached(self, domain: str, *, deliverable: bool, now: float) -> None:
-        key = domain.strip().rstrip(".").casefold()
+        key = _normalize_domain(domain)
         ttl = _MX_POSITIVE_TTL_SECONDS if deliverable else _MX_NEGATIVE_TTL_SECONDS
         with self._lock:
             while len(self._mx_cache) >= _MAX_MX_CACHE and key not in self._mx_cache:
@@ -363,64 +399,82 @@ def is_recipient_suppressed(address: str) -> bool:
     return _STATE.is_suppressed(address, now=time.monotonic())
 
 
-async def _resolve_domain_deliverable(domain: str) -> bool:
-    """Return False only when DNS definitively proves ``domain`` cannot receive email.
+async def _resolve_domain_deliverable(domain: str) -> bool | None:
+    """Return ``True``/``False`` when DNS is definitive, or ``None`` on transient failure.
 
     Checks MX records first (including RFC 7505 Null MX ``0 .``), then falls
-    back to A/AAAA per RFC 5321 § 5.1. Any transient resolver failure fails open
-    (returns ``True``) so a DNS blip never drops legitimate user mail.
+    back to A/AAAA per RFC 5321 § 5.1. Deterministic DNS syntax errors
+    (``YXDOMAIN``, ``LabelTooLong``, etc.) return ``False``. Transient resolver
+    timeouts return ``None`` so :func:`check_domain_deliverable` can fail open
+    for the current send without poisoning the 15-minute positive MX cache.
     """
-    resolver = dns.asyncresolver.Resolver()
+    try:
+        resolver = dns.asyncresolver.Resolver()
+    except (dns.exception.DNSException, OSError):
+        # Missing/unreadable /etc/resolv.conf during resolver reload: fail open
+        # without caching rather than crashing outbound mail callers.
+        return None
     resolver.lifetime = _MX_DNS_TIMEOUT_SECONDS
     resolver.timeout = _MX_DNS_TIMEOUT_SECONDS
 
     try:
         mx_answers = await resolver.resolve(domain, "MX")
-    except dns.resolver.NXDOMAIN:
+    except (
+        dns.resolver.NXDOMAIN,
+        dns.resolver.YXDOMAIN,
+        dns.exception.SyntaxError,
+        dns.name.NameTooLong,
+        dns.name.IDNAException,
+    ):
         return False
     except dns.resolver.NoAnswer:
         mx_answers = None
     except (dns.exception.DNSException, OSError):
-        # Transient timeout / unreachable resolver: fail open.
-        return True
+        # Transient timeout / unreachable resolver: do not cache.
+        return None
 
     if mx_answers is not None:
         records = list(mx_answers)
         if not records:
             return False
-        # RFC 7505 Null MX: a single MX record with priority 0 and target "."
+        # RFC 7505 Null MX: ``0 .`` (or any MX set whose targets are all ``.``)
         # explicitly states that the domain does not accept email.
-        if len(records) == 1:
-            exchange_text = str(getattr(records[0], "exchange", "")).strip()
-            preference = int(getattr(records[0], "preference", -1))
-            if preference == 0 and exchange_text == ".":
-                return False
-        return True
+        return not all(str(getattr(record, "exchange", "")).strip() == "." for record in records)
 
     # RFC 5321 § 5.1 implicit MX fallback: domains without MX records can still
     # receive mail if they publish an A or AAAA record.
+    had_transient_error = False
     for rdtype in ("A", "AAAA"):
         try:
             answers = await resolver.resolve(domain, rdtype)
             if list(answers):
                 return True
-        except dns.resolver.NXDOMAIN:
+        except (
+            dns.resolver.NXDOMAIN,
+            dns.resolver.YXDOMAIN,
+            dns.exception.SyntaxError,
+            dns.name.NameTooLong,
+            dns.name.IDNAException,
+        ):
             return False
         except dns.resolver.NoAnswer:
             continue
         except (dns.exception.DNSException, OSError):
-            return True
-    return False
+            had_transient_error = True
+    return None if had_transient_error else False
 
 
 async def check_domain_deliverable(domain: str) -> bool:
-    """Cached DNS deliverability check for ``domain``."""
+    """Cached DNS deliverability check for ``domain`` (fails open without caching timeouts)."""
+    normalized = _normalize_domain(domain)
     now = time.monotonic()
-    cached = _STATE.get_mx_cached(domain, now=now)
+    cached = _STATE.get_mx_cached(normalized, now=now)
     if cached is not None:
         return cached
-    deliverable = await _resolve_domain_deliverable(domain)
-    _STATE.set_mx_cached(domain, deliverable=deliverable, now=time.monotonic())
+    deliverable = await _resolve_domain_deliverable(normalized)
+    if deliverable is None:
+        return True
+    _STATE.set_mx_cached(normalized, deliverable=deliverable, now=time.monotonic())
     return deliverable
 
 

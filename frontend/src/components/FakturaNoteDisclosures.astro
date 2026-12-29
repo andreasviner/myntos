@@ -149,9 +149,32 @@
   .note-field {
     margin-bottom: 0;
   }
+  .note-field[data-source='ki'] > textarea {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  #note-details[data-source='ki'] .disclosure-title::after {
+    content: 'KI';
+    margin-left: 0.4rem;
+    font-size: 0.62rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+    border-radius: 999px;
+    padding: 0 0.3rem;
+    vertical-align: 0.1em;
+  }
   .note-text {
     font-size: 1rem;
     line-height: 1.55;
     resize: vertical;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .disclosure-summary,
+    .disclosure-chevron {
+      transition: none;
+    }
   }
 </style>

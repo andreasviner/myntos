@@ -25,6 +25,7 @@ import {
   type KontohjelpResponse,
   type KontohjelpScenario,
 } from './api';
+import { createRequestSequence } from './async_guards';
 import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
 import { currentCompany, loadCompanies } from './company';
@@ -55,6 +56,7 @@ import { activeCompanyId } from './tenant';
 const INITIAL_ARTICLE_BUTTONS = 4;
 
 const articleCache = new Map<string, string>();
+const copyResetTimers = new WeakMap<HTMLButtonElement, number>();
 let allHelpArticlesPromise: Promise<readonly HelpArticleMeta[]> | null = null;
 
 function readEmbeddedArticles(): HelpArticleMeta[] {
@@ -72,30 +74,42 @@ function loadAllHelpArticles(
   fallback: readonly HelpArticleMeta[],
 ): Promise<readonly HelpArticleMeta[]> {
   if (allHelpArticlesPromise !== null) return allHelpArticlesPromise;
-  allHelpArticlesPromise = fetch('/llms/help/index.json', { credentials: 'same-origin' })
+  const pending = fetch('/llms/help/index.json', { credentials: 'same-origin' })
     .then(async (res) => {
-      if (!res.ok) return fallback;
+      if (!res.ok) {
+        if (allHelpArticlesPromise === pending) allHelpArticlesPromise = null;
+        return fallback;
+      }
       const parsed: unknown = await res.json();
-      return Array.isArray(parsed) ? (parsed as HelpArticleMeta[]) : fallback;
+      if (!Array.isArray(parsed)) {
+        if (allHelpArticlesPromise === pending) allHelpArticlesPromise = null;
+        return fallback;
+      }
+      return parsed as HelpArticleMeta[];
     })
     .catch((error: unknown) => {
+      if (allHelpArticlesPromise === pending) allHelpArticlesPromise = null;
       reportUnexpectedError(error);
       return fallback;
     });
-  return allHelpArticlesPromise;
+  allHelpArticlesPromise = pending;
+  return pending;
 }
 
 async function copyAccountNumber(accountNumber: string, button: HTMLButtonElement): Promise<void> {
   if (!navigator.clipboard?.writeText) return;
-  const original = button.textContent ?? accountNumber;
   try {
     await navigator.clipboard.writeText(accountNumber);
+    const prevTimer = copyResetTimers.get(button);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
     button.textContent = `Kopiert ${accountNumber}`;
     button.dataset.copied = 'true';
-    window.setTimeout(() => {
-      button.textContent = original;
+    const timer = window.setTimeout(() => {
+      copyResetTimers.delete(button);
+      button.textContent = accountNumber;
       delete button.dataset.copied;
     }, 1500);
+    copyResetTimers.set(button, timer);
   } catch {
     // Clipboard unavailable (for example non-HTTPS context); ignore quietly.
   }
@@ -192,7 +206,8 @@ function buildCompactAccountRow(account: KontohjelpAccount): HTMLElement {
   btn.type = 'button';
   btn.className = 'hjelp-konto-knapp';
   btn.textContent = account.number;
-  btn.title = `Kopier ${account.number}`;
+  btn.title = t(`Kopier ${account.number}`, `Copy ${account.number}`);
+  btn.setAttribute('aria-label', t(`Kopier konto ${account.number}`, `Copy account ${account.number}`));
   btn.addEventListener('click', () => {
     void copyAccountNumber(account.number, btn);
   });
@@ -338,6 +353,7 @@ export function initHelpDrawer(): void {
   }
 
   let routeLoaded = false;
+  let routeLoadPromise: Promise<void> | null = null;
   let kiInitPromise: Promise<void> | null = null;
   let activeCompany: Company | null = null;
   let kiInputs: KiInputs | null = null;
@@ -388,9 +404,21 @@ export function initHelpDrawer(): void {
 
   renderArticleButtons(currentArticles, articlesExpanded);
 
+  const articleSeq = createRequestSequence();
+
+  function cancelPendingSearch(): void {
+    if (searchTimer !== null) {
+      window.clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    activeRequestId += 1;
+  }
+
   function showOverviewMode(): void {
+    articleSeq.invalidate();
     show(readerPanel!, false);
     const hasQuery = searchInput!.value.trim() !== '';
+    if (!hasQuery) cancelPendingSearch();
     show(overviewPanel!, !hasQuery);
     show(resultsPanel!, hasQuery);
   }
@@ -404,7 +432,8 @@ export function initHelpDrawer(): void {
 
   async function openArticleReader(url: string, fallbackTitle: string): Promise<void> {
     const safeUrl = safeInternalPath(url);
-    if (safeUrl === null || !safeUrl.startsWith('/llms/help/')) return;
+    if (safeUrl === null || !safeUrl.startsWith('/llms/help/') || !safeUrl.endsWith('.md')) return;
+    const ticket = articleSeq.next();
     show(overviewPanel!, false);
     show(resultsPanel!, false);
     show(readerPanel!, true);
@@ -423,6 +452,7 @@ export function initHelpDrawer(): void {
         raw = await res.text();
         articleCache.set(safeUrl, raw);
       }
+      if (!articleSeq.isCurrent(ticket) || readerPanel!.hidden) return;
       const parsed = parseHelpFrontmatter(raw);
       readerTitle!.textContent = parsed.title || fallbackTitle;
       const bodyWithoutTitle = parsed.body.replace(/^#\s+[^\n]+\r?\n+/, '');
@@ -432,12 +462,14 @@ export function initHelpDrawer(): void {
         const safeHref = safeInternalPath(anchor.getAttribute('href'));
         if (safeHref !== null && safeHref.startsWith('/llms/help/') && safeHref.endsWith('.md')) {
           anchor.addEventListener('click', (event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             void openArticleReader(safeHref, anchor.textContent || 'Hjelpeartikkel');
           });
         }
       }
     } catch {
+      if (!articleSeq.isCurrent(ticket) || readerPanel!.hidden) return;
       const err = document.createElement('p');
       err.className = 'hjelp-tom';
       err.textContent = 'Kunne ikke laste artikkelen akkurat nå.';
@@ -454,11 +486,13 @@ export function initHelpDrawer(): void {
   ): void {
     resultsPanel!.replaceChildren();
     const total = scenarios.length + accounts.length + glossary.length + articles.length;
+    const countLabel = (n: number, nb: string, enOne: string, enMany: string): string =>
+      t(`${n} ${nb}`, `${n} ${n === 1 ? enOne : enMany}`);
     const parts: string[] = [];
-    if (scenarios.length > 0) parts.push(`${scenarios.length} kontoforslag`);
-    if (articles.length > 0) parts.push(`${articles.length} artikler`);
-    if (accounts.length > 0) parts.push(`${accounts.length} kontoer`);
-    if (glossary.length > 0) parts.push(`${glossary.length} ord`);
+    if (scenarios.length > 0) parts.push(countLabel(scenarios.length, 'kontoforslag', 'account suggestion', 'account suggestions'));
+    if (articles.length > 0) parts.push(countLabel(articles.length, 'artikler', 'article', 'articles'));
+    if (accounts.length > 0) parts.push(countLabel(accounts.length, 'kontoer', 'account', 'accounts'));
+    if (glossary.length > 0) parts.push(countLabel(glossary.length, 'ord', 'term', 'terms'));
     resultsStatus!.textContent =
       total === 0
         ? `Ingen treff for «${query}». Prøv et kortere søkeord eller et kontonummer.`
@@ -520,6 +554,7 @@ export function initHelpDrawer(): void {
       return;
     }
     const requestId = ++activeRequestId;
+    articleSeq.invalidate();
     show(readerPanel!, false);
     show(overviewPanel!, false);
     show(resultsPanel!, true);
@@ -529,7 +564,7 @@ export function initHelpDrawer(): void {
       fetchKontohjelp(trimmed, route),
       loadAllHelpArticles(embeddedArticles),
     ]);
-    if (requestId !== activeRequestId) return;
+    if (!dialog!.open || requestId !== activeRequestId) return;
 
     const matchedArticles = searchHelpArticles(allArticles, trimmed);
     if (response !== null) {
@@ -548,25 +583,37 @@ export function initHelpDrawer(): void {
 
   async function loadRouteContextOnce(): Promise<void> {
     if (routeLoaded) return;
-    routeLoaded = true;
-    const response = await fetchKontohjelp('', route);
-    const ctx = response?.route_context ?? null;
-    if (ctx === null) return;
-    pageTitleEl!.textContent = ctx.page_title;
-    if (ctx.help_articles.length > 0) {
-      currentArticles = mergeDrawerHelpArticles(ctx.help_articles, embeddedArticles);
-      renderArticleButtons(currentArticles, articlesExpanded);
-    }
+    if (routeLoadPromise !== null) return routeLoadPromise;
+    routeLoadPromise = (async () => {
+      const response = await fetchKontohjelp('', route);
+      if (response === null) return;
+      routeLoaded = true;
+      const ctx = response.route_context ?? null;
+      if (ctx === null) return;
+      pageTitleEl!.textContent = ctx.page_title;
+      if (ctx.help_articles.length > 0) {
+        currentArticles = mergeDrawerHelpArticles(ctx.help_articles, embeddedArticles);
+        renderArticleButtons(currentArticles, articlesExpanded);
+      }
+    })().finally(() => {
+      routeLoadPromise = null;
+    });
+    return routeLoadPromise;
   }
 
   async function initKiOnce(): Promise<void> {
     if (kiInitPromise !== null) return kiInitPromise;
-    kiInitPromise = (async () => {
+    let pending: Promise<void> | null = null;
+    pending = (async () => {
       try {
         const drawerAttach = dialog!.querySelector<HTMLElement>('[data-ki-attach]');
         const session = await loadSession();
         if (session === null) {
           if (drawerAttach !== null) drawerAttach.hidden = true;
+          // Allow retrying if `/auth/me` was transiently unreachable on a signed-in page.
+          if (document.documentElement.dataset.auth === 'inn' && kiInitPromise === pending) {
+            kiInitPromise = null;
+          }
           return;
         }
         const companies = await loadCompanies();
@@ -593,16 +640,18 @@ export function initHelpDrawer(): void {
         if (drawerAttach !== null) drawerAttach.hidden = false;
 
         const { mountKiInputs } = await import('./kiinput');
-        const companyId = current.id;
-        kiInputs = mountKiInputs(() => companyId, dialog!);
+        const fallbackCompanyId = current.id;
+        kiInputs = mountKiInputs(() => activeCompany?.id ?? fallbackCompanyId, dialog!);
         await kiInputs.refresh();
       } catch (error) {
-        // Offline or unauthenticated: fallback search still works cleanly;
-        // unexpected JS runtime errors still reach /drift/.
+        // Offline or transient failure: clear cached init so reopening can retry,
+        // while fallback search continues to work cleanly.
+        if (kiInitPromise === pending) kiInitPromise = null;
         reportUnexpectedError(error);
       }
     })();
-    return kiInitPromise;
+    kiInitPromise = pending;
+    return pending;
   }
 
   const composer = mountComposer(kiForm, questionInput, () => void askQuestion());
@@ -632,6 +681,7 @@ export function initHelpDrawer(): void {
 
   async function askQuestion(): Promise<void> {
     await initKiOnce();
+    if (!dialog!.open) return;
     if (!canUseLiveKi()) {
       const words = composer.text;
       if (words === '') return;
@@ -641,7 +691,9 @@ export function initHelpDrawer(): void {
       return;
     }
     try {
-      await (await openConversation()).ask();
+      const conv = await openConversation();
+      if (!dialog!.open) return;
+      await conv.ask();
     } catch (error) {
       reportUnexpectedError(error);
       setStatus(
@@ -687,15 +739,24 @@ export function initHelpDrawer(): void {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });
+  dialog.addEventListener('close', () => {
+    articleSeq.invalidate();
+    cancelPendingSearch();
+  });
 
   searchInput.addEventListener('input', () => {
-    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    if (searchTimer !== null) {
+      window.clearTimeout(searchTimer);
+      searchTimer = null;
+    }
     const value = searchInput.value;
     if (value.trim() === '') {
       showOverviewMode();
       return;
     }
     searchTimer = window.setTimeout(() => {
+      searchTimer = null;
+      if (!dialog.open) return;
       void runSearch(value);
     }, 180);
   });

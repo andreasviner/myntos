@@ -13,6 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank.errors import (
     BankStatementError,
     InvalidOpenBankingRequestError,
@@ -40,6 +41,7 @@ from myntos.integrations.ztl import (
 from ._common import (
     FINAL_ONBOARDING_STATUSES,
     DeactivateSubscriptionResult,
+    PostIoVerify,
     SupportedCompanyTypesInfo,
     logger,
 )
@@ -223,6 +225,7 @@ async def start_or_resume_onboarding(
     ais_only: bool = False,
     user_id: int | None = None,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> BankOnboarding:
     """Start a new ZTL company onboarding or resume an existing active one with a fresh URL.
 
@@ -257,6 +260,7 @@ async def start_or_resume_onboarding(
     # legal forms fail fast with a clear Norwegian explanation instead of a cryptic redirect error.
     org_form = (company.organisation_form or "").strip().upper()
     if cc == "NO" and org_form:
+        await release_db_before_io(db)
         try:
             supported_types: tuple[
                 ztl.ZtlSupportedCompanyType, ...
@@ -272,6 +276,8 @@ async def start_or_resume_onboarding(
                     f"Selskapsformen «{org_form}» støttes ikke for automatisk bankintegrasjon "
                     f"i Norge. Støttede norske selskapsformer er: {codes_display}."
                 )
+        if post_io_verify is not None:
+            await post_io_verify(False)
 
     now = utc_now()
     if ais_only:
@@ -317,46 +323,70 @@ async def start_or_resume_onboarding(
             .limit(1)
         )
         if pending_full is not None:
+            pending_status = pending_full.status
             if pending_full.external_onboarding_id:
+                pending_id = pending_full.id
+                pending_ext_id = pending_full.external_onboarding_id
+                await release_db_before_io(db)
+                live_st = None
                 try:
-                    live_st = await client.get_onboarding_status(
-                        pending_full.external_onboarding_id
-                    )
-                    pending_full.status = live_st.status
-                    pending_full.signing_status = live_st.signing_status
-                    pending_full.signers_json = [
-                        {
-                            "name": s.name,
-                            "status": s.status,
-                            "signing_url": s.signing_url,
-                            "signed_time": s.signed_time,
-                        }
-                        for s in live_st.signers
-                    ]
-                    pending_full.last_ztl_request_id = (
-                        live_st.ztl_request_id or pending_full.last_ztl_request_id
-                    )
-                    pending_full.last_checked_at = now
-                    pending_full.updated_at = now
-                    await db.flush()
+                    live_st = await client.get_onboarding_status(pending_ext_id)
                 except (BankStatementError, httpx.HTTPError):
                     logger.debug(
                         "Could not refresh pending ZTL onboarding before AIS switch for company %s",
                         company.id,
                     )
+                if live_st is not None:
+                    if post_io_verify is not None:
+                        await post_io_verify(True)
+                    locked_pending = await db.scalar(
+                        select(BankOnboarding)
+                        .where(
+                            BankOnboarding.id == pending_id,
+                            BankOnboarding.company_id == company.id,
+                        )
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                    if locked_pending is not None:
+                        locked_pending.status = live_st.status
+                        locked_pending.signing_status = live_st.signing_status
+                        locked_pending.signers_json = [
+                            {
+                                "name": s.name,
+                                "status": s.status,
+                                "signing_url": s.signing_url,
+                                "signed_time": s.signed_time,
+                            }
+                            for s in live_st.signers
+                        ]
+                        locked_pending.last_ztl_request_id = (
+                            live_st.ztl_request_id or locked_pending.last_ztl_request_id
+                        )
+                        locked_pending.last_checked_at = now
+                        locked_pending.updated_at = now
+                        pending_status = locked_pending.status
+                        if pending_status in FINAL_ONBOARDING_STATUSES:
+                            if not db.in_nested_transaction():
+                                await db.commit()
+                            else:
+                                await db.flush()
+                        else:
+                            await db.flush()
 
-            if pending_full.status == "Accepted":
+            if pending_status == "Accepted":
                 raise OpenBankingConflictError(
                     "Selskapet har allerede full bankintegrasjon (kontoinformasjon og direkte "
                     "betalinger). Avslutt bankintegrasjonen først hvis du vil registrere på nytt "
                     "med kun kontoinformasjon."
                 )
-            if pending_full.status not in FINAL_ONBOARDING_STATUSES:
+            if pending_status not in FINAL_ONBOARDING_STATUSES:
                 raise OpenBankingConflictError(
                     "Selskapet har allerede en pågående selskapsgodkjenning hos ZTL. "
                     "Fullfør den eller avbryt den først."
                 )
 
+        await release_db_before_io(db)
         req_id: str | None = None
         try:
             req_id = await client.register_company_ais_only(
@@ -377,7 +407,19 @@ async def start_or_resume_onboarding(
         except OpenBankingConflictError as conflict:
             detail = getattr(conflict, "ztl_detail", None)
             if detail is not None and detail.failure_code == "COMPANY_ALREADY_EXISTS":
-                if ztl.resolve_environment() == "production" and not company.is_verified:
+                if post_io_verify is not None:
+                    await post_io_verify(True)
+                await _assert_ztl_orgnr_not_claimed_by_other_company(
+                    db, company=company, country_code=cc, orgnr=orgnr
+                )
+                fresh_co = await db.scalar(
+                    select(Company)
+                    .where(Company.id == company.id, Company.closed_at.is_(None))
+                    .execution_options(populate_existing=True)
+                )
+                if ztl.resolve_environment() == "production" and not (
+                    fresh_co is not None and fresh_co.is_verified
+                ):
                     raise OpenBankingConflictError(
                         "Dette organisasjonsnummeret finnes allerede hos bankleverandøren. "
                         "Bekreft selskapet med Altinn før du kan koble det til her."
@@ -385,6 +427,11 @@ async def start_or_resume_onboarding(
                 req_id = detail.ztl_request_id
             else:
                 raise
+        if post_io_verify is not None:
+            await post_io_verify(True)
+        await _assert_ztl_orgnr_not_claimed_by_other_company(
+            db, company=company, country_code=cc, orgnr=orgnr
+        )
         row = BankOnboarding(
             company_id=company.id,
             provider=OpenBankingProviderCode.ZTL.value,
@@ -423,7 +470,9 @@ async def start_or_resume_onboarding(
         .order_by(BankOnboarding.id.desc())
         .limit(1)
     )
+    existing_id = existing.id if existing is not None else None
 
+    await release_db_before_io(db)
     try:
         init = await client.initiate_onboarding(
             country_code=cc,
@@ -445,20 +494,54 @@ async def start_or_resume_onboarding(
                 orgnr=orgnr,
                 external_onboarding_id=ext_id,
             )
+            fresh_co = (
+                await db.scalar(
+                    select(Company)
+                    .where(Company.id == company.id, Company.closed_at.is_(None))
+                    .execution_options(populate_existing=True)
+                )
+                if existing_id is None and ztl.resolve_environment() == "production"
+                else None
+            )
             if (
-                existing is None
+                existing_id is None
                 and ztl.resolve_environment() == "production"
-                and not company.is_verified
+                and not (fresh_co is not None and fresh_co.is_verified)
             ):
                 raise OpenBankingConflictError(
                     "Dette organisasjonsnummeret finnes allerede hos bankleverandøren. "
                     "Bekreft selskapet med Altinn før du kan koble det til her."
                 ) from conflict
+            if post_io_verify is not None:
+                await post_io_verify(False)
             # Company is already onboarded at ZTL; fetch authoritative status and record Accepted.
+            await release_db_before_io(db)
             remote_status = await client.get_onboarding_status_by_orgnr(
                 country_code=cc, organization_number=orgnr
             )
-            row = existing or BankOnboarding(
+            if post_io_verify is not None:
+                await post_io_verify(True)
+            await _assert_ztl_orgnr_not_claimed_by_other_company(
+                db,
+                company=company,
+                country_code=cc,
+                orgnr=orgnr,
+                external_onboarding_id=ext_id,
+            )
+            locked_existing = (
+                await db.scalar(
+                    select(BankOnboarding)
+                    .where(
+                        BankOnboarding.id == existing_id,
+                        BankOnboarding.company_id == company.id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if existing_id is not None
+                else None
+            )
+            row = locked_existing or BankOnboarding(
                 company_id=company.id,
                 provider=OpenBankingProviderCode.ZTL.value,
                 ais_only=False,
@@ -483,14 +566,44 @@ async def start_or_resume_onboarding(
             row.last_ztl_request_id = remote_status.ztl_request_id or detail.ztl_request_id
             row.last_checked_at = now
             row.updated_at = now
-            if existing is None:
+            if locked_existing is None:
                 db.add(row)
             await db.flush()
             return row
         raise
 
-    if existing is not None:
-        row = existing
+    # Fetch live signing status BEFORE writing to DB so zero uncommitted writes
+    # or row locks are held across ZTL HTTP.
+    live_init_status = None
+    try:
+        live_init_status = await client.get_onboarding_status(init.onboarding_id)
+    except (BankStatementError, httpx.HTTPError):
+        logger.warning("Could not refresh ZTL onboarding status immediately after initiation")
+
+    if post_io_verify is not None:
+        await post_io_verify(True)
+    await _assert_ztl_orgnr_not_claimed_by_other_company(
+        db,
+        company=company,
+        country_code=cc,
+        orgnr=orgnr,
+        external_onboarding_id=init.onboarding_id,
+    )
+    locked_existing = (
+        await db.scalar(
+            select(BankOnboarding)
+            .where(
+                BankOnboarding.id == existing_id,
+                BankOnboarding.company_id == company.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if existing_id is not None
+        else None
+    )
+    if locked_existing is not None:
+        row = locked_existing
         row.ais_only = False
         row.external_onboarding_id = init.onboarding_id[:128]
         row.onboarding_url = init.url[:1024]
@@ -517,11 +630,9 @@ async def start_or_resume_onboarding(
         )
         db.add(row)
 
-    # Fetch live signing status so resuming shows exact signer progress immediately.
-    try:
-        st = await client.get_onboarding_status(init.onboarding_id)
-        row.status = st.status
-        row.signing_status = st.signing_status
+    if live_init_status is not None:
+        row.status = live_init_status.status
+        row.signing_status = live_init_status.signing_status
         row.signers_json = [
             {
                 "name": s.name,
@@ -529,12 +640,10 @@ async def start_or_resume_onboarding(
                 "signing_url": s.signing_url,
                 "signed_time": s.signed_time,
             }
-            for s in st.signers
+            for s in live_init_status.signers
         ]
-        row.last_ztl_request_id = st.ztl_request_id or row.last_ztl_request_id
+        row.last_ztl_request_id = live_init_status.ztl_request_id or row.last_ztl_request_id
         row.last_checked_at = utc_now()
-    except (BankStatementError, httpx.HTTPError):
-        logger.warning("Could not refresh ZTL onboarding status immediately after initiation")
 
     await db.flush()
     return row
@@ -545,38 +654,77 @@ async def refresh_onboarding_status(
     *,
     company: Company,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> BankOnboarding | None:
     """Poll ZTL for the latest onboarding and international-payments enablement status."""
     caps = await get_onboarding_capabilities(db, company=company)
     row = caps.active_payments_onboarding or caps.accepted_full_onboarding or caps.latest
     if row is None:
-        if not company.orgnr or not client._require_credentials():
-            return None
         return None
 
+    row_id = row.id
+    row_ais_only = row.ais_only
+    row_ext_id = row.external_onboarding_id
+    row_cc = row.country_code
+    row_orgnr = row.organization_number
     now = utc_now()
-    if row.ais_only and not row.external_onboarding_id:
+
+    await release_db_before_io(db)
+    not_found_ais = False
+    st = None
+    if row_ais_only and not row_ext_id:
         try:
             st = await client.get_onboarding_status_by_orgnr(
-                country_code=row.country_code,
-                organization_number=row.organization_number,
+                country_code=row_cc,
+                organization_number=row_orgnr,
             )
         except OpenBankingNotFoundError:
-            # AIS-only registration has no separate KYC workflow; keep Accepted cleanly.
-            row.last_checked_at = now
-            row.updated_at = now
-            await db.flush()
-            return row
-    elif row.external_onboarding_id:
-        st = await client.get_onboarding_status(row.external_onboarding_id)
+            not_found_ais = True
+    elif row_ext_id:
+        st = await client.get_onboarding_status(row_ext_id)
     else:
         st = await client.get_onboarding_status_by_orgnr(
-            country_code=row.country_code,
-            organization_number=row.organization_number,
+            country_code=row_cc,
+            organization_number=row_orgnr,
         )
-    row.status = st.status
-    row.signing_status = st.signing_status
-    row.signers_json = [
+
+    intl_status: str | None = None
+    if st is not None and st.status == "Accepted":
+        try:
+            intl_status, _ = await client.get_international_payments_status(
+                country_code=row_cc,
+                organization_number=row_orgnr,
+            )
+        except (BankStatementError, httpx.HTTPError):
+            logger.debug(
+                "International payments enablement status unavailable for company %s", company.id
+            )
+
+    if post_io_verify is not None:
+        await post_io_verify(True)
+    locked_row = await db.scalar(
+        select(BankOnboarding)
+        .where(BankOnboarding.id == row_id, BankOnboarding.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_row is None:
+        return None
+    if locked_row.status in {"Cancelled", "Rejected"}:
+        # Terminal local cancellation/rejection won the race while ZTL HTTP was in flight.
+        return locked_row
+    if not_found_ais or st is None:
+        # AIS-only registration has no separate KYC workflow; keep Accepted cleanly.
+        locked_row.last_checked_at = now
+        locked_row.updated_at = now
+        await db.flush()
+        return locked_row
+
+    # Never regress an already-Accepted onboarding back to an earlier pending state.
+    if locked_row.status != "Accepted" or st.status in FINAL_ONBOARDING_STATUSES:
+        locked_row.status = st.status
+    locked_row.signing_status = st.signing_status
+    locked_row.signers_json = [
         {
             "name": s.name,
             "status": s.status,
@@ -585,25 +733,14 @@ async def refresh_onboarding_status(
         }
         for s in st.signers
     ]
-    row.last_ztl_request_id = st.ztl_request_id or row.last_ztl_request_id
-    row.last_checked_at = now
-    row.updated_at = now
-
-    if row.status == "Accepted":
-        try:
-            intl_status, _ = await client.get_international_payments_status(
-                country_code=row.country_code,
-                organization_number=row.organization_number,
-            )
-            if intl_status:
-                row.international_payments_status = intl_status
-        except (BankStatementError, httpx.HTTPError):
-            logger.debug(
-                "International payments enablement status unavailable for company %s", company.id
-            )
+    locked_row.last_ztl_request_id = st.ztl_request_id or locked_row.last_ztl_request_id
+    locked_row.last_checked_at = now
+    locked_row.updated_at = now
+    if intl_status:
+        locked_row.international_payments_status = intl_status
 
     await db.flush()
-    return row
+    return locked_row
 
 
 async def cancel_company_onboarding(
@@ -611,6 +748,7 @@ async def cancel_company_onboarding(
     *,
     company: Company,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> BankOnboarding:
     """Cancel an active ZTL onboarding and refresh status to ``Rejected`` (Test #3)."""
     await require_plan_access(db, company=company)
@@ -623,24 +761,41 @@ async def cancel_company_onboarding(
             f"Onboarding har allerede sluttstatus «{row.status}» og kan ikke avbrytes."
         )
 
-    req_id = await client.cancel_onboarding(row.external_onboarding_id)
+    row_id = row.id
+    ext_id = row.external_onboarding_id
+    await release_db_before_io(db)
+    req_id = await client.cancel_onboarding(ext_id)
     now = utc_now()
-    row.last_ztl_request_id = req_id or row.last_ztl_request_id
+    st = None
     try:
-        st = await client.get_onboarding_status(row.external_onboarding_id)
-        row.status = st.status
-        row.signing_status = st.signing_status
-        row.last_ztl_request_id = st.ztl_request_id or row.last_ztl_request_id
+        st = await client.get_onboarding_status(ext_id)
     except (BankStatementError, httpx.HTTPError):
         logger.warning(
             "Could not refresh ZTL onboarding status after cancel for company %s; marking Rejected",
             company.id,
         )
-        row.status = "Rejected"
-    row.last_checked_at = now
-    row.updated_at = now
+
+    if post_io_verify is not None:
+        await post_io_verify(True)
+    locked_row = await db.scalar(
+        select(BankOnboarding)
+        .where(BankOnboarding.id == row_id, BankOnboarding.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_row is None:
+        raise OpenBankingNotFoundError("Fant ingen aktiv onboarding å avbryte for dette selskapet.")
+    locked_row.last_ztl_request_id = req_id or locked_row.last_ztl_request_id
+    if st is not None:
+        locked_row.status = st.status
+        locked_row.signing_status = st.signing_status
+        locked_row.last_ztl_request_id = st.ztl_request_id or locked_row.last_ztl_request_id
+    else:
+        locked_row.status = "Rejected"
+    locked_row.last_checked_at = now
+    locked_row.updated_at = now
     await db.flush()
-    return row
+    return locked_row
 
 
 async def start_international_payments_enablement(
@@ -649,6 +804,7 @@ async def start_international_payments_enablement(
     company: Company,
     redirect_url: str,
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> BankOnboarding:
     """Initiate ZTL's international-payments KYC flow for an already-onboarded company."""
     await require_plan_access(db, company=company)
@@ -665,24 +821,40 @@ async def start_international_payments_enablement(
             "Selskapet må først ha fullført selskapsgodkjenning "
             "før utenlandsbetalinger kan aktiveres."
         )
+    row_id = row.id
+    row_cc = row.country_code
+    row_orgnr = row.organization_number
     await _assert_ztl_orgnr_not_claimed_by_other_company(
         db,
         company=company,
-        country_code=row.country_code,
-        orgnr=row.organization_number,
+        country_code=row_cc,
+        orgnr=row_orgnr,
         external_onboarding_id=row.external_onboarding_id,
     )
+    await release_db_before_io(db)
     url, req_id = await client.enable_international_payments(
-        country_code=row.country_code,
-        organization_number=row.organization_number,
+        country_code=row_cc,
+        organization_number=row_orgnr,
         redirect_url=safe_redirect,
     )
-    row.international_payments_url = url[:1024] if url else row.international_payments_url
-    row.international_payments_status = "Pending"
-    row.last_ztl_request_id = req_id or row.last_ztl_request_id
-    row.updated_at = utc_now()
+    if post_io_verify is not None:
+        await post_io_verify(True)
+    locked_row = await db.scalar(
+        select(BankOnboarding)
+        .where(BankOnboarding.id == row_id, BankOnboarding.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_row is None:
+        raise OpenBankingNotFoundError("Fant ingen aktiv onboarding for dette selskapet.")
+    locked_row.international_payments_url = (
+        url[:1024] if url else locked_row.international_payments_url
+    )
+    locked_row.international_payments_status = "Pending"
+    locked_row.last_ztl_request_id = req_id or locked_row.last_ztl_request_id
+    locked_row.updated_at = utc_now()
     await db.flush()
-    return row
+    return locked_row
 
 
 async def deactivate_company_subscription(
@@ -691,6 +863,7 @@ async def deactivate_company_subscription(
     company: Company,
     country_code: str = "NO",
     client: ZtlClient = ZTL_CLIENT,
+    post_io_verify: PostIoVerify | None = None,
 ) -> DeactivateSubscriptionResult:
     """Cancel the company's ZTL subscription to stop per-company billing and revoke local consents.
 
@@ -727,6 +900,7 @@ async def deactivate_company_subscription(
         await _assert_ztl_orgnr_not_claimed_by_other_company(
             db, company=company, country_code=cc, orgnr=orgnr
         )
+        await release_db_before_io(db)
         try:
             req_id = await client.cancel_company_subscription(
                 country_code=cc, organization_number=orgnr
@@ -735,9 +909,23 @@ async def deactivate_company_subscription(
         except OpenBankingNotFoundError:
             remote_cancelled = False
 
+    if post_io_verify is not None:
+        await post_io_verify(True)
     now = utc_now()
+    locked_onboardings = list(
+        await db.scalars(
+            select(BankOnboarding)
+            .where(
+                BankOnboarding.company_id == company.id,
+                BankOnboarding.provider == OpenBankingProviderCode.ZTL.value,
+            )
+            .order_by(BankOnboarding.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
     onboardings_updated = 0
-    for ob in onboardings:
+    for ob in locked_onboardings:
         if ob.status != "Cancelled":
             ob.status = "Cancelled"
             ob.last_ztl_request_id = req_id or ob.last_ztl_request_id
@@ -747,7 +935,8 @@ async def deactivate_company_subscription(
 
     consents = list(
         await db.scalars(
-            select(BankConsent).where(
+            select(BankConsent)
+            .where(
                 BankConsent.company_id == company.id,
                 BankConsent.provider == OpenBankingProviderCode.ZTL.value,
                 BankConsent.status.in_(
@@ -758,6 +947,9 @@ async def deactivate_company_subscription(
                     )
                 ),
             )
+            .order_by(BankConsent.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     for consent in consents:

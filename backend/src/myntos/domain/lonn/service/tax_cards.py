@@ -12,14 +12,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
-from myntos.core.clock import utc_now
+from myntos.auth.sessions import is_live as session_is_live
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.errors import (
+    AccountDisabledError,
+    AgentAccessDisabledError,
+    AgentKeyStoppedError,
+    InvalidCredentialsError,
+)
+from myntos.domain.identity.models import AgentKey, CompanyMembership, User, UserSession
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.lonn import pii, skattetrekk
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
+from myntos.domain.lonn._guards import is_valid_pg_int32
 from myntos.domain.lonn.errors import (
+    EmployeeNotFoundError,
     InvalidPayrollDataError,
     SkattekortNotAvailableError,
     SkattekortRemoteError,
@@ -31,7 +46,6 @@ from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import skattekort as ske_skattekort
 
 from ._common import logger
-from .employees import get_employee
 
 
 def _ensure_legacy_card_persisted(
@@ -182,7 +196,19 @@ async def set_manual_skattekort(
     frikort_brukt: Decimal | None = None,
 ) -> Employee:
     """Manually register or update an employee's tax card (fallback when not fetched)."""
-    emp = await get_employee(db, company, employee_id)
+    if not is_valid_pg_int32(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
+    # Lock the Employee row FOR UPDATE so concurrent manual saves and electronic
+    # Skatteetaten fetches serialize on uq_employee_tax_card_employee_year.
+    emp = await db.scalar(
+        select(Employee)
+        .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
+        .where(Employee.id == employee_id, Employee.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if emp is None:
+        raise EmployeeNotFoundError("finner ikke den ansatte")
     try:
         card_type = SkattekortType(skattekort_type)
     except ValueError as err:
@@ -191,7 +217,7 @@ async def set_manual_skattekort(
             "mangler."
         ) from err
 
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidPayrollDataError("ugyldig inntektsår for skattekort")
 
     clean_tabell: str | None = None
@@ -202,20 +228,45 @@ async def set_manual_skattekort(
         spec = skattetrekk.parse_tabellnummer(tabellnummer or "8000")
         clean_tabell = spec.code
         if prosent is not None:
+            prosent = check_payroll_decimal(
+                prosent,
+                error_message="prosentsats for biinntekt må være mellom 0 og 100",
+                max_abs=Decimal("100"),
+            )
             if prosent < ZERO or prosent > Decimal("100"):
                 raise InvalidPayrollDataError("prosentsats for biinntekt må være mellom 0 og 100")
             clean_prosent = prosent.quantize(Decimal("0.01"))
     elif card_type in (SkattekortType.PROSENTKORT, SkattekortType.KILDESKATT):
-        if prosent is None or prosent < ZERO or prosent > Decimal("100"):
+        if prosent is None:
+            raise InvalidPayrollDataError("prosentsats må være mellom 0 og 100")
+        prosent = check_payroll_decimal(
+            prosent,
+            error_message="prosentsats må være mellom 0 og 100",
+            max_abs=Decimal("100"),
+        )
+        if prosent < ZERO or prosent > Decimal("100"):
             raise InvalidPayrollDataError("prosentsats må være mellom 0 og 100")
         clean_prosent = prosent.quantize(Decimal("0.01"))
     elif card_type is SkattekortType.FRIKORT:
-        if frikort_belop is None or frikort_belop < ZERO:
+        if frikort_belop is None:
+            raise InvalidPayrollDataError("frikortbeløp må være 0 eller større")
+        frikort_belop = check_payroll_decimal(
+            frikort_belop,
+            error_message="oppgi et gyldig frikortbeløp i kroner (0 eller høyere)",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
+        if frikort_belop < ZERO:
             raise InvalidPayrollDataError("frikortbeløp må være 0 eller større")
         clean_frikort = quantize_money(frikort_belop)
 
-    if frikort_brukt is not None and frikort_brukt < ZERO:
-        raise InvalidPayrollDataError("brukt frikortbeløp kan ikke være negativt")
+    if frikort_brukt is not None:
+        frikort_brukt = check_payroll_decimal(
+            frikort_brukt,
+            error_message="oppgi et gyldig frikortbeløp i kroner (0 eller høyere)",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
+        if frikort_brukt < ZERO:
+            raise InvalidPayrollDataError("brukt frikortbeløp kan ikke være negativt")
 
     now = utc_now()
     _upsert_employee_tax_card(
@@ -247,6 +298,97 @@ def _is_primary_employer_for_year(emp: Employee, year: int) -> bool:
     return any(af.is_primary for af in candidates)
 
 
+async def _reverify_post_io_skattekort_access(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    expected_orgnr: str,
+    was_test_company: bool,
+    actor_user_id: int | None,
+    actor_membership_id: int | None,
+    actor_session_id: int | None,
+    actor_agent_key_id: int | None,
+) -> Company:
+    """Re-verify open company and caller credentials after ``release_db_before_io``.
+
+    Acquires locks in canonical ``User -> Company`` order before any
+    ``Employee`` lock is taken so a user deactivated/erased, session or agent
+    key revoked, member demoted/removed, or company closed while external
+    Maskinporten/Skatteetaten HTTP calls were in flight cannot persist tax cards
+    or read refreshed employee data.
+    """
+    if actor_agent_key_id is None and actor_session_id is not None and actor_user_id is not None:
+        locked_user = await db.scalar(
+            select(User)
+            .where(User.id == actor_user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+            raise AccountDisabledError("kontoen er deaktivert")
+        live_session = await db.scalar(
+            select(UserSession)
+            .where(UserSession.id == actor_session_id, UserSession.user_id == locked_user.id)
+            .execution_options(populate_existing=True)
+        )
+        if live_session is None or not session_is_live(live_session, now=utc_now()):
+            raise InvalidCredentialsError("ikke innlogget")
+
+    fresh_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if fresh_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    if fresh_company.orgnr != expected_orgnr:
+        raise SkattekortRemoteError(
+            "Selskapets organisasjonsnummer ble endret under henting av skattekort. Prøv igjen."
+        )
+    if not was_test_company and fresh_company.is_test:
+        require_non_test_company(fresh_company, feature="Henting av elektronisk skattekort")
+
+    if actor_membership_id is not None:
+        fresh_membership = await db.scalar(
+            select(CompanyMembership)
+            .join(User, User.id == CompanyMembership.user_id)
+            .where(
+                CompanyMembership.id == actor_membership_id,
+                CompanyMembership.company_id == fresh_company.id,
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if fresh_membership is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        require_permission(fresh_membership.role, Permission.LEDGER_WRITE)
+        if actor_agent_key_id is not None:
+            if not fresh_company.agent_access_enabled:
+                raise AgentAccessDisabledError(
+                    "nøkler for KI-agenter og API er ikke slått på for dette selskapet. "
+                    "Slå på API-tilgang under Innstillinger for selskapet → Tilgang først."
+                )
+            if not has_permission(fresh_membership.role, Permission.AGENT_KEY_CREATE):
+                raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+            fresh_key = await db.scalar(
+                select(AgentKey)
+                .where(
+                    AgentKey.id == actor_agent_key_id,
+                    AgentKey.company_id == fresh_company.id,
+                    AgentKey.user_id == fresh_membership.user_id,
+                    AgentKey.revoked_at.is_(None),
+                )
+                .execution_options(populate_existing=True)
+            )
+            if fresh_key is None or (
+                fresh_key.expires_at is not None and as_utc(fresh_key.expires_at) <= utc_now()
+            ):
+                raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
+    return fresh_company
+
+
 async def fetch_skattekort_from_skatteetaten(
     db: AsyncSession,
     *,
@@ -255,9 +397,13 @@ async def fetch_skattekort_from_skatteetaten(
     employee_ids: list[int] | None = None,
     contact_email: str | None = None,
     settings: Settings | None = None,
+    actor_user_id: int | None = None,
+    actor_membership_id: int | None = None,
+    actor_session_id: int | None = None,
+    actor_agent_key_id: int | None = None,
 ) -> tuple[list[Employee], int]:
     """Fetch electronic tax cards from Skatteetaten via Maskinporten systembruker."""
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidPayrollDataError("ugyldig inntektsår for skattekort")
     orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
@@ -283,31 +429,38 @@ async def fetch_skattekort_from_skatteetaten(
         .order_by(Employee.id)
     )
     if employee_ids is not None:
-        if not employee_ids:
+        valid_emp_ids = sorted({eid for eid in employee_ids if is_valid_pg_int32(eid)})
+        if not valid_emp_ids:
             raise InvalidPayrollDataError("ingen aktive ansatte å hente skattekort for")
-        query = query.where(Employee.id.in_(employee_ids))
+        query = query.where(Employee.id.in_(valid_emp_ids))
     employees = list(await db.scalars(query))
     if not employees:
         raise InvalidPayrollDataError("ingen aktive ansatte å hente skattekort for")
 
-    fnr_to_emp: dict[str, Employee] = {}
+    company_id = company.id
+    was_test_company = bool(company.is_test)
+    ordered_emp_ids = [emp.id for emp in employees]
+    fnr_to_emp_id: dict[str, int] = {}
     primary_by_fnr: dict[str, bool] = {}
     for emp in employees:
         plain_fnr = pii.open_fnr(emp.fnr_encrypted, settings=cfg)
-        fnr_to_emp[plain_fnr] = emp
+        fnr_to_emp_id[plain_fnr] = emp.id
         primary_by_fnr[plain_fnr] = _is_primary_employer_for_year(emp, year)
+
+    external_ref = sysuser.external_ref
+    await release_db_before_io(db)
 
     try:
         token = await _pkg_get_token_provider().get_access_token(
             [ske_skattekort.SCOPE],
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=external_ref,
         )
         cards = await ske_skattekort.fetch_skattekort_for_employees(
             token,
             orgnr=orgnr,
             year=year,
-            fnrs=list(fnr_to_emp.keys()),
+            fnrs=list(fnr_to_emp_id.keys()),
             contact_email=contact_email,
             primary_by_fnr=primary_by_fnr,
             settings=cfg,
@@ -318,7 +471,7 @@ async def fetch_skattekort_from_skatteetaten(
         # this contextual line at WARNING to avoid duplicate /drift rows.
         logger.warning(
             "Maskinporten token failed for Skattekort (company=%s year=%d)",
-            company.id,
+            company_id,
             year,
         )
         raise SkattekortRemoteError(
@@ -329,20 +482,52 @@ async def fetch_skattekort_from_skatteetaten(
             logger.warning(
                 "Skatteetaten Skattekort refused year=%d for company=%s (code=%s)",
                 year,
-                company.id,
+                company_id,
                 err.code,
             )
             raise InvalidPayrollDataError(err.message) from err
         logger.warning(
             "Skatteetaten Skattekort failed for company=%s year=%d "
             "(status=%s code=%s correlation_id=%s)",
-            company.id,
+            company_id,
             year,
             err.status_code,
             err.code or "-",
             err.correlation_id or "-",
         )
         raise SkattekortRemoteError(err.message) from err
+
+    await _reverify_post_io_skattekort_access(
+        db,
+        company_id=company_id,
+        expected_orgnr=orgnr,
+        was_test_company=was_test_company,
+        actor_user_id=actor_user_id,
+        actor_membership_id=actor_membership_id,
+        actor_session_id=actor_session_id,
+        actor_agent_key_id=actor_agent_key_id,
+    )
+
+    matched_emp_ids = sorted(
+        {
+            emp_id
+            for card in cards
+            if card.deliverable and (emp_id := fnr_to_emp_id.get(card.fnr)) is not None
+        }
+    )
+    locked_by_id: dict[int, Employee] = {}
+    if matched_emp_ids:
+        locked_emps = list(
+            await db.scalars(
+                select(Employee)
+                .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
+                .where(Employee.company_id == company_id, Employee.id.in_(matched_emp_ids))
+                .order_by(Employee.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        locked_by_id = {emp.id: emp for emp in locked_emps}
 
     now = utc_now()
     updated_count = 0
@@ -351,20 +536,41 @@ async def fetch_skattekort_from_skatteetaten(
             logger.warning(
                 "Skatteetaten Skattekort non-deliverable result=%s for company=%s year=%d",
                 card.resultat,
-                company.id,
+                company_id,
                 year,
             )
             continue
-        matched_emp = fnr_to_emp.get(card.fnr)
+        emp_id = fnr_to_emp_id.get(card.fnr)
+        matched_emp = locked_by_id.get(emp_id) if emp_id is not None else None
         if matched_emp is None:
             continue
-        target_year = card.year or year
+        target_year = card.year if (card.year is not None and 2020 <= card.year <= 2100) else year
         clean_prosent: Decimal | None = None
-        if card.prosent is not None and ZERO <= card.prosent <= Decimal("100"):
+        if (
+            card.prosent is not None
+            and card.prosent.is_finite()
+            and abs(card.prosent.adjusted()) <= MAX_DECIMAL_EXPONENT
+            and ZERO <= card.prosent <= Decimal("100")
+        ):
             clean_prosent = card.prosent.quantize(Decimal("0.01"))
         clean_frikort: Decimal | None = None
-        if card.frikort_belop is not None and card.frikort_belop >= ZERO:
+        if (
+            card.frikort_belop is not None
+            and card.frikort_belop.is_finite()
+            and abs(card.frikort_belop.adjusted()) <= MAX_DECIMAL_EXPONENT
+            and ZERO <= card.frikort_belop <= MAX_PAYROLL_AMOUNT
+        ):
             clean_frikort = quantize_money(card.frikort_belop)
+        clean_tabell = (
+            card.tabellnummer.replace("\x00", "").strip()[:16] or None
+            if card.tabellnummer
+            else None
+        )
+        clean_ident = (
+            card.identifikator.replace("\x00", "").strip()[:64] or None
+            if card.identifikator
+            else None
+        )
 
         # Deliberately preserve extra_tax_amount and extra_tax_min_percent
         # (skattebetalingsloven § 5-5 andre ledd) across Skatteetaten refreshes.
@@ -373,15 +579,32 @@ async def fetch_skattekort_from_skatteetaten(
             emp=matched_emp,
             year=target_year,
             card_type=card.skattekort_type,
-            tabellnummer=card.tabellnummer[:16] if card.tabellnummer else None,
+            tabellnummer=clean_tabell,
             prosent=clean_prosent,
             frikort_belop=clean_frikort,
             frikort_brukt=None,
             source="skatteetaten",
             fetched_at=now,
-            identifikator=card.identifikator[:64] if card.identifikator else None,
+            identifikator=clean_ident,
         )
         updated_count += 1
 
     await db.flush()
-    return employees, updated_count
+    unmatched_ids = [eid for eid in ordered_emp_ids if eid not in locked_by_id]
+    unmatched_by_id: dict[int, Employee] = {}
+    if unmatched_ids:
+        unmatched_emps = list(
+            await db.scalars(
+                select(Employee)
+                .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
+                .where(Employee.company_id == company_id, Employee.id.in_(unmatched_ids))
+                .execution_options(populate_existing=True)
+            )
+        )
+        unmatched_by_id = {emp.id: emp for emp in unmatched_emps}
+    refreshed_employees = [
+        refreshed_emp
+        for eid in ordered_emp_ids
+        if (refreshed_emp := locked_by_id.get(eid) or unmatched_by_id.get(eid)) is not None
+    ]
+    return refreshed_employees, updated_count

@@ -22,8 +22,8 @@ bills fall due.
 
 ## Before they start
 
-- Anyone with access to the company (including «Leser» and «Revisor») can view
-  `/likviditet/`.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can view `/likviditet/`.
 - The accuracy of the starting balance depends on up-to-date bank bookkeeping
   (`1920`) and current customer and supplier invoices (`1500` / `2400`).
 

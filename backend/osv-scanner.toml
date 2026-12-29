@@ -1,0 +1,9 @@
+# Temporary OSV-Scanner / OpenSSF Scorecard suppression for upstream advisories
+# with no patched release yet whose vulnerable code path is unused by Myntos.
+# Keep in sync with `--ignore-vuln` in `.github/workflows/ci.yml` and remove as
+# soon as a patched upstream release is published and locked in `uv.lock`.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-03-31
+reason = "Pillow <=13.0.0 CVE-2026-137940 affects only PIL.ImageMath DIV_I/MOD_I on mode-I TIFF images; Myntos never imports PIL.ImageMath and no patched Pillow release exists yet."

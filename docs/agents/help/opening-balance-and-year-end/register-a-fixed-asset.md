@@ -23,14 +23,14 @@ anskaffelse (driftsmiddel)».
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The account the asset stands on (1000 to 1299) must be in the kontoplan; if
   it is not: [Add an account](https://myntos.no/llms/help/chart-of-accounts/add-an-account.md).
 
 ## Steps
 
-1. Open «Anlegg og avskrivning» (`https://myntos.no/anlegg/`). It is linked
-   from the note at the bottom of «Oversikt» and from «Årsavslutning».
+1. Open «Mer» in the top menu → «Anlegg og avskrivning»
+   (`https://myntos.no/anlegg/`, also linked from «Årsavslutning»).
 2. Press «Registrer driftsmiddel» on the card «Driftsmidler».
 3. Fill in «Beskrivelse» and choose the «Saldogruppe». Tractors, machines,
    cars and furniture are group d; vans and lorries c; computers a; buildings

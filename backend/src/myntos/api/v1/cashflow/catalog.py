@@ -17,6 +17,7 @@ from myntos.domain.ledger import kontoplan, landbruk, vatstatus
 from myntos.domain.ledger.cashflow import requires_bilag as cashflow_requires_bilag
 from myntos.domain.ledger.cashflow import types_for
 from myntos.domain.ledger.chart import (
+    ADVANCE_TAX_ACCOUNT,
     AGA_PAYABLE_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
     EXEMPT_SALES_ACCOUNT,
@@ -25,6 +26,7 @@ from myntos.domain.ledger.chart import (
     LANDBRUK_ACCOUNTS_BY_NUMBER,
     SALARY_PAYABLE_ACCOUNT,
     STANDARD_TAX_CODES,
+    TAX_PAYABLE_ACCOUNT,
 )
 from myntos.domain.ledger.models import Account, AccountType
 from myntos.domain.mva.codes import kind_of
@@ -138,20 +140,17 @@ async def company_catalogue(
     registered = vatstatus.registered_on(company, on_date)
     allowed = vatstatus.allowed_tax_codes_on(company, on_date)
     segments = landbruk.segments_for(company)
+    all_accounts = list(await db.scalars(select(Account).where(Account.company_id == company.id)))
     accounts = {
         account.account_number: CatalogueAccountResponse(
             number=account.account_number,
             description=account.description,
             account_type=account.account_type,
         )
-        for account in await db.scalars(
-            select(Account).where(Account.company_id == company.id, Account.is_active)
-        )
+        for account in all_accounts
+        if account.is_active
     }
-    known = {
-        account.account_number
-        for account in await db.scalars(select(Account).where(Account.company_id == company.id))
-    }
+    known = {account.account_number for account in all_accounts}
     if EXEMPT_SALES_ACCOUNT not in known:
         # Companies created before 3200 joined STANDARD_ACCOUNTS still see
         # «Salg unntatt mva» and auto-seed 3200 on first use.
@@ -167,6 +166,22 @@ async def company_catalogue(
         accounts[CREDIT_CARD_ACCOUNT] = CatalogueAccountResponse(
             number=CREDIT_CARD_ACCOUNT,
             description="Kredittkortgjeld",
+            account_type=AccountType.GJELD,
+        )
+    if TAX_PAYABLE_ACCOUNT not in known:
+        # Companies created before 2500 joined STANDARD_ACCOUNTS still see
+        # «Betalt restskatt / betalbar skatt» and auto-seed 2500 on first use.
+        accounts[TAX_PAYABLE_ACCOUNT] = CatalogueAccountResponse(
+            number=TAX_PAYABLE_ACCOUNT,
+            description="Betalbar skatt, ikke fastsatt",
+            account_type=AccountType.GJELD,
+        )
+    if ADVANCE_TAX_ACCOUNT not in known:
+        # Companies created before 2540 joined STANDARD_ACCOUNTS still see
+        # «Forskuddsskatt» and auto-seed 2540 on first use.
+        accounts[ADVANCE_TAX_ACCOUNT] = CatalogueAccountResponse(
+            number=ADVANCE_TAX_ACCOUNT,
+            description="Forskuddsskatt",
             account_type=AccountType.GJELD,
         )
     if AGA_PAYABLE_ACCOUNT not in known:

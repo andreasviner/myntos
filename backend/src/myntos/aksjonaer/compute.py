@@ -18,6 +18,14 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+from myntos.aksjonaer._bounds import (
+    _check_replay_bounds as _check_replay_bounds,
+)
+from myntos.aksjonaer._bounds import (
+    check_class_xsd_bounds,
+    check_mid_year_negative_holdings,
+    check_shareholder_withholding_consistency,
+)
 from myntos.aksjonaer.codes import (
     EventLineRole,
     EventType,
@@ -96,6 +104,9 @@ class ComputedShareClass:
     # Exact ISO dateTime (YYYY-MM-DDTHH:MM:SS) per event id so Hovedskjema and
     # Underskjema always agree, including when multiple events share one date.
     event_timestamps: dict[int, str] = field(default_factory=dict)
+    # Pre-event (shares_before, par_value_before) per event id so Post 11/12
+    # deletions and Post 27/29 par-value deltas reflect mid-year state accurately.
+    event_before_state: dict[int, tuple[int, Decimal]] = field(default_factory=dict)
 
     @property
     def blocked(self) -> bool:
@@ -135,28 +146,64 @@ def has_opening_balance(sc: ShareClass) -> bool:
     )
 
 
-def _assign_event_timestamps(events: Sequence[ShareEvent]) -> dict[int, str]:
-    """Assign deterministic ISO dateTime strings, separating same-day events."""
-    seen_per_day: dict[date, int] = {}
-    out: dict[int, str] = {}
+def _next_unused_day_time(used: set[str], start_minute: int) -> tuple[str, int]:
+    """Return the lowest ``HH:MM:00`` (or ``HH:MM:SS``) slot not in ``used``."""
+    minute = start_minute
+    while minute < 24 * 60:
+        hours, rem = divmod(minute, 60)
+        candidate = f"{hours:02d}:{rem:02d}:00"
+        minute += 1
+        if candidate not in used:
+            return candidate, minute
+    for second in range(24 * 60 * 60):
+        hours, rem = divmod(second, 3600)
+        mins, secs = divmod(rem, 60)
+        candidate = f"{hours:02d}:{mins:02d}:{secs:02d}"
+        if candidate not in used:
+            return candidate, minute
+    return "23:59:59", minute
+
+
+def _resolve_event_order_and_timestamps(
+    events: Sequence[ShareEvent],
+) -> tuple[list[ShareEvent], dict[int, str]]:
+    """Assign collision-free ISO dateTimes and sort events chronologically.
+
+    Explicit ``details["event_time"]`` values are reserved first per day so
+    auto-generated timestamps (``00:00:00``, ``00:01:00``, ...) never collide
+    with them, and events are then ordered by ``(event_date, resolved_time, id)``
+    so replay state matches the timestamps emitted in Hovedskjema/Underskjema.
+    """
+    explicit_time_by_id: dict[int, str] = {}
+    used_per_day: dict[date, set[str]] = {}
     for ev in events:
         d = event_details(ev)
         explicit = _str_detail(d, "event_time")
         if explicit:
             try:
                 valid_t = validate_event_time(explicit)
-                if valid_t:
-                    out[ev.id] = f"{ev.event_date.isoformat()}T{valid_t}"
-                    seen_per_day[ev.event_date] = seen_per_day.get(ev.event_date, 0) + 1
-                    continue
             except InvalidAksjonaerDataError:
-                pass
-        idx = seen_per_day.get(ev.event_date, 0)
-        seen_per_day[ev.event_date] = idx + 1
-        hours, rem = divmod(idx, 60)
-        hours = min(hours, 23)
-        out[ev.id] = f"{ev.event_date.isoformat()}T{hours:02d}:{rem:02d}:00"
-    return out
+                valid_t = None
+            if valid_t:
+                explicit_time_by_id[ev.id] = valid_t
+                used_per_day.setdefault(ev.event_date, set()).add(valid_t)
+
+    assigned_time: dict[int, str] = {}
+    cursor_per_day: dict[date, int] = {}
+    for ev in sorted(events, key=lambda e: (e.event_date, e.id)):
+        explicit_t = explicit_time_by_id.get(ev.id)
+        if explicit_t is not None:
+            assigned_time[ev.id] = explicit_t
+            continue
+        used = used_per_day.setdefault(ev.event_date, set())
+        slot, next_cursor = _next_unused_day_time(used, cursor_per_day.get(ev.event_date, 0))
+        cursor_per_day[ev.event_date] = next_cursor
+        used.add(slot)
+        assigned_time[ev.id] = slot
+
+    ordered = sorted(events, key=lambda e: (e.event_date, assigned_time[e.id], e.id))
+    timestamps = {ev.id: f"{ev.event_date.isoformat()}T{assigned_time[ev.id]}" for ev in ordered}
+    return ordered, timestamps
 
 
 def _apply_class_event(state: ClassSnapshot, event: ShareEvent) -> tuple[ClassSnapshot, bool]:
@@ -203,7 +250,7 @@ def _apply_class_event(state: ClassSnapshot, event: ShareEvent) -> tuple[ClassSn
             par = _q6(capital / Decimal(shares))
 
     elif etype is EventType.FONDSEMISJON:
-        sub = event.subtype or "nye_aksjer"
+        sub = (event.subtype or "nye_aksjer").strip().casefold()
         if sub == "okning_palydende":
             inc = _q2(event.total_amount or ZERO)
             capital = _q2(capital + inc)
@@ -211,7 +258,7 @@ def _apply_class_event(state: ClassSnapshot, event: ShareEvent) -> tuple[ClassSn
                 par = event.par_value_after
             elif shares > 0:
                 par = _q6(capital / Decimal(shares))
-        else:
+        elif sub == "nye_aksjer":
             added = int(event.total_shares or 0)
             shares = shares + added
             new_par = event.par_value_after if event.par_value_after is not None else par
@@ -237,7 +284,7 @@ def _apply_class_event(state: ClassSnapshot, event: ShareEvent) -> tuple[ClassSn
             par = _q6(capital / Decimal(shares))
 
     elif etype is EventType.KAPITALNEDSETTELSE:
-        sub = event.subtype or "utbetaling"
+        sub = (event.subtype or "utbetaling").strip().casefold()
         amt = _q2(event.total_amount or ZERO)
         paid_in_red = _dec_detail(details, "paid_in_capital_change", "paid_in_capital_reduction")
         if sub == "overkurs":
@@ -250,7 +297,7 @@ def _apply_class_event(state: ClassSnapshot, event: ShareEvent) -> tuple[ClassSn
                 par = event.par_value_after
             elif shares > 0:
                 par = _q6(capital / Decimal(shares))
-        else:
+        elif sub == "utbetaling":
             # Utbetaling til aksjonærene ved reduksjon av pålydende.
             capital = max(ZERO, _q2(capital - amt))
             paid_in = _q2(paid_in - (_q2(paid_in_red) if paid_in_red is not None else amt))
@@ -452,7 +499,7 @@ def _apply_holder_delta(holdings: dict[int, int], event: ShareEvent) -> None:
         ):
             holdings[hid] = current + qty
         elif etype is EventType.FONDSEMISJON:
-            if (event.subtype or "nye_aksjer") == "nye_aksjer":
+            if (event.subtype or "nye_aksjer").strip().casefold() == "nye_aksjer":
                 holdings[hid] = current + qty
         elif etype in (
             EventType.SPLEIS,
@@ -533,9 +580,12 @@ def compute_year(
             ClassSnapshot,
             ClassSnapshot,
             list[tuple[ShareEvent, int, Decimal]],
+            dict[int, tuple[int, Decimal]],
+            dict[int, str],
             dict[int, int],
             dict[int, int],
             bool,
+            list[Finding],
         ]
     ] = []
 
@@ -562,7 +612,7 @@ def compute_year(
         base_holdings: dict[int, int] = {
             oh.shareholder_id: int(oh.shares) for oh in sc.opening_holdings if oh.shares
         }
-        ordered_events = sorted(sc.events, key=lambda e: (e.event_date, e.id))
+        ordered_events, all_timestamps = _resolve_event_order_and_timestamps(sc.events)
         has_opening = has_opening_balance(sc)
 
         # Decide whether the stored opening snapshot (31.12 of ``opening_year``,
@@ -629,15 +679,30 @@ def compute_year(
         closing_state = opening_state
         closing_holdings = dict(opening_holdings)
         year_events_stamped: list[tuple[ShareEvent, int, Decimal]] = []
+        event_before_state: dict[int, tuple[int, Decimal]] = {}
+        year_timestamps: dict[int, str] = {}
+        replay_findings: list[Finding] = []
         liquidated = False
 
         for ev in ordered_events:
             if after_opening_date is not None and ev.event_date <= after_opening_date:
                 continue
             if year_start <= ev.event_date <= year_end:
+                event_before_state[ev.id] = (closing_state.shares, closing_state.par_value)
+                replay_findings.extend(_check_replay_bounds(closing_state, ev))
                 closing_state, ev_liq = _apply_class_event(closing_state, ev)
+                before_holdings = {
+                    line.shareholder_id: closing_holdings.get(line.shareholder_id, 0)
+                    for line in ev.lines
+                }
                 _apply_holder_delta(closing_holdings, ev)
+                replay_findings.extend(
+                    check_mid_year_negative_holdings(
+                        before_holdings, closing_holdings, ev, holder_by_id
+                    )
+                )
                 year_events_stamped.append((ev, closing_state.shares, closing_state.par_value))
+                year_timestamps[ev.id] = all_timestamps[ev.id]
                 if ev_liq:
                     liquidated = True
 
@@ -647,9 +712,12 @@ def compute_year(
                 opening_state,
                 closing_state,
                 year_events_stamped,
+                event_before_state,
+                year_timestamps,
                 opening_holdings,
                 closing_holdings,
                 liquidated,
+                replay_findings,
             )
         )
 
@@ -678,17 +746,19 @@ def compute_year(
         opening_state,
         closing_state,
         year_events_stamped,
+        event_before_state,
+        timestamps,
         opening_holdings,
         closing_holdings,
         liquidated,
+        replay_findings,
     ) in per_class_raw:
-        class_findings: list[Finding] = []
-        timestamps = _assign_event_timestamps([ev for ev, _, _ in year_events_stamped])
+        class_findings: list[Finding] = list(replay_findings)
 
         # Collect per-shareholder events in ``year``.
         holder_events: dict[int, list[ShareholderYearEvent]] = {}
         for ev, _, _ in year_events_stamped:
-            class_findings.extend(_validate_event(ev))
+            class_findings.extend(_validate_event(ev, holder_by_id=holder_by_id))
             for line in ev.lines:
                 holder_events.setdefault(line.shareholder_id, []).append(
                     ShareholderYearEvent(event=ev, line=line)
@@ -736,6 +806,7 @@ def compute_year(
                 )
             )
             class_findings.extend(_validate_shareholder(holder))
+            class_findings.extend(check_shareholder_withholding_consistency(holder, evs))
             holder_states.append(
                 ShareholderYearState(
                     shareholder=holder,
@@ -793,7 +864,7 @@ def compute_year(
                 )
             )
 
-        if not liquidated and closing_state.shares > 0:
+        if not liquidated and (closing_state.shares > 0 or closing_state.share_capital != ZERO):
             expected_cap = _q2(Decimal(closing_state.shares) * closing_state.par_value)
             if abs(expected_cap - closing_state.share_capital) > Decimal("0.05"):
                 class_findings.append(
@@ -824,6 +895,18 @@ def compute_year(
                 )
             )
 
+        class_findings.extend(
+            check_class_xsd_bounds(
+                share_class_code=sc.code,
+                opening=opening_state,
+                closing=closing_state,
+                company_open_cap=company_open_cap,
+                company_close_cap=company_close_cap,
+                year_events_stamped=year_events_stamped,
+                holder_counts=[(h.opening_shares, h.closing_shares) for h in holder_states],
+            )
+        )
+
         computed_classes.append(
             ComputedShareClass(
                 share_class=sc,
@@ -837,6 +920,7 @@ def compute_year(
                 liquidated=liquidated,
                 findings=tuple(class_findings),
                 event_timestamps=timestamps,
+                event_before_state=event_before_state,
             )
         )
 

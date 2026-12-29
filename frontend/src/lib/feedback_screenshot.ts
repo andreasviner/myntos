@@ -22,6 +22,14 @@ export const ALLOWED_FEEDBACK_IMAGE_TYPES = new Set([
   'image/webp',
 ]);
 
+/** User-facing screenshot processing or export failure (fail-closed, safe to show in status). */
+export class FeedbackScreenshotError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FeedbackScreenshotError';
+  }
+}
+
 export interface RedactionBox {
   x: number;
   y: number;
@@ -157,6 +165,7 @@ export function mountFeedbackScreenshot(options: {
   let dragStart: { x: number; y: number } | null = null;
   let dragCurrent: { x: number; y: number } | null = null;
   let loadSeq = 0;
+  let pendingLoad: Promise<void> | null = null;
 
   const setLocalError = (message: string): void => {
     errorNote.textContent = message;
@@ -184,7 +193,9 @@ export function mountFeedbackScreenshot(options: {
     if (!loadedImg) return false;
     const ctx = canvas.getContext('2d');
     if (!ctx) return false;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Paint an opaque white backdrop so transparent PNGs flatten cleanly when exported as JPEG.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(loadedImg, 0, 0, canvas.width, canvas.height);
 
     ctx.fillStyle = '#10201c';
@@ -244,45 +255,51 @@ export function mountFeedbackScreenshot(options: {
     syncBadgeAndButtons();
   };
 
-  const attachFile = async (file: File): Promise<void> => {
+  const attachFile = (file: File): Promise<void> => {
     const validationErr = validateFeedbackImageFile(file);
     if (validationErr !== null) {
       details.open = true;
       setLocalError(validationErr);
-      return;
+      return Promise.resolve();
     }
     const seq = ++loadSeq;
     setLocalError('');
-    try {
-      const { img, revoke } = await loadHtmlImage(file);
-      if (seq !== loadSeq) {
-        revoke();
-        return;
-      }
-      releaseImage();
-      revokeImgUrl = revoke;
-      loadedImg = img;
-      currentFile = file;
-      boxes = [];
-      dragStart = null;
-      dragCurrent = null;
+    const task = (async (): Promise<void> => {
+      try {
+        const { img, revoke } = await loadHtmlImage(file);
+        if (seq !== loadSeq) {
+          revoke();
+          return;
+        }
+        releaseImage();
+        revokeImgUrl = revoke;
+        loadedImg = img;
+        currentFile = file;
+        boxes = [];
+        dragStart = null;
+        dragCurrent = null;
 
-      const scale = Math.min(1, MAX_EXPORT_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight, 1));
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      details.open = true;
-      syncBadgeAndButtons();
-      drawCanvas();
-    } catch {
-      if (seq !== loadSeq) return;
-      details.open = true;
-      setLocalError(
-        t(
-          'Kunne ikke lese bildet. Bruk en gyldig PNG-, JPEG- eller WebP-fil.',
-          'Could not read the image. Use a valid PNG, JPEG, or WebP file.',
-        ),
-      );
-    }
+        const scale = Math.min(1, MAX_EXPORT_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight, 1));
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        details.open = true;
+        syncBadgeAndButtons();
+        drawCanvas();
+      } catch {
+        if (seq !== loadSeq) return;
+        details.open = true;
+        setLocalError(
+          t(
+            'Kunne ikke lese bildet. Bruk en gyldig PNG-, JPEG- eller WebP-fil.',
+            'Could not read the image. Use a valid PNG, JPEG, or WebP file.',
+          ),
+        );
+      } finally {
+        if (seq === loadSeq) pendingLoad = null;
+      }
+    })();
+    pendingLoad = task;
+    return task;
   };
 
   pickBtn.addEventListener('click', () => {
@@ -320,6 +337,7 @@ export function mountFeedbackScreenshot(options: {
   });
 
   pasteTarget.addEventListener('paste', (event: ClipboardEvent) => {
+    if (container.hidden) return;
     const pasted = extractClipboardImage(event.clipboardData);
     if (pasted === null) return;
     event.preventDefault();
@@ -381,12 +399,13 @@ export function mountFeedbackScreenshot(options: {
   });
 
   const exportFile = async (): Promise<{ blob: Blob; filename: string } | null> => {
+    if (pendingLoad !== null) await pendingLoad;
     if (!currentFile) return null;
     // Fail closed rather than falling back to the unredacted original file:
     // uploading the raw file would bypass any redaction boxes and keep original
     // metadata/filename in an anonymous feedback report.
     if (!loadedImg || !drawCanvas()) {
-      throw new Error(
+      throw new FeedbackScreenshotError(
         t(
           'Kunne ikke behandle skjermbildet i nettleseren. Fjern bildet eller prøv på nytt.',
           'Could not process the screenshot in the browser. Remove the image or try again.',
@@ -398,19 +417,32 @@ export function mountFeedbackScreenshot(options: {
       return { blob: pngBlob, filename: 'skjermbilde.png' };
     }
     const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', 0.88);
-    if (jpgBlob) {
+    if (jpgBlob && jpgBlob.size <= MAX_FEEDBACK_SCREENSHOT_BYTES) {
       return { blob: jpgBlob, filename: 'skjermbilde.jpg' };
     }
-    if (pngBlob) {
+    const compactJpgBlob = await canvasToBlob(canvas, 'image/jpeg', 0.72);
+    if (compactJpgBlob && compactJpgBlob.size <= MAX_FEEDBACK_SCREENSHOT_BYTES) {
+      return { blob: compactJpgBlob, filename: 'skjermbilde.jpg' };
+    }
+    if (pngBlob && pngBlob.size <= MAX_FEEDBACK_SCREENSHOT_BYTES) {
       return { blob: pngBlob, filename: 'skjermbilde.png' };
     }
-    throw new Error(
+    if (pngBlob || jpgBlob || compactJpgBlob) {
+      throw new FeedbackScreenshotError(
+        t('Skjermbildet kan være høyst 5 MB.', 'The screenshot can be at most 5 MB.'),
+      );
+    }
+    throw new FeedbackScreenshotError(
       t(
         'Kunne ikke eksportere det sladdede skjermbildet. Fjern bildet eller prøv en annen nettleser.',
         'Could not export the redacted screenshot. Remove the image or try another browser.',
       ),
     );
   };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', releaseImage);
+  }
 
   syncBadgeAndButtons();
 

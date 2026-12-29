@@ -26,15 +26,11 @@ from myntos.api._error_middleware import (
     UnhandledErrorMiddleware as UnhandledErrorMiddleware,
 )
 from myntos.api._error_middleware import (
-    _route_template_from_scope as _route_template_from_scope,
-)
-from myntos.api._error_middleware import (
     _safe_log_path as _safe_log_path,
 )
 
 from .handlers import (
     _is_external_api_key_request,
-    _logger,
     approval_held_handler,
     domain_error_handler,
     http_error_handler,
@@ -57,8 +53,6 @@ __all__ = [
     "OuterErrorLoggingMiddleware",
     "UnhandledErrorMiddleware",
     "_is_external_api_key_request",
-    "_logger",
-    "_route_template_from_scope",
     "_safe_log_path",
     "approval_held_handler",
     "domain_error_handler",

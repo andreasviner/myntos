@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -17,6 +20,7 @@ import {
   LANG_STORAGE_KEY,
   applyLanguageHeader,
   currentLanguage,
+  initI18n,
   isEnglish,
   normalizeLanguage,
   storedLanguage,
@@ -190,7 +194,7 @@ describe('ansattportal i18n runtime', () => {
       'Account & access | Myntos Employee Portal',
     );
     expect(translateText('Språk')).toBe('Language');
-    expect(translateText('Mine KI-agent- og MCP-nøkler')).toBe('My AI agent and MCP keys');
+    expect(translateText('Mine KI-agent- og MCP-nøkler')).toBe('My AI agent & MCP keys');
 
     expect(translateText('Logg inn | Myntos Ansattportal')).toBe(
       'Sign in | Myntos Employee Portal',
@@ -250,6 +254,16 @@ describe('ansattportal i18n runtime', () => {
     expect(translateText('Avslått: Travel uke')).toBe('Rejected: Travel uke');
     expect(translateText('2 linje(r) · 1 vedlegg')).toBe('2 lines · 1 attachment');
     expect(translateText('1 linje(r)')).toBe('1 line');
+    expect(translateText('1 linje · 1 vedlegg')).toBe('1 line · 1 attachment');
+    expect(translateText('3 linjer · 2 vedlegg')).toBe('3 lines · 2 attachments');
+    expect(translateText('Lest kvittering: kvittering.pdf')).toBe(
+      'Scanned receipt: kvittering.pdf',
+    );
+    expect(translateText('KI-assistenten krever skrivetilgang')).toBe(
+      'AI assistant requires write access',
+    );
+    expect(translateText('Reversert')).toBe('Reversed');
+    expect(translateText('Avlyst')).toBe('Cancelled');
     expect(translateText('Km-sats 2026: 3,50 kr/km')).toBe('Mileage rate 2026: NOK 3.50/km');
     expect(translateText('Dagsreise 6 til 12 timer (200.00 kr)')).toBe(
       'Day trip 6 to 12 hours (NOK 200.00)',
@@ -382,5 +396,40 @@ describe('ansattportal i18n runtime', () => {
       'End date cannot be before start date.',
     );
     expect(translateText('Oppgi et navn på nøkkelen.')).toBe('Enter a name for the key.');
+    expect(translateText('Tabell 7100 / 35 %')).toBe('Table 7100 / 35%');
+    expect(translateText('Tabell 7100 / 35,5 %')).toBe('Table 7100 / 35.5%');
+  });
+
+  it('preserves ?lang=en in initI18n and PortalShell pre-paint bootstrap even when localStorage throws', () => {
+    const throwingWindow = {
+      location: { origin: 'https://ansatt.myntos.no', search: '?lang=en' },
+      get localStorage(): Storage {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    };
+    const docEl = { dataset: {} as Record<string, string>, lang: 'nb' };
+    vi.stubGlobal('window', throwingWindow);
+    vi.stubGlobal('document', {
+      documentElement: docEl,
+      title: 'Oversikt | Myntos Ansattportal',
+      body: null,
+      querySelectorAll: () => [],
+    });
+
+    initI18n();
+    expect(docEl.dataset.lang).toBe('en');
+    expect(docEl.lang).toBe('en');
+    expect(docEl.dataset.i18nReady).toBe('true');
+
+    // Verify shared PortalShell parses ?lang= before touching localStorage inside an inner try/catch.
+    const shellPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../../portal-shared/layouts/PortalShell.astro',
+    );
+    const shellSrc = readFileSync(shellPath, 'utf8');
+    const urlLangIdx = shellSrc.indexOf("new URLSearchParams(window.location.search).get('lang')");
+    const localStorageIdx = shellSrc.indexOf('window.localStorage');
+    expect(urlLangIdx).toBeGreaterThan(-1);
+    expect(localStorageIdx).toBeGreaterThan(urlLangIdx);
   });
 });

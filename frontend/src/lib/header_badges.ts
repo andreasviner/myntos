@@ -16,9 +16,10 @@
  * return keeps the header responsive while letting idle databases suspend.
  */
 
-import { ApiError, getIncomingCounts, listApprovals, type Company } from './api';
+import { ApiError, WrongCompanyError, getIncomingCounts, listApprovals, type Company } from './api';
 import { isWaiting } from './approvals';
 import { reportUnexpectedError } from './clienterrors';
+import { registerSessionClearHook } from './session';
 import { activeCompanyId, activeCompanyMovedElsewhere } from './tenant';
 
 export const BADGE_VISIBILITY_COOLDOWN_MS = 15_000;
@@ -48,9 +49,13 @@ export interface HeaderBadgeWatcherHandle {
 }
 
 function isTerminalAuthOrTenantError(error: unknown): boolean {
+  if (error instanceof WrongCompanyError) return true;
   return (
     error instanceof ApiError &&
-    (error.status === 401 || error.status === 403 || error.status === 404)
+    (error.status === 401 ||
+      error.status === 403 ||
+      error.status === 404 ||
+      error.code === 'wrong-company')
   );
 }
 
@@ -71,6 +76,7 @@ export function startHeaderBadgeWatcher(
   let lastCheckedAt = now();
   let lastActiveAt = lastCheckedAt;
   let timerId: number | null = null;
+  let refreshSeq = 0;
 
   const stop = (): void => {
     if (stopped) return;
@@ -86,11 +92,12 @@ export function startHeaderBadgeWatcher(
     }
   };
 
-  const handleFetchError = (error: unknown): void => {
+  const handleFetchError = (seq: number, error: unknown): void => {
     if (isTerminalAuthOrTenantError(error)) {
       stop();
       return;
     }
+    if (stopped || seq !== refreshSeq) return;
     reportError(error);
   };
 
@@ -101,20 +108,31 @@ export function startHeaderBadgeWatcher(
       stop();
       return;
     }
+    const seq = ++refreshSeq;
     lastCheckedAt = now();
     void options
       .fetchIncomingCount(options.companyId)
       .then((count) => {
-        if (!stopped) options.onIncomingCount(count);
+        if (stopped || seq !== refreshSeq) return;
+        if (!options.isSameCompany()) {
+          stop();
+          return;
+        }
+        options.onIncomingCount(count);
       })
-      .catch(handleFetchError);
+      .catch((error: unknown) => handleFetchError(seq, error));
     if (options.agentAccessEnabled) {
       void options
         .fetchWaitingCount(options.companyId)
         .then((count) => {
-          if (!stopped) options.onWaitingCount(count);
+          if (stopped || seq !== refreshSeq) return;
+          if (!options.isSameCompany()) {
+            stop();
+            return;
+          }
+          options.onWaitingCount(count);
         })
-        .catch(handleFetchError);
+        .catch((error: unknown) => handleFetchError(seq, error));
     }
   };
 
@@ -169,6 +187,11 @@ export function startHeaderBadgeWatcher(
 
 let activeWatcher: HeaderBadgeWatcherHandle | null = null;
 
+registerSessionClearHook(() => {
+  activeWatcher?.stop();
+  activeWatcher = null;
+});
+
 /**
  * Mount the singleton page watcher for `current` company's header badges.
  * Safe to call repeatedly; starts at most once per page load.
@@ -181,7 +204,13 @@ export function watchCompanyHeaderBadges(
     onWaitingCount: (count: number) => void;
   },
 ): void {
-  if (activeWatcher !== null || current === undefined || !callbacks.hasBooksAccess(current)) return;
+  if (
+    (activeWatcher !== null && !activeWatcher.isStopped()) ||
+    current === undefined ||
+    !callbacks.hasBooksAccess(current)
+  ) {
+    return;
+  }
   if (document.querySelector('[data-incoming-count]') === null) return;
 
   activeWatcher = startHeaderBadgeWatcher({

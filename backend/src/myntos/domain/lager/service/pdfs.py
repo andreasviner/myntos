@@ -81,7 +81,7 @@ async def build_pick_list_pdf(
     """Build A4 Norwegian Plukkliste PDF bytes and filename for one warehouse."""
     warehouse = await _get_warehouse(db, company=company, warehouse_id=warehouse_id)
     overview = await get_stock_overview(db, company=company, warehouse_id=warehouse.id)
-    allowed = set(product_ids) if product_ids else None
+    allowed = set(product_ids) if product_ids is not None else None
     pick_lines: list[po_pdf.PickListPdfLine] = []
     for row in overview.rows:
         if allowed is not None and row.product_id not in allowed:

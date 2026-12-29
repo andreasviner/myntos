@@ -344,6 +344,7 @@ async def _apply_delivery(
                 peppol_service.find_transmission_by_remote_id,
                 db,
                 remote_document_id=transmission_id,
+                lock=True,
             ),
         )
         if transmission is None:
@@ -355,7 +356,7 @@ async def _apply_delivery(
             return None
         company_id = transmission.company_id
         status = TransmissionStatus(delivery.status)
-        changed = transmission.status != status
+        before_status = transmission.status
         await peppol_service.record_delivery(
             db,
             transmission,
@@ -363,11 +364,14 @@ async def _apply_delivery(
             failure_category=delivery.failure_category,
             failure_message=delivery.failure_message,
         )
+        changed = transmission.status != before_status
         await db.commit()
     return company_id if changed else None
 
 
 async def _is_our_send(sessions: async_sessionmaker[AsyncSession], transmission_id: str) -> bool:
+    if transmission_id.startswith(peppol_service.UNCERTAIN_REMOTE_ID_PREFIXES):
+        return False
     async with sessions() as db:
         found = await retry_first_read_on_disconnect(
             db,
@@ -839,7 +843,7 @@ async def _on(*, payload_version: str, skip_verification: bool) -> int:
         print("ADEMICO_WEBHOOK_SECRET is not set in .env; nothing was changed at Ademico.")
         return 1
     await ademico.set_webhook(
-        url=settings.ademico_webhook_url,
+        url=settings.effective_ademico_webhook_url,
         secret=settings.ademico_webhook_secret.get_secret_value().strip(),
         payload_version=payload_version,
         skip_verification=skip_verification,

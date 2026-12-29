@@ -166,7 +166,7 @@ async def get_mva_kompensasjon(
 ) -> MvaCompensationResponse | Response:
     """Compute eligible input VAT compensation (merverdiavgiftskompensasjon) and XML.
 
-    Aggregates posted input VAT lines (codes 1, 11, 12, 13, 14, 15, 81, 83) for
+    Aggregates posted input VAT lines (codes 1, 11, 13, 14, 15, 81, 83, 86, 88, 91) for
     the requested calendar ``year`` and optional two-month ``period`` (1-6),
     checks the statutory 20 000 NOK annual minimum threshold, and builds a
     Skatteetaten-aligned ``kompensasjon`` XML document. Pass ``format=xml`` to

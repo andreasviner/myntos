@@ -99,12 +99,7 @@ run_backend_pre_deploy_checks() {
 # Install, verify, and build a frontend portal locally BEFORE touching the backend
 # so a broken frontend build never leaves a new backend paired with stale frontends.
 build_and_verify_portal() {
-  local label="$1"
-  local dir="$2"
-  local check_seo="$3"
-  local strict_i18n="$4"
-  local skip_tests="$5"
-  local dry_run="$6"
+  local label="$1" dir="$2" check_seo="$3" strict_i18n="$4" skip_tests="$5" dry_run="$6"
 
   step "Pre-deploy build & verification for $label (before backend deploy)"
   if [ "$dry_run" = 1 ]; then
@@ -146,9 +141,7 @@ build_and_verify_portal() {
 
 # Upload the already-built dist/client output to Cloudflare Workers without double-building.
 publish_portal() {
-  local label="$1"
-  local dir="$2"
-  local dry_run="$3"
+  local label="$1" dir="$2" dry_run="$3"
 
   step "Deploying prebuilt $label to Cloudflare Workers"
   if [ "$dry_run" = 1 ]; then
@@ -180,12 +173,15 @@ check_remote_migration_immutability() {
 
   rc=0
   (
-    tmp_dir="$(mktemp -d)"
+    set -o pipefail
+    # Bash disables `set -e` inside the LHS of `||`, so every step MUST `|| exit 1`
+    # or an ssh/tar failure would fingerprint an empty dir and silently pass.
+    tmp_dir="$(mktemp -d)" || exit 1
     trap 'rm -rf "$tmp_dir"' EXIT
     ssh -- "$DEPLOY_HOST" "tar -C $q_remote_versions --exclude='__pycache__' --exclude='*.pyc' -cf - ." \
-      | tar -C "$tmp_dir" -xf -
+      | tar -C "$tmp_dir" -xf - || exit 1
     "$py_bin" -m myntos.db.verify_schema --fingerprint-migrations "$tmp_dir" \
-      | "$py_bin" -m myntos.db.verify_schema --check-immutable - "$local_versions"
+      | "$py_bin" -m myntos.db.verify_schema --check-immutable - "$local_versions" || exit 1
   ) || rc=$?
   if [ "$rc" != 0 ]; then
     die "Aborted before sync: deployed $label migration(s) changed locally (pass --allow-migration-edit only for an intentional override)."
@@ -338,34 +334,40 @@ mark_release_healthy() {
 
 restore_release_code() {
   local archive="\$_RB_BACKUP/prev-release.tar.gz"
+  local archive_list=""
   if [ ! -f "\$archive" ]; then
     echo "ERROR: No rollback snapshot found at \$archive" >&2
     return 1
   fi
   echo "--> Restoring previous verified backend snapshot from \$archive (preserving .env, secrets/, data/)"
-  if [ -f "\$_RB_BACKUP/prev-release.meta" ]; then
-    sed 's/^/   /' "\$_RB_BACKUP/prev-release.meta"
-  fi
+  [ -f "\$_RB_BACKUP/prev-release.meta" ] && sed 's/^/   /' "\$_RB_BACKUP/prev-release.meta"
   [ -n "\$_RB_MYNTOS" ] && [ "\$_RB_MYNTOS" != "/" ] || { echo "ERROR: Invalid restore dir: '\$_RB_MYNTOS'" >&2; return 1; }
-  rm -rf "\$_RB_MYNTOS/backend/src" "\$_RB_MYNTOS/backend/migrations" "\$_RB_MYNTOS/docs/agents"
+  archive_list="\$(tar -tzf "\$archive")" || { echo "ERROR: Rollback snapshot \$archive is corrupt; refusing to wipe live code" >&2; return 1; }
+  printf '%s\n' "\$archive_list" | grep -q '^myntos/backend/src/' || { echo "ERROR: Snapshot \$archive missing myntos/backend/src/; refusing to wipe live code" >&2; return 1; }
   if [ "\$_RB_HAS_KI" = 1 ]; then
     [ -n "\$_RB_KI" ] && [ "\$_RB_KI" != "/" ] || { echo "ERROR: Invalid KI restore dir: '\$_RB_KI'" >&2; return 1; }
-    rm -rf "\$_RB_KI/src" "\$_RB_KI/migrations"
+    printf '%s\n' "\$archive_list" | grep -q '^myntos-ki/src/' || { echo "ERROR: Snapshot \$archive missing myntos-ki/src/; refusing to wipe live code" >&2; return 1; }
   fi
-  tar -C "\$_RB_BASE" -xzf "\$archive"
+  # Callers invoke restore_* on the LHS of \`||\`, which disables \`set -e\` in Bash;
+  # every step below must return 1 explicitly on failure.
+  rm -rf "\$_RB_MYNTOS/backend/src" "\$_RB_MYNTOS/backend/migrations" "\$_RB_MYNTOS/docs/agents" || return 1
+  if [ "\$_RB_HAS_KI" = 1 ]; then
+    rm -rf "\$_RB_KI/src" "\$_RB_KI/migrations" || return 1
+  fi
+  tar -C "\$_RB_BASE" -xzf "\$archive" || return 1
 
   echo "--> Re-syncing Python dependencies for restored release"
   if [ "\$_RB_HAS_KI" = 1 ]; then
-    (cd "\$_RB_KI" && uv sync --frozen --no-dev)
+    (cd "\$_RB_KI" && uv sync --frozen --no-dev) || return 1
   else
-    (cd "\$_RB_MYNTOS/backend" && uv sync --frozen --no-dev)
+    (cd "\$_RB_MYNTOS/backend" && uv sync --frozen --no-dev) || return 1
   fi
 }
 
 restore_pre_restart_release() {
-  restore_release_code
+  restore_release_code || return 1
   if curl -fsS --max-time 3 "\$_RB_API/api/v1/health" >/dev/null 2>&1; then
-    mark_release_healthy
+    mark_release_healthy || return 1
     echo "   Pre-restart restore complete; untouched running service is still healthy."
   else
     echo "   WARNING: On-disk code restored, but running service health check did not respond; keeping .deploy-in-progress." >&2
@@ -375,10 +377,9 @@ restore_pre_restart_release() {
 }
 
 restore_release_snapshot() {
-  restore_release_code
-
+  restore_release_code || return 1
   echo "--> Restarting \$_RB_SERVICE after rollback"
-  sudo systemctl restart "\$_RB_SERVICE"
+  sudo systemctl restart "\$_RB_SERVICE" || return 1
   local rb_ok=0
   for _ in \$(seq 1 30); do
     if curl -fsS --max-time 2 "\$_RB_API/api/v1/health" >/dev/null 2>&1; then rb_ok=1; break; fi
@@ -389,8 +390,8 @@ restore_release_snapshot() {
     sudo journalctl -u "\$_RB_SERVICE" -n 30 --no-pager >&2 || true
     return 1
   fi
-  mark_release_healthy
-  echo "   Rollback health OK: \$(curl -fsS "\$_RB_API/api/v1/health")"
+  mark_release_healthy || return 1
+  echo "   Rollback health OK: \$(curl -fsS --max-time 5 "\$_RB_API/api/v1/health" || echo "(transient read failure)")"
   echo "   Note: any forward Alembic DB migrations already applied remain in place (migrations are forward-only)."
   return 0
 }

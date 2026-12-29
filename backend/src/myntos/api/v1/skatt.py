@@ -52,20 +52,32 @@ from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import CursorResult, select, update
 
-from myntos.api.deps import CurrentUser, DbSession, OptionalUser, bind_flow, started_here
+from myntos.api.deps import (
+    CurrentSession,
+    CurrentUser,
+    DbSession,
+    OptionalSession,
+    OptionalUser,
+    bind_flow,
+    started_here,
+)
 from myntos.api.deps_cookies import clear_flow
+from myntos.api.v1.account_profile import lock_live_user_and_session
 from myntos.api.v1.skatt_helpers import (
-    _MOBILE_LAUNCHED,
     DEFAULT_RETURN_PATH,
     _active_attempt,
     _active_attempts,
     _attempt_scopes,
+    _build_authorization_url,
     _configured_scope_set,
     _failed,
     _frontend_url,
+    _mobile_initiator_is_live,
+    _parse_mobile_launched_session_id,
     _pick_attempt,
     _reportable,
     _safe_redirect_path,
+    _sanitize_callback_desc,
     _unavailable,
     mask_pid,
     open_attempt_pid,
@@ -77,7 +89,9 @@ from myntos.api.v1.skatt_schemas import (
     GovernmentLoginStatus,
 )
 from myntos.auth.idporten.client import (
+    DEFAULT_ACR_VALUES,
     IDPORTEN_PURPOSES,
+    IdPortenAssuranceLevelError,
     IdPortenError,
     IdPortenPurpose,
     IdPortenScopeNotConfiguredError,
@@ -93,13 +107,16 @@ from myntos.auth.idporten.vault import (
     seal,
 )
 from myntos.auth.idporten.vault import is_configured as vault_is_configured
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.auth.tokens import generate_token
 from myntos.core import brand as core_brand
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn.errors import ClientDelegationsScopeMissingError
 from myntos.domain.identity import service
-from myntos.domain.identity.models import GovernmentLoginAttempt, User
+from myntos.domain.identity.errors import AccountDisabledError
+from myntos.domain.identity.models import GovernmentLoginAttempt, User, UserSession
 from myntos.domain.ledger import service as ledger_service
 from myntos.integrations.altinn.authorized_parties import (
     AuthorizedParty,
@@ -292,6 +309,7 @@ async def authorized_parties_for(db: DbSession, user: User) -> list[AuthorizedPa
         missing="logg inn med ID-porten for å hente selskapene fra Altinn",
         purpose="bekreft",
     )
+    await release_db_before_io(db)
     try:
         altinn_token = await exchange_id_porten_token(government_token)
         return await fetch_authorized_parties(altinn_token.value)
@@ -356,6 +374,7 @@ async def delegated_clients_for(db: DbSession, user: User) -> list[DelegatedClie
             "Denne Myntos-installasjonen mangler Altinn-tilgangen "
             f"{CLIENT_DELEGATIONS_SCOPE} på ID-porten-klienten."
         )
+    await release_db_before_io(db)
     try:
         altinn_token = await exchange_id_porten_token(government_token)
         return await fetch_my_clients(altinn_token.value)
@@ -411,6 +430,7 @@ async def list_altinn_clients(user: CurrentUser, db: DbSession) -> list[Delegate
 @router.get("/idporten/start")
 async def idporten_start(
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     redirect_to: str | None = None,
     purpose: IdPortenPurpose | None = None,
@@ -437,19 +457,8 @@ async def idporten_start(
         return _failed("innlogging_ikke_mulig", redirect_to=safe_redirect)
 
     pkce = new_pkce_pair()
-    now = utc_now()
-    attempt = GovernmentLoginAttempt(
-        user_id=user.id,
-        state=generate_token(),
-        nonce=generate_token(),
-        code_verifier=pkce.verifier,
-        redirect_to=safe_redirect,
-        requested_scope=scope_str,
-        created_at=now,
-        expires_at=now + ATTEMPT_LIFETIME,
-    )
-    db.add(attempt)
-    await db.commit()
+    state = generate_token()
+    nonce = generate_token()
 
     from myntos.core.i18n import normalize_language, parse_language_tag, pick_language
 
@@ -463,36 +472,42 @@ async def idporten_start(
         ui_locales = pick_language(normalize_language(user.preferred_language))
     else:
         ui_locales = pick_language()
+
+    user_id = user.id
+    session_id = session.id
+    await release_db_before_io(db)
     client = get_client()
-    if purpose is not None:
-        if ui_locales != "nb":
-            url = await client.authorization_url(
-                state=attempt.state,
-                nonce=attempt.nonce,
-                code_challenge=pkce.challenge,
-                ui_locales=ui_locales,
-                scope=scope_str,
-            )
-        else:
-            url = await client.authorization_url(
-                state=attempt.state,
-                nonce=attempt.nonce,
-                code_challenge=pkce.challenge,
-                scope=scope_str,
-            )
-    elif ui_locales != "nb":
-        url = await client.authorization_url(
-            state=attempt.state,
-            nonce=attempt.nonce,
+    try:
+        url = await _build_authorization_url(
+            client,
+            state=state,
+            nonce=nonce,
             code_challenge=pkce.challenge,
             ui_locales=ui_locales,
+            scope=scope_str if purpose is not None else None,
         )
-    else:
-        url = await client.authorization_url(
-            state=attempt.state,
-            nonce=attempt.nonce,
-            code_challenge=pkce.challenge,
-        )
+    except IdPortenError:
+        logger.exception("could not start ID-porten login (purpose=%s)", purpose)
+        return _failed("innlogging_ikke_mulig", redirect_to=safe_redirect)
+
+    # Re-lock app_user FOR UPDATE and verify the caller's session is still live
+    # after discovery HTTP I/O so an erased/deactivated account or revoked
+    # session never receives a new GovernmentLoginAttempt or browser flow cookie.
+    await lock_live_user_and_session(db, user_id=user_id, session_id=session_id)
+    now = utc_now()
+    attempt = GovernmentLoginAttempt(
+        user_id=user_id,
+        state=state,
+        nonce=nonce,
+        code_verifier=pkce.verifier,
+        redirect_to=safe_redirect,
+        requested_scope=scope_str,
+        created_at=now,
+        expires_at=now + ATTEMPT_LIFETIME,
+    )
+    db.add(attempt)
+    await db.commit()
+
     # 303: follow with GET however this was reached.
     response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
     bind_flow(response, attempt.state, ATTEMPT_LIFETIME)
@@ -507,6 +522,7 @@ async def idporten_callback(
     request: Request,
     db: DbSession,
     signed_in: OptionalUser,
+    signed_in_session: OptionalSession,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
@@ -543,9 +559,7 @@ async def idporten_callback(
 
     if error is not None:
         safe_error = "".join(ch for ch in error[:64] if ch.isalnum() or ch in ("_", "-", "."))
-        safe_desc = (
-            " ".join(error_description.splitlines())[:200] if error_description is not None else ""
-        )
+        safe_desc = _sanitize_callback_desc(error_description)
         verified_flow = (
             attempt is not None
             and state is not None
@@ -569,7 +583,7 @@ async def idporten_callback(
             verified_flow = (cast(CursorResult[Any], claimed_err).rowcount or 0) == 1
             if verified_flow:
                 attempt.consumed_at = now
-                await db.flush()
+                await db.commit()
         # ``error_description`` is written by ID-porten for us, not for the
         # person: it names scopes and client ids. Only elevate to ERROR when
         # the callback matches a live, single-use browser-bound flow so probes
@@ -579,32 +593,32 @@ async def idporten_callback(
                 "Ignored unverified ID-porten callback error: error=%s",
                 safe_error or "<invalid>",
             )
-            return _failed("innlogging_avbrutt", redirect_to=came_from)
-        if error in _USER_CANCELLED:
+            return _finish(_failed("innlogging_avbrutt", redirect_to=came_from))
+        if not safe_error or error in _USER_CANCELLED:
             logger.warning(
                 "ID-porten login cancelled by user: error=%s description=%s",
-                safe_error,
+                safe_error or "<empty>",
                 safe_desc,
             )
             return _finish(_failed("innlogging_avbrutt", redirect_to=came_from))
         logger.error(
             "ID-porten refused the authorization request: error=%s description=%s",
-            safe_error or "<invalid>",
+            safe_error,
             safe_desc,
         )
         return _finish(_failed("innlogging_ikke_mulig", redirect_to=came_from))
 
-    if code is None or state is None:
+    if not code or not code.strip() or not state or not state.strip():
         logger.warning(
             "ID-porten callback carried neither an error nor a usable "
             "code/state pair (code=%s, state=%s)",
-            code is not None,
-            state is not None,
+            bool(code and code.strip()),
+            bool(state and state.strip()),
         )
-        return _failed("innlogging_avbrutt", redirect_to=came_from)
+        return _finish(_failed("innlogging_avbrutt", redirect_to=came_from))
 
     if attempt is None or attempt.consumed_at is not None or as_utc(attempt.expires_at) <= now:
-        return _failed("innlogging_utlopt", redirect_to=came_from)
+        return _finish(_failed("innlogging_utlopt", redirect_to=came_from))
 
     # Atomically claim the attempt before the exchange so concurrent callbacks
     # with the same state cannot both pass the single-use check.
@@ -619,9 +633,11 @@ async def idporten_callback(
         .execution_options(synchronize_session=False)
     )
     if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
-        return _failed("innlogging_utlopt", redirect_to=came_from)
+        return _finish(_failed("innlogging_utlopt", redirect_to=came_from))
     attempt.consumed_at = now
-    await db.flush()
+    # Commit single-use consumption immediately so the DB connection/lock is
+    # released before ID-porten HTTP exchange and survives cancellation.
+    await db.commit()
 
     # Before the exchange, so a login finished in the wrong browser is never
     # turned into a token at all. The attempt stays spent: its link has been
@@ -629,48 +645,113 @@ async def idporten_callback(
     # checks, because each covers what the other cannot: the cookie that the
     # browser is the one that started (deps.bind_flow), the session that the
     # browser is still signed in as the account the token will be stored on.
-    is_mobile = attempt.redirect_to == _MOBILE_LAUNCHED
+    is_mobile, mobile_session_id = _parse_mobile_launched_session_id(attempt.redirect_to)
+    web_session_id: int | None = None
     if not started_here(request, state):
         logger.warning("ID-porten login finished in a browser that did not start it")
-        return _failed("innlogging_annen_nettleser", redirect_to=attempt.redirect_to)
-    if not is_mobile and (signed_in is None or signed_in.id != attempt.user_id):
+        return _failed("innlogging_annen_nettleser", redirect_to=came_from)
+    if is_mobile:
+        # Mobile callbacks run in an auth sheet without a web session cookie;
+        # confirm the initiating account and mobile session remain live before
+        # redeeming the code or updating user_government_identity.
+        if not await _mobile_initiator_is_live(
+            db, user_id=attempt.user_id, session_id=mobile_session_id
+        ):
+            logger.warning(
+                "Mobile ID-porten login aborted: initiating account or session is inactive"
+            )
+            return _finish(_failed("innlogging_annen_konto", redirect_to=came_from))
+    elif signed_in is None or signed_in_session is None or signed_in.id != attempt.user_id:
         logger.warning("ID-porten login finished in a browser not signed in as its starter")
-        return _finish(_failed("innlogging_annen_konto", redirect_to=attempt.redirect_to))
+        return _finish(_failed("innlogging_annen_konto", redirect_to=came_from))
+    else:
+        web_session_id = signed_in_session.id
 
     try:
         login = await get_client().exchange_code(
             code=code, code_verifier=attempt.code_verifier, nonce=attempt.nonce
         )
+    except IdPortenAssuranceLevelError as failure:
+        # User authenticated with a lower assurance level (e.g. MinID instead
+        # of BankID). Log at WARNING so /drift/ is not spammed and redirect
+        # with ``for_lav_sikkerhet`` so the frontend shows the BankID guidance.
+        logger.warning("ID-porten login rejected due to assurance level: %s", failure)
+        return _finish(_failed("for_lav_sikkerhet", redirect_to=came_from))
     except IdPortenError as failure:
         # The exception carries the token endpoint's own complaint, which is
         # usually about the client assertion (a wrong kid, an unregistered key)
         # and is the only place that says so.
         logger.error("ID-porten refused the code exchange: %s", failure, exc_info=failure)
-        return _finish(_failed("innlogging_feilet", redirect_to=attempt.redirect_to))
+        return _finish(_failed("innlogging_feilet", redirect_to=came_from))
 
     # The assurance level actually reached, not the one requested. Skatteetaten
     # requires high for a submission, and a token that did not reach it must not
     # be stored as though it had - the check belongs here, once, rather than at
-    # every call site that later trusts the row.
-    required = get_settings().idporten_acr_values.strip()
-    if required and login.acr != required:
+    # every call site that later trusts the row. A blank IDPORTEN_ACR_VALUES
+    # falls back to DEFAULT_ACR_VALUES rather than disabling the floor.
+    required = get_settings().idporten_acr_values.strip() or DEFAULT_ACR_VALUES
+    if login.acr != required:
         logger.warning(
             "ID-porten login reached acr=%s but %s is required; storing nothing",
             login.acr,
             required,
         )
-        return _finish(_failed("for_lav_sikkerhet", redirect_to=attempt.redirect_to))
+        return _finish(_failed("for_lav_sikkerhet", redirect_to=came_from))
 
+    # Seal tokens into local variables before acquiring DB locks so a vault
+    # misconfiguration fails cleanly without dirtying ORM state or holding locks.
     try:
-        attempt.sealed_token = seal(login.access_token)
-        attempt.sealed_pid = seal(login.pid) if login.pid else None
+        sealed_token = seal(login.access_token)
+        sealed_pid = seal(login.pid) if login.pid else None
     except IdPortenError as failure:
         logger.error("ID-porten vault failed to seal token: %s", failure, exc_info=failure)
-        return _finish(_failed("innlogging_feilet", redirect_to=attempt.redirect_to))
-    attempt.token_expires_at = login.expires_at
-    attempt.pid = None
-    attempt.acr = login.acr
-    attempt.granted_scope = login.scope or attempt.requested_scope
+        return _finish(_failed("innlogging_feilet", redirect_to=came_from))
+
+    # Lock app_user FOR UPDATE first (canonical User -> GovernmentLoginAttempt
+    # -> UserGovernmentIdentity lock order, matching erasure and
+    # link_government_identity) so an account deactivated or erased mid-exchange
+    # (or a web session revoked mid-exchange) never receives a stored government
+    # token or identity link and cannot deadlock against concurrent erasure.
+    fresh_owner = await db.scalar(
+        select(User)
+        .where(User.id == attempt.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    fresh_attempt = await db.scalar(
+        select(GovernmentLoginAttempt)
+        .where(GovernmentLoginAttempt.id == attempt.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        fresh_owner is None
+        or not fresh_owner.is_active
+        or fresh_owner.deleted_at is not None
+        or fresh_attempt is None
+    ):
+        await db.rollback()
+        logger.warning("ID-porten login aborted after exchange: initiating account is inactive")
+        return _finish(_failed("innlogging_annen_konto", redirect_to=came_from))
+
+    active_session_id = mobile_session_id if is_mobile else web_session_id
+    if active_session_id is not None:
+        live_session = await db.scalar(
+            select(UserSession)
+            .where(UserSession.id == active_session_id, UserSession.user_id == fresh_owner.id)
+            .execution_options(populate_existing=True)
+        )
+        if live_session is None or not session_is_live(live_session, now=utc_now()):
+            await db.rollback()
+            logger.warning("ID-porten login aborted after exchange: initiating session was revoked")
+            return _finish(_failed("innlogging_annen_konto", redirect_to=came_from))
+
+    fresh_attempt.sealed_token = sealed_token
+    fresh_attempt.sealed_pid = sealed_pid
+    fresh_attempt.token_expires_at = login.expires_at
+    fresh_attempt.pid = None
+    fresh_attempt.acr = login.acr
+    fresh_attempt.granted_scope = login.scope or fresh_attempt.requested_scope
     # And remember *who this account belongs to*, beyond the hour this token
     # lives. The attempt is an authorization and expires like one; the link is a
     # fact about the account, and it is what lets the member list say a
@@ -678,13 +759,18 @@ async def idporten_callback(
     # Enhetsregisteret say which of those people can open the books. Written
     # only after the assurance check above: a login that fell short is not
     # evidence of anything.
-    await service.link_government_identity(
-        db,
-        user_id=attempt.user_id,
-        pid=login.pid,
-        full_name=login.name,
-        acr=login.acr,
-    )
+    try:
+        await service.link_government_identity(
+            db,
+            user_id=fresh_attempt.user_id,
+            pid=login.pid,
+            full_name=login.name,
+            acr=login.acr,
+        )
+    except AccountDisabledError:
+        await db.rollback()
+        logger.warning("ID-porten login aborted after exchange: initiating account is inactive")
+        return _finish(_failed("innlogging_annen_konto", redirect_to=came_from))
     await db.commit()
 
     if is_mobile:
@@ -697,7 +783,7 @@ async def idporten_callback(
 
     return _finish(
         RedirectResponse(
-            _frontend_url(attempt.redirect_to or DEFAULT_RETURN_PATH),
+            _frontend_url(fresh_attempt.redirect_to or DEFAULT_RETURN_PATH),
             status_code=status.HTTP_303_SEE_OTHER,
         )
     )

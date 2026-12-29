@@ -28,8 +28,11 @@ describe('appView chromeless legal mode', () => {
     expect(isAppLegalView('/registrer/', '?app=1')).toBe(false);
   });
 
-  it('keeps anchors, mailto, and third-party references; preserves app=1 on legal pages; delinks commercial/app pages', () => {
+  it('keeps anchors, mailto, and third-party references; preserves app=1, theme, and lang on legal pages; delinks commercial/app pages', () => {
     expect(normalizeAppViewPath('/vilkar')).toBe('/vilkar/');
+    expect(normalizeAppViewPath('/personvern///')).toBe('/personvern/');
+    expect(normalizeAppViewPath('///')).toBe('/');
+    expect(isAppLegalView('/personvern///', '?app=1')).toBe(true);
 
     expect(classifyAppViewLink('#pris')).toEqual({ kind: 'keep' });
     expect(classifyAppViewLink('mailto:kontakt@myntos.no')).toEqual({ kind: 'keep' });
@@ -39,10 +42,12 @@ describe('appView chromeless legal mode', () => {
     ).toEqual({ kind: 'keep' });
 
     expect(
-      classifyAppViewLink('/databehandleravtale/#sikkerhet', { currentSearch: '?app=1&theme=dark' }),
+      classifyAppViewLink('/databehandleravtale/#sikkerhet', {
+        currentSearch: '?app=1&theme=dark&lang=en',
+      }),
     ).toEqual({
       kind: 'legal',
-      href: '/databehandleravtale/?app=1&theme=dark#sikkerhet',
+      href: '/databehandleravtale/?app=1&theme=dark&lang=en#sikkerhet',
     });
     expect(classifyAppViewLink('/ansvar/')).toEqual({
       kind: 'legal',

@@ -19,6 +19,8 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import feriepenger, pii
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
+from myntos.domain.lonn._guards import is_valid_pg_int32, reject_nul_required, reject_nul_text
 from myntos.domain.lonn.errors import (
     DuplicateEmployeeError,
     EmployeeNotFoundError,
@@ -57,6 +59,8 @@ async def list_employees(
 
 
 async def get_employee(db: AsyncSession, company: Company, employee_id: int) -> Employee:
+    if not is_valid_pg_int32(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
     emp = await db.scalar(
         select(Employee)
         .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
@@ -73,6 +77,8 @@ async def resolve_employee_id(
     """Verify an optional ``employee_id`` belongs to ``company`` (404 across companies)."""
     if employee_id is None:
         return None
+    if not is_valid_pg_int32(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte i dette selskapet")
     found = await db.scalar(
         select(Employee.id).where(Employee.id == employee_id, Employee.company_id == company.id)
     )
@@ -102,6 +108,9 @@ async def create_employee(
 ) -> Employee:
     """Validate, encrypt ``fnr``, and create an employee on ``company``."""
     require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
+    reject_nul_required(full_name)
+    for opt_text in (employee_number, email, address_line, postal_code, city):
+        reject_nul_text(opt_text)
     name = full_name.strip()
     if not name:
         raise InvalidPayrollDataError("den ansatte må ha et navn")
@@ -156,9 +165,10 @@ async def create_employee(
         employments=[],
         tax_cards=[],
     )
-    db.add(employee)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(employee)
+            await db.flush()
     except IntegrityError as err:
         raise DuplicateEmployeeError(
             "det finnes allerede en ansatt med dette fødselsnummeret i selskapet"
@@ -193,6 +203,8 @@ async def update_employee(
     clear_fields: Collection[str] = (),
 ) -> Employee:
     emp = await get_employee(db, company, employee_id)
+    for opt_text in (full_name, employee_number, email, address_line, postal_code, city):
+        reject_nul_text(opt_text)
     clear_set = frozenset(clear_fields)
     if full_name is not None:
         cleaned = full_name.strip()
@@ -266,15 +278,35 @@ async def create_employment(
     is_primary: bool = True,
 ) -> Employment:
     emp = await get_employee(db, company, employee_id)
+    for opt_text in (end_reason, remuneration_type, working_time_scheme):
+        reject_nul_text(opt_text)
     if employment_type not in _VALID_EMPLOYMENT_TYPES:
         raise InvalidPayrollDataError(f"ugyldig arbeidsforholdstype «{employment_type}»")
     if salary_type not in _VALID_SALARY_TYPES:
         raise InvalidPayrollDataError(f"ugyldig lønnstype «{salary_type}»")
+    monthly_salary = check_payroll_decimal(
+        monthly_salary,
+        error_message="oppgi en gyldig fast månedslønn (skriv 0 ved ren timelønn)",
+        max_abs=MAX_PAYROLL_AMOUNT,
+    )
     if monthly_salary < ZERO:
         raise InvalidPayrollDataError("månedslønn kan ikke være negativ")
+    fte_percent = check_payroll_decimal(
+        fte_percent,
+        error_message="stillingsprosent må være mellom 0 og 100",
+        max_abs=Decimal("100"),
+    )
     if fte_percent < ZERO or fte_percent > Decimal("100"):
         raise InvalidPayrollDataError("stillingsprosent må være mellom 0 og 100")
+    hours_per_week = check_payroll_decimal(
+        hours_per_week,
+        error_message="oppgi et gyldig antall timer per uke for 100 % stilling",
+        max_abs=Decimal("168"),
+    )
     if hours_per_week <= ZERO or hours_per_week > Decimal("168"):
+        raise InvalidPayrollDataError("antall timer per uke for 100 % stilling må være over 0")
+    clean_hours = hours_per_week.quantize(Decimal("0.01"))
+    if clean_hours <= ZERO or clean_hours > Decimal("168"):
         raise InvalidPayrollDataError("antall timer per uke for 100 % stilling må være over 0")
     if end_date is not None and end_date < start_date:
         raise InvalidPayrollDataError("sluttdato kan ikke være før startdato")
@@ -306,7 +338,7 @@ async def create_employment(
         end_reason=(end_reason or "").strip()[:64] or None,
         occupation_code=clean_occ,
         fte_percent=fte_percent.quantize(Decimal("0.01")),
-        hours_per_week=hours_per_week.quantize(Decimal("0.01")),
+        hours_per_week=clean_hours,
         salary_type=salary_type,
         monthly_salary=quantize_money(monthly_salary),
         remuneration_type=resolved_remun,
@@ -315,9 +347,10 @@ async def create_employment(
         created_at=now,
         updated_at=now,
     )
-    db.add(employment)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(employment)
+            await db.flush()
     except IntegrityError as err:
         raise PayrollRunConflictError(
             f"arbeidsforhold-ID «{af_id}» er allerede i bruk i dette selskapet"
@@ -326,6 +359,8 @@ async def create_employment(
 
 
 async def get_employment(db: AsyncSession, company: Company, employment_id: int) -> Employment:
+    if not is_valid_pg_int32(employment_id):
+        raise EmploymentNotFoundError("finner ikke arbeidsforholdet")
     row = await db.scalar(
         select(Employment).where(
             Employment.id == employment_id, Employment.company_id == company.id
@@ -355,6 +390,8 @@ async def update_employment(
     is_primary: bool | None = None,
 ) -> Employment:
     emp = await get_employment(db, company, employment_id)
+    for opt_text in (remuneration_type, end_reason):
+        reject_nul_text(opt_text)
     effective_start = start_date if start_date is not None else emp.start_date
     effective_end = None if clear_end_date else (end_date if end_date is not None else emp.end_date)
     if effective_end is not None and effective_end < effective_start:
@@ -362,17 +399,35 @@ async def update_employment(
     if start_date is not None:
         emp.start_date = start_date
     if monthly_salary is not None:
+        monthly_salary = check_payroll_decimal(
+            monthly_salary,
+            error_message="oppgi en gyldig fast månedslønn (skriv 0 ved ren timelønn)",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
         if monthly_salary < ZERO:
             raise InvalidPayrollDataError("månedslønn kan ikke være negativ")
         emp.monthly_salary = quantize_money(monthly_salary)
     if fte_percent is not None:
+        fte_percent = check_payroll_decimal(
+            fte_percent,
+            error_message="stillingsprosent må være mellom 0 og 100",
+            max_abs=Decimal("100"),
+        )
         if fte_percent < ZERO or fte_percent > Decimal("100"):
             raise InvalidPayrollDataError("stillingsprosent må være mellom 0 og 100")
         emp.fte_percent = fte_percent.quantize(Decimal("0.01"))
     if hours_per_week is not None:
+        hours_per_week = check_payroll_decimal(
+            hours_per_week,
+            error_message="oppgi et gyldig antall timer per uke for 100 % stilling",
+            max_abs=Decimal("168"),
+        )
         if hours_per_week <= ZERO or hours_per_week > Decimal("168"):
             raise InvalidPayrollDataError("antall timer per uke for 100 % stilling må være over 0")
-        emp.hours_per_week = hours_per_week.quantize(Decimal("0.01"))
+        clean_hours = hours_per_week.quantize(Decimal("0.01"))
+        if clean_hours <= ZERO or clean_hours > Decimal("168"):
+            raise InvalidPayrollDataError("antall timer per uke for 100 % stilling må være over 0")
+        emp.hours_per_week = clean_hours
     if update_occupation_code or occupation_code is not None:
         emp.occupation_code = _validate_occupation_code(occupation_code)
     if salary_type is not None:
@@ -417,24 +472,56 @@ async def link_employee_user(
     user_id: int | None,
 ) -> Employee:
     """Link (or unlink) a company member user to an employee for Ansattportal (/min-lonn/)."""
-    emp = await get_employee(db, company, employee_id)
+    # Check company-scoped existence first so sibling/unknown employee_ids always 404
+    # before validating user membership.
+    if not is_valid_pg_int32(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
+    exists = await db.scalar(
+        select(Employee.id).where(Employee.id == employee_id, Employee.company_id == company.id)
+    )
+    if exists is None:
+        raise EmployeeNotFoundError("finner ikke den ansatte")
+
+    # Canonical lock order: CompanyMembership (serializing concurrent links for the
+    # same user_id in this company) -> Employee FOR UPDATE.
     if user_id is not None:
+        if not is_valid_pg_int32(user_id):
+            raise InvalidPayrollDataError(
+                "brukeren må være medlem av selskapet før den kan kobles til en ansatt"
+            )
         membership = await db.scalar(
-            select(CompanyMembership).where(
+            select(CompanyMembership)
+            .where(
                 CompanyMembership.company_id == company.id,
                 CompanyMembership.user_id == user_id,
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if membership is None:
             raise InvalidPayrollDataError(
                 "brukeren må være medlem av selskapet før den kan kobles til en ansatt"
             )
+
+    emp = await db.scalar(
+        select(Employee)
+        .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
+        .where(Employee.id == employee_id, Employee.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if emp is None:
+        raise EmployeeNotFoundError("finner ikke den ansatte")
+
+    if user_id is not None:
         other = await db.scalar(
-            select(Employee.id).where(
+            select(Employee.id)
+            .where(
                 Employee.company_id == company.id,
                 Employee.user_id == user_id,
                 Employee.id != emp.id,
             )
+            .execution_options(populate_existing=True)
         )
         if other is not None:
             raise PayrollRunConflictError(

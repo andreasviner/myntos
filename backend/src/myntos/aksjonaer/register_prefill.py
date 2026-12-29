@@ -31,6 +31,8 @@ from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
 
+from myntos.aksjonaer._bounds import MAX_DB_BIGINT, MAX_DB_PER_SHARE
+
 TWO_DEC = Decimal("0.01")
 SIX_DEC = Decimal("0.000001")
 ZERO = Decimal("0.00")
@@ -101,9 +103,12 @@ def _parse_money(raw: Any) -> Decimal | None:
             return None
     else:
         return None
-    if not val.is_finite() or val <= ZERO:
+    if not val.is_finite() or val <= ZERO or val.adjusted() >= 18:
         return None
-    return val.quantize(TWO_DEC, rounding=ROUND_HALF_UP)
+    try:
+        return val.quantize(TWO_DEC, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        return None
 
 
 def _clean_par_value(value: Decimal) -> Decimal:
@@ -193,14 +198,24 @@ def build_register_prefill(
         elif share_capital is not None:
             currency = "NOK"
         raw_shares = capital.get("shares")
-        if isinstance(raw_shares, int) and not isinstance(raw_shares, bool) and raw_shares > 0:
+        if (
+            isinstance(raw_shares, int)
+            and not isinstance(raw_shares, bool)
+            and 0 < raw_shares <= MAX_DB_BIGINT
+        ):
             shares = raw_shares
 
     if share_capital is not None and shares is not None and shares > 0:
-        par_q6 = (share_capital / Decimal(shares)).quantize(SIX_DEC, rounding=ROUND_HALF_UP)
-        reconstructed = (par_q6 * Decimal(shares)).quantize(TWO_DEC, rounding=ROUND_HALF_UP)
-        par_value_exact = reconstructed == share_capital
-        par_value = _clean_par_value(par_q6)
+        try:
+            par_q6 = (share_capital / Decimal(shares)).quantize(SIX_DEC, rounding=ROUND_HALF_UP)
+            reconstructed = (par_q6 * Decimal(shares)).quantize(TWO_DEC, rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            par_value = None
+            par_value_exact = False
+        else:
+            if par_q6 <= MAX_DB_PER_SHARE:
+                par_value_exact = reconstructed == share_capital
+                par_value = _clean_par_value(par_q6)
 
     newly_founded = established_on is not None and established_on.year == year
     candidates = _extract_role_candidates(roles)

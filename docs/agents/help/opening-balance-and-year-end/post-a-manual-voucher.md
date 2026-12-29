@@ -19,27 +19,26 @@ of why it is posted.
 
 - «Hvordan fører jeg et manuelt bilag i Myntos?»
 - «Hvor lager jeg et memorialbilag / en postering?»
-- «Regnskapsføreren ba meg flytte et beløp fra én konto til en annen»
+- «Regnskapsføreren ba meg flytte et beløp fra en konto til en annen»
 - "How do I make a journal entry in Myntos?"
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees the list but
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees the list but
   no form.
 - The year the voucher is dated in must be open. A closed year is reopened on
-  «Årsavslutning» by an «Administrator» or «Eier»:
+  «Årsavslutning» by a «Regnskapsfører», «Administrator» or «Eier»:
   [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md).
 - The accounts used must be in the kontoplan:
   [Add an account](https://myntos.no/llms/help/chart-of-accounts/add-an-account.md).
 - A payment that went through the bank is not a manual voucher: it is
-  registered under «Kontantstrøm».
+  registered under «Bokfør» (`/kontantstrom/`).
 
 ## Steps
 
-1. Open `https://myntos.no/manuelt-bilag/` (from «Oversikt», the link
-   «Manuelt bilag» in the note under «Største poster i år»; or from the line
-   above the figures on «Årsavslutning»). The arrows ‹ › at the top choose the
-   year.
+1. Open «Mer» in the top menu → «Manuelt bilag»
+   (`https://myntos.no/manuelt-bilag/`; also linked in the line above the
+   figures on «Årsavslutning»). The arrows ‹ › at the top choose the year.
 2. In the card «Nytt manuelt bilag», fill in «Dato», «Bilagstekst» (a short
    text such as «Omklassifisering driftskreditt») and «Begrunnelse»: why it is
    posted, at least ten characters. The reason is kept with the voucher and
@@ -63,7 +62,7 @@ of why it is posted.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No form, and «Du kan se de manuelle bilagene, men rollen din kan ikke føre dem.» | Their role is «Leser» | Someone with «Medlem» or more posts it |
-| «Regnskapsåret … er avsluttet og tar ikke imot nye bilag. Det gjenåpnes under Årsavslutning.» | The year is closed | Post in the open year, or have an «Administrator» or «Eier» reopen it |
+| «Regnskapsåret … er avsluttet og tar ikke imot nye bilag. Det gjenåpnes under Årsavslutning.» | The year is closed | Post in the open year, or have a «Regnskapsfører», «Administrator» or «Eier» reopen it |
 | «Før bilaget» cannot be pressed | Red messages in the review | Read each one; the usual ones are that debit and credit differ, the reason is missing or too short, or an account is not in the kontoplan |
 | A red message about 2700 or 2710 | VAT is never typed as its own line | Choose the «Mva-kode» on the line the VAT belongs to, with the amount including VAT |
 | A red message about 8300, 8800, 8960 or 8990 | Those are posted by closing the year | Leave them out; see [Close a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/close-a-financial-year.md) |

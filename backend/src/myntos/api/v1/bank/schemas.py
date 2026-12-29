@@ -102,6 +102,8 @@ class CsvPreviewLineResponse(BaseModel):
     direction: CashFlowDirection
     amount: Decimal
     currency: str
+    original_currency: str | None = None
+    original_amount: Decimal | None = None
     counterparty_name: str | None
     remittance: str | None
     kid: str | None

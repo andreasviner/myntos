@@ -1,6 +1,6 @@
 ---
 title: Search and filter the voucher archive (Bilag)
-description: How a person filters every posted voucher across all journals by year, journal type, account number, date range, or description text on the Bilag page in Myntos. Use when someone asks how to find a specific bilag, filter by bilagsserie, or search posted vouchers.
+description: How a person filters every posted voucher across all journals by year, month, journal type, account number, or description text on the Bilag page in Myntos. Use when someone asks how to find a specific bilag, filter by bilagsserie, or search posted vouchers.
 pages: /bilag/
 skill: myntos-bilag
 ---
@@ -18,12 +18,12 @@ skill: myntos-bilag
 
 ## Before they start
 
-- Every role in the company («Leser», «Revisor», «Medlem», «Administrator», and «Eier») can view and search «Bilag».
+- Any role with access to the books («Leser», «Revisor», «Medlem», «Regnskapsfører», «Administrator», and «Eier») can view and search «Bilag».
 
 ## Steps
 
 1. Open «Mer» in the top bar → «Bilag» (`https://myntos.no/bilag/`).
-2. Choose the financial year and optionally narrow by journal (bilagsserie), date range, NS 4102 account number, free-text search, «Bare bilag med dokument», or «Skjul reverserte» (to focus on active vouchers only).
+2. Choose «År» and optionally narrow by «Måned», journal («Ført fra»), NS 4102 account number («Konto»), free-text search («Søk»), «Bare bilag med dokument», or «Skjul reverserte» (to focus on active vouchers only).
 3. Click «Vis» to load the matching vouchers (or click «Inn og ut av banken (1920)» to jump straight to bank movements).
 4. Click a voucher row to expand its debit/credit lines, VAT codes, author, attached PDFs or receipt thumbnails, and a direct link to the journal page where the voucher can be edited or reversed (such as «Rediger betaling →», «Åpne under Manuelt bilag →», or «Åpne under Leverandørfakturaer →»).
 5. Click «Vis flere» at the bottom to load older matching vouchers, or click «Nullstill» to clear all filters.

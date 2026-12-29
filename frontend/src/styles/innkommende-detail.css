@@ -820,6 +820,36 @@
   outline-offset: 2px;
   border-radius: 3px;
 }
+.innkommende-page .mail-ki-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.innkommende-page .mail-ki-question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.56rem 0.7rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+}
+.innkommende-page .mail-ki-question-text {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 620;
+  line-height: 1.4;
+  color: var(--fg-strong);
+}
+.innkommende-page .mail-ki-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.innkommende-page .mail-ki-option-btn {
+  text-align: left;
+  white-space: normal;
+}
 .innkommende-page .form-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

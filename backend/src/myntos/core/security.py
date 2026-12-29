@@ -6,6 +6,7 @@ financial data, so responses are additionally marked non-cacheable.
 And a ceiling on request bodies, applied before anything reads one.
 """
 
+import ipaddress
 import json
 import logging
 import re
@@ -25,6 +26,28 @@ _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 #: Room on top of a per-path upload limit for the multipart framing: the
 #: boundaries and each part's headers, and the form's few small fields.
 _MULTIPART_ROOM = 1024 * 1024
+
+# 20 decimal digits exceeds signed 64-bit max (~9.2e18) and stops Python 3.11+
+# ``int()`` from raising ``ValueError`` past ``int_max_str_digits`` (4,300) on
+# oversized or zero-padded Content-Length headers.
+_MAX_CONTENT_LENGTH_DIGITS = 20
+
+
+def _exceeds_declared_content_length(declared_values: Sequence[str], max_bytes: int) -> bool:
+    """Return True when ``Content-Length`` headers are invalid, conflicting, or > ``max_bytes``."""
+    if not declared_values:
+        return False
+    cleaned = [v.strip() for v in declared_values]
+    value = cleaned[0]
+    return (
+        len(set(cleaned)) != 1
+        or not value
+        or len(value) > _MAX_CONTENT_LENGTH_DIGITS
+        or not value.isascii()
+        or not value.isdigit()
+        or int(value) > max_bytes
+    )
+
 
 _SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
@@ -133,10 +156,15 @@ class BodySizeLimitMiddleware:
 
     def _limit(self, scope: Scope) -> tuple[int, int]:
         """The most this request may send, and the limit to name in a refusal."""
-        path = scope["path"]
+        raw_path = scope["path"]
+        path = re.sub(r"/+", "/", raw_path)
+        trimmed_path = path.rstrip("/") or "/"
         for paths, limit in self.small_bodies:
-            if paths.match(path):
+            if paths.match(path) or paths.match(trimmed_path):
                 return limit, limit
+        # Never grant elevated body/upload limits to paths with dot-segments or backslashes.
+        if "\\" in raw_path or any(seg in (".", "..") for seg in path.split("/")):
+            return self.body, self.body
         content_type = (_header(scope, b"content-type") or "").strip().lower()
         if not content_type.startswith("multipart/"):
             for paths, limit in self.large_bodies:
@@ -156,12 +184,9 @@ class BodySizeLimitMiddleware:
             return
         limit, named = self._limit(scope)
         declared_values = _headers(scope, b"content-length")
-        if declared_values:
-            # Reject duplicate or conflicting Content-Length headers and invalid values.
-            cleaned = [v.strip() for v in declared_values]
-            if len(set(cleaned)) != 1 or not cleaned[0].isdigit() or int(cleaned[0]) > limit:
-                await _too_large(send, named, scope=scope)
-                return
+        if _exceeds_declared_content_length(declared_values, limit):
+            await _too_large(send, named, scope=scope)
+            return
 
         received = 0
         refused = False
@@ -193,13 +218,13 @@ class BodySizeLimitMiddleware:
 
 def _header(scope: Scope, name: bytes) -> str | None:
     for key, value in scope["headers"]:
-        if key == name:
+        if key.lower() == name:
             return str(value.decode("latin-1"))
     return None
 
 
 def _headers(scope: Scope, name: bytes) -> list[str]:
-    return [str(value.decode("latin-1")) for key, value in scope["headers"] if key == name]
+    return [str(value.decode("latin-1")) for key, value in scope["headers"] if key.lower() == name]
 
 
 def _named(limit: int) -> str:
@@ -363,7 +388,11 @@ def origin_allowed_for_path(
     is_ansatt_only, is_timelister_only = _portal_origin_flags(origin, cfg)
     if not is_ansatt_only and not is_timelister_only:
         return True
+    if "\\" in path:
+        return False
     normalized_path = re.sub(r"/+", "/", path).rstrip("/")
+    if any(seg in (".", "..") for seg in normalized_path.split("/")):
+        return False
     if _PORTAL_AUTH_BLOCKED_RE.match(normalized_path):
         return False
     is_read_method = method is None or method.strip().upper() in _SAFE_READ_METHODS
@@ -387,15 +416,49 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noq
 
 
 def is_insecure_production_origin(origin: str) -> bool:
-    """Whether ``origin`` uses plain HTTP or loopback/localhost (forbidden in production)."""
+    """Whether ``origin`` uses plain HTTP, loopback/unspecified host, or malformed syntax."""
+    # Reject control characters and Unicode line separators BEFORE stripping so
+    # ``str.strip()`` and Python's WHATWG-aligned ``urlsplit`` cannot silently
+    # drop ``\r``, ``\n``, ``\t``, ``\x85``, or ``\u2028``/``\u2029``.
+    if any(
+        ord(ch) < 0x20
+        or 0x7F <= ord(ch) <= 0x9F
+        or 0xD800 <= ord(ch) <= 0xDFFF
+        or ch in "\u0085\u2028\u2029"
+        for ch in origin
+    ):
+        return True
     cleaned = origin.strip()
     if not cleaned or cleaned == "*":
         return True
-    parsed = urlsplit(cleaned)
+    if "\\" in cleaned or any(ch.isspace() for ch in cleaned):
+        return True
+    try:
+        parsed = urlsplit(cleaned)
+        _ = parsed.port
+    except ValueError:
+        return True
     if parsed.scheme.lower() != "https":
         return True
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        return True
     host = (parsed.hostname or "").lower().rstrip(".")
-    return not host or host in _LOOPBACK_HOSTS or host.endswith(".localhost")
+    if not host or host in _LOOPBACK_HOSTS or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_unspecified:
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return bool(mapped is not None and (mapped.is_loopback or mapped.is_unspecified))
 
 
 def split_production_cors_origins(origins: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -411,13 +474,26 @@ def split_production_cors_origins(origins: Sequence[str]) -> tuple[list[str], li
 
 
 def raw_cors_origins(settings: Settings) -> list[str]:
-    """Deduplicated configured CORS/CSRF origins including separated portal base URLs."""
+    """Deduplicated configured CORS/CSRF origins including frontend and portal base URLs."""
     origins: list[str] = []
-    for candidate in (
+    # Include ``frontend_base_url`` automatically so single-origin self-hosted
+    # deployments that set ``FRONTEND_BASE_URL=https://regnskap.example.no``
+    # never reject same-origin cookie writes if ``CORS_ORIGINS`` was forgotten.
+    # In production, skip an untouched HTTP/loopback default so tests that only
+    # configure ``cors_origins`` do not emit a spurious stripped-origin warning.
+    frontend = settings.frontend_base_url.strip().rstrip("/")
+    include_frontend = (
+        bool(frontend)
+        and settings.environment == "production"
+        and not is_insecure_production_origin(frontend)
+    )
+    candidates = (
         *settings.cors_origins,
+        frontend if include_frontend else None,
         settings.timelister_base_url,
         settings.ansatt_base_url,
-    ):
+    )
+    for candidate in candidates:
         if candidate and (cleaned := candidate.strip().rstrip("/")) and cleaned not in origins:
             origins.append(cleaned)
     return origins
@@ -444,7 +520,7 @@ def enforce_production_settings(settings: Settings) -> None:
         logging.getLogger("myntos.core.config").warning(
             "Stripped %d insecure CORS origin(s) in production: %s",
             len(stripped),
-            ", ".join(stripped),
+            ", ".join(repr(origin) for origin in stripped),
         )
     if settings.webhook_allow_insecure_urls:
         raise ValueError("WEBHOOK_ALLOW_INSECURE_URLS must be false in production")
@@ -460,10 +536,11 @@ def enforce_production_settings(settings: Settings) -> None:
 
 # --- Access log redaction for bearer URL tokens & OAuth query params -------------
 
-_VIS_DOKUMENT_TOKEN_RE = re.compile(r"(/vis-dokument/)([^/?#\s\"']+)")
-_CALENDAR_TOKEN_RE = re.compile(r"(/frister/kalender/)([^/?#\s\"']+)")
+_VIS_DOKUMENT_TOKEN_RE = re.compile(r"(/vis-dokument/+)([^/?#\s\"']+)")
+_CALENDAR_TOKEN_RE = re.compile(r"(/frister/kalender/+)([^/?#\s\"']+)")
 _SENSITIVE_QUERY_PARAM_RE = re.compile(
-    r"([?&](?:t|code|state|token|access_token|refresh_token|id_token)=)([^&\s\"'#]*)",
+    r"([?&](?:t|code|state|token|access_token|refresh_token|id_token"
+    r"|client_secret|code_verifier|api_key|secret)=)([^&\s\"'#]*)",
     re.IGNORECASE,
 )
 
@@ -513,14 +590,8 @@ def redact_sensitive_access_logs() -> None:
 
 async def read_bounded_body(request: Request, *, max_bytes: int) -> bytes | None:
     """Read ``request`` body up to ``max_bytes``; return ``None`` if exceeded."""
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared = int(content_length.strip())
-        except ValueError:
-            return None
-        if declared < 0 or declared > max_bytes:
-            return None
+    if _exceeds_declared_content_length(request.headers.getlist("content-length"), max_bytes):
+        return None
 
     chunks: list[bytes] = []
     total = 0
@@ -556,6 +627,34 @@ class PortalScopedCorsMiddleware:
         if origin is None or origin_allowed_for_path(
             origin, scope["path"], method=effective_method
         ):
+            # On CORS preflights from separated portal origins, clamp the
+            # inner CORSMiddleware's ``Access-Control-Allow-Methods`` list to
+            # methods actually permitted for this path so a read-only preflight
+            # (e.g. GET /api/v1/companies) cannot poison the browser preflight
+            # cache with POST/PUT/PATCH/DELETE.
+            if origin is not None and is_preflight and any(_portal_origin_flags(origin)):
+                path = scope["path"]
+
+                async def narrowed_preflight_send(message: Message) -> None:
+                    if message["type"] == "http.response.start":
+                        new_headers: list[tuple[bytes, bytes]] = []
+                        for k, v in message.get("headers", []):
+                            if k.lower() == b"access-control-allow-methods":
+                                permitted = [
+                                    m
+                                    for raw_m in v.decode("latin-1").split(",")
+                                    if (m := raw_m.strip().upper())
+                                    and origin_allowed_for_path(origin, path, method=m)
+                                ]
+                                if permitted:
+                                    new_headers.append((k, ", ".join(permitted).encode("latin-1")))
+                            else:
+                                new_headers.append((k, v))
+                        message = {**message, "headers": new_headers}
+                    await send(message)
+
+                await self.app(scope, receive, narrowed_preflight_send)
+                return
             await self.app(scope, receive, send)
             return
 

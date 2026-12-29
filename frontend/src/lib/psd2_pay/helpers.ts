@@ -12,14 +12,16 @@ import {
   type Psd2PaymentInstruction,
 } from '../api_bank_payments';
 import { loadCompanies } from '../company';
+import { createStyledNode as createEl } from '../dom';
 import { kontonummer, kroner } from '../format';
+import { isEnglish } from '../i18n';
 import { parseOre, sumDecimalStrings } from '../meldinger';
 import { canInCompany, loadSession, patchCachedSessionUser } from '../session';
 
 export const DIALOG_ID = 'myntos-psd2-pay-dialog';
 export const GATE_DIALOG_ID = 'myntos-psd2-gate-dialog';
 export const RETURN_DIALOG_ID = 'myntos-psd2-return-dialog';
-export const PSD2_FEE_CONFIRM_STORAGE_PREFIX = 'myntos_hide_psd2_fee_confirm:';
+const PSD2_FEE_CONFIRM_STORAGE_PREFIX = 'myntos_hide_psd2_fee_confirm:';
 export const PSD2_RETURN_CTX_STORAGE_KEY = 'myntos_psd2_return_ctx';
 export const PSD2_RETURN_CTX_MAX_AGE_MS = 30 * 60 * 1000;
 export const PSD2_CALLBACK_QUERY_KEYS = ['bank_flow', 'ztl_flow', 'bank_ids', 'status'] as const;
@@ -27,7 +29,7 @@ export const PSD2_CALLBACK_QUERY_KEYS = ['bank_flow', 'ztl_flow', 'bank_ids', 's
 /** Direct deep-link to the PSD2 fee agreement panel under Innstillinger -> Tilkoblinger -> Bankintegrasjon. */
 export const PSD2_FEE_AGREEMENT_HREF = '/organisasjon/#bankgebyr';
 
-export const ACTIVE_PSD2_CONSENT_STATUSES: ReadonlySet<string> = new Set([
+const ACTIVE_PSD2_CONSENT_STATUSES: ReadonlySet<string> = new Set([
   'aktiv',
   'utlop_snart',
 ]);
@@ -147,8 +149,10 @@ export interface Psd2ReturnOutcome {
 }
 
 export interface Psd2PaymentReturnOptions {
-  /** Whether the active user has `ledger:write` permission to book completed payments in 1 click. */
+  /** Whether the active user has `ledger:write` permission to refresh status and book completed payments in 1 click. */
   canWrite?: boolean;
+  /** Whether the active user has `organization:manage` permission to start or retry BankID payment approval. */
+  canManage?: boolean;
   /** Called after a completed payment is booked from the confirmation modal so the page can refresh. */
   onBooked?: () => void | Promise<void>;
 }
@@ -397,11 +401,11 @@ export function formatMoneyWithCurrency(amount: string, currency = 'NOK'): strin
   const value = Number(amount);
   if (!Number.isFinite(value)) return `${amount} ${ccy}`;
   try {
-    return new Intl.NumberFormat('nb-NO', {
+    return new Intl.NumberFormat(isEnglish() ? 'en-GB' : 'nb-NO', {
       style: 'currency',
       currency: ccy,
       minimumFractionDigits: 2,
-    }).format(value);
+    }).format(value === 0 ? 0 : value);
   } catch {
     return `${amount} ${ccy}`;
   }
@@ -489,6 +493,30 @@ export function formatFxQuoteCountdown(
 }
 
 /**
+ * Return the earliest valid `quote_expires_at` timestamp among non-failed
+ * cross-border instructions, comparing numeric epoch milliseconds rather than
+ * raw ISO strings (which break across mixed offsets or fractional seconds).
+ */
+export function earliestCrossBorderQuoteExpiry(
+  instructions: readonly Pick<Psd2PaymentInstruction, 'kind' | 'status' | 'quote_expires_at'>[],
+): string | null {
+  let earliestIso: string | null = null;
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (const instr of instructions) {
+    if (instr.status === 'Failed' || instr.kind !== 'cross_border' || !instr.quote_expires_at) {
+      continue;
+    }
+    const ms = Date.parse(instr.quote_expires_at);
+    if (Number.isNaN(ms)) continue;
+    if (ms < earliestMs) {
+      earliestMs = ms;
+      earliestIso = instr.quote_expires_at;
+    }
+  }
+  return earliestIso;
+}
+
+/**
  * Partition non-failed PSD2 instructions into ZTL-compatible BankID approval groups:
  * ZTL requires `kind === 'payroll'` to be approved separately from domestic/FX payments.
  */
@@ -556,16 +584,7 @@ export function formatApiError(err: unknown): string {
   return 'Noe gikk galt. Prøv igjen.';
 }
 
-export function createEl<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
+export { createEl };
 
 export function buildTargetHeading(target: Psd2PayTarget): { title: string; subtitle: string } {
   switch (target.kind) {

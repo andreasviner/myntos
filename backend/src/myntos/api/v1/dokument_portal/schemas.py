@@ -22,11 +22,14 @@ from myntos.domain.faktura.service import LineInput
 
 # --- Schemas: Share Links & Public Portal ----------------------------------------------
 
+_MAX_PG_INT32 = 2_147_483_647
+PgIntId = Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]
+
 
 class CreateShareLinkRequest(BaseModel):
     document_kind: ShareDocumentKind
-    sales_document_id: int | None = None
-    quote_id: int | None = None
+    sales_document_id: PgIntId | None = None
+    quote_id: PgIntId | None = None
     expires_in_days: int | None = Field(default=30, ge=1, le=365)
 
 
@@ -174,7 +177,7 @@ class EeaEmailStatusResponse(BaseModel):
 
 class SendDocumentEmailRequest(BaseModel):
     document_kind: Literal["faktura", "tilbud", "purring"]
-    document_ref_id: int = Field(gt=0)
+    document_ref_id: PgIntId
     # Validated in domain/core/doc_mail.py so short/invalid input returns a
     # localized 422 domain refusal rather than a raw Pydantic min_length 422.
     recipient_email: str = Field(max_length=255)
@@ -190,7 +193,8 @@ class DocumentEmailLogResponse(BaseModel):
     id: int
     company_id: int
     document_kind: DocumentEmailKind
-    document_ref_id: int
+    document_ref_id: int | None
+    staged_sales_document_id: int | None = None
     recipient_email: str
     subject: str
     status: DocumentEmailStatus
@@ -259,7 +263,7 @@ class UpdateCustomerGroupRequest(BaseModel):
 
 
 class AddGroupMembersRequest(BaseModel):
-    party_ids: list[int] = Field(min_length=1, max_length=250)
+    party_ids: list[PgIntId] = Field(min_length=1, max_length=250)
 
 
 class MassInvoiceLinePayload(BaseModel):
@@ -294,7 +298,7 @@ class MassInvoiceRequest(BaseModel):
     exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
     buyer_is_business: bool | None = None
-    customer_buyer_is_business: dict[int, bool] | None = Field(default=None, max_length=500)
+    customer_buyer_is_business: dict[PgIntId, bool] | None = Field(default=None, max_length=500)
     lines: list[MassInvoiceLinePayload] = Field(min_length=1, max_length=100)
 
 
@@ -370,8 +374,8 @@ class AutoPurringPreviewResponse(BaseModel):
 
 
 class RunAutoPurringRequest(BaseModel):
-    document_ids: list[int] | None = Field(default=None, max_length=500)
-    recipient_emails: dict[int, Annotated[str, Field(max_length=320)]] | None = Field(
+    document_ids: list[PgIntId] | None = Field(default=None, max_length=500)
+    recipient_emails: dict[PgIntId, Annotated[str, Field(max_length=320)]] | None = Field(
         default=None, max_length=500
     )
     send_emails: bool = False
@@ -402,7 +406,7 @@ class RunAutoPurringResponse(BaseModel):
 
 
 class InkassoExportRequest(BaseModel):
-    document_ids: list[int] | None = Field(default=None, max_length=500)
+    document_ids: list[PgIntId] | None = Field(default=None, max_length=500)
 
 
 class InkassoReminderHistoryResponse(BaseModel):

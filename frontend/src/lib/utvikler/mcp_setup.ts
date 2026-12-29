@@ -22,10 +22,11 @@ import {
   type Company,
   type User,
 } from '../api';
+import { createRequestSequence } from '../async_guards';
 import { buildMcpClientConfigSnippet } from '../byraa';
 import { el, setStatus, show } from '../dom';
 import { t } from '../i18n';
-import { canInCompany, setActiveCompany } from '../session';
+import { canInCompany, redirectToLogin, setActiveCompany } from '../session';
 
 export interface McpSetupController {
   setContext(company: Company, user: User): void;
@@ -100,6 +101,9 @@ export function setupMcpCard(): McpSetupController {
   let liveAccessToken: string | null = null;
   let liveRefreshToken: string | null = null;
   let liveKeyName = '';
+  let tokenBusy = false;
+  let enablingAccess = false;
+  const tokenSeq = createRequestSequence();
 
   function syncExpanded(): void {
     show(collapsedBar, !expanded);
@@ -120,17 +124,34 @@ export function setupMcpCard(): McpSetupController {
     expandBtn.focus();
   });
 
-  function selectTab(target: 'oauth' | 'bearer'): void {
+  function selectTab(target: 'oauth' | 'bearer', focusTab = false): void {
     for (const tab of tabs) {
-      tab.setAttribute('aria-selected', String(tab.dataset.mcpTab === target));
+      const selected = tab.dataset.mcpTab === target;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) tab.focus();
     }
     show(panelOAuth, target === 'oauth');
     show(panelBearer, target === 'bearer');
   }
 
   for (const tab of tabs) {
+    tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
     tab.addEventListener('click', () => {
       selectTab(tab.dataset.mcpTab === 'bearer' ? 'bearer' : 'oauth');
+    });
+    tab.addEventListener('keydown', (event) => {
+      const index = tabs.indexOf(tab);
+      if (index === -1) return;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = tabs.length - 1;
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const targetTab = tabs[nextIndex]?.dataset.mcpTab === 'bearer' ? 'bearer' : 'oauth';
+      selectTab(targetTab, true);
     });
   }
 
@@ -196,7 +217,7 @@ export function setupMcpCard(): McpSetupController {
       enableConfirm.checked = false;
       enableBtn.disabled = true;
     } else {
-      enableBtn.disabled = !enableConfirm.checked;
+      enableBtn.disabled = enablingAccess || !enableConfirm.checked;
     }
 
     for (const option of keyAccessSelect.options) {
@@ -209,15 +230,17 @@ export function setupMcpCard(): McpSetupController {
     }
 
     show(keygenRoleNote, company !== null && !mayCreate);
-    generateBtn.disabled = company === null || !apiEnabled || !mayCreate;
+    generateBtn.disabled = tokenBusy || company === null || !apiEnabled || !mayCreate;
+    refreshBtn.disabled = tokenBusy || liveRefreshToken === null;
   }
 
   enableConfirm.addEventListener('change', () => {
-    enableBtn.disabled = !enableConfirm.checked;
+    enableBtn.disabled = enablingAccess || !enableConfirm.checked;
   });
 
   enableBtn.addEventListener('click', () => {
-    if (activeCompany === null || !enableConfirm.checked) return;
+    if (enablingAccess || activeCompany === null || !enableConfirm.checked) return;
+    enablingAccess = true;
     setStatus(mcpStatus, '');
     enableBtn.disabled = true;
     enableBtn.textContent = t('Slår på …', 'Enabling …');
@@ -225,6 +248,7 @@ export function setupMcpCard(): McpSetupController {
       .then((saved) => {
         activeCompany = saved;
         setActiveCompany(saved);
+        enablingAccess = false;
         enableBtn.textContent = t('Slå på API- og MCP-tilgang', 'Enable API and MCP access');
         syncAccessControls();
         setStatus(
@@ -237,6 +261,11 @@ export function setupMcpCard(): McpSetupController {
         );
       })
       .catch((error: unknown) => {
+        if (error instanceof ApiError && error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
+        enablingAccess = false;
         enableBtn.textContent = t('Slå på API- og MCP-tilgang', 'Enable API and MCP access');
         enableBtn.disabled = !enableConfirm.checked;
         setStatus(
@@ -250,20 +279,25 @@ export function setupMcpCard(): McpSetupController {
   });
 
   async function runGenerateKey(): Promise<void> {
-    if (activeCompany === null) return;
+    if (tokenBusy || activeCompany === null) return;
+    tokenBusy = true;
+    const ticket = tokenSeq.next();
     setStatus(mcpStatus, '');
     const name = keyNameInput.value.trim() || 'MCP-klient';
     const choice = (keyAccessSelect.value as AccessChoice) || 'read';
     const { scopes, approvalScopes } = scopesForMcpChoice(choice);
 
     generateBtn.disabled = true;
+    refreshBtn.disabled = true;
     generateBtn.textContent = t('Lager nøkkel …', 'Generating key …');
     try {
       const issued = await createAgentKey(activeCompany.id, name, scopes, approvalScopes);
+      if (!tokenSeq.isCurrent(ticket)) return;
       const pair = await exchangeAgentToken({
         grant_type: 'connection_key',
         connection_key: issued.connection_key,
       });
+      if (!tokenSeq.isCurrent(ticket)) return;
       liveAccessToken = pair.access_token;
       liveRefreshToken = pair.refresh_token;
       liveKeyName = issued.key.name;
@@ -282,6 +316,11 @@ export function setupMcpCard(): McpSetupController {
         'ok',
       );
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      if (!tokenSeq.isCurrent(ticket)) return;
       setStatus(
         mcpStatus,
         error instanceof ApiError
@@ -290,6 +329,7 @@ export function setupMcpCard(): McpSetupController {
         'error',
       );
     } finally {
+      tokenBusy = false;
       generateBtn.textContent = t('Lag nøkkel og fyll inn', 'Generate key and prefill');
       syncAccessControls();
     }
@@ -297,7 +337,7 @@ export function setupMcpCard(): McpSetupController {
 
   keygenForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (activeCompany === null) return;
+    if (tokenBusy || activeCompany === null) return;
     if (isAgentInviteWarningHidden(activeUser)) {
       void runGenerateKey();
     } else {
@@ -311,11 +351,13 @@ export function setupMcpCard(): McpSetupController {
   }
 
   warningContinueBtn.addEventListener('click', () => {
+    if (tokenBusy) return;
     warningDialog.close();
     void runGenerateKey();
   });
 
   warningSkipBtn.addEventListener('click', () => {
+    if (tokenBusy) return;
     if (activeUser !== null) {
       activeUser = { ...activeUser, hide_agent_invite_warning: true };
       rememberAgentInviteWarningHidden(activeUser.id);
@@ -326,15 +368,20 @@ export function setupMcpCard(): McpSetupController {
   });
 
   refreshBtn.addEventListener('click', async () => {
-    if (liveRefreshToken === null) return;
+    if (tokenBusy || liveRefreshToken === null) return;
+    tokenBusy = true;
+    const ticket = tokenSeq.next();
+    const refreshToken = liveRefreshToken;
     setStatus(mcpStatus, '');
     refreshBtn.disabled = true;
+    generateBtn.disabled = true;
     refreshBtn.textContent = t('Fornyer …', 'Refreshing …');
     try {
       const pair = await exchangeAgentToken({
         grant_type: 'refresh_token',
-        refresh_token: liveRefreshToken,
+        refresh_token: refreshToken,
       });
+      if (!tokenSeq.isCurrent(ticket)) return;
       liveAccessToken = pair.access_token;
       liveRefreshToken = pair.refresh_token;
       const mins = Math.max(1, Math.round(pair.expires_in / 60));
@@ -352,6 +399,11 @@ export function setupMcpCard(): McpSetupController {
         'ok',
       );
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      if (!tokenSeq.isCurrent(ticket)) return;
       liveAccessToken = null;
       liveRefreshToken = null;
       paintSnippets();
@@ -366,12 +418,14 @@ export function setupMcpCard(): McpSetupController {
         'error',
       );
     } finally {
-      refreshBtn.disabled = false;
+      tokenBusy = false;
       refreshBtn.textContent = t('Forny (+15 min)', 'Refresh (+15 min)');
+      syncAccessControls();
     }
   });
 
   function clearSecrets(): void {
+    tokenSeq.invalidate();
     liveAccessToken = null;
     liveRefreshToken = null;
     liveKeyName = '';
@@ -394,6 +448,7 @@ export function setupMcpCard(): McpSetupController {
 
   async function copyMcpEndpointUrl(): Promise<void> {
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(mcpEndpointFullUrl);
       setStatus(
         mcpStatus,
@@ -422,6 +477,7 @@ export function setupMcpCard(): McpSetupController {
   copyOAuthSnippetBtn.addEventListener('click', async () => {
     const snippet = buildMcpClientConfigSnippet(mcpEndpointFullUrl, { authMode: 'oauth' });
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(snippet);
       setStatus(
         mcpStatus,
@@ -449,6 +505,7 @@ export function setupMcpCard(): McpSetupController {
       accessToken: liveAccessToken,
     });
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(snippet);
       setStatus(
         mcpStatus,
@@ -478,6 +535,7 @@ export function setupMcpCard(): McpSetupController {
   copyTokenOnlyBtn.addEventListener('click', async () => {
     if (liveAccessToken === null) return;
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(liveAccessToken);
       setStatus(
         mcpStatus,
@@ -504,6 +562,9 @@ export function setupMcpCard(): McpSetupController {
 
   return {
     setContext(company: Company, user: User): void {
+      if (activeCompany !== null && activeCompany.id !== company.id) {
+        clearSecrets();
+      }
       activeCompany = company;
       activeUser = user;
       syncAccessControls();

@@ -120,15 +120,14 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
 <script>
   import {
-    ApiError,
     MYNTOS_BASE_URL,
     api,
+    errorMessage,
     type AgentKeySummary,
     type Company,
     type User,
   } from '../lib/api';
-  import { refreshAfterWrite } from '../lib/async_guards';
-  import { reportUnexpectedError } from '../lib/clienterrors';
+  import { createLatestGuard, refreshAfterWrite } from '../lib/async_guards';
   import { fmtDateNo, roleLabel } from '../lib/format';
   import {
     LANG_EVENT,
@@ -143,6 +142,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   let company: Company | null = null;
   let currentUser: User | null = null;
   let cachedKeys: AgentKeySummary[] | null = null;
+  const revokingKeyIds = new Set<number>();
+  const keysGuard = createLatestGuard();
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const INVITE_WARN_KEY_PREFIX = 'myntos_hide_agent_invite_warning:';
 
@@ -173,6 +174,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     el.hidden = false;
+    if (kind === 'err') {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > window.innerHeight) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
   }
 
   function renderAccountMeta() {
@@ -241,27 +248,42 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       const btn = document.createElement('button');
       btn.className = 'btn btn-ghost btn-sm';
       btn.type = 'button';
-      btn.textContent = t('Trekk tilbake', 'Revoke');
+      btn.setAttribute('data-no-translate', '');
+      const revoking = revokingKeyIds.has(k.id);
+      btn.disabled = revoking;
+      btn.textContent = revoking
+        ? t('Trekker tilbake …', 'Revoking …')
+        : t('Trekk tilbake', 'Revoke');
       btn.onclick = async () => {
-        if (btn.disabled) return;
+        if (btn.disabled || revokingKeyIds.has(k.id)) return;
+        revokingKeyIds.add(k.id);
+        $('acc-banner').hidden = true;
         btn.disabled = true;
         btn.textContent = t('Trekker tilbake …', 'Revoking …');
         try {
           await api.revokeAgentKey(cid, k.id);
         } catch (err) {
+          revokingKeyIds.delete(k.id);
           showBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke trekke tilbake nøkkelen.', 'Could not revoke the key.'),
+            errorMessage(
+              err,
+              t('Kunne ikke trekke tilbake nøkkelen.', 'Could not revoke the key.'),
+            ),
             'err',
           );
           btn.disabled = false;
           btn.textContent = t('Trekk tilbake', 'Revoke');
+          if (cachedKeys !== null) renderKeys();
           return;
         }
+        btn.textContent = t('Trukket tilbake', 'Revoked');
         const okMsg = t('Agentnøkkelen ble trukket tilbake.', 'The agent key was revoked.');
         showBanner(okMsg);
-        await refreshAfterWrite(loadKeys, showBanner, okMsg);
+        try {
+          await refreshAfterWrite(() => loadKeys(true), showBanner, okMsg);
+        } finally {
+          revokingKeyIds.delete(k.id);
+        }
       };
       tdAct.appendChild(btn);
 
@@ -273,18 +295,27 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     box.replaceChildren(wrap);
   }
 
-  async function loadKeys() {
+  async function loadKeys(throwOnError = false) {
     if (!company) return;
+    const cid = company.id;
     try {
-      cachedKeys = await api.listAgentKeys(company.id);
-      renderKeys();
-    } catch (err) {
-      showBanner(
-        err instanceof Error
-          ? err.message
-          : t('Kunne ikke hente agentnøkler.', 'Could not load agent keys.'),
-        'err',
+      await keysGuard.run(
+        () => api.listAgentKeys(cid),
+        (keys) => {
+          cachedKeys = keys;
+          renderKeys();
+        },
       );
+    } catch (err) {
+      if (throwOnError) throw err;
+      const errMsg = errorMessage(
+        err,
+        t('Kunne ikke hente agentnøkler.', 'Could not load agent keys.'),
+      );
+      if (cachedKeys === null) {
+        $('keys-list').textContent = errMsg;
+      }
+      showBanner(errMsg, 'err');
     }
   }
 
@@ -304,6 +335,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     if (!sprakStatus.hidden) {
       sprakStatus.textContent = t('Språkinnstillingen er lagret.', 'Language preference saved.');
     }
+    const keySubmitBtn = $('key-form').querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (keySubmitBtn && !keySubmitBtn.disabled) {
+      keySubmitBtn.textContent = t('Opprett nøkkel', 'Create key');
+    }
     renderAccountMeta();
     renderKeys();
   });
@@ -314,6 +349,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       if (!ctx) return;
       company = ctx.company;
       currentUser = ctx.session.user;
+      sprakSelect.value = currentLanguage();
       $('acc-name').textContent = ctx.session.user.full_name;
       $('acc-email').textContent = ctx.session.user.email;
       renderAccountMeta();
@@ -361,24 +397,36 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           const name = $<HTMLInputElement>('key-name').value.trim();
           const scopes = $<HTMLSelectElement>('key-scope').value.split(',');
           if (!name) return;
-          if (submitBtn) submitBtn.disabled = true;
+          $('acc-banner').hidden = true;
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = t('Oppretter …', 'Creating …');
+          }
+          let createdOk = false;
           try {
             const issued = await api.createAgentKey(company.id, name, scopes);
+            createdOk = true;
             $<HTMLInputElement>('key-name').value = '';
             $('new-key-secret').textContent = issued.connection_key;
             $('new-key-box').hidden = false;
-            await refreshAfterWrite(loadKeys, showBanner);
           } catch (err) {
             showBanner(
-              err instanceof Error
-                ? err.message
-                : t('Kunne ikke opprette nøkkel.', 'Could not create key.'),
+              errorMessage(err, t('Kunne ikke opprette nøkkel.', 'Could not create key.')),
               'err',
             );
           } finally {
-            if (submitBtn) submitBtn.disabled = false;
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = t('Opprett nøkkel', 'Create key');
+            }
+          }
+          if (createdOk) {
+            await refreshAfterWrite(() => loadKeys(true), showBanner);
           }
         };
+        warnDialog.addEventListener('click', (ev) => {
+          if (ev.target === warnDialog) warnDialog.close();
+        });
         $('agent-advarsel-lukk').onclick = () => warnDialog.close();
         warnDialog
           .querySelectorAll<HTMLButtonElement>('[data-agent-advarsel-lukk]')
@@ -396,7 +444,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         };
         $('key-form').onsubmit = (ev) => {
           ev.preventDefault();
-          if (!company) return;
+          if (!company || submitBtn?.disabled || warnDialog.open) return;
           const keyNameInput = $<HTMLInputElement>('key-name');
           if (!keyNameInput.value.trim()) {
             showBanner(t('Oppgi et navn på nøkkelen.', 'Enter a name for the key.'), 'err');
@@ -412,15 +460,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         await loadKeys();
       }
     } catch (err) {
-      if (!(err instanceof ApiError && err.isUnauthenticated)) {
-        reportUnexpectedError(err);
-        showBanner(
-          err instanceof Error
-            ? err.message
-            : t('Kunne ikke laste kontosiden.', 'Could not load account page.'),
-          'err',
-        );
-      }
+      showBanner(
+        errorMessage(err, t('Kunne ikke laste kontosiden.', 'Could not load account page.')),
+        'err',
+      );
     }
   }
 
@@ -486,5 +529,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     display: flex;
     flex-wrap: wrap;
     gap: 0.55rem;
+  }
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
   }
 </style>

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Body, Request, status
+from sqlalchemy import and_, or_, select
 
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
@@ -16,11 +17,18 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.psd2_gate import parse_int_path_param
+from myntos.core.clock import utc_now
 from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.portal_errors import InvalidAutoPurringPlanError
+from myntos.domain.faktura.portal_models import AutoPurringPlan
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.models import AgentApproval, AgentApprovalStatus
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Company
 from myntos.domain.notifications import mva_threshold as mva_threshold_notifications
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.webhooks import service as webhook_service
@@ -39,9 +47,29 @@ from .schemas import (
     CreditNoteRequest,
     FakturaResponse,
     IssueFakturaRequest,
+    discount_percent_to_rate,
 )
 
 router = APIRouter(tags=["faktura"])
+
+_AGENT_AUTO_PURRING_DUE_DATE_GUARD_MSG = (
+    "en API-nøkkel kan ikke endre forfallsdato på en faktura mens automatisk "
+    "e-postutsending for purreplan er aktivert eller en purrekjøring pågår; "
+    "gjør endringen selv i Myntos"
+)
+
+
+def _is_purreplan_run_path(raw_path: str, *, company_id: int) -> bool:
+    """Return True when ``raw_path`` targets ``POST .../utsendelse/purreplan/kjor``."""
+    parts = [p for p in raw_path.strip("/").split("/") if p]
+    if len(parts) >= 2 and parts[0] == "api" and parts[1] == "v1":
+        parts = parts[2:]
+    return (
+        len(parts) == 5
+        and parts[0] == "companies"
+        and parse_int_path_param(parts[1]) == company_id
+        and parts[2:] == ["utsendelse", "purreplan", "kjor"]
+    )
 
 
 @router.post(
@@ -82,7 +110,9 @@ async def issue_faktura(
         peppol_setup_required=setup_required,
     )
     # Unpaid, and said so, rather than null like a draft.
-    summaries = await faktura_service.credit_summaries(db, [document.id])
+    summaries = await faktura_service.credit_summaries(
+        db, [document.id], company_id=context.company.id
+    )
     settlement = await faktura_payments.settlement_of(
         db, company=context.company, document=document
     )
@@ -153,7 +183,7 @@ async def credit_faktura(
         document_discount_rate=(
             None
             if payload.document_discount_percent is None
-            else payload.document_discount_percent / 100
+            else discount_percent_to_rate(payload.document_discount_percent, is_document=True)
         ),
         document_discount_amount=payload.document_discount_amount,
         user_id=user.id,
@@ -296,7 +326,9 @@ async def change_faktura_date(
     )
 
     docs = [result.original, result.credit_note, result.replacement]
-    summaries = await faktura_service.credit_summaries(db, [d.id for d in docs])
+    summaries = await faktura_service.credit_summaries(
+        db, [d.id for d in docs], company_id=context.company.id
+    )
     sent = await peppol_service.latest_transmissions(
         db, company=context.company, document_pks=[d.id for d in docs]
     )
@@ -315,6 +347,9 @@ async def change_faktura_date(
     )
     repl_attachments = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=result.replacement.id
+    )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, context.company.id, [d.id for d in docs]
     )
 
     await webhook_service.schedule_event(
@@ -343,11 +378,13 @@ async def change_faktura_date(
             sending=sent.get(result.original.id),
             settlement=settled.get(result.original.id),
             attachments=orig_attachments,
+            internal_note=internal_notes.get(result.original.id),
         ),
         credit_note=_faktura_response(
             result.credit_note,
             sending=sent.get(result.credit_note.id),
             refund_settlement=refund_settlement,
+            internal_note=internal_notes.get(result.credit_note.id),
         ),
         replacement=_faktura_response(
             result.replacement,
@@ -355,6 +392,7 @@ async def change_faktura_date(
             sending=sent.get(result.replacement.id),
             settlement=settled.get(result.replacement.id),
             attachments=repl_attachments,
+            internal_note=internal_notes.get(result.replacement.id),
         ),
         payment_transfer_voucher_id=(
             result.payment_transfer_voucher.id
@@ -395,17 +433,60 @@ async def change_faktura_due_date(
 
     Refusals: 404 ``invoice_not_found``; 409 ``invoice_date_change_not_allowed``
     (draft, credit note, paid, credited, or written-off invoice); 422
-    ``invalid_invoice_date`` (before ``issue_date``, unchanged, or invalid year).
+    ``invalid_invoice_date`` (before ``issue_date``, unchanged, or invalid year);
+    422 ``invalid_auto_purring_plan`` when an API key attempts to alter due dates
+    while automatic purring email delivery is enabled or a reminder run approval
+    is pending/running.
     Requires ``ledger:write`` (and ``write`` scope for keys).
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    if context.agent_key is not None:
+        # Canonical lock order: Company (FOR NO KEY UPDATE) -> AutoPurringPlan ->
+        # SalesDocument (locked inside faktura_service.change_due_date). Using
+        # key_share=True avoids deadlocking with PostgreSQL FOR KEY SHARE locks
+        # from concurrent INSERTs into child tables referencing company.id, while
+        # still serialising with AutoPurringPlan writers and sweepers.
+        locked_company_id = await db.scalar(
+            select(Company.id)
+            .where(Company.id == context.company.id, Company.closed_at.is_(None))
+            .with_for_update(key_share=True)
+        )
+        if locked_company_id is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        auto_purring_plan = await db.scalar(
+            select(AutoPurringPlan)
+            .where(AutoPurringPlan.company_id == context.company.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if auto_purring_plan is not None and auto_purring_plan.auto_email_via_eea:
+            raise InvalidAutoPurringPlanError(_AGENT_AUTO_PURRING_DUE_DATE_GUARD_MSG)
+        active_paths = await db.scalars(
+            select(AgentApproval.path).where(
+                AgentApproval.company_id == context.company.id,
+                or_(
+                    AgentApproval.status == AgentApprovalStatus.RUNNING,
+                    and_(
+                        AgentApproval.status == AgentApprovalStatus.PENDING,
+                        AgentApproval.expires_at > utc_now(),
+                    ),
+                ),
+            )
+        )
+        if any(
+            _is_purreplan_run_path(raw_path, company_id=context.company.id)
+            for raw_path in active_paths
+        ):
+            raise InvalidAutoPurringPlanError(_AGENT_AUTO_PURRING_DUE_DATE_GUARD_MSG)
     document = await faktura_service.change_due_date(
         db,
         company=context.company,
         document_pk=document_id,
         new_due_date=payload.due_date,
     )
-    summaries = await faktura_service.credit_summaries(db, [document.id])
+    summaries = await faktura_service.credit_summaries(
+        db, [document.id], company_id=context.company.id
+    )
     summary = summaries.get(document.id)
     sent = await peppol_service.latest_transmissions(
         db, company=context.company, document_pks=[document.id]
@@ -422,10 +503,14 @@ async def change_faktura_due_date(
     attachments = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=document.id
     )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, context.company.id, [document.id]
+    )
     return _faktura_response(
         document,
         credit_summary=summary,
         sending=sent.get(document.id),
         settlement=settled.get(document.id),
         attachments=attachments,
+        internal_note=internal_notes.get(document.id),
     )

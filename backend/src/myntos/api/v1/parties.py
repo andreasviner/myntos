@@ -14,8 +14,8 @@ has never been used is harmless.
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import and_, or_, select
 
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
@@ -24,15 +24,19 @@ from myntos.api.deps import (
     DbSession,
     key_write,
 )
+from myntos.api.psd2_gate import parse_int_path_param
 from myntos.core.clock import utc_now
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura.errors import InvalidRecurringInvoiceError
 from myntos.domain.faktura.models import RecurringAutomationMode, RecurringInvoice
+from myntos.domain.faktura.portal_errors import InvalidAutoPurringPlanError
+from myntos.domain.faktura.portal_models import AutoPurringPlan
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.models import AgentApproval, AgentApprovalStatus
 from myntos.domain.ledger import parties
-from myntos.domain.ledger.errors import InvalidOrgnrError
-from myntos.domain.ledger.models import Party, PartyType
+from myntos.domain.ledger.errors import CompanyNotFoundError, InvalidOrgnrError
+from myntos.domain.ledger.models import Company, Party, PartyType
 from myntos.domain.parter import warnings as party_warnings
 from myntos.domain.parter.warnings import (
     MAX_BATCH_PARTIES,
@@ -42,11 +46,43 @@ from myntos.domain.parter.warnings import (
 )
 
 router = APIRouter(tags=["parter"])
+_MAX_PG_INT32 = 2_147_483_647
 
 _AGENT_AUTO_SEND_PARTY_GUARD_MSG = (
     "en API-nøkkel kan ikke endre en kunde som er knyttet til en aktiv fast faktura med "
     "automatisk utsending eller en ventende godkjenning for utsending; gjør endringen selv i Myntos"
 )
+_AGENT_AUTO_PURRING_PARTY_GUARD_MSG = (
+    "en API-nøkkel kan ikke endre en kunde mens automatisk e-postutsending for purreplan er "
+    "aktivert; gjør endringen selv i Myntos"
+)
+
+
+def _path_targets_customer_send(
+    raw_path: str,
+    *,
+    company_id: int,
+    linked_template_ids: frozenset[int],
+) -> bool:
+    """Return True when ``raw_path`` is a purreplan run or send route for a linked template.
+
+    Parses integer segments via :func:`parse_int_path_param` so non-canonical segments
+    (for example ``005`` or ``+5``) or stripped prefixes cannot bypass the guard.
+    """
+    parts = [p for p in raw_path.strip("/").split("/") if p]
+    if len(parts) >= 2 and parts[0] == "api" and parts[1] == "v1":
+        parts = parts[2:]
+    if len(parts) < 4 or parts[0] != "companies":
+        return False
+    if parse_int_path_param(parts[1]) != company_id:
+        return False
+    tail = parts[2:]
+    if tail == ["utsendelse", "purreplan", "kjor"]:
+        return True
+    if len(tail) == 3 and tail[0] == "faste-fakturaer" and tail[2] in {"automatisering", "kjor"}:
+        tid = parse_int_path_param(tail[1])
+        return tid is not None and tid in linked_template_ids
+    return False
 
 
 class PartyResponse(BaseModel):
@@ -70,7 +106,7 @@ class PartyResponse(BaseModel):
 
 class CreatePartyRequest(BaseModel):
     party_type: PartyType
-    name: str = Field(min_length=1, max_length=255)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     # Up to 24 chars so pasted Norwegian VAT-number formats like
     # "NO 999 888 777 MVA" reach validate_orgnr instead of failing raw length
     # validation before normalisation.
@@ -99,7 +135,7 @@ class CreatePartyRequest(BaseModel):
 
 
 class UpdatePartyRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     orgnr: str | None = Field(default=None, max_length=24)
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
@@ -142,9 +178,9 @@ async def list_parties(
     db: DbSession,
     party_type: PartyType | None = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
-    orgnr: Annotated[str | None, Query(max_length=16)] = None,
+    orgnr: Annotated[str | None, Query(max_length=24)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[PartyResponse]:
     """The company's customers and suppliers, by type and then by name.
 
@@ -316,16 +352,29 @@ async def update_party(
     recurring invoice or pending send approval.
     """
     can_write_books = has_permission(context.membership.role, Permission.LEDGER_WRITE)
+    existing: Party | None = None
     if not can_write_books:
         require_permission(context.membership.role, Permission.CUSTOMERS_WRITE)
-        existing_customer = await parties.get_party(db, company=context.company, party_pk=party_pk)
-        if existing_customer.party_type is not PartyType.KUNDE:
+        existing = await parties.get_party(db, company=context.company, party_pk=party_pk)
+        if existing.party_type is not PartyType.KUNDE:
             raise PermissionDeniedError("role lacks permission to update suppliers")
     if context.agent_key is not None:
-        existing = await parties.get_party(db, company=context.company, party_pk=party_pk)
+        if existing is None:
+            existing = await parties.get_party(db, company=context.company, party_pk=party_pk)
         if existing.party_type is PartyType.KUNDE:
-            # Lock linked recurring templates so a concurrent auto_send approval
-            # replay cannot race with a write-scoped key editing buyer orgnr/identity.
+            # Canonical lock order: Company (FOR NO KEY UPDATE) -> RecurringInvoice (ASC)
+            # -> AutoPurringPlan. Locking Company first prevents 0-row AutoPurringPlan races
+            # with concurrent PUT /utsendelse/purreplan, while key_share=True avoids AB-BA
+            # deadlocks with PostgreSQL FOR KEY SHARE locks from concurrent SalesDocument
+            # INSERTs after RecurringInvoice locks in recurring/runner.py. Filtering
+            # closed_at IS NULL refuses edits if the company closed concurrently.
+            locked_company = await db.scalar(
+                select(Company.id)
+                .where(Company.id == context.company.id, Company.closed_at.is_(None))
+                .with_for_update(key_share=True)
+            )
+            if locked_company is None:
+                raise CompanyNotFoundError("finner ikke selskapet")
             linked_templates = list(
                 await db.scalars(
                     select(RecurringInvoice)
@@ -335,6 +384,7 @@ async def update_party(
                     )
                     .order_by(RecurringInvoice.id.asc())
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
             )
             if any(
@@ -342,27 +392,36 @@ async def update_party(
                 for tpl in linked_templates
             ):
                 raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_PARTY_GUARD_MSG)
-            if linked_templates:
-                send_paths = tuple(
-                    path
-                    for tpl in linked_templates
-                    for path in (
-                        f"/api/v1/companies/{context.company.id}/faste-fakturaer/{tpl.id}/automatisering",
-                        f"/api/v1/companies/{context.company.id}/faste-fakturaer/{tpl.id}/kjor",
-                    )
+            auto_purring_plan = await db.scalar(
+                select(AutoPurringPlan)
+                .where(AutoPurringPlan.company_id == context.company.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if auto_purring_plan is not None and auto_purring_plan.auto_email_via_eea:
+                raise InvalidAutoPurringPlanError(_AGENT_AUTO_PURRING_PARTY_GUARD_MSG)
+            linked_template_ids = frozenset(tpl.id for tpl in linked_templates)
+            active_paths = await db.scalars(
+                select(AgentApproval.path).where(
+                    AgentApproval.company_id == context.company.id,
+                    or_(
+                        AgentApproval.status == AgentApprovalStatus.RUNNING,
+                        and_(
+                            AgentApproval.status == AgentApprovalStatus.PENDING,
+                            AgentApproval.expires_at > utc_now(),
+                        ),
+                    ),
                 )
-                pending_send = await db.scalar(
-                    select(AgentApproval.id)
-                    .where(
-                        AgentApproval.company_id == context.company.id,
-                        AgentApproval.status == AgentApprovalStatus.PENDING,
-                        AgentApproval.expires_at > utc_now(),
-                        AgentApproval.path.in_(send_paths),
-                    )
-                    .limit(1)
+            )
+            if any(
+                _path_targets_customer_send(
+                    raw_path,
+                    company_id=context.company.id,
+                    linked_template_ids=linked_template_ids,
                 )
-                if pending_send is not None:
-                    raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_PARTY_GUARD_MSG)
+                for raw_path in active_paths
+            ):
+                raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_PARTY_GUARD_MSG)
     party = await parties.update_party(
         db,
         company=context.company,
@@ -466,7 +525,7 @@ def _check_item(result: CounterpartyCheckResult) -> RegisterCheckItemResponse:
 async def check_party_register(
     context: CurrentCompany,
     db: DbSession,
-    orgnr: str | None = None,
+    orgnr: Annotated[str | None, Query(max_length=64)] = None,
     party_pk: int | None = None,
     med_mva: bool = False,
 ) -> RegisterCheckResponse:
@@ -490,6 +549,7 @@ async def check_party_register(
     fails the mod-11 check digit.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    company_id = context.company.id
     if party_pk is None and not (orgnr and orgnr.strip()):
         raise InvalidOrgnrError("oppgi enten organisasjonsnummer (orgnr) eller party_pk")
     if party_pk is not None:
@@ -501,9 +561,10 @@ async def check_party_register(
         )
     else:
         assert orgnr is not None  # noqa: S101
+        await release_db_before_io(db)
         result = await party_warnings.check_orgnr(orgnr, charges_vat=med_mva)
     item = _check_item(result)
-    return RegisterCheckResponse(company_id=context.company.id, **item.model_dump())
+    return RegisterCheckResponse(company_id=company_id, **item.model_dump())
 
 
 @router.post("/companies/{company_id}/parter/registerkontroll", openapi_extra=KEY_READ)
@@ -529,6 +590,7 @@ async def check_parties_register_batch(
     ``viewer``). Refusals: 422 when ``party_ids`` is empty or exceeds 50 items.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    company_id = context.company.id
     summary = await party_warnings.check_parties_batch(
         db,
         company=context.company,
@@ -536,7 +598,7 @@ async def check_parties_register_batch(
         charges_vat=payload.med_mva,
     )
     return BatchRegisterCheckResponse(
-        company_id=context.company.id,
+        company_id=company_id,
         checked_count=summary.checked_count,
         warning_count=summary.warning_count,
         unavailable_count=summary.unavailable_count,

@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from fastapi import APIRouter, BackgroundTasks, Request, status
 
 from myntos.api.deps import CurrentCompany, CurrentUser, DbSession, key_post
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import payments as faktura_payments
+from myntos.domain.faktura import portal as portal_service
+from myntos.domain.faktura.errors import InvoiceNotFoundError, PaymentNotFoundError
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT, _MAX_PG_INT32
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.errors import InvalidAmountError
+from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.peppol import service as peppol_service
 from myntos.domain.webhooks import service as webhook_service
 
 from .helpers import _faktura_response, _settled_faktura_response
@@ -17,6 +26,31 @@ from .schemas import (
 )
 
 router = APIRouter(tags=["faktura"])
+
+
+def _check_document_id(document_id: int) -> None:
+    if document_id < 1 or document_id > _MAX_PG_INT32:
+        raise InvoiceNotFoundError("finner ikke fakturaen")
+
+
+def _check_voucher_id(voucher_id: int) -> None:
+    if voucher_id < 1 or voucher_id > _MAX_PG_INT32:
+        raise PaymentNotFoundError("finner ikke innbetalingen på denne fakturaen")
+
+
+def _check_payment_bounds(*values: Decimal | None) -> None:
+    """Reject non-finite, non-positive, extreme, or sub-øre amounts before quantize_money()."""
+    for value in values:
+        if value is None:
+            continue
+        if not value.is_finite():
+            raise InvalidAmountError("beløpet er ikke et gyldig tall")
+        if value <= ZERO:
+            raise InvalidAmountError("beløpet må være større enn null")
+        if value > _MAX_MONEY_AMOUNT:
+            raise InvalidAmountError("beløpet er for høyt")
+        if quantize_money(value) <= ZERO:
+            raise InvalidAmountError("beløpet må være større enn null")
 
 
 @router.post(
@@ -58,6 +92,8 @@ async def register_payment(
     ``closed_financial_year``; 404 ``invoice_not_found``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _check_document_id(document_id)
+    _check_payment_bounds(payload.amount, payload.paid_nok, payload.settled_foreign_amount)
     document, _ = await faktura_payments.register_payment(
         db,
         company=context.company,
@@ -115,6 +151,7 @@ async def reverse_all_payments(
     ``closed_financial_year``. Requires ``ledger:write`` and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _check_document_id(document_id)
     document, _ = await faktura_payments.reverse_all_payments(
         db,
         company=context.company,
@@ -158,6 +195,8 @@ async def reverse_payment(
     ``ledger:write`` and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _check_document_id(document_id)
+    _check_voucher_id(voucher_id)
     document, _ = await faktura_payments.reverse_payment(
         db,
         company=context.company,
@@ -203,6 +242,8 @@ async def register_credit_note_refund(
     ``invoice_not_found``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _check_document_id(document_id)
+    _check_payment_bounds(payload.amount, payload.paid_nok, payload.settled_foreign_amount)
     document, _ = await faktura_payments.register_credit_note_refund(
         db,
         company=context.company,
@@ -217,4 +258,19 @@ async def register_credit_note_refund(
     refund_settlement = await faktura_payments.refund_settlement_of(
         db, company=context.company, document=document
     )
-    return _faktura_response(document, refund_settlement=refund_settlement)
+    sent = await peppol_service.latest_transmissions(
+        db, company=context.company, document_pks=[document.id]
+    )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, context.company.id, [document.id]
+    )
+    return _faktura_response(
+        document,
+        sending=sent.get(document.id),
+        refund_settlement=refund_settlement,
+        attachments=attachments,
+        internal_note=internal_notes.get(document.id),
+    )

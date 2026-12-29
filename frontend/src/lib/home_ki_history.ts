@@ -18,7 +18,7 @@ import type {
 } from './api';
 import type { ChatActionProposal } from './api_autopost';
 import { createUserChatMessageElement } from './chat_user_message';
-import { show } from './dom';
+import { el, maybe, show } from './dom';
 import { clearHomeKiPrompt } from './home_ki_prompt';
 import { t } from './i18n';
 import { renderMessageAttachments } from './kiattachments';
@@ -381,6 +381,81 @@ export function resetHomeActiveTurnSlots(slots: ActiveTurnDomSlots): void {
   slots.actionsEl.replaceChildren();
   delete slots.levelEl.dataset.level;
   show(slots.levelEl, false);
+}
+
+export interface HomeKiDomElements {
+  kiWelcome: HTMLElement;
+  kiHomeForm: HTMLFormElement;
+  kiHomeInput: HTMLTextAreaElement;
+  kiHomeSend: HTMLButtonElement;
+  kiHomeStatus: HTMLParagraphElement;
+  kiHomeThread: HTMLDivElement;
+  kiHomeHistory: HTMLDivElement;
+  kiHomePrompt: HTMLDivElement;
+  kiHomeAnswer: HTMLDivElement;
+  kiHomeAnswerTitle: HTMLSpanElement;
+  kiHomeAnswerLevel: HTMLSpanElement;
+  kiHomeAnswerClose: HTMLButtonElement;
+  kiHomeAnswerThinking: HTMLDivElement;
+  kiHomeAnswerBody: HTMLDivElement;
+  kiHomeAnswerProposals: HTMLDivElement;
+  kiHomeAnswerNotices: HTMLUListElement;
+  kiHomeAnswerActions: HTMLDivElement;
+  contextSlot: HTMLDivElement | null;
+}
+
+/** Query the front-page `#ki-welcome` DOM slots mounted from `#dashboard-view`. */
+export function queryHomeKiElements(): HomeKiDomElements {
+  return {
+    kiWelcome: el('#ki-welcome'),
+    kiHomeForm: el<HTMLFormElement>('#ki-home-form'),
+    kiHomeInput: el<HTMLTextAreaElement>('#ki-home-input'),
+    kiHomeSend: el<HTMLButtonElement>('#ki-home-send'),
+    kiHomeStatus: el<HTMLParagraphElement>('#ki-home-status'),
+    kiHomeThread: el<HTMLDivElement>('#ki-home-thread'),
+    kiHomeHistory: el<HTMLDivElement>('#ki-home-history'),
+    kiHomePrompt: el<HTMLDivElement>('#ki-home-prompt'),
+    kiHomeAnswer: el<HTMLDivElement>('#ki-home-answer'),
+    kiHomeAnswerTitle: el<HTMLSpanElement>('#ki-home-answer-title'),
+    kiHomeAnswerLevel: el<HTMLSpanElement>('#ki-home-answer-level'),
+    kiHomeAnswerClose: el<HTMLButtonElement>('#ki-home-answer-close'),
+    kiHomeAnswerThinking: el<HTMLDivElement>('#ki-home-answer-thinking'),
+    kiHomeAnswerBody: el<HTMLDivElement>('#ki-home-answer-body'),
+    kiHomeAnswerProposals: el<HTMLDivElement>('#ki-home-answer-proposals'),
+    kiHomeAnswerNotices: el<HTMLUListElement>('#ki-home-answer-notices'),
+    kiHomeAnswerActions: el<HTMLDivElement>('#ki-home-answer-actions'),
+    contextSlot: maybe<HTMLDivElement>('#ki-home-context-warning'),
+  };
+}
+
+export function homeActiveTurnSlots(dom: HomeKiDomElements): ActiveTurnDomSlots {
+  return {
+    promptEl: dom.kiHomePrompt,
+    answerEl: dom.kiHomeAnswer,
+    titleEl: dom.kiHomeAnswerTitle,
+    levelEl: dom.kiHomeAnswerLevel,
+    thinkingEl: dom.kiHomeAnswerThinking,
+    bodyEl: dom.kiHomeAnswerBody,
+    proposalsEl: dom.kiHomeAnswerProposals,
+    noticesEl: dom.kiHomeAnswerNotices,
+    actionsEl: dom.kiHomeAnswerActions,
+  };
+}
+
+/** Default placeholder for the front-page KI composer (`/`). */
+export function defaultHomeKiPlaceholder(): string {
+  return t(
+    'Spør om frister, tall eller regler, send en faktura, eller før en utgift …',
+    'Ask about deadlines, numbers, or rules, send an invoice, or record an expense …',
+  );
+}
+
+/** Follow-up placeholder while an inline invoice draft is active on `/`. */
+export function invoiceDraftHomeKiPlaceholder(): string {
+  return t(
+    'Skriv endringer på fakturaen (f.eks. ny pris eller forfall), eller spør om noe nytt …',
+    'Type invoice changes (e.g. new price or due date), or ask something new …',
+  );
 }
 
 /** Render destination links and optional «Fortsett i KI-chat →» button for an inline answer. */

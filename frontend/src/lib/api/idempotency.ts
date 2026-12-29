@@ -67,6 +67,13 @@ const FORBIDDEN_SEGMENTS = [
   '/godkjenninger/',
 ] as const;
 
+// Mirrors `_FORBIDDEN_PATTERNS` in `backend/src/myntos/auth/idempotency.py`:
+// routes returning live BankID SCA challenge URLs/tokens must never be cached.
+const FORBIDDEN_PATTERNS = [
+  /\/bankkobling\/betalinger\/[^/]+\/avbryt$/,
+  /\/bankkobling\/samtykke\/[^/]+\/oppdater$/,
+] as const;
+
 interface PendingEntry {
   key: string;
   createdAt: number;
@@ -93,9 +100,49 @@ const ACTION_SUFFIXES = new Set([
   'stopp',
 ]);
 
+function decodePercentSafe(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname.replace(/%([0-9a-fA-F]{2})/g, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : `%${hex}`;
+    });
+  }
+}
+
+/**
+ * Canonicalize an API path for forbidden-route, action-route, and resource-key
+ * matching: strips query/fragment, decodes percent-encoded segments safely
+ * (preserving encoded `?`/`#` so re-parsing cannot truncate), normalizes
+ * backslashes, resolves dot-segments (`/.`, `/..`), and collapses slashes.
+ */
+function normalizeIdempotencyPath(path: string): string {
+  const withoutHash = path.split('#', 1)[0] ?? '';
+  const raw = withoutHash.split('?', 1)[0] ?? '';
+  const base = 'https://myntos.invalid';
+  let pathname = raw;
+  try {
+    pathname = new URL(raw.replace(/^\/+/, '/'), base).pathname;
+  } catch {
+    pathname = raw;
+  }
+  const decoded = decodePercentSafe(pathname)
+    .replace(/\\/g, '/')
+    .replace(/\?/g, '%3F')
+    .replace(/#/g, '%23')
+    .replace(/^\/+/, '/');
+  try {
+    pathname = new URL(decoded, base).pathname;
+  } catch {
+    pathname = decoded;
+  }
+  return pathname.replace(/\/+/g, '/').replace(/\/+$/, '');
+}
+
 /** True when a path targets an on/off or state-transition action endpoint. */
 export function isActionPath(path: string): boolean {
-  const pathname = (path.split('?', 1)[0] ?? '').replace(/\/+$/, '');
+  const pathname = normalizeIdempotencyPath(path);
   const parts = pathname.split('/');
   const last = parts[parts.length - 1]?.toLowerCase() ?? '';
   return parts.length > 2 && ACTION_SUFFIXES.has(last);
@@ -117,7 +164,7 @@ function shouldInvalidateResource(method: string, path: string): boolean {
  * invalidate any stale pending retry key on the same resource.
  */
 export function resourceKeyForPath(path: string): string {
-  const pathname = (path.split('?', 1)[0] ?? '').replace(/\/+$/, '');
+  const pathname = normalizeIdempotencyPath(path);
   const parts = pathname.split('/');
   const last = parts[parts.length - 1]?.toLowerCase() ?? '';
   if (parts.length > 2 && ACTION_SUFFIXES.has(last)) {
@@ -138,11 +185,12 @@ export function invalidateIdempotencyForResource(path: string, keepFingerprint?:
 
 /** True when the backend refuses `Idempotency-Key` for this endpoint path. */
 export function isIdempotencyForbiddenPath(path: string): boolean {
-  const pathname = path.split('?', 1)[0]?.replace(/\/+$/, '') ?? '';
+  const pathname = normalizeIdempotencyPath(path).toLowerCase();
   return (
     FORBIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ||
     FORBIDDEN_SUFFIXES.some((suffix) => pathname.endsWith(suffix)) ||
-    FORBIDDEN_SEGMENTS.some((segment) => pathname.includes(segment))
+    FORBIDDEN_SEGMENTS.some((segment) => pathname.includes(segment)) ||
+    FORBIDDEN_PATTERNS.some((pattern) => pattern.test(pathname))
   );
 }
 
@@ -162,7 +210,12 @@ function generateIdempotencyKey(): string {
 
 /** Fast non-cryptographic 64-bit fingerprint so raw request bodies are never stored in memory. */
 function fingerprintRequest(method: string, path: string, body: BodyInit | null | undefined): string {
-  const bodyStr = typeof body === 'string' ? body : '';
+  const bodyStr =
+    typeof body === 'string'
+      ? body
+      : typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams
+        ? body.toString()
+        : '';
   const input = `${method}\n${path}\n${bodyStr}`;
   let h1 = 0x811c9dc5;
   let h2 = 0x84222325;
@@ -222,6 +275,7 @@ function withHeader(headers: HeadersInit | undefined, name: string, value: strin
 function isMultipartRequest(init: RequestInit): boolean {
   if (typeof FormData !== 'undefined' && init.body instanceof FormData) return true;
   if (typeof Blob !== 'undefined' && init.body instanceof Blob) return true;
+  if (typeof ReadableStream !== 'undefined' && init.body instanceof ReadableStream) return true;
   if (init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)) return true;
   const contentType = readHeaderValue(init.headers, 'Content-Type');
   return contentType !== null && contentType.toLowerCase().startsWith('multipart/');

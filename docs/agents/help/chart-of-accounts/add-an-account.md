@@ -1,6 +1,6 @@
 ---
 title: Add an account
-description: How an administrator adds a new account to the company's chart of accounts (kontoplan) on the Kontoplan page in Myntos, with its NS 4102 number, name and næringsspesifikasjon post. Use when someone needs an account the books do not have, such as a separate account for hosting, leasing or a loan.
+description: How a regnskapsfører, administrator, or owner adds a new account to the company's chart of accounts (kontoplan) on the Kontoplan page in Myntos, with its NS 4102 number, name and næringsspesifikasjon post. Use when someone needs an account the books do not have, such as a separate account for hosting, leasing or a loan.
 pages: /kontoplan/
 skill: myntos-kontoplan
 ---
@@ -24,7 +24,7 @@ them which number to use.
 
 ## Before they start
 
-- The role «Administrator» or «Eier»:
+- The role «Regnskapsfører», «Administrator», or «Eier» (`ledger:chart`):
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 - The number must not be in the list already. If it is there as
   «Deaktivert», switch it back on instead:
@@ -48,7 +48,7 @@ them which number to use.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Legg til konto» box | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| No «Legg til konto» box | Their role is «Medlem», «Leser», or «Revisor» | Ask a «Regnskapsfører», «Administrator», or «Eier» |
 | «kontoplanen har allerede konto …» | The number is taken, perhaps by a deactivated account | Use that account, or press «Aktiver» on it |
 | «kontoklasse 1 til 8 kan brukes; klasse 9 er til intern bruk …» | Numbers starting with 9 are not used in the books | Choose a number in class 1 to 8 |
 | «kontonummeret må være fire siffer, som i NS 4102» or «String should have at least 4 characters» | Not four digits | Type four digits |

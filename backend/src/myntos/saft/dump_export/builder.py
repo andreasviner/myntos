@@ -8,7 +8,6 @@ import zipfile
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import __version__
@@ -16,6 +15,7 @@ from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura.models import (
     DEFAULT_DOCUMENT_NUMBER_FORMAT,
     DocumentSeries,
@@ -49,28 +49,22 @@ from myntos.saft.dump_export.master_data import (
     _export_parties,
     _export_products,
 )
+from myntos.saft.dump_export.snapshot import load_dump_snapshot
 from myntos.storage.base import DocumentStorage
 
 
-async def _export_company_metadata(
-    db: AsyncSession,
+def _export_company_metadata(
     writer: _DumpWriter,
     *,
     company: Company,
+    series: DocumentSeries | None,
+    year_series_rows: list[DocumentYearSeries],
     logo_arc: str | None,
     bank_accounts_json: list[dict[str, Any]],
     fiscal_years: list[int],
     fy_by_year: dict[int, FinancialYear],
 ) -> None:
     """Write ``data/selskap.json`` with company settings, invoice series, and fiscal years."""
-    series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
-    year_series_rows = list(
-        await db.scalars(
-            select(DocumentYearSeries)
-            .where(DocumentYearSeries.company_id == company.id)
-            .order_by(DocumentYearSeries.year)
-        )
-    )
     vat_period_map = {
         "toMaaneder": "alminnelig",
         "maaned": "maanedlig",
@@ -250,6 +244,17 @@ async def build_regnskap_dump(
     """
     moment = exported_at or utc_now()
     zip_time = _zip_datetime(moment)
+
+    # Phase 1: Snapshot every company-scoped DB table & derived opening balance
+    # before releasing the DB connection for multi-file R2/PDF/ZIP I/O.
+    snapshot = await load_dump_snapshot(
+        db,
+        company=company,
+        year=year,
+        include_unmasked_fnr_filings=include_unmasked_fnr_filings,
+    )
+    await release_db_before_io(db)
+
     spool: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(  # noqa: SIM115
         max_size=_SPOOL_MAX_MEMORY
     )
@@ -259,78 +264,80 @@ async def build_regnskap_dump(
             writer = _DumpWriter(archive, zip_time)
 
             # 1-4. Master data: accounts, dimensions, parties, products
-            accounts, accounts_json = await _export_accounts(db, writer, company=company, year=year)
-            dim_types, dimensions_json = await _export_dimensions(db, writer, company=company)
-            party_key_by_id, parties_json = await _export_parties(
-                db, writer, company=company, year=year
+            accounts_json = _export_accounts(
+                writer,
+                accounts=snapshot.accounts,
+                year=year,
+                fiscal_years=snapshot.fiscal_years,
+                derived_account_openings=snapshot.openings.account_by_year,
             )
-            products_json = await _export_products(db, writer, company=company)
+            dimensions_json = _export_dimensions(writer, dim_types=snapshot.dim_types)
+            party_key_by_id, parties_json = _export_parties(
+                writer,
+                parties=snapshot.parties,
+                year=year,
+                fiscal_years=snapshot.fiscal_years,
+                derived_party_openings=snapshot.openings.party_by_year,
+            )
+            products_json = _export_products(writer, products=snapshot.products)
 
             # 5. Posted vouchers, attachments, explanations, and per-year CSV reports
             ledger = await _export_vouchers_and_reports(
-                db,
                 storage,
                 writer,
-                company=company,
-                year=year,
-                accounts=accounts,
+                snapshot=snapshot,
                 accounts_json=accounts_json,
-                dim_types=dim_types,
                 party_key_by_id=party_key_by_id,
             )
 
             # 6-11. Invoices, fixed assets, bank, incoming docs, payroll
             invoices_json = await _export_sales_invoices(
-                db,
                 storage,
                 writer,
-                company=company,
-                year=year,
+                snapshot=snapshot,
                 moment=moment,
                 party_key_by_id=party_key_by_id,
                 tx_key_by_pk=ledger.tx_key_by_pk,
             )
-            si_json = await _export_supplier_invoices(
-                db,
+            si_json = _export_supplier_invoices(
                 writer,
-                company=company,
-                year=year,
+                snapshot=snapshot,
                 party_key_by_id=party_key_by_id,
                 tx_key_by_pk=ledger.tx_key_by_pk,
             )
-            assets_json = await _export_fixed_assets(db, writer, company=company)
-            bank_accounts_json = await _export_bank(db, storage, writer, company=company)
+            assets_json = _export_fixed_assets(writer, snapshot=snapshot)
+            bank_accounts_json = await _export_bank(storage, writer, snapshot=snapshot)
             incoming_json = await _export_incoming(
-                db,
                 storage,
                 writer,
-                company=company,
+                snapshot=snapshot,
                 tx_key_by_pk=ledger.tx_key_by_pk,
             )
             await _export_payroll(
-                db,
                 storage,
                 writer,
-                company=company,
-                year=year,
+                snapshot=snapshot,
                 tx_key_by_pk=ledger.tx_key_by_pk,
             )
 
             # 12-13. Statutory filings, previously imported documents, and company logo
             await _export_filings(
-                db,
                 storage,
                 writer,
                 company=company,
+                snapshot=snapshot,
                 include_unmasked_fnr_filings=include_unmasked_fnr_filings,
             )
-            logo_arc = await _export_imported_docs_and_logo(db, storage, writer, company=company)
+            logo_arc = await _export_imported_docs_and_logo(
+                storage, writer, company=company, snapshot=snapshot
+            )
 
             # 14. Company & fiscal years metadata
-            await _export_company_metadata(
-                db,
+            _export_company_metadata(
                 writer,
                 company=company,
+                series=snapshot.document_series,
+                year_series_rows=snapshot.document_year_series,
                 logo_arc=logo_arc,
                 bank_accounts_json=bank_accounts_json,
                 fiscal_years=ledger.fiscal_years,
@@ -368,6 +375,6 @@ async def build_regnskap_dump(
             spool=spool,
             file_count=len(writer.files_meta) + 1,
         )
-    except Exception:
+    except BaseException:
         spool.close()
         raise

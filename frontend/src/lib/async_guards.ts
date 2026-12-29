@@ -36,6 +36,48 @@ export function createRequestSequence(): RequestSequence {
   };
 }
 
+/**
+ * Execute an async refresh under a monotonic `RequestSequence`.
+ * Stale resolutions and stale rejections are silently discarded so rapid
+ * filter or week switches cannot overwrite newer UI state. Unless
+ * `throwOnError` is true (e.g. initial mount / `refreshAfterWrite`), latest
+ * errors are forwarded to `onError` and swallowed to prevent unhandled
+ * rejections from `void refresh()` event handlers.
+ */
+export async function runLatest<T>(
+  seq: RequestSequence,
+  load: () => Promise<T>,
+  onResult: (value: T) => void,
+  onError?: (error: unknown) => void,
+  throwOnError = false,
+): Promise<void> {
+  const ticket = seq.next();
+  try {
+    const value = await load();
+    if (seq.isCurrent(ticket)) onResult(value);
+  } catch (error: unknown) {
+    if (!seq.isCurrent(ticket)) return;
+    if (throwOnError) throw error;
+    onError?.(error);
+  }
+}
+
+/**
+ * Return the latest government filing (MVA return / skattemelding) that should
+ * auto-poll for Skatteetaten's receipt/answer on load, or null when polling
+ * must not start automatically.
+ */
+export function latestSentFilingToAutoPoll<T extends { status: string }>(
+  filings: readonly T[],
+  governmentLoggedIn: boolean,
+  mayWrite: boolean,
+): T | null {
+  if (!mayWrite || !governmentLoggedIn) return null;
+  const latest = filings[0];
+  if (latest === undefined || latest.status !== 'sendt') return null;
+  return latest;
+}
+
 export function refreshFailedNotice(successMessage?: string): string {
   const suffix = t(
     'Oversikten kunne ikke oppdateres automatisk. Last siden på nytt for å se endringen.',
@@ -100,11 +142,14 @@ export function createVisibilityPollController(
   const maxConsecutiveErrors = options.maxConsecutiveErrors ?? 5;
 
   let timer: number | null = null;
-  let inFlight = false;
+  let generation = 0;
+  let inFlightGeneration: number | null = null;
   let consecutiveErrors = 0;
   let stoppedOnErrors = false;
   let active = false;
   let destroyed = false;
+
+  const isInFlight = (): boolean => inFlightGeneration !== null && inFlightGeneration === generation;
 
   const clearTimer = (): void => {
     if (timer !== null) {
@@ -124,7 +169,7 @@ export function createVisibilityPollController(
 
   const armNext = (): void => {
     clearTimer();
-    if (destroyed || !active || stoppedOnErrors || inFlight) return;
+    if (destroyed || !active || stoppedOnErrors || isInFlight()) return;
     if (!options.hasWork()) {
       active = false;
       return;
@@ -137,7 +182,7 @@ export function createVisibilityPollController(
   };
 
   const runTick = async (): Promise<void> => {
-    if (destroyed || inFlight || !active) return;
+    if (destroyed || isInFlight() || !active) return;
     if (!options.hasWork()) {
       active = false;
       clearTimer();
@@ -145,12 +190,15 @@ export function createVisibilityPollController(
     }
     if (isDocumentHidden()) return;
 
-    inFlight = true;
+    const runGen = generation;
+    inFlightGeneration = runGen;
     try {
       await options.poll();
+      if (destroyed || runGen !== generation || !active) return;
       consecutiveErrors = 0;
       stoppedOnErrors = false;
     } catch (error: unknown) {
+      if (destroyed || runGen !== generation || !active) return;
       consecutiveErrors += 1;
       options.onError?.(error, consecutiveErrors);
       if (consecutiveErrors >= maxConsecutiveErrors) {
@@ -161,8 +209,9 @@ export function createVisibilityPollController(
         return;
       }
     } finally {
-      inFlight = false;
+      if (inFlightGeneration === runGen) inFlightGeneration = null;
     }
+    if (destroyed || runGen !== generation || !active) return;
     armNext();
   };
 
@@ -170,8 +219,9 @@ export function createVisibilityPollController(
     if (destroyed || !active || stoppedOnErrors) return;
     if (isDocumentHidden()) {
       clearTimer();
-    } else if (options.hasWork() && !inFlight) {
-      void runTick();
+    } else if (options.hasWork() && !isInFlight()) {
+      if (consecutiveErrors > 0) armNext();
+      else void runTick();
     }
   };
 
@@ -183,15 +233,20 @@ export function createVisibilityPollController(
     schedule() {
       if (destroyed) return;
       if (!options.hasWork()) {
+        generation += 1;
         active = false;
         clearTimer();
         return;
       }
-      stoppedOnErrors = false;
+      if (stoppedOnErrors) {
+        consecutiveErrors = 0;
+        stoppedOnErrors = false;
+      }
       active = true;
       armNext();
     },
     stop() {
+      generation += 1;
       active = false;
       consecutiveErrors = 0;
       stoppedOnErrors = false;
@@ -199,6 +254,7 @@ export function createVisibilityPollController(
     },
     triggerNow() {
       if (destroyed) return;
+      generation += 1;
       consecutiveErrors = 0;
       stoppedOnErrors = false;
       active = options.hasWork();
@@ -207,6 +263,7 @@ export function createVisibilityPollController(
     },
     destroy() {
       destroyed = true;
+      generation += 1;
       active = false;
       clearTimer();
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {

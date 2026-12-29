@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import type { SuggestionNote } from './api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CompanyCatalogue, IncomingEhfDetail, SuggestionNote } from './api';
 import {
+  buildMottakCompactSnapshot,
   canShowMottakCompactCard,
   compactNoteViewModels,
   mottakCompactSubtitle,
@@ -31,8 +32,11 @@ describe('canShowMottakCompactCard', () => {
     };
     expect(canShowMottakCompactCard({ ...base, currency: 'EUR' })).toBe(false);
     expect(canShowMottakCompactCard({ ...base, amount: '' })).toBe(false);
+    expect(canShowMottakCompactCard({ ...base, amount: '0.00' })).toBe(false);
+    expect(canShowMottakCompactCard({ ...base, amount: '-100.00' })).toBe(false);
     expect(canShowMottakCompactCard({ ...base, status: 'bokfort' })).toBe(false);
     expect(canShowMottakCompactCard({ ...base, supplierModeNeedsInfo: true })).toBe(false);
+    expect(canShowMottakCompactCard({ ...base, hasUnresolvedQuestions: true })).toBe(false);
   });
 
   it('allows compact card for complete multi-line composite suggestions and blocks incomplete ones', () => {
@@ -170,5 +174,75 @@ describe('compactNoteViewModels', () => {
       expect(view[0]?.linkHref).toBeNull();
       expect(view[0]?.linkLabel).toBeNull();
     }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('buildMottakCompactSnapshot EHF warnings', () => {
+  it('surfaces prepaid and mixed-VAT warnings on the EHF compact card', () => {
+    const domMap: Record<string, { value?: string; hidden?: boolean; textContent?: string }> = {
+      '#book-mode': { value: 'supplier_invoice' },
+      '#book-amount': { value: '1250.00' },
+      '#book-date': { value: '2026-12-01' },
+      '#book-due-date': { value: '2026-12-15' },
+      '#book-method': { value: 'bank' },
+      '#book-pay-now-btn': { hidden: true },
+    };
+    vi.stubGlobal('document', {
+      documentElement: { dataset: { lang: 'nb' } },
+      querySelector: (sel: string) => domMap[sel] ?? null,
+    });
+
+    const ehf = {
+      id: 9,
+      document_type: 'faktura',
+      invoice_number: 'INV-99',
+      currency: 'NOK',
+      gross_amount: '1250.00',
+      prepaid_amount: '1250.00',
+      payable_amount: '0.00',
+      seller_name: 'Leverandør AS',
+      status: 'ny',
+      has_mixed_vat: true,
+    } as IncomingEhfDetail;
+
+    const catalogue = {
+      types: [
+        {
+          code: 'kontor',
+          label: 'Kontorrekvisita',
+          direction: 'ut',
+          account_number: '6800',
+          default_tax_code: '1',
+          note: '',
+          reverses: null,
+          books_as: 'ut',
+        },
+      ],
+      tax_codes: [
+        { code: '1', description: 'Inngående mva 25 %', rate_percent: '25', kind: 'inngaaende' },
+      ],
+    } as unknown as CompanyCatalogue;
+
+    const snap = buildMottakCompactSnapshot({
+      target: 'ehf',
+      selectedEhf: ehf,
+      selectedMail: null,
+      catalogue,
+      mayWrite: true,
+      directAccountMode: false,
+      accountPicker: null,
+      typeSelect: { value: 'kontor' } as HTMLSelectElement,
+      taxSelect: { value: '1' } as HTMLSelectElement,
+      mailPartySelect: { value: '', selectedOptions: [] } as unknown as HTMLSelectElement,
+      postingPreviewEl: { textContent: '' } as HTMLElement,
+    });
+
+    expect(snap.eligible).toBe(true);
+    expect(snap.warningText).toContain('Ikke betal denne fakturaen på nytt');
+    expect(snap.warningText).toContain('flere mva-satser');
   });
 });

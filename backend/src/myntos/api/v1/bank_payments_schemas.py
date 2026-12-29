@@ -4,15 +4,30 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from myntos.api.v1 import open_banking_ztl as ztl_api
+from myntos.api.v1._open_banking_sca import ScaChallengeResponse as ScaChallengeResponse
 from myntos.domain.bank import ocr as ocr_service
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bank.pain001_guards import MAX_PG_INT32
+from myntos.domain.bank.pain001_xml import MAX_PAYMENT_AMOUNT
 from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.integrations import open_banking
+
+PgInt32Id = Annotated[int, Field(ge=1, le=MAX_PG_INT32)]
+
+
+def _reject_control_chars(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError("feltet kan ikke inneholde kontrolltegn")
+    return value
+
 
 # --- Schemas: Multi-account GL mapping & reconciliation (#73) -------------------
 
@@ -83,8 +98,10 @@ class BankAccountMappingResponse(BaseModel):
 class SplitVoucherRequest(BaseModel):
     """Reconcile one posted bank voucher across two or more bank statement lines."""
 
-    voucher_id: int = Field(ge=1)
-    line_ids: list[int] = Field(min_length=2, max_length=bank_service.MAX_MULTI_VOUCHER_MATCHES)
+    voucher_id: PgInt32Id
+    line_ids: list[PgInt32Id] = Field(
+        min_length=2, max_length=bank_service.MAX_MULTI_VOUCHER_MATCHES
+    )
 
 
 class SplitVoucherLineResponse(BaseModel):
@@ -189,16 +206,29 @@ class OcrSettleResponse(BaseModel):
 # --- Schemas: ISO 20022 pain.001 / pain.002 Remittering (#11) -------------------
 
 
+def _require_whole_ore(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    if value != value.quantize(ORE):
+        raise ValueError("beløpet kan ikke ha mer enn to desimaler (hele øre)")
+    return value
+
+
 class SupplierPaymentItemRequest(BaseModel):
     """Supplier invoice payment instruction with optional partial amount or overrides."""
 
-    supplier_invoice_id: int = Field(ge=1)
-    amount: Decimal | None = Field(default=None, gt=0)
+    supplier_invoice_id: PgInt32Id
+    amount: Decimal | None = Field(default=None, gt=ZERO, le=MAX_PAYMENT_AMOUNT)
     creditor_account: str | None = Field(default=None, max_length=34)
     creditor_bic: str | None = Field(default=None, max_length=16)
     creditor_country: str | None = Field(default=None, max_length=8)
     use_message: bool = False
     remittance_info: str | None = Field(default=None, max_length=140)
+
+    @field_validator("amount")
+    @classmethod
+    def _validate_amount_precision(cls, value: Decimal | None) -> Decimal | None:
+        return _require_whole_ore(value)
 
 
 class ManualPaymentItemRequest(BaseModel):
@@ -209,23 +239,30 @@ class ManualPaymentItemRequest(BaseModel):
     creditor_account: str = Field(min_length=11, max_length=34)
     creditor_bic: str | None = Field(default=None, max_length=16)
     creditor_country: str = Field(default="NO", max_length=8)
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=ZERO, le=MAX_PAYMENT_AMOUNT)
     currency: str = Field(default="NOK", min_length=3, max_length=3)
     kid: str | None = Field(default=None, max_length=25)
     remittance_info: str | None = Field(default=None, max_length=140)
     due_date: date | None = None
 
+    @field_validator("amount")
+    @classmethod
+    def _validate_amount_precision(cls, value: Decimal) -> Decimal:
+        checked = _require_whole_ore(value)
+        assert checked is not None  # noqa: S101 - non-optional field
+        return checked
+
 
 class CreatePaymentBatchRequest(BaseModel):
     """Create a draft ISO 20022 pain.001 payment batch from bills, payroll, or tax lines."""
 
-    source_bank_account_id: int = Field(ge=1)
+    source_bank_account_id: PgInt32Id
     execution_date: date
     require_two_person_approval: bool = True
     note: str | None = Field(default=None, max_length=500)
-    supplier_invoice_ids: list[int] = Field(default_factory=list, max_length=500)
+    supplier_invoice_ids: list[PgInt32Id] = Field(default_factory=list, max_length=500)
     supplier_items: list[SupplierPaymentItemRequest] = Field(default_factory=list, max_length=500)
-    payroll_run_id: int | None = Field(default=None, ge=1)
+    payroll_run_id: PgInt32Id | None = Field(default=None)
     include_forskuddstrekk: bool = True
     forskuddstrekk_kid: str | None = Field(default=None, max_length=25)
     manual_items: list[ManualPaymentItemRequest] = Field(default_factory=list, max_length=500)
@@ -321,7 +358,7 @@ class BankConsentResponse(BaseModel):
     status: str
     effective_status: str
     consent_url: str | None
-    sca: ztl_api.ScaChallengeResponse | None = None
+    sca: ScaChallengeResponse | None = None
     valid_days: int
     granted_at: datetime | None
     expires_at: datetime | None
@@ -365,7 +402,7 @@ class InitiateConsentRequest(BaseModel):
         min_length=1,
         max_length=32,
     )
-    bank_account_id: int | None = Field(default=None, ge=1)
+    bank_account_id: PgInt32Id | None = Field(default=None)
     redirect_uri: str = Field(min_length=8, max_length=1024)
     valid_days: Literal[90, 180] = 180
     # ZTL V2 fields (required when starting a live ZTL bank consent flow):
@@ -376,3 +413,15 @@ class InitiateConsentRequest(BaseModel):
     usage: Literal["BUSINESS", "PRIVATE"] = "BUSINESS"
     preferred_sca_method: Literal["Redirect", "Qr"] = "Redirect"
     organization_number_override: str | None = Field(default=None, max_length=16)
+
+    @field_validator(
+        "provider",
+        "redirect_uri",
+        "bic",
+        "bank_user_id",
+        "bank_branch",
+        "organization_number_override",
+    )
+    @classmethod
+    def _validate_no_control_chars(cls, value: str | None) -> str | None:
+        return _reject_control_chars(value)

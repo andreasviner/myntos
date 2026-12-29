@@ -424,6 +424,82 @@ def test_tilbud_workflow_and_strict_master_data_boundaries(client: TestClient) -
         == 403
     )
 
+    # 6. Excluded from /klienter & /klienter/api-nokler and cannot mint/stop agent keys
+    klienter_res = seller_client.get("/api/v1/klienter")
+    assert klienter_res.status_code == 200, klienter_res.text
+    assert klienter_res.json()["clients"] == []
+    klienter_keys_res = seller_client.get("/api/v1/klienter/api-nokler")
+    assert klienter_keys_res.status_code == 200, klienter_keys_res.text
+    assert klienter_keys_res.json()["clients"] == []
+    assert (
+        write(
+            seller_client,
+            "POST",
+            "/api/v1/klienter/api-nokler/opprett",
+            json={"company_ids": [cid], "name": "bot", "scopes": ["read"]},
+        ).status_code
+        == 403
+    )
+    assert (
+        write(
+            seller_client,
+            "POST",
+            "/api/v1/klienter/api-nokler/stopp",
+            json={"keys": [{"company_id": cid, "key_id": 1}]},
+        ).status_code
+        == 403
+    )
+    assert (
+        write(
+            seller_client,
+            "POST",
+            f"/api/v1/companies/{cid}/agent-keys",
+            json={"name": "bot", "scopes": ["read"]},
+        ).status_code
+        == 403
+    )
+
+
+_ALLOWED_TILBUD_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/v1/companies/{company_id}"),
+        ("GET", "/api/v1/companies/{company_id}/sikkerhet/2fa-policy"),
+        ("GET", "/api/v1/companies/{company_id}/faktura/logo"),
+        ("GET", "/api/v1/companies/{company_id}/tilbud"),
+        ("POST", "/api/v1/companies/{company_id}/tilbud"),
+        ("GET", "/api/v1/companies/{company_id}/tilbud/{quote_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/tilbud/{quote_id}"),
+        ("DELETE", "/api/v1/companies/{company_id}/tilbud/{quote_id}"),
+        ("POST", "/api/v1/companies/{company_id}/tilbud/{quote_id}/status"),
+        ("GET", "/api/v1/companies/{company_id}/tilbud/{quote_id}/pdf"),
+        ("GET", "/api/v1/companies/{company_id}/parties"),
+        ("POST", "/api/v1/companies/{company_id}/parties"),
+        ("GET", "/api/v1/companies/{company_id}/parties/{party_pk}"),
+        ("PATCH", "/api/v1/companies/{company_id}/parties/{party_pk}"),
+        ("GET", "/api/v1/companies/{company_id}/produkter"),
+        ("GET", "/api/v1/companies/{company_id}/produkter/{product_id}"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/delingslenker"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/delingslenker"),
+        ("DELETE", "/api/v1/companies/{company_id}/utsendelse/delingslenker/{link_id}"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/epost/status"),
+        ("POST", "/api/v1/companies/{company_id}/utsendelse/epost/send"),
+        ("GET", "/api/v1/companies/{company_id}/utsendelse/epost/logg"),
+        (
+            "GET",
+            "/api/v1/companies/{company_id}/utsendelse/tilbud/{quote_id}/pakkseddel.pdf",
+        ),
+    }
+)
+
+
+_NON_STANDARD_COMPANY_ID_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/v1/companies/slettede/{company_id}/gjenapne"),
+        ("DELETE", "/api/v1/sandbox/{company_id}"),
+        ("POST", "/api/v1/sandbox/{company_id}/nullstill"),
+    }
+)
+
 
 def test_tilbud_role_exhaustive_openapi_zero_books_wall(client: TestClient) -> None:
     """Every non-tilbud company route in the live OpenAPI schema MUST return 403."""
@@ -432,58 +508,48 @@ def test_tilbud_role_exhaustive_openapi_zero_books_wall(client: TestClient) -> N
     seller_client, _ = _invite_and_accept_tilbud(client, cid, email="wall-tilbud@nordlys.no")
 
     schema = app_openapi_schema()
-    allowed_patterns: list[tuple[str, str]] = [
-        ("GET", r"^/api/v1/companies/\{company_id\}$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/sikkerhet/2fa-policy$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/faktura/logo$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/tilbud$"),
-        ("POST", r"^/api/v1/companies/\{company_id\}/tilbud$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/tilbud/\{quote_id\}$"),
-        ("PATCH", r"^/api/v1/companies/\{company_id\}/tilbud/\{quote_id\}$"),
-        ("DELETE", r"^/api/v1/companies/\{company_id\}/tilbud/\{quote_id\}$"),
-        ("POST", r"^/api/v1/companies/\{company_id\}/tilbud/\{quote_id\}/status$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/tilbud/\{quote_id\}/pdf$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/parties$"),
-        ("POST", r"^/api/v1/companies/\{company_id\}/parties$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/parties/\{party_pk\}$"),
-        ("PATCH", r"^/api/v1/companies/\{company_id\}/parties/\{party_pk\}$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/produkter$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/produkter/\{product_id\}$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/utsendelse/delingslenker$"),
-        ("POST", r"^/api/v1/companies/\{company_id\}/utsendelse/delingslenker$"),
-        ("DELETE", r"^/api/v1/companies/\{company_id\}/utsendelse/delingslenker/\{link_id\}$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/utsendelse/epost/status$"),
-        ("POST", r"^/api/v1/companies/\{company_id\}/utsendelse/epost/send$"),
-        ("GET", r"^/api/v1/companies/\{company_id\}/utsendelse/epost/logg$"),
-        (
-            "GET",
-            r"^/api/v1/companies/\{company_id\}/utsendelse/tilbud/\{quote_id\}/pakkseddel\.pdf$",
-        ),
-    ]
+    all_company_id_routes = {
+        (method_lower.upper(), path_tpl)
+        for path_tpl, operations in schema["paths"].items()
+        if "{company_id}" in path_tpl
+        for method_lower in operations
+        if method_lower.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    }
+    live_company_routes = {
+        pair
+        for pair in all_company_id_routes
+        if pair[1].startswith("/api/v1/companies/{company_id}")
+    }
+    other_company_id_routes = all_company_id_routes - live_company_routes
+    assert other_company_id_routes == _NON_STANDARD_COMPANY_ID_ROUTES, (
+        "Unexpected {company_id} routes outside /api/v1/companies/{company_id}: "
+        f"unexpected={sorted(other_company_id_routes - _NON_STANDARD_COMPANY_ID_ROUTES)}, "
+        f"missing={sorted(_NON_STANDARD_COMPANY_ID_ROUTES - other_company_id_routes)}"
+    )
+    stale = sorted(_ALLOWED_TILBUD_ROUTES - live_company_routes)
+    assert not stale, f"_ALLOWED_TILBUD_ROUTES contains removed routes: {stale}"
 
-    def _is_allowed(method: str, path_tpl: str) -> bool:
-        return any(m == method and re.match(pat, path_tpl) for m, pat in allowed_patterns)
+    for method, path_tpl in sorted(other_company_id_routes):
+        concrete = re.sub(r"\{[^}]+\}", "1", path_tpl.replace("{company_id}", str(cid)))
+        resp = write(seller_client, method, concrete, json={})
+        assert resp.status_code in {403, 404}, (
+            f"Expected 403/404 for tilbud role on {method} {path_tpl}, "
+            f"got {resp.status_code}: {resp.text[:200]}"
+        )
 
     checked = 0
-    for path_tpl, operations in schema["paths"].items():
-        if not path_tpl.startswith("/api/v1/companies/{company_id}"):
+    for method, path_tpl in sorted(live_company_routes):
+        if (method, path_tpl) in _ALLOWED_TILBUD_ROUTES:
             continue
-        concrete = path_tpl.replace("{company_id}", str(cid))
-        concrete = re.sub(r"\{[^}]+\}", "1", concrete)
-        for method_lower in operations:
-            method = method_lower.upper()
-            if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-                continue
-            if _is_allowed(method, path_tpl):
-                continue
-            checked += 1
-            if method == "GET":
-                resp = seller_client.get(concrete)
-            else:
-                resp = write(seller_client, method, concrete, json={})
-            assert resp.status_code == 403, (
-                f"Expected 403 for tilbud role on {method} {path_tpl}, "
-                f"got {resp.status_code}: {resp.text[:200]}"
-            )
+        concrete = re.sub(r"\{[^}]+\}", "1", path_tpl.replace("{company_id}", str(cid)))
+        checked += 1
+        if method == "GET":
+            resp = seller_client.get(concrete)
+        else:
+            resp = write(seller_client, method, concrete, json={})
+        assert resp.status_code == 403, (
+            f"Expected 403 for tilbud role on {method} {path_tpl}, "
+            f"got {resp.status_code}: {resp.text[:200]}"
+        )
 
     assert checked >= 150, f"Expected broad OpenAPI company route scan, only checked {checked}"

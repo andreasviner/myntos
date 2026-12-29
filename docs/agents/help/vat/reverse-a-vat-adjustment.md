@@ -22,7 +22,7 @@ right one.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The year of the entry is not closed.
 
 ## Steps

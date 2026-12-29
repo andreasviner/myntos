@@ -22,13 +22,20 @@ import {
   type NavModuleItem,
   type NavSpecialtyRule,
 } from './quicknav';
-import { SESSION_EVENT, patchCachedSessionUser, signedInHint } from './session';
+import {
+  SESSION_EVENT,
+  patchCachedSessionUser,
+  registerSessionClearHook,
+  signedInHint,
+} from './session';
+import { safeLocalStorage as storage } from './storage';
 
 const STORAGE_PREFIX = 'myntos.favorites.';
 const LAST_USER_KEY = `${STORAGE_PREFIX}last`;
 
 let activeUserId: number | null = null;
 let favorites: string[] = [];
+let lastConfirmedFavorites: string[] = [];
 let activeCompanyCtx: {
   orgForm: string | null;
   vatRegistered: boolean;
@@ -40,16 +47,11 @@ let activeCompanyCtx: {
   companyCount: 0,
   agentAccessEnabled: false,
 };
-let listenersBound = false;
-let saving = false;
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+let boundDocument: Document | null = null;
+let saveGeneration = 0;
+let saveRunSeq = 0;
+let activeSaveRun: number | null = null;
+let pendingSave = false;
 
 export function normalizeFavoritesList(paths: readonly unknown[]): string[] {
   const out: string[] = [];
@@ -93,6 +95,29 @@ function writeCachedFavorites(userId: number | null, paths: readonly string[]): 
   }
 }
 
+function clearCachedLastFavorites(): void {
+  const store = storage();
+  if (store === null) return;
+  try {
+    store.removeItem(LAST_USER_KEY);
+  } catch {
+    // Locked-down storage must never disrupt session cleanup.
+  }
+}
+
+function syncChildren(parent: HTMLElement, desired: readonly HTMLElement[]): boolean {
+  const current = parent.children;
+  if (
+    current !== undefined &&
+    current.length === desired.length &&
+    desired.every((node, idx) => current[idx] === node)
+  ) {
+    return false;
+  }
+  parent.replaceChildren(...desired);
+  return true;
+}
+
 function visibleFavoriteItems(paths: readonly string[]): NavModuleItem[] {
   const kiOk = isKiAvailable();
   const out: NavModuleItem[] = [];
@@ -127,12 +152,17 @@ export function renderFavoritesBar(): void {
   const list = bar?.querySelector<HTMLElement>('[data-favorites-list]') ?? null;
   if (bar === null || list === null) return;
 
-  const isPortal = document.documentElement.dataset.portalOnly === 'true';
-  const isSalesOnly = document.documentElement.dataset.salesOnly === 'true';
-  const isQuotesOnly = document.documentElement.dataset.quotesOnly === 'true';
-  const noBooks = document.documentElement.dataset.books === 'nei';
+  const ds = document.documentElement.dataset;
+  const isPortal = ds.portalOnly === 'true';
+  const isSalesOnly = ds.salesOnly === 'true';
+  const isQuotesOnly = ds.quotesOnly === 'true';
+  const noBooks = ds.books === 'nei';
+  const isPublicHome = ds.homeView === 'public';
+  const isAppView = ds.appView === '1';
   const items =
-    isPortal || isSalesOnly || isQuotesOnly || noBooks ? [] : visibleFavoriteItems(favorites);
+    isPortal || isSalesOnly || isQuotesOnly || noBooks || isPublicHome || isAppView
+      ? []
+      : visibleFavoriteItems(favorites);
 
   if (items.length === 0) {
     bar.hidden = true;
@@ -142,7 +172,7 @@ export function renderFavoritesBar(): void {
 
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
   list.replaceChildren();
-  for (const item of items) {
+  items.forEach((item, index) => {
     const label = displayNavLabel(item);
     const chip = document.createElement('span');
     chip.className = 'favorites-chip';
@@ -167,12 +197,18 @@ export function renderFavoritesBar(): void {
     removeBtn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      const wasFocused = typeof document !== 'undefined' && document.activeElement === removeBtn;
       void toggleFavoritePath(item.href);
+      if (wasFocused && !bar.hidden) {
+        const remaining = list.querySelectorAll<HTMLAnchorElement>('.favorites-chip-link');
+        const nextFocus = remaining[Math.min(index, remaining.length - 1)];
+        nextFocus?.focus();
+      }
     });
 
     chip.append(link, removeBtn);
     list.append(chip);
-  }
+  });
   bar.hidden = false;
 }
 
@@ -251,13 +287,24 @@ export function applyMerCompaction(): void {
     }
   }
 
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const activeStar =
+    activeEl !== null &&
+    typeof (activeEl as HTMLElement).focus === 'function' &&
+    typeof container.contains === 'function' &&
+    container.contains(activeEl) &&
+    (activeEl as HTMLElement).dataset?.favToggle !== undefined
+      ? (activeEl as HTMLElement)
+      : null;
+
+  let moved = false;
   // Restore promoted/everyday rows to their home groups in original order.
   for (const [gid, list] of homeLists.entries()) {
     const groupRows = byGroup.get(gid) ?? [];
     groupRows.sort(
       (a, b) => Number(a.dataset.merOrder ?? 0) - Number(b.dataset.merOrder ?? 0),
     );
-    list.replaceChildren(...groupRows);
+    if (syncChildren(list, groupRows)) moved = true;
     const groupEl = list.closest<HTMLElement>('[data-mer-group]');
     if (groupEl !== null) {
       groupEl.dataset.merBaseEmpty = String(groupRows.length === 0);
@@ -274,10 +321,22 @@ export function applyMerCompaction(): void {
   compactedRows.sort(
     (a, b) => Number(a.dataset.merOrder ?? 0) - Number(b.dataset.merOrder ?? 0),
   );
-  specialtyGrid.replaceChildren(...compactedRows);
+  if (syncChildren(specialtyGrid, compactedRows)) moved = true;
   specialtyDetails.hidden = compactedRows.length === 0;
   if (specialtyCount !== null) {
     specialtyCount.textContent = String(compactedRows.length);
+  }
+
+  if (moved && activeStar !== null) {
+    const insideClosedSpecialty =
+      typeof specialtyDetails.contains === 'function' &&
+      specialtyDetails.contains(activeStar) &&
+      !specialtyDetails.open;
+    if (insideClosedSpecialty) {
+      specialtyDetails.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+    } else {
+      activeStar.focus({ preventScroll: true });
+    }
   }
 
   // Re-run active search filter if the user currently has text in the box.
@@ -297,7 +356,6 @@ function setMerNote(message: string): void {
 /** Star or unstar a navigation route and persist it to the signed-in account. */
 export async function toggleFavoritePath(href: string): Promise<void> {
   if (findNavItemByHref(href) === undefined) return;
-  const previous = [...favorites];
   const exists = favorites.includes(href);
   let next: string[];
   if (exists) {
@@ -323,18 +381,35 @@ export async function toggleFavoritePath(href: string): Promise<void> {
   syncMerStarButtons();
   applyMerCompaction();
 
-  if (saving) return;
-  saving = true;
+  if (activeSaveRun !== null) {
+    pendingSave = true;
+    return;
+  }
+
+  const runId = ++saveRunSeq;
+  const gen = saveGeneration;
+  activeSaveRun = runId;
   try {
-    const saved = await updateAccountPreferences({ favorite_nav_paths: favorites });
-    favorites = normalizeFavoritesList(saved.favorite_nav_paths);
-    writeCachedFavorites(activeUserId, favorites);
-    patchCachedSessionUser({ favorite_nav_paths: favorites });
-    renderFavoritesBar();
-    syncMerStarButtons();
-    applyMerCompaction();
+    do {
+      pendingSave = false;
+      const payload = [...favorites];
+      const saved = await updateAccountPreferences({ favorite_nav_paths: payload });
+      if (gen !== saveGeneration || activeSaveRun !== runId) return;
+      const confirmed = normalizeFavoritesList(saved.favorite_nav_paths);
+      lastConfirmedFavorites = confirmed;
+      patchCachedSessionUser({ favorite_nav_paths: confirmed });
+      if (!pendingSave) {
+        favorites = confirmed;
+        writeCachedFavorites(activeUserId, favorites);
+        renderFavoritesBar();
+        syncMerStarButtons();
+        applyMerCompaction();
+      }
+    } while (pendingSave && gen === saveGeneration && activeSaveRun === runId);
   } catch {
-    favorites = previous;
+    if (gen !== saveGeneration || activeSaveRun !== runId) return;
+    pendingSave = false;
+    favorites = [...lastConfirmedFavorites];
     writeCachedFavorites(activeUserId, favorites);
     renderFavoritesBar();
     syncMerStarButtons();
@@ -346,7 +421,9 @@ export async function toggleFavoritePath(href: string): Promise<void> {
       ),
     );
   } finally {
-    saving = false;
+    if (activeSaveRun === runId) {
+      activeSaveRun = null;
+    }
   }
 }
 
@@ -363,16 +440,61 @@ function bindStarButtons(): void {
   }
 }
 
+function resetCompanyContext(): void {
+  activeCompanyCtx = {
+    orgForm: null,
+    vatRegistered: false,
+    companyCount: 0,
+    agentAccessEnabled: false,
+  };
+}
+
+registerSessionClearHook(() => {
+  saveGeneration += 1;
+  pendingSave = false;
+  activeSaveRun = null;
+  activeUserId = null;
+  favorites = [];
+  lastConfirmedFavorites = [];
+  resetCompanyContext();
+  clearCachedLastFavorites();
+});
+
 function applySession(session: Session | null): void {
   if (session === null) {
+    saveGeneration += 1;
+    pendingSave = false;
+    activeSaveRun = null;
     activeUserId = null;
     favorites = [];
+    lastConfirmedFavorites = [];
+    resetCompanyContext();
+    clearCachedLastFavorites();
     renderFavoritesBar();
     syncMerStarButtons();
+    applyMerCompaction();
     return;
   }
+  const serverFavorites = normalizeFavoritesList(session.user.favorite_nav_paths ?? []);
+  // If the user already toggled a favorite from the cached bar before /auth/me
+  // resolved (same account, or initial load before activeUserId was known),
+  // keep the in-flight PATCH alive instead of clobbering their optimistic click.
+  if (activeSaveRun !== null && (activeUserId === null || activeUserId === session.user.id)) {
+    activeUserId = session.user.id;
+    lastConfirmedFavorites = [...serverFavorites];
+    writeCachedFavorites(activeUserId, favorites);
+    bindStarButtons();
+    renderFavoritesBar();
+    syncMerStarButtons();
+    applyMerCompaction();
+    return;
+  }
+  saveGeneration += 1;
+  pendingSave = false;
+  activeSaveRun = null;
   activeUserId = session.user.id;
-  favorites = normalizeFavoritesList(session.user.favorite_nav_paths ?? []);
+  favorites = serverFavorites;
+  lastConfirmedFavorites = [...favorites];
   writeCachedFavorites(activeUserId, favorites);
   bindStarButtons();
   renderFavoritesBar();
@@ -401,14 +523,15 @@ export function syncFavoritesForCompany(
 export function initFavoritesChrome(): void {
   if (signedInHint()) {
     favorites = readCachedFavorites(activeUserId);
+    lastConfirmedFavorites = [...favorites];
   }
   bindStarButtons();
   renderFavoritesBar();
   syncMerStarButtons();
   applyMerCompaction();
 
-  if (listenersBound) return;
-  listenersBound = true;
+  if (boundDocument === document) return;
+  boundDocument = document;
   document.addEventListener(SESSION_EVENT, (event) => {
     const session = (event as CustomEvent<Session | null>).detail ?? null;
     applySession(session);

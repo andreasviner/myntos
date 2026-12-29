@@ -23,6 +23,7 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import vouchers
 
 router = APIRouter(tags=["bilag"])
+_MAX_PG_INT32 = 2_147_483_647
 
 
 class VoucherLineResponse(BaseModel):
@@ -170,7 +171,7 @@ async def list_vouchers(
     med_dokument: bool = False,
     skjul_reverserte: bool = False,
     rekkefolge: Literal["eldste", "nyeste"] = "eldste",
-    fra: Annotated[int, Query(ge=0)] = 0,
+    fra: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = vouchers.PAGE_SIZE,
 ) -> VoucherPageResponse:
     """The bilagsjournal: every posted voucher of a year, with its lines, oldest first.

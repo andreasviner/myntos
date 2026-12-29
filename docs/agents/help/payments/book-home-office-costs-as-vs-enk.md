@@ -1,6 +1,6 @@
 ---
 title: Book home office costs (AS vs. ENK)
-description: How to book home office rent or standard deduction (hjemmekontor) properly in Myntos depending on whether the company is an AS (written rental agreement, account 6300, no VAT) or an ENK (standard deduction on 6300 / 2055 at year-end). Use when someone asks how to book hjemmekontor in AS or ENK.
+description: How to book home office rent or standard deduction (hjemmekontor) properly in Myntos depending on whether the company is an AS (written rental agreement, account 6300, no VAT) or an ENK (standard deduction on 6300 / 2050 or 2060 at year-end). Use when someone asks how to book hjemmekontor in AS or ENK.
 pages: /kontantstrom/ /manuelt-bilag/
 skill: myntos-kontantstrom
 ---
@@ -60,8 +60,9 @@ room or bedroom), and residential home office rent is **without VAT**.
    costs instead of the standard deduction):
    - **Debit:** `6300 Leie lokaler` (or `6395` / `6300` with clear text
      `Hjemmekontor standardfradrag <år>`)
-   - **Credit:** `2055 Innskudd kontanter / privat innskudd` (equity account,
-     no bank movement needed)
+   - **Credit:** `2050 Annen egenkapital` (or `2060 Privatkonto`; companies that
+     added `2055` on `/kontoplan/` may use `2055`. Equity account, no bank
+     movement needed)
    - **VAT:** `0 %` (no VAT).
 
 ## If something stops them

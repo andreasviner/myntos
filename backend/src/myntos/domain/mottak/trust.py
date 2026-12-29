@@ -129,7 +129,12 @@ def evaluate_sender_trust(
             else f"Teknisk avsender ({normalised_env}) tilhører et annet domene enn From-adressen"
         )
 
-    if reply_domain and from_domain and reply_domain != from_domain:
+    if (
+        normalised_reply
+        and reply_domain
+        and from_domain
+        and (reply_domain != from_domain or normalised_reply.count("@") != 1)
+    ):
         warnings.append(
             f"Reply-To address ({normalised_reply}) points to a different domain than the sender"
             if is_en

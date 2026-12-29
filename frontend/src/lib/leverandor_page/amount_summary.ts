@@ -6,6 +6,7 @@
  * supplier invoice was partially or fully prepaid so users never double-pay.
  */
 
+import { isZeroDecimal } from '../amount';
 import type { SupplierInvoice } from '../api';
 import { kroner } from '../format';
 import { t } from '../i18n';
@@ -15,7 +16,7 @@ import { describePrepaidInvoice } from '../mottak_prepaid';
 export function buildSupplierInvoiceAmountSummary(
   invoice: SupplierInvoice & { nok_gross_total?: string; outstanding_nok?: string },
 ): { mainLabel: string; subText: string } {
-  const isForeign = invoice.currency !== 'NOK';
+  const isForeign = (invoice.currency || 'NOK').trim().toUpperCase() !== 'NOK';
   const signPrefix = invoice.is_credit_note ? '−' : '';
   const prepaid = describePrepaidInvoice({
     gross_amount: invoice.gross_amount,
@@ -80,7 +81,7 @@ export function buildSupplierInvoiceAmountSummary(
       );
     }
   }
-  if (invoice.paid_amount !== '0.00') {
+  if (!isZeroDecimal(invoice.paid_amount)) {
     subParts.push(
       t(
         `Betalt ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`,

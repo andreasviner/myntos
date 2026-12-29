@@ -7,12 +7,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from zoneinfo import ZoneInfo
 
-from myntos.core.clock import utc_now
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.orgnr import validate_orgnr
-from myntos.domain.ledger.posting import quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
 from myntos.domain.mottak.autopost_models import (
     AutopostAuditEntry,
     AutopostCodingSource,
@@ -26,7 +24,6 @@ from myntos.domain.mottak.errors import (
 
 logger = logging.getLogger("myntos.domain.mottak.autopost")
 
-_OSLO = ZoneInfo("Europe/Oslo")
 _CONF_SCALE = Decimal("0.001")
 _MIN_CONFIDENCE_FLOOR = Decimal("0.500")
 _MAX_CONFIDENCE_CEIL = Decimal("1.000")
@@ -139,30 +136,29 @@ class AutopostRunResult:
     entries: tuple[AutopostAuditEntry, ...]
 
 
-def today_oslo() -> date:
-    """Today's calendar date in Norway (Europe/Oslo)."""
-    return utc_now().astimezone(_OSLO).date()
-
-
 def _kr(amount: Decimal) -> str:
     return f"{quantize_money(amount):,.2f}".replace(",", " ").replace(".", ",")
 
 
 def _parse_decimal(raw: object) -> Decimal | None:
+    value: Decimal | None = None
     if isinstance(raw, Decimal):
-        return raw if raw.is_finite() else None
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return Decimal(raw)
-    if isinstance(raw, str):
+        value = raw
+    elif isinstance(raw, int) and not isinstance(raw, bool):
+        value = Decimal(raw)
+    elif isinstance(raw, str):
         cleaned = raw.strip().replace(" ", "").replace(",", ".")
         if not cleaned:
             return None
         try:
             value = Decimal(cleaned)
-            return value if value.is_finite() else None
         except InvalidOperation:
             return None
-    return None
+    if value is None or not value.is_finite():
+        return None
+    if value != ZERO and abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        return None
+    return value
 
 
 def _normalise_orgnr_optional(raw: str | None) -> str | None:

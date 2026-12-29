@@ -3,23 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.clock import as_utc
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
+from myntos.domain.laan.service._common import is_enk as is_enk
 from myntos.domain.ledger.chart import (
     ENK_PRIVATE_CAR_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     NO_VAT_CODE,
     OUTPUT_VAT_ACCOUNT,
 )
-from myntos.domain.ledger.errors import InvalidAmountError
+from myntos.domain.ledger.errors import CompanyNotFoundError, InvalidAmountError
 from myntos.domain.ledger.lookups import MAX_EXPLANATION as MAX_EXPLANATION
-from myntos.domain.ledger.models import Account, Company
-from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ORE, ZERO
 from myntos.domain.reise.errors import InvalidTravelClaimError
 from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TrackingSource
 from myntos.domain.reise.rates import DiettType, RateScheme
@@ -33,6 +35,15 @@ MAX_DESCRIPTION = 255
 MAX_VEHICLE_REG = 32
 MIN_EXPLANATION = 10
 
+# Largest single line amount (1 trillion NOK) and total claim cap so quantization,
+# Decimal arithmetic, and ledger posting (MAX_DECIMAL_EXPONENT=15) never overflow.
+MAX_TRAVEL_AMOUNT = Decimal("999999999999.99")
+MAX_CLAIM_TOTAL_AMOUNT = Decimal("999999999999999.99")
+# Column bounds matching TravelClaimItem.exchange_rate (Numeric(14, 6)) and
+# TravelClaimItem.odometer_start / odometer_end (Numeric(12, 1)).
+MAX_EXCHANGE_RATE = Decimal("99999999.999999")
+MAX_ODOMETER = Decimal("99999999999.9")
+
 # Deductible domestic purchase VAT codes allowed on receipt outlays (utlegg),
 # alongside "0" (no VAT / non-deductible food, tolls, foreign receipts).
 ALLOWED_OUTLAY_TAX_CODES: frozenset[str] = frozenset({NO_VAT_CODE, "1", "11", "12", "13"})
@@ -42,17 +53,45 @@ _FORBIDDEN_OUTLAY_ACCOUNTS: frozenset[str] = (
 )
 
 _RATE_QUANT = Decimal("0.000001")
+_MAX_PG_INT32 = 2_147_483_647
+_NUL_BYTE_ERROR = "feltet inneholder ugyldige tegn"
 
 
-def is_enk(company: Company) -> bool:
-    """Whether ``company`` is an enkeltpersonforetak (sole proprietorship)."""
-    return (company.organisation_form or "").strip().upper() == "ENK"
+def _is_valid_pg_int32(value: int) -> bool:
+    """Return whether ``value`` is a positive signed 32-bit int valid for PG ``INT4`` PKs."""
+    return not isinstance(value, bool) and 1 <= value <= _MAX_PG_INT32
+
+
+def _reject_nul(value: str | None) -> None:
+    """Reject PostgreSQL-illegal UTF-8 NUL bytes (``\\x00``) before any DB write."""
+    if value is not None and "\x00" in value:
+        raise InvalidTravelClaimError(_NUL_BYTE_ERROR)
+
+
+def _normalize_utc(value: datetime | None) -> datetime | None:
+    """Normalise an optional timestamp to UTC-aware ``datetime`` for ``TIMESTAMPTZ`` storage."""
+    if value is None:
+        return None
+    return as_utc(value).astimezone(UTC)
+
+
+async def _reload_open_company(db: AsyncSession, company: Company) -> Company:
+    """Re-read ``company`` after I/O with ``populate_existing=True`` and refuse closed books."""
+    fresh = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    if fresh is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return fresh
 
 
 def normalise_vehicle_reg(raw: str | None) -> str | None:
     """Normalise a Norwegian vehicle registration identifier (e.g. 'ev 12345' -> 'EV12345')."""
     if raw is None:
         return None
+    _reject_nul(raw)
     cleaned = "".join(raw.upper().split())
     if not cleaned:
         return None
@@ -294,6 +333,7 @@ class KjorebokStatusView:
 
 
 def _clean_text(value: str | None, *, field: str, max_len: int, required: bool) -> str | None:
+    _reject_nul(value)
     text = (value or "").strip()
     if not text:
         if required:
@@ -305,16 +345,34 @@ def _clean_text(value: str | None, *, field: str, max_len: int, required: bool) 
 
 
 def _check_positive_money(value: Decimal | None, *, field: str) -> Decimal:
-    if value is None or not isinstance(value, Decimal):
+    if value is None or not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidAmountError(f"{field} må være et desimaltall")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidAmountError(f"{field} kan ikke ha brøkdeler av et øre")
     if value <= ZERO:
         raise InvalidAmountError(f"{field} må være større enn null")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT or value > MAX_TRAVEL_AMOUNT:
+        raise InvalidAmountError(f"{field} er for stort")
     return value.quantize(ORE)
 
 
-async def _company_accounts(db: AsyncSession, company: Company) -> dict[str, Account]:
-    rows = await db.scalars(select(Account).where(Account.company_id == company.id))
-    return {account.account_number: account for account in rows}
+async def _has_open_attestering(db: AsyncSession, company: Company, claim_id: int) -> bool:
+    """Whether ``claim_id`` currently has a pending/partial attestering request."""
+    from myntos.domain.attestering.models import (
+        AttesteringRequest,
+        DocumentKind,
+        RequestStatus,
+    )
+
+    found = await db.scalar(
+        select(AttesteringRequest.id).where(
+            AttesteringRequest.company_id == company.id,
+            AttesteringRequest.document_kind == DocumentKind.REISE.value,
+            AttesteringRequest.document_id == claim_id,
+            AttesteringRequest.status.in_(
+                (RequestStatus.VENTER.value, RequestStatus.DELVIS_GODKJENT.value)
+            ),
+        )
+    )
+    return found is not None

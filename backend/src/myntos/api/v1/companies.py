@@ -20,10 +20,8 @@ chooses between asking for access there and confirming anyway
 """
 
 import contextlib
-from typing import Literal
 
 from fastapi import APIRouter, Query, Request, status
-from pydantic import BaseModel
 
 from myntos import ext
 from myntos.api.deps import (
@@ -37,24 +35,37 @@ from myntos.api.deps import (
     can_see_psd2,
 )
 from myntos.api.v1.companies_schemas import (
+    MAX_LOGO_BATCH_IDS as _MAX_LOGO_BATCH_IDS,
+)
+from myntos.api.v1.companies_schemas import (
     BankAccountResponse,
     CompanyLogoItemResponse,
     CompanyLogosResponse,
     CompanySetupResponse,
-    CompanySetupStepResponse,
     ConfirmCompanyRequest,
     CreateCompanyRequest,
+    DataSharingRequest,
     UpdateCompanyRequest,
+    setup_step_response,
 )
 from myntos.api.v1.companies_schemas import (
     CompanyResponse as CompanyResponse,
 )
+from myntos.api.v1.companies_schemas import (
+    parse_company_ids_param as _parse_company_ids_param,
+)
+from myntos.api.v1.companies_schemas import (
+    recurring_channel_of as _recurring_channel_of,
+)
+from myntos.api.v1.organizations import lock_organization_for_manager
 from myntos.api.v1.skatt import authorized_parties_for
 from myntos.auth.company_2fa import non_2fa_compliant_company_ids
 from myntos.auth.idporten import client as idporten_client
 from myntos.auth.idporten import vault as idporten_vault
 from myntos.core.clock import as_utc, oslo_today
 from myntos.core.config import get_settings
+from myntos.core.security import is_portal_origin
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import service as bank_service
 from myntos.domain.data_sharing import service as data_sharing_service
 from myntos.domain.data_sharing.models import DataSharingLevel
@@ -208,7 +219,7 @@ def _company_response(
         invoice_email_style=faktura_service.company_email_style_of(company),
         email_logo_layout=logo_service.email_logo_layout_of(company),
         invoice_bcc_email=company.invoice_bcc_email if can_read_invoices else None,
-        recurring_default_channel=_recurring_channel_of(company),
+        recurring_default_channel=(_recurring_channel_of(company) if can_read_invoices else "auto"),
         recurring_setup_completed=(
             company.is_recurring_setup_complete if can_read_invoices else False
         ),
@@ -264,7 +275,7 @@ async def _company_response_with_counts(
 
 @router.get("/companies")
 async def list_companies(
-    user: CurrentUser, session: CurrentSession, db: DbSession
+    request: Request, user: CurrentUser, session: CurrentSession, db: DbSession
 ) -> list[CompanyResponse]:
     """Every set of books (selskap) the signed-in caller has access to.
 
@@ -272,10 +283,17 @@ async def list_companies(
     accounts, KI settings, ``first_financial_year``,
     ``unbooked_incoming_count``, and ``setup_pending_steps``) together with the
     caller's role and exact backend ``permissions`` list for that company.
-    Browser sessions only; API keys are scoped to a single company and call
-    ``GET /api/v1/agent/me`` instead.
+    From separated portal origins (``ansatt.myntos.no``, ``timelister.myntos.no``),
+    accounting, banking/PSD2, VAT, recurring-invoice, and setup metadata are
+    redacted (SEC-31). Browser sessions only; API keys call ``GET /api/v1/agent/me``.
     """
     companies = await ledger_service.list_companies(db, user_id=user.id)
+    portal_origin = is_portal_origin(request)
+    if portal_origin:
+        return [
+            _company_response(company, membership, books_accessible=False)
+            for company, membership in companies
+        ]
     locked_2fa_ids = await non_2fa_compliant_company_ids(db, companies, user, session=session)
     accessible_companies = [
         (company, membership)
@@ -307,41 +325,6 @@ async def list_companies(
         )
         for company, membership in companies
     ]
-
-
-_MAX_LOGO_BATCH_IDS = 50
-
-
-def _recurring_channel_of(
-    company: Company,
-) -> Literal["auto", "ehf", "epost", "ehf_og_epost", "ingen"]:
-    raw = (getattr(company, "recurring_default_channel", None) or "auto").strip()
-    if raw == "ehf":
-        return "ehf"
-    if raw == "epost":
-        return "epost"
-    if raw == "ehf_og_epost":
-        return "ehf_og_epost"
-    if raw == "ingen":
-        return "ingen"
-    return "auto"
-
-
-def _parse_company_ids_param(raw: str | None) -> set[int] | None:
-    if raw is None or not raw.strip():
-        return None
-    parsed: set[int] = set()
-    for part in raw.split(","):
-        cleaned = part.strip()
-        if not cleaned:
-            continue
-        if cleaned.isdigit():
-            value = int(cleaned)
-            if value > 0:
-                parsed.add(value)
-                if len(parsed) >= _MAX_LOGO_BATCH_IDS:
-                    break
-    return parsed
 
 
 @router.get("/companies/logos")
@@ -378,6 +361,7 @@ async def list_company_logos(
         for company, _membership in pairs
         if company.logo_storage_key is not None and (requested is None or company.id in requested)
     ][:_MAX_LOGO_BATCH_IDS]
+    await release_db_before_io(db)
     loaded = await logo_service.load_company_logos_batch(storage, companies=selected)
     return CompanyLogosResponse(
         logos=[
@@ -396,6 +380,7 @@ async def list_company_logos(
 async def create_company(
     payload: CreateCompanyRequest,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     storage: Storage,
     mailer: OutgoingMail,
@@ -416,12 +401,12 @@ async def create_company(
     or ``test_company_forbidden``; 422 ``invalid_orgnr``,
     ``private_address_required``, or ``invalid_bank_account``.
     """
-    membership = await identity_service.get_membership(
-        db, organization_id=payload.organization_id, user_id=user.id
+    locked_user, live_session, locked_org, _membership = await lock_organization_for_manager(
+        db,
+        organization_id=payload.organization_id,
+        user_id=user.id,
+        session_id=session.id,
     )
-    # Adding a set of books is an administrative act, not a bookkeeping one:
-    # it changes what the organization is responsible for reporting.
-    require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
 
     raw_billing_email = (payload.billing_email or "").strip()
     validated_billing_email = (
@@ -439,10 +424,10 @@ async def create_company(
     first_year = payload.first_financial_year or oslo_today().year
     company = await ledger_service.create_company(
         db,
-        organization=membership.organization,
+        organization=locked_org,
         # The creator owns the books they set up, and starts as the only person
         # who can open them. Everyone else is invited to this company by name.
-        created_by_user_id=user.id,
+        created_by_user_id=locked_user.id,
         orgnr=payload.orgnr,
         is_private=payload.is_private,
         is_test=payload.is_test,
@@ -460,14 +445,14 @@ async def create_company(
         await seed_test_company_sample_data(
             db,
             company=company,
-            user_id=user.id,
+            user_id=locked_user.id,
             financial_year=first_year,
         )
     await ext.on_company_created(
         db,
         company=company,
-        user_id=user.id,
-        user_email=user.email,
+        user_id=locked_user.id,
+        user_email=locked_user.email,
         options=creation_options,
         storage=storage,
         mailer=mailer,
@@ -486,11 +471,12 @@ async def create_company(
     # slow Brønnøysund must not turn a completed signup into an error page.
     # The creator's own access, made by create_company: they own these books.
     created_for = await identity_service.get_company_membership(
-        db, company_id=company.id, user_id=user.id
+        db, company_id=company.id, user_id=locked_user.id
     )
     if company.has_orgnr and not company.is_test:
+        await db.commit()
         with contextlib.suppress(BrregError):
-            await _refresh(db, company, created_for)
+            return (await _refresh(db, company, created_for, session_id=live_session.id)).company
     return await _company_response_with_counts(db, company, created_for)
 
 
@@ -530,6 +516,8 @@ async def verify_company(
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     require_non_test_company(context.company, feature="Eierskapsbekreftelse i Altinn")
     require_company_orgnr(context.company, feature="Eierskapsbekreftelse i Altinn")
+    company_id = context.company.id
+    membership_id = context.membership.id
     parties = await authorized_parties_for(db, user)
     # Subunits included, and flattened the same way the picker shows them: a
     # regnskapsfører engaged for one department holds rights on the subunit's
@@ -539,24 +527,25 @@ async def verify_company(
         for party in flatten(parties)
         if party.is_usable and party.orgnr is not None
     }
+    session_id = context.session.id if context.session is not None else None
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=user.id,
+        session_id=session_id,
+    )
     company = await ledger_service.confirm_company_ownership(
         db,
-        company=context.company,
+        company=fresh_company,
         user_id=user.id,
         authorized_parties=by_orgnr,
         even_if_claimed=payload is not None and payload.even_if_claimed,
     )
-    # And bring the register's picture along with it. Confirming is the moment
-    # somebody has just told us this company is theirs, which is exactly when a
-    # stale address or a missing næringskode is worth fixing, and doing it here
-    # means the ordinary path never leaves a company half-filled waiting for
-    # somebody to press a second button.
-    #
-    # Best effort: the claim is established either way, and Brønnøysund being
-    # slow is not a reason to refuse a confirmation that already succeeded.
+    await db.commit()
     with contextlib.suppress(BrregError):
-        await _refresh(db, company, context.membership)
-    return await _company_response_with_counts(db, company, context.membership)
+        return (await _refresh(db, company, fresh_membership, session_id=session_id)).company
+    return await _company_response_with_counts(db, company, fresh_membership)
 
 
 @router.get("/companies/{company_id}", openapi_extra=KEY_READ)
@@ -600,23 +589,6 @@ async def get_company(request: Request, context: CurrentCompany, db: DbSession) 
         context.company,
         context.membership,
         include_psd2=can_see_psd2(request, context),
-    )
-
-
-def _setup_step_response(step: setup_service.CompanySetupStep) -> CompanySetupStepResponse:
-    return CompanySetupStepResponse(
-        code=step.code.value,
-        title=step.title,
-        description=step.description,
-        completed=step.completed,
-        status=step.status,
-        status_note=step.status_note,
-        href=step.href,
-        action_label=step.action_label,
-        required_permission=step.required_permission,
-        can_complete=step.can_complete,
-        info_href=step.info_href,
-        info_label=step.info_label,
     )
 
 
@@ -670,8 +642,8 @@ async def get_company_setup(
         remaining_count=status_obj.remaining_count,
         actionable_remaining_count=status_obj.actionable_remaining_count,
         all_done=status_obj.all_done,
-        steps=[_setup_step_response(step) for step in status_obj.steps],
-        advanced_steps=[_setup_step_response(step) for step in status_obj.advanced_steps],
+        steps=[setup_step_response(step) for step in status_obj.steps],
+        advanced_steps=[setup_step_response(step) for step in status_obj.advanced_steps],
     )
 
 
@@ -695,19 +667,26 @@ async def update_company(
     cannot safely move to the requested year.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    # Held before the update, which mutates the company in place. Comparing the
-    # two normalised numbers afterwards is the only way to tell a real move from
-    # a form resubmitting the same orgnr with spaces in it.
-    was = context.company.orgnr
     email_sent = "email" in payload.model_fields_set
     raw_email = (payload.email or "").strip() if email_sent else ""
     validated_email = identity_service.validate_email_address(raw_email) if raw_email else None
     bcc_sent = "invoice_bcc_email" in payload.model_fields_set
     raw_bcc = (payload.invoice_bcc_email or "").strip() if bcc_sent else ""
     validated_bcc = identity_service.validate_email_address(raw_bcc) if raw_bcc else None
+    session_id = context.session.id if context.session is not None else None
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=context.company.id,
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=session_id,
+    )
+    # Captured under Company FOR UPDATE so a concurrent orgnr edit by another
+    # manager cannot leave ``was`` stale and trigger a spurious Brreg refresh.
+    was = fresh_company.orgnr
     company = await ledger_service.update_company_profile(
         db,
-        company=context.company,
+        company=fresh_company,
         orgnr=payload.orgnr,
         name=payload.name,
         address_line=payload.address_line,
@@ -741,20 +720,10 @@ async def update_company(
             new_year=payload.first_financial_year,
         )
     if company.has_orgnr and company.orgnr != was and not company.is_test:
-        # The stored address, næringskode and contact details describe the orgnr
-        # that was there a moment ago. Leaving them would be worse than never
-        # having had them: they would read as this company's details while
-        # belonging to a different one.
-        #
-        # Best effort, like every other refresh here: the correction has already
-        # been made, and Brønnøysund being slow is not a reason to refuse it.
+        await db.commit()
         with contextlib.suppress(BrregError):
-            await _refresh(db, company, context.membership)
-    return await _company_response_with_counts(db, company, context.membership)
-
-
-class DataSharingRequest(BaseModel):
-    level: DataSharingLevel
+            return (await _refresh(db, company, fresh_membership, session_id=session_id)).company
+    return await _company_response_with_counts(db, company, fresh_membership)
 
 
 @router.put("/companies/{company_id}/datadeling")
@@ -789,16 +758,26 @@ async def set_data_sharing(
     nothing. Answers with the whole company, like every other change to it.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    company = await data_sharing_service.choose(
-        db, context.company, payload.level, user_id=context.membership.user_id
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=context.company.id,
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=context.session.id if context.session is not None else None,
     )
-    return await _company_response_with_counts(db, company, context.membership)
+    company = await data_sharing_service.choose(
+        db, fresh_company, payload.level, user_id=fresh_membership.user_id
+    )
+    return await _company_response_with_counts(db, company, fresh_membership)
 
 
 # --- Sub-routers mounted onto the companies router --------------------------------
 
 from myntos.api.v1.companies_bank import router as _bank_router  # noqa: E402
-from myntos.api.v1.companies_register import _refresh  # noqa: E402
+from myntos.api.v1.companies_register import (  # noqa: E402
+    _refresh,
+    lock_company_for_manager,
+)
 from myntos.api.v1.companies_register import router as _register_router  # noqa: E402
 
 router.include_router(_register_router)

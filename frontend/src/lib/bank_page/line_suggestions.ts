@@ -12,7 +12,16 @@ import { fromOre, toOre } from '../bank-rules';
 import { setStatus } from '../dom';
 import { formatExchangeRateValue, isoDate, kroner } from '../format';
 import { t, translateText } from '../i18n';
-import { isLineMatched, mayWrite, message, node, signed, type BankPageContext } from './state';
+import {
+  isLineMatched,
+  lockLineAction,
+  mayWrite,
+  message,
+  node,
+  signed,
+  unlockLineAction,
+  type BankPageContext,
+} from './state';
 
 /** Hva KID-en på linjen sier om fakturaen den hører til, slik serveren leste det. */
 export function invoiceNote(line: BankLine): string {
@@ -81,15 +90,26 @@ export function suggestionList(
       const confirm = node('button', t('Bekreft', 'Confirm'), 'btn btn-primary btn-tiny');
       confirm.type = 'button';
       confirm.addEventListener('click', () => {
+        if (confirm.disabled || !lockLineAction(ctx, [line.id])) return;
+        const companyId = ctx.company.id;
         confirm.disabled = true;
-        confirmBankMatch(ctx.company.id, line.id, suggestion.voucher_id)
-          .then(() => ctx.actions.refreshLines())
+        confirm.textContent = t('Avstemmer …', 'Reconciling …');
+        confirmBankMatch(companyId, line.id, suggestion.voucher_id)
+          .then(() => {
+            if (ctx.company?.id !== companyId) return;
+            return ctx.actions.refreshLines();
+          })
           .catch((error: unknown) => {
+            if (ctx.company?.id !== companyId) return;
             confirm.disabled = false;
+            confirm.textContent = t('Bekreft', 'Confirm');
             setStatus(
               ctx.linesStatus,
               message(error, t('Vi fikk ikke avstemt linjen.', 'Could not reconcile the line.')),
             );
+          })
+          .finally(() => {
+            unlockLineAction(ctx, [line.id]);
           });
       });
       item.append(confirm);
@@ -126,6 +146,7 @@ export function ruleSuggestionRow(ctx: BankPageContext, line: BankLine): HTMLEle
     );
     apply.type = 'button';
     apply.addEventListener('click', () => {
+      if (apply.disabled || !mayWrite(ctx)) return;
       const confirmed = window.confirm(
         t(
           `Bokføre ${signed(line)} fra ${isoDate(line.booking_date)} etter regelen «${suggestion.rule_name}»?\n\n` +
@@ -138,16 +159,26 @@ export function ruleSuggestionRow(ctx: BankPageContext, line: BankLine): HTMLEle
             'A voucher will be posted with the bank date and amount, and the line will be reconciled against it.',
         ),
       );
-      if (!confirmed) return;
+      if (!confirmed || !lockLineAction(ctx, [line.id])) return;
+      const companyId = ctx.company.id;
       apply.disabled = true;
-      applyBankRuleToLine(ctx.company.id, line.id, { rule_id: suggestion.rule_id })
-        .then(() => ctx.actions.refreshLines())
+      apply.textContent = t('Bokfører …', 'Posting …');
+      applyBankRuleToLine(companyId, line.id, { rule_id: suggestion.rule_id })
+        .then(() => {
+          if (ctx.company?.id !== companyId) return;
+          return ctx.actions.refreshLines();
+        })
         .catch((error: unknown) => {
+          if (ctx.company?.id !== companyId) return;
           apply.disabled = false;
+          apply.textContent = t('Bokfør forslag', 'Post suggestion');
           setStatus(
             ctx.linesStatus,
             message(error, t('Vi fikk ikke bokført forslaget.', 'Could not post the suggestion.')),
           );
+        })
+        .finally(() => {
+          unlockLineAction(ctx, [line.id]);
         });
     });
     box.append(apply);
@@ -201,6 +232,7 @@ export function invoiceSettle(ctx: BankPageContext, line: BankLine): HTMLElement
   );
   settle.type = 'button';
   settle.addEventListener('click', () => {
+    if (settle.disabled || !mayWrite(ctx)) return;
     const confirmed = window.confirm(
       t(
         `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som innbetaling på faktura ` +
@@ -213,15 +245,21 @@ export function invoiceSettle(ctx: BankPageContext, line: BankLine): HTMLElement
           'If this is wrong, you can reverse the voucher.',
       ),
     );
-    if (!confirmed) return;
+    if (!confirmed || !lockLineAction(ctx, [line.id])) return;
+    const companyId = ctx.company.id;
+    const defaultLabel = settle.textContent ?? '';
     settle.disabled = true;
-    settleInvoiceFromBankLine(ctx.company.id, line.id, invoice.document_id)
+    settle.textContent = t('Fører …', 'Posting …');
+    settleInvoiceFromBankLine(companyId, line.id, invoice.document_id)
       .then(async () => {
+        if (ctx.company?.id !== companyId) return;
         await ctx.actions.refreshSubledgers().catch(() => undefined);
         await ctx.actions.refreshLines();
       })
       .catch((error: unknown) => {
+        if (ctx.company?.id !== companyId) return;
         settle.disabled = false;
+        settle.textContent = defaultLabel;
         setStatus(
           ctx.linesStatus,
           message(
@@ -229,6 +267,9 @@ export function invoiceSettle(ctx: BankPageContext, line: BankLine): HTMLElement
             t('Vi fikk ikke ført innbetalingen.', 'Could not post the incoming payment.'),
           ),
         );
+      })
+      .finally(() => {
+        unlockLineAction(ctx, [line.id]);
       });
   });
   row.append(info, settle);
@@ -274,6 +315,7 @@ export function supplierInvoiceSuggestionList(
       );
       settle.type = 'button';
       settle.addEventListener('click', () => {
+        if (settle.disabled || !mayWrite(ctx)) return;
         const confirmed = window.confirm(
           t(
             `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som betaling av ` +
@@ -286,19 +328,28 @@ export function supplierInvoiceSuggestionList(
               'the line will be reconciled against it. If this is wrong, you can reverse the voucher.',
           ),
         );
-        if (!confirmed) return;
+        if (!confirmed || !lockLineAction(ctx, [line.id])) return;
+        const companyId = ctx.company.id;
+        const defaultLabel = settle.textContent ?? '';
         settle.disabled = true;
-        settleSupplierInvoiceFromBankLine(ctx.company.id, line.id, suggestion.supplier_invoice_id)
+        settle.textContent = t('Fører …', 'Posting …');
+        settleSupplierInvoiceFromBankLine(companyId, line.id, suggestion.supplier_invoice_id)
           .then(async () => {
+            if (ctx.company?.id !== companyId) return;
             await ctx.actions.refreshSubledgers().catch(() => undefined);
             await ctx.actions.refreshLines();
           })
           .catch((error: unknown) => {
+            if (ctx.company?.id !== companyId) return;
             settle.disabled = false;
+            settle.textContent = defaultLabel;
             setStatus(
               ctx.linesStatus,
               message(error, t('Vi fikk ikke ført betalingen.', 'Could not post the payment.')),
             );
+          })
+          .finally(() => {
+            unlockLineAction(ctx, [line.id]);
           });
       });
       item.append(settle);
@@ -353,6 +404,7 @@ export function subledgerSuggestionList(
       );
       btn.type = 'button';
       btn.addEventListener('click', () => {
+        if (btn.disabled || !mayWrite(ctx)) return;
         const desc = isCustomer
           ? t(
               `Innbetaling kundefordring, ${suggestion.party_name}`,
@@ -373,24 +425,33 @@ export function subledgerSuggestionList(
                 `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} against open payable (account 2400) for ${suggestion.party_name}?\n\nPosted without VAT (code 0), reducing the supplier's open subledger balance.`,
               ),
         );
-        if (!confirmed) return;
+        if (!confirmed || !lockLineAction(ctx, [line.id])) return;
+        const companyId = ctx.company.id;
+        const defaultLabel = btn.textContent ?? '';
         btn.disabled = true;
-        createFromBankLine(ctx.company.id, line.id, {
+        btn.textContent = t('Fører …', 'Posting …');
+        createFromBankLine(companyId, line.id, {
           type_code: suggestion.type_code,
           description: desc.slice(0, 255),
           tax_code: '0',
           party_id: suggestion.party_id,
         })
           .then(async () => {
+            if (ctx.company?.id !== companyId) return;
             await ctx.actions.refreshSubledgers().catch(() => undefined);
             await ctx.actions.refreshLines();
           })
           .catch((error: unknown) => {
+            if (ctx.company?.id !== companyId) return;
             btn.disabled = false;
+            btn.textContent = defaultLabel;
             setStatus(
               ctx.linesStatus,
               message(error, t('Vi fikk ikke ført oppgjøret.', 'Could not post the settlement.')),
             );
+          })
+          .finally(() => {
+            unlockLineAction(ctx, [line.id]);
           });
       });
       item.append(btn);
@@ -441,6 +502,7 @@ export function psd2BookingRow(ctx: BankPageContext, line: BankLine): HTMLElemen
   );
   btn.type = 'button';
   btn.addEventListener('click', async () => {
+    if (btn.disabled || !lockLineAction(ctx, [line.id])) return;
     btn.disabled = true;
     btn.textContent = t('Bokfører …', 'Posting …');
     setStatus(ctx.linesStatus, '');
@@ -456,7 +518,10 @@ export function psd2BookingRow(ctx: BankPageContext, line: BankLine): HTMLElemen
         ),
         'ok',
       );
-      await ctx.actions.refreshLines();
+      if (p.supplier_invoice_id !== null) {
+        await ctx.actions.refreshSubledgers().catch(() => undefined);
+      }
+      await ctx.actions.refreshLines({ preserveStatus: true });
     } catch (error: unknown) {
       btn.disabled = false;
       btn.textContent = t('Bokfør PSD2-betaling', 'Post PSD2 payment');
@@ -467,6 +532,8 @@ export function psd2BookingRow(ctx: BankPageContext, line: BankLine): HTMLElemen
           t('Vi fikk ikke bokført PSD2-betalingen.', 'Could not post the PSD2 payment.'),
         ),
       );
+    } finally {
+      unlockLineAction(ctx, [line.id]);
     }
   });
 

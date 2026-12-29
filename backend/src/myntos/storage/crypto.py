@@ -145,9 +145,9 @@ def is_encrypted_stream_prefix(prefix: bytes) -> bool:
 def _plaintext_size_from_stream(total_cipher_bytes: int, chunk_size: int) -> int:
     """Compute exact plaintext byte length from an encrypted ``MYNTSTR1`` object size."""
     body_bytes = total_cipher_bytes - _STREAM_HEADER_LEN
-    if body_bytes < 0:
+    if body_bytes <= 0:
         raise StorageError("kryptert arbeidskopi er avkortet i headeren")
-    if body_bytes == 0:
+    if body_bytes == _TAG_LEN:
         return 0
     cipher_chunk = chunk_size + _TAG_LEN
     full_chunks, remainder = divmod(body_bytes, cipher_chunk)
@@ -253,13 +253,13 @@ class StorageCipher:
             raise StorageError("dokumentet feilet integritetskontroll ved dekryptering") from err
 
     def needs_reencrypt(self, raw: bytes) -> bool:
-        """Whether ``raw`` is unencrypted or wrapped with a non-primary key."""
+        """Whether ``raw`` is unencrypted, truncated/malformed, or under a non-primary key."""
         if not is_encrypted_blob(raw):
             return True
-        if len(raw) < _BLOB_HEADER_LEN:
+        if len(raw) < _BLOB_HEADER_LEN + _TAG_LEN:
             return True
-        kid = raw[len(BLOB_MAGIC) : len(BLOB_MAGIC) + _KID_LEN]
-        return kid != self._primary.kid
+        _, kid, _, _, _, reserved = struct.unpack_from(_BLOB_HEADER_FMT, raw, 0)
+        return bool(reserved != 0 or kid != self._primary.kid)
 
     # --- Chunked seekable envelope (WorkingStore) ---------------------------------------
 
@@ -275,6 +275,10 @@ class StorageCipher:
         Buffers at most ``chunk_size + 1`` bytes so the final chunk is tagged
         with ``is_final=True`` in its AAD, preventing silent trailing truncation.
         """
+        if chunk_size <= 0 or chunk_size > _MAX_STREAM_CHUNK_SIZE:
+            raise ValueError(
+                f"chunk_size må være mellom 1 og {_MAX_STREAM_CHUNK_SIZE} byte (fikk {chunk_size})"
+            )
         aad_bytes = aad.encode("utf-8")
         dek = os.urandom(_DEK_LEN)
         wrap_nonce, wrapped_dek = self._wrap_dek(dek, magic=STREAM_MAGIC, aad_bytes=aad_bytes)
@@ -310,12 +314,14 @@ class StorageCipher:
                 )
                 index += 1
 
-        if buf:
-            yield aead.encrypt(
-                _chunk_nonce(base_nonce, index),
-                bytes(buf),
-                _chunk_aad(aad_bytes, index, is_final=True),
-            )
+        # Always emit an authenticated final chunk (even for 0-byte streams:
+        # index=0, is_final=True, 16-byte tag) so truncating a MYNTSTR1 object
+        # down to its 96-byte header cannot silently decrypt as empty bytes.
+        yield aead.encrypt(
+            _chunk_nonce(base_nonce, index),
+            bytes(buf),
+            _chunk_aad(aad_bytes, index, is_final=True),
+        )
 
     def _parse_stream_header(
         self, header_bytes: bytes, *, aad_bytes: bytes
@@ -350,7 +356,7 @@ class StorageCipher:
         )
         body = raw[_STREAM_HEADER_LEN:]
         if not body:
-            return b""
+            raise StorageError("kryptert arbeidskopi er avkortet")
         cipher_chunk = chunk_size + _TAG_LEN
         out = bytearray()
         offset = 0
@@ -360,7 +366,7 @@ class StorageCipher:
             end = min(offset + cipher_chunk, total)
             is_final = end == total
             piece = body[offset:end]
-            if len(piece) <= _TAG_LEN:
+            if len(piece) < _TAG_LEN or (len(piece) == _TAG_LEN and not (index == 0 and is_final)):
                 raise StorageError("kryptert arbeidskopi er avkortet i blokk")
             try:
                 out.extend(
@@ -380,60 +386,76 @@ class StorageCipher:
 
     def wrap_stream_reader(self, raw_stream: BinaryIO, *, aad: str) -> BinaryIO:
         """Wrap a sequential binary stream, decrypting ``MYNTSTR1`` or passing plaintext."""
-        prefix = _read_exact_up_to(raw_stream, len(STREAM_MAGIC))
-        if not is_encrypted_stream_prefix(prefix):
-            return io.BufferedReader(_PrependedRawStream(prefix, raw_stream))
-        rest = _read_exact_up_to(raw_stream, _STREAM_HEADER_LEN - len(STREAM_MAGIC))
-        aad_bytes = aad.encode("utf-8")
         try:
+            prefix = _read_exact_up_to(raw_stream, len(STREAM_MAGIC))
+            if not is_encrypted_stream_prefix(prefix):
+                return io.BufferedReader(_PrependedRawStream(prefix, raw_stream))
+            rest = _read_exact_up_to(raw_stream, _STREAM_HEADER_LEN - len(STREAM_MAGIC))
+            aad_bytes = aad.encode("utf-8")
             aead, chunk_size, base_nonce = self._parse_stream_header(
                 prefix + rest, aad_bytes=aad_bytes
+            )
+            return io.BufferedReader(
+                _SequentialDecryptStream(
+                    raw_stream=raw_stream,
+                    aead=aead,
+                    chunk_size=chunk_size,
+                    base_nonce=base_nonce,
+                    aad_bytes=aad_bytes,
+                ),
+                buffer_size=max(chunk_size, 64 * 1024),
             )
         except BaseException:
             raw_stream.close()
             raise
-        return io.BufferedReader(
-            _SequentialDecryptStream(
-                raw_stream=raw_stream,
-                aead=aead,
-                chunk_size=chunk_size,
-                base_nonce=base_nonce,
-                aad_bytes=aad_bytes,
-            ),
-            buffer_size=max(chunk_size, 64 * 1024),
-        )
 
     def wrap_seekable_reader(self, raw_stream: BinaryIO, *, aad: str) -> BinaryIO:
         """Wrap a seekable binary stream, decrypting ``MYNTSTR1`` on demand per chunk."""
-        raw_stream.seek(0, io.SEEK_END)
-        total_size = raw_stream.tell()
-        raw_stream.seek(0, io.SEEK_SET)
-        prefix = _read_exact_up_to(raw_stream, len(STREAM_MAGIC))
-        if not is_encrypted_stream_prefix(prefix):
-            raw_stream.seek(0, io.SEEK_SET)
-            return raw_stream
-        rest = _read_exact_up_to(raw_stream, _STREAM_HEADER_LEN - len(STREAM_MAGIC))
-        aad_bytes = aad.encode("utf-8")
         try:
+            raw_stream.seek(0, io.SEEK_END)
+            total_size = raw_stream.tell()
+            raw_stream.seek(0, io.SEEK_SET)
+            prefix = _read_exact_up_to(raw_stream, len(STREAM_MAGIC))
+            if not is_encrypted_stream_prefix(prefix):
+                raw_stream.seek(0, io.SEEK_SET)
+                return raw_stream
+            rest = _read_exact_up_to(raw_stream, _STREAM_HEADER_LEN - len(STREAM_MAGIC))
+            aad_bytes = aad.encode("utf-8")
             aead, chunk_size, base_nonce = self._parse_stream_header(
                 prefix + rest, aad_bytes=aad_bytes
             )
             plaintext_size = _plaintext_size_from_stream(total_size, chunk_size)
+            if plaintext_size == 0:
+                # Authenticate the final empty chunk (index=0, is_final=True) immediately
+                # so a tampered 0-byte encrypted object cannot silently read as b"".
+                tag_piece = _read_exact_up_to(raw_stream, _TAG_LEN)
+                if len(tag_piece) != _TAG_LEN:
+                    raise StorageError("kryptert arbeidskopi er avkortet i blokk")
+                try:
+                    aead.decrypt(
+                        _chunk_nonce(base_nonce, 0),
+                        tag_piece,
+                        _chunk_aad(aad_bytes, 0, is_final=True),
+                    )
+                except InvalidTag as err:
+                    raise StorageError(
+                        "arbeidskopien feilet integritetskontroll ved dekryptering"
+                    ) from err
+            return io.BufferedReader(
+                _SeekableDecryptStream(
+                    raw_stream=raw_stream,
+                    aead=aead,
+                    chunk_size=chunk_size,
+                    base_nonce=base_nonce,
+                    aad_bytes=aad_bytes,
+                    total_cipher_size=total_size,
+                    plaintext_size=plaintext_size,
+                ),
+                buffer_size=max(chunk_size, 64 * 1024),
+            )
         except BaseException:
             raw_stream.close()
             raise
-        return io.BufferedReader(
-            _SeekableDecryptStream(
-                raw_stream=raw_stream,
-                aead=aead,
-                chunk_size=chunk_size,
-                base_nonce=base_nonce,
-                aad_bytes=aad_bytes,
-                total_cipher_size=total_size,
-                plaintext_size=plaintext_size,
-            ),
-            buffer_size=max(chunk_size, 64 * 1024),
-        )
 
 
 def _read_exact_up_to(stream: BinaryIO, n: int) -> bytes:
@@ -502,6 +524,8 @@ class _SequentialDecryptStream(io.RawIOBase):
         # Read-ahead by 1 byte so we know accurately whether a full-length chunk
         # is the final chunk in the stream (verifying the ``is_final`` AAD bit).
         self._lookahead = _read_exact_up_to(self._raw, 1)
+        if not self._lookahead:
+            raise StorageError("kryptert arbeidskopi er avkortet")
 
     def readable(self) -> bool:
         return True
@@ -518,7 +542,9 @@ class _SequentialDecryptStream(io.RawIOBase):
         else:
             self._lookahead = b""
             is_final = True
-        if len(piece) <= _TAG_LEN:
+        if len(piece) < _TAG_LEN or (
+            len(piece) == _TAG_LEN and not (self._index == 0 and is_final)
+        ):
             raise StorageError("kryptert arbeidskopi er avkortet i blokk")
         try:
             plaintext = self._aead.decrypt(
@@ -590,11 +616,14 @@ class _SeekableDecryptStream(io.RawIOBase):
         return self._pos
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        base = {
-            io.SEEK_SET: 0,
-            io.SEEK_CUR: self._pos,
-            io.SEEK_END: self._plaintext_size,
-        }[whence]
+        if whence == io.SEEK_SET:
+            base = 0
+        elif whence == io.SEEK_CUR:
+            base = self._pos
+        elif whence == io.SEEK_END:
+            base = self._plaintext_size
+        else:
+            raise ValueError(f"ugyldig whence-verdi: {whence}")
         target = base + offset
         if target < 0:
             raise ValueError("kan ikke lese før starten av arbeidskopien")
@@ -644,6 +673,53 @@ class _SeekableDecryptStream(io.RawIOBase):
         super().close()
 
 
+def ensure_unencrypted_stream_reader(raw_stream: BinaryIO) -> BinaryIO:
+    """Verify a sequential stream does not start with ``MYNTSTR1``, failing closed.
+
+    Reads the full 8-byte magic prefix across arbitrarily fragmented underlying
+    reads (unlike ``BufferedReader.peek(8)``, which may return fewer than 8
+    bytes on a short TCP/HTTP chunk) and prepends those bytes back onto the
+    returned stream. Closes ``raw_stream`` if encrypted or on error.
+    """
+    try:
+        prefix = _read_exact_up_to(raw_stream, len(STREAM_MAGIC))
+        if is_encrypted_stream_prefix(prefix):
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return io.BufferedReader(_PrependedRawStream(prefix, raw_stream))
+    except BaseException:
+        raw_stream.close()
+        raise
+
+
+def _derive_legacy_entries(legacy_raw: list[str]) -> list[_KekEntry]:
+    """Derive both primary and gov-fallback KEKs for each retired key.
+
+    A deployment that originally relied on the ``GOVERNMENT_TOKEN_KEY`` fallback
+    and later rotates that key into ``STORAGE_ENCRYPTION_LEGACY_KEYS`` needs the
+    ``_FALLBACK_GOV_KDF_INFO`` KEK alongside the dedicated ``_PRIMARY_KDF_INFO``
+    KEK so older objects remain readable until re-encrypted.
+    """
+    entries: list[_KekEntry] = []
+    for item in legacy_raw:
+        entries.append(
+            _derive_kek(
+                item,
+                info=_PRIMARY_KDF_INFO,
+                setting_name="STORAGE_ENCRYPTION_LEGACY_KEYS",
+            )
+        )
+        entries.append(
+            _derive_kek(
+                item,
+                info=_FALLBACK_GOV_KDF_INFO,
+                setting_name="STORAGE_ENCRYPTION_LEGACY_KEYS",
+            )
+        )
+    return entries
+
+
 def resolve_storage_cipher(settings: Settings | None = None) -> StorageCipher | None:
     """Build the active :class:`StorageCipher`, or ``None`` if no key is configured.
 
@@ -662,14 +738,7 @@ def resolve_storage_cipher(settings: Settings | None = None) -> StorageCipher | 
         primary = _derive_kek(
             dedicated, info=_PRIMARY_KDF_INFO, setting_name="STORAGE_ENCRYPTION_KEY"
         )
-        for item in legacy_raw:
-            legacy_entries.append(
-                _derive_kek(
-                    item,
-                    info=_PRIMARY_KDF_INFO,
-                    setting_name="STORAGE_ENCRYPTION_LEGACY_KEYS",
-                )
-            )
+        legacy_entries.extend(_derive_legacy_entries(legacy_raw))
         if gov_key:
             # Keep objects encrypted before a dedicated STORAGE_ENCRYPTION_KEY
             # was provisioned seamlessly readable.
@@ -684,14 +753,7 @@ def resolve_storage_cipher(settings: Settings | None = None) -> StorageCipher | 
         primary = _derive_kek(
             gov_key, info=_FALLBACK_GOV_KDF_INFO, setting_name="GOVERNMENT_TOKEN_KEY"
         )
-        for item in legacy_raw:
-            legacy_entries.append(
-                _derive_kek(
-                    item,
-                    info=_PRIMARY_KDF_INFO,
-                    setting_name="STORAGE_ENCRYPTION_LEGACY_KEYS",
-                )
-            )
+        legacy_entries.extend(_derive_legacy_entries(legacy_raw))
 
     if primary is None:
         if cfg.storage_encryption_required:

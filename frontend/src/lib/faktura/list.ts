@@ -1,8 +1,9 @@
 /**
  * Invoice list filtering, sorting, server search, row rendering, open-row state, and pagination.
  */
-import { fakturaPdfUrl, listFaktura, type Faktura } from '../api';
-import { el, show } from '../dom';
+import { listFaktura, type Faktura } from '../api';
+import { createRequestSequence, type RequestSequence } from '../async_guards';
+import { el, setStatus, show } from '../dom';
 import { canOpenInvoiceDetail, listRowShortcuts } from '../faktura-detail';
 import {
   applyHideCredited,
@@ -24,13 +25,14 @@ import {
 import { isoDate } from '../format';
 import { t } from '../i18n';
 import { sendable } from '../peppol';
-import { button, cell, createRowChevron, link, revealPanelBelowList } from './dom';
+import { button, cell, createRowChevron, revealPanelBelowList } from './dom';
+import { createDownloadButton, downloadFakturaPdf } from './downloads';
 import {
   LIST_PAGE_LIMIT,
-  SORT_COLUMN_LABELS,
   formatMoney,
   localizedSendAgainLabel,
   localizedSendLabel,
+  localizedSortColumnLabel,
   rowOpenAriaLabel,
   statusCell,
 } from './labels';
@@ -55,7 +57,7 @@ export function announceSort(ctx: FakturaContext): void {
     );
     return;
   }
-  const label = SORT_COLUMN_LABELS[ctx.state.listSort.column];
+  const label = localizedSortColumnLabel(ctx.state.listSort.column);
   const dirLabel =
     ctx.state.listSort.direction === 'asc' ? t('stigende', 'ascending') : t('synkende', 'descending');
   ctx.dom.listSortStatus.textContent = t(
@@ -70,8 +72,14 @@ export function persistListState(ctx: FakturaContext): void {
 }
 
 export function resetListFilters(ctx: FakturaContext): void {
+  if (ctx.state.serverSearchTimer !== null) {
+    clearTimeout(ctx.state.serverSearchTimer);
+    ctx.state.serverSearchTimer = null;
+  }
+  ctx.state.serverSearchSeq += 1;
   ctx.state.listFilter = { ...DEFAULT_FAKTURA_FILTER };
   ctx.state.serverSearchDocs = null;
+  ctx.state.serverSearchHasMore = false;
   ctx.dom.listSearchInput.value = '';
   ctx.dom.listTypeFilter.value = 'alle';
   ctx.dom.listYearFilter.value = '';
@@ -365,7 +373,14 @@ export function render(ctx: FakturaContext, allDocs: Faktura[]): void {
         case 'send-ehf': {
           const label =
             item.ehf_sending === null ? localizedSendLabel() : localizedSendAgainLabel();
-          control = button(label, () => void ctx.actions.sendEhf(item, ctx.dom.pageStatus));
+          const sendBtn = button(label, () => {
+            if (sendBtn.disabled) return;
+            sendBtn.disabled = true;
+            void ctx.actions.sendEhf(item, ctx.dom.pageStatus).finally(() => {
+              sendBtn.disabled = false;
+            });
+          });
+          control = sendBtn;
           break;
         }
         case 'refund':
@@ -374,7 +389,9 @@ export function render(ctx: FakturaContext, allDocs: Faktura[]): void {
           );
           break;
         case 'pdf':
-          control = link('PDF', fakturaPdfUrl(ctx.state.company.id, item.id));
+          control = createDownloadButton('PDF', 'btn-link', (btn) =>
+            downloadFakturaPdf(ctx.state.company.id, item, btn, ctx.dom.pageStatus),
+          );
           break;
         case 'copy': {
           const copyBtn = button(
@@ -384,9 +401,11 @@ export function render(ctx: FakturaContext, allDocs: Faktura[]): void {
           control = copyBtn;
           break;
         }
-        case 'delete':
-          control = button(t('Slett', 'Delete'), () => void ctx.actions.discard(item));
+        case 'delete': {
+          const delBtn = button(t('Slett', 'Delete'), () => void ctx.actions.discard(item, delBtn));
+          control = delBtn;
           break;
+        }
       }
       control.dataset.actionTone = shortcut.tone;
       actions.append(control);
@@ -438,24 +457,50 @@ export function syncListLoadingUI(ctx: FakturaContext): void {
   }
 }
 
+const listRefreshSequences = new WeakMap<FakturaContext, RequestSequence>();
+
+function listRefreshSequence(ctx: FakturaContext): RequestSequence {
+  let seq = listRefreshSequences.get(ctx);
+  if (seq === undefined) {
+    seq = createRequestSequence();
+    listRefreshSequences.set(ctx, seq);
+  }
+  return seq;
+}
+
 export async function refresh(ctx: FakturaContext): Promise<void> {
+  const seq = listRefreshSequence(ctx);
+  const ticket = seq.next();
+  const companyId = ctx.state.company.id;
   ctx.state.listLoading = true;
   syncListLoadingUI(ctx);
   try {
-    ctx.state.documents = await listFaktura(ctx.state.company.id, { limit: LIST_PAGE_LIMIT, offset: 0 });
-    ctx.state.listHasMore = ctx.state.documents.length >= LIST_PAGE_LIMIT;
-    if (ctx.state.listHasMore && hasActiveFilters(ctx.state.listFilter)) {
-      ctx.state.serverSearchDocs = await listFaktura(
-        ctx.state.company.id,
+    const docs = await listFaktura(companyId, { limit: LIST_PAGE_LIMIT, offset: 0 });
+    if (!seq.isCurrent(ticket) || ctx.state.company.id !== companyId) return;
+    const hasMore = docs.length >= LIST_PAGE_LIMIT;
+    let searchDocs: Faktura[] | null = null;
+    let searchHasMore = false;
+    if (hasMore && hasActiveFilters(ctx.state.listFilter)) {
+      const searchSeq = ++ctx.state.serverSearchSeq;
+      const fetched = await listFaktura(
+        companyId,
         buildServerListQuery(ctx.state.listFilter, LIST_PAGE_LIMIT),
       );
-      ctx.state.serverSearchHasMore = ctx.state.serverSearchDocs.length >= LIST_PAGE_LIMIT;
-    } else {
-      ctx.state.serverSearchDocs = null;
-      ctx.state.serverSearchHasMore = false;
+      if (!seq.isCurrent(ticket) || ctx.state.company.id !== companyId) return;
+      if (searchSeq === ctx.state.serverSearchSeq) {
+        searchDocs = fetched;
+        searchHasMore = fetched.length >= LIST_PAGE_LIMIT;
+      }
     }
+    ctx.state.documents = docs;
+    ctx.state.listHasMore = hasMore;
+    ctx.state.serverSearchDocs = searchDocs;
+    ctx.state.serverSearchHasMore = searchHasMore;
     if (ctx.state.viewing !== null) {
-      const updated = ctx.state.documents.find((doc) => doc.id === ctx.state.viewing?.id) ?? null;
+      const updated =
+        ctx.state.documents.find((doc) => doc.id === ctx.state.viewing?.id) ??
+        searchDocs?.find((doc) => doc.id === ctx.state.viewing?.id) ??
+        null;
       if (updated !== null) {
         ctx.state.viewing = updated;
         ctx.actions.renderDetail(updated);
@@ -469,8 +514,10 @@ export async function refresh(ctx: FakturaContext): Promise<void> {
     render(ctx, ctx.state.documents);
     ctx.actions.updateCopyPrevious();
   } catch (error: unknown) {
-    ctx.state.listLoading = false;
-    syncListLoadingUI(ctx);
+    if (seq.isCurrent(ticket)) {
+      ctx.state.listLoading = false;
+      syncListLoadingUI(ctx);
+    }
     throw error;
   }
 }
@@ -526,16 +573,23 @@ export function bindListEvents(ctx: FakturaContext): void {
 
   el('#list-more-btn').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#list-more-btn');
+    if (btn.disabled) return;
     btn.disabled = true;
+    const companyId = ctx.state.company.id;
     const activeFilter = hasActiveFilters(ctx.state.listFilter);
     const usingSearch = activeFilter && ctx.state.serverSearchDocs !== null;
+    const searchSeqBefore = ctx.state.serverSearchSeq;
+    const refreshSeq = listRefreshSequence(ctx);
+    const refreshTicket = refreshSeq.next();
     const offset = usingSearch ? ctx.state.serverSearchDocs!.length : ctx.state.documents.length;
     const query = usingSearch
       ? { ...buildServerListQuery(ctx.state.listFilter, LIST_PAGE_LIMIT), offset }
       : { limit: LIST_PAGE_LIMIT, offset };
-    void listFaktura(ctx.state.company.id, query)
+    void listFaktura(companyId, query)
       .then((moreDocs) => {
+        if (ctx.state.company.id !== companyId || !refreshSeq.isCurrent(refreshTicket)) return;
         if (usingSearch) {
+          if (searchSeqBefore !== ctx.state.serverSearchSeq) return;
           ctx.state.serverSearchDocs = [...(ctx.state.serverSearchDocs ?? []), ...moreDocs];
           ctx.state.serverSearchHasMore = moreDocs.length >= LIST_PAGE_LIMIT;
         } else {
@@ -543,6 +597,13 @@ export function bindListEvents(ctx: FakturaContext): void {
           ctx.state.listHasMore = moreDocs.length >= LIST_PAGE_LIMIT;
         }
         render(ctx, ctx.state.documents);
+      })
+      .catch(() => {
+        if (ctx.state.company.id !== companyId) return;
+        setStatus(
+          ctx.dom.pageStatus,
+          t('Vi fikk ikke lastet flere fakturaer.', 'Could not load more invoices.'),
+        );
       })
       .finally(() => {
         btn.disabled = false;

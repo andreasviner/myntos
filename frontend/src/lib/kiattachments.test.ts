@@ -9,12 +9,15 @@ import {
   isSupportedKiAttachmentFile,
   isTextAttachmentFile,
   isVoucherAttachmentFile,
+  MAX_CHAT_ATTACHMENT_BYTES,
   MAX_DIRECT_IMAGE_EDGE,
   MAX_DIRECT_IMAGE_PIXELS,
+  MAX_TEXT_ATTACHMENT_BYTES,
   renderMessageAttachments,
   toAttachmentInputs,
   toAttachmentSummaries,
   toVoucherAttachmentFiles,
+  validateKiAttachmentFile,
   type PendingKiAttachment,
 } from './kiattachments';
 
@@ -76,9 +79,55 @@ describe('kiattachments helpers', () => {
       false,
     );
     expect(isSupportedKiAttachmentFile({ name: 'vector.svg', type: 'image/svg+xml' })).toBe(false);
+    expect(isSupportedKiAttachmentFile({ name: 'page.html', type: 'text/html' })).toBe(false);
+    expect(isSupportedKiAttachmentFile({ name: 'app.js', type: 'text/javascript' })).toBe(false);
+    expect(isSupportedKiAttachmentFile({ name: 'style.css', type: 'text/css' })).toBe(false);
+    expect(isTextAttachmentFile({ name: 'page.html', type: 'text/html' })).toBe(false);
     expect(isVoucherAttachmentFile({ name: 'vector.svg', type: 'image/svg+xml' })).toBe(false);
     expect(isTextAttachmentFile({ name: 'export.csv', type: '' })).toBe(true);
+    expect(isTextAttachmentFile({ name: 'export.csv', type: 'application/vnd.ms-excel' })).toBe(true);
+    expect(isTextAttachmentFile({ name: 'export.csv', type: 'text/csv; charset=utf-8' })).toBe(true);
     expect(isTextAttachmentFile({ name: 'avtale.pdf', type: 'application/pdf' })).toBe(false);
+    // Reject spoofed active MIME types even when the filename has a safe extension.
+    expect(isSupportedKiAttachmentFile({ name: 'receipt.png', type: 'image/svg+xml' })).toBe(false);
+    expect(isSupportedKiAttachmentFile({ name: 'notes.txt', type: 'text/html' })).toBe(false);
+    expect(isSupportedKiAttachmentFile({ name: 'invoice.pdf', type: 'text/javascript' })).toBe(false);
+    expect(isTextAttachmentFile({ name: 'notes.txt', type: 'text/html' })).toBe(false);
+    expect(isVoucherAttachmentFile({ name: 'receipt.png', type: 'image/svg+xml' })).toBe(false);
+    expect(isDirectVisionImageFile({ name: 'receipt.png', type: 'image/svg+xml' })).toBe(false);
+    expect(validateKiAttachmentFile({ name: 'receipt.png', type: 'image/svg+xml', size: 100 })).toContain(
+      'støttes ikke',
+    );
+    // OS/browser generic octet-stream fallback still works for HEIC and Markdown.
+    expect(isSupportedKiAttachmentFile({ name: 'photo.heic', type: 'application/octet-stream' })).toBe(true);
+    expect(isSupportedKiAttachmentFile({ name: 'notes.md', type: 'application/octet-stream' })).toBe(true);
+    expect(isVoucherAttachmentFile({ name: 'photo.heic', type: 'application/octet-stream' })).toBe(true);
+  });
+
+  it('validates file types and size budgets consistently across context and inline inputs', () => {
+    expect(
+      validateKiAttachmentFile({ name: 'kvittering.pdf', type: 'application/pdf', size: 1024 }),
+    ).toBeNull();
+    expect(
+      validateKiAttachmentFile({ name: 'rapport.csv', type: 'text/csv', size: 1024 }),
+    ).toBeNull();
+    expect(
+      validateKiAttachmentFile({ name: 'page.html', type: 'text/html', size: 100 }),
+    ).toContain('støttes ikke');
+    expect(
+      validateKiAttachmentFile({
+        name: 'stor.csv',
+        type: 'text/csv',
+        size: MAX_TEXT_ATTACHMENT_BYTES + 1,
+      }),
+    ).toContain('2 MB');
+    expect(
+      validateKiAttachmentFile({
+        name: 'stor.pdf',
+        type: 'application/pdf',
+        size: MAX_CHAT_ATTACHMENT_BYTES + 1,
+      }),
+    ).toContain('25 MB');
   });
 
   it('formats Norwegian and English attachment metadata and default questions', () => {

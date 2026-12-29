@@ -270,4 +270,85 @@ describe('createStatusPoller', () => {
     expect(secondDone).toHaveBeenCalledWith({ id: 2 });
     expect(poller.active).toBe(false);
   });
+
+  it('pauses while document.hidden is true and resumes on visibilitychange, cleaning up on stop()', async () => {
+    const listeners = new Map<string, Set<() => void>>();
+    const mockDoc = {
+      hidden: true,
+      addEventListener(type: string, fn: () => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchVisibility(hidden: boolean) {
+        this.hidden = hidden;
+        for (const fn of [...(listeners.get('visibilitychange') ?? [])]) fn();
+      },
+    };
+    vi.stubGlobal('document', mockDoc);
+
+    try {
+      const poller = createStatusPoller();
+      const poll = vi.fn(async () => ({ status: 'mottatt' }));
+      const onDone = vi.fn();
+
+      poller.start({
+        poll,
+        isDone: (r) => r.status === 'mottatt',
+        onDone,
+        initialDelayMs: 500,
+        intervalMs: 1000,
+      });
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(poll).not.toHaveBeenCalled();
+
+      mockDoc.dispatchVisibility(false);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(poll).toHaveBeenCalledTimes(1);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(listeners.get('visibilitychange')?.size ?? 0).toBe(0);
+
+      // Starting while hidden and stopping cleans up the visibilitychange listener.
+      mockDoc.hidden = true;
+      poller.start({ poll, isDone: () => false, initialDelayMs: 500 });
+      expect(listeners.get('visibilitychange')?.size).toBe(1);
+      poller.stop();
+      expect(listeners.get('visibilitychange')?.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('catches throwing onError and onTimeout callbacks without leaking unhandled rejections', async () => {
+    const poller = createStatusPoller();
+    poller.start({
+      poll: async () => {
+        throw new ApiError(401, 'expired', null);
+      },
+      isDone: () => false,
+      onError: () => {
+        throw new Error('boom in onError');
+      },
+      initialDelayMs: 0,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(poller.active).toBe(false);
+
+    poller.start({
+      poll: async () => ({ status: 'sendt' }),
+      isDone: () => false,
+      onTimeout: () => {
+        throw new Error('boom in onTimeout');
+      },
+      initialDelayMs: 0,
+      intervalMs: 100,
+      maxAttempts: 1,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(poller.active).toBe(false);
+  });
 });

@@ -34,17 +34,17 @@ editable.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.bank.models import BankStatementLine
 from myntos.domain.bank.payment_models import (
@@ -64,7 +64,7 @@ from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.leverandor.service import SupplierPaymentState
 from myntos.domain.notifications import service as notifications_service
 from myntos.domain.notifications._psd2_eligibility import eligible_company_ids_for_push
-from myntos.domain.notifications.deadlines import OSLO_TZ
+from myntos.domain.notifications.deadlines import OSLO_TZ, as_oslo
 from myntos.domain.notifications.models import (
     ALLOWED_SUPPLIER_DUE_HOURS,
     NotificationPreference,
@@ -77,7 +77,7 @@ from myntos.domain.peppol.models import (
     PeppolIncomingDocument,
 )
 
-_UTC = ZoneInfo("UTC")
+logger = logging.getLogger(__name__)
 
 #: Norwegian domestic same-day payment execution cutoff (15:00 Europe/Oslo).
 PAYMENT_CUTOFF_HOUR = 15
@@ -143,16 +143,6 @@ class DueBill:
     route: str
 
 
-def _as_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=_UTC)
-    return dt.astimezone(_UTC)
-
-
-def _as_oslo(dt: datetime) -> datetime:
-    return _as_utc(dt).astimezone(OSLO_TZ)
-
-
 def normalize_account(value: str | None) -> str:
     """Normalize a Norwegian BBAN or IBAN by stripping spaces, dots, and hyphens."""
     if not value:
@@ -185,7 +175,7 @@ def due_stage_windows(due_date: date) -> dict[int, tuple[datetime, datetime]]:
 
 def evaluate_due_hours_for_bill(due_date: date, *, now: datetime) -> list[int]:
     """Return the hour stage(s) currently active at ``now`` for ``due_date``."""
-    now_oslo = _as_oslo(now)
+    now_oslo = as_oslo(now)
     windows = due_stage_windows(due_date)
     return [hour for hour in DUE_HOURS if windows[hour][0] <= now_oslo < windows[hour][1]]
 
@@ -270,7 +260,7 @@ async def _companies_with_active_psd2(
     )
     active: set[int] = set()
     for consent in consents:
-        if consent.expires_at is not None and _as_utc(consent.expires_at) <= now_utc:
+        if consent.expires_at is not None and as_utc(consent.expires_at) <= now_utc:
             continue
         active.add(consent.company_id)
     return active
@@ -450,8 +440,8 @@ async def sweep_unplanned_bills(
         return SweepSummary()
 
     current = now or utc_now()
-    now_utc = _as_utc(current)
-    today_oslo = _as_oslo(current).date()
+    now_utc = as_utc(current)
+    today_oslo = as_oslo(current).date()
 
     candidate_company_ids = await _eligible_company_ids(db)
     if not candidate_company_ids:
@@ -461,9 +451,9 @@ async def sweep_unplanned_bills(
     if not psd2_company_ids:
         return SweepSummary()
 
-    companies = list(
+    open_company_ids = list(
         await db.scalars(
-            select(Company)
+            select(Company.id)
             .where(
                 Company.id.in_(sorted(psd2_company_ids)),
                 Company.closed_at.is_(None),
@@ -472,19 +462,34 @@ async def sweep_unplanned_bills(
             .order_by(Company.id.asc())
         )
     )
-    if not companies:
+    if not open_company_ids:
         return SweepSummary()
 
     sent_total = 0
-    for company in companies:
+    for company_id in open_company_ids:
+        company = await db.scalar(
+            select(Company).where(
+                Company.id == company_id,
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
+        )
+        if company is None:
+            continue
         bills = await _collect_due_bills(db, company, today_oslo=today_oslo)
         if not bills:
             continue
 
-        planned_payments = await _load_planned_payments(db, company.id)
+        planned_payments = await _load_planned_payments(db, company_id)
         issue_dates = [b.issue_date for b in bills if b.issue_date is not None]
-        since_date = min(issue_dates) if issue_dates else today_oslo - timedelta(days=90)
-        outgoing_lines = await _load_unmatched_outgoing_bank_lines(db, company.id, since=since_date)
+        fallback_since = today_oslo - timedelta(days=90)
+        if not issue_dates:
+            since_date = fallback_since
+        elif len(issue_dates) < len(bills):
+            since_date = min(min(issue_dates), fallback_since)
+        else:
+            since_date = min(issue_dates)
+        outgoing_lines = await _load_unmatched_outgoing_bank_lines(db, company_id, since=since_date)
 
         for bill in bills:
             active_hours = evaluate_due_hours_for_bill(bill.due_date, now=current)
@@ -498,18 +503,28 @@ async def sweep_unplanned_bills(
                 continue
 
             for hours_before in active_hours:
-                sent_total += await notifications_service.notify_unplanned_bill_due(
-                    db,
-                    company_id=company.id,
-                    source=bill.source,
-                    bill_id=bill.bill_id,
-                    due_date=bill.due_date,
-                    hours_before=hours_before,
-                    route=bill.route,
-                    settings=cfg,
-                )
+                try:
+                    sent_total += await notifications_service.notify_unplanned_bill_due(
+                        db,
+                        company_id=company_id,
+                        source=bill.source,
+                        bill_id=bill.bill_id,
+                        due_date=bill.due_date,
+                        hours_before=hours_before,
+                        route=bill.route,
+                        settings=cfg,
+                    )
+                    await db.commit()
+                except Exception as exc:
+                    await db.rollback()
+                    logger.warning(
+                        "Unplanned bill notification failed for company %d: %s",
+                        company_id,
+                        type(exc).__name__,
+                        exc_info=True,
+                    )
 
     return SweepSummary(
-        supplier_due_companies_checked=len(companies),
+        supplier_due_companies_checked=len(open_company_ids),
         supplier_due_notifications_sent=sent_total,
     )

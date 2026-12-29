@@ -8,11 +8,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
-from myntos.domain.ledger.models import Company
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
+from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT
+from myntos.domain.ledger.errors import LedgerError
+from myntos.domain.ledger.models import Account, AccountType, Company
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.produkter.errors import DuplicateProductError, InvalidProductError
 from myntos.domain.produkter.models import Product
-from myntos.domain.skatt_ekstra._common import ZERO, parse_decimal_text, parse_tabular_rows
+from myntos.domain.skatt_ekstra._common import (
+    MAX_MIGRATION_FILE_BYTES,
+    MAX_MIGRATION_ROWS,
+    ZERO,
+    parse_decimal_text,
+    parse_tabular_rows,
+)
+from myntos.domain.skatt_ekstra._common import pick_first as _pick
 from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 from myntos.domain.skatt_ekstra.migrering.common import (
     _PRODUCT_HEADERS,
@@ -20,7 +30,6 @@ from myntos.domain.skatt_ekstra.migrering.common import (
     CsvRowOutcome,
     _normalize_sales_tax_code,
     _parse_bool,
-    _pick,
 )
 
 
@@ -34,10 +43,13 @@ async def import_products_csv(
     """Import products from CSV or Excel ``.xlsx`` with dry-run preview."""
     if not raw_bytes or not raw_bytes.strip():
         raise InvalidMigrationDataError("Filen er tom")
+    if len(raw_bytes) > MAX_MIGRATION_FILE_BYTES:
+        raise InvalidMigrationDataError("Filen er større enn 5 MB")
     headers, rows = parse_tabular_rows(
         raw_bytes,
         preferred_sheets=("produkter", "products", "varer", "items", "artikler"),
         expected_headers=_PRODUCT_HEADERS,
+        max_rows=MAX_MIGRATION_ROWS,
     )
     if not headers or not rows:
         raise InvalidMigrationDataError("Filen mangler overskrifter eller datarader")
@@ -45,6 +57,10 @@ async def import_products_csv(
     existing_numbers = set(
         await db.scalars(select(Product.product_number).where(Product.company_id == company.id))
     )
+    company_accounts: dict[str, Account] = {
+        acct.account_number: acct
+        for acct in await db.scalars(select(Account).where(Account.company_id == company.id))
+    }
     seen_numbers: set[str] = set()
     outcomes: list[CsvRowOutcome] = []
     valid_rows = 0
@@ -151,9 +167,31 @@ async def import_products_csv(
             error_count += 1
             outcomes.append(CsvRowOutcome(idx, prod_no, "", "error", "produktnavn mangler"))
             continue
+        if len(name) > 255:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx, prod_no, name[:64], "error", "produktnavn kan være maks 255 tegn"
+                )
+            )
+            continue
+        if prod_no and len(prod_no) > 64:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx, prod_no[:64], name, "error", "produktnummer kan være maks 64 tegn"
+                )
+            )
+            continue
+        if len(unit) > 16:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(idx, prod_no, name, "error", "enhet kan være maks 16 tegn")
+            )
+            continue
 
         unit_price = parse_decimal_text(raw_price, max_decimals=2) if raw_price else ZERO
-        if unit_price is None or unit_price < ZERO:
+        if unit_price is None or unit_price < ZERO or unit_price > _MAX_MONEY_AMOUNT:
             error_count += 1
             outcomes.append(
                 CsvRowOutcome(idx, prod_no, name, "error", f"ugyldig enhetspris: {raw_price!r}")
@@ -163,7 +201,7 @@ async def import_products_csv(
         cost_price: Decimal | None = None
         if raw_cost:
             cost_price = parse_decimal_text(raw_cost, max_decimals=2)
-            if cost_price is None or cost_price < ZERO:
+            if cost_price is None or cost_price < ZERO or cost_price > _MAX_MONEY_AMOUNT:
                 error_count += 1
                 outcomes.append(
                     CsvRowOutcome(idx, prod_no, name, "error", f"ugyldig kostpris: {raw_cost!r}")
@@ -175,6 +213,18 @@ async def import_products_csv(
             error_count += 1
             outcomes.append(
                 CsvRowOutcome(idx, prod_no, name, "error", f"ugyldig mva-kode: {raw_tax!r}")
+            )
+            continue
+        if not company.vat_registered and tax_code != "0":
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx,
+                    prod_no,
+                    name,
+                    "error",
+                    f"selskapet er ikke mva-registrert og kan ikke bruke mva-kode {tax_code!r}",
+                )
             )
             continue
 
@@ -191,17 +241,41 @@ async def import_products_csv(
             seen_numbers.add(prod_no)
 
         if dry_run:
-            # Validate sales account existence without writing.
-            try:
-                chosen_acct = (
-                    sales_account
-                    if sales_account is not None
-                    else SALES_TAX_OPTIONS_BY_CODE[tax_code].income_account
-                )
-                await produkt_service._validate_sales_account(db, company, chosen_acct)
-            except InvalidProductError as error:
+            # Validate sales account purely in memory so preview never mutates the DB
+            # (e.g. seeding 3200) or fires N+1 queries.
+            chosen_acct = (
+                sales_account
+                if sales_account is not None
+                else SALES_TAX_OPTIONS_BY_CODE[tax_code].income_account
+            ).strip()
+            if not chosen_acct:
                 error_count += 1
-                outcomes.append(CsvRowOutcome(idx, prod_no, name, "error", str(error)))
+                outcomes.append(CsvRowOutcome(idx, prod_no, name, "error", "salgskonto mangler"))
+                continue
+            acct = company_accounts.get(chosen_acct)
+            if acct is None and chosen_acct != EXEMPT_SALES_ACCOUNT:
+                error_count += 1
+                outcomes.append(
+                    CsvRowOutcome(
+                        idx,
+                        prod_no,
+                        name,
+                        "error",
+                        f"konto {chosen_acct} finnes ikke i selskapets kontoplan",
+                    )
+                )
+                continue
+            if acct is not None and acct.account_type is not AccountType.INNTEKT:
+                error_count += 1
+                outcomes.append(
+                    CsvRowOutcome(
+                        idx,
+                        prod_no,
+                        name,
+                        "error",
+                        f"konto {chosen_acct} er ikke en inntektskonto (klasse 3)",
+                    )
+                )
                 continue
             valid_rows += 1
             outcomes.append(
@@ -237,7 +311,7 @@ async def import_products_csv(
         except DuplicateProductError as error:
             skipped_count += 1
             outcomes.append(CsvRowOutcome(idx, prod_no, name, "skipped_duplicate", str(error)))
-        except InvalidProductError as error:
+        except (InvalidProductError, LedgerError) as error:
             error_count += 1
             outcomes.append(CsvRowOutcome(idx, prod_no, name, "error", str(error)))
 

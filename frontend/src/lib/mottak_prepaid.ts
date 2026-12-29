@@ -7,10 +7,11 @@
  * fully prepaid e-invoices are never paid twice.
  */
 
+import { formatOreBigInt } from './amount';
 import { el, show } from './dom';
 import { t } from './i18n';
 import { formatCurrencyAmount } from './leverandorfaktura';
-import { parseNorwegianNumber } from './number_parse';
+import { parseNorwegianAmount } from './number_parse';
 
 /** ISO currencies supported for direct multi-currency supplier invoice booking from EHF. */
 export const SUPPORTED_EHF_FX_CURRENCIES = new Set([
@@ -34,23 +35,21 @@ export interface PrepaidSummary {
   grossFormatted: string;
 }
 
-function toCents(raw: string | null | undefined): number {
-  const num = parseNorwegianNumber(raw, { decimals: 4, allowThousandsDot: false });
-  if (num === null) return 0;
-  return Math.round(num * 100);
-}
-
-function centsToDecimal(cents: number): string {
-  const neg = cents < 0;
-  const abs = Math.abs(Math.round(cents));
-  const whole = Math.floor(abs / 100);
-  const frac = abs % 100;
-  return `${neg ? '-' : ''}${whole}.${String(frac).padStart(2, '0')}`;
+function toOreBigInt(raw: string | null | undefined): bigint {
+  const parsed = parseNorwegianAmount(raw, { decimals: 4, allowThousandsDot: false });
+  if (parsed === null) return 0n;
+  const negative = parsed.startsWith('-');
+  const unsigned = negative ? parsed.slice(1) : parsed;
+  const [whole, frac = ''] = unsigned.split('.');
+  const padded = (frac + '0000').slice(0, 4);
+  const scaled4 = BigInt(`${whole}${padded}`);
+  const roundedOre = (scaled4 + 50n) / 100n;
+  return negative ? -roundedOre : roundedOre;
 }
 
 /**
  * Compute prepaid vs. remaining payable display metadata for an incoming EHF
- * or supplier invoice. Uses integer cents to avoid float rounding drift.
+ * or supplier invoice. Uses exact BigInt øre arithmetic (never float).
  */
 export function describePrepaidInvoice(input: {
   gross_amount: string;
@@ -60,17 +59,19 @@ export function describePrepaidInvoice(input: {
   isCreditNote?: boolean;
 }): PrepaidSummary {
   const currency = (input.currency || 'NOK').toUpperCase();
-  const grossCents = toCents(input.gross_amount);
-  const prepaidCents = toCents(input.prepaid_amount);
-  const hasPrepaid = !input.isCreditNote && prepaidCents > 0;
+  const grossOre = toOreBigInt(input.gross_amount);
+  const prepaidOre = toOreBigInt(input.prepaid_amount);
+  const hasPrepaid = !input.isCreditNote && prepaidOre > 0n;
 
-  const computedPayableCents =
+  const computedPayableOre =
     input.payable_amount !== undefined && input.payable_amount !== null && input.payable_amount !== ''
-      ? toCents(input.payable_amount)
-      : Math.max(0, grossCents - prepaidCents);
-  const payableAmount = hasPrepaid ? centsToDecimal(computedPayableCents) : input.gross_amount;
-  const prepaidAmount = centsToDecimal(prepaidCents);
-  const isFullyPrepaid = hasPrepaid && computedPayableCents <= 0;
+      ? toOreBigInt(input.payable_amount)
+      : grossOre > prepaidOre
+        ? grossOre - prepaidOre
+        : 0n;
+  const payableAmount = hasPrepaid ? formatOreBigInt(computedPayableOre) : input.gross_amount;
+  const prepaidAmount = formatOreBigInt(prepaidOre);
+  const isFullyPrepaid = hasPrepaid && computedPayableOre <= 0n;
 
   const grossFormatted = formatCurrencyAmount(input.gross_amount, currency);
   const prepaidFormatted = formatCurrencyAmount(prepaidAmount, currency);

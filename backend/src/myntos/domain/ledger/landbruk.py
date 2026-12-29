@@ -92,8 +92,16 @@ class AccountsAdded:
 
 async def ensure_accounts(db: AsyncSession, *, company: Company) -> AccountsAdded:
     """Add every farm account the kontoplan lacks, and say which were already there."""
-    existing = set(
-        await db.scalars(select(Account.account_number).where(Account.company_id == company.id))
+    existing: dict[str, str] = dict(
+        (
+            await db.execute(
+                select(Account.account_number, Account.description).where(
+                    Account.company_id == company.id
+                )
+            )
+        )
+        .tuples()
+        .all()
     )
     added: list[str] = []
     kept: list[str] = []
@@ -101,23 +109,12 @@ async def ensure_accounts(db: AsyncSession, *, company: Company) -> AccountsAdde
         if seed.number in existing:
             # Kept only when it means something else; one Myntos added before
             # is simply there.
-            if not await _is_ours(db, company=company, number=seed.number):
+            if existing[seed.number] != seed.description:
                 kept.append(seed.number)
             continue
         await kontoplan.ensure_seeded_account(db, company=company, number=seed.number)
         added.append(seed.number)
     return AccountsAdded(added=tuple(added), kept=tuple(kept))
-
-
-async def _is_ours(db: AsyncSession, *, company: Company, number: str) -> bool:
-    """Whether the company's account under ``number`` is the add-on's own, by name."""
-    description = await db.scalar(
-        select(Account.description).where(
-            Account.company_id == company.id, Account.account_number == number
-        )
-    )
-    seed = next(seed for seed in LANDBRUK_ACCOUNTS if seed.number == number)
-    return description == seed.description
 
 
 @dataclass(frozen=True)

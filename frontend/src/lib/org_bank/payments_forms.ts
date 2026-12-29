@@ -2,7 +2,7 @@
  * Direct payment, cross-border FX, payroll, and payment-batch creation forms.
  */
 
-import { normaliseAmount } from '../amount';
+import { normaliseAmount, parseOreBigInt } from '../amount';
 import { ApiError } from '../api';
 import {
   getCrossBorderRequirements,
@@ -10,6 +10,7 @@ import {
   initiatePsd2Payroll,
   type Psd2PaymentLinePayload,
 } from '../api_bank_payments';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { todayIso } from '../format';
 import {
@@ -153,13 +154,63 @@ function readIntlFormLine(): Psd2PaymentLinePayload | null {
   };
 }
 
+function clearInlinePaymentInputs(mode: 'domestic' | 'cross_border'): void {
+  if (mode === 'domestic') {
+    el<HTMLInputElement>('#bank-dom-name').value = '';
+    el<HTMLInputElement>('#bank-dom-account').value = '';
+    el<HTMLInputElement>('#bank-dom-amount').value = '';
+    el<HTMLInputElement>('#bank-dom-kid').value = '';
+    el<HTMLInputElement>('#bank-dom-msg').value = '';
+  } else {
+    el<HTMLInputElement>('#bank-intl-name').value = '';
+    el<HTMLInputElement>('#bank-intl-account').value = '';
+    el<HTMLInputElement>('#bank-intl-amount').value = '';
+    el<HTMLInputElement>('#bank-intl-bic').value = '';
+    el<HTMLInputElement>('#bank-intl-msg').value = '';
+    el<HTMLInputElement>('#bank-intl-street').value = '';
+    el<HTMLInputElement>('#bank-intl-city').value = '';
+  }
+}
+
+function handlePaymentInitError(
+  ctx: OrgBankContext,
+  error: unknown,
+  statusNode: HTMLElement,
+  fallback: string,
+): void {
+  if (error instanceof ApiError && error.code === 'open_banking_fee_agreement_required') {
+    setStatus(statusNode, error.message);
+    openAdvancedSection('bank-fee-panel', { collapseOthers: true, scroll: true });
+    return;
+  }
+  if (error instanceof ApiError && error.code === 'open_banking_consent_required') {
+    setStatus(
+      statusNode,
+      `${error.message} Koble til bank med BankID før du sender betalinger.`,
+    );
+    ctx.actions.openConsentForm();
+    return;
+  }
+  setStatus(statusNode, errorMessage(error, fallback));
+}
+
 async function submitPaymentLines(
   ctx: OrgBankContext,
   items: Psd2PaymentLinePayload[],
   btn: HTMLButtonElement,
+  sourceMode: 'domestic' | 'cross_border',
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (
+    company === null ||
+    !ctx.mayManage() ||
+    !ctx.state.latestStatus?.plan_allowed ||
+    ctx.state.paymentSubmitInFlight ||
+    btn.disabled
+  ) {
+    return;
+  }
+  const companyId = company.id;
   const statusNode = el<HTMLElement>('#bank-pay-create-status');
   clearStatus(statusNode);
   showWarnings([]);
@@ -169,37 +220,39 @@ async function submitPaymentLines(
     return;
   }
   const srcVal = el<HTMLSelectElement>('#bank-pay-source-account').value;
+  ctx.state.paymentSubmitInFlight = true;
   btn.disabled = true;
   try {
-    const res = await initiatePsd2Payments(company.id, {
+    const res = await initiatePsd2Payments(companyId, {
       connected_account_id: srcVal ? Number(srcVal) : null,
       items,
     });
-    ctx.state.stagedBasket = [];
-    ctx.actions.renderStagedBasket();
+    if (ctx.currentCompany()?.id !== companyId) return;
+    if (res.succeeded_count > 0) {
+      ctx.state.stagedBasket = [];
+      ctx.actions.renderStagedBasket();
+      clearInlinePaymentInputs(sourceMode);
+      ctx.actions.updatePayFeeEstimate();
+    }
     showWarnings(res.warnings);
     const summary =
       res.failed_count > 0
         ? `${res.succeeded_count} betaling(er) opprettet og klare for BankID-godkjenning; ${res.failed_count} feilet (se detaljer under).`
         : `${res.succeeded_count} betaling(er) opprettet i banken og klare for BankID-godkjenning under.`;
-    setStatus(statusNode, summary, res.failed_count > 0 ? undefined : 'ok');
-    await ctx.actions.reload(false);
+    const tone = res.failed_count > 0 ? undefined : 'ok';
+    setStatus(statusNode, summary, tone);
+    await refreshSafely(
+      () => ctx.actions.reload(false),
+      () => {
+        if (ctx.currentCompany()?.id !== companyId) return;
+        setStatus(statusNode, refreshFailedNotice(summary), tone);
+      },
+    );
   } catch (error) {
-    if (error instanceof ApiError && error.code === 'open_banking_fee_agreement_required') {
-      setStatus(statusNode, error.message);
-      openAdvancedSection('bank-fee-panel', { collapseOthers: true, scroll: true });
-      return;
-    }
-    if (error instanceof ApiError && error.code === 'open_banking_consent_required') {
-      setStatus(
-        statusNode,
-        `${error.message} Koble til bank med BankID før du sender betalinger.`,
-      );
-      ctx.actions.openConsentForm();
-      return;
-    }
-    setStatus(statusNode, errorMessage(error, 'Fikk ikke opprettet betalingen i banken.'));
+    if (ctx.currentCompany()?.id !== companyId) return;
+    handlePaymentInitError(ctx, error, statusNode, 'Fikk ikke opprettet betalingen i banken.');
   } finally {
+    ctx.state.paymentSubmitInFlight = false;
     btn.disabled = false;
   }
 }
@@ -216,34 +269,28 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
     const statusNode = el<HTMLElement>('#bank-pay-create-status');
     clearStatus(statusNode);
     const line = readDomesticFormLine();
-    if (!line || !line.creditor_name || !line.creditor_account || !(Number(line.amount) > 0)) {
+    if (!line || !line.creditor_name || !line.creditor_account || !(parseOreBigInt(line.amount) > 0n)) {
       setStatus(statusNode, 'Fyll inn mottaker, kontonummer og beløp før du legger til i kurven.');
       return;
     }
     ctx.state.stagedBasket.push(line);
     ctx.actions.renderStagedBasket();
     ctx.actions.updatePayFeeEstimate();
-    el<HTMLInputElement>('#bank-dom-name').value = '';
-    el<HTMLInputElement>('#bank-dom-account').value = '';
-    el<HTMLInputElement>('#bank-dom-amount').value = '';
-    el<HTMLInputElement>('#bank-dom-kid').value = '';
-    el<HTMLInputElement>('#bank-dom-msg').value = '';
+    clearInlinePaymentInputs('domestic');
   });
 
   el<HTMLButtonElement>('#bank-intl-add-basket').addEventListener('click', () => {
     const statusNode = el<HTMLElement>('#bank-pay-create-status');
     clearStatus(statusNode);
     const line = readIntlFormLine();
-    if (!line || !line.creditor_name || !line.creditor_account || !(Number(line.amount) > 0)) {
+    if (!line || !line.creditor_name || !line.creditor_account || !(parseOreBigInt(line.amount) > 0n)) {
       setStatus(statusNode, 'Fyll inn mottaker, IBAN/konto og beløp før du legger til i kurven.');
       return;
     }
     ctx.state.stagedBasket.push(line);
     ctx.actions.renderStagedBasket();
     ctx.actions.updatePayFeeEstimate();
-    el<HTMLInputElement>('#bank-intl-name').value = '';
-    el<HTMLInputElement>('#bank-intl-account').value = '';
-    el<HTMLInputElement>('#bank-intl-amount').value = '';
+    clearInlinePaymentInputs('cross_border');
     activatePayMode(ctx, 'domestic');
   });
 
@@ -251,14 +298,14 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
     event.preventDefault();
     const cur = readDomesticFormLine();
     const lines = cur ? [...ctx.state.stagedBasket, cur] : [...ctx.state.stagedBasket];
-    void submitPaymentLines(ctx, lines, el<HTMLButtonElement>('#bank-dom-submit'));
+    void submitPaymentLines(ctx, lines, el<HTMLButtonElement>('#bank-dom-submit'), 'domestic');
   });
 
   el<HTMLFormElement>('#bank-intl-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const cur = readIntlFormLine();
     const lines = cur ? [...ctx.state.stagedBasket, cur] : [...ctx.state.stagedBasket];
-    void submitPaymentLines(ctx, lines, el<HTMLButtonElement>('#bank-intl-submit'));
+    void submitPaymentLines(ctx, lines, el<HTMLButtonElement>('#bank-intl-submit'), 'cross_border');
   });
 
   el<HTMLButtonElement>('#bank-sal-add-recipient').addEventListener('click', () => {
@@ -270,7 +317,7 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
     const currency = el<HTMLSelectElement>('#bank-pay-sal-currency').value || 'NOK';
     const statusNode = el<HTMLElement>('#bank-pay-create-status');
     clearStatus(statusNode);
-    if (!name || !account || !amountRaw || !(Number(amountRaw) > 0)) {
+    if (!name || !account || !amountRaw || !(parseOreBigInt(amountRaw) > 0n)) {
       setStatus(statusNode, 'Fyll inn navn, kontonummer og beløp for den ansatte.');
       return;
     }
@@ -285,9 +332,18 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
   el<HTMLFormElement>('#bank-payroll-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const company = ctx.currentCompany();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#bank-pay-create-status');
     const btn = el<HTMLButtonElement>('#bank-sal-submit');
+    if (
+      company === null ||
+      !ctx.mayManage() ||
+      !ctx.state.latestStatus?.plan_allowed ||
+      ctx.state.paymentSubmitInFlight ||
+      btn.disabled
+    ) {
+      return;
+    }
+    const companyId = company.id;
+    const statusNode = el<HTMLElement>('#bank-pay-create-status');
     clearStatus(statusNode);
     showWarnings([]);
     if (!ensureFeeAgreementBeforePayment(ctx, statusNode)) return;
@@ -298,7 +354,11 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
     const inlineAmtInput = el<HTMLInputElement>('#bank-pay-sal-amount').value.trim();
     const inlineAmt = inlineAmtInput ? normaliseAmount(inlineAmtInput) : null;
     const recipients = [...ctx.state.stagedPayroll];
-    if (inlineName && inlineAcct && inlineAmt && Number(inlineAmt) > 0) {
+    if (inlineName || inlineAcct || inlineAmtInput) {
+      if (!inlineName || !inlineAcct || !inlineAmt || !(parseOreBigInt(inlineAmt) > 0n)) {
+        setStatus(statusNode, 'Fyll inn navn, kontonummer og beløp for den ansatte.');
+        return;
+      }
       recipients.push({
         name: inlineName,
         account: inlineAcct,
@@ -312,25 +372,32 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
       return;
     }
     const srcVal = el<HTMLSelectElement>('#bank-pay-source-account').value;
+    ctx.state.paymentSubmitInFlight = true;
     btn.disabled = true;
     try {
-      const res = await initiatePsd2Payroll(company.id, {
+      const res = await initiatePsd2Payroll(companyId, {
         connected_account_id: srcVal ? Number(srcVal) : null,
         due_date: dueDate,
         recipients,
       });
+      if (ctx.currentCompany()?.id !== companyId) return;
       ctx.state.stagedPayroll = [];
       ctx.actions.renderStagedPayroll();
+      el<HTMLInputElement>('#bank-pay-sal-name').value = '';
+      el<HTMLInputElement>('#bank-pay-sal-acct').value = '';
+      el<HTMLInputElement>('#bank-pay-sal-amount').value = '';
+      ctx.actions.updatePayFeeEstimate();
       showWarnings(res.warnings);
-      setStatus(
+      await refreshAfterWrite(
+        () => ctx.actions.reload(false),
         statusNode,
         res.timing_note || 'Lønnsutbetaling opprettet og klar for BankID-godkjenning under.',
-        'ok',
       );
-      await ctx.actions.reload(false);
     } catch (error) {
-      setStatus(statusNode, errorMessage(error, 'Fikk ikke opprettet lønnsutbetaling.'));
+      if (ctx.currentCompany()?.id !== companyId) return;
+      handlePaymentInitError(ctx, error, statusNode, 'Fikk ikke opprettet lønnsutbetaling.');
     } finally {
+      ctx.state.paymentSubmitInFlight = false;
       btn.disabled = false;
     }
   });
@@ -338,9 +405,18 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
   el<HTMLFormElement>('#bank-batch-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const company = ctx.currentCompany();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#bank-pay-create-status');
     const btn = el<HTMLButtonElement>('#bank-batch-submit');
+    if (
+      company === null ||
+      !ctx.mayManage() ||
+      !ctx.state.latestStatus?.plan_allowed ||
+      ctx.state.paymentSubmitInFlight ||
+      btn.disabled
+    ) {
+      return;
+    }
+    const companyId = company.id;
+    const statusNode = el<HTMLElement>('#bank-pay-create-status');
     clearStatus(statusNode);
     showWarnings([]);
     if (!ensureFeeAgreementBeforePayment(ctx, statusNode)) return;
@@ -350,22 +426,25 @@ export function bindPaymentFormEvents(ctx: OrgBankContext): void {
       return;
     }
     const srcVal = el<HTMLSelectElement>('#bank-pay-source-account').value;
+    ctx.state.paymentSubmitInFlight = true;
     btn.disabled = true;
     try {
-      const res = await initiatePsd2Payments(company.id, {
+      const res = await initiatePsd2Payments(companyId, {
         connected_account_id: srcVal ? Number(srcVal) : null,
         payment_batch_id: Number(batchVal),
       });
+      if (ctx.currentCompany()?.id !== companyId) return;
       showWarnings(res.warnings);
-      setStatus(
+      await refreshAfterWrite(
+        () => ctx.actions.reload(false),
         statusNode,
         `${res.succeeded_count} betaling(er) fra bunten sendt til banken og klare for BankID-godkjenning.`,
-        'ok',
       );
-      await ctx.actions.reload(false);
     } catch (error) {
-      setStatus(statusNode, errorMessage(error, 'Fikk ikke sendt betalingsbunten til banken.'));
+      if (ctx.currentCompany()?.id !== companyId) return;
+      handlePaymentInitError(ctx, error, statusNode, 'Fikk ikke sendt betalingsbunten til banken.');
     } finally {
+      ctx.state.paymentSubmitInFlight = false;
       btn.disabled = false;
     }
   });

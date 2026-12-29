@@ -7,6 +7,7 @@
  */
 
 import { ApiError, fetchQuotePdf, quotePdfUrl, type QuoteResponse } from './api';
+import { createRequestSequence } from './async_guards';
 import { setStatus, show } from './dom';
 import { t } from './i18n';
 import { localizedKindLabel } from './tilbud_list_render';
@@ -29,12 +30,18 @@ export function createTilbudPdfPreview(
   elements: TilbudPdfPreviewElements,
 ): TilbudPdfPreviewController {
   let previewObjectUrl: string | null = null;
+  const previewSeq = createRequestSequence();
 
-  function close(): void {
+  function revokePreviewUrl(): void {
     if (previewObjectUrl !== null) {
       URL.revokeObjectURL(previewObjectUrl);
       previewObjectUrl = null;
     }
+  }
+
+  function close(): void {
+    previewSeq.invalidate();
+    revokePreviewUrl();
     elements.frame.src = 'about:blank';
     show(elements.frame, false);
     show(elements.card, false);
@@ -43,6 +50,7 @@ export function createTilbudPdfPreview(
 
   async function open(companyId: number, quote: QuoteResponse): Promise<void> {
     close();
+    const ticket = previewSeq.next();
     elements.title.textContent = `${localizedKindLabel(quote.kind)} ${quote.quote_number} (PDF)`;
     elements.download.href = quotePdfUrl(companyId, quote.id);
     show(elements.card, true);
@@ -61,6 +69,7 @@ export function createTilbudPdfPreview(
     setStatus(elements.status, t('Henter PDF …', 'Loading PDF …'), 'ok');
     try {
       const blob = await fetchQuotePdf(companyId, quote.id);
+      if (!previewSeq.isCurrent(ticket)) return;
       if (blob === null) {
         setStatus(
           elements.status,
@@ -71,12 +80,14 @@ export function createTilbudPdfPreview(
         );
         return;
       }
+      revokePreviewUrl();
       previewObjectUrl = URL.createObjectURL(blob);
       elements.frame.src = previewObjectUrl;
       setStatus(elements.status, '');
       show(elements.frame, true);
       elements.card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (error: unknown) {
+      if (!previewSeq.isCurrent(ticket)) return;
       setStatus(
         elements.status,
         error instanceof ApiError
@@ -87,6 +98,9 @@ export function createTilbudPdfPreview(
   }
 
   elements.close.addEventListener('click', close);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', revokePreviewUrl);
+  }
 
   return { open, close };
 }

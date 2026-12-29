@@ -39,14 +39,24 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.anlegg import avskrivning, register, saldo
 from myntos.domain.anlegg._temporary_differences import (
+    _collective_allocation_weights,
+    _initial_accounting_basis,
+)
+from myntos.domain.anlegg._temporary_differences import (
     temporary_differences as temporary_differences,
+)
+from myntos.domain.anlegg._writedown import (
+    post_writedown as post_writedown,
+)
+from myntos.domain.anlegg._writedown import (
+    reverse_writedown as reverse_writedown,
 )
 from myntos.domain.anlegg.errors import (
     AccountingEventNotFoundError,
     DepreciationExistsError,
+    FixedAssetNotFoundError,
     InvalidFixedAssetError,
     NoDepreciationError,
 )
@@ -61,17 +71,17 @@ from myntos.domain.anlegg.rules import (
     COLLECTIVE,
     DEPRECIATION_ACCOUNT,
     PER_BUILDING,
-    WRITEDOWN_ACCOUNT,
     ZERO,
     Saldogruppe,
 )
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.chart import (
-    ACCOUNTING_DEPRECIATION_VOUCHER_TYPE,
-    WRITEDOWN_VOUCHER_TYPE,
+from myntos.domain.ledger.chart import ACCOUNTING_DEPRECIATION_VOUCHER_TYPE
+from myntos.domain.ledger.errors import (
+    AlreadyReversedError,
+    CompanyNotFoundError,
+    InactiveAccountError,
 )
-from myntos.domain.ledger.errors import AlreadyReversedError, InvalidPeriodMonthError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -86,25 +96,12 @@ _MAX_REASON_LENGTH = 1000
 _DESCRIPTION_LENGTH = 255
 
 
-def _validate_ym(year: int, month: int) -> None:
-    if not 2000 <= year <= 2100:
-        raise InvalidPeriodMonthError(f"året {year} er utenfor gyldig område (2000-2100)")
-    if not 1 <= month <= 12:
-        raise InvalidPeriodMonthError(f"måneden må være mellom 1 og 12, ikke {month}")
-
-
 def _month_end(year: int, month: int) -> date:
     return date(year, month, calendar.monthrange(year, month)[1])
 
 
 def _month_index(year: int, month: int) -> int:
     return year * 12 + (month - 1)
-
-
-def _initial_accounting_basis(asset: FixedAsset) -> Decimal:
-    if asset.opening_value is not None and asset.opening_year is not None:
-        return asset.opening_value.quantize(_CENT)
-    return max(asset.cost - saldo.grant_deducted(asset), ZERO).quantize(_CENT)
 
 
 def _expense_account_for(asset: FixedAsset) -> str:
@@ -222,8 +219,15 @@ async def get_event(
     event_id: int,
     event_type: str | None = None,
     asset_id: int | None = None,
+    populate_existing: bool = False,
 ) -> FixedAssetAccountingEvent:
     """Load one accounting event inside ``company`` or raise 404."""
+    if not register._is_valid_pg_int32(event_id) or (
+        asset_id is not None and not register._is_valid_pg_int32(asset_id)
+    ):
+        raise AccountingEventNotFoundError(
+            "finner ikke den regnskapsmessige avskrivnings- eller nedskrivningshendelsen"
+        )
     query = (
         select(FixedAssetAccountingEvent)
         .where(
@@ -240,6 +244,8 @@ async def get_event(
         query = query.where(FixedAssetAccountingEvent.event_type == event_type)
     if asset_id is not None:
         query = query.where(FixedAssetAccountingEvent.asset_id == asset_id)
+    if populate_existing:
+        query = query.execution_options(populate_existing=True)
     event = await db.scalar(query)
     if event is None:
         raise AccountingEventNotFoundError(
@@ -258,6 +264,7 @@ async def _load_events(
     period_month: int | None = None,
     event_type: str | None = None,
     asset_id: int | None = None,
+    populate_existing: bool = False,
 ) -> list[FixedAssetAccountingEvent]:
     query = (
         select(FixedAssetAccountingEvent)
@@ -284,6 +291,8 @@ async def _load_events(
         query = query.where(FixedAssetAccountingEvent.event_type == event_type)
     if asset_id is not None:
         query = query.where(FixedAssetAccountingEvent.asset_id == asset_id)
+    if populate_existing:
+        query = query.execution_options(populate_existing=True)
     return list(await db.scalars(query))
 
 
@@ -318,34 +327,43 @@ async def _posted_tax_depreciation_for_asset(
         return sum((r.amount for r in rows), ZERO).quantize(_CENT)
 
     # Collective or per-building saldo: allocate each posted year's tax
-    # depreciation across active assets in that saldo proportionally by net cost.
+    # depreciation across active assets + residual unitemized opening saldo.
     all_assets = await register.list_assets(db, company=company)
+    openings = await register.list_openings(db, company=company)
+    start = await saldo.start_year(db, company)
     peers = [a for a in all_assets if saldo.saldo_key(a) == key]
     by_year: dict[int, Decimal] = defaultdict(lambda: ZERO)
     for row in rows:
         by_year[row.year] += row.amount
     total_share = ZERO
     for dep_year, dep_amount in by_year.items():
-        active_peers = [
-            a
-            for a in peers
-            if a.acquired_on.year <= dep_year
-            and (a.disposed_on is None or a.disposed_on.year > dep_year)
-        ]
+        weights, active_peers = _collective_allocation_weights(
+            peers, openings, saldo_key_str=key, year=dep_year, start_year=start
+        )
         if not active_peers or all(a.id != asset.id for a in active_peers):
             continue
-        weights = {str(a.id): _initial_accounting_basis(a) for a in active_peers}
         shares = saldo.allocate(dep_amount, weights)
         total_share += shares.get(str(asset.id), ZERO)
     return total_share.quantize(_CENT)
 
 
 async def carrying_value_on(
-    db: AsyncSession, *, company: Company, asset: FixedAsset, as_of: date
+    db: AsyncSession,
+    *,
+    company: Company,
+    asset: FixedAsset,
+    as_of: date,
+    populate_existing: bool = False,
 ) -> Decimal:
     """Posted accounting carrying value of ``asset`` as of ``as_of`` (never negative)."""
     initial = _initial_accounting_basis(asset)
-    events = await _load_events(db, company, standing_only=True, asset_id=asset.id)
+    events = await _load_events(
+        db,
+        company,
+        standing_only=True,
+        asset_id=asset.id,
+        populate_existing=populate_existing,
+    )
     acct_reductions = sum(
         (ev.amount for ev in events if ev.event_date <= as_of),
         ZERO,
@@ -362,14 +380,19 @@ async def carrying_value_on(
 
 
 async def preview_monthly(
-    db: AsyncSession, *, company: Company, year: int, month: int
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    month: int,
+    populate_existing: bool = False,
 ) -> MonthlyPreview:
     """Preview monthly straight-line accounting depreciation for ``(year, month)``."""
-    _validate_ym(year, month)
+    period_locks.validate_year_month(year, month)
     voucher_date = _month_end(year, month)
     target_idx = _month_index(year, month)
 
-    assets = await register.list_assets(db, company=company)
+    assets = await register.list_assets(db, company=company, populate_existing=populate_existing)
     linear_assets = [
         a
         for a in assets
@@ -378,27 +401,37 @@ async def preview_monthly(
         and a.useful_life_months > 0
     ]
 
-    all_standing = await _load_events(db, company, standing_only=True)
+    all_standing = await _load_events(
+        db, company, standing_only=True, populate_existing=populate_existing
+    )
     month_events = await _load_events(
         db,
         company,
         period_year=year,
         period_month=month,
         event_type=EVENT_LINEAR_MONTHLY,
+        populate_existing=populate_existing,
     )
 
     standing_this_month: dict[int, FixedAssetAccountingEvent] = {}
     prior_dep_by_asset: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    all_other_dep_by_asset: dict[int, Decimal] = defaultdict(lambda: ZERO)
     writedowns_by_asset: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    all_writedowns_by_asset: dict[int, Decimal] = defaultdict(lambda: ZERO)
     for ev in all_standing:
         if ev.event_type == EVENT_LINEAR_MONTHLY:
             ev_idx = _month_index(ev.period_year, ev.period_month)
             if ev_idx < target_idx:
                 prior_dep_by_asset[ev.asset_id] += ev.amount
+                all_other_dep_by_asset[ev.asset_id] += ev.amount
             elif ev_idx == target_idx:
                 standing_this_month[ev.asset_id] = ev
-        elif ev.event_type == EVENT_WRITEDOWN and ev.event_date <= voucher_date:
-            writedowns_by_asset[ev.asset_id] += ev.amount
+            else:
+                all_other_dep_by_asset[ev.asset_id] += ev.amount
+        elif ev.event_type == EVENT_WRITEDOWN:
+            all_writedowns_by_asset[ev.asset_id] += ev.amount
+            if ev.event_date <= voucher_date:
+                writedowns_by_asset[ev.asset_id] += ev.amount
 
     items: list[MonthlyPreviewItem] = []
     total_to_post = ZERO
@@ -454,16 +487,25 @@ async def preview_monthly(
             continue
 
         depreciable_remaining = max(carrying_before - residual, ZERO).quantize(_CENT)
-        if depreciable_remaining <= ZERO or carrying_before <= ZERO:
+        # Also cap against all-time standing reductions (including later posted
+        # months or write-downs) so out-of-order posting never over-depreciates
+        # below residual value or drives carrying value negative.
+        all_time_carrying = max(
+            initial - all_other_dep_by_asset[asset.id] - all_writedowns_by_asset[asset.id], ZERO
+        ).quantize(_CENT)
+        all_time_depreciable = max(all_time_carrying - residual, ZERO).quantize(_CENT)
+        effective_carrying = min(carrying_before, all_time_carrying)
+        effective_depreciable = min(depreciable_remaining, all_time_depreciable)
+        if effective_depreciable <= ZERO or effective_carrying <= ZERO:
             continue
 
         if remaining_months == 1:
-            amount = min(depreciable_remaining, carrying_before).quantize(_CENT)
+            amount = min(effective_depreciable, effective_carrying).quantize(_CENT)
         else:
             raw_monthly = (depreciable_remaining / Decimal(remaining_months)).quantize(
                 _CENT, rounding=ROUND_HALF_UP
             )
-            amount = min(raw_monthly, depreciable_remaining, carrying_before).quantize(_CENT)
+            amount = min(raw_monthly, effective_depreciable, effective_carrying).quantize(_CENT)
 
         if amount <= ZERO:
             continue
@@ -517,9 +559,21 @@ async def post_monthly(
     existing posted events with ``already_posted=True`` without creating a
     second voucher. Enforces open financial year and monthly period locks.
     """
-    _validate_ym(year, month)
+    period_locks.validate_year_month(year, month)
+    # Canonical anlegg lock order: Company -> FixedAsset (ASC) -> FinancialYear -> Journal.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
     allowed_ids: set[int] | None = None
     if asset_ids is not None:
+        if any(not register._is_valid_pg_int32(aid) for aid in asset_ids):
+            raise FixedAssetNotFoundError("finner ikke driftsmidlet i anleggsregisteret")
         requested_ids = sorted({int(aid) for aid in asset_ids})
         if requested_ids:
             # Lock requested assets in ascending ID order before reading carrying
@@ -532,7 +586,9 @@ async def post_monthly(
             )
         allowed_ids = set()
         for aid in dict.fromkeys(asset_ids):
-            asset = await register.get_asset(db, company=company, asset_id=aid)
+            asset = await register.get_asset(
+                db, company=company, asset_id=aid, populate_existing=True
+            )
             allowed_ids.add(asset.id)
     else:
         # Lock all linear-monthly fixed assets for this company in ascending ID
@@ -551,7 +607,9 @@ async def post_monthly(
     voucher_date = _month_end(year, month)
     await ledger_service.ensure_financial_year(db, company, year, on=voucher_date)
 
-    preview = await preview_monthly(db, company=company, year=year, month=month)
+    preview = await preview_monthly(
+        db, company=company, year=year, month=month, populate_existing=True
+    )
     selected = [
         item for item in preview.items if allowed_ids is None or item.asset_id in allowed_ids
     ]
@@ -565,18 +623,19 @@ async def post_monthly(
                 for ev in preview.events
                 if not ev.reversed and (allowed_ids is None or ev.asset_id in allowed_ids)
             ]
-            first = standing_events[0]
-            return MonthlyPostResult(
-                company_id=company.id,
-                year=year,
-                month=month,
-                already_posted=True,
-                voucher_id=first.voucher_id,
-                voucher_no=first.voucher_no,
-                voucher_date=first.event_date,
-                total=sum((ev.amount for ev in standing_events), ZERO).quantize(_CENT),
-                events=standing_events,
-            )
+            if standing_events:
+                first = standing_events[0]
+                return MonthlyPostResult(
+                    company_id=company.id,
+                    year=year,
+                    month=month,
+                    already_posted=True,
+                    voucher_id=first.voucher_id,
+                    voucher_no=first.voucher_no,
+                    voucher_date=first.event_date,
+                    total=sum((ev.amount for ev in standing_events), ZERO).quantize(_CENT),
+                    events=standing_events,
+                )
         raise NoDepreciationError(
             f"ingen driftsmidler har månedlig regnskapsmessig avskrivning å føre for "
             f"{year:04d}-{month:02d}"
@@ -587,7 +646,13 @@ async def post_monthly(
     accounts: dict[str, Account] = {}
     needed_expense = sorted({item.expense_account_number for item in to_post})
     for number in needed_expense:
-        accounts[number] = await kontoplan.ensure_seeded_account(db, company=company, number=number)
+        expense_acc = await kontoplan.ensure_seeded_account(db, company=company, number=number)
+        if not expense_acc.is_active:
+            raise InactiveAccountError(
+                f"konto {expense_acc.account_number} er deaktivert. "
+                "Aktiver den i kontoplanen før bokføring"
+            )
+        accounts[number] = expense_acc
     needed_asset = sorted({item.account_number for item in to_post})
     for number in needed_asset:
         if number in accounts:
@@ -599,6 +664,11 @@ async def post_monthly(
         )
         if account is None:
             raise InvalidFixedAssetError(f"konto {number} finnes ikke i kontoplanen for selskapet")
+        if not account.is_active:
+            raise InactiveAccountError(
+                f"konto {account.account_number} er deaktivert. "
+                "Aktiver den i kontoplanen før bokføring"
+            )
         accounts[number] = account
 
     journal = await avskrivning._journal(db, company)
@@ -691,7 +761,45 @@ async def reverse_monthly(
     created_by_user_id: int | None = None,
 ) -> tuple[Transaction, list[AccountingEventView]]:
     """Reverse a posted monthly straight-line depreciation voucher and its linked event(s)."""
-    event = await get_event(db, company=company, event_id=event_id, event_type=EVENT_LINEAR_MONTHLY)
+    # Canonical anlegg lock order: Company -> FixedAsset (ASC) ->
+    # FixedAssetAccountingEvent (ASC) -> FinancialYear -> Journal.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
+    register._reject_control_chars(reason, multiline=True)
+    event = await get_event(
+        db,
+        company=company,
+        event_id=event_id,
+        event_type=EVENT_LINEAR_MONTHLY,
+        populate_existing=True,
+    )
+    # Canonical lock order matching post_monthly: FixedAsset (ASC) -> FixedAssetAccountingEvent
+    # (ASC) -> FinancialYear -> Journal so concurrent post_monthly / reverse_monthly serialize.
+    sibling_asset_ids = sorted(
+        {
+            int(aid)
+            for aid in await db.scalars(
+                select(FixedAssetAccountingEvent.asset_id).where(
+                    FixedAssetAccountingEvent.company_id == company.id,
+                    FixedAssetAccountingEvent.transaction_pk == event.transaction_pk,
+                )
+            )
+        }
+    )
+    if sibling_asset_ids:
+        await db.execute(
+            select(FixedAsset.id)
+            .where(FixedAsset.company_id == company.id, FixedAsset.id.in_(sibling_asset_ids))
+            .order_by(FixedAsset.id.asc())
+            .with_for_update()
+        )
     # Lock all sibling events of the voucher in deterministic order before checking
     # reversal state so concurrent reversals of the same or sibling events serialize.
     siblings = list(
@@ -750,191 +858,3 @@ async def reverse_monthly(
         row.reversal_reason = cleaned_reason
     await db.flush()
     return reversal, [_event_view(row) for row in siblings]
-
-
-# --- Asset write-downs (nedskrivning, regnskapsloven § 5-3) ------------------------------
-
-
-async def post_writedown(
-    db: AsyncSession,
-    *,
-    company: Company,
-    asset_id: int,
-    event_date: date,
-    amount: Decimal,
-    reason: str,
-    created_by_user_id: int | None = None,
-) -> AccountingEventView:
-    """Post a write-down (Dr 6050 / Cr asset in AVSKR), leaving tax saldogruppe untouched."""
-    await db.execute(
-        select(FixedAsset.id)
-        .where(FixedAsset.id == asset_id, FixedAsset.company_id == company.id)
-        .with_for_update()
-    )
-    asset = await register.get_asset(db, company=company, asset_id=asset_id)
-    cleaned_reason = reason.strip()
-    if not cleaned_reason:
-        raise InvalidFixedAssetError(
-            "oppgi en skriftlig årsak til verdifallet for nedskrivningen (regnskapsloven § 5-3)"
-        )
-    if len(cleaned_reason) > _MAX_REASON_LENGTH:
-        raise InvalidFixedAssetError(f"begrunnelsen kan ha høyst {_MAX_REASON_LENGTH} tegn")
-    checked_amount = register._money(amount, "nedskrivningsbeløpet")
-    if checked_amount <= ZERO:
-        raise InvalidFixedAssetError("nedskrivningsbeløpet må være større enn null")
-    if event_date < asset.acquired_on:
-        raise InvalidFixedAssetError(
-            "nedskrivningsdatoen kan ikke være før driftsmidlet ble levert"
-        )
-    if asset.disposed_on is not None and event_date > asset.disposed_on:
-        raise InvalidFixedAssetError(
-            "nedskrivningsdatoen kan ikke være etter at driftsmidlet hadde avgang"
-        )
-
-    await ledger_service.ensure_financial_year(db, company, event_date.year, on=event_date)
-
-    current_carrying = await carrying_value_on(db, company=company, asset=asset, as_of=event_date)
-    if checked_amount > current_carrying:
-        raise InvalidFixedAssetError(
-            f"nedskrivningen ({_kroner(checked_amount)} kr) overstiger bokført "
-            f"regnskapsmessig verdi ({_kroner(current_carrying)} kr). Et driftsmiddel kan ikke "
-            "nedskrives under 0,00 kr"
-        )
-
-    from myntos.domain.ledger import kontoplan
-
-    expense_account = await kontoplan.ensure_seeded_account(
-        db, company=company, number=WRITEDOWN_ACCOUNT
-    )
-    asset_account = await db.scalar(
-        select(Account).where(
-            Account.company_id == company.id, Account.account_number == asset.account_number
-        )
-    )
-    if asset_account is None:
-        raise InvalidFixedAssetError(
-            f"konto {asset.account_number} finnes ikke i kontoplanen for selskapet"
-        )
-
-    journal = await avskrivning._journal(db, company)
-    description = f"Nedskrivning {asset.description}: {cleaned_reason}"[:_DESCRIPTION_LENGTH]
-    transaction = Transaction(
-        journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(db, journal.id, event_date.year),
-        financial_year=event_date.year,
-        period=event_date.month,
-        transaction_date=event_date,
-        gl_posting_date=event_date,
-        description=description,
-        voucher_type=WRITEDOWN_VOUCHER_TYPE,
-        created_by_user_id=created_by_user_id,
-    )
-    transaction.lines = [
-        TransactionLine(
-            record_id="1",
-            account=expense_account,
-            description=description,
-            debit=checked_amount,
-            credit=ZERO,
-        ),
-        TransactionLine(
-            record_id="2",
-            account=asset_account,
-            description=description,
-            debit=ZERO,
-            credit=checked_amount,
-        ),
-    ]
-    posting.post(transaction)
-    db.add(transaction)
-    await db.flush()
-
-    ev = FixedAssetAccountingEvent(
-        company_id=company.id,
-        asset_id=asset.id,
-        event_type=EVENT_WRITEDOWN,
-        event_date=event_date,
-        period_year=event_date.year,
-        period_month=event_date.month,
-        amount=checked_amount,
-        expense_account_number=WRITEDOWN_ACCOUNT,
-        asset_account_number=asset.account_number,
-        reason=cleaned_reason,
-        transaction_pk=transaction.id,
-        created_by_user_id=created_by_user_id,
-    )
-    db.add(ev)
-    await db.flush()
-    loaded = await get_event(db, company=company, event_id=ev.id)
-    return _event_view(loaded)
-
-
-async def reverse_writedown(
-    db: AsyncSession,
-    *,
-    company: Company,
-    asset_id: int,
-    event_id: int,
-    reason: str,
-    created_by_user_id: int | None = None,
-) -> tuple[Transaction, AccountingEventView]:
-    """Reverse a posted impairment write-down on ``asset_id`` with a written reason."""
-    asset = await register.get_asset(db, company=company, asset_id=asset_id)
-    await db.execute(
-        select(FixedAssetAccountingEvent.id)
-        .where(
-            FixedAssetAccountingEvent.id == event_id,
-            FixedAssetAccountingEvent.company_id == company.id,
-            FixedAssetAccountingEvent.asset_id == asset.id,
-        )
-        .with_for_update()
-    )
-    event = await get_event(
-        db,
-        company=company,
-        event_id=event_id,
-        event_type=EVENT_WRITEDOWN,
-        asset_id=asset.id,
-    )
-    cleaned_reason = reason.strip()
-    if not cleaned_reason:
-        raise InvalidFixedAssetError(
-            "oppgi en skriftlig begrunnelse for reversering av nedskrivningen"
-        )
-    if len(cleaned_reason) > _MAX_REASON_LENGTH:
-        raise InvalidFixedAssetError(f"begrunnelsen kan ha høyst {_MAX_REASON_LENGTH} tegn")
-    if event.reversal_transaction_pk is not None:
-        raise AlreadyReversedError("denne nedskrivningen er allerede reversert")
-
-    original = await ledger_service.get_voucher(
-        db, company=company, voucher_pk=event.transaction_pk
-    )
-    await ledger_service.ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
-    )
-
-    desc = (
-        f"Reversering av nedskrivning {original.transaction_id} ({asset.description}): "
-        f"{cleaned_reason}"
-    )[:_DESCRIPTION_LENGTH]
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, original.journal_id, original.financial_year
-        ),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=original.financial_year,
-        description=desc,
-    )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = created_by_user_id
-    posting.post(reversal)
-    db.add(reversal)
-    await db.flush()
-
-    event.reversal_transaction_pk = reversal.id
-    event.reversal_transaction = reversal
-    event.reversal_reason = cleaned_reason
-    await db.flush()
-    return reversal, _event_view(event)

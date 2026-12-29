@@ -8,6 +8,7 @@ and compliance rules cleanly separated.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -19,7 +20,9 @@ from myntos.aksjonaer.codes import (
     EventLineRole,
     EventType,
     ShareholderKind,
+    event_requires_positive_line_shares,
     validate_country_code,
+    validate_event_subtype,
     validate_foreign_id,
     validate_national_id,
     validate_no_isin,
@@ -246,10 +249,76 @@ def _validate_class_or_isin(
     return out
 
 
-def _validate_event(event: ShareEvent) -> list[Finding]:
+def _is_non_negative_finite(val: Decimal | None) -> bool:
+    return val is None or (val.is_finite() and val >= ZERO)
+
+
+def _validate_event(
+    event: ShareEvent,
+    *,
+    holder_by_id: Mapping[int, Shareholder] | None = None,
+) -> list[Finding]:
     """Check one event against Skatteetaten's RF-1086 business rules."""
     findings: list[Finding] = []
     etype = EventType(event.event_type)
+    try:
+        valid_subtype = validate_event_subtype(etype, event.subtype)
+    except InvalidAksjonaerDataError:
+        valid_subtype = event.subtype
+        findings.append(
+            Finding(
+                severity=Severity.FEIL,
+                code="ugyldig_hendelse_undertype",
+                message=(
+                    f"Hendelsen {event.event_date.isoformat()} har en ugyldig undertype "
+                    f"(«{event.subtype}») for typen «{etype.value}»."
+                ),
+            )
+        )
+
+    if (
+        (event.total_shares is not None and event.total_shares < 0)
+        or not _is_non_negative_finite(event.par_value_after)
+        or not _is_non_negative_finite(event.total_amount)
+        or not _is_non_negative_finite(event.premium_amount)
+        or not _is_non_negative_finite(event.amount_per_share)
+        or any(
+            int(line.shares or 0) < 0
+            or not _is_non_negative_finite(line.amount)
+            or not _is_non_negative_finite(line.paid_in_premium)
+            or not _is_non_negative_finite(line.withholding_tax)
+            for line in event.lines
+        )
+    ):
+        findings.append(
+            Finding(
+                severity=Severity.FEIL,
+                code="ugyldig_hendelse_belop",
+                message=(
+                    f"Hendelsen {event.event_date.isoformat()} inneholder negative eller "
+                    "ugyldige beløp eller aksjeantall."
+                ),
+            )
+        )
+    else:
+        from myntos.aksjonaer._bounds import check_event_xsd_bounds
+
+        findings.extend(check_event_xsd_bounds(event))
+
+    if event_requires_positive_line_shares(etype, valid_subtype) and any(
+        int(line.shares or 0) < 1 for line in event.lines
+    ):
+        findings.append(
+            Finding(
+                severity=Severity.FEIL,
+                code="hendelse_linje_mangler_aksjer",
+                message=(
+                    f"Hendelsen {event.event_date.isoformat()} har en aksjonærlinje uten "
+                    "positivt antall aksjer (minst 1 aksje kreves)."
+                ),
+            )
+        )
+
     details = event_details(event)
     cp_orgnr = _str_detail(details, "counterparty_orgnr")
     cp_isin = _str_detail(details, "counterparty_isin")
@@ -284,7 +353,7 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
                     ),
                 )
             )
-        sub = event.subtype or "salg"
+        sub = (event.subtype or "salg").strip().casefold()
         in_code, out_code, _ = OVERDRAGELSE_SUBTYPES.get(sub, ("K", "R", "Overdragelse"))
         for line in event.lines:
             code = out_code if line.role == EventLineRole.AVGIVER.value else in_code
@@ -347,6 +416,19 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
                 )
             )
         for line in event.lines:
+            holder = holder_by_id.get(line.shareholder_id) if holder_by_id is not None else None
+            if holder is not None and holder.is_own_shares and (line.amount or ZERO) > ZERO:
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="utbytte_egne_aksjer",
+                        message=(
+                            f"Utbyttet {event.event_date.isoformat()} kan ikke tildeles egne "
+                            f"aksjer («{holder.name}»). Selskapets egne aksjer gir ikke rett "
+                            "til utbytte (aksjeloven § 8-1 / § 9-2)."
+                        ),
+                    )
+                )
             if (line.amount or ZERO) > ZERO and int(line.shares or 0) <= 0:
                 findings.append(
                     Finding(
@@ -375,6 +457,25 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
                         ),
                     )
                 )
+            if has_wt_rate and not (0 <= int(line.withholding_tax_rate or 0) <= 100):
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="kildeskatt_ugyldig_prosent",
+                        message="kildeskatt-prosent må være mellom 0 og 100",
+                    )
+                )
+            if has_wt_country:
+                try:
+                    validate_country_code(line.withholding_tax_country or "")
+                except InvalidAksjonaerDataError:
+                    findings.append(
+                        Finding(
+                            severity=Severity.FEIL,
+                            code="kildeskatt_ugyldig_landkode",
+                            message="landkode må være to store bokstaver (for eksempel NO)",
+                        )
+                    )
 
     elif etype in (EventType.STIFTELSE, EventType.NYEMISJON):
         total_new = int(event.total_shares or 0)
@@ -391,8 +492,97 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
                 )
             )
 
+    elif etype is EventType.SPLITT:
+        total_new = int(event.total_shares or 0)
+        alloc = sum(int(line.shares or 0) for line in event.lines)
+        if total_new <= 0 or alloc != total_new:
+            findings.append(
+                Finding(
+                    severity=Severity.FEIL,
+                    code="splitt_aksjer_ulik",
+                    message=(
+                        f"Aksjesplitten {event.event_date.isoformat()} har {total_new} nye "
+                        f"aksjer, men {alloc} fordelt på aksjonærene."
+                    ),
+                )
+            )
+
+    elif etype is EventType.SPLEIS:
+        total_del = int(event.total_shares or 0)
+        alloc = sum(int(line.shares or 0) for line in event.lines)
+        if total_del <= 0 or alloc != total_del:
+            findings.append(
+                Finding(
+                    severity=Severity.FEIL,
+                    code="spleis_aksjer_ulik",
+                    message=(
+                        f"Aksjespleisen {event.event_date.isoformat()} har {total_del} slettede "
+                        f"aksjer, men {alloc} fordelt på aksjonærene."
+                    ),
+                )
+            )
+
+    elif etype is EventType.FONDSEMISJON:
+        sub = (event.subtype or "nye_aksjer").strip().casefold()
+        if sub == "nye_aksjer":
+            total_new = int(event.total_shares or 0)
+            alloc = sum(int(line.shares or 0) for line in event.lines)
+            if total_new <= 0 or alloc != total_new:
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="fondsemisjon_aksjer_ulik",
+                        message=(
+                            f"Fondsemisjonen {event.event_date.isoformat()} har {total_new} nye "
+                            f"aksjer, men {alloc} fordelt på aksjonærene."
+                        ),
+                    )
+                )
+        elif sub == "okning_palydende":
+            total = _q2(event.total_amount or ZERO)
+            if total <= ZERO:
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="fondsemisjon_belop_null",
+                        message=(
+                            f"Fondsemisjonen {event.event_date.isoformat()} må ha et beløp "
+                            "større enn 0."
+                        ),
+                    )
+                )
+
+    elif etype is EventType.LIKVIDASJON:
+        sub = (event.subtype or "L").strip().upper()
+        alloc = sum(int(line.shares or 0) for line in event.lines)
+        if sub == "L" and event.total_shares is None:
+            if alloc <= 0:
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="likvidasjon_aksjer_ulik",
+                        message=(
+                            f"Likvidasjonen {event.event_date.isoformat()} må ha slettede aksjer "
+                            "fordelt på aksjonærene."
+                        ),
+                    )
+                )
+        else:
+            total_del = int(event.total_shares or 0)
+            if total_del <= 0 or alloc != total_del:
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="likvidasjon_aksjer_ulik",
+                        message=(
+                            f"Likvidasjonen {event.event_date.isoformat()} har {total_del} "
+                            f"slettede aksjer, men {alloc} fordelt på aksjonærene."
+                        ),
+                    )
+                )
+
     elif etype in (EventType.FUSJON_TILGANG, EventType.FISJON_TILGANG):
-        sub = (event.subtype or ("U" if etype is EventType.FUSJON_TILGANG else "I")).upper()
+        sub = (event.subtype or ("U" if etype is EventType.FUSJON_TILGANG else "I")).strip().upper()
         total_new = int(event.total_shares or 0)
         alloc = sum(int(line.shares or 0) for line in event.lines)
         if total_new <= 0 or alloc != total_new:
@@ -447,7 +637,7 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
             )
 
     elif etype in (EventType.FUSJON_AVGANG, EventType.FISJON_AVGANG):
-        sub = (event.subtype or ("U" if etype is EventType.FUSJON_AVGANG else "I")).upper()
+        sub = (event.subtype or ("U" if etype is EventType.FUSJON_AVGANG else "I")).strip().upper()
         total_del = int(event.total_shares or 0)
         alloc = sum(int(line.shares or 0) for line in event.lines)
         if total_del <= 0 or alloc != total_del:
@@ -654,6 +844,57 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
 
     elif etype is EventType.KAPITALFORHOYELSE_PALYDENDE:
         sub = (event.subtype or "6").strip()
+        total = _q2(event.total_amount or ZERO)
+        line_sum = _q2(sum((line.amount or ZERO for line in event.lines), ZERO))
+        if total <= ZERO:
+            findings.append(
+                Finding(
+                    severity=Severity.FEIL,
+                    code="kapitalforhoyelse_belop_null",
+                    message=(
+                        f"Kapitalforhøyelsen {event.event_date.isoformat()} må ha et beløp "
+                        "større enn 0."
+                    ),
+                )
+            )
+        elif line_sum != total:
+            findings.append(
+                Finding(
+                    severity=Severity.FEIL,
+                    code="kapitalforhoyelse_sum_ulik",
+                    message=(
+                        f"Kapitalforhøyelsen {event.event_date.isoformat()} har samlet beløp "
+                        f"{total} kr, men summen på aksjonærlinjene er {line_sum} kr."
+                    ),
+                )
+            )
+        prem_total = (
+            _q2(event.premium_amount)
+            if event.premium_amount is not None and event.premium_amount.is_finite()
+            else ZERO
+        )
+        prem_sum = _q2(
+            sum(
+                (
+                    line.paid_in_premium
+                    for line in event.lines
+                    if line.paid_in_premium is not None and line.paid_in_premium.is_finite()
+                ),
+                ZERO,
+            )
+        )
+        if (prem_total > ZERO or prem_sum > ZERO) and prem_sum != prem_total:
+            findings.append(
+                Finding(
+                    severity=Severity.FEIL,
+                    code="kapitalforhoyelse_overkurs_sum_ulik",
+                    message=(
+                        f"Kapitalforhøyelsen {event.event_date.isoformat()} har samlet "
+                        f"overkurs {prem_total} kr, men summen på aksjonærlinjene er "
+                        f"{prem_sum} kr."
+                    ),
+                )
+            )
         if sub in ("8", "9", "11"):
             findings.extend(
                 _validate_orgnr_field(
@@ -674,6 +915,34 @@ def _validate_event(event: ShareEvent) -> list[Finding]:
                     required=True,
                 )
             )
+
+    elif etype is EventType.KAPITALNEDSETTELSE:
+        sub = (event.subtype or "utbetaling").strip().casefold()
+        total = _q2(event.total_amount or ZERO)
+        if total <= ZERO:
+            findings.append(
+                Finding(
+                    severity=Severity.FEIL,
+                    code="kapitalnedsettelse_belop_null",
+                    message=(
+                        f"Kapitalnedsettelsen {event.event_date.isoformat()} må ha et beløp "
+                        "større enn 0."
+                    ),
+                )
+            )
+        elif sub in ("utbetaling", "overkurs"):
+            line_sum = _q2(sum((line.amount or ZERO for line in event.lines), ZERO))
+            if line_sum != total:
+                findings.append(
+                    Finding(
+                        severity=Severity.FEIL,
+                        code="kapitalnedsettelse_sum_ulik",
+                        message=(
+                            f"Kapitalnedsettelsen {event.event_date.isoformat()} har samlet beløp "
+                            f"{total} kr, men summen på aksjonærlinjene er {line_sum} kr."
+                        ),
+                    )
+                )
 
     elif etype is EventType.KLASSEENDRING:
         sub = (event.subtype or "SD_INN").strip().upper()

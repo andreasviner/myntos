@@ -16,6 +16,7 @@ import type {
   ValuationMethod,
   WorkShiftStatus,
 } from './api_erp';
+import { isEnglish } from './i18n';
 
 // --- Labels (Norwegian Bokmål) ----------------------------------------------
 
@@ -78,9 +79,18 @@ export interface StockHealthBadge {
   tone: 'ok' | 'warn' | 'danger';
 }
 
+const CANONICAL_DECIMAL_RE = /^([+-]?)(\d*)(?:\.(\d+))?$/;
+
+function isNonPositiveCanonicalDecimal(raw: string): boolean | null {
+  const match = CANONICAL_DECIMAL_RE.exec(raw.trim());
+  if (match === null || (match[2] === '' && (match[3] ?? '') === '')) return null;
+  const hasNonZero = /[1-9]/.test(match[2] ?? '') || /[1-9]/.test(match[3] ?? '');
+  if (!hasNonZero) return true;
+  return match[1] === '-';
+}
+
 export function stockHealthBadge(row: Pick<StockLevelRow, 'on_hand_qty' | 'below_reorder'>): StockHealthBadge {
-  const qty = Number(row.on_hand_qty);
-  if (Number.isFinite(qty) && qty <= 0) {
+  if (isNonPositiveCanonicalDecimal(row.on_hand_qty) === true) {
     return { label: 'Tomt på lager', tone: 'danger' };
   }
   if (row.below_reorder) {
@@ -92,10 +102,25 @@ export function stockHealthBadge(row: Pick<StockLevelRow, 'on_hand_qty' | 'below
 export function formatStockQty(value: string): string {
   const cleaned = value.trim();
   if (!cleaned) return '0';
-  const num = Number(cleaned);
-  if (!Number.isFinite(num)) return cleaned;
-  const fixed = num.toFixed(3).replace(/\.?0+$/, '');
-  return fixed.replace('.', ',');
+  const match = CANONICAL_DECIMAL_RE.exec(cleaned);
+  if (match === null || (match[2] === '' && (match[3] ?? '') === '')) return cleaned;
+  const negative = match[1] === '-';
+  const whole = BigInt(match[2] || '0');
+  const frac = match[3] ?? '';
+  let scaled: bigint;
+  if (frac.length <= 3) {
+    scaled = whole * 1000n + BigInt(frac.padEnd(3, '0'));
+  } else {
+    const keep = BigInt(frac.slice(0, 3));
+    const nextDigit = Number(frac[3]);
+    scaled = whole * 1000n + keep + (nextDigit >= 5 ? 1n : 0n);
+  }
+  if (scaled === 0n) return '0';
+  const outWhole = scaled / 1000n;
+  const outFrac = String(scaled % 1000n).padStart(3, '0').replace(/0+$/, '');
+  const sign = negative ? '-' : '';
+  const normalized = outFrac === '' ? `${sign}${outWhole}` : `${sign}${outWhole}.${outFrac}`;
+  return isEnglish() ? normalized : normalized.replace('.', ',');
 }
 
 // --- CRM pipeline helpers ---------------------------------------------------
@@ -154,31 +179,48 @@ export function computeShiftPreviewHours(
   return (netMin / 60).toFixed(2);
 }
 
-function parseLocalIso(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y ?? 2026, (m ?? 1) - 1, d ?? 1);
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function parseUtcIso(iso: string): Date | null {
+  const match = ISO_DATE_RE.exec(iso.trim());
+  if (match === null) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    !Number.isFinite(dt.getTime()) ||
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
 }
 
-function toLocalIso(dt: Date): string {
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
+function toUtcIso(dt: Date): string {
+  const y = String(dt.getUTCFullYear()).padStart(4, '0');
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
-/** Snap an ISO date string (`YYYY-MM-DD`) to the Monday of its ISO week. */
+/** Snap an ISO date string (`YYYY-MM-DD`) to the Monday of its ISO week (DST-safe UTC). */
 export function mondayOfIsoWeek(iso: string): string {
-  const dt = parseLocalIso(iso);
-  const weekday = (dt.getDay() + 6) % 7; // Monday = 0, Sunday = 6
-  dt.setDate(dt.getDate() - weekday);
-  return toLocalIso(dt);
+  const dt = parseUtcIso(iso);
+  if (dt === null) return iso;
+  const weekday = (dt.getUTCDay() + 6) % 7; // Monday = 0, Sunday = 6
+  dt.setUTCDate(dt.getUTCDate() - weekday);
+  return toUtcIso(dt);
 }
 
-/** Shift an ISO date string by `deltaWeeks` whole weeks. */
+/** Shift an ISO date string by `deltaWeeks` whole weeks (DST-safe UTC). */
 export function shiftIsoWeek(iso: string, deltaWeeks: number): string {
-  const dt = parseLocalIso(iso);
-  dt.setDate(dt.getDate() + deltaWeeks * 7);
-  return toLocalIso(dt);
+  const dt = parseUtcIso(iso);
+  if (dt === null || !Number.isFinite(deltaWeeks)) return iso;
+  dt.setUTCDate(dt.getUTCDate() + Math.trunc(deltaWeeks) * 7);
+  return toUtcIso(dt);
 }
 
 const WEEKDAY_SHORT = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lør', 'Søn'] as const;
@@ -198,11 +240,12 @@ const MONTH_SHORT = [
 ] as const;
 
 export function formatShortWeekdayDate(iso: string): string {
-  const dt = parseLocalIso(iso);
-  const dayIdx = (dt.getDay() + 6) % 7;
+  const dt = parseUtcIso(iso);
+  if (dt === null) return iso;
+  const dayIdx = (dt.getUTCDay() + 6) % 7;
   const wd = WEEKDAY_SHORT[dayIdx] ?? '';
-  const mo = MONTH_SHORT[dt.getMonth()] ?? '';
-  return `${wd} ${dt.getDate()}. ${mo}`;
+  const mo = MONTH_SHORT[dt.getUTCMonth()] ?? '';
+  return `${wd} ${dt.getUTCDate()}. ${mo}`;
 }
 
 export type CapacityTone = 'overbooked' | 'high' | 'normal' | 'low';

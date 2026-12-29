@@ -42,10 +42,12 @@ import asyncio
 import contextlib
 import enum
 import hashlib
+import logging
+import re
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO
@@ -53,12 +55,16 @@ from typing import Any, BinaryIO
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from myntos.db.session import run_uninterruptible
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import sniff_content_type
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.models import ImportedDocument
 from myntos.storage.base import DocumentStorage, StorageError
 from myntos.storage.working import WorkingStore
+
+logger = logging.getLogger(__name__)
 
 #: The largest single file kept. A photographed receipt is a few megabytes and
 #: a scanned invoice rarely twenty; each is held in memory once while it is
@@ -124,11 +130,21 @@ def path_of(info: zipfile.ZipInfo) -> str:
     if not info.flag_bits & _UTF8_FLAG:
         with contextlib.suppress(UnicodeError):
             name = name.encode("cp437").decode("utf-8")
-    parts = [part for part in name.replace("\\", "/").split("/") if part not in ("", ".", "..")]
-    return "".join(char for char in "/".join(parts) if char.isprintable())[:1024]
+    # Strip non-printable characters BEFORE filtering dot-segments so control
+    # bytes embedded inside ``.\x00.`` cannot coalesce into ``..`` afterwards.
+    cleaned = "".join(char for char in name if char.isprintable())
+    parts = [
+        part
+        for part in cleaned.replace("\\", "/").split("/")
+        if part.strip() not in ("", ".", "..")
+    ]
+    truncated = "/".join(parts)[:1024]
+    safe_parts = [part for part in truncated.split("/") if part.strip() not in ("", ".", "..")]
+    return "/".join(safe_parts)
 
 
-def _junk(info: zipfile.ZipInfo, path: str) -> bool:
+def is_junk_zip_member(info: zipfile.ZipInfo, path: str) -> bool:
+    """Return True for directory entries, macOS resource forks, and OS thumbnail files."""
     if info.is_dir() or not path:
         return True
     lower = path.lower()
@@ -143,7 +159,7 @@ def entries(archive: zipfile.ZipFile) -> list[Entry]:
     total = 0
     for info in archive.infolist():
         path = path_of(info)
-        if _junk(info, path):
+        if is_junk_zip_member(info, path):
             continue
         skip: Skip | None = None
         if info.flag_bits & 0x1:
@@ -219,49 +235,120 @@ def _unreadable(file_name: str) -> str:
 
 
 class _BrokenMemberError(Exception):
-    pass
+    def __init__(self, *, bytes_read: int = 0) -> None:
+        super().__init__()
+        self.bytes_read = bytes_read
 
 
-def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+def _read_member(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    max_total_remaining: int | None = None,
+) -> bytes:
     """One member's bytes, never more than :data:`MAX_DOCUMENT_BYTES` whatever its header says."""
     pieces: list[bytes] = []
     read = 0
+    limit = (
+        MAX_DOCUMENT_BYTES
+        if max_total_remaining is None
+        else min(MAX_DOCUMENT_BYTES, max(0, max_total_remaining))
+    )
     try:
         with archive.open(info) as member:
-            while piece := member.read(_STEP):
+            while True:
+                remaining = limit - read
+                piece = member.read(min(_STEP, remaining + 1))
+                if not piece:
+                    break
                 read += len(piece)
-                if read > MAX_DOCUMENT_BYTES:
-                    raise _BrokenMemberError
+                if read > limit:
+                    raise _BrokenMemberError(bytes_read=read)
                 pieces.append(piece)
+    except _BrokenMemberError:
+        raise
     except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError, RuntimeError) as error:
         # NotImplementedError: a compression Python cannot unpack (Deflate64,
         # which Windows writes past 2 GB). RuntimeError: a password after all.
-        raise _BrokenMemberError from error
+        raise _BrokenMemberError(bytes_read=read) from error
     return b"".join(pieces)
+
+
+_ACTIVE_XML_LOCAL_NAMES = frozenset({"html", "svg", "xhtml", "math", "script", "iframe"})
+_ACTIVE_XML_NAMESPACES = frozenset(
+    {
+        "http://www.w3.org/1999/xhtml",
+        "http://www.w3.org/2000/svg",
+        "http://www.w3.org/1998/math/mathml",
+    }
+)
+# Zero-copy scan blocking comment-padded ``<?xml-stylesheet?>`` PIs and nested
+# XHTML/SVG/MathML namespace URIs anywhere inside an uploaded XML document.
+_ACTIVE_XML_BYTES_RE = re.compile(
+    rb"xml-stylesheet"
+    rb"|http://www\.w3\.org/1999/xhtml"
+    rb"|http://www\.w3\.org/2000/svg"
+    rb"|http://www\.w3\.org/1998/math/mathml",
+    re.IGNORECASE,
+)
 
 
 def content_type_of(content: bytes) -> str:
     """The type the bytes are: a bilag's types by their header, safe XML, else unknown.
 
     Never by the file's name: it is served back with this type, and the name
-    came from the export. Refuses HTML/SVG/DTD payloads so active web markup is
-    stored as ``application/octet-stream`` rather than ``application/xml``.
+    came from the export. Refuses HTML/SVG/XHTML/MathML/stylesheet/DTD payloads
+    so active web markup is stored as ``application/octet-stream`` rather than
+    ``application/xml``.
     """
     sniffed = sniff_content_type(content)
     if sniffed is not None:
         return sniffed
-    if content.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
+    stripped = content.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<") and _ACTIVE_XML_BYTES_RE.search(content) is None:
         import io
 
         from myntos.saft.reader import document_element
 
         elem = document_element(io.BytesIO(content))
-        if elem is not None and elem[1].lower() not in {"html", "svg", "xhtml"}:
+        if (
+            elem is not None
+            and elem[0].strip().lower() not in _ACTIVE_XML_NAMESPACES
+            and elem[1].lower() not in _ACTIVE_XML_LOCAL_NAMES
+        ):
             return "application/xml"
     return "application/octet-stream"
 
 
 Progress = Callable[[int, int], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class _PreparedDoc:
+    entry_path: str
+    filename: str
+    content_type: str
+    byte_size: int
+    sha256: str
+    storage_key: str
+
+
+async def _delete_orphan_keys(storage: DocumentStorage, keys: Sequence[str]) -> None:
+    """Delete pre-uploaded blobs inside ``run_uninterruptible`` outside any DB tx."""
+    if not keys:
+        return
+    to_delete = list(keys)
+
+    async def _run() -> None:
+        for obj_key in to_delete:
+            try:
+                await storage.delete(obj_key)
+            except Exception:
+                logger.warning(
+                    "Could not clean up orphaned export archive blob %s", obj_key, exc_info=True
+                )
+
+    await run_uninterruptible(_run())
 
 
 async def keep(
@@ -278,6 +365,12 @@ async def keep(
     progress: Progress,
 ) -> dict[str, Any]:
     """Copy every file of a stored export into the document store. Returns its review, filled in.
+
+    All ZIP decompression and object-storage uploads happen outside any open DB
+    transaction; metadata rows are committed in short batches inside
+    :func:`run_uninterruptible` with ``BaseException`` orphan cleanup so
+    cancellation or failure never holds Neon pool connections across R2 I/O or
+    deletes already-committed blobs.
 
     A failure of the store stops it (``StorageError``) with what was kept so
     far committed; calling it again carries on, since what is there is not kept
@@ -296,6 +389,8 @@ async def keep(
         broken: list[Entry] = []
         kept = already = 0
         kept_bytes = 0
+
+        # Snapshot existing (path, sha256) in a short read-only session before any I/O.
         async with sessions() as db:
             there = {
                 (path, digest)
@@ -307,18 +402,85 @@ async def keep(
                     )
                 ).tuples()
             }
+
+        pending_docs: list[_PreparedDoc] = []
+        pending_keys: list[str] = []
+
+        safe_software = software.replace("\x00", "")[:255] if software is not None else None
+        safe_export_name = file_name.replace("\x00", "")[:255]
+
+        async def _flush_pending_docs() -> None:
+            if not pending_docs:
+                return
+            batch_items = list(pending_docs)
+            batch_keys = list(pending_keys)
+            committed = False
+            async with sessions() as db:
+                try:
+                    for item in batch_items:
+                        db.add(
+                            ImportedDocument(
+                                company_id=company_id,
+                                import_id=import_pk,
+                                software=safe_software,
+                                export_name=safe_export_name,
+                                path=item.entry_path,
+                                filename=item.filename,
+                                content_type=item.content_type,
+                                byte_size=item.byte_size,
+                                sha256=item.sha256,
+                                storage_key=item.storage_key,
+                                kept_by_user_id=user_id,
+                            )
+                        )
+
+                    # Shield commit and clear tracked keys inside run_uninterruptible
+                    # before session __aexit__ so cancellation during commit or
+                    # teardown can never delete already-committed § 13 R2 blobs.
+                    async def _commit_batch() -> None:
+                        nonlocal committed
+                        await db.commit()
+                        committed = True
+                        pending_docs.clear()
+                        pending_keys.clear()
+
+                    await run_uninterruptible(_commit_batch())
+                except BaseException:
+                    if not committed:
+                        pending_docs.clear()
+                        pending_keys.clear()
+                        await bilag_service.cleanup_orphan_blobs(db, storage, batch_keys)
+                    raise
+
+        try:
             for index, entry in enumerate(to_keep):
                 if index % _BATCH == 0:
-                    await db.commit()
+                    await _flush_pending_docs()
                     await progress(index, len(to_keep))
+                remaining_export = MAX_EXPORT_BYTES - kept_bytes
                 try:
-                    content = await asyncio.to_thread(_read_member, archive, entry.info)
-                except _BrokenMemberError:
+                    content = await asyncio.to_thread(
+                        _read_member,
+                        archive,
+                        entry.info,
+                        max_total_remaining=remaining_export,
+                    )
+                except _BrokenMemberError as error:
+                    # Always charge actually decompressed bytes even from broken
+                    # or oversized members so a forged-header ZIP bomb cannot
+                    # bypass MAX_EXPORT_BYTES across thousands of failing entries.
+                    kept_bytes += error.bytes_read
+                    if kept_bytes > MAX_EXPORT_BYTES:
+                        await _flush_pending_docs()
+                        raise InvalidSaftFileError(
+                            "eksportfilen pakker ut mer enn 8 GB dokumenter og ble stoppet av "
+                            "sikkerhetshensyn"
+                        ) from error
                     broken.append(Entry(info=entry.info, path=entry.path, skip=Skip.BROKEN))
                     continue
                 kept_bytes += len(content)
                 if kept_bytes > MAX_EXPORT_BYTES:
-                    await db.commit()
+                    await _flush_pending_docs()
                     raise InvalidSaftFileError(
                         "eksportfilen pakker ut mer enn 8 GB dokumenter og ble stoppet av "
                         "sikkerhetshensyn"
@@ -336,32 +498,35 @@ async def keep(
                 except StorageError:
                     # What the store took before it stopped is recorded, so
                     # the next post does not store it a second time.
-                    await db.commit()
+                    await _flush_pending_docs()
                     raise
-                db.add(
-                    ImportedDocument(
-                        company_id=company_id,
-                        import_id=import_pk,
-                        software=software,
-                        export_name=file_name[:255],
-                        path=entry.path,
+                pending_docs.append(
+                    _PreparedDoc(
+                        entry_path=entry.path,
                         filename=filename,
                         content_type=content_type,
                         byte_size=len(content),
                         sha256=digest,
                         storage_key=stored,
-                        kept_by_user_id=user_id,
                     )
                 )
+                pending_keys.append(stored)
                 there.add((entry.path, digest))
                 kept += 1
                 del content
-            await db.commit()
+            await _flush_pending_docs()
+        except BaseException:
+            await _delete_orphan_keys(storage, pending_keys)
+            pending_docs.clear()
+            pending_keys.clear()
+            raise
         await progress(len(to_keep), len(to_keep))
     finally:
-        if archive is not None:
-            await asyncio.to_thread(archive.close)
-        await asyncio.to_thread(source.close)
+        try:
+            if archive is not None:
+                await asyncio.to_thread(archive.close)
+        finally:
+            await asyncio.to_thread(source.close)
     if broken:
         listed = result["skipped"]
         room = max(0, _LISTED - len(listed))
@@ -392,19 +557,45 @@ def unique_arcname(used: set[str], candidate: str) -> str:
         counter += 1
 
 
+_MAX_SAFE_RELATIVE_PATH_LEN = 512
+_SAFE_PATH_SEGMENT_RE = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
+
+
 def safe_relative_path(raw: str, *, fallback: str) -> str:
     """Sanitise an imported export's relative path for safe placement inside a ZIP."""
+    raw_parts = [
+        piece
+        for part in raw.replace("\\", "/").split("/")
+        if (piece := part.strip()) and piece not in {".", ".."}
+    ]
     cleaned_parts: list[str] = []
-    for part in raw.replace("\\", "/").split("/"):
-        piece = part.strip()
-        if not piece or piece in {".", ".."}:
+    for index, piece in enumerate(raw_parts):
+        # Drop punctuation/dot-only directory segments (e.g. "..." or "!!!")
+        # instead of letting sanitise_filename invent a "bilag.pdf/" directory.
+        cleaned_segment = _SAFE_PATH_SEGMENT_RE.sub("_", piece).strip(" .")[:200]
+        if not cleaned_segment or cleaned_segment in {".", ".."}:
+            if index == len(raw_parts) - 1:
+                cleaned_parts.append(sanitise_filename(fallback))
             continue
-        safe = sanitise_filename(piece)
-        if safe and safe not in {".", ".."}:
-            cleaned_parts.append(safe)
+        cleaned_parts.append(cleaned_segment)
     if not cleaned_parts:
         return sanitise_filename(fallback)
-    return "/".join(cleaned_parts)
+    joined = "/".join(cleaned_parts)
+    if len(joined) <= _MAX_SAFE_RELATIVE_PATH_LEN:
+        return joined
+    leaf = cleaned_parts[-1]
+    budget = _MAX_SAFE_RELATIVE_PATH_LEN - len(leaf) - 1
+    if budget <= 0:
+        return leaf[:_MAX_SAFE_RELATIVE_PATH_LEN]
+    kept_dirs: list[str] = []
+    used_len = 0
+    for directory in cleaned_parts[:-1]:
+        need = len(directory) + (1 if kept_dirs else 0)
+        if used_len + need > budget:
+            break
+        kept_dirs.append(directory)
+        used_len += need
+    return "/".join([*kept_dirs, leaf]) if kept_dirs else leaf
 
 
 __all__ = [

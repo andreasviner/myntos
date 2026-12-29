@@ -3,6 +3,7 @@ import {
   NORWEGIAN_MONTHS,
   accountingMethodLabel,
   describeTemporaryDifference,
+  formatRatePercent,
   monthName,
   validateWritedownDraft,
 } from './anlegg';
@@ -17,11 +18,27 @@ describe('anlegg accounting helpers', () => {
     expect(monthName(12)).toBe('Desember');
   });
 
-  it('classifies positive, negative, and zero temporary differences', () => {
+  it('formats depreciation rates via exact decimal shift without float drift', () => {
+    expect(formatRatePercent(null)).toBe('');
+    expect(formatRatePercent('0.14')).toBe('14 %');
+    expect(formatRatePercent('0.30')).toBe('30 %');
+    expect(formatRatePercent('0.04')).toBe('4 %');
+    expect(formatRatePercent('0.00')).toBe('0 %');
+    expect(formatRatePercent('-0.00')).toBe('0 %');
+    expect(formatRatePercent('0.125')).toBe('12,5 %');
+  });
+
+  it('classifies positive, negative, and zero temporary differences using exact øre', () => {
     expect(describeTemporaryDifference('0.00')).toEqual({
       kind: 'none',
       label: 'Ingen midlertidig forskjell',
     });
+    expect(describeTemporaryDifference('-0.00')).toEqual({
+      kind: 'none',
+      label: 'Ingen midlertidig forskjell',
+    });
+    expect(describeTemporaryDifference('0.01').kind).toBe('liability');
+    expect(describeTemporaryDifference('-0.01').kind).toBe('asset');
     expect(describeTemporaryDifference('12000.00')).toEqual({
       kind: 'liability',
       label: 'Skattepliktig forskjell (grunnlag for utsatt skatt)',
@@ -38,6 +55,9 @@ describe('anlegg accounting helpers', () => {
     ).toMatch(/dato/i);
     expect(
       validateWritedownDraft({ eventDate: '2025-06-30', amount: '0', reason: 'Skade' }).error,
+    ).toMatch(/større enn null/i);
+    expect(
+      validateWritedownDraft({ eventDate: '2025-06-30', amount: '-500', reason: 'Skade' }).error,
     ).toMatch(/større enn null/i);
     expect(
       validateWritedownDraft({ eventDate: '2025-06-30', amount: '5000', reason: '   ' }).error,

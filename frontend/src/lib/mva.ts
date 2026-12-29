@@ -3,7 +3,8 @@
  * on `/mva/` (Tier 4 #48). Kept pure so they can be unit-tested with Vitest.
  */
 
-import { isZeroDecimal } from './amount';
+import { formatOreBigInt, isZeroDecimal, parseDecimalToOreBigInt } from './amount';
+import { latestSentFilingToAutoPoll } from './async_guards';
 import type {
   MvaFiling,
   MvaPeriodRow,
@@ -12,7 +13,39 @@ import type {
   MvaReconciliationSeverity,
   UnmarkedZeroMvaTerm,
 } from './api';
+import { sanitizeDownloadFilename } from './faktura/downloads';
+import { companyFileSlug } from './format';
 import { t } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
+
+/**
+ * Parse a canonical API decimal string into exact integer units at `scale`
+ * fractional digits (BigInt), with `allowThousandsDot: false` so canonical
+ * 3-decimal API values like `"1.500"` or `"25.000"` are never misread as
+ * thousands grouping, and `-0` is normalized to `0n`.
+ */
+function parseCanonicalDecimalScaledBigInt(
+  raw: string | null | undefined,
+  scale: number,
+): bigint | null {
+  if (raw === null || raw === undefined) return null;
+  const norm = parseNorwegianAmount(raw, {
+    decimals: Math.max(scale, 6),
+    emptyAsZero: false,
+    allowThousandsDot: false,
+    stripCurrency: false,
+  });
+  if (norm === null) return null;
+  const negative = norm.startsWith('-');
+  const unsigned = negative ? norm.slice(1) : norm;
+  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
+  const fracTrimmed = fracPart.replace(/0+$/, '');
+  if (fracTrimmed.length > scale) return null;
+  const fracPadded = fracTrimmed.padEnd(scale, '0');
+  const factor = 10n ** BigInt(scale);
+  const magnitude = BigInt(wholePart || '0') * factor + (scale > 0 ? BigInt(fracPadded || '0') : 0n);
+  return negative && magnitude !== 0n ? -magnitude : magnitude;
+}
 
 /** True when a decimal string represents zero (e.g. "0", "0.00", "-0.00"). */
 export function isZeroAmount(value: string | null | undefined): boolean {
@@ -39,7 +72,8 @@ export function elsewhereDiscrepancyBadge(
   options: { yearClosed: boolean },
 ): ElsewhereDiscrepancyBadge | null {
   if (!row.filed_elsewhere || row.elsewhere_difference === null) return null;
-  if (Math.abs(Number(row.elsewhere_difference)) < 1) return null;
+  const diffOre = parseCanonicalDecimalScaledBigInt(row.elsewhere_difference, 2);
+  if (diffOre === null || (diffOre > -100n && diffOre < 100n)) return null;
   if (options.yearClosed) {
     return {
       label: t('Historisk avvik', 'Historical difference'),
@@ -317,8 +351,48 @@ export function mvaReceiptToAutoPoll<T extends Pick<MvaFiling, 'id' | 'status'>>
   governmentLoggedIn: boolean,
   mayWrite: boolean,
 ): T | null {
-  if (!mayWrite || !governmentLoggedIn) return null;
-  const latest = filings[0];
-  if (latest === undefined || latest.status !== 'sendt') return null;
-  return latest;
+  return latestSentFilingToAutoPoll(filings, governmentLoggedIn, mayWrite);
+}
+
+/**
+ * Parses `/mva/` period fragments: `#2026-3` for the main melding, or
+ * `#alminnelig-2026-3` / `#omvendtAvgiftsplikt-2026-1` for a named melding.
+ */
+export function parseMvaHash(
+  hash: string,
+): { year: number; termin: number; naering: string | null } | null {
+  const match = /^#(?:([a-zA-Z0-9_]+)-)?(\d{4})-(\d{1,2})$/.exec(hash.trim());
+  if (match === null) return null;
+  const year = Number(match[2]);
+  const termin = Number(match[3]);
+  if (year < 2000 || year > 2100 || termin < 1 || termin > 12) return null;
+  return { naering: match[1] ?? null, year, termin };
+}
+
+/**
+ * Computes exact 2-decimal VAT preview from a user-typed basis and a canonical
+ * API percentage rate using BigInt arithmetic (never IEEE-754 floats, with
+ * `allowThousandsDot: false` on the rate so `"25.000"` stays 25 % and `-0`
+ * normalizes to `0`), returning null when basis <= 0 or invalid.
+ */
+export function computeVatPreview(basisRaw: string, ratePercentRaw: string): string | null {
+  const basisOre = parseDecimalToOreBigInt(basisRaw, { emptyAsZero: false });
+  const rateScaled = parseCanonicalDecimalScaledBigInt(ratePercentRaw, 4);
+  if (basisOre === null || basisOre <= 0n || rateScaled === null || rateScaled < 0n) return null;
+  const vatOre = (basisOre * rateScaled + 500_000n) / 1_000_000n;
+  return formatOreBigInt(vatOre);
+}
+
+/** Sanitized download filename for an MVA return XML file. */
+export function mvaXmlFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  year: number,
+  termin: number,
+  naering?: string | null,
+): string {
+  const suffix = naering && /^[a-zA-Z0-9_]+$/.test(naering) ? `-${naering}` : '';
+  return sanitizeDownloadFilename(
+    `mva-melding-${companyFileSlug(company)}-${year}-${termin}${suffix}.xml`,
+    `mva-melding-${year}-${termin}.xml`,
+  );
 }

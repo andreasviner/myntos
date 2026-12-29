@@ -34,6 +34,7 @@ from fastapi import (
     Depends,
     File,
     Form,
+    Path,
     Query,
     Request,
     Response,
@@ -52,7 +53,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.api.v1 import mottak_helpers
 from myntos.api.v1.mottak_schemas import (
     AddAllowedSenderRequest,
@@ -73,6 +74,7 @@ from myntos.auth import rate_limit
 from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
@@ -86,9 +88,10 @@ from myntos.domain.mottak.errors import (
     MailDocumentNotFoundError,
 )
 from myntos.domain.mottak.models import MailDocumentStatus, SenderPolicy
-from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["mottak"])
+_MAX_PG_INT32 = 2_147_483_647
+MailIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 
 @router.post(
@@ -138,9 +141,11 @@ async def inbound_email_webhook(
     if not envelope_to:
         raise InvalidInboundEmailError("manglende mottakeradresse (X-Myntos-Envelope-To)")
 
-    result = await mottak_service.ingest_inbound_email(
+    result = await mottak_helpers.ingest_and_commit_inbound_email(
         db,
         storage,
+        request,
+        background,
         raw_mime=raw_body,
         envelope_from=envelope_from,
         envelope_to=envelope_to,
@@ -148,7 +153,6 @@ async def inbound_email_webhook(
         max_per_hour=settings.inbound_email_max_per_hour,
         spam_retention_days=settings.inbound_email_spam_retention_days,
     )
-    await mottak_helpers.schedule_inbound_email_side_effects(db, request, background, result=result)
     return InboundEmailWebhookResponse(
         status=result.outcome,
         stored=result.stored,
@@ -410,44 +414,22 @@ async def upload_mottak_files(
             f"du kan laste opp høyst {mottak_service.MAX_DIRECT_UPLOAD_FILES} filer samtidig til "
             "Innboks"
         )
-    uploads: list[tuple[str | None, bytes]] = []
-    for upload in files:
-        raw = await upload.read(MAX_ATTACHMENT_BYTES + 1)
-        uploads.append((upload.filename, raw))
-
-    settings = get_settings()
-    docs = await mottak_service.upload_mail_documents(
+    await release_db_before_io(db)
+    uploads = [
+        (upload.filename, await read_upload_capped(upload, max_bytes=MAX_ATTACHMENT_BYTES))
+        for upload in files
+    ]
+    return await mottak_helpers.upload_and_commit_direct_documents(
         db,
         storage,
+        request,
+        background,
         company=context.company,
-        files=uploads,
-        uploader_email=user.email,
-        uploader_name=user.full_name,
-        domain=settings.inbound_email_domain,
+        user_email=user.email,
+        user_name=user.full_name,
+        uploads=uploads,
         note=note,
     )
-    for doc in docs:
-        await webhook_service.schedule_event(
-            db,
-            request,
-            background,
-            company_id=context.company.id,
-            event_type="innkommende.mottatt",
-            resource_type="incoming_document",
-            resource_id=doc.id,
-        )
-    summaries = await mottak_helpers.build_company_mail_summaries(
-        db, company=context.company, docs=docs, include_ap_links=False
-    )
-    if not getattr(context.company, "is_test", False):
-        await mottak_auto_ki.schedule_mottak_auto_analysis(
-            db,
-            request,
-            background,
-            company_id=context.company.id,
-            mail_ids=[doc.id for doc in docs],
-        )
-    return summaries
 
 
 @router.get(
@@ -462,7 +444,7 @@ async def list_incoming_mail(
     fra: Annotated[date | None, Query()] = None,
     til: Annotated[date | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[IncomingMailSummaryResponse]:
     """List invoice, receipt, and rendered email documents in Mottatt or Søppelpost.
 
@@ -509,7 +491,7 @@ async def list_incoming_mail(
     openapi_extra=key_mottak_mail_read("åpne et e-postbilag i Innboks"),
 )
 async def get_incoming_mail(
-    mail_id: int, context: CurrentCompany, db: DbSession
+    mail_id: MailIdPath, context: CurrentCompany, db: DbSession
 ) -> IncomingMailDetailResponse:
     """Read one received email invoice attachment in full, including sender security details.
 
@@ -536,7 +518,7 @@ async def get_incoming_mail(
     openapi_extra=key_mottak_mail_read("laste ned filen fra et e-postbilag i Innboks"),
 )
 async def download_incoming_mail_file(
-    mail_id: int, context: CurrentCompany, db: DbSession, storage: Storage
+    mail_id: MailIdPath, context: CurrentCompany, db: DbSession, storage: Storage
 ) -> Response:
     """Download the validated PDF or image attachment from a received email invoice.
 
@@ -552,6 +534,7 @@ async def download_incoming_mail_file(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     doc = await mottak_service.get_mail_document(db, company=context.company, mail_id=mail_id)
+    await release_db_before_io(db)
     raw = await storage.load(doc.storage_key)
     return file_response(
         raw,
@@ -567,7 +550,7 @@ async def download_incoming_mail_file(
     openapi_extra=key_mottak_mail_read("laste ned original e-post (.eml) fra Innboks"),
 )
 async def download_incoming_mail_eml(
-    mail_id: int, context: CurrentCompany, db: DbSession, storage: Storage
+    mail_id: MailIdPath, context: CurrentCompany, db: DbSession, storage: Storage
 ) -> Response:
     """Download the archived original RFC 5322 ``.eml`` source for a body-rendered email receipt.
 
@@ -581,6 +564,7 @@ async def download_incoming_mail_eml(
     doc = await mottak_service.get_mail_document(db, company=context.company, mail_id=mail_id)
     if not doc.raw_eml_storage_key:
         raise MailDocumentNotFoundError("denne e-postfakturaen har ingen lagret original .eml-fil")
+    await release_db_before_io(db)
     raw = await storage.load(doc.raw_eml_storage_key)
     stem = doc.filename.rsplit(".", 1)[0] if "." in doc.filename else doc.filename
     eml_name = f"{stem}.eml" if stem else f"epost-{doc.id}.eml"
@@ -599,7 +583,7 @@ async def download_incoming_mail_eml(
     openapi_extra=key_post("bokføre en e-postfaktura", mottak_mail=True),
 )
 async def book_incoming_mail(
-    mail_id: int,
+    mail_id: MailIdPath,
     payload: BookIncomingMailRequest,
     context: CurrentCompany,
     user: CurrentUser,
@@ -650,37 +634,16 @@ async def book_incoming_mail(
     resolved_lines = await mottak_helpers.build_composite_parts(
         db, company=context.company, lines=payload.lines
     )
-    doc, _ = await mottak_service.book_mail_document(
+    return await mottak_helpers.book_and_commit_mail_document(
         db,
         storage,
         company=context.company,
         mail_id=mail_id,
-        type_code=payload.type_code,
-        occurred_on=payload.occurred_on,
-        gross_amount=payload.gross_amount,
-        lines=resolved_lines,
-        description=payload.description,
-        tax_code=payload.tax_code,
-        payment_method=payload.payment_method,
-        party_id=payload.party_id,
-        account_number=payload.account_number,
-        dimension_value_ids=resolved_dims,
-        as_supplier_invoice=payload.as_supplier_invoice,
-        paid_privately=payload.paid_privately,
-        paid_by_role=payload.paid_by_role,
-        paid_by_name=payload.paid_by_name,
-        invoice_number=payload.invoice_number,
-        due_date=payload.due_date,
-        payment_reference=payload.payment_reference,
-        supplier_bank_account=payload.supplier_bank_account,
-        is_credit_note=payload.is_credit_note,
-        allow_duplicate=payload.allow_duplicate,
-        extra_mail_ids=payload.extra_mail_ids,
-        created_by_user_id=user.id,
-        created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
-    )
-    return await mottak_helpers.build_company_mail_detail(
-        db, company=context.company, doc=doc, include_ap_links=True
+        payload=payload,
+        resolved_dims=resolved_dims,
+        resolved_lines=resolved_lines,
+        user_id=user.id,
+        agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
 
 
@@ -689,7 +652,7 @@ async def book_incoming_mail(
     openapi_extra=key_write("avvise en e-postfaktura", mottak_mail=True),
 )
 async def dismiss_incoming_mail(
-    mail_id: int, context: CurrentCompany, db: DbSession
+    mail_id: MailIdPath, context: CurrentCompany, db: DbSession
 ) -> IncomingMailDetailResponse:
     """Dismiss an unbooked email attachment (for example spam, duplicate, or not a bilag).
 
@@ -709,7 +672,7 @@ async def dismiss_incoming_mail(
     openapi_extra=key_write("åpne en avvist e-postfaktura på nytt", mottak_mail=True),
 )
 async def reopen_incoming_mail(
-    mail_id: int,
+    mail_id: MailIdPath,
     request: Request,
     background: BackgroundTasks,
     context: CurrentCompany,
@@ -769,20 +732,10 @@ async def attach_inbox_documents_to_voucher(
     ``mail_document_invalid``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    voucher, attached = await mottak_service.attach_mail_documents_to_voucher(
+    return await mottak_helpers.attach_and_commit_mail_documents(
         db,
         storage,
         company=context.company,
-        voucher_id=payload.voucher_id,
-        mail_ids=payload.mail_ids,
-        uploaded_by_user_id=user.id,
-    )
-    items = await mottak_helpers.build_company_mail_summaries(
-        db, company=context.company, docs=attached, include_ap_links=True
-    )
-    return AttachInboxDocumentsResponse(
-        voucher_id=voucher.id,
-        voucher_no=voucher.transaction_id,
-        attached_count=len(attached),
-        items=items,
+        payload=payload,
+        user_id=user.id,
     )

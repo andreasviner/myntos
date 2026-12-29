@@ -108,6 +108,7 @@ export function createOccupationPicker(): OccupationPicker {
         li.setAttribute('role', 'presentation');
         const btn = document.createElement('button');
         btn.type = 'button';
+        btn.tabIndex = -1;
         btn.id = `af-occ-opt-${idx}`;
         btn.className = 'occ-option';
         btn.setAttribute('role', 'option');
@@ -173,6 +174,8 @@ export function createOccupationPicker(): OccupationPicker {
         );
         resultsList.replaceChildren(li);
         show(resultsList, true);
+        searchInput.setAttribute('aria-expanded', 'true');
+        searchInput.removeAttribute('aria-activedescendant');
       });
   }
 

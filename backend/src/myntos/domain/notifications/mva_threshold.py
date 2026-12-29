@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 if TYPE_CHECKING:
     from fastapi import BackgroundTasks, Request
 
-from myntos.core.clock import OSLO, as_utc, utc_now
+from myntos.core.clock import OSLO, as_utc, oslo_today, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.i18n import normalize_language
 from myntos.domain.identity.models import CompanyMembership, User
@@ -26,7 +26,6 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.mva.registration import (
     ThresholdStatus,
     compute_threshold_snapshot,
-    oslo_today,
 )
 from myntos.domain.notifications.models import (
     DeliveryStatus,
@@ -43,6 +42,7 @@ from myntos.domain.notifications.service._common import (
 from myntos.domain.notifications.service.dispatch import (
     _eligible_company_recipients,
     dispatch_to_recipient,
+    snapshot_devices,
 )
 from myntos.domain.notifications.service.events import (
     _company_has_active_device,
@@ -113,6 +113,7 @@ async def notify_mva_threshold_for_company(
     """Evaluate rolling 12-month turnover for ``company`` and push-notify if at 80 % or crossed."""
     if (
         company.closed_at is not None
+        or bool(getattr(company, "is_test", False))
         or company.orgnr is None
         or company.vat_registered
         or bool(getattr(company, "vat_registration_goal_hidden", False))
@@ -144,20 +145,28 @@ async def notify_mva_threshold_for_company(
     if not recipients:
         return 0
 
+    company_id = company.id
+    work_items = [
+        (
+            rec.user.id,
+            snapshot_devices(rec.devices),
+            build_mva_threshold_payload(
+                company_id=company_id,
+                milestone=milestone,
+                language=rec.user.preferred_language,
+            ),
+            f"user:{rec.user.id}:mva_threshold:{company_id}:{milestone}:{bucket}",
+        )
+        for rec in recipients
+    ]
     dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
     sent = 0
-    for rec in recipients:
-        payload = build_mva_threshold_payload(
-            company_id=company.id,
-            milestone=milestone,
-            language=rec.user.preferred_language,
-        )
-        dedupe_key = f"user:{rec.user.id}:mva_threshold:{company.id}:{milestone}:{bucket}"
+    for uid, devices, payload, dedupe_key in work_items:
         status = await dispatch_fn(
             db,
-            user_id=rec.user.id,
-            company_id=company.id,
-            devices=rec.devices,
+            user_id=uid,
+            company_id=company_id,
+            devices=devices,
             payload=payload,
             category=NotificationCategory.MVA_THRESHOLD,
             dedupe_key=dedupe_key,
@@ -204,18 +213,21 @@ async def schedule_mva_threshold_push(
 ) -> None:
     """Queue an MVA threshold push check for unregistered businesses with active devices."""
     if (
-        company.orgnr is None
+        company.closed_at is not None
+        or bool(getattr(company, "is_test", False))
+        or company.orgnr is None
         or company.vat_registered
         or bool(getattr(company, "vat_registration_goal_hidden", False))
     ):
         return
-    if not await _company_has_active_device(db, company.id):
+    company_id = company.id
+    if not await _company_has_active_device(db, company_id):
         return
     await db.commit()
     background.add_task(
         notify_mva_threshold_bg,
         _resolve_sessions(request),
-        company_id=company.id,
+        company_id=company_id,
     )
 
 

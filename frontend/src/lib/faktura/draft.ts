@@ -11,6 +11,7 @@ import {
   type Faktura,
 } from '../api';
 import { uploadInvoiceExtraAttachment } from '../api_portal';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import {
   formatDecimalInput,
@@ -20,30 +21,34 @@ import {
   todayIso,
 } from '../format';
 import { t } from '../i18n';
-import { parseNorwegianNumber } from '../number_parse';
 import { normalizePdfStyle } from '../pdfstyle';
+import { parseScaledBigInt } from './decimal_math';
 import {
   getBuyerField,
   resetBuyerDraft,
   setBuyerField,
   syncManualBuyerDom,
 } from './buyer_fields';
+import { cancelBuyerOrgnrLookup } from './customer';
 import { blank, setChecked, setField, value } from './dom';
 import {
   bindDraftAiEvents,
   clearKiMarks,
   clearPendingBuyerSuggestion,
+  invalidateDraftAi,
   requestProposal,
   resetFormFieldsVisibility,
   revealFormFields,
   unmarkKi,
 } from './draft_ai';
-import { ORGNR_HINT, addIsoDays, digitsOf } from './labels';
+import { addIsoDays, decimalSign, digitsOf, localizedOrgnrHint } from './labels';
 import type { FakturaContext } from './state';
 
-export { requestProposal, resetFormFieldsVisibility, revealFormFields };
+export { requestProposal };
 
 export function resetForm(ctx: FakturaContext): void {
+  cancelBuyerOrgnrLookup();
+  invalidateDraftAi(ctx);
   ctx.state.editing = null;
   ctx.state.lastAiProposal = null;
   ctx.state.lastAiPromptText = '';
@@ -73,7 +78,7 @@ export function resetForm(ctx: FakturaContext): void {
   clearPendingBuyerSuggestion(ctx);
   setStatus(el('#fill-status'), '');
   clearKiMarks(ctx);
-  ctx.dom.orgnrHint.textContent = ORGNR_HINT;
+  ctx.dom.orgnrHint.textContent = localizedOrgnrHint();
   setDefaults(ctx);
   resetBuyerDraft(ctx);
   setField(ctx.dom, 'currency_code', 'NOK');
@@ -223,11 +228,13 @@ export function linesAreBlank(ctx: FakturaContext): boolean {
   return [...ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')].every(
     (row) =>
       value(row, 'description') === '' &&
-      (parseNorwegianNumber(value(row, 'unit_price')) ?? 0) === 0,
+      (parseScaledBigInt(value(row, 'unit_price'), 4) ?? 0n) === 0n,
   );
 }
 
 export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
+  cancelBuyerOrgnrLookup();
+  invalidateDraftAi(ctx);
   ctx.actions.closeDetail();
   ctx.actions.closeRedate();
   ctx.state.editing = document_;
@@ -242,7 +249,7 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   clearKiMarks(ctx);
   clearPendingBuyerSuggestion(ctx);
   setStatus(el('#fill-status'), '');
-  ctx.dom.orgnrHint.textContent = ORGNR_HINT;
+  ctx.dom.orgnrHint.textContent = localizedOrgnrHint();
   el('#form-title').textContent = t('Endre utkast', 'Edit draft');
   ctx.dom.partySelect.value = document_.party_id === null ? '' : String(document_.party_id);
   setBuyerField(ctx, 'buyer_name', document_.buyer_name);
@@ -310,12 +317,12 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
     normalizePdfStyle(document_.pdf_style ?? ctx.state.company.invoice_pdf_style),
   );
   ctx.widgets.syncSpellcheck();
-  const docPct = Number(document_.document_discount_percent ?? '0');
-  const docAmt = Number(document_.document_discount_amount ?? '0');
-  if (docPct > 0) {
+  const hasDocPct = decimalSign(document_.document_discount_percent) > 0;
+  const hasDocAmt = decimalSign(document_.document_discount_amount) > 0;
+  if (hasDocPct) {
     setField(ctx.dom, 'document_discount_mode', 'percent');
     setField(ctx.dom, 'document_discount_value', formatDecimalInput(document_.document_discount_percent));
-  } else if (docAmt > 0) {
+  } else if (hasDocAmt) {
     setField(ctx.dom, 'document_discount_mode', 'amount');
     setField(ctx.dom, 'document_discount_value', formatPriceInput(document_.document_discount_amount));
   } else {
@@ -368,14 +375,14 @@ export async function copyFromDocument(
   trigger: HTMLButtonElement,
   statusTarget: HTMLElement,
 ): Promise<void> {
-  if (!ctx.state.mayWrite) return;
+  if (!ctx.state.mayWrite || trigger.disabled) return;
   const originalLabel = trigger.textContent ?? t('Kopier', 'Copy');
   trigger.disabled = true;
   trigger.textContent = t('Kopierer …', 'Copying …');
   setStatus(statusTarget, '');
   try {
     const copied = await copyFaktura(ctx.state.company.id, item.id);
-    await ctx.actions.refresh();
+    const refreshed = await refreshSafely(() => ctx.actions.refresh());
     loadIntoForm(ctx, copied);
     const sourceLabelNb =
       item.document_number !== null
@@ -385,14 +392,11 @@ export async function copyFromDocument(
       item.document_number !== null
         ? `${item.document_type === 'kreditnota' ? 'credit note' : 'invoice'} ${item.document_number}`
         : 'the draft';
-    setStatus(
-      ctx.dom.formStatus,
-      t(
-        `Kopi opprettet som nytt utkast fra ${sourceLabelNb}. Kontroller datoer, linjer og beløp før du utsteder.`,
-        `Copy created as a new draft from ${sourceLabelEn}. Check dates, lines, and amounts before issuing.`,
-      ),
-      'ok',
+    const copiedMsg = t(
+      `Kopi opprettet som nytt utkast fra ${sourceLabelNb}. Kontroller datoer, linjer og beløp før du utsteder.`,
+      `Copy created as a new draft from ${sourceLabelEn}. Check dates, lines, and amounts before issuing.`,
     );
+    setStatus(ctx.dom.formStatus, refreshed ? copiedMsg : refreshFailedNotice(copiedMsg), 'ok');
   } catch (error: unknown) {
     setStatus(
       statusTarget,
@@ -430,11 +434,19 @@ export async function save(
       ? await createFaktura(ctx.state.company.id, finalBody)
       : await updateFaktura(ctx.state.company.id, ctx.state.editing.id, finalBody);
   ctx.state.editing = saved;
-  await ctx.actions.refresh();
+  await refreshSafely(
+    () => ctx.actions.refresh(),
+    () => setStatus(ctx.dom.pageStatus, refreshFailedNotice(), 'ok'),
+  );
   return saved;
 }
 
-export async function discard(ctx: FakturaContext, item: Faktura): Promise<void> {
+export async function discard(
+  ctx: FakturaContext,
+  item: Faktura,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  if (trigger?.disabled) return;
   if (
     !window.confirm(
       t(
@@ -444,14 +456,17 @@ export async function discard(ctx: FakturaContext, item: Faktura): Promise<void>
     )
   )
     return;
+  if (trigger) trigger.disabled = true;
   try {
     await deleteFaktura(ctx.state.company.id, item.id);
-    const wasEditing = ctx.state.editing?.id === item.id;
-    await ctx.actions.refresh();
-    if (wasEditing) {
-      resetForm(ctx);
-    }
+    if (ctx.state.editing?.id === item.id) resetForm(ctx);
+    await refreshAfterWrite(
+      () => ctx.actions.refresh(),
+      ctx.dom.pageStatus,
+      t('Utkastet er slettet.', 'Draft deleted.'),
+    );
   } catch (error: unknown) {
+    if (trigger) trigger.disabled = false;
     setStatus(
       ctx.dom.pageStatus,
       error instanceof ApiError ? error.message : t('Sletting feilet.', 'Deletion failed.'),
@@ -460,6 +475,7 @@ export async function discard(ctx: FakturaContext, item: Faktura): Promise<void>
 }
 
 function submitDraft(ctx: FakturaContext): void {
+  if (ctx.dom.reviewButton.disabled) return;
   setStatus(ctx.dom.formStatus, '');
   const built = ctx.actions.buildPayload();
   if (!built.ok) {
@@ -467,22 +483,23 @@ function submitDraft(ctx: FakturaContext): void {
     built.focus();
     return;
   }
-  // Lukk, tøm og deaktiver manuelle adressefelt før utkastet lagres og skjemaet
-  // skjules, slik at nettleseren ikke tilbyr «Lagre adresse?» for kunden.
+  // Lukk, tøm og deaktiver manuelle adressefelt før utkastet lagres og skjules,
+  // slik at nettleseren ikke tilbyr «Lagre adresse?» for kunden.
   ctx.state.buyerEditOpen = false;
   syncManualBuyerDom(ctx);
   ctx.dom.reviewButton.disabled = true;
-  const defaultReviewLabel =
-    ctx.dom.reviewButton.textContent ?? t('Se over fakturaen', 'Review invoice');
+  const defaultReviewLabel = t('Se over fakturaen', 'Review invoice');
   void save(ctx, built.body)
     .then(async (saved) => {
       let current = saved;
+      if (ctx.state.editing?.id !== saved.id) return;
       if (ctx.state.pendingAttachments.length > 0) {
         ctx.dom.reviewButton.textContent = t('Laster opp vedlegg …', 'Uploading attachments …');
         const remaining: File[] = [];
         let uploadError: string | null = null;
         for (let i = 0; i < ctx.state.pendingAttachments.length; i += 1) {
           const file = ctx.state.pendingAttachments[i];
+          if (ctx.state.editing?.id !== saved.id) return;
           if (uploadError !== null) {
             remaining.push(file);
             continue;
@@ -493,6 +510,7 @@ function submitDraft(ctx: FakturaContext): void {
               current.id,
               file,
             );
+            if (ctx.state.editing?.id !== saved.id) return;
             ctx.state.draftAttachments.push({
               id: uploaded.id,
               filename: uploaded.filename,
@@ -504,6 +522,7 @@ function submitDraft(ctx: FakturaContext): void {
               created_at: uploaded.created_at,
             });
           } catch (error: unknown) {
+            if (ctx.state.editing?.id !== saved.id) return;
             remaining.push(file);
             uploadError =
               error instanceof ApiError
@@ -520,12 +539,19 @@ function submitDraft(ctx: FakturaContext): void {
           setStatus(ctx.dom.vedleggStatus, uploadError);
           return;
         }
-        current = await getFaktura(ctx.state.company.id, current.id);
-        ctx.state.editing = current;
-        ctx.state.draftAttachments = [...(current.attachments ?? [])];
-        ctx.actions.renderDraftAttachments();
-        await ctx.actions.refresh();
+        await refreshSafely(
+          async () => {
+            current = await getFaktura(ctx.state.company.id, current.id);
+            if (ctx.state.editing?.id !== saved.id) return;
+            ctx.state.editing = current;
+            ctx.state.draftAttachments = [...(current.attachments ?? [])];
+            ctx.actions.renderDraftAttachments();
+            await ctx.actions.refresh();
+          },
+          () => setStatus(ctx.dom.pageStatus, refreshFailedNotice(), 'ok'),
+        );
       }
+      if (ctx.state.editing?.id !== saved.id) return;
       ctx.actions.renderReview(current, current.violations);
     })
     .catch((error: unknown) => {

@@ -20,6 +20,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import CurrentCompany, CurrentSession, CurrentUser, DbSession, Storage
+from myntos.api.v1.account_profile import lock_live_user_and_session
 from myntos.api.v1.companies import CompanyResponse, _company_response_with_counts
 from myntos.core.clock import as_utc
 from myntos.domain.identity import closure, service
@@ -136,11 +137,15 @@ async def reopen_company(
     the orgnr in the meantime does not block it: more than one set of books may
     be confirmed for an orgnr.
     """
-    company, membership = await closure.get_closed(db, company_id=company_id, user_id=user.id)
-    from myntos.auth import passkeys as passkey_auth
-
-    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
-    await closure.reopen_company(db, company)
+    locked_user, live_session = await lock_live_user_and_session(
+        db, user_id=user.id, session_id=session.id
+    )
+    company, membership = await closure.get_closed(
+        db, company_id=company_id, user_id=locked_user.id
+    )
+    company = await closure.reopen_company(
+        db, company, user_id=locked_user.id, session=live_session
+    )
     return await _company_response_with_counts(db, company, membership)
 
 
@@ -188,8 +193,8 @@ async def close_company(
     the company again.
 
     Asks for two things. ``company_name``, the company's name as the person
-    typed it, says which books they meant. The proof that it is them is the
-    is a sign-in within the last ten minutes (``recent_login_until`` in GET
+    typed it, says which books they meant. The proof that it is them is a
+    sign-in within the last ten minutes (``recent_login_until`` in GET
     …/sletting), which the page offers as «Bekreft med BankID/Google/…»; or,
     for an account with a password (``requires_password``), the password.
     Gentler than deleting the account, which always wants the password where
@@ -218,5 +223,7 @@ async def close_company(
         action="slette selskapet",
         or_recent_login=True,
     )
-    plan = await closure.close_company(db, context.company, user_id=user.id, storage=storage)
+    plan = await closure.close_company(
+        db, context.company, user_id=user.id, storage=storage, session=session
+    )
     return CloseResponse(outcome=plan.outcome.value, retain_until=plan.retain_until)

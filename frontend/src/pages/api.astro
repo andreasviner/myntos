@@ -60,7 +60,7 @@ const apiSchema = [
         <div class="hero-actions">
           <a class="btn btn-primary" href="#utforsker">Utforsk endepunkter</a>
           <a class="btn btn-ghost" href="#hurtigstart">Hurtigstart på 5 min</a>
-          <a class="hero-inline-link" href={prodOpenApiUrl} target="_blank" rel="noopener noreferrer">OpenAPI 3.1 JSON ↗</a>
+          <a class="hero-inline-link" id="api-openapi-link" href={openApiUrl} target="_blank" rel="noopener noreferrer">OpenAPI 3.1 JSON ↗</a>
           <a class="hero-inline-link" href="/llms.txt">llms.txt</a>
         </div>
         <div class="hero-pills" aria-label="Nøkkeltall for API-et">
@@ -581,9 +581,11 @@ export function verifyMyntosWebhook(
       .createHmac('sha256', secret)
       .update(`$&#123;timestamp&#125;.$&#123;rawBody&#125;`, 'utf8')
       .digest('hex');
-  return crypto.timingSafeEqual(
-    Buffer.from(expected, 'utf8'),
-    Buffer.from(signatureHeader, 'utf8'),
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const actualBuf = Buffer.from(signatureHeader, 'utf8');
+  return (
+    expectedBuf.length === actualBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, actualBuf)
   );
 &#125;</code></pre>
         </div>
@@ -639,7 +641,7 @@ export function verifyMyntosWebhook(
           <Loader variant="inline" size={44} label="Henter OpenAPI 3.1-spesifikasjonen …" />
         </div>
 
-        <p class="status" id="exp-error" hidden></p>
+        <p class="status" id="exp-error" role="status" hidden></p>
 
         <div class="explorer-grid" id="exp-grid" hidden>
           <div class="op-list" id="exp-list" role="listbox" aria-label="Endepunkter"></div>

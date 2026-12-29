@@ -361,11 +361,14 @@ allow a company to point Myntos's built-in KI features at its own endpoint. On
 owner or administrator (`organization:manage`) may configure their own Løynd API
 key, Løynd on-prem deployment, or any public HTTPS OpenAI-compatible endpoint
 for «Medium» and «Smart» (and optionally «Lite» in Advanced settings), after
-explicitly accepting privacy and EEA responsibility. Image/PDF OCR remains on
-built-in Løynd in Norway, all four `/companies/{id}/ki/backend*` routes are
-strictly closed to agent and integration keys (rule 5), and built-in EEA KI
-(Løynd, plus Vertex AI EU for «Ultra» on eligible plans) remains the default for
-every company. See ARCHITECTURE.md § KI.
+explicitly accepting privacy and EEA responsibility. Digital PDFs extract
+locally via `pypdf`; images go to the company's custom endpoint first when it
+supports vision, falling back automatically to built-in Løynd OCR in Norway
+only if the custom endpoint is text-only (and fallback is allowed). All four
+`/companies/{id}/ki/backend*` routes are strictly closed to agent and
+integration keys (rule 5), and built-in EEA KI (Løynd, plus Vertex AI EU for
+«Ultra» on eligible plans) remains the default for every company. See
+ARCHITECTURE.md § KI.
 
 ### 9. The walls are the same walls
 
@@ -583,8 +586,9 @@ counter, the request limit and the stops follow it unchanged):
   `x-myntos-integration: faktura` (`| FAKTURA_INTEGRATION` on `openapi_extra`,
   `myntos.api.deps`): the customer list and adding a customer, the invoice
   catalogue, the invoice list, making, reading and deleting a draft, issuing,
-  the PDF and the EHF, the recipient lookup, sending and the sending status.
-  Thirteen routes, held by `test_integration_keys.py`. Never a credit note
+  the PDF and the EHF, the recipient lookup, sending, and reading or refreshing
+  the sending status. Fourteen routes, held by `test_integration_keys.py`. Never
+  a credit note
   (the send route refuses one to an integration key), a payment, a filing, a
   kontonummer or access. **A route that goes with the person's ID-porten login
   can never carry the declaration** (`test_no_id_porten_route_is_open_to_integrations`).

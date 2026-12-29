@@ -41,7 +41,8 @@ archive when the payment is registered.
    together.
 4. Optionally add a note in «Beskrivelse», then tap «Fyll ut med KI» so Myntos
    reads the pictures («Leser bilaget …») and fills in the form.
-5. Check the fields that were filled in, and press «Registrer betaling», as in
+5. Check the fields that were filled in, and press «Registrer utgift» (or
+   «Registrer inntekt» for money in), as in
    [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md).
 
 ## If something stops them
@@ -51,7 +52,7 @@ archive when the payment is registered.
 | «ikke lest» after the picture | Nothing could be read from it, or it was not read at all just then (see the next two rows) | Go by the warning above the form |
 | «Vi fikk ikke lest bildene denne gangen. Prøv igjen om litt, eller fyll inn feltene selv.» | The pictures were never read: Myntos's AI did not answer just then. Nothing is known to be wrong with the pictures | Do not retake the photo. Wait a minute, then tap «Fyll ut med KI» (or «Oppdater») to read the bilag again. Or fill in the fields |
 | «Vi fikk ikke lest tekst ut av bildene. Prøv et skarpere bilde, eller fyll inn feltene selv.» | The pictures were read and no text came out of them | Retake in better light, or fill in the fields |
-| «KI er ikke brukt på dette bilaget, …» | The company's AI is off, so pictures cannot be read | Fill in the fields by hand; the picture is still attached when they register. An administrator can switch AI on on the KI page: «KI og KI-plan» in the company menu at the top right |
+| «KI er ikke brukt på dette bilaget, …» | The company's AI is off, so pictures cannot be read | Fill in the fields by hand; the picture is still attached when they register. An administrator can switch AI on under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
 | No «Ta bilde av kvitteringen» link | They are on a computer | Upload the saved picture with «Last opp faktura, kvittering eller skjermbilder» |
 
 ## Good to know
@@ -64,11 +65,11 @@ archive when the payment is registered.
 - The picture is read by Løynd, the KI service Myntos uses, on Løynd's own
   machines in Norway, whatever «KI-nivå» says. It is not stored there and is
   not sent to any other AI provider.
-- Before pressing «Registrer betaling», «Fjern» next to the file discards it
-  without saving. Once posted, stored files are kept for five years
-  (bokføringsloven § 13), but if you uploaded the wrong file you can press
-  «Vis info» and **«Fjern»** to hide it from the voucher while keeping it in
-  the audit trail.
+- Before pressing «Registrer utgift» (or «Registrer inntekt»), «Fjern» next to
+  the file discards it without saving. Once posted, stored files are kept for
+  five years (bokføringsloven § 13), but if you uploaded the wrong file you can
+  press «Vis info» and **«Fjern»** to hide it from the voucher while keeping it
+  in the audit trail.
 
 ## Related
 

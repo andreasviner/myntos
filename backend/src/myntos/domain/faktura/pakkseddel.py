@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from myntos.core.formatting import format_document_date, format_orgnr
 from myntos.domain.faktura.catalogue import unit_label
-from myntos.domain.faktura.models import DEFAULT_LANGUAGE, SalesDocument
+from myntos.domain.faktura.models import DEFAULT_LANGUAGE, SalesDocument, SalesDocumentLine
 from myntos.domain.faktura.pdf import (
     MARGIN,
     PAGE_HEIGHT,
@@ -31,6 +31,8 @@ from myntos.domain.faktura.pdf import (
     truncate,
     wrap,
 )
+from myntos.domain.faktura.totals import totals
+from myntos.domain.ledger.country import country_name
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.test_company import is_test_document_number
@@ -61,6 +63,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "col_check": "Kontroll",
         "col_price": "Pris",
         "col_amount": "Beløp eks. mva",
+        "doc_discount": "Rabatt",
         "sum_net": "Sum eks. mva",
         "total_lines": "Antall varelinjer",
         "total_units": "Totalt antall kolli/enheter",
@@ -92,6 +95,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "col_check": "Checked",
         "col_price": "Unit price",
         "col_amount": "Net amount",
+        "doc_discount": "Discount",
         "sum_net": "Total excl. VAT",
         "total_lines": "Total line items",
         "total_units": "Total quantity",
@@ -130,6 +134,7 @@ class _PackingData:
     buyer_address_line: str | None
     buyer_postal_code: str | None
     buyer_city: str | None
+    buyer_country: str
     ref_label_key: str
     reference_number: str
     issue_date: date | None
@@ -139,6 +144,8 @@ class _PackingData:
     order_reference: str | None
     note: str | None
     lines: tuple[_PackingLine, ...]
+    allowance_total: Decimal = ZERO
+    net_total: Decimal = ZERO
 
 
 def _resolved_language(raw: str | None) -> str:
@@ -149,6 +156,7 @@ def _resolved_language(raw: str | None) -> str:
 def _data_from_invoice(document: SalesDocument) -> _PackingData:
     lang = _resolved_language(getattr(document, "language", None))
     labels = _LABELS[lang]
+    computed = totals(document)
     return _PackingData(
         language=lang,
         currency_code=(getattr(document, "currency_code", None) or "NOK").upper(),
@@ -163,6 +171,7 @@ def _data_from_invoice(document: SalesDocument) -> _PackingData:
         buyer_address_line=document.buyer_address_line,
         buyer_postal_code=document.buyer_postal_code,
         buyer_city=document.buyer_city,
+        buyer_country=(getattr(document, "buyer_country", None) or "NO").strip().upper() or "NO",
         ref_label_key="invoice_ref",
         reference_number=document.document_number or labels["draft"],
         issue_date=document.issue_date,
@@ -184,11 +193,27 @@ def _data_from_invoice(document: SalesDocument) -> _PackingData:
             )
             for line in document.lines
         ),
+        allowance_total=computed.allowance_total,
+        net_total=computed.tax_exclusive,
     )
 
 
 def _data_from_quote(quote: Quote, company: Company) -> _PackingData:
     lang = _resolved_language(getattr(quote, "language", None))
+    proxy_doc = SalesDocument(
+        reverse_charge=False,
+        document_discount_rate=quote.document_discount_rate,
+        document_discount_amount=quote.document_discount_amount,
+    )
+    proxy_lines = [
+        SalesDocumentLine(
+            tax_code=line.tax_code,
+            tax_rate=line.tax_rate,
+            net_amount=line.net_amount,
+        )
+        for line in quote.lines
+    ]
+    computed = totals(proxy_doc, proxy_lines)
     return _PackingData(
         language=lang,
         currency_code="NOK",
@@ -203,6 +228,7 @@ def _data_from_quote(quote: Quote, company: Company) -> _PackingData:
         buyer_address_line=quote.buyer_address_line,
         buyer_postal_code=quote.buyer_postal_code,
         buyer_city=quote.buyer_city,
+        buyer_country=(getattr(quote, "buyer_country", None) or "NO").strip().upper() or "NO",
         ref_label_key="quote_ref",
         reference_number=quote.quote_number,
         issue_date=quote.issue_date,
@@ -222,6 +248,8 @@ def _data_from_quote(quote: Quote, company: Company) -> _PackingData:
             )
             for line in quote.lines
         ),
+        allowance_total=computed.allowance_total,
+        net_total=computed.tax_exclusive,
     )
 
 
@@ -304,9 +332,15 @@ def _header(
     buyer_y = y
     page.text(MARGIN, y, data.buyer_name, size=10.5, bold=True)
     y -= 13
+    buyer_country_line = (
+        country_name(data.buyer_country, language=data.language)
+        if data.buyer_country and data.buyer_country != "NO"
+        else None
+    )
     for value in (
         data.buyer_address_line,
         " ".join(filter(None, (data.buyer_postal_code, data.buyer_city))),
+        buyer_country_line,
         f"Org.nr. {format_orgnr(data.buyer_orgnr)}" if data.buyer_orgnr else None,
     ):
         if value:
@@ -360,7 +394,7 @@ def _note_lines(data: _PackingData) -> list[str]:
 def _foot_height(data: _PackingData, *, include_prices: bool) -> float:
     notes = _note_lines(data)
     note_height = (20 + 11 * len(notes)) if notes else 0
-    price_height = 22 if include_prices else 0
+    price_height = (35 if data.allowance_total > ZERO else 22) if include_prices else 0
     return 155 + note_height + price_height
 
 
@@ -374,11 +408,18 @@ def _foot(page: _Page, data: _PackingData, y: float, *, include_prices: bool) ->
     page.text(MARGIN, y, f"{labels['total_lines']}: {len(data.lines)}", size=8.5, bold=True)
     page.text(MARGIN + 150, y, f"{labels['total_units']}: {_quantity(total_qty)}", size=8.5)
     if include_prices:
-        net_sum = sum((line.net_amount for line in data.lines), start=ZERO)
+        if data.allowance_total > ZERO:
+            page.right(
+                right,
+                y,
+                f"{labels['doc_discount']}: -{_kroner(data.allowance_total)} {data.currency_code}",
+                size=8.5,
+            )
+            y -= 13
         page.right(
             right,
             y,
-            f"{labels['sum_net']}: {_kroner(net_sum)} {data.currency_code}",
+            f"{labels['sum_net']}: {_kroner(data.net_total)} {data.currency_code}",
             size=9,
             bold=True,
         )

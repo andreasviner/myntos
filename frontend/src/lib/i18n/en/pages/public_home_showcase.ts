@@ -7,7 +7,6 @@ import type { TranslationBundle } from '../../types';
 const exact: Record<string, string> = {
   // --- Section header, tabs, browser chrome, controls ---
   'Se Myntos i bruk.': 'See Myntos in action.',
-  'Rolig forhåndsvisning rett fra appen.': 'Calm preview straight from the app.',
   'Velg arbeidsflyt i Myntos': 'Choose a workflow in Myntos',
   Kvitteringer: 'Receipts',
   'MVA-melding': 'VAT return',
@@ -19,8 +18,6 @@ const exact: Record<string, string> = {
   'Spill på nytt': 'Replay',
   'Lukk forhåndsvisning': 'Close preview',
   'Forhåndsvisning av fakturautkast som PDF': 'Preview of invoice draft as PDF',
-  'Velg en fane over for å se en annen del av Myntos.':
-    'Pick a tab above to see another part of Myntos.',
   'Auto-demo på': 'Auto-demo on',
 
   // --- Scene 1: KI ---
@@ -60,7 +57,7 @@ const exact: Record<string, string> = {
   'Alt er klart for 5. termin mva-melding.':
     'Everything is ready for the term 5 VAT return.',
   'Vil du levere den nå?': 'Would you like to file it now?',
-  'Lever mva-melding →': 'File VAT return →',
+  'Lever mva-melding': 'File VAT return',
   'Spør om fakturaer, bilag, mva eller frister …':
     'Ask about invoices, vouchers, VAT, or deadlines …',
   'Melding til Myntos KI': 'Message to Myntos AI',
@@ -174,7 +171,7 @@ const exact: Record<string, string> = {
   'Lagre (1)': 'Save (1)',
   'Skann flere sider': 'Scan more pages',
   'Side 1': 'Page 1',
-  '→ Før bilag nå': '→ Book voucher now',
+  'Før bilag nå': 'Book voucher now',
   'Lagre til senere': 'Save for later',
   'Bilag #215 er bokført og dokumentene er lagt i bilagsarkivet.':
     'Voucher #215 has been booked and the files are stored in the archive.',

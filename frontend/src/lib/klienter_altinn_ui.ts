@@ -18,6 +18,7 @@ import { t } from './i18n';
 import { formatDelegatedAccess, newCompanyUrlFor } from './klienter';
 import { lagMerke } from './klienter_merker';
 import { callbackErrorMessage } from './providers';
+import { redirectToLogin } from './session';
 
 export interface AltinnClientsControllerDeps {
   openClient: (companyId: number, path: string) => Promise<void>;
@@ -54,6 +55,7 @@ export function initAltinnClientsSection(deps: AltinnClientsControllerDeps): {
       const tdKlient = document.createElement('td');
       const navn = document.createElement('span');
       navn.className = 'klient-navn';
+      navn.setAttribute('data-no-translate', '');
       navn.textContent = client.name;
       const meta = document.createElement('div');
       meta.className = 'klient-meta';
@@ -65,6 +67,7 @@ export function initAltinnClientsSection(deps: AltinnClientsControllerDeps): {
       if (client.provider_name !== null) {
         const tilbyder = document.createElement('span');
         tilbyder.className = 'klient-under';
+        tilbyder.setAttribute('data-no-translate', '');
         tilbyder.textContent = t(
           `Via ${client.provider_name}`,
           `Via ${client.provider_name}`,
@@ -134,6 +137,10 @@ export function initAltinnClientsSection(deps: AltinnClientsControllerDeps): {
     } catch (error: unknown) {
       show(altinnTabellWrap, false);
       if (error instanceof ApiError) {
+        if (error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
         if (error.status === 409) {
           setStatus(
             altinnStatus,

@@ -27,7 +27,7 @@ that you must explicitly approve first.
 ## Before they start
 
 - Signed in with the right company chosen at the top right.
-- The role «Medlem», «Administrator» or «Eier» (`ledger:write`). A «Leser» can
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» (`ledger:write`). A «Leser» can
   view saved conversations and proposals, but cannot confirm and execute them.
 - KI switched on for the company under «Innstillinger for selskapet» →
   «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`).
@@ -63,7 +63,7 @@ that you must explicitly approve first.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Perioden YYYY-MM er låst …» on confirmation | The voucher date falls inside a locked month | Change the date to an open period or unlock the month under Periodelås (`/perioder/`) |
-| No «Bekreft og opprett utkast» button on the card | Their role is «Leser», or the proposal is already «Opprettet» | Ask a «Medlem», «Administrator» or «Eier» to confirm, or open the link if already created |
+| No «Bekreft og opprett utkast» button on the card | Their role is «Leser», or the proposal is already «Opprettet» | Ask a «Medlem», «Regnskapsfører», «Administrator» or «Eier» to confirm, or open the link if already created |
 | Reply shows text without an action card | The model's proposal did not pass server-side accounting validation (for example an unbalanced manual voucher or unknown account) | Ask the assistant again with exact customer, account, date, and amount |
 
 ## Good to know

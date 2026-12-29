@@ -23,7 +23,9 @@ SAF-T exports refer to them.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- For customers: «Tilbud og ordre», «Salg og faktura», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier». For suppliers: «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -46,7 +48,7 @@ SAF-T exports refer to them.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Rediger» button | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| No «Rediger» button | Their role is «Leser» or «Revisor» (or «Tilbud og ordre» / «Salg og faktura» on a supplier) | Ask an «Administrator» or «Eier» for a role that may write |
 | «… har verken organisasjonsnummer eller adresse. § 5-1-2 krever ett av dem. Fyll det inn under Kunder og leverandører før du utsteder.» | The customer has neither orgnr nor address | Open «Kunder og leverandører», press «Rediger» on the customer, add orgnr or address and save |
 | «organisasjonsnummeret har feil kontrollsiffer» | The 9-digit Norwegian orgnr is mistyped | Check it with «Sjekk i Brreg» or leave it empty for a private person or foreign company |
 

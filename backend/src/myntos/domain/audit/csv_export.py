@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from myntos.core.clock import as_utc
 from myntos.domain.audit.service import AuditCategory, AuditEntry
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.report_csv import _safe_text as _safe_text
@@ -34,7 +35,7 @@ _CATEGORY_LABELS: dict[AuditCategory, str] = {
 
 
 def _fmt_timestamp(value: datetime) -> str:
-    return value.astimezone(_OSLO).strftime("%d.%m.%Y %H:%M:%S")
+    return as_utc(value).astimezone(_OSLO).strftime("%d.%m.%Y %H:%M:%S")
 
 
 def _fmt_date(value: date) -> str:
@@ -61,7 +62,7 @@ def render_audit_csv(
 ) -> bytes:
     """Render the filtered audit log as Norwegian Excel-compatible CSV bytes."""
     company_row = (
-        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        ["Selskap", _safe_text(company.name), "Org.nr.", _safe_text(company.orgnr)]
         if company.orgnr
         else ["Navn", _safe_text(company.name)]
     )

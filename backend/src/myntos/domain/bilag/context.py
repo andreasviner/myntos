@@ -80,13 +80,13 @@ class EntryContextInput(BaseModel):
     choices: list[EntryContextChoice] = Field(default_factory=list, max_length=48)
     was_manually_edited: bool = False
     edited_fields: list[str] = Field(default_factory=list, max_length=60)
-    ki_overrides: dict[str, FieldOverrideInput] = Field(default_factory=dict)
+    ki_overrides: dict[str, FieldOverrideInput] = Field(default_factory=dict, max_length=60)
 
 
 def _clean_text(value: str | None, limit: int) -> str | None:
     if value is None:
         return None
-    cleaned = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    cleaned = value.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not cleaned:
         return None
     return cleaned[:limit].rstrip() or None
@@ -95,7 +95,7 @@ def _clean_text(value: str | None, limit: int) -> str | None:
 def _clean_single_line(value: str | None, limit: int) -> str | None:
     if value is None:
         return None
-    cleaned = " ".join(value.split()).strip()
+    cleaned = " ".join(value.replace("\x00", "").split()).strip()
     if not cleaned:
         return None
     return cleaned[:limit].rstrip() or None
@@ -324,8 +324,12 @@ async def upsert_sales_document_context(
             ),
         )
         if normalized is not None:
-            existing.entry_source = normalized["entry_source"]
-            existing.ki_level = normalized["ki_level"]
+            if (
+                normalized["entry_source"] != EntryContextSource.MANUAL.value
+                or existing.entry_source == EntryContextSource.MANUAL.value
+            ):
+                existing.entry_source = normalized["entry_source"]
+            existing.ki_level = normalized["ki_level"] or existing.ki_level
             existing.ki_model = normalized["ki_model"] or existing.ki_model
             existing.ki_model_revision = (
                 normalized["ki_model_revision"] or existing.ki_model_revision

@@ -9,13 +9,14 @@ import {
 } from '../api';
 import {
   deleteInvoiceExtraAttachment,
-  invoiceExtraAttachmentUrl,
   uploadInvoiceExtraAttachment,
 } from '../api_portal';
+import { refreshFailedNotice, refreshSafely } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { fileSize } from '../format';
 import { t } from '../i18n';
-import { button, link } from './dom';
+import { button } from './dom';
+import { createDownloadButton, downloadInvoiceExtraAttachment } from './downloads';
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_EHF_TOTAL_BYTES, attachmentBadge } from './labels';
 import type { FakturaContext } from './state';
 
@@ -24,15 +25,16 @@ export function renderReadOnlyAttachmentList(ctx: FakturaContext,
   doc: Faktura,
   items: InvoiceAttachmentSummary[],
   onDelete?: (att: InvoiceAttachmentSummary) => void,
+  statusTarget?: HTMLElement | null,
 ): void {
   target.replaceChildren();
   const isDraft = doc.status === 'utkast';
+  const downloadStatus = statusTarget ?? ctx.dom.pageStatus;
   for (const att of items) {
     const li = document.createElement('li');
-    const name = document.createElement('a');
-    name.className = 'btn-link att-name';
-    name.href = invoiceExtraAttachmentUrl(ctx.state.company.id, doc.id, att.id);
-    name.textContent = att.filename;
+    const name = createDownloadButton(att.filename, 'btn-link att-name', (btn) =>
+      downloadInvoiceExtraAttachment(ctx.state.company.id, doc.id, att, btn, downloadStatus),
+    );
     name.setAttribute('data-no-translate', '');
     const meta = document.createElement('span');
     meta.className = 'att-meta';
@@ -46,10 +48,17 @@ export function renderReadOnlyAttachmentList(ctx: FakturaContext,
     const actions = document.createElement('span');
     actions.className = 'att-actions';
     actions.append(
-      link(t('Last ned', 'Download'), invoiceExtraAttachmentUrl(ctx.state.company.id, doc.id, att.id)),
+      createDownloadButton(t('Last ned', 'Download'), 'btn-link', (btn) =>
+        downloadInvoiceExtraAttachment(ctx.state.company.id, doc.id, att, btn, downloadStatus),
+      ),
     );
     if (onDelete !== undefined && ctx.state.mayWrite && !att.included_in_ehf) {
-      actions.append(button(t('Fjern', 'Remove'), () => onDelete(att)));
+      const delBtn = button(t('Fjern', 'Remove'), () => {
+        if (delBtn.disabled) return;
+        delBtn.disabled = true;
+        onDelete(att);
+      });
+      actions.append(delBtn);
     }
     li.append(name, meta, badge, actions);
     target.append(li);
@@ -62,10 +71,9 @@ export function renderDraftAttachments(ctx: FakturaContext): void {
   for (const att of ctx.state.draftAttachments) {
     const li = document.createElement('li');
     if (docId !== null) {
-      const name = document.createElement('a');
-      name.className = 'btn-link att-name';
-      name.href = invoiceExtraAttachmentUrl(ctx.state.company.id, docId, att.id);
-      name.textContent = att.filename;
+      const name = createDownloadButton(att.filename, 'btn-link att-name', (btn) =>
+        downloadInvoiceExtraAttachment(ctx.state.company.id, docId, att, btn, ctx.dom.vedleggStatus),
+      );
       name.setAttribute('data-no-translate', '');
       li.append(name);
     } else {
@@ -86,11 +94,10 @@ export function renderDraftAttachments(ctx: FakturaContext): void {
     const actions = document.createElement('span');
     actions.className = 'att-actions';
     if (docId !== null && !att.included_in_ehf) {
-      actions.append(
-        button(t('Fjern', 'Remove'), () => {
-          void removeDraftAttachment(ctx, docId, att);
-        }),
-      );
+      const delBtn = button(t('Fjern', 'Remove'), () => {
+        void removeDraftAttachment(ctx, docId, att, delBtn);
+      });
+      actions.append(delBtn);
     }
     li.append(meta, badge, actions);
     ctx.dom.vedleggList.append(li);
@@ -138,17 +145,25 @@ export function renderDraftAttachments(ctx: FakturaContext): void {
   }
 }
 
-export async function removeDraftAttachment(ctx: FakturaContext, 
+export async function removeDraftAttachment(
+  ctx: FakturaContext,
   documentId: number,
   att: InvoiceAttachmentSummary,
+  trigger?: HTMLButtonElement,
 ): Promise<void> {
+  if (trigger?.disabled) return;
+  if (trigger) trigger.disabled = true;
   setStatus(ctx.dom.vedleggStatus, '');
   try {
     await deleteInvoiceExtraAttachment(ctx.state.company.id, documentId, att.id);
-    ctx.state.draftAttachments = ctx.state.draftAttachments.filter((item) => item.id !== att.id);
-    renderDraftAttachments(ctx);
+    if (ctx.state.editing?.id === documentId) {
+      ctx.state.draftAttachments = ctx.state.draftAttachments.filter((item) => item.id !== att.id);
+      renderDraftAttachments(ctx);
+    }
     void ctx.actions.refresh().catch(() => undefined);
   } catch (error: unknown) {
+    if (trigger) trigger.disabled = false;
+    if (ctx.state.editing?.id !== documentId) return;
     setStatus(
       ctx.dom.vedleggStatus,
       error instanceof ApiError
@@ -159,85 +174,97 @@ export async function removeDraftAttachment(ctx: FakturaContext,
 }
 
 export async function handleDraftAttachmentPick(ctx: FakturaContext, files: FileList | null): Promise<void> {
-  if (files === null || files.length === 0) return;
+  if (!ctx.state.mayWrite || files === null || files.length === 0) return;
   setStatus(ctx.dom.vedleggStatus, '');
   const picked = Array.from(files);
   ctx.dom.vedleggInput.value = '';
+  const targetDocId = ctx.state.editing?.id ?? null;
 
-  for (const file of picked) {
-    if (file.size === 0) {
-      setStatus(
-        ctx.dom.vedleggStatus,
-        t(`Filen «${file.name}» er tom.`, `File "${file.name}" is empty.`),
-      );
-      continue;
-    }
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      setStatus(
-        ctx.dom.vedleggStatus,
-        t(`Filen «${file.name}» er over 10 MB.`, `File "${file.name}" exceeds 10 MB.`),
-      );
-      continue;
-    }
-    if (ctx.state.draftAttachments.length + ctx.state.pendingAttachments.length >= MAX_ATTACHMENTS) {
-      setStatus(
-        ctx.dom.vedleggStatus,
-        t(
-          `En faktura kan ha maks ${MAX_ATTACHMENTS} vedlegg.`,
-          `An invoice can have at most ${MAX_ATTACHMENTS} attachments.`,
-        ),
-      );
-      break;
-    }
-    const currentEhfBytes =
-      ctx.state.draftAttachments
-        .filter((a) => a.ehf_compatible)
-        .reduce((sum, a) => sum + a.size_bytes, 0) +
-      ctx.state.pendingAttachments.reduce((sum, f) => sum + f.size, 0);
-    if (currentEhfBytes + file.size > MAX_EHF_TOTAL_BYTES) {
-      setStatus(
-        ctx.dom.vedleggStatus,
-        t(
-          'Samlet størrelse på vedlegg til EHF-faktura kan være maks 15 MB.',
-          'Total size of attachments for an EHF invoice cannot exceed 15 MB.',
-        ),
-      );
-      break;
-    }
-    if (ctx.state.editing !== null) {
-      setStatus(
-        ctx.dom.vedleggStatus,
-        t(`Laster opp ${file.name} …`, `Uploading ${file.name} …`),
-        'ok',
-      );
-      try {
-        const uploaded = await uploadInvoiceExtraAttachment(ctx.state.company.id, ctx.state.editing.id, file);
-        ctx.state.draftAttachments.push({
-          id: uploaded.id,
-          filename: uploaded.filename,
-          content_type: uploaded.content_type,
-          size_bytes: uploaded.size_bytes,
-          description: uploaded.description ?? null,
-          ehf_compatible: uploaded.ehf_compatible ?? true,
-          included_in_ehf: uploaded.included_in_ehf ?? false,
-          created_at: uploaded.created_at,
-        });
-        setStatus(ctx.dom.vedleggStatus, '');
-        renderDraftAttachments(ctx);
-        void ctx.actions.refresh().catch(() => undefined);
-      } catch (error: unknown) {
+  ctx.dom.vedleggInput.disabled = true;
+  try {
+    for (const file of picked) {
+      if ((ctx.state.editing?.id ?? null) !== targetDocId) break;
+      if (file.size === 0) {
         setStatus(
           ctx.dom.vedleggStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Kunne ikke laste opp vedlegget.', 'Could not upload the attachment.'),
+          t(`Filen «${file.name}» er tom.`, `File "${file.name}" is empty.`),
+        );
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setStatus(
+          ctx.dom.vedleggStatus,
+          t(`Filen «${file.name}» er over 10 MB.`, `File "${file.name}" exceeds 10 MB.`),
+        );
+        continue;
+      }
+      if (ctx.state.draftAttachments.length + ctx.state.pendingAttachments.length >= MAX_ATTACHMENTS) {
+        setStatus(
+          ctx.dom.vedleggStatus,
+          t(
+            `En faktura kan ha maks ${MAX_ATTACHMENTS} vedlegg.`,
+            `An invoice can have at most ${MAX_ATTACHMENTS} attachments.`,
+          ),
         );
         break;
       }
-    } else {
-      ctx.state.pendingAttachments.push(file);
-      renderDraftAttachments(ctx);
+      const currentEhfBytes =
+        ctx.state.draftAttachments
+          .filter((a) => a.ehf_compatible)
+          .reduce((sum, a) => sum + a.size_bytes, 0) +
+        ctx.state.pendingAttachments.reduce((sum, f) => sum + f.size, 0);
+      if (currentEhfBytes + file.size > MAX_EHF_TOTAL_BYTES) {
+        setStatus(
+          ctx.dom.vedleggStatus,
+          t(
+            'Samlet størrelse på vedlegg til EHF-faktura kan være maks 15 MB.',
+            'Total size of attachments for an EHF invoice cannot exceed 15 MB.',
+          ),
+        );
+        break;
+      }
+      if (targetDocId !== null) {
+        setStatus(
+          ctx.dom.vedleggStatus,
+          t(`Laster opp ${file.name} …`, `Uploading ${file.name} …`),
+          'ok',
+        );
+        try {
+          const uploaded = await uploadInvoiceExtraAttachment(ctx.state.company.id, targetDocId, file);
+          if (ctx.state.editing?.id !== targetDocId) {
+            void ctx.actions.refresh().catch(() => undefined);
+            break;
+          }
+          ctx.state.draftAttachments.push({
+            id: uploaded.id,
+            filename: uploaded.filename,
+            content_type: uploaded.content_type,
+            size_bytes: uploaded.size_bytes,
+            description: uploaded.description ?? null,
+            ehf_compatible: uploaded.ehf_compatible ?? true,
+            included_in_ehf: uploaded.included_in_ehf ?? false,
+            created_at: uploaded.created_at,
+          });
+          setStatus(ctx.dom.vedleggStatus, '');
+          renderDraftAttachments(ctx);
+          void ctx.actions.refresh().catch(() => undefined);
+        } catch (error: unknown) {
+          if (ctx.state.editing?.id !== targetDocId) break;
+          setStatus(
+            ctx.dom.vedleggStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Kunne ikke laste opp vedlegget.', 'Could not upload the attachment.'),
+          );
+          break;
+        }
+      } else {
+        ctx.state.pendingAttachments.push(file);
+        renderDraftAttachments(ctx);
+      }
     }
+  } finally {
+    ctx.dom.vedleggInput.disabled = false;
   }
 }
 
@@ -272,9 +299,16 @@ export function renderInvoiceAttachmentsCard(ctx: FakturaContext, item: Faktura)
         );
   const items = item.attachments ?? [];
   const list = el<HTMLUListElement>('#invoice-vedlegg-list');
-  renderReadOnlyAttachmentList(ctx, list, item, items, (att) => {
-    void removeCardAttachment(ctx, item, att);
-  });
+  renderReadOnlyAttachmentList(
+    ctx,
+    list,
+    item,
+    items,
+    (att) => {
+      void removeCardAttachment(ctx, item, att);
+    },
+    ctx.dom.invoiceVedleggStatus,
+  );
   show(list, items.length > 0);
   show(el('#invoice-vedlegg-empty'), items.length === 0);
   el('#invoice-vedlegg-upload-label').textContent =
@@ -308,24 +342,35 @@ export function openAttachments(ctx: FakturaContext, item: Faktura): void {
   ctx.actions.focusActivePanel(item.id, ctx.dom.vedleggCard, wasCompact);
 }
 
-export async function removeCardAttachment(ctx: FakturaContext, 
+export async function removeCardAttachment(
+  ctx: FakturaContext,
   item: Faktura,
   att: InvoiceAttachmentSummary,
 ): Promise<void> {
+  if (!ctx.state.mayWrite) return;
   setStatus(ctx.dom.invoiceVedleggStatus, '');
   try {
     await deleteInvoiceExtraAttachment(ctx.state.company.id, item.id, att.id);
-    const updated = await getFaktura(ctx.state.company.id, item.id);
-    ctx.state.viewingAttachments = updated;
-    renderInvoiceAttachmentsCard(ctx, updated);
-    if (ctx.state.editing?.id === updated.id) {
-      ctx.state.editing = updated;
-      ctx.state.draftAttachments = [...(updated.attachments ?? [])];
-      renderDraftAttachments(ctx);
+    const okMsg = t('Vedlegget er fjernet.', 'Attachment removed.');
+    const refreshed = await refreshSafely(async () => {
+      const updated = await getFaktura(ctx.state.company.id, item.id);
+      if (ctx.state.viewingAttachments?.id === updated.id) {
+        ctx.state.viewingAttachments = updated;
+        renderInvoiceAttachmentsCard(ctx, updated);
+      }
+      if (ctx.state.editing?.id === updated.id) {
+        ctx.state.editing = updated;
+        ctx.state.draftAttachments = [...(updated.attachments ?? [])];
+        renderDraftAttachments(ctx);
+      }
+      await ctx.actions.refresh();
+    });
+    if (ctx.state.viewingAttachments?.id === item.id) {
+      setStatus(ctx.dom.invoiceVedleggStatus, refreshed ? okMsg : refreshFailedNotice(okMsg), 'ok');
     }
-    await ctx.actions.refresh();
-    setStatus(ctx.dom.invoiceVedleggStatus, t('Vedlegget er fjernet.', 'Attachment removed.'), 'ok');
   } catch (error: unknown) {
+    if (ctx.state.viewingAttachments?.id !== item.id) return;
+    renderInvoiceAttachmentsCard(ctx, ctx.state.viewingAttachments);
     setStatus(
       ctx.dom.invoiceVedleggStatus,
       error instanceof ApiError
@@ -337,47 +382,85 @@ export async function removeCardAttachment(ctx: FakturaContext,
 
 export async function handleCardAttachmentUpload(ctx: FakturaContext, files: FileList | null): Promise<void> {
   const target = ctx.state.viewingAttachments;
-  if (target === null || files === null || files.length === 0) return;
+  if (!ctx.state.mayWrite || target === null || files === null || files.length === 0) return;
   setStatus(ctx.dom.invoiceVedleggStatus, '');
   const picked = Array.from(files);
   ctx.dom.invoiceVedleggInput.value = '';
-  for (const file of picked) {
-    setStatus(
-      ctx.dom.invoiceVedleggStatus,
-      t(`Laster opp ${file.name} …`, `Uploading ${file.name} …`),
-      'ok',
-    );
-    try {
-      await uploadInvoiceExtraAttachment(ctx.state.company.id, target.id, file);
-    } catch (error: unknown) {
-      setStatus(
-        ctx.dom.invoiceVedleggStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke laste opp vedlegget.', 'Could not upload the attachment.'),
-      );
-      return;
-    }
-  }
+  ctx.dom.invoiceVedleggInput.disabled = true;
+  let uploadedAny = false;
   try {
-    const updated = await getFaktura(ctx.state.company.id, target.id);
-    ctx.state.viewingAttachments = updated;
-    renderInvoiceAttachmentsCard(ctx, updated);
-    if (ctx.state.editing?.id === updated.id) {
-      ctx.state.editing = updated;
-      ctx.state.draftAttachments = [...(updated.attachments ?? [])];
-      renderDraftAttachments(ctx);
+    for (const file of picked) {
+      if (ctx.state.viewingAttachments?.id !== target.id) break;
+      if (file.size === 0) {
+        if (ctx.state.viewingAttachments?.id === target.id) {
+          setStatus(
+            ctx.dom.invoiceVedleggStatus,
+            t(`Filen «${file.name}» er tom.`, `File "${file.name}" is empty.`),
+          );
+        }
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        if (ctx.state.viewingAttachments?.id === target.id) {
+          setStatus(
+            ctx.dom.invoiceVedleggStatus,
+            t(`Filen «${file.name}» er over 10 MB.`, `File "${file.name}" exceeds 10 MB.`),
+          );
+        }
+        continue;
+      }
+      if (ctx.state.viewingAttachments?.id === target.id) {
+        setStatus(
+          ctx.dom.invoiceVedleggStatus,
+          t(`Laster opp ${file.name} …`, `Uploading ${file.name} …`),
+          'ok',
+        );
+      }
+      try {
+        await uploadInvoiceExtraAttachment(ctx.state.company.id, target.id, file);
+        uploadedAny = true;
+      } catch (error: unknown) {
+        if (ctx.state.viewingAttachments?.id === target.id) {
+          setStatus(
+            ctx.dom.invoiceVedleggStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Kunne ikke laste opp vedlegget.', 'Could not upload the attachment.'),
+          );
+        }
+        if (uploadedAny) break;
+        return;
+      }
     }
-    await ctx.actions.refresh();
-    setStatus(ctx.dom.invoiceVedleggStatus, t('Vedlegget er lastet opp.', 'Attachment uploaded.'), 'ok');
-  } catch {
-    setStatus(
-      ctx.dom.invoiceVedleggStatus,
-      t(
-        'Vedlegget ble lastet opp, men listen ble ikke oppdatert. Last inn siden på nytt.',
-        'The attachment was uploaded, but the list could not be refreshed. Reload the page.',
-      ),
-    );
+    if (!uploadedAny) return;
+    try {
+      const updated = await getFaktura(ctx.state.company.id, target.id);
+      if (ctx.state.viewingAttachments?.id === updated.id) {
+        ctx.state.viewingAttachments = updated;
+        renderInvoiceAttachmentsCard(ctx, updated);
+      }
+      if (ctx.state.editing?.id === updated.id) {
+        ctx.state.editing = updated;
+        ctx.state.draftAttachments = [...(updated.attachments ?? [])];
+        renderDraftAttachments(ctx);
+      }
+      await ctx.actions.refresh();
+      if (ctx.state.viewingAttachments?.id === target.id) {
+        setStatus(ctx.dom.invoiceVedleggStatus, t('Vedlegget er lastet opp.', 'Attachment uploaded.'), 'ok');
+      }
+    } catch {
+      if (ctx.state.viewingAttachments?.id === target.id) {
+        setStatus(
+          ctx.dom.invoiceVedleggStatus,
+          t(
+            'Vedlegget ble lastet opp, men listen ble ikke oppdatert. Last inn siden på nytt.',
+            'The attachment was uploaded, but the list could not be refreshed. Reload the page.',
+          ),
+        );
+      }
+    }
+  } finally {
+    ctx.dom.invoiceVedleggInput.disabled = false;
   }
 }
 

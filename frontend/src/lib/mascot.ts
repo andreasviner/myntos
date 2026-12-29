@@ -757,11 +757,7 @@ export function createLoaderElement(options: LoaderElementOptions = {}): HTMLEle
   const hasVisibleText = Boolean(options.label || options.hint);
 
   const wrap = document.createElement('div');
-  wrap.className = [
-    'myntos-loader-wrap',
-    `myntos-loader-${variant}`,
-    options.className ?? '',
-  ]
+  wrap.className = ['myntos-loader-wrap', `myntos-loader-${variant}`, options.className ?? '']
     .filter(Boolean)
     .join(' ');
   wrap.setAttribute('role', 'status');
@@ -777,8 +773,9 @@ export function createLoaderElement(options: LoaderElementOptions = {}): HTMLEle
   );
   wrap.appendChild(svg);
 
+  let copy: HTMLDivElement | null = null;
   if (hasVisibleText) {
-    const copy = document.createElement('div');
+    copy = document.createElement('div');
     copy.className = 'myntos-loader-copy';
     if (options.label) {
       const title = document.createElement('p');
@@ -802,7 +799,7 @@ export function createLoaderElement(options: LoaderElementOptions = {}): HTMLEle
     const fill = document.createElement('div');
     fill.className = 'myntos-loader-bar-fill';
     bar.appendChild(fill);
-    wrap.appendChild(bar);
+    (variant === 'inline' && copy !== null ? copy : wrap).appendChild(bar);
   }
 
   return wrap;

@@ -5,59 +5,25 @@
  * Re-exported by `./i18n` so callers and static i18n checks share one entry point.
  */
 
-export type TranslationDict = Readonly<Record<string, string>>;
+import {
+  PORTAL_SHARED_EN_EXACT,
+  convertNorwegianKrToEn,
+  formatEnDateParts,
+  lookupExact,
+  type PatternRule,
+  type TranslationBundle,
+  type TranslationDict,
+} from '../../../portal-shared/i18n_en';
 
-export interface PatternRule {
-  readonly pattern: RegExp;
-  readonly replace: string | ((substring: string, ...args: string[]) => string);
-}
-
-export interface TranslationBundle {
-  readonly exact: TranslationDict;
-  readonly patterns?: readonly PatternRule[];
-}
-
-const MONTHS_EN = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
+export { lookupExact, type PatternRule, type TranslationBundle, type TranslationDict };
 
 function convertNorwegianDateToEn(dd: string, mm: string, yyyy: string): string {
-  const monthIdx = Number(mm) - 1;
-  const mon = MONTHS_EN[monthIdx];
-  if (!mon) return `${dd}.${mm}.${yyyy}`;
-  return `${dd} ${mon} ${yyyy}`;
-}
-
-function convertNorwegianKrToEn(raw: string): string {
-  const trimmed = raw.trim();
-  const m = /^(-?)([\d\s\u00a0]+),(\d{2})\s*kr$/.exec(trimmed);
-  if (!m) return raw;
-  const [, sign = '', intRaw = '0', dec = '00'] = m;
-  const digits = intRaw.replace(/[\s\u00a0]+/g, '');
-  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${sign}NOK ${grouped}.${dec}`;
-}
-
-export function lookupExact(
-  dict: Readonly<Record<string, string>>,
-  key: string,
-): string | undefined {
-  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+  return formatEnDateParts(dd, mm, yyyy, true) ?? `${dd}.${mm}.${yyyy}`;
 }
 
 /** Exact Norwegian -> English dictionary covering all 10 pages, layout, feedback widget, format & API. */
 export const EN_EXACT: TranslationDict = {
+  ...PORTAL_SHARED_EN_EXACT,
   // --- Page titles ---
   'Oversikt | Myntos Ansattportal': 'Overview | Myntos Employee Portal',
   'Min lønn | Myntos Ansattportal': 'My pay | Myntos Employee Portal',
@@ -71,111 +37,57 @@ export const EN_EXACT: TranslationDict = {
   'Fant ikke siden | Myntos Ansattportal': 'Page not found | Myntos Employee Portal',
 
   // --- Layout chrome, navigation, footer ---
-  'Hopp til innhold': 'Skip to content',
-  Ansatt: 'Employee',
-  Hovedmeny: 'Main navigation',
   Oversikt: 'Overview',
   'Min lønn': 'My pay',
   Vakter: 'Shifts',
   'Ferie & fravær': 'Vacation & absence',
   'Utlegg & reise': 'Expenses & travel',
-  'KI-assistent': 'AI assistant',
-  Timelister: 'Timesheets',
   'Timelister ↗': 'Timesheets ↗',
   Regnskap: 'Accounting',
-  'Regnskap ↗': 'Accounting ↗',
-  'Velg selskap': 'Select company',
-  'Min konto og tilgang': 'My account and access',
-  'Bytt tema': 'Switch theme',
-  'Logg ut': 'Sign out',
-  'Du byttet selskap i en annen fane.': 'You switched company in another tab.',
-  'Last siden på nytt': 'Reload page',
   'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026–2027 Lindeman Technologies AS (org.nr. 938 193 045)':
     'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026–2027 Lindeman Technologies AS (org. no. 938 193 045)',
-  'Gi tilbakemelding': 'Send feedback',
-  'Konto & tilgang': 'Account & access',
-  Personvern: 'Privacy',
-
-  // --- FeedbackWidget ---
-  Tilbakemelding: 'Feedback',
-  'Hva kan vi gjøre bedre?': 'How can we improve?',
-  'Lukk tilbakemelding': 'Close feedback',
-  Lukk: 'Close',
-  'Hva gjelder det?': 'What is this about?',
-  Feil: 'Bug',
-  'Noe virker ikke': 'Something is broken',
-  Forbedring: 'Improvement',
-  'Kunne vært bedre': 'Could be better',
-  Ønske: 'Feature request',
-  'Noe du savner': 'Something missing',
-  'Hva skjedde, eller hva ønsker du deg?': 'What happened, or what would you like?',
-  'Fortell kort hva du opplevde, savner eller ville hatt annerledes …':
-    'Briefly describe what happened, what is missing, or what you would change …',
-  'Ikke skriv fødselsnummer, lønnstall eller personopplysninger. Minst 10 tegn.':
-    'Do not include national ID numbers, salary figures, or personal data. At least 10 characters.',
-  'E-post for svar (valgfritt)': 'Email for reply (optional)',
-  'navn@eksempel.no': 'name@example.com',
-  'La stå tomt for å sende helt anonymt.': 'Leave blank to submit completely anonymously.',
-  'Side (valgfritt)': 'Page (optional)',
-  'Fylles ut automatisk fra siden du er på.': 'Filled in automatically from the page you are on.',
-  'Send tilbakemelding': 'Send feedback',
-  'Åpne tilbakemeldingssiden ↗': 'Open the feedback page ↗',
-  'Takk! Tilbakemeldingen er sendt.': 'Thank you! Your feedback has been sent.',
-  'Ta vare på lenken under hvis du vil se svaret vårt eller trekke tilbakemeldingen tilbake. Vi vet ikke hvem du er, så vi kan ikke finne den igjen for deg.':
-    'Save the link below if you want to see our reply or withdraw your feedback. We do not know who you are, so we cannot look it up for you.',
-  'Vi har lagret e-postadressen din slik at vi kan svare deg direkte. Med lenken under kan du også følge status eller slette tilbakemeldingen når som helst.':
-    'We have saved your email address so we can reply to you directly. With the link below you can also follow the status or delete your feedback at any time.',
-  'Kopier lenken': 'Copy link',
-  'Send en til': 'Send another',
-  'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.':
-    'Please write a bit more, at least 10 characters, so we understand what this is about.',
-  'Sender …': 'Sending …',
-  'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.':
-    'Could not send feedback. Please try again.',
-  'Lenken er kopiert.': 'Link copied.',
 
   // --- Shared label maps (format.ts) ---
-  Eier: 'Owner',
-  Administrator: 'Administrator',
-  Medlem: 'Member',
-  Leser: 'Viewer',
-  'Ansatt (kun timelister & ansattportal)': 'Employee (timesheets & employee portal only)',
+  'Ikke tilgang til ansattportalen i dette selskapet':
+    'No access to the employee portal in this company',
+  'Rollen din i dette selskapet gir ikke tilgang til egne ansattdata. Bytt selskap i topplinjen, eller åpne Myntos for å jobbe med rollen din der.':
+    'Your role in this company does not include access to employee self-service data. Switch company in the top bar, or open Myntos to work with your role there.',
   Ferie: 'Vacation',
   Egenmelding: 'Self-certified sick leave',
   Sykmelding: 'Doctor-certified sick leave',
-  Avspasering: 'Time off in lieu',
   'Omsorgsdager (sykt barn)': 'Care days (sick child)',
   'Ulønnet permisjon': 'Unpaid leave',
   Foreldrepermisjon: 'Parental leave',
   Velferdspermisjon: 'Compassionate leave',
-  Utkast: 'Draft',
   'Søkt (venter på svar)': 'Requested (pending approval)',
-  Godkjent: 'Approved',
   Avslått: 'Rejected',
   'Utkast (venter på behandling)': 'Draft (pending review)',
   Bokført: 'Booked',
   Utbetalt: 'Paid',
+  Reversert: 'Reversed',
   Publisert: 'Published',
   'Bytte ønsket': 'Swap requested',
+  Avlyst: 'Cancelled',
   Fullført: 'Completed',
   Kansellert: 'Cancelled',
   'Venter på leder': 'Awaiting manager',
 
   // --- Shared states & common labels ---
-  'Laster …': 'Loading …',
   Laster: 'Loading',
   'Ikke koblet til ansattprofil ennå': 'Not linked to an employee profile yet',
-  Periode: 'Period',
-  Dato: 'Date',
+  'Brukerkontoen din er ikke koblet til et selskap ennå. Be arbeidsgiver om en invitasjon.':
+    'Your account is not linked to a company yet. Ask your employer for an invitation.',
+  'Listen kunne ikke oppdateres automatisk. Last siden på nytt.':
+    'The list could not refresh automatically. Reload the page.',
+  'Mangler skattekort (50 % trekk)': 'No tax card (50% withholding)',
+  Tildelt: 'Claimed',
+  'Trukket tilbake': 'Cancelled',
+  Slettet: 'Deleted',
+  'Oppretter …': 'Creating …',
   Status: 'Status',
-  Handling: 'Action',
   Type: 'Type',
-  Navn: 'Name',
-  Rolle: 'Role',
-  Ingen: 'None',
 
   // --- index.astro (Overview) ---
-  'Ingen selskaper knyttet til kontoen din ennå': 'No companies linked to your account yet',
   'Be arbeidsgiveren din sende deg en invitasjon til Myntos Ansattportal.':
     'Ask your employer to send you an invitation to the Myntos Employee Portal.',
   'Hei!': 'Hi!',
@@ -183,7 +95,6 @@ export const EN_EXACT: TranslationDict = {
   'Kontoen din er ikke koblet til en ansattprofil i lønn ennå. Du kan fortsatt føre timer i Timelister og levere utlegg; be lønnsansvarlig koble kontoen din hvis du skal se lønnsslipper, vakter og feriesaldo her.':
     'Your account is not linked to a payroll employee profile yet. You can still log hours in Timesheets and submit expenses; ask your payroll administrator to link your account to view payslips, shifts, and vacation balance here.',
   'Timer denne uken': 'Hours this week',
-  Fleksitidssaldo: 'Flexitime balance',
   'Gjenstående feriedager': 'Remaining vacation days',
   'Ledige vakter / utlegg': 'Open shifts / expenses',
   'Kommende vakter': 'Upcoming shifts',
@@ -236,7 +147,6 @@ export const EN_EXACT: TranslationDict = {
   'Mine publiserte vakter (neste 4 uker)': 'My published shifts (next 4 weeks)',
   Tidspunkt: 'Time',
   'Rolle / avdeling': 'Role / department',
-  Timer: 'Hours',
   'Ledige vakter du kan ta': 'Open shifts you can claim',
   'Mine vaktbytte-forespørsler': 'My shift swap requests',
   'Ingen publiserte vakter i denne perioden.': 'No published shifts in this period.',
@@ -252,7 +162,6 @@ export const EN_EXACT: TranslationDict = {
   Årsak: 'Reason',
   'F.eks. Tannlegetime eller bytter gjerne med fredag':
     'E.g. Dentist appointment or happy to swap with Friday',
-  'Lagrer …': 'Saving …',
   'Kunne ikke laste vaktplanen.': 'Could not load the shift schedule.',
 
   // --- ferie.astro (Vacation & absence) ---
@@ -263,8 +172,6 @@ export const EN_EXACT: TranslationDict = {
   'Planlagt / søkt': 'Planned / requested',
   Gjenstående: 'Remaining',
   'Søk ferie eller meld fravær': 'Request vacation or report absence',
-  'Fra dato': 'From date',
-  'Til dato': 'To date',
   'Kommentar (valgfri)': 'Comment (optional)',
   'F.eks. Sommerferie': 'E.g. Summer vacation',
   'Send inn søknad': 'Submit request',
@@ -272,12 +179,10 @@ export const EN_EXACT: TranslationDict = {
   Virkedager: 'Workdays',
   Kommentar: 'Comment',
   'Ingen fravær registrert i år.': 'No absences recorded this year.',
-  'Trekk tilbake': 'Withdraw',
   'Søknaden ble trukket tilbake.': 'The request was withdrawn.',
   'Kunne ikke trekke tilbake.': 'Could not withdraw request.',
   'Søknaden er sendt til leder for godkjenning.': 'Request submitted to your manager for approval.',
   'Kunne ikke sende inn søknaden.': 'Could not submit request.',
-  'Sender inn …': 'Submitting …',
   'Kunne ikke laste ferie og fravær.': 'Could not load vacation and absence.',
 
   // --- utlegg.astro (Expenses & travel) ---
@@ -296,7 +201,6 @@ export const EN_EXACT: TranslationDict = {
   '450,00': '450.00',
   'Kilometer (km)': 'Kilometres (km)',
   Diettype: 'Per diem type',
-  Beskrivelse: 'Description',
   'F.eks. Togbillett / parkering': 'E.g. Train ticket / parking',
   'Send inn som utkast': 'Submit as draft',
   'Mine utlegg og reiseregninger': 'My expenses and travel claims',
@@ -308,28 +212,31 @@ export const EN_EXACT: TranslationDict = {
   'Slett utkast': 'Delete draft',
   'Legg ved kvittering': 'Attach receipt',
   'Utkastet ble slettet.': 'The draft was deleted.',
-  'Kunne ikke slette.': 'Could not delete.',
   'Kvittering vedlagt!': 'Receipt attached!',
   'Kunne ikke laste opp vedlegg.': 'Could not upload attachment.',
   'Leser kvittering med KI …': 'Scanning receipt with AI …',
   'Kunne ikke lese kvitteringen.': 'Could not scan the receipt.',
   'Oppgi gyldig beløp.': 'Enter a valid amount.',
   'Oppgi antall kilometer.': 'Enter number of kilometres.',
+  'Velg en diettype.': 'Choose a per diem type.',
   'Utlegg/reiseregning sendt inn som utkast til godkjenning.':
     'Expense/travel claim submitted as draft for approval.',
+  'Utlegg/reiseregning sendt inn som utkast. Kvitteringen kan legges ved i listen under så snart utlegget er bokført.':
+    'Expense/travel claim submitted as draft. You can attach the receipt in the list below once the claim is booked.',
   'Utlegg/reiseregning lagret som utkast med kvittering vedlagt.':
     'Expense/travel claim saved as draft with receipt attached.',
   'Kunne ikke lagre utlegget.': 'Could not save the expense.',
-  'Bekreft sletting': 'Confirm delete',
-  'Sletter …': 'Deleting …',
   'Laster opp …': 'Uploading …',
   'Legger ved kvittering …': 'Attaching receipt …',
   'Kunne ikke legge ved kvitteringen.': 'Could not attach receipt.',
   'Fant ingen tekst på bildet, men kvitteringen legges ved når du sender inn.':
     'No text detected, but the receipt will still be attached on submit.',
+  'Fant ingen tekst på bildet. Du kan legge ved kvitteringen når utlegget er bokført.':
+    'No text detected on the image. You can attach the receipt once the claim is booked.',
   'Kvittering lest og klar som vedlegg:': 'Receipt scanned and queued to attach:',
+  'Kvittering lest med KI (kan legges ved når utlegget er bokført):':
+    'Receipt scanned with AI (can be attached once the claim is booked):',
   'Oppgi en tittel for utlegget.': 'Enter a title for the expense.',
-  'Velg en dato.': 'Choose a date.',
   'Oppgi en kort beskrivelse.': 'Enter a brief description.',
   'Kunne ikke laste utlegg og satser.': 'Could not load expenses and rates.',
   'Laster ned …': 'Downloading …',
@@ -350,176 +257,58 @@ export const EN_EXACT: TranslationDict = {
   'Privat ansatt-KI (null regnskapsinnsyn):': 'Private employee AI (zero accounting access):',
   'Assistenten deler selskapets KI-kvote og modeller, men ser':
     "The assistant shares the company's AI quota and models, but sees",
-  kun: 'only',
   'dine egne timer, egne vakter, egen feriesaldo, egne utlegg og dine egne publiserte lønnsslipper. Den har ingen tilgang til regnskapet, bank, fakturaer eller kollegers lønn og timer.':
     "your own hours, shifts, vacation balance, expenses, and published payslips. It has no access to accounting, bank accounts, invoices, or colleagues' salaries and hours.",
-  'KI er slått av for selskapet': 'AI is turned off for this company',
   'En administrator eller eier må aktivere KI i selskapsinnstillingene.':
     'An administrator or owner must enable AI in the company settings.',
-  'Mine samtaler': 'My conversations',
-  '+ Ny': '+ New',
-  'Selskapets ukekvote': 'Company weekly quota',
-  'Ny samtale': 'New conversation',
-  'Velg KI-nivå': 'Choose AI level',
-  Lite: 'Lite',
-  Gratis: 'Free',
-  Tenkende: 'Thinking',
   'KI-assistent er ikke aktivert på denne installasjonen':
     'AI assistant is not enabled on this installation',
   'Denne selvhostede installasjonen kjører Myntos uten KI-tillegg. Alle andre sider i ansattportalen fungerer som vanlig.':
     'This self-hosted installation runs Myntos without the AI plugin. All other pages in the employee portal work as normal.',
-  'Kunne ikke slette samtalen.': 'Could not delete the conversation.',
-  'Kunne ikke åpne samtalen.': 'Could not open the conversation.',
-  'Kunne ikke laste KI-assistenten.': 'Could not load the AI assistant.',
+  'KI-assistenten krever skrivetilgang': 'AI assistant requires write access',
+  'Rollen din i dette selskapet har kun lesetilgang. En administrator eller eier må gi deg tilgang før du kan bruke KI-assistenten.':
+    'Your role in this company is read-only. An administrator or owner must grant you access before you can use the AI assistant.',
+  'Samtalen ble slettet, men listen kunne ikke oppdateres. Last siden på nytt.':
+    'The conversation was deleted, but the list could not refresh. Reload the page.',
   'Spør om dine egne vakter, feriedager, lønnsslipper, utlegg eller timer.':
     'Ask about your own shifts, vacation days, payslips, expenses, or hours.',
   'Hvor mange feriedager har jeg igjen i år?': 'How many vacation days do I have left this year?',
   'Når er mine neste vakter?': 'When are my next shifts?',
   'Oppsummer min siste lønnsslipp': 'Summarize my latest payslip',
-  'Oppsummer timene mine denne uken': 'Summarize my hours this week',
   'Skriv en melding …': 'Write a message …',
   Send: 'Send',
-  'Ingen lagrede samtaler ennå.': 'No saved conversations yet.',
-  'Slett samtale': 'Delete conversation',
-  Registrert: 'Recorded',
   'Åpne i Timelister ↗': 'Open in Timesheets ↗',
-  'Bekreft og registrer timer': 'Confirm and log hours',
-  'Registrerer …': 'Logging …',
-  'Kunne ikke registrere timene.': 'Could not log hours.',
-  'Noe gikk galt under svaret.': 'Something went wrong while generating the reply.',
 
   // --- konto.astro (Account & access) ---
-  'E-post': 'Email',
-  'Aktivt selskap': 'Active company',
-  'Passord, passnøkler og tofaktor-innstillinger administreres på':
-    'Password, passkeys, and two-factor authentication settings are managed at',
-  Språk: 'Language',
-  'Velg hvilket språk Myntos skal bruke i grensesnittet, e-poster, feilmeldinger og KI-chat. Valget lagres på kontoen din og følger deg på tvers av enheter og portaler.':
-    'Choose which language Myntos uses for the interface, emails, error messages, and AI chat. Your choice is saved to your account and follows you across devices and portals.',
-  'Språk i Myntos': 'Language in Myntos',
-  'Språkinnstillingen er lagret.': 'Language preference saved.',
-  'Mine KI-agent- og MCP-nøkler': 'My AI agent and MCP keys',
   'Nøkler du oppretter her er strengt avgrenset til dine egne ansattdata og timelister, aldri selskapets regnskap eller kollegers opplysninger.':
     "Keys you create here are strictly scoped to your own employee data and timesheets, never company accounting or colleagues' information.",
-  'Navn (f.eks. Min Claude MCP)': 'Name (e.g. My Claude MCP)',
   'Kun lese (mine vakter, ferie, lønn)': 'Read only (my shifts, vacation, pay)',
   'Lese og registrere egne timer/utlegg': 'Read and log own hours/expenses',
-  'Opprett nøkkel': 'Create key',
-  'Lagre tilkoblingsnøkkelen nå (vises bare en gang):':
-    'Save the connection key now (shown only once):',
-  'Du har ingen aktive agentnøkler for dette selskapet.':
-    'You have no active agent keys for this company.',
-  Tilganger: 'Permissions',
-  Opprettet: 'Created',
-  'Agentnøkkelen ble trukket tilbake.': 'The agent key was revoked.',
-  'Kunne ikke opprette nøkkel.': 'Could not create key.',
-  'Kunne ikke trekke tilbake nøkkelen.': 'Could not revoke the key.',
-  'Kunne ikke hente agentnøkler.': 'Could not load agent keys.',
   'Kunne ikke laste kontoinformasjon.': 'Could not load account information.',
-  'Viktig om personvern for eksterne KI-modeller':
-    'Important privacy notice for external AI models',
-  'De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre opplysningene til offentlig kunnskap.':
-    'Most AI companies save and train on data you share with them, which can make that information public knowledge.',
-  'Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.':
-    'Our own built-in AI models never save or train on your data, but we cannot promise the same for external models you invite yourself. Use at your own risk.',
-  'Greit, avbryt': 'Okay, cancel',
-  Fortsett: 'Continue',
-  'Fortsett og ikke vis igjen': "Continue and don't show again",
 
   // --- logg-inn.astro (Sign in) ---
   'Logg inn på Ansattportal': 'Sign in to Employee Portal',
   'Bruk din vanlige Myntos-konto for å se dine egne lønnsslipper, vakter, ferie og utlegg.':
     'Use your regular Myntos account to view your payslips, shifts, vacation, and expenses.',
-  'E-postadresse': 'Email address',
-  Passord: 'Password',
-  'Glemt passordet?': 'Forgot password?',
-  'Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.':
-    'Enter the one-time code from your authenticator app, or one of your recovery codes.',
-  'Engangskode eller gjenopprettingskode': 'One-time code or recovery code',
-  'Tilbake til innlogging': 'Back to sign in',
   'Fjern vedlegg': 'Remove attachment',
-  'Logg inn': 'Sign in',
-  Engangskode: 'One-time code',
-  'Bekreft kode': 'Verify code',
-  'Innlogging feilet.': 'Sign in failed.',
-  'Innloggingen feilet. Prøv en gang til.': 'Sign-in failed. Please try again.',
-  'Ugyldig kode.': 'Invalid code.',
-  'Bekrefter …': 'Verifying …',
-  'Logger inn …': 'Signing in …',
-  'Logger ut …': 'Signing out …',
-  'Du er allerede logget inn som': 'You are already signed in as',
   'Fortsett til Ansattportal': 'Continue to Employee Portal',
-  'Fyll ut både e-postadresse og passord.': 'Enter both email address and password.',
-  'Skriv inn engangskoden.': 'Enter the one-time code.',
-  'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.':
-    'Could not load external sign-in methods. Password sign-in still works.',
-  'Innloggingen ble avbrutt.': 'Sign-in was cancelled.',
-  'Innloggingen kunne ikke starte. Prøv igjen senere.':
-    'Sign-in could not be started. Please try again later.',
-  'Innloggingen tok for lang tid. Prøv en gang til.': 'Sign-in took too long. Please try again.',
-  'Innloggingen ble startet i en annen nettleser. Prøv igjen herfra.':
-    'Sign-in was started in another browser. Please try again from here.',
-  'Vi fikk ikke bekreftet kontoen din hos leverandøren. Prøv en gang til.':
-    'We could not verify your account with the provider. Please try again.',
-  'Leverandøren har ikke bekreftet e-postadressen din. Logg inn med e-post og passord i stedet.':
-    'The provider has not verified your email address. Sign in with email and password instead.',
-  'Kontoen er deaktivert.': 'This account is disabled.',
-  'Ingen Myntos-konto er koblet til denne BankID-en ennå. Logg inn på vanlig måte eller åpne invitasjonslenken på nytt.':
-    'No Myntos account is linked to this BankID yet. Sign in normally or reopen the invitation link.',
-  'Kontoen logger inn med BankID, og bare med BankID.':
-    'This account signs in with BankID, and only with BankID.',
-  'Kontoen logger inn med BankID. Velg BankID i stedet.':
-    'This account signs in with BankID. Choose BankID instead.',
-  'Innloggingen hos leverandøren ble avbrutt eller feilet. Prøv igjen.':
-    'Sign-in with the provider was cancelled or failed. Please try again.',
 
   // --- invitasjon.astro (Invitation) ---
-  'Sjekker invitasjonen …': 'Checking invitation …',
-  'Denne lenken virker ikke lenger': 'This link is no longer valid',
-  'Gå til innlogging': 'Go to sign in',
   'Invitasjon til Myntos Ansattportal': 'Invitation to Myntos Employee Portal',
-  Velkommen: 'Welcome',
-  Selskap: 'Company',
-  'Sendt til': 'Sent to',
-  'Gyldig til': 'Valid until',
   'Ansattportalen gir deg tilgang til dine egne lønnsslipper, vakter, ferie, utlegg og timelister, helt adskilt fra selskapets regnskap og kollegers opplysninger.':
     "The Employee Portal gives you access to your own payslips, shifts, vacation, expenses, and timesheets, completely separate from company accounting and colleagues' information.",
-  'Godta invitasjonen': 'Accept invitation',
-  'Opprett konto og godta': 'Create account and accept',
-  'Fullt navn': 'Full name',
-  'Velg passord': 'Choose a password',
-  'Opprett konto og bli med': 'Create account and join',
-  'Jeg har allerede en Myntos-konto. Logg inn': 'I already have a Myntos account. Sign in',
   'Invitasjonslenken mangler kode.': 'The invitation link is missing a token.',
   'Invitasjonen er ugyldig eller utløpt.': 'The invitation is invalid or has expired.',
   'Kunne ikke godta.': 'Could not accept invitation.',
-  'Kunne ikke opprette konto.': 'Could not create account.',
 
   // --- 404.astro ---
-  'Fant ikke siden': 'Page not found',
-  '404: Fant ikke siden': '404: Page not found',
   'Adressen finnes ikke på ansatt.myntos.no.': 'This address does not exist on ansatt.myntos.no.',
   'Tilbake til oversikten': 'Back to overview',
 
   // --- api.ts fallback messages ---
-  'Noe gikk galt hos oss. Prøv igjen om litt.':
-    'Something went wrong on our end. Please try again shortly.',
-  'Vi stoppet visningen: svaret fra serveren gjaldt et annet selskap.':
-    'We stopped displaying this data: the server response belonged to a different company.',
-  'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.':
-    'We blocked a request for a different company than the one you are viewing. Please reload the page.',
-  'Fikk ikke kontakt med serveren.': 'Could not reach the server.',
   'Uventet filtype fra serveren.': 'Unexpected file type from server.',
-  'KI svarte ikke akkurat nå.': 'AI did not respond right now.',
 
   // --- Shared layout, accessibility, dialogs & auth actions ---
-  'Bytt til mørkt tema': 'Switch to dark theme',
-  'Kopier nøkkel': 'Copy key',
-  'Skjul nøkkel': 'Hide key',
-  'Tilkoblingsnøkkelen er kopiert til utklippstavlen.': 'Connection key copied to clipboard.',
-  'Kunne ikke kopiere automatisk. Merk nøkkelen og kopier den manuelt.':
-    'Could not copy automatically. Select the key and copy it manually.',
-  'Åpne meny': 'Open menu',
   'Laster oversikten': 'Loading overview',
   'Laster lønnsdata': 'Loading payroll data',
   'Laster vaktplan': 'Loading shift schedule',
@@ -527,15 +316,11 @@ export const EN_EXACT: TranslationDict = {
   'Laster ferie og fravær': 'Loading vacation and absence',
   Nøkkeltall: 'Key figures',
   Snarveier: 'Shortcuts',
-  'Logg ut og bytt konto': 'Sign out and switch account',
-  'Navn på nøkkel': 'Key name',
   'Be om vaktbytte': 'Request shift swap',
   'Begrunnelse (valgfri)': 'Reason (optional)',
-  Avbryt: 'Cancel',
   'Send forespørsel': 'Send request',
   'Velg både fra-dato og til-dato.': 'Choose both a start date and an end date.',
   'Til-dato kan ikke være før fra-dato.': 'End date cannot be before start date.',
-  'Oppgi et navn på nøkkelen.': 'Enter a name for the key.',
 };
 
 /** Pattern rules for dynamic strings, template literals, and live-toggled formatted values. */
@@ -589,7 +374,9 @@ export const EN_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Tabell(?:\s+(.*))?$/,
     replace: (_m, code) =>
-      code && code.trim() ? `Table ${code.trim().replace(/(\d+),(\d+)\s*%/g, '$1.$2%')}` : 'Table',
+      code && code.trim()
+        ? `Table ${code.trim().replace(/(\d+),(\d+)\s*%/g, '$1.$2%').replace(/\s+%/g, '%')}`
+        : 'Table',
   },
   {
     pattern: /^Prosentkort\s*(.+)$/,
@@ -632,7 +419,11 @@ export const EN_PATTERNS: readonly PatternRule[] = [
   },
   // utlegg.astro dynamic strings
   {
-    pattern: /^(\d+)\s+linje\(r\)(?:\s*·\s*(\d+)\s+vedlegg)?$/,
+    pattern: /^Lest kvittering:\s+(.+)$/,
+    replace: 'Scanned receipt: $1',
+  },
+  {
+    pattern: /^(\d+)\s+linje(?:r|\(r\))?(?:\s*·\s*(\d+)\s+vedlegg)?$/,
     replace: (_m, lines, att) => {
       const lineText = lines === '1' ? '1 line' : `${lines} lines`;
       if (!att) return lineText;

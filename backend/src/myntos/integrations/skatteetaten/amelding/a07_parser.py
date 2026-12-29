@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
-import json
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
-from myntos.core.xml_safe import DeclarationRefusedError, local_name, parse_xml_bytes
+from myntos.core.xml_safe import (
+    DeclarationRefusedError,
+    XmlDepthExceededError,
+    local_name,
+    parse_xml_bytes,
+)
 from myntos.domain.ledger.posting import ZERO
+from myntos.integrations._http_safety import scrub_fnr_text
+from myntos.integrations.skatteetaten._common import (
+    clean_scalar_text,
+    clean_text,
+    parse_json_decimal,
+    strip_control_chars,
+)
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 from .types import (
@@ -29,6 +40,27 @@ from .types import (
     _dec,
 )
 
+_ORE = Decimal("0.01")
+
+
+def _quantize_money(value: Decimal) -> Decimal:
+    """Round a monetary ``Decimal`` to øre, rejecting overflow/non-finite figures."""
+    if not value.is_finite() or value.adjusted() > 18:
+        raise SkatteetatenAmeldingError("Uventet svarformat for avstemmingsrapport (A07).")
+    try:
+        return value.quantize(_ORE)
+    except InvalidOperation as err:
+        raise SkatteetatenAmeldingError("Uventet svarformat for avstemmingsrapport (A07).") from err
+
+
+def _compute_aga_part(grunnlag: Decimal, sats: Decimal) -> Decimal:
+    """Compute ``grunnlag * sats / 100`` rounded to øre without Decimal precision overflow."""
+    try:
+        product = grunnlag * sats / Decimal("100")
+    except InvalidOperation as err:
+        raise SkatteetatenAmeldingError("Uventet svarformat for avstemmingsrapport (A07).") from err
+    return _quantize_money(product)
+
 
 def _parse_a07_aga_block(aga: dict[str, Any]) -> tuple[Decimal, Decimal]:
     """Extract ``(aga_basis, computed_aga)`` from an A07 ``Arbeidsgiveravgift`` object."""
@@ -44,14 +76,13 @@ def _parse_a07_aga_block(aga: dict[str, Any]) -> tuple[Decimal, Decimal]:
             grunnlag = _dec(row.get("avgiftsgrunnlagBeloep"))
             sats = _dec(row.get("prosentsatsForAvgiftsberegning"))
             basis += grunnlag
-            computed_aga += (grunnlag * sats / Decimal("100")).quantize(Decimal("0.01"))
+            computed_aga += _compute_aga_part(grunnlag, sats)
 
-    utenl = aga.get("utenlandskeMedSaerskiltProsentsats")
-    if isinstance(utenl, dict):
-        grunnlag = _dec(utenl.get("avgiftsgrunnlagBeloep"))
-        sats = _dec(utenl.get("prosentsatsForAvgiftsberegning"))
+    for row in _as_dict_list(aga.get("utenlandskeMedSaerskiltProsentsats")):
+        grunnlag = _dec(row.get("avgiftsgrunnlagBeloep"))
+        sats = _dec(row.get("prosentsatsForAvgiftsberegning"))
         basis += grunnlag
-        computed_aga += (grunnlag * sats / Decimal("100")).quantize(Decimal("0.01"))
+        computed_aga += _compute_aga_part(grunnlag, sats)
 
     fradrag_sone = aga.get("fradragIGrunnlagetForSone")
     if isinstance(fradrag_sone, list):
@@ -61,22 +92,56 @@ def _parse_a07_aga_block(aga: dict[str, Any]) -> tuple[Decimal, Decimal]:
             fradrag = abs(_dec(row.get("avgiftsfradragBeloep")))
             sats = _dec(row.get("prosentsatsForAvgiftsberegning"))
             basis -= fradrag
-            computed_aga -= (fradrag * sats / Decimal("100")).quantize(Decimal("0.01"))
+            computed_aga -= _compute_aga_part(fradrag, sats)
 
-    fradrag_utenl = aga.get("fradragIGrunnlagetForUtenlandsk")
-    if isinstance(fradrag_utenl, dict):
-        fradrag = abs(_dec(fradrag_utenl.get("avgiftsfradragBeloep")))
-        sats = _dec(fradrag_utenl.get("prosentsatsForAvgiftsberegning"))
+    for row in _as_dict_list(aga.get("fradragIGrunnlagetForUtenlandsk")):
+        fradrag = abs(_dec(row.get("avgiftsfradragBeloep")))
+        sats = _dec(row.get("prosentsatsForAvgiftsberegning"))
         basis -= fradrag
-        computed_aga -= (fradrag * sats / Decimal("100")).quantize(Decimal("0.01"))
+        computed_aga -= _compute_aga_part(fradrag, sats)
 
     if basis == ZERO and aga.get("samletGrunnlagUnderOpplysningsplikt") is not None:
         basis = _dec(aga.get("samletGrunnlagUnderOpplysningsplikt"))
 
-    return basis.quantize(Decimal("0.01")), computed_aga.quantize(Decimal("0.01"))
+    return _quantize_money(basis), _quantize_money(computed_aga)
 
 
-def _parse_a07_report(body: dict[str, Any], *, reference: str | None) -> A07Report:
+def _verify_a07_orgnr(mottatt: dict[str, Any], *, expected_orgnr: str | None) -> str | None:
+    """Extract ``opplysningspliktig.norskIdentifikator`` and verify against ``expected_orgnr``."""
+    opplysningspliktig_obj = mottatt.get("opplysningspliktig")
+    raw_ident = (
+        opplysningspliktig_obj.get("norskIdentifikator")
+        if isinstance(opplysningspliktig_obj, dict)
+        else None
+    )
+    parsed_orgnr = _clean_orgnr(raw_ident)
+    if expected_orgnr is not None:
+        expected_clean = _clean_orgnr(expected_orgnr)
+        has_raw = raw_ident is not None and bool(str(raw_ident).strip())
+        if (has_raw and parsed_orgnr is None) or (
+            parsed_orgnr is not None
+            and expected_clean is not None
+            and parsed_orgnr != expected_clean
+        ):
+            raise SkatteetatenAmeldingError(
+                "Avstemmingsrapporten (A07) fra Skatteetaten tilhører et annet "
+                "organisasjonsnummer.",
+                status_code=502,
+            )
+    return parsed_orgnr
+
+
+def _safe_meta_str(value: Any, *, max_len: int = 64) -> str | None:
+    """Normalize and PII-scrub metadata values written into zero-PII ``safe_raw``."""
+    cleaned = clean_scalar_text(value, max_len=max_len + 32)
+    if cleaned is None:
+        return None
+    return scrub_fnr_text(cleaned, limit=max_len).strip() or None
+
+
+def _parse_a07_report(
+    body: dict[str, Any], *, reference: str | None, expected_orgnr: str | None = None
+) -> A07Report:
     """Parse Skatteetaten's ``A07AOrdningenAvstemmingsinformasjon`` payload into totals.
 
     Preserves strict ``Decimal`` arithmetic and strips all identifying fields
@@ -88,6 +153,7 @@ def _parse_a07_report(body: dict[str, Any], *, reference: str | None) -> A07Repo
             "Uventet svarformat for avstemmingsrapport (A07): mangler «mottatt»-feltet.",
             status_code=200,
         )
+    _verify_a07_orgnr(mottatt, expected_orgnr=expected_orgnr)
 
     oppgave = mottatt.get("oppgave")
     oppgave_dict: dict[str, Any] = oppgave if isinstance(oppgave, dict) else {}
@@ -153,10 +219,10 @@ def _parse_a07_report(body: dict[str, Any], *, reference: str | None) -> A07Repo
     months = _parse_a07_months(mottatt)
 
     safe_raw: dict[str, Any] = {
-        "avstemmingsreferanse": reference,
-        "avstemmingstidspunkt": str(mottatt.get("avstemmingstidspunkt") or "").strip() or None,
-        "fom_kalendermaaned": str(mottatt.get("fomKalendermaaned") or "").strip() or None,
-        "tom_kalendermaaned": str(mottatt.get("tomKalendermaaned") or "").strip() or None,
+        "avstemmingsreferanse": _safe_meta_str(reference, max_len=128),
+        "avstemmingstidspunkt": _safe_meta_str(mottatt.get("avstemmingstidspunkt"), max_len=64),
+        "fom_kalendermaaned": _safe_meta_str(mottatt.get("fomKalendermaaned"), max_len=32),
+        "tom_kalendermaaned": _safe_meta_str(mottatt.get("tomKalendermaaned"), max_len=32),
         "maaneder": [
             {
                 "periode": m.period,
@@ -169,11 +235,11 @@ def _parse_a07_report(body: dict[str, Any], *, reference: str | None) -> A07Repo
         ],
     }
     return A07Report(
-        reference=reference,
-        sum_gross=sum_gross.quantize(Decimal("0.01")),
-        sum_forskuddstrekk=sum_tax.quantize(Decimal("0.01")),
-        sum_aga=sum_aga.quantize(Decimal("0.01")),
-        sum_aga_basis=sum_aga_basis.quantize(Decimal("0.01")),
+        reference=clean_text(reference, max_len=128) if isinstance(reference, str) else reference,
+        sum_gross=_quantize_money(sum_gross),
+        sum_forskuddstrekk=_quantize_money(sum_tax),
+        sum_aga=_quantize_money(sum_aga),
+        sum_aga_basis=_quantize_money(sum_aga_basis),
         months=tuple(months),
         raw=safe_raw,
     )
@@ -213,7 +279,7 @@ def _parse_bool(value: Any, *, default: bool = False) -> bool:
 def _parse_year_month(value: Any) -> tuple[int, int] | None:
     if value is None:
         return None
-    m = _YEAR_MONTH_RE.match(str(value).strip())
+    m = _YEAR_MONTH_RE.fullmatch(str(value).strip())
     if not m:
         return None
     yr = int(m.group(1))
@@ -252,12 +318,12 @@ def _parse_a07_aga_block_detailed(aga: dict[str, Any]) -> tuple[Decimal, Decimal
                 computed_aga += _dec(row.get("beregnetAvgift"))
             else:
                 sats = _dec(row.get("prosentsats"))
-                computed_aga += (grunnlag * sats / Decimal("100")).quantize(Decimal("0.01"))
+                computed_aga += _compute_aga_part(grunnlag, sats)
         for ref_row in _as_dict_list(aga.get("refusjonArbeidsgiveravgift")):
             basis -= abs(_dec(ref_row.get("avgiftsgrunnlag")))
             computed_aga -= abs(_dec(ref_row.get("refundertAvgift")))
 
-    return basis.quantize(Decimal("0.01")), computed_aga.quantize(Decimal("0.01")), first_zone
+    return _quantize_money(basis), _quantize_money(computed_aga), first_zone
 
 
 def _extract_innsendinger(opplysningspliktig_obj: Any) -> list[dict[str, Any]]:
@@ -281,21 +347,26 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
     if not raw_subs:
         return []
 
-    replaced_ids = {
-        str(sub["erstatterMeldingsId"]).strip()
+    rejected_statuses = {"avvist", "feilet", "rejected", "error"}
+    # Filter rejected/failed submissions BEFORE collecting ``replaced_ids`` so
+    # a rejected replacement (M2 replacing M1) cannot wipe the still-accepted M1.
+    active_subs = [
+        sub
         for sub in raw_subs
-        if sub.get("erstatterMeldingsId")
+        if str(sub.get("status") or "").strip().lower() not in rejected_statuses
+    ]
+    replaced_ids = {
+        rep_id
+        for sub in active_subs
+        if (rep_id := clean_scalar_text(sub.get("erstatterMeldingsId"), max_len=128)) is not None
     }
     by_period: dict[str, tuple[Decimal, Decimal]] = {}
     latest_msg_id_by_period: dict[str, str] = {}
-    for sub in raw_subs:
-        msg_id = str(sub.get("meldingsId") or "").strip()
+    for sub in active_subs:
+        msg_id = clean_scalar_text(sub.get("meldingsId"), max_len=128) or ""
         if msg_id and msg_id in replaced_ids:
             continue
-        sub_status = str(sub.get("status") or "").strip().lower()
-        if sub_status in {"avvist", "feilet", "rejected", "error"}:
-            continue
-        period_label = str(sub.get("kalendermaaned") or "").strip()
+        period_label = _safe_meta_str(sub.get("kalendermaaned"), max_len=32) or ""
         if not period_label:
             continue
         if msg_id:
@@ -315,8 +386,8 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
         A07MonthlyRow(
             period=period_label,
             gross=ZERO,
-            forskuddstrekk=m_tax.quantize(Decimal("0.01")),
-            aga=m_aga.quantize(Decimal("0.01")),
+            forskuddstrekk=_quantize_money(m_tax),
+            aga=_quantize_money(m_aga),
             aga_basis=ZERO,
             meldings_id=latest_msg_id_by_period.get(period_label),
         )
@@ -325,36 +396,43 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
 
 
 def _extract_recipient_name(item: dict[str, Any]) -> str | None:
-    raw_direct = item.get("navn")
-    if isinstance(raw_direct, str) and raw_direct.strip():
-        return raw_direct.strip()[:255]
+    direct = clean_text(item.get("navn"), max_len=255)
+    if direct is not None:
+        return direct
     ident = item.get("identifiserendeInformasjon")
     if isinstance(ident, dict):
-        raw_ident_name = ident.get("navn")
-        if isinstance(raw_ident_name, str) and raw_ident_name.strip():
-            return raw_ident_name.strip()[:255]
-        first = str(ident.get("fornavn") or "").strip()
-        last = str(ident.get("etternavn") or "").strip()
+        ident_name = clean_text(ident.get("navn"), max_len=255)
+        if ident_name is not None:
+            return ident_name
+        first = clean_text(ident.get("fornavn"), max_len=128) or ""
+        last = clean_text(ident.get("etternavn"), max_len=128) or ""
         combined = " ".join(part for part in (first, last) if part)
         if combined:
             return combined[:255]
-    first = str(item.get("fornavn") or "").strip()
-    last = str(item.get("etternavn") or "").strip()
+    first = clean_text(item.get("fornavn"), max_len=128) or ""
+    last = clean_text(item.get("etternavn"), max_len=128) or ""
     combined = " ".join(part for part in (first, last) if part)
     return combined[:255] if combined else None
 
 
 def _parse_employment(raw: dict[str, Any]) -> A07ImportedEmployment:
-    af_id = str(raw.get("arbeidsforholdId") or raw.get("arbeidsforholdID") or "").strip()[:64]
-    raw_type = str(raw.get("typeArbeidsforhold") or "").strip()
+    af_id = (
+        clean_scalar_text(raw.get("arbeidsforholdId") or raw.get("arbeidsforholdID"), max_len=64)
+        or ""
+    )
+    raw_type = clean_text(raw.get("typeArbeidsforhold"), max_len=64) or ""
     employment_type = raw_type if raw_type in _VALID_EMPLOYMENT_TYPES else "ordinaertArbeidsforhold"
     start_dt = _parse_date(raw.get("startdato"))
     end_dt = _parse_date(raw.get("sluttdato"))
-    end_reason = str(raw.get("aarsakTilSluttdato") or "").strip()[:64] or None
+    end_reason = clean_scalar_text(raw.get("aarsakTilSluttdato"), max_len=64)
 
-    raw_occ = str(raw.get("yrke") or "").strip()
+    raw_occ = clean_scalar_text(raw.get("yrke"), max_len=32) or ""
     occ_digits = re.sub(r"\s+", "", raw_occ)
-    occupation_code = occ_digits if len(occ_digits) == 7 and occ_digits.isdigit() else None
+    occupation_code = (
+        occ_digits
+        if len(occ_digits) == 7 and occ_digits.isascii() and occ_digits.isdigit()
+        else None
+    )
 
     raw_fte = raw.get("stillingsprosent")
     if raw_fte is not None and str(raw_fte).strip() != "":
@@ -376,8 +454,8 @@ def _parse_employment(raw: dict[str, Any]) -> A07ImportedEmployment:
     else:
         hours_per_week = Decimal("37.50")
 
-    remuneration = str(raw.get("avloenningstype") or "fastloenn").strip()[:32] or "fastloenn"
-    working_scheme = str(raw.get("arbeidstidsordning") or "ikkeSkift").strip()[:32] or "ikkeSkift"
+    remuneration = clean_text(raw.get("avloenningstype"), max_len=32) or "fastloenn"
+    working_scheme = clean_text(raw.get("arbeidstidsordning"), max_len=32) or "ikkeSkift"
 
     return A07ImportedEmployment(
         arbeidsforhold_id=af_id,
@@ -450,15 +528,15 @@ def _parse_recipient_incomes(item: dict[str, Any]) -> tuple[Decimal, Decimal, De
             otp += abs(_dec(raw_otp))
 
     return (
-        gross.quantize(Decimal("0.01")),
-        fp_basis.quantize(Decimal("0.01")),
-        raw_tax.quantize(Decimal("0.01")),
-        otp.quantize(Decimal("0.01")),
+        _quantize_money(gross),
+        _quantize_money(fp_basis),
+        _quantize_money(raw_tax),
+        _quantize_money(otp),
     )
 
 
 def parse_a07_detailed_json(
-    body: dict[str, Any], *, reference: str | None = None
+    body: dict[str, Any], *, reference: str | None = None, expected_orgnr: str | None = None
 ) -> A07DetailedReport:
     """Parse Skatteetaten's ``A07AOrdningenAvstemmingsinformasjon`` JSON with recipients.
 
@@ -482,12 +560,7 @@ def parse_a07_detailed_json(
             status_code=200,
         )
 
-    opplysningspliktig_obj = mottatt.get("opplysningspliktig")
-    opplysningspliktig_orgnr = (
-        _clean_orgnr(opplysningspliktig_obj.get("norskIdentifikator"))
-        if isinstance(opplysningspliktig_obj, dict)
-        else None
-    )
+    opplysningspliktig_orgnr = _verify_a07_orgnr(mottatt, expected_orgnr=expected_orgnr)
 
     oppgave = mottatt.get("oppgave")
     oppgave_dict: dict[str, Any] = oppgave if isinstance(oppgave, dict) else {}
@@ -523,8 +596,10 @@ def parse_a07_detailed_json(
     rec_totals: dict[str, list[Decimal]] = {}  # [gross, fp_basis, tax, otp]
 
     for raw_rec in raw_recipients:
-        raw_fnr = str(raw_rec.get("norskIdentifikator") or "").replace(" ", "").replace("-", "")
-        raw_fnr = raw_fnr.strip()
+        raw_ident_val = raw_rec.get("norskIdentifikator")
+        if isinstance(raw_ident_val, bool) or not isinstance(raw_ident_val, (str, int)):
+            continue
+        raw_fnr = "".join(strip_control_chars(str(raw_ident_val)).replace("-", "").split())[:64]
         if not raw_fnr:
             continue
         if raw_fnr not in rec_totals:
@@ -563,10 +638,10 @@ def parse_a07_detailed_json(
             fnr=fnr,
             full_name=rec_names[fnr],
             employments=tuple(rec_employments[fnr]),
-            gross_total=rec_totals[fnr][0].quantize(Decimal("0.01")),
-            feriepenger_basis=rec_totals[fnr][1].quantize(Decimal("0.01")),
-            forskuddstrekk=abs(rec_totals[fnr][2]).quantize(Decimal("0.01")),
-            otp_amount=rec_totals[fnr][3].quantize(Decimal("0.01")),
+            gross_total=_quantize_money(rec_totals[fnr][0]),
+            feriepenger_basis=_quantize_money(rec_totals[fnr][1]),
+            forskuddstrekk=_quantize_money(abs(rec_totals[fnr][2])),
+            otp_amount=_quantize_money(rec_totals[fnr][3]),
         )
         for fnr in rec_order
     )
@@ -690,10 +765,10 @@ def parse_a07_detailed_json(
 
     # STRICTLY zero-PII: never store employee fnr, employee names, or orgnrs in safe_raw.
     safe_raw: dict[str, Any] = {
-        "avstemmingsreferanse": reference,
-        "avstemmingstidspunkt": str(mottatt.get("avstemmingstidspunkt") or "").strip() or None,
-        "fom_kalendermaaned": str(mottatt.get("fomKalendermaaned") or "").strip() or None,
-        "tom_kalendermaaned": str(mottatt.get("tomKalendermaaned") or "").strip() or None,
+        "avstemmingsreferanse": _safe_meta_str(reference, max_len=128),
+        "avstemmingstidspunkt": _safe_meta_str(mottatt.get("avstemmingstidspunkt"), max_len=64),
+        "fom_kalendermaaned": _safe_meta_str(mottatt.get("fomKalendermaaned"), max_len=32),
+        "tom_kalendermaaned": _safe_meta_str(mottatt.get("tomKalendermaaned"), max_len=32),
         "antall_inntektsmottakere": len(recipients),
         "maaneder": [
             {
@@ -708,17 +783,17 @@ def parse_a07_detailed_json(
     }
 
     return A07DetailedReport(
-        reference=reference,
+        reference=clean_text(reference, max_len=128) if isinstance(reference, str) else reference,
         opplysningspliktig_orgnr=opplysningspliktig_orgnr,
         virksomhet_orgnr=virksomhet_orgnr,
         aga_zone=aga_zone,
         year=year,
         month_from=month_from,
         month_to=month_to,
-        sum_gross=sum_gross.quantize(Decimal("0.01")),
-        sum_forskuddstrekk=sum_tax.quantize(Decimal("0.01")),
-        sum_aga=sum_aga.quantize(Decimal("0.01")),
-        sum_aga_basis=sum_aga_basis.quantize(Decimal("0.01")),
+        sum_gross=_quantize_money(sum_gross),
+        sum_forskuddstrekk=_quantize_money(sum_tax),
+        sum_aga=_quantize_money(sum_aga),
+        sum_aga_basis=_quantize_money(sum_aga_basis),
         recipients=recipients,
         months=tuple(months),
         safe_raw=safe_raw,
@@ -769,7 +844,9 @@ def parse_a07_xml(raw_bytes: bytes, *, reference: str | None = None) -> A07Detai
             cleaned = cleaned[3:]
         if not cleaned.startswith((b"\xff\xfe", b"\xfe\xff")):
             cleaned = cleaned.lstrip(b" \t\r\n")
-        root = parse_xml_bytes(cleaned)
+        root = parse_xml_bytes(cleaned, max_depth=_MAX_XML_DEPTH)
+    except XmlDepthExceededError as err:
+        raise SkatteetatenAmeldingError("XML-strukturen i A07-filen er for dypt nøstet.") from err
     except DeclarationRefusedError as err:
         raise SkatteetatenAmeldingError(
             "XML-filen inneholder DTD eller eksterne entiteter som ikke er tillatt av "
@@ -787,6 +864,33 @@ def parse_a07_xml(raw_bytes: bytes, *, reference: str | None = None) -> A07Detai
     return parse_a07_detailed_json(body, reference=reference)
 
 
+def _is_utf16_xml(raw_bytes: bytes) -> bool:
+    """Return True if ``raw_bytes`` has a UTF-16 BOM followed by optional whitespace and ``<``."""
+    if raw_bytes.startswith((b"\xff\xfe<\x00", b"\xfe\xff\x00<")):
+        return True
+    if raw_bytes.startswith(b"\xff\xfe"):
+        pos = 2
+        while pos + 2 <= len(raw_bytes) and raw_bytes[pos : pos + 2] in (
+            b" \x00",
+            b"\t\x00",
+            b"\r\x00",
+            b"\n\x00",
+        ):
+            pos += 2
+        return raw_bytes[pos : pos + 2] == b"<\x00"
+    if raw_bytes.startswith(b"\xfe\xff"):
+        pos = 2
+        while pos + 2 <= len(raw_bytes) and raw_bytes[pos : pos + 2] in (
+            b"\x00 ",
+            b"\x00\t",
+            b"\x00\r",
+            b"\x00\n",
+        ):
+            pos += 2
+        return raw_bytes[pos : pos + 2] == b"\x00<"
+    return False
+
+
 def parse_a07_file(raw_bytes: bytes, *, reference: str | None = None) -> A07DetailedReport:
     """Auto-detect and parse an uploaded A07 file (JSON or XML, max 25 MB)."""
     if not raw_bytes or not raw_bytes.strip():
@@ -794,11 +898,13 @@ def parse_a07_file(raw_bytes: bytes, *, reference: str | None = None) -> A07Deta
     if len(raw_bytes) > MAX_A07_FILE_BYTES:
         raise SkatteetatenAmeldingError("A07-filen er for stor (maks 25 MB).")
 
-    trimmed = raw_bytes.lstrip(b"\xef\xbb\xbf").lstrip()
+    if _is_utf16_xml(raw_bytes):
+        return parse_a07_xml(raw_bytes, reference=reference)
+
+    trimmed = raw_bytes.removeprefix(b"\xef\xbb\xbf").lstrip()
     if trimmed.startswith(b"{"):
         try:
-            text = trimmed.decode("utf-8")
-            body: Any = json.loads(text, parse_float=Decimal)
+            body: Any = parse_json_decimal(trimmed)
         except (UnicodeDecodeError, ValueError, RecursionError) as err:
             raise SkatteetatenAmeldingError("Ugyldig JSON-format i A07-filen.") from err
         if not isinstance(body, dict):

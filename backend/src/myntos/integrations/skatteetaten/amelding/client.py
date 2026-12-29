@@ -10,6 +10,13 @@ import httpx
 from myntos.core.config import Settings
 from myntos.domain.ledger.posting import ZERO
 from myntos.integrations._http_safety import safe_orgnr_segment, safe_path_segment
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    clean_scalar_text,
+    safe_error_code,
+    send_bounded_request,
+    validate_header_value,
+)
 
 from .a03_parser import parse_a03_feedback
 from .a07_parser import _parse_a07_report, parse_a07_detailed_json
@@ -30,6 +37,10 @@ from .types import (
     tilbakemelding_base_url,
 )
 
+# Cap A-melding API payloads to prevent memory exhaustion on oversized responses.
+_MAX_AMELDING_RESPONSE_BYTES = 5 * 1024 * 1024
+_MAX_A07_REPORT_BYTES = 25 * 1024 * 1024
+
 
 async def submit_amelding(
     token: str,
@@ -43,17 +54,36 @@ async def submit_amelding(
     """POST ``/v1/innsending/{periode}/{opplysningspliktig}`` with OpenAPI 3.0.3 JSON."""
     safe_periode = safe_path_segment(periode, label="periode", error_cls=SkatteetatenAmeldingError)
     safe_orgnr = safe_orgnr_segment(opplysningspliktig, error_cls=SkatteetatenAmeldingError)
+    safe_idem = validate_header_value(
+        idempotency_key, label="idempotency_key", error_cls=SkatteetatenAmeldingError
+    )
     url = f"{innrapportering_base_url(settings)}/innsending/{safe_periode}/{safe_orgnr}"
     headers = {
         "Authorization": f"Bearer {token}",
-        "idempotencyKey": idempotency_key,
+        "idempotencyKey": safe_idem,
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
     body_bytes = json.dumps(json_payload, ensure_ascii=False).encode("utf-8")
     try:
         async with _pkg_client() as client:
-            response = await client.post(url, content=body_bytes, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "POST",
+                url,
+                content=body_bytes,
+                headers=headers,
+                max_bytes=_MAX_AMELDING_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.warning(
+            "Skatteetaten A-melding POST /innsending/{periode}/{orgnr} response exceeded %d bytes",
+            err.max_bytes,
+        )
+        raise SkatteetatenAmeldingError(
+            "Svaret fra Skatteetaten ved innsending av a-melding var for stort.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.warning(
             "Skatteetaten A-melding POST /innsending/{periode}/{orgnr} transport error: %s",
@@ -63,14 +93,14 @@ async def submit_amelding(
             "Klarte ikke å nå Skatteetatens tjeneste for a-melding."
         ) from err
 
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         raise _parse_error(
             response, method="POST", endpoint_template="/innsending/{periode}/{orgnr}"
         )
 
     try:
         body: Any = _parse_json_decimal(response)
-    except ValueError as err:
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
         raise SkatteetatenAmeldingError(
             "Uventet svar fra Skatteetaten ved innsending av a-melding.",
             status_code=response.status_code,
@@ -81,17 +111,21 @@ async def submit_amelding(
             "Uventet svarformat fra Skatteetaten ved innsending av a-melding.",
             status_code=response.status_code,
         )
-    forsendelses_id = str(
-        body.get("forsendelseId") or body.get("forsendelsesId") or body.get("id") or ""
-    ).strip()
+    forsendelses_id = (
+        clean_scalar_text(
+            body.get("forsendelseId") or body.get("forsendelsesId") or body.get("id"),
+            max_len=128,
+        )
+        or ""
+    )
     if not forsendelses_id:
         raise SkatteetatenAmeldingError(
             "Skatteetaten returnerte ingen forsendelseId etter innsending av a-melding.",
             status_code=response.status_code,
         )
-    dialog_id = str(body["dialogId"]).strip() if body.get("dialogId") else None
-    meldings_id = str(body["meldingsId"]).strip() if body.get("meldingsId") else None
-    raw_status = str(body.get("status") or "sendt").strip().lower()
+    dialog_id = clean_scalar_text(body.get("dialogId"), max_len=128)
+    meldings_id = clean_scalar_text(body.get("meldingsId"), max_len=128)
+    raw_status = (clean_scalar_text(body.get("status"), max_len=64) or "sendt").lower()
     mapped = "godkjent" if raw_status in {"godkjent", "accepted"} else "sendt"
     return AmeldingSubmitReceipt(
         forsendelses_id=forsendelses_id,
@@ -119,7 +153,22 @@ async def fetch_a03_feedback(
     }
     try:
         async with _pkg_client() as client:
-            response = await client.get(url, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                headers=headers,
+                max_bytes=_MAX_AMELDING_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.warning(
+            "Skatteetaten A-melding GET /forsendelser/{id} response exceeded %d bytes",
+            err.max_bytes,
+        )
+        raise SkatteetatenAmeldingError(
+            "Tilbakemeldingen (A03) fra Skatteetaten var for stor.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.warning(
             "Skatteetaten A-melding GET /forsendelser/{id} transport error: %s",
@@ -129,12 +178,12 @@ async def fetch_a03_feedback(
             "Klarte ikke å hente tilbakemelding (A03) fra Skatteetaten."
         ) from err
 
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         raise _parse_error(response, method="GET", endpoint_template="/forsendelser/{id}")
 
     try:
         body: Any = _parse_json_decimal(response)
-    except ValueError as err:
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
         raise SkatteetatenAmeldingError(
             "Uventet svar fra Skatteetaten ved henting av A03-tilbakemelding.",
             status_code=response.status_code,
@@ -175,7 +224,7 @@ def _parse_a07_order_response(response: httpx.Response) -> tuple[str, str]:
     """Parse ``BestillingRespons`` (``{"id": "<uuid>", "status": "..."}``)."""
     try:
         body: Any = _parse_json_decimal(response)
-    except ValueError as err:
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
         raise SkatteetatenAmeldingError(
             "Uventet svar fra Skatteetaten ved bestilling av avstemmingsrapport (A07).",
             status_code=response.status_code,
@@ -185,8 +234,8 @@ def _parse_a07_order_response(response: httpx.Response) -> tuple[str, str]:
             "Uventet svarformat ved bestilling av avstemmingsrapport (A07).",
             status_code=response.status_code,
         )
-    order_id = str(body.get("id") or "").strip()
-    order_status = str(body.get("status") or "").strip().upper()
+    order_id = clean_scalar_text(body.get("id"), max_len=128) or ""
+    order_status = (clean_scalar_text(body.get("status"), max_len=64) or "").upper()
     if not order_id or not order_status:
         raise SkatteetatenAmeldingError(
             "Skatteetaten returnerte mangelfull bestillingsstatus for avstemmingsrapport (A07).",
@@ -211,13 +260,14 @@ async def _order_and_fetch_a07(
     Returns ``(order_id, None)`` when Skatteetaten reports ``INGEN_DATA`` or
     answers HTTP 204, or ``(order_id, body_dict)`` once ``status == "KLAR"``.
     """
+    safe_orgnr = safe_orgnr_segment(opplysningspliktig, error_cls=SkatteetatenAmeldingError)
     root = avstemming_base_url(settings)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
     }
     order_payload = {
-        "opplysningspliktig": opplysningspliktig,
+        "opplysningspliktig": safe_orgnr,
         "oensketInntektsaar": year,
         "oensketPeriodeFra": month_from,
         "oensketPeriodeTil": month_to,
@@ -225,10 +275,13 @@ async def _order_and_fetch_a07(
     }
     try:
         async with _pkg_client() as client:
-            order_resp = await client.post(
+            order_resp = await send_bounded_request(
+                client,
+                "POST",
                 f"{root}/bestillinger",
                 json=order_payload,
                 headers=headers,
+                max_bytes=_MAX_AMELDING_RESPONSE_BYTES,
             )
             if order_resp.status_code == 429:
                 err = _parse_error(order_resp, method="POST", endpoint_template="/bestillinger")
@@ -239,7 +292,7 @@ async def _order_and_fetch_a07(
                     code=err.code or "RATE_LIMITED",
                     correlation_id=err.correlation_id,
                 )
-            if order_resp.status_code >= 400:
+            if not (200 <= order_resp.status_code < 300):
                 raise _parse_error(order_resp, method="POST", endpoint_template="/bestillinger")
 
             order_id, order_status = _parse_a07_order_response(order_resp)
@@ -251,11 +304,14 @@ async def _order_and_fetch_a07(
                 if order_status != "OPPRETTES":
                     break
                 await _pkg_sleep(delay)
-                poll_resp = await client.get(
+                poll_resp = await send_bounded_request(
+                    client,
+                    "GET",
                     f"{root}/bestillinger/{safe_order_id}",
                     headers=headers,
+                    max_bytes=_MAX_AMELDING_RESPONSE_BYTES,
                 )
-                if poll_resp.status_code >= 400:
+                if not (200 <= poll_resp.status_code < 300):
                     raise _parse_error(
                         poll_resp, method="GET", endpoint_template="/bestillinger/{id}"
                     )
@@ -284,21 +340,36 @@ async def _order_and_fetch_a07(
                     code="A07_FEILET",
                 )
             if order_status != "KLAR":
+                safe_status = safe_error_code(order_status)
                 logger.warning(
                     "Skatteetaten A07 %s order returned unexpected status=%s",
                     log_kind,
-                    order_status,
+                    safe_status or "-",
                 )
                 raise SkatteetatenAmeldingError(
-                    f"Uventet bestillingsstatus for avstemmingsrapport (A07): {order_status}.",
+                    f"Uventet bestillingsstatus for avstemmingsrapport (A07): "
+                    f"{safe_status or 'ukjent'}.",
                     status_code=502,
-                    code=order_status,
+                    code=safe_status,
                 )
 
-            report_resp = await client.get(
+            report_resp = await send_bounded_request(
+                client,
+                "GET",
                 f"{root}/rapporter/{safe_order_id}",
                 headers=headers,
+                max_bytes=_MAX_A07_REPORT_BYTES,
             )
+    except ResponseTooLargeError as err:
+        logger.warning(
+            "Skatteetaten A07 %s response exceeded %d bytes",
+            log_kind,
+            err.max_bytes,
+        )
+        raise SkatteetatenAmeldingError(
+            "Avstemmingsrapporten (A07) fra Skatteetaten var for stor.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.warning(
             "Skatteetaten A07 %s transport error: %s",
@@ -311,12 +382,12 @@ async def _order_and_fetch_a07(
 
     if report_resp.status_code == 204:
         return order_id, None
-    if report_resp.status_code >= 400:
+    if not (200 <= report_resp.status_code < 300):
         raise _parse_error(report_resp, method="GET", endpoint_template="/rapporter/{id}")
 
     try:
         body: Any = _parse_json_decimal(report_resp)
-    except (ValueError, RecursionError) as err:
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
         raise SkatteetatenAmeldingError(
             "Uventet svar fra Skatteetaten ved henting av avstemmingsrapport (A07).",
             status_code=report_resp.status_code,
@@ -349,9 +420,10 @@ async def fetch_a07_reconciliation(
        so reconciliation accurately compares ``0.00`` reported against ``LONN``.
     4. Fetch ``GET /rapporter/{id}`` and parse ``A07AOrdningenAvstemmingsinformasjon``.
     """
+    safe_orgnr = safe_orgnr_segment(opplysningspliktig, error_cls=SkatteetatenAmeldingError)
     order_id, body = await _order_and_fetch_a07(
         token,
-        opplysningspliktig=opplysningspliktig,
+        opplysningspliktig=safe_orgnr,
         year=year,
         month_from=month_from,
         month_to=month_to,
@@ -361,7 +433,7 @@ async def fetch_a07_reconciliation(
     )
     if body is None:
         return _empty_a07_report(reference=order_id, status="INGEN_DATA")
-    return _parse_a07_report(body, reference=order_id)
+    return _parse_a07_report(body, reference=order_id, expected_orgnr=safe_orgnr)
 
 
 def _empty_a07_detailed_report(
@@ -411,9 +483,10 @@ async def fetch_a07_detailed(
     so Skatteetaten includes employee identifiers, employments (``arbeidsforhold``),
     incomes, and withholding tax. Employee ``fnr`` and names are NEVER logged.
     """
+    safe_orgnr = safe_orgnr_segment(opplysningspliktig, error_cls=SkatteetatenAmeldingError)
     order_id, body = await _order_and_fetch_a07(
         token,
-        opplysningspliktig=opplysningspliktig,
+        opplysningspliktig=safe_orgnr,
         year=year,
         month_from=month_from,
         month_to=month_to,
@@ -424,14 +497,14 @@ async def fetch_a07_detailed(
     if body is None:
         return _empty_a07_detailed_report(
             reference=order_id,
-            opplysningspliktig=opplysningspliktig,
+            opplysningspliktig=safe_orgnr,
             year=year,
             month_from=month_from,
             month_to=month_to,
             status="INGEN_DATA",
         )
 
-    parsed = parse_a07_detailed_json(body, reference=order_id)
+    parsed = parse_a07_detailed_json(body, reference=order_id, expected_orgnr=safe_orgnr)
     if parsed.year is None or parsed.month_from is None or parsed.month_to is None:
         return A07DetailedReport(
             reference=parsed.reference,

@@ -51,7 +51,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           {/* Selskapet, ikke kontoen. Det er ett regnskap man blir invitert
               inn i, og kontoen til den som inviterer får man aldri se. */}
           <dt>Selskap</dt>
-          <dd id="felt-selskap"></dd>
+          <dd id="felt-selskap" data-no-translate></dd>
           <dt>Rollen din</dt>
           <dd id="felt-rolle"></dd>
           {/* Bare når den som inviterte skrev et navn. Da er dette en
@@ -63,9 +63,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               inn: lista er et to-kolonners rutenett med dt og dd som direkte
               barn, og en wrapper ville blitt ett felt i stedet for to. */}
           <dt id="felt-navn-merkelapp" hidden>Til</dt>
-          <dd id="felt-navn" hidden></dd>
+          <dd id="felt-navn" data-no-translate hidden></dd>
           <dt>Sendt til</dt>
-          <dd id="felt-epost"></dd>
+          <dd id="felt-epost" data-no-translate></dd>
           <dt>Gjelder til</dt>
           <dd id="felt-frist"></dd>
         </dl>
@@ -243,7 +243,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate } from '../lib/format';
+  import { isEnglish, t } from '../lib/i18n';
   import { ROLE_DESCRIPTIONS } from '../lib/klienter';
+  import { safePortalLinkUrl } from '../lib/links';
   import { performServerLogout } from '../lib/logout';
   import {
     clearClientSessionState,
@@ -266,18 +268,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const INVITE_STORAGE_KEY = 'myntos.pending-invite';
 
   function readInviteToken(): string | null {
-    const hashToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('token');
-    const queryToken = new URLSearchParams(window.location.search).get('token');
-    const raw = (hashToken ?? queryToken ?? '').trim();
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashToken = hashParams.get('token');
+    const queryToken = searchParams.get('token');
+    const trimmedHash = (hashToken ?? '').trim();
+    const trimmedQuery = (queryToken ?? '').trim();
+    const raw = trimmedHash !== '' ? trimmedHash : trimmedQuery;
+    // Always scrub any `token` parameter from query string and fragment
+    // immediately (SEC-24), even if one side is empty (`?token=secret#token=`),
+    // preserving non-secret parameters such as `?lang=en`.
+    if (hashToken !== null || queryToken !== null) {
+      searchParams.delete('token');
+      const remainingSearch = searchParams.toString();
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${remainingSearch ? `?${remainingSearch}` : ''}`,
+        );
+      } catch {
+        // Restricted history contexts still proceed with the read token.
+      }
+    }
     if (raw !== '') {
       try {
         window.sessionStorage.setItem(INVITE_STORAGE_KEY, JSON.stringify({ token: raw }));
       } catch {
         // Storage disabled; keep token in memory.
-      }
-      // Scrub token from query string and fragment immediately (SEC-24).
-      if (window.location.search.includes('token=') || window.location.hash.includes('token=')) {
-        window.history.replaceState(null, '', window.location.pathname);
       }
       return raw;
     }
@@ -419,6 +437,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               'så logg ut og inn igjen med den adressen.',
           );
           switchAccount.onclick = () => {
+            if (switchAccount.disabled) return;
             switchAccount.disabled = true;
             void performServerLogout()
               .then((res) => {
@@ -451,34 +470,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 : 'Gir deg tilgang til regnskapet …',
           'ok',
         );
+        let accepted = false;
         try {
           await acceptInvitation(token);
-          try {
-            window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
-          } catch {
-            // Ignore storage errors.
-          }
-          setStatus(status, `Du har nå tilgang til ${invitation.company_name}.`, 'ok');
-          const dest =
-            invitation.role === 'ansatt' && TIMELISTER_BASE_URL
-              ? `${TIMELISTER_BASE_URL}/`
-              : invitation.role === 'faktura'
-                ? '/faktura/'
-                : invitation.role === 'tilbud'
-                  ? '/tilbud/'
-                  : '/';
-          el('#ingress').textContent =
-            invitation.role === 'ansatt'
-              ? 'Sender deg til timelister.myntos.no …'
-              : invitation.role === 'faktura'
-                ? 'Sender deg til faktura …'
-                : invitation.role === 'tilbud'
-                  ? 'Sender deg til tilbud og ordrebekreftelser …'
-                  : 'Sender deg til oversikten …';
-          window.setTimeout(() => {
-            window.location.href = dest;
-          }, 1200);
+          accepted = true;
         } catch (error: unknown) {
+          if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+            try {
+              window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+            } catch {
+              // Ignore storage errors.
+            }
+          }
           setStatus(
             status,
             error instanceof ApiError
@@ -490,6 +493,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           show(secondary, false);
           show(knapper, true);
         }
+        if (!accepted) return;
+
+        try {
+          window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+        } catch {
+          // Ignore storage errors.
+        }
+        setStatus(status, `Du har nå tilgang til ${invitation.company_name}.`, 'ok');
+
+        let timelisterUrl: URL | null = null;
+        if (invitation.role === 'ansatt' && TIMELISTER_BASE_URL) {
+          const safePortal = safePortalLinkUrl(`${TIMELISTER_BASE_URL}/`);
+          if (safePortal !== null && /^https?:\/\//i.test(safePortal)) {
+            try {
+              timelisterUrl = new URL(safePortal);
+              if (isEnglish()) timelisterUrl.searchParams.set('lang', 'en');
+            } catch {
+              timelisterUrl = null;
+            }
+          }
+        }
+        const dest =
+          timelisterUrl !== null
+            ? timelisterUrl.toString()
+            : invitation.role === 'faktura'
+              ? '/faktura/'
+              : invitation.role === 'tilbud'
+                ? '/tilbud/'
+                : '/';
+        el('#ingress').textContent =
+          invitation.role === 'ansatt'
+            ? timelisterUrl !== null
+              ? t(
+                  `Sender deg til ${timelisterUrl.host} …`,
+                  `Redirecting you to ${timelisterUrl.host} …`,
+                )
+              : t('Sender deg til oversikten …', 'Redirecting you to the overview …')
+            : invitation.role === 'faktura'
+              ? 'Sender deg til faktura …'
+              : invitation.role === 'tilbud'
+                ? 'Sender deg til tilbud og ordrebekreftelser …'
+                : 'Sender deg til oversikten …';
+        window.setTimeout(() => {
+          window.location.href = dest;
+        }, 1200);
       })
       .catch((error: unknown) => {
         if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from myntos.domain.ledger.errors import InvalidCountryCodeError
+from myntos.saft.codes import ISO_COUNTRY_CODES
 
 _COUNTRY_CODE = re.compile(r"^[A-Z]{2}$")
 
@@ -108,13 +109,16 @@ def resolve_country_code(
     """
     if isinstance(code, str):
         cleaned = code.strip().upper()
-        if _COUNTRY_CODE.match(cleaned):
+        if cleaned in ISO_COUNTRY_CODES:
             return cleaned
+        mapped = _COUNTRY_CODE_BY_NAME.get(cleaned.casefold())
+        if mapped is not None:
+            return mapped
     if isinstance(name, str):
         cleaned_name = " ".join(name.strip().split())
         if cleaned_name:
             upper_name = cleaned_name.upper()
-            if _COUNTRY_CODE.match(upper_name):
+            if upper_name in ISO_COUNTRY_CODES:
                 return upper_name
             return _COUNTRY_CODE_BY_NAME.get(cleaned_name.casefold())
     return None
@@ -123,7 +127,7 @@ def resolve_country_code(
 def validate_country_code(value: str) -> str:
     """Normalise and check a two-letter ISO 3166-1 alpha-2 country code, or raise."""
     cleaned = value.strip().upper()
-    if not _COUNTRY_CODE.match(cleaned):
+    if not _COUNTRY_CODE.match(cleaned) or cleaned not in ISO_COUNTRY_CODES:
         raise InvalidCountryCodeError(
             "ugyldig landkode. Oppgi en tobokstavs ISO-landkode "
             "(for eksempel NO, SE, DE, GB eller US)"

@@ -28,7 +28,6 @@ enough).
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -38,26 +37,19 @@ from sqlalchemy import and_, delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, UOWTransaction, selectinload
 
-from myntos.auth.agent_key_limits import (
-    RateLimitState as RateLimitState,
-)
-from myntos.auth.agent_key_limits import (
-    _requests as _requests,
-)
-from myntos.auth.agent_key_limits import (
-    check_rate_limit as check_rate_limit,
-)
-from myntos.auth.agent_key_limits import (
-    count_refusal as count_refusal,
-)
-from myntos.auth.agent_key_limits import (
-    forget_counts as forget_counts,
-)
+from myntos.auth.agent_key_limits import RateLimitState as RateLimitState
+from myntos.auth.agent_key_limits import _requests as _requests
+from myntos.auth.agent_key_limits import check_rate_limit as check_rate_limit
+from myntos.auth.agent_key_limits import client_name as client_name
+from myntos.auth.agent_key_limits import count_refusal as count_refusal
+from myntos.auth.agent_key_limits import forget_counts as forget_counts
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import (
+    AccountDisabledError,
     AgentAccessDisabledError,
     AgentKeyNotFoundError,
     AgentKeyStoppedError,
@@ -68,6 +60,8 @@ from myntos.domain.identity.errors import (
     InvalidAgentTokenError,
     InvalidGrantError,
     NotAnAccessTokenError,
+    PermissionDeniedError,
+    ReauthenticationRequiredError,
     RefreshTokenReusedError,
 )
 from myntos.domain.identity.models import (
@@ -80,6 +74,7 @@ from myntos.domain.identity.models import (
     CompanyMembership,
     OrganizationRole,
     User,
+    UserSession,
 )
 from myntos.domain.identity.service import is_bankid_account
 from myntos.domain.ledger.models import Company, Transaction
@@ -123,6 +118,7 @@ REFRESH_REUSE_GRACE = timedelta(seconds=30)
 # Where the key a request was made with is kept for the length of the request,
 # so the voucher stamp below can find it without every caller passing it down.
 AGENT_KEY_INFO = "myntos.agent_key_id"
+_MAX_PG_INT32 = 2_147_483_647
 
 
 def is_agent_credential(token: str) -> bool:
@@ -237,6 +233,77 @@ def require_role_allows(role: OrganizationRole, scopes: Iterable[AgentKeyScope])
             )
 
 
+async def lock_active_user_and_session(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    session: UserSession | None = None,
+    action: str,
+) -> tuple[User, UserSession | None]:
+    """Lock ``User`` ``FOR UPDATE`` and verify active account plus live session.
+
+    Serializes credential and OAuth-code issuance in canonical ``User -> OAuthClient
+    -> Company`` order against concurrent BankID switches, password changes/resets,
+    session revocations, and account erasure so an in-flight request cannot mint a
+    surviving key or OAuth code after those operations revoke credentials.
+    """
+    locked_user = await db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_user is None or not locked_user.is_active or locked_user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if session is None or session.id is None:
+        return locked_user, session
+    live_session = await db.scalar(
+        select(UserSession)
+        .where(UserSession.id == session.id, UserSession.user_id == locked_user.id)
+        .execution_options(populate_existing=True)
+    )
+    if live_session is None or not session_is_live(live_session, now=utc_now()):
+        raise ReauthenticationRequiredError(
+            f"innloggingen er utløpt eller avsluttet. Logg inn på nytt for å {action}"
+        )
+    return locked_user, live_session
+
+
+async def assert_fresh_company_2fa(
+    db: AsyncSession,
+    *,
+    company: Company,
+    user: User,
+    session: UserSession | None = None,
+) -> None:
+    """Re-verify mandatory company 2FA with fresh ``CompanySecurityPolicy`` & ``CompanyMembership``.
+
+    Refreshes any already-loaded policy and membership rows in SQLAlchemy's
+    identity map (``populate_existing=True``) before calling
+    :func:`myntos.auth.passkeys.assert_company_2fa_satisfied` so concurrent 2FA
+    policy tightening, role promotion to a privileged 2FA role, or passkey/TOTP
+    revocation under ``User -> Company FOR UPDATE`` can never be masked by
+    pre-lock ORM instances.
+    """
+    from myntos.auth import passkeys as passkey_auth
+    from myntos.auth.passkey_models import CompanySecurityPolicy
+
+    await db.scalar(
+        select(CompanySecurityPolicy)
+        .where(CompanySecurityPolicy.company_id == company.id)
+        .execution_options(populate_existing=True)
+    )
+    await db.scalar(
+        select(CompanyMembership)
+        .where(
+            CompanyMembership.company_id == company.id,
+            CompanyMembership.user_id == user.id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
+
+
 async def issue_key(
     db: AsyncSession,
     *,
@@ -247,6 +314,8 @@ async def issue_key(
     scopes: frozenset[AgentKeyScope],
     approval_scopes: frozenset[AgentKeyScope] = frozenset(),
     oauth_client_id: str | None = None,
+    lock_user: bool = False,
+    session: UserSession | None = None,
 ) -> IssuedKey:
     """Make a key for ``company``, working with ``user``'s permissions.
 
@@ -260,11 +329,33 @@ async def issue_key(
     # Auditors (revisor) inspect the books directly and may not mint automated
     # keys, even read-only ones.
     require_permission(membership.role, Permission.AGENT_KEY_CREATE)
-    if not company.agent_access_enabled:
+    live_session = session
+    if lock_user:
+        user, live_session = await lock_active_user_and_session(
+            db, user_id=user.id, session=session, action="opprette en API-nøkkel"
+        )
+    # Lock Company FOR UPDATE before checking agent_access_enabled and the 50-key
+    # cap so a concurrent PUT /agent-access {enabled: false} cannot leave a newly
+    # issued key unrevoked, and concurrent creates cannot bypass the active-key cap.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None or not locked_company.agent_access_enabled:
         raise AgentAccessDisabledError(
             "nøkler for KI-agenter og API er ikke slått på for dette selskapet. En eier eller "
             "administrator slår dem på under Tilgang."
         )
+    # Re-verify caller's active account, live role, and mandatory 2FA under
+    # User -> Company FOR UPDATE so concurrent role demotion, member removal,
+    # passkey/TOTP revocation, or 2FA policy enablement cannot mint keys.
+    live_role = await live_member_role(db, company_id=locked_company.id, user_id=user.id)
+    if live_role is None:
+        raise PermissionDeniedError("personen har ikke lenger tilgang til dette selskapet")
+    require_permission(live_role, Permission.AGENT_KEY_CREATE)
+    await assert_fresh_company_2fa(db, company=locked_company, user=user, session=live_session)
     if await is_bankid_account(db, user.id):
         raise BankidAccountError(
             "en konto som logger inn med BankID kan ikke lage nøkler ennå. Vi har spurt BankID "
@@ -274,7 +365,7 @@ async def issue_key(
         select(func.count())
         .select_from(AgentKey)
         .where(
-            AgentKey.company_id == company.id,
+            AgentKey.company_id == locked_company.id,
             AgentKey.kind == AgentKeyKind.AGENT,
             AgentKey.revoked_at.is_(None),
         )
@@ -286,7 +377,7 @@ async def issue_key(
         )
     # Asking needs the same role as doing: approving is the person doing it,
     # so a key may not ask for what its person could not do themselves.
-    require_role_allows(membership.role, scopes | approval_scopes)
+    require_role_allows(live_role, scopes | approval_scopes)
 
     settings = get_settings()
     now = utc_now()
@@ -327,7 +418,7 @@ class TokenPair:
 
 def _require_usable(key: AgentKey, company: Company, now: datetime) -> None:
     """The checks every grant shares, each named so a refusal says which one."""
-    if key.revoked_at is not None:
+    if key.revoked_at is not None or company.closed_at is not None:
         raise AgentKeyStoppedError(
             "nøkkelen er stoppet. Be personen lage en ny nøkkel i Myntos under Selskapet → "
             "Tilgang, og lim den inn på nytt."
@@ -344,45 +435,46 @@ def _require_usable(key: AgentKey, company: Company, now: datetime) -> None:
         )
 
 
-async def _require_person(db: AsyncSession, key: AgentKey) -> None:
-    """The key's person must still be active and still on these books.
-
-    Leaving the books stops the key where it happens (the member routes), so
-    this is the backstop for a membership that went some other way, and for
-    an account that was deactivated.
-    """
-    row = (
-        await db.execute(
-            select(User.is_active, CompanyMembership.role)
-            .select_from(User)
-            .outerjoin(
-                CompanyMembership,
-                and_(
-                    CompanyMembership.user_id == User.id,
-                    CompanyMembership.company_id == key.company_id,
-                ),
-            )
-            .where(User.id == key.user_id)
+async def live_member_role(
+    db: AsyncSession, *, company_id: int, user_id: int
+) -> OrganizationRole | None:
+    """Return ``user_id``'s current role on ``company_id`` if active and not soft-deleted."""
+    role = await db.scalar(
+        select(CompanyMembership.role)
+        .join(User, User.id == CompanyMembership.user_id)
+        .where(
+            CompanyMembership.company_id == company_id,
+            CompanyMembership.user_id == user_id,
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
         )
-    ).first()
-    if (
-        row is None
-        or not row.is_active
-        or row.role is None
-        or not has_permission(row.role, Permission.AGENT_KEY_CREATE)
-    ):
+    )
+    return role if isinstance(role, OrganizationRole) else None
+
+
+async def _require_person(db: AsyncSession, key: AgentKey) -> None:
+    """The key's person must still be active, not soft-deleted, and still on these books."""
+    role = await live_member_role(db, company_id=key.company_id, user_id=key.user_id)
+    if role is None or not has_permission(role, Permission.AGENT_KEY_CREATE):
         raise AgentKeyStoppedError(
             "personen som laget nøkkelen har ikke lenger tilgang til nøkler i regnskapet, så "
             "nøkkelen virker ikke. Noen med tilgang må lage en ny."
         )
 
 
-def note_use(key: AgentKey, client: str | None, now: datetime) -> None:
-    """Slide ``last_used_at``, at most once a minute, as a session does."""
+def note_use(key: AgentKey, client: str | None, now: datetime) -> bool:
+    """Slide ``last_used_at``, at most once a minute, as a session does.
+
+    Returns ``True`` when the key row was mutated so callers can commit the
+    lightweight touch immediately instead of holding a dirty transaction open
+    across downstream I/O.
+    """
     if key.last_used_at is None or now - as_utc(key.last_used_at) > timedelta(minutes=1):
         key.last_used_at = now
         if client:
             key.last_used_client = client[:255]
+        return True
+    return False
 
 
 async def _issue_pair(
@@ -474,6 +566,8 @@ async def exchange_connection_key(
             .join(Company, Company.id == AgentKey.company_id)
             .join(User, User.id == AgentKey.user_id)
             .where(AgentKey.connection_key_hash == hash_token(connection_key))
+            .with_for_update(of=AgentKey)
+            .execution_options(populate_existing=True)
         )
     ).first()
     if row is None:
@@ -497,11 +591,21 @@ async def exchange_connection_key(
     await _require_person(db, key)
     spent = await db.execute(
         update(AgentKey)
-        .where(AgentKey.id == key.id, AgentKey.exchanged_at.is_(None))
+        .where(
+            AgentKey.id == key.id,
+            AgentKey.exchanged_at.is_(None),
+            AgentKey.revoked_at.is_(None),
+        )
         .values(exchanged_at=now)
         .execution_options(synchronize_session=False)
     )
     if getattr(spent, "rowcount", 0) != 1:
+        revoked_now = await db.scalar(select(AgentKey.revoked_at).where(AgentKey.id == key.id))
+        if revoked_now is not None:
+            raise AgentKeyStoppedError(
+                "nøkkelen er stoppet. Be personen lage en ny nøkkel i Myntos under Selskapet → "
+                "Tilgang, og lim den inn på nytt."
+            )
         raise ConnectionKeySpentError(
             "tilkoblingsnøkkelen ble brukt i samme øyeblikk et annet sted."
         )
@@ -536,33 +640,47 @@ async def refresh(
         raise InvalidGrantError(
             "dette er en tilkoblingsnøkkel (myntos_ck_). Send den med grant_type «connection_key»."
         )
+    token_digest = hash_token(refresh_token)
+    unknown_refresh = InvalidGrantError(
+        "ukjent eller utløpt fornyelsesnøkkel. Be personen lage en ny nøkkel i Myntos under "
+        "Innstillinger for selskapet → Tilgang."
+    )
+    token_owner = (
+        await db.execute(
+            select(AgentKey.id, AgentKey.oauth_client_id)
+            .join(AgentToken, AgentToken.key_id == AgentKey.id)
+            .where(AgentToken.token_hash == token_digest, AgentToken.kind == AgentTokenKind.REFRESH)
+        )
+    ).first()
+    if token_owner is None:
+        raise unknown_refresh
+    owner_key_id, owner_oauth_client_id = token_owner
+    if owner_oauth_client_id is not None:
+        from myntos.auth.oauth_mcp.oauth import lock_active_oauth_client
+
+        if not await lock_active_oauth_client(db, owner_oauth_client_id):
+            raise AgentKeyStoppedError("OAuth-klienten er tilbakekalt")
+    # Lock AgentKey before AgentToken (canonical OAuthClient -> AgentKey -> AgentToken)
+    # so concurrent sibling-token refreshes cannot AB-BA deadlock.
+    await db.execute(select(AgentKey.id).where(AgentKey.id == owner_key_id).with_for_update())
     row = (
         await db.execute(
             select(AgentToken, AgentKey, Company, User)
             .join(AgentKey, AgentKey.id == AgentToken.key_id)
             .join(Company, Company.id == AgentKey.company_id)
             .join(User, User.id == AgentKey.user_id)
-            .where(
-                AgentToken.token_hash == hash_token(refresh_token),
-                AgentToken.kind == AgentTokenKind.REFRESH,
-            )
+            .where(AgentToken.token_hash == token_digest, AgentToken.kind == AgentTokenKind.REFRESH)
             .with_for_update(of=(AgentToken, AgentKey))
+            .execution_options(populate_existing=True)
         )
     ).first()
     if row is None:
-        raise InvalidGrantError(
-            "ukjent eller utløpt fornyelsesnøkkel. Be personen lage en ny nøkkel i Myntos under "
-            "Innstillinger for selskapet → Tilgang."
-        )
+        raise unknown_refresh
     token, key, company, person = row
     now = utc_now()
-    if token.used_at is not None and now - as_utc(token.used_at) > REFRESH_REUSE_GRACE:
-        if key.revoked_at is not None:
-            # Already stopped, by this or anything else: say so without telling
-            # the person a second time.
-            _require_usable(key, company, now)
-        stop_key(key, AgentKeyStop.REUSE, now=now)
-        return StoppedForReuse(key=key, person=person, company=company)
+    # Check key, company, token lifetime, and person liveness before reuse
+    # detection so an already-stopped/expired/closed key or erased user is
+    # refused outright without stamping REUSE or sending a second/stale mail.
     _require_usable(key, company, now)
     if as_utc(token.expires_at) <= now:
         raise AgentKeyStoppedError(
@@ -570,6 +688,9 @@ async def refresh(
             "en ny i Myntos under Innstillinger for selskapet → Tilgang."
         )
     await _require_person(db, key)
+    if token.used_at is not None and now - as_utc(token.used_at) > REFRESH_REUSE_GRACE:
+        stop_key(key, AgentKeyStop.REUSE, now=now)
+        return StoppedForReuse(key=key, person=person, company=company)
     if token.used_at is None:
         # Atomically claim first use so concurrent refreshes cannot overwrite
         # ``used_at`` or double-mint outside the 30-second parallel-retry grace window.
@@ -707,6 +828,7 @@ async def resolve_access_token(
         year_end(key) <= now
         or role is None
         or not user.is_active
+        or user.deleted_at is not None
         or not has_permission(role, Permission.AGENT_KEY_CREATE)
     ):
         raise expired
@@ -715,8 +837,10 @@ async def resolve_access_token(
             "selskapet har slått av nøkler for KI-agenter og API. Bare en eier eller "
             "administrator kan slå dem på igjen."
         )
-    if record_use:
-        note_use(key, None, now)
+    if record_use and note_use(key, None, now):
+        # Commit at once (matching auth.sessions.resolve_session) so a touched
+        # ``agent_key`` row never stays dirty/locked across downstream HTTP/AI I/O.
+        await db.commit()
     return KeyAccess(key=key, user=user, role=role, company_name=company_name)
 
 
@@ -756,7 +880,12 @@ async def resolve_key_for_replay(db: AsyncSession, key_id: int) -> KeyAccess:
     now = utc_now()
     if key.revoked_at is not None or year_end(key) <= now:
         raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
-    if role is None or not user.is_active or not has_permission(role, Permission.AGENT_KEY_CREATE):
+    if (
+        role is None
+        or not user.is_active
+        or user.deleted_at is not None
+        or not has_permission(role, Permission.AGENT_KEY_CREATE)
+    ):
         raise AgentKeyStoppedError(
             "personen bak nøkkelen har ikke lenger tilgang til nøkler i regnskapet"
         )
@@ -795,9 +924,19 @@ async def stop_keys(
     """
     if user_id is None and company_id is None:
         raise ValueError("refusing to stop every key there is")
+    filters = [
+        AgentKey.revoked_at.is_(None),
+        *([] if user_id is None else [AgentKey.user_id == user_id]),
+        *([] if company_id is None else [AgentKey.company_id == company_id]),
+        *([] if kind is None else [AgentKey.kind == kind]),
+    ]
+    # Lock in ascending primary-key order before updating to avoid PostgreSQL AB-BA deadlocks.
+    await db.execute(
+        select(AgentKey.id).where(*filters).order_by(AgentKey.id.asc()).with_for_update()
+    )
     statement = (
         update(AgentKey)
-        .where(AgentKey.revoked_at.is_(None))
+        .where(*filters)
         .values(
             revoked_at=utc_now(),
             revoked_reason=reason,
@@ -806,12 +945,6 @@ async def stop_keys(
         )
         .execution_options(synchronize_session="fetch")
     )
-    if user_id is not None:
-        statement = statement.where(AgentKey.user_id == user_id)
-    if company_id is not None:
-        statement = statement.where(AgentKey.company_id == company_id)
-    if kind is not None:
-        statement = statement.where(AgentKey.kind == kind)
     return list(await db.scalars(statement.returning(AgentKey)))
 
 
@@ -825,16 +958,28 @@ async def stop_by_token(db: AsyncSession, token: str) -> None:
     digest = hash_token(token)
     key: AgentKey | None
     if token.startswith(CONNECTION_KEY_PREFIX):
-        key = await db.scalar(select(AgentKey).where(AgentKey.connection_key_hash == digest))
+        key = await db.scalar(
+            select(AgentKey)
+            .where(AgentKey.connection_key_hash == digest)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     elif token.startswith(INTEGRATION_KEY_PREFIX):
         # A server that finds its secret leaked can end it itself, without
         # waiting for the owner to open the page.
-        key = await db.scalar(select(AgentKey).where(AgentKey.secret_hash == digest))
+        key = await db.scalar(
+            select(AgentKey)
+            .where(AgentKey.secret_hash == digest)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     else:
         key = await db.scalar(
             select(AgentKey)
             .join(AgentToken, AgentToken.key_id == AgentKey.id)
             .where(AgentToken.token_hash == digest)
+            .with_for_update(of=AgentKey)
+            .execution_options(populate_existing=True)
         )
     if key is not None:
         stop_key(key, AgentKeyStop.AGENT)
@@ -867,9 +1012,13 @@ async def list_keys(
     return list(await db.scalars(query))
 
 
-async def get_key(db: AsyncSession, *, company_id: int, key_id: int) -> AgentKey:
+async def get_key(
+    db: AsyncSession, *, company_id: int, key_id: int, for_update: bool = False
+) -> AgentKey:
     """One agent key, looked up with its company like every other sub-resource."""
-    key = await db.scalar(
+    if key_id < 1 or key_id > _MAX_PG_INT32:
+        raise AgentKeyNotFoundError("fant ingen slik nøkkel")
+    stmt = (
         select(AgentKey)
         .where(
             AgentKey.id == key_id,
@@ -878,6 +1027,9 @@ async def get_key(db: AsyncSession, *, company_id: int, key_id: int) -> AgentKey
         )
         .options(selectinload(AgentKey.user))
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=AgentKey).execution_options(populate_existing=True)
+    key = await db.scalar(stmt)
     if key is None:
         raise AgentKeyNotFoundError("fant ingen slik nøkkel")
     return key
@@ -908,49 +1060,6 @@ def key_state(key: AgentKey, *, now: datetime) -> KeyState:
     if as_utc(last) + idle <= now:
         return "expired"
     return "active"
-
-
-# Products every browser-shaped User-Agent carries, and which therefore say
-# nothing about which agent this is. ChatGPT's tools, for one, send a string
-# that starts "Mozilla/5.0 AppleWebKit/537.36" and names itself only further in.
-_GENERIC_PRODUCTS = frozenset(
-    {
-        "mozilla",
-        "applewebkit",
-        "chrome",
-        "safari",
-        "gecko",
-        "firefox",
-        "version",
-        "mobile",
-        "edg",
-        "opr",
-        "khtml",
-    }
-)
-
-
-def client_name(user_agent: str | None) -> str | None:
-    """The agent's software, coarsely: the first product its User-Agent names.
-
-    ``python-httpx/0.28.1`` becomes ``python-httpx``, and a browser-shaped
-    string from an agent's tool becomes the tool's own name (``ChatGPT-User``)
-    rather than ``Mozilla``. Enough for a person to tell their own agent from
-    somebody else's, without putting on screen the whole string, which for a
-    browser is closer to a fingerprint than a name (docs/gdpr.md, the session
-    list).
-    """
-    if not user_agent:
-        return None
-    products = [
-        word.split("/")[0]
-        for word in re.split(r"[\s;()]+", user_agent)
-        if "/" in word and not word.startswith(("+", "http"))
-    ]
-    named = [product for product in products if product.lower() not in _GENERIC_PRODUCTS]
-    words = user_agent.split()
-    chosen = named[0] if named else (products[0] if products else (words[0] if words else ""))
-    return chosen[:64] or None
 
 
 # --- The record on the voucher ----------------------------------------------------

@@ -114,7 +114,6 @@ const EXACT: Record<string, string> = {
   'uten å logge inn.': 'without signing in.',
 
   // Section 5: FAQ
-  'Vanlige spørsmål': 'Frequently asked questions',
   'Koster det noe å bruke ChatGPT, Claude eller MCP sammen med Myntos?':
     'Does it cost anything to use ChatGPT, Claude, or MCP with Myntos?',
   'Nei. Både LLM-dokumentasjonen, hele REST-API-et og Remote MCP Server er inkludert til 0 kr for alle selskaper, uten søknadsprosess eller ekstra integrasjonspakke.':
@@ -130,23 +129,6 @@ const EXACT: Record<string, string> = {
   'Må jeg bruke KI for å få hjelp i Myntos?': 'Do I have to use AI to get help in Myntos?',
   'Nei. Du kan slå av all innebygd KI i selskapsinnstillingene og fortsatt bruke Kontohjelp, NS 4102-oppslaget, regnskapsordboken, hjelpeartiklene og vanlig e-postkontakt på kontakt@myntos.no. Vil du ha et helt manuelt regnskapsprogram uten KI, finnes også søsterprogrammet Kronel.':
     'No. You can switch off all built-in AI in company settings and still use Account Lookup, the NS 4102 chart lookup, the accounting glossary, the help articles, and email contact at kontakt@myntos.no. If you want a fully manual accounting program without AI, our sister product Kronel is also available.',
-
-  // Updated comparison rows & funksjoner bullet
-  'Innebygd sidehjelp, Kontohjelp og test-verifisert LLM-dokumentasjon (llms.txt, hjelpeartikler og MCP) som gjør at både innebygd KI og ChatGPT, Claude eller Gemini kan programmet i detalj':
-    'Built-in page help, Account Lookup, and CI-verified LLM documentation (llms.txt, help articles, and MCP) so both built-in AI and ChatGPT, Claude, or Gemini know the program in detail',
-  'Veiledning og støtte': 'Guidance and support',
-  'E-post (kontakt@myntos.no), innebygd sidehjelp og KI-chat, pluss åpen LLM-dokumentasjon (llms.txt og MCP) for ChatGPT, Claude og Gemini (ikke telefonsupport)':
-    'Email (kontakt@myntos.no), built-in page help and AI chat, plus open LLM documentation (llms.txt and MCP) for ChatGPT, Claude, and Gemini (no phone support)',
-  'E-post (kontakt@myntos.no), innebygd sidehjelp og KI-chat, pluss åpen LLM-dokumentasjon (llms.txt og MCP) for ChatGPT, Claude og Gemini':
-    'Email (kontakt@myntos.no), built-in page help and AI chat, plus open LLM documentation (llms.txt and MCP) for ChatGPT, Claude, and Gemini',
-  'Egen kundestøtte på e-post og veiledning i programmet':
-    'Dedicated email support and in-app guidance',
-  'Kundeservice på chat, telefon og e-post, samt stort hjelpesenter':
-    'Customer support via chat, phone, and email, plus an extensive help center',
-  'Hjelpesenter og e-post; chat og telefon i Smart-pakken':
-    'Help center and email; chat and phone in the Smart plan',
-  'Remote MCP, engangs tilkoblingsnøkkel og test-verifisert LLM-dokumentasjon i llms.txt':
-    'Remote MCP, one-time connection key, and CI-verified LLM documentation in llms.txt',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -160,7 +142,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^(\d+) oppgaveartikler over (\d+) fagområder med eksakte norske knappenavn i «», rollekrav og feilmeldinger, samlet i \/llms\.txt og \/llms-full\.txt\.$/,
     replace:
-      '$1 task help articles across $2 topic areas with exact Norwegian button labels in «», role requirements, and error messages, indexed in /llms.txt and /llms-full.txt.',
+      '$1 task help articles across $2 topic areas with exact Norwegian button labels in guillemets («»), role requirements, and error messages, indexed in /llms.txt and /llms-full.txt.',
   },
   {
     pattern:

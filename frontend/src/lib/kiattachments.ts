@@ -67,15 +67,23 @@ export interface PreparedDirectImage {
   height: number;
 }
 
+function normalizedMimeType(rawType: string): string {
+  return rawType.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+}
+
+function isAmbiguousMimeType(type: string): boolean {
+  return type === '' || type === 'application/octet-stream';
+}
+
 /**
  * Whether `file` is a browser-decodable raster image (PNG, JPEG, WebP, GIF)
  * suitable for direct multimodal vision without an upfront `/ki/les` OCR wait.
  * HEIC/HEIF stays on `/ki/les` because desktop browsers cannot decode it natively.
  */
 export function isDirectVisionImageFile(file: Pick<File, 'name' | 'type'>): boolean {
-  const type = file.type.toLowerCase();
+  const type = normalizedMimeType(file.type);
   if (DIRECT_VISION_IMAGE_MIME.has(type)) return true;
-  return type === '' && DIRECT_VISION_IMAGE_EXT.test(file.name);
+  return isAmbiguousMimeType(type) && DIRECT_VISION_IMAGE_EXT.test(file.name);
 }
 
 /** Compute downscaled dimensions respecting pixel budget and max edge without upscaling. */
@@ -117,6 +125,7 @@ export async function prepareDirectImageAttachment(
   let naturalWidth = 0;
   let naturalHeight = 0;
   let cleanup: (() => void) | null = null;
+  let canvas: HTMLCanvasElement | null = null;
 
   try {
     if (typeof createImageBitmap === 'function') {
@@ -143,7 +152,7 @@ export async function prepareDirectImageAttachment(
 
     if (drawSource === null || naturalWidth <= 0 || naturalHeight <= 0) return null;
     const target = fitImageDimensions(naturalWidth, naturalHeight);
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = target.width;
     canvas.height = target.height;
     const ctx = canvas.getContext('2d');
@@ -168,6 +177,10 @@ export async function prepareDirectImageAttachment(
   } catch {
     return null;
   } finally {
+    if (canvas !== null) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     cleanup?.();
   }
 }
@@ -199,16 +212,21 @@ export async function prepareReadingImageFile(file: File): Promise<File> {
   }
 }
 
+const SUPPORTED_TEXT_MIME = new Set([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/tab-separated-values',
+  'application/json',
+  'application/xml',
+  'text/xml',
+]);
+
 export function isTextAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
-  const type = file.type.toLowerCase();
-  if (
-    type.startsWith('text/') ||
-    type === 'application/json' ||
-    type === 'application/xml'
-  ) {
-    return true;
-  }
-  return TEXT_ATTACHMENT_EXT.test(file.name);
+  const type = normalizedMimeType(file.type);
+  if (SUPPORTED_TEXT_MIME.has(type)) return true;
+  if (type === 'application/vnd.ms-excel' && /\.csv$/i.test(file.name)) return true;
+  return isAmbiguousMimeType(type) && TEXT_ATTACHMENT_EXT.test(file.name);
 }
 
 const SUPPORTED_RASTER_IMAGE_MIME = new Set([
@@ -222,22 +240,51 @@ const SUPPORTED_RASTER_IMAGE_MIME = new Set([
 ]);
 
 export function isSupportedKiAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
-  const type = file.type.toLowerCase();
+  const type = normalizedMimeType(file.type);
   if (type === 'application/pdf' || SUPPORTED_RASTER_IMAGE_MIME.has(type)) return true;
   if (isTextAttachmentFile(file)) return true;
-  return ACCEPTED_ATTACHMENT_EXT.test(file.name);
+  // Only fall back to filename extension when the OS/browser omitted a specific
+  // MIME type, so spoofed active formats (`text/html`, `image/svg+xml`) are rejected.
+  return isAmbiguousMimeType(type) && ACCEPTED_ATTACHMENT_EXT.test(file.name);
+}
+
+/**
+ * Validate a candidate file before uploading to `/ki/les` or attaching to chat.
+ * Returns a localized error message if unsupported or over the size limit, or `null` when valid.
+ */
+export function validateKiAttachmentFile(
+  file: Pick<File, 'name' | 'type' | 'size'>,
+): string | null {
+  if (!isSupportedKiAttachmentFile(file)) {
+    return t(
+      `Filtypen for ${file.name} støttes ikke. Bruk PDF, bilde eller tekstfil (TXT, MD, CSV, JSON, XML).`,
+      `The file type of ${file.name} is not supported. Use PDF, an image, or a text file (TXT, MD, CSV, JSON, XML).`,
+    );
+  }
+  const maxBytes = isTextAttachmentFile(file)
+    ? MAX_TEXT_ATTACHMENT_BYTES
+    : MAX_CHAT_ATTACHMENT_BYTES;
+  if (file.size > maxBytes) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    return t(
+      `${file.name} er større enn ${mb} MB.`,
+      `${file.name} is larger than ${mb} MB.`,
+    );
+  }
+  return null;
 }
 
 export function isImageAttachment(contentType: string | null | undefined, filename: string): boolean {
-  if (contentType && SUPPORTED_RASTER_IMAGE_MIME.has(contentType.toLowerCase())) return true;
-  return /\.(?:png|jpe?g|webp|gif|heic|heif)$/i.test(filename);
+  const type = contentType ? normalizedMimeType(contentType) : '';
+  if (SUPPORTED_RASTER_IMAGE_MIME.has(type)) return true;
+  return isAmbiguousMimeType(type) && /\.(?:png|jpe?g|webp|gif|heic|heif)$/i.test(filename);
 }
 
 /** Whether `file` is a PDF or raster image that the bilag archive accepts. */
 export function isVoucherAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
-  const type = file.type.toLowerCase();
+  const type = normalizedMimeType(file.type);
   if (type === 'application/pdf' || SUPPORTED_RASTER_IMAGE_MIME.has(type)) return true;
-  return /\.(?:pdf|png|jpe?g|webp|gif|heic|heif)$/i.test(file.name);
+  return isAmbiguousMimeType(type) && /\.(?:pdf|png|jpe?g|webp|gif|heic|heif)$/i.test(file.name);
 }
 
 export function attachmentMetaLabel(item: {

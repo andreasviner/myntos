@@ -494,7 +494,7 @@ class Company(Base):
         return (
             self.recurring_setup_completed_at is not None
             and bool((self.email or "").strip())
-            and len(self.bank_accounts) > 0
+            and any(acct.is_invoice_eligible for acct in self.bank_accounts)
         )
 
     @property

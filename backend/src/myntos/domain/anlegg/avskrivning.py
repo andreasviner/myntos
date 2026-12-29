@@ -34,16 +34,19 @@ until the successor is reversed.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from myntos.domain.anlegg import rules, saldo
+from myntos.domain.anlegg._avskrivning_findings import _findings
+from myntos.domain.anlegg._temporary_differences import _gl_depreciation_for_share
 from myntos.domain.anlegg.errors import (
     DepreciationExistsError,
     DepreciationNotPostableError,
@@ -52,9 +55,9 @@ from myntos.domain.anlegg.errors import (
     RegisterYearClosedError,
 )
 from myntos.domain.anlegg.models import FixedAsset, FixedAssetDepreciation, FixedAssetOpening
-from myntos.domain.anlegg.register import ASSET_ACCOUNT_PREFIXES
-from myntos.domain.anlegg.rules import ZERO, Saldogruppe
-from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
+from myntos.domain.anlegg.rules import ZERO
+from myntos.domain.arsoppgjor._years import reverse_standing_voucher
+from myntos.domain.arsoppgjor.findings import Finding, blocking, merknad
 from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -62,10 +65,9 @@ from myntos.domain.ledger.chart import (
     DEPRECIATION_JOURNAL_ID,
     DEPRECIATION_JOURNAL_TYPE,
     DEPRECIATION_VOUCHER_TYPE,
-    IMPORT_JOURNAL_ID,
     KNOWN_ACCOUNTS,
-    OPENING_JOURNAL_ID,
 )
+from myntos.domain.ledger.errors import CompanyNotFoundError, InactiveAccountError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -131,11 +133,10 @@ class DepreciationPlan:
 
 
 async def _journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == DEPRECIATION_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == DEPRECIATION_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -143,8 +144,14 @@ async def _journal(db: AsyncSession, company: Company) -> Journal:
             description=DEPRECIATION_JOURNAL_DESCRIPTION,
             journal_type=DEPRECIATION_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -174,7 +181,12 @@ async def _standing(db: AsyncSession, company: Company, year: int) -> Transactio
             Transaction.financial_year == year,
             Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_(None),
-            ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+            ~select(reversal.id)
+            .where(
+                reversal.reverses_transaction_pk == Transaction.id,
+                reversal.posted_at.is_not(None),
+            )
+            .exists(),
         )
         .order_by(Transaction.id.desc())
         .limit(1)
@@ -184,13 +196,19 @@ async def _standing(db: AsyncSession, company: Company, year: int) -> Transactio
 
 async def _history(db: AsyncSession, company: Company, year: int) -> list[DepreciationVoucher]:
     vouchers = await _vouchers(db, company, year)
+    if not vouchers:
+        return []
     reversed_pks = {v.reverses_transaction_pk for v in vouchers if v.reverses_transaction_pk}
     # .all() first: a Result has keys(), and dict() would take it for a mapping.
     totals = dict(
         (
             await db.execute(
                 select(TransactionLine.transaction_pk, func.sum(TransactionLine.debit))
-                .where(TransactionLine.transaction_pk.in_([v.id for v in vouchers]))
+                .join(Account, Account.id == TransactionLine.account_id)
+                .where(
+                    Account.company_id == company.id,
+                    TransactionLine.transaction_pk.in_([v.id for v in vouchers]),
+                )
                 .group_by(TransactionLine.transaction_pk)
             )
         )
@@ -239,32 +257,33 @@ async def _posted_record(
     return chosen, basis
 
 
-def _current_basis(spec: saldo.SaldoSpecification) -> dict[tuple[str, str], Decimal]:
-    return {
-        (s.key, share.account_number): share.basis
-        for s in spec.saldi
-        for share in s.accounts
-        if share.basis != ZERO
-    }
-
-
 # --- Lines -------------------------------------------------------------------------------
 
 
-def _lines(year: int, saldi: tuple[saldo.SaldoYear, ...]) -> list[PlannedLine]:
+def _lines(
+    year: int,
+    saldi: tuple[saldo.SaldoYear, ...],
+    *,
+    assets: Sequence[FixedAsset] = (),
+    openings: Sequence[FixedAssetOpening] = (),
+    start_year: int | None = None,
+) -> list[PlannedLine]:
     lines: list[PlannedLine] = []
     for s in saldi:
         expense = rules.DEPRECIATION_ACCOUNT.get(s.saldogruppe)
         for share in s.accounts:
-            if share.depreciation > ZERO and expense is not None:
+            gl_dep = _gl_depreciation_for_share(
+                s, share, year=year, assets=assets, openings=openings, start_year=start_year
+            )
+            if gl_dep > ZERO and expense is not None:
                 text = f"Avskrivning {year}: {s.label}"
                 lines += [
-                    PlannedLine(expense, text, share.depreciation, ZERO, s.key, saldo.DEPRECIATION),
+                    PlannedLine(expense, text, gl_dep, ZERO, s.key, saldo.DEPRECIATION),
                     PlannedLine(
                         share.account_number,
                         text,
                         ZERO,
-                        share.depreciation,
+                        gl_dep,
                         s.key,
                         saldo.DEPRECIATION,
                     ),
@@ -284,352 +303,25 @@ def _lines(year: int, saldi: tuple[saldo.SaldoYear, ...]) -> list[PlannedLine]:
                         saldo.NEGATIVE_SALDO,
                     ),
                 ]
-            if share.settled_gain > ZERO:
+            # Subtract § 14-44 tax-only 5-year grant clawback from GL clearing so
+            # the asset account clears using actual disposal_proceeds (no phantom debit).
+            gl_settled_gain = share.settled_gain - share.grant_clawback
+            if gl_settled_gain > ZERO:
                 text = f"Gevinst ved avgang {year}: {s.label}"
                 lines += [
                     PlannedLine(
-                        share.account_number, text, share.settled_gain, ZERO, s.key, saldo.GAIN
+                        share.account_number, text, gl_settled_gain, ZERO, s.key, saldo.GAIN
                     ),
-                    PlannedLine(
-                        rules.GAIN_ACCOUNT, text, ZERO, share.settled_gain, s.key, saldo.GAIN
-                    ),
+                    PlannedLine(rules.GAIN_ACCOUNT, text, ZERO, gl_settled_gain, s.key, saldo.GAIN),
                 ]
-            elif share.settled_gain < ZERO:
-                loss = -share.settled_gain
+            elif gl_settled_gain < ZERO:
+                loss = -gl_settled_gain
                 text = f"Tap ved avgang {year}: {s.label}"
                 lines += [
                     PlannedLine(rules.LOSS_ACCOUNT, text, loss, ZERO, s.key, saldo.LOSS),
                     PlannedLine(share.account_number, text, ZERO, loss, s.key, saldo.LOSS),
                 ]
     return lines
-
-
-def _comparable(lines: list[PlannedLine]) -> list[tuple[str, Decimal, Decimal]]:
-    return sorted((line.account_number, line.debit, line.credit) for line in lines)
-
-
-async def _voucher_lines(db: AsyncSession, voucher_pk: int) -> list[tuple[str, Decimal, Decimal]]:
-    rows = await db.execute(
-        select(Account.account_number, TransactionLine.debit, TransactionLine.credit)
-        .join(Account, Account.id == TransactionLine.account_id)
-        .where(TransactionLine.transaction_pk == voucher_pk)
-    )
-    return sorted((number, debit, credit) for number, debit, credit in rows.tuples())
-
-
-# --- Findings ----------------------------------------------------------------------------
-
-
-async def _ledger_by_account(
-    db: AsyncSession, company: Company, year: int, exclude_pk: int | None
-) -> dict[str, Decimal]:
-    """Debit minus credit per asset account, every posted voucher up to ``year``.
-
-    The year's own standing depreciation is left out, so the balance compares
-    with the saldo's basis, which is before the year's depreciation.
-    """
-    query = (
-        select(
-            Account.account_number,
-            func.coalesce(func.sum(TransactionLine.debit), 0),
-            func.coalesce(func.sum(TransactionLine.credit), 0),
-        )
-        .join(TransactionLine, TransactionLine.account_id == Account.id)
-        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-        .where(
-            Account.company_id == company.id,
-            Transaction.posted_at.is_not(None),
-            Transaction.financial_year <= year,
-        )
-        .group_by(Account.account_number)
-    )
-    if exclude_pk is not None:
-        query = query.where(
-            Transaction.id != exclude_pk,
-            # A reversal of the standing voucher cannot exist, but a voucher
-            # and its reversal both left out keep the sum honest either way.
-            func.coalesce(Transaction.reverses_transaction_pk, 0) != exclude_pk,
-        )
-    return {
-        number: Decimal(str(debit)) - Decimal(str(credit))
-        for number, debit, credit in (await db.execute(query)).tuples()
-    }
-
-
-async def _unregistered_purchases(
-    db: AsyncSession, company: Company, year: int, assets: list[FixedAsset]
-) -> list[str]:
-    """Vouchers in ``year`` that debit an asset account and no asset in the register explains.
-
-    An asset explains a voucher by naming it (``transaction_pk``), or by being
-    on the same account, delivered the same year, at the same cost: a person
-    who typed the asset in by hand has registered the purchase all the same.
-    """
-    linked = {a.transaction_pk for a in assets if a.transaction_pk is not None}
-    typed = {
-        (a.account_number, a.cost)
-        for a in assets
-        if a.transaction_pk is None and a.acquired_on.year == year
-    }
-    reversal = aliased(Transaction, name="purchase_reversal")
-    rows = await db.execute(
-        select(
-            Transaction.id,
-            Transaction.transaction_id,
-            Account.account_number,
-            TransactionLine.debit,
-        )
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
-        .join(Account, Account.id == TransactionLine.account_id)
-        .where(
-            Journal.company_id == company.id,
-            Journal.journal_id.not_in(
-                (DEPRECIATION_JOURNAL_ID, OPENING_JOURNAL_ID, IMPORT_JOURNAL_ID)
-            ),
-            Transaction.financial_year == year,
-            Transaction.posted_at.is_not(None),
-            Transaction.reverses_transaction_pk.is_(None),
-            ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
-            TransactionLine.debit > 0,
-        )
-        .order_by(Transaction.id)
-    )
-    found: list[str] = []
-    for pk, voucher_no, number, debit in rows.tuples():
-        if not number.startswith(ASSET_ACCOUNT_PREFIXES) or pk in linked:
-            continue
-        if (number, debit) in typed:
-            continue
-        label = f"{voucher_no} ({number})"
-        if label not in found:
-            found.append(label)
-    return found
-
-
-async def _findings(
-    db: AsyncSession,
-    company: Company,
-    *,
-    year: int,
-    today: date,
-    financial_year: FinancialYear | None,
-    spec: saldo.SaldoSpecification,
-    lines: list[PlannedLine],
-    standing: Transaction | None,
-    posted_basis: dict[tuple[str, str], Decimal],
-    choices: Mapping[str, Decimal] | None,
-) -> list[Finding]:
-    findings: list[Finding] = []
-    year_rules = rules.rules_for(year)
-    first = await db.scalar(
-        select(func.min(FinancialYear.year)).where(FinancialYear.company_id == company.id)
-    )
-    if financial_year is None and (first is None or year < int(first)):
-        findings.append(
-            feil("ingen_regnskapsaar", f"Selskapet har ikke noe regnskapsår {year} i Myntos.")
-        )
-    elif financial_year is None:
-        # A later year is opened on demand, as for any voucher, once there is
-        # something to post in it; until then it ends on 31 December.
-        if today <= date(year, 12, 31):
-            findings.append(
-                feil(
-                    "aaret_er_ikke_over",
-                    f"Regnskapsåret {year} varer til 31.12.{year}. Avskrivningene føres når "
-                    "året er over, fordi kjøp og salg fram til årsskiftet endrer saldoen.",
-                )
-            )
-    elif financial_year.closed_at is not None:
-        findings.append(
-            feil(
-                "aaret_er_avsluttet",
-                f"Regnskapsåret {year} er avsluttet, og et avsluttet år tar ikke imot bilag. "
-                "Gjenåpne det under Årsavslutning hvis avskrivningene må føres eller rettes.",
-            )
-        )
-    elif today <= financial_year.end_date:
-        findings.append(
-            feil(
-                "aaret_er_ikke_over",
-                f"Regnskapsåret {year} varer til {financial_year.end_date:%d.%m.%Y}. "
-                "Avskrivningene føres når året er over, fordi kjøp og salg fram til "
-                "årsskiftet endrer saldoen.",
-            )
-        )
-    if year_rules is None:
-        findings.append(
-            feil(
-                "satser_mangler",
-                f"Myntos har satsene og beløpsgrensene fra inntektsåret "
-                f"{rules.earliest_year()}, og regner ikke ut avskrivninger for {year}.",
-            )
-        )
-    elif year > rules.CONFIRMED_THROUGH:
-        findings.append(
-            merknad(
-                "satser_ikke_bekreftet",
-                f"Satsene for {year} er ikke kontrollert mot loven ennå. Myntos bruker satsene "
-                f"fra {rules.CONFIRMED_THROUGH}; sjekk at de ikke er endret i statsbudsjettet.",
-            )
-        )
-    if year < spec.start_year:
-        findings.append(
-            feil(
-                "for_registerets_start",
-                f"Anleggsregisteret begynner i {spec.start_year}. Avskrivningene for {year} ble "
-                "ført i det gamle programmet.",
-            )
-        )
-
-    assets = list(await db.scalars(select(FixedAsset).where(FixedAsset.company_id == company.id)))
-    for asset in assets:
-        group = Saldogruppe(asset.saldogruppe)
-        if (
-            group not in rules.COLLECTIVE | rules.PER_BUILDING
-            and asset.acquired_on.year < spec.start_year
-            and asset.opening_value is None
-        ):
-            findings.append(
-                feil(
-                    "mangler_inngaende_verdi",
-                    f"«{asset.description}» ble levert før {spec.start_year}, det første året "
-                    "registeret dekker, og har ingen skattemessig verdi ved inngangen til året. "
-                    "Oppgi den på driftsmidlet.",
-                )
-            )
-
-    accounts = {
-        a.account_number
-        for a in await db.scalars(select(Account).where(Account.company_id == company.id))
-    }
-    missing = sorted({line.account_number for line in lines} - accounts - set(KNOWN_ACCOUNTS))
-    for number in missing:
-        findings.append(
-            feil(
-                "ukjent_konto",
-                f"Konto {number} finnes ikke i kontoplanen. Legg den til, eller flytt "
-                "driftsmidlene som står på den til en konto som finnes.",
-            )
-        )
-
-    if spec.unposted_years:
-        years = ", ".join(str(y) for y in spec.unposted_years)
-        findings.append(
-            merknad(
-                "tidligere_aar_uten_avskrivning",
-                f"Det er ikke ført avskrivninger fra registeret for {years}. Saldoen er da "
-                "regnet uten avskrivning de årene; før dem først hvis de skulle vært tatt.",
-            )
-        )
-
-    if choices:
-        by_key = {s.key: s for s in spec.saldi}
-        for key, value in choices.items():
-            found = by_key.get(key)
-            if value != value.quantize(_CENT) or value < ZERO:
-                findings.append(
-                    feil("ugyldig_valg", f"Beløpet for saldo {key} er ikke et gyldig kronebeløp.")
-                )
-            elif found is None:
-                findings.append(feil("ukjent_saldo", f"Det finnes ingen saldo {key} i {year}."))
-            elif found.max_depreciation > ZERO and value > found.max_depreciation:
-                findings.append(
-                    feil(
-                        "over_maks",
-                        f"{found.label}: høyst {found.max_depreciation} kan avskrives i {year}.",
-                    )
-                )
-            elif found.min_income > ZERO and not found.min_income <= value <= -found.basis:
-                findings.append(
-                    feil(
-                        "under_minstebelop",
-                        f"{found.label}: minst {found.min_income} og høyst {-found.basis} av "
-                        "den negative saldoen skal inntektsføres.",
-                    )
-                )
-            elif found.max_depreciation == ZERO and found.min_income == ZERO:
-                findings.append(
-                    feil("ingen_valg", f"{found.label}: her er det ingenting å velge i {year}.")
-                )
-
-    ledger = await _ledger_by_account(
-        db, company, year, standing.id if standing is not None else None
-    )
-    basis_by_account: dict[str, Decimal] = {}
-    for s in spec.saldi:
-        for share in s.accounts:
-            if share.account_number:
-                basis_by_account[share.account_number] = (
-                    basis_by_account.get(share.account_number, ZERO) + share.basis
-                )
-    for number, basis in sorted(basis_by_account.items()):
-        booked = ledger.get(number, ZERO)
-        if booked != basis:
-            findings.append(
-                merknad(
-                    "konto_avviker",
-                    f"Konto {number} står med {booked} i regnskapet, men registeret har "
-                    f"{basis} på den før årets avskrivning. Det kan være et kjøp som ikke er "
-                    "registrert, et salg ført på en annen konto, eller en inngående saldo som "
-                    "ikke stemmer med balansen.",
-                )
-            )
-
-    unregistered = await _unregistered_purchases(db, company, year, assets)
-    if unregistered:
-        findings.append(
-            merknad(
-                "kjop_ikke_i_registeret",
-                "Disse bilagene fører noe på en konto for anleggsmidler uten at det står i "
-                "registeret: " + ", ".join(unregistered) + ". Registrer driftsmidlet, og knytt "
-                "det til bilaget.",
-            )
-        )
-
-    if year_rules is not None:
-        small = [
-            a.description
-            for a in assets
-            if a.acquired_on.year == year
-            and a.opening_value is None
-            and Saldogruppe(a.saldogruppe) in rules.SALDO_GROUPS
-            and a.cost < year_rules.capitalisation_limit
-        ]
-        if small:
-            findings.append(
-                merknad(
-                    "under_belopsgrensen",
-                    f"Kostet under {year_rules.capitalisation_limit:,.0f}".replace(",", " ")
-                    + " kroner: "
-                    + ", ".join(f"«{d}»" for d in small)
-                    + ". Slike kjøp kan også føres som kostnad med en gang (skatteloven § 14-40 "
-                    "annet ledd). Påkostning på et driftsmiddel som avskrives, skal likevel "
-                    "på saldo.",
-                )
-            )
-
-    if standing is not None:
-        # Out of date when the voucher would come out different, or when a
-        # saldo's basis moved under it: a choice of 10 000 out of 20 000 is
-        # still a lawful voucher once a new machine joins the group, but it was
-        # not made on the saldo the group has now.
-        recorded = {k: v for k, v in posted_basis.items() if v != ZERO}
-        if _comparable(lines) != await _voucher_lines(db, standing.id) or (
-            recorded != _current_basis(spec)
-        ):
-            findings.append(
-                merknad(
-                    "avskrivning_utdatert",
-                    f"Avskrivningene for {year} er ført, men registeret gir ikke lenger det "
-                    "samme bilaget. Rett dem hvis endringen i registeret er riktig.",
-                )
-            )
-    elif not lines and not blocking(findings):
-        findings.append(
-            feil("ingenting_a_fore", f"Registeret har ingen avskrivning å føre for {year}.")
-        )
-    return findings
 
 
 # --- The plan ----------------------------------------------------------------------------
@@ -652,9 +344,9 @@ async def plan(
     amount) overrides either, per saldo.
     """
     financial_year = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
+        select(FinancialYear)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .execution_options(populate_existing=True)
     )
     standing = await _standing(db, company, year)
     effective: dict[str, Decimal] = {}
@@ -681,7 +373,13 @@ async def plan(
             gain_loss_account=rolled.gain_loss,
             unposted_years=rolled.unposted_years,
         )
-    lines = _lines(year, spec.saldi)
+    lines = _lines(
+        year,
+        spec.saldi,
+        assets=rolled.register.assets if rolled is not None else (),
+        openings=rolled.register.openings if rolled is not None else (),
+        start_year=spec.start_year,
+    )
     findings = await _findings(
         db,
         company,
@@ -720,7 +418,12 @@ async def _refuse_if_later_posted(db: AsyncSession, company: Company, year: int)
             Transaction.financial_year > year,
             Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_(None),
-            ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+            ~select(reversal.id)
+            .where(
+                reversal.reverses_transaction_pk == Transaction.id,
+                reversal.posted_at.is_not(None),
+            )
+            .exists(),
         )
     )
     if later is not None:
@@ -733,24 +436,13 @@ async def _refuse_if_later_posted(db: AsyncSession, company: Company, year: int)
 async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
-    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
-    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, original.journal_id, original.financial_year
-        ),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=original.financial_year,
-        description=f"Reversering av avskrivninger {original.transaction_id}",
+    return await reverse_standing_voucher(
+        db,
+        company=company,
+        voucher_pk=voucher_pk,
+        description_prefix="Reversering av avskrivninger",
+        created_by_user_id=created_by_user_id,
     )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = created_by_user_id
-    posting.post(reversal)
-    db.add(reversal)
-    await db.flush()
-    return reversal
 
 
 async def post(
@@ -768,13 +460,25 @@ async def post(
     The plan runs again here, on what is about to be posted, so the button the
     page enabled and the rule enforced here are the same rule.
     """
-    locked_fy = await db.scalar(
-        select(FinancialYear.id)
+    # Canonical lock order: Company -> FinancialYear -> Journal (matching
+    # closing.close_year, reopen_year, and anlegg.register.set_openings).
+    # Refresh both rows with populate_existing=True after acquiring FOR UPDATE
+    # so plan() observes the latest committed closed_at / wound_up_on state.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
+    await db.scalar(
+        select(FinancialYear)
         .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if locked_fy is None:
-        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     checked = await plan(db, company=company, year=year, today=today, choices=choices)
     problems = blocking(checked.findings)
     if problems:
@@ -791,7 +495,11 @@ async def post(
         raise NoDepreciationError(f"det er ingen førte avskrivninger for {year} å rette")
     await _refuse_if_later_posted(db, company, year)
     financial_year = await ledger_service.ensure_financial_year(db, company, year)
-    await period_locks.require_period_open(db, company=company, on=financial_year.end_date)
+    end = financial_year.end_date
+    if company.wound_up_on is not None and company.wound_up_on.year == year:
+        end = min(end, company.wound_up_on)
+    await ledger_service.ensure_financial_year(db, company, year, on=end)
+    await period_locks.require_period_open(db, company=company, on=end)
 
     # Imported here: kontoplan reaches arsoppgjor.closing, which reaches this
     # module for its findings, and a top-level import would close the circle.
@@ -800,25 +508,28 @@ async def post(
     accounts: dict[str, Account] = {}
     for number in sorted({line.account_number for line in checked.lines}):
         if number in KNOWN_ACCOUNTS:
-            accounts[number] = await kontoplan.ensure_seeded_account(
-                db, company=company, number=number
-            )
+            account = await kontoplan.ensure_seeded_account(db, company=company, number=number)
         else:
-            account = await db.scalar(
+            found_account = await db.scalar(
                 select(Account).where(
                     Account.company_id == company.id, Account.account_number == number
                 )
             )
-            if account is None:  # the plan's ukjent_konto, raced by a deletion
+            if found_account is None:  # the plan's ukjent_konto, raced by a deletion
                 raise DepreciationNotPostableError(f"konto {number} finnes ikke", [])
-            accounts[number] = account
+            account = found_account
+        if not account.is_active:
+            raise InactiveAccountError(
+                f"konto {account.account_number} er deaktivert. "
+                "Aktiver den i kontoplanen før bokføring"
+            )
+        accounts[number] = account
 
     if standing is not None:
         await _reverse(
             db, company=company, voucher_pk=standing.id, created_by_user_id=created_by_user_id
         )
     journal = await _journal(db, company)
-    end = financial_year.end_date
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await ledger_service._next_voucher_number(db, journal.id, year),
@@ -894,10 +605,20 @@ async def reverse(
     db: AsyncSession, *, company: Company, year: int, created_by_user_id: int | None = None
 ) -> Transaction:
     """Withdraw the year's depreciation without replacing it."""
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
     financial_year = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
+        select(FinancialYear)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if financial_year is not None and financial_year.closed_at is not None:
         raise RegisterYearClosedError(

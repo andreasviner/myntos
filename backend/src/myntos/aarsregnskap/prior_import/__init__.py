@@ -42,7 +42,9 @@ from .types import (
     _ZIP_CHUNK_BYTES,
     ZERO,
     ImportedAarsregnskapPrior,
+    _digits,
     _effective_limit,
+    _local,
     _parse_amount,
     _round_opt,
 )
@@ -100,7 +102,7 @@ def _unpack_uploads(uploads: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
-                    inner = info.filename
+                    inner = info.filename.replace("\\", "/")
                     base = inner.rsplit("/", 1)[-1]
                     if base.startswith(".") or inner.startswith("__MACOSX/"):
                         continue
@@ -149,6 +151,24 @@ def _parse_xml_root(data: bytes, filename: str) -> ET.Element:
         ) from err
 
 
+def _extract_envelope_orgnrs(root: ET.Element) -> list[str]:
+    """Extract authoritative taxpayer TIN/orgnr from Skatteetaten envelopes or NSP roots."""
+    found: list[str] = []
+    for child in root:
+        cloc = _local(child.tag)
+        if cloc in ("tin", "organisasjonsnummer"):
+            val = _digits(child.text)
+            if val and val not in found:
+                found.append(val)
+        elif cloc in ("innsendingsinformasjon", "informasjonTilSkattelister"):
+            for sub in child:
+                if _local(sub.tag) in ("tin", "organisasjonsnummer"):
+                    val = _digits(sub.text)
+                    if val and val not in found:
+                        found.append(val)
+    return found
+
+
 def parse_prior_year_uploads(
     uploads: list[tuple[str, bytes]],
     *,
@@ -162,9 +182,10 @@ def parse_prior_year_uploads(
     rr0002_roots: list[ET.Element] = []
     nsp_roots: list[ET.Element] = []
     csv_files: list[tuple[str, bytes]] = []
+    expected_digits = _digits(expected_orgnr) if expected_orgnr else ""
 
     for filename, data in files:
-        stripped = data.lstrip()
+        stripped = data.removeprefix(b"\xef\xbb\xbf").lstrip()
         lower = filename.lower()
         if lower.endswith(".xml") or stripped.startswith(b"<"):
             root = _parse_xml_root(data, filename)
@@ -173,6 +194,14 @@ def parse_prior_year_uploads(
             else:
                 embedded = _extract_embedded_nsp_xmls(root)
                 if embedded:
+                    if expected_digits:
+                        for candidate in (root, *embedded):
+                            for doc_orgnr in _extract_envelope_orgnrs(candidate):
+                                if doc_orgnr != expected_digits:
+                                    raise InvalidAarsregnskapDataError(
+                                        f"Næringsspesifikasjonen gjelder organisasjonsnummer "
+                                        f"{doc_orgnr}, ikke {expected_digits}."
+                                    )
                     nsp_roots.extend(embedded)
         elif lower.endswith((".csv", ".tsv", ".txt")):
             csv_files.append((filename, data))

@@ -12,7 +12,7 @@ import {
   type Company,
   type FarmTaxCardState,
 } from './api';
-import { normaliseAmount } from './amount';
+import { isZeroDecimal, normaliseAmount } from './amount';
 import { el, setStatus, show } from './dom';
 import { formatDecimalInput, kroner } from './format';
 
@@ -43,9 +43,14 @@ function renderSummaryPairs(target: HTMLElement, rows: [string, string][]): void
 export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardController {
   const skStatus = el<HTMLParagraphElement>('#sk-status');
   const skForm = el<HTMLFormElement>('#skattekort-form');
+  const saveBtn = el<HTMLButtonElement>('#sk-save');
   let loadedYear: number | null = null;
+  let saving = false;
+  let loadSeq = 0;
+  let saveSeq = 0;
 
   function render(card: FarmTaxCardState): void {
+    loadSeq += 1;
     loadedYear = card.year;
     const mayWrite = deps.mayWrite();
     show(el('#skattekort'), true);
@@ -74,11 +79,12 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
     el('#sk-jk-hint').textContent =
       `Lovfestet sats for ${card.year}: minst ${formatDecimalInput(jk.lovfestet_sats)} % ved positivt grunnlag ` +
       `(tillatt ${formatDecimalInput(jk.min_sats)}–${formatDecimalInput(jk.max_sats)} %). Regnskapsresultat: ${kroner(card.regnskapsresultat)}.`;
+    const jkHasFradrag = !isZeroDecimal(jk.fradragsfoering);
     renderSummaryPairs(el('#sk-jk-summary'), [
       ['Grunnlag på jordbrukskonto', kroner(jk.grunnlag)],
       [
-        jk.fradragsfoering !== '0.00' ? 'Fradragsføring' : 'Inntektsføring',
-        jk.fradragsfoering !== '0.00' ? kroner(jk.fradragsfoering) : kroner(jk.inntektsfoering),
+        jkHasFradrag ? 'Fradragsføring' : 'Inntektsføring',
+        jkHasFradrag ? kroner(jk.fradragsfoering) : kroner(jk.inntektsfoering),
       ],
       ['Utgående saldo', kroner(jk.utgaaende_saldo)],
       ['Skattemessig effekt på resultatet', kroner(jk.skattemessig_effekt)],
@@ -92,11 +98,12 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
     el('#sk-tk-hint').textContent =
       `Tillatt sats ved dette grunnlaget: ${formatDecimalInput(tk.min_sats)}–${formatDecimalInput(tk.max_sats)} % ` +
       '(minst 20 % ved grunnlag fra 30 000 kr; 100 % hvis positivt grunnlag er under 30 000 kr).';
+    const tkHasFradrag = !isZeroDecimal(tk.fradragsfoering);
     renderSummaryPairs(el('#sk-tk-summary'), [
       ['Grunnlag på tømmerkonto', kroner(tk.grunnlag)],
       [
-        tk.fradragsfoering !== '0.00' ? 'Fradragsføring' : 'Inntektsføring',
-        tk.fradragsfoering !== '0.00' ? kroner(tk.fradragsfoering) : kroner(tk.inntektsfoering),
+        tkHasFradrag ? 'Fradragsføring' : 'Inntektsføring',
+        tkHasFradrag ? kroner(tk.fradragsfoering) : kroner(tk.inntektsfoering),
       ],
       ['Utgående saldo', kroner(tk.utgaaende_saldo)],
       ['Skattemessig effekt på resultatet', kroner(tk.skattemessig_effekt)],
@@ -118,7 +125,7 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
         kroner(jf.innehaver_fradrag),
       ],
     ];
-    if (Number(jf.ektefelle_andel_prosent) !== 0) {
+    if (!isZeroDecimal(jf.ektefelle_andel_prosent)) {
       jfRows.push([
         `Ektefelles andel (${formatDecimalInput(jf.ektefelle_andel_prosent)} %)`,
         kroner(jf.ektefelle_fradrag),
@@ -129,10 +136,13 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
     for (const input of skForm.querySelectorAll<HTMLInputElement>('input')) {
       input.disabled = !mayWrite;
     }
+    saveBtn.disabled = !mayWrite || saving;
     show(el('#sk-actions'), mayWrite);
   }
 
   function hide(): void {
+    loadSeq += 1;
+    saving = false;
     loadedYear = null;
     show(el('#skattekort'), false);
   }
@@ -144,7 +154,15 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
   skForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const company = deps.getCompany();
-    if (company === null || loadedYear === null || !deps.matchesActiveYear(loadedYear)) return;
+    if (
+      company === null ||
+      !deps.mayWrite() ||
+      saving ||
+      loadedYear === null ||
+      !deps.matchesActiveYear(loadedYear)
+    ) {
+      return;
+    }
     const targetYear = loadedYear;
     setStatus(skStatus, '');
 
@@ -155,7 +173,7 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
         setStatus(skStatus, `Ugyldig beløp i feltet «${label}».`);
         return null;
       }
-      return norm;
+      return isZeroDecimal(norm) ? '0' : norm;
     };
 
     const parseOptionalMoney = (selector: string, label: string): string | null | undefined => {
@@ -166,7 +184,7 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
         setStatus(skStatus, `Ugyldig beløp i feltet «${label}».`);
         return undefined;
       }
-      return norm;
+      return isZeroDecimal(norm) ? '0' : norm;
     };
 
     const jkIb = parseMoney('#sk-jk-ib', 'Inngående saldo (jordbrukskonto)');
@@ -189,7 +207,9 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
     if (ektefelle === null) return;
 
     const kommune = el<HTMLInputElement>('#sk-kommune').value.trim();
-    const saveBtn = el<HTMLButtonElement>('#sk-save');
+    const capturedLoadSeq = loadSeq;
+    const mySaveSeq = ++saveSeq;
+    saving = true;
     saveBtn.disabled = true;
 
     updateFarmTaxCard(company.id, {
@@ -209,7 +229,8 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
       ektefelle_andel_prosent: ektefelle,
     })
       .then((updated) => {
-        if (!deps.matchesActiveYear(targetYear)) return;
+        if (capturedLoadSeq !== loadSeq || !deps.matchesActiveYear(targetYear)) return;
+        saving = false;
         render(updated);
         setStatus(
           skStatus,
@@ -218,14 +239,17 @@ export function mountBuskapTaxCard(deps: BuskapTaxCardDeps): BuskapTaxCardContro
         );
       })
       .catch((error: unknown) => {
-        if (!deps.matchesActiveYear(targetYear)) return;
+        if (capturedLoadSeq !== loadSeq || !deps.matchesActiveYear(targetYear)) return;
         setStatus(
           skStatus,
           error instanceof ApiError ? error.message : 'Vi fikk ikke lagret skattekortet.',
         );
       })
       .finally(() => {
-        saveBtn.disabled = false;
+        if (mySaveSeq === saveSeq) {
+          saving = false;
+          saveBtn.disabled = !deps.mayWrite();
+        }
       });
   });
 

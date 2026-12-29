@@ -39,16 +39,19 @@ export function loadOccupations(): Promise<readonly Occupation[]> {
 const fold = (text: string): string => text.toLocaleLowerCase('nb').replace(/\s+/g, ' ').trim();
 
 /** Lower score is a better match; null means no match. */
-function rank(name: string, words: readonly string[]): number | null {
+function rank(
+  name: string,
+  words: readonly string[],
+  phrase: string,
+  wordStartRe: RegExp,
+): number | null {
   const first = words[0];
   if (!first) return null;
   if (!words.every((word) => name.includes(word))) return null;
-  const phrase = words.join(' ');
   if (name === phrase) return 0;
   if (name.startsWith(phrase)) return 1;
   if (name.startsWith(first)) return 2;
-  const escaped = first.replace(/[^\p{L}\p{N}]/gu, '\\$&');
-  return new RegExp(`(^|[^\\p{L}])${escaped}`, 'u').test(name) ? 3 : 4;
+  return wordStartRe.test(name) ? 3 : 4;
 }
 
 /**
@@ -66,9 +69,13 @@ export function searchOccupations(
     return all.filter((item) => item.code.startsWith(text)).slice(0, limit);
   }
   const words = text.split(' ');
+  const first = words[0] ?? '';
+  const phrase = words.join(' ');
+  const escaped = first.replace(/[^\p{L}\p{N}]/gu, '\\$&');
+  const wordStartRe = new RegExp(`(^|[^\\p{L}])${escaped}`, 'u');
   const hits: Array<{ item: Occupation; score: number }> = [];
   for (const item of all) {
-    const score = rank(fold(item.name), words);
+    const score = rank(fold(item.name), words, phrase, wordStartRe);
     if (score !== null) hits.push({ item, score });
   }
   return hits

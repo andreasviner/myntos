@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Faktura, Unit } from './api';
 import {
   canMarkInvoiceUnpaid,
@@ -79,10 +79,13 @@ describe('faktura-detail helpers', () => {
     expect(hasNonZeroDecimal(null)).toBe(false);
     expect(hasNonZeroDecimal('0.01')).toBe(true);
     expect(hasNonZeroDecimal('-10.00')).toBe(true);
+    expect(hasNonZeroDecimal('abc1')).toBe(false);
 
     expect(hasPositiveDecimal('0.00')).toBe(false);
     expect(hasPositiveDecimal('-10.00')).toBe(false);
     expect(hasPositiveDecimal('10.00')).toBe(true);
+    expect(hasPositiveDecimal('10,50')).toBe(true);
+    expect(hasPositiveDecimal('abc1')).toBe(false);
   });
 
   it('formats decimal quantities and percentages cleanly', () => {
@@ -171,6 +174,14 @@ describe('faktura-detail helpers', () => {
         voucher_id: null,
         issue_date: null,
         document_number: null,
+        document_type: 'faktura',
+      }),
+    ).toBeNull();
+    expect(
+      invoiceBilagHref({
+        voucher_id: 42,
+        issue_date: 'invalid',
+        document_number: '1001',
         document_type: 'faktura',
       }),
     ).toBeNull();
@@ -422,5 +433,88 @@ describe('faktura-detail helpers', () => {
         true,
       ),
     ).toBe(false);
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('downloadFakturaMergedPdf hardening', () => {
+  it('wraps mid-stream arrayBuffer errors as network ApiError, rejects invalid ids, and clamps header counters', async () => {
+    const store = new Map<string, string>([
+      ['myntos.company', JSON.stringify({ id: 12, name: 'Test AS', verified: true })],
+    ]);
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    });
+
+    const { downloadFakturaMergedPdf } = await import('./api/faktura_extras');
+    await expect(downloadFakturaMergedPdf(12, 0)).rejects.toMatchObject({
+      status: 0,
+      code: 'invalid_path',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Type': 'application/pdf' }),
+        arrayBuffer: async () => {
+          throw new TypeError('stream aborted');
+        },
+      })),
+    );
+    await expect(downloadFakturaMergedPdf(12, 9)).rejects.toMatchObject({
+      status: 0,
+      code: 'network',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('%PDF-1.7', {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/pdf',
+              'X-Merged-Attachments-Count': '-5',
+              'X-Skipped-Attachments-Count': 'Infinity',
+            },
+          }),
+      ),
+    );
+    const res = await downloadFakturaMergedPdf(12, 9, '../bad/fallback.pdf');
+    expect(res.mergedCount).toBe(0);
+    expect(res.skippedCount).toBe(0);
+    expect(res.filename).not.toContain('/');
+    expect(res.filename.startsWith('.')).toBe(false);
+
+    // Company switch while merged PDF download is in flight must reject with WrongCompanyError.
+    const { setActiveCompany, clearActiveCompany } = await import('./tenant');
+    setActiveCompany({ id: 12, name: 'Test AS', verified: true, orgnr: '912345678' } as never);
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          setActiveCompany({ id: 99, name: 'Other AS', verified: true, orgnr: '987654321' } as never);
+          return new Response('%PDF-1.7', {
+            status: 200,
+            headers: { 'Content-Type': 'application/pdf' },
+          });
+        }),
+      );
+      await expect(downloadFakturaMergedPdf(12, 9)).rejects.toMatchObject({
+        name: 'WrongCompanyError',
+        code: 'wrong-company',
+      });
+    } finally {
+      clearActiveCompany();
+    }
   });
 });

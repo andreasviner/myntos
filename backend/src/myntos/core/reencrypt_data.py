@@ -13,17 +13,29 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import sys
 from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.config import get_settings
+from myntos.core.config import Settings, get_settings
 from myntos.core.field_crypto import FieldCipher, resolve_field_cipher
 from myntos.db.session import dispose_engine, get_session_factory
 from myntos.domain.lonn import pii as payroll_pii
 from myntos.domain.webhooks import crypto as webhook_crypto
+
+logger = logging.getLogger(__name__)
+
+
+def _has_webhook_key_env(settings: Settings) -> bool:
+    return bool(
+        settings.webhook_encryption_key.strip()
+        or settings.totp_encryption_key.strip()
+        or settings.government_token_key.strip()
+    )
+
 
 # Allowlisted (table, column, aad) triples matching every EncryptedText column.
 ENCRYPTED_COLUMNS: tuple[tuple[str, str, str], ...] = (
@@ -125,17 +137,18 @@ async def reencrypt_fields(
         summary.payroll_pii_already_current = pii_res.already_current
         summary.payroll_pii_reencrypted = pii_res.reencrypted
 
-    if include_webhooks and (
-        settings.webhook_encryption_key
-        or settings.totp_encryption_key
-        or settings.government_token_key
-    ):
-        wh_res = await webhook_crypto.reencrypt_webhook_secrets(
-            session, settings=settings, apply=apply
-        )
-        summary.webhooks_scanned = wh_res.scanned
-        summary.webhooks_already_current = wh_res.already_current
-        summary.webhooks_reencrypted = wh_res.reencrypted
+    if include_webhooks:
+        if webhook_crypto.is_webhooks_configured(settings):
+            wh_res = await webhook_crypto.reencrypt_webhook_secrets(
+                session, settings=settings, apply=apply
+            )
+            summary.webhooks_scanned = wh_res.scanned
+            summary.webhooks_already_current = wh_res.already_current
+            summary.webhooks_reencrypted = wh_res.reencrypted
+        elif _has_webhook_key_env(settings):
+            logger.warning(
+                "Skipping webhook secret re-encryption: configured webhook/fallback key is invalid"
+            )
 
     if apply:
         await session.commit()
@@ -146,11 +159,7 @@ async def _run(args: argparse.Namespace) -> int:
     settings = get_settings()
     cipher = resolve_field_cipher()
     has_pii = payroll_pii.is_pii_encryption_configured(settings)
-    has_wh = bool(
-        settings.webhook_encryption_key
-        or settings.totp_encryption_key
-        or settings.government_token_key
-    )
+    has_wh = webhook_crypto.is_webhooks_configured(settings)
     if cipher is None and not has_pii and not has_wh:
         print(
             "Error: no encryption key configured "

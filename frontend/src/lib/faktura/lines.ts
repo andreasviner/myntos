@@ -9,6 +9,7 @@ import {
   type LinePayload,
   type SalesTaxOption,
 } from '../api';
+import { createRequestSequence, type RequestSequence } from '../async_guards';
 import { el, show } from '../dom';
 import {
   formatDecimalInput,
@@ -25,6 +26,7 @@ import { parseInvoiceLines, productToInvoiceLine, type RawInvoiceLine } from '..
 import { DOCUMENT_TEXT_ATTR, documentLanguage } from '../spellcheck';
 import { buildFakturaBookingContext } from './booking_context';
 import { blankBuyerField, getBuyerField } from './buyer_fields';
+import { computeInvoiceTotalsExact } from './decimal_math';
 import { blank, focusLineField, setField, value } from './dom';
 import {
   EXEMPT_SALES_ACCOUNT,
@@ -232,8 +234,13 @@ export function defaultTaxCode(ctx: FakturaContext): string {
  * wrong code without saying it changed, and that is exactly the mistake this
  * function exists to prevent.
  */
-export function sellableTaxOptions(ctx: FakturaContext, keep?: string): SalesTaxOption[] {
-  if (invoiceVatActive(ctx)) return ctx.state.catalogue.tax_options;
+export function sellableTaxOptions(
+  ctx: FakturaContext,
+  keep?: string,
+  vatActiveOverride?: boolean,
+): SalesTaxOption[] {
+  const active = vatActiveOverride ?? invoiceVatActive(ctx);
+  if (active) return ctx.state.catalogue.tax_options;
   const baseNoVat = ctx.state.catalogue.tax_options.find((option) => option.tax_code === NO_VAT_CODE);
   const options: SalesTaxOption[] = baseNoVat ? [baseNoVat] : [];
   if (ctx.state.company.orgnr !== null) {
@@ -341,7 +348,20 @@ export function parsedExchangeRate(ctx: FakturaContext): number {
   return Number.isFinite(num) && num > 0 ? num : 0;
 }
 
+const fxRateSequences = new WeakMap<FakturaContext, RequestSequence>();
+
+function fxRateSequence(ctx: FakturaContext): RequestSequence {
+  let seq = fxRateSequences.get(ctx);
+  if (seq === undefined) {
+    seq = createRequestSequence();
+    fxRateSequences.set(ctx, seq);
+  }
+  return seq;
+}
+
 export function syncFxUI(ctx: FakturaContext): void {
+  fxRateSequence(ctx).invalidate();
+  el<HTMLButtonElement>('#fx-fetch-rate').disabled = false;
   const currency = selectedCurrency(ctx);
   const isForeign = currency !== 'NOK';
   show(el('#fx-rate-box'), isForeign);
@@ -405,6 +425,8 @@ export function fxPayload(ctx: FakturaContext):
 export async function fetchNorgesBankRate(ctx: FakturaContext): Promise<void> {
   const currency = selectedCurrency(ctx);
   if (currency === 'NOK') return;
+  const seq = fxRateSequence(ctx);
+  const ticket = seq.next();
   const btn = el<HTMLButtonElement>('#fx-fetch-rate');
   const hint = el('#fx-rate-hint');
   const lookupDate = blank(ctx.dom, 'issue_date') ?? blank(ctx.dom, 'delivery_date') ?? todayIso();
@@ -415,6 +437,7 @@ export async function fetchNorgesBankRate(ctx: FakturaContext): Promise<void> {
   );
   try {
     const rate = await getExchangeRate(ctx.state.company.id, currency, lookupDate);
+    if (!seq.isCurrent(ticket) || selectedCurrency(ctx) !== currency) return;
     const formattedRate = formatExchangeRateValue(rate.exchange_rate);
     setField(ctx.dom, 'exchange_rate', formattedRate);
     setField(ctx.dom, 'exchange_rate_date', rate.quoted_on);
@@ -424,6 +447,7 @@ export async function fetchNorgesBankRate(ctx: FakturaContext): Promise<void> {
     );
     recalculate(ctx);
   } catch (error: unknown) {
+    if (!seq.isCurrent(ticket) || selectedCurrency(ctx) !== currency) return;
     hint.textContent =
       error instanceof ApiError
         ? error.message
@@ -432,7 +456,7 @@ export async function fetchNorgesBankRate(ctx: FakturaContext): Promise<void> {
             `Could not find ${currency} rate from Norges Bank. Enter the rate manually.`,
           );
   } finally {
-    btn.disabled = false;
+    if (seq.isCurrent(ticket)) btn.disabled = false;
   }
 }
 
@@ -513,70 +537,65 @@ export function documentDiscountPayload(ctx: FakturaContext):
  */
 export function recalculate(ctx: FakturaContext): void {
   const currency = selectedCurrency(ctx);
-  let lineSum = 0;
-  const buckets = new Map<number, number>();
-  for (const row of ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')) {
-    const quantity = Number(normaliseAmount(value(row, 'quantity'), 6) ?? '0') || 0;
-    const price = Number(normaliseAmount(value(row, 'unit_price'), 4) ?? '0') || 0;
-    const discount = Number(normaliseAmount(value(row, 'discount_percent'), 4) ?? '0') || 0;
-    const rate = rateFor(ctx, value(row, 'tax_code'));
-    const lineNet = quantity * price * (1 - discount / 100);
-    lineSum += lineNet;
-    buckets.set(rate, (buckets.get(rate) ?? 0) + lineNet);
+  const rows = [...ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')];
+  const reverseCharge =
+    ctx.dom.form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked === true;
+  const modeRaw = value(ctx.dom.form, 'document_discount_mode') || 'none';
+  const discountMode: 'none' | 'percent' | 'amount' =
+    modeRaw === 'percent' || modeRaw === 'amount' ? modeRaw : 'none';
+
+  const totals = computeInvoiceTotalsExact({
+    lines: rows.map((row) => ({
+      quantity: value(row, 'quantity'),
+      unitPrice: value(row, 'unit_price'),
+      discountPercent: value(row, 'discount_percent'),
+      ratePercent: catalogueRatePercentString(ctx, value(row, 'tax_code')),
+    })),
+    discountMode,
+    discountValueRaw: value(ctx.dom.form, 'document_discount_value'),
+    reverseCharge,
+    exchangeRateRaw: currency === 'NOK' ? undefined : value(ctx.dom.form, 'exchange_rate'),
+  });
+
+  rows.forEach((row, index) => {
     const amount = row.querySelector<HTMLElement>('[data-line-amount]');
-    if (amount !== null) amount.textContent = formatMoney(lineNet.toFixed(2), currency);
-  }
-
-  const mode = value(ctx.dom.form, 'document_discount_mode') || 'none';
-  const discVal =
-    Number(
-      normaliseAmount(value(ctx.dom.form, 'document_discount_value'), mode === 'percent' ? 4 : 2) ?? '0',
-    ) || 0;
-  let allowance = 0;
-  let vat = 0;
-  if (mode === 'percent' && discVal > 0 && lineSum > 0) {
-    const factor = Math.min(1, Math.max(0, discVal / 100));
-    for (const [rate, basis] of buckets) {
-      const share = basis > 0 ? basis * factor : 0;
-      allowance += share;
-      vat += (basis - share) * rate;
+    if (amount !== null) {
+      amount.textContent = formatMoney(totals.lineNets[index] ?? '0.00', currency);
     }
-  } else if (mode === 'amount' && discVal > 0 && lineSum > 0) {
-    const cap = Math.min(lineSum, Math.max(0, discVal));
-    allowance = cap;
-    for (const [rate, basis] of buckets) {
-      const share = basis > 0 ? (cap * basis) / lineSum : 0;
-      vat += (basis - share) * rate;
-    }
-  } else {
-    for (const [rate, basis] of buckets) {
-      vat += basis * rate;
-    }
-  }
+  });
 
-  const net = lineSum - allowance;
-  const gross = net + vat;
-  show(el('#total-allowance-row'), allowance > 0);
-  el('#total-allowance').textContent = `-${formatMoney(allowance.toFixed(2), currency)}`;
-  el('#total-net').textContent = formatMoney(net.toFixed(2), currency);
-  el('#total-vat').textContent = formatMoney(vat.toFixed(2), currency);
-  el('#total-gross').textContent = formatMoney(gross.toFixed(2), currency);
+  show(el('#total-allowance-row'), totals.allowanceOre > 0n);
+  el('#total-allowance').textContent = `-${formatMoney(totals.allowance, currency)}`;
+  el('#total-net').textContent = formatMoney(totals.net, currency);
+  el('#total-vat').textContent = formatMoney(totals.vat, currency);
+  el('#total-gross').textContent = formatMoney(totals.gross, currency);
 
-  const fxRate = currency === 'NOK' ? 0 : parsedExchangeRate(ctx);
-  const showNok = currency !== 'NOK' && fxRate > 0;
+  const showNok = currency !== 'NOK' && totals.vatNok !== null && totals.grossNok !== null;
   show(el('#total-nok-vat-row'), showNok);
   show(el('#total-nok-gross-row'), showNok);
   if (showNok) {
-    el('#total-nok-vat').textContent = kroner((vat * fxRate).toFixed(2));
-    el('#total-nok-gross').textContent = kroner((gross * fxRate).toFixed(2));
+    el('#total-nok-vat').textContent = kroner(totals.vatNok!);
+    el('#total-nok-gross').textContent = kroner(totals.grossNok!);
   }
   show(el('#form-totals'), ctx.dom.linesBox.children.length > 0);
 }
 
+/** Raw VAT rate percentage string from the catalogue (e.g. "25"), ignoring reverse_charge. */
+export function catalogueRatePercentString(ctx: FakturaContext, taxCode: string): string {
+  const resolved = parseTaxSelectValue(taxCode).tax_code;
+  const option = ctx.state.catalogue.tax_options.find((entry) => entry.tax_code === resolved);
+  return option === undefined ? '0' : option.rate_percent;
+}
+
+/** Raw VAT rate percentage from the catalogue (e.g. 25 for 25%), ignoring any form's reverse_charge checkbox. */
+export function catalogueRatePercent(ctx: FakturaContext, taxCode: string): number {
+  const option = ctx.state.catalogue.tax_options.find((entry) => entry.tax_code === taxCode);
+  return option === undefined ? 0 : Number(option.rate_percent) || 0;
+}
+
 export function rateFor(ctx: FakturaContext, taxCode: string): number {
   if (ctx.dom.form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked === true) return 0;
-  const option = ctx.state.catalogue.tax_options.find((entry) => entry.tax_code === taxCode);
-  return option === undefined ? 0 : Number(option.rate_percent) / 100;
+  return catalogueRatePercent(ctx, taxCode) / 100;
 }
 
 export function buildPayload(ctx: FakturaContext) {

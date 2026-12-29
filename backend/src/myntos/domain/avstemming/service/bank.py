@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -18,9 +19,9 @@ from myntos.domain.avstemming.service.types import (
     Psd2AccountReconciliationSnapshot,
     ReconciliationCheck,
     UnmatchedBankLineRow,
-    _fmt_nok,
     _fmt_oslo_dt,
 )
+from myntos.domain.avstemming.skatt_booking import format_nok as _fmt_nok
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
 from myntos.domain.bank.payment_models import (
@@ -32,6 +33,34 @@ from myntos.domain.ledger.chart import BANK_ACCOUNT
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.integrations import open_banking
+
+
+def _normalize_psd2_account_no(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[\s.-]+", "", raw.strip().upper())
+    if not cleaned:
+        return None
+    if len(cleaned) == 15 and cleaned.startswith("NO") and cleaned[2:].isdigit():
+        return cleaned[4:]
+    return cleaned
+
+
+def _connected_account_identity_keys(acct: BankConnectedAccount) -> tuple[str, ...]:
+    keys: list[str] = []
+    if acct.company_bank_account_id is not None:
+        keys.append(f"ba:{acct.company_bank_account_id}")
+    ba_no = acct.company_bank_account.account if acct.company_bank_account is not None else None
+    for raw in (ba_no, acct.bban, acct.iban):
+        norm = _normalize_psd2_account_no(raw)
+        if norm:
+            key = f"acct:{norm}"
+            if key not in keys:
+                keys.append(key)
+    if not keys:
+        ext = (acct.external_account_id or "").strip()
+        keys.append(f"ext:{ext}" if ext else f"row:{acct.id}")
+    return tuple(keys)
 
 
 async def _load_psd2_bank_snapshot(
@@ -71,8 +100,10 @@ async def _load_psd2_bank_snapshot(
         consents, connected_accounts=all_connected_rows, now=ref_now
     )
     active_status_by_consent: dict[int, str] = {}
+    consent_by_id: dict[int, BankConsent] = {}
     expiring_count = 0
     for consent, health in evaluated_consents:
+        consent_by_id[consent.id] = consent
         if health.effective_status in _ACTIVE_CONSENT_STATUSES:
             active_status_by_consent[consent.id] = health.effective_status
         if health.needs_renewal_reminder:
@@ -81,11 +112,23 @@ async def _load_psd2_bank_snapshot(
     if not active_status_by_consent:
         return (), None, None, None, expiring_count
 
+    epoch = as_utc(datetime(1970, 1, 1))
+
+    def _consent_rank(acct: BankConnectedAccount) -> tuple[int, datetime, int, datetime, int]:
+        c = consent_by_id[acct.consent_id]
+        is_aktiv = 1 if active_status_by_consent[c.id] == BankConsentStatus.AKTIV.value else 0
+        c_ts_raw = c.granted_at or c.created_at
+        c_ts = as_utc(c_ts_raw) if c_ts_raw is not None else epoch
+        a_ts = as_utc(acct.created_at) if acct.created_at is not None else epoch
+        return (is_aktiv, c_ts, c.id, a_ts, acct.id)
+
     connected_rows = [
         acct for acct in all_connected_rows if acct.consent_id in active_status_by_consent
     ]
+    connected_rows.sort(key=_consent_rank, reverse=True)
 
     snapshots: list[Psd2AccountReconciliationSnapshot] = []
+    seen_identities: set[str] = set()
     booked_sum = ZERO
     has_booked = False
     avail_sum = ZERO
@@ -93,6 +136,10 @@ async def _load_psd2_bank_snapshot(
     latest_sync: datetime | None = None
 
     for acct in connected_rows:
+        ident_keys = _connected_account_identity_keys(acct)
+        if any(k in seen_identities for k in ident_keys):
+            continue
+        seen_identities.update(ident_keys)
         ccy = (acct.balance_currency or acct.currency or "NOK").strip().upper()
         booked = (
             Decimal(str(acct.booked_balance)).quantize(ORE)
@@ -357,6 +404,7 @@ async def _check_bank(
         start=ZERO,
     ).quantize(ORE)
     latest_date = max(s.to_date for s in latest_per_account.values())
+    oldest_latest_date = min(s.to_date for s in latest_per_account.values())
     diff = (gl_bank_total - stmt_closing).quantize(ORE)
 
     # Check each bank GL account independently when multiple bank GL accounts exist so
@@ -410,9 +458,21 @@ async def _check_bank(
             f"Siste importerte kontoutskrift slutter {latest_date:%d.%m.%Y}, før "
             f"avstemmingsdato {as_of:%d.%m.%Y}."
         )
+    elif oldest_latest_date < as_of:
+        issues.append(
+            f"Siste importerte kontoutskrift slutter {oldest_latest_date:%d.%m.%Y}, før "
+            f"avstemmingsdato {as_of:%d.%m.%Y}."
+        )
 
     status: CheckStatus = (
-        "avstemt" if (diff == ZERO and not per_account_issues and unmatched_count == 0) else "avvik"
+        "avstemt"
+        if (
+            diff == ZERO
+            and not per_account_issues
+            and unmatched_count == 0
+            and oldest_latest_date >= as_of
+        )
+        else "avvik"
     )
     if status == "avstemt":
         summary = (

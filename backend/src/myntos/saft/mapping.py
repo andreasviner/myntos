@@ -57,8 +57,8 @@ from myntos.saft.reader import SaftBalances, SourceAccount
 ZERO = Decimal("0.00")
 VAT_SETTLEMENT_ACCOUNT = "2740"
 _VAT_GROUPING = ("kortsiktigGjeld", "2740")
-_FOUR_DIGITS = re.compile(r"^([1-8]\d{3})")
-_FARM_ACCOUNT = re.compile(r"^\d{4}(\d{2})(\d{3})?$")
+_FOUR_DIGITS = re.compile(r"^([1-8]\d{3})", re.ASCII)
+_FARM_ACCOUNT = re.compile(r"^\d{4}(\d{2})(\d{3})?$", re.ASCII)
 
 #: Bank and deposit account bases that safely auto-split when multiple active
 #: sub-accounts share the same four-digit prefix (e.g. Fiken 1920:01, 1920:02).
@@ -219,7 +219,7 @@ def header_bank_gl_ids(balances_list: Sequence[SaftBalances]) -> set[str]:
 
 def is_bank_series_target(number: str | None) -> bool:
     """Whether ``number`` sits in NS 4102 bank/deposit series (192x, 195x, 196x-198x)."""
-    if number is None or len(number) != 4 or not number.isdigit():
+    if number is None or len(number) != 4 or not (number.isascii() and number.isdigit()):
         return False
     return number.startswith(("192", "195")) or "1960" <= number <= "1989"
 
@@ -395,6 +395,15 @@ def _same_statement_side(source_default: str, target_number: str) -> bool:
     return (source_default[0] in ("1", "2")) == (target_number[0] in ("1", "2"))
 
 
+def _statutory_control_kind(target_number: str) -> str | None:
+    """Return ``'reskontro'`` or ``'mva'`` if ``target_number`` is a statutory control account."""
+    if target_number in {RECEIVABLES_ACCOUNT, PAYABLES_ACCOUNT}:
+        return "reskontro"
+    if target_number.startswith(("270", "271")) or target_number == VAT_SETTLEMENT_ACCOUNT:
+        return "mva"
+    return None
+
+
 def validate_account_mappings(
     raw_entries: Sequence[tuple[str, str, str | None, bool | None]],
     *,
@@ -409,11 +418,19 @@ def validate_account_mappings(
     """
     validated: dict[str, AccountMappingChoice] = {}
     new_target_descriptions: dict[str, str] = {}
+    seen_sources: set[str] = set()
 
     for raw_source, raw_target, raw_desc, raw_is_bank in raw_entries:
+        if "\x00" in raw_source or (raw_desc is not None and "\x00" in raw_desc):
+            raise InvalidAccountMappingError("ugyldig kildekonto i kontokoblingen")
         source_id = raw_source.strip()
         if not source_id or len(source_id) > 64:
             raise InvalidAccountMappingError("ugyldig kildekonto i kontokoblingen")
+        if source_id in seen_sources:
+            raise InvalidAccountMappingError(
+                f"kildekonto {source_id} er oppgitt flere ganger i kontokoblingen"
+            )
+        seen_sources.add(source_id)
         try:
             target = kontoplan.validate_number(raw_target)
         except InvalidAccountNumberError as error:
@@ -450,6 +467,20 @@ def validate_account_mappings(
                 f"konto {source_id} kan ikke kobles til {target}: balansekontoer (klasse 1-2) "
                 "og resultatkontoer (klasse 3-8) kan ikke blandes"
             )
+        # Never allow ordinary source accounts to be mapped ONTO statutory control
+        # accounts (1500/2400 reskontro, 270x/271x/2740 VAT) unless source_id itself
+        # defaults to that control account.
+        target_control = _statutory_control_kind(target)
+        if target_control == "reskontro" and default != target:
+            raise InvalidAccountMappingError(
+                f"konto {source_id} kan ikke kobles til reskontrokonto {target}"
+            )
+        if target_control == "mva":
+            allowed_vat = vat_control_target(default)
+            if locked != "mva" and default != target and allowed_vat != target:
+                raise InvalidAccountMappingError(
+                    f"konto {source_id} kan ikke kobles til mva-konto {target}"
+                )
 
         existing = existing_accounts.get(target)
         is_bank = raw_is_bank
@@ -530,17 +561,22 @@ def parse_stored_mappings(
         return None
     parsed: dict[str, AccountMappingChoice] = {}
     for source_id, item in raw.items():
-        if not isinstance(source_id, str) or not isinstance(item, Mapping):
+        if not isinstance(source_id, str) or "\x00" in source_id or not isinstance(item, Mapping):
             continue
         target = item.get("target_number")
-        if not isinstance(target, str) or not target.strip():
+        if not isinstance(target, str) or "\x00" in target or not target.strip():
             continue
         desc = item.get("description")
+        clean_desc = (
+            desc.replace("\x00", "").strip()[:255]
+            if isinstance(desc, str) and desc.strip()
+            else None
+        )
         is_bank = item.get("is_bank_account")
         auto_split = bool(item.get("auto_split", False))
         parsed[source_id] = AccountMappingChoice(
             target_number=target.strip(),
-            description=desc.strip()[:255] if isinstance(desc, str) and desc.strip() else None,
+            description=clean_desc or None,
             is_bank_account=bool(is_bank) if isinstance(is_bank, bool) else None,
             auto_split=auto_split,
         )
@@ -587,31 +623,40 @@ async def save_company_mappings(
         )
     }
     now = utc_now()
+    safe_software = software.replace("\x00", "")[:255] if software else None
     keep_sources: set[str] = set()
     for source_id, choice in mappings.items():
-        default = target_account(source_id)
+        clean_source = source_id.replace("\x00", "").strip()[:64]
+        if not clean_source:
+            continue
+        default = target_account(clean_source)
         if default == choice.target_number and not choice.is_bank_account:
             continue
-        keep_sources.add(source_id)
-        row = existing.get(source_id)
+        clean_desc = (
+            choice.description.replace("\x00", "").strip()[:255] or None
+            if choice.description is not None
+            else None
+        )
+        keep_sources.add(clean_source)
+        row = existing.get(clean_source)
         if row is None:
             db.add(
                 SaftAccountMapping(
                     company_id=company.id,
-                    source_account_id=source_id,
+                    source_account_id=clean_source,
                     target_account_number=choice.target_number,
-                    description=choice.description,
+                    description=clean_desc,
                     is_bank_account=bool(choice.is_bank_account),
-                    source_software=software[:255] if software else None,
+                    source_software=safe_software,
                     updated_at=now,
                 )
             )
         else:
             row.target_account_number = choice.target_number
-            row.description = choice.description
+            row.description = clean_desc
             row.is_bank_account = bool(choice.is_bank_account)
-            if software:
-                row.source_software = software[:255]
+            if safe_software:
+                row.source_software = safe_software
             row.updated_at = now
 
     for source_id, row in existing.items():

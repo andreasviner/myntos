@@ -98,6 +98,9 @@ export function hasCustomKidSettings(konto: {
 }
 
 export function mod10CheckDigit(base: string): string {
+  if (!/^\d*$/.test(base)) {
+    throw new RangeError('KID base must contain ASCII digits only');
+  }
   let total = 0;
   for (let pos = 0; pos < base.length; pos += 1) {
     const digit = Number(base[base.length - 1 - pos]);
@@ -108,6 +111,7 @@ export function mod10CheckDigit(base: string): string {
 }
 
 export function mod11CheckDigit(base: string): string | null {
+  if (base === '' || !/^\d+$/.test(base)) return null;
   let total = 0;
   for (let pos = 0; pos < base.length; pos += 1) {
     const digit = Number(base[base.length - 1 - pos]);
@@ -126,12 +130,12 @@ function completeMod11(base: string, fixedLength: number | null, prefixLen: numb
   if (fixedLength !== null) {
     const tail = base.slice(prefixLen);
     if (tail.startsWith('0')) {
-      const cand = `${base.slice(0, prefixLen)}1${tail.slice(1)}`;
+      const cand = `${base.slice(0, prefixLen)}9${tail.slice(1)}`;
       const check = mod11CheckDigit(cand);
       if (check !== null) return cand + check;
     }
     for (let pos = prefixLen; pos < base.length; pos += 1) {
-      for (const rep of '1234567890') {
+      for (const rep of '9876543210') {
         if (rep === base[pos]) continue;
         const cand = `${base.slice(0, pos)}${rep}${base.slice(pos + 1)}`;
         const check = mod11CheckDigit(cand);
@@ -159,6 +163,22 @@ function completeMod11(base: string, fixedLength: number | null, prefixLen: numb
         const check = mod11CheckDigit(cand);
         if (check !== null) return cand + check;
       }
+    }
+    // At KID_MAX_LENGTH - 2..KID_MAX_LENGTH - 1 where separator digits do not
+    // fit, adjust a digit in tail (then prefix) matching backend `_complete_mod11`.
+    for (let pos = prefixLen; pos < base.length; pos += 1) {
+      for (const rep of '9876543210') {
+        if (rep === base[pos]) continue;
+        const cand = `${base.slice(0, pos)}${rep}${base.slice(pos + 1)}`;
+        const check = mod11CheckDigit(cand);
+        if (check !== null) return cand + check;
+      }
+    }
+    for (const rep of '9876543210') {
+      if (rep === base[0]) continue;
+      const cand = `${rep}${base.slice(1)}`;
+      const check = mod11CheckDigit(cand);
+      if (check !== null) return cand + check;
     }
   } else {
     for (const marker of '123456789') {
@@ -295,14 +315,15 @@ export function buildKidPreview(documentNumber: string, opts: KidPreviewOptions 
       `^\\s*(?:[A-Za-z][A-Za-z0-9]{0,7})?${yearPrefix}\\D+(\\d+)\\s*$`,
     ).exec(coreNumber);
     let yearNumber: string;
+    const trimmedCore = coreNumber.trim();
     if (yearSepMatch !== null) {
       yearNumber = yearSepMatch[1]!.replace(/^0+/, '') || '0';
     } else if (
-      /^\d+$/.test(coreNumber) &&
-      coreNumber.length >= 6 &&
-      coreNumber.startsWith(yearPrefix)
+      /^\d+$/.test(trimmedCore) &&
+      trimmedCore.length >= 6 &&
+      trimmedCore.startsWith(yearPrefix)
     ) {
-      yearNumber = coreNumber.slice(yearPrefix.length).replace(/^0+/, '') || '0';
+      yearNumber = trimmedCore.slice(yearPrefix.length).replace(/^0+/, '') || '0';
     } else {
       yearNumber = digitsOnly;
     }

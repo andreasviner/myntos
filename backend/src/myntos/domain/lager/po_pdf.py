@@ -124,7 +124,7 @@ def _fmt_date(value: date) -> str:
 
 def _po_header(page: _Page, data: PurchaseOrderPdfData, *, page_no: int, page_count: int) -> float:
     top = PAGE_HEIGHT - MARGIN
-    page.text(MARGIN, top - 4, data.company_name, size=14, bold=True)
+    page.text(MARGIN, top - 4, truncate(data.company_name, 14, 320), size=14, bold=True)
     page.right(RIGHT_X, top - 4, "INNKJØPSORDRE", size=15, bold=True)
 
     y = float(top - 20)
@@ -207,16 +207,24 @@ def _po_table_head(page: _Page, y: float) -> float:
 def render_purchase_order_pdf(data: PurchaseOrderPdfData) -> bytes:
     """Render an A4 Norwegian Innkjøpsordre PDF as bytes."""
     rows = list(data.lines)
-    # Paginate lines cleanly (up to 24 rows on page 1, 34 on subsequent pages).
-    chunks: list[list[PurchaseOrderPdfLine]] = []
-    if not rows:
+    probe = _Page()
+    start_y = _po_table_head(probe, _po_header(probe, data, page_no=1, page_count=2))
+    note_lines = wrap(data.notes, 8.5, CONTENT_WIDTH)[:8] if data.notes else []
+    footer_height = 40.0 + ((16.0 + 11.0 * len(note_lines)) if note_lines else 0.0)
+    row_step = 15.0
+
+    chunks: list[list[PurchaseOrderPdfLine]] = [[]]
+    y = start_y
+    for idx, line in enumerate(rows):
+        is_last = idx == len(rows) - 1
+        floor = (BOTTOM_LIMIT + footer_height) if is_last else BOTTOM_LIMIT
+        if y - row_step < floor and chunks[-1]:
+            chunks.append([])
+            y = start_y
+        chunks[-1].append(line)
+        y -= row_step
+    if y - footer_height < MARGIN and chunks[-1]:
         chunks.append([])
-    else:
-        idx = 0
-        while idx < len(rows):
-            cap = 22 if not chunks else 32
-            chunks.append(rows[idx : idx + cap])
-            idx += cap
 
     pages: list[_Page] = []
     total_pages = len(chunks)
@@ -238,7 +246,7 @@ def render_purchase_order_pdf(data: PurchaseOrderPdfData) -> bytes:
             page.right(464.0, y, _fmt_kr(line.unit_price), size=9)
             page.right(496.0, y, line.tax_code, size=9)
             page.right(RIGHT_X, y, _fmt_kr(line.line_total), size=9)
-            y -= 15
+            y -= row_step
 
         if page_idx == total_pages - 1:
             y -= 6
@@ -248,11 +256,11 @@ def render_purchase_order_pdf(data: PurchaseOrderPdfData) -> bytes:
             page.right(RIGHT_X, y, f"{_fmt_kr(data.net_total)} {data.currency}", size=10, bold=True)
             y -= 20
 
-            if data.notes:
+            if note_lines:
                 page.text(MARGIN, y, "Merknader", size=8.5, bold=True)
                 y -= 12
-                for note_line in wrap(data.notes, 8.5, CONTENT_WIDTH)[:8]:
-                    if y < BOTTOM_LIMIT:
+                for note_line in note_lines:
+                    if y < MARGIN:
                         break
                     page.text(MARGIN, y, note_line, size=8.5)
                     y -= 11
@@ -270,7 +278,7 @@ def po_filename(po_number: int) -> str:
 
 def _pick_header(page: _Page, data: PickListPdfData, *, page_no: int, page_count: int) -> float:
     top = PAGE_HEIGHT - MARGIN
-    page.text(MARGIN, top - 4, data.company_name, size=13, bold=True)
+    page.text(MARGIN, top - 4, truncate(data.company_name, 13, 340), size=13, bold=True)
     page.right(RIGHT_X, top - 4, "PLUKKLISTE", size=15, bold=True)
 
     y = float(top - 20)

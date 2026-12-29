@@ -479,3 +479,138 @@ def test_error_wrapper_parsers_handle_all_affixes_in_linear_time() -> None:
         "Ugyldig organisasjonsnummer:"
     )
     assert time.monotonic() - t0 < 0.5
+
+
+@pytest.mark.parametrize(
+    "norwegian_sample",
+    [
+        "Automatisk bankkobling (PSD2) er ikke tilgjengelig i et testforetak. "
+        "Du kan fortsatt importere kontoutskrift manuelt (CSV eller camt.053) "
+        "for å teste bankavstemming.",
+        "Automatisk bankkobling (PSD2) er ikke tilgjengelig i et testforetak. "
+        "Du kan fortsatt importere kontoutskrifter (CSV eller camt.053) manuelt "
+        "for å teste bankavstemming.",
+        "Automatisk bankkobling (PSD2) krever en betalt plan i produksjon. "
+        "På gratisplanen kan du fortsatt importere camt.053-kontoutskrifter, "
+        "OCR/camt.054 og eksportere pain.001-betalingsfiler gratis.",
+        "PSD2-samtykket utløper snart. "
+        "Forny samtykket snart for å unngå opphold i banktransaksjonene.",
+        "Altinn Dialogporten er ikke tilgjengelig i et testforetak.",
+        "Oppslag mot Merverdiavgiftsregisteret er ikke tilgjengelig i et testforetak.",
+        "Oppslag mot Skatteetatens innsendingsstatus er ikke tilgjengelig i et testforetak.",
+        "Bekreft e-postadressen din først (lenken i e-posten) før du bruker KI i et testforetak.",
+    ],
+)
+def test_open_banking_and_test_company_messages_translate_without_audit_leaks(
+    norwegian_sample: str,
+) -> None:
+    """Open Banking and test-company messages must translate cleanly with zero audit ERRORs."""
+    root_myntos = logging.getLogger("myntos")
+    had_handler = recorder.RECORDER in root_myntos.handlers
+    if not had_handler:
+        root_myntos.addHandler(recorder.RECORDER)
+    recorder.RECORDER.take()
+    try:
+        translated = em.localize_text(norwegian_sample, language="en")
+        assert translated != norwegian_sample
+        assert not looks_like_untranslated_norwegian(translated), translated
+        assert recorder.RECORDER.take() == []
+    finally:
+        recorder.RECORDER.take()
+        if not had_handler:
+            root_myntos.removeHandler(recorder.RECORDER)
+
+
+def test_open_banking_status_in_english_on_test_company_emits_zero_i18n_audit_errors(
+    client: TestClient,
+) -> None:
+    """Regression for myntos#101: GET /betalinger/bankkobling on an English test company."""
+    from datetime import date
+    from decimal import Decimal
+
+    from myntos.api.v1.bank_payments_helpers import _localize_open_banking_message
+    from myntos.api.v1.open_banking_ztl.helpers import instruction_response
+    from myntos.core.clock import utc_now
+    from myntos.core.i18n import _current_lang
+    from myntos.domain.bank.payment_models import BankPaymentInstruction
+    from tests.conftest import register, write
+
+    session = register(client, "en-psd2-test@example.com")
+    org_id = session["memberships"][0]["organization_id"]
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={"organization_id": org_id, "is_test": True, "vat_registered": True},
+    )
+    assert created.status_code == 201, created.text
+    company_id = created.json()["id"]
+
+    root_myntos = logging.getLogger("myntos")
+    had_handler = recorder.RECORDER in root_myntos.handlers
+    if not had_handler:
+        root_myntos.addHandler(recorder.RECORDER)
+    recorder.RECORDER.take()
+
+    try:
+        resp = client.get(
+            f"/api/v1/companies/{company_id}/betalinger/bankkobling",
+            headers={"X-Myntos-Language": "en"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["plan_allowed"] is False
+        assert body["plan_message"] is not None
+        assert "test company" in body["plan_message"].lower()
+        assert not looks_like_untranslated_norwegian(body["plan_message"])
+        for provider in body["providers"]:
+            assert not looks_like_untranslated_norwegian(provider["status_message"])
+        assert recorder.RECORDER.take() == []
+
+        # Payment remittance ``message`` is customer/bank data, not system prose:
+        # serializing a Norwegian remittance message in English mode must keep it
+        # verbatim and never trigger an ``i18n_audit`` ERROR.
+        now_ts = utc_now()
+        remittance = "Betaling for faktura som ikke har KID fra leverandøren"
+        row = BankPaymentInstruction(
+            id=1,
+            company_id=company_id,
+            provider="ztl",
+            kind="domestic",
+            end_to_end_id="e2e-remittance-check",
+            source_account="12345678903",
+            source_currency="NOK",
+            creditor_name="Leverandør AS",
+            creditor_account="12345678903",
+            creditor_country="NO",
+            amount=Decimal("250.00"),
+            currency="NOK",
+            due_date=date(2026, 12, 28),
+            remittance_type="message",
+            message=remittance,
+            is_forward=False,
+            fx_terms_accepted=False,
+            insufficient_balance_warned=False,
+            status="Unsigned",
+            created_at=now_ts,
+            updated_at=now_ts,
+        )
+        tok = _current_lang.set("en")
+        try:
+            serialized = instruction_response(row)
+            assert serialized.message == remittance
+            assert recorder.RECORDER.take() == []
+
+            # Genuinely unknown Norwegian prose passed to ``_localize_open_banking_message``
+            # must still surface in ``RECORDER`` (no silent swallowing).
+            unknown = "Denne ukjente bankmeldingen finnes ikke i oversettelsen ennå."
+            assert _localize_open_banking_message(unknown) == unknown
+            seen = recorder.RECORDER.take()
+            assert len(seen) == 1
+            assert "(localize_text)" in seen[0].template
+        finally:
+            _current_lang.reset(tok)
+    finally:
+        recorder.RECORDER.take()
+        if not had_handler:
+            root_myntos.removeHandler(recorder.RECORDER)

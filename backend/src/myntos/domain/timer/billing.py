@@ -20,15 +20,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import oslo_today, utc_now
+from myntos.db.session import release_db_before_io
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment as BilagAttachment
+from myntos.domain.faktura import _portal_attachments as portal_attachments
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.portal_errors import InvalidInvoiceAttachmentError
 from myntos.domain.faktura.service import validation as faktura_validation
+from myntos.domain.identity import pitr_ledger
 from myntos.domain.identity.models import User
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.errors import PartyNotFoundError
+from myntos.domain.ledger.models import Company, Party, PartyType
 from myntos.domain.timer.duration import (
     format_duration_en,
     format_duration_nb,
@@ -42,10 +47,11 @@ from myntos.domain.timer.errors import (
     NothingToInvoiceError,
     ProjectCustomerRequiredError,
     ProjectInactiveError,
+    ProjectNotFoundError,
     RebillExpenseNotFoundError,
     TimeEntryNotFoundError,
 )
-from myntos.domain.timer.models import ProjectRebillExpense, TimeEntry
+from myntos.domain.timer.models import Project, ProjectRebillExpense, TimeEntry
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -188,7 +194,7 @@ async def delete_rebill_expense(db: AsyncSession, *, company: Company, expense_i
     """Delete an unbilled rebill outlay. Refuses with 409 once invoiced."""
     from .service import get_rebill_expense
 
-    expense = await get_rebill_expense(db, company=company, expense_id=expense_id)
+    expense = await get_rebill_expense(db, company=company, expense_id=expense_id, for_update=True)
     if expense.invoiced_document_id is not None:
         raise ExpenseAlreadyInvoicedError("utlegget er allerede fakturert og kan ikke slettes")
     await db.delete(expense)
@@ -232,7 +238,7 @@ async def bill_project_to_draft(
     explicit ``exchange_rate`` or Norges Bank's latest published midkurs on or
     before ``delivery_date`` (or today).
     """
-    from .service import _resolve_customer, get_project
+    from .service import _is_valid_pg_id, _resolve_customer, get_project
 
     project = await get_project(db, company=company, project_id=project_id)
 
@@ -244,20 +250,17 @@ async def bill_project_to_draft(
         )
     customer = await _resolve_customer(db, company, target_party_id)
 
-    resolved_currency = faktura_validation._validate_currency(currency_code or "NOK")
+    resolved_currency = faktura_validation.validate_currency(currency_code or "NOK")
     resolved_rate: Decimal | None = None
     resolved_rate_date: date | None = None
+    needs_fx_lookup = False
     if resolved_currency != "NOK":
         rate_ref_date = delivery_date or oslo_today()
         if exchange_rate is not None:
             resolved_rate = faktura_validation._validate_exchange_rate(exchange_rate)
             resolved_rate_date = rate_ref_date
         else:
-            quoted = await faktura_validation.lookup_exchange_rate(
-                resolved_currency, on=rate_ref_date
-            )
-            resolved_rate = quoted.kroner_per_unit
-            resolved_rate_date = quoted.quoted_on
+            needs_fx_lookup = True
     elif exchange_rate is not None and exchange_rate != Decimal("1"):
         raise InvalidTimerDataError("valutakurs kan bare oppgis for utenlandsk valuta")
 
@@ -286,6 +289,10 @@ async def bill_project_to_draft(
         )
     elif len(entry_ids) > 0:
         unique_entry_ids = list(dict.fromkeys(entry_ids))
+        if any(not _is_valid_pg_id(eid) for eid in unique_entry_ids):
+            raise TimeEntryNotFoundError(
+                "en eller flere valgte timeregistreringer finnes ikke på dette prosjektet"
+            )
         found_entries = list(
             await db.scalars(
                 select(TimeEntry)
@@ -329,6 +336,10 @@ async def bill_project_to_draft(
             )
     elif len(expense_ids) > 0:
         unique_expense_ids = list(dict.fromkeys(expense_ids))
+        if any(not _is_valid_pg_id(eid) for eid in unique_expense_ids):
+            raise RebillExpenseNotFoundError(
+                "ett eller flere valgte utlegg finnes ikke på dette prosjektet"
+            )
         found_expenses = list(
             await db.scalars(
                 select(ProjectRebillExpense)
@@ -356,135 +367,24 @@ async def bill_project_to_draft(
             "det finnes ingen ufakturerte fakturerbare timer eller utlegg på dette prosjektet"
         )
 
-    # 3. Build SalesDocument line inputs (converting NOK unit prices when billing in FX).
-    line_inputs: list[faktura_service.LineInput] = []
-    if selected_entries:
-        if group_by == "aktivitet":
-            grouped_seconds: dict[tuple[str, Decimal], int] = defaultdict(int)
-            for entry in selected_entries:
-                grouped_seconds[(entry.activity, entry.hourly_rate)] += entry.duration_seconds
-            for (activity, rate), summed_seconds in sorted(
-                grouped_seconds.items(), key=lambda item: (item[0][0].casefold(), item[0][1])
-            ):
-                label = f"{project.name} - {activity}"[:500]
-                line_inputs.append(
-                    faktura_service.LineInput(
-                        description=label,
-                        quantity=seconds_to_invoice_quantity(summed_seconds),
-                        unit_code="HUR",
-                        unit_price=_convert_nok_to_currency(rate, resolved_rate),
-                        tax_code=project.default_tax_code,
-                    )
-                )
-        else:
-            for entry in selected_entries:
-                detail = f": {entry.description}" if entry.description else ""
-                duration_note = ""
-                if entry.duration_seconds % 60 == 0 and (entry.duration_seconds % 3600) % 900 != 0:
-                    formatted_dur = (
-                        format_duration_en(entry.duration_seconds)
-                        if language == "en"
-                        else format_duration_nb(entry.duration_seconds)
-                    )
-                    duration_note = f" ({formatted_dur})"
-                label = f"{entry.worked_on.isoformat()} {entry.activity}{duration_note}{detail}"[
-                    :500
-                ]
-                line_inputs.append(
-                    faktura_service.LineInput(
-                        description=label,
-                        quantity=seconds_to_invoice_quantity(entry.duration_seconds),
-                        unit_code="HUR",
-                        unit_price=_convert_nok_to_currency(entry.hourly_rate, resolved_rate),
-                        tax_code=project.default_tax_code,
-                    )
-                )
-
-    for expense in selected_expenses:
-        billable_price_nok = compute_expense_billable_amount(
-            expense.cost_amount, expense.markup_percent
+    did_io = False
+    if needs_fx_lookup:
+        did_io = True
+        await release_db_before_io(db)
+        quoted = await faktura_validation.lookup_exchange_rate(
+            resolved_currency, on=delivery_date or oslo_today()
         )
-        markup_note = (
-            f" (+{expense.markup_percent.quantize(_TWO_DECIMALS)} % påslag)"
-            if expense.markup_percent > ZERO
-            else ""
-        )
-        label = f"Utlegg: {expense.description}{markup_note}"[:500]
-        line_inputs.append(
-            faktura_service.LineInput(
-                description=label,
-                quantity=Decimal("1"),
-                unit_code="EA",
-                unit_price=_convert_nok_to_currency(billable_price_nok, resolved_rate),
-                tax_code=expense.tax_code,
-            )
-        )
+        resolved_rate = quoted.kroner_per_unit
+        resolved_rate_date = quoted.quoted_on
 
-    resolved_note = (
-        note.strip()
-        if note is not None and note.strip()
-        else f"Prosjekt {project.code}: {project.name}"
-    )[:1000]
+    candidate_entry_ids = sorted(entry.id for entry in selected_entries)
+    candidate_expense_ids = sorted(expense.id for expense in selected_expenses)
 
-    # 4. Create the draft invoice via domain/faktura/service.create_draft.
-    document = await faktura_service.create_draft(
-        db,
-        company=company,
-        party_pk=customer.id,
-        delivery_date=delivery_date,
-        due_date=due_date,
-        currency_code=resolved_currency,
-        exchange_rate=resolved_rate,
-        exchange_rate_date=resolved_rate_date,
-        language=language,
-        project_id=project.id,
-        project_reference=project.code[:128],
-        note=resolved_note,
-        lines=line_inputs,
-    )
-
-    # 5. Stamp entries and expenses atomically so concurrent requests can never double-bill.
-    now = utc_now()
-    if selected_entries:
-        ids_to_stamp = [entry.id for entry in selected_entries]
-        entry_result = await db.execute(
-            update(TimeEntry)
-            .where(
-                TimeEntry.id.in_(ids_to_stamp),
-                TimeEntry.company_id == company.id,
-                TimeEntry.project_id == project.id,
-                TimeEntry.invoiced_document_id.is_(None),
-            )
-            .values(invoiced_document_id=document.id, invoiced_at=now)
-            .execution_options(synchronize_session="fetch")
-        )
-        if int(cast(CursorResult[Any], entry_result).rowcount or 0) != len(ids_to_stamp):
-            raise EntryAlreadyInvoicedError(
-                "en eller flere timeregistreringer ble fakturert av en annen forespørsel"
-            )
-
-    if selected_expenses:
-        exp_ids_to_stamp = [expense.id for expense in selected_expenses]
-        exp_result = await db.execute(
-            update(ProjectRebillExpense)
-            .where(
-                ProjectRebillExpense.id.in_(exp_ids_to_stamp),
-                ProjectRebillExpense.company_id == company.id,
-                ProjectRebillExpense.project_id == project.id,
-                ProjectRebillExpense.invoiced_document_id.is_(None),
-            )
-            .values(invoiced_document_id=document.id, invoiced_at=now)
-            .execution_options(synchronize_session="fetch")
-        )
-        if int(cast(CursorResult[Any], exp_result).rowcount or 0) != len(exp_ids_to_stamp):
-            raise ExpenseAlreadyInvoicedError(
-                "ett eller flere utlegg ble fakturert av en annen forespørsel"
-            )
-
-    # 6. Carry over EHF-compatible receipt attachments from linked outlay vouchers
-    # onto the draft invoice as InvoiceExtraAttachment rows (best-effort so
-    # missing blobs or EHF attachment caps never block project billing).
-    attached_receipt_count = 0
+    # Pre-load and pre-upload EHF-compatible outlay receipt attachments OUTSIDE
+    # create_draft / UPDATE TimeEntry / UPDATE ProjectRebillExpense locks so no
+    # DB row locks span R2 I/O.
+    preuploaded_receipts: list[portal_attachments.PreuploadedExtraAttachment] = []
+    preuploaded_keys: list[str] = []
     if storage is not None and include_outlay_attachments and selected_expenses:
         tx_to_expense: dict[int, ProjectRebillExpense] = {}
         for expense in selected_expenses:
@@ -502,20 +402,12 @@ async def bill_project_to_draft(
                     .order_by(BilagAttachment.id)
                 )
             )
+            candidates: list[tuple[int, str, str, str | None]] = []
             seen_sha256: set[str] = set()
             for bilag_att in bilag_rows:
                 if not portal_service.is_ehf_compatible_type(bilag_att.content_type):
                     continue
                 if bilag_att.sha256 in seen_sha256:
-                    continue
-                try:
-                    raw_content = await storage.load(bilag_att.storage_key)
-                except (ObjectNotFoundError, OSError):
-                    logger.warning(
-                        "Skipped missing outlay receipt attachment %s when billing project %s",
-                        bilag_att.id,
-                        project.id,
-                    )
                     continue
                 linked_expense = tx_to_expense.get(bilag_att.transaction_pk)
                 att_desc = (
@@ -523,29 +415,322 @@ async def bill_project_to_draft(
                     if linked_expense is not None
                     else None
                 )
-                try:
-                    async with db.begin_nested():
-                        await portal_service.upload_extra_attachment(
-                            db,
-                            storage,
-                            company=company,
-                            document_pk=document.id,
-                            filename=bilag_att.filename,
-                            content=raw_content,
-                            description=att_desc,
-                            uploaded_by_user_id=uploaded_by_user_id,
-                        )
-                except InvalidInvoiceAttachmentError:
-                    logger.warning(
-                        "Skipped outlay receipt attachment %s on draft invoice %s due to EHF cap",
-                        bilag_att.id,
-                        document.id,
-                    )
-                    continue
+                candidates.append(
+                    (bilag_att.id, bilag_att.storage_key, bilag_att.filename, att_desc)
+                )
                 seen_sha256.add(bilag_att.sha256)
-                attached_receipt_count += 1
+            if candidates:
+                did_io = True
+                await release_db_before_io(db)
+                ehf_bytes_accum = 0
+                max_files = portal_service.MAX_EXTRA_ATTACHMENTS_PER_INVOICE
+                max_ehf_bytes = portal_service.MAX_EHF_ATTACHMENTS_TOTAL_BYTES
+                try:
+                    for bilag_att_id, storage_key, filename, att_desc in candidates:
+                        if len(preuploaded_receipts) >= max_files:
+                            break
+                        try:
+                            raw_content = await storage.load(storage_key)
+                        except (ObjectNotFoundError, OSError):
+                            logger.warning(
+                                "Skipped missing outlay receipt %s when billing project %s",
+                                bilag_att_id,
+                                project.id,
+                            )
+                            continue
+                        if ehf_bytes_accum + len(raw_content) > max_ehf_bytes:
+                            logger.warning(
+                                "Skipped outlay receipt attachment %s on project %s due to EHF cap",
+                                bilag_att_id,
+                                project.id,
+                            )
+                            continue
+                        try:
+                            pre = await portal_attachments.prepare_extra_attachment(
+                                storage,
+                                filename=filename,
+                                content=raw_content,
+                                description=att_desc,
+                            )
+                        except InvalidInvoiceAttachmentError:
+                            logger.warning(
+                                "Skipped invalid outlay receipt %s when billing project %s",
+                                bilag_att_id,
+                                project.id,
+                            )
+                            continue
+                        preuploaded_receipts.append(pre)
+                        preuploaded_keys.append(pre.storage_key)
+                        ehf_bytes_accum += pre.size_bytes
+                except BaseException:
+                    await bilag_service.cleanup_orphan_blobs(db, storage, preuploaded_keys)
+                    raise
 
-    await db.flush()
+    used_receipt_keys: set[str] = set()
+    attached_receipt_count = 0
+    try:
+        if did_io:
+            # Refresh project and customer after release_db_before_io() so
+            # expire_on_commit=False cannot serve a stale tax_code, name, code,
+            # or invoice_language changed concurrently during FX/R2 I/O.
+            fresh_project = await db.scalar(
+                select(Project)
+                .where(Project.id == project_id, Project.company_id == company.id)
+                .execution_options(populate_existing=True)
+            )
+            if fresh_project is None:
+                raise ProjectNotFoundError("finner ikke prosjektet")
+            project = fresh_project
+
+            fresh_customer = await db.scalar(
+                select(Party)
+                .where(Party.id == target_party_id, Party.company_id == company.id)
+                .execution_options(populate_existing=True)
+            )
+            if fresh_customer is None:
+                raise PartyNotFoundError("finner ikke kunden eller leverandøren")
+            if fresh_customer.party_type is not PartyType.KUNDE:
+                raise InvalidTimerDataError(
+                    f"«{fresh_customer.name}» er registrert som leverandør. Velg en kunde for "
+                    "prosjektet"
+                )
+            customer = fresh_customer
+
+        resolved_note = (
+            note.strip()
+            if note is not None and note.strip()
+            else f"Prosjekt {project.code}: {project.name}"
+        )[:1000]
+
+        # 3. Re-query and lock selected rows in ascending id order AFTER any R2 I/O
+        # and build invoice line inputs strictly from the freshly locked state so
+        # concurrent edits (hours, rate, billable=False, or double-billing) cannot
+        # leak stale values onto the draft invoice.
+        locked_entries: list[TimeEntry] = []
+        if candidate_entry_ids:
+            locked_entries = list(
+                await db.scalars(
+                    select(TimeEntry)
+                    .where(
+                        TimeEntry.company_id == company.id,
+                        TimeEntry.project_id == project.id,
+                        TimeEntry.id.in_(candidate_entry_ids),
+                    )
+                    .order_by(TimeEntry.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if len(locked_entries) != len(candidate_entry_ids):
+                raise TimeEntryNotFoundError(
+                    "en eller flere valgte timeregistreringer finnes ikke på dette prosjektet"
+                )
+            for entry in locked_entries:
+                if entry.invoiced_document_id is not None:
+                    raise EntryAlreadyInvoicedError(
+                        "en eller flere timeregistreringer ble fakturert av en annen forespørsel"
+                    )
+                if not entry.billable:
+                    raise InvalidTimerDataError(
+                        "en valgt timeregistrering er merket som ikke fakturerbar"
+                    )
+            locked_entries.sort(key=lambda e: (e.worked_on, e.id))
+
+        locked_expenses: list[ProjectRebillExpense] = []
+        if candidate_expense_ids:
+            locked_expenses = list(
+                await db.scalars(
+                    select(ProjectRebillExpense)
+                    .where(
+                        ProjectRebillExpense.company_id == company.id,
+                        ProjectRebillExpense.project_id == project.id,
+                        ProjectRebillExpense.id.in_(candidate_expense_ids),
+                    )
+                    .order_by(ProjectRebillExpense.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if len(locked_expenses) != len(candidate_expense_ids):
+                raise RebillExpenseNotFoundError(
+                    "ett eller flere valgte utlegg finnes ikke på dette prosjektet"
+                )
+            for expense in locked_expenses:
+                if expense.invoiced_document_id is not None:
+                    raise ExpenseAlreadyInvoicedError(
+                        "ett eller flere utlegg ble fakturert av en annen forespørsel"
+                    )
+            locked_expenses.sort(key=lambda e: (e.created_at, e.id))
+
+        line_inputs: list[faktura_service.LineInput] = []
+        if locked_entries:
+            if group_by == "aktivitet":
+                grouped_seconds: dict[tuple[str, Decimal], int] = defaultdict(int)
+                for entry in locked_entries:
+                    grouped_seconds[(entry.activity, entry.hourly_rate)] += entry.duration_seconds
+                for (activity, rate), summed_seconds in sorted(
+                    grouped_seconds.items(), key=lambda item: (item[0][0].casefold(), item[0][1])
+                ):
+                    label = f"{project.name} - {activity}"[:500]
+                    line_inputs.append(
+                        faktura_service.LineInput(
+                            description=label,
+                            quantity=seconds_to_invoice_quantity(summed_seconds),
+                            unit_code="HUR",
+                            unit_price=_convert_nok_to_currency(rate, resolved_rate),
+                            tax_code=project.default_tax_code,
+                        )
+                    )
+            else:
+                effective_lang = language or getattr(customer, "invoice_language", None) or "nb"
+                for entry in locked_entries:
+                    detail = f": {entry.description}" if entry.description else ""
+                    duration_note = ""
+                    if (
+                        entry.duration_seconds % 60 == 0
+                        and (entry.duration_seconds % 3600) % 900 != 0
+                    ):
+                        formatted_dur = (
+                            format_duration_en(entry.duration_seconds)
+                            if effective_lang == "en"
+                            else format_duration_nb(entry.duration_seconds)
+                        )
+                        duration_note = f" ({formatted_dur})"
+                    label = (
+                        f"{entry.worked_on.isoformat()} {entry.activity}{duration_note}{detail}"
+                    )[:500]
+                    line_inputs.append(
+                        faktura_service.LineInput(
+                            description=label,
+                            quantity=seconds_to_invoice_quantity(entry.duration_seconds),
+                            unit_code="HUR",
+                            unit_price=_convert_nok_to_currency(entry.hourly_rate, resolved_rate),
+                            tax_code=project.default_tax_code,
+                        )
+                    )
+
+        for expense in locked_expenses:
+            billable_price_nok = compute_expense_billable_amount(
+                expense.cost_amount, expense.markup_percent
+            )
+            markup_note = (
+                f" (+{expense.markup_percent.quantize(_TWO_DECIMALS)} % påslag)"
+                if expense.markup_percent > ZERO
+                else ""
+            )
+            label = f"Utlegg: {expense.description}{markup_note}"[:500]
+            line_inputs.append(
+                faktura_service.LineInput(
+                    description=label,
+                    quantity=Decimal("1"),
+                    unit_code="EA",
+                    unit_price=_convert_nok_to_currency(billable_price_nok, resolved_rate),
+                    tax_code=expense.tax_code,
+                )
+            )
+
+        selected_entries = locked_entries
+        selected_expenses = locked_expenses
+
+        # 4. Create the draft invoice via domain/faktura/service.create_draft.
+        document = await faktura_service.create_draft(
+            db,
+            company=company,
+            party_pk=customer.id,
+            delivery_date=delivery_date,
+            due_date=due_date,
+            currency_code=resolved_currency,
+            exchange_rate=resolved_rate,
+            exchange_rate_date=resolved_rate_date,
+            language=language,
+            project_id=project.id,
+            project_reference=project.code[:128],
+            note=resolved_note,
+            lines=line_inputs,
+            require_active_project=False,
+        )
+
+        # 5. Stamp entries and expenses atomically so concurrent requests can never double-bill.
+        now = utc_now()
+        if selected_entries:
+            ids_to_stamp = [entry.id for entry in selected_entries]
+            entry_result = await db.execute(
+                update(TimeEntry)
+                .where(
+                    TimeEntry.id.in_(ids_to_stamp),
+                    TimeEntry.company_id == company.id,
+                    TimeEntry.project_id == project.id,
+                    TimeEntry.billable.is_(True),
+                    TimeEntry.invoiced_document_id.is_(None),
+                )
+                .values(invoiced_document_id=document.id, invoiced_at=now)
+                .execution_options(synchronize_session="fetch")
+            )
+            if int(cast(CursorResult[Any], entry_result).rowcount or 0) != len(ids_to_stamp):
+                raise EntryAlreadyInvoicedError(
+                    "en eller flere timeregistreringer ble fakturert av en annen forespørsel"
+                )
+
+        if selected_expenses:
+            exp_ids_to_stamp = [expense.id for expense in selected_expenses]
+            exp_result = await db.execute(
+                update(ProjectRebillExpense)
+                .where(
+                    ProjectRebillExpense.id.in_(exp_ids_to_stamp),
+                    ProjectRebillExpense.company_id == company.id,
+                    ProjectRebillExpense.project_id == project.id,
+                    ProjectRebillExpense.invoiced_document_id.is_(None),
+                )
+                .values(invoiced_document_id=document.id, invoiced_at=now)
+                .execution_options(synchronize_session="fetch")
+            )
+            if int(cast(CursorResult[Any], exp_result).rowcount or 0) != len(exp_ids_to_stamp):
+                raise ExpenseAlreadyInvoicedError(
+                    "ett eller flere utlegg ble fakturert av en annen forespørsel"
+                )
+
+        # 6. Register pre-uploaded outlay receipt attachments purely in DB (zero R2 I/O).
+        for pre in preuploaded_receipts:
+            try:
+                async with db.begin_nested():
+                    await portal_attachments.register_preuploaded_extra_attachment(
+                        db,
+                        company=company,
+                        document=document,
+                        preuploaded=pre,
+                        uploaded_by_user_id=uploaded_by_user_id,
+                    )
+            except InvalidInvoiceAttachmentError:
+                logger.warning(
+                    "Skipped outlay receipt attachment %s on draft invoice %s due to EHF cap",
+                    pre.filename,
+                    document.id,
+                )
+                continue
+            used_receipt_keys.add(pre.storage_key)
+            attached_receipt_count += 1
+
+        await db.flush()
+    except BaseException:
+        if storage is not None and preuploaded_keys:
+            await bilag_service.cleanup_orphan_blobs(db, storage, preuploaded_keys)
+        raise
+
+    if storage is not None:
+        unused_keys = tuple(k for k in preuploaded_keys if k not in used_receipt_keys)
+        if unused_keys:
+            blob_storage = storage
+
+            async def _delete_unused_receipt_blobs() -> None:
+                for key in unused_keys:
+                    try:
+                        await blob_storage.delete(key)
+                    except Exception:
+                        logger.warning(
+                            "Could not delete unused outlay receipt blob %s", key, exc_info=True
+                        )
+
+            pitr_ledger.schedule_post_commit(db, _delete_unused_receipt_blobs)
     doc_totals = faktura_totals.totals(document)
     billed_duration_seconds = sum(entry.duration_seconds for entry in selected_entries)
     billed_hours = seconds_to_hours_2dp(billed_duration_seconds)

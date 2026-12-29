@@ -21,7 +21,7 @@ When an employee is on sick leave beyond the 16-day employer period or starts pa
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to fetch from NAV, import sick notes, create or send drafts, download NAV's official sykmelding PDF, or download XML with the employee's 11-digit fødselsnummer.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to fetch from NAV, import sick notes, create or send drafts, download NAV's official sykmelding PDF, or download XML with the employee's 11-digit fødselsnummer.
 - For direct NAV integration (fetching sykmeldinger/forespørsler, comparing A-inntekt, and sending directly to NAV), the company needs an approved Altinn system user with the NAV services enabled under `/organisasjon/#altinn` (see [Set up an Altinn system user (systembruker)](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md)) and its sub-unit organisation number («Virksomhetsnummer (underenhet)») configured under `/lonn/#innstillinger`.
 - Post any completed monthly payroll runs under «Lønn» (`https://myntos.no/lonn/`) first so the 3-month average reflects actual reported wages. If fewer than three posted runs exist, Myntos falls back cleanly to the employee's `monthly_salary` from their employment record and explains this on the draft.
 

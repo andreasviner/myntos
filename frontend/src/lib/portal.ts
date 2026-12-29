@@ -6,7 +6,7 @@
  */
 
 import type { InkassoCase, ReminderKind, ShareLink } from './api_portal';
-import { currentLocale } from './i18n';
+import { currentLocale, t } from './i18n';
 
 export type BadgeTone = 'ok' | 'warn' | 'danger' | 'neutral';
 
@@ -65,7 +65,7 @@ export function shareLinkStatusMeta(link: Pick<ShareLink, 'is_active' | 'revoked
 export function readReceiptSummary(
   link: Pick<ShareLink, 'view_count' | 'first_viewed_at'>,
 ): string {
-  if (link.view_count === 0 || link.first_viewed_at === null) {
+  if (link.view_count <= 0 || link.first_viewed_at === null) {
     return 'Ikke åpnet ennå';
   }
   if (link.view_count === 1) return 'Åpnet 1 gang';
@@ -95,19 +95,34 @@ export function validateAutoPurringDays(input: {
 }): string | null {
   const { reminderDays, purringDays, inkassovarselDays } = input;
   if (!Number.isInteger(reminderDays) || reminderDays < 1 || reminderDays > 180) {
-    return 'Betalingspåminnelse må ligge mellom 1 og 180 dager etter forfallsdato.';
+    return t(
+      'Betalingspåminnelse må ligge mellom 1 og 180 dager etter forfallsdato.',
+      'Payment reminder must be between 1 and 180 days after the due date.',
+    );
   }
   if (!Number.isInteger(purringDays) || purringDays < 14 || purringDays > 365) {
-    return 'Purring med purregebyr kan tidligst planlegges 14 dager etter forfallsdato (inkassoforskriften § 1-2).';
+    return t(
+      'Purring med purregebyr kan tidligst planlegges 14 dager etter forfallsdato (inkassoforskriften § 1-2).',
+      'Formal reminder with fee can be scheduled no earlier than 14 days after the due date (Debt Collection Regulation § 1-2).',
+    );
   }
   if (!Number.isInteger(inkassovarselDays) || inkassovarselDays < 14 || inkassovarselDays > 365) {
-    return 'Inkassovarsel kan tidligst planlegges 14 dager etter forfallsdato (inkassoloven § 9).';
+    return t(
+      'Inkassovarsel kan tidligst planlegges 14 dager etter forfallsdato (inkassoloven § 9).',
+      'Debt collection notice can be scheduled no earlier than 14 days after the due date (Debt Collection Act § 9).',
+    );
   }
   if (reminderDays >= purringDays) {
-    return 'Betalingspåminnelse må komme før formell purring.';
+    return t(
+      'Betalingspåminnelse må komme før formell purring.',
+      'Payment reminder must come before formal reminder.',
+    );
   }
   if (inkassovarselDays < purringDays + 14) {
-    return 'Inkassovarsel må planlegges minst 14 dager etter formell purring (inkassoforskriften § 1-3).';
+    return t(
+      'Inkassovarsel må planlegges minst 14 dager etter formell purring (inkassoforskriften § 1-3).',
+      'Debt collection notice must be scheduled at least 14 days after the formal reminder (Debt Collection Regulation § 1-3).',
+    );
   }
   return null;
 }
@@ -145,20 +160,23 @@ export function summarizeInkassoCases(cases: readonly InkassoCase[]): {
 
 /** Format a document amount with currency code in active UI locale. */
 export function formatCurrencyAmount(amount: string, currencyCode: string): string {
-  const num = Number(amount);
-  const code = (currencyCode || 'NOK').toUpperCase();
-  if (!Number.isFinite(num)) return `${amount} ${code}`;
+  const trimmed = amount.trim();
+  const code = (currencyCode || 'NOK').trim().toUpperCase() || 'NOK';
+  if (trimmed === '') return '';
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return `${trimmed} ${code}`;
+  const safeNum = num === 0 ? 0 : num;
   const locale = currentLocale();
   if (code === 'NOK') {
     return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: 'NOK',
       minimumFractionDigits: 2,
-    }).format(num);
+    }).format(safeNum);
   }
   const formatted = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(num);
+  }).format(safeNum);
   return `${code} ${formatted}`;
 }

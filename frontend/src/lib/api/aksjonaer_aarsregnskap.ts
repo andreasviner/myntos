@@ -1,4 +1,4 @@
-import { API_BASE_URL, json, request } from './core';
+import { json, request, requestBlob } from './core';
 
 // --- Aksjeeierbok og aksjonærregisteroppgaven (RF-1086) --------------------------
 
@@ -298,10 +298,7 @@ export const getAksjonaer = (companyId: number, year?: number): Promise<Aksjonae
   return request<AksjonaerYear>(`/api/v1/companies/${companyId}/aksjonaer${query}`);
 };
 
-export const createShareClass = (
-  companyId: number,
-  payload: ShareClassPayload,
-): Promise<ShareClass> =>
+export const createShareClass = (companyId: number, payload: ShareClassPayload): Promise<ShareClass> =>
   json<ShareClass>(`/api/v1/companies/${companyId}/aksjonaer/aksjeklasser`, 'POST', payload);
 
 export const updateShareClass = (
@@ -309,21 +306,12 @@ export const updateShareClass = (
   shareClassId: number,
   payload: ShareClassPayload,
 ): Promise<ShareClass> =>
-  json<ShareClass>(
-    `/api/v1/companies/${companyId}/aksjonaer/aksjeklasser/${shareClassId}`,
-    'PATCH',
-    payload,
-  );
+  json<ShareClass>(`/api/v1/companies/${companyId}/aksjonaer/aksjeklasser/${shareClassId}`, 'PATCH', payload);
 
 export const deleteShareClass = (companyId: number, shareClassId: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/aksjonaer/aksjeklasser/${shareClassId}`, {
-    method: 'DELETE',
-  });
+  request<void>(`/api/v1/companies/${companyId}/aksjonaer/aksjeklasser/${shareClassId}`, { method: 'DELETE' });
 
-export const createShareholder = (
-  companyId: number,
-  payload: ShareholderPayload,
-): Promise<Shareholder> =>
+export const createShareholder = (companyId: number, payload: ShareholderPayload): Promise<Shareholder> =>
   json<Shareholder>(`/api/v1/companies/${companyId}/aksjonaer/aksjonaerer`, 'POST', payload);
 
 export const updateShareholder = (
@@ -331,49 +319,29 @@ export const updateShareholder = (
   shareholderId: number,
   payload: ShareholderPayload,
 ): Promise<Shareholder> =>
-  json<Shareholder>(
-    `/api/v1/companies/${companyId}/aksjonaer/aksjonaerer/${shareholderId}`,
-    'PATCH',
-    payload,
-  );
+  json<Shareholder>(`/api/v1/companies/${companyId}/aksjonaer/aksjonaerer/${shareholderId}`, 'PATCH', payload);
 
 export const deleteShareholder = (companyId: number, shareholderId: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/aksjonaer/aksjonaerer/${shareholderId}`, {
-    method: 'DELETE',
-  });
+  request<void>(`/api/v1/companies/${companyId}/aksjonaer/aksjonaerer/${shareholderId}`, { method: 'DELETE' });
 
-export const createShareEvent = (
-  companyId: number,
-  payload: ShareEventPayload,
-): Promise<ShareEvent> =>
+export const createShareEvent = (companyId: number, payload: ShareEventPayload): Promise<ShareEvent> =>
   json<ShareEvent>(`/api/v1/companies/${companyId}/aksjonaer/hendelser`, 'POST', payload);
 
 export const deleteShareEvent = (companyId: number, eventId: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/aksjonaer/hendelser/${eventId}`, {
-    method: 'DELETE',
-  });
+  request<void>(`/api/v1/companies/${companyId}/aksjonaer/hendelser/${eventId}`, { method: 'DELETE' });
 
-export const importAksjonaerPrefill = (
-  companyId: number,
-  year: number,
-): Promise<AksjonaerPrefillResult> =>
-  json<AksjonaerPrefillResult>(`/api/v1/companies/${companyId}/aksjonaer/prefill`, 'POST', {
-    aar: year,
-  });
+export const importAksjonaerPrefill = (companyId: number, year: number): Promise<AksjonaerPrefillResult> =>
+  json<AksjonaerPrefillResult>(`/api/v1/companies/${companyId}/aksjonaer/prefill`, 'POST', { aar: year });
 
 export const fetchAksjonaerFromRegister = (
   companyId: number,
   year: number,
   createShareClass = false,
 ): Promise<RegisterPrefillImportResult> =>
-  json<RegisterPrefillImportResult>(
-    `/api/v1/companies/${companyId}/aksjonaer/hent-fra-register`,
-    'POST',
-    {
-      aar: year,
-      opprett_aksjeklasse: createShareClass,
-    },
-  );
+  json<RegisterPrefillImportResult>(`/api/v1/companies/${companyId}/aksjonaer/hent-fra-register`, 'POST', {
+    aar: year,
+    opprett_aksjeklasse: createShareClass,
+  });
 
 export const importAksjonaerXml = (
   companyId: number,
@@ -383,10 +351,10 @@ export const importAksjonaerXml = (
   const form = new FormData();
   form.append('aar', String(year));
   for (const file of files) form.append('files', file);
-  return request<AksjonaerPrefillResult>(
-    `/api/v1/companies/${companyId}/aksjonaer/importer-xml`,
-    { method: 'POST', body: form },
-  );
+  return request<AksjonaerPrefillResult>(`/api/v1/companies/${companyId}/aksjonaer/importer-xml`, {
+    method: 'POST',
+    body: form,
+  });
 };
 
 export const sendAksjonaer = (
@@ -403,27 +371,43 @@ export const sendAksjonaer = (
 ): Promise<AksjonaerFiling> =>
   json<AksjonaerFiling>(`/api/v1/companies/${companyId}/aksjonaer/send`, 'POST', payload);
 
-export const aksjonaerXmlUrl = (
+function aksjonaerXmlPath(
   companyId: number,
   year: number,
   klasse: string,
   skjema: 'hovedskjema' | 'underskjema',
   aksjonaerId?: number,
-): string => {
+): string {
   const params = new URLSearchParams({ aar: String(year), klasse, skjema });
   if (aksjonaerId !== undefined) params.set('aksjonaer_id', String(aksjonaerId));
-  return `${API_BASE_URL}/api/v1/companies/${companyId}/aksjonaer/xml?${params.toString()}`;
-};
+  return `/api/v1/companies/${companyId}/aksjonaer/xml?${params.toString()}`;
+}
 
-export const aksjonaerDocumentUrl = (
+export const downloadAksjonaerXml = (
+  companyId: number,
+  year: number,
+  klasse: string,
+  skjema: 'hovedskjema' | 'underskjema',
+  aksjonaerId?: number,
+): Promise<Blob> =>
+  requestBlob(aksjonaerXmlPath(companyId, year, klasse, skjema, aksjonaerId), {
+    cache: 'no-store',
+  });
+
+export const downloadAksjonaerDocument = (
   companyId: number,
   filingId: number,
   documentType: string,
-): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/aksjonaer/innsendinger/${filingId}/dokument?type=${encodeURIComponent(documentType)}`;
+): Promise<Blob> =>
+  requestBlob(
+    `/api/v1/companies/${companyId}/aksjonaer/innsendinger/${filingId}/dokument?type=${encodeURIComponent(documentType)}`,
+    { cache: 'no-store' },
+  );
 
-export const aksjeeierbokPdfUrl = (companyId: number, year: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/aksjonaer/aksjeeierbok.pdf?aar=${year}`;
+export const downloadAksjeeierbokPdf = (companyId: number, year: number): Promise<Blob> =>
+  requestBlob(`/api/v1/companies/${companyId}/aksjonaer/aksjeeierbok.pdf?aar=${year}`, {
+    cache: 'no-store',
+  });
 
 // --- Årsregnskap til Regnskapsregisteret (RR-0002) --------------------------------
 
@@ -775,24 +759,3 @@ export const refreshAarsregnskapStatus = (
     `/api/v1/companies/${companyId}/aarsregnskap/innsendinger/${filingId}/status`,
     { method: 'POST' },
   );
-
-export const aarsregnskapXmlUrl = (
-  companyId: number,
-  year: number,
-  part: 'hovedskjema' | 'underskjema',
-): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/aarsregnskap/xml?aar=${year}&del=${part}`;
-
-export const aarsregnskapPdfUrl = (
-  companyId: number,
-  year: number,
-  doc: 'aarsregnskap' | 'styreprotokoll' | 'generalforsamling',
-): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/aarsregnskap/pdf?aar=${year}&dokument=${doc}`;
-
-export const aarsregnskapDocumentUrl = (
-  companyId: number,
-  filingId: number,
-  documentType: string,
-): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/aarsregnskap/innsendinger/${filingId}/dokument?type=${encodeURIComponent(documentType)}`;

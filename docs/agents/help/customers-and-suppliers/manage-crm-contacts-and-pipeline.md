@@ -21,7 +21,7 @@ the general ledger.
 
 ## Before they start
 
-- Role «Medlem», «Administrator» or «Eier». A «Leser» sees «Du har lesetilgang»
+- Role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees «Du har lesetilgang»
   and can browse the pipeline, contacts, and activities read-only.
 - Optional: add customers and suppliers under «Kunder og leverandører»
   (`/parter/`) and quotes under «Tilbud og ordre» (`/tilbud/`).

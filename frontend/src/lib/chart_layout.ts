@@ -65,6 +65,7 @@ export function amount(value: string | null): number | null {
 }
 
 export function px(value: number): string {
+  if (!Number.isFinite(value)) return '0';
   return String(Math.round(value * 10) / 10);
 }
 
@@ -78,8 +79,9 @@ export function crisp(value: number): number {
  * baseline end square so it reads as standing on the axis.
  */
 export function barPath(vertical: boolean, from: number, size: number, base: number, end: number): string {
+  const safeSize = Number.isFinite(size) && size > 0 ? size : 0;
   const length = Math.abs(end - base);
-  const r = Math.min(4, size / 2, length);
+  const r = Math.max(0, Math.min(4, safeSize / 2, length));
   const toward = end < base ? -1 : 1;
   const sweep = vertical ? (toward < 0 ? 1 : 0) : toward > 0 ? 1 : 0;
   const corner = end - toward * r;
@@ -88,8 +90,8 @@ export function barPath(vertical: boolean, from: number, size: number, base: num
       `M${px(from)} ${px(base)}`,
       `V${px(corner)}`,
       `A${px(r)} ${px(r)} 0 0 ${sweep} ${px(from + r)} ${px(end)}`,
-      `H${px(from + size - r)}`,
-      `A${px(r)} ${px(r)} 0 0 ${sweep} ${px(from + size)} ${px(corner)}`,
+      `H${px(from + safeSize - r)}`,
+      `A${px(r)} ${px(r)} 0 0 ${sweep} ${px(from + safeSize)} ${px(corner)}`,
       `V${px(base)}Z`,
     ].join('');
   }
@@ -97,8 +99,8 @@ export function barPath(vertical: boolean, from: number, size: number, base: num
     `M${px(base)} ${px(from)}`,
     `H${px(corner)}`,
     `A${px(r)} ${px(r)} 0 0 ${sweep} ${px(end)} ${px(from + r)}`,
-    `V${px(from + size - r)}`,
-    `A${px(r)} ${px(r)} 0 0 ${sweep} ${px(corner)} ${px(from + size)}`,
+    `V${px(from + safeSize - r)}`,
+    `A${px(r)} ${px(r)} 0 0 ${sweep} ${px(corner)} ${px(from + safeSize)}`,
     `H${px(base)}Z`,
   ].join('');
 }
@@ -152,16 +154,17 @@ export interface SeriesLayout {
 }
 
 function xLabels(axis: ChartAxis, slotWidth: number): Array<string[] | null> {
+  const safeSlotWidth = Number.isFinite(slotWidth) && slotWidth > 0 ? slotWidth : 1;
   if (axis.kind === 'kategori') {
     const longest = Math.max(0, ...axis.labels.map((label) => label.length));
     const spacing = Math.max(MIN_LABEL_SPACING, Math.min(64, longest * CHAR + 8));
-    const every = Math.max(1, Math.ceil(spacing / slotWidth));
+    const every = Math.max(1, Math.ceil(spacing / safeSlotWidth));
     return axis.labels.map((label, index) =>
-      index % every === 0 ? [truncate(label, slotWidth * every - 6)] : null,
+      index % every === 0 ? [truncate(label, safeSlotWidth * every - 6)] : null,
     );
   }
   if (axis.kind === 'dato') {
-    const every = Math.max(1, Math.ceil(MIN_DATE_LABEL_SPACING / slotWidth));
+    const every = Math.max(1, Math.ceil(MIN_DATE_LABEL_SPACING / safeSlotWidth));
     let lastYear: string | null = null;
     return axis.labels.map((label, index) => {
       if (index % every !== 0) return null;
@@ -174,11 +177,11 @@ function xLabels(axis: ChartAxis, slotWidth: number): Array<string[] | null> {
       return lines;
     });
   }
-  const every = [1, 2, 3, 6, 12].find((k) => k * slotWidth >= MIN_LABEL_SPACING) ?? 12;
+  const every = [1, 2, 3, 6, 12].find((k) => k * safeSlotWidth >= MIN_LABEL_SPACING) ?? 12;
   const months = axis.labels.map(parseMonth);
   const shown = months.map((month, index) => (month === null ? index % every === 0 : month.month % every === 0));
   const next = shown.indexOf(true);
-  if (next !== 0 && (next < 0 || next * slotWidth >= MIN_LABEL_SPACING) && shown.length > 0) shown[0] = true;
+  if (next !== 0 && (next < 0 || next * safeSlotWidth >= MIN_LABEL_SPACING) && shown.length > 0) shown[0] = true;
   let first = true;
   return axis.labels.map((label, index) => {
     if (!shown[index]) return null;
@@ -217,8 +220,8 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
         if (v > 0) pos += v;
         else if (v < 0) neg += v;
       }
-      if (pos > maxValue) maxValue = pos;
-      if (neg < minValue) minValue = neg;
+      if (Number.isFinite(pos) && pos > maxValue) maxValue = pos;
+      if (Number.isFinite(neg) && neg < minValue) minValue = neg;
     }
   } else {
     const flat = values.flat().filter((value): value is number => value !== null);
@@ -230,16 +233,21 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
   const lo = ticks[0] ?? 0;
   const hi = ticks.length > 1 ? (ticks[ticks.length - 1] ?? 1) : lo + 1;
 
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : DEFAULT_WIDTH;
   const gutter = Math.ceil(Math.max(...texts.map((text) => text.length)) * CHAR) + 12;
-  const plotLeft = gutter;
-  const plotRight = width - 6;
+  const plotLeft = Math.min(gutter, Math.max(0, safeWidth - 7));
+  const plotRight = Math.max(plotLeft + 1, safeWidth - 6);
   const plotTop = PLOT_TOP;
   const plotBottom = SERIES_HEIGHT - X_BAND;
-  const y = (value: number): number => plotBottom - ((value - lo) / (hi - lo)) * (plotBottom - plotTop);
+  const y = (value: number): number => {
+    const span = hi - lo;
+    if (!(span > 0) || !Number.isFinite(span)) return plotBottom;
+    return plotBottom - ((value - lo) / span) * (plotBottom - plotTop);
+  };
   const zeroY = y(0);
 
   const count = Math.max(1, axis.labels.length);
-  const slotWidth = (plotRight - plotLeft) / count;
+  const slotWidth = Math.max(1e-3, (plotRight - plotLeft) / count);
   const labels = xLabels(axis, slotWidth);
   const valueTexts = chart.series.map((series) => columnTexts(chart.unit, series.values, true));
   const slots = axis.labels.map((_, index) => {
@@ -261,7 +269,7 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
       x: cx - slotWidth / 2,
       width: slotWidth,
       label,
-      labelX: Math.max(half + 1, Math.min(cx, width - half - 1)),
+      labelX: Math.max(half + 1, Math.min(cx, safeWidth - half - 1)),
       name,
       title: slotTitle(chart, axis, index, valueTexts),
       rows,
@@ -270,7 +278,7 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
 
   const columns: SeriesLayout['columns'] = [];
   if (stacked) {
-    const columnWidth = Math.min(24, slotWidth * 0.6);
+    const columnWidth = Math.max(1, Math.min(24, slotWidth * 0.6));
     for (let index = 0; index < axis.labels.length; index++) {
       const cx = slots[index]?.cx ?? 0;
       const x = cx - columnWidth / 2;
@@ -325,9 +333,16 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
     const overlap = chart.series.length === 2 && compare >= 0;
     const drawOrder = overlap ? [compare, 1 - compare] : chart.series.map((_, index) => index);
     const n = chart.series.length;
+    const gap = n > 1 && slotWidth * 0.8 - 2 * (n - 1) >= n ? 2 : 0;
     const columnWidth = overlap
-      ? Math.min(20, slotWidth * 0.5)
-      : Math.min(n === 1 ? 24 : 16, n === 1 ? slotWidth * 0.6 : (slotWidth * 0.8 - 2 * (n - 1)) / n);
+      ? Math.max(1, Math.min(20, slotWidth * 0.5))
+      : Math.max(
+          0.5,
+          Math.min(
+            n === 1 ? 24 : 16,
+            n === 1 ? slotWidth * 0.6 : (slotWidth * 0.8 - gap * (n - 1)) / Math.max(1, n),
+          ),
+        );
     for (const s of drawOrder) {
       values[s]?.forEach((value, index) => {
         if (value === null || value === 0) return;
@@ -337,7 +352,7 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
           const shift = columnWidth * 0.3;
           x = cx - columnWidth / 2 + (s === compare ? -shift : shift);
         } else {
-          x = cx - (n * columnWidth + 2 * (n - 1)) / 2 + s * (columnWidth + 2);
+          x = cx - (n * columnWidth + gap * (n - 1)) / 2 + s * (columnWidth + gap);
         }
         let end = y(value);
         if (Math.abs(end - zeroY) < 1) end = zeroY + (value < 0 ? 1 : -1);
@@ -360,7 +375,7 @@ export function layoutSeries(chart: Chart, width = DEFAULT_WIDTH): SeriesLayout 
   );
 
   return {
-    width,
+    width: safeWidth,
     height: SERIES_HEIGHT,
     plotLeft,
     plotRight,
@@ -389,19 +404,21 @@ export interface BarsLayout {
 
 /** Computes geometry for horizontal `stolper` bar charts. */
 export function layoutBars(chart: Chart, width = DEFAULT_WIDTH): BarsLayout {
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : DEFAULT_WIDTH;
   const slices = chart.slices ?? [];
   const values = slices.map((slice) => amount(slice.value) ?? 0);
   const lo = Math.min(0, ...values);
   const hi = Math.max(0, ...values);
   const span = hi - lo;
-  const x = (value: number): number => (span === 0 ? 0 : ((value - lo) / span) * width);
+  const x = (value: number): number =>
+    span === 0 || !Number.isFinite(span) ? 0 : ((value - lo) / span) * safeWidth;
   const zeroX = x(0);
   const texts = columnTexts(chart.unit, slices.map((slice) => slice.value), true);
   const shares = percentTexts(slices.map((slice) => slice.share));
   const rows = slices.map((slice, index) => {
     const value = texts[index] ?? slice.value;
     const number = values[index] ?? 0;
-    const room = width - value.length * BAR_CHAR - 12;
+    const room = safeWidth - value.length * BAR_CHAR - 12;
     let end = x(number);
     if (number !== 0 && Math.abs(end - zeroX) < 1) end = zeroX + (number < 0 ? -1 : 1);
     return {
@@ -412,16 +429,17 @@ export function layoutBars(chart: Chart, width = DEFAULT_WIDTH): BarsLayout {
       bar: number === 0 ? null : { from: zeroX, end },
     };
   });
-  return { width, height: Math.max(BAR_ROW, slices.length * BAR_ROW) - 6, zeroX, rows };
+  return { width: safeWidth, height: Math.max(BAR_ROW, slices.length * BAR_ROW) - 6, zeroX, rows };
 }
 
 /** Each slice's angles, from twelve o'clock clockwise, proportional to share. */
 export function donutAngles(slices: ChartSlice[]): Array<{ start: number; end: number } | null> {
   const shares = slices.map((slice) => Math.max(0, amount(slice.share) ?? 0));
   const sum = shares.reduce((a, b) => a + b, 0);
+  if (!Number.isFinite(sum) || sum <= 0) return shares.map(() => null);
   let at = 0;
   return shares.map((share) => {
-    if (share <= 0 || sum <= 0) return null;
+    if (share <= 0) return null;
     const start = at;
     at += (share / sum) * Math.PI * 2;
     return { start, end: at };

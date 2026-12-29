@@ -64,7 +64,6 @@ const EXACT: Record<string, string> = {
     'retains roughly 128 bits of effective security margin even against Grover’s quantum algorithm, and is considered quantum-resistant at rest by NIST.',
   Lagringskryptering: 'Storage encryption',
   Vurdering: 'Assessment',
-  Detaljer: 'Details',
   'Bilag, vedlegg, logoer og SAF-T-filer': 'Receipts, attachments, logos, and SAF-T files',
   konvoluttkryptering: 'envelope encryption',
   'Kvantesikker symmetrisk': 'Quantum-resistant symmetric',

@@ -17,8 +17,13 @@ import {
   type Party,
   type User,
 } from '../api';
-import { el, show } from '../dom';
-import { kontonummer, kroner } from '../format';
+import {
+  bankAccountDisplayName,
+  bankAccountKindOf,
+  formatAccountReference,
+} from '../bank_account_kinds';
+import { createNode as node, el, show } from '../dom';
+import { kroner } from '../format';
 import { t, translateText } from '../i18n';
 import { isVatActiveOn } from '../oppgjor';
 import { canInCompany } from '../session';
@@ -51,7 +56,11 @@ export interface BankPageActions {
     items?: BankLine['incoming_mail_suggestions'],
     collapseOverflow?: boolean,
   ): HTMLElement | null;
-  refreshLines(options?: { append?: boolean; resetVisible?: boolean }): Promise<void>;
+  refreshLines(options?: {
+    append?: boolean;
+    resetVisible?: boolean;
+    preserveStatus?: boolean;
+  }): Promise<void>;
   rerenderLinesOnLangChange(): void;
   updateBatchRulesBar(): void;
   updateLinesPager(): void;
@@ -110,6 +119,9 @@ export interface BankPageContext {
   triageFilter: BankTriageFilter;
   kiProposals: Map<number, BankLineKiProposal>;
   kiTriageBusy: boolean;
+  busyLineIds: Set<number>;
+  batchActionBusy: boolean;
+  renderAbort: AbortController;
   linesVisibleCount: number;
   linesOffset: number;
   linesHasMore: boolean;
@@ -170,6 +182,9 @@ export function createBankPageContext(): BankPageContext {
     triageFilter: 'alle',
     kiProposals: new Map<number, BankLineKiProposal>(),
     kiTriageBusy: false,
+    busyLineIds: new Set<number>(),
+    batchActionBusy: false,
+    renderAbort: new AbortController(),
     linesVisibleCount: LINES_INITIAL_VISIBLE,
     linesOffset: 0,
     linesHasMore: false,
@@ -190,24 +205,44 @@ export function createBankPageContext(): BankPageContext {
 }
 
 // Spurt der det tegnes, aldri tatt vare på: selskapet på skjermen kan flytte seg.
+export function mayRead(ctx: BankPageContext): boolean {
+  return ctx.company !== undefined && canInCompany(ctx.company, 'ledger:read');
+}
+
 export function mayWrite(ctx: BankPageContext): boolean {
-  return canInCompany(ctx.company, 'ledger:write');
+  return ctx.company !== undefined && canInCompany(ctx.company, 'ledger:write');
+}
+
+/** Acquire exclusive write lock for one or more bank lines (blocks concurrent double-posts). */
+export function lockLineAction(ctx: BankPageContext, lineIds: readonly number[]): boolean {
+  if (!mayWrite(ctx) || ctx.batchActionBusy) return false;
+  for (const id of lineIds) {
+    if (ctx.busyLineIds.has(id)) return false;
+  }
+  for (const id of lineIds) {
+    ctx.busyLineIds.add(id);
+  }
+  return true;
+}
+
+/** Release previously acquired per-line write locks. */
+export function unlockLineAction(ctx: BankPageContext, lineIds: readonly number[]): void {
+  for (const id of lineIds) {
+    ctx.busyLineIds.delete(id);
+  }
+}
+
+export function formatApiErrorSentence(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === '') return '';
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 export function message(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
 }
 
-export function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const created = document.createElement(tag);
-  if (text !== undefined) created.textContent = text;
-  if (className !== undefined) created.className = className;
-  return created;
-}
+export { node };
 
 export function signed(line: BankLine): string {
   return (line.direction === 'ut' ? '−' : '+') + kroner(line.amount);
@@ -249,13 +284,14 @@ export function getCatalogueForDate(
   ) {
     return Promise.resolve(ctx.catalogue);
   }
-  let pending = ctx.catalogueByDate.get(dateIso);
+  const cacheKey = `${ctx.company.id}:${dateIso}`;
+  let pending = ctx.catalogueByDate.get(cacheKey);
   if (pending === undefined) {
     pending = getCompanyCatalogue(ctx.company.id, dateIso).catch((error: unknown) => {
-      ctx.catalogueByDate.delete(dateIso);
+      ctx.catalogueByDate.delete(cacheKey);
       throw error;
     });
-    ctx.catalogueByDate.set(dateIso, pending);
+    ctx.catalogueByDate.set(cacheKey, pending);
   }
   return pending;
 }
@@ -324,7 +360,9 @@ export function populateBankAccountFilter(ctx: BankPageContext): void {
   allOpt.value = '';
   ctx.linesAccountSelect.append(allOpt);
   for (const acc of accounts) {
-    const label = kontonummer(acc.account) + (acc.label ? ` (${acc.label})` : '');
+    const formatted = formatAccountReference(acc.account, bankAccountKindOf(acc));
+    const displayName = bankAccountDisplayName(acc);
+    const label = displayName ? `${formatted} (${displayName})` : formatted;
     const opt = node('option', label);
     opt.value = String(acc.id);
     ctx.linesAccountSelect.append(opt);

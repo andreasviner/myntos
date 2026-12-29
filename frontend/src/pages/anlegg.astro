@@ -516,17 +516,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type MonthlyDepreciationPreview,
     type TemporaryDifferencesReport,
   } from '../lib/api';
-  import { normaliseAmount } from '../lib/amount';
+  import { formatOreBigInt, isZeroDecimal, normaliseAmount, parseOreBigInt } from '../lib/amount';
   import {
     NORWEGIAN_MONTHS,
     accountingMethodLabel,
+    formatRatePercent,
     monthName,
     validateWritedownDraft,
   } from '../lib/anlegg';
-  import { renderTemporaryDifferencesSection } from '../lib/anlegg_tables';
+  import {
+    renderMonthlyDepreciationSection,
+    renderTemporaryDifferencesSection,
+  } from '../lib/anlegg_tables';
   import { YearRequestGuard } from '../lib/anlegg_year_guard';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
+  import { createButton, el, renderMessageList as list, setStatus, show, tableCell as cell } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -540,7 +545,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const OPENING_GROUPS = ['a', 'b', 'c', 'd', 'j', 'gtk'];
   const OWN_VALUE_GROUPS = ['e', 'f', 'g', 'h', 'i', 'lineaer', 'ikke_avskrivbar'];
 
-  let company: Company;
+  let company: Company | undefined;
   let year = new Date().getFullYear() - 1;
   let selectedMonth = new Date().getMonth() + 1;
   let register: FixedAssetRegister | null = null;
@@ -554,41 +559,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const diffGuard = new YearRequestGuard();
 
   /** Spurt når det tegnes, aldri tatt vare på: selskapet kan ha byttet. */
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
 
   function message(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
   }
 
-  function cell(text: string, numeric = false): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.textContent = text;
-    if (numeric) td.className = 'num';
-    return td;
-  }
+  const button = (label: string, onClick: () => void): HTMLButtonElement =>
+    createButton(label, 'btn btn-ghost btn-small', onClick);
 
-  function button(label: string, onClick: () => void): HTMLButtonElement {
-    const node = document.createElement('button');
-    node.type = 'button';
-    node.className = 'btn btn-ghost btn-small';
-    node.textContent = label;
-    node.addEventListener('click', onClick);
-    return node;
-  }
-
-  function list(target: HTMLElement, messages: string[]): void {
-    target.replaceChildren(
-      ...messages.map((text) => {
-        const item = document.createElement('li');
-        item.textContent = text;
-        return item;
-      }),
-    );
-    show(target, messages.length > 0);
-  }
-
-  const percent = (rate: string | null): string =>
-    rate === null ? '' : `${(Number(rate) * 100).toLocaleString('nb-NO')} %`;
+  const percent = (rate: string | null): string => formatRatePercent(rate);
 
   // --- Registeret ---------------------------------------------------------------
 
@@ -610,9 +590,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             wrap.append(button('Nedskriv', () => openWritedown(asset)));
             wrap.append(button('Registrer avgang', () => openDisposal(asset)));
           } else {
-            wrap.append(button('Angre avgang', () => undoDisposal(asset)));
+            const undoBtn = button('Angre avgang', () => undoDisposal(asset, undoBtn));
+            wrap.append(undoBtn);
           }
-          wrap.append(button('Slett', () => removeAsset(asset)));
+          const delBtn = button('Slett', () => removeAsset(asset, delBtn));
+          wrap.append(delBtn);
         }
         actions.append(wrap);
         tr.append(
@@ -689,7 +671,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#a-account').value = asset?.account_number ?? '';
     el<HTMLInputElement>('#a-acquired').value = asset?.acquired_on ?? '';
     el<HTMLInputElement>('#a-cost').value = asset?.cost ?? '';
-    el<HTMLInputElement>('#a-grant').value = asset !== null && Number(asset.grant) !== 0 ? asset.grant : '';
+    el<HTMLInputElement>('#a-grant').value =
+      asset !== null && !isZeroDecimal(asset.grant, { emptyIsZero: true }) ? asset.grant : '';
     el<HTMLInputElement>('#a-grant-free').checked = asset !== null && !asset.grant_reduces_cost;
     el<HTMLInputElement>('#a-life').value = asset?.useful_life_years === null || asset === null ? '' : String(asset.useful_life_years);
     el<HTMLInputElement>('#a-opening').value = asset?.opening_value ?? '';
@@ -697,7 +680,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#a-life-months').value =
       asset?.useful_life_months === null || asset === null ? '' : String(asset.useful_life_months);
     el<HTMLInputElement>('#a-residual').value =
-      asset !== null && Number(asset.residual_value) !== 0 ? asset.residual_value : '';
+      asset !== null && !isZeroDecimal(asset.residual_value, { emptyIsZero: true })
+        ? asset.residual_value
+        : '';
     el<HTMLInputElement>('#a-dep-start').value = asset?.depreciation_start_date ?? '';
     el<HTMLInputElement>('#a-note').value = asset?.note ?? '';
     setStatus(el('#asset-form-status'), '');
@@ -723,9 +708,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const residual = residualRaw.trim() === '' ? '0.00' : normaliseAmount(residualRaw);
     if (residual === null) return 'Utrangeringsverdien kan ikke leses.';
     const lifeMonthsRaw = el<HTMLInputElement>('#a-life-months').value.trim();
+    if (acctMethod === 'linear_monthly' && lifeMonthsRaw !== '' && !/^\d+$/.test(lifeMonthsRaw)) {
+      return t('Levetid i måneder må være et heltall.', 'Useful life in months must be a whole number.');
+    }
     const lifeMonths = lifeMonthsRaw === '' ? null : Number(lifeMonthsRaw);
     const depStart = el<HTMLInputElement>('#a-dep-start').value || null;
-    const life = el<HTMLInputElement>('#a-life').value;
+    const lifeRaw = el<HTMLInputElement>('#a-life').value.trim();
+    if (group === 'lineaer' && lifeRaw !== '' && !/^\d+$/.test(lifeRaw)) {
+      return t('Levetid i år må være et heltall.', 'Useful life in years must be a whole number.');
+    }
     const building = el<HTMLSelectElement>('#a-building').value;
     return {
       description: el<HTMLInputElement>('#a-description').value.trim(),
@@ -739,7 +730,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       voucher_id: editing?.voucher_id ?? null,
       building_id: group === 'j' && building !== '' ? Number(building) : null,
       opening_value: openingVisible ? opening : null,
-      useful_life_years: group === 'lineaer' && life !== '' ? Number(life) : null,
+      useful_life_years: group === 'lineaer' && lifeRaw !== '' ? Number(lifeRaw) : null,
       accounting_depreciation_method: acctMethod,
       useful_life_months: acctMethod === 'linear_monthly' ? lifeMonths : null,
       residual_value: acctMethod === 'linear_monthly' ? residual : '0.00',
@@ -750,6 +741,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#asset-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (company === undefined || !mayWrite()) return;
     const status = el<HTMLParagraphElement>('#asset-form-status');
     const input = assetInput();
     if (typeof input === 'string') {
@@ -757,13 +749,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const save = el<HTMLButtonElement>('#a-save');
+    if (save.disabled) return;
     save.disabled = true;
     const done = editing === null ? createFixedAsset(company.id, input) : updateFixedAsset(company.id, editing.id, input);
     done
-      .then(async (asset) => {
+      .then((asset) => {
         show(el('#asset-form-card'), false);
-        setStatus(pageStatus, `«${asset.description}» er lagret i anleggsregisteret.`, 'ok');
-        await reload();
+        return refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), pageStatus, `«${asset.description}» er lagret i anleggsregisteret.`);
       })
       .catch((error: unknown) => setStatus(status, message(error, 'Vi fikk ikke lagret driftsmidlet.')))
       .finally(() => {
@@ -802,7 +794,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#writedown-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (writingDown === null) return;
+    if (company === undefined || !mayWrite() || writingDown === null) return;
     const status = el<HTMLParagraphElement>('#writedown-status');
     const checked = validateWritedownDraft({
       eventDate: el<HTMLInputElement>('#w-date').value,
@@ -814,20 +806,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const save = el<HTMLButtonElement>('#w-save');
+    if (save.disabled) return;
     save.disabled = true;
     postAssetWritedown(company.id, writingDown.id, {
       event_date: el<HTMLInputElement>('#w-date').value,
       amount: checked.amount,
       reason: checked.reason,
     })
-      .then(async (ev) => {
+      .then((ev) => {
         show(el('#writedown-card'), false);
-        setStatus(
-          pageStatus,
-          `Nedskrivning på ${kroner(ev.amount)} for «${ev.asset_description}» er ført med bilag ${ev.voucher_no}.`,
-          'ok',
-        );
-        await reload();
+        return refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), pageStatus, `Nedskrivning på ${kroner(ev.amount)} for «${ev.asset_description}» er ført med bilag ${ev.voucher_no}.`);
       })
       .catch((error: unknown) => setStatus(status, message(error, 'Vi fikk ikke ført nedskrivningen.')))
       .finally(() => {
@@ -838,6 +826,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#disposal-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (company === undefined || !mayWrite()) return;
     const status = el<HTMLParagraphElement>('#disposal-status');
     const proceeds = normaliseAmount(el<HTMLInputElement>('#d-proceeds').value);
     const date = el<HTMLInputElement>('#d-date').value;
@@ -851,12 +840,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const save = el<HTMLButtonElement>('#d-save');
+    if (save.disabled) return;
     save.disabled = true;
     disposeFixedAsset(company.id, disposing.id, date, proceeds)
-      .then(async (asset) => {
+      .then((asset) => {
         show(el('#disposal-card'), false);
-        setStatus(pageStatus, `Avgangen for «${asset.description}» er registrert.`, 'ok');
-        await reload();
+        return refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), pageStatus, `Avgangen for «${asset.description}» er registrert.`);
       })
       .catch((error: unknown) => setStatus(status, message(error, 'Vi fikk ikke registrert avgangen.')))
       .finally(() => {
@@ -865,42 +854,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   el('#d-cancel').addEventListener('click', () => show(el('#disposal-card'), false));
 
-  function undoDisposal(asset: FixedAsset): void {
+  function undoDisposal(asset: FixedAsset, trigger: HTMLButtonElement): void {
+    if (company === undefined || !mayWrite() || trigger.disabled) return;
+    trigger.disabled = true;
     undoFixedAssetDisposal(company.id, asset.id)
-      .then(async () => {
-        setStatus(pageStatus, `Avgangen for «${asset.description}» er fjernet.`, 'ok');
-        await reload();
-      })
-      .catch((error: unknown) => setStatus(el('#assets-status'), message(error, 'Vi fikk ikke angret avgangen.')));
+      .then(() => refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), pageStatus, `Avgangen for «${asset.description}» er fjernet.`))
+      .catch((error: unknown) => { trigger.disabled = false; setStatus(el('#assets-status'), message(error, 'Vi fikk ikke angret avgangen.')); });
   }
 
-  function removeAsset(asset: FixedAsset): void {
-    // Å slette en registrering kan gjøres om ved å registrere på nytt; ingen
-    // bilag røres. Derfor holder et vanlig spørsmål.
-    if (
-      !window.confirm(
-        t(
-          `Slette «${asset.description}» fra anleggsregisteret? Bruk «Registrer avgang» hvis det er solgt eller kassert.`,
-          `Delete "${asset.description}" from the fixed asset register? Use "Record disposal" if it was sold or scrapped.`,
-        ),
-      )
-    )
-      return;
+  function removeAsset(asset: FixedAsset, trigger: HTMLButtonElement): void {
+    if (company === undefined || !mayWrite() || trigger.disabled) return;
+    if (!window.confirm(t(`Slette «${asset.description}» fra anleggsregisteret? Bruk «Registrer avgang» hvis det er solgt eller kassert.`, `Delete "${asset.description}" from the fixed asset register? Use "Record disposal" if it was sold or scrapped.`))) return;
+    trigger.disabled = true;
     deleteFixedAsset(company.id, asset.id)
-      .then(async () => {
-        setStatus(pageStatus, `«${asset.description}» er slettet fra registeret.`, 'ok');
-        await reload();
+      .then(() => {
+        if (editing?.id === asset.id) { editing = null; show(el('#asset-form-card'), false); }
+        if (disposing?.id === asset.id) { disposing = null; show(el('#disposal-card'), false); }
+        if (writingDown?.id === asset.id) { writingDown = null; show(el('#writedown-card'), false); }
+        return refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), pageStatus, `«${asset.description}» er slettet fra registeret.`);
       })
-      .catch((error: unknown) => setStatus(el('#assets-status'), message(error, 'Vi fikk ikke slettet driftsmidlet.')));
+      .catch((error: unknown) => { trigger.disabled = false; setStatus(el('#assets-status'), message(error, 'Vi fikk ikke slettet driftsmidlet.')); });
   }
 
   // --- Inngående saldo ----------------------------------------------------------
 
-  function openingRow(group = 'd', account = '', amount = ''): HTMLTableRowElement {
+  function openingRow(group = 'd', account = '', amount = '', editable = mayWrite()): HTMLTableRowElement {
     const tr = document.createElement('tr');
     const groupCell = document.createElement('td');
     const select = document.createElement('select');
     select.className = 'o-group';
+    select.disabled = !editable;
     for (const code of OPENING_GROUPS) {
       const option = document.createElement('option');
       option.value = code;
@@ -916,6 +899,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     accountInput.inputMode = 'numeric';
     accountInput.maxLength = 4;
     accountInput.value = account;
+    accountInput.disabled = !editable;
     accountCell.append(accountInput);
     const amountCell = document.createElement('td');
     amountCell.className = 'num';
@@ -924,25 +908,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     amountInput.className = 'o-amount';
     amountInput.inputMode = 'decimal';
     amountInput.value = amount;
+    amountInput.disabled = !editable;
     amountCell.append(amountInput);
     const remove = document.createElement('td');
-    remove.append(button('Fjern', () => tr.remove()));
+    if (editable) remove.append(button('Fjern', () => tr.remove()));
     tr.append(groupCell, accountCell, amountCell, remove);
     return tr;
   }
 
   function renderOpenings(firstYear: number | null): void {
     if (register === null) return;
-    el<HTMLInputElement>('#o-year').value = String(register.start_year ?? firstYear ?? year);
+    const editable = mayWrite();
+    const oYear = el<HTMLInputElement>('#o-year');
+    oYear.value = String(register.start_year ?? firstYear ?? year);
+    oYear.disabled = !editable;
     el('#openings').replaceChildren(
-      ...register.openings.map((o) => openingRow(o.saldogruppe, o.account_number ?? '', o.amount)),
+      ...register.openings.map((o) => openingRow(o.saldogruppe, o.account_number ?? '', o.amount, editable)),
     );
-    show(el('#openings-actions'), mayWrite());
+    show(el('#openings-actions'), editable);
   }
 
-  el('#o-add').addEventListener('click', () => el('#openings').append(openingRow()));
+  el('#o-add').addEventListener('click', () => {
+    if (mayWrite()) el('#openings').append(openingRow());
+  });
   el('#o-save').addEventListener('click', () => {
+    if (company === undefined || !mayWrite()) return;
     const status = el<HTMLParagraphElement>('#openings-status');
+    const openingYear = Number(el<HTMLInputElement>('#o-year').value);
+    if (!Number.isInteger(openingYear) || openingYear < 2024 || openingYear > 2100) {
+      setStatus(status, t('Oppgi et gyldig år fra 2024 eller nyere.', 'Enter a valid year from 2024 or later.'));
+      return;
+    }
     const rows: { saldogruppe: string; amount: string; account_number: string | null; building_id: number | null }[] = [];
     for (const tr of Array.from(el('#openings').querySelectorAll('tr'))) {
       const amount = normaliseAmount(el<HTMLInputElement>('.o-amount', tr).value);
@@ -955,12 +951,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       rows.push({ saldogruppe: group, amount, account_number: group === 'gtk' ? null : account || null, building_id: null });
     }
     const save = el<HTMLButtonElement>('#o-save');
+    if (save.disabled) return;
     save.disabled = true;
-    setFixedAssetOpenings(company.id, Number(el<HTMLInputElement>('#o-year').value), rows)
-      .then(async () => {
-        setStatus(status, 'Inngående saldo er lagret.', 'ok');
-        await reload();
-      })
+    setFixedAssetOpenings(company.id, openingYear, rows)
+      .then(() => refreshAfterWrite(() => reload({ preserveStatus: true, throwOnError: true }), status, 'Inngående saldo er lagret.'))
       .catch((error: unknown) => setStatus(status, message(error, 'Vi fikk ikke lagret inngående saldo.')))
       .finally(() => {
         save.disabled = false;
@@ -999,13 +993,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#saldi').replaceChildren(
       ...spec.saldi.map((s) => {
         const tr = document.createElement('tr');
-        const choosing = editable && (Number(s.max_depreciation) > 0 || Number(s.min_income) > 0);
-        const taken = Number(s.min_income) > 0 ? s.income : s.depreciation;
+        const hasMinIncome = parseOreBigInt(s.min_income) > 0n;
+        const choosing = editable && (parseOreBigInt(s.max_depreciation) > 0n || hasMinIncome);
+        const taken = hasMinIncome ? s.income : s.depreciation;
+        const netAdditions = formatOreBigInt(parseOreBigInt(s.additions) - parseOreBigInt(s.grants));
         tr.append(
           cell(s.label),
           cell(percent(s.rate), true),
           cell(kroner(s.opening), true),
-          cell(kroner((Number(s.additions) - Number(s.grants)).toFixed(2)), true),
+          cell(kroner(netAdditions), true),
           cell(kroner(s.disposals), true),
           cell(kroner(s.basis), true),
           amountCell(s.key, taken, choosing),
@@ -1017,7 +1013,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#no-saldi'), spec.saldi.length === 0);
     const gtk = spec.gain_loss_account;
     el('#gtk').textContent =
-      Number(gtk.basis) === 0
+      isZeroDecimal(gtk.basis, { emptyIsZero: true })
         ? ''
         : `Gevinst- og tapskontoen: grunnlag ${kroner(gtk.basis)}, inntektsført ${kroner(gtk.income)}, fradragsført ${kroner(gtk.deduction)}, utgående ${kroner(gtk.closing)}. Den føres bare i skattemeldingen.`;
 
@@ -1030,8 +1026,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tr.append(
           cell(line.account_number),
           cell(line.description),
-          cell(Number(line.debit) === 0 ? '' : kroner(line.debit), true),
-          cell(Number(line.credit) === 0 ? '' : kroner(line.credit), true),
+          cell(isZeroDecimal(line.debit, { emptyIsZero: true }) ? '' : kroner(line.debit), true),
+          cell(isZeroDecimal(line.credit, { emptyIsZero: true }) ? '' : kroner(line.credit), true),
         );
         return tr;
       }),
@@ -1043,7 +1039,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#no-permission'), !editable && spec.saldi.length > 0);
     postButton.textContent = standing === null ? `Før avskrivningene for ${current.year}` : 'Rett avskrivningene';
     postButton.disabled = !current.postable;
-    show(el('#reverse'), standing !== null);
+    const reverseBtn = el<HTMLButtonElement>('#reverse');
+    reverseBtn.disabled = false;
+    show(reverseBtn, standing !== null);
 
     el('#history').replaceChildren(
       ...current.history.map((v) => {
@@ -1066,14 +1064,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return chosen;
   }
 
-  async function refreshPlan(): Promise<void> {
+  async function refreshPlan(opts?: { preserveStatus?: boolean; throwOnError?: boolean }): Promise<void> {
+    if (company === undefined) return;
     const token = planGuard.begin(year);
     const targetYear = token.year;
     el('#year').textContent = String(targetYear);
-    setStatus(planStatus, '');
+    if (!opts?.preserveStatus) setStatus(planStatus, '');
     plan = null;
     postButton.disabled = true;
     el<HTMLButtonElement>('#review').disabled = true;
+    el<HTMLButtonElement>('#reverse').disabled = true;
     try {
       const loaded = await getDepreciation(company.id, targetYear);
       if (!planGuard.isCurrent(token)) return;
@@ -1082,19 +1082,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#plan'), true);
     } catch (error: unknown) {
       if (!planGuard.isCurrent(token)) return;
+      if (opts?.throwOnError) throw error;
       show(el('#plan'), false);
       setStatus(pageStatus, message(error, 'Vi fikk ikke hentet avskrivningene.'));
     }
   }
 
   el('#review').addEventListener('click', () => {
-    if (!planGuard.matchesLoadedYear(plan?.year)) return;
+    const reviewBtn = el<HTMLButtonElement>('#review');
+    const reverseBtn = el<HTMLButtonElement>('#reverse');
+    if (company === undefined || !mayWrite() || reviewBtn.disabled || !planGuard.matchesLoadedYear(plan?.year)) return;
     const chosen = choices();
     if (chosen === null) {
       setStatus(planStatus, 'Et av beløpene kan ikke leses.');
       return;
     }
     const token = planGuard.begin(year);
+    reviewBtn.disabled = true;
+    postButton.disabled = true;
+    reverseBtn.disabled = true;
     reviewDepreciation(company.id, token.year, chosen)
       .then((reviewed) => {
         if (!planGuard.isCurrent(token)) return;
@@ -1103,29 +1109,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .catch((error: unknown) => {
         if (!planGuard.isCurrent(token)) return;
         setStatus(planStatus, message(error, 'Vi fikk ikke kontrollert avskrivningene.'));
+        if (plan !== null) reverseBtn.disabled = false;
+      })
+      .finally(() => {
+        if (planGuard.isCurrent(token)) reviewBtn.disabled = false;
       });
   });
 
+  const reloadAfterDepWrite = (monthly: boolean): Promise<unknown> =>
+    Promise.all([
+      monthly
+        ? refreshMonthly({ preserveStatus: true, throwOnError: true })
+        : refreshPlan({ preserveStatus: true, throwOnError: true }),
+      refreshDifferences({ preserveStatus: true, throwOnError: true }),
+    ]);
+
   postButton.addEventListener('click', () => {
+    const reviewBtn = el<HTMLButtonElement>('#review');
+    const reverseBtn = el<HTMLButtonElement>('#reverse');
+    if (company === undefined || !mayWrite() || postButton.disabled) return;
     const chosen = choices();
     if (chosen === null || plan === null || !planGuard.matchesLoadedYear(plan.year)) return;
     const targetYear = plan.year;
     const correct = plan.standing !== null;
     postButton.disabled = true;
+    reviewBtn.disabled = true;
+    reverseBtn.disabled = true;
     postButton.textContent = 'Fører avskrivningene …';
     postDepreciation(company.id, targetYear, chosen, correct)
-      .then(async (posted) => {
-        setStatus(pageStatus, `Avskrivningene for ${targetYear} er ført med bilag ${posted.voucher_no}.`, 'ok');
-        await Promise.all([refreshPlan(), refreshDifferences()]);
-      })
+      .then((posted) => refreshAfterWrite(() => reloadAfterDepWrite(false), pageStatus, `Avskrivningene for ${targetYear} er ført med bilag ${posted.voucher_no}.`))
       .catch((error: unknown) => {
-        setStatus(planStatus, message(error, 'Vi fikk ikke ført avskrivningene.'));
-        if (plan !== null && planGuard.matchesLoadedYear(plan.year)) renderPlan(plan);
+        if (planGuard.matchesLoadedYear(targetYear)) {
+          setStatus(planStatus, message(error, 'Vi fikk ikke ført avskrivningene.'));
+          reviewBtn.disabled = false;
+          if (plan !== null) renderPlan(plan);
+        }
       });
   });
 
   el('#reverse').addEventListener('click', () => {
-    if (plan === null || !planGuard.matchesLoadedYear(plan.year)) return;
+    const reviewBtn = el<HTMLButtonElement>('#review');
+    const reverse = el<HTMLButtonElement>('#reverse');
+    if (company === undefined || !mayWrite() || reverse.disabled || plan === null || !planGuard.matchesLoadedYear(plan.year)) return;
     const targetYear = plan.year;
     // En reversering er et nytt bilag som står i regnskapet; den kan ikke
     // fjernes, men avskrivningene kan føres på nytt etterpå.
@@ -1138,16 +1163,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       )
     )
       return;
-    const reverse = el<HTMLButtonElement>('#reverse');
     reverse.disabled = true;
+    reviewBtn.disabled = true;
+    postButton.disabled = true;
     reverseDepreciation(company.id, targetYear)
-      .then(async (posted) => {
-        setStatus(pageStatus, `Avskrivningene for ${targetYear} er reversert med bilag ${posted.voucher_no}.`, 'ok');
-        await Promise.all([refreshPlan(), refreshDifferences()]);
-      })
-      .catch((error: unknown) => setStatus(planStatus, message(error, 'Vi fikk ikke reversert avskrivningene.')))
-      .finally(() => {
-        reverse.disabled = false;
+      .then((posted) => refreshAfterWrite(() => reloadAfterDepWrite(false), pageStatus, `Avskrivningene for ${targetYear} er reversert med bilag ${posted.voucher_no}.`))
+      .catch((error: unknown) => {
+        if (planGuard.matchesLoadedYear(targetYear)) {
+          reviewBtn.disabled = false;
+          if (plan !== null) renderPlan(plan);
+          setStatus(planStatus, message(error, 'Vi fikk ikke reversert avskrivningene.'));
+        }
       });
   });
 
@@ -1162,98 +1188,43 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderMonthly(preview: MonthlyDepreciationPreview): void {
     monthlyPreview = preview;
-    el('#monthly-title').textContent = `Månedlig regnskapsmessig avskrivning (${monthName(preview.month)} ${preview.year})`;
-    const hasItems = preview.items.length > 0;
-    show(el('#monthly-empty'), !hasItems);
-    show(el('#monthly-table'), hasItems);
-    el('#monthly-rows').replaceChildren(
-      ...preview.items.map((item) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(item.description),
-          cell(`${item.expense_account_number} / ${item.account_number}`),
-          cell(String(item.remaining_months), true),
-          cell(kroner(item.carrying_value_before), true),
-          cell(kroner(item.amount), true),
-          cell(kroner(item.carrying_value_after), true),
-          cell(
-            item.already_posted
-              ? `Ført (bilag ${item.posted_voucher_no ?? ''})`
-              : 'Klar til føring',
+    renderMonthlyDepreciationSection(preview, {
+      mayWrite: mayWrite(),
+      onReverseEvent: (ev, revBtn) => {
+        if (company === undefined || !mayWrite() || revBtn.disabled) return;
+        const reason = window.prompt(
+          t(
+            `Reversere månedlig avskrivning (bilag ${ev.voucher_no})? Oppgi gjerne årsak:`,
+            `Reverse monthly depreciation (voucher ${ev.voucher_no})? Optionally enter a reason:`,
           ),
+          '',
         );
-        return tr;
-      }),
-    );
-
-    const toPostCount = preview.items.filter((i) => !i.already_posted).length;
-    const summaryParts: string[] = [];
-    if (toPostCount > 0) {
-      summaryParts.push(
-        `Klar til føring per ${isoDate(preview.voucher_date)}: ${kroner(preview.total_to_post)} (${toPostCount} driftsmidler).`,
-      );
-    }
-    if (Number(preview.total_already_posted) > 0) {
-      summaryParts.push(`Allerede ført for måneden: ${kroner(preview.total_already_posted)}.`);
-    }
-    el('#monthly-summary').textContent = summaryParts.join(' ');
-
-    const postBtn = el<HTMLButtonElement>('#monthly-post');
-    show(el('#monthly-actions'), mayWrite() && hasItems);
-    postBtn.disabled = toPostCount === 0;
-
-    el('#monthly-events').replaceChildren(
-      ...preview.events.map((ev) => {
-        const li = document.createElement('li');
-        const row = document.createElement('div');
-        row.className = 'history-row';
-        const statusText = ev.reversed
-          ? ` (reversert med bilag ${ev.reversal_voucher_no ?? ''})`
-          : '';
-        const text = document.createElement('span');
-        text.textContent =
-          `Bilag ${ev.voucher_no}, ${isoDate(ev.event_date)}: ${ev.asset_description}, ` +
-          `${kroner(ev.amount)}${statusText}`;
-        row.append(text);
-        if (!ev.reversed && mayWrite()) {
-          row.append(
-            button('Reverser', () => {
-              const reason = window.prompt(
-                t(
-                  `Reversere månedlig avskrivning (bilag ${ev.voucher_no})? Oppgi gjerne årsak:`,
-                  `Reverse monthly depreciation (voucher ${ev.voucher_no})? Optionally enter a reason:`,
-                ),
-                '',
-              );
-              if (reason === null) return;
-              reverseMonthlyDepreciation(company.id, ev.id, reason.trim() || null)
-                .then(async (res) => {
-                  setStatus(
-                    el('#monthly-status'),
-                    `Avskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
-                    'ok',
-                  );
-                  await Promise.all([refreshMonthly(), refreshDifferences()]);
-                })
-                .catch((error: unknown) =>
-                  setStatus(
-                    el('#monthly-status'),
-                    message(error, 'Vi fikk ikke reversert den månedlige avskrivningen.'),
-                  ),
-                );
-            }),
-          );
-        }
-        li.append(row);
-        return li;
-      }),
-    );
+        if (reason === null) return;
+        revBtn.disabled = true;
+        reverseMonthlyDepreciation(company.id, ev.id, reason.trim() || null)
+          .then((res) =>
+            refreshAfterWrite(
+              () => reloadAfterDepWrite(true),
+              el('#monthly-status'),
+              `Avskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
+            ),
+          )
+          .catch((error: unknown) => {
+            revBtn.disabled = false;
+            setStatus(
+              el('#monthly-status'),
+              message(error, 'Vi fikk ikke reversert den månedlige avskrivningen.'),
+            );
+          });
+      },
+    });
   }
 
-  async function refreshMonthly(): Promise<void> {
+  async function refreshMonthly(opts?: { preserveStatus?: boolean; throwOnError?: boolean }): Promise<void> {
+    if (company === undefined) return;
     const token = monthlyGuard.begin(year);
     const targetMonth = selectedMonth;
-    setStatus(el('#monthly-status'), '');
+    if (!opts?.preserveStatus) setStatus(el('#monthly-status'), '');
     monthlyPreview = null;
     el<HTMLButtonElement>('#monthly-post').disabled = true;
     try {
@@ -1266,6 +1237,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#monthly-card'), hasLinear || preview.events.length > 0);
     } catch (error: unknown) {
       if (!monthlyGuard.isCurrent(token)) return;
+      if (opts?.throwOnError) throw error;
+      el('#monthly-rows').replaceChildren();
+      el('#monthly-events').replaceChildren();
+      el('#monthly-summary').textContent = '';
+      show(el('#monthly-table'), false);
+      show(el('#monthly-empty'), false);
       setStatus(
         el('#monthly-status'),
         message(error, 'Vi fikk ikke hentet forhåndsvisning av månedlig avskrivning.'),
@@ -1279,7 +1256,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#monthly-post').addEventListener('click', () => {
+    const postBtn = el<HTMLButtonElement>('#monthly-post');
     if (
+      company === undefined ||
+      !mayWrite() ||
+      postBtn.disabled ||
       monthlyPreview === null ||
       !monthlyGuard.matchesLoadedYear(monthlyPreview.year) ||
       monthlyPreview.month !== selectedMonth
@@ -1287,26 +1268,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     const targetYear = monthlyPreview.year;
     const targetMonth = monthlyPreview.month;
-    const postBtn = el<HTMLButtonElement>('#monthly-post');
     postBtn.disabled = true;
     setStatus(el('#monthly-status'), '');
     postMonthlyDepreciation(company.id, targetYear, targetMonth)
-      .then(async (res) => {
-        setStatus(
+      .then((res) =>
+        refreshAfterWrite(
+          () => reloadAfterDepWrite(true),
           el('#monthly-status'),
           res.already_posted
             ? `Månedlig avskrivning var allerede ført med bilag ${res.voucher_no}.`
             : `Månedlig avskrivning for ${monthName(res.month)} ${res.year} er ført med bilag ${res.voucher_no} (${kroner(res.total)}).`,
-          'ok',
-        );
-        await Promise.all([refreshMonthly(), refreshDifferences()]);
-      })
+        ),
+      )
       .catch((error: unknown) => {
-        setStatus(
-          el('#monthly-status'),
-          message(error, 'Vi fikk ikke ført den månedlige avskrivningen.'),
-        );
-        postBtn.disabled = false;
+        if (monthlyGuard.matchesLoadedYear(targetYear) && selectedMonth === targetMonth) {
+          setStatus(
+            el('#monthly-status'),
+            message(error, 'Vi fikk ikke ført den månedlige avskrivningen.'),
+          );
+          postBtn.disabled = false;
+        }
       });
   });
 
@@ -1315,7 +1296,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderDifferences(report: TemporaryDifferencesReport): void {
     renderTemporaryDifferencesSection(report, {
       mayWrite: mayWrite(),
-      onReverseWritedown: (ev) => {
+      onReverseWritedown: (ev, trigger) => {
+        if (company === undefined || !mayWrite() || trigger.disabled) return;
         const reason = window.prompt(
           t(
             `Oppgi begrunnelse for å reversere nedskrivningen (bilag ${ev.voucher_no}):`,
@@ -1331,28 +1313,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           );
           return;
         }
+        trigger.disabled = true;
         reverseAssetWritedown(company.id, ev.asset_id, ev.id, reason.trim())
-          .then(async (res) => {
-            setStatus(
+          .then((res) =>
+            refreshAfterWrite(
+              () => reloadAfterDepWrite(true),
               el('#diff-status'),
               `Nedskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
-              'ok',
-            );
-            await Promise.all([refreshMonthly(), refreshDifferences()]);
-          })
-          .catch((error: unknown) =>
+            ),
+          )
+          .catch((error: unknown) => {
+            trigger.disabled = false;
             setStatus(
               el('#diff-status'),
               message(error, 'Vi fikk ikke reversert nedskrivningen.'),
-            ),
-          );
+            );
+          });
       },
     });
   }
 
-  async function refreshDifferences(): Promise<void> {
+  async function refreshDifferences(opts?: { preserveStatus?: boolean; throwOnError?: boolean }): Promise<void> {
+    if (company === undefined) return;
     const token = diffGuard.begin(year);
-    setStatus(el('#diff-status'), '');
+    if (!opts?.preserveStatus) setStatus(el('#diff-status'), '');
     try {
       const report = await getAssetTemporaryDifferences(company.id, token.year);
       if (!diffGuard.isCurrent(token)) return;
@@ -1360,6 +1344,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#diff-card'), report.items.length > 0 || report.writedowns.length > 0);
     } catch (error: unknown) {
       if (!diffGuard.isCurrent(token)) return;
+      if (opts?.throwOnError) throw error;
+      el('#diff-rows').replaceChildren();
+      el('#diff-totals').replaceChildren();
+      el('#diff-tax-summary').textContent = '';
+      el('#writedown-history').replaceChildren();
+      show(el('#diff-table'), false);
+      show(el('#diff-empty'), false);
+      show(el('#writedown-history-wrap'), false);
       setStatus(
         el('#diff-status'),
         message(error, 'Vi fikk ikke hentet midlertidige forskjeller.'),
@@ -1371,16 +1363,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let firstYear: number | null = null;
 
-  async function reload(): Promise<void> {
+  async function reload(opts?: { preserveStatus?: boolean; throwOnError?: boolean }): Promise<void> {
+    if (company === undefined) return;
     register = await getFixedAssets(company.id);
     renderAssets();
     renderOpenings(firstYear);
     show(el('#assets-card'), true);
     show(el('#openings-card'), mayWrite() || register.openings.length > 0);
-    await Promise.all([refreshPlan(), refreshMonthly(), refreshDifferences()]);
+    await Promise.all([refreshPlan(opts), refreshMonthly(opts), refreshDifferences(opts)]);
   }
 
   function changeYear(step: number): void {
+    if (company === undefined) return;
     year += step;
     void Promise.all([refreshPlan(), refreshMonthly(), refreshDifferences()]);
   }

@@ -13,6 +13,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
@@ -32,6 +33,8 @@ from myntos.domain.koblinger.canonical import (
     CanonicalCommerceEvent,
     ConnectorCategory,
     EventKind,
+    minor_units_to_decimal,
+    quantize_money,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -57,6 +60,37 @@ ALLOWED_ACCOUNTING_CONFIG_KEYS: frozenset[str] = frozenset(
         "use_clearing_account",
     }
 )
+# Config keys that determine where outbound credentials/tokens are transmitted.
+# Changing any of these must invalidate stored secrets so saved API keys or OAuth
+# tokens can never be redirected to an attacker-controlled host or environment.
+CREDENTIAL_BOUND_CONFIG_KEYS: frozenset[str] = frozenset(
+    {"store_url", "shop_domain", "base_url", "host", "domain", "environment"}
+)
+
+
+def norm_endpoint_value(value: Any) -> str:
+    """Normalize endpoint/scope config values for change comparison."""
+    if value is None:
+        return ""
+    return str(value).strip().rstrip("/").lower()
+
+
+def money_field(mapping: dict[str, Any], key: str, default: str = "0.00") -> Decimal:
+    """Extract a nullable monetary field from a JSON dict as quantized ``Decimal``."""
+    raw = mapping.get(key)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return quantize_money(default)
+    return quantize_money(raw)
+
+
+def minor_field(mapping: dict[str, Any], key: str, default: int = 0) -> Decimal:
+    """Extract a nullable minor-unit monetary field from a JSON dict as ``Decimal``."""
+    raw = mapping.get(key)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return minor_units_to_decimal(default)
+    return minor_units_to_decimal(raw)
+
+
 _OAUTH_INTERNAL_CRED_KEYS: frozenset[str] = frozenset(
     {
         "access_token",
@@ -92,6 +126,9 @@ class ConnectorFieldSpec:
     help_nb: str = ""
     help_en: str = ""
     options: tuple[FieldOption, ...] = ()
+    #: Changing this config field changes which upstream feed/scope is polled,
+    #: so ``sync_cursor`` must be cleared to pull initial history cleanly.
+    resets_sync_cursor: bool = False
 
 
 @dataclass(frozen=True)
@@ -188,6 +225,8 @@ def oauth_token_expires_soon(credentials: dict[str, Any], *, buffer_seconds: int
         return False
     try:
         if text.isascii() and text.isdigit():
+            if len(text) > 20:
+                return False
             expiry_ts = int(text)
         else:
             iso = text[:-1] + "+00:00" if text.endswith("Z") else text
@@ -222,6 +261,18 @@ def validate_external_https_url(raw_url: str, *, label: str) -> str:
     if parsed.query or parsed.fragment:
         raise InvalidConnectorConfigError(
             f"{label}: nettadressen kan ikke inneholde spørrestreng (?...) eller fragment (#...)"
+        )
+    path_segments = [seg for seg in parsed.path.split("/") if seg]
+    lower_path = parsed.path.lower()
+    if (
+        parsed.params
+        or "\\" in validated
+        or ".." in path_segments
+        or "." in path_segments
+        or any(tok in lower_path for tok in ("%2e", "%2f", "%5c", "%00"))
+    ):
+        raise InvalidConnectorConfigError(
+            f"{label}: nettadressen kan ikke inneholde sti-parametere, omvendt skråstrek eller «..»"
         )
     return validated.rstrip("/")
 
@@ -305,7 +356,16 @@ def to_oslo_date(raw_iso_or_ts: str | int | float | Decimal) -> date:
     if isinstance(raw_iso_or_ts, (int, float, Decimal)):
         if isinstance(raw_iso_or_ts, Decimal) and not raw_iso_or_ts.is_finite():
             raise InvalidConnectorConfigError("ugyldig datoformat")
-        return datetime.fromtimestamp(float(raw_iso_or_ts), tz=UTC).astimezone(OSLO_TZ).date()
+        try:
+            ts = float(raw_iso_or_ts)
+        except (OverflowError, ValueError) as err:
+            raise ValueError("ugyldig datoformat") from err
+        if not math.isfinite(ts):
+            raise InvalidConnectorConfigError("ugyldig datoformat")
+        try:
+            return datetime.fromtimestamp(ts, tz=UTC).astimezone(OSLO_TZ).date()
+        except (OverflowError, OSError, ValueError) as err:
+            raise ValueError("ugyldig datoformat") from err
     text = str(raw_iso_or_ts).strip()
     if len(text) == 10 and text[4] == "-" and text[7] == "-":
         return date.fromisoformat(text)
@@ -314,7 +374,10 @@ def to_oslo_date(raw_iso_or_ts: str | int | float | Decimal) -> date:
     dt = datetime.fromisoformat(text)
     if dt.tzinfo is None:
         return dt.date()
-    return dt.astimezone(OSLO_TZ).date()
+    try:
+        return dt.astimezone(OSLO_TZ).date()
+    except OverflowError as err:
+        raise ValueError("ugyldig datoformat") from err
 
 
 def verify_hmac_sha256_hex(raw_body: bytes, secret: str, signature_hex: str) -> bool:
@@ -432,6 +495,8 @@ class BaseConnectorAdapter(ABC):
                 val = spec.default
             if spec.required and not val:
                 raise InvalidConnectorConfigError(f"feltet «{spec.label_nb}» må fylles ut")
+            if val and any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val):
+                raise InvalidConnectorConfigError("feltet inneholder ugyldige tegn")
             if spec.options and val:
                 allowed = {opt.value for opt in spec.options}
                 if val not in allowed:

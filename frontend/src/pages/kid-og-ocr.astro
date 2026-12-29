@@ -158,7 +158,7 @@ const schema = [
       <div class="ocr-live-head">
         <div>
           <h2 class="ocr-live-title">
-            Dine KID- og OCR-innstillinger for <span data-ocr-company-name></span>
+            Dine KID- og OCR-innstillinger for <span data-ocr-company-name data-no-translate></span>
           </h2>
           <p class="ocr-live-sub">
             Se og lagre KID-stil, fast eller variabel lengde og kontrollsiffer mens du fyller ut
@@ -1232,7 +1232,7 @@ const schema = [
 <script>
   import { getNextFakturaNumber } from '../lib/api';
   import { currentCompany, hasBooksAccess, loadCompanies } from '../lib/company';
-  import { show } from '../lib/dom';
+  import { openHashedDetails, show } from '../lib/dom';
   import { mountKidSettingsEditor } from '../lib/ocr_kid_settings';
   import { loadSession } from '../lib/session';
 
@@ -1242,14 +1242,11 @@ const schema = [
     const chip = document.querySelector<HTMLAnchorElement>('#ocr-live-chip');
     const quickBar = document.querySelector<HTMLElement>('#ocr-quick-bar');
     if (host === null || template === null) return;
-
     const session = await loadSession().catch(() => null);
     if (session === null) return;
-
     const companies = await loadCompanies().catch(() => []);
     const active = currentCompany(companies);
     if (active === undefined || !hasBooksAccess(active)) return;
-
     const fragment = template.content.cloneNode(true) as DocumentFragment;
     const companyNameSlot = fragment.querySelector<HTMLElement>('[data-ocr-company-name]');
     if (companyNameSlot !== null) companyNameSlot.textContent = active.name;
@@ -1271,9 +1268,11 @@ const schema = [
 
     const next = await getNextFakturaNumber(active.id).catch(() => null);
     if (next !== null && next.document_number) {
-      controller.setNextDocumentNumber(next.document_number);
+      controller.setNextDocumentNumber(next.document_number, next.prefix ?? '');
     }
   }
 
+  openHashedDetails();
+  window.addEventListener('hashchange', openHashedDetails);
   void initLiveKidSettings();
 </script>

@@ -18,13 +18,13 @@ Use «Periodisering» when a cost (such as annual insurance or quarterly rent pa
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier». A «Leser» can view existing plans on «Periodisering» but cannot create or post them.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» can view existing plans on «Periodisering» but cannot create or post them.
 - Know the **net amount excluding VAT** («Nettobeløp (eks. mva)») from the original invoice or receipt.
 - If they have not yet recorded the original payment or invoice, record it first under «Bokfør», «Leverandørfakturaer» or «Faktura» so VAT is reported in the right MVA term.
 
 ## Steps
 
-1. Open «Periodisering» (`https://myntos.no/periodisering/`): click the company name at the top right and select «Periodisering», or click «Periodisering» in the note at the bottom of «Oversikt» or at the top of «Årsavslutning».
+1. Open «Mer» in the top menu → «Periodisering» (`https://myntos.no/periodisering/`, also linked at the top of «Årsavslutning»).
 2. Under «Ny periodiseringsplan», choose «Type»:
    - «Forskuddsbetalt kostnad» for a prepaid expense.
    - «Forskuddsfakturert inntekt» for deferred or unearned revenue.

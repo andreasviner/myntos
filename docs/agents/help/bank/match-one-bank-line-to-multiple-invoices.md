@@ -22,7 +22,7 @@ own customer or supplier) and reconciles the bank line in the same step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - An unmatched bank line under «Bevegelser på kontoen» on «Bankavstemming»
   (`https://myntos.no/bank/`).
 - The customer invoices must already be issued (under «Faktura») or the
@@ -59,7 +59,7 @@ own customer or supplier) and reconciles the bank line in the same step.
 | «Bokfør fordeling» stays disabled | The selected shares do not add up to the exact bank line amount (and overpayment booking is not enabled), or a share exceeds an invoice's open balance | Adjust the amounts until «Gjenstår» is `0,00 kr`, or tick the overpayment checkbox when the customer paid too much |
 | «Ett eller flere beløp er høyere enn utestående på fakturaen.» | One row is larger than what is still owed on that invoice | Lower that row to at most the open balance shown next to the invoice |
 | «Ingen ubetalte kundefakturaer å fordele på.» or «Ingen ubetalte leverandørfakturaer å fordele på.» | No open invoices exist for that direction yet | Issue the customer invoice on «Faktura» or register the supplier bill on «Leverandørfakturaer» first |
-| «Måneden er låst» | The bank line's booking date falls in a locked accounting period | Unlock the month under «Perioder og logg» before posting |
+| «Måneden er låst» | The bank line's booking date falls in a locked accounting period | Unlock the month under «Periodelås og hendelseslogg» before posting |
 
 ## Good to know
 

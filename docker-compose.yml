@@ -1,8 +1,16 @@
 # Self-hosting stack for Myntos (public core, Elastic License 2.0).
 #
-# Quick start:
+# Quick start (local HTTP on :8080):
 #   ./scripts/init-selfhost.sh          # creates a minimal .env with generated keys
 #   docker compose up -d --build        # starts PostgreSQL, FastAPI backend, and Caddy web UI
+#
+# Direct HTTPS with automatic Let's Encrypt via Caddy (no manual YAML edits):
+#   ./scripts/init-selfhost.sh https://regnskap.example.no
+#   docker compose up -d --build
+#
+# Behind an existing host reverse proxy (Nginx / Traefik / Caddy):
+#   ./scripts/init-selfhost.sh --behind-proxy https://regnskap.example.no
+#   docker compose up -d --build
 #
 # Local development database only:
 #   docker compose up -d db
@@ -23,10 +31,10 @@ services:
       - pgdata:/var/lib/postgresql/data
     ports:
       # Bound to localhost so `docker compose up -d db` works for local dev without
-      # exposing PostgreSQL on the network.
-      - "127.0.0.1:5432:5432"
+      # exposing PostgreSQL on the network. Override POSTGRES_PORT in .env if 5432 is in use.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-myntos} -d ${POSTGRES_DB:-myntos}"]
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER:-myntos}" -d "$${POSTGRES_DB:-myntos}"']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -46,11 +54,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Optional so `docker compose up -d db` and CI `docker compose config`
+    # work on fresh clones before `./scripts/init-selfhost.sh` creates `.env`.
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       # Override DATABASE_URL inside the compose network so .env works both in
       # containers and for local CLI tools against 127.0.0.1:5432.
+      # Keep POSTGRES_PASSWORD alphanumeric/hex (avoid unescaped '@', ':', '/', '#', '?', '%').
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-myntos}:${POSTGRES_PASSWORD:-myntos}@db:5432/${POSTGRES_DB:-myntos}
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
       LOCAL_STORAGE_PATH: /app/data/bilag
@@ -68,9 +80,15 @@ services:
       args:
         PUBLIC_API_BASE_URL: ""
         PUBLIC_SITE_URL: ${FRONTEND_BASE_URL:-http://localhost:8080}
+        PUBLIC_TIMELISTER_BASE_URL: ${PUBLIC_TIMELISTER_BASE_URL:-}
+        PUBLIC_ANSATT_BASE_URL: ${PUBLIC_ANSATT_BASE_URL:-}
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    # Caddy drops every capability except NET_BIND_SERVICE so it can bind :80/:443
+    # and write to existing root-owned caddy_data/caddy_config volumes; moving to a
+    # non-root USER requires coordinated changes across frontend/Dockerfile,
+    # docker-compose.yml, docker-compose.https.yml, Caddyfile, and volume ownership.
     cap_drop:
       - ALL
     cap_add:
@@ -80,12 +98,12 @@ services:
         condition: service_healthy
     environment:
       MYNTOS_SITE_ADDRESS: ${MYNTOS_SITE_ADDRESS:-:80}
+      MYNTOS_API_ORIGIN: ${MYNTOS_API_ORIGIN:-}
     ports:
-      - "${MYNTOS_HTTP_PORT:-8080}:80"
-      # Uncomment below when running directly on a public server with HTTPS
-      # (and set MYNTOS_HTTP_PORT=80 and MYNTOS_SITE_ADDRESS=regnskap.example.no in .env):
-      # - "443:443"
-      # - "443:443/udp"  # Optional: enables HTTP/3 (QUIC) in Caddy
+      - "${MYNTOS_BIND_IP:-0.0.0.0}:${MYNTOS_HTTP_PORT:-8080}:80"
+      # For direct HTTPS with automatic Let's Encrypt via Caddy, use
+      # docker-compose.https.yml (set automatically by `./scripts/init-selfhost.sh https://...`)
+      # rather than editing this file, so future `git pull` upgrades stay conflict-free.
     volumes:
       - caddy_data:/data
       - caddy_config:/config

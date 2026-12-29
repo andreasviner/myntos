@@ -23,15 +23,15 @@ charts, variance tables, and PDF/CSV exports.
 
 ## Before they start
 
-- Anyone with access to the company can view budgets, compare against actuals,
-  and download PDF and CSV.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can view budgets, compare
+  against actuals, and download PDF and CSV.
 - Creating, editing, seeding from prior year, or deleting a budget needs the
   role «Medlem» or higher (`ledger:write`).
 
 ## Steps
 
-1. Open the company menu at the top right and choose «Budsjett»
-   (`https://myntos.no/budsjett/`).
+1. Open «Mer» in the top menu → «Budsjett» (`https://myntos.no/budsjett/`).
 2. Choose «Budsjettår» at the top right, and optionally edit «Navn på
    budsjettet» and «Notat (valgfritt)».
 3. To start from last year's actuals, enter a percentage in «Justering (%)»

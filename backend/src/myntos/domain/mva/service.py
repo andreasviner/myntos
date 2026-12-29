@@ -26,12 +26,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, Select, select
+from sqlalchemy import ColumnElement, Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -46,7 +47,11 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
-from myntos.domain.mva.codes import SUPPORTED_CATEGORIES, Meldingskategori
+from myntos.domain.mva.codes import (
+    OMVENDT_AVGIFTSPLIKT_CODES,
+    SUPPORTED_CATEGORIES,
+    Meldingskategori,
+)
 from myntos.domain.mva.errors import (
     FilingNotFoundError,
     InvalidPeriodError,
@@ -69,6 +74,9 @@ from myntos.domain.mva.payments import (
 )
 from myntos.domain.mva.payments import (
     settlement_account_balance as settlement_account_balance,
+)
+from myntos.domain.mva.payments import (
+    termin_of_filing as termin_of_filing,
 )
 from myntos.domain.mva.periods import (
     PeriodType,
@@ -96,6 +104,7 @@ from myntos.domain.mva.settlement import (
 )
 
 ZERO = Decimal("0.00")
+_MAX_PG_INT32 = 2_147_483_647
 
 
 # --- Settings ---------------------------------------------------------------------
@@ -262,6 +271,89 @@ def _build(
         raise MeldingNotBuildableError(str(error)) from error
 
 
+async def closed_omvendt_terms(
+    db: AsyncSession, company: Company, start: date, end: date
+) -> list[Termin]:
+    """Closed quarterly ``omvendtAvgiftsplikt`` terms overlapping ``[start, end]``.
+
+    When an unregistered company files and settles Q1/Q3 under
+    ``omvendtAvgiftsplikt`` and then registers mid-year for ordinary two-monthly
+    VAT, ordinary ``2. termin (mars-april)`` and ``5. termin (september-oktober)``
+    overlap March/September and must exclude reverse-charge lines already covered
+    by the closed quarterly return.
+    """
+    closing = [s.value for s in FilingStatus if s.closes_term]
+    rows = (
+        await db.execute(
+            select(MvaFiling.period_type, MvaFiling.year, MvaFiling.period_index)
+            .where(
+                MvaFiling.company_id == company.id,
+                MvaFiling.category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value,
+                MvaFiling.status.in_(closing),
+                MvaFiling.year >= start.year,
+                MvaFiling.year <= end.year,
+            )
+            .distinct()
+        )
+    ).all()
+    overlapping: list[Termin] = []
+    for raw_pt, yr, idx in rows:
+        try:
+            term = Termin(parse_period_type(str(raw_pt)), int(yr), int(idx))
+        except UnknownPeriodError:
+            continue
+        if term.start <= end and term.end >= start:
+            overlapping.append(term)
+    overlapping.sort(key=lambda t: (t.start, t.end))
+    return overlapping
+
+
+def _covered_by_closed_omvendt(day: date, line: TaxedLine, omvendt_terms: Sequence[Termin]) -> bool:
+    return (
+        bool(omvendt_terms)
+        and line.code in OMVENDT_AVGIFTSPLIKT_CODES
+        and any(term.contains(day) for term in omvendt_terms)
+    )
+
+
+async def closed_omvendt_tx_pks(
+    db: AsyncSession, company: Company, start: date, end: date
+) -> list[int]:
+    """Posted tx PKs in ``[start, end]`` covered by a closed ``omvendtAvgiftsplikt`` term."""
+    omvendt_terms = await closed_omvendt_terms(db, company, start, end)
+    if not omvendt_terms:
+        return []
+    date_windows = [
+        and_(
+            Transaction.gl_posting_date >= max(start, term.start),
+            Transaction.gl_posting_date <= min(end, term.end),
+        )
+        for term in omvendt_terms
+    ]
+    rows = (
+        await db.execute(
+            select(TransactionLine.transaction_pk, TaxCode.standard_tax_code)
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .join(TaxCode, TaxCode.id == TransactionLine.tax_code_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                TaxCode.is_reportable.is_(True),
+                or_(*date_windows),
+            )
+        )
+    ).all()
+    codes_by_tx: dict[int, set[str]] = defaultdict(set)
+    for tx_pk, std_code in rows:
+        codes_by_tx[int(tx_pk)].add(str(std_code))
+    return sorted(
+        tx_pk
+        for tx_pk, codes in codes_by_tx.items()
+        if codes and codes.issubset(OMVENDT_AVGIFTSPLIKT_CODES)
+    )
+
+
 async def build_melding(
     db: AsyncSession,
     company: Company,
@@ -273,19 +365,41 @@ async def build_melding(
 
     With one melding every reportable line of the term is in it, exactly as
     before there could be two. With two, each line goes to the melding its
-    account and date say (:meth:`~.naering.Naeringer.of_line`).
+    account and date say (:meth:`~.naering.Naeringer.of_line`). For ordinary
+    meldinger, reverse-charge lines already covered by a closed
+    ``omvendtAvgiftsplikt`` term are excluded so mid-year transitions never
+    double-report overlapping March/September VAT.
     """
     if setup is None:
         setup = await naering_module.load(db, company)
     chosen = naering if naering is not None else setup.main
+    omvendt_terms = (
+        []
+        if chosen.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        else await closed_omvendt_terms(db, company, termin.start, termin.end)
+    )
     if not setup.is_split:
         rows = await taxed_lines(db, company, termin.start, termin.end)
-        return _build(company, termin, [line for _, line in rows], chosen.category)
+        return _build(
+            company,
+            termin,
+            [
+                line
+                for day, line in rows
+                if not _covered_by_closed_omvendt(day, line, omvendt_terms)
+            ],
+            chosen.category,
+        )
     split = await taxed_lines_by_naering(db, company, termin.start, termin.end, setup)
     return _build(
         company,
         termin,
-        [line for _, category, line in split if category is chosen.category],
+        [
+            line
+            for day, category, line in split
+            if category is chosen.category
+            and not _covered_by_closed_omvendt(day, line, omvendt_terms)
+        ],
         chosen.category,
     )
 
@@ -300,7 +414,18 @@ async def build_all_naeringer(db: AsyncSession, company: Company, termin: Termin
     account without a code".
     """
     rows = await taxed_lines(db, company, termin.start, termin.end)
-    return _build(company, termin, [line for _, line in rows])
+    main_cat = category_of(company)
+    omvendt_terms = (
+        []
+        if main_cat is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        else await closed_omvendt_terms(db, company, termin.start, termin.end)
+    )
+    return _build(
+        company,
+        termin,
+        [line for day, line in rows if not _covered_by_closed_omvendt(day, line, omvendt_terms)],
+        main_cat,
+    )
 
 
 def content_hash(melding: Melding) -> str:
@@ -389,13 +514,11 @@ def _filings_where(
     company with one melding still does. With two, the category tells them
     apart, since both may well file every two months.
     """
-    where: tuple[ColumnElement[bool], ...] = (
+    return (
         MvaFiling.company_id == company.id,
         MvaFiling.period_type == chosen.period_type.value,
+        naering_module.filing_category_filter(chosen.category, is_split=setup.is_split),
     )
-    if setup.is_split:
-        where += (MvaFiling.category == chosen.category.value,)
-    return where
 
 
 async def effective_period_types_by_year(
@@ -420,9 +543,8 @@ async def effective_period_types_by_year(
         MvaFiling.company_id == company.id,
         MvaFiling.year.in_(unique_years),
         MvaFiling.status.in_(closing),
+        naering_module.filing_category_filter(chosen.category, is_split=setup.is_split),
     ]
-    if setup.is_split:
-        where.append(MvaFiling.category == chosen.category.value)
     rows = (
         await db.execute(
             select(MvaFiling.year, MvaFiling.period_type, MvaFiling.status)
@@ -486,11 +608,26 @@ async def year_overview(
     periods = chosen.terminer(year)
     if not periods:
         return []
+    omvendt_terms = (
+        []
+        if chosen.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        else await closed_omvendt_terms(db, company, periods[0].start, periods[-1].end)
+    )
     if setup.is_split:
         split = await taxed_lines_by_naering(db, company, periods[0].start, periods[-1].end, setup)
-        rows = [(day, line) for day, category, line in split if category is chosen.category]
+        rows = [
+            (day, line)
+            for day, category, line in split
+            if category is chosen.category
+            and not _covered_by_closed_omvendt(day, line, omvendt_terms)
+        ]
     else:
-        rows = await taxed_lines(db, company, periods[0].start, periods[-1].end)
+        raw_rows = await taxed_lines(db, company, periods[0].start, periods[-1].end)
+        rows = [
+            (day, line)
+            for day, line in raw_rows
+            if not _covered_by_closed_omvendt(day, line, omvendt_terms)
+        ]
     filings = list(
         await db.scalars(
             select(MvaFiling)
@@ -537,9 +674,8 @@ async def closing_filings(
     where: list[ColumnElement[bool]] = [
         MvaFiling.company_id == company.id,
         MvaFiling.year.in_(list(years)),
+        naering_module.filing_category_filter(naering.category, is_split=setup.is_split),
     ]
-    if setup.is_split:
-        where.append(MvaFiling.category == naering.category.value)
     filings = [
         f
         for f in await db.scalars(select(MvaFiling).where(*where).order_by(MvaFiling.id.desc()))
@@ -578,6 +714,7 @@ async def filings_for(
             )
             .options(selectinload(MvaFiling.documents))
             .order_by(MvaFiling.id.desc())
+            .execution_options(populate_existing=True)
         )
     )
 
@@ -592,21 +729,19 @@ async def get_filing(
     because two presses of the button that both read "validert" before either
     wrote "sendt" would file the melding twice.
     """
+    if filing_id < 1 or filing_id > _MAX_PG_INT32:
+        raise FilingNotFoundError("finner ikke mva-meldingen")
     query = (
         select(MvaFiling)
         .where(MvaFiling.id == filing_id, MvaFiling.company_id == company.id)
         .options(selectinload(MvaFiling.documents))
     )
     if lock:
-        query = query.with_for_update(of=MvaFiling)
+        query = query.with_for_update(of=MvaFiling).execution_options(populate_existing=True)
     filing = await db.scalar(query)
     if filing is None:
         raise FilingNotFoundError("finner ikke mva-meldingen")
     return filing
-
-
-def termin_of_filing(filing: MvaFiling) -> Termin:
-    return Termin(parse_period_type(filing.period_type), filing.year, filing.period_index)
 
 
 # --- Recording what happened ------------------------------------------------------

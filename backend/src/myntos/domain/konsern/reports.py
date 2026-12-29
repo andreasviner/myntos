@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
@@ -24,7 +25,7 @@ from myntos.domain.konsern.avanser_skatt import (
 from myntos.domain.konsern.errors import InvalidKonsernDataError
 from myntos.domain.konsern.models import VALID_SCHEDULE_KINDS, AdvancedTaxSchedule
 from myntos.domain.ledger import report as ledger_report
-from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
+from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -64,7 +65,7 @@ class Rf1321Report:
     contractor_count: int
 
 
-def _line_amount(lines: Sequence[Line], key: str) -> Decimal:
+def line_amount(lines: Sequence[Line], key: str) -> Decimal:
     for ln in lines:
         if ln.key == key:
             return ln.amount
@@ -79,10 +80,10 @@ async def compute_mellombalanse(
     pf = await ledger_report.for_period(
         db, company=company, start_date=start_date, end_date=as_of_date
     )
-    sum_eiendeler = _line_amount(pf.balance_lines, "eiendeler")
-    sum_egenkapital = _line_amount(pf.balance_lines, "sum_egenkapital")
-    sum_gjeld = _line_amount(pf.balance_lines, "gjeld")
-    resultat_ytd = _line_amount(pf.result_lines, "arsresultat")
+    sum_eiendeler = line_amount(pf.balance_lines, "eiendeler")
+    sum_egenkapital = line_amount(pf.balance_lines, "sum_egenkapital")
+    sum_gjeld = line_amount(pf.balance_lines, "gjeld")
+    resultat_ytd = line_amount(pf.result_lines, "arsresultat")
 
     # Estimate restricted equity (bundet egenkapital: aksjekapital 2000-2019, overkurs 2020-2029,
     # fond for vurderingsforskjeller 2040-2049).
@@ -118,6 +119,8 @@ async def compute_rf1321(
     party_ids: Sequence[int] | None = None,
 ) -> Rf1321Report:
     """Summarize annual net payments (excl. VAT) to suppliers for RF-1321 reporting."""
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidKonsernDataError("Regnskapsår må være mellom 2000 og 2100")
     suppliers = {
         p.id: p
         for p in await db.scalars(
@@ -145,6 +148,7 @@ async def compute_rf1321(
                 TransactionLine.debit,
                 TransactionLine.credit,
                 Account.account_type,
+                Account.account_number,
             )
             .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -153,21 +157,24 @@ async def compute_rf1321(
                 Journal.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 Transaction.financial_year == financial_year,
-                Journal.journal_id != OPENING_JOURNAL_ID,
+                Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
             )
         )
     ).all()
 
     # Group lines by voucher so supplier invoices (party_id on 2400, net cost on 4xxx-7xxx)
     # and cashflow purchases (party_id directly on 4xxx-7xxx) both resolve accurately.
-    by_tx: dict[int, list[tuple[int | None, Decimal, Decimal, AccountType]]] = defaultdict(list)
-    for tx_pk, p_id, deb, cred, acc_type in raw_lines:
+    by_tx: dict[int, list[tuple[int | None, Decimal, Decimal, AccountType, str]]] = defaultdict(
+        list
+    )
+    for tx_pk, p_id, deb, cred, acc_type, acc_no in raw_lines:
         by_tx[int(tx_pk)].append(
             (
                 int(p_id) if p_id is not None else None,
                 Decimal(str(deb)),
                 Decimal(str(cred)),
                 acc_type,
+                str(acc_no),
             )
         )
 
@@ -176,13 +183,15 @@ async def compute_rf1321(
 
     for tx_pk, lines in by_tx.items():
         tx_supplier_ids = {
-            p_id for p_id, _, _, _ in lines if p_id is not None and p_id in suppliers
+            p_id for p_id, _, _, _, _ in lines if p_id is not None and p_id in suppliers
         }
         if not tx_supplier_ids:
             continue
         single_supplier = next(iter(tx_supplier_ids)) if len(tx_supplier_ids) == 1 else None
-        for p_id, deb, cred, acc_type in lines:
-            if acc_type is not AccountType.KOSTNAD:
+        for p_id, deb, cred, acc_type, acc_no in lines:
+            # RF-1321 covers operating contractor purchases (NS 4102 classes 4-7),
+            # excluding class 8 financial costs such as interest (8150) and FX loss (8160).
+            if acc_type is not AccountType.KOSTNAD or acc_no[:1] not in {"4", "5", "6", "7"}:
                 continue
             target_party = p_id if (p_id is not None and p_id in suppliers) else single_supplier
             if target_party is None:
@@ -259,6 +268,8 @@ async def get_schedule(
     financial_year: int,
     schedule_kind: str,
 ) -> tuple[AdvancedTaxSchedule | None, dict[str, Any] | None]:
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidKonsernDataError("Regnskapsår må være mellom 2000 og 2100")
     kind = schedule_kind.strip().lower()
     if kind not in VALID_SCHEDULE_KINDS:
         raise InvalidKonsernDataError(f"Ukjent skatteberegningstype: {schedule_kind!r}")
@@ -284,6 +295,8 @@ async def upsert_schedule(
     schedule_kind: str,
     payload: Mapping[str, Any],
 ) -> tuple[AdvancedTaxSchedule, dict[str, Any]]:
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidKonsernDataError("Regnskapsår må være mellom 2000 og 2100")
     kind = schedule_kind.strip().lower()
     if kind not in VALID_SCHEDULE_KINDS:
         raise InvalidKonsernDataError(f"Ukjent skatteberegningstype: {schedule_kind!r}")
@@ -291,15 +304,22 @@ async def upsert_schedule(
     computed = compute_schedule(kind, payload, financial_year=financial_year)
     serialized = json.dumps(computed, ensure_ascii=False)
 
-    existing = await db.scalar(
-        select(AdvancedTaxSchedule).where(
+    # Serialize concurrent upserts on uq_adv_tax_sched_co_yr_k per company and
+    # recover cleanly via savepoint retry if an initial insert races.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    stmt = (
+        select(AdvancedTaxSchedule)
+        .where(
             AdvancedTaxSchedule.company_id == company.id,
             AdvancedTaxSchedule.financial_year == financial_year,
             AdvancedTaxSchedule.schedule_kind == kind,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    existing = await db.scalar(stmt)
     if existing is None:
-        existing = AdvancedTaxSchedule(
+        new_row = AdvancedTaxSchedule(
             company_id=company.id,
             financial_year=financial_year,
             schedule_kind=kind,
@@ -307,10 +327,22 @@ async def upsert_schedule(
             updated_by_user_id=user_id,
             updated_at=utc_now(),
         )
-        db.add(existing)
+        try:
+            async with db.begin_nested():
+                db.add(new_row)
+                await db.flush()
+            existing = new_row
+        except IntegrityError:
+            existing = await db.scalar(stmt)
+            if existing is None:
+                raise
+            existing.payload_json = serialized
+            existing.updated_by_user_id = user_id
+            existing.updated_at = utc_now()
+            await db.flush()
     else:
         existing.payload_json = serialized
         existing.updated_by_user_id = user_id
         existing.updated_at = utc_now()
-    await db.flush()
+        await db.flush()
     return existing, computed

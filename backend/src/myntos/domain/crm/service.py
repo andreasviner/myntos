@@ -33,9 +33,11 @@ from myntos.domain.crm.models import (
     DealStage,
     PartyContact,
 )
-from myntos.domain.ledger.errors import PartyNotFoundError
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Party
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.parties import get_party
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
 from myntos.domain.tilbud.errors import QuoteNotFoundError
 from myntos.domain.tilbud.models import Quote
 
@@ -47,6 +49,25 @@ class _UnsetType:
 UNSET: Final[_UnsetType] = _UnsetType()
 
 HUNDRED = Decimal("100")
+_MAX_PG_INT32: Final = 2_147_483_647
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return 1 <= value <= _MAX_PG_INT32
+
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> int:
+    """Lock an active (non-closed) ``Company`` row ``FOR NO KEY UPDATE``, or raise 404."""
+    company_id = company.id
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return company_id
+
 
 #: Default win probability (%) per sales pipeline stage.
 DEFAULT_STAGE_PROBABILITIES: dict[str, int] = {
@@ -97,13 +118,16 @@ def weighted_deal_value(value_nok: Decimal, probability_percent: int) -> Decimal
 def _check_money(value: Decimal, *, field: str) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidCrmDataError(f"{field} må være et gyldig beløp")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidCrmDataError("verdien er for stort")
     exponent = value.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -2:
         raise InvalidCrmDataError(f"{field} kan ha maks to desimaler (øre)")
-    quantized = quantize_money(value)
-    if quantized < ZERO:
+    if value < ZERO:
         raise InvalidCrmDataError(f"{field} kan ikke være negativt")
-    return quantized
+    if value > _MAX_MONEY_AMOUNT:
+        raise InvalidCrmDataError("verdien er for stort")
+    return quantize_money(value)
 
 
 def _clean_text(value: str | None, *, max_len: int) -> str | None:
@@ -117,28 +141,42 @@ def _clean_text(value: str | None, *, max_len: int) -> str | None:
     return cleaned
 
 
-async def _get_party(db: AsyncSession, *, company: Company, party_id: int) -> Party:
-    party = await db.scalar(
-        select(Party).where(Party.id == party_id, Party.company_id == company.id)
-    )
-    if party is None:
-        raise PartyNotFoundError("finner ikke kunden eller leverandøren")
-    return party
-
-
-async def _get_contact(db: AsyncSession, *, company: Company, contact_id: int) -> PartyContact:
-    contact = await db.scalar(
+async def _get_contact(
+    db: AsyncSession,
+    *,
+    company: Company,
+    contact_id: int,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> PartyContact:
+    if not _is_valid_pg_int32(contact_id):
+        raise CrmContactNotFoundError("finner ikke kontaktpersonen")
+    stmt = (
         select(PartyContact)
         .options(selectinload(PartyContact.party))
         .where(PartyContact.id == contact_id, PartyContact.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    contact = await db.scalar(stmt)
     if contact is None:
         raise CrmContactNotFoundError("finner ikke kontaktpersonen")
     return contact
 
 
-async def _get_deal(db: AsyncSession, *, company: Company, deal_id: int) -> CrmDeal:
-    deal = await db.scalar(
+async def _get_deal(
+    db: AsyncSession,
+    *,
+    company: Company,
+    deal_id: int,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> CrmDeal:
+    if not _is_valid_pg_int32(deal_id):
+        raise CrmDealNotFoundError("finner ikke salgsmuligheten")
+    stmt = (
         select(CrmDeal)
         .options(
             selectinload(CrmDeal.party),
@@ -147,23 +185,44 @@ async def _get_deal(db: AsyncSession, *, company: Company, deal_id: int) -> CrmD
         )
         .where(CrmDeal.id == deal_id, CrmDeal.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    deal = await db.scalar(stmt)
     if deal is None:
         raise CrmDealNotFoundError("finner ikke salgsmuligheten")
     return deal
 
 
-async def _get_activity(db: AsyncSession, *, company: Company, activity_id: int) -> CrmActivity:
-    act = await db.scalar(
+async def _get_activity(
+    db: AsyncSession,
+    *,
+    company: Company,
+    activity_id: int,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> CrmActivity:
+    if not _is_valid_pg_int32(activity_id):
+        raise CrmActivityNotFoundError("finner ikke aktiviteten")
+    stmt = (
         select(CrmActivity)
         .options(selectinload(CrmActivity.party), selectinload(CrmActivity.deal))
         .where(CrmActivity.id == activity_id, CrmActivity.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    act = await db.scalar(stmt)
     if act is None:
         raise CrmActivityNotFoundError("finner ikke aktiviteten")
     return act
 
 
 async def _get_quote(db: AsyncSession, *, company: Company, quote_id: int) -> Quote:
+    if not _is_valid_pg_int32(quote_id):
+        raise QuoteNotFoundError("finner ikke tilbudet")
     quote = await db.scalar(
         select(Quote).where(Quote.id == quote_id, Quote.company_id == company.id)
     )
@@ -181,6 +240,8 @@ async def list_contacts(
     company: Company,
     party_id: int | None = None,
     search: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[PartyContact]:
     """List contact persons for ``company``, optionally filtered by party or search term."""
     query = (
@@ -189,8 +250,10 @@ async def list_contacts(
         .where(PartyContact.company_id == company.id)
     )
     if party_id is not None:
+        if not _is_valid_pg_int32(party_id):
+            return []
         query = query.where(PartyContact.party_id == party_id)
-    term = _clean_text(search, max_len=120)
+    term = _clean_text(search.replace("\x00", "") if search is not None else None, max_len=120)
     if term is not None:
         pattern = ilike_pattern(term)
         query = query.where(
@@ -201,9 +264,14 @@ async def list_contacts(
                 PartyContact.phone.ilike(pattern, escape="\\"),
             )
         )
-    rows = await db.scalars(
-        query.order_by(PartyContact.is_primary.desc(), PartyContact.full_name, PartyContact.id)
+    ordered = query.order_by(
+        PartyContact.is_primary.desc(), PartyContact.full_name, PartyContact.id
     )
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = await db.scalars(ordered)
     return list(rows)
 
 
@@ -220,19 +288,27 @@ async def create_contact(
     notes: str | None = None,
 ) -> PartyContact:
     """Create a contact person linked to a party in ``company``."""
-    party = await _get_party(db, company=company, party_id=party_id)
+    await _lock_open_company(db, company)
+    party = await get_party(db, company=company, party_pk=party_id)
     cleaned_name = full_name.strip()
     if not cleaned_name:
         raise InvalidCrmDataError("navn på kontaktperson må oppgis")
 
     if is_primary:
+        await db.execute(
+            select(Party.id)
+            .where(Party.id == party.id, Party.company_id == company.id)
+            .with_for_update(key_share=True)
+        )
         others = list(
             await db.scalars(
-                select(PartyContact).where(
+                select(PartyContact)
+                .where(
                     PartyContact.company_id == company.id,
                     PartyContact.party_id == party.id,
                     PartyContact.is_primary.is_(True),
                 )
+                .execution_options(populate_existing=True)
             )
         )
         for other in others:
@@ -267,7 +343,8 @@ async def update_contact(
     notes: str | _UnsetType | None = UNSET,
 ) -> PartyContact:
     """Update fields on an existing contact person in ``company``."""
-    contact = await _get_contact(db, company=company, contact_id=contact_id)
+    await _lock_open_company(db, company)
+    contact = await _get_contact(db, company=company, contact_id=contact_id, for_update=True)
     if not isinstance(full_name, _UnsetType):
         cleaned = full_name.strip()
         if not cleaned:
@@ -283,14 +360,21 @@ async def update_contact(
         contact.notes = _clean_text(notes, max_len=500)
     if not isinstance(is_primary, _UnsetType):
         if is_primary:
+            await db.execute(
+                select(Party.id)
+                .where(Party.id == contact.party_id, Party.company_id == company.id)
+                .with_for_update(key_share=True)
+            )
             others = list(
                 await db.scalars(
-                    select(PartyContact).where(
+                    select(PartyContact)
+                    .where(
                         PartyContact.company_id == company.id,
                         PartyContact.party_id == contact.party_id,
                         PartyContact.id != contact.id,
                         PartyContact.is_primary.is_(True),
                     )
+                    .execution_options(populate_existing=True)
                 )
             )
             for other in others:
@@ -302,7 +386,8 @@ async def update_contact(
 
 async def delete_contact(db: AsyncSession, *, company: Company, contact_id: int) -> None:
     """Delete a contact person from ``company``."""
-    contact = await _get_contact(db, company=company, contact_id=contact_id)
+    await _lock_open_company(db, company)
+    contact = await _get_contact(db, company=company, contact_id=contact_id, populate_existing=True)
     await db.delete(contact)
     await db.flush()
 
@@ -317,6 +402,8 @@ async def list_deals(
     stage: str | None = None,
     party_id: int | None = None,
     search: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[CrmDeal]:
     """List sales pipeline deals for ``company``."""
     query = (
@@ -333,8 +420,10 @@ async def list_deals(
             raise InvalidCrmDataError(f"ukjent salgsfase {stage!r}")
         query = query.where(CrmDeal.stage == stage)
     if party_id is not None:
+        if not _is_valid_pg_int32(party_id):
+            return []
         query = query.where(CrmDeal.party_id == party_id)
-    term = _clean_text(search, max_len=120)
+    term = _clean_text(search.replace("\x00", "") if search is not None else None, max_len=120)
     if term is not None:
         pattern = ilike_pattern(term)
         query = query.where(
@@ -343,7 +432,12 @@ async def list_deals(
                 CrmDeal.notes.ilike(pattern, escape="\\"),
             )
         )
-    rows = await db.scalars(query.order_by(CrmDeal.updated_at.desc(), CrmDeal.id.desc()))
+    ordered = query.order_by(CrmDeal.updated_at.desc(), CrmDeal.id.desc())
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = await db.scalars(ordered)
     return list(rows)
 
 
@@ -369,6 +463,7 @@ async def create_deal(
     notes: str | None = None,
 ) -> CrmDeal:
     """Create a sales pipeline deal in ``company``."""
+    await _lock_open_company(db, company)
     cleaned_title = title.strip()
     if not cleaned_title:
         raise InvalidCrmDataError("tittel på salgsmulighet må oppgis")
@@ -385,7 +480,7 @@ async def create_deal(
 
     party: Party | None = None
     if party_id is not None:
-        party = await _get_party(db, company=company, party_id=party_id)
+        party = await get_party(db, company=company, party_pk=party_id)
 
     contact: PartyContact | None = None
     if contact_id is not None:
@@ -441,7 +536,8 @@ async def update_deal(
     notes: str | _UnsetType | None = UNSET,
 ) -> CrmDeal:
     """Update fields or stage on an existing CRM deal."""
-    deal = await _get_deal(db, company=company, deal_id=deal_id)
+    await _lock_open_company(db, company)
+    deal = await _get_deal(db, company=company, deal_id=deal_id, for_update=True)
 
     if not isinstance(title, _UnsetType):
         cleaned = title.strip()
@@ -476,7 +572,7 @@ async def update_deal(
             deal.party_id = None
             deal.party = None
         else:
-            party = await _get_party(db, company=company, party_id=party_id)
+            party = await get_party(db, company=company, party_pk=party_id)
             deal.party_id = party.id
             deal.party = party
     if not isinstance(contact_id, _UnsetType):
@@ -494,6 +590,18 @@ async def update_deal(
             if deal.party_id is None:
                 deal.party_id = contact.party_id
                 deal.party = contact.party
+    elif (
+        not isinstance(party_id, _UnsetType)
+        and deal.contact_id is not None
+        and (
+            deal.party_id is None
+            or (deal.contact is not None and deal.contact.party_id != deal.party_id)
+        )
+    ):
+        # Changing or clearing party_id without updating contact_id must never
+        # leave a stale cross-party contact attached to the deal.
+        deal.contact_id = None
+        deal.contact = None
     if not isinstance(quote_id, _UnsetType):
         if quote_id is None:
             deal.quote_id = None
@@ -514,7 +622,8 @@ async def update_deal(
 
 async def delete_deal(db: AsyncSession, *, company: Company, deal_id: int) -> None:
     """Delete a CRM deal from ``company``."""
-    deal = await _get_deal(db, company=company, deal_id=deal_id)
+    await _lock_open_company(db, company)
+    deal = await _get_deal(db, company=company, deal_id=deal_id, populate_existing=True)
     await db.delete(deal)
     await db.flush()
 
@@ -609,6 +718,8 @@ async def list_activities(
     activity_kind: str | None = None,
     completed: bool | None = None,
     upcoming_only: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[CrmActivity]:
     """List CRM activities and follow-up tasks for ``company``."""
     query = (
@@ -617,8 +728,12 @@ async def list_activities(
         .where(CrmActivity.company_id == company.id)
     )
     if party_id is not None:
+        if not _is_valid_pg_int32(party_id):
+            return []
         query = query.where(CrmActivity.party_id == party_id)
     if deal_id is not None:
+        if not _is_valid_pg_int32(deal_id):
+            return []
         query = query.where(CrmActivity.deal_id == deal_id)
     if activity_kind is not None:
         if activity_kind not in VALID_ACTIVITY_KINDS:
@@ -637,6 +752,10 @@ async def list_activities(
             CrmActivity.created_at.desc(),
             CrmActivity.id.desc(),
         )
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
     return list(await db.scalars(query))
 
 
@@ -654,6 +773,7 @@ async def create_activity(
     created_by_user_id: int | None = None,
 ) -> CrmActivity:
     """Log an activity or create a follow-up task in ``company``."""
+    await _lock_open_company(db, company)
     if activity_kind not in VALID_ACTIVITY_KINDS:
         raise InvalidCrmDataError(f"ukjent aktivitetstype {activity_kind!r}")
     cleaned_subject = subject.strip()
@@ -662,7 +782,7 @@ async def create_activity(
 
     party: Party | None = None
     if party_id is not None:
-        party = await _get_party(db, company=company, party_id=party_id)
+        party = await get_party(db, company=company, party_pk=party_id)
 
     deal: CrmDeal | None = None
     if deal_id is not None:
@@ -701,7 +821,8 @@ async def update_activity(
     completed: bool | _UnsetType = UNSET,
 ) -> CrmActivity:
     """Update an existing CRM activity or toggle its completion status."""
-    act = await _get_activity(db, company=company, activity_id=activity_id)
+    await _lock_open_company(db, company)
+    act = await _get_activity(db, company=company, activity_id=activity_id, for_update=True)
     if not isinstance(activity_kind, _UnsetType):
         if activity_kind not in VALID_ACTIVITY_KINDS:
             raise InvalidCrmDataError(f"ukjent aktivitetstype {activity_kind!r}")
@@ -727,6 +848,7 @@ async def update_activity(
 
 async def delete_activity(db: AsyncSession, *, company: Company, activity_id: int) -> None:
     """Delete a CRM activity from ``company``."""
-    act = await _get_activity(db, company=company, activity_id=activity_id)
+    await _lock_open_company(db, company)
+    act = await _get_activity(db, company=company, activity_id=activity_id, populate_existing=True)
     await db.delete(act)
     await db.flush()

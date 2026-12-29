@@ -32,7 +32,6 @@ from myntos.domain.reise.models import (
     TravelClaimItem,
 )
 from myntos.domain.reise.rates import (
-    ENK_ANNUAL_KM_CAP,
     ENK_APPROACHING_KM_THRESHOLD,
     DiettType,
     RateScheme,
@@ -44,6 +43,7 @@ from ._common import (
     ClaimView,
     KjorebokStatusView,
     VehicleKmStatus,
+    _is_valid_pg_int32,
     is_enk,
 )
 
@@ -53,12 +53,21 @@ def _claim_query() -> Select[tuple[TravelClaim]]:
 
 
 async def get_claim_row(
-    db: AsyncSession, *, company: Company, claim_id: int, for_update: bool = False
+    db: AsyncSession,
+    *,
+    company: Company,
+    claim_id: int,
+    for_update: bool = False,
+    populate_existing: bool = False,
 ) -> TravelClaim:
     """Load one claim scoped strictly to ``company.id`` or raise 404."""
+    if not _is_valid_pg_int32(claim_id):
+        raise TravelClaimNotFoundError("finner ikke reiseregningen eller kjøreboken")
     stmt = _claim_query().where(TravelClaim.id == claim_id, TravelClaim.company_id == company.id)
     if for_update:
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
     claim = await db.scalar(stmt)
     if claim is None:
         raise TravelClaimNotFoundError("finner ikke reiseregningen eller kjøreboken")
@@ -235,9 +244,17 @@ async def list_claims(
     return await _hydrate(db, company, rows)
 
 
-async def get_claim(db: AsyncSession, *, company: Company, claim_id: int) -> ClaimView:
+async def get_claim(
+    db: AsyncSession,
+    *,
+    company: Company,
+    claim_id: int,
+    populate_existing: bool = False,
+) -> ClaimView:
     """Return one hydrated travel claim or raise 404."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(
+        db, company=company, claim_id=claim_id, populate_existing=populate_existing
+    )
     return (await _hydrate(db, company, [claim]))[0]
 
 
@@ -277,8 +294,8 @@ async def _booked_enk_km_by_vehicle(
     amt_map: dict[str, Decimal] = {}
     for vehicle_reg, km_total, amt_total in rows:
         key = str(vehicle_reg) if vehicle_reg else ""
-        km_map[key] = Decimal(str(km_total)).quantize(ORE)
-        amt_map[key] = Decimal(str(amt_total)).quantize(ORE)
+        km_map[key] = km_map.get(key, ZERO) + Decimal(str(km_total)).quantize(ORE)
+        amt_map[key] = amt_map.get(key, ZERO) + Decimal(str(amt_total)).quantize(ORE)
     return km_map, amt_map
 
 
@@ -307,7 +324,7 @@ async def kjorebok_status(db: AsyncSession, *, company: Company, year: int) -> K
     draft_km_map: dict[str, Decimal] = {}
     for vehicle_reg, km_total in draft_rows:
         key = str(vehicle_reg) if vehicle_reg else ""
-        draft_km_map[key] = Decimal(str(km_total)).quantize(ORE)
+        draft_km_map[key] = draft_km_map.get(key, ZERO) + Decimal(str(km_total)).quantize(ORE)
 
     all_keys = sorted(set(booked_km_map) | set(draft_km_map))
     vehicles: list[VehicleKmStatus] = []
@@ -353,17 +370,23 @@ async def _enforce_enk_km_cap(db: AsyncSession, company: Company, claim: TravelC
         key = (item.occurred_on.year, item.vehicle_reg or "")
         by_year_vehicle[key] = by_year_vehicle.get(key, ZERO) + item.km
 
+    booked_by_year: dict[int, dict[str, Decimal]] = {}
     for (year, vehicle_key), batch_km in sorted(by_year_vehicle.items()):
-        booked_km_map, _ = await _booked_enk_km_by_vehicle(db, company, year)
-        ytd_km = booked_km_map.get(vehicle_key, ZERO)
+        if year not in booked_by_year:
+            booked_km_map, _ = await _booked_enk_km_by_vehicle(db, company, year)
+            booked_by_year[year] = booked_km_map
+        rates = rate_rules.rates_for_year(year)
+        ytd_km = booked_by_year[year].get(vehicle_key, ZERO)
         projected = ytd_km + batch_km
-        if projected >= ENK_ANNUAL_KM_CAP:
+        if projected >= rates.enk_km_cap:
             car_label = f"bil {vehicle_key}" if vehicle_key else "bilen"
+            km_rate_str = f"{rates.km_tax_free:.2f}".replace(".", ",")
+            cap_str = f"{int(rates.enk_km_cap):,}".replace(",", " ")
             raise EnkKmCapExceededError(
-                f"ENK kjørebok kan bare føres etter standardsats (3,50 kr/km) inntil "
-                f"6 000 km per år per bil. For {car_label} i {year} er det allerede bokført "
+                f"ENK kjørebok kan bare føres etter standardsats ({km_rate_str} kr/km) inntil "
+                f"{cap_str} km per år per bil. For {car_label} i {year} er det allerede bokført "
                 f"{ytd_km:.2f} km, og denne kjøreboken legger til {batch_km:.2f} km "
-                f"(samlet {projected:.2f} km). Ved 6 000 km eller mer i næring regnes bilen "
+                f"(samlet {projected:.2f} km). Ved {cap_str} km eller mer i næring regnes bilen "
                 f"som yrkesbil, og faktiske bilkostnader skal føres på 7000-kontoer i stedet "
                 f"for standardsats på konto 7080."
             )

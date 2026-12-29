@@ -19,8 +19,10 @@ The «Firmakort og kortavstemming» page keeps track of company credit and expen
 
 ## Before they start
 
-- Anyone with access to the company can read the card overview, missing-receipt counts, and transactions.
-- Registering cards, importing CSV statements, matching, booking, reversing, and posting monthly settlements require role «Medlem», «Administrator», or «Eier».
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can read the card overview,
+  missing-receipt counts, and transactions.
+- Registering cards, importing CSV statements, matching, booking, reversing, and posting monthly settlements require role «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - Never enter a full 16-digit card number or CVC. Myntos only asks for the last four digits («Siste 4 siffer»).
 
 ## Steps
@@ -44,7 +46,7 @@ The «Firmakort og kortavstemming» page keeps track of company credit and expen
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang til dette regnskapet…» | Role is read-only | Ask a «Medlem», «Administrator», or «Eier» to register cards or book transactions |
+| «Du har lesetilgang til dette regnskapet…» | Role is read-only | Ask a «Medlem», «Regnskapsfører», «Administrator», or «Eier» to register cards or book transactions |
 | Error saying CSV headers or rows could not be read | File is not a supported CSV card statement or exceeds 5 MB | Export a standard CSV (UTF-8 or Windows-1252, `;` or `,`) from Eurocard, Mastercard, Visa, Pleo, Mynt, or the bank |
 | Purchases show up as refunds (green negative amounts) | The bank exported card charges with a minus sign | Delete/re-import with «Inverter fortegn» ticked |
 | Cannot delete a card | The card has matched or booked accounting history | Press «Deaktiver» instead so the audit trail stays intact |

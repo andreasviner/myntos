@@ -16,9 +16,15 @@ import {
   type SalesInvoiceImportMode,
   type SalesInvoiceSpreadsheetImportResponse,
 } from '../api_skatt_ekstra';
-import { el, setStatus, show, triggerBlobDownload } from '../dom';
-import { fileSize, isoDate, kroner } from '../format';
+import { createRequestSequence } from '../async_guards';
+import { createLink as link, createNode as node, el, setStatus, show, triggerBlobDownload } from '../dom';
+import { sanitizeDownloadFilename } from '../faktura/downloads';
+import { fileSize, formatDecimalInput, isoDate, kroner } from '../format';
+import { t } from '../i18n';
 import { canInCompany } from '../session';
+
+/** Matches backend `MAX_SPREADSHEET_BYTES` (5 MiB). */
+const MAX_SPREADSHEET_BYTES = 5 * 1024 * 1024;
 
 export type SpreadsheetKind = 'invoices' | 'expenses';
 
@@ -30,28 +36,10 @@ export interface SpreadsheetImportController {
   ) => void;
 }
 
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
-}
-
-function link(href: string, text: string, className = 'btn btn-ghost'): HTMLAnchorElement {
-  const made = node('a', text, className);
-  made.href = href;
-  return made;
-}
-
 function formatMoney(amount: string, currency: string): string {
   if (currency === 'NOK') return kroner(amount);
-  const num = Number(amount);
-  if (!Number.isFinite(num)) return `${amount} ${currency}`;
-  return `${num.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+  const formatted = formatDecimalInput(amount, { group: true, minFractionDigitsIfNonInteger: 2 });
+  return `${formatted || amount} ${currency}`;
 }
 
 export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetImportController {
@@ -76,8 +64,11 @@ export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetIm
   let spreadsheetKind: SpreadsheetKind = 'invoices';
   let spreadsheetFile: File | null = null;
   let spreadsheetPreviewReady = false;
+  let importBusy = false;
+  const previewSeq = createRequestSequence();
 
   function invalidateSpreadsheetPreview(): void {
+    previewSeq.invalidate();
     spreadsheetPreviewReady = false;
     show(sheetImportBtn, false);
     sheetResult.replaceChildren();
@@ -329,23 +320,38 @@ export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetIm
 
   async function runSpreadsheetImport(dryRun: boolean): Promise<void> {
     const company = getCompany();
-    if (!canInCompany(company, 'ledger:write')) return;
+    if (!canInCompany(company, 'ledger:write') || importBusy) return;
     if (spreadsheetFile === null) {
       setStatus(sheetStatus, 'Velg en Excel- eller CSV-fil først.');
       return;
     }
+    if (spreadsheetFile.size > MAX_SPREADSHEET_BYTES) {
+      setStatus(
+        sheetStatus,
+        t(
+          'Filen er større enn 5 MB. Del den opp i mindre filer før du laster opp.',
+          'The file exceeds 5 MB. Split it into smaller files before uploading.',
+        ),
+      );
+      return;
+    }
+    const ticket = previewSeq.next();
+    const chosenFile = spreadsheetFile;
+    const chosenKind = spreadsheetKind;
+    if (!dryRun) importBusy = true;
     sheetPreviewBtn.disabled = true;
     sheetImportBtn.disabled = true;
     setStatus(sheetStatus, dryRun ? 'Forhåndsviser …' : 'Importerer …');
     try {
-      if (spreadsheetKind === 'invoices') {
+      if (chosenKind === 'invoices') {
         const mode = sheetInvoiceMode.value === 'utstedt' ? 'utstedt' : 'utkast';
-        const res = await importSalesInvoicesSpreadsheet(company.id, spreadsheetFile, {
+        const res = await importSalesInvoicesSpreadsheet(company.id, chosenFile, {
           mode,
           createMissingParties: sheetInvoiceCreateParties.checked,
           registerPayments: mode === 'utstedt' && sheetInvoiceRegisterPay.checked,
           dryRun,
         });
+        if (!previewSeq.isCurrent(ticket)) return;
         renderInvoiceSpreadsheetResult(res);
         if (dryRun) {
           spreadsheetPreviewReady = res.valid_count > 0;
@@ -374,12 +380,13 @@ export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetIm
         }
       } else {
         const defaultStatus = sheetExpenseStatus.value === 'ubetalt' ? 'ubetalt' : 'betalt';
-        const res = await importExpensesSpreadsheet(company.id, spreadsheetFile, {
+        const res = await importExpensesSpreadsheet(company.id, chosenFile, {
           defaultStatus,
           defaultCategory: sheetExpenseCategory.value || 'annen_kostnad',
           createMissingParties: sheetExpenseCreateParties.checked,
           dryRun,
         });
+        if (!previewSeq.isCurrent(ticket)) return;
         renderExpenseSpreadsheetResult(res);
         if (dryRun) {
           spreadsheetPreviewReady = res.valid_count > 0;
@@ -403,13 +410,20 @@ export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetIm
         }
       }
     } catch (error: unknown) {
+      if (!previewSeq.isCurrent(ticket)) return;
       spreadsheetPreviewReady = false;
       show(sheetImportBtn, false);
       sheetResult.replaceChildren();
       setStatus(sheetStatus, error instanceof ApiError ? error.message : 'Kunne ikke lese regnearket.');
     } finally {
-      sheetPreviewBtn.disabled = false;
-      sheetImportBtn.disabled = !spreadsheetPreviewReady;
+      if (!dryRun) importBusy = false;
+      if (previewSeq.isCurrent(ticket)) {
+        sheetPreviewBtn.disabled = false;
+        sheetImportBtn.disabled = !spreadsheetPreviewReady;
+      } else {
+        sheetPreviewBtn.disabled = false;
+        sheetImportBtn.disabled = true;
+      }
     }
   }
 
@@ -447,18 +461,19 @@ export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetIm
   }
 
   sheetTemplateBtn.addEventListener('click', () => {
-    sheetTemplateBtn.disabled = true;
     const company = getCompany();
+    if (!canInCompany(company, 'ledger:read')) return;
+    sheetTemplateBtn.disabled = true;
     const isInvoices = spreadsheetKind === 'invoices';
     void (isInvoices
       ? downloadSalesInvoicesTemplate(company.id)
       : downloadExpensesTemplate(company.id)
     )
       .then((blob) => {
-        triggerBlobDownload(
-          blob,
-          isInvoices ? 'myntos-mal-salgsfakturaer.csv' : 'myntos-mal-utgifter.csv',
-        );
+        const filename = isInvoices
+          ? 'myntos-mal-salgsfakturaer.csv'
+          : 'myntos-mal-utgifter.csv';
+        triggerBlobDownload(blob, sanitizeDownloadFilename(filename, 'myntos-mal.csv'));
       })
       .catch((error: unknown) => {
         setStatus(

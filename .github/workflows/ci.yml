@@ -7,6 +7,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -192,6 +196,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Tests (vitest)
         run: pnpm test
+      - name: Type-check portal-shared (tsc --noEmit)
+        run: pnpm check:shared
       - name: Type-check (astro check)
         run: pnpm check
       - name: Build
@@ -224,6 +230,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Tests (vitest)
         run: pnpm test
+      - name: Type-check portal-shared (tsc --noEmit)
+        run: pnpm check:shared
       - name: Type-check (astro check)
         run: pnpm check
       - name: Build
@@ -269,6 +277,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate self-hosting scripts and Docker Compose files
+        run: |
+          bash -n scripts/init-selfhost.sh
+          bash -n scripts/deploy_helpers.sh
+          sh -n backend/docker-entrypoint.sh
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.https.yml config --quiet
       - name: Build backend Docker image
         run: docker build --file backend/Dockerfile --tag myntos-backend:ci .
       - name: Smoke-test backend Docker image import

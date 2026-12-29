@@ -245,6 +245,7 @@ SUPPLIER_PREPAYMENT_VOUCHER_TYPE = "forskuddsbetaling_leverandor"
 SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE = "avregning_leverandorforskudd"
 SUPPLIER_CREDIT_NOTE_OFFSET_VOUCHER_TYPE = "avregning_leverandorkreditnota"
 FX_REVALUATION_VOUCHER_TYPE = "valutavurdering"
+FX_REVALUATION_VOUCHER_LABEL = "Valutavurdering"
 
 # Accruals (periodisering, myntos.domain.periodisering): spreading a prepaid
 # cost or deferred income across monthly periods. Kept in its own journal so

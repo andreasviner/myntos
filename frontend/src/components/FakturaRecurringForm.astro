@@ -153,4 +153,9 @@ import FakturaRecurringPlanStep from './FakturaRecurringPlanStep.astro';
   .rec-submit-bar {
     padding-top: 0.35rem;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .rec-ai-missing-chips :global(.rec-missing-jump) {
+      transition: none;
+    }
+  }
 </style>

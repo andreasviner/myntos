@@ -49,7 +49,8 @@ class IntegrationSettingsMixin(BaseModel):
     # answers 503 and the sweep below carries everything, thirty minutes late.
     ademico_webhook_secret: SecretStr | None = None
     # What `python -m myntos.integrations.peppol_sync on` tells Ademico to call.
-    ademico_webhook_url: str = "https://api.myntos.no/api/v1/webhooks/ademico"
+    # Leave unset to derive ``{public_api_url}/api/v1/webhooks/ademico``.
+    ademico_webhook_url: str | None = None
     # The sweep behind the webhook: how often Myntos drains Ademico's pull
     # queue and checks its document list for anything no push brought. Not the
     # primary delivery path; wall-clock aligned at 30 min; 0 turns it off.
@@ -82,7 +83,8 @@ class IntegrationSettingsMixin(BaseModel):
     ztl_webhook_bearer_token: SecretStr | None = None
     ztl_webhook_tolerance_seconds: int = 300
     # Default target URL registered by ``python -m myntos.integrations.ztl_sync on``.
-    ztl_webhook_url: str = "https://api.myntos.no/api/v1/webhooks/ztl"
+    # Leave unset to derive ``{public_api_url}/api/v1/webhooks/ztl``.
+    ztl_webhook_url: str | None = None
     # Background recurring-invoice sweep cadence (seconds) for unattended
     # auto_utkast and auto_send templates; 0 disables the loop.
     recurring_invoice_sweep_interval_seconds: int = 1800
@@ -157,6 +159,24 @@ class IntegrationSettingsMixin(BaseModel):
             self.ztl_webhook_signing_secret is not None
             and self.ztl_webhook_signing_secret.get_secret_value().strip()
         )
+
+    @property
+    def effective_ademico_webhook_url(self) -> str:
+        """Ademico Peppol webhook target URL (explicit setting, else derived API URL)."""
+        if self.ademico_webhook_url:
+            return self.ademico_webhook_url.strip()
+        from myntos.core import brand
+
+        return f"{brand.public_api_url(self)}/api/v1/webhooks/ademico"  # type: ignore[arg-type]
+
+    @property
+    def effective_ztl_webhook_url(self) -> str:
+        """ZTL Open Banking webhook target URL (explicit setting, else derived API URL)."""
+        if self.ztl_webhook_url:
+            return self.ztl_webhook_url.strip()
+        from myntos.core import brand
+
+        return f"{brand.public_api_url(self)}/api/v1/webhooks/ztl"  # type: ignore[arg-type]
 
     # --- Enhetsregisteret (Brønnøysundregistrene) ---
     # Open data, no credentials. Configurable only so tests can point it at a

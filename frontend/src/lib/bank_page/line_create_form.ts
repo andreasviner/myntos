@@ -33,6 +33,7 @@ import { createLineAttachmentsController } from './line_create_attachments';
 import {
   findEntryType,
   getCatalogueForDate,
+  lockLineAction,
   message,
   node,
   populatePartySelect,
@@ -40,6 +41,7 @@ import {
   readDimensionPickers,
   renderDimensionPickers,
   signed,
+  unlockLineAction,
   type BankPageContext,
 } from './state';
 import {
@@ -220,6 +222,7 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     toggleBtn: accountToggleBtn,
     listbox: accountList,
     getRecentAccountNumbers: () => readRecentDirectAccounts(ctx.company.id),
+    signal: ctx.renderAbort.signal,
     onSelect: () => {
       updateNote();
       delete taxSelect.dataset.userPicked;
@@ -285,10 +288,14 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     if (next) accountPicker.focus();
   });
 
-  document.addEventListener('myntos:bank-direct-mode', () => {
-    if (!form.isConnected) return;
-    syncDirectModeUi();
-  });
+  document.addEventListener(
+    'myntos:bank-direct-mode',
+    () => {
+      if (!form.isConnected) return;
+      syncDirectModeUi();
+    },
+    { signal: ctx.renderAbort.signal },
+  );
 
   const taxField = node('label', undefined, 'field');
   const taxSelect = node('select');
@@ -498,6 +505,8 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     text,
     partySelect,
     status,
+    getEffectiveTypeCode: effectiveTypeCode,
+    syncAccountPickerFromCategory,
     populateLineTaxSelect: (keepTax) => populateLineTaxSelect(activeLineCatalogue, keepTax),
     syncLineReverseHint,
     updateNote,
@@ -581,11 +590,16 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
       partySelect.value = String(proposal.party_id);
       syncPartyField(false);
     }
-    typeSelect.focus();
+    if (ctx.directAccountMode) {
+      accountPicker.focus();
+    } else {
+      typeSelect.focus();
+    }
   };
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const desc = text.value.trim();
     const dimIds = readDimensionPickers(dimWrap);
     const chosenParty = partySelect.value ? Number(partySelect.value) : null;
@@ -603,6 +617,7 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
       return;
     }
 
+    if (!lockLineAction(ctx, [line.id])) return;
     const effType = effectiveTypeCode();
     submit.disabled = true;
     status.hidden = true;
@@ -662,15 +677,20 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
           status,
           message(error, t('Vi fikk ikke ført bilaget.', 'Could not post the voucher.')),
         );
+        unlockLineAction(ctx, [line.id]);
         return;
       }
-      if (shouldRefreshMottak) {
-        await ctx.actions.refreshOpenMottak().catch(() => undefined);
+      try {
+        if (shouldRefreshMottak) {
+          await ctx.actions.refreshOpenMottak().catch(() => undefined);
+        }
+        if (isSubledger) {
+          await ctx.actions.refreshSubledgers().catch(() => undefined);
+        }
+        await ctx.actions.refreshLines();
+      } finally {
+        unlockLineAction(ctx, [line.id]);
       }
-      if (isSubledger) {
-        await ctx.actions.refreshSubledgers().catch(() => undefined);
-      }
-      await ctx.actions.refreshLines();
     })();
   });
 

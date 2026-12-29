@@ -453,16 +453,15 @@ async def _open_banking_stats(db: AsyncSession, *, now: datetime) -> OpenBanking
             if health.effective_status == BankConsentStatus.UTLOP_SNART.value:
                 expiring_consents += 1
 
-    connected_accounts = (
-        await _count(
+    connected_accounts = 0
+    for start in range(0, len(active_consent_ids), 500):
+        chunk = active_consent_ids[start : start + 500]
+        connected_accounts += await _count(
             db,
             select(func.count())
             .select_from(BankConnectedAccount)
-            .where(BankConnectedAccount.consent_id.in_(active_consent_ids)),
+            .where(BankConnectedAccount.consent_id.in_(chunk)),
         )
-        if active_consent_ids
-        else 0
-    )
 
     payments_last_30d_total = await _count(
         db,

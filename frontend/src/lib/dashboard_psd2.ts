@@ -6,6 +6,7 @@
  * «Synkroniser» button handler focused and reusable.
  */
 
+import { isZeroDecimal } from './amount';
 import { ApiError, type Company } from './api';
 import {
   getOpenBankingOverview,
@@ -18,17 +19,33 @@ import { kroner } from './format';
 import { currentLanguage, t } from './i18n';
 import { canInCompany } from './session';
 
+const DECIMAL_STRING_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 export function formatPsd2AccountAmount(amount: string | null, currency: string): string {
   if (amount === null) return '–';
+  const trimmed = amount.trim();
+  if (trimmed === '') return '–';
   const ccy = currency.trim().toUpperCase();
-  if (ccy === 'NOK' || ccy === '') return kroner(amount);
-  const num = Number(amount);
-  if (!Number.isFinite(num)) return `${amount} ${ccy}`;
-  return new Intl.NumberFormat(currentLanguage() === 'en' ? 'en-GB' : 'nb-NO', {
-    style: 'currency',
-    currency: ccy,
-    minimumFractionDigits: 2,
-  }).format(num);
+  const normalized = isZeroDecimal(trimmed) ? '0.00' : trimmed;
+  if (ccy === 'NOK' || ccy === '') return kroner(normalized);
+  if (!/^[A-Z]{3}$/.test(ccy)) return `${trimmed} ${ccy}`;
+  const isPlainDecimal = DECIMAL_STRING_RE.test(normalized);
+  const num = Number(normalized);
+  if (!isPlainDecimal && !Number.isFinite(num)) return `${trimmed} ${ccy}`;
+  try {
+    const formatter = new Intl.NumberFormat(currentLanguage() === 'en' ? 'en-GB' : 'nb-NO', {
+      style: 'currency',
+      currency: ccy,
+      minimumFractionDigits: 2,
+    });
+    if (isPlainDecimal) {
+      // Pass the exact decimal string (ECMA-402 v3) so large foreign balances never suffer float drift.
+      return formatter.format(normalized as `${number}`);
+    }
+    return formatter.format(num === 0 ? 0 : num);
+  } catch {
+    return `${trimmed} ${ccy}`;
+  }
 }
 
 export function wirePsd2LiveSync(
@@ -37,16 +54,18 @@ export function wirePsd2LiveSync(
 ): void {
   const syncBtn = el<HTMLButtonElement>('#psd2-sync-btn');
   const syncStatus = el<HTMLParagraphElement>('#psd2-live-status');
+  let syncTicket = 0;
   syncBtn.addEventListener('click', () => {
     const company = getActiveCompany();
     if (company === null || !canInCompany(company, 'ledger:write')) return;
     const targetCompanyId = company.id;
+    const ticket = ++syncTicket;
     syncBtn.disabled = true;
     syncBtn.textContent = t('Synkroniserer …', 'Syncing …');
     setStatus(syncStatus, '');
     void syncAllOpenBankingAccounts(targetCompanyId)
       .then(async (res) => {
-        if (getActiveCompany()?.id !== targetCompanyId) return;
+        if (ticket !== syncTicket || getActiveCompany()?.id !== targetCompanyId) return;
         setStatus(
           syncStatus,
           formatSyncAllSummary(res),
@@ -55,7 +74,7 @@ export function wirePsd2LiveSync(
         try {
           const refreshed = await getOpenBankingOverview(targetCompanyId);
           const current = getActiveCompany();
-          if (current?.id === targetCompanyId) {
+          if (ticket === syncTicket && current?.id === targetCompanyId) {
             onRefreshed(current, refreshed);
           }
         } catch {
@@ -63,7 +82,7 @@ export function wirePsd2LiveSync(
         }
       })
       .catch((error: unknown) => {
-        if (getActiveCompany()?.id !== targetCompanyId) return;
+        if (ticket !== syncTicket || getActiveCompany()?.id !== targetCompanyId) return;
         setStatus(
           syncStatus,
           error instanceof ApiError
@@ -75,6 +94,7 @@ export function wirePsd2LiveSync(
         );
       })
       .finally(() => {
+        if (ticket !== syncTicket) return;
         syncBtn.disabled = false;
         syncBtn.textContent = t('Synkroniser', 'Sync');
       });

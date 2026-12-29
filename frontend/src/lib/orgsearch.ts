@@ -7,6 +7,7 @@
  * pure module so every search behavior is directly unit-tested with Vitest.
  */
 
+import { normaliseSearchText as normalise } from './format';
 import { isEnglish } from './i18n';
 
 export type OrgTab = 'oppsett' | 'selskap' | 'tilpasning' | 'tilgang' | 'tilkoblinger';
@@ -38,6 +39,10 @@ export interface OrgSearchVisibility {
   bankAvailable: boolean;
   canDeleteCompany: boolean;
   canManageIntegrations: boolean;
+  /** Optional: hide connections, registry, and data-sharing settings for practice test companies. */
+  isTestCompany?: boolean;
+  /** Optional: hide AI agent key management when the caller lacks agent/member access. */
+  canSeeAgents?: boolean;
 }
 
 export interface OrgSearchItem {
@@ -294,7 +299,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
       'enhetsregisteret brreg brønnøysund styre roller daglig leder styreleder revisor hent på nytt oppslag',
     keywordsEn:
       'enhetsregisteret brreg register board roles ceo managing director chair auditor refresh lookup',
-    isVisible: (s) => s.hasOrgnr,
+    isVisible: (s) => s.hasOrgnr && s.isTestCompany !== true,
   },
   {
     id: 'register-alle-felt',
@@ -307,7 +312,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     openDetailsId: 'register-mer',
     keywordsNb: 'enhetsregisteret detaljer stiftet kommune næringskode binæring ansatte sektor',
     keywordsEn: 'enhetsregisteret details founded municipality industry code employees sector',
-    isVisible: (s) => s.hasOrgnr,
+    isVisible: (s) => s.hasOrgnr && s.isTestCompany !== true,
   },
   {
     id: 'datadeling',
@@ -319,6 +324,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     anchorId: 'datadeling',
     keywordsNb: 'datadeling personvern del data forbedre statistikk anonymisert bilag',
     keywordsEn: 'data sharing privacy telemetry analytics anonymised receipts',
+    isVisible: (s) => s.isTestCompany !== true,
   },
   {
     id: 'slett-selskap',
@@ -473,6 +479,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     anchorId: 'agenter',
     keywordsNb: 'ki-agent api nøkkel inviter en ki claude chatgpt mcp token tilgang',
     keywordsEn: 'ai agent api key invite an ai claude chatgpt mcp token access',
+    isVisible: (s) => s.canSeeAgents !== false,
   },
   {
     id: 'integrasjoner',
@@ -498,7 +505,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     anchorId: 'altinn',
     keywordsNb: 'altinn systembruker skatteetaten maskinporten rf-1086 årsregnskap skattekort a-melding nav',
     keywordsEn: 'altinn system user skatteetaten maskinporten rf-1086 annual accounts tax card a-melding nav',
-    isVisible: (s) => s.altinnAvailable,
+    isVisible: (s) => s.altinnAvailable && s.isTestCompany !== true,
   },
   {
     id: 'efaktura',
@@ -510,7 +517,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     anchorId: 'efaktura',
     keywordsNb: 'e-faktura efaktura ehf peppol elma sending mottak elektronisk faktura',
     keywordsEn: 'e-invoice e-invoicing ehf peppol elma sending receiving electronic invoice',
-    isVisible: (s) => s.efakturaAvailable,
+    isVisible: (s) => s.efakturaAvailable && s.isTestCompany !== true,
   },
   {
     id: 'bankintegrasjon',
@@ -522,7 +529,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     anchorId: 'bankintegrasjon',
     keywordsNb: 'bankintegrasjon bankkobling psd2 open banking ztl bankid samtykke synk saldo betaling',
     keywordsEn: 'bank integration connection psd2 open banking ztl bankid consent sync balance payment',
-    isVisible: (s) => s.bankAvailable,
+    isVisible: (s) => s.bankAvailable && s.isTestCompany !== true,
   },
   {
     id: 'bankgebyr',
@@ -534,7 +541,7 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     anchorId: 'bank-fee-panel',
     keywordsNb: 'bankgebyr gebyravtale pris betaling ztl psd2 vilkår godta',
     keywordsEn: 'bank fee agreement pricing payment ztl psd2 terms accept',
-    isVisible: (s) => s.bankAvailable,
+    isVisible: (s) => s.bankAvailable && s.isTestCompany !== true,
   },
   {
     id: 'ki-epost',
@@ -547,22 +554,23 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     keywordsNb:
       'e-post epost postboks innboks outlook microsoft 365 imap domeneshop gmail icloud ki-epost',
     keywordsEn: 'email mailbox inbox outlook microsoft 365 imap gmail icloud ai email',
-    isVisible: (s) => s.kiAvailable,
+    isVisible: (s) => s.kiAvailable && s.isTestCompany !== true,
   },
   {
     id: 'tredjepart-koblinger',
-    titleNb: 'Nettbutikk, betaling og kassasystem (Shopify, WooCommerce, Stripe, Vipps m.fl.)',
-    titleEn: 'Webshop, payments, and POS (Shopify, WooCommerce, Stripe, Vipps, etc.)',
+    titleNb: 'Nettbutikk, betaling og kassasystem',
+    titleEn: 'Webshop, payments, and POS',
     subtitleNb:
-      'Koble til Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller egen webhook gratis (0 kr).',
+      'Koble til bank, nettbutikk, betalingsformidler, kassasystem eller egen webhook gratis (0 kr).',
     subtitleEn:
-      'Connect Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, or a custom webhook for 0 kr.',
+      'Connect a bank, webshop, payment provider, POS system, or custom webhook for 0 kr.',
     tab: 'tilkoblinger',
     anchorId: 'tredjepart',
     keywordsNb:
-      'nettbutikk kassasystem pos shopify woocommerce stripe vipps klarna zettle sumup webhook pckasse front systems favrit mystore oppgjør z-rapport tredjepart',
+      'nettbutikk kassasystem pos folio shopify woocommerce stripe vipps klarna zettle sumup webhook pckasse front systems favrit mystore oppgjør z-rapport tredjepart',
     keywordsEn:
-      'webshop ecommerce pos shopify woocommerce stripe vipps klarna zettle sumup webhook settlement z-report third party connector',
+      'webshop ecommerce pos folio shopify woocommerce stripe vipps klarna zettle sumup webhook settlement z-report third party connector',
+    isVisible: (s) => s.isTestCompany !== true,
   },
 
   // --- Snarveier til innstillinger på egne sider ---
@@ -625,10 +633,6 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
   },
 ];
 
-function normalise(value: string): string {
-  return value.trim().toLowerCase().normalize('NFKC');
-}
-
 function scoreField(text: string, needle: string, tokens: readonly string[]): number {
   const words = text.split(/[\s\-/(),.:]+/).filter(Boolean);
   if (text === needle) return 600;
@@ -659,6 +663,7 @@ export function filterOrgSettings(
   const scored: Array<{ match: OrgSearchMatch; score: number; index: number }> = [];
 
   items.forEach((item, index) => {
+    if (visibility.isTestCompany === true && item.tab === 'tilkoblinger') return;
     if (item.isVisible && !item.isVisible(visibility)) return;
 
     const titleNb = normalise(item.titleNb);

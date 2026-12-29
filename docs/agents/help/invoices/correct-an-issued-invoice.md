@@ -21,7 +21,7 @@ that reverses the wrong invoice in full, and a new invoice that is right.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -41,7 +41,7 @@ that reverses the wrong invoice in full, and a new invoice that is right.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Endre» on an issued invoice | Issued invoices cannot be changed | Follow the steps above |
-| No «Krediter» either | It is already credited, or their role is «Leser» | If credited, only the new invoice is left to write |
+| No «Krediter» either | It is already credited, or their role is «Leser» or «Revisor» | If credited, only the new invoice is left to write |
 
 ## Good to know
 

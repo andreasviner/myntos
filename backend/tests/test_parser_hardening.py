@@ -36,7 +36,7 @@ from myntos.aarsregnskap import prior_import as aarsregnskap_prior
 from myntos.aarsregnskap.errors import InvalidAarsregnskapDataError
 from myntos.aksjonaer import xmlwriter as aksjonaer_xml
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
-from myntos.core import xml_safe
+from myntos.core import amount_parse, xml_safe
 from myntos.db.session import get_session
 from myntos.domain.arsoppgjor import saldobalanse
 from myntos.domain.arsoppgjor.errors import InvalidSaldobalanseError
@@ -63,6 +63,7 @@ from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats import gbat10, regnskap_dump, tripletex_csv
 from myntos.skattemelding import prior_import as skatt_prior
 from myntos.storage.local import LocalDocumentStorage
+from tests._ocr_helpers import build_nets_ocr_file
 from tests.conftest import register, write
 from tests.test_cashflow_api import THIS_YEAR
 
@@ -370,7 +371,7 @@ async def test_ocr_list_imports_supports_offset_pagination(
         company = await db.get(Company, company_id)
         assert company is not None
         for idx in range(1, 4):
-            content = ocr.build_nets_ocr_file(
+            content = build_nets_ocr_file(
                 account_number="12345678903",
                 payments=[(f"00000{idx}", Decimal(f"{idx}00.00"), date(THIS_YEAR, 4, idx), None)],
                 transmission_no=f"000000{idx}",
@@ -739,7 +740,11 @@ def test_decimal_non_finite_and_huge_exponent_hardening(bad_num: str) -> None:
     # 7. Aarsregnskap & Skattemelding prior import
     assert aarsregnskap_prior._parse_amount(bad_num) is None
     assert aarsregnskap_prior._round_opt(bad_num) is None
-    assert skatt_prior._parse_decimal(bad_num) is None
+    assert amount_parse.parse_optional_decimal_or_none(bad_num) is None
+    assert (
+        getattr(skatt_prior, "_parse_decimal")  # noqa: B009
+        is amount_parse.parse_optional_decimal_or_none
+    )
 
     # 8. Aksjonaer RF-1086 _find_decimal / _find_int
     root = xml_safe.parse_xml_bytes(f"<Skjema><Val>{bad_num}</Val></Skjema>".encode())

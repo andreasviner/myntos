@@ -34,28 +34,58 @@ from myntos.domain.lager.service.types import (
     UNSET,
     _check_qty,
     _clean_text,
+    _is_valid_pg_int32,
     _UnsetType,
 )
 from myntos.domain.ledger import kontoplan
-from myntos.domain.ledger.errors import InactiveAccountError, PartyNotFoundError
+from myntos.domain.ledger.errors import (
+    CompanyNotFoundError,
+    InactiveAccountError,
+    PartyNotFoundError,
+)
 from myntos.domain.ledger.models import Account, AccountType, Company, Journal, Party, PartyType
 from myntos.domain.produkter import service as produkter_service
 
 _get_product = produkter_service.get_product
 
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> int:
+    """Lock an active (non-closed) ``Company`` row ``FOR NO KEY UPDATE``, or raise 404."""
+    company_id = company.id
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return company_id
+
+
 # --- Internal company-scoped lookups -------------------------------------------------
 
 
-async def _get_warehouse(db: AsyncSession, *, company: Company, warehouse_id: int) -> Warehouse:
-    wh = await db.scalar(
-        select(Warehouse).where(Warehouse.id == warehouse_id, Warehouse.company_id == company.id)
-    )
+async def _get_warehouse(
+    db: AsyncSession,
+    *,
+    company: Company,
+    warehouse_id: int,
+    populate_existing: bool = False,
+) -> Warehouse:
+    if not _is_valid_pg_int32(warehouse_id):
+        raise WarehouseNotFoundError("finner ikke lagerstedet")
+    stmt = select(Warehouse).where(Warehouse.id == warehouse_id, Warehouse.company_id == company.id)
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    wh = await db.scalar(stmt)
     if wh is None:
         raise WarehouseNotFoundError("finner ikke lagerstedet")
     return wh
 
 
 async def _get_supplier(db: AsyncSession, *, company: Company, supplier_id: int) -> Party:
+    if not _is_valid_pg_int32(supplier_id):
+        raise PartyNotFoundError("finner ikke leverandøren")
     party = await db.scalar(
         select(Party).where(Party.id == supplier_id, Party.company_id == company.id)
     )
@@ -66,8 +96,12 @@ async def _get_supplier(db: AsyncSession, *, company: Company, supplier_id: int)
     return party
 
 
-async def _get_po_loaded(db: AsyncSession, *, company: Company, po_id: int) -> PurchaseOrder:
-    po = await db.scalar(
+async def _get_po_loaded(
+    db: AsyncSession, *, company: Company, po_id: int, populate_existing: bool = False
+) -> PurchaseOrder:
+    if not _is_valid_pg_int32(po_id):
+        raise PurchaseOrderNotFoundError("finner ikke innkjøpsordren")
+    query = (
         select(PurchaseOrder)
         .options(
             selectinload(PurchaseOrder.lines).selectinload(PurchaseOrderLine.product),
@@ -76,6 +110,9 @@ async def _get_po_loaded(db: AsyncSession, *, company: Company, po_id: int) -> P
         )
         .where(PurchaseOrder.id == po_id, PurchaseOrder.company_id == company.id)
     )
+    if populate_existing:
+        query = query.execution_options(populate_existing=True)
+    po = await db.scalar(query)
     if po is None:
         raise PurchaseOrderNotFoundError("finner ikke innkjøpsordren")
     return po
@@ -131,6 +168,13 @@ async def _ensure_inventory_account(
 # --- Warehouses CRUD -----------------------------------------------------------------
 
 
+def _is_warehouse_code_collision(error: IntegrityError) -> bool:
+    raw = str(getattr(error, "orig", error)).lower()
+    return "uq_lager_warehouse_company_code" in raw or (
+        "lager_warehouse" in raw and ("unique" in raw or "duplicate" in raw)
+    )
+
+
 async def list_warehouses(
     db: AsyncSession, *, company: Company, active_only: bool = False
 ) -> list[Warehouse]:
@@ -164,6 +208,8 @@ async def create_warehouse(
     if not cleaned_name:
         raise InvalidLagerDataError("lagernavn må oppgis")
 
+    await _lock_open_company(db, company)
+
     existing_count = int(
         await db.scalar(
             select(func.count()).select_from(Warehouse).where(Warehouse.company_id == company.id)
@@ -174,9 +220,9 @@ async def create_warehouse(
     if make_default:
         others = list(
             await db.scalars(
-                select(Warehouse).where(
-                    Warehouse.company_id == company.id, Warehouse.is_default.is_(True)
-                )
+                select(Warehouse)
+                .where(Warehouse.company_id == company.id, Warehouse.is_default.is_(True))
+                .execution_options(populate_existing=True)
             )
         )
         for other in others:
@@ -190,13 +236,16 @@ async def create_warehouse(
         is_default=make_default,
         active=active,
     )
-    db.add(warehouse)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(warehouse)
+            await db.flush()
     except IntegrityError as error:
-        raise DuplicateWarehouseError(
-            f"selskapet har allerede et lagersted med koden {cleaned_code}"
-        ) from error
+        if _is_warehouse_code_collision(error):
+            raise DuplicateWarehouseError(
+                f"selskapet har allerede et lagersted med koden {cleaned_code}"
+            ) from error
+        raise
     return warehouse
 
 
@@ -212,11 +261,16 @@ async def update_warehouse(
     active: bool | _UnsetType = UNSET,
 ) -> Warehouse:
     """Update fields on an existing warehouse in ``company``."""
-    wh = await _get_warehouse(db, company=company, warehouse_id=warehouse_id)
+    await _lock_open_company(db, company)
+    wh = await _get_warehouse(
+        db, company=company, warehouse_id=warehouse_id, populate_existing=True
+    )
     if not isinstance(code, _UnsetType):
         cleaned_code = code.strip().upper()
         if not cleaned_code:
             raise InvalidLagerDataError("lagerkode må oppgis")
+        if len(cleaned_code) > 32:
+            raise InvalidLagerDataError("lagerkode kan være maks 32 tegn")
         wh.code = cleaned_code
     if not isinstance(name, _UnsetType):
         cleaned_name = name.strip()
@@ -229,11 +283,13 @@ async def update_warehouse(
         if is_default:
             others = list(
                 await db.scalars(
-                    select(Warehouse).where(
+                    select(Warehouse)
+                    .where(
                         Warehouse.company_id == company.id,
                         Warehouse.id != wh.id,
                         Warehouse.is_default.is_(True),
                     )
+                    .execution_options(populate_existing=True)
                 )
             )
             for other in others:
@@ -242,17 +298,23 @@ async def update_warehouse(
     if not isinstance(active, _UnsetType):
         wh.active = active
     try:
-        await db.flush()
+        async with db.begin_nested():
+            await db.flush()
     except IntegrityError as error:
-        raise DuplicateWarehouseError(
-            f"selskapet har allerede et lagersted med koden {wh.code}"
-        ) from error
+        if _is_warehouse_code_collision(error):
+            raise DuplicateWarehouseError(
+                f"selskapet har allerede et lagersted med koden {wh.code}"
+            ) from error
+        raise
     return wh
 
 
 async def delete_warehouse(db: AsyncSession, *, company: Company, warehouse_id: int) -> None:
     """Delete an unused warehouse; refuse if movements or purchase orders reference it."""
-    wh = await _get_warehouse(db, company=company, warehouse_id=warehouse_id)
+    await _lock_open_company(db, company)
+    wh = await _get_warehouse(
+        db, company=company, warehouse_id=warehouse_id, populate_existing=True
+    )
     has_mov = await db.scalar(
         select(func.count())
         .select_from(StockMovement)
@@ -302,6 +364,7 @@ async def upsert_item_settings(
     sku_location: str | None = None,
 ) -> StockItemSettings:
     """Create or update inventory settings for a company product."""
+    await _lock_open_company(db, company)
     product = await _get_product(db, company=company, product_id=product_id)
     if valuation_method not in VALID_VALUATION_METHODS:
         raise InvalidLagerDataError("verdsettelsesmetode må være «vektet_snitt» eller «fifo»")
@@ -310,10 +373,12 @@ async def upsert_item_settings(
     cleaned_location = _clean_text(sku_location, max_len=64)
 
     existing = await db.scalar(
-        select(StockItemSettings).where(
+        select(StockItemSettings)
+        .where(
             StockItemSettings.company_id == company.id,
             StockItemSettings.product_id == product.id,
         )
+        .execution_options(populate_existing=True)
     )
     if existing is None:
         existing = StockItemSettings(

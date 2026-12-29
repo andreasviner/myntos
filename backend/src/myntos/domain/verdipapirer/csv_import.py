@@ -18,6 +18,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.chart import BANK_ACCOUNT, LONG_TERM_SHARES_ACCOUNT, MARKET_SHARES_ACCOUNT
 from myntos.domain.ledger.company_submodels import BankAccountKind
 from myntos.domain.ledger.models import Account, Company, CompanyBankAccount
@@ -46,6 +47,10 @@ from myntos.domain.verdipapirer.service._common import (
     _ZERO_QTY,
     ZERO,
     CostMethod,
+    _check_qty,
+    _lock_open_company,
+    _money,
+    _reject_control_chars,
     _resolve_payment_account,
 )
 
@@ -163,6 +168,7 @@ def _stamp_note(note: str | None, ext_id: str | None) -> str | None:
 
 
 def _suggest_defaults(company: Company, name: str, isin: str | None) -> tuple[str, str, str, bool]:
+    _ = company
     cc = isin[:2] if isin and len(isin) >= 2 and isin[:2].isalpha() else "NO"
     low = name.lower()
     if any(t in low for t in ("rentefond", "obligasjonsfond", "likviditetsfond", "bond")):
@@ -178,9 +184,25 @@ def _suggest_defaults(company: Company, name: str, isin: str | None) -> tuple[st
         if st in {"aksje_norsk", "aksje_utenlandsk", "aksjefond"}
         else LONG_TERM_SHARES_ACCOUNT
     )
-    is_as = (company.organisation_form or "").strip().upper() in {"AS", "ASA"}
-    # Rule 12 safe default: only Norwegian AS/ASA shares default to fritaksmetoden=True.
-    return st, acct, cc, (is_as and st == SecurityType.AKSJE_NORSK.value and cc == "NO")
+    # Rule 12 safe default: never grant sktl. § 2-38 fritaksmetoden implicitly on
+    # unverified CSV rows (e.g. missing-ISIN foreign stocks, funds, ETNs, or ENK).
+    return st, acct, cc, False
+
+
+def _register_sec_in_tables(
+    sec: OwnedSecurity,
+    tables: tuple[
+        dict[str, OwnedSecurity], dict[str, OwnedSecurity], dict[str, list[OwnedSecurity]]
+    ],
+) -> None:
+    by_isin, by_name, by_core = tables
+    if sec.isin:
+        by_isin[sec.isin.strip().upper()] = sec
+    by_name[norm_name(sec.name)] = sec
+    core = norm_core(sec.name)
+    bucket = by_core.setdefault(core, [])
+    if sec not in bucket:
+        bucket.append(sec)
 
 
 def _lookup_match(
@@ -232,6 +254,9 @@ def _fingerprints(
                 continue
             if tx.note and (m := _EXT_ID_TAG_RE.search(tx.note)):
                 ext_ids.add(m.group(1))
+                # Keep tagged events out of untagged tuple counts so two distinct
+                # same-day fills with different external_ids never collide.
+                continue
             qty = (
                 tx.quantity.quantize(_QTY_QUANT) if tx.event_type in {"kjop", "salg"} else _ZERO_QTY
             )
@@ -256,6 +281,7 @@ async def _default_cash_account(db: AsyncSession, company: Company) -> str:
             Account.company_id == company.id,
             Account.account_number == "1960",
             Account.is_active.is_(True),
+            kontoplan.bank_accounts_clause(),
         )
     )
     return acc.account_number if acc is not None else BANK_ACCOUNT
@@ -274,6 +300,7 @@ async def preview_broker_csv(
 
     enriched: list[BrokerCsvRow] = []
     new_map: dict[str, tuple[str, str | None, str, str, str, bool, int]] = {}
+    new_core_to_key: dict[str, str] = {}
     counts: dict[CsvRowStatus, int] = {"ready": 0, "duplicate": 0, "skipped": 0, "needs_review": 0}
 
     for r in parsed.rows:
@@ -294,10 +321,39 @@ async def preview_broker_csv(
         else:
             st, sa, cc, sf = _suggest_defaults(company, r.security_name, r.isin)
             will_create = True
-            if key := (r.isin or norm_core(r.security_name)):
-                prev = new_map.get(key)
-                cnt = (prev[6] + 1) if prev else 1
-                new_map[key] = (r.security_name, r.isin, cc, st, sa, sf, cnt)
+            core_k = norm_core(r.security_name)
+            key = r.isin or new_core_to_key.get(core_k) or core_k
+            if key:
+                # Coalesce rows for the same new security when one carries an ISIN
+                # and another only carries the name.
+                if r.isin and core_k in new_map and r.isin not in new_map:
+                    popped = new_map.pop(core_k)
+                    new_map[r.isin] = (
+                        r.security_name or popped[0],
+                        r.isin,
+                        cc,
+                        st,
+                        sa,
+                        sf,
+                        popped[6] + 1,
+                    )
+                    new_core_to_key[core_k] = r.isin
+                else:
+                    prev = new_map.get(key)
+                    cnt = (prev[6] + 1) if prev else 1
+                    best_isin = r.isin or (prev[1] if prev else None)
+                    best_name = r.security_name or (prev[0] if prev else "")
+                    new_map[key] = (
+                        best_name,
+                        best_isin,
+                        prev[2] if prev and not r.isin else cc,
+                        prev[3] if prev and not r.isin else st,
+                        prev[4] if prev and not r.isin else sa,
+                        sf,
+                        cnt,
+                    )
+                    if core_k:
+                        new_core_to_key[core_k] = key
             warns.append(
                 "Verdipapiret finnes ikke i registeret ennå. "
                 "Kontroller type, konto og fritaksmetoden før opprettelse."
@@ -312,11 +368,11 @@ async def preview_broker_csv(
         )
         if r.external_id and r.external_id in ext_ids:
             already = True
-            if fp is not None and remaining[fp] > 0:
-                remaining[fp] -= 1
         elif fp is not None and remaining[fp] > 0:
             remaining[fp] -= 1
             already = True
+        elif r.external_id:
+            ext_ids.add(r.external_id)
         status: CsvRowStatus = (
             "duplicate" if already else ("needs_review" if r.needs_review else "ready")
         )
@@ -358,7 +414,10 @@ async def preview_broker_csv(
             f"{len(new_secs)} verdipapir finnes ikke i registeret fra før. "
             "Kontroller foreslått type, konto og fritaksmetoden før du importerer."
         )
-    fname = (filename or "handelshistorikk.csv").strip() or "handelshistorikk.csv"
+    fname = (
+        re.sub(r"[\x00-\x1f\x7f]+", "", (filename or "handelshistorikk.csv")).strip()[:255]
+        or "handelshistorikk.csv"
+    )
     return BrokerCsvPreviewResult(
         company.id,
         fname,
@@ -394,13 +453,18 @@ async def import_broker_csv(
         raise InvalidOwnedSecurityError("ingen transaksjoner valgt for import")
     if cost_method not in {"fifo", "snitt"}:
         raise InvalidOwnedSecurityError("beregningsmetode må være «fifo» eller «snitt»")
+    _reject_control_chars(cash_account_code)
+
+    # Lock the open Company row FOR UPDATE to serialize concurrent CSV imports
+    # against each other and refuse concurrently closed books.
+    company = await _lock_open_company(db, company)
 
     pay_acc = await _resolve_payment_account(
         db,
         company=company,
         payment_account=cash_account_code or await _default_cash_account(db, company),
     )
-    existing = await service.list_securities(db, company=company)
+    existing = await service.list_securities(db, company=company, populate_existing=True)
     by_id, tables = {s.id: s for s in existing}, _lookup_match(existing)
     ext_ids, tuples = _fingerprints(existing)
 
@@ -436,28 +500,29 @@ async def import_broker_csv(
     targets.sort(key=lambda x: (x[0].event_date, _KIND_ORDER[x[0].event_kind], x[0].row_index))
 
     created_secs: list[OwnedSecurity] = []
-    created_by_key: dict[str, OwnedSecurity] = {}
     imported: list[BrokerCsvImportedRow] = []
     skipped_dups = 0
 
     async with db.begin_nested():
-        for row, matched, sec_key in targets:
-            sec = matched or created_by_key.get(sec_key)
+        for row, matched, _sec_key in targets:
+            sec = matched or _match_sec(clean_isin(row.isin), row.security_name or "", tables)
             ext = clean_ext_id(row.external_id)
+            if skip_duplicates and ext and ext in ext_ids:
+                skipped_dups += 1
+                continue
             if skip_duplicates and sec is not None:
                 qk = row.quantity.quantize(_QTY_QUANT) if row.event_kind != "utbytte" else _ZERO_QTY
                 net = _net_amt(
                     row.event_kind, row.gross_amount, row.fee_amount, row.withholding_tax
                 )
                 fp = (row.event_date, row.event_kind, sec.id, qk, net)
-                if (ext and ext in ext_ids) or tuples[fp] > 0:
-                    if tuples[fp] > 0:
-                        tuples[fp] -= 1
+                if tuples[fp] > 0:
+                    tuples[fp] -= 1
                     skipped_dups += 1
                     continue
             if sec is None:
                 nm, isin = (row.security_name or "").strip(), clean_isin(row.isin)
-                dt, da, dc, df = _suggest_defaults(company, nm, isin)
+                dt, da, dc, _df = _suggest_defaults(company, nm, isin)
                 sec = await service.create_security(
                     db,
                     company=company,
@@ -469,15 +534,17 @@ async def import_broker_csv(
                         country_code=(row.country_code or dc).upper(),
                         account_code=row.account_code or da,
                         broker_account_number=pay_acc.account_number,
+                        # Rule 12 safe default: never grant fritaksmetoden implicitly.
                         fritaksmetoden_eligible=(
-                            df
+                            False
                             if row.fritaksmetoden_eligible is None
                             else row.fritaksmetoden_eligible
                         ),
                     ),
                 )
                 created_secs.append(sec)
-                created_by_key[sec_key] = sec
+                by_id[sec.id] = sec
+                _register_sec_in_tables(sec, tables)
 
             note = _stamp_note(row.note, ext)
             if row.event_kind == "kjop":
@@ -557,18 +624,35 @@ async def import_broker_csv(
 
 
 def _validate_row(row: BrokerCsvImportRowInput) -> None:
+    _reject_control_chars(row.security_name)
+    _reject_control_chars(row.isin)
+    _reject_control_chars(row.security_type)
+    _reject_control_chars(row.account_code)
+    _reject_control_chars(row.country_code)
+    _reject_control_chars(row.income_account)
+    _reject_control_chars(row.external_id)
+    _reject_control_chars(row.note, multiline=True)
     if row.event_kind not in {"kjop", "salg", "utbytte"}:
         raise InvalidOwnedSecurityError(
             f"rad {row.row_index}: ukjent hendelsestype «{row.event_kind}» "
             "(bruk kjop, salg eller utbytte)"
         )
-    if row.event_kind in {"kjop", "salg"} and row.quantity <= _ZERO_QTY:
-        raise InvalidOwnedSecurityError(
-            f"rad {row.row_index}: antall andeler må være større enn null for kjøp og salg"
-        )
-    if row.event_kind in {"kjop", "utbytte"} and row.gross_amount <= ZERO:
+    # Enforce exact Decimal bounds and precision up front so duplicate checking
+    # never overflows .quantize() or silently rounds invalid sub-øre payloads.
+    gross = _money(row.gross_amount, "bruttobeløp", signed=False)
+    _money(row.fee_amount, "kurtasje", signed=False)
+    wht = _money(row.withholding_tax, "kildeskatt", signed=False)
+    if row.event_kind in {"kjop", "salg"}:
+        qty = _check_qty(row.quantity, positive=False)
+        if qty <= _ZERO_QTY:
+            raise InvalidOwnedSecurityError(
+                f"rad {row.row_index}: antall andeler må være større enn null for kjøp og salg"
+            )
+    else:
+        _check_qty(row.quantity, positive=False)
+    if row.event_kind in {"kjop", "utbytte"} and gross <= ZERO:
         raise InvalidOwnedSecurityError(f"rad {row.row_index}: bruttobeløp må være større enn null")
-    if row.event_kind == "utbytte" and row.withholding_tax >= row.gross_amount:
+    if row.event_kind == "utbytte" and wht >= gross:
         raise InvalidOwnedSecurityError(
             f"rad {row.row_index}: kildeskatt må være lavere enn brutto utbytte"
         )

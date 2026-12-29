@@ -574,6 +574,7 @@ export interface AttesteringRequest {
   approver_name: string | null;
   block_payment_until_approved: boolean;
   amount: string;
+  approved_bank_account?: string | null;
   status: AttesteringRequestStatus;
   required_approvals: number;
   approvals_count: number;

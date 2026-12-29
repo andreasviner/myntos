@@ -79,8 +79,11 @@ All paths are on `https://api.myntos.no`.
 ## Before you start
 
 You have an access token and the `company_id` (myntos-connect). Reads need
-`read`; reading a picture (`…/ki/les`) needs `write` and stores nothing; chat
-writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
+`read`; reading a picture (`…/ki/les`) and routing/answering front-page
+requests (`…/ki/ruter`, `…/ki/ruter/strom`) use `KEY_PREVIEW` (`write` scope,
+storing nothing and running immediately without approval); chat writes
+(`POST`/`DELETE` under `…/ki/samtaler`) need `write` (and `…/utfor-forslag`
+needs `post`).
 
 ## Steps
 
@@ -214,7 +217,8 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
    - `POST /api/v1/companies/{company_id}/ki/ruter` takes
      `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (plus
      optional `previous_question`, `previous_answer`, `active_invoice_draft_id`,
-     and `attachments`; `read` scope; `KEY_PREVIEW`) and returns a
+     and `attachments`; `write` scope; `KEY_PREVIEW`, runs immediately without
+     approval because nothing is stored) and returns a
      structured decision: `kind` (`inline_answer`, `ki_chat`, `faktura_fyll`,
      `tilbud_fyll`, `kontantstrom_fyll`, `manuelt_bilag_fyll`, or `navigate`),
      validated relative `href`, `label`, `summary`, `ki_used`, `reads_books`,
@@ -235,7 +239,7 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
        multi-turn front-page revisions; `tilbud`; `kontantstrom`; or
        `manuelt_bilag`).
    - `POST /api/v1/companies/{company_id}/ki/ruter/strom` takes the same body
-     (with `read` scope; `KEY_PREVIEW`) and streams the same decision as
+     (`write` scope; `KEY_PREVIEW`, runs immediately without approval) and streams the same decision as
      Server-Sent Events: `status` phase updates (`leser_regnskapet` with
      optional `detalj` and `ferdigheter` strictly while fetching company skills,
      `leser_lovverk` while reading Norwegian statutory rules, `tenker` while

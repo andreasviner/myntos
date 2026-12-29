@@ -34,7 +34,7 @@ normalised automatically and appears in three places:
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» to upload or remove a logo. A
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to upload or remove a logo. A
   «Leser» or «Revisor» can preview the current logo but cannot change it.
 - A PNG, JPEG or WebP image file, at most 2 MB.
 

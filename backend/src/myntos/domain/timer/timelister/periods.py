@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -15,7 +15,6 @@ from myntos.core.clock import utc_now
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import quantize_money as _q2
-from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer.duration import hours_to_signed_seconds, seconds_to_hours_2dp
@@ -102,6 +101,27 @@ async def _enrich_periods(
             if entry.user_id is not None:
                 entries_by_user[entry.user_id].append(entry)
 
+    # Preserve historical totals for contractor periods whose user account was
+    # GDPR-erased (both employee_id and user_id are NULL, linked via timesheet_period_id).
+    erased_period_ids = sorted(
+        {p.id for p in periods if p.employee_id is None and p.user_id is None}
+    )
+    entries_by_period: dict[int, list[TimeEntry]] = defaultdict(list)
+    if erased_period_ids:
+        erased_entries = list(
+            await db.scalars(
+                select(TimeEntry).where(
+                    TimeEntry.company_id == company.id,
+                    TimeEntry.timesheet_period_id.in_(erased_period_ids),
+                    TimeEntry.worked_on >= min_start,
+                    TimeEntry.worked_on <= max_end,
+                )
+            )
+        )
+        for entry in erased_entries:
+            if entry.timesheet_period_id is not None:
+                entries_by_period[entry.timesheet_period_id].append(entry)
+
     result: list[TimesheetPeriodOverview] = []
     for period in periods:
         if period.employee_id is not None:
@@ -115,13 +135,12 @@ async def _enrich_periods(
                     else f"Ansatt #{period.employee_id}"
                 )
             )
+        elif period.user_id is not None:
+            pool = entries_by_user.get(period.user_id, ())
+            display_name = user_names.get(period.user_id, "Bruker")
         else:
-            pool = entries_by_user.get(period.user_id, ()) if period.user_id is not None else ()
-            display_name = (
-                user_names.get(period.user_id, "Bruker")
-                if period.user_id is not None
-                else "Slettet bruker"
-            )
+            pool = entries_by_period.get(period.id, ())
+            display_name = "Slettet bruker"
         matching = [e for e in pool if period.period_start <= e.worked_on <= period.period_end]
         result.append(
             TimesheetPeriodOverview(
@@ -144,14 +163,23 @@ async def _enrich_periods(
 
 
 async def get_timesheet_period(
-    db: AsyncSession, *, company: Company, period_id: int
+    db: AsyncSession,
+    *,
+    company: Company,
+    period_id: int,
+    populate_existing: bool = False,
 ) -> TimesheetPeriod:
     """Load one timesheet period strictly scoped to ``company``; 404 otherwise."""
-    period = await db.scalar(
+    if not timer_service._is_valid_pg_id(period_id):
+        raise TimesheetPeriodNotFoundError("finner ikke timelisteperioden")
+    stmt = (
         select(TimesheetPeriod)
         .options(selectinload(TimesheetPeriod.employee).selectinload(Employee.employments))
         .where(TimesheetPeriod.id == period_id, TimesheetPeriod.company_id == company.id)
     )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    period = await db.scalar(stmt)
     if period is None:
         raise TimesheetPeriodNotFoundError("finner ikke timelisteperioden")
     return period
@@ -170,6 +198,7 @@ async def get_weekly_timesheet(
 ) -> WeeklyTimesheetView:
     """Build Monday-Sunday weekly timesheet summary with overtime and running flexitime."""
     ref_date = week_date if week_date is not None else utc_now().astimezone(_OSLO_TZ).date()
+    timer_service._check_timer_date(ref_date, field="dato")
     week_start = ref_date - timedelta(days=ref_date.weekday())
     week_end = week_start + timedelta(days=6)
     iso_year, iso_week, _ = week_start.isocalendar()
@@ -180,7 +209,11 @@ async def get_weekly_timesheet(
 
     if employee_id is not None:
         settings_view = await get_employee_time_settings(
-            db, company=company, employee_id=employee_id
+            db,
+            company=company,
+            employee_id=employee_id,
+            period_start=week_start,
+            period_end=week_end,
         )
         employee_name = settings_view.employee_name
         normal_hours_per_week = settings_view.normal_hours_per_week
@@ -294,6 +327,21 @@ async def get_weekly_timesheet(
         )
         if overlapping is not None:
             period_overview = (await _enrich_periods(db, company, [overlapping]))[0]
+    else:
+        overlapping = await db.scalar(
+            select(TimesheetPeriod)
+            .options(selectinload(TimesheetPeriod.employee))
+            .where(
+                TimesheetPeriod.company_id == company.id,
+                TimesheetPeriod.employee_id.is_(None),
+                TimesheetPeriod.user_id == user.id,
+                TimesheetPeriod.period_start <= week_end,
+                TimesheetPeriod.period_end >= week_start,
+            )
+            .order_by(TimesheetPeriod.period_start.desc(), TimesheetPeriod.id.desc())
+        )
+        if overlapping is not None:
+            period_overview = (await _enrich_periods(db, company, [overlapping]))[0]
 
     delta_vs_normal_s = week_totals.total_worked_duration_seconds - hours_to_signed_seconds(
         normal_hours_per_week
@@ -334,6 +382,8 @@ async def list_timesheet_periods(
     status_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[TimesheetPeriodOverview]:
     """List company timesheet periods, newest period first."""
     query = (
@@ -342,7 +392,7 @@ async def list_timesheet_periods(
         .where(TimesheetPeriod.company_id == company.id)
     )
     if employee_id is not None:
-        await lonn_service.get_employee(db, company, employee_id)
+        await timer_service._require_employee(db, company, employee_id)
         query = query.where(TimesheetPeriod.employee_id == employee_id)
     if status_filter is not None:
         cleaned = status_filter.strip().lower()
@@ -356,11 +406,12 @@ async def list_timesheet_periods(
     if date_to is not None:
         query = query.where(TimesheetPeriod.period_start <= date_to)
 
-    periods = list(
-        await db.scalars(
-            query.order_by(TimesheetPeriod.period_start.desc(), TimesheetPeriod.id.desc())
-        )
-    )
+    ordered = query.order_by(TimesheetPeriod.period_start.desc(), TimesheetPeriod.id.desc())
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    periods = list(await db.scalars(ordered))
     return await _enrich_periods(db, company, periods)
 
 
@@ -374,12 +425,30 @@ async def submit_timesheet_period(
     period_end: date,
 ) -> TimesheetPeriodOverview:
     """Submit an employee's timesheet period for manager approval."""
-    employee = await lonn_service.get_employee(db, company, employee_id)
+    employee = await timer_service._require_employee(db, company, employee_id)
+    timer_service._check_timer_date(period_start, field="startdato")
+    timer_service._check_timer_date(period_end, field="sluttdato")
     if period_end < period_start:
         raise InvalidTimerDataError("sluttdato kan ikke være før startdato")
     if (period_end - period_start).days > _MAX_PERIOD_DAYS:
         raise InvalidTimerDataError(
             f"en timelisteperiode kan dekke høyst {_MAX_PERIOD_DAYS} dager om gangen"
+        )
+
+    # Serialize overlapping/duplicate period submissions per employee.
+    await db.execute(
+        select(Employee.id)
+        .where(Employee.id == employee.id, Employee.company_id == company.id)
+        .with_for_update()
+    )
+
+    # Check overlaps across both employee periods and any contractor periods
+    # recorded before this user was linked to an Employee profile.
+    owner_clause = TimesheetPeriod.employee_id == employee.id
+    if employee.user_id is not None:
+        owner_clause = or_(
+            owner_clause,
+            TimesheetPeriod.employee_id.is_(None) & (TimesheetPeriod.user_id == employee.user_id),
         )
 
     overlapping = list(
@@ -388,16 +457,23 @@ async def submit_timesheet_period(
             .options(selectinload(TimesheetPeriod.employee))
             .where(
                 TimesheetPeriod.company_id == company.id,
-                TimesheetPeriod.employee_id == employee.id,
+                owner_clause,
                 TimesheetPeriod.period_start <= period_end,
                 TimesheetPeriod.period_end >= period_start,
             )
+            .order_by(TimesheetPeriod.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
 
     exact_period: TimesheetPeriod | None = None
     for existing in overlapping:
-        if existing.period_start == period_start and existing.period_end == period_end:
+        if (
+            existing.employee_id == employee.id
+            and existing.period_start == period_start
+            and existing.period_end == period_end
+        ):
             exact_period = existing
         else:
             raise TimesheetStateError(
@@ -407,12 +483,16 @@ async def submit_timesheet_period(
 
     entries = list(
         await db.scalars(
-            select(TimeEntry).where(
+            select(TimeEntry)
+            .where(
                 TimeEntry.company_id == company.id,
                 TimeEntry.employee_id == employee.id,
                 TimeEntry.worked_on >= period_start,
                 TimeEntry.worked_on <= period_end,
             )
+            .order_by(TimeEntry.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if not entries:
@@ -465,25 +545,31 @@ async def approve_timesheet_period(
     period_id: int,
 ) -> TimesheetPeriodOverview:
     """Approve a submitted timesheet period and lock its entries against edits/deletes."""
+    if not timer_service._is_valid_pg_id(period_id):
+        raise TimesheetPeriodNotFoundError("finner ikke timelisteperioden")
     await db.execute(
         select(TimesheetPeriod.id)
         .where(TimesheetPeriod.id == period_id, TimesheetPeriod.company_id == company.id)
         .with_for_update()
     )
-    period = await get_timesheet_period(db, company=company, period_id=period_id)
+    period = await get_timesheet_period(
+        db, company=company, period_id=period_id, populate_existing=True
+    )
     if period.status != TimesheetStatus.INNSENDT.value:
         raise TimesheetStateError(
             f"bare innsendte timelister kan godkjennes (nåværende status: «{period.status}»)"
         )
 
-    owner_user_id: int | None = period.user_id
-    if owner_user_id is None and period.employee_id is not None:
+    owner_user_id: int | None = None
+    if period.employee_id is not None:
         owner_user_id = await db.scalar(
             select(Employee.user_id).where(
                 Employee.id == period.employee_id,
                 Employee.company_id == company.id,
             )
         )
+    if owner_user_id is None:
+        owner_user_id = period.user_id
     if owner_user_id == user.id:
         from myntos.domain.identity.access import Permission, has_permission
         from myntos.domain.identity.errors import PermissionDeniedError
@@ -516,13 +602,17 @@ async def approve_timesheet_period(
 
     entries = list(
         await db.scalars(
-            select(TimeEntry).where(
+            select(TimeEntry)
+            .where(
                 TimeEntry.company_id == company.id,
                 entry_filter,
                 TimeEntry.worked_on >= period.period_start,
                 TimeEntry.worked_on <= period.period_end,
                 TimeEntry.payroll_run_id.is_(None),
             )
+            .order_by(TimeEntry.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if not entries:
@@ -559,12 +649,16 @@ async def reject_timesheet_period(
     if len(cleaned_reason) > 1000:
         raise InvalidTimerDataError("begrunnelsen kan ha høyst 1000 tegn")
 
+    if not timer_service._is_valid_pg_id(period_id):
+        raise TimesheetPeriodNotFoundError("finner ikke timelisteperioden")
     await db.execute(
         select(TimesheetPeriod.id)
         .where(TimesheetPeriod.id == period_id, TimesheetPeriod.company_id == company.id)
         .with_for_update()
     )
-    period = await get_timesheet_period(db, company=company, period_id=period_id)
+    period = await get_timesheet_period(
+        db, company=company, period_id=period_id, populate_existing=True
+    )
     if period.status == TimesheetStatus.OVERFORT_LONN.value or period.payroll_run_id is not None:
         raise TimesheetAlreadyTransferredError(
             "timelisten er allerede overført til en lønnskjøring og kan ikke avvises"

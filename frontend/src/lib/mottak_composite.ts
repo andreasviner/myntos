@@ -9,7 +9,7 @@
  * posts a mismatched single-line total.
  */
 
-import { normaliseAmount } from './amount';
+import { normaliseAmount, parseDecimalToOreBigInt } from './amount';
 import type { CashFlowType, CompanyCatalogue, CompositeEntry, Direction } from './api';
 import type { CompositeLineDraft } from './composite_lines';
 import { show } from './dom';
@@ -375,7 +375,8 @@ export function createMottakCompositeController(options: {
         return t(`Velg kategori på linje ${index + 1}.`, `Choose a category on line ${index + 1}.`);
       }
       const norm = normaliseAmount(line.gross_amount);
-      if (norm === null || norm.startsWith('-') || Number(norm) <= 0) {
+      const ore = norm !== null ? parseDecimalToOreBigInt(norm) : null;
+      if (norm === null || ore === null || ore <= 0n) {
         return t(
           `Skriv et beløp større enn null på linje ${index + 1}.`,
           `Enter an amount greater than zero on line ${index + 1}.`,

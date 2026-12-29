@@ -22,7 +22,7 @@ from myntos.domain.klima.models import (
     ClimateActivityOverride,
     ClimateScope,
 )
-from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
+from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -37,6 +37,21 @@ ZERO = Decimal("0.00")
 MILLION = Decimal("1000000.00")
 THOUSAND = Decimal("1000.00")
 HUNDRED = Decimal("100.00")
+# Column bounds matching ClimateActivityOverride (Numeric(14, 3) and Numeric(14, 2)).
+MAX_ACTIVITY_AMOUNT = Decimal("99999999999.999")
+MAX_CO2E_KG = Decimal("999999999999.99")
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _require_year(financial_year: int) -> None:
+    if not 2000 <= financial_year <= 2100:
+        raise InvalidClimateDataError("Regnskapsår må være mellom 2000 og 2100")
+
+
+def _require_no_nul(*values: str) -> None:
+    for val in values:
+        if "\x00" in val:
+            raise InvalidClimateDataError("feltet inneholder ugyldige tegn")
 
 
 @dataclass(frozen=True)
@@ -102,6 +117,7 @@ async def list_overrides(
 ) -> list[ClimateActivityOverride]:
     query = select(ClimateActivityOverride).where(ClimateActivityOverride.company_id == company.id)
     if financial_year is not None:
+        _require_year(financial_year)
         query = query.where(ClimateActivityOverride.financial_year == financial_year)
     query = query.order_by(
         ClimateActivityOverride.financial_year.desc(), ClimateActivityOverride.id.desc()
@@ -122,6 +138,8 @@ async def create_override(
     activity_unit: str,
     co2e_kg: Decimal | None = None,
 ) -> ClimateActivityOverride:
+    _require_year(financial_year)
+    _require_no_nul(scope, activity_unit, category, description)
     sc = scope.strip().lower()
     if sc not in VALID_SCOPES:
         raise InvalidClimateDataError("Scope må være 'scope_1', 'scope_2' eller 'scope_3'")
@@ -132,16 +150,30 @@ async def create_override(
     desc = description.strip()
     if not cat or not desc:
         raise InvalidClimateDataError("Kategori og beskrivelse må fylles ut")
+    if len(cat) > 80:
+        raise InvalidClimateDataError("Kategori kan være høyst 80 tegn")
+    if len(desc) > 255:
+        raise InvalidClimateDataError("Beskrivelse kan være høyst 255 tegn")
+    if not activity_amount.is_finite() or activity_amount > MAX_ACTIVITY_AMOUNT:
+        raise InvalidClimateDataError(
+            "Aktivitetsmengde må være et endelig tall innenfor tillatt område"
+        )
     if activity_amount < ZERO:
         raise InvalidClimateDataError("Aktivitetsmengde kan ikke være negativ")
 
     amt_q3 = activity_amount.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
     if co2e_kg is not None:
+        if not co2e_kg.is_finite() or co2e_kg > MAX_CO2E_KG:
+            raise InvalidClimateDataError(
+                "CO2e-utslipp (kg) må være et endelig tall innenfor tillatt område"
+            )
         if co2e_kg < ZERO:
             raise InvalidClimateDataError("CO2e-utslipp (kg) kan ikke være negativt")
         resolved_co2e = _q2(co2e_kg)
     else:
         resolved_co2e = compute_activity_co2e_kg(amt_q3, unit)
+        if resolved_co2e > MAX_CO2E_KG:
+            raise InvalidClimateDataError("Beregnet CO2e-utslipp overstiger tillatt maksimumsverdi")
 
     row = ClimateActivityOverride(
         company_id=company.id,
@@ -160,11 +192,16 @@ async def create_override(
 
 
 async def delete_override(db: AsyncSession, *, company: Company, override_id: int) -> None:
+    if override_id < 1 or override_id > _MAX_PG_INT32:
+        raise ClimateOverrideNotFoundError("finner ikke klimaregistreringen")
     row = await db.scalar(
-        select(ClimateActivityOverride).where(
+        select(ClimateActivityOverride)
+        .where(
             ClimateActivityOverride.id == override_id,
             ClimateActivityOverride.company_id == company.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise ClimateOverrideNotFoundError("finner ikke klimaregistreringen")
@@ -176,6 +213,16 @@ async def delete_override(db: AsyncSession, *, company: Company, override_id: in
 
 
 async def _compute_year(db: AsyncSession, *, company: Company, financial_year: int) -> YearTotals:
+    if financial_year < 2000:
+        return YearTotals(
+            scope_1_kg=ZERO,
+            scope_2_kg=ZERO,
+            scope_3_kg=ZERO,
+            total_co2e_kg=ZERO,
+            revenue_nok=ZERO,
+            spend_lines=(),
+            overrides=(),
+        )
     raw = (
         await db.execute(
             select(
@@ -193,7 +240,7 @@ async def _compute_year(db: AsyncSession, *, company: Company, financial_year: i
                 Account.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 Transaction.financial_year == financial_year,
-                Journal.journal_id != OPENING_JOURNAL_ID,
+                Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
             )
             .group_by(Account.account_number, Account.description, Account.account_type)
             .order_by(Account.account_number)
@@ -214,8 +261,12 @@ async def _compute_year(db: AsyncSession, *, company: Company, financial_year: i
     for acc_no, acc_desc, acc_type, deb, cred in raw:
         net_debit = _q2(Decimal(str(deb)) - Decimal(str(cred)))
         acc_str = str(acc_no)
-        if acc_type is AccountType.INNTEKT or acc_str.startswith("3"):
+        if acc_str.startswith("3"):
             revenue = _q2(revenue - net_debit)
+            continue
+        if acc_type is AccountType.INNTEKT or acc_str.startswith("8"):
+            # Exclude financial income (class 80xx) from operating revenue
+            # (Driftsinntekter) and never classify income accounts as spend.
             continue
         if net_debit <= ZERO:
             continue
@@ -266,6 +317,7 @@ async def build_climate_report(
     db: AsyncSession, *, company: Company, financial_year: int
 ) -> ClimateReport:
     """Build full Scope 1/2/3 climate & ESG report with YoY comparison and intensity."""
+    _require_year(financial_year)
     current = await _compute_year(db, company=company, financial_year=financial_year)
     prior_year = financial_year - 1
     prior = await _compute_year(db, company=company, financial_year=prior_year)

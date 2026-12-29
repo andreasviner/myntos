@@ -191,10 +191,10 @@ import '../styles/account-combo.css';
                 <table class="data csv-sample-table">
                   <thead>
                     <tr>
-                      <th>Dato</th>
-                      <th>Beskrivelse og motpart</th>
-                      <th class="num">Beløp</th>
-                      <th>Status</th>
+                      <th scope="col">Dato</th>
+                      <th scope="col">Beskrivelse og motpart</th>
+                      <th scope="col" class="num">Beløp</th>
+                      <th scope="col">Status</th>
                     </tr>
                   </thead>
                   <tbody id="csv-preview-tbody"></tbody>
@@ -709,7 +709,7 @@ import '../styles/account-combo.css';
 
   <BankVoucherMatchDialog />
 
-  {/* Dialog for å vise utvidede bankdetaljer fra PSD2 (ZTL) for en synkronisert banklinje. */}
+  {/* Dialog for å vise utvidede bankdetaljer fra PSD2 for en synkronisert banklinje. */}
   <dialog class="bank-dialog" id="bank-entry-details-dialog" aria-labelledby="entry-details-title">
     <div class="dialog-head">
       <div>

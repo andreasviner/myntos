@@ -703,3 +703,21 @@ def test_kontohjelp_diacritics_kraftfor_and_short_for_guard() -> None:
     # 'fôret' must not fold to 'foret' and falsely prefix-match 'foretak'.
     foret = search_kontohjelp("fôret")
     assert all("enkeltpersonforetak" not in s.id for s in foret.scenarios)
+
+
+def test_kontohjelp_inflected_loan_queries_rank_loan_scenario_first() -> None:
+    """Inflected loan words ('lånt penger', 'lånet føres') must rank lan-avdrag-renter #1."""
+    for query in (
+        "lånet",
+        "lånt penger",
+        "Hvordan føres lånet som jeg tok opp for å kjøpe ut utstyret?",
+        "borrowed money for equipment",
+    ):
+        res = search_kontohjelp(query, organisation_form="ENK")
+        assert res.scenarios, f"Expected scenario match for {query!r}"
+        assert res.scenarios[0].id == "lan-avdrag-renter", (
+            f"Query {query!r} ranked {res.scenarios[0].id!r} instead of lan-avdrag-renter"
+        )
+        assert res.scenarios[0].recommended_account == "2220"
+        alt_nums = {a.number for a in res.scenarios[0].alternative_accounts}
+        assert {"8150", "2240", "2290", "2380"}.issubset(alt_nums)

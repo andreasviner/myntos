@@ -3,6 +3,7 @@
  */
 
 import { ApiError, type Company, connectImapMailbox, type DataSharingLevel, disconnectKiMailbox, type KiImapPreset, type KiMailbox, type KiMailboxesList, listKiMailboxes, setDataSharing, startMicrosoftMailboxOAuth, testKiMailbox, updateCompany, updateKiMailbox } from '../api';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { levelOf, currentText as sharingText } from '../datasharing';
 import { clearStatus, el, maybe, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';
@@ -46,7 +47,7 @@ export function createKiMailSharing(ctx: OrgContext) {
         'selskapet. Bytt selskap i toppen av siden for å endre et annet.';
     show(el('#ki-les'), !may);
     const inviteAiLink = maybe('#ki-invite-ai-link');
-    if (inviteAiLink !== null) show(inviteAiLink, canInCompany(company, 'ledger:read'));
+    if (inviteAiLink !== null) show(inviteAiLink, canInCompany(company, 'agent_key:create'));
     setStatus(
       kiStatus,
       on
@@ -89,6 +90,7 @@ export function createKiMailSharing(ctx: OrgContext) {
   let kiMailState: KiMailboxesList | null = null;
   let kiMailPresets: KiImapPreset[] = [];
   let kiMailCallbackShown = false;
+  let kiMailLoadSeq = 0;
 
   function applyImapPreset(presetId: string): void {
     const preset = kiMailPresets.find((item) => item.id === presetId);
@@ -199,18 +201,25 @@ export function createKiMailSharing(ctx: OrgContext) {
     testBtn.className = 'btn btn-ghost btn-small';
     testBtn.textContent = 'Test tilkobling';
     testBtn.addEventListener('click', () => {
-      if (ctx.state.selskap === null) return;
+      if (testBtn.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       testBtn.disabled = true;
       testBtn.textContent = 'Tester …';
       clearStatus(kiEpostStatus);
-      void testKiMailbox(ctx.bokene().id, mb.id)
+      void testKiMailbox(companyId, mb.id)
         .then((res) => {
+          if (ctx.state.selskap?.id !== companyId) return undefined;
           const countPart =
             res.message_count !== null ? ` (${res.message_count} meldinger i ${res.folder ?? 'Innboks'})` : '';
-          setStatus(kiEpostStatus, `${res.detail}${countPart}`, res.ok ? 'ok' : 'error');
-          return refreshKiMailboxes();
+          const msg = `${res.detail}${countPart}`;
+          const tone = res.ok ? 'ok' : 'error';
+          setStatus(kiEpostStatus, msg, tone);
+          return refreshSafely(() => refreshKiMailboxes(true), () =>
+            setStatus(kiEpostStatus, refreshFailedNotice(msg), tone),
+          );
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             kiEpostStatus,
             error instanceof ApiError ? error.message : 'Klarte ikke å teste tilkoblingen.',
@@ -227,19 +236,21 @@ export function createKiMailSharing(ctx: OrgContext) {
     toggleBtn.className = 'btn btn-ghost btn-small';
     toggleBtn.textContent = mb.enabled ? 'Pause' : 'Aktiver';
     toggleBtn.addEventListener('click', () => {
-      if (ctx.state.selskap === null) return;
+      if (toggleBtn.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       toggleBtn.disabled = true;
       clearStatus(kiEpostStatus);
-      void updateKiMailbox(ctx.bokene().id, mb.id, { enabled: !mb.enabled })
+      void updateKiMailbox(companyId, mb.id, { enabled: !mb.enabled })
         .then(() => {
-          setStatus(
+          if (ctx.state.selskap?.id !== companyId) return undefined;
+          return refreshAfterWrite(
+            () => refreshKiMailboxes(true),
             kiEpostStatus,
             mb.enabled ? 'Postboksen er satt på pause.' : 'Postboksen er aktivert for Myntos KI.',
-            'ok',
           );
-          return refreshKiMailboxes();
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             kiEpostStatus,
             error instanceof ApiError ? error.message : 'Klarte ikke å oppdatere postboksen.',
@@ -255,7 +266,8 @@ export function createKiMailSharing(ctx: OrgContext) {
     removeBtn.className = 'btn btn-ghost btn-small';
     removeBtn.textContent = 'Koble fra';
     removeBtn.addEventListener('click', () => {
-      if (ctx.state.selskap === null) return;
+      if (removeBtn.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       if (
         !window.confirm(
           t(
@@ -268,19 +280,22 @@ export function createKiMailSharing(ctx: OrgContext) {
       }
       removeBtn.disabled = true;
       clearStatus(kiEpostStatus);
-      void disconnectKiMailbox(ctx.bokene().id, mb.id)
+      void disconnectKiMailbox(companyId, mb.id)
         .then(() => {
-          setStatus(kiEpostStatus, `${mb.email_address} er koblet fra.`, 'ok');
-          return refreshKiMailboxes();
+          if (ctx.state.selskap?.id !== companyId) return undefined;
+          return refreshAfterWrite(
+            () => refreshKiMailboxes(true),
+            kiEpostStatus,
+            `${mb.email_address} er koblet fra.`,
+          );
         })
         .catch((error: unknown) => {
+          removeBtn.disabled = false;
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             kiEpostStatus,
             error instanceof ApiError ? error.message : 'Klarte ikke å koble fra postboksen.',
           );
-        })
-        .finally(() => {
-          removeBtn.disabled = false;
         });
     });
 
@@ -289,9 +304,22 @@ export function createKiMailSharing(ctx: OrgContext) {
     return li;
   }
 
-  async function refreshKiMailboxes(): Promise<void> {
-    if (ctx.state.selskap === null || !isKiAvailable() || isTestCompany(ctx.state.selskap)) return;
+  async function refreshKiMailboxes(throwOnError = false): Promise<void> {
+    const company = ctx.state.selskap;
+    if (company === null || !isKiAvailable() || isTestCompany(company)) {
+      kiMailLoadSeq += 1;
+      kiMailState = null;
+      kiEpostListe.replaceChildren();
+      show(kiEpostListe, false);
+      show(kiEpostTom, false);
+      show(kiEpostKoble, false);
+      show(kiEpostAntall, false);
+      return;
+    }
     if (!ctx.mayAdmin()) {
+      kiMailLoadSeq += 1;
+      kiMailState = null;
+      kiEpostListe.replaceChildren();
       show(kiEpostLes, true);
       show(kiEpostUtilgjengelig, false);
       show(kiEpostListe, false);
@@ -300,15 +328,20 @@ export function createKiMailSharing(ctx: OrgContext) {
       show(kiEpostAntall, false);
       return;
     }
+    const seq = ++kiMailLoadSeq;
+    const companyId = company.id;
     try {
-      const data = await listKiMailboxes(ctx.bokene().id);
+      const data = await listKiMailboxes(companyId);
+      if (seq !== kiMailLoadSeq || ctx.state.selskap?.id !== companyId) return;
       renderKiMailboxes(data);
     } catch (error: unknown) {
+      if (seq !== kiMailLoadSeq || ctx.state.selskap?.id !== companyId) return;
       if (error instanceof ApiError && error.status === 403) {
         show(kiEpostLes, true);
         show(kiEpostKoble, false);
         return;
       }
+      if (throwOnError) throw error;
       setStatus(
         kiEpostStatus,
         error instanceof ApiError
@@ -329,12 +362,18 @@ export function createKiMailSharing(ctx: OrgContext) {
   }
 
   function wireKiMailboxes(): void {
+    // Scrub any typed IMAP password before bfcache on page navigation.
+    window.addEventListener('pagehide', () => {
+      kiEpostPassord.value = '';
+    });
+
     kiEpostPresetSelect.addEventListener('change', () => {
       applyImapPreset(kiEpostPresetSelect.value);
     });
 
     kiEpostMsKnapp.addEventListener('click', () => {
-      if (ctx.state.selskap === null) return;
+      if (kiEpostMsKnapp.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       if (!kiEpostSamtykke.checked) {
         setStatus(
           kiEpostStatus,
@@ -342,37 +381,48 @@ export function createKiMailSharing(ctx: OrgContext) {
         );
         return;
       }
+      let navigating = false;
       kiEpostMsKnapp.disabled = true;
       const oldLabel = kiEpostMsKnapp.textContent;
       kiEpostMsKnapp.textContent = 'Sender videre til Microsoft …';
       clearStatus(kiEpostStatus);
-      void startMicrosoftMailboxOAuth(ctx.bokene().id, {
+      void startMicrosoftMailboxOAuth(companyId, {
         label: kiEpostMsNavn.value.trim() || null,
         redirect_to: '/organisasjon/#ki-epost',
         privacy_acknowledged: true,
       })
         .then((res) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           const safeAuthorizeUrl = safeExternalHttpsUrl(res.authorize_url);
           if (safeAuthorizeUrl === null) {
             throw new Error('Ugyldig videresendingslenke fra serveren.');
           }
+          navigating = true;
+          kiEpostPassord.value = '';
           window.location.assign(safeAuthorizeUrl);
         })
         .catch((error: unknown) => {
-          setStatus(
-            kiEpostStatus,
-            error instanceof ApiError
-              ? error.message
-              : 'Klarte ikke å starte Microsoft-tilkoblingen.',
-          );
-          kiEpostMsKnapp.disabled = !(kiMailState?.microsoft_configured ?? false);
-          kiEpostMsKnapp.textContent = oldLabel;
+          if (ctx.state.selskap?.id === companyId) {
+            setStatus(
+              kiEpostStatus,
+              error instanceof ApiError
+                ? error.message
+                : 'Klarte ikke å starte Microsoft-tilkoblingen.',
+            );
+          }
+        })
+        .finally(() => {
+          if (!navigating) {
+            kiEpostMsKnapp.disabled = !(kiMailState?.microsoft_configured ?? false);
+            kiEpostMsKnapp.textContent = oldLabel;
+          }
         });
     });
 
     kiEpostImapForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (ctx.state.selskap === null) return;
+      if (kiEpostImapLagre.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       if (!kiEpostSamtykke.checked) {
         setStatus(
           kiEpostStatus,
@@ -398,7 +448,7 @@ export function createKiMailSharing(ctx: OrgContext) {
       kiEpostImapLagre.disabled = true;
       kiEpostImapLagre.textContent = 'Lagrer …';
       clearStatus(kiEpostStatus);
-      void connectImapMailbox(ctx.bokene().id, {
+      void connectImapMailbox(companyId, {
         email_address: emailAddress,
         imap_host: imapHost,
         imap_port: port,
@@ -412,17 +462,18 @@ export function createKiMailSharing(ctx: OrgContext) {
       })
         .then((created) => {
           kiEpostPassord.value = '';
+          if (ctx.state.selskap?.id !== companyId) return undefined;
           kiEpostAdresse.value = '';
           kiEpostBrukernavn.value = '';
           kiEpostNavn.value = '';
-          setStatus(
+          return refreshAfterWrite(
+            () => refreshKiMailboxes(true),
             kiEpostStatus,
             `${created.email_address} er koblet til. Trykk «Test tilkobling» for å bekrefte påloggingen.`,
-            'ok',
           );
-          return refreshKiMailboxes();
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             kiEpostStatus,
             error instanceof ApiError
@@ -439,21 +490,28 @@ export function createKiMailSharing(ctx: OrgContext) {
 
   function wireKi(): void {
     kiToggle.addEventListener('change', () => {
-      if (ctx.state.selskap === null) return;
+      if (ctx.state.selskap === null || !ctx.mayAdmin()) {
+        if (ctx.state.selskap !== null) kiToggle.checked = isKiOn(ctx.state.selskap);
+        return;
+      }
+      const companyId = ctx.state.selskap.id;
       const wanted = kiToggle.checked;
       kiToggle.disabled = true;
       clearStatus(kiStatus);
-      void updateCompany(ctx.bokene().id, { ki_enabled: wanted })
+      void updateCompany(companyId, { ki_enabled: wanted })
         .then((saved) => {
           ctx.nyttSelskap(saved);
-          showKi(saved);
+          if (ctx.state.selskap?.id === companyId) showKi(saved);
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           kiToggle.checked = !wanted;
           setStatus(
             kiStatus,
-            error instanceof ApiError && error.status === 403
-              ? 'Bare eiere og administratorer kan slå KI av eller på.'
+            error instanceof ApiError
+              ? error.status === 403
+                ? 'Bare eiere og administratorer kan slå KI av eller på.'
+                : error.message
               : 'Fikk ikke lagret. Prøv igjen.',
           );
         })
@@ -543,23 +601,29 @@ export function createKiMailSharing(ctx: OrgContext) {
     });
     delingForstaar.addEventListener('change', syncDatadeling);
     delingLagre.addEventListener('click', () => {
+      if (delingLagre.disabled || !ctx.mayAdmin() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       const chosen = valgtDeling();
       delingLagre.disabled = true;
       clearStatus(delingStatus);
-      void setDataSharing(ctx.bokene().id, chosen)
+      void setDataSharing(companyId, chosen)
         .then((saved) => {
           ctx.nyttSelskap(saved);
+          if (ctx.state.selskap?.id !== companyId) return;
           showDatadeling(saved);
           setStatus(delingStatus, `Lagret. ${sharingText(saved.name, saved.data_sharing)}`, 'ok');
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           // Tilbake til det som er lagret. Et valg som blir stående på et nivå
           // serveren avviste, ville si at selskapet deler noe det ikke gjør.
-          showDatadeling(ctx.bokene());
+          showDatadeling(ctx.state.selskap);
           setStatus(
             delingStatus,
-            error instanceof ApiError && error.status === 403
-              ? 'Bare eiere og administratorer kan endre hva selskapet deler.'
+            error instanceof ApiError
+              ? error.status === 403
+                ? 'Bare eiere og administratorer kan endre hva selskapet deler.'
+                : error.message
               : 'Fikk ikke lagret. Prøv igjen.',
           );
         });

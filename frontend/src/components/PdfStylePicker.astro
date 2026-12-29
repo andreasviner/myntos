@@ -3,14 +3,12 @@ interface Props {
   idPrefix: string;
   /** Radio group name: "pdf_style" inside the invoice form, or scoped per settings picker. */
   groupName?: string;
-  /** Optional heading text when `hideHeading` is false. */
+  /** Optional heading text. */
   heading?: string;
-  /** Optional subtitle text beside the heading when `hideHeading` is false. */
+  /** Optional subtitle text beside the heading. */
   hint?: string;
   /** Render the optional "Lagre som standard" button when used inside the invoice form. */
   showDefaultAction?: boolean;
-  /** Omit the inner title row when placed inside a card that already carries its own heading. */
-  hideHeading?: boolean;
 }
 
 const {
@@ -19,39 +17,34 @@ const {
   heading = 'Utseende på faktura-PDF',
   hint = 'Alle stiler oppfyller bokføringsforskriften § 5-1.',
   showDefaultAction = false,
-  hideHeading = false,
 } = Astro.props;
 ---
 
 <div class="pdf-style-picker" id={`${idPrefix}-picker`}>
-  {
-    !hideHeading && (
-      <div class="pdf-style-head">
-        <div class="pdf-style-head-copy">
-          <span class="pdf-style-title">{heading}</span>
-          <span class="pdf-style-hint">{hint}</span>
-        </div>
-        {showDefaultAction && (
-          <div class="pdf-style-default-wrap">
-            <button
-              type="button"
-              class="btn-link pdf-style-default-btn"
-              id={`${idPrefix}-set-default`}
-              hidden
-            >
-              Lagre som standard
-            </button>
-            <span class="pdf-style-default-badge" id={`${idPrefix}-default-badge`} hidden>
-              Standard for selskapet
-            </span>
-          </div>
-        )}
+  <div class="pdf-style-head">
+    <div class="pdf-style-head-copy">
+      <span class="pdf-style-title">{heading}</span>
+      <span class="pdf-style-hint">{hint}</span>
+    </div>
+    {showDefaultAction && (
+      <div class="pdf-style-default-wrap">
+        <button
+          type="button"
+          class="btn-link pdf-style-default-btn"
+          id={`${idPrefix}-set-default`}
+          hidden
+        >
+          Lagre som standard
+        </button>
+        <span class="pdf-style-default-badge" id={`${idPrefix}-default-badge`} hidden>
+          Standard for selskapet
+        </span>
       </div>
-    )
-  }
+    )}
+  </div>
 
   <fieldset class="pdf-style-fieldset">
-    <legend class="sr-only">Utseende på faktura-PDF</legend>
+    <legend class="sr-only">{heading}</legend>
     <div class="pdf-style-grid">
       <label class="pdf-style-option">
         <div class="style-paper style-paper--standard" aria-hidden="true">
@@ -225,13 +218,6 @@ const {
   </fieldset>
 
   <div class="pdf-style-footer">
-    {
-      hideHeading && (
-        <span class="pdf-style-hint">
-          Se en ekte eksempelfaktura med selskapets opplysninger og logo.
-        </span>
-      )
-    }
     <button
       type="button"
       class="btn btn-ghost btn-small pdf-style-preview-btn"
@@ -291,9 +277,6 @@ const {
     justify-content: flex-end;
     gap: 0.5rem 0.85rem;
     padding-top: 0.1rem;
-  }
-  .pdf-style-footer .pdf-style-hint {
-    margin-right: auto;
   }
   .pdf-style-preview-btn {
     flex: 0 0 auto;

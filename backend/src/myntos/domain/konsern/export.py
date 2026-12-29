@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import date
 
@@ -17,6 +18,12 @@ from myntos.domain.ledger.report import Line, LineKind
 from myntos.domain.ledger.report_csv import _encode_csv, _fmt_amount, _fmt_date, _safe_text
 from myntos.domain.ledger.report_pdf import _ReportWriter
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _clean_pdf_text(value: str) -> str:
+    return " ".join(_CONTROL_CHARS_RE.sub(" ", value).split())
+
 
 def render_consolidated_pdf(
     company: Company,
@@ -25,9 +32,10 @@ def render_consolidated_pdf(
     generated_on: date | None = None,
 ) -> bytes:
     """Render consolidated Resultatregnskap & Balanse (Konsernregnskap) as A4 landscape PDF."""
+    safe_title = truncate(f"Konsernregnskap - {_clean_pdf_text(report.group_name)}", 14, 540)
     doc = _ReportWriter(
         company=company,
-        title=f"Konsernregnskap - {report.group_name}",
+        title=safe_title,
         period_label=f"Regnskapsår {report.financial_year}",
         landscape=True,
         generated_on=generated_on,
@@ -60,8 +68,8 @@ def render_consolidated_pdf(
     doc.set_table_header(_mem_head)
     for m in report.members:
         doc.ensure(13)
-        doc.page.text(mx_name, doc.y, truncate(m.company_name, 8, 182), size=8)
-        doc.page.text(mx_org, doc.y, m.orgnr or "-", size=8)
+        doc.page.text(mx_name, doc.y, truncate(_clean_pdf_text(m.company_name), 8, 182), size=8)
+        doc.page.text(mx_org, doc.y, _clean_pdf_text(m.orgnr) if m.orgnr else "-", size=8)
         doc.page.text(mx_role, doc.y, "Morselskap" if m.role == "mor" else "Datterselskap", size=8)
         doc.page.right(mx_own, doc.y, f"{_fmt_dec(m.ownership_percent)} %", size=8)
         doc.page.right(mx_rev, doc.y, _kroner(m.driftsinntekter), size=8)
@@ -140,7 +148,7 @@ def render_consolidated_pdf(
 def render_consolidated_csv(company: Company, report: ConsolidatedReport) -> bytes:
     """Export consolidated Resultatregnskap & Balanse as Norwegian Excel CSV."""
     parent_row = (
-        ["Morselskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        ["Morselskap", _safe_text(company.name), "Org.nr.", _safe_text(company.orgnr)]
         if company.orgnr
         else ["Morselskap", _safe_text(company.name)]
     )
@@ -167,7 +175,7 @@ def render_consolidated_csv(company: Company, report: ConsolidatedReport) -> byt
         rows.append(
             [
                 _safe_text(m.company_name),
-                m.orgnr or "",
+                _safe_text(m.orgnr),
                 "Morselskap" if m.role == "mor" else "Datterselskap",
                 _fmt_amount(m.ownership_percent),
                 _fmt_amount(m.driftsinntekter),
@@ -270,7 +278,9 @@ def render_mellombalanse_pdf(
             for acc in ln.accounts:
                 doc.ensure(11.5)
                 acc_label = truncate(
-                    f"{acc.account_number} {acc.description}", 7.5, label_limit - 12
+                    _clean_pdf_text(f"{acc.account_number} {acc.description}"),
+                    7.5,
+                    label_limit - 12,
                 )
                 doc.page.text(doc.left_x + 12, doc.y, acc_label, size=7.5)
                 doc.page.right(doc.right_x, doc.y, _kroner(acc.amount), size=7.5)

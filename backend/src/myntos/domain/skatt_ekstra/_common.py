@@ -5,12 +5,21 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Awaitable, Callable
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger import kontoplan
+from myntos.domain.ledger.errors import (
+    CompanyNotFoundError,
+    CompanyOrgnrLockedError,
+    DuplicateAccountError,
+    InactiveAccountError,
+)
 from myntos.domain.ledger.models import Account, Company, Journal
 from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 from myntos.saft.errors import InvalidSaftFileError
@@ -18,6 +27,59 @@ from myntos.saft.xlsx_reader import is_xlsx, read_xlsx
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
+MAX_PG_INT32 = 2_147_483_647
+ORGNR_CHANGED_DETAIL = "organisasjonsnummeret ble endret underveis. Prøv igjen."
+
+PostIoCompanyVerifier = Callable[[AsyncSession, bool], Awaitable[Company]]
+
+
+def is_valid_pg_int32(value: int) -> bool:
+    """Return True when ``value`` is a positive signed 32-bit PostgreSQL ``INT4`` id."""
+    return 1 <= value <= MAX_PG_INT32
+
+
+def has_nul_byte(value: str | None) -> bool:
+    """Return True when ``value`` contains a UTF-8 NUL byte forbidden by PostgreSQL."""
+    return value is not None and "\x00" in value
+
+
+async def reload_open_company(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    lock: bool = False,
+    expected_orgnr: str | None = None,
+    post_io_verify: PostIoCompanyVerifier | None = None,
+) -> Company:
+    """Reload an open ``Company`` with ``populate_existing`` after ``release_db_before_io``.
+
+    Delegates to ``post_io_verify`` (full ``User -> Company`` live auth guard)
+    when supplied by an API route, and always enforces ``Company.closed_at IS NULL``,
+    ``FOR NO KEY UPDATE`` when ``lock=True``, and optional ``expected_orgnr``
+    consistency even for direct domain callers.
+    """
+    if post_io_verify is not None:
+        verified = await post_io_verify(db, lock)
+        if expected_orgnr is not None and verified.orgnr != expected_orgnr:
+            raise CompanyOrgnrLockedError(ORGNR_CHANGED_DETAIL)
+        return verified
+    stmt = (
+        select(Company)
+        .where(Company.id == company_id, Company.closed_at.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        stmt = stmt.with_for_update(key_share=True)
+    fresh = await db.scalar(stmt)
+    if fresh is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    if expected_orgnr is not None and fresh.orgnr != expected_orgnr:
+        raise CompanyOrgnrLockedError(ORGNR_CHANGED_DETAIL)
+    return fresh
+
+
+MAX_MIGRATION_FILE_BYTES = 5 * 1024 * 1024  # 5 MiB upload cap for CSV/XLSX migration files
+MAX_MIGRATION_ROWS = 5_000  # Row ceiling protecting against CSV/XLSX row-bomb uploads
 
 BILAG_JOURNAL_ID = "BILAG"
 BILAG_JOURNAL_DESCRIPTION = "Diverse regnskapsbilag"
@@ -29,13 +91,16 @@ _WHITESPACE_RE = re.compile(r"[\s\u00a0\u2009\u202f]+")
 
 
 async def ensure_bilag_journal(db: AsyncSession, company: Company) -> Journal:
-    """Return the company's ``BILAG`` journal, creating it on first use."""
-    journal = await db.scalar(
-        select(Journal).where(
+    """Return the company's ``BILAG`` journal, creating it race-safely on first use."""
+    stmt = (
+        select(Journal)
+        .where(
             Journal.company_id == company.id,
             Journal.journal_id == BILAG_JOURNAL_ID,
         )
+        .execution_options(populate_existing=True)
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -43,27 +108,47 @@ async def ensure_bilag_journal(db: AsyncSession, company: Company) -> Journal:
             description=BILAG_JOURNAL_DESCRIPTION,
             journal_type=BILAG_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt)
+            if journal is None:
+                raise
     return journal
 
 
 async def ensure_import_vat_account(db: AsyncSession, company: Company) -> Account:
-    """Return account 2711 (Inngående mva, innførsel), creating it when absent."""
-    account = await db.scalar(
-        select(Account).where(
+    """Return active account 2711 (Inngående mva, innførsel), creating it race-safely."""
+    stmt = (
+        select(Account)
+        .where(
             Account.company_id == company.id,
             Account.account_number == IMPORT_INPUT_VAT_ACCOUNT,
         )
+        .execution_options(populate_existing=True)
     )
-    if account is not None:
-        return account
-    return await kontoplan.create_account(
-        db,
-        company=company,
-        number=IMPORT_INPUT_VAT_ACCOUNT,
-        description="Inngående merverdiavgift, innførsel",
-    )
+    account = await db.scalar(stmt)
+    if account is None:
+        try:
+            async with db.begin_nested():
+                account = await kontoplan.create_account(
+                    db,
+                    company=company,
+                    number=IMPORT_INPUT_VAT_ACCOUNT,
+                    description="Inngående merverdiavgift, innførsel",
+                )
+        except (IntegrityError, DuplicateAccountError):
+            account = await db.scalar(stmt)
+            if account is None:
+                raise
+    if not account.is_active:
+        raise InactiveAccountError(
+            f"konto {IMPORT_INPUT_VAT_ACCOUNT} er deaktivert. "
+            "Aktiver den i kontoplanen, eller velg en annen"
+        )
+    return account
 
 
 def decode_csv_bytes(raw: bytes) -> str:
@@ -106,6 +191,7 @@ def _matrix_to_dict_rows(
     matrix: list[list[str]],
     *,
     expected_headers: frozenset[str] = frozenset(),
+    max_rows: int | None = None,
 ) -> tuple[list[str], list[dict[str, str]]]:
     non_empty = [row for row in matrix if any(cell.strip() for cell in row)]
     if not non_empty:
@@ -130,11 +216,15 @@ def _matrix_to_dict_rows(
                 normalized[key] = val
         if any(normalized.values()):
             rows.append(normalized)
+            if max_rows is not None and len(rows) > max_rows:
+                raise InvalidMigrationDataError(
+                    f"Filen har flere enn {max_rows} rader, som overstiger maksgrensen per import"
+                )
     return [h for h in headers if h], rows
 
 
-def _read_csv_matrix(raw: bytes) -> list[list[str]]:
-    """Decode raw CSV bytes and parse rows, rejecting NUL bytes and malformed quoting."""
+def _read_csv_matrix(raw: bytes, *, max_rows: int | None = None) -> list[list[str]]:
+    """Decode raw CSV bytes and parse rows, rejecting NUL bytes, bad quoting, and row bombs."""
     if b"\x00" in raw:
         raise InvalidMigrationDataError(
             "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
@@ -145,18 +235,33 @@ def _read_csv_matrix(raw: bytes) -> list[list[str]]:
             "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
         )
     delimiter = detect_csv_delimiter(text)
+    # Allow up to 16 preamble/header lines above ``max_rows`` before stopping early.
+    hard_limit = (max_rows + 16) if max_rows is not None else None
+    rows_out: list[list[str]] = []
+    non_empty_seen = 0
     try:
-        return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+        for row in csv.reader(io.StringIO(text), delimiter=delimiter):
+            if any(cell.strip() for cell in row):
+                non_empty_seen += 1
+                if hard_limit is not None and non_empty_seen > hard_limit:
+                    raise InvalidMigrationDataError(
+                        f"Filen har flere enn {max_rows} rader, som overstiger maksgrensen per "
+                        "import"
+                    )
+                rows_out.append(row)
+        return rows_out
     except csv.Error as error:
         raise InvalidMigrationDataError(
             "CSV-filen er skadet eller har ugyldige anførselstegn"
         ) from error
 
 
-def parse_csv_rows(raw: bytes) -> tuple[list[str], list[dict[str, str]]]:
+def parse_csv_rows(
+    raw: bytes, *, max_rows: int | None = None
+) -> tuple[list[str], list[dict[str, str]]]:
     """Parse raw CSV bytes into normalized lowercase header keys and row dicts."""
-    matrix = _read_csv_matrix(raw)
-    return _matrix_to_dict_rows(matrix)
+    matrix = _read_csv_matrix(raw, max_rows=max_rows)
+    return _matrix_to_dict_rows(matrix, max_rows=max_rows)
 
 
 def parse_tabular_rows(
@@ -164,13 +269,14 @@ def parse_tabular_rows(
     *,
     preferred_sheets: tuple[str, ...] = (),
     expected_headers: frozenset[str] = frozenset(),
+    max_rows: int | None = None,
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Parse CSV or Excel ``.xlsx`` bytes into normalized headers and row dicts."""
     if is_xlsx(raw):
         try:
             sheets = read_xlsx(raw)
-        except InvalidSaftFileError:
-            return [], []
+        except InvalidSaftFileError as error:
+            raise InvalidMigrationDataError(str(error)) from error
         if not sheets:
             return [], []
         ordered = sorted(
@@ -182,16 +288,20 @@ def parse_tabular_rows(
         )
         for sheet in ordered:
             headers, rows = _matrix_to_dict_rows(
-                [list(r) for r in sheet.rows], expected_headers=expected_headers
+                [list(r) for r in sheet.rows],
+                expected_headers=expected_headers,
+                max_rows=max_rows,
             )
             if headers and rows and (not expected_headers or bool(set(headers) & expected_headers)):
                 return headers, rows
         return _matrix_to_dict_rows(
-            [list(r) for r in ordered[0].rows], expected_headers=expected_headers
+            [list(r) for r in ordered[0].rows],
+            expected_headers=expected_headers,
+            max_rows=max_rows,
         )
 
-    matrix = _read_csv_matrix(raw)
-    return _matrix_to_dict_rows(matrix, expected_headers=expected_headers)
+    matrix = _read_csv_matrix(raw, max_rows=max_rows)
+    return _matrix_to_dict_rows(matrix, expected_headers=expected_headers, max_rows=max_rows)
 
 
 def normalize_header(header: str) -> str:
@@ -251,3 +361,14 @@ def check_money(value: Decimal, *, field_name: str, allow_zero: bool = False) ->
         return value.quantize(ORE)
     except InvalidOperation as error:
         raise ValueError(f"{field_name} må være et gyldig tall") from error
+
+
+def pick_first(row: dict[str, str], *keys: str) -> str:
+    """Return the first non-empty string value in ``row`` matching ``keys``, XML-safe."""
+    for key in keys:
+        val = row.get(key)
+        if val:
+            cleaned = strip_illegal_xml_chars(val).strip()
+            if cleaned:
+                return cleaned
+    return ""

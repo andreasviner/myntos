@@ -15,19 +15,25 @@ is the company administrator's own act.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
-from myntos.api.v1.companies_register import _refresh as refresh_company_register
+from myntos.api.v1.companies_register import (
+    _refresh as refresh_company_register,
+)
+from myntos.api.v1.companies_register import (
+    lock_company_for_manager,
+)
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.auth.rate_limit import check_system_user_rate_limit
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import (
     InvalidSystemUserResourceError,
@@ -38,7 +44,9 @@ from myntos.domain.altinn.errors import (
 )
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import AccountDisabledError, PermissionDeniedError
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.errors import CompanyNotFoundError, CompanyOrgnrLockedError
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.altinn import systemregister, systemuser
@@ -103,7 +111,7 @@ def is_systemuser_available(settings: Settings | None = None) -> bool:
         and has_mp_key
         and settings.altinn_vendor_orgnr.strip()
         and settings.altinn_system_name.strip()
-        and settings.altinn_system_redirect_url.strip().startswith("https://")
+        and settings.effective_altinn_system_redirect_url.startswith("https://")
     )
 
 
@@ -292,14 +300,20 @@ async def create_system_user_request(
         )
 
     allowed = set(systemregister.SYSTEM_RESOURCES)
-    requested_resources = tuple(body.resources) if body and body.resources else DEFAULT_RESOURCES
+    requested_resources = (
+        tuple(dict.fromkeys(body.resources)) if body and body.resources else DEFAULT_RESOURCES
+    )
     unknown = [res for res in requested_resources if res not in allowed]
     if unknown:
         raise InvalidSystemUserResourceError(
             "ukjent Altinn-ressurs i forespørselen om systembruker"
         )
 
+    company_id = context.company.id
+    membership_id = context.membership.id
+    session_id = context.session.id if context.session is not None else None
     external_ref = systemuser_service.new_external_ref(context.company)
+    await release_db_before_io(db)
     try:
         token = await get_token_provider().get_access_token([systemuser.SCOPE_WRITE])
         try:
@@ -334,15 +348,39 @@ async def create_system_user_request(
         systemuser.SystemUserError,
         systemregister.NotConfiguredError,
     ) as err:
-        logger.exception("Altinn system-user request failed for company %s", context.company.id)
+        logger.exception("Altinn system-user request failed for company %s", company_id)
         raise SystemUserRemoteError(
             "Altinn avslo forespørselen om systembruker. Kontroller organisasjonsnummeret og "
             "prøv igjen."
         ) from err
 
+    created_orgnr = created.customer_orgnr.strip()
+    if created_orgnr and created_orgnr != orgnr:
+        raise SystemUserOrgnrMismatchError(
+            "Forespørselen om systembruker i Altinn gjelder et annet organisasjonsnummer "
+            "enn selskapet har nå. Opprett en ny forespørsel."
+        )
+
+    # Re-lock User -> Company (canonical order) and re-verify active account,
+    # live session, membership, and ORGANIZATION_MANAGE after external HTTP I/O
+    # so a revoked session, disabled user, or removed/demoted manager cannot
+    # persist a new systembruker request.
+    fresh_company, _ = await lock_company_for_manager(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=user.id,
+        session_id=session_id,
+    )
+    if fresh_company.orgnr != orgnr:
+        raise SystemUserOrgnrMismatchError(
+            "Forespørselen om systembruker i Altinn gjelder et annet organisasjonsnummer "
+            "enn selskapet har nå. Opprett en ny forespørsel."
+        )
+
     row = await systemuser_service.record_request(
         db,
-        company=context.company,
+        company=fresh_company,
         system_id=created.system_id or systemregister.system_id(settings),
         external_ref=created.external_ref or external_ref,
         altinn_request_id=created.id,
@@ -353,10 +391,10 @@ async def create_system_user_request(
         requested_by_user_id=user.id,
     )
     return _status_response(
-        context.company.id,
+        fresh_company.id,
         row,
         settings,
-        company_verified=context.company.is_verified,
+        company_verified=fresh_company.is_verified,
     )
 
 
@@ -402,13 +440,17 @@ async def refresh_system_user_status(
             "det finnes ingen forespørsel om systembruker i Altinn for dette selskapet ennå"
         )
 
+    row_id = row.id
+    company_id = context.company.id
+    membership_id = context.membership.id
+    session_id = context.session.id if context.session is not None else None
+    altinn_request_id = row.altinn_request_id
+    await release_db_before_io(db)
     try:
         token = await get_token_provider().get_access_token([systemuser.SCOPE_READ])
-        remote = await systemuser.get_request(token, row.altinn_request_id, settings=settings)
+        remote = await systemuser.get_request(token, altinn_request_id, settings=settings)
     except (MaskinportenError, systemuser.SystemUserError) as err:
-        logger.exception(
-            "Altinn system-user status refresh failed for company %s", context.company.id
-        )
+        logger.exception("Altinn system-user status refresh failed for company %s", company_id)
         raise SystemUserRemoteError(
             "klarte ikke å hente status for systembruker fra Altinn"
         ) from err
@@ -420,26 +462,85 @@ async def refresh_system_user_status(
             "enn selskapet har nå. Opprett en ny forespørsel."
         )
 
-    if remote.is_approved and not context.company.is_verified:
-        await ledger_service.confirm_company_via_system_user(
+    # Re-lock User -> Company (canonical order) and re-verify active account,
+    # live session, membership, and ORGANIZATION_MANAGE after Altinn HTTP I/O
+    # so a revoked session, disabled user, or removed/demoted manager cannot
+    # confirm company ownership or record approval state.
+    fresh_company, fresh_membership = await lock_company_for_manager(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=user.id,
+        session_id=session_id,
+    )
+    if fresh_company.orgnr != remote_orgnr:
+        raise SystemUserOrgnrMismatchError(
+            "Forespørselen om systembruker i Altinn gjelder et annet organisasjonsnummer "
+            "enn selskapet har nå. Opprett en ny forespørsel."
+        )
+
+    locked_row = await db.scalar(
+        select(CompanySystemUser)
+        .where(
+            CompanySystemUser.id == row_id,
+            CompanySystemUser.company_id == fresh_company.id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_row is None or locked_row.altinn_request_id != altinn_request_id:
+        raise SystemUserRequestNotFoundError(
+            "det finnes ingen forespørsel om systembruker i Altinn for dette selskapet ennå"
+        )
+
+    remote_system_id = str(getattr(remote, "system_id", "") or "").strip()
+    remote_external_ref = str(getattr(remote, "external_ref", "") or "").strip()
+    if (remote_system_id and remote_system_id != locked_row.system_id) or (
+        remote_external_ref and remote_external_ref != locked_row.external_ref
+    ):
+        logger.error(
+            "Altinn system-user refresh returned mismatched identity for company %s",
+            fresh_company.id,
+        )
+        raise SystemUserRemoteError("klarte ikke å hente status for systembruker fra Altinn")
+
+    confirmed_now = False
+    if remote.is_approved and not fresh_company.is_verified:
+        fresh_company = await ledger_service.confirm_company_via_system_user(
             db,
-            company=context.company,
+            company=fresh_company,
             user_id=user.id,
             confirmed_orgnr=remote_orgnr,
             even_if_claimed=bool(body and body.even_if_claimed),
         )
-        # Best effort: mirror ``POST /companies/{id}/bekreft`` so a company
-        # confirmed via systembruker also gets fresh address/register metadata
-        # without ever failing approval if Brønnøysund is slow or unreachable.
-        with contextlib.suppress(BrregError):
-            await refresh_company_register(db, context.company, context.membership)
+        confirmed_now = True
 
     await systemuser_service.update_status(
-        db, row, status=remote.status, confirm_url=remote.confirm_url
+        db, locked_row, status=remote.status, confirm_url=remote.confirm_url
     )
-    return _status_response(
-        context.company.id,
-        row,
+    result = _status_response(
+        fresh_company.id,
+        locked_row,
         settings,
-        company_verified=context.company.is_verified,
+        company_verified=fresh_company.is_verified,
     )
+    if confirmed_now:
+        # Commit ownership confirmation and approved status BEFORE best-effort
+        # Brønnøysund HTTP so no DB transaction/locks are held across external
+        # I/O and Brreg or post-commit session errors never affect confirmation.
+        await db.commit()
+        try:
+            await refresh_company_register(
+                db, fresh_company, fresh_membership, session_id=session_id
+            )
+        except (
+            BrregError,
+            CompanyNotFoundError,
+            PermissionDeniedError,
+            AccountDisabledError,
+            CompanyOrgnrLockedError,
+            HTTPException,
+        ):
+            if db.in_transaction():
+                await db.rollback()
+    return result

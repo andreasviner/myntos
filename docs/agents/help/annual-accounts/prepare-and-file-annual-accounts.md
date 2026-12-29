@@ -24,8 +24,8 @@ through Altinn 3.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to edit notes and
-  submit. A «Leser» can view figures and download PDFs and XML.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to edit notes and
+  submit. A «Leser» or «Revisor» can view figures and download PDFs and XML.
 - Close the financial year first under «Årsavslutning»: see
   [Close a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/close-a-financial-year.md).
 - Signing in Altinn requires a board member, daglig leder, or authorized
@@ -50,17 +50,17 @@ through Altinn 3.
    Næringsspesifikasjon XML, or Saldobalanse CSV, or click «Rediger
    sammenligningstall (fjoråret)» to edit individual whole-NOK lines manually
    and click «Lagre sammenligningstall».
-4. Under «Fastsettelse, revisjon og protokoller», fill in «Fastsettelsesdato
+4. Open the «Selskap og styre» tab and under «Fastsettelse, revisjon og protokoller», fill in «Fastsettelsesdato
    (generalforsamling)», «Bekreftende representant (fullt navn)», optional
    «E-post for vedtak fra Brønnøysund (valgfritt)», and verify the checkboxes
    for small-company rules and audit opt-out. Expand «Opplysninger til styre-
    og generalforsamlingsprotokoll» to fill in meeting dates, places, and board
    members.
-5. Under «Noter til årsregnskapet (små foretak)», review Note 1 through Note 7
+5. Open the «Noter» tab («Noter til årsregnskapet (små foretak)»), review Note 1 through Note 7
    (including «Antall årsverk i regnskapsåret» in Note 2, which Brønnøysund
    requires even when it is `0`). Click «Legg til egen note» if you need extra
    disclosures, then click «Lagre utkast og noter».
-6. Use the download buttons at the top of the summary card to print or save
+6. Return to the «Oversikt og dokumenter» tab and use the download buttons at the top of the summary card to print or save
    «Årsregnskap (PDF)», «Styreprotokoll (PDF)», «Generalforsamling (PDF)»,
    «Hovedskjema (XML)», or «Selskapsregnskap (XML)».
 7. Open the «Innsending (Altinn 3)» tab («Send til Regnskapsregisteret

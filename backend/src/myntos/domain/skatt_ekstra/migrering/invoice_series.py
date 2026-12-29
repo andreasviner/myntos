@@ -4,15 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.faktura.models import (
-    DocumentNumberFormat,
-    DocumentSeries,
-    InvoiceStatus,
-    SalesDocument,
-)
+from myntos.core.clock import oslo_today
+from myntos.domain.faktura.models import DocumentNumberFormat
+from myntos.domain.faktura.service import numbering as faktura_numbering
 from myntos.domain.ledger.models import Company
 from myntos.domain.skatt_ekstra.errors import (
     InvalidMigrationDataError,
@@ -38,29 +34,29 @@ async def set_invoice_start_number(
     Enforces bokføringsforskriften § 5-1-3: the next invoice number can move
     forward (e.g., to continue a series migrated from Fiken or Tripletex), but
     can never move below the current ``next_number`` or at/below any already-issued
-    invoice number in this company.
+    sequential invoice number in this company. Uses
+    :func:`faktura_numbering._highest_issued_in_mode` so unseparated
+    ``YEAR_SEQUENCE`` numbers such as ``"20260001"`` are not misread as
+    sequential integer ``20260001``.
     """
     if start_number < 1:
         raise InvalidMigrationDataError("startnummer for fakturaserien må være minst 1")
     if start_number > 999_999_999:
         raise InvalidMigrationDataError("startnummer for fakturaserien er for høyt")
 
-    series = await db.scalar(
-        select(DocumentSeries).where(DocumentSeries.company_id == company.id).with_for_update()
-    )
-    previous_next = series.next_number if series is not None else 1
+    series = await faktura_numbering._lock_or_create_document_series(db, company.id)
+    previous_next = series.next_number
 
-    issued_numbers = list(
-        await db.scalars(
-            select(SalesDocument.document_number).where(
-                SalesDocument.company_id == company.id,
-                SalesDocument.status == InvoiceStatus.UTSTEDT,
-                SalesDocument.document_number.is_not(None),
-            )
-        )
+    issued_docs = await faktura_numbering._issued_documents_meta(db, company)
+    year_series_by_year = await faktura_numbering._year_series_map(db, company)
+    today_year = oslo_today().year
+    highest_issued = faktura_numbering._highest_issued_in_mode(
+        issued_docs,
+        number_format=DocumentNumberFormat.SEQUENTIAL,
+        year=today_year,
+        year_series_by_year=year_series_by_year,
+        prefix=series.prefix,
     )
-    numeric_issued = [int(num) for num in issued_numbers if num is not None and num.isdigit()]
-    highest_issued = max(numeric_issued) if numeric_issued else None
 
     minimum_allowed = max(previous_next, (highest_issued + 1) if highest_issued is not None else 1)
     if start_number < minimum_allowed:
@@ -69,16 +65,21 @@ async def set_invoice_start_number(
             f"bakover (neste tillatte nummer er minst {minimum_allowed})"
         )
 
-    if series is None:
-        series = DocumentSeries(
-            company_id=company.id,
-            number_format=DocumentNumberFormat.SEQUENTIAL,
-            next_number=start_number,
+    candidate = faktura_numbering.format_document_number(
+        DocumentNumberFormat.SEQUENTIAL,
+        start_number,
+        year=today_year,
+        sequential_digits=series.sequential_digits,
+        prefix=series.prefix,
+        is_test=bool(getattr(company, "is_test", False)),
+    )
+    if candidate in {num for num, _ in issued_docs}:
+        raise InvoiceStartNumberConflictError(
+            f"fakturanummer {candidate} er allerede utstedt; velg et annet startnummer"
         )
-        db.add(series)
-    else:
-        series.number_format = DocumentNumberFormat.SEQUENTIAL
-        series.next_number = start_number
+
+    series.number_format = DocumentNumberFormat.SEQUENTIAL
+    series.next_number = start_number
     await db.flush()
 
     return InvoiceStartNumberResult(

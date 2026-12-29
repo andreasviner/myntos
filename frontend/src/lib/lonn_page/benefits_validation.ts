@@ -7,7 +7,7 @@
  * before requests hit the API.
  */
 
-import { normaliseAmount } from '../amount';
+import { normaliseAmount, parseDecimalToOreBigInt } from '../amount';
 import type {
   BenefitKind,
   CarFuelType,
@@ -17,10 +17,10 @@ import type {
   DeductionKind,
   PayCodeCategory,
 } from '../api_hr';
+import { isIsoDateString } from './form_validation';
 
 const VALID_CAR_FUEL_TYPES = new Set<CarFuelType>(['elbil', 'ladbar_hybrid', 'diesel', 'bensin']);
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const POSITIVE_INT_RE = /^\d+$/;
 const YEAR_RE = /^\d{4}$/;
 const PAY_CODE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -86,13 +86,13 @@ export function validateBenefitDraft(
   }
 
   const startDate = input.startDate.trim();
-  if (!ISO_DATE_RE.test(startDate)) {
+  if (!isIsoDateString(startDate)) {
     return { ok: false, error: 'Oppgi en gyldig startdato.' };
   }
 
   const endDateRaw = input.endDate.trim();
   if (endDateRaw) {
-    if (!ISO_DATE_RE.test(endDateRaw)) {
+    if (!isIsoDateString(endDateRaw)) {
       return { ok: false, error: 'Oppgi en gyldig sluttdato.' };
     }
     if (endDateRaw < startDate) {
@@ -115,7 +115,8 @@ export function validateBenefitDraft(
   if (input.benefitKind === 'firmabil') {
     if (input.carListPrice.trim() !== '') {
       const parsedPrice = normaliseAmount(input.carListPrice, 2);
-      if (parsedPrice === null || parsedPrice.startsWith('-') || Number(parsedPrice) <= 0) {
+      const priceOre = parsedPrice === null ? null : parseDecimalToOreBigInt(parsedPrice);
+      if (parsedPrice === null || parsedPrice.startsWith('-') || priceOre === null || priceOre <= 0n) {
         return { ok: false, error: 'Oppgi en gyldig listepris som ny (større enn 0 kr).' };
       }
       carListPrice = parsedPrice;
@@ -187,13 +188,13 @@ export function validateDeductionDraft(
   }
 
   const startDate = input.startDate.trim();
-  if (!ISO_DATE_RE.test(startDate)) {
+  if (!isIsoDateString(startDate)) {
     return { ok: false, error: 'Oppgi en gyldig startdato.' };
   }
 
   const endDateRaw = input.endDate.trim();
   if (endDateRaw) {
-    if (!ISO_DATE_RE.test(endDateRaw)) {
+    if (!isIsoDateString(endDateRaw)) {
       return { ok: false, error: 'Oppgi en gyldig sluttdato.' };
     }
     if (endDateRaw < startDate) {
@@ -204,7 +205,8 @@ export function validateDeductionDraft(
   let monthlyAmount: string | null = null;
   if (input.monthlyAmount.trim() !== '') {
     const parsed = normaliseAmount(input.monthlyAmount, 2);
-    if (parsed === null || parsed.startsWith('-') || Number(parsed) <= 0) {
+    const ore = parsed === null ? null : parseDecimalToOreBigInt(parsed);
+    if (parsed === null || parsed.startsWith('-') || ore === null || ore <= 0n) {
       return { ok: false, error: 'Oppgi et gyldig fast månedsbeløp større enn 0 kr.' };
     }
     monthlyAmount = parsed;
@@ -213,7 +215,14 @@ export function validateDeductionDraft(
   let percentOfGross: string | null = null;
   if (input.percentOfGross.trim() !== '') {
     const parsed = normaliseAmount(input.percentOfGross, 2);
-    if (parsed === null || parsed.startsWith('-') || Number(parsed) <= 0 || Number(parsed) > 100) {
+    const hundredths = parsed === null ? null : parseDecimalToOreBigInt(parsed);
+    if (
+      parsed === null ||
+      parsed.startsWith('-') ||
+      hundredths === null ||
+      hundredths <= 0n ||
+      hundredths > 10000n
+    ) {
       return { ok: false, error: 'Trekkprosent må være et tall mellom 0 og 100.' };
     }
     percentOfGross = parsed;
@@ -235,7 +244,8 @@ export function validateDeductionDraft(
   let totalDebtAmount: string | null = null;
   if (input.totalDebtAmount.trim() !== '') {
     const parsed = normaliseAmount(input.totalDebtAmount, 2);
-    if (parsed === null || parsed.startsWith('-') || Number(parsed) <= 0) {
+    const ore = parsed === null ? null : parseDecimalToOreBigInt(parsed);
+    if (parsed === null || parsed.startsWith('-') || ore === null || ore <= 0n) {
       return { ok: false, error: 'Samlet gjeldsbeløp må være større enn 0 kr.' };
     }
     totalDebtAmount = parsed;

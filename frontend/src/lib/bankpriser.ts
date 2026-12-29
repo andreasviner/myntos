@@ -105,6 +105,14 @@ export interface BankSummaryStats {
   withoutKidBanks: Bank[];
 }
 
+function minOrZero(values: readonly number[]): number {
+  return values.length > 0 ? Math.min(...values) : 0;
+}
+
+function maxOrZero(values: readonly number[]): number {
+  return values.length > 0 ? Math.max(...values) : 0;
+}
+
 export function computeBankSummary(banks: readonly Bank[]): BankSummaryStats {
   const apiPrices = banks
     .map((b) => b.nettbankApi.nok)
@@ -122,8 +130,8 @@ export function computeBankSummary(banks: readonly Bank[]): BankSummaryStats {
     .map((b) => b.ocr.perKid)
     .filter((v): v is number => v !== null);
 
-  const apiMin = Math.min(...apiPrices);
-  const apiMax = Math.max(...apiPrices);
+  const apiMin = minOrZero(apiPrices);
+  const apiMax = maxOrZero(apiPrices);
 
   return {
     totalCount: banks.length,
@@ -131,15 +139,18 @@ export function computeBankSummary(banks: readonly Bank[]): BankSummaryStats {
     zeroSetupCount: banks.filter((b) => b.oppstart.nok === 0).length,
     apiMin,
     apiMax,
-    apiRatioNb: (apiMax / apiMin).toLocaleString('nb-NO', { maximumFractionDigits: 1 }),
-    ocrMonthlyMin: Math.min(...ocrMonthly),
-    ocrMonthlyPaidMin: Math.min(...ocrMonthlyPaid),
-    ocrMonthlyMax: Math.max(...ocrMonthly),
-    ocrSetupMin: Math.min(...ocrSetup),
-    ocrSetupPaidMin: Math.min(...ocrSetupPaid),
-    ocrSetupMax: Math.max(...ocrSetup),
-    ocrPerKidMin: Math.min(...ocrPerKid),
-    ocrPerKidMax: Math.max(...ocrPerKid),
+    apiRatioNb:
+      apiMin > 0
+        ? (apiMax / apiMin).toLocaleString('nb-NO', { maximumFractionDigits: 1 })
+        : '0',
+    ocrMonthlyMin: minOrZero(ocrMonthly),
+    ocrMonthlyPaidMin: minOrZero(ocrMonthlyPaid),
+    ocrMonthlyMax: maxOrZero(ocrMonthly),
+    ocrSetupMin: minOrZero(ocrSetup),
+    ocrSetupPaidMin: minOrZero(ocrSetupPaid),
+    ocrSetupMax: maxOrZero(ocrSetup),
+    ocrPerKidMin: minOrZero(ocrPerKid),
+    ocrPerKidMax: maxOrZero(ocrPerKid),
     withoutKidBanks: banks.filter((b) => !b.ocr.stottet),
   };
 }

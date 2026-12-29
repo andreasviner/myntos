@@ -1,6 +1,6 @@
 ---
 title: Mark an account as a bank account
-description: How an administrator marks an account other than 1920 as one of the company's bank accounts with «Merk som bankkonto» on the Kontoplan page in Myntos, so the overview counts the money on it, and how to undo it with «Ikke bankkonto». Use when the overview shows «Inn i år 0,00» although money moved, or the bank from another program (often a driftskreditt on 2390) is missing from «Kasse og bank».
+description: How a regnskapsfører, administrator, or owner marks an account other than 1920 as one of the company's bank accounts with «Merk som bankkonto» on the Kontoplan page in Myntos, so the overview counts the money on it, and how to undo it with «Ikke bankkonto». Use when the overview shows «Inn i år 0,00» although money moved, or the bank from another program (often a driftskreditt on 2390) is missing from «Kasse og bank».
 pages: /kontoplan/
 skill: myntos-kontoplan
 ---
@@ -25,7 +25,7 @@ it. Marking moves nothing and posts nothing, and it can be undone.
 
 ## Before they start
 
-- The role «Administrator» or «Eier»:
+- The role «Regnskapsfører», «Administrator», or «Eier» (`ledger:chart`):
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 - Books brought in with «Hent regnskapet» on «Tidligere program» are usually
   marked already: when the file names the company's kontonummer in an
@@ -51,7 +51,7 @@ it. Marking moves nothing and posts nothing, and it can be undone.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Merk som bankkonto» on the row | Only accounts in class 1 (assets) and 2 (debt, such as a credit line) can hold the company's money, and 1920 and 1900 («Brukes av Myntos») always count | Nothing to do for 1920 and 1900. An income or cost account is not a bank account |
-| No buttons at all | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| No buttons at all | Their role is «Medlem», «Leser», or «Revisor» | Ask a «Regnskapsfører», «Administrator», or «Eier» |
 
 ## Good to know
 

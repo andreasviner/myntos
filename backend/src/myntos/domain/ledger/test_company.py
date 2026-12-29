@@ -92,22 +92,27 @@ def generate_test_company_name(
     Avoids colliding with existing company names in the same organization so
     the company switcher stays easy to scan when someone tries several setups.
     """
-    suffix = (organisation_form or "AS").strip().upper()
-    if suffix not in {"AS", "ENK"}:
-        suffix = "AS"
+    raw_form = (organisation_form or "AS").strip().upper()
+    if raw_form == "PRIVAT":
+        label_suffix = "(privat)"
+        fallback_name = "Testkonto (privat)"
+    else:
+        suffix = raw_form if raw_form in {"AS", "ENK"} else "AS"
+        label_suffix = suffix
+        fallback_name = f"Testforetak {suffix}"
     taken = {name.strip().casefold() for name in existing_names if name and name.strip()}
     indices = list(range(len(_TEST_NAME_STEMS)))
     start = secrets.randbelow(len(indices))
     ordered = indices[start:] + indices[:start]
     for idx in ordered:
-        candidate = f"{_TEST_NAME_STEMS[idx]} {suffix}"
+        candidate = f"{_TEST_NAME_STEMS[idx]} {label_suffix}"
         if candidate.casefold() not in taken:
             return candidate
     for counter in range(2, 100):
-        candidate = f"{_TEST_NAME_STEMS[0]} {suffix} #{counter}"
+        candidate = f"{_TEST_NAME_STEMS[0]} {label_suffix} #{counter}"
         if candidate.casefold() not in taken:
             return candidate
-    return f"Testforetak {suffix}"
+    return fallback_name
 
 
 def require_non_test_company(company: Company, *, feature: str) -> None:

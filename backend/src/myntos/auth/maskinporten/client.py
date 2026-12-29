@@ -63,6 +63,12 @@ from myntos.auth.signing_keys import (
 )
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    normalize_discovery_endpoint_url,
+    scrub_fnr_text,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +86,8 @@ _EXPIRY_MARGIN = timedelta(seconds=30)
 _METADATA_TTL = timedelta(hours=1)
 
 _HTTP_TIMEOUT = httpx.Timeout(10.0)
+_MAX_RESPONSE_BYTES = 1 * 1024 * 1024
+_MAX_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60
 
 _GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
@@ -227,20 +235,36 @@ class JwtGrantTokenProvider:
         both borrow a delegation and be a system user - and asking for both is
         an error rather than a silent preference.
         """
-        if not scopes:
+        if isinstance(scopes, (str, bytes)):
+            raise MaskinportenError(
+                "scopes must be a sequence of scope strings, not a single string"
+            )
+        cleaned_scopes = sorted({s.strip() for s in scopes if isinstance(s, str) and s.strip()})
+        if not cleaned_scopes:
             raise MaskinportenError("a Maskinporten token needs at least one scope")
         if consumer_org is not None and systemuser_org is not None:
             raise MaskinportenError(
                 "a grant is either a delegation (consumer_org) or a system user "
                 "(systemuser_org), never both"
             )
-        scope = " ".join(sorted(scopes))
-        organization = consumer_org or self._default_consumer_org
-        if systemuser_org is not None:
+        normalized_consumer = consumer_org.strip() if consumer_org is not None else None
+        normalized_systemuser = systemuser_org.strip() if systemuser_org is not None else None
+        normalized_external_ref = external_ref.strip() if external_ref is not None else None
+        if consumer_org is not None and not normalized_consumer:
+            raise MaskinportenError("consumer_org must not be empty")
+        if systemuser_org is not None and not normalized_systemuser:
+            raise MaskinportenError("systemuser_org must not be empty")
+        if external_ref is not None and not normalized_external_ref:
+            raise MaskinportenError("external_ref must not be empty")
+        scope = " ".join(cleaned_scopes)
+        organization = normalized_consumer or self._default_consumer_org
+        if normalized_systemuser is not None:
             # A systembruker grant carries its own authority, so the configured
             # default delegation must not be smuggled in alongside it.
             organization = None
-        key = (scope, organization, systemuser_org, external_ref)
+        else:
+            normalized_external_ref = None
+        key = (scope, organization, normalized_systemuser, normalized_external_ref)
 
         cached = self._tokens.get(key)
         now = utc_now()
@@ -252,7 +276,9 @@ class JwtGrantTokenProvider:
             cached = self._tokens.get(key)
             if cached is not None and cached.is_usable(utc_now()):
                 return cached.access_token
-            token = await self._request_token(scope, organization, systemuser_org, external_ref)
+            token = await self._request_token(
+                scope, organization, normalized_systemuser, normalized_external_ref
+            )
             now = utc_now()
             # Prune expired tokens and enforce a hard ceiling so long-running
             # processes never retain expired bearer tokens or grow unbounded.
@@ -281,11 +307,22 @@ class JwtGrantTokenProvider:
         )
         async with _client() as http:
             try:
-                response = await http.post(
+                response = await send_bounded_request(
+                    http,
+                    "POST",
                     str(metadata["token_endpoint"]),
+                    max_bytes=_MAX_RESPONSE_BYTES,
+                    max_error_bytes=_MAX_RESPONSE_BYTES,
                     data={"grant_type": _GRANT_TYPE, "assertion": assertion},
                     headers={"Accept": "application/json"},
                 )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "Maskinporten token response exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise MaskinportenError("Maskinporten's token response was too large") from error
             except httpx.HTTPError as error:
                 logger.error(
                     "Maskinporten token request failed: %s", type(error).__name__, exc_info=error
@@ -322,10 +359,7 @@ class JwtGrantTokenProvider:
         # A missing or unreadable expires_in is treated as "expires now": the
         # token still works for this one call, and the alternative is caching it
         # forever on a guess.
-        try:
-            lifetime = timedelta(seconds=int(payload.get("expires_in", 0)))
-        except (TypeError, ValueError):
-            lifetime = timedelta(0)
+        lifetime = _bounded_lifetime(payload.get("expires_in", 0))
         return _CachedToken(
             access_token=access_token,
             usable_until=utc_now() + max(lifetime - _EXPIRY_MARGIN, timedelta(0)),
@@ -385,7 +419,22 @@ class JwtGrantTokenProvider:
             return self._metadata
         async with _client() as http:
             try:
-                response = await http.get(self._well_known_url)
+                response = await send_bounded_request(
+                    http,
+                    "GET",
+                    self._well_known_url,
+                    max_bytes=_MAX_RESPONSE_BYTES,
+                    max_error_bytes=_MAX_RESPONSE_BYTES,
+                )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "Maskinporten discovery document exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise MaskinportenError(
+                    "Maskinporten's discovery document was too large"
+                ) from error
             except httpx.HTTPError as error:
                 logger.error(
                     "Maskinporten discovery fetch failed: %s", type(error).__name__, exc_info=error
@@ -407,12 +456,33 @@ class JwtGrantTokenProvider:
             logger.error("Maskinporten discovery document was not a JSON object")
             raise MaskinportenError("Maskinporten's discovery document was not a JSON object")
         for required in ("issuer", "token_endpoint"):
-            if not isinstance(metadata.get(required), str):
+            value = metadata.get(required)
+            if not isinstance(value, str) or not value.strip():
                 logger.error("Maskinporten discovery document missing required field %s", required)
                 raise MaskinportenError(f"discovery document is missing '{required}'")
-        self._metadata = metadata
+        normalized_token_endpoint = normalize_discovery_endpoint_url(
+            metadata["token_endpoint"], well_known_url=self._well_known_url
+        )
+        if normalized_token_endpoint is None:
+            logger.error("Maskinporten discovery document has invalid token_endpoint URL")
+            raise MaskinportenError("discovery document has invalid 'token_endpoint'")
+        normalized_metadata = dict(metadata)
+        normalized_metadata["token_endpoint"] = normalized_token_endpoint
+        self._metadata = normalized_metadata
         self._metadata_fetched_at = utc_now()
-        return metadata
+        return normalized_metadata
+
+
+def _bounded_lifetime(raw: Any) -> timedelta:
+    """Convert ``expires_in`` to a clamped non-negative ``timedelta`` without overflow."""
+    if isinstance(raw, bool):
+        return timedelta(0)
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return timedelta(0)
+    clamped = max(0, min(seconds, _MAX_TOKEN_LIFETIME_SECONDS))
+    return timedelta(seconds=clamped)
 
 
 def _error_summary(response: httpx.Response) -> str:
@@ -420,22 +490,17 @@ def _error_summary(response: httpx.Response) -> str:
     try:
         payload = response.json()
     except ValueError:
-        return response.text[:200]
+        return scrub_fnr_text(response.text, limit=200)
     if not isinstance(payload, dict):
-        return response.text[:200]
+        return scrub_fnr_text(response.text, limit=200)
     error = payload.get("error")
     description = payload.get("error_description")
-    return " - ".join(str(part) for part in (error, description) if part) or response.text[:200]
-
-
-def configured_scopes(settings: Settings | None = None) -> list[str]:
-    """The scopes this deployment is set up to request.
-
-    Whitespace-separated in the environment, because that is how OAuth spells a
-    scope list and how Digdir's portal shows them.
-    """
-    settings = settings or get_settings()
-    return settings.maskinporten_scopes.split()
+    combined = " - ".join(str(part) for part in (error, description) if part)
+    return (
+        scrub_fnr_text(combined, limit=300)
+        if combined
+        else scrub_fnr_text(response.text, limit=200)
+    )
 
 
 # One provider per process. The token cache is the reason: throwing it away

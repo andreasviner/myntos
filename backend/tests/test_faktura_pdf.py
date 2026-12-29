@@ -91,7 +91,8 @@ def test_characters_outside_cp1252_are_transliterated_not_dropped() -> None:
     assert b"Wesoly Sklep" in content_streams(raw)
 
     raw = pdf.render(issued(buyer_name="Jānis Bērziņš SIA"))
-    assert b"Janis Berzins SIA" in content_streams(raw)
+    # ā, ē, ņ fold via NFKD while š (U+0161) is natively valid WinAnsi (0x9A).
+    assert "Janis Berzinš SIA".encode("cp1252") in content_streams(raw)
 
 
 def test_parentheses_in_a_name_cannot_break_out_of_the_string() -> None:

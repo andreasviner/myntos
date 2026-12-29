@@ -25,6 +25,7 @@ from myntos.api.v1.bank.schemas import (
     LineResponse,
     MultiMatchInvoicesRequest,
 )
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import multi_match as bank_multi_match
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.multi_match import (
@@ -171,6 +172,7 @@ async def create_from_line_with_attachments(
             f"du kan legge ved høyst {mottak_service.MAX_DIRECT_UPLOAD_FILES} filer samtidig"
         )
     dim_ids = _parse_dimension_ids_form(dimension_value_ids)
+    await release_db_before_io(db)
     uploads: list[tuple[str | None, bytes]] = []
     for upload in files:
         raw = await read_upload_capped(upload, max_bytes=MAX_ATTACHMENT_BYTES)

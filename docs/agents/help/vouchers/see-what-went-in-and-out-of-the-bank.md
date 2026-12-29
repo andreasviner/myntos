@@ -22,7 +22,8 @@ vouchers brought over from the previous program.
 
 ## Before they start
 
-Any role, «Leser» included.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier»).
 
 ## Steps
 

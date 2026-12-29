@@ -1,6 +1,6 @@
 ---
 title: Rename an account
-description: How an administrator changes the name of an account in the chart of accounts (kontoplan) on the Kontoplan page in Myntos with Endre navn, and why the number cannot be changed. Use when someone wants an account to have a different name, or asks whether they can change an account number.
+description: How a regnskapsfører, administrator, or owner changes the name of an account in the chart of accounts (kontoplan) on the Kontoplan page in Myntos with Endre navn, and why the number cannot be changed. Use when someone wants an account to have a different name, or asks whether they can change an account number.
 pages: /kontoplan/
 skill: myntos-kontoplan
 ---
@@ -20,7 +20,7 @@ changed, ever, because every entry and every export refers to it.
 
 ## Before they start
 
-- The role «Administrator» or «Eier»:
+- The role «Regnskapsfører», «Administrator», or «Eier» (`ledger:chart`):
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 
 ## Steps
@@ -36,7 +36,7 @@ changed, ever, because every entry and every export refers to it.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Endre navn» | Their role is «Medlem» or «Leser», or another row is open for editing | Ask an «Administrator» or «Eier»; or finish the open row first |
+| No «Endre navn» | Their role is «Medlem», «Leser», or «Revisor», or another row is open for editing | Ask a «Regnskapsfører», «Administrator», or «Eier»; or finish the open row first |
 | «String should have at least 1 character» | The box is empty | Write a name |
 
 ## Good to know

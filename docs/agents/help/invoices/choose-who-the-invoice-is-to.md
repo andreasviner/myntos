@@ -23,7 +23,7 @@ an address or an organisation number; a name alone is not enough.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 

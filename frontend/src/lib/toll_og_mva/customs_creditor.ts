@@ -8,6 +8,7 @@
 
 import { createParty, listParties, type Company, type Party } from '../api';
 import type { CustomsDeclaration } from '../api_skatt_ekstra';
+import { createRequestSequence } from '../async_guards';
 import { clearStatus, setStatus } from '../dom';
 import { kroner } from '../format';
 import { t } from '../i18n';
@@ -59,6 +60,8 @@ export class CreditorQuestion {
   /** `null` until the list is read. */
   private suppliers: Party[] | null = null;
   private loading: Promise<void> = Promise.resolve();
+  private readonly loadSeq = createRequestSequence();
+  private busy = false;
   private readonly field: HTMLElement;
   private readonly select: HTMLSelectElement;
   private readonly newSupplier = queryQuickSupplierRefs('toll-');
@@ -93,7 +96,10 @@ export class CreditorQuestion {
     this.select.onchange = () => clearStatus(status);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (this.select.value === '') {
+      if (this.busy || confirm.disabled) return;
+      const rawSupplier = this.select.value.trim();
+      const supplierId = /^\d+$/.test(rawSupplier) ? Number(rawSupplier) : NaN;
+      if (!Number.isSafeInteger(supplierId) || supplierId < 1) {
         setStatus(
           status,
           t(
@@ -104,10 +110,13 @@ export class CreditorQuestion {
         this.select.focus();
         return;
       }
-      void book(confirm, Number(this.select.value), status);
+      void book(confirm, supplierId, status);
     });
     customs.addEventListener('click', () => void this.bookOnCustoms(customs, book, status));
-    unknown.addEventListener('click', () => void book(unknown, null, status));
+    unknown.addEventListener('click', () => {
+      if (this.busy) return;
+      void book(unknown, null, status);
+    });
 
     this.suppliers = null;
     this.loading = this.load(status);
@@ -154,12 +163,17 @@ export class CreditorQuestion {
   }
 
   private async load(status: HTMLElement): Promise<void> {
+    const ticket = this.loadSeq.next();
     this.select.replaceChildren(option('', 'Henter leverandører …'));
     try {
-      this.suppliers = suppliersByName(await listParties(this.company().id));
+      const loaded = suppliersByName(await listParties(this.company().id));
+      if (!this.loadSeq.isCurrent(ticket)) return;
+      this.suppliers = loaded;
     } catch (err) {
+      if (!this.loadSeq.isCurrent(ticket)) return;
       setStatus(status, errorMessage(err, 'Kunne ikke hente leverandørene.'));
     }
+    if (!this.loadSeq.isCurrent(ticket)) return;
     this.fill(null);
   }
 
@@ -169,7 +183,14 @@ export class CreditorQuestion {
     book: Book,
     status: HTMLElement,
   ): Promise<void> {
-    pressed.disabled = true;
+    if (this.busy) return;
+    this.busy = true;
+    const controls = [
+      ...((pressed.closest('.toll-ask') ?? pressed.parentElement)?.querySelectorAll<
+        HTMLButtonElement | HTMLSelectElement | HTMLInputElement
+      >('button, select, input') ?? [pressed]),
+    ];
+    for (const control of controls) control.disabled = true;
     try {
       // Without the list there is no telling whether Tolletaten is on it already.
       await this.loading;
@@ -189,7 +210,8 @@ export class CreditorQuestion {
     } catch (err) {
       setStatus(status, errorMessage(err, 'Kunne ikke registrere Tolletaten som leverandør.'));
     } finally {
-      pressed.disabled = false;
+      this.busy = false;
+      for (const control of controls) control.disabled = false;
     }
   }
 }

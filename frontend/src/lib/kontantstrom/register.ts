@@ -15,6 +15,7 @@ import {
   type RegisterRow,
 } from '../corrections';
 import { el, setStatus, show } from '../dom';
+import { canInCompany } from '../session';
 import { fillTaxSelect, narrowTaxSelect, taxCodeHint } from '../taxcodes';
 import { createRegisterPageLoader } from './register_loader';
 import { createRegisterRowRenderer } from './register_rows';
@@ -95,7 +96,9 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
   bulkVatToggle.addEventListener('click', () => setBulkVatMode(!ctx.bulkVatMode));
   bulkVatCancel.addEventListener('click', () => setBulkVatMode(false));
 
+  let bulkVatRunning = false;
   bulkVatApply.addEventListener('click', () => {
+    if (bulkVatRunning || !canInCompany(ctx.company, 'ledger:write')) return;
     const targetCode = bulkVatSelect.value;
     if (!targetCode || ctx.bulkVatSelected.size === 0) return;
     const targets = ctx.currentRows
@@ -103,6 +106,7 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
       .filter((entry) => ctx.bulkVatSelected.has(entry.id) && isBulkVatEditable(entry));
     if (targets.length === 0) return;
 
+    bulkVatRunning = true;
     bulkVatApply.disabled = true;
     bulkVatCancel.disabled = true;
     setStatus(bulkVatStatus, '');
@@ -150,6 +154,7 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
         setBulkVatMode(false);
       }
     })().finally(() => {
+      bulkVatRunning = false;
       bulkVatApply.textContent = 'Endre mva-kode på valgte';
       bulkVatCancel.disabled = false;
       syncBulkVatControls();
@@ -162,6 +167,7 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
     // føring en kollega rettet er nettopp et register med to hender i.
     ctx.marksAuthor = namesAuthors(rows.flatMap(vouchersIn));
     ctx.previewUrls.revokeAll();
+    rowRenderer.resetObservers();
     ctx.entryFocusers.clear();
     ctx.body.replaceChildren();
     for (const row of rows) {
@@ -280,8 +286,16 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
     return filter;
   }
 
+  let appliedFilter: Omit<CashFlowListFilter, 'offset'> | null = null;
+
   const pageLoader = createRegisterPageLoader({
-    fetchEntries: (offset) => listCashFlow(ctx.company.id, currentRegisterFilter(offset)),
+    fetchEntries: (offset) => {
+      if (offset === 0 || appliedFilter === null) {
+        const { offset: _ignored, ...snapshot } = currentRegisterFilter(0);
+        appliedFilter = snapshot;
+      }
+      return listCashFlow(ctx.company.id, { ...appliedFilter, offset });
+    },
     getLoadedEntries: () => ctx.loadedRawEntries,
     onLoaded: (entries, append, freshId) => {
       ctx.hasMoreEntries = entries.length === REGISTER_PAGE_SIZE;

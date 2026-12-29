@@ -35,7 +35,7 @@ Three rules of Norwegian law you must not get wrong here:
 You have an access token and the `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)). Never repeat a key back to the person.
 
 - Reading rates, kjørebok status, claims, and downloading PDFs need `read`.
-- Creating, editing, and deleting drafts (`POST/PATCH/DELETE .../reise`) need `write`. Approving travel claims (`godkjenn`) is human-only in the browser (never callable by API keys).
+- Creating, editing, and deleting drafts (`POST .../reise` and `PATCH`/`DELETE .../reise/{claim_id}`) need `write`. Approving travel claims (`godkjenn`) is human-only in the browser (never callable by API keys).
 - Booking (`bokfor`), recording payout (`utbetal`), reversing (`reverser`), and attaching receipts (`vedlegg`) change immutable ledger/bilag records and need `post`.
 - Every write may answer **202** `approval_pending` when the person approves that scope one by one ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)). Send a one-sentence `Myntos-Note` header on every write.
 

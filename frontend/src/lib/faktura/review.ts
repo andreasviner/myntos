@@ -3,8 +3,6 @@
  */
 import {
   ApiError,
-  fakturaEhfUrl,
-  fakturaPdfUrl,
   fetchFakturaPdf,
   getPeppolRecipient,
   type Faktura,
@@ -23,12 +21,14 @@ import {
   type Delivery,
 } from '../peppol';
 import { isTestCompany } from '../session';
+import { bindDownloadAnchor, downloadFakturaEhf, downloadFakturaPdf } from './downloads';
+import { revealFormFields } from './draft_ai';
 import { triggerMergedFakturaPdfDownload } from './merged_pdf';
 import {
-  ISSUE_LABEL,
   formatMoney,
   localizedDeliverySentence,
   localizedIssueAndSendLabel,
+  localizedIssueLabel,
   localizedIssueOnlyLabel,
   localizedSendAgainLabel,
   localizedSendLabel,
@@ -45,8 +45,6 @@ import {
 } from './compact_review';
 import { renderSummary } from './review_summary';
 import type { FakturaContext, PdfPreviewHandle } from './state';
-
-export { renderSummary };
 
 function createCompactRow(item: CompactInvoiceRow): HTMLDivElement {
   const row = document.createElement('div');
@@ -74,6 +72,11 @@ function renderCompactInvoiceCard(
   show(ctx.dom.reviewKiRow, Boolean(options.fromKi));
   ctx.dom.reviewCompactAvatar.textContent = counterpartyInitials(buyerName, 'F');
   ctx.dom.reviewCompactBuyer.textContent = buyerName;
+  if (saved.buyer_name.trim() !== '') {
+    ctx.dom.reviewCompactBuyer.setAttribute('data-no-translate', '');
+  } else {
+    ctx.dom.reviewCompactBuyer.removeAttribute('data-no-translate');
+  }
   ctx.dom.reviewCompactSub.textContent = compactInvoiceSubtitle(saved, {
     nextDocNumber: ctx.state.nextDocNumber,
     isTest,
@@ -94,6 +97,7 @@ function renderCompactInvoiceCard(
     const desc = document.createElement('span');
     desc.className = 'compact-line__desc';
     desc.textContent = item.description;
+    desc.setAttribute('data-no-translate', '');
     const meta = document.createElement('span');
     meta.className = 'compact-line__meta';
     meta.textContent = item.meta;
@@ -135,6 +139,7 @@ function renderCompactInvoiceCard(
 
 export function showStep(ctx: FakturaContext, step: 'form' | 'review' | 'done'): void {
   if (step !== 'review') {
+    ctx.state.deliveryAsk += 1;
     if (ctx.dom.reviewPdfDialog.open) ctx.dom.reviewPdfDialog.close();
     ctx.widgets.previewReview.clear();
   }
@@ -166,15 +171,19 @@ export function renderReview(
 ): void {
   renderSummary(ctx, saved);
   renderCompactInvoiceCard(ctx, saved, options);
-  const pdfHref = fakturaPdfUrl(ctx.state.company.id, saved.id);
-  el<HTMLAnchorElement>('#review-pdf').href = pdfHref;
+  const reviewPdfAnchor = el<HTMLAnchorElement>('#review-pdf');
+  bindDownloadAnchor(reviewPdfAnchor, () =>
+    downloadFakturaPdf(ctx.state.company.id, saved, reviewPdfAnchor, el('#review-status')),
+  );
   const reviewMergedBtn = el<HTMLButtonElement>('#review-pdf-merged');
   const hasReviewAttachments = (saved.attachments?.length ?? 0) > 0;
   show(reviewMergedBtn, hasReviewAttachments);
   reviewMergedBtn.onclick = hasReviewAttachments
     ? () => void triggerMergedFakturaPdfDownload(ctx.state.company.id, saved, reviewMergedBtn, el('#review-status'))
     : null;
-  ctx.dom.reviewDialogPdf.href = pdfHref;
+  bindDownloadAnchor(ctx.dom.reviewDialogPdf, () =>
+    downloadFakturaPdf(ctx.state.company.id, saved, ctx.dom.reviewDialogPdf, el('#review-status')),
+  );
   if (ctx.dom.reviewPdfDialog.open) {
     ctx.dom.reviewPdfDialog.close();
   }
@@ -223,6 +232,8 @@ export function renderReview(
               : standardNote;
           }
           ctx.dom.noteDetails.open = true;
+          ctx.actions.updateNoteSummary();
+          revealFormFields(ctx);
           showStep(ctx, 'form');
           ctx.dom.noteDetails.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
@@ -306,7 +317,7 @@ export function drawDelivery(ctx: FakturaContext, saved: Faktura, blocked: boole
   ctx.state.reviewDelivery = how;
   const sends = how === 'ehf';
   const setupBlocked = how === 'not-registered';
-  ctx.dom.issueButton.textContent = sends ? localizedIssueAndSendLabel() : ISSUE_LABEL;
+  ctx.dom.issueButton.textContent = sends ? localizedIssueAndSendLabel() : localizedIssueLabel();
   ctx.dom.issueButton.disabled = blocked || waiting || setupBlocked;
   ctx.dom.issueOnlyButton.textContent = localizedIssueOnlyLabel();
   ctx.dom.issueOnlyButton.disabled = waiting;
@@ -460,9 +471,12 @@ export function renderDone(ctx: FakturaContext, issued: Faktura, how: Delivery, 
   ctx.state.shown = issued;
   ctx.state.shownDelivery = how;
   renderDoneSending(ctx, issued);
-  setStatus(el('#done-status'), '');
+  const doneStatus = el('#done-status');
+  setStatus(doneStatus, '');
   const donePdfLink = el<HTMLAnchorElement>('#done-pdf');
-  donePdfLink.href = fakturaPdfUrl(ctx.state.company.id, issued.id);
+  bindDownloadAnchor(donePdfLink, () =>
+    downloadFakturaPdf(ctx.state.company.id, issued, donePdfLink, doneStatus),
+  );
   const doneAtts = issued.attachments ?? [];
   let doneMergedBtn = document.getElementById('done-pdf-merged') as HTMLButtonElement | null;
   if (doneMergedBtn === null) {
@@ -481,20 +495,28 @@ export function renderDone(ctx: FakturaContext, issued: Faktura, how: Delivery, 
             ctx.state.company.id,
             issued,
             doneMergedBtn!,
-            el('#done-status'),
+            doneStatus,
           )
       : null;
   const ehf = el<HTMLAnchorElement>('#done-ehf');
-  ehf.href = fakturaEhfUrl(ctx.state.company.id, issued.id);
+  bindDownloadAnchor(ehf, () =>
+    downloadFakturaEhf(ctx.state.company.id, issued, ehf, doneStatus),
+  );
   show(ehf, issued.has_ehf);
-  ctx.actions.renderReadOnlyAttachmentList(el<HTMLUListElement>('#done-attachments-list'), issued, doneAtts);
+  ctx.actions.renderReadOnlyAttachmentList(
+    el<HTMLUListElement>('#done-attachments-list'),
+    issued,
+    doneAtts,
+    undefined,
+    doneStatus,
+  );
   show(el('#done-attachments'), doneAtts.length > 0);
   // /bilag/ has no address for one voucher, but its search reads the line
   // text, and every line of an invoice's voucher starts «Faktura <nummer>,».
   // A reversal keeps its lines' text, so a credit note in the same year turns
   // up in the same search, which is the other thing worth seeing there.
   const bilag = el<HTMLAnchorElement>('#done-bilag');
-  const bilagHref = invoiceBilagHref(issued);
+  const bilagHref = ctx.state.mayReadBooks ? invoiceBilagHref(issued) : null;
   if (bilagHref !== null) bilag.href = bilagHref;
   show(bilag, bilagHref !== null);
   ctx.widgets.previewDone.load(
@@ -621,5 +643,9 @@ export function bindReviewEvents(ctx: FakturaContext): void {
     if (event.target === ctx.dom.reviewPdfDialog) {
       ctx.dom.reviewPdfDialog.close();
     }
+  });
+
+  ctx.dom.reviewPdfDialog.addEventListener('close', () => {
+    ctx.widgets.previewReview.clear();
   });
 }

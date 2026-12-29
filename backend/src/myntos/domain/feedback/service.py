@@ -23,7 +23,8 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
+from myntos.db.session import run_uninterruptible
 from myntos.domain.feedback.attachments import delete_screenshot_object
 from myntos.domain.feedback.errors import (
     FeedbackBusyError,
@@ -58,6 +59,7 @@ TEXT_MAX_LENGTH = 5000
 _REFERENCE_BYTES = 15
 
 _WINDOW = timedelta(hours=1)
+_MAX_PG_INT32 = 2_147_483_647
 
 # Every C0 control except tab and newline, DEL, C1 controls (0x80-0x9f, which
 # include 8-bit CSI 0x9b), and Unicode bidirectional overrides/isolates/marks
@@ -88,8 +90,8 @@ def forget_rate_limits() -> None:
 def check_screenshot_upload_rate_limit(*, max_per_hour: int, now: datetime | None = None) -> None:
     """Enforce a zero-IP rolling-hour cap on anonymous screenshot uploads/replacements."""
     if max_per_hour <= 0:
-        return
-    moment = now or utc_now()
+        raise FeedbackBusyError("For mange skjermbilder den siste timen. Vent litt og prøv igjen.")
+    moment = as_utc(now) if now is not None else utc_now()
     cutoff = moment - _WINDOW
     with _rate_lock:
         while _recent_screenshot_uploads and _recent_screenshot_uploads[0] <= cutoff:
@@ -109,27 +111,29 @@ def strip_terminal_controls(value: str) -> str:
 
 
 def _recent_memory_count(now: datetime) -> int:
-    cutoff = now - _WINDOW
+    moment = as_utc(now)
+    cutoff = moment - _WINDOW
     with _rate_lock:
         while _recent_submissions and _recent_submissions[0] <= cutoff:
             _recent_submissions.popleft()
-        return sum(1 for ts in _recent_submissions if cutoff < ts <= now)
+        return sum(1 for ts in _recent_submissions if cutoff < ts <= moment)
 
 
 def _record_submission(now: datetime) -> None:
-    cutoff = now - _WINDOW
+    moment = as_utc(now)
+    cutoff = moment - _WINDOW
     with _rate_lock:
         while _recent_submissions and _recent_submissions[0] <= cutoff:
             _recent_submissions.popleft()
         if len(_recent_submissions) >= _MAX_TRACKED_SUBMISSIONS:
             _recent_submissions.popleft()
-        _recent_submissions.append(now)
+        _recent_submissions.append(moment)
 
 
 def claim_notice_slot(*, now: datetime | None = None) -> bool:
     """Return True at most once per quiet hour, unaffected by feedback withdrawals (SEC-29)."""
     global _last_notice_sent_at
-    ts = now or utc_now()
+    ts = as_utc(now) if now is not None else utc_now()
     with _rate_lock:
         if _last_notice_sent_at is not None and ts - _last_notice_sent_at < _WINDOW:
             return False
@@ -241,7 +245,7 @@ async def submit(
     together and never about this sender (docs/feedback.md, the cap).
     """
     text, page, agent_name, contact_email = _checked(submission)
-    now = now or utc_now()
+    now = as_utc(now) if now is not None else utc_now()
     db_hour_count = await _count(db, Feedback.created_at > now - _WINDOW)
     if max(db_hour_count, _recent_memory_count(now)) >= max_per_hour:
         raise FeedbackBusyError(
@@ -309,7 +313,10 @@ async def withdraw(
     # Lock the feedback row so a concurrent PUT .../skjermbilde cannot commit
     # a new screenshot object after we snapshot ``screenshot_storage_key``.
     item = await db.scalar(
-        select(Feedback).where(Feedback.reference_hash == hash_reference(cleaned)).with_for_update()
+        select(Feedback)
+        .where(Feedback.reference_hash == hash_reference(cleaned))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if item is None:
         raise FeedbackNotFoundError(
@@ -320,7 +327,7 @@ async def withdraw(
     await db.delete(item)
     await db.commit()
     if screenshot_key and storage is not None:
-        await delete_screenshot_object(storage, screenshot_key)
+        await run_uninterruptible(delete_screenshot_object(storage, screenshot_key))
 
 
 async def arrived_since(db: AsyncSession, since: datetime, *, before_id: int) -> int:
@@ -361,19 +368,24 @@ async def for_operator(
     return list(await db.scalars(query))
 
 
-async def get(db: AsyncSession, item_id: int) -> Feedback:
+async def get(db: AsyncSession, item_id: int, *, for_update: bool = False) -> Feedback:
+    if item_id < 1 or item_id > _MAX_PG_INT32:
+        raise FeedbackNotFoundError(f"Ingen tilbakemelding har nummer {item_id}.")
     # A select rather than db.get: docs/company-isolation.md counts the
     # db.get calls in the backend, and this one is not company-scoped either
     # way, since only the operator (on the machine, or with the operator key)
     # ever names an item by id.
-    item = await db.scalar(select(Feedback).where(Feedback.id == item_id))
+    stmt = select(Feedback).where(Feedback.id == item_id)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    item = await db.scalar(stmt)
     if item is None:
         raise FeedbackNotFoundError(f"Ingen tilbakemelding har nummer {item_id}.")
     return item
 
 
 def set_status(item: Feedback, status: FeedbackStatus, *, now: datetime | None = None) -> None:
-    ts = now or utc_now()
+    ts = as_utc(now) if now is not None else utc_now()
     item.status = status
     item.changed_at = ts
     if status is FeedbackStatus.DONE:
@@ -393,7 +405,7 @@ def set_reply(item: Feedback, reply: str | None, *, now: datetime | None = None)
     item.reply = cleaned or None
     if item.status is FeedbackStatus.NEW:
         item.status = FeedbackStatus.READ
-    item.changed_at = now or utc_now()
+    item.changed_at = as_utc(now) if now is not None else utc_now()
 
 
 def clean_operator_mail_message(value: str) -> str:
@@ -424,25 +436,27 @@ async def purge_closed(
     a lazy storage factory only when at least one expired row actually carries a
     screenshot key). The count is returned for the log line.
     """
-    cutoff = (now or utc_now()) - timedelta(days=retention_days)
+    cutoff = (as_utc(now) if now is not None else utc_now()) - timedelta(days=retention_days)
     where_clause = (
         Feedback.status.in_(CLOSED_STATUSES),
         func.coalesce(Feedback.changed_at, Feedback.created_at) < cutoff,
     )
-    screenshot_keys = [
-        key
-        for key in await db.scalars(
-            select(Feedback.screenshot_storage_key).where(
-                *where_clause,
-                Feedback.screenshot_storage_key.is_not(None),
-            )
+    returned_keys = list(
+        await db.scalars(
+            delete(Feedback).where(*where_clause).returning(Feedback.screenshot_storage_key)
         )
-        if key
-    ]
-    result = await db.execute(delete(Feedback).where(*where_clause))
-    count = int(getattr(result, "rowcount", 0) or 0)
+    )
+    count = len(returned_keys)
+    screenshot_keys = [key for key in returned_keys if key]
     if screenshot_keys and storage is not None:
+        from myntos.domain.identity import pitr_ledger
+
         resolved_storage = storage() if callable(storage) else storage
-        for key in screenshot_keys:
-            await delete_screenshot_object(resolved_storage, key)
+        keys_to_delete = tuple(screenshot_keys)
+
+        async def _delete_purged_screenshots() -> None:
+            for key in keys_to_delete:
+                await delete_screenshot_object(resolved_storage, key)
+
+        pitr_ledger.schedule_post_commit(db, _delete_purged_screenshots)
     return count

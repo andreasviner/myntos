@@ -115,8 +115,10 @@ async def trial_balance(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Transaction.transaction_date < year_start,
         )
@@ -135,8 +137,10 @@ async def trial_balance(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Transaction.transaction_date >= year_start,
             (
@@ -163,8 +167,10 @@ async def trial_balance(
         )
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Transaction.transaction_date >= start_date,
             Transaction.transaction_date <= end_date,

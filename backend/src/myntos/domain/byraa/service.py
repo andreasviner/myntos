@@ -135,14 +135,28 @@ CHECKLIST_TEMPLATES: Final[dict[str, ChecklistTemplate]] = {
 }
 
 
+MAX_FEE_NOK: Final[Decimal] = Decimal("999999999.99")
+_MAX_PG_INT32: Final[int] = 2_147_483_647
+
+
+def _require_no_nul(*values: str | None) -> None:
+    for val in values:
+        if val is not None and "\x00" in val:
+            raise InvalidByraaDataError("feltet inneholder ugyldige tegn")
+
+
 def _validate_money(value: Decimal | None, *, field_name: str) -> Decimal | None:
     if value is None:
         return None
+    if not value.is_finite():
+        raise InvalidByraaDataError(f"{field_name} må være et gyldig tall")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidByraaDataError(f"{field_name} kan ha maksimalt to desimaler (øre)")
     if value < ZERO:
         raise InvalidByraaDataError(f"{field_name} kan ikke være negativ")
+    if value > MAX_FEE_NOK:
+        raise InvalidByraaDataError(f"{field_name} overstiger tillatt maksimumsbeløp")
     return value.quantize(Decimal("0.01"))
 
 
@@ -165,15 +179,22 @@ async def list_engagement_letters(
 
 
 async def get_engagement_letter(
-    db: AsyncSession, *, company: Company, letter_id: int
+    db: AsyncSession,
+    *,
+    company: Company,
+    letter_id: int,
+    for_update: bool = False,
 ) -> EngagementLetter:
     """Fetch one engagement letter strictly scoped to ``company``."""
-    row = await db.scalar(
-        select(EngagementLetter).where(
-            EngagementLetter.id == letter_id,
-            EngagementLetter.company_id == company.id,
-        )
+    if letter_id < 1 or letter_id > _MAX_PG_INT32:
+        raise EngagementLetterNotFoundError("fant ingen slik oppdragsavtale for selskapet")
+    stmt = select(EngagementLetter).where(
+        EngagementLetter.id == letter_id,
+        EngagementLetter.company_id == company.id,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise EngagementLetterNotFoundError("fant ingen slik oppdragsavtale for selskapet")
     return row
@@ -200,6 +221,7 @@ async def create_engagement_letter(
     notes: str = "",
 ) -> EngagementLetter:
     """Create a GRFS-compliant engagement letter for ``company``."""
+    _require_no_nul(firm_name, firm_orgnr, accountant_name, client_signer_name, status, notes)
     cleaned_firm = firm_name.strip()
     cleaned_accountant = accountant_name.strip()
     if not cleaned_firm:
@@ -270,7 +292,8 @@ async def update_engagement_letter(
     notes: str | None = None,
 ) -> EngagementLetter:
     """Update an engagement letter strictly within ``company``."""
-    row = await get_engagement_letter(db, company=company, letter_id=letter_id)
+    _require_no_nul(firm_name, firm_orgnr, accountant_name, client_signer_name, status, notes)
+    row = await get_engagement_letter(db, company=company, letter_id=letter_id, for_update=True)
     # Validate every candidate value before mutating the tracked ORM row.
     cleaned_firm: str | None = None
     if firm_name is not None:
@@ -336,7 +359,7 @@ async def update_engagement_letter(
         row.status = cleaned_status
         if cleaned_status == "signert" and row.signed_at is None:
             row.signed_at = utc_now()
-        elif cleaned_status == "utkast":
+        elif cleaned_status in ("utkast", "sendt"):
             row.signed_at = None
     if notes is not None:
         row.notes = notes.strip()
@@ -346,7 +369,7 @@ async def update_engagement_letter(
 
 async def delete_engagement_letter(db: AsyncSession, *, company: Company, letter_id: int) -> None:
     """Delete an engagement letter strictly within ``company``."""
-    row = await get_engagement_letter(db, company=company, letter_id=letter_id)
+    row = await get_engagement_letter(db, company=company, letter_id=letter_id, for_update=True)
     await db.delete(row)
     await db.flush()
 
@@ -401,6 +424,7 @@ async def list_checklists(
     limit: int = 200,
 ) -> list[ClientChecklist]:
     """List quality-control checklists with their items for ``company``."""
+    _require_no_nul(checklist_kind, period_label)
     bounded = max(1, min(limit, 500))
     query = (
         select(ClientChecklist)
@@ -417,10 +441,16 @@ async def list_checklists(
 
 
 async def get_checklist(
-    db: AsyncSession, *, company: Company, checklist_id: int
+    db: AsyncSession,
+    *,
+    company: Company,
+    checklist_id: int,
+    for_update: bool = False,
 ) -> ClientChecklist:
     """Fetch one checklist (with items) strictly scoped to ``company``."""
-    row = await db.scalar(
+    if checklist_id < 1 or checklist_id > _MAX_PG_INT32:
+        raise ChecklistNotFoundError("fant ingen slik sjekkliste for selskapet")
+    stmt = (
         select(ClientChecklist)
         .where(
             ClientChecklist.id == checklist_id,
@@ -428,6 +458,9 @@ async def get_checklist(
         )
         .options(selectinload(ClientChecklist.items))
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise ChecklistNotFoundError("fant ingen slik sjekkliste for selskapet")
     return row
@@ -453,6 +486,7 @@ async def create_checklist(
     items: Sequence[str] = (),
 ) -> ClientChecklist:
     """Create a quality-control checklist, optionally pre-populated from a starter template."""
+    _require_no_nul(period_label, checklist_kind, title, *items)
     cleaned_kind = checklist_kind.strip().lower()
     if cleaned_kind not in CHECKLIST_KINDS:
         raise InvalidByraaDataError(
@@ -518,7 +552,8 @@ async def update_checklist(
     status: str | None = None,
 ) -> ClientChecklist:
     """Update checklist metadata or status strictly within ``company``."""
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
+    _require_no_nul(title, period_label, status)
+    checklist = await get_checklist(db, company=company, checklist_id=checklist_id, for_update=True)
     cleaned_title: str | None = None
     if title is not None:
         cleaned_title = title.strip()
@@ -549,7 +584,7 @@ async def update_checklist(
 
 async def delete_checklist(db: AsyncSession, *, company: Company, checklist_id: int) -> None:
     """Delete a checklist and all of its items strictly within ``company``."""
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
+    checklist = await get_checklist(db, company=company, checklist_id=checklist_id, for_update=True)
     await db.delete(checklist)
     await db.flush()
 
@@ -563,7 +598,8 @@ async def add_checklist_item(
     note: str = "",
 ) -> ClientChecklist:
     """Append a new item to a checklist strictly within ``company``."""
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
+    _require_no_nul(title, note)
+    checklist = await get_checklist(db, company=company, checklist_id=checklist_id, for_update=True)
     cleaned_title = title.strip()
     if not cleaned_title:
         raise InvalidByraaDataError("tittel på sjekklistepunkt mangler")
@@ -594,7 +630,10 @@ async def update_checklist_item(
     note: str | None = None,
 ) -> ClientChecklist:
     """Toggle completion or edit a single checklist item strictly within ``company``."""
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
+    _require_no_nul(title, note)
+    if item_id < 1 or item_id > _MAX_PG_INT32:
+        raise ChecklistItemNotFoundError("fant ikke sjekklistepunktet")
+    checklist = await get_checklist(db, company=company, checklist_id=checklist_id, for_update=True)
     target = next((item for item in checklist.items if item.id == item_id), None)
     if target is None or target.company_id != company.id:
         raise ChecklistItemNotFoundError("fant ikke sjekklistepunktet")
@@ -626,7 +665,9 @@ async def delete_checklist_item(
     item_id: int,
 ) -> ClientChecklist:
     """Delete one item from a checklist strictly within ``company``."""
-    checklist = await get_checklist(db, company=company, checklist_id=checklist_id)
+    if item_id < 1 or item_id > _MAX_PG_INT32:
+        raise ChecklistItemNotFoundError("fant ikke sjekklistepunktet")
+    checklist = await get_checklist(db, company=company, checklist_id=checklist_id, for_update=True)
     target = next((item for item in checklist.items if item.id == item_id), None)
     if target is None or target.company_id != company.id:
         raise ChecklistItemNotFoundError("fant ikke sjekklistepunktet")
@@ -655,6 +696,8 @@ class VoucherCommentView:
 async def _ensure_company_voucher(
     db: AsyncSession, *, company: Company, transaction_pk: int
 ) -> Transaction:
+    if transaction_pk < 1 or transaction_pk > _MAX_PG_INT32:
+        raise VoucherNotFoundError("fant ikke bilaget i dette selskapet")
     tx = await db.scalar(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -728,14 +771,24 @@ async def list_voucher_comments(
     company: Company,
     transaction_pk: int | None = None,
     unresolved_only: bool = False,
+    limit: int = 200,
+    offset: int = 0,
 ) -> list[VoucherCommentView]:
     """List voucher comments strictly within ``company``, newest first."""
+    bounded = max(1, min(limit, 500))
+    safe_offset = max(0, min(offset, _MAX_PG_INT32))
+    if transaction_pk is not None and (transaction_pk < 1 or transaction_pk > _MAX_PG_INT32):
+        return []
     query = select(VoucherComment).where(VoucherComment.company_id == company.id)
     if transaction_pk is not None:
         query = query.where(VoucherComment.transaction_pk == transaction_pk)
     if unresolved_only:
         query = query.where(VoucherComment.resolved.is_(False))
-    query = query.order_by(VoucherComment.created_at.desc(), VoucherComment.id.desc())
+    query = (
+        query.order_by(VoucherComment.created_at.desc(), VoucherComment.id.desc())
+        .offset(safe_offset)
+        .limit(bounded)
+    )
     rows = list(await db.scalars(query))
     return await _enrich_comments(db, company=company, comments=rows)
 
@@ -749,6 +802,7 @@ async def create_voucher_comment(
     body: str,
 ) -> VoucherCommentView:
     """Attach a review comment to a posted voucher belonging to ``company``."""
+    _require_no_nul(body)
     await _ensure_company_voucher(db, company=company, transaction_pk=transaction_pk)
     cleaned = body.strip()
     if not cleaned:
@@ -777,11 +831,17 @@ async def update_voucher_comment(
     resolved: bool | None = None,
 ) -> VoucherCommentView:
     """Edit text or toggle resolved state on a voucher comment strictly within ``company``."""
+    _require_no_nul(body)
+    if comment_id < 1 or comment_id > _MAX_PG_INT32:
+        raise VoucherCommentNotFoundError("fant ingen slik bilagskommentar for selskapet")
     row = await db.scalar(
-        select(VoucherComment).where(
+        select(VoucherComment)
+        .where(
             VoucherComment.id == comment_id,
             VoucherComment.company_id == company.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise VoucherCommentNotFoundError("fant ingen slik bilagskommentar for selskapet")
@@ -805,11 +865,16 @@ async def update_voucher_comment(
 
 async def delete_voucher_comment(db: AsyncSession, *, company: Company, comment_id: int) -> None:
     """Delete a voucher comment strictly within ``company``."""
+    if comment_id < 1 or comment_id > _MAX_PG_INT32:
+        raise VoucherCommentNotFoundError("fant ingen slik bilagskommentar for selskapet")
     row = await db.scalar(
-        select(VoucherComment).where(
+        select(VoucherComment)
+        .where(
             VoucherComment.id == comment_id,
             VoucherComment.company_id == company.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise VoucherCommentNotFoundError("fant ingen slik bilagskommentar for selskapet")

@@ -1,11 +1,4 @@
-import {
-  ApiError,
-  createNavRefund,
-  markNavRefundPaid,
-  reverseNavRefund,
-  type NavRefundKind,
-  type NavRefundListResponse,
-} from '../api';
+import { ApiError, type NavRefundListResponse } from '../api';
 import {
   createEmployeeBenefit,
   createEmployeeDeduction,
@@ -24,7 +17,7 @@ import {
   type PayCodeCategory,
 } from '../api_hr';
 import { el, setStatus, show } from '../dom';
-import { formatDecimalInput, isoDate, kroner, todayIso } from '../format';
+import { formatDecimalInput, isoDate, kroner, osloToday } from '../format';
 import {
   EKOM_MONTHLY_CAP_2026,
   PAY_CODE_CATEGORY_OPTIONS,
@@ -36,14 +29,21 @@ import {
   payCodeCategoryLabel,
 } from '../hr';
 import { t } from '../i18n';
-import { formatAccountNumber, navRefundKindLabel, navRefundStatusMeta } from '../lonn';
+import { formatAccountNumber } from '../lonn';
 import {
   validateBenefitDraft,
   validateDeductionDraft,
   validatePayCodeDraft,
 } from './benefits_validation';
-import { isIsoDateString, validateNavRefundDraft } from './form_validation';
-import { cell, mayWrite, normalizeDecimal, refreshSafely, type LonnPageContext } from './state';
+import { createNavRefundsController } from './nav_refunds';
+import {
+  cell,
+  dataCell,
+  mayWrite,
+  normalizeDecimal,
+  refreshSafely,
+  type LonnPageContext,
+} from './state';
 
 export interface BenefitsAndNavController {
   syncBenefitFields(): void;
@@ -52,9 +52,43 @@ export interface BenefitsAndNavController {
   renderDeductions(list: EmployeeDeduction[]): void;
   renderPayCodes(list: CustomPayCode[]): void;
   renderNavRefunds(data: NavRefundListResponse): void;
+  scrubSensitiveInputs(): void;
 }
 
 export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAndNavController {
+  const navRefunds = createNavRefundsController(ctx);
+  let savingBenefit = false;
+  let savingDeduction = false;
+  let savingPaycode = false;
+
+  function scrubBenefitForm(): void {
+    show(ctx.benefitForm, false);
+    for (const id of ['#ben-desc', '#ben-car-price', '#ben-car-year', '#ben-value', '#ben-end']) {
+      el<HTMLInputElement>(id).value = '';
+    }
+  }
+
+  function scrubDeductionForm(): void {
+    show(ctx.deductionForm, false);
+    for (const id of [
+      '#ded-creditor',
+      '#ded-account',
+      '#ded-kid',
+      '#ded-amount',
+      '#ded-percent',
+      '#ded-total-debt',
+      '#ded-end',
+    ]) {
+      el<HTMLInputElement>(id).value = '';
+    }
+  }
+
+  function scrubSensitiveInputs(): void {
+    scrubBenefitForm();
+    scrubDeductionForm();
+    show(ctx.paycodeForm, false);
+    navRefunds.scrubNavInputs();
+  }
   function syncBenefitFields(): void {
     const kind = el<HTMLSelectElement>('#ben-kind').value as BenefitKind;
     const isCar = kind === 'firmabil';
@@ -130,9 +164,12 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         stTd.append(badge);
 
         const descTd = document.createElement('td');
-        const descText = document.createElement('span');
-        descText.textContent = `${b.description} · ${benefitKindLabel(b.benefit_kind)}`;
-        descTd.append(descText);
+        const descName = document.createElement('span');
+        descName.setAttribute('data-no-translate', '');
+        descName.textContent = b.description;
+        const kindSpan = document.createElement('span');
+        kindSpan.textContent = benefitKindLabel(b.benefit_kind);
+        descTd.append(descName, ' · ', kindSpan);
         if (b.benefit_kind === 'firmabil' && b.car_fuel_type) {
           const fuelBadge = document.createElement('span');
           fuelBadge.className = 'badge ben-fuel-badge';
@@ -141,7 +178,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         }
 
         tr.append(
-          cell(`${b.employee_name} (${b.fnr_masked})`),
+          dataCell(`${b.employee_name} (${b.fnr_masked})`),
           descTd,
           cell(kroner(b.monthly_taxable_value), 'num'),
           cell(period),
@@ -153,14 +190,26 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
           const wrap = document.createElement('span');
           wrap.className = 'table-actions';
 
+          let rowBusy = false;
           const toggleBtn = document.createElement('button');
           toggleBtn.type = 'button';
           toggleBtn.className = 'btn btn-ghost btn-small';
           toggleBtn.textContent = b.active ? 'Deaktiver' : 'Aktiver';
           toggleBtn.addEventListener('click', () => {
+            if (rowBusy || !mayWrite(ctx)) return;
+            rowBusy = true;
             toggleBtn.disabled = true;
             void updateEmployeeBenefit(ctx.company.id, b.id, { active: !b.active })
-              .then(() => ctx.actions.refreshAll())
+              .then(() => {
+                setStatus(
+                  ctx.benefitsStatus,
+                  b.active
+                    ? t('Naturalytelsen er deaktivert.', 'Benefit deactivated.')
+                    : t('Naturalytelsen er aktivert.', 'Benefit activated.'),
+                  'ok',
+                );
+                return refreshSafely(ctx);
+              })
               .catch((err: unknown) => {
                 setStatus(
                   ctx.benefitsStatus,
@@ -170,6 +219,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                 );
               })
               .finally(() => {
+                rowBusy = false;
                 toggleBtn.disabled = false;
               });
           });
@@ -179,9 +229,18 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
           delBtn.className = 'btn btn-ghost btn-small';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (rowBusy || !mayWrite(ctx)) return;
+            rowBusy = true;
             delBtn.disabled = true;
             void deleteEmployeeBenefit(ctx.company.id, b.id)
-              .then(() => ctx.actions.refreshAll())
+              .then(() => {
+                setStatus(
+                  ctx.benefitsStatus,
+                  t('Naturalytelsen er slettet.', 'Benefit deleted.'),
+                  'ok',
+                );
+                return refreshSafely(ctx);
+              })
               .catch((err: unknown) => {
                 setStatus(
                   ctx.benefitsStatus,
@@ -189,6 +248,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                 );
               })
               .finally(() => {
+                rowBusy = false;
                 delBtn.disabled = false;
               });
           });
@@ -232,12 +292,20 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         badge.textContent = d.active ? 'Aktiv' : 'Inaktiv';
         stTd.append(badge);
 
+        const credTd = document.createElement('td');
+        const credName = document.createElement('span');
+        credName.setAttribute('data-no-translate', '');
+        credName.textContent = d.creditor_name;
+        const kindSpan = document.createElement('span');
+        kindSpan.textContent = deductionKindLabel(d.deduction_kind);
+        credTd.append(credName, ' · ', kindSpan);
+
         tr.append(
-          cell(`${d.employee_name} (${d.fnr_masked})`),
-          cell(`${d.creditor_name} · ${deductionKindLabel(d.deduction_kind)}`),
+          dataCell(`${d.employee_name} (${d.fnr_masked})`),
+          credTd,
           cell(rule, 'num'),
           cell(debtText, 'num'),
-          cell(payInfo || '–'),
+          payInfo ? dataCell(payInfo) : cell('–'),
           stTd,
         );
 
@@ -246,14 +314,26 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
           const wrap = document.createElement('span');
           wrap.className = 'table-actions';
 
+          let rowBusy = false;
           const toggleBtn = document.createElement('button');
           toggleBtn.type = 'button';
           toggleBtn.className = 'btn btn-ghost btn-small';
           toggleBtn.textContent = d.active ? 'Deaktiver' : 'Aktiver';
           toggleBtn.addEventListener('click', () => {
+            if (rowBusy || !mayWrite(ctx)) return;
+            rowBusy = true;
             toggleBtn.disabled = true;
             void updateEmployeeDeduction(ctx.company.id, d.id, { active: !d.active })
-              .then(() => ctx.actions.refreshAll())
+              .then(() => {
+                setStatus(
+                  ctx.deductionsStatus,
+                  d.active
+                    ? t('Trekket er deaktivert.', 'Deduction deactivated.')
+                    : t('Trekket er aktivert.', 'Deduction activated.'),
+                  'ok',
+                );
+                return refreshSafely(ctx);
+              })
               .catch((err: unknown) => {
                 setStatus(
                   ctx.deductionsStatus,
@@ -261,6 +341,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                 );
               })
               .finally(() => {
+                rowBusy = false;
                 toggleBtn.disabled = false;
               });
           });
@@ -270,9 +351,18 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
           delBtn.className = 'btn btn-ghost btn-small';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (rowBusy || !mayWrite(ctx)) return;
+            rowBusy = true;
             delBtn.disabled = true;
             void deleteEmployeeDeduction(ctx.company.id, d.id)
-              .then(() => ctx.actions.refreshAll())
+              .then(() => {
+                setStatus(
+                  ctx.deductionsStatus,
+                  t('Trekket er slettet.', 'Deduction deleted.'),
+                  'ok',
+                );
+                return refreshSafely(ctx);
+              })
               .catch((err: unknown) => {
                 setStatus(
                   ctx.deductionsStatus,
@@ -280,6 +370,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                 );
               })
               .finally(() => {
+                rowBusy = false;
                 delBtn.disabled = false;
               });
           });
@@ -308,23 +399,33 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
           pc.taxable ? 'Skattepliktig' : 'Skattefri',
         ].join(' · ');
         tr.append(
-          cell(pc.code),
-          cell(pc.name),
+          dataCell(pc.code),
+          dataCell(pc.name),
           cell(payCodeCategoryLabel(pc.category)),
-          cell(pc.gl_account),
+          dataCell(pc.gl_account),
           cell(flags),
-          cell(pc.amelding_beskrivelse),
+          dataCell(pc.amelding_beskrivelse),
         );
         const actTd = document.createElement('td');
         if (writable) {
+          let deleting = false;
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
           delBtn.className = 'btn btn-ghost btn-small';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (deleting || !mayWrite(ctx)) return;
+            deleting = true;
             delBtn.disabled = true;
             void deletePayCode(ctx.company.id, pc.id)
-              .then(() => ctx.actions.refreshAll())
+              .then(() => {
+                setStatus(
+                  ctx.paycodesStatus,
+                  t('Lønnsarten er slettet.', 'Pay code deleted.'),
+                  'ok',
+                );
+                return refreshSafely(ctx);
+              })
               .catch((err: unknown) => {
                 setStatus(
                   ctx.paycodesStatus,
@@ -332,6 +433,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                 );
               })
               .finally(() => {
+                deleting = false;
                 delBtn.disabled = false;
               });
           });
@@ -345,147 +447,16 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
     show(el('#paycodes-empty'), list.length === 0);
   }
 
-  function renderNavRefunds(data: NavRefundListResponse): void {
-    el('#nav-sum-outstanding').textContent = kroner(data.outstanding_receivable);
-    el('#nav-sum-received').textContent = kroner(data.received_ytd);
-    el('#nav-sum-aga').textContent = kroner(data.total_aga_reduction);
-
-    const writable = mayWrite(ctx);
-    const tbody = el('#nav-body');
-    tbody.replaceChildren(
-      ...data.claims.map((claim) => {
-        const tr = document.createElement('tr');
-        const st = navRefundStatusMeta(claim.status);
-        const statusTd = document.createElement('td');
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.dataset.tone = st.tone;
-        badge.textContent = st.label;
-        statusTd.append(badge);
-
-        const periodDetail =
-          `${navRefundKindLabel(claim.kind)}: ${isoDate(claim.period_from)} til ${isoDate(claim.period_to)}` +
-          (claim.paid_date ? ` (utbetalt ${isoDate(claim.paid_date)})` : '') +
-          (claim.reference ? ` · Ref. ${claim.reference}` : '');
-
-        tr.append(
-          cell(`${claim.employee_name} (${claim.fnr_masked})`),
-          cell(periodDetail),
-          statusTd,
-          cell(kroner(claim.total_refund_amount), 'num'),
-          cell(kroner(claim.aga_refund_amount), 'num'),
-        );
-
-        const actTd = document.createElement('td');
-        if (writable && (claim.status === 'bokfort' || claim.status === 'utbetalt')) {
-          const wrap = document.createElement('span');
-          wrap.className = 'table-actions';
-          if (claim.status === 'bokfort') {
-            const payBtn = document.createElement('button');
-            payBtn.type = 'button';
-            payBtn.className = 'btn btn-primary btn-small';
-            payBtn.textContent = 'Registrer utbetalt';
-            payBtn.addEventListener('click', () => {
-              const dateRaw = window.prompt(
-                t(
-                  'Oppgi utbetalingsdato fra NAV (ÅÅÅÅ-MM-DD):',
-                  'Enter payment date from NAV (YYYY-MM-DD):',
-                ),
-                todayIso(),
-              );
-              if (!dateRaw) return;
-              const paidDate = dateRaw.trim();
-              if (!isIsoDateString(paidDate)) {
-                setStatus(
-                  ctx.navListStatus,
-                  t(
-                    'Oppgi en gyldig utbetalingsdato på formatet ÅÅÅÅ-MM-DD.',
-                    'Enter a valid payment date in YYYY-MM-DD format.',
-                  ),
-                );
-                return;
-              }
-              payBtn.disabled = true;
-              setStatus(ctx.navListStatus, '');
-              void markNavRefundPaid(ctx.company.id, claim.id, {
-                paid_date: paidDate,
-                payment_account_code: '1920',
-              })
-                .then(() => {
-                  setStatus(
-                    ctx.navListStatus,
-                    'Mottatt utbetaling fra NAV er bokført (1920 / 1579).',
-                    'ok',
-                  );
-                  return refreshSafely(ctx);
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    ctx.navListStatus,
-                    err instanceof ApiError
-                      ? err.message
-                      : 'Klarte ikke å bokføre NAV-utbetaling.',
-                  );
-                })
-                .finally(() => {
-                  payBtn.disabled = false;
-                });
-            });
-            wrap.append(payBtn);
-          }
-
-          const revBtn = document.createElement('button');
-          revBtn.type = 'button';
-          revBtn.className = 'btn btn-ghost btn-small';
-          revBtn.textContent = 'Reverser';
-          revBtn.addEventListener('click', () => {
-            const reason = window.prompt(
-              t(
-                'Oppgi skriftlig begrunnelse for reversering av NAV-refusjonen (minst 5 tegn):',
-                'Enter a written reason for reversing the NAV refund (at least 5 characters):',
-              ),
-            );
-            if (reason === null) return;
-            if (reason.trim().length < 5) {
-              setStatus(ctx.navListStatus, 'Begrunnelsen må være minst 5 tegn.');
-              return;
-            }
-            revBtn.disabled = true;
-            setStatus(ctx.navListStatus, '');
-            void reverseNavRefund(ctx.company.id, claim.id, reason.trim())
-              .then(() => {
-                setStatus(ctx.navListStatus, 'NAV-refusjonskravet er reversert.', 'ok');
-                return refreshSafely(ctx);
-              })
-              .catch((err: unknown) => {
-                setStatus(
-                  ctx.navListStatus,
-                  err instanceof ApiError
-                    ? err.message
-                    : 'Klarte ikke å reversere NAV-refusjonen.',
-                );
-              })
-              .finally(() => {
-                revBtn.disabled = false;
-              });
-          });
-          wrap.append(revBtn);
-          actTd.append(wrap);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#nav-wrap'), data.claims.length > 0);
-    show(el('#nav-empty'), data.claims.length === 0);
-  }
-
   el('#toggle-benefit-form').addEventListener('click', () => {
     setStatus(ctx.benefitFormStatus, '');
-    show(ctx.benefitForm, ctx.benefitForm.hidden);
-    syncBenefitFields();
+    if (ctx.benefitForm.hidden) {
+      show(ctx.benefitForm, true);
+      syncBenefitFields();
+    } else {
+      scrubBenefitForm();
+    }
   });
-  el('#ben-cancel-btn').addEventListener('click', () => show(ctx.benefitForm, false));
+  el('#ben-cancel-btn').addEventListener('click', scrubBenefitForm);
   el('#ben-kind').addEventListener('change', () => {
     el<HTMLInputElement>('#ben-value').value = '';
     syncBenefitFields();
@@ -497,9 +468,13 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
 
   el('#toggle-deduction-form').addEventListener('click', () => {
     setStatus(ctx.deductionFormStatus, '');
-    show(ctx.deductionForm, ctx.deductionForm.hidden);
+    if (ctx.deductionForm.hidden) {
+      show(ctx.deductionForm, true);
+    } else {
+      scrubDeductionForm();
+    }
   });
-  el('#ded-cancel-btn').addEventListener('click', () => show(ctx.deductionForm, false));
+  el('#ded-cancel-btn').addEventListener('click', scrubDeductionForm);
 
   el('#toggle-paycode-form').addEventListener('click', () => {
     setStatus(ctx.paycodeFormStatus, '');
@@ -510,6 +485,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
 
   ctx.benefitForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingBenefit || !mayWrite(ctx)) return;
     setStatus(ctx.benefitFormStatus, '');
     const draft = validateBenefitDraft({
       employeeId: el<HTMLSelectElement>('#ben-emp').value,
@@ -527,13 +503,14 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
       return;
     }
     const btn = el<HTMLButtonElement>('#ben-save-btn');
+    savingBenefit = true;
     btn.disabled = true;
     void createEmployeeBenefit(ctx.company.id, draft.payload)
       .then(() => {
         ctx.benefitForm.reset();
-        el<HTMLInputElement>('#ben-start').value = todayIso();
+        el<HTMLInputElement>('#ben-start').value = osloToday();
         syncBenefitFields();
-        show(ctx.benefitForm, false);
+        scrubBenefitForm();
         setStatus(ctx.benefitsStatus, 'Naturalytelsen er registrert.', 'ok');
         return refreshSafely(ctx);
       })
@@ -544,12 +521,14 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         );
       })
       .finally(() => {
+        savingBenefit = false;
         btn.disabled = false;
       });
   });
 
   ctx.deductionForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingDeduction || !mayWrite(ctx)) return;
     setStatus(ctx.deductionFormStatus, '');
     const draft = validateDeductionDraft({
       employeeId: el<HTMLSelectElement>('#ded-emp').value,
@@ -568,12 +547,13 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
       return;
     }
     const btn = el<HTMLButtonElement>('#ded-save-btn');
+    savingDeduction = true;
     btn.disabled = true;
     void createEmployeeDeduction(ctx.company.id, draft.payload)
       .then(() => {
         ctx.deductionForm.reset();
-        el<HTMLInputElement>('#ded-start').value = todayIso();
-        show(ctx.deductionForm, false);
+        el<HTMLInputElement>('#ded-start').value = osloToday();
+        scrubDeductionForm();
         setStatus(ctx.deductionsStatus, 'Det faste trekket er registrert.', 'ok');
         return refreshSafely(ctx);
       })
@@ -584,12 +564,14 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         );
       })
       .finally(() => {
+        savingDeduction = false;
         btn.disabled = false;
       });
   });
 
   ctx.paycodeForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingPaycode || !mayWrite(ctx)) return;
     setStatus(ctx.paycodeFormStatus, '');
     const draft = validatePayCodeDraft({
       code: el<HTMLInputElement>('#pc-code').value,
@@ -606,6 +588,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
       return;
     }
     const btn = el<HTMLButtonElement>('#pc-save-btn');
+    savingPaycode = true;
     btn.disabled = true;
     void createPayCode(ctx.company.id, draft.payload)
       .then(() => {
@@ -623,50 +606,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         );
       })
       .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  ctx.navForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#nav-save-btn');
-    setStatus(ctx.navFormStatus, '');
-    const draft = validateNavRefundDraft({
-      employeeId: el<HTMLSelectElement>('#nav-emp').value,
-      kind: el<HTMLSelectElement>('#nav-kind').value as NavRefundKind,
-      periodFrom: el<HTMLInputElement>('#nav-from').value,
-      periodTo: el<HTMLInputElement>('#nav-to').value,
-      bookedDate: el<HTMLInputElement>('#nav-booked').value,
-      refundAmount: el<HTMLInputElement>('#nav-refund').value,
-      feriepengerRefundAmount: el<HTMLInputElement>('#nav-fp-refund').value,
-      reference: el<HTMLInputElement>('#nav-ref').value,
-      note: el<HTMLInputElement>('#nav-note').value,
-    });
-    if (!draft.ok) {
-      setStatus(ctx.navFormStatus, draft.error);
-      return;
-    }
-    btn.disabled = true;
-    void createNavRefund(ctx.company.id, draft.payload)
-      .then((created) => {
-        el<HTMLInputElement>('#nav-refund').value = '';
-        el<HTMLInputElement>('#nav-fp-refund').value = '0,00';
-        el<HTMLInputElement>('#nav-ref').value = '';
-        el<HTMLInputElement>('#nav-note').value = '';
-        setStatus(
-          ctx.navFormStatus,
-          `Bokførte NAV-refusjonskrav på ${kroner(created.total_refund_amount)} (redusert AGA ${kroner(created.aga_refund_amount)}).`,
-          'ok',
-        );
-        return refreshSafely(ctx);
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          ctx.navFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å bokføre NAV-refusjonskravet.',
-        );
-      })
-      .finally(() => {
+        savingPaycode = false;
         btn.disabled = false;
       });
   });
@@ -677,6 +617,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
     renderBenefits,
     renderDeductions,
     renderPayCodes,
-    renderNavRefunds,
+    renderNavRefunds: navRefunds.renderNavRefunds,
+    scrubSensitiveInputs,
   };
 }

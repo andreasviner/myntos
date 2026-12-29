@@ -134,10 +134,10 @@ const schema = [
     </div>
   </div>
   <div class="plan-company" id="plan-no-books" role="status" hidden>
-    <p class="plan-month">KI-plan administreres av eier eller administrator</p>
+    <p class="plan-month">KI-plan administreres av eier</p>
     <p class="plan-note">
-      Kontoen din har kun tilgang til ansattportalene for dette selskapet, og kan ikke endre
-      KI-plan.
+      Kontoen din har ikke regnskapstilgang for dette selskapet (for eksempel som ansatt-, faktura-
+      eller tilbudsbruker), og kan ikke endre KI-plan.
     </p>
   </div>
   <p class="status" id="plan-status" role="status" hidden></p>
@@ -315,7 +315,7 @@ const schema = [
         />
       </label>
 
-      <label class="plan-confirm-consent">
+      <label class="plan-confirm-terms-check">
         <input type="checkbox" id="plan-confirm-accept" />
         <span>
           Jeg bekrefter fullmakt for <strong id="plan-confirm-company-inline"></strong> og godtar
@@ -342,12 +342,12 @@ const schema = [
       <table class="invoice-table">
         <thead>
           <tr>
-            <th>Fakturanr.</th>
-            <th>Plan og periode</th>
-            <th>Beløp inkl. mva</th>
-            <th>Forfall</th>
-            <th>Levering</th>
-            <th></th>
+            <th scope="col">Fakturanr.</th>
+            <th scope="col">Plan og periode</th>
+            <th scope="col">Beløp inkl. mva</th>
+            <th scope="col">Forfall</th>
+            <th scope="col">Levering</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody id="plan-invoices-body"></tbody>

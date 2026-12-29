@@ -11,21 +11,20 @@ never print fødselsnummer, personal addresses, or IP addresses.
 from __future__ import annotations
 
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
-from myntos.aarsregnskap.compute import ComputedAarsregnskap, StatementLine
+from myntos.aarsregnskap._xmlwriter_notes import _fmt_decimal_2
+from myntos.aarsregnskap.compute import ComputedAarsregnskap, StatementLine, round_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
     MARGIN,
-    PAGE_HEIGHT,
     PAGE_WIDTH,
+    PdfFlowWriter,
     _build_pdf,
-    _Page,
     truncate,
-    wrap,
 )
 from myntos.domain.ledger.models import Company
 
-CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
 RIGHT_X = PAGE_WIDTH - MARGIN
 
 
@@ -43,61 +42,13 @@ def _fmt_date(value: date | None) -> str:
     return value.strftime("%d.%m.%Y")
 
 
-class _DocWriter:
-    """Simple multi-page flow writer over :class:`_Page`."""
-
-    def __init__(self, title: str, subtitle: str) -> None:
-        self._title = title
-        self._subtitle = subtitle
-        self.pages: list[_Page] = []
-        self.y = 0.0
-        self._new_page(first=True)
-
-    @property
-    def page(self) -> _Page:
-        return self.pages[-1]
-
-    def _new_page(self, *, first: bool = False) -> None:
-        p = _Page()
-        self.pages.append(p)
-        top = PAGE_HEIGHT - MARGIN
-        if first:
-            p.text(MARGIN, top, self._title, size=15, bold=True)
-            p.text(MARGIN, top - 18, self._subtitle, size=9.5)
-            p.line(MARGIN, top - 28, RIGHT_X, width=0.8, grey=0.35)
-            self.y = top - 46
-        else:
-            p.text(MARGIN, top, self._title, size=9, bold=True)
-            p.right(RIGHT_X, top, self._subtitle, size=8.5)
-            p.line(MARGIN, top - 8, RIGHT_X, width=0.5, grey=0.7)
-            self.y = top - 26
-
-    def ensure(self, height: float) -> None:
-        if self.y - height < MARGIN + 24:
-            self._new_page()
-
-    def heading(self, text: str, *, space_before: float = 10) -> None:
-        self.y -= space_before
-        self.ensure(24)
-        self.page.text(MARGIN, self.y, text, size=11, bold=True)
-        self.page.line(MARGIN, self.y - 4, RIGHT_X, width=0.5, grey=0.65)
-        self.y -= 18
+class _DocWriter(PdfFlowWriter):
+    """Multi-page flow writer for årsregnskap and protocol PDFs."""
 
     def subheading(self, text: str) -> None:
         self.ensure(18)
         self.page.text(MARGIN, self.y, text, size=9.5, bold=True)
         self.y -= 14
-
-    def paragraph(self, text: str, *, size: float = 9, leading: float = 13) -> None:
-        for para in text.split("\n"):
-            stripped = para.strip()
-            if not stripped:
-                self.y -= leading * 0.5
-                continue
-            for line in wrap(stripped, size, CONTENT_WIDTH):
-                self.ensure(leading)
-                self.page.text(MARGIN, self.y, line, size=size)
-                self.y -= leading
 
     def gap(self, pts: float = 8) -> None:
         self.y -= pts
@@ -202,7 +153,7 @@ def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) ->
     doc.gap(8)
 
     doc.subheading("Note 2 - Lønnskostnader, antall årsverk og pensjon")
-    aarsverk_str = str(notes.antall_aarsverk.normalize()).replace(".", ",")
+    aarsverk_str = _fmt_decimal_2(notes.antall_aarsverk).replace(".", ",")
     doc.paragraph(
         f"Selskapet har sysselsatt {aarsverk_str} årsverk i regnskapsåret {computed.year}.\n"
         f"Lønn: kr {_fmt_kr(notes.lonn_aarets)} | "
@@ -215,15 +166,40 @@ def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) ->
         doc.paragraph(notes.lonnskostnad_fritekst)
     doc.gap(8)
 
-    if notes.aksjekapital_tekst:
+    if notes.aksjekapital_tekst or notes.egne_aksjer_antall > 0:
         doc.subheading("Note 3 - Aksjekapital og aksjonærer")
-        doc.paragraph(notes.aksjekapital_tekst)
+        if notes.aksjekapital_tekst:
+            doc.paragraph(notes.aksjekapital_tekst)
+        if notes.egne_aksjer_antall > 0:
+            doc.paragraph(f"Beholdning av egne aksjer: {_fmt_kr(notes.egne_aksjer_antall)} aksjer.")
         doc.gap(8)
 
     fa = notes.anleggsmidler
-    if fa.tangible_closing_cost or fa.intangible_closing_cost or notes.anleggsmidler_fritekst:
+    has_tangible_note = any(
+        (
+            fa.tangible_opening_cost,
+            fa.tangible_additions,
+            fa.tangible_disposals,
+            fa.tangible_closing_cost,
+            fa.tangible_year_depreciation,
+            fa.tangible_accumulated_depreciation,
+            fa.tangible_carrying_value,
+        )
+    )
+    has_intangible_note = any(
+        (
+            fa.intangible_opening_cost,
+            fa.intangible_additions,
+            fa.intangible_disposals,
+            fa.intangible_closing_cost,
+            fa.intangible_year_depreciation,
+            fa.intangible_accumulated_depreciation,
+            fa.intangible_carrying_value,
+        )
+    )
+    if has_tangible_note or has_intangible_note or notes.anleggsmidler_fritekst:
         doc.subheading("Note 4 - Varige driftsmidler og immaterielle eiendeler")
-        if fa.tangible_closing_cost or fa.tangible_carrying_value:
+        if has_tangible_note:
             doc.paragraph(
                 f"Varige driftsmidler: Anskaffelseskost 01.01: "
                 f"kr {_fmt_kr(fa.tangible_opening_cost)}, "
@@ -231,14 +207,20 @@ def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) ->
                 f"avgang: kr {_fmt_kr(fa.tangible_disposals)}, "
                 f"anskaffelseskost 31.12: kr {_fmt_kr(fa.tangible_closing_cost)}, "
                 f"årets avskrivninger: kr {_fmt_kr(fa.tangible_year_depreciation)}, "
+                "samlede av- og nedskrivninger: "
+                f"kr {_fmt_kr(fa.tangible_accumulated_depreciation)}, "
                 f"balanseført verdi 31.12: kr {_fmt_kr(fa.tangible_carrying_value)}."
             )
-        if fa.intangible_closing_cost or fa.intangible_carrying_value:
+        if has_intangible_note:
             doc.paragraph(
                 f"Immaterielle eiendeler: Anskaffelseskost 01.01: "
                 f"kr {_fmt_kr(fa.intangible_opening_cost)}, "
                 f"tilgang: kr {_fmt_kr(fa.intangible_additions)}, "
                 f"avgang: kr {_fmt_kr(fa.intangible_disposals)}, "
+                f"anskaffelseskost 31.12: kr {_fmt_kr(fa.intangible_closing_cost)}, "
+                f"årets avskrivninger: kr {_fmt_kr(fa.intangible_year_depreciation)}, "
+                "samlede av- og nedskrivninger: "
+                f"kr {_fmt_kr(fa.intangible_accumulated_depreciation)}, "
                 f"balanseført verdi 31.12: kr {_fmt_kr(fa.intangible_carrying_value)}."
             )
         if notes.anleggsmidler_fritekst:
@@ -259,25 +241,37 @@ def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) ->
     )
     doc.gap(8)
 
+    has_note7_loan_details = any(
+        (
+            notes.laan_til_styret,
+            notes.laan_til_daglig_leder,
+            notes.sikkerhet_styret,
+            notes.sikkerhet_daglig_leder,
+            notes.laan_rentesats_styret is not None,
+            notes.laan_rentesats_daglig_leder is not None,
+            notes.laan_vilkaar_styret,
+            notes.laan_vilkaar_daglig_leder,
+            notes.laan_fritekst,
+        )
+    )
     if (
-        notes.bundne_bankinnskudd
+        notes.bundne_bankinnskudd > 0
         or notes.gjeld_over_fem_aar
         or notes.pantstillelser_gjeld
+        or notes.pantsatte_eiendeler_verdi
         or notes.garantiforpliktelser
         or notes.gjeld_fritekst
-        or notes.laan_til_styret
-        or notes.laan_til_daglig_leder
-        or notes.laan_fritekst
+        or has_note7_loan_details
     ):
         doc.subheading("Note 7 - Bundne midler, gjeld, pantstillelser og nærstående")
-        if notes.bundne_bankinnskudd:
+        if notes.bundne_bankinnskudd > 0:
             doc.paragraph(f"Bundne skattetrekksmidler: kr {_fmt_kr(notes.bundne_bankinnskudd)}.")
         if notes.gjeld_over_fem_aar:
             doc.paragraph(
                 "Gjeld som forfaller mer enn fem år etter balansedagen: "
                 f"kr {_fmt_kr(notes.gjeld_over_fem_aar)}."
             )
-        if notes.pantstillelser_gjeld:
+        if notes.pantstillelser_gjeld or notes.pantsatte_eiendeler_verdi:
             doc.paragraph(
                 f"Gjeld sikret ved pant: kr {_fmt_kr(notes.pantstillelser_gjeld)} "
                 "(balanseført verdi av pantsatte eiendeler: "
@@ -294,6 +288,40 @@ def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) ->
                 f"Lån til styremedlemmer: kr {_fmt_kr(notes.laan_til_styret)}. "
                 "Lån til daglig leder / øvrige ledende personer: "
                 f"kr {_fmt_kr(notes.laan_til_daglig_leder)}."
+            )
+        if notes.sikkerhet_styret or notes.sikkerhet_daglig_leder:
+            doc.paragraph(
+                f"Sikkerhetsstillelse for styremedlemmer: kr {_fmt_kr(notes.sikkerhet_styret)}. "
+                "Sikkerhetsstillelse for daglig leder / øvrige ledende personer: "
+                f"kr {_fmt_kr(notes.sikkerhet_daglig_leder)}."
+            )
+        if notes.laan_rentesats_styret is not None or notes.laan_vilkaar_styret:
+            parts: list[str] = []
+            if notes.laan_rentesats_styret is not None:
+                rounded_rate = notes.laan_rentesats_styret.quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                if rounded_rate == Decimal("0"):
+                    rounded_rate = Decimal("0.00")
+                rate_str = f"{rounded_rate}".replace(".", ",")
+                parts.append(f"rentesats {rate_str} %")
+            if notes.laan_vilkaar_styret:
+                parts.append(f"hovedvilkår: {notes.laan_vilkaar_styret}")
+            doc.paragraph(f"Vilkår for lån til styremedlemmer: {', '.join(parts)}.")
+        if notes.laan_rentesats_daglig_leder is not None or notes.laan_vilkaar_daglig_leder:
+            parts = []
+            if notes.laan_rentesats_daglig_leder is not None:
+                rounded_rate = notes.laan_rentesats_daglig_leder.quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                if rounded_rate == Decimal("0"):
+                    rounded_rate = Decimal("0.00")
+                rate_str = f"{rounded_rate}".replace(".", ",")
+                parts.append(f"rentesats {rate_str} %")
+            if notes.laan_vilkaar_daglig_leder:
+                parts.append(f"hovedvilkår: {notes.laan_vilkaar_daglig_leder}")
+            doc.paragraph(
+                f"Vilkår for lån til daglig leder / øvrige ledende personer: {', '.join(parts)}."
             )
         if notes.laan_fritekst:
             doc.paragraph(notes.laan_fritekst)
@@ -397,14 +425,32 @@ def render_styreprotokoll_pdf(company: Company, computed: ComputedAarsregnskap) 
         )
 
     doc.heading("4. Forslag til disponering av årsresultat")
-    div = int(draft.dividend_proposed)
+    div = (
+        round_kr(draft.dividend_proposed)
+        if draft.dividend_proposed > Decimal("0")
+        else computed.current_values.get("disp_utbytte", 0)
+    )
     if computed.aarsresultat >= 0:
         to_eq = computed.aarsresultat - div
+        if to_eq >= 0:
+            eq_line = (
+                f"- Overført til annen egenkapital / dekning av udekket tap: kr {_fmt_kr(to_eq)}"
+            )
+        else:
+            eq_line = f"- Overført fra annen egenkapital: kr {_fmt_kr(abs(to_eq))}"
         doc.paragraph(
             f"Styret foreslår overfor generalforsamlingen at årsresultatet på kr "
             f"{_fmt_kr(computed.aarsresultat)} disponeres slik:\n"
             f"- Avsatt til ordinært utbytte: kr {_fmt_kr(div)}\n"
-            f"- Overført til annen egenkapital / dekning av udekket tap: kr {_fmt_kr(to_eq)}"
+            f"{eq_line}"
+        )
+    elif div > 0:
+        from_eq = abs(computed.aarsresultat) + div
+        doc.paragraph(
+            f"Styret foreslår overfor generalforsamlingen at årsunderskuddet på kr "
+            f"{_fmt_kr(abs(computed.aarsresultat))} og ordinært utbytte dekkes slik:\n"
+            f"- Avsatt til ordinært utbytte (fra annen egenkapital): kr {_fmt_kr(div)}\n"
+            f"- Overført fra annen egenkapital / udekket tap: kr {_fmt_kr(from_eq)}"
         )
     else:
         doc.paragraph(
@@ -460,9 +506,12 @@ def render_generalforsamling_pdf(company: Company, computed: ComputedAarsregnska
         "aksjonærer (aksjeloven § 5-13):"
     )
     if computed.notes.aksjonaerer:
+        multi_class = len({sh.share_class for sh in computed.notes.aksjonaerer}) > 1
         for sh in computed.notes.aksjonaerer:
-            pct = f"{sh.ownership_percent:.2f}".replace(".", ",")
-            doc.paragraph(f"- {sh.name}: {sh.shares} aksjer ({pct} %)")
+            q_pct = sh.ownership_percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            pct = f"{q_pct}".replace(".", ",")
+            label = f"{sh.name} ({sh.share_class})" if multi_class else sh.name
+            doc.paragraph(f"- {label}: {sh.shares} aksjer ({pct} %)")
     else:
         doc.paragraph("- Samtlige aksjer i selskapet var representert.")
 
@@ -485,14 +534,29 @@ def render_generalforsamling_pdf(company: Company, computed: ComputedAarsregnska
         f"- Sum egenkapital: kr {_fmt_kr(computed.sum_egenkapital)}"
     )
     doc.gap(4)
-    div = int(draft.dividend_proposed)
+    div = (
+        round_kr(draft.dividend_proposed)
+        if draft.dividend_proposed > Decimal("0")
+        else computed.current_values.get("disp_utbytte", 0)
+    )
     if computed.aarsresultat >= 0:
         to_eq = computed.aarsresultat - div
+        if to_eq >= 0:
+            eq_part = f"overført annen egenkapital / dekning av udekket tap kr {_fmt_kr(to_eq)}"
+        else:
+            eq_part = f"overført fra annen egenkapital kr {_fmt_kr(abs(to_eq))}"
         doc.paragraph(
             f"Vedtak: Generalforsamlingen fastsetter årsregnskapet for {computed.year} slik det "
             "er fremlagt av styret. Årsresultatet disponeres i samsvar med styrets forslag "
-            f"(utbytte kr {_fmt_kr(div)}, overført annen egenkapital / dekning av udekket tap "
-            f"kr {_fmt_kr(to_eq)})."
+            f"(utbytte kr {_fmt_kr(div)}, {eq_part})."
+        )
+    elif div > 0:
+        from_eq = abs(computed.aarsresultat) + div
+        doc.paragraph(
+            f"Vedtak: Generalforsamlingen fastsetter årsregnskapet for {computed.year} slik det "
+            "er fremlagt av styret. Årsunderskuddet og ordinært utbytte på kr "
+            f"{_fmt_kr(div)} dekkes av annen egenkapital (samlet overføring fra annen "
+            f"egenkapital / udekket tap kr {_fmt_kr(from_eq)}) i samsvar med styrets forslag."
         )
     else:
         doc.paragraph(

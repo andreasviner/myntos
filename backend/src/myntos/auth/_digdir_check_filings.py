@@ -15,6 +15,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 from myntos import __version__
 from myntos.auth.idporten.client import GovernmentLogin
@@ -175,9 +176,13 @@ async def check_skattemelding_validation(
     """
     client = skattemelding_client_builder(settings)
     final = last_day is not None
-    if final and "sits.no" not in (settings.skatteetaten_idporten_api_base_url or ""):
-        report.fail("forhåndsfastsetting", "refused: not Skatteetaten's test environment")
-        return
+    if final:
+        skd_host = (
+            urlparse(settings.skatteetaten_idporten_api_base_url or "").hostname or ""
+        ).lower()
+        if not (skd_host == "sits.no" or skd_host.endswith(".sits.no")):
+            report.fail("forhåndsfastsetting", "refused: not Skatteetaten's test environment")
+            return
     try:
         if final:
             fetched = await forhaandsfastsetting.fetch_for_check(
@@ -325,7 +330,8 @@ async def submit_skattemelding(
     else, so it is checked twice.
     """
     app_url = settings.altinn_skattemelding_app_url or ""
-    if ".tt02." not in app_url:
+    app_host = (urlparse(app_url).hostname or "").lower()
+    if not app_host.endswith(".tt02.altinn.no"):
         report.fail("skattemelding submission", f"refused: {app_url!r} is not TT02's Altinn app")
         return
     client = skattemelding_client_builder(settings)

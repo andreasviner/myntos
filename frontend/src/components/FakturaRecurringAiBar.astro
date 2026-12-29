@@ -145,4 +145,10 @@ import KiInput from './KiInput.astro';
     margin-top: 0.65rem;
     margin-bottom: 0;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .ki-fill-summary,
+    .ki-fill-chevron {
+      transition: none;
+    }
+  }
 </style>

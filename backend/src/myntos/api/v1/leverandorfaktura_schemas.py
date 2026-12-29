@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from myntos.api.v1.cashflow.schemas import RemovedAttachmentResponse
 from myntos.domain.faktura.vat import clean_decimal
@@ -19,7 +19,29 @@ from myntos.domain.leverandor.service import (
 )
 
 
-class SupplierInvoiceLineRequest(BaseModel):
+def _reject_nul_values(value: Any) -> None:
+    """Reject PostgreSQL-illegal NUL bytes in any incoming string value or dict key."""
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_nul_values(k)
+            _reject_nul_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_nul_values(item)
+
+
+class _NoNulRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_nul_bytes(cls, data: Any) -> Any:
+        _reject_nul_values(data)
+        return data
+
+
+class SupplierInvoiceLineRequest(_NoNulRequest):
     """One cost line of a supplier invoice or supplier credit note."""
 
     type_code: str = Field(min_length=1, max_length=64)
@@ -31,7 +53,7 @@ class SupplierInvoiceLineRequest(BaseModel):
     project_id: int | None = None
 
 
-class CreateSupplierInvoiceRequest(BaseModel):
+class CreateSupplierInvoiceRequest(_NoNulRequest):
     """Register an unpaid supplier invoice or supplier credit note onto 2400.
 
     Supply either ``lines`` (one or more cost lines) or the single-line
@@ -193,7 +215,7 @@ class SupplierInvoiceListResponse(BaseModel):
 # --- Supplier prepayments (forskuddsbetaling til leverandør) ---------------------
 
 
-class CreateSupplierPrepaymentRequest(BaseModel):
+class CreateSupplierPrepaymentRequest(_NoNulRequest):
     """Record a supplier advance payment on account 1480 (default) or 1570."""
 
     party_id: int
@@ -213,7 +235,7 @@ class ApplySupplierPrepaymentRequest(BaseModel):
     applied_date: date
 
 
-class ReversePrepaymentRequest(BaseModel):
+class ReversePrepaymentRequest(_NoNulRequest):
     """Written reason required to reverse a supplier prepayment or application."""
 
     reason: str = Field(min_length=5, max_length=4000)
@@ -276,7 +298,7 @@ class ApplySupplierCreditNoteRequest(BaseModel):
     applied_date: date | None = None
 
 
-class ReverseCreditNoteOffsetRequest(BaseModel):
+class ReverseCreditNoteOffsetRequest(_NoNulRequest):
     """Written reason required to reverse a supplier credit-note offset application."""
 
     reason: str = Field(min_length=5, max_length=4000)
@@ -379,15 +401,15 @@ class FxRevaluationPreviewResponse(BaseModel):
     warnings: list[str]
 
 
-class PostFxRevaluationRequest(BaseModel):
+class PostFxRevaluationRequest(_NoNulRequest):
     """Post a single balanced VAT-free year-end FX revaluation voucher on ``as_of_date``."""
 
     as_of_date: date
-    rates: dict[str, Decimal] | None = None
+    rates: dict[str, Decimal] | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=255)
 
 
-class ReverseFxRevaluationRequest(BaseModel):
+class ReverseFxRevaluationRequest(_NoNulRequest):
     """Optional parameters for reversing an FX revaluation voucher."""
 
     mode: Literal["nytt_aar", "rett"] | None = None

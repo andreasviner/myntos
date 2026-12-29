@@ -200,6 +200,12 @@
   padding-bottom: 0.7rem;
 }
 
+.api-page #api-explorer .code-tabs-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .api-page #api-explorer .code-tabs .btn {
   margin-left: auto;
 }

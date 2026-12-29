@@ -210,7 +210,9 @@ async def mark_year_filed_elsewhere(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     if payload.book_settlement:
         require_key_post_scope(caller, request)
-    company = context.company
+    # Serialize concurrent bulk-year markings and settings/year-close changes
+    # so repeated calls stay strictly idempotent (skipping already-closed terms).
+    company = await naering_module.lock_company(db, context.company)
     require_company_orgnr(company, feature="MVA-melding")
     setup = await naering_module.load(db, company)
     chosen = setup.get(payload.naering)
@@ -368,7 +370,7 @@ async def withdraw_filed_elsewhere(
     reverse_settlement = payload.reverse_settlement if payload is not None else False
     if reverse_settlement:
         require_key_post_scope(caller, request)
-    filing = await service.get_filing(db, context.company, filing_id, lock=True)
+    filing = await service.get_filing(db, context.company, filing_id)
     outcome = await elsewhere.withdraw(
         db,
         filing,
@@ -379,4 +381,5 @@ async def withdraw_filed_elsewhere(
         key_id=caller.key.key.id if caller.key is not None else None,
         reverse_settlement=reverse_settlement,
     )
+    filing = await service.get_filing(db, context.company, filing_id)
     return _filing_response(filing, withdraw_result=outcome)

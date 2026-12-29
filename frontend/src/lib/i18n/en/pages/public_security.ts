@@ -13,12 +13,9 @@ const EXACT: Record<string, string> = {
   ...statusSecurity.exact,
   ...kvantesikkerhet.exact,
   // --- /sikkerhet/ and /status/ dynamic strings ---
-  'Kunne ikke nå api.myntos.no akkurat nå for å lese live-flagg.':
-    'Could not reach api.myntos.no right now to read live flags.',
   'Ikke aktivert': 'Not enabled',
   'Automatiske målinger lagres hvert 5. minutt': 'Automatic checks are recorded every 5 minutes',
   'Myntos API svarer ikke akkurat nå': 'The Myntos API is not responding right now',
-  'Oppdater nå': 'Refresh now',
   'Kjerne-API for bokføring, faktura, lønn og regnskap (Norge)':
     'Core API for bookkeeping, invoicing, payroll, and accounting (Norway)',
   'PostgreSQL i Frankfurt (EØS) med løpende sikkerhetskopi':
@@ -49,7 +46,7 @@ const PATTERNS: readonly PatternRule[] = [
   ...(statusSecurity.patterns ?? []),
   // --- /status/ dynamic patterns ---
   {
-    pattern: /^Løst (.+)$/,
+    pattern: /^Løst (\d.*)$/,
     replace: 'Resolved $1',
   },
   {
@@ -68,20 +65,6 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Siste eksterne måling: (.+) \(uavhengig Cloudflare-overvåking\)$/,
     replace: 'Last edge check: $1 (independent Cloudflare monitor)',
   },
-  {
-    pattern: /^Motpostert av bilag (.+)\. Går i null\.$/,
-    replace: 'Reversed by voucher $1. Nets to zero.',
-  },
-  {
-    pattern: /^Rettet\. (\d+) eldre bilag\.$/,
-    replace: (_m, n) => `Corrected. ${n} older ${n === '1' ? 'voucher' : 'vouchers'}.`,
-  },
-  {
-    pattern: /^(.+?) Det skjer på serveren; du kan gjøre noe annet imens\.$/,
-    replace: (_m, step) =>
-      `${step === 'Arbeidet pågår.' ? 'Work in progress.' : step} This runs on the server; you can do something else meanwhile.`,
-  },
-
 ];
 
 const bundle: TranslationBundle = {

@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from myntos.integrations._http_safety import strip_content_encoding_headers
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
 
 from .auth import (
     _auth_config,
@@ -71,14 +71,16 @@ def _error_details(body: object) -> tuple[str | None, list[str]]:
                     problems.append(item.strip())
     report = body.get("validationReport")
     if isinstance(report, dict):
-        for item in report.get("validationErrors") or []:
-            if isinstance(item, dict):
-                msg = item.get("message")
-                rule = item.get("ruleId") or item.get("code")
-                if isinstance(msg, str) and msg.strip():
-                    text = f"[{rule}] {msg.strip()}" if rule else msg.strip()
-                    if text not in problems:
-                        problems.append(text)
+        val_errors = report.get("validationErrors")
+        if isinstance(val_errors, list):
+            for item in val_errors:
+                if isinstance(item, dict):
+                    msg = item.get("message")
+                    rule = item.get("ruleId") or item.get("code")
+                    if isinstance(msg, str) and msg.strip():
+                        text = f"[{rule}] {msg.strip()}" if rule else msg.strip()
+                        if text not in problems:
+                            problems.append(text)
         # PeppolValidationReportROV2 splits XML, XSD and Schematron findings by stage.
         for stage_key, msgs_key in (
             ("xmlValidationReport", "xmlValidationMessages"),
@@ -86,23 +88,43 @@ def _error_details(body: object) -> tuple[str | None, list[str]]:
         ):
             stage = report.get(stage_key)
             if isinstance(stage, dict):
-                for item in stage.get(msgs_key) or []:
-                    if isinstance(item, dict) and item.get("errorLevel") not in ("WARNING", "INFO"):
+                stage_msgs = stage.get(msgs_key)
+                if isinstance(stage_msgs, list):
+                    for item in stage_msgs:
+                        if isinstance(item, dict) and item.get("errorLevel") not in (
+                            "WARNING",
+                            "INFO",
+                        ):
+                            desc = item.get("description") or item.get("message")
+                            if (
+                                isinstance(desc, str)
+                                and desc.strip()
+                                and desc.strip() not in problems
+                            ):
+                                problems.append(desc.strip())
+        schematron_stages = report.get("schematronValidationReport")
+        if isinstance(schematron_stages, list):
+            for stage in schematron_stages:
+                if not isinstance(stage, dict):
+                    continue
+                schematron_msgs = stage.get("schematronValidationMessages")
+                if not isinstance(schematron_msgs, list):
+                    continue
+                for item in schematron_msgs:
+                    if isinstance(item, dict) and item.get("errorLevel") not in (
+                        "WARNING",
+                        "INFO",
+                    ):
                         desc = item.get("description") or item.get("message")
-                        if isinstance(desc, str) and desc.strip() and desc.strip() not in problems:
-                            problems.append(desc.strip())
-        for stage in report.get("schematronValidationReport") or []:
-            if not isinstance(stage, dict):
-                continue
-            for item in stage.get("schematronValidationMessages") or []:
-                if isinstance(item, dict) and item.get("errorLevel") not in ("WARNING", "INFO"):
-                    desc = item.get("description") or item.get("message")
-                    rule = item.get("errorId") or item.get("ruleId") or item.get("code")
-                    if isinstance(desc, str) and desc.strip():
-                        text = f"[{rule}] {desc.strip()}" if rule else desc.strip()
-                        if text not in problems:
-                            problems.append(text)
-    return code_str, problems[:20]
+                        rule = item.get("errorId") or item.get("ruleId") or item.get("code")
+                        if isinstance(desc, str) and desc.strip():
+                            text = f"[{rule}] {desc.strip()}" if rule else desc.strip()
+                            if text not in problems:
+                                problems.append(text)
+    return (
+        code_str.replace("\x00", "") if code_str is not None else None,
+        [p.replace("\x00", "") for p in problems[:20] if p.replace("\x00", "").strip()],
+    )
 
 
 def _is_participant_conflict(code: str | None, problems: list[str]) -> bool:
@@ -155,6 +177,7 @@ def _safe_response_hint(response: httpx.Response, body: object, problems: list[s
     return f"content_type={content_type} bytes={len(response.content)}"
 
 
+_MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024
 _MAX_ERROR_BODY_BYTES = 1024 * 1024
 
 
@@ -198,52 +221,38 @@ async def _raw_request(
         else:
             request_auth = httpx.BasicAuth(auth_cfg.user, auth_cfg.password)
 
+        effective_max_bytes = max_bytes if max_bytes is not None else _MAX_JSON_RESPONSE_BYTES
         try:
             async with _pkg_client(timeout) as client:
-                if max_bytes is not None:
-                    async with client.stream(
-                        method,
-                        url,
-                        json=json,
-                        params=query,
-                        files=files,
-                        headers=headers,
-                        auth=request_auth,
-                    ) as stream_resp:
-                        limit = (
-                            max_bytes
-                            if 200 <= stream_resp.status_code < 300
-                            else _MAX_ERROR_BODY_BYTES
-                        )
-                        buf = bytearray()
-                        async for chunk in stream_resp.aiter_bytes():
-                            buf.extend(chunk)
-                            if len(buf) > limit:
-                                logger.error(
-                                    "Ademico %s %s returned oversized response body (>%d bytes)",
-                                    method,
-                                    path,
-                                    limit,
-                                )
-                                raise AdemicoUnavailableError(
-                                    "EHF-filen fra tilgangspunktet er for stor", logged=True
-                                )
-                        response = httpx.Response(
-                            stream_resp.status_code,
-                            headers=strip_content_encoding_headers(stream_resp.headers.raw),
-                            content=bytes(buf),
-                            request=stream_resp.request,
-                        )
-                else:
-                    response = await client.request(
-                        method,
-                        url,
-                        json=json,
-                        params=query,
-                        files=files,
-                        headers=headers,
-                        auth=request_auth,
-                    )
+                response = await send_bounded_request(
+                    client,
+                    method,
+                    url,
+                    max_bytes=effective_max_bytes,
+                    max_error_bytes=_MAX_ERROR_BODY_BYTES,
+                    json=json,
+                    params=query,
+                    files=files,
+                    headers=headers,
+                    auth=request_auth,
+                )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Ademico %s %s returned oversized response body (>%d bytes)",
+                method,
+                path,
+                error.max_bytes,
+            )
+            if is_ubl_submission and 200 <= error.status_code < 300:
+                raise SendUncertainError(
+                    "tilgangspunktet ga et uventet svarformat etter opplasting", logged=True
+                ) from error
+            raise AdemicoUnavailableError(
+                "EHF-filen fra tilgangspunktet er for stor"
+                if max_bytes is not None
+                else "uventet svar fra tilgangspunktet",
+                logged=True,
+            ) from error
         except (httpx.ConnectTimeout, httpx.ConnectError) as error:
             attempt += 1
             if attempt < max_attempts:
@@ -388,7 +397,7 @@ async def _raw_request(
             if retry_delay > 0:
                 await asyncio.sleep(retry_delay)
             continue
-        if transient_error is not None and not response.is_error:
+        if transient_error is not None and 200 <= response.status_code < 300:
             logger.info(
                 "Ademico GET %s recovered on retry after transient %s",
                 path,
@@ -402,7 +411,7 @@ async def _raw_request(
         # Ours to fix, not the user's: wrong or revoked deployment credentials.
         try:
             unauth_body: object = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             unauth_body = None
         unauth_code, unauth_problems = _error_details(unauth_body)
         logger.error(
@@ -418,10 +427,10 @@ async def _raw_request(
     if response.status_code == httpx.codes.NOT_FOUND and allow_not_found:
         raise AdemicoNotFoundError("tilgangspunktet kjenner ikke denne")
 
-    if response.is_error:
+    if not (200 <= response.status_code < 300):
         try:
             body: object = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         code, problems = _error_details(body)
         hint = _safe_response_hint(response, body, problems)
@@ -505,11 +514,16 @@ async def _json_request(
         allow_not_found=allow_not_found,
     )
     is_ubl_submission = method == "POST" and path.endswith("/ubl-submissions")
+    if not (200 <= response.status_code < 300):
+        logger.error(
+            "Ademico returned non-2xx HTTP %d for %s %s", response.status_code, method, path
+        )
+        raise AdemicoUnavailableError("uventet svar fra tilgangspunktet", logged=True)
     if not response.content:
         return {}
     try:
         body: object = response.json()
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         logger.error("Ademico returned unreadable JSON for %s %s", method, path, exc_info=error)
         if is_ubl_submission:
             raise SendUncertainError(

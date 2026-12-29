@@ -137,3 +137,26 @@ describe('ensureCompanyLogos', () => {
     expect(mod.readCachedCompanyLogo(2, 'ver2')).toBe(SAMPLE_JPEG_V2);
   });
 });
+
+describe('blobToLogoDataUrl', () => {
+  it('rejects empty, oversized, and non-raster blobs and strips MIME parameters in fallback mode', async () => {
+    const mod = await import('./companylogo');
+    expect(await mod.blobToLogoDataUrl(new Blob([], { type: 'image/png' }))).toBeNull();
+    expect(
+      await mod.blobToLogoDataUrl(
+        new Blob([new Uint8Array(mod.MAX_LOGO_UPLOAD_BYTES + 1)], { type: 'image/png' }),
+      ),
+    ).toBeNull();
+    expect(
+      await mod.blobToLogoDataUrl(new Blob(['<svg></svg>'], { type: 'image/svg+xml' })),
+    ).toBeNull();
+    expect(
+      await mod.blobToLogoDataUrl(new Blob(['<html></html>'], { type: 'text/html' })),
+    ).toBeNull();
+
+    const valid = await mod.blobToLogoDataUrl(
+      new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png; charset=binary' }),
+    );
+    expect(valid).toBe('data:image/png;base64,iVBORw==');
+  });
+});

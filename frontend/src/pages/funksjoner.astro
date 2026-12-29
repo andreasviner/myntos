@@ -313,7 +313,7 @@ const schema = [
             <h2>{category.label}</h2>
             <p>{category.summary}</p>
           </header>
-          <div class:list={['feature-grid', category.items.length === 3 && 'feature-grid-three']}>
+          <div class="feature-grid">
             {category.items.map((section) => (
               <article class="card feature-card" id={section.id}>
                 <p class="kicker">{section.kicker}</p>
@@ -485,10 +485,6 @@ const schema = [
     gap: 1.1rem;
   }
 
-  .feature-grid-three {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .feature-grid > .card {
     margin-top: 0;
   }
@@ -614,15 +610,8 @@ const schema = [
     font-size: 0.94rem;
   }
 
-  @media (width < 64rem) {
-    .feature-grid-three {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
   @media (width < 46rem) {
-    .feature-grid,
-    .feature-grid-three {
+    .feature-grid {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -647,7 +636,11 @@ const schema = [
       const container = active?.parentElement;
       if (active && container && container.scrollWidth > container.clientWidth) {
         const targetLeft = active.offsetLeft - (container.clientWidth - active.clientWidth) / 2;
-        container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        container.scrollTo({
+          left: Math.max(0, targetLeft),
+          behavior: reducedMotion ? 'auto' : 'smooth',
+        });
       }
     };
 

@@ -115,7 +115,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // Lenken blir stående i adresselinjen til den er brukt eller avvist: en
   // omlasting før trykket skal ikke koste en ny e-post.
-  const token = tokenFromFragment(window.location.hash);
+  let token: string | null = tokenFromFragment(window.location.hash);
 
   type ViewState = 'confirm' | 'submitting' | 'done' | 'dead';
   let state: ViewState = 'confirm';
@@ -135,6 +135,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function showDead(): void {
+    token = null;
     state = 'dead';
     forgetFragment();
     syncDynamicCopy();
@@ -147,6 +148,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function showDone(): void {
+    token = null;
     state = 'done';
     forgetFragment();
     syncDynamicCopy();

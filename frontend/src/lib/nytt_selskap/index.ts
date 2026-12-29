@@ -27,7 +27,9 @@ import {
 import { callbackErrorMessage } from '../providers';
 import { deletedYear } from '../register';
 import {
+  canInCompany,
   isSandboxOrgnr,
+  isTestCompany,
   loadSession,
   redirectToLogin,
   rememberChrome,
@@ -78,18 +80,21 @@ export function mountNyttSelskapPage(): void {
   const testSuggestBtn = el<HTMLButtonElement>('#test-nytt-forslag');
   const testSubmitBtn = el<HTMLButtonElement>('#test-opprett');
 
-  el<HTMLInputElement>('input[name="first_financial_year"]', regnskapForm).value = String(thisYear);
+  const regnskapYearInput = el<HTMLInputElement>('input[name="first_financial_year"]', regnskapForm);
+  regnskapYearInput.value = String(thisYear);
   testYearInput.value = String(thisYear);
 
   let activeSession: Session | null = null;
-  let membership: Membership;
+  let membership: Membership | undefined;
   let companies: Company[] = [];
   let mode: SetupMode = 'selskap';
   let altinnAvailable = false;
   let fromAltinn: string | null = null;
   let fromAltinnDeleted: string | null = null;
   let agreedAnyway: string | null = null;
+  let autoYearFromDeleted: string | null = null;
   let createdCompany: Company | null = null;
+  let creatingCompany = false;
 
   function configureStep3Actions(company: Company): void {
     const isTest = company.is_test === true;
@@ -123,7 +128,7 @@ export function mountNyttSelskapPage(): void {
     ferdigFaktura.className = 'btn btn-soft';
     show(ferdigFaktura, true);
     invitasjonKort.open = false;
-    show(invitasjonKort, true);
+    show(invitasjonKort, canInCompany(company, 'member:manage'));
   }
 
   function visSteg(steg: Steg): void {
@@ -135,7 +140,8 @@ export function mountNyttSelskapPage(): void {
       else marker.removeAttribute('aria-current');
       marker.dataset.gjort = String(index < at);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
   }
 
   function applyConfirmedCompany(saved: Company): void {
@@ -172,6 +178,7 @@ export function mountNyttSelskapPage(): void {
   }
 
   function setModus(nextMode: SetupMode): void {
+    if (creatingCompany) return;
     mode = nextMode;
     modusSelskapBtn.setAttribute('aria-pressed', String(nextMode === 'selskap'));
     modusPrivatBtn.setAttribute('aria-pressed', String(nextMode === 'privat'));
@@ -211,6 +218,19 @@ export function mountNyttSelskapPage(): void {
     if (swapped !== null) testNameInput.value = swapped;
   });
 
+  function syncDeletedDefaultYear(goneYear: number | null): void {
+    if (goneYear !== null) {
+      const suggested = String(Math.min(goneYear, thisYear));
+      regnskapYearInput.value = suggested;
+      autoYearFromDeleted = suggested;
+      return;
+    }
+    if (autoYearFromDeleted !== null && regnskapYearInput.value === autoYearFromDeleted) {
+      regnskapYearInput.value = String(thisYear);
+    }
+    autoYearFromDeleted = null;
+  }
+
   function visValgt(): void {
     if (mode === 'privat') {
       const pdata = new FormData(privatForm);
@@ -230,6 +250,7 @@ export function mountNyttSelskapPage(): void {
       el('#valgt-detaljer').textContent = detailParts.join(' · ');
       el('#bytt-selskap').textContent = t('Endre opplysninger', 'Edit details');
       show(el('#valgt-slettet'), false);
+      syncDeletedDefaultYear(null);
       ehf.hideStep2();
       return;
     }
@@ -243,11 +264,7 @@ export function mountNyttSelskapPage(): void {
     const gone = unit?.orgnr === orgnr ? deletedYear(unit) : null;
     const isDeleted = gone !== null || fromAltinnDeleted === orgnr;
     show(el('#valgt-slettet'), isDeleted);
-    if (gone !== null) {
-      el<HTMLInputElement>('input[name="first_financial_year"]', regnskapForm).value = String(
-        Math.min(gone, thisYear),
-      );
-    }
+    syncDeletedDefaultYear(gone);
     ehf.checkStep2(orgnr, isDeleted);
   }
 
@@ -272,6 +289,7 @@ export function mountNyttSelskapPage(): void {
     agreedAnyway = null;
     visSteg('regnskap');
     visValgt();
+    regnskapYearInput.focus();
   });
 
   selskapForm.addEventListener('submit', (event) => {
@@ -298,19 +316,34 @@ export function mountNyttSelskapPage(): void {
     if (fromAltinn !== orgnr) {
       fromAltinn = null;
       fromAltinnDeleted = null;
+      agreedAnyway = null;
     }
     visSteg('regnskap');
     visValgt();
+    regnskapYearInput.focus();
   });
 
   testForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (creatingCompany || testSubmitBtn.disabled || membership === undefined) return;
     const orgForm = (testOrgFormSelect.value === 'ENK' ? 'ENK' : 'AS') as TestOrgForm;
     const chosenName = testNameInput.value.trim() || null;
-    const firstYear = Number(testYearInput.value) || thisYear;
+    const firstYear = Number(testYearInput.value);
+    if (!Number.isInteger(firstYear) || firstYear < 2000 || firstYear > 2100) {
+      setStatus(
+        testStatus,
+        t(
+          'Velg et gyldig første regnskapsår mellom 2000 og 2100.',
+          'Choose a valid first financial year between 2000 and 2100.',
+        ),
+      );
+      testYearInput.focus();
+      return;
+    }
     const vatRegistered = testVatCheck.checked;
     const seedSampleData = testSeedCheck.checked;
 
+    creatingCompany = true;
     testSubmitBtn.disabled = true;
     setStatus(testStatus, t('Oppretter testforetak …', 'Creating test company …'), 'ok');
 
@@ -355,6 +388,7 @@ export function mountNyttSelskapPage(): void {
         ferdigOversikt.focus();
       })
       .catch((error: unknown) => {
+        creatingCompany = false;
         setStatus(
           testStatus,
           error instanceof ApiError
@@ -386,6 +420,8 @@ export function mountNyttSelskapPage(): void {
   }
 
   function settOpp(firstYear: number, bankAccount: string | null): void {
+    if (creatingCompany || membership === undefined) return;
+    creatingCompany = true;
     const isPrivate = mode === 'privat';
     const selskap = new FormData(selskapForm);
     const privat = new FormData(privatForm);
@@ -599,6 +635,7 @@ export function mountNyttSelskapPage(): void {
         }
       })
       .catch((error: unknown) => {
+        creatingCompany = false;
         arbeider(false);
         setStatus(
           regnskapStatus,
@@ -672,18 +709,26 @@ export function mountNyttSelskapPage(): void {
     }
     membership = first;
 
+    let companiesLoaded = false;
     try {
       companies = await loadCompanies();
+      companiesLoaded = true;
     } catch {
       companies = [];
     }
 
     ehf.probeAvailabilityInBackground();
 
-    const pendingEhf = returnedWithLoginError ? null : takePendingEhfSetup('/nytt-selskap/');
+    const pendingEhf =
+      returnedWithLoginError || !companiesLoaded ? null : takePendingEhfSetup('/nytt-selskap/');
     if (pendingEhf !== null) {
       const target = companies.find((item) => item.id === pendingEhf.companyId);
-      if (target !== undefined) {
+      if (
+        target !== undefined &&
+        target.orgnr !== null &&
+        !isTestCompany(target) &&
+        canInCompany(target, 'organization:manage')
+      ) {
         createdCompany = target;
         setActiveCompany(target);
         rememberChrome(session, companies.length);
@@ -725,7 +770,7 @@ export function mountNyttSelskapPage(): void {
     mountAltinnPicker({
       choose,
       getCompanies: () => companies,
-      getMembership: () => membership,
+      getMembership: () => first,
       isCompanyMode: () => mode === 'selskap',
       onAvailable: () => {
         altinnAvailable = true;
@@ -734,9 +779,9 @@ export function mountNyttSelskapPage(): void {
         fromAltinn = party.orgnr;
         fromAltinnDeleted = party.is_deleted === true ? party.orgnr : null;
         agreedAnyway = agreed ? party.orgnr : null;
-        el<HTMLInputElement>('#regnskap-form input[name="first_financial_year"]').focus();
         visSteg('regnskap');
         visValgt();
+        regnskapYearInput.focus();
       },
     });
   });

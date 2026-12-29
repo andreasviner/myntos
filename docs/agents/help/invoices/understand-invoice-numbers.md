@@ -34,7 +34,7 @@ leaves no gap.
 - Anyone with access to «Faktura» can view the current invoice numbering
   settings.
 - Changing the numbering format or advancing the starting number requires the
-  role «Medlem», «Administrator» or «Eier». A «Leser» or «Revisor» can preview
+  role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» or «Revisor» can preview
   the settings but cannot change them.
 
 ## Steps: see what the next number will be

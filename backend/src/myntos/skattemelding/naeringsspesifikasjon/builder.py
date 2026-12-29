@@ -170,8 +170,57 @@ def _posts(
     return posts
 
 
+_JORDBRUKSKONTO_TEMP_TYPES = frozenset({"positivSaldoJordbrukskonto", "negativSaldoJordbrukskonto"})
+_TOEMMERKONTO_TEMP_TYPES = frozenset({"positivSaldoToemmerkonto", "negativSaldoToemmerkonto"})
+
+
+def _clean_percent(value: Decimal) -> Decimal:
+    """Strip trailing fractional zeros without emitting scientific notation like ``2E+1``."""
+    normalized = value.normalize()
+    if normalized == 0:
+        return Decimal("0")
+    return Decimal(format(normalized, "f"))
+
+
 def _rate(part: Decimal, whole: Decimal) -> Decimal:
-    return (part / whole * _HUNDRED).quantize(_RATE).normalize() if whole else ZERO
+    if not whole:
+        return ZERO
+    return _clean_percent((part / whole * _HUNDRED).quantize(_RATE))
+
+
+def _posted_saldo_outdated(saldo: SaldoYear) -> bool:
+    """Whether posted depreciation/income violates statutory sign or 0-100 % rate bounds."""
+    basis = _money(saldo.basis)
+    dep = _money(saldo.depreciation)
+    inc = _money(saldo.income)
+    to_gtk = _money(saldo.to_gain_loss_account)
+    if dep < ZERO or inc < ZERO:
+        return True
+    if saldo.saldogruppe is Saldogruppe.IKKE_AVSKRIVBAR:
+        return dep != ZERO or inc != ZERO
+    if saldo.saldogruppe is Saldogruppe.LINEAER:
+        if inc != ZERO:
+            return True
+        if to_gtk != ZERO or basis <= ZERO:
+            return dep != ZERO
+        return dep > basis
+    if to_gtk != ZERO:
+        return dep != ZERO or inc != ZERO
+    if basis > ZERO:
+        if inc != ZERO or dep > basis:
+            return True
+        if not saldo.small_rest and saldo.max_depreciation > ZERO and dep > saldo.max_depreciation:
+            return True
+        rate = _rate(dep, basis)
+        return rate < ZERO or rate > _HUNDRED
+    if basis < ZERO:
+        if dep != ZERO or inc > -basis:
+            return True
+        if saldo.min_income > ZERO and inc < saldo.min_income:
+            return True
+        rate = _rate(inc, -basis)
+        return rate < ZERO or rate > _HUNDRED
+    return dep != ZERO or inc != ZERO
 
 
 def _saldi(
@@ -182,9 +231,13 @@ def _saldi(
     list[NonDepreciableAssetLine],
     GainLossLine | None,
 ]:
-    if spec is None or not spec.saldi:
+    if spec is None:
         return [], [], [], None
-    if not spec.posted:
+    gtk = spec.gain_loss_account
+    has_gtk = any((gtk.opening, gtk.gains, gtk.losses, gtk.income, gtk.deduction, gtk.closing))
+    if not spec.saldi and not has_gtk:
+        return [], [], [], None
+    if spec.saldi and not spec.posted:
         findings.append(
             feil(
                 "avskrivning_ikke_fort",
@@ -196,6 +249,15 @@ def _saldi(
     linear_lines: list[LinearAssetLine] = []
     non_dep_lines: list[NonDepreciableAssetLine] = []
     for saldo in spec.saldi:
+        if spec.posted and _posted_saldo_outdated(saldo):
+            findings.append(
+                feil(
+                    "avskrivning_utdatert",
+                    f"Bokført avskrivning for {saldo.label} stemmer ikke lenger med "
+                    f"saldogrunnlaget ({_money(saldo.basis)} kr). Reverser og før årets "
+                    "avskrivning på nytt under Anlegg før innsending.",
+                )
+            )
         if saldo.saldogruppe is Saldogruppe.LINEAER:
             linear_lines.append(_linear_line(saldo))
             continue
@@ -203,9 +265,8 @@ def _saldi(
             non_dep_lines.append(_non_depreciable_line(saldo))
             continue
         lines.append(_saldo_line(saldo))
-    gtk = spec.gain_loss_account
     gain_loss = None
-    if any((gtk.opening, gtk.gains, gtk.losses, gtk.closing)):
+    if has_gtk:
         base = gtk.basis
         taken = gtk.income if base > 0 else gtk.deduction
         gain_loss = GainLossLine(
@@ -265,7 +326,7 @@ def _saldo_line(saldo: SaldoYear) -> SaldoLine:
     elif basis < 0:
         rate = _rate(saldo.income, -basis)
     else:
-        rate = saldo.rate * _HUNDRED if saldo.rate is not None else ZERO
+        rate = _clean_percent(saldo.rate * _HUNDRED) if saldo.rate is not None else ZERO
     return SaldoLine(
         key=saldo.key,
         saldogruppe=saldo.saldogruppe.value,
@@ -329,9 +390,22 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
         )
 
     posts = _posts(grunnlag, regnskapsplikt, business_type, findings)
+    saldi, linear_assets, non_depreciable_assets, gain_loss = _saldi(grunnlag.saldo, findings)
+    active_jk = (
+        grunnlag.jordbrukskonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
+    )
+    active_tk = (
+        grunnlag.toemmerkonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
+    )
+
     # Årsresultat as Skatteetaten sums it: each section with its own sign,
-    # income added and costs (the tax among them) taken away.
-    result = _money(
+    # income added and costs (the tax among them) taken away. Under
+    # ingenRegnskapsplikt, document.py omits posts Skatteetaten derives from
+    # specifications (6000/3895 from saldi/linear assets, 3890/7890 from GTK,
+    # and 3910/7910/7911/3911/7912/7913 from active farm accounts). Reflect
+    # those exact derivation deltas in ``result`` so ``fordeltSkattemessigResultat``
+    # matches Skatteetaten, while keeping ``book_result`` for equity reconciliation.
+    book_result = _money(
         sum(
             (
                 -p.natural if p.category in _COST_CATEGORIES else p.natural
@@ -341,6 +415,61 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
             ZERO,
         )
     )
+    derived_result_delta = ZERO
+    if regnskapsplikt is Regnskapsplikt.INGEN:
+
+        def _post_sum(category: str, code: str) -> Decimal:
+            return sum(
+                (p.natural for p in posts if p.category == category and p.code == code),
+                ZERO,
+            )
+
+        if gain_loss is not None:
+            omitted_3890 = _post_sum("annenDriftsinntekt", "3890") if gain_loss.income > 0 else ZERO
+            omitted_7890 = (
+                _post_sum("annenDriftskostnad", "7890") if gain_loss.deduction > 0 else ZERO
+            )
+            derived_result_delta += (gain_loss.income - omitted_3890) - (
+                gain_loss.deduction - omitted_7890
+            )
+        if saldi or linear_assets:
+            saldo_depreciation = _money(
+                sum((s.depreciation for s in saldi), ZERO)
+                + sum((a.depreciation for a in linear_assets), ZERO)
+            )
+            booked_6000 = _money(_post_sum("annenDriftskostnad", "6000"))
+            if saldo_depreciation > 0:
+                derived_result_delta += booked_6000 - saldo_depreciation
+            if saldo_depreciation != booked_6000:
+                findings.append(
+                    merknad(
+                        "avskrivning_avviker_fra_saldo",
+                        f"Post 6000 i regnskapet ({booked_6000} kr) avviker fra årets avskrivning "
+                        f"i anleggsregisteret ({saldo_depreciation} kr). For et "
+                        "enkeltpersonforetak uten regnskapsplikt regner Skatteetaten ut post 6000 "
+                        "fra saldoskjemaet.",
+                    )
+                )
+        if saldi:
+            saldo_income = _money(sum((s.income for s in saldi), ZERO))
+            if saldo_income > 0:
+                booked_3895 = _money(_post_sum("annenDriftsinntekt", "3895"))
+                derived_result_delta += saldo_income - booked_3895
+        if active_tk is not None:
+            if active_tk.income > 0:
+                derived_result_delta -= _post_sum("annenDriftsinntekt", "3910")
+            if active_tk.transferred != 0:
+                derived_result_delta += _post_sum("annenDriftskostnad", "7910")
+            if active_tk.deduction > 0:
+                derived_result_delta += _post_sum("annenDriftskostnad", "7911")
+        if active_jk is not None:
+            if active_jk.income > 0:
+                derived_result_delta -= _post_sum("annenDriftsinntekt", "3911")
+            if active_jk.transferred != 0:
+                derived_result_delta += _post_sum("annenDriftskostnad", "7912")
+            if active_jk.deduction > 0:
+                derived_result_delta += _post_sum("annenDriftskostnad", "7913")
+    result = _money(book_result + derived_result_delta)
 
     assets = sum((p.natural for p in posts if p.category.startswith("balanseverdi")), ZERO)
     claims = sum(
@@ -355,33 +484,6 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
                 "resultat ikke er flyttet til egenkapitalen.",
             )
         )
-
-    saldi, linear_assets, non_depreciable_assets, gain_loss = _saldi(grunnlag.saldo, findings)
-
-    if regnskapsplikt is Regnskapsplikt.INGEN and (saldi or linear_assets):
-        saldo_depreciation = _money(
-            sum((s.depreciation for s in saldi), ZERO)
-            + sum((a.depreciation for a in linear_assets), ZERO)
-        )
-        booked_6000 = _money(
-            sum(
-                (
-                    p.natural
-                    for p in posts
-                    if p.category == "annenDriftskostnad" and p.code == "6000"
-                ),
-                ZERO,
-            )
-        )
-        if saldo_depreciation != booked_6000:
-            findings.append(
-                merknad(
-                    "avskrivning_avviker_fra_saldo",
-                    f"Post 6000 i regnskapet ({booked_6000} kr) avviker fra årets avskrivning i "
-                    f"anleggsregisteret ({saldo_depreciation} kr). For et enkeltpersonforetak "
-                    "uten regnskapsplikt regner Skatteetaten ut post 6000 fra saldoskjemaet.",
-                )
-            )
 
     # The tax cost is not deductible, and is reversed as a permanent difference
     # for exactly the amount on the posts (N_AVVIK_TILBAKEFØRT_SKATTEKOSTNAD
@@ -443,6 +545,11 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     temp_lines: list[TemporaryDifferenceLine] = []
     if regnskapsplikt is Regnskapsplikt.FULL and grunnlag.temporary_differences:
         temp_types = codes.by_code(code_year, codes.TEMPORARY_DIFFERENCE)
+        who = (
+            f"et enkeltpersonforetak med {regnskapsplikt.text}"
+            if business_type is Virksomhetstype.ENKELTPERSONFORETAK
+            else f"et selskap med {regnskapsplikt.text}"
+        )
         for item in grunnlag.temporary_differences:
             td_entry = temp_types.get(item.type)
             if td_entry is None:
@@ -451,6 +558,44 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
                         "ukjent_midlertidig_forskjellstype",
                         f"Ukjent midlertidig forskjellstype «{item.type}» for "
                         f"inntektsår {code_year}.",
+                    )
+                )
+                continue
+            if td_entry.petroleum_only:
+                findings.append(
+                    feil(
+                        "midlertidig_forskjell_ikke_tillatt",
+                        f"Midlertidig forskjellstype «{item.type}» ({td_entry.name}) gjelder "
+                        "bare petroleumsvirksomhet og støttes ikke.",
+                    )
+                )
+                continue
+            if not td_entry.allows(
+                regnskapsplikt=regnskapsplikt.value, business_type=business_type.value
+            ):
+                findings.append(
+                    feil(
+                        "midlertidig_forskjell_ikke_tillatt",
+                        f"Midlertidig forskjellstype «{item.type}» ({td_entry.name}) kan ikke "
+                        f"brukes av {who}.",
+                    )
+                )
+                continue
+            if active_jk is not None and item.type in _JORDBRUKSKONTO_TEMP_TYPES:
+                findings.append(
+                    merknad(
+                        "midlertidig_forskjell_dekket_av_landbrukskonto",
+                        f"Midlertidig forskjell «{td_entry.name}» beregnes allerede fra aktiv "
+                        "jordbrukskonto og ble ikke talt dobbelt.",
+                    )
+                )
+                continue
+            if active_tk is not None and item.type in _TOEMMERKONTO_TEMP_TYPES:
+                findings.append(
+                    merknad(
+                        "midlertidig_forskjell_dekket_av_landbrukskonto",
+                        f"Midlertidig forskjell «{td_entry.name}» beregnes allerede fra aktiv "
+                        "tømmerkonto og ble ikke talt dobbelt.",
                     )
                 )
                 continue
@@ -507,12 +652,6 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
                     endring=change,
                 )
             )
-    active_jk = (
-        grunnlag.jordbrukskonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
-    )
-    active_tk = (
-        grunnlag.toemmerkonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
-    )
     if active_jk is not None:
         jk_effect = _money(active_jk.income - active_jk.deduction - active_jk.transferred)
         temporary_change += jk_effect
@@ -547,7 +686,7 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     equity_closing = _money(-sum((a.closing for a in equity), ZERO))
     changes = _equity_changes(
         code_year,
-        result,
+        book_result,
         equity_opening,
         equity_closing,
         findings,

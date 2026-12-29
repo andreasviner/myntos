@@ -352,11 +352,14 @@ async def test_integration_http_clients_disable_redirects_and_env_proxies() -> N
             assert http._trust_env is False
 
     # brreg._client is monkeypatched by conftest's autouse no-network fixture;
-    # check its source directly alongside the live ZtlClient factory.
+    # check its factory wiring and the shared make_http_client builder directly.
+    from myntos.integrations._http_safety import make_http_client
+
     brreg_src = Path(brreg.__file__).read_text(encoding="utf-8")
-    assert "httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)" in (
-        brreg_src
-    )
+    assert "_client = make_http_client(_HTTP_TIMEOUT)" in brreg_src
+    async with make_http_client(brreg._HTTP_TIMEOUT)() as http:
+        assert http.follow_redirects is False
+        assert http._trust_env is False
 
     ztl_client = ZtlClient()
     async with ztl_client._api_client("https://api.example.no") as http:

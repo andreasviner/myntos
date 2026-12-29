@@ -13,12 +13,14 @@ from myntos.core.clock import OSLO as _OSLO_TZ
 from myntos.core.clock import utc_now
 from myntos.domain.identity.models import CompanyMembership, OrganizationRole, User
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer import timelister as timelister_service
 from myntos.domain.timer.duration import seconds_to_hours_2dp
 from myntos.domain.timer.errors import InvalidTimerDataError, ProjectNotFoundError
 from myntos.domain.timer.models import (
+    EmployeeTimeSettings,
     ProjectMember,
     TimeActivityPreset,
     TimeEntry,
@@ -84,9 +86,13 @@ async def set_project_access(
     user_ids: Sequence[int],
 ) -> ProjectAccessView:
     """Update a project's member allow-list (validating every user belongs to ``company``)."""
-    project = await timer_service.get_project(db, company=company, project_id=project_id)
+    project = await timer_service.get_project(
+        db, company=company, project_id=project_id, for_update=True
+    )
     unique_ids = sorted(set(user_ids))
     if unique_ids:
+        if any(not timer_service._is_valid_pg_id(uid) for uid in unique_ids):
+            raise InvalidTimerDataError("en eller flere valgte brukere er ikke medlem av selskapet")
         valid_ids = set(
             await db.scalars(
                 select(CompanyMembership.user_id).where(
@@ -180,6 +186,8 @@ async def create_activity_preset(
 
 
 async def delete_activity_preset(db: AsyncSession, *, company: Company, preset_id: int) -> None:
+    if not timer_service._is_valid_pg_id(preset_id):
+        raise ProjectNotFoundError("finner ikke aktivitetsmalen")
     preset = await db.scalar(
         select(TimeActivityPreset).where(
             TimeActivityPreset.id == preset_id,
@@ -200,7 +208,9 @@ async def bulk_approve_timesheet_periods(
     period_ids: Sequence[int],
 ) -> list[timelister_service.TimesheetPeriodOverview]:
     """Approve multiple submitted timesheet periods atomically inside one request."""
-    unique_ids = list(dict.fromkeys(period_ids))
+    # Lock and approve in ascending primary-key order so concurrent bulk
+    # approvals with overlapping period lists can never AB-BA deadlock.
+    unique_ids = sorted(set(period_ids))
     if not unique_ids:
         raise InvalidTimerDataError("velg minst en timeliste å godkjenne")
     results: list[timelister_service.TimesheetPeriodOverview] = []
@@ -221,6 +231,7 @@ async def get_team_weekly_overview(
 ) -> TeamWeeklyOverview:
     """Manager overview of every team member's hours and submission status for one ISO week."""
     ref_date = week_date if week_date is not None else utc_now().astimezone(_OSLO_TZ).date()
+    timer_service._check_timer_date(ref_date, field="dato")
     week_start = ref_date - timedelta(days=ref_date.weekday())
     week_end = week_start + timedelta(days=6)
     iso_year, iso_week, _ = week_start.isocalendar()
@@ -233,16 +244,6 @@ async def get_team_weekly_overview(
             .order_by(User.full_name.asc(), User.id.asc())
         )
     ).all()
-    employees = list(
-        await db.scalars(
-            select(Employee)
-            .options(selectinload(Employee.employments))
-            .where(Employee.company_id == company.id, Employee.is_active.is_(True))
-            .order_by(Employee.full_name.asc(), Employee.id.asc())
-        )
-    )
-    emp_by_user: dict[int, Employee] = {e.user_id: e for e in employees if e.user_id is not None}
-
     entries = list(
         await db.scalars(
             select(TimeEntry).where(
@@ -254,13 +255,48 @@ async def get_team_weekly_overview(
     )
     periods = list(
         await db.scalars(
-            select(TimesheetPeriod).where(
+            select(TimesheetPeriod)
+            .where(
                 TimesheetPeriod.company_id == company.id,
                 TimesheetPeriod.period_start <= week_end,
                 TimesheetPeriod.period_end >= week_start,
             )
+            .order_by(TimesheetPeriod.period_start.desc(), TimesheetPeriod.id.desc())
         )
     )
+
+    # Include active employees plus any inactive employee who is still linked
+    # to a company member or has logged hours / a timesheet period in this week,
+    # so recently offboarded staff and historical weeks never show 0 hours or vanish.
+    member_user_ids = sorted({int(usr.id) for _, usr in member_rows})
+    referenced_emp_ids = sorted(
+        {int(e.employee_id) for e in entries if e.employee_id is not None}
+        | {int(p.employee_id) for p in periods if p.employee_id is not None}
+    )
+    emp_visibility = [Employee.is_active.is_(True)]
+    if referenced_emp_ids:
+        emp_visibility.append(Employee.id.in_(referenced_emp_ids))
+    if member_user_ids:
+        emp_visibility.append(Employee.user_id.in_(member_user_ids))
+
+    employees = list(
+        await db.scalars(
+            select(Employee)
+            .options(selectinload(Employee.employments))
+            .where(Employee.company_id == company.id, or_(*emp_visibility))
+            .order_by(Employee.full_name.asc(), Employee.id.asc())
+        )
+    )
+    emp_by_user: dict[int, Employee] = {e.user_id: e for e in employees if e.user_id is not None}
+
+    settings_rows = list(
+        await db.scalars(
+            select(EmployeeTimeSettings).where(EmployeeTimeSettings.company_id == company.id)
+        )
+    )
+    normal_hours_by_emp = {
+        int(row.employee_id): _q2(row.normal_hours_per_week) for row in settings_rows
+    }
 
     seen_emp_ids: set[int] = set()
     rows: list[TeamMemberWeekRow] = []
@@ -288,15 +324,18 @@ async def get_team_weekly_overview(
                 p
                 for p in periods
                 if (emp_id is not None and p.employee_id == emp_id)
-                or (emp_id is None and uid is not None and p.user_id == uid)
+                or (p.employee_id is None and uid is not None and p.user_id == uid)
             ),
             None,
         )
-        expected_wk = (
-            timelister_service._default_weekly_hours_for_employee(emp)
-            if emp is not None
-            else _DEFAULT_WEEKLY_HOURS
-        )
+        if emp is not None and emp.id in normal_hours_by_emp:
+            expected_wk = normal_hours_by_emp[emp.id]
+        elif emp is not None:
+            expected_wk = timelister_service._default_weekly_hours_for_employee(
+                emp, period_start=week_start, period_end=week_end
+            )
+        else:
+            expected_wk = _DEFAULT_WEEKLY_HOURS
         ot_seconds = (
             breakdown.overtime_50_duration_seconds
             + breakdown.overtime_100_duration_seconds

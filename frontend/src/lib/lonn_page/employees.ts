@@ -10,8 +10,9 @@ import {
   type Employment,
 } from '../api';
 import { linkEmployeeUser, type ExtendedEmployee } from '../api_hr';
+import { createRequestSequence } from '../async_guards';
 import { el, setStatus, show } from '../dom';
-import { formatDecimalInput, isoDate, kroner, todayIso } from '../format';
+import { formatDecimalInput, isoDate, kroner, osloToday } from '../format';
 import { isEnglish, t } from '../i18n';
 import {
   formatAccountNumber,
@@ -41,6 +42,7 @@ import { createOccupationPicker } from './occupation_picker';
 import { defaultTaxCardYear, resolveTaxCardForYear } from './taxcard_state';
 import {
   cell,
+  dataCell,
   mayManageMembers,
   mayWrite,
   refreshSafely,
@@ -49,14 +51,82 @@ import {
 } from './state';
 
 export interface EmployeesController {
-  renderEmployees(list: ExtendedEmployee[]): void;
+  renderEmployees(list: ExtendedEmployee[], options?: { syncRunOverrides?: boolean }): void;
   openEmploymentForm(emp: ExtendedEmployee, existingAf?: Employment): void;
+  scrubSensitiveInputs(): void;
 }
 
 export function createEmployeesController(ctx: LonnPageContext): EmployeesController {
   const occupationPicker = createOccupationPicker();
+  const empListSeq = createRequestSequence();
   let cachedOccupations: readonly Occupation[] | null = null;
   let occupationsRequested = false;
+  let savingUserLink = false;
+  let savingEmployee = false;
+  let savingTaxcard = false;
+  let savingEmployment = false;
+  let fetchingSkattekort = false;
+
+  function scrubEmployeeFormFields(): void {
+    for (const id of [
+      '#emp-edit-id',
+      '#emp-name',
+      '#emp-fnr',
+      '#emp-number',
+      '#emp-email',
+      '#emp-bank',
+      '#emp-address',
+      '#emp-postal',
+      '#emp-city',
+      '#emp-extra-tax-amount',
+      '#emp-extra-tax-min-percent',
+    ]) {
+      el<HTMLInputElement>(id).value = '';
+    }
+  }
+
+  function scrubTaxcardFormFields(): void {
+    el<HTMLInputElement>('#tc-emp-id').value = '';
+    el<HTMLInputElement>('#tc-tabell').value = '8000';
+    el<HTMLInputElement>('#tc-prosent').value = '';
+    el<HTMLInputElement>('#tc-frikort').value = '';
+    el<HTMLInputElement>('#tc-frikort-brukt').value = '0.00';
+  }
+
+  function scrubEmploymentFormFields(): void {
+    el<HTMLInputElement>('#af-emp-id').value = '';
+    el<HTMLInputElement>('#af-edit-id').value = '';
+    el<HTMLInputElement>('#af-salary').value = '';
+    el<HTMLInputElement>('#af-id').value = '';
+    occupationPicker.setCode(null);
+  }
+
+  function closeEmployeeForm(): void {
+    show(ctx.empForm, false);
+    scrubEmployeeFormFields();
+  }
+
+  function closeTaxcardForm(): void {
+    show(ctx.taxcardForm, false);
+    scrubTaxcardFormFields();
+  }
+
+  function closeEmploymentForm(): void {
+    show(ctx.employmentForm, false);
+    scrubEmploymentFormFields();
+  }
+
+  function closeUserlinkForm(): void {
+    show(ctx.userlinkForm, false);
+    el<HTMLInputElement>('#ul-emp-id').value = '';
+  }
+
+  function scrubSensitiveInputs(): void {
+    closeEmployeeForm();
+    closeTaxcardForm();
+    closeEmploymentForm();
+    closeUserlinkForm();
+  }
 
   function ensureOccupationTitles(list: ExtendedEmployee[]): void {
     if (cachedOccupations !== null || occupationsRequested) return;
@@ -67,7 +137,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       .then((loaded) => {
         cachedOccupations = loaded;
         if (ctx.employees.length > 0) {
-          renderEmployees(ctx.employees);
+          renderEmployees(ctx.employees, { syncRunOverrides: false });
         }
       })
       .catch(() => {
@@ -82,9 +152,10 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   }
 
   function openEmployeeForm(emp?: ExtendedEmployee): void {
-    show(ctx.taxcardForm, false);
-    show(ctx.employmentForm, false);
-    show(ctx.userlinkForm, false);
+    if (!mayWrite(ctx)) return;
+    closeTaxcardForm();
+    closeEmploymentForm();
+    closeUserlinkForm();
     setStatus(ctx.empStatus, '');
     el<HTMLInputElement>('#emp-edit-id').value = emp ? String(emp.id) : '';
     el('#emp-form-title').textContent = emp ? `Endre ${emp.full_name}` : 'Ny ansatt';
@@ -149,9 +220,10 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   }
 
   function openTaxcardForm(emp: ExtendedEmployee): void {
-    show(ctx.empForm, false);
-    show(ctx.employmentForm, false);
-    show(ctx.userlinkForm, false);
+    if (!mayWrite(ctx)) return;
+    closeEmployeeForm();
+    closeEmploymentForm();
+    closeUserlinkForm();
     setStatus(ctx.tcStatus, '');
     el<HTMLInputElement>('#tc-emp-id').value = String(emp.id);
     el('#taxcard-title').textContent = `Skattekort for ${emp.full_name}`;
@@ -188,9 +260,10 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     existingAf?: Employment,
     options?: { focusEndDate?: boolean },
   ): void {
-    show(ctx.empForm, false);
-    show(ctx.taxcardForm, false);
-    show(ctx.userlinkForm, false);
+    if (!mayWrite(ctx)) return;
+    closeEmployeeForm();
+    closeTaxcardForm();
+    closeUserlinkForm();
     setStatus(ctx.afStatus, '');
     el<HTMLInputElement>('#af-emp-id').value = String(emp.id);
     el<HTMLInputElement>('#af-edit-id').value = existingAf ? String(existingAf.id) : '';
@@ -209,14 +282,14 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
           `New employment for ${emp.full_name}`,
         );
     el<HTMLSelectElement>('#af-salary-type').value = existingAf?.salary_type ?? 'fastloenn';
-    el<HTMLInputElement>('#af-start').value = existingAf ? existingAf.start_date : todayIso();
+    el<HTMLInputElement>('#af-start').value = existingAf ? existingAf.start_date : osloToday();
     el<HTMLInputElement>('#af-salary').value = existingAf ? existingAf.monthly_salary : '';
     el<HTMLInputElement>('#af-fte').value = existingAf ? existingAf.fte_percent : '100.00';
     el<HTMLInputElement>('#af-hours').value = existingAf ? existingAf.hours_per_week : '37.50';
     occupationPicker.setCode(existingAf ? existingAf.occupation_code : null);
     el<HTMLInputElement>('#af-id').value = existingAf ? existingAf.arbeidsforhold_id : '';
     const endInput = el<HTMLInputElement>('#af-end');
-    endInput.value = existingAf?.end_date ?? (options?.focusEndDate ? todayIso() : '');
+    endInput.value = existingAf?.end_date ?? (options?.focusEndDate ? osloToday() : '');
     el<HTMLSelectElement>('#af-end-reason').value = existingAf?.end_reason ?? '';
     show(el('#af-id-field'), !existingAf);
     show(el('#af-switch-new'), Boolean(existingAf));
@@ -230,9 +303,10 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   }
 
   function openUserLinkForm(emp: ExtendedEmployee): void {
-    show(ctx.empForm, false);
-    show(ctx.taxcardForm, false);
-    show(ctx.employmentForm, false);
+    if (!mayManageMembers(ctx)) return;
+    closeEmployeeForm();
+    closeTaxcardForm();
+    closeEmploymentForm();
     setStatus(ctx.ulStatus, '');
     el<HTMLInputElement>('#ul-emp-id').value = String(emp.id);
     el('#userlink-title').textContent = `Koble bruker til ansattportal for ${emp.full_name}`;
@@ -246,6 +320,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         const opt = document.createElement('option');
         opt.value = String(m.user_id);
         opt.textContent = `${m.full_name} (${m.email})`;
+        opt.setAttribute('data-no-translate', '');
         return opt;
       }),
     );
@@ -253,7 +328,12 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     show(ctx.userlinkForm, true);
   }
 
-  function renderEmployees(list: ExtendedEmployee[]): void {
+  function renderEmployees(
+    list: ExtendedEmployee[],
+    options: { syncRunOverrides?: boolean } = {},
+  ): void {
+    const syncRunOverrides = options.syncRunOverrides ?? true;
+    if (syncRunOverrides) empListSeq.invalidate();
     ctx.employees = list;
     ensureOccupationTitles(list);
     const writable = mayWrite(ctx);
@@ -309,11 +389,15 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
           skattTd.append(pillWrap);
         }
         tr.append(
-          cell(emp.employee_number ? `${emp.full_name} (#${emp.employee_number})` : emp.full_name),
-          cell(emp.fnr_masked),
+          dataCell(
+            emp.employee_number ? `${emp.full_name} (#${emp.employee_number})` : emp.full_name,
+          ),
+          dataCell(emp.fnr_masked),
           skattTd,
           afTd,
-          cell(formatAccountNumber(emp.bank_account)),
+          emp.bank_account
+            ? dataCell(formatAccountNumber(emp.bank_account))
+            : cell(formatAccountNumber(emp.bank_account)),
           cell(memberDisplay(emp.user_id)),
         );
         const tdAct = document.createElement('td');
@@ -380,6 +464,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
           const opt = document.createElement('option');
           opt.value = String(emp.id);
           opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+          opt.setAttribute('data-no-translate', '');
           return opt;
         }),
       );
@@ -387,15 +472,22 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         empSel.value = prevEmp;
       }
     }
-    ctx.actions.renderRunOverridesForPeriod();
+    if (syncRunOverrides) {
+      ctx.actions.renderRunOverridesForPeriod();
+    }
   }
 
   el<HTMLInputElement>('#emp-show-inactive').addEventListener('change', (ev) => {
     ctx.showInactiveEmployees = (ev.currentTarget as HTMLInputElement).checked;
     if (!ctx.company) return;
+    const ticket = empListSeq.next();
     void listEmployees(ctx.company.id, ctx.showInactiveEmployees)
-      .then((emps) => renderEmployees(emps as ExtendedEmployee[]))
+      .then((emps) => {
+        if (!empListSeq.isCurrent(ticket)) return;
+        renderEmployees(emps as ExtendedEmployee[]);
+      })
       .catch((err: unknown) => {
+        if (!empListSeq.isCurrent(ticket)) return;
         setStatus(
           ctx.pageStatus,
           err instanceof ApiError ? err.message : 'Klarte ikke å hente ansattlisten.',
@@ -404,9 +496,9 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   });
 
   el('#toggle-emp-form').addEventListener('click', () => openEmployeeForm());
-  el('#emp-cancel').addEventListener('click', () => show(ctx.empForm, false));
-  el('#tc-cancel').addEventListener('click', () => show(ctx.taxcardForm, false));
-  el('#af-cancel').addEventListener('click', () => show(ctx.employmentForm, false));
+  el('#emp-cancel').addEventListener('click', closeEmployeeForm);
+  el('#tc-cancel').addEventListener('click', closeTaxcardForm);
+  el('#af-cancel').addEventListener('click', closeEmploymentForm);
   el('#af-switch-new').addEventListener('click', () => {
     const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
     const emp = ctx.employees.find((item) => item.id === empId);
@@ -417,7 +509,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     el<HTMLSelectElement>('#af-end-reason').value = '';
   });
   el('#af-salary-type').addEventListener('change', syncSalaryTypeHints);
-  el('#ul-cancel').addEventListener('click', () => show(ctx.userlinkForm, false));
+  el('#ul-cancel').addEventListener('click', closeUserlinkForm);
   el('#tc-type').addEventListener('change', syncTaxcardFields);
   const handleTaxcardYearSwitch = (): void => {
     const empId = Number(el<HTMLInputElement>('#tc-emp-id').value);
@@ -432,15 +524,18 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
 
   ctx.userlinkForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingUserLink || !mayManageMembers(ctx)) return;
+    const empId = Number(el<HTMLInputElement>('#ul-emp-id').value);
+    if (!Number.isInteger(empId) || empId <= 0) return;
     const btn = el<HTMLButtonElement>('#ul-save');
+    savingUserLink = true;
     btn.disabled = true;
     setStatus(ctx.ulStatus, '');
-    const empId = Number(el<HTMLInputElement>('#ul-emp-id').value);
     const rawUser = el<HTMLSelectElement>('#ul-user-id').value;
     const userId = rawUser ? Number(rawUser) : null;
     void linkEmployeeUser(ctx.company.id, empId, userId)
       .then(() => {
-        show(ctx.userlinkForm, false);
+        closeUserlinkForm();
         return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
@@ -450,18 +545,22 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         );
       })
       .finally(() => {
+        savingUserLink = false;
         btn.disabled = false;
       });
   });
 
   ctx.empForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingEmployee || !mayWrite(ctx)) return;
     setStatus(ctx.empStatus, '');
-    const editId = el<HTMLInputElement>('#emp-edit-id').value;
+    const editIdRaw = el<HTMLInputElement>('#emp-edit-id').value;
+    const editIdNum = editIdRaw ? Number(editIdRaw) : null;
+    if (editIdNum !== null && (!Number.isInteger(editIdNum) || editIdNum <= 0)) return;
     const coreParsed = validateEmployeeCoreFields({
       fullName: el<HTMLInputElement>('#emp-name').value,
       fnr: el<HTMLInputElement>('#emp-fnr').value,
-      isCreate: !editId,
+      isCreate: editIdNum === null,
     });
     if (!coreParsed.ok) {
       setStatus(ctx.empStatus, coreParsed.error);
@@ -482,6 +581,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       return;
     }
     const btn = el<HTMLButtonElement>('#emp-save');
+    savingEmployee = true;
     btn.disabled = true;
     const fpRate = el<HTMLSelectElement>('#emp-fp-rate').value || null;
     const common = {
@@ -496,20 +596,21 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       extra_tax_amount: extraAmtParsed.value,
       extra_tax_min_percent: extraPctParsed.value,
     };
-    const op = editId
-      ? updateEmployee(ctx.company.id, Number(editId), {
-          ...common,
-          clear_feriepenger_rate: fpRate === null,
-          clear_extra_tax_amount: extraAmtParsed.value === null,
-          clear_extra_tax_min_percent: extraPctParsed.value === null,
-        })
-      : createEmployee(ctx.company.id, {
-          ...common,
-          fnr: coreParsed.fnr,
-        });
+    const op =
+      editIdNum !== null
+        ? updateEmployee(ctx.company.id, editIdNum, {
+            ...common,
+            clear_feriepenger_rate: fpRate === null,
+            clear_extra_tax_amount: extraAmtParsed.value === null,
+            clear_extra_tax_min_percent: extraPctParsed.value === null,
+          })
+        : createEmployee(ctx.company.id, {
+            ...common,
+            fnr: coreParsed.fnr,
+          });
     void op
       .then(() => {
-        show(ctx.empForm, false);
+        closeEmployeeForm();
         return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
@@ -519,12 +620,14 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         );
       })
       .finally(() => {
+        savingEmployee = false;
         btn.disabled = false;
       });
   });
 
   ctx.taxcardForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingTaxcard || !mayWrite(ctx)) return;
     setStatus(ctx.tcStatus, '');
     const draft = validateManualSkattekortDraft({
       skattekortType: el<HTMLSelectElement>('#tc-type').value,
@@ -538,12 +641,14 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       setStatus(ctx.tcStatus, draft.error);
       return;
     }
-    const btn = el<HTMLButtonElement>('#tc-save');
-    btn.disabled = true;
     const empId = Number(el<HTMLInputElement>('#tc-emp-id').value);
+    if (!Number.isInteger(empId) || empId <= 0) return;
+    const btn = el<HTMLButtonElement>('#tc-save');
+    savingTaxcard = true;
+    btn.disabled = true;
     void setManualSkattekort(ctx.company.id, empId, draft.payload)
       .then(() => {
-        show(ctx.taxcardForm, false);
+        closeTaxcardForm();
         return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
@@ -553,12 +658,14 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         );
       })
       .finally(() => {
+        savingTaxcard = false;
         btn.disabled = false;
       });
   });
 
   ctx.employmentForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingEmployment || !mayWrite(ctx)) return;
     setStatus(ctx.afStatus, '');
     if (occupationPicker.hasUnselectedSearchText()) {
       setStatus(
@@ -585,12 +692,17 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       setStatus(ctx.afStatus, draft.error);
       return;
     }
-    const btn = el<HTMLButtonElement>('#af-save');
-    btn.disabled = true;
     const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
-    const editAfId = el<HTMLInputElement>('#af-edit-id').value;
-    const op = editAfId
-      ? updateEmployment(ctx.company.id, Number(editAfId), {
+    const editAfIdRaw = el<HTMLInputElement>('#af-edit-id').value;
+    const editAfIdNum = editAfIdRaw ? Number(editAfIdRaw) : null;
+    if (editAfIdNum !== null && (!Number.isInteger(editAfIdNum) || editAfIdNum <= 0)) return;
+    if (editAfIdNum === null && (!Number.isInteger(empId) || empId <= 0)) return;
+    const btn = el<HTMLButtonElement>('#af-save');
+    savingEmployment = true;
+    btn.disabled = true;
+    const op =
+      editAfIdNum !== null
+        ? updateEmployment(ctx.company.id, editAfIdNum, {
           start_date: draft.payload.start_date,
           monthly_salary: draft.payload.monthly_salary,
           fte_percent: draft.payload.fte_percent,
@@ -605,7 +717,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       : createEmployment(ctx.company.id, empId, draft.payload);
     void op
       .then(() => {
-        show(ctx.employmentForm, false);
+        closeEmploymentForm();
         return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
@@ -615,14 +727,16 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         );
       })
       .finally(() => {
+        savingEmployment = false;
         btn.disabled = false;
       });
   });
 
   const skattekortYearInput = el<HTMLInputElement>('#skattekort-year');
-  skattekortYearInput.value = String(new Date().getFullYear());
+  skattekortYearInput.value = osloToday().slice(0, 4);
 
   el('#fetch-skattekort-btn').addEventListener('click', () => {
+    if (fetchingSkattekort || !mayWrite(ctx)) return;
     const year = parseYearInput(skattekortYearInput.value);
     if (year === null) {
       setStatus(
@@ -635,6 +749,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       return;
     }
     const btn = el<HTMLButtonElement>('#fetch-skattekort-btn');
+    fetchingSkattekort = true;
     btn.disabled = true;
     btn.textContent = t('Henter skattekort …', 'Fetching tax cards …');
     setStatus(ctx.fetchStatus, '');
@@ -661,6 +776,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         );
       })
       .finally(() => {
+        fetchingSkattekort = false;
         btn.disabled = false;
         btn.textContent = t(
           'Hent skattekort fra Skatteetaten',
@@ -672,5 +788,6 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   return {
     renderEmployees,
     openEmploymentForm,
+    scrubSensitiveInputs,
   };
 }

@@ -4,29 +4,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
-
-from myntos.aarsregnskap.models import AarsregnskapFiling
-from myntos.aksjonaer.models import AksjonaerFiling
-from myntos.amelding.models import AmeldingSubmission
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.domain.ledger.models import Company
-from myntos.domain.mva.models import MvaFiling
 from myntos.saft.archive import safe_relative_path as _safe_relative_path
-from myntos.saft.dump_export.common import _EXT_FOR_MIME, _DumpWriter, _load_or_missing
-from myntos.saft.models import ImportedDocument
-from myntos.skattemelding.models import SkattemeldingAttachment, SkattemeldingFiling
+from myntos.saft.dump_export.common import (
+    _EXT_FOR_MIME,
+    _DumpWriter,
+    _load_or_missing,
+    is_enk_skattemelding_filing,
+)
+from myntos.saft.dump_export.snapshot import DumpSnapshot
 from myntos.storage.base import DocumentStorage
 
 
 async def _export_filings(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
     company: Company,
+    snapshot: DumpSnapshot,
     include_unmasked_fnr_filings: bool = True,
 ) -> None:
     """Export MVA, skattemelding, RF-1086, årsregnskap, and a-melding filings and receipts."""
@@ -37,14 +33,7 @@ async def _export_filings(
         "aarsregnskap": [],
         "amelding": [],
     }
-    mva_filings = list(
-        await db.scalars(
-            select(MvaFiling)
-            .options(selectinload(MvaFiling.documents))
-            .where(MvaFiling.company_id == company.id)
-            .order_by(MvaFiling.year, MvaFiling.period_index, MvaFiling.id)
-        )
-    )
+    mva_filings = snapshot.mva_filings
     for mf in mva_filings:
         prefix = f"innleveringer/mva/{mf.year}-termin{mf.period_index}-id{mf.id}"
         mva_xml: str | None = (
@@ -74,23 +63,10 @@ async def _export_filings(
             }
         )
 
-    is_enk_company = (company.organisation_form or "").strip().upper() == "ENK"
-    skatt_filings = list(
-        await db.scalars(
-            select(SkattemeldingFiling)
-            .options(selectinload(SkattemeldingFiling.documents))
-            .where(SkattemeldingFiling.company_id == company.id)
-            .order_by(SkattemeldingFiling.year, SkattemeldingFiling.id)
-        )
-    )
-    has_enk_skatt = is_enk_company or any(
-        isinstance(sf.answers, dict) and "naeringstype" in sf.answers for sf in skatt_filings
-    )
+    skatt_filings = snapshot.skatt_filings
     for sf in skatt_filings:
         prefix = f"innleveringer/skattemelding/{sf.year}-id{sf.id}"
-        is_enk_filing = is_enk_company or (
-            isinstance(sf.answers, dict) and "naeringstype" in sf.answers
-        )
+        is_enk_filing = is_enk_skattemelding_filing(company, sf)
         omit_enk_skatt = is_enk_filing and not include_unmasked_fnr_filings
         skatt_xml: str | None = (
             writer.add_bytes(f"{prefix}/skattemelding.xml", sf.request_xml.encode("utf-8"))
@@ -119,17 +95,7 @@ async def _export_filings(
             }
         )
 
-    skatt_atts = (
-        []
-        if (has_enk_skatt and not include_unmasked_fnr_filings)
-        else list(
-            await db.scalars(
-                select(SkattemeldingAttachment)
-                .where(SkattemeldingAttachment.company_id == company.id)
-                .order_by(SkattemeldingAttachment.year, SkattemeldingAttachment.id)
-            )
-        )
-    )
+    skatt_atts = snapshot.skatt_atts
     for satt in skatt_atts:
         safe_sa = sanitise_filename(satt.filename)
         t = f"innleveringer/skattemelding/{satt.year}_vedlegg_id{satt.id}_{safe_sa}"
@@ -142,14 +108,7 @@ async def _export_filings(
             writer.add_bytes(f"{t}.mangler.txt", miss.encode("utf-8"))
             writer.warnings.append(f"Mangler skattemelding-vedlegg id {satt.id}.")
 
-    rf_filings = list(
-        await db.scalars(
-            select(AksjonaerFiling)
-            .options(selectinload(AksjonaerFiling.documents))
-            .where(AksjonaerFiling.company_id == company.id)
-            .order_by(AksjonaerFiling.year, AksjonaerFiling.id)
-        )
-    )
+    rf_filings = snapshot.rf_filings
     for rf in rf_filings:
         safe_cls = sanitise_filename(rf.share_class_code)
         prefix = f"innleveringer/rf-1086/{rf.year}-klasse{safe_cls}-id{rf.id}"
@@ -159,9 +118,13 @@ async def _export_filings(
             else None
         )
         for rdoc in rf.documents:
+            rdtype = rdoc.document_type.lower()
+            rfname = rdoc.filename.lower()
             if not include_unmasked_fnr_filings and (
-                rdoc.document_type.lower().startswith("underskjema")
-                or rdoc.filename.lower().startswith("underskjema")
+                "underskjema" in rdtype
+                or "rf-1086-u" in rdtype
+                or "underskjema" in rfname
+                or "rf-1086-u" in rfname
             ):
                 # RF-1086-U underskjema XMLs contain unmasked shareholder fnr.
                 continue
@@ -178,14 +141,7 @@ async def _export_filings(
                 writer.warnings.append(f"Mangler RF-1086-dokument id {rdoc.id}.")
         filings_json["rf1086"].append({"year": rf.year, "status": rf.status, "xml_path": rf_xml})
 
-    aars_filings = list(
-        await db.scalars(
-            select(AarsregnskapFiling)
-            .options(selectinload(AarsregnskapFiling.documents))
-            .where(AarsregnskapFiling.company_id == company.id)
-            .order_by(AarsregnskapFiling.year, AarsregnskapFiling.id)
-        )
-    )
+    aars_filings = snapshot.aars_filings
     for af in aars_filings:
         prefix = f"innleveringer/aarsregnskap/{af.year}-id{af.id}"
         aars_xml: str | None = (
@@ -197,7 +153,7 @@ async def _export_filings(
             writer.add_bytes(f"{prefix}/underskjema.xml", af.underskjema_xml.encode("utf-8"))
         for adoc in af.documents:
             if not include_unmasked_fnr_filings and (
-                adoc.document_type.lower() == "signatur_json" or "signatur" in adoc.filename.lower()
+                "signatur" in adoc.document_type.lower() or "signatur" in adoc.filename.lower()
             ):
                 # Signature JSON holds unmasked 11-digit board personNumber.
                 continue
@@ -216,13 +172,7 @@ async def _export_filings(
             {"year": af.year, "status": af.status, "xml_path": aars_xml}
         )
 
-    amelding_subs = list(
-        await db.scalars(
-            select(AmeldingSubmission)
-            .where(AmeldingSubmission.company_id == company.id)
-            .order_by(AmeldingSubmission.year, AmeldingSubmission.month, AmeldingSubmission.id)
-        )
-    )
+    amelding_subs = snapshot.amelding_subs
     for am in amelding_subs:
         prefix = f"innleveringer/amelding/{am.period}-id{am.id}"
         if include_unmasked_fnr_filings and am.a02_xml_storage_key:
@@ -248,21 +198,14 @@ async def _export_filings(
 
 
 async def _export_imported_docs_and_logo(
-    db: AsyncSession,
     storage: DocumentStorage,
     writer: _DumpWriter,
     *,
     company: Company,
+    snapshot: DumpSnapshot,
 ) -> str | None:
     """Export previously imported documents and the company logo, returning logo archive path."""
-    imported_docs = list(
-        await db.scalars(
-            select(ImportedDocument)
-            .where(ImportedDocument.company_id == company.id)
-            .order_by(ImportedDocument.path, ImportedDocument.id)
-        )
-    )
-    for imp_doc in imported_docs:
+    for imp_doc in snapshot.imported_docs:
         rel = _safe_relative_path(imp_doc.path, fallback=imp_doc.filename)
         target = f"importerte-dokumenter/{rel}"
         c, miss = await _load_or_missing(

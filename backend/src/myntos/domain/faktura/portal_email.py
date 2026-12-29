@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import base64
 import html
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Final
 from urllib.parse import urlparse
 
 from myntos.core.brand import active_brand
@@ -19,8 +19,7 @@ from myntos.domain.faktura.logo import (
     LogoLayout,
 )
 from myntos.domain.faktura.models import DEFAULT_PDF_STYLE, PdfStyle
-
-EMAIL_LOGO_CONTENT_ID: Final = "company-logo@myntos.no"
+from myntos.domain.ledger.bankkonto import format_iban
 
 
 def email_logo_content_id() -> str:
@@ -71,10 +70,28 @@ def format_email_date(day: date, *, language: str = "nb") -> str:
     return f"{day.day}. {_MONTHS_NB[day.month - 1]} {day.year}"
 
 
+def is_norwegian_bban(account: str | None) -> bool:
+    """Whether ``account`` is an 11-digit ASCII Norwegian BBAN (not a foreign IBAN)."""
+    if not account:
+        return False
+    cleaned = account.strip().replace(".", "").replace(" ", "")
+    return len(cleaned) == 11 and cleaned.isascii() and cleaned.isdigit()
+
+
+_IBAN_COMPACT_RE = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$", re.ASCII)
+
+
+def _looks_like_iban(value: str | None) -> bool:
+    if not value:
+        return False
+    compact = value.strip().replace(" ", "").replace(".", "").replace("-", "").upper()
+    return bool(_IBAN_COMPACT_RE.match(compact))
+
+
 def format_norwegian_account(account: str) -> str:
     """Format an 11-digit Norwegian account number as ``XXXX.XX.XXXXX``."""
-    digits = "".join(ch for ch in account if ch.isdigit())
-    if len(digits) == 11:
+    if is_norwegian_bban(account):
+        digits = account.strip().replace(".", "").replace(" ", "")
         return f"{digits[:4]}.{digits[4:6]}.{digits[6:]}"
     return account.strip()
 
@@ -447,6 +464,42 @@ def _render_header_content(
     return f"{brand_table}{heading_html}"
 
 
+_SAFE_DATA_LOGO_RE = re.compile(
+    r"^data:image/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$",
+    re.ASCII,
+)
+_SAFE_CID_LOGO_RE = re.compile(r"^cid:[A-Za-z0-9._@+-]+$", re.ASCII)
+
+
+def _safe_logo_src(logo_src: str | None) -> str | None:
+    """Allow only inline ``cid:`` or base64 ``data:image/...`` logo sources."""
+    if not logo_src:
+        return None
+    if any(
+        ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029" or ch.isspace()
+        for ch in logo_src
+    ):
+        return None
+    if _SAFE_CID_LOGO_RE.match(logo_src) or _SAFE_DATA_LOGO_RE.match(logo_src):
+        return logo_src
+    return None
+
+
+def _safe_http_url(url: str | None) -> str | None:
+    """Allow only absolute ``http`` / ``https`` URLs without control characters."""
+    if not url:
+        return None
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029" for ch in url):
+        return None
+    cleaned = url.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return None
+    return cleaned
+
+
 def compose_email_bodies(
     *,
     heading: str,
@@ -473,6 +526,8 @@ def compose_email_bodies(
     """
     theme = _resolve_theme(style)
     resolved_logo_layout = _resolve_logo_layout(logo_layout)
+    safe_portal_url = _safe_http_url(portal_url)
+    safe_logo_src = _safe_logo_src(logo_src)
     is_en = language == "en"
     portal_prefix = (
         "View and download the document here:" if is_en else "Se og last ned dokumentet her:"
@@ -502,8 +557,8 @@ def compose_email_bodies(
     text_parts = [heading, "", *summary_lines]
     if custom_message and custom_message.strip():
         text_parts.extend(["", custom_message.strip()])
-    if portal_url:
-        text_parts.extend(["", f"{portal_prefix} {portal_url}"])
+    if safe_portal_url:
+        text_parts.extend(["", f"{portal_prefix} {safe_portal_url}"])
     text_parts.extend(["", f"{sign_off}\n{seller_name}"])
     if not has_reply_to:
         text_parts.extend(["", footer_note])
@@ -524,7 +579,7 @@ def compose_email_bodies(
         seller_name=seller_name,
         heading=heading,
         theme=theme,
-        logo_src=logo_src,
+        logo_src=safe_logo_src,
         logo_layout=resolved_logo_layout,
         logo_width_px=logo_width_px,
         logo_height_px=logo_height_px,
@@ -559,13 +614,13 @@ def compose_email_bodies(
     cta_html = (
         f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 22px">'
         "<tr><td>"
-        f'<a href="{html.escape(portal_url)}" '
+        f'<a href="{html.escape(safe_portal_url, quote=True)}" '
         f'style="display:inline-block;padding:10px 20px;background:{theme.button_bg};'
         f"color:{theme.button_fg};text-decoration:none;border-radius:{theme.button_radius};"
         f'font-size:14px;font-weight:600;font-family:{theme.font_family}">'
         f"{html.escape(cta_label)}</a>"
         "</td></tr></table>"
-        if portal_url
+        if safe_portal_url
         else ""
     )
 
@@ -628,12 +683,21 @@ def build_sample_email_preview(
     logo: LogoImage | EmailLogoImage | None,
     portal_base_url: str,
     language: str = "nb",
+    iban: str | None = None,
+    bic: str | None = None,
 ) -> SampleEmailPreview:
     """Compose a realistic sample invoice email using the company's real branding and bank info."""
     is_en = language == "en"
     due_date = issue_date + timedelta(days=14)
     sample_amount = Decimal("12500.00")
     portal_url = f"{portal_base_url.rstrip('/')}/vis-dokument/#token=eksempel"
+    has_norwegian_account = is_norwegian_bban(bank_account)
+    effective_iban = (iban or "").strip() or (
+        bank_account.strip()
+        if bank_account and not has_norwegian_account and _looks_like_iban(bank_account)
+        else None
+    )
+    effective_bic = (bic or "").strip() or None
 
     if is_en:
         subject = f"Invoice {document_number} from {seller_name}"
@@ -642,8 +706,12 @@ def build_sample_email_preview(
             f"Amount: {format_email_amount(sample_amount, 'NOK', language='en')}",
             f"Due date: {format_email_date(due_date, language='en')}",
         ]
-        if bank_account:
+        if bank_account and (has_norwegian_account or not effective_iban):
             summary_lines.append(f"Account number: {format_norwegian_account(bank_account)}")
+        if effective_iban:
+            summary_lines.append(f"IBAN: {format_iban(effective_iban)}")
+        if effective_bic:
+            summary_lines.append(f"BIC/SWIFT: {effective_bic}")
         if payment_reference:
             summary_lines.append(f"KID: {payment_reference}")
         custom_message = (
@@ -657,8 +725,13 @@ def build_sample_email_preview(
             f"Beløp: {format_email_amount(sample_amount, 'NOK', language='nb')}",
             f"Forfallsdato: {format_email_date(due_date, language='nb')}",
         ]
-        if bank_account:
+        if bank_account and (has_norwegian_account or not effective_iban):
             summary_lines.append(f"Kontonummer: {format_norwegian_account(bank_account)}")
+        if not has_norwegian_account:
+            if effective_iban:
+                summary_lines.append(f"IBAN: {format_iban(effective_iban)}")
+            if effective_bic:
+                summary_lines.append(f"BIC/SWIFT: {effective_bic}")
         if payment_reference:
             summary_lines.append(f"KID: {payment_reference}")
         custom_message = (

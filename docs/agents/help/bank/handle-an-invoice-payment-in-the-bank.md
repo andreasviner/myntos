@@ -30,7 +30,7 @@ payment as a sale, which would count the same income twice.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - A bank line under «Ikke avstemt» that says «KID-en hører til faktura … til
   ….».
 - If they already entered the payment as a manual voucher or a sale, reverse

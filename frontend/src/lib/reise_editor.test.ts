@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_RATES_2026, estimateUtlegg } from './reise';
-import { draftLineToPayload, type DraftLineState } from './reise_draft';
+import {
+  draftLineToPayload,
+  estimateTravelDraftLine,
+  type DraftLineState,
+} from './reise_draft';
 import { isPlausibleIsoDate, renderReiseDraftLines, syncOutlayVatSelect } from './reise_editor';
 
 type Listener = (event: unknown) => void;
@@ -197,5 +201,117 @@ describe('renderReiseDraftLines (Bug #37: typeable date + preserved VAT code)', 
     expect(line.tax_code).toBe('0');
     expect(select.value).toBe('0');
     expect(select.disabled).toBe(true);
+  });
+
+  it('rejects invalid non-empty foreign gross_amount override instead of silently dropping it', () => {
+    const validAuto = makeOutlayLine({
+      currency: 'EUR',
+      foreign_amount: '100,00',
+      exchange_rate: '11,50',
+      gross_amount: '',
+      tax_code: '0',
+    });
+    expect(draftLineToPayload(validAuto)).toMatchObject({
+      currency: 'EUR',
+      foreign_amount: '100.00',
+      exchange_rate: '11.50',
+      gross_amount: null,
+      tax_code: '0',
+    });
+
+    const validOverride = makeOutlayLine({
+      currency: 'EUR',
+      foreign_amount: '100,00',
+      exchange_rate: '',
+      gross_amount: '1155,50',
+      tax_code: '0',
+    });
+    expect(draftLineToPayload(validOverride).gross_amount).toBe('1155.50');
+
+    const badText = makeOutlayLine({
+      currency: 'EUR',
+      foreign_amount: '100,00',
+      exchange_rate: '',
+      gross_amount: 'abc',
+      tax_code: '0',
+    });
+    expect(() => draftLineToPayload(badText)).toThrow();
+
+    const negativeOverride = makeOutlayLine({
+      currency: 'EUR',
+      foreign_amount: '100,00',
+      exchange_rate: '',
+      gross_amount: '-10',
+      tax_code: '0',
+    });
+    expect(() => draftLineToPayload(negativeOverride)).toThrow();
+  });
+
+  it('estimates foreign FX outlays with BigInt and applies domestic floor on foreign hybel uten kok', () => {
+    const fxLine = makeOutlayLine({
+      currency: 'EUR',
+      foreign_amount: '1.00',
+      exchange_rate: '10.005',
+      gross_amount: '',
+      tax_code: '0',
+    });
+    expect(
+      estimateTravelDraftLine(fxLine, 'skatteetaten_trekkfri', DEFAULT_RATES_2026, []),
+    ).toMatchObject({
+      gross: '10.01',
+      taxFree: '10.01',
+      taxable: '0.00',
+    });
+
+    const foreignRates = [
+      {
+        code: 'LOW',
+        country: 'Lavsatsland',
+        city: null,
+        label: 'Lavsatsland',
+        daily_rate: '320.00',
+        tax_free_hotel: '320.00',
+        tax_free_day_6_12: '200.00',
+        statens_day_6_12: '213.33',
+        excess_day_6_12: '13.33',
+        tax_free_day_over_12: '320.00',
+        statens_day_over_12: '320.00',
+        excess_day_over_12: '0.00',
+      },
+      {
+        code: 'USA',
+        country: 'USA',
+        city: null,
+        label: 'USA',
+        daily_rate: '950.00',
+        tax_free_hotel: '950.00',
+        tax_free_day_6_12: '200.00',
+        statens_day_6_12: '633.33',
+        excess_day_6_12: '433.33',
+        tax_free_day_over_12: '400.00',
+        statens_day_over_12: '950.00',
+        excess_day_over_12: '550.00',
+      },
+    ];
+    const hybelLow = makeOutlayLine({
+      item_kind: 'diett',
+      diett_type: 'over_hybel_uten_kok',
+      country_code: 'LOW',
+      quantity: 1,
+    });
+    // Domestic 400.00 floor beats foreign 320.00 under statens_sats
+    expect(
+      estimateTravelDraftLine(hybelLow, 'statens_sats', DEFAULT_RATES_2026, foreignRates),
+    ).toMatchObject({ gross: '400.00', taxFree: '400.00', taxable: '0.00' });
+
+    const hybelUsa = makeOutlayLine({
+      item_kind: 'diett',
+      diett_type: 'over_hybel_uten_kok',
+      country_code: 'USA',
+      quantity: 1,
+    });
+    expect(
+      estimateTravelDraftLine(hybelUsa, 'statens_sats', DEFAULT_RATES_2026, foreignRates),
+    ).toMatchObject({ gross: '950.00', taxFree: '400.00', taxable: '550.00' });
   });
 });

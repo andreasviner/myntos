@@ -223,4 +223,26 @@ describe('startConfirmAndActivateEhf', () => {
       '/api/v1/skatt/idporten/start?redirect_to=%2Finnkommende%2F&purpose=bekreft',
     );
   });
+
+  it('throws idporten_not_configured when available is false, but propagates transient 5xx errors', async () => {
+    const notConfigured = await load(
+      jsonResponse(200, { available: false, logged_in: false, purposes: [] }),
+    );
+    await expect(
+      notConfigured.ehfSetup.startConfirmAndActivateEhf(
+        unconfirmedCompany,
+        'send_and_receive',
+        '/innkommende/',
+      ),
+    ).rejects.toMatchObject({ status: 503, code: 'idporten_not_configured' });
+
+    const serverError = await load(jsonResponse(502, { detail: 'Bad gateway' }));
+    await expect(
+      serverError.ehfSetup.startConfirmAndActivateEhf(
+        unconfirmedCompany,
+        'send_and_receive',
+        '/innkommende/',
+      ),
+    ).rejects.toMatchObject({ status: 502 });
+  });
 });

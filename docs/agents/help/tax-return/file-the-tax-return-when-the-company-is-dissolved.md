@@ -27,7 +27,7 @@ Skatteetaten to prepare the return the first time it is checked.
   [End the books when the company is dissolved](https://myntos.no/llms/help/opening-balance-and-year-end/end-the-books-when-the-company-is-dissolved.md).
 - Enhetsregisteret has registered the company as dissolved (oppløst) or
   deleted (slettet). Skatteetaten refuses a forhåndsfastsetting before that.
-- The role «Medlem», «Administrator» or «Eier», BankID, Buypass or
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier», BankID, Buypass or
   Commfides for ID-porten, and the right to file for the company in Altinn
   (daglig leder or styreleder, or someone given the right).
 - Any earlier year still not filed must be filed too.

@@ -8,7 +8,8 @@ voucher with a written explanation (bokføringsloven § 13).
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP
+from collections import deque
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +19,6 @@ from myntos.core.clock import utc_now
 from myntos.domain.ledger import posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
-    BANK_FEE_ACCOUNT,
     DIVIDEND_INCOME_ACCOUNT,
     FAIR_VALUE_DECREASE_ACCOUNT,
     FAIR_VALUE_INCREASE_ACCOUNT,
@@ -30,16 +30,13 @@ from myntos.domain.ledger.chart import (
     SECURITY_LOSS_ACCOUNT,
     VERDIPAPIR_BUY_VOUCHER_TYPE,
     VERDIPAPIR_DIVIDEND_VOUCHER_TYPE,
-    VERDIPAPIR_JOURNAL_ID,
     VERDIPAPIR_SELL_VOUCHER_TYPE,
-    VERDIPAPIR_TRANSFER_VOUCHER_TYPE,
     VERDIPAPIR_VALUATION_VOUCHER_TYPE,
 )
 from myntos.domain.ledger.lookups import write_voucher_explanation as _write_explanation
 from myntos.domain.ledger.models import (
     AccountType,
     Company,
-    Journal,
     Transaction,
     TransactionLine,
 )
@@ -59,18 +56,22 @@ from ._common import (
     _CENT,
     _QTY_QUANT,
     _ZERO_QTY,
+    MAX_MONEY,
     MAX_NOTE,
+    MAX_QTY,
     ZERO,
-    AccountTransferInput,
     SecurityDividendInput,
     SecurityPurchaseInput,
     SecuritySaleInput,
     SecurityValuationInput,
     _check_explanation,
     _check_qty,
-    _ensure_known_active_account,
+    _is_valid_pg_int32,
+    _lock_open_company,
     _money,
+    _numbered_lines,
     _positive_money,
+    _reject_control_chars,
     _resolve_payment_account,
     _resolve_pnl_account,
     _resolve_security_asset_account,
@@ -78,6 +79,12 @@ from ._common import (
 )
 from .crud import get_security
 from .tax import compute_sale_cost_basis
+from .transfers import (
+    record_account_transfer as record_account_transfer,
+)
+from .transfers import (
+    reverse_account_transfer as reverse_account_transfer,
+)
 
 _SHARE_LIKE_TYPES: frozenset[str] = frozenset(
     {
@@ -91,14 +98,16 @@ _BOND_LIKE_TYPES: frozenset[str] = frozenset(
 )
 
 
-def _numbered_lines(lines: list[TransactionLine]) -> list[TransactionLine]:
-    for idx, line in enumerate(lines, start=1):
-        line.record_id = str(idx)
-    return lines
-
-
 def _clean_note(note: str | None) -> str | None:
+    _reject_control_chars(note, multiline=True)
     return (note or "").strip()[:MAX_NOTE] or None
+
+
+def _checked_unit_price(gross: Decimal, qty: Decimal) -> Decimal:
+    raw = gross / qty
+    if not raw.is_finite() or raw > MAX_QTY:
+        raise InvalidOwnedSecurityError("enhetsverdien er for stort")
+    return raw.quantize(_QTY_QUANT, rounding=ROUND_HALF_UP)
 
 
 async def record_security_purchase(
@@ -114,12 +123,22 @@ async def record_security_purchase(
     Per regnskapsloven § 5-4 and skatteloven § 10-32, brokerage commission
     (kurtasje) is capitalized into the security's acquisition cost.
     """
+    company = await _lock_open_company(db, company)
     sec = await get_security(db, company=company, security_id=security_id, for_update=True)
     qty = _check_qty(data.quantity, positive=True)
     gross = _positive_money(data.gross_amount, "kjøpesum")
     fee = _money(data.fee_amount, "kurtasje", signed=False)
     total_cost = (gross + fee).quantize(_CENT)
-    ppu = (gross / qty).quantize(_QTY_QUANT, rounding=ROUND_HALF_UP)
+    next_cost = sec.acquisition_cost + total_cost
+    if (
+        total_cost > MAX_MONEY
+        or next_cost > MAX_MONEY
+        or next_cost + (sec.book_value_adjustment or ZERO) > MAX_MONEY
+    ):
+        raise InvalidOwnedSecurityError("beløpet er for stort")
+    if sec.quantity + qty > MAX_QTY:
+        raise InvalidOwnedSecurityError("antallet er for stort")
+    ppu = _checked_unit_price(gross, qty)
 
     financial_year = await ledger_service.ensure_financial_year(
         db, company, data.event_date.year, on=data.event_date
@@ -194,16 +213,21 @@ async def record_security_purchase(
     )
     db.add(event)
 
+    had_prior_holding = sec.quantity > _ZERO_QTY or any(
+        t.reversal_transaction_pk is None for t in sec.transactions
+    )
     sec.quantity = (sec.quantity + qty).quantize(_QTY_QUANT)
     sec.acquisition_cost = (sec.acquisition_cost + total_cost).quantize(_CENT)
-    if sec.acquired_on is None or data.event_date < sec.acquired_on:
+    if (sec.acquired_on is None and not had_prior_holding) or (
+        sec.acquired_on is not None and data.event_date < sec.acquired_on
+    ):
         sec.acquired_on = data.event_date
     sec.disposed_on = None
     if sec.broker_account_number is None and payment_acc.account_number != "1920":
         sec.broker_account_number = payment_acc.account_number
     sec.updated_at = utc_now()
     await db.flush()
-    refreshed = await get_security(db, company=company, security_id=sec.id)
+    refreshed = await get_security(db, company=company, security_id=sec.id, populate_existing=True)
     return refreshed, event, tx
 
 
@@ -221,6 +245,7 @@ async def record_security_sale(
     balance-sheet account for the book value sold, and posts the realized gain
     (Cr 8074/8079) or loss (Dr 8174/8179) so the voucher balances to the exact øre.
     """
+    company = await _lock_open_company(db, company)
     sec = await get_security(db, company=company, security_id=security_id, for_update=True)
     sold_qty = _check_qty(data.quantity, positive=True)
     if sold_qty > sec.quantity:
@@ -246,15 +271,25 @@ async def record_security_sale(
     if sold_qty == sec.quantity:
         adj_released = current_adj
     elif current_adj != ZERO:
-        adj_released = (current_adj * sold_qty / sec.quantity).quantize(
-            _CENT, rounding=ROUND_HALF_UP
-        )
+        with localcontext() as ctx:
+            ctx.prec = 38
+            adj_released = (current_adj * sold_qty / sec.quantity).quantize(
+                _CENT, rounding=ROUND_HALF_UP
+            )
     else:
         adj_released = ZERO
 
+    # Keep adj_released aligned with book_value_sold so partial FIFO sales after
+    # a write-down never clamp GL 1810 credit to 0 while releasing an unclamped
+    # adjustment (nor leave remaining book value negative), preventing GL drift.
+    remaining_cost = max(ZERO, (sec.acquisition_cost - cost_basis_sold).quantize(_CENT))
+    total_book_before = (sec.acquisition_cost + current_adj).quantize(_CENT)
+    if total_book_before >= ZERO and adj_released > remaining_cost + current_adj:
+        adj_released = (remaining_cost + current_adj).quantize(_CENT)
+    if cost_basis_sold + adj_released < ZERO:
+        adj_released = (-cost_basis_sold).quantize(_CENT)
+
     book_value_sold = (cost_basis_sold + adj_released).quantize(_CENT)
-    if book_value_sold < ZERO:
-        book_value_sold = ZERO
 
     if net_proceeds == ZERO and book_value_sold == ZERO:
         raise InvalidOwnedSecurityError(
@@ -264,7 +299,12 @@ async def record_security_sale(
 
     accounting_gain_loss = (net_proceeds - book_value_sold).quantize(_CENT)
     tax_realized_gain_loss = (net_proceeds - cost_basis_sold).quantize(_CENT)
-    ppu = (gross / sold_qty).quantize(_QTY_QUANT, rounding=ROUND_HALF_UP)
+    if (
+        abs(accounting_gain_loss) > MAX_MONEY
+        or abs(sec.realized_gain_loss + tax_realized_gain_loss) > MAX_MONEY
+    ):
+        raise InvalidOwnedSecurityError("beløpet er for stort")
+    ppu = _checked_unit_price(gross, sold_qty)
 
     financial_year = await ledger_service.ensure_financial_year(
         db, company, data.event_date.year, on=data.event_date
@@ -393,7 +433,7 @@ async def record_security_sale(
         sec.disposed_on = data.event_date
     sec.updated_at = utc_now()
     await db.flush()
-    refreshed = await get_security(db, company=company, security_id=sec.id)
+    refreshed = await get_security(db, company=company, security_id=sec.id, populate_existing=True)
     return refreshed, event, tx
 
 
@@ -411,8 +451,11 @@ async def record_security_dividend(
     optionally debits 8179 for foreign withholding tax (kildeskatt), and
     credits 8090 (dividend) or 8050 (interest) for the gross amount.
     """
+    company = await _lock_open_company(db, company)
     sec = await get_security(db, company=company, security_id=security_id, for_update=True)
     gross = _positive_money(data.gross_amount, "brutto utbytte")
+    if sec.dividends_received + gross > MAX_MONEY:
+        raise InvalidOwnedSecurityError("beløpet er for stort")
     wht = _money(data.withholding_tax, "kildeskatt", signed=False)
     if wht >= gross:
         raise InvalidOwnedSecurityError("kildeskatt må være lavere enn brutto utbytte")
@@ -518,7 +561,7 @@ async def record_security_dividend(
     sec.dividends_received = (sec.dividends_received + gross).quantize(_CENT)
     sec.updated_at = utc_now()
     await db.flush()
-    refreshed = await get_security(db, company=company, security_id=sec.id)
+    refreshed = await get_security(db, company=company, security_id=sec.id, populate_existing=True)
     return refreshed, event, tx
 
 
@@ -537,7 +580,12 @@ async def record_security_valuation(
     follow the historical cost ceiling (regnskapsloven § 5-3); market-based
     current securities (``18xx``) may adjust both below and above cost (§ 5-8).
     """
+    company = await _lock_open_company(db, company)
     sec = await get_security(db, company=company, security_id=security_id, for_update=True)
+    if sec.quantity <= _ZERO_QTY:
+        raise InvalidOwnedSecurityError(
+            "kan ikke bokføre verdiendring når beholdningen er 0 andeler"
+        )
     new_val = _money(data.new_book_value, "ny bokført verdi", signed=False)
     current_book = sec.book_value
     delta = (new_val - current_book).quantize(_CENT)
@@ -654,8 +702,55 @@ async def record_security_valuation(
     sec.book_value_adjustment = ((sec.book_value_adjustment or ZERO) + delta).quantize(_CENT)
     sec.updated_at = utc_now()
     await db.flush()
-    refreshed = await get_security(db, company=company, security_id=sec.id)
+    refreshed = await get_security(db, company=company, security_id=sec.id, populate_existing=True)
     return refreshed, event, tx
+
+
+def _kjop_consumed_by_fifo_sale(sec: OwnedSecurity, target_buy_id: int) -> bool:
+    """Return True when any standing ``SALG`` has consumed shares from ``target_buy_id``."""
+    active = [t for t in sec.transactions if t.reversal_transaction_pk is None]
+    buys = [
+        t for t in active if t.event_type == SecurityEventType.KJOP.value and t.quantity > _ZERO_QTY
+    ]
+    sells = [
+        t for t in active if t.event_type == SecurityEventType.SALG.value and t.quantity > _ZERO_QTY
+    ]
+    if not sells:
+        return False
+    total_bought_qty = sum((t.quantity for t in buys), _ZERO_QTY)
+    total_sold_qty = sum((t.quantity for t in sells), _ZERO_QTY)
+    opening_qty = (sec.quantity + total_sold_qty - total_bought_qty).quantize(_QTY_QUANT)
+    if opening_qty < _ZERO_QTY:
+        return True
+    lots: deque[list[int | Decimal]] = deque()
+    if opening_qty > _ZERO_QTY:
+        lots.append([-1, opening_qty])
+    timeline = sorted(
+        [*buys, *sells],
+        key=lambda t: (
+            t.event_date,
+            0 if t.event_type == SecurityEventType.KJOP.value else 1,
+            t.id,
+        ),
+    )
+    for tx in timeline:
+        if tx.event_type == SecurityEventType.KJOP.value:
+            lots.append([tx.id, tx.quantity])
+        else:
+            to_consume = tx.quantity
+            while to_consume > _ZERO_QTY and lots:
+                lot_id = lots[0][0]
+                lot_qty = lots[0][1]
+                assert isinstance(lot_qty, Decimal)  # noqa: S101
+                take = min(lot_qty, to_consume)
+                if lot_id == target_buy_id and take > _ZERO_QTY:
+                    return True
+                if take == lot_qty:
+                    lots.popleft()
+                else:
+                    lots[0][1] = lot_qty - take
+                to_consume -= take
+    return False
 
 
 async def reverse_security_transaction(
@@ -667,28 +762,58 @@ async def reverse_security_transaction(
     reversed_by_user_id: int | None = None,
 ) -> tuple[OwnedSecurity, SecurityTransaction, Transaction]:
     """Reverse one posted security event with a written reason and restore position safely."""
+    # Lock Company first (canonical lock order: Company -> OwnedSecurity ->
+    # SecurityTransaction -> FinancialYear -> Journal) and reject out-of-range IDs.
+    if not _is_valid_pg_int32(event_id):
+        raise SecurityTransactionNotFoundError("finner ikke verdipapirhendelsen")
+    company = await _lock_open_company(db, company)
+    security_id = await db.scalar(
+        select(SecurityTransaction.security_id).where(
+            SecurityTransaction.id == event_id,
+            SecurityTransaction.company_id == company.id,
+        )
+    )
+    if security_id is None:
+        raise SecurityTransactionNotFoundError("finner ikke verdipapirhendelsen")
+    cleaned = _check_explanation(explanation)
+
+    sec = await get_security(db, company=company, security_id=security_id, for_update=True)
     event = await db.scalar(
         select(SecurityTransaction)
         .where(
             SecurityTransaction.id == event_id,
             SecurityTransaction.company_id == company.id,
+            SecurityTransaction.security_id == sec.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if event is None:
         raise SecurityTransactionNotFoundError("finner ikke verdipapirhendelsen")
-    cleaned = _check_explanation(explanation)
     if event.transaction_pk is None or event.reversal_transaction_pk is not None:
         raise SecurityStateError("hendelsen er allerede reversert eller har ikke noe bilag")
-
-    sec = await get_security(db, company=company, security_id=event.security_id, for_update=True)
 
     # Guard position integrity before writing any reversal voucher.
     if event.event_type == SecurityEventType.KJOP.value:
         next_qty = sec.quantity - event.quantity
         next_cost = sec.acquisition_cost - event.cost_basis_delta
         current_adj = sec.book_value_adjustment or ZERO
-        if next_qty < _ZERO_QTY or next_cost < ZERO:
+        # Block reversing a buy when any later standing sale exists (covers both
+        # FIFO consumption and weighted-average "snitt" sales whose cost basis
+        # drew proportionally from every lot held at the time of the sale).
+        has_later_sale = any(
+            tx.event_type == SecurityEventType.SALG.value
+            and tx.reversal_transaction_pk is None
+            and tx.id > event.id
+            for tx in sec.transactions
+        )
+        if (
+            next_qty < _ZERO_QTY
+            or next_cost < ZERO
+            or (next_qty == _ZERO_QTY and next_cost != ZERO)
+            or _kjop_consumed_by_fifo_sale(sec, event.id)
+            or has_later_sale
+        ):
             raise SecurityStateError(
                 "kan ikke reversere kjøpet før salg som bruker disse andelene er reversert"
             )
@@ -698,11 +823,61 @@ async def reverse_security_transaction(
                 "Reverser verdiendringen først"
             )
     elif event.event_type == SecurityEventType.VERDIENDRING.value:
+        if sec.quantity <= _ZERO_QTY:
+            raise SecurityStateError(
+                "kan ikke reversere verdiendringen når beholdningen er 0 andeler. "
+                "Reverser salget først"
+            )
+        # Sales release book_value_adjustment in execution (id) order, so even a
+        # backdated sale recorded after this valuation (tx.id > event.id) has
+        # already consumed part of this valuation adjustment.
+        later_sale_released_adj = any(
+            tx.event_type == SecurityEventType.SALG.value
+            and tx.reversal_transaction_pk is None
+            and tx.book_value_adjustment_delta != ZERO
+            and (tx.id > event.id or (tx.event_date, tx.id) > (event.event_date, event.id))
+            for tx in sec.transactions
+        )
+        if later_sale_released_adj:
+            raise SecurityStateError(
+                "kan ikke reversere verdiendringen før etterfølgende salg som har brukt "
+                "verdiendringen er reversert"
+            )
         next_adj = (sec.book_value_adjustment or ZERO) - event.book_value_adjustment_delta
         if sec.acquisition_cost + next_adj < ZERO:
             raise SecurityStateError(
                 "kan ikke reversere verdiendringen fordi bokført verdi da blir negativ"
             )
+        if sec.account_code.startswith("13") and next_adj > ZERO:
+            raise SecurityStateError(
+                "kan ikke reversere verdiendringen fordi finansielle anleggsmidler (13xx) "
+                "ikke kan oppskrives over historisk kostpris (regnskapsloven § 5-3)"
+            )
+    elif event.event_type == SecurityEventType.SALG.value:
+        # Subsequent sales computed their FIFO/average cost basis after this sale;
+        # reversing an earlier sale out of order corrupts remaining lot cost basis.
+        has_later_sale = any(
+            tx.id != event.id
+            and tx.event_type == SecurityEventType.SALG.value
+            and tx.reversal_transaction_pk is None
+            and tx.id > event.id
+            for tx in sec.transactions
+        )
+        if has_later_sale:
+            raise SecurityStateError(
+                "kan ikke reversere et tidligere salg før senere salg på samme verdipapir er "
+                "reversert"
+            )
+        if sec.quantity + event.quantity > MAX_QTY:
+            raise InvalidOwnedSecurityError("antallet er for stort")
+        restored_cost = sec.acquisition_cost - event.cost_basis_delta
+        restored_adj = (sec.book_value_adjustment or ZERO) - event.book_value_adjustment_delta
+        if (
+            restored_cost > MAX_MONEY
+            or restored_cost + restored_adj > MAX_MONEY
+            or abs(sec.realized_gain_loss - event.realized_gain_loss) > MAX_MONEY
+        ):
+            raise InvalidOwnedSecurityError("beløpet er for stort")
 
     original = await ledger_service.get_voucher(
         db, company=company, voucher_pk=event.transaction_pk
@@ -739,6 +914,21 @@ async def reverse_security_transaction(
         sec.acquisition_cost = max(
             ZERO, (sec.acquisition_cost - event.cost_basis_delta).quantize(_CENT)
         )
+        remaining_buys = [
+            tx
+            for tx in sec.transactions
+            if tx.id != event.id
+            and tx.event_type == SecurityEventType.KJOP.value
+            and tx.reversal_transaction_pk is None
+        ]
+        if sec.quantity <= _ZERO_QTY:
+            sec.acquired_on = None
+        elif remaining_buys:
+            earliest_buy = min(tx.event_date for tx in remaining_buys)
+            if sec.acquired_on is None or sec.acquired_on == event.event_date:
+                sec.acquired_on = earliest_buy
+        elif sec.acquired_on == event.event_date:
+            sec.acquired_on = None
     elif event.event_type == SecurityEventType.SALG.value:
         sec.quantity = (sec.quantity + event.quantity).quantize(_QTY_QUANT)
         sec.acquisition_cost = (sec.acquisition_cost - event.cost_basis_delta).quantize(_CENT)
@@ -759,141 +949,5 @@ async def reverse_security_transaction(
 
     sec.updated_at = utc_now()
     await db.flush()
-    refreshed = await get_security(db, company=company, security_id=sec.id)
+    refreshed = await get_security(db, company=company, security_id=sec.id, populate_existing=True)
     return refreshed, event, reversal
-
-
-# --- Inter-account transfers (e.g. 1920 Bank <-> 1960 Nordnet) --------------------
-
-
-async def record_account_transfer(
-    db: AsyncSession,
-    *,
-    company: Company,
-    data: AccountTransferInput,
-    created_by_user_id: int | None = None,
-) -> Transaction:
-    """Post an internal transfer between two bank/broker accounts (e.g. Dr 1960 / Cr 1920)."""
-    amount = _positive_money(data.amount, "overføringsbeløp")
-    fee = _money(data.fee_amount, "overføringsgebyr", signed=False)
-    from_acc = await _resolve_payment_account(
-        db, company=company, payment_account=data.from_account
-    )
-    to_acc = await _resolve_payment_account(db, company=company, payment_account=data.to_account)
-    if from_acc.account_number == to_acc.account_number:
-        raise InvalidOwnedSecurityError("fra-konto og til-konto må være to ulike kontoer")
-
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, data.occurred_on.year, on=data.occurred_on
-    )
-    journal = await _verd_journal(db, company)
-    custom_desc = (data.description or "").strip()
-    desc = custom_desc or (
-        f"Overføring fra {from_acc.account_number} {from_acc.description} "
-        f"til {to_acc.account_number} {to_acc.description}"
-    )
-
-    lines: list[TransactionLine] = [
-        TransactionLine(
-            account=to_acc,
-            description=f"Innskudd fra {from_acc.account_number}"[:255],
-            debit=amount,
-            credit=ZERO,
-        ),
-        TransactionLine(
-            account=from_acc,
-            description=f"Overført til {to_acc.account_number}"[:255],
-            debit=ZERO,
-            credit=(amount + fee).quantize(_CENT),
-        ),
-    ]
-    if fee > ZERO:
-        fee_acc = await _ensure_known_active_account(db, company=company, number=BANK_FEE_ACCOUNT)
-        lines.insert(
-            1,
-            TransactionLine(
-                account=fee_acc,
-                description=(
-                    f"Gebyr overføring {from_acc.account_number} -> {to_acc.account_number}"
-                )[:255],
-                debit=fee,
-                credit=ZERO,
-            ),
-        )
-
-    tx = Transaction(
-        journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, journal.id, financial_year.year
-        ),
-        financial_year=financial_year.year,
-        period=data.occurred_on.month,
-        transaction_date=data.occurred_on,
-        gl_posting_date=data.occurred_on,
-        description=desc[:255],
-        voucher_type=VERDIPAPIR_TRANSFER_VOUCHER_TYPE,
-        created_by_user_id=created_by_user_id,
-    )
-    tx.lines = _numbered_lines(lines)
-    posting.post(tx)
-    db.add(tx)
-    await db.flush()
-    return tx
-
-
-async def reverse_account_transfer(
-    db: AsyncSession,
-    *,
-    company: Company,
-    voucher_id: int,
-    explanation: str,
-    reversed_by_user_id: int | None = None,
-) -> Transaction:
-    """Reverse a posted VERD inter-account transfer voucher with a written explanation."""
-    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
-    # Lock the original voucher row to serialize concurrent reversal clicks.
-    await db.scalar(select(Transaction.id).where(Transaction.id == original.id).with_for_update())
-    journal_code = await db.scalar(
-        select(Journal.journal_id).where(Journal.id == original.journal_id)
-    )
-    if (
-        journal_code != VERDIPAPIR_JOURNAL_ID
-        or original.voucher_type != VERDIPAPIR_TRANSFER_VOUCHER_TYPE
-    ):
-        raise SecurityTransactionNotFoundError(
-            "finner ikke kontooverføringen i verdipapirjournalen"
-        )
-    cleaned = _check_explanation(explanation)
-    if original.reverses_transaction_pk is not None:
-        raise SecurityStateError("et reverseringsbilag kan ikke reverseres på nytt")
-    already = await db.scalar(
-        select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
-    )
-    if already is not None:
-        raise SecurityStateError("overføringen er allerede reversert")
-
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
-    )
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, original.journal_id, financial_year.year
-        ),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=financial_year.year,
-        description=f"Reversering av {original.transaction_id}: {original.description}"[:255],
-    )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = reversed_by_user_id
-    posting.post(reversal)
-    db.add(reversal)
-    try:
-        await db.flush()
-    except IntegrityError as error:
-        raise SecurityStateError(
-            "overføringen ble allerede reversert i en annen forespørsel"
-        ) from error
-    await _write_explanation(db, company, reversal, cleaned)
-    return reversal

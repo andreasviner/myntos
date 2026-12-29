@@ -34,7 +34,7 @@ directly inside the chat window or downloaded via «Last ned PDF».
 ## Before they start
 
 - Signed in with the right company chosen at the top right.
-- The role «Medlem», «Administrator» or «Eier» to send questions («Leser» can
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to send questions («Leser» can
   read saved conversations).
 - KI switched on for the company under «Innstillinger for selskapet» →
   «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`).
@@ -69,7 +69,7 @@ directly inside the chat window or downloaded via «Last ned PDF».
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «KI er slått av for dette selskapet» | KI is switched off for this company | An owner or administrator clicks «Slå på KI i innstillinger» (`https://myntos.no/organisasjon/#ki`) and ticks «Bruk KI i Myntos for …» |
-| «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Ask with «Lite» (unlimited), wait until Monday 00:00 when the weekly quota resets, or have the owner choose/upgrade a plan at `https://myntos.no/planer/` |
+| «Medium», «Smart» or «Ultra» is greyed out | The company has no active KI plan covering that level («Ultra» requires KI Pro or KI Ekspert), or this week's quota is spent | Ask with «Lite» (unlimited), wait until Monday 00:00 when the weekly quota resets, or have the owner choose/upgrade a plan at `https://myntos.no/planer/` |
 | «KI svarte ikke akkurat nå. Prøv igjen om litt.» | Løynd did not answer | Try sending the question again in a moment |
 
 ## Good to know

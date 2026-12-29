@@ -15,6 +15,7 @@ import {
   type HubLink,
 } from './dashboard_hub_data';
 import { el, setStatus, show } from './dom';
+import { safeInternalPath } from './links';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -47,7 +48,7 @@ function renderFooterLinks(container: HTMLElement, links: readonly HubLink[]): v
   container.replaceChildren(
     ...links.map((item) => {
       const a = document.createElement('a');
-      a.href = item.href;
+      a.href = safeInternalPath(item.href) ?? '/';
       a.textContent = item.label;
       return a;
     }),
@@ -67,7 +68,7 @@ function buildMetricCell(metric: HubBankMetric): HTMLElement {
   dd.className = 'dash-hub-metric-val';
   if (metric.href !== undefined) {
     const link = document.createElement('a');
-    link.href = metric.href;
+    link.href = safeInternalPath(metric.href) ?? '/';
     link.textContent = metric.value;
     dd.append(link);
   } else {
@@ -158,7 +159,7 @@ export function createDashboardHub(): DashboardHubController {
         const li = document.createElement('li');
         const link = document.createElement('a');
         link.className = 'dash-action-row';
-        link.href = item.href;
+        link.href = safeInternalPath(item.href) ?? '/';
         if (item.tone !== 'neutral') link.dataset.tone = item.tone;
 
         const copy = document.createElement('span');
@@ -215,7 +216,7 @@ export function createDashboardHub(): DashboardHubController {
 
     const headerLink = el<HTMLAnchorElement>('#hub-bank-link');
     headerLink.textContent = model.headerLink.label;
-    headerLink.href = model.headerLink.href;
+    headerLink.href = safeInternalPath(model.headerLink.href) ?? '/';
     show(headerLink, true);
 
     const accountsList = el<HTMLUListElement>('#hub-accounts-list');
@@ -309,6 +310,7 @@ export function createDashboardHub(): DashboardHubController {
       render();
     },
     clearOnError(): void {
+      company = null;
       show(el('#overview-hub'), false);
     },
   };

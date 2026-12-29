@@ -9,9 +9,12 @@ however many times it talks to Frankfurt, and that is the number worth keeping
 down, not the SQL.
 """
 
+import asyncio
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
-from urllib.parse import urlsplit
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError, DisconnectionError
@@ -21,6 +24,9 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction, UOWTransaction
+from sqlalchemy.sql.elements import TextClause
+from sqlalchemy.sql.selectable import TextualSelect
 
 from myntos.core.config import get_settings
 
@@ -61,13 +67,16 @@ def is_pooled_database_url(url: str) -> bool:
     pooled endpoints without code changes or runtime
     ``DuplicatePreparedStatementError`` failures.
     """
+    cleaned = url.strip()
+    if cleaned.lower().startswith("sqlite"):
+        return False
     raw_env = os.environ.get("DB_DISABLE_STATEMENT_CACHE")
     if raw_env is not None and raw_env.strip():
         if raw_env.strip().lower() in _TRUE_ENV_VALUES:
             return True
     elif get_settings().db_disable_statement_cache:
         return True
-    parsed = urlsplit(url.strip())
+    parsed = urlsplit(cleaned)
     host = (parsed.hostname or "").lower()
     if not host:
         return False
@@ -89,9 +98,11 @@ def direct_migration_url(url: str) -> str:
     lower_host = host.lower()
     if "-pooler." not in lower_host or not lower_host.endswith(".neon.tech"):
         return raw
-    idx = lower_host.index("-pooler.")
-    direct_host = host[:idx] + host[idx + len("-pooler") :]
-    return raw.replace(host, direct_host, 1)
+    userinfo, sep, hostport = parsed.netloc.rpartition("@")
+    idx = hostport.lower().index("-pooler.")
+    direct_hostport = hostport[:idx] + hostport[idx + len("-pooler") :]
+    direct_netloc = f"{userinfo}{sep}{direct_hostport}"
+    return urlunsplit((parsed.scheme, direct_netloc, parsed.path, parsed.query, parsed.fragment))
 
 
 def database_engine_kwargs(url: str) -> dict[str, object]:
@@ -104,7 +115,7 @@ def database_engine_kwargs(url: str) -> dict[str, object]:
             POOL_RECYCLE_SECONDS,
         ),
     }
-    if not url.startswith("sqlite"):
+    if not url.strip().lower().startswith("sqlite"):
         kwargs.update(
             pool_size=_positive_int_setting("DB_POOL_SIZE", settings.db_pool_size, POOL_SIZE),
             max_overflow=_positive_int_setting(
@@ -123,7 +134,204 @@ def database_engine_kwargs(url: str) -> dict[str, object]:
     return kwargs
 
 
-async def release_db_before_io(db: AsyncSession, *, commit_dirty: bool = False) -> None:
+_DIRTY_TX_IDS_KEY = "_myntos_dirty_tx_ids"
+_LOCKED_TX_IDS_KEY = "_myntos_locked_tx_ids"
+# Sentinel recorded when ``do_orm_execute`` runs a write/lock on a fresh session
+# before SQLAlchemy autobegins the root ``SessionTransaction``.
+_ROOT_TX_AUTOBEGIN_SENTINEL = 0
+_LEADING_SQL_COMMENTS_RE = re.compile(
+    r"^(?:\s|--[^\n]*(?:\n|$)|/\*.*?\*/)+",
+    re.DOTALL,
+)
+_READ_ONLY_SQL_KEYWORDS = frozenset({"SELECT", "SHOW", "PRAGMA", "VALUES"})
+_CTE_WRITE_SQL_RE = re.compile(
+    r"\b(?:INSERT|UPDATE|DELETE|MERGE)\b",
+    re.IGNORECASE,
+)
+_EXPLAIN_ANALYZE_RE = re.compile(r"\bANALYZE\b", re.IGNORECASE)
+_RAW_WRITE_FUNC_RE = re.compile(r"\b(?:setval|nextval)\s*\(", re.IGNORECASE)
+_RAW_ROW_LOCK_RE = re.compile(
+    r"\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b",
+    re.IGNORECASE,
+)
+_RAW_XACT_LOCK_FUNC_RE = re.compile(
+    r"\bpg_(?:try_)?advisory_xact_lock(?:_shared)?\s*\(",
+    re.IGNORECASE,
+)
+
+
+def _tx_id_set(session: Session, key: str) -> set[int]:
+    ids = session.info.get(key)
+    if not isinstance(ids, set):
+        ids = set()
+        session.info[key] = ids
+    return ids
+
+
+def _raw_sql_is_write(sql: str) -> bool:
+    """Return True if a raw ``text(...)`` statement may mutate database state."""
+    cleaned = _LEADING_SQL_COMMENTS_RE.sub("", sql)
+    if not cleaned:
+        return False
+    first_word = cleaned.split(None, 1)[0].rstrip(";(,").upper()
+    if first_word == "EXPLAIN":
+        # ``EXPLAIN ANALYZE`` actually executes the inner statement.
+        return bool(_EXPLAIN_ANALYZE_RE.search(cleaned))
+    if first_word in _READ_ONLY_SQL_KEYWORDS:
+        return bool(_RAW_WRITE_FUNC_RE.search(cleaned))
+    if first_word == "WITH":
+        return bool(_CTE_WRITE_SQL_RE.search(cleaned) or _RAW_WRITE_FUNC_RE.search(cleaned))
+    return True
+
+
+def _raw_sql_acquires_lock(sql: str) -> bool:
+    """Return True if a raw ``text(...)`` query acquires a transaction-scoped lock."""
+    cleaned = _LEADING_SQL_COMMENTS_RE.sub("", sql)
+    if not cleaned:
+        return False
+    return bool(_RAW_ROW_LOCK_RE.search(cleaned) or _RAW_XACT_LOCK_FUNC_RE.search(cleaned))
+
+
+def _mark_active_tx(session: Session, key: str, *, root_only: bool = False) -> None:
+    tx = (
+        session.get_transaction()
+        if root_only
+        else (session.get_nested_transaction() or session.get_transaction())
+    )
+    _tx_id_set(session, key).add(id(tx) if tx is not None else _ROOT_TX_AUTOBEGIN_SENTINEL)
+
+
+def _on_after_flush(session: Session, flush_context: UOWTransaction) -> None:
+    if flush_context.states:
+        _mark_active_tx(session, _DIRTY_TX_IDS_KEY)
+
+
+def _unwrap_statement(stmt: object) -> object:
+    """Unwrap ``FromStatement`` / ``TextualSelect`` wrappers to inspect inner SQL/locks."""
+    seen: set[int] = set()
+    current = stmt
+    while id(current) not in seen and (
+        isinstance(current, TextualSelect) or type(current).__name__ == "FromStatement"
+    ):
+        seen.add(id(current))
+        inner = getattr(current, "element", None)
+        if inner is None:
+            break
+        current = inner
+    return current
+
+
+def _on_do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
+    stmt = orm_execute_state.statement
+    inner = _unwrap_statement(stmt)
+    is_write = (
+        orm_execute_state.is_insert
+        or orm_execute_state.is_update
+        or orm_execute_state.is_delete
+        or (isinstance(inner, TextClause) and _raw_sql_is_write(inner.text))
+    )
+    if is_write:
+        _mark_active_tx(orm_execute_state.session, _DIRTY_TX_IDS_KEY)
+    raw_xact_lock = isinstance(inner, TextClause) and bool(
+        _RAW_XACT_LOCK_FUNC_RE.search(_LEADING_SQL_COMMENTS_RE.sub("", inner.text))
+    )
+    acquires_lock = (
+        getattr(stmt, "_for_update_arg", None) is not None
+        or getattr(inner, "_for_update_arg", None) is not None
+        or (isinstance(inner, TextClause) and _raw_sql_acquires_lock(inner.text))
+    )
+    if acquires_lock:
+        _mark_active_tx(orm_execute_state.session, _LOCKED_TX_IDS_KEY, root_only=raw_xact_lock)
+
+
+def _on_after_commit(session: Session) -> None:
+    for key in (_DIRTY_TX_IDS_KEY, _LOCKED_TX_IDS_KEY):
+        ids = session.info.get(key)
+        if not isinstance(ids, set) or not ids:
+            continue
+        if session.in_nested_transaction():
+            nested_tx = session.get_nested_transaction()
+            if nested_tx is not None and id(nested_tx) in ids:
+                ids.discard(id(nested_tx))
+                if nested_tx.parent is not None:
+                    ids.add(id(nested_tx.parent))
+        else:
+            ids.clear()
+
+
+def _on_after_rollback(session: Session) -> None:
+    for key in (_DIRTY_TX_IDS_KEY, _LOCKED_TX_IDS_KEY):
+        ids = session.info.get(key)
+        if not isinstance(ids, set) or not ids:
+            continue
+        if session.in_nested_transaction():
+            nested_tx = session.get_nested_transaction()
+            if nested_tx is not None:
+                ids.discard(id(nested_tx))
+        else:
+            ids.clear()
+
+
+def _on_after_soft_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
+    for key in (_DIRTY_TX_IDS_KEY, _LOCKED_TX_IDS_KEY):
+        ids = session.info.get(key)
+        if not isinstance(ids, set) or not ids:
+            continue
+        ids.discard(id(previous_transaction))
+        if not session.in_transaction():
+            ids.clear()
+
+
+def _on_after_transaction_end(session: Session, transaction: SessionTransaction) -> None:
+    """Clean up closed/aborted tx IDs (including outer savepoint rollback & ``db.close()``)."""
+    for key in (_DIRTY_TX_IDS_KEY, _LOCKED_TX_IDS_KEY):
+        ids = session.info.get(key)
+        if not isinstance(ids, set) or not ids:
+            continue
+        ids.discard(id(transaction))
+        if not session.in_transaction():
+            ids.clear()
+
+
+def _install_write_tracking_listeners() -> None:
+    """Attach global SQLAlchemy Session listeners tracking flushed/Core writes & tx locks."""
+    for event_name, listener in (
+        ("after_flush", _on_after_flush),
+        ("do_orm_execute", _on_do_orm_execute),
+        ("after_commit", _on_after_commit),
+        ("after_rollback", _on_after_rollback),
+        ("after_soft_rollback", _on_after_soft_rollback),
+        ("after_transaction_end", _on_after_transaction_end),
+    ):
+        if not event.contains(Session, event_name, listener):
+            event.listen(Session, event_name, listener)
+
+
+_install_write_tracking_listeners()
+
+
+def _session_has_tracked_tx(db: AsyncSession, key: str) -> bool:
+    if not db.in_transaction():
+        return False
+    sync_sess = getattr(db, "sync_session", None)
+    info = getattr(sync_sess, "info", None)
+    ids = info.get(key) if isinstance(info, dict) else None
+    return isinstance(ids, set) and bool(ids)
+
+
+def has_uncommitted_writes(db: AsyncSession) -> bool:
+    """Whether ``db`` holds pending, flushed, or Core/raw DML writes in its active transaction."""
+    if db.new or db.dirty or db.deleted:
+        return True
+    return _session_has_tracked_tx(db, _DIRTY_TX_IDS_KEY)
+
+
+def has_active_tx_locks(db: AsyncSession) -> bool:
+    """Whether ``db`` acquired row or xact advisory locks in its active transaction."""
+    return _session_has_tracked_tx(db, _LOCKED_TX_IDS_KEY)
+
+
+async def release_db_before_io(db: AsyncSession, *, commit_dirty: bool = False) -> bool:
     """Return a checked-out DB connection to the pool before slow external I/O.
 
     Routes that inject ``DbSession`` open an implicit read transaction during
@@ -132,18 +340,52 @@ async def release_db_before_io(db: AsyncSession, *, commit_dirty: bool = False) 
     10-120 seconds, that connection stays checked out ``idle in transaction``
     and can exhaust ``pool_size + max_overflow`` under moderate concurrency.
 
-    When the session holds no pending writes (or ``commit_dirty=True``), this
-    commits the transaction so SQLAlchemy immediately returns the underlying
-    connection to the pool while preserving already-loaded ORM attributes
-    (``expire_on_commit=False``). Pending writes are left untouched by default
-    so multi-step atomic handlers are never partially committed.
+    When the session holds no pending, flushed, or Core DML writes and no
+    active row/advisory locks (or ``commit_dirty=True`` outside a savepoint),
+    this commits the transaction so SQLAlchemy immediately returns the
+    underlying connection to the pool while preserving already-loaded ORM
+    attributes (``expire_on_commit=False``). Active savepoints
+    (``db.in_nested_transaction()``), uncommitted writes, and active row locks
+    are never committed early when ``commit_dirty=False``.
+
+    Returns ``True`` when no DB transaction remains open (either already idle or
+    released here), and ``False`` when the transaction was intentionally kept
+    open to protect enclosing writes, locks, or a savepoint.
     """
     if not db.in_transaction():
-        return
-    has_pending_writes = bool(db.new or db.dirty or db.deleted)
-    if has_pending_writes and not commit_dirty:
-        return
+        return True
+    if db.in_nested_transaction() is True:
+        return False
+    if (has_uncommitted_writes(db) or has_active_tx_locks(db)) and not commit_dirty:
+        return False
     await db.commit()
+    return True
+
+
+async def run_uninterruptible[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Await ``coro`` to completion even on caller cancellation, then re-raise.
+
+    Unlike bare ``await asyncio.shield(coro)`` (which immediately propagates
+    ``CancelledError`` to the caller while leaving ``coro`` running concurrently
+    on the same request-scoped ``AsyncSession`` as FastAPI's ``get_session()``
+    teardown), this helper waits for the underlying task to finish before
+    re-raising ``CancelledError`` so the DB commit or rollback completes
+    cleanly first.
+    """
+    task: asyncio.Task[T] = asyncio.ensure_future(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                raise exc
+        raise asyncio.CancelledError
+    return task.result()
 
 
 async def retry_first_read_on_disconnect[T](
@@ -192,6 +434,56 @@ def _reject_closed_driver_connection(
         raise DisconnectionError("Pooled driver connection is already closed")
 
 
+def _ensure_sqlite_tx_before_savepoint(
+    conn: Any,
+    cursor: Any,
+    statement: str,
+    _parameters: object,
+    _context: object,
+    _executemany: bool,
+) -> None:
+    """Start an explicit SQLite transaction before ``SAVEPOINT`` when idle.
+
+    Python's ``sqlite3``/``aiosqlite`` default ``isolation_level=""`` keeps
+    pure ``SELECT`` statements outside a SQLite transaction (so concurrent
+    readers/writers observe newly committed rows like PostgreSQL
+    ``READ COMMITTED`` rather than pinning a stale SQLite snapshot on the first
+    ``SELECT``) and implicitly emits ``BEGIN`` before DML, *except* before
+    ``SAVEPOINT``. Without an outer ``BEGIN``, ``RELEASE SAVEPOINT``
+    permanently commits nested writes even if the enclosing transaction later
+    calls ``rollback()``.
+    """
+    if not statement.lstrip().upper().startswith("SAVEPOINT "):
+        return
+    fairy = getattr(conn, "connection", None)
+    driver_conn = getattr(fairy, "driver_connection", None)
+    if getattr(driver_conn, "in_transaction", None) is False:
+        cursor.execute("BEGIN")
+
+
+def install_sqlite_savepoint_support(engine: AsyncEngine) -> None:
+    """Configure SQLite engines so ``begin_nested()`` honors outer rollbacks.
+
+    Emits ``BEGIN`` lazily right before ``SAVEPOINT`` whenever the underlying
+    SQLite connection is not yet in a transaction, restoring PostgreSQL-like
+    ``SAVEPOINT`` rollback semantics without pinning a SQLite snapshot on pure
+    ``SELECT`` queries.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+    sync_engine = engine.sync_engine
+    if not event.contains(
+        sync_engine,
+        "before_cursor_execute",
+        _ensure_sqlite_tx_before_savepoint,
+    ):
+        event.listen(
+            sync_engine,
+            "before_cursor_execute",
+            _ensure_sqlite_tx_before_savepoint,
+        )
+
+
 def install_closed_connection_guard(engine: AsyncEngine) -> None:
     """Attach :func:`_reject_closed_driver_connection` to ``engine``'s pool."""
     if not event.contains(engine.sync_engine, "checkout", _reject_closed_driver_connection):
@@ -232,6 +524,7 @@ def get_engine() -> AsyncEngine:
         url = get_settings().database_url
         _engine = create_async_engine(url, **database_engine_kwargs(url))
         install_closed_connection_guard(_engine)
+        install_sqlite_savepoint_support(_engine)
     return _engine
 
 

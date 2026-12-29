@@ -500,15 +500,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type LedgerAccount,
     type Party,
   } from '../lib/api';
-  import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { refreshAfterWrite } from '../lib/async_guards';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
+  import { clearStatus, el, setStatus, show, tableCell as cell } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import {
     accrualKindLabel,
     accrualStatusLabel,
     accrualStatusTone,
+    buildAccrualPreviewPayload,
     canCancelSchedule,
     canReverseSchedule,
     currentYearMonth,
@@ -541,25 +541,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const sourceTxInput = el<HTMLInputElement>('#p-source-tx');
   const noteInput = el<HTMLTextAreaElement>('#p-note');
 
-  let company: Company;
+  let company: Company | undefined;
   let accounts: LedgerAccount[] = [];
   let partiesList: Party[] = [];
   let dimensionsList: Dimension[] = [];
   let schedules: AccrualSchedule[] = [];
   let activeFilter: AccrualStatus | '' = '';
+  const previewSeq = createRequestSequence();
+  const busySchedules = new Set<number>();
 
   /** Spurt der det tegnes, aldri lagret i en variabel: selskapet kan endres. */
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
 
   function message(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
-  }
-
-  function cell(text: string, numeric = false): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.textContent = text;
-    if (numeric) td.className = 'num';
-    return td;
   }
 
   function selectedKind(): AccrualKind {
@@ -651,62 +646,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function buildPayload(): AccrualPreviewPayload | null {
     clearStatus(formStatus);
-    const description = descInput.value.trim();
-    if (!description) {
-      setStatus(formStatus, 'Skriv en beskrivelse for periodiseringen.');
-      return null;
-    }
-    const amount = normaliseAmount(amountInput.value);
-    if (amount === null || Number(amount) <= 0) {
-      setStatus(formStatus, 'Oppgi et gyldig nettobeløp større enn null (for eksempel 12 000,00).');
-      return null;
-    }
-    const startMonth = startMonthInput.value.trim();
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(startMonth)) {
-      setStatus(formStatus, 'Velg startmåned (ÅÅÅÅ-MM).');
-      return null;
-    }
-    const months = Number.parseInt(monthsInput.value, 10);
-    if (!Number.isInteger(months) || months < 2 || months > 60) {
-      setStatus(formStatus, 'Antall måneder må være mellom 2 og 60.');
-      return null;
-    }
-    if (!resultSelect.value) {
-      setStatus(formStatus, 'Velg en resultatkonto.');
-      return null;
-    }
-
-    const dimValues: number[] = [];
+    const dimensionValueIds: number[] = [];
     for (const sel of el('#p-dimensions').querySelectorAll<HTMLSelectElement>('select')) {
-      if (sel.value) dimValues.push(Number(sel.value));
+      if (sel.value) dimensionValueIds.push(Number(sel.value));
     }
-
-    const rawSource = sourceTxInput.value.trim();
-    let sourceId: number | null = null;
-    if (rawSource) {
-      const parsed = Number.parseInt(rawSource, 10);
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        setStatus(formStatus, 'Kildebilag-ID må være et positivt heltall.');
-        return null;
-      }
-      sourceId = parsed;
-    }
-
-    return {
+    const built = buildAccrualPreviewPayload({
       kind: selectedKind(),
-      description,
-      total_amount: amount,
-      result_account_number: resultSelect.value,
-      balance_account_number: balanceSelect.value || null,
-      start_month: startMonth,
-      months,
-      for_omklassifisering: reclassCheck.checked,
-      reclassification_date: reclassCheck.checked && reclassDateInput.value ? reclassDateInput.value : null,
-      source_transaction_id: sourceId,
-      party_id: partySelect.value ? Number(partySelect.value) : null,
-      dimension_value_ids: dimValues,
-      note: noteInput.value.trim() || null,
-    };
+      description: descInput.value,
+      amountRaw: amountInput.value,
+      resultAccount: resultSelect.value,
+      balanceAccount: balanceSelect.value,
+      startMonth: startMonthInput.value,
+      monthsRaw: monthsInput.value,
+      reclassify: reclassCheck.checked,
+      reclassificationDate: reclassDateInput.value,
+      sourceTransactionRaw: sourceTxInput.value,
+      partyIdRaw: partySelect.value,
+      dimensionValueIds,
+      note: noteInput.value,
+    });
+    if (!built.ok) {
+      setStatus(formStatus, built.error);
+      return null;
+    }
+    return built.payload;
   }
 
   function renderPreview(preview: AccrualPreview): void {
@@ -750,26 +713,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function runPreview(): Promise<void> {
+    if (company === undefined || !mayWrite()) return;
+    const btn = el<HTMLButtonElement>('#btn-preview');
+    if (btn.disabled) return;
     const payload = buildPayload();
     if (payload === null) return;
-    const btn = el<HTMLButtonElement>('#btn-preview');
+    const ticket = previewSeq.next();
     btn.disabled = true;
     try {
       const preview = await previewPeriodisering(company.id, payload);
+      if (!previewSeq.isCurrent(ticket)) return;
       renderPreview(preview);
     } catch (error) {
+      if (!previewSeq.isCurrent(ticket)) return;
       show(el('#preview-box'), false);
       setStatus(formStatus, message(error, 'Kunne ikke forhåndsvise planen.'));
     } finally {
-      btn.disabled = false;
+      if (previewSeq.isCurrent(ticket)) btn.disabled = false;
     }
   }
 
   async function submitCreate(event: Event): Promise<void> {
     event.preventDefault();
+    const btn = el<HTMLButtonElement>('#btn-create');
+    if (company === undefined || !mayWrite() || btn.disabled) return;
     const payload = buildPayload();
     if (payload === null) return;
-    const btn = el<HTMLButtonElement>('#btn-create');
+    previewSeq.invalidate();
+    el<HTMLButtonElement>('#btn-preview').disabled = false;
     btn.disabled = true;
     try {
       const created = await createPeriodisering(company.id, {
@@ -933,6 +904,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           confirmBtn.className = 'btn btn-primary btn-small';
           confirmBtn.textContent = 'Bekreft avbrytelse';
           confirmBtn.addEventListener('click', async () => {
+            if (company === undefined || !mayWrite() || confirmBtn.disabled || busySchedules.has(sched.id)) return;
+            busySchedules.add(sched.id);
             confirmBtn.disabled = true;
             clearStatus(listStatus);
             try {
@@ -943,6 +916,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             } catch (error) {
               setStatus(listStatus, message(error, 'Kunne ikke avbryte planen.'));
               confirmBtn.disabled = false;
+            } finally {
+              busySchedules.delete(sched.id);
             }
           });
           const closeBtn = document.createElement('button');
@@ -978,11 +953,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           confirmBtn.className = 'btn btn-primary btn-small';
           confirmBtn.textContent = 'Bekreft tilbakeføring';
           confirmBtn.addEventListener('click', async () => {
+            if (company === undefined || !mayWrite() || confirmBtn.disabled || busySchedules.has(sched.id)) return;
             const explanation = area.value.trim();
             if (explanation.length < 10) {
               setStatus(listStatus, 'Begrunnelsen må være minst 10 tegn.');
               return;
             }
+            busySchedules.add(sched.id);
             confirmBtn.disabled = true;
             clearStatus(listStatus);
             try {
@@ -994,6 +971,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             } catch (error) {
               setStatus(listStatus, message(error, 'Kunne ikke tilbakeføre bilagene.'));
               confirmBtn.disabled = false;
+            } finally {
+              busySchedules.delete(sched.id);
             }
           });
           const closeBtn = document.createElement('button');
@@ -1019,6 +998,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             postDueBtn.className = 'btn btn-primary btn-small';
             postDueBtn.textContent = `Bokfør forfalte (${sched.due_count})`;
             postDueBtn.addEventListener('click', async () => {
+              if (company === undefined || !mayWrite() || postDueBtn.disabled || busySchedules.has(sched.id)) return;
+              busySchedules.add(sched.id);
               postDueBtn.disabled = true;
               clearStatus(listStatus);
               try {
@@ -1027,6 +1008,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               } catch (error) {
                 setStatus(listStatus, message(error, 'Kunne ikke bokføre forfalte terminer.'));
                 postDueBtn.disabled = false;
+              } finally {
+                busySchedules.delete(sched.id);
               }
             });
             actions.append(postDueBtn);
@@ -1109,6 +1092,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               postOneBtn.className = 'btn btn-ghost btn-small';
               postOneBtn.textContent = 'Bokfør';
               postOneBtn.addEventListener('click', async () => {
+                if (company === undefined || !mayWrite() || postOneBtn.disabled || busySchedules.has(sched.id)) return;
+                busySchedules.add(sched.id);
                 postOneBtn.disabled = true;
                 clearStatus(listStatus);
                 try {
@@ -1119,6 +1104,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 } catch (error) {
                   setStatus(listStatus, message(error, 'Kunne ikke bokføre terminen.'));
                   postOneBtn.disabled = false;
+                } finally {
+                  busySchedules.delete(sched.id);
                 }
               });
               wrap.append(postOneBtn);
@@ -1161,12 +1148,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refreshSchedulesOnly(): Promise<void> {
+    if (company === undefined) return;
     const listed = await listPeriodisering(company.id);
     schedules = listed.schedules;
     renderSchedules();
   }
 
   async function refreshData(): Promise<void> {
+    if (company === undefined) return;
     const currentYear = Number(todayIso().slice(0, 4));
     const [listed, yearsRes, partiesRes, dimsRes] = await Promise.all([
       listPeriodisering(company.id),
@@ -1193,11 +1182,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Oppstart og hendelser ----------------------------------------------------
 
   kindSelect.addEventListener('change', () => {
+    previewSeq.invalidate();
+    el<HTMLButtonElement>('#btn-preview').disabled = false;
     populateAccountSelects();
     show(el('#preview-box'), false);
   });
 
   reclassCheck.addEventListener('change', () => {
+    previewSeq.invalidate();
+    el<HTMLButtonElement>('#btn-preview').disabled = false;
     show(reclassDateField, reclassCheck.checked);
     show(el('#preview-box'), false);
   });
@@ -1226,27 +1219,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       redirectToLogin();
       return;
     }
-    const companies = await loadCompanies();
-    const active = currentCompany(companies);
-    if (active === undefined) {
-      show(el('#loading'), false);
-      setStatus(pageStatus, 'Opprett et selskap før du bruker periodisering.');
-      return;
-    }
-    company = active;
-    el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-    startMonthInput.value = currentYearMonth(todayIso());
-
     try {
+      const companies = await loadCompanies();
+      const active = currentCompany(companies);
+      if (active === undefined) {
+        setStatus(pageStatus, 'Opprett et selskap før du bruker periodisering.');
+        return;
+      }
+      company = active;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+      startMonthInput.value = currentYearMonth(todayIso());
       await refreshData();
-      show(el('#loading'), false);
       show(el('#create-card'), true);
       show(el('#accrual-form'), mayWrite());
       show(el('#readonly-hint'), !mayWrite());
       show(el('#schedules-card'), true);
     } catch (error) {
-      show(el('#loading'), false);
       setStatus(pageStatus, message(error, 'Kunne ikke hente periodiseringsplaner.'));
+    } finally {
+      show(el('#loading'), false);
     }
   }
 

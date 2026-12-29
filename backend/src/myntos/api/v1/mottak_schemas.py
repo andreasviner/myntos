@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from myntos.api.v1.cashflow.schemas import CompositeLineRequest
+from myntos.api.v1.cashflow.schemas import (
+    _MAX_MONEY_AMOUNT,
+    _MAX_PG_INT32,
+    CompositeLineRequest,
+    _validate_decimal_exponent,
+)
 from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, PaymentMethod
 from myntos.domain.mottak.auto_ki import AutoAnalyzeLevel
 from myntos.domain.mottak.duplicates import DuplicateReason
@@ -220,7 +225,7 @@ class BookIncomingMailRequest(BaseModel):
     # Gross amount in NOK (VAT included), as a decimal string. Required for
     # single-line booking; may be omitted when ``lines`` specifies a composite
     # multi-line voucher.
-    gross_amount: Decimal | None = Field(default=None, gt=0)
+    gross_amount: Decimal | None = Field(default=None, gt=0, le=_MAX_MONEY_AMOUNT)
     # Optional composite voucher lines (2 to 40). When provided, posts one
     # composite voucher (``sammensatt`` when paid, or multi-line supplier
     # invoice onto 2400 when ``as_supplier_invoice=true``) and archives the
@@ -234,18 +239,22 @@ class BookIncomingMailRequest(BaseModel):
     # category's default.
     tax_code: str | None = Field(default=None, max_length=32)
     payment_method: PaymentMethod = PaymentMethod.BANK
-    party_id: int | None = None
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     # Active 4-digit NS 4102 account number from the company's kontoplan
     # (e.g. "6600", "1700", "2910"). May be sent on its own (without
     # ``type_code``) or as a same-type override alongside ``type_code``.
     account_number: str | None = Field(default=None, max_length=32)
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    dimension_value_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=9
+    )
     # Optional project (time_project.id) shortcut; resolves and merges the
     # project's unified SAF-T PROSJEKT dimension value automatically.
-    project_id: int | None = None
+    project_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     # Additional unhandled (status="ny") Innboks documents to archive onto the
     # same posted voucher in one atomic transaction (at most 10).
-    extra_mail_ids: list[int] = Field(default_factory=list, max_length=10)
+    extra_mail_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=10
+    )
     # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
     # paid cash-flow entry against 1920/1900. Requires party_id and invoice_number.
     as_supplier_invoice: bool = False
@@ -267,9 +276,17 @@ class BookIncomingMailRequest(BaseModel):
     # (supplier, invoice_number) already exists as an active supplier invoice.
     allow_duplicate: bool = False
 
+    @field_validator("gross_amount")
+    @classmethod
+    def _validate_gross_amount(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_decimal_exponent(value)
+
     @model_validator(mode="after")
     def _require_type_or_account(self) -> BookIncomingMailRequest:
         if self.lines is not None:
+            total = sum((line.gross_amount for line in self.lines), Decimal("0.00"))
+            if not total.is_finite() or total > _MAX_MONEY_AMOUNT:
+                raise ValueError("beløpet er for stort")
             return self
         has_type = bool(self.type_code and self.type_code.strip())
         has_account = bool(self.account_number and self.account_number.strip())
@@ -283,8 +300,10 @@ class BookIncomingMailRequest(BaseModel):
 class AttachInboxDocumentsRequest(BaseModel):
     """Attach 1 to 10 unhandled Innboks documents onto an already-posted voucher."""
 
-    voucher_id: int
-    mail_ids: list[int] = Field(min_length=1, max_length=10)
+    voucher_id: int = Field(ge=1, le=_MAX_PG_INT32)
+    mail_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        min_length=1, max_length=10
+    )
 
 
 class AttachInboxDocumentsResponse(BaseModel):

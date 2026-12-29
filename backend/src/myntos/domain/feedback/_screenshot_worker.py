@@ -9,12 +9,16 @@ sharp while bounding pixel count and memory.
 from __future__ import annotations
 
 import io
+import struct
 import sys
+import zlib
 from typing import Final
 
 # Cap decoded pixels before Pillow allocates a framebuffer (decompression bomb guard).
+_MAX_INPUT_BYTES: Final = 5 * 1024 * 1024
 _MAX_PIXELS: Final = 16_000_000
 _CHILD_ADDRESS_SPACE: Final = 2 * 1024 * 1024 * 1024
+_CHILD_TIMEOUT_SECONDS: Final = 20.0
 _MAX_INPUT_DIMENSION: Final = 10_000
 _MAX_ASPECT_RATIO: Final = 25
 _MAX_DIMENSION: Final = 1920
@@ -46,9 +50,27 @@ def normalize_screenshot_bytes(content: bytes) -> tuple[bytes, str]:
             or max(width, height) / min(width, height) > _MAX_ASPECT_RATIO
         ):
             raise ValueError("screenshot dimensions out of bounds")
-        upright = ImageOps.exif_transpose(source)
-        upright.thumbnail((_MAX_DIMENSION, _MAX_DIMENSION), Image.Resampling.LANCZOS)
-        with_alpha = upright.convert("RGBA")
+        try:
+            upright = ImageOps.exif_transpose(source)
+        except (
+            AttributeError,
+            EOFError,
+            IndexError,
+            KeyError,
+            OverflowError,
+            TypeError,
+            ZeroDivisionError,
+            struct.error,
+            zlib.error,
+        ) as error:
+            # Crafted EXIF or compressed chunks must fail as a clean 422 ValueError
+            # rather than triggering an unexpected worker error on /drift/.
+            raise ValueError("malformed screenshot EXIF metadata") from error
+        try:
+            upright.thumbnail((_MAX_DIMENSION, _MAX_DIMENSION), Image.Resampling.LANCZOS)
+            with_alpha = upright.convert("RGBA")
+        except (EOFError, OverflowError, struct.error, zlib.error) as error:
+            raise ValueError("malformed screenshot pixel data") from error
         clean = Image.new("RGB", with_alpha.size, (255, 255, 255))
         clean.paste(with_alpha, mask=with_alpha.getchannel("A"))
 
@@ -66,9 +88,12 @@ def normalize_screenshot_bytes(content: bytes) -> tuple[bytes, str]:
 def _main() -> int:
     from myntos.core.media_subprocess import apply_media_worker_limits
 
-    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE, cpu_seconds=int(_CHILD_TIMEOUT_SECONDS))
     try:
-        data, content_type = normalize_screenshot_bytes(sys.stdin.buffer.read())
+        raw = sys.stdin.buffer.read(_MAX_INPUT_BYTES + 1)
+        if len(raw) > _MAX_INPUT_BYTES:
+            raise ValueError("screenshot exceeds input byte cap")
+        data, content_type = normalize_screenshot_bytes(raw)
     except Exception as error:
         print(type(error).__name__, file=sys.stderr)
         return 1

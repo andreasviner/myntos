@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import (
     date,
     datetime,
 )
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import (
     Any,
     Literal,
@@ -20,18 +20,38 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc
+from myntos.domain.bank.errors import InvalidOpenBankingRequestError
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsentStatus,
     BankPaymentFeeEntry,
     BankPaymentInstruction,
 )
-from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import ztl
 from myntos.integrations.ztl import ZtlScaChallenge
 
 logger = logging.getLogger("myntos.integrations.ztl_service")
+
+PostIoVerify = Callable[[bool], Awaitable[None]]
+
+
+def _safe_quantize_amount(raw: Decimal) -> Decimal:
+    """Quantize a monetary Decimal to øre, rejecting NaN, Infinity, and overflow exponents."""
+    if not raw.is_finite() or abs(raw.adjusted()) > 12:
+        raise InvalidOpenBankingRequestError("Betalingsbeløpet må være større enn null.")
+    try:
+        return raw.quantize(ORE)
+    except InvalidOperation as error:
+        raise InvalidOpenBankingRequestError("Betalingsbeløpet må være større enn null.") from error
+
+
+def _strip_nul(value: str | None) -> str | None:
+    """Remove PostgreSQL-illegal NUL bytes from external/webhook strings."""
+    if value is None:
+        return None
+    return value.replace("\x00", "")
 
 
 def pkg_utc_now() -> datetime:
@@ -68,6 +88,17 @@ FINAL_ONBOARDING_STATUSES = frozenset({"Accepted", "Rejected", "Cancelled"})
 ACTIVE_CONSENT_STATUSES = frozenset(
     {BankConsentStatus.AKTIV.value, BankConsentStatus.UTLOP_SNART.value}
 )
+
+
+def _normalise_bban(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[\s.-]+", "", raw.strip().upper())
+    if cleaned.startswith("NO") and len(cleaned) == 15 and cleaned[4:].isdigit():
+        return cleaned[4:]
+    if re.fullmatch(r"\d{11}", cleaned):
+        return cleaned
+    return None
 
 
 async def _dispatch_bank_webhook_best_effort(
@@ -210,6 +241,7 @@ class PaymentLineInput:
     supplier_invoice_id: int | None = None
     mva_filing_id: int | None = None
     payroll_run_id: int | None = None
+    employee_id: int | None = None
     # Internal fallback message used ONLY for supplier invoices when ZTL/bank
     # explicitly confirms the recipient account has no Nets OCR agreement.
     ocr_fallback_message: str | None = None

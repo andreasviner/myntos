@@ -21,17 +21,17 @@ archive into one ZIP file with a `README.txt` manifest and SHA-256 checksums.
 
 ## Before they start
 
-- Any role in the company, «Leser» included (on `/saft/`). On `/slett-selskap/`,
-  only «Eier» can open the page.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») on `/saft/`. On
+  `/slett-selskap/`, only «Eier» can open the page.
 - Make sure the right company is active at the top (switch with «Bytt selskap»
   if needed).
 
 ## Steps
 
-1. Open `https://myntos.no/saft/` (from «Oversikt», click «SAF-T» in the note
-   under «Største poster i år»). If they are about to delete the company, the
-   same button is also shown at the top of `https://myntos.no/slett-selskap/`
-   under «1. Last ned regnskapet først».
+1. Open «Mer» in the top menu → «SAF-T» (`https://myntos.no/saft/`). If they
+   are about to delete the company, the same button is also shown at the top of
+   `https://myntos.no/slett-selskap/` under «1. Last ned regnskapet først».
 2. To download a portable **non-SAF-T regnskapsdump** (best for moving to
    Kronel or re-importing into Myntos with all bilag images and PDFs intact),
    go to the «Regnskapsdump (PDF, bilder og data)» card and press «Last ned
@@ -73,5 +73,7 @@ archive into one ZIP file with a `README.txt` manifest and SHA-256 checksums.
 - [Move your books to another program](https://myntos.no/llms/help/saf-t/move-your-books-to-another-program.md)
 - [Delete a company](https://myntos.no/llms/help/company-and-access/delete-a-company.md)
 - [Notify Skatteetaten about EEA storage (§ 7-5)](https://myntos.no/llms/help/saf-t/notify-skatteetaten-eea-storage.md)
-- An agent with a key can download the archive through the API:
-  [myntos-saft](https://myntos.no/llms/skills/myntos-saft.md)
+- Both ZIP archives («Last ned alt (ZIP)» and «Last ned regnskapsdump (ZIP)»)
+  are human-only downloads in the browser because they contain unmasked archived
+  documents and filings; an agent with a key can download SAF-T XML or Excel
+  through the API: [myntos-saft](https://myntos.no/llms/skills/myntos-saft.md)

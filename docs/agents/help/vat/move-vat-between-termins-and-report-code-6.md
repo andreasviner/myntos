@@ -28,12 +28,12 @@ MVA-melding:
 - «Hvordan rapporterer jeg omsetningen før mva-registrering på kode 6 uten å dobbeltføre salgsinntektene?»
 - «Jeg bokførte tidligere fakturaer på konto 3100 uten mva-kode. Hvordan får jeg dem med på første mva-melding?»
 - «Kan jeg korrigere hvilken termin etterfakturert mva rapporteres i?»
-- «Hvordan flytter jeg mva fra én termin til en annen i Myntos?»
+- «Hvordan flytter jeg mva fra en termin til en annen i Myntos?»
 - "How do I report pre-registration sales under VAT code 6 or move VAT between termins in Myntos?"
 
 ## Before they start
 
-- The role «Medlem», «Administrator», or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - The company is VAT-registered, with «Mva-registrert fra» set on `/mva/`
   (see [Set VAT registration start and end dates](https://myntos.no/llms/help/vat/set-vat-registration-start-and-end-dates.md)).
 - The affected financial years are open and the affected months are not locked

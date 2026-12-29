@@ -7,7 +7,8 @@
  */
 
 import type { MvaPeriodRow, SaftArchive, SaftImport, SaftMoveReview } from './api';
-import { fileSize } from './format';
+import { sanitizeDownloadFilename } from './faktura/downloads';
+import { companyFileSlug, fileSize, todayIso } from './format';
 
 /**
  * Whether the server is working on it: the page polls until it is not. Any
@@ -224,4 +225,66 @@ export function termsToConfirm(periods: MvaPeriodRow[]): MvaPeriodRow[] {
  */
 export function defaultFiledOn(row: MvaPeriodRow, today: string): string {
   return today < row.deadline ? today : row.deadline;
+}
+
+/** Format `yyyymmddhhmmss` in Europe/Oslo time, matching Skatteetaten's RF-1363 SAF-T filename rule. */
+export function saftOsloTimestamp(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Oslo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const pick = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((p) => p.type === type)?.value ?? '00';
+  return `${pick('year')}${pick('month')}${pick('day')}${pick('hour')}${pick('minute')}${pick('second')}`;
+}
+
+export function saftExportFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  now: Date = new Date(),
+): string {
+  const slug = companyFileSlug(company);
+  return sanitizeDownloadFilename(`SAF-T Financial_${slug}_${saftOsloTimestamp(now)}_1_1.xml`, 'SAF-T.xml');
+}
+
+export function excelExportFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  year: number,
+): string {
+  return sanitizeDownloadFilename(`regnskap_${companyFileSlug(company)}_${year}.xlsx`, `regnskap_${year}.xlsx`);
+}
+
+export function dumpExportFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  year?: number,
+  today: string = todayIso(),
+): string {
+  const stamp = today.replace(/-/g, '');
+  const slug = companyFileSlug(company);
+  const raw =
+    year === undefined ? `myntos-dump-${slug}-${stamp}.zip` : `myntos-dump-${slug}-${year}-${stamp}.zip`;
+  return sanitizeDownloadFilename(raw, 'myntos-dump.zip');
+}
+
+export function fullExportFilename(
+  company: { id: number; orgnr: string | null | undefined },
+  today: string = todayIso(),
+): string {
+  const stamp = today.replace(/-/g, '');
+  return sanitizeDownloadFilename(`myntos-eksport-${companyFileSlug(company)}-${stamp}.zip`, 'myntos-eksport.zip');
+}
+
+export function section75Filename(
+  company: { id: number; orgnr: string | null | undefined },
+  format: 'pdf' | 'txt',
+): string {
+  return sanitizeDownloadFilename(
+    `melding-paragraf-7-5-${companyFileSlug(company)}.${format}`,
+    `paragraf-7-5.${format}`,
+  );
 }

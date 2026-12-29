@@ -23,6 +23,11 @@ const LABELS: Record<string, string> = {
   bankid: 'BankID',
 };
 
+/** Display name for a federated sign-in provider code (falls back to raw code). */
+export function providerLabel(code: string): string {
+  return Object.hasOwn(LABELS, code) ? LABELS[code]! : code;
+}
+
 /** Whether this account signs in with BankID, and so with nothing else. */
 export function isBankidAccount(user: SignInFacts): boolean {
   return user.providers.includes('bankid');
@@ -46,7 +51,7 @@ export function describeSignIn(user: SignInFacts): string {
   }
   const ways = [
     ...(user.has_password ? [en ? 'email and password' : 'e-post og passord'] : []),
-    ...user.providers.map((code) => LABELS[code] ?? code),
+    ...user.providers.map(providerLabel),
   ];
   if (ways.length === 0) {
     return en ? 'This account has no sign-in method.' : 'Kontoen har ingen innlogging.';

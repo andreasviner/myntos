@@ -77,6 +77,8 @@ export function openWithdrawElsewhereDialog(
     show(closedNote, false);
   }
 
+  if (dialog.open) dialog.close();
+
   return new Promise<WithdrawElsewhereDialogResult>((resolve) => {
     let settled = false;
 
@@ -95,6 +97,7 @@ export function openWithdrawElsewhereDialog(
       event.preventDefault();
       finish(false);
     };
+    const onNativeClose = (): void => finish(false);
     const onBackdrop = (event: MouseEvent): void => {
       if (event.target === dialog) finish(false);
     };
@@ -104,6 +107,7 @@ export function openWithdrawElsewhereDialog(
       cancelBtn.removeEventListener('click', onCancel);
       closeBtn.removeEventListener('click', onCancel);
       dialog.removeEventListener('cancel', onNativeCancel);
+      dialog.removeEventListener('close', onNativeClose);
       dialog.removeEventListener('click', onBackdrop);
     };
 
@@ -111,9 +115,10 @@ export function openWithdrawElsewhereDialog(
     cancelBtn.addEventListener('click', onCancel);
     closeBtn.addEventListener('click', onCancel);
     dialog.addEventListener('cancel', onNativeCancel);
+    dialog.addEventListener('close', onNativeClose);
     dialog.addEventListener('click', onBackdrop);
 
-    if (!dialog.open) dialog.showModal();
+    dialog.showModal();
     if (input.hasActiveSettlement && !input.yearClosed) {
       reverseBox.focus();
     } else {
@@ -138,6 +143,8 @@ export function openMarkElsewhereDialog(input: MarkElsewhereDialogInput): Promis
   bodyEl.textContent = input.body;
   confirmBtn.textContent = input.confirmLabel;
 
+  if (dialog.open) dialog.close();
+
   return new Promise<boolean>((resolve) => {
     let settled = false;
 
@@ -155,6 +162,7 @@ export function openMarkElsewhereDialog(input: MarkElsewhereDialogInput): Promis
       event.preventDefault();
       finish(false);
     };
+    const onNativeClose = (): void => finish(false);
     const onBackdrop = (event: MouseEvent): void => {
       if (event.target === dialog) finish(false);
     };
@@ -164,6 +172,7 @@ export function openMarkElsewhereDialog(input: MarkElsewhereDialogInput): Promis
       cancelBtn.removeEventListener('click', onCancel);
       closeBtn.removeEventListener('click', onCancel);
       dialog.removeEventListener('cancel', onNativeCancel);
+      dialog.removeEventListener('close', onNativeClose);
       dialog.removeEventListener('click', onBackdrop);
     };
 
@@ -171,9 +180,10 @@ export function openMarkElsewhereDialog(input: MarkElsewhereDialogInput): Promis
     cancelBtn.addEventListener('click', onCancel);
     closeBtn.addEventListener('click', onCancel);
     dialog.addEventListener('cancel', onNativeCancel);
+    dialog.addEventListener('close', onNativeClose);
     dialog.addEventListener('click', onBackdrop);
 
-    if (!dialog.open) dialog.showModal();
+    dialog.showModal();
     confirmBtn.focus();
   });
 }

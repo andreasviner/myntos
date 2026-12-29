@@ -174,13 +174,26 @@ def get_working_store() -> WorkingStore:
 
 async def close_cached_stores() -> None:
     """Close any initialized cached storage HTTP pools on shutdown and clear caches."""
+    store: DocumentStorage | None = None
     if get_storage.cache_info().currsize > 0:
         store = get_storage()
         get_storage.cache_clear()
-        if isinstance(store, R2DocumentStorage):
-            await store.aclose()
+    working: WorkingStore | None = None
     if get_working_store.cache_info().currsize > 0:
         working = get_working_store()
         get_working_store.cache_clear()
-        if isinstance(working, R2WorkingStore):
+
+    first_error: BaseException | None = None
+    if isinstance(store, R2DocumentStorage):
+        try:
+            await store.aclose()
+        except BaseException as exc:
+            first_error = exc
+    if isinstance(working, R2WorkingStore):
+        try:
             await working.aclose()
+        except BaseException as exc:
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error

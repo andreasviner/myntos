@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc
+from myntos.db.session import release_db_before_io
 from myntos.domain.ledger.chart import NO_VAT_CODE, TRAVEL_NON_REPORTABLE_ACCOUNT
+from myntos.domain.ledger.errors import CompanyNotFoundError, InvalidAmountError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.lonn.service import employees as lonn_employees
+from myntos.domain.oppgjor.common import load_accounts_by_number as _company_accounts
 from myntos.domain.reise import autopass as autopass_parser
 from myntos.domain.reise.errors import (
     ClaimNotDeletableError,
@@ -28,7 +33,9 @@ from myntos.domain.timer.models import Project
 
 from ._common import (
     MAX_CLAIMANT_NAME,
+    MAX_DESCRIPTION,
     MAX_DESTINATION,
+    MAX_PLACE,
     MAX_PURPOSE,
     MAX_TITLE,
     AppendTripInput,
@@ -36,11 +43,23 @@ from ._common import (
     ClaimInput,
     ClaimItemInput,
     ClaimUpdateInput,
+    _check_positive_money,
     _clean_text,
-    _company_accounts,
+    _is_valid_pg_int32,
+    _normalize_utc,
+    _reload_open_company,
     is_enk,
 )
-from .items import _apply_totals, _build_item, _resolve_fx_item
+from ._common import (
+    _has_open_attestering as _has_open_attestering,
+)
+from .items import (
+    _apply_totals,
+    _build_item,
+    _fx_lookup_pairs,
+    _resolve_fx_item,
+    prefetch_fx_rates,
+)
 from .queries import _claim_query, get_claim, get_claim_row
 
 _NB_MONTHS = (
@@ -67,6 +86,8 @@ async def _validate_project_ids(
     project_ids = {item.project_id for item in items if item.project_id is not None}
     if not project_ids:
         return
+    if any(not _is_valid_pg_int32(pid) for pid in project_ids):
+        raise InvalidTravelClaimError("valgt prosjekt finnes ikke i dette selskapet")
     found = set(
         await db.scalars(
             select(Project.id).where(Project.company_id == company.id, Project.id.in_(project_ids))
@@ -76,28 +97,14 @@ async def _validate_project_ids(
         raise InvalidTravelClaimError("valgt prosjekt finnes ikke i dette selskapet")
 
 
-async def _has_open_attestering(db: AsyncSession, company: Company, claim_id: int) -> bool:
-    from myntos.domain.attestering.models import (
-        AttesteringRequest,
-        DocumentKind,
-        RequestStatus,
-    )
-
-    found = await db.scalar(
-        select(AttesteringRequest.id).where(
-            AttesteringRequest.company_id == company.id,
-            AttesteringRequest.document_kind == DocumentKind.REISE.value,
-            AttesteringRequest.document_id == claim_id,
-            AttesteringRequest.status.in_(
-                (RequestStatus.VENTER.value, RequestStatus.DELVIS_GODKJENT.value)
-            ),
-        )
-    )
-    return found is not None
-
-
 async def _next_claim_number(db: AsyncSession, company: Company) -> int:
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
     highest = await db.scalar(
         select(func.max(TravelClaim.claim_number)).where(TravelClaim.company_id == company.id)
     )
@@ -125,7 +132,9 @@ async def create_claim(
     )
     assert claimant is not None and title is not None  # noqa: S101
 
-    if data.departure_at and data.return_at and as_utc(data.return_at) < as_utc(data.departure_at):
+    departure_at = _normalize_utc(data.departure_at)
+    return_at = _normalize_utc(data.return_at)
+    if departure_at and return_at and return_at < departure_at:
         raise InvalidTravelClaimError("hjemkomsttidspunkt kan ikke være før avreisetidspunkt")
     if not data.items:
         raise InvalidTravelClaimError("kravet må ha minst en linje")
@@ -135,8 +144,21 @@ async def create_claim(
         raise InvalidTravelClaimError("ENK kjørebok kan ikke kobles til en ansatt i lønn")
 
     await _validate_project_ids(db, company, data.items)
+    prefetched_rates = None
+    if _fx_lookup_pairs(data.items):
+        # Release the read transaction before Norges Bank HTTP so no pooled DB
+        # connection sits idle-in-transaction during external FX lookups.
+        await release_db_before_io(db)
+        prefetched_rates = await prefetch_fx_rates(data.items)
+        # Re-read Company with populate_existing=True and re-verify FKs after
+        # I/O so concurrent closure, VAT edits, or deletions never slip through.
+        company = await _reload_open_company(db, company)
+        resolved_employee_id = await _resolve_employee_id(db, company, data.employee_id)
+        await _validate_project_ids(db, company, data.items)
     accounts = await _company_accounts(db, company)
-    resolved_items = [await _resolve_fx_item(item_in) for item_in in data.items]
+    resolved_items = [
+        await _resolve_fx_item(item_in, prefetched_rates=prefetched_rates) for item_in in data.items
+    ]
     built_items = [
         _build_item(
             company=company,
@@ -159,8 +181,8 @@ async def create_claim(
         claimant_name=claimant,
         title=title,
         purpose=purpose,
-        departure_at=data.departure_at,
-        return_at=data.return_at,
+        departure_at=departure_at,
+        return_at=return_at,
         destination=destination,
         rate_scheme=data.rate_scheme.value,
         created_by_user_id=created_by_user_id,
@@ -180,8 +202,29 @@ async def update_claim(
     data: ClaimUpdateInput,
 ) -> TravelClaim:
     """Edit a draft (utkast) travel claim and recompute its totals."""
+    prefetched_rates = None
+    if data.items is not None:
+        if not data.items:
+            raise InvalidTravelClaimError("kravet må ha minst en linje")
+        if _fx_lookup_pairs(data.items):
+            # Pre-check editability unlocked and release the DB connection before
+            # Norges Bank HTTP so TravelClaim FOR UPDATE is never held across I/O.
+            pre_claim = await get_claim_row(db, company=company, claim_id=claim_id)
+            if pre_claim.payroll_run_id is not None or pre_claim.status != ClaimStatus.UTKAST.value:
+                raise ClaimNotEditableError(
+                    "bare utkast kan endres. Et godkjent eller bokført krav må ikke endres direkte"
+                )
+            if await _has_open_attestering(db, company, pre_claim.id):
+                raise ClaimNotEditableError(
+                    "kravet ligger til attestering og kan ikke endres før forespørselen er trukket "
+                    "tilbake eller avvist"
+                )
+            await release_db_before_io(db)
+            prefetched_rates = await prefetch_fx_rates(data.items)
+            company = await _reload_open_company(db, company)
+
     claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
-    if claim.status != ClaimStatus.UTKAST.value:
+    if claim.payroll_run_id is not None or claim.status != ClaimStatus.UTKAST.value:
         raise ClaimNotEditableError(
             "bare utkast kan endres. Et godkjent eller bokført krav må ikke endres direkte"
         )
@@ -219,11 +262,11 @@ async def update_claim(
     if data.clear_departure_at:
         claim.departure_at = None
     elif data.departure_at is not None:
-        claim.departure_at = data.departure_at
+        claim.departure_at = _normalize_utc(data.departure_at)
     if data.clear_return_at:
         claim.return_at = None
     elif data.return_at is not None:
-        claim.return_at = data.return_at
+        claim.return_at = _normalize_utc(data.return_at)
     if data.clear_destination:
         claim.destination = None
     elif data.destination is not None:
@@ -245,9 +288,12 @@ async def update_claim(
             raise InvalidTravelClaimError("kravet må ha minst en linje")
         await _validate_project_ids(db, company, data.items)
         accounts = await _company_accounts(db, company)
-        resolved_items = [await _resolve_fx_item(item_in) for item_in in data.items]
-        claim.items.clear()
-        await db.flush()
+        resolved_items = [
+            await _resolve_fx_item(item_in, prefetched_rates=prefetched_rates)
+            for item_in in data.items
+        ]
+        # Validate and build all replacement items BEFORE clearing existing items
+        # so an error never leaves claim.items empty inside the active session.
         rebuilt = [
             _build_item(
                 company=company,
@@ -260,8 +306,10 @@ async def update_claim(
             )
             for idx, item_in in enumerate(resolved_items, start=1)
         ]
-        claim.items = rebuilt
         _apply_totals(claim, rebuilt)
+        claim.items.clear()
+        await db.flush()
+        claim.items = rebuilt
     elif data.rate_scheme is not None:
         # Rate scheme changed without sending new items: recalculate existing items.
         accounts = await _company_accounts(db, company)
@@ -298,8 +346,6 @@ async def update_claim(
             )
             for existing in claim.items
         ]
-        claim.items.clear()
-        await db.flush()
         rebuilt = [
             _build_item(
                 company=company,
@@ -312,8 +358,10 @@ async def update_claim(
             )
             for idx, item_in in enumerate(existing_inputs, start=1)
         ]
-        claim.items = rebuilt
         _apply_totals(claim, rebuilt)
+        claim.items.clear()
+        await db.flush()
+        claim.items = rebuilt
 
     await db.flush()
     return claim
@@ -327,8 +375,9 @@ async def import_autopass_csv(
     content: bytes,
 ) -> AutopassImportResult:
     """Parse an AutoPASS / Fremtind / Flyt / bompenger CSV and append outlays to a draft claim."""
+    company = await _reload_open_company(db, company)
     claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
-    if claim.status != ClaimStatus.UTKAST.value:
+    if claim.payroll_run_id is not None or claim.status != ClaimStatus.UTKAST.value:
         raise ClaimNotEditableError(
             "bare utkast kan motta AutoPASS-import. Et godkjent eller bokført krav kan ikke endres"
         )
@@ -344,12 +393,15 @@ async def import_autopass_csv(
         )
 
     parsed = autopass_parser.parse_autopass_csv(content)
+    if len(claim.items) + len(parsed.rows) > autopass_parser.MAX_AUTOPASS_CSV_ROWS:
+        raise InvalidTravelClaimError(
+            f"AutoPASS CSV-filen inneholder mer enn {autopass_parser.MAX_AUTOPASS_CSV_ROWS} "
+            "rader. Del opp filen i mindre perioder før import"
+        )
     accounts = await _company_accounts(db, company)
     next_line_no = max((item.line_no for item in claim.items), default=0) + 1
-    added_amount = ZERO
-
-    for offset, row in enumerate(parsed.rows):
-        built = _build_item(
+    new_items = [
+        _build_item(
             company=company,
             claim_type=ClaimType(claim.claim_type),
             rate_scheme=RateScheme(claim.rate_scheme),
@@ -366,10 +418,11 @@ async def import_autopass_csv(
             ),
             accounts=accounts,
         )
-        claim.items.append(built)
-        added_amount += built.gross_amount
-
-    _apply_totals(claim, claim.items)
+        for offset, row in enumerate(parsed.rows)
+    ]
+    added_amount = sum((item.gross_amount for item in new_items), start=ZERO)
+    _apply_totals(claim, [*claim.items, *new_items])
+    claim.items.extend(new_items)
     await db.flush()
     view = await get_claim(db, company=company, claim_id=claim.id)
     return AutopassImportResult(
@@ -402,12 +455,33 @@ async def append_kjoring_trip(
       claim type).
     """
     company_is_enk = is_enk(company)
+    claimant_name = _clean_text(
+        data.claimant_name,
+        field="navn på innsender",
+        max_len=MAX_CLAIMANT_NAME,
+        required=True,
+    )
+    from_place = _clean_text(data.from_place, field="fra-adresse", max_len=MAX_PLACE, required=True)
+    to_place = _clean_text(data.to_place, field="til-adresse", max_len=MAX_PLACE, required=True)
+    purpose = _clean_text(data.purpose, field="formål", max_len=MAX_DESCRIPTION, required=True)
+    assert claimant_name is not None and from_place is not None  # noqa: S101
+    assert to_place is not None and purpose is not None  # noqa: S101
+
+    toll_amount: Decimal | None = None
+    if data.toll_amount is not None:
+        if not isinstance(data.toll_amount, Decimal) or not data.toll_amount.is_finite():
+            raise InvalidAmountError("bompenger må være et gyldig desimaltall")
+        if data.toll_amount < ZERO:
+            raise InvalidAmountError("bompenger kan ikke være negativt")
+        if data.toll_amount > ZERO:
+            toll_amount = _check_positive_money(data.toll_amount, field="bompenger")
+
     trip_item = ClaimItemInput(
         item_kind=ItemKind.KJORING,
         occurred_on=data.occurred_on,
-        description=data.purpose,
-        from_place=data.from_place,
-        to_place=data.to_place,
+        description=purpose,
+        from_place=from_place,
+        to_place=to_place,
         vehicle_reg=data.vehicle_reg,
         km=data.km,
         started_at=data.started_at,
@@ -421,18 +495,18 @@ async def append_kjoring_trip(
         off_road=data.off_road,
     )
     items_to_add: list[ClaimItemInput] = [trip_item]
-    if data.toll_amount is not None and data.toll_amount > ZERO:
+    if toll_amount is not None:
         if company_is_enk and data.claim_id is None:
             raise InvalidTravelClaimError(
                 "ENK kjørebok inneholder bare kjørelinjer. Før bompenger som eget utlegg."
             )
-        toll_desc = f"Bompenger ({data.from_place.strip()} - {data.to_place.strip()})"[:MAX_TITLE]
+        toll_desc = f"Bompenger ({from_place} - {to_place})"[:MAX_TITLE]
         items_to_add.append(
             ClaimItemInput(
                 item_kind=ItemKind.UTLEGG,
                 occurred_on=data.occurred_on,
                 description=toll_desc,
-                gross_amount=data.toll_amount,
+                gross_amount=toll_amount,
                 currency="NOK",
                 tax_code=NO_VAT_CODE,
                 account_number=TRAVEL_NON_REPORTABLE_ACCOUNT,
@@ -443,7 +517,7 @@ async def append_kjoring_trip(
 
     if data.claim_id is not None:
         claim = await get_claim_row(db, company=company, claim_id=data.claim_id, for_update=True)
-        if claim.status != ClaimStatus.UTKAST.value:
+        if claim.payroll_run_id is not None or claim.status != ClaimStatus.UTKAST.value:
             raise ClaimNotEditableError(
                 "bare utkast kan endres. Et godkjent eller bokført krav må ikke endres direkte"
             )
@@ -460,8 +534,8 @@ async def append_kjoring_trip(
             )
         accounts = await _company_accounts(db, company)
         next_line_no = max((item.line_no for item in claim.items), default=0) + 1
-        for offset, item_in in enumerate(items_to_add):
-            built = _build_item(
+        new_items = [
+            _build_item(
                 company=company,
                 claim_type=claim_type,
                 rate_scheme=RateScheme(claim.rate_scheme),
@@ -470,15 +544,30 @@ async def append_kjoring_trip(
                 item=item_in,
                 accounts=accounts,
             )
-            claim.items.append(built)
-        _apply_totals(claim, claim.items)
+            for offset, item_in in enumerate(items_to_add)
+        ]
+        _apply_totals(claim, [*claim.items, *new_items])
+        claim.items.extend(new_items)
         await db.flush()
         return claim
 
     if company_is_enk:
+        if data.employee_id is not None:
+            raise InvalidTravelClaimError("ENK kjørebok kan ikke kobles til en ansatt i lønn")
+        if data.rate_scheme is not RateScheme.SKATTEETATEN_TREKKFRI:
+            raise InvalidTravelClaimError(
+                "kjørebok for ENK bruker alltid Skatteetatens sats (3,50 kr/km pluss "
+                "skattefrie tillegg), ikke statens reiseregulativ"
+            )
         # Lock Company before TravelClaim and order TravelClaim ASC so ENK trip
         # logging follows the same lock order as payroll drafts (Company -> TravelClaim ASC).
-        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+        locked_company = await db.scalar(
+            select(Company.id)
+            .where(Company.id == company.id, Company.closed_at.is_(None))
+            .with_for_update()
+        )
+        if locked_company is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
         month_name = _NB_MONTHS[data.occurred_on.month]
         monthly_title = f"Kjørebok - {month_name} {data.occurred_on.year}"
         existing_rows = list(
@@ -488,10 +577,12 @@ async def append_kjoring_trip(
                     TravelClaim.company_id == company.id,
                     TravelClaim.claim_type == ClaimType.KJOREBOK.value,
                     TravelClaim.status == ClaimStatus.UTKAST.value,
+                    TravelClaim.payroll_run_id.is_(None),
                     TravelClaim.title == monthly_title,
                 )
                 .order_by(TravelClaim.id.asc())
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         for existing in reversed(existing_rows):
@@ -502,13 +593,13 @@ async def append_kjoring_trip(
                     company=company,
                     claim_type=ClaimType.KJOREBOK,
                     rate_scheme=RateScheme.SKATTEETATEN_TREKKFRI,
-                    claim_purpose=existing.purpose or data.purpose,
+                    claim_purpose=existing.purpose or purpose,
                     line_no=next_line_no,
                     item=trip_item,
                     accounts=accounts,
                 )
+                _apply_totals(existing, [*existing.items, built])
                 existing.items.append(built)
-                _apply_totals(existing, existing.items)
                 await db.flush()
                 return existing
 
@@ -519,14 +610,14 @@ async def append_kjoring_trip(
                 claim_type=ClaimType.KJOREBOK,
                 claimant_name=data.claimant_name,
                 title=monthly_title,
-                purpose=data.purpose,
+                purpose=purpose,
                 rate_scheme=RateScheme.SKATTEETATEN_TREKKFRI,
                 items=(trip_item,),
             ),
             created_by_user_id=created_by_user_id,
         )
 
-    trip_title = f"Kjøring: {data.from_place.strip()} - {data.to_place.strip()}"[:MAX_TITLE]
+    trip_title = f"Kjøring: {from_place} - {to_place}"[:MAX_TITLE]
     return await create_claim(
         db,
         company=company,
@@ -535,10 +626,10 @@ async def append_kjoring_trip(
             claimant_name=data.claimant_name,
             employee_id=data.employee_id,
             title=trip_title,
-            purpose=data.purpose,
+            purpose=purpose,
             departure_at=data.started_at,
             return_at=data.ended_at,
-            destination=data.to_place.strip()[:MAX_DESTINATION],
+            destination=to_place[:MAX_DESTINATION],
             rate_scheme=data.rate_scheme,
             items=tuple(items_to_add),
         ),

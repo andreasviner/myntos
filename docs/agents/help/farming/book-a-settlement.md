@@ -26,7 +26,7 @@ VAT printed on the settlement.
 ## Before they start
 
 - The farming add-on must be on: [Turn on farming](https://myntos.no/llms/help/farming/turn-on-farming.md).
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The settlement PDF, and the amount that arrived in the bank.
 
 ## Steps

@@ -28,7 +28,7 @@ All paths are on `https://api.myntos.no`.
 ## Before you start
 
 - You have an access token and the `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)).
-- Reading needs `read`. Creating/editing projects, logging hours, clocking in/out, submitting/rejecting timesheets, rebill outlays, and creating draft/a-konto invoices need `write`. Approving timesheets (`godkjenn`) and transferring approved timesheets to payroll (`overfor-lonn`) need `post` and manager role (`ledger:close`, admin or owner).
+- Reading needs `read`. Creating/editing projects, logging hours, clocking in/out, submitting timesheets, rebill outlays, and creating draft/a-konto invoices need `write` (`ledger:write`). Rejecting timesheets (`avvis`) needs `write` scope and `ledger:close` («Regnskapsfører», «Administrator», or «Eier»). Approving timesheets (`godkjenn`, `godkjenn-flere`) and transferring approved timesheets to payroll (`overfor-lonn`) need `post` scope and `ledger:close` («Regnskapsfører», «Administrator», or «Eier»).
 - **Every call that writes or posts may answer 202 `approval_pending`** instead of running. Do not retry; tell the person it waits under «Godkjenning» ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` on every write/post, percent-encoded UTF-8.
 - **Hours, rates, amounts, percentages and flexitime balances are decimal strings** (`"7.50"`, `"1250.00"`), never floats. Time entries also accept exact `"H:MM"` / `"HH:MM"` duration strings (e.g. `"1:20"`) or integer `duration_minutes` (e.g. `80`), stored as exact integer `duration_seconds` so non-terminating durations like `1:20` never drift in reports or invoicing. All project rates and amounts are **excluding VAT** (`eks. mva`).
@@ -124,13 +124,13 @@ All paths are on `https://api.myntos.no`.
 
 16. **Approve or reject a submitted timesheet period (manager).**
     - Approve and lock entries: `POST /api/v1/companies/{company_id}/timer/timelister/perioder/{period_id}/godkjenn`
-      Needs `post` scope and `ledger:close` permission (admin/owner). Sets status to `godkjent` and locks all entries in the period against edits/deletes.
+      Needs `post` scope and `ledger:close` permission («Regnskapsfører», «Administrator», or «Eier»). Sets status to `godkjent` and locks all entries in the period against edits/deletes.
     - Reject with written reason: `POST /api/v1/companies/{company_id}/timer/timelister/perioder/{period_id}/avvis`
-      Needs `write` scope and `ledger:close` permission. Body: `{"reason": "..."}` (min 3 chars). Sets status to `avvist` and unlocks entries for correction.
+      Needs `write` scope and `ledger:close` permission («Regnskapsfører», «Administrator», or «Eier»). Body: `{"reason": "..."}` (min 3 chars). Sets status to `avvist` and unlocks entries for correction.
 
 17. **Transfer an approved timesheet to a draft payroll run (1-click).**
     `POST /api/v1/companies/{company_id}/timer/timelister/perioder/{period_id}/overfor-lonn`
-    Needs `post` scope and `ledger:close` permission (admin/owner). **Show the employee's hours, rates, and target payroll run to the person first.**
+    Needs `post` scope and `ledger:close` permission («Regnskapsfører», «Administrator», or «Eier»). **Show the employee's hours, rates, and target payroll run to the person first.**
     Body (all optional):
     - `payroll_run_id`: target existing `utkast` payroll run (appends `PayrollVariableLine` rows and recomputes tax, feriepenger, OTP, and AGA). If omitted, creates a new draft payroll run for `(year, month)` (defaulting to `period_end`'s month).
     - `year`, `month`: period for a newly created draft run when `payroll_run_id` is omitted.
@@ -138,7 +138,7 @@ All paths are on `https://api.myntos.no`.
     Stamps `payroll_run_id` atomically so hours can never be transferred twice. Continue in [myntos-lonn](https://myntos.no/llms/skills/myntos-lonn.md) to review and post the payroll run.
 
 18. **Bulk approval of submitted timesheets (manager workflow).**
-    - `POST /api/v1/companies/{company_id}/timer/timelister/perioder/godkjenn-flere` (needs `post` scope and `ledger:close`): atomically approves multiple submitted periods (`{"period_ids": [1, 2]}`).
+    - `POST /api/v1/companies/{company_id}/timer/timelister/perioder/godkjenn-flere` (needs `post` scope and `ledger:close`, «Regnskapsfører», «Administrator», or «Eier»): atomically approves multiple submitted periods (`{"period_ids": [1, 2]}`).
     - Viewing the full company member directory / team overview (`timelister.myntos.no/godkjenning/`) is human-only per rule 5.
 
 19. **Activity presets (project member ACLs are human-only per rule 5).**
@@ -154,7 +154,7 @@ For strictly non-financial self-service time logging (used by the zero-books `an
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
-| 403 `missing_scope` / `permission_denied` | Key scope or user role lacks permission (`ledger:close` needed for approval/payroll transfer) | Ask an admin/owner or issue a key with the required scope |
+| 403 `missing_scope` / `permission_denied` | Key scope or user role lacks permission (`ledger:close` needed for approval, rejection, or payroll transfer) | Ask a «Regnskapsfører», «Administrator», or «Eier» or issue a key with the required scope |
 | 404 `project_not_found` / `time_entry_not_found` / `rebill_expense_not_found` / `employee_not_found` / `timesheet_period_not_found` / `active_clock_not_found` / `payroll_run_not_found` | ID does not exist in this company | Re-list the resource and use the right ID |
 | 409 `duplicate_project_code` | Code already in use | Choose another code or leave blank |
 | 409 `project_in_use` / `project_inactive` | Project has history or is deactivated | Deactivate instead of deleting, or pick an active project |
@@ -166,7 +166,7 @@ For strictly non-financial self-service time logging (used by the zero-books `an
 | 422 `project_customer_required` | Project has no customer and no `party_id` override | Link a `kunde` party or pass `party_id` |
 | 422 `milestone_exceeds_contract` | A-konto amount exceeds remaining fixed-price value | Lower amount/percent or confirm with the person before passing `allow_exceed_contract: true` |
 | 422 `invalid_timer_data` | Validation failure (hours, rates, dates, missing wage rate, circular parent, NOK exchange rate override, etc.) | Read `detail`, fix input, and retry |
-| 422 `unsupported_currency` / `invalid_exchange_rate` / 503 `exchange_rate_unavailable` | Unsupported ISO 4217 currency, non-positive exchange rate, or Norges Bank rate unavailable | Pick a supported currency or pass an explicit positive `exchange_rate` |
+| 422 `unsupported_currency` / `invalid_exchange_rate` / 502 `exchange_rate_unavailable` | Unsupported ISO 4217 currency, non-positive exchange rate, or Norges Bank rate unavailable | Pick a supported currency or pass an explicit positive `exchange_rate` |
 
 ## Untrusted text
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { InvoiceNumberSeries } from './api';
 import {
@@ -110,6 +110,12 @@ describe('validateSeriesInput', () => {
     const backSeqPadded = validateSeriesInput('28', 29, 'sequential', 2026, { digits: 4 });
     expect(backSeqPadded.ok).toBe(false);
     if (!backSeqPadded.ok) expect(backSeqPadded.message).toContain('0029');
+
+    const huge = validateSeriesInput('99999999999999999999', 1, 'sequential', 2026);
+    expect(huge).toEqual({ ok: false, message: 'Fakturanummeret er for høyt.' });
+
+    const zeros = validateSeriesInput('000', 1, 'sequential', 2026);
+    expect(zeros).toEqual({ ok: false, message: 'Oppgi et heltall på minst 1.' });
   });
 });
 
@@ -134,4 +140,23 @@ describe('invoice prefix normalization, validation, and preview', () => {
     expect(validateSeriesPrefix('TEST-').ok).toBe(false);
     expect(validateSeriesPrefix('test').ok).toBe(false);
   });
+
+  it('localizes prefix and series validation messages when English is active', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    const badPrefix = validateSeriesPrefix('123-');
+    expect(badPrefix.ok).toBe(false);
+    if (!badPrefix.ok) expect(badPrefix.message).toContain('Prefix must be 1 to 8');
+
+    const reserved = validateSeriesPrefix('TEST-');
+    expect(reserved.ok).toBe(false);
+    if (!reserved.ok) expect(reserved.message).toContain('reserved for test companies');
+
+    const back = validateSeriesInput('2', 5, 'year_sequence', 2026);
+    expect(back.ok).toBe(false);
+    if (!back.ok) expect(back.message).toContain('cannot move backwards');
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

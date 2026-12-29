@@ -208,4 +208,146 @@ describe('requirePortalContext (ansatt)', () => {
     expect(sess.map.get('unrelated')).toBe('keep');
     expect(dataset.auth).toBeUndefined();
   });
+
+  it('prefers a company with employee:self:read over a revisor/faktura/tilbud companies[0] when no company is saved', async () => {
+    const { storage } = setupStorage({});
+    const sess = setupStorage({});
+    vi.stubGlobal('window', {
+      localStorage: storage,
+      sessionStorage: sess.storage,
+      location: { pathname: '/', search: '', replace: vi.fn() },
+      addEventListener: vi.fn(),
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {} },
+      getElementById: () => null,
+      querySelectorAll: () => [],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            user: { id: 1, email: 'u@example.com', full_name: 'User', email_verified: true },
+            memberships: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/companies')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              name: 'Klient Revisor AS',
+              orgnr: '911111111',
+              role: 'revisor',
+              permissions: ['ledger:read', 'invoices:read', 'quotes:read'],
+            },
+            {
+              id: 2,
+              name: 'Eget Selskap AS',
+              orgnr: '922222222',
+              role: 'ansatt',
+              permissions: ['employee:self:read', 'employee:self:write', 'time:self:read'],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const { myntosReturnUrl, requirePortalContext } = await import('./session');
+    const ctx = await requirePortalContext();
+    expect(ctx?.company?.id).toBe(2);
+
+    expect(
+      myntosReturnUrl({
+        id: 10,
+        name: 'Faktura AS',
+        orgnr: '911111111',
+        role: 'faktura',
+        permissions: ['invoices:read', 'quotes:read'],
+      } as never),
+    ).toBe('https://myntos.no/faktura/');
+    expect(
+      myntosReturnUrl({
+        id: 11,
+        name: 'Tilbud AS',
+        orgnr: '911111111',
+        role: 'tilbud',
+        permissions: ['quotes:read'],
+      } as never),
+    ).toBe('https://myntos.no/tilbud/');
+    expect(
+      myntosReturnUrl({
+        id: 12,
+        name: 'Revisor AS',
+        orgnr: '911111111',
+        role: 'revisor',
+        permissions: ['ledger:read', 'invoices:read'],
+      } as never),
+    ).toBe('https://myntos.no/');
+  });
+
+  it('handlePortalUnauthenticated scrubs logos, invite warning hints, idempotency, error consent, auth dataset, and validates ?neste=', async () => {
+    const local = setupStorage({
+      'myntos.ansatt.company': JSON.stringify({ id: 9, name: 'Test AS', verified: true }),
+      'myntos_hide_agent_invite_warning:7': '1',
+      'myntos.theme': 'dark',
+    });
+    const sess = setupStorage({
+      'myntos.logo.9': '{"v":"1","d":"data:image/png;base64,AA=="}',
+      keep: 'yes',
+    });
+    const dataset: Record<string, string> = { auth: 'inn' };
+    const replace = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('window', {
+      localStorage: local.storage,
+      sessionStorage: sess.storage,
+      location: { pathname: '/lonn/', search: '?aar=2026', replace },
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const { prepareIdempotency } = await import('./idempotency');
+    const { reportClientError, setClientErrorReportingEnabled } = await import('./clienterrors');
+    setClientErrorReportingEnabled(true);
+    const beforeKey = prepareIdempotency('/api/v1/companies/9/ansatt/utlegg', {
+      method: 'POST',
+      body: '{"title":"Lunsj"}',
+    }).key;
+
+    const { handlePortalUnauthenticated } = await import('./session');
+    handlePortalUnauthenticated();
+
+    expect(replace).toHaveBeenCalledWith('/logg-inn/?neste=%2Flonn%2F%3Faar%3D2026');
+    expect(dataset.auth).toBeUndefined();
+    expect(local.map.has('myntos_hide_agent_invite_warning:7')).toBe(false);
+    expect(local.map.get('myntos.theme')).toBe('dark');
+    expect(JSON.parse(local.map.get('myntos.ansatt.company') ?? '{}')).toEqual({
+      id: 9,
+      name: '',
+      verified: false,
+    });
+    expect(sess.map.has('myntos.logo.9')).toBe(false);
+    expect(sess.map.get('keep')).toBe('yes');
+
+    reportClientError('caught_error', new Error('after-401'));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const afterKey = prepareIdempotency('/api/v1/companies/9/ansatt/utlegg', {
+      method: 'POST',
+      body: '{"title":"Lunsj"}',
+    }).key;
+    expect(afterKey).not.toBe(beforeKey);
+  });
 });

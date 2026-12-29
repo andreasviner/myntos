@@ -63,7 +63,7 @@ describe('computeBillingPeriodRange', () => {
     });
   });
 
-  it('handles leap-year February and 30-day months', () => {
+  it('handles leap-year February, 30-day months, and DST transition months via UTC', () => {
     expect(computeBillingPeriodRange('prev_month', '2028-03-05')).toEqual({
       dateFrom: '2028-02-01',
       dateTo: '2028-02-29',
@@ -71,6 +71,14 @@ describe('computeBillingPeriodRange', () => {
     expect(computeBillingPeriodRange('prev_month', '2026-05-02')).toEqual({
       dateFrom: '2026-04-01',
       dateTo: '2026-04-30',
+    });
+    expect(computeBillingPeriodRange('this_month', '2026-03-29')).toEqual({
+      dateFrom: '2026-03-01',
+      dateTo: '2026-03-31',
+    });
+    expect(computeBillingPeriodRange('this_month', '2026-10-25')).toEqual({
+      dateFrom: '2026-10-01',
+      dateTo: '2026-10-31',
     });
   });
 

@@ -21,7 +21,7 @@ from myntos.domain.ledger.models import AccountType
 
 
 def _account_int(number: str) -> int | None:
-    digits = "".join(ch for ch in number if ch.isdigit())
+    digits = "".join(ch for ch in number if "0" <= ch <= "9")
     if len(digits) < 4:
         return None
     return int(digits[:4])
@@ -279,16 +279,16 @@ def _aggregate_year(
             )
         )
 
-        num = _account_int(item.account_number)
-        if num is not None and 5000 <= num <= 5999:
-            if 5000 <= num <= 5399:
-                payroll["lonn"] += item.net
-            elif 5400 <= num <= 5419:
-                payroll["aga"] += item.net
-            elif (5420 <= num <= 5499) or (5940 <= num <= 5949):
-                payroll["pensjon"] += item.net
+        if key == "lonnskostnad":
+            num = _account_int(item.account_number)
+            if num is not None and 5000 <= num <= 5399:
+                payroll["lonn"] += amount
+            elif num is not None and 5400 <= num <= 5419:
+                payroll["aga"] += amount
+            elif num is not None and ((5420 <= num <= 5499) or (5940 <= num <= 5949)):
+                payroll["pensjon"] += amount
             else:
-                payroll["andre"] += item.net
+                payroll["andre"] += amount
 
     # --- Balance sheet (cumulative posted lines through end of year) ---
     vat_net = ZERO  # debit - credit across unmapped 2700..2749

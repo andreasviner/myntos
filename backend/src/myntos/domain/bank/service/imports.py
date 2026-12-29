@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import camt, csv_import
 from myntos.domain.bank.errors import (
     BankStatementConflictError,
@@ -27,6 +28,7 @@ from myntos.domain.bank.models import (
     BankStatementFile,
     BankStatementLine,
 )
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import DocumentTooLargeError
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.bilag.service import sanitise_filename
@@ -44,7 +46,6 @@ from ._common import (
     CSV_CAMT_VERSION,
     CSV_CONTENT_TYPE,
     XML_CONTENT_TYPE,
-    logger,
 )
 from .dedup import plan_bank_lines
 
@@ -107,6 +108,8 @@ class CsvPreviewLine:
     bank_reference: str | None
     additional_info: str | None
     status: CsvPreviewLineStatus
+    original_currency: str | None = None
+    original_amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,13 @@ async def _existing_file(
         )
     )
     return found
+
+
+def _validate_exchange_rate(exchange_rate: Decimal | None) -> None:
+    if exchange_rate is None:
+        return
+    if not exchange_rate.is_finite() or exchange_rate <= ZERO or abs(exchange_rate.adjusted()) > 15:
+        raise InvalidBankStatementError("valutakurs må være større enn null")
 
 
 async def _resolve_fx_statement(
@@ -198,8 +208,7 @@ async def import_statement_file(
     if len(content) > MAX_ATTACHMENT_BYTES:
         megabytes = MAX_ATTACHMENT_BYTES // (1024 * 1024)
         raise DocumentTooLargeError(f"filen er større enn {megabytes} MB")
-    if exchange_rate is not None and exchange_rate <= ZERO:
-        raise InvalidBankStatementError("valutakurs må være større enn null")
+    _validate_exchange_rate(exchange_rate)
 
     digest = hashlib.sha256(content).hexdigest()
     existing = await _existing_file(db, company, digest)
@@ -222,6 +231,9 @@ async def import_statement_file(
             "Legg kontoen til under Selskapet først, eller sjekk at du har valgt riktig selskap"
         )
 
+    # Release DB before any Norges Bank FX lookups (non-NOK without manual rate).
+    if exchange_rate is None and any(stmt.currency != camt.NOK for stmt in parsed.statements):
+        await release_db_before_io(db)
     # Convert any foreign-currency statements to NOK (preserving original FX on entries).
     resolved_statements = [
         await _resolve_fx_statement(stmt, exchange_rate=exchange_rate) for stmt in parsed.statements
@@ -253,6 +265,7 @@ async def import_statement_file(
         planned.append((statement, rows))
 
     display_name = _display_name(filename)
+    await release_db_before_io(db)
     key = await storage.save(content=content, filename=display_name, content_type=XML_CONTENT_TYPE)
     try:
         archived = BankStatementFile(
@@ -316,21 +329,15 @@ async def import_statement_file(
             stored.append(row)
         await db.flush()
     except IntegrityError as error:
-        try:
-            await storage.delete(key)
-        except Exception:
-            logger.warning("Could not clean up orphaned bank statement blob %s", key, exc_info=True)
+        await bilag_service.cleanup_orphan_blobs(db, storage, [key])
         # Two imports of overlapping files racing each other: the unique key is
         # what makes the loser lose, and the answer is to try again, which will
         # then find the lines the winner stored.
         raise BankStatementConflictError(
             "en annen import av den samme kontoen ble lagret samtidig. Prøv igjen"
         ) from error
-    except Exception:
-        try:
-            await storage.delete(key)
-        except Exception:
-            logger.warning("Could not clean up orphaned bank statement blob %s", key, exc_info=True)
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, [key])
         raise
 
     return ImportResult(
@@ -451,8 +458,7 @@ async def preview_statement_csv(
     if len(content) > MAX_ATTACHMENT_BYTES:
         megabytes = MAX_ATTACHMENT_BYTES // (1024 * 1024)
         raise DocumentTooLargeError(f"filen er større enn {megabytes} MB")
-    if exchange_rate is not None and exchange_rate <= ZERO:
-        raise InvalidBankStatementError("valutakurs må være større enn null")
+    _validate_exchange_rate(exchange_rate)
 
     digest = hashlib.sha256(content).hexdigest()
     already_imported = (await _existing_file(db, company, digest)) is not None
@@ -480,6 +486,8 @@ async def preview_statement_csv(
         require_account=False,
     )
 
+    if exchange_rate is None and parsed.currency != camt.NOK:
+        await release_db_before_io(db)
     entries, opening_bal, closing_bal = await _resolve_csv_statement_fx(
         parsed,
         account_number=target_account.account if target_account is not None else "00000000000",
@@ -542,7 +550,9 @@ async def preview_statement_csv(
             value_date=entry.value_date,
             direction=entry.direction,
             amount=entry.amount,
-            currency=entry.original_currency or entry.currency,
+            currency=entry.currency,
+            original_currency=entry.original_currency,
+            original_amount=entry.original_amount,
             counterparty_name=entry.counterparty_name,
             remittance=entry.remittance,
             kid=entry.kid,
@@ -599,8 +609,7 @@ async def import_statement_csv(
     if len(content) > MAX_ATTACHMENT_BYTES:
         megabytes = MAX_ATTACHMENT_BYTES // (1024 * 1024)
         raise DocumentTooLargeError(f"filen er større enn {megabytes} MB")
-    if exchange_rate is not None and exchange_rate <= ZERO:
-        raise InvalidBankStatementError("valutakurs må være større enn null")
+    _validate_exchange_rate(exchange_rate)
 
     account = _resolve_csv_target_account(
         company,
@@ -623,6 +632,8 @@ async def import_statement_csv(
         default_currency=account.currency or camt.NOK,
         mapping=mapping,
     )
+    if exchange_rate is None and parsed.currency != camt.NOK:
+        await release_db_before_io(db)
     entries, opening_bal, closing_bal = await _resolve_csv_statement_fx(
         parsed,
         account_number=account.account,
@@ -637,6 +648,7 @@ async def import_statement_csv(
     )
 
     display_name = _display_csv_name(filename)
+    await release_db_before_io(db)
     key = await storage.save(content=content, filename=display_name, content_type=CSV_CONTENT_TYPE)
     try:
         archived = BankStatementFile(
@@ -704,22 +716,12 @@ async def import_statement_csv(
             )
         await db.flush()
     except IntegrityError as error:
-        try:
-            await storage.delete(key)
-        except Exception:
-            logger.warning(
-                "Could not clean up orphaned CSV bank statement blob %s", key, exc_info=True
-            )
+        await bilag_service.cleanup_orphan_blobs(db, storage, [key])
         raise BankStatementConflictError(
             "en annen import av den samme kontoen ble lagret samtidig. Prøv igjen"
         ) from error
-    except Exception:
-        try:
-            await storage.delete(key)
-        except Exception:
-            logger.warning(
-                "Could not clean up orphaned CSV bank statement blob %s", key, exc_info=True
-            )
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, [key])
         raise
 
     return ImportResult(

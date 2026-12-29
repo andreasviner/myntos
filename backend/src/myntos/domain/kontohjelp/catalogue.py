@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from myntos.domain.ledger.deduction_limits import DEDUCTION_LIMITS_BY_YEAR
+from myntos.domain.reise.rates import RATES_BY_YEAR, DiettType
 
 TaxDeductible = Literal["ja", "delvis", "nei"]
 AppliesTo = Literal["alle", "AS", "ENK"]
@@ -23,6 +24,7 @@ _LIMITS = sorted(DEDUCTION_LIMITS_BY_YEAR.items())[-2:]
 _MEAL_PER_PERSON = " og ".join(f"{one.client_meal} kr per person i {year}" for year, one in _LIMITS)
 _MEAL = " / ".join(f"{one.client_meal} kr i {year}" for year, one in _LIMITS)
 _GIFT = " og ".join(f"{one.client_gift} kr inkl. mva i {year}" for year, one in _LIMITS)
+_HOTEL_DIETT_2026 = int(RATES_BY_YEAR[2026].diett[DiettType.OVER_HOTELL].tax_free)
 
 
 @dataclass(frozen=True)
@@ -978,10 +980,10 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "tjenestereise",
         ),
         summary=(
-            "Skattefri diett og nattillegg etter statens satser (for eksempel 678 kr/døgn med "
-            "overnatting på hotell i 2026) er opplysningspliktig på a-meldingen og føres på "
-            "7150 Diettkostnad, opplysningspliktig. Mat etter kvittering på tjenestereise føres "
-            "på 7160 (ikke opplysningspliktig). Registrer hele reisen på /reise/ så Myntos "
+            f"Skattefri diett og nattillegg etter statens satser (for eksempel {_HOTEL_DIETT_2026} "
+            "kr/døgn med overnatting på hotell i 2026) er opplysningspliktig på a-meldingen og "
+            "føres på 7150 Diettkostnad, opplysningspliktig. Mat etter kvittering på tjenestereise "
+            "føres på 7160 (ikke opplysningspliktig). Registrer hele reisen på /reise/ så Myntos "
             "beregner 2026-satsene automatisk."
         ),
         recommended_account="7150",
@@ -1700,8 +1702,8 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         summary=(
             "Ordinært avgiftspliktig salg i Norge føres på 3000 (25 %, kode 3), 3010 (15 % mat, "
             "kode 31) eller 3020 (12 % persontransport/overnatting, kode 33). Avgiftsfritt salg "
-            "(0 % mva, f.eks. bøker) og vanlig salg før mva-registrering føres på 3100, mens "
-            "omsetning unntatt fra mva-loven (f.eks. helse eller undervisning) føres på 3200 "
+            "(0 % mva, kode 5, f.eks. bøker) og vanlig salg før mva-registrering føres på 3100, "
+            "mens omsetning unntatt fra mva-loven (f.eks. helse eller undervisning) føres på 3200 "
             "(kode 6, teller ikke mot 50 000 kr-grensen). Salg til kunder i utlandet (utførsel) "
             "føres på 3120 (kode 52). Opprett faktura på /faktura/ for automatisk nummerering, "
             "EHF og reskontro."
@@ -1709,8 +1711,8 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         recommended_account="3000",
         alternative_accounts=("3010", "3020", "3100", "3120", "3200"),
         vat_rule=(
-            "Kode 3 (25 %), kode 31 (15 %), kode 33 (12 %), kode 6 (utenfor mva) "
-            "eller kode 52 (eksport 0 %)."
+            "Kode 3 (25 %), kode 31 (15 %), kode 33 (12 %), kode 5 (avgiftsfritt 0 %), "
+            "kode 6 (utenfor mva) eller kode 52 (eksport 0 %)."
         ),
         tax_deductible="ja",
         applies_to="alle",
@@ -1862,28 +1864,41 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         keywords=(
             "lån",
             "lan",
+            "lånet",
+            "lånt",
+            "låne",
+            "låneopptak",
             "avdrag",
+            "nedbetaling",
             "renter",
             "rentekostnad",
             "banklån",
-            "kassakreditt",
+            "pantelån",
+            "kassekreditt",
             "terminbeløp",
             "2220",
+            "2240",
+            "2290",
+            "2380",
+            "2255",
             "8150",
         ),
         summary=(
-            "Opptak av lån føres på 2220 Gjeld til kredittinstitusjoner (ikke inntekt). Når du "
-            "betaler et terminbeløp, må det deles i to linjer: selve avdraget reduserer gjelden "
-            "på 2220 (ikke kostnad), mens rentene føres på 8150 Rentekostnad (gir skattefradrag). "
-            "Termingebyr føres på 7770 Bank- og kortgebyr."
+            "Opptak av bank- eller utstyrslån føres på 2220 Gjeld til kredittinstitusjoner "
+            "(eller 2240 Pantelån / 2290 Annen langsiktig gjeld / 2380 Kortsiktig gjeld), "
+            "aldri på 2400 Leverandørgjeld og aldri som inntekt. I ENK føres private lån "
+            "skutt inn i foretaket mot 2060 Privatkonto / 2050 Annen egenkapital. Ved "
+            "terminbeløp deles betalingen i avdrag på 2220 (reduserer gjeld, ikke kostnad), "
+            "renter på 8150 Rentekostnad (skattefradrag) og termingebyr på 7770 Bank- og "
+            "kortgebyr. Bruk /laan/ eller /kontantstrom/."
         ),
         recommended_account="2220",
-        alternative_accounts=("8150", "7770"),
+        alternative_accounts=("8150", "7770", "2240", "2290", "2380"),
         vat_rule="Ingen merverdiavgift (kode 0). Lån og renter er unntatt mva.",
         tax_deductible="delvis",
         applies_to="alle",
         legal_ref="Skatteloven § 6-40 (rentefradrag), mval. § 3-6",
-        app_path="/kontantstrom/",
+        app_path="/laan/",
     ),
     ScenarioEntry(
         id="periodisering-forskudd",
@@ -2872,8 +2887,8 @@ GLOSSARY_TERMS: tuple[GlossaryTerm, ...] = (
             "tid."
         ),
         example=(
-            "På /perioder/ kan administrator eller eier låse avstemte måneder og inspisere "
-            "den kronologiske hendelsesloggen."
+            "På /perioder/ kan administrator, regnskapsfører eller eier låse avstemte måneder og "
+            "inspisere den kronologiske hendelsesloggen."
         ),
         related_path="/perioder/",
     ),

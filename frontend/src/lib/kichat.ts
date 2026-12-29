@@ -189,7 +189,9 @@ function isTableSeparator(line: string): boolean {
 
 /** Parse assistant markdown into simple, safe structural blocks. */
 export function parseBlocks(markdown: string): Block[] {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  // Normalize CRLF, lone CR, and Unicode line/paragraph separators so regex `.`
+  // matches every line consistently and cannot stall on embedded line breaks.
+  const lines = markdown.replace(/\r\n?|\u2028|\u2029/g, '\n').split('\n');
   const blocks: Block[] = [];
   let i = 0;
 
@@ -228,7 +230,7 @@ export function parseBlocks(markdown: string): Block[] {
     }
 
     // Unordered list
-    if (/^[-*•]\s+/.test(trimmed)) {
+    if (/^[-*•]\s+(.+)$/.test(trimmed)) {
       const items: string[] = [];
       while (i < lines.length) {
         const itemLine = (lines[i] ?? '').trim();
@@ -320,6 +322,10 @@ export function parseBlocks(markdown: string): Block[] {
     }
     if (paraLines.length > 0) {
       blocks.push({ kind: 'paragraph', text: paraLines.join('\n') });
+    } else {
+      // Defensive fallback: always advance at least one line so malformed input can never stall.
+      blocks.push({ kind: 'paragraph', text: trimmed });
+      i += 1;
     }
   }
 

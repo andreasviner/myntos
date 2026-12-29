@@ -1,0 +1,99 @@
+---
+interface Props {
+  badgeText: string;
+  privacyNote: string;
+}
+
+const { badgeText, privacyNote } = Astro.props;
+---
+
+<section id="inv-loading" class="card">
+  <p class="muted">Sjekker invitasjonen …</p>
+</section>
+
+<section id="inv-error" class="card" hidden>
+  <h1 style="margin:0 0 0.4rem;">Denne lenken virker ikke lenger</h1>
+  <p id="inv-error-msg" class="muted"></p>
+  <a class="btn btn-ghost" href="/logg-inn/">Gå til innlogging</a>
+</section>
+
+<section id="inv-card" class="card" hidden>
+  <p class="badge badge-ok" style="margin-bottom:0.5rem;">{badgeText}</p>
+  <h1 id="inv-title" style="margin:0 0 0.35rem; font-size:1.45rem;">Velkommen</h1>
+  <p id="inv-intro" class="muted-sm" style="margin:0 0 1rem;"></p>
+
+  <dl class="meta-dl">
+    <dt>Selskap</dt>
+    <dd id="inv-company" data-no-translate></dd>
+    <dt>Rolle</dt>
+    <dd id="inv-role"></dd>
+    <dt>Sendt til</dt>
+    <dd id="inv-email" data-no-translate></dd>
+    <dt>Gyldig til</dt>
+    <dd id="inv-expires"></dd>
+  </dl>
+
+  <div class="notice notice-ok" id="inv-privacy-note" style="margin-top:0.85rem;">
+    {privacyNote}
+  </div>
+
+  <div id="inv-action-err" class="notice notice-err" role="alert" hidden></div>
+
+  <div id="inv-signed-in" hidden style="margin-top:1rem;">
+    <p id="inv-signed-in-msg" class="muted-sm"></p>
+    <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+      <button id="btn-accept-now" class="btn btn-primary" type="button">Godta invitasjonen</button>
+      <button id="btn-switch-account" class="btn btn-ghost" type="button" hidden>
+        Logg ut og bytt konto
+      </button>
+    </div>
+  </div>
+
+  <div id="inv-auth-box" hidden style="margin-top:1rem;">
+    <div id="inv-oauth" class="stack" style="margin-bottom:0.9rem;"></div>
+
+    <form id="inv-signup-form" class="stack" novalidate>
+      <h2 style="margin:0; font-size:1rem;">Opprett konto og godta</h2>
+      <div class="field">
+        <label for="su-name">Fullt navn</label>
+        <input id="su-name" class="input" type="text" required maxlength="200" autocomplete="name" />
+      </div>
+      <div class="field">
+        <label id="su-password-label" for="su-password">Velg passord</label>
+        <input id="su-password" class="input" type="password" required autocomplete="new-password" />
+      </div>
+      <button id="btn-signup-submit" class="btn btn-primary" type="submit">Opprett konto og bli med</button>
+    </form>
+
+    <div style="margin-top:0.9rem; padding-top:0.9rem; border-top:1px solid var(--border);">
+      <a id="inv-existing-login" class="btn btn-ghost" href="/logg-inn/" style="width:100%;">
+        Jeg har allerede en Myntos-konto. Logg inn
+      </a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .meta-dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.35rem 1rem;
+    margin: 0;
+    font-size: 0.9rem;
+  }
+  .meta-dl dt {
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .meta-dl dd {
+    margin: 0;
+    color: var(--fg-strong);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+</style>

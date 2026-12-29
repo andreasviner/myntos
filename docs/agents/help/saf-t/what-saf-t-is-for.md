@@ -28,9 +28,8 @@ Nothing; this explains what the file is.
 
 ## Steps
 
-1. The file is made on `https://myntos.no/saft/`. It is not in the top menu:
-   open «Oversikt» (`https://myntos.no/`) and, in the note under «Største
-   poster i år», click «SAF-T».
+1. The file is made on `https://myntos.no/saft/`: open «Mer» in the top menu
+   → «SAF-T» (or press `Ctrl+K` / `Cmd+K` and search for «SAF-T»).
 2. When they need it, follow
    [Export a SAF-T file](https://myntos.no/llms/help/saf-t/export-a-saf-t-file.md).
 

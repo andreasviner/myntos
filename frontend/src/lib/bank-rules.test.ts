@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   filterAndSortVoucherCandidates,
   fromOre,
+  isEligibleOverpaymentAccount,
   suggestAllocation,
   summariseAllocations,
   summariseComposite,
@@ -329,5 +330,94 @@ describe('rule helpers and validation', () => {
       ruleDirection: 'ut',
     });
     expect(ok).toEqual({ error: null, minAmount: '1.50', maxAmount: '250.00' });
+  });
+});
+
+describe('malformed target / row guards and overpayment account eligibility', () => {
+  it('refuses invalid or zero target amounts across allocation, composite, and voucher summaries', () => {
+    const allocInvalidTarget = summariseAllocations('0.00', [
+      { amount: '100.00', outstanding: '100.00' },
+    ]);
+    expect(allocInvalidTarget.hasInvalid).toBe(true);
+    expect(allocInvalidTarget.canSubmit).toBe(false);
+
+    const allocBadOutstanding = summariseAllocations('100.00', [
+      { amount: '100.00', outstanding: 'invalid' },
+    ]);
+    expect(allocBadOutstanding.hasInvalid).toBe(true);
+    expect(allocBadOutstanding.isExact).toBe(false);
+
+    const compInvalidTarget = summariseComposite('bad', 'inn', [
+      { direction: 'inn', grossAmount: '100.00' },
+      { direction: 'ut', grossAmount: '100.00' },
+    ]);
+    expect(compInvalidTarget.hasInvalid).toBe(true);
+    expect(compInvalidTarget.isExact).toBe(false);
+
+    const voucherWithMalformed = summariseVoucherMatch('100.00', ['100.00', 'bad']);
+    expect(voucherWithMalformed.isExact).toBe(false);
+
+    const voucherZeroTarget = summariseVoucherMatch('0.00', ['0.00']);
+    expect(voucherZeroTarget.isExact).toBe(false);
+  });
+
+  it('blocks credit card liability (2385), bank/VAT accounts, and locked closing accounts from overpayment selection', () => {
+    const companyBankGls = new Set(['1920', '1921', '2390']);
+    for (const blocked of [
+      '1500',
+      '1900',
+      '1920',
+      '1921',
+      '1950',
+      '1960',
+      '2050',
+      '2060',
+      '2080',
+      '2385',
+      '2390',
+      '2400',
+      '2500',
+      '2700',
+      '2740',
+      '8300',
+      '8320',
+      '8800',
+      '8960',
+      '8990',
+      '',
+    ]) {
+      expect(isEligibleOverpaymentAccount(blocked, companyBankGls), blocked).toBe(false);
+    }
+    for (const allowed of ['2900', '7740', '3900', '8079']) {
+      expect(isEligibleOverpaymentAccount(allowed, companyBankGls), allowed).toBe(true);
+    }
+  });
+
+  it('keeps 1-øre exactness via BigInt accumulation even when totals exceed Number.MAX_SAFE_INTEGER', () => {
+    const big = '90000000000000.00'; // 9e15 øre (just under MAX_SAFE_INTEGER)
+    const allocOffByOneOre = summariseAllocations('180000000000000.01', [
+      { amount: big, outstanding: big },
+      { amount: big, outstanding: big },
+    ]);
+    expect(allocOffByOneOre.isExact).toBe(false);
+    expect(allocOffByOneOre.remainingDecimal).toBe('0.01');
+
+    const allocExact = summariseAllocations('180000000000000.01', [
+      { amount: big, outstanding: big },
+      { amount: '90000000000000.01', outstanding: '90000000000000.01' },
+    ]);
+    expect(allocExact.isExact).toBe(true);
+    expect(allocExact.remainingDecimal).toBe('0.00');
+
+    const compOffByOneOre = summariseComposite('180000000000000.01', 'inn', [
+      { direction: 'inn', grossAmount: big },
+      { direction: 'inn', grossAmount: big },
+    ]);
+    expect(compOffByOneOre.isExact).toBe(false);
+    expect(compOffByOneOre.diffDecimal).toBe('0.01');
+
+    const voucherOffByOneOre = summariseVoucherMatch('180000000000000.01', [big, big]);
+    expect(voucherOffByOneOre.isExact).toBe(false);
+    expect(voucherOffByOneOre.remainingDecimal).toBe('0.01');
   });
 });

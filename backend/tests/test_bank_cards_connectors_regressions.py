@@ -27,7 +27,6 @@ from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
 from myntos.domain.bank.payment_models import BankConnectedAccount, BankPaymentInstruction
 from myntos.domain.firmakort import parsers as card_parsers
-from myntos.domain.firmakort import service as firmakort_service
 from myntos.domain.koblinger import SyncResult
 from myntos.domain.koblinger import service as koblinger_service
 from myntos.domain.koblinger import sync as koblinger_sync
@@ -46,6 +45,7 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn.models import PayrollRunStatus
 from myntos.integrations import norgesbank, open_banking, ztl_service, ztl_sync
+from tests._ocr_helpers import build_nets_ocr_file
 from tests.conftest import register, write
 from tests.test_bank_api import YEAR
 from tests.test_cashflow_api import record
@@ -1067,30 +1067,16 @@ def test_firmakort_settlement_duplicate_guard_and_reversal(client: TestClient) -
     assert s2.status_code == 201, s2.text
     s2_voucher_id = s2.json()["voucher_id"]
 
-    # 5. Service-level reverse_settlement also reverses cleanly and blocks double-reversal!
-    async def _reverse_via_service() -> None:
-        async with _sessions(client)() as db:
-            comp = await db.scalar(select(Company).where(Company.id == cid))
-            assert comp is not None
-            rev_res = await firmakort_service.reverse_settlement(
-                db,
-                company=comp,
-                voucher_id=s2_voucher_id,
-                card_id=card_id,
-                explanation="Feil oppgjørsdato på firmakortfaktura",
-            )
-            assert rev_res.remaining_liability_balance == Decimal("2000.00")
-            with pytest.raises(Exception, match="allerede reversert"):
-                await firmakort_service.reverse_settlement(
-                    db,
-                    company=comp,
-                    voucher_id=s2_voucher_id,
-                    card_id=card_id,
-                    explanation="Forsøk på ny reversering av samme bilag",
-                )
-            await db.commit()
+    # 5. Reversing via the general voucher reversal endpoint restores liability
+    # and blocks double-reversal!
+    rev2 = write(client, "POST", f"/api/v1/companies/{cid}/cashflow/{s2_voucher_id}/reversal")
+    assert rev2.status_code == 201, rev2.text
+    rev2_dup = write(client, "POST", f"/api/v1/companies/{cid}/cashflow/{s2_voucher_id}/reversal")
+    assert rev2_dup.status_code == 409, rev2_dup.text
 
-    asyncio.run(_reverse_via_service())
+    cards_after = client.get(f"/api/v1/companies/{cid}/firmakort/kort")
+    assert cards_after.status_code == 200, cards_after.text
+    assert cards_after.json()["cards"][0]["liability_balance"] == "2000.00"
 
 
 # --- 9. Section 7 Firmakort: NOK amount with USD/EUR label not multiplied ------
@@ -1276,7 +1262,7 @@ def test_ocr_payment_can_be_rebooked_after_voucher_reversal(client: TestClient) 
     kid = issued.json()["payment_reference"]
     assert kid
 
-    ocr_bytes = ocr_module.build_nets_ocr_file(
+    ocr_bytes = build_nets_ocr_file(
         account_number=ACCOUNT_1,
         payments=[(kid, Decimal("1250.00"), date(YEAR, 3, 10), "12000000011")],
     )

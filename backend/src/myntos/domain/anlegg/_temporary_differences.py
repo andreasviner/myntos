@@ -8,6 +8,7 @@ focused and under the modularity limit. All symbols remain re-exported from
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.anlegg import register, saldo
-from myntos.domain.anlegg.models import FixedAsset
+from myntos.domain.anlegg.models import FixedAsset, FixedAssetOpening
 from myntos.domain.anlegg.rules import (
     ACCOUNTING_METHOD_LINEAR_MONTHLY,
     ACCOUNTING_METHOD_SALDO,
@@ -30,6 +31,116 @@ if TYPE_CHECKING:
     from myntos.domain.anlegg.regnskapsmessig import AccountingEventView
 
 _CENT = Decimal("0.01")
+_OPENING_WEIGHT_KEY = "__opening__"
+
+
+def _initial_accounting_basis(asset: FixedAsset) -> Decimal:
+    if asset.opening_value is not None and asset.opening_year is not None:
+        return asset.opening_value.quantize(_CENT)
+    return max(asset.cost - saldo.grant_deducted(asset), ZERO).quantize(_CENT)
+
+
+def _collective_allocation_weights(
+    assets: Sequence[FixedAsset],
+    openings: Sequence[FixedAssetOpening],
+    *,
+    saldo_key_str: str,
+    year: int,
+    start_year: int | None,
+    account_number: str | None = None,
+) -> tuple[dict[str, Decimal], list[FixedAsset]]:
+    """Build allocation weights for a collective/per-building saldo in ``year``.
+
+    Includes active ``FixedAsset`` rows AND any residual unitemized
+    ``FixedAssetOpening`` balance (opening saldo minus pre-register assets
+    already represented in ``assets``) so unitemized historical saldi receive
+    their fair share of tax closing value and tax depreciation instead of
+    dumping 100 % onto newly added assets.
+    """
+    active = [
+        a
+        for a in assets
+        if saldo.saldo_key(a) == saldo_key_str
+        and a.acquired_on.year <= year
+        and (a.disposed_on is None or a.disposed_on.year > year)
+        and (account_number is None or a.account_number == account_number)
+    ]
+    weights: dict[str, Decimal] = {}
+    for a in active:
+        basis = _initial_accounting_basis(a)
+        if basis > ZERO:
+            weights[str(a.id)] = basis
+
+    opening_total = sum(
+        (
+            o.amount
+            for o in openings
+            if saldo.opening_key(o) == saldo_key_str
+            and o.year <= year
+            and (account_number is None or (o.account_number or "") == account_number)
+        ),
+        ZERO,
+    )
+    pre_start_basis = sum(
+        (
+            _initial_accounting_basis(a)
+            for a in active
+            if start_year is not None and a.acquired_on.year < start_year
+        ),
+        ZERO,
+    )
+    residual_opening = max(opening_total - pre_start_basis, ZERO)
+    if residual_opening > ZERO:
+        weights[_OPENING_WEIGHT_KEY] = residual_opening
+    return weights, active
+
+
+def _gl_depreciation_for_share(
+    s_year: saldo.SaldoYear,
+    share: saldo.AccountShare,
+    *,
+    year: int,
+    assets: Sequence[FixedAsset],
+    openings: Sequence[FixedAssetOpening],
+    start_year: int | None,
+) -> Decimal:
+    """Portion of ``share.depreciation`` to book in GL (excludes ``linear_monthly`` assets).
+
+    Assets using ``linear_monthly`` are already depreciated in GL each month via
+    :func:`myntos.domain.anlegg.regnskapsmessig.post_monthly`; re-booking their
+    tax saldo depreciation in the annual ``AVSKR`` voucher would double-depreciate
+    them in the general ledger while keeping tax ``FixedAssetDepreciation`` intact.
+    """
+    if share.depreciation <= ZERO or not assets:
+        return share.depreciation
+    if s_year.saldogruppe not in COLLECTIVE | PER_BUILDING:
+        asset = next((a for a in assets if a.id == s_year.asset_id), None)
+        if asset is not None and asset.accounting_depreciation_method == (
+            ACCOUNTING_METHOD_LINEAR_MONTHLY
+        ):
+            return ZERO
+        return share.depreciation
+
+    weights, active = _collective_allocation_weights(
+        assets,
+        openings,
+        saldo_key_str=s_year.key,
+        year=year,
+        start_year=start_year,
+        account_number=share.account_number,
+    )
+    linear_ids = {
+        str(a.id)
+        for a in active
+        if a.accounting_depreciation_method == ACCOUNTING_METHOD_LINEAR_MONTHLY
+    }
+    if not linear_ids:
+        return share.depreciation
+    if not weights:
+        # All active assets on this account are linear_monthly with zero cost and no opening.
+        return ZERO if len(linear_ids) == len(active) else share.depreciation
+    shares = saldo.allocate(share.depreciation, weights)
+    return sum((amt for k, amt in shares.items() if k not in linear_ids), ZERO).quantize(_CENT)
 
 
 @dataclass(frozen=True)
@@ -95,7 +206,6 @@ async def temporary_differences(
         EVENT_LINEAR_MONTHLY,
         EVENT_WRITEDOWN,
         _event_view,
-        _initial_accounting_basis,
         _load_events,
     )
 
@@ -103,6 +213,7 @@ async def temporary_differences(
     assets = [
         a for a in await register.list_assets(db, company=company) if a.acquired_on.year <= year
     ]
+    openings = await register.list_openings(db, company=company)
     standing_events = await _load_events(db, company, standing_only=True, through_year=year)
     year_writedowns_all = await _load_events(
         db, company, period_year=year, event_type=EVENT_WRITEDOWN
@@ -132,7 +243,7 @@ async def temporary_differences(
     # to the exact øre.
     tax_val_by_asset: dict[int, Decimal] = {}
     tax_dep_by_asset: dict[int, Decimal] = {}
-    unallocated_saldi: list[saldo.SaldoYear] = []
+    unallocated_saldi: list[tuple[saldo.SaldoYear, Decimal, Decimal, str | None]] = []
 
     for s_key, s_year in saldi_by_key.items():
         group = s_year.saldogruppe
@@ -142,21 +253,48 @@ async def temporary_differences(
                 tax_val_by_asset[a.id] = s_year.closing.quantize(_CENT)
                 tax_dep_by_asset[a.id] = s_year.depreciation.quantize(_CENT)
             if not group_assets and (s_year.closing != ZERO or s_year.depreciation != ZERO):
-                unallocated_saldi.append(s_year)
+                acct = s_year.accounts[0].account_number if s_year.accounts else None
+                unallocated_saldi.append(
+                    (
+                        s_year,
+                        s_year.closing.quantize(_CENT),
+                        s_year.depreciation.quantize(_CENT),
+                        acct,
+                    )
+                )
             continue
 
-        active_in_group = [
-            a for a in group_assets if a.disposed_on is None or a.disposed_on.year > year
-        ]
-        if active_in_group:
-            weights = {str(a.id): _initial_accounting_basis(a) for a in active_in_group}
-            val_shares = _allocate_signed(s_year.closing, weights)
-            dep_shares = _allocate_signed(s_year.depreciation, weights)
+        positive_weights, active_in_group = _collective_allocation_weights(
+            group_assets,
+            openings,
+            saldo_key_str=s_key,
+            year=year,
+            start_year=spec.start_year,
+        )
+        if positive_weights:
+            val_shares = _allocate_signed(s_year.closing, positive_weights)
+            dep_shares = _allocate_signed(s_year.depreciation, positive_weights)
             for a in active_in_group:
                 tax_val_by_asset[a.id] = val_shares.get(str(a.id), ZERO).quantize(_CENT)
                 tax_dep_by_asset[a.id] = dep_shares.get(str(a.id), ZERO).quantize(_CENT)
+            if _OPENING_WEIGHT_KEY in positive_weights:
+                op_val = val_shares.get(_OPENING_WEIGHT_KEY, ZERO).quantize(_CENT)
+                op_dep = dep_shares.get(_OPENING_WEIGHT_KEY, ZERO).quantize(_CENT)
+                if op_val != ZERO or op_dep != ZERO:
+                    op_acct = next(
+                        (
+                            o.account_number
+                            for o in openings
+                            if saldo.opening_key(o) == s_key and o.account_number
+                        ),
+                        s_year.accounts[0].account_number if s_year.accounts else None,
+                    )
+                    unallocated_saldi.append((s_year, op_val, op_dep, op_acct))
         elif s_year.closing != ZERO or s_year.depreciation != ZERO:
-            unallocated_saldi.append(s_year)
+            acct = s_year.accounts[0].account_number if s_year.accounts else None
+            unallocated_saldi.append(
+                (s_year, s_year.closing.quantize(_CENT), s_year.depreciation.quantize(_CENT), acct)
+            )
 
     items: list[AssetTemporaryDifference] = []
     for asset in assets:
@@ -214,14 +352,11 @@ async def temporary_differences(
             )
         )
 
-    for s_year in unallocated_saldi:
+    for s_year, tax_val, tax_dep, acct_acc in unallocated_saldi:
         # Unallocated collective opening saldo or residual negative saldo after disposal:
         # Positive opening saldo follows tax saldo in accounting; negative saldo has 0
         # book value and therefore surfaces as a taxable temporary difference (+abs(closing)).
-        acct_val = s_year.closing.quantize(_CENT) if s_year.closing > ZERO else ZERO
-        tax_val = s_year.closing.quantize(_CENT)
-        tax_dep = s_year.depreciation.quantize(_CENT)
-        acct_acc = s_year.accounts[0].account_number if s_year.accounts else None
+        acct_val = tax_val if tax_val > ZERO else ZERO
         items.append(
             AssetTemporaryDifference(
                 asset_id=None,

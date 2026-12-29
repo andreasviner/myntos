@@ -33,51 +33,35 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload, undefer
 
 from myntos import __version__
-from myntos.aarsregnskap.models import AarsregnskapFiling
-from myntos.aksjonaer.models import AksjonaerFiling
-from myntos.amelding.models import AmeldingSubmission
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.formatting import filename_orgnr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
-from myntos.domain.bank.models import BankStatementFile
-from myntos.domain.bilag.models import Attachment, VoucherExplanation
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag.service import sanitise_filename
-from myntos.domain.dokumentarkiv.models import CompanyDocument
 from myntos.domain.faktura import pdf as faktura_pdf
-from myntos.domain.faktura.models import (
-    DocumentType,
-    InvoiceReminder,
-    InvoiceStatus,
-    SalesDocument,
-)
+from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.models import User
-from myntos.domain.ledger.models import Company, Journal, Transaction
-from myntos.domain.lonn.models import PayrollRun, PayrollRunStatus
-from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
-from myntos.domain.mva.models import MvaFiling
-from myntos.domain.peppol.models import PeppolIncomingDocument
+from myntos.domain.ledger.models import Company
 from myntos.saft import export as saft_export
 from myntos.saft import service as saft_service
 from myntos.saft import xlsx_export
+from myntos.saft._repatriation_snapshot import load_repatriation_snapshot
 from myntos.saft.archive import safe_relative_path as _safe_relative_path
 from myntos.saft.archive import unique_arcname as _unique_arcname
 from myntos.saft.check import Severity
-from myntos.saft.models import ImportedDocument
 from myntos.saft.section_7_5 import (
     render_section_7_5_pdf as render_section_7_5_pdf,
 )
 from myntos.saft.section_7_5 import (
     render_section_7_5_text as render_section_7_5_text,
 )
-from myntos.skattemelding.models import SkattemeldingFiling
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -139,6 +123,46 @@ async def _load_or_missing(
         return None, note
 
 
+def _is_enk_skattemelding_filing(company: Company, skatt_filing: Any) -> bool:
+    """Return True if ``skatt_filing`` may carry an unmasked personal fødselsnummer.
+
+    Matches ``api/v1/skattemelding/submission.py``: ENK tax returns wrap the
+    personal tax return (``skattemeldingPersonlig``) base64-encoded inside
+    ``request_xml`` (and ``beregnetSkattPersonlig`` in ``validation_xml``), so
+    ``<foedselsnummer>`` is NOT always plaintext in the outer XML envelope.
+    """
+    is_enk_company = (
+        company.organisation_form or ""
+    ).strip().upper() == "ENK" or company.is_private
+    if is_enk_company:
+        return True
+    if isinstance(skatt_filing.answers, dict) and "naeringstype" in skatt_filing.answers:
+        return True
+    req_low = (skatt_filing.request_xml or "").lower()
+    val_low = (skatt_filing.validation_xml or "").lower()
+    return any(
+        marker in req_low or marker in val_low
+        for marker in ("skattemeldingpersonlig", "beregnetskattpersonlig", "foedselsnummer")
+    )
+
+
+def _is_rf1086_unmasked_doc(document_type: str, filename: str) -> bool:
+    """Return True for RF-1086-U shareholder underskjema artifacts carrying unmasked fnr."""
+    dtype = document_type.lower()
+    fname = filename.lower()
+    return (
+        "underskjema" in dtype
+        or "rf-1086-u" in dtype
+        or "underskjema" in fname
+        or "rf-1086-u" in fname
+    )
+
+
+def _is_aarsregnskap_signature_doc(document_type: str, filename: str) -> bool:
+    """Return True for årsregnskap signing artifacts carrying unmasked board personNumber."""
+    return "signatur" in document_type.lower() or "signatur" in filename.lower()
+
+
 async def build_complete_export(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -160,6 +184,15 @@ async def build_complete_export(
     """
     moment = exported_at or utc_now()
     zip_time = _zip_datetime(moment)
+
+    # Phase 1: Snapshot all company-scoped DB records and SAF-T year models up front,
+    # then release the DB connection back to the pool before slow XML/XLSX/PDF
+    # rendering and multi-file R2 object storage downloads.
+    rep_snapshot = await load_repatriation_snapshot(
+        db, company=company, exported_by=exported_by, moment=moment
+    )
+    await release_db_before_io(db)
+
     # Returned open inside CompleteExport so the HTTP StreamingResponse can
     # stream chunks and close the spool in its finally block.
     spool: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(  # noqa: SIM115
@@ -195,28 +228,8 @@ async def build_complete_export(
                     section_counts[section] += 1
                 return unique
 
-            # 1. SAF-T Financial XML for every financial year with posted entries.
-            years = list(
-                await db.scalars(
-                    select(Transaction.financial_year)
-                    .join(Journal, Journal.id == Transaction.journal_id)
-                    .where(
-                        Journal.company_id == company.id,
-                        Transaction.posted_at.is_not(None),
-                    )
-                    .distinct()
-                    .order_by(Transaction.financial_year)
-                )
-            )
-            for year in years:
-                snapshot = await saft_service.load(
-                    db,
-                    company=company,
-                    year=year,
-                    exported_by=exported_by,
-                    software_version=__version__,
-                    created_at=moment,
-                )
+            # 1. SAF-T Financial XML & Excel workbook for every financial year with entries.
+            for year, snapshot in rep_snapshot.year_snapshots:
                 # Always include a human-readable Excel workbook for every financial year.
                 # snapshot.audit is a pure frozen dataclass tree (zero ORM objects).
                 xlsx_bytes = await asyncio.to_thread(xlsx_export.build_workbook, snapshot.audit)
@@ -273,25 +286,7 @@ async def build_complete_export(
                     )
 
             # 2. Archived bilag attachments (bilag_attachment) + manual voucher explanations.
-            attachments = list(
-                (
-                    await db.execute(
-                        select(Attachment, Transaction.financial_year, Transaction.transaction_id)
-                        .join(Transaction, Transaction.id == Attachment.transaction_pk)
-                        .join(Journal, Journal.id == Transaction.journal_id)
-                        .where(
-                            Attachment.company_id == company.id,
-                            Journal.company_id == company.id,
-                        )
-                        .order_by(
-                            Transaction.financial_year,
-                            Transaction.transaction_id,
-                            Attachment.id,
-                        )
-                    )
-                ).tuples()
-            )
-            for attachment, voucher_year, voucher_no in attachments:
+            for attachment, voucher_year, voucher_no in rep_snapshot.attachments:
                 safe_voucher = sanitise_filename(voucher_no)
                 safe_name = sanitise_filename(
                     attachment.filename, content_type=attachment.content_type
@@ -317,35 +312,13 @@ async def build_complete_export(
                     )
                     warnings.append(f"Mangler bilagsfil for {voucher_no} (id {attachment.id}).")
 
-            explanations = list(
-                (
-                    await db.execute(
-                        select(
-                            Transaction.financial_year,
-                            Transaction.transaction_id,
-                            VoucherExplanation.text,
-                        )
-                        .join(Transaction, Transaction.id == VoucherExplanation.transaction_pk)
-                        .join(Journal, Journal.id == Transaction.journal_id)
-                        .where(
-                            VoucherExplanation.company_id == company.id,
-                            Journal.company_id == company.id,
-                        )
-                        .order_by(
-                            Transaction.financial_year,
-                            Transaction.transaction_id,
-                            VoucherExplanation.id,
-                        )
-                    )
-                ).tuples()
-            )
-            if explanations:
+            if rep_snapshot.explanations:
                 heading = (
                     "Begrunnelser for manuelle bilag og korrigeringer "
                     "(bokføringsforskriften § 5-12)"
                 )
                 text_lines = [heading, "=" * len(heading), ""]
-                for voucher_year, voucher_no, body in explanations:
+                for voucher_year, voucher_no, body in rep_snapshot.explanations:
                     text_lines.append(f"[{voucher_year}] Bilag {voucher_no}:")
                     text_lines.append(body.strip())
                     text_lines.append("")
@@ -355,22 +328,14 @@ async def build_complete_export(
                     section="bilag",
                 )
 
-            # 3. Issued SalesDocuments: frozen EHF XML + rendered PDF.
-            invoices = list(
-                await db.scalars(
-                    select(SalesDocument)
-                    .options(selectinload(SalesDocument.lines), undefer(SalesDocument.ehf_xml))
-                    .where(
-                        SalesDocument.company_id == company.id,
-                        SalesDocument.status == InvoiceStatus.UTSTEDT,
-                    )
-                    .order_by(SalesDocument.issue_date, SalesDocument.id)
-                )
-            )
-            for doc in invoices:
+            # 3. Issued SalesDocuments: frozen EHF XML, rendered PDF, and extra attachments.
+            extra_by_doc: dict[int, list[Any]] = {}
+            for ea in rep_snapshot.extra_atts:
+                extra_by_doc.setdefault(ea.sales_document_id, []).append(ea)
+            for doc in rep_snapshot.invoices:
                 kind = "kreditnota" if doc.document_type is DocumentType.KREDITNOTA else "faktura"
                 number = sanitise_filename(doc.document_number or str(doc.id))
-                pdf_bytes = faktura_pdf.render(doc)
+                pdf_bytes = await asyncio.to_thread(faktura_pdf.render, doc)
                 add_bytes(f"fakturaer/{kind}-{number}.pdf", pdf_bytes, section="fakturaer")
                 if doc.ehf_xml:
                     add_bytes(
@@ -378,26 +343,28 @@ async def build_complete_export(
                         doc.ehf_xml.encode("utf-8"),
                         section="fakturaer",
                     )
+                for ea in extra_by_doc.get(doc.id, []):
+                    safe_ea = sanitise_filename(ea.filename, content_type=ea.content_type)
+                    ea_target = f"fakturaer/vedlegg/{kind}-{number}_id{ea.id}_{safe_ea}"
+                    ea_content, ea_missing = await _load_or_missing(
+                        storage,
+                        ea.storage_key,
+                        label=f"fakturavedlegg id {ea.id} på faktura {number}",
+                    )
+                    if ea_content is not None:
+                        add_bytes(ea_target, ea_content, section="fakturaer")
+                    elif ea_missing is not None:
+                        add_bytes(
+                            f"{ea_target}.mangler.txt",
+                            ea_missing.encode("utf-8"),
+                            section="fakturaer",
+                        )
+                        warnings.append(
+                            f"Mangler fakturavedlegg for faktura {number} (id {ea.id})."
+                        )
 
             # 3b. Archived payment reminders, purringer, and inkassovarsel PDFs.
-            reminders = list(
-                (
-                    await db.execute(
-                        select(InvoiceReminder, SalesDocument.document_number)
-                        .join(SalesDocument, SalesDocument.id == InvoiceReminder.sales_document_id)
-                        .where(
-                            InvoiceReminder.company_id == company.id,
-                            SalesDocument.company_id == company.id,
-                        )
-                        .order_by(
-                            InvoiceReminder.sent_date,
-                            InvoiceReminder.sales_document_id,
-                            InvoiceReminder.sequence_no,
-                        )
-                    )
-                ).tuples()
-            )
-            for reminder, doc_number in reminders:
+            for reminder, doc_number in rep_snapshot.reminders:
                 number = sanitise_filename(doc_number or str(reminder.sales_document_id))
                 target = (
                     f"fakturaer/purringer/faktura-{number}-"
@@ -420,15 +387,8 @@ async def build_complete_export(
                         f"Mangler purrings-PDF for faktura {number} (id {reminder.id})."
                     )
 
-            # 4. Archived bank statement files (camt.053).
-            bank_files = list(
-                await db.scalars(
-                    select(BankStatementFile)
-                    .where(BankStatementFile.company_id == company.id)
-                    .order_by(BankStatementFile.id)
-                )
-            )
-            for statement_file in bank_files:
+            # 4. Archived bank statement files (camt.053) and Nets OCR payment files.
+            for statement_file in rep_snapshot.bank_files:
                 safe_name = sanitise_filename(statement_file.filename)
                 target = f"bank/id{statement_file.id}_{safe_name}"
                 content, missing_note = await _load_or_missing(
@@ -442,16 +402,22 @@ async def build_complete_export(
                     add_bytes(f"{target}.mangler.txt", missing_note.encode("utf-8"), section="bank")
                     warnings.append(f"Mangler kontoutskrift id {statement_file.id}.")
 
-            # 5. Statutory filings and archived receipts (MVA, skattemelding, RF-1086, årsregnskap).
-            mva_filings = list(
-                await db.scalars(
-                    select(MvaFiling)
-                    .options(selectinload(MvaFiling.documents))
-                    .where(MvaFiling.company_id == company.id)
-                    .order_by(MvaFiling.year, MvaFiling.period_index, MvaFiling.id)
+            for ocr_file in rep_snapshot.ocr_files:
+                safe_ocr = sanitise_filename(ocr_file.filename)
+                target = f"bank/ocr_id{ocr_file.id}_{safe_ocr}"
+                content, missing_note = await _load_or_missing(
+                    storage,
+                    ocr_file.storage_key,
+                    label=f"OCR-fil id {ocr_file.id}",
                 )
-            )
-            for mva_filing in mva_filings:
+                if content is not None:
+                    add_bytes(target, content, section="bank")
+                elif missing_note is not None:
+                    add_bytes(f"{target}.mangler.txt", missing_note.encode("utf-8"), section="bank")
+                    warnings.append(f"Mangler OCR-fil id {ocr_file.id}.")
+
+            # 5. Statutory filings and archived receipts (MVA, skattemelding, RF-1086, årsregnskap).
+            for mva_filing in rep_snapshot.mva_filings:
                 prefix = (
                     f"innleveringer/mva/{mva_filing.year}-"
                     f"termin{mva_filing.period_index}-id{mva_filing.id}"
@@ -487,20 +453,14 @@ async def build_complete_export(
                         )
                         warnings.append(f"Mangler MVA-dokument id {mva_doc.id}.")
 
-            is_enk_company = (company.organisation_form or "").strip().upper() == "ENK"
-            skatt_filings = list(
-                await db.scalars(
-                    select(SkattemeldingFiling)
-                    .options(selectinload(SkattemeldingFiling.documents))
-                    .where(SkattemeldingFiling.company_id == company.id)
-                    .order_by(SkattemeldingFiling.year, SkattemeldingFiling.id)
-                )
-            )
-            for skatt_filing in skatt_filings:
-                is_enk_filing = is_enk_company or (
-                    isinstance(skatt_filing.answers, dict)
-                    and "naeringstype" in skatt_filing.answers
-                )
+            is_enk_company = (
+                company.organisation_form or ""
+            ).strip().upper() == "ENK" or company.is_private
+            has_enk_skatt = is_enk_company
+            for skatt_filing in rep_snapshot.skatt_filings:
+                is_enk_filing = _is_enk_skattemelding_filing(company, skatt_filing)
+                if is_enk_filing:
+                    has_enk_skatt = True
                 if is_enk_filing and not include_unmasked_fnr_filings:
                     # ENK skattemelding XML/validation/receipts carry the owner's
                     # unmasked 11-digit fødselsnummer and personal tax prefill.
@@ -537,15 +497,31 @@ async def build_complete_export(
                         )
                         warnings.append(f"Mangler skattemelding-dokument id {skatt_doc.id}.")
 
-            rf1086_filings = list(
-                await db.scalars(
-                    select(AksjonaerFiling)
-                    .options(selectinload(AksjonaerFiling.documents))
-                    .where(AksjonaerFiling.company_id == company.id)
-                    .order_by(AksjonaerFiling.year, AksjonaerFiling.id)
-                )
-            )
-            for rf1086_filing in rf1086_filings:
+            if not (has_enk_skatt and not include_unmasked_fnr_filings):
+                for skatt_att in rep_snapshot.skatt_atts:
+                    safe_sa = sanitise_filename(
+                        skatt_att.filename, content_type=skatt_att.content_type
+                    )
+                    target = (
+                        f"innleveringer/skattemelding/{skatt_att.year}_"
+                        f"vedlegg_id{skatt_att.id}_{safe_sa}"
+                    )
+                    content, missing_note = await _load_or_missing(
+                        storage,
+                        skatt_att.storage_key,
+                        label=f"skattemelding-vedlegg id {skatt_att.id}",
+                    )
+                    if content is not None:
+                        add_bytes(target, content, section="innleveringer")
+                    elif missing_note is not None:
+                        add_bytes(
+                            f"{target}.mangler.txt",
+                            missing_note.encode("utf-8"),
+                            section="innleveringer",
+                        )
+                        warnings.append(f"Mangler skattemelding-vedlegg id {skatt_att.id}.")
+
+            for rf1086_filing in rep_snapshot.rf1086_filings:
                 safe_code = sanitise_filename(rf1086_filing.share_class_code)
                 prefix = (
                     f"innleveringer/rf-1086/{rf1086_filing.year}-"
@@ -558,9 +534,8 @@ async def build_complete_export(
                         section="innleveringer",
                     )
                 for rf_doc in rf1086_filing.documents:
-                    if not include_unmasked_fnr_filings and (
-                        rf_doc.document_type.lower().startswith("underskjema")
-                        or rf_doc.filename.lower().startswith("underskjema")
+                    if not include_unmasked_fnr_filings and _is_rf1086_unmasked_doc(
+                        rf_doc.document_type, rf_doc.filename
                     ):
                         # RF-1086-U underskjema XMLs contain unmasked shareholder fnr.
                         continue
@@ -582,15 +557,7 @@ async def build_complete_export(
                         )
                         warnings.append(f"Mangler RF-1086-dokument id {rf_doc.id}.")
 
-            aars_filings = list(
-                await db.scalars(
-                    select(AarsregnskapFiling)
-                    .options(selectinload(AarsregnskapFiling.documents))
-                    .where(AarsregnskapFiling.company_id == company.id)
-                    .order_by(AarsregnskapFiling.year, AarsregnskapFiling.id)
-                )
-            )
-            for aars_filing in aars_filings:
+            for aars_filing in rep_snapshot.aars_filings:
                 prefix = f"innleveringer/aarsregnskap/{aars_filing.year}-id{aars_filing.id}"
                 if aars_filing.hovedskjema_xml:
                     add_bytes(
@@ -605,9 +572,8 @@ async def build_complete_export(
                         section="innleveringer",
                     )
                 for aars_doc in aars_filing.documents:
-                    if not include_unmasked_fnr_filings and (
-                        aars_doc.document_type.lower() == "signatur_json"
-                        or "signatur" in aars_doc.filename.lower()
+                    if not include_unmasked_fnr_filings and _is_aarsregnskap_signature_doc(
+                        aars_doc.document_type, aars_doc.filename
                     ):
                         # Signature JSON holds unmasked 11-digit board personNumber.
                         continue
@@ -630,18 +596,7 @@ async def build_complete_export(
                         warnings.append(f"Mangler årsregnskap-dokument id {aars_doc.id}.")
 
             # 5b. Archived payslip PDFs (lonn/) and A-melding A02/A03 (innleveringer/amelding/).
-            payroll_runs = list(
-                await db.scalars(
-                    select(PayrollRun)
-                    .options(selectinload(PayrollRun.lines))
-                    .where(
-                        PayrollRun.company_id == company.id,
-                        PayrollRun.status != PayrollRunStatus.UTKAST.value,
-                    )
-                    .order_by(PayrollRun.year, PayrollRun.month, PayrollRun.id)
-                )
-            )
-            for run in payroll_runs:
+            for run in rep_snapshot.payroll_runs:
                 for line in run.lines:
                     if not line.payslip_storage_key:
                         continue
@@ -663,16 +618,7 @@ async def build_complete_export(
                         )
                         warnings.append(f"Mangler lønnsslipp {run.period} linje id {line.id}.")
 
-            amelding_subs = list(
-                await db.scalars(
-                    select(AmeldingSubmission)
-                    .where(AmeldingSubmission.company_id == company.id)
-                    .order_by(
-                        AmeldingSubmission.year, AmeldingSubmission.month, AmeldingSubmission.id
-                    )
-                )
-            )
-            for am_sub in amelding_subs:
+            for am_sub in rep_snapshot.amelding_subs:
                 prefix = f"innleveringer/amelding/{am_sub.period}-id{am_sub.id}"
                 if include_unmasked_fnr_filings and am_sub.a02_xml_storage_key:
                     content, missing_note = await _load_or_missing(
@@ -706,14 +652,7 @@ async def build_complete_export(
                         warnings.append(f"Mangler A03 kvittering for a-melding id {am_sub.id}.")
 
             # 6. Documents kept from a previous accounting program's export (e.g. Fiken).
-            imported_docs = list(
-                await db.scalars(
-                    select(ImportedDocument)
-                    .where(ImportedDocument.company_id == company.id)
-                    .order_by(ImportedDocument.path, ImportedDocument.id)
-                )
-            )
-            for imp_doc in imported_docs:
+            for imp_doc in rep_snapshot.imported_docs:
                 rel = _safe_relative_path(imp_doc.path, fallback=imp_doc.filename)
                 target = f"importerte-dokumenter/{rel}"
                 content, missing_note = await _load_or_missing(
@@ -732,14 +671,7 @@ async def build_complete_export(
                     warnings.append(f"Mangler importert dokument id {imp_doc.id}.")
 
             # 7. Incoming EHF invoices (Peppol) and emailed bilag attachments (Mottatt).
-            incoming_ehf = list(
-                await db.scalars(
-                    select(PeppolIncomingDocument)
-                    .where(PeppolIncomingDocument.company_id == company.id)
-                    .order_by(PeppolIncomingDocument.id)
-                )
-            )
-            for ehf_doc in incoming_ehf:
+            for ehf_doc in rep_snapshot.incoming_ehf:
                 safe_inv = sanitise_filename(ehf_doc.invoice_number or str(ehf_doc.id))
                 add_bytes(
                     f"mottatt/ehf/id{ehf_doc.id}_{safe_inv}.xml",
@@ -747,17 +679,7 @@ async def build_complete_export(
                     section="mottatt",
                 )
 
-            incoming_mail = list(
-                await db.scalars(
-                    select(IncomingMailDocument)
-                    .where(
-                        IncomingMailDocument.company_id == company.id,
-                        IncomingMailDocument.status != MailDocumentStatus.SPAM,
-                    )
-                    .order_by(IncomingMailDocument.id)
-                )
-            )
-            for mail_doc in incoming_mail:
+            for mail_doc in rep_snapshot.incoming_mail:
                 safe_name = sanitise_filename(mail_doc.filename, content_type=mail_doc.content_type)
                 target = f"mottatt/epost/id{mail_doc.id}_{safe_name}"
                 content, missing_note = await _load_or_missing(
@@ -776,14 +698,7 @@ async def build_complete_export(
                     warnings.append(f"Mangler mottatt e-postvedlegg id {mail_doc.id}.")
 
             # 8. The document archive: loan agreements, contracts and other papers.
-            archive_docs = list(
-                await db.scalars(
-                    select(CompanyDocument)
-                    .where(CompanyDocument.company_id == company.id)
-                    .order_by(CompanyDocument.uploaded_at, CompanyDocument.id)
-                )
-            )
-            for archive_doc in archive_docs:
+            for archive_doc in rep_snapshot.archive_docs:
                 safe_name = sanitise_filename(
                     archive_doc.filename, content_type=archive_doc.content_type
                 )

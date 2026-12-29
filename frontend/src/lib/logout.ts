@@ -70,9 +70,15 @@ export function showLogoutErrorNotice(message: string, onRetry?: () => void): vo
 
   const retryBtn = notice.querySelector<HTMLButtonElement>('[data-logout-retry]');
   if (retryBtn !== null) {
+    retryBtn.disabled = false;
     retryBtn.textContent = t('Prøv igjen', 'Try again');
     retryBtn.hidden = onRetry === undefined;
-    retryBtn.onclick = onRetry ?? null;
+    retryBtn.onclick = onRetry
+      ? () => {
+          retryBtn.disabled = true;
+          onRetry();
+        }
+      : null;
   }
 
   notice.hidden = false;
@@ -99,17 +105,26 @@ export async function performServerLogout(
   }
 }
 
-export async function runLogoutFlow(options: {
+let activeLogoutFlow: Promise<boolean> | null = null;
+
+export function runLogoutFlow(options: {
   onSuccess: () => void;
   retry: () => void;
   logoutFn?: () => Promise<void>;
 }): Promise<boolean> {
-  hideLogoutErrorNotice();
-  const res = await performServerLogout(options.logoutFn);
-  if (!res.ok) {
-    showLogoutErrorNotice(res.message, options.retry);
-    return false;
-  }
-  options.onSuccess();
-  return true;
+  if (activeLogoutFlow !== null) return activeLogoutFlow;
+  const run = (async (): Promise<boolean> => {
+    hideLogoutErrorNotice();
+    const res = await performServerLogout(options.logoutFn);
+    if (!res.ok) {
+      showLogoutErrorNotice(res.message, options.retry);
+      return false;
+    }
+    options.onSuccess();
+    return true;
+  })().finally(() => {
+    if (activeLogoutFlow === run) activeLogoutFlow = null;
+  });
+  activeLogoutFlow = run;
+  return run;
 }

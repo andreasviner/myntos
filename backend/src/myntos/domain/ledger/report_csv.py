@@ -10,7 +10,7 @@ Every export uses:
 - RFC 4180 CRLF line endings.
 - Spreadsheet formula-injection defence on untrusted free-text cells (party
   names, voucher descriptions, account descriptions): values starting with
-  ``=``, ``+``, ``@``, tab or carriage return are prefixed with ``'``. Numeric
+  ``=``, ``+``, ``-``, ``@``, tab or carriage return are prefixed with ``'``. Numeric
   cells are never altered so negative amounts like ``-1234,56`` stay numeric.
 """
 
@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import csv
 import io
+import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.domain.ledger.kontoplan import AccountView
 from myntos.domain.ledger.models import AccountType, Company, PartyType
@@ -32,8 +34,11 @@ from myntos.domain.ledger.statutory import (
     VatReport,
 )
 
+_ZERO = Decimal("0.00")
 _ORE = Decimal("0.01")
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_LINE_BREAK_RE = re.compile(r"\r\n|[\n\r\x0b\x0c\u0085\u2028\u2029]")
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
 
 _ACCOUNT_TYPE_LABELS: dict[AccountType, str] = {
     AccountType.EIENDEL: "Eiendel",
@@ -53,11 +58,17 @@ _VAT_SIDE_LABELS: dict[str, str] = {
 def _fmt_amount(value: Decimal | None) -> str:
     if value is None:
         return ""
-    return format(value.quantize(_ORE), "f").replace(".", ",")
+    quantized = value.quantize(_ORE, rounding=ROUND_HALF_UP)
+    if quantized == _ZERO:
+        quantized = _ZERO
+    return format(quantized, "f").replace(".", ",")
 
 
-def _fmt_rate(rate: Decimal) -> str:
-    percent = (rate * 100).quantize(_ORE).normalize()
+def format_vat_rate(rate: Decimal) -> str:
+    quantized = (rate * 100).quantize(_ORE, rounding=ROUND_HALF_UP)
+    if quantized == _ZERO:
+        return "0 %"
+    percent = quantized.normalize()
     return format(percent, "f").replace(".", ",") + " %"
 
 
@@ -68,12 +79,17 @@ def _fmt_date(value: date) -> str:
 def _safe_text(value: str | None) -> str:
     if not value:
         return ""
-    cleaned = value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    stripped = cleaned.lstrip()
-    if (cleaned and cleaned[0] in _FORMULA_PREFIXES) or (
-        stripped and stripped[0] in _FORMULA_PREFIXES
-    ):
+    cleaned = _CTRL_CHAR_RE.sub("", _LINE_BREAK_RE.sub(" ", value))
+    if not cleaned:
+        return ""
+    if cleaned[0] in _FORMULA_PREFIXES:
         return "'" + cleaned
+    for ch in cleaned:
+        if ch.isspace() or unicodedata.category(ch) == "Cf":
+            continue
+        if ch in _FORMULA_PREFIXES:
+            return "'" + cleaned
+        break
     return cleaned
 
 
@@ -87,14 +103,14 @@ def _encode_csv(rows: Sequence[Sequence[str]]) -> bytes:
 
 def _company_header(company: Company, title: str, period_label: str) -> list[list[str]]:
     company_row = (
-        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        ["Selskap", _safe_text(company.name), "Org.nr.", _safe_text(company.orgnr)]
         if company.orgnr
         else ["Navn", _safe_text(company.name)]
     )
     return [
         [_safe_text(title)],
         company_row,
-        ["Periode", period_label],
+        ["Periode", _safe_text(period_label)],
         [],
     ]
 
@@ -114,7 +130,7 @@ def render_accounts_csv(
         rows = _company_header(company, "Resultatregnskap og balanse", period_label)
 
         def _append_period_statement(title: str, lines: Sequence[Line]) -> None:
-            rows.append([title])
+            rows.append([_safe_text(title)])
             rows.append(["Type", "Konto", "Post / kontonavn", "Beløp NOK"])
             for line in lines:
                 kind_label = "Sum" if line.kind is LineKind.SUM else "Gruppe"
@@ -149,7 +165,7 @@ def render_accounts_csv(
     year_headers = [str(y.year) for y in year_list]
 
     def _append_yearly_statement(title: str, attr: str) -> None:
-        rows.append([title])
+        rows.append([_safe_text(title)])
         rows.append(["Type", "Konto", "Post / kontonavn", *year_headers])
         if not year_list:
             rows.append([])
@@ -409,7 +425,7 @@ def render_subledger_csv(company: Company, report: SubledgerReport) -> bytes:
             "SUM",
             "Sum reskontro",
             "",
-            ", ".join(report.control_accounts),
+            _safe_text(", ".join(report.control_accounts)),
             _fmt_amount(report.totals.opening_balance),
             _fmt_amount(report.totals.period_debit),
             _fmt_amount(report.totals.period_credit),
@@ -424,7 +440,7 @@ def render_subledger_csv(company: Company, report: SubledgerReport) -> bytes:
     rows.append(
         [
             "AVSTEMMING",
-            f"Hovedbok saldo samlekonto ({', '.join(report.control_accounts)})",
+            _safe_text(f"Hovedbok saldo samlekonto ({', '.join(report.control_accounts)})"),
             "",
             "",
             "",
@@ -516,9 +532,9 @@ def render_vat_report_csv(company: Company, report: VatReport) -> bytes:
                 _safe_text(item.standard_tax_code),
                 _safe_text(item.tax_code),
                 _safe_text(item.description),
-                _VAT_SIDE_LABELS.get(item.side, item.side),
+                _safe_text(_VAT_SIDE_LABELS.get(item.side, item.side)),
                 _safe_text(item.vat_specification),
-                _fmt_rate(item.rate),
+                format_vat_rate(item.rate),
                 _fmt_amount(item.basis),
                 _fmt_amount(item.vat_amount),
                 str(item.line_count),
@@ -589,7 +605,7 @@ def render_vat_report_csv(company: Company, report: VatReport) -> bytes:
                 _safe_text(ln.party_name),
                 _safe_text(ln.standard_tax_code),
                 _safe_text(ln.vat_specification),
-                _fmt_rate(ln.rate),
+                format_vat_rate(ln.rate),
                 _fmt_amount(ln.basis),
                 _fmt_amount(ln.output_vat),
                 _fmt_amount(ln.input_vat),

@@ -22,7 +22,7 @@ import {
   type ExpenseImportDefaultStatus,
   type SalesInvoiceImportMode,
 } from '../api_skatt_ekstra';
-import { el, show } from '../dom';
+import { createButton as button, createLink as link, createNode as node, el, show } from '../dom';
 import { fileSize, kroner } from '../format';
 import type { Program } from '../programs';
 import { canInCompany } from '../session';
@@ -58,30 +58,6 @@ export interface ExtraFilesController {
   render: () => void;
 }
 
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
-}
-
-function link(href: string, text: string, className = 'btn btn-ghost'): HTMLAnchorElement {
-  const made = node('a', text, className);
-  made.href = href;
-  return made;
-}
-
-function button(text: string, className: string, onClick: () => void): HTMLButtonElement {
-  const made = node('button', text, className);
-  made.type = 'button';
-  made.addEventListener('click', onClick);
-  return made;
-}
-
 export function mountExtraFiles(deps: ExtraFilesDeps): ExtraFilesController {
   const card = el('#extra-card');
   const body = el<HTMLDivElement>('#extra-body');
@@ -102,15 +78,17 @@ export function mountExtraFiles(deps: ExtraFilesDeps): ExtraFilesController {
         const head = node('div', undefined, 'extra-head');
         const title = node('div');
         const badge = node('span', routeLabel(route), 'detect-badge');
-        title.append(badge, document.createTextNode(' '), node('strong', entry.file.name));
+        const fileNameEl = node('strong', entry.file.name);
+        fileNameEl.dataset.noTranslate = 'true';
+        title.append(badge, document.createTextNode(' '), fileNameEl);
         title.append(node('span', fileSize(entry.file.size), 'size'));
-        head.append(
-          title,
-          button('Fjern', 'btn btn-ghost btn-small', () => {
-            queue = queue.filter((_, i) => i !== index);
-            render();
-          }),
-        );
+        const removeBtn = button('Fjern', 'btn btn-ghost btn-small', () => {
+          if (entry.busy) return;
+          queue = queue.filter((_, i) => i !== index);
+          render();
+        });
+        removeBtn.disabled = entry.busy;
+        head.append(title, removeBtn);
         wrap.append(head, node('p', entry.detected.summary, 'card-hint'));
 
         const controls = node('div', undefined, 'extra-controls');

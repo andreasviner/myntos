@@ -5,6 +5,7 @@
  * - Saldobalanse / årsregnskap PDF preview (`POST .../inngaende-balanse/pdf/forhandsvis`)
  */
 
+import { isZeroDecimal } from '../amount';
 import {
   ApiError,
   createAccount,
@@ -21,6 +22,7 @@ import {
   type Party,
   type SaftOpening,
 } from '../api';
+import { createRequestSequence, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { kroner, orgnummer } from '../format';
 import { t } from '../i18n';
@@ -51,6 +53,7 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
 } {
   let saftFile: File | null = null;
   let saftRead: SaftOpening | null = null;
+  const uploadSeq = createRequestSequence();
 
   const pdfBox = el<HTMLDivElement>('#pdf-preview-box');
   const pdfSummary = el<HTMLParagraphElement>('#pdf-preview-summary');
@@ -86,8 +89,10 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
           `${add.orgnr === null ? '' : `, org.nr. ${orgnummer(add.orgnr)}`})`.trim(),
       ),
     );
-    const mayChart = canInCompany(deps.getCompany(), 'ledger:chart');
-    el<HTMLButtonElement>('#saft-add').disabled = accounts.length > 0 && !mayChart;
+    const company = deps.getCompany();
+    const mayWrite = canInCompany(company, 'ledger:write');
+    const mayChart = canInCompany(company, 'ledger:chart');
+    el<HTMLButtonElement>('#saft-add').disabled = !mayWrite || (accounts.length > 0 && !mayChart);
     show(el('#saft-add-hint'), accounts.length > 0 && !mayChart);
     deps.renderList(
       el<HTMLUListElement>('#saft-notes'),
@@ -134,8 +139,9 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
       pdfSkippedList.replaceChildren(
         ...skipped.map((line) => {
           const li = document.createElement('li');
-          const amt = Number(line.debit) !== 0 ? kroner(line.debit) : kroner(line.credit);
-          const side = Number(line.debit) !== 0 ? t('Debet', 'Debit') : t('Kredit', 'Credit');
+          const hasDebit = !isZeroDecimal(line.debit, { emptyIsZero: true });
+          const amt = hasDebit ? kroner(line.debit) : kroner(line.credit);
+          const side = hasDebit ? t('Debet', 'Debit') : t('Kredit', 'Credit');
           li.textContent = `${line.account_number} ${line.description ?? line.account_description ?? ''} · ${side} ${amt}`.trim();
           return li;
         }),
@@ -149,9 +155,10 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
     show(pdfBox, true);
   }
 
-  async function readSaftFile(file: File): Promise<void> {
+  async function readSaftFile(file: File, ticket: number): Promise<void> {
     const company = deps.getCompany();
     const read = await readSaft(company.id, file);
+    if (!uploadSeq.isCurrent(ticket)) return;
     saftFile = file;
     saftRead = read;
     deps.setArchiveSource({
@@ -175,13 +182,14 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
     );
   }
 
-  async function readPdfFile(file: File): Promise<void> {
+  async function readPdfFile(file: File, ticket: number): Promise<void> {
     const company = deps.getCompany();
     setStatus(
       deps.formStatus,
       t('Leser saldobalanse fra PDF …', 'Reading trial balance from PDF …'),
     );
     const preview = await previewOpeningBalancePdf(company.id, file);
+    if (!uploadSeq.isCurrent(ticket)) return;
     deps.setArchiveSource({
       source_kind: 'saldobalanse',
       source_filename: preview.source_filename ?? file.name,
@@ -212,6 +220,7 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
   }
 
   function handleUploadedFile(file: File): void {
+    const ticket = uploadSeq.next();
     setStatus(deps.formStatus, '');
     saftFile = null;
     saftRead = null;
@@ -221,10 +230,11 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
 
     const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
     const reading = isPdf
-      ? readPdfFile(file)
+      ? readPdfFile(file, ticket)
       : /\.(xml|zip)$/i.test(file.name)
-        ? readSaftFile(file)
+        ? readSaftFile(file, ticket)
         : readSaldobalanse(deps.getCompany().id, file).then((review) => {
+            if (!uploadSeq.isCurrent(ticket)) return;
             deps.setArchiveSource({
               source_kind: 'saldobalanse',
               source_filename: review.source_filename ?? file.name,
@@ -254,6 +264,7 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
           });
 
     reading.catch((error: unknown) => {
+      if (!uploadSeq.isCurrent(ticket)) return;
       setStatus(
         deps.formStatus,
         error instanceof ApiError
@@ -283,16 +294,22 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
     const file = saftFile;
     if (read === null || file === null) return;
     const company = deps.getCompany();
+    if (!canInCompany(company, 'ledger:write')) return;
+    if (read.accounts_to_add.length > 0 && !canInCompany(company, 'ledger:chart')) return;
     const state = deps.getState();
     const button = el<HTMLButtonElement>('#saft-add');
+    if (button.disabled) return;
+    const ticket = uploadSeq.next();
     const label = button.textContent;
     button.disabled = true;
     setStatus(deps.formStatus, '');
     const year = state.year ?? Number(read.source.start_date.slice(0, 4));
     const total = read.accounts_to_add.length + read.parties_to_add.length;
     let done = 0;
+    let added = 0;
     const steps = async (): Promise<void> => {
       for (const add of read.accounts_to_add) {
+        if (!uploadSeq.isCurrent(ticket)) return;
         done += 1;
         button.textContent = t(
           `Legger til konto ${add.number} … ${done} av ${total}`,
@@ -305,8 +322,10 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
           grouping_category: add.grouping_category,
           grouping_code: add.grouping_code,
         });
+        added += 1;
       }
       for (const add of read.parties_to_add) {
+        if (!uploadSeq.isCurrent(ticket)) return;
         done += 1;
         button.textContent = t(
           `Legger til ${add.name} … ${done} av ${total}`,
@@ -321,42 +340,61 @@ export function mountOpeningFileUploads(deps: OpeningFileUploadDeps): {
           postal_code: add.postal_code,
           city: add.city,
         });
+        added += 1;
       }
     };
     steps()
       .then(async () => {
-        deps.setParties(await listParties(company.id));
-        await readSaftFile(file);
+        if (!uploadSeq.isCurrent(ticket)) return;
+        const addedMsg = t(
+          `La til ${read.accounts_to_add.length} kontoer og ${read.parties_to_add.length} kunder og leverandører.`,
+          `Added ${read.accounts_to_add.length} accounts and ${read.parties_to_add.length} customers and suppliers.`,
+        );
+        const ok = await refreshSafely(async () => {
+          deps.setParties(await listParties(company.id));
+          await readSaftFile(file, ticket);
+        });
+        if (!uploadSeq.isCurrent(ticket)) return;
         setStatus(
           deps.formStatus,
-          t(
-            `La til ${read.accounts_to_add.length} kontoer og ${read.parties_to_add.length} kunder og leverandører, og leste filen på nytt. Se over linjene og kontroller.`,
-            `Added ${read.accounts_to_add.length} accounts and ${read.parties_to_add.length} customers and suppliers, and re-read the file. Review the lines and validate.`,
-          ),
+          ok
+            ? t(
+                `La til ${read.accounts_to_add.length} kontoer og ${read.parties_to_add.length} kunder og leverandører, og leste filen på nytt. Se over linjene og kontroller.`,
+                `Added ${read.accounts_to_add.length} accounts and ${read.parties_to_add.length} customers and suppliers, and re-read the file. Review the lines and validate.`,
+              )
+            : refreshFailedNotice(addedMsg),
           'ok',
         );
       })
       .catch((error: unknown) => {
+        if (!uploadSeq.isCurrent(ticket)) return;
         const base =
           error instanceof ApiError
             ? error.message
             : t('Vi fikk ikke lagt til alt.', 'Could not add everything.');
         setStatus(
           deps.formStatus,
-          t(
-            `${base} ${done - 1} av ${total} ble lagt til før dette.`,
-            `${base} ${done - 1} of ${total} were added before this.`,
-          ),
+          added > 0
+            ? t(
+                `${base} ${added} av ${total} ble lagt til før dette.`,
+                `${base} ${added} of ${total} were added before this.`,
+              )
+            : base,
         );
       })
       .finally(() => {
         button.textContent = label;
-        button.disabled = false;
+        const current = deps.getCompany();
+        const currentAccounts = saftRead?.accounts_to_add ?? [];
+        button.disabled =
+          !canInCompany(current, 'ledger:write') ||
+          (currentAccounts.length > 0 && !canInCompany(current, 'ledger:chart'));
       });
   });
 
   return {
     clearUploads(): void {
+      uploadSeq.invalidate();
       saftFile = null;
       saftRead = null;
       renderSaft(null);

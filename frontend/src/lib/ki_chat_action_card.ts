@@ -21,11 +21,15 @@ import {
   actionTypeLabel,
   extractActionPreviewRows,
 } from './autopost';
+import { mountInlineEntityFromChatAction } from './chat_cards/inline_entity_card';
+import { mountInlineQuoteFromChatAction } from './chat_cards/inline_quote_card';
+import { canExecuteChatAction } from './chat_cards/preview_card_types';
 import { show } from './dom';
 import { mountInlineInvoiceFromChatAction } from './faktura/inline_invoice_card';
 import { kroner } from './format';
 import { t } from './i18n';
 import { buildRecurringPrefillHandoff, storeKiHandoff } from './kirouter';
+import { settleLimited } from './parallel';
 import { canInCompany, safeNext } from './session';
 
 export interface ChatActionCardHost {
@@ -39,6 +43,8 @@ export interface ChatActionCardHost {
   onInvoiceDraftReady?: (draft: Faktura) => void;
   onInvoiceIssued?: (issued: Faktura) => void;
   onInvoiceDiscarded?: (draftId: number) => void;
+  onActionExecuted?: (proposal: ChatActionProposal) => void;
+  onProposalEdited?: (proposal: ChatActionProposal) => void;
   onClarificationReply?: (replyText: string) => void;
 }
 
@@ -46,10 +52,17 @@ function isRecurringDraftPayload(raw: Record<string, unknown>): raw is Record<st
   return typeof raw === 'object' && raw !== null && Array.isArray(raw.customers) && Array.isArray(raw.lines);
 }
 
+function canWriteRecurringInvoices(company: Company | undefined): boolean {
+  return (
+    company !== undefined &&
+    (canInCompany(company, 'invoices:write') || canInCompany(company, 'ledger:write'))
+  );
+}
+
 /**
  * If a freshly streamed assistant reply contains a `forhandsfyll_fast_faktura`
- * proposal and the user can write in this company, store the handoff and
- * navigate straight to `/faktura/#faste`.
+ * proposal and the user can write invoices in this company, store the handoff
+ * and navigate straight to `/faktura/#faste`.
  */
 export function forwardRecurringPrefillFromChat(
   proposals: readonly ChatActionProposal[],
@@ -57,7 +70,7 @@ export function forwardRecurringPrefillFromChat(
   promptText: string,
   level: KiLevel,
 ): boolean {
-  if (company === undefined || !canInCompany(company, 'ledger:write')) return false;
+  if (!canWriteRecurringInvoices(company) || company === undefined) return false;
   const match = proposals.find(
     (item) => item.action_type === 'forhandsfyll_fast_faktura' && !item.executed,
   );
@@ -82,8 +95,30 @@ export function renderChatActionCard(
       onDraftReady: host.onInvoiceDraftReady,
       onDraftIssued: (issued) => host.onInvoiceIssued?.(issued),
       onDraftDiscarded: host.onInvoiceDiscarded,
+      onActionUpdated: host.onActionExecuted,
+      onProposalEdited: host.onProposalEdited,
       onClarificationReply: host.onClarificationReply,
     });
+  }
+  if (proposal.action_type === 'utkast_tilbud') {
+    return mountInlineQuoteFromChatAction(proposal, {
+      getCompany: host.getCompany,
+      getActiveThreadId: host.getActiveThreadId,
+      ensureThread: host.ensureThread,
+      onExecuted: host.onActionExecuted,
+      onProposalEdited: host.onProposalEdited,
+      onClarificationReply: host.onClarificationReply,
+    });
+  }
+  if (proposal.action_type === 'api_utfor') {
+    const entityCard = mountInlineEntityFromChatAction(proposal, {
+      getCompany: host.getCompany,
+      getActiveThreadId: host.getActiveThreadId,
+      ensureThread: host.ensureThread,
+      onExecuted: host.onActionExecuted,
+      onProposalEdited: host.onProposalEdited,
+    });
+    if (entityCard !== null) return entityCard;
   }
 
   const company = host.getCompany();
@@ -280,14 +315,20 @@ export function renderChatActionCard(
   };
 
   if (isRecurringPrefill) {
-    if (company !== undefined && canInCompany(company, 'ledger:write')) {
+    if (canWriteRecurringInvoices(company)) {
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'btn btn-primary btn-small';
       openBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
       openBtn.addEventListener('click', () => {
         const current = host.getCompany();
-        if (current === undefined || !isRecurringDraftPayload(proposal.payload)) return;
+        if (
+          current === undefined ||
+          !canWriteRecurringInvoices(current) ||
+          !isRecurringDraftPayload(proposal.payload)
+        ) {
+          return;
+        }
         const handoff = buildRecurringPrefillHandoff(
           current.id,
           proposal.payload,
@@ -301,14 +342,16 @@ export function renderChatActionCard(
     }
   } else if (proposal.executed) {
     renderExecutedFoot(proposal.result_kind, proposal.result_label, proposal.result_url);
-  } else if (company !== undefined && canInCompany(company, 'ledger:write')) {
+  } else if (canExecuteChatAction(company, proposal)) {
     const confirmBtn = document.createElement('button');
     confirmBtn.type = 'button';
     confirmBtn.className = 'btn btn-primary btn-small';
     confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
     confirmBtn.addEventListener('click', async () => {
       const current = host.getCompany();
-      if (current === undefined) return;
+      if (!canExecuteChatAction(current, proposal) || current === undefined || proposal.executed) {
+        return;
+      }
       let threadId = host.getActiveThreadId();
       if (threadId === null && host.ensureThread === undefined) return;
       errBox.hidden = true;
@@ -322,13 +365,23 @@ export function renderChatActionCard(
           : proposal.action_type === 'api_utfor'
             ? t('Utfører …', 'Executing …')
             : t('Oppretter …', 'Creating …');
+      let res: Awaited<ReturnType<typeof executeKiChatAction>>;
       try {
-        if (threadId === null && host.ensureThread !== undefined) {
+        if (host.ensureThread !== undefined) {
           threadId = await host.ensureThread();
         }
-        if (threadId === null) {
-          confirmBtn.disabled = false;
-          confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
+        if (!confirmBtn.isConnected) return;
+        const activeAfterThread = host.getCompany();
+        if (
+          threadId === null ||
+          activeAfterThread === undefined ||
+          activeAfterThread.id !== current.id ||
+          proposal.executed
+        ) {
+          if (!proposal.executed) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
+          }
           return;
         }
         const shouldAttachServerFiles =
@@ -342,7 +395,7 @@ export function renderChatActionCard(
                   : {}),
               }
             : {};
-        const res = await executeKiChatAction(
+        res = await executeKiChatAction(
           current.id,
           threadId,
           proposal.action_id !== null
@@ -353,65 +406,6 @@ export function renderChatActionCard(
                 ...attachmentPayload,
               },
         );
-        proposal.executed = true;
-        proposal.result_kind = res.result_kind;
-        proposal.result_id = res.result_id;
-        proposal.result_label = res.result_label;
-        proposal.result_url = res.result_url;
-
-        const serverArchived = res.attached_documents ?? [];
-        let attachedCount = serverArchived.length;
-        const failedNames: string[] = [];
-        if (
-          attachableFiles.length === 0 &&
-          filesToAttach.length > 0 &&
-          (res.result_kind === 'manuelt_bilag' || res.result_kind === 'kontantstrom')
-        ) {
-          confirmBtn.textContent = t('Laster opp vedlegg …', 'Uploading attachments …');
-          const uploads = await Promise.allSettled(
-            filesToAttach.map((file) => uploadDocument(current.id, res.result_id, file)),
-          );
-          uploads.forEach((outcome, index) => {
-            if (outcome.status === 'fulfilled') {
-              attachedCount += 1;
-            } else {
-              const failed = filesToAttach[index];
-              if (failed !== undefined) failedNames.push(failed.name);
-            }
-          });
-          if (proposal.action_id !== null) host.pendingVoucherFiles.delete(proposal.action_id);
-          host.clearThreadVoucherFiles();
-        } else if (proposal.action_id !== null) {
-          host.pendingVoucherFiles.delete(proposal.action_id);
-          host.clearThreadVoucherFiles();
-        }
-
-        renderExecutedFoot(
-          res.result_kind,
-          res.result_label,
-          res.result_url,
-          attachedCount,
-          serverArchived.map((d) => d.filename),
-        );
-        const warnings = res.attachment_warnings ?? [];
-        if (warnings.length > 0) {
-          attachWarnBox.replaceChildren(
-            ...warnings.map((w) => {
-              const li = document.createElement('li');
-              li.textContent = w;
-              return li;
-            }),
-          );
-          attachWarnBox.hidden = false;
-        }
-        if (failedNames.length > 0) {
-          const joined = failedNames.join(', ');
-          errBox.textContent = t(
-            `Bilaget er bokført, men disse vedleggene ble ikke lagret: ${joined}. Du kan legge dem ved direkte på bilaget.`,
-            `The voucher was posted, but these attachments could not be saved: ${joined}. You can attach them directly on the voucher.`,
-          );
-          errBox.hidden = false;
-        }
       } catch (error) {
         confirmBtn.disabled = false;
         confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
@@ -422,6 +416,70 @@ export function renderChatActionCard(
                 'Fikk ikke utført forslaget akkurat nå. Prøv igjen.',
                 'Could not execute the proposal right now. Please try again.',
               );
+        errBox.hidden = false;
+        return;
+      }
+
+      // Proposal succeeded on the server: never re-enable the confirm button or report
+      // execution failure if subsequent attachment archiving encounters an error.
+      proposal.executed = true;
+      proposal.result_kind = res.result_kind;
+      proposal.result_id = res.result_id;
+      proposal.result_label = res.result_label;
+      proposal.result_url = res.result_url;
+      host.onActionExecuted?.(proposal);
+
+      const serverArchived = res.attached_documents ?? [];
+      let attachedCount = serverArchived.length;
+      const failedNames: string[] = [];
+      if (
+        attachableFiles.length === 0 &&
+        filesToAttach.length > 0 &&
+        (res.result_kind === 'manuelt_bilag' || res.result_kind === 'kontantstrom')
+      ) {
+        confirmBtn.textContent = t('Laster opp vedlegg …', 'Uploading attachments …');
+        const uploads = await settleLimited(filesToAttach, 4, (file) =>
+          uploadDocument(current.id, res.result_id, file),
+        );
+        uploads.forEach((outcome, index) => {
+          if (outcome.status === 'fulfilled') {
+            attachedCount += 1;
+          } else {
+            const failed = filesToAttach[index];
+            if (failed !== undefined) failedNames.push(failed.name);
+          }
+        });
+        if (proposal.action_id !== null) host.pendingVoucherFiles.delete(proposal.action_id);
+        if (confirmBtn.isConnected) host.clearThreadVoucherFiles();
+      } else if (proposal.action_id !== null) {
+        host.pendingVoucherFiles.delete(proposal.action_id);
+        if (confirmBtn.isConnected) host.clearThreadVoucherFiles();
+      }
+
+      renderExecutedFoot(
+        res.result_kind,
+        res.result_label,
+        res.result_url,
+        attachedCount,
+        serverArchived.map((d) => d.filename),
+      );
+      const warnings = res.attachment_warnings ?? [];
+      if (warnings.length > 0) {
+        attachWarnBox.replaceChildren(
+          ...warnings.map((w) => {
+            const li = document.createElement('li');
+            li.textContent = w;
+            return li;
+          }),
+        );
+        attachWarnBox.hidden = false;
+      }
+      if (failedNames.length > 0) {
+        const joined = failedNames.join(', ');
+        errBox.textContent = t(
+          `Bilaget er bokført, men disse vedleggene ble ikke lagret: ${joined}. Du kan legge dem ved direkte på bilaget.`,
+          `The voucher was posted, but these attachments could not be saved: ${joined}. You can attach them directly on the voucher.`,
+        );
         errBox.hidden = false;
       }
     });

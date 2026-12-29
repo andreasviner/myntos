@@ -37,10 +37,12 @@ describe('previewChatUrl', () => {
     );
   });
 
-  it('returns null for empty, invalid, or query-bearing URLs', () => {
+  it('returns null for empty, invalid, credential-bearing, or query-bearing URLs', () => {
     expect(previewChatUrl('')).toBeNull();
     expect(previewChatUrl('not-a-url')).toBeNull();
     expect(previewChatUrl('https://ki.eksempel.no/?a=1')).toBeNull();
+    expect(previewChatUrl('https://user:secret@ki.eksempel.no')).toBeNull();
+    expect(previewChatUrl('https://token@ki.eksempel.no/v1')).toBeNull();
   });
 });
 
@@ -55,13 +57,20 @@ describe('JSON parsing helpers', () => {
     expect(parseJsonObject('{broken', 'Test').ok).toBe(false);
   });
 
-  it('parses string headers and rejects non-string header values', () => {
+  it('parses string headers and rejects non-string, empty, prototype, or CRLF-bearing headers', () => {
     expect(parseExtraHeadersJson('')).toEqual({ ok: true, value: null });
     expect(parseExtraHeadersJson('{"CF-Access-Client-Id": "abc"}')).toEqual({
       ok: true,
       value: { 'CF-Access-Client-Id': 'abc' },
     });
     expect(parseExtraHeadersJson('{"X-Num": 42}').ok).toBe(false);
+    expect(parseExtraHeadersJson('{"": "val"}').ok).toBe(false);
+    expect(parseExtraHeadersJson('{"Bad Header": "val"}').ok).toBe(false);
+    expect(parseExtraHeadersJson('{"X-Test": "line1\\r\\nX-Injected: 1"}').ok).toBe(false);
+    expect(parseExtraHeadersJson('{"__proto__": "x"}').ok).toBe(false);
+    expect(
+      parseQuickSetupJson(JSON.stringify({ extra_headers: { 'X-Bad': 'a\nb' } })).ok,
+    ).toBe(false);
   });
 
   it('parses both flat and nested quick-setup JSON snippets', () => {
@@ -105,6 +114,19 @@ describe('JSON parsing helpers', () => {
         smart_api_key: 'sk-2',
         extra_body: { temperature: 0.1 },
       },
+    });
+
+    // Pasted JSON can never silently pre-check EEA privacy consent or auto-enable.
+    const withConsentFlags = parseQuickSetupJson(
+      JSON.stringify({
+        base_url: 'https://ki.mittselskap.no',
+        enabled: true,
+        privacy_acknowledged: true,
+      }),
+    );
+    expect(withConsentFlags).toEqual({
+      ok: true,
+      value: { base_url: 'https://ki.mittselskap.no' },
     });
   });
 

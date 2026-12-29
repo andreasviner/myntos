@@ -20,27 +20,35 @@ import {
   type ChatPdfKind,
 } from './api';
 import { show } from './dom';
-import { t } from './i18n';
+import { isEnglish, t } from './i18n';
 import { createLoaderMarkSvg } from './mascot';
 
 export interface PdfUrlRegistry {
   track(url: string): string;
   revokeAll(): void;
+  /** Optional abort signal triggered on `revokeAll()` so in-flight PDF fetches abort cleanly. */
+  signal?: () => AbortSignal;
 }
 
 /** Tracks `blob:` object URLs created inside a chat panel so switching threads frees memory. */
 export function createPdfUrlRegistry(): PdfUrlRegistry {
   const urls = new Set<string>();
+  let controller = new AbortController();
   return {
     track(url: string): string {
       urls.add(url);
       return url;
     },
     revokeAll(): void {
+      controller.abort();
+      controller = new AbortController();
       for (const url of urls) {
         URL.revokeObjectURL(url);
       }
       urls.clear();
+    },
+    signal(): AbortSignal {
+      return controller.signal;
     },
   };
 }
@@ -52,7 +60,8 @@ export function formatPdfBytes(bytes: number): string {
   const kb = bytes / 1024;
   if (kb < 1024) return `${Math.max(1, Math.round(kb))} kB`;
   const mb = kb / 1024;
-  return `${mb.toFixed(1).replace('.', ',')} MB`;
+  const formatted = mb.toFixed(1);
+  return `${isEnglish() ? formatted : formatted.replace('.', ',')} MB`;
 }
 
 /** Human-readable page count + file size metadata separated by middle dots. */
@@ -123,7 +132,8 @@ export function renderChatPdfCard(
   options: RenderChatPdfOptions,
 ): HTMLElement {
   const inlineSupported = options.inlineViewerSupported ?? canPreviewPdfInline();
-  const fetcher = options.fetchPdf ?? fetchKiChatDocumentPdf;
+  const customFetcher = options.fetchPdf;
+  const regSignal = options.urlRegistry?.signal?.();
   const ready =
     doc.document_id !== null && options.companyId !== null && options.threadId !== null;
 
@@ -189,11 +199,23 @@ export function renderChatPdfCard(
   let blobPromise: Promise<string | null> | null = null;
 
   const ensureBlobUrl = (): Promise<string | null> => {
+    if (regSignal?.aborted) return Promise.resolve(null);
     if (blobUrl !== null) return Promise.resolve(blobUrl);
     if (blobPromise !== null) return blobPromise;
-    blobPromise = fetcher(companyId, threadId, documentId)
+    const req =
+      customFetcher !== undefined
+        ? customFetcher(companyId, threadId, documentId)
+        : fetchKiChatDocumentPdf(companyId, threadId, documentId, regSignal);
+    blobPromise = req
       .then((blob) => {
-        if (blob === null) return null;
+        if (regSignal?.aborted) {
+          blobPromise = null;
+          return null;
+        }
+        if (blob === null || blob.type.toLowerCase() !== 'application/pdf') {
+          blobPromise = null;
+          return null;
+        }
         const created = URL.createObjectURL(blob);
         blobUrl = options.urlRegistry ? options.urlRegistry.track(created) : created;
         return blobUrl;
@@ -245,6 +267,7 @@ export function renderChatPdfCard(
     show(previewStatus, true);
     void ensureBlobUrl()
       .then((url) => {
+        if (regSignal?.aborted) return;
         if (url === null) {
           previewStatus.textContent = t(
             'Vi fikk ikke vist PDF-en her. Last den ned i stedet.',
@@ -258,6 +281,7 @@ export function renderChatPdfCard(
         show(previewFrame, true);
       })
       .catch((error: unknown) => {
+        if (regSignal?.aborted) return;
         previewStatus.textContent =
           error instanceof ApiError
             ? error.message
@@ -304,6 +328,7 @@ export function renderChatPdfCard(
   openTabBtn.textContent = t('Åpne i ny fane', 'Open in new tab');
   const openErr = document.createElement('p');
   openErr.className = 'chat-pdf-err';
+  openErr.setAttribute('role', 'alert');
   openErr.hidden = true;
 
   openTabBtn.addEventListener('click', () => {
@@ -312,6 +337,7 @@ export function renderChatPdfCard(
     openTabBtn.disabled = true;
     void ensureBlobUrl()
       .then((url) => {
+        if (regSignal?.aborted) return;
         if (url === null) {
           openErr.textContent = t(
             'Fikk ikke åpnet PDF-en i ny fane. Bruk «Last ned PDF».',
@@ -323,6 +349,7 @@ export function renderChatPdfCard(
         window.open(url, '_blank', 'noopener,noreferrer');
       })
       .catch((error: unknown) => {
+        if (regSignal?.aborted) return;
         openErr.textContent =
           error instanceof ApiError
             ? error.message

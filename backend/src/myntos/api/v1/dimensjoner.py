@@ -52,20 +52,21 @@ class DimensionResponse(BaseModel):
 
 
 class CreateDimensionRequest(BaseModel):
-    code: str = Field(min_length=1, max_length=dimensions.MAX_CODE)
-    description: str = Field(min_length=1, max_length=dimensions.MAX_DESCRIPTION)
+    # Bounds keep payload sizes sane while letting dimensions.validate_code and
+    # _validate_description return localized domain 422 (invalid_dimension)
+    # instead of Pydantic RequestValidationError logged at ERROR to /drift/.
+    code: str = Field(max_length=64)
+    description: str = Field(max_length=512)
 
 
 class UpdateDimensionRequest(BaseModel):
-    description: str | None = Field(
-        default=None, min_length=1, max_length=dimensions.MAX_DESCRIPTION
-    )
+    description: str | None = Field(default=None, max_length=512)
     is_active: bool | None = None
 
 
 class CreateValueRequest(BaseModel):
-    value: str = Field(min_length=1, max_length=dimensions.MAX_VALUE)
-    description: str = Field(min_length=1, max_length=dimensions.MAX_DESCRIPTION)
+    value: str = Field(max_length=128)
+    description: str = Field(max_length=512)
 
 
 class SuggestedValueResponse(BaseModel):
@@ -95,8 +96,8 @@ class SuggestionsResponse(BaseModel):
 
 class AddSuggestedRequest(BaseModel):
     #: ``DRIFTSGR`` for NIBIO's driftsgrener, ``AVDELING`` for its avdelinger.
-    kind: str = Field(min_length=1, max_length=dimensions.MAX_CODE)
-    codes: list[str] = Field(min_length=1, max_length=100)
+    kind: str = Field(max_length=64)
+    codes: list[str] = Field(max_length=100)
 
 
 class FiguresResponse(BaseModel):
@@ -309,7 +310,11 @@ async def create_dimension(
     """
     require_permission(context.membership.role, Permission.LEDGER_CHART)
     await dimensions.create_dimension(
-        db, company=context.company, code=payload.code, description=payload.description
+        db,
+        company=context.company,
+        code=payload.code,
+        description=payload.description,
+        lock_company=True,
     )
     return await _all(db, context)
 
@@ -480,8 +485,11 @@ async def dimension_result(
     Every posted voucher counts: the register's entries, invoices, vouchers
     brought from the previous program, manual vouchers, and reversals, which
     cancel what they reverse. Left out: the opening balance, which touches no
-    income or cost account, and the year-end closing (årsavslutning), whose
-    tax cost and disposition of the result belong to no driftsgren.
+    income or cost account, the year-end closing (årsavslutning), whose tax
+    cost and disposition of the result belong to no driftsgren, and result
+    dispositions on 88xx/89xx accounts (such as dividend provisions on 8920 or
+    imported year-end dispositions), which are equity allocations rather than
+    income or costs.
 
     Amounts are decimal strings. Refuses a dimension that is not this
     company's (404 ``dimension_not_found``). Every role may read this, and

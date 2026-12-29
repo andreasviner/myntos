@@ -15,6 +15,15 @@ import {
   type Psd2EntryGateOptions,
 } from './helpers';
 
+let gateSeq = 0;
+let activeGateCancel: (() => void) | null = null;
+
+function cancelActiveGate(): void {
+  const cancel = activeGateCancel;
+  activeGateCancel = null;
+  cancel?.();
+}
+
 function getOrCreateGateDialog(): HTMLDialogElement {
   const existing = document.getElementById(GATE_DIALOG_ID);
   if (existing instanceof HTMLDialogElement) return existing;
@@ -42,6 +51,9 @@ function getOrCreateGateDialog(): HTMLDialogElement {
 export async function confirmPsd2PaymentEntry(
   options: Psd2EntryGateOptions,
 ): Promise<boolean> {
+  const mySeq = ++gateSeq;
+  cancelActiveGate();
+
   const { readiness } = options;
   const feeStatus = readiness.feeStatus;
   const feeRequired = Boolean(
@@ -59,8 +71,14 @@ export async function confirmPsd2PaymentEntry(
       const finish = (value: boolean) => {
         if (settled) return;
         settled = true;
+        if (activeGateCancel === cancelThis) activeGateCancel = null;
         resolve(value);
       };
+      const cancelThis = () => {
+        finish(false);
+        if (dialog.open) dialog.close();
+      };
+      activeGateCancel = cancelThis;
 
       dialog.onclose = () => finish(false);
       dialog.onclick = (event) => {
@@ -151,6 +169,9 @@ export async function confirmPsd2PaymentEntry(
 
   // Branch 2: Fee agreement is accepted (or not required) -> check user's "don't show again" pref.
   const sessionUser = readiness.user ?? (await loadSession().catch(() => null))?.user ?? null;
+  if (mySeq !== gateSeq) {
+    return false;
+  }
   if (isPsd2FeeConfirmHidden(sessionUser)) {
     return true;
   }
@@ -161,8 +182,14 @@ export async function confirmPsd2PaymentEntry(
     const finish = (value: boolean) => {
       if (settled) return;
       settled = true;
+      if (activeGateCancel === cancelThis) activeGateCancel = null;
       resolve(value);
     };
+    const cancelThis = () => {
+      finish(false);
+      if (dialog.open) dialog.close();
+    };
+    activeGateCancel = cancelThis;
 
     dialog.onclose = () => finish(false);
     dialog.onclick = (event) => {

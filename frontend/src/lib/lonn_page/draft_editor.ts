@@ -1,3 +1,4 @@
+import { parseOreBigInt } from '../amount';
 import { ApiError, type PayrollDraftLineOverridePayload } from '../api';
 import {
   updatePayrollRunExtended,
@@ -17,7 +18,8 @@ import {
   parseOverrideExtraTaxMinPercent,
   parseOverrideTargetTax,
 } from '../lonn';
-import { refreshSafely, type LonnPageContext } from './state';
+import { isIsoDateString } from './form_validation';
+import { mayWrite, refreshSafely, type LonnPageContext } from './state';
 
 export interface DraftEditorBundle {
   editorForm: HTMLFormElement;
@@ -212,7 +214,10 @@ export function buildDraftEditorForm(
   for (const dr of draftRows) {
     const tr = document.createElement('tr');
     const nameTd = document.createElement('td');
-    nameTd.textContent = `${dr.name} (${dr.fnrMasked})`;
+    const nameSpan = document.createElement('span');
+    nameSpan.setAttribute('data-no-translate', '');
+    nameSpan.textContent = `${dr.name} (${dr.fnrMasked})`;
+    nameTd.append(nameSpan);
     if (dr.varCount > 0) {
       const note = document.createElement('span');
       note.className = 'draft-line-note';
@@ -228,6 +233,7 @@ export function buildDraftEditorForm(
     const baseIn = document.createElement('input');
     baseIn.type = 'text';
     baseIn.inputMode = 'decimal';
+    baseIn.autocomplete = 'off';
     baseIn.className = 'num-input';
     baseIn.value = dr.baseSalary;
     baseIn.placeholder = '0,00';
@@ -240,6 +246,7 @@ export function buildDraftEditorForm(
     const bonusIn = document.createElement('input');
     bonusIn.type = 'text';
     bonusIn.inputMode = 'decimal';
+    bonusIn.autocomplete = 'off';
     bonusIn.className = 'num-input';
     bonusIn.value = dr.bonus;
     bonusIn.placeholder = '0,00';
@@ -253,6 +260,7 @@ export function buildDraftEditorForm(
       targetTaxIn = document.createElement('input');
       targetTaxIn.type = 'text';
       targetTaxIn.inputMode = 'decimal';
+      targetTaxIn.autocomplete = 'off';
       targetTaxIn.className = 'num-input';
       targetTaxIn.value = formatExtraTaxOverrideInput(dr.targetTaxOverride);
       targetTaxIn.placeholder = 'Auto (skattekort)';
@@ -270,6 +278,7 @@ export function buildDraftEditorForm(
       hpIn = document.createElement('input');
       hpIn.type = 'text';
       hpIn.inputMode = 'decimal';
+      hpIn.autocomplete = 'off';
       hpIn.className = 'num-input';
       hpIn.value = dr.holidayPay;
       hpIn.placeholder = '0,00';
@@ -282,7 +291,10 @@ export function buildDraftEditorForm(
 
     const exTr = document.createElement('tr');
     const exNameTd = document.createElement('td');
-    exNameTd.append(document.createTextNode(`${dr.name} (${dr.fnrMasked})`));
+    const exNameSpan = document.createElement('span');
+    exNameSpan.setAttribute('data-no-translate', '');
+    exNameSpan.textContent = `${dr.name} (${dr.fnrMasked})`;
+    exNameTd.append(exNameSpan);
     const standingSummary = dr.standingEmp ? formatExtraTaxSummary(dr.standingEmp) : null;
     if (standingSummary) {
       const note = document.createElement('span');
@@ -296,6 +308,7 @@ export function buildDraftEditorForm(
     const extraAmtIn = document.createElement('input');
     extraAmtIn.type = 'text';
     extraAmtIn.inputMode = 'decimal';
+    extraAmtIn.autocomplete = 'off';
     extraAmtIn.className = 'num-input';
     extraAmtIn.value = formatExtraTaxOverrideInput(dr.extraTaxOverrideAmount);
     const standingAmt = dr.standingEmp
@@ -310,6 +323,7 @@ export function buildDraftEditorForm(
     const extraPctIn = document.createElement('input');
     extraPctIn.type = 'text';
     extraPctIn.inputMode = 'decimal';
+    extraPctIn.autocomplete = 'off';
     extraPctIn.className = 'num-input';
     extraPctIn.value = formatExtraTaxOverrideInput(dr.extraTaxOverrideMinPercent);
     const standingPct = dr.standingEmp
@@ -369,7 +383,9 @@ export function buildDraftEditorForm(
   cancelDraftBtn.type = 'button';
   cancelDraftBtn.className = 'btn btn-ghost btn-small';
   cancelDraftBtn.textContent = 'Avbryt';
+  let savingDraft = false;
   cancelDraftBtn.addEventListener('click', () => {
+    if (savingDraft) return;
     setStatus(edStatus, '');
     show(editorForm, false);
     show(actions, true);
@@ -379,9 +395,10 @@ export function buildDraftEditorForm(
 
   editorForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (savingDraft || !mayWrite(ctx)) return;
     setStatus(edStatus, '');
     const paydayVal = pdInput.value.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(paydayVal)) {
+    if (!isIsoDateString(paydayVal)) {
       setStatus(edStatus, 'Oppgi en gyldig utbetalingsdato.');
       return;
     }
@@ -438,8 +455,8 @@ export function buildDraftEditorForm(
         }
         if (
           targetTaxRes.provided &&
-          ((extraAmtRes.provided && Number(extraAmtRes.value) > 0) ||
-            (extraPctRes.provided && Number(extraPctRes.value) > 0))
+          ((extraAmtRes.provided && parseOreBigInt(extraAmtRes.value) > 0n) ||
+            (extraPctRes.provided && parseOreBigInt(extraPctRes.value) > 0n))
         ) {
           setStatus(
             edStatus,
@@ -456,7 +473,9 @@ export function buildDraftEditorForm(
       overrides.push(item);
     }
 
+    savingDraft = true;
     saveDraftBtn.disabled = true;
+    cancelDraftBtn.disabled = true;
     void updatePayrollRunExtended(ctx.company.id, run.id, {
       payday: paydayVal,
       is_june_settlement: juneInput ? juneInput.checked : run.is_june_settlement,
@@ -478,7 +497,9 @@ export function buildDraftEditorForm(
         );
       })
       .finally(() => {
+        savingDraft = false;
         saveDraftBtn.disabled = false;
+        cancelDraftBtn.disabled = false;
       });
   });
 

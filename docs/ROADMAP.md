@@ -627,7 +627,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       eksempelMedAlleTilfeller.xml and validated against the XSD
 - [x] The Maskinporten lookups: `mvaregisteravgiftssubjekt` (`GET …/mva/registerstatus`)
       and `mvameldinginnsendingstatus` (`GET …/mva/innsendingsstatus`),
-      `integrations/skatteetaten/mva_lookup.py` and `/mva/` (2026-11-29)
+      `integrations/skatteetaten/mva_lookup/` and `/mva/` (2026-11-29)
 - [x] `omvendtAvgiftsplikt` meldingskategori for non-VAT-registered companies
       buying foreign services (mval § 3-30, quarterly terms, reverse-charge
       output VAT validated against Skatteetaten's MVA XSD, 2026-11-29);
@@ -902,7 +902,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       account mail; awaits production EEA SMTP/HTTP credentials)
 - [x] **Live bank integration / PSD2 feed** (`FEATURES.md #9`, built
       2026-12-12, `integrations/ztl/`, `ztl_service/`, `ztl_sync.py`,
-      `api/v1/open_banking_ztl/`, `/betalinger/#bankkobling`, `/bank/`,
+      `api/v1/open_banking_ztl/`, `/organisasjon/#bankintegrasjon`, `/bank/`,
       `/leverandorfaktura/`, `/lonn/`, `/mva/`, `/meldinger/`, `/likviditet/`,
       `/avstemming/`, `/klienter/`): full ZTL Payment V2 integration with 90
       Norwegian banks, live balances, scheduled AIS sync (PSD2 RTS Art. 36(5)
@@ -1006,7 +1006,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
 - [x] **Corporate credit card feeds (`firmakort`)** (`FEATURES.md #77`, built
       2026-11-30, `domain/firmakort/`, `/firmakort/`): Eurocard / DNB / Nordea /
       Pleo / Mynt CSV import, receipt matching, missing-receipt tracker, booking
-      on `2490`/`1920`, and monthly settlement
+      on `2385`/`1920`, and monthly settlement
 - [x] **Balance sheet, liquidity & dimension budgets + scenarios**
       (`FEATURES.md #80`, built 2026-11-30, `domain/budsjett/`, `/budsjett/`):
       multiple budget scenarios, department/project dimension budgets, and

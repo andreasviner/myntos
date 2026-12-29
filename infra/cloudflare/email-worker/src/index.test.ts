@@ -213,6 +213,30 @@ describe('myntos-inbound-email worker', () => {
     }
   });
 
+  it('trims surrounding whitespace on WEBHOOK_URL and secret to match backend HMAC verification', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('ok', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const msg = makeMessage({});
+
+    await worker.email(msg, {
+      WEBHOOK_URL: `  ${BASE_ENV.WEBHOOK_URL}\n`,
+      INBOUND_EMAIL_WEBHOOK_SECRET: `  ${BASE_ENV.INBOUND_EMAIL_WEBHOOK_SECRET}\n`,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(BASE_ENV.WEBHOOK_URL);
+    const headers = init.headers as Record<string, string>;
+    const expectedSig = await expectedHmac(
+      BASE_ENV.INBOUND_EMAIL_WEBHOOK_SECRET,
+      headers['X-Myntos-Timestamp'],
+      headers['X-Myntos-Envelope-To'],
+      headers['X-Myntos-Envelope-From'],
+      msg.bytes,
+    );
+    expect(headers['X-Myntos-Signature']).toBe(expectedSig);
+  });
+
   it('logs without bouncing or throwing on permanent 400/413/422 payload rejections', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const status of [400, 413, 422]) {

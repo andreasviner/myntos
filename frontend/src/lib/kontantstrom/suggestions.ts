@@ -215,21 +215,24 @@ export function createSuggestions(ctx: KontantstromContext): SuggestionsControll
         if (ctx.touched.has(name)) markField(name, t('Ditt svar', 'Your answer'));
       }
       // After applyType, which sets the type's own default. When the suggestion
-      // leaves `tax_code` null (for example `mva_innforsel` expecting code 14),
+      // leaves `tax_code` null (or names a code unavailable on this date),
       // keep the category's default visibly selected instead of leaving the
       // select empty while the backend silently defaults.
+      const hasTaxOption = (code: string | null | undefined): code is string =>
+        Boolean(code) && [...ctx.taxSelect.options].some((opt) => opt.value === code);
       if ((proposes('type_code') || ctx.byAnswer.has('type_code')) && proposes('tax_code')) {
-        if (suggestion.tax_code !== null && suggestion.tax_code !== '') {
+        if (hasTaxOption(suggestion.tax_code)) {
           ctx.taxSelect.value = suggestion.tax_code;
           mark('tax_code');
         } else if (suggestion.type_code !== null) {
           const entry = selectedType(ctx);
-          if (entry !== undefined && entry.default_tax_code !== '') {
+          if (entry !== undefined && hasTaxOption(entry.default_tax_code)) {
             ctx.taxSelect.value = entry.default_tax_code;
           }
         }
       }
       ctx.actions.syncPartialVatVisibility();
+      ctx.actions.syncRentVatPrompt?.();
       if (proposes('occurred_on') && suggestion.occurred_on !== null) {
         const dateField = ctx.form.querySelector<HTMLInputElement>('#date-input');
         if (dateField !== null) {

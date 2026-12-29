@@ -31,6 +31,7 @@ tax data for the income year (Tenor's ``skattemelding`` relation), and
 
 from __future__ import annotations
 
+import hmac
 import secrets
 from urllib.parse import parse_qs, urlparse
 
@@ -63,7 +64,7 @@ def is_synthetic(pid: str) -> bool:
     the day digits as well, which does not affect this check.
     """
     digits = pid.strip()
-    if len(digits) != 11 or not digits.isdigit():
+    if len(digits) != 11 or not digits.isascii() or not digits.isdigit():
         return False
     return 81 <= int(digits[2:4]) <= 92
 
@@ -85,7 +86,7 @@ async def headless_login(
     """
     if not is_synthetic(pid):
         raise NotATestEnvironmentError(
-            f"'{pid}' is not a synthetic personnummer. Test logins use Tenor "
+            "The supplied personnummer is not synthetic. Test logins use Tenor "
             "test data, whose month digits carry +80 - a real number must never "
             "be sent to a test environment."
         )
@@ -133,7 +134,15 @@ def _code_from(response: httpx.Response, *, redirect_uri: str, state: str) -> st
     to wonder why an automated login is showing them HTML.
     """
     location = response.headers.get("location", "")
-    if not location.startswith(redirect_uri):
+    parsed_location = urlparse(location)
+    parsed_redirect = urlparse(redirect_uri)
+    redirect_matches = (
+        bool(location)
+        and parsed_location.scheme.lower() == parsed_redirect.scheme.lower()
+        and parsed_location.netloc.lower() == parsed_redirect.netloc.lower()
+        and parsed_location.path == parsed_redirect.path
+    )
+    if not redirect_matches:
         raise IdPortenError(
             "ID-porten did not complete the headless login. It answered "
             f"{response.status_code}"
@@ -142,7 +151,7 @@ def _code_from(response: httpx.Response, *, redirect_uri: str, state: str) -> st
             "request this acr_values level."
         )
 
-    query = parse_qs(urlparse(location).query)
+    query = parse_qs(parsed_location.query)
     error = query.get("error", [None])[0]
     if error is not None:
         description = query.get("error_description", [""])[0]
@@ -150,7 +159,10 @@ def _code_from(response: httpx.Response, *, redirect_uri: str, state: str) -> st
 
     # The state check is the same one the real callback route has to make: it
     # ties this response to the request that started it.
-    if query.get("state", [None])[0] != state:
+    returned_state = query.get("state", [None])[0]
+    if not isinstance(returned_state, str) or not hmac.compare_digest(
+        returned_state.encode("utf-8"), state.encode("utf-8")
+    ):
         raise IdPortenError("the state in ID-porten's redirect is not the one sent")
 
     code = query.get("code", [None])[0]

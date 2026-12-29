@@ -6,8 +6,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from myntos.api.v1.koblinger._auth_guards import MAX_PG_INT32
 from myntos.api.v1.oppgjor import BookedOppgjorResponse, OppgjorVoucherLineResponse
 from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.domain.koblinger._sync_result import SyncResult
@@ -20,6 +21,12 @@ from myntos.domain.koblinger.booking import CanonicalBookingPreview, ResolvedSal
 from myntos.domain.koblinger.canonical import AuthMode, ConnectorCategory, EventKind
 from myntos.domain.koblinger.models import CommerceConnection, CommerceEvent
 from myntos.domain.koblinger.service import BulkBookOutcome
+
+
+def _reject_nul_text[T: str | None](value: T) -> T:
+    if value is not None and "\x00" in value:
+        raise ValueError("feltet inneholder ugyldige tegn")
+    return value
 
 
 class CatalogFieldOptionResponse(BaseModel):
@@ -120,6 +127,11 @@ class CreateConnectionRequest(BaseModel):
     sync_interval_minutes: int | None = Field(default=None, ge=0, le=1440)
     verify_connection: bool = False
 
+    @field_validator("provider", "display_name", "webhook_secret")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul_text(value)
+
 
 class CreateConnectionResponse(BaseModel):
     """Created connection plus one-time plaintext webhook secret (never shown again)."""
@@ -139,6 +151,11 @@ class UpdateConnectionRequest(BaseModel):
     webhook_secret: str | None = Field(default=None, max_length=255)
     auto_post: bool | None = None
     sync_interval_minutes: int | None = Field(default=None, ge=0, le=1440)
+
+    @field_validator("display_name", "webhook_secret")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul_text(value)
 
 
 class RotateWebhookSecretResponse(BaseModel):
@@ -229,6 +246,24 @@ class EventBookingOverridesRequest(BaseModel):
     use_clearing_account: bool | None = None
     description: str | None = Field(default=None, max_length=255)
 
+    @field_validator(
+        "default_tax_code",
+        "income_account",
+        "payout_account",
+        "fee_account",
+        "description",
+    )
+    @classmethod
+    def _no_nul_fields(cls, value: str | None) -> str | None:
+        return _reject_nul_text(value)
+
+    @field_validator("tax_code_overrides")
+    @classmethod
+    def _no_nul_tax_overrides(cls, value: dict[int, str]) -> dict[int, str]:
+        for code in value.values():
+            _reject_nul_text(code)
+        return value
+
 
 class ResolvedSaleLineResponse(BaseModel):
     """Resolved VAT status for one canonical sales line in an event preview."""
@@ -274,7 +309,7 @@ class CanonicalBookingPreviewResponse(BaseModel):
 class BookAllEventsRequest(BaseModel):
     """Optional connection filter when bulk-booking clean ready events."""
 
-    connection_id: int | None = None
+    connection_id: int | None = Field(default=None, ge=1, le=MAX_PG_INT32)
 
 
 class BulkBookEventsResponse(BaseModel):
@@ -293,6 +328,11 @@ class OAuthStartRequest(BaseModel):
 
     display_name: str | None = Field(default=None, max_length=120)
     config: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("display_name")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul_text(value)
 
 
 class OAuthStartResponse(BaseModel):

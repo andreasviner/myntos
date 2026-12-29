@@ -9,8 +9,11 @@
 import type { APIRoute } from 'astro';
 
 import text from '../../../docs/agents/llms.txt?raw';
+import { rewriteSelfHostDocUrls } from '../lib/selfhost_urls';
 
 export const prerender = true;
 
 export const GET: APIRoute = () =>
-  new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  new Response(rewriteSelfHostDocUrls(text), {
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });

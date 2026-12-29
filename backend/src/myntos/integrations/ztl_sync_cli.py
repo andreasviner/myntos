@@ -50,8 +50,11 @@ def _select_subscription(
 
 
 def _write_secret_file(path: Path, secret: str) -> None:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in secret):
+        raise ValueError("Webhook signing secret contains invalid control characters")
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
     fd_owned = True
     try:
         os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
@@ -333,7 +336,7 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
     p_on = sub.add_parser("on", help="Create or update the ZTL webhook subscription.")
     p_on.add_argument(
         "--url",
-        default=settings.ztl_webhook_url,
+        default=settings.effective_ztl_webhook_url,
         help="Target HTTPS webhook URL (default: ZTL_WEBHOOK_URL).",
     )
     p_on.add_argument(
@@ -357,15 +360,15 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
 
     p_off = sub.add_parser("off", help="Delete the matching ZTL webhook subscription.")
     p_off.add_argument("--id", dest="subscription_id", default=None)
-    p_off.add_argument("--url", default=settings.ztl_webhook_url)
+    p_off.add_argument("--url", default=settings.effective_ztl_webhook_url)
 
     p_test = sub.add_parser("test", help="Trigger a ZTL webhook.test delivery.")
     p_test.add_argument("--id", dest="subscription_id", default=None)
-    p_test.add_argument("--url", default=settings.ztl_webhook_url)
+    p_test.add_argument("--url", default=settings.effective_ztl_webhook_url)
 
     p_deliv = sub.add_parser("deliveries", help="List recent webhook deliveries.")
     p_deliv.add_argument("--id", dest="subscription_id", default=None)
-    p_deliv.add_argument("--url", default=settings.ztl_webhook_url)
+    p_deliv.add_argument("--url", default=settings.effective_ztl_webhook_url)
     p_deliv.add_argument(
         "--status",
         choices=("PENDING", "IN_PROGRESS", "DELIVERED", "FAILED"),
@@ -377,11 +380,11 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
     p_retry = sub.add_parser("retry", help="Queue a manual retry for a webhook delivery.")
     p_retry.add_argument("delivery_id")
     p_retry.add_argument("--id", dest="subscription_id", default=None)
-    p_retry.add_argument("--url", default=settings.ztl_webhook_url)
+    p_retry.add_argument("--url", default=settings.effective_ztl_webhook_url)
 
     p_rot = sub.add_parser("rotate-secret", help="Rotate the ZTL webhook HMAC signing secret.")
     p_rot.add_argument("--id", dest="subscription_id", default=None)
-    p_rot.add_argument("--url", default=settings.ztl_webhook_url)
+    p_rot.add_argument("--url", default=settings.effective_ztl_webhook_url)
     p_rot.add_argument("--secret-out", dest="output_path", type=Path, default=None)
 
     p_sweep = sub.add_parser("sweep", help="Run one ZTL background sweep pass now.")

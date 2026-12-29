@@ -31,7 +31,7 @@ taken out again.
 - The vouchers must already be in Myntos, brought over from the SAF-T files:
   [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md).
   A voucher that is not there yet gets nothing.
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees the result
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees the result
   but cannot upload.
 - The printout from Tripletex, made like this (Tripletex's own help article
   «Hvordan laster jeg ned regnskapsdataene mine?»):
@@ -104,7 +104,7 @@ the archive.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Utskriftene kunne ikke leses» with «fant ingen bilag i …» | The PDF is not Tripletex's printout of vouchers (an invoice, a report, an export from another program) | Make the printout as under «Before they start» |
+| «Utskriftene kunne ikke leses» with «fant ingen bilag i …» | The PDF is not Tripletex's printout of vouchers (an invoice, a report, an export from another program) | Make the printout as under "Before they start" |
 | «… er bilagene til org.nr. …, ikke til dette selskapet …» | Another company's vouchers | Choose the right company at the top, or print this company's |
 | «… er ikke en PDF», «… er passordbeskyttet» | The wrong file, or one closed with a password | Download the printout again from Tripletex |
 | «Ingenting ble lagt i bilagsarkivet: bilagene i Myntos eller arkivet har endret seg …» | Vouchers were brought over or a document attached between reading and archiving | Read the new review, and press the button again if it is right |
@@ -114,11 +114,14 @@ the archive.
 
 ## Good to know
 
-- Only Tripletex's printout is read. Fiken's complete export has the
-  documents in it, and Myntos keeps them when the books are brought over
+- Only Tripletex's printout is read by «Vedlegg fra Tripletex». Fiken's
+  complete export has the documents in it, and Myntos keeps them when the books
+  are brought over
   ([Find the documents from Fiken's complete export](https://myntos.no/llms/help/opening-balance-and-year-end/find-the-documents-from-fikens-export.md)).
-  From PowerOffice, Conta and other programs they stay in that program's
-  archive.
+  From PowerOffice, Conta and other programs, you can pack historical PDFs into
+  a generic bilag `.zip` archive and upload it on `/tidligere-program/` (or
+  `/avvikling/`), or attach individual PDFs directly to any imported voucher
+  under «Bilag» (`/bilag/`).
 - What lands in Myntos is what Tripletex printed: Tripletex's page with the
   postings first, then the attachments as printed. An EHF invoice is
   Tripletex's rendering of it, and a photographed receipt is the picture.

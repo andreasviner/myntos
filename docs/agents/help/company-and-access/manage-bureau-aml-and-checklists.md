@@ -31,7 +31,7 @@ place:
 - Open `https://myntos.no/byraa/` for the active client company.
 - Reading all sections requires at least «Leser» or «Revisor» (`ledger:read`).
 - Creating or updating AML/KYC checks, engagement letters, checklists, and
-  voucher comments requires «Medlem», «Administrator», or «Eier» (`ledger:write`).
+  voucher comments requires «Medlem», «Regnskapsfører», «Administrator», or «Eier» (`ledger:write`).
 - Changing «Pålagt tofaktorautentisering (2FA-policy)» requires «Administrator»
   or «Eier» (`organization:manage`) in a browser session.
 

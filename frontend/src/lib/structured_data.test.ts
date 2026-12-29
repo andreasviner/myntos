@@ -8,6 +8,7 @@ import {
   SAASHUB_URL,
   buildBaseStructuredData,
   isCoreSoftwareSchemaPath,
+  serializeStructuredData,
 } from './structured_data';
 
 function collectNames(node: unknown, out: string[] = []): string[] {
@@ -145,5 +146,44 @@ describe('buildBaseStructuredData', () => {
     expect(types).toContain('WebPage');
     expect(types).not.toContain('SoftwareApplication');
     expect(types).not.toContain('SoftwareSourceCode');
+  });
+
+  it('rejects unsafe or non-HTTPS trustpilotUrl values from sameAs', () => {
+    for (const bad of ['javascript:alert(1)', 'http://trustpilot.com/review/myntos.no', '   ', '']) {
+      const data = buildBaseStructuredData({
+        canonical: 'https://myntos.no/',
+        description: 'Test',
+        lang: 'nb',
+        kiFromPrice: '49',
+        trustpilotUrl: bad,
+      });
+      const graph = data['@graph'] as Record<string, unknown>[];
+      const org = graph.find((n) => n['@type'] === 'Organization')!;
+      const software = graph.find((n) => n['@type'] === 'SoftwareApplication')!;
+      expect(org.sameAs).toEqual([BRREG_ENTITY_URL, LINKEDIN_URL]);
+      expect(software.sameAs).toEqual([GITHUB_REPO_URL, LINKEDIN_URL, SAASHUB_URL]);
+    }
+  });
+
+  it('escapes HTML/script breakout characters and Unicode line separators in serialized JSON-LD', () => {
+    const payload = buildBaseStructuredData({
+      canonical: 'https://myntos.no/',
+      description: 'Test </script><script>alert(1)</script> <!-- a & b -->\u2028\u2029',
+      lang: 'nb',
+      kiFromPrice: '49',
+      trustpilotUrl: null,
+      schema: [{ '@type': 'Thing', name: 'x</script>y\u2028z\u2029&<>' }],
+    });
+    const serialized = serializeStructuredData(payload);
+    expect(serialized).not.toContain('</script>');
+    expect(serialized).not.toContain('<');
+    expect(serialized).not.toContain('>');
+    expect(serialized).not.toContain('&');
+    expect(serialized).not.toContain('\u2028');
+    expect(serialized).not.toContain('\u2029');
+    expect(serialized).toContain('\\u003c/script\\u003e');
+    expect(serialized).toContain('\\u2028');
+    expect(serialized).toContain('\\u2029');
+    expect(JSON.parse(serialized)).toEqual(payload);
   });
 });

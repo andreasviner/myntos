@@ -23,7 +23,7 @@ bottom.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 

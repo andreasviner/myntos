@@ -43,6 +43,7 @@
  */
 
 import type { Company } from './api';
+import { safeLocalStorage as storage } from './storage';
 
 const ACTIVE_KEY = 'myntos.company';
 
@@ -64,15 +65,6 @@ export interface ActiveCompany {
   isTest?: boolean;
 }
 
-function storage(): Storage | null {
-  // Private-mode Safari and locked-down browsers throw on access, not on use.
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * `undefined` until the first read of the page load, then the answer forever.
  *
@@ -80,6 +72,14 @@ function storage(): Storage | null {
  * so the two cannot share a value.
  */
 let frozen: ActiveCompany | null | undefined;
+
+function safeGetItem(key: string): string | null {
+  try {
+    return storage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function parse(raw: string): ActiveCompany | null {
   let value: unknown;
@@ -97,7 +97,7 @@ function parse(raw: string): ActiveCompany | null {
   // page load that asks /companies who is who.
   if (typeof value === 'number') {
     return Number.isInteger(value) && value > 0
-      ? { id: value, name: '', verified: false }
+      ? Object.freeze({ id: value, name: '', verified: false })
       : null;
   }
   if (typeof value !== 'object' || value === null) return null;
@@ -107,13 +107,13 @@ function parse(raw: string): ActiveCompany | null {
   // throws is worse than a header that fills in late.
   if (!Number.isInteger(record.id) || (record.id as number) <= 0) return null;
   if (typeof record.name !== 'string') return null;
-  return {
+  return Object.freeze({
     id: record.id as number,
     name: record.name,
     verified: record.verified === true,
     ...(record.isPrivate === true ? { isPrivate: true } : {}),
     ...(record.isTest === true ? { isTest: true } : {}),
-  };
+  });
 }
 
 /**
@@ -127,8 +127,8 @@ function parse(raw: string): ActiveCompany | null {
  */
 export function activeCompany(): ActiveCompany | null {
   if (frozen === undefined) {
-    const raw = storage()?.getItem(ACTIVE_KEY);
-    frozen = raw === null || raw === undefined ? null : parse(raw);
+    const raw = safeGetItem(ACTIVE_KEY);
+    frozen = raw === null ? null : parse(raw);
   }
   return frozen;
 }
@@ -148,14 +148,15 @@ export function activeCompanyId(): number | null {
  */
 export function setActiveCompany(company: Company): ActiveCompany {
   const isPrivate = company.orgnr === null || company.is_private === true;
-  const isTest = company.is_test === true;
-  const active: ActiveCompany = {
+  const isTest =
+    company.is_test === true || /^999\d{6}$/.test((company.orgnr ?? '').replace(/\s+/g, ''));
+  const active: ActiveCompany = Object.freeze({
     id: company.id,
     name: company.name,
-    verified: company.verified,
+    verified: company.verified === true,
     ...(isPrivate ? { isPrivate: true } : {}),
     ...(isTest ? { isTest: true } : {}),
-  };
+  });
   frozen = active;
   try {
     storage()?.setItem(ACTIVE_KEY, JSON.stringify(active));
@@ -194,8 +195,9 @@ export function clearActiveCompany(): void {
  */
 export function forgetActiveCompanyName(): void {
   const here = activeCompany();
-  if (here === null || here.name === '') return;
-  const demoted: ActiveCompany = { id: here.id, name: '', verified: false };
+  if (here === null) return;
+  if (here.name === '' && !here.verified && !here.isPrivate && !here.isTest) return;
+  const demoted: ActiveCompany = Object.freeze({ id: here.id, name: '', verified: false });
   frozen = demoted;
   try {
     storage()?.setItem(ACTIVE_KEY, JSON.stringify(demoted));
@@ -216,7 +218,7 @@ export function forgetActiveCompanyName(): void {
 export function activeCompanyMovedElsewhere(): boolean {
   const here = activeCompany();
   if (here === null) return false;
-  const raw = storage()?.getItem(ACTIVE_KEY);
-  const there = raw === null || raw === undefined ? null : parse(raw);
+  const raw = safeGetItem(ACTIVE_KEY);
+  const there = raw === null ? null : parse(raw);
   return there !== null && there.id !== here.id;
 }

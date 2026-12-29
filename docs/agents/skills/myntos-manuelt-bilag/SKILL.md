@@ -57,7 +57,7 @@ repeat a key or token to the person.
   even when the key's writes wait for the person's approval.
 - Posting, correcting and reversing need `post`. If `post` is only in
   `approval_scopes` (`GET /api/v1/agent/me`), each waits for the person.
-- The person's role must allow writing to the books: «Medlem»,
+- The person's role must allow writing to the books: «Medlem», «Regnskapsfører»,
   «Administrator» or «Eier», not «Leser».
 - On every write, send `Myntos-Note: <one sentence for the person>`
   (percent-encoded UTF-8), such as `Avskrivning traktor 2026, 20 % av saldo`.
@@ -202,7 +202,7 @@ Norwegian `message`. Decide from the `code`.
 | `for_faa_linjer`, `for_mange_linjer` | Fewer than 2 or more than 200 lines | |
 | `mangler_tekst` | No `description` | Ask for a short text |
 | `mangler_begrunnelse`, `begrunnelse_for_lang` | The reason is missing, under 10 or over 4000 characters | Ask the person why it is posted |
-| `aar_avsluttet` | The date is in a closed year | Reopening is myntos-arsavslutning, for an «Administrator» or «Eier». Once the annual accounts are adopted, post in the open year instead |
+| `aar_avsluttet` | The date is in a closed year | Reopening is myntos-arsavslutning, for a «Regnskapsfører», «Administrator» or «Eier». Once the annual accounts are adopted, post in the open year instead |
 | `foer_forste_aar` | Before the company's first year in Myntos | That belongs in the opening balance |
 | `mangler_konto` | Line has no `account_number` | Choose an account from the kontoplan |
 | `ukjent_konto` | Not in the kontoplan | Add it (myntos-kontoplan) or use the right one |
@@ -243,7 +243,7 @@ Nothing in this feature is closed to keys outright, but you cannot change or
 delete a posted manual voucher or its reason, only reverse or correct it; post
 into a closed year; or close or reopen a year, which is
 [myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)
-and needs an «Administrator» or «Eier». If the person prefers to do it
+and needs a «Regnskapsfører», «Administrator» or «Eier». If the person prefers to do it
 themselves, the help article
 [Post a manual voucher](https://myntos.no/llms/help/opening-balance-and-year-end/post-a-manual-voucher.md)
 tells them where to click.

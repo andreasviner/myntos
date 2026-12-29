@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -10,8 +9,9 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.faktura.errors import FakturaError
+from myntos.domain.faktura.errors import ExchangeRateUnavailableError, FakturaError
 from myntos.domain.faktura.models import DEFAULT_PAYMENT_TERM_DAYS, SUPPORTED_CURRENCIES
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import posting
 from myntos.domain.ledger import service as ledger_service
@@ -24,9 +24,22 @@ from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.leverandor.service import SupplierInvoiceLineInput
-from myntos.domain.skatt_ekstra._common import parse_tabular_rows
+from myntos.domain.skatt_ekstra._common import PostIoCompanyVerifier, parse_tabular_rows
 from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 from myntos.domain.skatt_ekstra.migrering import _clean_orgnr_input
+from myntos.domain.skatt_ekstra.regneark_import._expense_helpers import (
+    ExpenseImportOutcome as ExpenseImportOutcome,
+)
+from myntos.domain.skatt_ekstra.regneark_import._expense_helpers import (
+    ExpenseSpreadsheetImportResult as ExpenseSpreadsheetImportResult,
+)
+from myntos.domain.skatt_ekstra.regneark_import._expense_helpers import (
+    _expense_error_outcome,
+    _resolve_expense_vat_split,
+)
+from myntos.domain.skatt_ekstra.regneark_import._expense_prefetch import (
+    prefetch_fx_and_prelock_expense_targets,
+)
 from myntos.domain.skatt_ekstra.regneark_import.common import (
     _check_date_postable_readonly,
     _fold_text,
@@ -53,83 +66,6 @@ from myntos.domain.skatt_ekstra.regneark_import.expense_rules import (
 from myntos.saft.formats.common import parse_date
 
 
-@dataclass(frozen=True)
-class ExpenseImportOutcome:
-    row_number: int
-    expense_date: date | None
-    due_date: date | None
-    invoice_number: str | None
-    supplier_name: str
-    party_action: str  # "existing" | "will_create" | "created" | "none" | "error"
-    description: str
-    category_code: str
-    category_label: str
-    account_number: str
-    tax_code: str
-    currency: str
-    net_amount: Decimal
-    vat_amount: Decimal
-    gross_amount: Decimal
-    payment_mode: Literal["betalt", "ubetalt"]
-    status: str  # "preview" | "booked_paid" | "registered_unpaid" | "error"
-    message: str
-    voucher_id: int | None = None
-    voucher_no: str | None = None
-    supplier_invoice_id: int | None = None
-
-
-@dataclass(frozen=True)
-class ExpenseSpreadsheetImportResult:
-    dry_run: bool
-    default_status: Literal["betalt", "ubetalt"]
-    total_rows: int
-    valid_count: int
-    booked_paid_count: int
-    registered_unpaid_count: int
-    error_count: int
-    total_net: Decimal
-    total_vat: Decimal
-    total_gross: Decimal
-    rows: tuple[ExpenseImportOutcome, ...]
-
-
-def _expense_error_outcome(
-    *,
-    row_number: int,
-    invoice_number: str,
-    supplier_name: str,
-    description: str,
-    currency: str,
-    message: str,
-    expense_date: date | None = None,
-    due_date: date | None = None,
-    category: CashFlowType,
-    account_number: str | None = None,
-    tax_code: str = NO_VAT_CODE,
-    payment_mode: Literal["betalt", "ubetalt"],
-) -> ExpenseImportOutcome:
-    return ExpenseImportOutcome(
-        row_number=row_number,
-        expense_date=expense_date,
-        due_date=due_date,
-        invoice_number=invoice_number or None,
-        supplier_name=supplier_name,
-        party_action="error",
-        description=description or supplier_name or category.label,
-        category_code=category.code,
-        category_label=category.label,
-        account_number=account_number or category.account_number,
-        tax_code=tax_code,
-        currency=currency,
-        net_amount=ZERO,
-        vat_amount=ZERO,
-        gross_amount=ZERO,
-        payment_mode=payment_mode,
-        status="error",
-        message=message,
-    )
-
-
 async def import_expenses_spreadsheet(
     db: AsyncSession,
     *,
@@ -140,6 +76,7 @@ async def import_expenses_spreadsheet(
     create_missing_parties: bool = True,
     dry_run: bool = False,
     created_by_user_id: int | None = None,
+    post_io_verify: PostIoCompanyVerifier | None = None,
 ) -> ExpenseSpreadsheetImportResult:
     """Import plain-language expenses (paid) and supplier bills (unpaid on 2400) from CSV/Excel."""
     if default_status not in ("betalt", "ubetalt"):
@@ -166,6 +103,7 @@ async def import_expenses_spreadsheet(
         raw_bytes,
         preferred_sheets=("utgifter", "kostnader", "expenses", "leverandor", "bills"),
         expected_headers=_EXPENSE_HEADERS,
+        max_rows=MAX_SPREADSHEET_ROWS,
     )
     if not headers or not rows:
         raise InvalidMigrationDataError("Filen mangler overskrifter eller datarader")
@@ -190,6 +128,26 @@ async def import_expenses_spreadsheet(
     supp_by_orgnr: dict[str, Party] = {p.orgnr: p for p in existing_suppliers if p.orgnr}
     supp_by_name: dict[str, Party] = {_name_key(p.name): p for p in existing_suppliers}
 
+    # Pre-fetch FX rates outside DB tx and pre-lock matched supplier Party rows
+    # + FinancialYear rows in canonical order before the per-row savepoint loop.
+    prefetched_fx_by_key: dict[tuple[str, date], tuple[Decimal, date]] = {}
+    prefetched_fx_err_by_key: dict[tuple[str, date], str] = {}
+    if not dry_run:
+        (
+            prefetched_fx_by_key,
+            prefetched_fx_err_by_key,
+        ) = await prefetch_fx_and_prelock_expense_targets(
+            db,
+            company=company,
+            rows=rows,
+            default_status=default_status,
+            existing_suppliers=existing_suppliers,
+            supp_by_orgnr=supp_by_orgnr,
+            supp_by_name=supp_by_name,
+            company_accounts=company_accounts,
+            post_io_verify=post_io_verify,
+        )
+
     outcomes: list[ExpenseImportOutcome] = []
     valid_count = 0
     booked_paid_count = 0
@@ -198,6 +156,11 @@ async def import_expenses_spreadsheet(
     grand_net = ZERO
     grand_vat = ZERO
     grand_gross = ZERO
+    valid_currencies: set[str] = set()
+    grand_net_nok = ZERO
+    grand_vat_nok = ZERO
+    grand_gross_nok = ZERO
+    all_have_nok = True
 
     for idx, raw_row in enumerate(rows, start=1):
         row = _normalize_row(raw_row)
@@ -475,7 +438,9 @@ async def import_expenses_spreadsheet(
         vat_input: Decimal | None = None
 
         if raw_gross:
-            gross_amount = _parse_checked_decimal(raw_gross, max_decimals=2)
+            gross_amount = _parse_checked_decimal(
+                raw_gross, max_decimals=2, max_value=_MAX_MONEY_AMOUNT
+            )
             if gross_amount is None:
                 error_count += 1
                 outcomes.append(
@@ -491,7 +456,7 @@ async def import_expenses_spreadsheet(
                 continue
             gross_amount = quantize_money(gross_amount)
         elif raw_net:
-            net_input = _parse_checked_decimal(raw_net, max_decimals=2)
+            net_input = _parse_checked_decimal(raw_net, max_decimals=2, max_value=_MAX_MONEY_AMOUNT)
             if net_input is None:
                 error_count += 1
                 outcomes.append(
@@ -521,7 +486,9 @@ async def import_expenses_spreadsheet(
             continue
 
         if raw_vat_amt:
-            vat_input = _parse_checked_decimal(raw_vat_amt, max_decimals=2, allow_zero=True)
+            vat_input = _parse_checked_decimal(
+                raw_vat_amt, max_decimals=2, allow_zero=True, max_value=_MAX_MONEY_AMOUNT
+            )
             if vat_input is None:
                 error_count += 1
                 outcomes.append(
@@ -536,6 +503,27 @@ async def import_expenses_spreadsheet(
                 )
                 continue
             vat_input = quantize_money(vat_input)
+
+        is_vat_only_hint = raw_vat.strip() in {"14", "15"}
+        if (
+            vat_input is not None
+            and vat_input > ZERO
+            and gross_amount is not None
+            and (vat_input > gross_amount if is_vat_only_hint else vat_input >= gross_amount)
+        ):
+            error_count += 1
+            outcomes.append(
+                _make_error(
+                    f"mva-beløpet ({vat_input:.2f}) må være lavere enn totalbeløpet "
+                    f"({gross_amount:.2f})",
+                    exp_date=expense_date,
+                    d_date=due_date,
+                    cat=entry_type,
+                    acct=effective_account,
+                    mode_val=payment_mode,
+                )
+            )
+            continue
 
         inferred_ratio: Decimal | None = None
         if vat_input is not None:
@@ -598,12 +586,46 @@ async def import_expenses_spreadsheet(
                 gross_amount = quantize_money(net_input + posting.compute_tax(net_input, tax_rate))
 
         assert gross_amount is not None  # noqa: S101 - checked above
-        if seed_tax is not None and seed_tax.vat_only:
-            preview_net, preview_vat = ZERO, gross_amount
-        elif seed_tax is not None and seed_tax.reverse_charge:
-            preview_net, preview_vat = gross_amount, posting.compute_tax(gross_amount, tax_rate)
-        else:
-            preview_net, preview_vat = posting.split_gross(gross_amount, tax_rate)
+        if gross_amount > _MAX_MONEY_AMOUNT:
+            error_count += 1
+            outcomes.append(
+                _make_error(
+                    "beløpet er for stort",
+                    exp_date=expense_date,
+                    d_date=due_date,
+                    cat=entry_type,
+                    acct=effective_account,
+                    t_code=tax_code,
+                    mode_val=payment_mode,
+                )
+            )
+            continue
+        vat_split, split_err = _resolve_expense_vat_split(
+            gross_amount=gross_amount,
+            vat_input=vat_input,
+            tax_code=tax_code,
+            tax_rate=tax_rate,
+            seed_tax=seed_tax,
+            payment_mode=payment_mode,
+        )
+        if split_err is not None or vat_split is None:
+            error_count += 1
+            outcomes.append(
+                _make_error(
+                    split_err or "ugyldig mva-beløp",
+                    exp_date=expense_date,
+                    d_date=due_date,
+                    cat=entry_type,
+                    acct=effective_account,
+                    t_code=tax_code,
+                    mode_val=payment_mode,
+                )
+            )
+            continue
+        preview_net = vat_split.preview_net
+        preview_vat = vat_split.preview_vat
+        explicit_vat_override = vat_split.explicit_vat_override
+        unpaid_split_lines = vat_split.unpaid_split_lines
 
         # Match supplier party
         matched_supplier: Party | None = None
@@ -704,7 +726,22 @@ async def import_expenses_spreadsheet(
             voucher_desc = row_desc[:255]
 
         if dry_run:
-            # Verify company has rate for tax_code on expense_date.
+            # Verify the resolved account is not deactivated and tax_code has a rate on date.
+            acct_obj = company_accounts.get(effective_account)
+            if acct_obj is not None and not acct_obj.is_active:
+                error_count += 1
+                outcomes.append(
+                    _make_error(
+                        f"konto {effective_account} er deaktivert i kontoplanen",
+                        exp_date=expense_date,
+                        d_date=due_date,
+                        cat=entry_type,
+                        acct=effective_account,
+                        t_code=tax_code,
+                        mode_val=payment_mode,
+                    )
+                )
+                continue
             try:
                 db_tax = await ledger_service._resolve_tax_code(db, company, tax_code)
                 posting.rate_on(db_tax, expense_date)
@@ -731,9 +768,16 @@ async def import_expenses_spreadsheet(
                 party_action = "none"
 
             valid_count += 1
+            valid_currencies.add(currency)
             grand_net += preview_net
             grand_vat += preview_vat
             grand_gross += gross_amount
+            if currency == "NOK":
+                grand_net_nok += preview_net
+                grand_vat_nok += preview_vat
+                grand_gross_nok += gross_amount
+            else:
+                all_have_nok = False
             outcomes.append(
                 ExpenseImportOutcome(
                     row_number=idx,
@@ -791,6 +835,7 @@ async def import_expenses_spreadsheet(
                         gross_amount=gross_amount,
                         description=voucher_desc,
                         tax_code=tax_code,
+                        vat_amount=explicit_vat_override,
                         payment_method=_parse_payment_method(raw_method),
                         party_pk=supplier.id if supplier is not None else None,
                         created_by_user_id=created_by_user_id,
@@ -801,18 +846,33 @@ async def import_expenses_spreadsheet(
                     sup_inv_id: int | None = None
                     outcome_status = "booked_paid"
                     outcome_msg = f"bokført som betalt (bilag {voucher_no})"
+                    row_fx_rate: Decimal | None = Decimal("1") if currency == "NOK" else None
                 else:
                     assert supplier is not None  # noqa: S101 - enforced above
                     assert due_date is not None  # noqa: S101 - defaulted above
                     assert resolved_inv_no is not None  # noqa: S101 - defaulted above
-                    sup_inv = await leverandor_service.register_supplier_invoice(
-                        db,
-                        company=company,
-                        party_id=supplier.id,
-                        invoice_number=resolved_inv_no,
-                        invoice_date=expense_date,
-                        due_date=due_date,
-                        lines=[
+                    fx_rate: Decimal | None = None
+                    fx_rate_date: date | None = None
+                    if currency != "NOK":
+                        fx_err_msg = prefetched_fx_err_by_key.get((currency, expense_date))
+                        if fx_err_msg is not None:
+                            raise ExchangeRateUnavailableError(fx_err_msg)
+                        cached_fx = prefetched_fx_by_key.get((currency, expense_date))
+                        if cached_fx is not None:
+                            fx_rate, fx_rate_date = cached_fx
+                    sup_lines = (
+                        [
+                            SupplierInvoiceLineInput(
+                                type_code=entry_type.code,
+                                gross_amount=part_gross,
+                                tax_code=part_code,
+                                account_number=account_override,
+                                description=f"{row_desc[:240]}{part_suffix}"[:255],
+                            )
+                            for part_gross, part_code, part_suffix in unpaid_split_lines
+                        ]
+                        if unpaid_split_lines is not None
+                        else [
                             SupplierInvoiceLineInput(
                                 type_code=entry_type.code,
                                 gross_amount=gross_amount,
@@ -820,9 +880,20 @@ async def import_expenses_spreadsheet(
                                 account_number=account_override,
                                 description=row_desc[:255],
                             )
-                        ],
+                        ]
+                    )
+                    sup_inv = await leverandor_service.register_supplier_invoice(
+                        db,
+                        company=company,
+                        party_id=supplier.id,
+                        invoice_number=resolved_inv_no,
+                        invoice_date=expense_date,
+                        due_date=due_date,
+                        lines=sup_lines,
                         description=voucher_desc,
                         currency=currency,
+                        exchange_rate=fx_rate,
+                        exchange_rate_date=fx_rate_date,
                         created_by_user_id=created_by_user_id,
                     )
                     voucher_id = sup_inv.transaction_pk
@@ -830,6 +901,7 @@ async def import_expenses_spreadsheet(
                     sup_inv_id = sup_inv.id
                     outcome_status = "registered_unpaid"
                     outcome_msg = f"registrert ubetalt på 2400 (bilag {voucher_no})"
+                    row_fx_rate = Decimal("1") if currency == "NOK" else fx_rate
 
             if created_supplier_in_sp is not None:
                 if created_supplier_in_sp.orgnr:
@@ -841,9 +913,16 @@ async def import_expenses_spreadsheet(
                 booked_paid_count += 1
             else:
                 registered_unpaid_count += 1
+            valid_currencies.add(currency)
             grand_net += preview_net
             grand_vat += preview_vat
             grand_gross += gross_amount
+            if row_fx_rate is not None:
+                grand_net_nok += quantize_money(preview_net * row_fx_rate)
+                grand_vat_nok += quantize_money(preview_vat * row_fx_rate)
+                grand_gross_nok += quantize_money(gross_amount * row_fx_rate)
+            else:
+                all_have_nok = False
 
             outcomes.append(
                 ExpenseImportOutcome(
@@ -884,6 +963,14 @@ async def import_expenses_spreadsheet(
                 )
             )
 
+    # Never sum raw amounts across incompatible currencies (e.g. NOK + EUR).
+    if len(valid_currencies) <= 1:
+        res_net, res_vat, res_gross = grand_net, grand_vat, grand_gross
+    elif all_have_nok:
+        res_net, res_vat, res_gross = grand_net_nok, grand_vat_nok, grand_gross_nok
+    else:
+        res_net, res_vat, res_gross = ZERO, ZERO, ZERO
+
     return ExpenseSpreadsheetImportResult(
         dry_run=dry_run,
         default_status=default_status,
@@ -892,8 +979,8 @@ async def import_expenses_spreadsheet(
         booked_paid_count=booked_paid_count,
         registered_unpaid_count=registered_unpaid_count,
         error_count=error_count,
-        total_net=grand_net,
-        total_vat=grand_vat,
-        total_gross=grand_gross,
+        total_net=res_net,
+        total_vat=res_vat,
+        total_gross=res_gross,
         rows=tuple(outcomes),
     )

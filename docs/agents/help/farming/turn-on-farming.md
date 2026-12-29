@@ -26,8 +26,9 @@ already; any other company can switch it on.
 
 ## Before they start
 
-- Anyone can see whether it is on. Only «Administrator» and «Eier» can switch
-  it, because it adds accounts to the kontoplan:
+- Anyone can see whether it is on. Only «Regnskapsfører», «Administrator» and
+  «Eier» (`ledger:chart`) can switch it, because it adds accounts to the
+  kontoplan:
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 
 ## Steps
@@ -52,7 +53,7 @@ avgjøre» hands the decision back to the company's næringskode.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No buttons on the card | Their role is «Medlem» or «Leser» | Ask an «Administrator» or the «Eier» |
+| No buttons on the card | Their role lacks `ledger:chart` («Medlem», «Leser» or «Revisor») | Ask a «Regnskapsfører», «Administrator» or the «Eier» |
 | «Konto 4020 fantes fra før med et annet navn og er ikke endret …» | The company already used that number for something of its own | Nothing is wrong; the farm type for it books to the company's own account. Rename it in the list if it should be the farm account |
 | «Av. Selskapet er ikke registrert med næringskode for jordbruk (01) eller skogbruk (02).» | The register does not list the company as a farm | Click «Slå på landbruk» if it farms anyway |
 

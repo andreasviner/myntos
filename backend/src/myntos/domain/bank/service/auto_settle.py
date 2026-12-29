@@ -13,20 +13,25 @@ from sqlalchemy.orm import selectinload
 from myntos.domain.bank import camt
 from myntos.domain.bank.models import BankStatementLine
 from myntos.domain.faktura import payments as faktura_payments
+from myntos.domain.faktura.errors import FakturaError
 from myntos.domain.faktura.models import DocumentType, SalesDocument
+from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import (
     Company,
     CompanyBankAccount,
+    FinancialYear,
     Journal,
     Transaction,
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.leverandor.models import SupplierInvoice
 
+from ._booking_guards import _lock_matching_psd2_instructions_for_lines
 from ._common import logger
 from .booking import settle_invoice_from_line, settle_supplier_invoice_from_line
 from .suggestions import suggest
@@ -131,7 +136,11 @@ async def auto_settle_exact_kid_matches(
     voucher_suggestions = await suggest(db, company=company, lines=lines)
     today = faktura_payments.today_in_norway()
 
-    customer_settled = 0
+    # Pre-collect exact customer and supplier settlement candidates before any
+    # posting so we can acquire all BankStatementLine, BankPaymentInstruction,
+    # SalesDocument, and SupplierInvoice row locks in strict canonical ascending
+    # order BEFORE the first settlement locks Journal(KASSE).
+    customer_candidates: list[tuple[BankStatementLine, SalesDocument]] = []
     if incoming_lines:
         customer_docs = list(
             await db.scalars(
@@ -185,7 +194,7 @@ async def auto_settle_exact_kid_matches(
                     )
                     if pk is not None
                 }
-                settled_doc_ids: set[int] = set()
+                claimed_doc_ids: set[int] = set()
                 for line in incoming_lines:
                     if line.booking_date > today or voucher_suggestions.get(line.id):
                         continue
@@ -205,31 +214,14 @@ async def auto_settle_exact_kid_matches(
                     if len(raw_matches) != 1:
                         continue
                     doc, outstanding = raw_matches[0]
-                    if doc.id in settled_doc_ids or doc.id in reversed_doc_ids:
+                    if doc.id in claimed_doc_ids or doc.id in reversed_doc_ids:
                         continue
                     if line.amount != outstanding:
                         continue
-                    try:
-                        async with db.begin_nested():
-                            await settle_invoice_from_line(
-                                db,
-                                company=company,
-                                line_pk=line.id,
-                                document_pk=doc.id,
-                                created_by_user_id=created_by_user_id,
-                            )
-                    except LedgerError as exc:
-                        logger.info(
-                            "Skipped auto-settlement of bank line %s against invoice %s (%s)",
-                            line.id,
-                            doc.id,
-                            type(exc).__name__,
-                        )
-                        continue
-                    settled_doc_ids.add(doc.id)
-                    customer_settled += 1
+                    claimed_doc_ids.add(doc.id)
+                    customer_candidates.append((line, doc))
 
-    supplier_settled = 0
+    supplier_candidates: list[tuple[BankStatementLine, SupplierInvoice]] = []
     if outgoing_lines:
         open_bills = await leverandor_service.open_supplier_invoices(db, company=company)
         open_bills_by_kid: dict[str, list[tuple[SupplierInvoice, Decimal]]] = {}
@@ -261,7 +253,7 @@ async def auto_settle_exact_kid_matches(
                 )
                 if pk is not None
             }
-            settled_bill_ids: set[int] = set()
+            claimed_bill_ids: set[int] = set()
             for line in outgoing_lines:
                 if line.booking_date > today or voucher_suggestions.get(line.id):
                     continue
@@ -281,29 +273,146 @@ async def auto_settle_exact_kid_matches(
                 if len(raw_bill_matches) != 1:
                     continue
                 inv, outstanding = raw_bill_matches[0]
-                if inv.id in settled_bill_ids or inv.id in reversed_bill_ids:
+                if inv.id in claimed_bill_ids or inv.id in reversed_bill_ids:
                     continue
                 if line.amount != outstanding:
                     continue
-                try:
-                    async with db.begin_nested():
-                        await settle_supplier_invoice_from_line(
-                            db,
-                            company=company,
-                            line_pk=line.id,
-                            supplier_invoice_pk=inv.id,
-                            created_by_user_id=created_by_user_id,
-                        )
-                except LedgerError as exc:
-                    logger.info(
-                        "Skipped auto-settlement of bank line %s against supplier invoice %s (%s)",
-                        line.id,
-                        inv.id,
-                        type(exc).__name__,
-                    )
-                    continue
-                settled_bill_ids.add(inv.id)
-                supplier_settled += 1
+                claimed_bill_ids.add(inv.id)
+                supplier_candidates.append((line, inv))
+
+    if not customer_candidates and not supplier_candidates:
+        return AutoSettleKidResult()
+
+    # Pre-lock in canonical order (ASC IDs):
+    # BankStatementLine -> BankPaymentInstruction -> SalesDocument -> SupplierInvoice.
+    candidate_line_ids = sorted(
+        {ln.id for ln, _ in customer_candidates} | {ln.id for ln, _ in supplier_candidates}
+    )
+    locked_lines = list(
+        await db.scalars(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company.id,
+                BankStatementLine.id.in_(candidate_line_ids),
+            )
+            .options(selectinload(BankStatementLine.voucher_matches))
+            .order_by(BankStatementLine.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    locked_line_by_id = {ln.id: ln for ln in locked_lines}
+
+    supplier_inv_by_line = {ln.id: inv.id for ln, inv in supplier_candidates}
+    locked_supplier_lines = [
+        locked_line_by_id[ln.id] for ln, _ in supplier_candidates if ln.id in locked_line_by_id
+    ]
+    prelocked_psd2 = await _lock_matching_psd2_instructions_for_lines(
+        db,
+        company=company,
+        lines=locked_supplier_lines,
+        supplier_invoice_ids=supplier_inv_by_line,
+    )
+
+    candidate_doc_ids = sorted({doc.id for _, doc in customer_candidates})
+    if candidate_doc_ids:
+        await db.execute(
+            select(SalesDocument.id)
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.id.in_(candidate_doc_ids),
+            )
+            .order_by(SalesDocument.id.asc())
+            .with_for_update()
+        )
+
+    candidate_bill_ids = sorted({inv.id for _, inv in supplier_candidates})
+    if candidate_bill_ids:
+        await db.execute(
+            select(SupplierInvoice.id)
+            .where(
+                SupplierInvoice.company_id == company.id,
+                SupplierInvoice.id.in_(candidate_bill_ids),
+            )
+            .order_by(SupplierInvoice.id.asc())
+            .with_for_update()
+        )
+
+    # Pre-lock all distinct FinancialYear rows in ascending year order BEFORE
+    # item 1 acquires Journal(KASSE) FOR UPDATE so cross-year KID batches never
+    # invert FinancialYear -> Journal against closing/period locks.
+    distinct_years = sorted({ln.booking_date.year for ln in locked_lines})
+    if distinct_years:
+        existing_fy_rows = list(
+            await db.scalars(
+                select(FinancialYear)
+                .where(
+                    FinancialYear.company_id == company.id,
+                    FinancialYear.year.in_(distinct_years),
+                )
+                .order_by(FinancialYear.year.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        existing_fy_years = {fy.year for fy in existing_fy_rows}
+        for yr in distinct_years:
+            if yr in existing_fy_years:
+                continue
+            try:
+                async with db.begin_nested():
+                    await ledger_service.ensure_financial_year(db, company, yr)
+            except LedgerError:
+                continue
+
+    customer_settled = 0
+    for line, doc in customer_candidates:
+        fresh_line = locked_line_by_id.get(line.id)
+        if fresh_line is None or fresh_line.is_matched:
+            continue
+        try:
+            async with db.begin_nested():
+                await settle_invoice_from_line(
+                    db,
+                    company=company,
+                    line_pk=line.id,
+                    document_pk=doc.id,
+                    created_by_user_id=created_by_user_id,
+                )
+        except (LedgerError, FakturaError) as exc:
+            logger.info(
+                "Skipped auto-settlement of bank line %s against invoice %s (%s)",
+                line.id,
+                doc.id,
+                type(exc).__name__,
+            )
+            continue
+        customer_settled += 1
+
+    supplier_settled = 0
+    for line, inv in supplier_candidates:
+        fresh_line = locked_line_by_id.get(line.id)
+        if fresh_line is None or fresh_line.is_matched:
+            continue
+        try:
+            async with db.begin_nested():
+                await settle_supplier_invoice_from_line(
+                    db,
+                    company=company,
+                    line_pk=line.id,
+                    supplier_invoice_pk=inv.id,
+                    created_by_user_id=created_by_user_id,
+                    _prelocked_psd2=prelocked_psd2.get(line.id, ()),
+                )
+        except (LedgerError, LeverandorError, FakturaError) as exc:
+            logger.info(
+                "Skipped auto-settlement of bank line %s against supplier invoice %s (%s)",
+                line.id,
+                inv.id,
+                type(exc).__name__,
+            )
+            continue
+        supplier_settled += 1
 
     return AutoSettleKidResult(
         customer_invoices_settled=customer_settled,

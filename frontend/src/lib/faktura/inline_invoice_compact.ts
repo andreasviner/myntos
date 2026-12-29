@@ -11,7 +11,6 @@ import {
   ApiError,
   checkFaktura,
   deleteFaktura,
-  fakturaPdfUrl,
   getPeppolRecipient,
   type Company,
   type EhfSending,
@@ -32,6 +31,7 @@ import {
   compactInvoiceSummaryRows,
   compactPaymentMeta,
 } from './compact_review';
+import { createDownloadButton, downloadFakturaPdf } from './downloads';
 import {
   openInlineInvoiceConfirmDialog,
   openInlineInvoicePdfDialog,
@@ -41,15 +41,14 @@ import {
   buildAllDetailsDisclosure,
   makeCheckCircleSvg,
   makePencilSvg,
-  makeSparkleSvg,
   renderIssuedReceiptCard,
 } from './inline_invoice_views';
 import {
-  ISSUE_LABEL,
   formatMoney,
   localizedActivateSendOnlyLabel,
   localizedConfirmAndActivateLabel,
   localizedIssueAndSendLabel,
+  localizedIssueLabel,
   localizedIssueOnlyLabel,
 } from './labels';
 
@@ -63,6 +62,7 @@ export interface InlineInvoiceHost {
   onDraftIssued?: (issued: Faktura, delivery: Delivery, sending: EhfSending | null) => void;
   onDraftDiscarded?: (draftId: number) => void;
   onActionUpdated?: (updated: ChatActionProposal) => void;
+  onProposalEdited?: (updated: ChatActionProposal) => void;
   onClarificationReply?: (replyText: string) => void;
 }
 
@@ -75,7 +75,8 @@ export function renderCompactDraftCard(
   options: { warnings?: readonly string[]; invoiceEmail?: string | null } = {},
 ): void {
   const isTest = isTestCompany(company);
-  const mayWrite = canInCompany(company, 'ledger:write');
+  const mayWrite =
+    canInCompany(company, 'invoices:write') || canInCompany(company, 'ledger:write');
   const mayRegister = canInCompany(company, 'organization:manage');
   let currentDraft = saved;
   let currentEnv = env;
@@ -106,10 +107,7 @@ export function renderCompactDraftCard(
   badgeRow.className = 'compact-card__badge-row';
   const badge = document.createElement('span');
   badge.className = 'compact-badge';
-  badge.append(makeSparkleSvg());
-  const badgeLabel = document.createElement('span');
-  badgeLabel.textContent = t('Fylt ut med KI', 'Filled with AI');
-  badge.append(badgeLabel);
+  badge.textContent = t('Fylt ut med KI', 'Filled with AI');
   badgeRow.append(badge);
 
   const head = document.createElement('header');
@@ -126,6 +124,7 @@ export function renderCompactDraftCard(
   const h2 = document.createElement('h2');
   h2.className = 'compact-card__title';
   h2.textContent = buyerName;
+  if (saved.buyer_name.trim() !== '') h2.setAttribute('data-no-translate', '');
   const sub = document.createElement('p');
   sub.className = 'compact-card__sub';
   sub.textContent = compactInvoiceSubtitle(saved, {
@@ -157,6 +156,7 @@ export function renderCompactDraftCard(
     const desc = document.createElement('span');
     desc.className = 'compact-line__desc';
     desc.textContent = item.description;
+    desc.setAttribute('data-no-translate', '');
     const meta = document.createElement('span');
     meta.className = 'compact-line__meta';
     meta.textContent = item.meta;
@@ -326,7 +326,7 @@ export function renderCompactDraftCard(
   const issueBtn = document.createElement('button');
   issueBtn.type = 'button';
   issueBtn.className = 'btn btn-primary';
-  issueBtn.textContent = ISSUE_LABEL;
+  issueBtn.textContent = localizedIssueLabel();
   issueBtn.disabled = !mayWrite || blockingCount > 0;
   footRight.append(previewBtn, issueBtn);
   footer.append(footLeft, footRight);
@@ -341,10 +341,11 @@ export function renderCompactDraftCard(
   issueOnlyBtn.textContent = localizedIssueOnlyLabel();
   issueOnlyBtn.hidden = true;
 
-  const pdfDraftLink = document.createElement('a');
-  pdfDraftLink.className = 'btn-link';
-  pdfDraftLink.href = fakturaPdfUrl(company.id, saved.id);
-  pdfDraftLink.textContent = t('Last ned PDF-utkast', 'Download PDF draft');
+  const pdfDraftBtn = createDownloadButton(
+    t('Last ned PDF-utkast', 'Download PDF draft'),
+    'btn-link',
+    (btn) => downloadFakturaPdf(company.id, currentDraft, btn, statusBanner),
+  );
 
   const discardBtn = document.createElement('button');
   discardBtn.type = 'button';
@@ -352,6 +353,7 @@ export function renderCompactDraftCard(
   discardBtn.textContent = t('Forkast utkast', 'Discard draft');
   show(discardBtn, mayWrite);
   discardBtn.addEventListener('click', async () => {
+    if (discardBtn.disabled) return;
     if (
       !window.confirm(
         t(
@@ -365,6 +367,7 @@ export function renderCompactDraftCard(
     discardBtn.disabled = true;
     try {
       await deleteFaktura(company.id, currentDraft.id);
+      if (!article.isConnected) return;
       const pill = document.createElement('p');
       pill.className = 'inline-inv-muted-pill';
       pill.textContent = t('Fakturautkastet er forkastet.', 'Invoice draft discarded.');
@@ -372,6 +375,7 @@ export function renderCompactDraftCard(
       host.onDraftDiscarded?.(currentDraft.id);
     } catch (err: unknown) {
       discardBtn.disabled = false;
+      if (!article.isConnected) return;
       setStatus(
         statusBanner,
         err instanceof ApiError ? err.message : t('Sletting feilet.', 'Deletion failed.'),
@@ -379,7 +383,7 @@ export function renderCompactDraftCard(
     }
   });
 
-  secondaryRow.append(issueOnlyBtn, pdfDraftLink, discardBtn);
+  secondaryRow.append(issueOnlyBtn, pdfDraftBtn, discardBtn);
   article.append(statusBanner, badgeRow, head, body, moreDetails, footer, secondaryRow);
   container.replaceChildren(article);
 
@@ -403,7 +407,7 @@ export function renderCompactDraftCard(
     currentDelivery = how;
     const sends = how === 'ehf';
     const setupBlocked = how === 'not-registered';
-    issueBtn.textContent = sends ? localizedIssueAndSendLabel() : ISSUE_LABEL;
+    issueBtn.textContent = sends ? localizedIssueAndSendLabel() : localizedIssueLabel();
     issueBtn.disabled = !mayWrite || blockingCount > 0 || waiting || setupBlocked;
     issueOnlyBtn.disabled = waiting;
     show(issueOnlyBtn, mayWrite && sends && blockingCount === 0 && !setupBlocked);
@@ -433,6 +437,7 @@ export function renderCompactDraftCard(
   };
 
   ehfConfirmBtn.addEventListener('click', async () => {
+    if (ehfConfirmBtn.disabled) return;
     ehfConfirmBtn.disabled = true;
     setStatus(
       ehfStatus,
@@ -449,10 +454,12 @@ export function renderCompactDraftCard(
           onCompanyConfirmed: (updatedCompany) => setActiveCompany(updatedCompany),
         },
       );
+      if (!article.isConnected) return;
       if (res.status === 'done' && res.activation) {
         invalidateInlineInvoiceEnv(company.id);
         currentEnv = { ...currentEnv, peppol: res.activation.standing };
         const freshViolations = await checkFaktura(company.id, currentDraft.id);
+        if (!article.isConnected) return;
         currentDraft = { ...currentDraft, violations: freshViolations };
         renderCompactDraftCard(container, company, currentDraft, currentEnv, host, options);
       } else if (res.status === 'cancelled') {
@@ -464,6 +471,7 @@ export function renderCompactDraftCard(
       }
     } catch (err: unknown) {
       ehfConfirmBtn.disabled = false;
+      if (!article.isConnected) return;
       setStatus(
         ehfStatus,
         err instanceof ApiError
@@ -474,19 +482,23 @@ export function renderCompactDraftCard(
   });
 
   ehfActivateBtn.addEventListener('click', async () => {
+    if (ehfActivateBtn.disabled) return;
     ehfActivateBtn.disabled = true;
     setStatus(ehfStatus, t('Aktiverer e-faktura …', 'Activating e-invoicing …'), 'ok');
     try {
       const activation = await activateCompanyEhf(company.id, 'send_only', {
         fallbackToSendOnly: true,
       });
+      if (!article.isConnected) return;
       invalidateInlineInvoiceEnv(company.id);
       currentEnv = { ...currentEnv, peppol: activation.standing };
       const freshViolations = await checkFaktura(company.id, currentDraft.id);
+      if (!article.isConnected) return;
       currentDraft = { ...currentDraft, violations: freshViolations };
       renderCompactDraftCard(container, company, currentDraft, currentEnv, host, options);
     } catch (err: unknown) {
       ehfActivateBtn.disabled = false;
+      if (!article.isConnected) return;
       setStatus(
         ehfStatus,
         err instanceof ApiError

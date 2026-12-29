@@ -10,17 +10,18 @@ import {
   formatAccountNumber,
   isAmeldingA03Resolved,
 } from '../amelding';
-import { normaliseAmount } from '../amount';
+import { normaliseAmount, parseDecimalToOreBigInt, parseOreBigInt } from '../amount';
 import {
   ApiError,
-  ameldingSubmissionXmlUrl,
+  fetchAmeldingSubmissionXml,
   pollAmeldingA03,
   recordAmeldingFiledElsewhere,
   type AmeldingOverview,
   type AmeldingSubmission,
   type Company,
 } from '../api';
-import { el, setStatus, show } from '../dom';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
+import { sanitizeDownloadFilename } from '../faktura/downloads';
 import { isoDate, kroner, osloToday } from '../format';
 import { t } from '../i18n';
 import { formatPeriodLabel, formatPeriodLabelEn } from '../lonn';
@@ -41,6 +42,7 @@ export interface SubmissionsController {
   startPolling(sub: AmeldingSubmission, initialDelayMs?: number): void;
   maybeAutoPoll(activeYear: number, activeMonth: number): void;
   syncElsewhereFiledDateDefault(): void;
+  scrubSensitiveInputs(): void;
 }
 
 export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsController {
@@ -49,6 +51,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
   const withdrawDialog = createWithdrawElsewhereDialog();
   const a03Poller = createStatusPoller();
   const autoPolledA03Ids = new Set<number>();
+  let submittingElsewhere = false;
 
   function stopPolling(): void {
     a03Poller.stop();
@@ -105,10 +108,22 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
   }
 
   function syncElsewhereFiledDateDefault(): void {
-    const y = Number(el<HTMLInputElement>('#ew-year').value);
-    const m = Number(el<HTMLSelectElement>('#ew-month').value);
-    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return;
+    const y = parseYearInput(el<HTMLInputElement>('#ew-year').value);
+    const m = parseMonthInput(el<HTMLSelectElement>('#ew-month').value);
+    if (y === null || m === null) return;
     el<HTMLInputElement>('#ew-filed-on').value = defaultElsewhereFiledDate(y, m, osloToday());
+  }
+
+  function clearElsewhereInputs(): void {
+    el<HTMLInputElement>('#ew-note').value = '';
+    el<HTMLInputElement>('#ew-gross').value = '';
+    el<HTMLInputElement>('#ew-tax').value = '';
+    el<HTMLInputElement>('#ew-aga').value = '';
+  }
+
+  function scrubSensitiveInputs(): void {
+    clearElsewhereInputs();
+    show(el('#elsewhere-form'), false);
   }
 
   function render(subs: AmeldingSubmission[]): void {
@@ -162,6 +177,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
           if (sub.filed_elsewhere_note) {
             const noteP = document.createElement('p');
             noteP.className = 'sub-meta';
+            noteP.setAttribute('data-no-translate', '');
             noteP.textContent = sub.filed_elsewhere_note;
             card.append(noteP);
           }
@@ -193,6 +209,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
           ul.className = `a03-messages${sub.status === 'avvist' ? ' is-rejected' : ''}`;
           for (const item of a03List) {
             const li = document.createElement('li');
+            li.setAttribute('data-no-translate', '');
             const parts = [item.kode, item.alvorlighetsgrad].filter(Boolean).join(' · ');
             li.textContent = parts
               ? `${parts}: ${item.beskrivelse ?? ''}`
@@ -212,7 +229,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
         if (writable && sub.status !== 'opphevet' && sub.status !== 'avvist') {
           const periodLabelNb = formatPeriodLabel(sub.year, sub.month);
           const periodLabelEn = formatPeriodLabelEn(sub.year, sub.month);
-          if (Number(sub.total_forskuddstrekk) > 0) {
+          if (parseOreBigInt(sub.total_forskuddstrekk) > 0n) {
             const taxLink = document.createElement('a');
             taxLink.className = 'btn btn-soft btn-small';
             const taxText = sub.forskuddstrekk_kid
@@ -232,7 +249,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
             taxLink.textContent = 'Før forskuddstrekk';
             actions.append(taxLink);
           }
-          if (Number(sub.total_aga) > 0) {
+          if (parseOreBigInt(sub.total_aga) > 0n) {
             const agaLink = document.createElement('a');
             agaLink.className = 'btn btn-soft btn-small';
             const agaText = sub.aga_kid
@@ -259,6 +276,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
           undoBtn.className = 'btn btn-ghost btn-small';
           undoBtn.textContent = 'Angre merking';
           undoBtn.addEventListener('click', () => {
+            if (!deps.mayWrite()) return;
             setStatus(subsStatus, '');
             withdrawDialog.open(company.id, sub, async () => {
               setStatus(subsStatus, `Angret merking for ${sub.period}.`, 'ok');
@@ -272,8 +290,11 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
             pollBtn.type = 'button';
             pollBtn.className = 'btn btn-ghost btn-small';
             pollBtn.textContent = 'Oppdater status (A03)';
+            let polling = false;
             pollBtn.addEventListener('click', () => {
+              if (polling || !deps.mayWrite()) return;
               stopPolling();
+              polling = true;
               pollBtn.disabled = true;
               setStatus(subsStatus, '');
               void pollAmeldingA03(company.id, sub.id)
@@ -290,17 +311,45 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
                   );
                 })
                 .finally(() => {
+                  polling = false;
                   pollBtn.disabled = false;
                 });
             });
             actions.append(pollBtn);
           }
           if (writable && sub.status !== 'opphevet') {
-            const xmlLink = document.createElement('a');
-            xmlLink.className = 'btn btn-ghost btn-small';
-            xmlLink.href = ameldingSubmissionXmlUrl(company.id, sub.id);
-            xmlLink.textContent = 'A02 XML';
-            actions.append(xmlLink);
+            const xmlBtn = document.createElement('button');
+            xmlBtn.type = 'button';
+            xmlBtn.className = 'btn btn-ghost btn-small';
+            xmlBtn.textContent = 'A02 XML';
+            let downloading = false;
+            xmlBtn.addEventListener('click', () => {
+              if (downloading || !deps.mayWrite()) return;
+              downloading = true;
+              xmlBtn.disabled = true;
+              xmlBtn.setAttribute('aria-busy', 'true');
+              setStatus(subsStatus, '');
+              const filename = sanitizeDownloadFilename(
+                `amelding-${sub.year}-${String(sub.month).padStart(2, '0')}-${sub.id}.xml`,
+                `amelding-${sub.id}.xml`,
+              );
+              void fetchAmeldingSubmissionXml(company.id, sub.id)
+                .then((blob) => triggerBlobDownload(blob, filename, 4000))
+                .catch((err: unknown) => {
+                  setStatus(
+                    subsStatus,
+                    err instanceof ApiError
+                      ? err.message
+                      : t('Klarte ikke å laste ned A02 XML.', 'Could not download A02 XML.'),
+                  );
+                })
+                .finally(() => {
+                  downloading = false;
+                  xmlBtn.disabled = false;
+                  xmlBtn.removeAttribute('aria-busy');
+                });
+            });
+            actions.append(xmlBtn);
           }
         }
         if (actions.childNodes.length > 0) card.append(actions);
@@ -322,6 +371,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
   });
 
   el('#ew-cancel-btn').addEventListener('click', () => {
+    clearElsewhereInputs();
     show(el('#elsewhere-form'), false);
     setStatus(subsStatus, '');
   });
@@ -331,6 +381,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
 
   el('#elsewhere-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submittingElsewhere || !deps.mayWrite()) return;
     const btn = el<HTMLButtonElement>('#ew-submit-btn');
     const year = parseYearInput(el<HTMLInputElement>('#ew-year').value);
     const month = parseMonthInput(el<HTMLSelectElement>('#ew-month').value);
@@ -370,10 +421,13 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
       );
       return;
     }
+    const grossOre = grossVal === null ? null : parseDecimalToOreBigInt(grossVal);
+    const taxOre = taxVal === null ? null : parseDecimalToOreBigInt(taxVal);
+    const agaOre = agaVal === null ? null : parseDecimalToOreBigInt(agaVal);
     if (
-      (grossVal !== null && Number(grossVal) < 0) ||
-      (taxVal !== null && Number(taxVal) < 0) ||
-      (agaVal !== null && Number(agaVal) < 0)
+      (grossVal !== null && (grossVal.startsWith('-') || grossOre === null || grossOre < 0n)) ||
+      (taxVal !== null && (taxVal.startsWith('-') || taxOre === null || taxOre < 0n)) ||
+      (agaVal !== null && (agaVal.startsWith('-') || agaOre === null || agaOre < 0n))
     ) {
       setStatus(
         subsStatus,
@@ -384,6 +438,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
       );
       return;
     }
+    submittingElsewhere = true;
     btn.disabled = true;
     setStatus(subsStatus, '');
     void recordAmeldingFiledElsewhere(deps.getCompany().id, {
@@ -396,10 +451,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
       note: note || null,
     })
       .then((sub) => {
-        el<HTMLInputElement>('#ew-note').value = '';
-        el<HTMLInputElement>('#ew-gross').value = '';
-        el<HTMLInputElement>('#ew-tax').value = '';
-        el<HTMLInputElement>('#ew-aga').value = '';
+        clearElsewhereInputs();
         show(el('#elsewhere-form'), false);
         setStatus(
           subsStatus,
@@ -415,6 +467,7 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
         );
       })
       .finally(() => {
+        submittingElsewhere = false;
         btn.disabled = false;
       });
   });
@@ -425,5 +478,6 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
     startPolling,
     maybeAutoPoll,
     syncElsewhereFiledDateDefault,
+    scrubSensitiveInputs,
   };
 }

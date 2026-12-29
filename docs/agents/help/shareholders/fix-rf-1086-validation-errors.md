@@ -24,7 +24,7 @@ yellow warnings let you file after verifying the reason.
 
 - Open `https://myntos.no/aksjonaer/` and select the income year with `‹` and
   `›`.
-- You need «Medlem», «Administrator», or «Eier» access to edit share classes,
+- You need «Medlem», «Regnskapsfører», «Administrator», or «Eier» access to edit share classes,
   shareholders, or events.
 
 ## Steps

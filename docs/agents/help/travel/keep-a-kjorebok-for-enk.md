@@ -19,12 +19,12 @@ In an enkeltpersonforetak (ENK), you can deduct business driving with a private 
 ## Before they start
 
 - The active company must be registered as an **ENK** (for an AS, log mileage as a `Kjøring` line on a «Reiseregning» instead).
-- They need the role «Medlem», «Administrator», or «Eier» to create or book entries.
+- They need the role «Medlem», «Regnskapsfører», «Administrator», or «Eier» to create or book entries.
 - Each trip requires date, business purpose («Formål»), start address («Fra-adresse»), destination address («Til-adresse»), and kilometres («Kilometer»).
 
 ## Steps
 
-1. Click the company's name at the top right and open «Reise og kjørebok» (`https://myntos.no/reise/`).
+1. Open «Mer» in the top menu → «Reise og kjørebok» (`https://myntos.no/reise/`).
 2. Click the tab «Kjørebok (ENK)» (it opens automatically for ENK companies).
 3. Review the «Kjørebokstatus» card at the top, which shows year-to-date «Bokført i år», «I utkast / godkjent», «Bokført fradrag (7080)», and a progress bar up to `6 000 km` for each vehicle.
 4. In «Ny kjørebokføring (ENK)», fill in «Sjåfør / innehaver», «Tittel», «Registreringsnummer (valgfritt)» (use the same registration number consistently for each car), and optionally «Overordnet formål (valgfri standardtekst for turene)».

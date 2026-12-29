@@ -41,9 +41,6 @@
   font-size: 0.92rem;
   line-height: 1.5;
 }
-.amelding-page .notice-warn {
-  background: var(--gold-soft);
-}
 .amelding-page .external-hint {
   display: flex;
   flex-wrap: wrap;
@@ -249,11 +246,6 @@
   background: var(--danger-bg);
   color: var(--negative);
   border-color: var(--negative);
-}
-.amelding-page .empty {
-  color: var(--muted);
-  font-size: 0.92rem;
-  margin: 0.6rem 0;
 }
 .amelding-page .a07-mode-switch {
   display: flex;

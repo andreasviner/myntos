@@ -179,12 +179,6 @@ class ReconciliationReport:
     tax_details: TaxCheckDetails
 
 
-def _fmt_nok(amount: Decimal) -> str:
-    sign = "-" if amount < ZERO else ""
-    whole, _, cents = f"{abs(amount):,.2f}".partition(".")
-    return f"{sign}{whole.replace(',', ' ')},{cents} kr"
-
-
 def _fmt_oslo_dt(value: datetime | None) -> str:
     if value is None:
         return "Aldri synkronisert"

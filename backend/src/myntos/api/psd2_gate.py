@@ -10,12 +10,18 @@ from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStat
 from myntos.integrations.open_banking import psd2_statement_formats
 
 _TRUTHY_QUERY_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})
+_PG_INT32_MAX = 2_147_483_647
+
+
+def _is_pg_int32(value: int) -> bool:
+    """Return True when ``value`` is within PostgreSQL positive ``INT4`` primary-key bounds."""
+    return 1 <= value <= _PG_INT32_MAX
 
 
 async def company_has_psd2_statements(db: AsyncSession, company_id: int) -> bool:
     """Whether this company has bank statements synced via Open Banking / PSD2."""
     formats = psd2_statement_formats()
-    if not formats:
+    if not formats or not _is_pg_int32(company_id):
         return False
     found = await db.scalar(
         select(BankStatementFile.id)
@@ -51,7 +57,7 @@ async def statement_is_psd2(db: AsyncSession, company_id: int, raw_statement_id:
     """Whether ``raw_statement_id`` belongs to this company and came from PSD2 sync."""
     stmt_id = parse_int_path_param(raw_statement_id)
     formats = psd2_statement_formats()
-    if stmt_id is None or not formats:
+    if stmt_id is None or not _is_pg_int32(stmt_id) or not _is_pg_int32(company_id) or not formats:
         return False
     found = await db.scalar(
         select(BankStatement.id)
@@ -70,7 +76,7 @@ async def line_is_psd2(db: AsyncSession, company_id: int, raw_line_id: object) -
     """Whether ``raw_line_id`` belongs to a PSD2-synced statement in this company."""
     line_id = parse_int_path_param(raw_line_id)
     formats = psd2_statement_formats()
-    if line_id is None or not formats:
+    if line_id is None or not _is_pg_int32(line_id) or not _is_pg_int32(company_id) or not formats:
         return False
     found = await db.scalar(
         select(BankStatementLine.id)

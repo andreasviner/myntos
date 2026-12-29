@@ -41,9 +41,13 @@ from decimal import Decimal, InvalidOperation
 
 import httpx
 
+from myntos.core.clock import oslo_today
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
+
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://data.norges-bank.no/api/data/EXR"
+_MAX_RESPONSE_BYTES = 1 * 1024 * 1024
 
 # Short, because a user is watching a spinner and an empty amount field is a
 # survivable outcome. The conversion is a convenience laid on top of a reading
@@ -94,8 +98,8 @@ _CACHE: dict[tuple[str, date], Rate] = {}
 _CACHE_LIMIT = 4096
 
 
-def _parse(body: str, *, currency_code: str) -> Rate | None:
-    """The last quoted row in a Norges Bank CSV response.
+def _parse(body: str, *, currency_code: str, on: date | None = None) -> Rate | None:
+    """The last quoted row in a Norges Bank CSV response on or before ``on``.
 
     The API answers in ascending date order and the request already bounds the
     end at the day we asked about, so the final row is the most recent rate on
@@ -103,17 +107,18 @@ def _parse(body: str, *, currency_code: str) -> Rate | None:
     response carries both a code and a label for every dimension, and counting
     columns is how a future added dimension turns into a silently wrong number.
     """
-    reader = csv.DictReader(io.StringIO(body), delimiter=";")
-    if body.strip() and (
+    cleaned_body = body.lstrip("\ufeff")
+    reader = csv.DictReader(io.StringIO(cleaned_body), delimiter=";")
+    if cleaned_body.strip() and (
         reader.fieldnames is None
         or _OBS_VALUE not in reader.fieldnames
         or _TIME_PERIOD not in reader.fieldnames
     ):
         logger.error("Norges Bank returned CSV missing required headers for %s", currency_code)
         return None
-    rows = list(reader)
+    best: Rate | None = None
     unparseable = 0
-    for row in reversed(rows):
+    for row in reader:
         raw_value = (row.get(_OBS_VALUE) or "").strip()
         raw_day = (row.get(_TIME_PERIOD) or "").strip()
         if not raw_value or not raw_day:
@@ -125,14 +130,20 @@ def _parse(body: str, *, currency_code: str) -> Rate | None:
         except (InvalidOperation, ValueError):
             unparseable += 1
             continue
+        if on is not None and quoted_on > on:
+            continue
         if not value.is_finite() or value <= 0 or not 0 <= multiplier <= 6:
             unparseable += 1
             continue
-        return Rate(
+        candidate = Rate(
             currency_code=currency_code,
             quoted_on=quoted_on,
             kroner_per_unit=value / (Decimal(10) ** multiplier),
         )
+        if best is None or candidate.quoted_on >= best.quoted_on:
+            best = candidate
+    if best is not None:
+        return best
     if unparseable > 0:
         logger.error(
             "Norges Bank returned %d unparseable exchange rate rows for %s",
@@ -160,9 +171,12 @@ async def rate_for(currency_code: str, *, on: date) -> Rate:
     if cached is not None:
         return cached
 
+    start_period = (
+        date.min if on.toordinal() <= LOOKBACK_DAYS else on - timedelta(days=LOOKBACK_DAYS)
+    )
     params = {
         "format": "csv",
-        "startPeriod": (on - timedelta(days=LOOKBACK_DAYS)).isoformat(),
+        "startPeriod": start_period.isoformat(),
         "endPeriod": on.isoformat(),
         "locale": "en",
     }
@@ -170,11 +184,26 @@ async def rate_for(currency_code: str, *, on: date) -> Rate:
         async with httpx.AsyncClient(
             timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False
         ) as client:
-            response = await client.get(f"{BASE_URL}/B.{code}.NOK.SP", params=params)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                f"{BASE_URL}/B.{code}.NOK.SP",
+                max_bytes=_MAX_RESPONSE_BYTES,
+                params=params,
+            )
             # 404 is Norges Bank's answer for a currency it does not quote, and
             # is no more of an error here than an empty window is.
-            response.raise_for_status()
+            if not (200 <= response.status_code < 300):
+                response.raise_for_status()
             body = response.text
+    except ResponseTooLargeError as error:
+        logger.error(
+            "Norges Bank response exceeded %d bytes for %s (HTTP %d)",
+            error.max_bytes,
+            code,
+            error.status_code,
+        )
+        raise RateUnavailableError(f"fikk ikke kurs for {code}") from error
     except httpx.HTTPError as error:
         if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 404:
             logger.warning("Norges Bank does not quote %s (HTTP 404)", code)
@@ -189,10 +218,15 @@ async def rate_for(currency_code: str, *, on: date) -> Rate:
             )
         raise RateUnavailableError(f"fikk ikke kurs for {code}") from error
 
-    rate = _parse(body, currency_code=code)
+    rate = _parse(body, currency_code=code, on=on)
     if rate is None:
         raise RateUnavailableError(f"Norges Bank kvoterer ingen kurs for {code} rundt {on}")
-    if len(_CACHE) >= _CACHE_LIMIT:
-        _CACHE.clear()
-    _CACHE[(code, on)] = rate
+    # Cache permanently only once the rate for ``on`` is final: past dates and
+    # same-day lookups where today's 16:00 Oslo publication has already landed.
+    # Avoid permanently pinning yesterday's rate for today before 16:00 or for
+    # future dates.
+    if on < oslo_today() or rate.quoted_on == on:
+        if len(_CACHE) >= _CACHE_LIMIT:
+            _CACHE.clear()
+        _CACHE[(code, on)] = rate
     return rate

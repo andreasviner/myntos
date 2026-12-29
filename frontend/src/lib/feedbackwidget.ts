@@ -18,7 +18,7 @@ import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
 import { setStatus, show } from './dom';
 import { currentFeedbackPage, feedbackPageWithContext, type FeedbackKind } from './feedback';
-import { mountFeedbackScreenshot } from './feedback_screenshot';
+import { FeedbackScreenshotError, mountFeedbackScreenshot } from './feedback_screenshot';
 import { t } from './i18n';
 import { safePortalLinkUrl } from './links';
 
@@ -88,7 +88,8 @@ export function openFeedbackDialog(options?: {
 
 export function initFeedbackWidget(): void {
   const dialog = findDialog();
-  if (dialog === null) return;
+  if (dialog === null || dialog.dataset.fbBound === '1') return;
+  dialog.dataset.fbBound = '1';
 
   const form = dialog.querySelector<HTMLFormElement>('[data-fb-form]');
   const statusEl = dialog.querySelector<HTMLParagraphElement>('[data-fb-status]');
@@ -177,6 +178,7 @@ export function initFeedbackWidget(): void {
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (sendBtn.disabled) return;
     const message = textArea.value.trim();
     if (message.length < 10) {
       setStatus(statusEl, 'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.');
@@ -231,12 +233,12 @@ export function initFeedbackWidget(): void {
         }
         copyBtn.focus();
       } catch (error: unknown) {
-        if (!(error instanceof ApiError)) {
+        if (!(error instanceof ApiError) && !(error instanceof FeedbackScreenshotError)) {
           reportUnexpectedError(error);
         }
         setStatus(
           statusEl,
-          error instanceof ApiError
+          error instanceof ApiError || error instanceof FeedbackScreenshotError
             ? error.message
             : t(
                 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',

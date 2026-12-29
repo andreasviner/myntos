@@ -24,6 +24,9 @@ from myntos.domain.webhooks.models import WebhookDelivery, WebhookEndpoint
 router = APIRouter(tags=["webhooks"])
 
 
+_MAX_PG_INT32 = 2_147_483_647
+
+
 def _default_transport() -> httpx.AsyncBaseTransport | None:
     return None
 
@@ -230,7 +233,9 @@ async def create_webhook(
     ``GET /api/v1/webhooks/events`` (``faktura.utstedt``, ``faktura.betalt``,
     ``faktura.kreditert``, ``faktura.sendt``, ``bilag.bokfort``,
     ``leverandorfaktura.bokfort``, ``leverandorfaktura.betalt``,
-    ``innkommende.mottatt``, and ``periodelas.endret``). Outbound payloads
+    ``innkommende.mottatt``, ``periodelas.endret``,
+    ``bank.transaksjoner_synkronisert``, ``bank.betaling_oppdatert``, and
+    ``bank.samtykke_utloper``). Outbound payloads
     contain only non-PII event metadata signed with
     ``X-Myntos-Signature: sha256=<HMAC-SHA256>`` over
     ``"{X-Myntos-Timestamp}.{body}"``.
@@ -374,7 +379,7 @@ async def list_webhook_deliveries(
     context: CurrentCompany,
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
     status_filter: Annotated[str | None, Query(alias="status", max_length=32)] = None,
     event_type: Annotated[str | None, Query(max_length=64)] = None,
 ) -> list[WebhookDeliveryResponse]:

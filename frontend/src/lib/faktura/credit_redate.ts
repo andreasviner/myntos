@@ -1,7 +1,6 @@
 /**
  * Full/partial credit note issuance and invoice redating with live legal preview.
  */
-import { normaliseAmount } from '../amount';
 import {
   ApiError,
   changeFakturaDate,
@@ -10,12 +9,15 @@ import {
   type Faktura,
   type LinePayload,
 } from '../api';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { el, setStatus, show } from '../dom';
-import { formatDecimalInput, formatPriceInput, isoDate, kroner, todayIso } from '../format';
+import { formatDecimalInput, formatPriceInput, isoDate, todayIso } from '../format';
 import { t } from '../i18n';
 import { parseInvoiceLines } from '../produkter';
+import { computeInvoiceTotalsExact } from './decimal_math';
 import { fillDefinitionList, focusLineField, value } from './dom';
-import { addIsoDays, diffIsoDays, formatMoney } from './labels';
+import { addIsoDays, decimalSign, diffIsoDays, formatMoney } from './labels';
+import { catalogueRatePercentString } from './lines';
 import type { FakturaContext } from './state';
 
 export function closeCredit(ctx: FakturaContext): void {
@@ -40,12 +42,16 @@ export function addCreditLineRow(ctx: FakturaContext, line: {
   unit_code: string;
   unit_price: string;
   tax_code: string;
+  tax_rate_percent?: string;
   discount_percent: string;
   income_account_number?: string;
 }): void {
   const tr = document.createElement('tr');
   tr.dataset.unitCode = line.unit_code;
   tr.dataset.taxCode = line.tax_code;
+  if (line.tax_rate_percent !== undefined && line.tax_rate_percent !== '') {
+    tr.dataset.taxRatePercent = line.tax_rate_percent;
+  }
   if (line.income_account_number) tr.dataset.incomeAccount = line.income_account_number;
 
   const descInput = document.createElement('input');
@@ -121,19 +127,28 @@ export function readCreditLines(ctx: FakturaContext) {
 
 export function updateCreditPartialPreview(ctx: FakturaContext): void {
   if (ctx.state.crediting === null) return;
-  let gross = 0;
-  for (const row of ctx.dom.creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')) {
-    const q = Number(normaliseAmount(value(row, 'quantity'), 6) ?? '0') || 0;
-    const p = Number(normaliseAmount(value(row, 'unit_price'), 4) ?? '0') || 0;
-    const d = Number(normaliseAmount(value(row, 'discount_percent'), 4) ?? '0') || 0;
-    const rate = ctx.state.crediting.reverse_charge ? 0 : ctx.actions.rateFor(row.dataset.taxCode ?? '');
-    const lineNet = q * p * (1 - d / 100);
-    gross += lineNet * (1 + rate);
-  }
-  const remaining = Number(ctx.state.crediting.remaining_creditable ?? ctx.state.crediting.gross_total);
+  const currency = ctx.state.crediting.currency_code;
+  const rows = [...ctx.dom.creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')];
+  const totals = computeInvoiceTotalsExact({
+    lines: rows.map((row) => ({
+      quantity: value(row, 'quantity'),
+      unitPrice: value(row, 'unit_price'),
+      discountPercent: value(row, 'discount_percent'),
+      ratePercent:
+        row.dataset.taxRatePercent !== undefined && row.dataset.taxRatePercent !== ''
+          ? row.dataset.taxRatePercent
+          : catalogueRatePercentString(ctx, row.dataset.taxCode ?? ''),
+    })),
+    discountMode: 'none',
+    discountValueRaw: '',
+    reverseCharge: ctx.state.crediting.reverse_charge,
+  });
+  const remainingRaw = ctx.state.crediting.remaining_creditable ?? ctx.state.crediting.gross_total;
+  const estStr = formatMoney(totals.gross, currency);
+  const remStr = formatMoney(remainingRaw, currency);
   ctx.dom.creditPartialPreview.textContent = t(
-    `Beregnet delkreditnota inkl. mva: ${kroner(gross.toFixed(2))} (gjenstående krediterbart: ${kroner(remaining.toFixed(2))}).`,
-    `Estimated partial credit note incl. VAT: ${kroner(gross.toFixed(2))} (remaining creditable: ${kroner(remaining.toFixed(2))}).`,
+    `Beregnet delkreditnota inkl. mva: ${estStr} (gjenstående krediterbart: ${remStr}).`,
+    `Estimated partial credit note incl. VAT: ${estStr} (remaining creditable: ${remStr}).`,
   );
 }
 
@@ -161,20 +176,20 @@ export function openCredit(ctx: FakturaContext, item: Faktura): void {
     `Credit note for invoice ${item.document_number ?? ''} to ${item.buyer_name}`,
   );
 
-  const alreadyCredited = Number(item.credited_amount ?? '0');
+  const hasAlreadyCredited = decimalSign(item.credited_amount) > 0;
   const remaining = item.remaining_creditable ?? item.gross_total;
   const rows: [string, string, 'grand' | 'warn' | null][] = [
-    [t('Opprinnelig fakturabeløp', 'Original invoice amount'), kroner(item.gross_total), null],
-    [t('Allerede kreditert', 'Already credited'), kroner(item.credited_amount ?? '0.00'), null],
-    [t('Gjenstående krediterbart', 'Remaining creditable'), kroner(remaining), 'grand'],
+    [t('Opprinnelig fakturabeløp', 'Original invoice amount'), formatMoney(item.gross_total, item.currency_code), null],
+    [t('Allerede kreditert', 'Already credited'), formatMoney(item.credited_amount ?? '0.00', item.currency_code), null],
+    [t('Gjenstående krediterbart', 'Remaining creditable'), formatMoney(remaining, item.currency_code), 'grand'],
   ];
   fillDefinitionList(el<HTMLDListElement>('#credit-summary'), rows);
 
   ctx.dom.creditLinesBody.replaceChildren();
   for (const line of item.lines) addCreditLineRow(ctx, line);
 
-  ctx.dom.creditModeFull.disabled = alreadyCredited > 0;
-  if (alreadyCredited > 0) {
+  ctx.dom.creditModeFull.disabled = hasAlreadyCredited;
+  if (hasAlreadyCredited) {
     ctx.dom.creditModePartial.checked = true;
   } else {
     ctx.dom.creditModeFull.checked = true;
@@ -403,6 +418,9 @@ export function openRedate(ctx: FakturaContext, item: Faktura): void {
   void refreshRedatePreview(ctx);
 }
 
+const creditInFlight = new WeakSet<FakturaContext>();
+const redateInFlight = new WeakSet<FakturaContext>();
+
 export function bindCreditRedateEvents(ctx: FakturaContext): void {
   ctx.dom.creditModeFull.addEventListener('change', () => syncCreditModeUI(ctx));
 
@@ -414,7 +432,7 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
 
   ctx.dom.creditForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (ctx.state.crediting === null) return;
+    if (ctx.state.crediting === null || ctx.dom.creditSubmit.disabled || creditInFlight.has(ctx)) return;
     const item = ctx.state.crediting;
     const isPartial = ctx.dom.creditModePartial.checked;
     const noteText = ctx.dom.creditNoteInput.value.trim() || null;
@@ -439,6 +457,7 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
       linesPayload = parsed.lines;
     }
 
+    creditInFlight.add(ctx);
     ctx.dom.creditSubmit.disabled = true;
     setStatus(ctx.dom.creditStatus, t('Utsteder kreditnota …', 'Issuing credit note …'), 'ok');
     void creditFaktura(ctx.state.company.id, item.id, {
@@ -446,26 +465,29 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
       lines: linesPayload,
     })
       .then(async (note) => {
-        closeCredit(ctx);
+        creditInFlight.delete(ctx);
+        if (ctx.state.crediting?.id === item.id) closeCredit(ctx);
         const issued = t(
-          `Kreditnota ${note.document_number} (${kroner(note.gross_total)}) er utstedt.`,
-          `Credit note ${note.document_number} (${kroner(note.gross_total)}) has been issued.`,
+          `Kreditnota ${note.document_number} (${formatMoney(note.gross_total, note.currency_code)}) er utstedt.`,
+          `Credit note ${note.document_number} (${formatMoney(note.gross_total, note.currency_code)}) has been issued.`,
         );
         if (willSendCreditEhf(ctx, item)) {
           await ctx.actions.transmit(note, ctx.dom.pageStatus, `${issued} `);
           return;
         }
-        setStatus(ctx.dom.pageStatus, issued, 'ok');
-        await ctx.actions.refresh();
+        await refreshAfterWrite(() => ctx.actions.refresh(), ctx.dom.pageStatus, issued);
       })
       .catch((error: unknown) => {
-        setStatus(
-          ctx.dom.creditStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Krediteringen feilet.', 'Crediting failed.'),
-        );
-        ctx.dom.creditSubmit.disabled = false;
+        creditInFlight.delete(ctx);
+        if (ctx.state.crediting?.id === item.id) {
+          setStatus(
+            ctx.dom.creditStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Krediteringen feilet.', 'Crediting failed.'),
+          );
+          ctx.dom.creditSubmit.disabled = false;
+        }
       });
   });
 
@@ -489,14 +511,14 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
 
   ctx.dom.redateForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (ctx.state.redating === null) return;
+    if (ctx.state.redating === null || ctx.dom.redateSubmit.disabled || redateInFlight.has(ctx)) return;
     const item = ctx.state.redating;
     const issueIso = ctx.dom.redateIssueDateInput.value.trim();
     if (issueIso === '') {
       setStatus(ctx.dom.redateStatus, t('Velg en ny fakturadato.', 'Select a new invoice date.'));
       return;
     }
-    if (ctx.state.redatePreviewData !== null && !ctx.state.redatePreviewData.can_proceed) {
+    if (ctx.state.redatePreviewData === null || !ctx.state.redatePreviewData.can_proceed) {
       setStatus(
         ctx.dom.redateStatus,
         t(
@@ -506,6 +528,7 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
       );
       return;
     }
+    redateInFlight.add(ctx);
     ctx.dom.redateSubmit.disabled = true;
     ctx.dom.redateSubmit.textContent = t('Endrer fakturadato …', 'Changing invoice date …');
     setStatus(
@@ -523,11 +546,13 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
       note: ctx.dom.redateNoteInput.value.trim() || null,
     })
       .then(async (res) => {
-        closeRedate(ctx);
-        await ctx.actions.refresh();
+        redateInFlight.delete(ctx);
+        const stillSameRedate = ctx.state.redating?.id === item.id;
+        if (stillSameRedate) closeRedate(ctx);
+        const refreshed = await refreshSafely(() => ctx.actions.refresh());
         const freshRepl =
           ctx.state.documents.find((doc) => doc.id === res.replacement.id) ?? res.replacement;
-        ctx.actions.openDetail(freshRepl);
+        if (stillSameRedate) ctx.actions.openDetail(freshRepl);
         const parts: string[] = [
           t(
             `Fakturadato endret til ${isoDate(res.replacement.issue_date ?? issueIso)}.`,
@@ -554,16 +579,22 @@ export function bindCreditRedateEvents(ctx: FakturaContext): void {
             ),
           );
         }
-        setStatus(ctx.dom.detailStatus, parts.join(' '), 'ok');
+        const msg = parts.join(' ');
+        if (stillSameRedate) {
+          setStatus(ctx.dom.detailStatus, refreshed ? msg : refreshFailedNotice(msg), 'ok');
+        }
       })
       .catch((error: unknown) => {
-        setStatus(
-          ctx.dom.redateStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Kunne ikke endre fakturadato.', 'Could not change the invoice date.'),
-        );
-        ctx.dom.redateSubmit.disabled = false;
+        redateInFlight.delete(ctx);
+        if (ctx.state.redating?.id === item.id) {
+          setStatus(
+            ctx.dom.redateStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Kunne ikke endre fakturadato.', 'Could not change the invoice date.'),
+          );
+          ctx.dom.redateSubmit.disabled = false;
+        }
       })
       .finally(() => {
         ctx.dom.redateSubmit.textContent = t('Endre fakturadato', 'Change invoice date');

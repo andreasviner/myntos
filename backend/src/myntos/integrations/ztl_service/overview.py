@@ -38,6 +38,7 @@ from ._common import (
     FINAL_PAYMENT_STATUSES,
     ExpiringConsentSummary,
     OpenBankingOverview,
+    _normalise_bban,
 )
 from ._common import (
     pkg_utc_now as utc_now,
@@ -122,11 +123,29 @@ async def get_open_banking_overview(
 
     active_accounts = [acct for acct in candidate_accounts if acct.consent_id in active_consent_ids]
 
+    # Deduplicate overlapping active consents covering the same physical bank account
+    # (e.g. during the 14-day utlop_snart early-renewal window) so NOK totals are never
+    # double-counted. Prefer ``aktiv`` over ``utlop_snart``, then newest connected row.
+    consent_status_by_id = {c.id: h.effective_status for c, h in evaluated_consents}
+    dedup_accounts: dict[tuple[str, int | str], tuple[tuple[int, int], BankConnectedAccount]] = {}
+    for acct in active_accounts:
+        acct_key: tuple[str, int | str]
+        if acct.company_bank_account_id is not None:
+            acct_key = ("ba", acct.company_bank_account_id)
+        else:
+            norm = _normalise_bban(acct.bban) or _normalise_bban(acct.iban)
+            acct_key = ("num", norm) if norm else ("id", acct.id)
+        eff_status = consent_status_by_id.get(acct.consent_id, "")
+        rank = (2 if eff_status == "aktiv" else 1, acct.id)
+        prev = dedup_accounts.get(acct_key)
+        if prev is None or rank > prev[0]:
+            dedup_accounts[acct_key] = (rank, acct)
+
     booked_sum = ZERO
     has_booked = False
     avail_sum = ZERO
     has_avail = False
-    for acct in active_accounts:
+    for _, acct in dedup_accounts.values():
         ccy = (acct.balance_currency or acct.currency or "NOK").strip().upper()
         if ccy != "NOK":
             continue

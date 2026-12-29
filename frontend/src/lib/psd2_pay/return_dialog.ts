@@ -10,6 +10,7 @@ import {
   listPsd2Payments,
   type Psd2PaymentInstruction,
 } from '../api_bank_payments';
+import { refreshFailedNotice, refreshSafely } from '../async_guards';
 import {
   isPsd2Approvable,
   psd2PaymentStatusBadge,
@@ -18,8 +19,10 @@ import {
 import { isoDate } from '../format';
 import { t } from '../i18n';
 import { isSafeExternalUrl } from '../meldinger';
+import { activeCompanyId } from '../tenant';
 import {
   createEl,
+  earliestCrossBorderQuoteExpiry,
   formatApiError,
   formatFxQuoteCountdown,
   formatMoneyWithCurrency,
@@ -38,6 +41,13 @@ import {
   savePsd2ReturnContext,
   stripPsd2CallbackParams,
 } from './return_state';
+
+let returnRunSeq = 0;
+
+function isCompanyStillActive(companyId: number): boolean {
+  const active = activeCompanyId();
+  return active === null || active === companyId;
+}
 
 function getOrCreateReturnDialog(): HTMLDialogElement {
   const existing = document.getElementById(RETURN_DIALOG_ID);
@@ -72,6 +82,10 @@ export async function handlePsd2PaymentReturn(
   const ret = parsePsd2PaymentReturnParams(window.location.search);
   if (ret === null) return false;
 
+  const myRunSeq = ++returnRunSeq;
+  const isCurrentRun = (): boolean =>
+    myRunSeq === returnRunSeq && isCompanyStillActive(companyId);
+
   const ctx = readPsd2ReturnContext(companyId, true);
   const targetIds =
     ret.instructionIds.length > 0 ? ret.instructionIds : (ctx?.instructionIds ?? []);
@@ -83,14 +97,22 @@ export async function handlePsd2PaymentReturn(
   const cleanUrl = stripPsd2CallbackParams(window.location.href, restoredHash);
   window.history.replaceState({}, '', cleanUrl);
 
-  const dialog = getOrCreateReturnDialog();
-  dialog.onclick = (event) => {
-    if (event.target === dialog) dialog.close();
-  };
-
   let loadedInstructions: Psd2PaymentInstruction[] = [];
   let loadedSiblings: Psd2PaymentInstruction[] = [];
   const bookedVoucherById = new Map<number, string>();
+  let actionInFlight = false;
+
+  const dialog = getOrCreateReturnDialog();
+  let closedByUser = false;
+  dialog.oncancel = (event) => {
+    if (actionInFlight) event.preventDefault();
+  };
+  dialog.onclose = () => {
+    closedByUser = true;
+  };
+  dialog.onclick = (event) => {
+    if (event.target === dialog && !actionInFlight) dialog.close();
+  };
 
   const renderLoading = () => {
     dialog.replaceChildren();
@@ -172,9 +194,16 @@ export async function handlePsd2PaymentReturn(
     }
   };
 
-  const renderResult = (errorMessage: string | null = null) => {
+  const renderResult = (errorMessage: string | null = null, infoMessage: string | null = null) => {
+    if (closedByUser || !isCurrentRun()) return;
     dialog.replaceChildren();
     const outcome = classifyPsd2ReturnOutcome(loadedInstructions, ret.callbackStatus);
+    const dialogActionButtons: HTMLButtonElement[] = [];
+    const setDialogActionsDisabled = (disabled: boolean) => {
+      for (const btn of dialogActionButtons) {
+        btn.disabled = disabled;
+      }
+    };
 
     const head = createEl('div', 'psd2-pay-head');
     const headText = createEl('div');
@@ -220,6 +249,10 @@ export async function handlePsd2PaymentReturn(
     );
     body.appendChild(notice);
 
+    if (infoMessage) {
+      body.appendChild(createEl('p', 'psd2-pay-notice psd2-pay-notice--info', infoMessage));
+    }
+
     if (loadedInstructions.length > 0) {
       const card = createEl('div', 'psd2-pay-summary');
       const list = createEl('ul', 'psd2-pay-summary-list');
@@ -261,7 +294,7 @@ export async function handlePsd2PaymentReturn(
             'psd2-return-pill psd2-return-pill--ok psd2-return-booked-link',
             t(`Bokført (${bookedNo})`, `Booked (${bookedNo})`),
           );
-          bookedLink.href = '/bilag/';
+          bookedLink.href = `/bilag/?q=${encodeURIComponent(bookedNo)}`;
           bookedRow.appendChild(bookedLink);
           main.appendChild(bookedRow);
         } else if (instr.settled_transaction_pk !== null && instr.settled_transaction_pk !== undefined) {
@@ -282,9 +315,12 @@ export async function handlePsd2PaymentReturn(
             t('Bokfør betaling', 'Book payment'),
           );
           bookBtn.type = 'button';
+          dialogActionButtons.push(bookBtn);
           bookBtn.addEventListener('click', () => {
+            if (!options.canWrite || actionInFlight || !isCurrentRun()) return;
+            actionInFlight = true;
             setInlineError(null);
-            bookBtn.disabled = true;
+            setDialogActionsDisabled(true);
             bookBtn.textContent = t('Bokfører …', 'Booking …');
             void bookPsd2PaymentInstruction(companyId, instr.id)
               .then(async (booked) => {
@@ -292,12 +328,25 @@ export async function handlePsd2PaymentReturn(
                 loadedInstructions = loadedInstructions.map((item) =>
                   item.id === instr.id ? booked.instruction : item,
                 );
-                await options.onBooked?.();
-                renderResult();
+                const refreshed = await refreshSafely(() => Promise.resolve(options.onBooked?.()));
+                actionInFlight = false;
+                renderResult(
+                  null,
+                  refreshed
+                    ? null
+                    : refreshFailedNotice(
+                        t(
+                          `Betalingen ble bokført som bilag ${booked.voucher_no}.`,
+                          `The payment was posted as voucher ${booked.voucher_no}.`,
+                        ),
+                      ),
+                );
               })
               .catch((err: unknown) => {
+                actionInFlight = false;
+                if (closedByUser || !isCurrentRun()) return;
                 setInlineError(formatApiError(err));
-                bookBtn.disabled = false;
+                setDialogActionsDisabled(false);
                 bookBtn.textContent = t('Bokfør betaling', 'Book payment');
               });
           });
@@ -320,9 +369,41 @@ export async function handlePsd2PaymentReturn(
       body.appendChild(card);
     }
 
-    const startBankIdForIds = (ids: number[], btn: HTMLButtonElement, fallbackLabel: string) => {
+    const startBankIdForIds = (
+      ids: number[],
+      btn: HTMLButtonElement,
+      fallbackLabel: string,
+      fxConsentInput: HTMLInputElement | null = null,
+    ) => {
+      if (!options.canManage || actionInFlight || !isCurrentRun()) return;
+      const allKnown = [...loadedInstructions, ...loadedSiblings];
+      const batchRows = allKnown.filter((i) => ids.includes(i.id));
+      const batchQuoteExpiry = earliestCrossBorderQuoteExpiry(batchRows);
+      if (batchQuoteExpiry && formatFxQuoteCountdown(batchQuoteExpiry).expired) {
+        setInlineError(
+          t(
+            'Valutakursen har utløpt. Oppdater kursen under Bankintegrasjon før du godkjenner.',
+            'The exchange rate quote has expired. Refresh the quote under Bank integration before approving.',
+          ),
+        );
+        return;
+      }
+      const needsFxConsent = batchRows.some(
+        (i) => i.kind === 'cross_border' && !i.fx_terms_accepted,
+      );
+      if (needsFxConsent && !fxConsentInput?.checked) {
+        setInlineError(
+          t(
+            'Bekreft den bindende valutakursavtalen før du godkjenner med BankID.',
+            'Confirm the binding exchange rate agreement before approving with BankID.',
+          ),
+        );
+        fxConsentInput?.focus();
+        return;
+      }
+      actionInFlight = true;
       setInlineError(null);
-      btn.disabled = true;
+      setDialogActionsDisabled(true);
       btn.textContent = t('Starter BankID…', 'Starting BankID…');
       const callbackUrl = buildPsd2WorkflowCallbackUrl(window.location.href, ids);
       const remainingSiblings = loadedSiblings
@@ -332,35 +413,60 @@ export async function handlePsd2PaymentReturn(
         instruction_ids: ids,
         callback_url: callbackUrl,
         preferred_sca_method: 'Redirect',
-        fx_terms_accepted: loadedInstructions.some(
-          (i) => ids.includes(i.id) && i.fx_terms_accepted,
-        ),
+        fx_terms_accepted:
+          Boolean(fxConsentInput?.checked) || batchRows.some((i) => i.fx_terms_accepted),
       })
         .then((approved) => {
-          const safeUrl =
-            approved.sca?.url && isSafeExternalUrl(approved.sca.url) ? approved.sca.url : null;
+          if (closedByUser || !isCurrentRun()) {
+            actionInFlight = false;
+            return;
+          }
+          const rawUrl = approved.sca?.url?.trim() || null;
+          const safeUrl = rawUrl && isSafeExternalUrl(rawUrl) ? rawUrl : null;
           if (safeUrl) {
             savePsd2ReturnContext(companyId, ids, remainingSiblings);
+            window.addEventListener(
+              'pageshow',
+              (ev) => {
+                if (ev.persisted) {
+                  actionInFlight = false;
+                  setDialogActionsDisabled(false);
+                  btn.textContent = fallbackLabel;
+                }
+              },
+              { once: true },
+            );
             window.location.assign(safeUrl);
             return;
           }
+          actionInFlight = false;
           setInlineError(
-            t(
-              'Banken returnerte ingen ny BankID-lenke. Fortsett under Bankintegrasjon.',
-              'The bank did not return a new BankID link. Continue under Bank integration.',
-            ),
+            rawUrl
+              ? t(
+                  'Banken returnerte en ugyldig BankID-lenke. Fortsett under Bankintegrasjon.',
+                  'The bank returned an invalid BankID link. Continue under Bank integration.',
+                )
+              : t(
+                  'Banken returnerte ingen ny BankID-lenke. Fortsett under Bankintegrasjon.',
+                  'The bank did not return a new BankID link. Continue under Bank integration.',
+                ),
           );
-          btn.disabled = false;
+          setDialogActionsDisabled(false);
           btn.textContent = fallbackLabel;
         })
         .catch((err: unknown) => {
+          actionInFlight = false;
+          if (closedByUser || !isCurrentRun()) return;
           setInlineError(formatApiError(err));
-          btn.disabled = false;
+          setDialogActionsDisabled(false);
           btn.textContent = fallbackLabel;
         });
     };
 
     // Remaining sibling instructions from a split SCA batch (e.g. forskuddstrekk after payroll).
+    const approvableSiblings = loadedSiblings.filter(
+      (i) => !(i.kind === 'cross_border' && formatFxQuoteCountdown(i.quote_expires_at).expired),
+    );
     if (loadedSiblings.length > 0) {
       const siblingBox = createEl('div', 'psd2-pay-sca-box');
       siblingBox.appendChild(
@@ -377,14 +483,38 @@ export async function handlePsd2PaymentReturn(
         .map((s) => `${s.creditor_name} (${formatMoneyWithCurrency(s.amount, s.currency)})`)
         .join(', ');
       siblingBox.appendChild(createEl('small', 'psd2-return-reason', sibSummary));
-      const sibGroups = groupApprovalBatches(loadedSiblings);
+      const sibGroups = groupApprovalBatches(approvableSiblings);
       const nextSibIds =
         sibGroups.payrollIds.length > 0 ? sibGroups.payrollIds : sibGroups.otherIds;
-      if (Boolean(options.canWrite) && nextSibIds.length > 0) {
+      if (Boolean(options.canManage) && nextSibIds.length > 0) {
+        const sibNeedsFxConsent = approvableSiblings.some(
+          (i) => nextSibIds.includes(i.id) && i.kind === 'cross_border' && !i.fx_terms_accepted,
+        );
+        let sibFxCheckbox: HTMLInputElement | null = null;
+        if (sibNeedsFxConsent) {
+          const fxLbl = createEl('label', 'psd2-pay-check');
+          sibFxCheckbox = createEl('input');
+          sibFxCheckbox.type = 'checkbox';
+          fxLbl.append(
+            sibFxCheckbox,
+            createEl(
+              'span',
+              undefined,
+              t(
+                'Jeg bekrefter at jeg inngår en bindende valutakursavtale med banken (kansellering kan medføre kursgebyr).',
+                'I confirm that I am entering a binding exchange rate agreement with the bank (cancellation may incur an FX fee).',
+              ),
+            ),
+          );
+          siblingBox.appendChild(fxLbl);
+        }
         const sibBtnLabel = t('Godkjenn gjenstående med BankID', 'Approve remaining with BankID');
         const sibBtn = createEl('button', 'btn btn-primary btn-small', sibBtnLabel);
         sibBtn.type = 'button';
-        sibBtn.addEventListener('click', () => startBankIdForIds(nextSibIds, sibBtn, sibBtnLabel));
+        dialogActionButtons.push(sibBtn);
+        sibBtn.addEventListener('click', () =>
+          startBankIdForIds(nextSibIds, sibBtn, sibBtnLabel, sibFxCheckbox),
+        );
         siblingBox.appendChild(sibBtn);
       }
       body.appendChild(siblingBox);
@@ -416,15 +546,20 @@ export async function handlePsd2PaymentReturn(
     if (Boolean(options.canWrite) && hasNonFinal) {
       const refreshBtn = createEl('button', 'btn btn-ghost', t('Oppdater status', 'Refresh status'));
       refreshBtn.type = 'button';
+      dialogActionButtons.push(refreshBtn);
       refreshBtn.addEventListener('click', () => {
+        if (actionInFlight || !isCurrentRun()) return;
+        actionInFlight = true;
         setInlineError(null);
-        refreshBtn.disabled = true;
+        setDialogActionsDisabled(true);
         refreshBtn.textContent = t('Oppdaterer …', 'Refreshing …');
         void loadLatest(true)
           .then(() => {
+            actionInFlight = false;
             renderResult();
           })
           .catch((err: unknown) => {
+            actionInFlight = false;
             renderResult(formatApiError(err));
           });
       });
@@ -434,13 +569,42 @@ export async function handlePsd2PaymentReturn(
     const retryGroups = groupApprovalBatches(retryable);
     const retryIds =
       retryGroups.payrollIds.length > 0 ? retryGroups.payrollIds : retryGroups.otherIds;
-    const showRetryPrimary = Boolean(options.canWrite) && retryIds.length > 0;
+    const showRetryPrimary = Boolean(options.canManage) && retryIds.length > 0;
+
+    let retryFxCheckbox: HTMLInputElement | null = null;
+    if (
+      showRetryPrimary &&
+      retryable.some(
+        (i) => retryIds.includes(i.id) && i.kind === 'cross_border' && !i.fx_terms_accepted,
+      )
+    ) {
+      const fxBox = createEl('div', 'psd2-pay-sca-box');
+      const fxLbl = createEl('label', 'psd2-pay-check');
+      retryFxCheckbox = createEl('input');
+      retryFxCheckbox.type = 'checkbox';
+      fxLbl.append(
+        retryFxCheckbox,
+        createEl(
+          'span',
+          undefined,
+          t(
+            'Jeg bekrefter at jeg inngår en bindende valutakursavtale med banken (kansellering kan medføre kursgebyr).',
+            'I confirm that I am entering a binding exchange rate agreement with the bank (cancellation may incur an FX fee).',
+          ),
+        ),
+      );
+      fxBox.appendChild(fxLbl);
+      body.appendChild(fxBox);
+    }
 
     if (showRetryPrimary) {
       const retryLabel = t('Prøv BankID på nytt', 'Try BankID again');
       const retryBtn = createEl('button', 'btn btn-primary', retryLabel);
       retryBtn.type = 'button';
-      retryBtn.addEventListener('click', () => startBankIdForIds(retryIds, retryBtn, retryLabel));
+      dialogActionButtons.push(retryBtn);
+      retryBtn.addEventListener('click', () =>
+        startBankIdForIds(retryIds, retryBtn, retryLabel, retryFxCheckbox),
+      );
       actions.appendChild(retryBtn);
     }
 

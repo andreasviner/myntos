@@ -21,15 +21,17 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aarsregnskap.models import AarsregnskapFiling
@@ -38,12 +40,32 @@ from myntos.aksjonaer import service as aksjonaer_service
 from myntos.aksjonaer.models import AksjonaerFiling
 from myntos.amelding import builder as amelding_builder
 from myntos.amelding.models import AmeldingSubmission
-from myntos.auth._approval_fingerprints_ops import compute_ops_snapshots
-from myntos.domain.faktura.models import InvoiceReminder, InvoiceStatus, SalesDocument
-from myntos.domain.faktura.portal_models import AutoPurringPlan
+from myntos.auth._approval_fingerprints_ops import (
+    SnapshotTargetMissingError as SnapshotTargetMissingError,
+)
+from myntos.auth._approval_fingerprints_ops import (
+    company_document_branding_snap,
+    compute_ops_snapshots,
+)
+from myntos.auth._approval_fingerprints_ops_payroll import opt_str as _str
+from myntos.auth._approval_fingerprints_ops_settlement import (
+    snap_fx_payment_validate,
+    snap_open_banking_consent_init,
+    snap_skattekort_fetch,
+)
+from myntos.domain.faktura import payments as faktura_payments
+from myntos.domain.faktura import reminders as reminder_service
+from myntos.domain.faktura.mass import auto_purring
+from myntos.domain.faktura.models import InvoiceStatus, SalesDocument
+from myntos.domain.faktura.portal_models import (
+    AutoPurringPlan,
+    DocumentEmailKind,
+    DocumentEmailLog,
+    DocumentEmailStatus,
+)
 from myntos.domain.identity.models import User
-from myntos.domain.ledger.models import Company
-from myntos.domain.lonn.models import PayrollRunLine
+from myntos.domain.ledger.models import Company, Party
+from myntos.domain.lonn.models import Employee, PayrollRunLine
 from myntos.domain.mva import naering as mva_naering
 from myntos.domain.mva import service as mva_service
 from myntos.skattemelding import service as skattemelding_service
@@ -57,14 +79,12 @@ SnapshotFn = Callable[[AsyncSession, Company, str, int], Awaitable[dict[str, Any
 _FINGERPRINT_USER = User(id=0, email="", full_name="Myntos")
 
 
-class SnapshotTargetMissingError(LookupError):
-    """Raised when a company-scoped target row does not exist during fingerprinting."""
-
-
-def _str(value: Any) -> str | None:
-    if value is None:
+def _pii_digest(value: str | None) -> str | None:
+    """Return a zero-PII SHA-256 digest of a sensitive identifier (e.g. fødselsnummer)."""
+    cleaned = (value or "").strip()
+    if not cleaned:
         return None
-    return str(value)
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
 
 
 _INT_ADAPTER: TypeAdapter[int] = TypeAdapter(int)
@@ -146,6 +166,7 @@ async def _snap_payslip_line(
         "gross_salary": _str(row.gross_salary),
         "forskuddstrekk": _str(row.forskuddstrekk),
         "net_pay": _str(row.net_pay),
+        "company_branding": company_document_branding_snap(company),
     }
 
 
@@ -245,6 +266,18 @@ async def _amelding_body_snapshot(
                 "error": type(exc).__name__,
             }
         ]
+    recipient_ids = sorted({r.employee_id for r in payload.inntektsmottakere})
+    fnr_hmacs: dict[str, str] = {}
+    if recipient_ids:
+        hmac_rows = (
+            await db.execute(
+                select(Employee.id, Employee.fnr_hmac).where(
+                    Employee.company_id == company.id,
+                    Employee.id.in_(recipient_ids),
+                )
+            )
+        ).all()
+        fnr_hmacs = {str(eid): str(hmac) for eid, hmac in hmac_rows}
     submissions = list(
         await db.scalars(
             select(AmeldingSubmission)
@@ -261,6 +294,8 @@ async def _amelding_body_snapshot(
             "kind": "amelding_month_payload",
             "year": year,
             "month": month,
+            "company_orgnr": company.orgnr,
+            "employee_fnr_hmacs": fnr_hmacs,
             "payload": _json_safe(payload),
             "submissions": [
                 {
@@ -547,6 +582,7 @@ async def _aksjonaer_body_snapshot(
                             "kind": sh.shareholder.kind,
                             "name": sh.shareholder.name,
                             "orgnr": sh.shareholder.orgnr,
+                            "national_id_sha256": _pii_digest(sh.shareholder.national_id),
                             "foreign_id": sh.shareholder.foreign_id,
                             "address": sh.shareholder.address,
                             "postal_code": sh.shareholder.postal_code,
@@ -571,6 +607,9 @@ async def _aksjonaer_body_snapshot(
                                     "withholding_tax_rate": se.line.withholding_tax_rate,
                                     "withholding_tax_country": se.line.withholding_tax_country,
                                     "counterparty_orgnr": se.line.counterparty_orgnr,
+                                    "counterparty_national_id_sha256": _pii_digest(
+                                        se.line.counterparty_national_id
+                                    ),
                                 }
                                 for se in sh.events
                             ],
@@ -587,13 +626,236 @@ async def _aksjonaer_body_snapshot(
     ]
 
 
+async def _resolve_auto_purring_recipient_emails(
+    db: AsyncSession, company_id: int, doc_ids: list[int]
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Return ``(resolved_recipient_email, party_email)`` maps for candidate auto-purring docs."""
+    ids = list(dict.fromkeys(doc_ids))
+    if not ids:
+        return {}, {}
+    email_rows = (
+        await db.execute(
+            select(DocumentEmailLog.document_ref_id, DocumentEmailLog.recipient_email)
+            .where(
+                DocumentEmailLog.company_id == company_id,
+                DocumentEmailLog.document_kind == DocumentEmailKind.FAKTURA,
+                DocumentEmailLog.document_ref_id.in_(ids),
+                DocumentEmailLog.status == DocumentEmailStatus.SENDT,
+            )
+            .order_by(DocumentEmailLog.sent_at.desc(), DocumentEmailLog.id.desc())
+        )
+    ).all()
+    resolved: dict[int, str] = {}
+    for doc_id, email in email_rows:
+        if doc_id not in resolved and email and email.strip():
+            resolved[int(doc_id)] = email.strip()
+
+    party_rows = (
+        await db.execute(
+            select(SalesDocument.id, Party.email)
+            .join(
+                Party,
+                (Party.id == SalesDocument.party_id) & (Party.company_id == company_id),
+            )
+            .where(SalesDocument.company_id == company_id, SalesDocument.id.in_(ids))
+        )
+    ).all()
+    party_emails: dict[int, str] = {}
+    for doc_id, party_email in party_rows:
+        cleaned = (party_email or "").strip()
+        if cleaned:
+            party_emails[int(doc_id)] = cleaned
+            if int(doc_id) not in resolved:
+                resolved[int(doc_id)] = cleaned
+    return resolved, party_emails
+
+
+def _reminder_history_snap(records: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": rec.reminder.id,
+            "kind": rec.reminder.kind.value,
+            "sequence_no": rec.reminder.sequence_no,
+            "sent_date": _str(rec.reminder.sent_date),
+            "new_due_date": _str(rec.reminder.new_due_date),
+            "voucher_reversed": bool(rec.voucher_reversed),
+        }
+        for rec in records
+    ]
+
+
+def _settlement_snap(settlement: Any) -> dict[str, Any] | None:
+    if settlement is None:
+        return None
+    return {
+        "paid": _str(settlement.paid),
+        "outstanding": _str(settlement.outstanding),
+        "state": settlement.state.value,
+    }
+
+
+async def _snap_auto_purring_run(
+    db: AsyncSession,
+    company: Company,
+    path: str,
+    parsed: dict[str, Any],
+    *,
+    snap_sales_document: SnapshotFn,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    plan = await db.scalar(select(AutoPurringPlan).where(AutoPurringPlan.company_id == company.id))
+    doc_ids = parsed.get("document_ids")
+    selected_ids: set[int] | None = None
+    target_docs: list[dict[str, Any]] = []
+    if isinstance(doc_ids, list) and doc_ids:
+        coerced_ids = [cid for r in doc_ids if (cid := coerce_body_positive_int(r)) is not None]
+        selected_ids = set(coerced_ids)
+        resolved_emails, party_emails = await _resolve_auto_purring_recipient_emails(
+            db, company.id, coerced_ids
+        )
+        loaded_docs = (
+            list(
+                await db.scalars(
+                    select(SalesDocument)
+                    .options(selectinload(SalesDocument.lines))
+                    .where(
+                        SalesDocument.company_id == company.id,
+                        SalesDocument.id.in_(coerced_ids),
+                    )
+                )
+            )
+            if coerced_ids
+            else []
+        )
+        settlement_map = (
+            await faktura_payments.settlements(db, company=company, documents=loaded_docs)
+            if loaded_docs
+            else {}
+        )
+        reminders_map = (
+            await reminder_service._load_reminders_batch(
+                db, company=company, document_pks=[d.id for d in loaded_docs]
+            )
+            if loaded_docs
+            else {}
+        )
+        for coerced_id in coerced_ids:
+            try:
+                doc_snap = await snap_sales_document(db, company, path, coerced_id)
+                doc_snap["party_email"] = party_emails.get(coerced_id)
+                doc_snap["resolved_recipient_email"] = resolved_emails.get(coerced_id)
+                doc_snap["settlement"] = _settlement_snap(settlement_map.get(coerced_id))
+                doc_snap["reminders"] = _reminder_history_snap(reminders_map.get(coerced_id, []))
+                target_docs.append(doc_snap)
+            except Exception as exc:
+                if not is_handled_error(exc):
+                    raise
+                target_docs.append({"document_id": coerced_id, "missing": True})
+    else:
+        issued_docs = list(
+            await db.scalars(
+                select(SalesDocument)
+                .options(selectinload(SalesDocument.lines))
+                .where(
+                    SalesDocument.company_id == company.id,
+                    SalesDocument.status == InvoiceStatus.UTSTEDT,
+                )
+                .order_by(SalesDocument.id)
+            )
+        )
+        all_ids = [d.id for d in issued_docs]
+        resolved_emails, party_emails = await _resolve_auto_purring_recipient_emails(
+            db, company.id, all_ids
+        )
+        settlement_map = (
+            await faktura_payments.settlements(db, company=company, documents=issued_docs)
+            if issued_docs
+            else {}
+        )
+        reminders_map = (
+            await reminder_service._load_reminders_batch(db, company=company, document_pks=all_ids)
+            if all_ids
+            else {}
+        )
+        target_docs = [
+            {
+                "id": d.id,
+                "document_number": d.document_number,
+                "due_date": _str(d.due_date),
+                "party_id": d.party_id,
+                "buyer_name": d.buyer_name,
+                "party_email": party_emails.get(d.id),
+                "resolved_recipient_email": resolved_emails.get(d.id),
+                "settlement": _settlement_snap(settlement_map.get(d.id)),
+                "reminders": _reminder_history_snap(reminders_map.get(d.id, [])),
+            }
+            for d in issued_docs
+        ]
+    preview_snap: dict[str, Any]
+    try:
+        preview = await auto_purring.preview_due_auto_purring(db, company=company)
+        preview_snap = {
+            "as_of_date": _str(preview.as_of_date),
+            "items": [
+                {
+                    "document_id": item.document_id,
+                    "document_number": item.document_number,
+                    "due_date": _str(item.due_date),
+                    "days_overdue": item.days_overdue,
+                    "recommended_kind": item.recommended_kind.value,
+                    "sequence_no": item.sequence_no,
+                    "new_due_date": _str(item.new_due_date),
+                    "principal_amount": _str(item.principal_amount),
+                    "fee_amount": _str(item.fee_amount),
+                    "interest_amount": _str(item.interest_amount),
+                    "total_amount": _str(item.total_amount),
+                    "allowed": bool(item.allowed),
+                    "blocking_reason": item.blocking_reason,
+                    "recipient_email": item.recipient_email,
+                }
+                for item in preview.items
+                if selected_ids is None or item.document_id in selected_ids
+            ],
+        }
+    except Exception as exc:
+        if not is_handled_error(exc):
+            raise
+        preview_snap = {"error": True}
+
+    return [
+        {
+            "kind": "auto_purring_run",
+            "as_of_date": preview_snap.get("as_of_date"),
+            "company_branding": company_document_branding_snap(company),
+            "plan": (
+                {
+                    "enabled": bool(plan.enabled),
+                    "reminder_days_after_due": plan.reminder_days_after_due,
+                    "purring_days_after_due": plan.purring_days_after_due,
+                    "inkassovarsel_days_after_due": plan.inkassovarsel_days_after_due,
+                    "include_default_interest": bool(plan.include_default_interest),
+                    "auto_email_via_eea": bool(plan.auto_email_via_eea),
+                }
+                if plan is not None
+                else None
+            ),
+            "documents": target_docs,
+            "preview": preview_snap,
+        }
+    ]
+
+
 async def compute_body_snapshots(
     db: AsyncSession,
     company: Company,
     path: str,
     body: bytes | None,
     *,
+    query: str | None = None,
+    form: str | None = None,
+    files: Sequence[Any] | None = None,
     snap_sales_document: SnapshotFn,
+    snap_supplier_invoice: SnapshotFn,
     snap_quote: SnapshotFn,
     snap_reminder: SnapshotFn,
     snap_bank_line: SnapshotFn,
@@ -611,9 +873,12 @@ async def compute_body_snapshots(
             raw_parsed: Any = json.loads(body)
         except (ValueError, UnicodeDecodeError, RecursionError):
             return []
-        if not isinstance(raw_parsed, dict):
+        if raw_parsed is None:
+            parsed = {}
+        elif not isinstance(raw_parsed, dict):
             return []
-        parsed = raw_parsed
+        else:
+            parsed = raw_parsed
 
     normalized = path.rstrip("/")
     ops = await compute_ops_snapshots(
@@ -621,17 +886,33 @@ async def compute_body_snapshots(
         company,
         normalized,
         parsed,
+        query=query,
+        form=form,
+        files=files,
+        snap_sales_document=snap_sales_document,
+        snap_supplier_invoice=snap_supplier_invoice,
         snap_bank_line=snap_bank_line,
         snap_timesheet_period=snap_timesheet_period,
         snap_voucher=snap_voucher,
         snap_incoming_mail=snap_incoming_mail,
         coerce_int=coerce_body_int,
         coerce_positive_int=coerce_body_positive_int,
+        coerce_bool=coerce_body_bool,
         json_safe=_json_safe,
         is_handled_error=is_handled_error,
     )
     if ops:
         return ops
+
+    if normalized.endswith("/utsendelse/purreplan/kjor"):
+        return await _snap_auto_purring_run(
+            db,
+            company,
+            path,
+            parsed,
+            snap_sales_document=snap_sales_document,
+            is_handled_error=is_handled_error,
+        )
 
     if not body:
         return []
@@ -677,89 +958,38 @@ async def compute_body_snapshots(
 
     if normalized.endswith(("/mva/termin/send", "/mva/termin/kontroll")):
         return await _mva_body_snapshot(db, company, parsed, is_handled_error=is_handled_error)
-
     if normalized.endswith("/amelding/send"):
         return await _amelding_body_snapshot(db, company, parsed, is_handled_error=is_handled_error)
-
     if normalized.endswith(("/aarsregnskap/send", "/aarsregnskap/klargjor")):
         return await _aarsregnskap_body_snapshot(
             db, company, parsed, is_handled_error=is_handled_error
         )
-
     if normalized.endswith("/skattemelding/kontroll"):
         return await _skattemelding_body_snapshot(
             db, company, parsed, is_handled_error=is_handled_error
         )
-
     if normalized.endswith("/aksjonaer/send"):
         return await _aksjonaer_body_snapshot(
             db, company, parsed, is_handled_error=is_handled_error
         )
-
-    if normalized.endswith("/utsendelse/purreplan/kjor"):
-        plan = await db.scalar(
-            select(AutoPurringPlan).where(AutoPurringPlan.company_id == company.id)
+    if normalized.endswith("/lonn/skattekort/hent"):
+        return await snap_skattekort_fetch(
+            db,
+            company,
+            parsed,
+            coerce_int=coerce_body_int,
+            coerce_positive_int=coerce_body_positive_int,
         )
-        doc_ids = parsed.get("document_ids")
-        target_docs: list[dict[str, Any]] = []
-        if isinstance(doc_ids, list) and doc_ids:
-            for raw_id in doc_ids:
-                coerced_id = coerce_body_positive_int(raw_id)
-                if coerced_id is not None:
-                    try:
-                        target_docs.append(await snap_sales_document(db, company, path, coerced_id))
-                    except Exception as exc:
-                        if not is_handled_error(exc):
-                            raise
-                        target_docs.append({"document_id": coerced_id, "missing": True})
-        else:
-            issued_docs = list(
-                await db.scalars(
-                    select(SalesDocument)
-                    .where(
-                        SalesDocument.company_id == company.id,
-                        SalesDocument.status == InvoiceStatus.UTSTEDT,
-                    )
-                    .order_by(SalesDocument.id)
-                )
-            )
-            reminder_rows = (
-                await db.execute(
-                    select(InvoiceReminder.sales_document_id, func.count(InvoiceReminder.id))
-                    .where(InvoiceReminder.company_id == company.id)
-                    .group_by(InvoiceReminder.sales_document_id)
-                )
-            ).all()
-            reminder_counts: dict[int, int] = {
-                int(doc_id): int(cnt) for doc_id, cnt in reminder_rows
-            }
-            target_docs = [
-                {
-                    "id": d.id,
-                    "document_number": d.document_number,
-                    "due_date": _str(d.due_date),
-                    "buyer_name": d.buyer_name,
-                    "reminder_count": int(reminder_counts.get(d.id, 0)),
-                }
-                for d in issued_docs
-            ]
-        return [
-            {
-                "kind": "auto_purring_run",
-                "plan": (
-                    {
-                        "enabled": bool(plan.enabled),
-                        "reminder_days_after_due": plan.reminder_days_after_due,
-                        "purring_days_after_due": plan.purring_days_after_due,
-                        "inkassovarsel_days_after_due": plan.inkassovarsel_days_after_due,
-                        "include_default_interest": bool(plan.include_default_interest),
-                        "auto_email_via_eea": bool(plan.auto_email_via_eea),
-                    }
-                    if plan is not None
-                    else None
-                ),
-                "documents": target_docs,
-            }
-        ]
-
+    if normalized.endswith("/bankkobling/valuta/valider"):
+        return await snap_fx_payment_validate(
+            db, company, parsed, coerce_positive_int=coerce_body_positive_int
+        )
+    if normalized.endswith("/bankkobling/samtykke"):
+        return await snap_open_banking_consent_init(
+            db,
+            company,
+            parsed,
+            coerce_int=coerce_body_int,
+            coerce_positive_int=coerce_body_positive_int,
+        )
     return []

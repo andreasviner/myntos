@@ -159,4 +159,34 @@ describe('buildCashFlowBookingContext', () => {
       description: { proposed: 'Drivstoff og bilvask', chosen: 'Diesel varebil Bergen' },
     });
   });
+
+  it('compares Norwegian-formatted amounts via exact BigInt øre without false overrides', () => {
+    const suggestion = baseSuggestion({ gross_amount: '12500.00' });
+    const result = buildCashFlowBookingContext({
+      internalNote: '',
+      userPromptText: '',
+      lastSuggestion: suggestion,
+      answers: [],
+      asked: [],
+      skipped: new Set(),
+      touched: new Set(),
+      byAnswer: new Set(),
+      bypassedMissingBilag: false,
+      directionConfirmed: false,
+      finalValues: {
+        direction: 'ut',
+        type_code: 'bilkostnad',
+        tax_code: '0',
+        account_number: '7000',
+        gross_amount: '12.500,00 kr',
+        occurred_on: '2026-03-10',
+        description: 'Drivstoff og bilvask',
+        party_id: 42,
+        vat_amount: null,
+        is_composite: false,
+      },
+    });
+    expect(result?.ki_overrides).toEqual({});
+    expect(result?.was_manually_edited).toBe(false);
+  });
 });

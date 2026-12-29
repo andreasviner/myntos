@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.passkey_models import CompanySecurityPolicy, PasskeyCredential
@@ -15,8 +16,10 @@ from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.errors import TwoFactorRequiredError
 from myntos.domain.identity.models import (
     CompanyMembership,
+    IdentityProvider,
     OrganizationRole,
     User,
+    UserIdentity,
     UserSession,
     UserTotp,
 )
@@ -94,19 +97,30 @@ async def upsert_company_security_policy(
     row = await get_company_security_policy(db, company=company)
     now = utc_now()
     if row is None:
-        row = CompanySecurityPolicy(
+        candidate = CompanySecurityPolicy(
             company_id=company.id,
             require_2fa_all=require_2fa_all,
             require_2fa_accountants=require_2fa_accountants,
             updated_by_user_id=updated_by_user_id,
             updated_at=now,
         )
-        db.add(row)
-    else:
-        row.require_2fa_all = require_2fa_all
-        row.require_2fa_accountants = require_2fa_accountants
-        row.updated_by_user_id = updated_by_user_id
-        row.updated_at = now
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+            return candidate
+        except IntegrityError:
+            row = await db.scalar(
+                select(CompanySecurityPolicy)
+                .where(CompanySecurityPolicy.company_id == company.id)
+                .execution_options(populate_existing=True)
+            )
+            if row is None:
+                raise
+    row.require_2fa_all = require_2fa_all
+    row.require_2fa_accountants = require_2fa_accountants
+    row.updated_by_user_id = updated_by_user_id
+    row.updated_at = now
     await db.flush()
     return row
 
@@ -236,6 +250,18 @@ async def summarize_company_2fa_compliance(
             )
         ).all()
     )
+    bankid_users = set(
+        (
+            await db.scalars(
+                select(UserIdentity.user_id)
+                .where(
+                    UserIdentity.user_id.in_(user_ids),
+                    UserIdentity.provider == IdentityProvider.BANKID,
+                )
+                .distinct()
+            )
+        ).all()
+    )
 
     required_count = 0
     compliant_required = 0
@@ -245,9 +271,7 @@ async def summarize_company_2fa_compliance(
             continue
         required_count += 1
         has_factor = (
-            m.user_id in totp_users
-            or m.user_id in passkey_users
-            or await identity_service.is_bankid_account(db, m.user_id)
+            m.user_id in totp_users or m.user_id in passkey_users or m.user_id in bankid_users
         )
         if has_factor:
             compliant_required += 1

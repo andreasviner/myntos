@@ -36,20 +36,27 @@ export interface VerdipapirContext {
 }
 
 export function createInitialFlags(
-  getCompany: () => Company,
+  getCompany: () => Company | undefined,
 ): Pick<VerdipapirContext, 'mayWrite' | 'mayManageOrg'> {
   return {
-    mayWrite: () => canInCompany(getCompany(), 'ledger:write'),
-    mayManageOrg: () => canInCompany(getCompany(), 'organization:manage'),
+    mayWrite: () => {
+      const c = getCompany();
+      return c !== undefined && canInCompany(c, 'ledger:write');
+    },
+    mayManageOrg: () => {
+      const c = getCompany();
+      return c !== undefined && canInCompany(c, 'organization:manage');
+    },
   };
 }
 
-export function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.textContent = text;
-  if (className !== undefined) td.className = className;
-  return td;
+/** Mark an element containing untrusted user/company/security names so runtime i18n leaves it verbatim. */
+export function markNoTranslate<T extends HTMLElement>(node: T): T {
+  node.setAttribute('data-no-translate', '');
+  return node;
 }
+
+export { tableCell as cell } from '../dom';
 
 export function decimalInput(value: string): string {
   return formatDecimalInput(value);
@@ -119,6 +126,7 @@ export function populatePaymentAccountSelect(
       const option = document.createElement('option');
       option.value = acc.ledger_account_number;
       option.textContent = brokerSelectLabel(acc);
+      markNoTranslate(option);
       nodes.push(option);
     }
   }

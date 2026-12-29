@@ -23,14 +23,14 @@ and MVA-spesifikasjon). Nothing on the page changes the books.
 
 ## Before they start
 
-Anyone with access to the company can see and download reports, whatever their
-role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can see and download reports.
 
 ## Steps
 
 1. On the overview (`https://myntos.no/`), press «Regnskapet år for år» at the
-   top right, beside «Registrer inntekt» and «Registrer betaling». It is also
-   linked in the note at the bottom of the overview. The page is
+   top right, beside «Registrer inntekt» and «Registrer utgift», or open «Mer»
+   in the top menu → «Regnskapet år for år». The page is
    `https://myntos.no/regnskap/`.
 2. The first tab, «Resultat og balanse», opens by default in «År for år» mode.
    Each year is a column, newest first, showing «avsluttet», «ikke avsluttet»,

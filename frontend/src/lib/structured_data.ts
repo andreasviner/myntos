@@ -15,6 +15,8 @@
  * GitHub repository and review/directory profiles as an independent product.
  */
 
+import { safeExternalHttpsUrl, safeJsonForScript } from './links';
+
 export const APP_NAME = 'Myntos';
 
 /**
@@ -154,16 +156,17 @@ export function buildBaseStructuredData({
 }: BaseStructuredDataOptions): Record<string, unknown> {
   // Verified Myntos-only profiles that anchor the software entity in search
   // engines without conflating sister products or separate websites.
+  const safeTrustpilotUrl = safeExternalHttpsUrl(trustpilotUrl);
   const softwareSameAs = [
     GITHUB_REPO_URL,
     LINKEDIN_URL,
     SAASHUB_URL,
-    ...(trustpilotUrl ? [trustpilotUrl] : []),
+    ...(safeTrustpilotUrl ? [safeTrustpilotUrl] : []),
   ];
   const organizationSameAs = [
     BRREG_ENTITY_URL,
     LINKEDIN_URL,
-    ...(trustpilotUrl ? [trustpilotUrl] : []),
+    ...(safeTrustpilotUrl ? [safeTrustpilotUrl] : []),
   ];
 
   // Only emit the broad product keyword string on the primary home/overview
@@ -298,4 +301,13 @@ export function buildBaseStructuredData({
       ...schema,
     ],
   };
+}
+
+/**
+ * Serialize a schema.org JSON-LD graph safely for inline `<script type="application/ld+json">`
+ * embedding, escaping `<`, `>`, `&`, `\u2028`, and `\u2029` so no embedded string
+ * can ever break out of the script element.
+ */
+export function serializeStructuredData(data: Record<string, unknown>): string {
+  return safeJsonForScript(data);
 }

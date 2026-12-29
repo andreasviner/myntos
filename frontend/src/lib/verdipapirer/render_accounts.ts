@@ -9,14 +9,16 @@ import {
   postAccountTransfer,
   type BankAccountKind,
 } from '../api';
+import { refreshAfterWrite } from '../async_guards';
 import { BANK_ACCOUNT_KIND_SHORT } from '../bank_account_kinds';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
-import { oreToDecimalString, parseDecimalToOre } from '../verdipapirer';
+import { oreToDecimalString, parseApiDecimalToOre, parseDecimalToOre } from '../verdipapirer';
 import {
   cell,
   glAccountHref,
+  markNoTranslate,
   populatePaymentAccountSelect,
   verdVoucherHref,
   type VerdipapirContext,
@@ -107,11 +109,13 @@ export function renderAccountsSection(ctx: VerdipapirContext): void {
       const labelTd = document.createElement('td');
       const strong = document.createElement('strong');
       strong.textContent = acc.label;
+      markNoTranslate(strong);
       labelTd.append(strong);
       if (acc.account) {
         const sub = document.createElement('div');
         sub.className = 'muted small-sub';
         sub.textContent = acc.account;
+        markNoTranslate(sub);
         labelTd.append(sub);
       }
 
@@ -191,7 +195,7 @@ export function renderAccountsSection(ctx: VerdipapirContext): void {
       }
 
       const routeText = `${item.from_account} → ${item.to_account}`;
-      const feeOre = parseDecimalToOre(item.fee_amount) ?? 0n;
+      const feeOre = parseApiDecimalToOre(item.fee_amount) ?? 0n;
       const amountText =
         feeOre > 0n
           ? `${kroner(item.amount)} (+ ${kroner(item.fee_amount)})`
@@ -208,11 +212,13 @@ export function renderAccountsSection(ctx: VerdipapirContext): void {
         actionTd.append(revBtn);
       }
 
+      const descTd = cell(item.description);
+      markNoTranslate(descTd);
       tr.append(
         cell(isoDate(item.occurred_on)),
         voucherTd,
         cell(routeText),
-        cell(item.description),
+        descTd,
         cell(amountText, 'num'),
         actionTd,
       );
@@ -284,6 +290,9 @@ export function bindAccountsForms(ctx: VerdipapirContext): void {
 
   trForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!ctx.mayWrite()) return;
+    const submitBtn = el<HTMLButtonElement>('#tr-submit');
+    if (submitBtn.disabled) return;
     setStatus(trStatus, '');
     const fromAccount = el<HTMLSelectElement>('#tr-from').value;
     const toAccount = el<HTMLSelectElement>('#tr-to').value;
@@ -310,7 +319,6 @@ export function bindAccountsForms(ctx: VerdipapirContext): void {
       return;
     }
 
-    const submitBtn = el<HTMLButtonElement>('#tr-submit');
     submitBtn.disabled = true;
     void postAccountTransfer(ctx.company.id, {
       occurred_on: occurredOn,
@@ -325,15 +333,14 @@ export function bindAccountsForms(ctx: VerdipapirContext): void {
         el<HTMLInputElement>('#tr-fee').value = '0,00';
         el<HTMLInputElement>('#tr-desc').value = '';
         updateTransferPreview();
-        setStatus(
+        await refreshAfterWrite(
+          () => ctx.refresh(),
           trStatus,
           t(
             `Overføringen er bokført som bilag ${posted.voucher_no}.`,
             `Transfer posted as voucher ${posted.voucher_no}.`,
           ),
-          'ok',
         );
-        await ctx.refresh();
       })
       .catch((error: unknown) => {
         setStatus(
@@ -353,6 +360,9 @@ export function bindAccountsForms(ctx: VerdipapirContext): void {
   const brokerStatus = el<HTMLParagraphElement>('#add-broker-status');
   brokerForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!ctx.mayManageOrg()) return;
+    const saveBtn = el<HTMLButtonElement>('#brk-submit');
+    if (saveBtn.disabled) return;
     setStatus(brokerStatus, '');
     const kind = el<HTMLSelectElement>('#brk-kind').value as BankAccountKind;
     const label = el<HTMLInputElement>('#brk-label').value.trim();
@@ -377,7 +387,6 @@ export function bindAccountsForms(ctx: VerdipapirContext): void {
       return;
     }
 
-    const saveBtn = el<HTMLButtonElement>('#brk-submit');
     saveBtn.disabled = true;
     void addBankAccount(ctx.company.id, {
       account: accountRef,
@@ -391,15 +400,14 @@ export function bindAccountsForms(ctx: VerdipapirContext): void {
         el<HTMLSelectElement>('#brk-currency').value = 'NOK';
         const added = updatedCompany.bank_accounts[updatedCompany.bank_accounts.length - 1];
         const gl = added?.ledger_account_number ?? '1960';
-        setStatus(
+        await refreshAfterWrite(
+          () => ctx.refresh(false),
           brokerStatus,
           t(
             `Kontoen «${label}» er opprettet med regnskapskonto ${gl}.`,
             `Account "${label}" created with ledger account ${gl}.`,
           ),
-          'ok',
         );
-        await ctx.refresh(false);
       })
       .catch((error: unknown) => {
         setStatus(

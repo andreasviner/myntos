@@ -1,0 +1,597 @@
+/*
+ * Shared styles for:
+ * 1. Multi-level AI switcher `<select>` & compaction error inside `.ki-ctx-warn`
+ * 2. Conversation compaction hairline divider (`<details class="chat-compaction-divider">`)
+ * 3. Two-stage safe Batch Invoice Issue & Send modal (`dialog.batch-issue-dialog`)
+ *
+ * Uses only Myntos CSS custom properties from BaseLayout.astro so light and
+ * dark themes stay synchronized.
+ */
+
+/* --- 1. Multi-level switcher & compaction error in `.ki-ctx-warn` --------- */
+
+.ki-ctx-warn__btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ki-ctx-warn__select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+/* Specific enough to override BaseLayout's `select` & `:root[data-theme='dark'] select`. */
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: auto;
+  max-width: 100%;
+  min-height: 2rem;
+  padding: 0.28rem 1.85rem 0.28rem 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--gold-line);
+  background: var(--surface);
+  color: var(--fg-strong);
+  font: inherit;
+  font-size: 0.79rem;
+  font-weight: 620;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__select-wrap select.ki-ctx-warn__select {
+  border-color: var(--danger-line);
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ki-ctx-warn__select-chev {
+  position: absolute;
+  right: 0.55rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+
+.ki-ctx-warn__error {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+/* Demote inner saved invoice primary CTA while batch `Utsted og send alle (N)` is shown (Unslop #26). */
+.compact-batch[data-has-batch-primary='true']
+  .compact-batch__panel
+  .compact-card
+  .compact-card__footer-right
+  .btn-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.compact-batch[data-has-batch-primary='true']
+  .compact-batch__panel
+  .compact-card
+  .compact-card__footer-right
+  .btn-primary:hover:not(:disabled) {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+/* --- 2. Conversation compaction divider ----------------------------------- */
+
+.chat-compaction-divider {
+  width: 100%;
+  margin: 0.35rem 0;
+}
+
+.chat-compaction-divider__summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 560;
+  line-height: 1.35;
+  user-select: none;
+}
+
+.chat-compaction-divider__summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-compaction-divider__summary::before,
+.chat-compaction-divider__summary::after {
+  content: '';
+  flex: 1 1 2rem;
+  height: 1px;
+  background: var(--border);
+}
+
+.chat-compaction-divider__label {
+  text-align: center;
+}
+
+.chat-compaction-divider__summary:hover {
+  color: var(--fg-strong);
+}
+
+.chat-compaction-divider__summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-small);
+}
+
+.chat-compaction-divider__chev {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.chat-compaction-divider[open] .chat-compaction-divider__chev {
+  transform: rotate(180deg);
+}
+
+.chat-compaction-divider__body {
+  margin-top: 0.55rem;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.52;
+}
+
+.chat-compaction-divider__body > :first-child {
+  margin-top: 0;
+}
+
+.chat-compaction-divider__body > :last-child {
+  margin-bottom: 0;
+}
+
+/* --- 3. Two-Stage Safe Batch Invoice Issue & Send Dialog ------------------ */
+
+dialog.batch-issue-dialog {
+  width: min(40rem, calc(100vw - 1.5rem));
+  max-width: 100%;
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-lifted);
+  overflow: hidden;
+}
+
+dialog.batch-issue-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.batch-issue-dialog::backdrop {
+  background: rgb(6 19 16 / 52%);
+  backdrop-filter: blur(3px);
+}
+
+.batch-issue-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.95rem 1.2rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.batch-issue-dialog__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.06rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--fg-strong);
+}
+
+.batch-issue-dialog__close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.batch-issue-dialog__close:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+
+.batch-issue-dialog__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.batch-issue-dialog__stage,
+.batch-issue-content,
+.batch-issue-receipt {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.batch-issue-dialog__body {
+  padding: 1rem 1.2rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 0.88rem;
+}
+
+.batch-issue-loading,
+.batch-issue-progress {
+  padding: 1.5rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.batch-issue-loading__skeleton {
+  height: 5.5rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.batch-issue-loading__text,
+.batch-issue-progress__text {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.batch-issue-list,
+.batch-issue-receipt__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.batch-issue-item,
+.batch-issue-receipt__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.78rem 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.batch-issue-receipt__row {
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.batch-issue-item:first-child,
+.batch-issue-receipt__row:first-child {
+  border-top: 0;
+}
+
+.batch-issue-item[data-ready='false'] {
+  background: var(--surface-2);
+}
+
+.batch-issue-item__check-wrap {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 0.1rem;
+  cursor: pointer;
+}
+
+.batch-issue-item__check,
+.batch-issue-safety__check {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.batch-issue-item__check:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.batch-issue-item__info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.batch-issue-item__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.batch-issue-item__buyer {
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.batch-issue-item__amount {
+  flex: 0 0 auto;
+  font-family: var(--font-numeric);
+  font-size: 0.9rem;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.batch-issue-item__meta {
+  font-size: 0.79rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-issue-item__delivery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.65rem;
+  margin-top: 0.08rem;
+}
+
+.batch-issue-item__delivery {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.batch-issue-item__delivery[data-kind='ehf'] {
+  color: var(--accent);
+}
+
+.batch-issue-item__delivery[data-kind='blocked'] {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+.batch-issue-item__link {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.batch-issue-item__link:hover {
+  text-decoration: underline;
+}
+
+.batch-issue-item__reason {
+  margin: 0.15rem 0 0;
+  font-size: 0.79rem;
+  color: var(--gold-ink);
+  line-height: 1.4;
+}
+
+.batch-issue-summary {
+  padding: 0.65rem 0.88rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  font-family: var(--font-numeric);
+  font-size: 0.86rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+}
+
+.batch-issue-legal {
+  margin: 0;
+  padding: 0.7rem 0.88rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.83rem;
+  line-height: 1.48;
+}
+
+.batch-issue-safety {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.72rem 0.88rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.batch-issue-safety:hover {
+  background: var(--surface-2);
+}
+
+.batch-issue-safety__check {
+  margin-top: 0.14rem;
+  flex: 0 0 auto;
+}
+
+.batch-issue-safety__text {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  line-height: 1.42;
+}
+
+.batch-issue-receipt__lead {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--fg-strong);
+  line-height: 1.45;
+}
+
+.batch-issue-receipt__status {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 560;
+  color: var(--muted);
+}
+
+.batch-issue-receipt__status[data-tone='ok'] {
+  color: var(--accent);
+}
+
+.batch-issue-receipt__status[data-tone='warn'] {
+  color: var(--gold-ink);
+}
+
+.batch-issue-receipt__status[data-tone='error'] {
+  color: var(--danger);
+}
+
+.batch-issue-receipt__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  margin-top: 0.12rem;
+}
+
+.batch-issue-dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.75rem;
+  padding: 0.9rem 1.2rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.batch-issue-receipt .batch-issue-dialog__footer {
+  justify-content: flex-end;
+}
+
+.batch-issue-dialog__foot-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+@media (max-width: 42rem) {
+  dialog.batch-issue-dialog {
+    width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+
+  .batch-issue-dialog__head,
+  .batch-issue-dialog__body,
+  .batch-issue-dialog__footer {
+    padding-inline: 0.95rem;
+  }
+
+  .batch-issue-dialog__footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .batch-issue-dialog__foot-right {
+    margin-left: 0;
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .batch-issue-dialog__footer .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (pointer: coarse), (max-width: 48rem) {
+  .ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select,
+  .batch-issue-dialog__footer .btn {
+    min-height: 2.75rem;
+  }
+
+  .batch-issue-dialog__close {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .batch-issue-item__check-wrap {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    margin: -0.35rem 0 -0.35rem -0.45rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-compaction-divider__chev {
+    transition: none;
+  }
+}

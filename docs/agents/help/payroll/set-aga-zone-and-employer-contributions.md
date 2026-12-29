@@ -18,7 +18,7 @@ Norwegian employers pay **arbeidsgiveravgift (AGA)** based on the municipality z
 
 ## Before they start
 
-- They need the role «Administrator» or «Eier» (or «Medlem» with payroll access) to save «Lønnsinnstillinger».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» (`ledger:write`) to save «Lønnsinnstillinger».
 - Check the company's registered municipality in Enhetsregisteret; zone rules follow the municipality where the enterprise (virksomhet) operates.
 
 ## Steps

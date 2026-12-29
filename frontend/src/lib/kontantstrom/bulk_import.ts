@@ -7,7 +7,8 @@ import {
   previewCashFlowImportRows,
   type CashFlowImportResponse,
 } from '../api';
-import { el, setStatus, show } from '../dom';
+import { refreshFailedNotice } from '../async_guards';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
 import { fileSize } from '../format';
 import { currentLanguage, t } from '../i18n';
 import { canInCompany } from '../session';
@@ -244,13 +245,12 @@ export function createBulkImport(ctx: KontantstromContext): BulkImportController
         rows: selected.map((draft) => draftToRowInput(ctx.catalogue, draft)),
       });
       applyBulkResult(res);
-      setStatus(
-        dom.bulkStatus,
+      const bookedMsg =
         res.error_count > 0
           ? `Bokførte ${res.booked_count} ${res.booked_count === 1 ? 'betaling' : 'betalinger'} i registeret (${res.error_count} rader ble hoppet over pga. feil).`
-          : `Bokførte ${res.booked_count} ${res.booked_count === 1 ? 'betaling' : 'betalinger'} i registeret.`,
-        res.booked_count > 0 ? 'ok' : 'error',
-      );
+          : `Bokførte ${res.booked_count} ${res.booked_count === 1 ? 'betaling' : 'betalinger'} i registeret.`;
+      const bookedTone = res.booked_count > 0 ? 'ok' : 'error';
+      setStatus(dom.bulkStatus, bookedMsg, bookedTone);
       if (res.booked_count > 0) {
         const createdAnyParty = res.rows.some((r) => r.party_action === 'created');
         const reloads: Promise<unknown>[] = [ctx.actions.refresh()];
@@ -262,7 +262,10 @@ export function createBulkImport(ctx: KontantstromContext): BulkImportController
             }),
           );
         }
-        await Promise.allSettled(reloads);
+        const settled = await Promise.allSettled(reloads);
+        if (settled[0]?.status === 'rejected') {
+          setStatus(dom.bulkStatus, refreshFailedNotice(bookedMsg), bookedTone);
+        }
       }
     } catch (error: unknown) {
       setStatus(
@@ -278,7 +281,7 @@ export function createBulkImport(ctx: KontantstromContext): BulkImportController
   }
 
   dom.bulkSelectAll.addEventListener('change', () => {
-    if (!isBulkPreviewMode(state)) return;
+    if (state.busy || !isBulkPreviewMode(state)) return;
     const checked = dom.bulkSelectAll.checked;
     for (const draft of state.drafts) {
       draft.included = checked;
@@ -300,16 +303,19 @@ export function createBulkImport(ctx: KontantstromContext): BulkImportController
   });
 
   dom.bulkCancelBtn.addEventListener('click', () => {
+    if (state.busy) return;
     resetBulkState();
     setBulkPanelOpen(false);
   });
 
   dom.bulkPickOtherBtn.addEventListener('click', () => {
+    if (state.busy) return;
     dom.bulkFileInput.value = '';
     dom.bulkFileInput.click();
   });
 
   dom.bulkAgainBtn.addEventListener('click', () => {
+    if (state.busy) return;
     resetBulkState();
     dom.bulkFileInput.click();
   });
@@ -325,15 +331,11 @@ export function createBulkImport(ctx: KontantstromContext): BulkImportController
     try {
       const lang = currentLanguage();
       const blob = await downloadCashFlowImportTemplate(ctx.company.id, lang);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download =
-        lang === 'en' ? 'myntos-in-and-out-template.xlsx' : 'myntos-inn-og-ut-mal.xlsx';
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      triggerBlobDownload(
+        blob,
+        lang === 'en' ? 'myntos-in-and-out-template.xlsx' : 'myntos-inn-og-ut-mal.xlsx',
+        4000,
+      );
     } catch (error: unknown) {
       setStatus(
         dom.bulkStatus,

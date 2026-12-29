@@ -194,6 +194,8 @@ describe('mottak helpers', () => {
     expect(isSenderApproved('EIER@firma.no', settings)).toBe(true);
     expect(isSenderApproved('faktura@leverandor.no', settings)).toBe(true);
     expect(isSenderApproved('receipts@stripe.com', settings)).toBe(true);
+    expect(isSenderApproved('@stripe.com', settings)).toBe(false);
+    expect(isSenderApproved('evil@notstripe.com', settings)).toBe(false);
     expect(isSenderApproved('unknown@other.no', settings)).toBe(false);
     expect(isSenderApproved('unknown@other.no', null)).toBe(false);
 

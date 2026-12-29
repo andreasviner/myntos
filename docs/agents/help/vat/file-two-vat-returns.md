@@ -47,7 +47,8 @@ on**.
    as one melding is ([Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md)).
 
 From then on, book the other business's sales and costs on its own accounts
-(an entry on «Kontantstrøm» can pick another account of the same kind).
+(an entry on «Bokfør» (`/kontantstrom/`) can pick another account of the same
+kind).
 
 ## Costs both businesses use
 

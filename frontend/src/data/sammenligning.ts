@@ -22,7 +22,7 @@
  * (Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting,
  * Gratisregnskap.no, Easypeasy, Regnio og ReAI) ble kontrollert på datoen under.
  */
-export const SJEKKET = '2026-12-17';
+export const SJEKKET = '2026-12-28';
 
 export interface Kilde {
   tekst: string;
@@ -159,12 +159,12 @@ export const sammenligninger: Sammenligning[] = [
       'Myntos og Tripletex side om side: pakker, bilagsgrense, årsoppgjør og transaksjonspriser, hva Tripletex har som Myntos mangler i dag, og forskjellene.',
     ingress:
       'Tripletex har pakker med lønn, prosjekt, lager og egne bransjeløsninger. Myntos er laget for bedrifter som vil ha fullt regnskap til 0 kr. Her er forskjellene, med prisene fra Tripletex sine egne sider og en åpen oversikt over begrensninger.',
-    kortTekst: 'Pakker fra 199 til 649 kr i måneden, 500 bilag i året, og pris per transaksjon.',
+    kortTekst: 'Pakker fra 199 til 669 kr i måneden, 500 bilag i året, og pris per transaksjon.',
     priser: [
       {
         hva: 'Abonnement',
         myntos: '0 kr, for alltid',
-        dem: 'Basis fra 199 kr/mnd, Smart fra 299, Pro fra 479, Komplett fra 649',
+        dem: 'Basis fra 199 kr/mnd, Smart fra 309, Pro fra 479, Komplett fra 669',
       },
       {
         hva: 'Bilag',
@@ -174,24 +174,24 @@ export const sammenligninger: Sammenligning[] = [
       {
         hva: 'Skattemelding og årsoppgjør for aksjeselskap',
         myntos: '0 kr, med årsregnskap og aksjonærregisteroppgave',
-        dem: 'Årsoppgjøret, 990 kr/år, med årsregnskap og aksjonærregisteroppgave',
+        dem: 'Årsoppgjøret, 1 190 kr/år, med årsregnskap og aksjonærregisteroppgave',
       },
       {
         hva: 'Skattemelding for enkeltpersonforetak',
         myntos: '0 kr',
-        dem: 'Med i årsoppgjøret, 990 kr/år',
+        dem: 'Med i årsoppgjøret, 1 190 kr/år',
       },
       {
         hva: 'Bank',
         myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (2,50 kr innenlands, 5,00 kr lønn, 0 kr utland)',
-        dem: 'Bankintegrasjon 49 kr/mnd, og 4 kr per betaling fra programmet',
+        dem: 'Bankintegrasjon 79 kr/mnd, og 4 kr per betaling fra programmet',
       },
       { hva: 'Innbetaling med KID', myntos: 'KID på fakturaen, 0 kr', dem: '4 kr per innbetaling' },
-      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: '5 kr per faktura, sendt eller mottatt' },
+      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: '5 kr per faktura (EHF og e-post), sendt eller mottatt' },
       {
         hva: 'Lønn og a-melding',
         myntos: 'Inkludert, 0 kr (uansett antall ansatte)',
-        dem: 'En bruker med i Pro og Komplett, ellers 65 kr per bruker/mnd',
+        dem: 'En bruker med i Pro og Komplett, ellers 69 kr per bruker/mnd',
       },
       {
         hva: 'Integrasjoner',
@@ -205,7 +205,7 @@ export const sammenligninger: Sammenligning[] = [
       },
     ],
     regnestykke: {
-      dem: 'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser, lønn (65 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er uten mva.',
+      dem: 'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 578 kr i året (199 kr × 12 + 1 190 kr), og 4 526 kr med bankintegrasjon, før transaksjonspriser (blant annet 5 kr per EHF- eller e-postfaktura), lønn (69 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er 2027-satser uten mva.',
       myntos:
         'I Myntos koster kjerneregnskapet 0 kr (inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, nettbutikk- og kassekoblinger, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling (utgående betalinger 2,50 kr innenlands, 5,00 kr lønn, 0 kr utland).',
     },
@@ -231,6 +231,10 @@ export const sammenligninger: Sammenligning[] = [
     flytteguide: '/kom-i-gang/tripletex/',
     kilder: [
       { tekst: 'Tripletex: priser', href: 'https://www.tripletex.no/priser/' },
+      {
+        tekst: 'Tripletex: prisjusteringer 01.01.2027',
+        href: 'https://hjelp.tripletex.no/hc/no/articles/53468800688913-Prisjusteringer-01-01-2027',
+      },
       { tekst: 'Tripletex: transaksjonspriser', href: 'https://www.tripletex.no/transaksjonspriser/' },
       { tekst: 'Tripletex: årsoppgjør', href: 'https://www.tripletex.no/arsoppgjor/' },
     ],

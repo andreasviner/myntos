@@ -14,14 +14,23 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from xml.parsers import expat
 
+from myntos.aksjonaer._bounds import (
+    MAX_RF1086_INT,
+    MAX_RF1086_TOTAL_DIGITS,
+    require_db_money_decimal,
+    require_db_per_share_decimal,
+)
 from myntos.aksjonaer.codes import (
     SHARE_CLASS_CODES,
     ShareholderKind,
     normalize_share_class_code,
+    validate_foreign_id,
+    validate_isin,
 )
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.aksjonaer.xmlwriter.common import _ZERO
 from myntos.core import xml_safe
+from myntos.core.xml_safe import local_name as _local
 from myntos.saft.reader import ZipMemberTooLargeError, read_zip_member_bounded
 
 logger = logging.getLogger(__name__)
@@ -61,10 +70,6 @@ class ParsedPrefill:
     shareholders: tuple[PrefillShareholder, ...]
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
 def _find_text(root: ET.Element, target_local: str) -> str | None:
     for elem in root.iter():
         if _local(elem.tag) == target_local and elem.text is not None:
@@ -72,6 +77,13 @@ def _find_text(root: ET.Element, target_local: str) -> str | None:
             if text:
                 return text
     return None
+
+
+def _short_raw(raw: str, *, limit: int = 64) -> str:
+    """Bound untrusted XML snippets echoed into validation errors."""
+    if len(raw) <= limit:
+        return repr(raw)
+    return repr(raw[:limit] + "...")
 
 
 def _find_decimal(root: ET.Element, target_local: str) -> Decimal:
@@ -83,11 +95,15 @@ def _find_decimal(root: ET.Element, target_local: str) -> Decimal:
         value = Decimal(cleaned)
     except InvalidOperation as err:
         raise InvalidAksjonaerDataError(
-            f"Ugyldig tallverdi i RF-1086-feltet «{target_local}»: {raw!r}."
+            f"Ugyldig tallverdi i RF-1086-feltet «{target_local}»: {_short_raw(raw)}."
         ) from err
-    if not value.is_finite() or abs(value.adjusted()) > 15:
+    if (
+        not value.is_finite()
+        or value.adjusted() >= MAX_RF1086_TOTAL_DIGITS
+        or value.adjusted() < -MAX_RF1086_TOTAL_DIGITS
+    ):
         raise InvalidAksjonaerDataError(
-            f"Ugyldig tallverdi i RF-1086-feltet «{target_local}»: {raw!r}."
+            f"Ugyldig tallverdi i RF-1086-feltet «{target_local}»: {_short_raw(raw)}."
         )
     return value
 
@@ -101,25 +117,100 @@ def _find_int(root: ET.Element, target_local: str) -> int:
         value = Decimal(cleaned)
     except InvalidOperation as err:
         raise InvalidAksjonaerDataError(
-            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {raw!r}."
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {_short_raw(raw)}."
         ) from err
-    if not value.is_finite() or abs(value.adjusted()) > 15:
+    if (
+        not value.is_finite()
+        or value.adjusted() >= MAX_RF1086_TOTAL_DIGITS
+        or value.adjusted() < -MAX_RF1086_TOTAL_DIGITS
+    ):
         raise InvalidAksjonaerDataError(
-            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {raw!r}."
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {_short_raw(raw)}."
         )
     try:
-        return int(value)
+        int_val = int(value)
     except (ValueError, OverflowError) as err:
         raise InvalidAksjonaerDataError(
-            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {raw!r}."
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {_short_raw(raw)}."
         ) from err
+    if value != Decimal(int_val) or abs(int_val) > MAX_RF1086_INT:
+        raise InvalidAksjonaerDataError(
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {_short_raw(raw)}."
+        )
+    return int_val
+
+
+def _find_decimal_with_fallback(root: ET.Element, primary: str, fallback: str) -> Decimal:
+    """Read ``primary`` if present (even when ``0``), falling back only when absent."""
+    if _find_text(root, primary) is not None:
+        return _find_decimal(root, primary)
+    return _find_decimal(root, fallback)
+
+
+def _find_int_with_fallback(root: ET.Element, primary: str, fallback: str) -> int:
+    """Read ``primary`` if present (even when ``0``), falling back only when absent."""
+    if _find_text(root, primary) is not None:
+        return _find_int(root, primary)
+    return _find_int(root, fallback)
 
 
 def _normalise_class_code(raw: str | None) -> str:
     return normalize_share_class_code(raw)
 
 
+def _clean_prefill_id(
+    raw: str | None,
+    *,
+    expected_digits: int,
+    label: str,
+    strict: bool,
+) -> str | None:
+    if not raw:
+        return None
+    cleaned = "".join(raw.split())
+    if not cleaned:
+        return None
+    if len(cleaned) != expected_digits or not cleaned.isascii() or not cleaned.isdigit():
+        if strict:
+            raise InvalidAksjonaerDataError(
+                f"Ugyldig {label} i RF-1086-filen (forventet {expected_digits} siffer)."
+            )
+        return cleaned[:expected_digits]
+    return cleaned
+
+
+def _clean_prefill_foreign_id(raw: str | None, *, strict: bool) -> str | None:
+    if not raw:
+        return None
+    cleaned = "".join(raw.split()).upper()
+    if not cleaned:
+        return None
+    if strict:
+        return validate_foreign_id(cleaned)
+    return cleaned[:12]
+
+
+def _clean_prefill_isin(raw: str | None, *, strict: bool) -> str | None:
+    if not raw:
+        return None
+    cleaned = "".join(raw.split()).upper()
+    if not cleaned:
+        return None
+    if strict:
+        return validate_isin(cleaned)
+    return cleaned[:35]
+
+
+def _require_non_negative_opening(value: int | Decimal, label: str) -> None:
+    if value < 0:
+        raise InvalidAksjonaerDataError(
+            f"Inngående {label} i RF-1086-filen kan ikke være negativt."
+        )
+
+
 _MAX_UPLOAD_XML_DOCS = 500
+_MAX_PREFILL_SKJEMA_ROOTS = 5_000
+_MAX_ZIP_ENTRIES = 5_000
 _MAX_UPLOAD_UNPACKED_BYTES = 25 * 1024 * 1024
 _ZIP_CHUNK_BYTES = 64 * 1024
 _ORGNR_DIGITS_RE = re.compile(r"\D+")
@@ -127,6 +218,11 @@ _XML_ENCODING_RE = re.compile(
     rb'<\?xml[^>]*encoding\s*=\s*["\']([A-Za-z0-9._-]+)["\']',
     re.IGNORECASE,
 )
+
+
+def _safe_filename(name: str | None, fallback: str = "arkiv.zip") -> str:
+    cleaned = "".join(ch for ch in (name or "") if ord(ch) >= 0x20 and ord(ch) != 0x7F).strip()
+    return cleaned[:120] or fallback
 
 
 def _effective_limit(name: str, default: int) -> int:
@@ -258,13 +354,19 @@ def extract_xml_documents_from_uploads(
     total_bytes = 0
 
     for filename, raw in uploads:
-        lower = (filename or "").strip().lower()
+        safe_name = _safe_filename(filename, fallback="arkiv.zip")
+        lower = safe_name.lower()
         if not raw:
             continue
         if lower.endswith(".zip") or raw[:4] == b"PK\x03\x04":
             try:
                 with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                    for info in zf.infolist():
+                    infolist = zf.infolist()
+                    if len(infolist) > _MAX_ZIP_ENTRIES:
+                        raise InvalidAksjonaerDataError(
+                            f"ZIP-arkivet inneholder mer enn {_MAX_ZIP_ENTRIES} oppføringer."
+                        )
+                    for info in infolist:
                         if info.is_dir():
                             continue
                         member_name = info.filename
@@ -282,13 +384,13 @@ def extract_xml_documents_from_uploads(
                             zf,
                             info,
                             remaining_bytes=remaining,
-                            archive_name=filename or "arkiv.zip",
+                            archive_name=safe_name,
                         )
                         total_bytes += len(member_bytes)
                         docs.append((None, member_bytes))
             except zipfile.BadZipFile as err:
                 raise InvalidAksjonaerDataError(
-                    f"Filen «{filename}» er ikke et gyldig ZIP-arkiv."
+                    f"Filen «{safe_name}» er ikke et gyldig ZIP-arkiv."
                 ) from err
         else:
             if len(docs) >= max_xml_docs:
@@ -328,7 +430,14 @@ def parse_prefill_documents(
     """
     classes: dict[str, PrefillShareClass] = {}
     holders: list[PrefillShareholder] = []
+    holder_index_by_key: dict[tuple[str, ...], int] = {}
     expected_digits = _ORGNR_DIGITS_RE.sub("", expected_orgnr) if expected_orgnr else None
+    max_roots = (
+        _effective_limit("_MAX_UPLOAD_XML_DOCS", _MAX_UPLOAD_XML_DOCS)
+        if strict
+        else _MAX_PREFILL_SKJEMA_ROOTS
+    )
+    total_roots = 0
 
     for hinted_class, xml_text in documents:
         try:
@@ -339,6 +448,12 @@ def parse_prefill_documents(
             logger.exception("Skatteetaten RF-1086 prefill XML could not be parsed")
             continue
 
+        total_roots += len(roots)
+        if total_roots > max_roots:
+            raise InvalidAksjonaerDataError(
+                f"Kan høyst importere {max_roots} XML-dokumenter om gangen."
+            )
+
         for root in roots:
             blankett = (root.attrib.get("blankettnummer") or "").strip().upper()
             skjemanr = (root.attrib.get("skjemanummer") or "").strip()
@@ -347,14 +462,22 @@ def parse_prefill_documents(
                 doc_orgnr_raw = _find_text(root, "EnhetOrganisasjonsnummer-datadef-18")
                 if doc_orgnr_raw:
                     doc_orgnr = _ORGNR_DIGITS_RE.sub("", doc_orgnr_raw)
-                    if doc_orgnr and doc_orgnr != expected_digits:
+                    if doc_orgnr != expected_digits:
+                        shown_orgnr = doc_orgnr or _short_raw(doc_orgnr_raw, limit=32)
                         raise InvalidAksjonaerDataError(
-                            f"RF-1086-filen tilhører organisasjonsnummer {doc_orgnr}, ikke "
+                            f"RF-1086-filen tilhører organisasjonsnummer {shown_orgnr}, ikke "
                             f"dette selskapet ({expected_digits})."
                         )
 
             doc_year_raw = _find_text(root, "Inntektsar-datadef-692")
-            doc_year = int(doc_year_raw) if doc_year_raw and doc_year_raw.isdigit() else None
+            doc_year = (
+                int(doc_year_raw)
+                if doc_year_raw
+                and len(doc_year_raw) == 4
+                and doc_year_raw.isascii()
+                and doc_year_raw.isdigit()
+                else None
+            )
             use_closing_first = doc_year is not None and doc_year < for_year
 
             code = _normalise_class_code(
@@ -363,41 +486,72 @@ def parse_prefill_documents(
 
             if blankett == "RF-1086" or skjemanr == "890":
                 if use_closing_first:
-                    shares = _find_int(root, "AksjerMvAntall-datadef-29167") or _find_int(
-                        root, "AksjerMvAntallFjoraret-datadef-29166"
+                    shares = _find_int_with_fallback(
+                        root,
+                        "AksjerMvAntall-datadef-29167",
+                        "AksjerMvAntallFjoraret-datadef-29166",
                     )
-                    par = _find_decimal(root, "AksjeMvPalydende-datadef-23945") or _find_decimal(
-                        root, "AksjeMvPalydendeFjoraret-datadef-23944"
+                    par = _find_decimal_with_fallback(
+                        root,
+                        "AksjeMvPalydende-datadef-23945",
+                        "AksjeMvPalydendeFjoraret-datadef-23944",
                     )
-                    cap = _find_decimal(
-                        root, "AksjekapitalISINAksjetype-datadef-17664"
-                    ) or _find_decimal(root, "AksjekapitalISINAksjetypeFjoraret-datadef-17663")
-                    paid_in = _find_decimal(
-                        root, "AksjekapitalInnbetalt-datadef-5867"
-                    ) or _find_decimal(root, "AksjekapitalInnbetaltFjoraret-datadef-8020")
-                    premium = _find_decimal(
-                        root, "AksjeOverkursISINAksjetype-datadef-17661"
-                    ) or _find_decimal(root, "AksjeOverkursISINAksjetypeFjoraret-datadef-17662")
+                    cap = _find_decimal_with_fallback(
+                        root,
+                        "AksjekapitalISINAksjetype-datadef-17664",
+                        "AksjekapitalISINAksjetypeFjoraret-datadef-17663",
+                    )
+                    paid_in = _find_decimal_with_fallback(
+                        root,
+                        "AksjekapitalInnbetalt-datadef-5867",
+                        "AksjekapitalInnbetaltFjoraret-datadef-8020",
+                    )
+                    premium = _find_decimal_with_fallback(
+                        root,
+                        "AksjeOverkursISINAksjetype-datadef-17661",
+                        "AksjeOverkursISINAksjetypeFjoraret-datadef-17662",
+                    )
                 else:
-                    shares = _find_int(root, "AksjerMvAntallFjoraret-datadef-29166") or _find_int(
-                        root, "AksjerMvAntall-datadef-29167"
+                    shares = _find_int_with_fallback(
+                        root,
+                        "AksjerMvAntallFjoraret-datadef-29166",
+                        "AksjerMvAntall-datadef-29167",
                     )
-                    par = _find_decimal(
-                        root, "AksjeMvPalydendeFjoraret-datadef-23944"
-                    ) or _find_decimal(root, "AksjeMvPalydende-datadef-23945")
-                    cap = _find_decimal(
-                        root, "AksjekapitalISINAksjetypeFjoraret-datadef-17663"
-                    ) or _find_decimal(root, "AksjekapitalISINAksjetype-datadef-17664")
-                    paid_in = _find_decimal(
-                        root, "AksjekapitalInnbetaltFjoraret-datadef-8020"
-                    ) or _find_decimal(root, "AksjekapitalInnbetalt-datadef-5867")
-                    premium = _find_decimal(
-                        root, "AksjeOverkursISINAksjetypeFjoraret-datadef-17662"
-                    ) or _find_decimal(root, "AksjeOverkursISINAksjetype-datadef-17661")
-                isin = _find_text(root, "EnhetISINNummer-datadef-17513")
+                    par = _find_decimal_with_fallback(
+                        root,
+                        "AksjeMvPalydendeFjoraret-datadef-23944",
+                        "AksjeMvPalydende-datadef-23945",
+                    )
+                    cap = _find_decimal_with_fallback(
+                        root,
+                        "AksjekapitalISINAksjetypeFjoraret-datadef-17663",
+                        "AksjekapitalISINAksjetype-datadef-17664",
+                    )
+                    paid_in = _find_decimal_with_fallback(
+                        root,
+                        "AksjekapitalInnbetaltFjoraret-datadef-8020",
+                        "AksjekapitalInnbetalt-datadef-5867",
+                    )
+                    premium = _find_decimal_with_fallback(
+                        root,
+                        "AksjeOverkursISINAksjetypeFjoraret-datadef-17662",
+                        "AksjeOverkursISINAksjetype-datadef-17661",
+                    )
+                _require_non_negative_opening(shares, "antall aksjer")
+                _require_non_negative_opening(par, "pålydende")
+                _require_non_negative_opening(cap, "aksjekapital")
+                _require_non_negative_opening(premium, "overkurs")
+                par = require_db_per_share_decimal(par, "inngående pålydende")
+                cap = require_db_money_decimal(cap, "inngående aksjekapital")
+                paid_in_label = "inngående innbetalt aksjekapital"
+                paid_in = require_db_money_decimal(paid_in, paid_in_label, allow_negative=True)
+                premium = require_db_money_decimal(premium, "inngående overkurs")
+                isin = _clean_prefill_isin(
+                    _find_text(root, "EnhetISINNummer-datadef-17513"), strict=strict
+                )
                 classes[code] = PrefillShareClass(
                     code=code,
-                    name=SHARE_CLASS_CODES.get(code, f"Aksjeklasse {code}"),
+                    name=SHARE_CLASS_CODES.get(code, f"Aksjeklasse {code}")[:80],
                     isin=isin,
                     opening_year=for_year - 1,
                     opening_shares=shares,
@@ -407,15 +561,41 @@ def parse_prefill_documents(
                     opening_paid_in_premium=premium,
                 )
             elif blankett == "RF-1086-U" or skjemanr == "923":
-                fnr = _find_text(root, "AksjonarFodselsnummer-datadef-1156")
-                orgnr = _find_text(root, "AksjonarOrganisasjonsnummer-datadef-7597")
-                utl = _find_text(root, "AksjonarUtenlandskIdenifikasjonsnummer-datadef-26626")
-                name = _find_text(root, "AksjonarNavn-datadef-1153") or (
-                    f"Aksjonær {orgnr or utl or 'ukjent'}"
+                fnr = _clean_prefill_id(
+                    _find_text(root, "AksjonarFodselsnummer-datadef-1156"),
+                    expected_digits=11,
+                    label="fødselsnummer",
+                    strict=strict,
                 )
-                postal = _find_text(root, "AksjonarPostnummer-datadef-7598")
-                city = _find_text(root, "AksjonarPoststed-datadef-7599")
-                country = (_find_text(root, "AksjonarLandkode-datadef-17740") or "NO").upper()[:2]
+                orgnr = _clean_prefill_id(
+                    _find_text(root, "AksjonarOrganisasjonsnummer-datadef-7597"),
+                    expected_digits=9,
+                    label="organisasjonsnummer",
+                    strict=strict,
+                )
+                utl = _clean_prefill_foreign_id(
+                    _find_text(root, "AksjonarUtenlandskIdenifikasjonsnummer-datadef-26626"),
+                    strict=strict,
+                )
+                name = (
+                    _find_text(root, "AksjonarNavn-datadef-1153")
+                    or f"Aksjonær {orgnr or utl or 'ukjent'}"
+                )[:150]
+                postal_raw = _find_text(root, "AksjonarPostnummer-datadef-7598")
+                postal = postal_raw[:15] if postal_raw else None
+                city_raw = _find_text(root, "AksjonarPoststed-datadef-7599")
+                city = city_raw[:35] if city_raw else None
+                country_raw = (
+                    (_find_text(root, "AksjonarLandkode-datadef-17740") or "NO").strip().upper()
+                )
+                if len(country_raw) != 2 or not country_raw.isascii() or not country_raw.isalpha():
+                    if strict:
+                        raise InvalidAksjonaerDataError(
+                            "Ugyldig landkode i RF-1086-filen (forventet to bokstaver, f.eks. NO)."
+                        )
+                    country = "NO"
+                else:
+                    country = country_raw
                 addr_parts = [
                     elem.text.strip()
                     for elem in root.iter()
@@ -423,36 +603,82 @@ def parse_prefill_documents(
                     and elem.text
                     and elem.text.strip()
                 ]
+                address = "\n".join(addr_parts)[:105] if addr_parts else None
                 if fnr:
                     kind = ShareholderKind.PERSON.value
+                    orgnr = None
+                    utl = None
                 elif orgnr:
                     kind = ShareholderKind.SELSKAP.value
+                    utl = None
                 else:
                     kind = ShareholderKind.UTENLANDSK.value
                 if use_closing_first:
-                    shares = _find_int(root, "AksjonarAksjerAntall-datadef-17741")
-                    has_closing = _find_text(root, "AksjonarAksjerAntall-datadef-17741") is not None
-                    if shares == 0 and not has_closing:
-                        shares = _find_int(root, "AksjerAntallFjoraret-datadef-29168")
+                    shares = _find_int_with_fallback(
+                        root,
+                        "AksjonarAksjerAntall-datadef-17741",
+                        "AksjerAntallFjoraret-datadef-29168",
+                    )
                 else:
-                    shares = _find_int(root, "AksjerAntallFjoraret-datadef-29168") or _find_int(
-                        root, "AksjonarAksjerAntall-datadef-17741"
+                    shares = _find_int_with_fallback(
+                        root,
+                        "AksjerAntallFjoraret-datadef-29168",
+                        "AksjonarAksjerAntall-datadef-17741",
                     )
-                holders.append(
-                    PrefillShareholder(
+                _require_non_negative_opening(shares, "antall aksjer")
+                if fnr:
+                    holder_key: tuple[str, ...] = (code, "fnr", fnr)
+                elif orgnr:
+                    holder_key = (code, "orgnr", orgnr)
+                elif utl:
+                    holder_key = (code, "utl", utl)
+                else:
+                    holder_key = (code, "name", name.strip().casefold(), country)
+
+                existing_idx = holder_index_by_key.get(holder_key)
+                if existing_idx is not None:
+                    if strict:
+                        raise InvalidAksjonaerDataError(
+                            f"RF-1086-filene inneholder flere underskjemaer for samme aksjonær "
+                            f"(«{name}») i aksjeklasse {code}."
+                        )
+                    prev = holders[existing_idx]
+                    combined_shares = prev.opening_shares + shares
+                    if combined_shares > MAX_RF1086_INT:
+                        raise InvalidAksjonaerDataError(
+                            "Samlet inngående antall aksjer i RF-1086-filen overstiger "
+                            "maksgrense på 15 siffer."
+                        )
+                    holders[existing_idx] = PrefillShareholder(
                         share_class_code=code,
-                        kind=kind,
-                        name=name,
-                        national_id=fnr,
-                        orgnr=orgnr,
-                        foreign_id=utl,
-                        address="\n".join(addr_parts) if addr_parts else None,
-                        postal_code=postal,
-                        city=city,
-                        country_code=country,
-                        opening_shares=shares,
+                        kind=prev.kind,
+                        name=prev.name,
+                        national_id=prev.national_id,
+                        orgnr=prev.orgnr,
+                        foreign_id=prev.foreign_id,
+                        address=prev.address or address,
+                        postal_code=prev.postal_code or postal,
+                        city=prev.city or city,
+                        country_code=prev.country_code,
+                        opening_shares=combined_shares,
                     )
-                )
+                else:
+                    holder_index_by_key[holder_key] = len(holders)
+                    holders.append(
+                        PrefillShareholder(
+                            share_class_code=code,
+                            kind=kind,
+                            name=name,
+                            national_id=fnr,
+                            orgnr=orgnr,
+                            foreign_id=utl,
+                            address=address,
+                            postal_code=postal,
+                            city=city,
+                            country_code=country,
+                            opening_shares=shares,
+                        )
+                    )
 
     # If only Underskjema XMLs were uploaded without a matching Hovedskjema,
     # synthesize the share class from summed shareholder opening holdings.
@@ -462,6 +688,10 @@ def parse_prefill_documents(
             shares_by_class.get(h.share_class_code, 0) + h.opening_shares
         )
     for code, total_shares in shares_by_class.items():
+        if total_shares > MAX_RF1086_INT:
+            raise InvalidAksjonaerDataError(
+                "Samlet inngående antall aksjer i RF-1086-filen overstiger maksgrense på 15 siffer."
+            )
         if code not in classes:
             classes[code] = PrefillShareClass(
                 code=code,

@@ -13,10 +13,12 @@ import {
   type LogoLayout,
   type PdfStyle,
 } from './api';
-import { setStatus, show } from './dom';
+import { setInputsDisabled, setStatus, show } from './dom';
 import { currentLanguage, t } from './i18n';
+import { safePortalLinkUrl } from './links';
 
 const PREVIEW_DIALOG_ID = 'myntos-pdf-style-preview-dialog';
+let activeSamplePdfCleanup: (() => void) | null = null;
 
 export const DEFAULT_PDF_STYLE: PdfStyle = 'standard';
 
@@ -73,6 +75,8 @@ interface ExampleDialogVariant<T extends string> {
 }
 
 function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>): void {
+  activeSamplePdfCleanup?.();
+
   let existing = document.getElementById(PREVIEW_DIALOG_ID) as HTMLDialogElement | null;
   if (existing === null) {
     existing = document.createElement('dialog');
@@ -99,12 +103,21 @@ function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>)
     }
   };
 
-  const onClose = (): void => {
+  let frameRef: HTMLIFrameElement | null = null;
+
+  const cleanup = (): void => {
     ticket += 1;
+    if (frameRef !== null) {
+      frameRef.src = 'about:blank';
+    }
     revokeUrl();
-    dialog.removeEventListener('close', onClose);
+    dialog.removeEventListener('close', cleanup);
+    if (activeSamplePdfCleanup === cleanup) {
+      activeSamplePdfCleanup = null;
+    }
   };
-  dialog.addEventListener('close', onClose);
+  activeSamplePdfCleanup = cleanup;
+  dialog.addEventListener('close', cleanup);
 
   // --- Header ---
   const head = document.createElement('div');
@@ -159,7 +172,9 @@ function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>)
 
   const frame = document.createElement('iframe');
   frame.className = 'pdf-style-preview-frame';
+  frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.hidden = true;
+  frameRef = frame;
 
   stage.append(statusText, frame);
 
@@ -189,7 +204,9 @@ function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>)
     for (const [val, btn] of pillButtons) {
       btn.setAttribute('aria-pressed', String(val === currentValue));
     }
-    downloadLink.href = variant.downloadUrl(currentValue);
+    const safeHref = safePortalLinkUrl(variant.downloadUrl(currentValue));
+    downloadLink.href = safeHref ?? '#';
+    show(downloadLink, safeHref !== null);
     const canApply = variant.onApply !== undefined && currentValue !== activeValue;
     show(applyBtn, canApply);
     if (canApply) {
@@ -226,8 +243,11 @@ function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>)
     try {
       const blob = await variant.fetchPdf(val);
       if (mine !== ticket || !dialog.open) return;
-      if (blob === null) {
+      const mimeType = (blob?.type ?? '').split(';')[0].trim().toLowerCase();
+      if (blob === null || mimeType !== 'application/pdf') {
         frame.classList.remove('is-reloading');
+        frame.src = 'about:blank';
+        revokeUrl();
         show(frame, false);
         statusText.textContent = t(
           'Vi fikk ikke vist eksempelet her. Last ned eksempel-PDF i stedet.',
@@ -247,6 +267,8 @@ function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>)
     } catch (error: unknown) {
       if (mine !== ticket || !dialog.open) return;
       frame.classList.remove('is-reloading');
+      frame.src = 'about:blank';
+      revokeUrl();
       show(frame, false);
       statusText.textContent =
         error instanceof ApiError
@@ -308,7 +330,12 @@ export interface OpenLogoLayoutExampleOptions {
  */
 export function openLogoLayoutExampleDialog(options: OpenLogoLayoutExampleOptions): void {
   const style = normalizePdfStyle(options.style);
-  const activeLayout = options.activeLayout ?? options.initialLayout;
+  const fallback = options.layoutValues[0] ?? 'side_by_side';
+  const safeInitial = options.layoutValues.includes(options.initialLayout)
+    ? options.initialLayout
+    : fallback;
+  const rawActive = options.activeLayout ?? safeInitial;
+  const activeLayout = options.layoutValues.includes(rawActive) ? rawActive : fallback;
   openSamplePdfDialog<LogoLayout>({
     title: t('Eksempel på firmalogo på faktura-PDF', 'Sample company logo on invoice PDF'),
     subtitle: t(
@@ -317,7 +344,7 @@ export function openLogoLayoutExampleDialog(options: OpenLogoLayoutExampleOption
     ),
     switcherAriaLabel: t('Velg logoplassering å forhåndsvise', 'Choose logo placement to preview'),
     values: options.layoutValues,
-    initialValue: options.initialLayout,
+    initialValue: safeInitial,
     activeValue: activeLayout,
     labelOf: options.layoutLabel,
     downloadUrl: (layout) =>
@@ -386,11 +413,21 @@ export function mountCompanyPdfStylePicker(
 ): CompanyPdfStylePickerHandle {
   const radios = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"][data-pdf-style]')];
   const statusEl = root.querySelector<HTMLElement>('[data-pdf-style-status]');
+  const previewBtn = root.querySelector<HTMLButtonElement>('[data-pdf-style-preview]');
 
   let currentCompanyId: number | null = null;
   let currentStyle: PdfStyle = DEFAULT_PDF_STYLE;
   let currentWritable = false;
-  let saving = false;
+  let saveSeq = 0;
+  let inFlightSeq: number | null = null;
+
+  const isSaving = (): boolean => inFlightSeq !== null;
+
+  function syncBusyState(): void {
+    const busy = isSaving();
+    setInputsDisabled(radios, !currentWritable || busy);
+    if (previewBtn !== null) previewBtn.disabled = busy;
+  }
 
   function applyChecked(style: PdfStyle): void {
     for (const radio of radios) {
@@ -398,27 +435,21 @@ export function mountCompanyPdfStylePicker(
     }
   }
 
-  function applyDisabled(): void {
-    const disabled = !currentWritable || saving;
-    for (const radio of radios) {
-      radio.disabled = disabled;
-    }
-  }
-
   function saveStyle(nextStyle: PdfStyle): void {
-    if (!currentWritable || saving || currentCompanyId === null) return;
+    if (!currentWritable || isSaving() || currentCompanyId === null) return;
     if (nextStyle === currentStyle) return;
 
     const previousStyle = currentStyle;
     const companyId = currentCompanyId;
-    saving = true;
+    const seq = ++saveSeq;
+    inFlightSeq = seq;
     applyChecked(nextStyle);
-    applyDisabled();
+    syncBusyState();
     if (statusEl !== null) setStatus(statusEl, '');
 
     void updateFakturaPdfStyle(companyId, nextStyle)
       .then((res) => {
-        if (currentCompanyId !== companyId) return;
+        if (seq !== saveSeq || currentCompanyId !== companyId) return;
         currentStyle = normalizePdfStyle(res.invoice_pdf_style ?? nextStyle);
         applyChecked(currentStyle);
         onSaved(currentStyle);
@@ -431,7 +462,7 @@ export function mountCompanyPdfStylePicker(
         }
       })
       .catch((error: unknown) => {
-        if (currentCompanyId !== companyId) return;
+        if (seq !== saveSeq || currentCompanyId !== companyId) return;
         currentStyle = previousStyle;
         applyChecked(previousStyle);
         if (statusEl !== null) {
@@ -447,33 +478,43 @@ export function mountCompanyPdfStylePicker(
         }
       })
       .finally(() => {
-        saving = false;
-        applyDisabled();
+        if (inFlightSeq !== seq) return;
+        inFlightSeq = null;
+        syncBusyState();
       });
   }
 
-  const previewHandle = wirePdfStylePreview(root, () => ({
-    companyId: currentCompanyId,
-    selectedStyle: currentStyle,
-    activeStyle: currentStyle,
-    onChooseStyle: currentWritable ? (chosen) => saveStyle(chosen) : undefined,
-    applyLabel: (chosen) =>
-      t(
-        `Bruk «${pdfStyleLabel(chosen)}» som standard`,
-        `Set "${pdfStyleLabel(chosen)}" as default`,
-      ),
-  }));
+  const previewHandle = wirePdfStylePreview(root, () => {
+    const openedCompanyId = currentCompanyId;
+    return {
+      companyId: openedCompanyId,
+      selectedStyle: currentStyle,
+      activeStyle: currentStyle,
+      onChooseStyle: currentWritable
+        ? (chosen) => {
+            if (currentCompanyId === openedCompanyId) saveStyle(chosen);
+          }
+        : undefined,
+      applyLabel: (chosen) =>
+        t(
+          `Bruk «${pdfStyleLabel(chosen)}» som standard`,
+          `Set "${pdfStyleLabel(chosen)}" as default`,
+        ),
+    };
+  });
 
   function sync(state: PdfStyleSyncState): void {
     const companyChanged = currentCompanyId !== state.companyId;
     currentCompanyId = state.companyId;
     currentStyle = normalizePdfStyle(state.style);
     currentWritable = state.writable;
-    if (companyChanged && statusEl !== null) {
-      setStatus(statusEl, '');
+    if (companyChanged) {
+      saveSeq += 1;
+      inFlightSeq = null;
+      if (statusEl !== null) setStatus(statusEl, '');
     }
     applyChecked(currentStyle);
-    applyDisabled();
+    syncBusyState();
     previewHandle.syncVisibility(true);
   }
 

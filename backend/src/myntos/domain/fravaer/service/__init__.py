@@ -31,7 +31,6 @@ from myntos.domain.fravaer.inntektsmelding import provisional_6g_warning
 from ._common import (
     EMPLOYER_SICK_PERIOD_DAYS,
     MAX_TRANSFERRED_VACATION_DAYS,
-    STANDARD_WORKDAYS_PER_MONTH,
     STATUTORY_VACATION_DAYS,
     STATUTORY_VACATION_DAYS_60_PLUS,
     FollowupMilestone,
@@ -76,7 +75,6 @@ from .vacation import (
 __all__ = [
     "EMPLOYER_SICK_PERIOD_DAYS",
     "MAX_TRANSFERRED_VACATION_DAYS",
-    "STANDARD_WORKDAYS_PER_MONTH",
     "STATUTORY_VACATION_DAYS",
     "STATUTORY_VACATION_DAYS_60_PLUS",
     "FollowupMilestone",

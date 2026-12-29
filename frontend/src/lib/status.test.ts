@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import type { DailyUptimeView, PublicStatusResponse } from './api';
 import {
+  componentMeta,
   describeDailyBucket,
   fetchResilientStatus,
+  formatDayDate,
   formatLatencyMs,
   formatUptimePercent,
   healthLabel,
+  incidentImpactLabel,
+  incidentStatusLabel,
+  normalizePublicStatusResponse,
   overallHeadline,
 } from './status';
 
@@ -119,5 +124,134 @@ describe('fetchResilientStatus', () => {
       edgeUrl: '',
     });
     expect(result.ok).toBe(false);
+  });
+
+  it('rejects unsafe edgeUrl schemes and malformed status payloads without throwing', async () => {
+    let edgeCalled = false;
+    const badOrigin = await fetchResilientStatus({
+      fetchOrigin: async () => ({ broken: true }) as unknown as PublicStatusResponse,
+      edgeUrl: 'javascript:alert(1)',
+      fetchEdge: async () => {
+        edgeCalled = true;
+        return SAMPLE_STATUS;
+      },
+    });
+    expect(badOrigin.ok).toBe(false);
+    expect(edgeCalled).toBe(false);
+
+    const fallbackFromMalformedOrigin = await fetchResilientStatus({
+      fetchOrigin: async () => null as unknown as PublicStatusResponse,
+      edgeUrl: 'https://status-api.myntos.no/status.json',
+      fetchEdge: async () => SAMPLE_STATUS,
+    });
+    expect(fallbackFromMalformedOrigin.ok).toBe(true);
+    if (fallbackFromMalformedOrigin.ok) {
+      expect(fallbackFromMalformedOrigin.source).toBe('edge_monitor');
+    }
+  });
+});
+
+describe('status payload validation and edge formatting', () => {
+  it('validates and normalizes untrusted status responses defensively', () => {
+    expect(normalizePublicStatusResponse(null)).toBeNull();
+    expect(normalizePublicStatusResponse({ status: 'bogus', checked_at: '2026-12-11T12:00:00Z' })).toBeNull();
+    expect(normalizePublicStatusResponse({ status: 'operational', checked_at: '' })).toBeNull();
+
+    const normalized = normalizePublicStatusResponse({
+      status: 'degraded',
+      checked_at: '2026-12-11T12:00:00Z',
+      uptime_90d_percent: Number.NaN,
+      checks_90d_total: -5,
+      components: [
+        { id: 'api', status: 'operational', latency_ms: 12 },
+        { id: 'bad', status: 'invalid-enum', latency_ms: 5 },
+      ],
+      daily_history: [
+        { date: '2026-12-11', status: 'unknown-status', checks_total: 10, checks_ok: 10, avg_latency_ms: Number.POSITIVE_INFINITY },
+      ],
+      active_incidents: [
+        { id: 1, title: 'Notice', body: 'Details', status: 'bogus', impact: 'bogus', affected_components: ['api', 123] },
+        { missingTitle: true },
+      ],
+      recent_incidents: null,
+      encryption: null,
+    });
+    expect(normalized).not.toBeNull();
+    expect(normalized?.uptime_90d_percent).toBeNull();
+    expect(normalized?.checks_90d_total).toBe(0);
+    expect(normalized?.components).toEqual([{ id: 'api', status: 'operational', latency_ms: 12 }]);
+    expect(normalized?.daily_history[0]?.status).toBe('no_data');
+    expect(normalized?.daily_history[0]?.avg_latency_ms).toBeNull();
+    expect(normalized?.active_incidents).toHaveLength(1);
+    expect(normalized?.active_incidents[0]?.status).toBe('investigating');
+    expect(normalized?.active_incidents[0]?.impact).toBe('none');
+    expect(normalized?.active_incidents[0]?.affected_components).toEqual(['api']);
+    expect(normalized?.recent_incidents).toEqual([]);
+    expect(normalized?.encryption).toBeNull();
+  });
+
+  it('handles invalid day dates and unknown runtime enum labels safely', () => {
+    expect(formatDayDate('2026-02-31', 'en')).toBe('2026-02-31');
+    expect(formatDayDate('2026-99-99', 'nb')).toBe('2026-99-99');
+    expect(formatDayDate('9999999-01-01', 'nb')).toBe('9999999-01-01');
+    expect(healthLabel('unexpected' as never, 'nb')).toBe('Ukjent status');
+    expect(healthLabel('unexpected' as never, 'en')).toBe('Unknown status');
+    expect(overallHeadline('unexpected' as never, 'nb')).toBe('Driftsstatus utilgjengelig');
+    expect(overallHeadline('unexpected' as never, 'en')).toBe('Service status unavailable');
+    expect(incidentStatusLabel('unexpected' as never, 'en')).toBe('Notice');
+    expect(incidentImpactLabel('unexpected' as never, 'nb')).toBe('Melding');
+
+    const fracDay: DailyUptimeView = {
+      date: '2026-12-11',
+      status: 'operational',
+      uptime_percent: 100,
+      checks_total: 10,
+      checks_ok: 10,
+      avg_latency_ms: 12.6,
+    };
+    expect(describeDailyBucket(fracDay, 'en')).toContain('avg DB 13 ms');
+    expect(
+      describeDailyBucket({ ...fracDay, avg_latency_ms: Number.NaN }, 'en'),
+    ).not.toContain('avg DB');
+  });
+
+  it('guards prototype keys in componentMeta/label lookups and clamps out-of-range status metrics', () => {
+    expect(componentMeta('constructor')).toEqual({
+      nameNb: 'constructor',
+      nameEn: 'constructor',
+      detailNb: 'Tjenestekomponent',
+      detailEn: 'Service component',
+    });
+    expect(componentMeta('toString').nameEn).toBe('toString');
+    expect(healthLabel('constructor' as never, 'en')).toBe('Unknown status');
+    expect(overallHeadline('__proto__' as never, 'nb')).toBe('Driftsstatus utilgjengelig');
+    expect(incidentStatusLabel('toString' as never, 'en')).toBe('Notice');
+    expect(incidentImpactLabel('valueOf' as never, 'nb')).toBe('Melding');
+
+    const clamped = normalizePublicStatusResponse({
+      status: 'operational',
+      checked_at: '2026-12-11T12:00:00Z',
+      uptime_90d_percent: 150,
+      checks_90d_total: 100,
+      components: [{ id: 'database', status: 'operational', latency_ms: -4 }],
+      daily_history: [
+        {
+          date: '2026-12-11',
+          status: 'operational',
+          uptime_percent: -1,
+          checks_total: 10,
+          checks_ok: 25,
+          avg_latency_ms: -12,
+        },
+      ],
+      active_incidents: [],
+      recent_incidents: [],
+      encryption: null,
+    });
+    expect(clamped?.uptime_90d_percent).toBeNull();
+    expect(clamped?.components[0]?.latency_ms).toBeNull();
+    expect(clamped?.daily_history[0]?.uptime_percent).toBeNull();
+    expect(clamped?.daily_history[0]?.checks_ok).toBe(10);
+    expect(clamped?.daily_history[0]?.avg_latency_ms).toBeNull();
   });
 });

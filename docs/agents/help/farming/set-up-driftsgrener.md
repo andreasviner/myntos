@@ -25,7 +25,7 @@ avdelinger (10 Finans, 20 Jordbruk, 30 Skogbruk …), to tick.
 
 - The farming add-on switched on:
   [Turn on farming](https://myntos.no/llms/help/farming/turn-on-farming.md).
-- The role «Administrator» or «Eier».
+- The role «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`).
 
 ## Steps
 
@@ -45,7 +45,7 @@ avdelinger (10 Finans, 20 Jordbruk, 30 Skogbruk …), to tick.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No box «Driftsgrener fra NIBIO» | The farming add-on is off, or their role is «Medlem» or «Leser» | Switch farming on under «Kontoplan», or ask an «Administrator» or «Eier» |
+| No box «Driftsgrener fra NIBIO» | The farming add-on is off, or their role lacks `ledger:chart` («Medlem», «Leser» or «Revisor») | Switch farming on under «Kontoplan», or ask a «Regnskapsfører», «Administrator» or «Eier» |
 
 ## Good to know
 

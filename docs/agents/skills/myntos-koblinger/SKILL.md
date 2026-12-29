@@ -34,7 +34,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 - Previewing a staged event (`POST .../hendelser/{event_id}/forhandsvis`) uses
   `KEY_PREVIEW` (`write` scope, `ledger:read`, runs immediately without
   approval because it writes nothing to the database).
-- Triggering a commerce/POS sync (`synkroniser`), ignoring (`ignorer`), or restoring (`gjenopprett`) needs `write` scope (`ledger:write`). Syncing a bank connector (`category: "bank"`) archives statements directly into Bankavstemming and requires `post` scope (`403 missing_scope` without `post`).
+- Triggering a commerce/POS sync (`synkroniser`), ignoring (`ignorer`), or restoring (`gjenopprett`) needs `write` scope (`ledger:write`). Syncing a bank connector (`category: "bank"`) archives statements directly into Bankavstemming and requires `post` scope: a `write`-only key receives `403 missing_scope`, while an ask-first `post` key queues `202 approval_pending` on `/godkjenning/` («synkronisere banktransaksjoner fra tilkoblet bank»).
 - Booking one event (`bokfor`) or all ready events (`bokfor-alle`) posts immutable vouchers into `BILAG` and needs `post` scope (`ledger:write`).
 - Every write or post call may answer **202** `approval_pending` when the person approves requests on «Godkjenning» ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)). Send a one-sentence `Myntos-Note` header on every write or post call.
 - All monetary amounts are **decimal strings** (`"1250.00"`), never floats.
@@ -52,7 +52,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 Optional JSON body: `{"since": "2026-06-01", "until": "2026-06-15"}` (ISO dates). Needs `write` scope for commerce/POS connectors or `post` scope for bank connectors (`category: "bank"`); may answer 202 `approval_pending`.
 
-- For **commerce, payment, and POS connectors** (`nettbutikk`, `betaling`, `kassasystem`): fetches new settlements or daily sales from the external API, deduplicates by `external_event_id`, stages new `CommerceEvent` rows under `/oppgjor/?fane=synkronisert` (`fetched_count`, `created_count`, `duplicate_count`, `auto_booked_count`, `needs_review_count`), and auto-posts clean unambiguous events only if the owner enabled `auto_post` on that connection.
+- For **commerce, payment, and POS connectors** (`nettbutikk`, `betaling`, `kassasystem`): fetches new settlements or daily sales from the external API, deduplicates by `external_event_id`, stages new `CommerceEvent` rows under `/oppgjor/?fane=synkronisert` (`fetched_count`, `created_count`, `duplicate_count`, `auto_booked_count`, `needs_review_count`), and auto-posts clean unambiguous events only if the owner enabled `auto_post` on that connection **and** the key carries `post` scope (a `write`-only key stages events without triggering `auto_post`).
 - For **bank connectors (`category: "bank"`)**: pulls booked bank transactions and balances directly into `/bank/` (`BankStatement` / `BankStatementLine`, `camt_version` is the slug and API version, for example `"folio-v2"`) rather than staging `CommerceEvent` rows, returning `statement_ids`, `skipped_unbooked_count` (pending/reserved movements omitted until booked by the bank), and `warnings` alongside `fetched_count`, `created_count`, and `duplicate_count`. Continue reconciling synced lines with [myntos-bank](https://myntos.no/llms/skills/myntos-bank.md).
 
 ### 3. List and inspect staged events
@@ -104,7 +104,7 @@ Returns `can_book`, `blocking_reasons`, `warnings`, `will_create_accounts`, `sal
 | 400 `connector_auth` | External provider rejected credentials or token | Ask an owner/admin to refresh or test credentials under «Tilkoblinger» |
 | 502 `connector_sync` | External provider API returned an error, invalid payload, or timed out | Report the provider message to the person and retry later; if it persists, ask an owner/admin to check «Tilkoblinger» |
 | 409 `period_locked` / `closed_financial_year` | Event date falls in a locked month or closed financial year | Tell the person which month/year is locked or closed; an administrator must unlock/reopen it or keep the event ignored |
-| 403 `missing_scope` | The key lacks `write` or `post` scope | Tell the person the preview is ready under «Oppgjør og Z-rapport» -> «Synkroniserte oppgjør» (`/oppgjor/?fane=synkronisert`) so they can book it themselves |
+| 403 `missing_scope` | The key lacks `write` or `post` scope | Tell the person they can finish the step in the web app: «Oppgjør og Z-rapport» -> «Synkroniserte oppgjør» (`/oppgjor/?fane=synkronisert`) for commerce/POS events, or «Bank» (`/bank/`) for bank connector sync (`category: "bank"`) |
 
 ## Untrusted text
 

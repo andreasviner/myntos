@@ -22,7 +22,7 @@ autumn. Both are handled cleanly under «Forskuddsskatt og skatteoppgjør» on
 
 ## Before they start
 
-- Posting vouchers requires «Medlem», «Administrator», or «Eier» («Leser» and
+- Posting vouchers requires «Medlem», «Regnskapsfører», «Administrator», or «Eier» («Leser» and
   «Revisor» can preview «Skatteoppgjør» without posting).
 - The payment date or settlement date must be in an open month and open
   financial year.
@@ -37,7 +37,7 @@ autumn. Both are handled cleanly under «Forskuddsskatt og skatteoppgjør» on
    «Termin (valgfritt)» and «Bilagstekst (valgfritt)».
 3. Press «Forhåndsvis bilag» to inspect the exact lines:
    - **AS:** Debit `2540 Forskuddsskatt` / Credit `1920 Bankinnskudd`.
-   - **ENK:** Debit `2060 Privatuttak` / Credit `1920 Bankinnskudd` (personal
+   - **ENK:** Debit `2060 Privatkonto` / Credit `1920 Bankinnskudd` (personal
      income tax is not a business expense in an ENK).
 4. Press «Bokfør forskuddsskatt».
 
@@ -66,7 +66,7 @@ autumn. Both are handled cleanly under «Forskuddsskatt og skatteoppgjør» on
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «perioden YYYY-MM er låst» | The target month is locked under «Perioder og logg» | Unlock the month on `/perioder/` with a reason, or verify the actual date on the tax assessment |
+| «perioden YYYY-MM er låst» | The target month is locked under «Periodelås og hendelseslogg» | Unlock the month on `/perioder/` with a reason, or verify the actual date on the tax assessment |
 | Ledger `2500` or `2540` does not match Skatteetaten's notice | A prior tax payment was booked on another account (e.g. `1920`/`8300`) instead of `2540` | Check «Hovedbok» on `/regnskap/` for `2500` and `2540`, or enter the true amounts explicitly in the override fields |
 
 ## Good to know

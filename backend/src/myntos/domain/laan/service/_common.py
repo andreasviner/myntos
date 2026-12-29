@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.laan import schedule as schedule_engine
@@ -50,7 +52,11 @@ from myntos.domain.ledger.chart import (
     VAT_SETTLEMENT_ACCOUNT,
     WITHHOLDING_TAX_ACCOUNT,
 )
-from myntos.domain.ledger.errors import AccountNotFoundError, InactiveAccountError
+from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
+    CompanyNotFoundError,
+    InactiveAccountError,
+)
 from myntos.domain.ledger.lookups import MAX_EXPLANATION as MAX_EXPLANATION
 from myntos.domain.ledger.models import Account, AccountType, Company, Journal, Party
 
@@ -60,6 +66,35 @@ ORE = Decimal("0.01")
 MAX_NAME = 200
 MAX_NOTES = 1000
 MIN_EXPLANATION = 10
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_SINGLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL_MULTI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_PG_INT32
+
+
+def _reject_control_chars(value: str | None, *, multiline: bool = False) -> None:
+    if value is None:
+        return
+    pattern = _CTRL_MULTI_RE if multiline else _CTRL_SINGLE_RE
+    if pattern.search(value):
+        raise InvalidLoanDataError("feltet inneholder ugyldige tegn")
+
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> Company:
+    """Lock ``Company`` ``FOR UPDATE`` and refuse concurrently closed books."""
+    locked = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return locked
+
 
 DEFAULT_LIABILITY_ACCOUNT: dict[LoanType, str] = {
     LoanType.BANKLAN: BANK_LOAN_ACCOUNT,
@@ -160,6 +195,26 @@ class LoanUpdateInput:
     first_payment_date: date | None
     monthly_fee: Decimal
     notes: str | None
+
+
+@dataclass(frozen=True)
+class LoanPatchInput:
+    """Partial fields for PATCHing a loan under ``FOR UPDATE``."""
+
+    name: str | None = None
+    lender_name: str | None = None
+    loan_type: LoanType | None = None
+    liability_account_number: str | None = None
+    interest_account_number: str | None = None
+    party_id: int | None = None
+    principal_amount: Decimal | None = None
+    annual_interest_rate: Decimal | None = None
+    term_months: int | None = None
+    repayment_type: RepaymentType | None = None
+    start_date: date | None = None
+    first_payment_date: date | None = None
+    monthly_fee: Decimal | None = None
+    notes: str | None = None
 
 
 @dataclass(frozen=True)
@@ -277,6 +332,7 @@ _check_money = schedule_engine._check_money
 
 
 def _check_explanation(explanation: str) -> str:
+    _reject_control_chars(explanation, multiline=True)
     cleaned = explanation.strip()
     if len(cleaned) < MIN_EXPLANATION:
         raise InvalidLoanDataError(
@@ -288,11 +344,10 @@ def _check_explanation(explanation: str) -> str:
 
 
 async def _laan_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == LAAN_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == LAAN_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -300,8 +355,14 @@ async def _laan_journal(db: AsyncSession, company: Company) -> Journal:
             description=LAAN_JOURNAL_DESCRIPTION,
             journal_type=LAAN_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -311,6 +372,7 @@ _ensure_known_active_account = kontoplan.ensure_known_active_account
 async def _validate_liability_account(
     db: AsyncSession, *, company: Company, account_number: str
 ) -> str:
+    _reject_control_chars(account_number)
     cleaned = account_number.strip()
     if not cleaned:
         raise InvalidLoanDataError("gjeldskonto må oppgis")
@@ -345,6 +407,7 @@ async def _validate_liability_account(
 async def _validate_interest_account(
     db: AsyncSession, *, company: Company, account_number: str
 ) -> str:
+    _reject_control_chars(account_number)
     cleaned = account_number.strip()
     if not cleaned:
         raise InvalidLoanDataError("rentekonto må oppgis")
@@ -410,6 +473,7 @@ async def _resolve_liability_account_for_posting(
 async def _resolve_payment_account(
     db: AsyncSession, *, company: Company, payment_account: str | None
 ) -> Account:
+    _reject_control_chars(payment_account)
     number = (payment_account or BANK_ACCOUNT).strip() or BANK_ACCOUNT
     if number in {BANK_ACCOUNT, CASH_ACCOUNT}:
         return await _ensure_known_active_account(db, company=company, number=number)

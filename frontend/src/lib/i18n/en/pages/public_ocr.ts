@@ -48,11 +48,9 @@ const EXACT: Record<string, string> = {
     'Prices vary by bank, but for a standard Norwegian business account an OCR agreement typically falls in this range (always verify your bank price list and see our overview of',
   'bankpriser for bedrift': 'business bank prices',
   'Typiske bankpriser for OCR-avtale': 'Typical bank fees for an OCR agreement',
-  Etablering: 'Setup fee',
   'ca. 300–500 kr': 'approx. 300–500 kr',
   'Engangsgebyr (opptil 600 kr i enkelte storbanker)':
     'One-time fee (up to 600 kr at some large banks)',
-  Månedspris: 'Monthly fee',
   'ca. 80–110 kr/mnd': 'approx. 80–110 kr/month',
   'Fast avgift per konto med OCR-avtale': 'Fixed monthly fee per account with an OCR agreement',
   'Per innbetaling med KID': 'Per incoming KID payment',
@@ -402,7 +400,6 @@ const EXACT: Record<string, string> = {
   'Klar til å aktivere KID på bankkontoen?': 'Ready to enable KID on your bank account?',
   'Åpne Innstillinger for selskapet for å skru på OCR-avtale, velge KID-lengde og se forhåndsvisning av KID før du utsteder neste faktura.':
     'Open Company settings to turn on your OCR agreement, pick a KID length, and preview KID numbers before issuing your next invoice.',
-  'Til bankkontoer': 'Go to bank accounts',
   'Til KID-innstillinger': 'Go to KID settings',
   'Til Faktura': 'Go to Invoices',
   'Fakturer med KID gratis i Myntos': 'Invoice with KID for free in Myntos',

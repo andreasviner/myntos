@@ -154,19 +154,30 @@ import '../styles/godkjenning.css';
     filingPage,
     isWaiting,
     needsLogin,
-    outcomeBanner,
     pageFor,
     requestFields,
   } from '../lib/approvals';
   import {
+    appendUniqueApprovals,
+    localizedApprovalMeta,
     localizedConsequence,
+    localizedDecidedOutcome,
     localizedHeading,
-    localizedOutcomeText,
+    localizedOutcomeBanner,
     localizedPageLabel,
+    localizedPagerInfo,
     localizedStateLabel,
   } from '../lib/approvals_i18n';
+  import { createRequestSequence } from '../lib/async_guards';
   import { currentCompany, loadCompanies, showWaitingCount } from '../lib/company';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import {
+    clearStatus,
+    createStyledNode as node,
+    el,
+    setStatus,
+    show,
+    triggerBlobDownload,
+  } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -201,6 +212,10 @@ import '../styles/godkjenning.css';
   let decidedItems: Approval[] = [];
   let historyRawOffset = 0;
   let historyHasMore = false;
+  const listSeq = createRequestSequence();
+  const venterMoreSeq = createRequestSequence();
+  const avgjortMoreSeq = createRequestSequence();
+  let refreshEpoch = 0;
   let pendingPsd2Action: {
     approval: Approval;
     allowFuture: boolean;
@@ -221,44 +236,17 @@ import '../styles/godkjenning.css';
     show(outcomeLink, false);
   }
 
-  /**
-   * Viser utfallet av en godkjenning over ventelisten slik at boksen blir
-   * stående også etter at refresh() flytter kortet ned til Avgjort.
-   */
   function showOutcome(
     done: Approval,
     options: { enabledPsd2Future?: boolean; enabledMottakMailFuture?: boolean } = {},
   ): void {
-    const banner = outcomeBanner(done, options);
+    const banner = localizedOutcomeBanner(done, options);
     outcomeBox.dataset.tone = banner.tone;
-    outcomeTitle.textContent = localizedHeading(done);
-    const baseMessage = localizedOutcomeText(done);
-    const enabledPsd2 = options.enabledPsd2Future === true && done.status === 'done';
-    const enabledMottakMail = options.enabledMottakMailFuture === true && done.status === 'done';
-    if (enabledPsd2) {
-      outcomeMessage.textContent = t(
-        banner.message,
-        `${baseMessage} Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.`,
-      );
-    } else if (enabledMottakMail) {
-      outcomeMessage.textContent = t(
-        banner.message,
-        `${baseMessage} Direct Inbox email read access is now enabled for this key until you turn it off under Settings → Access.`,
-      );
-    } else {
-      outcomeMessage.textContent = baseMessage;
-    }
+    outcomeTitle.textContent = banner.heading;
+    outcomeMessage.textContent = banner.message;
     if (banner.link !== null) {
       outcomeLinkAnchor.href = banner.link.href;
-      if (enabledPsd2 || enabledMottakMail) {
-        outcomeLinkAnchor.textContent = t('Administrer tilgang', 'Manage access');
-      } else {
-        const page = pageFor(done.path);
-        outcomeLinkAnchor.textContent =
-          page !== null
-            ? t(`Se ${page.label}`, `View ${localizedPageLabel(page.label)}`)
-            : banner.link.label;
-      }
+      outcomeLinkAnchor.textContent = banner.link.label;
       show(outcomeLink, true);
     } else {
       outcomeLinkAnchor.textContent = '';
@@ -322,17 +310,6 @@ import '../styles/godkjenning.css';
     if (action !== null) action.run(true);
   });
 
-  function node<K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    className: string,
-    text?: string,
-  ): HTMLElementTagNameMap[K] {
-    const element = document.createElement(tag);
-    element.className = className;
-    if (text !== undefined) element.textContent = text;
-    return element;
-  }
-
   function dato(value: string): string {
     return isoDate(value.slice(0, 10));
   }
@@ -344,6 +321,7 @@ import '../styles/godkjenning.css';
     const box = node('details', 'detaljer');
     box.append(node('summary', '', t('Det som blir sendt', 'What will be sent')));
     const list = node('dl', 'felt');
+    list.setAttribute('data-no-translate', '');
     for (const [name, value] of rows) {
       list.append(node('dt', '', name), node('dd', value.includes('\n') ? 'blokk' : '', value));
     }
@@ -355,6 +333,7 @@ import '../styles/godkjenning.css';
   function files(approval: Approval): HTMLElement | null {
     if (approval.files.length === 0) return null;
     const list = node('ul', 'filer');
+    list.setAttribute('data-no-translate', '');
     for (const file of approval.files) {
       const item = node('li', '');
       const label = `${file.filename} (${fileSize(file.size)})`;
@@ -362,18 +341,40 @@ import '../styles/godkjenning.css';
         const open = node('button', 'btn-link', label);
         open.type = 'button';
         open.addEventListener('click', () => {
-          void fetchApprovalFile(company.id, approval.id, file.id).then((blob) => {
-            if (blob === null) {
+          open.disabled = true;
+          void fetchApprovalFile(company.id, approval.id, file.id)
+            .then((blob) => {
+              if (blob === null) {
+                setStatus(
+                  pageStatus,
+                  t('Filen er ikke lagret her lenger.', 'This file is no longer stored here.'),
+                );
+                return;
+              }
+              if (blob.type === 'application/octet-stream') {
+                triggerBlobDownload(blob, file.filename, 5000);
+                return;
+              }
+              const blobUrl = URL.createObjectURL(blob);
+              const opened = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+              if (opened === null) {
+                URL.revokeObjectURL(blobUrl);
+                triggerBlobDownload(blob, file.filename, 5000);
+                return;
+              }
+              window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+            })
+            .catch((error: unknown) => {
               setStatus(
                 pageStatus,
-                t('Filen er ikke lagret her lenger.', 'This file is no longer stored here.'),
+                error instanceof ApiError
+                  ? error.message
+                  : t('Kunne ikke åpne filen.', 'Could not open the file.'),
               );
-              return;
-            }
-            const blobUrl = URL.createObjectURL(blob);
-            window.open(blobUrl, '_blank', 'noopener,noreferrer');
-            window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-          });
+            })
+            .finally(() => {
+              open.disabled = false;
+            });
         });
         item.append(open);
       } else {
@@ -388,16 +389,7 @@ import '../styles/godkjenning.css';
     const card = node('article', 'card foresporsel');
     card.id = `godkjenning-${approval.id}`;
     card.append(node('h3', '', localizedHeading(approval)));
-
-    const meta = node(
-      'p',
-      'meta',
-      t(
-        `${approval.key_name} er ${approval.is_own ? 'din nøkkel' : `${approval.person_name} sin nøkkel`} · bedt om ${dato(approval.created_at)} · går ut ${dato(approval.expires_at)}`,
-        `${approval.key_name} is ${approval.is_own ? 'your key' : `${approval.person_name}'s key`} · requested ${dato(approval.created_at)} · expires ${dato(approval.expires_at)}`,
-      ),
-    );
-    card.append(meta);
+    card.append(node('p', 'meta', localizedApprovalMeta(approval, dato)));
 
     if (approval.is_psd2 || approval.is_mottak_mail) {
       const badgeRow = node('p', 'psd2-merke-rad');
@@ -418,7 +410,11 @@ import '../styles/godkjenning.css';
       // dette sto bilaget den gjelder bare i agentens egne ord.
       const what = node('div', 'gjelder');
       what.append(node('p', 'gjelder-hva', t('Gjelder', 'Applies to')));
-      for (const text of approval.target) what.append(node('p', '', text));
+      for (const text of approval.target) {
+        const lineEl = node('p', '', text);
+        lineEl.setAttribute('data-no-translate', '');
+        what.append(lineEl);
+      }
       card.append(what);
     }
     if (approval.note !== null) {
@@ -426,9 +422,11 @@ import '../styles/godkjenning.css';
       // skrevet av fremmede (regel 7), og forklaringen er dens påstand, ikke
       // Myntos sin. Det som faktisk blir sendt står under.
       const note = node('blockquote', 'notat');
+      const noteText = node('span', '', approval.note);
+      noteText.setAttribute('data-no-translate', '');
       note.append(
         node('span', 'notat-hvem', t('Agentens forklaring: ', "Agent's explanation: ")),
-        document.createTextNode(approval.note),
+        noteText,
       );
       card.append(note);
     }
@@ -446,8 +444,16 @@ import '../styles/godkjenning.css';
     if (shown !== null) card.append(shown);
 
     const status = node('p', 'status');
+    status.setAttribute('role', 'status');
     status.hidden = true;
     const actions = node('div', 'knapper');
+
+    let cardBusy = false;
+    const busyControls: Array<HTMLButtonElement | HTMLTextAreaElement> = [];
+    const setCardBusy = (busy: boolean): void => {
+      cardBusy = busy;
+      for (const control of busyControls) control.disabled = busy;
+    };
 
     if (approval.kind === 'filing') {
       // Rett til terminen eller året, og til riktig melding når selskapet
@@ -471,6 +477,7 @@ import '../styles/godkjenning.css';
     } else if (approval.is_own) {
       const approve = node('button', 'btn btn-primary', t('Godkjenn', 'Approve'));
       approve.type = 'button';
+      busyControls.push(approve);
       const allowPsd2 = canAllowPsd2Future(approval);
       const allowMottakMail = canAllowMottakMailFuture(approval);
       const allowFutureBtn =
@@ -481,13 +488,16 @@ import '../styles/godkjenning.css';
               t('Godkjenn og tillat fremover', 'Approve and allow going forward'),
             )
           : null;
-      if (allowFutureBtn !== null) allowFutureBtn.type = 'button';
+      if (allowFutureBtn !== null) {
+        allowFutureBtn.type = 'button';
+        busyControls.push(allowFutureBtn);
+      }
 
       const executeApprove = (
         opts: { allowPsd2Future?: boolean; allowMottakMailFuture?: boolean } = {},
       ): void => {
-        approve.disabled = true;
-        if (allowFutureBtn !== null) allowFutureBtn.disabled = true;
+        if (cardBusy) return;
+        setCardBusy(true);
         approve.textContent = t('Utfører …', 'Executing …');
         clearOutcome();
         // Filene kortet viste. Agenten kan legge til en mens kortet står åpent,
@@ -514,8 +524,8 @@ import '../styles/godkjenning.css';
             }
           })
           .catch(async (error: unknown) => {
-            approve.disabled = false;
-            if (allowFutureBtn !== null) allowFutureBtn.disabled = false;
+            if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+            setCardBusy(false);
             approve.textContent = t('Godkjenn', 'Approve');
             const message =
               error instanceof ApiError
@@ -545,6 +555,7 @@ import '../styles/godkjenning.css';
       };
 
       approve.addEventListener('click', () => {
+        if (cardBusy) return;
         if (approval.is_psd2) {
           openPsd2WarningDialog(approval, false, (f) => executeApprove({ allowPsd2Future: f }));
         } else {
@@ -554,8 +565,14 @@ import '../styles/godkjenning.css';
       actions.append(approve);
       if (allowFutureBtn !== null) {
         allowFutureBtn.addEventListener('click', () => {
+          if (cardBusy) return;
           if (allowPsd2) {
-            openPsd2WarningDialog(approval, true, (f) => executeApprove({ allowPsd2Future: f }));
+            openPsd2WarningDialog(approval, true, (f) =>
+              executeApprove({
+                allowPsd2Future: f,
+                ...(allowMottakMail ? { allowMottakMailFuture: true } : {}),
+              }),
+            );
           } else {
             executeApprove({ allowMottakMailFuture: true });
           }
@@ -578,19 +595,25 @@ import '../styles/godkjenning.css';
       const reason = node('textarea', '');
       reason.rows = 2;
       reason.maxLength = 1000;
-      reason.placeholder = t(
+      const reasonHint = t(
         'Hvorfor? (valgfritt, agenten får lese det)',
         'Why? (optional, the agent can read it)',
       );
+      reason.placeholder = reasonHint;
+      reason.setAttribute('aria-label', reasonHint);
       const confirm = node('button', 'btn btn-primary', t('Avvis forespørselen', 'Decline request'));
       confirm.type = 'button';
+      busyControls.push(decline, reason, confirm);
       why.append(reason, confirm);
       decline.addEventListener('click', () => {
+        if (cardBusy) return;
         why.hidden = false;
         reason.focus();
       });
       confirm.addEventListener('click', () => {
-        confirm.disabled = true;
+        if (cardBusy) return;
+        setCardBusy(true);
+        confirm.textContent = t('Avviser …', 'Declining …');
         clearOutcome();
         const text = reason.value.trim();
         void declineRequest(company.id, approval.id, text === '' ? null : text)
@@ -607,7 +630,9 @@ import '../styles/godkjenning.css';
             }
           })
           .catch((error: unknown) => {
-            confirm.disabled = false;
+            if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+            setCardBusy(false);
+            confirm.textContent = t('Avvis forespørselen', 'Decline request');
             setStatus(
               status,
               error instanceof ApiError
@@ -629,138 +654,107 @@ import '../styles/godkjenning.css';
     row.id = `godkjenning-${approval.id}`;
     row.append(node('span', 'avgjort-hva', localizedHeading(approval)));
     const when = approval.decided_at ?? approval.expires_at;
-    const outcome =
-      approval.status === 'done' || approval.status === 'failed' || approval.status === 'running'
-        ? localizedOutcomeText(approval)
-        : localizedStateLabel(approval.status);
-    const reason =
-      approval.decision_note === null
-        ? ''
-        : t(` («${approval.decision_note}»)`, ` ("${approval.decision_note}")`);
-    row.append(node('span', `avgjort-utfall utfall-${approval.status}`, `${outcome}${reason}`));
+    row.append(node('span', `avgjort-utfall utfall-${approval.status}`, localizedDecidedOutcome(approval)));
     row.append(node('span', 'avgjort-dato', dato(when)));
     return row;
   }
 
   function renderLists(): void {
-    // Tallet ved «Godkjenning» i menyen leses bare når siden lastes, så det
-    // følger lista her, ellers sto (1) igjen etter at den siste var godkjent.
     showWaitingCount(waitingItems.length);
     el('#venter').replaceChildren(...waitingItems.map(waitingCard));
     show(el('#ingen-venter'), waitingItems.length === 0);
     show(venterPager, waitingHasMore && waitingItems.length > 0);
     if (waitingHasMore && waitingItems.length > 0) {
-      venterPagerInfo.textContent = t(
-        `Viser ${waitingItems.length} ventende forespørsler. Flere kan lastes inn.`,
-        `Showing ${waitingItems.length} pending requests. More can be loaded.`,
-      );
+      venterPagerInfo.textContent = localizedPagerInfo('waiting', waitingItems.length);
     }
-
     el('#avgjort').replaceChildren(...decidedItems.map(decidedRow));
     show(el('#avgjort-tittel'), decidedItems.length > 0 || historyHasMore);
     show(avgjortPager, historyHasMore);
-    if (historyHasMore) {
-      avgjortPagerInfo.textContent =
-        decidedItems.length > 0
-          ? t(
-              `Viser ${decidedItems.length} avgjorte forespørsler. Flere kan lastes inn.`,
-              `Showing ${decidedItems.length} decided requests. More can be loaded.`,
-            )
-          : t(
-              'Flere historiske forespørsler kan lastes inn.',
-              'More historical requests can be loaded.',
-            );
-    }
+    if (historyHasMore) avgjortPagerInfo.textContent = localizedPagerInfo('decided', decidedItems.length);
+  }
+
+  function resetPagerButton(btn: HTMLButtonElement): void {
+    btn.disabled = false;
+    btn.textContent = t('Vis flere', 'Show more');
   }
 
   async function refresh(): Promise<void> {
+    const ticket = listSeq.next();
+    refreshEpoch += 1;
+    venterMoreSeq.invalidate();
+    avgjortMoreSeq.invalidate();
+    resetPagerButton(venterMoreBtn);
+    resetPagerButton(avgjortMoreBtn);
     const [pendingBatch, allBatch] = await Promise.all([
       listApprovals(company.id, 'pending', { limit: PENDING_PAGE_LIMIT, offset: 0 }),
       listApprovals(company.id, 'all', { limit: HISTORY_PAGE_LIMIT, offset: 0 }),
     ]);
+    if (!listSeq.isCurrent(ticket)) return;
     waitingItems = pendingBatch.filter(isWaiting);
     waitingRawOffset = pendingBatch.length;
     waitingHasMore = pendingBatch.length >= PENDING_PAGE_LIMIT;
-
     decidedItems = allBatch.filter((item) => !isWaiting(item));
     historyRawOffset = allBatch.length;
     historyHasMore = allBatch.length >= HISTORY_PAGE_LIMIT;
-
     if (waitingItems.some((item) => item.needs_id_porten && item.is_own)) {
-      government = await getGovernmentLoginStatus().catch(() => government);
+      const nextGov = await getGovernmentLoginStatus().catch(() => government);
+      if (!listSeq.isCurrent(ticket)) return;
+      government = nextGov;
     }
     renderLists();
     show(el('#content'), true);
   }
 
   venterMoreBtn.addEventListener('click', () => {
+    const epoch = refreshEpoch;
+    const ticket = venterMoreSeq.next();
     venterMoreBtn.disabled = true;
     venterMoreBtn.textContent = t('Laster flere …', 'Loading more …');
     clearStatus(pageStatus);
-    void listApprovals(company.id, 'pending', {
-      limit: PENDING_PAGE_LIMIT,
-      offset: waitingRawOffset,
-    })
+    void listApprovals(company.id, 'pending', { limit: PENDING_PAGE_LIMIT, offset: waitingRawOffset })
       .then(async (batch) => {
+        if (epoch !== refreshEpoch || !venterMoreSeq.isCurrent(ticket)) return;
         waitingRawOffset += batch.length;
         waitingHasMore = batch.length >= PENDING_PAGE_LIMIT;
-        const seen = new Set(waitingItems.map((item) => item.id));
-        for (const item of batch) {
-          if (isWaiting(item) && !seen.has(item.id)) {
-            waitingItems.push(item);
-            seen.add(item.id);
-          }
-        }
+        appendUniqueApprovals(waitingItems, batch, true);
         if (waitingItems.some((item) => item.needs_id_porten && item.is_own) && !government.available) {
-          government = await getGovernmentLoginStatus().catch(() => government);
+          const nextGov = await getGovernmentLoginStatus().catch(() => government);
+          if (epoch !== refreshEpoch || !venterMoreSeq.isCurrent(ticket)) return;
+          government = nextGov;
         }
         renderLists();
       })
       .catch((error: unknown) => {
-        setStatus(
-          pageStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Vi fikk ikke hentet flere forespørsler.', 'Could not load more requests.'),
-        );
+        if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+        if (epoch !== refreshEpoch || !venterMoreSeq.isCurrent(ticket)) return;
+        setStatus(pageStatus, error instanceof ApiError ? error.message : t('Vi fikk ikke hentet flere forespørsler.', 'Could not load more requests.'));
       })
       .finally(() => {
-        venterMoreBtn.disabled = false;
-        venterMoreBtn.textContent = t('Vis flere', 'Show more');
+        if (venterMoreSeq.isCurrent(ticket)) resetPagerButton(venterMoreBtn);
       });
   });
 
   avgjortMoreBtn.addEventListener('click', () => {
+    const epoch = refreshEpoch;
+    const ticket = avgjortMoreSeq.next();
     avgjortMoreBtn.disabled = true;
     avgjortMoreBtn.textContent = t('Laster flere …', 'Loading more …');
     clearStatus(pageStatus);
-    void listApprovals(company.id, 'all', {
-      limit: HISTORY_PAGE_LIMIT,
-      offset: historyRawOffset,
-    })
+    void listApprovals(company.id, 'all', { limit: HISTORY_PAGE_LIMIT, offset: historyRawOffset })
       .then((batch) => {
+        if (epoch !== refreshEpoch || !avgjortMoreSeq.isCurrent(ticket)) return;
         historyRawOffset += batch.length;
         historyHasMore = batch.length >= HISTORY_PAGE_LIMIT;
-        const seen = new Set(decidedItems.map((item) => item.id));
-        for (const item of batch) {
-          if (!isWaiting(item) && !seen.has(item.id)) {
-            decidedItems.push(item);
-            seen.add(item.id);
-          }
-        }
+        appendUniqueApprovals(decidedItems, batch, false);
         renderLists();
       })
       .catch((error: unknown) => {
-        setStatus(
-          pageStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Vi fikk ikke hentet mer historikk.', 'Could not load more history.'),
-        );
+        if (error instanceof ApiError && error.isUnauthenticated) { redirectToLogin(); return; }
+        if (epoch !== refreshEpoch || !avgjortMoreSeq.isCurrent(ticket)) return;
+        setStatus(pageStatus, error instanceof ApiError ? error.message : t('Vi fikk ikke hentet mer historikk.', 'Could not load more history.'));
       })
       .finally(() => {
-        avgjortMoreBtn.disabled = false;
-        avgjortMoreBtn.textContent = t('Vis flere', 'Show more');
+        if (avgjortMoreSeq.isCurrent(ticket)) resetPagerButton(avgjortMoreBtn);
       });
   });
 
@@ -786,6 +780,10 @@ import '../styles/godkjenning.css';
         document.getElementById(target)?.scrollIntoView({ block: 'start' });
       }
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       setStatus(
         pageStatus,
         error instanceof ApiError

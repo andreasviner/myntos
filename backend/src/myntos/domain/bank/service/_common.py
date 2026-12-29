@@ -23,7 +23,7 @@ from myntos.domain.bank.models import (
 )
 from myntos.domain.bank.payment_models import BankVoucherSplitLine
 from myntos.domain.faktura import payments as faktura_payments
-from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.faktura.models import DocumentType, SalesDocument
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import BANK_ACCOUNT
 from myntos.domain.ledger.models import Company, Transaction, TransactionLine
@@ -44,6 +44,7 @@ MATCH_MULTI_VOUCHER = "flere_bilag"
 MATCH_SPLIT_VOUCHER = "splittet_bilag"
 MATCH_INTERNAL_TRANSFER = "overforing"
 MAX_MULTI_VOUCHER_MATCHES = 100
+_MAX_PG_INT32 = 2_147_483_647
 _ORE = Decimal("0.01")
 
 
@@ -118,6 +119,8 @@ async def list_statements(
     db: AsyncSession, *, company: Company, limit: int = 100, offset: int = 0
 ) -> list[BankStatement]:
     """Imported statements, the most recent period first."""
+    if offset > _MAX_PG_INT32:
+        return []
     rows = await db.scalars(
         select(BankStatement)
         .where(BankStatement.company_id == company.id)
@@ -130,6 +133,8 @@ async def list_statements(
 
 
 async def get_statement(db: AsyncSession, *, company: Company, statement_pk: int) -> BankStatement:
+    if statement_pk < 1 or statement_pk > _MAX_PG_INT32:
+        raise BankStatementNotFoundError("finner ikke kontoutskriften")
     statement = await db.scalar(
         select(BankStatement)
         .where(BankStatement.id == statement_pk, BankStatement.company_id == company.id)
@@ -144,6 +149,8 @@ async def get_line(
     db: AsyncSession, *, company: Company, line_pk: int, for_update: bool = False
 ) -> BankStatementLine:
     """One of this company's bank lines, or :class:`BankLineNotFoundError`."""
+    if line_pk < 1 or line_pk > _MAX_PG_INT32:
+        raise BankLineNotFoundError("finner ikke banklinjen")
     stmt = (
         select(BankStatementLine)
         .where(BankStatementLine.id == line_pk, BankStatementLine.company_id == company.id)
@@ -173,6 +180,14 @@ async def list_lines(
     offset: int = 0,
 ) -> list[BankStatementLine]:
     """Bank lines, newest booking first. ``matched`` narrows to one side."""
+    if offset > _MAX_PG_INT32:
+        return []
+    if statement_pk is not None and (statement_pk < 1 or statement_pk > _MAX_PG_INT32):
+        return []
+    if bank_account_id is not None and (bank_account_id < 1 or bank_account_id > _MAX_PG_INT32):
+        return []
+    if sok is not None and "\x00" in sok:
+        return []
     query = (
         select(BankStatementLine)
         .where(BankStatementLine.company_id == company.id)
@@ -223,7 +238,7 @@ async def reversed_vouchers(db: AsyncSession, voucher_pks: Sequence[int]) -> set
         return set()
     rows = await db.scalars(
         select(Transaction.reverses_transaction_pk).where(
-            Transaction.reverses_transaction_pk.in_(list(voucher_pks))
+            Transaction.reverses_transaction_pk.in_(list(set(voucher_pks)))
         )
     )
     return {pk for pk in rows if pk is not None}
@@ -264,15 +279,28 @@ async def invoices_by_kid(
                 SalesDocument.company_id == company.id,
                 SalesDocument.payment_reference.in_(wanted),
                 SalesDocument.document_number.is_not(None),
+                SalesDocument.document_type == DocumentType.FAKTURA,
             )
             .options(selectinload(SalesDocument.lines))
+            .order_by(SalesDocument.id.asc())
         )
     )
     settled = await faktura_payments.settlements(db, company=company, documents=documents)
+    open_states = {
+        faktura_payments.PaymentState.UBETALT,
+        faktura_payments.PaymentState.DELVIS_BETALT,
+    }
     hints: dict[str, InvoiceHint] = {}
     for doc in documents:
         settlement = settled.get(doc.id)
         if doc.payment_reference is None or settlement is None:
+            continue
+        existing_hint = hints.get(doc.payment_reference)
+        if (
+            existing_hint is not None
+            and existing_hint.state in open_states
+            and settlement.state not in open_states
+        ):
             continue
         hints[doc.payment_reference] = InvoiceHint(
             document_id=doc.id,

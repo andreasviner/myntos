@@ -5,7 +5,7 @@
 import { ApiError, type Company, getCompanyRegister, refreshCompany, type RegisterAccess, type RegisteredRoleWithAccess } from '../api';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, orgnummer } from '../format';
-import { isTestCompany } from '../session';
+import { canInCompany, isTestCompany } from '../session';
 import { ROLES, field, type OrgContext } from './state';
 
 export function createRegister(ctx: OrgContext) {
@@ -100,7 +100,7 @@ export function createRegister(ctx: OrgContext) {
     if (ctx.state.register === null) return;
 
     const unit = ctx.state.register.unit;
-    field(list, 'Navn i registeret', unit.name);
+    field(list, 'Navn i registeret', unit.name, { noTranslate: true });
     field(list, 'Organisasjonsform', unit.organisation_form_description);
     field(
       list,
@@ -108,8 +108,9 @@ export function createRegister(ctx: OrgContext) {
       [unit.address_line, [unit.postal_code, unit.city].filter(Boolean).join(' ')]
         .filter((part) => part !== null && part !== '')
         .join(', ') || null,
+      { noTranslate: true },
     );
-    field(list, 'Kommune', unit.municipality);
+    field(list, 'Kommune', unit.municipality, { noTranslate: true });
     field(
       list,
       'Postadresse',
@@ -121,6 +122,7 @@ export function createRegister(ctx: OrgContext) {
           ]
             .filter((part) => part !== '')
             .join(', '),
+      { noTranslate: true },
     );
     field(
       list,
@@ -133,10 +135,10 @@ export function createRegister(ctx: OrgContext) {
       field(list, 'Binæring', `${code} ${description}`);
     }
     field(list, 'Sektor', unit.sector_description);
-    field(list, 'Nettsted', unit.website);
-    field(list, 'Telefon', unit.phone);
-    field(list, 'Mobil', unit.mobile);
-    field(list, 'E-post', unit.email);
+    field(list, 'Nettsted', unit.website, { noTranslate: true });
+    field(list, 'Telefon', unit.phone, { noTranslate: true });
+    field(list, 'Mobil', unit.mobile, { noTranslate: true });
+    field(list, 'E-post', unit.email, { noTranslate: true });
     field(list, 'Stiftet', unit.established_on === null ? null : isoDate(unit.established_on));
     field(
       list,
@@ -170,9 +172,11 @@ export function createRegister(ctx: OrgContext) {
             : `${unit.capital.amount} ${unit.capital.currency}`) +
           (unit.capital.shares === null ? '' : ` · ${unit.capital.shares} aksjer`),
     );
-    field(list, 'Underenhet av', unit.parent_orgnr === null ? null : orgnummer(unit.parent_orgnr));
+    field(list, 'Underenhet av', unit.parent_orgnr === null ? null : orgnummer(unit.parent_orgnr), {
+      noTranslate: true,
+    });
     field(list, 'Målform', unit.language);
-    field(list, 'Tidligere navn', unit.former_names.join(', ') || null);
+    field(list, 'Tidligere navn', unit.former_names.join(', ') || null, { noTranslate: true });
     field(list, 'Vedtektsfestet formål', unit.purpose.join(' ') || null);
     field(list, 'Aktivitet', unit.activity.join(' ') || null);
     // Only when true. "Konkurs: Nei" on every company is noise; "Konkurs: Ja"
@@ -188,6 +192,7 @@ export function createRegister(ctx: OrgContext) {
       const who = document.createElement('td');
       const name = document.createElement('span');
       name.className = 'org-roller-navn';
+      name.dataset.noTranslate = 'true';
       name.textContent = holder.name;
       who.append(name);
       // Only a revisor or a regnskapsfører has one, and then it is what tells
@@ -286,6 +291,7 @@ export function createRegister(ctx: OrgContext) {
     if (detail !== null) {
       const note = document.createElement('span');
       note.className = 'org-tilgang-detalj';
+      if (holder.access === 'invitert') note.dataset.noTranslate = 'true';
       note.textContent = detail;
       td.append(note);
     }
@@ -325,16 +331,19 @@ export function createRegister(ctx: OrgContext) {
    * A company with nothing stored (set up while the register was down) gets
    * one quiet fetch, which then stores it for every visit after this one.
    */
+  let registerLoadSeq = 0;
+
   async function loadStoredRegister(company: Company): Promise<void> {
-    if (company.orgnr === null || isTestCompany(company)) {
+    if (company.orgnr === null || isTestCompany(company) || !canInCompany(company, 'ledger:read')) {
       ctx.state.register = null;
       showRegister();
       showRegisterAge();
       return;
     }
+    const seq = ++registerLoadSeq;
     try {
       const stored = await getCompanyRegister(company.id);
-      if (ctx.state.selskap?.id !== company.id) return;
+      if (seq !== registerLoadSeq || ctx.state.selskap?.id !== company.id) return;
       ctx.state.register = stored;
       showRegister();
       showRegisterAge();
@@ -347,16 +356,16 @@ export function createRegister(ctx: OrgContext) {
 
   /** Ask the register for a fresh answer, and say what it moved. */
   async function loadRegister(company: Company, quiet = false): Promise<void> {
+    const seq = ++registerLoadSeq;
     const status = el<HTMLParagraphElement>('#register-status');
     if (!quiet) setStatus(status, 'Henter fra Enhetsregisteret …', 'ok');
     await refreshCompany(company.id)
       .then((answer) => {
-        ctx.state.register = answer;
         ctx.state.companies = ctx.state.companies.map((item) => (item.id === answer.company.id ? answer.company : item));
-        if (ctx.state.selskap?.id === answer.company.id) {
-          ctx.state.selskap = answer.company;
-          ctx.actions.showSelskap();
-        }
+        if (seq !== registerLoadSeq || ctx.state.selskap?.id !== answer.company.id) return;
+        ctx.state.register = answer;
+        ctx.state.selskap = answer.company;
+        ctx.actions.showSelskap();
         showRegister();
         showRegisterAge();
         setStatus(
@@ -373,7 +382,7 @@ export function createRegister(ctx: OrgContext) {
         // a better answer than blanking the panel because Brønnøysund is busy.
         // Quiet on the automatic pass: the register is a convenience, and a
         // banner about it on page load would sit on top of a page that works.
-        if (quiet) return;
+        if (quiet || seq !== registerLoadSeq || ctx.state.selskap?.id !== company.id) return;
         setStatus(
           status,
           error instanceof ApiError ? error.message : 'Vi fikk ikke kontakt med Enhetsregisteret.',
@@ -405,7 +414,9 @@ export function createRegister(ctx: OrgContext) {
     const button = el<HTMLButtonElement>('#register-hent');
     button.addEventListener('click', () => {
       const company = ctx.state.selskap;
-      if (company === null) return;
+      if (button.disabled || company === null || !ctx.mayAdmin() || company.orgnr === null || isTestCompany(company)) {
+        return;
+      }
       button.disabled = true;
       void loadRegister(company).finally(() => {
         button.disabled = false;

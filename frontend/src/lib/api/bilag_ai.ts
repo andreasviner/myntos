@@ -1,15 +1,7 @@
-import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
+import { streamSsePost } from './ai_stream';
 import type { Direction, DuplicateDocumentMatch } from './cashflow';
-import {
-  API_BASE_URL,
-  ApiError,
-  assertActiveCompany,
-  assertCompanyScope,
-  companyInPath,
-  messageFrom,
-  withLanguageInit,
-} from './core';
+import { ApiError, assertCompanyScope } from './core';
 import type { KiLevel } from './ki';
 
 
@@ -268,6 +260,8 @@ export interface InterpretHandlers {
   bekreftetRetning?: boolean;
   /** The KI level chosen beside the description. `free` when left out. */
   niva?: KiLevel;
+  /** Optional abort signal to cancel an in-flight stream cleanly. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -292,10 +286,6 @@ export const interpretDocumentStreaming = async (
   handlers: InterpretHandlers = {},
 ): Promise<InvoiceSuggestion> => {
   const path = `/api/v1/companies/${companyId}/cashflow/forslag/strom`;
-  // The same guard the plain path applies, and for the same reason: a request
-  // for the wrong company must not be sent, let alone have its answer painted.
-  const scope = companyInPath(path);
-  if (scope !== null) assertActiveCompany(scope);
 
   const form = new FormData();
   for (const file of files) form.append('files', file);
@@ -306,111 +296,55 @@ export const interpretDocumentStreaming = async (
   if (handlers.bekreftetRetning) form.append('bekreftet_retning', 'true');
   form.append('niva', handlers.niva ?? 'free');
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: 'POST',
-      credentials: 'include',
-      ...withLanguageInit({ body: form }),
-    });
-  } catch {
-    throw new ApiError(
-      0,
-      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
-      'network',
-    );
-  }
-
-  if (!response.ok) {
-    const text = await response.text();
-    let body: unknown = null;
-    try {
-      body = text ? JSON.parse(text) : null;
-    } catch {
-      body = null;
-    }
-    const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
-        : null;
-    const err = new ApiError(response.status, messageFrom(response.status, body), code);
-    if (response.status >= 500 && body === null) {
-      reportClientError('api_unexpected_5xx', err);
-    }
-    throw err;
-  }
-  if (response.body === null) {
-    throw new ApiError(
-      0,
-      t('Fikk ikke lest svaret fra serveren.', 'Could not read the response from the server.'),
-      'network',
-    );
-  }
-
   let suggestion: InvoiceSuggestion | null = null;
   let failure: string | null = null;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
 
-  const handle = (frame: string): void => {
-    let name = '';
-    const data: string[] = [];
-    for (const line of frame.split('\n')) {
-      if (line.startsWith('event: ')) name = line.slice('event: '.length);
-      // Only ever one data line per frame here, but the format allows several
-      // and joining them with a newline is what the format says to do.
-      else if (line.startsWith('data: ')) data.push(line.slice('data: '.length));
-    }
-    if (data.length === 0) return;
-    let payload: unknown;
-    try {
-      payload = JSON.parse(data.join('\n'));
-    } catch (error) {
-      // A frame we cannot read costs nothing. The proposal arrives in the last
-      // one, and that is the only frame anything depends on.
-      reportClientError('sse_corrupt_frame', error);
-      return;
-    }
-    if (name === 'dokumenter') handlers.onDocuments?.(payload as DocumentRead[]);
-    else if (name === 'status' && typeof payload === 'object' && payload !== null) {
-      const rec = payload as Partial<InterpretStatus>;
-      handlers.onStatus?.({
-        ...rec,
-        fase: typeof rec.fase === 'string' ? rec.fase : 'tenker',
-        melding:
-          typeof rec.melding === 'string'
-            ? rec.melding
-            : typeof rec.detalj === 'string'
-              ? rec.detalj
-              : '',
-      });
-    } else if (name === 'thinking' && typeof payload === 'object' && payload !== null) {
-      const text = (payload as { tekst?: unknown }).tekst;
-      if (typeof text === 'string' && text !== '') handlers.onThinking?.(text);
-    } else if (name === 'advarsel') handlers.onNotice?.((payload as { melding: string }).melding);
-    else if (name === 'beskrivelse') handlers.onDescription?.((payload as { tekst: string }).tekst);
-    else if (name === 'forslag') suggestion = payload as InvoiceSuggestion;
-    else if (name === 'feil') failure = (payload as { melding: string }).melding;
-  };
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null;
 
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
-      // Frames are separated by a blank line; a partial one stays in the buffer.
-      let split = buffer.indexOf('\n\n');
-      while (split !== -1) {
-        handle(buffer.slice(0, split));
-        buffer = buffer.slice(split + 2);
-        split = buffer.indexOf('\n\n');
+  const scope = await streamSsePost(
+    path,
+    { body: form },
+    (name, payload, companyScope) => {
+      if (name === 'dokumenter' && Array.isArray(payload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, payload);
+        handlers.onDocuments?.(payload as DocumentRead[]);
+      } else if (name === 'status' && isRecord(payload)) {
+        const rec = payload as Partial<InterpretStatus>;
+        handlers.onStatus?.({
+          ...rec,
+          fase: typeof rec.fase === 'string' ? rec.fase : 'tenker',
+          melding:
+            typeof rec.melding === 'string'
+              ? rec.melding
+              : typeof rec.detalj === 'string'
+                ? rec.detalj
+                : '',
+        });
+      } else if (name === 'thinking' && isRecord(payload)) {
+        const text = payload.tekst;
+        if (typeof text === 'string' && text !== '') handlers.onThinking?.(text);
+      } else if (name === 'advarsel' && isRecord(payload)) {
+        const msg = payload.melding;
+        if (typeof msg === 'string') handlers.onNotice?.(msg);
+      } else if (name === 'beskrivelse' && isRecord(payload)) {
+        const text = payload.tekst;
+        if (typeof text === 'string') handlers.onDescription?.(text);
+      } else if (name === 'forslag' && isRecord(payload)) {
+        suggestion = payload as unknown as InvoiceSuggestion;
+      } else if (name === 'feil' && isRecord(payload)) {
+        const msg = payload.melding;
+        failure =
+          typeof msg === 'string' && msg.trim() !== ''
+            ? msg
+            : t(
+                'Lesingen ble avbrutt før forslaget var ferdig.',
+                'Reading was interrupted before the suggestion finished.',
+              );
       }
-      if (done) break;
-    }
-    if (buffer.trim() !== '') handle(buffer);
-  } finally {
-    reader.releaseLock();
-  }
+    },
+    handlers.signal,
+  );
 
   if (failure !== null) throw new ApiError(500, failure, 'stream');
   if (suggestion === null) {

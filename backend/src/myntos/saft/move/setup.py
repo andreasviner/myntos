@@ -23,6 +23,7 @@ from myntos.domain.ledger.models import (
     Account,
     Company,
     DimensionType,
+    DimensionValue,
     FinancialYear,
     Journal,
     PartyType,
@@ -70,7 +71,10 @@ def _merge_accounts(groups: Sequence[Sequence[AccountToAdd]]) -> list[AccountToA
 def _party_key(add: PartyToAdd) -> tuple[PartyType, str]:
     if add.orgnr:
         return add.party_type, f"orgnr:{add.orgnr}"
-    return add.party_type, "navn:" + "".join(ch for ch in add.name.lower() if ch.isalnum())
+    norm = "".join(ch for ch in add.name.lower() if ch.isalnum())
+    if norm:
+        return add.party_type, f"navn:{norm}"
+    return add.party_type, f"id:{add.source_id}"
 
 
 def _merge_parties(groups: Sequence[Sequence[PartyToAdd]]) -> list[PartyToAdd]:
@@ -182,7 +186,11 @@ async def _add_parties(db: AsyncSession, company: Company, to_add: Sequence[Part
 
 
 async def _add_dimensions(
-    db: AsyncSession, company: Company, to_add: Sequence[DimensionToAdd]
+    db: AsyncSession,
+    company: Company,
+    to_add: Sequence[DimensionToAdd],
+    *,
+    preview: bool = False,
 ) -> None:
     made: dict[str, int] = {}
     for add in to_add:
@@ -198,13 +206,31 @@ async def _add_dimensions(
             )
             dimension_pk = dimension.id
             made[add.code] = dimension_pk
-        await dimensions.create_value(
-            db,
-            company=company,
-            dimension_pk=dimension_pk,
-            value=add.value,
-            description=add.description,
-        )
+        if preview:
+            # Preview runs in a rolled-back transaction: validate and insert
+            # directly without taking an exclusive ``DimensionType FOR UPDATE``
+            # row lock that would stall concurrent live writes.
+            code = dimensions.validate_value(add.value)
+            name = dimensions._validate_description(add.description, "verdien")
+            dim = await dimensions.get_dimension(
+                db, company=company, dimension_pk=dimension_pk, populate_existing=True
+            )
+            if any(v.value.casefold() == code.casefold() for v in dim.values):
+                continue
+            val = DimensionValue(
+                dimension_type_id=dim.id, value=code, description=name, is_active=True
+            )
+            db.add(val)
+            await db.flush()
+            dim.values.append(val)
+        else:
+            await dimensions.create_value(
+                db,
+                company=company,
+                dimension_pk=dimension_pk,
+                value=add.value,
+                description=add.description,
+            )
 
 
 async def _mark_bank_accounts(
@@ -214,11 +240,13 @@ async def _mark_bank_accounts(
     *,
     may_chart: bool,
     account_mappings: Mapping[str, AccountMappingChoice] | None = None,
+    mutate: bool = True,
 ) -> tuple[list[Finding], set[str]]:
     """Mark the accounts the files or mapping name as the company's bank, and say so.
 
     Returns ``(findings, marked_numbers)`` so the review can show which accounts
-    count as bank accounts.
+    count as bank accounts. When ``mutate`` is False (preview mode), computes the
+    same findings and ``marked`` set without updating existing ``Account`` rows.
     """
     named: dict[str, str] = {}
     for balances in files:
@@ -263,7 +291,8 @@ async def _mark_bank_accounts(
             else f"Konto {number} {account.description} er valgt som bankkonto"
         )
         if may_chart:
-            account.is_bank_account = True
+            if mutate:
+                account.is_bank_account = True
             marked.add(number)
             if bank_digits is not None:
                 found.append(
@@ -283,7 +312,8 @@ async def _mark_bank_accounts(
                     "Kontoplan, så regner oversikten pengene der med i banken.",
                 )
             )
-    await db.flush()
+    if mutate:
+        await db.flush()
     return found, marked
 
 
@@ -296,6 +326,12 @@ def record_observed_rates(entries: SaftEntries, seen: dict[str, set[Decimal]]) -
                 standard, _, mapped_to_na = resolve_tax_code(tax.code, file_codes)
                 if is_placeholder_tax_code(standard) or (
                     mapped_to_na and standard not in TAX_CODES_BY_CODE
+                ):
+                    continue
+                if (
+                    not tax.percentage.is_finite()
+                    or tax.percentage < Decimal("0")
+                    or tax.percentage >= Decimal("100000")
                 ):
                     continue
                 seen.setdefault(standard, set()).add((tax.percentage / 100).quantize(_RATE))

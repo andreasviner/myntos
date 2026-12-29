@@ -60,7 +60,7 @@ from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
 from myntos.domain.ledger.chart import NO_VAT_CODE
 from myntos.domain.ledger.errors import ClosedFinancialYearError
-from myntos.domain.ledger.models import Company, FinancialYear, Transaction
+from myntos.domain.ledger.models import Company, Transaction
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import PaymentMethod
 
@@ -495,18 +495,25 @@ async def book_smart_lines(
                 "Før den som vanlig bilag i stedet"
             )
         await period_locks.require_period_open(db, company=company, on=line.booking_date)
-        fy = await db.scalar(
-            select(FinancialYear).where(
-                FinancialYear.company_id == company.id,
-                FinancialYear.year == line.booking_date.year,
-            )
-        )
-        if fy is not None and fy.closed_at is not None:
-            raise ClosedFinancialYearError(
-                f"regnskapsåret {line.booking_date.year} er avsluttet. "
-                "Gjenåpne året under Årsavslutning før banklinjene kan bokføres"
-            )
         detected[line.id] = suggestion
+
+    # Canonical lock order: pre-lock all distinct FinancialYear rows in ascending
+    # year order BEFORE record_cash_flow acquires Journal(KASSE) FOR UPDATE.
+    min_date_by_year: dict[int, date] = {}
+    for line in ordered_lines:
+        prev_day = min_date_by_year.get(line.booking_date.year)
+        if prev_day is None or line.booking_date < prev_day:
+            min_date_by_year[line.booking_date.year] = line.booking_date
+    for fy_year in sorted(min_date_by_year):
+        try:
+            await ledger_service.ensure_financial_year(
+                db, company, fy_year, on=min_date_by_year[fy_year]
+            )
+        except ClosedFinancialYearError as error:
+            raise ClosedFinancialYearError(
+                f"regnskapsåret {fy_year} er avsluttet. "
+                "Gjenåpne året under Årsavslutning før banklinjene kan bokføres"
+            ) from error
 
     buckets: list[tuple[SmartSuggestion, list[BankStatementLine]]] = []
     if group_same_day:

@@ -24,7 +24,7 @@ double-billing; deleting an unissued draft on «Faktura» unlocks them again.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees «Du har
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees «Du har
   lesetilgang» and can inspect projects, hours and expenses without editing.
 - To create a draft invoice from a project, the customer must exist under
   «Parter» ([Add a customer](https://myntos.no/llms/help/customers-and-suppliers/add-a-customer.md)).

@@ -24,12 +24,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.auth import agent_keys
-from myntos.auth.company_2fa import assert_company_2fa_satisfied
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.identity.access import Permission, has_permission, require_permission
@@ -55,9 +54,11 @@ from myntos.domain.identity.models import (
 from myntos.domain.identity.service import is_bankid_account
 from myntos.domain.klienter.service import _filter_2fa_compliant_pairs
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company
 
 MAX_BATCH_COMPANIES = 100
+_MAX_PG_INT32 = 2_147_483_647
 YEAR_EXPIRY_WARNING_DAYS = 30
 IDLE_EXPIRY_WARNING_DAYS = 7
 
@@ -210,6 +211,7 @@ async def _pending_approvals_by_company(
                 AgentApproval.expires_at > now,
                 AgentKey.revoked_at.is_(None),
                 AgentKey.kind == AgentKeyKind.AGENT,
+                or_(AgentKey.expires_at.is_(None), AgentKey.expires_at > now),
             )
             .group_by(AgentApproval.company_id, AgentKey.user_id)
         )
@@ -369,22 +371,62 @@ async def batch_issue_client_keys(
         raise InvalidAgentScopeError(
             f"du kan opprette nøkler for høyst {MAX_BATCH_COMPANIES} selskaper om gangen"
         )
-    if await is_bankid_account(db, user.id):
+    if "\x00" in name:
+        raise InvalidAgentScopeError("feltet inneholder ugyldige tegn")
+    for cid in unique_ids:
+        if cid < 1 or cid > _MAX_PG_INT32:
+            raise CompanyNotFoundError("finner ikke selskapet")
+
+    # Acquire canonical User -> Company lock order BEFORE checking BankID status
+    # or locking companies, so concurrent BankID switches, password resets,
+    # session revocations, or account erasure cannot race past batch issuance.
+    locked_user, live_session = await agent_keys.lock_active_user_and_session(
+        db, user_id=user.id, session=session, action="opprette en API-nøkkel"
+    )
+    if await is_bankid_account(db, locked_user.id):
         raise BankidAccountError(
             "en konto som logger inn med BankID kan ikke lage nøkler ennå. Vi har spurt BankID "
             "om vilkårene deres tillater det, og slår det på hvis svaret er ja."
         )
 
-    resolved: list[tuple[Company, CompanyMembership]] = []
+    # Lock target (Company, CompanyMembership) rows in ascending company_id order
+    # BEFORE checking agent_access_enabled, role, 2FA, or mutating any row.
+    # Filtering by CompanyMembership.user_id and Company.closed_at IS NULL ensures
+    # we never acquire locks on unowned or closed companies, while deterministic
+    # ordering prevents PostgreSQL deadlocks across concurrent batch calls and
+    # serializes with PUT /agent-access and membership changes.
+    sorted_ids = sorted(unique_ids)
+    locked_rows = (
+        await db.execute(
+            select(Company, CompanyMembership)
+            .join(CompanyMembership, CompanyMembership.company_id == Company.id)
+            .where(
+                Company.id.in_(sorted_ids),
+                Company.closed_at.is_(None),
+                CompanyMembership.user_id == locked_user.id,
+            )
+            .order_by(Company.id.asc())
+            .with_for_update(of=(Company, CompanyMembership))
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    locked_by_id: dict[int, tuple[Company, CompanyMembership]] = {
+        company.id: (company, membership) for company, membership in locked_rows
+    }
+
+    resolved_by_id: dict[int, tuple[Company, CompanyMembership]] = {}
     to_enable: list[Company] = []
 
     for cid in unique_ids:
-        company, membership = await ledger_service.get_company_for_user(
-            db, company_id=cid, user_id=user.id
-        )
+        pair = locked_by_id.get(cid)
+        if pair is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        company, membership = pair
         if not has_permission(membership.role, Permission.LEDGER_READ):
             raise PermissionDeniedError("du har ikke regnskapstilgang i alle valgte selskaper.")
-        await assert_company_2fa_satisfied(db, company, user, session=session)
+        await agent_keys.assert_fresh_company_2fa(
+            db, company=company, user=locked_user, session=live_session
+        )
         require_permission(membership.role, Permission.AGENT_KEY_CREATE)
         agent_keys.require_role_allows(membership.role, scopes | approval_scopes)
 
@@ -401,43 +443,48 @@ async def batch_issue_client_keys(
                     f"nøkler for KI-agenter og API er slått av for {company.name}. "
                     "Bekreft at du vil slå på nøkler for de valgte selskapene før du oppretter."
                 )
-        resolved.append((company, membership))
+        resolved_by_id[cid] = (company, membership)
 
     enabled_ids: list[int] = []
-    for company in to_enable:
+    for company in sorted(to_enable, key=lambda c: c.id):
         company.agent_access_enabled = True
         enabled_ids.append(company.id)
+    if enabled_ids:
+        await db.flush()
 
     now = utc_now()
-    issued_items: list[BatchIssuedClientKey] = []
-    for company, membership in resolved:
+    issued_by_company: dict[int, BatchIssuedClientKey] = {}
+    for cid in sorted_ids:
+        company, membership = resolved_by_id[cid]
         issued = await agent_keys.issue_key(
             db,
             company=company,
             membership=membership,
-            user=user,
+            user=locked_user,
             name=name,
             scopes=scopes,
             approval_scopes=approval_scopes,
+            lock_user=False,
+            session=live_session,
         )
-        issued.key.user = user
+        issued.key.user = locked_user
         can_manage = has_permission(membership.role, Permission.MEMBER_MANAGE)
-        issued_items.append(
-            BatchIssuedClientKey(
-                company_id=company.id,
-                company_name=company.name,
-                orgnr=company.orgnr,
-                key=_to_key_item(
-                    issued.key,
-                    viewer_user_id=user.id,
-                    can_manage_company=can_manage,
-                    now=now,
-                ),
-                connection_key=issued.connection_key,
-            )
+        issued_by_company[cid] = BatchIssuedClientKey(
+            company_id=company.id,
+            company_name=company.name,
+            orgnr=company.orgnr,
+            key=_to_key_item(
+                issued.key,
+                viewer_user_id=locked_user.id,
+                can_manage_company=can_manage,
+                now=now,
+            ),
+            connection_key=issued.connection_key,
         )
 
-    return BatchIssueResult(issued=issued_items, enabled_access_company_ids=enabled_ids)
+    issued_items = [issued_by_company[cid] for cid in unique_ids]
+    ordered_enabled = [cid for cid in unique_ids if cid in set(enabled_ids)]
+    return BatchIssueResult(issued=issued_items, enabled_access_company_ids=ordered_enabled)
 
 
 async def batch_stop_client_keys(
@@ -453,24 +500,82 @@ async def batch_stop_client_keys(
         raise InvalidAgentScopeError("velg minst en nøkkel å stoppe")
     if len(unique_refs) > MAX_BATCH_COMPANIES:
         raise InvalidAgentScopeError(f"du kan stoppe høyst {MAX_BATCH_COMPANIES} nøkler om gangen")
-
-    # Validate every target first so a bad reference never leaves a partial stop.
-    targets: list[AgentKey] = []
-    company_cache: dict[int, tuple[Company, CompanyMembership]] = {}
     for cid, kid in unique_refs:
-        cached = company_cache.get(cid)
-        if cached is None:
-            company, membership = await ledger_service.get_company_for_user(
-                db, company_id=cid, user_id=user.id
+        if cid < 1 or cid > _MAX_PG_INT32:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        if kid < 1 or kid > _MAX_PG_INT32:
+            raise AgentKeyNotFoundError("fant ingen slik nøkkel")
+
+    # Acquire canonical User -> Company -> AgentKey lock order so concurrent
+    # session revocation, role demotion, member removal, or 2FA tightening
+    # cannot race with revoking keys across clients.
+    locked_user, live_session = await agent_keys.lock_active_user_and_session(
+        db, user_id=user.id, session=session, action="stoppe en API-nøkkel"
+    )
+
+    sorted_company_ids = sorted({cid for cid, _ in unique_refs})
+    locked_company_rows = (
+        await db.execute(
+            select(Company, CompanyMembership)
+            .join(CompanyMembership, CompanyMembership.company_id == Company.id)
+            .where(
+                Company.id.in_(sorted_company_ids),
+                Company.closed_at.is_(None),
+                CompanyMembership.user_id == locked_user.id,
             )
-            if not has_permission(membership.role, Permission.LEDGER_READ):
-                raise PermissionDeniedError("du har ikke regnskapstilgang i alle valgte selskaper.")
-            await assert_company_2fa_satisfied(db, company, user, session=session)
-            cached = (company, membership)
-            company_cache[cid] = cached
-        company, membership = cached
-        key = await agent_keys.get_key(db, company_id=company.id, key_id=kid)
-        if key.user_id != user.id and not has_permission(membership.role, Permission.MEMBER_MANAGE):
+            .order_by(Company.id.asc())
+            .with_for_update(of=(Company, CompanyMembership))
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    company_cache: dict[int, tuple[Company, CompanyMembership]] = {
+        company.id: (company, membership) for company, membership in locked_company_rows
+    }
+    for cid in sorted_company_ids:
+        pair = company_cache.get(cid)
+        if pair is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        company, membership = pair
+        if not has_permission(membership.role, Permission.LEDGER_READ):
+            raise PermissionDeniedError("du har ikke regnskapstilgang i alle valgte selskaper.")
+        await agent_keys.assert_fresh_company_2fa(
+            db, company=company, user=locked_user, session=live_session
+        )
+
+    # Lock only agent keys belonging to already-verified companies in ascending
+    # key id order so concurrent batch revokes cannot deadlock and key revocation
+    # serializes cleanly with exchange_connection_key() and refresh().
+    sorted_key_ids = sorted({kid for _, kid in unique_refs})
+    locked_keys = list(
+        (
+            await db.scalars(
+                select(AgentKey)
+                .where(
+                    AgentKey.id.in_(sorted_key_ids),
+                    AgentKey.company_id.in_(sorted_company_ids),
+                    AgentKey.kind == AgentKeyKind.AGENT,
+                )
+                .order_by(AgentKey.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
+    keys_by_pair: dict[tuple[int, int], AgentKey] = {
+        (key.company_id, key.id): key for key in locked_keys
+    }
+
+    # Validate every target before mutating any row so a bad reference never
+    # leaves a partial stop behind.
+    targets: list[AgentKey] = []
+    for cid, kid in unique_refs:
+        _, membership = company_cache[cid]
+        key = keys_by_pair.get((cid, kid))
+        if key is None:
+            raise AgentKeyNotFoundError("fant ingen slik nøkkel")
+        if key.user_id != locked_user.id and not has_permission(
+            membership.role, Permission.MEMBER_MANAGE
+        ):
             raise AgentKeyNotFoundError("fant ingen slik nøkkel")
         targets.append(key)
 

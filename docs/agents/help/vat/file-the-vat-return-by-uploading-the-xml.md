@@ -21,7 +21,8 @@ it itself, and a way to look at exactly what the melding contains.
 
 ## Before they start
 
-- Any role can download the file.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can download the file.
 - Uploading it is done at Skatteetaten, with their own login there.
 
 ## Steps

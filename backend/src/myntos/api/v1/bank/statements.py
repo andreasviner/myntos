@@ -30,7 +30,9 @@ from myntos.api.v1.bank.schemas import (
     StatementResponse,
 )
 from myntos.core.error_messages_en import localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bank.service._common import _MAX_PG_INT32
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.integrations import open_banking
@@ -63,6 +65,7 @@ async def import_statement(
     whose period overlaps one already imported adds only the lines that are new.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     result = await bank_service.import_statement_file(
         db,
@@ -115,6 +118,7 @@ async def preview_csv_statement(
     ``bank_statement_conflict``; 413 ``document_too_large``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     mapping = _parse_csv_mapping_json(mapping_json)
     preview = await bank_service.preview_statement_csv(
@@ -158,6 +162,8 @@ async def preview_csv_statement(
                 direction=line.direction,
                 amount=line.amount,
                 currency=line.currency,
+                original_currency=line.original_currency,
+                original_amount=line.original_amount,
                 counterparty_name=line.counterparty_name,
                 remittance=line.remittance,
                 kid=line.kid,
@@ -208,6 +214,7 @@ async def import_csv_statement(
     ``document_too_large``. Needs ``ledger:write`` and ``post`` key scope.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     mapping = _parse_csv_mapping_json(mapping_json)
     result = await bank_service.import_statement_csv(
@@ -234,7 +241,7 @@ async def list_statements(
     context: CurrentCompany,
     db: DbSession,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=_MAX_PG_INT32),
 ) -> list[StatementResponse]:
     """The bank statements (kontoutskrifter) imported into these books, latest period first.
 
@@ -292,6 +299,7 @@ async def download_statement(
         from myntos.domain.identity.errors import PermissionDeniedError
 
         raise PermissionDeniedError("Nøkkelen har ikke tilgang til kontoutskrifter fra PSD2.")
+    await release_db_before_io(db)
     content = await storage.load(statement.file.storage_key)
     media_type = statement.file.content_type
     extension = _EXTENSIONS_BY_MEDIA_TYPE.get(media_type, "xml")

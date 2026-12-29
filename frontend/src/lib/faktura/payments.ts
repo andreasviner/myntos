@@ -13,8 +13,10 @@ import { el, setStatus, show } from '../dom';
 import { canMarkInvoiceUnpaid, isReversiblePayment } from '../faktura-detail';
 import { isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
+import { computeFxSettlementPreview } from './decimal_math';
 import { button } from './dom';
 import {
+  decimalSign,
   formatDecimal,
   formatMoney,
   owing,
@@ -79,41 +81,34 @@ export function updatePaymentFxPreview(ctx: FakturaContext): void {
     preview.textContent = '';
     return;
   }
-  const rawPaidNok = normaliseAmount(
-    ctx.dom.paymentForm.querySelector<HTMLInputElement>('[name="amount"]')?.value ?? '',
-  );
-  const rawForeign = normaliseAmount(
-    ctx.dom.paymentForm.querySelector<HTMLInputElement>('[name="settled_foreign_amount"]')?.value ?? '',
-  );
-  const paidNokNum = rawPaidNok === null ? NaN : Number(rawPaidNok);
-  const outstandingForeign = Number(ctx.state.paying.outstanding ?? '0');
-  const outstandingNok = Number(ctx.state.paying.outstanding_nok ?? '0');
-  const settledForeign = rawForeign === null ? outstandingForeign : Number(rawForeign);
-  const rate = Number(ctx.state.paying.exchange_rate ?? '0');
-  if (!Number.isFinite(paidNokNum) || paidNokNum <= 0 || settledForeign <= 0) {
+  const result = computeFxSettlementPreview({
+    paidNokRaw: ctx.dom.paymentForm.querySelector<HTMLInputElement>('[name="amount"]')?.value ?? '',
+    settledForeignRaw:
+      ctx.dom.paymentForm.querySelector<HTMLInputElement>('[name="settled_foreign_amount"]')?.value ??
+      '',
+    remainingForeign: ctx.state.paying.outstanding ?? '0',
+    remainingNok: ctx.state.paying.outstanding_nok ?? '0',
+    exchangeRate: ctx.state.paying.exchange_rate ?? '0',
+    direction: 'payment',
+  });
+  if (result === null) {
     preview.textContent = '';
     return;
   }
-  // På sluttbetaling avregnes eksakt gjenstående NOK på 1500 slik at kontoen nulles rent.
-  const carryingNok =
-    Math.abs(settledForeign - outstandingForeign) < 0.005 || settledForeign >= outstandingForeign
-      ? outstandingNok
-      : Math.min(outstandingNok, Math.round(settledForeign * rate * 100) / 100);
-  const diff = Math.round((paidNokNum - carryingNok) * 100) / 100;
-  if (diff > 0) {
+  if (result.sign > 0) {
     preview.textContent = t(
-      `Beregnet valutagevinst (agio, konto 8060): ${kroner(diff.toFixed(2))} (bokført fordring 1500: ${kroner(carryingNok.toFixed(2))}).`,
-      `Estimated FX gain (account 8060): ${kroner(diff.toFixed(2))} (booked receivable 1500: ${kroner(carryingNok.toFixed(2))}).`,
+      `Beregnet valutagevinst (agio, konto 8060): ${kroner(result.diffAbs)} (bokført fordring 1500: ${kroner(result.carryingNok)}).`,
+      `Estimated FX gain (account 8060): ${kroner(result.diffAbs)} (booked receivable 1500: ${kroner(result.carryingNok)}).`,
     );
-  } else if (diff < 0) {
+  } else if (result.sign < 0) {
     preview.textContent = t(
-      `Beregnet valutatap (disagio, konto 8160): ${kroner(Math.abs(diff).toFixed(2))} (bokført fordring 1500: ${kroner(carryingNok.toFixed(2))}).`,
-      `Estimated FX loss (account 8160): ${kroner(Math.abs(diff).toFixed(2))} (booked receivable 1500: ${kroner(carryingNok.toFixed(2))}).`,
+      `Beregnet valutatap (disagio, konto 8160): ${kroner(result.diffAbs)} (bokført fordring 1500: ${kroner(result.carryingNok)}).`,
+      `Estimated FX loss (account 8160): ${kroner(result.diffAbs)} (booked receivable 1500: ${kroner(result.carryingNok)}).`,
     );
   } else {
     preview.textContent = t(
-      `Ingen kursdifferanse (0,00 kr mot bokført fordring ${kroner(carryingNok.toFixed(2))}).`,
-      `No FX difference (NOK 0.00 against booked receivable ${kroner(carryingNok.toFixed(2))}).`,
+      `Ingen kursdifferanse (0,00 kr mot bokført fordring ${kroner(result.carryingNok)}).`,
+      `No FX difference (NOK 0.00 against booked receivable ${kroner(result.carryingNok)}).`,
     );
   }
 }
@@ -214,8 +209,9 @@ export function renderPayment(ctx: FakturaContext, item: Faktura): void {
 }
 
 export async function submitPayment(ctx: FakturaContext): Promise<void> {
-  if (ctx.state.paying === null) return;
-  const isForeign = ctx.state.paying.currency_code !== 'NOK';
+  const target = ctx.state.paying;
+  if (target === null || ctx.dom.paymentSubmit.disabled) return;
+  const isForeign = target.currency_code !== 'NOK';
   const data = new FormData(ctx.dom.paymentForm);
   const paidOn = String(data.get('paid_on') ?? '');
   const amount = normaliseAmount(String(data.get('amount') ?? ''));
@@ -248,8 +244,8 @@ export async function submitPayment(ctx: FakturaContext): Promise<void> {
     setStatus(
       ctx.dom.paymentStatus,
       t(
-        `Skriv et gyldig avregnet beløp i ${ctx.state.paying.currency_code}, eller la feltet stå tomt.`,
-        `Enter a valid settled amount in ${ctx.state.paying.currency_code}, or leave the field empty.`,
+        `Skriv et gyldig avregnet beløp i ${target.currency_code}, eller la feltet stå tomt.`,
+        `Enter a valid settled amount in ${target.currency_code}, or leave the field empty.`,
       ),
     );
     return;
@@ -259,7 +255,7 @@ export async function submitPayment(ctx: FakturaContext): Promise<void> {
   try {
     const updated = await registerInvoicePayment(
       ctx.state.company.id,
-      ctx.state.paying.id,
+      target.id,
       isForeign
         ? {
             paid_on: paidOn,
@@ -275,37 +271,41 @@ export async function submitPayment(ctx: FakturaContext): Promise<void> {
             payment_method: method,
           },
     );
-    ctx.state.paying = updated;
-    renderPayment(ctx, updated);
-    const latest = updated.payments[updated.payments.length - 1];
-    const overpay = Number(latest?.overpayment_amount ?? '0');
-    const overpayNote =
-      overpay > 0
-        ? t(
-            ` Overskytende ${kroner(overpay.toFixed(2))} er ført på konto 2900 Forskudd fra kunder.`,
-            ` Excess ${kroner(overpay.toFixed(2))} has been posted to account 2900 Customer advances.`,
-          )
-        : '';
-    setStatus(
-      ctx.dom.paymentStatus,
-      updated.payment_state === 'betalt'
-        ? t(
-            `Faktura ${updated.document_number} er betalt.${overpayNote}`,
-            `Invoice ${updated.document_number} is paid.${overpayNote}`,
-          )
-        : t(
-            `Innbetalingen er registrert. Det står ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} igjen.`,
-            `Payment recorded. ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} remains open.`,
-          ),
-      'ok',
-    );
+    if (ctx.state.paying?.id === target.id) {
+      ctx.state.paying = updated;
+      renderPayment(ctx, updated);
+      const latest = updated.payments[updated.payments.length - 1];
+      const overpayRaw = latest?.overpayment_amount;
+      const overpayNote =
+        decimalSign(overpayRaw) > 0 && overpayRaw !== undefined && overpayRaw !== null
+          ? t(
+              ` Overskytende ${kroner(overpayRaw)} er ført på konto 2900 Forskudd fra kunder.`,
+              ` Excess ${kroner(overpayRaw)} has been posted to account 2900 Customer advances.`,
+            )
+          : '';
+      setStatus(
+        ctx.dom.paymentStatus,
+        updated.payment_state === 'betalt'
+          ? t(
+              `Faktura ${updated.document_number} er betalt.${overpayNote}`,
+              `Invoice ${updated.document_number} is paid.${overpayNote}`,
+            )
+          : t(
+              `Innbetalingen er registrert. Det står ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} igjen.`,
+              `Payment recorded. ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} remains open.`,
+            ),
+        'ok',
+      );
+    }
   } catch (error: unknown) {
-    setStatus(
-      ctx.dom.paymentStatus,
-      error instanceof ApiError
-        ? error.message
-        : t('Innbetalingen ble ikke registrert.', 'Could not record the payment.'),
-    );
+    if (ctx.state.paying?.id === target.id) {
+      setStatus(
+        ctx.dom.paymentStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Innbetalingen ble ikke registrert.', 'Could not record the payment.'),
+      );
+    }
     return;
   } finally {
     ctx.dom.paymentSubmit.disabled = false;
@@ -343,6 +343,7 @@ export async function undoPayment(ctx: FakturaContext,
   statusTarget: HTMLParagraphElement = ctx.dom.paymentStatus,
   trigger?: HTMLButtonElement,
 ): Promise<void> {
+  if (trigger?.disabled) return;
   const payment = item.payments.find((each) => each.voucher_id === voucherId);
   if (payment === undefined) return;
   const confirmed = window.confirm(
@@ -361,16 +362,23 @@ export async function undoPayment(ctx: FakturaContext,
     trigger.disabled = true;
     trigger.textContent = t('Reverserer …', 'Reversing …');
   }
+  const isStatusTargetActive = (): boolean => {
+    if (statusTarget === ctx.dom.paymentStatus) return ctx.state.paying?.id === item.id;
+    if (statusTarget === ctx.dom.detailStatus) return ctx.state.viewing?.id === item.id;
+    return true;
+  };
   let updated: Faktura;
   try {
     updated = await reverseInvoicePayment(ctx.state.company.id, item.id, voucherId);
   } catch (error: unknown) {
-    setStatus(
-      statusTarget,
-      error instanceof ApiError
-        ? error.message
-        : t('Reverseringen feilet.', 'Reversal failed.'),
-    );
+    if (isStatusTargetActive()) {
+      setStatus(
+        statusTarget,
+        error instanceof ApiError
+          ? error.message
+          : t('Reverseringen feilet.', 'Reversal failed.'),
+      );
+    }
     if (trigger !== undefined) {
       trigger.disabled = false;
       trigger.textContent = prevLabel;
@@ -387,19 +395,21 @@ export async function undoPayment(ctx: FakturaContext,
     ctx.actions.renderDetail(updated);
   }
   await refreshAfterPayment(ctx);
-  const message =
-    updated.payment_state === 'ubetalt'
-      ? t(
-          `Innbetalingen er reversert. Faktura ${updated.document_number ?? ''} er nå ubetalt.`,
-          `Payment reversed. Invoice ${updated.document_number ?? ''} is now unpaid.`,
-        )
-      : updated.payment_state === 'delvis_betalt'
+  if (isStatusTargetActive()) {
+    const message =
+      updated.payment_state === 'ubetalt'
         ? t(
-            `Innbetalingen er reversert. Det står ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} igjen.`,
-            `Payment reversed. ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} remains open.`,
+            `Innbetalingen er reversert. Faktura ${updated.document_number ?? ''} er nå ubetalt.`,
+            `Payment reversed. Invoice ${updated.document_number ?? ''} is now unpaid.`,
           )
-        : t('Innbetalingen er reversert.', 'Payment reversed.');
-  setStatus(statusTarget, message, 'ok');
+        : updated.payment_state === 'delvis_betalt'
+          ? t(
+              `Innbetalingen er reversert. Det står ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} igjen.`,
+              `Payment reversed. ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} remains open.`,
+            )
+          : t('Innbetalingen er reversert.', 'Payment reversed.');
+    setStatus(statusTarget, message, 'ok');
+  }
 }
 
 /**
@@ -411,7 +421,7 @@ export async function unpayInvoice(ctx: FakturaContext,
   statusTarget: HTMLParagraphElement,
   trigger?: HTMLButtonElement,
 ): Promise<void> {
-  if (!canMarkInvoiceUnpaid(item, ctx.state.mayWriteBooks)) return;
+  if (trigger?.disabled || !canMarkInvoiceUnpaid(item, ctx.state.mayWriteBooks)) return;
   const num = item.document_number ?? '';
   const prompt =
     item.payments.length === 1
@@ -441,19 +451,26 @@ export async function unpayInvoice(ctx: FakturaContext,
     trigger.disabled = true;
     trigger.textContent = t('Reverserer …', 'Reversing …');
   }
+  const isStatusTargetActive = (): boolean => {
+    if (statusTarget === ctx.dom.paymentStatus) return ctx.state.paying?.id === item.id;
+    if (statusTarget === ctx.dom.detailStatus) return ctx.state.viewing?.id === item.id;
+    return true;
+  };
   let updated: Faktura;
   try {
     updated = await reverseAllInvoicePayments(ctx.state.company.id, item.id);
   } catch (error: unknown) {
-    setStatus(
-      statusTarget,
-      error instanceof ApiError
-        ? error.message
-        : t(
-            'Vi fikk ikke markert fakturaen som ubetalt.',
-            'Could not mark the invoice as unpaid.',
-          ),
-    );
+    if (isStatusTargetActive()) {
+      setStatus(
+        statusTarget,
+        error instanceof ApiError
+          ? error.message
+          : t(
+              'Vi fikk ikke markert fakturaen som ubetalt.',
+              'Could not mark the invoice as unpaid.',
+            ),
+      );
+    }
     if (trigger !== undefined) {
       trigger.disabled = false;
       trigger.textContent = prevLabel;
@@ -474,14 +491,16 @@ export async function unpayInvoice(ctx: FakturaContext,
     ctx.actions.renderDetail(updated);
   }
   await refreshAfterPayment(ctx);
-  setStatus(
-    statusTarget,
-    t(
-      `Faktura ${updated.document_number ?? ''} er markert som ubetalt.`,
-      `Invoice ${updated.document_number ?? ''} has been marked as unpaid.`,
-    ),
-    'ok',
-  );
+  if (isStatusTargetActive()) {
+    setStatus(
+      statusTarget,
+      t(
+        `Faktura ${updated.document_number ?? ''} er markert som ubetalt.`,
+        `Invoice ${updated.document_number ?? ''} has been marked as unpaid.`,
+      ),
+      'ok',
+    );
+  }
 }
 
 export function bindPaymentsEvents(ctx: FakturaContext): void {

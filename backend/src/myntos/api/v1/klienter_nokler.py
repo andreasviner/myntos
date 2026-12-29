@@ -16,23 +16,20 @@ from fastapi import APIRouter, BackgroundTasks, Request, status
 from pydantic import BaseModel, Field, field_validator
 
 from myntos.api.deps import CurrentSession, CurrentUser, DbSession, OutgoingMail
+from myntos.api.v1.auth.helpers import send_mail_quietly as _send_quietly
 from myntos.auth import agent_keys
 from myntos.core.config import get_settings
-from myntos.core.mail import Mail, Mailer
 from myntos.core.security import is_portal_origin
 from myntos.domain.identity.agent_key_mail import batch_keys_created_mail, key_created_mail
 from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.klienter import keys_service
 
 router = APIRouter(tags=["klienter"])
+_MAX_PG_INT32 = 2_147_483_647
 
 
 def _klienter_keys_url() -> str:
     return get_settings().frontend_base_url.rstrip("/") + "/klienter/#api-nokler"
-
-
-async def _send_quietly(post: Mailer, mail: Mail) -> None:
-    await post.send(mail)
 
 
 class ClientAgentKeyItemResponse(BaseModel):
@@ -172,6 +169,8 @@ class BatchCreateClientKeysRequest(BaseModel):
     @field_validator("name")
     @classmethod
     def _one_line(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("feltet inneholder ugyldige tegn")
         tidy = " ".join(value.split())
         if not tidy:
             raise ValueError("nøkkelen må ha et navn")
@@ -278,8 +277,8 @@ async def batch_create_client_api_keys(
 
 
 class ClientKeyRefRequest(BaseModel):
-    company_id: int = Field(ge=1)
-    key_id: int = Field(ge=1)
+    company_id: int = Field(ge=1, le=_MAX_PG_INT32)
+    key_id: int = Field(ge=1, le=_MAX_PG_INT32)
 
 
 class BatchStopClientKeysRequest(BaseModel):

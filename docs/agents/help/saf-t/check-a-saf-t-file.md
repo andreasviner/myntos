@@ -25,7 +25,9 @@ the audit is worse than none. Grey notes do not stop the download.
 ## Before they start
 
 They are on `https://myntos.no/saft/` with the year chosen. Reading the check
-needs any role; fixing what it finds may need more (see the table).
+needs any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier»); fixing what it finds may need
+more (see the table).
 
 ## Steps
 
@@ -42,7 +44,7 @@ needs any role; fixing what it finds may need more (see the table).
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Konto … har ingen næringsspesifikasjonskode for ….» | An account is missing its post in the business specification (næringsspesifikasjon) for that year | On «Kontoplan», choose the year, press «Endre post» on the account, pick a post and «Lagre». Needs «Administrator» or «Eier» |
+| «Konto … har ingen næringsspesifikasjonskode for ….» | An account is missing its post in the business specification (næringsspesifikasjon) for that year | On «Kontoplan», choose the year, press «Endre post» on the account, pick a post and «Lagre». Needs «Regnskapsfører», «Administrator» or «Eier» |
 | «Konto … er knyttet til …, som ikke finnes i Skatteetatens liste for ….» | The account's post is not in that year's official list | Choose another post with «Endre post». A closed year's posts are locked; it must be reopened first |
 | «Inngående balanse for … går ikke i null (differanse …).» | The year's opening balance does not add up | Check the opening balance on «Inngående balanse» |
 | «… er lengre enn 35 tegn.» or «… er for lang for SAF-T.» | A number or reference is longer than the format allows; Myntos refuses rather than cut it | Shorten it where it was typed (a customer number, a document reference); otherwise contact Myntos |

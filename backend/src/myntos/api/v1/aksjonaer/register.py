@@ -28,6 +28,7 @@ from .helpers import (
     _filing_response,
     _finding,
     _holdings_by_holder,
+    _PgIdPath,
     _register_prefill_response,
     _share_class_response,
     _shareholder_response,
@@ -265,7 +266,7 @@ async def create_share_class(
     openapi_extra=key_write("oppdatere en aksjeklasse"),
 )
 async def update_share_class(
-    share_class_id: int,
+    share_class_id: _PgIdPath,
     body: UpdateShareClassBody,
     context: CurrentCompany,
     db: DbSession,
@@ -310,7 +311,7 @@ async def update_share_class(
     openapi_extra=key_write("slette en aksjeklasse"),
 )
 async def delete_share_class(
-    share_class_id: int,
+    share_class_id: _PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> Response:
@@ -366,7 +367,7 @@ async def create_shareholder(
         is_own_shares=body.is_own_shares,
         opening_holdings=body.opening_holdings,
     )
-    classes = await service.list_share_classes(db, context.company)
+    classes = await service.list_share_classes(db, context.company, populate_existing=True)
     return _shareholder_response(holder, _holdings_by_holder(classes))
 
 
@@ -375,7 +376,7 @@ async def create_shareholder(
     openapi_extra=key_write("oppdatere en aksjonær i aksjeeierboken"),
 )
 async def update_shareholder(
-    shareholder_id: int,
+    shareholder_id: _PgIdPath,
     body: UpdateShareholderBody,
     context: CurrentCompany,
     db: DbSession,
@@ -406,7 +407,7 @@ async def update_shareholder(
         is_own_shares=body.is_own_shares,
         opening_holdings=body.opening_holdings,
     )
-    classes = await service.list_share_classes(db, context.company)
+    classes = await service.list_share_classes(db, context.company, populate_existing=True)
     return _shareholder_response(holder, _holdings_by_holder(classes))
 
 
@@ -416,7 +417,7 @@ async def update_shareholder(
     openapi_extra=key_write("slette en aksjonær fra aksjeeierboken"),
 )
 async def delete_shareholder(
-    shareholder_id: int,
+    shareholder_id: _PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> Response:
@@ -448,7 +449,10 @@ async def create_share_event(
 
     Supported ``event_type`` values: ``stiftelse``, ``nyemisjon``,
     ``overdragelse``, ``utbytte``, ``splitt``, ``spleis``, ``fondsemisjon``,
-    ``kapitalforhoyelse_palydende``, ``kapitalnedsettelse``, ``likvidasjon``.
+    ``kapitalforhoyelse_palydende``, ``kapitalnedsettelse``, ``likvidasjon``,
+    ``fusjon_tilgang``, ``fisjon_tilgang``, ``fusjon_avgang``,
+    ``fisjon_avgang``, ``utfisjonering_palydende``, ``klasseendring``,
+    ``tilbakebetaling_kapital``.
     Each per-shareholder entry in ``lines`` names a ``shareholder_id`` in the
     same company and its ``role`` (``mottaker`` or ``avgiver``), ``shares``,
     and optional ``amount``, ``paid_in_premium``, withholding tax, or
@@ -501,7 +505,7 @@ async def create_share_event(
     openapi_extra=key_write("slette en aksjehendelse"),
 )
 async def delete_share_event(
-    event_id: int,
+    event_id: _PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> Response:

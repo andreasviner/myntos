@@ -13,6 +13,7 @@ import {
 } from '../aksjonaer';
 import { el, show } from '../dom';
 import { normalizeNorwegianDecimal } from '../number_parse';
+import { markNoTranslate, scrubEventLinesPii } from './pii_hygiene';
 
 const CONTINUITY_SUBTYPES = new Set([
   'arv_gave_kontinuitet',
@@ -198,6 +199,12 @@ export function syncLineConditionalFields(evWtToggle: HTMLInputElement): void {
   for (const row of el('#ev-lines').querySelectorAll<HTMLElement>('.line-row')) {
     for (const node of row.querySelectorAll<HTMLElement>('[data-cond="continuity"]')) {
       show(node, showContinuity);
+      // Scrub sensitive counterparty national ID / orgnr when hidden so PII never lingers in DOM or submits silently.
+      if (!showContinuity) {
+        for (const inp of node.querySelectorAll<HTMLInputElement>('input')) {
+          inp.value = '';
+        }
+      }
     }
     for (const node of row.querySelectorAll<HTMLElement>('[data-cond="wt"]')) {
       show(node, showWt);
@@ -230,6 +237,7 @@ export function addEventLineRow(
       const opt = document.createElement('option');
       opt.value = String(h.id);
       opt.textContent = h.name;
+      markNoTranslate(opt);
       return opt;
     }),
   );
@@ -334,6 +342,8 @@ export function addEventLineRow(
     cpFnrInp.type = 'text';
     cpFnrInp.inputMode = 'numeric';
     cpFnrInp.maxLength = 15;
+    cpFnrInp.autocomplete = 'off';
+    cpFnrInp.spellcheck = false;
     cpFnrInp.placeholder = '11 siffer (GK/OK/ES)';
     cpFnrInp.dataset.field = 'counterparty_national_id';
     cpFnrWrap.append(cpFnrLbl, cpFnrInp);
@@ -349,6 +359,7 @@ export function addEventLineRow(
     cpOrgInp.type = 'text';
     cpOrgInp.inputMode = 'numeric';
     cpOrgInp.maxLength = 12;
+    cpOrgInp.autocomplete = 'off';
     cpOrgInp.placeholder = '9 siffer (GK/OK)';
     cpOrgInp.dataset.field = 'counterparty_orgnr';
     cpOrgWrap.append(cpOrgLbl, cpOrgInp);
@@ -405,7 +416,10 @@ export function addEventLineRow(
   removeBtn.type = 'button';
   removeBtn.className = 'btn btn-ghost btn-small';
   removeBtn.textContent = 'Fjern';
-  removeBtn.addEventListener('click', () => row.remove());
+  removeBtn.addEventListener('click', () => {
+    scrubEventLinesPii(row);
+    row.remove();
+  });
   row.append(removeBtn);
 
   el('#ev-lines').append(row);
@@ -459,9 +473,14 @@ export function readEventFormPayload(eventForm: HTMLFormElement): ShareEventPayl
     return raw ? normalizeNorwegianDecimal(raw, { allowThousandsDot }) : null;
   };
   const intVal = (name: string): number | null => {
-    const raw = String(fd.get(name) ?? '').trim();
-    return raw ? Number(raw) : null;
+    const raw = String(fd.get(name) ?? '').replace(/\s+/g, '');
+    if (!raw) return null;
+    if (!/^-?\d+$/.test(raw)) return null;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) ? parsed : null;
   };
+  const isFieldVisible = (inp: HTMLInputElement | null): boolean =>
+    inp !== null && !inp.closest('[hidden]');
 
   const lines: ShareEventLinePayload[] = [];
   for (const row of el('#ev-lines').querySelectorAll<HTMLElement>('.line-row')) {
@@ -480,18 +499,26 @@ export function readEventFormPayload(eventForm: HTMLFormElement): ShareEventPayl
     );
     const cpOrgInp = row.querySelector<HTMLInputElement>('[data-field="counterparty_orgnr"]');
     if (!holderSel) continue;
-    const wtRateRaw = wtRateInp?.value.trim() ?? '';
+    const wtVisible = isFieldVisible(wtInp);
+    const cpVisible = isFieldVisible(cpFnrInp);
+    const wtRateRaw = wtVisible ? (wtRateInp?.value.replace(/\s+/g, '') ?? '') : '';
+    const wtRateParsed = wtRateRaw && /^\d+$/.test(wtRateRaw) ? Number(wtRateRaw) : null;
+    const sharesRaw = (sharesInp?.value ?? '0').replace(/\s+/g, '');
+    const sharesParsed = /^\d+$/.test(sharesRaw) ? Number(sharesRaw) : Number(sharesRaw || '0');
     lines.push({
       shareholder_id: Number(holderSel.value),
       role: (roleSel?.value as 'mottaker' | 'avgiver') ?? 'mottaker',
-      shares: Number(sharesInp?.value || '0'),
+      shares: Number.isFinite(sharesParsed) ? sharesParsed : 0,
       amount: amtInp?.value.trim() ? normalizeNorwegianDecimal(amtInp.value) : null,
       paid_in_premium: premInp?.value.trim() ? normalizeNorwegianDecimal(premInp.value) : null,
-      withholding_tax: wtInp?.value.trim() ? normalizeNorwegianDecimal(wtInp.value) : null,
-      withholding_tax_rate: wtRateRaw ? Number(wtRateRaw) : null,
-      withholding_tax_country: wtCountryInp?.value.trim().toUpperCase() || null,
-      counterparty_national_id: cpFnrInp?.value.trim() || null,
-      counterparty_orgnr: cpOrgInp?.value.trim() || null,
+      withholding_tax:
+        wtVisible && wtInp?.value.trim() ? normalizeNorwegianDecimal(wtInp.value) : null,
+      withholding_tax_rate: wtRateParsed,
+      withholding_tax_country: wtVisible
+        ? wtCountryInp?.value.trim().toUpperCase() || null
+        : null,
+      counterparty_national_id: cpVisible ? cpFnrInp?.value.trim() || null : null,
+      counterparty_orgnr: cpVisible ? cpOrgInp?.value.trim() || null : null,
     });
   }
 

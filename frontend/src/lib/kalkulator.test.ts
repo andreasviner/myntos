@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  TAX_PARAMS_2026,
+  TAX_PARAMS_2027,
   calculateEmployerCost,
   calculateEnkTax,
   calculateEnkVsAs,
@@ -10,6 +12,8 @@ import {
   calculatePersonalSalaryTax,
   calculateSalaryVsDividend,
   defaultCalcYear,
+  roundKr,
+  roundOre,
 } from './kalkulator';
 
 describe('calculateMva', () => {
@@ -206,5 +210,83 @@ describe('calculateEnkVsAs', () => {
     const res2026 = calculateEnkVsAs({ annualProfit: 800_000, agaZone: '1', year: 2026 });
     const res2027 = calculateEnkVsAs({ annualProfit: 800_000, agaZone: '1', year: 2027 });
     expect(res2027.enkNet).toBeGreaterThan(res2026.enkNet);
+  });
+});
+
+describe('input hardening and rounding invariants', () => {
+  it('stores exact 0.3784 dividend effective rate without float drift', () => {
+    expect(TAX_PARAMS_2026.dividendEffectiveRate).toBe(0.3784);
+    expect(TAX_PARAMS_2027.dividendEffectiveRate).toBe(0.3784);
+  });
+
+  it('normalizes -0, NaN, Infinity, and overflow inputs across all calculators', () => {
+    expect(Object.is(roundOre(-0), -0)).toBe(false);
+    expect(Object.is(roundKr(-0), -0)).toBe(false);
+    expect(roundOre(1.005)).toBe(1.01);
+    expect(roundOre(35.855)).toBe(35.86);
+    expect(roundOre(1234.565)).toBe(1234.57);
+    expect(roundOre(Number.MAX_VALUE)).toBe(0);
+    expect(roundOre(Number.NaN)).toBe(0);
+
+    const mvaNeg = calculateMva(-500, -25, 'add');
+    expect(mvaNeg).toEqual({ net: 0, vat: 0, gross: 0, ratePercent: 0 });
+    const mvaOverflow = calculateMva(1e308, 1e9, 'add');
+    expect(Number.isFinite(mvaOverflow.gross)).toBe(true);
+    expect(Number.isFinite(mvaOverflow.vat)).toBe(true);
+    const mvaRemoveOverflow = calculateMva(1e308, 25, 'remove');
+    expect(Number.isFinite(mvaRemoveOverflow.net)).toBe(true);
+    expect(Number.isFinite(mvaRemoveOverflow.vat)).toBe(true);
+
+    const empBad = calculateEmployerCost({
+      grossAnnualSalary: Number.NaN,
+      agaZone: '1',
+      feriepengerRate: 5,
+      otpRate: 500,
+    });
+    expect(empBad.totalAnnualCost).toBe(0);
+    const empExtreme = calculateEmployerCost({
+      grossAnnualSalary: 1e308,
+      agaZone: '1',
+      feriepengerRate: 5,
+      otpRate: 500,
+    });
+    expect(Number.isFinite(empExtreme.totalAnnualCost)).toBe(true);
+    expect(empExtreme.otp).toBe(empExtreme.grossSalary);
+
+    const kmBad = calculateMileage({
+      km: -100,
+      scheme: 'statens',
+      passengers: 99,
+      trailer: true,
+      offRoad: true,
+      year: 9999 as 2026,
+    });
+    expect(kmBad.total).toBe(0);
+    expect(kmBad.ratePerKm).toBe(5.3 + 8 + 1 + 1);
+
+    const hrBad = calculateHourlyRate({
+      targetAnnualIncome: Number.POSITIVE_INFINITY,
+      annualOverhead: -100,
+      billableHoursPerWeek: 0,
+      workingWeeksPerYear: -5,
+      companyType: 'as',
+      agaZone: '1',
+    });
+    expect(hrBad.billableHoursPerYear).toBe(1);
+    expect(hrBad.hourlyRateExVat).toBe(0);
+  });
+
+  it('keeps mixSalaryGross + mixAga <= budget when chosenSalary hits the cap', () => {
+    const res = calculateSalaryVsDividend({
+      companyBudget: 101,
+      chosenSalary: 101,
+      agaZone: '1',
+      year: 2026,
+    });
+    expect(res.mixSalaryGross + res.mixAga).toBeLessThanOrEqual(res.budget);
+    expect(res.mixSalaryGross).toBe(res.allSalaryGross);
+    expect(res.mixAga).toBe(res.allSalaryAga);
+    expect(res.mixDividendGross).toBe(0);
+    expect(res.mixNet).toBe(res.allSalaryNet);
   });
 });

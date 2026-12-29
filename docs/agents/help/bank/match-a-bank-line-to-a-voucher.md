@@ -22,7 +22,7 @@ not changed, and the link can be removed again.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The payment entered as a voucher, through the bank account (not as cash),
   with the same amount as the bank line.
 

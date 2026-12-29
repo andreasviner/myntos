@@ -198,27 +198,38 @@ describe('budgetProgress', () => {
     });
   });
 
-  it('returns null when project has no hour budget', () => {
+  it('returns null when project has no hour budget and avoids -0 remaining hours', () => {
     expect(budgetProgress('10.00', null)).toBeNull();
+    const tinyOver = budgetProgress('1.00', '1.00', 3601);
+    expect(tinyOver?.overBudget).toBe(true);
+    expect(Object.is(tinyOver?.remaining, 0)).toBe(true);
   });
 });
 
 describe('computeRebillPreview', () => {
-  it('computes exact billable amount with percentage markup', () => {
+  it('computes exact billable amount with percentage markup and Norwegian number formats', () => {
     expect(computeRebillPreview('1000.00', '15.00')).toBe('1150.00');
     expect(computeRebillPreview('800.00', '0')).toBe('800.00');
     expect(computeRebillPreview('333.33', '10.00')).toBe('366.66');
+    expect(computeRebillPreview('1 000,50', '10,5')).toBe('1105.55');
+    expect(computeRebillPreview('10.000,00', '15')).toBe('11500.00');
+    // 1.00 * 1.005 = 1.005 -> half-up = 1.01 (float 100 * 1.005 = 100.49999999999999)
+    expect(computeRebillPreview('1.00', '0.5')).toBe('1.01');
   });
 
-  it('rejects non-positive cost or negative markup', () => {
+  it('rejects non-positive cost, negative markup, and 3-decimal thousands-dot markup', () => {
     expect(computeRebillPreview('0', '10')).toBeNull();
     expect(computeRebillPreview('500', '-5')).toBeNull();
+    expect(computeRebillPreview('abc', '10')).toBeNull();
+    expect(computeRebillPreview('1000', '1.500')).toBeNull();
   });
 });
 
 describe('formatHours', () => {
-  it('formats decimal hours in Norwegian style', () => {
+  it('formats decimal hours in Norwegian style, handling trailing zeros and -0.00', () => {
     expect(formatHours('7.50')).toBe('7,50 t');
+    expect(formatHours('7.5000')).toBe('7,50 t');
+    expect(formatHours('-0.00')).toBe('0,00 t');
   });
 });
 

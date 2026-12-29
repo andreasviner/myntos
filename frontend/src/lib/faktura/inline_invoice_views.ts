@@ -4,8 +4,6 @@
  */
 import {
   ApiError,
-  fakturaEhfUrl,
-  fakturaPdfUrl,
   sendFaktura,
   type ClarificationOption,
   type Company,
@@ -13,15 +11,14 @@ import {
   type Faktura,
   type FakturaDraft,
 } from '../api';
-import type { ChatActionProposal } from '../api_autopost';
-import { extractActionPreviewRows } from '../autopost';
 import { setStatus } from '../dom';
 import { invoiceBilagHref } from '../faktura-detail';
-import { isoDate, kroner } from '../format';
+import { isoDate } from '../format';
 import { t } from '../i18n';
 import { buildFakturaDraftPrefillHandoff, storeKiHandoff } from '../kirouter';
 import { sendable, type Delivery } from '../peppol';
 import { canInCompany, isTestCompany } from '../session';
+import { createDownloadButton, downloadFakturaEhf, downloadFakturaPdf } from './downloads';
 import type { InlineInvoiceEnv } from './inline_invoice_payload';
 import {
   formatMoney,
@@ -30,6 +27,11 @@ import {
   localizedSendingSentence,
 } from './labels';
 import { buildReviewSummarySections } from './review_summary';
+
+export {
+  renderPendingChatInvoiceProposalCard,
+  type PendingChatInvoiceOptions,
+} from './inline_invoice_pending';
 
 export function makeSparkleSvg(): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
@@ -121,110 +123,6 @@ export function renderLoadingState(container: HTMLElement, message: string): voi
   container.replaceChildren(card);
 }
 
-/**
- * Render an unexecuted `utkast_faktura` chat action proposal without mutating
- * the backend. Opening an old KI chat thread must never create unused invoice
- * drafts automatically; creation waits for the user to click confirm.
- */
-export function renderPendingChatInvoiceProposalCard(
-  container: HTMLElement,
-  proposal: ChatActionProposal,
-  options: { onConfirm: () => void },
-): void {
-  const card = document.createElement('div');
-  card.className = 'inline-inv-state-card';
-
-  const head = document.createElement('div');
-  head.className = 'inline-inv-state-card__head';
-
-  const badge = document.createElement('span');
-  badge.className = 'compact-badge';
-  badge.append(makeSparkleSvg());
-  const badgeText = document.createElement('span');
-  badgeText.textContent = t('Fylt ut med KI', 'Filled with AI');
-  badge.append(badgeText);
-  head.append(badge);
-
-  if (proposal.preview_total !== null) {
-    const totalEl = document.createElement('strong');
-    totalEl.className = 'chat-action-total';
-    totalEl.textContent = kroner(proposal.preview_total);
-    head.append(totalEl);
-  }
-
-  const title = document.createElement('h3');
-  title.className = 'inline-inv-state-card__title';
-  title.textContent =
-    proposal.title.trim() || t('Forslag til fakturautkast', 'Proposed invoice draft');
-
-  const sub = document.createElement('p');
-  sub.className = 'inline-inv-state-card__sub';
-  sub.textContent =
-    proposal.summary.trim() ||
-    t(
-      'Utkastet opprettes først når du bekrefter under.',
-      'The draft is created only when you confirm below.',
-    );
-
-  card.append(head, title, sub);
-
-  const previewRows = extractActionPreviewRows(proposal);
-  if (previewRows.length > 0) {
-    const table = document.createElement('table');
-    table.className = 'chat-action-table';
-    const tbody = document.createElement('tbody');
-    for (const row of previewRows) {
-      const tr = document.createElement('tr');
-      const tdLeft = document.createElement('td');
-      const strong = document.createElement('strong');
-      strong.textContent = row.label;
-      tdLeft.append(strong);
-      if (row.detail !== '') {
-        const detailSpan = document.createElement('span');
-        detailSpan.className = 'chat-action-row-sub';
-        detailSpan.textContent = row.detail;
-        tdLeft.append(detailSpan);
-      }
-      const tdRight = document.createElement('td');
-      tdRight.className = 'num';
-      tdRight.textContent = row.amount;
-      tr.append(tdLeft, tdRight);
-      tbody.append(tr);
-    }
-    table.append(tbody);
-    card.append(table);
-  }
-
-  if (proposal.warnings.length > 0) {
-    const warnList = document.createElement('ul');
-    warnList.className = 'chat-action-warnings';
-    for (const warning of proposal.warnings) {
-      const li = document.createElement('li');
-      li.textContent = warning;
-      warnList.append(li);
-    }
-    card.append(warnList);
-  }
-
-  const actions = document.createElement('div');
-  actions.className = 'inline-inv-state-card__actions';
-  const confirmBtn = document.createElement('button');
-  confirmBtn.type = 'button';
-  confirmBtn.className = 'btn btn-primary btn-small';
-  confirmBtn.dataset.role = 'create-inline-draft';
-  confirmBtn.textContent = proposal.payload.draft_id
-    ? t('Oppdater fakturautkast', 'Update invoice draft')
-    : t('Opprett fakturautkast', 'Create invoice draft');
-  confirmBtn.addEventListener('click', () => {
-    confirmBtn.disabled = true;
-    options.onConfirm();
-  });
-  actions.append(confirmBtn);
-  card.append(actions);
-
-  container.replaceChildren(card);
-}
-
 export interface RenderClarificationOptions {
   stepIndex?: number;
   stepTotal?: number;
@@ -264,10 +162,7 @@ export function renderDraftClarificationCard(
     if (!options.embedded) {
       const badge = document.createElement('span');
       badge.className = 'compact-badge';
-      badge.append(makeSparkleSvg());
-      const badgeText = document.createElement('span');
-      badgeText.textContent = t('Fylt ut med KI', 'Filled with AI');
-      badge.append(badgeText);
+      badge.textContent = t('Fylt ut med KI', 'Filled with AI');
       headRow.append(badge);
     }
     if (showStep) {
@@ -519,7 +414,7 @@ export function renderIssuedReceiptCard(
   actions.className = 'inline-inv-state-card__actions';
 
   const canSendNow =
-    canInCompany(company, 'ledger:write') &&
+    (canInCompany(company, 'invoices:write') || canInCompany(company, 'ledger:write')) &&
     sendable(issued, env?.peppol ?? null) &&
     how !== 'not-on-peppol';
   if (canSendNow) {
@@ -529,13 +424,16 @@ export function renderIssuedReceiptCard(
     sendBtn.textContent =
       sending === null ? localizedSendLabel() : localizedSendAgainLabel();
     sendBtn.addEventListener('click', async () => {
+      if (sendBtn.disabled) return;
       sendBtn.disabled = true;
       setStatus(statusLine, t('Sender e-faktura (EHF) …', 'Sending e-invoice (EHF) …'), 'ok');
       try {
         const res = await sendFaktura(company.id, issued.id);
+        if (!card.isConnected) return;
         renderIssuedReceiptCard(container, company, { ...issued, ehf_sending: res }, how, env);
       } catch (err: unknown) {
         sendBtn.disabled = false;
+        if (!card.isConnected) return;
         setStatus(
           statusLine,
           err instanceof ApiError ? err.message : t('Sendingen feilet.', 'Sending failed.'),
@@ -545,21 +443,23 @@ export function renderIssuedReceiptCard(
     actions.append(sendBtn);
   }
 
-  const pdfLink = document.createElement('a');
-  pdfLink.className = canSendNow ? 'btn btn-ghost btn-small' : 'btn btn-primary btn-small';
-  pdfLink.href = fakturaPdfUrl(company.id, issued.id);
-  pdfLink.textContent = t('Last ned PDF', 'Download PDF');
-  actions.append(pdfLink);
+  const pdfBtn = createDownloadButton(
+    t('Last ned PDF', 'Download PDF'),
+    canSendNow ? 'btn btn-ghost btn-small' : 'btn btn-primary btn-small',
+    (btn) => downloadFakturaPdf(company.id, issued, btn, statusLine),
+  );
+  actions.append(pdfBtn);
 
   if (issued.has_ehf) {
-    const ehfLink = document.createElement('a');
-    ehfLink.className = 'btn btn-ghost btn-small';
-    ehfLink.href = fakturaEhfUrl(company.id, issued.id);
-    ehfLink.textContent = t('Last ned EHF', 'Download EHF');
-    actions.append(ehfLink);
+    const ehfBtn = createDownloadButton(
+      t('Last ned EHF', 'Download EHF'),
+      'btn btn-ghost btn-small',
+      (btn) => downloadFakturaEhf(company.id, issued, btn, statusLine),
+    );
+    actions.append(ehfBtn);
   }
 
-  const bilagHref = invoiceBilagHref(issued);
+  const bilagHref = canInCompany(company, 'ledger:read') ? invoiceBilagHref(issued) : null;
   if (bilagHref !== null) {
     const bilagLink = document.createElement('a');
     bilagLink.className = 'btn btn-ghost btn-small';
@@ -618,6 +518,7 @@ export function buildAllDetailsDisclosure(
         const d = document.createElement('span');
         d.className = 'compact-detail-line__desc';
         d.textContent = ln.description;
+        d.setAttribute('data-no-translate', '');
         const m = document.createElement('span');
         m.className = 'compact-detail-line__meta';
         m.textContent = ln.meta;
@@ -643,6 +544,7 @@ export function buildAllDetailsDisclosure(
       const dd = document.createElement('dd');
       dd.textContent = r.value;
       if (r.kind === 'warn') dd.dataset.tone = 'warn';
+      if (r.noTranslate) dd.setAttribute('data-no-translate', '');
       wrap.append(dt, dd);
       dl.append(wrap);
     }

@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ABSENCE_KIND_LABELS,
+  ABSENCE_STATUS_LABELS,
+  CLAIM_STATUS_LABELS,
+  ROLE_LABELS,
+  SHIFT_STATUS_LABELS,
+  SWAP_STATUS_LABELS,
+  badgeClassForAbsenceStatus,
+  badgeClassForClaimStatus,
+  badgeClassForShiftStatus,
+  badgeClassForSwapStatus,
   fmtDateNo,
   fmtDays,
   fmtHours,
   fmtNok,
+  localizeMapLabel,
   renderMarkdownFragment,
   safeFilenameSegment,
 } from './format';
@@ -71,5 +82,43 @@ describe('ansattportal format helpers', () => {
     expect(texts).toContain('<img src=x onerror=alert(1)>');
     expect(texts).toContain('**literal**');
     expect(texts).toContain('<a href="javascript:alert(1)">x</a>');
+  });
+
+  it('localizes status/role maps safely in NB and EN without prototype fallback', () => {
+    const docEl = { dataset: { lang: 'nb' } };
+    vi.stubGlobal('document', { documentElement: docEl });
+
+    expect(localizeMapLabel(ROLE_LABELS, 'regnskapsforer')).toBe('Regnskapsfører');
+    expect(localizeMapLabel(ABSENCE_STATUS_LABELS, 'sokt')).toBe('Søkt (venter på svar)');
+    expect(localizeMapLabel(ROLE_LABELS, 'toString')).toBe('toString');
+
+    docEl.dataset.lang = 'en';
+    expect(localizeMapLabel(ROLE_LABELS, 'regnskapsforer')).toBe('Accountant');
+    expect(localizeMapLabel(ROLE_LABELS, 'revisor')).toBe('Auditor');
+    expect(localizeMapLabel(ABSENCE_STATUS_LABELS, 'sokt')).toBe('Requested (pending approval)');
+    expect(localizeMapLabel(ABSENCE_STATUS_LABELS, 'kansellert')).toBe('Cancelled');
+    expect(localizeMapLabel(ABSENCE_KIND_LABELS, 'sykemelding')).toBe('Doctor-certified sick leave');
+    expect(localizeMapLabel(CLAIM_STATUS_LABELS, 'reversert')).toBe('Reversed');
+    expect(localizeMapLabel(SHIFT_STATUS_LABELS, 'avlyst')).toBe('Cancelled');
+    expect(localizeMapLabel(SWAP_STATUS_LABELS, 'venter')).toBe('Awaiting manager');
+  });
+
+  it('assigns semantic badge classes and normalizes -0 display values', () => {
+    expect(badgeClassForShiftStatus('avlyst')).toBe('badge-err');
+    expect(badgeClassForShiftStatus('bytte_onsket')).toBe('badge-warn');
+    expect(badgeClassForShiftStatus('publisert')).toBe('badge-ok');
+    expect(badgeClassForSwapStatus('venter')).toBe('badge-warn');
+    expect(badgeClassForSwapStatus('godkjent')).toBe('badge-ok');
+    expect(badgeClassForSwapStatus('avslatt')).toBe('badge-err');
+    expect(badgeClassForAbsenceStatus('kansellert')).toBe('');
+    expect(badgeClassForClaimStatus('reversert')).toBe('badge-err');
+
+    const docEl = { dataset: { lang: 'en' } };
+    vi.stubGlobal('document', { documentElement: docEl });
+    expect(fmtNok('-0.00')).toBe('NOK 0.00');
+    expect(fmtNok('-0.001')).toBe('NOK 0.00');
+    expect(fmtNok('1 250,50')).toBe('NOK 1,250.50');
+    expect(fmtHours('-0.001')).toBe('0.00');
+    expect(fmtDays('-0.001')).toBe('0');
   });
 });

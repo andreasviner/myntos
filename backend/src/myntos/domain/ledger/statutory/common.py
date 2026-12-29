@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import sys
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import OSLO, oslo_today
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger.errors import InvalidReportPeriodError
 from myntos.domain.ledger.models import Company, FinancialYear
 
 ZERO = Decimal("0.00")
-_OSLO = OSLO
 
 today_in_norway = oslo_today
 
@@ -29,14 +28,14 @@ def _today_in_norway() -> date:
 def _to_decimal(value: object) -> Decimal:
     if value is None:
         return ZERO
-    if isinstance(value, Decimal):
-        return value.quantize(ZERO)
-    return Decimal(str(value)).quantize(ZERO)
+    raw = value if isinstance(value, Decimal) else Decimal(str(value))
+    quantized = raw.quantize(ZERO, rounding=ROUND_HALF_UP)
+    return ZERO if quantized == ZERO else quantized
 
 
 def _record_sort_key(record_id: str | None) -> tuple[int, str]:
     raw = record_id or ""
-    if raw.isdigit():
+    if raw.isascii() and raw.isdigit():
         return (int(raw), raw)
     return (0, raw.zfill(18))
 

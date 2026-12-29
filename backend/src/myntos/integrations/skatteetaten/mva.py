@@ -34,13 +34,20 @@ from dataclasses import dataclass
 import httpx
 
 from myntos.core.config import Settings, get_settings
-from myntos.integrations._http_safety import scrub_fnr_text
+from myntos.integrations._http_safety import make_http_client, scrub_fnr_text
 from myntos.integrations.altinn.attachments import MVA_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AppInstanceClient,
     Instance,
     InstanceRef,
 )
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    send_bounded_request,
+    strip_control_chars,
+)
+
+_MAX_VALIDATION_RESPONSE_BYTES = 10 * 1024 * 1024
 
 # The app's data types. The metadata element goes up first: it names the
 # taxpayer, the period, the category and the innsendingstype, and the melding is
@@ -78,14 +85,7 @@ _VALIDATION_PATH = "/api/mva/grensesnittstoette/mva-melding/valider"
 
 _HTTP_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
-
-def _client() -> httpx.AsyncClient:
-    """The HTTP client one request runs on.
-
-    Its own function so tests have a seam to replace with a stub transport, and
-    so the timeout is decided in exactly one place.
-    """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
+_client = make_http_client(_HTTP_TIMEOUT)
 
 
 class MvaError(Exception):
@@ -144,19 +144,26 @@ class MvaMeldingClient:
         }
         async with _client() as http:
             try:
-                response = await http.post(
+                response = await send_bounded_request(
+                    http,
+                    "POST",
                     f"{self._validation_base_url}{_VALIDATION_PATH}",
                     content=melding,
                     headers=headers,
+                    max_bytes=_MAX_VALIDATION_RESPONSE_BYTES,
                 )
+            except ResponseTooLargeError as error:
+                raise MvaError(
+                    f"the MVA validation API response exceeded {error.max_bytes} bytes"
+                ) from error
             except httpx.HTTPError as error:
                 raise MvaError(
                     f"could not reach the MVA validation API at {self._validation_base_url}"
                 ) from error
-        if response.is_error:
+        if not (200 <= response.status_code < 300):
             raise MvaError(
                 f"the MVA validation API refused the melding "
-                f"({response.status_code}): {scrub_fnr_text(response.text)}"
+                f"({response.status_code}): {scrub_fnr_text(strip_control_chars(response.text))}"
             )
         return MvaValidation(
             content=response.content,

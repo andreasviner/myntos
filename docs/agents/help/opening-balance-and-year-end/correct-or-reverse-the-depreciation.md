@@ -20,7 +20,7 @@ a new one posted, linked, in one step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The year must be open. If it is closed, it is reopened under «Årsavslutning»
   first.
 

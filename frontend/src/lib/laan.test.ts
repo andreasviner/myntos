@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LedgerAccount } from './api';
 import {
   activeLoanEvents,
+  addMonthIso,
   canBookDrawdown,
   canBookExpansion,
   canBookInstalment,
@@ -21,16 +22,24 @@ import {
   eligibleInterestAccounts,
   eligibleLoanAccounts,
   formatInterestRate,
+  formatRateForInput,
   hasActiveLoanEvents,
   initialTabFromHash,
   interestSettlementLabel,
   isFlexibleLoan,
+  isPositiveDecimal,
   loanEventTypeLabel,
   loanStatusLabel,
   loanStatusTone,
   loanTypeLabel,
   loanVoucherUrl,
+  normalizeInterestRate,
   repaymentTypeLabel,
+  validateDividendFormInput,
+  validateLoanFormInput,
+  validateLoanInstalmentInput,
+  validateLoanInterestInput,
+  validatePositiveAmountInput,
 } from './laan';
 
 function makeAccount(
@@ -260,5 +269,108 @@ describe('laan and utbytte helpers', () => {
         payouts: [{ ...activePayout, reversed: true, reversal_transaction_id: 6 }],
       }),
     ).toBe(true);
+  });
+
+  it('normalizes -0 rates, advances months in UTC, and validates loan/dividend inputs in exact øre', () => {
+    expect(formatInterestRate('-0.0000')).toBe('0,00 %');
+    expect(formatInterestRate('5,75')).toBe('5,75 %');
+    expect(formatRateForInput('-0.0000')).toBe('0,00');
+    expect(formatRateForInput('5.7500')).toBe('5,75');
+    expect(formatRateForInput('5.1250')).toBe('5,125');
+
+    expect(addMonthIso('2026-01-31')).toBe('2026-02-28');
+    expect(addMonthIso('2024-01-31')).toBe('2024-02-29');
+    expect(addMonthIso('2026-12-15')).toBe('2027-01-15');
+
+    expect(isPositiveDecimal('0.01')).toBe(true);
+    expect(isPositiveDecimal('0.00')).toBe(false);
+    expect(isPositiveDecimal('-10.00')).toBe(false);
+    expect(normalizeInterestRate('-0')).toBe('0.0000');
+    expect(normalizeInterestRate('-0.01')).toBeNull();
+    expect(normalizeInterestRate('5,75')).toBe('5.7500');
+
+    // Regression: negative principal offset by larger positive interest MUST be rejected!
+    expect(
+      validateLoanInstalmentInput({ principalRaw: '-500', interestRaw: '600', feeRaw: '0' }).ok,
+    ).toBe(false);
+    expect(
+      validateLoanInstalmentInput({ principalRaw: '500', interestRaw: '-10', feeRaw: '0' }).ok,
+    ).toBe(false);
+    expect(
+      validateLoanInstalmentInput({ principalRaw: '0', interestRaw: '0', feeRaw: '-0' }).ok,
+    ).toBe(false);
+    expect(
+      validateLoanInstalmentInput({
+        principalRaw: '12 500,50',
+        interestRaw: '-0',
+        feeRaw: '50,00',
+      }),
+    ).toEqual({
+      ok: true,
+      value: { principal: '12500.50', interest: '0.00', fee: '50.00' },
+    });
+
+    // Regression: negative interest offset by positive fee MUST be rejected!
+    expect(
+      validateLoanInterestInput({ mode: 'bank', interestRaw: '-100', feeRaw: '200' }).ok,
+    ).toBe(false);
+    expect(
+      validateLoanInterestInput({ mode: 'paalopt', interestRaw: '1 250,00', feeRaw: '99' }),
+    ).toEqual({
+      ok: true,
+      value: { interest: '1250.00', fee: '0.00' },
+    });
+
+    // Strict integer termMonths & -0 normalization on loan create/edit form.
+    expect(
+      validateLoanFormInput({
+        name: 'Banklån',
+        lenderName: 'DNB',
+        repaymentType: 'annuitet',
+        principalRaw: '250 000,00',
+        principalEditable: true,
+        rateRaw: '5,75',
+        feeRaw: '-0',
+        monthsRaw: '36.5',
+        startDate: '2026-01-01',
+        firstPaymentDate: '2026-02-01',
+        requireDates: true,
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateLoanFormInput({
+        name: 'Aksjonærlån',
+        lenderName: 'Eier',
+        repaymentType: 'fleksibelt',
+        principalRaw: '-0',
+        principalEditable: true,
+        rateRaw: '-0',
+        feeRaw: '',
+        monthsRaw: '',
+        startDate: '2026-01-01',
+        firstPaymentDate: '',
+        requireDates: true,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        name: 'Aksjonærlån',
+        lenderName: 'Eier',
+        principal: '0.00',
+        rate: '0.0000',
+        fee: '0.00',
+        termMonths: null,
+      },
+    });
+
+    expect(validatePositiveAmountInput('-0').ok).toBe(false);
+    expect(validatePositiveAmountInput('25 000,00')).toEqual({ ok: true, value: '25000.00' });
+
+    expect(validateDividendFormInput({ yearRaw: '2026.5', amountRaw: '10000' }).ok).toBe(false);
+    expect(validateDividendFormInput({ yearRaw: '2026', amountRaw: '100 000,50' })).toEqual({
+      ok: true,
+      value: { fiscalYear: 2026, totalAmount: '100000.50' },
+    });
   });
 });

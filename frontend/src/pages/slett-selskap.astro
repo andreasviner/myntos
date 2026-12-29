@@ -1,6 +1,6 @@
 ---
-import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import Loader from '../components/Loader.astro';
 ---
 
 {/* Slutten på regnskapet i Myntos. Et steg og ikke en dialog, som kontosletting:
@@ -128,7 +128,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               Knappen står på innstillingssiden, og selskapet er lett å blande
               med neste klients. Backend sjekker det samme navnet. */}
           <label class="field">
-            <span>Skriv <strong data-company-name></strong> for å bekrefte</span>
+            <span>Skriv <strong data-company-name data-no-translate></strong> for å bekrefte</span>
             <input type="text" name="company-name" autocomplete="off" spellcheck="false" />
             <span class="field-hint" id="navn-hint"></span>
           </label>
@@ -147,16 +147,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <section class="card" id="ferdig" hidden>
     <h2 class="card-title">Selskapet er slettet</h2>
     <p id="ferdig-beholdes" hidden>
-      <span data-company-name></span> er borte fra Myntos. Regnskapet oppbevares låst til
+      <span data-company-name data-no-translate></span> er borte fra Myntos. Regnskapet oppbevares låst til
       <strong data-retain></strong> og slettes for godt dagen etter. Til da kan du åpne det igjen
       under «Slettede selskaper» på Konto-siden.
     </p>
     <p id="ferdig-slettet" hidden>
-      <span data-company-name></span> er slettet. Det var ingenting ført i regnskapet, så ingenting
+      <span data-company-name data-no-translate></span> er slettet. Det var ingenting ført i regnskapet, så ingenting
       er tatt vare på.
     </p>
     <p id="ferdig-slettet-test" hidden>
-      <span data-company-name></span> er slettet. Alle testdata er fjernet med en gang.
+      <span data-company-name data-no-translate></span> er slettet. Alle testdata er fjernet med en gang.
     </p>
     <div class="handlinger">
       <a class="btn btn-primary" href="/">Til oversikten</a>
@@ -266,6 +266,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     saftExportableYears,
   } from '../lib/closure';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { evictCachedCompanyLogo } from '../lib/companylogo';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin, signInAgain } from '../lib/session';
@@ -280,6 +281,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let company: Company;
   let plan: ClosurePlan | null = null;
+  let submitting = false;
 
   function message(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
@@ -331,15 +333,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     window.clearTimeout(expiry);
     if (recent && current.recent_login_until !== null) {
       const left = new Date(current.recent_login_until).getTime() - Date.now();
+      const delay = Math.min(Math.max(0, left + 1000), 2_147_483_647);
       expiry = window.setTimeout(() => {
+        if (submitting) return;
         renderProof(current);
         updateConfirm();
-      }, left + 1000);
+      }, delay);
     }
   }
 
   function updateConfirm(): void {
     confirm.disabled =
+      submitting ||
       plan === null ||
       !readyToClose(plan, {
         companyName: company.name,
@@ -395,9 +400,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function done(outcome: ClosurePlan['outcome']): void {
+    window.clearTimeout(expiry);
     // Selskapet finnes ikke lenger for noen side. Neste side velger et annet
     // fra listen, eller sier at det ikke finnes noen (lib/company.ts).
     clearActiveCompany();
+    evictCachedCompanyLogo(company.id);
     for (const node of document.querySelectorAll<HTMLElement>('[data-company-name]')) {
       node.textContent = company.name;
     }
@@ -411,7 +418,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (confirm.disabled || plan === null) return;
+    if (submitting || confirm.disabled || plan === null) return;
+    submitting = true;
     confirm.disabled = true;
     setStatus(formStatus, '');
     void closeCompany(company.id, nameInput.value, null)
@@ -421,14 +429,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         done(result.outcome);
       })
       .catch((error: unknown) => {
+        submitting = false;
         // Innloggingen kan ha blitt for gammel mens siden sto åpen.
         if (error instanceof ApiError && error.code === 'reauthentication_required') {
+          window.clearTimeout(expiry);
           showProof(false);
           return;
         }
         setStatus(formStatus, message(error, 'Vi fikk ikke slettet selskapet.'));
+        if (plan !== null) renderProof(plan);
         updateConfirm();
       });
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || submitting || plan === null) return;
+    renderProof(plan);
+    updateConfirm();
   });
 
   for (const input of [nameInput, savedSaft]) {
@@ -436,8 +453,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     input.addEventListener('change', updateConfirm);
   }
 
-  el('#logg-inn-knapp').addEventListener('click', () => {
-    void signInAgain();
+  const signInAgainBtn = el<HTMLButtonElement>('#logg-inn-knapp');
+  signInAgainBtn.addEventListener('click', () => {
+    if (signInAgainBtn.disabled) return;
+    signInAgainBtn.disabled = true;
+    void signInAgain().then((ok) => {
+      if (!ok) signInAgainBtn.disabled = false;
+    });
   });
 
   void loadSession().then(async (current) => {

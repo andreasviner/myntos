@@ -26,6 +26,7 @@ from typing import Any
 from xml.parsers import expat
 
 from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_bytes
+from myntos.core.xml_safe import local_name as _local
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, PDF_CONTENT_TYPE
 from myntos.domain.faktura.ehf import (
     CSV_CONTENT_TYPE,
@@ -41,15 +42,21 @@ from myntos.domain.peppol.models import IncomingDocumentType
 
 logger = logging.getLogger(__name__)
 
-_NO_MVA_RE = re.compile(r"^NO(\d{9})MVA$", re.IGNORECASE)
-_DIGITS_9_RE = re.compile(r"^\d{9}$")
+_NO_MVA_RE = re.compile(r"^NO(\d{9})MVA$", re.IGNORECASE | re.ASCII)
+_DIGITS_9_RE = re.compile(r"^\d{9}$", re.ASCII)
+_COUNTRY_ALPHA2_RE = re.compile(r"^[A-Z]{2}$")
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9æøå]+")
 # Cap raw UBL XML at 35 MiB (enough for a 25 MiB embedded PDF in base64 plus XML).
 MAX_UBL_XML_BYTES = 35 * 1024 * 1024
 # Base64 expands 3 bytes to 4 chars; add modest headroom for line breaks.
 _MAX_EMBEDDED_PDF_B64_CHARS = ((MAX_ATTACHMENT_BYTES + 2) // 3) * 4 + 1024 * 1024
-_MAX_DECIMAL_EXPONENT = 15
+# Numeric(14, 2) on PeppolIncomingDocument holds at most 12 integer digits + 2 decimals.
+_MAX_STORABLE_AMOUNT = Decimal("999999999999.99")
+_MAX_DECIMAL_TEXT_LEN = 64
+_MAX_DECIMAL_EXPONENT = 11
+_MIN_DECIMAL_EXPONENT = -15
+MAX_EMBEDDED_ATTACHMENTS = 50
 
 _MIME_EXTENSIONS: dict[str, tuple[str, ...]] = {
     PDF_CONTENT_TYPE: (".pdf",),
@@ -87,9 +94,13 @@ class InvalidEhfXmlError(Exception):
 
 
 def _parse_xml(content: bytes) -> ET.Element:
-    """Parse ``content`` into an element tree, refusing any DTD or entity."""
+    """Parse ``content`` into an element tree, refusing any DTD, entity, or NUL bytes."""
     if len(content) > MAX_UBL_XML_BYTES:
         raise InvalidEhfXmlError("EHF-filen overskrider maks tillatt størrelse")
+    # Peppol BIS Billing 3.0 UBL is UTF-8; rejecting NUL bytes stops UTF-16/UTF-32
+    # payloads from passing Expat only to corrupt UTF-8 storage or crash PostgreSQL.
+    if b"\x00" in content:
+        raise InvalidEhfXmlError("EHF-filen inneholder ugyldige tegn")
     try:
         return parse_xml_bytes(content)
     except DeclarationRefusedError as error:
@@ -98,10 +109,6 @@ def _parse_xml(content: bytes) -> ET.Element:
         ) from error
     except expat.ExpatError as error:
         raise InvalidEhfXmlError("EHF-filen er ikke gyldig XML") from error
-
-
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
 
 
 def _child(parent: ET.Element | None, *names: str) -> ET.Element | None:
@@ -130,13 +137,55 @@ def _text(parent: ET.Element | None, *names: str) -> str | None:
 def _decimal(raw: str | None) -> Decimal | None:
     if raw is None:
         return None
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > _MAX_DECIMAL_TEXT_LEN:
+        return None
     try:
-        value = Decimal(raw.strip())
+        value = Decimal(cleaned)
     except InvalidOperation:
         return None
-    if not value.is_finite() or abs(value.adjusted()) > _MAX_DECIMAL_EXPONENT:
+    if not value.is_finite():
+        return None
+    if value == ZERO:
+        return ZERO
+    if value.adjusted() > _MAX_DECIMAL_EXPONENT or value.adjusted() < _MIN_DECIMAL_EXPONENT:
         return None
     return value
+
+
+def _decimal_total(raw: str | None) -> Decimal | None:
+    """Parse a document-level monetary total, rejecting values that overflow ``Numeric(14, 2)``."""
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_DECIMAL_TEXT_LEN:
+        raise InvalidEhfXmlError(
+            "EHF-filen inneholder beløp som overskrider maks tillatt beløpsgrense"
+        )
+    try:
+        value = Decimal(cleaned)
+    except InvalidOperation:
+        return None
+    if not value.is_finite() or value.adjusted() > _MAX_DECIMAL_EXPONENT:
+        raise InvalidEhfXmlError(
+            "EHF-filen inneholder beløp som overskrider maks tillatt beløpsgrense"
+        )
+    if value.adjusted() < _MIN_DECIMAL_EXPONENT:
+        return ZERO
+    if abs(quantize_money(value)) > _MAX_STORABLE_AMOUNT:
+        raise InvalidEhfXmlError(
+            "EHF-filen inneholder beløp som overskrider maks tillatt beløpsgrense"
+        )
+    return value
+
+
+def _check_storable_total(value: Decimal | None) -> None:
+    if value is not None and abs(value) > _MAX_STORABLE_AMOUNT:
+        raise InvalidEhfXmlError(
+            "EHF-filen inneholder beløp som overskrider maks tillatt beløpsgrense"
+        )
 
 
 def _date(raw: str | None) -> date | None:
@@ -330,9 +379,17 @@ def _sanitise_attachment_name(raw_name: str, *, doc_id: str | None, mime: str) -
         candidate = f"{doc_id or 'vedlegg'}{default_ext}"
     base_name = candidate.replace("\\", "/").rsplit("/", 1)[-1]
     cleaned = _SAFE_NAME_RE.sub("_", base_name).strip("._") or f"vedlegg{default_ext}"
-    if not any(cleaned.lower().endswith(ext) for ext in exts):
-        cleaned += default_ext
-    return cleaned[:200]
+    lower = cleaned.lower()
+    matched_ext = next((ext for ext in exts if lower.endswith(ext)), None)
+    if matched_ext is not None:
+        stem = cleaned[: -len(matched_ext)]
+        ext = cleaned[-len(matched_ext) :]
+    else:
+        stem = cleaned
+        ext = default_ext
+    max_stem = max(1, 200 - len(ext))
+    trimmed_stem = stem[:max_stem].rstrip("._") or "vedlegg"
+    return f"{trimmed_stem}{ext}"
 
 
 def _extract_embedded_attachments_from_root(
@@ -340,6 +397,7 @@ def _extract_embedded_attachments_from_root(
 ) -> tuple[EmbeddedAttachment, ...]:
     """Extract and validate all Peppol-allowed attachments embedded in ``root``."""
     raw_candidates: list[tuple[str | None, str, str, str | None, bytes]] = []
+    inspected_binaries = 0
     for doc_ref in _children(root, "AdditionalDocumentReference"):
         binary = _child(doc_ref, "Attachment", "EmbeddedDocumentBinaryObject")
         if binary is None or not binary.text:
@@ -347,6 +405,9 @@ def _extract_embedded_attachments_from_root(
         mime = (binary.attrib.get("mimeCode") or "").strip().lower()
         if mime not in EHF_ALLOWED_MIME_TYPES:
             continue
+        if inspected_binaries >= MAX_EMBEDDED_ATTACHMENTS:
+            break
+        inspected_binaries += 1
         raw_b64 = binary.text.strip()
         if not raw_b64 or len(raw_b64) > _MAX_EMBEDDED_PDF_B64_CHARS:
             continue
@@ -453,13 +514,16 @@ def _extract_document_extras_from_root(root: ET.Element) -> IncomingDocumentExtr
         amount_raw = _decimal(_text(ac, "Amount"))
         if amount_raw is None:
             continue
+        quantized_ac = quantize_money(amount_raw)
+        if abs(quantized_ac) > _MAX_STORABLE_AMOUNT:
+            continue
         is_charge = (_text(ac, "ChargeIndicator") or "").lower() == "true"
         reason_raw = _text(ac, "AllowanceChargeReason")
         cat = _child(ac, "TaxCategory")
         allowances_charges.append(
             ParsedAllowanceCharge(
                 is_charge=is_charge,
-                amount=quantize_money(amount_raw),
+                amount=quantized_ac,
                 reason=reason_raw[:255] if reason_raw else None,
                 vat_category=_text(cat, "ID"),
                 vat_percent=_decimal(_text(cat, "Percent")),
@@ -469,8 +533,14 @@ def _extract_document_extras_from_root(root: ET.Element) -> IncomingDocumentExtr
     monetary = _child(root, "LegalMonetaryTotal")
     prepaid_raw = _decimal(_text(monetary, "PrepaidAmount"))
     payable_raw = _decimal(_text(monetary, "PayableAmount"))
-    prepaid_amount = quantize_money(prepaid_raw) if prepaid_raw is not None else ZERO
-    payable_amount = quantize_money(payable_raw) if payable_raw is not None else None
+    prepaid_quant = quantize_money(prepaid_raw) if prepaid_raw is not None else ZERO
+    prepaid_amount = prepaid_quant if abs(prepaid_quant) <= _MAX_STORABLE_AMOUNT else ZERO
+    payable_quant = quantize_money(payable_raw) if payable_raw is not None else None
+    payable_amount = (
+        payable_quant
+        if payable_quant is not None and abs(payable_quant) <= _MAX_STORABLE_AMOUNT
+        else None
+    )
 
     return IncomingDocumentExtras(
         credited_invoice_number=credited_invoice_number,
@@ -479,6 +549,35 @@ def _extract_document_extras_from_root(root: ET.Element) -> IncomingDocumentExtr
         prepaid_amount=prepaid_amount,
         payable_amount=payable_amount,
     )
+
+
+def extract_attachments_and_extras(
+    xml: str,
+) -> tuple[tuple[EmbeddedAttachment, ...], IncomingDocumentExtras]:
+    """Extract embedded attachments and document extras in a single XML parse."""
+    has_attachments = "EmbeddedDocumentBinaryObject" in xml
+    has_extras = (
+        "AllowanceCharge" in xml
+        or "BillingReference" in xml
+        or "ActualDeliveryDate" in xml
+        or "PrepaidAmount" in xml
+        or "PayableAmount" in xml
+    )
+    empty_extras = IncomingDocumentExtras(
+        credited_invoice_number=None,
+        delivery_date=None,
+        allowances_charges=(),
+    )
+    if not has_attachments and not has_extras:
+        return (), empty_extras
+    try:
+        root = _parse_xml(xml.encode("utf-8"))
+    except InvalidEhfXmlError:
+        logger.exception("Could not parse stored EHF XML when extracting attachments and extras")
+        return (), empty_extras
+    attachments = _extract_embedded_attachments_from_root(root) if has_attachments else ()
+    extras = _extract_document_extras_from_root(root) if has_extras else empty_extras
+    return attachments, extras
 
 
 def extract_document_extras(xml: str) -> IncomingDocumentExtras:
@@ -541,10 +640,14 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
     seller_orgnr = _extract_norwegian_orgnr(supplier_party)
     seller_peppol_id = (_peppol_id(supplier_party) or fallback_sender)[:128]
     postal = _child(supplier_party, "PostalAddress")
-    seller_address_line = _text(postal, "StreetName")
-    seller_postal_code = _text(postal, "PostalZone")
-    seller_city = _text(postal, "CityName")
-    seller_country = (_text(postal, "Country", "IdentificationCode") or "NO").upper()[:2]
+    raw_address_line = _text(postal, "StreetName")
+    raw_postal_code = _text(postal, "PostalZone")
+    raw_city = _text(postal, "CityName")
+    seller_address_line = raw_address_line[:255] if raw_address_line else None
+    seller_postal_code = raw_postal_code[:16] if raw_postal_code else None
+    seller_city = raw_city[:128] if raw_city else None
+    raw_country = (_text(postal, "Country", "IdentificationCode") or "NO").strip().upper()
+    seller_country = raw_country if _COUNTRY_ALPHA2_RE.fullmatch(raw_country) else "NO"
 
     payment_reference: str | None = None
     seller_bank_account: str | None = None
@@ -568,7 +671,7 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
     if chosen_tax is None and tax_totals:
         chosen_tax = tax_totals[0]
 
-    vat_amount = quantize_money(_decimal(_text(chosen_tax, "TaxAmount")) or ZERO)
+    vat_amount = quantize_money(_decimal_total(_text(chosen_tax, "TaxAmount")) or ZERO)
     subtotals: list[ParsedTaxSubtotal] = []
     for sub in _children(chosen_tax, "TaxSubtotal"):
         taxable = _decimal(_text(sub, "TaxableAmount")) or ZERO
@@ -584,17 +687,17 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
         )
 
     monetary = _child(root, "LegalMonetaryTotal")
-    net_raw = _decimal(_text(monetary, "TaxExclusiveAmount"))
+    net_raw = _decimal_total(_text(monetary, "TaxExclusiveAmount"))
     if net_raw is None:
-        net_raw = _decimal(_text(monetary, "LineExtensionAmount")) or ZERO
+        net_raw = _decimal_total(_text(monetary, "LineExtensionAmount")) or ZERO
     # UBL 2.1 / Peppol BIS Billing 3.0: TaxInclusiveAmount (BT-112) is the
     # invoice's true gross value (cost + VAT) for bookkeeping and VAT deduction,
     # whereas PrepaidAmount (BT-113) was already paid earlier and PayableAmount
     # (BT-115) is only the remaining amount due. Prefer TaxInclusiveAmount first
     # so prepaid invoices never understate cost and input VAT to the remainder.
-    tax_inclusive_raw = _decimal(_text(monetary, "TaxInclusiveAmount"))
-    prepaid_raw = _decimal(_text(monetary, "PrepaidAmount"))
-    payable_raw = _decimal(_text(monetary, "PayableAmount"))
+    tax_inclusive_raw = _decimal_total(_text(monetary, "TaxInclusiveAmount"))
+    prepaid_raw = _decimal_total(_text(monetary, "PrepaidAmount"))
+    payable_raw = _decimal_total(_text(monetary, "PayableAmount"))
     gross_raw = tax_inclusive_raw
     if gross_raw is None:
         if payable_raw is not None and prepaid_raw is not None:
@@ -612,6 +715,8 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
         if payable_raw is not None
         else quantize_money(gross_amount - prepaid_amount)
     )
+    for total_val in (net_amount, vat_amount, gross_amount, prepaid_amount, payable_amount):
+        _check_storable_total(total_val)
 
     lines: list[ParsedLine] = []
     for index, line_el in enumerate(_children(root, line_tag), start=1):

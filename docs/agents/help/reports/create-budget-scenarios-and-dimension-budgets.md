@@ -19,8 +19,10 @@ Beyond a single annual P&L budget, the «Budsjett» page lets a company maintain
 
 ## Before they start
 
-- Anyone with access to the company can view scenarios, variance tables, and PDF/CSV exports.
-- Creating, editing, seeding from last year, or deleting scenarios requires role «Medlem», «Administrator», or «Eier».
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can view scenarios, variance
+  tables, and PDF/CSV exports.
+- Creating, editing, seeding from last year, or deleting scenarios requires role «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - To budget by department or project, define at least one value under «Avdelinger og prosjekter» first. Once dimensions exist, the «Avdeling / prosjekt» selector appears automatically at the top of «Budsjett».
 
 ## Steps
@@ -29,7 +31,7 @@ Beyond a single annual P&L budget, the «Budsjett» page lets a company maintain
 2. Choose «Budsjettype»:
    - **Resultat (3000–8299)** for operating and financial P&L accounts (monthly inflows and costs).
    - **Balanse (1000–2999)** for balance sheet assets («Eiendeler») and equity/liabilities («Gjeld og egenkapital»), tracked against cumulative month-end balances including opening balances (`IB`).
-   - **Likviditet (1000–8299)** for combined cash-flow inflows («Tilgang / innbetalinger») and outflows («Avgang / utbetalinger») across classes 1–8.
+   - **Likviditet (1000–8299)** for combined cash-flow inflows («Innbetalinger og finansieringstilgang») and outflows («Utbetalinger og kapitalbinding») across classes 1–8.
 3. Choose an existing scenario under «Scenario», or press «+ Nytt scenario» and enter a name (for example `Optimistisk` or `Konservativt`).
 4. Optional: under «Avdeling / prosjekt», keep «Hele selskapet» or select a specific department/project value. Actuals and «Kopier fra fjoråret (± %)» then filter strictly to ledger lines tagged with that dimension.
 5. Seed lines from last year using «Kopier fra fjoråret (± %)» (for example `+15` % for an optimistic scenario or `-10` % for a conservative scenario), or add accounts/groups manually under «Budsjettlinjer».
@@ -47,7 +49,7 @@ Beyond a single annual P&L budget, the «Budsjett» page lets a company maintain
 
 ## Good to know
 
-- For «Balanse (1000–2999)», typing a number in «Målsaldo» sets that month-end target across all 12 months (instead of dividing by 12), and actuals include opening balances (`IB`) so December shows the true projected year-end balance.
+- For «Balanse (1000–2999)», typing a number in «Utgående 31.12» sets that month-end target across all 12 months (instead of dividing by 12), and actuals include opening balances (`IB`) so December shows the true projected year-end balance.
 - Every combination of `(Budsjettår, Scenario, Budsjettype, Avdeling / prosjekt)` is stored independently, so creating an optimistic or department budget never overwrites «Hovedbudsjett».
 
 ## Related

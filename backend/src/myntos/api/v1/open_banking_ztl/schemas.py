@@ -2,21 +2,44 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from myntos.api.v1._open_banking_sca import ScaChallengeResponse as ScaChallengeResponse
+
+# Upper bound matching NUMERIC monetary precision and preventing Decimal.quantize(ORE)
+# InvalidOperation crashes on astronomical exponents like 1e50.
+_MAX_PAYMENT_AMOUNT = Decimal("999999999999.99")
+_MAX_PG_INT32 = 2_147_483_647
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+PgId = Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]
 
 
-class ScaChallengeResponse(BaseModel):
-    """BankID / bank-app Strong Customer Authentication challenge returned by ZTL."""
+def _reject_control_chars(value: Any) -> None:
+    """Reject PostgreSQL-illegal NUL bytes and C0 control chars in incoming strings/keys."""
+    if isinstance(value, str):
+        if _CONTROL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_chars(k)
+            _reject_control_chars(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_chars(item)
 
-    sca_type: str
-    url: str | None = None
-    qr_image: str | None = None
-    qr_code: str | None = None
-    qr_type: str | None = None
+
+class _NoNulRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_control_bytes(cls, data: Any) -> Any:
+        _reject_control_chars(data)
+        return data
 
 
 class BankConstraintResponse(BaseModel):
@@ -84,7 +107,7 @@ class BankOnboardingResponse(BaseModel):
     updated_at: datetime
 
 
-class StartOnboardingRequest(BaseModel):
+class StartOnboardingRequest(_NoNulRequest):
     """Start or resume company onboarding (full AIS+PIS by default, or optional AIS-only)."""
 
     redirect_url: str | None = Field(default=None, min_length=8, max_length=1024)
@@ -93,7 +116,7 @@ class StartOnboardingRequest(BaseModel):
     ais_only: bool = False
 
 
-class EnableInternationalPaymentsRequest(BaseModel):
+class EnableInternationalPaymentsRequest(_NoNulRequest):
     """Initiate international-payments KYC enablement for an onboarded company."""
 
     redirect_url: str = Field(min_length=8, max_length=1024)
@@ -126,7 +149,7 @@ class ConnectedAccountResponse(BaseModel):
     consent_status: str | None
 
 
-class UpdateConsentAutoSyncRequest(BaseModel):
+class UpdateConsentAutoSyncRequest(_NoNulRequest):
     """Toggle unattended background PSD2 AIS transaction sync for a bank consent."""
 
     auto_sync_enabled: bool
@@ -170,7 +193,7 @@ class SyncAllAccountsResponse(BaseModel):
     results: list[SyncAllAccountItemResponse]
 
 
-class SyncAccountTransactionsRequest(BaseModel):
+class SyncAccountTransactionsRequest(_NoNulRequest):
     """Optional date window for syncing booked AIS entries into Myntos bank reconciliation."""
 
     from_date: date | None = None
@@ -198,12 +221,12 @@ class SyncAccountTransactionsResponse(BaseModel):
     auto_settled_supplier_invoices_count: int = 0
 
 
-class PaymentLinePayload(BaseModel):
+class PaymentLinePayload(_NoNulRequest):
     """One domestic or cross-border payment instruction."""
 
     creditor_name: str = Field(min_length=1, max_length=140)
     creditor_account: str = Field(min_length=1, max_length=34)
-    amount: Decimal = Field(gt=Decimal("0.00"))
+    amount: Decimal = Field(gt=Decimal("0.00"), le=_MAX_PAYMENT_AMOUNT, allow_inf_nan=False)
     due_date: date
     currency: str = Field(default="NOK", min_length=3, max_length=3)
     creditor_country: str = Field(default="NO", min_length=2, max_length=2)
@@ -218,26 +241,26 @@ class PaymentLinePayload(BaseModel):
     clearing_code: str | None = Field(default=None, max_length=32)
     regulatory_reporting_code: str | None = Field(default=None, max_length=32)
     regulatory_reporting_info: str | None = Field(default=None, max_length=140)
-    supplier_invoice_id: int | None = Field(default=None, ge=1)
-    mva_filing_id: int | None = Field(default=None, ge=1)
+    supplier_invoice_id: PgId | None = None
+    mva_filing_id: PgId | None = None
 
 
-class InitiatePsd2PaymentsRequest(BaseModel):
+class InitiatePsd2PaymentsRequest(_NoNulRequest):
     """Create one payment, a basket of payments, or send an approved ``PaymentBatch`` via ZTL."""
 
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
-    payment_batch_id: int | None = Field(default=None, ge=1)
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
+    payment_batch_id: PgId | None = None
     confirm_channel_switch: bool = False
     items: list[PaymentLinePayload] = Field(default_factory=list, max_length=600)
 
 
-class PayrollRecipientPayload(BaseModel):
+class PayrollRecipientPayload(_NoNulRequest):
     """One salary recipient for live PSD2 payroll initiation."""
 
     name: str = Field(min_length=1, max_length=140)
     account: str = Field(min_length=1, max_length=34)
-    amount: Decimal = Field(gt=Decimal("0.00"))
+    amount: Decimal = Field(gt=Decimal("0.00"), le=_MAX_PAYMENT_AMOUNT, allow_inf_nan=False)
     currency: str = Field(default="NOK", min_length=3, max_length=3)
     country: str = Field(default="NO", min_length=2, max_length=2)
     bic: str | None = Field(default=None, max_length=11)
@@ -249,12 +272,12 @@ class PayrollRecipientPayload(BaseModel):
     post_code: str | None = Field(default=None, max_length=16)
 
 
-class InitiatePsd2PayrollRequest(BaseModel):
+class InitiatePsd2PayrollRequest(_NoNulRequest):
     """Create a live PSD2 payroll (splits Norwegian NOK payroll vs international salaries)."""
 
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
-    payroll_run_id: int | None = Field(default=None, ge=1)
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
+    payroll_run_id: PgId | None = None
     due_date: date
     recipients: list[PayrollRecipientPayload] = Field(min_length=1, max_length=500)
 
@@ -335,42 +358,48 @@ class InitiatePsd2PayrollResponse(BaseModel):
     warnings: list[str]
 
 
-class InitiatePsd2SupplierInvoicesRequest(BaseModel):
+class InitiatePsd2SupplierInvoicesRequest(_NoNulRequest):
     """Initiate live PSD2 payment(s) for one or more open supplier invoices."""
 
-    supplier_invoice_ids: list[int] = Field(min_length=1, max_length=500)
-    amounts: dict[int, Decimal] = Field(default_factory=dict, max_length=500)
-    creditor_accounts: dict[int, Annotated[str, Field(max_length=34)]] = Field(
+    supplier_invoice_ids: list[PgId] = Field(min_length=1, max_length=500)
+    amounts: dict[
+        PgId,
+        Annotated[
+            Decimal,
+            Field(ge=-_MAX_PAYMENT_AMOUNT, le=_MAX_PAYMENT_AMOUNT, allow_inf_nan=False),
+        ],
+    ] = Field(default_factory=dict, max_length=500)
+    creditor_accounts: dict[PgId, Annotated[str, Field(max_length=34)]] = Field(
         default_factory=dict, max_length=500
     )
-    creditor_bics: dict[int, Annotated[str, Field(max_length=16)]] = Field(
+    creditor_bics: dict[PgId, Annotated[str, Field(max_length=16)]] = Field(
         default_factory=dict, max_length=500
     )
-    creditor_countries: dict[int, Annotated[str, Field(max_length=8)]] = Field(
+    creditor_countries: dict[PgId, Annotated[str, Field(max_length=8)]] = Field(
         default_factory=dict, max_length=500
     )
     # Optional per-invoice plain payment message overrides (supplier_invoice_id -> message).
     # Supplying a message (or listing an invoice id in ``use_message_instead_of_kid``)
     # sends an unstructured payment message instead of OCR/KID when a recipient account
     # does not hold an active Nets OCR agreement.
-    messages: dict[int, Annotated[str, Field(max_length=255)]] = Field(
+    messages: dict[PgId, Annotated[str, Field(max_length=255)]] = Field(
         default_factory=dict, max_length=500
     )
-    use_message_instead_of_kid: list[int] = Field(default_factory=list, max_length=500)
+    use_message_instead_of_kid: list[PgId] = Field(default_factory=list, max_length=500)
     due_date: date | None = None
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
 
 
-class InitiatePsd2PayrollRunRequest(BaseModel):
+class InitiatePsd2PayrollRunRequest(_NoNulRequest):
     """Initiate live PSD2 salary payout (and optional forskuddstrekk) from a posted payroll run."""
 
     due_date: date | None = None
     include_forskuddstrekk: bool = True
     forskuddstrekk_kid: str | None = Field(default=None, max_length=25)
     forskuddstrekk_due_date: date | None = None
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
 
 
 class InitiatePsd2PayrollRunResponse(BaseModel):
@@ -385,33 +414,35 @@ class InitiatePsd2PayrollRunResponse(BaseModel):
     warnings: list[str]
 
 
-class InitiatePsd2MvaFilingRequest(BaseModel):
+class InitiatePsd2MvaFilingRequest(_NoNulRequest):
     """Initiate live PSD2 VAT payment (``VATX``) from a filed MVA return."""
 
     due_date: date | None = None
-    amount: Decimal | None = Field(default=None, gt=Decimal("0.00"))
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
+    amount: Decimal | None = Field(
+        default=None, gt=Decimal("0.00"), le=_MAX_PAYMENT_AMOUNT, allow_inf_nan=False
+    )
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
 
 
-class InitiatePsd2TaxClaimRequest(BaseModel):
+class InitiatePsd2TaxClaimRequest(_NoNulRequest):
     """Initiate a live PSD2 payment (``TAXS`` / ``VATX``) for an open Skatteetaten tax claim."""
 
     creditor_account: str = Field(min_length=1, max_length=34)
-    amount: Decimal = Field(gt=Decimal("0.00"))
+    amount: Decimal = Field(gt=Decimal("0.00"), le=_MAX_PAYMENT_AMOUNT, allow_inf_nan=False)
     due_date: date
     kid: str | None = Field(default=None, max_length=25)
     description: str | None = Field(default=None, max_length=140)
     creditor_name: str = Field(default="Skatteetaten", min_length=1, max_length=140)
     purpose_code: Literal["TAXS", "VATX"] = "TAXS"
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
 
 
-class ApprovePsd2InstructionsRequest(BaseModel):
+class ApprovePsd2InstructionsRequest(_NoNulRequest):
     """Start BankID/SCA approval for one or more persisted PSD2 payments or payrolls."""
 
-    instruction_ids: list[int] = Field(min_length=1, max_length=600)
+    instruction_ids: list[PgId] = Field(min_length=1, max_length=600)
     callback_url: str = Field(min_length=8, max_length=1024)
     preferred_sca_method: Literal["Redirect", "Qr"] = "Redirect"
     fx_terms_accepted: bool = False
@@ -428,7 +459,7 @@ class ApprovePsd2InstructionsResponse(BaseModel):
     ztl_request_id: str | None
 
 
-class RefreshFxQuoteRequest(BaseModel):
+class RefreshFxQuoteRequest(_NoNulRequest):
     """Optional creditor address overrides when requesting a fresh cross-border FX quote."""
 
     creditor_street: str | None = Field(default=None, max_length=70)
@@ -437,12 +468,13 @@ class RefreshFxQuoteRequest(BaseModel):
     creditor_post_code: str | None = Field(default=None, max_length=16)
 
 
-class CancelPsd2InstructionRequest(BaseModel):
+class CancelPsd2InstructionRequest(_NoNulRequest):
     """Request cancellation of an eligible PSD2 payment or payroll."""
 
-    callback_url: str = Field(min_length=8, max_length=1024)
+    callback_url: str | None = Field(default=None, min_length=8, max_length=1024)
     preferred_sca_method: Literal["Redirect", "Qr"] = "Redirect"
     confirm_fx_cancellation_fee: bool = False
+    confirm_dismiss_unconfirmed: bool = False
 
 
 class CancelPsd2InstructionResponse(BaseModel):
@@ -455,7 +487,7 @@ class CancelPsd2InstructionResponse(BaseModel):
     reason: str | None
 
 
-class BookPsd2PaymentRequest(BaseModel):
+class BookPsd2PaymentRequest(_NoNulRequest):
     """Optional parameters when 1-click booking a completed PSD2 payment instruction."""
 
     paid_on: date | None = None
@@ -531,7 +563,7 @@ class SupportedCompanyTypesResponse(BaseModel):
     company_supported: bool | None = None
 
 
-class RegisterConnectedBankAccountRequest(BaseModel):
+class RegisterConnectedBankAccountRequest(_NoNulRequest):
     """Optional overrides when registering a discovered PSD2 account on the company."""
 
     label: str | None = Field(default=None, max_length=64)
@@ -593,11 +625,11 @@ class ArchivedPaymentProofResponse(BaseModel):
     ztl_request_id: str | None = None
 
 
-class ValidateFxPaymentRequest(BaseModel):
+class ValidateFxPaymentRequest(_NoNulRequest):
     """Pre-flight validation request for a cross-border FX payment."""
 
-    connected_account_id: int | None = Field(default=None, ge=1)
-    consent_id: int | None = Field(default=None, ge=1)
+    connected_account_id: PgId | None = None
+    consent_id: PgId | None = None
     item: PaymentLinePayload
 
 
@@ -612,7 +644,7 @@ class ValidateFxPaymentResponse(BaseModel):
     ztl_request_id: str | None = None
 
 
-class DeactivateSubscriptionRequest(BaseModel):
+class DeactivateSubscriptionRequest(_NoNulRequest):
     """Optional country override when cancelling a company's ZTL subscription."""
 
     country_code: Literal["NO", "SE", "DK"] = "NO"
@@ -706,7 +738,7 @@ class PaymentFeeStatusResponse(BaseModel):
     recent_entries: list[PaymentFeeEntryResponse]
 
 
-class UpdatePaymentFeeAgreementRequest(BaseModel):
+class UpdatePaymentFeeAgreementRequest(_NoNulRequest):
     """Accept or revoke the company's pay-per-payment PSD2 fee billing agreement (human-only)."""
 
     accepted: bool

@@ -8,11 +8,13 @@ Every attribute accessed here is a real column or relationship on its ORM model
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aksjonaer import service as aksjonaer_service
@@ -21,11 +23,32 @@ from myntos.auth._approval_fingerprints_body import (
     SnapshotTargetMissingError as SnapshotTargetMissingError,
 )
 from myntos.auth._approval_fingerprints_body import (
+    _json_safe,
+    coerce_body_bool,
+)
+from myntos.auth._approval_fingerprints_body import (
     compute_body_snapshots as compute_body_snapshots,
+)
+from myntos.auth._approval_fingerprints_ops import (
+    snap_timesheet_period as _snap_timesheet_period,
+)
+from myntos.auth._approval_fingerprints_ops_ledger import (
+    snap_commerce_event_live,
+    snap_connected_account_live,
+)
+from myntos.auth._approval_fingerprints_ops_payroll import (
+    opt_str as _str,
+)
+from myntos.auth._approval_fingerprints_ops_payroll import (
+    snap_absence_live,
+)
+from myntos.auth._approval_fingerprints_ops_settlement import (
+    snap_ocr_file_live,
+    snap_supplier_prepayment_live,
 )
 from myntos.domain.anlegg import regnskapsmessig as anlegg_regnskapsmessig
 from myntos.domain.avtaler.models import CompanyContract, PropertyLease
-from myntos.domain.bank.payment_models import OcrImportFile, PaymentBatch, PaymentBatchItem
+from myntos.domain.bank.payment_models import PaymentBatch, PaymentBatchItem
 from myntos.domain.bank.rules import get_rule as get_bank_rule
 from myntos.domain.bank.service import get_statement
 from myntos.domain.bilag import service as bilag_service
@@ -38,7 +61,6 @@ from myntos.domain.faktura.portal_models import (
 from myntos.domain.firmakort.models import CardTransaction, CorporateCard
 from myntos.domain.fravaer import nav_sync as fravaer_nav_sync
 from myntos.domain.fravaer import service as fravaer_service
-from myntos.domain.fravaer.models import AbsenceRecord
 from myntos.domain.hr.models import HrContract
 from myntos.domain.konsern.models import CompanyGroup
 from myntos.domain.lager.models import PurchaseOrder, PurchaseOrderLine
@@ -50,12 +72,13 @@ from myntos.domain.lonn.models import (
     CustomPayCode,
     EmployeeBenefit,
     EmployeeDeduction,
+    PayrollSettings,
 )
 from myntos.domain.mottak.autopost_models import SupplierCodingRule
 from myntos.domain.mva import service as mva_service
+from myntos.domain.peppol.models import PeppolTransmission
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
-from myntos.domain.timer.models import TimeEntry, TimesheetPeriod
 from myntos.domain.verdipapirer import service as verdipapirer_service
 from myntos.domain.verdipapirer.models import SecurityTransaction
 from myntos.integrations import ztl_service
@@ -65,10 +88,19 @@ from myntos.skattemelding.models import SkattemeldingAttachment
 SnapshotFn = Callable[[AsyncSession, Company, str, int], Awaitable[dict[str, Any]]]
 
 
-def _str(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
+class _CompanyRow(Protocol):
+    id: Any
+    company_id: Any
+
+
+async def _get_row[T: _CompanyRow](
+    db: AsyncSession, model: type[T], company: Company, pk: int, msg: str
+) -> T:
+    """Load a single company-scoped ORM row or raise :class:`SnapshotTargetMissingError`."""
+    row = await db.scalar(select(model).where(model.id == pk, model.company_id == company.id))
+    if row is None:
+        raise SnapshotTargetMissingError(msg)
+    return row
 
 
 async def snap_company_document(
@@ -93,10 +125,16 @@ async def snap_inntektsmelding_draft(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
     draft = await fravaer_service.get_inntektsmelding_draft(db, company, pk)
+    underenhet_orgnr = await db.scalar(
+        select(PayrollSettings.underenhet_orgnr).where(PayrollSettings.company_id == company.id)
+    )
     return {
         "kind": "inntektsmelding_draft",
         "id": draft.id,
+        "company_orgnr": company.orgnr,
+        "underenhet_orgnr": (underenhet_orgnr or "").strip() or None,
         "employee_id": draft.employee_id,
+        "employee_fnr_hmac": draft.employee.fnr_hmac if draft.employee is not None else None,
         "absence_record_id": draft.absence_record_id,
         "ytelse": draft.ytelse,
         "first_absence_day": _str(draft.first_absence_day),
@@ -110,6 +148,9 @@ async def snap_inntektsmelding_draft(
         "naturalytelser_dropped_monthly": _str(draft.naturalytelser_dropped_monthly),
         "status": draft.status,
         "nav_forespoersel_id": draft.nav_forespoersel_id,
+        "nav_innsending_id": draft.nav_innsending_id,
+        "nav_ytelse_api": draft.nav_ytelse_api,
+        "nav_status": draft.nav_status,
         "contact_name": draft.contact_name,
         "contact_phone": draft.contact_phone,
         "aarsak_innsending": draft.aarsak_innsending,
@@ -123,6 +164,16 @@ async def snap_inntektsmelding_draft(
 async def _snap_filing(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
     if "/skattemelding/" in path:
         melding = await skattemelding_service.get_filing(db, company, pk)
+        attachments = list(
+            await db.scalars(
+                select(SkattemeldingAttachment)
+                .where(
+                    SkattemeldingAttachment.company_id == company.id,
+                    SkattemeldingAttachment.year == melding.year,
+                )
+                .order_by(SkattemeldingAttachment.id.asc())
+            )
+        )
         return {
             "kind": "skattemelding_filing",
             "id": melding.id,
@@ -135,6 +186,17 @@ async def _snap_filing(db: AsyncSession, company: Company, path: str, pk: int) -
             "has_auditor": bool(melding.has_auditor),
             "validation_status": melding.validation_status,
             "answers": melding.answers,
+            "attachments": [
+                {
+                    "id": att.id,
+                    "filename": att.filename,
+                    "content_type": att.content_type,
+                    "byte_size": att.byte_size,
+                    "sha256": att.sha256,
+                    "bilag_attachment_id": att.bilag_attachment_id,
+                }
+                for att in attachments
+            ],
         }
     filing = await mva_service.get_filing(db, company, pk)
     return {
@@ -149,6 +211,9 @@ async def _snap_filing(db: AsyncSession, company: Company, path: str, pk: int) -
         "fastsatt_merverdiavgift": _str(filing.fastsatt_merverdiavgift),
         "merknad": filing.merknad,
         "validation_status": filing.validation_status,
+        "altinn_instance_id": filing.altinn_instance_id,
+        "submitted_at": _str(filing.submitted_at),
+        "settlement_transaction_pk": filing.settlement_transaction_pk,
         "lines": filing.lines,
     }
 
@@ -210,35 +275,16 @@ async def _snap_aksjonaer_filing(
     }
 
 
-async def _snap_absence(db: AsyncSession, company: Company, _path: str, pk: int) -> dict[str, Any]:
-    row = await db.scalar(
-        select(AbsenceRecord).where(AbsenceRecord.id == pk, AbsenceRecord.company_id == company.id)
+async def _snap_absence(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
+    return await snap_absence_live(
+        db, company, path, pk, missing_error_cls=SnapshotTargetMissingError
     )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke fraværsregistreringen")
-    return {
-        "kind": "absence_record",
-        "id": row.id,
-        "employee_id": row.employee_id,
-        "absence_kind": row.kind,
-        "status": row.status,
-        "start_date": _str(row.start_date),
-        "end_date": _str(row.end_date),
-        "workdays": row.workdays,
-        "degree_percent": _str(row.degree_percent),
-        "employer_period_days": row.employer_period_days,
-        "nav_period_days": row.nav_period_days,
-    }
 
 
 async def _snap_corporate_card(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(CorporateCard).where(CorporateCard.id == pk, CorporateCard.company_id == company.id)
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke firmakortet")
+    row = await _get_row(db, CorporateCard, company, pk, "finner ikke firmakortet")
     return {
         "kind": "corporate_card",
         "id": row.id,
@@ -255,16 +301,20 @@ async def _snap_card_transaction(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
     row = await db.scalar(
-        select(CardTransaction).where(
-            CardTransaction.id == pk, CardTransaction.company_id == company.id
-        )
+        select(CardTransaction)
+        .options(selectinload(CardTransaction.card))
+        .where(CardTransaction.id == pk, CardTransaction.company_id == company.id)
     )
     if row is None:
         raise SnapshotTargetMissingError("finner ikke korttransaksjonen")
+    card = row.card
     return {
         "kind": "card_transaction",
         "id": row.id,
         "card_id": row.card_id,
+        "card_name": card.card_name if card is not None else None,
+        "card_liability_account": card.liability_account if card is not None else None,
+        "card_active": bool(card.active) if card is not None else None,
         "tx_date": _str(row.tx_date),
         "merchant": row.merchant,
         "description": row.description,
@@ -279,13 +329,7 @@ async def _snap_card_transaction(
 async def _snap_customs_declaration(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(CustomsDeclaration).where(
-            CustomsDeclaration.id == pk, CustomsDeclaration.company_id == company.id
-        )
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke tolldeklarasjonen")
+    row = await _get_row(db, CustomsDeclaration, company, pk, "finner ikke tolldeklarasjonen")
     return {
         "kind": "customs_declaration",
         "id": row.id,
@@ -305,33 +349,16 @@ async def _snap_customs_declaration(
     }
 
 
-async def _snap_ocr_file(db: AsyncSession, company: Company, _path: str, pk: int) -> dict[str, Any]:
-    row = await db.scalar(
-        select(OcrImportFile).where(OcrImportFile.id == pk, OcrImportFile.company_id == company.id)
+async def _snap_ocr_file(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
+    return await snap_ocr_file_live(
+        db, company, path, pk, missing_error_cls=SnapshotTargetMissingError
     )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke OCR-filen")
-    return {
-        "kind": "ocr_import_file",
-        "id": row.id,
-        "filename": row.filename,
-        "sha256": row.sha256,
-        "status": row.status,
-        "total_count": row.total_count,
-        "matched_count": row.matched_count,
-        "settled_count": row.settled_count,
-        "total_amount": _str(row.total_amount),
-    }
 
 
 async def _snap_payment_batch(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(PaymentBatch).where(PaymentBatch.id == pk, PaymentBatch.company_id == company.id)
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke betalingsbunken")
+    row = await _get_row(db, PaymentBatch, company, pk, "finner ikke betalingsbunken")
     items = list(
         await db.scalars(
             select(PaymentBatchItem)
@@ -366,57 +393,10 @@ async def _snap_payment_batch(
     }
 
 
-async def _snap_timesheet_period(
-    db: AsyncSession, company: Company, _path: str, pk: int
-) -> dict[str, Any]:
-    row = await db.scalar(
-        select(TimesheetPeriod).where(
-            TimesheetPeriod.id == pk, TimesheetPeriod.company_id == company.id
-        )
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke timelisteperioden")
-    entries = list(
-        await db.scalars(
-            select(TimeEntry)
-            .where(
-                TimeEntry.company_id == company.id,
-                TimeEntry.timesheet_period_id == row.id,
-            )
-            .order_by(TimeEntry.id)
-        )
-    )
-    return {
-        "kind": "timesheet_period",
-        "id": row.id,
-        "employee_id": row.employee_id,
-        "user_id": row.user_id,
-        "period_start": _str(row.period_start),
-        "period_end": _str(row.period_end),
-        "status": row.status,
-        "payroll_run_id": row.payroll_run_id,
-        "entries": [
-            {
-                "id": e.id,
-                "worked_on": _str(e.worked_on),
-                "hours": _str(e.hours),
-                "duration_seconds": e.duration_seconds,
-                "entry_kind": e.entry_kind,
-                "billable": bool(e.billable),
-            }
-            for e in entries
-        ],
-    }
-
-
 async def _snap_purchase_order(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(PurchaseOrder).where(PurchaseOrder.id == pk, PurchaseOrder.company_id == company.id)
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke innkjøpsordren")
+    row = await _get_row(db, PurchaseOrder, company, pk, "finner ikke innkjøpsordren")
     lines = list(
         await db.scalars(
             select(PurchaseOrderLine)
@@ -447,23 +427,6 @@ async def _snap_purchase_order(
             }
             for line in lines
         ],
-    }
-
-
-async def _snap_supplier_prepayment(
-    db: AsyncSession, company: Company, _path: str, pk: int
-) -> dict[str, Any]:
-    row = await leverandor_prepayments.get_prepayment_row(db, company=company, prepayment_id=pk)
-    return {
-        "kind": "supplier_prepayment",
-        "id": row.id,
-        "party_id": row.party_id,
-        "prepayment_account_code": row.prepayment_account_code,
-        "payment_account_code": row.payment_account_code,
-        "payment_date": _str(row.payment_date),
-        "amount": _str(row.amount),
-        "voucher_id": row.voucher_id,
-        "reversed_by_voucher_id": row.reversed_by_voucher_id,
     }
 
 
@@ -506,10 +469,13 @@ async def _snap_security(db: AsyncSession, company: Company, _path: str, pk: int
         "name": sec.name,
         "orgnr": sec.orgnr,
         "isin": sec.isin,
+        "country_code": sec.country_code,
         "quantity": _str(sec.quantity),
         "acquisition_cost": _str(sec.acquisition_cost),
         "account_code": sec.account_code,
+        "broker_account_number": sec.broker_account_number,
         "book_value_adjustment": _str(sec.book_value_adjustment),
+        "fritaksmetoden_eligible": bool(sec.fritaksmetoden_eligible),
     }
 
 
@@ -527,32 +493,11 @@ async def _snap_event(db: AsyncSession, company: Company, path: str, pk: int) ->
             "reversal_transaction_pk": ev.reversal_transaction_pk,
         }
     if "/koblinger/" in path:
-        from myntos.domain.koblinger import service as koblinger_service
-
-        cev, _conn = await koblinger_service.get_event(db, company=company, event_id=pk)
-        return {
-            "kind": "commerce_event",
-            "id": cev.id,
-            "connection_id": cev.connection_id,
-            "provider": cev.provider,
-            "event_date": _str(cev.event_date),
-            "reference": cev.reference,
-            "currency": cev.currency,
-            "gross_sales": _str(cev.gross_sales),
-            "refunds": _str(cev.refunds),
-            "fees": _str(cev.fees),
-            "net_amount": _str(cev.net_amount),
-            "status": cev.status,
-            "booked_voucher_id": cev.booked_voucher_id,
-        }
+        return await snap_commerce_event_live(db, company, pk, json_safe=_json_safe)
     if "/verdipapirer/" in path:
-        stx = await db.scalar(
-            select(SecurityTransaction).where(
-                SecurityTransaction.id == pk, SecurityTransaction.company_id == company.id
-            )
+        stx = await _get_row(
+            db, SecurityTransaction, company, pk, "finner ikke verdipapirhendelsen"
         )
-        if stx is None:
-            raise SnapshotTargetMissingError("finner ikke verdipapirhendelsen")
         return {
             "kind": "security_transaction",
             "id": stx.id,
@@ -578,13 +523,7 @@ async def _snap_event(db: AsyncSession, company: Company, path: str, pk: int) ->
 
 async def _snap_rule(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
     if "/autopost/" in path:
-        row = await db.scalar(
-            select(SupplierCodingRule).where(
-                SupplierCodingRule.id == pk, SupplierCodingRule.company_id == company.id
-            )
-        )
-        if row is None:
-            raise SnapshotTargetMissingError("finner ikke konteringsregelen")
+        row = await _get_row(db, SupplierCodingRule, company, pk, "finner ikke konteringsregelen")
         return {
             "kind": "supplier_coding_rule",
             "id": row.id,
@@ -594,6 +533,7 @@ async def _snap_rule(db: AsyncSession, company: Company, path: str, pk: int) -> 
             "line_keyword": row.line_keyword,
             "account_number": row.account_number,
             "tax_code": row.tax_code,
+            "dimension_value_id": row.dimension_value_id,
             "max_amount_nok": _str(row.max_amount_nok),
             "active": bool(row.active),
         }
@@ -612,13 +552,7 @@ async def _snap_rule(db: AsyncSession, company: Company, path: str, pk: int) -> 
 
 async def _snap_group(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
     if "/utsendelse/kundegrupper/" in path:
-        cg = await db.scalar(
-            select(CustomerGroup).where(
-                CustomerGroup.id == pk, CustomerGroup.company_id == company.id
-            )
-        )
-        if cg is None:
-            raise SnapshotTargetMissingError("finner ikke kundegruppen")
+        cg = await _get_row(db, CustomerGroup, company, pk, "finner ikke kundegruppen")
         member_ids = list(
             await db.scalars(
                 select(CustomerGroupMember.party_id)
@@ -636,11 +570,7 @@ async def _snap_group(db: AsyncSession, company: Company, path: str, pk: int) ->
             "default_payment_terms_days": cg.default_payment_terms_days,
             "member_party_ids": member_ids,
         }
-    kg = await db.scalar(
-        select(CompanyGroup).where(CompanyGroup.id == pk, CompanyGroup.company_id == company.id)
-    )
-    if kg is None:
-        raise SnapshotTargetMissingError("finner ikke konserngruppen")
+    kg = await _get_row(db, CompanyGroup, company, pk, "finner ikke konserngruppen")
     return {"kind": "company_group", "id": kg.id, "name": kg.name}
 
 
@@ -657,13 +587,9 @@ async def _snap_attachment(
             "sha256": att.sha256,
         }
     if "/utsendelse/faktura/" in path:
-        extra = await db.scalar(
-            select(InvoiceExtraAttachment).where(
-                InvoiceExtraAttachment.id == pk, InvoiceExtraAttachment.company_id == company.id
-            )
+        extra = await _get_row(
+            db, InvoiceExtraAttachment, company, pk, "finner ikke fakturavedlegget"
         )
-        if extra is None:
-            raise SnapshotTargetMissingError("finner ikke fakturavedlegget")
         return {
             "kind": "invoice_extra_attachment",
             "id": extra.id,
@@ -672,13 +598,9 @@ async def _snap_attachment(
             "sha256": extra.sha256,
         }
     if "/skattemelding/" in path:
-        skatt_att = await db.scalar(
-            select(SkattemeldingAttachment).where(
-                SkattemeldingAttachment.id == pk, SkattemeldingAttachment.company_id == company.id
-            )
+        skatt_att = await _get_row(
+            db, SkattemeldingAttachment, company, pk, "finner ikke skattemeldingsvedlegget"
         )
-        if skatt_att is None:
-            raise SnapshotTargetMissingError("finner ikke skattemeldingsvedlegget")
         return {
             "kind": "skattemelding_attachment",
             "id": skatt_att.id,
@@ -696,8 +618,11 @@ async def _snap_employee(db: AsyncSession, company: Company, _path: str, pk: int
         "id": emp.id,
         "full_name": emp.full_name,
         "email": emp.email,
+        "fnr_hmac": emp.fnr_hmac,
         "skattekort_type": emp.skattekort_type,
         "skattekort_year": emp.skattekort_year,
+        "skattekort_tabell": emp.skattekort_tabell,
+        "skattekort_prosent": _str(emp.skattekort_prosent),
         "feriepenger_rate": _str(emp.feriepenger_rate),
         "is_active": bool(emp.is_active),
     }
@@ -724,13 +649,7 @@ async def _snap_employment(
 async def _snap_employee_benefit(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(EmployeeBenefit).where(
-            EmployeeBenefit.id == pk, EmployeeBenefit.company_id == company.id
-        )
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke naturalytelsen")
+    row = await _get_row(db, EmployeeBenefit, company, pk, "finner ikke naturalytelsen")
     return {
         "kind": "employee_benefit",
         "id": row.id,
@@ -745,13 +664,7 @@ async def _snap_employee_benefit(
 async def _snap_employee_deduction(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(EmployeeDeduction).where(
-            EmployeeDeduction.id == pk, EmployeeDeduction.company_id == company.id
-        )
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke lønnstrekket")
+    row = await _get_row(db, EmployeeDeduction, company, pk, "finner ikke lønnstrekket")
     return {
         "kind": "employee_deduction",
         "id": row.id,
@@ -766,11 +679,7 @@ async def _snap_employee_deduction(
 
 
 async def _snap_pay_code(db: AsyncSession, company: Company, _path: str, pk: int) -> dict[str, Any]:
-    row = await db.scalar(
-        select(CustomPayCode).where(CustomPayCode.id == pk, CustomPayCode.company_id == company.id)
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke lønnsarten")
+    row = await _get_row(db, CustomPayCode, company, pk, "finner ikke lønnsarten")
     return {
         "kind": "custom_pay_code",
         "id": row.id,
@@ -787,11 +696,7 @@ async def _snap_pay_code(db: AsyncSession, company: Company, _path: str, pk: int
 async def _snap_property_lease(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(PropertyLease).where(PropertyLease.id == pk, PropertyLease.company_id == company.id)
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke leieavtalen")
+    row = await _get_row(db, PropertyLease, company, pk, "finner ikke leieavtalen")
     return {
         "kind": "property_lease",
         "id": row.id,
@@ -807,11 +712,7 @@ async def _snap_property_lease(
 
 async def _snap_contract(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
     if "/hr/kontrakter/" in path:
-        hr_row = await db.scalar(
-            select(HrContract).where(HrContract.id == pk, HrContract.company_id == company.id)
-        )
-        if hr_row is None:
-            raise SnapshotTargetMissingError("finner ikke arbeidsavtalen")
+        hr_row = await _get_row(db, HrContract, company, pk, "finner ikke arbeidsavtalen")
         return {
             "kind": "hr_contract",
             "id": hr_row.id,
@@ -821,13 +722,7 @@ async def _snap_contract(db: AsyncSession, company: Company, path: str, pk: int)
             "hourly_rate": _str(hr_row.hourly_rate),
             "status": hr_row.status,
         }
-    row = await db.scalar(
-        select(CompanyContract).where(
-            CompanyContract.id == pk, CompanyContract.company_id == company.id
-        )
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke avtalen")
+    row = await _get_row(db, CompanyContract, company, pk, "finner ikke avtalen")
     return {
         "kind": "company_contract",
         "id": row.id,
@@ -857,15 +752,9 @@ async def _snap_product(db: AsyncSession, company: Company, _path: str, pk: int)
 async def _snap_connected_account(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    acct = await ztl_service.get_connected_account(db, company=company, connected_account_id=pk)
-    return {
-        "kind": "bank_connected_account",
-        "id": acct.id,
-        "company_bank_account_id": acct.company_bank_account_id,
-        "bban": acct.bban,
-        "iban": acct.iban,
-        "currency": acct.currency,
-    }
+    return await snap_connected_account_live(
+        db, company, pk, missing_error_cls=SnapshotTargetMissingError
+    )
 
 
 async def _snap_bank_consent(
@@ -876,8 +765,30 @@ async def _snap_bank_consent(
         "kind": "bank_consent",
         "id": consent.id,
         "provider": consent.provider,
+        "external_consent_id": consent.external_consent_id,
+        "bic": consent.bic,
         "bank_name": consent.bank_name,
+        "bank_account_id": consent.bank_account_id,
         "status": consent.status,
+        "auto_sync_enabled": bool(consent.auto_sync_enabled),
+        "expires_at": _str(consent.expires_at),
+    }
+
+
+async def _snap_peppol_transmission(
+    db: AsyncSession, company: Company, _path: str, pk: int
+) -> dict[str, Any]:
+    row = await _get_row(db, PeppolTransmission, company, pk, "finner ikke EHF-sendingen")
+    return {
+        "kind": "peppol_transmission",
+        "id": row.id,
+        "document_pk": row.document_pk,
+        "remote_document_id": row.remote_document_id,
+        "recipient": row.recipient,
+        "status": row.status.value,
+        "failure_category": row.failure_category,
+        "failure_message": row.failure_message,
+        "sent_at": _str(row.sent_at),
     }
 
 
@@ -899,13 +810,7 @@ async def _snap_bank_statement(
 async def _snap_company_bank_account(
     db: AsyncSession, company: Company, _path: str, pk: int
 ) -> dict[str, Any]:
-    row = await db.scalar(
-        select(CompanyBankAccount).where(
-            CompanyBankAccount.id == pk, CompanyBankAccount.company_id == company.id
-        )
-    )
-    if row is None:
-        raise SnapshotTargetMissingError("finner ikke bankkontoen")
+    row = await _get_row(db, CompanyBankAccount, company, pk, "finner ikke bankkontoen")
     return {
         "kind": "company_bank_account",
         "id": row.id,
@@ -945,6 +850,116 @@ async def _snap_nav_forespoersel(
     }
 
 
+_MOTTAK_AND_SERIES_SUFFIXES = (
+    "/mottak/godkjente-avsendere",
+    "/mottak/masseimport",
+    "/faste-fakturaer/oppsett",
+    "/faktura/nummerserie",
+    "/utvidet/migrering/faktura-startnummer",
+)
+
+
+async def snap_mottak_and_series_body(
+    db: AsyncSession, company: Company, normalized_path: str, body: bytes | None
+) -> list[dict[str, Any]]:
+    """Snapshot inbox allowlist/bulk-import, recurring setup, and § 5-1-3 invoice series routes."""
+    if not normalized_path.endswith(_MOTTAK_AND_SERIES_SUFFIXES):
+        return []
+    parsed: dict[str, Any] = {}
+    if body:
+        try:
+            raw_obj = json.loads(body)
+            if isinstance(raw_obj, dict):
+                parsed = raw_obj
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            parsed = {}
+    if normalized_path.endswith("/mottak/godkjente-avsendere"):
+        from myntos.domain.mottak import address as mottak_address
+        from myntos.domain.mottak import spam as mottak_spam
+        from myntos.domain.mottak.models import (
+            CompanyInboxAddress,
+            IncomingMailDocument,
+            MailDocumentStatus,
+        )
+
+        raw_sender = str(parsed.get("sender") or "").strip()
+        try:
+            rule = mottak_address.normalise_allowed_sender(raw_sender) if raw_sender else ""
+        except Exception:
+            rule = raw_sender.lower()
+        raw_move = parsed.get("move_spam_to_inbox")
+        move_spam = True if raw_move is None else bool(coerce_body_bool(raw_move))
+        inbox_json = await db.scalar(
+            select(CompanyInboxAddress.allowed_senders_json).where(
+                CompanyInboxAddress.company_id == company.id
+            )
+        )
+        matching_spam: list[dict[str, Any]] = []
+        if move_spam and rule:
+            cands = await db.scalars(
+                select(IncomingMailDocument)
+                .where(
+                    IncomingMailDocument.company_id == company.id,
+                    IncomingMailDocument.status == MailDocumentStatus.SPAM,
+                )
+                .order_by(IncomingMailDocument.id.asc())
+            )
+            matching_spam = [
+                {"id": d.id, "sha256": d.sha256, "sender": d.sender_email, "filename": d.filename}
+                for d in cands
+                if mottak_spam._has_verified_sender_auth(d)
+                and mottak_address.sender_matches_allowlist(d.sender_email, [rule])
+            ]
+        return [
+            {
+                "kind": "mottak_allowed_sender",
+                "rule": rule,
+                "move_spam_to_inbox": move_spam,
+                "allowed_senders_json": inbox_json,
+                "matching_spam": matching_spam,
+            }
+        ]
+    if normalized_path.endswith("/mottak/masseimport"):
+        from myntos.domain.mottak.models import CompanyInboxAddress
+
+        inbox = await db.scalar(
+            select(CompanyInboxAddress).where(CompanyInboxAddress.company_id == company.id)
+        )
+        return [
+            {
+                "kind": "mottak_bulk_import",
+                "enabled": bool(inbox.enabled) if inbox is not None else None,
+                "sender_policy": inbox.sender_policy.value if inbox is not None else None,
+                "bulk_import_until": _str(inbox.bulk_import_until) if inbox is not None else None,
+                "allowed_senders_json": inbox.allowed_senders_json if inbox is not None else None,
+            }
+        ]
+    if normalized_path.endswith("/faste-fakturaer/oppsett"):
+        has_bank = (
+            await db.scalar(
+                select(CompanyBankAccount.id)
+                .where(CompanyBankAccount.company_id == company.id)
+                .limit(1)
+            )
+            is not None
+        )
+        return [
+            {
+                "kind": "recurring_setup",
+                "email": company.email,
+                "invoice_bcc_email": company.invoice_bcc_email,
+                "recurring_default_channel": company.recurring_default_channel,
+                "recurring_setup_completed_at": _str(company.recurring_setup_completed_at),
+                "has_bank_account": has_bank,
+            }
+        ]
+    from myntos.core.clock import oslo_today
+    from myntos.domain.faktura import service as faktura_service
+
+    st = await faktura_service.get_number_series(db, company=company, today=oslo_today())
+    return [{"kind": "invoice_number_series", "status": _json_safe(st)}]
+
+
 EXTRA_SNAPSHOTTERS: dict[str, SnapshotFn] = {
     "draft_id": snap_inntektsmelding_draft,
     "filing_id": _snap_filing,
@@ -959,7 +974,7 @@ EXTRA_SNAPSHOTTERS: dict[str, SnapshotFn] = {
     "batch_id": _snap_payment_batch,
     "period_id": _snap_timesheet_period,
     "po_id": _snap_purchase_order,
-    "prepayment_id": _snap_supplier_prepayment,
+    "prepayment_id": snap_supplier_prepayment_live,
     "application_id": _snap_prepayment_application,
     "security_id": _snap_security,
     "event_id": _snap_event,
@@ -976,6 +991,7 @@ EXTRA_SNAPSHOTTERS: dict[str, SnapshotFn] = {
     "product_id": _snap_product,
     "connected_account_id": _snap_connected_account,
     "consent_id": _snap_bank_consent,
+    "transmission_id": _snap_peppol_transmission,
     "statement_id": _snap_bank_statement,
     "bank_account_id": _snap_company_bank_account,
     "sykmelding_id": _snap_nav_sykmelding,

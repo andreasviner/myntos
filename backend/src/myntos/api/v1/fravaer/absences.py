@@ -129,7 +129,7 @@ async def list_absence_records(
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
 ) -> AbsenceListResponse:
     """List vacation requests, sick leaves, parental leave, and other absences for the company.
 

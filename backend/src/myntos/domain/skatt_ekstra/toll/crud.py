@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
 from myntos.domain.ledger.models import Company
+from myntos.domain.skatt_ekstra._common import has_nul_byte, is_valid_pg_int32
 from myntos.domain.skatt_ekstra.errors import (
     CustomsDeclarationNotFoundError,
     CustomsDeclarationStateError,
@@ -63,6 +64,8 @@ async def get_declaration(
     ``for_update`` makes a second request about the same declaration wait, so that two
     presses at once never book or reverse it twice.
     """
+    if not is_valid_pg_int32(declaration_id):
+        raise CustomsDeclarationNotFoundError("finner ikke tolldeklarasjonen")
     query = select(CustomsDeclaration).where(
         CustomsDeclaration.id == declaration_id,
         CustomsDeclaration.company_id == company.id,
@@ -99,6 +102,8 @@ async def create_declaration(
     :func:`set_vat_basis` says how much of it is duty. ``vat_basis_nok`` is a
     complete basis that nothing is added to.
     """
+    if any(has_nul_byte(v) for v in (declaration_number, supplier_name, currency, mva_code)):
+        raise InvalidCustomsDeclarationError("feltet inneholder ugyldige tegn")
     cleaned_number = declaration_number.strip()
     if not cleaned_number:
         raise InvalidCustomsDeclarationError("deklarasjonsnummer kan ikke være tomt")
@@ -133,9 +138,10 @@ async def create_declaration(
         created_by_user_id=created_by_user_id,
         created_at=utc_now(),
     )
-    db.add(row)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(row)
+            await db.flush()
     except IntegrityError as error:
         raise DuplicateCustomsDeclarationError(
             f"tolldeklarasjon {cleaned_number!r} er allerede registrert for dette selskapet"
@@ -169,6 +175,8 @@ async def set_vat_basis(
             f"tolldeklarasjon {decl.declaration_number} er bokført, så mva-grunnlaget kan ikke "
             "endres. Reverser bilaget først"
         )
+    if has_nul_byte(mva_code):
+        raise InvalidCustomsDeclarationError("feltet inneholder ugyldige tegn")
     if import_charges_nok is None and vat_basis_nok is None and mva_code is None:
         raise InvalidCustomsDeclarationError(
             "oppgi toll og andre avgifter, mva-grunnlag eller mva-kode"
@@ -185,7 +193,10 @@ async def set_vat_basis(
                 )
             costs = ImportCosts(total=costs.total, charges=charges)
         else:
-            costs = ImportCosts(total=costs.total - costs.charges + charges, charges=charges)
+            new_total = checked(
+                costs.total - costs.charges + charges, "frakt og toll", allow_zero=True
+            )
+            costs = ImportCosts(total=new_total, charges=charges)
 
     if vat_basis_nok is not None:
         given_basis: Decimal | None = checked_given_basis(vat_basis_nok)

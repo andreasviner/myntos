@@ -22,7 +22,7 @@ account 2400, never stored separately.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The payment has actually left the bank account (Myntos refuses future
   payment dates).
 - If they import camt.053 bank statements under «Bankavstemming», they can

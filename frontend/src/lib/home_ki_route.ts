@@ -1,18 +1,34 @@
 /**
- * Front-page KI route suggestion renderer and automatic forwarding for
- * recurring-invoice prefill decisions (`fast_faktura_fyll` -> `/faktura/#faste`).
+ * Front-page KI decision renderers and handoff helpers:
+ * - recurring-invoice auto-forward (`fast_faktura_fyll` -> `/faktura/#faste`)
+ * - route suggestion card (`renderHomeRouteSuggestion`)
+ * - inline invoice draft turn (`renderHomeInlineInvoiceTurn`)
+ * - «Fortsett i KI-chat →» thread handoff (`continueHomeTurnInChat`)
  */
-import type {
-  Company,
-  KiChatAttachmentInput,
-  KiLevel,
-  KiRouteDecision,
+import {
+  ApiError,
+  type Company,
+  type FakturaDraft,
+  type KiChatAttachmentInput,
+  type KiChatAttachmentSummary,
+  type KiLevel,
+  type KiRouteDecision,
 } from './api';
 import { setStatus, show } from './dom';
+import { mountInlineInvoiceFromDraft } from './faktura/inline_invoice_card';
+import {
+  renderHomeAnswerMetaSlots,
+  supersedeArchivedInvoiceDrafts,
+  type HomeKiCompletedTurn,
+} from './home_ki_history';
 import { currentLanguage, t } from './i18n';
-import { KI_LEVEL_NAMES } from './kiinput';
-import { buildKiHandoff, describeRouteSuggestion, safeRouteHref, storeKiHandoff } from './kirouter';
-import { createSavedThinkingBlock } from './kithinking';
+import {
+  buildKiHandoff,
+  buildOpenChatThreadHandoff,
+  describeRouteSuggestion,
+  safeRouteHref,
+  storeKiHandoff,
+} from './kirouter';
 import { canInCompany } from './session';
 
 export interface HomeRouteSuggestionElements {
@@ -77,27 +93,18 @@ export function renderHomeRouteSuggestion(
   const suggestion = describeRouteSuggestion(decision, currentLanguage());
 
   els.titleEl.textContent = suggestion.title;
-  if (decision.ki_level !== null && decision.ki_level !== undefined) {
-    els.levelEl.textContent = KI_LEVEL_NAMES[decision.ki_level];
-    els.levelEl.dataset.level = decision.ki_level;
-    show(els.levelEl, true);
-  } else {
-    delete els.levelEl.dataset.level;
-    show(els.levelEl, false);
-  }
-
   const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
-  els.thinkingEl.replaceChildren();
-  const savedThinking = createSavedThinkingBlock(thinkingText, {
-    open: options?.thinkingOpen,
-    label: options?.thinkingLabel,
-  });
-  if (savedThinking !== null) {
-    els.thinkingEl.append(savedThinking);
-    show(els.thinkingEl, true);
-  } else {
-    show(els.thinkingEl, false);
-  }
+  renderHomeAnswerMetaSlots(
+    {
+      levelEl: els.levelEl,
+      thinkingEl: els.thinkingEl,
+      noticesEl: els.noticesEl,
+    },
+    decision.ki_level ?? null,
+    thinkingText,
+    decision.notices,
+    { open: options?.thinkingOpen, label: options?.thinkingLabel },
+  );
 
   const messageEl = document.createElement('p');
   messageEl.textContent = suggestion.message;
@@ -105,18 +112,7 @@ export function renderHomeRouteSuggestion(
   els.bodyEl.replaceChildren(messageEl);
   show(els.bodyEl, true);
 
-  els.noticesEl.replaceChildren();
-  if (decision.notices.length > 0) {
-    for (const notice of decision.notices) {
-      const li = document.createElement('li');
-      li.textContent = notice;
-      els.noticesEl.append(li);
-    }
-    show(els.noticesEl, true);
-  } else {
-    show(els.noticesEl, false);
-  }
-
+  const safeHref = safeRouteHref(suggestion.href);
   els.actionsEl.replaceChildren();
   if (suggestion.usesHandoff) {
     const openBtn = document.createElement('button');
@@ -139,16 +135,161 @@ export function renderHomeRouteSuggestion(
         options?.attachments,
       );
       storeKiHandoff(handoff);
-      window.location.href = suggestion.href;
+      window.location.href = safeHref;
     });
     els.actionsEl.append(openBtn);
   } else {
     const openLink = document.createElement('a');
     openLink.className = 'btn btn-primary btn-small';
-    openLink.href = suggestion.href;
+    openLink.href = safeHref;
     openLink.textContent = suggestion.actionLabel;
     els.actionsEl.append(openLink);
   }
 
   show(els.answerCard, true);
+}
+
+export interface HomeInlineInvoiceTurnElements {
+  answerCard: HTMLElement;
+  titleEl: HTMLElement;
+  levelEl: HTMLElement;
+  thinkingEl: HTMLElement;
+  bodyEl: HTMLElement;
+  proposalsEl: HTMLElement;
+  noticesEl: HTMLUListElement;
+  actionsEl: HTMLElement;
+}
+
+export interface HomeInlineInvoiceTurnCallbacks {
+  getCompany: () => Company | null;
+  completedTurns: readonly HomeKiCompletedTurn[];
+  onDraftReady: (turn: HomeKiCompletedTurn, draftId: number) => void;
+  onDraftIssued: (turn: HomeKiCompletedTurn) => void;
+  onDraftDiscarded: (turn: HomeKiCompletedTurn) => void;
+  onClarificationReply: (replyText: string) => void;
+}
+
+export interface HomeInlineInvoiceTurnOptions {
+  thinkingOpen?: boolean;
+  thinkingLabel?: string;
+  fallbackThinking?: string;
+  attachmentSummaries?: KiChatAttachmentSummary[];
+}
+
+/**
+ * Render an inline `faktura_fyll` invoice draft card in `#ki-home-answer` and
+ * return its turn record so async card callbacks stay bound to this exact turn.
+ */
+export function renderHomeInlineInvoiceTurn(
+  els: HomeInlineInvoiceTurnElements,
+  decision: KiRouteDecision,
+  draft: FakturaDraft,
+  promptText: string,
+  chosenLevel: KiLevel,
+  callbacks: HomeInlineInvoiceTurnCallbacks,
+  options?: HomeInlineInvoiceTurnOptions,
+): HomeKiCompletedTurn {
+  els.answerCard.dataset.mode = 'invoice';
+  const titleText = t('Fakturautkast', 'Invoice draft');
+  els.titleEl.textContent = titleText;
+  const resolvedLevel = decision.ki_level ?? draft.ki_level ?? null;
+  const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
+  renderHomeAnswerMetaSlots(
+    {
+      levelEl: els.levelEl,
+      thinkingEl: els.thinkingEl,
+      noticesEl: els.noticesEl,
+    },
+    resolvedLevel,
+    thinkingText,
+    decision.notices,
+    { open: options?.thinkingOpen, label: options?.thinkingLabel },
+  );
+
+  els.bodyEl.classList.remove('ki-home-streaming');
+  els.bodyEl.replaceChildren();
+  show(els.bodyEl, false);
+
+  const editDraftId = draft.edit_draft_id ?? null;
+  // Prevent two live issue buttons if this turn revised an earlier archived draft.
+  supersedeArchivedInvoiceDrafts(callbacks.completedTurns, editDraftId);
+
+  const turnRecord: HomeKiCompletedTurn = {
+    kind: 'invoice',
+    promptText,
+    answerText: decision.summary,
+    titleText,
+    decision,
+    chosenLevel,
+    resolvedLevel,
+    thinkingText,
+    attachmentSummaries: options?.attachmentSummaries,
+    proposals: [],
+    invoiceDraftId: editDraftId,
+  };
+
+  const cardEl = mountInlineInvoiceFromDraft(draft, {
+    surface: 'frontpage',
+    getCompany: callbacks.getCompany,
+    promptText,
+    onDraftReady: (saved) => {
+      callbacks.onDraftReady(turnRecord, saved.id);
+    },
+    onDraftIssued: () => {
+      callbacks.onDraftIssued(turnRecord);
+    },
+    onDraftDiscarded: () => {
+      callbacks.onDraftDiscarded(turnRecord);
+    },
+    onClarificationReply: (replyText) => {
+      callbacks.onClarificationReply(replyText);
+    },
+  });
+  els.proposalsEl.replaceChildren(cardEl);
+  show(els.proposalsEl, true);
+  els.actionsEl.replaceChildren();
+  return turnRecord;
+}
+
+export interface ContinueHomeChatParams {
+  button: HTMLButtonElement;
+  companyId: number;
+  chosenLevel: KiLevel;
+  statusEl: HTMLElement;
+  ensureThread: () => Promise<number | null>;
+  isStillCurrent: () => boolean;
+  onFailed: () => void;
+}
+
+/**
+ * Seed the front-page conversation into `/ki/` and navigate when still active.
+ */
+export async function continueHomeTurnInChat(params: ContinueHomeChatParams): Promise<void> {
+  const { button, companyId, chosenLevel, statusEl, ensureThread, isStillCurrent, onFailed } =
+    params;
+  button.disabled = true;
+  const originalLabel = button.textContent ?? '';
+  button.textContent = t('Åpner KI-chat …', 'Opening AI chat …');
+  setStatus(statusEl, '');
+  try {
+    const threadId = await ensureThread();
+    if (!isStillCurrent()) return;
+    if (threadId === null) throw new Error('no_thread');
+    storeKiHandoff(buildOpenChatThreadHandoff(companyId, threadId, chosenLevel));
+    window.location.href = '/ki/';
+  } catch (error: unknown) {
+    if (!isStillCurrent()) return;
+    onFailed();
+    button.disabled = false;
+    button.textContent = originalLabel;
+    setStatus(
+      statusEl,
+      error instanceof ApiError
+        ? error.message
+        : t(
+            'Fikk ikke åpnet samtalen i KI-chat. Prøv igjen.',
+            'Could not open the conversation in AI chat. Please try again.',
+          ),
+    );
+  }
 }

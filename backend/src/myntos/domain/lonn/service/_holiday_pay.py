@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import feriepenger
+from myntos.domain.lonn._decimals import check_payroll_decimal
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 from myntos.domain.lonn.models import (
     Employee,
@@ -344,19 +345,25 @@ def resolve_holiday_pay_split(
        same-year taxable, and leavers with unknown prior-year accrual prompt
        for earning year.
     """
+    payout = check_payroll_decimal(payout)
+    current_run_fp_accrued = check_payroll_decimal(current_run_fp_accrued)
     clean_payout = max(ZERO, quantize_money(payout))
     parsed_year = parse_holiday_pay_earning_year(
         explicit_earning_year, year=year, employee_name=employee.full_name
     )
 
-    if explicit_prior_part is not None and explicit_prior_part < ZERO:
-        raise InvalidPayrollDataError(
-            f"feriepenger fra i fjor for {employee.full_name} kan ikke være negativ"
-        )
-    if explicit_same_year_part is not None and explicit_same_year_part < ZERO:
-        raise InvalidPayrollDataError(
-            f"feriepenger opptjent i år for {employee.full_name} kan ikke være negativ"
-        )
+    if explicit_prior_part is not None:
+        explicit_prior_part = check_payroll_decimal(explicit_prior_part)
+        if explicit_prior_part < ZERO:
+            raise InvalidPayrollDataError(
+                f"feriepenger fra i fjor for {employee.full_name} kan ikke være negativ"
+            )
+    if explicit_same_year_part is not None:
+        explicit_same_year_part = check_payroll_decimal(explicit_same_year_part)
+        if explicit_same_year_part < ZERO:
+            raise InvalidPayrollDataError(
+                f"feriepenger opptjent i år for {employee.full_name} kan ikke være negativ"
+            )
 
     if clean_payout <= ZERO:
         if (explicit_prior_part is not None and explicit_prior_part > ZERO) or (
@@ -571,7 +578,7 @@ async def find_underaccrued_age_59_employees(
                 PayrollRun.year == year,
                 PayrollRun.status == PayrollRunStatus.BOKFORT.value,
                 PayrollRunLine.employee_id.in_(target_ids),
-                PayrollRunLine.feriepenger_basis > ZERO,
+                PayrollRunLine.feriepenger_basis != ZERO,
             )
             .group_by(PayrollRunLine.employee_id)
         )

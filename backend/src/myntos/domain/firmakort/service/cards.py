@@ -20,6 +20,7 @@ from myntos.domain.firmakort.models import (
 )
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.oppgjor.common import load_accounts_by_number as _company_accounts
 
 from ._common import (
     MAX_CARD_NAME,
@@ -30,7 +31,6 @@ from ._common import (
     LiabilityAccountBalance,
     _clean_last_four,
     _clean_required,
-    _company_accounts,
     _ensure_liability_account,
     _liability_balances,
     _resolve_employee_id,
@@ -157,7 +157,8 @@ async def update_card(
     active: bool | None = None,
 ) -> CorporateCardView:
     """Update a corporate card's metadata, linked employee, liability account, or active flag."""
-    card = await get_card_row(db, company=company, card_id=card_id)
+    # Canonical lock order: CorporateCard FOR UPDATE -> CardTransaction (ASC).
+    card = await get_card_row(db, company=company, card_id=card_id, for_update=True)
     if card_name is not None:
         card.card_name = _clean_required(card_name, field="kortnavn", max_len=MAX_CARD_NAME)
     if last_four is not None:
@@ -173,6 +174,25 @@ async def update_card(
     if liability_account is not None:
         accounts = await _company_accounts(db, company)
         liab_acct = await _ensure_liability_account(db, company, accounts, liability_account)
+        if liab_acct.account_number != card.liability_account:
+            locked_txs = list(
+                await db.scalars(
+                    select(CardTransaction)
+                    .where(
+                        CardTransaction.company_id == company.id,
+                        CardTransaction.card_id == card.id,
+                    )
+                    .order_by(CardTransaction.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if any(row.status == CardTxStatus.BOKFORT.value for row in locked_txs):
+                raise CardTransactionStateError(
+                    "kan ikke endre gjeldskonto på et firmakort som har bokførte "
+                    "transaksjoner. Reverser de bokførte transaksjonene først eller "
+                    "opprett et nytt kort"
+                )
         card.liability_account = liab_acct.account_number
     if active is not None:
         card.active = active
@@ -182,18 +202,26 @@ async def update_card(
 
 async def delete_card(db: AsyncSession, *, company: Company, card_id: int) -> None:
     """Delete a corporate card that has no matched or booked accounting history."""
-    card = await get_card_row(db, company=company, card_id=card_id)
-    linked_rows = list(
+    # Canonical lock order: CorporateCard FOR UPDATE -> CardTransaction (ASC),
+    # preventing concurrent booking/matching/CSV import from racing cascade-delete.
+    card = await get_card_row(db, company=company, card_id=card_id, for_update=True)
+    all_tx_rows = list(
         await db.scalars(
-            select(CardTransaction).where(
+            select(CardTransaction)
+            .where(
                 CardTransaction.company_id == company.id,
                 CardTransaction.card_id == card.id,
-                CardTransaction.status.in_(
-                    (CardTxStatus.MATCHET.value, CardTxStatus.BOKFORT.value)
-                ),
             )
+            .order_by(CardTransaction.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
+    linked_rows = [
+        row
+        for row in all_tx_rows
+        if row.status in (CardTxStatus.MATCHET.value, CardTxStatus.BOKFORT.value)
+    ]
     reversed_ids = await _reversed_matched_tx_ids(db, company, linked_rows)
     active_linked = [row for row in linked_rows if row.id not in reversed_ids]
     if active_linked:

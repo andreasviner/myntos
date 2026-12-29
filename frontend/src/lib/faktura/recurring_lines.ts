@@ -18,7 +18,8 @@ import {
   parseTaxSelectValue,
   selectValueForLine,
 } from './labels';
-import { computeRecurringTotals } from './recurring_helpers';
+import { catalogueRatePercentString, sellableTaxOptions } from './lines';
+import { computeRecurringTotalsExact } from './recurring_helpers';
 import type { FakturaContext } from './state';
 
 let lastFocusedLineDesc: HTMLInputElement | null = null;
@@ -64,26 +65,26 @@ export function recalculateRecurringTotals(ctx: FakturaContext): void {
     false;
   const currency = value(ctx.dom.recurringForm, 'currency_code') || 'NOK';
 
-  const totals = computeRecurringTotals(
+  const totals = computeRecurringTotalsExact(
     rows,
     discMode,
     discVal,
     reverseCharge,
-    (code) => ctx.actions.rateFor(code),
+    (code) => catalogueRatePercentString(ctx, code),
   );
-  show(el('#recurring-total-discount-row'), totals.discount > 0.005);
-  el('#recurring-total-discount').textContent = `-${formatMoney(totals.discount.toFixed(2), currency)}`;
-  el('#recurring-total-net').textContent = formatMoney(totals.net.toFixed(2), currency);
-  el('#recurring-total-vat').textContent = formatMoney(totals.vat.toFixed(2), currency);
-  el('#recurring-total-gross').textContent = formatMoney(totals.gross.toFixed(2), currency);
+  show(el('#recurring-total-discount-row'), totals.allowanceOre > 0n);
+  el('#recurring-total-discount').textContent = `-${formatMoney(totals.allowance, currency)}`;
+  el('#recurring-total-net').textContent = formatMoney(totals.net, currency);
+  el('#recurring-total-vat').textContent = formatMoney(totals.vat, currency);
+  el('#recurring-total-gross').textContent = formatMoney(totals.gross, currency);
 
   const summaryEl = document.querySelector<HTMLElement>('#recurring-part-3-summary');
   const part3 = document.querySelector<HTMLDetailsElement>('#recurring-part-3');
   if (summaryEl) {
-    if (filledLines > 0 || totals.gross > 0.005) {
+    if (filledLines > 0 || totals.grossOre > 0n) {
       const displayCount = filledLines > 0 ? filledLines : rows.length;
       const lineWord = displayCount === 1 ? t('linje', 'line') : t('linjer', 'lines');
-      summaryEl.textContent = `${displayCount} ${lineWord} · ${formatMoney(totals.gross.toFixed(2), currency)}`;
+      summaryEl.textContent = `${displayCount} ${lineWord} · ${formatMoney(totals.gross, currency)}`;
     } else {
       summaryEl.textContent = t('Linjer og tilpasninger', 'Lines and settings');
     }
@@ -195,7 +196,7 @@ export function addRecurringLineRow(
     ? ctx.state.catalogue.tax_options.filter(
         (o) => o.tax_code !== NO_VAT_CODE || initialTaxValue === NO_VAT_CODE,
       )
-    : ctx.actions.sellableTaxOptions(initialTaxValue);
+    : sellableTaxOptions(ctx, initialTaxValue, false);
   if (taxUnselected) {
     const placeholder = document.createElement('option');
     placeholder.value = '';
@@ -219,6 +220,7 @@ export function addRecurringLineRow(
     tr.dataset.incomeAccount = EXEMPT_SALES_ACCOUNT;
   }
   tax.addEventListener('change', () => {
+    clearRowKiSource();
     delete tax.dataset.clarify;
     if (tax.value !== '') {
       const emptyOpt = tax.querySelector<HTMLOptionElement>('option[value=""]');
@@ -238,7 +240,10 @@ export function addRecurringLineRow(
   disc.inputMode = 'decimal';
   disc.name = 'discount_percent';
   disc.value = formatDecimalInput(preset?.discount_percent ?? '0');
-  disc.addEventListener('input', () => recalculateRecurringTotals(ctx));
+  disc.addEventListener('input', () => {
+    clearRowKiSource();
+    recalculateRecurringTotals(ctx);
+  });
 
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
@@ -280,10 +285,15 @@ export function readRecurringLines(ctx: FakturaContext) {
       };
     }
   }
+  const recurringDate = value(ctx.dom.recurringForm, 'next_issue_date') || todayIso();
+  const recurringVatActive = isVatActiveOn(ctx.state.company, recurringDate);
+  const fallbackTaxCode = recurringVatActive
+    ? (ctx.state.catalogue.tax_options.find((o) => o.tax_code !== NO_VAT_CODE)?.tax_code ?? '3')
+    : NO_VAT_CODE;
   return parseInvoiceLines(
     trNodes.map((tr) => {
       const resolved = parseTaxSelectValue(
-        value(tr, 'tax_code') || ctx.actions.defaultTaxCode(),
+        value(tr, 'tax_code') || fallbackTaxCode,
         tr.dataset.incomeAccount,
       );
       return {

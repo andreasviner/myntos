@@ -104,8 +104,16 @@ def test_the_import_takes_a_complete_export_but_only_from_someone_it_knows(
     importing = client.post("/api/v1/companies/1/saft/innlesing", content=body(), headers=headers)
     printout = client.post("/api/v1/companies/1/saft/vedlegg", content=body(), headers=headers)
     assert importing.status_code == 401
-    assert printout.status_code == 413
-    assert printout.json()["detail"] == "forespørselen er større enn 200 MB"
+    # Printout uploads also authenticate before spooling/reading the body.
+    assert printout.status_code == 401
+
+    declared_printout = client.post(
+        "/api/v1/companies/1/saft/vedlegg",
+        content=head + tail,
+        headers={**headers, "Content-Length": str(210 * MIB)},
+    )
+    assert declared_printout.status_code == 413
+    assert declared_printout.json()["detail"] == "forespørselen er større enn 200 MB"
 
     declared = client.post(
         "/api/v1/companies/1/saft/innlesing",

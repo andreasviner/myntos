@@ -22,7 +22,7 @@ in the bilag archive remain untouched.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» cannot change due dates.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» or «Revisor» cannot change due dates.
 - The invoice must be an issued sales invoice (`faktura`) with an open balance
   («Ubetalt», «Delvis betalt», or «Forfalt»). Paid, fully credited, or
   written-off invoices and credit notes cannot have their due date changed.
@@ -43,7 +43,7 @@ in the bilag archive remain untouched.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Endre forfallsdato» button | The invoice is a draft, credit note, paid, credited, written off, or the role is «Leser» | For a draft, open «Endre» and edit «Forfallsdato» directly |
+| No «Endre forfallsdato» button | The invoice is a draft, credit note, paid, credited, written off, or the role is «Leser» or «Revisor» | For a draft, open «Endre» and edit «Forfallsdato» directly |
 | «Ny forfallsdato … kan ikke være før fakturadato» | The chosen due date is earlier than the invoice date | Pick a date on or after «Fakturadato», or change the invoice date instead |
 | «Ny forfallsdato … er den samme som dagens forfallsdato» | The selected date matches the current due date | Pick a different date |
 

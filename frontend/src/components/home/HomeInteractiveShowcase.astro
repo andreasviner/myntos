@@ -17,7 +17,6 @@ import HomeShowcaseKiFaktura from './HomeShowcaseKiFaktura.astro';
 <section class="home-section his-section" id="se-i-bruk" aria-labelledby="his-heading">
   <header class="his-header">
     <h2 class="his-title" id="his-heading">Se Myntos i bruk.</h2>
-    <p class="his-subtitle">Rolig forhåndsvisning rett fra appen.</p>
   </header>
 
   <div class="his-tabs-wrap">
@@ -109,7 +108,7 @@ import HomeShowcaseKiFaktura from './HomeShowcaseKiFaktura.astro';
     </div>
   </div>
 
-  <p class="his-scene-caption" id="his-scene-caption" aria-live="polite">
+  <p class="his-scene-caption" id="his-scene-caption" aria-live="off">
     La KI gjøre hele regnskapet for deg. Bare skriv hva du trenger hjelp til.
   </p>
 
@@ -142,6 +141,7 @@ import HomeShowcaseKiFaktura from './HomeShowcaseKiFaktura.astro';
           type="button"
           class="his-chrome-replay-btn"
           id="his-replay-btn"
+          aria-label="Spill av denne visningen på nytt"
           title="Spill av denne visningen på nytt"
         >
           <svg
@@ -224,7 +224,6 @@ import HomeShowcaseKiFaktura from './HomeShowcaseKiFaktura.astro';
   </div>
 
   <div class="his-footnote">
-    <p class="his-footnote-note">Velg en fane over for å se en annen del av Myntos.</p>
     <div class="his-footnote-controls">
       <button type="button" class="his-link-btn" id="his-toggle-autoplay" aria-pressed="true">
         <span class="his-autoplay-dot" id="his-autoplay-dot" data-state="playing" aria-hidden="true"></span>

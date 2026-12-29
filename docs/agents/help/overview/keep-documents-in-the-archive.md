@@ -16,7 +16,7 @@ under a customer or supplier (`/parter/`), a loan (`/laan/`) and a contract
 (`/avtaler/`), and viewed or uploaded directly from any of them.
 
 **This is not the bilag archive.** Receipts and invoices behind a payment
-belong on the voucher under «Betaling» (`/kontantstrom/`), where Norwegian
+belong on the voucher under «Bokfør» (`/kontantstrom/`), where Norwegian
 bookkeeping law keeps them for five years and nothing can delete them.
 Documents in «Dokumentarkiv» **can be deleted permanently**, and once deleted
 a file cannot be recovered.
@@ -31,9 +31,10 @@ a file cannot be recovered.
 
 ## Before they start
 
-- Any company role («Leser», «Revisor», «Medlem», «Administrator», «Eier») can
-  open «Dokumentarkiv» and download stored documents.
-- Uploading, renaming, refiling and deleting documents require «Medlem»,
+- Any accounting role («Leser», «Revisor», «Medlem», «Regnskapsfører»,
+  «Administrator», «Eier») can open «Dokumentarkiv» and download stored
+  documents.
+- Uploading, renaming, refiling and deleting documents require «Medlem», «Regnskapsfører»,
   «Administrator» or «Eier» (`ledger:write`).
 - Accepted formats: PDF, PNG, JPEG, WebP, GIF, HEIC, Word (`.docx`), Excel
   (`.xlsx`), PowerPoint (`.pptx`) and OpenDocument (`.odt`, `.ods`), up to
@@ -87,7 +88,7 @@ a file cannot be recovered.
   documents: they stay in «Dokumentarkiv» as unfiled («Ikke arkivert under
   noe») and can be refiled later.
 - All files in «Dokumentarkiv» are included under `dokumentarkiv/` when you
-  download the complete data export (`Komplett dataeksport`) on `/saft/`.
+  download «Komplett eksport» («Last ned alt (ZIP)») on `/saft/`.
 - When a company is closed and eventually purged after statutory retention
   (or deleted immediately if it has no bookkeeping entries), all stored
   archive files are removed from storage with it.

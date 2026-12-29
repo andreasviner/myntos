@@ -19,7 +19,9 @@ control checklists in three tabs.
 
 ## Before they start
 
-- All company roles can read contracts, leases, alerts, and checklists.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can read contracts, leases,
+  alerts, and checklists.
 - Creating or editing items, applying KPI indexation, generating rent draft
   invoices, and signing checklists require «Medlem» or higher (`ledger:write`).
 - Tenants must first exist as customers under «Kunder og leverandører»

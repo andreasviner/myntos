@@ -33,8 +33,12 @@ ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
 MAX_CARD_CSV_BYTES = 5 * 1024 * 1024
 MAX_CARD_CSV_ROWS = 10_000
+MAX_CARD_CSV_COLUMNS = 200
 
 _SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
+_LINE_BREAK_OR_TAB = re.compile(r"\r\n|[\n\r\t\x0b\x0c\u0085\u2028\u2029]")
+_CTRL_AND_BIDI_RE = re.compile(r"[\x00-\x08\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
 _MAX_AMOUNT_TEXT_LEN = 64
 _CURRENCY_PREFIX = re.compile(
     r"^(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])\s*",
@@ -263,7 +267,8 @@ def _decode_bytes(content: bytes) -> str:
     raise InvalidCardStatementError("Kunne ikke lese tegnsettet i CSV-filen (bruk UTF-8 eller CSV)")
 
 
-def _detect_delimiter(line: str) -> str:
+def detect_csv_delimiter(line: str) -> str:
+    """Pick the most frequent CSV delimiter among ``;``, ``,``, and ``\\t`` (default ``;``)."""
     candidates = [";", ",", "\t"]
     counts = {sep: line.count(sep) for sep in candidates}
     best = max(candidates, key=lambda sep: counts[sep])
@@ -282,31 +287,71 @@ def _find_header_and_rows(text: str) -> tuple[list[str], list[list[str]]]:
         raise InvalidCardStatementError(
             "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
         )
-    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
-    if len(raw_lines) < 2:
-        raise InvalidCardStatementError(
-            "CSV-filen må inneholde overskriftsrad og minst en transaksjonslinje"
-        )
-    # Inspect up to the first 12 lines so issuer preamble headers (e.g. Eurocard / DNB)
-    # are skipped deterministically.
-    for idx in range(min(12, len(raw_lines))):
-        sep = _detect_delimiter(raw_lines[idx])
+    # Inspect only single candidate header lines (up to the first 12 non-empty
+    # lines) before streaming the body so malformed or large files are never
+    # materialized 12 times in memory before MAX_CARD_CSV_ROWS enforcement.
+    stream = io.StringIO(text)
+    header: list[str] | None = None
+    chosen_sep = ";"
+    non_empty_seen = 0
+    while non_empty_seen < 12:
+        raw_line = stream.readline()
+        if not raw_line:
+            break
+        if not raw_line.strip():
+            continue
+        non_empty_seen += 1
+        sep = detect_csv_delimiter(raw_line)
         try:
-            reader = csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep)
-            parsed_rows = list(reader)
+            candidate = next(csv.reader([raw_line], delimiter=sep), [])
         except csv.Error as error:
             raise InvalidCardStatementError(
                 "CSV-filen er skadet eller har ugyldige anførselstegn"
             ) from error
-        if not parsed_rows:
-            continue
-        header = parsed_rows[0]
-        if _looks_like_header(header):
-            return header, parsed_rows[1:]
-    raise InvalidCardStatementError(
-        "Fant ikke gjenkjennbare kolonner for dato og beløp i CSV-filen. "
-        "Støtter blant annet Eurocard, Mastercard, Visa, Pleo, Mynt og norske kortutskrifter."
-    )
+        if len(candidate) > MAX_CARD_CSV_COLUMNS:
+            raise InvalidCardStatementError(
+                f"CSV-filen har for mange kolonner (maks {MAX_CARD_CSV_COLUMNS})"
+            )
+        if candidate and _looks_like_header(candidate):
+            header = candidate
+            chosen_sep = sep
+            break
+
+    if non_empty_seen == 0:
+        raise InvalidCardStatementError(
+            "CSV-filen må inneholde overskriftsrad og minst en transaksjonslinje"
+        )
+    if header is None:
+        if non_empty_seen < 2:
+            raise InvalidCardStatementError(
+                "CSV-filen må inneholde overskriftsrad og minst en transaksjonslinje"
+            )
+        raise InvalidCardStatementError(
+            "Fant ikke gjenkjennbare kolonner for dato og beløp i CSV-filen. "
+            "Støtter blant annet Eurocard, Mastercard, Visa, Pleo, Mynt og norske kortutskrifter."
+        )
+
+    rows: list[list[str]] = []
+    try:
+        for row in csv.reader(stream, delimiter=chosen_sep):
+            if not row or not any(cell.strip() for cell in row):
+                continue
+            if len(rows) >= MAX_CARD_CSV_ROWS:
+                raise InvalidCardStatementError(
+                    f"CSV-filen inneholder mer enn {MAX_CARD_CSV_ROWS} rader. Del opp filen i "
+                    "mindre perioder før import"
+                )
+            rows.append(row)
+    except csv.Error as error:
+        raise InvalidCardStatementError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
+
+    if not rows:
+        raise InvalidCardStatementError(
+            "CSV-filen må inneholde overskriftsrad og minst en transaksjonslinje"
+        )
+    return header, rows
 
 
 def _detect_issuer(norm_headers: set[str], raw_text_head: str) -> CardIssuer:
@@ -394,15 +439,17 @@ def parse_decimal_amount(raw: str) -> Decimal | None:
         else:
             text = text.replace(",", "")
     elif "," in text:
-        parts = text.split(",")
-        if len(parts) == 2 and len(parts[1]) in (1, 2):
-            text = f"{parts[0]}.{parts[1]}"
-        elif len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) >= 1:
-            # Ambiguous e.g. "1,250" vs "1,250": card amounts in NOK/EUR/USD have at most 2
-            # decimal places, so 3 digits after comma is an English thousands separator.
-            text = f"{parts[0]}{parts[1]}"
+        if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", text):
+            # Strict English thousands grouping without decimals (e.g. "1,250", "1,234,567").
+            text = text.replace(",", "")
+        elif text.count(",") == 1:
+            parts = text.split(",")
+            if parts[0].isdigit() and parts[1].isdigit() and len(parts[1]) >= 1:
+                text = f"{parts[0]}.{parts[1]}"
+            else:
+                return None
         else:
-            text = "".join(parts)
+            return None
     elif text.count(".") > 1:
         # European thousands grouping without decimals, e.g. "1.234.567".
         if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", text):
@@ -448,17 +495,38 @@ def _header_is_explicit_nok(norm_header: str) -> bool:
     return bool(set(norm_header.split("_")) & _NOK_HEADER_TOKENS)
 
 
-def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
+def pick_csv_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
     for name in candidates:
         if name in header_index:
             return header_index[name]
     return None
 
 
-def _cell(row: list[str], idx: int | None) -> str:
+def csv_cell(row: list[str], idx: int | None) -> str:
     if idx is None or idx >= len(row):
         return ""
     return row[idx].strip()
+
+
+def _clean_csv_text(raw: str, *, neutralize_formula: bool = True) -> str:
+    """Strip XML-illegal control/bidi chars, collapse newlines, and neutralize CSV formulas."""
+    cleaned = _LINE_BREAK_OR_TAB.sub(" ", raw)
+    cleaned = _CTRL_AND_BIDI_RE.sub("", cleaned)
+    cleaned = _SPACE_CHARS.sub(" ", cleaned).strip()
+    if neutralize_formula and cleaned.startswith(_FORMULA_PREFIXES):
+        cleaned = f"'{cleaned}"
+    return cleaned
+
+
+def _mask_card_hint(raw: str) -> str:
+    """Never persist more than the last four digits of a card number column into descriptions."""
+    cleaned = _clean_csv_text(raw, neutralize_formula=False)
+    if not cleaned:
+        return ""
+    digits = "".join(ch for ch in cleaned if ch.isascii() and ch.isdigit())
+    if len(digits) > 4:
+        return f"*{digits[-4:]}"
+    return cleaned
 
 
 def _parse_receipt_present(raw: str) -> bool:
@@ -520,18 +588,18 @@ def parse_card_csv(
 
     detected = issuer_hint or _detect_issuer(set(header_index), text[:1000])
 
-    date_idx = _pick_col(header_index, _DATE_HEADERS)
-    merchant_idx = _pick_col(header_index, _MERCHANT_HEADERS)
-    desc_idx = _pick_col(header_index, _DESC_HEADERS)
-    amount_idx = _pick_col(header_index, _AMOUNT_HEADERS)
-    debit_idx = _pick_col(header_index, _DEBIT_HEADERS)
-    credit_idx = _pick_col(header_index, _CREDIT_HEADERS)
-    fx_amount_idx = _pick_col(header_index, _FOREIGN_AMOUNT_HEADERS)
-    currency_idx = _pick_col(header_index, _CURRENCY_HEADERS)
-    billing_currency_idx = _pick_col(header_index, _BILLING_CURRENCY_HEADERS)
-    receipt_idx = _pick_col(header_index, _RECEIPT_HEADERS)
+    date_idx = pick_csv_col(header_index, _DATE_HEADERS)
+    merchant_idx = pick_csv_col(header_index, _MERCHANT_HEADERS)
+    desc_idx = pick_csv_col(header_index, _DESC_HEADERS)
+    amount_idx = pick_csv_col(header_index, _AMOUNT_HEADERS)
+    debit_idx = pick_csv_col(header_index, _DEBIT_HEADERS)
+    credit_idx = pick_csv_col(header_index, _CREDIT_HEADERS)
+    fx_amount_idx = pick_csv_col(header_index, _FOREIGN_AMOUNT_HEADERS)
+    currency_idx = pick_csv_col(header_index, _CURRENCY_HEADERS)
+    billing_currency_idx = pick_csv_col(header_index, _BILLING_CURRENCY_HEADERS)
+    receipt_idx = pick_csv_col(header_index, _RECEIPT_HEADERS)
     # Keep _CARD_NO_HEADERS referenced for diagnostic enrichment if needed
-    card_no_idx = _pick_col(header_index, _CARD_NO_HEADERS)
+    card_no_idx = pick_csv_col(header_index, _CARD_NO_HEADERS)
     amount_col_norm = (
         _normalise_header(header[amount_idx])
         if amount_idx is not None and amount_idx < len(header)
@@ -570,18 +638,19 @@ def parse_card_csv(
                 f"CSV-filen inneholder mer enn {MAX_CARD_CSV_ROWS} rader. Del opp filen i mindre "
                 "perioder før import"
             )
-        raw_date = _cell(row, date_idx)
+        raw_date = csv_cell(row, date_idx)
         tx_date = _parse_date(raw_date)
         if tx_date is None:
-            warnings.append(f"Linje {row_no}: hoppet over (ugyldig dato «{raw_date[:32]}»)")
+            safe_raw_date = _clean_csv_text(raw_date, neutralize_formula=False)[:32]
+            warnings.append(f"Linje {row_no}: hoppet over (ugyldig dato «{safe_raw_date}»)")
             continue
 
         amount: Decimal | None = None
         amount_cell_raw = ""
         used_col_norm = ""
         if debit_idx is not None and credit_idx is not None:
-            raw_ut = _cell(row, debit_idx)
-            raw_inn = _cell(row, credit_idx)
+            raw_ut = csv_cell(row, debit_idx)
+            raw_inn = csv_cell(row, credit_idx)
             ut_val = parse_decimal_amount(raw_ut)
             inn_val = parse_decimal_amount(raw_inn)
             if ut_val is not None and ut_val != ZERO:
@@ -593,19 +662,19 @@ def parse_card_csv(
                 amount_cell_raw = raw_inn
                 used_col_norm = credit_col_norm
             elif amount_idx is not None:
-                amount_cell_raw = _cell(row, amount_idx)
+                amount_cell_raw = csv_cell(row, amount_idx)
                 amount = parse_decimal_amount(amount_cell_raw)
                 used_col_norm = amount_col_norm
         elif amount_idx is not None:
-            amount_cell_raw = _cell(row, amount_idx)
+            amount_cell_raw = csv_cell(row, amount_idx)
             amount = parse_decimal_amount(amount_cell_raw)
             used_col_norm = amount_col_norm
         elif debit_idx is not None:
-            amount_cell_raw = _cell(row, debit_idx)
+            amount_cell_raw = csv_cell(row, debit_idx)
             amount = parse_decimal_amount(amount_cell_raw)
             used_col_norm = debit_col_norm
         elif credit_idx is not None:
-            amount_cell_raw = _cell(row, credit_idx)
+            amount_cell_raw = csv_cell(row, credit_idx)
             inn_val = parse_decimal_amount(amount_cell_raw)
             if inn_val is not None and inn_val != ZERO:
                 amount = -abs(inn_val)
@@ -618,8 +687,8 @@ def parse_card_csv(
         if invert_signs:
             amount = -amount
 
-        merchant = _cell(row, merchant_idx)
-        description = _cell(row, desc_idx)
+        merchant = _clean_csv_text(csv_cell(row, merchant_idx))
+        description = _clean_csv_text(csv_cell(row, desc_idx))
         if not merchant and description:
             merchant = description
         if not merchant:
@@ -627,13 +696,13 @@ def parse_card_csv(
         if not description:
             description = merchant
         if card_no_idx is not None:
-            card_hint = _cell(row, card_no_idx)
+            card_hint = _mask_card_hint(csv_cell(row, card_no_idx))
             if card_hint and card_hint not in description:
                 description = f"{description} ({card_hint})"
 
-        raw_currency = _cell(row, currency_idx).upper()
+        raw_currency = csv_cell(row, currency_idx).upper()
         inline_currency = _extract_inline_currency(amount_cell_raw)
-        raw_billing_ccy = _cell(row, billing_currency_idx).upper()
+        raw_billing_ccy = csv_cell(row, billing_currency_idx).upper()
         billing_currency = raw_billing_ccy if _ISO_CURRENCY.match(raw_billing_ccy) else None
         if _ISO_CURRENCY.match(raw_currency):
             currency = raw_currency
@@ -646,7 +715,7 @@ def parse_card_csv(
 
         foreign_amount: Decimal | None = None
         if fx_amount_idx is not None:
-            fx_raw = parse_decimal_amount(_cell(row, fx_amount_idx))
+            fx_raw = parse_decimal_amount(csv_cell(row, fx_amount_idx))
             if fx_raw is not None and fx_raw != ZERO and currency != "NOK":
                 foreign_amount = abs(fx_raw) if amount > ZERO else -abs(fx_raw)
 
@@ -684,7 +753,7 @@ def parse_card_csv(
                 f"{orig_label}; importert som NOK uten valutaomregning."
             )
 
-        receipt_present = _parse_receipt_present(_cell(row, receipt_idx))
+        receipt_present = _parse_receipt_present(csv_cell(row, receipt_idx))
         parsed_pre.append(
             (
                 row_no,

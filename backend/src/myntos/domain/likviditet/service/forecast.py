@@ -14,6 +14,7 @@ from myntos.domain.likviditet.service.balances import (
     _direct_bank_accounts,
     _live_psd2_context,
     _live_totals,
+    _normalize_bank_account_no,
     _opening_cash_accounts,
 )
 from myntos.domain.likviditet.service.invoicing import (
@@ -81,6 +82,12 @@ async def build_cash_forecast(
             if account.bank_account_id is not None
             and (account.booked_balance is not None or account.available_balance is not None)
         },
+        already_counted_accounts={
+            norm
+            for account in live_bank_accounts
+            if (account.booked_balance is not None or account.available_balance is not None)
+            and (norm := _normalize_bank_account_no(account.account)) is not None
+        },
     )
     live_booked_total, live_available_total = _live_totals(live_bank_accounts)
     gl_vs_live_bank_diff = (
@@ -115,9 +122,16 @@ async def build_cash_forecast(
     upcoming.extend(sup_up)
     overdue.extend(sup_over)
 
+    missing_fx_currencies: set[str] = set()
     if include_recurring:
         upcoming.extend(
-            await _recurring_invoice_events(db, company, as_of=as_of, horizon_end=horizon_end)
+            await _recurring_invoice_events(
+                db,
+                company,
+                as_of=as_of,
+                horizon_end=horizon_end,
+                missing_fx_currencies=missing_fx_currencies,
+            )
         )
 
     if include_mva:
@@ -204,6 +218,7 @@ async def build_cash_forecast(
         missing_live_balance_warning=missing_live_balance_warning,
         provisional_years=provisional_years,
         latest_rates_year=latest_rates_year,
+        missing_fx_currencies=tuple(sorted(missing_fx_currencies)),
     )
 
     return CashForecast(

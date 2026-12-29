@@ -18,7 +18,6 @@ import {
   BAR_THICKNESS,
   BAR_TOP,
   DEFAULT_WIDTH,
-  type BarsLayout,
   type SeriesLayout,
   amount,
   barPath,
@@ -34,7 +33,6 @@ import {
 import { t } from './i18n';
 
 export {
-  DEFAULT_WIDTH,
   dateLong,
   dateShort,
   donutAngles,
@@ -47,7 +45,6 @@ export {
   tickTexts,
   valueText,
 };
-export type { BarsLayout, SeriesLayout };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let gradientSeq = 0;
@@ -138,8 +135,8 @@ function mountSeriesInteraction(
   if (tooltip === null) {
     tooltip = htmlNode('div', 'chart-tooltip', undefined, holder);
     tooltip.setAttribute('aria-hidden', 'true');
-    tooltip.hidden = true;
   }
+  tooltip.hidden = true;
 
   const guide =
     chart.view === 'linje'
@@ -159,15 +156,20 @@ function mountSeriesInteraction(
 
   const activeLayer = svgNode('g', { class: 'chart-active-layer' }, root);
 
+  let activeSlot = -1;
+
   const hide = (): void => {
+    activeSlot = -1;
     if (guide !== null) guide.setAttribute('visibility', 'hidden');
     activeLayer.replaceChildren();
     tooltip.hidden = true;
   };
 
   const reveal = (slotIndex: number): void => {
+    if (slotIndex === activeSlot) return;
     const slot = layout.slots[slotIndex];
     if (slot === undefined) return;
+    activeSlot = slotIndex;
     if (guide !== null) {
       guide.setAttribute('x1', px(crisp(slot.cx)));
       guide.setAttribute('x2', px(crisp(slot.cx)));
@@ -208,6 +210,7 @@ function mountSeriesInteraction(
     group.addEventListener('pointermove', () => reveal(index));
   });
   root.addEventListener('pointerleave', hide);
+  root.addEventListener('pointercancel', hide);
 }
 
 function drawSeries(chart: Chart, width: number, label: string, holder?: HTMLElement): SVGSVGElement {
@@ -618,14 +621,24 @@ function drawToWidth(holder: HTMLElement, draw: (width: number) => SVGSVGElement
   let svg = draw(width);
   holder.appendChild(svg);
   if (typeof ResizeObserver === 'undefined') return;
-  new ResizeObserver((entries) => {
+  let seenConnected = 'isConnected' in holder && holder.isConnected === true;
+  const observer = new ResizeObserver((entries) => {
+    if ('isConnected' in holder) {
+      if (holder.isConnected) {
+        seenConnected = true;
+      } else {
+        if (seenConnected) observer.disconnect();
+        return;
+      }
+    }
     const measured = Math.round(entries[0]?.contentRect.width ?? 0);
     if (measured <= 0 || measured === width) return;
     width = measured;
     const next = draw(width);
     svg.replaceWith(next);
     svg = next;
-  }).observe(holder);
+  });
+  observer.observe(holder);
 }
 
 /** One chart spec as a `<figure class="chart">` with legend, SVG, caption, and table. */

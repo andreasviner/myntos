@@ -1,4 +1,9 @@
-import { normaliseAmount } from '../amount';
+import {
+  formatOreBigInt,
+  normaliseAmount,
+  parseDecimalToOreBigInt,
+  parseOreBigInt,
+} from '../amount';
 import {
   ApiError,
   type Employment,
@@ -14,6 +19,7 @@ import {
   type ExtendedPayrollVariableKind,
   type ExtendedPayrollVariableLinePayload,
 } from '../api_hr';
+import { createRequestSequence } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
@@ -34,7 +40,7 @@ import {
   parseOverrideTargetTax,
 } from '../lonn';
 import { isIsoDateString, parseMonthInput, parseYearInput } from './form_validation';
-import { cell, refreshSafely, taxAmountCell, type LonnPageContext } from './state';
+import { cell, dataCell, mayWrite, refreshSafely, taxAmountCell, type LonnPageContext } from './state';
 
 export interface RunFormController {
   renderRunOverridesForPeriod(): void;
@@ -42,15 +48,22 @@ export interface RunFormController {
 }
 
 export function createRunFormController(ctx: LonnPageContext): RunFormController {
+  const previewSeq = createRequestSequence();
+  let creatingRun = false;
+
   function renderRunOverridesForPeriod(): void {
     const block = el('#run-overrides-block');
     if (ctx.employees.length === 0) {
       show(block, false);
       return;
     }
+    const year = parseYearInput(el<HTMLInputElement>('#run-year').value);
+    const month = parseMonthInput(el<HTMLSelectElement>('#run-month').value);
+    if (year === null || month === null) {
+      show(block, false);
+      return;
+    }
     show(block, true);
-    const year = Number(el<HTMLInputElement>('#run-year').value);
-    const month = Number(el<HTMLSelectElement>('#run-month').value);
     const activeEntries: Array<{ emp: ExtendedEmployee; af: Employment }> = [];
     for (const emp of ctx.employees) {
       const af = activeEmploymentForPeriod(emp.employments, year, month);
@@ -95,7 +108,10 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         tr.dataset.defaultSalary = salaryInfo.amount;
 
         const nameTd = document.createElement('td');
-        nameTd.append(document.createTextNode(`${emp.full_name} (${emp.fnr_masked})`));
+        const nameSpan = document.createElement('span');
+        nameSpan.setAttribute('data-no-translate', '');
+        nameSpan.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+        nameTd.append(nameSpan);
         if (salaryInfo.prorated) {
           const note = document.createElement('span');
           note.className = 'draft-line-note';
@@ -117,6 +133,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         const baseIn = document.createElement('input');
         baseIn.type = 'text';
         baseIn.inputMode = 'decimal';
+        baseIn.autocomplete = 'off';
         baseIn.className = 'num-input run-ov-base';
         baseIn.value = salaryInfo.amount;
         baseIn.placeholder = '0,00';
@@ -128,6 +145,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         const bonusIn = document.createElement('input');
         bonusIn.type = 'text';
         bonusIn.inputMode = 'decimal';
+        bonusIn.autocomplete = 'off';
         bonusIn.className = 'num-input run-ov-bonus';
         bonusIn.value = '';
         bonusIn.placeholder = '0,00';
@@ -140,6 +158,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
           const taxIn = document.createElement('input');
           taxIn.type = 'text';
           taxIn.inputMode = 'decimal';
+          taxIn.autocomplete = 'off';
           taxIn.className = 'num-input run-ov-target-tax';
           taxIn.value = '';
           taxIn.placeholder = 'Auto (skattekort)';
@@ -164,7 +183,10 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         tr.dataset.empName = emp.full_name;
 
         const nameTd = document.createElement('td');
-        nameTd.append(document.createTextNode(`${emp.full_name} (${emp.fnr_masked})`));
+        const exNameSpan = document.createElement('span');
+        exNameSpan.setAttribute('data-no-translate', '');
+        exNameSpan.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+        nameTd.append(exNameSpan);
         const standing = formatExtraTaxSummary(emp);
         if (standing) {
           const note = document.createElement('span');
@@ -178,6 +200,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         const amtIn = document.createElement('input');
         amtIn.type = 'text';
         amtIn.inputMode = 'decimal';
+        amtIn.autocomplete = 'off';
         amtIn.className = 'num-input run-ov-extra-amt';
         amtIn.value = '';
         const standingAmt = formatExtraTaxAmountDisplay(emp.extra_tax_amount);
@@ -190,6 +213,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         const pctIn = document.createElement('input');
         pctIn.type = 'text';
         pctIn.inputMode = 'decimal';
+        pctIn.autocomplete = 'off';
         pctIn.className = 'num-input run-ov-extra-pct';
         pctIn.value = '';
         const standingPct = formatExtraTaxPercentDisplay(emp.extra_tax_min_percent);
@@ -204,21 +228,26 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
   }
 
   function syncRunPeriodInputs(): void {
-    const year = Number(el<HTMLInputElement>('#run-year').value);
-    const month = Number(el<HTMLSelectElement>('#run-month').value);
-    const nextPayday = defaultPaydayForPeriod(
-      year,
-      month,
-      ctx.currentSettings?.default_payday_day ?? 25,
-    );
-    if (nextPayday) {
-      el<HTMLInputElement>('#run-payday').value = nextPayday;
-    }
-    if (month !== 6) {
-      el<HTMLInputElement>('#run-june').checked = false;
-    }
-    if (month !== 11 && month !== 12) {
-      el<HTMLInputElement>('#run-halv-skatt').checked = false;
+    previewSeq.invalidate();
+    el<HTMLButtonElement>('#run-preview-btn').disabled = creatingRun;
+    show(el('#preview-box'), false);
+    const year = parseYearInput(el<HTMLInputElement>('#run-year').value);
+    const month = parseMonthInput(el<HTMLSelectElement>('#run-month').value);
+    if (year !== null && month !== null) {
+      const nextPayday = defaultPaydayForPeriod(
+        year,
+        month,
+        ctx.currentSettings?.default_payday_day ?? 25,
+      );
+      if (nextPayday) {
+        el<HTMLInputElement>('#run-payday').value = nextPayday;
+      }
+      if (month !== 6) {
+        el<HTMLInputElement>('#run-june').checked = false;
+      }
+      if (month !== 11 && month !== 12) {
+        el<HTMLInputElement>('#run-halv-skatt').checked = false;
+      }
     }
     renderRunOverridesForPeriod();
   }
@@ -237,6 +266,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
       const opt = document.createElement('option');
       opt.value = String(emp.id);
       opt.textContent = emp.full_name;
+      opt.setAttribute('data-no-translate', '');
       empSel.append(opt);
     }
     empField.append(empSpan, empSel);
@@ -408,7 +438,18 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         const rateRaw = row.querySelector<HTMLInputElement>('.vl-rate')?.value.trim() ?? '';
         const hours = hoursRaw ? normaliseAmount(hoursRaw, 2) : null;
         const rate = rateRaw ? normaliseAmount(rateRaw, 2) : null;
-        if (hours === null || Number(hours) <= 0 || rate === null || Number(rate) <= 0) {
+        const hoursOre = hours === null ? null : parseDecimalToOreBigInt(hours);
+        const rateOre = rate === null ? null : parseDecimalToOreBigInt(rate);
+        if (
+          hours === null ||
+          hours.startsWith('-') ||
+          hoursOre === null ||
+          hoursOre <= 0n ||
+          rate === null ||
+          rate.startsWith('-') ||
+          rateOre === null ||
+          rateOre <= 0n
+        ) {
           return {
             ok: false,
             error: t(
@@ -430,7 +471,8 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
       } else {
         const amountRaw = row.querySelector<HTMLInputElement>('.vl-amount')?.value.trim() ?? '';
         const amount = amountRaw ? normaliseAmount(amountRaw, 2) : null;
-        if (amount === null || Number(amount) <= 0) {
+        const amountOre = amount === null ? null : parseDecimalToOreBigInt(amount);
+        if (amount === null || amount.startsWith('-') || amountOre === null || amountOre <= 0n) {
           return {
             ok: false,
             error: t(
@@ -472,7 +514,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
           ? `Ansatt: ${claim.matched_employee_name}`
           : 'Mangler ansattkobling (koble til ansatt på /reise/ først)';
         const taxPart =
-          Number(claim.taxable_amount) > 0
+          parseOreBigInt(claim.taxable_amount) > 0n
             ? ` (trekkfritt ${kroner(claim.tax_free_amount)}, trekkpliktig ${kroner(claim.taxable_amount)})`
             : ' (trekkfritt)';
         info.textContent =
@@ -506,11 +548,11 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
     el('#preview-lines-body').replaceChildren(
       ...prev.lines.map((ln) => {
         const tr = document.createElement('tr');
-        const travelSum = (Number(ln.travel_tax_free) + Number(ln.travel_taxable)).toFixed(2);
+        const travelOre = parseOreBigInt(ln.travel_tax_free) + parseOreBigInt(ln.travel_taxable);
         tr.append(
-          cell(`${ln.employee_name} (${ln.fnr_masked})`),
+          dataCell(`${ln.employee_name} (${ln.fnr_masked})`),
           cell(kroner(ln.gross_salary), 'num'),
-          cell(Number(travelSum) > 0 ? kroner(travelSum) : '0,00 kr', 'num'),
+          cell(travelOre > 0n ? kroner(formatOreBigInt(travelOre)) : '0,00 kr', 'num'),
           cell(kroner(ln.holiday_pay_payout), 'num'),
           taxAmountCell(ln.forskuddstrekk, ln.extra_forskuddstrekk),
           cell(kroner(ln.net_pay), 'num'),
@@ -527,8 +569,8 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         tr.append(
           cell(vl.account_number),
           cell(vl.description),
-          cell(Number(vl.debit) > 0 ? kroner(vl.debit) : '', 'num'),
-          cell(Number(vl.credit) > 0 ? kroner(vl.credit) : '', 'num'),
+          cell(parseOreBigInt(vl.debit) > 0n ? kroner(vl.debit) : '', 'num'),
+          cell(parseOreBigInt(vl.credit) > 0n ? kroner(vl.credit) : '', 'num'),
         );
         return tr;
       }),
@@ -570,7 +612,9 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
     if (!varLinesRes.ok) return varLinesRes;
     const travelClaimIds = Array.from(
       document.querySelectorAll<HTMLInputElement>('.ready-claim-cb:checked'),
-    ).map((cb) => Number(cb.value));
+    )
+      .map((cb) => Number(cb.value))
+      .filter((id) => Number.isInteger(id) && id > 0);
     const extraRowsByEmp = new Map<number, HTMLTableRowElement>();
     for (const row of document.querySelectorAll<HTMLTableRowElement>(
       '#run-extra-tax-body .run-extra-row',
@@ -606,18 +650,18 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
       if (!extraPctRes.ok) return extraPctRes;
       if (
         targetTaxRes.provided &&
-        ((extraAmtRes.provided && Number(extraAmtRes.value) > 0) ||
-          (extraPctRes.provided && Number(extraPctRes.value) > 0))
+        ((extraAmtRes.provided && parseOreBigInt(extraAmtRes.value) > 0n) ||
+          (extraPctRes.provided && parseOreBigInt(extraPctRes.value) > 0n))
       ) {
         return {
           ok: false,
           error: `Kan ikke kombinere «Skattetrekk denne måneden» og ekstra skattetrekk under Avansert for ${empName}.`,
         };
       }
-      const baseChanged = baseRes.value !== defaultSalary && Number(baseRes.value) !== Number(defaultSalary);
+      const baseChanged = parseOreBigInt(baseRes.value) !== parseOreBigInt(defaultSalary);
       if (
         baseChanged ||
-        Number(bonusRes.value) > 0 ||
+        parseOreBigInt(bonusRes.value) > 0n ||
         targetTaxRes.provided ||
         extraAmtRes.provided ||
         extraPctRes.provided
@@ -659,6 +703,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
     setStatus(ctx.runFormStatus, '');
     addVariableLineRow();
   });
+  el('#run-year').addEventListener('input', syncRunPeriodInputs);
   el('#run-year').addEventListener('change', syncRunPeriodInputs);
   el('#run-month').addEventListener('change', syncRunPeriodInputs);
   el('#run-fix-employment-btn').addEventListener('click', () => {
@@ -672,39 +717,48 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
   });
 
   el('#run-preview-btn').addEventListener('click', () => {
+    if (creatingRun || !mayWrite(ctx)) return;
     setStatus(ctx.runFormStatus, '');
     const built = buildRunPayloadFromForm();
     if (!built.ok) {
       setStatus(ctx.runFormStatus, built.error);
       return;
     }
+    const ticket = previewSeq.next();
     const btn = el<HTMLButtonElement>('#run-preview-btn');
     btn.disabled = true;
     void previewPayrollRunExtended(ctx.company.id, built.payload)
       .then((prev) => {
+        if (!previewSeq.isCurrent(ticket)) return;
         renderPreview(prev);
       })
       .catch((err: unknown) => {
+        if (!previewSeq.isCurrent(ticket)) return;
         setStatus(
           ctx.runFormStatus,
           err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise lønnskjøringen.',
         );
       })
       .finally(() => {
-        btn.disabled = false;
+        if (previewSeq.isCurrent(ticket) && !creatingRun) btn.disabled = false;
       });
   });
 
   ctx.runForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (creatingRun || !mayWrite(ctx)) return;
     setStatus(ctx.runFormStatus, '');
     const built = buildRunPayloadFromForm();
     if (!built.ok) {
       setStatus(ctx.runFormStatus, built.error);
       return;
     }
-    const btn = el<HTMLButtonElement>('#run-create-btn');
-    btn.disabled = true;
+    previewSeq.invalidate();
+    const createBtn = el<HTMLButtonElement>('#run-create-btn');
+    const previewBtn = el<HTMLButtonElement>('#run-preview-btn');
+    creatingRun = true;
+    createBtn.disabled = true;
+    previewBtn.disabled = true;
     void createPayrollRunExtended(ctx.company.id, built.payload)
       .then((created) => {
         show(el('#preview-box'), false);
@@ -726,7 +780,9 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         );
       })
       .finally(() => {
-        btn.disabled = false;
+        creatingRun = false;
+        createBtn.disabled = false;
+        previewBtn.disabled = false;
       });
   });
 

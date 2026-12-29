@@ -89,7 +89,6 @@ export function initOrganisasjonPage(): void {
       return;
     }
     ctx.state.currentUser = session.user;
-    if (session.memberships[0] === undefined) return;
 
     // The companies come first, because which organisation this page is about
     // is decided by which company the rest of the site is showing.
@@ -206,17 +205,24 @@ export function initOrganisasjonPage(): void {
 
     applyPermissions();
     registerCtrl.showRegister();
-    ctx.reportCallbackError();
+    const hadCallbackError = ctx.reportCallbackError();
     kiMailSharing.reportKiMailCallback();
     commerceConnectors.reportOAuthCallback();
+    // If the browser just came back from BankID to finish confirming a specific
+    // company, settle the active company before starting company-scoped fetches
+    // (so loadStoredRegister / members / keys do not fire against the previous
+    // company). When ID-porten returned `?error=`, consume the pending marker
+    // without triggering a doomed verifyCompany() call.
+    const switchedByResume = companyOwnership.resumeConfirm({
+      skipConfirm: hadCallbackError,
+    });
+    if (switchedByResume) {
+      show(el('#invite-vis'), ctx.mayManage() && !isTestCompany(ctx.state.selskap));
+    }
     // The register panel fills itself in without anybody asking, from what was
     // stored the last time it was fetched. No round trip to Brønnøysund on an
     // ordinary visit, and nothing to go blank when Brønnøysund is slow.
     if (ctx.state.selskap !== null) void registerCtrl.loadStoredRegister(ctx.state.selskap);
-    // And if the browser is here because it just came back from BankID, finish
-    // what it left. Without this the round trip ends on a page that is logged
-    // in, still unconfirmed, and still showing the warning that sent them.
-    companyOwnership.resumeConfirm();
 
     // For seg selv, så en nøkkelliste som ikke kom ikke tar medlemmene med seg.
     void agentsIntegrations.refreshAgents().catch((error: unknown) =>

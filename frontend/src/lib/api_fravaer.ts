@@ -609,10 +609,14 @@ export const updateInntektsmeldingDraft = (
   );
 
 export const downloadInntektsmeldingXml = (companyId: number, draftId: number): Promise<Blob> =>
-  requestBlob(`/api/v1/companies/${companyId}/fravaer/inntektsmelding/${draftId}/xml`);
+  requestBlob(`/api/v1/companies/${companyId}/fravaer/inntektsmelding/${draftId}/xml`, {
+    cache: 'no-store',
+  });
 
 export const downloadInntektsmeldingPdf = (companyId: number, draftId: number): Promise<Blob> =>
-  requestBlob(`/api/v1/companies/${companyId}/fravaer/inntektsmelding/${draftId}/pdf`);
+  requestBlob(`/api/v1/companies/${companyId}/fravaer/inntektsmelding/${draftId}/pdf`, {
+    cache: 'no-store',
+  });
 
 // --- Live NAV LPS endpoints (status, forespørsler, sykmeldinger, A-inntekt, submit) ---
 
@@ -678,7 +682,9 @@ export const importNavSykmelding = (
   );
 
 export const fetchNavSykmeldingPdf = (companyId: number, sykmeldingId: number): Promise<Blob> =>
-  requestBlob(`/api/v1/companies/${companyId}/fravaer/nav/sykmeldinger/${sykmeldingId}/pdf`);
+  requestBlob(`/api/v1/companies/${companyId}/fravaer/nav/sykmeldinger/${sykmeldingId}/pdf`, {
+    cache: 'no-store',
+  });
 
 export const createDraftFromNavForespoersel = (
   companyId: number,

@@ -26,10 +26,10 @@ rules, so supplier invoices remain unblocked until a rule is created.
 
 ## Before they start
 
-- **Viewing the queue:** any role («Leser», «Revisor», «Medlem»,
+- **Viewing the queue:** any role («Leser», «Revisor», «Medlem», «Regnskapsfører»,
   «Administrator», or «Eier») can open «Attestering» and view the queue and
   step history.
-- **Sending a document for approval:** «Medlem», «Administrator», or «Eier».
+- **Sending a document for approval:** «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - **Approving or rejecting:** a signed-in human user meeting the rule's
   «Påkrevd rolle» or «Bestemt godkjenner» (never «Leser», «Revisor», or an API
   key). For two-person approval, step 1 and step 2 must be completed by two

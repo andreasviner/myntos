@@ -26,14 +26,14 @@ separately, so the forecast always reflects the current books.
 
 ## Before they start
 
-- Anyone with access to the company («Leser», «Revisor», «Medlem»,
-  «Administrator», or «Eier») can view the cash flow forecast and download the
-  CSV file.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator», or «Eier») can view the cash flow forecast
+  and download the CSV file.
 - The forecast is read-only and never posts vouchers.
 
 ## Steps
 
-1. Open the company menu at the top right and choose «Likviditetsprognose»
+1. Open «Mer» in the top menu → «Likviditetsprognose»
    (`https://myntos.no/likviditet/`), or press «Se hele prognosen →» inside the
    «Likviditetsprognose (90 dager)» card on the overview (`https://myntos.no/`).
 2. Choose a horizon under «Horisont»: «30 dager», «60 dager», «90 dager», or
@@ -56,19 +56,19 @@ separately, so the forecast always reflects the current books.
    the two interactive charts («Forventet banksaldo per uke» / «per måned» and
    «Inn- og utbetalinger per uke» / «per måned»). Each chart also has a
    «Vis tallene» table underneath it.
-5. Read the four key tiles: «Nåværende banksaldo», «Forventet sluttsaldo»,
+6. Read the four key tiles: «Nåværende banksaldo», «Forventet sluttsaldo»,
    «Laveste saldo», and «Inn / ut i perioden». If expected cash drops below
    0 kr, a red alert banner («Varsel: forventet banksaldo går i minus») appears
    above the tiles with the exact lowest balance and date.
-6. If any open items are already past their due date, open «Forfalte poster»
+7. If any open items are already past their due date, open «Forfalte poster»
    to inspect them. Overdue items are kept outside the opening balance and
    projected timeline so the forecast does not assume they will automatically
    be paid today.
-7. Under «Forventede bevegelser», inspect every expected inflow and outflow in
+8. Under «Forventede bevegelser», inspect every expected inflow and outflow in
    chronological order, narrow the list with «Filtrer kategori», or follow the
    link under «Kilde» straight to «Faktura», «Leverandørfakturaer»,
    «Mva-melding», or «Lønn».
-8. Press «Last ned CSV» at the top right to export the summary, bank accounts,
+9. Press «Last ned CSV» at the top right to export the summary, bank accounts,
    weekly and monthly timelines, events, and overdue items as a Norwegian Excel
    CSV file.
 

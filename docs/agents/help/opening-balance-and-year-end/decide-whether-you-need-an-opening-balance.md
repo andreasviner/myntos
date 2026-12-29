@@ -38,9 +38,8 @@ Nothing. This article only helps them decide.
    - **No**, the company started its life in Myntos: it does not need one.
      Everything that happens, the share capital paid in included, is entered
      as it happens.
-2. To see whether one has already been entered, open
-   `https://myntos.no/inngaende-balanse/` (from «Oversikt», the link
-   «Inngående balanse» in the note under «Største poster i år»). If a card
+2. To see whether one has already been entered, open «Mer» in the top menu →
+   «Inngående balanse» (`https://myntos.no/inngaende-balanse/`). If a card
    called «Ført inngående balanse» is there, it has been.
 
 ## If something stops them
@@ -48,7 +47,7 @@ Nothing. This article only helps them decide.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | On «Årsavslutning»: «Det er ikke ført noen inngående balanse for …» | The first year is being closed without an opening balance | If the company existed before Myntos, enter the opening balance before closing the year |
-| «Regnskapsåret … er avsluttet, og inngående balanse kan bare føres i et åpent år. …» | The first year is already closed | An «Administrator» or «Eier» reopens it first: [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md) |
+| «Regnskapsåret … er avsluttet, og inngående balanse kan bare føres i et åpent år. …» | The first year is already closed | A «Regnskapsfører», «Administrator» or «Eier» reopens it first: [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md) |
 
 ## Good to know
 

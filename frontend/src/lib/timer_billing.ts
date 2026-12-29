@@ -51,13 +51,14 @@ function resolveYearMonth(reference?: Date | string): { year: number; month: num
 }
 
 function monthBounds(year: number, month: number): BillingDateRange {
-  // Day 0 of month+1 (1-based) yields the exact last calendar day of `month`,
-  // handling 28/29/30/31-day months and leap years accurately.
-  const lastDay = new Date(year, month, 0).getDate();
+  // Day 0 of month+1 (1-based) in UTC yields the exact last calendar day of
+  // `month` across leap years without local-timezone DST midnight shifts.
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const yyyy = String(year).padStart(4, '0');
   const mm = pad2(month);
   return {
-    dateFrom: `${year}-${mm}-01`,
-    dateTo: `${year}-${mm}-${pad2(lastDay)}`,
+    dateFrom: `${yyyy}-${mm}-01`,
+    dateTo: `${yyyy}-${mm}-${pad2(lastDay)}`,
   };
 }
 

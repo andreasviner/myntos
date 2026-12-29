@@ -58,7 +58,7 @@ and nothing else: not the other companies the inviter keeps.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Inviter en kollega» | Their role is «Leser» or «Medlem» | Ask an «Administrator» or «Eier» |
+| No «Inviter en kollega» | Their role lacks member management («Ansatt», «Tilbud og ordre», «Salg og faktura», «Leser», «Revisor», «Medlem» or «Regnskapsfører») | Ask an «Administrator» or «Eier» |
 | «Invitasjonen for … er opprettet, men e-posten gikk ikke ut.» and «Vi fikk ikke sendt e-posten.» | The invitation exists, but the e-mail failed | Press «Kopier» and send the link to the colleague some other way. It is shown only this once; later, use «Send på nytt» |
 | The colleague got no e-mail, and the page with the link is closed | Myntos only sees that the mail service took the message; the service can still refuse it as spam, or it lands in a spam folder | [Send an invitation again](https://myntos.no/llms/help/company-and-access/send-an-invitation-again.md) and copy the new link the page shows |
 | «denne e-postadressen har allerede tilgang til selskapet» | The colleague is already a member | Change their role instead: [Change someone's role](https://myntos.no/llms/help/company-and-access/change-someones-role.md) |

@@ -67,6 +67,15 @@ describe('the errand through ID-porten', () => {
     expect(takeErrand('/mva/', 8, NOW)).toBeNull();
   });
 
+  it('ignores corrupt or non-object JSON payloads safely without throwing', () => {
+    const store = new MemoryStorage();
+    vi.stubGlobal('window', { sessionStorage: store });
+    for (const raw of ['null', '123', '[]', '{"page":"/mva/","companyId":8,"at":1800000000000}']) {
+      store.setItem('myntos.etter-id-porten', raw);
+      expect(takeErrand('/mva/', 8, NOW)).toBeNull();
+    }
+  });
+
   it('says so when the browser will not keep it', () => {
     vi.stubGlobal('window', {
       get sessionStorage(): Storage {

@@ -11,6 +11,11 @@ import httpx
 
 from myntos.core.config import Settings
 from myntos.core.xml_safe import DeclarationRefusedError, local_name, parse_xml_bytes
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    send_bounded_request,
+    strip_control_chars,
+)
 
 from ._common import (
     _ORE,
@@ -29,10 +34,13 @@ from ._common import (
     _parse_json_decimal,
     _pkg_client,
     _validate_orgnr,
+    _verify_response_orgnr,
     logger,
     melding_base_url,
 )
 from .status import _extract_term_index
+
+_MAX_MELDING_RESPONSE_BYTES = 10 * 1024 * 1024
 
 _PERIOD_NAMES_BY_TYPE: dict[str, tuple[str, ...]] = {
     "toMaaneder": (
@@ -99,10 +107,13 @@ def _parse_decimal(value: Any, *, quantize_money: bool = False) -> Decimal | Non
     elif isinstance(value, int):
         dec = Decimal(value)
     elif isinstance(value, float):
-        dec = Decimal(str(value))
+        try:
+            dec = Decimal(str(value))
+        except InvalidOperation:
+            return None
     elif isinstance(value, str):
         cleaned = value.strip().replace(" ", "").replace("\u00a0", "").replace(",", ".")
-        if not cleaned:
+        if not cleaned or len(cleaned) > 64:
             return None
         try:
             dec = Decimal(cleaned)
@@ -110,17 +121,29 @@ def _parse_decimal(value: Any, *, quantize_money: bool = False) -> Decimal | Non
             return None
     else:
         return None
-    if not dec.is_finite():
+    if not dec.is_finite() or abs(dec.adjusted()) > 15:
         return None
-    return dec.quantize(_ORE) if quantize_money else dec
+    if not quantize_money:
+        return dec
+    try:
+        return dec.quantize(_ORE)
+    except InvalidOperation:
+        return None
 
 
 def _normalize_orgnr(value: Any) -> str | None:
+    if isinstance(value, str) and strip_control_chars(value) != value:
+        return None
     text = _clean_text(value, max_len=32)
     if text is None:
         return None
-    digits = "".join(ch for ch in text if ch.isdigit())
+    digits = "".join(ch for ch in text if ch.isascii() and ch.isdigit())
     return digits or None
+
+
+def _bounded_year(raw: Any, fallback: int) -> int:
+    parsed = _parse_int(raw)
+    return parsed if parsed is not None and 2000 <= parsed <= 2100 else fallback
 
 
 def _xml_find(element: ET.Element | None, name: str) -> ET.Element | None:
@@ -169,7 +192,8 @@ def _parse_filed_return_xml(
     fallback_category: str,
 ) -> FiledMvaReturn:
     try:
-        root = parse_xml_bytes(content)
+        cleaned_xml = content.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")
+        root = parse_xml_bytes(cleaned_xml)
     except (DeclarationRefusedError, expat.ExpatError, ET.ParseError) as err:
         logger.error("Skatteetaten MVA-melding API returned unreadable XML")
         raise SkatteetatenMvaLookupError(
@@ -184,20 +208,30 @@ def _parse_filed_return_xml(
 
     skattepliktig = _xml_find(dto, "skattepliktig")
     innsender = _xml_find(dto, "innsender")
-    parsed_orgnr = (
-        _normalize_orgnr(_xml_text(skattepliktig, "organisasjonsnummer"))
-        or _normalize_orgnr(
-            _xml_text(_xml_find(innsender, "norskIdentifikator"), "organisasjonsnummer")
-        )
-        or _normalize_orgnr(_xml_text(innsender, "norskIdentifikator"))
-        or fallback_orgnr
+    raw_response_orgnr = (
+        _xml_text(skattepliktig, "organisasjonsnummer")
+        or _xml_text(_xml_find(innsender, "norskIdentifikator"), "organisasjonsnummer")
+        or _xml_text(innsender, "norskIdentifikator")
     )
+    response_orgnr = _normalize_orgnr(raw_response_orgnr)
+    expected_orgnr = _normalize_orgnr(fallback_orgnr)
+    if (raw_response_orgnr is not None and response_orgnr is None) or (
+        response_orgnr is not None
+        and expected_orgnr is not None
+        and response_orgnr != expected_orgnr
+    ):
+        logger.error("Skatteetaten MVA-melding API returned a return for a different orgnr")
+        raise SkatteetatenMvaLookupError(
+            "MVA-meldingen fra Skatteetaten tilhører et annet organisasjonsnummer.",
+            status_code=502,
+        )
+    parsed_orgnr = response_orgnr or fallback_orgnr
 
     grunnlag_node = _xml_find(dto, "skattegrunnlagOgBeregnetSkatt")
     periode_node = _xml_find(grunnlag_node, "skattleggingsperiode")
     if periode_node is None:
         periode_node = _xml_find(dto, "skattleggingsperiode")
-    parsed_year = _parse_int(_xml_text(periode_node, "aar")) or fallback_year
+    parsed_year = _bounded_year(_xml_text(periode_node, "aar"), fallback_year)
     parsed_period_type = fallback_period_type
     parsed_termin = fallback_termin
 
@@ -213,7 +247,7 @@ def _parse_filed_return_xml(
                     parsed_termin = _PERIOD_NAME_TO_INDEX[val]
                 else:
                     num = _parse_int(val)
-                    if num is not None:
+                    if num is not None and 1 <= num <= 12:
                         parsed_termin = num
                 break
 
@@ -260,7 +294,15 @@ def _parse_filed_return_xml(
         _xml_text(grunnlag_node, "fastsattMerverdiavgift"), quantize_money=True
     )
     if fastsatt is None:
-        fastsatt = sum((line.merverdiavgift for line in lines), start=_ZERO).quantize(_ORE)
+        total = sum((line.merverdiavgift for line in lines), start=_ZERO)
+        if not total.is_finite() or abs(total.adjusted()) > 15:
+            raise SkatteetatenMvaLookupError("Uventet XML-svar fra Skatteetatens MVA-melding API.")
+        try:
+            fastsatt = total.quantize(_ORE)
+        except InvalidOperation as err:
+            raise SkatteetatenMvaLookupError(
+                "Uventet XML-svar fra Skatteetatens MVA-melding API."
+            ) from err
 
     return FiledMvaReturn(
         orgnr=parsed_orgnr,
@@ -307,19 +349,38 @@ def _parse_filed_return_json(
     skattepliktig_dict = skattepliktig if isinstance(skattepliktig, dict) else {}
     innsender = dto.get("innsender")
     innsender_dict = innsender if isinstance(innsender, dict) else {}
-    parsed_orgnr = (
-        _normalize_orgnr(skattepliktig_dict.get("organisasjonsnummer"))
-        or _normalize_orgnr(dto.get("organisasjonsnummer"))
-        or _normalize_orgnr(innsender_dict.get("norskIdentifikator"))
-        or fallback_orgnr
+    innsender_id = innsender_dict.get("norskIdentifikator")
+    raw_innsender_orgnr = (
+        innsender_id.get("organisasjonsnummer") if isinstance(innsender_id, dict) else innsender_id
     )
+    raw_response_orgnr = (
+        skattepliktig_dict.get("organisasjonsnummer")
+        if skattepliktig_dict.get("organisasjonsnummer") is not None
+        else (
+            dto.get("organisasjonsnummer")
+            if dto.get("organisasjonsnummer") is not None
+            else raw_innsender_orgnr
+        )
+    )
+    expected_orgnr = _normalize_orgnr(fallback_orgnr)
+    if expected_orgnr is not None:
+        _verify_response_orgnr(
+            raw_response_orgnr, expected_orgnr=expected_orgnr, label="MVA-melding API"
+        )
+    response_orgnr = (
+        str(raw_response_orgnr)
+        if isinstance(raw_response_orgnr, int) and not isinstance(raw_response_orgnr, bool)
+        else _normalize_orgnr(raw_response_orgnr)
+    )
+    parsed_orgnr = response_orgnr or fallback_orgnr
 
     grunnlag_raw = dto.get("skattegrunnlagOgBeregnetSkatt")
     grunnlag_dict = grunnlag_raw if isinstance(grunnlag_raw, dict) else dto
     periode_raw = grunnlag_dict.get("skattleggingsperiode") or dto.get("skattleggingsperiode")
     periode_dict = periode_raw if isinstance(periode_raw, dict) else {}
 
-    parsed_year = _parse_int(periode_dict.get("aar")) or _parse_int(dto.get("aar")) or fallback_year
+    raw_year = periode_dict.get("aar") if periode_dict.get("aar") is not None else dto.get("aar")
+    parsed_year = _bounded_year(raw_year, fallback_year)
     parsed_period_type = fallback_period_type
     termin_idx, _ = _extract_term_index(dto, periode_dict)
     parsed_termin = termin_idx or fallback_termin
@@ -398,7 +459,15 @@ def _parse_filed_return_json(
         quantize_money=True,
     )
     if fastsatt is None:
-        fastsatt = sum((line.merverdiavgift for line in lines), start=_ZERO).quantize(_ORE)
+        total = sum((line.merverdiavgift for line in lines), start=_ZERO)
+        if not total.is_finite() or abs(total.adjusted()) > 15:
+            raise SkatteetatenMvaLookupError("Uventet JSON-svar fra Skatteetatens MVA-melding API.")
+        try:
+            fastsatt = total.quantize(_ORE)
+        except InvalidOperation as err:
+            raise SkatteetatenMvaLookupError(
+                "Uventet JSON-svar fra Skatteetatens MVA-melding API."
+            ) from err
 
     return FiledMvaReturn(
         orgnr=parsed_orgnr,
@@ -446,7 +515,23 @@ async def fetch_filed_mva_melding(
     }
     try:
         async with _pkg_client() as client:
-            response = await client.get(url, params=params, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                params=params,
+                headers=headers,
+                max_bytes=_MAX_MELDING_RESPONSE_BYTES,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Skatteetaten MVA-melding API response exceeded %d bytes",
+            err.max_bytes,
+        )
+        raise SkatteetatenMvaLookupError(
+            "MVA-meldingen fra Skatteetaten var for stor.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "Skatteetaten MVA-melding API request failed: %s",
@@ -457,7 +542,7 @@ async def fetch_filed_mva_melding(
 
     if response.status_code == httpx.codes.NOT_FOUND:
         return None
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403):
             logger.warning("Skatteetaten MVA-melding API answered HTTP %d", response.status_code)
         else:
@@ -466,7 +551,7 @@ async def fetch_filed_mva_melding(
 
     content_type = (response.headers.get("content-type") or "").lower()
     raw_bytes = response.content
-    stripped = raw_bytes.lstrip()
+    stripped = raw_bytes.removeprefix(b"\xef\xbb\xbf").lstrip()
     if "xml" in content_type or stripped.startswith(b"<"):
         return _parse_filed_return_xml(
             raw_bytes,

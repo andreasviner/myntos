@@ -13,10 +13,10 @@ name: it knows about postponements that Myntos cannot see.
   met, and which Myntos cannot know about.
 - :mod:`.skatteetaten_overlay`: Skatteetaten's own deadlines laid over that list.
 
-**A date is never later than the law's.** The MVA terms move off a weekend,
-as :mod:`myntos.domain.mva.periods` already does; holidays are not modelled,
-and the yearly dates are shown as the statute names them. Either way an error
-can only make somebody early.
+**Deadlines shift off weekends and Norwegian public holidays.** Statutory
+Skatteetaten deadlines (MVA, A-melding, Sammenstillingsoppgave, Skattemelding,
+Aksjonærregisteroppgaven, Forskuddsskatt) move to the next Norwegian business
+day via :mod:`myntos.core.holidays`; Årsregnskap stays fixed on 31 July.
 
 **«Done» is only said when Myntos knows.** An MVA term is done when it was
 filed from Myntos or the person said another program filed it; an

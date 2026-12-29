@@ -27,7 +27,7 @@ import binascii
 import hashlib
 from dataclasses import dataclass
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -84,7 +84,7 @@ def parse_p256_public_key(public_key_spki: str) -> ParsedPublicKey | None:
             if der is None:
                 return None
             loaded = serialization.load_der_public_key(der)
-    except (ValueError, TypeError, UnicodeEncodeError):
+    except (ValueError, TypeError, UnicodeEncodeError, UnsupportedAlgorithm):
         return None
 
     if not isinstance(loaded, ec.EllipticCurvePublicKey):
@@ -139,7 +139,7 @@ def verify_p256_signature(
 
     try:
         key = serialization.load_der_public_key(der_key)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, UnsupportedAlgorithm):
         return False
     if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
         return False

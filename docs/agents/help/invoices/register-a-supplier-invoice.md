@@ -22,8 +22,9 @@ until the payment actually leaves. The same page handles supplier credit notes
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» (a «Leser» can view invoices
-  and attachments but does not see the registration form).
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» (a «Leser» or
+  «Revisor» can view invoices and attachments but does not see the registration
+  form).
 - The supplier registered under «Leverandører» (they can also create one
   inline with «Ny leverandør» directly in the form).
 - If the bill arrived as an EHF or to the company's `@myntos.no` address, it
@@ -62,7 +63,7 @@ until the payment actually leaves. The same page handles supplier credit notes
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «forfallsdato kan ikke være før fakturadato» | «Forfallsdato» is earlier than «Fakturadato» | Check both dates on the invoice |
-| «Du har lesetilgang» | Their role is «Leser» | Ask a «Medlem», «Administrator» or «Eier» |
+| «Du har lesetilgang» | Their role is «Leser» or «Revisor» | Ask a «Medlem», «Regnskapsfører», «Administrator» or «Eier» |
 | Invalid bank account message | «Leverandørens kontonummer» failed the Norwegian mod-11 check | Check the eleven digits on the invoice, or leave the field blank |
 | «selskapet var ikke mva-registrert …» | A VAT-deductible code was picked for an invoice dated before VAT registration | Choose VAT code «0» so the full gross amount is booked as cost |
 | «Fakturanummeret er allerede registrert» dialog | An active supplier invoice or credit note with the same number already exists for this supplier | Check the listed voucher so the bill is not recorded twice; press «Avbryt» if it is a duplicate, or «Bokfør likevel» only if the supplier genuinely reused the invoice number on a separate bill |
@@ -80,8 +81,10 @@ until the payment actually leaves. The same page handles supplier credit notes
   a written reason.
 - Additional PDFs or photos can be attached later with «Legg ved bilag» on the
   invoice card.
-- Myntos books the invoice in the ledger; the actual money transfer is still
-  made in the company's online bank.
+- Myntos books the invoice in the ledger; to transfer the money, you can pay
+  directly with BankID Open Banking («Betal i banken (PSD2)» on paid plans),
+  export an ISO 20022 `pain.001` payment file under «Betalinger» (`/betalinger/`,
+  free on all plans), or pay in your online bank.
 
 ## Related
 

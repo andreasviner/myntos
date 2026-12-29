@@ -19,7 +19,6 @@ upstream payloads are ever logged.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import uuid
@@ -33,20 +32,28 @@ import httpx
 from myntos.core.config import Settings, get_settings
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn.skattetrekk import SkattekortType
-from myntos.integrations._http_safety import safe_path_segment
-from myntos.integrations.altinn import systemregister
-from myntos.integrations.skatteetaten._common import parse_error_payload
+from myntos.integrations._http_safety import safe_path_segment, scrub_fnr_text
+from myntos.integrations.skatteetaten._common import (
+    ResponseTooLargeError,
+    clean_scalar_text,
+    parse_error_payload,
+    parse_json_decimal,
+    safe_correlation_id,
+    safe_error_code,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:skattekorttilarbeidsgiver"
-RESOURCE = systemregister.SKATTEKORT_RESOURCE
 _BASE_PATH = "/api/forskudd"
 _ORDER_PATH = "/bestillSkattekort"
 _ANSWER_PATH = "/skattekortTilArbeidsgiver/svar"
 MAX_FNRS_PER_ORDER = 1000
 _FALLBACK_CONTACT_EMAIL = "kontakt@myntos.no"
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+_MAX_SKATTEKORT_ORDER_RESPONSE_BYTES = 2 * 1024 * 1024
+_MAX_SKATTEKORT_BATCH_RESPONSE_BYTES = 25 * 1024 * 1024
 
 # Skatteetaten OpenAPI 3.0.1 instructs polling every 2+ seconds until HTTP 200.
 _POLL_DELAYS: tuple[float, ...] = (2.0, 2.0, 2.5, 3.0, 3.0, 3.5, 4.0, 4.0, 5.0, 5.0)
@@ -162,9 +169,12 @@ def base_url(settings: Settings | None = None) -> str:
 def _parse_decimal(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
+    raw = str(value).strip().replace(",", ".")
+    if not raw or len(raw) > 64:
+        return None
     try:
-        dec = Decimal(str(value).strip().replace(",", "."))
-        if not dec.is_finite():
+        dec = Decimal(raw)
+        if not dec.is_finite() or abs(dec.adjusted()) > 15:
             return None
         return dec
     except (InvalidOperation, ValueError):
@@ -178,13 +188,13 @@ def _parse_int(value: Any) -> int | None:
         return value
     if isinstance(value, str):
         cleaned = value.strip()
-        if cleaned.isdigit():
+        if len(cleaned) <= 18 and cleaned.isascii() and cleaned.isdigit():
             return int(cleaned)
     return None
 
 
 def _parse_json_decimal(response: httpx.Response) -> Any:
-    return json.loads(response.text, parse_float=Decimal)
+    return parse_json_decimal(response)
 
 
 def _friendly_error_message(
@@ -213,7 +223,7 @@ def _friendly_error_message(
             f"Skatteetatens tjeneste for skattekort svarte med midlertidig feil "
             f"(HTTP {status_code}). Prøv igjen om et øyeblikk."
         )
-    return fallback
+    return scrub_fnr_text(fallback, limit=500)
 
 
 def _parse_and_log_error(
@@ -224,9 +234,12 @@ def _parse_and_log_error(
 ) -> SkatteetatenSkattekortError:
     default_msg = f"Skatteetaten Skattekort API svarte HTTP {response.status_code}."
     parsed = parse_error_payload(response, default_message=default_msg)
+    err_code = safe_error_code(parsed.code)
+    log_corr_id = safe_correlation_id(parsed.correlation_id)
+    safe_corr = scrub_fnr_text(parsed.correlation_id, limit=64) if parsed.correlation_id else None
     message = _friendly_error_message(
         status_code=response.status_code,
-        code=parsed.code,
+        code=err_code,
         fallback=parsed.message or default_msg,
     )
     keys_str = ",".join(parsed.detail_keys) if parsed.detail_keys else "-"
@@ -237,15 +250,15 @@ def _parse_and_log_error(
         method,
         endpoint_template,
         response.status_code,
-        parsed.code or "-",
-        parsed.correlation_id or "-",
+        err_code or "-",
+        log_corr_id or "-",
         keys_str,
     )
     return SkatteetatenSkattekortError(
         message,
         status_code=response.status_code,
-        code=parsed.code,
-        correlation_id=parsed.correlation_id,
+        code=err_code,
+        correlation_id=safe_corr,
         detail_keys=parsed.detail_keys,
     )
 
@@ -253,7 +266,7 @@ def _parse_and_log_error(
 def _resolve_contact(contact_email: str | None) -> tuple[dict[str, str], str]:
     """Build valid ``kontaktinformasjon`` + ``varslingstype`` per OpenAPI 3.0.1."""
     cleaned = (contact_email or "").strip()
-    if cleaned and _SKE_EMAIL_RE.match(cleaned):
+    if cleaned and _SKE_EMAIL_RE.fullmatch(cleaned):
         return {"epostadresse": cleaned}, "VARSEL_VED_FOERSTE_ENDRING"
     return {"epostadresse": _FALLBACK_CONTACT_EMAIL}, "INGEN_VARSEL"
 
@@ -295,32 +308,68 @@ def _has_kildeskatt_flag(entry: dict[str, Any]) -> bool:
     return False
 
 
+def _extract_orgnr_field(raw: Any) -> tuple[bool, str]:
+    """Return ``(present, orgnr_text)``; flags malformed non-scalar values as mismatched."""
+    if raw is None:
+        return False, ""
+    if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+        return True, "<invalid>"
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return False, ""
+    return True, cleaned
+
+
 def _extract_employee_entries(
     payload: dict[str, Any], *, orgnr: str | None = None
 ) -> list[dict[str, Any]]:
     """Extract ``SkattekortMelding`` items from ``SkattekortTilArbeidsgiver`` JSON."""
+    expected_orgnr = orgnr.strip() if orgnr else None
+    top_present, top_orgnr = _extract_orgnr_field(payload.get("organisasjonsnummer"))
+    if expected_orgnr and top_present and top_orgnr != expected_orgnr:
+        logger.error("Skatteetaten Skattekort API answered for a different organisation")
+        raise SkatteetatenSkattekortError(
+            "Skattekort-svaret fra Skatteetaten tilhører et annet organisasjonsnummer.",
+            status_code=502,
+        )
+
     raw_employers = payload.get("arbeidsgiver")
     if isinstance(raw_employers, list):
-        collected: list[dict[str, Any]] = []
+        matched_workers: list[dict[str, Any]] = []
+        unlabelled_workers: list[dict[str, Any]] = []
         matched_employer = False
+        mismatched_employer = False
         for employer in raw_employers:
             if not isinstance(employer, dict):
                 continue
             ident = employer.get("arbeidsgiveridentifikator")
-            emp_orgnr = (
-                str(ident.get("organisasjonsnummer") or "").strip()
+            emp_present, emp_orgnr = (
+                _extract_orgnr_field(ident.get("organisasjonsnummer"))
                 if isinstance(ident, dict)
-                else ""
+                else (False, "")
             )
-            if orgnr and emp_orgnr and emp_orgnr != orgnr and len(raw_employers) > 1:
-                continue
-            if orgnr and emp_orgnr == orgnr:
-                matched_employer = True
             workers = employer.get("arbeidstaker")
-            if isinstance(workers, list):
-                collected.extend(w for w in workers if isinstance(w, dict))
-        if collected or matched_employer or not payload.get("arbeidstakere"):
-            return collected
+            worker_dicts = (
+                [w for w in workers if isinstance(w, dict)] if isinstance(workers, list) else []
+            )
+            if expected_orgnr and emp_present:
+                if emp_orgnr != expected_orgnr:
+                    mismatched_employer = True
+                    continue
+                matched_employer = True
+                matched_workers.extend(worker_dicts)
+            else:
+                unlabelled_workers.extend(worker_dicts)
+        if matched_employer:
+            return matched_workers
+        if mismatched_employer:
+            logger.error("Skatteetaten Skattekort API answered for a different organisation")
+            raise SkatteetatenSkattekortError(
+                "Skattekort-svaret fra Skatteetaten tilhører et annet organisasjonsnummer.",
+                status_code=502,
+            )
+        if unlabelled_workers or not payload.get("arbeidstakere"):
+            return unlabelled_workers
 
     # Defensive fallback for simplified/legacy fixtures without an arbeidsgiver wrapper.
     for key in ("arbeidstaker", "arbeidstakere", "skattekort", "skattekortListe"):
@@ -358,11 +407,14 @@ def _parse_cards(
                 status_code=422,
                 code=top_status,
             )
-        logger.warning("Skatteetaten Skattekort answer returned unexpected status=%s", top_status)
+        safe_status = safe_error_code(top_status)
+        logger.warning(
+            "Skatteetaten Skattekort answer returned unexpected status=%s", safe_status or "-"
+        )
         raise SkatteetatenSkattekortError(
             "Skatteetaten avviste forespørselen om skattekort.",
             status_code=502,
-            code=top_status,
+            code=safe_status,
         )
 
     entries = _extract_employee_entries(payload, orgnr=orgnr)
@@ -372,7 +424,7 @@ def _parse_cards(
         if not isinstance(fnr_raw, str):
             continue
         fnr = fnr_raw.strip()
-        if not _FNR_RE.match(fnr):
+        if not _FNR_RE.fullmatch(fnr):
             continue
 
         year = (
@@ -383,13 +435,15 @@ def _parse_cards(
         raw_card = entry.get("skattekort")
         card_obj: dict[str, Any] = raw_card if isinstance(raw_card, dict) else {}
         raw_ident = card_obj.get("skattekortidentifikator") or entry.get("skattekortidentifikator")
-        ident = str(raw_ident).strip() if raw_ident is not None and str(raw_ident).strip() else None
+        ident = clean_scalar_text(raw_ident, max_len=128)
 
-        resultat = str(
-            entry.get("resultatForSkattekort")
-            or entry.get("resultatPaaForespoersel")
+        resultat = (
+            clean_scalar_text(
+                entry.get("resultatForSkattekort") or entry.get("resultatPaaForespoersel"),
+                max_len=128,
+            )
             or "skattekortopplysningerOK"
-        ).strip()
+        )
 
         if resultat in _NON_DELIVERABLE_RESULTS:
             results.append(
@@ -404,7 +458,7 @@ def _parse_cards(
             )
             continue
 
-        if resultat == "ikkeSkattekort" or entry.get("ikkeSkattekort"):
+        if resultat == "ikkeSkattekort" or entry.get("ikkeSkattekort") is True:
             results.append(
                 FetchedTaxCard(
                     fnr=fnr,
@@ -450,8 +504,7 @@ def _parse_cards(
             raw_frikort = chosen.get("frikort")
             raw_prosent = chosen.get("trekkprosent")
             if isinstance(raw_tabell, dict):
-                tabell_val = raw_tabell.get("tabellnummer")
-                tabell = str(tabell_val).strip() if tabell_val is not None else None
+                tabell = clean_scalar_text(raw_tabell.get("tabellnummer"), max_len=32)
                 prosent = _parse_decimal(raw_tabell.get("prosentsats"))
                 card_type = SkattekortType.TABELLKORT
             elif isinstance(raw_frikort, dict):
@@ -465,8 +518,9 @@ def _parse_cards(
                 )
             else:
                 # Flat/legacy fallback if trekktabell/frikort/trekkprosent wrapper is absent.
-                tabell_val = chosen.get("tabellnummer") or chosen.get("tabell")
-                tabell = str(tabell_val).strip() if tabell_val is not None else None
+                tabell = clean_scalar_text(
+                    chosen.get("tabellnummer") or chosen.get("tabell"), max_len=32
+                )
                 prosent = _parse_decimal(
                     chosen.get("prosentsats")
                     if chosen.get("prosentsats") is not None
@@ -524,9 +578,9 @@ async def order_skattekort(
 ) -> SkattekortOrderResult:
     """POST ``/bestillSkattekort`` to start an async tax-card order for ``fnrs``."""
     clean_orgnr = orgnr.strip()
-    if not _ORGNR_RE.match(clean_orgnr):
+    if not _ORGNR_RE.fullmatch(clean_orgnr):
         raise SkatteetatenSkattekortError("Ugyldig organisasjonsnummer for skattekortbestilling.")
-    clean_fnrs = [f.strip() for f in fnrs if _FNR_RE.match(f.strip())]
+    clean_fnrs = [f.strip() for f in fnrs if _FNR_RE.fullmatch(f.strip())]
     if not clean_fnrs:
         raise SkatteetatenSkattekortError(
             "Ingen gyldige 11-sifrede fødselsnumre å bestille skattekort for."
@@ -560,12 +614,25 @@ async def order_skattekort(
     }
     try:
         async with _client() as client:
-            response = await client.post(
+            response = await send_bounded_request(
+                client,
+                "POST",
                 url,
                 params={"idempotensid": idem_key},
                 json=body,
                 headers=headers,
+                max_bytes=_MAX_SKATTEKORT_ORDER_RESPONSE_BYTES,
             )
+    except ResponseTooLargeError as err:
+        logger.warning(
+            "Skatteetaten Skattekort POST %s response exceeded %d bytes",
+            _ORDER_PATH,
+            err.max_bytes,
+        )
+        raise SkatteetatenSkattekortError(
+            "Svaret fra Skatteetatens tjeneste for skattekort var for stort.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.warning(
             "Skatteetaten Skattekort POST %s transport error: %s",
@@ -576,12 +643,12 @@ async def order_skattekort(
             "Klarte ikke å nå Skatteetatens tjeneste for skattekort."
         ) from err
 
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         raise _parse_and_log_error(response, method="POST", endpoint_template=_ORDER_PATH)
 
     try:
         payload: Any = _parse_json_decimal(response)
-    except ValueError as err:
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
         logger.warning(
             "Skatteetaten Skattekort POST %s returned unreadable JSON (HTTP %d)",
             _ORDER_PATH,
@@ -603,9 +670,10 @@ async def order_skattekort(
             status_code=response.status_code,
         )
 
-    ref = str(payload.get("bestillingsreferanse") or payload.get("referanse") or "").strip()
-    dialog_ref = str(payload["dialogreferanse"]).strip() if payload.get("dialogreferanse") else None
-    if not ref:
+    raw_ref = payload.get("bestillingsreferanse") or payload.get("referanse")
+    ref = raw_ref.strip() if isinstance(raw_ref, str) else ""
+    dialog_ref = clean_scalar_text(payload.get("dialogreferanse"), max_len=128)
+    if not ref or len(ref) > 128:
         logger.warning(
             "Skatteetaten Skattekort POST %s returned no bestillingsreferanse (HTTP %d)",
             _ORDER_PATH,
@@ -615,6 +683,18 @@ async def order_skattekort(
             "Skatteetaten returnerte ingen bestillingsreferanse for skattekortbestillingen.",
             status_code=response.status_code,
         )
+    try:
+        safe_path_segment(ref, label="bestillingsreferanse", error_cls=SkatteetatenSkattekortError)
+    except SkatteetatenSkattekortError as err:
+        logger.warning(
+            "Skatteetaten Skattekort POST %s returned invalid bestillingsreferanse (HTTP %d)",
+            _ORDER_PATH,
+            response.status_code,
+        )
+        raise SkatteetatenSkattekortError(
+            "Uventet svar fra Skatteetaten ved bestilling av skattekort.",
+            status_code=response.status_code,
+        ) from err
     return SkattekortOrderResult(bestillingsreferanse=ref, dialogreferanse=dialog_ref)
 
 
@@ -642,11 +722,27 @@ async def fetch_skattekort_batch(
     try:
         async with _client() as client:
             for attempt in range(len(_POLL_DELAYS) + 1):
-                response = await client.get(url, headers=headers)
+                response = await send_bounded_request(
+                    client,
+                    "GET",
+                    url,
+                    headers=headers,
+                    max_bytes=_MAX_SKATTEKORT_BATCH_RESPONSE_BYTES,
+                )
                 if response.status_code != 204:
                     break
                 if attempt < len(_POLL_DELAYS):
                     await _sleep(_POLL_DELAYS[attempt])
+    except ResponseTooLargeError as err:
+        logger.warning(
+            "Skatteetaten Skattekort GET %s response exceeded %d bytes",
+            endpoint_template,
+            err.max_bytes,
+        )
+        raise SkatteetatenSkattekortError(
+            "Svaret fra Skatteetatens tjeneste for skattekort var for stort.",
+            status_code=502,
+        ) from err
     except httpx.HTTPError as err:
         logger.warning(
             "Skatteetaten Skattekort GET %s transport error: %s",
@@ -669,12 +765,12 @@ async def fetch_skattekort_batch(
             code="SKATTEKORT_TIMEOUT",
         )
 
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         raise _parse_and_log_error(response, method="GET", endpoint_template=endpoint_template)
 
     try:
         payload: Any = _parse_json_decimal(response)
-    except ValueError as err:
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
         logger.warning(
             "Skatteetaten Skattekort GET %s returned unreadable JSON (HTTP %d)",
             endpoint_template,
@@ -699,15 +795,20 @@ async def fetch_skattekort_for_employees(
     settings: Settings | None = None,
 ) -> tuple[FetchedTaxCard, ...]:
     """Order, poll, and parse electronic tax cards (chunked to 1 000 fnrs/order)."""
+    non_empty = [raw.strip() for raw in fnrs if raw.strip()]
+    if not non_empty:
+        return ()
+
     deduped: list[str] = []
     seen: set[str] = set()
-    for raw in fnrs:
-        cleaned = raw.strip()
-        if cleaned and cleaned not in seen:
+    for cleaned in non_empty:
+        if _FNR_RE.fullmatch(cleaned) and cleaned not in seen:
             seen.add(cleaned)
             deduped.append(cleaned)
     if not deduped:
-        return ()
+        raise SkatteetatenSkattekortError(
+            "Ingen gyldige 11-sifrede fødselsnumre å bestille skattekort for."
+        )
 
     all_cards: list[FetchedTaxCard] = []
     for offset in range(0, len(deduped), MAX_FNRS_PER_ORDER):

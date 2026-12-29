@@ -19,8 +19,12 @@ async def _cumulative_balances(
     as_of: date,
     account_numbers: tuple[str, ...],
     journal_id: str | None = None,
+    use_gl_posting_date: bool = False,
 ) -> dict[str, tuple[Decimal, Decimal]]:
     """Cumulative posted ``(debit, credit)`` per account number up to ``as_of``."""
+    date_column = (
+        Transaction.gl_posting_date if use_gl_posting_date else Transaction.transaction_date
+    )
     query = (
         select(
             Account.account_number,
@@ -34,7 +38,7 @@ async def _cumulative_balances(
             Journal.company_id == company.id,
             Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
-            Transaction.transaction_date <= as_of,
+            date_column <= as_of,
             Account.account_number.in_(account_numbers),
         )
         .group_by(Account.account_number)
@@ -48,15 +52,20 @@ async def _cumulative_balances(
     }
 
 
-async def _year_balances(
+async def _year_period_balances(
     db: AsyncSession,
     company: Company,
     *,
     year: int,
-    as_of: date,
+    month_to: int,
     account_numbers: tuple[str, ...],
 ) -> dict[str, tuple[Decimal, Decimal]]:
-    """Posted ``(debit, credit)`` within ``[date(year, 1, 1), as_of]``."""
+    """Posted ``(debit, credit)`` for financial year ``year``, periods ``1..month_to``.
+
+    Matches :func:`myntos.amelding.reconcile.ledger_payroll_totals` so YTD wage
+    accounts reconcile apples-to-apples against monthly A-melding/A07 totals
+    even when reconciling mid-month before a posted run's payday.
+    """
     rows = (
         await db.execute(
             select(
@@ -70,9 +79,10 @@ async def _year_balances(
             .where(
                 Journal.company_id == company.id,
                 Account.company_id == company.id,
+                Transaction.financial_year == year,
+                Transaction.period >= 1,
+                Transaction.period <= month_to,
                 Transaction.posted_at.is_not(None),
-                Transaction.transaction_date >= date(year, 1, 1),
-                Transaction.transaction_date <= as_of,
                 Account.account_number.in_(account_numbers),
             )
             .group_by(Account.account_number)

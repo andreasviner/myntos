@@ -34,7 +34,7 @@ _MAX_YEAR = 2100
 _MAX_AMOUNT_EXPONENT = 15
 
 _SPACES_RE = re.compile(r"[\s\u00a0\u2009\u202f]+")
-_DIGITS_RE = re.compile(r"\D")
+_DIGITS_RE = re.compile(r"[^0-9]")
 _ISO_DATE_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$")
 _COMPACT_DATE_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
 _NO_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$")
@@ -78,6 +78,11 @@ _MONTH_NAMES: dict[str, int] = {
     "desember": 12,
     "december": 12,
 }
+
+
+def format_day_nb(value: date) -> str:
+    """Format a date as compact Norwegian ``D.M.YYYY`` for SAF-T diagnostics."""
+    return f"{value.day}.{value.month}.{value.year}"
 
 
 @dataclass(frozen=True)
@@ -692,29 +697,38 @@ def normalize_header(header: str) -> str:
     return re.sub(r"_+", "_", cleaned).strip("_")
 
 
+_CURRENCY_PREFIX_RE = re.compile(r"^(?:NOK|SEK|DKK|EUR|USD|GBP|kr\.?|[€$£])", re.IGNORECASE)
+_CURRENCY_SUFFIX_RE = re.compile(r"(?:NOK|SEK|DKK|EUR|USD|GBP|kr\.?|[€$£])$", re.IGNORECASE)
+
+
+def _strip_currency_tokens(text: str) -> str:
+    """Strip a single leading or trailing currency code/symbol without touching signs."""
+    text = _CURRENCY_PREFIX_RE.sub("", text).strip()
+    return _CURRENCY_SUFFIX_RE.sub("", text).strip()
+
+
 def parse_amount(raw: str) -> Decimal | None:
     """Parse Norwegian, Nordic, or English accounting amounts into exact ``Decimal``.
 
-    Handles ``1 234,56``, ``-1.234,56``, ``(1,234.56)``, ``1234.56-``, non-breaking
-    and thin spaces, and Unicode minus signs. Returns ``None`` for empty or
-    unparseable values; never touches float.
+    Handles ``1 234,56``, ``-1.234,56``, ``(1,234.56)``, ``1234.56-``,
+    signed/parenthesized currency strings (``-NOK 100,00``, ``($1,500)``,
+    ``(kr 500,00)``, ``100,00 kr-``), non-breaking and thin spaces, and Unicode
+    minus signs. Returns ``None`` for empty or unparseable values; never
+    touches float.
     """
     text = _SPACES_RE.sub("", raw.strip()).replace("\u2212", "-")
-    # Strip trailing/leading currency symbols/codes like "kr", "NOK", "$", "£", "€"
-    text = re.sub(r"^(?:NOK|SEK|DKK|EUR|USD|GBP|kr\.?|[€$£])", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?:NOK|SEK|DKK|EUR|USD|GBP|kr\.?|[€$£])$", "", text, flags=re.IGNORECASE)
-    text = text.strip()
+    text = _strip_currency_tokens(text)
     if not text or text in {"-", "\u2014", "\u2013"}:
         return None
     negative = False
     if text.startswith("(") and text.endswith(")"):
-        negative, text = True, text[1:-1].strip()
+        negative, text = True, _strip_currency_tokens(text[1:-1].strip())
     if text.endswith("-"):
-        negative, text = True, text[:-1].strip()
+        negative, text = True, _strip_currency_tokens(text[:-1].strip())
     if text.startswith("-"):
-        negative, text = not negative, text[1:].strip()
+        negative, text = not negative, _strip_currency_tokens(text[1:].strip())
     elif text.startswith("+"):
-        text = text[1:].strip()
+        text = _strip_currency_tokens(text[1:].strip())
     if not text:
         return None
     if "," in text and "." in text:
@@ -729,6 +743,11 @@ def parse_amount(raw: str) -> Decimal | None:
                 text = text.replace(",", "")
             else:
                 return None
+        elif re.fullmatch(r"[1-9]\d{0,2},\d{3}", text):
+            # Single comma with a non-zero 1-3 digit prefix and exact 3-digit group
+            # (e.g. "1,500" or "25,000") is an English thousands separator, whereas
+            # Norwegian currency amounts use two decimals ("1,50") and "0,500" starts with 0.
+            text = text.replace(",", "")
         else:
             text = text.replace(",", ".")
     elif text.count(".") > 1:
@@ -823,13 +842,13 @@ def normalize_account_id(raw: str) -> str:
         return ""
     token = text.split(None, 1)[0].strip()
     # Dotted sub-accounts like Tripletex's 1570.10 or 3041.20.512 -> 157010 / 304120512
-    if re.fullmatch(r"\d{4}(?:\.\d+)+", token):
+    if re.fullmatch(r"[0-9]{4}(?:\.[0-9]+)+", token):
         return token.replace(".", "")
     # Dashed sub-accounts like 1920-01 -> 192001
-    if re.fullmatch(r"\d{4}(?:-\d+)+", token):
+    if re.fullmatch(r"[0-9]{4}(?:-[0-9]+)+", token):
         return token.replace("-", "")
     # Zero-padded 5+ digit Norwegian accounts like 01920 -> 1920
-    if re.fullmatch(r"0+[1-8]\d{3}", token):
+    if re.fullmatch(r"0+[1-8][0-9]{3}", token):
         return token.lstrip("0")
     return token
 

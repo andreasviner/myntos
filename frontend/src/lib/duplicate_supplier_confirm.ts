@@ -41,14 +41,28 @@ function getOrCreateDialog(): HTMLDialogElement {
 export async function confirmDuplicateSupplierInvoice(detailMessage: string): Promise<boolean> {
   return await new Promise<boolean>((resolve) => {
     const dialog = getOrCreateDialog();
+    // If a previous confirmation dialog is still open (e.g. rapid multi-action),
+    // close it first so its existing `onclose` handler settles its caller to
+    // `false` before we overwrite handlers and mount the new prompt.
+    if (dialog.open) {
+      dialog.close();
+    }
     let settled = false;
+    const cleanup = (): void => {
+      dialog.onclose = null;
+      dialog.onclick = null;
+      dialog.replaceChildren();
+    };
     const finish = (confirmed: boolean): void => {
       if (settled) return;
       settled = true;
       resolve(confirmed);
     };
 
-    dialog.onclose = () => finish(false);
+    dialog.onclose = () => {
+      cleanup();
+      finish(false);
+    };
     dialog.onclick = (event) => {
       if (event.target === dialog) dialog.close();
     };
@@ -77,6 +91,7 @@ export async function confirmDuplicateSupplierInvoice(detailMessage: string): Pr
 
     const notice = document.createElement('p');
     notice.className = 'psd2-pay-notice psd2-pay-notice--warn';
+    notice.setAttribute('data-no-translate', '');
     notice.textContent = detailMessage;
 
     const hint = document.createElement('p');
@@ -102,6 +117,7 @@ export async function confirmDuplicateSupplierInvoice(detailMessage: string): Pr
     confirmBtn.addEventListener('click', () => {
       finish(true);
       if (dialog.open) dialog.close();
+      else cleanup();
     });
 
     actions.append(cancelBtn, confirmBtn);

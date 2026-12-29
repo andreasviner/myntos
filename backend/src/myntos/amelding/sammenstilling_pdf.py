@@ -20,6 +20,7 @@ from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.core.i18n import Language
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn.payslip_pdf import _fmt_date
 
 RIGHT_X = PAGE_WIDTH - MARGIN
 
@@ -72,12 +73,6 @@ def _fmt_amt(value: Decimal, *, language: Language = "nb") -> str:
     return _fmt_kr(value)
 
 
-def _fmt_date(value: date, *, language: Language = "nb") -> str:
-    if language == "en":
-        return value.isoformat()
-    return value.strftime("%d.%m.%Y")
-
-
 def render_sammenstilling_pdf(data: SammenstillingData, *, language: Language = "nb") -> bytes:
     """Render one A4 Sammenstillingsoppgave PDF for ``data``."""
     en = language == "en"
@@ -102,10 +97,14 @@ def render_sammenstilling_pdf(data: SammenstillingData, *, language: Language = 
         page.text(
             MARGIN,
             y,
-            (
-                f"ANNUAL TAX SUMMARY {data.year} - {data.employee_name}"
-                if en
-                else f"SAMMENSTILLINGSOPPGAVE {data.year} - {data.employee_name}"
+            truncate(
+                (
+                    f"ANNUAL TAX SUMMARY {data.year} - {data.employee_name}"
+                    if en
+                    else f"SAMMENSTILLINGSOPPGAVE {data.year} - {data.employee_name}"
+                ),
+                10.5,
+                RIGHT_X - MARGIN,
             ),
             size=10.5,
             bold=True,

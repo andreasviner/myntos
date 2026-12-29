@@ -5,14 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
-from myntos.domain.lonn import service as lonn_service
+from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer.duration import MAX_DURATION_SECONDS
 from myntos.domain.timer.errors import (
@@ -26,6 +26,47 @@ from myntos.domain.timer.models import ActiveClockIn, TimeEntry, TimeEntryKind
 from ._common import _OSLO_TZ, ZERO
 
 
+async def _clock_owner_clause(
+    db: AsyncSession,
+    *,
+    company: Company,
+    user: User,
+    employee_id: int | None,
+) -> tuple[ColumnElement[bool], Employee | None, int | None]:
+    """Build the unified owner predicate shared by ``get_active_clock`` and ``start_clock``.
+
+    Returns ``(owner_clause, explicit_employee, linked_employee_id)``. Matching
+    both linked ``Employee`` and pre-link ``user_id`` clocks consistently
+    prevents linked users from seeing ``clock: null`` on ``GET /timer/stempling``
+    while ``start`` refuses 409 ``active_clock_exists`` and ``stop`` returns 404.
+    """
+    if employee_id is not None:
+        emp = await timer_service._require_employee(db, company, employee_id)
+        if emp.user_id is not None:
+            clause: ColumnElement[bool] = or_(
+                ActiveClockIn.employee_id == employee_id,
+                ActiveClockIn.employee_id.is_(None) & (ActiveClockIn.user_id == emp.user_id),
+            )
+        else:
+            clause = ActiveClockIn.employee_id == employee_id
+        return clause, emp, None
+
+    linked_emp_id = await db.scalar(
+        select(Employee.id).where(
+            Employee.company_id == company.id,
+            Employee.user_id == user.id,
+        )
+    )
+    if linked_emp_id is not None:
+        clause = or_(
+            ActiveClockIn.employee_id == linked_emp_id,
+            ActiveClockIn.employee_id.is_(None) & (ActiveClockIn.user_id == user.id),
+        )
+    else:
+        clause = ActiveClockIn.employee_id.is_(None) & (ActiveClockIn.user_id == user.id)
+    return clause, None, int(linked_emp_id) if linked_emp_id is not None else None
+
+
 async def get_active_clock(
     db: AsyncSession,
     *,
@@ -34,19 +75,14 @@ async def get_active_clock(
     employee_id: int | None = None,
 ) -> ActiveClockIn | None:
     """Return the active clock-in for ``employee_id`` (if given) or ``user`` in ``company``."""
+    owner_clause, _, _ = await _clock_owner_clause(
+        db, company=company, user=user, employee_id=employee_id
+    )
     query = (
         select(ActiveClockIn)
         .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-        .where(ActiveClockIn.company_id == company.id)
+        .where(ActiveClockIn.company_id == company.id, owner_clause)
     )
-    if employee_id is not None:
-        await lonn_service.get_employee(db, company, employee_id)
-        query = query.where(ActiveClockIn.employee_id == employee_id)
-    else:
-        query = query.where(
-            ActiveClockIn.employee_id.is_(None),
-            ActiveClockIn.user_id == user.id,
-        )
     row: ActiveClockIn | None = await db.scalar(
         query.order_by(ActiveClockIn.started_at.desc(), ActiveClockIn.id.desc())
     )
@@ -73,8 +109,12 @@ async def start_clock(
             f"prosjektet «{project.name}» er deaktivert. Aktiver det igjen før du stempler inn"
         )
 
-    if employee_id is not None:
-        await lonn_service.get_employee(db, company, employee_id)
+    owner_clause, _, linked_emp_id = await _clock_owner_clause(
+        db, company=company, user=user, employee_id=employee_id
+    )
+
+    resolved_started_at = as_utc(started_at) if started_at is not None else utc_now()
+    timer_service._check_timer_date(resolved_started_at.date(), field="starttidspunkt")
 
     checked_kind = timer_service._validate_entry_kind(entry_kind)
     cleaned_activity = activity.strip()
@@ -86,7 +126,28 @@ async def start_clock(
     if len(cleaned_desc) > 500:
         raise InvalidTimerDataError("beskrivelsen kan ha høyst 500 tegn")
 
-    existing = await get_active_clock(db, company=company, user=user, employee_id=employee_id)
+    # Serialize concurrent clock-ins per employee (or per user for unlinked users)
+    # before checking whether an active stopwatch already exists.
+    if employee_id is not None:
+        await db.execute(
+            select(Employee.id)
+            .where(Employee.id == employee_id, Employee.company_id == company.id)
+            .with_for_update()
+        )
+    elif linked_emp_id is not None:
+        await db.execute(
+            select(Employee.id)
+            .where(Employee.id == linked_emp_id, Employee.company_id == company.id)
+            .with_for_update()
+        )
+    else:
+        await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+
+    existing = await db.scalar(
+        select(ActiveClockIn)
+        .where(ActiveClockIn.company_id == company.id, owner_clause)
+        .execution_options(populate_existing=True)
+    )
     if existing is not None:
         raise ActiveClockExistsError(
             "det pågår allerede en aktiv stempling. Stopp den før du starter en ny"
@@ -101,7 +162,7 @@ async def start_clock(
         description=cleaned_desc,
         billable=billable,
         entry_kind=checked_kind,
-        started_at=as_utc(started_at) if started_at is not None else utc_now(),
+        started_at=resolved_started_at,
     )
     db.add(clock)
     await db.flush()
@@ -125,6 +186,47 @@ def clock_elapsed_seconds(clock: ActiveClockIn, *, now: datetime | None = None) 
     return max(0, gross - paused)
 
 
+async def _load_clock_for_update(
+    db: AsyncSession,
+    *,
+    company: Company,
+    user: User,
+    clock_id: int | None,
+    employee_id: int | None,
+    own_only: bool,
+) -> ActiveClockIn | None:
+    """Load and lock one active stopwatch, matching pre-link contractor clocks when ``own_only``."""
+    if clock_id is not None:
+        if not timer_service._is_valid_pg_id(clock_id):
+            return None
+        clock = await db.scalar(
+            select(ActiveClockIn)
+            .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
+            .where(ActiveClockIn.id == clock_id, ActiveClockIn.company_id == company.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if clock is not None and own_only:
+            is_own = (employee_id is not None and clock.employee_id == employee_id) or (
+                clock.employee_id is None and clock.user_id == user.id
+            )
+            if not is_own:
+                return None
+        return clock
+
+    clock = await get_active_clock(db, company=company, user=user, employee_id=employee_id)
+    if clock is None:
+        return None
+    locked: ActiveClockIn | None = await db.scalar(
+        select(ActiveClockIn)
+        .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
+        .where(ActiveClockIn.id == clock.id, ActiveClockIn.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return locked
+
+
 async def pause_clock(
     db: AsyncSession,
     *,
@@ -135,29 +237,14 @@ async def pause_clock(
     own_only: bool = False,
 ) -> ActiveClockIn:
     """Pause a running live stopwatch without losing accumulated time."""
-    if clock_id is not None:
-        clock = await db.scalar(
-            select(ActiveClockIn)
-            .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-            .where(ActiveClockIn.id == clock_id, ActiveClockIn.company_id == company.id)
-            .with_for_update()
-        )
-        if clock is not None and own_only:
-            is_own = (employee_id is not None and clock.employee_id == employee_id) or (
-                clock.employee_id is None and clock.user_id == user.id
-            )
-            if not is_own:
-                clock = None
-    else:
-        clock = await get_active_clock(db, company=company, user=user, employee_id=employee_id)
-        if clock is not None:
-            clock = await db.scalar(
-                select(ActiveClockIn)
-                .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-                .where(ActiveClockIn.id == clock.id, ActiveClockIn.company_id == company.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
+    clock = await _load_clock_for_update(
+        db,
+        company=company,
+        user=user,
+        clock_id=clock_id,
+        employee_id=employee_id,
+        own_only=own_only,
+    )
     if clock is None:
         raise ActiveClockNotFoundError("finner ikke noen aktiv stempling å sette på pause")
     if clock.paused_at is not None:
@@ -177,29 +264,14 @@ async def resume_clock(
     own_only: bool = False,
 ) -> ActiveClockIn:
     """Resume a paused live stopwatch and accumulate its paused duration."""
-    if clock_id is not None:
-        clock = await db.scalar(
-            select(ActiveClockIn)
-            .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-            .where(ActiveClockIn.id == clock_id, ActiveClockIn.company_id == company.id)
-            .with_for_update()
-        )
-        if clock is not None and own_only:
-            is_own = (employee_id is not None and clock.employee_id == employee_id) or (
-                clock.employee_id is None and clock.user_id == user.id
-            )
-            if not is_own:
-                clock = None
-    else:
-        clock = await get_active_clock(db, company=company, user=user, employee_id=employee_id)
-        if clock is not None:
-            clock = await db.scalar(
-                select(ActiveClockIn)
-                .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-                .where(ActiveClockIn.id == clock.id, ActiveClockIn.company_id == company.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
+    clock = await _load_clock_for_update(
+        db,
+        company=company,
+        user=user,
+        clock_id=clock_id,
+        employee_id=employee_id,
+        own_only=own_only,
+    )
     if clock is None:
         raise ActiveClockNotFoundError("finner ikke noen aktiv stempling å gjenoppta")
     if clock.paused_at is None:
@@ -229,36 +301,22 @@ async def stop_clock(
     own_only: bool = False,
 ) -> TimeEntry:
     """Stop an active clock-in and persist a rounded ``Decimal`` :class:`TimeEntry`."""
-    if clock_id is not None:
-        clock = await db.scalar(
-            select(ActiveClockIn)
-            .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-            .where(ActiveClockIn.id == clock_id, ActiveClockIn.company_id == company.id)
-            .with_for_update()
-        )
-        if clock is not None and own_only:
-            is_own = (employee_id is not None and clock.employee_id == employee_id) or (
-                clock.employee_id is None and clock.user_id == user.id
-            )
-            if not is_own:
-                clock = None
-    else:
-        clock = await get_active_clock(db, company=company, user=user, employee_id=employee_id)
-        if clock is not None:
-            clock = await db.scalar(
-                select(ActiveClockIn)
-                .options(selectinload(ActiveClockIn.project), selectinload(ActiveClockIn.employee))
-                .where(ActiveClockIn.id == clock.id, ActiveClockIn.company_id == company.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-
+    clock = await _load_clock_for_update(
+        db,
+        company=company,
+        user=user,
+        clock_id=clock_id,
+        employee_id=employee_id,
+        own_only=own_only,
+    )
     if clock is None:
         raise ActiveClockNotFoundError("finner ikke noen aktiv stempling å stoppe")
 
     checked_break = timer_service._validate_break_minutes(break_minutes)
     start_utc = as_utc(clock.started_at)
     stop_utc = as_utc(ended_at) if ended_at is not None else utc_now()
+    timer_service._check_timer_date(start_utc.date(), field="starttidspunkt")
+    timer_service._check_timer_date(stop_utc.date(), field="sluttidspunkt")
     if stop_utc < start_utc:
         raise InvalidTimerDataError("sluttidspunkt kan ikke være før starttidspunkt")
 
@@ -299,10 +357,22 @@ async def stop_clock(
     effective_break = checked_break + int(total_paused_seconds // Decimal("60"))
     effective_break = min(effective_break, 1440)
 
+    # Preserve the clock owner's user_id when a manager stops a contractor's
+    # (employee_id IS NULL) or colleague's clock so hours stay on the right person.
+    entry_user = user
+    if clock.user_id is not None and clock.user_id != user.id:
+        clock_owner = await db.get(User, clock.user_id)
+        if clock_owner is not None:
+            entry_user = clock_owner
+
+    resolved_employee_id = clock.employee_id
+    if resolved_employee_id is None and employee_id is not None and (own_only or clock_id is None):
+        resolved_employee_id = employee_id
+
     entry = await timer_service.create_time_entry(
         db,
         company=company,
-        user=user,
+        user=entry_user,
         project_id=clock.project_id,
         worked_on=worked_on,
         duration_seconds=net_seconds_int,
@@ -310,7 +380,7 @@ async def stop_clock(
         billable=resolved_billable,
         activity=resolved_activity,
         description=resolved_desc,
-        employee_id=clock.employee_id,
+        employee_id=resolved_employee_id,
         started_at=start_utc,
         ended_at=stop_utc,
         break_minutes=effective_break,

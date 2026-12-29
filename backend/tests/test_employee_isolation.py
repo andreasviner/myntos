@@ -8,9 +8,9 @@ Proves the hard zero-books boundary for ``OrganizationRole.EMPLOYEE`` (``ansatt`
    while injecting ZERO accounting or colleague data into the prompt, blocking
    cross-scope / cross-user thread access (404), dropping books action proposals,
    and executing confirmed ``registrer_timer`` proposals safely.
-4. Remote MCP server hides all 11 accounting tools in ``tools/list`` for ``ansatt``,
-   refuses them with ``permission_denied`` on ``tools/call``, and executes the 8
-   self-scoped employee/timelister tools cleanly.
+4. Remote MCP server hides all accounting tools in ``tools/list`` for ``ansatt``,
+   refuses every accounting tool with ``permission_denied`` on ``tools/call``,
+   and exposes only the 8 self-scoped employee/timelister tools cleanly.
 5. Full upgraded Timelister (pause/resume clock, Fra-Til, copy previous week,
    project member restrictions, activity presets, contractor periods, team
    overview, bulk approve) and Ansattportal (oversikt, open shift claim, swap,
@@ -29,6 +29,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
+from myntos.auth.oauth_mcp.mcp_tools import ACCOUNTING_MCP_TOOLS
 from myntos.core.config import get_settings
 from tests.conftest import app_openapi_schema, register, write
 
@@ -362,24 +363,85 @@ def _seed_sensitive_books_and_colleague(
 # --- 1. Exhaustive OpenAPI books-isolation wall --------------------------------------
 
 
-_ALLOWED_ANSATT_PREFIXES = (
-    "/api/v1/companies/{company_id}/timelister/meg",
-    "/api/v1/companies/{company_id}/ansatt",
-    "/api/v1/companies/{company_id}/min-lonn",
-    "/api/v1/companies/{company_id}/agent-keys",
-    "/api/v1/companies/{company_id}/godkjenninger",
+# Exact allowlist of company-scoped routes reachable by ``OrganizationRole.EMPLOYEE``.
+# Kept explicit rather than prefix-based so sensitive sub-routes under shared prefixes
+# (``PUT .../agent-keys/{key_id}/psd2``, ``PUT .../agent-keys/{key_id}/mottak-epost``,
+# ``POST .../godkjenninger/innsending``) and any future sibling prefix (e.g. ``/ansatte``)
+# can never quietly bypass the exhaustive 403 sweep.
+_ALLOWED_ANSATT_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/v1/companies/{company_id}"),
+        ("GET", "/api/v1/companies/{company_id}/agent-keys"),
+        ("POST", "/api/v1/companies/{company_id}/agent-keys"),
+        ("DELETE", "/api/v1/companies/{company_id}/agent-keys/{key_id}"),
+        ("GET", "/api/v1/companies/{company_id}/ansatt/ferie"),
+        ("POST", "/api/v1/companies/{company_id}/ansatt/fravaer"),
+        ("DELETE", "/api/v1/companies/{company_id}/ansatt/fravaer/{absence_id}"),
+        ("GET", "/api/v1/companies/{company_id}/ansatt/oversikt"),
+        ("GET", "/api/v1/companies/{company_id}/ansatt/utlegg"),
+        ("POST", "/api/v1/companies/{company_id}/ansatt/utlegg"),
+        ("GET", "/api/v1/companies/{company_id}/ansatt/utlegg/satser"),
+        ("DELETE", "/api/v1/companies/{company_id}/ansatt/utlegg/{claim_id}"),
+        ("POST", "/api/v1/companies/{company_id}/ansatt/utlegg/{claim_id}/vedlegg"),
+        ("GET", "/api/v1/companies/{company_id}/ansatt/vakter"),
+        ("GET", "/api/v1/companies/{company_id}/ansatt/vakter/bytter"),
+        ("POST", "/api/v1/companies/{company_id}/ansatt/vakter/{shift_id}/bytte"),
+        ("POST", "/api/v1/companies/{company_id}/ansatt/vakter/{shift_id}/ta"),
+        ("GET", "/api/v1/companies/{company_id}/godkjenninger"),
+        ("DELETE", "/api/v1/companies/{company_id}/godkjenninger/{approval_id}"),
+        ("GET", "/api/v1/companies/{company_id}/godkjenninger/{approval_id}"),
+        ("POST", "/api/v1/companies/{company_id}/godkjenninger/{approval_id}/avvis"),
+        ("GET", "/api/v1/companies/{company_id}/godkjenninger/{approval_id}/fil"),
+        ("POST", "/api/v1/companies/{company_id}/godkjenninger/{approval_id}/godkjenn"),
+        ("POST", "/api/v1/companies/{company_id}/godkjenninger/{approval_id}/vedlegg"),
+        ("GET", "/api/v1/companies/{company_id}/min-lonn/lonnsslipper"),
+        ("GET", "/api/v1/companies/{company_id}/min-lonn/lonnsslipper/{run_id}/pdf"),
+        ("GET", "/api/v1/companies/{company_id}/min-lonn/profil"),
+        ("GET", "/api/v1/companies/{company_id}/min-lonn/sammenstilling/{year}/pdf"),
+        ("GET", "/api/v1/companies/{company_id}/sikkerhet/2fa-policy"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/kopier-forrige-uke"),
+        ("GET", "/api/v1/companies/{company_id}/timelister/meg/oppsummering"),
+        ("GET", "/api/v1/companies/{company_id}/timelister/meg/oppsummering.csv"),
+        ("GET", "/api/v1/companies/{company_id}/timelister/meg/perioder"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/perioder"),
+        ("GET", "/api/v1/companies/{company_id}/timelister/meg/prosjekter"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/registreringer"),
+        ("DELETE", "/api/v1/companies/{company_id}/timelister/meg/registreringer/{entry_id}"),
+        ("PATCH", "/api/v1/companies/{company_id}/timelister/meg/registreringer/{entry_id}"),
+        ("GET", "/api/v1/companies/{company_id}/timelister/meg/stempling"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/stempling/gjenoppta"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/stempling/pause"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/stempling/start"),
+        ("POST", "/api/v1/companies/{company_id}/timelister/meg/stempling/stopp"),
+        ("GET", "/api/v1/companies/{company_id}/timelister/meg/uke"),
+    }
 )
 
-_ALLOWED_ANSATT_EXACT = {
-    ("GET", "/api/v1/companies/{company_id}"),
-    ("GET", "/api/v1/companies/{company_id}/sikkerhet/2fa-policy"),
-}
+# Routes under shared prefixes that MUST remain denied to ``ansatt``.
+_FORBIDDEN_SHARED_PREFIX_ANSATT_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("PUT", "/api/v1/companies/{company_id}/agent-keys/{key_id}/psd2"),
+        ("PUT", "/api/v1/companies/{company_id}/agent-keys/{key_id}/mottak-epost"),
+        ("POST", "/api/v1/companies/{company_id}/godkjenninger/innsending"),
+    }
+)
+
+
+# Non-``/api/v1/companies/{company_id}`` routes that still carry ``{company_id}``.
+# Refused with 404 (not owned/closed/sandbox) for sessions and 403 for agent keys;
+# pinned explicitly so any new ``{company_id}`` route outside ``/companies/{company_id}``
+# fails the exhaustive sweep instead of quietly bypassing it.
+_NON_STANDARD_COMPANY_ID_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/v1/companies/slettede/{company_id}/gjenapne"),
+        ("DELETE", "/api/v1/sandbox/{company_id}"),
+        ("POST", "/api/v1/sandbox/{company_id}/nullstill"),
+    }
+)
 
 
 def _is_ansatt_allowed_route(method: str, path: str) -> bool:
-    if (method, path) in _ALLOWED_ANSATT_EXACT:
-        return True
-    return any(path.startswith(prefix) for prefix in _ALLOWED_ANSATT_PREFIXES)
+    return (method, path) in _ALLOWED_ANSATT_ROUTES
 
 
 def _substitute_dummy_params(path: str, company_id: int) -> str:
@@ -415,61 +477,87 @@ def test_exhaustive_openapi_books_isolation_for_ansatt_session_and_agent_key(
     anon_client = _new_client(client)
 
     schema = app_openapi_schema()
+    all_company_id_routes = {
+        (raw_method.upper(), raw_path)
+        for raw_path, operations in schema["paths"].items()
+        if "{company_id}" in raw_path
+        for raw_method in operations
+        if raw_method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    }
+    live_company_routes = {
+        pair
+        for pair in all_company_id_routes
+        if pair[1].startswith("/api/v1/companies/{company_id}")
+    }
+    other_company_id_routes = all_company_id_routes - live_company_routes
+    assert other_company_id_routes == _NON_STANDARD_COMPANY_ID_ROUTES, (
+        "Unexpected {company_id} routes outside /api/v1/companies/{company_id}: "
+        f"unexpected={sorted(other_company_id_routes - _NON_STANDARD_COMPANY_ID_ROUTES)}, "
+        f"missing={sorted(_NON_STANDARD_COMPANY_ID_ROUTES - other_company_id_routes)}"
+    )
+    stale = sorted(_ALLOWED_ANSATT_ROUTES - live_company_routes)
+    assert not stale, f"_ALLOWED_ANSATT_ROUTES contains removed routes: {stale}"
+    assert live_company_routes >= _FORBIDDEN_SHARED_PREFIX_ANSATT_ROUTES
+    assert _FORBIDDEN_SHARED_PREFIX_ANSATT_ROUTES.isdisjoint(_ALLOWED_ANSATT_ROUTES)
+
+    for method, raw_path in sorted(other_company_id_routes):
+        url = _substitute_dummy_params(raw_path, cid)
+        r_sess = write(emp_client, method, url, json={})
+        assert r_sess.status_code in {403, 404}, (
+            f"ANSATT SESSION LEAK on {method} {raw_path}: {r_sess.status_code} {r_sess.text[:200]}"
+        )
+        r_key = anon_client.request(method, url, headers=_bearer(token), json={})
+        assert r_key.status_code == 403, (
+            f"ANSATT AGENT KEY LEAK on {method} {raw_path}: {r_key.status_code} {r_key.text[:200]}"
+        )
+
     checked_get = 0
     checked_write = 0
     key_auto_stops = 0
 
-    for raw_path, operations in schema["paths"].items():
-        if not raw_path.startswith("/api/v1/companies/{company_id}"):
+    for method, raw_path in sorted(live_company_routes):
+        if _is_ansatt_allowed_route(method, raw_path):
             continue
-        for raw_method in operations:
-            method = raw_method.upper()
-            if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-                continue
-            if _is_ansatt_allowed_route(method, raw_path):
-                continue
 
-            url = _substitute_dummy_params(raw_path, cid)
+        url = _substitute_dummy_params(raw_path, cid)
 
-            # 1. Browser session check: dependency-level employee wall refuses
-            # every non-portal route with 403 BEFORE body/query validation.
-            if method == "GET":
-                r_sess = emp_client.get(url)
-                checked_get += 1
-                assert r_sess.status_code == 403, (
-                    f"ANSATT SESSION LEAK on GET {raw_path}: "
-                    f"{r_sess.status_code} {r_sess.text[:200]}"
-                )
-            else:
-                r_sess = write(emp_client, method, url, json={})
-                checked_write += 1
-                assert r_sess.status_code == 403, (
-                    f"ANSATT SESSION LEAK on {method} {raw_path}: "
-                    f"{r_sess.status_code} {r_sess.text[:200]}"
-                )
+        # 1. Browser session check: dependency-level employee wall refuses
+        # every non-portal route with 403 BEFORE body/query validation.
+        if method == "GET":
+            r_sess = emp_client.get(url)
+            checked_get += 1
+            assert r_sess.status_code == 403, (
+                f"ANSATT SESSION LEAK on GET {raw_path}: {r_sess.status_code} {r_sess.text[:200]}"
+            )
+        else:
+            r_sess = write(emp_client, method, url, json={})
+            checked_write += 1
+            assert r_sess.status_code == 403, (
+                f"ANSATT SESSION LEAK on {method} {raw_path}: "
+                f"{r_sess.status_code} {r_sess.text[:200]}"
+            )
 
-            # 2. Agent key check (Bearer myntos_at_...)
-            # After repeated scope refusals Myntos auto-stops the key (AgentKeyStop.REFUSALS,
-            # returning 401 invalid_agent_token); rotate to a fresh live key and re-test so
-            # every single route is verified against a live ansatt agent key.
+        # 2. Agent key check (Bearer myntos_at_...)
+        # After repeated scope refusals Myntos auto-stops the key (AgentKeyStop.REFUSALS,
+        # returning 401 invalid_agent_token); rotate to a fresh live key and re-test so
+        # every single route is verified against a live ansatt agent key.
+        if method == "GET":
+            r_key = anon_client.get(url, headers=_bearer(token))
+        else:
+            r_key = anon_client.request(method, url, headers=_bearer(token), json={})
+        if (
+            r_key.status_code == 401 and r_key.json().get("code") == "invalid_agent_token"
+        ) or r_key.status_code == 429:
+            if r_key.status_code == 401:
+                key_auto_stops += 1
+            token = _issue_agent_access_token(emp_client, cid, scopes=["read", "write"])
             if method == "GET":
                 r_key = anon_client.get(url, headers=_bearer(token))
             else:
                 r_key = anon_client.request(method, url, headers=_bearer(token), json={})
-            if (
-                r_key.status_code == 401 and r_key.json().get("code") == "invalid_agent_token"
-            ) or r_key.status_code == 429:
-                if r_key.status_code == 401:
-                    key_auto_stops += 1
-                token = _issue_agent_access_token(emp_client, cid, scopes=["read", "write"])
-                if method == "GET":
-                    r_key = anon_client.get(url, headers=_bearer(token))
-                else:
-                    r_key = anon_client.request(method, url, headers=_bearer(token), json={})
-            assert r_key.status_code == 403, (
-                f"ANSATT AGENT KEY LEAK on {method} {raw_path}: "
-                f"{r_key.status_code} {r_key.text[:200]}"
-            )
+        assert r_key.status_code == 403, (
+            f"ANSATT AGENT KEY LEAK on {method} {raw_path}: {r_key.status_code} {r_key.text[:200]}"
+        )
 
     # Sanity check: ensure we actually scanned hundreds of real accounting routes
     assert checked_get > 150
@@ -532,8 +620,107 @@ def test_zero_financial_and_colleague_leaks_across_self_endpoints(client: TestCl
         for secret in forbidden_secrets:
             assert secret not in blob, f"LEAKED {secret!r} on {resp.url}!"
 
-    # Also verify /klienter hides books companies for ansatt
+    # Owner creates a books agent key and a pending books approval; ansatt is allowed
+    # to reach /agent-keys and /godkjenninger for its own keys, so verify zero leakage
+    # or tampering of the owner's keys/approvals and multi-client /klienter/api-nokler.
+    owner_key_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/agent-keys",
+        json={
+            "name": "Eiers regnskapsbot",
+            "scopes": ["read", "write"],
+            "approval_scopes": ["post"],
+        },
+    )
+    assert owner_key_res.status_code == 201, owner_key_res.text
+    owner_key_id = int(owner_key_res.json()["key"]["id"])
+    owner_exch = client.post(
+        "/api/v1/agent/token",
+        json={
+            "grant_type": "connection_key",
+            "connection_key": owner_key_res.json()["connection_key"],
+        },
+    )
+    assert owner_exch.status_code == 200, owner_exch.text
+    owner_bot_token = str(owner_exch.json()["access_token"])
+    held = anon_client.post(
+        f"/api/v1/companies/{cid}/cashflow",
+        headers=_bearer(owner_bot_token),
+        json={
+            "type_code": "varekjop",
+            "occurred_on": f"{THIS_YEAR}-03-11",
+            "gross_amount": "7777.00",
+            "description": "Konfidensiell eiergodkjenning",
+        },
+    )
+    assert held.status_code == 202, held.text
+    owner_approval_id = int(held.json()["approval_id"])
+
+    # Also verify /klienter and /klienter/api-nokler hide books companies for ansatt
     assert emp_client.get("/api/v1/klienter").json()["clients"] == []
+    assert emp_client.get("/api/v1/klienter/api-nokler").json()["clients"] == []
+    assert (
+        write(
+            emp_client,
+            "POST",
+            "/api/v1/klienter/api-nokler/opprett",
+            json={"company_ids": [cid], "name": "Stjålet nøkkel", "scopes": ["read"]},
+        ).status_code
+        == 403
+    )
+    assert (
+        write(
+            emp_client,
+            "POST",
+            "/api/v1/klienter/api-nokler/stopp",
+            json={"keys": [{"company_id": cid, "key_id": owner_key_id}]},
+        ).status_code
+        == 403
+    )
+    # Verify /agent-keys and /godkjenninger never expose or mutate the owner's books resources
+    emp_keys_resp = emp_client.get(f"/api/v1/companies/{cid}/agent-keys")
+    assert emp_keys_resp.status_code == 200, emp_keys_resp.text
+    assert owner_key_id not in {k["id"] for k in emp_keys_resp.json()}
+    assert "Eiers regnskapsbot" not in emp_keys_resp.text
+    assert (
+        write(
+            emp_client, "DELETE", f"/api/v1/companies/{cid}/agent-keys/{owner_key_id}"
+        ).status_code
+        == 404
+    )
+    emp_app_list = emp_client.get(f"/api/v1/companies/{cid}/godkjenninger")
+    assert emp_app_list.status_code == 200, emp_app_list.text
+    assert emp_app_list.json() == []
+    assert "Konfidensiell eiergodkjenning" not in emp_app_list.text
+    assert (
+        emp_client.get(f"/api/v1/companies/{cid}/godkjenninger/{owner_approval_id}").status_code
+        == 404
+    )
+    assert (
+        write(
+            emp_client,
+            "POST",
+            f"/api/v1/companies/{cid}/godkjenninger/{owner_approval_id}/godkjenn",
+            json={"files": []},
+        ).status_code
+        == 404
+    )
+    assert (
+        write(
+            emp_client,
+            "POST",
+            f"/api/v1/companies/{cid}/godkjenninger/{owner_approval_id}/avvis",
+            json={"note": "nei"},
+        ).status_code
+        == 404
+    )
+    assert (
+        write(
+            emp_client, "DELETE", f"/api/v1/companies/{cid}/godkjenninger/{owner_approval_id}"
+        ).status_code
+        == 404
+    )
     # Verify /companies/{cid} redacted bank_accounts
     assert emp_client.get(f"/api/v1/companies/{cid}").json()["bank_accounts"] == []
 
@@ -565,11 +752,23 @@ def test_remote_mcp_hides_and_refuses_all_accounting_tools_for_ansatt(
     )
     assert listed.status_code == 200, listed.text
     names = {tool["name"] for tool in listed.json()["result"]["tools"]}
-    forbidden = {
+    expected_employee_tools = {
+        "list_my_projects",
+        "get_my_week",
+        "log_my_hours",
+        "start_my_clock",
+        "stop_my_clock",
+        "get_my_shifts",
+        "get_my_vacation_balance",
+        "list_my_payslips",
+    }
+    forbidden = {tool["name"] for tool in ACCOUNTING_MCP_TOOLS} | {
         "get_company_overview",
         "list_vouchers",
         "get_resultat_balanse",
         "list_invoices",
+        "list_purchases",
+        "get_vat_summary",
         "list_deadlines",
         "search_kontohjelp",
         "get_agent_permissions",
@@ -582,19 +781,10 @@ def test_remote_mcp_hides_and_refuses_all_accounting_tools_for_ansatt(
     assert names.isdisjoint(forbidden), (
         f"Accounting MCP tools leaked to ansatt: {names & forbidden}"
     )
-    assert "list_my_projects" in names
+    assert names == expected_employee_tools
 
-    # Calling accounting tools directly must fail closed with permission_denied
-    for idx, tool_name in enumerate(
-        (
-            "get_agent_permissions",
-            "list_projects",
-            "get_project_report",
-            "get_dimension_report",
-            "upload_to_mottak",
-        ),
-        start=2,
-    ):
+    # Calling every accounting tool directly must fail closed with permission_denied
+    for idx, tool_name in enumerate(sorted(forbidden), start=2):
         call = anon_client.post(
             "/api/v1/mcp",
             headers=_bearer(token),
@@ -607,5 +797,5 @@ def test_remote_mcp_hides_and_refuses_all_accounting_tools_for_ansatt(
         )
         assert call.status_code == 200, call.text
         res = call.json()["result"]
-        assert res["isError"] is True, res
-        assert res["structuredContent"]["error"] == "permission_denied", res
+        assert res["isError"] is True, (tool_name, res)
+        assert res["structuredContent"]["error"] == "permission_denied", (tool_name, res)

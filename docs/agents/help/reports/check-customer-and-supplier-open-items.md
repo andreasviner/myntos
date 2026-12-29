@@ -23,8 +23,8 @@ general ledger control account to the øre.
 
 ## Before they start
 
-Anyone with access to the company can view and download this report, whatever
-their role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can view and download this report.
 
 ## Steps
 

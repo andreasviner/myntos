@@ -39,7 +39,14 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.auth.agent_keys import INTEGRATION_KEY_PREFIX, KeyAccess, note_use
+from myntos.auth.agent_keys import (
+    INTEGRATION_KEY_PREFIX,
+    KeyAccess,
+    assert_fresh_company_2fa,
+    live_member_role,
+    lock_active_user_and_session,
+    note_use,
+)
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
@@ -49,6 +56,7 @@ from myntos.domain.identity.errors import (
     IntegrationKeyStoppedError,
     InvalidIntegrationAddressError,
     InvalidIntegrationKeyError,
+    PermissionDeniedError,
 )
 from myntos.domain.identity.models import (
     AgentKey,
@@ -57,11 +65,13 @@ from myntos.domain.identity.models import (
     IntegrationPurpose,
     OrganizationRole,
     User,
+    UserSession,
 )
 from myntos.domain.identity.service import is_bankid_account
 from myntos.domain.ledger.models import Company
 
 MAX_ADDRESSES = 10
+_MAX_PG_INT32 = 2_147_483_647
 
 # The widest range a key may be bound to. An address list is only worth having
 # if a copied secret is useless from almost everywhere, and "0.0.0.0/0" or a
@@ -182,6 +192,7 @@ async def issue_integration_key(
     name: str,
     addresses: tuple[str, ...],
     purpose: IntegrationPurpose,
+    session: UserSession | None = None,
 ) -> IssuedIntegrationKey:
     """Make an integration key for ``company``, working as ``user``, an owner.
 
@@ -192,16 +203,45 @@ async def issue_integration_key(
     gives, which a key with no expiry only strengthens.
     """
     require_permission(membership.role, Permission.INTEGRATION_MANAGE)
+    # Lock User FOR UPDATE BEFORE Company (canonical User -> Company order) and
+    # re-verify active user, live session, BankID status, and mandatory 2FA under
+    # that lock so a concurrent BankID switch, passkey/TOTP revocation, password
+    # reset, or erasure cannot leave a permanent non-expiring integration key behind.
+    user, live_session = await lock_active_user_and_session(
+        db, user_id=user.id, session=session, action="opprette en integrasjonsnøkkel"
+    )
     if await is_bankid_account(db, user.id):
         raise BankidAccountError(
             "en konto som logger inn med BankID kan ikke lage nøkler ennå. Vi har spurt BankID "
             "om vilkårene deres tillater det, og slår det på hvis svaret er ja."
         )
+    # Lock Company FOR UPDATE before checking the 20-key cap so concurrent creates
+    # cannot race past the active-key limit.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise IntegrationKeyStoppedError(
+            "integrasjonsnøkkelen er stoppet. En eier av selskapet må lage en ny i Myntos under "
+            "Innstillinger for selskapet → Integrasjoner og legge den inn i serverens "
+            "innstillinger."
+        )
+    # Re-verify caller's active account, owner role, and mandatory 2FA under
+    # User -> Company FOR UPDATE so concurrent demotion, removal, or 2FA loss
+    # cannot mint a static owner key.
+    live_role = await live_member_role(db, company_id=locked_company.id, user_id=user.id)
+    if live_role is None:
+        raise PermissionDeniedError("personen har ikke lenger tilgang til dette selskapet")
+    require_permission(live_role, Permission.INTEGRATION_MANAGE)
+    await assert_fresh_company_2fa(db, company=locked_company, user=user, session=live_session)
     active_count = await db.scalar(
         select(func.count())
         .select_from(AgentKey)
         .where(
-            AgentKey.company_id == company.id,
+            AgentKey.company_id == locked_company.id,
             AgentKey.kind == AgentKeyKind.INTEGRATION,
             AgentKey.revoked_at.is_(None),
         )
@@ -273,16 +313,18 @@ async def resolve_integration_key(
             "Innstillinger for selskapet → Integrasjoner og legge den inn i serverens "
             "innstillinger."
         )
-    # The backstop for the stops the member routes make: a role changed or a
-    # membership ended some other way still ends the key's work here.
-    if role is not OrganizationRole.OWNER or not user.is_active:
+    # The backstop for the stops the member routes make: a role changed, a
+    # membership ended, or an account erased some other way still ends the key here.
+    if role is not OrganizationRole.OWNER or not user.is_active or user.deleted_at is not None:
         raise IntegrationKeyStoppedError(
             "eieren som laget integrasjonsnøkkelen er ikke lenger eier av selskapet, så nøkkelen "
             "virker ikke. En eier må lage en ny under Innstillinger for selskapet → "
             "Integrasjoner."
         )
-    if record_use:
-        note_use(key, None, utc_now())
+    if record_use and note_use(key, None, utc_now()):
+        # Commit at once so ``agent_key.last_used_at`` never holds a dirty
+        # transaction open across downstream external I/O.
+        await db.commit()
     return KeyAccess(key=key, user=user, role=role, company_name=company_name)
 
 
@@ -306,6 +348,8 @@ async def list_integration_keys(db: AsyncSession, *, company_id: int) -> list[Ag
 
 async def get_integration_key(db: AsyncSession, *, company_id: int, key_id: int) -> AgentKey:
     """One integration key, looked up with its company like every other sub-resource."""
+    if key_id < 1 or key_id > _MAX_PG_INT32:
+        raise AgentKeyNotFoundError("fant ingen slik integrasjonsnøkkel")
     key = await db.scalar(
         select(AgentKey)
         .where(

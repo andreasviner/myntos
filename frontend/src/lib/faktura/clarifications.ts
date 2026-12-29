@@ -318,6 +318,10 @@ export function applyClarificationOptionToDraft(
         unit_code: ln.unit_code,
         unit_price: String(ln.unit_price),
         tax_code: ln.tax_code,
+        ...(ln.discount_percent !== undefined ? { discount_percent: ln.discount_percent } : {}),
+        ...(ln.income_account_number !== undefined
+          ? { income_account_number: ln.income_account_number }
+          : {}),
       }),
     );
   } else if (patch.tax_code != null || patch.unit_price != null) {

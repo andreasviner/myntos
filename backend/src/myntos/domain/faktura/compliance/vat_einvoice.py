@@ -7,6 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from myntos.core.i18n import is_english
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura import ehf
 from myntos.domain.faktura.models import (
     SUPPORTED_CURRENCIES,
@@ -72,8 +73,10 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 )
             )
 
+    invalid_tax_lines = False
     for line in lines:
         if not is_sales_code(line.tax_code):
+            invalid_tax_lines = True
             found.append(
                 Violation(
                     rule="bokføringsforskriften § 5-1-1 nr. 6",
@@ -92,7 +95,17 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 )
             )
 
-    computed = totals(document, lines)
+    # Filter out non-sales tax lines before totals() so compliance.check()
+    # reports the invalid-code violation alongside all other findings rather
+    # than crashing with UnsupportedSalesTaxCodeError.
+    calculable_lines = (
+        lines
+        if (not invalid_tax_lines or document.reverse_charge)
+        else [line for line in lines if is_sales_code(line.tax_code)]
+    )
+    computed = totals(document, calculable_lines)
+
+    categories = {subtotal.category for subtotal in computed.subtotals}
 
     # Charging output VAT without being in Merverdiavgiftsregisteret is not a
     # formality; it is collecting a tax on the state's behalf without the right
@@ -120,7 +133,9 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 ),
             )
         )
-    elif not document.seller_vat_registered and computed.tax_total > ZERO:
+    elif not document.seller_vat_registered and (
+        computed.tax_total > ZERO or VatCategory.STANDARD in categories
+    ):
         found.append(
             Violation(
                 rule="merverdiavgiftsloven § 15-14",
@@ -139,10 +154,64 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
             )
         )
 
+    # Warn when a VAT-registered seller uses VAT code 0 ("Ikke mva-registrert")
+    # on a non-reverse-charge invoice: the invoice prints Org.nr. ... MVA while
+    # code 0 prints "Selger er ikke registrert i Merverdiavgiftsregisteret." and
+    # omits the line from the MVA-melding.
+    if document.seller_vat_registered and not document.reverse_charge:
+        unreg_lines = [line for line in lines if line.tax_code == "0"]
+        if unreg_lines:
+            found.append(
+                Violation(
+                    rule="bokføringsforskriften § 5-1-2",
+                    field="lines",
+                    message=(
+                        (
+                            f"the company is registered in the Norwegian VAT Register, but "
+                            f"{len(unreg_lines)} line(s) use VAT code 0 ('Not VAT-registered'). "
+                            "Choose VAT code 3/31/33 for taxable sales, 5 for zero-rated sales, "
+                            "6 for VAT-exempt sales, or 52 for exports"
+                        )
+                        if en
+                        else (
+                            f"selskapet er registrert i Merverdiavgiftsregisteret, men "
+                            f"{len(unreg_lines)} linje(r) bruker mva-kode 0 (Ikke mva-registrert). "
+                            "Velg mva-kode 3/31/33 for avgiftspliktig salg, 5 for avgiftsfritt "
+                            "salg, 6 for unntatt omsetning eller 52 for utførsel"
+                        )
+                    ),
+                    severity=Severity.ADVARSEL,
+                )
+            )
+
+    # EN 16931 BR-G-02 strictly requires Seller VAT Identifier (BT-31, NO...MVA)
+    # whenever a line carries category G (Export outside the EU, VAT code 52).
+    # Unregistered sellers have no BT-31 and do not file an MVA-melding, so they
+    # must use VAT code 0 instead.
+    if not document.seller_vat_registered and VatCategory.EXPORT in categories:
+        found.append(
+            Violation(
+                rule="EN 16931 BR-G-02",
+                field="lines",
+                message=(
+                    (
+                        "export VAT code 52 (category G) requires the seller to be registered "
+                        "in the Norwegian VAT Register (EN 16931 BR-G-02). Use VAT code 0 "
+                        "when the company is not VAT-registered"
+                    )
+                    if en
+                    else (
+                        "mva-kode 52 (utførsel) krever at selskapet er registrert i "
+                        "Merverdiavgiftsregisteret (EN 16931 BR-G-02). Bruk mva-kode 0 "
+                        "når selskapet ikke er mva-registrert"
+                    )
+                ),
+            )
+        )
+
     # BR-O-11: an "outside scope" breakdown cannot share a document with any
     # other. Caught here rather than at the recipient's validator, where it
     # surfaces as a rejected invoice days later.
-    categories = {subtotal.category for subtotal in computed.subtotals}
     if VatCategory.OUT_OF_SCOPE in categories and len(categories) > 1:
         found.append(
             Violation(
@@ -190,7 +259,7 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 )
             )
 
-    if computed.payable <= ZERO and not document.is_credit_note:
+    if not invalid_tax_lines and computed.payable <= ZERO and not document.is_credit_note:
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 5",
@@ -202,7 +271,7 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 ),
             )
         )
-    elif document.currency_code != "NOK" and not document.is_credit_note:
+    elif not invalid_tax_lines and document.currency_code != "NOK" and not document.is_credit_note:
         nok = nok_restatement(document, computed)
         if nok is not None and nok.payable_nok <= ZERO:
             found.append(
@@ -266,7 +335,7 @@ def _check_e_invoice(
                 severity=Severity.BLOKKERENDE,
             )
         )
-    if not document.buyer_orgnr:
+    if not strip_illegal_xml_chars(document.buyer_orgnr or "").strip():
         mandatory = today >= E_INVOICE_MANDATORY_FROM
         found.append(
             Violation(

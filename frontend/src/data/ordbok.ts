@@ -423,7 +423,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     begrep: "Periodelås",
     definisjon: "En lås du setter på en avsluttet måned (for eksempel etter bankavstemming eller mva-termin) slik at ingen ved et uhell kan bokføre eller endre bilag bakover i tid.",
     metaBeskrivelse: "Periodelås: Låser avsluttede måneder etter bankavstemming eller mva-termin så ingen endrer bilag bakover i tid. Regler og eksempel i Myntos.",
-    eksempel: "På /perioder/ kan administrator eller eier låse avstemte måneder og inspisere den kronologiske hendelsesloggen.",
+    eksempel: "På /perioder/ kan administrator, regnskapsfører eller eier låse avstemte måneder og inspisere den kronologiske hendelsesloggen.",
     kategori: "grunnleggende",
     appPath: "/perioder/",
     funksjonLenke: "/funksjoner/#kontantstrom",

@@ -6,7 +6,7 @@ import re
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 
 from myntos.api.deps import (
     KEY_READ,
@@ -14,11 +14,18 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     Storage,
+    can_see_mottak_mail,
     key_post,
     key_write,
 )
 from myntos.api.files import file_response
 from myntos.api.v1 import mottak_helpers
+from myntos.api.v1.peppol_helpers import (
+    _MAX_PG_INT32,
+    PgIdPath,
+    capture_post_io_actor,
+    lock_company_for_peppol_write,
+)
 from myntos.api.v1.peppol_helpers import (
     incoming_detail as _incoming_detail,
 )
@@ -30,10 +37,12 @@ from myntos.api.v1.peppol_schemas import (
     IncomingInvoiceDetailResponse,
     IncomingInvoiceSummaryResponse,
 )
+from myntos.auth import approvals
 from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger import vatstatus
+from myntos.domain.ledger.models import Company
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.peppol import incoming_pdf, ubl_reader
 from myntos.domain.peppol import service as peppol_service
@@ -54,7 +63,7 @@ async def list_incoming_ehf(
     fra: Annotated[date | None, Query()] = None,
     til: Annotated[date | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[IncomingInvoiceSummaryResponse]:
     """List EHF supplier invoices and credit notes received over Peppol for this company.
 
@@ -104,7 +113,7 @@ async def list_incoming_ehf(
 
 @router.get("/companies/{company_id}/peppol/innkommende/{incoming_id}", openapi_extra=KEY_READ)
 async def get_incoming_ehf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
+    incoming_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> IncomingInvoiceDetailResponse:
     """Read one received EHF invoice or credit note in full, with lines and VAT breakdown.
 
@@ -136,7 +145,7 @@ async def get_incoming_ehf(
 
 @router.get("/companies/{company_id}/peppol/innkommende/{incoming_id}/ehf", openapi_extra=KEY_READ)
 async def download_incoming_ehf_xml(
-    incoming_id: int, context: CurrentCompany, db: DbSession
+    incoming_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> Response:
     """Download the original received EHF UBL XML file exactly as it arrived over Peppol."""
     require_permission(context.membership.role, Permission.LEDGER_READ)
@@ -156,7 +165,7 @@ async def download_incoming_ehf_xml(
 
 @router.get("/companies/{company_id}/peppol/innkommende/{incoming_id}/pdf", openapi_extra=KEY_READ)
 async def download_incoming_ehf_pdf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
+    incoming_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> Response:
     """Download a readable PDF of a received EHF invoice or credit note.
 
@@ -181,7 +190,7 @@ async def download_incoming_ehf_pdf(
     openapi_extra=KEY_READ,
 )
 async def download_incoming_ehf_attachment(
-    incoming_id: int, index: int, context: CurrentCompany, db: DbSession
+    incoming_id: PgIdPath, index: int, context: CurrentCompany, db: DbSession
 ) -> Response:
     """Download one embedded attachment (PDF, image, CSV, XLSX or ODS) from a received EHF.
 
@@ -213,8 +222,9 @@ async def download_incoming_ehf_attachment(
     openapi_extra=key_post("bokføre en innkommende e-faktura"),
 )
 async def book_incoming_ehf(
-    incoming_id: int,
+    incoming_id: PgIdPath,
     payload: BookIncomingRequest,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -246,10 +256,14 @@ async def book_incoming_ehf(
     ``tax_code_not_allowed``).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if context.agent_key is not None and (payload.supplier_bank_account or "").strip():
+    if context.agent_key is not None and payload.supplier_bank_account is not None:
         raise NotForAgentKeysError(
             "en API-nøkkel kan ikke overstyre leverandørens bankkontonummer fra EHF-fakturaen "
             "(regel 5). Utelat supplier_bank_account for å bruke kontonummeret i EHF-filen."
+        )
+    if payload.extra_mail_ids and not can_see_mottak_mail(request, context):
+        raise NotForAgentKeysError(
+            "nøkkelen har ikke tilgang til å koble e-post fra Innboks til innkommende EHF"
         )
     from myntos.domain.timer import project_dimension
 
@@ -262,6 +276,25 @@ async def book_incoming_ehf(
     resolved_lines = await mottak_helpers.build_composite_parts(
         db, company=context.company, lines=payload.lines
     )
+    actor = capture_post_io_actor(context)
+    replay = request.scope.get(approvals.REPLAY_SCOPE)
+    is_mottak_mail_replay = isinstance(replay, approvals.Replay) and replay.is_mottak_mail
+    need_mail_read = bool(payload.extra_mail_ids) and not is_mottak_mail_replay
+    booked_company: Company = context.company
+
+    async def _post_io_verify() -> Company:
+        nonlocal booked_company
+        fresh_company, _, _ = await lock_company_for_peppol_write(
+            db,
+            actor=actor,
+            required_permission=Permission.LEDGER_WRITE,
+            feature="Bokføring av innkommende e-faktura",
+            require_non_test=False,
+            require_mottak_mail_read=need_mail_read,
+        )
+        booked_company = fresh_company
+        return fresh_company
+
     doc, _ = await peppol_service.book_incoming(
         db,
         storage,
@@ -289,21 +322,22 @@ async def book_incoming_ehf(
         extra_mail_ids=payload.extra_mail_ids,
         created_by_user_id=user.id,
         created_via_agent_key_id=(context.agent_key.id if context.agent_key is not None else None),
+        post_io_verify=_post_io_verify,
     )
     suppliers = await peppol_service.match_supplier_parties(
         db,
-        company=context.company,
+        company=booked_company,
         orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
     )
     ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
         db,
-        company=context.company,
+        company=booked_company,
         voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
     )
     return _incoming_detail(
         doc,
-        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or oslo_today()),
-        has_orgnr=context.company.orgnr is not None,
+        vat_registered=vatstatus.registered_on(booked_company, doc.issue_date or oslo_today()),
+        has_orgnr=booked_company.orgnr is not None,
         supplier_by_orgnr=suppliers,
         supplier_invoice_by_voucher=ap_links,
     )
@@ -314,7 +348,7 @@ async def book_incoming_ehf(
     openapi_extra=key_write("avvise en innkommende e-faktura"),
 )
 async def dismiss_incoming_ehf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
+    incoming_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> IncomingInvoiceDetailResponse:
     """Dismiss an unbooked incoming EHF (for example already booked manually or sent in error).
 
@@ -345,7 +379,7 @@ async def dismiss_incoming_ehf(
     openapi_extra=key_write("åpne en avvist e-faktura på nytt"),
 )
 async def reopen_incoming_ehf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
+    incoming_id: PgIdPath, context: CurrentCompany, db: DbSession
 ) -> IncomingInvoiceDetailResponse:
     """Move a dismissed incoming EHF back to ``ny`` so it can be booked.
 

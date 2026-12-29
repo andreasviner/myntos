@@ -20,9 +20,6 @@ model that replaces it lands in the skattemelding milestone (docs/ROADMAP.md).
 """
 
 from myntos.integrations.altinn.authorized_parties import (
-    SCOPE as AUTHORIZED_PARTIES_SCOPE,
-)
-from myntos.integrations.altinn.authorized_parties import (
     AuthorizedParty,
     fetch_authorized_parties,
     flatten,
@@ -49,7 +46,6 @@ from myntos.integrations.altinn.tokens import (
 )
 
 __all__ = [
-    "AUTHORIZED_PARTIES_SCOPE",
     "INSTANCE_SCOPES",
     "MAX_ATTACHMENTS",
     "MAX_ATTACHMENT_BYTES",

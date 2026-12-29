@@ -7,9 +7,10 @@ import io
 from datetime import date
 from decimal import Decimal
 
-from myntos.domain.oppgjor.errors import UnsupportedSettlementFormatError
+from myntos.domain.oppgjor.errors import InvalidOppgjorError, UnsupportedSettlementFormatError
 from myntos.domain.oppgjor.parsers.detection import PROVIDER_SPECS, ProviderSpec, detect_provider
 from myntos.domain.oppgjor.parsers.primitives import (
+    MAX_SETTLEMENT_ROWS,
     ZERO,
     ParsedSettlement,
     PaymentProvider,
@@ -92,6 +93,7 @@ def _parse_provider_rows(
     refunds = ZERO
     fees = ZERO
     summed_row_nets = ZERO
+    has_any_explicit_net = False
     payout_row_net: Decimal | None = None
     payout_dates: list[date] = []
     all_dates: list[date] = []
@@ -175,9 +177,19 @@ def _parse_provider_rows(
             if row_date is not None:
                 payout_dates.append(row_date)
             # Providers with payout_amount_negated report payout rows as negative net
-            # leaving the settlement balance into the bank.
+            # leaving the settlement balance into the bank (and failed payouts as
+            # positive reversals, so ``-payout_amt`` cancels them naturally). For
+            # non-negated providers, failed/cancelled payout rows offset prior payouts.
             payout_amt = row_net_explicit if row_net_explicit is not None else amount
-            payout_val = -payout_amt if spec.payout_amount_negated else abs(payout_amt)
+            is_payout_reversal = (raw_type or "").strip().lower() in {
+                "payout_failure",
+                "payout_cancellation",
+                "payout_cancel",
+            }
+            if spec.payout_amount_negated:
+                payout_val = -payout_amt
+            else:
+                payout_val = -abs(payout_amt) if is_payout_reversal else abs(payout_amt)
             payout_row_net = (payout_row_net or ZERO) + payout_val
             parsed_rows.append(
                 SettlementRow(
@@ -204,6 +216,7 @@ def _parse_provider_rows(
             fees += inline_fee
             computed_net = sale_gross - inline_fee
             if row_net_explicit is not None:
+                has_any_explicit_net = True
                 summed_row_nets += row_net_explicit
                 row_net_out = row_net_explicit
             else:
@@ -237,6 +250,7 @@ def _parse_provider_rows(
                 row_fee_out = inline_fee
                 computed_net = -refund_gross - inline_fee
             if row_net_explicit is not None:
+                has_any_explicit_net = True
                 summed_row_nets += row_net_explicit
                 row_net_out = row_net_explicit
             else:
@@ -260,6 +274,7 @@ def _parse_provider_rows(
             fee_amt = _standalone_fee_amount(spec, amount, row_fee, row_net_explicit)
             fees += fee_amt
             if row_net_explicit is not None:
+                has_any_explicit_net = True
                 summed_row_nets += row_net_explicit
                 row_net_out = row_net_explicit
             else:
@@ -305,7 +320,7 @@ def _parse_provider_rows(
     reported_net: Decimal | None = None
     if payout_row_net is not None:
         reported_net = payout_row_net
-    elif has_net_col:
+    elif has_net_col and has_any_explicit_net:
         reported_net = summed_row_nets
 
     discrepancy = ZERO
@@ -318,7 +333,9 @@ def _parse_provider_rows(
         )
 
     if not settlement_ref:
-        stem = (filename or "").rsplit("/", 1)[-1].rsplit(".", 1)[0].strip()
+        safe_name = "".join(ch for ch in (filename or "") if ord(ch) >= 0x20 and ord(ch) != 0x7F)
+        base_name = safe_name.replace("\\", "/").rsplit("/", 1)[-1]
+        stem = base_name.rsplit(".", 1)[0].strip()
         settlement_ref = stem or f"{provider.value}-{settlement_date.isoformat()}"
     settlement_ref = settlement_ref[:35]
 
@@ -368,6 +385,11 @@ def parse_settlement_csv(
         for offset, raw in enumerate(reader, start=header_line_no + 1):
             if not any(cell.strip() for cell in raw):
                 continue
+            if len(raw_rows) >= MAX_SETTLEMENT_ROWS:
+                raise InvalidOppgjorError(
+                    f"Filen har flere enn {MAX_SETTLEMENT_ROWS} rader, "
+                    "som overstiger maksgrensen per import"
+                )
             mapped: dict[str, str] = {}
             for idx, key in enumerate(normalised_headers):
                 if not key:

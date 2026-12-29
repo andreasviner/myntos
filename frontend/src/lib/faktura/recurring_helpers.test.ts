@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { RecurringInvoice } from '../api';
 import {
   channelUsesEmail,
   computeRecurringTotals,
+  formatTemplateEstimate,
   insertPlaceholderToken,
+  parseRecurringDocumentDiscount,
+  parseRecurringPaymentTerms,
   recurringDeliveryPillLabel,
   recurringRunStatusLabel,
 } from './recurring_helpers';
@@ -76,5 +80,44 @@ describe('recurring invoice UI helpers', () => {
     expect(recurringDeliveryPillLabel('auto_send', 'ehf_og_epost')).toBe('Auto EHF + e-post');
     expect(recurringRunStatusLabel('sendt')).toBe('Utstedt og sendt');
     expect(recurringRunStatusLabel('feilet')).toBe('Feilet');
+  });
+
+  it('validates recurring document discounts and payment terms cleanly', () => {
+    expect(parseRecurringDocumentDiscount('percent', '12,5')).toEqual({
+      ok: true,
+      discountPercent: '12.5',
+      discountAmount: '0.00',
+    });
+    expect(parseRecurringDocumentDiscount('amount', '1 250,50')).toEqual({
+      ok: true,
+      discountPercent: '0',
+      discountAmount: '1250.50',
+    });
+    expect(parseRecurringDocumentDiscount('percent', 'abc').ok).toBe(false);
+    expect(parseRecurringDocumentDiscount('amount', '-50').ok).toBe(false);
+    expect(parseRecurringPaymentTerms('')).toEqual({ ok: true, days: 14 });
+    expect(parseRecurringPaymentTerms('0')).toEqual({ ok: true, days: 0 });
+    expect(parseRecurringPaymentTerms('30')).toEqual({ ok: true, days: 30 });
+    expect(parseRecurringPaymentTerms('-5').ok).toBe(false);
+    expect(parseRecurringPaymentTerms('400').ok).toBe(false);
+    expect(parseRecurringPaymentTerms('14.5').ok).toBe(false);
+  });
+
+  it('formats template estimates with full 25% VAT and no negative zero', () => {
+    const tpl = {
+      currency_code: 'NOK',
+      document_discount_percent: '0',
+      document_discount_amount: '0.00',
+      reverse_charge: false,
+      lines: [{ description: 'Drift', quantity: '1', unit_price: '10000.00', discount_percent: '0', tax_code: '3', unit_code: 'MON' }],
+    } as unknown as RecurringInvoice;
+    expect(formatTemplateEstimate(tpl, (code) => (code === '3' ? 25 : 0)).replace(/\u00a0/g, ' ')).toBe(
+      '12 500,00 kr',
+    );
+    const zeroTpl = {
+      ...tpl,
+      lines: [{ description: 'Null', quantity: '0', unit_price: '-100.00', discount_percent: '0', tax_code: '0', unit_code: 'EA' }],
+    } as unknown as RecurringInvoice;
+    expect(formatTemplateEstimate(zeroTpl, () => 0).replace(/\u00a0/g, ' ')).toBe('0,00 kr');
   });
 });

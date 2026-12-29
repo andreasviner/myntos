@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.faktura.models import SalesDocument
@@ -21,7 +22,11 @@ from myntos.domain.ledger.chart import (
     SALES_JOURNAL_ID,
     SALES_JOURNAL_TYPE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError, InvalidAmountError
+from myntos.domain.ledger.errors import (
+    ChartIncompleteError,
+    InactiveAccountError,
+    InvalidAmountError,
+)
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
 
@@ -58,24 +63,6 @@ async def transfer_payments_between_invoices(
     if old_paid <= ZERO or old_paid_nok <= ZERO:
         raise InvalidAmountError("det finnes ingen innbetalinger å overføre")
 
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, transfer_date.year, on=transfer_date
-    )
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == SALES_JOURNAL_ID
-        )
-    )
-    if journal is None:
-        journal = Journal(
-            company_id=company.id,
-            journal_id=SALES_JOURNAL_ID,
-            description=SALES_JOURNAL_DESCRIPTION,
-            journal_type=SALES_JOURNAL_TYPE,
-        )
-        db.add(journal)
-        await db.flush()
-
     is_foreign = replacement.currency_code != "NOK"
     if not is_foreign:
         new_paid_nok = old_paid_nok
@@ -86,15 +73,57 @@ async def transfer_payments_between_invoices(
         if old_paid >= repl_tot.payable and repl_nok is not None:
             new_paid_nok = repl_nok.payable_nok
         else:
-            new_paid_nok = quantize_money(old_paid * repl_rate)
+            if repl_nok is not None and repl_nok.payable_nok <= Decimal("0.01"):
+                raise InvalidAmountError(
+                    f"bokført beløp i NOK på erstatningsfaktura {replacement.document_number} er "
+                    "0,01 kr eller mindre og kan ikke delvis omføres i fremmed valuta"
+                )
+            # Preserve the 1-øre floor and 1-øre carrying-NOK reservation on
+            # partial FX reallocations so tiny payments never produce a 0.00
+            # credit line (PostingError) and large partial payments never
+            # exhaust 1500 NOK carrying value while foreign balance remains.
+            max_partial_nok = (
+                repl_nok.payable_nok - Decimal("0.01") if repl_nok is not None else None
+            )
+            computed_nok = quantize_money(old_paid * repl_rate)
+            if max_partial_nok is not None:
+                computed_nok = min(computed_nok, max_partial_nok)
+            if computed_nok <= ZERO:
+                computed_nok = Decimal("0.01")
+            new_paid_nok = computed_nok
 
     # Positive fx_diff means the replacement carries higher NOK on 1500 than the
     # original did -> debit 8160 (disagio) to balance Cr new_paid_nok against Dr old_paid_nok.
+    # Auto-seed optional FX accounts BEFORE locking ``transfer_date.year`` so
+    # ``kontoplan.create_account``'s ascending open-FinancialYear FOR SHARE locks
+    # never invert after a single-year lock.
     fx_diff = new_paid_nok - old_paid_nok
     if fx_diff > ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
     elif fx_diff < ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
+
+    financial_year = await ledger_service.ensure_financial_year(
+        db, company, transfer_date.year, on=transfer_date
+    )
+    journal_stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == SALES_JOURNAL_ID
+    )
+    journal = await db.scalar(journal_stmt)
+    if journal is None:
+        try:
+            async with db.begin_nested():
+                journal = Journal(
+                    company_id=company.id,
+                    journal_id=SALES_JOURNAL_ID,
+                    description=SALES_JOURNAL_DESCRIPTION,
+                    journal_type=SALES_JOURNAL_TYPE,
+                )
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(journal_stmt)
+            assert journal is not None  # noqa: S101
 
     needed_numbers = {RECEIVABLES_ACCOUNT}
     if fx_diff > ZERO:
@@ -110,9 +139,13 @@ async def transfer_payments_between_invoices(
             )
         )
     }
-    for number in needed_numbers:
+    for number in sorted(needed_numbers):
         if number not in found_accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+        if not found_accounts[number].is_active:
+            raise InactiveAccountError(
+                f"konto {number} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
 
     payment_refs = ", ".join(p.voucher_no for p in settlement.payments if p.voucher_no)
     ref_suffix = f" ({payment_refs})" if payment_refs else ""

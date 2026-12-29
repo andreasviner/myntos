@@ -22,7 +22,7 @@ Aksjonærregisteroppgaven (RF-1086) are accurate.
 
 ## Before they start
 
-- Creating or deleting shareholder events requires the role «Medlem»,
+- Creating or deleting shareholder events requires the role «Medlem», «Regnskapsfører»,
   «Administrator», or «Eier».
 - The relevant share class must already exist under «Aksjeklasser og inngående
   kapital», and every shareholder involved (both seller and buyer for a
@@ -44,6 +44,9 @@ Aksjonærregisteroppgaven (RF-1086) are accurate.
    - «Aksjesplitt», «Fondsemisjon», «Kapitalforhøyelse – økt pålydende», or
      «Kapitalnedsettelse / tilbakebetaling overkurs» under «Kapitalendringer og
      omorganisering» for structural capital events.
+   - «Likvidasjon / partiell likvidasjon / sletting» with subtype «Likvidasjon
+     (oppløsning og sletting av hele selskapet)» (code `L`) when the AS is being
+     dissolved and deleted, reducing closing shares and share capital to zero.
 4. Pick the matching Skatteetaten «Undertype» (for example kjøp/salg, arv, or
    gave on an «Overdragelse») and enter the event «Dato». Expand «Valgfrie
    felter (beskrivelse, overkurs, klokkeslett)» if you need to add a description,
@@ -76,7 +79,8 @@ Aksjonærregisteroppgaven (RF-1086) are accurate.
 - Events recorded in `/aksjonaer/` update the shareholder register and RF-1086
   XML only; they do not post vouchers to the accounting ledger. Book capital
   increases or reductions in the ledger separately so account `2000` matches
-  «Aksjekapital 31.12 (hele selskapet)».
+  «Aksjekapital 31.12» (shown with the chosen year, for example
+  «Aksjekapital 31.12.2026»).
 - If ownership and share capital did not change at all during the year, leave
   «Hendelser i året» empty and file RF-1086 directly with unchanged balances.
 
@@ -84,6 +88,7 @@ Aksjonærregisteroppgaven (RF-1086) are accurate.
 
 - [Keep the shareholder register (aksjeeierbok)](https://myntos.no/llms/help/shareholders/keep-the-shareholder-register.md)
 - [File the shareholder register statement (RF-1086)](https://myntos.no/llms/help/shareholders/file-the-shareholder-register-statement.md)
+- [End the books when the company is dissolved](https://myntos.no/llms/help/opening-balance-and-year-end/end-the-books-when-the-company-is-dissolved.md)
 - [Post a manual voucher](https://myntos.no/llms/help/opening-balance-and-year-end/post-a-manual-voucher.md)
 - An agent with a key can register shareholder events through the API:
   [myntos-aksjonaer](https://myntos.no/llms/skills/myntos-aksjonaer.md)

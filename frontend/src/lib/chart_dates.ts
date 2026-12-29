@@ -51,11 +51,20 @@ export function monthLong(label: string): string {
 export function parseDate(label: string): { year: string; month: number; day: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(label);
   if (match === null) return null;
+  const yearStr = match[1] ?? '';
+  const year = Number(yearStr);
   const month = Number(match[2]) - 1;
   const day = Number(match[3]);
-  return month >= 0 && month < 12 && day >= 1 && day <= 31
-    ? { year: match[1] ?? '', month, day }
-    : null;
+  if (month < 0 || month >= 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year: yearStr, month, day };
 }
 
 /** `'2026-10-05'` as an axis label: «5. okt.». Non-dates come back unchanged. */

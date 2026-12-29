@@ -42,6 +42,14 @@ describe('formatSignedKroner', () => {
     expect(out).toBe('-2 236,00 kr');
     expect(inc).toBe('+14 750,00 kr');
   });
+
+  it('handles Norwegian decimals, zero, negative strings, and invalid values via exact øre parsing', () => {
+    expect(formatSignedKroner('2 236,50', 'ut').replace(/\u00a0/g, ' ')).toBe('-2 236,50 kr');
+    expect(formatSignedKroner('-500.05', 'inn').replace(/\u00a0/g, ' ')).toBe('+500,05 kr');
+    expect(formatSignedKroner('0.00', 'ut').replace(/\u00a0/g, ' ')).toBe('0,00 kr');
+    expect(formatSignedKroner('', 'ut')).toBe('–');
+    expect(formatSignedKroner('ikke-tall', 'ut')).toBe('–');
+  });
 });
 
 describe('formatCompactBookingVat', () => {
@@ -111,6 +119,11 @@ describe('splitAccountLabel and payment method', () => {
     expect(splitAccountLabel('6510', 'Håndverktøy')).toEqual({
       code: '6510',
       name: 'Håndverktøy',
+    });
+    // Regex metacharacters in account code must never throw SyntaxError.
+    expect(splitAccountLabel('65[10](+)', '65[10](+) – Verktøy')).toEqual({
+      code: '65[10](+)',
+      name: 'Verktøy',
     });
   });
 

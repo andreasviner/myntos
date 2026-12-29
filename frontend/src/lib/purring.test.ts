@@ -16,6 +16,8 @@ describe('purring helpers', () => {
     expect(formatRatePercent('0.122500')).toBe('12,25 %');
     expect(formatRatePercent('0.125000')).toBe('12,5 %');
     expect(formatRatePercent('0.000000')).toBe('0 %');
+    expect(formatRatePercent('-0.000000')).toBe('0 %');
+    expect(formatRatePercent('+0.1225')).toBe('12,25 %');
     expect(formatRatePercent('0.0975')).toBe('9,75 %');
   });
 
@@ -110,6 +112,8 @@ describe('purring helpers', () => {
 
   it('provides clear labels, hints, and posting summaries', () => {
     expect(reminderKindLabel('inkassovarsel')).toBe('Inkassovarsel');
+    expect(reminderKindLabel('toString' as never)).toBe('toString');
+    expect(reminderKindLabel('constructor' as never)).toBe('constructor');
     expect(reminderKindHint('purring')).toContain('14 dager');
     expect(reminderSubmitLabel('betalingspaminnelse')).toContain('PDF');
 

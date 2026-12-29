@@ -8,6 +8,7 @@ import { el, show } from './dom';
 import { isoDate, kroner } from './format';
 import { distance, nextUp, placeFor, shiftText } from './frister';
 import { formatSignedKroner, isNegativeAmount, summariseForecastStatus } from './likviditet';
+import { safeInternalPath } from './links';
 
 const DEADLINE_LIMIT = 3;
 
@@ -62,11 +63,12 @@ export function renderDeadlines(found: Frister): void {
     afterWrap.append(after);
 
     const place = placeFor(frist);
-    if (place !== null) {
+    const safeHref = place !== null ? safeInternalPath(place.href) : null;
+    if (place !== null && safeHref !== null) {
       afterWrap.append(createDeadlineArrow());
       const link = document.createElement('a');
       link.className = 'deadline-link';
-      link.href = place.href;
+      link.href = safeHref;
       link.title = place.text;
       link.append(when, label, afterWrap);
       item.append(link);

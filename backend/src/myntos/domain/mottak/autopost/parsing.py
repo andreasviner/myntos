@@ -14,6 +14,7 @@ from myntos.domain.ledger import posting
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak.autopost_models import AutopostCodingSource
 from myntos.domain.mva.codes import CodeKind, kind_of
 from myntos.domain.peppol.models import IncomingDocumentType, PeppolIncomingDocument
@@ -61,20 +62,48 @@ def _parse_ehf_lines(document: PeppolIncomingDocument) -> tuple[list[IncomingLin
         ], True
 
     parsed: list[IncomingLineForCoding] = []
+    # Negative-total EHF invoices (UBL Invoice 380 with negative amounts) may carry
+    # all-negative lines. Normalise magnitude ONLY when the document total is negative
+    # and every non-zero line shares that sign; mixed positive + negative lines always
+    # report lines_match_total=False so mixed-rate discounts cannot be mis-split.
+    neg_doc = document.gross_amount < ZERO or (
+        document.gross_amount == ZERO and document.net_amount < ZERO
+    )
+    has_mixed_sign_lines = False
+    raw_entries: list[tuple[int, dict[object, object], Decimal]] = []
     for idx, item in enumerate(raw_items, start=1):
         if not isinstance(item, dict):
             continue
         raw_net = _parse_decimal(item.get("net_amount"))
-        if raw_net is None or raw_net <= ZERO:
+        if (
+            raw_net is None
+            or abs(raw_net) > Decimal("999999999999.99")
+            or quantize_money(abs(raw_net)) == ZERO
+        ):
             continue
-        line_net = quantize_money(raw_net)
+        raw_entries.append((idx, item, raw_net))
+
+    all_negative_lines = bool(raw_entries) and all(raw_net < ZERO for _, _, raw_net in raw_entries)
+    invert_lines = neg_doc and all_negative_lines
+
+    for idx, item, raw_net in raw_entries:
+        effective_net = -raw_net if invert_lines else raw_net
+        if effective_net < ZERO:
+            has_mixed_sign_lines = True
+            continue
+        line_net = quantize_money(effective_net)
         vat_pct = _parse_decimal(item.get("vat_percent"))
+        if vat_pct is not None and not (ZERO <= vat_pct <= Decimal("100")):
+            vat_pct = None
         if vat_pct is not None and vat_pct > ZERO:
             line_vat = quantize_money(line_net * vat_pct / Decimal("100"))
         else:
             line_vat = ZERO
         line_gross = quantize_money(line_net + line_vat)
-        desc = str(item.get("description") or f"Linje {idx}").strip()[:255] or f"Linje {idx}"
+        desc = (
+            email_parser._clean_single_line(str(item.get("description") or ""), limit=255)
+            or f"Linje {idx}"
+        )
         line_id = str(item.get("line_id") or idx)
         parsed.append(
             IncomingLineForCoding(
@@ -97,7 +126,10 @@ def _parse_ehf_lines(document: PeppolIncomingDocument) -> tuple[list[IncomingLin
                 gross_amount=doc_gross,
                 vat_percent=None,
             )
-        ], True
+        ], not has_mixed_sign_lines
+
+    if has_mixed_sign_lines:
+        return parsed, False
 
     sum_gross = sum((ln.gross_amount for ln in parsed), ZERO)
     diff = doc_gross - sum_gross
@@ -118,6 +150,78 @@ def _parse_ehf_lines(document: PeppolIncomingDocument) -> tuple[list[IncomingLin
             )
             return parsed, True
     return parsed, False
+
+
+def _parse_ehf_mixed_negative_lines(
+    document: PeppolIncomingDocument,
+) -> tuple[list[IncomingLineForCoding], bool]:
+    """Return ``(dropped_negative_lines, has_same_sign_lines)`` for mixed-sign EHFs.
+
+    Returns ``([], True)`` for normal all-positive invoices and all-negative
+    invoices/credit notes. When an EHF mixes positive and negative lines, the
+    dropped negative lines are returned with positive magnitudes so rule and
+    VAT-rate consistency checks can verify they match the same coding before
+    collapsing onto ``document.gross_amount``. When every non-zero line has the
+    opposite sign of ``document.gross_amount``, ``has_same_sign_lines`` is
+    ``False`` so evaluation always holds the contradictory document.
+    """
+    try:
+        raw_items = json.loads(document.lines_json or "[]", parse_float=Decimal)
+    except ValueError:
+        return [], True
+    if not isinstance(raw_items, list) or not raw_items:
+        return [], True
+
+    neg_doc = document.gross_amount < ZERO or (
+        document.gross_amount == ZERO and document.net_amount < ZERO
+    )
+    raw_entries: list[tuple[int, dict[object, object], Decimal]] = []
+    for idx, item in enumerate(raw_items, start=1):
+        if not isinstance(item, dict):
+            continue
+        raw_net = _parse_decimal(item.get("net_amount"))
+        if (
+            raw_net is None
+            or abs(raw_net) > Decimal("999999999999.99")
+            or quantize_money(abs(raw_net)) == ZERO
+        ):
+            continue
+        raw_entries.append((idx, item, raw_net))
+
+    all_negative_lines = bool(raw_entries) and all(raw_net < ZERO for _, _, raw_net in raw_entries)
+    invert_lines = neg_doc and all_negative_lines
+
+    dropped: list[IncomingLineForCoding] = []
+    has_same_sign_lines = False
+    for idx, item, raw_net in raw_entries:
+        effective_net = -raw_net if invert_lines else raw_net
+        if effective_net >= ZERO:
+            has_same_sign_lines = True
+            continue
+        mag_net = quantize_money(abs(effective_net))
+        vat_pct = _parse_decimal(item.get("vat_percent"))
+        if vat_pct is not None and not (ZERO <= vat_pct <= Decimal("100")):
+            vat_pct = None
+        mag_vat = (
+            quantize_money(mag_net * vat_pct / Decimal("100"))
+            if vat_pct is not None and vat_pct > ZERO
+            else ZERO
+        )
+        desc = (
+            email_parser._clean_single_line(str(item.get("description") or ""), limit=255)
+            or f"Linje {idx}"
+        )
+        dropped.append(
+            IncomingLineForCoding(
+                line_id=str(item.get("line_id") or idx),
+                description=desc,
+                net_amount=mag_net,
+                vat_amount=mag_vat,
+                gross_amount=quantize_money(mag_net + mag_vat),
+                vat_percent=vat_pct,
+            )
+        )
+    return dropped, (has_same_sign_lines or not dropped)
 
 
 def _tax_code_rate_percent(tc: TaxCode, on: date | None) -> Decimal | None:
@@ -237,10 +341,13 @@ async def _ki_suggest_line(
     # percentage (e.g. 25 % code 1 on a 0 %, 12 %, or 15 % line).
     if line.vat_percent is not None:
         tc = valid_tax_codes[tax_code]
-        if kind_of(tc.standard_tax_code) is CodeKind.INNGAAENDE:
+        tc_kind = kind_of(tc.standard_tax_code)
+        if tc_kind is CodeKind.INNGAAENDE:
             tc_pct = _tax_code_rate_percent(tc, invoice_date)
             if tc_pct is None or abs(tc_pct - line.vat_percent) > Decimal("0.05"):
                 return None
+        elif tc_kind is CodeKind.OMVENDT and line.vat_percent > ZERO:
+            return None
     clamped_conf = max(Decimal("0.000"), min(Decimal("0.990"), conf)).quantize(
         _CONF_SCALE, rounding=ROUND_HALF_UP
     )

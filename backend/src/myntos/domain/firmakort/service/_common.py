@@ -8,6 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -52,8 +53,11 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
-from myntos.domain.ledger.posting import ORE, ZERO
-from myntos.domain.lonn.service.employees import resolve_employee_id as _resolve_employee_id
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ORE, ZERO
+from myntos.domain.lonn.errors import EmployeeNotFoundError
+from myntos.domain.lonn.service.employees import (
+    resolve_employee_id as _raw_resolve_employee_id,
+)
 
 KORT_JOURNAL_ID = "KORT"
 KORT_JOURNAL_DESCRIPTION = "Firmakort"
@@ -65,6 +69,8 @@ CARD_LIABILITY_DEFAULT_DESCRIPTION = "Kredittkortgjeld"
 MAX_CARD_NAME = 120
 MAX_HOLDER_NAME = 160
 MIN_EXPLANATION = 10
+_MAX_EXCHANGE_RATE = Decimal("99999999.999999")
+_MAX_PG_INT32 = 2_147_483_647
 
 # Deductible domestic input VAT codes + reverse-charge foreign service/goods codes + "0".
 ALLOWED_CARD_TAX_CODES: frozenset[str] = frozenset(
@@ -214,7 +220,26 @@ class CardSettlementResult:
 # --- Validation & DB helpers ----------------------------------------------------
 
 
+def _reject_nul(*values: str | None) -> None:
+    """Reject PostgreSQL-illegal NUL bytes in user-supplied text fields."""
+    for value in values:
+        if value is not None and "\x00" in value:
+            raise InvalidCorporateCardError("feltet inneholder ugyldige tegn")
+
+
+async def _resolve_employee_id(
+    db: AsyncSession, company: Company, employee_id: int | None
+) -> int | None:
+    """Resolve optional ``employee_id`` with a PostgreSQL int32 safety guard."""
+    if employee_id is None:
+        return None
+    if employee_id < 1 or employee_id > _MAX_PG_INT32:
+        raise EmployeeNotFoundError("finner ikke den ansatte i dette selskapet")
+    return await _raw_resolve_employee_id(db, company, employee_id)
+
+
 def _clean_required(value: str, *, field: str, max_len: int) -> str:
+    _reject_nul(value)
     cleaned = value.strip()
     if not cleaned:
         raise InvalidCorporateCardError(f"{field} må fylles ut")
@@ -224,7 +249,8 @@ def _clean_required(value: str, *, field: str, max_len: int) -> str:
 
 
 def _clean_last_four(raw: str) -> str:
-    digits = "".join(ch for ch in raw.strip() if ch.isdigit())
+    _reject_nul(raw)
+    digits = "".join(ch for ch in raw.strip() if ch.isascii() and ch.isdigit())
     if len(digits) != 4:
         raise InvalidCorporateCardError("siste fire siffer på kortet må bestå av nøyaktig 4 siffer")
     return digits
@@ -233,28 +259,27 @@ def _clean_last_four(raw: str) -> str:
 def _check_positive_money(value: Decimal, *, field: str) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidAmountError(f"{field} må være et gyldig desimaltall")
+    if value <= ZERO:
+        raise InvalidAmountError(f"{field} må være større enn null")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidAmountError("beløpet er for stort")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidAmountError(f"{field} kan ikke ha brøkdeler av et øre")
-    if value <= ZERO:
-        raise InvalidAmountError(f"{field} må være større enn null")
     return value.quantize(ORE)
 
 
 def _check_exchange_rate(value: Decimal, *, field: str = "valutakurs") -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidCorporateCardError(f"{field} må være et gyldig desimaltall")
+    if value <= ZERO:
+        raise InvalidCorporateCardError(f"{field} må være større enn null")
+    if value > _MAX_EXCHANGE_RATE:
+        raise InvalidCorporateCardError("valutakursen er for høy")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -6:
         raise InvalidCorporateCardError(f"{field} kan ha høyst 6 desimaler")
-    if value <= ZERO:
-        raise InvalidCorporateCardError(f"{field} må være større enn null")
     return value
-
-
-async def _company_accounts(db: AsyncSession, company: Company) -> dict[str, Account]:
-    rows = await db.scalars(select(Account).where(Account.company_id == company.id))
-    return {account.account_number: account for account in rows}
 
 
 async def _ensure_liability_account(
@@ -263,8 +288,14 @@ async def _ensure_liability_account(
     accounts: dict[str, Account],
     account_number: str,
 ) -> Account:
+    _reject_nul(account_number)
     cleaned = account_number.strip() or DEFAULT_CARD_LIABILITY_ACCOUNT
-    if len(cleaned) != 4 or not cleaned.isdigit() or not cleaned.startswith("2"):
+    if (
+        len(cleaned) != 4
+        or not cleaned.isascii()
+        or not cleaned.isdigit()
+        or not cleaned.startswith("2")
+    ):
         raise InvalidCorporateCardError(
             "gjeldskonto for firmakort må være en firesifret gjeldskonto i klasse 2 "
             "(for eksempel 2385)"
@@ -272,12 +303,8 @@ async def _ensure_liability_account(
     existing = accounts.get(cleaned)
     if existing is None:
         if cleaned == DEFAULT_CARD_LIABILITY_ACCOUNT:
-            existing = await kontoplan.create_account(
-                db,
-                company=company,
-                number=DEFAULT_CARD_LIABILITY_ACCOUNT,
-                description=CARD_LIABILITY_DEFAULT_DESCRIPTION,
-                account_type=AccountType.GJELD,
+            existing = await kontoplan.ensure_seeded_account(
+                db, company=company, number=DEFAULT_CARD_LIABILITY_ACCOUNT
             )
             accounts[cleaned] = existing
         else:
@@ -295,11 +322,10 @@ async def _ensure_liability_account(
 
 
 async def _kort_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == KORT_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == KORT_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -307,8 +333,14 @@ async def _kort_journal(db: AsyncSession, company: Company) -> Journal:
             description=KORT_JOURNAL_DESCRIPTION,
             journal_type=KORT_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -359,11 +391,13 @@ async def get_card_row(
     db: AsyncSession, *, company: Company, card_id: int, for_update: bool = False
 ) -> CorporateCard:
     """Load one corporate card strictly scoped to ``company.id`` or raise 404."""
+    if card_id < 1 or card_id > _MAX_PG_INT32:
+        raise CorporateCardNotFoundError("finner ikke firmakortet i dette selskapet")
     stmt = select(CorporateCard).where(
         CorporateCard.id == card_id, CorporateCard.company_id == company.id
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     card = await db.scalar(stmt)
     if card is None:
         raise CorporateCardNotFoundError("finner ikke firmakortet i dette selskapet")
@@ -373,14 +407,38 @@ async def get_card_row(
 async def get_transaction_row(
     db: AsyncSession, *, company: Company, tx_id: int, for_update: bool = False
 ) -> CardTransaction:
-    """Load one corporate card transaction strictly scoped to ``company.id`` or raise 404."""
+    """Load one corporate card transaction strictly scoped to ``company.id`` or raise 404.
+
+    When ``for_update=True``, acquires ``CorporateCard FOR UPDATE`` before
+    locking ``CardTransaction`` so every write path follows the canonical
+    ``CorporateCard -> CardTransaction (ASC)`` lock order and cannot deadlock
+    with or race ``update_card`` / ``delete_card`` / ``import_csv``.
+    """
+    if tx_id < 1 or tx_id > _MAX_PG_INT32:
+        raise CardTransactionNotFoundError("finner ikke korttransaksjonen i dette selskapet")
+    if for_update:
+        card_id = await db.scalar(
+            select(CardTransaction.card_id).where(
+                CardTransaction.id == tx_id, CardTransaction.company_id == company.id
+            )
+        )
+        if card_id is None:
+            raise CardTransactionNotFoundError("finner ikke korttransaksjonen i dette selskapet")
+        locked_card = await db.scalar(
+            select(CorporateCard)
+            .where(CorporateCard.id == card_id, CorporateCard.company_id == company.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_card is None:
+            raise CardTransactionNotFoundError("finner ikke korttransaksjonen i dette selskapet")
     stmt = (
         select(CardTransaction)
         .options(selectinload(CardTransaction.card))
         .where(CardTransaction.id == tx_id, CardTransaction.company_id == company.id)
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     tx = await db.scalar(stmt)
     if tx is None:
         raise CardTransactionNotFoundError("finner ikke korttransaksjonen i dette selskapet")
@@ -497,12 +555,12 @@ __all__ = [
     "_check_positive_money",
     "_clean_last_four",
     "_clean_required",
-    "_company_accounts",
     "_ensure_liability_account",
     "_hydrate_transactions",
     "_is_matched_voucher_reversed",
     "_kort_journal",
     "_liability_balances",
+    "_reject_nul",
     "_resolve_employee_id",
     "_reversed_matched_tx_ids",
     "_voucher_numbers",

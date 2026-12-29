@@ -30,11 +30,17 @@ You have an access token and the `company_id` (`myntos-connect`).
   `KEY_PREVIEW` (`write` scope; they store nothing and run immediately even on
   ask-to-write keys).
 - Master-data writes (registering customs declarations, tagging fixed assets,
-  updating liquidation checklists, recording quantities, CSV/ZIP imports,
-  advancing invoice start numbers) need `write` and role «Medlem» or above.
-- Posting vouchers (booking customs declarations, proportional VAT, fishing
-  settlements) needs `post` and role «Medlem» or above; on keys configured to
-  ask, the API answers `202 approval_pending` (`myntos-godkjenning`).
+  updating liquidation checklists, recording quantities, and CSV master-data
+  imports `migrering/produkter-csv` and `migrering/parter-csv`) need `write`
+  and role «Medlem» or above.
+- Posting vouchers and irreversible ledger/migration writes (booking customs
+  declarations, proportional VAT, fishing settlements, advancing invoice start
+  numbers `migrering/faktura-startnummer`, and bulk voucher/document imports
+  `migrering/bilag-zip`, `migrering/fakturaer-csv`, `migrering/utgifter-csv`)
+  need `post` and role «Medlem» or above; pulling TVINN declarations from
+  Altinn (`POST .../utvidet/toll/hent-fra-altinn`) uses `key_send` (`post`
+  scope) and always waits on `/godkjenning/`. On keys configured to ask, write
+  and post calls answer `202 approval_pending` (`myntos-godkjenning`).
 - Send `Myntos-Note: <percent-encoded UTF-8 summary>` on every writing call.
 - Send all monetary and quantity figures as exact decimal strings (`"1250.00"`,
   `"12500.500"`), never floats.

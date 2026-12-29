@@ -232,7 +232,7 @@ export function buildSmartReviewDrawer(options: {
       const headAmount = node(
         'span',
         signedFromDecimal(formatOreAsDecimal(groupSelection.totalOre)),
-        `triage-review-amount${groupSelection.totalOre < 0 ? ' amount-out' : ' amount-in'}`,
+        `triage-review-amount${groupSelection.totalOre < 0 ? ' amount-out' : groupSelection.totalOre > 0 ? ' amount-in' : ''}`,
       );
       groupHead.append(headLeft, headAmount);
       groupWrap.append(groupHead);

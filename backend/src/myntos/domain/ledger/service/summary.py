@@ -65,30 +65,44 @@ class CashFlowSummary:
     by_type: list[TypeTotal]
 
 
-def _still_stands() -> ColumnElement[bool]:
-    """True for a voucher that has not been cancelled out.
+def _still_stands(*, same_year_only: bool = True) -> ColumnElement[bool]:
+    """True for a voucher that has not been cancelled out by a posted reversal pair.
 
     A correction leaves three vouchers where one payment happened: the
     original, the reversal that undoes it, and the replacement. All three are
     in the ledger permanently, which is the law working as intended, but a
     year's *figures* must not count the payment three times.
 
-    Left in, they are worse than merely inflated. Reversing a purchase debits
-    the bank account, so the reversal of a 27 108,49 kroner purchase lands in
-    "inn i år" as if the company had been paid that much, and the same purchase
-    lands in "ut i år" twice. The net stays right, because the pair genuinely
-    cancels; every figure either side of it is wrong.
-
-    The VAT and cash figures do not need this (the pair mirrors line for line,
-    so it nets to zero there on its own), but they use it anyway, so that one
-    rule covers the whole summary instead of three that agree by coincidence.
+    When ``same_year_only=True`` (used for single-year movement and VAT totals),
+    a pair only cancels out if both original and posted reversal belong to the
+    **same** financial year: a voucher posted in 2025 and reversed in 2026
+    still counts in 2025's movements and the 2026 reversal counts in 2026 so
+    neither year silently drops history. When ``same_year_only=False`` (used
+    for cross-year cumulative balance positions), any posted pair cancels
+    across years, while unposted draft reversals (``posted_at IS NULL``) never
+    suppress a posted voucher.
     """
     reversal = aliased(Transaction, name="cancelling_voucher")
+    original = aliased(Transaction, name="reversed_original")
+    reversal_conds: list[ColumnElement[bool]] = [
+        reversal.reverses_transaction_pk == Transaction.id,
+        reversal.posted_at.is_not(None),
+    ]
+    original_conds: list[ColumnElement[bool]] = [
+        original.id == Transaction.reverses_transaction_pk,
+        original.posted_at.is_not(None),
+    ]
+    if same_year_only:
+        reversal_conds.append(reversal.financial_year == Transaction.financial_year)
+        original_conds.append(original.financial_year == Transaction.financial_year)
     return and_(
-        # Not a reversal itself.
-        Transaction.reverses_transaction_pk.is_(None),
-        # And nothing reverses it.
-        ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+        # Not a reversal cancelling a posted original in the same scope.
+        or_(
+            Transaction.reverses_transaction_pk.is_(None),
+            ~select(original.id).where(*original_conds).exists(),
+        ),
+        # And no posted reversal cancels it in the same scope.
+        ~select(reversal.id).where(*reversal_conds).exists(),
     )
 
 
@@ -162,7 +176,7 @@ async def _balance(
                 Journal.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 accounts,
-                _still_stands(),
+                _still_stands(same_year_only=False),
             )
         )
     )
@@ -185,7 +199,10 @@ async def summarise(db: AsyncSession, *, company: Company, financial_year: int) 
     keeps its only bank account, a driftskreditt, on 2390, and counted on 1920
     alone its overview read «Inn i år 0,00» beside a year of bank lines.
     """
-    bank = kontoplan.bank_accounts_clause()
+    # Exclude 2385 (Kredittkortgjeld) explicitly even if marked as a bank
+    # account in legacy charts so credit-card balances are never double-counted
+    # across both ``cash_position`` and ``credit_card_balance``.
+    bank = and_(kontoplan.bank_accounts_clause(), Account.account_number != CREDIT_CARD_ACCOUNT)
     payments = list(
         await db.execute(
             _movement_query(company.id, bank).where(Transaction.financial_year == financial_year)
@@ -229,6 +246,9 @@ async def summarise(db: AsyncSession, *, company: Company, financial_year: int) 
                 Transaction.posted_at.is_not(None),
                 Transaction.financial_year == financial_year,
                 Account.account_number.in_(VAT_ACCOUNTS),
+                # VAT *this year* only: an opening balance carried in on 1 January
+                # belongs to the prior year (included in vat_position below).
+                Journal.journal_id != OPENING_JOURNAL_ID,
                 # A settled period's VAT is still the year's VAT. The settlement
                 # moves it to 2740 to be paid, and counting that move here would
                 # show the year's VAT as nothing once every term is filed.

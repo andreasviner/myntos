@@ -339,6 +339,7 @@ export interface MottakAccountPickerController {
   isOpen: () => boolean;
   focus: () => void;
   refreshLabels: () => void;
+  destroy: () => void;
 }
 
 /** Mount a searchable NS 4102 account combobox inside a Mottatt booking form. */
@@ -349,8 +350,23 @@ export function mountMottakAccountPicker(options: {
   listbox: HTMLUListElement;
   getRecentAccountNumbers?: () => readonly string[];
   onSelect: (account: CatalogueAccount | null) => void;
+  /** Optional abort signal to detach document and element listeners on unmount/re-render. */
+  signal?: AbortSignal;
 }): MottakAccountPickerController {
-  const { container, input, toggleBtn, listbox, getRecentAccountNumbers, onSelect } = options;
+  const { container, input, toggleBtn, listbox, getRecentAccountNumbers, onSelect, signal } =
+    options;
+  const listenerAbort = new AbortController();
+  const listenerOpts = { signal: listenerAbort.signal };
+  if (signal !== undefined) {
+    if (signal.aborted) {
+      listenerAbort.abort();
+    } else {
+      signal.addEventListener('abort', () => listenerAbort.abort(), {
+        once: true,
+        signal: listenerAbort.signal,
+      });
+    }
+  }
   let available: CatalogueAccount[] = [];
   let renderedOptions: CatalogueAccount[] = [];
   let selected: CatalogueAccount | null = null;
@@ -404,6 +420,23 @@ export function mountMottakAccountPicker(options: {
     link.textContent = t(
       'Mangler en konto? Legg til i kontoplanen →',
       'Missing an account? Add in chart of accounts →',
+    );
+    // Keep the listbox mounted on mousedown so clicking the link navigates
+    // instead of being swallowed by input blur hiding the listbox first.
+    link.addEventListener(
+      'mousedown',
+      (event) => {
+        event.preventDefault();
+      },
+      listenerOpts,
+    );
+    link.addEventListener(
+      'blur',
+      (event) => {
+        if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) return;
+        close();
+      },
+      listenerOpts,
     );
     footer.append(link);
     listbox.append(footer);
@@ -495,97 +528,124 @@ export function mountMottakAccountPicker(options: {
     highlight(currentIdx >= 0 ? currentIdx : 0);
   };
 
-  input.addEventListener('focus', () => {
-    // Select full text so typing a new 4-digit account number replaces cleanly.
-    input.select();
-    renderOptions('');
-  });
+  input.addEventListener(
+    'focus',
+    () => {
+      // Select full text so typing a new 4-digit account number replaces cleanly.
+      input.select();
+      renderOptions('');
+    },
+    listenerOpts,
+  );
 
-  input.addEventListener('input', () => {
-    const exact = resolveAccountInput(available, input.value);
-    if (exact === null) {
-      selected = null;
-    }
-    renderOptions(input.value);
-  });
+  input.addEventListener(
+    'input',
+    () => {
+      const exact = resolveAccountInput(available, input.value);
+      if (exact === null) {
+        selected = null;
+      }
+      renderOptions(input.value);
+    },
+    listenerOpts,
+  );
 
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      if (isOpen()) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (selected !== null) {
-          input.value = formatAccountChoice(selected);
+  input.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === 'Escape') {
+        if (isOpen()) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (selected !== null) {
+            input.value = formatAccountChoice(selected);
+          }
+          close();
         }
+        return;
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (!isOpen()) {
+          renderOptions('');
+        } else {
+          highlight(activeIndex < renderedOptions.length - 1 ? activeIndex + 1 : 0);
+        }
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (!isOpen()) {
+          renderOptions('');
+        } else {
+          highlight(activeIndex > 0 ? activeIndex - 1 : renderedOptions.length - 1);
+        }
+        return;
+      }
+      if (event.key === 'Enter' && isOpen()) {
+        event.preventDefault();
+        const chosen =
+          activeIndex >= 0 && activeIndex < renderedOptions.length
+            ? renderedOptions[activeIndex]
+            : resolveAccountInput(available, input.value);
+        if (chosen !== null) {
+          commit(chosen, false);
+        }
+      }
+    },
+    listenerOpts,
+  );
+
+  input.addEventListener(
+    'blur',
+    (event) => {
+      if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) {
+        return;
+      }
+      const resolved = resolveAccountInput(available, input.value);
+      if (resolved !== null) {
+        const changed = selected?.number !== resolved.number;
+        selected = resolved;
+        input.value = formatAccountChoice(resolved);
+        close();
+        if (changed) onSelect(resolved);
+        return;
+      }
+      if (input.value.trim() === '') {
+        const hadSelection = selected !== null;
+        selected = null;
+        close();
+        if (hadSelection) onSelect(null);
+        return;
+      }
+      close();
+    },
+    listenerOpts,
+  );
+
+  toggleBtn.addEventListener(
+    'mousedown',
+    (event) => {
+      event.preventDefault();
+      if (isOpen()) {
+        close();
+      } else {
+        input.focus();
+        renderOptions('');
+      }
+    },
+    listenerOpts,
+  );
+
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (event.target instanceof Node && !container.contains(event.target) && isOpen()) {
         close();
       }
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      if (!isOpen()) {
-        renderOptions('');
-      } else {
-        highlight(activeIndex < renderedOptions.length - 1 ? activeIndex + 1 : 0);
-      }
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (!isOpen()) {
-        renderOptions('');
-      } else {
-        highlight(activeIndex > 0 ? activeIndex - 1 : renderedOptions.length - 1);
-      }
-      return;
-    }
-    if (event.key === 'Enter' && isOpen()) {
-      event.preventDefault();
-      const chosen =
-        activeIndex >= 0 && activeIndex < renderedOptions.length
-          ? renderedOptions[activeIndex]
-          : resolveAccountInput(available, input.value);
-      if (chosen !== null) {
-        commit(chosen, false);
-      }
-    }
-  });
-
-  input.addEventListener('blur', () => {
-    const resolved = resolveAccountInput(available, input.value);
-    if (resolved !== null) {
-      const changed = selected?.number !== resolved.number;
-      selected = resolved;
-      input.value = formatAccountChoice(resolved);
-      close();
-      if (changed) onSelect(resolved);
-      return;
-    }
-    if (input.value.trim() === '') {
-      const hadSelection = selected !== null;
-      selected = null;
-      close();
-      if (hadSelection) onSelect(null);
-      return;
-    }
-    close();
-  });
-
-  toggleBtn.addEventListener('mousedown', (event) => {
-    event.preventDefault();
-    if (isOpen()) {
-      close();
-    } else {
-      input.focus();
-      renderOptions('');
-    }
-  });
-
-  document.addEventListener('click', (event) => {
-    if (event.target instanceof Node && !container.contains(event.target) && isOpen()) {
-      close();
-    }
-  });
+    },
+    listenerOpts,
+  );
 
   return {
     setAccounts(accounts: readonly CatalogueAccount[]): { clearedIncompatible: boolean } {
@@ -639,6 +699,10 @@ export function mountMottakAccountPicker(options: {
       if (isOpen()) {
         renderOptions('');
       }
+    },
+    destroy(): void {
+      close();
+      listenerAbort.abort();
     },
   };
 }

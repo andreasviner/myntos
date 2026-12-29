@@ -11,10 +11,12 @@ from fastapi import APIRouter, File, Form, Query, Response, UploadFile
 
 from myntos.aksjonaer import compute, register_prefill, service, xmlwriter
 from myntos.aksjonaer import pdf as aksjonaer_pdf
+from myntos.aksjonaer._bounds import MAX_DB_INT32
 from myntos.aksjonaer.errors import (
     AksjonaerPrefillNotFoundError,
     AksjonaerRemoteError,
     AksjonaerSubmissionNotAvailableError,
+    DuplicateShareClassError,
     InvalidAksjonaerDataError,
     ShareClassNotFoundError,
     ShareholderNotFoundError,
@@ -29,11 +31,13 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response, read_upload_capped
+from myntos.api.v1.companies_register import role_to_response as _role_to_response
 from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.formatting import filename_orgnr
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.identity.access import Permission, require_permission
@@ -49,11 +53,12 @@ from .helpers import (
     _call_today,
     _default_year,
     _register_prefill_response,
-    _role_to_response,
     _share_class_response,
     _YearQuery,
     is_submission_available,
+    lock_company_for_aksjonaer_write,
     logger,
+    refresh_company_system_users,
 )
 from .schemas import (
     PrefillBody,
@@ -76,7 +81,7 @@ async def preview_aksjonaer_xml(
     aar: Annotated[int, Query(ge=2000, le=2100)],
     klasse: Annotated[str, Query(min_length=2, max_length=2)] = "01",
     skjema: Literal["hovedskjema", "underskjema"] = "hovedskjema",
-    aksjonaer_id: int | None = None,
+    aksjonaer_id: Annotated[int | None, Query(ge=1, le=MAX_DB_INT32)] = None,
 ) -> Response:
     """Download the generated RF-1086 Hovedskjema or RF-1086-U Underskjema XML.
 
@@ -222,17 +227,24 @@ async def fetch_aksjonaer_prefill(
             "ennå. Opprett og godkjenn systembrukeren under Innstillinger for selskapet."
         )
 
+    company_id = company.id
+    membership_id = context.membership.id
+    actor_user_id = context.membership.user_id
+    session_id = context.session.id if context.session is not None else None
+    agent_key_id = context.agent_key.id if context.agent_key is not None else None
+    sysuser_external_ref = sysuser.external_ref
+    await release_db_before_io(db)
     try:
         token = await _call_get_token_provider().get_access_token(
             [ske_aksjonaer.SCOPE],
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=sysuser_external_ref,
         )
         oppgave_status, docs = await ske_aksjonaer.fetch_all_prefill(
             token, year=body.aar, orgnr=orgnr, settings=settings
         )
     except (MaskinportenError, ske_aksjonaer.SkatteetatenAksjonaerError) as err:
-        logger.exception("RF-1086 prefill failed for company %s year %s", company.id, body.aar)
+        logger.exception("RF-1086 prefill failed for company %s year %s", company_id, body.aar)
         detail = (
             err.user_message()
             if isinstance(err, ske_aksjonaer.SkatteetatenAksjonaerError)
@@ -249,10 +261,37 @@ async def fetch_aksjonaer_prefill(
     parsed = xmlwriter.parse_prefill_documents(
         [(doc.aksjeklasse, doc.dokument) for doc in docs],
         for_year=body.aar,
+        expected_orgnr=orgnr,
     )
-    class_count, holder_count = await service.import_prefill(db, company=company, parsed=parsed)
+    # Re-lock User -> Company and re-verify live session/key, membership, 2FA,
+    # company open/non-test/orgnr, and systembruker approval before writing.
+    fresh_company, _, _ = await lock_company_for_aksjonaer_write(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=actor_user_id,
+        session_id=session_id,
+        agent_key_id=agent_key_id,
+        feature="Henting av prefill fra Skatteetaten (RF-1086)",
+        expected_orgnr=orgnr,
+        orgnr_changed_detail=(
+            "organisasjonsnummeret ble endret mens oppslaget mot Skatteetaten pågikk. Prøv igjen."
+        ),
+    )
+    await refresh_company_system_users(db, fresh_company.id)
+    fresh_sysuser = await systemuser_service.approved_for_resource(
+        db, fresh_company, systemregister.AKSJONAERREGISTER_RESOURCE
+    )
+    if fresh_sysuser is None or fresh_sysuser.external_ref != sysuser_external_ref:
+        raise SystemUserNotApprovedError(
+            "Selskapet har ikke en godkjent Altinn-systembruker for aksjonærregisteroppgaven "
+            "ennå. Opprett og godkjenn systembrukeren under Innstillinger for selskapet."
+        )
+    class_count, holder_count = await service.import_prefill(
+        db, company=fresh_company, parsed=parsed
+    )
     return PrefillResultResponse(
-        company_id=company.id,
+        company_id=fresh_company.id,
         year=body.aar,
         oppgave_status=oppgave_status,
         share_classes_imported=class_count,
@@ -301,17 +340,37 @@ async def fetch_aksjonaer_from_register(
     )
     req = body or RegisterPrefillBody()
     year = req.aar if req.aar is not None else _default_year(_call_today())
+    company_id = company.id
+    membership_id = context.membership.id
+    actor_user_id = context.membership.user_id
+    session_id = context.session.id if context.session is not None else None
+    agent_key_id = context.agent_key.id if context.agent_key is not None else None
 
+    await release_db_before_io(db)
     unit = await brreg.lookup_unit(orgnr)
     roles: list[brreg.Role] | None = None
     with contextlib.suppress(brreg.BrregError):
         roles = await brreg.fetch_roles(orgnr, parent_orgnr=unit.parent_orgnr)
 
+    # Re-lock User -> Company in canonical order and re-verify active caller,
+    # session/agent-key, membership, 2FA, open non-test company, and orgnr
+    # before writing the register snapshot or auto-creating class 01.
+    fresh_company, _, _ = await lock_company_for_aksjonaer_write(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=actor_user_id,
+        session_id=session_id,
+        agent_key_id=agent_key_id,
+        feature="Henting av aksjekapital fra Enhetsregisteret",
+        expected_orgnr=orgnr,
+    )
+
     unit_response = RegisteredUnitResponse(**asdict(unit))
     role_responses = None if roles is None else [_role_to_response(role) for role in roles]
     snapshot = await ledger_service.store_register_snapshot(
         db,
-        company=company,
+        company=fresh_company,
         unit=unit_response.model_dump(mode="json"),
         roles=(
             None
@@ -330,44 +389,54 @@ async def fetch_aksjonaer_from_register(
     created_sc: ShareClass | None = None
     share_class_created = False
     if req.opprett_aksjeklasse:
-        existing_classes = await service.list_share_classes(db, company)
+        # Canonical Company FOR UPDATE is already held above so concurrent
+        # auto-setup calls serialize idempotently instead of raising 409.
+        existing_classes = await service.list_share_classes(
+            db, fresh_company, populate_existing=True
+        )
         existing_01 = next((c for c in existing_classes if c.code == "01"), None)
         if existing_01 is not None:
             created_sc = existing_01
         elif not existing_classes:
-            if (
-                not prefill.newly_founded_in_year
-                and (prefill.established_on is None or prefill.established_on.year < year)
-                and prefill.share_capital is not None
-                and prefill.currency == "NOK"
-                and prefill.shares is not None
-                and prefill.shares > 0
-                and prefill.par_value is not None
-                and prefill.par_value_exact
-            ):
-                created_sc = await service.create_share_class(
-                    db,
-                    company=company,
-                    code="01",
-                    name="Ordinære aksjer",
-                    opening_year=year - 1,
-                    opening_shares=prefill.shares,
-                    opening_par_value=prefill.par_value,
-                    opening_share_capital=prefill.share_capital,
-                    opening_paid_in_capital=prefill.share_capital,
-                    opening_paid_in_premium=Decimal("0.00"),
+            try:
+                if (
+                    not prefill.newly_founded_in_year
+                    and (prefill.established_on is None or prefill.established_on.year < year)
+                    and prefill.share_capital is not None
+                    and prefill.currency == "NOK"
+                    and prefill.shares is not None
+                    and prefill.shares > 0
+                    and prefill.par_value is not None
+                    and prefill.par_value_exact
+                ):
+                    created_sc = await service.create_share_class(
+                        db,
+                        company=fresh_company,
+                        code="01",
+                        name="Ordinære aksjer",
+                        opening_year=year - 1,
+                        opening_shares=prefill.shares,
+                        opening_par_value=prefill.par_value,
+                        opening_share_capital=prefill.share_capital,
+                        opening_paid_in_capital=prefill.share_capital,
+                        opening_paid_in_premium=Decimal("0.00"),
+                    )
+                else:
+                    created_sc = await service.create_share_class(
+                        db,
+                        company=fresh_company,
+                        code="01",
+                        name="Ordinære aksjer",
+                    )
+                share_class_created = True
+            except DuplicateShareClassError:
+                raced_classes = await service.list_share_classes(
+                    db, fresh_company, populate_existing=True
                 )
-            else:
-                created_sc = await service.create_share_class(
-                    db,
-                    company=company,
-                    code="01",
-                    name="Ordinære aksjer",
-                )
-            share_class_created = True
+                created_sc = next((c for c in raced_classes if c.code == "01"), None)
 
     return RegisterPrefillImportResponse(
-        company_id=company.id,
+        company_id=fresh_company.id,
         year=year,
         register_prefill=_register_prefill_response(prefill),
         share_class_created=share_class_created,
@@ -420,6 +489,10 @@ async def import_aksjonaer_xml(
             )
         content = await read_upload_capped(upload, max_bytes=remaining)
         total_bytes += len(content)
+        if total_bytes > max_total_bytes:
+            raise InvalidAksjonaerDataError(
+                "Opplastede filer overstiger maksgrensen på 25 MB samlet."
+            )
         raw_uploads.append((upload.filename or "rf1086.xml", content))
 
     xml_docs = xmlwriter.extract_xml_documents_from_uploads(raw_uploads)

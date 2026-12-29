@@ -14,7 +14,7 @@ import {
   type EmailStylePreview,
   type PdfStyle,
 } from './api';
-import { setStatus, show } from './dom';
+import { setInputsDisabled, setStatus, show } from './dom';
 import { currentLanguage, t } from './i18n';
 import {
   EMAIL_LOGO_LAYOUT_VALUES,
@@ -26,6 +26,7 @@ import {
 import { DEFAULT_PDF_STYLE, normalizePdfStyle, PDF_STYLE_VALUES, pdfStyleLabel } from './pdfstyle';
 
 const EMAIL_PREVIEW_DIALOG_ID = 'myntos-email-style-preview-dialog';
+let activeSampleEmailCleanup: (() => void) | null = null;
 
 interface EmailExampleDialogVariant<T extends string> {
   title: string;
@@ -42,6 +43,8 @@ interface EmailExampleDialogVariant<T extends string> {
 }
 
 function openSampleEmailDialog<T extends string>(variant: EmailExampleDialogVariant<T>): void {
+  activeSampleEmailCleanup?.();
+
   let existing = document.getElementById(EMAIL_PREVIEW_DIALOG_ID) as HTMLDialogElement | null;
   if (existing === null) {
     existing = document.createElement('dialog');
@@ -59,12 +62,20 @@ function openSampleEmailDialog<T extends string>(variant: EmailExampleDialogVari
   let currentValue: T = variant.initialValue;
   const activeValue: T = variant.activeValue;
   let ticket = 0;
+  let frameRef: HTMLIFrameElement | null = null;
 
-  const onClose = (): void => {
+  const cleanup = (): void => {
     ticket += 1;
-    dialog.removeEventListener('close', onClose);
+    if (frameRef !== null) {
+      frameRef.srcdoc = '';
+    }
+    dialog.removeEventListener('close', cleanup);
+    if (activeSampleEmailCleanup === cleanup) {
+      activeSampleEmailCleanup = null;
+    }
   };
-  dialog.addEventListener('close', onClose);
+  activeSampleEmailCleanup = cleanup;
+  dialog.addEventListener('close', cleanup);
 
   // --- Header ---
   const head = document.createElement('div');
@@ -119,7 +130,9 @@ function openSampleEmailDialog<T extends string>(variant: EmailExampleDialogVari
   metaBar.hidden = true;
   const subjectSpan = document.createElement('span');
   const subjectStrong = document.createElement('strong');
+  subjectStrong.setAttribute('data-no-translate', '');
   const replySpan = document.createElement('span');
+  replySpan.setAttribute('data-no-translate', '');
   metaBar.append(subjectSpan, replySpan);
 
   const statusText = document.createElement('p');
@@ -128,7 +141,9 @@ function openSampleEmailDialog<T extends string>(variant: EmailExampleDialogVari
   const frame = document.createElement('iframe');
   frame.className = 'pdf-style-preview-frame';
   frame.setAttribute('sandbox', '');
+  frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.hidden = true;
+  frameRef = frame;
 
   stage.append(metaBar, statusText, frame);
 
@@ -202,6 +217,7 @@ function openSampleEmailDialog<T extends string>(variant: EmailExampleDialogVari
     } catch (error: unknown) {
       if (mine !== ticket || !dialog.open) return;
       frame.classList.remove('is-reloading');
+      frame.srcdoc = '';
       show(frame, false);
       show(metaBar, false);
       statusText.textContent =
@@ -272,7 +288,8 @@ export function openEmailLogoLayoutExampleDialog(
   options: OpenEmailLogoLayoutExampleOptions,
 ): void {
   const style = normalizePdfStyle(options.style);
-  const activeLayout = options.activeLayout ?? options.initialLayout;
+  const initialLayout = normalizeEmailLogoLayout(options.initialLayout);
+  const activeLayout = normalizeEmailLogoLayout(options.activeLayout ?? initialLayout);
   openSampleEmailDialog<EmailLogoLayout>({
     title: t('Eksempel på firmalogo i e-post', 'Sample company logo in email'),
     subtitle: t(
@@ -284,7 +301,7 @@ export function openEmailLogoLayoutExampleDialog(
       'Choose email logo placement to preview',
     ),
     values: EMAIL_LOGO_LAYOUT_VALUES,
-    initialValue: options.initialLayout,
+    initialValue: initialLayout,
     activeValue: activeLayout,
     labelOf: emailLogoLayoutLabel,
     fetchPreview: (layout) =>
@@ -325,7 +342,16 @@ export function mountCompanyEmailStylePicker(
   let currentStyle: PdfStyle = DEFAULT_PDF_STYLE;
   let currentLogoLayout: EmailLogoLayout = 'side_by_side';
   let currentWritable = false;
-  let saving = false;
+  let saveSeq = 0;
+  let inFlightSeq: number | null = null;
+
+  const isSaving = (): boolean => inFlightSeq !== null;
+
+  function syncBusyState(): void {
+    const busy = isSaving();
+    setInputsDisabled(radios, !currentWritable || busy);
+    if (previewBtn !== null) previewBtn.disabled = busy;
+  }
 
   function applyChecked(style: PdfStyle): void {
     for (const radio of radios) {
@@ -333,27 +359,21 @@ export function mountCompanyEmailStylePicker(
     }
   }
 
-  function applyDisabled(): void {
-    const disabled = !currentWritable || saving;
-    for (const radio of radios) {
-      radio.disabled = disabled;
-    }
-  }
-
   function saveStyle(nextStyle: PdfStyle): void {
-    if (!currentWritable || saving || currentCompanyId === null) return;
+    if (!currentWritable || isSaving() || currentCompanyId === null) return;
     if (nextStyle === currentStyle) return;
 
     const previousStyle = currentStyle;
     const companyId = currentCompanyId;
-    saving = true;
+    const seq = ++saveSeq;
+    inFlightSeq = seq;
     applyChecked(nextStyle);
-    applyDisabled();
+    syncBusyState();
     if (statusEl !== null) setStatus(statusEl, '');
 
     void updateFakturaEmailStyle(companyId, { invoice_email_style: nextStyle })
       .then((res) => {
-        if (currentCompanyId !== companyId) return;
+        if (seq !== saveSeq || currentCompanyId !== companyId) return;
         currentStyle = normalizePdfStyle(res.invoice_email_style ?? nextStyle);
         applyChecked(currentStyle);
         onSaved(currentStyle);
@@ -366,7 +386,7 @@ export function mountCompanyEmailStylePicker(
         }
       })
       .catch((error: unknown) => {
-        if (currentCompanyId !== companyId) return;
+        if (seq !== saveSeq || currentCompanyId !== companyId) return;
         currentStyle = previousStyle;
         applyChecked(previousStyle);
         if (statusEl !== null) {
@@ -382,20 +402,26 @@ export function mountCompanyEmailStylePicker(
         }
       })
       .finally(() => {
-        saving = false;
-        applyDisabled();
+        if (inFlightSeq !== seq) return;
+        inFlightSeq = null;
+        syncBusyState();
       });
   }
 
   if (previewBtn !== null) {
     previewBtn.addEventListener('click', () => {
-      if (currentCompanyId === null) return;
+      if (currentCompanyId === null || isSaving()) return;
+      const openedCompanyId = currentCompanyId;
       openEmailStyleExampleDialog({
-        companyId: currentCompanyId,
+        companyId: openedCompanyId,
         initialStyle: currentStyle,
         activeStyle: currentStyle,
         logoLayout: currentLogoLayout,
-        onChooseStyle: currentWritable ? (chosen) => saveStyle(chosen) : undefined,
+        onChooseStyle: currentWritable
+          ? (chosen) => {
+              if (currentCompanyId === openedCompanyId) saveStyle(chosen);
+            }
+          : undefined,
       });
     });
   }
@@ -408,11 +434,13 @@ export function mountCompanyEmailStylePicker(
       currentLogoLayout = normalizeEmailLogoLayout(state.logoLayout);
     }
     currentWritable = state.writable;
-    if (companyChanged && statusEl !== null) {
-      setStatus(statusEl, '');
+    if (companyChanged) {
+      saveSeq += 1;
+      inFlightSeq = null;
+      if (statusEl !== null) setStatus(statusEl, '');
     }
     applyChecked(currentStyle);
-    applyDisabled();
+    syncBusyState();
     if (previewBtn !== null) show(previewBtn, true);
   }
 

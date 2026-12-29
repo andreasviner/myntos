@@ -23,6 +23,7 @@ import {
 } from './api';
 import { hydrateSignedInChrome } from './chrome';
 import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
+import { safeLocalStorage as storage, safeSessionStorage } from './storage';
 import { clearCompanyLogoCache, renderCompanyAvatar } from './companylogo';
 import { applyFeatures, loadFeatures } from './features';
 import { syncLanguageFromSession, t } from './i18n';
@@ -54,15 +55,6 @@ export type SessionStatus = 'pending' | 'authenticated' | 'unauthenticated' | 'u
 const SESSION_RETRY_MAX_ELAPSED_MS = 4000;
 const SESSION_RETRY_DELAY_MS = 1200;
 
-function storage(): Storage | null {
-  // Private-mode Safari and locked-down browsers throw on access, not on use.
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 export function rememberAuth(state: AuthState): void {
   const store = storage();
   if (store === null) return;
@@ -87,14 +79,29 @@ export function setAuthState(state: AuthState): void {
  * and no more, because the API decides.
  */
 export function signedInHint(): boolean {
-  return storage()?.getItem(HINT_KEY) === '1';
+  try {
+    return storage()?.getItem(HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 let pending: Promise<Session | null> | null = null;
 let lastSession: Session | null = null;
 let lastStatus: SessionStatus = 'pending';
+let sessionGeneration = 0;
 let retryingConnection = false;
 let unreachableListenersBound = false;
+let foreignSwitchBound = false;
+const sessionClearHooks = new Set<() => void>();
+
+/**
+ * Register a module-level cache reset to run on `clearClientSessionState()`
+ * without introducing circular imports back into `session.ts`.
+ */
+export function registerSessionClearHook(hook: () => void): void {
+  sessionClearHooks.add(hook);
+}
 
 /** Outcome of the latest `/auth/me` check on this page load. */
 export function sessionStatus(): SessionStatus {
@@ -113,14 +120,18 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function fetchSession(): Promise<Session | null> {
+  const gen = ++sessionGeneration;
   lastStatus = 'pending';
   const startedAt = Date.now();
   try {
     const session = await getSession();
+    if (gen !== sessionGeneration) return lastSession;
     lastSession = session;
     lastStatus = 'authenticated';
+    if (session.features !== undefined) applyFeatures(session.features);
     return session;
   } catch (error) {
+    if (gen !== sessionGeneration) return lastSession;
     // 401 is the ordinary answer for a visitor or an expired cookie, not a failure.
     if (error instanceof ApiError && error.isUnauthenticated) {
       lastSession = null;
@@ -136,12 +147,16 @@ async function fetchSession(): Promise<Session | null> {
       Date.now() - startedAt < SESSION_RETRY_MAX_ELAPSED_MS
     ) {
       await sleep(SESSION_RETRY_DELAY_MS);
+      if (gen !== sessionGeneration) return lastSession;
       try {
         const session = await getSession();
+        if (gen !== sessionGeneration) return lastSession;
         lastSession = session;
         lastStatus = 'authenticated';
+        if (session.features !== undefined) applyFeatures(session.features);
         return session;
       } catch (retryError) {
+        if (gen !== sessionGeneration) return lastSession;
         if (retryError instanceof ApiError && retryError.isUnauthenticated) {
           lastSession = null;
           lastStatus = 'unauthenticated';
@@ -300,15 +315,13 @@ export function applyChrome(session: Session | null): void {
     // would paint the previous account's person and company on the next visit.
     // The company's *id* is kept (see `forgetActiveCompanyName`): a regnskapsfører
     // whose cookie expired returns to the same client after signing back in.
+    resetTransientSessionHints();
     forgetChrome();
     forgetActiveCompanyName();
     clearCompanyLogoCache();
-    paintCompanyLogo(null);
-    for (const badge of document.querySelectorAll<HTMLElement>('[data-session-sandbox]')) {
-      badge.hidden = true;
-    }
-    for (const banner of document.querySelectorAll<HTMLElement>('[data-test-company-banner]')) {
-      banner.hidden = true;
+    showCompanyName('');
+    for (const node of document.querySelectorAll<HTMLElement>('[data-session-name]')) {
+      node.textContent = '';
     }
   } else {
     if (session.features !== undefined) {
@@ -415,12 +428,15 @@ function watchSessionUnreachable(): void {
  * `storage` fires only in the *other* tabs, which is exactly the audience.
  */
 function watchForForeignSwitch(): void {
+  if (foreignSwitchBound) return;
   const notice = document.querySelector<HTMLElement>('[data-company-switched]');
   if (notice === null) return;
+  foreignSwitchBound = true;
   notice.querySelector('[data-company-reload]')?.addEventListener('click', () => {
     window.location.reload();
   });
-  window.addEventListener('storage', () => {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key !== null && event.key !== 'myntos.company') return;
     if (!activeCompanyMovedElsewhere()) return;
     notice.hidden = false;
   });
@@ -442,26 +458,52 @@ function clearAnalyseCache(): void {
 }
 
 function clearSessionStorageKeys(options: { keepPendingInvite?: boolean } = {}): void {
+  const sess = safeSessionStorage();
+  if (sess === null) return;
   try {
     if (!options.keepPendingInvite) {
-      window.sessionStorage.removeItem('myntos.pending-invite');
+      sess.removeItem('myntos.pending-invite');
     }
-    window.sessionStorage.removeItem('myntos.ki.handoff');
-    window.sessionStorage.removeItem('myntos.etter-id-porten');
-    window.sessionStorage.removeItem('myntos.ehf-oppsett');
-    window.sessionStorage.removeItem('myntos.operator-key');
-    window.sessionStorage.removeItem('myntos.bekreft-selskap');
-    window.sessionStorage.removeItem('myntos_psd2_return_ctx');
+    sess.removeItem('myntos.ki.handoff');
+    sess.removeItem('myntos.etter-id-porten');
+    sess.removeItem('myntos.ehf-oppsett');
+    sess.removeItem('myntos.operator-key');
+    sess.removeItem('myntos.bekreft-selskap');
+    sess.removeItem('myntos_psd2_return_ctx');
     const psd2Keys: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i += 1) {
-      const key = window.sessionStorage.key(i);
+    for (let i = 0; i < sess.length; i += 1) {
+      const key = sess.key(i);
       if (key !== null && key.startsWith('myntos.psd2-auto-fetch:')) {
         psd2Keys.push(key);
       }
     }
-    for (const key of psd2Keys) window.sessionStorage.removeItem(key);
+    for (const key of psd2Keys) sess.removeItem(key);
   } catch {
     // Ignore locked-down storage errors.
+  }
+}
+
+function resetTransientSessionHints(): void {
+  clearPendingIdempotencyKeys();
+  for (const hook of sessionClearHooks) {
+    try {
+      hook();
+    } catch {
+      // Cache reset hooks must never block sign-out or 401 cleanup.
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const ds = document.documentElement.dataset;
+    delete ds.books;
+    delete ds.company;
+    delete ds.portalOnly;
+    delete ds.salesOnly;
+    delete ds.quotesOnly;
+  }
+  if (typeof window !== 'undefined') {
+    const win = window as unknown as { myntosCompany?: unknown; myntosHint?: unknown };
+    delete win.myntosCompany;
+    delete win.myntosHint;
   }
 }
 
@@ -472,16 +514,14 @@ function clearSessionStorageKeys(options: { keepPendingInvite?: boolean } = {}):
 export function clearClientSessionState(
   options: { keepCompanyId?: boolean; keepPendingInvite?: boolean } = {},
 ): void {
+  sessionGeneration += 1;
   pending = null;
   lastSession = null;
   lastStatus = 'unauthenticated';
-  clearPendingIdempotencyKeys();
+  resetTransientSessionHints();
   hideSessionUnreachableNotice();
   rememberAuth('ut');
-  if (typeof document !== 'undefined') {
-    setAuthState('ut');
-    delete document.documentElement.dataset.books;
-  }
+  if (typeof document !== 'undefined') setAuthState('ut');
   if (options.keepCompanyId) forgetActiveCompanyName();
   else clearActiveCompany();
   forgetChrome();
@@ -493,6 +533,8 @@ export function clearClientSessionState(
       store.removeItem('myntos.first-run-dismissed');
       store.removeItem('myntos.import-invite-dismissed');
       store.removeItem('myntos.ehf-nudge-skjult');
+      store.removeItem('myntos.ki-niva');
+      store.removeItem('myntos.community-card-dismissed');
       const scopedKeys: string[] = [];
       for (let i = 0; i < store.length; i += 1) {
         const key = store.key(i);
@@ -646,6 +688,7 @@ export function paintCompanyLogo(dataUrl: string | null, companyName = ''): void
 }
 
 function paintCompany(name: string, verified: boolean, testCompany = false): void {
+  if (typeof document === 'undefined') return;
   for (const node of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
     node.textContent = name;
   }

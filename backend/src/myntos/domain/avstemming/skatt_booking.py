@@ -22,17 +22,29 @@ journal after checking financial year and monthly period locks via
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.arsoppgjor.closing import normalised_form as _normalised_form
+from myntos.domain.avstemming._skatt_booking_db import (
+    _duplicate_forskuddsskatt_message,
+    _duplicate_skatteoppgjor_message,
+    _ensure_active_accounts,
+    _find_standing_tax_voucher,
+    _forskuddsskatt_source_document_id,
+    _lock_and_prepare_tax_posting,
+    _post_tax_voucher,
+    _skatteoppgjor_source_document_id,
+    _tax_journal,
+)
 from myntos.domain.avstemming.errors import InvalidTaxBookingError
-from myntos.domain.ledger import kontoplan, period_locks, posting
-from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger import period_locks
 from myntos.domain.ledger.chart import (
     ADVANCE_TAX_ACCOUNT,
     ADVANCE_TAX_VOUCHER_TYPE,
@@ -42,13 +54,10 @@ from myntos.domain.ledger.chart import (
     KNOWN_ACCOUNTS,
     PRIVATE_ACCOUNT,
     TAX_EXPENSE_ACCOUNT,
-    TAX_JOURNAL_DESCRIPTION,
     TAX_JOURNAL_ID,
-    TAX_JOURNAL_TYPE,
     TAX_PAYABLE_ACCOUNT,
     TAX_SETTLEMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import InactiveAccountError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -58,6 +67,26 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ORE, ZERO
+
+__all__ = [
+    "ForskuddsskattBooking",
+    "ForskuddsskattPlan",
+    "PlannedTaxLine",
+    "SettlementDirection",
+    "SkatteoppgjorBooking",
+    "SkatteoppgjorPlan",
+    "TaxBalancesSnapshot",
+    "_ensure_active_accounts",
+    "_find_standing_tax_voucher",
+    "_normalised_form",
+    "_tax_journal",
+    "book_forskuddsskatt",
+    "book_skatteoppgjor",
+    "format_nok",
+    "preview_forskuddsskatt",
+    "preview_skatteoppgjor",
+    "read_tax_balances",
+]
 
 SettlementDirection = Literal["restskatt", "tilgode", "oppgjort"]
 
@@ -157,15 +186,24 @@ class SkatteoppgjorBooking:
     voucher_type: str = TAX_SETTLEMENT_VOUCHER_TYPE
 
 
-def _normalised_form(company: Company) -> str | None:
-    form = (company.organisation_form or "").strip().upper()
-    return form or None
+_MAX_TAX_BOOKING_AMOUNT = Decimal("999999999999.99")
+_CTRL_SINGLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _reject_control_chars(value: str | None) -> None:
+    if value is not None and _CTRL_SINGLE_RE.search(value):
+        raise InvalidTaxBookingError("feltet inneholder ugyldige tegn")
 
 
 def _check_ore(value: Decimal, field_label: str, *, allow_negative: bool = False) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidTaxBookingError(f"{field_label} må være et gyldig beløp")
-    quantized = value.quantize(ORE)
+    if abs(value) > _MAX_TAX_BOOKING_AMOUNT:
+        raise InvalidTaxBookingError(f"{field_label} er for stort")
+    try:
+        quantized = value.quantize(ORE)
+    except InvalidOperation:
+        raise InvalidTaxBookingError(f"{field_label} er for stort") from None
     if value != quantized:
         raise InvalidTaxBookingError(f"{field_label} kan ikke ha brøkdeler av et øre")
     if not allow_negative and quantized < ZERO:
@@ -173,7 +211,7 @@ def _check_ore(value: Decimal, field_label: str, *, allow_negative: bool = False
     return quantized
 
 
-def _fmt_nok(amount: Decimal) -> str:
+def format_nok(amount: Decimal) -> str:
     sign = "-" if amount < ZERO else ""
     whole, _, cents = f"{abs(amount):,.2f}".partition(".")
     return f"{sign}{whole.replace(',', ' ')},{cents} kr"
@@ -259,37 +297,17 @@ async def _date_blocking_reason(db: AsyncSession, company: Company, on: date) ->
     return None
 
 
-async def _tax_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == TAX_JOURNAL_ID
-        )
-    )
-    if journal is None:
-        journal = Journal(
-            company_id=company.id,
-            journal_id=TAX_JOURNAL_ID,
-            description=TAX_JOURNAL_DESCRIPTION,
-            journal_type=TAX_JOURNAL_TYPE,
-        )
-        db.add(journal)
-        await db.flush()
-    return journal
-
-
-async def _ensure_active_accounts(
-    db: AsyncSession, company: Company, numbers: set[str]
-) -> dict[str, Account]:
-    resolved: dict[str, Account] = {}
-    for number in sorted(numbers):
-        account = await kontoplan.ensure_seeded_account(db, company=company, number=number)
-        if not account.is_active:
-            raise InactiveAccountError(
-                f"konto {account.account_number} ({account.description}) er deaktivert. "
-                "Aktiver kontoen under Kontoplan før du bokfører."
-            )
-        resolved[number] = account
-    return resolved
+def _validate_forskuddsskatt_inputs(
+    *, income_year: int, amount: Decimal, term: int | None
+) -> Decimal:
+    if not 2000 <= income_year <= 2100:
+        raise InvalidTaxBookingError("inntektsåret må være mellom 2000 og 2100")
+    checked_amount = _check_ore(amount, "Beløpet")
+    if checked_amount <= ZERO:
+        raise InvalidTaxBookingError("beløpet for forskuddsskatt må være større enn 0")
+    if term is not None and not 1 <= term <= 4:
+        raise InvalidTaxBookingError("termin for forskuddsskatt må være mellom 1 og 4")
+    return checked_amount
 
 
 # --- 1. Forskuddsskatt ------------------------------------------------------------
@@ -306,13 +324,10 @@ async def preview_forskuddsskatt(
     description: str | None = None,
 ) -> ForskuddsskattPlan:
     """Plan a forskuddsskatt voucher without writing anything to the ledger."""
-    if not 2000 <= income_year <= 2100:
-        raise InvalidTaxBookingError("inntektsåret må være mellom 2000 og 2100")
-    checked_amount = _check_ore(amount, "Beløpet")
-    if checked_amount <= ZERO:
-        raise InvalidTaxBookingError("beløpet for forskuddsskatt må være større enn 0")
-    if term is not None and not 1 <= term <= 4:
-        raise InvalidTaxBookingError("termin for forskuddsskatt må være mellom 1 og 4")
+    checked_amount = _validate_forskuddsskatt_inputs(
+        income_year=income_year, amount=amount, term=term
+    )
+    _reject_control_chars(description)
 
     form = _normalised_form(company)
     is_enk = form == "ENK"
@@ -368,6 +383,23 @@ async def preview_forskuddsskatt(
     )
 
     blocking_reason = await _date_blocking_reason(db, company, payment_date)
+    if blocking_reason is None:
+        source_doc_id = _forskuddsskatt_source_document_id(
+            income_year=income_year,
+            payment_date=payment_date,
+            amount=checked_amount,
+            term=term,
+        )
+        existing = await _find_standing_tax_voucher(
+            db,
+            company=company,
+            voucher_type=ADVANCE_TAX_VOUCHER_TYPE,
+            source_document_id=source_doc_id,
+        )
+        if existing is not None:
+            blocking_reason = _duplicate_forskuddsskatt_message(
+                income_year=income_year, term=term, voucher_no=existing.transaction_id
+            )
     return ForskuddsskattPlan(
         income_year=income_year,
         payment_date=payment_date,
@@ -399,52 +431,69 @@ async def book_forskuddsskatt(
     created_by_user_id: int | None = None,
 ) -> ForskuddsskattBooking:
     """Preview or post an immutable VAT-free forskuddsskatt voucher in ``BILAG``."""
+    if preview_only:
+        plan = await preview_forskuddsskatt(
+            db,
+            company=company,
+            income_year=income_year,
+            payment_date=payment_date,
+            amount=amount,
+            term=term,
+            description=description,
+        )
+        return ForskuddsskattBooking(plan=plan, preview_only=True)
+
+    checked_amount = _validate_forskuddsskatt_inputs(
+        income_year=income_year, amount=amount, term=term
+    )
+    _reject_control_chars(description)
+    company, year, journal = await _lock_and_prepare_tax_posting(
+        db, company=company, posting_date=payment_date
+    )
+    source_doc_id = _forskuddsskatt_source_document_id(
+        income_year=income_year,
+        payment_date=payment_date,
+        amount=checked_amount,
+        term=term,
+    )
+    existing = await _find_standing_tax_voucher(
+        db,
+        company=company,
+        voucher_type=ADVANCE_TAX_VOUCHER_TYPE,
+        source_document_id=source_doc_id,
+    )
+    if existing is not None:
+        raise InvalidTaxBookingError(
+            _duplicate_forskuddsskatt_message(
+                income_year=income_year, term=term, voucher_no=existing.transaction_id
+            )
+        )
+
     plan = await preview_forskuddsskatt(
         db,
         company=company,
         income_year=income_year,
         payment_date=payment_date,
-        amount=amount,
+        amount=checked_amount,
         term=term,
         description=description,
     )
-    if preview_only:
-        return ForskuddsskattBooking(plan=plan, preview_only=True)
-
-    # Enforce closed financial year, period lock, earliest year, and wound-up rules.
-    year = await ledger_service.ensure_financial_year(
-        db, company, payment_date.year, on=payment_date
-    )
-    accounts = await _ensure_active_accounts(
-        db, company, {line.account_number for line in plan.lines}
-    )
-    journal = await _tax_journal(db, company)
-
-    transaction = Transaction(
-        journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(db, journal.id, year.year),
-        financial_year=year.year,
-        period=payment_date.month,
-        transaction_date=payment_date,
-        gl_posting_date=payment_date,
-        description=plan.description[:255],
+    if not plan.postable:
+        raise InvalidTaxBookingError(
+            plan.blocking_reason or "forskuddsskatten kan ikke bokføres med oppgitte beløp"
+        )
+    transaction = await _post_tax_voucher(
+        db,
+        company=company,
+        journal=journal,
+        year=year,
+        posting_date=payment_date,
+        description=plan.description,
         voucher_type=ADVANCE_TAX_VOUCHER_TYPE,
+        source_document_id=source_doc_id,
+        lines=plan.lines,
         created_by_user_id=created_by_user_id,
     )
-    transaction.lines = [
-        TransactionLine(
-            record_id=str(index),
-            account=accounts[line.account_number],
-            description=line.description[:255],
-            debit=line.debit,
-            credit=line.credit,
-        )
-        for index, line in enumerate(plan.lines, start=1)
-    ]
-    posting.post(transaction)
-    db.add(transaction)
-    await db.flush()
-
     return ForskuddsskattBooking(
         plan=plan,
         preview_only=False,
@@ -483,6 +532,7 @@ async def preview_skatteoppgjor(
     """Compute exact Debit/Credit lines for a skatteoppgjør without mutating DB."""
     if not 2000 <= income_year <= 2100:
         raise InvalidTaxBookingError("inntektsåret må være mellom 2000 og 2100")
+    _reject_control_chars(description)
 
     assessed = _check_ore(assessed_tax, "Fastsatt skatt")
     interest = _check_ore(interest_amount, "Renter", allow_negative=True)
@@ -503,8 +553,12 @@ async def preview_skatteoppgjor(
     labels = await _account_labels(db, company)
 
     net_payable = (assessed - advance - interest).quantize(ORE)
+    if abs(net_payable) > _MAX_TAX_BOOKING_AMOUNT:
+        raise InvalidTaxBookingError("beløpet er for stort")
     computed_direction = _direction_for(net_payable)
     tax_correction = (assessed - provision).quantize(ORE) if not is_enk else ZERO
+    if abs(tax_correction) > _MAX_TAX_BOOKING_AMOUNT:
+        raise InvalidTaxBookingError("beløpet er for stort")
 
     voucher_desc = (description or "").strip()[:255] or f"Skatteoppgjør {income_year}"
     notes: list[str] = []
@@ -523,8 +577,8 @@ async def preview_skatteoppgjor(
 
     if settlement_direction is not None and settlement_direction != computed_direction:
         direction_names: dict[SettlementDirection, str] = {
-            "restskatt": f"restskatt ({_fmt_nok(abs(net_payable))} å betale)",
-            "tilgode": f"skatt til gode ({_fmt_nok(abs(net_payable))} å få tilbake)",
+            "restskatt": f"restskatt ({format_nok(abs(net_payable))} å betale)",
+            "tilgode": f"skatt til gode ({format_nok(abs(net_payable))} å få tilbake)",
             "oppgjort": "oppgjort (0,00 kr netto)",
         }
         blocking_reason = (
@@ -538,6 +592,8 @@ async def preview_skatteoppgjor(
     def _add(acc_no: str, line_desc: str, *, debit: Decimal = ZERO, credit: Decimal = ZERO) -> None:
         if debit == ZERO and credit == ZERO:
             return
+        if abs(debit) > _MAX_TAX_BOOKING_AMOUNT or abs(credit) > _MAX_TAX_BOOKING_AMOUNT:
+            raise InvalidTaxBookingError("beløpet er for stort")
         planned.append(
             PlannedTaxLine(
                 account_number=acc_no,
@@ -676,13 +732,13 @@ async def preview_skatteoppgjor(
 
             if net_payable > ZERO:
                 notes.append(
-                    f"Etter bokføring står {_fmt_nok(net_payable)} igjen som skyldig restskatt på "
-                    "konto 2500 inntil betalingen føres mot bank (1920)."
+                    f"Etter bokføring står {format_nok(net_payable)} igjen som skyldig "
+                    "restskatt på konto 2500 inntil betalingen føres mot bank (1920)."
                 )
             elif net_payable < ZERO:
                 notes.append(
-                    f"Etter bokføring står {_fmt_nok(-net_payable)} til gode på konto 2500 inntil "
-                    "utbetalingen fra Skatteetaten føres mot bank (1920)."
+                    f"Etter bokføring står {format_nok(-net_payable)} til gode på konto 2500 "
+                    "inntil utbetalingen fra Skatteetaten føres mot bank (1920)."
                 )
             else:
                 notes.append("Skatteoppgjøret går i null mot konto 2500 og 2540.")
@@ -697,9 +753,22 @@ async def preview_skatteoppgjor(
     date_issue = await _date_blocking_reason(db, company, settlement_date)
     if blocking_reason is None and date_issue is not None:
         blocking_reason = date_issue
+    if blocking_reason is None:
+        existing = await _find_standing_tax_voucher(
+            db,
+            company=company,
+            voucher_type=TAX_SETTLEMENT_VOUCHER_TYPE,
+            source_document_id=_skatteoppgjor_source_document_id(income_year),
+        )
+        if existing is not None:
+            blocking_reason = _duplicate_skatteoppgjor_message(
+                income_year=income_year, voucher_no=existing.transaction_id
+            )
 
     total_debit = sum((ln.debit for ln in planned), start=ZERO).quantize(ORE)
     total_credit = sum((ln.credit for ln in planned), start=ZERO).quantize(ORE)
+    if abs(total_debit) > _MAX_TAX_BOOKING_AMOUNT or abs(total_credit) > _MAX_TAX_BOOKING_AMOUNT:
+        raise InvalidTaxBookingError("beløpet er for stort")
 
     return SkatteoppgjorPlan(
         income_year=income_year,
@@ -741,6 +810,51 @@ async def book_skatteoppgjor(
     created_by_user_id: int | None = None,
 ) -> SkatteoppgjorBooking:
     """Preview or post an immutable VAT-free skatteoppgjør voucher in ``BILAG``."""
+    if preview_only:
+        plan = await preview_skatteoppgjor(
+            db,
+            company=company,
+            income_year=income_year,
+            settlement_date=settlement_date,
+            assessed_tax=assessed_tax,
+            advance_tax_paid=advance_tax_paid,
+            provision_booked=provision_booked,
+            interest_amount=interest_amount,
+            settlement_direction=settlement_direction,
+            book_bank_settlement=book_bank_settlement,
+            description=description,
+        )
+        return SkatteoppgjorBooking(plan=plan, preview_only=True)
+
+    if not 2000 <= income_year <= 2100:
+        raise InvalidTaxBookingError("inntektsåret må være mellom 2000 og 2100")
+    _reject_control_chars(description)
+    _check_ore(assessed_tax, "Fastsatt skatt")
+    _check_ore(interest_amount, "Renter", allow_negative=True)
+    if advance_tax_paid is not None:
+        _check_ore(advance_tax_paid, "Betalt forskuddsskatt")
+    if provision_booked is not None:
+        _check_ore(provision_booked, "Tidligere avsatt skatt (2500)")
+
+    # Lock BEFORE reading 2500/2540 balances so concurrent bookings never race on
+    # stale tax balances or double-post the same skatteoppgjør.
+    company, year, journal = await _lock_and_prepare_tax_posting(
+        db, company=company, posting_date=settlement_date
+    )
+    source_doc_id = _skatteoppgjor_source_document_id(income_year)
+    existing = await _find_standing_tax_voucher(
+        db,
+        company=company,
+        voucher_type=TAX_SETTLEMENT_VOUCHER_TYPE,
+        source_document_id=source_doc_id,
+    )
+    if existing is not None:
+        raise InvalidTaxBookingError(
+            _duplicate_skatteoppgjor_message(
+                income_year=income_year, voucher_no=existing.transaction_id
+            )
+        )
+
     plan = await preview_skatteoppgjor(
         db,
         company=company,
@@ -754,50 +868,23 @@ async def book_skatteoppgjor(
         book_bank_settlement=book_bank_settlement,
         description=description,
     )
-    if preview_only:
-        return SkatteoppgjorBooking(plan=plan, preview_only=True)
-
-    # Run period-lock and financial-year check first so locked months or closed
-    # years surface their exact domain error codes (period_locked / closed_financial_year).
-    year = await ledger_service.ensure_financial_year(
-        db, company, settlement_date.year, on=settlement_date
-    )
-
     if not plan.postable:
         raise InvalidTaxBookingError(
             plan.blocking_reason or "skatteoppgjøret kan ikke bokføres med oppgitte beløp"
         )
 
-    accounts = await _ensure_active_accounts(
-        db, company, {line.account_number for line in plan.lines}
-    )
-    journal = await _tax_journal(db, company)
-
-    transaction = Transaction(
-        journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(db, journal.id, year.year),
-        financial_year=year.year,
-        period=settlement_date.month,
-        transaction_date=settlement_date,
-        gl_posting_date=settlement_date,
-        description=plan.description[:255],
+    transaction = await _post_tax_voucher(
+        db,
+        company=company,
+        journal=journal,
+        year=year,
+        posting_date=settlement_date,
+        description=plan.description,
         voucher_type=TAX_SETTLEMENT_VOUCHER_TYPE,
+        source_document_id=source_doc_id,
+        lines=plan.lines,
         created_by_user_id=created_by_user_id,
     )
-    transaction.lines = [
-        TransactionLine(
-            record_id=str(index),
-            account=accounts[line.account_number],
-            description=line.description[:255],
-            debit=line.debit,
-            credit=line.credit,
-        )
-        for index, line in enumerate(plan.lines, start=1)
-    ]
-    posting.post(transaction)
-    db.add(transaction)
-    await db.flush()
-
     return SkatteoppgjorBooking(
         plan=plan,
         preview_only=False,

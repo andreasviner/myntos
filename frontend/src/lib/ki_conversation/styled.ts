@@ -5,8 +5,10 @@
  */
 
 import '../../styles/compact-cards.css';
+import '../../styles/ki-batch-and-context.css';
+import '../../styles/ki-batch-dialogs.css';
 import '../../styles/inline-invoice-card.css';
 import '../../styles/ki-action-cards.css';
 import '../../styles/ki-conversation.css';
 
-export { mountConversation, type Conversation } from './conversation';
+export { mountConversation } from './conversation';

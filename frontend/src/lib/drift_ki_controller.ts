@@ -16,7 +16,7 @@ import {
   type OperatorKiQuestion,
   type OperatorKiQuestionsView,
 } from './api';
-import { el, setStatus, show } from './dom';
+import { createStyledNode as node, el, setStatus, show } from './dom';
 import {
   KI_TRIAGE_HANDLED_ORDER,
   KI_TRIAGE_OPEN_ORDER,
@@ -45,17 +45,6 @@ export interface DriftKiHost {
 export interface DriftKiController {
   loadCurrent: () => void;
   reset: () => void;
-}
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (className) made.className = className;
-  if (text !== undefined) made.textContent = text;
-  return made;
 }
 
 function line(label: string, value: string): HTMLParagraphElement {
@@ -91,6 +80,10 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
   let kiQuestionsTotalMatching = 0;
   let kiQuestionsByStatus: Record<string, number> = {};
   let kiQuestionsTimer: number | null = null;
+  let classifyRefreshTimer: number | null = null;
+  let summarySeq = 0;
+  let listSeq = 0;
+  let classifySeq = 0;
   let showHandledKiChips = false;
 
   function selectedKiTriageStatus(): KiQuestionTriageStatus | 'all' {
@@ -356,20 +349,23 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
     picker.addEventListener('change', () => {
       const key = host.getKey();
       if (key === null) return;
+      const seq = listSeq;
       const next = Number(picker.value) as KiQuestionTriageStatus;
       picker.disabled = true;
       setStatus(rowStatus, t('Lagrer …', 'Saving …'), 'ok');
       void setOperatorKiQuestionStatus(key, item.number, next)
         .then(() => {
+          if (seq !== listSeq || host.getKey() === null) return;
           setStatus(rowStatus, t('Lagret', 'Saved'), 'ok');
           loadKiQuestions();
         })
         .catch((error: unknown) => {
+          if (seq !== listSeq || host.getKey() === null) return;
           picker.value = String(item.triage_status);
           host.failed(rowStatus, error, t('Fikk ikke lagret status.', 'Could not save status.'));
         })
         .finally(() => {
-          picker.disabled = false;
+          if (seq === listSeq) picker.disabled = false;
         });
     });
     actions.append(picker, rowStatus);
@@ -380,12 +376,15 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
   function loadKiQuestionsSummary(): void {
     const key = host.getKey();
     if (key === null || !isKiAvailable()) return;
+    const seq = ++summarySeq;
     void listOperatorKiQuestions(key, { include_items: false })
       .then((view) => {
+        if (seq !== summarySeq || host.getKey() === null) return;
         setStatus(kiQuestionsStatus, '');
         applyKiSummaryMeta(view);
       })
       .catch((error: unknown) => {
+        if (seq !== summarySeq || host.getKey() === null) return;
         if (error instanceof ApiError && error.status === 404) return;
         host.failed(
           kiQuestionsStatus,
@@ -398,6 +397,7 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
   function loadKiQuestions(): void {
     const key = host.getKey();
     if (key === null || !isKiAvailable()) return;
+    const seq = ++listSeq;
     const surface = kiQuestionsSurface.value as KiQuestionSurface | 'all';
     const triageStatus = selectedKiTriageStatus();
     const q = kiQuestionsSearch.value.trim();
@@ -410,6 +410,7 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
       include_items: true,
     })
       .then((view) => {
+        if (seq !== listSeq || host.getKey() === null) return;
         setStatus(kiQuestionsStatus, '');
         kiQuestionsTotalMatching = view.total_matching;
         applyKiSummaryMeta(view);
@@ -418,6 +419,7 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
         show(el('#ki-questions-empty'), view.items.length === 0);
       })
       .catch((error: unknown) => {
+        if (seq !== listSeq || host.getKey() === null) return;
         if (error instanceof ApiError && error.status === 404) return;
         host.failed(
           kiQuestionsStatus,
@@ -437,21 +439,38 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
   }
 
   function reset(): void {
+    summarySeq += 1;
+    listSeq += 1;
+    classifySeq += 1;
     if (kiQuestionsTimer !== null) {
       window.clearTimeout(kiQuestionsTimer);
       kiQuestionsTimer = null;
+    }
+    if (classifyRefreshTimer !== null) {
+      window.clearTimeout(classifyRefreshTimer);
+      classifyRefreshTimer = null;
     }
     kiQuestionsExpanded = false;
     kiQuestionsOffset = 0;
     kiQuestionsTotalMatching = 0;
     kiQuestionsByStatus = {};
     showHandledKiChips = false;
+    kiQuestionsClassify.disabled = false;
     kiQuestionsToggle.setAttribute('aria-expanded', 'false');
     kiQuestionsToggle.textContent = t('Vis KI-spørsmål', 'Show AI questions');
     show(kiQuestionsPanel, false);
+    kiQuestionsSearch.value = '';
+    el('#ki-questions-tally').textContent = '';
+    kiQuestionsSummaryEl.textContent = '';
+    setStatus(kiQuestionsStatus, '');
     kiQuestionsChips.replaceChildren();
     show(kiQuestionsChips, false);
     kiQuestionsList.replaceChildren();
+    show(el('#ki-questions-empty'), false);
+    kiPagerInfoTop.textContent = '';
+    kiPagerInfoBottom.textContent = '';
+    kiPageTop.textContent = '';
+    kiPageBottom.textContent = '';
     show(kiPagerTop, false);
     show(kiPagerBottom, false);
     show(kiQuestionsSummaryEl, false);
@@ -460,6 +479,7 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
   kiQuestionsClassify.addEventListener('click', () => {
     const key = host.getKey();
     if (key === null || !isKiAvailable()) return;
+    const seq = ++classifySeq;
     kiQuestionsClassify.disabled = true;
     setStatus(
       kiQuestionsStatus,
@@ -471,6 +491,7 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
     );
     void classifyOperatorKiQuestions(key, { limit: 200, background: true })
       .then((res) => {
+        if (seq !== classifySeq || host.getKey() === null) return;
         if (res.error) {
           setStatus(kiQuestionsStatus, res.error, 'error');
         } else if (res.already_running) {
@@ -491,7 +512,12 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
             ),
             'ok',
           );
-          window.setTimeout(() => {
+          if (classifyRefreshTimer !== null) {
+            window.clearTimeout(classifyRefreshTimer);
+          }
+          classifyRefreshTimer = window.setTimeout(() => {
+            classifyRefreshTimer = null;
+            if (seq !== classifySeq || host.getKey() === null) return;
             loadCurrent();
           }, 6000);
         } else {
@@ -502,15 +528,16 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
           );
         }
       })
-      .catch((error: unknown) =>
+      .catch((error: unknown) => {
+        if (seq !== classifySeq || host.getKey() === null) return;
         host.failed(
           kiQuestionsStatus,
           error,
           t('Kunne ikke starte klassifisering.', 'Could not start classification.'),
-        ),
-      )
+        );
+      })
       .finally(() => {
-        kiQuestionsClassify.disabled = false;
+        if (seq === classifySeq) kiQuestionsClassify.disabled = false;
       });
   });
 

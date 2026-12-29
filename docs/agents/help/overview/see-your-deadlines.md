@@ -26,7 +26,8 @@ nothing at all where it cannot know.
 
 ## Before they start
 
-Anyone with access to the company sees its deadlines, whatever their role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») sees its deadlines.
 Which deadlines appear depends on the company's organisation form and whether
 it is registered for VAT, both on the company page.
 
@@ -39,8 +40,8 @@ it is registered for VAT, both on the company page.
    to the matching filing page and period or year (for example `/mva/#2026-6`,
    `/aksjonaer/#2026`, `/skattemelding/#2026`, `/aarsregnskap/#2026`, or
    `/amelding/`).
-2. Click «Alle frister →» under the card, or «Frister» in the note at the
-   bottom of the overview, or open `https://myntos.no/frister/`. When more
+2. Click «Alle frister →» under the card, open «Mer» in the top menu →
+   «Frister», or go directly to `https://myntos.no/frister/`. When more
    than three are over the deadline, the link says so: «Alle frister, 5 over
    fristen →».
 3. The table has a row per deadline, soonest first:

@@ -45,6 +45,7 @@ from myntos.domain.koblinger.adapters.base import (
     FieldOption,
     fetch_bounded_bytes,
     fetch_bounded_response,
+    money_field,
     oslo_date_range_to_utc,
     parse_decimal_json,
     require_non_empty,
@@ -61,7 +62,6 @@ from myntos.domain.koblinger.canonical import (
     CanonicalSaleLine,
     ConnectorCategory,
     EventKind,
-    quantize_money,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -180,6 +180,7 @@ class ShopifyAdapter(BaseConnectorAdapter):
                         "Shopify Payments payouts (with fees)",
                     ),
                 ),
+                resets_sync_cursor=True,
             ),
         ),
         day_event_prefix="shopify_day_",
@@ -386,14 +387,15 @@ class ShopifyAdapter(BaseConnectorAdapter):
             seen_ids.add(pid)
             currency = str(payout.get("currency") or "NOK").upper()
             payout_date = to_oslo_date(payout.get("date") or oslo_today().isoformat())
-            summary = payout.get("summary") or {}
-            charges_gross = quantize_money(str(summary.get("charges_gross_amount", "0.00")))
-            charges_fee = abs(quantize_money(str(summary.get("charges_fee_amount", "0.00"))))
-            refunds_gross = abs(quantize_money(str(summary.get("refunds_gross_amount", "0.00"))))
-            refunds_fee = quantize_money(str(summary.get("refunds_fee_amount", "0.00")))
+            raw_summary = payout.get("summary")
+            summary = raw_summary if isinstance(raw_summary, dict) else {}
+            charges_gross = money_field(summary, "charges_gross_amount")
+            charges_fee = abs(money_field(summary, "charges_fee_amount"))
+            refunds_gross = abs(money_field(summary, "refunds_gross_amount"))
+            refunds_fee = money_field(summary, "refunds_fee_amount")
             fees = charges_fee + refunds_fee
             net_sales = charges_gross - refunds_gross
-            net_payout = quantize_money(str(payout.get("amount", f"{net_sales - fees:.2f}")))
+            net_payout = money_field(payout, "amount", default=f"{net_sales - fees:.2f}")
             warnings: list[str] = []
             if net_sales - fees != net_payout:
                 warnings.append(
@@ -531,9 +533,10 @@ class ShopifyAdapter(BaseConnectorAdapter):
         for order in updated_orders:
             if not order_is_paid_sale(order) or order.get("cancelled_at"):
                 continue
+            raw_refunds = order.get("refunds")
             has_window_refund = any(
                 since <= to_oslo_date(ref_ts) <= until
-                for r in (order.get("refunds") or [])
+                for r in (raw_refunds if isinstance(raw_refunds, list) else ())
                 if isinstance(r, dict)
                 and (ref_ts := r.get("created_at") or order.get("updated_at"))
             )
@@ -639,7 +642,15 @@ class ShopifyAdapter(BaseConnectorAdapter):
                 return []
             try:
                 ev = self._build_refund_event(shop_domain=domain, refund=refund_payload, order=None)
-            except (ValueError, InvalidOperation, KeyError, TypeError) as err:
+            except (
+                ValueError,
+                InvalidOperation,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                OSError,
+            ) as err:
                 raise InvalidConnectorConfigError(
                     "ugyldig refusjonsdata i Shopify webhook"
                 ) from err
@@ -659,7 +670,15 @@ class ShopifyAdapter(BaseConnectorAdapter):
             # Cancelled paid orders must still emit their refunds without staging a new sale.
             try:
                 return self._extract_standalone_refund_events([order], shop_domain=domain)
-            except (ValueError, InvalidOperation, KeyError, TypeError) as err:
+            except (
+                ValueError,
+                InvalidOperation,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                OSError,
+            ) as err:
                 raise InvalidConnectorConfigError("ugyldig ordredata i Shopify webhook") from err
         order_id = str(order["id"]).strip()
         try:
@@ -668,7 +687,15 @@ class ShopifyAdapter(BaseConnectorAdapter):
             )
             refund_events = self._extract_standalone_refund_events([order], shop_domain=domain)
             return [*order_events, *refund_events]
-        except (ValueError, InvalidOperation, KeyError, TypeError) as err:
+        except (
+            ValueError,
+            InvalidOperation,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            OSError,
+        ) as err:
             raise InvalidConnectorConfigError("ugyldig ordredata i Shopify webhook") from err
 
     def build_oauth_authorize_url(
@@ -704,6 +731,9 @@ class ShopifyAdapter(BaseConnectorAdapter):
         secret = settings.shopify_client_secret.get_secret_value().strip()
         if not secret:
             raise ConnectorAuthError("Shopify OAuth-hemmelighet er ikke konfigurert")
+        for critical_key in ("code", "state", "shop", "hmac"):
+            if sum(1 for k, _ in query if k == critical_key) > 1:
+                raise ConnectorAuthError("ugyldig Shopify OAuth HMAC-signatur")
         params = dict(query)
         shop_param = params.get("shop", "").strip()
         if not shop_param:

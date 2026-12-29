@@ -727,13 +727,21 @@ const schema = [
 
 <script>
   import { KI_PLANS, planPrice } from '../data/kiplaner';
-  import { t } from '../lib/i18n';
+  import { LANG_EVENT, t } from '../lib/i18n';
+
+  function formatEnPlanPrice(amount: string): string {
+    const [rawWhole = '0', frac] = amount.replace(/\.00$/, '').split('.');
+    const whole = rawWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return frac === undefined ? `NOK ${whole}` : `NOK ${whole}.${frac}`;
+  }
 
   const byCode = new Map(KI_PLANS.map((p) => [p.code, p]));
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-priser-interval]')];
   const cards = [...document.querySelectorAll<HTMLElement>('[data-priser-plan]')];
+  let currentInterval: 'monthly' | 'yearly' = 'monthly';
 
   function applyInterval(interval: 'monthly' | 'yearly'): void {
+    currentInterval = interval;
     const isYearly = interval === 'yearly';
     for (const btn of buttons) {
       btn.setAttribute('aria-pressed', btn.dataset.priserInterval === interval ? 'true' : 'false');
@@ -743,20 +751,26 @@ const schema = [
       if (plan === undefined) continue;
       const pill = card.querySelector<HTMLElement>('[data-priser-pill]');
       const line = card.querySelector<HTMLElement>('[data-priser-price-line]');
-      const excl = planPrice(isYearly ? plan.yearlyPriceExclVat : plan.priceExclVat);
-      const incl = planPrice(isYearly ? plan.yearlyPriceInclVat : plan.priceInclVat);
+      const exclAmt = isYearly ? plan.yearlyPriceExclVat : plan.priceExclVat;
+      const inclAmt = isYearly ? plan.yearlyPriceInclVat : plan.priceInclVat;
+      const exclNb = planPrice(exclAmt);
+      const inclNb = planPrice(inclAmt);
+      const exclEn = formatEnPlanPrice(exclAmt);
+      const inclEn = formatEnPlanPrice(inclAmt);
       if (pill !== null) {
-        pill.textContent = isYearly ? t(`${excl} / år`, `${excl} / yr`) : t(`${excl} / md`, `${excl} / mo`);
+        pill.textContent = isYearly
+          ? t(`${exclNb} / år`, `${exclEn} / yr`)
+          : t(`${exclNb} / md`, `${exclEn} / mo`);
       }
       if (line !== null) {
         line.textContent = isYearly
           ? t(
-              `${excl} eks. mva, ${incl} med mva, i året (1 mnd gratis).`,
-              `${excl} excl. VAT, ${incl} incl. VAT, per year (1 month free).`,
+              `${exclNb} eks. mva, ${inclNb} med mva, i året (1 mnd gratis).`,
+              `${exclEn} excl. VAT, ${inclEn} incl. VAT, per year (1 month free).`,
             )
           : t(
-              `${excl} eks. mva, ${incl} med mva, i måneden.`,
-              `${excl} excl. VAT, ${incl} incl. VAT, per month.`,
+              `${exclNb} eks. mva, ${inclNb} med mva, i måneden.`,
+              `${exclEn} excl. VAT, ${inclEn} incl. VAT, per month.`,
             );
       }
     }
@@ -767,4 +781,7 @@ const schema = [
       applyInterval(btn.dataset.priserInterval === 'yearly' ? 'yearly' : 'monthly');
     });
   }
+  document.addEventListener(LANG_EVENT, () => {
+    applyInterval(currentInterval);
+  });
 </script>

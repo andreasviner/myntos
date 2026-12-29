@@ -22,11 +22,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import as_utc, oslo_today
+from myntos.core.clock import OSLO, as_utc, oslo_today
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
@@ -47,6 +47,7 @@ from myntos.domain.timer.errors import (
     InvalidTimerDataError,
     MilestoneExceedsContractError,
     ProjectCustomerRequiredError,
+    ProjectNotFoundError,
 )
 from myntos.domain.timer.models import (
     EmployeeTimeSettings,
@@ -260,7 +261,9 @@ async def _compute_profitability_for_projects(
 
     docs_by_id: dict[int, SalesDocument] = {doc.id: doc for doc in direct_project_docs}
     credited_by_doc_id: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    credited_all_years_by_doc_id: dict[int, Decimal] = defaultdict(lambda: ZERO)
     credit_tx_pks_by_doc_id: dict[int, list[int]] = defaultdict(list)
+    standalone_credit_notes_by_proj: dict[int, list[SalesDocument]] = defaultdict(list)
     if linked_doc_ids:
         missing_doc_ids = sorted(linked_doc_ids - set(docs_by_id))
         if missing_doc_ids:
@@ -276,39 +279,53 @@ async def _compute_profitability_for_projects(
             )
             for doc in extra_docs:
                 docs_by_id[doc.id] = doc
-        credit_notes = list(
-            await db.scalars(
-                select(SalesDocument)
-                .options(selectinload(SalesDocument.lines))
-                .where(
-                    SalesDocument.company_id == company.id,
-                    SalesDocument.document_type == DocumentType.KREDITNOTA,
-                    SalesDocument.status == InvoiceStatus.UTSTEDT,
-                    SalesDocument.credits_document_pk.in_(sorted(linked_doc_ids)),
-                )
+
+    credit_note_filters = [SalesDocument.project_id.in_(sorted(needed_project_ids))]
+    if linked_doc_ids:
+        credit_note_filters.append(SalesDocument.credits_document_pk.in_(sorted(linked_doc_ids)))
+    credit_notes = list(
+        await db.scalars(
+            select(SalesDocument)
+            .options(selectinload(SalesDocument.lines))
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.document_type == DocumentType.KREDITNOTA,
+                SalesDocument.status == InvoiceStatus.UTSTEDT,
+                or_(*credit_note_filters),
             )
         )
-        for cn in credit_notes:
-            if cn.credits_document_pk is not None:
-                if year is None or (cn.issue_date is not None and cn.issue_date.year == year):
-                    credited_by_doc_id[cn.credits_document_pk] += _doc_net_nok(cn)
-                if cn.transaction_pk is not None:
-                    credit_tx_pks_by_doc_id[cn.credits_document_pk].append(cn.transaction_pk)
+    )
+    for cn in credit_notes:
+        if cn.credits_document_pk is not None and cn.credits_document_pk in linked_doc_ids:
+            cn_net = _doc_net_nok(cn)
+            credited_all_years_by_doc_id[cn.credits_document_pk] += cn_net
+            if year is None or (cn.issue_date is not None and cn.issue_date.year == year):
+                credited_by_doc_id[cn.credits_document_pk] += cn_net
+            if cn.transaction_pk is not None:
+                credit_tx_pks_by_doc_id[cn.credits_document_pk].append(cn.transaction_pk)
+        elif cn.project_id is not None:
+            standalone_credit_notes_by_proj[cn.project_id].append(cn)
 
     direct_docs_by_proj: dict[int, list[int]] = defaultdict(list)
     for doc in direct_project_docs:
         if doc.project_id is not None:
             direct_docs_by_proj[doc.project_id].append(doc.id)
 
+    all_entry_docs_by_proj: dict[int, set[int]] = defaultdict(set)
     entries_by_proj: dict[int, list[TimeEntry]] = defaultdict(list)
     for entry in all_entries:
+        if entry.invoiced_document_id is not None:
+            all_entry_docs_by_proj[entry.project_id].add(entry.invoiced_document_id)
         if year is not None and entry.worked_on.year != year:
             continue
         entries_by_proj[entry.project_id].append(entry)
 
+    all_expense_docs_by_proj: dict[int, set[int]] = defaultdict(set)
     expenses_by_proj: dict[int, list[ProjectRebillExpense]] = defaultdict(list)
     for exp in all_expenses:
-        if year is not None and exp.created_at.year != year:
+        if exp.invoiced_document_id is not None:
+            all_expense_docs_by_proj[exp.project_id].add(exp.invoiced_document_id)
+        if year is not None and as_utc(exp.created_at).astimezone(OSLO).year != year:
             continue
         expenses_by_proj[exp.project_id].append(exp)
 
@@ -330,6 +347,8 @@ async def _compute_profitability_for_projects(
             proj_expenses.extend(expenses_by_proj.get(pid, ()))
             proj_milestones.extend(milestones_by_proj.get(pid, ()))
             proj_doc_ids.update(direct_docs_by_proj.get(pid, ()))
+            proj_doc_ids.update(all_entry_docs_by_proj.get(pid, ()))
+            proj_doc_ids.update(all_expense_docs_by_proj.get(pid, ()))
             member = projects_by_id.get(pid)
             if member is not None and member.dimension_value_id is not None:
                 dim_value_ids.append(member.dimension_value_id)
@@ -394,7 +413,7 @@ async def _compute_profitability_for_projects(
             if ms_doc is None:
                 continue
             net_nok = _doc_net_nok(ms_doc)
-            credited = credited_by_doc_id.get(ms_doc.id, ZERO)
+            credited = credited_all_years_by_doc_id.get(ms_doc.id, ZERO)
             effective_ms_net = max(ZERO, net_nok - credited)
             milestone_billed_or_draft_net += effective_ms_net
             milestone_items.append(
@@ -425,22 +444,32 @@ async def _compute_profitability_for_projects(
                 if linked_doc.transaction_pk is not None:
                     billed_invoice_tx_pks.append(linked_doc.transaction_pk)
                 billed_invoice_tx_pks.extend(credit_tx_pks_by_doc_id.get(linked_doc.id, ()))
-                if year is not None and (
-                    linked_doc.issue_date is None or linked_doc.issue_date.year != year
+                # Evaluate invoice revenue and credit notes independently by their
+                # own issue_date.year so a credit note issued in year Y against a
+                # year Y-1 invoice still reduces year Y revenue instead of vanishing.
+                if year is None or (
+                    linked_doc.issue_date is not None and linked_doc.issue_date.year == year
                 ):
-                    continue
-                net_nok = _doc_net_nok(linked_doc)
+                    billed_revenue += _doc_net_nok(linked_doc)
                 credited = credited_by_doc_id.get(linked_doc.id, ZERO)
-                billed_revenue += net_nok - credited
+                if credited:
+                    billed_revenue -= credited
             else:
                 draft_year = (
                     linked_doc.issue_date.year
                     if linked_doc.issue_date
-                    else linked_doc.created_at.year
+                    else as_utc(linked_doc.created_at).astimezone(OSLO).year
                 )
                 if year is not None and draft_year != year:
                     continue
                 draft_billed += _doc_net_nok(linked_doc)
+
+        for pid in scope_ids:
+            for cn in standalone_credit_notes_by_proj.get(pid, ()):
+                if cn.transaction_pk is not None:
+                    billed_invoice_tx_pks.append(cn.transaction_pk)
+                if year is None or (cn.issue_date is not None and cn.issue_date.year == year):
+                    billed_revenue -= _doc_net_nok(cn)
 
         billed_revenue = _q2(billed_revenue)
         draft_billed = _q2(draft_billed)
@@ -632,7 +661,18 @@ async def bill_fixed_price_milestone(
     :class:`MilestoneExceedsContractError` if the milestone exceeds the
     remaining contract value unless ``allow_exceed_contract=True``.
     """
-    project = await timer_service.get_project(db, company=company, project_id=project_id)
+    # Lock the Project row before reading remaining contract value so concurrent
+    # a-konto milestone requests serialize and cannot exceed fixed_price_amount.
+    if not timer_service._is_valid_pg_id(project_id):
+        raise ProjectNotFoundError("finner ikke prosjektet")
+    project = await db.scalar(
+        timer_service._project_query()
+        .where(Project.id == project_id, Project.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if project is None:
+        raise ProjectNotFoundError("finner ikke prosjektet")
     if project.billing_type != ProjectBillingType.FASTPRIS.value:
         raise InvalidTimerDataError(
             "a-konto fakturering kan bare brukes på prosjekter med faktureringstype «fastpris»"
@@ -718,6 +758,7 @@ async def bill_fixed_price_milestone(
                 tax_code=project.default_tax_code,
             )
         ],
+        require_active_project=False,
     )
 
     milestone = ProjectMilestoneInvoice(

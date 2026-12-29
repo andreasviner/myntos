@@ -110,15 +110,10 @@ const EXACT: Record<string, string> = {
   'Personvernerklæring | Myntos': 'Privacy policy | Myntos',
   'Myntos er et regnskapsprogram. Tallene dine er ikke en inntektskilde for oss. Her står nøyaktig hva vi lagrer, hvorfor, hvor lenge og hvem som har tilgang.':
     'Myntos is an accounting program. Your numbers are not a revenue stream for us. Here is exactly what we store, why, for how long, and who has access.',
-  Hovedpunkter: 'Highlights',
   'Ingen sporing': 'No tracking',
   'Full eksport': 'Full export',
-  'Sist oppdatert 30. november 2026.': 'Last updated 30 November 2026.',
-  'Sist oppdatert 2. desember 2026.': 'Last updated 2 December 2026.',
-  'Sist oppdatert 6. desember 2026.': 'Last updated 6 December 2026.',
   'Sist oppdatert 21. desember 2026.': 'Last updated 21 December 2026.',
   'Sist oppdatert 25. desember 2026.': 'Last updated 25 December 2026.',
-  Innholdsfortegnelse: 'Table of contents',
   '1. Behandlingsansvarlig': '1. Data controller',
   '2. Ingen sporing': '2. No tracking',
   '3. Hva vi lagrer om deg': '3. What we store about you',
@@ -131,7 +126,6 @@ const EXACT: Record<string, string> = {
   '10. Dine rettigheter': '10. Your rights',
   '11. Barn': '11. Children',
   '12. Endringer': '12. Changes',
-  'Kort oppsummert': 'In short',
   'Vi selger, leier ut eller deler aldri dataene dine, heller ikke anonymisert eller aggregert.':
     'We never sell, rent, or share your data, not even in anonymised or aggregated form.',
   'Ingen annonser, ingen sporing og ingen analyseverktøy i Myntos.':
@@ -178,7 +172,6 @@ const EXACT: Record<string, string> = {
   '(«sub»), e-postadressen din, om leverandøren har bekreftet den, og navnet ditt. Det er alt.':
     '("sub"), your email address, whether the provider has verified it, and your name. That is all.',
   'Vi ber': 'We do',
-  ikke: 'not',
   'om tilgang til e-posten, kalenderen, kontaktene, filene eller noe annet innhold hos leverandøren, og vi kan ikke lese noe av det.':
     'request access to your email, calendar, contacts, files, or any other content with the provider, and we cannot read any of it.',
   'Opplysningene brukes bare til å identifisere kontoen din i Myntos, aldri til annonser, profilering, videresalg eller modelltrening.':
@@ -258,15 +251,6 @@ const EXACT: Record<string, string> = {
     ', never written to disk; automated abuse filters at Google may in exceptional cases retain a flagged request in the EU for up to 90 days). The text of digital PDFs is extracted locally in Myntos, so AI gets only the text and not the file itself. Images (with EXIF location data stripped first) and scanned PDFs are read natively by the AI level you choose. Nothing leaves the EEA.',
   'Egen KI-backend (valgfritt):': 'Custom AI backend (optional):',
   'Tilkoblet selskapse-post for KI (valgfritt):': 'Connected company email for AI (optional):',
-  'Tilkoblet selskapse-post for KI (Microsoft 365 / Outlook og IMAP)':
-    'Connected company email for AI (Microsoft 365 / Outlook and IMAP)',
-  'Kun lesetilgang, direktesøk uten lagring av innboksen i databasen':
-    'Read-only live search without syncing your inbox to the database',
-  'Valgfritt og styrt av eier eller administrator:':
-    'Optional and controlled by owner or administrator:',
-  'Kun lesetilgang og ingen synkronisering:': 'Read-only access and zero inbox syncing:',
-  'Kortvarig tekstutdrag til valgt KI-modell:': 'Short-lived text excerpts to your chosen AI model:',
-  'Krypterte påloggingsdata og rask frakobling:': 'Encrypted credentials and instant disconnect:',
   'En eier eller administrator kan velge å koble selskapet til en egen OpenAI-kompatibel KI-server (eller en egen Løynd-nøkkel) under':
     'An owner or administrator may choose to connect the company to a custom OpenAI-compatible AI server (or their own Løynd key) under',
   '. Da sender Myntos forespørslene (inkludert bilder hvis modellen støtter vision) for de konfigurerte nivåene direkte til adressen selskapet selv har lagt inn, i stedet for Myntos sine KI-planer. Hvis den egne modellen bare støtter tekst, faller bildelesing automatisk tilbake til innebygd Løynd i Norge (med mindre «Lite» også er overstyrt). Nøkler og ekstra headere lagres kryptert hos Myntos, og selskapet er selv behandlingsansvarlig for endepunktet det kobler til (inkludert eventuell behandling utenfor EØS).':
@@ -338,10 +322,6 @@ const EXACT: Record<string, string> = {
     ', and as long as it stays there, section 3d applies in full. What each level shares is explained on',
   'siden om datadeling': 'the data sharing page',
   '. Myntos samler ikke inn noe av dette ennå.': '. Myntos does not collect any of this yet.',
-  '«Bruksstatistikk» og «Anonymiserte rettelser» lagres uten noe som peker tilbake til deg eller selskapet: ingen konto, ikke selskapet og ikke organisasjonsnummeret. Derfor kan det heller ikke slettes for selskapet i ettertid. Feil på serveren er ikke en del av dette: de lagres for alle, uansett valg, og uten noe fra regnskapet (avsnitt 8).':
-    '"Usage statistics" and "Anonymised corrections" are stored with nothing pointing back to you or your company: no user account, no company, and no organisation number. For that reason, they cannot be deleted for a specific company afterwards. Server errors are not part of this: they are logged for everyone regardless of setting, and without any accounting data (section 8).',
-  '«Bruksstatistikk» og «Anonymiserte rettelser» lagres uten noe som peker tilbake til deg eller selskapet: ingen konto, ikke selskapet og ikke organisasjonsnummeret. Derfor kan det heller ikke slettes for selskapet i ettertid. Tekniske feil på serveren og i nettleseren er ikke en del av dette: de lagres for alle, uansett valg, og uten noe fra regnskapet (avsnitt 8).':
-    '"Usage statistics" and "Anonymised corrections" are stored with nothing pointing back to you or your company: no user account, no company, and no organisation number. For that reason, they cannot be deleted for a specific company afterwards. Technical errors on the server and in the browser are not part of this: they are logged for everyone regardless of setting, and without any accounting data (section 8).',
   '«Bruksstatistikk» og «Anonymiserte rettelser» lagres uten noe som peker tilbake til deg eller selskapet: ingen konto, ikke selskapet og ikke organisasjonsnummeret. Derfor kan det heller ikke slettes for selskapet i ettertid. Tekniske feil på serveren og i nettleseren, samt anonyme og maskerte KI-spørsmål (uten kobling til selskap eller bruker, lagret i 30 dager), er ikke en del av dette: de lagres uansett valg, og uten regnskapstall eller identifiserende opplysninger (avsnitt 3d4 og 8).':
     '"Usage statistics" and "Anonymised corrections" are stored with nothing pointing back to you or your company: no user account, no company, and no organisation number. For that reason, they cannot be deleted for a specific company afterwards. Technical errors on the server and in the browser, as well as anonymous redacted AI questions (with no link to any company or user, retained for 30 days), are not part of this: they are logged regardless of setting, without accounting figures or identifying details (sections 3d4 and 8).',
   '«Alt, også bilag» er ikke anonymisert.': '"Everything, including vouchers" is not anonymised.',
@@ -408,14 +388,12 @@ const EXACT: Record<string, string> = {
     ', and the contents of the filing go to Skatteetaten and Altinn, which are independent data controllers for what they receive. We never ask for, and never store, your ID-porten or BankID password.',
   'Med selskapets regnskap lagrer vi det som ble kontrollert og sendt (mva-meldingen eller skattemeldingen med næringsspesifikasjonen), Skatteetatens svar, og hvem som sendte, med navnet ID-porten oppga. Fødselsnummeret ditt lagrer vi ikke med innsendingen; Skatteetatens kvittering navngir deg uansett. Dette er selskapets dokumentasjon av at innleveringen skjedde, og blir stående med regnskapet også om kontoen din slettes. Hva som kan sendes herfra i dag, står på':
     'Alongside the company\'s books we store what was validated and submitted (the VAT return or tax return with business specification), Skatteetaten\'s response, and who submitted it using the name reported by ID-porten. We do not store your national identity number with the submission; Skatteetaten\'s receipt names you anyway. This serves as the company\'s proof of filing and stays with the books even if your user account is deleted. What can be submitted today is listed on',
-  funksjonssiden: 'the features page',
   '3f2. E-faktura over Peppol (via Ademico)': '3f2. E-invoicing over Peppol (via Ademico)',
   'Sending og valgfritt mottak av EHF i EØS': 'Sending and optional receiving of EHF in the EEA',
   'Når et selskap registreres for e-faktura, sender vi selskapets navn, organisasjonsnummer og forretningsadresse til tilgangspunktet':
     'When a company registers for e-invoicing, we send the company\'s name, organisation number, and business address to the access point',
   ', som frakter fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer. Ved oppsett av nytt selskap og aktivering av e-faktura er både sending og mottak av leverandørfakturaer valgt som standard (dersom organisasjonsnummeret ikke allerede mottar e-faktura i et annet regnskapsprogram), og da publiseres selskapets organisasjonsnummer i Peppol-nettverket (ELMA/SMP). En administrator kan velge bort mottak ved oppsett eller slå det av og på når som helst under':
     ', which transports invoices over the Peppol network. We send no email address or phone number. When setting up a new company and activating e-invoicing, both sending and receiving supplier invoices are enabled by default (provided the organisation number does not already receive e-invoices in another accounting program), at which point the company\'s organisation number is published in the Peppol network (ELMA/SMP). An administrator can opt out of receiving during setup or toggle it on and off at any time under',
-  'Innstillinger for selskapet → E-faktura': 'Company settings → E-invoicing',
   'Før en faktura til en kunde med organisasjonsnummer utstedes, gjør Myntos et offentlig oppslag i Peppol-nettverket (SML/SMP) med bare kundens organisasjonsnummer for å se om kunden kan ta imot EHF. Når en faktura sendes, går EHF-filen til Ademico og derfra til tilgangspunktet kunden har valgt. Den inneholder det fakturaen inneholder: kundens navn, organisasjonsnummer og adresse, linjene og beløpene, og en referanse hvis du har skrevet inn en. Når mottak er slått på, henter Myntos innkommende leverandørfakturaer fra Ademico og lagrer den opprinnelige EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Dersom et selskap selv velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til kunden, sendes e-posten med vedlagt PDF via vår EØS-postleverandør':
     'Before issuing an invoice to a customer with an organisation number, Myntos performs a public lookup in the Peppol network (SML/SMP) using only the customer\'s organisation number to check whether they can receive EHF. When an invoice is sent, the EHF file goes to Ademico and onward to the access point chosen by the customer. It contains the contents of the invoice: the customer\'s name, organisation number and address, line items and amounts, and any reference you entered. When receiving is enabled, Myntos fetches incoming supplier invoices from Ademico and stores the original EHF file alongside the books in accordance with the Norwegian Bookkeeping Act (bokføringsloven) § 13. If a company chooses to email invoices, recurring invoices, quotes, payment reminders, or credit notes to the customer, the email and attached PDF are delivered through our EEA email provider',
   'Scaleway SAS': 'Scaleway SAS',
@@ -426,7 +404,6 @@ const EXACT: Record<string, string> = {
   'Valgfri e-postinnboks lagret i EØS; kan slås av per selskap':
     'Optional email inbox stored in the EEA; can be turned off per company',
   'Hvert selskap får sin egen adresse på': 'Each company gets its own address at',
-  '(for eksempel': '(for example',
   ') som kan brukes til å sende PDF-fakturaer og kvitteringsbilder rett inn under':
     ') which can be used to forward PDF invoices and receipt photos directly into',
   '. Vi lagrer avsenderadresse (From, teknisk SMTP-avsender og eventuell Reply-To), emnefelt, et utdrag av ren tekst (aldri HTML), resultatet av SPF-/DKIM-/DMARC-kontroll og selve vedleggene i EØS-lageret vårt (R2 med jurisdiksjon «eu» og PostgreSQL i EØS).':
@@ -507,42 +484,14 @@ const EXACT: Record<string, string> = {
   'selger ikke': 'do not sell',
   'personopplysninger, og vi deler dem ikke med andre for deres formål. De eneste som behandler data på våre vegne, er leverandørene vi trenger for å drive tjenesten. De har databehandleravtale med oss og ingen rett til å bruke dataene til noe eget.':
     'personal data, and we do not share it with others for their own purposes. The only parties processing data on our behalf are the suppliers required to run the service. They are bound by data processing agreements with us and have no right to use the data for any purpose of their own.',
-  'Levering av nettstedet myntos.no, og dokumentlageret (R2) der bilagene ligger':
-    'Delivery of the myntos.no website and the document store (R2) holding voucher attachments',
-  'Dokumentlageret i EØS, i en R2-bøtte opprettet med jurisdiksjon «eu». Nettstedet leveres fra Cloudflares globale nett':
-    'Document storage in the EEA, in an R2 bucket created with "eu" jurisdiction. The website is served from Cloudflare\'s global network',
-  'Cloudflare Email Sending og Email Routing': 'Cloudflare Email Sending and Email Routing',
-  'Utgående e-post (invitasjoner, verifisering, passordlenker; aldri regnskapsdata) og innkommende e-post til selskapets egen @myntos.no-adresse for bilagsmottak (videresendes direkte til Myntos i Norge og lagres i EØS)':
-    'Outgoing email (invitations, verification, password reset links; never accounting data) and incoming email to each company\'s @myntos.no voucher intake address (forwarded directly to Myntos in Norway and stored in the EEA)',
-  'Cloudflares globale nett i transit; ikke bundet til EØS. Lagrede vedlegg og metadata ligger utelukkende i EØS (Norge/EU)':
-    'Cloudflare\'s global network in transit; not restricted to the EEA. Stored attachments and metadata reside exclusively in the EEA (Norway/EU)',
   'KI-forslag, «Analyse», «KI-revisor» og KI-chat på nivåene «Lite», «Medium» og «Smart»: bilag du laster opp (digitale PDF-er leses lokalt hos Myntos, mens bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks eller KI-chat, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/':
     'AI suggestions, "Analysis", "AI auditor", and AI chat on "Lite", "Medium", and "Smart": uploaded vouchers (digital PDFs are extracted locally in Myntos, while EXIF-stripped images and scanned PDFs are read directly by the chosen model), public company information from Enhetsregisteret, an optional sentence you write about the voucher, the sales description you write in the invoice form, images you attach in an AI box or AI chat, voucher details for the period when someone opens "Analysis" (date, amount, account, description, line text, and counterparty name, not the files themselves), an aggregated summary of the period\'s figures, breakdowns, top counterparties, recurring expenses, and summaries of the largest vouchers when someone runs "Deep analysis" or "AI auditor" (plus deterministic check findings for "AI auditor"), and an accounting summary with relevant posted vouchers when asking questions in AI chat. Can be turned off completely per company under Settings. See sections 3d2, 3d4, and /ki/about/',
-  'EØS, uten lagring. Nivået «Lite» og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge; «Medium» og «Smart» (inkludert bilder og skannede PDF-er når disse nivåene velges) kjører der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler':
-    'EEA, with no storage. The "Lite" level and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway; "Medium" and "Smart" (including images and scanned PDFs when those levels are chosen) run there when available and otherwise at OVHcloud (AI Endpoints) in France, Løynd\'s sub-processor',
-  'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp analyse» eller «KI-revisor». Mottar tekst, bilder (uten EXIF-stedsdata) og skannede PDF-er ved aktivt «Ultra»-valg (digitale PDF-er leses lokalt hos Myntos), og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»':
-    'Only when a user in a company on "AI Pro" or "AI Expert" actively selects the "Ultra" level in AI chat, voucher suggestions, invoice suggestions, "Deep analysis", or "AI auditor". Receives text, EXIF-stripped images, and scanned PDFs when "Ultra" is chosen (digital PDFs are extracted locally in Myntos), and receives no data for "Lite", "Medium", "Smart", or background reading on "Analysis"',
-  'EU (Vertex AI EU-multiregion `eu`), uten modelltrening og med kun kortvarig minnebuffer i RAM (`EPHEMERAL`, aldri lagret på disk). Google lagrer ikke forespørslene dine til vanlig, men automatiske sikkerhetsfiltre kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll':
-    'EU (Vertex AI EU multi-region `eu`), without model training and with only short-lived in-memory caching in RAM (`EPHEMERAL`, never stored on disk). Google does not ordinarily retain your requests, though automated safety filters may in exceptional cases retain a flagged request in the EU for up to 90 days for abuse review',
   'Tar imot betalingen for en KI-plan, bare når en eier kjøper en. Får beløpet, planens navn og en tilfeldig referanse fra oss, ikke selskapets navn eller noe fra regnskapet. Kort- eller kontoopplysningene gir du til Mollie selv, og for dem er Mollie selv behandlingsansvarlig':
     'Processes payment for an AI plan, only when an owner purchases one. Receives the amount, plan name, and a random reference from us, never the company name or anything from the books. You provide card or bank details directly to Mollie, for which Mollie is an independent data controller',
   'EØS. Selskapet er i Nederland': 'EEA. The company is based in the Netherlands',
-  'Databaseleverandør i EØS': 'Database provider in the EEA',
-  'PostgreSQL-databasen med konto- og regnskapsdata':
-    'PostgreSQL database holding account and accounting data',
   'EØS-region': 'EEA region',
   'Kun hvis du velger å logge inn med dem': 'Only if you choose to sign in with them',
   'Se leverandørens egen personvernerklæring': 'See the provider\'s own privacy policy',
-  'Idura (Idura ApS, del av Stø AS, som driver BankID)':
-    'Idura (Idura ApS, part of Stø AS, which operates BankID)',
-  'Innlogging med BankID, kun hvis du velger det. Ser at du logger inn hos Myntos med BankID, og gir oss en fast brukeridentifikator og navnet ditt. Vi ber ikke om fødselsnummeret ditt':
-    'Sign-in with BankID, only if you choose it. Sees that you sign in to Myntos with BankID, and provides us with a persistent user identifier and your name. We do not request your national identity number',
-  'EU. Selskapet er i Danmark, og lover i sin databehandleravtale å ikke overføre personopplysninger ut av EU':
-    'EU. The company is based in Denmark and commits in its data processing agreement not to transfer personal data outside the EU',
-  'Tilgangspunkt for e-faktura over Peppol, bare for selskaper som registrerer seg for det. Får selskapets navn, organisasjonsnummer og forretningsadresse, hver faktura som sendes, og leverandørfakturaer som sendes til selskapet dersom mottak er slått på':
-    'Access point for e-invoicing over Peppol, only for companies that register for it. Receives the company\'s name, organisation number, and business address, each invoice sent, and supplier invoices addressed to the company if receiving is enabled',
-  'EØS. Selskapet er i Belgia og driver tilgangspunktet i EØS':
-    'EEA. The company is based in Belgium and operates the access point in the EEA',
   'Skatteetaten, Altinn, Digitaliseringsdirektoratet':
     'Skatteetaten, Altinn, Norwegian Digitalisation Agency (Digdir)',
   'Mottakere av innleveringer du selv sender inn': 'Recipients of filings you submit yourself',
@@ -565,9 +514,6 @@ const EXACT: Record<string, string> = {
   'Tilbakemeldinger:': 'Feedback:',
   'til du trekker dem tilbake, eller til ett år etter at vi har markert dem som ferdige eller som noe vi ikke gjør. Det vi fortsatt arbeider med, beholdes til vi er ferdige. Spam slettes når vi ser den.':
     'until you withdraw them, or until one year after we mark them as completed or declined. Items we are still working on are kept until finished. Spam is deleted when seen.',
-  'Feil på serveren:': 'Server errors:',
-  'når noe går galt hos oss, lagrer vi hva i koden som feilet, hvor ofte og når. Ikke hvem det gjaldt, selskapet, IP-adressen eller hva som sto i forespørselen. Slettes 90 dager etter at feilen sist skjedde.':
-    'when something goes wrong on our end, we record which part of the code failed, how often, and when, never who it affected, the company, the IP address, or the request payload. Deleted 90 days after the error last occurred.',
   'Tekniske feil (server og nettleser):': 'Technical errors (server and browser):',
   'når noe går galt i koden vår på serveren eller i nettleseren, lagrer vi hva i koden som feilet, hvilken rute eller side det skjedde på (uten id-er eller parametere), hvor ofte og når. Nettleserfeil sendes uten informasjonskapsler og uten å skrives til tilgangsloggen. Vi lagrer aldri hvem det gjaldt, selskapet, IP-adressen, feilmeldingstekst eller hva som sto i forespørselen. Slettes 90 dager etter at feilen sist skjedde.':
     'when something goes wrong in our code on the server or in the browser, we record which part of the code failed, which route or page it occurred on (without IDs or query parameters), how often, and when. Browser errors are sent without cookies and are excluded from the access log. We never store who was affected, the company, the IP address, error message text, or request content. Deleted 90 days after the error last occurred.',
@@ -636,8 +582,6 @@ const EXACT: Record<string, string> = {
     'If we update this policy, we update the date at the top. For material changes, we notify registered users by email before they take effect. Earlier versions can be tracked in',
   kildekoden: 'the source code',
   ', som er offentlig, også for denne siden.': ', which is publicly available, including for this page.',
-  'Se også': 'See also',
-  ansvarsfraskrivelsen: 'the disclaimer',
   '. Programmet leveres uten garanti.': '. The software is provided without warranty.',
 
   // ===========================================================================
@@ -697,24 +641,17 @@ const EXACT: Record<string, string> = {
   prissiden: 'the pricing page',
   'for hva vi mener med det. Du kan dessuten alltid ta hele regnskapet med deg ut samme dag, fordi eksport er et lovkrav og ikke en funksjon vi kan låse.':
     'for what we mean by that. You can also take your entire set of books out on the same day at any time, because export is a statutory requirement, not a feature we can lock behind a paywall.',
-  'Det eneste som koster penger, er en': 'The only paid offering is an',
-  ': de større KI-nivåene «Medium» og «Smart», samt toppnivået «Ultra» i KI Pro og KI Ekspert, for et selskap. Planen er et valg, og ingenting i regnskapsprogrammet krever den. For en KI-plan gjelder dette:':
-    ': the larger AI levels "Medium" and "Smart", as well as the flagship "Ultra" level on AI Pro and AI Expert, for a company. A plan is optional, and nothing in the accounting program requires one. The following terms apply to an AI plan:',
   'Ukentlig kvote:': 'Weekly quota:',
   'En KI-plan er et månedlig abonnement for ett selskap med en fast ukentlig kvote for «Medium» og «Smart» (og i KI Pro og KI Ekspert også «Ultra»), vist i prosent på':
     'An AI plan is a monthly subscription for one company with a fixed weekly quota for "Medium" and "Smart" (and on AI Pro and AI Expert also "Ultra"), shown as a percentage on',
   '. Ukekvoten gjenspeiler løpende kostnader Myntos har for selskapet, først og fremst bruk av betalte KI-modeller og direkte bankintegrasjon (PSD2). Ukekvoten nullstilles hver mandag kl. 00:00 norsk tid.':
     '. The weekly quota reflects ongoing variable costs Myntos incurs for the company, primarily paid AI model usage and direct bank integration (PSD2). The weekly quota resets every Monday at 00:00 Norwegian time.',
   'Pris og fakturering:': 'Price and billing:',
-  'Prisen er den som står ved planen, med 25 % merverdiavgift, og faktureres månedlig på forskudd med 14 dagers forfall fra':
-    'The price is the amount shown alongside the plan, plus 25% VAT, billed monthly in advance with 14-day payment terms by',
   'Lindeman Technologies AS (org.nr. 938 193 045)':
     'Lindeman Technologies AS (org. no. 938 193 045)',
   '. Fakturaen utstedes etter bokføringsforskriften § 5-1, sendes som e-faktura (EHF) når selskapet kan motta EHF, og som PDF på e-post (samt tilgjengelig i Myntos). Endrer vi prisene, varsles det før neste fakturaperiode.':
     '. Invoices are issued pursuant to the Norwegian Bookkeeping Regulation (bokføringsforskriften) § 5-1, sent as an e-invoice (EHF) when the company can receive EHF, and as PDF by email (as well as available in Myntos). Any price changes are announced before the next billing period.',
   'Endring og oppsigelse:': 'Changes and cancellation:',
-  'Du kan bytte plan eller si opp abonnementet når som helst uten bindingstid. Oppgraderer du til en større plan midt i en måned, gjelder den høyere ukekvoten med en gang og mellomlegget for inneværende periode faktureres umiddelbart. Bytter du til en rimeligere plan, gjelder den nye prisen fra neste fakturaperiode uten ekstra kostnad nå. Ved oppsigelse beholder selskapet planen ut inneværende fakturaperiode, og det utstedes ingen ny faktura. Allerede påbegynt periode og mellomlegg ved oppgradering refunderes ikke.':
-    'You can switch plans or cancel your subscription at any time with no lock-in. If you upgrade to a larger plan mid-month, the higher weekly quota applies immediately and the prorated difference for the current period is invoiced immediately. If you downgrade to a cheaper plan, the new price takes effect from the next billing period at no extra cost now. Upon cancellation, the company keeps the plan until the end of the current billing period and no further invoice is issued. Periods already started and upgrade differentials are non-refundable.',
   'EHF over Peppol (100 % gratis):': 'EHF over Peppol (100% free):',
   'Sending og mottak av EHF over Peppol koster 0 kr og har ingen betalt grense eller krav om KI-plan. For å hindre automatisert misbruk starter nye selskaper med en teknisk sikkerhetssperre som fjernes kostnadsfritt ved å sende en e-post til':
     'Sending and receiving EHF over Peppol costs NOK 0 and has no paid limit or AI plan requirement. To prevent automated abuse, new companies start with a technical anti-abuse safeguard that is removed free of charge by emailing',
@@ -781,34 +718,17 @@ const EXACT: Record<string, string> = {
   'Vi kan endre vilkårene. Datoen øverst viser når de sist ble endret, og ved endringer av betydning varsler vi registrerte brukere på e-post før de trer i kraft. Fortsatt bruk etter at en endring har trådt i kraft, regnes som aksept. Er du uenig, kan du eksportere dataene dine og slutte.':
     'We may update these terms. The date at the top shows when they were last revised, and for material changes we notify registered users by email before they take effect. Continued use after a change takes effect constitutes acceptance. If you disagree, you may export your data and stop using the service.',
   'Avtalen er underlagt': 'This agreement is governed by',
-  'norsk rett': 'Norwegian law',
   '. Vi prøver å løse uenighet ved en e-post først; lykkes ikke det, er verneting Oslo tingrett, med mindre ufravikelig lovgivning gir deg rett til et annet.':
     '. We try to resolve disagreements by email first; if that does not succeed, the agreed venue is Oslo District Court (Oslo tingrett), unless mandatory law entitles you to another venue.',
   '. Det er også adressen for innsyn, sletting og alt annet som står i':
     '. That is also the address for access requests, erasure, and everything else set out in the',
 
-  // /ki/about/ & /personvern/: read-only shared company mailbox for KI
-  'kan en eier eller administrator koble til en delt selskapse-postboks (for eksempel':
-    'an owner or administrator can connect a shared company mailbox (for example',
-  ') via Microsoft 365 / Outlook (OAuth 2.0 med kun':
-    ') via Microsoft 365 / Outlook (OAuth 2.0 with read-only',
-  ') eller kryptert IMAP (SSL/TLS port 993 eller STARTTLS port 143).':
-    ') or encrypted IMAP (SSL/TLS port 993 or STARTTLS port 143).',
-  'Myntos laster aldri ned eller lagrer hele innboksen i databasen. Når du stiller et spørsmål i KI-chat eller på forsiden, søker Myntos direkte i postboksen med skrivebeskyttede kall (':
-    'Myntos never downloads or stores the entire inbox in the database. When you ask a question in AI chat or on the overview, Myntos searches the mailbox directly with read-only calls (',
-  '/ IMAP': '/ IMAP',
-  '), slik at meldinger aldri merkes som lest, flyttes eller slettes.':
-    '), so messages are never marked as read, moved, or deleted.',
-  'bare de få matchende e-postene (avsender, emne, dato, vedleggsnavn og avkortet tekstutdrag) sendes til selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard) for å svare på spørsmålet, og e-postinnhold skrives aldri til driftsloggen.':
-    'only the few matching emails (sender, subject, date, attachment names, and truncated text excerpts) are sent to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default) to answer the question, and email content is never written to operational logs.',
-  'OAuth-tokens og IMAP-passord lagres kryptert (Fernet) og slettes umiddelbart når postboksen kobles fra eller selskapet lukkes.':
-    'OAuth tokens and IMAP passwords are stored encrypted (Fernet) and deleted immediately when the mailbox is disconnected or the company is closed.',
+  // /personvern/ & /vilkar/: read-only shared company mailbox for KI & PSD2 pricing terms
   'En eier eller administrator kan under': 'An owner or administrator can, under',
   'koble til en delt selskapse-postboks via Microsoft 365 / Outlook (':
     'connect a shared company mailbox via Microsoft 365 / Outlook (',
   ') eller kryptert IMAP (port 993 eller STARTTLS på port 143). Myntos synkroniserer eller lagrer ikke e-postmeldinger eller vedlegg i databasen: ved spørsmål i KI-chat søker Myntos direkte i postboksen med ren lesetilgang og sender kun avkortede tekstutdrag fra matchende e-poster til selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard). Påloggingsdata (OAuth-tokens eller IMAP-passord) lagres Fernet-kryptert hos Myntos og slettes umiddelbart ved frakobling eller sletting av selskapet. E-postleverandøren du selv bruker (for eksempel Microsoft, Google eller domeneforhandler) behandler e-posten din etter sin egen avtale og lagringsregion.':
     ') or encrypted IMAP (port 993 or STARTTLS on port 143). Myntos does not sync or store email messages or attachments in its database: when you ask a question in AI chat, Myntos searches the mailbox directly with read-only access and sends only truncated text excerpts from matching emails to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default). Credentials (OAuth tokens or IMAP passwords) are stored Fernet-encrypted in Myntos and deleted immediately when disconnected or when the company is deleted. The email provider you use (for example Microsoft, Google, or your domain registrar) processes your email under its own agreement and storage region.',
-  'Sist oppdatert 14. desember 2026.': 'Last updated 14 December 2026.',
   'Det som kan koste penger i Myntos, er en valgfri': 'What can cost money in Myntos is an optional',
   '(større KI-nivåer og tilgang til direkte PSD2-bankkobling) samt stykkpris på gjennomførte utgående bankbetalinger via PSD2. Begge deler er helt valgfritt, og ingenting i regnskapsprogrammet krever dem. For betalte planer og PSD2-betalinger gjelder dette:':
     '(larger AI tiers and access to direct PSD2 bank integration) plus per-transaction pricing for completed outgoing PSD2 bank payments. Both are completely optional, and nothing in the accounting software requires them. The following applies to paid plans and PSD2 payments:',

@@ -83,12 +83,21 @@ export function initHomeInteractiveShowcase(): void {
     indicator.style.transform = `translate3d(${tab.offsetLeft}px, 0, 0)`;
   };
 
+  if (reducedMotion) {
+    replayBtn.hidden = true;
+    autoplayBtn.hidden = true;
+  }
+
   const updatePlaybackChrome = (): void => {
-    autoplayBtn.setAttribute('aria-pressed', String(autoplay));
-    autoplayDot.dataset.state = autoplay ? 'playing' : 'paused';
-    autoplayLabel.textContent = autoplay
+    const playing = autoplay && !reducedMotion;
+    autoplayBtn.setAttribute('aria-pressed', String(playing));
+    autoplayDot.dataset.state = playing ? 'playing' : 'paused';
+    autoplayLabel.textContent = playing
       ? t('Auto-demo på', 'Auto-demo on')
       : t('Auto-demo pause', 'Auto-demo paused');
+    // W3C APG Carousel pattern: silence live region during automatic rotation,
+    // announce scene caption changes only when paused / manual.
+    captionEl.setAttribute('aria-live', playing ? 'off' : 'polite');
   };
 
   const hideCursor = (): void => {
@@ -100,21 +109,28 @@ export function initHomeInteractiveShowcase(): void {
       currentAbort.abort();
       currentAbort = null;
     }
-    window.cancelAnimationFrame(progressRaf);
+    if (progressRaf !== 0) {
+      window.cancelAnimationFrame(progressRaf);
+      progressRaf = 0;
+    }
     progressFill.style.width = '0%';
     hideCursor();
   };
 
   const startProgress = (durationMs: number, signal: AbortSignal): void => {
-    window.cancelAnimationFrame(progressRaf);
-    if (!autoplay || reducedMotion) {
+    if (progressRaf !== 0) {
+      window.cancelAnimationFrame(progressRaf);
+      progressRaf = 0;
+    }
+    if (!autoplay || reducedMotion || durationMs <= 0) {
       progressFill.style.width = '0%';
       return;
     }
     const start = performance.now();
     const tick = (now: number): void => {
+      progressRaf = 0;
       if (signal.aborted) return;
-      const ratio = Math.min(1, (now - start) / durationMs);
+      const ratio = Math.max(0, Math.min(1, (now - start) / durationMs));
       progressFill.style.width = `${(ratio * 100).toFixed(2)}%`;
       if (ratio < 1) progressRaf = window.requestAnimationFrame(tick);
     };
@@ -142,9 +158,12 @@ export function initHomeInteractiveShowcase(): void {
     if (targetEl === null || reducedMotion) return;
     cursorEl.classList.add('is-pressing');
     targetEl.classList.add('is-demo-pressed');
-    await wait(160, signal);
-    cursorEl.classList.remove('is-pressing');
-    targetEl.classList.remove('is-demo-pressed');
+    try {
+      await wait(160, signal);
+    } finally {
+      cursorEl.classList.remove('is-pressing');
+      targetEl.classList.remove('is-demo-pressed');
+    }
     cursorEl.classList.remove('is-rippling');
     void cursorEl.offsetWidth;
     cursorEl.classList.add('is-rippling');
@@ -161,15 +180,18 @@ export function initHomeInteractiveShowcase(): void {
     const { charDelay = 300, onInput, focusTarget } = options;
     const ringEl = focusTarget ?? inputEl;
     ringEl.classList.add('is-demo-focus');
-    inputEl.value = '';
-    onInput?.();
-    for (const ch of text) {
-      await wait(charDelay, signal);
-      inputEl.value += ch;
+    try {
+      inputEl.value = '';
       onInput?.();
+      for (const ch of text) {
+        await wait(charDelay, signal);
+        inputEl.value += ch;
+        onInput?.();
+      }
+      await wait(420, signal);
+    } finally {
+      ringEl.classList.remove('is-demo-focus');
     }
-    await wait(420, signal);
-    ringEl.classList.remove('is-demo-focus');
   };
 
   const ctx: ShowcaseCtx = {
@@ -204,6 +226,10 @@ export function initHomeInteractiveShowcase(): void {
 
     try {
       await runners[scene.id].run(signal);
+      if (currentAbort === controller && progressRaf !== 0) {
+        window.cancelAnimationFrame(progressRaf);
+        progressRaf = 0;
+      }
       if (signal.aborted || !autoplay || !inViewport || document.hidden) return;
       const idx = SCENES.findIndex((s) => s.id === scene.id);
       const next = SCENES[(idx + 1) % SCENES.length];
@@ -232,7 +258,7 @@ export function initHomeInteractiveShowcase(): void {
         const strip = tab.parentElement;
         strip?.scrollTo({
           left: tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2,
-          behavior: 'smooth',
+          behavior: reducedMotion ? 'auto' : 'smooth',
         });
       }
     }
@@ -256,29 +282,29 @@ export function initHomeInteractiveShowcase(): void {
     });
     tab.addEventListener('keydown', (event) => {
       const idx = tabs.indexOf(tab);
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        const next = tabs[(idx + 1) % tabs.length];
-        if (next === undefined) return;
-        next.focus();
-        if (isSceneId(next.dataset.hisScene)) selectScene(next.dataset.hisScene);
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
-        if (prev === undefined) return;
-        prev.focus();
-        if (isSceneId(prev.dataset.hisScene)) selectScene(prev.dataset.hisScene);
-      }
+      let nextIdx: number | null = null;
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx === null) return;
+      event.preventDefault();
+      const targetTab = tabs[nextIdx];
+      if (targetTab === undefined) return;
+      targetTab.focus();
+      if (isSceneId(targetTab.dataset.hisScene)) selectScene(targetTab.dataset.hisScene);
     });
   }
 
   replayBtn.addEventListener('click', () => {
-    autoplay = !reducedMotion;
+    if (reducedMotion) return;
+    autoplay = true;
     updatePlaybackChrome();
     void playScene(activeSceneId);
   });
 
   autoplayBtn.addEventListener('click', () => {
+    if (reducedMotion) return;
     autoplay = !autoplay;
     if (!autoplay) stopPlayback();
     updatePlaybackChrome();
@@ -295,7 +321,11 @@ export function initHomeInteractiveShowcase(): void {
     const scene = SCENES.find((s) => s.id === activeSceneId);
     if (scene !== undefined) captionEl.textContent = scene.caption();
     updatePlaybackChrome();
-    if (!autoplay || !inViewport) runners[activeSceneId].resetStatic(staticStep);
+    if (autoplay && !reducedMotion && inViewport && !document.hidden) {
+      void playScene(activeSceneId);
+    } else {
+      runners[activeSceneId].resetStatic(staticStep);
+    }
     window.requestAnimationFrame(() => {
       const activeTab = tabs.find((tab) => tab.dataset.hisScene === activeSceneId);
       positionIndicator(activeTab);
@@ -358,9 +388,11 @@ export function initHomeInteractiveShowcase(): void {
   if (isSceneId(requested)) activeSceneId = requested;
 
   syncPdfLanguage();
-  const initialTab = tabs.find((tab) => tab.dataset.hisScene === activeSceneId);
   if (document.fonts && document.fonts.ready) {
-    void document.fonts.ready.then(() => positionIndicator(initialTab));
+    void document.fonts.ready.then(() => {
+      const activeTab = tabs.find((tab) => tab.dataset.hisScene === activeSceneId);
+      positionIndicator(activeTab);
+    });
   }
   selectScene(activeSceneId);
 }

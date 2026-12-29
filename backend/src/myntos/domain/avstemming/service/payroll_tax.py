@@ -18,8 +18,8 @@ from myntos.domain.avstemming.service.types import (
     ReconciliationCheck,
     TaxCheckDetails,
     _cr_minus_dr,
-    _fmt_nok,
 )
+from myntos.domain.avstemming.skatt_booking import format_nok as _fmt_nok
 from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
     HOLIDAY_PAY_PAYABLE_ACCOUNT,
@@ -30,9 +30,59 @@ from myntos.domain.ledger.chart import (
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.lonn import service as lonn_service
-from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunStatus
+from myntos.domain.lonn.models import (
+    Employee,
+    PayrollRun,
+    PayrollRunLine,
+    PayrollRunStatus,
+    PayrollVariableLine,
+)
 from myntos.domain.skatt import krav as krav_service
 from myntos.domain.skatt.krav import KravOversikt
+
+
+async def _payroll_gross_accounts(
+    db: AsyncSession,
+    company: Company,
+    *,
+    year: int,
+    month_to: int,
+) -> tuple[str, ...]:
+    """Return the exact wage-expense account set summed by A-melding reconciliation.
+
+    Mirrors :func:`myntos.amelding.reconcile.ledger_payroll_totals` (``5000``,
+    ``5300``, ``5330``, plus any custom non-net-deduction variable-line GL
+    accounts booked in posted runs for ``year`` through ``month_to``).
+    """
+    custom_gl_rows = list(
+        await db.scalars(
+            select(PayrollVariableLine.gl_account)
+            .distinct()
+            .join(PayrollRunLine, PayrollRunLine.id == PayrollVariableLine.payroll_run_line_id)
+            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company.id,
+                PayrollRun.year == year,
+                PayrollRun.month >= 1,
+                PayrollRun.month <= month_to,
+                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                PayrollVariableLine.is_net_deduction.is_(False),
+                PayrollVariableLine.gl_account.is_not(None),
+            )
+        )
+    )
+    return tuple(
+        sorted(
+            {SALARY_EXPENSE_ACCOUNT, "5300", "5330"}
+            | {
+                acc.strip()
+                for acc in custom_gl_rows
+                if acc
+                and acc.strip()
+                and acc.strip() not in (WITHHOLDING_TAX_ACCOUNT, AGA_PAYABLE_ACCOUNT)
+            }
+        )
+    )
 
 
 async def _check_payroll(

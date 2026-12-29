@@ -19,29 +19,32 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import update
 
 from myntos.api.deps import CurrentCompany, CurrentUser, DbSession, OutgoingMail
-from myntos.auth import agent_keys, integration_keys
-from myntos.core.clock import as_utc
+from myntos.api.v1.auth.helpers import send_mail_quietly as _send_quietly
+from myntos.auth import integration_keys
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.core.mail import Mail, Mailer
+from myntos.core.mail import Mailer
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.agent_key_mail import (
     integration_key_created_mail,
     integration_key_stopped_mail,
 )
-from myntos.domain.identity.models import AgentKey, AgentKeyStop, IntegrationPurpose, User
+from myntos.domain.identity.models import (
+    AgentKey,
+    AgentKeyKind,
+    AgentKeyStop,
+    IntegrationPurpose,
+    User,
+)
 
 router = APIRouter(tags=["integrasjoner"])
 
 
 def integrations_url() -> str:
     return get_settings().frontend_base_url.rstrip("/") + "/organisasjon/#integrasjoner"
-
-
-async def _send_quietly(post: Mailer, mail: Mail) -> None:
-    """Send from a background task; the mailers log failures rather than raise."""
-    await post.send(mail)
 
 
 def tell_owner_stopped(
@@ -151,6 +154,8 @@ class CreateIntegrationKeyRequest(BaseModel):
     @classmethod
     def _one_line(cls, value: str) -> str:
         # Shown in a list and inside «» in a mail, as an agent key's name is.
+        if "\x00" in value:
+            raise ValueError("nøkkelnavnet inneholder ugyldige tegn")
         tidy = " ".join(value.split())
         if not tidy:
             raise ValueError("nøkkelen må ha et navn")
@@ -198,6 +203,7 @@ async def create_integration_key(
         name=payload.name,
         addresses=integration_keys.parse_addresses(payload.allowed_ips),
         purpose=IntegrationPurpose(payload.purpose),
+        session=context.session,
     )
     if post.configured:
         from myntos.core.i18n import pick_language
@@ -250,7 +256,29 @@ async def stop_integration_key(
     )
     if key.revoked_at is not None:
         return
-    agent_keys.stop_key(key, AgentKeyStop.PERSON)
+    # Atomic conditional UPDATE so concurrent DELETE requests never send duplicate
+    # stop emails while still revoking immediately before BackgroundTasks runs.
+    now = utc_now()
+    stopped = await db.execute(
+        update(AgentKey)
+        .where(
+            AgentKey.id == key.id,
+            AgentKey.company_id == context.company.id,
+            AgentKey.kind == AgentKeyKind.INTEGRATION,
+            AgentKey.revoked_at.is_(None),
+        )
+        .values(
+            revoked_at=now,
+            revoked_reason=AgentKeyStop.PERSON,
+            psd2_read_allowed=False,
+            mottak_mail_read_allowed=False,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if getattr(stopped, "rowcount", 0) != 1:
+        return
+    key.revoked_at = now
+    key.revoked_reason = AgentKeyStop.PERSON
     tell_owner_stopped(
         background,
         post,

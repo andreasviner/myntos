@@ -6,6 +6,7 @@
  * Delegates § 8-6 tilbakegående avgiftsoppgjør to `./mva_registrering_retro`.
  */
 
+import { parseOreBigInt } from './amount';
 import {
   ApiError,
   activateMvaRegistration,
@@ -18,6 +19,7 @@ import {
   type EtterfakturaPreview,
   type MvaRegistrationOverview,
 } from './api';
+import { createRequestSequence } from './async_guards';
 import { currentCompany, loadCompanies } from './company';
 import { describeMvaGoal } from './dashboard_goals';
 import { el, setStatus, show } from './dom';
@@ -50,6 +52,8 @@ export function mountMvaRegistreringPage(): void {
     lineTaxCodes: Record<number, string>;
     preview: EtterfakturaPreview;
   } | null = null;
+  const etterPreviewSeq = createRequestSequence();
+  let etterExecuting = false;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const retro = createRetroController(
@@ -159,7 +163,7 @@ export function mountMvaRegistreringPage(): void {
     }
 
     const exclEl = el<HTMLParagraphElement>('#reg-excluded-note');
-    if (Number(data.excluded_income_12m) > 0) {
+    if (parseOreBigInt(data.excluded_income_12m) > 0n) {
       exclEl.textContent = t(
         `I tillegg er ${kroner(data.excluded_income_12m)} ført på konto 3200–3999 (unntatt/annen inntekt) og ikke talt med i grensen.`,
         `Additionally, ${kroner(data.excluded_income_12m)} is booked to accounts 3200–3999 (exempt/other income) and excluded from the threshold.`,
@@ -266,32 +270,41 @@ export function mountMvaRegistreringPage(): void {
       }
       codeSel.value = line.tax_code;
       codeSel.addEventListener('change', () => {
-        if (company === null || activePreview === null) return;
+        if (company === null || activePreview === null || etterExecuting) return;
+        if (!canInCompany(company, 'ledger:write')) return;
+        const currentDocId = activePreview.documentId;
+        const currentTaxCode = activePreview.taxCode;
         const nextLineCodes: Record<number, string> = {
           ...activePreview.lineTaxCodes,
           [line.line_no]: codeSel.value,
         };
+        const ticket = etterPreviewSeq.next();
+        const execBtn = el<HTMLButtonElement>('#etter-execute-btn');
         codeSel.disabled = true;
+        execBtn.disabled = true;
         setStatus(el<HTMLParagraphElement>('#etter-preview-status'), '');
         void previewEtterfakturering(company.id, {
-          document_id: activePreview.documentId,
-          tax_code: activePreview.taxCode,
+          document_id: currentDocId,
+          tax_code: currentTaxCode,
           line_tax_codes: nextLineCodes,
           issue_date: el<HTMLInputElement>('#etter-issue-date').value || null,
           due_date: el<HTMLInputElement>('#etter-due-date').value || null,
         })
           .then((updated) => {
-            if (activePreview === null) return;
+            if (!etterPreviewSeq.isCurrent(ticket)) return;
+            if (activePreview === null || activePreview.documentId !== currentDocId) return;
             activePreview = {
-              documentId: activePreview.documentId,
-              taxCode: activePreview.taxCode,
+              documentId: currentDocId,
+              taxCode: currentTaxCode,
               lineTaxCodes: nextLineCodes,
               preview: updated,
             };
             renderEtterPreview(updated, false);
           })
           .catch((err: unknown) => {
+            if (!etterPreviewSeq.isCurrent(ticket)) return;
             codeSel.value = line.tax_code;
+            execBtn.disabled = !(activePreview?.preview.can_proceed ?? false);
             setStatus(
               el<HTMLParagraphElement>('#etter-preview-status'),
               err instanceof ApiError
@@ -406,13 +419,17 @@ export function mountMvaRegistreringPage(): void {
         prevBtn.textContent = t('Forhåndsvis etterfakturering', 'Preview supplemental VAT');
         prevBtn.disabled = !data.vat_registered;
         prevBtn.addEventListener('click', () => {
+          if (etterExecuting || !canInCompany(active, 'ledger:write')) return;
+          const ticket = etterPreviewSeq.next();
           prevBtn.disabled = true;
+          el<HTMLButtonElement>('#etter-execute-btn').disabled = true;
           setStatus(el<HTMLParagraphElement>('#etter-status'), '');
           void previewEtterfakturering(active.id, {
             document_id: cand.document_id,
             tax_code: rateSel.value,
           })
             .then((preview) => {
+              if (!etterPreviewSeq.isCurrent(ticket)) return;
               const lineTaxCodes: Record<number, string> = {};
               for (const ln of preview.lines) {
                 lineTaxCodes[ln.line_no] = ln.tax_code;
@@ -426,6 +443,7 @@ export function mountMvaRegistreringPage(): void {
               renderEtterPreview(preview);
             })
             .catch((err: unknown) => {
+              if (!etterPreviewSeq.isCurrent(ticket)) return;
               setStatus(
                 el<HTMLParagraphElement>('#etter-status'),
                 err instanceof ApiError
@@ -500,7 +518,7 @@ export function mountMvaRegistreringPage(): void {
   // --- Event wiring ---------------------------------------------------------------
 
   el<HTMLInputElement>('#charitable-toggle').addEventListener('change', () => {
-    if (company === null) return;
+    if (company === null || !canInCompany(company, 'organization:manage')) return;
     const toggle = el<HTMLInputElement>('#charitable-toggle');
     const settingsStatus = el<HTMLParagraphElement>('#goal-settings-status');
     toggle.disabled = true;
@@ -530,7 +548,7 @@ export function mountMvaRegistreringPage(): void {
   });
 
   el<HTMLButtonElement>('#goal-hide-toggle').addEventListener('click', () => {
-    if (company === null || overview === null) return;
+    if (company === null || overview === null || !canInCompany(company, 'organization:manage')) return;
     const btn = el<HTMLButtonElement>('#goal-hide-toggle');
     const settingsStatus = el<HTMLParagraphElement>('#goal-settings-status');
     const nextHidden = !overview.goal_hidden;
@@ -565,7 +583,7 @@ export function mountMvaRegistreringPage(): void {
   });
 
   el<HTMLButtonElement>('#brreg-refresh-btn').addEventListener('click', () => {
-    if (company === null) return;
+    if (company === null || !canInCompany(company, 'organization:manage')) return;
     const btn = el<HTMLButtonElement>('#brreg-refresh-btn');
     const actStatus = el<HTMLParagraphElement>('#activate-status');
     btn.disabled = true;
@@ -609,7 +627,7 @@ export function mountMvaRegistreringPage(): void {
 
   el<HTMLFormElement>('#activate-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (company === null) return;
+    if (company === null || !canInCompany(company, 'organization:manage')) return;
     const fromVal = el<HTMLInputElement>('#activate-from').value;
     const periodVal = el<HTMLSelectElement>('#activate-period').value;
     const catVal = el<HTMLSelectElement>('#activate-category').value;
@@ -660,16 +678,30 @@ export function mountMvaRegistreringPage(): void {
   });
 
   el<HTMLButtonElement>('#etter-cancel-btn').addEventListener('click', () => {
+    if (etterExecuting) return;
+    etterPreviewSeq.invalidate();
     activePreview = null;
     show(el('#etter-preview-panel'), false);
   });
 
   el<HTMLButtonElement>('#etter-execute-btn').addEventListener('click', () => {
-    if (company === null || activePreview === null) return;
+    if (
+      company === null ||
+      activePreview === null ||
+      etterExecuting ||
+      !activePreview.preview.can_proceed ||
+      !canInCompany(company, 'ledger:write')
+    ) {
+      return;
+    }
     const btn = el<HTMLButtonElement>('#etter-execute-btn');
+    const cancelBtn = el<HTMLButtonElement>('#etter-cancel-btn');
     const prevStatus = el<HTMLParagraphElement>('#etter-preview-status');
     const etterStatus = el<HTMLParagraphElement>('#etter-status');
+    etterExecuting = true;
+    etterPreviewSeq.invalidate();
     btn.disabled = true;
+    cancelBtn.disabled = true;
     setStatus(prevStatus, '');
     void executeEtterfakturering(company.id, {
       document_id: activePreview.documentId,
@@ -683,7 +715,7 @@ export function mountMvaRegistreringPage(): void {
         activePreview = null;
         show(el('#etter-preview-panel'), false);
         const transferredMsg =
-          Number(res.transferred_payment_amount) > 0
+          parseOreBigInt(res.transferred_payment_amount) > 0n
             ? t(
                 ` Tidligere innbetaling på ${kroner(res.transferred_payment_amount)} ble automatisk overført til den nye fakturaen.`,
                 ` Prior payment of ${kroner(res.transferred_payment_amount)} was automatically transferred to the new invoice.`,
@@ -706,7 +738,11 @@ export function mountMvaRegistreringPage(): void {
             ? err.message
             : t('Kunne ikke fullføre etterfaktureringen.', 'Could not complete supplemental VAT invoicing.'),
         );
-        btn.disabled = false;
+        btn.disabled = !(activePreview?.preview.can_proceed ?? false);
+      })
+      .finally(() => {
+        etterExecuting = false;
+        cancelBtn.disabled = false;
       });
   });
 

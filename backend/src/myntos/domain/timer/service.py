@@ -11,9 +11,11 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import Select, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -21,7 +23,11 @@ from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
 from myntos.domain.identity.models import User
 from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import parties as party_service
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, DimensionValue, Party, PartyType
+from myntos.domain.lonn import service as lonn_service
+from myntos.domain.lonn.errors import EmployeeNotFoundError
+from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import project_dimension, project_ledger
 from myntos.domain.timer.billing import (
     MAX_MARKUP_PERCENT,
@@ -35,7 +41,6 @@ from myntos.domain.timer.billing import (
 from myntos.domain.timer.duration import compute_amount_from_seconds, seconds_to_hours_2dp
 from myntos.domain.timer.entries import (
     UNSET,
-    _assert_entry_mutable,
     _Unset,
     assert_date_not_in_locked_period,
     create_time_entry,
@@ -65,6 +70,35 @@ from myntos.domain.timer.models import (
 ZERO = Decimal("0.00")
 _TWO_DECIMALS = Decimal("0.01")
 _HUNDRED = Decimal("100")
+MAX_TIMER_MONEY = Decimal("999999999999.99")
+MAX_TIMER_HOURS = Decimal("99999999.99")
+_MAX_DECIMAL_ADJUSTED = 20
+_MIN_TIMER_YEAR = 1900
+_MAX_TIMER_YEAR = 2150
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _is_valid_pg_id(value: int) -> bool:
+    """True when ``value`` fits a positive PostgreSQL signed 32-bit PK (``INT4``)."""
+    return 1 <= value <= _MAX_PG_INT32
+
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> None:
+    """Lock an active (non-closed) ``Company`` row ``FOR UPDATE``, or raise 404."""
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+
+
+async def _require_employee(db: AsyncSession, company: Company, employee_id: int) -> Employee:
+    """Load an employee scoped to ``company``, rejecting out-of-range int32 IDs as 404."""
+    if not _is_valid_pg_id(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
+    return await lonn_service.get_employee(db, company, employee_id)
 
 
 @dataclass(frozen=True)
@@ -95,7 +129,20 @@ class ProjectOverview:
     summary: ProjectSummary
 
 
-def _quantize_2(value: Decimal, *, field: str) -> Decimal:
+def _check_timer_date(value: date, *, field: str = "dato") -> date:
+    """Reject dates outside [1900, 2150] before holiday/timedelta math runs."""
+    if value.year < _MIN_TIMER_YEAR or value.year > _MAX_TIMER_YEAR:
+        raise InvalidTimerDataError(
+            f"{field} må ligge mellom år {_MIN_TIMER_YEAR} og {_MAX_TIMER_YEAR}"
+        )
+    return value
+
+
+def _quantize_2(value: Decimal, *, field: str, max_abs: Decimal = MAX_TIMER_MONEY) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidTimerDataError(f"{field} må være et gyldig tall")
+    if abs(value.adjusted()) > _MAX_DECIMAL_ADJUSTED or abs(value) > max_abs:
+        raise InvalidTimerDataError(f"{field} er utenfor gyldig område")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int):
         raise InvalidTimerDataError(f"{field} må være et gyldig tall")
@@ -140,7 +187,7 @@ async def _resolve_dimension_value(
 
 async def _next_project_code(db: AsyncSession, company: Company) -> str:
     """Generate the next unused ``P-001`` style code within ``company``."""
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    await _lock_open_company(db, company)
     existing = set(await db.scalars(select(Project.code).where(Project.company_id == company.id)))
     existing_lower = {code.casefold() for code in existing}
     seq = len(existing) + 1
@@ -230,21 +277,36 @@ async def _validate_parent_project(
     return parent
 
 
-async def get_project(db: AsyncSession, *, company: Company, project_id: int) -> Project:
+async def get_project(
+    db: AsyncSession,
+    *,
+    company: Company,
+    project_id: int,
+    for_update: bool = False,
+) -> Project:
     """One project belonging to ``company``; another company's is 404."""
-    project = await db.scalar(
-        _project_query().where(Project.id == project_id, Project.company_id == company.id)
-    )
+    if not _is_valid_pg_id(project_id):
+        raise ProjectNotFoundError("finner ikke prosjektet")
+    stmt = _project_query().where(Project.id == project_id, Project.company_id == company.id)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    project = await db.scalar(stmt)
     if project is None:
         raise ProjectNotFoundError("finner ikke prosjektet")
     return project
 
 
 async def get_rebill_expense(
-    db: AsyncSession, *, company: Company, expense_id: int
+    db: AsyncSession,
+    *,
+    company: Company,
+    expense_id: int,
+    for_update: bool = False,
 ) -> ProjectRebillExpense:
     """One rebill expense belonging to ``company``; another company's is 404."""
-    expense = await db.scalar(
+    if not _is_valid_pg_id(expense_id):
+        raise RebillExpenseNotFoundError("finner ikke utlegget til viderefakturering")
+    stmt = (
         select(ProjectRebillExpense)
         .options(selectinload(ProjectRebillExpense.project))
         .where(
@@ -252,6 +314,9 @@ async def get_rebill_expense(
             ProjectRebillExpense.company_id == company.id,
         )
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    expense = await db.scalar(stmt)
     if expense is None:
         raise RebillExpenseNotFoundError("finner ikke utlegget til viderefakturering")
     return expense
@@ -426,6 +491,7 @@ async def create_project(
         cleaned_code = code.strip()
         if len(cleaned_code) > 32:
             raise InvalidTimerDataError("prosjektkoden kan ha høyst 32 tegn")
+        await _lock_open_company(db, company)
         await _check_code_unique(db, company, cleaned_code)
     else:
         cleaned_code = await _next_project_code(db, company)
@@ -436,7 +502,7 @@ async def create_project(
 
     checked_budget: Decimal | None = None
     if budget_hours is not None:
-        checked_budget = _quantize_2(budget_hours, field="timebudsjett")
+        checked_budget = _quantize_2(budget_hours, field="timebudsjett", max_abs=MAX_TIMER_HOURS)
         if checked_budget <= ZERO:
             raise InvalidTimerDataError("timebudsjettet må være større enn null")
 
@@ -481,8 +547,20 @@ async def create_project(
         active=active,
         created_by_user_id=user.id,
     )
-    db.add(project)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(project)
+            await db.flush()
+    except IntegrityError as err:
+        await _check_code_unique(db, company, cleaned_code)
+        err_text = str(err)
+        if "uq_time_project_company_id" in err_text or (
+            "time_project.company_id" in err_text and "time_project.code" in err_text
+        ):
+            raise DuplicateProjectCodeError(
+                f"selskapet har allerede et prosjekt med koden «{cleaned_code}»"
+            ) from err
+        raise
     if dimension_value_id is None:
         # Automatically unify every new project with the company's SAF-T PROSJEKT
         # dimension so it is immediately selectable across Innboks, Faktura,
@@ -513,100 +591,122 @@ async def update_project(
     active: bool | _Unset = UNSET,
 ) -> ProjectOverview:
     """Update a project's metadata, billing type, rate, budgets, progress, or active flag."""
-    project = await get_project(db, company=company, project_id=project_id)
+    if not isinstance(code, _Unset) or not isinstance(parent_project_id, _Unset):
+        # Lock Company before loading Project so concurrent code renames or
+        # hierarchy changes serialize in canonical Company -> Project order.
+        await _lock_open_company(db, company)
+    project = await get_project(db, company=company, project_id=project_id, for_update=True)
     code_changed = False
     name_changed = False
     active_changed = False
     explicit_dimension = not isinstance(dimension_value_id, _Unset)
+    target_code: str | None = None
 
-    if not isinstance(code, _Unset):
-        cleaned_code = code.strip()
-        if not cleaned_code:
-            raise InvalidTimerDataError("prosjektkoden kan ikke være tom")
-        if len(cleaned_code) > 32:
-            raise InvalidTimerDataError("prosjektkoden kan ha høyst 32 tegn")
-        await _check_code_unique(db, company, cleaned_code, exclude_id=project.id)
-        code_changed = cleaned_code != project.code
-        project.code = cleaned_code
+    try:
+        async with db.begin_nested():
+            if not isinstance(code, _Unset):
+                cleaned_code = code.strip()
+                if not cleaned_code:
+                    raise InvalidTimerDataError("prosjektkoden kan ikke være tom")
+                if len(cleaned_code) > 32:
+                    raise InvalidTimerDataError("prosjektkoden kan ha høyst 32 tegn")
+                await _check_code_unique(db, company, cleaned_code, exclude_id=project.id)
+                code_changed = cleaned_code != project.code
+                target_code = cleaned_code
+                project.code = cleaned_code
 
-    if not isinstance(name, _Unset):
-        cleaned_name = name.strip()
-        if not cleaned_name:
-            raise InvalidTimerDataError("prosjektet må ha et navn")
-        if len(cleaned_name) > 255:
-            raise InvalidTimerDataError("prosjektnavnet kan ha høyst 255 tegn")
-        name_changed = cleaned_name != project.name
-        project.name = cleaned_name
+            if not isinstance(name, _Unset):
+                cleaned_name = name.strip()
+                if not cleaned_name:
+                    raise InvalidTimerDataError("prosjektet må ha et navn")
+                if len(cleaned_name) > 255:
+                    raise InvalidTimerDataError("prosjektnavnet kan ha høyst 255 tegn")
+                name_changed = cleaned_name != project.name
+                project.name = cleaned_name
 
-    if not isinstance(party_id, _Unset):
-        if party_id is not None:
-            await _resolve_customer(db, company, party_id)
-        project.party_id = party_id
+            if not isinstance(party_id, _Unset):
+                if party_id is not None:
+                    await _resolve_customer(db, company, party_id)
+                project.party_id = party_id
 
-    if not isinstance(dimension_value_id, _Unset):
-        if dimension_value_id is not None:
-            await _resolve_dimension_value(db, company, dimension_value_id)
-        project.dimension_value_id = dimension_value_id
+            if not isinstance(dimension_value_id, _Unset):
+                if dimension_value_id is not None:
+                    await _resolve_dimension_value(db, company, dimension_value_id)
+                project.dimension_value_id = dimension_value_id
 
-    if not isinstance(default_hourly_rate, _Unset):
-        rate = _quantize_2(default_hourly_rate, field="standard timepris")
-        if rate < ZERO:
-            raise InvalidTimerDataError("standard timepris kan ikke være negativ")
-        project.default_hourly_rate = rate
+            if not isinstance(default_hourly_rate, _Unset):
+                rate = _quantize_2(default_hourly_rate, field="standard timepris")
+                if rate < ZERO:
+                    raise InvalidTimerDataError("standard timepris kan ikke være negativ")
+                project.default_hourly_rate = rate
 
-    if not isinstance(default_tax_code, _Unset):
-        project.default_tax_code = _validate_tax_code(company, default_tax_code)
+            if not isinstance(default_tax_code, _Unset):
+                project.default_tax_code = _validate_tax_code(company, default_tax_code)
 
-    if not isinstance(budget_hours, _Unset):
-        if budget_hours is None:
-            project.budget_hours = None
-        else:
-            checked_budget = _quantize_2(budget_hours, field="timebudsjett")
-            if checked_budget <= ZERO:
-                raise InvalidTimerDataError("timebudsjettet må være større enn null")
-            project.budget_hours = checked_budget
+            if not isinstance(budget_hours, _Unset):
+                if budget_hours is None:
+                    project.budget_hours = None
+                else:
+                    checked_budget = _quantize_2(
+                        budget_hours, field="timebudsjett", max_abs=MAX_TIMER_HOURS
+                    )
+                    if checked_budget <= ZERO:
+                        raise InvalidTimerDataError("timebudsjettet må være større enn null")
+                    project.budget_hours = checked_budget
 
-    if not isinstance(billing_type, _Unset):
-        project.billing_type = _validate_billing_type(billing_type)
+            if not isinstance(billing_type, _Unset):
+                project.billing_type = _validate_billing_type(billing_type)
 
-    if not isinstance(fixed_price_amount, _Unset):
-        if fixed_price_amount is None:
-            project.fixed_price_amount = None
-        else:
-            checked_fp = _quantize_2(fixed_price_amount, field="fastpris")
-            if checked_fp < ZERO:
-                raise InvalidTimerDataError("fastpris kan ikke være negativ")
-            project.fixed_price_amount = checked_fp
+            if not isinstance(fixed_price_amount, _Unset):
+                if fixed_price_amount is None:
+                    project.fixed_price_amount = None
+                else:
+                    checked_fp = _quantize_2(fixed_price_amount, field="fastpris")
+                    if checked_fp < ZERO:
+                        raise InvalidTimerDataError("fastpris kan ikke være negativ")
+                    project.fixed_price_amount = checked_fp
 
-    if not isinstance(budget_amount_nok, _Unset):
-        if budget_amount_nok is None:
-            project.budget_amount_nok = None
-        else:
-            checked_bnok = _quantize_2(budget_amount_nok, field="kostnadsbudsjett (NOK)")
-            if checked_bnok <= ZERO:
-                raise InvalidTimerDataError("kostnadsbudsjettet må være større enn null")
-            project.budget_amount_nok = checked_bnok
+            if not isinstance(budget_amount_nok, _Unset):
+                if budget_amount_nok is None:
+                    project.budget_amount_nok = None
+                else:
+                    checked_bnok = _quantize_2(budget_amount_nok, field="kostnadsbudsjett (NOK)")
+                    if checked_bnok <= ZERO:
+                        raise InvalidTimerDataError("kostnadsbudsjettet må være større enn null")
+                    project.budget_amount_nok = checked_bnok
 
-    if not isinstance(parent_project_id, _Unset):
-        if parent_project_id is None:
-            project.parent_project_id = None
-        else:
-            await _validate_parent_project(
-                db,
-                company=company,
-                parent_project_id=parent_project_id,
-                self_project_id=project.id,
-            )
-            project.parent_project_id = parent_project_id
+            if not isinstance(parent_project_id, _Unset):
+                if parent_project_id is None:
+                    project.parent_project_id = None
+                else:
+                    await _validate_parent_project(
+                        db,
+                        company=company,
+                        parent_project_id=parent_project_id,
+                        self_project_id=project.id,
+                    )
+                    project.parent_project_id = parent_project_id
 
-    if not isinstance(progress_percent, _Unset):
-        project.progress_percent = _validate_progress_percent(progress_percent)
+            if not isinstance(progress_percent, _Unset):
+                project.progress_percent = _validate_progress_percent(progress_percent)
 
-    if not isinstance(active, _Unset):
-        active_changed = active != project.active
-        project.active = active
+            if not isinstance(active, _Unset):
+                active_changed = active != project.active
+                project.active = active
 
-    await db.flush()
+            await db.flush()
+    except IntegrityError as err:
+        db.expire(project)
+        if code_changed and target_code is not None:
+            await _check_code_unique(db, company, target_code, exclude_id=project_id)
+            err_text = str(err)
+            if "uq_time_project_company_id" in err_text or (
+                "time_project.company_id" in err_text and "time_project.code" in err_text
+            ):
+                raise DuplicateProjectCodeError(
+                    f"selskapet har allerede et prosjekt med koden «{target_code}»"
+                ) from err
+        raise
     if not explicit_dimension and project.dimension_value_id is None:
         await project_dimension.ensure_project_dimension_value(db, company=company, project=project)
     elif name_changed or active_changed or code_changed:
@@ -626,7 +726,9 @@ async def update_project(
 
 async def delete_project(db: AsyncSession, *, company: Company, project_id: int) -> None:
     """Delete a project that has no time entries, outlays, sub-projects, clocks, or milestones."""
-    project = await get_project(db, company=company, project_id=project_id)
+    from myntos.domain.vaktplan.models import ResourceAllocation
+
+    project = await get_project(db, company=company, project_id=project_id, for_update=True)
     entry_count = await db.scalar(
         select(func.count())
         .select_from(TimeEntry)
@@ -658,6 +760,14 @@ async def delete_project(db: AsyncSession, *, company: Company, project_id: int)
             ProjectMilestoneInvoice.project_id == project.id,
         )
     )
+    allocation_count = await db.scalar(
+        select(func.count())
+        .select_from(ResourceAllocation)
+        .where(
+            ResourceAllocation.company_id == company.id,
+            ResourceAllocation.project_id == project.id,
+        )
+    )
     linked_doc_count = await project_ledger.count_project_linked_documents(
         db, company=company, project_id=project.id
     )
@@ -674,6 +784,7 @@ async def delete_project(db: AsyncSession, *, company: Company, project_id: int)
         or (child_count or 0) > 0
         or (clock_count or 0) > 0
         or (milestone_count or 0) > 0
+        or (allocation_count or 0) > 0
         or linked_doc_count > 0
         or has_gl_lines
     ):
@@ -695,7 +806,6 @@ __all__ = [
     "ProjectOverview",
     "ProjectSummary",
     "_Unset",
-    "_assert_entry_mutable",
     "assert_date_not_in_locked_period",
     "bill_project_to_draft",
     "compute_entry_amount_exact",

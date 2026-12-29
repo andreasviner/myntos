@@ -23,13 +23,13 @@ before posting an immutable voucher in journal `BILAG`.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to book. A «Leser» or «Revisor» sees a notice at the top of the card and can still read and preview CSV files without booking.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to book. A «Leser» or «Revisor» sees a notice at the top of the card and can still read and preview CSV files without booking.
 - Download the settlement CSV in **NOK** from Vipps MobilePay, Stripe, Klarna, Zettle (PayPal), SumUp, or Shopify Payments.
 - Check that the company shown at the top right of the screen is the right one.
 
 ## Steps
 
-1. Click the company name at the top right and open «Oppgjør og Z-rapport» (`https://myntos.no/oppgjor/`).
+1. Open «Mer» in the top menu → «Oppgjør og Z-rapport» (`https://myntos.no/oppgjor/`).
 2. Make sure the tab «Betalingsoppgjør (CSV)» is active.
 3. Drop the CSV file into the upload area («Slipp CSV-fil her eller velg fil fra datamaskinen») or click it to browse.
 4. Under «Leverandør», leave «Automatisk gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)» selected, or pick «Vipps MobilePay», «Stripe», «Klarna», «Zettle (PayPal)», «SumUp», or «Shopify Payments» manually.
@@ -42,7 +42,7 @@ before posting an immutable voucher in journal `BILAG`.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang til dette regnskapet…» | Role is read-only | Ask a «Medlem», «Administrator», or «Eier» to book the settlement |
+| «Du har lesetilgang til dette regnskapet…» | Role is read-only | Ask a «Medlem», «Regnskapsfører», «Administrator», or «Eier» to book the settlement |
 | Error saying the file format is not recognised or currency is not NOK | The CSV is not a NOK settlement export from a supported provider, or headers differ | Export the NOK settlement report from Vipps, Stripe, Klarna, Zettle, SumUp, or Shopify Payments and try selecting the provider manually |
 | Warning about «Avvik mellom beregnet netto utbetaling og rapportert beløp» | A summary or payout row in the CSV differs from `sales - refunds - fees` | Expand «Vis leste transaksjonslinjer fra CSV» to check for extra adjustments before booking |
 | Period lock or closed year error on booking | The settlement date falls in a locked month or closed financial year | Check the date; unlock the month under «Periodelås og hendelseslogg» or reopen the year under «Årsavslutning» if appropriate |

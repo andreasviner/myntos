@@ -25,12 +25,13 @@ id always answers 404.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -49,10 +50,35 @@ from myntos.domain.periodisering.models import AccrualKind, AccrualStatus, Insta
 
 router = APIRouter(tags=["periodisering"])
 
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
+
+
 # --- Request / response schemas --------------------------------------------------
 
 
-class AccrualPreviewRequest(BaseModel):
+class AccrualPreviewRequest(_SafeRequestModel):
     """Input for previewing an accrual schedule without storing anything."""
 
     kind: AccrualKind
@@ -64,9 +90,11 @@ class AccrualPreviewRequest(BaseModel):
     months: int = Field(ge=service.MIN_MONTHS, le=service.MAX_MONTHS)
     for_omklassifisering: bool = True
     reclassification_date: date | None = None
-    source_transaction_id: int | None = None
-    party_id: int | None = None
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    source_transaction_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
+    dimension_value_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=9
+    )
     note: str | None = Field(default=None, max_length=service.MAX_NOTE)
 
     def to_domain(self) -> service.AccrualInput:
@@ -93,24 +121,28 @@ class AccrualCreateRequest(AccrualPreviewRequest):
     bokfor_forfalte: bool = False
 
 
-class PostInstallmentsRequest(BaseModel):
+class PostInstallmentsRequest(_SafeRequestModel):
     """Parameters for posting unposted installments on an existing schedule."""
 
     up_to_date: date | None = None
-    installment_ids: list[int] | None = Field(default=None, max_length=120)
+    installment_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] | None = Field(
+        default=None, max_length=120
+    )
 
 
-class CancelAccrualRequest(BaseModel):
+class CancelAccrualRequest(_SafeRequestModel):
     """Optional written reason when stopping remaining unposted installments."""
 
     reason: str | None = Field(default=None, max_length=service.MAX_CANCEL_REASON)
 
 
-class ReverseAccrualRequest(BaseModel):
+class ReverseAccrualRequest(_SafeRequestModel):
     """Written reason (bokføringsforskriften § 5-12) and optional target installments."""
 
     explanation: str = Field(min_length=1, max_length=service.MAX_EXPLANATION)
-    installment_ids: list[int] | None = Field(default=None, max_length=120)
+    installment_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] | None = Field(
+        default=None, max_length=120
+    )
     include_reclassification: bool | None = None
 
 

@@ -12,25 +12,32 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import zipfile
 import zlib
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from myntos.core.clock import utc_now
+from myntos.db.session import run_uninterruptible
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import DocumentTooLargeError, UnsupportedDocumentError
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment, VoucherExplanation
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
 from myntos.domain.ledger.chart import IMPORT_JOURNAL_ID
-from myntos.domain.ledger.models import Account, Company, Journal, Transaction
+from myntos.domain.ledger.lookups import MAX_EXPLANATION
+from myntos.domain.ledger.models import Account, AccountType, Company, Journal, Transaction
 from myntos.domain.produkter.models import Product
 from myntos.saft import archive as export_archive
 from myntos.saft.errors import InvalidSaftFileError
-from myntos.saft.formats.common import ZERO, clean_orgnr, parse_date
+from myntos.saft.formats.common import ZERO, clean_orgnr, normalize_vat_code, parse_date
 from myntos.saft.formats.regnskap_dump import (
     _BATCH,
     DumpManifest,
@@ -49,6 +56,45 @@ from myntos.saft.formats.regnskap_dump import (
 from myntos.saft.models import ImportedDocument
 from myntos.storage.base import DocumentStorage, StorageError
 from myntos.storage.working import WorkingStore
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _PreparedDoc:
+    entry_path: str
+    filename: str
+    content_type: str
+    byte_size: int
+    sha256: str
+    storage_key: str
+
+
+def _insert_ignore(db: AsyncSession, model: Any) -> Any:
+    """Return a dialect-specific INSERT builder supporting ``on_conflict_do_nothing``."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return pg_insert(model)
+    return sqlite_insert(model)
+
+
+async def _delete_orphan_keys(storage: DocumentStorage, keys: list[str]) -> None:
+    """Delete uncommitted R2 objects inside ``run_uninterruptible`` (no DB tx open)."""
+    if not keys:
+        return
+    to_delete = list(keys)
+    keys.clear()
+
+    async def _run() -> None:
+        for obj_key in to_delete:
+            try:
+                await storage.delete(obj_key)
+            except Exception:
+                logger.warning(
+                    "Could not clean up orphaned storage blob %s", obj_key, exc_info=True
+                )
+
+    await run_uninterruptible(_run())
 
 
 def _collect_voucher_attachment_targets(
@@ -101,7 +147,8 @@ def _collect_voucher_attachment_targets(
                 explanations_by_doc_id[doc_id] = expl
 
             targets: list[tuple[str, str]] = []
-            for att in v.get("attachments") or []:
+            raw_atts = v.get("attachments")
+            for att in raw_atts if isinstance(raw_atts, list) else ():
                 if not isinstance(att, dict):
                     continue
                 arc = _norm_member(str(att.get("archive_path") or ""))
@@ -229,87 +276,214 @@ async def restore_dump_artifacts(
         actually_attached_paths: set[str] = set()
         failed_step1_paths: set[str] = set()
 
-        # Step 1: Attach bilag PDFs/images directly to imported vouchers + explanations + products
+        # Step 1a: Short DB snapshot + idempotent DB-only restores (explanations & products).
+        # No R2 or ZIP I/O happens while this transaction is open.
+        tx_pks_by_doc_id: dict[str, list[int]] = {}
+        existing_att_shas: dict[int, set[str]] = {}
         async with sessions() as db:
-            company = await db.scalar(select(Company).where(Company.id == company_id))
+            company = await db.scalar(
+                select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
+            )
             if company is None:
                 raise InvalidSaftFileError("finner ikke selskapet innlesingen gjelder")
-            if not company.is_private and manifest.company_orgnr:
-                dump_orgnr = clean_orgnr(manifest.company_orgnr)
-                target_orgnr = clean_orgnr(company.orgnr or "")
-                if dump_orgnr and target_orgnr and dump_orgnr != target_orgnr:
-                    raise InvalidSaftFileError(
-                        "regnskapsdumpen tilhører et annet organisasjonsnummer enn dette selskapet"
-                    )
+            dump_orgnr = clean_orgnr(manifest.company_orgnr) or ""
+            target_orgnr = "" if company.is_private else (clean_orgnr(company.orgnr or "") or "")
+            if dump_orgnr != target_orgnr:
+                raise InvalidSaftFileError(
+                    "regnskapsdumpen tilhører et annet organisasjonsnummer enn dette selskapet"
+                )
 
             tx_rows = list(
-                await db.scalars(
-                    select(Transaction)
-                    .join(Journal, Journal.id == Transaction.journal_id)
-                    .where(
-                        Journal.company_id == company_id,
-                        Journal.journal_id == IMPORT_JOURNAL_ID,
-                        Transaction.source_document_id.is_not(None),
+                (
+                    await db.execute(
+                        select(Transaction.id, Transaction.source_document_id)
+                        .join(Journal, Journal.id == Transaction.journal_id)
+                        .where(
+                            Journal.company_id == company_id,
+                            Journal.journal_id == IMPORT_JOURNAL_ID,
+                            Transaction.posted_at.is_not(None),
+                            Transaction.reverses_transaction_pk.is_(None),
+                            Transaction.source_document_id.is_not(None),
+                        )
                     )
-                )
+                ).tuples()
             )
-            txs_by_doc_id: dict[str, list[Transaction]] = {}
-            for tx in tx_rows:
-                if tx.source_document_id:
-                    txs_by_doc_id.setdefault(tx.source_document_id, []).append(tx)
+            for tx_pk, doc_id_val in tx_rows:
+                if doc_id_val:
+                    tx_pks_by_doc_id.setdefault(str(doc_id_val), []).append(int(tx_pk))
 
-            existing_att_shas: dict[int, set[str]] = {}
             if tx_rows:
-                tx_pks = [tx.id for tx in tx_rows]
                 for tx_pk, sha in (
                     await db.execute(
-                        select(Attachment.transaction_pk, Attachment.sha256).where(
+                        select(Attachment.transaction_pk, Attachment.sha256)
+                        .join(Transaction, Transaction.id == Attachment.transaction_pk)
+                        .join(Journal, Journal.id == Transaction.journal_id)
+                        .where(
                             Attachment.company_id == company_id,
-                            Attachment.transaction_pk.in_(tx_pks),
+                            Journal.company_id == company_id,
+                            Journal.journal_id == IMPORT_JOURNAL_ID,
+                            Transaction.posted_at.is_not(None),
+                            Transaction.reverses_transaction_pk.is_(None),
+                            Transaction.source_document_id.is_not(None),
                             Attachment.removed_at.is_(None),
                         )
                     )
                 ).tuples():
-                    existing_att_shas.setdefault(tx_pk, set()).add(sha)
+                    existing_att_shas.setdefault(int(tx_pk), set()).add(str(sha))
 
-                existing_expl_pks = set(
+            # Restore § 5-12 explanations idempotently via ON CONFLICT DO NOTHING
+            # (VoucherExplanation has no created_by_user_id column and caps at MAX_EXPLANATION).
+            seen_expl_txs: set[int] = set()
+            for doc_id, expl_text in expl_map.items():
+                for tx_pk in tx_pks_by_doc_id.get(doc_id, []):
+                    if tx_pk in seen_expl_txs:
+                        continue
+                    seen_expl_txs.add(tx_pk)
+                    await db.execute(
+                        _insert_ignore(db, VoucherExplanation)
+                        .values(
+                            company_id=company_id,
+                            transaction_pk=tx_pk,
+                            text=expl_text[:MAX_EXPLANATION],
+                        )
+                        .on_conflict_do_nothing(index_elements=["transaction_pk"])
+                    )
+
+            # Restore products idempotently via ON CONFLICT DO NOTHING.
+            # Never silently force an unknown/missing VAT code to 25 % ("3") on a
+            # VAT-registered company (Rule 12): default safely to "0" so the user
+            # is prompted before charging VAT.
+            _max_restore_products = 5_000
+            _max_money = Decimal("999999999999.99")
+            if isinstance(products_raw, list):
+                valid_account_nums = set(
                     await db.scalars(
-                        select(VoucherExplanation.transaction_pk).where(
-                            VoucherExplanation.company_id == company_id,
-                            VoucherExplanation.transaction_pk.in_(tx_pks),
+                        select(Account.account_number).where(
+                            Account.company_id == company_id,
+                            Account.is_active.is_(True),
+                            Account.account_type == AccountType.INNTEKT,
                         )
                     )
                 )
-            else:
-                existing_expl_pks = set()
+                default_sales_acc = (
+                    "3000"
+                    if "3000" in valid_account_nums
+                    else (
+                        next(
+                            iter(sorted(a for a in valid_account_nums if a.startswith("3"))),
+                            next(iter(sorted(valid_account_nums)), "3000"),
+                        )
+                    )
+                )
+                seen_pnums: set[str] = set()
+                now = utc_now()
+                for pr in products_raw[:_max_restore_products]:
+                    if not isinstance(pr, dict):
+                        continue
+                    pnum = str(pr.get("code") or "").strip()[:64]
+                    pname = str(pr.get("name") or "").strip()[:255]
+                    if not pnum or not pname or pnum in seen_pnums:
+                        continue
+                    seen_pnums.add(pnum)
+                    unit_price = min(
+                        _max_money,
+                        max(ZERO, _parse_dec(pr.get("unit_price")).quantize(Decimal("0.01"))),
+                    )
+                    cost_raw = _parse_opt_dec(pr.get("cost_price"))
+                    cost_price = (
+                        min(_max_money, max(ZERO, cost_raw.quantize(Decimal("0.01"))))
+                        if cost_raw is not None
+                        else None
+                    )
+                    if company.is_private or not company.vat_registered:
+                        tax_code = "0"
+                    else:
+                        raw_vat = str(pr.get("vat_code") or "").strip()
+                        cand_tax = normalize_vat_code(raw_vat)[:16] if raw_vat else ""
+                        tax_code = cand_tax if cand_tax in SALES_TAX_OPTIONS_BY_CODE else "0"
+                    cand_acc = str(pr.get("sales_account") or "").strip()[:32]
+                    sales_acc = cand_acc if cand_acc in valid_account_nums else default_sales_acc
+                    insert_res = await db.execute(
+                        _insert_ignore(db, Product)
+                        .values(
+                            company_id=company_id,
+                            product_number=pnum,
+                            name=pname,
+                            description=str(pr.get("description") or "").strip() or None,
+                            unit=str(pr.get("unit") or "stk").strip()[:16] or "stk",
+                            unit_price=unit_price,
+                            cost_price=cost_price,
+                            tax_code=tax_code,
+                            sales_account_number=sales_acc,
+                            active=bool(pr.get("is_active", True)),
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        .on_conflict_do_nothing(index_elements=["company_id", "product_number"])
+                    )
+                    if isinstance(insert_res, CursorResult) and insert_res.rowcount:
+                        products_added += 1
 
-            # Restore § 5-12 explanations
-            for doc_id, expl_text in expl_map.items():
-                for tx in txs_by_doc_id.get(doc_id, []):
-                    if tx.id not in existing_expl_pks:
+            await db.commit()
+
+        # Step 1b: Prepare & upload bilag attachments OUTSIDE any DB transaction,
+        # committing Attachment rows in short batches with BaseException orphan cleanup.
+        pending_atts: list[tuple[int, bilag_service.PreparedAttachment]] = []
+        pending_att_keys: list[str] = []
+
+        async def _flush_pending_attachments() -> None:
+            if not pending_atts:
+                return
+            batch_items = list(pending_atts)
+            batch_keys = list(pending_att_keys)
+            committed = False
+            async with sessions() as db:
+                try:
+                    for tx_pk, prepared in batch_items:
                         db.add(
-                            VoucherExplanation(
+                            Attachment(
                                 company_id=company_id,
-                                transaction_pk=tx.id,
-                                text=expl_text[:2000],
-                                created_by_user_id=user_id,
+                                transaction_pk=tx_pk,
+                                filename=prepared.filename,
+                                content_type=prepared.content_type,
+                                byte_size=prepared.byte_size,
+                                sha256=prepared.sha256,
+                                storage_key=prepared.storage_key,
+                                uploaded_by_user_id=user_id,
                             )
                         )
-                        existing_expl_pks.add(tx.id)
 
-            # Attach every PDF/image directly onto its matching imported voucher(s)
+                    # Shield commit and clear tracked keys inside the uninterruptible
+                    # section before session __aexit__ so cancellation during commit or
+                    # teardown can never delete already-committed § 13 R2 blobs.
+                    async def _commit_batch() -> None:
+                        nonlocal committed
+                        await db.commit()
+                        committed = True
+                        pending_atts.clear()
+                        pending_att_keys.clear()
+
+                    await run_uninterruptible(_commit_batch())
+                except BaseException:
+                    if not committed:
+                        pending_atts.clear()
+                        pending_att_keys.clear()
+                        await bilag_service.cleanup_orphan_blobs(db, storage, batch_keys)
+                    raise
+
+        try:
             for doc_id, targets in att_map.items():
-                matched_txs = txs_by_doc_id.get(doc_id, [])
+                matched_tx_pks = tx_pks_by_doc_id.get(doc_id, [])
                 for arc_path, disp_name in targets:
                     if done_work % _BATCH == 0:
-                        await db.commit()
+                        await _flush_pending_attachments()
                         await progress(done_work, max(total_work, 1))
                     done_work += 1
-                    if not matched_txs:
+                    if not matched_tx_pks:
                         continue
                     processed_docs += 1
                     if processed_docs > export_archive.MAX_DOCUMENTS:
-                        await db.commit()
+                        await _flush_pending_attachments()
                         raise InvalidSaftFileError(
                             "eksportfilen inneholder for mange bilagsvedlegg og ble stoppet av "
                             "sikkerhetshensyn"
@@ -359,28 +533,24 @@ async def restore_dump_artifacts(
                         continue
                     decompressed_bytes += len(content)
                     if decompressed_bytes > export_archive.MAX_EXPORT_BYTES:
-                        await db.commit()
+                        await _flush_pending_attachments()
                         raise InvalidSaftFileError(
                             "eksportfilen pakker ut mer enn 8 GB dokumenter og ble stoppet av "
                             "sikkerhetshensyn"
                         )
                     digest = hashlib.sha256(content).hexdigest()
                     any_attached = False
-                    for tx in matched_txs:
-                        tx_shas = existing_att_shas.setdefault(tx.id, set())
+                    for tx_pk in matched_tx_pks:
+                        tx_shas = existing_att_shas.setdefault(tx_pk, set())
                         if digest in tx_shas:
                             already_attached += 1
                             any_attached = True
                             continue
                         try:
-                            await bilag_service.attach_document(
-                                db,
+                            prepared = await bilag_service.prepare_attachment(
                                 storage,
-                                company=company,
-                                transaction=tx,
                                 content=content,
                                 filename=disp_name,
-                                uploaded_by_user_id=user_id,
                             )
                         except UnsupportedDocumentError:
                             step1_skipped.append(
@@ -390,7 +560,7 @@ async def restore_dump_artifacts(
                                 }
                             )
                             failed_step1_paths.add(arc_path)
-                            continue
+                            break
                         except DocumentTooLargeError:
                             step1_skipped.append(
                                 {
@@ -399,85 +569,23 @@ async def restore_dump_artifacts(
                                 }
                             )
                             failed_step1_paths.add(arc_path)
-                            continue
+                            break
                         except StorageError:
-                            await db.commit()
+                            await _flush_pending_attachments()
                             raise
+                        pending_atts.append((tx_pk, prepared))
+                        pending_att_keys.append(prepared.storage_key)
                         tx_shas.add(digest)
                         attached_count += 1
                         any_attached = True
                     if any_attached:
                         actually_attached_paths.add(arc_path)
                     del content
-
-            # Restore products idempotently (bounded & validated against chart/VAT rules)
-            _max_restore_products = 5_000
-            _max_money = Decimal("999999999999.99")
-            if isinstance(products_raw, list):
-                existing_pnums = set(
-                    await db.scalars(
-                        select(Product.product_number).where(Product.company_id == company_id)
-                    )
-                )
-                valid_account_nums = set(
-                    await db.scalars(
-                        select(Account.account_number).where(
-                            Account.company_id == company_id,
-                            Account.is_active.is_(True),
-                        )
-                    )
-                )
-                default_sales_acc = (
-                    "3000"
-                    if "3000" in valid_account_nums
-                    else (
-                        next(
-                            iter(sorted(a for a in valid_account_nums if a.startswith("3"))), "3000"
-                        )
-                    )
-                )
-                for pr in products_raw[:_max_restore_products]:
-                    if not isinstance(pr, dict):
-                        continue
-                    pnum = str(pr.get("code") or "").strip()[:64]
-                    pname = str(pr.get("name") or "").strip()[:255]
-                    if not pnum or not pname or pnum in existing_pnums:
-                        continue
-                    unit_price = min(
-                        _max_money,
-                        max(ZERO, _parse_dec(pr.get("unit_price")).quantize(Decimal("0.01"))),
-                    )
-                    cost_raw = _parse_opt_dec(pr.get("cost_price"))
-                    cost_price = (
-                        min(_max_money, max(ZERO, cost_raw.quantize(Decimal("0.01"))))
-                        if cost_raw is not None
-                        else None
-                    )
-                    if company.is_private or not company.vat_registered:
-                        tax_code = "0"
-                    else:
-                        cand_tax = str(pr.get("vat_code") or "3").strip()[:16] or "3"
-                        tax_code = cand_tax if cand_tax in SALES_TAX_OPTIONS_BY_CODE else "3"
-                    cand_acc = str(pr.get("sales_account") or "").strip()[:32]
-                    sales_acc = cand_acc if cand_acc in valid_account_nums else default_sales_acc
-                    db.add(
-                        Product(
-                            company_id=company_id,
-                            product_number=pnum,
-                            name=pname,
-                            description=str(pr.get("description") or "").strip() or None,
-                            unit=str(pr.get("unit") or "stk").strip()[:16] or "stk",
-                            unit_price=unit_price,
-                            cost_price=cost_price,
-                            tax_code=tax_code,
-                            sales_account_number=sales_acc,
-                            active=bool(pr.get("is_active", True)),
-                        )
-                    )
-                    existing_pnums.add(pnum)
-                    products_added += 1
-
-            await db.commit()
+            await _flush_pending_attachments()
+        except BaseException:
+            await _delete_orphan_keys(storage, pending_att_keys)
+            pending_atts.clear()
+            raise
 
         # Step 2: Archive remaining documents (invoices, reports, bank, payslips, filings,
         # plus any bilag files whose voucher fell outside a partial fra_aar/til import).
@@ -497,6 +605,8 @@ async def restore_dump_artifacts(
         already = 0
         kept_bytes = decompressed_bytes
         broken: list[export_archive.Entry] = []
+
+        # Snapshot existing ImportedDocument (path, sha256) in a short read-only session.
         async with sessions() as db:
             there = {
                 (path, digest)
@@ -508,14 +618,61 @@ async def restore_dump_artifacts(
                     )
                 ).tuples()
             }
+
+        pending_docs: list[_PreparedDoc] = []
+        pending_doc_keys: list[str] = []
+
+        async def _flush_pending_docs() -> None:
+            if not pending_docs:
+                return
+            batch_items = list(pending_docs)
+            batch_keys = list(pending_doc_keys)
+            committed = False
+            async with sessions() as db:
+                try:
+                    for item in batch_items:
+                        db.add(
+                            ImportedDocument(
+                                company_id=company_id,
+                                import_id=import_pk,
+                                software=(software or manifest.source_program_name)[:255],
+                                export_name=file_name[:255],
+                                path=item.entry_path,
+                                filename=item.filename,
+                                content_type=item.content_type,
+                                byte_size=item.byte_size,
+                                sha256=item.sha256,
+                                storage_key=item.storage_key,
+                                kept_by_user_id=user_id,
+                            )
+                        )
+
+                    # Shield commit and clear tracked keys before session __aexit__ so
+                    # cancellation during commit or teardown never deletes committed blobs.
+                    async def _commit_batch() -> None:
+                        nonlocal committed
+                        await db.commit()
+                        committed = True
+                        pending_docs.clear()
+                        pending_doc_keys.clear()
+
+                    await run_uninterruptible(_commit_batch())
+                except BaseException:
+                    if not committed:
+                        pending_docs.clear()
+                        pending_doc_keys.clear()
+                        await bilag_service.cleanup_orphan_blobs(db, storage, batch_keys)
+                    raise
+
+        try:
             for entry in to_keep:
                 if done_work % _BATCH == 0:
-                    await db.commit()
+                    await _flush_pending_docs()
                     await progress(done_work, max(total_work, 1))
                 done_work += 1
                 processed_docs += 1
                 if processed_docs > export_archive.MAX_DOCUMENTS:
-                    await db.commit()
+                    await _flush_pending_docs()
                     raise InvalidSaftFileError(
                         "eksportfilen inneholder for mange dokumenter og ble stoppet av "
                         "sikkerhetshensyn"
@@ -533,7 +690,7 @@ async def restore_dump_artifacts(
                     continue
                 kept_bytes += len(content)
                 if kept_bytes > export_archive.MAX_EXPORT_BYTES:
-                    await db.commit()
+                    await _flush_pending_docs()
                     raise InvalidSaftFileError(
                         "eksportfilen pakker ut mer enn 8 GB dokumenter og ble stoppet av "
                         "sikkerhetshensyn"
@@ -549,33 +706,35 @@ async def restore_dump_artifacts(
                         content=content, filename=fname, content_type=ctype
                     )
                 except StorageError:
-                    await db.commit()
+                    await _flush_pending_docs()
                     raise
-                db.add(
-                    ImportedDocument(
-                        company_id=company_id,
-                        import_id=import_pk,
-                        software=software or manifest.source_program_name,
-                        export_name=file_name[:255],
-                        path=entry.path,
+                pending_docs.append(
+                    _PreparedDoc(
+                        entry_path=entry.path,
                         filename=fname,
                         content_type=ctype,
                         byte_size=len(content),
                         sha256=digest,
                         storage_key=stored_key,
-                        kept_by_user_id=user_id,
                     )
                 )
+                pending_doc_keys.append(stored_key)
                 there.add((entry.path, digest))
                 kept += 1
                 del content
-            await db.commit()
+            await _flush_pending_docs()
+        except BaseException:
+            await _delete_orphan_keys(storage, pending_doc_keys)
+            pending_docs.clear()
+            raise
 
         await progress(max(total_work, 1), max(total_work, 1))
     finally:
-        if archive is not None:
-            await asyncio.to_thread(archive.close)
-        await asyncio.to_thread(source.close)
+        try:
+            if archive is not None:
+                await asyncio.to_thread(archive.close)
+        finally:
+            await asyncio.to_thread(source.close)
 
     if step1_skipped:
         listed = result["skipped"]

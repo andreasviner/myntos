@@ -15,7 +15,7 @@ from myntos.domain.ledger.report_csv import _encode_csv, _fmt_amount, _safe_text
 def render_gaveinnberetning_csv(company: Company, summary: GiftReportSummary) -> bytes:
     """Export annual Gaveinnberetning donor summary as Norwegian Excel CSV."""
     org_row = (
-        ["Organisasjon", _safe_text(company.name), "Org.nr.", company.orgnr]
+        ["Organisasjon", _safe_text(company.name), "Org.nr.", _safe_text(company.orgnr)]
         if company.orgnr
         else ["Organisasjon", _safe_text(company.name)]
     )

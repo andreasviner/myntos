@@ -15,6 +15,7 @@
 
 import {
   api,
+  errorMessage,
   type EntryKind,
   type SelfProject,
   type SelfTimeEntry,
@@ -62,16 +63,25 @@ interface CellBinding {
   cellEntries: SelfTimeEntry[];
   cellSeconds: number;
   serverStr: string;
-  saving: boolean;
   onShowBanner: (msg: string, kind?: 'ok' | 'warn' | 'err') => void;
   onRefreshWeek: () => Promise<void>;
 }
 
 const cellBindings = new WeakMap<HTMLInputElement, CellBinding>();
+const savingInputs = new WeakSet<HTMLInputElement>();
 let isPatchingGrid = false;
 
 function cellCoordKey(rowKey: string, workedOn: string): string {
   return `${rowKey}\u0000${workedOn}`;
+}
+
+export function gridRowKey(
+  projectId: number,
+  activity: string,
+  entryKind: EntryKind,
+  billable: boolean,
+): string {
+  return `${projectId}|${activity}|${entryKind}|${billable}`;
 }
 
 /** Group weekly entries + pending draft rows into displayable project/activity rows. */
@@ -83,7 +93,7 @@ function buildGridRows(
   const map = new Map<string, GridRow>();
   for (const day of weekly.days) {
     for (const entry of day.entries) {
-      const key = `${entry.project_id}|${entry.activity}|${entry.entry_kind}|${entry.billable}`;
+      const key = gridRowKey(entry.project_id, entry.activity, entry.entry_kind, entry.billable);
       let row = map.get(key);
       if (!row) {
         row = {
@@ -107,7 +117,8 @@ function buildGridRows(
   if (map.size === 0 && projects.length > 0) {
     const first = projects[0];
     const defaultAct = first.activities[0]?.name ?? t('Arbeid', 'Work');
-    const key = `${first.id}|${defaultAct}|normal|true`;
+    const defaultBillable = first.activities[0]?.default_billable ?? true;
+    const key = gridRowKey(first.id, defaultAct, 'normal', defaultBillable);
     map.set(key, {
       key,
       project_id: first.id,
@@ -115,7 +126,7 @@ function buildGridRows(
       project_name: first.name,
       activity: defaultAct,
       entry_kind: 'normal',
-      billable: true,
+      billable: defaultBillable,
       byDate: {},
     });
   }
@@ -140,80 +151,134 @@ function createGridInput(
     if (ev.key === 'Enter') input.blur();
   });
 
-  input.addEventListener('blur', async () => {
+  const saveCell = async (): Promise<void> => {
     if (isPatchingGrid) return;
-    const current = cellBindings.get(input);
-    if (!current || current.saving) return;
-    const raw = input.value.trim();
-    if (raw === current.serverStr || (raw === '' && current.cellSeconds === 0)) return;
-    const parsed =
-      raw === ''
-        ? ({ ok: true, kind: 'zero' } as const)
-        : parseDurationInput(raw, { allowZero: true });
-    if (!parsed.ok) {
-      const errMsg =
-        parsed.reason === 'minutes_range'
-          ? t(
-              'Minutter i varighet (TT:MM) må være mellom 00 og 59.',
-              'Minutes in duration (HH:MM) must be between 00 and 59.',
-            )
-          : t(
-              'Ugyldig varighet. Skriv desimaltimer eller TT:MM mellom 0 og 24 (f.eks. 7,5 eller 1:20).',
-              'Invalid duration. Enter decimal hours or HH:MM between 0 and 24 (e.g. 7.5 or 1:20).',
-            );
-      current.onShowBanner(errMsg, 'err');
-      input.value = current.serverStr;
-      return;
-    }
+    if (savingInputs.has(input)) return;
 
-    current.saving = true;
-    const prevServerStr = current.serverStr;
-    try {
-      if (current.cellEntries.length === 1) {
-        if (parsed.kind === 'zero') {
-          await api.deleteMyEntry(current.companyId, current.cellEntries[0].id);
-        } else if (parsed.kind === 'hhmm') {
-          await api.updateMyEntry(current.companyId, current.cellEntries[0].id, {
-            duration_minutes: parsed.durationMinutes,
+    let anyWriteSucceeded = false;
+    let lastBinding: CellBinding | undefined;
+
+    while (true) {
+      const current = cellBindings.get(input);
+      if (!current || savingInputs.has(input)) break;
+      lastBinding = current;
+
+      const raw = input.value.trim();
+      if (raw === current.serverStr || (raw === '' && current.cellSeconds === 0)) break;
+      const parsed =
+        raw === ''
+          ? ({ ok: true, kind: 'zero' } as const)
+          : parseDurationInput(raw, { allowZero: true });
+      if (!parsed.ok) {
+        const errMsg =
+          parsed.reason === 'minutes_range'
+            ? t(
+                'Minutter i varighet (TT:MM) må være mellom 00 og 59.',
+                'Minutes in duration (HH:MM) must be between 00 and 59.',
+              )
+            : t(
+                'Ugyldig varighet. Skriv desimaltimer eller TT:MM mellom 0 og 24 (f.eks. 7,5 eller 1:20).',
+                'Invalid duration. Enter decimal hours or HH:MM between 0 and 24 (e.g. 7.5 or 1:20).',
+              );
+        current.onShowBanner(errMsg, 'err');
+        input.value = current.serverStr;
+        break;
+      }
+      if (current.cellEntries.length === 0 && parsed.kind === 'zero') {
+        input.value = current.serverStr;
+        break;
+      }
+
+      savingInputs.add(input);
+      const prevServerStr = current.serverStr;
+      let valueChangedDuringSave = false;
+      try {
+        let nextEntries: SelfTimeEntry[] = current.cellEntries;
+        let nextSeconds = current.cellSeconds;
+        const parsedSeconds = parsed.kind === 'zero' ? 0 : parsed.durationSeconds;
+
+        if (current.cellEntries.length === 1) {
+          if (parsed.kind === 'zero') {
+            await api.deleteMyEntry(current.companyId, current.cellEntries[0].id);
+            nextEntries = [];
+            nextSeconds = 0;
+          } else {
+            const updated =
+              parsed.kind === 'hhmm'
+                ? await api.updateMyEntry(current.companyId, current.cellEntries[0].id, {
+                    duration_minutes: parsed.durationMinutes,
+                  })
+                : await api.updateMyEntry(current.companyId, current.cellEntries[0].id, {
+                    hours: parsed.hours,
+                  });
+            nextEntries = [updated];
+            nextSeconds =
+              updated?.duration_seconds != null || updated?.hours != null
+                ? resolveDurationSeconds(updated.duration_seconds, updated.hours)
+                : parsedSeconds;
+          }
+        } else if (current.cellEntries.length === 0 && parsed.kind !== 'zero') {
+          const created = await api.createMyEntry(current.companyId, {
+            project_id: current.row.project_id,
+            worked_on: current.workedOn,
+            ...(parsed.kind === 'hhmm'
+              ? { duration_minutes: parsed.durationMinutes }
+              : { hours: parsed.hours }),
+            activity: current.row.activity || t('Arbeid', 'Work'),
+            entry_kind: current.row.entry_kind,
+            billable: current.row.billable,
           });
-        } else {
-          await api.updateMyEntry(current.companyId, current.cellEntries[0].id, {
-            hours: parsed.hours,
-          });
+          nextEntries = [created];
+          nextSeconds =
+            created?.duration_seconds != null || created?.hours != null
+              ? resolveDurationSeconds(created.duration_seconds, created.hours)
+              : parsedSeconds;
         }
-      } else if (current.cellEntries.length === 0 && parsed.kind !== 'zero') {
-        await api.createMyEntry(current.companyId, {
-          project_id: current.row.project_id,
-          worked_on: current.workedOn,
-          ...(parsed.kind === 'hhmm'
-            ? { duration_minutes: parsed.durationMinutes }
-            : { hours: parsed.hours }),
-          activity: current.row.activity || t('Arbeid', 'Work'),
-          entry_kind: current.row.entry_kind,
-          billable: current.row.billable,
-        });
+
+        // Write succeeded on the server: commit entries, duration, and serverStr on
+        // the latest live binding BEFORE releasing savingInputs so immediate follow-up
+        // edits (or edits after a failed refresh) never duplicate, no-op, or 404.
+        const latest = cellBindings.get(input);
+        if (latest) {
+          latest.cellEntries = nextEntries;
+          latest.cellSeconds = nextSeconds;
+          latest.serverStr = raw;
+          lastBinding = latest;
+        }
+        anyWriteSucceeded = true;
+        valueChangedDuringSave = input.value.trim() !== raw;
+      } catch (err) {
+        current.onShowBanner(
+          errorMessage(err, t('Kunne ikke lagre timer.', 'Could not save hours.')),
+          'err',
+        );
+        valueChangedDuringSave = input.value.trim() !== raw;
+        if (!valueChangedDuringSave && document.activeElement !== input) {
+          const latest = cellBindings.get(input);
+          input.value = latest ? latest.serverStr : prevServerStr;
+        }
+      } finally {
+        savingInputs.delete(input);
       }
-      // Write succeeded on the server: mark this value as committed so any
-      // concurrent refresh does not roll it back, and keep refresh errors
-      // strictly separate from save failures.
-      current.serverStr = raw;
-      current.saving = false;
-    } catch (err) {
-      current.saving = false;
-      current.onShowBanner(
-        err instanceof Error ? err.message : t('Kunne ikke lagre timer.', 'Could not save hours.'),
-        'err',
-      );
-      if (document.activeElement !== input) {
-        input.value = prevServerStr;
+
+      if (
+        valueChangedDuringSave &&
+        input.isConnected &&
+        document.activeElement !== input
+      ) {
+        continue;
       }
-      return;
+      break;
     }
 
+    if (!anyWriteSucceeded) return;
+    const refreshBinding = cellBindings.get(input) ?? lastBinding;
+    if (!refreshBinding) return;
+
     try {
-      await current.onRefreshWeek();
+      await refreshBinding.onRefreshWeek();
     } catch {
-      current.onShowBanner(
+      refreshBinding.onShowBanner(
         t(
           'Timene ble lagret, men ukesoversikten kunne ikke oppdateres. Last siden på nytt.',
           'Hours were saved, but the weekly view could not be refreshed. Reload the page.',
@@ -221,7 +286,9 @@ function createGridInput(
         'warn',
       );
     }
-  });
+  };
+
+  input.addEventListener('blur', () => saveCell());
 
   return input;
 }
@@ -235,7 +302,7 @@ function shouldPreserveLiveInputValue(
   binding: CellBinding | undefined,
 ): boolean {
   if (!binding) return false;
-  if (binding.saving) return true;
+  if (savingInputs.has(input)) return true;
   const isFocused = typeof document !== 'undefined' && document.activeElement === input;
   const isDirty = input.value.trim() !== binding.serverStr;
   return isFocused || isDirty;
@@ -319,110 +386,124 @@ export function renderWeekGrid(params: RenderWeekGridParams): void {
     existingRows.size === rows.length &&
     rows.every((r, idx) => params.bodyEl.children[idx] === existingRows.get(r.key));
 
+  // When rebuilding rows (`!canPatchInPlace`), capture active focus and guard
+  // BEFORE relocating any reused `<input>` into detached `<td>` nodes. Moving a
+  // focused input out of the live DOM synchronously blurs it in browsers, which
+  // would otherwise fire a premature blur-save mid-keystroke and drop focus.
+  const activeBefore =
+    !canPatchInPlace && typeof document !== 'undefined'
+      ? (document.activeElement as HTMLInputElement | null)
+      : null;
+  const selStart = activeBefore?.selectionStart ?? null;
+  const selEnd = activeBefore?.selectionEnd ?? null;
   const nextTrs: HTMLTableRowElement[] = [];
 
-  for (const row of rows) {
-    const existingTr = canPatchInPlace ? existingRows.get(row.key) : undefined;
-    const tr = existingTr ?? document.createElement('tr');
-    tr.dataset.rowKey = row.key;
-    let rowTotalSeconds = 0;
+  if (!canPatchInPlace) isPatchingGrid = true;
+  try {
+    for (const row of rows) {
+      const existingTr = canPatchInPlace ? existingRows.get(row.key) : undefined;
+      const tr = existingTr ?? document.createElement('tr');
+      tr.dataset.rowKey = row.key;
+      let rowTotalSeconds = 0;
 
-    if (!existingTr) {
-      const labelTd = document.createElement('td');
-      labelTd.className = 'sticky-col';
-      populateRowLabelCell(labelTd, row);
-      tr.appendChild(labelTd);
-    } else {
-      const labelTd = existingTr.firstElementChild as HTMLTableCellElement | null;
-      if (labelTd) populateRowLabelCell(labelTd, row);
-    }
-
-    for (const [dayIdx, day] of weekly.days.entries()) {
-      const cellEntries = row.byDate[day.worked_on] ?? [];
-      const cellSeconds = cellEntries.reduce(
-        (acc, item) => acc + resolveDurationSeconds(item.duration_seconds, item.hours),
-        0,
-      );
-      rowTotalSeconds += cellSeconds;
-      const anyLocked = lockedWeek || cellEntries.some((item) => item.locked);
-      const multiEntry = cellEntries.length > 1;
-      const prevStr = formatGridCellDuration(cellSeconds);
-
-      const coord = cellCoordKey(row.key, day.worked_on);
-      const reusedInput = existingInputs.get(coord);
-      const prevBinding = reusedInput ? cellBindings.get(reusedInput) : undefined;
-      const preserveLive = reusedInput ? shouldPreserveLiveInputValue(reusedInput, prevBinding) : false;
-
-      const binding: CellBinding = {
-        companyId,
-        row,
-        workedOn: day.worked_on,
-        cellEntries,
-        cellSeconds,
-        serverStr: prevStr,
-        saving: prevBinding?.saving ?? false,
-        onShowBanner: params.onShowBanner,
-        onRefreshWeek: params.onRefreshWeek,
-      };
-
-      const input = reusedInput ?? createGridInput(row.key, day.worked_on, binding);
-      cellBindings.set(input, binding);
-
-      input.setAttribute(
-        'aria-label',
-        `${row.project_name}, ${row.activity}, ${weekdayShort(dayIdx)} ${fmtShortDateNo(day.worked_on)}`,
-      );
-      if (!preserveLive || anyLocked || multiEntry) {
-        input.value = prevStr;
-      }
-      input.disabled = anyLocked || multiEntry;
-      if (anyLocked) {
-        input.title = t('Låst (godkjent eller fakturert)', 'Locked (approved or invoiced)');
-      } else if (multiEntry) {
-        input.title = t(
-          'Flere registreringer denne dagen. Rediger i listen under',
-          'Multiple entries on this day. Edit in the list below',
-        );
-      } else if (cellSeconds > 0) {
-        input.title = formatDuration(cellSeconds);
+      if (!existingTr) {
+        const labelTd = document.createElement('td');
+        labelTd.className = 'sticky-col';
+        populateRowLabelCell(labelTd, row);
+        tr.appendChild(labelTd);
       } else {
-        input.title = '';
+        const labelTd = existingTr.firstElementChild as HTMLTableCellElement | null;
+        if (labelTd) populateRowLabelCell(labelTd, row);
+      }
+
+      for (const [dayIdx, day] of weekly.days.entries()) {
+        const cellEntries = row.byDate[day.worked_on] ?? [];
+        const cellSeconds = cellEntries.reduce(
+          (acc, item) => acc + resolveDurationSeconds(item.duration_seconds, item.hours),
+          0,
+        );
+        rowTotalSeconds += cellSeconds;
+        const anyLocked = lockedWeek || cellEntries.some((item) => item.locked);
+        const multiEntry = cellEntries.length > 1;
+        const prevStr = formatGridCellDuration(cellSeconds);
+
+        const coord = cellCoordKey(row.key, day.worked_on);
+        const reusedInput = existingInputs.get(coord);
+        const prevBinding = reusedInput ? cellBindings.get(reusedInput) : undefined;
+        const preserveLive = reusedInput
+          ? shouldPreserveLiveInputValue(reusedInput, prevBinding)
+          : false;
+
+        const binding: CellBinding = {
+          companyId,
+          row,
+          workedOn: day.worked_on,
+          cellEntries,
+          cellSeconds,
+          serverStr: prevStr,
+          onShowBanner: params.onShowBanner,
+          onRefreshWeek: params.onRefreshWeek,
+        };
+
+        const input = reusedInput ?? createGridInput(row.key, day.worked_on, binding);
+        cellBindings.set(input, binding);
+
+        input.setAttribute(
+          'aria-label',
+          `${row.project_name}, ${row.activity}, ${weekdayShort(dayIdx)} ${fmtShortDateNo(day.worked_on)}`,
+        );
+        if (!preserveLive || anyLocked || multiEntry) {
+          input.value = prevStr;
+        }
+        input.disabled = anyLocked || multiEntry;
+        if (anyLocked) {
+          input.title = t('Låst (godkjent eller fakturert)', 'Locked (approved or invoiced)');
+        } else if (multiEntry) {
+          input.title = t(
+            'Flere registreringer denne dagen. Rediger i listen under',
+            'Multiple entries on this day. Edit in the list below',
+          );
+        } else if (cellSeconds > 0) {
+          input.title = formatDuration(cellSeconds);
+        } else {
+          input.title = '';
+        }
+
+        if (!existingTr) {
+          const td = document.createElement('td');
+          td.className = `day-cell${day.is_public_holiday ? ' is-holiday' : ''}`;
+          td.appendChild(input);
+          tr.appendChild(td);
+        }
       }
 
       if (!existingTr) {
-        const td = document.createElement('td');
-        td.className = `day-cell${day.is_public_holiday ? ' is-holiday' : ''}`;
-        td.appendChild(input);
-        tr.appendChild(td);
+        const sumTd = document.createElement('td');
+        sumTd.className = 'num row-sum-cell';
+        sumTd.textContent = formatDuration(rowTotalSeconds);
+        tr.appendChild(sumTd);
+        nextTrs.push(tr);
+      } else {
+        const sumTd = existingTr.lastElementChild as HTMLTableCellElement | null;
+        if (sumTd) sumTd.textContent = formatDuration(rowTotalSeconds);
       }
     }
 
-    if (!existingTr) {
-      const sumTd = document.createElement('td');
-      sumTd.className = 'num row-sum-cell';
-      sumTd.textContent = formatDuration(rowTotalSeconds);
-      tr.appendChild(sumTd);
-      nextTrs.push(tr);
-    } else {
-      const sumTd = existingTr.lastElementChild as HTMLTableCellElement | null;
-      if (sumTd) sumTd.textContent = formatDuration(rowTotalSeconds);
-    }
-  }
-
-  if (!canPatchInPlace) {
-    // Guard DOM node relocation so moving an already-focused input into a
-    // rebuilt row never fires a premature blur-save mid-keystroke.
-    const activeBefore =
-      typeof document !== 'undefined' ? (document.activeElement as HTMLInputElement | null) : null;
-    isPatchingGrid = true;
-    try {
+    if (!canPatchInPlace) {
       params.bodyEl.replaceChildren(...nextTrs);
-      if (activeBefore && params.bodyEl.contains(activeBefore)) {
-        activeBefore.focus();
+      if (activeBefore && !activeBefore.disabled && params.bodyEl.contains(activeBefore)) {
+        activeBefore.focus({ preventScroll: true });
+        if (selStart !== null && selEnd !== null && typeof activeBefore.setSelectionRange === 'function') {
+          try {
+            activeBefore.setSelectionRange(selStart, selEnd);
+          } catch {
+            // Non-selectable input state
+          }
+        }
       }
-    } finally {
-      isPatchingGrid = false;
     }
+  } finally {
+    if (!canPatchInPlace) isPatchingGrid = false;
   }
 
   const weekTotalSeconds = resolveDurationSeconds(

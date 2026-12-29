@@ -16,6 +16,7 @@ from myntos.auth.oidc.client import (
     OidcProfile,
     PkcePair,
     ProviderConfig,
+    ProviderMisconfiguredError,
     ProviderNotConfiguredError,
     new_pkce_pair,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "OidcProfile",
     "PkcePair",
     "ProviderConfig",
+    "ProviderMisconfiguredError",
     "ProviderNotConfiguredError",
     "configured_providers",
     "get_apple_verifier",

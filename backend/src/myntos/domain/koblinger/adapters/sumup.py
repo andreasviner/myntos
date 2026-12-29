@@ -24,6 +24,7 @@ from myntos.domain.koblinger.adapters.base import (
     ConnectorManifest,
     compute_expires_at,
     fetch_bounded_bytes,
+    money_field,
     oslo_date_range_to_utc,
     parse_decimal_json,
     require_non_empty,
@@ -38,7 +39,6 @@ from myntos.domain.koblinger.canonical import (
     CanonicalSaleLine,
     ConnectorCategory,
     EventKind,
-    quantize_money,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -66,19 +66,22 @@ def _extract_sumup_next_params(links: Any) -> list[tuple[str, str]] | None:
         href = str(entry.get("href") or "").strip()
         if not href:
             continue
-        if href.startswith(("http://", "https://")):
-            parsed = urlparse(href)
+        parsed = urlparse(href)
+        if parsed.scheme or parsed.netloc:
             if (
-                parsed.scheme != "https"
+                parsed.scheme.lower() != "https"
                 or (parsed.hostname or "").lower() != _SUMUP_API_HOST
                 or parsed.port is not None
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.fragment
             ):
                 raise ConnectorSyncError("SumUp returnerte en ugyldig pagineringslenke")
             query_str = parsed.query
         elif "?" in href:
-            _, _, query_str = href.partition("?")
+            query_str = parsed.query
         else:
-            query_str = href.lstrip("?")
+            query_str = href.split("#", 1)[0].lstrip("?")
         params = parse_qsl(query_str, keep_blank_values=False)
         if params:
             return params
@@ -149,6 +152,7 @@ class SumUpAdapter(BaseConnectorAdapter):
                 placeholder="M1234567",
                 help_nb="La stå tomt for å bruke hovedprofilen på API-nøkkelen.",
                 help_en="Leave empty to use the primary merchant profile on the API key.",
+                resets_sync_cursor=True,
             ),
         ),
         settles_per_day=True,
@@ -304,8 +308,8 @@ class SumUpAdapter(BaseConnectorAdapter):
             for tx in day_items:
                 curr = str(tx.get("currency") or "NOK").upper()
                 currencies.add(curr)
-                amt = quantize_money(str(tx.get("amount", "0.00")))
-                fee = abs(quantize_money(str(tx.get("fee_amount", "0.00"))))
+                amt = money_field(tx, "amount")
+                fee = money_field(tx, "fee_amount")
                 tx_type = str(tx.get("type") or "PAYMENT").upper()
                 if tx_type == "REFUND" or amt < ZERO:
                     refunds += abs(amt)

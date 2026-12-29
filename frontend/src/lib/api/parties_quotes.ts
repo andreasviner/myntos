@@ -155,6 +155,8 @@ export interface QuoteResponse {
   vat_total: string;
   gross_total: string;
   converted_invoice_id: number | null;
+  content_fingerprint?: string;
+  accepted_fingerprint?: string | null;
   sent_at: string | null;
   accepted_at: string | null;
   declined_at: string | null;
@@ -227,6 +229,9 @@ export const listQuotes = (
   return request<QuoteResponse[]>(`/api/v1/companies/${companyId}/tilbud${qs ? `?${qs}` : ''}`);
 };
 
+export const getQuote = (companyId: number, quoteId: number): Promise<QuoteResponse> =>
+  request<QuoteResponse>(`/api/v1/companies/${companyId}/tilbud/${quoteId}`);
+
 export const createQuote = (
   companyId: number,
   payload: CreateQuotePayload,
@@ -248,10 +253,14 @@ export const updateQuoteStatus = (
   quoteId: number,
   status: QuoteStatusAction,
   deliveryDate?: string | null,
+  expectedFingerprint?: string | null,
 ): Promise<QuoteResponse> =>
   json<QuoteResponse>(`/api/v1/companies/${companyId}/tilbud/${quoteId}/status`, 'POST', {
     status,
     ...(deliveryDate !== undefined ? { delivery_date: deliveryDate } : {}),
+    ...(expectedFingerprint !== undefined && expectedFingerprint !== null
+      ? { expected_fingerprint: expectedFingerprint }
+      : {}),
   });
 
 export const convertQuoteToInvoice = (

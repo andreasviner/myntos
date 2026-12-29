@@ -6,6 +6,7 @@ from myntos.core.clock import as_utc, utc_now
 from myntos.domain.faktura import mass as mass_service
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura.portal import PublicDocumentView
+from myntos.domain.faktura.portal_delivery import decode_staged_purring_ref_id
 from myntos.domain.faktura.portal_models import (
     CustomerGroup,
     DocumentEmailLog,
@@ -162,11 +163,16 @@ def _public_view_response(view: PublicDocumentView) -> PublicDocumentResponse:
 
 
 def _email_log_response(log: DocumentEmailLog) -> DocumentEmailLogResponse:
+    # Unlinked staged auto-purring rows store negative stage-scoped or legacy sentinel
+    # IDs internally so they never collide with positive ``InvoiceReminder.id``.
+    staged_doc_id, _ = decode_staged_purring_ref_id(log.document_ref_id)
+    is_staged = staged_doc_id is not None
     return DocumentEmailLogResponse(
         id=log.id,
         company_id=log.company_id,
         document_kind=log.document_kind,
-        document_ref_id=log.document_ref_id,
+        document_ref_id=None if is_staged else log.document_ref_id,
+        staged_sales_document_id=staged_doc_id,
         recipient_email=log.recipient_email,
         subject=log.subject,
         status=log.status,

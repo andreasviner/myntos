@@ -8,11 +8,20 @@ import {
   type ConnectedAccountEntryDetailsResponse,
   type ConnectedBankAccount,
 } from '../api_bank_payments';
+import { formatAccountReference } from '../bank_account_kinds';
 import { formatSingleAccountSyncSummary, formatSyncAllSummary } from '../bank_payments';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kontonummer, kroner } from '../format';
+import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
-import { describe, mayWrite, message, node, signed, type BankPageContext } from './state';
+import {
+  describe,
+  formatApiErrorSentence,
+  mayWrite,
+  message,
+  node,
+  signed,
+  type BankPageContext,
+} from './state';
 
 const PSD2_AUTO_FETCH_STALE_MINUTES = 15;
 const PSD2_AUTO_FETCH_STALE_MS = PSD2_AUTO_FETCH_STALE_MINUTES * 60 * 1000;
@@ -20,6 +29,7 @@ const PSD2_AUTO_FETCH_STALE_MS = PSD2_AUTO_FETCH_STALE_MINUTES * 60 * 1000;
 export interface Psd2SyncController {
   openEntryDetailsDialog(line: BankLine): Promise<void>;
   refreshPsd2Accounts(allowAutoFetch?: boolean): Promise<void>;
+  rerenderPsd2OnLangChange(): void;
 }
 
 export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncController {
@@ -28,13 +38,36 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
   const psd2SyncList = el<HTMLUListElement>('#psd2-sync-list');
   const psd2SyncAllBtn = el<HTMLButtonElement>('#psd2-sync-all-btn');
 
-  // --- Dialog 4: Utvidede bankdetaljer fra PSD2 (ZTL) ---------------------------------
+  // --- Dialog 4: Utvidede bankdetaljer fra PSD2 ---------------------------------------
 
   const entryDetailsDialog = el<HTMLDialogElement>('#bank-entry-details-dialog');
   const entryDetailsLineInfo = el<HTMLParagraphElement>('#entry-details-line-info');
   const entryDetailsLoading = el<HTMLDivElement>('#entry-details-loading');
   const entryDetailsStatus = el<HTMLParagraphElement>('#entry-details-status');
   const entryDetailsList = el<HTMLDListElement>('#entry-details-list');
+  let entryDetailsSeq = 0;
+  let psd2AccountsSeq = 0;
+  let psd2SyncAllBusy = false;
+  let psd2AutoFetchInFlight = false;
+  let lastRenderedAccounts: ConnectedBankAccount[] = [];
+  const busyPsd2AccountIds = new Set<number>();
+
+  function isGlobalPsd2Busy(): boolean {
+    return psd2SyncAllBusy || psd2AutoFetchInFlight;
+  }
+
+  /** Sync disabled states on all live PSD2 buttons (even after a list re-render). */
+  function syncPsd2Controls(): void {
+    const globalBusy = isGlobalPsd2Busy();
+    psd2SyncAllBtn.disabled = globalBusy || busyPsd2AccountIds.size > 0;
+    for (const row of psd2SyncList.querySelectorAll<HTMLLIElement>('li[data-psd2-account-id]')) {
+      const id = Number(row.dataset.psd2AccountId);
+      const disabled = globalBusy || busyPsd2AccountIds.has(id);
+      for (const btn of row.querySelectorAll<HTMLButtonElement>('button')) {
+        btn.disabled = disabled;
+      }
+    }
+  }
 
   function formatBankObjectValue(value: unknown): string | null {
     if (value === null || value === undefined) return null;
@@ -131,20 +164,25 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
   }
 
   async function openEntryDetailsDialog(line: BankLine): Promise<void> {
-    if (!line.connected_account_id || !line.bank_reference) return;
+    if (!ctx.company || !line.connected_account_id || !line.bank_reference) return;
+    const companyId = ctx.company.id;
+    const seq = ++entryDetailsSeq;
     entryDetailsLineInfo.textContent = `${isoDate(line.booking_date)} · ${describe(line)} · ${signed(line)}`;
     entryDetailsList.replaceChildren();
     show(entryDetailsList, false);
     setStatus(entryDetailsStatus, '');
     show(entryDetailsLoading, true);
-    entryDetailsDialog.showModal();
+    if (!entryDetailsDialog.open) entryDetailsDialog.showModal();
     try {
       const details = await getConnectedAccountEntryDetails(
-        ctx.company.id,
+        companyId,
         line.connected_account_id,
         line.bank_reference,
         mayWrite(ctx),
       );
+      if (seq !== entryDetailsSeq || ctx.company?.id !== companyId || !entryDetailsDialog.open) {
+        return;
+      }
       renderEntryDetails(details);
       if (entryDetailsList.childElementCount === 0) {
         setStatus(
@@ -156,6 +194,9 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         );
       }
     } catch (error: unknown) {
+      if (seq !== entryDetailsSeq || ctx.company?.id !== companyId || !entryDetailsDialog.open) {
+        return;
+      }
       setStatus(
         entryDetailsStatus,
         message(
@@ -167,7 +208,9 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         ),
       );
     } finally {
-      show(entryDetailsLoading, false);
+      if (seq === entryDetailsSeq) {
+        show(entryDetailsLoading, false);
+      }
     }
   }
 
@@ -177,13 +220,21 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
   el<HTMLButtonElement>('#entry-details-done').addEventListener('click', () =>
     entryDetailsDialog.close(),
   );
+  entryDetailsDialog.addEventListener('close', () => {
+    entryDetailsSeq += 1;
+    show(entryDetailsLoading, false);
+  });
 
   psd2SyncAllBtn.addEventListener('click', async () => {
-    psd2SyncAllBtn.disabled = true;
+    if (!ctx.company || !mayWrite(ctx) || isGlobalPsd2Busy() || busyPsd2AccountIds.size > 0) return;
+    const companyId = ctx.company.id;
+    psd2SyncAllBusy = true;
+    syncPsd2Controls();
     psd2SyncAllBtn.textContent = t('Synkroniserer alle kontoer …', 'Syncing all accounts …');
     setStatus(psd2SyncStatus, '');
     try {
-      const res = await syncAllOpenBankingAccounts(ctx.company.id, {});
+      const res = await syncAllOpenBankingAccounts(companyId, {});
+      if (ctx.company?.id !== companyId) return;
       setStatus(
         psd2SyncStatus,
         formatSyncAllSummary(res, { includeKnown: true }),
@@ -195,6 +246,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         refreshPsd2Accounts(),
       ]);
     } catch (error: unknown) {
+      if (ctx.company?.id !== companyId) return;
       setStatus(
         psd2SyncStatus,
         message(
@@ -206,8 +258,9 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         ),
       );
     } finally {
-      psd2SyncAllBtn.disabled = false;
+      psd2SyncAllBusy = false;
       psd2SyncAllBtn.textContent = t('Synkroniser alle kontoer', 'Sync all accounts');
+      syncPsd2Controls();
     }
   });
 
@@ -218,6 +271,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
   }
 
   function renderPsd2Accounts(accounts: ConnectedBankAccount[]): void {
+    lastRenderedAccounts = accounts;
     psd2SyncList.replaceChildren();
     if (!mayWrite(ctx) || accounts.length === 0) {
       ctx.hasPsd2Accounts = false;
@@ -231,6 +285,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
     for (const acc of accounts) {
       const li = document.createElement('li');
       li.className = 'psd2-acct-row';
+      li.dataset.psd2AccountId = String(acc.id);
 
       const main = document.createElement('div');
       main.className = 'psd2-acct-main';
@@ -239,7 +294,11 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         acc.name || acc.bban || acc.iban || acc.external_account_id,
         'psd2-acct-name',
       );
-      const acctNum = acc.bban ? kontonummer(acc.bban) : acc.iban || acc.external_account_id;
+      const acctNum = acc.bban
+        ? formatAccountReference(acc.bban)
+        : acc.iban
+          ? formatAccountReference(acc.iban, 'utenlandsk_bank')
+          : acc.external_account_id;
       const metaParts = [`${acctNum} · ${acc.currency}`];
       if (acc.booked_balance !== null) {
         metaParts.push(
@@ -277,11 +336,18 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         'btn btn-ghost btn-tiny',
       );
       balBtn.type = 'button';
+      balBtn.disabled = isGlobalPsd2Busy() || busyPsd2AccountIds.has(acc.id);
       balBtn.addEventListener('click', async () => {
-        balBtn.disabled = true;
+        if (!ctx.company || !mayWrite(ctx) || isGlobalPsd2Busy() || busyPsd2AccountIds.has(acc.id)) {
+          return;
+        }
+        const companyId = ctx.company.id;
+        busyPsd2AccountIds.add(acc.id);
+        syncPsd2Controls();
         setStatus(psd2SyncStatus, '');
         try {
-          const bal = await fetchConnectedAccountBalance(ctx.company.id, acc.id);
+          const bal = await fetchConnectedAccountBalance(companyId, acc.id);
+          if (ctx.company?.id !== companyId) return;
           setStatus(
             psd2SyncStatus,
             t(
@@ -290,8 +356,10 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
             ),
             'ok',
           );
+          busyPsd2AccountIds.delete(acc.id);
           await refreshPsd2Accounts();
         } catch (error: unknown) {
+          if (ctx.company?.id !== companyId) return;
           setStatus(
             psd2SyncStatus,
             message(
@@ -300,7 +368,8 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
             ),
           );
         } finally {
-          balBtn.disabled = false;
+          busyPsd2AccountIds.delete(acc.id);
+          syncPsd2Controls();
         }
       });
 
@@ -310,21 +379,30 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         'btn btn-soft btn-tiny',
       );
       syncBtn.type = 'button';
+      syncBtn.disabled = isGlobalPsd2Busy() || busyPsd2AccountIds.has(acc.id);
       syncBtn.addEventListener('click', async () => {
-        syncBtn.disabled = true;
+        if (!ctx.company || !mayWrite(ctx) || isGlobalPsd2Busy() || busyPsd2AccountIds.has(acc.id)) {
+          return;
+        }
+        const companyId = ctx.company.id;
+        busyPsd2AccountIds.add(acc.id);
+        syncPsd2Controls();
         setStatus(psd2SyncStatus, '');
         try {
-          const res = await syncConnectedAccountTransactions(ctx.company.id, acc.id, {});
+          const res = await syncConnectedAccountTransactions(companyId, acc.id, {});
+          if (ctx.company?.id !== companyId) return;
           setStatus(psd2SyncStatus, formatSingleAccountSyncSummary(res), 'ok');
+          busyPsd2AccountIds.delete(acc.id);
           await Promise.all([
             ctx.actions.refreshLines(),
             ctx.actions.refreshStatements(),
             refreshPsd2Accounts(),
           ]);
         } catch (error: unknown) {
+          if (ctx.company?.id !== companyId) return;
           if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
             ctx.importDetails.open = true;
-            el('#unknown-account-text').textContent = `${error.message}.`;
+            el('#unknown-account-text').textContent = formatApiErrorSentence(error.message);
             show(el('#unknown-account'), true);
             return;
           }
@@ -339,7 +417,8 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
             ),
           );
         } finally {
-          syncBtn.disabled = false;
+          busyPsd2AccountIds.delete(acc.id);
+          syncPsd2Controls();
         }
       });
 
@@ -347,11 +426,10 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
       li.append(main, actions);
       psd2SyncList.append(li);
     }
+    syncPsd2Controls();
     show(psd2SyncCard, true);
     ctx.actions.syncImportDisclosureDefault();
   }
-
-  let psd2AutoFetchInFlight = false;
 
   function normaliseDigitsAccount(raw: string | null | undefined): string | null {
     if (!raw) return null;
@@ -377,9 +455,10 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
   }
 
   async function maybeAutoFetchPsd2(accounts: ConnectedBankAccount[]): Promise<void> {
-    if (!ctx.company || !mayWrite(ctx) || psd2AutoFetchInFlight) return;
+    if (!ctx.company || !mayWrite(ctx) || isGlobalPsd2Busy() || busyPsd2AccountIds.size > 0) return;
     if (!hasStaleLinkedPsd2Account(accounts)) return;
-    const storageKey = `myntos.psd2-auto-fetch:${ctx.company.id}`;
+    const companyId = ctx.company.id;
+    const storageKey = `myntos.psd2-auto-fetch:${companyId}`;
     try {
       const lastAttempt = Number(window.sessionStorage.getItem(storageKey) || '0');
       if (lastAttempt > 0 && Date.now() - lastAttempt < PSD2_AUTO_FETCH_STALE_MS) return;
@@ -389,7 +468,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
     }
 
     psd2AutoFetchInFlight = true;
-    psd2SyncAllBtn.disabled = true;
+    syncPsd2Controls();
     setStatus(
       psd2SyncStatus,
       t(
@@ -398,9 +477,10 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
       ),
     );
     try {
-      const res = await syncAllOpenBankingAccounts(ctx.company.id, {
+      const res = await syncAllOpenBankingAccounts(companyId, {
         only_if_stale_minutes: PSD2_AUTO_FETCH_STALE_MINUTES,
       });
+      if (ctx.company?.id !== companyId) return;
       if (res.accounts_synced > 0) {
         setStatus(psd2SyncStatus, formatSyncAllSummary(res, { includeKnown: true }), 'ok');
         await Promise.all([
@@ -413,32 +493,46 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
       }
     } catch {
       // Stille feilhåndtering: manuell synk og filimport skal alltid fungere uavhengig av PSD2.
-      setStatus(psd2SyncStatus, '');
+      if (ctx.company?.id === companyId) setStatus(psd2SyncStatus, '');
     } finally {
       psd2AutoFetchInFlight = false;
-      psd2SyncAllBtn.disabled = false;
+      syncPsd2Controls();
     }
   }
 
   async function refreshPsd2Accounts(allowAutoFetch = false): Promise<void> {
-    if (!mayWrite(ctx)) {
+    if (!ctx.company || !mayWrite(ctx)) {
       show(psd2SyncCard, false);
       return;
     }
+    const companyId = ctx.company.id;
+    const seq = ++psd2AccountsSeq;
     try {
-      const accounts = await listConnectedBankAccounts(ctx.company.id, false);
+      const accounts = await listConnectedBankAccounts(companyId, false);
+      if (seq !== psd2AccountsSeq || ctx.company?.id !== companyId) return;
       renderPsd2Accounts(accounts);
       if (allowAutoFetch && accounts.length > 0) {
         void maybeAutoFetchPsd2(accounts);
       }
     } catch {
+      if (seq !== psd2AccountsSeq || ctx.company?.id !== companyId) return;
       // PSD2 kan være utilgjengelig uten at manuell camt.053/CSV-import skal påvirkes.
       show(psd2SyncCard, false);
+    }
+  }
+
+  function rerenderPsd2OnLangChange(): void {
+    if (lastRenderedAccounts.length > 0 && mayWrite(ctx)) {
+      renderPsd2Accounts(lastRenderedAccounts);
+    }
+    if (!psd2SyncAllBusy) {
+      psd2SyncAllBtn.textContent = t('Synkroniser alle kontoer', 'Sync all accounts');
     }
   }
 
   return {
     openEntryDetailsDialog,
     refreshPsd2Accounts,
+    rerenderPsd2OnLangChange,
   };
 }

@@ -3,13 +3,15 @@
  * extracted from `leverandorfaktura.astro` to keep the page modular.
  */
 
+import { isZeroDecimal, parseOreBigInt } from '../amount';
 import { ApiError } from '../api';
 import {
   postFxRevaluation,
   previewFxRevaluation,
   type FxRevaluationPreview,
 } from '../api_valuta_oppgjor';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { createRequestSequence } from '../async_guards';
+import { clearStatus, createNode as node, el, setStatus, show } from '../dom';
 import { isoDate, kroner } from '../format';
 import { t, translateText } from '../i18n';
 import {
@@ -18,15 +20,12 @@ import {
   revaluationKindLabel,
 } from '../leverandorfaktura';
 
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const created = document.createElement(tag);
-  if (text !== undefined) created.textContent = text;
-  if (className !== undefined) created.className = className;
-  return created;
+/** Build a `/bilag/` URL filtered to a posted FX revaluation voucher (`BILAG` journal). */
+export function revaluationVoucherUrl(voucherNo: string, asOfDate?: string | null): string {
+  const params = new URLSearchParams({ journal: 'BILAG', sok: voucherNo });
+  const yearMatch = /^(\d{4})-/.exec(asOfDate ?? voucherNo);
+  if (yearMatch?.[1]) params.set('aar', yearMatch[1]);
+  return `/bilag/?${params.toString()}`;
 }
 
 export interface RevaluationControllerDeps {
@@ -36,9 +35,23 @@ export interface RevaluationControllerDeps {
 
 export function initRevaluationSection(deps: RevaluationControllerDeps): void {
   const revalStatus = el<HTMLParagraphElement>('#reval-status');
+  const revalDateInput = el<HTMLInputElement>('#reval-date');
   const revalPreviewBtn = el<HTMLButtonElement>('#reval-preview-btn');
   const revalPostBtn = el<HTMLButtonElement>('#reval-post-btn');
+  const previewSeq = createRequestSequence();
   let lastPreview: FxRevaluationPreview | null = null;
+  let postingInFlight = false;
+
+  // Invalidate any displayed preview when the balance sheet date changes so the
+  // post button can never submit a stale preview from a previous date.
+  const invalidatePreview = (): void => {
+    previewSeq.invalidate();
+    lastPreview = null;
+    show(el('#reval-preview'), false);
+    show(el('#reval-post-wrap'), false);
+  };
+  revalDateInput.addEventListener('change', invalidatePreview);
+  revalDateInput.addEventListener('input', invalidatePreview);
 
   function renderPreview(preview: FxRevaluationPreview): void {
     lastPreview = preview;
@@ -64,8 +77,8 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
 
     el('#reval-gain').textContent = kroner(preview.total_unrealized_gain);
     el('#reval-loss').textContent = kroner(preview.total_unrealized_loss);
-    const netNum = Number(preview.net_fx_effect);
-    el('#reval-net').textContent = `${netNum > 0 ? '+' : ''}${kroner(preview.net_fx_effect)}`;
+    const netOre = parseOreBigInt(preview.net_fx_effect);
+    el('#reval-net').textContent = `${netOre > 0n ? '+' : ''}${kroner(preview.net_fx_effect)}`;
 
     const warningsBox = el('#reval-warnings');
     if (preview.warnings.length > 0) {
@@ -97,20 +110,24 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
     const itemRows: HTMLElement[] = [];
     for (const item of preview.items) {
       const tr = node('tr');
-      const gainNum = Number(item.unrealized_gain);
-      const lossNum = Number(item.unrealized_loss);
+      const gainOre = parseOreBigInt(item.unrealized_gain);
+      const lossOre = parseOreBigInt(item.unrealized_loss);
       const diffCell = node('td', kroner('0.00'), 'num');
-      if (gainNum > 0) {
+      if (gainOre > 0n) {
         diffCell.textContent = `+${kroner(item.unrealized_gain)} (8060)`;
         diffCell.classList.add('fx-gain-text');
-      } else if (lossNum > 0) {
+      } else if (lossOre > 0n) {
         diffCell.textContent = `-${kroner(item.unrealized_loss)} (8160)`;
         diffCell.classList.add('fx-loss-text');
       }
+      const docCell = node('td', `${item.document_number} (${isoDate(item.document_date)})`);
+      docCell.setAttribute('data-no-translate', '');
+      const partyCell = node('td', item.party_name);
+      partyCell.setAttribute('data-no-translate', '');
       tr.append(
         node('td', translateText(revaluationKindLabel(item.kind))),
-        node('td', `${item.document_number} (${isoDate(item.document_date)})`),
-        node('td', item.party_name),
+        docCell,
+        partyCell,
         node('td', formatCurrencyAmount(item.open_foreign_amount, item.currency), 'num'),
         node('td', kroner(item.carrying_nok), 'num'),
         node('td', formatExchangeRate(item.closing_rate), 'num'),
@@ -139,12 +156,16 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
     } else {
       for (const line of preview.lines) {
         const tr = node('tr');
+        const linePartyCell = node('td', line.party_name ?? '–');
+        if (line.party_name) linePartyCell.setAttribute('data-no-translate', '');
+        const lineDescCell = node('td', line.description);
+        lineDescCell.setAttribute('data-no-translate', '');
         tr.append(
           node('td', `${line.account_number} ${line.account_description}`),
-          node('td', line.party_name ?? '–'),
-          node('td', line.description),
-          node('td', line.debit !== '0.00' ? kroner(line.debit) : '', 'num'),
-          node('td', line.credit !== '0.00' ? kroner(line.credit) : '', 'num'),
+          linePartyCell,
+          lineDescCell,
+          node('td', !isZeroDecimal(line.debit) ? kroner(line.debit) : '', 'num'),
+          node('td', !isZeroDecimal(line.credit) ? kroner(line.credit) : '', 'num'),
         );
         lineRows.push(tr);
       }
@@ -157,7 +178,8 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
   }
 
   revalPreviewBtn.addEventListener('click', () => {
-    const asOf = el<HTMLInputElement>('#reval-date').value;
+    if (postingInFlight) return;
+    const asOf = revalDateInput.value;
     if (!asOf) {
       setStatus(
         revalStatus,
@@ -168,14 +190,17 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
       );
       return;
     }
+    const ticket = previewSeq.next();
     clearStatus(revalStatus);
     show(el('#reval-receipt'), false);
     revalPreviewBtn.disabled = true;
     void previewFxRevaluation(deps.getCompanyId(), asOf)
       .then((preview) => {
+        if (!previewSeq.isCurrent(ticket)) return;
         renderPreview(preview);
       })
       .catch((error: unknown) => {
+        if (!previewSeq.isCurrent(ticket)) return;
         setStatus(
           revalStatus,
           error instanceof ApiError
@@ -187,12 +212,17 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
         );
       })
       .finally(() => {
-        revalPreviewBtn.disabled = false;
+        if (previewSeq.isCurrent(ticket)) revalPreviewBtn.disabled = false;
       });
   });
 
   revalPostBtn.addEventListener('click', () => {
+    if (postingInFlight || !deps.mayWrite()) return;
     if (lastPreview === null || lastPreview.lines.length === 0) return;
+    if (revalDateInput.value !== lastPreview.as_of_date) {
+      invalidatePreview();
+      return;
+    }
     const preview = lastPreview;
     const ok = window.confirm(
       t(
@@ -209,7 +239,11 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
       ),
     );
     if (!ok) return;
+    previewSeq.invalidate();
+    postingInFlight = true;
     revalPostBtn.disabled = true;
+    revalPreviewBtn.disabled = true;
+    revalDateInput.disabled = true;
     clearStatus(revalStatus);
     const rates: Record<string, string> = {};
     for (const r of preview.closing_rates) {
@@ -231,7 +265,7 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
           `Gain 8060: ${kroner(booked.total_unrealized_gain)} · Loss 8160: ${kroner(booked.total_unrealized_loss)} · Voucher total: ${kroner(booked.total_debit)}`,
         );
         const link = el<HTMLAnchorElement>('#reval-receipt-link');
-        link.href = `/bilag/?q=${encodeURIComponent(booked.voucher_no)}`;
+        link.href = revaluationVoucherUrl(booked.voucher_no, booked.as_of_date);
         show(el('#reval-receipt'), true);
         show(el('#reval-post-wrap'), false);
         el<HTMLInputElement>('#reval-desc').value = '';
@@ -249,7 +283,10 @@ export function initRevaluationSection(deps: RevaluationControllerDeps): void {
         );
       })
       .finally(() => {
+        postingInFlight = false;
         revalPostBtn.disabled = false;
+        revalPreviewBtn.disabled = false;
+        revalDateInput.disabled = false;
       });
   });
 }

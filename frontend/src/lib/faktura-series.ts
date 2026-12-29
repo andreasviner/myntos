@@ -7,6 +7,7 @@
  */
 
 import type { InvoiceNumberFormat, InvoiceNumberSeries, InvoiceYearSeparator } from './api';
+import { t } from './i18n';
 
 const MAX_SERIES_NUMBER = 999_999_999;
 const DOCUMENT_PREFIX_RE = /^[A-Z][A-Z0-9]{0,7}-?$/;
@@ -34,14 +35,19 @@ export function validateSeriesPrefix(
   if (!DOCUMENT_PREFIX_RE.test(cleaned)) {
     return {
       ok: false,
-      message:
+      message: t(
         'Prefiks må bestå av 1 til 8 bokstaver eller tall (A–Z, 0–9), starte med en bokstav, og kan valgfritt avsluttes med bindestrek (f.eks. «INV-» eller «FAK-»).',
+        'Prefix must be 1 to 8 letters or digits (A–Z, 0–9), start with a letter, and may optionally end with a hyphen (e.g. "INV-" or "FAK-").',
+      ),
     };
   }
   if (cleaned === 'TEST' || cleaned === 'TEST-') {
     return {
       ok: false,
-      message: 'Prefikset «TEST-» er reservert for testregnskap.',
+      message: t(
+        'Prefikset «TEST-» er reservert for testregnskap.',
+        'The "TEST-" prefix is reserved for test companies.',
+      ),
     };
   }
   return { ok: true, value: cleaned };
@@ -115,14 +121,14 @@ export function validateSeriesInput(
 ): { ok: true; value: number } | { ok: false; message: string } {
   const trimmed = raw.trim();
   if (!trimmed || !/^\d+$/.test(trimmed)) {
-    return { ok: false, message: 'Oppgi et heltall på minst 1.' };
+    return { ok: false, message: t('Oppgi et heltall på minst 1.', 'Enter a whole number of at least 1.') };
+  }
+  if (/^0+$/.test(trimmed)) {
+    return { ok: false, message: t('Oppgi et heltall på minst 1.', 'Enter a whole number of at least 1.') };
   }
   const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    return { ok: false, message: 'Oppgi et heltall på minst 1.' };
-  }
-  if (value > MAX_SERIES_NUMBER) {
-    return { ok: false, message: 'Fakturanummeret er for høyt.' };
+  if (!Number.isSafeInteger(value) || value > MAX_SERIES_NUMBER) {
+    return { ok: false, message: t('Fakturanummeret er for høyt.', 'The invoice number is too high.') };
   }
   if (value < minimumNextNumber) {
     const formattedMin = formatInvoicePreview(format, minimumNextNumber, year, options);
@@ -130,10 +136,19 @@ export function validateSeriesInput(
       ok: false,
       message:
         format === 'year_sequence'
-          ? `Fakturaserien for ${year} kan ikke gå bakover. Minste tillatte nummer er ${minimumNextNumber} (${formattedMin}).`
+          ? t(
+              `Fakturaserien for ${year} kan ikke gå bakover. Minste tillatte nummer er ${minimumNextNumber} (${formattedMin}).`,
+              `The invoice series for ${year} cannot move backwards. The lowest allowed number is ${minimumNextNumber} (${formattedMin}).`,
+            )
           : formattedMin === String(minimumNextNumber)
-            ? `Fakturaserien kan ikke gå bakover. Minste tillatte nummer er ${minimumNextNumber}.`
-            : `Fakturaserien kan ikke gå bakover. Minste tillatte nummer er ${minimumNextNumber} (${formattedMin}).`,
+            ? t(
+                `Fakturaserien kan ikke gå bakover. Minste tillatte nummer er ${minimumNextNumber}.`,
+                `The invoice series cannot move backwards. The lowest allowed number is ${minimumNextNumber}.`,
+              )
+            : t(
+                `Fakturaserien kan ikke gå bakover. Minste tillatte nummer er ${minimumNextNumber} (${formattedMin}).`,
+                `The invoice series cannot move backwards. The lowest allowed number is ${minimumNextNumber} (${formattedMin}).`,
+              ),
     };
   }
   return { ok: true, value };

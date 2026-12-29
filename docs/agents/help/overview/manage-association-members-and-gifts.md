@@ -21,7 +21,8 @@ and a simplified-model momskompensasjon calculator.
 ## Before they start
 
 - Reading the member register, Gaveinnberetning exports, and momskompensasjon
-  works for every role on the company.
+  works for any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier»).
 - Adding members, creating kontingent draft invoices, and registering gifts
   require «Medlem» or higher (`ledger:write`).
 

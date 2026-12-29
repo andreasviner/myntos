@@ -25,15 +25,11 @@ from myntos.domain.kontohjelp.catalogue import (
 )
 from myntos.domain.kontohjelp.en_synonyms import expand_query_token_groups
 from myntos.domain.kontohjelp.search import (
-    _field_forms,
-    _fold_norwegian_digraph,
-    _fold_norwegian_simple,
-    _match_token_in_forms,
+    _build_prepared_field,
     _normalize_text,
     _score_account,
     _score_glossary,
     _score_scenario,
-    _token_variants,
     tokenize_norwegian,
 )
 from myntos.domain.ledger.chart import (
@@ -164,15 +160,12 @@ def _normalize_org_form(organisation_form: str | None) -> Literal["AS", "ENK"] |
 
 
 def normalize_route(route_path: str) -> str:
-    """Normalize a page route path to leading and trailing slash form (e.g. ``/faktura/``)."""
+    """Normalize a page route path to lowercase leading/trailing slash form (e.g. ``/faktura/``)."""
     cleaned = route_path.strip().split("?", 1)[0].split("#", 1)[0]
-    if not cleaned or cleaned == "/":
+    parts = [segment.lower() for segment in cleaned.split("/") if segment]
+    if not parts:
         return "/"
-    if not cleaned.startswith("/"):
-        cleaned = "/" + cleaned
-    if not cleaned.endswith("/"):
-        cleaned = cleaned + "/"
-    return cleaned
+    return f"/{'/'.join(parts)}/"
 
 
 def _account_description_lookup(number: str, company_by_number: dict[str, Account] | None) -> str:
@@ -356,8 +349,10 @@ def search_kontohjelp(
     elif category == "ordbok":
         resolved_category = "ordbok"
     cleaned_query = query.strip()[:MAX_QUERY_LENGTH].strip()
+    norm_query = _normalize_text(cleaned_query)
     tokens = tuple(dict.fromkeys(tokenize_norwegian(cleaned_query)))[:MAX_QUERY_TOKENS]
-    token_groups = expand_query_token_groups(tokens, _normalize_text(cleaned_query))
+    token_groups = expand_query_token_groups(tokens, norm_query)
+    query_prepared = _build_prepared_field(norm_query) if norm_query else None
     org_form = _normalize_org_form(organisation_form)
     company_by_number = (
         {acc.account_number: acc for acc in company_accounts}
@@ -365,11 +360,13 @@ def search_kontohjelp(
         else None
     )
 
-    # If the user explicitly asks about AS or ENK in the query, do not hide the
-    # form they asked about even when viewing inside the opposite company type.
-    query_mentions_other_form = (org_form == "AS" and "enk" in tokens) or (
-        org_form == "ENK" and "as" in tokens
-    )
+    # If the user explicitly asks about AS or ENK in the query (either the
+    # abbreviation or the full Norwegian word), do not hide the form they asked
+    # about even when viewing inside the opposite company type.
+    token_set = set(tokens)
+    query_mentions_other_form = (
+        org_form == "AS" and bool({"enk", "enkeltpersonforetak"} & token_set)
+    ) or (org_form == "ENK" and bool({"as", "aksjeselskap", "aksjeselskaper"} & token_set))
     apply_form_filter = (
         strict_form_filter and org_form is not None and not query_mentions_other_form
     )
@@ -391,7 +388,13 @@ def search_kontohjelp(
                     )
                 )
             else:
-                score = _score_scenario(entry, token_groups, cleaned_query, org_form)
+                score = _score_scenario(
+                    entry,
+                    token_groups,
+                    cleaned_query,
+                    org_form,
+                    query_prepared=query_prepared,
+                )
                 if score > 0:
                     scenario_results.append(
                         _enrich_scenario(
@@ -505,15 +508,10 @@ __all__ = [
     "KontohjelpResult",
     "RouteHelpBundle",
     "ScenarioMatch",
-    "_field_forms",
-    "_fold_norwegian_digraph",
-    "_fold_norwegian_simple",
-    "_match_token_in_forms",
     "_normalize_text",
     "_score_account",
     "_score_glossary",
     "_score_scenario",
-    "_token_variants",
     "context_for_route",
     "normalize_route",
     "search_kontohjelp",

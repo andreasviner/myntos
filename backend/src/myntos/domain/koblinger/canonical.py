@@ -20,6 +20,10 @@ from typing import Any
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
+#: Maximum absolute monetary value fitting ``Numeric(14, 2)`` columns in PostgreSQL.
+MAX_COMMERCE_MONEY = Decimal("999999999999.99")
+#: Maximum 32-bit signed integer fitting ``CommerceEvent.transaction_count``.
+MAX_TRANSACTION_COUNT = 2_147_483_647
 
 #: Sales VAT codes allowed in canonical commerce bookings (includes export ``52``).
 ALLOWED_COMMERCE_TAX_CODES: frozenset[str] = frozenset({"3", "31", "33", "5", "6", "52", "0"})
@@ -71,9 +75,12 @@ def quantize_money(value: Decimal | str | int) -> Decimal:
         dec = value if isinstance(value, Decimal) else Decimal(str(value).strip())
     except InvalidOperation as err:
         raise ValueError(f"ugyldig beløp: {value!r}") from err
-    if not dec.is_finite():
+    if not dec.is_finite() or abs(dec) > MAX_COMMERCE_MONEY:
         raise ValueError(f"ugyldig beløp: {value!r}")
-    return dec.quantize(ORE, rounding=ROUND_HALF_UP)
+    quantized = dec.quantize(ORE, rounding=ROUND_HALF_UP)
+    if abs(quantized) > MAX_COMMERCE_MONEY:
+        raise ValueError(f"ugyldig beløp: {value!r}")
+    return quantized
 
 
 def minor_units_to_decimal(amount_minor: int | str | Decimal) -> Decimal:
@@ -90,9 +97,23 @@ def minor_units_to_decimal(amount_minor: int | str | Decimal) -> Decimal:
         ) / Decimal(100)
     except InvalidOperation as err:
         raise ValueError(f"ugyldig ørebeløp: {amount_minor!r}") from err
-    if not dec.is_finite():
+    if not dec.is_finite() or abs(dec) > MAX_COMMERCE_MONEY:
         raise ValueError(f"ugyldig ørebeløp: {amount_minor!r}")
-    return dec.quantize(ORE, rounding=ROUND_HALF_UP)
+    quantized = dec.quantize(ORE, rounding=ROUND_HALF_UP)
+    if abs(quantized) > MAX_COMMERCE_MONEY:
+        raise ValueError(f"ugyldig ørebeløp: {amount_minor!r}")
+    return quantized
+
+
+#: Maximum absolute VAT percentage safely quantized/formatted in canonical payloads.
+MAX_VAT_RATE_PCT = Decimal("1000000")
+
+
+def _safe_quantize_vat_rate(rate_pct: Decimal) -> Decimal | None:
+    """Quantize a finite bounded VAT percentage in O(1) memory, avoiding exponent bombs."""
+    if not rate_pct.is_finite() or abs(rate_pct) > MAX_VAT_RATE_PCT:
+        return None
+    return rate_pct.quantize(ORE, rounding=ROUND_HALF_UP)
 
 
 def map_vat_rate_to_tax_code(
@@ -119,7 +140,13 @@ def map_vat_rate_to_tax_code(
             ),
         )
 
-    rate = rate_pct.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    rate = _safe_quantize_vat_rate(rate_pct)
+    if rate is None:
+        return (
+            None,
+            True,
+            "Ukjent mva-sats fra leverandøren. Velg norsk mva-kode manuelt før bokføring.",
+        )
 
     if not vat_registered:
         if rate == Decimal("0.00"):
@@ -214,6 +241,25 @@ class CanonicalCommerceEvent:
     raw_metadata: dict[str, Any] = field(default_factory=dict)
 
 
+def _format_vat_rate_pct(rate_pct: Decimal | None) -> str | None:
+    if rate_pct is None:
+        return None
+    quantized = _safe_quantize_vat_rate(rate_pct)
+    if quantized is None:
+        return None
+    return f"{quantized.normalize():f}"
+
+
+def _parse_stored_vat_rate_pct(raw: Any) -> Decimal | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        dec = raw if isinstance(raw, Decimal) else Decimal(str(raw).strip())
+    except InvalidOperation:
+        return None
+    return _safe_quantize_vat_rate(dec)
+
+
 def serialize_canonical_event(event: CanonicalCommerceEvent) -> dict[str, Any]:
     """Serialize a :class:`CanonicalCommerceEvent` into JSON-safe exact decimal strings."""
     return {
@@ -232,9 +278,7 @@ def serialize_canonical_event(event: CanonicalCommerceEvent) -> dict[str, Any]:
         "sales_lines": [
             {
                 "gross_amount": f"{line.gross_amount:.2f}",
-                "vat_rate_pct": (
-                    f"{line.vat_rate_pct.normalize():f}" if line.vat_rate_pct is not None else None
-                ),
+                "vat_rate_pct": _format_vat_rate_pct(line.vat_rate_pct),
                 "suggested_tax_code": line.suggested_tax_code,
                 "tax_code_needs_review": line.tax_code_needs_review,
                 "is_export": line.is_export,
@@ -272,9 +316,7 @@ def deserialize_canonical_event(payload: dict[str, Any]) -> CanonicalCommerceEve
     sales_lines = tuple(
         CanonicalSaleLine(
             gross_amount=quantize_money(item["gross_amount"]),
-            vat_rate_pct=(
-                Decimal(str(item["vat_rate_pct"])) if item.get("vat_rate_pct") is not None else None
-            ),
+            vat_rate_pct=_parse_stored_vat_rate_pct(item.get("vat_rate_pct")),
             suggested_tax_code=item.get("suggested_tax_code"),
             tax_code_needs_review=bool(item.get("tax_code_needs_review", False)),
             is_export=bool(item.get("is_export", False)),

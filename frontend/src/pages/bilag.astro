@@ -249,29 +249,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import {
-    ApiError,
-    checkDuplicateDocuments,
-    documentUrl,
-    listFinancialYears,
-    listVouchers,
-    removeDocument,
-    uploadDocument,
-    type Company,
-    type Voucher,
-    type VoucherDocument,
-    type VoucherPage,
+    ApiError, checkDuplicateDocuments, listFinancialYears, listVouchers, removeDocument, uploadDocument,
+    type Company, type Voucher, type VoucherDocument, type VoucherPage,
   } from '../lib/api';
   import {
-    buildRemovedAttachmentsDetails,
-    createRemoveAttachmentButton,
-    removeAttachmentErrorText,
-    syncRemovedAttachmentsDetails,
+    buildRemovedAttachmentsDetails, createRemoveAttachmentButton, createVoucherDocumentDownloadButton,
+    downloadAttachmentErrorText, removeAttachmentErrorText, syncRemovedAttachmentsDetails,
   } from '../lib/bilag-attachments';
-  import {
-    duplicateRowConfirmMessage,
-    groupDuplicateFiles,
-    sha256Hex,
-  } from '../lib/bilag-duplicates';
+  import { groupDuplicateFiles, sha256Hex } from '../lib/bilag-duplicates';
+  import { voucherDuplicateRowConfirmMessage } from '../lib/voucher-ref';
+  import { isZeroDecimal } from '../lib/amount';
+  import { createRequestSequence } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate, kroner } from '../lib/format';
@@ -380,16 +368,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       canRemove: boolean;
       onRemove: (doc: VoucherDocument, item: HTMLLIElement) => Promise<void>;
       onError: (error: unknown) => void;
+      onDownloadError: (error: unknown) => void;
     },
   ): HTMLLIElement {
     const item = document.createElement('li');
-    const link = document.createElement('a');
-    link.href = documentUrl(company.id, document_.id);
-    link.textContent = document_.filename;
+    const button = createVoucherDocumentDownloadButton({
+      companyId: company.id,
+      attachmentId: document_.id,
+      filename: document_.filename,
+      onError: options?.onDownloadError,
+    });
     const size = document.createElement('span');
     size.className = 'size';
     size.textContent = fileSize(document_.byte_size);
-    item.append(link, size);
+    item.append(button, size);
     if (options?.canRemove) {
       item.append(
         createRemoveAttachmentButton({
@@ -434,8 +426,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         cell(`${line.account_number} ${line.account_description}`),
         cell(line.description ?? ''),
         cell(extra, 'muted'),
-        cell(Number(line.debit) === 0 ? '' : kroner(line.debit), 'num'),
-        cell(Number(line.credit) === 0 ? '' : kroner(line.credit), 'num'),
+        cell(isZeroDecimal(line.debit, { emptyIsZero: true }) ? '' : kroner(line.debit), 'num'),
+        cell(isZeroDecimal(line.credit, { emptyIsZero: true }) ? '' : kroner(line.credit), 'num'),
       );
       table.append(tr);
     }
@@ -445,7 +437,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // regnskapsprogram har sine PDF-er og vedlegg her.
     const mayWrite = canInCompany(company, 'ledger:write');
     const removedDocs = [...(voucher.removed_documents ?? [])];
-    const removedDetails = buildRemovedAttachmentsDetails(company.id, removedDocs);
     const note = document.createElement('span');
     note.className = 'voucher-upload-note';
     note.setAttribute('aria-live', 'polite');
@@ -456,12 +447,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       note.textContent = message;
       note.hidden = false;
     };
+    const onDownloadError = (error: unknown): void => showNote(downloadAttachmentErrorText(error), 'error');
+    const removedDetails = buildRemovedAttachmentsDetails(company.id, removedDocs, { onDownloadError });
 
     const docList = document.createElement('ul');
     docList.className = 'documents';
     docList.setAttribute('aria-label', `Dokumenter i bilag ${voucher.voucher_no}`);
 
     const handleRemoveDoc = async (doc: VoucherDocument, itemEl: HTMLLIElement): Promise<void> => {
+      if (!canInCompany(company, 'ledger:write')) return;
       const removed = await removeDocument(company.id, doc.id);
       const idx = voucher.documents.findIndex((entry) => entry.id === doc.id);
       if (idx !== -1) voucher.documents.splice(idx, 1);
@@ -469,7 +463,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       docList.hidden = voucher.documents.length === 0;
       removedDocs.push(removed);
       voucher.removed_documents = removedDocs;
-      syncRemovedAttachmentsDetails(removedDetails, company.id, removedDocs);
+      syncRemovedAttachmentsDetails(removedDetails, company.id, removedDocs, { onDownloadError });
       onDocumentsChanged();
       showNote(
         t(
@@ -483,6 +477,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       canRemove: mayWrite,
       onRemove: handleRemoveDoc,
       onError: (error: unknown) => showNote(removeAttachmentErrorText(error), 'error'),
+      onDownloadError,
     };
     for (const document_ of voucher.documents) {
       docList.append(documentItem(document_, removeOpts));
@@ -512,6 +507,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       fileInput.className = 'visually-hidden';
 
       fileInput.addEventListener('change', () => {
+        if (fileInput.disabled || !canInCompany(company, 'ledger:write')) return;
         const files = [...(fileInput.files ?? [])];
         fileInput.value = '';
         if (files.length === 0) return;
@@ -531,7 +527,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 files.map((file, idx) => [file, hashes[idx] ?? null]),
               );
               const groups = groupDuplicateFiles(files, digestMap, check.matches);
-              if (groups.length > 0 && !window.confirm(duplicateRowConfirmMessage(groups))) {
+              if (groups.length > 0 && !window.confirm(voucherDuplicateRowConfirmMessage(groups))) {
                 note.hidden = true;
                 return;
               }
@@ -593,7 +589,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       actions.append(note);
       td.append(actions);
-    } else if (mayWrite) {
+    } else {
       td.append(note);
     }
     row.append(td);
@@ -651,10 +647,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     row.append(cell(isoDate(voucher.transaction_date)), number, text, from);
     if (withAccount) {
-      const movement = Number(voucher.movement ?? '0');
+      const raw = (voucher.movement ?? '').trim();
+      const isZero = isZeroDecimal(raw, { emptyIsZero: true });
+      const isNeg = !isZero && raw.startsWith('-');
       row.append(
-        cell(movement > 0 ? kroner(voucher.movement ?? '0') : '', 'num amount-in'),
-        cell(movement < 0 ? kroner(String(-movement)) : '', 'num amount-out'),
+        cell(!isZero && !isNeg ? kroner(raw) : '', 'num amount-in'),
+        cell(isNeg ? kroner(raw.slice(1)) : '', 'num amount-out'),
         cell(voucher.balance === null ? '' : kroner(voucher.balance), 'num'),
       );
     } else {
@@ -694,13 +692,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#result'), true);
   }
 
+  const listSeq = createRequestSequence();
+  let appliedFilter: ReturnType<typeof filter> | null = null;
+
   async function run(offset = 0): Promise<void> {
+    const ticket = listSeq.next();
+    more.disabled = true;
     setStatus(pageStatus, '');
-    remember();
+    if (offset === 0 || appliedFilter === null) {
+      appliedFilter = filter(0);
+      remember();
+    }
+    const queryFilter = { ...appliedFilter, offset };
     try {
-      render(await listVouchers(company.id, filter(offset)), offset > 0);
+      const page = await listVouchers(company.id, queryFilter);
+      if (!listSeq.isCurrent(ticket)) return;
+      render(page, offset > 0);
     } catch (error: unknown) {
+      if (!listSeq.isCurrent(ticket)) return;
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet bilagene.');
+    } finally {
+      if (listSeq.isCurrent(ticket)) more.disabled = false;
     }
   }
 
@@ -725,12 +737,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     hideReversed.checked = false;
     void run();
   });
-  more.addEventListener('click', () => {
-    more.disabled = true;
-    void run(shown).finally(() => {
-      more.disabled = false;
-    });
-  });
+  more.addEventListener('click', () => void run(shown));
 
   async function load(): Promise<void> {
     if (!canInCompany(company, 'ledger:read')) {
@@ -740,7 +747,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const years = (await listFinancialYears(company.id)).map((item) => item.year).sort((a, b) => b - a);
     const params = new URLSearchParams(window.location.search);
     const thisYear = new Date().getFullYear();
-    const wanted = Number(params.get('aar')) || (years.includes(thisYear) ? thisYear : years[0] ?? thisYear);
+    const parsedYear = Number(params.get('aar'));
+    const wanted =
+      Number.isInteger(parsedYear) && parsedYear >= 1900 && parsedYear <= 2100
+        ? parsedYear
+        : (years.includes(thisYear) ? thisYear : years[0] ?? thisYear);
     year.replaceChildren(...years.map((value) => new Option(String(value), String(value), false, value === wanted)));
     if (!years.includes(wanted)) year.append(new Option(String(wanted), String(wanted), true, true));
     month.value = params.get('maaned') ?? '';

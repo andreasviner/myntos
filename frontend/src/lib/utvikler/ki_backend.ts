@@ -15,6 +15,7 @@ import {
   type KiCustomBackendProvider,
   type UpdateKiCustomBackendPayload,
 } from '../api';
+import { refreshAfterWrite } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';
 import { t } from '../i18n';
@@ -27,7 +28,7 @@ import {
   parseQuickSetupJson,
   previewChatUrl,
 } from '../kibackend';
-import { canInCompany } from '../session';
+import { canInCompany, redirectToLogin } from '../session';
 
 export interface KiBackendController {
   loadForCompany(company: Company): Promise<void>;
@@ -176,6 +177,34 @@ export function setupKiBackendCard(): KiBackendController {
       : '';
   }
 
+  function resetSecretToggles(): void {
+    for (const button of form.querySelectorAll<HTMLButtonElement>('[data-toggle-secret]')) {
+      const targetId = button.dataset.toggleSecret;
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (input instanceof HTMLInputElement) input.type = 'password';
+      button.textContent = t('Vis', 'Show');
+      button.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  function scrubSecretInputs(): void {
+    apiKeyInput.value = '';
+    mediumKeyInput.value = '';
+    smartKeyInput.value = '';
+    freeKeyInput.value = '';
+    extraHeadersInput.value = '';
+    quickJsonInput.value = '';
+    resetSecretToggles();
+  }
+
+  window.addEventListener('pagehide', scrubSecretInputs);
+
+  function setActionsBusy(busy: boolean): void {
+    saveBtn.disabled = busy;
+    testBtn.disabled = busy;
+    deleteBtn.disabled = busy;
+  }
+
   function paintConfig(cfg: KiCustomBackend): void {
     currentConfig = cfg;
     const statusBadge = backendBadge(cfg);
@@ -232,6 +261,8 @@ export function setupKiBackendCard(): KiBackendController {
     extraBodyInput.value =
       Object.keys(cfg.extra_body).length > 0 ? JSON.stringify(cfg.extra_body, null, 2) : '';
     extraHeadersInput.value = '';
+    quickJsonInput.value = '';
+    resetSecretToggles();
     clearExtraHeaders.checked = false;
     const hasHeaders = cfg.extra_header_names.length > 0;
     show(extraHeadersSaved, hasHeaders);
@@ -340,6 +371,7 @@ export function setupKiBackendCard(): KiBackendController {
   }
 
   for (const button of form.querySelectorAll<HTMLButtonElement>('[data-toggle-secret]')) {
+    button.setAttribute('aria-pressed', 'false');
     button.addEventListener('click', () => {
       const targetId = button.dataset.toggleSecret;
       if (!targetId) return;
@@ -347,7 +379,8 @@ export function setupKiBackendCard(): KiBackendController {
       if (!(input instanceof HTMLInputElement)) return;
       const showing = input.type === 'text';
       input.type = showing ? 'password' : 'text';
-      button.textContent = showing ? 'Vis' : 'Skjul';
+      button.textContent = showing ? t('Vis', 'Show') : t('Skjul', 'Hide');
+      button.setAttribute('aria-pressed', String(!showing));
     });
   }
 
@@ -420,10 +453,27 @@ export function setupKiBackendCard(): KiBackendController {
     if (cfg.timeout_seconds !== undefined) {
       timeoutInput.value = String(cfg.timeout_seconds);
     }
+    const hadSecrets =
+      cfg.api_key !== undefined ||
+      cfg.medium_api_key !== undefined ||
+      cfg.smart_api_key !== undefined ||
+      cfg.free_api_key !== undefined ||
+      cfg.extra_headers !== undefined;
+    if (hadSecrets) {
+      quickJsonInput.value = '';
+    }
     updateUrlPreview();
     setStatus(
       quickJsonStatus,
-      'Feltene er fylt ut fra JSON. Se over, test tilkoblingen og trykk «Lagre oppsett».',
+      hadSecrets
+        ? t(
+            'Feltene er fylt ut og hemmelige nøkler er fjernet fra JSON-feltet. Se over, test tilkoblingen og trykk «Lagre oppsett».',
+            'Fields filled in and secret keys cleared from the JSON box. Review, test the connection, and press "Save setup".',
+          )
+        : t(
+            'Feltene er fylt ut fra JSON. Se over, test tilkoblingen og trykk «Lagre oppsett».',
+            'Fields filled in from JSON. Review, test the connection, and press "Save setup".',
+          ),
       'ok',
     );
   });
@@ -452,6 +502,7 @@ export function setupKiBackendCard(): KiBackendController {
     });
     quickJsonInput.value = text;
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(text);
       setStatus(quickJsonStatus, 'Oppsettet er kopiert som JSON (uten hemmelige nøkler).', 'ok');
     } catch {
@@ -472,8 +523,7 @@ export function setupKiBackendCard(): KiBackendController {
       setStatus(formStatus, built.error, 'error');
       return;
     }
-    saveBtn.disabled = true;
-    testBtn.disabled = true;
+    setActionsBusy(true);
     saveBtn.textContent = 'Lagrer …';
     try {
       const saved = await updateKiBackend(activeCompany.id, built.payload);
@@ -486,14 +536,17 @@ export function setupKiBackendCard(): KiBackendController {
         'ok',
       );
     } catch (error) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       setStatus(
         formStatus,
         error instanceof ApiError ? error.message : 'Kunne ikke lagre oppsettet nå.',
         'error',
       );
     } finally {
-      saveBtn.disabled = false;
-      testBtn.disabled = false;
+      setActionsBusy(false);
       saveBtn.textContent = 'Lagre oppsett';
     }
   });
@@ -507,8 +560,7 @@ export function setupKiBackendCard(): KiBackendController {
       setStatus(formStatus, built.error, 'error');
       return;
     }
-    testBtn.disabled = true;
-    saveBtn.disabled = true;
+    setActionsBusy(true);
     testBtn.textContent = 'Tester tilkobling …';
     try {
       const outcome = await testKiBackend(activeCompany.id, built.payload);
@@ -521,20 +573,24 @@ export function setupKiBackendCard(): KiBackendController {
         outcome.ok ? 'ok' : 'error',
       );
     } catch (error) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       setStatus(
         formStatus,
         error instanceof ApiError ? error.message : 'Kunne ikke teste tilkoblingen nå.',
         'error',
       );
     } finally {
-      testBtn.disabled = false;
-      saveBtn.disabled = false;
+      setActionsBusy(false);
       testBtn.textContent = 'Test tilkobling';
     }
   });
 
   deleteBtn.addEventListener('click', async () => {
     if (activeCompany === null) return;
+    const companyId = activeCompany.id;
     const confirmed = window.confirm(
       t(
         `Vil du fjerne egen KI-backend og alle lagrede nøkler for ${activeCompany.name}? Selskapet går tilbake til innebygd Løynd.`,
@@ -543,25 +599,35 @@ export function setupKiBackendCard(): KiBackendController {
     );
     if (!confirmed) return;
     setStatus(formStatus, '');
-    deleteBtn.disabled = true;
+    setActionsBusy(true);
+    deleteBtn.textContent = t('Tilbakestiller …', 'Resetting …');
     try {
-      await deleteKiBackend(activeCompany.id);
-      const fresh = await getKiBackend(activeCompany.id);
-      paintConfig(fresh);
+      await deleteKiBackend(companyId);
+      scrubSecretInputs();
       show(testResultsBox, false);
-      setStatus(
+      await refreshAfterWrite(
+        async () => {
+          paintConfig(await getKiBackend(companyId));
+        },
         formStatus,
-        'Egen KI-backend er fjernet. Selskapet bruker nå innebygd Løynd igjen.',
-        'ok',
+        t(
+          'Egen KI-backend er fjernet. Selskapet bruker nå innebygd Løynd igjen.',
+          'Custom AI backend removed. The company now uses built-in Løynd again.',
+        ),
       );
     } catch (error) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       setStatus(
         formStatus,
         error instanceof ApiError ? error.message : 'Kunne ikke tilbakestille oppsettet nå.',
         'error',
       );
     } finally {
-      deleteBtn.disabled = false;
+      setActionsBusy(false);
+      deleteBtn.textContent = t('Tilbakestill til innebygd Løynd', 'Reset to built-in Løynd');
     }
   });
 

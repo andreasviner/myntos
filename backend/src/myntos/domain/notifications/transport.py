@@ -15,6 +15,7 @@ Neither transport logs device tokens or message bodies.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -86,18 +87,23 @@ def _apns_provider_jwt(settings: Settings) -> str:
     if not key_id or not team_id or not key_material:
         raise ValueError("APNs credentials are not fully configured")
 
-    cache_key = f"{team_id}:{key_id}"
-    now = time.time()
-    if _apns_jwt_cache is not None and _apns_jwt_cache[0] == cache_key and now < _apns_jwt_cache[2]:
+    key_fp = hashlib.sha256(key_material).hexdigest()[:16]
+    cache_key = f"{team_id}:{key_id}:{key_fp}"
+    now_mono = time.monotonic()
+    if (
+        _apns_jwt_cache is not None
+        and _apns_jwt_cache[0] == cache_key
+        and now_mono < _apns_jwt_cache[2]
+    ):
         return _apns_jwt_cache[1]
 
     token = jwt.encode(
-        {"iss": team_id, "iat": int(now)},
+        {"iss": team_id, "iat": int(time.time())},
         key_material,
         algorithm="ES256",
         headers={"alg": "ES256", "kid": key_id},
     )
-    _apns_jwt_cache = (cache_key, token, now + _APNS_JWT_TTL_SECONDS)
+    _apns_jwt_cache = (cache_key, token, now_mono + _APNS_JWT_TTL_SECONDS)
     return token
 
 
@@ -199,6 +205,11 @@ async def _send_apns(
             reason = str(body.get("reason") or "")
     except ValueError:
         reason = ""
+
+    if reason in {"ExpiredProviderToken", "InvalidProviderToken"}:
+        # Evict the cached provider JWT immediately so the next push mints a fresh one.
+        global _apns_jwt_cache
+        _apns_jwt_cache = None
 
     invalid = response.status_code == 410 or reason in {
         "BadDeviceToken",

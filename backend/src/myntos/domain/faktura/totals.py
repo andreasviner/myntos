@@ -95,7 +95,8 @@ def line_net(*, quantity: Decimal, unit_price: Decimal, discount_rate: Decimal =
     rounding is applied to a number the customer never sees.
     """
     gross_of_discount = quantity * unit_price
-    return quantize_money(gross_of_discount * (Decimal(1) - discount_rate))
+    net = quantize_money(gross_of_discount * (Decimal(1) - discount_rate))
+    return net.copy_abs() if net == ZERO else net
 
 
 def allocate_amount(
@@ -115,51 +116,65 @@ def allocate_amount(
     if n == 0 or total_to_allocate <= ZERO:
         return [ZERO] * n
 
-    effective_caps = list(caps) if caps is not None else [total_to_allocate] * n
-    positive_weight = sum((w for w in weights if w > ZERO), start=ZERO)
-    if positive_weight <= ZERO:
+    if caps is not None and len(caps) != n:
+        raise ValueError("caps length must match weights length")
+    target_requested = quantize_money(total_to_allocate)
+    if target_requested <= ZERO:
         return [ZERO] * n
 
-    max_allocatable = sum(
-        (max(ZERO, c) for w, c in zip(weights, effective_caps, strict=True) if w > ZERO),
-        start=ZERO,
+    effective_caps = (
+        [max(ZERO, cap.quantize(ORE, rounding=ROUND_DOWN)) for cap in caps]
+        if caps is not None
+        else [target_requested] * n
     )
-    target = min(quantize_money(total_to_allocate), quantize_money(max_allocatable))
+    active = [idx for idx in range(n) if weights[idx] > ZERO and effective_caps[idx] > ZERO]
+    if not active:
+        return [ZERO] * n
+
+    max_allocatable = sum((effective_caps[idx] for idx in active), start=ZERO)
+    target = min(target_requested, max_allocatable)
     if target <= ZERO:
         return [ZERO] * n
 
-    floors: list[Decimal] = []
+    # Water-fill any buckets that hit their cap so the remaining amount is
+    # distributed proportionally across uncapped buckets in <= n rounds.
+    result = [ZERO] * n
+    remaining_target = target
+    while active and remaining_target > ZERO:
+        active_weight = sum((weights[idx] for idx in active), start=ZERO)
+        saturated = [
+            idx
+            for idx in active
+            if remaining_target * weights[idx] / active_weight >= effective_caps[idx]
+        ]
+        if not saturated:
+            break
+        for idx in saturated:
+            result[idx] = effective_caps[idx]
+            remaining_target -= effective_caps[idx]
+        saturated_set = set(saturated)
+        active = [idx for idx in active if idx not in saturated_set]
+
+    if not active or remaining_target <= ZERO:
+        return result
+
+    active_weight = sum((weights[idx] for idx in active), start=ZERO)
     remainders: list[tuple[Decimal, int]] = []
-    for idx, (weight, cap) in enumerate(zip(weights, effective_caps, strict=True)):
-        if weight <= ZERO or cap <= ZERO:
-            floors.append(ZERO)
-            remainders.append((Decimal(-1), idx))
-            continue
-        exact = target * weight / positive_weight
-        floored = min(exact.quantize(ORE, rounding=ROUND_DOWN), cap)
-        floors.append(floored)
+    floored_sum = ZERO
+    for idx in active:
+        exact = remaining_target * weights[idx] / active_weight
+        floored = exact.quantize(ORE, rounding=ROUND_DOWN)
+        result[idx] = floored
+        floored_sum += floored
         remainders.append((exact - floored, idx))
 
-    allocated = sum(floors, start=ZERO)
-    remaining_ore = int((target - allocated) / ORE)
+    remaining_ore = int((remaining_target - floored_sum) / ORE)
     if remaining_ore > 0:
         # Sort by highest fractional remainder first; tie-break by earliest index
         # so the distribution is identical across runs and Python processes.
-        order = sorted(remainders, key=lambda pair: (-pair[0], pair[1]))
-        idx_cursor = 0
-        while remaining_ore > 0 and idx_cursor < len(order):
-            made_progress = False
-            for _rem, idx in order:
-                if remaining_ore <= 0:
-                    break
-                if weights[idx] > ZERO and floors[idx] + ORE <= effective_caps[idx]:
-                    floors[idx] += ORE
-                    remaining_ore -= 1
-                    made_progress = True
-            if not made_progress:
-                break
-            idx_cursor += 1
-    return floors
+        for _rem, idx in sorted(remainders, key=lambda pair: (-pair[0], pair[1]))[:remaining_ore]:
+            result[idx] += ORE
+    return result
 
 
 def _treatment(document: SalesDocument, line: SalesDocumentLine) -> VatTreatment:
@@ -181,7 +196,7 @@ def _breakdown_with_allowances(
 ) -> tuple[list[TaxSubtotal], list[DocumentAllowance]]:
     """Compute sorted VAT subtotals and matching document-level allowances."""
     groups: dict[tuple[str, Decimal], list[SalesDocumentLine]] = {}
-    reasons: dict[tuple[str, Decimal], str | None] = {}
+    reason_sets: dict[tuple[str, Decimal], set[str]] = {}
     for line in lines:
         treatment = _treatment(document, line)
         # A reverse-charged or exempt line carries no rate on the document even
@@ -190,7 +205,8 @@ def _breakdown_with_allowances(
         rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
         key = (treatment.category.value, rate)
         groups.setdefault(key, []).append(line)
-        reasons[key] = treatment.reason
+        if treatment.reason:
+            reason_sets.setdefault(key, set()).add(treatment.reason)
 
     ordered_keys = sorted(groups.keys(), key=lambda pair: (pair[0], pair[1]))
     bases = [sum((line.net_amount for line in groups[key]), start=ZERO) for key in ordered_keys]
@@ -214,11 +230,16 @@ def _breakdown_with_allowances(
         category_code, rate = key
         category = VatCategory(category_code)
         taxable = basis - allowance_amt
+        # Sort distinct exemption reasons so mixing two codes in the same
+        # EN 16931 category (e.g. code "0" and code "6" under category "E")
+        # preserves both statutory explanations independent of line order.
+        distinct_reasons = sorted(reason_sets.get(key, ()))
+        combined_reason = " ".join(distinct_reasons) if distinct_reasons else None
         subtotals.append(
             TaxSubtotal(
                 category=category,
                 rate=rate,
-                reason=reasons[key],
+                reason=combined_reason,
                 taxable_amount=taxable,
                 # From the summed net taxable basis after document allowance,
                 # not from the lines' own vat_amount.
@@ -236,16 +257,6 @@ def _breakdown_with_allowances(
                 )
             )
     return subtotals, allowances
-
-
-def breakdown(document: SalesDocument, lines: Iterable[SalesDocumentLine]) -> list[TaxSubtotal]:
-    """Group the lines by VAT category and rate, apply any document discount, and sum each group.
-
-    Ordered by category then rate so the same document always produces the same
-    breakdown in the same order.
-    """
-    subtotals, _ = _breakdown_with_allowances(document, lines)
-    return subtotals
 
 
 @dataclass(frozen=True)
@@ -326,15 +337,22 @@ def nok_restatement(
 
     if diff != ZERO and taxables_nok:
         # Absorb the rounding øre onto the largest taxable bucket that can hold
-        # it without turning negative, keeping tax_total_nok untouched so
-        # sum(vat_nok) == EHF TaxTotal[NOK] == GL 2700 always holds.
+        # it without turning negative or zeroing out a bucket that carries
+        # positive VAT (zeroing a VAT-bearing bucket leaves _build_voucher with
+        # no revenue line to carry that bucket's output VAT), and never onto a
+        # zero-basis bucket (whose zero-weight lines cannot receive an allocation
+        # in _build_voucher, which would leave the posted voucher unbalanced).
         candidates = [
-            (taxables_nok[idx], -idx, idx)
+            (taxables_nok[idx], doc_totals.subtotals[idx].taxable_amount, -idx, idx)
             for idx in range(len(taxables_nok))
-            if taxables_nok[idx] + diff >= ZERO
+            if doc_totals.subtotals[idx].taxable_amount > ZERO
+            and (
+                taxables_nok[idx] + diff > ZERO
+                or (taxes_nok[idx] == ZERO and taxables_nok[idx] + diff >= ZERO)
+            )
         ]
         if candidates:
-            _, _, target_idx = max(candidates)
+            _, _, _, target_idx = max(candidates)
             taxables_nok[target_idx] += diff
 
     tax_exclusive_nok = sum(taxables_nok, start=ZERO)

@@ -16,6 +16,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response, read_upload_capped
+from myntos.api.v1.skatt_ekstra._auth_guards import make_post_io_company_verifier
 from myntos.api.v1.skatt_ekstra.schemas import (
     BilagZipImportResponse,
     BilagZipItemResponse,
@@ -208,6 +209,9 @@ async def import_bilag_zip(
         software=software,
         dry_run=dry_run,
         uploaded_by_user_id=user.id,
+        post_io_verify=make_post_io_company_verifier(
+            context, user, permission=Permission.LEDGER_WRITE
+        ),
     )
     return BilagZipImportResponse(
         company_id=context.company.id,
@@ -278,7 +282,7 @@ async def import_sales_invoices_spreadsheet(
     or exceeds size/row limits.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read(regneark_import.MAX_SPREADSHEET_BYTES + 1)
+    raw = await read_upload_capped(file, max_bytes=regneark_import.MAX_SPREADSHEET_BYTES)
     result = await regneark_import.import_sales_invoices_spreadsheet(
         db,
         storage,
@@ -290,6 +294,9 @@ async def import_sales_invoices_spreadsheet(
         dry_run=dry_run,
         created_by_user_id=user.id,
         today=_today(),
+        post_io_verify=make_post_io_company_verifier(
+            context, user, permission=Permission.LEDGER_WRITE
+        ),
     )
     return SalesInvoiceSpreadsheetImportResponse(
         company_id=context.company.id,
@@ -370,7 +377,7 @@ async def import_expenses_spreadsheet(
     malformed, oversized (> 5 MB / > 500 rows) files or invalid ``default_category``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read(regneark_import.MAX_SPREADSHEET_BYTES + 1)
+    raw = await read_upload_capped(file, max_bytes=regneark_import.MAX_SPREADSHEET_BYTES)
     result = await regneark_import.import_expenses_spreadsheet(
         db,
         company=context.company,
@@ -380,6 +387,9 @@ async def import_expenses_spreadsheet(
         create_missing_parties=create_missing_parties,
         dry_run=dry_run,
         created_by_user_id=user.id,
+        post_io_verify=make_post_io_company_verifier(
+            context, user, permission=Permission.LEDGER_WRITE
+        ),
     )
     return ExpenseSpreadsheetImportResponse(
         company_id=context.company.id,

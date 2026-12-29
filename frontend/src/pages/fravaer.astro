@@ -1087,20 +1087,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listVacationBalances,
     refreshInntektsmeldingNavStatus,
     rejectAbsence,
-    sendInntektsmeldingToNav,
     syncNavForespoersler,
     syncNavSykmeldinger,
     updateAbsence,
     updateInntektsmeldingDraft,
     upsertVacationEntitlement,
-    type AarsakInnsending,
     type AbsenceListResponse,
     type AbsenceRecord,
     type InntektsmeldingDraft,
     type InntektsmeldingListResponse,
     type InntektsmeldingStatus,
     type NavAinntektComparison,
-    type NavEndringAarsakItem,
     type NavForespoersel,
     type NavForespoerselListResponse,
     type NavIntegrationStatus,
@@ -1110,14 +1107,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type VacationBalance,
     type VacationBalanceListResponse,
   } from '../lib/api_fravaer';
+  import { createRequestSequence, refreshAfterWrite, refreshFailedNotice, refreshSafely, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
+  import { el, setStatus, show, tableCell as cell } from '../lib/dom';
   import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import {
     ABSENCE_KIND_OPTIONS,
     INNTEKTSMELDING_STATUS_OPTIONS,
     INNTEKTSMELDING_YTELSE_OPTIONS,
-    NAV_ENDRING_AARSAK_OPTIONS,
     absenceKindLabel,
     absenceStatusMeta,
     canApproveOrReject,
@@ -1129,7 +1126,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     formatDaysUntilDue,
     formatPeriodSplit,
     hasAnyNavInntektsmeldingReady,
-    hasNonZeroDecimalDifference,
     inntektsmeldingStatusMeta,
     isManualDraftStatus,
     isNavResourceReadyForYtelse,
@@ -1140,8 +1136,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     summarizeFravaerKpis,
     ytelseLabel,
   } from '../lib/fravaer';
-  import { readAbsenceFormFromDom, readInntektsmeldingFormFromDom } from '../lib/fravaer_forms';
-  import { t } from '../lib/i18n';
+  import {
+    buildAinntektBox,
+    buildNavSendPanel,
+    readAbsenceFormFromDom,
+    readInntektsmeldingFormFromDom,
+    readVacationFormFromDom,
+    setActionGroupDisabled,
+    triggerSensitiveBlobDownload,
+  } from '../lib/fravaer_forms';
+  import { t, translateText } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1181,13 +1185,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let selectedYear = new Date().getFullYear();
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
-
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className) td.className = className;
-    td.textContent = text;
-    return td;
-  }
+  const mayClose = (): boolean => canInCompany(company, 'ledger:close');
 
   function makeBadge(label: string, tone: string): HTMLSpanElement {
     const span = document.createElement('span');
@@ -1195,17 +1193,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     span.dataset.tone = tone;
     span.textContent = label;
     return span;
-  }
-
-  function triggerBlobDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function populateStaticControls(): void {
@@ -1260,6 +1247,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const empOptions = employees.map((e) => {
       const o = document.createElement('option');
       o.value = String(e.id);
+      o.dataset.noTranslate = '';
       o.textContent = e.employee_number ? `${e.full_name} (#${e.employee_number})` : e.full_name;
       return o;
     });
@@ -1356,7 +1344,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const head = document.createElement('div');
         head.className = 'case-head';
         const title = document.createElement('strong');
-        title.textContent = `${c.employee_name} · ${absenceKindLabel(c.kind)} (${formatDecimalInput(c.degree_percent)} %)`;
+        const empSpan = document.createElement('span');
+        empSpan.dataset.noTranslate = '';
+        empSpan.textContent = c.employee_name;
+        title.append(
+          empSpan,
+          document.createTextNode(
+            ` · ${translateText(absenceKindLabel(c.kind))} (${formatDecimalInput(c.degree_percent)} %)`,
+          ),
+        );
         const badges = document.createElement('div');
         badges.className = 'table-actions';
         badges.append(makeBadge(`Dag ${c.days_sick}`, c.requires_inntektsmelding ? 'warning' : 'neutral'));
@@ -1417,7 +1413,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function openVacationForm(bal: VacationBalance): void {
     setStatus(vacFormStatus, '');
     el<HTMLInputElement>('#vac-emp-id').value = String(bal.employee_id);
-    el('#vac-form-title').textContent = `Oppdater feriekvote for ${bal.employee_name} (${bal.year})`;
+    const vacTitleEmp = document.createElement('span');
+    vacTitleEmp.dataset.noTranslate = '';
+    vacTitleEmp.textContent = bal.employee_name;
+    el('#vac-form-title').replaceChildren(
+      document.createTextNode(t('Oppdater feriekvote for ', 'Update holiday allowance for ')),
+      vacTitleEmp,
+      document.createTextNode(` (${bal.year})`),
+    );
     el<HTMLInputElement>('#vac-statutory').value = String(bal.statutory_days);
     el<HTMLInputElement>('#vac-transferred').value = String(bal.transferred_days);
     el<HTMLInputElement>('#vac-extra').value = String(bal.extra_days);
@@ -1439,6 +1442,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const tr = document.createElement('tr');
         const tdName = document.createElement('td');
         const strong = document.createElement('strong');
+        strong.dataset.noTranslate = '';
         strong.textContent = b.employee_name;
         tdName.append(strong);
         if (b.is_age_60_plus) {
@@ -1476,10 +1480,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function openRejectForm(rec: AbsenceRecord): void {
+    if (!mayClose()) return;
     setStatus(rejectStatus, '');
     el<HTMLInputElement>('#reject-abs-id').value = String(rec.id);
-    el('#reject-form-title').textContent =
-      `Avslå ${absenceKindLabel(rec.kind).toLowerCase()} for ${rec.employee_name}`;
+    const rejTitleEmp = document.createElement('span');
+    rejTitleEmp.dataset.noTranslate = '';
+    rejTitleEmp.textContent = rec.employee_name;
+    el('#reject-form-title').replaceChildren(
+      document.createTextNode(
+        t(
+          `Avslå ${absenceKindLabel(rec.kind).toLowerCase()} for `,
+          `Reject ${translateText(absenceKindLabel(rec.kind)).toLowerCase()} for `,
+        ),
+      ),
+      rejTitleEmp,
+    );
     el<HTMLInputElement>('#reject-reason').value = '';
     show(absForm, false);
     show(rejectForm, true);
@@ -1509,6 +1524,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (rec.notes) {
           const note = document.createElement('span');
           note.className = 'sub-note';
+          note.dataset.noTranslate = '';
           note.textContent = rec.notes;
           tdType.append(note);
         }
@@ -1545,27 +1561,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const wrap = document.createElement('span');
           wrap.className = 'table-actions';
 
-          if (canApproveOrReject(rec)) {
+          if (mayClose() && canApproveOrReject(rec)) {
             const okBtn = document.createElement('button');
             okBtn.type = 'button';
             okBtn.className = 'btn btn-primary btn-small';
             okBtn.textContent = 'Godkjenn';
             okBtn.addEventListener('click', () => {
-              okBtn.disabled = true;
+              if (!mayClose() || okBtn.disabled) return;
+              setActionGroupDisabled(wrap, true);
               setStatus(absListStatus, '');
               void approveAbsence(company.id, rec.id)
-                .then(() => {
-                  setStatus(absListStatus, `Godkjente fravær for ${rec.employee_name}.`, 'ok');
-                  return refreshAll();
-                })
+                .then(() =>
+                  refreshAfterWrite(
+                    refreshAll,
+                    absListStatus,
+                    `Godkjente fravær for ${rec.employee_name}.`,
+                  ),
+                )
                 .catch((err: unknown) => {
+                  setActionGroupDisabled(wrap, false);
                   setStatus(
                     absListStatus,
                     err instanceof ApiError ? err.message : 'Klarte ikke å godkjenne fraværet.',
                   );
-                })
-                .finally(() => {
-                  okBtn.disabled = false;
                 });
             });
 
@@ -1583,27 +1601,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             navBtn.className = 'btn btn-ghost btn-small';
             navBtn.textContent = 'Opprett NAV-refusjon';
             navBtn.addEventListener('click', () => {
-              navBtn.disabled = true;
+              if (!mayWrite() || navBtn.disabled) return;
+              setActionGroupDisabled(wrap, true);
               setStatus(absListStatus, '');
               void createNavRefundFromAbsence(company.id, rec.id, {})
-                .then((res) => {
-                  setStatus(
+                .then((res) =>
+                  refreshAfterWrite(
+                    refreshAll,
                     absListStatus,
                     `Bokførte NAV-refusjonskrav #${res.nav_refund_claim_id} på ${kroner(res.total_refund_amount)} (redusert AGA ${kroner(res.aga_refund_amount)}).`,
-                    'ok',
-                  );
-                  return refreshAll();
-                })
+                  ),
+                )
                 .catch((err: unknown) => {
+                  setActionGroupDisabled(wrap, false);
                   setStatus(
                     absListStatus,
                     err instanceof ApiError
                       ? err.message
                       : 'Klarte ikke å opprette NAV-refusjonskravet.',
                   );
-                })
-                .finally(() => {
-                  navBtn.disabled = false;
                 });
             });
             wrap.append(navBtn);
@@ -1630,6 +1646,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             cancelBtn.className = 'btn btn-ghost btn-small';
             cancelBtn.textContent = 'Kanseller';
             cancelBtn.addEventListener('click', () => {
+              if (!mayWrite() || cancelBtn.disabled) return;
               if (
                 !window.confirm(
                   t(
@@ -1639,20 +1656,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 )
               )
                 return;
-              cancelBtn.disabled = true;
+              setActionGroupDisabled(wrap, true);
               void updateAbsence(company.id, rec.id, { status: 'kansellert' })
-                .then(() => {
-                  setStatus(absListStatus, 'Fraværet ble kansellert.', 'ok');
-                  return refreshAll();
-                })
+                .then(() => refreshAfterWrite(refreshAll, absListStatus, 'Fraværet ble kansellert.'))
                 .catch((err: unknown) => {
+                  setActionGroupDisabled(wrap, false);
                   setStatus(
                     absListStatus,
                     err instanceof ApiError ? err.message : 'Klarte ikke å kansellere fraværet.',
                   );
-                })
-                .finally(() => {
-                  cancelBtn.disabled = false;
                 });
             });
             wrap.append(cancelBtn);
@@ -1664,6 +1676,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             delBtn.className = 'btn btn-ghost btn-small';
             delBtn.textContent = 'Slett';
             delBtn.addEventListener('click', () => {
+              if (!mayWrite() || delBtn.disabled) return;
               if (
                 !window.confirm(
                   t(
@@ -1673,20 +1686,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 )
               )
                 return;
-              delBtn.disabled = true;
+              setActionGroupDisabled(wrap, true);
               void deleteAbsence(company.id, rec.id)
-                .then(() => {
-                  setStatus(absListStatus, 'Registreringen ble slettet.', 'ok');
-                  return refreshAll();
-                })
+                .then(() => refreshAfterWrite(refreshAll, absListStatus, 'Registreringen ble slettet.'))
                 .catch((err: unknown) => {
+                  setActionGroupDisabled(wrap, false);
                   setStatus(
                     absListStatus,
                     err instanceof ApiError ? err.message : 'Klarte ikke å slette registreringen.',
                   );
-                })
-                .finally(() => {
-                  delBtn.disabled = false;
                 });
             });
             wrap.append(delBtn);
@@ -1695,8 +1703,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           tdAct.append(wrap);
         }
 
+        const empCell = cell(rec.employee_name);
+        empCell.dataset.noTranslate = '';
         tr.append(
-          cell(rec.employee_name),
+          empCell,
           tdType,
           tdPeriod,
           cell(formatDays(rec.workdays), 'num'),
@@ -1723,6 +1733,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const emp of employees) {
       const opt = document.createElement('option');
       opt.value = String(emp.id);
+      opt.dataset.noTranslate = '';
       opt.textContent = emp.employee_number
         ? `${emp.full_name} (#${emp.employee_number})`
         : emp.full_name;
@@ -1763,16 +1774,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#nav-underenhet-notice'), !navStatus.has_underenhet_configured);
   }
 
-  async function safeRefreshAll(): Promise<void> {
-    try {
-      await refreshAll();
-    } catch {
-      // Do not overwrite a completed write's status message if the follow-up list reload fails.
-    }
-  }
-
-  async function safeRefreshAndScrollToDraft(draftId: number): Promise<void> {
-    await safeRefreshAll();
+  async function safeRefreshAndScrollToDraft(
+    draftId: number,
+    statusEl: HTMLElement,
+    successMsg: string,
+  ): Promise<void> {
+    await refreshAfterWrite(refreshAll, statusEl, successMsg);
     document.getElementById(`im-draft-${draftId}`)?.scrollIntoView({
       behavior: 'smooth',
       block: 'center',
@@ -1819,6 +1826,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         if (row.employee_id !== null && row.employee_name) {
           const strong = document.createElement('strong');
+          strong.dataset.noTranslate = '';
           strong.textContent = row.employee_name;
           tdEmp.append(strong);
           const fnrSub = document.createElement('span');
@@ -1832,6 +1840,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (row.employee_name) {
             const navName = document.createElement('span');
             navName.className = 'sub-note';
+            navName.dataset.noTranslate = '';
             navName.textContent = row.employee_name;
             tdEmp.append(navName);
           }
@@ -1870,6 +1879,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             importBtn.className = 'btn btn-primary btn-small';
             importBtn.textContent = 'Importer til fravær';
             importBtn.addEventListener('click', () => {
+              if (!mayWrite() || importBtn.disabled) return;
               const chosenEmpId = empSelect ? Number(empSelect.value) : null;
               if (row.employee_id === null && (!chosenEmpId || Number.isNaN(chosenEmpId))) {
                 setStatus(
@@ -1886,14 +1896,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 row.id,
                 chosenEmpId ? { employee_id: chosenEmpId } : {},
               )
-                .then((res) => {
-                  setStatus(
+                .then((res) =>
+                  refreshAfterWrite(
+                    refreshAll,
                     navSykmStatus,
                     `Importerte sykmelding for ${res.absence.employee_name} til fraværslisten.`,
-                    'ok',
-                  );
-                  return safeRefreshAll();
-                })
+                  ),
+                )
                 .catch((err: unknown) => {
                   setStatus(
                     navSykmStatus,
@@ -1916,12 +1925,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             pdfBtn.className = 'btn btn-ghost btn-small';
             pdfBtn.textContent = 'Last ned PDF';
             pdfBtn.addEventListener('click', () => {
+              if (pdfBtn.disabled) return;
               pdfBtn.disabled = true;
               pdfBtn.textContent = 'Henter PDF …';
               setStatus(navSykmStatus, '');
               void fetchNavSykmeldingPdf(company.id, row.id)
                 .then((blob) => {
-                  triggerBlobDownload(blob, `sykmelding-${row.id}-${row.start_date}.pdf`);
+                  triggerSensitiveBlobDownload(blob, `sykmelding-${row.id}-${row.start_date}.pdf`);
                 })
                 .catch((err: unknown) => {
                   setStatus(
@@ -1994,6 +2004,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         if (row.employee_id !== null && row.employee_name) {
           const strong = document.createElement('strong');
+          strong.dataset.noTranslate = '';
           strong.textContent = row.employee_name;
           tdEmp.append(strong);
           const fnrSub = document.createElement('span');
@@ -2059,6 +2070,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           draftBtn.className = 'btn btn-primary btn-small';
           draftBtn.textContent = 'Opprett utkast';
           draftBtn.addEventListener('click', () => {
+            if (!mayWrite() || draftBtn.disabled) return;
             const chosenEmpId = empSelect ? Number(empSelect.value) : null;
             if (row.employee_id === null && (!chosenEmpId || Number.isNaN(chosenEmpId))) {
               setStatus(
@@ -2075,14 +2087,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               contact_name: company.name || undefined,
               contact_phone: company.phone || undefined,
             })
-              .then((created) => {
-                setStatus(
+              .then((created) =>
+                safeRefreshAndScrollToDraft(
+                  created.id,
                   navForespStatus,
                   `Opprettet utkast #${created.id} fra NAV-forespørsel (${kroner(created.effective_monthly_income)}/mnd).`,
-                  'ok',
-                );
-                return safeRefreshAndScrollToDraft(created.id);
-              })
+                ),
+              )
               .catch((err: unknown) => {
                 setStatus(
                   navForespStatus,
@@ -2109,260 +2120,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#nav-foresp-empty'), false);
   }
 
-  function buildAinntektBox(cmp: NavAinntektComparison): HTMLDivElement {
-    const box = document.createElement('div');
-    box.className = 'im-ainntekt-box';
-    const hasDiff = hasNonZeroDecimalDifference(cmp.difference);
-    box.dataset.diff = hasDiff ? 'true' : 'false';
-
-    const title = document.createElement('strong');
-    title.textContent =
-      cmp.gjennomsnitt_av_maaneder !== null
-        ? `NAV A-inntekt (3-måneders snitt): ${kroner(cmp.gjennomsnitt_av_maaneder)}`
-        : 'NAV A-inntekt (3-måneders grunnlag)';
-    box.append(title);
-
-    const monthEntries = Object.entries(cmp.inntekt_per_maaned).sort(([a], [b]) =>
-      a.localeCompare(b),
-    );
-    if (monthEntries.length > 0) {
-      const monthsRow = document.createElement('div');
-      monthsRow.className = 'im-ainntekt-months';
-      for (const [ym, amount] of monthEntries) {
-        const sp = document.createElement('span');
-        sp.textContent = `${ym}: ${amount !== null ? kroner(amount) : '–'}`;
-        monthsRow.append(sp);
-      }
-      box.append(monthsRow);
-    }
-
-    const diffLine = document.createElement('span');
-    diffLine.className = 'tabular';
-    diffLine.textContent =
-      cmp.difference !== null
-        ? hasDiff
-          ? `Avvik mot Myntos-grunnlag (${kroner(cmp.effective_monthly_income)}): ${kroner(cmp.difference)}. Du kan velge årsak til avvik før innsending.`
-          : `Stemmer med Myntos-grunnlaget (${kroner(cmp.effective_monthly_income)}, 0,00 kr avvik).`
-        : `Myntos-grunnlag: ${kroner(cmp.effective_monthly_income)}.`;
-    box.append(diffLine);
-
-    return box;
-  }
-
-  function buildNavSendPanel(
-    draft: InntektsmeldingDraft,
-    cmp: NavAinntektComparison | undefined,
-    onClose: () => void,
-  ): HTMLFormElement {
-    const panel = document.createElement('form');
-    panel.className = 'im-send-panel';
-    panel.noValidate = true;
-
-    const heading = document.createElement('h4');
-    heading.textContent = 'Kontroller før innsending til NAV';
-
-    const summary = document.createElement('div');
-    summary.className = 'im-send-summary';
-    const sEmp = document.createElement('span');
-    sEmp.textContent = `Ansatt: ${draft.employee_name}`;
-    const sInc = document.createElement('span');
-    sInc.textContent = `Månedsinntekt: ${kroner(draft.effective_monthly_income)}`;
-    const sRef = document.createElement('span');
-    sRef.textContent = draft.employer_requests_refund
-      ? `Refusjon: ${kroner(draft.refund_amount_monthly)}/mnd`
-      : 'Ingen refusjon (NAV utbetaler direkte)';
-    summary.append(sEmp, sInc, sRef);
-    if (draft.nav_ainntekt_avg !== null) {
-      const sAi = document.createElement('span');
-      sAi.textContent = `NAV A-inntekt: ${kroner(draft.nav_ainntekt_avg)}`;
-      summary.append(sAi);
-    }
-
-    const grid = document.createElement('div');
-    grid.className = 'im-send-grid';
-
-    const nameField = document.createElement('label');
-    nameField.className = 'im-send-field';
-    const nameLbl = document.createElement('span');
-    nameLbl.textContent = 'Kontaktperson';
-    const nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.maxLength = 120;
-    nameInput.value = draft.contact_name ?? company.name ?? '';
-    nameField.append(nameLbl, nameInput);
-
-    const phoneField = document.createElement('label');
-    phoneField.className = 'im-send-field';
-    const phoneLbl = document.createElement('span');
-    phoneLbl.textContent = 'Telefon til kontaktperson';
-    const phoneInput = document.createElement('input');
-    phoneInput.type = 'tel';
-    phoneInput.maxLength = 32;
-    phoneInput.placeholder = 'F.eks. 90000000';
-    phoneInput.value = draft.contact_phone ?? company.phone ?? '';
-    phoneInput.required = true;
-    phoneField.append(phoneLbl, phoneInput);
-
-    const causeField = document.createElement('label');
-    causeField.className = 'im-send-field';
-    const causeLbl = document.createElement('span');
-    causeLbl.textContent = 'Type innsending';
-    const causeSel = document.createElement('select');
-    const nyOpt = document.createElement('option');
-    nyOpt.value = 'Ny';
-    nyOpt.textContent = 'Ny inntektsmelding';
-    const endrOpt = document.createElement('option');
-    endrOpt.value = 'Endring';
-    endrOpt.textContent = 'Endringsmelding';
-    causeSel.append(nyOpt, endrOpt);
-    const alreadySubmitted = draft.status === 'sendt_nav' || draft.status === 'godkjent_nav';
-    causeSel.value = alreadySubmitted ? 'Endring' : draft.aarsak_innsending || 'Ny';
-    causeField.append(causeLbl, causeSel);
-
-    grid.append(nameField, phoneField, causeField);
-
-    // Collapsed <details> for optional income-deviation reason (endringAarsaker)
-    const advDetails = document.createElement('details');
-    advDetails.className = 'im-advanced';
-    const hasDiff = hasNonZeroDecimalDifference(cmp?.difference);
-    if (hasDiff || draft.endring_aarsaker.length > 0) {
-      advDetails.open = true;
-    }
-    const advSum = document.createElement('summary');
-    advSum.textContent = 'Avansert: årsak til avvik fra A-inntekt';
-
-    const advGrid = document.createElement('div');
-    advGrid.className = 'im-advanced-grid';
-
-    const reasonField = document.createElement('label');
-    reasonField.className = 'im-send-field';
-    const reasonLbl = document.createElement('span');
-    reasonLbl.textContent = 'Årsak til endret inntekt (valgfritt)';
-    const reasonSel = document.createElement('select');
-    const noneReason = document.createElement('option');
-    noneReason.value = '';
-    noneReason.textContent = 'Ingen valgt';
-    reasonSel.append(noneReason);
-    for (const opt of NAV_ENDRING_AARSAK_OPTIONS) {
-      const o = document.createElement('option');
-      o.value = opt.code;
-      o.textContent = opt.label;
-      reasonSel.append(o);
-    }
-    const existingReason = draft.endring_aarsaker[0];
-    if (existingReason?.aarsak) {
-      reasonSel.value = existingReason.aarsak;
-    }
-    reasonField.append(reasonLbl, reasonSel);
-
-    const gjelderField = document.createElement('label');
-    gjelderField.className = 'im-send-field';
-    const gjelderLbl = document.createElement('span');
-    gjelderLbl.textContent = 'Gjelder fra (valgfritt)';
-    const gjelderInput = document.createElement('input');
-    gjelderInput.type = 'date';
-    gjelderInput.value = existingReason?.gjelder_fra ?? '';
-    gjelderField.append(gjelderLbl, gjelderInput);
-
-    const fomField = document.createElement('label');
-    fomField.className = 'im-send-field';
-    const fomLbl = document.createElement('span');
-    fomLbl.textContent = 'Periode fra (valgfritt)';
-    const fomInput = document.createElement('input');
-    fomInput.type = 'date';
-    fomInput.value = existingReason?.fom ?? '';
-    fomField.append(fomLbl, fomInput);
-
-    const tomField = document.createElement('label');
-    tomField.className = 'im-send-field';
-    const tomLbl = document.createElement('span');
-    tomLbl.textContent = 'Periode til (valgfritt)';
-    const tomInput = document.createElement('input');
-    tomInput.type = 'date';
-    tomInput.value = existingReason?.tom ?? '';
-    tomField.append(tomLbl, tomInput);
-
-    advGrid.append(reasonField, gjelderField, fomField, tomField);
-    advDetails.append(advSum, advGrid);
-
-    const panelStatus = document.createElement('p');
-    panelStatus.className = 'status';
-    panelStatus.setAttribute('role', 'status');
-    panelStatus.hidden = true;
-
-    const btnRow = document.createElement('div');
-    btnRow.className = 'form-actions';
-
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'submit';
-    confirmBtn.className = 'btn btn-primary btn-small';
-    confirmBtn.textContent = 'Bekreft og send til NAV';
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', onClose);
-
-    btnRow.append(confirmBtn, cancelBtn);
-
-    panel.addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      const phone = phoneInput.value.trim();
-      if (!phone) {
-        setStatus(panelStatus, 'Oppgi telefonnummer til kontaktperson før innsending til NAV.');
-        return;
-      }
-
-      const endringAarsaker: NavEndringAarsakItem[] | undefined = reasonSel.value
-        ? [
-            {
-              aarsak: reasonSel.value,
-              gjelder_fra: gjelderInput.value || undefined,
-              fom: fomInput.value || undefined,
-              tom: tomInput.value || undefined,
-            },
-          ]
-        : undefined;
-
-      confirmBtn.disabled = true;
-      confirmBtn.textContent = 'Sender til NAV …';
-      setStatus(panelStatus, '');
-
-      void sendInntektsmeldingToNav(company.id, draft.id, {
-        contact_name: nameInput.value.trim() || undefined,
-        contact_phone: phone,
-        aarsak_innsending: causeSel.value as AarsakInnsending,
-        endring_aarsaker: endringAarsaker,
-      })
-        .then((updated) => {
-          openSendDraftId = null;
-          const stLabel = inntektsmeldingStatusMeta(updated.status).label;
-          setStatus(
-            imListStatus,
-            `Inntektsmelding #${updated.id} ble sendt til NAV (${stLabel}).`,
-            updated.status === 'avvist_nav' ? undefined : 'ok',
-          );
-          return safeRefreshAll();
-        })
-        .catch((err: unknown) => {
-          setStatus(
-            panelStatus,
-            err instanceof ApiError
-              ? err.message
-              : 'Klarte ikke å sende inntektsmelding til NAV.',
-          );
-        })
-        .finally(() => {
-          confirmBtn.disabled = false;
-          confirmBtn.textContent = 'Bekreft og send til NAV';
-        });
-    });
-
-    panel.append(heading, summary, grid, advDetails, btnRow, panelStatus);
-    return panel;
-  }
-
   function renderInntektsmeldinger(): void {
     const host = el<HTMLDivElement>('#im-list');
     const writable = mayWrite();
@@ -2384,7 +2141,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const head = document.createElement('div');
         head.className = 'im-head';
         const title = document.createElement('strong');
-        title.textContent = `#${draft.id} · ${draft.employee_name} · ${ytelseLabel(draft.ytelse)}`;
+        const imEmpSpan = document.createElement('span');
+        imEmpSpan.dataset.noTranslate = '';
+        imEmpSpan.textContent = draft.employee_name;
+        title.append(
+          document.createTextNode(`#${draft.id} · `),
+          imEmpSpan,
+          document.createTextNode(` · ${translateText(ytelseLabel(draft.ytelse))}`),
+        );
         const headBadges = document.createElement('div');
         headBadges.className = 'table-actions';
         const sm = inntektsmeldingStatusMeta(draft.status);
@@ -2443,9 +2207,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const isAmendment = draft.status === 'sendt_nav' || draft.status === 'godkjent_nav';
           sendToggleBtn.textContent = isAmendment ? 'Send endring til NAV' : 'Send til NAV';
 
-          sendPanel = buildNavSendPanel(draft, cmp, () => {
-            openSendDraftId = null;
-            if (sendPanel) show(sendPanel, false);
+          sendPanel = buildNavSendPanel({
+            company,
+            draft,
+            cmp,
+            mayWrite,
+            onClose: () => {
+              openSendDraftId = null;
+              if (sendPanel) show(sendPanel, false);
+            },
+            onSubmitted: async (updated, stLabel) => {
+              openSendDraftId = null;
+              const msg = t(
+                `Inntektsmelding #${updated.id} ble sendt til NAV (${stLabel}).`,
+                `Income report #${updated.id} was sent to NAV (${stLabel}).`,
+              );
+              const tone = updated.status === 'avvist_nav' ? 'error' : 'ok';
+              setStatus(imListStatus, msg, tone);
+              await refreshSafely(refreshAll, () =>
+                setStatus(imListStatus, refreshFailedNotice(msg), tone),
+              );
+            },
           });
           show(sendPanel, openSendDraftId === draft.id);
 
@@ -2460,20 +2242,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ainntektBtn.className = 'btn btn-ghost btn-small';
           ainntektBtn.textContent = 'Sammenlign med A-inntekt';
           ainntektBtn.addEventListener('click', () => {
-            ainntektBtn.disabled = true;
+            if (!mayWrite() || ainntektBtn.disabled) return;
+            setActionGroupDisabled(actions, true);
             ainntektBtn.textContent = 'Henter A-inntekt …';
             setStatus(imListStatus, '');
             void fetchNavAinntektComparison(company.id, draft.id)
               .then((res) => {
                 ainntektByDraftId.set(draft.id, res);
-                setStatus(
+                return refreshAfterWrite(
+                  refreshAll,
                   imListStatus,
                   `Hentet A-inntekt-grunnlag fra NAV for inntektsmelding #${draft.id}.`,
-                  'ok',
                 );
-                return safeRefreshAll();
               })
               .catch((err: unknown) => {
+                setActionGroupDisabled(actions, false);
                 setStatus(
                   imListStatus,
                   err instanceof ApiError
@@ -2482,7 +2265,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 );
               })
               .finally(() => {
-                ainntektBtn.disabled = false;
+                setActionGroupDisabled(actions, false);
                 ainntektBtn.textContent = 'Sammenlign med A-inntekt';
               });
           });
@@ -2495,20 +2278,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           pollBtn.className = 'btn btn-soft btn-small';
           pollBtn.textContent = 'Oppdater status';
           pollBtn.addEventListener('click', () => {
-            pollBtn.disabled = true;
+            if (!mayWrite() || pollBtn.disabled) return;
+            setActionGroupDisabled(actions, true);
             pollBtn.textContent = 'Oppdaterer status …';
             setStatus(imListStatus, '');
             void refreshInntektsmeldingNavStatus(company.id, draft.id)
-              .then((updated) => {
+              .then(async (updated) => {
                 const stLabel = inntektsmeldingStatusMeta(updated.status).label;
-                setStatus(
-                  imListStatus,
-                  `NAV-status for inntektsmelding #${updated.id}: ${stLabel}.`,
-                  updated.status === 'avvist_nav' ? undefined : 'ok',
+                const msg = `NAV-status for inntektsmelding #${updated.id}: ${stLabel}.`;
+                const tone = updated.status === 'avvist_nav' ? 'error' : 'ok';
+                setStatus(imListStatus, msg, tone);
+                await refreshSafely(refreshAll, () =>
+                  setStatus(imListStatus, refreshFailedNotice(msg), tone),
                 );
-                return safeRefreshAll();
               })
               .catch((err: unknown) => {
+                setActionGroupDisabled(actions, false);
                 setStatus(
                   imListStatus,
                   err instanceof ApiError
@@ -2517,7 +2302,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 );
               })
               .finally(() => {
-                pollBtn.disabled = false;
+                setActionGroupDisabled(actions, false);
                 pollBtn.textContent = 'Oppdater status';
               });
           });
@@ -2529,11 +2314,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         xmlBtn.className = 'btn btn-ghost btn-small';
         xmlBtn.textContent = 'Last ned XML';
         xmlBtn.addEventListener('click', () => {
+          if (xmlBtn.disabled) return;
           xmlBtn.disabled = true;
           setStatus(imListStatus, '');
           void downloadInntektsmeldingXml(company.id, draft.id)
             .then((blob) => {
-              triggerBlobDownload(
+              triggerSensitiveBlobDownload(
                 blob,
                 `inntektsmelding-${draft.id}-${draft.first_absence_day}.xml`,
               );
@@ -2554,11 +2340,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         pdfBtn.className = 'btn btn-ghost btn-small';
         pdfBtn.textContent = 'Last ned PDF';
         pdfBtn.addEventListener('click', () => {
+          if (pdfBtn.disabled) return;
           pdfBtn.disabled = true;
           setStatus(imListStatus, '');
           void downloadInntektsmeldingPdf(company.id, draft.id)
             .then((blob) => {
-              triggerBlobDownload(
+              triggerSensitiveBlobDownload(
                 blob,
                 `inntektsmelding-${draft.id}-${draft.first_absence_day}.pdf`,
               );
@@ -2593,15 +2380,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           saveStatusBtn.className = 'btn btn-ghost btn-small';
           saveStatusBtn.textContent = 'Lagre status';
           saveStatusBtn.addEventListener('click', () => {
-            saveStatusBtn.disabled = true;
+            if (!mayWrite() || saveStatusBtn.disabled) return;
+            setActionGroupDisabled(actions, true);
+            statusSel.disabled = true;
             setStatus(imListStatus, '');
             void updateInntektsmeldingDraft(company.id, draft.id, {
               status: statusSel.value as InntektsmeldingStatus,
             })
-              .then(() => {
-                setStatus(imListStatus, `Oppdaterte status for inntektsmelding #${draft.id}.`, 'ok');
-                return refreshAll();
-              })
+              .then(() =>
+                refreshAfterWrite(
+                  refreshAll,
+                  imListStatus,
+                  `Oppdaterte status for inntektsmelding #${draft.id}.`,
+                ),
+              )
               .catch((err: unknown) => {
                 setStatus(
                   imListStatus,
@@ -2609,7 +2401,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 );
               })
               .finally(() => {
-                saveStatusBtn.disabled = false;
+                setActionGroupDisabled(actions, false);
+                statusSel.disabled = false;
               });
           });
           actions.append(statusSel, saveStatusBtn);
@@ -2656,21 +2449,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#im-empty'), false);
   }
 
+  const refreshAllSeq = createRequestSequence();
+  const absencesSeq = createRequestSequence();
+  const vacSeq = createRequestSequence();
+  const followupSeq = createRequestSequence();
+
   async function refreshAbsencesOnly(): Promise<void> {
     const empRaw = el<HTMLSelectElement>('#filter-emp').value;
     const kind = el<HTMLSelectElement>('#filter-kind').value;
     const statusVal = el<HTMLSelectElement>('#filter-status').value;
-    absenceData = await listAbsences(company.id, {
-      employee_id: empRaw ? Number(empRaw) : undefined,
-      kind: kind || undefined,
-      status: statusVal || undefined,
-    });
-    renderAbsences();
-    renderKpis();
-    populateAbsenceLinkSelect();
+    await runLatest(
+      absencesSeq,
+      () => listAbsences(company.id, { employee_id: empRaw ? Number(empRaw) : undefined, kind: kind || undefined, status: statusVal || undefined }),
+      (rows) => { absenceData = rows; renderAbsences(); renderKpis(); populateAbsenceLinkSelect(); },
+      (err) => setStatus(absListStatus, err instanceof ApiError ? err.message : 'Klarte ikke å filtrere fravær.'),
+    );
   }
 
   async function refreshAll(): Promise<void> {
+    const allTicket = refreshAllSeq.next();
+    const absTicket = absencesSeq.next();
+    const vacTicket = vacSeq.next();
+    const fuTicket = followupSeq.next();
     const asOf = el<HTMLInputElement>('#followup-as-of').value || undefined;
     const empRaw = el<HTMLSelectElement>('#filter-emp').value;
     const kind = el<HTMLSelectElement>('#filter-kind').value;
@@ -2691,21 +2491,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       listNavSykmeldinger(company.id),
     ]);
 
+    if (!refreshAllSeq.isCurrent(allTicket)) return;
     employees = emps;
-    vacationData = vac;
-    absenceData = abs;
-    followupData = fu;
+    if (vacSeq.isCurrent(vacTicket)) vacationData = vac;
+    if (absencesSeq.isCurrent(absTicket)) absenceData = abs;
+    if (followupSeq.isCurrent(fuTicket)) followupData = fu;
     inntektsmeldingData = im;
     navStatus = nStat;
     navForespoerslerData = nForesp;
     navSykmeldingerData = nSykm;
 
     populateEmployeeSelects();
-    populateAbsenceLinkSelect();
-    renderKpis();
-    renderFollowups();
-    renderVacationBalances();
-    renderAbsences();
+    if (absencesSeq.isCurrent(absTicket)) populateAbsenceLinkSelect();
+    if (vacSeq.isCurrent(vacTicket) && absencesSeq.isCurrent(absTicket) && followupSeq.isCurrent(fuTicket)) {
+      renderKpis();
+    }
+    if (followupSeq.isCurrent(fuTicket)) renderFollowups();
+    if (vacSeq.isCurrent(vacTicket)) renderVacationBalances();
+    if (absencesSeq.isCurrent(absTicket)) renderAbsences();
     renderNavStatus();
     renderNavSykmeldinger();
     renderNavForespoersler();
@@ -2715,37 +2518,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // Event listeners
   el('#vac-year').addEventListener('change', () => {
     const parsed = Number(el<HTMLInputElement>('#vac-year').value);
-    if (parsed >= 2000 && parsed <= 2150) {
+    if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2150) {
       selectedYear = parsed;
-      void listVacationBalances(company.id, selectedYear)
-        .then((vac) => {
-          vacationData = vac;
-          renderVacationBalances();
-          renderKpis();
-        })
-        .catch((err: unknown) => {
-          setStatus(
-            vacStatus,
-            err instanceof ApiError ? err.message : 'Klarte ikke å hente feriesaldo.',
-          );
-        });
+      void runLatest(
+        vacSeq,
+        () => listVacationBalances(company.id, selectedYear),
+        (vac) => { vacationData = vac; renderVacationBalances(); renderKpis(); },
+        (err) => setStatus(vacStatus, err instanceof ApiError ? err.message : 'Klarte ikke å hente feriesaldo.'),
+      );
     }
   });
 
   el('#followup-refresh').addEventListener('click', () => {
     const asOf = el<HTMLInputElement>('#followup-as-of').value || undefined;
-    void listSickLeaveFollowups(company.id, asOf)
-      .then((fu) => {
-        followupData = fu;
-        renderFollowups();
-        renderKpis();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          pageStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere oppfølgingskalenderen.',
-        );
-      });
+    void runLatest(
+      followupSeq,
+      () => listSickLeaveFollowups(company.id, asOf),
+      (fu) => { followupData = fu; renderFollowups(); renderKpis(); },
+      (err) => setStatus(pageStatus, err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere oppfølgingskalenderen.'),
+    );
   });
 
   el('#vac-cancel-btn').addEventListener('click', () => show(vacForm, false));
@@ -2765,18 +2556,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#nav-sykm-sync-btn').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#nav-sykm-sync-btn');
+    if (!mayWrite() || btn.disabled) return;
     btn.disabled = true;
     btn.textContent = 'Henter fra NAV …';
     setStatus(navSykmStatus, '');
     void syncNavSykmeldinger(company.id, {})
-      .then((res) => {
-        setStatus(
+      .then((res) =>
+        refreshAfterWrite(
+          refreshAll,
           navSykmStatus,
           `Hentet ${res.fetched_count} sykmeldinger fra NAV (${res.created_count} nye, ${res.updated_count} oppdatert).`,
-          'ok',
-        );
-        return safeRefreshAll();
-      })
+        ),
+      )
       .catch((err: unknown) => {
         setStatus(
           navSykmStatus,
@@ -2791,18 +2582,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#nav-foresp-sync-btn').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#nav-foresp-sync-btn');
+    if (!mayWrite() || btn.disabled) return;
     btn.disabled = true;
     btn.textContent = 'Henter fra NAV …';
     setStatus(navForespStatus, '');
     void syncNavForespoersler(company.id, {})
-      .then((res) => {
-        setStatus(
+      .then((res) =>
+        refreshAfterWrite(
+          refreshAll,
           navForespStatus,
           `Hentet ${res.fetched_count} forespørsler fra NAV (${res.created_count} nye, ${res.updated_count} oppdatert).`,
-          'ok',
-        );
-        return safeRefreshAll();
-      })
+        ),
+      )
       .catch((err: unknown) => {
         setStatus(
           navForespStatus,
@@ -2845,19 +2636,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   vacForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const btn = el<HTMLButtonElement>('#vac-save-btn');
+    if (!mayWrite() || btn.disabled) return;
+    const parsed = readVacationFormFromDom(selectedYear);
+    if (!parsed.ok) {
+      setStatus(vacFormStatus, parsed.error);
+      return;
+    }
     btn.disabled = true;
     setStatus(vacFormStatus, '');
-    void upsertVacationEntitlement(company.id, {
-      employee_id: Number(el<HTMLInputElement>('#vac-emp-id').value),
-      year: selectedYear,
-      statutory_days: Number(el<HTMLInputElement>('#vac-statutory').value),
-      transferred_days: Number(el<HTMLInputElement>('#vac-transferred').value),
-      extra_days: Number(el<HTMLInputElement>('#vac-extra').value),
-    })
+    void upsertVacationEntitlement(company.id, parsed.payload)
       .then(() => {
         show(vacForm, false);
-        setStatus(vacStatus, 'Feriekvoten er oppdatert.', 'ok');
-        return refreshAll();
+        return refreshAfterWrite(refreshAll, vacStatus, 'Feriekvoten er oppdatert.');
       })
       .catch((err: unknown) => {
         setStatus(
@@ -2872,12 +2662,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   absForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#abs-save-btn');
+    if (!mayWrite() || btn.disabled) return;
     const parsed = readAbsenceFormFromDom();
     if (!parsed.ok) {
       setStatus(absFormStatus, parsed.error);
       return;
     }
-    const btn = el<HTMLButtonElement>('#abs-save-btn');
     btn.disabled = true;
     setStatus(absFormStatus, '');
     void createAbsence(company.id, parsed.payload)
@@ -2885,12 +2676,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el<HTMLInputElement>('#abs-workdays').value = '';
         el<HTMLInputElement>('#abs-notes').value = '';
         show(absForm, false);
-        setStatus(
+        return refreshAfterWrite(
+          refreshAll,
           absListStatus,
           `Registrerte ${absenceKindLabel(created.kind).toLowerCase()} (${formatDays(created.workdays)}) for ${created.employee_name}.`,
-          'ok',
         );
-        return refreshAll();
       })
       .catch((err: unknown) => {
         setStatus(
@@ -2905,20 +2695,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   rejectForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#reject-submit-btn');
+    if (!mayClose() || btn.disabled) return;
     const reason = el<HTMLInputElement>('#reject-reason').value.trim();
     if (!reason) {
       setStatus(rejectStatus, 'Skriv inn en begrunnelse for avslaget.');
       return;
     }
-    const btn = el<HTMLButtonElement>('#reject-submit-btn');
+    const absId = Number(el<HTMLInputElement>('#reject-abs-id').value);
+    if (!Number.isSafeInteger(absId) || absId <= 0) {
+      setStatus(rejectStatus, t('Ugyldig fraværsregistrering.', 'Invalid absence record.'));
+      return;
+    }
     btn.disabled = true;
     setStatus(rejectStatus, '');
-    const absId = Number(el<HTMLInputElement>('#reject-abs-id').value);
     void rejectAbsence(company.id, absId, reason)
       .then(() => {
         show(rejectForm, false);
-        setStatus(absListStatus, 'Fraværssøknaden ble avslått.', 'ok');
-        return refreshAll();
+        return refreshAfterWrite(refreshAll, absListStatus, 'Fraværssøknaden ble avslått.');
       })
       .catch((err: unknown) => {
         setStatus(
@@ -2933,12 +2727,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   imForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#im-save-btn');
+    if (!mayWrite() || btn.disabled) return;
     const parsed = readInntektsmeldingFormFromDom();
     if (!parsed.ok) {
       setStatus(imFormStatus, parsed.error);
       return;
     }
-    const btn = el<HTMLButtonElement>('#im-save-btn');
     btn.disabled = true;
     setStatus(imFormStatus, '');
     void createInntektsmeldingDraft(company.id, parsed.payload)
@@ -2948,12 +2743,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el<HTMLInputElement>('#im-nat-dropped').value = '0,00';
         el<HTMLInputElement>('#im-nav-forespoersel-id').value = '';
         show(imForm, false);
-        setStatus(
+        return refreshAfterWrite(
+          refreshAll,
           imListStatus,
           `Opprettet utkast #${created.id} til NAV-inntektsmelding (${kroner(created.effective_monthly_income)}/mnd).`,
-          'ok',
         );
-        return refreshAll();
       })
       .catch((err: unknown) => {
         setStatus(

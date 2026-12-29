@@ -8,12 +8,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from myntos.core.clock import OSLO, oslo_today
+from myntos.core.clock import oslo_today
 from myntos.core.formatting import format_kroner
 from myntos.domain.bank.payment_models import BankConsentStatus
 from myntos.domain.ledger.posting import ZERO, quantize_money
 
-_OSLO = OSLO
 MIN_HORIZON_DAYS = 7
 MAX_HORIZON_DAYS = 365
 DEFAULT_HORIZON_DAYS = 90

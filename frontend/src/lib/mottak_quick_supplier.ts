@@ -187,6 +187,7 @@ export function mountMottakQuickSupplier(
   let matchedUnit: RegisteredUnit | null = null;
   let lastAutoLookedUpOrgnr = '';
   let lookupSeq = 0;
+  let saving = false;
 
   // Allow pasting formatted VAT numbers like "NO 999 888 777 MVA" without
   // truncating away the last digits before `normalizeOrgnrDigits` runs.
@@ -339,7 +340,6 @@ export function mountMottakQuickSupplier(
 
     const seq = ++lookupSeq;
     lookupBtn.disabled = true;
-    const defaultLabel = lookupBtn.textContent ?? t('Hent fra Brreg', 'Look up in Brreg');
     lookupBtn.textContent = t('Søker …', 'Searching …');
 
     try {
@@ -403,12 +403,13 @@ export function mountMottakQuickSupplier(
     } finally {
       if (seq === lookupSeq) {
         lookupBtn.disabled = false;
-        lookupBtn.textContent = defaultLabel;
+        lookupBtn.textContent = t('Hent fra Brreg', 'Look up in Brreg');
       }
     }
   };
 
   const runSave = async (): Promise<void> => {
+    if (saving) return;
     const name = nameInput.value.trim();
     const rawOrgnr = orgnrInput.value.trim();
     const orgnrDigits = normalizeOrgnrDigits(rawOrgnr);
@@ -442,6 +443,7 @@ export function mountMottakQuickSupplier(
       return;
     }
 
+    saving = true;
     saveBtn.disabled = true;
     saveBtn.textContent = t('Lagrer …', 'Saving …');
 
@@ -493,6 +495,7 @@ export function mountMottakQuickSupplier(
           : t('Vi fikk ikke opprettet leverandøren.', 'Could not create the supplier.'),
       );
     } finally {
+      saving = false;
       saveBtn.disabled = false;
       saveBtn.textContent =
         findDuplicateSupplierByOrgnr(getSuppliers(), orgnrInput.value) !== null

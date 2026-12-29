@@ -17,15 +17,22 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import read_upload_capped
+from myntos.core.clock import oslo_today
+from myntos.db.session import release_db_before_io
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
-from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.reise import rates as reise_rates
 from myntos.domain.reise import service as reise_service
-from myntos.domain.reise.errors import ClaimNotDeletableError, TravelClaimNotFoundError
+from myntos.domain.reise.errors import (
+    ClaimNotBookableError,
+    ClaimNotDeletableError,
+    TravelClaimNotFoundError,
+)
 from myntos.domain.reise.models import ClaimStatus, ClaimType, TravelClaim
 from myntos.domain.timer import self_service as timer_self_service
 
-from .helpers import _claim_response, _find_own_employee, _is_own_claim, _today_oslo
+from .helpers import _claim_response, _find_own_employee, _is_own_claim, _is_valid_pg_id
 from .schemas import (
     CreateSelfClaimRequest,
     PortalClaimAttachmentResponse,
@@ -52,7 +59,7 @@ async def get_own_travel_rates(
     ``utlegg`` on ``ansatt.myntos.no``. Requires ``employee:self:read``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_READ)
-    year = aar if aar is not None else _today_oslo().year
+    year = aar if aar is not None else oslo_today().year
     table = reise_rates.rates_for_year(year)
     return PortalTravelRatesResponse(
         company_id=context.company.id,
@@ -112,7 +119,8 @@ async def list_own_claims(
         )
     )
     views = await reise_service.hydrate_claims(db, company=context.company, claims=rows)
-    return [_claim_response(view) for view in views]
+    can_write = has_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
+    return [_claim_response(view, can_write=can_write) for view in views]
 
 
 @router.post(
@@ -216,9 +224,13 @@ async def delete_own_claim(
     Requires ``employee:self:write``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
+    if not _is_valid_pg_id(claim_id):
+        raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
     emp = await _find_own_employee(db, company_id=context.company.id, user_id=user.id)
     emp_id = emp.id if emp is not None else None
-    claim = await reise_service.get_claim_row(db, company=context.company, claim_id=claim_id)
+    claim = await reise_service.get_claim_row(
+        db, company=context.company, claim_id=claim_id, for_update=True
+    )
     if not _is_own_claim(claim, user_id=user.id, own_emp_id=emp_id):
         raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
     if claim.status != ClaimStatus.UTKAST.value:
@@ -247,21 +259,66 @@ async def attach_own_claim_receipt(
     into a voucher. Requires ``employee:self:write``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
+    if not _is_valid_pg_id(claim_id):
+        raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
     emp = await _find_own_employee(db, company_id=context.company.id, user_id=user.id)
     emp_id = emp.id if emp is not None else None
     claim = await reise_service.get_claim_row(db, company=context.company, claim_id=claim_id)
     if not _is_own_claim(claim, user_id=user.id, own_emp_id=emp_id):
         raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
+    if claim.transaction_pk is None:
+        raise ClaimNotBookableError(
+            "kravet må bokføres før kvitteringer kan legges i bilagsarkivet"
+        )
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
+    # Re-verify employee linkage and claim ownership with populate_existing=True
+    # after upload I/O so expire_on_commit=False cannot return stale ownership
+    # state if the employee was unlinked or the claim reassigned during streaming.
+    emp_after = await _find_own_employee(
+        db, company_id=context.company.id, user_id=user.id, populate_existing=True
+    )
+    emp_after_id = emp_after.id if emp_after is not None else None
+    claim_after = await db.scalar(
+        select(TravelClaim)
+        .where(TravelClaim.id == claim_id, TravelClaim.company_id == context.company.id)
+        .execution_options(populate_existing=True)
+    )
+    if claim_after is None or not _is_own_claim(
+        claim_after, user_id=user.id, own_emp_id=emp_after_id
+    ):
+        raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
+    if claim_after.transaction_pk is None:
+        raise ClaimNotBookableError(
+            "kravet må bokføres før kvitteringer kan legges i bilagsarkivet"
+        )
     attachment = await reise_service.attach_receipt(
         db,
         storage,
         company=context.company,
-        claim_id=claim.id,
+        claim_id=claim_after.id,
         content=content,
         filename=file.filename or "kvittering",
         uploaded_by_user_id=user.id,
     )
+    # reise_service.attach_receipt releases the DB connection again before R2
+    # upload and then re-locks TravelClaim FOR UPDATE inside the same uncommitted
+    # transaction. Re-verify ownership before returning so an unlink or claim
+    # reassignment during R2 I/O rolls back the DB link and cleans up the blob.
+    emp_final = await _find_own_employee(
+        db, company_id=context.company.id, user_id=user.id, populate_existing=True
+    )
+    emp_final_id = emp_final.id if emp_final is not None else None
+    claim_final = await db.scalar(
+        select(TravelClaim)
+        .where(TravelClaim.id == claim_id, TravelClaim.company_id == context.company.id)
+        .execution_options(populate_existing=True)
+    )
+    if claim_final is None or not _is_own_claim(
+        claim_final, user_id=user.id, own_emp_id=emp_final_id
+    ):
+        await bilag_service.cleanup_orphan_blobs(db, storage, [attachment.storage_key])
+        raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
     return PortalClaimAttachmentResponse(
         id=attachment.id,
         filename=attachment.filename,

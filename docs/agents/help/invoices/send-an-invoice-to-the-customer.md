@@ -49,8 +49,9 @@ or both. An invoice that has been issued or sent cannot be called back.
   [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md).
 - For EHF: the customer's organisation number on the invoice. A customer
   without one gets the PDF.
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees how each
-  invoice stands but has no button.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+  «Eier». A «Leser» or «Revisor» sees how each invoice stands but has no
+  send button.
 
 ## Steps
 

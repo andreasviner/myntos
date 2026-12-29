@@ -21,13 +21,13 @@ the XML writer never sends any derived field.
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from myntos.core.xml_safe import parse_xml_clark
+from myntos.core.xml_safe import local_name as _local
+from myntos.core.xml_safe import parse_xml_clark, serialize_xml_bytes
 from myntos.domain.arsoppgjor.findings import Finding, merknad
 from myntos.domain.verdipapirer.service import FormueEntry
 from myntos.skattemelding import codes, schema, upersonlig, xmlwriter
@@ -88,6 +88,18 @@ _DEBT_TYPES = frozenset({"leverandoergjeld", "foretaksgjeld"})
 # lets Skatteetaten regenerate them cleanly without breaking the personal XSD.
 _DERIVED_NAERING_ITEMS = frozenset({"naeringsinntektMv", "samletGjeldOgFormuesobjekterINaering"})
 
+_ENK_FORMUE_FINDING_CODES = frozenset(
+    {
+        "formue_eiendom_fra_register",
+        "formue_eiendom_utelatt",
+        "formue_aksjer_fra_register",
+        "formue_aksjer_utelatt",
+        "formue_annet_fra_register",
+        "formue_enk_verdier_ikke_sendt",
+        "formue_enk_overfores",
+    }
+)
+
 
 @dataclass(frozen=True)
 class EnkAnswers:
@@ -133,7 +145,8 @@ class Personinntekt:
 
 
 def _money(value: Decimal) -> Decimal:
-    return value.quantize(_CENT, rounding=ROUND_HALF_UP)
+    quantized = value.quantize(_CENT, rounding=ROUND_HALF_UP)
+    return ZERO if quantized == 0 else quantized
 
 
 def _kroner(value: Decimal) -> int:
@@ -154,30 +167,55 @@ def suggest_naeringstype(*, industry_code: str | None, landbruk_enabled: bool) -
     return DEFAULT_NAERINGSTYPE
 
 
+def sends_municipality_formue(
+    nsp: Naeringsspesifikasjon,
+    *,
+    andel_innehaver: Decimal = DEFAULT_OWNER_SHARE,
+) -> bool:
+    """Whether ``naeringsspesifikasjon`` emits explicit ``samletGjeldOgFormuesobjekter``.
+
+    For a standard 100 %-owned ENK under ``ingenRegnskapsplikt``, Skatteetaten
+    derives business wealth and debt directly from ``balanseregnskap`` and
+    Myntos omits ``samletGjeldOgFormuesobjekter``. Only under
+    ``fullRegnskapsplikt`` or when ownership is split (< 100 %) are explicit
+    municipality totals sent in the XML.
+    """
+    return nsp.regnskapsplikt is Regnskapsplikt.FULL or andel_innehaver < DEFAULT_OWNER_SHARE
+
+
 def formue(
     nsp: Naeringsspesifikasjon,
     *,
     valuations: Sequence[FormueEntry] = (),
+    andel_innehaver: Decimal = DEFAULT_OWNER_SHARE,
 ) -> tuple[upersonlig.Formue, list[Finding]]:
     """Business wealth and debt Skatteetaten transfers from an ENK's balance sheet.
 
     Mirrors ``BalanseFormueOgGjeld2025.kt``: only posts marked ``overfoeresTilSME``
     in Skatteetaten's code list are summed into business wealth and debt. Bank
     deposits (1920), bank loans (2220), real estate, shares, and tax-exempt
-    self-produced farm feed (1401) are intentionally excluded at book value;
-    when explicit tax formue valuations are registered for the year, their
-    skattemessig formuesverdi (never book value) is included.
+    self-produced farm feed (1401) are intentionally excluded at book value.
+    Registered tax formue valuations are included only when
+    :func:`sends_municipality_formue` is true (so preview numbers and XML stay
+    aligned).
     """
-    posts = codes.posts(nsp.year)
+    posts = codes.posts(nsp.effective_schema_year)
     with_discount = without_discount = debt = ZERO
     left_out: dict[str, list[str]] = {"eiendom": [], "aksjer": []}
     for post in nsp.posts:
         if post.result_side:
             continue
-        entry = posts[(post.category, post.code)]
+        entry = posts.get((post.category, post.code))
+        if entry is None:
+            continue
         if post.category in ("kortsiktigGjeld", "langsiktigGjeld"):
             if entry.transfers_to_sme:
-                debt += post.natural
+                if post.natural < 0:
+                    # Debit balance on a liability post (e.g. 2740 MVA til gode)
+                    # is a receivable owned by the business, not negative debt.
+                    without_discount -= post.natural
+                else:
+                    debt += post.natural
             continue
         if not post.category.startswith("balanseverdi"):
             continue
@@ -196,12 +234,13 @@ def formue(
         else:
             without_discount += post.natural
 
+    emits_explicit_formue = sends_municipality_formue(nsp, andel_innehaver=andel_innehaver)
     eiendom_vals = [v for v in valuations if v.asset_kind == "eiendom"]
     verdipapir_vals = [v for v in valuations if v.asset_kind == "verdipapir"]
     annet_vals = [v for v in valuations if v.asset_kind == "annet"]
 
     findings: list[Finding] = []
-    if eiendom_vals:
+    if emits_explicit_formue and eiendom_vals:
         eiendom_total = sum((v.formue_value for v in eiendom_vals), ZERO)
         with_discount += eiendom_total
         findings.append(
@@ -222,7 +261,7 @@ def formue(
                 "personlige skattemelding.",
             )
         )
-    if verdipapir_vals:
+    if emits_explicit_formue and verdipapir_vals:
         verdipapir_total = sum((v.formue_value for v in verdipapir_vals), ZERO)
         with_discount += verdipapir_total
         findings.append(
@@ -243,7 +282,7 @@ def formue(
                 "skatteetaten.no.",
             )
         )
-    if annet_vals:
+    if emits_explicit_formue and annet_vals:
         annet_total = sum((v.formue_value for v in annet_vals), ZERO)
         without_discount += annet_total
         findings.append(
@@ -251,6 +290,16 @@ def formue(
                 "formue_annet_fra_register",
                 f"Registrert skattemessig formuesverdi for andre eiendeler ({_kroner(annet_total)}"
                 " kr) er tatt med i næringsformuen uten verdsettingsrabatt.",
+            )
+        )
+    if not emits_explicit_formue and (eiendom_vals or verdipapir_vals or annet_vals):
+        findings.append(
+            merknad(
+                "formue_enk_verdier_ikke_sendt",
+                "Registrerte skattemessige formuesverdier under Verdipapirer og formue sendes "
+                "ikke i næringsspesifikasjonen for enkeltpersonforetak uten full regnskapsplikt "
+                "med 100 % eierandel. Kontroller at formuesverdiene står riktig i din personlige "
+                "skattemelding på skatteetaten.no.",
             )
         )
     findings.append(
@@ -263,8 +312,25 @@ def formue(
         )
     )
     return upersonlig.Formue(
-        _kroner(with_discount), _kroner(without_discount), _kroner(debt)
+        _kroner(with_discount),
+        _kroner(without_discount),
+        _kroner(debt),
+        _valuations=tuple(valuations),
+        _andel_innehaver=andel_innehaver,
     ), findings
+
+
+def reconcile_formue_findings(
+    existing_findings: Sequence[Finding],
+    nsp: Naeringsspesifikasjon,
+    *,
+    valuations: Sequence[FormueEntry],
+    andel_innehaver: Decimal,
+) -> tuple[Finding, ...]:
+    """Replace ENK ``formue_*`` findings so persisted findings match ``andel_innehaver``."""
+    _, fresh_formue_findings = formue(nsp, valuations=valuations, andel_innehaver=andel_innehaver)
+    kept = [f for f in existing_findings if f.code not in _ENK_FORMUE_FINDING_CODES]
+    return (*kept, *fresh_formue_findings)
 
 
 def compute_personinntekt(
@@ -275,7 +341,8 @@ def compute_personinntekt(
 ) -> tuple[Personinntekt, list[Finding]]:
     """Compute ENK personinntekt and skjermingsgrunnlag per Skatteetaten's Kotlin rules."""
     chosen = answers or EnkAnswers()
-    labels = codes.by_code(nsp.year, codes.SKJERMINGSGRUNNLAG)
+    schema_year = nsp.effective_schema_year
+    labels = codes.by_code(schema_year, codes.SKJERMINGSGRUNNLAG)
 
     opening_by_type: dict[str, Decimal] = defaultdict(lambda: ZERO)
     closing_by_type: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -362,7 +429,7 @@ def compute_personinntekt(
 
     sum_foer_gjeld = _money(max(ZERO, asset_avg - supplier_avg))
     sum_etter_gjeld = _money(max(ZERO, sum_foer_gjeld - business_debt_avg))
-    rate, rate_provisional = codes.skjermingsrente_info(nsp.year)
+    rate, rate_provisional = codes.skjermingsrente_info(schema_year)
     faktor = Decimal(chosen.antall_maaneder) / _TWELVE
     skjermingsfradrag = _money(sum_etter_gjeld * faktor * rate / _HUNDRED)
 
@@ -449,10 +516,30 @@ def document_details(
     answers: EnkAnswers,
     personinntekt: Personinntekt,
     formue_values: upersonlig.Formue,
+    valuations: Sequence[FormueEntry] | None = None,
 ) -> EnkDocumentDetails:
-    """Build the ENK-specific XML inputs passed to ``naeringsspesifikasjon.document``."""
-    include_municipality_formue = (
-        nsp.regnskapsplikt is Regnskapsplikt.FULL or answers.andel_innehaver < DEFAULT_OWNER_SHARE
+    """Build the ENK-specific XML inputs passed to ``naeringsspesifikasjon.document``.
+
+    When ``answers.andel_innehaver`` differs from the share used to compute
+    ``formue_values`` (for example, ``service.prepare()`` previewed 100 % while
+    validation/submission chose 50 %), recomputes :func:`formue` for
+    ``answers.andel_innehaver`` so municipality XML values never disagree with
+    registered ``FormueValuation`` entries.
+    """
+    if valuations is not None or (
+        formue_values._andel_innehaver is not None
+        and formue_values._andel_innehaver != answers.andel_innehaver
+    ):
+        effective_valuations = (
+            tuple(valuations) if valuations is not None else formue_values._valuations
+        )
+        formue_values, _ = formue(
+            nsp,
+            valuations=effective_valuations,
+            andel_innehaver=answers.andel_innehaver,
+        )
+    include_municipality_formue = sends_municipality_formue(
+        nsp, andel_innehaver=answers.andel_innehaver
     )
     share = answers.andel_innehaver / _HUNDRED
     return EnkDocumentDetails(
@@ -488,17 +575,6 @@ def document_details(
     )
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def _has_override(element: ET.Element) -> bool:
-    for node in element.iter():
-        if _local(node.tag) == "erOverstyrt" and "".join(node.itertext()).strip() == "true":
-            return True
-    return False
-
-
 def _strip_derived_naering(content: bytes) -> bytes:
     """Remove non-overridden business summary nodes regenerated from the næringsspesifikasjon.
 
@@ -515,14 +591,14 @@ def _strip_derived_naering(content: bytes) -> bytes:
         if _local(child.tag) != "naering":
             continue
         for item in list(child):
-            if _local(item.tag) in _DERIVED_NAERING_ITEMS and not _has_override(item):
+            if _local(item.tag) in _DERIVED_NAERING_ITEMS and not xmlwriter.has_override_descendant(
+                item
+            ):
                 child.remove(item)
         if len(child) == 0:
             root.remove(child)
     ns = root.tag[1:].split("}", 1)[0] if root.tag.startswith("{") else ""
-    if ns:
-        ET.register_namespace("", ns)
-    return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+    return serialize_xml_bytes(root, default_namespace=ns or None)
 
 
 @dataclass(frozen=True)
@@ -531,47 +607,6 @@ class JordbruksfradragXmlInput:
 
     vilkaar_oppfylt: bool
     kommunenummer: str | None = None
-
-
-def _insert_jordbruksfradrag_into_naering(
-    personal_schema: schema.Schema,
-    content: bytes,
-    node_data: dict[str, object],
-) -> bytes:
-    """Insert ``<jordbruksfradrag>`` into an existing ``<naering>`` in XSD order if absent."""
-    root = parse_xml_clark(content)
-    naering = next((c for c in root if _local(c.tag) == "naering"), None)
-    if naering is None:
-        return content
-    if any(_local(c.tag) == "jordbruksfradrag" for c in naering):
-        return content
-    root_children = personal_schema.children(personal_schema.root_type) or ()
-    naering_spec = next((c for c in root_children if c.name == "naering"), None)
-    if naering_spec is None:
-        return content
-    naering_children = personal_schema.children(naering_spec.type_name) or ()
-    order = {child.name: idx for idx, child in enumerate(naering_children)}
-    jf_spec = next((c for c in naering_children if c.name == "jordbruksfradrag"), None)
-    if jf_spec is None:
-        return content
-    holder = ET.Element("holder")
-    xmlwriter._fill(
-        personal_schema,
-        holder,
-        (jf_spec,),
-        {"jordbruksfradrag": node_data},
-        f"{personal_schema.root}/naering",
-    )
-    pos = len(naering)
-    target_order = order["jordbruksfradrag"]
-    for idx, child in enumerate(naering):
-        if order.get(_local(child.tag), len(order)) > target_order:
-            pos = idx
-            break
-    for offset, elem in enumerate(list(holder)):
-        naering.insert(pos + offset, elem)
-    ET.register_namespace("", personal_schema.namespace)
-    return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
 def complete(
@@ -588,7 +623,7 @@ def complete(
     writes the non-derived ``<naering><jordbruksfradrag>`` marker if not already
     present in the fetched return; Skatteetaten derives the kroner amount itself.
     """
-    personal_schema = schema.skattemelding_personlig(nsp.year)
+    personal_schema = schema.skattemelding_personlig(nsp.effective_schema_year)
     cleaned = _strip_derived_naering(melding.content)
     additions: dict[str, object] = {}
     jf_node: dict[str, object] | None = None
@@ -599,5 +634,7 @@ def complete(
         additions["naering"] = {"jordbruksfradrag": jf_node}
     content, added = xmlwriter.merge(personal_schema, cleaned, additions)
     if jf_node is not None and "naering" not in added:
-        content = _insert_jordbruksfradrag_into_naering(personal_schema, content, jf_node)
+        content, _ = xmlwriter.merge_nested(
+            personal_schema, content, ("naering",), "jordbruksfradrag", jf_node
+        )
     return content, []

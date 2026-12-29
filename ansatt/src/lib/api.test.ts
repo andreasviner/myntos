@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ApiError,
   WrongCompanyError,
   api,
   clearPendingIdempotencyKeys,
+  errorMessage,
   json,
   request,
   requestBlob,
@@ -345,5 +347,25 @@ describe('ansatt api client', () => {
     expect(keys[0]).toBeTruthy();
     expect(keys[2]).toBeTruthy();
     expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('shows ApiError.message verbatim and falls back + reports unexpected runtime errors', () => {
+    setClientErrorReportingEnabled(true);
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://ansatt.myntos.no', pathname: '/utlegg/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(
+      errorMessage(new ApiError(422, 'Ugyldig beløp.', 'invalid_data'), 'Kunne ikke lagre.'),
+    ).toBe('Ugyldig beløp.');
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const runtimeErr = new TypeError('Cannot read properties of null');
+    runtimeErr.stack =
+      'TypeError: Cannot read properties of null\n    at onSubmit (https://ansatt.myntos.no/_astro/utlegg.1234ABCD.js:12:4)';
+    expect(errorMessage(runtimeErr, 'Kunne ikke lagre.')).toBe('Kunne ikke lagre.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

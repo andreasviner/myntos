@@ -581,9 +581,9 @@ lines. Marking moves nothing (the vouchers stay where Tripletex put them, and
 new payments still go to 1920) and is undone on `/kontoplan/`. A flag on the
 ledger account rather than a link from `company_bank_account`, because that
 table is where invoices are paid to and no import or key may add to it
-(agents-and-api.md rule 5). Not yet changed: the bank reconciliation matches a
-statement against vouchers on 1920 only, so a camt.053 for the driftskreditt
-finds no candidates among the vouchers on 2390.
+(agents-and-api.md rule 5). Bank reconciliation matches each statement against
+its bank account's mapped GL account (`effective_ledger_account`, including
+`2390` when mapped; see [bank.md](bank.md)).
 
 **The single-file routes stay** (`…/inngaende-balanse/saft`, `…/saft/bilag`,
 `…/saft/sammenligning`): an agent may want an answer in the same call, and

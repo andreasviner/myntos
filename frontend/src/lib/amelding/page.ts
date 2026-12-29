@@ -3,15 +3,16 @@
  * the page template concise and modular).
  */
 
+import { parseOreBigInt } from '../amount';
 import {
   ApiError,
-  ameldingPreviewXmlUrl,
   fetchA07Reconciliation,
+  fetchAmeldingPreviewXml,
+  fetchSammenstillingPdf,
   getAmeldingOverview,
   getAmeldingReconciliation,
   listSammenstilling,
   previewAmelding,
-  sammenstillingPdfUrl,
   submitAmelding,
   type AmeldingOverview,
   type AmeldingPreview,
@@ -30,8 +31,10 @@ import {
   reconciliationSourceLabel,
   sammenstillingYearFromLocation,
 } from '../amelding';
+import { createRequestSequence } from '../async_guards';
 import { currentCompany, loadCompanies } from '../company';
-import { el, setStatus, show } from '../dom';
+import { el, setStatus, show, tableCell as cell, triggerBlobDownload } from '../dom';
+import { sanitizeDownloadFilename } from '../faktura/downloads';
 import {
   companyOrgnrLabel,
   formatDecimalDisplay,
@@ -54,13 +57,6 @@ import {
 } from './preview_state';
 import { mountAmeldingSubmissions } from './submissions';
 
-function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className) td.className = className;
-  td.textContent = text;
-  return td;
-}
-
 function populateMonthOptions(sel: HTMLSelectElement): void {
   sel.replaceChildren(
     ...MONTH_NAMES.map((name, idx) => {
@@ -78,13 +74,21 @@ export function initAmeldingPage(): void {
   const recStatus = el<HTMLParagraphElement>('#rec-status');
   const amYearInput = el<HTMLInputElement>('#am-year');
   const amMonthSelect = el<HTMLSelectElement>('#am-month');
+  const amRefreshBtn = el<HTMLButtonElement>('#am-refresh-btn');
+  const amDownloadXmlBtn = el<HTMLButtonElement>('#am-download-xml');
   const amSendBtn = el<HTMLButtonElement>('#am-send-btn');
 
   let company: Company;
   let overview: AmeldingOverview;
   const previewState = new AmeldingPreviewState();
+  const overviewSeq = createRequestSequence();
+  const recSeq = createRequestSequence();
+  const samSeq = createRequestSequence();
+  let fetchingA07 = false;
+  let downloadingPreviewXml = false;
 
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean =>
+    Boolean(company && overview) && canInCompany(company, 'ledger:write');
 
   const submissions = mountAmeldingSubmissions({
     getCompany: () => company,
@@ -172,7 +176,7 @@ export function initAmeldingPage(): void {
     show(el('#am-recipients-wrap'), false);
     show(el('#am-recipients-empty'), false);
     show(el('#am-send-actions'), false);
-    el<HTMLAnchorElement>('#am-download-xml').href = '#';
+    amDownloadXmlBtn.disabled = true;
     amSendBtn.disabled = true;
     amSendBtn.textContent = AMELDING_DEFAULT_SEND_LABEL;
     show(el('#am-elsewhere-hint'), false);
@@ -181,6 +185,7 @@ export function initAmeldingPage(): void {
   }
 
   function handlePeriodChanged(): void {
+    if (previewState.isSubmitting()) return;
     const selYear = parseYearInput(amYearInput.value);
     const selMonth = parseMonthInput(amMonthSelect.value);
     if (previewState.matchesSelected(selYear, selMonth)) return;
@@ -218,9 +223,9 @@ export function initAmeldingPage(): void {
       (prev.virksomhet_orgnr ? orgnummer(prev.virksomhet_orgnr) : 'mangler underenhet');
     el('#am-total-gross').textContent = kroner(prev.total_gross);
     el('#am-total-tax').textContent = kroner(prev.total_forskuddstrekk);
-    const navAgaAmt = Number(prev.nav_refund_aga_amount ?? '0');
+    const navAgaOre = parseOreBigInt(prev.nav_refund_aga_amount ?? '0');
     el('#am-total-aga').textContent =
-      navAgaAmt > 0
+      navAgaOre > 0n
         ? `${kroner(prev.total_aga)} (etter NAV-refusjon AGA -${kroner(prev.nav_refund_aga_amount ?? '0.00')})`
         : kroner(prev.total_aga);
     el('#am-tax-due').textContent = prev.expected_forskuddstrekk_due_date
@@ -265,8 +270,10 @@ export function initAmeldingPage(): void {
               })
               .join(', ')
           : '0 kr (kun arbeidsforhold)';
+        const nameTd = cell(`${rec.full_name} (${rec.fnr_masked})`);
+        nameTd.setAttribute('data-no-translate', '');
         tr.append(
-          cell(`${rec.full_name} (${rec.fnr_masked})`),
+          nameTd,
           cell(afText),
           cell(incText),
           cell(kroner(rec.forskuddstrekk), 'num'),
@@ -282,11 +289,7 @@ export function initAmeldingPage(): void {
     const selYear = parseYearInput(amYearInput.value);
     const selMonth = parseMonthInput(amMonthSelect.value);
     show(el('#am-send-actions'), ctx.writable && prev.submittable);
-    el<HTMLAnchorElement>('#am-download-xml').href = ameldingPreviewXmlUrl(
-      company.id,
-      prev.year,
-      prev.month,
-    );
+    amDownloadXmlBtn.disabled = downloadingPreviewXml || !ctx.writable || !prev.submittable;
 
     amSendBtn.textContent = formatAmeldingSendLabel(prev.year, prev.month);
     amSendBtn.disabled = !previewState.canSubmit(selYear, selMonth, ctx);
@@ -348,19 +351,51 @@ export function initAmeldingPage(): void {
     el('#sam-body').replaceChildren(
       ...data.employees.map((emp) => {
         const tr = document.createElement('tr');
+        const nameTd = cell(`${emp.employee_name} (${emp.fnr_masked})`);
+        nameTd.setAttribute('data-no-translate', '');
         tr.append(
-          cell(`${emp.employee_name} (${emp.fnr_masked})`),
+          nameTd,
           cell(String(emp.months_paid), 'num'),
           cell(kroner(emp.total_gross), 'num'),
           cell(kroner(emp.total_forskuddstrekk), 'num'),
           cell(kroner(emp.total_feriepenger_basis), 'num'),
         );
         const td = document.createElement('td');
-        const link = document.createElement('a');
-        link.className = 'btn btn-ghost btn-small';
-        link.href = sammenstillingPdfUrl(company.id, emp.employee_id, data.year);
-        link.textContent = 'Last ned PDF';
-        td.append(link);
+        const pdfBtn = document.createElement('button');
+        pdfBtn.type = 'button';
+        pdfBtn.className = 'btn btn-ghost btn-small';
+        pdfBtn.textContent = 'Last ned PDF';
+        let downloading = false;
+        pdfBtn.addEventListener('click', () => {
+          if (downloading || !company) return;
+          downloading = true;
+          pdfBtn.disabled = true;
+          pdfBtn.setAttribute('aria-busy', 'true');
+          setStatus(pageStatus, '');
+          const filename = sanitizeDownloadFilename(
+            `sammenstillingsoppgave-${data.year}-${emp.employee_id}.pdf`,
+            `sammenstillingsoppgave-${emp.employee_id}.pdf`,
+          );
+          void fetchSammenstillingPdf(company.id, emp.employee_id, data.year)
+            .then((blob) => triggerBlobDownload(blob, filename, 4000))
+            .catch((err: unknown) => {
+              setStatus(
+                pageStatus,
+                err instanceof ApiError
+                  ? err.message
+                  : t(
+                      'Klarte ikke å laste ned sammenstillingsoppgaven.',
+                      'Could not download the annual income statement.',
+                    ),
+              );
+            })
+            .finally(() => {
+              downloading = false;
+              pdfBtn.disabled = false;
+              pdfBtn.removeAttribute('aria-busy');
+            });
+        });
+        td.append(pdfBtn);
         tr.append(td);
         return tr;
       }),
@@ -370,6 +405,7 @@ export function initAmeldingPage(): void {
   }
 
   async function loadPreview(): Promise<boolean> {
+    if (!company || !overview || previewState.isSubmitting()) return false;
     const year = parseYearInput(amYearInput.value);
     const month = parseMonthInput(amMonthSelect.value);
     if (year === null || month === null) {
@@ -386,17 +422,24 @@ export function initAmeldingPage(): void {
     }
     const token = previewState.beginPreview(year, month);
     clearPreviewUi(false);
-    const prev = await previewAmelding(company.id, year, month);
-    if (!previewState.commitPreview(token, prev)) return false;
-    renderPreview(prev);
-    return true;
+    try {
+      const prev = await previewAmelding(company.id, year, month);
+      if (!previewState.commitPreview(token, prev)) return false;
+      renderPreview(prev);
+      return true;
+    } catch (err: unknown) {
+      if (!previewState.isCurrent(token)) return false;
+      throw err;
+    }
   }
 
   async function loadReconciliation(): Promise<void> {
+    if (!company || !overview) return;
     const year = parseYearInput(el<HTMLInputElement>('#rec-year').value);
     const from = parseMonthInput(el<HTMLInputElement>('#rec-from').value);
     const to = parseMonthInput(el<HTMLInputElement>('#rec-to').value);
     if (year === null || from === null || to === null || from > to) {
+      recSeq.invalidate();
       setStatus(
         recStatus,
         t(
@@ -406,13 +449,22 @@ export function initAmeldingPage(): void {
       );
       return;
     }
-    const rec = await getAmeldingReconciliation(company.id, year, from, to);
-    renderReconciliation(rec);
+    const ticket = recSeq.next();
+    try {
+      const rec = await getAmeldingReconciliation(company.id, year, from, to);
+      if (!recSeq.isCurrent(ticket)) return;
+      renderReconciliation(rec);
+    } catch (err: unknown) {
+      if (!recSeq.isCurrent(ticket)) return;
+      throw err;
+    }
   }
 
   async function loadSammenstilling(): Promise<void> {
+    if (!company) return;
     const year = parseYearInput(el<HTMLInputElement>('#sam-year').value);
     if (year === null) {
+      samSeq.invalidate();
       setStatus(
         pageStatus,
         t(
@@ -422,12 +474,22 @@ export function initAmeldingPage(): void {
       );
       return;
     }
-    const data = await listSammenstilling(company.id, year);
-    renderSammenstilling(data);
+    const ticket = samSeq.next();
+    try {
+      const data = await listSammenstilling(company.id, year);
+      if (!samSeq.isCurrent(ticket)) return;
+      renderSammenstilling(data);
+    } catch (err: unknown) {
+      if (!samSeq.isCurrent(ticket)) return;
+      throw err;
+    }
   }
 
   async function refreshOverview(): Promise<void> {
-    overview = await getAmeldingOverview(company.id);
+    const ticket = overviewSeq.next();
+    const nextOverview = await getAmeldingOverview(company.id);
+    if (!overviewSeq.isCurrent(ticket)) return;
+    overview = nextOverview;
     submissions.render(overview.submissions);
     a07Import.renderAccess();
     const current = previewState.currentPreview();
@@ -442,7 +504,38 @@ export function initAmeldingPage(): void {
   amYearInput.addEventListener('change', handlePeriodChanged);
   amMonthSelect.addEventListener('change', handlePeriodChanged);
 
-  el('#am-refresh-btn').addEventListener('click', () => {
+  amDownloadXmlBtn.addEventListener('click', () => {
+    if (downloadingPreviewXml || !mayWrite()) return;
+    const current = previewState.currentPreview();
+    if (current === null || !current.submittable) return;
+    downloadingPreviewXml = true;
+    amDownloadXmlBtn.disabled = true;
+    amDownloadXmlBtn.setAttribute('aria-busy', 'true');
+    setStatus(sendStatus, '');
+    const filename = sanitizeDownloadFilename(
+      `amelding-${current.year}-${String(current.month).padStart(2, '0')}.xml`,
+      'amelding.xml',
+    );
+    void fetchAmeldingPreviewXml(company.id, current.year, current.month)
+      .then((blob) => triggerBlobDownload(blob, filename, 4000))
+      .catch((err: unknown) => {
+        setStatus(
+          sendStatus,
+          err instanceof ApiError
+            ? err.message
+            : t('Klarte ikke å laste ned A02 XML.', 'Could not download A02 XML.'),
+        );
+      })
+      .finally(() => {
+        downloadingPreviewXml = false;
+        amDownloadXmlBtn.removeAttribute('aria-busy');
+        const latest = previewState.currentPreview();
+        amDownloadXmlBtn.disabled = latest === null || !latest.submittable || !mayWrite();
+      });
+  });
+
+  amRefreshBtn.addEventListener('click', () => {
+    if (previewState.isSubmitting()) return;
     submissions.stopPolling();
     setStatus(sendStatus, '');
     void loadPreview()
@@ -461,6 +554,7 @@ export function initAmeldingPage(): void {
   });
 
   amSendBtn.addEventListener('click', () => {
+    if (previewState.isSubmitting() || !mayWrite()) return;
     submissions.stopPolling();
     const selYear = parseYearInput(amYearInput.value);
     const selMonth = parseMonthInput(amMonthSelect.value);
@@ -494,6 +588,9 @@ export function initAmeldingPage(): void {
     }
     previewState.setSubmitting(true);
     amSendBtn.disabled = true;
+    amRefreshBtn.disabled = true;
+    amYearInput.disabled = true;
+    amMonthSelect.disabled = true;
     setStatus(sendStatus, '');
     void submitAmelding(company.id, target.year, target.month)
       .then(async (sub) => {
@@ -521,6 +618,9 @@ export function initAmeldingPage(): void {
       })
       .finally(() => {
         previewState.setSubmitting(false);
+        amRefreshBtn.disabled = false;
+        amYearInput.disabled = false;
+        amMonthSelect.disabled = false;
         const stillCurrent = previewState.currentPreview();
         const nowYear = parseYearInput(amYearInput.value);
         const nowMonth = parseMonthInput(amMonthSelect.value);
@@ -543,6 +643,7 @@ export function initAmeldingPage(): void {
   });
 
   el('#rec-fetch-a07-btn').addEventListener('click', () => {
+    if (fetchingA07 || !mayWrite()) return;
     const year = parseYearInput(el<HTMLInputElement>('#rec-year').value);
     const from = parseMonthInput(el<HTMLInputElement>('#rec-from').value);
     const to = parseMonthInput(el<HTMLInputElement>('#rec-to').value);
@@ -557,10 +658,13 @@ export function initAmeldingPage(): void {
       return;
     }
     const btn = el<HTMLButtonElement>('#rec-fetch-a07-btn');
+    fetchingA07 = true;
     btn.disabled = true;
     setStatus(recStatus, '');
+    const ticket = recSeq.next();
     void fetchA07Reconciliation(company.id, year, from, to)
       .then((rec) => {
+        if (!recSeq.isCurrent(ticket)) return;
         renderReconciliation(rec);
         const synced = rec.synced_external_count ?? 0;
         if (synced > 0) {
@@ -583,12 +687,14 @@ export function initAmeldingPage(): void {
         );
       })
       .catch((err: unknown) => {
+        if (!recSeq.isCurrent(ticket)) return;
         setStatus(
           recStatus,
           err instanceof ApiError ? err.message : 'Klarte ikke å hente A07 fra Skatteetaten.',
         );
       })
       .finally(() => {
+        fetchingA07 = false;
         btn.disabled = false;
       });
   });
@@ -603,10 +709,15 @@ export function initAmeldingPage(): void {
   });
 
   populateDefaults();
-  window.addEventListener('pagehide', submissions.stopPolling);
+  window.addEventListener('pagehide', () => {
+    submissions.stopPolling();
+    submissions.scrubSensitiveInputs();
+    a07Import.scrubSensitiveInputs();
+  });
   window.addEventListener('beforeunload', submissions.stopPolling);
 
   window.addEventListener('hashchange', () => {
+    if (previewState.isSubmitting()) return;
     const wantedPeriod = periodFromHash(window.location.hash);
     if (wantedPeriod !== null) {
       submissions.stopPolling();
@@ -642,6 +753,16 @@ export function initAmeldingPage(): void {
       if (chosen === undefined) return;
       company = chosen;
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+      if (!canInCompany(company, 'ledger:read')) {
+        setStatus(
+          pageStatus,
+          t(
+            'Du har ikke tilgang til a-melding for dette selskapet.',
+            'You do not have access to A-melding for this company.',
+          ),
+        );
+        return;
+      }
       await refreshOverview();
       await Promise.all([loadPreview(), loadReconciliation(), loadSammenstilling()]);
       show(el('#content'), true);

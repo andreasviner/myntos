@@ -12,13 +12,14 @@ from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import ACCRUAL_RELEASE_VOUCHER_TYPE
-from myntos.domain.ledger.errors import AlreadyReversedError
+from myntos.domain.ledger.errors import AlreadyReversedError, CompanyNotFoundError
 from myntos.domain.ledger.lookups import MAX_EXPLANATION
 from myntos.domain.ledger.lookups import write_voucher_explanation as _write_explanation
 from myntos.domain.ledger.models import Company, FinancialYear, Journal, Transaction
 from myntos.domain.periodisering.errors import (
     AccrualNotCancellableError,
     AccrualNothingToReverseError,
+    AccrualScheduleNotFoundError,
     InvalidAccrualError,
 )
 from myntos.domain.periodisering.models import (
@@ -32,6 +33,9 @@ from myntos.domain.periodisering.service.planning import (
     MAX_CANCEL_REASON,
     MIN_EXPLANATION,
     ZERO,
+    _has_standing_clearing_voucher,
+    _is_valid_pg_int32,
+    _reject_control_chars,
 )
 from myntos.domain.periodisering.service.posting import (
     _accrual_journal,
@@ -54,10 +58,12 @@ async def _pick_cancellation_settlement_date(
     if company.wound_up_on is not None and candidate > company.wound_up_on:
         candidate = company.wound_up_on
     fy = await db.scalar(
-        select(FinancialYear).where(
+        select(FinancialYear)
+        .where(
             FinancialYear.company_id == company.id,
             FinancialYear.year == candidate.year,
         )
+        .execution_options(populate_existing=True)
     )
     closed = fy is not None and fy.closed_at is not None
     locked = await period_locks.is_period_locked(
@@ -65,10 +71,9 @@ async def _pick_cancellation_settlement_date(
     )
     if closed or locked:
         today = oslo_today()
-        if company.wound_up_on is not None and today > company.wound_up_on:
-            return candidate
-        if today > candidate:
-            return today
+        fallback = min(today, company.wound_up_on) if company.wound_up_on is not None else today
+        if fallback > candidate:
+            return fallback
     return candidate
 
 
@@ -91,6 +96,19 @@ async def cancel_schedule(
     result account so cancelling a schedule never leaves an orphaned balance on
     the balance sheet.
     """
+    # Canonical lock order: Company -> AccrualSchedule -> FinancialYear -> Journal.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
+    if not _is_valid_pg_int32(schedule_id):
+        raise AccrualScheduleNotFoundError("finner ikke periodiseringsplanen")
+    _reject_control_chars(reason, multiline=True)
     await db.execute(
         select(AccrualSchedule.id)
         .where(AccrualSchedule.id == schedule_id, AccrualSchedule.company_id == company.id)
@@ -187,6 +205,19 @@ async def reverse_schedule(
     When ``installment_ids`` is given, reverses only those posted installments
     (plus the reclassification voucher if ``include_reclassification=True``).
     """
+    # Canonical lock order: Company -> AccrualSchedule -> FinancialYear -> Journal.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    company = locked_company
+    if not _is_valid_pg_int32(schedule_id):
+        raise AccrualScheduleNotFoundError("finner ikke periodiseringsplanen")
+    _reject_control_chars(explanation, multiline=True)
     await db.execute(
         select(AccrualSchedule.id)
         .where(AccrualSchedule.id == schedule_id, AccrualSchedule.company_id == company.id)
@@ -204,6 +235,16 @@ async def reverse_schedule(
 
     by_id = {item.id: item for item in schedule.installments}
     full_reversal = installment_ids is None
+    if not full_reversal and include_reclassification is True:
+        raise InvalidAccrualError(
+            "kan ikke tilbakeføre den opprinnelige avsetningen ved delvis reversering "
+            "av enkeltterminer; reverser hele periodiseringsplanen uten å angi terminer"
+        )
+    if not full_reversal and _has_standing_clearing_voucher(schedule):
+        raise InvalidAccrualError(
+            "kan ikke reversere enkeltterminer på en avbrutt periodisering med restoppgjør; "
+            "reverser hele periodiseringsplanen uten å angi terminer"
+        )
 
     target_installments: list[AccrualInstallment] = []
     if installment_ids is not None:
@@ -278,7 +319,7 @@ async def reverse_schedule(
             )
         )
     }
-    existing_reversals = await ledger_service._reversal_map(db, voucher_pks)
+    existing_reversals = await ledger_service._reversal_map(db, voucher_pks, company_id=company.id)
 
     # Validate every voucher and financial year before posting any reversal.
     for pk in voucher_pks:

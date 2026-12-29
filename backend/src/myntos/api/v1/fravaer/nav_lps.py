@@ -45,6 +45,16 @@ from .schemas import (
 router = APIRouter(tags=["fravaer"])
 
 
+def _nav_caller(context: CurrentCompany) -> nav_sync.NavPostIoCaller:
+    return nav_sync.NavPostIoCaller(
+        membership_id=context.membership.id,
+        user_id=context.membership.user_id,
+        session_id=context.session.id if context.session is not None else None,
+        agent_key_id=context.agent_key.id if context.agent_key is not None else None,
+        required_permission=Permission.LEDGER_WRITE,
+    )
+
+
 @router.get(
     "/companies/{company_id}/fravaer/nav/status",
     summary="Check NAV LPS integration readiness and queue counts",
@@ -83,7 +93,9 @@ async def get_nav_lps_status(
         foreldrepenger_ready=False if is_test else view.foreldrepenger_ready,
         sif_ready=False if is_test else view.sif_ready,
         approved_resources=[] if is_test else list(view.approved_resources),
-        missing_resources=list(view.missing_resources),
+        missing_resources=(
+            list(nav_sync.ALL_NAV_RESOURCES) if is_test else list(view.missing_resources)
+        ),
         open_forespoersler_count=view.open_forespoersler_count,
         unimported_sykmeldinger_count=view.unimported_sykmeldinger_count,
         last_forespoersler_sync_at=view.last_forespoersler_sync_at,
@@ -158,6 +170,7 @@ async def sync_nav_forespoersler(
         api_families=body.api_families,
         fom=body.fom,
         tom=body.tom,
+        caller_access=_nav_caller(context),
     )
     return SyncNavForespoerslerResponse(
         company_id=context.company.id,
@@ -233,6 +246,7 @@ async def sync_nav_sykmeldinger(
         context.company,
         fom=body.fom,
         tom=body.tom,
+        caller_access=_nav_caller(context),
     )
     return SyncNavSykmeldingerResponse(
         company_id=context.company.id,
@@ -307,6 +321,7 @@ async def download_nav_sykmelding_pdf(
         db,
         context.company,
         sykmelding_id,
+        caller_access=_nav_caller(context),
     )
     return file_response(
         pdf_bytes,
@@ -384,7 +399,12 @@ async def fetch_nav_ainntekt_for_draft(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="Oppslag mot NAV A-inntekt")
-    comparison = await nav_sync.fetch_nav_ainntekt_for_draft(db, context.company, draft_id)
+    comparison = await nav_sync.fetch_nav_ainntekt_for_draft(
+        db,
+        context.company,
+        draft_id,
+        caller_access=_nav_caller(context),
+    )
     return NavAinntektComparisonResponse(
         company_id=context.company.id,
         draft_id=comparison.draft_id,
@@ -455,6 +475,7 @@ async def send_inntektsmelding_to_nav(
             body.omsorgspenger_info.to_dict() if body.omsorgspenger_info is not None else None
         ),
         user_id=user.id,
+        caller_access=_nav_caller(context),
     )
     return _draft_response(draft)
 
@@ -484,5 +505,10 @@ async def refresh_inntektsmelding_nav_status(
     require_non_test_company(
         context.company, feature="Statusoppdatering av inntektsmelding fra NAV"
     )
-    draft = await nav_sync.refresh_nav_inntektsmelding_status(db, context.company, draft_id)
+    draft = await nav_sync.refresh_nav_inntektsmelding_status(
+        db,
+        context.company,
+        draft_id,
+        caller_access=_nav_caller(context),
+    )
     return _draft_response(draft)

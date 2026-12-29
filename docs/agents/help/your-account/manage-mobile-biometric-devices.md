@@ -7,9 +7,9 @@ pages: /konto/
 # Manage mobile devices with Face ID or biometric login
 
 When you enable Face ID (iOS) or biometric unlock (Android) inside the Myntos
-mobile app, the device is listed under «Mobilenheter med biometri» on «Min
-konto» (`/konto/`). You can inspect registered phones and tablets and revoke
-access immediately if a device is lost, sold, or replaced.
+mobile app, the device is listed under «Mobilenheter med biometri» on «Din
+konto» (`/konto/#enheter`). You can inspect registered phones and tablets and
+revoke access immediately if a device is lost, sold, or replaced.
 
 ## They might ask
 
@@ -20,14 +20,16 @@ access immediately if a device is lost, sold, or replaced.
 
 ## Before they start
 
-- Open «Min konto» from the top-right user menu (or go to
+- Open «Din konto» from the top-right user menu (or go to
   `https://myntos.no/konto/#mobilenheter`).
 - Biometric login is **activated** inside the Myntos mobile app on the phone
   itself; `/konto/` is where you view and **revoke** registered devices.
 
 ## Steps
 
-1. Open `https://myntos.no/konto/` and scroll to «Mobilenheter med biometri».
+1. Open `https://myntos.no/konto/`, select the «Enheter og økter» tab (or go
+   straight to `https://myntos.no/konto/#mobilenheter`), and scroll to
+   «Mobilenheter med biometri».
 2. Review the list of connected phones and tablets, showing each device name and
    platform badge («iOS · Face ID» or «Android · Biometri»).
 3. **To revoke one device** (for example a lost or old phone), press the remove

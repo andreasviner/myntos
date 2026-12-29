@@ -1,7 +1,7 @@
 import {
   ApiError,
   UNKNOWN_STATEMENT_ACCOUNT,
-  bankStatementFileUrl,
+  fetchBankStatementFile,
   importBankStatement,
   importBankStatementCsv,
   listBankStatements,
@@ -11,14 +11,22 @@ import {
   type CsvColumnMapping,
   type CsvStatementPreview,
 } from '../api';
-import { el, setStatus, show } from '../dom';
-import { fileSize, isoDate, kontonummer, kroner } from '../format';
+import {
+  bankAccountDisplayName,
+  bankAccountKindOf,
+  formatAccountReference,
+} from '../bank_account_kinds';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
+import { fileSize, isoDate, kroner } from '../format';
 import { t } from '../i18n';
 import { computeVisibleCount, shouldOpenImportByDefault } from './line_display';
 import {
   STATEMENTS_INITIAL_VISIBLE,
   STATEMENTS_PAGE_SIZE,
   STATEMENTS_VISIBLE_STEP,
+  formatApiErrorSentence,
+  mayRead,
+  mayWrite,
   message,
   node,
   type BankPageContext,
@@ -39,12 +47,36 @@ export function createStatementsImportController(
   function statementRow(statement: BankStatement): HTMLTableRowElement {
     const row = node('tr');
     const account =
-      kontonummer(statement.account) +
+      formatAccountReference(statement.account) +
       (statement.account_label ? ` (${statement.account_label})` : '');
-    const link = node('a', statement.filename);
-    link.href = bankStatementFileUrl(ctx.company.id, statement.id);
+    const downloadBtn = node('button', statement.filename, 'btn-link');
+    downloadBtn.type = 'button';
+    downloadBtn.addEventListener('click', () => {
+      if (!ctx.company || downloadBtn.disabled) return;
+      const companyId = ctx.company.id;
+      downloadBtn.disabled = true;
+      setStatus(ctx.statementsStatus, '');
+      void fetchBankStatementFile(companyId, statement.id)
+        .then((blob) => {
+          if (ctx.company?.id !== companyId) return;
+          triggerBlobDownload(blob, statement.filename);
+        })
+        .catch((error: unknown) => {
+          if (ctx.company?.id !== companyId) return;
+          setStatus(
+            ctx.statementsStatus,
+            message(
+              error,
+              t('Vi fikk ikke lastet ned kontoutskriften.', 'Could not download the bank statement.'),
+            ),
+          );
+        })
+        .finally(() => {
+          downloadBtn.disabled = false;
+        });
+    });
     const file = node('td');
-    file.append(link);
+    file.append(downloadBtn);
     const totalLines = statement.lines_new + statement.lines_known;
     const hasBalance = statement.has_verified_balance !== false;
     row.append(
@@ -108,18 +140,24 @@ export function createStatementsImportController(
         );
   }
 
+  let statementsRequestSeq = 0;
+
   async function refreshStatements(append = false): Promise<void> {
+    if (!ctx.company || !mayRead(ctx)) return;
     setStatus(ctx.statementsStatus, '');
+    const companyId = ctx.company.id;
+    const requestSeq = ++statementsRequestSeq;
     const nextOffset = append ? ctx.statementsOffset : 0;
     if (append) {
       ctx.statementsMoreBtn.disabled = true;
       ctx.statementsMoreBtn.textContent = t('Laster …', 'Loading …');
     }
     try {
-      const page = await listBankStatements(ctx.company.id, {
+      const page = await listBankStatements(companyId, {
         limit: STATEMENTS_PAGE_SIZE,
         offset: nextOffset,
       });
+      if (requestSeq !== statementsRequestSeq || ctx.company?.id !== companyId) return;
       if (append) {
         const prevRendered = statementsTbody.childElementCount;
         const seen = new Set(ctx.currentStatements.map((s) => s.id));
@@ -146,6 +184,7 @@ export function createStatementsImportController(
       updateStatementsPager();
       syncImportDisclosureDefault();
     } catch (error: unknown) {
+      if (requestSeq !== statementsRequestSeq || ctx.company?.id !== companyId) return;
       setStatus(
         ctx.statementsStatus,
         message(
@@ -154,7 +193,7 @@ export function createStatementsImportController(
         ),
       );
     } finally {
-      if (append) {
+      if (requestSeq === statementsRequestSeq) {
         ctx.statementsMoreBtn.disabled = false;
         ctx.statementsMoreBtn.textContent = t('Vis flere', 'Show more');
       }
@@ -224,6 +263,7 @@ export function createStatementsImportController(
   let currentCsvPreview: CsvStatementPreview | null = null;
   let currentCsvMappingOverride: CsvColumnMapping | null = null;
   let csvPreviewRequestSeq = 0;
+  let isImporting = false;
 
   function selectedImportFile(): File | null {
     return importFileInput.files?.[0] ?? droppedFile;
@@ -256,8 +296,9 @@ export function createStatementsImportController(
     for (const acc of accounts) {
       const opt = document.createElement('option');
       opt.value = String(acc.id);
-      const formatted = kontonummer(acc.account);
-      opt.textContent = acc.label ? `${formatted} (${acc.label})` : formatted;
+      const formatted = formatAccountReference(acc.account, bankAccountKindOf(acc));
+      const displayName = bankAccountDisplayName(acc);
+      opt.textContent = displayName ? `${formatted} (${displayName})` : formatted;
       csvBankAccountSelect.append(opt);
     }
     const targetId =
@@ -303,6 +344,11 @@ export function createStatementsImportController(
   }
 
   function updateImportSubmitButton(): void {
+    if (isImporting) {
+      importSubmitBtn.disabled = true;
+      importSubmitBtn.textContent = t('Importerer …', 'Importing …');
+      return;
+    }
     const file = selectedImportFile();
     if (file === null || !isCsvImportFile(file)) {
       importSubmitBtn.textContent = t('Importer', 'Import');
@@ -384,6 +430,14 @@ export function createStatementsImportController(
       const descParts = [line.counterparty_name, line.remittance, line.additional_info].filter(
         (v): v is string => Boolean(v),
       );
+      if (
+        line.original_currency &&
+        line.original_amount &&
+        line.original_currency.toUpperCase() !== 'NOK' &&
+        !descParts.some((p) => p.includes(line.original_currency!))
+      ) {
+        descParts.push(`${line.original_amount} ${line.original_currency.toUpperCase()}`);
+      }
       const descText = descParts.join(' · ') || t('Bankbevegelse', 'Bank transaction');
       const signedAmount =
         line.direction === 'inn' ? `+${kroner(line.amount)}` : `−${kroner(line.amount)}`;
@@ -436,7 +490,10 @@ export function createStatementsImportController(
 
   async function runCsvPreview(useFormMapping = false): Promise<void> {
     const file = selectedImportFile();
-    if (!ctx.company || file === null || !isCsvImportFile(file)) return;
+    if (!ctx.company || !mayWrite(ctx) || isImporting || file === null || !isCsvImportFile(file)) {
+      return;
+    }
+    const companyId = ctx.company.id;
     const seq = ++csvPreviewRequestSeq;
     show(el('#unknown-account'), false);
     setStatus(importStatus, t('Leser CSV-filen …', 'Reading CSV file …'));
@@ -453,17 +510,17 @@ export function createStatementsImportController(
     }
     const rawRate = csvExchangeRateInput.value.trim().replace(',', '.');
     try {
-      const preview = await previewBankStatementCsv(ctx.company.id, file, {
+      const preview = await previewBankStatementCsv(companyId, file, {
         bank_account_id: chosenAccountId,
         mapping,
         skip_existing_matches: csvSkipExistingInput.checked,
         exchange_rate: rawRate || null,
       });
-      if (seq !== csvPreviewRequestSeq) return;
+      if (seq !== csvPreviewRequestSeq || ctx.company?.id !== companyId || isImporting) return;
       setStatus(importStatus, '');
       renderCsvPreview(preview);
     } catch (error: unknown) {
-      if (seq !== csvPreviewRequestSeq) return;
+      if (seq !== csvPreviewRequestSeq || ctx.company?.id !== companyId) return;
       currentCsvPreview = null;
       show(csvPreviewPanel, currentCsvMappingOverride !== null || csvMappingDetails.open);
       setStatus(
@@ -522,17 +579,28 @@ export function createStatementsImportController(
     }
   }
 
-  csvBankAccountSelect.addEventListener('change', () => void runCsvPreview(false));
-  csvSkipExistingInput.addEventListener('change', () => void runCsvPreview(false));
-  csvRemapBtn.addEventListener('click', () => void runCsvPreview(true));
+  csvBankAccountSelect.addEventListener('change', () => {
+    if (currentCsvPreview !== null && !isImporting) void runCsvPreview(false);
+  });
+  csvSkipExistingInput.addEventListener('change', () => {
+    if (currentCsvPreview !== null && !isImporting) void runCsvPreview(false);
+  });
+  csvExchangeRateInput.addEventListener('change', () => {
+    if (currentCsvPreview !== null && !isImporting) void runCsvPreview(false);
+  });
+  csvRemapBtn.addEventListener('click', () => {
+    if (!isImporting) void runCsvPreview(true);
+  });
 
   importFileInput.addEventListener('change', () => {
+    if (isImporting) return;
     droppedFile = null;
     setStatus(importStatus, '');
     syncImportFileDisplay();
   });
 
   el<HTMLButtonElement>('#import-clear-file').addEventListener('click', () => {
+    if (isImporting) return;
     importFileInput.value = '';
     droppedFile = null;
     setStatus(importStatus, '');
@@ -542,7 +610,7 @@ export function createStatementsImportController(
   for (const dragEvent of ['dragenter', 'dragover'] as const) {
     importDropzone.addEventListener(dragEvent, (event) => {
       event.preventDefault();
-      importDropzone.dataset.over = 'true';
+      if (!isImporting) importDropzone.dataset.over = 'true';
     });
   }
   importDropzone.addEventListener('dragleave', (event) => {
@@ -553,6 +621,7 @@ export function createStatementsImportController(
   importDropzone.addEventListener('drop', (event) => {
     event.preventDefault();
     delete importDropzone.dataset.over;
+    if (isImporting) return;
     const file = event.dataTransfer?.files?.[0];
     if (!file) return;
     droppedFile = file;
@@ -574,6 +643,7 @@ export function createStatementsImportController(
 
   importForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!ctx.company || !mayWrite(ctx) || isImporting || importSubmitBtn.disabled) return;
     const file = selectedImportFile();
     show(el('#unknown-account'), false);
     if (file === null) {
@@ -586,6 +656,7 @@ export function createStatementsImportController(
       );
       return;
     }
+    const companyId = ctx.company.id;
     const isCsv = isCsvImportFile(file);
     let requestPromise: Promise<BankImport>;
     if (isCsv) {
@@ -595,20 +666,22 @@ export function createStatementsImportController(
         return;
       }
       const rawRate = csvExchangeRateInput.value.trim().replace(',', '.');
-      requestPromise = importBankStatementCsv(ctx.company.id, file, selectedAccountId, {
+      requestPromise = importBankStatementCsv(companyId, file, selectedAccountId, {
         mapping: currentCsvMappingOverride,
         skip_existing_matches: csvSkipExistingInput.checked,
         exchange_rate: rawRate || null,
       });
     } else {
-      requestPromise = importBankStatement(ctx.company.id, file);
+      requestPromise = importBankStatement(companyId, file);
     }
 
-    importSubmitBtn.disabled = true;
-    importSubmitBtn.textContent = t('Importerer …', 'Importing …');
+    isImporting = true;
+    csvPreviewRequestSeq += 1;
+    updateImportSubmitButton();
     setStatus(importStatus, '');
     requestPromise
       .then(async (result) => {
+        if (ctx.company?.id !== companyId) return;
         const added = result.statements.reduce((sum, s) => sum + s.lines_new, 0);
         const known = result.statements.reduce((sum, s) => sum + s.lines_known, 0);
         let text = result.already_imported
@@ -628,6 +701,7 @@ export function createStatementsImportController(
               `${result.skipped_unbooked} not yet booked by the bank were skipped.`,
             );
         }
+        isImporting = false;
         setStatus(importStatus, text, 'ok');
         droppedFile = null;
         importForm.reset();
@@ -635,8 +709,9 @@ export function createStatementsImportController(
         await Promise.all([ctx.actions.refreshLines(), refreshStatements()]);
       })
       .catch((error: unknown) => {
+        if (ctx.company?.id !== companyId) return;
         if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
-          el('#unknown-account-text').textContent = `${error.message}.`;
+          el('#unknown-account-text').textContent = formatApiErrorSentence(error.message);
           show(el('#unknown-account'), true);
           return;
         }
@@ -646,6 +721,7 @@ export function createStatementsImportController(
         );
       })
       .finally(() => {
+        isImporting = false;
         updateImportSubmitButton();
       });
   });

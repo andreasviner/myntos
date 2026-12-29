@@ -21,7 +21,7 @@ posted payroll runs without printing fødselsnummer.
 
 ## Before they start
 
-- Any company role («Leser», «Revisor», «Medlem», «Administrator» or «Eier»)
+- Any company role («Leser», «Revisor», «Medlem», «Regnskapsfører», «Administrator» or «Eier»)
   can view the list and download Sammenstillingsoppgave PDFs.
 - All payroll runs for the income year must be posted (`Bokført`), and A07
   reconciliation should show `0,00` kr difference before handing out final

@@ -31,7 +31,7 @@ follows.
 
 ## Development setup
 
-Prerequisites: Python ≥ 3.12, [uv](https://docs.astral.sh/uv/), Node ≥ 22.23.4,
+Prerequisites: Python ≥ 3.12, [uv](https://docs.astral.sh/uv/), Node ≥ 22.23.5,
 [pnpm](https://pnpm.io). See [README.md](README.md#getting-started) for the
 full quickstart.
 
@@ -54,8 +54,8 @@ CI must be green. Run the same checks locally:
 | Backend lint/format | `uv run ruff check .` / `uv run ruff format .` (in `backend/`) |
 | Backend types | `uv run mypy src tests` |
 | Backend tests | `uv run pytest` |
-| Frontend tests | `pnpm test` (in `frontend/`, `ansatt/`, and `timelister/`) |
-| Frontend types | `pnpm check` (in `frontend/`, `ansatt/`, and `timelister/`) |
+| Frontend tests | `pnpm test` (in `frontend/`, `ansatt/`, and `timelister/`) + `pnpm test:workers` (in `frontend/`) |
+| Frontend types | `pnpm check` (in `frontend/`, `ansatt/`, and `timelister/`), `pnpm check:workers` (in `frontend/`), and `pnpm check:shared` (in `ansatt/` and `timelister/`) |
 | Frontend build | `pnpm build` (in `frontend/`, `ansatt/`, and `timelister/`) |
 | What search engines see | `pnpm check:seo`, after `pnpm build` |
 | English i18n coverage (100%) | `pnpm check:i18n --strict` (in `frontend/`), `pnpm check:i18n` (in `ansatt/` & `timelister/`), after `pnpm build` |

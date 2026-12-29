@@ -25,15 +25,20 @@ uploaded to the nettbank.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» in this company. A «Leser» can
-  view existing batches but cannot create or approve new ones.
+- The role «Medlem», «Regnskapsfører», «Administrator», or «Eier» can draft a
+  payment batch from supplier invoices or posted payroll runs. Approving a
+  batch, adding manual payment lines, overriding creditor account/BIC/country,
+  or disabling two-person approval requires «Administrator» or «Eier»
+  (`organization:manage`). A «Leser» can view existing batches but cannot
+  create or approve them.
 - At least one company bank account is registered under «Selskapet» →
   «Kontonummer»:
   [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md).
 - Supplier invoices to pay are registered under «Leverandørfakturaer» with the
   supplier's bank account number, and any payroll run to pay has been posted.
 - If «Krev to-personers godkjenning» is left checked (recommended), a second
-  colleague with «Medlem» or higher must approve the batch.
+  colleague with «Administrator» or «Eier» (`organization:manage`) must approve
+  the batch.
 
 ## Steps
 
@@ -51,18 +56,21 @@ uploaded to the nettbank.
      posted payroll run. Leave «Ta med forskuddstrekk til Skatteetaten
      (7694.05.24802)» ticked to include the tax withholding transfer, and enter
      «KID til Skatteetaten (valgfritt)» if you have the KID from A-melding.
-   - Under «Manuell betaling (skatt, MVA eller annet)», optionally add manual
-     MVA, tax, domestic or international transfers by filling in «Type»,
-     «Mottakers navn», «Kontonummer eller IBAN», «BIC/SWIFT (valgfritt)»,
-     «Valuta», «Mottakerland», «Beløp», and either «KID (valgfritt)» or
-     «Melding (hvis uten KID)», then pressing «Legg til manuell linje».
+   - Under «Manuell betaling (skatt, MVA eller annet)» (requires
+     «Administrator» or «Eier»), optionally add manual MVA, tax, domestic or
+     international transfers by filling in «Type», «Mottakers navn»,
+     «Kontonummer eller IBAN», «BIC/SWIFT (valgfritt)», «Valuta»,
+     «Mottakerland», «Beløp», and either «KID (valgfritt)» or «Melding (hvis
+     uten KID)», then pressing «Legg til manuell linje».
 3. Keep «Krev to-personers godkjenning» checked for four-eyes control, or
-   uncheck it if you are the only user in the company.
+   uncheck it if you are the only user in the company (unchecking requires
+   «Administrator» or «Eier», `organization:manage`).
 4. Press «Opprett betalingsbunt». The batch appears under «Betalingsbunter»
    with status «Utkast».
-5. Approve the batch by pressing «Godkjenn bunt» (when two-person approval is
-   on, another user logs in and presses «Godkjenn bunt»). The status changes to
-   «Godkjent».
+5. Approve the batch by pressing «Godkjenn bunt» (requires «Administrator» or
+   «Eier»; when two-person approval is on, another colleague with
+   «Administrator» or «Eier» logs in and presses «Godkjenn bunt»). The status
+   changes to «Godkjent».
 6. Press «Last ned pain.001.xml» and upload the downloaded XML file in your
    online bank's remittering / ISO 20022 upload view. The status updates to
    «Eksportert».
@@ -78,7 +86,7 @@ uploaded to the nettbank.
 | «Selskapet har ingen registrert bankkonto ennå.» | No company bank account is registered yet | Follow «Legg til kontonummer under Selskapet» and return to «Betalinger» |
 | «Kontonummeret har ugyldig mod-11 kontrollsiffer.» | The 11-digit Norwegian recipient account failed mod-11 check | Check the digits on the invoice or supplier card and fix the typo |
 | «KID-nummeret har feil kontrollsiffer (MOD10/MOD11).» | The KID failed Norwegian checksum validation | Re-read the KID from the invoice or A-melding |
-| No «Godkjenn bunt» button, with message «To-personers godkjenning krever at en annen bruker godkjenner bunten.» | You created the batch and two-person approval is active | Ask another colleague with «Medlem», «Administrator» or «Eier» role to approve it |
+| No «Godkjenn bunt» button, with message «To-personers godkjenning krever at en annen kollega godkjenner bunten.» | You created the batch and two-person approval is active | Ask another colleague with «Administrator» or «Eier» role (`organization:manage`) to approve it |
 | «Last ned pain.001.xml» is not shown | The batch is still «Utkast» or was «Avvist» | Complete approval first, or create a corrected batch if the bank rejected it |
 | «Fikk ikke lest pain.002-filen.» | The uploaded XML is not a `pain.002` report or belongs to another batch reference | Confirm you selected the bank's `pain.002` file matching this batch's reference |
 

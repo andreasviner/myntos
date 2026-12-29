@@ -184,7 +184,3 @@ API_V1_ROUTERS: tuple[APIRouter, ...] = (
     feedback.router,
     operator.router,
 )
-
-api_router = APIRouter()
-for _router in API_V1_ROUTERS:
-    api_router.include_router(_router)

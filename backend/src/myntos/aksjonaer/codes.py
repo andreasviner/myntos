@@ -335,3 +335,67 @@ def validate_foreign_id(raw: str) -> str:
             "utenlandsk aksjonær-ID må ha formen UTL etterfulgt av 9 siffer"
         )
     return cleaned
+
+
+EVENT_SUBTYPES: dict[EventType, tuple[str, ...]] = {
+    EventType.STIFTELSE: tuple(EMISJON_SUBTYPES),
+    EventType.NYEMISJON: tuple(EMISJON_SUBTYPES),
+    EventType.OVERDRAGELSE: tuple(OVERDRAGELSE_SUBTYPES),
+    EventType.UTBYTTE: tuple(UTBYTTE_SUBTYPES),
+    EventType.FONDSEMISJON: tuple(FONDSEMISJON_SUBTYPES),
+    EventType.KAPITALFORHOYELSE_PALYDENDE: tuple(KAPITALFORHOYELSE_PALYDENDE_SUBTYPES),
+    EventType.KAPITALNEDSETTELSE: tuple(KAPITALNEDSETTELSE_SUBTYPES),
+    EventType.LIKVIDASJON: tuple(LIKVIDASJON_SUBTYPES),
+    EventType.FUSJON_TILGANG: tuple(FUSJON_TILGANG_SUBTYPES),
+    EventType.FISJON_TILGANG: tuple(FISJON_TILGANG_SUBTYPES),
+    EventType.FUSJON_AVGANG: tuple(FUSJON_AVGANG_SUBTYPES),
+    EventType.FISJON_AVGANG: tuple(FISJON_AVGANG_SUBTYPES),
+    EventType.UTFISJONERING_PALYDENDE: tuple(UTFISJONERING_SUBTYPES),
+    EventType.KLASSEENDRING: tuple(KLASSEENDRING_SUBTYPES),
+    EventType.TILBAKEBETALING_KAPITAL: tuple(TILBAKEBETALING_KAPITAL_SUBTYPES),
+}
+
+
+def validate_event_subtype(event_type: EventType, subtype: str | None) -> str | None:
+    """Validate and canonicalise ``subtype`` against the allowed RF-1086 code table."""
+    if subtype is None:
+        return None
+    cleaned = subtype.strip()
+    if not cleaned:
+        return None
+    allowed = EVENT_SUBTYPES.get(event_type)
+    if allowed is None:
+        raise InvalidAksjonaerDataError(
+            f"hendelsestypen «{event_type.value}» støtter ikke undertype ({cleaned})"
+        )
+    canonical_by_folded = {code.casefold(): code for code in allowed}
+    matched = canonical_by_folded.get(cleaned.casefold())
+    if matched is None:
+        valid_list = ", ".join(allowed)
+        raise InvalidAksjonaerDataError(
+            f"ugyldig undertype «{cleaned}» for hendelsestypen «{event_type.value}» "
+            f"(tillatte verdier: {valid_list})"
+        )
+    return matched
+
+
+def event_requires_positive_line_shares(event_type: EventType, subtype: str | None) -> bool:
+    """Whether every shareholder line on this event must carry at least 1 share."""
+    if event_type in (
+        EventType.STIFTELSE,
+        EventType.NYEMISJON,
+        EventType.OVERDRAGELSE,
+        EventType.SPLITT,
+        EventType.SPLEIS,
+        EventType.LIKVIDASJON,
+        EventType.FUSJON_TILGANG,
+        EventType.FISJON_TILGANG,
+        EventType.FUSJON_AVGANG,
+        EventType.FISJON_AVGANG,
+    ):
+        return True
+    if event_type is EventType.FONDSEMISJON:
+        return (subtype or "nye_aksjer").strip().casefold() == "nye_aksjer"
+    if event_type is EventType.KLASSEENDRING:
+        return (subtype or "SD_INN").strip().upper() in ("SD_INN", "SD_UT")
+    return False

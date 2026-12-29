@@ -9,9 +9,11 @@ import { describe, expect, it } from 'vitest';
 import type { ReportLine, ReportYear, Summary } from './api';
 import {
   accountTypeLabel,
+  areDecimalTotalsEqual,
   booksBehind,
   defaultDateRange,
   formatVatRate,
+  isNetVatRefund,
   isZeroAmount,
   parseReportTab,
   rowsOf,
@@ -113,13 +115,23 @@ describe('statutory report helpers', () => {
     expect(defaultDateRange([], 2026)).toEqual({ fra: '2026-01-01', til: '2026-12-31' });
   });
 
-  it('checks zero decimal strings without float conversion', () => {
+  it('checks zero decimal strings, total equality, and VAT refund sign without float drift', () => {
     expect(isZeroAmount('0')).toBe(true);
     expect(isZeroAmount('0.00')).toBe(true);
     expect(isZeroAmount('-0.00')).toBe(true);
     expect(isZeroAmount('0.01')).toBe(false);
     expect(isZeroAmount('-1250.50')).toBe(false);
     expect(isZeroAmount(null)).toBe(true);
+
+    expect(areDecimalTotalsEqual('0', '0.00')).toBe(true);
+    expect(areDecimalTotalsEqual('-0.00', '0.00')).toBe(true);
+    expect(areDecimalTotalsEqual('100.00', '100.01')).toBe(false);
+
+    expect(isNetVatRefund('-0.00')).toBe(false);
+    expect(isNetVatRefund('0.00')).toBe(false);
+    expect(isNetVatRefund('250.00')).toBe(false);
+    expect(isNetVatRefund('-0.01')).toBe(true);
+    expect(isNetVatRefund('-1250.50')).toBe(true);
   });
 
   it('formats fractional VAT rates into Norwegian percentages without float drift', () => {
@@ -128,6 +140,7 @@ describe('statutory report helpers', () => {
     expect(formatVatRate('0.120000')).toBe('12 %');
     expect(formatVatRate('0.111100')).toBe('11,11 %');
     expect(formatVatRate('0.000000')).toBe('0 %');
+    expect(formatVatRate('-0.000000')).toBe('0 %');
   });
 
   it('maps account types and VAT sides to Norwegian labels', () => {

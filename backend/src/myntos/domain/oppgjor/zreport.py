@@ -42,7 +42,6 @@ from myntos.domain.ledger.chart import (
     CASH_VARIANCE_INCOME_ACCOUNT,
     GIFT_CARD_LIABILITY_ACCOUNT,
     NO_VAT_CODE,
-    OPPGJOR_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
     PAYMENT_CLEARING_ACCOUNT,
     Z_REPORT_VOUCHER_TYPE,
@@ -52,11 +51,14 @@ from myntos.domain.oppgjor.common import (
     ZERO,
     BookedOppgjorVoucher,
     PlannedVoucherLine,
+    _reject_nul,
+    check_computed_money,
     check_money,
     clean_source_document_id,
     default_income_account,
     load_accounts_by_number,
     load_tax_codes_by_code,
+    lock_company_for_oppgjor,
     period_warnings,
     post_oppgjor_voucher,
     resolve_account_booking,
@@ -198,6 +200,15 @@ def _validate_structure(payload: ZReportPayload) -> tuple[str | None, Decimal]:
         raise InvalidOppgjorError("dagsoppgjøret må ha minst en betalingslinje")
     if len(payload.payment_lines) > MAX_ZREPORT_LINES:
         raise InvalidOppgjorError(f"dagsoppgjøret kan ha høyst {MAX_ZREPORT_LINES} betalingslinjer")
+    _reject_nul(payload.description)
+    _reject_nul(payload.variance_reason)
+    for sale in payload.sales_lines:
+        _reject_nul(sale.tax_code)
+        _reject_nul(sale.income_account)
+        _reject_nul(sale.description)
+    for pay in payload.payment_lines:
+        _reject_nul(pay.account_number)
+        _reject_nul(pay.description)
     z_number = clean_source_document_id(payload.z_number, label="Z-rapportnummer")
     tolerance = check_money(
         payload.variance_tolerance, label="grense for kassedifferanse", allow_zero=True
@@ -216,11 +227,7 @@ async def _find_standing_duplicate_z_report(
 ) -> Transaction | None:
     """Return an unreversed Z-report voucher matching ``(company, date, z_number)``."""
     if lock_journal:
-        await db.scalar(
-            select(Journal.id)
-            .where(Journal.company_id == company.id, Journal.journal_id == OPPGJOR_JOURNAL_ID)
-            .with_for_update()
-        )
+        await lock_company_for_oppgjor(db, company, settlement_date)
     rev = aliased(Transaction)
     rev_journal = aliased(Journal)
     stmt = (
@@ -246,6 +253,7 @@ async def _find_standing_duplicate_z_report(
         )
         .options(selectinload(Transaction.lines))
         .order_by(Transaction.id.desc())
+        .execution_options(populate_existing=True)
     )
     if z_number is not None:
         stmt = stmt.where(func.lower(func.trim(Transaction.source_document_id)) == z_number.lower())
@@ -265,16 +273,19 @@ async def _plan_z_report(
     payload: ZReportPayload,
     *,
     for_booking: bool,
+    include_preview_checks: bool = True,
 ) -> tuple[ZReportPreview, dict[str, Account], dict[str, TaxCode]]:
     z_number, tolerance = _validate_structure(payload)
     base_desc = _z_description(payload, z_number)
 
-    accounts = await load_accounts_by_number(db, company)
+    accounts = await load_accounts_by_number(db, company, populate_existing=for_booking)
     wanted_codes = {line.tax_code.strip() for line in payload.sales_lines} | {NO_VAT_CODE}
-    tax_codes = await load_tax_codes_by_code(db, company, wanted_codes)
+    tax_codes = await load_tax_codes_by_code(
+        db, company, wanted_codes, populate_existing=for_booking
+    )
 
     warnings: list[str] = []
-    if not for_booking:
+    if not for_booking and include_preview_checks:
         warnings.extend(await period_warnings(db, company, payload.settlement_date))
     will_create: list[str] = []
 
@@ -330,7 +341,7 @@ async def _plan_z_report(
                 credit=ZERO,
             )
         )
-        total_payments += amount
+        total_payments = check_computed_money(total_payments + amount)
 
     # 2. Sales side (Credit revenue accounts net of VAT + Credit 2700 output VAT).
     vat_acc_desc: str | None = None
@@ -421,12 +432,12 @@ async def _plan_z_report(
                 )
             )
 
-        total_sales_gross += gross
-        total_sales_net += net
-        total_vat += vat
+        total_sales_gross = check_computed_money(total_sales_gross + gross)
+        total_sales_net = check_computed_money(total_sales_net + net)
+        total_vat = check_computed_money(total_vat + vat)
 
     # 3. Cash variance (kassedifferanse).
-    variance = total_payments - total_sales_gross
+    variance = check_computed_money(total_payments - total_sales_gross)
     variance_account: str | None = None
     if variance != ZERO:
         if not payload.allow_variance:
@@ -539,14 +550,14 @@ async def _plan_z_report(
                 f"({var_desc}, mva-kode 0)."
             )
 
-    total_debit = sum((ln.debit for ln in planned), start=ZERO)
-    total_credit = sum((ln.credit for ln in planned), start=ZERO)
+    total_debit = check_computed_money(sum((ln.debit for ln in planned), start=ZERO))
+    total_credit = check_computed_money(sum((ln.credit for ln in planned), start=ZERO))
     if total_debit != total_credit:
         raise UnbalancedZReportError(
             f"bilaget er ikke i balanse: debet {total_debit} mot kredit {total_credit}"
         )
 
-    if not for_booking and not payload.allow_duplicate:
+    if not for_booking and include_preview_checks and not payload.allow_duplicate:
         existing_dup = await _find_standing_duplicate_z_report(
             db,
             company=company,
@@ -601,27 +612,34 @@ async def book_z_report(
     allow_duplicate: bool = False,
 ) -> BookedOppgjorVoucher:
     """Post an immutable balanced Z-report voucher in journal ``BILAG`` (``dagsoppgjor``)."""
-    preview, accounts, tax_codes = await _plan_z_report(db, company, payload, for_booking=True)
+    # Validate inputs read-only first (zero DB mutations), then always acquire
+    # canonical Company -> FinancialYear -> Journal(BILAG) locks before
+    # duplicate checking, on-demand account seeding, and posting.
+    validated, _, _ = await _plan_z_report(
+        db, company, payload, for_booking=False, include_preview_checks=False
+    )
+    await lock_company_for_oppgjor(db, company, validated.settlement_date)
     if not (allow_duplicate or payload.allow_duplicate):
         existing = await _find_standing_duplicate_z_report(
             db,
             company=company,
-            settlement_date=preview.settlement_date,
-            z_number=preview.z_number,
-            total_debit=preview.total_debit,
-            lock_journal=True,
+            settlement_date=validated.settlement_date,
+            z_number=validated.z_number,
+            total_debit=validated.total_debit,
+            lock_journal=False,
         )
         if existing is not None:
             ref_label = (
-                f"Dagsoppgjøret {preview.z_number}"
-                if preview.z_number
+                f"Dagsoppgjøret {validated.z_number}"
+                if validated.z_number
                 else "Et identisk dagsoppgjør"
             )
             raise DuplicateSettlementError(
-                f"{ref_label} per {preview.settlement_date:%d.%m.%Y} er allerede bokført "
+                f"{ref_label} per {validated.settlement_date:%d.%m.%Y} er allerede bokført "
                 f"(bilag {existing.transaction_id}). Reverser det eksisterende bilaget først "
                 "dersom du vil bokføre dagsoppgjøret på nytt."
             )
+    preview, accounts, tax_codes = await _plan_z_report(db, company, payload, for_booking=True)
     return await post_oppgjor_voucher(
         db,
         company=company,

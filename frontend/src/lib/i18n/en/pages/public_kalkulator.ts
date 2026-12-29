@@ -2,8 +2,15 @@
  * English translation bundle for `/kalkulator/*` (public Norwegian accounting calculators).
  */
 
-import type { TranslationBundle } from '../../types';
+import type { PatternRule, TranslationBundle } from '../../types';
+import { KR_AMOUNT_PATTERN } from './public_helpers';
 import { PUBLIC_SHARED_EXACT } from "./public_shared";
+
+function formatEnKr(amount: string): string {
+  const [whole = '', dec] = amount.trim().split(',');
+  const enWhole = whole.replace(/[\s\u00a0]+/g, ',');
+  return dec !== undefined ? `NOK ${enWhole}.${dec}` : `NOK ${enWhole}`;
+}
 
 const EXACT: Record<string, string> = {
   ...PUBLIC_SHARED_EXACT,
@@ -26,7 +33,6 @@ const EXACT: Record<string, string> = {
   'Mer for norske AS og ENK': 'More for Norwegian AS and ENK companies',
   'Trenger du selve regnskapsprogrammet bak tallene? Hele kjerneregnskapet i Myntos er gratis (0 kr for alltid) for både AS, ENK og holdingselskaper.':
     'Need the accounting software behind the numbers? Myntos’s full core accounting program is free (NOK 0 forever) for AS, ENK, and holding companies.',
-  'Beste gratis regnskapsprogram (2026)': 'Best free accounting software (2026)',
   'Regnskapsprogram for AS': 'Accounting software for AS',
   'Regnskapsprogram for ENK': 'Accounting software for ENK',
   'Kontohjelp (NS 4102)': 'Account helper (NS 4102)',
@@ -51,7 +57,6 @@ const EXACT: Record<string, string> = {
     'When must a business register for VAT in Norway?',
   'Du skal registrere bedriften i Merverdiavgiftsregisteret når avgiftspliktig omsetning overstiger 50 000 kr i løpet av en 12-månedersperiode (140 000 kr for veldedige og allmennyttige organisasjoner).':
     'You must register in the Norwegian VAT Register when taxable turnover exceeds NOK 50,000 over any 12-month period (NOK 140,000 for charitable and non-profit organisations).',
-  'Beløp (kr)': 'Amount (NOK)',
   Beregningsretning: 'Calculation direction',
   'Legg til mva (eks. → inkl.)': 'Add VAT (excl. → incl.)',
   'Trekk ut mva (inkl. → eks.)': 'Extract VAT (incl. → excl.)',
@@ -60,11 +65,8 @@ const EXACT: Record<string, string> = {
   '12 % – Persontransport, overnatting og kino': '12% – Passenger transport, lodging, and cinema',
   '0 % – Fritatt eller unntatt mva': '0% – Zero-rated or exempt',
   Resultat: 'Result',
-  '1 250,00 kr': 'NOK 1,250.00',
   'Beløp inkl. 25 % mva': 'Amount incl. 25% VAT',
-  '1 000,00 kr': 'NOK 1,000.00',
   'Merverdiavgift (mva)': 'Value added tax (VAT)',
-  '250,00 kr': 'NOK 250.00',
 
   'Arbeidsgiveravgift- og lønnskostnadskalkulator': 'Employer’s national insurance & payroll cost calculator',
   'Arbeidsgiveravgift og lønnskostnad (2026–2027)': 'Employer’s AGA & payroll cost (2026–2027)',
@@ -103,14 +105,8 @@ const EXACT: Record<string, string> = {
   '14,3 % (over 60 år, 5 uker)': '14.3% (over age 60, 5 weeks)',
   'OTP-sats (%)': 'OTP pension rate (%)',
   'Total lønnskostnad per år': 'Total annual employer cost',
-  '845 481 kr': 'NOK 845,481',
-  '70 457 kr/mnd (+30,1 % over bruttolønn)': 'NOK 70,457/mo (+30.1% above gross salary)',
   'Brutto årslønn': 'Gross annual salary',
-  '650 000 kr': 'NOK 650,000',
-  '78 000 kr': 'NOK 78,000',
-  '13 000 kr': 'NOK 13,000',
   'Arbeidsgiveravgift (lønn, feriepenger og OTP)': 'Employer’s AGA (salary, holiday pay, and OTP)',
-  '104 481 kr': 'NOK 104,481',
 
   Kjøregodtgjørelsekalkulator: 'Mileage allowance calculator',
   'Kjøregodtgjørelse-kalkulator (2026–2027)': 'Mileage allowance calculator (2026–2027)',
@@ -143,11 +139,9 @@ const EXACT: Record<string, string> = {
   'Tilhenger (+1,00 kr/km)': 'Trailer (+NOK 1.00/km)',
   'Skogs- eller anleggsvei (+1,00 kr/km)': 'Forest or construction road (+NOK 1.00/km)',
   'Samlet kjøregodtgjørelse': 'Total mileage allowance',
-  '875,00 kr': 'NOK 875.00',
   '3,50 kr/km (trekkfritt)': 'NOK 3.50/km (tax-free)',
   'Skattefri (trekkfri) del': 'Tax-free portion',
   'Skatte- og AGA-pliktig overskudd': 'Taxable and AGA-liable excess',
-  '0,00 kr': 'NOK 0.00',
   'For enkeltpersonforetak (ENK) gjelder standardsatsen (3,50 kr/km) kun under 6 000 km yrkeskjøring i året. Ved 6 000 km eller mer regnes bilen som yrkesbil.':
     'For sole proprietorships (ENK), the flat rate (NOK 3.50/km) only applies under 6,000 km of business driving per year. At 6,000 km or more the car is treated as a business vehicle.',
 
@@ -164,30 +158,24 @@ const EXACT: Record<string, string> = {
   'Gratis regnskapsprogram for AS og holding →': 'Free accounting software for AS and holding →',
   'Hva er samlet skatt på utbytte i 2026 og 2027?': 'What is the total tax on dividends in 2026 and 2027?',
   'Først betaler aksjeselskapet 22 % selskapsskatt av overskuddet. Deretter beskattes utbyttet (utover skjermingsfradrag) med 37,84 % (22 % ganget med oppjusteringsfaktoren 1,72). Samlet effektiv marginalskatt på utbytte er dermed 51,52 %.':
-    'First the AS pays 22% corporate tax on profits. Then the dividend (above skjermingsfradrag) is taxed at 37.84% (22% multiplied by the 1.72 upward factor), giving a combined marginal tax rate of 51.52%.',
+    'First the AS pays 22% corporate tax on profits. Then the dividend (above the shielding deduction) is taxed at 37.84% (22% multiplied by the 1.72 upward factor), giving a combined marginal tax rate of 51.52%.',
   'Når lønner det seg med lønn fremfor utbytte i AS?':
     'When does salary beat dividends in a Norwegian AS?',
   'I de fleste soner gir lønn lavere samlet skatt og fulle trygderettigheter (sykepenger og pensjonsopptjening opp til 7,1 G) inntil marginalskatten på lønn passerer samlet utbytteskatt, typisk rundt innslagspunktet for trinn 3 i trinnskatten (725 050 kr i 2026 og 754 050 kr i 2027).':
-    'In most AGA zones salary gives lower total tax and full social security rights (sick pay and pension accrual up to 7.1 G) until marginal salary tax exceeds combined dividend tax, typically around bracket 3 of trinnskatt (NOK 725,050 in 2026 and NOK 754,050 in 2027).',
+    'In most AGA zones salary gives lower total tax and full social security rights (sick pay and pension accrual up to 7.1 G) until marginal salary tax exceeds combined dividend tax, typically around bracket 3 of bracket tax (trinnskatt: NOK 725,050 in 2026 and NOK 754,050 in 2027).',
   'Tar kalkulatoren hensyn til skjermingsfradrag og pensjon?':
-    'Does the calculator include skjermingsfradrag and pension?',
+    'Does the calculator include the shielding deduction and pension?',
   'Kalkulatoren bruker 2026- og 2027-satser for selskapsskatt, arbeidsgiveravgift, alminnelig inntekt, trygdeavgift, trinnskatt og utbytte uten skjermingsfradrag eller andre private fradrag, for å gi et rent sammenligningsgrunnlag.':
-    'The calculator uses 2026 and 2027 rates for corporate tax, AGA, ordinary income tax, national insurance, bracket tax, and dividends without skjermingsfradrag or personal deductions, giving a clean baseline comparison.',
+    'The calculator uses 2026 and 2027 rates for corporate tax, AGA, ordinary income tax, national insurance, bracket tax, and dividends without the shielding deduction or personal deductions, giving a clean baseline comparison.',
   'Overskudd i selskapet før lønn/skatt (kr)': 'Company profit before salary/tax (NOK)',
   'Bruttolønn i kombinasjonsalternativet (kr)': 'Gross salary in the mix option (NOK)',
   'Beregnet etter valgt års satser uten skjermingsfradrag og andre private fradrag (22 % selskapsskatt, 37,84 % utbytteskatt, trinnskatt og trygdeavgift).':
-    'Calculated using the selected year’s rates without skjermingsfradrag or personal deductions (22% corporate tax, 37.84% dividend tax, bracket tax, and national insurance).',
+    'Calculated using the selected year’s rates without the shielding deduction or personal deductions (22% corporate tax, 37.84% dividend tax, bracket tax, and national insurance).',
   'Netto utbetalt på privatkonto (kombinasjon)': 'Net take-home pay (combination)',
-  '611 974 kr': 'NOK 611,974',
-  'Samlet effektiv skatt og AGA: 38,8 %': 'Combined effective tax and AGA: 38.8%',
   '100 % lønn (netto utbetalt)': '100% salary (net take-home)',
-  '595 000 kr': 'NOK 595,000',
   '100 % utbytte (netto utbetalt)': '100% dividend (net take-home)',
-  '484 848 kr': 'NOK 484,848',
   'Miks: bruttolønn + AGA': 'Mix: gross salary + AGA',
-  '827 225 kr': 'NOK 827,225',
   'Miks: brutto utbytte etter 22 % selskapsskatt': 'Mix: gross dividend after 22% corporate tax',
-  '134 765 kr': 'NOK 134,765',
 
   'ENK eller AS-kalkulator': 'ENK vs. AS calculator',
   'ENK eller AS-kalkulator (2026–2027)': 'ENK vs. AS calculator (2026–2027)',
@@ -202,7 +190,7 @@ const EXACT: Record<string, string> = {
   'Hva er skatteforskjellen mellom ENK og AS i 2026 og 2027?':
     'What is the tax difference between ENK and AS in 2026 and 2027?',
   'I et ENK beskattes hele næringsoverskuddet personlig hvert år uten minstefradrag og med 10,8 % trygdeavgift i 2026 (10,7 % i 2027), pluss 22 % skatt på alminnelig inntekt og trinnskatt. I et AS får du minstefradrag og 7,6 % trygdeavgift på lønn i 2026 (7,5 % i 2027), men selskapet betaler arbeidsgiveravgift (0–14,1 %). Overskudd som blir stående i AS-et beskattes kun med 22 % selskapsskatt.':
-    'In an ENK all annual business profit is taxed personally with no minstefradrag and 10.8% national insurance in 2026 (10.7% in 2027), plus 22% ordinary income tax and bracket tax. In an AS salary qualifies for minstefradrag and 7.6% national insurance in 2026 (7.5% in 2027) while the company pays AGA (0–14.1%). Profit retained inside the AS is taxed at just 22%.',
+    'In an ENK all annual business profit is taxed personally with no minimum standard deduction (minstefradrag) and 10.8% national insurance in 2026 (10.7% in 2027), plus 22% ordinary income tax and bracket tax. In an AS salary qualifies for the minimum standard deduction and 7.6% national insurance in 2026 (7.5% in 2027) while the company pays AGA (0–14.1%). Profit retained inside the AS is taxed at just 22%.',
   'Når lønner det seg å bytte fra ENK til AS?': 'When is it worth switching from ENK to AS?',
   'AS blir ofte gunstig når du vil begrense personlig økonomisk risiko, når du tjener mer enn du trenger å ta ut privat (slik at overskudd kan reinvesteres etter kun 22 % selskapsskatt), eller når du ønsker fulle arbeidstakerrettigheter som sykepenger fra dag 17 og dagpenger.':
     'An AS often pays off when you want limited personal liability, earn more than you withdraw privately (reinvesting profits after only 22% corporate tax), or want full employee rights such as sick pay from day 17 and unemployment benefits.',
@@ -213,17 +201,13 @@ const EXACT: Record<string, string> = {
   'Årsoverskudd før eierlønn og skatt (kr)': 'Annual profit before owner salary and tax (NOK)',
   'Arbeidsgiveravgiftssone for AS (2026–2027)': 'AGA zone for AS (2026–2027)',
   'Sammenligner ENK (10,8 % trygdeavgift i 2026 / 10,7 % i 2027, uten minstefradrag) mot AS når hele overskuddet tas ut som lønn (7,6 % / 7,5 % trygdeavgift + AGA), samt sparing i AS etter 22 % selskapsskatt.':
-    'Compares ENK (10.8% national insurance in 2026 / 10.7% in 2027, no minstefradrag) against AS taking 100% as salary (7.6% / 7.5% national insurance + AGA), plus retaining profit in an AS after 22% corporate tax.',
+    'Compares ENK (10.8% national insurance in 2026 / 10.7% in 2027, no minimum standard deduction) against AS taking 100% as salary (7.6% / 7.5% national insurance + AGA), plus retaining profit in an AS after 22% corporate tax.',
   'Netto utbetalt ved 100 % uttak': 'Net take-home pay at 100% payout',
-  '511 046 kr': 'NOK 511,046',
   'AS (lønn) vs. ENK: se sammenligning under': 'AS (salary) vs. ENK: see comparison below',
   'ENK: netto etter skatt (trygdeavgift)': 'ENK: net after tax (national insurance)',
-  '519 428 kr': 'NOK 519,428',
   'AS: netto utbetalt som lønn (etter AGA og skatt)': 'AS: net take-home as salary (after AGA and tax)',
   'AS: bruttolønn + arbeidsgiveravgift': 'AS: gross salary + employer’s AGA',
-  '701 139 kr + 98 861 kr': 'NOK 701,139 + NOK 98,861',
   'AS: beholdt i selskapet etter 22 % selskapsskatt': 'AS: retained in company after 22% corporate tax',
-  '624 000 kr': 'NOK 624,000',
 
   'Timepriskalkulator for konsulenter og frilansere': 'Hourly rate calculator for consultants and freelancers',
   'Timepriskalkulator (AS og ENK)': 'Hourly rate calculator (AS and ENK)',
@@ -248,7 +232,6 @@ const EXACT: Record<string, string> = {
     'Should hourly rates be quoted with or without VAT to B2B clients?',
   'Til bedriftskunder (B2B) oppgis timeprisen vanligvis eks. mva, mens priser rettet mot forbrukere (privatpersoner) alltid skal oppgis inkl. 25 % mva.':
     'For business clients (B2B), hourly rates are normally quoted excl. VAT, while prices aimed at consumers must always be shown incl. 25% VAT.',
-  Selskapsform: 'Company type',
   'Aksjeselskap (AS – inkl. 12 % feriepenger, 2 % OTP og AGA)':
     'Limited company (AS – incl. 12% holiday pay, 2% OTP, and AGA)',
   'Enkeltpersonforetak (ENK – næringsoverskudd før skatt)':
@@ -259,26 +242,110 @@ const EXACT: Record<string, string> = {
   'Arbeidsuker per år': 'Working weeks per year',
   'Arbeidsgiveravgiftssone (kun AS)': 'AGA zone (AS only)',
   'Nødvendig timepris eks. mva': 'Required hourly rate excl. VAT',
-  '750 kr/t': 'NOK 750/hr',
-  '938 kr/t inkl. 25 % mva': 'NOK 938/hr incl. 25% VAT',
   'Dagspris eks. mva (7,5 t)': 'Day rate excl. VAT (7.5 hr)',
-  '5 625 kr': 'NOK 5,625',
   'Fakturerbare timer per år': 'Billable hours per year',
-  '1 320 timer': '1,320 hours',
   'Nødvendig årsomsetning eks. mva': 'Required annual revenue excl. VAT',
-  '990 518 kr': 'NOK 990,518',
   'Nødvendig snittomsetning per måned': 'Required average monthly revenue',
-  '82 543 kr': 'NOK 82,543',
   'Før tallene rett i et gratis regnskapsprogram':
     'Book your figures straight into a free accounting program',
   'Myntos beregner mva, lønn, arbeidsgiveravgift, kjørebok og skattemelding automatisk til 0 kr for alltid, med direkte innlevering til Altinn.':
     'Myntos calculates VAT, payroll, employer’s AGA, mileage logs, and tax returns automatically for NOK 0 forever, with direct Altinn filing.',
-  'Opprett gratis konto': 'Create free account',
   'Flere gratis regnskapskalkulatorer': 'More free accounting calculators',
 };
 
+const PATTERNS: readonly PatternRule[] = [
+  KR_AMOUNT_PATTERN,
+  {
+    pattern: /^([−-])\s*(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr$/,
+    replace: (_m, sign: string, amount: string) => `${sign}${formatEnKr(amount)}`,
+  },
+  {
+    pattern: /^Beløp (inkl\.|eks\.) (\d+(?:,\d+)?) % mva$/,
+    replace: (_m, mode: string, rate: string) =>
+      `Amount ${mode === 'inkl.' ? 'incl.' : 'excl.'} ${rate.replace(',', '.')}% VAT`,
+  },
+  {
+    pattern: /^Statens reiseregulativ \((\d+(?:,\d+)?)\s*kr\/km i (\d{4})\)$/,
+    replace: (_m, rate: string, yr: string) =>
+      `Government travel rate (${formatEnKr(rate)}/km in ${yr})`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr\/km \(trekkfritt\)$/,
+    replace: (_m, rate: string) => `${formatEnKr(rate)}/km (tax-free)`,
+  },
+  {
+    pattern:
+      /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr\/km \((\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr trekkfritt\)$/,
+    replace: (_m, rate: string, free: string) =>
+      `${formatEnKr(rate)}/km (${formatEnKr(free)} tax-free)`,
+  },
+  {
+    pattern:
+      /^Beregnet etter (\d{4})-satser uten skjermingsfradrag og andre private fradrag \(22 % selskapsskatt, 37,84 % utbytteskatt, (\d{4}) trinnskatt og trygdeavgift (\d+(?:,\d+)?) %\)\.$/,
+    replace: (_m, yr1: string, yr2: string, trygd: string) =>
+      `Calculated with ${yr1} rates excluding shield deduction and other personal deductions (22% corporate tax, 37.84% dividend tax, ${yr2} bracket tax, and ${trygd.replace(',', '.')}% national insurance).`,
+  },
+  {
+    pattern:
+      /^Sammenligner ENK \((\d+(?:,\d+)?) % trygdeavgift i (\d{4}), uten minstefradrag\) mot AS når hele overskuddet tas ut som lønn \((\d+(?:,\d+)?) % trygdeavgift \+ AGA\), samt sparing i AS etter 22 % selskapsskatt\.$/,
+    replace: (_m, trygdEnk: string, yr: string, trygdWage: string) =>
+      `Compares ENK (${trygdEnk.replace(',', '.')}% national insurance in ${yr}, no minstefradrag) against AS taking 100% as salary (${trygdWage.replace(',', '.')}% national insurance + AGA), plus retaining profit in an AS after 22% corporate tax.`,
+  },
+  {
+    pattern: /^Samlet effektiv skatt og AGA: (\d+(?:,\d+)?) %$/,
+    replace: (_m, pct: string) => `Combined effective tax and AGA: ${pct.replace(',', '.')}%`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr \((\d+(?:,\d+)?) %\)$/,
+    replace: (_m, amt: string, pct: string) => `${formatEnKr(amt)} (${pct.replace(',', '.')}%)`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr \+ (\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr$/,
+    replace: (_m, a: string, b: string) => `${formatEnKr(a)} + ${formatEnKr(b)}`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr\/mnd \(\+(\d+(?:,\d+)?) % over bruttolønn\)$/,
+    replace: (_m, amt: string, pct: string) =>
+      `${formatEnKr(amt)}/mo (+${pct.replace(',', '.')}% above gross salary)`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr\/t$/,
+    replace: (_m, amt: string) => `${formatEnKr(amt)}/hr`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr\/t inkl\. (\d+(?:,\d+)?) % mva$/,
+    replace: (_m, amt: string, rate: string) =>
+      `${formatEnKr(amt)}/hr incl. ${rate.replace(',', '.')}% VAT`,
+  },
+  {
+    pattern: /^(\d+(?:[\s\u00a0]\d{3})*) timer$/,
+    replace: (_m, hrs: string) => `${hrs.replace(/[\s\u00a0]+/g, ',')} hours`,
+  },
+  {
+    pattern: /^Netto utbetalt ved 100 % uttak \((\d{4})\)$/,
+    replace: 'Net take-home pay at 100% payout ($1)',
+  },
+  {
+    pattern: /^ENK: netto etter skatt \((\d+(?:,\d+)?) % trygdeavgift\)$/,
+    replace: (_m, pct: string) =>
+      `ENK: net after tax (${pct.replace(',', '.')}% national insurance)`,
+  },
+  {
+    pattern: /^AS gir (\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr mer utbetalt enn ENK i denne sonen$/,
+    replace: (_m, amt: string) =>
+      `AS yields ${formatEnKr(amt)} more take-home pay than ENK in this zone`,
+  },
+  {
+    pattern:
+      /^ENK gir (\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr mer ved 100 % uttak; AS gir 22 % skatt på spart overskudd$/,
+    replace: (_m, amt: string) =>
+      `ENK yields ${formatEnKr(amt)} more at 100% payout; AS taxes retained profit at 22%`,
+  },
+];
+
 const bundle: TranslationBundle = {
   exact: EXACT,
+  patterns: PATTERNS,
 };
 
 export default bundle;

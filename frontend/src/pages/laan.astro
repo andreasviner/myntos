@@ -35,7 +35,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
   </details>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter lån og utbytte …" />
   </div>
@@ -48,6 +48,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       id="tab-laan"
       role="tab"
       aria-selected="true"
+      aria-controls="panel-laan"
     >
       Lån og nedbetaling
     </button>
@@ -57,13 +58,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       id="tab-utbytte"
       role="tab"
       aria-selected="false"
+      aria-controls="panel-utbytte"
     >
       Utbytte (AS)
     </button>
   </div>
 
   {/* Fane 1: Lån og nedbetaling */}
-  <div id="panel-laan" hidden>
+  <div id="panel-laan" role="tabpanel" aria-labelledby="tab-laan" hidden>
     <section class="card" id="loans-card">
       <div class="card-head">
         <h2 class="card-title">Registrerte lån</h2>
@@ -78,7 +80,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           + Registrer nytt lån
         </button>
       </div>
-      <p class="status" id="loans-list-status" hidden></p>
+      <p class="status" id="loans-list-status" role="status" hidden></p>
       <div class="empty-box empty-box-compact" id="no-loans" hidden>
         <Mascot pose="bank" width={92} />
         <p>Ingen lån registrert ennå.</p>
@@ -213,13 +215,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <button type="submit" class="btn btn-primary" id="btn-create-loan">Registrer lån</button>
           <button type="button" class="btn btn-ghost" id="btn-cancel-loan-form" hidden>Avbryt</button>
         </div>
-        <p class="status" id="loan-form-status" hidden></p>
+        <p class="status" id="loan-form-status" role="status" hidden></p>
       </form>
     </section>
   </div>
 
   {/* Fane 2: Utbytte (AS) */}
-  <div id="panel-utbytte" hidden>
+  <div id="panel-utbytte" role="tabpanel" aria-labelledby="tab-utbytte" hidden>
     <section class="card enk-notice" id="enk-dividend-note" hidden>
       <h2 class="card-title">Utbytte gjelder aksjeselskap (AS)</h2>
       <p>
@@ -287,7 +289,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Registrer utbyttevedtak
           </button>
         </div>
-        <p class="status" id="dividend-form-status" hidden></p>
+        <p class="status" id="dividend-form-status" role="status" hidden></p>
       </form>
     </section>
 
@@ -295,7 +297,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="card-head">
         <h2 class="card-title">Utbyttevedtak og utbetalinger</h2>
       </div>
-      <p class="status" id="dividends-list-status" hidden></p>
+      <p class="status" id="dividends-list-status" role="status" hidden></p>
       <div class="empty-box empty-box-compact" id="no-dividends" hidden>
         <Mascot pose="tom" width={92} />
         <p>Ingen utbyttevedtak registrert ennå.</p>
@@ -619,7 +621,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { normaliseAmount } from '../lib/amount';
   import {
     ApiError,
     bookDividendPayout,
@@ -658,7 +659,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type UpdateLoanPayload,
   } from '../lib/api';
   import { currentCompany as pickCompany, loadCompanies } from '../lib/company';
-  import { refreshAfterWrite } from '../lib/async_guards';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
   import { buildDocumentPanel } from '../lib/dokumentpanel';
@@ -666,6 +667,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { t } from '../lib/i18n';
   import {
     activeLoanEvents,
+    addMonthIso,
     canBookDrawdown,
     canBookExpansion,
     canBookInstalment,
@@ -685,16 +687,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     eligibleInterestAccounts,
     eligibleLoanAccounts,
     formatInterestRate,
+    formatRateForInput,
     hasActiveLoanEvents,
     initialTabFromHash,
     interestSettlementLabel,
     isFlexibleLoan,
+    isPositiveDecimal,
     loanEventTypeLabel,
     loanStatusLabel,
     loanStatusTone,
     loanTypeLabel,
     loanVoucherUrl,
     repaymentTypeLabel,
+    validateDividendFormInput,
+    validateLoanFormInput,
+    validateLoanInstalmentInput,
+    validateLoanInterestInput,
+    validatePositiveAmountInput,
   } from '../lib/laan';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -767,6 +776,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let rateManuallyEdited = false;
   let activeTab: 'laan' | 'utbytte' = initialTabFromHash(window.location.hash);
   const loadedSchedules = new Map<number, LoanScheduleResponse>();
+  const refreshSeq = createRequestSequence();
+  const scheduleSeqs = new Map<number, ReturnType<typeof createRequestSequence>>();
   // Dokumentarkivet, for «Dokumenter» på hvert lån. null når det ikke kunne
   // hentes: da vises ikke knappen, heller enn en tom liste som ser sann ut.
   let archiveDocs: ArchiveDocument[] | null = null;
@@ -777,20 +788,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return currentCompany !== null && canInCompany(currentCompany, 'ledger:write');
   }
 
-  function errorMessage(err: unknown, fallback: string): string {
-    return err instanceof ApiError ? err.message : fallback;
+  function markNoTranslate<T extends HTMLElement>(node: T): T {
+    node.setAttribute('data-no-translate', '');
+    return node;
   }
 
-  function addMonthIso(iso: string): string {
-    const parts = iso.split('-').map(Number);
-    const y = parts[0] ?? new Date().getFullYear();
-    const m = parts[1] ?? 1;
-    const d = parts[2] ?? 1;
-    const nextMonth = m === 12 ? 1 : m + 1;
-    const nextYear = m === 12 ? y + 1 : y;
-    const maxDay = new Date(nextYear, nextMonth, 0).getDate();
-    const day = Math.min(d, maxDay);
-    return `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  function invalidateSchedule(loanId: number): void {
+    loadedSchedules.delete(loanId);
+    scheduleSeqs.get(loanId)?.invalidate();
+  }
+
+  function errorMessage(err: unknown, fallback: string): string {
+    return err instanceof ApiError ? err.message : fallback;
   }
 
   function setTab(tab: 'laan' | 'utbytte'): void {
@@ -864,16 +873,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const opt = document.createElement('option');
       opt.value = String(party.id);
       opt.textContent = party.name;
+      markNoTranslate(opt);
       loanPartySelect.append(opt);
     }
-  }
-
-  function formatRateForInput(rate: string): string {
-    const trimmed = rate.includes('.') ? rate.replace(/0+$/, '').replace(/\.$/, '') : rate;
-    const parts = trimmed.split('.');
-    const decimals = parts[1] ?? '';
-    const padded = decimals.length < 2 ? `${parts[0]}.${decimals.padEnd(2, '0')}` : trimmed;
-    return padded.replace('.', ',');
   }
 
   function createMetric(label: string, value: string): HTMLDivElement {
@@ -894,6 +896,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (tone) badge.dataset.tone = tone;
     badge.textContent = text;
     return badge;
+  }
+
+  function makeInlineField(labelText: string, control: HTMLElement): HTMLLabelElement {
+    const label = document.createElement('label');
+    label.className = 'field';
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    label.append(span, control);
+    return label;
+  }
+
+  function makeInput(opts: {
+    type?: string;
+    value?: string;
+    placeholder?: string;
+    inputMode?: string;
+    maxLength?: number;
+  } = {}): HTMLInputElement {
+    const inp = document.createElement('input');
+    inp.type = opts.type ?? 'text';
+    if (opts.value !== undefined) inp.value = opts.value;
+    if (opts.placeholder !== undefined) inp.placeholder = opts.placeholder;
+    if (opts.inputMode !== undefined) inp.inputMode = opts.inputMode;
+    if (opts.maxLength !== undefined) inp.maxLength = opts.maxLength;
+    return inp;
+  }
+
+  function makeInlineFooter(
+    slot: HTMLElement,
+    submitLabel: string,
+    submitClass = 'btn btn-primary btn-small',
+  ): { actions: HTMLDivElement; submitBtn: HTMLButtonElement; statusEl: HTMLParagraphElement } {
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.setAttribute('role', 'status');
+    statusEl.hidden = true;
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = submitClass;
+    submitBtn.textContent = submitLabel;
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+    return { actions, submitBtn, statusEl };
   }
 
   function buildScheduleTable(schedule: LoanScheduleResponse): HTMLDivElement {
@@ -1004,6 +1055,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const title = document.createElement('h3');
       title.className = 'item-title';
       title.textContent = `${loan.name} (${loan.lender_name})`;
+      markNoTranslate(title);
 
       const flexible = isFlexibleLoan(loan);
       const badges = document.createElement('div');
@@ -1021,7 +1073,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         badges.append(
           createBadge(`${formatInterestRate(loan.annual_interest_rate)} / ${loan.term_months} mnd`),
         );
-      } else if (flexible && Number(loan.annual_interest_rate) > 0) {
+      } else if (flexible && isPositiveDecimal(loan.annual_interest_rate)) {
         badges.append(createBadge(`Rente ${formatInterestRate(loan.annual_interest_rate)}`));
       }
       left.append(title, badges);
@@ -1036,6 +1088,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const note = document.createElement('p');
         note.className = 'item-note';
         note.textContent = loan.notes;
+        markNoTranslate(note);
         left.append(note);
       }
 
@@ -1045,7 +1098,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const metrics = document.createElement('div');
       metrics.className = 'metrics';
       metrics.append(createMetric('Opprinnelig hovedstol', kroner(loan.principal_amount)));
-      if (flexible || Number(loan.principal_expanded) > 0) {
+      if (flexible || isPositiveDecimal(loan.principal_expanded)) {
         metrics.append(createMetric('Utvidet gjeld', kroner(loan.principal_expanded)));
       }
       metrics.append(
@@ -1053,7 +1106,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         createMetric('Nedbetalt avdrag', kroner(loan.principal_repaid)),
         createMetric('Bokførte renter', kroner(loan.interest_paid)),
       );
-      if (!flexible || Number(loan.fees_paid) > 0) {
+      if (!flexible || isPositiveDecimal(loan.fees_paid)) {
         metrics.append(createMetric('Betalte gebyrer', kroner(loan.fees_paid)));
       }
       card.append(metrics);
@@ -1177,22 +1230,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : 'Vis nedbetalingsplan';
         btnSchedule.addEventListener('click', async () => {
           if (!scheduleSlot.hidden) {
-            loadedSchedules.delete(loan.id);
+            invalidateSchedule(loan.id);
             show(scheduleSlot, false);
             btnSchedule.textContent = 'Vis nedbetalingsplan';
             return;
           }
-          if (!currentCompany) return;
+          if (!currentCompany || btnSchedule.disabled) return;
+          let seq = scheduleSeqs.get(loan.id);
+          if (!seq) {
+            seq = createRequestSequence();
+            scheduleSeqs.set(loan.id, seq);
+          }
+          const ticket = seq.next();
           btnSchedule.disabled = true;
           btnSchedule.textContent = 'Beregner plan …';
           clearStatus(loansListStatus);
           try {
             const schedule = await getLoanSchedule(currentCompany.id, loan.id);
+            if (!seq.isCurrent(ticket) || !loansData.some((l) => l.id === loan.id)) return;
             loadedSchedules.set(loan.id, schedule);
             scheduleSlot.replaceChildren(buildScheduleTable(schedule));
             show(scheduleSlot, true);
             btnSchedule.textContent = 'Skjul nedbetalingsplan';
           } catch (err) {
+            if (!seq.isCurrent(ticket)) return;
             setStatus(loansListStatus, errorMessage(err, 'Kunne ikke hente nedbetalingsplanen.'));
             btnSchedule.textContent = 'Vis nedbetalingsplan';
           } finally {
@@ -1440,6 +1501,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const opt = document.createElement('option');
       opt.value = String(party.id);
       opt.textContent = party.name;
+      markNoTranslate(opt);
       partySelect.append(opt);
     }
     partySelect.value = loan.party_id !== null ? String(loan.party_id) : '';
@@ -1489,6 +1551,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const statusEl = document.createElement('p');
     statusEl.className = 'status';
+    statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
     const actions = document.createElement('div');
@@ -1516,73 +1579,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
 
       const isFlex = repaymentSelect.value === 'fleksibelt';
-      const rateRaw = rateInput.value.trim();
-      const rate = rateRaw === '' && isFlex ? '0.0000' : normaliseAmount(rateRaw, 4);
-      const fee = isFlex ? '0.00' : normaliseAmount(feeInput.value, 2);
-      const termMonths = isFlex ? null : Number.parseInt(monthsInput.value, 10);
-      const rawPrincipal = principalInput.value.trim();
-      const principal = principalEditable
-        ? rawPrincipal === '' && isFlex
-          ? '0.00'
-          : normaliseAmount(rawPrincipal, 2)
-        : loan.principal_amount;
-
-      if (!nameInput.value.trim() || !lenderInput.value.trim()) {
-        setStatus(statusEl, 'Oppgi både lånenavn og långiver.');
-        return;
-      }
-      if (principal === null || (isFlex ? Number(principal) < 0 : Number(principal) <= 0)) {
-        setStatus(
-          statusEl,
-          isFlex
-            ? 'Oppgi en gyldig hovedstol (0 eller høyere).'
-            : 'Oppgi en gyldig hovedstol større enn null.',
-        );
-        return;
-      }
-      if (rate === null || Number(rate) < 0) {
-        setStatus(statusEl, 'Oppgi en gyldig nominell årsrente (for eksempel 5,75).');
-        return;
-      }
-      if (fee === null || Number(fee) < 0) {
-        setStatus(statusEl, 'Oppgi et gyldig termingebyr (0 eller høyere).');
-        return;
-      }
-      if (!isFlex && (termMonths === null || !Number.isFinite(termMonths) || termMonths < 1 || termMonths > 600)) {
-        setStatus(statusEl, 'Løpetiden må være mellom 1 og 600 måneder.');
-        return;
-      }
-      if (!startInput.value || (!isFlex && !firstPaymentInput.value)) {
-        setStatus(
-          statusEl,
-          isFlex ? 'Oppgi startdato.' : 'Oppgi både startdato og første forfallsdato.',
-        );
+      const checked = validateLoanFormInput({
+        name: nameInput.value,
+        lenderName: lenderInput.value,
+        repaymentType: repaymentSelect.value as RepaymentType,
+        principalRaw: principalInput.value,
+        principalEditable,
+        existingPrincipal: loan.principal_amount,
+        rateRaw: rateInput.value,
+        feeRaw: feeInput.value,
+        monthsRaw: monthsInput.value,
+        startDate: startInput.value,
+        firstPaymentDate: firstPaymentInput.value,
+        requireDates: true,
+      });
+      if (!checked.ok) {
+        setStatus(statusEl, checked.error);
         return;
       }
 
       const payload: UpdateLoanPayload = {
-        name: nameInput.value.trim(),
-        lender_name: lenderInput.value.trim(),
+        name: checked.value.name,
+        lender_name: checked.value.lenderName,
         loan_type: typeSelect.value as LoanType,
         interest_account_number: interestAccountSelect.value || '8150',
         party_id: partySelect.value ? Number(partySelect.value) : null,
-        annual_interest_rate: rate,
-        term_months: isFlex ? null : termMonths,
+        annual_interest_rate: checked.value.rate,
+        term_months: checked.value.termMonths,
         repayment_type: repaymentSelect.value as RepaymentType,
         start_date: startInput.value,
         first_payment_date: isFlex ? null : firstPaymentInput.value,
-        monthly_fee: fee,
+        monthly_fee: checked.value.fee,
         notes: notesInput.value.trim() || null,
       };
       if (accountEditable && accountSelect.value) {
         payload.liability_account_number = accountSelect.value;
       }
       if (principalEditable) {
-        payload.principal_amount = principal;
+        payload.principal_amount = checked.value.principal;
       }
 
       submitBtn.disabled = true;
@@ -1590,10 +1628,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       try {
         const updated = await updateLoan(currentCompany.id, loan.id, payload);
         show(slot, false);
-        loadedSchedules.delete(loan.id);
+        invalidateSchedule(loan.id);
         await refreshAfterWrite(refreshAll, loansListStatus, `Lånet «${updated.name}» ble oppdatert.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke oppdatere lånet.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Lagre endringer';
       }
@@ -1665,6 +1704,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const statusEl = document.createElement('p');
     statusEl.className = 'status';
+    statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
     const actions = document.createElement('div');
@@ -1684,7 +1724,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
       clearStatus(loansListStatus);
 
@@ -1698,7 +1738,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         submitBtn.textContent = 'Reverserer og sletter …';
         try {
           const res = await reverseAndDeleteLoan(currentCompany.id, loan.id, reason);
-          loadedSchedules.delete(loan.id);
+          show(slot, false);
+          invalidateSchedule(loan.id);
           openDocPanels.delete(loan.id);
           const voucherList = res.reversal_voucher_nos.join(', ');
           const msg =
@@ -1708,6 +1749,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           await refreshAfterWrite(refreshAll, loansListStatus, msg);
         } catch (err) {
           setStatus(statusEl, errorMessage(err, 'Kunne ikke reversere og slette lånet.'));
+        } finally {
           submitBtn.disabled = false;
           submitBtn.textContent = 'Reverser bilag og slett lån';
         }
@@ -1718,11 +1760,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       submitBtn.textContent = 'Sletter …';
       try {
         await deleteLoan(currentCompany.id, loan.id);
-        loadedSchedules.delete(loan.id);
+        show(slot, false);
+        invalidateSchedule(loan.id);
         openDocPanels.delete(loan.id);
         await refreshAfterWrite(refreshAll, loansListStatus, `Lånet «${loan.name}» ble slettet.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke slette lånet.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bekreft sletting';
       }
@@ -1741,48 +1785,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const grid = document.createElement('div');
     grid.className = 'inline-grid';
-
-    const dateLabel = document.createElement('label');
-    dateLabel.className = 'field';
-    const dateSpan = document.createElement('span');
-    dateSpan.textContent = 'Utbetalingsdato';
-    const dateInput = document.createElement('input');
-    dateInput.type = 'date';
-    dateInput.value = loan.start_date;
-    dateLabel.append(dateSpan, dateInput);
-
-    const bankLabel = document.createElement('label');
-    bankLabel.className = 'field';
-    const bankSpan = document.createElement('span');
-    bankSpan.textContent = 'Bankkonto';
-    const bankInput = document.createElement('input');
-    bankInput.type = 'text';
-    bankInput.value = '1920';
-    bankLabel.append(bankSpan, bankInput);
-
-    grid.append(dateLabel, bankLabel);
-
-    const statusEl = document.createElement('p');
-    statusEl.className = 'status';
-    statusEl.hidden = true;
-
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const submitBtn = document.createElement('button');
-    submitBtn.type = 'submit';
-    submitBtn.className = 'btn btn-primary btn-small';
-    submitBtn.textContent = 'Bekreft utbetaling';
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => show(slot, false));
-    actions.append(submitBtn, cancelBtn);
+    const dateInput = makeInput({ type: 'date', value: loan.start_date });
+    const bankInput = makeInput({ value: '1920' });
+    grid.append(makeInlineField('Utbetalingsdato', dateInput), makeInlineField('Bankkonto', bankInput));
+    const { actions, submitBtn, statusEl } = makeInlineFooter(slot, 'Bekreft utbetaling');
 
     form.append(title, grid, actions, statusEl);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
       submitBtn.disabled = true;
       submitBtn.textContent = 'Bokfører utbetaling …';
@@ -1792,9 +1803,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           payment_account: bankInput.value.trim() || '1920',
         });
         show(slot, false);
+        invalidateSchedule(loan.id);
         await refreshAfterWrite(refreshAll, loansListStatus, `Låneutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utbetalingen.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bekreft utbetaling';
       }
@@ -1813,72 +1826,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const grid = document.createElement('div');
     grid.className = 'inline-grid';
-
-    const dateLabel = document.createElement('label');
-    dateLabel.className = 'field';
-    const dateSpan = document.createElement('span');
-    dateSpan.textContent = 'Dato';
-    const dateInput = document.createElement('input');
-    dateInput.type = 'date';
-    dateInput.value = todayIso();
-    dateLabel.append(dateSpan, dateInput);
-
-    const amountLabel = document.createElement('label');
-    amountLabel.className = 'field';
-    const amountSpan = document.createElement('span');
-    amountSpan.textContent = 'Beløp (kr)';
-    const amountInput = document.createElement('input');
-    amountInput.type = 'text';
-    amountInput.inputMode = 'decimal';
-    amountInput.placeholder = '25 000,00';
-    amountLabel.append(amountSpan, amountInput);
-
-    const bankLabel = document.createElement('label');
-    bankLabel.className = 'field';
-    const bankSpan = document.createElement('span');
-    bankSpan.textContent = 'Bankkonto';
-    const bankInput = document.createElement('input');
-    bankInput.type = 'text';
-    bankInput.value = '1920';
-    bankLabel.append(bankSpan, bankInput);
-
-    const descLabel = document.createElement('label');
-    descLabel.className = 'field';
-    const descSpan = document.createElement('span');
-    descSpan.textContent = 'Beskrivelse (valgfritt)';
-    const descInput = document.createElement('input');
-    descInput.type = 'text';
-    descInput.maxLength = 255;
-    descInput.placeholder = 'For eksempel Innskudd fra eier';
-    descLabel.append(descSpan, descInput);
-
-    grid.append(dateLabel, amountLabel, bankLabel, descLabel);
-
-    const statusEl = document.createElement('p');
-    statusEl.className = 'status';
-    statusEl.hidden = true;
-
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const submitBtn = document.createElement('button');
-    submitBtn.type = 'submit';
-    submitBtn.className = 'btn btn-primary btn-small';
-    submitBtn.textContent = 'Bekreft utvidelse';
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => show(slot, false));
-    actions.append(submitBtn, cancelBtn);
+    const dateInput = makeInput({ type: 'date', value: todayIso() });
+    const amountInput = makeInput({ inputMode: 'decimal', placeholder: '25 000,00' });
+    const bankInput = makeInput({ value: '1920' });
+    const descInput = makeInput({ maxLength: 255, placeholder: 'For eksempel Innskudd fra eier' });
+    grid.append(
+      makeInlineField('Dato', dateInput),
+      makeInlineField('Beløp (kr)', amountInput),
+      makeInlineField('Bankkonto', bankInput),
+      makeInlineField('Beskrivelse (valgfritt)', descInput),
+    );
+    const { actions, submitBtn, statusEl } = makeInlineFooter(slot, 'Bekreft utvidelse');
 
     form.append(title, grid, actions, statusEl);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
-      const amount = normaliseAmount(amountInput.value, 2);
-      if (amount === null || Number(amount) <= 0) {
-        setStatus(statusEl, 'Oppgi et gyldig beløp større enn null.');
+      const checked = validatePositiveAmountInput(amountInput.value);
+      if (!checked.ok) {
+        setStatus(statusEl, checked.error);
         return;
       }
       submitBtn.disabled = true;
@@ -1886,15 +1853,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       try {
         const res = await bookLoanExpansion(currentCompany.id, loan.id, {
           event_date: dateInput.value || todayIso(),
-          amount,
+          amount: checked.value,
           payment_account: bankInput.value.trim() || '1920',
           description: descInput.value.trim() || null,
         });
         show(slot, false);
-        loadedSchedules.delete(loan.id);
+        invalidateSchedule(loan.id);
         await refreshAfterWrite(refreshAll, loansListStatus, `Utvidelse av lån bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utvidelsen.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bekreft utvidelse';
       }
@@ -1924,14 +1892,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const grid = document.createElement('div');
     grid.className = 'inline-grid';
 
-    const dateLabel = document.createElement('label');
-    dateLabel.className = 'field';
-    const dateSpan = document.createElement('span');
-    dateSpan.textContent = 'Betalingsdato';
-    const dateInput = document.createElement('input');
-    dateInput.type = 'date';
-    dateInput.value = !flexible && next ? next.due_date : todayIso();
-    dateLabel.append(dateSpan, dateInput);
+    const dateInput = makeInput({ type: 'date', value: !flexible && next ? next.due_date : todayIso() });
+    const dateLabel = makeInlineField('Betalingsdato', dateInput);
 
     const typeSelect = document.createElement('select');
     const optTermin = document.createElement('option');
@@ -1941,75 +1903,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     optExtra.value = 'ekstra_avdrag';
     optExtra.textContent = 'Ekstra avdrag';
     typeSelect.append(optTermin, optExtra);
-    if (flexible) {
-      typeSelect.value = 'ekstra_avdrag';
-    }
+    if (flexible) typeSelect.value = 'ekstra_avdrag';
 
-    const principalLabel = document.createElement('label');
-    principalLabel.className = 'field';
-    const principalSpan = document.createElement('span');
-    principalSpan.textContent = `Avdrag (konto ${loan.liability_account_number})`;
-    const principalInput = document.createElement('input');
-    principalInput.type = 'text';
-    principalInput.inputMode = 'decimal';
-    if (flexible) {
-      principalInput.value = '';
-      principalInput.placeholder = loan.remaining_principal.replace('.', ',');
-    } else {
-      principalInput.value = next ? next.principal.replace('.', ',') : '0,00';
-    }
-    principalLabel.append(principalSpan, principalInput);
+    const principalInput = makeInput(
+      flexible
+        ? { inputMode: 'decimal', value: '', placeholder: loan.remaining_principal.replace('.', ',') }
+        : { inputMode: 'decimal', value: next ? next.principal.replace('.', ',') : '0,00' },
+    );
+    const principalLabel = makeInlineField(`Avdrag (konto ${loan.liability_account_number})`, principalInput);
 
-    const interestLabel = document.createElement('label');
-    interestLabel.className = 'field';
-    const interestSpan = document.createElement('span');
-    interestSpan.textContent = 'Renter (kr)';
-    const interestInput = document.createElement('input');
-    interestInput.type = 'text';
-    interestInput.inputMode = 'decimal';
-    interestInput.value = !flexible && next ? next.interest.replace('.', ',') : '0,00';
-    interestLabel.append(interestSpan, interestInput);
+    const interestInput = makeInput({
+      inputMode: 'decimal',
+      value: !flexible && next ? next.interest.replace('.', ',') : '0,00',
+    });
+    const interestLabel = makeInlineField('Renter (kr)', interestInput);
 
-    const interestAccLabel = document.createElement('label');
-    interestAccLabel.className = 'field';
-    const interestAccSpan = document.createElement('span');
-    interestAccSpan.textContent = 'Rentekonto';
     const interestAccSelect = document.createElement('select');
     populateInterestAccountSelect(interestAccSelect, defaultInterestAccount);
-    interestAccLabel.append(interestAccSpan, interestAccSelect);
+    const interestAccLabel = makeInlineField('Rentekonto', interestAccSelect);
 
-    const feeLabel = document.createElement('label');
-    feeLabel.className = 'field';
-    const feeSpan = document.createElement('span');
-    feeSpan.textContent = 'Gebyr (konto 7770)';
-    const feeInput = document.createElement('input');
-    feeInput.type = 'text';
-    feeInput.inputMode = 'decimal';
-    feeInput.value = flexible
-      ? '0,00'
-      : next
-        ? next.fee.replace('.', ',')
-        : loan.monthly_fee.replace('.', ',');
-    feeLabel.append(feeSpan, feeInput);
+    const feeInput = makeInput({
+      inputMode: 'decimal',
+      value: flexible ? '0,00' : next ? next.fee.replace('.', ',') : loan.monthly_fee.replace('.', ','),
+    });
+    const feeLabel = makeInlineField('Gebyr (konto 7770)', feeInput);
 
-    const bankLabel = document.createElement('label');
-    bankLabel.className = 'field';
-    const bankSpan = document.createElement('span');
-    bankSpan.textContent = 'Betalingskonto';
-    const bankInput = document.createElement('input');
-    bankInput.type = 'text';
-    bankInput.value = '1920';
-    bankLabel.append(bankSpan, bankInput);
+    const bankInput = makeInput({ value: '1920' });
+    const bankLabel = makeInlineField('Betalingskonto', bankInput);
 
-    const descLabel = document.createElement('label');
-    descLabel.className = 'field';
-    const descSpan = document.createElement('span');
-    descSpan.textContent = 'Beskrivelse (valgfritt)';
-    const descInput = document.createElement('input');
-    descInput.type = 'text';
-    descInput.maxLength = 255;
-    descInput.placeholder = 'For eksempel Delvis tilbakebetaling til eier';
-    descLabel.append(descSpan, descInput);
+    const descInput = makeInput({
+      maxLength: 255,
+      placeholder: 'For eksempel Delvis tilbakebetaling til eier',
+    });
+    const descLabel = makeInlineField('Beskrivelse (valgfritt)', descInput);
 
     let advancedDetails: HTMLDetailsElement | null = null;
     if (flexible) {
@@ -2023,14 +1949,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       extraGrid.append(interestLabel, interestAccLabel, feeLabel);
       advancedDetails.append(summary, extraGrid);
     } else {
-      const typeLabel = document.createElement('label');
-      typeLabel.className = 'field';
-      const typeSpan = document.createElement('span');
-      typeSpan.textContent = 'Type';
-      typeLabel.append(typeSpan, typeSelect);
       grid.append(
         dateLabel,
-        typeLabel,
+        makeInlineField('Type', typeSelect),
         principalLabel,
         interestLabel,
         interestAccLabel,
@@ -2039,22 +1960,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
     }
 
-    const statusEl = document.createElement('p');
-    statusEl.className = 'status';
-    statusEl.hidden = true;
-
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const submitBtn = document.createElement('button');
-    submitBtn.type = 'submit';
-    submitBtn.className = 'btn btn-primary btn-small';
-    submitBtn.textContent = flexible ? 'Bokfør nedbetaling' : 'Bokfør betaling';
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => show(slot, false));
-    actions.append(submitBtn, cancelBtn);
+    const { actions, submitBtn, statusEl } = makeInlineFooter(
+      slot,
+      flexible ? 'Bokfør nedbetaling' : 'Bokfør betaling',
+    );
 
     if (advancedDetails) {
       form.append(title, grid, advancedDetails, actions, statusEl);
@@ -2063,20 +1972,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
-      const principalRaw = principalInput.value.trim();
-      const interestRaw = interestInput.value.trim();
-      const feeRaw = feeInput.value.trim();
-      const principal = principalRaw === '' ? '0.00' : normaliseAmount(principalRaw, 2);
-      const interest = interestRaw === '' ? '0.00' : normaliseAmount(interestRaw, 2);
-      const fee = feeRaw === '' ? '0.00' : normaliseAmount(feeRaw, 2);
-      if (principal === null || interest === null || fee === null) {
-        setStatus(statusEl, 'Sjekk at avdrag, renter og gebyr er gyldige beløp med maks to desimaler.');
-        return;
-      }
-      if (Number(principal) + Number(interest) + Number(fee) <= 0) {
-        setStatus(statusEl, 'Oppgi et beløp større enn null.');
+      const checked = validateLoanInstalmentInput({
+        principalRaw: principalInput.value,
+        interestRaw: interestInput.value,
+        feeRaw: feeInput.value,
+      });
+      if (!checked.ok) {
+        setStatus(statusEl, checked.error);
         return;
       }
       submitBtn.disabled = true;
@@ -2085,15 +1989,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const res = await bookLoanInstalment(currentCompany.id, loan.id, {
           event_date: dateInput.value || todayIso(),
           event_type: flexible ? 'ekstra_avdrag' : (typeSelect.value as 'termin' | 'ekstra_avdrag'),
-          principal_amount: principal,
-          interest_amount: interest,
-          fee_amount: fee,
+          principal_amount: checked.value.principal,
+          interest_amount: checked.value.interest,
+          fee_amount: checked.value.fee,
           payment_account: bankInput.value.trim() || '1920',
           interest_account_number: interestAccSelect.value || defaultInterestAccount,
           description: flexible ? descInput.value.trim() || null : null,
         });
         show(slot, false);
-        loadedSchedules.delete(loan.id);
+        invalidateSchedule(loan.id);
         await refreshAfterWrite(
           refreshAll,
           loansListStatus,
@@ -2109,6 +2013,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             flexible ? 'Kunne ikke bokføre nedbetalingen.' : 'Kunne ikke bokføre terminbetalingen.',
           ),
         );
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = flexible ? 'Bokfør nedbetaling' : 'Bokfør betaling';
       }
@@ -2130,19 +2035,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const grid = document.createElement('div');
     grid.className = 'inline-grid';
 
-    const dateLabel = document.createElement('label');
-    dateLabel.className = 'field';
-    const dateSpan = document.createElement('span');
-    dateSpan.textContent = 'Dato';
-    const dateInput = document.createElement('input');
-    dateInput.type = 'date';
-    dateInput.value = todayIso();
-    dateLabel.append(dateSpan, dateInput);
-
-    const modeLabel = document.createElement('label');
-    modeLabel.className = 'field';
-    const modeSpan = document.createElement('span');
-    modeSpan.textContent = 'Hvordan føres det?';
+    const dateInput = makeInput({ type: 'date', value: todayIso() });
     const modeSelect = document.createElement('select');
     for (const mode of ['bank', 'kapitalisert', 'paalopt'] as const) {
       const opt = document.createElement('option');
@@ -2150,63 +2043,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       opt.textContent = interestSettlementLabel(mode);
       modeSelect.append(opt);
     }
-    modeLabel.append(modeSpan, modeSelect);
-
-    const interestLabel = document.createElement('label');
-    interestLabel.className = 'field';
-    const interestSpan = document.createElement('span');
-    interestSpan.textContent = 'Renter (kr)';
-    const interestInput = document.createElement('input');
-    interestInput.type = 'text';
-    interestInput.inputMode = 'decimal';
-    interestInput.placeholder = '0,00';
-    interestLabel.append(interestSpan, interestInput);
-
-    const interestAccLabel = document.createElement('label');
-    interestAccLabel.className = 'field';
-    const interestAccSpan = document.createElement('span');
-    interestAccSpan.textContent = 'Rentekonto';
+    const interestInput = makeInput({ inputMode: 'decimal', placeholder: '0,00' });
     const interestAccSelect = document.createElement('select');
     populateInterestAccountSelect(interestAccSelect, defaultInterestAccount);
-    interestAccLabel.append(interestAccSpan, interestAccSelect);
-
-    const feeLabel = document.createElement('label');
-    feeLabel.className = 'field';
-    const feeSpan = document.createElement('span');
-    feeSpan.textContent = 'Gebyr (konto 7770)';
-    const feeInput = document.createElement('input');
-    feeInput.type = 'text';
-    feeInput.inputMode = 'decimal';
-    feeInput.value = '0,00';
-    feeLabel.append(feeSpan, feeInput);
-
-    const bankLabel = document.createElement('label');
-    bankLabel.className = 'field';
-    const bankSpan = document.createElement('span');
-    bankSpan.textContent = 'Betalingskonto';
-    const bankInput = document.createElement('input');
-    bankInput.type = 'text';
-    bankInput.value = '1920';
-    bankLabel.append(bankSpan, bankInput);
-
-    const descLabel = document.createElement('label');
-    descLabel.className = 'field';
-    const descSpan = document.createElement('span');
-    descSpan.textContent = 'Beskrivelse (valgfritt)';
-    const descInput = document.createElement('input');
-    descInput.type = 'text';
-    descInput.maxLength = 255;
-    descInput.placeholder = 'For eksempel Renter 1. termin eller årsrenter';
-    descLabel.append(descSpan, descInput);
+    const feeInput = makeInput({ inputMode: 'decimal', value: '0,00' });
+    const feeLabel = makeInlineField('Gebyr (konto 7770)', feeInput);
+    const bankInput = makeInput({ value: '1920' });
+    const bankLabel = makeInlineField('Betalingskonto', bankInput);
+    const descInput = makeInput({
+      maxLength: 255,
+      placeholder: 'For eksempel Renter 1. termin eller årsrenter',
+    });
 
     grid.append(
-      dateLabel,
-      modeLabel,
-      interestLabel,
-      interestAccLabel,
+      makeInlineField('Dato', dateInput),
+      makeInlineField('Hvordan føres det?', modeSelect),
+      makeInlineField('Renter (kr)', interestInput),
+      makeInlineField('Rentekonto', interestAccSelect),
       feeLabel,
       bankLabel,
-      descLabel,
+      makeInlineField('Beskrivelse (valgfritt)', descInput),
     );
 
     const modeHint = document.createElement('p');
@@ -2230,39 +2086,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     modeSelect.addEventListener('change', syncModeFields);
     syncModeFields();
 
-    const statusEl = document.createElement('p');
-    statusEl.className = 'status';
-    statusEl.hidden = true;
-
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const submitBtn = document.createElement('button');
-    submitBtn.type = 'submit';
-    submitBtn.className = 'btn btn-primary btn-small';
-    submitBtn.textContent = 'Bokfør renter og gebyr';
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-ghost btn-small';
-    cancelBtn.textContent = 'Avbryt';
-    cancelBtn.addEventListener('click', () => show(slot, false));
-    actions.append(submitBtn, cancelBtn);
+    const { actions, submitBtn, statusEl } = makeInlineFooter(slot, 'Bokfør renter og gebyr');
 
     form.append(title, grid, modeHint, actions, statusEl);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
       const mode = modeSelect.value as LoanInterestSettlement;
-      const interestRaw = interestInput.value.trim();
-      const feeRaw = feeInput.value.trim();
-      const interest = interestRaw === '' ? '0.00' : normaliseAmount(interestRaw, 2);
-      const fee = mode === 'paalopt' || feeRaw === '' ? '0.00' : normaliseAmount(feeRaw, 2);
-      if (interest === null || fee === null) {
-        setStatus(statusEl, 'Sjekk at renter og gebyr er gyldige beløp med maks to desimaler.');
-        return;
-      }
-      if (Number(interest) + Number(fee) <= 0) {
-        setStatus(statusEl, 'Oppgi renter eller gebyr større enn null.');
+      const checked = validateLoanInterestInput({
+        mode,
+        interestRaw: interestInput.value,
+        feeRaw: feeInput.value,
+      });
+      if (!checked.ok) {
+        setStatus(statusEl, checked.error);
         return;
       }
       submitBtn.disabled = true;
@@ -2270,18 +2108,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       try {
         const res = await bookLoanInterest(currentCompany.id, loan.id, {
           event_date: dateInput.value || todayIso(),
-          interest_amount: interest,
-          fee_amount: fee,
+          interest_amount: checked.value.interest,
+          fee_amount: checked.value.fee,
           settlement_mode: mode,
           interest_account_number: interestAccSelect.value || defaultInterestAccount,
           payment_account: bankInput.value.trim() || '1920',
           description: descInput.value.trim() || null,
         });
         show(slot, false);
-        loadedSchedules.delete(loan.id);
+        invalidateSchedule(loan.id);
         await refreshAfterWrite(refreshAll, loansListStatus, `Renter og gebyr bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre renter og gebyr.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bokfør renter og gebyr';
       }
@@ -2330,7 +2169,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const interestDisplay =
         event.interest_account_number &&
         event.interest_account_number !== '8150' &&
-        Number(event.interest_amount) > 0
+        isPositiveDecimal(event.interest_amount)
           ? `${kroner(event.interest_amount)} (${event.interest_account_number})`
           : kroner(event.interest_amount);
 
@@ -2379,7 +2218,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               async (explanation) => {
                 if (!currentCompany) return;
                 const res = await reverseLoanEvent(currentCompany.id, loan.id, event.id, explanation);
-                loadedSchedules.delete(loan.id);
+                show(reverseSlot, false);
+                invalidateSchedule(loan.id);
                 await refreshAfterWrite(refreshAll, loansListStatus, `Hendelsen ble reversert med bilag ${res.voucher_no}.`);
               },
             ),
@@ -2423,6 +2263,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const statusEl = document.createElement('p');
     statusEl.className = 'status';
+    statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
     const actions = document.createElement('div');
@@ -2441,6 +2282,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     form.append(title, field, actions, statusEl);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      if (!mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
       const reason = input.value.trim();
       if (reason.length < 10) {
@@ -2454,6 +2296,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         show(slot, false);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke reversere bilaget.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bekreft reversering';
       }
@@ -2500,6 +2343,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const note = document.createElement('p');
         note.className = 'item-note';
         note.textContent = decision.notes;
+        markNoTranslate(note);
         left.append(note);
       }
       top.append(left);
@@ -2523,6 +2367,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       payoutSlot.hidden = true;
       const reverseSlot = document.createElement('div');
       reverseSlot.hidden = true;
+      const closeDividendForms = (keep?: HTMLElement): void => {
+        for (const slot of [provisionSlot, payoutSlot, reverseSlot]) {
+          if (slot !== keep) show(slot, false);
+        }
+      };
 
       if (writable && decision.status === 'utkast') {
         const btnProv = document.createElement('button');
@@ -2530,6 +2379,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         btnProv.className = 'btn btn-primary btn-small';
         btnProv.textContent = 'Bokfør avsetning (8920/2800)';
         btnProv.addEventListener('click', () => {
+          closeDividendForms(provisionSlot);
           if (!provisionSlot.hidden) {
             show(provisionSlot, false);
             return;
@@ -2543,13 +2393,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (
         writable &&
         (decision.status === 'avsatt' || decision.status === 'delvis_utbetalt') &&
-        Number(decision.remaining_amount) > 0
+        isPositiveDecimal(decision.remaining_amount)
       ) {
         const btnPay = document.createElement('button');
         btnPay.type = 'button';
         btnPay.className = 'btn btn-primary btn-small';
         btnPay.textContent = 'Bokfør utbetaling (2800/1920)';
         btnPay.addEventListener('click', () => {
+          closeDividendForms(payoutSlot);
           if (!payoutSlot.hidden) {
             show(payoutSlot, false);
             return;
@@ -2566,6 +2417,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         btnRevProv.className = 'btn btn-ghost btn-small';
         btnRevProv.textContent = 'Reverser avsetning';
         btnRevProv.addEventListener('click', () => {
+          closeDividendForms(reverseSlot);
+          if (!reverseSlot.hidden) {
+            show(reverseSlot, false);
+            return;
+          }
           reverseSlot.replaceChildren(
             buildReverseBox(
               `Reverser utbytteavsetning (${dividendKindLabel(decision.kind)} ${decision.fiscal_year})`,
@@ -2577,6 +2433,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   decision.id,
                   explanation,
                 );
+                show(reverseSlot, false);
                 await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteavsetningen ble reversert med bilag ${res.voucher_no}.`);
               },
             ),
@@ -2592,7 +2449,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         btnDel.className = 'btn btn-ghost btn-small';
         btnDel.textContent = 'Slett utkast';
         btnDel.addEventListener('click', async () => {
-          if (!currentCompany) return;
+          if (!currentCompany || !mayWrite() || btnDel.disabled) return;
           if (
             !window.confirm(
               t(
@@ -2609,6 +2466,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             await refreshAfterWrite(refreshAll, dividendsListStatus, 'Utkastet til utbyttevedtak ble slettet.');
           } catch (err) {
             setStatus(dividendsListStatus, errorMessage(err, 'Kunne ikke slette utkastet.'));
+          } finally {
             btnDel.disabled = false;
           }
         });
@@ -2652,6 +2510,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const statusEl = document.createElement('p');
     statusEl.className = 'status';
+    statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
     const actions = document.createElement('div');
@@ -2670,7 +2529,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     form.append(title, grid, actions, statusEl);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
       submitBtn.disabled = true;
       submitBtn.textContent = 'Bokfører avsetning …';
@@ -2684,6 +2543,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteavsetning bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre avsetningen.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bekreft avsetning';
       }
@@ -2735,6 +2595,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const statusEl = document.createElement('p');
     statusEl.className = 'status';
+    statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
     const actions = document.createElement('div');
@@ -2753,11 +2614,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     form.append(title, grid, actions, statusEl);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!currentCompany) return;
+      if (!currentCompany || !mayWrite() || submitBtn.disabled) return;
       clearStatus(statusEl);
-      const amount = normaliseAmount(amtInput.value, 2);
-      if (amount === null || Number(amount) <= 0) {
-        setStatus(statusEl, 'Oppgi et gyldig utbetalingsbeløp større enn null.');
+      const checked = validatePositiveAmountInput(
+        amtInput.value,
+        t('Oppgi et gyldig utbetalingsbeløp større enn null.', 'Enter a valid payout amount greater than zero.'),
+      );
+      if (!checked.ok) {
+        setStatus(statusEl, checked.error);
         return;
       }
       submitBtn.disabled = true;
@@ -2765,13 +2629,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       try {
         const res = await bookDividendPayout(currentCompany.id, decision.id, {
           paid_on: dateInput.value || todayIso(),
-          amount,
+          amount: checked.value,
           payment_account: bankInput.value.trim() || '1920',
         });
         show(slot, false);
         await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utbetalingen.'));
+      } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Bekreft utbetaling';
       }
@@ -2852,6 +2717,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   payout.id,
                   explanation,
                 );
+                show(reverseSlot, false);
                 await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteutbetalingen ble reversert med bilag ${res.voucher_no}.`);
               },
             ),
@@ -2873,19 +2739,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function refreshAll(): Promise<void> {
     if (!currentCompany) return;
-    const [loansRes, divRes, archive] = await Promise.all([
-      listLoans(currentCompany.id),
-      listDividends(currentCompany.id),
-      // Lånene er det siden handler om; et arkiv som ikke svarer skal ikke ta
-      // dem med seg.
-      listArchiveDocuments(currentCompany.id).catch(() => null),
-    ]);
-    archiveDocs = archive;
-    loansData = loansRes.loans;
-    dividendsData = divRes.dividends;
-    isEnkCompany = divRes.is_enk;
-    renderLoans();
-    renderDividends();
+    const ticket = refreshSeq.next();
+    try {
+      const [loansRes, divRes, archive] = await Promise.all([
+        listLoans(currentCompany.id),
+        listDividends(currentCompany.id),
+        // Lånene er det siden handler om; et arkiv som ikke svarer skal ikke ta
+        // dem med seg.
+        listArchiveDocuments(currentCompany.id).catch(() => null),
+      ]);
+      if (!refreshSeq.isCurrent(ticket)) return;
+      archiveDocs = archive;
+      loansData = loansRes.loans;
+      dividendsData = divRes.dividends;
+      isEnkCompany = divRes.is_enk;
+      renderLoans();
+      renderDividends();
+    } catch (err) {
+      if (!refreshSeq.isCurrent(ticket)) return;
+      throw err;
+    }
   }
 
   loanTypeSelect.addEventListener('change', () => {
@@ -2925,6 +2798,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   tabLaanBtn.addEventListener('click', () => setTab('laan'));
   tabUtbytteBtn.addEventListener('click', () => setTab('utbytte'));
+  mainTabs.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault();
+    const next = activeTab === 'laan' ? 'utbytte' : 'laan';
+    setTab(next);
+    (next === 'laan' ? tabLaanBtn : tabUtbytteBtn).focus();
+  });
 
   btnToggleLoanForm.addEventListener('click', () => {
     loanFormExpanded = !loanFormExpanded;
@@ -2944,42 +2824,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   loanForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (!currentCompany) return;
+    if (!currentCompany || !mayWrite() || btnCreateLoan.disabled) return;
     clearStatus(loanFormStatus);
 
     const repaymentType = loanRepaymentSelect.value as RepaymentType;
     const isFlex = repaymentType === 'fleksibelt';
-    const principalRaw = loanPrincipalInput.value.trim();
-    const rateRaw = loanRateInput.value.trim();
-    const principal =
-      principalRaw === '' && isFlex ? '0.00' : normaliseAmount(principalRaw, 2);
-    const rate = rateRaw === '' && isFlex ? '0.0000' : normaliseAmount(rateRaw, 4);
-    const fee = isFlex ? '0.00' : normaliseAmount(loanFeeInput.value, 2);
-    const termMonths = isFlex ? null : Number.parseInt(loanMonthsInput.value, 10);
-
-    if (!loanNameInput.value.trim() || !loanLenderInput.value.trim()) {
-      setStatus(loanFormStatus, 'Oppgi både lånenavn og långiver.');
-      return;
-    }
-    if (principal === null || (isFlex ? Number(principal) < 0 : Number(principal) <= 0)) {
-      setStatus(
-        loanFormStatus,
-        isFlex
-          ? 'Oppgi en gyldig hovedstol (0 eller høyere).'
-          : 'Oppgi en gyldig hovedstol større enn null.',
-      );
-      return;
-    }
-    if (rate === null || Number(rate) < 0) {
-      setStatus(loanFormStatus, 'Oppgi en gyldig nominell årsrente (for eksempel 5,75).');
-      return;
-    }
-    if (fee === null || Number(fee) < 0) {
-      setStatus(loanFormStatus, 'Oppgi et gyldig termingebyr (0 eller høyere).');
-      return;
-    }
-    if (!isFlex && (termMonths === null || !Number.isFinite(termMonths) || termMonths < 1 || termMonths > 600)) {
-      setStatus(loanFormStatus, 'Løpetiden må være mellom 1 og 600 måneder.');
+    const checked = validateLoanFormInput({
+      name: loanNameInput.value,
+      lenderName: loanLenderInput.value,
+      repaymentType,
+      principalRaw: loanPrincipalInput.value,
+      principalEditable: true,
+      rateRaw: loanRateInput.value,
+      feeRaw: loanFeeInput.value,
+      monthsRaw: loanMonthsInput.value,
+      startDate: loanStartInput.value || todayIso(),
+      firstPaymentDate: loanFirstPaymentInput.value,
+      requireDates: false,
+    });
+    if (!checked.ok) {
+      setStatus(loanFormStatus, checked.error);
       return;
     }
 
@@ -2988,19 +2852,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     try {
       const startIso = loanStartInput.value || todayIso();
       await createLoan(currentCompany.id, {
-        name: loanNameInput.value.trim(),
-        lender_name: loanLenderInput.value.trim(),
+        name: checked.value.name,
+        lender_name: checked.value.lenderName,
         loan_type: loanTypeSelect.value as LoanType,
         liability_account_number: loanAccountSelect.value || null,
         interest_account_number: loanInterestAccountSelect.value || '8150',
         party_id: loanPartySelect.value ? Number(loanPartySelect.value) : null,
-        principal_amount: principal,
-        annual_interest_rate: rate,
-        term_months: isFlex ? null : termMonths,
+        principal_amount: checked.value.principal,
+        annual_interest_rate: checked.value.rate,
+        term_months: checked.value.termMonths,
         repayment_type: repaymentType,
         start_date: startIso,
         first_payment_date: isFlex ? null : loanFirstPaymentInput.value || addMonthIso(startIso),
-        monthly_fee: fee,
+        monthly_fee: checked.value.fee,
         notes: loanNotesInput.value.trim() || null,
       });
       loanNameInput.value = '';
@@ -3026,17 +2890,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   dividendForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (!currentCompany) return;
+    if (!currentCompany || !mayWrite() || btnCreateDividend.disabled) return;
     clearStatus(dividendFormStatus);
 
-    const year = Number.parseInt(divYearInput.value, 10);
-    const amount = normaliseAmount(divAmountInput.value, 2);
-    if (!Number.isFinite(year) || year < 2000 || year > 2100) {
-      setStatus(dividendFormStatus, 'Oppgi et gyldig regnskapsår.');
-      return;
-    }
-    if (amount === null || Number(amount) <= 0) {
-      setStatus(dividendFormStatus, 'Oppgi et gyldig utbyttebeløp større enn null.');
+    const checked = validateDividendFormInput({
+      yearRaw: divYearInput.value,
+      amountRaw: divAmountInput.value,
+    });
+    if (!checked.ok) {
+      setStatus(dividendFormStatus, checked.error);
       return;
     }
 
@@ -3044,10 +2906,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btnCreateDividend.textContent = 'Lagrer vedtak …';
     try {
       await createDividend(currentCompany.id, {
-        fiscal_year: year,
+        fiscal_year: checked.value.fiscalYear,
         decision_date: divDateInput.value || todayIso(),
         kind: divKindSelect.value as DividendKind,
-        total_amount: amount,
+        total_amount: checked.value.totalAmount,
         notes: divNotesInput.value.trim() || null,
       });
       divAmountInput.value = '';

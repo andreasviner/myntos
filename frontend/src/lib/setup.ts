@@ -12,16 +12,9 @@
 
 import type { Company, CompanySetupStep } from './api';
 import { t } from './i18n';
+import { safeLocalStorage as storage } from './storage';
 
 const DISMISSED_KEY_PREFIX = 'myntos.setup-dismissed.';
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 function dismissedKey(companyId: number): string {
   return `${DISMISSED_KEY_PREFIX}${companyId}`;
@@ -82,11 +75,7 @@ export function visiblePendingSetupSteps(
 }
 
 /** Count pill beside «Oppsett» in the menu. Empty at 0 so the badge hides. */
-export function setupBadge(count: number): string {
-  if (!Number.isFinite(count) || count <= 0) return '';
-  const whole = Math.floor(count);
-  return whole > 99 ? '99+' : String(whole);
-}
+export { incomingBadge as setupBadge } from './mottak';
 
 /** Accessible label / tooltip for the «Oppsett» count badge. */
 export function setupBadgeTitle(steps: readonly string[]): string {

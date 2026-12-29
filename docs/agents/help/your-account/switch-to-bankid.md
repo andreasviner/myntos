@@ -40,7 +40,9 @@ switch back to e-mail and password later, which in turn ends BankID sign-in.
    BankID. Passordet ditt og innlogging med Google eller Microsoft slutter å
    virke.» and «Du blir også logget ut på alle andre enheter. Vil du tilbake
    senere, kan du bytte til e-post og passord her.»
-4. If the account has a password, type it in «Passordet ditt».
+4. If the account has a password, type it in «Passordet ditt». If two-factor
+   authentication is enabled, also enter a 6-digit code or unused recovery code
+   in «Engangskode (2FA)».
 5. Tick «Jeg forstår at jeg bare kan logge inn med BankID etterpå.»
 6. Press «Fortsett til BankID» and complete BankID. («Avbryt» closes the
    step and changes nothing.)

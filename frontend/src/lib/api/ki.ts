@@ -1,19 +1,16 @@
 import type { ChatActionProposal } from '../api_autopost';
-import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
+import { streamSsePost } from './ai_stream';
 import {
   API_BASE_URL,
   ApiError,
-  assertActiveCompany,
   assertCompanyScope,
-  companyInPath,
   json,
-  messageFrom,
   request,
-  withLanguageInit,
 } from './core';
 import type { FakturaDraft } from './faktura';
 import type { RecurringFakturaDraft } from './faktura_recurring';
+import type { KiChatMessage, KiChatThreadSummary } from './ki_chat_analyse';
 
 // --- KI: levels, plans, subscriptions, invoices, file reading, and chat -----------
 
@@ -26,6 +23,52 @@ import type { RecurringFakturaDraft } from './faktura_recurring';
  */
 export type KiLevel = 'free' | 'medium' | 'thinking' | 'ultra';
 export type KiBillingInterval = 'monthly' | 'yearly';
+
+export interface KiContextUsage {
+  used_tokens: number;
+  limit_tokens: number;
+  model_context_tokens: number | null;
+  percent_used: number;
+  warning: boolean;
+  severity: 'ok' | 'warn' | 'high';
+  history_turns_included: number;
+  history_turns_total: number;
+  history_truncated: boolean;
+  level: KiLevel;
+  can_upgrade_level: boolean;
+  next_level: KiLevel | null;
+  estimated: boolean;
+  supports_compaction?: boolean;
+  can_compact?: boolean;
+}
+
+export interface CompactKiChatResponse {
+  thread_id?: number;
+  thread?: KiChatThreadSummary;
+  compaction_message?: KiChatMessage | null;
+  message?: KiChatMessage | null;
+  summary?: string;
+  compacted_message_count?: number;
+  ki_level?: KiLevel | null;
+  notices?: string[];
+  context_usage?: KiContextUsage | null;
+}
+
+/**
+ * Compact earlier turns in a saved KI chat thread into one stored summary
+ * message so models that support compaction (`medium`, `thinking`, `ultra`)
+ * can continue without losing key accounting context.
+ */
+export const compactKiChatThread = (
+  companyId: number,
+  threadId: number,
+  level?: KiLevel,
+): Promise<CompactKiChatResponse> =>
+  json<CompactKiChatResponse>(
+    `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/komprimer`,
+    'POST',
+    level !== undefined ? { level } : {},
+  );
 
 /** A one-off Mollie month bought, or a checkout started. */
 export interface KiPeriod {
@@ -570,6 +613,7 @@ export interface KiRouteDecision {
   manuelt_bilag: ManueltBilagPrefill | null;
   faktura?: FakturaDraft | null;
   fast_faktura?: RecurringFakturaDraft | null;
+  context_usage?: KiContextUsage | null;
 }
 
 export interface KiRouteStreamHandlers {
@@ -596,120 +640,59 @@ export const streamRouteKiIntent = async (
   activeInvoiceDraftId?: number | null,
 ): Promise<KiRouteDecision> => {
   const path = `/api/v1/companies/${companyId}/ki/ruter/strom`;
-  const scope = companyInPath(path);
-  if (scope !== null) assertActiveCompany(scope);
-
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: 'POST',
-      credentials: 'include',
-      ...withLanguageInit({
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          level,
-          ...(context !== undefined && context !== null
-            ? {
-                previous_question: context.previous_question,
-                previous_answer: context.previous_answer,
-                ...(context.history !== undefined && context.history.length > 0
-                  ? { history: context.history }
-                  : {}),
-              }
-            : {}),
-          ...(activeInvoiceDraftId !== undefined && activeInvoiceDraftId !== null
-            ? { active_invoice_draft_id: activeInvoiceDraftId }
-            : {}),
-          ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
-        }),
-        signal,
-      }),
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError(
-      0,
-      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
-      'network',
-    );
-  }
-
-  if (!response.ok) {
-    const bodyText = await response.text();
-    let body: unknown = null;
-    try {
-      body = bodyText ? JSON.parse(bodyText) : null;
-    } catch {
-      body = null;
-    }
-    const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
-        : null;
-    const err = new ApiError(response.status, messageFrom(response.status, body), code);
-    if (response.status >= 500 && body === null) {
-      reportClientError('api_unexpected_5xx', err);
-    }
-    throw err;
-  }
-  if (response.body === null) {
-    throw new ApiError(
-      0,
-      t('Fikk ikke lest svaret fra serveren.', 'Could not read the response from the server.'),
-      'network',
-    );
-  }
-
   const state: { decision: KiRouteDecision | null; failure: string | null } = {
     decision: null,
     failure: null,
   };
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null;
 
-  const handle = (frame: string): void => {
-    let name = '';
-    const data: string[] = [];
-    for (const line of frame.split('\n')) {
-      if (line.startsWith('event: ')) name = line.slice('event: '.length);
-      else if (line.startsWith('data: ')) data.push(line.slice('data: '.length));
-    }
-    if (data.length === 0) return;
-    let payload: unknown;
-    try {
-      payload = JSON.parse(data.join('\n'));
-    } catch (error) {
-      reportClientError('sse_corrupt_frame', error);
-      return;
-    }
-    if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
-    else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
-    else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
-    else if (name === 'forslag') handlers.onAction?.(payload as ChatActionProposal);
-    else if (name === 'nullstill') handlers.onReset?.();
-    else if (name === 'ferdig') state.decision = payload as KiRouteDecision;
-    else if (name === 'feil') state.failure = (payload as { melding: string }).melding;
-  };
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      buffer = buffer.replace(/\r\n/g, '\n');
-      let sep = buffer.indexOf('\n\n');
-      while (sep !== -1) {
-        handle(buffer.slice(0, sep));
-        buffer = buffer.slice(sep + 2);
-        sep = buffer.indexOf('\n\n');
+  const scope = await streamSsePost(
+    path,
+    {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        level,
+        ...(context !== undefined && context !== null
+          ? {
+              previous_question: context.previous_question,
+              previous_answer: context.previous_answer,
+              ...(context.history !== undefined && context.history.length > 0
+                ? { history: context.history }
+                : {}),
+            }
+          : {}),
+        ...(activeInvoiceDraftId !== undefined && activeInvoiceDraftId !== null
+          ? { active_invoice_draft_id: activeInvoiceDraftId }
+          : {}),
+        ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
+      }),
+    },
+    (name, payload, companyScope) => {
+      if (name === 'status' && isRecord(payload)) {
+        handlers.onStatus?.(payload as unknown as KiStatusEvent);
+      } else if (name === 'tenker' && isRecord(payload) && typeof payload.tekst === 'string') {
+        handlers.onThinking?.(payload.tekst);
+      } else if (name === 'delta' && isRecord(payload) && typeof payload.tekst === 'string') {
+        handlers.onDelta?.(payload.tekst);
+      } else if (name === 'forslag' && isRecord(payload)) {
+        if (companyScope !== null) assertCompanyScope(companyScope, payload);
+        handlers.onAction?.(payload as unknown as ChatActionProposal);
+      } else if (name === 'nullstill') {
+        handlers.onReset?.();
+      } else if (name === 'ferdig' && isRecord(payload)) {
+        state.decision = payload as unknown as KiRouteDecision;
+      } else if (name === 'feil') {
+        const msg = isRecord(payload) ? payload.melding : undefined;
+        state.failure =
+          typeof msg === 'string' && msg.trim() !== ''
+            ? msg
+            : t('KI svarte ikke akkurat nå.', 'AI did not respond right now.');
       }
-      if (done) break;
-    }
-    if (buffer.trim() !== '') handle(buffer);
-  } finally {
-    reader.releaseLock();
-  }
+    },
+    signal,
+  );
 
   if (state.failure !== null) {
     throw new ApiError(502, state.failure, 'ki_stream_failed');

@@ -30,23 +30,25 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
-from myntos.integrations.altinn import systemregister
-from myntos.integrations.nav._common import build_shared_inntektsmelding_payload
+from myntos.integrations.nav._common import (
+    _get_nav_json,
+    _post_nav_json,
+    build_shared_inntektsmelding_payload,
+    validate_nav_base_url,
+)
 from myntos.integrations.nav.errors import (
     NavAinntektResponse,
     NavLpsError,
-    auth_headers,
     avsender_payload,
+    check_response_orgnr,
     clean_str,
-    encode_json_body,
-    new_correlation_id,
     parse_ainntekt_payload,
     parse_decimal,
     parse_iso_date,
     parse_iso_datetime,
-    parse_json_decimal,
-    raise_for_nav_error,
-    redact_fnr_like,
+    safe_nav_error_code,
+    scrub_nav_message,
+    validate_nav_orgnr,
     validate_nav_uuid,
     wire_amount,
 )
@@ -55,7 +57,6 @@ from myntos.integrations.nav.errors import extract_int as _extract_int
 logger = logging.getLogger(__name__)
 
 SCOPE = "nav:inntektsmelding/sif"
-RESOURCE = systemregister.NAV_SIF_INNTEKTSMELDING_RESOURCE
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _API_NAME = "sif"
@@ -84,7 +85,7 @@ def _client() -> httpx.AsyncClient:
 def base_url(settings: Settings | None = None) -> str:
     """Resolved NAV K9 / Sykdom i familien LPS base URL (prod or test)."""
     cfg = settings or get_settings()
-    return cfg.resolved_nav_sif_base_url
+    return validate_nav_base_url(cfg.resolved_nav_sif_base_url, api_name=_API_NAME)
 
 
 def to_nav_ytelse(myntos_ytelse: str) -> str:
@@ -145,7 +146,7 @@ def _parse_periods(raw: Any) -> tuple[dict[str, str], ...]:
             continue
         fom = parse_iso_date(item.get("fom") or item.get("fraOgMed"))
         tom = parse_iso_date(item.get("tom") or item.get("tilOgMed"))
-        if fom is not None and tom is not None:
+        if fom is not None and tom is not None and tom >= fom:
             out.append({"fom": fom.isoformat(), "tom": tom.isoformat()})
     return tuple(out)
 
@@ -164,9 +165,9 @@ async def fetch_forespoersler(
     settings: Settings | None = None,
 ) -> tuple[SifForespoersel, ...]:
     """POST ``/v1/forespoersel/forespoersler`` on NAV K9 (sykdom i familien)."""
-    correlation_id = new_correlation_id()
+    clean_orgnr = validate_nav_orgnr(orgnr)
     url = f"{base_url(settings)}/v1/forespoersel/forespoersler"
-    body: dict[str, Any] = {"orgnr": orgnr}
+    body: dict[str, Any] = {"orgnr": clean_orgnr}
     if soeker_fnr:
         body["soekerFnr"] = soeker_fnr
     if forespoersel_id:
@@ -182,37 +183,18 @@ async def fetch_forespoersler(
     if fra_loepenr is not None:
         body["fraLoepenr"] = fra_loepenr
 
-    try:
-        async with _client() as http:
-            response = await http.post(
-                url,
-                content=encode_json_body(body),
-                headers=auth_headers(
-                    token, correlation_id=correlation_id, content_type="application/json"
-                ),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s fetch_forespoersler network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (sykdom i familien).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="fetch_forespoersler",
-            correlation_id=correlation_id,
-        )
-
-    payload = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    payload, status_code, correlation_id = await _post_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        body=body,
+        api_name=_API_NAME,
+        operation="fetch_forespoersler",
+        network_error_message=(
+            "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (sykdom i familien)."
+        ),
+        log=logger,
+    )
     if not isinstance(payload, list):
         logger.error(
             "NAV %s fetch_forespoersler returned non-list JSON (correlation_id=%s)",
@@ -221,7 +203,7 @@ async def fetch_forespoersler(
         )
         raise NavLpsError(
             "Uventet svar fra NAV ved henting av forespørsler (sykdom i familien).",
-            status_code=response.status_code,
+            status_code=status_code,
             correlation_id=correlation_id,
         )
 
@@ -233,9 +215,10 @@ async def fetch_forespoersler(
         if not f_id:
             continue
         raw_fnr = raw.get("soekerFnr") or raw.get("fnr") or raw.get("brukerFnr")
+        stripped_fnr = raw_fnr.strip() if isinstance(raw_fnr, str) else ""
         fnr_val = (
-            raw_fnr.strip()
-            if isinstance(raw_fnr, str) and len(raw_fnr.strip()) == 11 and raw_fnr.strip().isdigit()
+            stripped_fnr
+            if len(stripped_fnr) == 11 and stripped_fnr.isascii() and stripped_fnr.isdigit()
             else None
         )
         ytelse_raw = clean_str(raw.get("ytelseType") or raw.get("ytelse"), max_len=48) or (
@@ -245,11 +228,19 @@ async def fetch_forespoersler(
         startdato = parse_iso_date(
             raw.get("startdato") or raw.get("fom") or (periods[0]["fom"] if periods else None)
         )
+        item_orgnr = check_response_orgnr(
+            raw.get("orgnr"),
+            expected_orgnr=clean_orgnr,
+            api_name=_API_NAME,
+            operation="fetch_forespoersler",
+            status_code=status_code,
+            correlation_id=correlation_id,
+        )
         results.append(
             SifForespoersel(
                 forespoersel_id=f_id,
                 loepenr=_extract_int(raw.get("loepenr")),
-                orgnr=clean_str(raw.get("orgnr"), max_len=9) or orgnr,
+                orgnr=item_orgnr,
                 soeker_fnr=fnr_val,
                 status=clean_str(raw.get("status"), max_len=32) or "UNDER_BEHANDLING",
                 ytelse_raw=ytelse_raw,
@@ -273,37 +264,18 @@ async def fetch_inntekt(
 ) -> NavAinntektResponse:
     """GET ``/v1/inntekt/{forespoerselId}`` on NAV K9 (sykdom i familien)."""
     safe_uuid = validate_nav_uuid(forespoersel_id, label="forespoerselId")
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntekt/{safe_uuid}"
-
-    try:
-        async with _client() as http:
-            response = await http.get(
-                url,
-                headers=auth_headers(token, correlation_id=correlation_id),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s fetch_inntekt network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å hente A-inntekt-grunnlag fra NAV (sykdom i familien).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="fetch_inntekt",
-            correlation_id=correlation_id,
-        )
-
-    payload = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    payload, _, correlation_id = await _get_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        api_name=_API_NAME,
+        operation="fetch_inntekt",
+        network_error_message=(
+            "Klarte ikke å hente A-inntekt-grunnlag fra NAV (sykdom i familien)."
+        ),
+        log=logger,
+    )
     return parse_ainntekt_payload(payload, api_name=_API_NAME, correlation_id=correlation_id)
 
 
@@ -360,7 +332,12 @@ def build_omsorgspenger_refusjon_payload(
     """
     cleaned_aarsaker: list[dict[str, Any]] = []
     for item in endring_aarsaker or []:
-        entry: dict[str, Any] = {"aarsak": str(item["aarsak"])}
+        if not isinstance(item, dict):
+            continue
+        aarsak_val = str(item.get("aarsak") or "").strip()
+        if not aarsak_val:
+            continue
+        entry: dict[str, Any] = {"aarsak": aarsak_val}
         for src_key, dst_key in (
             ("fom", "fom"),
             ("tom", "tom"),
@@ -389,7 +366,7 @@ def build_omsorgspenger_refusjon_payload(
 
     return {
         "soekerFnr": soeker_fnr,
-        "orgnr": orgnr,
+        "orgnr": validate_nav_orgnr(orgnr),
         "startdato": startdato.isoformat(),
         "refusjon": {
             "beloepPerMaaned": wire_amount(refund_amount_monthly),
@@ -410,15 +387,16 @@ def build_omsorgspenger_refusjon_payload(
 
 
 def _parse_send_response(
-    response: httpx.Response, *, correlation_id: str
+    data: Any, *, status_code: int, correlation_id: str
 ) -> SifInntektsmeldingResult:
     """Parse K9 send response: accepts either bare JSON UUID string or JSON object."""
-    data = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
-    if isinstance(data, str) and data.strip():
-        return SifInntektsmeldingResult(
-            inntektsmelding_id=data.strip()[:64],
-            status="MOTTATT",
-        )
+    if isinstance(data, str):
+        bare_id = clean_str(data, max_len=64)
+        if bare_id:
+            return SifInntektsmeldingResult(
+                inntektsmelding_id=bare_id,
+                status="MOTTATT",
+            )
     if isinstance(data, dict):
         im_id = clean_str(
             data.get("inntektsmeldingId") or data.get("innsendingId") or data.get("id"),
@@ -426,13 +404,13 @@ def _parse_send_response(
         )
         if im_id:
             nav_status = clean_str(data.get("status"), max_len=32) or "MOTTATT"
-            feilkode = clean_str(data.get("feilkode"), max_len=64)
-            raw_msg = clean_str(data.get("feilmelding") or data.get("melding"), max_len=400)
+            feilkode = safe_nav_error_code(data.get("feilkode"))
+            feilmelding = scrub_nav_message(data.get("feilmelding") or data.get("melding"))
             return SifInntektsmeldingResult(
                 inntektsmelding_id=im_id,
                 status=nav_status,
                 feilkode=feilkode,
-                feilmelding=redact_fnr_like(raw_msg) if raw_msg else None,
+                feilmelding=feilmelding,
             )
     logger.error(
         "NAV %s send response missing inntektsmeldingId (correlation_id=%s)",
@@ -441,7 +419,7 @@ def _parse_send_response(
     )
     raise NavLpsError(
         "NAV returnerte ingen inntektsmeldings-ID (sykdom i familien).",
-        status_code=response.status_code,
+        status_code=status_code,
         correlation_id=correlation_id,
     )
 
@@ -453,40 +431,18 @@ async def submit_inntektsmelding(
     settings: Settings | None = None,
 ) -> SifInntektsmeldingResult:
     """POST ``/v1/inntektsmelding/send-inn`` on NAV K9."""
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntektsmelding/send-inn"
-
-    try:
-        async with _client() as http:
-            response = await http.post(
-                url,
-                content=encode_json_body(payload),
-                headers=auth_headers(
-                    token, correlation_id=correlation_id, content_type="application/json"
-                ),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s submit_inntektsmelding network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å sende inntektsmelding til NAV (sykdom i familien).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="submit_inntektsmelding",
-            correlation_id=correlation_id,
-        )
-
-    return _parse_send_response(response, correlation_id=correlation_id)
+    data, status_code, correlation_id = await _post_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        body=payload,
+        api_name=_API_NAME,
+        operation="submit_inntektsmelding",
+        network_error_message=("Klarte ikke å sende inntektsmelding til NAV (sykdom i familien)."),
+        log=logger,
+    )
+    return _parse_send_response(data, status_code=status_code, correlation_id=correlation_id)
 
 
 async def submit_omsorgspenger_refusjon(
@@ -496,40 +452,18 @@ async def submit_omsorgspenger_refusjon(
     settings: Settings | None = None,
 ) -> SifInntektsmeldingResult:
     """POST ``/v1/inntektsmelding/refusjonskrav-omsorgspenger/send`` (no forespørsel needed)."""
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntektsmelding/refusjonskrav-omsorgspenger/send"
-
-    try:
-        async with _client() as http:
-            response = await http.post(
-                url,
-                content=encode_json_body(payload),
-                headers=auth_headers(
-                    token, correlation_id=correlation_id, content_type="application/json"
-                ),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s submit_omsorgspenger_refusjon network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å sende refusjonskrav for omsorgspenger til NAV.",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="submit_omsorgspenger_refusjon",
-            correlation_id=correlation_id,
-        )
-
-    return _parse_send_response(response, correlation_id=correlation_id)
+    data, status_code, correlation_id = await _post_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        body=payload,
+        api_name=_API_NAME,
+        operation="submit_omsorgspenger_refusjon",
+        network_error_message="Klarte ikke å sende refusjonskrav for omsorgspenger til NAV.",
+        log=logger,
+    )
+    return _parse_send_response(data, status_code=status_code, correlation_id=correlation_id)
 
 
 async def get_inntektsmelding(
@@ -540,37 +474,18 @@ async def get_inntektsmelding(
 ) -> SifInntektsmeldingStatus:
     """GET ``/v1/inntektsmelding/hent/{inntektsmeldingId}`` on NAV K9."""
     safe_uuid = validate_nav_uuid(inntektsmelding_id, label="inntektsmeldingId")
-    correlation_id = new_correlation_id()
     url = f"{base_url(settings)}/v1/inntektsmelding/hent/{safe_uuid}"
-
-    try:
-        async with _client() as http:
-            response = await http.get(
-                url,
-                headers=auth_headers(token, correlation_id=correlation_id),
-            )
-    except httpx.HTTPError as err:
-        logger.error(
-            "NAV %s get_inntektsmelding network error: %s (correlation_id=%s)",
-            _API_NAME,
-            type(err).__name__,
-            correlation_id,
-            exc_info=err,
-        )
-        raise NavLpsError(
-            "Klarte ikke å hente status for inntektsmelding fra NAV (sykdom i familien).",
-            correlation_id=correlation_id,
-        ) from err
-
-    if response.status_code >= 400:
-        raise_for_nav_error(
-            response,
-            api_name=_API_NAME,
-            operation="get_inntektsmelding",
-            correlation_id=correlation_id,
-        )
-
-    data = parse_json_decimal(response, api_name=_API_NAME, correlation_id=correlation_id)
+    data, status_code, correlation_id = await _get_nav_json(
+        client_factory=_client,
+        url=url,
+        token=token,
+        api_name=_API_NAME,
+        operation="get_inntektsmelding",
+        network_error_message=(
+            "Klarte ikke å hente status for inntektsmelding fra NAV (sykdom i familien)."
+        ),
+        log=logger,
+    )
     if not isinstance(data, dict):
         logger.error(
             "NAV %s get_inntektsmelding returned non-object JSON (correlation_id=%s)",
@@ -579,16 +494,16 @@ async def get_inntektsmelding(
         )
         raise NavLpsError(
             "Uventet svar fra NAV ved statussjekk (sykdom i familien).",
-            status_code=response.status_code,
+            status_code=status_code,
             correlation_id=correlation_id,
         )
 
     status_val = clean_str(data.get("status"), max_len=32) or "GODKJENT"
-    feilkode = clean_str(data.get("feilkode"), max_len=64)
-    raw_msg = clean_str(data.get("feilmelding") or data.get("melding"), max_len=400)
+    feilkode = safe_nav_error_code(data.get("feilkode"))
+    feilmelding = scrub_nav_message(data.get("feilmelding") or data.get("melding"))
     return SifInntektsmeldingStatus(
         inntektsmelding_id=clean_str(data.get("inntektsmeldingId"), max_len=64) or safe_uuid,
         status=status_val,
         feilkode=feilkode,
-        feilmelding=redact_fnr_like(raw_msg) if raw_msg else None,
+        feilmelding=feilmelding,
     )

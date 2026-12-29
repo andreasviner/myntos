@@ -14,6 +14,8 @@
 
 import type { APIRoute, GetStaticPaths } from 'astro';
 
+import { rewriteSelfHostDocUrls } from '../../../lib/selfhost_urls';
+
 const articles = import.meta.glob<string>('../../../../../docs/agents/help/*/*.md', {
   query: '?raw',
   import: 'default',
@@ -32,6 +34,6 @@ export const getStaticPaths = (() =>
   })) satisfies GetStaticPaths;
 
 export const GET: APIRoute = ({ props }) =>
-  new Response(String(props.text), {
+  new Response(rewriteSelfHostDocUrls(String(props.text)), {
     headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
   });

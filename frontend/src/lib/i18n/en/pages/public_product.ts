@@ -37,7 +37,6 @@ const EXACT: Record<string, string> = {
   '399 kr': 'NOK 399',
   '1 999 kr': 'NOK 1,999',
   'faktura@selskap.no': 'invoices@company.com',
-  'Bekreft e-postadressen din.': 'Confirm your email address.',
   i: 'in',
 
   // --- /404.html ---
@@ -55,11 +54,9 @@ const EXACT: Record<string, string> = {
   'Del data med Myntos: hva hvert nivå deler': 'Share data with Myntos: what each level shares',
   'Velg om selskapet vil dele anonymiserte eller detaljerte data for å gjøre Myntos bedre. Standard er alltid':
     'Choose whether the company wants to share anonymised or detailed data to make Myntos better. The default is always',
-  ingenting: 'nothing',
   ', og Myntos samler ikke inn noe av dette ennå.':
     ', and Myntos does not collect any of this yet.',
   'Velg for selskapet ditt': 'Choose for your company',
-  Personvernerklæring: 'Privacy policy',
   'Myntos bruker ingenting fra selskapet til å gjøre Myntos bedre. Dette er standard.':
     'Myntos uses nothing from the company to improve Myntos. This is the default.',
   'Nivå 0 · Standard': 'Level 0 · Default',
@@ -148,7 +145,6 @@ const EXACT: Record<string, string> = {
   'Daglig og bank': 'Daily work & bank',
   'Faktura, mva, lønn og skatt': 'Invoicing, VAT, payroll & tax',
   'Årsoppgjør og SAF-T': 'Year-end & SAF-T',
-  'Analyse, KI og API': 'Analysis, AI & API',
   'Bokføring, bilag, bankavstemming, flytting og samarbeid.':
     'Bookkeeping, receipts, bank reconciliation, migration, and collaboration.',
   Føring: 'Bookkeeping',
@@ -223,7 +219,6 @@ const EXACT: Record<string, string> = {
     'Travel expenses, reimbursements, and ENK mileage log with Norwegian 2026 rates',
   'Ferie, fravær, personalmapper, HMS og egen ansattportal':
     'Leave, absence, personnel files, HSE, and a dedicated employee portal',
-  'Skattemelding og næringsspesifikasjon': 'Tax return and business specification',
   'Bygger næringsspesifikasjon og skattemelding fra avsluttet regnskapsår for både AS og ENK, kontrollert av Skatteetaten og sendt gjennom Altinn med din egen ID-porten.':
     'Builds the business specification and tax return from a closed financial year for both AS and ENK, validated by Skatteetaten and filed through Altinn with your own ID-porten login.',
   'AS: upersonlig skattemelding og næringsspesifikasjon rett til Altinn':
@@ -274,8 +269,6 @@ const EXACT: Record<string, string> = {
     'XSD validation and cross-reference checks before generating the file',
   'Ferdig melding om oppbevaring i EØS (§ 7-5) inkludert':
     'Ready-made notice of EEA storage (§ 7-5) included',
-  'Tall over tid, KI-revisor, offentlig REST-API og kildekode.':
-    'Figures over time, AI auditor, public REST API, and public source code.',
   'Analyse og KI': 'Analysis & AI',
   'Inntekter, kostnader og KI-revisor': 'Revenue, expenses, and AI auditor',
   'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp analyse» eller «KI-revisor».':
@@ -292,8 +285,6 @@ const EXACT: Record<string, string> = {
     'All of Myntos is a public REST API at NOK 0. Connect your own scripts, online store, or your own AI assistant (ChatGPT, Claude, or a local model) with fine-grained approvals.',
   'OpenAPI 3.1, interaktiv utforsker, Idempotency-Key og signerte webhooks':
     'OpenAPI 3.1, interactive explorer, Idempotency-Key, and signed webhooks',
-  'Engangs tilkoblingsnøkkel og over 65 ferdige agent-skills i llms.txt':
-    'One-time pairing key and over 65 ready-made agent skills in llms.txt',
   'Alt som skal til Skatteetaten venter alltid på deg under Godkjenning':
     'Everything destined for Skatteetaten always waits for you under Approvals',
   'Åpne API-dokumentasjon og utforsker →': 'Open API documentation & explorer →',
@@ -339,7 +330,6 @@ const EXACT: Record<string, string> = {
   'Åpne KI-chat': 'Open AI chat',
   Nøkkelgarantier: 'Key guarantees',
   'Alltid i Norge & EU': 'Always in Norway & EU',
-  'Ingen modelltrening': 'No model training',
   'Ingen lagring hos KI': 'No storage at AI providers',
   'Du godkjenner alt': 'You approve everything',
   'Slik virker det': 'How it works',
@@ -445,7 +435,6 @@ const EXACT: Record<string, string> = {
   'Medium & Smart': 'Medium and Smart',
   'Større åpne modeller i Norge og EU (Løynd)':
     'Larger open-weights models in Norway and the EU (Løynd)',
-  'KI-plan': 'AI plan',
   '(ukekvote i %)': '(weekly quota in %)',
   'Rotete bilag, dyp analyse, KI-revisor og mva-tvil':
     'Messy receipts, deep analysis, AI auditor, and VAT questions',
@@ -520,7 +509,6 @@ const EXACT: Record<string, string> = {
   'Gir du din egen assistent en nøkkel under': 'If you give your own assistant a key under',
   'Innstillinger for selskapet → Tilgang → Inviter en KI':
     'Company settings → Access → Invite an AI',
-  'Innstillinger for selskapet → KI i Myntos': 'Company settings → AI in Myntos',
   ', er det assistenten som henter regnskapet, og modellen du valgte avgjør hvor dataene havner. En lokal modell holder dem hos deg.':
     ', the assistant fetches the books itself, and the model you chose determines where the data goes. A local model keeps it with you.',
   'Du velger selv rettighetene per nøkkel. Sending til Skatteetaten, PSD2-bankdata og lesing av mottatte e-poster i Innboks venter på deg under':
@@ -536,8 +524,6 @@ const EXACT: Record<string, string> = {
     'Why is "Ultra" included only in AI Pro and AI Expert?',
   '«Lite», «Medium» og «Smart» kjører åpne modeller, mens «Ultra» kjører en lukket toppmodell (Google Gemini på Vertex AI i EU) med høyere kostnad per svar. Derfor inngår «Ultra» kun i':
     '"Lite", "Medium", and "Smart" run open-weights models, whereas "Ultra" runs a closed-weights flagship model (Google Gemini on Vertex AI in the EU) with a higher cost per response. Therefore "Ultra" is included only in',
-  'KI Pro': 'AI Pro',
-  'KI Ekspert': 'AI Expert',
   'Trenger jeg en KI-plan for å få full funksjonalitet i Myntos?':
     'Do I need an AI plan to get full functionality in Myntos?',
   'Nei. Hele regnskapsprogrammet og alle KI-verktøy virker uten plan på nivået «Lite». Ukekvoten på en KI-plan dekker løpende driftskostnader for betalt KI og direkte bankintegrasjon (PSD2). Du kan også':
@@ -552,8 +538,6 @@ const EXACT: Record<string, string> = {
   'uten å påvirke regnskapet.': 'without affecting your books.',
   'Hvordan faktureres en KI-plan, og er det bindingstid?':
     'How is an AI plan invoiced, and is there a lock-in period?',
-  'Månedlig faktura fra Lindeman Technologies AS som EHF eller PDF, helt uten bindingstid. Bytt plan eller avslutt når du vil på':
-    'Monthly invoice from Lindeman Technologies AS via EHF or PDF, with no lock-in period. Switch plans or cancel anytime on',
   'Månedlig eller årlig faktura fra Lindeman Technologies AS som EHF eller PDF, helt uten bindingstid (1 måned gratis ved årsbetaling). Bytt plan eller avslutt når du vil på':
     'Monthly or yearly invoice from Lindeman Technologies AS via EHF or PDF, with no lock-in period (1 month free on yearly billing). Switch plans or cancel anytime on',
   '. Er ukekvoten brukt opp, svarer «Lite» resten av uken.':
@@ -642,13 +626,9 @@ const EXACT: Record<string, string> = {
   'Myntos regner ut alle beløp selv, ingenting bokføres uten ditt ja, og KI kan slås helt av for selskapet når som helst.':
     'Myntos calculates all amounts itself, nothing is posted without your approval, and AI can be turned off completely for your company at any time.',
   'Ingen bindingstid.': 'No lock-in.',
-  'Bytt plan eller avslutt abonnementet når du vil, med månedlig norsk faktura og uten lagrede kortopplysninger.':
-    'Switch plans or cancel your subscription whenever you like, with a monthly Norwegian invoice and no stored card details.',
   'Slik fungerer KI-planene': 'How AI plans work',
   'Full funksjonalitet uten plan': 'Full functionality without a plan',
   'Hele regnskapsprogrammet virker uten plan': 'The entire accounting program works without a plan',
-  'Direkte PSD2-bankkobling (ZTL Payment, 90 norske banker)':
-    'Live PSD2 bank connection (ZTL Payment, 90 Norwegian banks)',
   'Slik beregnes ukekvoten': 'How the weekly quota is calculated',
   'Kvoten dekker løpende driftskostnader': 'The quota covers ongoing operating costs',
   'Ukekvoten reflekterer løpende kostnader for selskapet, først og fremst betalt KI-bruk (inkludert «Ultra» i EU på':
@@ -660,10 +640,6 @@ const EXACT: Record<string, string> = {
     'Want to run your own open-weights models without an AI plan? Connect a self-hosted server (Ollama, vLLM, etc.) under',
   'eller følg': 'or follow the',
   'guiden for selvhosting': 'self-hosting guide',
-  'Månedlig norsk faktura, uten kort og uten bindingstid.':
-    'Monthly Norwegian invoice, no card and no lock-in.',
-  'KI-planer faktureres månedlig fra Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF) når selskapet kan motta EHF og som PDF på e-post.':
-    'AI plans are invoiced monthly by Lindeman Technologies AS in accordance with the Bookkeeping Regulation § 5-1, delivered as an e-invoice (EHF) when the company accepts EHF and as a PDF by email.',
   'Norsk faktura, månedlig eller årlig, uten lagrede kort.':
     'Norwegian invoice, monthly or yearly, with no stored cards.',
   'KI-planer og eventuelle påløpte PSD2-betalingsgebyrer (fra 100 kr eks. mva) faktureres fra Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF) når selskapet kan motta EHF og som PDF på e-post.':
@@ -695,10 +671,6 @@ const EXACT: Record<string, string> = {
     'Large language models running on dedicated European GPUs and closed EU endpoints with zero training on customer data cost us directly per request and per token. The four plans (NOK 49, NOK 149, NOK 399, and NOK 1,999 excl. VAT) cover this compute with a fixed weekly quota that resets every Monday. If you choose yearly billing, you get 1 month free (12 months for the price of 11), because grouping payments saves 11 bank KID fees of NOK 2.50 each and average usage over a year typically stays below 100% of the weekly quota every single week.',
   ', samt direkte PSD2-bankkobling via ZTL Payment (ikke inkludert i prøveperiode; utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr utland eks. mva, fakturert månedlig når samlet beløp når 100 kr), uten modelltrening eller bindingstid. Velg månedlig faktura eller betal årlig og få':
     ', plus live PSD2 bank connectivity via ZTL Payment (not included in free trials; outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 per domestic payroll transaction, and NOK 0 international excl. VAT, billed monthly once accrued fees reach NOK 100), with no model training and no lock-in. Choose monthly invoicing or pay yearly and get',
-  'Prisen er den som står ved planen, med 25 % merverdiavgift, og faktureres enten månedlig eller årlig på forskudd (årsbetaling gir 12 måneder til pris av 11, altså 1 måned gratis) med 14 dagers forfall fra':
-    'The price is the amount shown next to the plan, plus 25% VAT, invoiced either monthly or yearly in advance (yearly billing gives 12 months for the price of 11, i.e. 1 month free) with 14-day payment terms from',
-  'Du kan bytte plan, bytte mellom månedlig og årlig fakturering eller si opp abonnementet når som helst uten bindingstid utover allerede påbegynt fakturaperiode. Oppgraderer du til en større plan midt i en måned eller et år, gjelder den høyere ukekvoten med en gang og mellomlegget (forholdsmessig for gjenstående dager i en årsperiode) faktureres umiddelbart. Bytter du fra månedlig til årlig fakturering, starter en ny 12-måneders periode med fradrag for ubrukt del av påbegynt måned. Bytter du til en rimeligere plan eller fra årlig til månedlig, gjelder endringen fra neste fakturaperiode uten ekstra kostnad nå. Ved oppsigelse beholder selskapet planen ut inneværende fakturaperiode, og det utstedes ingen ny faktura. Allerede påbegynt periode og mellomlegg ved oppgradering refunderes ikke.':
-    'You can switch plans, change between monthly and yearly billing, or cancel your subscription at any time with no lock-in beyond the billing period already started. Upgrading mid-month or mid-year applies the higher weekly quota immediately and bills the difference (pro-rata for remaining days in a yearly period) right away. Switching from monthly to yearly starts a new 12-month period with a pro-rata credit for the unused portion of the running month. Switching to a lower plan or from yearly to monthly takes effect from the next billing period at no extra cost now. Upon cancellation, the company keeps the plan until the end of the current billing period and no further invoice is issued. Started periods and upgrade differences are non-refundable.',
   'Om KI, nivåer og personvern': 'About AI, levels & privacy',
   '0 kr for regnskapsprogrammet': 'NOK 0 for the accounting program',
 
@@ -748,9 +720,6 @@ const EXACT: Record<string, string> = {
   'Fortsett abonnementet': 'Resume subscription',
 
   // --- /priser/ ---
-  'Priser: gratis regnskapsprogram, 0 kr for alltid | Myntos':
-    'Pricing: free Norwegian bookkeeping software, NOK 0 forever | Myntos',
-  '0 kr. Alltid.': 'NOK 0. Always.',
   'Regnskapsprogrammet er ikke en prøveperiode eller et startnivå du vokser ut av. Myntos finnes fordi regnskapet til et lite norsk selskap ikke burde ha en prisliste. Det eneste du kan betale for, er valgfrie planer for større KI-modeller og direkte PSD2-bankkobling, og de er et valg, ikke en forutsetning.':
     'The accounting program is not a trial or a starter tier you outgrow. Myntos exists because keeping the books for a small Norwegian company should not come with a price list. The only thing you can pay for is optional plans for larger AI models and live PSD2 bank integration, and they are a choice, not a requirement.',
   'kr / md': 'NOK / mo',
@@ -793,18 +762,14 @@ const EXACT: Record<string, string> = {
     "A-melding (A02/A03/A07) for payroll and employer's NIC",
   'Aksjonærregisteroppgave (RF-1086) fra aksjeeierboken':
     'Shareholder register return (RF-1086) from the shareholder register',
-  'Årsregnskap (RR-0002) til Regnskapsregisteret': 'Annual accounts (RR-0002) to Regnskapsregisteret',
   'SAF-T-eksport på Skatteetatens format': "SAF-T export in Skatteetaten's format",
   'Se hva som virker': 'See what works',
   'Du sender selv med ID-porten eller Altinn-systembruker, slik myndighetene krever.':
     'You file directly with ID-porten or an Altinn system user, as required by the authorities.',
-  'Valgfritt tillegg': 'Optional add-on',
   'Valgfritt: større KI-modeller og direkte bankkobling':
     'Optional: larger AI models and live bank connection',
   'Hele regnskapsprogrammet, nivået «Lite» og filbasert bankavstemming (camt.053, OCR og pain.001) virker alltid til 0 kr uten plan, og du kan':
     'The entire accounting program, the "Lite" level, and file-based bank reconciliation (camt.053, OCR, and pain.001) always work for NOK 0 without a plan, and you can',
-  'til 0 kr. En betalt plan gir større åpne modeller i Norge og EU («Medium» og «Smart»), lukket toppmodell «Ultra» i EU på':
-    'for NOK 0. A paid plan provides larger open-weights models in Norway and the EU ("Medium" and "Smart"), the closed-weights flagship model "Ultra" in the EU on',
   '49 kr / md': 'NOK 49 / mo',
   '49 kr eks. mva, 61,25 kr med mva, i måneden.':
     'NOK 49 excl. VAT, NOK 61.25 incl. VAT, per month.',
@@ -827,7 +792,6 @@ const EXACT: Record<string, string> = {
     'NOK 1,999 excl. VAT, NOK 2,498.75 incl. VAT, per month.',
   '80× ukekvote på «Medium», «Smart» og «Ultra»': '80× weekly quota on "Medium", "Smart", and "Ultra"',
   'Se KI Ekspert': 'See AI Expert',
-  Personvernløfte: 'Privacy promise',
   '0 kr, og du er ikke varen': 'NOK 0, and you are not the product',
   'Når noe er gratis, er spørsmålet med rette hva som betales med i stedet. Her er svaret: ingenting. Regnskapet ditt er ikke en inntektskilde for oss, og det er det aldri meningen at det skal bli.':
     'When something is free, it is fair to ask what pays for it instead. Here is the answer: nothing hidden. Your books are not a revenue stream for us, and they are never meant to become one.',
@@ -926,52 +890,12 @@ const EXACT: Record<string, string> = {
   Lest: 'Read',
   'Blir ikke gjort': 'Declined',
 
-  // --- Kronel sibling section & banners on /, /funksjoner/, /ki/about/ ---
-  'Kommer du fra Kronel, Fiken, Tripletex, PowerOffice Go eller Conta?':
-    'Moving from Kronel, Fiken, Tripletex, PowerOffice Go, or Conta?',
-  'To søsken fra samme gjeng': 'Two siblings from the same team',
-  'Vil du heller ha regnskap helt uten KI?': 'Would you rather keep books completely without AI?',
-  'Myntos er laget av de samme menneskene som står bak':
-    'Myntos is made by the same people behind',
-  '. Velg den arbeidsmåten som passer best for deg, og flytt fritt mellom dem med regnskapsdump når du vil.':
-    '. Choose the way of working that suits you best, and move freely between them with an accounting dump whenever you like.',
-  'Gratis regnskap med KI og åpent API': 'Free accounting with AI and an open API',
-  'Du er her': 'You are here',
-  'Innebygd KI i Norge/EU som leser bilag og foreslår føring':
-    'Built-in AI in Norway/EU that reads receipts and suggests entries',
-  'Åpent REST-API og nøkler for egne integrasjoner og agenter':
-    'Open REST API and keys for your own integrations and agents',
-  'Full innlevering til Altinn, lønn, EHF og bankavstemming':
-    'Full Altinn filing, payroll, EHF invoicing, and bank reconciliation',
-  'Eksporter regnskapsdump og flytt rett til Kronel når som helst':
-    'Export an accounting dump and move straight to Kronel at any time',
-  'Rolig, manuelt og 100 % uten KI': 'Calm, manual, and 100% without AI',
-  'Også gratis': 'Also free',
-  '100 % uten kunstig intelligens og uten åpent API':
-    '100% without artificial intelligence and without an open API',
-  'Gratis norsk regnskap med bilag, faktura, mva og årsoppgjør':
-    'Free Norwegian accounting with vouchers, invoicing, VAT, and year-end',
-  'Laget for deg som vil føre manuelt i ro og mak uten mas':
-    'Built for anyone who prefers calm manual bookkeeping without clutter',
-  'Leser Myntos-dumpen rett inn med alle PDF-er og bilder':
-    'Imports the Myntos dump directly with every PDF and receipt image',
-  'Hva er forskjellen på Myntos og Kronel?': 'What is the difference between Myntos and Kronel?',
-  'Begge er 100 % gratis norske regnskapsprogrammer fra de samme utviklerne. Myntos har innebygd KI som leser bilag og hjelper med regnskapet, pluss åpent API for egne integrasjoner og agenter. Kronel er søsterprogrammet for deg som vil ha et helt manuelt regnskapsprogram, 100 % uten KI. Du kan flytte regnskapet fritt mellom dem med en regnskapsdump (ZIP) inkludert alle bilagsbilder og PDF-er.':
-    'Both are 100% free Norwegian accounting programs from the same developers. Myntos includes built-in AI that reads receipts and assists with bookkeeping, plus an open API for custom integrations and agents. Kronel is our sister program for anyone who wants completely manual bookkeeping, 100% without AI. You can move freely between them with an accounting dump (ZIP) containing every receipt image and PDF.',
-  'Sammenlign Myntos og Kronel →': 'Compare Myntos and Kronel →',
-  'Myntos bruker KI der det sparer deg tid, men det passer ikke for alle. Ønsker du et rolig og 100 % gratis regnskapsprogram som er helt manuelt og uten kunstig intelligens, kan du prøve søsterprogrammet vårt,':
-    'Myntos uses AI where it saves you time, but that is not for everyone. If you want a calm, 100% free accounting program that is completely manual and free of artificial intelligence, try our sister program,',
-
   // --- PSD2 pay-per-payment pricing & paid-tier requirements (/bankpriser/, /planer/, /priser/) ---
-  'I Myntos kan du enten avstemme gratis med kontoutskrift (camt.053) og betalingsfil (pain.001) uten å betale bankens API-pakke, eller aktivere direkte PSD2-bankkobling via ZTL Payment (krever aktivt betalt abonnement, ikke prøveperiode; støtter 90 norske banker). Gjennomførte utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig når samlet beløp når 100 kr). Flere banker krever likevel egen bedriftspakke i nettbanken før PSD2-samtykke kan aktiveres, så kontroller vilkårene hos banken din.':
-    'In Myntos you can either reconcile for free using bank statements (camt.053) and payment files (pain.001) without paying the bank\'s API package, or enable direct PSD2 bank integration via ZTL Payment (requires an active paid subscription, not a free trial; supports 90 Norwegian banks). Executed outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 per domestic salary transaction, and NOK 0 international (excl. VAT, invoiced monthly once accrued fees reach NOK 100). Several banks still require a business online-banking package before PSD2 consent can be activated, so check your bank\'s terms.',
   'Direkte PSD2-bankkobling (90 norske banker; utgående betaling 2,50 kr, lønn 5,00 kr, utland 0 kr eks. mva)':
     'Direct PSD2 bank connection (90 Norwegian banks; outgoing payment NOK 2.50, payroll NOK 5.00, international NOK 0 excl. VAT)',
   'Fakturaer for KI-plan og bankbetalinger': 'Invoices for AI plan and bank payments',
   'Hele kjerneregnskapet, alle offentlige innleveringer, sending og mottak av EHF over Peppol, filbasert bankavstemming (camt.053, OCR og pain.001), KI-chat, bilagslesing, Analyse, KI-revisor og fullt API virker til 0 kr på nivået «Lite» i Norge. Direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke gratisplan eller prøveperiode). Utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva), og faktureres månedlig først når samlet påløpt beløp når 100 kr.':
     'Core accounting, all government filings, sending and receiving EHF over Peppol, file-based bank reconciliation (camt.053, OCR, and pain.001), AI chat, receipt reading, Analysis, AI auditor, and full API work for NOK 0 on the "Lite" tier in Norway. Direct PSD2 bank integration requires an active paid subscription (not the free plan or a free trial). Outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 per domestic salary transaction, and NOK 0 international (excl. VAT), invoiced monthly only once accrued fees reach NOK 100.',
-  'KI-planer og eventuelle påløpte PSD2-betalingsgebyrer (fra 100 kr eks. mva) faktureres månedlig fra Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF) når selskapet kan motta EHF og som PDF på e-post.':
-    'AI plans and any accrued PSD2 payment fees (from NOK 100 excl. VAT) are invoiced monthly by Lindeman Technologies AS under Norwegian Bookkeeping Regulation § 5-1, delivered as EHF e-invoice where supported and as PDF by email.',
   'til 0 kr. Et aktivt betalt abonnement gir større åpne modeller i Norge og EU («Medium» og «Smart»), lukket toppmodell «Ultra» i EU på':
     'for NOK 0. An active paid subscription unlocks larger open models in Norway and the EU ("Medium" and "Smart"), closed frontier model "Ultra" in the EU on',
   ', samt direkte PSD2-bankkobling via ZTL Payment (ikke inkludert i prøveperiode; utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr utland eks. mva, fakturert månedlig når samlet beløp når 100 kr), uten modelltrening eller bindingstid.':
@@ -1002,7 +926,7 @@ const EXACT: Record<string, string> = {
   'Direkte bankintegrasjon (PSD2)': 'Direct bank integration (PSD2)',
   'Fra 49 kr/md eks. mva': 'From NOK 49/mo excl. VAT',
   'Kobler selskapets bankkontoer direkte til Myntos (90 norske banker) for automatisk kontoutskrift, sanntidssaldo og direkte betalinger med BankID. Inngår i alle aktive betalte planer (fra KI Start), men er ikke inkludert på gratisplanen eller i gratis prøveperiode.':
-    'Connects your company bank accounts directly to Myntos (90 Norwegian banks) for automatic bank statements, real-time balances, and direct BankID payments. Included in every active paid plan (from KI Start), not included on the free tier or in free trials.',
+    'Connects your company bank accounts directly to Myntos (90 Norwegian banks) for automatic bank statements, real-time balances, and direct BankID payments. Included in every active paid plan (from AI Start), not included on the free tier or in free trials.',
   'Hvorfor vi må ta betalt': 'Why we have to charge',
   'For å koble direkte mot norske banker bruker Myntos den regulerte bankleverandøren ZTL Payment. ZTL tar et':
     'To connect directly to Norwegian banks, Myntos uses the regulated Open Banking provider ZTL Payment. ZTL charges us a',
@@ -1012,7 +936,6 @@ const EXACT: Record<string, string> = {
   'Gratis alternativ (0 kr for alltid)': 'Free alternative (NOK 0 forever)',
   'Du kan alltid avstemme banken manuelt uten abonnement. Last ned kontoutskrift (':
     'You can always reconcile your bank manually without a subscription. Download your statement (',
-  'eller OCR/': 'or OCR/',
   ') fra nettbanken din og last den opp i Myntos. Det er ingen grense på antall kontoer eller bilag, og selve bankavstemmingen fungerer helt likt.':
     ') from your online bank and upload it to Myntos. There is no limit on accounts or vouchers, and reconciliation works the exact same way.',
   'Gå til manuell bankavstemming': 'Go to manual bank reconciliation',
@@ -1034,12 +957,10 @@ const EXACT: Record<string, string> = {
   'Betalinger og pain.001': 'Payments and pain.001',
   'KI i Norge og EU': 'AI in Norway and the EU',
   'Større KI-modeller (KI Start, Pluss, Pro og Ekspert)':
-    'Larger AI models (KI Start, Pluss, Pro, and Ekspert)',
+    'Larger AI models (AI Start, Plus, Pro, and Expert)',
   '49 kr til 1 999 kr/md eks. mva': 'NOK 49 to NOK 1,999/mo excl. VAT',
   'Valgfrie månedlige abonnementer uten bindingstid for større KI-modeller («Medium» og «Smart» i Norge og EU, samt toppmodellen «Ultra» i EU på KI Pro og KI Ekspert), helt uten modelltrening eller lagring av regnskapsinnhold.':
-    'Optional monthly subscriptions with no lock-in for larger AI models ("Medium" and "Smart" in Norway and the EU, plus the frontier model "Ultra" in the EU on KI Pro and KI Ekspert), with zero model training and zero retention of accounting content.',
-  'Store språkmodeller som kjører på dedikerte europeiske GPU-er og lukkede EU-endepunkter uten trening på kundedata, koster oss direkte per forespørsel og per tekstbit. De fire planene (49 kr, 149 kr, 399 kr og 1 999 kr eks. mva) dekker denne regnekraften med en fast ukekvote som nullstilles hver mandag.':
-    'Large language models running on dedicated European GPUs and closed EU endpoints without training on customer data cost us directly per request and per token. The four plans (NOK 49, NOK 149, NOK 399, and NOK 1,999 excl. VAT) cover this compute with a weekly quota that resets every Monday.',
+    'Optional monthly subscriptions with no lock-in for larger AI models ("Medium" and "Smart" in Norway and the EU, plus the frontier model "Ultra" in the EU on AI Pro and AI Expert), with zero model training and zero retention of accounting content.',
   'Gratis alternativer (0 kr for alltid)': 'Free alternatives (NOK 0 forever)',
   'KI «Lite» er alltid 0 kr': 'AI "Lite" is always NOK 0',
   'for alle selskaper og hjelper deg å lese bilag, kvitteringer og utkast til faktura.':
@@ -1055,6 +976,8 @@ const EXACT: Record<string, string> = {
   'Ingenting som trengs for å føre lovlig norsk regnskap blir låst bak en betalingsmur. Vi selger heller aldri dataene dine, viser ingen annonser i regnskapet og trener ingen KI-modeller på tallene dine.':
     'Nothing required for compliant Norwegian accounting is ever locked behind a paywall. We never sell your data, never show ads inside your books, and never train AI models on your figures.',
   'Ubegrenset bokføring, bilag og bilagsarkiv': 'Unlimited bookkeeping, vouchers, and receipt archive',
+  'Faktura med KID, purringer, tilbud og kunderegister':
+    'Invoices with KID, payment reminders, quotes, and customer register',
   'Lønn, feriepenger, skattekort, timer, reise og a-melding':
     'Payroll, holiday pay, tax cards, timesheets, travel claims, and A-melding',
   'Mva-melding, skattemelding (AS og ENK), RF-1086 og årsregnskap':
@@ -1080,10 +1003,9 @@ const EXACT: Record<string, string> = {
   'Sett opp et selskap først for å velge KI-plan': 'Set up a company first to choose an AI plan',
   'KI-plan velges per selskap. Hele regnskapsprogrammet og KI-nivået «Lite» er alltid 0 kr.':
     'AI plans are chosen per company. The entire accounting program and the "Lite" AI tier are always NOK 0.',
-  'KI-plan administreres av eier eller administrator':
-    'AI plans are managed by an owner or administrator',
-  'Kontoen din har kun tilgang til ansattportalene for dette selskapet, og kan ikke endre KI-plan.':
-    'Your account only has access to the employee portals for this company and cannot change the AI plan.',
+  'KI-plan administreres av eier': 'AI plans are managed by an owner',
+  'Kontoen din har ikke regnskapstilgang for dette selskapet (for eksempel som ansatt-, faktura- eller tilbudsbruker), og kan ikke endre KI-plan.':
+    'Your account does not have accounting access for this company (for example with an employee, invoicing, or quotes role) and cannot change the AI plan.',
   // --- /priser/ ---
   'Priser: 0 kr for regnskap og årsoppgjør, valgfrie KI-planer | Myntos':
     'Pricing: NOK 0 for accounting and year-end, optional AI plans | Myntos',
@@ -1108,27 +1030,11 @@ const EXACT: Record<string, string> = {
     'only the few matching emails (sender, subject, date, attachment names, and truncated text excerpts) are sent to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default) to answer the question, and email content is never written to operational logs.',
   'OAuth-tokens og IMAP-passord lagres kryptert (Fernet) og slettes umiddelbart når postboksen kobles fra eller selskapet lukkes.':
     'OAuth tokens and IMAP passwords are stored encrypted (Fernet) and deleted immediately when the mailbox is disconnected or the company is closed.',
-  'En eier eller administrator kan under': 'An owner or administrator can, under',
-  'koble til en delt selskapse-postboks via Microsoft 365 / Outlook (':
-    'connect a shared company mailbox via Microsoft 365 / Outlook (',
-  ') eller kryptert IMAP (port 993 eller STARTTLS på port 143). Myntos synkroniserer eller lagrer ikke e-postmeldinger eller vedlegg i databasen: ved spørsmål i KI-chat søker Myntos direkte i postboksen med ren lesetilgang og sender kun avkortede tekstutdrag fra matchende e-poster til selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard). Påloggingsdata (OAuth-tokens eller IMAP-passord) lagres Fernet-kryptert hos Myntos og slettes umiddelbart ved frakobling eller sletting av selskapet. E-postleverandøren du selv bruker (for eksempel Microsoft, Google eller domeneforhandler) behandler e-posten din etter sin egen avtale og lagringsregion.':
-    ') or encrypted IMAP (port 993 or STARTTLS on port 143). Myntos does not sync or store email messages or attachments in its database: when you ask a question in AI chat, Myntos searches the mailbox directly with read-only access and sends only truncated text excerpts from matching emails to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default). Credentials (OAuth tokens or IMAP passwords) are stored Fernet-encrypted in Myntos and deleted immediately when disconnected or when the company is deleted. The email provider you use (for example Microsoft, Google, or your domain registrar) processes your email under its own agreement and storage region.',
-  'Sist oppdatert 14. desember 2026.': 'Last updated 14 December 2026.',
-  'Det som kan koste penger i Myntos, er en valgfri': 'What can cost money in Myntos is an optional',
-  '(større KI-nivåer og tilgang til direkte PSD2-bankkobling) samt stykkpris på gjennomførte utgående bankbetalinger via PSD2. Begge deler er helt valgfritt, og ingenting i regnskapsprogrammet krever dem. For betalte planer og PSD2-betalinger gjelder dette:':
-    '(larger AI tiers and access to direct PSD2 bank integration) plus per-transaction pricing for completed outgoing PSD2 bank payments. Both are completely optional, and nothing in the accounting software requires them. The following applies to paid plans and PSD2 payments:',
-  'Direkte bankkobling og bankbetalinger (PSD2):':
-    'Direct bank integration and bank payments (PSD2):',
-  'Direkte PSD2-bankkobling via ZTL Payment krever et aktivt betalt abonnement og er ikke inkludert i gratisplanen eller i en gratis prøveperiode. Kontokobling, sanntidssaldo og automatisk kontoutskriftssynk inngår i det betalte abonnementet. Før selskapet kan opprette eller godkjenne utgående betalinger via PSD2, må selskapets eier eksplisitt godta gebyravtalen for bankbetalinger. Gjennomførte utgående PSD2-betalinger koster':
-    'Direct PSD2 bank integration via ZTL Payment requires an active paid subscription and is not included on the free plan or during a free trial. Account connection, real-time balances, and automatic statement sync are included in the paid subscription. Before the company can initiate or approve outgoing PSD2 payments, a company owner must explicitly accept the bank payment fee agreement. Completed outgoing PSD2 payments cost',
-  'per innenlands betaling,': 'per domestic payment,',
-  'per innenlands lønnstransaksjon og': 'per domestic salary transaction, and',
-  'for utenlandsbetaling (alle priser eks. mva; 25 % mva legges til på faktura). Påløpte gebyrer overføres fra måned til måned og faktureres månedlig med § 5-1-faktura (EHF/PDF) først når samlet ufakturert beløp ved månedsslutt når minst':
-    'for international payments (all prices excl. VAT; 25% VAT is added on the invoice). Accrued fees roll over from month to month and are invoiced monthly via a § 5-1 invoice (EHF/PDF) only once total unbilled fees at month end reach at least',
-  '100,00 kr eks. mva': 'NOK 100.00 excl. VAT',
-  '. Avbrutte, avviste eller ufullførte betalinger koster 0 kr. Filbasert bankavstemming (camt.053, OCR/camt.054 og pain.001) er alltid gratis.':
-    '. Cancelled, rejected, or unexecuted payments cost NOK 0. File-based bank reconciliation (camt.053, OCR/camt.054, and pain.001) is always free.',
 };
+
+function enBillingUnit(unit: string): 'yr' | 'mo' {
+  return unit === 'år' || unit === 'yr' ? 'yr' : 'mo';
+}
 
 const PATTERNS: readonly PatternRule[] = [
   // --- /planer/ dynamic checkout, quota, subscription & invoice patterns ---
@@ -1142,37 +1048,43 @@ const PATTERNS: readonly PatternRule[] = [
         Aktiver: 'Activate',
         Fortsett: 'Resume',
       };
-      return `${enVerb[verb] ?? verb} ${enPlan(plan)}`;
+      return `${Object.hasOwn(enVerb, verb) ? enVerb[verb] : verb} ${enPlan(plan)}`;
     },
   },
   {
-    pattern: /^(Bytt til|Oppgrader til) (KI (?:Start|Pluss|Pro|Ekspert))$/,
+    pattern: /^(Bytt til|Oppgrader til) ((?:KI|AI) (?:Start|Pluss|Plus|Pro|Ekspert|Expert))$/,
     replace: (_m, verb, plan) =>
       `${verb === 'Oppgrader til' ? 'Upgrade to' : 'Switch to'} ${enPlan(plan)}`,
   },
   {
-    pattern: /^Bekreft bestilling \((.+)\/md inkl\. mva\)$/,
-    replace: (_m, price) => `Confirm order (${enKr(price)}/mo incl. VAT)`,
+    pattern: /^Bekreft bestilling \((.+)\/(md|mo|år|yr) inkl\. mva\)$/,
+    replace: (_m, price, unit) => `Confirm order (${enKr(price)}/${enBillingUnit(unit)} incl. VAT)`,
   },
   {
-    pattern: /^Fortsett abonnement \((.+)\/md fra (.+)\)$/,
-    replace: (_m, price, day) => `Resume subscription (${enKr(price)}/mo from ${enDay(day)})`,
+    pattern: /^Fortsett abonnement \((.+)\/(md|mo|år|yr) fra (.+)\)$/,
+    replace: (_m, price, unit, day) =>
+      `Resume subscription (${enKr(price)}/${enBillingUnit(unit)} from ${enDay(day)})`,
   },
   {
     pattern: /^Bekreft oppgradering \(\+(.+) inkl\. mva nå\)$/,
     replace: (_m, price) => `Confirm upgrade (+${enKr(price)} incl. VAT now)`,
   },
   {
-    pattern: /^Bekreft bytte til (KI (?:Start|Pluss|Pro|Ekspert)) \(0 kr nå\)$/,
+    pattern: /^Bekreft bytte til ((?:KI|AI) (?:Start|Pluss|Plus|Pro|Ekspert|Expert)) \(0 kr nå\)$/,
     replace: (_m, plan) => `Confirm switch to ${enPlan(plan)} (NOK 0 now)`,
   },
   {
-    pattern: /^([+−])(.+) \/ md$/,
-    replace: (_m, sign, amount) => `${sign}${enKr(amount)} / mo`,
+    pattern: /^([+−])(.+) \/ (md|mo|år|yr)$/,
+    replace: (_m, sign, amount, unit) => `${sign}${enKr(amount)} / ${enBillingUnit(unit)}`,
   },
   {
-    pattern: /^([+−])(.+) \/ md \(ingen faktura\)$/,
-    replace: (_m, sign, amount) => `${sign}${enKr(amount)} / mo (no invoice)`,
+    pattern: /^([+−])(.+) \/ (md|mo|år|yr) \(ingen faktura\)$/,
+    replace: (_m, sign, amount, unit) =>
+      `${sign}${enKr(amount)} / ${enBillingUnit(unit)} (no invoice)`,
+  },
+  {
+    pattern: /^0 kr \/ (md|mo|år|yr) \(ingen faktura\)$/,
+    replace: (_m, unit) => `NOK 0 / ${enBillingUnit(unit)} (no invoice)`,
   },
   {
     pattern: /^\+(.+) eks\. mva \(\+(.+) med mva\) nå$/,
@@ -1196,30 +1108,45 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^(KI (?:Start|Pluss|Pro|Ekspert)): (Standard ukekvote|\d+× ukekvote)( \(inkluderer Ultra\))?$/,
-    replace: (_m, plan, quota, ultra) =>
-      `${enPlan(plan)}: ${QUOTA_LABELS[quota] ?? quota}${ultra ? ' (includes Ultra)' : ''}`,
+      /^(KI (?:Start|Pluss|Pro|Ekspert)): (Standard ukekvote|\d+× ukekvote)(?: \((årsplan, inkluderer Ultra|yearly plan, includes Ultra|inkluderer Ultra|includes Ultra|årsplan|yearly plan)\))?$/,
+    replace: (_m, plan, quota, tag) => {
+      const tagMap: Readonly<Record<string, string>> = {
+        'årsplan, inkluderer Ultra': 'yearly plan, includes Ultra',
+        'yearly plan, includes Ultra': 'yearly plan, includes Ultra',
+        'inkluderer Ultra': 'includes Ultra',
+        'includes Ultra': 'includes Ultra',
+        årsplan: 'yearly plan',
+        'yearly plan': 'yearly plan',
+      };
+      const enQuota = Object.hasOwn(QUOTA_LABELS, quota)
+        ? QUOTA_LABELS[quota]
+        : quota.replace(/ukekvote$/, 'weekly quota');
+      const enTag = tag && Object.hasOwn(tagMap, tag) ? ` (${tagMap[tag]})` : '';
+      return `${enPlan(plan)}: ${enQuota}${enTag}`;
+    },
   },
   {
     pattern: /^(\d[\d\s]*,\d{2}) kr$/,
     replace: (_m, amount) => enKr(amount),
   },
   {
+    pattern: /^(.+) \/ (md|mo|år|yr) eks\. mva \((.+) inkl\. mva\)$/,
+    replace: (_m, excl, unit, incl) =>
+      `${enKr(excl)} / ${enBillingUnit(unit)} excl. VAT (${enKr(incl)} incl. VAT)`,
+  },
+  {
     pattern: /^(.+) eks\. mva \((.+) inkl\. mva\)$/,
     replace: (_m, excl, incl) => `${enKr(excl)} excl. VAT (${enKr(incl)} incl. VAT)`,
   },
   {
-    pattern: /^(.+) \/ md eks\. mva \((.+) inkl\. mva\)$/,
-    replace: (_m, excl, incl) => `${enKr(excl)} / mo excl. VAT (${enKr(incl)} incl. VAT)`,
+    pattern: /^(.+) \/ (md|mo|år|yr) eks\. mva fra (.+)$/,
+    replace: (_m, excl, unit, day) =>
+      `${enKr(excl)} / ${enBillingUnit(unit)} excl. VAT from ${enDay(day)}`,
   },
   {
-    pattern: /^(.+) \/ md eks\. mva fra (.+)$/,
-    replace: (_m, excl, day) => `${enKr(excl)} / mo excl. VAT from ${enDay(day)}`,
-  },
-  {
-    pattern: /^(.+) \/ md eks\. mva \((.+) inkl\. mva\) fra (.+)$/,
-    replace: (_m, excl, incl, day) =>
-      `${enKr(excl)} / mo excl. VAT (${enKr(incl)} incl. VAT) from ${enDay(day)}`,
+    pattern: /^(.+) \/ (md|mo|år|yr) eks\. mva \((.+) inkl\. mva\) fra (.+)$/,
+    replace: (_m, excl, unit, incl, day) =>
+      `${enKr(excl)} / ${enBillingUnit(unit)} excl. VAT (${enKr(incl)} incl. VAT) from ${enDay(day)}`,
   },
   {
     pattern: /^\+(.+) eks\. mva \(\+(.+) inkl\. mva\) i mellomlegg$/,
@@ -1227,32 +1154,39 @@ const PATTERNS: readonly PatternRule[] = [
       `+${enKr(excl)} excl. VAT (+${enKr(incl)} incl. VAT) prorated difference`,
   },
   {
-    pattern: /^0 kr \(ingen faktura, prisforskjell ([+−])(.+)\/md\)$/,
-    replace: (_m, sign, diff) => `NOK 0 (no invoice, price difference ${sign}${enKr(diff)}/mo)`,
+    pattern: /^0 kr \(ingen faktura, prisforskjell ([+−])(.+)\/(md|mo|år|yr)\)$/,
+    replace: (_m, sign, diff, unit) =>
+      `NOK 0 (no invoice, price difference ${sign}${enKr(diff)}/${enBillingUnit(unit)})`,
   },
   {
     pattern:
-      /^(KI (?:Start|Pluss|Pro|Ekspert)): ukekvoten er brukt opp \(0 % igjen\)\. «Lite» svarer til mandag (.+?)\.(?: (Avsluttes (.+?)\.|Neste fakturaperiode starter (.+?)\.))?( Betalt i testmodus: ingen penger er trukket\.)?$/,
-    replace: (_m, plan, resetDay, _r, cancelDay, nextDay, test) => {
+      /^(KI (?:Start|Pluss|Pro|Ekspert))(?: \((årsplan|yearly plan)\))?: ukekvoten er brukt opp \(0 % igjen\)\. «Lite» svarer til mandag (.+?)\.(?: (Avsluttes (.+?)\.|Neste fakturaperiode starter (.+?)\.|(?:Årsperioden løper til|Yearly period runs until) (.+?), (?:deretter månedlig fakturering|then monthly billing)\.))?( Betalt i testmodus: ingen penger er trukket\.)?$/,
+    replace: (_m, plan, intervalTag, resetDay, _r, cancelDay, nextDay, yearlyToMonthlyDay, test) => {
+      const tag = intervalTag ? ' (yearly plan)' : '';
       const renewal = cancelDay
         ? ` Ends ${enDay(cancelDay)}.`
         : nextDay
           ? ` Next billing period starts ${enDay(nextDay)}.`
-          : '';
+          : yearlyToMonthlyDay
+            ? ` Yearly period runs until ${enDay(yearlyToMonthlyDay)}, then monthly billing.`
+            : '';
       const testNote = test ? ' Paid in test mode: no money was charged.' : '';
-      return `${enPlan(plan)}: weekly quota used up (0% remaining). "Lite" answers until Monday ${enDay(resetDay)}.${renewal}${testNote}`;
+      return `${enPlan(plan)}${tag}: weekly quota used up (0% remaining). "Lite" answers until Monday ${enDay(resetDay)}.${renewal}${testNote}`;
     },
   },
   {
     pattern:
-      /^(KI (?:Start|Pluss|Pro|Ekspert)): (\d+) % igjen denne uken \(nullstilles mandag (.+?)\)\.(?: (Avsluttes (.+?)\.|Neste fakturaperiode starter (.+?)\.))?$/,
-    replace: (_m, plan, pct, resetDay, _r, cancelDay, nextDay) => {
+      /^(KI (?:Start|Pluss|Pro|Ekspert))(?: \((årsplan|yearly plan)\))?: (\d+) % igjen denne uken \(nullstilles mandag (.+?)\)\.(?: (Avsluttes (.+?)\.|Neste fakturaperiode starter (.+?)\.|(?:Årsperioden løper til|Yearly period runs until) (.+?), (?:deretter månedlig fakturering|then monthly billing)\.))?$/,
+    replace: (_m, plan, intervalTag, pct, resetDay, _r, cancelDay, nextDay, yearlyToMonthlyDay) => {
+      const tag = intervalTag ? ' (yearly plan)' : '';
       const renewal = cancelDay
         ? ` Ends ${enDay(cancelDay)}.`
         : nextDay
           ? ` Next billing period starts ${enDay(nextDay)}.`
-          : '';
-      return `${enPlan(plan)}: ${pct}% remaining this week (resets Monday ${enDay(resetDay)}).${renewal}`;
+          : yearlyToMonthlyDay
+            ? ` Yearly period runs until ${enDay(yearlyToMonthlyDay)}, then monthly billing.`
+            : '';
+      return `${enPlan(plan)}${tag}: ${pct}% remaining this week (resets Monday ${enDay(resetDay)}).${renewal}`;
     },
   },
   {

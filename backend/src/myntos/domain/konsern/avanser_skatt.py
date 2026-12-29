@@ -53,6 +53,9 @@ INTEREST_EQUITY_ESCAPE_TOLERANCE_PP = Decimal("2.00")
 INTEREST_CARRYFORWARD_YEARS = 10
 
 PARTNERSHIP_UPWARD_FACTOR = Decimal("1.72")
+MAX_SCHEDULE_ROWS = 500
+MAX_SKATTEFUNN_HEADCOUNT = 100_000
+MAX_SCHEDULE_AMOUNT = Decimal("999999999999.99")
 
 #: Official Norwegian shielding interest rate (skjermingsrente, percent) for
 #: personal shareholders and partners in DA/ANS partnerships (skatteloven
@@ -95,11 +98,20 @@ def _dec(raw: Any, *, field: str, default: Decimal | None = None) -> Decimal:
         if default is not None:
             return default
         raise InvalidKonsernDataError(f"{field} må oppgis")
+    if isinstance(raw, (bool, dict, list, tuple, set)):
+        raise InvalidKonsernDataError(f"{field} må være et gyldig desimaltall")
+    text = str(raw).strip().replace(",", ".")
+    if len(text) > 64:
+        raise InvalidKonsernDataError(f"{field} må være et endelig tall innenfor tillatt område")
     try:
-        val = Decimal(str(raw).strip().replace(",", "."))
+        val = Decimal(text)
     except (InvalidOperation, ValueError) as exc:
         raise InvalidKonsernDataError(f"{field} må være et gyldig desimaltall") from exc
-    if not val.is_finite() or abs(val.adjusted()) > 15:
+    if (
+        not val.is_finite()
+        or abs(val) > MAX_SCHEDULE_AMOUNT
+        or (val != ZERO and val.adjusted() < -15)
+    ):
         raise InvalidKonsernDataError(f"{field} må være et endelig tall innenfor tillatt område")
     return val
 
@@ -121,10 +133,13 @@ def _bool(raw: Any, *, default: bool = False) -> bool:
     return bool(raw)
 
 
-def _str(raw: Any, *, default: str = "") -> str:
+def _str(raw: Any, *, default: str = "", max_len: int = 200) -> str:
     if raw is None:
         return default
-    return str(raw).strip()
+    text = str(raw)
+    if "\x00" in text:
+        raise InvalidKonsernDataError("feltet inneholder ugyldige tegn")
+    return text.strip()[:max_len]
 
 
 # --- 1. SkatteFUNN (skatteloven § 16-40) -----------------------------------------------
@@ -145,6 +160,10 @@ def calculate_skattefunn(payload: Mapping[str, Any]) -> dict[str, Any]:
     warnings: list[str] = []
 
     if isinstance(raw_personnel, list) and len(raw_personnel) > 0:
+        if len(raw_personnel) > MAX_SCHEDULE_ROWS:
+            raise InvalidKonsernDataError(
+                f"SkatteFUNN-skjemaet støtter høyst {MAX_SCHEDULE_ROWS} ansattlinjer"
+            )
         for idx, item in enumerate(raw_personnel, start=1):
             if not isinstance(item, Mapping):
                 raise InvalidKonsernDataError(f"Ansattlinje {idx} må være et objekt")
@@ -190,10 +209,16 @@ def calculate_skattefunn(payload: Mapping[str, Any]) -> dict[str, Any]:
             )
         )
         headcount_raw = payload.get("employee_count", 1)
+        if isinstance(headcount_raw, bool):
+            raise InvalidKonsernDataError("Antall ansatte må være et heltall")
         try:
-            headcount = max(1, int(headcount_raw if headcount_raw is not None else 1))
+            headcount = int(headcount_raw if headcount_raw is not None else 1)
         except (TypeError, ValueError) as exc:
             raise InvalidKonsernDataError("Antall ansatte må være et heltall") from exc
+        if not 1 <= headcount <= MAX_SKATTEFUNN_HEADCOUNT:
+            raise InvalidKonsernDataError(
+                f"Antall ansatte må være mellom 1 og {MAX_SKATTEFUNN_HEADCOUNT}"
+            )
         max_hours = SKATTEFUNN_MAX_HOURS_PER_PERSON * Decimal(headcount)
         capped_hours = min(hours, max_hours)
         capped_rate = min(rate, SKATTEFUNN_MAX_HOURLY_RATE_NOK)
@@ -563,6 +588,10 @@ def calculate_deltakerfastsetting(
     notes: list[str] = []
     if raw_shielding is not None and raw_shielding != "":
         shielding_rate = _q2(_non_neg(raw_shielding, field="Skjermingsrente (%)"))
+        if shielding_rate > HUNDRED:
+            raise InvalidKonsernDataError(
+                "Skjermingsrente (%) må være et endelig tall innenfor tillatt område"
+            )
         shielding_rate_provisional = False
         shielding_rate_source_year = resolved_year
     else:
@@ -586,6 +615,10 @@ def calculate_deltakerfastsetting(
     raw_partners = payload.get("partners")
     if not isinstance(raw_partners, list) or len(raw_partners) == 0:
         raise InvalidKonsernDataError("Oppgi minst en deltaker for deltakerfastsetting")
+    if len(raw_partners) > MAX_SCHEDULE_ROWS:
+        raise InvalidKonsernDataError(
+            f"Deltakerfastsetting støtter høyst {MAX_SCHEDULE_ROWS} deltakere"
+        )
 
     parsed: list[dict[str, Any]] = []
     weights: list[Decimal] = []

@@ -2,6 +2,7 @@
  * EHF detail booking, PSD2 direct-payment, dismiss, and reopen actions for `/innkommende/`.
  */
 
+import { parseDecimalToOreBigInt } from './amount';
 import {
   ApiError,
   bookIncomingEhf,
@@ -12,6 +13,7 @@ import {
   type IncomingEhfDetail,
   type SupplierInvoice,
 } from './api';
+import { refreshSafely } from './async_guards';
 import { clearStatus, el, setStatus } from './dom';
 import { postWithDuplicateConfirm } from './duplicate_supplier_confirm';
 import { t } from './i18n';
@@ -21,6 +23,7 @@ import {
   type MottakAccountPickerController,
 } from './mottak_account_picker';
 import { describePrepaidInvoice } from './mottak_prepaid';
+import { normalizeNorwegianDecimal } from './number_parse';
 import {
   confirmPsd2PaymentEntry,
   estimatePsd2TargetFee,
@@ -45,6 +48,64 @@ export function supplierInvoiceToPsd2Summary(
     supplier_bank_account: invoice.supplier_bank_account,
     country: invoice.supplier_country ?? null,
   };
+}
+
+/** Wire an already-booked EHF/mail «Betal i banken (PSD2)» button with stale-selection guards. */
+export function wireBookedSupplierInvoicePayButton(options: {
+  button: HTMLButtonElement;
+  statusEl: HTMLParagraphElement;
+  getCompanyId: () => number;
+  getTarget: () => { id: number; supplier_invoice_id: number | null } | null;
+  canPayViaPsd2: () => boolean;
+  getPsd2Readiness: () => Psd2PaymentReadiness;
+}): void {
+  const { button, statusEl, getCompanyId, getTarget, canPayViaPsd2, getPsd2Readiness } = options;
+  button.addEventListener('click', () => {
+    const selected = getTarget();
+    if (selected === null || selected.supplier_invoice_id === null || !canPayViaPsd2()) {
+      return;
+    }
+    const targetId = selected.id;
+    const companyId = getCompanyId();
+    const supplierInvId = selected.supplier_invoice_id;
+    button.disabled = true;
+    clearStatus(statusEl);
+    void getSupplierInvoice(companyId, supplierInvId)
+      .then((invoice) => {
+        if (getTarget()?.id !== targetId) return;
+        if (
+          invoice.is_credit_note ||
+          invoice.payment_state === 'betalt' ||
+          parseOre(invoice.outstanding) <= 0n
+        ) {
+          setStatus(
+            statusEl,
+            t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
+          );
+          return;
+        }
+        openPsd2PayDialog(
+          {
+            kind: 'supplier_invoices',
+            companyId,
+            invoices: [supplierInvoiceToPsd2Summary(invoice)],
+          },
+          getPsd2Readiness(),
+        );
+      })
+      .catch((error: unknown) => {
+        if (getTarget()?.id !== targetId) return;
+        setStatus(
+          statusEl,
+          error instanceof ApiError
+            ? error.message
+            : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
+        );
+      })
+      .finally(() => {
+        button.disabled = false;
+      });
+  });
 }
 
 /** Wire EHF booking, PSD2 pay-now, already-booked PSD2 pay, dismiss, and reopen buttons. */
@@ -110,8 +171,22 @@ export function wireEhfDetailActions(options: {
 
   const bookForm = el<HTMLFormElement>('#book-form');
   const bookSubmit = el<HTMLButtonElement>('#book-submit');
+  const bookPayNowBtn = el<HTMLButtonElement>('#book-pay-now-btn');
+  const dismissBtn = el<HTMLButtonElement>('#dismiss-btn');
+  const reopenBtn = el<HTMLButtonElement>('#reopen-btn');
+
+  let actionInFlight = false;
+  const setActionBusy = (busy: boolean): void => {
+    actionInFlight = busy;
+    bookSubmit.disabled = busy;
+    bookPayNowBtn.disabled = busy;
+    dismissBtn.disabled = busy;
+    reopenBtn.disabled = busy;
+  };
+
   bookForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (actionInFlight) return;
     const selectedEhf = getSelectedEhf();
     if (selectedEhf === null) return;
     const ehfId = selectedEhf.id;
@@ -126,12 +201,17 @@ export function wireEhfDetailActions(options: {
       ehfTaxSelect.focus();
       return;
     }
-    bookSubmit.disabled = true;
-    const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
+    setActionBusy(true);
+    const rawAmount = normalizeNorwegianDecimal(el<HTMLInputElement>('#book-amount').value, {
+      decimals: 2,
+    });
     const asSupplierInvoice = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
     const isForeignAp = asSupplierInvoice && selectedEhf.currency !== 'NOK';
     const rawRate = isForeignAp
-      ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
+      ? normalizeNorwegianDecimal(el<HTMLInputElement>('#book-exchange-rate').value, {
+          decimals: 6,
+          allowThousandsDot: false,
+        })
       : '';
     const rawRateDate = isForeignAp
       ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
@@ -172,7 +252,7 @@ export function wireEhfDetailActions(options: {
         if (getSelectedEhf()?.id === ehfId) {
           drawEhfDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
       })
       .catch((error: unknown) => {
         if (getSelectedEhf()?.id !== ehfId) return;
@@ -184,17 +264,19 @@ export function wireEhfDetailActions(options: {
         );
       })
       .finally(() => {
-        bookSubmit.disabled = false;
+        setActionBusy(false);
       });
   });
 
-  const bookPayNowBtn = el<HTMLButtonElement>('#book-pay-now-btn');
   bookPayNowBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const doc = getSelectedEhf();
     if (doc === null || !canPayViaPsd2()) return;
     const ehfId = doc.id;
     clearAllEhfStatuses();
-    const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
+    const rawAmount = normalizeNorwegianDecimal(el<HTMLInputElement>('#book-amount').value, {
+      decimals: 2,
+    });
     const occurredOn = el<HTMLInputElement>('#book-date').value;
     const desc = el<HTMLInputElement>('#book-desc').value.trim();
     const isForeign = doc.currency !== 'NOK';
@@ -208,7 +290,8 @@ export function wireEhfDetailActions(options: {
       ehfTaxSelect.focus();
       return;
     }
-    if (!occurredOn || !desc || (!isForeign && !rawAmount)) {
+    const amountOre = !isForeign ? parseDecimalToOreBigInt(rawAmount) : null;
+    if (!occurredOn || !desc || (!isForeign && (amountOre === null || amountOre <= 0n))) {
       setStatus(
         detailStatus,
         t(
@@ -220,7 +303,6 @@ export function wireEhfDetailActions(options: {
     }
 
     const payCurrency = doc.currency.toUpperCase();
-    const cleanedAmount = rawAmount.replace(/\s+/g, '');
     const prepaidInfo = describePrepaidInvoice({
       gross_amount: doc.gross_amount,
       prepaid_amount: doc.prepaid_amount,
@@ -242,7 +324,7 @@ export function wireEhfDetailActions(options: {
       ? prepaidInfo.payableAmount.replace(/^-/, '')
       : isForeign
         ? doc.gross_amount.replace(/^-/, '')
-        : cleanedAmount;
+        : rawAmount;
     const readiness = getPsd2Readiness();
     const feeEst = estimatePsd2TargetFee(
       {
@@ -266,22 +348,24 @@ export function wireEhfDetailActions(options: {
       readiness.feeStatus,
     );
 
+    setActionBusy(true);
     void (async () => {
-      const confirmed = await confirmPsd2PaymentEntry({
-        amountDisplay: formatMoneyWithCurrency(payAmount, payCurrency),
-        feeExclVat: feeEst.totalExclVat,
-        feeExclVatOre: feeEst.totalExclVatOre,
-        readiness,
-      });
-      if (!confirmed || getSelectedEhf()?.id !== ehfId) return;
-
-      bookPayNowBtn.disabled = true;
-      bookSubmit.disabled = true;
-      bookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
       try {
+        const confirmed = await confirmPsd2PaymentEntry({
+          amountDisplay: formatMoneyWithCurrency(payAmount, payCurrency),
+          feeExclVat: feeEst.totalExclVat,
+          feeExclVatOre: feeEst.totalExclVatOre,
+          readiness,
+        });
+        if (!confirmed || getSelectedEhf()?.id !== ehfId) return;
+
+        bookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
         const isForeignAp = doc.currency !== 'NOK';
         const rawRate = isForeignAp
-          ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
+          ? normalizeNorwegianDecimal(el<HTMLInputElement>('#book-exchange-rate').value, {
+              decimals: 6,
+              allowThousandsDot: false,
+            })
           : '';
         const rawRateDate = isForeignAp
           ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
@@ -320,9 +404,9 @@ export function wireEhfDetailActions(options: {
         if (getSelectedEhf()?.id === ehfId) {
           drawEhfDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
 
-        if (updated.supplier_invoice_id !== null) {
+        if (updated.supplier_invoice_id !== null && getSelectedEhf()?.id === ehfId) {
           let summary: Psd2SupplierInvoiceSummary;
           try {
             const supplierInv = await getSupplierInvoice(companyId, updated.supplier_invoice_id);
@@ -340,6 +424,7 @@ export function wireEhfDetailActions(options: {
               country: payCurrency === 'NOK' ? 'NO' : null,
             };
           }
+          if (getSelectedEhf()?.id !== ehfId) return;
           openPsd2PayDialog(
             {
               kind: 'supplier_invoices',
@@ -359,71 +444,34 @@ export function wireEhfDetailActions(options: {
             : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
         );
       } finally {
-        bookPayNowBtn.disabled = false;
-        bookSubmit.disabled = false;
+        setActionBusy(false);
         bookPayNowBtn.textContent = t('Godkjenn og betal nå', 'Approve and pay now');
       }
     })();
   });
 
-  const detailPayPsd2Btn = el<HTMLButtonElement>('#detail-pay-psd2-btn');
-  detailPayPsd2Btn.addEventListener('click', () => {
-    const selectedEhf = getSelectedEhf();
-    if (selectedEhf === null || selectedEhf.supplier_invoice_id === null || !canPayViaPsd2()) {
-      return;
-    }
-    const companyId = getCompany().id;
-    const supplierInvId = selectedEhf.supplier_invoice_id;
-    detailPayPsd2Btn.disabled = true;
-    clearStatus(detailBookedStatus);
-    void getSupplierInvoice(companyId, supplierInvId)
-      .then((invoice) => {
-        if (
-          invoice.is_credit_note ||
-          invoice.payment_state === 'betalt' ||
-          parseOre(invoice.outstanding) <= 0n
-        ) {
-          setStatus(
-            detailBookedStatus,
-            t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
-          );
-          return;
-        }
-        openPsd2PayDialog(
-          {
-            kind: 'supplier_invoices',
-            companyId,
-            invoices: [supplierInvoiceToPsd2Summary(invoice)],
-          },
-          getPsd2Readiness(),
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          detailBookedStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
-        );
-      })
-      .finally(() => {
-        detailPayPsd2Btn.disabled = false;
-      });
+  wireBookedSupplierInvoicePayButton({
+    button: el<HTMLButtonElement>('#detail-pay-psd2-btn'),
+    statusEl: detailBookedStatus,
+    getCompanyId: () => getCompany().id,
+    getTarget: getSelectedEhf,
+    canPayViaPsd2,
+    getPsd2Readiness,
   });
 
-  const dismissBtn = el<HTMLButtonElement>('#dismiss-btn');
   dismissBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const selectedEhf = getSelectedEhf();
     if (selectedEhf === null) return;
     const ehfId = selectedEhf.id;
-    dismissBtn.disabled = true;
+    setActionBusy(true);
     clearAllEhfStatuses();
     void dismissIncomingEhf(getCompany().id, ehfId)
       .then(async (updated) => {
         if (getSelectedEhf()?.id === ehfId) {
           drawEhfDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
       })
       .catch((error: unknown) => {
         if (getSelectedEhf()?.id !== ehfId) return;
@@ -435,23 +483,23 @@ export function wireEhfDetailActions(options: {
         );
       })
       .finally(() => {
-        dismissBtn.disabled = false;
+        setActionBusy(false);
       });
   });
 
-  const reopenBtn = el<HTMLButtonElement>('#reopen-btn');
   reopenBtn.addEventListener('click', () => {
+    if (actionInFlight) return;
     const selectedEhf = getSelectedEhf();
     if (selectedEhf === null) return;
     const ehfId = selectedEhf.id;
-    reopenBtn.disabled = true;
+    setActionBusy(true);
     clearAllEhfStatuses();
     void reopenIncomingEhf(getCompany().id, ehfId)
       .then(async (updated) => {
         if (getSelectedEhf()?.id === ehfId) {
           drawEhfDetail(updated);
         }
-        await refreshList();
+        await refreshSafely(refreshList);
       })
       .catch((error: unknown) => {
         if (getSelectedEhf()?.id !== ehfId) return;
@@ -463,7 +511,7 @@ export function wireEhfDetailActions(options: {
         );
       })
       .finally(() => {
-        reopenBtn.disabled = false;
+        setActionBusy(false);
       });
   });
 }

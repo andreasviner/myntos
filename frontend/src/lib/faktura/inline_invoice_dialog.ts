@@ -11,8 +11,6 @@
  */
 import {
   ApiError,
-  fakturaEhfUrl,
-  fakturaPdfUrl,
   fetchFakturaPdf,
   issueFaktura,
   sendFaktura,
@@ -26,7 +24,8 @@ import { invoiceBilagHref } from '../faktura-detail';
 import { isoDate, kontonummer, orgnummer } from '../format';
 import { t } from '../i18n';
 import type { Delivery } from '../peppol';
-import { isTestCompany } from '../session';
+import { canInCompany, isTestCompany } from '../session';
+import { createDownloadButton, downloadFakturaEhf, downloadFakturaPdf } from './downloads';
 import {
   formatMoney,
   localizedSendingSentence,
@@ -62,10 +61,11 @@ function ensurePdfDialog(): HTMLDialogElement {
   const actions = document.createElement('div');
   actions.className = 'compact-preview-dialog__actions';
 
-  const downloadLink = document.createElement('a');
-  downloadLink.className = 'btn btn-ghost btn-small';
-  downloadLink.dataset.role = 'download';
-  downloadLink.textContent = t('Last ned PDF', 'Download PDF');
+  const downloadBtn = document.createElement('button');
+  downloadBtn.type = 'button';
+  downloadBtn.className = 'btn btn-ghost btn-small';
+  downloadBtn.dataset.role = 'download';
+  downloadBtn.textContent = t('Last ned PDF', 'Download PDF');
 
   const editBtn = document.createElement('button');
   editBtn.type = 'button';
@@ -80,7 +80,7 @@ function ensurePdfDialog(): HTMLDialogElement {
   closeBtn.textContent = t('Lukk', 'Close');
   closeBtn.addEventListener('click', () => dialog.close());
 
-  actions.append(downloadLink, editBtn, closeBtn);
+  actions.append(downloadBtn, editBtn, closeBtn);
   head.append(title, actions);
 
   const body = document.createElement('div');
@@ -137,7 +137,7 @@ export function openInlineInvoicePdfDialog(options: {
 }): void {
   const dialog = ensurePdfDialog();
   const titleEl = dialog.querySelector<HTMLElement>('#inline-inv-pdf-title');
-  const downloadEl = dialog.querySelector<HTMLAnchorElement>('[data-role="download"]');
+  const downloadEl = dialog.querySelector<HTMLButtonElement>('[data-role="download"]');
   const editEl = dialog.querySelector<HTMLButtonElement>('[data-role="edit"]');
   const paneEl = dialog.querySelector<HTMLElement>('[data-role="pane"]');
   const statusEl = dialog.querySelector<HTMLElement>('[data-role="status"]');
@@ -145,7 +145,16 @@ export function openInlineInvoicePdfDialog(options: {
   const fallbackEl = dialog.querySelector<HTMLElement>('[data-role="fallback"]');
 
   if (titleEl) titleEl.textContent = options.title ?? t('Forhåndsvisning av utkast', 'Draft preview');
-  if (downloadEl) downloadEl.href = fakturaPdfUrl(options.companyId, options.documentId);
+  if (downloadEl) {
+    downloadEl.onclick = () => {
+      void downloadFakturaPdf(
+        options.companyId,
+        { id: options.documentId },
+        downloadEl,
+        statusEl,
+      );
+    };
+  }
   if (editEl) {
     show(editEl, options.onEdit !== undefined);
     editEl.onclick = () => {
@@ -243,6 +252,7 @@ let confirmDialogEl: HTMLDialogElement | null = null;
 let confirmInFlight = false;
 
 export function openInlineInvoiceConfirmDialog(options: InlineInvoiceConfirmOptions): void {
+  if (confirmInFlight) return;
   if (confirmDialogEl !== null && confirmDialogEl.isConnected) {
     if (confirmDialogEl.open) confirmDialogEl.close();
     confirmDialogEl.remove();
@@ -460,20 +470,22 @@ export function openInlineInvoiceConfirmDialog(options: InlineInvoiceConfirmOpti
 
     const linksRow = document.createElement('div');
     linksRow.className = 'inline-inv-dialog__links';
-    const pdfLink = document.createElement('a');
-    pdfLink.className = 'btn-link';
-    pdfLink.href = fakturaPdfUrl(company.id, issued.id);
-    pdfLink.textContent = t('Last ned PDF', 'Download PDF');
-    linksRow.append(pdfLink);
+    const pdfBtn = createDownloadButton(
+      t('Last ned PDF', 'Download PDF'),
+      'btn-link',
+      (btn) => downloadFakturaPdf(company.id, issued, btn, retryError),
+    );
+    linksRow.append(pdfBtn);
 
     if (issued.has_ehf) {
-      const ehfLink = document.createElement('a');
-      ehfLink.className = 'btn-link';
-      ehfLink.href = fakturaEhfUrl(company.id, issued.id);
-      ehfLink.textContent = t('Last ned EHF', 'Download EHF');
-      linksRow.append(ehfLink);
+      const ehfBtn = createDownloadButton(
+        t('Last ned EHF', 'Download EHF'),
+        'btn-link',
+        (btn) => downloadFakturaEhf(company.id, issued, btn, retryError),
+      );
+      linksRow.append(ehfBtn);
     }
-    const bilagHref = invoiceBilagHref(issued);
+    const bilagHref = canInCompany(company, 'ledger:read') ? invoiceBilagHref(issued) : null;
     if (bilagHref !== null) {
       const bilagLink = document.createElement('a');
       bilagLink.className = 'btn-link';
@@ -495,6 +507,8 @@ export function openInlineInvoiceConfirmDialog(options: InlineInvoiceConfirmOpti
       retryBtn.className = 'btn btn-ghost';
       retryBtn.textContent = t('Prøv EHF-sending på nytt', 'Retry EHF sending');
       retryBtn.addEventListener('click', async () => {
+        if (confirmInFlight || retryBtn.disabled) return;
+        confirmInFlight = true;
         retryBtn.disabled = true;
         retryBtn.textContent = t('Sender EHF …', 'Sending EHF …');
         show(retryError, false);
@@ -502,7 +516,7 @@ export function openInlineInvoiceConfirmDialog(options: InlineInvoiceConfirmOpti
           const resent = await sendFaktura(company.id, issued.id);
           const updatedIssued = { ...issued, ehf_sending: resent };
           options.onIssued(updatedIssued, how, resent);
-          renderDonePanel(updatedIssued, resent, null);
+          if (dialog.isConnected) renderDonePanel(updatedIssued, resent, null);
         } catch (err: unknown) {
           retryBtn.disabled = false;
           retryBtn.textContent = t('Prøv EHF-sending på nytt', 'Retry EHF sending');
@@ -511,6 +525,8 @@ export function openInlineInvoiceConfirmDialog(options: InlineInvoiceConfirmOpti
               ? err.message
               : t('Sendingen feilet.', 'Sending failed.');
           show(retryError, true);
+        } finally {
+          confirmInFlight = false;
         }
       });
       doneActions.append(retryBtn);

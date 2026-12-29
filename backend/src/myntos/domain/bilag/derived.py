@@ -50,12 +50,12 @@ import asyncio
 import io
 import logging
 import sys
-import weakref
 from typing import Final
 
-# Nothing from myntos is imported at module level. The child process imports
-# this module by name, and every import here is startup time paid on every
-# thumbnail: the bilag models alone bring SQLAlchemy and the whole ledger.
+from myntos.domain._concurrency import make_loop_semaphore
+
+# No heavy myntos modules (SQLAlchemy/ledger/bilag models) are imported at
+# module level so child-process startup stays fast on every thumbnail.
 
 logger = logging.getLogger(__name__)
 
@@ -88,23 +88,13 @@ _MAX_PIXELS: Final = 64_000_000
 # exits, which is the point.
 _CHILD_ADDRESS_SPACE: Final = 2 * 1024 * 1024 * 1024
 _CHILD_TIMEOUT_SECONDS: Final = 30.0
+_MAX_STDIN_IMAGE_BYTES: Final = 32 * 1024 * 1024
+_MAX_DERIVED_BYTES: Final = 16 * 1024 * 1024
+_ALLOWED_IMAGE_FORMATS: Final[tuple[str, ...]] = ("JPEG", "PNG", "WEBP", "GIF", "HEIF")
 # A register page lists a hundred entries and asks for every thumbnail that has
 # not been made yet at once. Without a ceiling that is a hundred interpreters.
 _CHILD_CONCURRENCY: Final = 2
-# One semaphore per event loop. A module-level one binds to the first loop that
-# has to wait on it, and a second loop (a test, a worker restarted in-process)
-# then gets a RuntimeError instead of a thumbnail.
-_children: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _limiter() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    limiter = _children.get(loop)
-    if limiter is None:
-        limiter = _children[loop] = asyncio.Semaphore(_CHILD_CONCURRENCY)
-    return limiter
+_children, _limiter = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 
 _KINDS: Final = ("thumbnail", "reading")
@@ -126,10 +116,15 @@ def _render(content: bytes, *, edge: int, quality: int) -> bytes:
     import pi_heif  # type: ignore[import-untyped]
     from PIL import Image, ImageOps
 
+    pi_heif.options.DECODE_THREADS = 1
+    pi_heif.options.THUMBNAILS = False
+    pi_heif.options.AUX_IMAGES = False
+    pi_heif.options.DEPTH_IMAGES = False
+    pi_heif.options.DISABLE_SECURITY_LIMITS = False
     pi_heif.register_heif_opener()
     Image.MAX_IMAGE_PIXELS = _MAX_PIXELS
 
-    with Image.open(io.BytesIO(content)) as source:
+    with Image.open(io.BytesIO(content), formats=_ALLOWED_IMAGE_FORMATS) as source:
         width, height = source.size
         if width * height > _MAX_PIXELS:
             raise DerivationError("bildet er for stort")
@@ -165,11 +160,14 @@ def _main() -> int:
     """Read the original on stdin, write the copy on stdout."""
     from myntos.core.media_subprocess import apply_media_worker_limits
 
-    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE, cpu_seconds=int(_CHILD_TIMEOUT_SECONDS))
     if len(sys.argv) != 2 or sys.argv[1] not in _KINDS:
         return 2
     try:
-        copy = render(sys.argv[1], sys.stdin.buffer.read())
+        raw = sys.stdin.buffer.read(_MAX_STDIN_IMAGE_BYTES + 1)
+        if len(raw) > _MAX_STDIN_IMAGE_BYTES:
+            raise DerivationError("bildet er for stort")
+        copy = render(sys.argv[1], raw)
     except Exception as error:
         # The type only. A message from a decoder can quote the input.
         print(type(error).__name__, file=sys.stderr)
@@ -183,7 +181,13 @@ def _main() -> int:
 
 async def _isolated(kind: str, content: bytes) -> bytes:
     """Run :func:`render` in a child process and return what it wrote."""
-    from myntos.core.media_subprocess import safe_media_subprocess_env
+    if not content or len(content) > _MAX_STDIN_IMAGE_BYTES:
+        raise DerivationError("bildet er for stort")
+    from myntos.core.media_subprocess import (
+        SubprocessOutputLimitError,
+        communicate_bounded,
+        safe_media_subprocess_env,
+    )
 
     async with _limiter():
         process = await asyncio.create_subprocess_exec(
@@ -201,19 +205,18 @@ async def _isolated(kind: str, content: bytes) -> bytes:
             env=safe_media_subprocess_env(),
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(content), timeout=_CHILD_TIMEOUT_SECONDS
+            stdout, stderr = await communicate_bounded(
+                process,
+                content,
+                timeout_seconds=_CHILD_TIMEOUT_SECONDS,
+                max_stdout_bytes=_MAX_DERIVED_BYTES,
             )
         except TimeoutError as error:
-            process.kill()
-            await process.wait()
             logger.error("Image %s derivation timed out", kind, exc_info=error)
             raise DerivationError("tok for lang tid") from error
-        except BaseException:
-            # Ensure cancelled requests / shutdowns never leave zombie decoders behind.
-            process.kill()
-            await process.wait()
-            raise
+        except SubprocessOutputLimitError as error:
+            logger.error("Image %s derivation exceeded output ceiling", kind, exc_info=error)
+            raise DerivationError("bildet er for stort") from error
     if process.returncode != 0 or not stdout:
         logger.error(
             "No %s could be made (exit %s, %s)",

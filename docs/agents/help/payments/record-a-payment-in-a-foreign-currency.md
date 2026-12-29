@@ -38,7 +38,8 @@ statement has the real figure.
      beløpsfeltet står tomt med vilje: …», and «Beløp inkl. mva» is empty.
 3. Look up the payment on the bank statement and type that amount in kroner
    in «Beløp inkl. mva», replacing the converted one if it differs.
-4. Check the other fields and press «Registrer betaling».
+4. Check the other fields and press «Registrer utgift» (or «Registrer inntekt»
+   for money in).
 
 ## Good to know
 

@@ -25,7 +25,7 @@ bank's booking date, and reconciles the line in one atomic step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - An unmatched bank line under «Bevegelser på kontoen» on «Bankavstemming»
   (`https://myntos.no/bank/`).
 - For farm settlement categories (milk, meat, grain, levies, cooperative shares
@@ -55,7 +55,7 @@ bank's booking date, and reconciles the line in one atomic step.
 | --- | --- | --- |
 | «Bokfør sammensatt bilag» stays disabled | Fewer than two valid lines are filled in, or «Netto av linjene» does not match «Banklinje» to the exact øre | Check each line's amount and whether deductions use an outgoing category (`Ut fra konto`) while sales use an incoming category (`Inn på konto`) |
 | Farm categories like «Melk» or «Trekk: omsetningsavgift» do not appear in «Kategori» | The «Landbruk» add-on is not enabled for this company | Turn on «Landbruk» on «Kontoplan» (`https://myntos.no/kontoplan/`), then reload «Bankavstemming» |
-| «Måneden er låst» | The bank line's booking date falls in a locked accounting period | Unlock the period under «Perioder og logg» before posting |
+| «Måneden er låst» | The bank line's booking date falls in a locked accounting period | Unlock the period under «Periodelås og hendelseslogg» before posting |
 
 ## Good to know
 

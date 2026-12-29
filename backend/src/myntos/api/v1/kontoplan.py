@@ -287,7 +287,7 @@ async def suggest(
         max_length=32,
         description="Required four-digit NS 4102 account number (e.g. 6940).",
     ),
-    aar: int | None = None,
+    aar: int | None = Query(default=None, ge=1900, le=2200),
 ) -> DefaultGroupingResponse:
     """Suggest default NS 4102 account type and SAF-T grouping for a four-digit account number.
 
@@ -302,7 +302,8 @@ async def suggest(
             "oppgi et firesifret kontonummer i parameteren nummer, som i NS 4102"
         )
     number = kontoplan.validate_number(nummer)
-    category, code = kontoplan.default_grouping(number, aar or oslo_today().year)
+    target_year = aar if aar is not None else oslo_today().year
+    category, code = kontoplan.default_grouping(number, target_year)
     return DefaultGroupingResponse(
         account_type=kontoplan.default_type(number),
         grouping_category=category,

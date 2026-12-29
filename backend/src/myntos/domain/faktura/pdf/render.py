@@ -127,9 +127,9 @@ def _continuation_header(
     return top - _NOTE_PAGE_TOP_OFFSET
 
 
-def _paginate_notes(note_lines: Sequence[str]) -> list[list[str]]:
+def _paginate_notes(note_lines: Sequence[str], *, is_test: bool = False) -> list[list[str]]:
     """Split overflow note lines across continuation pages cleanly."""
-    start_y = PAGE_HEIGHT - MARGIN - _NOTE_PAGE_TOP_OFFSET
+    start_y = PAGE_HEIGHT - MARGIN - (10.0 if is_test else 0.0) - _NOTE_PAGE_TOP_OFFSET
     pages: list[list[str]] = []
     current: list[str] = []
     y = start_y
@@ -173,6 +173,7 @@ def _plan_layout(
     logo: LogoImage | None = None,
     attachment_names: Sequence[str] = (),
     spec: _StyleSpec | None = None,
+    is_test: bool = False,
 ) -> _LayoutPlan:
     """Paginate line items and decide whether notes stay inline or flow onto page 2+.
 
@@ -187,7 +188,7 @@ def _plan_layout(
     start = _table_head(
         probe,
         document,
-        _header(probe, document, page_no=1, page_count=2, logo=logo, spec=active),
+        _header(probe, document, page_no=1, page_count=2, logo=logo, spec=active, is_test=is_test),
         spec=active,
     )
     all_note_lines = _note_lines(document, serif=active.serif)
@@ -232,7 +233,7 @@ def _plan_layout(
     if all_note_lines and y - full_foot_height < MARGIN:
         return _LayoutPlan(
             line_chunks=line_chunks,
-            note_pages=_paginate_notes(all_note_lines),
+            note_pages=_paginate_notes(all_note_lines, is_test=is_test),
             foot_height=base_foot_height,
             overflow_notes=True,
         )
@@ -270,7 +271,12 @@ def render(
     labels = _labels(document)
     is_test_doc = is_test or is_test_document_number(document.document_number)
     plan = _plan_layout(
-        document, computed, logo=logo, attachment_names=attachment_names, spec=active
+        document,
+        computed,
+        logo=logo,
+        attachment_names=attachment_names,
+        spec=active,
+        is_test=is_test_doc,
     )
     total_pages = len(plan.line_chunks) + len(plan.note_pages)
     pages: list[_Page] = []
@@ -376,6 +382,7 @@ def render(
                 attachment_names=attachment_names,
                 note_lines=foot_note_lines,
                 spec=active,
+                is_test=is_test_doc,
             )
 
     for note_index, note_chunk in enumerate(plan.note_pages):
@@ -456,9 +463,21 @@ def build_sample_document(
     lang = "en" if str(language).strip().lower() == "en" else "nb"
     en = lang == "en"
     primary_account = company.primary_bank_account
-    seller_account = primary_account.account if primary_account is not None else "12345678903"
-    seller_iban = primary_account.iban if primary_account is not None else None
-    seller_bic = primary_account.bic if primary_account is not None else None
+    if primary_account is not None and not getattr(primary_account, "is_invoice_eligible", True):
+        primary_account = None
+    if primary_account is None:
+        seller_account = "12345678903"
+        seller_iban = None
+        seller_bic = None
+    else:
+        if getattr(primary_account, "account_kind", "norsk_bank") == "utenlandsk_bank" and (
+            primary_account.iban
+        ):
+            seller_account = primary_account.iban
+        else:
+            seller_account = primary_account.account[:34]
+        seller_iban = primary_account.iban
+        seller_bic = primary_account.bic
 
     doc_no = (document_number or "").strip() or f"{issue_date.year}-0042"
     payment_ref: str | None = None

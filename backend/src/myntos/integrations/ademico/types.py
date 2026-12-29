@@ -269,7 +269,13 @@ def parse_norwegian_orgnr(peppol_id: str | None) -> str | None:
     if not peppol_id:
         return None
     scheme, sep, ident = peppol_id.strip().partition(":")
-    if sep and scheme == NORWEGIAN_SCHEME and len(ident) == 9 and ident.isdigit():
+    if (
+        sep
+        and scheme == NORWEGIAN_SCHEME
+        and len(ident) == 9
+        and ident.isascii()
+        and ident.isdigit()
+    ):
         return ident
     return None
 
@@ -287,7 +293,10 @@ def _parse_utc(raw: object) -> datetime | None:
 
 def _text(raw: dict[str, Any], key: str) -> str | None:
     value = raw.get(key)
-    return value if isinstance(value, str) and value else None
+    if not isinstance(value, str) or not value:
+        return None
+    cleaned = value.replace("\x00", "")
+    return cleaned or None
 
 
 def _ademico_timestamp(when: datetime | None = None) -> str:

@@ -1,4 +1,5 @@
 ---
+import NoPortalAccess from '../components/NoPortalAccess.astro';
 import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
@@ -15,6 +16,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     <h1>Ingen selskaper knyttet til kontoen din ennå</h1>
     <p class="muted">Be arbeidsgiveren din sende deg en invitasjon til Myntos Ansattportal.</p>
   </section>
+
+  <NoPortalAccess />
 
   <div id="dash-root" hidden>
     <header class="page-head">
@@ -96,87 +99,150 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </AnsattLayout>
 
 <script>
-  import { TIMELISTER_BASE_URL, api } from '../lib/api';
+  import { TIMELISTER_BASE_URL, api, errorMessage, type Company, type PortalDashboard } from '../lib/api';
   import { fmtDateNo, fmtDays, fmtHours, fmtNok } from '../lib/format';
-  import { t, withLangParam } from '../lib/i18n';
-  import { requirePortalContext } from '../lib/session';
+  import { LANG_EVENT, t, withLangParam } from '../lib/i18n';
+  import { canInCompany, requirePortalContext, showNoPortalAccess } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  let company: Company | null = null;
+  let cachedOverview: PortalDashboard | null = null;
+
+  function renderOverview() {
+    if (!cachedOverview) return;
+    const d = cachedOverview;
+    $('dash-greeting').textContent = t(`Hei, ${d.user_name}!`, `Hi, ${d.user_name}!`);
+    $('dash-sub').textContent = t(
+      `${d.company_name} · din personlige ansattportal`,
+      `${d.company_name} · your personal employee portal`,
+    );
+    const tlBtn = $<HTMLAnchorElement>('dash-tl-btn');
+    const kpiHours = $<HTMLAnchorElement>('kpi-link-hours');
+    const kpiFlex = $<HTMLAnchorElement>('kpi-link-flex');
+    const canReadTime = Boolean(TIMELISTER_BASE_URL) && canInCompany(company, 'time:self:read');
+    const canWriteTime = Boolean(TIMELISTER_BASE_URL) && canInCompany(company, 'time:self:write');
+    if (canReadTime) {
+      const tlUrl = withLangParam(`${TIMELISTER_BASE_URL}/`);
+      kpiHours.href = tlUrl;
+      kpiFlex.href = tlUrl;
+      if (canWriteTime) {
+        tlBtn.href = tlUrl;
+        tlBtn.hidden = false;
+      } else {
+        tlBtn.hidden = true;
+      }
+    } else {
+      tlBtn.hidden = true;
+      kpiHours.removeAttribute('href');
+      kpiFlex.removeAttribute('href');
+    }
+    $('no-emp-banner').hidden = d.has_employee_profile;
+
+    const unitH = t('t', 'h');
+    $('k-hours').textContent = `${fmtHours(d.current_week_hours)} ${unitH}`;
+    $('k-flex').textContent = `${fmtHours(d.flexitime_balance_hours)} ${unitH}`;
+    if (d.vacation_remaining_days !== null) {
+      const daysVal = fmtDays(d.vacation_remaining_days);
+      $('k-vac').textContent = t(
+        `${daysVal} dager`,
+        daysVal === '1' ? '1 day' : `${daysVal} days`,
+      );
+    } else {
+      $('k-vac').textContent = '–';
+    }
+    const shiftWord = d.open_shifts_count === 1 ? 'shift' : 'shifts';
+    const claimWord = d.open_claims_count === 1 ? 'expense' : 'expenses';
+    $('k-extra').textContent = t(
+      `${d.open_shifts_count} vakter / ${d.open_claims_count} utlegg`,
+      `${d.open_shifts_count} ${shiftWord} / ${d.open_claims_count} ${claimWord}`,
+    );
+
+    const sBox = $('dash-shifts');
+    if (d.upcoming_shifts.length === 0) {
+      sBox.textContent =
+        d.open_shifts_count > 0
+          ? t(
+              `Ingen egne kommende vakter, men det ligger ${d.open_shifts_count} ledige vakter du kan ta.`,
+              d.open_shifts_count === 1
+                ? 'No upcoming shifts of your own, but there is 1 open shift you can claim.'
+                : `No upcoming shifts of your own, but there are ${d.open_shifts_count} open shifts you can claim.`,
+            )
+          : t(
+              'Ingen publiserte vakter de neste fire ukene.',
+              'No published shifts in the next four weeks.',
+            );
+    } else {
+      sBox.replaceChildren(
+        ...d.upcoming_shifts.map((s) => {
+          const row = document.createElement('div');
+          row.className = 'mini-row';
+          const when = document.createElement('strong');
+          when.className = 'num';
+          when.textContent = `${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`;
+          const roleSpan = document.createElement('span');
+          roleSpan.textContent = `${s.role_label} (${fmtHours(s.planned_hours)} ${unitH})`;
+          row.append(when, roleSpan);
+          return row;
+        }),
+      );
+    }
+
+    const pBox = $('dash-payslip');
+    if (!d.latest_payslip) {
+      pBox.textContent = t('Ingen publiserte lønnsslipper ennå.', 'No published payslips yet.');
+    } else {
+      const lp = d.latest_payslip;
+      const makeRow = (label: string, value: string, accent = false): HTMLDivElement => {
+        const row = document.createElement('div');
+        row.className = 'mini-row';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        const val = document.createElement('strong');
+        val.className = accent ? 'num accent-text' : 'num';
+        val.textContent = value;
+        row.append(lbl, val);
+        return row;
+      };
+      pBox.replaceChildren(
+        makeRow(t('Periode', 'Period'), lp.period),
+        makeRow(t('Utbetalingsdato', 'Payday'), fmtDateNo(lp.payday)),
+        makeRow(t('Bruttolønn', 'Gross salary'), fmtNok(lp.gross_salary)),
+        makeRow(t('Utbetalt netto', 'Net pay'), fmtNok(lp.net_pay), true),
+      );
+    }
+  }
+
+  document.addEventListener(LANG_EVENT, renderOverview);
 
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx) return;
-      $('dash-loading').hidden = true;
+      if (!ctx) {
+        $('dash-loading').hidden = true;
+        return;
+      }
       if (!ctx.company) {
+        $('dash-loading').hidden = true;
         $('no-company').hidden = false;
         return;
       }
-      const d = await api.getOversikt(ctx.company.id);
+      company = ctx.company;
+      if (!canInCompany(company, 'employee:self:read')) {
+        $('dash-loading').hidden = true;
+        showNoPortalAccess(company);
+        return;
+      }
+      cachedOverview = await api.getOversikt(company.id);
+      $('dash-loading').hidden = true;
       $('dash-root').hidden = false;
-      $('dash-greeting').textContent = `Hei, ${d.user_name}!`;
-      $('dash-sub').textContent = `${d.company_name} · din personlige ansattportal`;
-      const tlUrl = withLangParam(`${TIMELISTER_BASE_URL}/`);
-      ($<HTMLAnchorElement>('dash-tl-btn')).href = tlUrl;
-      ($<HTMLAnchorElement>('kpi-link-hours')).href = tlUrl;
-      ($<HTMLAnchorElement>('kpi-link-flex')).href = tlUrl;
-      $('no-emp-banner').hidden = d.has_employee_profile;
-
-      $('k-hours').textContent = `${fmtHours(d.current_week_hours)} t`;
-      $('k-flex').textContent = `${fmtHours(d.flexitime_balance_hours)} t`;
-      $('k-vac').textContent =
-        d.vacation_remaining_days !== null ? `${fmtDays(d.vacation_remaining_days)} dager` : '–';
-      $('k-extra').textContent = `${d.open_shifts_count} vakter / ${d.open_claims_count} utlegg`;
-
-      const sBox = $('dash-shifts');
-      if (d.upcoming_shifts.length === 0) {
-        sBox.textContent =
-          d.open_shifts_count > 0
-            ? `Ingen egne kommende vakter, men det ligger ${d.open_shifts_count} ledige vakter du kan ta.`
-            : 'Ingen publiserte vakter de neste fire ukene.';
-      } else {
-        sBox.replaceChildren(
-          ...d.upcoming_shifts.map((s) => {
-            const row = document.createElement('div');
-            row.className = 'mini-row';
-            const when = document.createElement('strong');
-            when.className = 'num';
-            when.textContent = `${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`;
-            const roleSpan = document.createElement('span');
-            roleSpan.textContent = `${s.role_label} (${fmtHours(s.planned_hours)} ${t('t', 'h')})`;
-            row.append(when, roleSpan);
-            return row;
-          }),
-        );
-      }
-
-      const pBox = $('dash-payslip');
-      if (!d.latest_payslip) {
-        pBox.textContent = 'Ingen publiserte lønnsslipper ennå.';
-      } else {
-        const lp = d.latest_payslip;
-        const makeRow = (label: string, value: string, accent = false): HTMLDivElement => {
-          const row = document.createElement('div');
-          row.className = 'mini-row';
-          const lbl = document.createElement('span');
-          lbl.textContent = label;
-          const val = document.createElement('strong');
-          val.className = accent ? 'num accent-text' : 'num';
-          val.textContent = value;
-          row.append(lbl, val);
-          return row;
-        };
-        pBox.replaceChildren(
-          makeRow(t('Periode', 'Period'), lp.period),
-          makeRow(t('Utbetalingsdato', 'Payday'), fmtDateNo(lp.payday)),
-          makeRow(t('Bruttolønn', 'Gross salary'), fmtNok(lp.gross_salary)),
-          makeRow(t('Utbetalt netto', 'Net pay'), fmtNok(lp.net_pay), true),
-        );
-      }
+      renderOverview();
     } catch (err) {
       $('dash-loading').hidden = true;
       const el = $('dash-err');
-      el.textContent = err instanceof Error ? err.message : 'Kunne ikke laste oversikten.';
+      el.textContent = errorMessage(
+        err,
+        t('Kunne ikke laste oversikten.', 'Could not load overview.'),
+      );
       el.hidden = false;
     }
   }

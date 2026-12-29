@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from myntos.domain.bank import camt
 from myntos.domain.bank.errors import InvalidBankStatementError
-from myntos.domain.skatt_ekstra._common import ZERO, parse_decimal_text
+from myntos.domain.skatt_ekstra._common import MAX_MIGRATION_ROWS, ZERO, parse_decimal_text
 from myntos.domain.skatt_ekstra.errors import InvalidCustomsDeclarationError
 from myntos.domain.skatt_ekstra.toll.basis import ImportCosts, mixed_costs
 from myntos.domain.skatt_ekstra.toll.overview import (
@@ -466,7 +466,15 @@ def _parse_tolletaten_xml(
             "tolldeklarasjonsfilen gjelder et annet organisasjonsnummer enn dette selskapet"
         )
 
-    nodes = [el for el in root.iter() if _local_tag(el.tag) in decl_tags]
+    nodes: list[ET.Element] = []
+    for el in root.iter():
+        if _local_tag(el.tag) in decl_tags:
+            nodes.append(el)
+            if len(nodes) > MAX_MIGRATION_ROWS:
+                raise InvalidCustomsDeclarationError(
+                    f"XML-filen inneholder flere enn {MAX_MIGRATION_ROWS} deklarasjoner, "
+                    "som overstiger maksgrensen per import"
+                )
     if not nodes:
         raise InvalidCustomsDeclarationError(
             "fant ingen <Deklarasjon>- eller <Declaration>-elementer i XML-filen"

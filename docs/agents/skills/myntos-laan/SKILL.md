@@ -220,7 +220,7 @@ Both need `post`, may answer 202 `approval_pending`, and require `{"explanation"
 | `account_not_found` | Custom liability, interest, or payment account does not exist in the company's chart | Use a standard loan account (`2220`, `2240`, `2255`, `2290`, `2380`, `2915`), standard interest account (`8150`, `8159`, `8130`), `1920`, or create the account under Kontoplan |
 | `inactive_account` | Chosen liability, interest, fee, accrued interest (`2960`), or payment account is deactivated | Reactivate it in Kontoplan or choose an active account |
 | `closed_financial_year` | Posting or reversal date falls in a closed financial year | Tell the person which year is closed; they can reopen it on «Årsavslutning» if årsregnskapet is not adopted |
-| `period_locked` | Target month is locked with a monthly period lock | Tell the person which month is locked so they can unlock it on «Perioder og logg» if appropriate |
+| `period_locked` | Target month is locked with a monthly period lock | Tell the person which month is locked so they can unlock it on «Periodelås og hendelseslogg» if appropriate |
 | `cannot_reverse_here` | Attempted to reverse a `LAAN` voucher from «Bokfør» (`kontantstrom`) | Always reverse loan and dividend vouchers through the `/laan/` and `/utbytte/` reversal routes above |
 | `missing_scope` | Key lacks `write` or `post` | Tell the person to complete the action on «Lån og utbytte» (`https://myntos.no/laan/`) |
 

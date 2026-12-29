@@ -20,10 +20,12 @@ from myntos.api.deps import (
 )
 from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.core.i18n import current_language
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank.errors import BankStatementError
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.integrations import ztl, ztl_service
 
+from ._auth_guards import make_post_io_verifier
 from .helpers import (
     _bank_response,
     _fee_status_response,
@@ -186,7 +188,9 @@ async def update_payment_fee_agreement(
     openapi_extra=KEY_READ,
 )
 async def list_supported_banks(
+    request: Request,
     context: CurrentCompany,
+    db: DbSession,
     land: Annotated[Literal["NO", "SE", "DK"], Query()] = "NO",
 ) -> list[SupportedBankResponse]:
     """Fetch runtime bank capabilities and constraints from ZTL Payment V2 for ``NO``, ``SE``,
@@ -200,7 +204,12 @@ async def list_supported_banks(
     ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    verify = make_post_io_verifier(
+        db, request, context, permission=Permission.LEDGER_READ, require_non_test=False
+    )
+    await release_db_before_io(db)
     banks = await ztl.ZTL_CLIENT.list_supported_banks(land)
+    await verify(False)
     return [_bank_response(b) for b in banks]
 
 
@@ -210,7 +219,9 @@ async def list_supported_banks(
     openapi_extra=KEY_READ,
 )
 async def get_cross_border_requirements(
+    request: Request,
     context: CurrentCompany,
+    db: DbSession,
     mottakerland: Annotated[
         str | None, Query(min_length=2, max_length=2, pattern=r"^[A-Za-z]{2}$")
     ] = None,
@@ -224,6 +235,10 @@ async def get_cross_border_requirements(
     ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    verify = make_post_io_verifier(
+        db, request, context, permission=Permission.LEDGER_READ, require_non_test=False
+    )
+    await release_db_before_io(db)
     countries = await ztl.ZTL_CLIENT.list_countries()
     currencies = await ztl.ZTL_CLIENT.list_currencies()
     req_data: dict[str, Any] | None = None
@@ -235,6 +250,7 @@ async def get_cross_border_requirements(
         except (BankStatementError, httpx.HTTPError):
             logger.warning("Could not load ZTL regulatory reporting codes for country=%s", "NO")
             reg_codes = []
+    await verify(False)
     return CrossBorderRequirementsResponse(
         company_id=context.company.id,
         countries=countries,
@@ -250,7 +266,9 @@ async def get_cross_border_requirements(
     openapi_extra=KEY_READ,
 )
 async def list_supported_company_types(
+    request: Request,
     context: CurrentCompany,
+    db: DbSession,
     land: Annotated[Literal["NO", "SE", "DK"], Query()] = "NO",
 ) -> SupportedCompanyTypesResponse:
     """Fetch legal entity types supported by ZTL onboarding for ``NO``, ``SE``, or ``DK``,
@@ -260,10 +278,15 @@ async def list_supported_company_types(
     Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    verify = make_post_io_verifier(
+        db, request, context, permission=Permission.LEDGER_READ, require_non_test=False
+    )
+    await release_db_before_io(db)
     info = await ztl_service.get_supported_company_types(
         company=context.company,
         country_code=land,
     )
+    await verify(False)
     return SupportedCompanyTypesResponse(
         company_id=context.company.id,
         country_code=info.country_code,
@@ -339,6 +362,13 @@ async def validate_cross_border_payment(
         connected_account_id=payload.connected_account_id if allow_psd2 else None,
         consent_id=payload.consent_id if allow_psd2 else None,
         allow_psd2_account_lookup=allow_psd2,
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.LEDGER_WRITE,
+            require_psd2_access=allow_psd2,
+        ),
     )
     lang = current_language()
     return ValidateFxPaymentResponse(
@@ -380,6 +410,7 @@ async def get_open_banking_onboarding(
     ),
 )
 async def refresh_open_banking_onboarding(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
 ) -> BankOnboardingResponse | None:
@@ -390,7 +421,18 @@ async def refresh_open_banking_onboarding(
     Returns ``null`` when onboarding has not been started yet. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    row = await ztl_service.refresh_onboarding_status(db, company=context.company)
+    row = await ztl_service.refresh_onboarding_status(
+        db,
+        company=context.company,
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.LEDGER_WRITE,
+            require_psd2_access=True,
+            require_non_test=False,
+        ),
+    )
     return onboarding_response(row) if row is not None else None
 
 
@@ -401,6 +443,7 @@ async def refresh_open_banking_onboarding(
 )
 async def start_open_banking_onboarding(
     payload: StartOnboardingRequest,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -423,6 +466,13 @@ async def start_open_banking_onboarding(
         organization_number_override=payload.organization_number_override,
         ais_only=payload.ais_only,
         user_id=user.id,
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.ORGANIZATION_MANAGE,
+            human_only=True,
+        ),
     )
     return onboarding_response(row)
 
@@ -432,6 +482,7 @@ async def start_open_banking_onboarding(
     summary="Cancel an active ZTL company onboarding so a fresh flow can start (human-only)",
 )
 async def cancel_open_banking_onboarding(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
 ) -> BankOnboardingResponse:
@@ -443,7 +494,17 @@ async def cancel_open_banking_onboarding(
     ``open_banking_not_found``; 409 ``open_banking_conflict``. Needs ``organization:manage``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    row = await ztl_service.cancel_company_onboarding(db, company=context.company)
+    row = await ztl_service.cancel_company_onboarding(
+        db,
+        company=context.company,
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.ORGANIZATION_MANAGE,
+            human_only=True,
+        ),
+    )
     return onboarding_response(row)
 
 
@@ -453,6 +514,7 @@ async def cancel_open_banking_onboarding(
 )
 async def enable_open_banking_international_payments(
     payload: EnableInternationalPaymentsRequest,
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
 ) -> BankOnboardingResponse:
@@ -465,7 +527,16 @@ async def enable_open_banking_international_payments(
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     row = await ztl_service.start_international_payments_enablement(
-        db, company=context.company, redirect_url=payload.redirect_url
+        db,
+        company=context.company,
+        redirect_url=payload.redirect_url,
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.ORGANIZATION_MANAGE,
+            human_only=True,
+        ),
     )
     return onboarding_response(row)
 
@@ -475,6 +546,7 @@ async def enable_open_banking_international_payments(
     summary="Cancel the company's ZTL subscription and revoke local consents (human-only)",
 )
 async def deactivate_open_banking_subscription(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     payload: DeactivateSubscriptionRequest | None = None,
@@ -494,6 +566,14 @@ async def deactivate_open_banking_subscription(
         db,
         company=context.company,
         country_code=body.country_code,
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.ORGANIZATION_MANAGE,
+            human_only=True,
+            require_non_test=False,
+        ),
     )
     return DeactivateSubscriptionResponse(
         company_id=context.company.id,

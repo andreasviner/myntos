@@ -534,7 +534,7 @@ for, because Samarbeidsportalen already showed it granted on 2026-11-03, and
 All three integrations run statelessly on behalf of the active company using
 its approved Altinn 3 systembruker (`CompanySystemUser`, requested via
 `/organisasjon/#altinn` and `api/v1/systembruker.py`, whose default resource
-list includes `ske-aksjonaerregisteroppgave`, `ske-frister`,
+list includes `ske-innrapportering-aksjonaerregisteroppgave`, `ske-frister`,
 `ske-krav-og-betalinger`, and `app_skd_formueinntekt-skattemelding-v2`).
 
 - **Skatteetaten Frister API** (`integrations/skatteetaten/frister.py`,

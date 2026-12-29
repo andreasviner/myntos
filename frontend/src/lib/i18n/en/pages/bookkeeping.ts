@@ -13,24 +13,14 @@ import {
   JOURNAL_DESCRIPTIONS_EN,
   SPECIAL_VOUCHER_LABELS_EN,
 } from '../ledger_catalog';
+import { NB_MONTH_FULL, nbDateToEn } from '../helpers';
 
-const NB_MONTH_TO_EN: Record<string, string> = {
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  mai: 'May',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
 
 function translateMonth(raw: string): string {
-  return NB_MONTH_TO_EN[raw.toLowerCase()] ?? raw;
+  return ownLookup(NB_MONTH_FULL, raw.toLowerCase()) ?? raw;
 }
 
 const CASH_FLOW_LOOKUP_LOWER: Readonly<Record<string, string>> = Object.fromEntries(
@@ -55,7 +45,7 @@ function translateCashFlowLabel(raw: string): string {
   if (Object.hasOwn(SPECIAL_VOUCHER_LABELS_EN, trimmed)) return SPECIAL_VOUCHER_LABELS_EN[trimmed]!;
   const rev = /^(Refusjon|Kreditnota): (.+)$/.exec(trimmed);
   if (rev !== null) {
-    const base = CASH_FLOW_LOOKUP_LOWER[rev[2]!.trim().toLowerCase()];
+    const base = ownLookup(CASH_FLOW_LOOKUP_LOWER, rev[2]!.trim().toLowerCase());
     if (base !== undefined) {
       return `${rev[1] === 'Refusjon' ? 'Refund' : 'Credit note'}: ${lowercaseUnlessAcronym(base)}`;
     }
@@ -73,15 +63,12 @@ const EXPORT_TYPE_LOWER_EN: Readonly<Record<string, string>> = Object.fromEntrie
 ]);
 
 const JOURNAL_SHORT_LABELS_EN: Readonly<Record<string, string>> = {
+  ...JOURNAL_DESCRIPTIONS_EN,
   Betaling: 'Payments',
   Faktura: 'Invoices',
-  'Mva-oppgjør': 'VAT settlement',
-  'Inngående balanse': 'Opening balance',
   'Tidligere program': 'Previous program',
   'Manuelt bilag': 'Manual voucher',
   Periodisering: 'Accruals',
-  Årsavslutning: 'Year-end closing',
-  ...JOURNAL_DESCRIPTIONS_EN,
 };
 
 const DIMENSION_NAME_EN: Readonly<Record<string, string>> = {
@@ -619,7 +606,7 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^(.+), linje (\d+)$/,
-    replace: (_m, label, n) => `${DIMENSION_NAME_EN[label] ?? label}, line ${n}`,
+    replace: (_m, label, n) => `${ownLookup(DIMENSION_NAME_EN, label) ?? label}, line ${n}`,
   },
   {
     pattern: /^(.+) \(deaktivert\)$/,
@@ -630,13 +617,13 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^Penger tilbake på noe som ble ført som «(.+)»\. Beløpet føres mot samme konto \((\d+)\), så kostnaden går ned\.( Fradraget for inngående mva reverseres i samme føring\.)?$/,
     replace: (_m, label, acc, vat) =>
-      `Money returned on something recorded as "${CASH_FLOW_LABELS_EN[label] ?? label}". The amount is posted to the same account (${acc}), reducing the expense.${vat ? ' The input VAT deduction is reversed in the same entry.' : ''}`,
+      `Money returned on something recorded as "${ownLookup(CASH_FLOW_LABELS_EN, label) ?? label}". The amount is posted to the same account (${acc}), reducing the expense.${vat ? ' The input VAT deduction is reversed in the same entry.' : ''}`,
   },
   {
     pattern:
       /^Penger tilbake til en kunde på noe som ble ført som «(.+)»\. Beløpet føres mot samme konto \((\d+)\), så inntekten går ned\.( Den utgående mvaen på salget reverseres i samme føring\.)?$/,
     replace: (_m, label, acc, vat) =>
-      `Money returned to a customer on something recorded as "${CASH_FLOW_LABELS_EN[label] ?? label}". The amount is posted to the same account (${acc}), reducing revenue.${vat ? ' The output VAT on the sale is reversed in the same entry.' : ''}`,
+      `Money returned to a customer on something recorded as "${ownLookup(CASH_FLOW_LABELS_EN, label) ?? label}". The amount is posted to the same account (${acc}), reducing revenue.${vat ? ' The output VAT on the sale is reversed in the same entry.' : ''}`,
   },
 
   // --- /bilag/ ---
@@ -653,7 +640,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, acc, desc, n, before, after) => {
       const trimmedDesc = desc.trim();
       const enDesc = trimmedDesc
-        ? ` ${ACCOUNT_DESCRIPTIONS_EN[trimmedDesc] ?? trimmedDesc}`
+        ? ` ${ownLookup(ACCOUNT_DESCRIPTIONS_EN, trimmedDesc) ?? trimmedDesc}`
         : '';
       return `Account ${acc}${enDesc}: ${n} ${n.trim() === '1' ? 'voucher' : 'vouchers'}. Balance before period ${before}, after ${after}.`;
     },
@@ -663,7 +650,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, acc, desc, count, before, after) => {
       const trimmedDesc = desc.trim();
       const enDesc = trimmedDesc
-        ? ` ${ACCOUNT_DESCRIPTIONS_EN[trimmedDesc] ?? trimmedDesc}`
+        ? ` ${ownLookup(ACCOUNT_DESCRIPTIONS_EN, trimmedDesc) ?? trimmedDesc}`
         : '';
       return `Account ${acc}${enDesc}: ${count}. Balance before period ${before}, after ${after}.`;
     },
@@ -782,8 +769,8 @@ const PATTERNS: readonly PatternRule[] = [
       `Balance sheet items posted through ${date} (${n} ${n === '1' ? 'voucher' : 'vouchers'} in selected period).`,
   },
   {
-    pattern: /^Per (.+)$/,
-    replace: 'As of $1',
+    pattern: /^Per (\d.+)$/,
+    replace: (_m, dt) => `As of ${nbDateToEn(dt)}`,
   },
   {
     pattern: /^(.+) \((\d+) dager over forfall \((.+)\)\)$/,
@@ -799,7 +786,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, d, date) => `${d} ${d === '1' ? 'day' : 'days'} overdue (${date})`,
   },
   {
-    pattern: /^Forfall (.+)$/,
+    pattern: /^Forfall (?!.+ · Ref\b)(.+)$/,
     replace: 'Due $1',
   },
   {
@@ -1177,18 +1164,6 @@ const PATTERNS: readonly PatternRule[] = [
   // --- /avstemming/ ---
   {
     pattern:
-      /^Bankkobling \(PSD2\): (\d+) tilkoblede? konto(?:er)? · Sist synkronisert (.+)$/,
-    replace: (_m, n, dt) =>
-      `Bank connection (PSD2): ${n} connected ${n === '1' ? 'account' : 'accounts'} · Last synced ${dt}`,
-  },
-  {
-    pattern:
-      /^Bankkobling \(PSD2\): (\d+) tilkoblede? konto(?:er)? · Ikke synkronisert ennå$/,
-    replace: (_m, n) =>
-      `Bank connection (PSD2): ${n} connected ${n === '1' ? 'account' : 'accounts'} · Not synced yet`,
-  },
-  {
-    pattern:
       /^Sanntidssaldo i banken \(PSD2: (.+?)\) avviker fra hovedbok 1920 \((.+?)\) med (.+?) per i dag\.$/,
     replace:
       'Live bank balance (PSD2: $1) differs from general ledger 1920 ($2) by $3 as of today.',
@@ -1374,7 +1349,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Search in $1',
   },
   {
-    pattern: /^Bilag (.+)$/,
+    pattern: /^Bilag ((?=\S*\d)\S+(?:\s*\([^)]+\))?)$/,
     replace: 'Voucher $1',
   },
   {
@@ -1451,10 +1426,6 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^Ferdig \((\d+) rader\): (\d+) bokført betalt, (\d+) ubetalt på 2400, (\d+) feil\.$/,
     replace: 'Done ($1 rows): $2 booked paid, $3 unpaid on 2400, $4 errors.',
-  },
-  {
-    pattern: /^Valgt fil: (.+) \((.+)\)$/,
-    replace: 'Selected file: $1 ($2)',
   },
   {
     pattern: /^Fakturaer: (\d+) \((\d+) klare, (\d+) feil\)$/,
@@ -1600,7 +1571,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^«([^»]+)» ble gjenkjent som (.+) \(se under\)\.$/,
     replace: (_m, name, label) =>
-      `"${name}" was recognised as ${EXPORT_TYPE_LOWER_EN[label.toLowerCase()] ?? label} (see below).`,
+      `"${name}" was recognised as ${ownLookup(EXPORT_TYPE_LOWER_EN, label.toLowerCase()) ?? label} (see below).`,
   },
   {
     pattern:
@@ -1845,7 +1816,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(.+?) \((\d+)\)$/,
     replace: (full, head, n) => {
-      const en = JOURNAL_SHORT_LABELS_EN[head.trim()];
+      const en = ownLookup(JOURNAL_SHORT_LABELS_EN, head.trim());
       return en !== undefined ? `${en} (${n})` : full;
     },
   },
@@ -1883,7 +1854,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d{4}) (.+) \(opprettes automatisk\)$/,
     replace: (_m, code: string, desc: string) =>
-      `${code} ${ACCOUNT_DESCRIPTIONS_EN[desc] ?? desc} (created automatically)`,
+      `${code} ${ownLookup(ACCOUNT_DESCRIPTIONS_EN, desc) ?? desc} (created automatically)`,
   },
   {
     pattern: /^IB: (.+)$/,
@@ -2073,8 +2044,8 @@ const EXACT: Record<string, string> = {
   KUNDETYPE: 'CUSTTYPE',
   'Inntil ni bokstaver eller tall.': 'Up to nine letters or digits.',
   'Legg til dimensjon': 'Add dimension',
-  'Bare en administrator eller eier kan sette opp avdelinger, prosjekter og driftsgrener.':
-    'Only an administrator or owner can set up departments, projects, and branches.',
+  'Bare en administrator, regnskapsfører eller eier kan sette opp avdelinger, prosjekter og driftsgrener.':
+    'Only an administrator, accountant, or owner can set up departments, projects, and branches.',
 
   // /avdelinger/ dynamic JS strings
   'Deaktivert. Den tilbys ikke i nye føringer.':
@@ -2087,9 +2058,9 @@ const EXACT: Record<string, string> = {
     'Select your farm enterprises from the NIBIO list below, or set up departments and projects yourself.',
   'Slettet.': 'Deleted.',
   '(lagt til)': '(added)',
-  'Ble ikke lagret.': 'Could not be saved.',
   'Ble ikke lagt til.': 'Could not be added.',
-  'En administrator eller eier kan sette dem opp.': 'An administrator or owner can set them up.',
+  'En administrator, regnskapsfører eller eier kan sette dem opp.':
+    'An administrator, accountant, or owner can set them up.',
   'Endre navn': 'Rename',
   'Ikke brukt': 'Unused',
   'Kryss av for minst en.': 'Select at least one.',
@@ -2099,8 +2070,6 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke hentet avdelingene.': 'Could not load departments.',
   'Vi fikk ikke hentet resultatet.': 'Could not load profit and loss.',
   Driftsgrener: 'Branches',
-  Brukt: 'Used',
-  Deaktivert: 'Disabled',
 
   // =========================================================================
   // /avstemming/: Reconciliation & tax settlement
@@ -2125,7 +2094,6 @@ const EXACT: Record<string, string> = {
   'Oppsummering av avstemming': 'Reconciliation summary',
   Avvik: 'Discrepancy',
   'Mangler grunnlag': 'Missing basis',
-  'Ikke relevant': 'Not applicable',
   'Før betaling av forskuddsskatt eller sluttavregning fra Skatteetaten som uforanderlige, mva-frie bilag i journalen':
     'Post advance tax payments or final tax settlements from Skatteetaten as immutable, VAT-free vouchers in the journal',
   'Konto 2500 (Avsatt / betalbar skatt)': 'Account 2500 (Accrued / payable tax)',
@@ -2170,8 +2138,9 @@ const EXACT: Record<string, string> = {
   // /avstemming/ dynamic JS strings
   'Aksjeselskap (AS): betaling av forskuddsskatt føres som Debet 2540 Forskuddsskatt / Kredit 1920 Bank og avregnes når skatteoppgjøret kommer.':
     'Limited company (AS): advance tax payment is posted as Debit 2540 Advance tax / Credit 1920 Bank and settled when the tax assessment arrives.',
-  'Enkeltpersonforetak (ENK): personlig forskuddsskatt er en privat kostnad, aldri en driftskostnad. Betaling fra bedriftskonto føres som Debet 2060 Privatuttak / Kredit 1920 Bank.':
-    'Sole proprietorship (ENK): personal advance tax is a private cost, never a business expense. Payment from the business account is posted as Debit 2060 Private drawings / Credit 1920 Bank.',
+  'Enkeltpersonforetak (ENK): personlig forskuddsskatt er en privat kostnad, aldri en driftskostnad. Betaling fra bedriftskonto føres som Debet 2060 Privatkonto / Kredit 1920 Bank.':
+    'Sole proprietorship (ENK): personal advance tax is a private cost, never a business expense. Payment from the business account is posted as Debit 2060 Owner private account / Credit 1920 Bank.',
+  Privatkonto: 'Owner private account',
   'For enkeltpersonforetak (ENK) er personlig forskuddsskatt en privat kostnad og aldri en fradragsberettiget driftskostnad. Betaling fra bedriftskonto føres derfor som privatuttak (Debet 2060 / Kredit 1920).':
     'For sole proprietorships (ENK), personal advance tax is a private cost and never a deductible business expense. Payment from the business account is therefore posted as private drawings (Debit 2060 / Credit 1920).',
   'For aksjeselskap føres betalt forskuddsskatt mot balansekonto 2540 Forskuddsskatt (Debet 2540 / Kredit 1920) frem til skatteoppgjøret gjøres opp.':
@@ -2208,14 +2177,10 @@ const EXACT: Record<string, string> = {
   'Banksamtykke utløper snart eller har utløpt. Forny med BankID →':
     'Bank consent is expiring soon or has expired. Renew with BankID →',
   'Fastsatt skatt': 'Assessed tax',
-  'Ingen kontoer': 'No accounts',
   'Korreksjon (8300)': 'Adjustment (8300)',
   'Netto restskatt / til gode': 'Net tax payable / refundable',
   'Renter (8050/8150)': 'Interest (8050/8150)',
-  Konkurs: 'Bankrupt',
-  Slettet: 'Deleted',
   Tvangsavvikling: 'Compulsory liquidation',
-  'Under avvikling': 'Under liquidation',
   'Ikke mva-reg.': 'Not VAT-reg.',
   'Kritisk varsel': 'Critical alert',
   Varsel: 'Warning',
@@ -2230,17 +2195,6 @@ const EXACT: Record<string, string> = {
   'Alt som er ført i regnskapet, med bilagslinjer og kontobevegelser. Velg en konto for å se saldo og historikk.':
     'Everything posted in the books, with voucher lines and account movements. Select an account to view its balance and history.',
   'Henter bilag …': 'Loading vouchers …',
-  Januar: 'January',
-  Februar: 'February',
-  Mars: 'March',
-  April: 'April',
-  Juni: 'June',
-  Juli: 'July',
-  August: 'August',
-  September: 'September',
-  Oktober: 'October',
-  November: 'November',
-  Desember: 'December',
   'Ført fra': 'Posted from',
   'For eksempel 1920': 'For example 1920',
   'Tekst eller bilagsnummer': 'Text or voucher number',
@@ -2254,7 +2208,6 @@ const EXACT: Record<string, string> = {
   'Tidligere program': 'Previous program',
   '1 dokument': '1 document',
   'Vi fikk ikke hentet bilagene.': 'Could not load vouchers.',
-  'Vi fikk ikke hentet selskapet.': 'Could not load the company.',
   Bilagslinjer: 'Voucher lines',
   Posteringer: 'Postings',
   Journal: 'Journal',
@@ -2287,8 +2240,6 @@ const EXACT: Record<string, string> = {
     'A posted opening balance is never overwritten. Correcting reverses it and posts the new one in the same operation, so both remain in the ledger linked to each other.',
   'Saldoer per 1. januar': 'Balances as of 1 January',
   'Last inn SAF-T-fil eller saldobalanse': 'Load SAF-T file or trial balance',
-  'SAF-T-filen (XML eller ZIP) for året du starter i Myntos, eller for hele året før, eller saldobalansen etter årsoppgjøret (CSV eller Excel .xlsx). Myntos leser kontoene, saldoene og kundene og leverandørene med åpne poster, og fyller inn skjemaet under. Ingenting føres før du har kontrollert det.':
-    'The SAF-T file (XML or ZIP) for the year you start in Myntos, or for the entire previous year, or the post-closing trial balance (CSV or Excel .xlsx). Myntos reads the accounts, balances, and customers and suppliers with open items and fills in the form below. Nothing is posted until you review it.',
   'Dette mangler i Myntos før balansen kan føres':
     'Missing in Myntos before the opening balance can be posted',
   'Legg til kontoer og parter': 'Add accounts and parties',
@@ -2297,8 +2248,8 @@ const EXACT: Record<string, string> = {
     'The accounts below are not in your chart of accounts yet. You can add them here with suggested groupings, or open Chart of accounts in a new tab without losing the lines you entered.',
   'Legg til manglende balansekontoer': 'Add missing balance-sheet accounts',
   'Åpne Kontoplan i ny fane': 'Open Chart of accounts in new tab',
-  'Bare en administrator eller eier kan legge til kontoer i kontoplanen.':
-    'Only an administrator or owner can add accounts to the chart of accounts.',
+  'Bare en administrator, regnskapsfører eller eier kan legge til kontoer i kontoplanen.':
+    'Only an administrator, accountant, or owner can add accounts to the chart of accounts.',
   'Eiendeler (1000–1999, f.eks. bank 1920) føres i debet, mens egenkapital (f.eks. 2000/2050) og gjeld (2000–2999) føres i kredit, slik at sum debet og sum kredit blir like.':
     'Assets (1000–1999, e.g. bank 1920) go on debit, while equity (e.g. 2000/2050) and liabilities (2000–2999) go on credit, so total debit equals total credit.',
   'Kunder og leverandører med åpne poster føres som en linje per faktura på 1500 og 2400, med parten valgt. Mva som ikke var gjort opp ved årsskiftet føres på 2740.':
@@ -2319,7 +2270,6 @@ const EXACT: Record<string, string> = {
   '(ukjent konto)': '(unknown account)',
   inngående: 'opening',
   utgående: 'closing',
-  leverandør: 'supplier',
   kunde: 'customer',
 
   // =========================================================================
@@ -2330,7 +2280,6 @@ const EXACT: Record<string, string> = {
   'Du kan også sende fakturaer og kvitteringer til':
     'You can also email invoices and receipts to',
   ', så dukker de opp under': ', and they will appear under',
-  'Registrer en betaling': 'Record a payment',
   'Registrer en utgift': 'Record an expense',
   'Registrer en inntekt': 'Record income',
   'Velg utgift eller inntekt': 'Choose expense or income',
@@ -2398,7 +2347,6 @@ const EXACT: Record<string, string> = {
   'Typen fører hit. Kontoene du har lagt til i':
     'This type posts here. Accounts you have added in',
   'kan velges i stedet.': 'can be selected instead.',
-  Kontant: 'Cash',
   'Rollen din i denne organisasjonen lar deg se registeret, men ikke føre i det.':
     'Your role in this organisation lets you view the register, but not record entries in it.',
   'Henter tall …': 'Loading figures …',
@@ -2426,11 +2374,6 @@ const EXACT: Record<string, string> = {
     'Because the Norwegian Bookkeeping Act requires a full audit trail,',
   'to ting automatisk når du lagrer: motposterer den opprinnelige føringen og bokfører den rettede. Registeret viser dem som en samlet linje, og trekanten foran datoen viser historikken.':
     'automatically does two things when you save: it reverses the original entry and posts the corrected one. The register displays them as a single row, and the triangle next to the date shows the history.',
-  'Hvorfor kan ingenting slettes?': 'Why can nothing be deleted?',
-  'En betaling bokføres med en gang og kan ikke endres eller slettes, slik bokføringsloven krever.':
-    'A payment is posted immediately and cannot be altered or deleted, as required by the Norwegian Bookkeeping Act.',
-  'gjør derfor to ting når du lagrer: motposterer den opprinnelige føringen og legger inn den rettede. Alle tre bilagene blir stående i regnskapet, men registeret viser dem som en linje: den som gjelder nå. Trekanten foran datoen henter fram de to eldre.':
-    'therefore does two things when you save: it reverses the original entry and posts the corrected one. All three vouchers remain in the ledger, but the register shows them as a single row: the current one. The triangle next to the date reveals the two earlier ones.',
   'er for betalinger som ikke skulle vært ført i det hele tatt.':
     'is for payments that should not have been recorded at all.',
   'Førte betalinger': 'Recorded payments',
@@ -2457,7 +2400,6 @@ const EXACT: Record<string, string> = {
   'Lagrer endringene …': 'Saving changes …',
   'Fører inntekten …': 'Recording income …',
   'Fører utgiften …': 'Recording expense …',
-  'Fører betalingen …': 'Recording payment …',
   '1 bilagsfil lagret': '1 supporting file saved',
   'En føring mangler': '1 entry missing receipt',
   'Et oppdelt bilag trenger minst to linjer.': 'A split entry needs at least two lines.',
@@ -2470,14 +2412,6 @@ const EXACT: Record<string, string> = {
     'Filled in from your description. Check the fields and attach a receipt before recording.',
   'Fylt ut fra mva-meldingen, med kvitteringen fra Skatteetaten som bilag.':
     'Filled in from the VAT return, with the receipt from Skatteetaten attached.',
-  'Fylt ut fra mva-meldingen, med kvitteringen fra Skatteetaten som bilag. Sett datoen til dagen pengene kom inn på kontoen.':
-    'Filled in from the VAT return, with the receipt from Skatteetaten attached. Set the date to the day the money arrived in your account.',
-  'Fylt ut fra mva-meldingen, med kvitteringen fra Skatteetaten som bilag. Sett datoen til dagen pengene gikk fra kontoen.':
-    'Filled in from the VAT return, with the receipt from Skatteetaten attached. Set the date to the day the money left your account.',
-  'Fylt ut fra mva-meldingen. Kvitteringen er ikke hentet, så legg ved kvitteringen fra banken. Sett datoen til dagen pengene kom inn på kontoen.':
-    'Filled in from the VAT return. The receipt was not fetched, so attach your bank receipt. Set the date to the day the money arrived in your account.',
-  'Fylt ut fra mva-meldingen. Kvitteringen er ikke hentet, så legg ved kvitteringen fra banken. Sett datoen til dagen pengene gikk fra kontoen.':
-    'Filled in from the VAT return. The receipt was not fetched, so attach your bank receipt. Set the date to the day the money left your account.',
   'Fylt ut fra mva-meldingen. Kvitteringen er ikke hentet, så legg ved':
     'Filled in from the VAT return. The receipt was not fetched, so attach',
   'kvitteringen fra banken.': 'the receipt from your bank.',
@@ -2629,7 +2563,6 @@ const EXACT: Record<string, string> = {
   'Henter manuelle bilag …': 'Loading manual journal entries …',
   'Nytt manuelt bilag': 'New manual journal entry',
   'Årsoppgjørsføringer dateres 31. desember.': 'Year-end entries are dated 31 December.',
-  Bilagstekst: 'Voucher description',
   'Endring varelager': 'Change in inventory',
   'Hvorfor bilaget føres, og for et anslag hvordan beløpet er regnet ut. Den lagres sammen med bilaget og kan ikke endres etterpå.':
     'Why the voucher is being posted, and for estimates how the amount was calculated. Saved with the voucher and cannot be changed afterwards.',
@@ -2638,7 +2571,6 @@ const EXACT: Record<string, string> = {
   'Valgfritt: telleliste, avskrivningsplan, kontoutskrift eller utregningen bak beløpet. Lastes opp når bilaget er ført.':
     'Optional: stocktake list, depreciation schedule, statement, or supporting calculation. Uploaded once the voucher is posted.',
   'Avbryt rettingen': 'Cancel correction',
-  'Før bilaget': 'Post voucher',
   'Førte manuelle bilag': 'Posted manual journal entries',
 
   // /manuelt-bilag/ dynamic JS strings
@@ -2651,7 +2583,6 @@ const EXACT: Record<string, string> = {
   'Før rettingen': 'Post correction',
   'Fører bilaget …': 'Posting voucher …',
   'Fører rettingen …': 'Posting correction …',
-  'Vi fikk ikke ført bilaget.': 'Could not post the voucher.',
   'Vi fikk ikke kontrollert bilaget.': 'Could not validate the voucher.',
   'Vi fikk ikke lastet opp dokumentene.': 'Could not upload the documents.',
   'Vi fikk ikke reversert bilaget.': 'Could not reverse the voucher.',
@@ -2661,7 +2592,6 @@ const EXACT: Record<string, string> = {
   'Velg en dato.': 'Choose a date.',
   'et bilag i et annet år': 'a voucher in another year',
   Rett: 'Correct',
-  Reversering: 'Reversal',
 
   // =========================================================================
   // /perioder/: Period lock & audit event log
@@ -2677,8 +2607,8 @@ const EXACT: Record<string, string> = {
   'Dette regnskapsåret er avsluttet under': 'This financial year is closed under',
   '. Ingen måneder kan endres mens året er avsluttet.':
     '. No months can be changed while the year is closed.',
-  'Du har lesetilgang her. Bare eier eller administrator kan låse eller låse opp måneder.':
-    'You have read-only access here. Only an owner or administrator can lock or unlock months.',
+  'Du har lesetilgang her. Bare eier, administrator eller regnskapsfører kan låse eller låse opp måneder.':
+    'You have read-only access here. Only an owner, administrator or accountant can lock or unlock months.',
   'Lås til og med måned': 'Lock through month',
   'Praktisk etter levert mva-termin eller ferdig bankavstemming. Allerede låste måneder forblir urørt.':
     'Handy after filing a VAT period or completing bank reconciliation. Already locked months remain untouched.',
@@ -2770,7 +2700,6 @@ const EXACT: Record<string, string> = {
   'Notat / begrunnelse': 'Note / justification',
   'Forhåndsvis plan': 'Preview schedule',
   'Opprett periodiseringsplan': 'Create accrual schedule',
-  Bokføringsdato: 'Posting date',
   Periodiseringsplaner: 'Accrual schedules',
   Fullførte: 'Completed',
   Avbrutte: 'Cancelled',
@@ -2782,10 +2711,8 @@ const EXACT: Record<string, string> = {
   'Avbryt gjenværende': 'Cancel remaining',
   'Begrunnelse for tilbakeføring (minst 10 tegn, bokføringsforskriften § 5-12)':
     'Reason for reversal (at least 10 characters, Norwegian Bookkeeping Regulation § 5-12)',
-  'Begrunnelsen må være minst 10 tegn.': 'The reason must be at least 10 characters.',
   'Bekreft avbrytelse': 'Confirm cancellation',
   'Bekreft tilbakeføring': 'Confirm reversal',
-  Gjenstår: 'Remaining',
   'Kildebilag-ID må være et positivt heltall.': 'Source voucher ID must be a positive integer.',
   'Kunne ikke avbryte planen.': 'Could not cancel the schedule.',
   'Kunne ikke bokføre forfalte terminer.': 'Could not post due instalments.',
@@ -2958,8 +2885,6 @@ const EXACT: Record<string, string> = {
   'Tomt for alt i filene. Har du allerede ført bilag i Myntos i år, velg dagen før det første av dem.':
     'Leave blank to import everything in the files. If you have already posted vouchers in Myntos this year, choose the day before the first one.',
   'Last opp og les filene': 'Upload and read files',
-  'Støttede programmer og eksportformater (18 regnskapsprogrammer)':
-    'Supported programs and export formats (18 accounting programs)',
   'SAF-T (XML/ZIP), SIE4, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).':
     'SAF-T (XML/ZIP), SIE4, general ledger/trial balance (CSV/Excel), and voucher archive (ZIP).',
   'SAF-T (XML/ZIP), GBAT10, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).':
@@ -2995,8 +2920,6 @@ const EXACT: Record<string, string> = {
   'Ingenting føres før du har sett over det. Filene ligger hos Myntos bare til regnskapet er ført eller innlesingen er forkastet, og høyst i 14 dager. Ta vare på dem selv: sammen med det gamle programmets bilagsarkiv er de dokumentasjonen for årene før Myntos.':
     'Nothing is posted until you have reviewed it. Files are stored in Myntos only until the books are posted or the import is discarded, and for at most 14 days. Keep your own copy: together with the old program\'s voucher archive, they form your statutory documentation for the years before Myntos.',
   'Gjenkjente tilleggsfiler': 'Recognised supplementary files',
-  'Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse eller registre. Forhåndsvis først og importer det du ønsker.':
-    'These files were automatically recognised as a voucher archive, trial balance, or registers. Preview first and import what you want.',
   'Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse, fakturaer, utgifter eller registre. Forhåndsvis først og importer det du ønsker.':
     'These files were automatically recognised as a voucher archive, trial balance, invoices, expenses, or registers. Preview first and import what you want.',
   'Dokumenter fra eksporten': 'Documents from the export',
@@ -3038,8 +2961,8 @@ const EXACT: Record<string, string> = {
   'tilbake, står resultatet her.': 'back, the result will be here.',
   'Balanserer. Åpne Inngående balanse for å kontrollere og føre.':
     'Balances. Open Opening balance to review and post.',
-  'Bare en administrator eller eier kan legge til kontoer i kontoplanen og avdelinger, og dermed føre dette.':
-    'Only an administrator or owner can add accounts to the chart of accounts and departments, and thereby post this import.',
+  'Bare en administrator, regnskapsfører eller eier kan legge til kontoer i kontoplanen og avdelinger, og dermed føre dette.':
+    'Only an administrator, accountant, or owner can add accounts to the chart of accounts and departments, and thereby post this import.',
   'Bilagene er hentet fra før, så bare dokumentene tas vare på. Det som tas vare på, kan ikke slettes: bokføringsloven krever at dokumentasjonen oppbevares i fem år etter regnskapsåret.':
     'The vouchers have already been imported, so only the documents will be archived. Archived documents cannot be deleted: the Norwegian Bookkeeping Act requires documentation to be retained for five years after the financial year.',
   'Bilagene er hentet fra før, så bare dokumentene tas vare på. Det som tas vare på, kan':
@@ -3095,8 +3018,6 @@ const EXACT: Record<string, string> = {
   'Ikke ferdig': 'Not finished',
   'Importer kontakter': 'Import contacts',
   'Importer og koble vedlegg': 'Import and attach documents',
-  'Importer produkter': 'Import products',
-  'Importerer …': 'Importing …',
   'Ingen dokumenter passer søket.': 'No documents match your search.',
   'Ingenting er ført. Rett det meldingen sier, og last opp på nytt over.':
     'Nothing was posted. Fix what the message indicates and upload again above.',
@@ -3107,7 +3028,6 @@ const EXACT: Record<string, string> = {
     'Tick the VAT periods already submitted from the old program. They will not show as overdue and Myntos will not submit a duplicate return: a new return for a period replaces the previous one at Skatteetaten. Periods containing a VAT settlement in the imported files are pre-ticked.',
   'Kryss av terminene som ble levert fra det gamle programmet. Da står de ikke som':
     'Tick the VAT periods already submitted from the old program. They will not show as',
-  'Laster opp …': 'Uploading …',
   'Lastet opp. Myntos leser filene nå.': 'Uploaded. Myntos is reading the files now.',
   'Lastet opp. Myntos leser utskriftene nå.': 'Uploaded. Myntos is reading the printouts now.',
   'Legges til i Myntos': 'Will be added to Myntos',
@@ -3122,7 +3042,6 @@ const EXACT: Record<string, string> = {
   'Myntos leser filene': 'Myntos is reading the files',
   'Myntos leser utskriftene': 'Myntos is reading the printouts',
   'Myntos tar vare på dokumentene': 'Myntos is archiving the documents',
-  Måneder: 'Months',
   'Nytt år i Myntos': 'New year in Myntos',
   'Regnskapet er hentet': 'Books imported',
   'Regnskapet har ingen inngående balanse ennå. Den føres fra filen for det første året du laster opp.':
@@ -3130,7 +3049,6 @@ const EXACT: Record<string, string> = {
   'Sammenligner …': 'Comparing …',
   'Se bilagene': 'View vouchers',
   'Se bilagene med dokument': 'View vouchers with documents',
-  'Standard partstype': 'Default party type',
   'Standard: Kunder': 'Default: Customers',
   'Standard: Leverandører': 'Default: Suppliers',
   'Søk i listen': 'Search list',
@@ -3159,7 +3077,6 @@ const EXACT: Record<string, string> = {
   '(ikke i Myntos)': '(not in Myntos)',
   Forkast: 'Discard',
   Forskjell: 'Difference',
-  Regnskap: 'Accounting',
   'Tripletex-vedlegg': 'Tripletex attachments',
   Bilagsarkiv: 'Voucher archive',
   'Kunder / leverandører': 'Customers / suppliers',
@@ -3262,14 +3179,10 @@ const EXACT: Record<string, string> = {
   'Kunne ikke laste ned malen.': 'Could not download the template.',
   'Ny kunde': 'New customer',
   'Utstedt og betalt': 'Issued and paid',
-  'Utkast opprettet': 'Draft created',
-  Klar: 'Ready',
   'Ubetalt (2400)': 'Unpaid (2400)',
   Bokført: 'Booked',
   'Registrert (2400)': 'Registered (2400)',
   Ref: 'Ref',
-  Rad: 'Row',
-  'MVA-kode': 'VAT code',
   Feil: 'Error',
   'Mva-melding (XML) fra Altinn / Skatteetaten. Importeres under Mva-melding.':
     'VAT return (XML) from Altinn / Skatteetaten. Import under VAT return.',
@@ -3286,8 +3199,6 @@ const EXACT: Record<string, string> = {
   'Importer betalinger fra Excel': 'Import payments from Excel',
   'Last ned Excel-malen, fyll inn både inn- og utbetalinger (bank, kredittkort eller kontant), og last den opp under. Etter opplasting kan du forhåndsvise og tilpasse hver enkelt rad før du bokfører. Ikke endre kolonneoverskriftene i rad 3, ellers kan importen feile.':
     'Download the Excel template, fill in both incoming and outgoing payments (bank, credit card, or cash), and upload it below. After uploading, you can preview and adjust each row before posting. Do not adjust the column headers in row 3, otherwise the import will fail.',
-  'Last ned Excel-malen, fyll inn både inn- og utbetalinger, og last den opp under. Ikke endre kolonneoverskriftene i rad 3, ellers kan importen feile.':
-    'Download the Excel template, fill in both incoming and outgoing payments, and upload it below. Do not adjust the column headers in row 3, otherwise the import will fail.',
   'Last ned importmal (.xlsx)': 'Download Import Template (.xlsx)',
   'Laster ned mal …': 'Downloading template …',
   'Kunne ikke laste ned importmalen.': 'Could not download the import template.',
@@ -3299,10 +3210,6 @@ const EXACT: Record<string, string> = {
   'Støttede kolonner og tips': 'Supported columns and tips',
   'Malen inneholder kolonnene Dato, Retning (Inn/Ut), Kategori, Beskrivelse, Beløp inkl. mva, MVA-kode, MVA-beløp (valgfritt), Motpart og Betalt via (Bankkonto, Kredittkort eller Kontant), samt egne faner med selskapets aktive kategorier og mva-koder. La MVA-beløp stå tomt for automatisk beregning, eller oppgi faktisk mva fra fakturaen (ved delvis mva, øresavrunding eller avgiftsfrie fradrag), så deler Myntos bilaget automatisk. Kjøp betalt med Kredittkort føres mot konto 2385, og selve kortregningen gjøres opp med kategorien «Betaling av kredittkort» fra Bankkonto. Slett eksempelradene før du laster opp.':
     'The template includes the columns Date, Direction (In/Out), Category, Description, Amount incl. VAT, VAT code, VAT amount (optional), Counterparty, and Payment method (Bank, Credit card, or Cash), plus reference sheets with your company’s active categories and VAT codes. Leave VAT amount blank for automatic calculation, or enter the exact VAT from the invoice (for mixed VAT, invoice rounding, or VAT-free deductions) and Myntos splits the voucher automatically. Purchases paid by Credit card are posted to account 2385, and paying the card bill uses the category "Credit card bill payment" from Bank. Delete or overwrite the example rows before uploading.',
-  'Malen inneholder kolonnene Dato, Retning (Inn/Ut), Kategori, Beskrivelse, Beløp inkl. mva, MVA-kode, MVA-beløp (valgfritt), Motpart og Betalt via (Bankkonto, Kredittkort eller Kontant), samt egne faner med selskapets aktive kategorier og mva-koder. La MVA-beløp stå tomt for automatisk beregning, eller oppgi faktisk mva ved delvis mva (for eksempel på mobilregninger), så deler Myntos bilaget automatisk. Kjøp betalt med Kredittkort føres mot konto 2385, og selve kortregningen gjøres opp med kategorien «Betaling av kredittkort» fra Bankkonto. Slett eksempelradene før du laster opp.':
-    'The template includes the columns Date, Direction (In/Out), Category, Description, Amount incl. VAT, VAT code, VAT amount (optional), Counterparty, and Payment method (Bank, Credit card, or Cash), plus reference sheets with your company’s active categories and VAT codes. Leave VAT amount blank for automatic calculation, or enter the exact VAT on a mixed-VAT bill (such as a mobile phone bill) and Myntos splits the voucher automatically. Purchases paid by Credit card are posted to account 2385, and paying the card bill uses the category "Credit card bill payment" from Bank. Delete or overwrite the example rows before uploading.',
-  'Malen inneholder kolonnene Dato, Retning (Inn/Ut), Kategori, Beskrivelse, Beløp inkl. mva, MVA-kode, Motpart og Betalt via (Bankkonto/Kontant), samt egne faner med selskapets aktive kategorier og mva-koder. Slett eksempelradene før du laster opp.':
-    'The template includes the columns Date, Direction (In/Out), Category, Description, Amount incl. VAT, VAT code, Counterparty, and Payment method (Bank/Cash), plus reference sheets with your company’s active categories and VAT codes. Delete or overwrite the example rows before uploading.',
   'Kontrollerer filen …': 'Checking file …',
   'Kontrollerer endringene …': 'Checking changes …',
   'Kunne ikke kontrollere endringene.': 'Could not validate the changes.',
@@ -3314,23 +3221,16 @@ const EXACT: Record<string, string> = {
   'Velg eller fjern alle rader': 'Select or deselect all rows',
   'Velg kategori': 'Choose category',
   'MVA-beløp (valgfritt)': 'VAT amount (optional)',
-  'Beregnes automatisk': 'Calculated automatically',
   'La feltet stå tomt for automatisk mva, eller oppgi faktisk mva fra fakturaen (ved delvis mva, øresavrunding eller avgiftsfritt fradrag).':
     'Leave blank for automatic VAT, or enter the exact VAT from the invoice (for mixed VAT, invoice rounding, or a VAT-free deduction).',
-  'La feltet stå tomt for full mva, eller oppgi faktisk mva (f.eks. på mobilregning).':
-    'Leave blank for full VAT, or enter the exact VAT (e.g. on a mobile phone bill).',
   'Annet mva-beløp på fakturaen?': 'Different VAT amount on this bill?',
-  'Internt notat (valgfritt)': 'Internal note (optional)',
   'Ekstra kontekst til regnskapet, analyse og KI-revisor (for eksempel deltakere, formål eller biltype).':
     'Extra context for your books, analysis, and AI reviewer (for example attendees, purpose, or vehicle type).',
   'Lagres kun internt på bilaget og hjelper analyse og KI-revisor senere.':
     'Saved internally on the voucher only, to help analysis and AI reviewer later.',
-  'Delvis mva på fakturaen?': 'Partial VAT on this bill?',
   'Faktisk mva-beløp (valgfritt)': 'Exact VAT amount (optional)',
   'La feltet stå tomt for automatisk mva. Oppgi mva-beløpet fra fakturaen ved delvis mva (for eksempel mobilregninger), øresavrunding eller avgiftsfrie fradrag, så deler Myntos bilaget automatisk i mva-pliktig og avgiftsfri del.':
     'Leave blank for automatic VAT. Enter the exact VAT printed on the invoice for mixed-VAT bills (such as mobile phone bills), invoice rounding, or VAT-free deductions, and Myntos automatically splits the voucher into taxable and VAT-free lines.',
-  'La feltet stå tomt for full mva. Oppgi mva-beløpet fra fakturaen (for eksempel på mobilregninger) hvis bare deler av beløpet har mva, så deler Myntos bilaget automatisk i mva-pliktig og avgiftsfri del.':
-    'Leave blank for full VAT. Enter the exact VAT printed on the invoice (for example on mobile phone bills) when only part of the bill carries VAT, and Myntos automatically splits the voucher into taxable and VAT-free lines.',
   'Delvis mva': 'Partial VAT',
   Avrunding: 'Rounding',
   'Høy mva': 'High VAT',
@@ -3365,14 +3265,11 @@ const EXACT: Record<string, string> = {
     'Posted payments cannot be deleted (bokføringsloven), only reversed or corrected in the register below.',
   'Polisenummer, avtaleperiode eller beregningsgrunnlag':
     'Policy number, contract period, or calculation basis',
-  'Motpart (valgfritt)': 'Counterparty (optional)',
 
   // --- Additional bookkeeping dynamic strings & lib helpers ---
   'Aktivert.': 'Enabled.',
   Privatuttak: 'Private drawings',
   '(reversert:': '(reversed:',
-  'Regnskapsmessige og skattemessige verdier stemmer overens. Skattemessig saldo bygger på årets forslag (ikke ført ennå).':
-    "Accounting and tax values match. Tax declining-balance is based on this year's proposal (not yet posted).",
   'KI er ikke brukt på denne føringen. Er KI slått av for selskapet, kan du slå det på igjen under KI, eller fylle ut feltene selv.':
     'AI was not used on this entry. If AI is turned off for the company, you can re-enable it under AI, or fill in the fields manually.',
   'Ingenting å legge i bilagsarkivet': 'Nothing to add to the voucher archive',
@@ -3388,8 +3285,6 @@ const EXACT: Record<string, string> = {
     'Foodstuffs, and water and sewage services from 1 July 2025.',
   'Persontransport, overnatting, kino, museer og idrettsarrangement.':
     'Passenger transport, accommodation, cinemas, museums, and sporting events.',
-  'Omsetning utenfor merverdiavgiftsloven, for eksempel helsetjenester og undervisning. Er du ikke mva-registrert, er det denne du skal bruke.':
-    'Turnover outside the Norwegian VAT Act, such as healthcare services and education. If you are not VAT-registered, use this category.',
   'Avgiftsfri utførsel av varer og tjenester. Skal rapporteres i mva-meldingen.':
     'Zero-rated export of goods and services. Must be reported in the VAT return.',
   'Salg av utstyr du har aktivert. Beløpet føres mot samme balansekonto (1250), så saldoen du avskriver går ned. Er salgssummen større enn det som står igjen på driftsmidlet, er differansen en gevinst som skal inntektsføres ved årsoppgjøret.':
@@ -3412,19 +3307,14 @@ const EXACT: Record<string, string> = {
     'VAT paid when goods entered Norway, billed by the freight forwarder or Norwegian Customs. The entire amount is VAT and is deducted in full. The goods themselves were paid to the seller and are recorded separately. For food and drink, select code 15.',
   'Kjøpte tjenester fra andre næringsdrivende.':
     'Services purchased from other businesses.',
-  'Utbetalt lønn. Husk at forskuddstrekk og arbeidsgiveravgift føres og innrapporteres for seg (a-melding).':
-    'Salaries paid out. Remember that withholding tax and employer NIC (AGA) are posted and reported separately (A-melding).',
   'Kostnadsført lønn direkte ved utbetaling (når lønn ikke kjøres i Lønn-modulen). Har du kjørt lønn i Myntos, bruk «Utbetalt skyldig nettolønn» så gjelden på 2930 gjøres opp uten å kostnadsføre lønnen på nytt.':
     'Salary expensed directly on payout (when payroll is not run in the Payroll module). If you ran payroll in Myntos, use "Net salary liability payment" to settle account 2930 without expensing salary again.',
   'Utbetaling av nettolønn fra bankkonto etter en bokført lønnskjøring. Lønnskostnaden er allerede ført i lønnskjøringen, så dette gjør bare opp gjelden på 2930.':
     'Bank payout of net salary after a posted payroll run. The salary expense was already booked in the payroll run, so this only settles the liability on account 2930.',
-  'Innbetalt arbeidsgiveravgift.': "Employer's NIC (AGA) paid.",
   'Kostnadsført arbeidsgiveravgift direkte ved betaling (når lønn ikke kjøres i Lønn-modulen). Har du kjørt lønn i Myntos, bruk «Innbetalt skyldig arbeidsgiveravgift» så gjelden på 2770 gjøres opp.':
     "Employer's NIC (AGA) expensed directly on payment (when payroll is not run in the Payroll module). If you ran payroll in Myntos, use \"Employer's NIC (AGA) liability payment\" to settle the balance on account 2770.",
   'Innbetaling av arbeidsgiveravgift til Skatteetaten når avgiften allerede er beregnet i en lønnskjøring eller hentet inn fra tidligere regnskap. Gjør opp gjelden på 2770 uten å kostnadsføre den på nytt.':
     "Payment of employer's NIC (AGA) to Skatteetaten when it was already accrued in a payroll run or brought in from previous books. Settles the liability on account 2770 without expensing it again.",
-  'Standardvalget forutsetter at utleier er frivillig registrert for mva. Står det ingen mva på fakturaen, velg «ingen mva».':
-    'The default assumes the landlord is voluntarily registered for VAT. If no VAT appears on the invoice, choose "no VAT".',
   'Utleie av fast eiendom er som hovedregel unntatt fra mva (mval. § 3-11), så standardvalget er uten mva. Står det 25 % mva på fakturaen fra en frivillig registrert utleier, velg kode 1 (25 % fradrag).':
     'Property rental is generally VAT-exempt (VAT Act § 3-11), so the default is no VAT. If the invoice shows 25% VAT from a voluntarily registered landlord, choose code 1 (25% deduction).',
   'Strøm til næringslokaler.': 'Electricity for business premises.',
@@ -3572,7 +3462,6 @@ const EXACT: Record<string, string> = {
   // --- /inngaende-balanse/ & /kontantstrom/ mid-year & payroll shortcuts ---
   'Bytter du midt i året? Inngående balanse gjelder kun balansekontoer per 1. januar (ikke inntekter og kostnader i 3000–8999). Importer regnskapet hittil i år under':
     'Switching mid-year? Opening balance only covers balance sheet accounts as of 1 January (not income and expense accounts 3000–8999). Import your year-to-date books under',
-  'Før lønnsutbetaling': 'Record salary payout',
   'Forskuddstrekk / AGA': 'Withholding tax / AGA',
 
   // --- /tidligere-program/ dynamic script banners & action links ---
@@ -3582,7 +3471,6 @@ const EXACT: Record<string, string> = {
     'To avoid false alerts on Deadlines and duplicate reporting, you can fetch A07 from Skatteetaten, upload an a-melding PDF, or mark filed months under A-melding.',
   'Gå til A-melding og avstemming →': 'Go to A-melding and reconciliation →',
   'Åpne Bankavstemming →': 'Open Bank reconciliation →',
-  'Åpne Innboks →': 'Open Inbox →',
   'Åpne Mva-melding →': 'Open VAT return →',
   'Åpne A-melding →': 'Open A-melding →',
 

@@ -34,13 +34,14 @@ Inside a tier, items are ordered by how many customers they touch.
 ## What Myntos already has (not in the gap tables)
 
 - **Identity, tenancy & access:** Email/password (Argon2id), TOTP 2FA with
-  recovery codes, Google, Microsoft and BankID (through a broker, built and
-  awaiting Idura activation), address confirmation, password reset, self-service
-  sessions and GDPR account/company erasure; company-as-tenant with roles
-  (`owner`, `admin`, `member`, `viewer`, read-only `revisor`), invitations,
-  multi-client `/klienter/` portfolio overview, Altinn 3 client delegations,
-  company setup from Enhetsregisteret, and ID-porten / Altinn 3 systembruker
-  onboarding.
+  recovery codes, WebAuthn passkeys, Google, Microsoft, Apple and BankID
+  (through a broker, built and awaiting Idura activation), address confirmation,
+  password reset, self-service sessions and GDPR account/company erasure;
+  company-as-tenant with roles (`owner`, `admin`, `regnskapsforer`, `member`,
+  `viewer`, read-only `revisor`, sales-only `faktura` and `tilbud`, and
+  zero-books `ansatt`), invitations, multi-client `/klienter/` portfolio
+  overview, Altinn 3 client delegations, company setup from Enhetsregisteret,
+  and ID-porten / Altinn 3 systembruker onboarding.
 - **Core bookkeeping & bilag:** Cash-flow register (`/kontantstrom/`) with type
   catalogue, gross-to-net VAT split, composite multi-line entries, manual
   vouchers (`/manuelt-bilag/` + batch API), dimensions (`/avdelinger/`),
@@ -228,7 +229,7 @@ comments remain unambiguous):
 | 47 | Anomaly detection (`KI-revisor`) | 2026-11-29 | `/analyse/` (10 deterministic checks + Løynd explanation + dismissal memory) |
 | 48 | MVA reconciliation with deviation detection | 2026-11-29 | `/mva/` deterministic pre-filing control card |
 | 49 | Year-end and tax return included, not an add-on | 2026-11-28 | Pricing/product decision: 0 kr including AS/ENK skattemelding, RF-1086 & RR-0002 |
-| 55 | Help in the product (`Kontohjelp` & `? Hjelp` drawer) | 2026-11-29 | `/kontohjelp/`, 280+ help articles in slide-over drawer, switching guides |
+| 55 | Help in the product (`Kontohjelp` & `? Hjelp` drawer) | 2026-11-29 | `/kontohjelp/`, 370+ help articles in slide-over drawer, switching guides |
 | 11 | In-app payment batches (`remittering`, ISO 20022 `pain.001`/`pain.002`) | 2026-11-30 | `/betalinger/` (four-eyes human approval, `pain.001.001.03` XML export, `pain.002` import) |
 | 16 | Nets OCR Giro & `camt.054` incoming KID matching | 2026-11-30 | `/betalinger/` (fixed-width OCR + `camt.054` XML auto-matching & 1-click settlement) |
 | 17 | Bulk CSV/ZIP migration & invoice start-number continuation | 2026-11-30 | `/toll-og-mva/` (products/parties CSV, bilag ZIP archive import, invoice start number) |
@@ -261,7 +262,7 @@ comments remain unambiguous):
 | 74 | Foreign-currency supplier invoices (`2400`) & year-end `valutavurdering` | 2026-11-30 | `/leverandorfaktura/` (FX bills, `8060`/`8160` realized agio/disagio, year-end revaluation) |
 | 75 | Full mobile app module parity (`myntos-mobile`) | 2026-12-23 | Private Expo iOS/Android repo (`myntos-mobile`): weekly `timelister` & stopwatch, native GPS kjørebok, private outlays & travel claims, native push-linked `attestering` & AI `godkjenning` approvals, mobile invoicing & quotes (`tilbud`), and employee self-service (`/min-lonn`, `/fravaer`, `/vakter`) |
 | 76 | Live NAV Inntektsmelding & Sykmelding LPS API integration | 2026-11-30 / 12-13 | `/fravaer/` (live Sykepenger, Foreldrepenger & K9/SIF LPS API sync, sykmelding import/PDF, A-inntekt comparison, direct NAV submission & status polling, plus XML/A4 PDF fallback; [integrations/nav-inntektsmelding.md](integrations/nav-inntektsmelding.md)) |
-| 77 | Corporate credit cards (`firmakort`) | 2026-11-30 | `/firmakort/` (Eurocard/DNB/Nordea/Pleo/Mynt CSV, receipt matching, `2490`/`1920`, settlement) |
+| 77 | Corporate credit cards (`firmakort`) | 2026-11-30 | `/firmakort/` (Eurocard/DNB/Nordea/Pleo/Mynt CSV, receipt matching, `2385`/`1920`, settlement) |
 | 78 | Full project accounting (`prosjektregnskap`, fastpris, WIP & margin) | 2026-11-30 | `/timer/` (a-konto milestones, NOK budgets, internal cost rates, gross margin, WIP, sub-projects) |
 | 79 | Foreign travel per diem (`utenlandsdietter`), FX outlays & AutoPASS CSV | 2026-11-30 | `/reise/` (country per diem rates, Norges Bank FX outlays, AutoPASS CSV import) |
 | 80 | Budget scenarios, dimension budgets & balance/liquidity budgets | 2026-11-30 | `/budsjett/` (`resultat`/`balanse`/`likviditet`, scenarios, department/project dimensions) |
@@ -281,9 +282,10 @@ comments remain unambiguous):
   deleted, permanently. Myntos corrects by reversal only (CLAUDE.md rule 3).
 - **Sending books to non-EEA model providers by default.** Tripletex's
   Assistant runs on Claude, Gemini and GPT. Myntos runs all built-in KI
-  strictly inside the EEA (Løynd in Norway/France for «Lite», «Medium», «Smart»
-  and all OCR, plus Google Cloud Vertex AI in the EU for optional «Ultra» on KI
-  Pro/Ekspert) or nothing (ARCHITECTURE § KI); a custom endpoint is strictly
+  strictly inside the EEA (Løynd in Norway/France for «Lite», «Medium», «Smart»,
+  plus Google Cloud Vertex AI in the EU for optional «Ultra» on KI
+  Pro/Ekspert; digital PDFs extract locally via `pypdf` and each level reads
+  EXIF-stripped images and scanned PDFs natively) or nothing (ARCHITECTURE § KI); a custom endpoint is strictly
   opt-in by an owner/admin under `/utvikler/`.
 - **ID-porten as the product login.** Digdir's terms for private customers do
   not allow it; BankID comes through a broker instead.
@@ -295,11 +297,11 @@ comments remain unambiguous):
 
 | | Fiken | Tripletex | PowerOffice Go | Conta | eAccounting |
 |---|---|---|---|---|---|
-| Base | 219 kr/mo, one plan | 199 / 299 / 479 / 649 kr/mo (Basis/Smart/Pro/Komplett), 500 vouchers/yr | 425 kr/mo + per voucher; micro 1 195–2 495 kr/yr | 209 / 339 kr/mo | 159 / 279 kr/mo (Faktura free 12 months) |
-| Bank | 69 kr/mo | 49 kr/mo + 4 kr/payment | included | included | Smart only |
-| Payroll | 69 kr/user/mo | 65 kr/user/mo | 195 kr + 35 kr/employee | 49 kr/employee | - |
-| Year-end, AS | 1 590 kr/yr | 990 kr/yr | January 2027 | 1 499 kr | 109 kr/mo |
-| EHF out | free | 4 kr | included | from 3.38 kr | 4 kr |
+| Base | 219 kr/mo, one plan | 199 / 309 / 479 / 669 kr/mo (Basis/Smart/Pro/Komplett, 2027), 500 vouchers/yr | 425 kr/mo + per voucher; micro 1 195–2 495 kr/yr | 209 / 339 kr/mo | 159 / 279 kr/mo (Faktura free 12 months) |
+| Bank | 69 kr/mo | 79 kr/mo + 4 kr/payment | included | included | Smart only |
+| Payroll | 69 kr/user/mo | 69 kr/user/mo | 195 kr + 35 kr/employee | 49 kr/employee | - |
+| Year-end, AS | 1 590 kr/yr | 1 190 kr/yr | January 2027 | 1 499 kr | 109 kr/mo |
+| EHF out | free | 5 kr | included | from 3.38 kr | 4 kr |
 | Users | unlimited, free | per user | unlimited | - | 89 kr/extra user |
 
 ## Sources

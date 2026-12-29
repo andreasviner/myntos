@@ -170,5 +170,11 @@ export function mountTopics(ctx: PageContext, onChanged: () => Promise<void>): T
 
 /** A search for one topic and nothing else, in the period on the page. */
 export function onlyTopic(filters: Filters, id: string): Filters {
-  return { ...NO_FILTERS, fra: filters.fra, til: filters.til, tema: filters.tema.includes(id) ? [] : [id] };
+  return {
+    ...NO_FILTERS,
+    fra: filters.fra,
+    til: filters.til,
+    allTid: filters.allTid,
+    tema: filters.tema.includes(id) ? [] : [id],
+  };
 }

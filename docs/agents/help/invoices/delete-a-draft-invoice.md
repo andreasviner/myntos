@@ -21,7 +21,7 @@ credit note instead.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -36,7 +36,7 @@ credit note instead.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Slett» on the row | The invoice is issued, or their role is «Leser» | An issued invoice is reversed with a credit note: [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md) |
+| No «Slett» on the row | The invoice is issued, or their role is «Leser» or «Revisor» | An issued invoice is reversed with a credit note: [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md) |
 | «Sletting feilet.» or another message at the top | The draft could not be deleted, for instance because it was issued in another window | Reload the page and look at its status |
 
 ## Good to know

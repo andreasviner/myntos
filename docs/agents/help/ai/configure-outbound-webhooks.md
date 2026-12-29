@@ -94,7 +94,7 @@ timestamps to defend against replay attacks.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Krever administrator- eller eierrolle» | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» to configure webhooks |
+| «Krever administrator- eller eierrolle» | Their role is not «Administrator» or «Eier» (for example «Medlem», «Regnskapsfører», «Leser» or «Revisor») | Ask an «Administrator» or «Eier» to configure webhooks |
 | «Webhook-adressen må bruke https://» or «Bruk et offentlig domenenavn» | The URL uses HTTP, credentials, `localhost`, or a private IP | Use a public HTTPS hostname reachable over the internet |
 | «Blokkert av sikkerhetssjekk (privat/lokal adresse)» in «Leveringslogg» | DNS resolved the receiver hostname to a private or loopback IP at delivery time | Point the domain to a public IP address |
 | «Videresending avvist» | The receiver answered with a 3xx redirect | Use the final HTTPS URL directly; Myntos does not follow webhook redirects |

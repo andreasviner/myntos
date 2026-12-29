@@ -42,6 +42,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       class="btn btn-ghost tab-btn"
       id="tab-reise"
       role="tab"
+      aria-controls="panel-reise"
       aria-selected="true"
     >
       Reiseregning og utlegg
@@ -51,6 +52,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       class="btn btn-ghost tab-btn"
       id="tab-kjorebok"
       role="tab"
+      aria-controls="panel-kjorebok"
       aria-selected="false"
     >
       Kjørebok (ENK)
@@ -290,7 +292,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </section>
 
   {/* Fane 1: Reiseregning og utlegg (opprettelsesskjema under listen, kollapset når krav finnes). */}
-  <div id="panel-reise" hidden>
+  <div id="panel-reise" role="tabpanel" aria-labelledby="tab-reise" hidden>
     <section class="card" id="reise-form-card" hidden>
       <div class="card-head">
         <h2 class="card-title" id="reise-form-title">Ny reiseregning eller utleggsrapport</h2>
@@ -416,7 +418,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </div>
 
   {/* Fane 2: Kjørebok (ENK) registreringsskjema. */}
-  <div id="panel-kjorebok" hidden>
+  <div id="panel-kjorebok" role="tabpanel" aria-labelledby="tab-kjorebok" hidden>
     <div id="kjorebok-enk-wrap" hidden>
       <section class="card" id="kjorebok-form-card">
         <h2 class="card-title">Ny kjørebokføring (ENK)</h2>
@@ -883,13 +885,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.25rem;
   }
   #claims-list :global(.attachment-link) {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
     color: var(--accent);
     font-weight: 500;
     text-decoration: underline;
     text-underline-offset: 2px;
   }
-  #claims-list :global(.attachment-link:hover) {
+  #claims-list :global(.attachment-link:hover:not(:disabled)) {
     color: var(--accent-hover, var(--fg-strong));
+  }
+  #claims-list :global(.attachment-link:disabled) {
+    opacity: 0.6;
+    cursor: wait;
   }
   #claims-list :global(.btn-danger) {
     color: var(--danger);
@@ -908,14 +920,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     bookTravelClaim,
     createTravelClaim,
     deleteTravelClaim,
-    documentUrl,
+    fetchTravelClaimPdf,
     getKjorebokStatus,
     getTravelRates,
     listEmployees,
     listTravelClaims,
     payoutTravelClaim,
     reverseTravelClaim,
-    travelClaimPdfUrl,
     uploadTravelClaimReceipt,
     type Company,
     type Employee,
@@ -930,8 +941,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { createRequestSequence } from '../lib/async_guards';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
+  import { clearStatus, el, setStatus, show, tableCell as cell } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, formatDecimalInput, formatExchangeRateValue, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
@@ -948,10 +959,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     decimalToOre,
     defaultRatesForYear,
     diettTypeLabel,
-    estimateDiett,
     estimateKjoring,
-    estimateNattillegg,
-    estimateUtlegg,
     formatKm,
     itemKindLabel,
     kjorebokCapTone,
@@ -975,10 +983,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     claimItemToDraftLine,
     draftLineToPayload,
+    estimateTravelDraftLine,
     type DraftLineState,
   } from '../lib/reise_draft';
-  import { buildCheck, buildField, renderReiseDraftLines } from '../lib/reise_editor';
-  import { parseNorwegianAmount } from '../lib/number_parse';
+  import {
+    buildField,
+    downloadTravelClaimAttachment,
+    renderKjorebokTripLines,
+    renderReiseDraftLines,
+    triggerReisePdfDownload,
+  } from '../lib/reise_editor';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1044,13 +1058,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return error instanceof ApiError ? error.message : fallback;
   }
 
-  function cell(text: string, numeric = false): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.textContent = text;
-    if (numeric) td.className = 'num';
-    return td;
-  }
-
   function defaultLine(kind: TravelItemKind): DraftLineState {
     return {
       item_kind: kind,
@@ -1097,113 +1104,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function estimateDraftLine(line: DraftLineState, scheme: TravelRateScheme): SplitEstimate {
-    const r = currentRates();
-    switch (line.item_kind) {
-      case 'kjoring': {
-        const km = normaliseAmount(line.km, 2) ?? '0';
-        return estimateKjoring(
-          {
-            km,
-            scheme,
-            passengers: line.passengers,
-            trailer: line.trailer,
-            offRoad: line.off_road,
-          },
-          r,
-        );
-      }
-      case 'diett': {
-        if (line.country_code) {
-          const foreign = foreignDiettList.find((f) => f.code === line.country_code);
-          if (foreign) {
-            const fakeRates = {
-              ...r,
-              diett: r.diett.map((entry) => {
-                if (entry.code !== line.diett_type) return entry;
-                if (line.diett_type === 'over_hotell') {
-                  return {
-                    ...entry,
-                    tax_free: foreign.tax_free_hotel,
-                    statens: foreign.tax_free_hotel,
-                    excess: '0.00',
-                  };
-                }
-                if (line.diett_type === 'dag_6_12') {
-                  return {
-                    ...entry,
-                    tax_free: foreign.tax_free_day_6_12,
-                    statens: foreign.statens_day_6_12,
-                    excess: foreign.excess_day_6_12,
-                  };
-                }
-                if (line.diett_type === 'dag_over_12') {
-                  return {
-                    ...entry,
-                    tax_free: foreign.tax_free_day_over_12,
-                    statens: foreign.statens_day_over_12,
-                    excess: foreign.excess_day_over_12,
-                  };
-                }
-                if (line.diett_type === 'over_hybel_uten_kok') {
-                  return {
-                    ...entry,
-                    tax_free: entry.tax_free,
-                    statens: foreign.daily_rate,
-                    excess: oreToDecimal(
-                      Math.max(0, decimalToOre(foreign.daily_rate) - decimalToOre(entry.tax_free)),
-                    ),
-                  };
-                }
-                return entry;
-              }),
-            };
-            return estimateDiett(
-              {
-                diettType: line.diett_type,
-                scheme,
-                quantity: line.quantity,
-                breakfastCovered: line.breakfast_covered,
-                lunchCovered: line.lunch_covered,
-                dinnerCovered: line.dinner_covered,
-              },
-              fakeRates,
-            );
-          }
-        }
-        return estimateDiett(
-          {
-            diettType: line.diett_type,
-            scheme,
-            quantity: line.quantity,
-            breakfastCovered: line.breakfast_covered,
-            lunchCovered: line.lunch_covered,
-            dinnerCovered: line.dinner_covered,
-          },
-          r,
-        );
-      }
-      case 'nattillegg':
-        return estimateNattillegg(line.quantity, r);
-      case 'utlegg': {
-        if (line.currency !== 'NOK') {
-          const explicitGross = normaliseAmount(line.gross_amount, 2);
-          if (explicitGross !== null && Number(explicitGross) > 0) {
-            return estimateUtlegg(explicitGross);
-          }
-          const fxAmt = normaliseAmount(line.foreign_amount, 2);
-          const fxRate = parseNorwegianAmount(line.exchange_rate, {
-            decimals: 6,
-            allowThousandsDot: false,
-          });
-          if (fxAmt !== null && fxRate !== null && Number(fxAmt) > 0 && Number(fxRate) > 0) {
-            return estimateUtlegg((Number(fxAmt) * Number(fxRate)).toFixed(2));
-          }
-          return estimateUtlegg('0');
-        }
-        const gross = normaliseAmount(line.gross_amount, 2) ?? '0';
-        return estimateUtlegg(gross);
-      }
-    }
+    return estimateTravelDraftLine(line, scheme, currentRates(), foreignDiettList);
   }
 
   function selectedScheme(): TravelRateScheme {
@@ -1255,6 +1156,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ...employeesList.map((emp) => {
         const opt = document.createElement('option');
         opt.value = String(emp.id);
+        opt.dataset.noTranslate = '';
         opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
         return opt;
       }),
@@ -1347,8 +1249,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function submitReiseForm(event: Event): Promise<void> {
     event.preventDefault();
-    clearStatus(reiseFormStatus);
     const btn = el<HTMLButtonElement>('#btn-save-reise');
+    if (!mayWrite() || btn.disabled) return;
+    clearStatus(reiseFormStatus);
     btn.disabled = true;
     try {
       const items = draftLines.map(draftLineToPayload);
@@ -1368,29 +1271,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         items,
       };
       if (!base.claimant_name || !base.title) {
-        throw new Error('Fyll ut både navn og tittel.');
+        throw new Error(t('Fyll ut både navn og tittel.', 'Enter both claimant name and title.'));
       }
 
       const wasEdit = editingClaimId !== null;
       if (editingClaimId !== null) {
-        await updateTravelClaimFx(company.id, editingClaimId, {
-          ...base,
-          clear_employee_id: employeeId === null,
-        });
+        await updateTravelClaimFx(company.id, editingClaimId, base);
       } else {
         await createTravelClaimFx(company.id, { claim_type: claimType, ...base });
       }
       resetReiseForm();
       reiseFormOpen = false;
-      await refreshClaimsAndKjorebok();
-      setStatus(
-        listStatus,
-        wasEdit
-          ? 'Utkastet er oppdatert.'
-          : 'Utkastet er lagret. Godkjenn eller bokfør det i oversikten over.',
-        'ok',
-      );
+      const savedMsg = wasEdit ? 'Utkastet er oppdatert.' : 'Utkastet er lagret. Godkjenn eller bokfør det i oversikten over.';
       el('#claims-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      await refreshAfterWrite(refreshClaimsAndKjorebok, listStatus, savedMsg);
     } catch (error) {
       setStatus(reiseFormStatus, message(error, (error as Error).message || 'Kunne ikke lagre.'));
     } finally {
@@ -1428,7 +1322,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const top = document.createElement('div');
         top.className = 'vehicle-top';
         const title = document.createElement('strong');
-        title.textContent = v.vehicle_reg ? `Bil ${v.vehicle_reg}` : 'Privat bil (uten reg.nr.)';
+        if (v.vehicle_reg) {
+          const regSpan = document.createElement('span');
+          regSpan.dataset.noTranslate = '';
+          regSpan.textContent = v.vehicle_reg;
+          title.append(document.createTextNode(t('Bil ', 'Car ')), regSpan);
+        } else {
+          title.textContent = t('Privat bil (uten reg.nr.)', 'Private car (no reg. no.)');
+        }
         const stats = document.createElement('span');
         stats.textContent = `${formatKm(v.booked_km)} av 6 000 km (${formatDecimalInput(v.percent_used)} %)`;
         top.append(title, stats);
@@ -1502,129 +1403,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function renderTripLines(): void {
-    const r = currentRates();
-    tripItemsContainer.replaceChildren(
-      ...tripLines.map((trip, index) => {
-        const row = document.createElement('div');
-        row.className = 'line-row';
-
-        const head = document.createElement('div');
-        head.className = 'line-row-head';
-        const heading = document.createElement('strong');
-        heading.textContent = `Tur ${index + 1}`;
-        const previewSpan = document.createElement('span');
-        previewSpan.className = 'line-row-preview';
-
-        const refreshTrip = (): void => {
-          const km = normaliseAmount(trip.km, 2) ?? '0';
-          const split = estimateKjoring(
-            {
-              km,
-              scheme: 'skatteetaten_trekkfri',
-              passengers: trip.passengers,
-              trailer: trip.trailer,
-              offRoad: trip.off_road,
-            },
-            r,
-          );
-          previewSpan.textContent = `${formatKm(km)} = ${kroner(split.gross)}`;
-          updateKjorebokSummary();
-        };
-
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'btn btn-ghost btn-small';
-        removeBtn.textContent = 'Fjern';
-        removeBtn.disabled = tripLines.length <= 1;
-        removeBtn.addEventListener('click', () => {
-          tripLines.splice(index, 1);
-          renderTripLines();
-        });
-
-        head.append(heading, previewSpan, removeBtn);
-
-        const fields = document.createElement('div');
-        fields.className = 'line-fields';
-
-        const dateIn = document.createElement('input');
-        dateIn.type = 'date';
-        dateIn.value = trip.occurred_on;
-        dateIn.addEventListener('input', () => {
-          trip.occurred_on = dateIn.value;
-        });
-
-        const fromIn = document.createElement('input');
-        fromIn.type = 'text';
-        fromIn.value = trip.from_place;
-        fromIn.placeholder = 'Storgata 1, Oslo';
-        fromIn.addEventListener('input', () => {
-          trip.from_place = fromIn.value;
-        });
-
-        const toIn = document.createElement('input');
-        toIn.type = 'text';
-        toIn.value = trip.to_place;
-        toIn.placeholder = 'Industriveien 12, Lillestrøm';
-        toIn.addEventListener('input', () => {
-          trip.to_place = toIn.value;
-        });
-
-        const purposeIn = document.createElement('input');
-        purposeIn.type = 'text';
-        purposeIn.value = trip.description;
-        purposeIn.placeholder = 'Kundemøte / befaring';
-        purposeIn.addEventListener('input', () => {
-          trip.description = purposeIn.value;
-        });
-
-        const kmIn = document.createElement('input');
-        kmIn.type = 'text';
-        kmIn.inputMode = 'decimal';
-        kmIn.value = trip.km;
-        kmIn.placeholder = '48';
-        kmIn.addEventListener('input', () => {
-          trip.km = kmIn.value;
-          refreshTrip();
-        });
-
-        const passIn = document.createElement('input');
-        passIn.type = 'number';
-        passIn.min = '0';
-        passIn.max = '20';
-        passIn.value = String(trip.passengers);
-        passIn.addEventListener('input', () => {
-          trip.passengers = Math.max(0, Number(passIn.value) || 0);
-          refreshTrip();
-        });
-
-        fields.append(
-          buildField('Dato', dateIn),
-          buildField('Fra-adresse', fromIn),
-          buildField('Til-adresse', toIn),
-          buildField('Formål', purposeIn),
-          buildField('Kilometer', kmIn),
-          buildField('Passasjerer', passIn),
-        );
-
-        const checksWrap = document.createElement('div');
-        checksWrap.className = 'line-checks';
-        checksWrap.append(
-          buildCheck('Tilhenger / utstyr (+1,00 kr/km)', trip.trailer, (v) => {
-            trip.trailer = v;
-            refreshTrip();
-          }),
-          buildCheck('Skogs- / anleggsvei (+1,00 kr/km)', trip.off_road, (v) => {
-            trip.off_road = v;
-            refreshTrip();
-          }),
-        );
-
-        row.append(head, fields, checksWrap);
-        refreshTrip();
-        return row;
-      }),
-    );
-    updateKjorebokSummary();
+    renderKjorebokTripLines({
+      container: tripItemsContainer,
+      tripLines,
+      rates: currentRates(),
+      onSummaryChange: updateKjorebokSummary,
+      onRerender: renderTripLines,
+    });
   }
 
   function resetKjorebokForm(): void {
@@ -1638,8 +1423,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function submitKjorebokForm(event: Event): Promise<void> {
     event.preventDefault();
-    clearStatus(kbFormStatus);
     const btn = el<HTMLButtonElement>('#btn-save-kb');
+    if (!mayWrite() || btn.disabled) return;
+    clearStatus(kbFormStatus);
     btn.disabled = true;
     try {
       const reg = kbRegInput.value.trim() || null;
@@ -1674,9 +1460,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         rate_scheme: 'skatteetaten_trekkfri',
         items,
       });
-      setStatus(kbFormStatus, 'Kjøreboken er lagret som utkast. Bokfør den i listen over.', 'ok');
       resetKjorebokForm();
-      await refreshClaimsAndKjorebok();
+      await refreshAfterWrite(refreshClaimsAndKjorebok, kbFormStatus, 'Kjøreboken er lagret som utkast. Bokfør den i listen over.');
     } catch (error) {
       setStatus(kbFormStatus, message(error, (error as Error).message || 'Kunne ikke lagre kjørebok.'));
     } finally {
@@ -1716,6 +1501,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const left = document.createElement('div');
         const h3 = document.createElement('h3');
         h3.className = 'claim-title';
+        h3.dataset.noTranslate = '';
         h3.textContent = `#${claim.claim_number} ${claim.title}`;
 
         const badges = document.createElement('div');
@@ -1754,13 +1540,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // Nøkkelinformasjon
         const meta = document.createElement('div');
         meta.className = 'claim-meta';
+        const makeLiteral = (text: string): HTMLSpanElement => {
+          const span = document.createElement('span');
+          span.dataset.noTranslate = '';
+          span.textContent = text;
+          return span;
+        };
         const metaPairs: Array<[string, string | HTMLElement]> = [
-          ['Kravstiller', claim.claimant_name],
+          ['Kravstiller', makeLiteral(claim.claimant_name)],
           ['Trekkfritt', kroner(claim.tax_free_amount)],
           ['Trekkpliktig (AGA)', kroner(claim.taxable_amount)],
         ];
         if (claim.destination) {
-          metaPairs.push(['Reisemål', claim.destination]);
+          metaPairs.push(['Reisemål', makeLiteral(claim.destination)]);
         }
         if (claim.voucher_no) {
           const link = document.createElement('a');
@@ -1781,7 +1573,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           metaPairs.push(['Reversering', link]);
         }
         if (claim.approved_by_name) {
-          metaPairs.push(['Godkjent av', claim.approved_by_name]);
+          metaPairs.push(['Godkjent av', makeLiteral(claim.approved_by_name)]);
         }
         if (claim.payroll_run_id !== null) {
           const lonnLink = document.createElement('a');
@@ -1811,13 +1603,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         actions.className = 'claim-actions';
         const inlineHost = document.createElement('div');
 
-        const pdfLink = document.createElement('a');
-        pdfLink.className = 'btn btn-ghost btn-small';
-        pdfLink.href = travelClaimPdfUrl(company.id, claim.id);
-        pdfLink.target = '_blank';
-        pdfLink.rel = 'noopener noreferrer';
-        pdfLink.textContent = 'Last ned PDF';
-        actions.append(pdfLink);
+        const pdfBtn = document.createElement('button');
+        pdfBtn.type = 'button';
+        pdfBtn.className = 'btn btn-ghost btn-small';
+        pdfBtn.textContent = 'Last ned PDF';
+        pdfBtn.addEventListener('click', () => {
+          if (pdfBtn.disabled) return;
+          clearStatus(listStatus);
+          pdfBtn.disabled = true;
+          void fetchTravelClaimPdf(company.id, claim.id)
+            .then((blob) =>
+              triggerReisePdfDownload(blob, `${claim.claim_type}-${claim.claim_number}.pdf`),
+            )
+            .catch((error: unknown) => {
+              setStatus(
+                listStatus,
+                message(error, t('Kunne ikke laste ned PDF.', 'Could not download PDF.')),
+              );
+            })
+            .finally(() => {
+              pdfBtn.disabled = false;
+            });
+        });
+        actions.append(pdfBtn);
 
         if (write && canEditClaim(claim) && claim.claim_type !== 'kjorebok') {
           const editBtn = document.createElement('button');
@@ -1839,14 +1647,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           apInput.addEventListener('change', () => {
             const file = apInput.files?.[0];
             if (!file) return;
-            void runSimpleAction(apBtn, async () => {
-              const res = await importClaimAutopassCsv(company.id, claim.id, file);
-              apInput.value = '';
-              setStatus(
-                listStatus,
-                `Importerte ${res.imported_count} bom-/fergepasseringer (${kroner(res.added_amount)}) til krav #${claim.claim_number}.`,
-                'ok',
-              );
+            void runSimpleAction(actions, apBtn, async () => {
+              try {
+                const res = await importClaimAutopassCsv(company.id, claim.id, file);
+                return `Importerte ${res.imported_count} bom-/fergepasseringer (${kroner(res.added_amount)}) til krav #${claim.claim_number}.`;
+              } finally {
+                apInput.value = '';
+              }
             });
           });
           actions.append(apBtn, apInput);
@@ -1858,9 +1665,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           approveBtn.className = 'btn btn-ghost btn-small';
           approveBtn.textContent = 'Godkjenn';
           approveBtn.addEventListener('click', () => {
-            void runSimpleAction(approveBtn, async () => {
+            void runSimpleAction(actions, approveBtn, async () => {
               await approveTravelClaim(company.id, claim.id);
-              setStatus(listStatus, `Krav #${claim.claim_number} er godkjent.`, 'ok');
+              if (editingClaimId === claim.id) {
+                resetReiseForm();
+                reiseFormOpen = false;
+              }
+              return `Krav #${claim.claim_number} er godkjent.`;
             });
           });
           actions.append(approveBtn);
@@ -1872,7 +1683,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           bookBtn.className = 'btn btn-primary btn-small';
           bookBtn.textContent = 'Bokfør';
           bookBtn.addEventListener('click', () => {
-            openBookPanel(inlineHost, claim);
+            openBookPanel(inlineHost, actions, claim);
           });
           actions.append(bookBtn);
         }
@@ -1883,7 +1694,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           payoutBtn.className = 'btn btn-primary btn-small';
           payoutBtn.textContent = 'Registrer utbetaling';
           payoutBtn.addEventListener('click', () => {
-            openPayoutPanel(inlineHost, claim);
+            openPayoutPanel(inlineHost, actions, claim);
           });
           actions.append(payoutBtn);
         }
@@ -1901,9 +1712,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           fileInput.addEventListener('change', () => {
             const file = fileInput.files?.[0];
             if (!file) return;
-            void runSimpleAction(uploadBtn, async () => {
-              await uploadTravelClaimReceipt(company.id, claim.id, file);
-              setStatus(listStatus, `Kvittering «${file.name}» er lagt til på krav #${claim.claim_number}.`, 'ok');
+            void runSimpleAction(actions, uploadBtn, async () => {
+              try {
+                await uploadTravelClaimReceipt(company.id, claim.id, file);
+                return `Kvittering «${file.name}» er lagt til på krav #${claim.claim_number}.`;
+              } finally {
+                fileInput.value = '';
+              }
             });
           });
           actions.append(uploadBtn, fileInput);
@@ -1915,7 +1730,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           revBtn.className = 'btn btn-ghost btn-small';
           revBtn.textContent = 'Reverser';
           revBtn.addEventListener('click', () => {
-            openReversePanel(inlineHost, claim);
+            openReversePanel(inlineHost, actions, claim);
           });
           actions.append(revBtn);
         }
@@ -1936,9 +1751,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             ) {
               return;
             }
-            void runSimpleAction(delBtn, async () => {
+            void runSimpleAction(actions, delBtn, async () => {
               await deleteTravelClaim(company.id, claim.id);
-              setStatus(listStatus, `Krav #${claim.claim_number} er slettet.`, 'ok');
+              if (editingClaimId === claim.id) {
+                resetReiseForm();
+                reiseFormOpen = false;
+              }
+              return `Krav #${claim.claim_number} er slettet.`;
             });
           });
           actions.append(delBtn);
@@ -2009,7 +1828,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               const ratePart = fx.exchange_rate
                 ? ` @ ${formatExchangeRateValue(fx.exchange_rate)}`
                 : '';
-              detailParts.push(`${fx.foreign_amount.replace('.', ',')} ${fx.currency}${ratePart}`);
+              const fxFmt = formatDecimalInput(fx.foreign_amount, {
+                minFractionDigitsIfNonInteger: 2,
+              });
+              detailParts.push(`${fxFmt} ${fx.currency}${ratePart}`);
             }
           }
           if (item.description) detailParts.push(item.description);
@@ -2035,13 +1857,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ul.className = 'attachment-list';
           for (const att of claim.attachments) {
             const li = document.createElement('li');
-            const link = document.createElement('a');
-            link.className = 'attachment-link';
-            link.href = documentUrl(company.id, att.id);
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = `${att.filename} (${fileSize(att.byte_size)})`;
-            li.append(link);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'attachment-link';
+            btn.dataset.noTranslate = '';
+            btn.textContent = `${att.filename} (${fileSize(att.byte_size)})`;
+            btn.title = t(`Last ned ${att.filename}`, `Download ${att.filename}`);
+            btn.addEventListener('click', () => {
+              void downloadTravelClaimAttachment({
+                companyId: company.id,
+                attachmentId: att.id,
+                filename: att.filename,
+                trigger: btn,
+                statusEl: listStatus,
+              });
+            });
+            li.append(btn);
             ul.append(li);
           }
           details.append(ul);
@@ -2053,20 +1884,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
-  async function runSimpleAction(btn: HTMLButtonElement, fn: () => Promise<void>): Promise<void> {
+  async function runSimpleAction(
+    actionsWrap: HTMLElement,
+    btn: HTMLButtonElement,
+    fn: () => Promise<string>,
+  ): Promise<void> {
+    if (!mayWrite() || btn.disabled) return;
     clearStatus(listStatus);
-    btn.disabled = true;
+    const buttons = Array.from(actionsWrap.querySelectorAll<HTMLButtonElement>('button'));
+    if (!buttons.includes(btn)) buttons.push(btn);
+    for (const b of buttons) b.disabled = true;
     try {
-      await fn();
-      await refreshClaimsAndKjorebok();
+      const successMsg = await fn();
+      await refreshAfterWrite(refreshClaimsAndKjorebok, listStatus, successMsg);
     } catch (error) {
+      for (const b of buttons) b.disabled = false;
       setStatus(listStatus, message(error, 'Handlingen feilet.'));
-    } finally {
-      btn.disabled = false;
     }
   }
 
-  function openBookPanel(host: HTMLDivElement, claim: TravelClaim): void {
+  function openBookPanel(host: HTMLDivElement, actionsWrap: HTMLElement, claim: TravelClaim): void {
     const panel = document.createElement('div');
     panel.className = 'inline-panel';
     const dateIn = document.createElement('input');
@@ -2085,13 +1922,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     cancelBtn.addEventListener('click', () => host.replaceChildren());
 
     confirmBtn.addEventListener('click', () => {
-      void runSimpleAction(confirmBtn, async () => {
+      void runSimpleAction(actionsWrap, confirmBtn, async () => {
         const res = await bookTravelClaim(company.id, claim.id, dateIn.value || null);
-        setStatus(
-          listStatus,
-          `Krav #${claim.claim_number} er bokført som bilag ${res.voucher_nos.join(', ')}.`,
-          'ok',
-        );
+        if (editingClaimId === claim.id) {
+          resetReiseForm();
+          reiseFormOpen = false;
+        }
+        return `Krav #${claim.claim_number} er bokført som bilag ${res.voucher_nos.join(', ')}.`;
       });
     });
 
@@ -2102,7 +1939,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     host.replaceChildren(panel);
   }
 
-  function openPayoutPanel(host: HTMLDivElement, claim: TravelClaim): void {
+  function openPayoutPanel(host: HTMLDivElement, actionsWrap: HTMLElement, claim: TravelClaim): void {
     const panel = document.createElement('div');
     panel.className = 'inline-panel';
 
@@ -2131,16 +1968,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     cancelBtn.addEventListener('click', () => host.replaceChildren());
 
     confirmBtn.addEventListener('click', () => {
-      void runSimpleAction(confirmBtn, async () => {
+      void runSimpleAction(actionsWrap, confirmBtn, async () => {
         const res = await payoutTravelClaim(company.id, claim.id, {
           paid_on: dateIn.value || null,
           payment_method: methodSelect.value === 'kontant' ? 'kontant' : 'bank',
         });
-        setStatus(
-          listStatus,
-          `Utbetaling registrert som bilag ${res.voucher_nos.join(', ')}.`,
-          'ok',
-        );
+        return `Utbetaling registrert som bilag ${res.voucher_nos.join(', ')}.`;
       });
     });
 
@@ -2154,7 +1987,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     host.replaceChildren(panel);
   }
 
-  function openReversePanel(host: HTMLDivElement, claim: TravelClaim): void {
+  function openReversePanel(host: HTMLDivElement, actionsWrap: HTMLElement, claim: TravelClaim): void {
     const panel = document.createElement('div');
     panel.className = 'inline-panel';
 
@@ -2180,13 +2013,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         setStatus(listStatus, 'Begrunnelsen må være minst 10 tegn.');
         return;
       }
-      void runSimpleAction(confirmBtn, async () => {
+      void runSimpleAction(actionsWrap, confirmBtn, async () => {
         const res = await reverseTravelClaim(company.id, claim.id, reason);
-        setStatus(
-          listStatus,
-          `Krav #${claim.claim_number} er reversert (bilag ${res.voucher_nos.join(', ')}).`,
-          'ok',
-        );
+        return `Krav #${claim.claim_number} er reversert (bilag ${res.voucher_nos.join(', ')}).`;
       });
     });
 
@@ -2223,19 +2052,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function refreshClaimsAndKjorebok(): Promise<void> {
     const ticket = yearSeq.next();
     const targetYear = selectedYear;
-    const [ratesRes, foreignRes, statusRes, listRes, empRes] = await Promise.all([
-      getTravelRates(company.id, targetYear),
-      listForeignDiettRates(company.id, targetYear).catch(() => null),
-      getKjorebokStatus(company.id, targetYear),
-      listTravelClaims(company.id, { year: targetYear }),
-      listEmployees(company.id, false).catch(() => [] as Employee[]),
-    ]);
+    let loaded;
+    try {
+      loaded = await Promise.all([
+        getTravelRates(company.id, targetYear),
+        listForeignDiettRates(company.id, targetYear).catch(() => null),
+        getKjorebokStatus(company.id, targetYear),
+        listTravelClaims(company.id, { year: targetYear }),
+        listEmployees(company.id, false).catch(() => [] as Employee[]),
+      ]);
+    } catch (error) {
+      if (!yearSeq.isCurrent(ticket)) return;
+      throw error;
+    }
     if (!yearSeq.isCurrent(ticket)) return;
+    const [ratesRes, foreignRes, statusRes, listRes, empRes] = loaded;
     ratesData = ratesRes; foreignDiettList = foreignRes?.rates ?? [];
-    foreignRatesProvisional = Boolean(foreignRes?.provisional); foreignRatesYear = foreignRes?.year ?? targetYear;
+    foreignRatesProvisional = Boolean(foreignRes?.provisional ?? ratesRes.foreign_provisional);
+    foreignRatesYear = foreignRes?.year ?? targetYear;
     kjorebokData = statusRes; claimsList = listRes.claims; employeesList = empRes;
     populateEmployeeSelect(); renderRatesTable(); updateCalculator();
-    renderKjorebokStatus(); updateKjorebokSummary(); syncTabVisibility(); renderClaims();
+    renderKjorebokStatus();
+    if (draftLines.length > 0) renderDraftLines();
+    if (tripLines.length > 0) renderTripLines(); else updateKjorebokSummary();
+    syncTabVisibility(); renderClaims();
   }
 
   // --- Hendelser og oppstart ----------------------------------------------------
@@ -2245,7 +2085,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   yearInput.addEventListener('change', () => {
     const parsed = Number(yearInput.value);
-    if (!Number.isInteger(parsed) || parsed < 2026) return;
+    if (!company || !Number.isInteger(parsed) || parsed < 2026 || parsed > 2100) return;
     selectedYear = parsed;
     void refreshClaimsAndKjorebok().catch((err: unknown) => {
       setStatus(pageStatus, message(err, 'Kunne ikke hente satser for valgt år.'));

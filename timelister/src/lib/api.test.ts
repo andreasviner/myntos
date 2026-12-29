@@ -5,6 +5,7 @@ import {
   WrongCompanyError,
   api,
   clearPendingIdempotencyKeys,
+  errorMessage,
   json,
   request,
   requestBlob,
@@ -300,5 +301,26 @@ describe('timelister api client', () => {
     expect(seenKeys[0]).toBeTruthy();
     expect(seenKeys[2]).toBeTruthy();
     expect(seenKeys[2]).not.toBe(seenKeys[0]);
+  });
+
+  it('errorMessage returns ApiError text verbatim and masks raw runtime errors with localized fallback', () => {
+    setClientErrorReportingEnabled(true);
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://timelister.myntos.no', pathname: '/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(errorMessage(new ApiError(400, 'Ugyldig periode.', 'validation'), 'Fallback')).toBe(
+      'Ugyldig periode.',
+    );
+    expect(errorMessage(new ApiError(500, '   ', 'server_error'), 'Fallback')).toBe('Fallback');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const runtimeErr = new TypeError('Cannot read properties of undefined (reading foo)');
+    runtimeErr.stack =
+      'TypeError: x\n    at save (https://timelister.myntos.no/_astro/index.ABCD1234.js:12:4)';
+    expect(errorMessage(runtimeErr, 'Kunne ikke lagre.')).toBe('Kunne ikke lagre.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

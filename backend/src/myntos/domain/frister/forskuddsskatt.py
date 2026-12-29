@@ -35,6 +35,8 @@ from myntos.domain.frister.types import DoneBy, Frist
 from myntos.domain.ledger.chart.constants import (
     ADVANCE_TAX_ACCOUNT,
     ADVANCE_TAX_VOUCHER_TYPE,
+    CLOSING_JOURNAL_ID,
+    OPENING_JOURNAL_ID,
     PRIVATE_ACCOUNT,
 )
 from myntos.domain.ledger.models import (
@@ -202,6 +204,8 @@ async def load_paid_forskuddsskatt_payments(
             .join(Account, Account.id == TransactionLine.account_id)
             .where(
                 Journal.company_id.in_(list(company_ids)),
+                Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
+                Account.company_id == Journal.company_id,
                 Transaction.posted_at.is_not(None),
                 Transaction.reverses_transaction_pk.is_(None),
                 not_reversed,

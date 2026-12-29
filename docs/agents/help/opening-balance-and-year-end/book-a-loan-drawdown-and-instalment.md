@@ -20,7 +20,7 @@ On «Lån og utbytte» (`/laan/`), you can register both flexible loans (such as
 
 ## Before they start
 
-- Registering loans and booking or reversing drawdowns, expansions, repayments, and interest requires «Medlem», «Administrator», or «Eier».
+- Registering loans and booking or reversing drawdowns, expansions, repayments, and interest requires «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - The posting date must be in an open calendar month and open financial year.
 - If the loan already existed in your opening balance (`IB`), register the loan on `/laan/` with that starting principal and **skip** «Bokfør utbetaling» so you do not double-count the debt. You can still use «Utvid lån», «Bokfør nedbetaling» / «Bokfør neste termin», and «Renter og gebyr» on it afterwards.
 

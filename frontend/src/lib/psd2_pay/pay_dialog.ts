@@ -14,8 +14,12 @@ import {
   type InitiatePsd2PayrollRunResponse,
   type Psd2PaymentInstruction,
 } from '../api_bank_payments';
-import { isoDate, kontonummer, kroner } from '../format';
+import { isValidBic, isValidKid } from '../bank_payments';
+import { validatePaymentAccountInput } from '../betalinger_page/labels';
+import { kroner } from '../format';
+import { t } from '../i18n';
 import { parseOre, sumDecimalStrings } from '../meldinger';
+import { activeCompanyId } from '../tenant';
 import { confirmPsd2PaymentEntry } from './gate_dialog';
 import {
   buildPsd2FeeScheduleLine,
@@ -31,6 +35,7 @@ import {
   formatPsd2FeeRate,
   isAmountExceedingBalance,
   isOcrNotSupportedError,
+  PSD2_FEE_AGREEMENT_HREF,
   summarizeTargetForGate,
   todayLocalIso,
   type OpenPsd2PayDialogOptions,
@@ -38,6 +43,16 @@ import {
   type Psd2PayTarget,
 } from './helpers';
 import { renderScaStepContent } from './sca_step';
+import { buildTargetSummaryCard } from './summary_card';
+
+let openSeq = 0;
+let dialogGen = 0;
+let initiationInFlight = false;
+
+function isTargetCompanyActive(companyId: number): boolean {
+  const active = activeCompanyId();
+  return active === null || active === companyId;
+}
 
 function getOrCreateDialog(): HTMLDialogElement {
   const existing = document.getElementById(DIALOG_ID);
@@ -64,6 +79,9 @@ export function openPsd2PayDialog(
   readiness: Psd2PaymentReadiness,
   options?: OpenPsd2PayDialogOptions,
 ): void {
+  if (initiationInFlight) return;
+  const myOpenSeq = ++openSeq;
+  if (!isTargetCompanyActive(target.companyId)) return;
   if (options?.skipEntryGate) {
     renderAndShowPsd2PayDialog(target, readiness);
     return;
@@ -77,7 +95,14 @@ export function openPsd2PayDialog(
       breakdownNote: gateSummary.breakdownNote,
       readiness,
     });
-    if (!proceed) return;
+    if (
+      !proceed ||
+      initiationInFlight ||
+      myOpenSeq !== openSeq ||
+      !isTargetCompanyActive(target.companyId)
+    ) {
+      return;
+    }
     renderAndShowPsd2PayDialog(target, readiness);
   })();
 }
@@ -87,6 +112,10 @@ function renderAndShowPsd2PayDialog(
   readiness: Psd2PaymentReadiness,
 ): void {
   const dialog = getOrCreateDialog();
+  const myGen = ++dialogGen;
+  const isCurrentDialog = (): boolean =>
+    myGen === dialogGen && dialog.open && isTargetCompanyActive(target.companyId);
+
   let fxTimer: number | null = null;
   const clearFxTimer = () => {
     if (fxTimer !== null) {
@@ -95,10 +124,17 @@ function renderAndShowPsd2PayDialog(
     }
   };
   const setFxTimer = (timerId: number | null) => {
+    clearFxTimer();
     fxTimer = timerId;
   };
 
+  let submitting = false;
+
+  dialog.oncancel = (event) => {
+    if (submitting) event.preventDefault();
+  };
   dialog.onclose = () => {
+    if (myGen === dialogGen) dialogGen += 1;
     clearFxTimer();
   };
 
@@ -116,7 +152,9 @@ function renderAndShowPsd2PayDialog(
 
   const closeBtn = createEl('button', 'btn btn-ghost btn-small', 'Lukk');
   closeBtn.type = 'button';
-  closeBtn.addEventListener('click', () => dialog.close());
+  closeBtn.addEventListener('click', () => {
+    if (!submitting) dialog.close();
+  });
   head.append(headText, closeBtn);
 
   const body = createEl('div', 'psd2-pay-body');
@@ -141,131 +179,14 @@ function renderAndShowPsd2PayDialog(
   reviewStep.noValidate = true;
 
   // Summary card
-  const summaryCard = createEl('div', 'psd2-pay-summary');
-  const summaryList = createEl('ul', 'psd2-pay-summary-list');
-
-  let reviewTotalAmount = '0.00';
-  let reviewTotalCurrency = 'NOK';
+  const summaryBuilt = buildTargetSummaryCard(target);
+  const { summaryCard, reviewTotalCurrency } = summaryBuilt;
+  let { reviewTotalAmount } = summaryBuilt;
   const missingAccountInputs = new Map<
     number,
     { accountInput: HTMLInputElement; bicInput: HTMLInputElement }
   >();
   const ocrFallbackInputs = new Map<number, HTMLInputElement>();
-
-  if (target.kind === 'supplier_invoices') {
-    const currencies = new Set(target.invoices.map((inv) => (inv.currency || 'NOK').toUpperCase()));
-    const singleCcy = currencies.size === 1 ? [...currencies][0] : null;
-    if (singleCcy) {
-      reviewTotalCurrency = singleCcy;
-      reviewTotalAmount = sumDecimalStrings(target.invoices.map((i) => i.amount));
-    }
-
-    for (const inv of target.invoices) {
-      const li = createEl('li', 'psd2-pay-summary-item');
-      const main = createEl('div', 'psd2-pay-summary-main');
-      main.appendChild(createEl('strong', undefined, `${inv.supplier_name} · ${inv.invoice_number}`));
-      const metaParts = [`Forfall ${isoDate(inv.due_date)}`];
-      if (inv.payment_reference) metaParts.push(`Ref/KID: ${inv.payment_reference}`);
-      if (inv.supplier_bank_account) metaParts.push(`Konto ${kontonummer(inv.supplier_bank_account)}`);
-      main.appendChild(createEl('small', undefined, metaParts.join(' · ')));
-      li.append(main, createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(inv.amount, inv.currency)));
-      summaryList.appendChild(li);
-    }
-    summaryCard.appendChild(summaryList);
-
-    const totalRow = createEl('div', 'psd2-pay-total');
-    totalRow.append(
-      createEl('span', undefined, 'Totalt å betale'),
-      createEl(
-        'span',
-        'psd2-pay-amount',
-        singleCcy
-          ? formatMoneyWithCurrency(reviewTotalAmount, singleCcy)
-          : `${target.invoices.length} fakturaer (flere valutaer)`,
-      ),
-    );
-    summaryCard.appendChild(totalRow);
-  } else if (target.kind === 'payroll_run') {
-    const hasTax = parseOre(target.totalForskuddstrekk) > 0n;
-    const netItem = createEl('li', 'psd2-pay-summary-item');
-    const netMain = createEl('div', 'psd2-pay-summary-main');
-    netMain.append(
-      createEl('strong', undefined, `Nettolønn (${target.employeeCount} ansatte)`),
-      createEl('small', undefined, `Lønnsperiode ${target.period} · Utbetalingsdato ${isoDate(target.payday)}`),
-    );
-    netItem.append(netMain, createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(target.totalNet)));
-    summaryList.appendChild(netItem);
-
-    const taxItem = createEl('li', 'psd2-pay-summary-item');
-    const taxMain = createEl('div', 'psd2-pay-summary-main');
-    taxMain.append(
-      createEl('strong', undefined, 'Forskuddstrekk til Skatteetaten'),
-      createEl('small', undefined, 'Konto 7694.05.24802 · Forfall neste virkedag'),
-    );
-    taxItem.append(
-      taxMain,
-      createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(target.totalForskuddstrekk)),
-    );
-    taxItem.hidden = !hasTax;
-    summaryList.appendChild(taxItem);
-    summaryCard.appendChild(summaryList);
-
-    reviewTotalAmount = hasTax
-      ? sumDecimalStrings([target.totalNet, target.totalForskuddstrekk])
-      : target.totalNet;
-
-    const totalRow = createEl('div', 'psd2-pay-total');
-    const totalAmtEl = createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(reviewTotalAmount));
-    totalRow.append(createEl('span', undefined, 'Totalt å utbetale'), totalAmtEl);
-    summaryCard.appendChild(totalRow);
-    // Keep reference for live toggle updates below.
-    summaryCard.dataset.payrollTotalTarget = '1';
-    totalAmtEl.dataset.role = 'payroll-total-amount';
-    taxItem.dataset.role = 'payroll-tax-row';
-  } else if (target.kind === 'mva_filing') {
-    reviewTotalAmount = target.amount;
-    const li = createEl('li', 'psd2-pay-summary-item');
-    const main = createEl('div', 'psd2-pay-summary-main');
-    main.append(
-      createEl('strong', undefined, `Skatteetaten · MVA ${target.periodLabel}`),
-      createEl(
-        'small',
-        undefined,
-        `Konto ${kontonummer(target.account)} · KID ${target.kid}${target.dueDate ? ` · Frist ${isoDate(target.dueDate)}` : ''}`,
-      ),
-    );
-    li.append(main, createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(target.amount)));
-    summaryList.appendChild(li);
-    summaryCard.appendChild(summaryList);
-
-    const totalRow = createEl('div', 'psd2-pay-total');
-    totalRow.append(
-      createEl('span', undefined, 'Totalt å betale'),
-      createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(target.amount)),
-    );
-    summaryCard.appendChild(totalRow);
-  } else {
-    reviewTotalAmount = target.amount;
-    const li = createEl('li', 'psd2-pay-summary-item');
-    const main = createEl('div', 'psd2-pay-summary-main');
-    const details = [`Konto ${kontonummer(target.account)}`];
-    if (target.kid) details.push(`KID ${target.kid}`);
-    if (target.dueDate) details.push(`Forfall ${isoDate(target.dueDate)}`);
-    main.append(
-      createEl('strong', undefined, `Skatteetaten · ${target.title}`),
-      createEl('small', undefined, details.join(' · ')),
-    );
-    li.append(main, createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(target.amount)));
-    summaryList.appendChild(li);
-    summaryCard.appendChild(summaryList);
-
-    const totalRow = createEl('div', 'psd2-pay-total');
-    totalRow.append(
-      createEl('span', undefined, 'Totalt å betale'),
-      createEl('span', 'psd2-pay-amount', formatMoneyWithCurrency(target.amount)),
-    );
-    summaryCard.appendChild(totalRow);
-  }
 
   reviewStep.appendChild(summaryCard);
 
@@ -285,9 +206,14 @@ function renderAndShowPsd2PayDialog(
 
   let feeConsentCheckbox: HTMLInputElement | null = null;
   let blockedByMissingBillingRole = false;
-  const needsFeeConsent = Boolean(
-    readiness.feeStatus?.fee_agreement_required && !readiness.feeStatus.accepted,
+  let blockedByMissingFeeStatus = false;
+  const feeRequired = Boolean(
+    readiness.feeStatus?.fee_agreement_required ?? readiness.feeAgreementRequired ?? false,
   );
+  const feeAccepted = Boolean(
+    readiness.feeStatus?.accepted ?? readiness.feeAgreementAccepted ?? false,
+  );
+  const needsFeeConsent = feeRequired && !feeAccepted;
   if (needsFeeConsent && readiness.feeStatus) {
     if (readiness.canManageBilling) {
       const consentLbl = createEl('label', 'psd2-pay-check psd2-pay-fee-consent');
@@ -317,6 +243,30 @@ function renderAndShowPsd2PayDialog(
       );
       feeBox.appendChild(roleNote);
     }
+  } else if (needsFeeConsent && !readiness.feeStatus) {
+    blockedByMissingFeeStatus = true;
+    const missingNote = createEl('p', 'psd2-pay-notice psd2-pay-notice--warn');
+    missingNote.append(
+      document.createTextNode(
+        t(
+          'Kunne ikke hente gjeldende gebyravtale akkurat nå. Åpne ',
+          'Could not load the active fee agreement right now. Open ',
+        ),
+      ),
+    );
+    const feeLink = createEl(
+      'a',
+      'psd2-gate-link',
+      t('gebyravtalen for bankbetalinger', 'the bank payment fee agreement'),
+    );
+    feeLink.href = PSD2_FEE_AGREEMENT_HREF;
+    missingNote.append(
+      feeLink,
+      document.createTextNode(
+        t(' eller prøv igjen før du oppretter betalingen.', ' or try again before creating the payment.'),
+      ),
+    );
+    feeBox.appendChild(missingNote);
   }
   reviewStep.appendChild(feeBox);
 
@@ -522,10 +472,12 @@ function renderAndShowPsd2PayDialog(
   const reviewActions = createEl('div', 'psd2-pay-actions');
   const cancelBtn = createEl('button', 'btn btn-ghost', 'Avbryt');
   cancelBtn.type = 'button';
-  cancelBtn.addEventListener('click', () => dialog.close());
+  cancelBtn.addEventListener('click', () => {
+    if (!submitting) dialog.close();
+  });
   const initiateBtn = createEl('button', 'btn btn-primary', 'Opprett betaling i banken');
   initiateBtn.type = 'submit';
-  if (blockedByMissingBillingRole) {
+  if (blockedByMissingBillingRole || blockedByMissingFeeStatus) {
     initiateBtn.disabled = true;
   }
   reviewActions.append(cancelBtn, initiateBtn);
@@ -554,11 +506,39 @@ function renderAndShowPsd2PayDialog(
       setError,
       setFxTimer,
       clearFxTimer,
+      isCurrent: isCurrentDialog,
     });
   };
 
+  let ocrRetryBtn: HTMLButtonElement | null = null;
+
+  const notifyInitiatedSafely = () => {
+    if (!isTargetCompanyActive(target.companyId)) return;
+    try {
+      target.onInitiated?.();
+    } catch {
+      // Non-fatal: the payment instruction is already created in the bank.
+    }
+  };
+
   const submitReview = async (forceMessageFallback: boolean) => {
+    if (submitting || initiationInFlight) return;
     setError(null);
+
+    if (!isTargetCompanyActive(target.companyId)) {
+      setError(
+        t(
+          'Aktivt selskap er endret. Last siden på nytt før du oppretter betalingen.',
+          'The active company changed. Reload the page before creating the payment.',
+        ),
+      );
+      return;
+    }
+
+    if (target.kind === 'supplier_invoices' && target.invoices.length === 0) {
+      setError(t('Ingen leverandørfakturaer valgt for betaling.', 'No supplier invoices selected for payment.'));
+      return;
+    }
 
     const acct = selectedAccount();
     if (!acct) {
@@ -571,6 +551,10 @@ function renderAndShowPsd2PayDialog(
     // Validate required missing supplier bank account fields up front
     const creditorAccounts: Record<string, string> = {};
     const creditorBics: Record<string, string> = {};
+    const invoiceById =
+      target.kind === 'supplier_invoices'
+        ? new Map(target.invoices.map((inv) => [inv.id, inv]))
+        : null;
     for (const [invId, inputs] of missingAccountInputs.entries()) {
       const val = inputs.accountInput.value.trim();
       if (!val) {
@@ -578,9 +562,42 @@ function renderAndShowPsd2PayDialog(
         inputs.accountInput.focus();
         return;
       }
+      const invCountry = (invoiceById?.get(invId)?.country || 'NO').toUpperCase();
+      const acctErr = validatePaymentAccountInput(val, invCountry);
+      if (acctErr !== null) {
+        setError(acctErr);
+        inputs.accountInput.focus();
+        return;
+      }
       creditorAccounts[String(invId)] = val;
       const bicVal = inputs.bicInput.value.trim();
-      if (bicVal) creditorBics[String(invId)] = bicVal;
+      if (bicVal) {
+        if (!isValidBic(bicVal)) {
+          setError(
+            t(
+              'BIC/SWIFT-koden må være 8 eller 11 tegn (f.eks. COBADEFFXXX).',
+              'The BIC/SWIFT code must be 8 or 11 characters (e.g. COBADEFFXXX).',
+            ),
+          );
+          inputs.bicInput.focus();
+          return;
+        }
+        creditorBics[String(invId)] = bicVal.replace(/[\s.-]+/g, '').toUpperCase();
+      }
+    }
+
+    if (target.kind === 'payroll_run' && taxCheckbox?.checked) {
+      const rawTaxKid = taxKidInput?.value.trim() ?? '';
+      if (rawTaxKid && !isValidKid(rawTaxKid)) {
+        setError(
+          t(
+            'KID-nummeret har feil kontrollsiffer (MOD10/MOD11).',
+            'The KID number has an invalid check digit (MOD10/MOD11).',
+          ),
+        );
+        taxKidInput?.focus();
+        return;
+      }
     }
 
     const fallbackMessages: Record<string, string> = {};
@@ -603,22 +620,43 @@ function renderAndShowPsd2PayDialog(
       return;
     }
 
-    if (feeConsentCheckbox && !feeConsentCheckbox.checked) {
+    if (blockedByMissingFeeStatus) {
+      setError(
+        t(
+          'Gebyravtalen må hentes og godtas før utgående betalinger kan opprettes.',
+          'The fee agreement must be loaded and accepted before creating outgoing payments.',
+        ),
+      );
+      return;
+    }
+
+    if (feeConsentCheckbox && !feeConsentCheckbox.checked && !readiness.feeAgreementAccepted) {
       setError('Du må godta prisene for bankbetalinger før du kan opprette betalingen.');
       feeConsentCheckbox.focus();
       return;
     }
 
+    submitting = true;
+    initiationInFlight = true;
     initiateBtn.disabled = true;
+    closeBtn.disabled = true;
+    cancelBtn.disabled = true;
     initiateBtn.textContent = 'Oppretter betaling…';
+    if (ocrRetryBtn) ocrRetryBtn.disabled = true;
 
     try {
-      if (feeConsentCheckbox && feeConsentCheckbox.checked && readiness.feeStatus) {
+      if (
+        feeConsentCheckbox &&
+        feeConsentCheckbox.checked &&
+        readiness.feeStatus &&
+        !readiness.feeAgreementAccepted
+      ) {
         const updatedFeeStatus = await acceptPsd2FeeAgreement(
           target.companyId,
           readiness.feeStatus.terms_version,
         );
         readiness.feeStatus = updatedFeeStatus;
+        readiness.feeAgreementAccepted = updatedFeeStatus.accepted;
       }
 
       if (target.kind === 'supplier_invoices') {
@@ -636,8 +674,9 @@ function renderAndShowPsd2PayDialog(
             connected_account_id: acct.id,
           },
         );
+        notifyInitiatedSafely();
+        if (!isCurrentDialog()) return;
         ocrFallbackBox.hidden = true;
-        target.onInitiated?.();
         renderScaStep(res.instructions, res.warnings, null, false);
       } else if (target.kind === 'payroll_run') {
         const includeTax = taxCheckbox ? taxCheckbox.checked : false;
@@ -656,7 +695,8 @@ function renderAndShowPsd2PayDialog(
         if (res.payroll_instruction) created.push(res.payroll_instruction);
         created.push(...res.international_instructions);
         if (res.forskuddstrekk_instruction) created.push(res.forskuddstrekk_instruction);
-        target.onInitiated?.();
+        notifyInitiatedSafely();
+        if (!isCurrentDialog()) return;
         renderScaStep(created, res.warnings, res.timing_note, res.requires_separate_sca);
       } else if (target.kind === 'mva_filing') {
         const res: InitiatePsd2PaymentsResponse = await initiatePsd2MvaFiling(
@@ -667,7 +707,8 @@ function renderAndShowPsd2PayDialog(
             connected_account_id: acct.id,
           },
         );
-        target.onInitiated?.();
+        notifyInitiatedSafely();
+        if (!isCurrentDialog()) return;
         renderScaStep(res.instructions, res.warnings, null, false);
       } else {
         const res: InitiatePsd2PaymentsResponse = await initiatePsd2TaxClaim(target.companyId, {
@@ -679,10 +720,12 @@ function renderAndShowPsd2PayDialog(
           purpose_code: target.purposeCode,
           connected_account_id: acct.id,
         });
-        target.onInitiated?.();
+        notifyInitiatedSafely();
+        if (!isCurrentDialog()) return;
         renderScaStep(res.instructions, res.warnings, null, false);
       }
     } catch (err) {
+      if (!isCurrentDialog()) return;
       setError(formatApiError(err));
       if (target.kind === 'supplier_invoices' && isOcrNotSupportedError(err)) {
         const refInvoices = target.invoices.filter((i) => Boolean(i.payment_reference?.trim()));
@@ -713,12 +756,20 @@ function renderAndShowPsd2PayDialog(
         const retryBtn = createEl('button', 'btn btn-primary', 'Opprett med betalingsmelding i stedet');
         retryBtn.type = 'button';
         retryBtn.addEventListener('click', () => void submitReview(true));
+        ocrRetryBtn = retryBtn;
         ocrFallbackBox.appendChild(retryBtn);
         ocrFallbackBox.hidden = false;
       }
     } finally {
-      initiateBtn.disabled = false;
-      initiateBtn.textContent = 'Opprett betaling i banken';
+      submitting = false;
+      initiationInFlight = false;
+      if (myGen === dialogGen) {
+        initiateBtn.disabled = blockedByMissingBillingRole || blockedByMissingFeeStatus;
+        closeBtn.disabled = false;
+        cancelBtn.disabled = false;
+        initiateBtn.textContent = 'Opprett betaling i banken';
+        if (ocrRetryBtn) ocrRetryBtn.disabled = false;
+      }
     }
   };
 

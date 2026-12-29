@@ -91,8 +91,10 @@ article's steps 6 to 9.
   file and every year's vouchers, under Fiken's own voucher numbers. In a
   parallel run, a fresh file later shows whether the two agree:
   [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md).
-  The documents behind the vouchers (the PDFs) are not in SAF-T and stay in
-  Fiken's archive.
+  The documents behind the vouchers (the PDFs) are not inside the SAF-T XML
+  itself; upload Fiken's complete export ZIP on «Hent regnskapet fra et annet
+  program» so Myntos keeps every document under «Dokumenter fra eksporten», and
+  also keep your own backup copy of the export ZIP for five years.
 
 ## Related
 

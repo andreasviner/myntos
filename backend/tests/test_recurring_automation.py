@@ -232,6 +232,7 @@ def test_execute_auto_send_email_issues_and_sends_and_logs_history(
 ) -> None:
     captured = _configure_fake_eea_smtp(monkeypatch)
     company = signed_in_company(client)
+    verify_latest_email(client)
     cid = company["id"]
     _complete_recurring_setup(client, cid)
     customer = _customer(client, cid, name="Privat Kunde", orgnr=None)
@@ -251,7 +252,7 @@ def test_execute_auto_send_email_issues_and_sends_and_logs_history(
             "buyer_is_business": False,
             "automation_mode": "auto_send",
             "delivery_channel": "epost",
-            "recipient_email": "medlem@eksempel.no",
+            "recipient_email": "medlem@kunde.no",
             "email_subject": "Faktura for {periode}",
             "email_message": "Takk for medlemskapet i {periode}!",
             "include_share_link": True,
@@ -290,7 +291,7 @@ def test_execute_auto_send_email_issues_and_sends_and_logs_history(
     assert body["document"]["document_number"] is not None
     assert body["document"]["pdf_style"] == "kontrast"
     assert body["run"]["status"] == "sendt"
-    assert "medlem@eksempel.no" in (body["run"]["delivery_summary"] or "")
+    assert "medlem@kunde.no" in (body["run"]["delivery_summary"] or "")
     assert body["template"]["last_run_status"] == "sendt"
     assert body["template"]["last_sent_at"] is not None
     assert body["template"]["next_issue_date"] > today.isoformat()
@@ -298,7 +299,7 @@ def test_execute_auto_send_email_issues_and_sends_and_logs_history(
     # Exactly one EEA email sent with PDF attachment and portal link.
     assert len(captured) == 1
     msg = captured[0]
-    assert "medlem@eksempel.no" in str(msg["To"])
+    assert "medlem@kunde.no" in str(msg["To"])
     attachments = list(msg.iter_attachments())
     assert len(attachments) == 1
     assert (attachments[0].get_filename() or "").endswith(".pdf")
@@ -320,6 +321,7 @@ def test_execute_auto_send_ehf_and_email_together(
 ) -> None:
     captured_mail = _configure_fake_eea_smtp(monkeypatch)
     company = signed_in_company(client)
+    verify_latest_email(client)
     cid = company["id"]
     _complete_recurring_setup(client, cid)
     customer = _customer(client, cid, name="Peppol Bedrift AS", orgnr="915933149")
@@ -404,6 +406,7 @@ def test_precheck_failure_never_consumes_invoice_number(
 ) -> None:
     # EEA email is NOT configured in test env by default.
     company = signed_in_company(client)
+    verify_latest_email(client)
     cid = company["id"]
     _complete_recurring_setup(client, cid)
     customer = _customer(client, cid, name="Privatperson", orgnr=None)
@@ -449,6 +452,7 @@ def test_background_sweep_processes_due_and_backs_off_failures(
 ) -> None:
     captured = _configure_fake_eea_smtp(monkeypatch)
     company = signed_in_company(client)
+    verify_latest_email(client)
     cid = company["id"]
     _complete_recurring_setup(client, cid)
     customer = _customer(client, cid, name="Abonnent", orgnr=None)
@@ -505,7 +509,7 @@ def test_background_sweep_processes_due_and_backs_off_failures(
             "buyer_is_business": False,
             "automation_mode": "auto_send",
             "delivery_channel": "epost",
-            "recipient_email": "auto@eksempel.no",
+            "recipient_email": "auto@kunde.no",
             "lines": [
                 {"description": "C", "quantity": "1", "unit_price": "300.00", "tax_code": "3"}
             ],
@@ -547,7 +551,7 @@ def test_background_sweep_processes_due_and_backs_off_failures(
             "buyer_is_business": False,
             "automation_mode": "auto_send",
             "delivery_channel": "epost",
-            "recipient_email": "future@eksempel.no",
+            "recipient_email": "future@kunde.no",
             "lines": [
                 {"description": "E", "quantity": "1", "unit_price": "500.00", "tax_code": "3"}
             ],
@@ -1022,6 +1026,7 @@ def test_recurring_inherits_company_default_bcc_and_allows_template_override(
     company = make_company(
         client, register(client)["memberships"][0]["organization_id"], first_financial_year=2026
     )
+    verify_latest_email(client)
     cid = company["id"]
     buyer = _customer(client, cid, name="Default BCC Kunde AS", orgnr=None)
     captured = _configure_fake_eea_smtp(monkeypatch)

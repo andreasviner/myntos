@@ -28,6 +28,21 @@ export interface CommerceDialogDeps {
   reload: (company: Company, force?: boolean) => Promise<void>;
 }
 
+/**
+ * Capability check for webhook-only custom connectors (e.g. generic signed JSON
+ * receivers) without testing any provider's slug name.
+ */
+export function isWebhookOnlyProvider(
+  prov: Pick<CatalogProvider, 'category' | 'auth_modes'>,
+): boolean {
+  return (
+    prov.category === 'webhook' ||
+    (prov.auth_modes.includes('webhook') &&
+      !prov.auth_modes.includes('api_key') &&
+      !prov.auth_modes.includes('oauth2'))
+  );
+}
+
 export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
   const { ctx, statusEl, reload } = deps;
 
@@ -80,23 +95,27 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
 
   let editingProvider: CatalogProvider | null = null;
   let editingConnection: CommerceConnection | null = null;
+  let dialogSessionSeq = 0;
 
-  async function copyText(value: string, btn: HTMLButtonElement): Promise<void> {
+  async function copyText(
+    value: string,
+    btn: HTMLButtonElement,
+    resetLabel: () => string,
+    fallbackInput?: HTMLInputElement,
+  ): Promise<void> {
     try {
       await navigator.clipboard.writeText(value);
-      const orig = btn.dataset.origLabel ?? btn.textContent ?? '';
-      btn.dataset.origLabel = orig;
       btn.textContent = t('Kopiert', 'Copied');
       const prevTimer = Number(btn.dataset.copyTimer || 0);
       if (prevTimer) window.clearTimeout(prevTimer);
       btn.dataset.copyTimer = String(
         window.setTimeout(() => {
-          btn.textContent = btn.dataset.origLabel ?? orig;
+          btn.textContent = resetLabel();
           delete btn.dataset.copyTimer;
         }, 1600),
       );
     } catch {
-      // Clipboard API unavailable in restricted context; input stays selectable.
+      fallbackInput?.select();
     }
   }
 
@@ -158,14 +177,26 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
   }
 
   function open(prov: CatalogProvider, conn: CommerceConnection | null): void {
+    if (!ctx.mayAdmin() || ctx.state.selskap === null || dialog.open) return;
+    dialogSessionSeq += 1;
+    scrubDialogSecrets();
     editingProvider = prov;
     editingConnection = conn;
     const isEdit = conn !== null;
+
+    dialogSaveBtn.disabled = false;
+    oauthBtn.disabled = false;
+    testBtn.disabled = false;
+    rotateSecretBtn.disabled = false;
+    pauseBtn.disabled = false;
+    deleteSubmitBtn.disabled = false;
 
     clearStatus(dialogStatus);
     show(secretView, false);
     show(dialogForm, true);
     show(deleteConfirmBox, false);
+    existingUrlInput.value = '';
+    webhookPrefixHint.textContent = '';
 
     dialogMono.replaceChildren(createCategoryIcon(prov.category));
     dialogMono.dataset.cat = prov.category;
@@ -214,7 +245,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
         : '';
     }
     webhookSecretInput.value = '';
-    show(webhookCustomWrap, prov.slug !== 'generic_webhook');
+    show(webhookCustomWrap, !isWebhookOnlyProvider(prov));
 
     const cfg = conn?.config ?? {};
     defaultTaxSelect.value = typeof cfg.default_tax_code === 'string' ? cfg.default_tax_code : '';
@@ -244,7 +275,17 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
     dialog.showModal();
   }
 
+  function scrubFormCredentials(): void {
+    webhookSecretInput.value = '';
+    for (const input of dynamicFieldsWrap.querySelectorAll<HTMLInputElement>(
+      '[data-dyn-section="cred"]',
+    )) {
+      input.value = '';
+    }
+  }
+
   function showOneTimeSecretView(url: string, secret: string, isGeneric: boolean): void {
+    scrubFormCredentials();
     show(dialogForm, false);
     show(secretView, true);
     secretUrlInput.value = url;
@@ -295,19 +336,23 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
   async function handleSave(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const company = ctx.state.selskap;
-    if (!company || !editingProvider) return;
+    if (!company || !editingProvider || !ctx.mayAdmin() || dialogSaveBtn.disabled) return;
+    const companyId = company.id;
+    const seq = dialogSessionSeq;
+    const provider = editingProvider;
+    const connection = editingConnection;
     clearStatus(dialogStatus);
     dialogSaveBtn.disabled = true;
 
     try {
       const { credentials, config } = collectFormFields();
-      const displayName = nameInput.value.trim() || editingProvider.name;
+      const displayName = nameInput.value.trim() || provider.name;
       const whSecret = webhookSecretInput.value.trim() || undefined;
-      const interval = editingProvider.supports_polling ? Number(intervalSelect.value) : 0;
+      const interval = provider.supports_polling ? Number(intervalSelect.value) : 0;
 
-      if (editingConnection === null) {
-        const res = await createCommerceConnection(company.id, {
-          provider: editingProvider.slug,
+      if (connection === null) {
+        const res = await createCommerceConnection(companyId, {
+          provider: provider.slug,
           display_name: displayName,
           credentials,
           config,
@@ -316,20 +361,25 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           sync_interval_minutes: interval,
           verify_connection: !verifyWrap.hidden && verifyCheck.checked,
         });
-        await reload(company, true);
+        if (ctx.state.selskap?.id !== companyId) return;
+        await reload(ctx.state.selskap, true);
+        if (ctx.state.selskap?.id !== companyId) return;
         if (res.webhook_secret && res.connection.webhook_url) {
-          showOneTimeSecretView(
-            res.connection.webhook_url,
-            res.webhook_secret,
-            editingProvider.slug === 'generic_webhook',
-          );
-          setStatus(
-            dialogStatus,
-            res.test_result?.message ?? t('Tilkoblingen er opprettet.', 'Connection created.'),
-            'ok',
-          );
+          // Never write a one-time webhook secret into a closed or reused dialog.
+          if (seq === dialogSessionSeq && dialog.open) {
+            showOneTimeSecretView(
+              res.connection.webhook_url,
+              res.webhook_secret,
+              isWebhookOnlyProvider(provider),
+            );
+            setStatus(
+              dialogStatus,
+              res.test_result?.message ?? t('Tilkoblingen er opprettet.', 'Connection created.'),
+              'ok',
+            );
+          }
         } else {
-          dialog.close();
+          if (seq === dialogSessionSeq && dialog.open) dialog.close();
           setStatus(
             statusEl,
             res.test_result?.message ??
@@ -341,7 +391,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           );
         }
       } else {
-        await updateCommerceConnection(company.id, editingConnection.id, {
+        await updateCommerceConnection(companyId, connection.id, {
           display_name: displayName,
           credentials: Object.keys(credentials).length > 0 ? credentials : undefined,
           config,
@@ -349,8 +399,10 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           auto_post: autoPostCheck.checked,
           sync_interval_minutes: interval,
         });
-        await reload(company, true);
-        dialog.close();
+        if (ctx.state.selskap?.id !== companyId) return;
+        await reload(ctx.state.selskap, true);
+        if (ctx.state.selskap?.id !== companyId) return;
+        if (seq === dialogSessionSeq && dialog.open) dialog.close();
         setStatus(
           statusEl,
           t('Innstillingene for tilkoblingen ble lagret.', 'Connection settings saved.'),
@@ -358,6 +410,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
         );
       }
     } catch (error: unknown) {
+      if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
       setStatus(
         dialogStatus,
         error instanceof ApiError
@@ -366,52 +419,87 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
         'error',
       );
     } finally {
-      dialogSaveBtn.disabled = false;
+      if (seq === dialogSessionSeq) dialogSaveBtn.disabled = false;
     }
   }
 
   function scrubDialogSecrets(): void {
     secretValInput.value = '';
     secretUrlInput.value = '';
-    webhookSecretInput.value = '';
-    for (const input of dynamicFieldsWrap.querySelectorAll<HTMLInputElement>(
-      '[data-dyn-section="cred"]',
-    )) {
-      input.value = '';
-    }
+    existingUrlInput.value = '';
+    webhookPrefixHint.textContent = '';
+    scrubFormCredentials();
     show(secretView, false);
   }
 
   function wire(): void {
-    dialog.addEventListener('close', scrubDialogSecrets);
+    dialog.addEventListener('close', () => {
+      dialogSessionSeq += 1;
+      editingProvider = null;
+      editingConnection = null;
+      scrubDialogSecrets();
+    });
+    // Scrub one-time webhook secrets and typed credentials before bfcache if
+    // the user navigates away while the modal is open.
+    window.addEventListener('pagehide', () => {
+      scrubDialogSecrets();
+      if (dialog.open) dialog.close();
+    });
     dialogClose.addEventListener('click', () => dialog.close());
     dialogCancelBtn.addEventListener('click', () => dialog.close());
     secretDoneBtn.addEventListener('click', () => dialog.close());
     dialogForm.addEventListener('submit', (ev) => void handleSave(ev));
 
-    copyUrlBtn.addEventListener('click', () => void copyText(secretUrlInput.value, copyUrlBtn));
+    copyUrlBtn.addEventListener(
+      'click',
+      () =>
+        void copyText(
+          secretUrlInput.value,
+          copyUrlBtn,
+          () => t('Kopier URL', 'Copy URL'),
+          secretUrlInput,
+        ),
+    );
     copySecretBtn.addEventListener(
       'click',
-      () => void copyText(secretValInput.value, copySecretBtn),
+      () =>
+        void copyText(
+          secretValInput.value,
+          copySecretBtn,
+          () => t('Kopier hemmelighet', 'Copy secret'),
+          secretValInput,
+        ),
     );
     copyExistingUrlBtn.addEventListener(
       'click',
-      () => void copyText(existingUrlInput.value, copyExistingUrlBtn),
+      () =>
+        void copyText(
+          existingUrlInput.value,
+          copyExistingUrlBtn,
+          () => t('Kopier', 'Copy'),
+          existingUrlInput,
+        ),
     );
 
     oauthBtn.addEventListener('click', async () => {
       const company = ctx.state.selskap;
-      if (!company || !editingProvider) return;
+      if (!company || !editingProvider || !ctx.mayAdmin() || oauthBtn.disabled) return;
+      const companyId = company.id;
+      const seq = dialogSessionSeq;
+      let navigating = false;
       clearStatus(dialogStatus);
       oauthBtn.disabled = true;
       try {
         const { config } = collectFormFields();
-        const res = await startCommerceOAuth(company.id, editingProvider.slug, {
+        const res = await startCommerceOAuth(companyId, editingProvider.slug, {
           display_name: nameInput.value.trim() || undefined,
           config,
         });
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         const safe = safeExternalHttpsUrl(res.authorize_url);
         if (safe) {
+          navigating = true;
+          scrubDialogSecrets();
           window.location.assign(safe);
         } else {
           setStatus(
@@ -424,6 +512,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           );
         }
       } catch (error: unknown) {
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         setStatus(
           dialogStatus,
           error instanceof ApiError
@@ -432,19 +521,23 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           'error',
         );
       } finally {
-        oauthBtn.disabled = false;
+        if (!navigating && seq === dialogSessionSeq) oauthBtn.disabled = false;
       }
     });
 
     testBtn.addEventListener('click', async () => {
       const company = ctx.state.selskap;
-      if (!company || !editingConnection) return;
+      if (!company || !editingConnection || !ctx.mayAdmin() || testBtn.disabled) return;
+      const companyId = company.id;
+      const seq = dialogSessionSeq;
       clearStatus(dialogStatus);
       testBtn.disabled = true;
       try {
-        const res = await testCommerceConnection(company.id, editingConnection.id);
+        const res = await testCommerceConnection(companyId, editingConnection.id);
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         setStatus(dialogStatus, res.message, res.ok ? 'ok' : 'error');
       } catch (error: unknown) {
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         setStatus(
           dialogStatus,
           error instanceof ApiError
@@ -453,26 +546,34 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           'error',
         );
       } finally {
-        testBtn.disabled = false;
+        if (seq === dialogSessionSeq) testBtn.disabled = false;
       }
     });
 
     rotateSecretBtn.addEventListener('click', async () => {
       const company = ctx.state.selskap;
-      if (!company || !editingConnection || !editingProvider) return;
+      if (!company || !editingConnection || !editingProvider || !ctx.mayAdmin() || rotateSecretBtn.disabled) {
+        return;
+      }
+      const companyId = company.id;
+      const seq = dialogSessionSeq;
+      const provider = editingProvider;
       clearStatus(dialogStatus);
       rotateSecretBtn.disabled = true;
       try {
-        const res = await rotateCommerceWebhookSecret(company.id, editingConnection.id);
-        await reload(company, true);
-        if (res.connection.webhook_url) {
+        const res = await rotateCommerceWebhookSecret(companyId, editingConnection.id);
+        if (ctx.state.selskap?.id !== companyId) return;
+        await reload(ctx.state.selskap, true);
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
+        if (res.connection.webhook_url && dialog.open) {
           showOneTimeSecretView(
             res.connection.webhook_url,
             res.webhook_secret,
-            editingProvider.slug === 'generic_webhook',
+            isWebhookOnlyProvider(provider),
           );
         }
       } catch (error: unknown) {
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         setStatus(
           dialogStatus,
           error instanceof ApiError
@@ -481,24 +582,28 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           'error',
         );
       } finally {
-        rotateSecretBtn.disabled = false;
+        if (seq === dialogSessionSeq) rotateSecretBtn.disabled = false;
       }
     });
 
     pauseBtn.addEventListener('click', async () => {
       const company = ctx.state.selskap;
-      if (!company || !editingConnection) return;
+      if (!company || !editingConnection || !ctx.mayAdmin() || pauseBtn.disabled) return;
+      const companyId = company.id;
+      const seq = dialogSessionSeq;
       clearStatus(dialogStatus);
       pauseBtn.disabled = true;
       try {
         const nextStatus = editingConnection.status === 'paused' ? 'active' : 'paused';
-        const updated = await updateCommerceConnection(company.id, editingConnection.id, {
+        const updated = await updateCommerceConnection(companyId, editingConnection.id, {
           status: nextStatus,
         });
+        if (ctx.state.selskap?.id !== companyId) return;
+        await reload(ctx.state.selskap, true);
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         editingConnection = updated;
         pauseBtn.textContent =
           updated.status === 'paused' ? t('Aktiver', 'Resume') : t('Pause', 'Pause');
-        await reload(company, true);
         setStatus(
           dialogStatus,
           updated.status === 'paused'
@@ -507,6 +612,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           'ok',
         );
       } catch (error: unknown) {
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         setStatus(
           dialogStatus,
           error instanceof ApiError
@@ -515,7 +621,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           'error',
         );
       } finally {
-        pauseBtn.disabled = false;
+        if (seq === dialogSessionSeq) pauseBtn.disabled = false;
       }
     });
 
@@ -523,14 +629,19 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
     deleteCancelBtn.addEventListener('click', () => show(deleteConfirmBox, false));
     deleteSubmitBtn.addEventListener('click', async () => {
       const company = ctx.state.selskap;
-      if (!company || !editingConnection) return;
+      if (!company || !editingConnection || !ctx.mayAdmin() || deleteSubmitBtn.disabled) return;
+      const companyId = company.id;
+      const seq = dialogSessionSeq;
       deleteSubmitBtn.disabled = true;
       try {
-        await deleteCommerceConnection(company.id, editingConnection.id);
-        await reload(company, true);
-        dialog.close();
+        await deleteCommerceConnection(companyId, editingConnection.id);
+        if (ctx.state.selskap?.id !== companyId) return;
+        await reload(ctx.state.selskap, true);
+        if (ctx.state.selskap?.id !== companyId) return;
+        if (seq === dialogSessionSeq && dialog.open) dialog.close();
         setStatus(statusEl, t('Tilkoblingen ble fjernet.', 'Connection removed.'), 'ok');
       } catch (error: unknown) {
+        if (seq !== dialogSessionSeq || ctx.state.selskap?.id !== companyId) return;
         setStatus(
           dialogStatus,
           error instanceof ApiError
@@ -539,7 +650,7 @@ export function createCommerceConnectorDialog(deps: CommerceDialogDeps) {
           'error',
         );
       } finally {
-        deleteSubmitBtn.disabled = false;
+        if (seq === dialogSessionSeq) deleteSubmitBtn.disabled = false;
       }
     });
   }

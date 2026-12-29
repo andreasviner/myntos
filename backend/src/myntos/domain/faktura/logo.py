@@ -19,10 +19,14 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.db.session import release_db_before_io
 from myntos.domain._concurrency import make_loop_semaphore
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura.errors import InvalidLogoError, LogoNotFoundError
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
@@ -211,6 +215,9 @@ def jpeg_dimensions(data: bytes) -> tuple[int, int]:
             break
         marker = data[pos]
         pos += 1
+        # Stop at Start-Of-Scan (SOS): valid SOF markers always precede scan data.
+        if marker == 0xDA:
+            break
         # Standalone markers without a length payload.
         if marker in {0xD8, 0xD9, 0x01} or 0xD0 <= marker <= 0xD7:
             continue
@@ -237,7 +244,11 @@ _CHILD_SEMAPHORES, _child_semaphore = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 async def _normalize_in_child(content: bytes) -> bytes:
     """Decode and normalise uploaded logo bytes in a bounded child interpreter (SEC-28)."""
-    from myntos.core.media_subprocess import safe_media_subprocess_env
+    from myntos.core.media_subprocess import (
+        SubprocessOutputLimitError,
+        communicate_bounded,
+        safe_media_subprocess_env,
+    )
 
     async with _child_semaphore():
         process = await asyncio.create_subprocess_exec(
@@ -251,19 +262,18 @@ async def _normalize_in_child(content: bytes) -> bytes:
             env=safe_media_subprocess_env(),
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(content), timeout=_CHILD_TIMEOUT_SECONDS
+            stdout, stderr = await communicate_bounded(
+                process,
+                content,
+                timeout_seconds=_CHILD_TIMEOUT_SECONDS,
+                max_stdout_bytes=MAX_LOGO_BYTES,
             )
         except TimeoutError as error:
-            process.kill()
-            await process.wait()
             logger.error("Invoice logo normalisation timed out", exc_info=error)
             raise InvalidLogoError("kunne ikke behandle logobildet i tide") from error
-        except BaseException:
-            # Ensure cancelled requests / shutdowns never leave zombie logo workers behind.
-            process.kill()
-            await process.wait()
-            raise
+        except SubprocessOutputLimitError as error:
+            logger.warning("Invoice logo normalisation exceeded output ceiling", exc_info=error)
+            raise InvalidLogoError("kunne ikke lese bildefilen som PNG, JPEG eller WebP") from error
     if process.returncode != 0 or not stdout:
         logger.warning(
             "Invoice logo normalisation failed (exit %s, %s)",
@@ -283,6 +293,8 @@ async def upload_logo(
 ) -> LogoImage:
     """Validate, normalise, store, and attach an invoice logo to ``company``."""
     sniff_logo_content_type(content)
+    company_id = company.id
+    await release_db_before_io(db)
     jpeg_bytes = await _normalize_in_child(content)
     width_px, height_px = jpeg_dimensions(jpeg_bytes)
 
@@ -291,22 +303,45 @@ async def upload_logo(
         filename="logo.jpg",
         content_type=LOGO_CONTENT_TYPE,
     )
-    old_key = company.logo_storage_key
-    company.logo_storage_key = key
-    company.logo_content_type = LOGO_CONTENT_TYPE
-    await db.flush()
+    try:
+        # FOR NO KEY UPDATE (key_share=True) serialises concurrent company logo
+        # mutations without conflicting with PostgreSQL FOR KEY SHARE locks from
+        # concurrent INSERTs into child tables referencing company.id.
+        fresh_company = await db.scalar(
+            select(Company)
+            .where(Company.id == company_id, Company.closed_at.is_(None))
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if fresh_company is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        old_key = fresh_company.logo_storage_key
+        fresh_company.logo_storage_key = key
+        fresh_company.logo_content_type = LOGO_CONTENT_TYPE
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, [key])
+        raise
 
     if old_key and old_key != key:
-        try:
-            await storage.delete(old_key)
-        except Exception:  # pragma: no cover - best-effort cleanup of superseded logo
-            logger.exception("Could not delete superseded logo %s", old_key)
+        from myntos.domain.identity import pitr_ledger
+
+        bound_storage = storage
+        key_to_delete = old_key
+
+        async def _delete_superseded_logo() -> None:
+            try:
+                await bound_storage.delete(key_to_delete)
+            except Exception:  # pragma: no cover - best-effort cleanup of superseded logo
+                logger.exception("Could not delete superseded logo %s", key_to_delete)
+
+        pitr_ledger.schedule_post_commit(db, _delete_superseded_logo)
 
     return LogoImage(
         jpeg_bytes=jpeg_bytes,
         width_px=width_px,
         height_px=height_px,
-        layout=logo_layout_of(company),
+        layout=logo_layout_of(fresh_company),
     )
 
 
@@ -373,7 +408,10 @@ async def get_logo_bytes(storage: DocumentStorage, *, company: Company) -> tuple
     except ObjectNotFoundError as error:
         logger.exception("Missing stored logo blob for company %s", company.id)
         raise LogoNotFoundError("firmalogoen ble ikke funnet i lagringen") from error
-    return raw, company.logo_content_type or LOGO_CONTENT_TYPE
+    content_type = company.logo_content_type or LOGO_CONTENT_TYPE
+    if content_type not in {"image/jpeg", "image/png"}:
+        content_type = LOGO_CONTENT_TYPE
+    return raw, content_type
 
 
 async def load_company_logos_batch(
@@ -426,13 +464,29 @@ async def delete_logo(
     company: Company,
 ) -> None:
     """Remove ``company``'s uploaded invoice logo from both DB and storage."""
-    old_key = company.logo_storage_key
+    fresh_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if fresh_company is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    old_key = fresh_company.logo_storage_key
     if not old_key:
         raise LogoNotFoundError("selskapet har ingen firmalogo")
-    company.logo_storage_key = None
-    company.logo_content_type = None
+    fresh_company.logo_storage_key = None
+    fresh_company.logo_content_type = None
     await db.flush()
-    try:
-        await storage.delete(old_key)
-    except Exception:  # pragma: no cover - best-effort storage cleanup
-        logger.exception("Could not delete removed logo %s", old_key)
+    from myntos.domain.identity import pitr_ledger
+
+    bound_storage = storage
+    key_to_delete = old_key
+
+    async def _delete_removed_logo() -> None:
+        try:
+            await bound_storage.delete(key_to_delete)
+        except Exception:  # pragma: no cover - best-effort storage cleanup
+            logger.exception("Could not delete removed logo %s", key_to_delete)
+
+    pitr_ledger.schedule_post_commit(db, _delete_removed_logo)

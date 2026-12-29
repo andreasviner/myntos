@@ -69,13 +69,15 @@ export function parseOre(amount: string): bigint {
   if (!trimmed) return 0n;
   const negative = trimmed.startsWith('-');
   const unsigned = negative || trimmed.startsWith('+') ? trimmed.slice(1) : trimmed;
-  const [wholeRaw = '0', fracRaw = ''] = unsigned.split('.');
+  const parts = unsigned.split('.');
+  if (parts.length > 2) return 0n;
+  const [wholeRaw = '0', fracRaw = ''] = parts;
   if (!/^\d+$/.test(wholeRaw) || (fracRaw !== '' && !/^\d+$/.test(fracRaw))) {
     return 0n;
   }
   const fracPadded = `${fracRaw}00`.slice(0, 2);
   const ore = BigInt(wholeRaw) * 100n + BigInt(fracPadded);
-  return negative ? -ore : ore;
+  return negative && ore !== 0n ? -ore : ore;
 }
 
 /** Format integer ore back into a two-decimal string (`"1250.50"`). */
@@ -102,16 +104,24 @@ export function isPositiveAmount(amount: string): boolean {
   return parseOre(amount) > 0n;
 }
 
+function hasUnpaidKravBalance(krav: KravItem): boolean {
+  return (
+    parseOre(krav.gjenstaaende_belop) > 0n ||
+    parseOre(krav.renter_belop) > 0n ||
+    parseOre(krav.gebyr_belop) > 0n
+  );
+}
+
 /** Whether a claim is past its due date and still carries an unpaid balance. */
 export function isKravOverdue(krav: KravItem, todayIso: string): boolean {
   if (krav.status === 'forfalt') return true;
   if (krav.forfallsdato === null) return false;
-  return parseOre(krav.gjenstaaende_belop) > 0n && krav.forfallsdato < todayIso;
+  return hasUnpaidKravBalance(krav) && krav.forfallsdato < todayIso;
 }
 
 /** Bokmal status badge text for a Skatteetaten claim. */
 export function kravStatusLabel(krav: KravItem, todayIso: string): string {
-  if (parseOre(krav.gjenstaaende_belop) <= 0n && parseOre(krav.renter_belop) <= 0n) {
+  if (!hasUnpaidKravBalance(krav)) {
     return 'Betalt';
   }
   if (isKravOverdue(krav, todayIso)) return 'Forfalt';
@@ -121,7 +131,7 @@ export function kravStatusLabel(krav: KravItem, todayIso: string): string {
 
 /** Visual badge tone for a Skatteetaten claim. */
 export function kravStatusTone(krav: KravItem, todayIso: string): KravTone {
-  if (parseOre(krav.gjenstaaende_belop) <= 0n && parseOre(krav.renter_belop) <= 0n) {
+  if (!hasUnpaidKravBalance(krav)) {
     return 'done';
   }
   if (isKravOverdue(krav, todayIso)) return 'over';

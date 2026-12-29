@@ -1041,6 +1041,7 @@ def test_the_preview_says_what_the_next_invoice_would_get(client: TestClient) ->
     assert upcoming == {
         "document_number": first_number,
         "payment_reference": kid.preview_for_next(first_number, issue_date=_oslo_today()),
+        "prefix": "",
     }
     assert len(upcoming["payment_reference"]) == 10
     assert kid.is_valid_for_modulus(upcoming["payment_reference"], "mod10")

@@ -515,28 +515,34 @@ def load_plugins() -> tuple[MyntosPlugin, ...]:
     """Discover and cache installed ``myntos.plugins`` entry points (idempotent)."""
     global _discovered
     if not _discovered:
+        prior_plugins = list(_plugins)
         _discovered = True
-        eps = sorted(
-            importlib.metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP),
-            key=lambda ep: ep.name,
-        )
-        seen_names = {plugin.name for plugin in _plugins}
-        for ep in eps:
-            loaded = ep.load()
-            plugin = loaded() if callable(loaded) else loaded
-            if not isinstance(plugin, MyntosPlugin):
-                raise TypeError(
-                    f"Entry point {ep.name!r} in group {PLUGIN_ENTRY_POINT_GROUP!r} "
-                    f"did not resolve to a MyntosPlugin (got {type(plugin).__name__})"
-                )
-            if plugin.name not in seen_names:
-                _plugins.append(plugin)
-                seen_names.add(plugin.name)
-                plugin.register_models()
-                logger.info("Loaded Myntos plugin %s", plugin.name)
-        _plugins.sort(key=lambda p: (p.priority, p.name))
-        for plugin in tuple(_plugins):
-            plugin.on_plugins_loaded()
+        try:
+            eps = sorted(
+                importlib.metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP),
+                key=lambda ep: ep.name,
+            )
+            seen_names = {plugin.name for plugin in _plugins}
+            for ep in eps:
+                loaded = ep.load()
+                plugin = loaded() if callable(loaded) else loaded
+                if not isinstance(plugin, MyntosPlugin):
+                    raise TypeError(
+                        f"Entry point {ep.name!r} in group {PLUGIN_ENTRY_POINT_GROUP!r} "
+                        f"did not resolve to a MyntosPlugin (got {type(plugin).__name__})"
+                    )
+                if plugin.name not in seen_names:
+                    _plugins.append(plugin)
+                    seen_names.add(plugin.name)
+                    plugin.register_models()
+                    logger.info("Loaded Myntos plugin %s", plugin.name)
+            _plugins.sort(key=lambda p: (p.priority, p.name))
+            for plugin in tuple(_plugins):
+                plugin.on_plugins_loaded()
+        except BaseException:
+            _plugins[:] = prior_plugins
+            _discovered = False
+            raise
     return tuple(_plugins)
 
 
@@ -544,10 +550,15 @@ def register_plugin(plugin: MyntosPlugin) -> None:
     """Explicitly register a plugin (used by tests and programmatic embedding)."""
     if any(existing.name == plugin.name for existing in _plugins):
         return
+    prior_plugins = list(_plugins)
     _plugins.append(plugin)
     _plugins.sort(key=lambda p: (p.priority, p.name))
-    plugin.register_models()
-    plugin.on_plugins_loaded()
+    try:
+        plugin.register_models()
+        plugin.on_plugins_loaded()
+    except BaseException:
+        _plugins[:] = prior_plugins
+        raise
 
 
 def loaded_plugins() -> tuple[MyntosPlugin, ...]:
@@ -604,8 +615,11 @@ async def analyze_mottak_document(
     mail_id: int,
     level: str | None = None,
 ) -> bool:
-    """Run optional plugin auto-KI analysis for one Mottatt ``ny`` document."""
-    for plugin in loaded_plugins():
+    """Run optional plugin auto-KI analysis for one Mottatt ``ny`` document.
+
+    Highest-priority plugin wins.
+    """
+    for plugin in reversed(loaded_plugins()):
         if await plugin.analyze_mottak_document(
             db, storage, company_id=company_id, mail_id=mail_id, level=level
         ):
@@ -614,15 +628,21 @@ async def analyze_mottak_document(
 
 
 async def has_custom_ki_backend(db: AsyncSession, company_id: int) -> bool:
-    for plugin in loaded_plugins():
+    plugins = loaded_plugins()
+    if any(plugin.disables_ki_backend for plugin in plugins):
+        return False
+    for plugin in reversed(plugins):
         if await plugin.has_custom_ki_backend(db, company_id):
             return True
     return False
 
 
 def invoice_drafting_config() -> tuple[bool, int]:
-    """Return ``(ai_available, ai_max_chars)`` for ``GET /faktura/katalog``."""
-    for plugin in loaded_plugins():
+    """Return ``(ai_available, ai_max_chars)`` for ``GET /faktura/katalog``.
+
+    Highest-priority plugin wins.
+    """
+    for plugin in reversed(loaded_plugins()):
         cfg = plugin.invoice_drafting_config()
         if cfg is not None:
             return cfg
@@ -632,7 +652,7 @@ def invoice_drafting_config() -> tuple[bool, int]:
 def interpret_mail_pdf(
     text: str, *, today: date, title: str, own_orgnr: str | None
 ) -> MailPdfReading | None:
-    for plugin in loaded_plugins():
+    for plugin in reversed(loaded_plugins()):
         reading = plugin.interpret_mail_pdf(text, today=today, title=title, own_orgnr=own_orgnr)
         if reading is not None:
             return reading
@@ -647,7 +667,7 @@ async def classify_autopost_line(
     prompt: str,
     max_tokens: int = 220,
 ) -> str | None:
-    for plugin in loaded_plugins():
+    for plugin in reversed(loaded_plugins()):
         raw = await plugin.classify_autopost_line(
             db, company_id, system=system, prompt=prompt, max_tokens=max_tokens
         )
@@ -664,8 +684,8 @@ async def complete_structured_extraction(
     prompt: str,
     max_tokens: int = 2400,
 ) -> str | None:
-    """Optional interactive structured-extraction completion when a KI plugin is active."""
-    for plugin in loaded_plugins():
+    """Optional interactive structured-extraction completion (highest-priority plugin wins)."""
+    for plugin in reversed(loaded_plugins()):
         raw = await plugin.complete_structured_extraction(
             db, company_id, system=system, prompt=prompt, max_tokens=max_tokens
         )
@@ -776,8 +796,8 @@ async def on_identity_prune(db: AsyncSession, *, now: datetime) -> int:
 async def operator_tier_counts(
     db: AsyncSession, *, active_companies: int, now: datetime
 ) -> tuple[OperatorTierCount, ...]:
-    """Deployment tier breakdown for ``/drift/statistikk`` (defaults to 100% ``free``)."""
-    for plugin in loaded_plugins():
+    """Deployment tier breakdown for ``/drift/statistikk`` (highest-priority plugin wins)."""
+    for plugin in reversed(loaded_plugins()):
         tiers = await plugin.operator_tier_counts(db, active_companies=active_companies, now=now)
         if tiers is not None:
             return tiers
@@ -797,8 +817,8 @@ def _empty_ki_analysis_window() -> OperatorKiAnalysisWindow:
 async def operator_ki_analysis_stats(
     db: AsyncSession, *, now: datetime
 ) -> OperatorKiAnalysisSnapshot:
-    """Deployment KI analysis metrics for ``/drift/statistikk`` (all zeros standalone)."""
-    for plugin in loaded_plugins():
+    """Deployment KI analysis metrics for ``/drift/statistikk`` (highest-priority plugin wins)."""
+    for plugin in reversed(loaded_plugins()):
         snapshot = await plugin.operator_ki_analysis_stats(db, now=now)
         if snapshot is not None:
             return snapshot

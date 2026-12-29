@@ -44,6 +44,8 @@ logger = logging.getLogger("myntos.domain.faktura.recurring.runner")
 _OSLO = ZoneInfo("Europe/Oslo")
 _FIRST_SWEEP_DELAY_SECONDS = 90
 _EARLIEST_OSLO_HOUR = 7
+# Minimum 5-minute floor to preserve Neon scale-to-zero even if env is misconfigured.
+_MIN_SWEEP_INTERVAL_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -72,12 +74,17 @@ async def _record_failed_attempt(
     try:
         async with sessions() as db:
             template = await db.scalar(
-                select(RecurringInvoice).where(
+                select(RecurringInvoice)
+                .where(
                     RecurringInvoice.id == template_id,
                     RecurringInvoice.company_id == company_id,
                 )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            if template is None:
+            if template is None or template.next_issue_date != scheduled_for:
+                # Template was deleted or already advanced concurrently; do not
+                # overwrite a newer successful run status with a stale failure.
                 return
             template.last_run_status = RecurringRunStatus.FEILET.value
             template.last_run_error = error_message[:500]
@@ -305,7 +312,7 @@ async def sweep_regularly(
         return
     logger.info(
         "Recurring invoice background sweeper enabled: interval_s=%d earliest_oslo_hour=%d",
-        int(initial_interval),
+        max(_MIN_SWEEP_INTERVAL_SECONDS, int(initial_interval)),
         _EARLIEST_OSLO_HOUR,
     )
     await asyncio.sleep(_FIRST_SWEEP_DELAY_SECONDS)
@@ -323,26 +330,30 @@ async def sweep_regularly(
                     today=now_oslo.date(),
                 )
                 sweep_ms = round((time.monotonic() - sweep_started) * 1000)
-                if summary.failed:
+                if summary.failed or summary.uncertain:
                     logger.warning(
-                        "Recurring invoice sweep finished with failures: "
-                        "drafts=%d sent=%d issued=%d failed=%d duration_ms=%d",
+                        "Recurring invoice sweep finished with issues: "
+                        "drafts=%d sent=%d issued=%d uncertain=%d failed=%d duration_ms=%d",
                         summary.drafts_created,
                         summary.invoices_sent,
                         summary.invoices_issued,
+                        summary.uncertain,
                         summary.failed,
                         sweep_ms,
                     )
                 elif summary.drafts_created or summary.invoices_sent or summary.invoices_issued:
                     logger.info(
                         "Recurring invoice sweep finished: "
-                        "drafts=%d sent=%d issued=%d failed=%d duration_ms=%d",
+                        "drafts=%d sent=%d issued=%d uncertain=%d failed=%d duration_ms=%d",
                         summary.drafts_created,
                         summary.invoices_sent,
                         summary.invoices_issued,
+                        summary.uncertain,
                         summary.failed,
                         sweep_ms,
                     )
         except Exception:
             logger.exception("Recurring invoice background sweep failed")
-        await asyncio.sleep(seconds_until_aligned_tick(max(60, int(interval))))
+        await asyncio.sleep(
+            seconds_until_aligned_tick(max(_MIN_SWEEP_INTERVAL_SECONDS, int(interval)))
+        )

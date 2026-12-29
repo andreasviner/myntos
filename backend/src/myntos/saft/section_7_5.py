@@ -24,10 +24,56 @@ def _address_lines(company: Company) -> str:
 
 def _section_7_5_blocks(company: Company) -> tuple[str, list[tuple[str | None, str]]]:
     """Structured bokmål content for the § 7-5 letter, shared by text and PDF."""
+    from myntos.core import brand
+    from myntos.core.config import get_settings
+
+    settings = get_settings()
+    self_hosted = brand.is_self_hosted_deployment(settings) or (
+        settings.environment == "production" and settings.storage_backend == "local"
+    )
     orgnr_fmt = _fmt_orgnr(company.orgnr)
     sender_label = f"{company.name} (org.nr. {orgnr_fmt})" if orgnr_fmt else company.name
     title = "Melding om oppbevaring av elektronisk regnskapsmateriale i utlandet"
     address = _address_lines(company)
+
+    if self_hosted:
+        host_label = brand.public_website_url(settings)
+        system_intro = (
+            "Meldingen omfatter elektronisk regnskapsmateriale etter bokføringsloven § 13 "
+            f"som føres og arkiveres i selvhostet installasjon av regnskapsprogrammet Myntos "
+            f"({host_label}), herunder:"
+        )
+        storage_line = (
+            "- Dokument- og bilagsarkiv: Lokal filsystemlagring på egen server innenfor EØS "
+            "([fyll inn leverandør og land i EØS])."
+            if settings.storage_backend == "local"
+            else "- Dokument- og bilagsarkiv: S3-/R2-kompatibel objektlagring i EU/EØS "
+            "([fyll inn leverandør og land i EØS])."
+        )
+        storage_location = (
+            "Alt elektronisk regnskapsmateriale lagres utelukkende innenfor EØS:\n"
+            "- Database: PostgreSQL driftet på egen server eller database i EØS "
+            "([fyll inn leverandør og land i EØS]).\n"
+            f"{storage_line}\n"
+            "- Applikasjon og API: Driftet på virksomhetens egen server i EØS "
+            "([fyll inn leverandør og land i EØS]).\n"
+            "Ingen regnskapsdata lagres utenfor EØS."
+        )
+    else:
+        system_intro = (
+            "Meldingen omfatter elektronisk regnskapsmateriale etter bokføringsloven § 13 "
+            "som føres og arkiveres i regnskapsprogrammet Myntos (myntos.no, drevet av "
+            "Lindeman Technologies), herunder:"
+        )
+        storage_location = (
+            "Alt elektronisk regnskapsmateriale lagres utelukkende innenfor EØS:\n"
+            "- Database: PostgreSQL driftet i EU/EØS-region.\n"
+            "- Dokument- og bilagsarkiv: Cloudflare R2-lagring opprettet med jurisdiksjon "
+            "«eu», som teknisk begrenser lagringen til EU/EØS.\n"
+            "- Applikasjon og API: Driftet på server i Norge.\n"
+            "Ingen regnskapsdata lagres utenfor EØS."
+        )
+
     blocks: list[tuple[str | None, str]] = [
         (
             None,
@@ -45,9 +91,7 @@ def _section_7_5_blocks(company: Company) -> tuple[str, list[tuple[str | None, s
         ),
         (
             "2. Hvilket regnskapsmateriale som oppbevares i EØS",
-            "Meldingen omfatter elektronisk regnskapsmateriale etter bokføringsloven § 13 "
-            "som føres og arkiveres i regnskapsprogrammet Myntos (myntos.no, drevet av "
-            "Lindeman Technologies), herunder:\n"
+            f"{system_intro}\n"
             "- Bokførte opplysninger, hovedbok, reskontro og lovpålagte spesifikasjoner\n"
             "- Elektronisk bilagsarkiv (kvitteringer, inngående og utgående fakturaer, "
             "EHF-filer og kontoutskrifter)\n"
@@ -58,12 +102,7 @@ def _section_7_5_blocks(company: Company) -> tuple[str, list[tuple[str | None, s
         ),
         (
             "3. Oppbevaringssted innenfor EØS",
-            "Alt elektronisk regnskapsmateriale lagres utelukkende innenfor EØS:\n"
-            "- Database: PostgreSQL driftet i EU/EØS-region.\n"
-            "- Dokument- og bilagsarkiv: Cloudflare R2-lagring opprettet med jurisdiksjon "
-            "«eu», som teknisk begrenser lagringen til EU/EØS.\n"
-            "- Applikasjon og API: Driftet på server i Norge.\n"
-            "Ingen regnskapsdata lagres utenfor EØS.",
+            storage_location,
         ),
         (
             "4. Tilgjengelighet, lesbarhet og kontroll fra Norge",

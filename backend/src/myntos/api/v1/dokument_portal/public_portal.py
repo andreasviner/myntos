@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Response
 
 from myntos.api.deps import DbSession, Storage
 from myntos.api.files import file_response
@@ -10,7 +12,9 @@ from myntos.auth import rate_limit
 from myntos.domain.faktura import portal as portal_service
 
 from .helpers import _public_view_response
-from .schemas import PublicDocumentResponse, PublicQuoteRespondRequest
+from .schemas import _MAX_PG_INT32, PublicDocumentResponse, PublicQuoteRespondRequest
+
+AttachmentIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 public_router = APIRouter(
     tags=["vis_dokument"],
@@ -68,7 +72,7 @@ async def download_shared_pdf(
 )
 async def download_shared_vedlegg(
     token: str,
-    attachment_id: int,
+    attachment_id: AttachmentIdPath,
     db: DbSession,
     storage: Storage,
 ) -> Response:

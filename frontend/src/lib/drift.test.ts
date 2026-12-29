@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { createDriftScreenshotRegistry } from './drift_feedback_screenshot';
 
 import {
   activityRows,
@@ -150,20 +152,29 @@ describe('a recorded failure', () => {
     expect(journalCommand({ last_seen_at: '2026-10-28T19:47:30+00:00' })).toBe(
       'journalctl -u myntos-backend --since "2026-10-28 19:46 UTC" --until "2026-10-28 19:49 UTC"',
     );
+    expect(journalCommand({ last_seen_at: 'not-a-timestamp' })).toBe(
+      'journalctl -u myntos-backend',
+    );
   });
 
-  it('distinguishes frontend browser errors from server errors and recognises Astro frames', () => {
+  it('distinguishes frontend browser and mobile errors from server errors and recognises Astro frames', () => {
     const serverEntry = { logger: 'myntos.api.errors' };
     const webEntry = { logger: 'myntos.frontend.web' };
     const timeEntry = { logger: 'myntos.frontend.timelister' };
     const ansattEntry = { logger: 'myntos.frontend.ansatt' };
+    const mobileEntry = { logger: 'myntos.frontend.mobile' };
 
     expect(isFrontendError(serverEntry)).toBe(false);
     expect(isFrontendError(webEntry)).toBe(true);
+    expect(isFrontendError(mobileEntry)).toBe(true);
     expect(errorSourceLabel(serverEntry)).toBe('Server');
     expect(errorSourceLabel(webEntry)).toBe('Nettleser (myntos.no)');
     expect(errorSourceLabel(timeEntry)).toBe('Nettleser (timelister)');
     expect(errorSourceLabel(ansattEntry)).toBe('Nettleser (ansatt)');
+    expect(errorSourceLabel(mobileEntry)).toBe('Mobilapp');
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(errorSourceLabel(mobileEntry)).toBe('Mobile app');
+    vi.unstubAllGlobals();
 
     expect(matchesErrorSource(serverEntry, 'all')).toBe(true);
     expect(matchesErrorSource(serverEntry, 'server')).toBe(true);
@@ -639,6 +650,8 @@ describe('thanking a sender', () => {
   });
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe('bug and error resolution duration formatting', () => {
   it('formats elapsed seconds in concise Norwegian Bokmål without em dashes', () => {
     expect(formatResolveDuration(null)).toBeNull();
@@ -715,5 +728,93 @@ describe('bug and error resolution duration formatting', () => {
     expect(kiPaginationSummary(0, 0, 0)).toBe('Ingen treff');
     expect(kiPaginationSummary(53, 0, 20)).toBe('Viser 1–20 av 53');
     expect(kiPaginationSummary(53, 40, 13)).toBe('Viser 41–53 av 53');
+  });
+});
+
+describe('drift screenshot registry race guard', () => {
+  it('does not create a blob URL if revoked or locked while the screenshot fetch is in flight', async () => {
+    const makeFakeEl = (tag: string) => {
+      const listeners = new Map<string, Array<() => void>>();
+      const elObj = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        textContent: '',
+        hidden: false,
+        open: false,
+        dataset: {} as Record<string, string>,
+        children: [] as unknown[],
+        setAttribute: vi.fn(),
+        hasAttribute: vi.fn(() => false),
+        append: (...nodes: unknown[]) => {
+          elObj.children.push(...nodes);
+        },
+        replaceChildren: (...nodes: unknown[]) => {
+          elObj.children = [...nodes];
+        },
+        addEventListener: (type: string, fn: () => void) => {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        dispatch: (type: string) => {
+          for (const fn of listeners.get(type) ?? []) fn();
+        },
+      };
+      return elObj;
+    };
+
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {} },
+      createElement: (tag: string) => makeFakeEl(tag),
+    });
+
+    let resolveFetch: ((res: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      ),
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const createSpy = vi.fn(() => 'blob:leaked');
+    const revokeSpy = vi.fn();
+    URL.createObjectURL = createSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    try {
+      let currentKey: string | null = KEY;
+      const registry = createDriftScreenshotRegistry();
+      const box = registry.buildBox({
+        itemNumber: 42,
+        getKey: () => currentKey,
+        onAuthError: () => false,
+      }) as unknown as ReturnType<typeof makeFakeEl>;
+
+      box.open = true;
+      box.dispatch('toggle');
+
+      // Simulate operator locking / re-rendering before the screenshot fetch finishes.
+      currentKey = null;
+      registry.revokeAll();
+
+      expect(resolveFetch).not.toBeNull();
+      resolveFetch!(
+        new Response(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(createSpy).not.toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      vi.unstubAllGlobals();
+    }
   });
 });

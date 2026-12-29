@@ -16,7 +16,8 @@ from typing import Any
 
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.formatting import filename_orgnr
-from myntos.domain.ledger.models import AccountType, PartyType
+from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.domain.ledger.models import AccountType, Company, PartyType
 from myntos.saft.archive import unique_arcname as _unique_arcname
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
@@ -127,7 +128,10 @@ def _rate_str(value: Decimal | None) -> str | None:
 
 
 def _csv_cell(value: Any) -> str:
-    text = "" if value is None else str(value)
+    # Strip C0 control chars (keeping TAB/LF/CR) BEFORE checking formula triggers
+    # so leading NUL/control bytes such as "\x00=CMD()" cannot hide formulas from
+    # sanitization while Excel strips them on CSV import.
+    text = "" if value is None else strip_illegal_xml_chars(str(value))
     stripped = text.lstrip()
     if (text and text[0] in ("=", "+", "-", "@", "\t", "\r")) or (
         stripped and stripped[0] in ("=", "+", "-", "@")
@@ -154,6 +158,28 @@ def _dimension_kind(code: str, description: str) -> str:
     if "produkt" in low or "product" in low:
         return "produkt"
     return "avdeling"
+
+
+def is_enk_skattemelding_filing(company: Company, skatt_filing: Any) -> bool:
+    """Return True if ``skatt_filing`` may carry an unmasked personal fødselsnummer.
+
+    ENK tax returns wrap ``skattemeldingPersonlig`` base64-encoded inside
+    ``request_xml`` (and ``beregnetSkattPersonlig`` in ``validation_xml``), so
+    ``<foedselsnummer>`` is NOT always plaintext in the outer XML envelope.
+    """
+    is_enk_company = (
+        company.organisation_form or ""
+    ).strip().upper() == "ENK" or company.is_private
+    if is_enk_company:
+        return True
+    if isinstance(skatt_filing.answers, dict) and "naeringstype" in skatt_filing.answers:
+        return True
+    req_low = (skatt_filing.request_xml or "").lower()
+    val_low = (skatt_filing.validation_xml or "").lower()
+    return any(
+        marker in req_low or marker in val_low
+        for marker in ("skattemeldingpersonlig", "beregnetskattpersonlig", "foedselsnummer")
+    )
 
 
 async def _load_or_missing(

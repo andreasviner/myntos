@@ -38,8 +38,11 @@ Critical security and Norwegian accounting rules:
 
 ## Before you start
 
-You have an access token and `company_id` (myntos-connect). Reads, previews, and
-PDF/CSV/XML downloads need `read`. Creating/editing/deleting groups, members,
+You have an access token and `company_id` (myntos-connect). Reads and
+PDF/CSV/XML downloads need `read`. The stateless tax-calculation preview
+(`POST .../skatteberegning/{schedule_kind}/beregn`) uses `KEY_PREVIEW` (`write`
+scope; it stores nothing and runs immediately without approval).
+Creating/editing/deleting groups, members,
 eliminations, or saving tax schedules need `write` and may answer 202
 `approval_pending` (myntos-godkjenning). Send a one-sentence `Myntos-Note`
 header on every write.

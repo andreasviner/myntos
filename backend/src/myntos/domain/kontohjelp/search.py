@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from myntos.domain.kontohjelp.catalogue import GlossaryTerm, ScenarioEntry
@@ -27,6 +29,34 @@ _ACCENT_FOLD_BLOCKED = frozenset({"alle", "arme", "entre", "foret"})
 # never cause false hits on "landbruk", "frakt", "utland", "uker", "enkle",
 # "navn", "bilag" or "automatisk".
 _MIN_PREFIX_SUBSTRING_LEN = 4
+
+
+@dataclass(frozen=True)
+class _PreparedField:
+    """Pre-normalized and pre-tokenized forms of a searchable text field."""
+
+    forms: tuple[str, str, str]
+    words: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
+    # Deduplicated ``(haystack, words, word_set)`` entries for fast matching:
+    # ASCII fields have identical raw/digraph/simple forms so scanning once is exact.
+    unique_forms: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...]
+
+
+@dataclass(frozen=True)
+class _PreparedScenario:
+    title: _PreparedField
+    summary: _PreparedField
+    vat_rule: _PreparedField
+    legal_ref: _PreparedField
+    keywords: tuple[_PreparedField, ...]
+    keyword_phrases: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
+class _PreparedGlossary:
+    term: _PreparedField
+    short_definition: _PreparedField
+    example: _PreparedField
 
 
 def _strip_non_nordic_accents(text: str) -> str:
@@ -78,6 +108,7 @@ def tokenize_norwegian(text: str) -> tuple[str, ...]:
     return tuple(tok for tok in _NON_WORD_RE.split(normalized) if tok)
 
 
+@lru_cache(maxsize=4096)
 def _token_variants(token: str) -> tuple[str, ...]:
     """All folded representations of one token, deduplicated in priority order."""
     variants = [token, _fold_norwegian_digraph(token), _fold_norwegian_simple(token)]
@@ -91,31 +122,79 @@ def _token_variants(token: str) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def _field_forms(text: str) -> tuple[str, str, str]:
-    """Precompute exact, digraph-folded and simple-folded forms of a searchable field."""
+def _build_prepared_field(text: str) -> _PreparedField:
+    """Compute normalized forms and word splits without polluting the static cache."""
     base = _normalize_text(text)
-    return base, _fold_norwegian_digraph(base), _fold_norwegian_simple(base)
+    digraph = _fold_norwegian_digraph(base)
+    simple = _fold_norwegian_simple(base)
+    forms = (base, digraph, simple)
+    words = (
+        tuple(w for w in _NON_WORD_RE.split(base) if w),
+        tuple(w for w in _NON_WORD_RE.split(digraph) if w),
+        tuple(w for w in _NON_WORD_RE.split(simple) if w),
+    )
+    unique: list[tuple[str, tuple[str, ...], frozenset[str]]] = []
+    seen_haystacks: set[str] = set()
+    for haystack, w_tuple in zip(forms, words, strict=True):
+        if haystack and haystack not in seen_haystacks:
+            seen_haystacks.add(haystack)
+            unique.append((haystack, w_tuple, frozenset(w_tuple)))
+    return _PreparedField(forms=forms, words=words, unique_forms=tuple(unique))
 
 
-def _phrase_in_words(phrase: str, text_words: list[str]) -> bool:
-    """Return True when a multi-word ``phrase`` appears contiguously in ``text_words``."""
-    phrase_words = [w for w in _NON_WORD_RE.split(phrase) if w]
+@lru_cache(maxsize=8192)
+def _prepare_field(text: str) -> _PreparedField:
+    """Compute and cache normalized forms and word splits for a static/account field."""
+    return _build_prepared_field(text)
+
+
+@lru_cache(maxsize=256)
+def _prepare_scenario(entry: ScenarioEntry) -> _PreparedScenario:
+    keywords = tuple(_prepare_field(kw) for kw in entry.keywords)
+    keyword_phrases = tuple(words for kf in keywords for words in kf.words if len(words) >= 2)
+    return _PreparedScenario(
+        title=_prepare_field(entry.title),
+        summary=_prepare_field(entry.summary),
+        vat_rule=_prepare_field(entry.vat_rule),
+        legal_ref=_prepare_field(entry.legal_ref),
+        keywords=keywords,
+        keyword_phrases=keyword_phrases,
+    )
+
+
+@lru_cache(maxsize=256)
+def _prepare_glossary(term: GlossaryTerm) -> _PreparedGlossary:
+    return _PreparedGlossary(
+        term=_prepare_field(term.term),
+        short_definition=_prepare_field(term.short_definition),
+        example=_prepare_field(term.example),
+    )
+
+
+def _phrase_words_in_query(phrase_words: tuple[str, ...], text_words: tuple[str, ...]) -> bool:
+    """Return True when a multi-word ``phrase_words`` appears contiguously in ``text_words``."""
     n = len(phrase_words)
     if n < 2 or len(text_words) < n:
         return False
-    return any(text_words[idx : idx + n] == phrase_words for idx in range(len(text_words) - n + 1))
+    first = phrase_words[0]
+    limit = len(text_words) - n + 1
+    for idx in range(limit):
+        if text_words[idx] == first and text_words[idx : idx + n] == phrase_words:
+            return True
+    return False
 
 
-def _match_token_in_forms(token: str, forms: tuple[str, str, str]) -> int:
-    """Return the highest weighted match score for ``token`` against field forms.
+def _match_token_in_prepared(token: str, field: _PreparedField) -> int:
+    """Return the highest weighted match score for ``token`` against a prepared field.
 
     Exact field hit (100) > whole-word hit (75) > word prefix hit (55) >
     substring hit (30). Alphabetic tokens shorter than 4 characters (or whose
     folded variant is shorter than 4 characters) only match on whole-word
     boundaries so short words never collide with unrelated longer words.
     """
-    raw, digraph, simple = forms
-    haystacks = (raw, digraph, simple)
+    unique_forms = field.unique_forms
+    if not unique_forms:
+        return 0
     token_allows_partial = token.isdigit() or len(token) >= _MIN_PREFIX_SUBSTRING_LEN
     best = 0
     for candidate in _token_variants(token):
@@ -127,20 +206,21 @@ def _match_token_in_forms(token: str, forms: tuple[str, str, str]) -> int:
             and token_allows_partial
             and len(candidate) >= _MIN_PREFIX_SUBSTRING_LEN
         )
-        for haystack in haystacks:
-            if not haystack:
+        for haystack, words, word_set in unique_forms:
+            # Fast C-level substring reject: equality, whole-word, prefix, and
+            # substring matches all require ``candidate in haystack``.
+            if candidate not in haystack:
                 continue
             if candidate == haystack:
                 return 100
-            words = [w for w in _NON_WORD_RE.split(haystack) if w]
-            if candidate in words:
-                best = max(best, 75)
+            if best < 75 and candidate in word_set:
+                best = 75
                 continue
-            if allow_prefix and any(w.startswith(candidate) for w in words):
-                best = max(best, 55)
+            if best < 55 and allow_prefix and any(w.startswith(candidate) for w in words):
+                best = 55
                 continue
-            if allow_substring and candidate in haystack:
-                best = max(best, 30)
+            if best < 30 and allow_substring:
+                best = 30
     return best
 
 
@@ -149,12 +229,12 @@ def _score_scenario(
     token_groups: tuple[tuple[str, ...], ...],
     raw_query: str,
     org_form: Literal["AS", "ENK"] | None,
+    *,
+    query_prepared: _PreparedField | None = None,
 ) -> int:
-    title_forms = _field_forms(entry.title)
-    summary_forms = _field_forms(entry.summary)
-    vat_forms = _field_forms(entry.vat_rule)
-    legal_forms = _field_forms(entry.legal_ref)
-    keyword_forms = tuple(_field_forms(kw) for kw in entry.keywords)
+    prepared = _prepare_scenario(entry)
+    title_forms = prepared.title.forms
+    keyword_fields = prepared.keywords
 
     total = 0
     matched_groups = 0
@@ -163,27 +243,27 @@ def _score_scenario(
     # stripping, so both short phrases ("programvare utland") and full beginner
     # sentences ("kan jeg ta ut penger fra selskapet", "gjorde en feil kan jeg
     # slette bilag") match multi-word keywords and titles cleanly.
-    norm_query = _normalize_text(raw_query)
-    if norm_query:
-        query_forms = (
-            norm_query,
-            _fold_norwegian_digraph(norm_query),
-            _fold_norwegian_simple(norm_query),
-        )
-        query_word_lists = tuple([w for w in _NON_WORD_RE.split(qf) if w] for qf in query_forms)
-        if len(query_word_lists[0]) >= 2:
-            phrase_boost = 0
-            for qv, q_words in zip(query_forms, query_word_lists, strict=True):
-                if qv in title_forms[0] or qv in title_forms[1] or qv in title_forms[2]:
-                    phrase_boost = max(phrase_boost, 120)
-                    break
-                if any(qv in kf[0] or qv in kf[1] or qv in kf[2] for kf in keyword_forms):
-                    phrase_boost = max(phrase_boost, 100)
-                if any(
-                    _phrase_in_words(kf_form, q_words) for kf in keyword_forms for kf_form in kf
-                ):
-                    phrase_boost = max(phrase_boost, 110)
-            total += phrase_boost
+    q_prepared = query_prepared
+    if q_prepared is None:
+        norm_query = _normalize_text(raw_query)
+        if norm_query:
+            q_prepared = _build_prepared_field(norm_query)
+    if q_prepared is not None and len(q_prepared.words[0]) >= 2:
+        phrase_boost = 0
+        for qv, q_words in zip(q_prepared.forms, q_prepared.words, strict=True):
+            if qv in title_forms[0] or qv in title_forms[1] or qv in title_forms[2]:
+                phrase_boost = max(phrase_boost, 120)
+                break
+            if phrase_boost < 100 and any(
+                qv in kf.forms[0] or qv in kf.forms[1] or qv in kf.forms[2] for kf in keyword_fields
+            ):
+                phrase_boost = 100
+            if phrase_boost < 110 and any(
+                _phrase_words_in_query(phrase_words, q_words)
+                for phrase_words in prepared.keyword_phrases
+            ):
+                phrase_boost = 110
+        total += phrase_boost
 
     for group in token_groups:
         best = 0
@@ -198,24 +278,24 @@ def _score_scenario(
                 elif any(alt.startswith(tok) for alt in entry.alternative_accounts):
                     best = max(best, 80)
 
-            t_score = _match_token_in_forms(tok, title_forms)
+            t_score = _match_token_in_prepared(tok, prepared.title)
             if t_score:
                 best = max(best, int(t_score * 1.6))
 
-            for kf in keyword_forms:
-                kw_score = _match_token_in_forms(tok, kf)
+            for kf in keyword_fields:
+                kw_score = _match_token_in_prepared(tok, kf)
                 if kw_score:
                     best = max(best, int(kw_score * 1.4))
 
-            s_score = _match_token_in_forms(tok, summary_forms)
+            s_score = _match_token_in_prepared(tok, prepared.summary)
             if s_score:
                 best = max(best, int(s_score * 0.7))
 
-            v_score = _match_token_in_forms(tok, vat_forms)
+            v_score = _match_token_in_prepared(tok, prepared.vat_rule)
             if v_score:
                 best = max(best, int(v_score * 0.6))
 
-            l_score = _match_token_in_forms(tok, legal_forms)
+            l_score = _match_token_in_prepared(tok, prepared.legal_ref)
             if l_score:
                 best = max(best, int(l_score * 0.5))
 
@@ -242,8 +322,8 @@ def _score_account(
     account_type: str,
     token_groups: tuple[tuple[str, ...], ...],
 ) -> int:
-    desc_forms = _field_forms(description)
-    type_forms = _field_forms(account_type)
+    desc_field = _prepare_field(description)
+    type_field = _prepare_field(account_type)
     total = 0
     matched = 0
     for group in token_groups:
@@ -253,10 +333,10 @@ def _score_account(
                 best = max(best, 260)
             elif tok.isdigit() and number.startswith(tok):
                 best = max(best, 140 + len(tok) * 20)
-            d_score = _match_token_in_forms(tok, desc_forms)
+            d_score = _match_token_in_prepared(tok, desc_field)
             if d_score:
                 best = max(best, int(d_score * 1.4))
-            t_score = _match_token_in_forms(tok, type_forms)
+            t_score = _match_token_in_prepared(tok, type_field)
             if t_score:
                 best = max(best, int(t_score * 0.5))
         if best > 0:
@@ -270,21 +350,19 @@ def _score_account(
 
 
 def _score_glossary(term: GlossaryTerm, token_groups: tuple[tuple[str, ...], ...]) -> int:
-    term_forms = _field_forms(term.term)
-    def_forms = _field_forms(term.short_definition)
-    ex_forms = _field_forms(term.example)
+    prepared = _prepare_glossary(term)
     total = 0
     matched = 0
     for group in token_groups:
         best = 0
         for tok in group:
-            t_score = _match_token_in_forms(tok, term_forms)
+            t_score = _match_token_in_prepared(tok, prepared.term)
             if t_score:
                 best = max(best, int(t_score * 1.7))
-            d_score = _match_token_in_forms(tok, def_forms)
+            d_score = _match_token_in_prepared(tok, prepared.short_definition)
             if d_score:
                 best = max(best, int(d_score * 0.9))
-            e_score = _match_token_in_forms(tok, ex_forms)
+            e_score = _match_token_in_prepared(tok, prepared.example)
             if e_score:
                 best = max(best, int(e_score * 0.6))
         if best > 0:

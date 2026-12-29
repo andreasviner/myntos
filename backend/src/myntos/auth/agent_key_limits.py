@@ -8,6 +8,7 @@ symbols and counter stores.
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -77,3 +78,46 @@ def forget_counts() -> None:
     """Empty the counters. For the tests, where every database starts its ids at 1."""
     _requests.clear()
     _refusals.clear()
+
+
+# Products every browser-shaped User-Agent carries, and which therefore say
+# nothing about which agent this is. ChatGPT's tools, for one, send a string
+# that starts "Mozilla/5.0 AppleWebKit/537.36" and names itself only further in.
+_GENERIC_PRODUCTS = frozenset(
+    {
+        "mozilla",
+        "applewebkit",
+        "chrome",
+        "safari",
+        "gecko",
+        "firefox",
+        "version",
+        "mobile",
+        "edg",
+        "opr",
+        "khtml",
+    }
+)
+
+
+def client_name(user_agent: str | None) -> str | None:
+    """The agent's software, coarsely: the first product its User-Agent names.
+
+    ``python-httpx/0.28.1`` becomes ``python-httpx``, and a browser-shaped
+    string from an agent's tool becomes the tool's own name (``ChatGPT-User``)
+    rather than ``Mozilla``. Enough for a person to tell their own agent from
+    somebody else's, without putting on screen the whole string, which for a
+    browser is closer to a fingerprint than a name (docs/gdpr.md, the session
+    list).
+    """
+    if not user_agent:
+        return None
+    products = [
+        word.split("/")[0]
+        for word in re.split(r"[\s;()]+", user_agent)
+        if "/" in word and not word.startswith(("+", "http"))
+    ]
+    named = [product for product in products if product.lower() not in _GENERIC_PRODUCTS]
+    words = user_agent.split()
+    chosen = named[0] if named else (products[0] if products else (words[0] if words else ""))
+    return chosen[:64] or None

@@ -34,6 +34,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.tokens import generate_token, hash_token
@@ -151,8 +152,25 @@ async def clear_totp_for_user(db: AsyncSession, user_id: int) -> None:
 
 
 async def _get_user_totp(db: AsyncSession, user_id: int) -> UserTotp | None:
-    row: UserTotp | None = await db.scalar(select(UserTotp).where(UserTotp.user_id == user_id))
+    row: UserTotp | None = await db.scalar(
+        select(UserTotp)
+        .where(UserTotp.user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
     return row
+
+
+async def _lock_user(db: AsyncSession, user_id: int) -> User:
+    """Serialize concurrent 2FA mutations on one account and verify it is still live."""
+    locked: User | None = await db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or not locked.is_active or locked.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
+    return locked
 
 
 async def _replace_recovery_codes(db: AsyncSession, user_id: int) -> list[str]:
@@ -244,28 +262,55 @@ async def begin_setup(
             "tofaktorautentisering"
         )
 
-    # Replace any abandoned unconfirmed setup so restarting setup gives a fresh seed.
-    if existing is not None:
-        await db.delete(existing)
-        await db.flush()
+    # Serialize after Argon2 password verification and re-check account/TOTP
+    # state so a concurrent confirm_setup, BankID switch, or account erasure
+    # cannot be overwritten by a stale pre-Argon2 read.
+    locked_user = await _lock_user(db, user.id)
+    await _require_password_account(db, locked_user)
+    if require_verified_email and locked_user.email_verified_at is None:
+        from myntos.domain.identity.errors import EmailVerificationRequiredError
+
+        raise EmailVerificationRequiredError(
+            "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du slår på "
+            "tofaktorautentisering"
+        )
+    fresh = await _get_user_totp(db, locked_user.id)
+    if fresh is not None and fresh.confirmed_at is not None:
+        raise TotpAlreadyEnabledError("tofaktorautentisering er allerede slått på for kontoen")
+
+    # Replace only unconfirmed setups; never delete a confirmed row.
+    await db.execute(
+        delete(UserTotp)
+        .where(UserTotp.user_id == locked_user.id, UserTotp.confirmed_at.is_(None))
+        .execution_options(synchronize_session="fetch")
+    )
 
     secret = generate_totp_secret()
-    db.add(
-        UserTotp(
-            user_id=user.id,
-            secret_encrypted=seal_secret(secret),
-            confirmed_at=None,
-            last_used_step=None,
-            created_at=utc_now(),
-        )
-    )
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(
+                UserTotp(
+                    user_id=locked_user.id,
+                    secret_encrypted=seal_secret(secret),
+                    confirmed_at=None,
+                    last_used_step=None,
+                    created_at=utc_now(),
+                )
+            )
+            await db.flush()
+    except IntegrityError as error:
+        current = await _get_user_totp(db, locked_user.id)
+        if current is not None and current.confirmed_at is not None:
+            raise TotpAlreadyEnabledError(
+                "tofaktorautentisering er allerede slått på for kontoen"
+            ) from error
+        raise
 
     return TotpSetup(
         secret=secret,
-        otpauth_uri=build_otpauth_uri(email=user.email, secret=secret),
+        otpauth_uri=build_otpauth_uri(email=locked_user.email, secret=secret),
         issuer=TOTP_ISSUER,
-        account_name=user.email,
+        account_name=locked_user.email,
         digits=TOTP_DIGITS,
         period=TOTP_PERIOD_SECONDS,
     )
@@ -278,10 +323,12 @@ async def confirm_setup(db: AsyncSession, user: User, *, code: str) -> list[str]
         raise TotpNotAvailableError("tofaktorautentisering er ikke slått på i denne installasjonen")
 
     now = utc_now()
-    if user.locked_until is not None and as_utc(user.locked_until) > now:
+    locked_user = await _lock_user(db, user.id)
+    await _require_password_account(db, locked_user)
+    if locked_user.locked_until is not None and as_utc(locked_user.locked_until) > now:
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
 
-    row = await _get_user_totp(db, user.id)
+    row = await _get_user_totp(db, locked_user.id)
     if row is None:
         raise TotpNotPendingError("start oppsettet av tofaktorautentisering først")
     if row.confirmed_at is not None:
@@ -290,7 +337,7 @@ async def confirm_setup(db: AsyncSession, user: User, *, code: str) -> list[str]
     secret = open_secret(row.secret_encrypted)
     matched_step = verify_totp(secret, code, now=now, last_used_step=None)
     if matched_step is None:
-        await service.record_failed_login(db, user)
+        await service.record_failed_login(db, locked_user)
         # Committed because the request is about to fail and its rollback would
         # discard the lockout counter.
         await db.commit()
@@ -298,10 +345,26 @@ async def confirm_setup(db: AsyncSession, user: User, *, code: str) -> list[str]
             "koden stemmer ikke. Sjekk at klokken på enheten er riktig og prøv igjen."
         )
 
-    row.confirmed_at = now
-    row.last_used_step = matched_step
-    user.failed_login_attempts = 0
-    return await _replace_recovery_codes(db, user.id)
+    # Conditional UPDATE ensures two concurrent confirmation requests carrying
+    # the same first code cannot both succeed and overwrite each other's
+    # freshly generated recovery codes.
+    confirmed = await db.execute(
+        update(UserTotp)
+        .where(UserTotp.id == row.id, UserTotp.confirmed_at.is_(None))
+        .values(confirmed_at=now, last_used_step=matched_step)
+        .execution_options(synchronize_session="fetch")
+    )
+    if int(getattr(confirmed, "rowcount", 0) or 0) != 1:
+        current = await _get_user_totp(db, locked_user.id)
+        if current is not None and current.confirmed_at is not None:
+            raise TotpAlreadyEnabledError("tofaktorautentisering er allerede slått på for kontoen")
+        raise TotpNotPendingError("start oppsettet av tofaktorautentisering først")
+
+    # Discard any pending step-2 email-OTP login challenges minted before TOTP activation.
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == locked_user.id))
+    locked_user.failed_login_attempts = 0
+    locked_user.locked_until = None
+    return await _replace_recovery_codes(db, locked_user.id)
 
 
 async def verify_second_factor(db: AsyncSession, user: User, *, code: str | None) -> bool:
@@ -310,11 +373,15 @@ async def verify_second_factor(db: AsyncSession, user: User, *, code: str | None
     Returns ``True`` when the user had confirmed TOTP and passed verification,
     ``False`` when the user does not have confirmed TOTP enabled.
     """
-    row = await _get_user_totp(db, user.id)
+    # Lock User FOR UPDATE so concurrent confirm_setup cannot activate 2FA
+    # between this check returning False and the caller's downstream mutation
+    # (account erasure, email change, biometric/passkey enrollment).
+    fresh_user = await _lock_user(db, user.id)
+    row = await _get_user_totp(db, fresh_user.id)
     if row is None or row.confirmed_at is None:
         return False
     now = utc_now()
-    if user.locked_until is not None and as_utc(user.locked_until) > now:
+    if fresh_user.locked_until is not None and as_utc(fresh_user.locked_until) > now:
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
     if not code or not code.strip():
         raise InvalidTotpCodeError(
@@ -328,6 +395,7 @@ async def verify_second_factor(db: AsyncSession, user: User, *, code: str | None
             update(UserTotp)
             .where(
                 UserTotp.id == row.id,
+                UserTotp.confirmed_at.is_not(None),
                 or_(UserTotp.last_used_step.is_(None), UserTotp.last_used_step < matched_step),
             )
             .values(last_used_step=matched_step)
@@ -338,7 +406,7 @@ async def verify_second_factor(db: AsyncSession, user: User, *, code: str | None
         digest = hash_recovery_code(code)
         recovery_row = await db.scalar(
             select(UserRecoveryCode).where(
-                UserRecoveryCode.user_id == user.id,
+                UserRecoveryCode.user_id == fresh_user.id,
                 UserRecoveryCode.code_hash == digest,
                 UserRecoveryCode.consumed_at.is_(None),
             )
@@ -355,9 +423,11 @@ async def verify_second_factor(db: AsyncSession, user: User, *, code: str | None
             if getattr(spent, "rowcount", 0) == 1:
                 verified_ok = True
     if not verified_ok:
-        await service.record_failed_login(db, user)
+        await service.record_failed_login(db, fresh_user)
         await db.commit()
         raise InvalidTotpCodeError("feil engangskode eller gjenopprettingskode")
+    fresh_user.failed_login_attempts = 0
+    fresh_user.locked_until = None
     return True
 
 
@@ -382,8 +452,12 @@ async def regenerate_recovery_codes(
         session=session,
         action="lage nye gjenopprettingskoder",
     )
-    await verify_second_factor(db, user, code=code)
-    return await _replace_recovery_codes(db, user.id)
+    locked_user = await _lock_user(db, user.id)
+    await _require_password_account(db, locked_user)
+    if not await verify_second_factor(db, locked_user, code=code):
+        raise TotpNotEnabledError("tofaktorautentisering er ikke slått på for kontoen")
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == locked_user.id))
+    return await _replace_recovery_codes(db, locked_user.id)
 
 
 async def disable_totp(
@@ -410,8 +484,14 @@ async def disable_totp(
         session=session,
         action="slå av tofaktorautentisering",
     )
-    await verify_second_factor(db, user, code=code)
-    await clear_totp_for_user(db, user.id)
+    locked_user = await _lock_user(db, user.id)
+    if await service.is_bankid_account(db, locked_user.id):
+        raise BankidAccountError(
+            "kontoen logger inn med BankID og bruker ikke tofaktorautentisering her"
+        )
+    if not await verify_second_factor(db, locked_user, code=code):
+        raise TotpNotEnabledError("tofaktorautentisering er ikke slått på for kontoen")
+    await clear_totp_for_user(db, locked_user.id)
     await db.flush()
 
 
@@ -419,13 +499,15 @@ async def issue_login_challenge(
     db: AsyncSession, user: User, *, issue_bearer_token: bool
 ) -> IssuedTotpChallenge:
     """Create a short-lived step-2 login challenge after password verification."""
+    if not user.is_active or user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
     settings = get_settings()
     now = utc_now()
     # Sweep expired challenges for this account opportunistically.
     await db.execute(
-        delete(TotpLoginChallenge).where(
-            TotpLoginChallenge.user_id == user.id, TotpLoginChallenge.expires_at <= now
-        )
+        delete(TotpLoginChallenge)
+        .where(TotpLoginChallenge.user_id == user.id, TotpLoginChallenge.expires_at <= now)
+        .execution_options(synchronize_session=False)
     )
     token = generate_token()
     expires_at = now + timedelta(minutes=settings.totp_challenge_lifetime_minutes)
@@ -451,16 +533,20 @@ async def issue_email_otp_challenge(
     Retires any earlier unspent email-OTP challenges for ``user`` so only the
     most recently emailed 6-digit code works.
     """
+    if not user.is_active or user.deleted_at is not None:
+        raise AccountDisabledError("kontoen er deaktivert")
     settings = get_settings()
     now = utc_now()
     await db.execute(
-        delete(TotpLoginChallenge).where(
+        delete(TotpLoginChallenge)
+        .where(
             TotpLoginChallenge.user_id == user.id,
             or_(
                 TotpLoginChallenge.expires_at <= now,
                 TotpLoginChallenge.email_code_hash.is_not(None),
             ),
         )
+        .execution_options(synchronize_session=False)
     )
     token = generate_token()
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -502,16 +588,42 @@ async def verify_login_challenge(
     ):
         raise invalid_challenge
 
-    user = await db.get(User, challenge.user_id)
+    # Lock User FOR UPDATE BEFORE mutating TotpLoginChallenge so the lock order
+    # (User -> TotpLoginChallenge) matches every other credential/2FA mutation
+    # (avoiding PostgreSQL deadlock inversion) and observes concurrent
+    # deactivation, BankID switches, lockouts, or TOTP/email-verification changes.
+    user = await db.scalar(
+        select(User)
+        .where(User.id == challenge.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if user is None:
         raise invalid_challenge
-    if not user.is_active:
+    if not user.is_active or user.deleted_at is not None:
         raise AccountDisabledError("kontoen er deaktivert")
     if await service.is_bankid_account(db, user.id):
         raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
 
+    now = utc_now()
     if user.locked_until is not None and as_utc(user.locked_until) > now:
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
+
+    # Reload the challenge under the User lock so concurrent deletion (password
+    # change/reset, TOTP transition, revoke-others), consumption, or expiry is
+    # observed before claiming an attempt slot.
+    challenge = await db.scalar(
+        select(TotpLoginChallenge)
+        .where(TotpLoginChallenge.id == challenge.id)
+        .execution_options(populate_existing=True)
+    )
+    if (
+        challenge is None
+        or challenge.consumed_at is not None
+        or as_utc(challenge.expires_at) <= now
+        or challenge.attempts >= settings.totp_challenge_max_attempts
+    ):
+        raise invalid_challenge
 
     is_email_otp = challenge.email_code_hash is not None
     totp_row = await _get_user_totp(db, user.id)
@@ -546,7 +658,7 @@ async def verify_login_challenge(
     if is_email_otp:
         cleaned = "".join(ch for ch in code if ch not in " \t\r\n-")
         expected_hash = challenge.email_code_hash or ""
-        if len(cleaned) == 6 and cleaned.isdigit():
+        if len(cleaned) == 6 and cleaned.isascii() and cleaned.isdigit():
             verified_ok = hmac.compare_digest(expected_hash, _hash_email_otp(token, cleaned))
     else:
         assert totp_row is not None  # noqa: S101 - guarded above
@@ -561,6 +673,7 @@ async def verify_login_challenge(
                 update(UserTotp)
                 .where(
                     UserTotp.id == totp_row.id,
+                    UserTotp.confirmed_at.is_not(None),
                     or_(UserTotp.last_used_step.is_(None), UserTotp.last_used_step < matched_step),
                 )
                 .values(last_used_step=matched_step)
@@ -613,8 +726,13 @@ async def verify_login_challenge(
     # same challenge token cannot mint two sessions.
     consumed = await db.execute(
         update(TotpLoginChallenge)
-        .where(TotpLoginChallenge.id == challenge.id, TotpLoginChallenge.consumed_at.is_(None))
+        .where(
+            TotpLoginChallenge.id == challenge.id,
+            TotpLoginChallenge.consumed_at.is_(None),
+            TotpLoginChallenge.expires_at > now,
+        )
         .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
     )
     if getattr(consumed, "rowcount", 0) != 1:
         raise invalid_challenge

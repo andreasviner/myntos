@@ -23,10 +23,10 @@ import {
 } from '../api';
 import type { ChatActionProposal } from '../api_autopost';
 import { invoiceEligibleBankAccounts } from '../bank_account_kinds';
-import { parseNorwegianNumber } from '../number_parse';
 import { todayIso } from '../format';
 import { isVatActiveOn } from '../oppgjor';
-import { addIsoDays } from './labels';
+import { parseScaledBigInt } from './decimal_math';
+import { EXEMPT_SALES_ACCOUNT, NO_VAT_CODE, addIsoDays, isExemptSalesAccount } from './labels';
 
 export interface InlineInvoiceEnv {
   companyId: number;
@@ -150,9 +150,8 @@ function resolveLineIncomeAccount(
 }
 
 function isPositiveDecimalString(value: string | null | undefined): boolean {
-  if (value === undefined || value === null) return false;
-  const parsed = parseNorwegianNumber(value, { decimals: 6, allowThousandsDot: false });
-  return parsed !== null && parsed > 0;
+  const scaled = parseScaledBigInt(value, 6, { allowThousandsDot: false });
+  return scaled !== null && scaled > 0n;
 }
 
 /**
@@ -204,7 +203,8 @@ export function buildFakturaPayloadFromDraft(
   const buyerCity = hasTextAddress
     ? proposal.buyer_city
     : (unit?.city ?? proposal.buyer_city);
-  const buyerCountry = unit?.country ?? 'NO';
+  const buyerCountry = (unit?.country || 'NO').trim().toUpperCase();
+  const effectiveBuyerCountry = (matchedParty?.country || buyerCountry || 'NO').trim().toUpperCase();
 
   const buyerIsBusiness =
     matchedParty !== undefined
@@ -220,16 +220,29 @@ export function buildFakturaPayloadFromDraft(
   const currency = (proposal.currency_code ?? 'NOK').toUpperCase();
   const language: InvoiceLanguage = proposal.language === 'en' ? 'en' : 'nb';
   const vatActive = isVatActiveOn(options.company, deliveryDate);
+  const sellerIsBusiness = options.company.orgnr !== null;
 
   const existingLines = options.existingDraft?.lines;
   const lines = proposal.lines.map((line, index) => {
-    const incomeAccount = resolveLineIncomeAccount(line, index, proposal.lines.length, existingLines);
+    let incomeAccount = resolveLineIncomeAccount(
+      line,
+      index,
+      proposal.lines.length,
+      existingLines,
+    );
+    let taxCode = line.tax_code;
+    if (!vatActive) {
+      taxCode = NO_VAT_CODE;
+      if (sellerIsBusiness && (line.tax_code === '6' || isExemptSalesAccount(incomeAccount))) {
+        incomeAccount = isExemptSalesAccount(incomeAccount) ? incomeAccount : EXEMPT_SALES_ACCOUNT;
+      }
+    }
     return {
       description: line.description,
       quantity: line.quantity,
       unit_code: line.unit_code || options.catalogue.default_unit || 'EA',
       unit_price: line.unit_price,
-      tax_code: vatActive ? line.tax_code : line.tax_code === '6' ? '6' : '0',
+      tax_code: taxCode,
       discount_percent: resolveLineDiscountPercent(line, index, proposal.lines.length, existingLines),
       ...(incomeAccount !== null ? { income_account_number: incomeAccount } : {}),
     };
@@ -280,7 +293,7 @@ export function buildFakturaPayloadFromDraft(
     note: proposal.note ?? (isEdit ? '' : null),
     payment_reference_auto:
       currency === 'NOK' &&
-      buyerCountry === 'NO' &&
+      effectiveBuyerCountry === 'NO' &&
       Boolean(primaryBank?.ocr_enabled),
     ...(primaryBank !== null ? { bank_account_id: primaryBank.id } : {}),
     ...(docDiscountPercent !== undefined && docDiscountPercent !== null

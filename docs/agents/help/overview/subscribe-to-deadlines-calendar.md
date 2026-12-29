@@ -22,7 +22,9 @@ each deadline.
 
 ## Before they start
 
-- Anyone with access to the company can see whether the calendar link is active.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can see whether the calendar link
+  is active.
 - Only an «Eier» or «Administrator» can activate, rotate, or disable the link.
 - The feed contains only statutory deadline dates, recipient names, and the
   company name and org.nr. It never contains accounting amounts, bank balances,

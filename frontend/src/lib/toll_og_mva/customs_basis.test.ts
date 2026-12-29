@@ -73,6 +73,31 @@ describe('declarationAmounts', () => {
     );
   });
 
+  it('normalizes negative zero on optional charges and freight without failing', () => {
+    expect(declarationAmounts(typed({ value: '100', charges: '-0,00', freight: '-0' }))).toEqual({
+      ok: true,
+      value: {
+        customs_value_nok: '100',
+        import_charges_nok: '0',
+        freight_nok: '0',
+      },
+    });
+  });
+
+  it('parses canonical 3-decimal API values without thousands-dot multiplication', () => {
+    expect(
+      plain(
+        importRowBreakdown(
+          row({
+            customs_value_nok: '100.000',
+            import_charges_nok: '1.500',
+            vat_basis_nok: '101.500',
+          }),
+        ),
+      ),
+    ).toBe('verdi 100,00 kr + avgifter 1,50 kr');
+  });
+
   it('sends a complete basis only when one is entered', () => {
     const read = declarationAmounts(typed({ value: '40000', ownBasis: '6 000,00' }));
     expect(read.ok && read.value.vat_basis_nok).toBe('6000.00');

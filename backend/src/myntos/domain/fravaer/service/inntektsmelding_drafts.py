@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
 from myntos.domain.fravaer.errors import (
+    AbsenceNotFoundError,
     AbsenceStateError,
     InntektsmeldingNotFoundError,
     InvalidAbsenceDataError,
@@ -43,6 +44,7 @@ from myntos.domain.lonn.models import (
     PayrollRunStatus,
     PayrollSettings,
 )
+from myntos.domain.lonn.service._common import company_address_line as _company_address_line
 
 from ._common import (
     _MANUAL_IM_STATUSES,
@@ -51,19 +53,24 @@ from ._common import (
     _VALID_NAV_APIS,
     _VALID_YTELSER,
     EMPLOYER_SICK_PERIOD_DAYS,
-    STANDARD_WORKDAYS_PER_MONTH,
+    NAV_WEEKDAYS_PER_YEAR,
     ThreeMonthIncomeResult,
-    _company_address_line,
+    _check_date_in_range,
+    _check_fravaer_decimal,
+    _clean_fravaer_text,
+    _is_valid_pg_id,
     _load_employee,
     _primary_employment,
+    _reject_nul,
     _three_preceding_months,
     _validate_optional_uuid,
-    count_norwegian_workdays,
+    count_nav_weekdays,
+    decode_json_list,
     encode_json_list,
     logger,
     ytelse_to_nav_api_family,
 )
-from .absences import _sick_spell_first_day, get_absence
+from .absences import _lock_employee_for_absences, _sick_spell_first_day, get_absence
 
 
 async def compute_three_month_income(
@@ -96,6 +103,7 @@ async def compute_three_month_income(
             PayrollRunLine.company_id == company.id,
             PayrollRunLine.employee_id == employee.id,
             PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+            PayrollRun.year.in_(sorted({y for y, _ in ref_months})),
         )
     )
     rows = (await db.execute(stmt)).all()
@@ -160,9 +168,13 @@ async def get_inntektsmelding_draft(
     db: AsyncSession,
     company: Company,
     draft_id: int,
+    *,
+    populate_existing: bool = False,
 ) -> InntektsmeldingDraft:
     """Load one NAV Inntektsmelding draft scoped strictly to ``company.id``, or raise 404."""
-    row = await db.scalar(
+    if not _is_valid_pg_id(draft_id):
+        raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+    stmt = (
         select(InntektsmeldingDraft)
         .options(
             selectinload(InntektsmeldingDraft.employee).selectinload(Employee.employments),
@@ -170,6 +182,9 @@ async def get_inntektsmelding_draft(
         )
         .where(InntektsmeldingDraft.id == draft_id, InntektsmeldingDraft.company_id == company.id)
     )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
     return row
@@ -185,6 +200,8 @@ async def list_inntektsmelding_drafts(
     """List NAV Inntektsmelding drafts for ``company``."""
     if status is not None and status not in _VALID_IM_STATUSES:
         raise InvalidAbsenceDataError(f"ugyldig status «{status}» for inntektsmelding")
+    if employee_id is not None and not _is_valid_pg_id(employee_id):
+        return []
 
     query = (
         select(InntektsmeldingDraft)
@@ -273,22 +290,32 @@ async def create_inntektsmelding_draft(
         raise InvalidAbsenceDataError(
             "oppgi første fraværsdag eller knytt utkastet til en fraværsregistrering"
         )
+    _check_date_in_range(resolved_first_day, label="første fraværsdag")
 
     agp_start = employer_period_start
     agp_end = employer_period_end
     if ytelse == InntektsmeldingYtelse.SYKEPENGER.value and agp_start is None and agp_end is None:
         agp_start = resolved_first_day
         agp_end = resolved_first_day + timedelta(days=EMPLOYER_SICK_PERIOD_DAYS - 1)
-    if agp_start is not None and agp_end is not None and agp_end < agp_start:
-        raise InvalidAbsenceDataError(
-            "sluttdato for arbeidsgiverperioden kan ikke være før startdato"
-        )
+    if (agp_start is None) != (agp_end is None):
+        raise InvalidAbsenceDataError("oppgi både startdato og sluttdato for arbeidsgiverperioden")
+    if agp_start is not None and agp_end is not None:
+        _check_date_in_range(agp_start, label="startdato for arbeidsgiverperioden")
+        _check_date_in_range(agp_end, label="sluttdato for arbeidsgiverperioden")
+        if agp_end < agp_start:
+            raise InvalidAbsenceDataError(
+                "sluttdato for arbeidsgiverperioden kan ikke være før startdato"
+            )
 
     income_calc = await compute_three_month_income(db, company, emp, resolved_first_day)
     clean_calc = quantize_money(income_calc.monthly_income)
 
     clean_override: Decimal | None = None
     if overridden_monthly_income is not None:
+        _check_fravaer_decimal(
+            overridden_monthly_income,
+            error_message="overstyrt månedsinntekt må være et gyldig ikke-negativt beløp",
+        )
         if overridden_monthly_income < ZERO:
             raise InvalidAbsenceDataError("overstyrt månedsinntekt kan ikke være negativ")
         clean_override = quantize_money(overridden_monthly_income)
@@ -296,19 +323,27 @@ async def create_inntektsmelding_draft(
     effective_income = clean_override if clean_override is not None else clean_calc
 
     if refund_amount_monthly is not None:
+        _check_fravaer_decimal(
+            refund_amount_monthly,
+            error_message="refusjonsbeløp per måned må være et gyldig ikke-negativt beløp",
+        )
         if refund_amount_monthly < ZERO:
             raise InvalidAbsenceDataError("refusjonsbeløp per måned kan ikke være negativt")
         clean_refund = quantize_money(refund_amount_monthly) if employer_requests_refund else ZERO
     else:
         clean_refund = effective_income if employer_requests_refund else ZERO
 
+    _check_fravaer_decimal(
+        naturalytelser_dropped_monthly,
+        error_message="bortfalte naturalytelser må være et gyldig ikke-negativt beløp",
+    )
     if naturalytelser_dropped_monthly < ZERO:
         raise InvalidAbsenceDataError("bortfalte naturalytelser kan ikke være negative")
     clean_nat = quantize_money(naturalytelser_dropped_monthly)
 
     resolved_api = nav_ytelse_api or ytelse_to_nav_api_family(ytelse)
-    clean_contact_name = (contact_name or "").strip()[:120] or None
-    clean_contact_phone = (contact_phone or "").strip()[:32] or None
+    clean_contact_name = _clean_fravaer_text(contact_name, max_len=120)
+    clean_contact_phone = _clean_fravaer_text(contact_phone, max_len=32)
     monthly_6g_cap = quantize_money(six_g_cap_on(resolved_first_day) / Decimal("12"))
     provisional_note = provisional_6g_warning(
         resolved_first_day,
@@ -371,7 +406,40 @@ async def update_inntektsmelding_draft(
     refusjon_endringer: list[dict[str, Any]] | None = None,
 ) -> InntektsmeldingDraft:
     """Update fields or status on a NAV Inntektsmelding draft."""
-    draft = await get_inntektsmelding_draft(db, company, draft_id)
+    if not _is_valid_pg_id(draft_id):
+        raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+    clean_contact_name = (
+        _clean_fravaer_text(contact_name, max_len=120) if contact_name is not None else None
+    )
+    clean_contact_phone = (
+        _clean_fravaer_text(contact_phone, max_len=32) if contact_phone is not None else None
+    )
+    locked_id = await db.scalar(
+        select(InntektsmeldingDraft.id)
+        .where(
+            InntektsmeldingDraft.id == draft_id,
+            InntektsmeldingDraft.company_id == company.id,
+        )
+        .with_for_update()
+    )
+    if locked_id is None:
+        raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+    draft = await get_inntektsmelding_draft(db, company, draft_id, populate_existing=True)
+
+    if draft.status in (
+        InntektsmeldingStatus.SENDT_NAV.value,
+        InntektsmeldingStatus.GODKJENT_NAV.value,
+    ):
+        if draft.nav_status in ("SENDER", "USIKKER"):
+            raise AbsenceStateError(
+                "inntektsmeldingen er under innsending eller har usikker status hos NAV "
+                "og kan ikke redigeres; oppdater status fra NAV først"
+            )
+        if aarsak_innsending != "Endring" or status is not None:
+            raise AbsenceStateError(
+                "inntektsmeldingen er allerede sendt til NAV og kan ikke endres uten "
+                "aarsak_innsending='Endring'"
+            )
 
     if status is not None:
         if status not in _MANUAL_IM_STATUSES:
@@ -386,9 +454,9 @@ async def update_inntektsmelding_draft(
         draft.nav_forespoersel_id = _validate_optional_uuid(nav_forespoersel_id)
 
     if contact_name is not None:
-        draft.contact_name = contact_name.strip()[:120] or None
+        draft.contact_name = clean_contact_name
     if contact_phone is not None:
-        draft.contact_phone = contact_phone.strip()[:32] or None
+        draft.contact_phone = clean_contact_phone
     if aarsak_innsending is not None:
         if aarsak_innsending not in _VALID_AARSAK:
             raise InvalidAbsenceDataError("aarsak_innsending må være «Ny» eller «Endring»")
@@ -412,16 +480,27 @@ async def update_inntektsmelding_draft(
         new_end = (
             employer_period_end if employer_period_end is not None else draft.employer_period_end
         )
-        if new_start is not None and new_end is not None and new_end < new_start:
+        if (new_start is None) != (new_end is None):
             raise InvalidAbsenceDataError(
-                "sluttdato for arbeidsgiverperioden kan ikke være før startdato"
+                "oppgi både startdato og sluttdato for arbeidsgiverperioden"
             )
+        if new_start is not None and new_end is not None:
+            _check_date_in_range(new_start, label="startdato for arbeidsgiverperioden")
+            _check_date_in_range(new_end, label="sluttdato for arbeidsgiverperioden")
+            if new_end < new_start:
+                raise InvalidAbsenceDataError(
+                    "sluttdato for arbeidsgiverperioden kan ikke være før startdato"
+                )
         draft.employer_period_start = new_start
         draft.employer_period_end = new_end
 
     if clear_overridden_monthly_income:
         draft.overridden_monthly_income = None
     elif overridden_monthly_income is not None:
+        _check_fravaer_decimal(
+            overridden_monthly_income,
+            error_message="overstyrt månedsinntekt må være et gyldig ikke-negativt beløp",
+        )
         if overridden_monthly_income < ZERO:
             raise InvalidAbsenceDataError("overstyrt månedsinntekt kan ikke være negativ")
         draft.overridden_monthly_income = quantize_money(overridden_monthly_income)
@@ -439,6 +518,10 @@ async def update_inntektsmelding_draft(
             draft.refund_amount_monthly = effective
 
     if refund_amount_monthly is not None:
+        _check_fravaer_decimal(
+            refund_amount_monthly,
+            error_message="refusjonsbeløp per måned må være et gyldig ikke-negativt beløp",
+        )
         if refund_amount_monthly < ZERO:
             raise InvalidAbsenceDataError("refusjonsbeløp per måned kan ikke være negativt")
         draft.refund_amount_monthly = (
@@ -446,6 +529,10 @@ async def update_inntektsmelding_draft(
         )
 
     if naturalytelser_dropped_monthly is not None:
+        _check_fravaer_decimal(
+            naturalytelser_dropped_monthly,
+            error_message="bortfalte naturalytelser må være et gyldig ikke-negativt beløp",
+        )
         if naturalytelser_dropped_monthly < ZERO:
             raise InvalidAbsenceDataError("bortfalte naturalytelser kan ikke være negative")
         draft.naturalytelser_dropped_monthly = quantize_money(naturalytelser_dropped_monthly)
@@ -489,6 +576,7 @@ async def _build_render_data(
         contact_phone=draft.contact_phone,
         aarsak_innsending=draft.aarsak_innsending,
         nav_innsending_id=draft.nav_innsending_id,
+        endring_aarsaker=tuple(decode_json_list(draft.endring_aarsaker_json)),
     )
 
 
@@ -554,7 +642,27 @@ async def create_nav_refund_from_absence(
     user_id: int | None = None,
 ) -> tuple[AbsenceRecord, NavRefundClaim]:
     """Create and book a ``NavRefundClaim`` (1579/5800|5820 + AGA) from an approved absence."""
-    record = await get_absence(db, company, absence_id)
+    if not _is_valid_pg_id(absence_id):
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    _reject_nul(reference)
+    _reject_nul(note)
+    if booked_date is not None:
+        _check_date_in_range(booked_date, label="bokføringsdato")
+    _check_fravaer_decimal(
+        feriepenger_refund_amount,
+        error_message="feriepengerefusjon må være et gyldig ikke-negativt beløp",
+    )
+    if feriepenger_refund_amount < ZERO:
+        raise InvalidAbsenceDataError("feriepengerefusjon kan ikke være negativ")
+    emp_id = await db.scalar(
+        select(AbsenceRecord.employee_id).where(
+            AbsenceRecord.id == absence_id, AbsenceRecord.company_id == company.id
+        )
+    )
+    if emp_id is None:
+        raise AbsenceNotFoundError("finner ikke fraværsregistreringen")
+    await _lock_employee_for_absences(db, company_id=company.id, employee_id=int(emp_id))
+    record = await get_absence(db, company, absence_id, for_update=True)
     if record.status != AbsenceStatus.GODKJENT.value:
         raise AbsenceStateError(
             "fraværet må være godkjent før det kan opprettes et NAV-refusjonskrav"
@@ -582,26 +690,31 @@ async def create_nav_refund_from_absence(
     resolved_refund: Decimal
     provisional_note: str | None = None
     if refund_amount is not None:
+        _check_fravaer_decimal(
+            refund_amount,
+            error_message="refusjonsbeløpet må være et gyldig beløp i kroner",
+        )
         resolved_refund = quantize_money(refund_amount)
     else:
         first_absence_day = await _sick_spell_first_day(db, company, record)
         income_res = await compute_three_month_income(db, company, emp, first_absence_day)
-        monthly_cap = quantize_money(six_g_cap_on(first_absence_day) / Decimal("12"))
-        capped_monthly = min(income_res.monthly_income, monthly_cap)
+        annual_cap = six_g_cap_on(first_absence_day)
+        annual_income = income_res.monthly_income * Decimal("12")
+        capped_annual = min(annual_income, annual_cap)
         provisional_note = provisional_6g_warning(
             first_absence_day,
-            capped_above_6g=income_res.monthly_income > monthly_cap,
+            capped_above_6g=annual_income > annual_cap,
         )
-        nav_workdays = count_norwegian_workdays(
+        # NAV pays sykepenger/foreldrepenger for all Mon-Fri weekdays (including
+        # weekday public holidays) at annual_basis / 260 (folketrygdloven § 8-10/§ 8-11).
+        nav_weekdays = count_nav_weekdays(
             period_from, period_to, degree_percent=record.degree_percent
         )
-        if capped_monthly <= ZERO or nav_workdays <= ZERO:
+        if capped_annual <= ZERO or nav_weekdays <= ZERO:
             raise InvalidAbsenceDataError(
                 "kunne ikke beregne refusjonsbeløp automatisk; oppgi refusjonsbeløp manuelt"
             )
-        resolved_refund = quantize_money(
-            capped_monthly * nav_workdays / STANDARD_WORKDAYS_PER_MONTH
-        )
+        resolved_refund = quantize_money(capped_annual * nav_weekdays / NAV_WEEKDAYS_PER_YEAR)
 
     if resolved_refund <= ZERO:
         raise InvalidAbsenceDataError("refusjonsbeløpet må være større enn 0 kr")

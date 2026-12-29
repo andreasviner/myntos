@@ -187,7 +187,15 @@ export function sanitizePagePath(raw: string | undefined): string {
     .replace(UUID_SEGMENT_RE, '/{id}')
     .replace(NUMERIC_SEGMENT_RE, '/{id}')
     .replace(LONG_TOKEN_SEGMENT_RE, '/{id}');
-  if (!cleaned || cleaned.includes('..') || cleaned.includes('@') || /%40/i.test(cleaned)) {
+  if (
+    !cleaned ||
+    cleaned.includes('..') ||
+    /%2e%2e/i.test(cleaned) ||
+    cleaned.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(cleaned) ||
+    cleaned.includes('@') ||
+    /%40/i.test(cleaned)
+  ) {
     return '/';
   }
   return cleaned.slice(0, 200);
@@ -205,6 +213,8 @@ export function extractExceptionName(value: unknown): string {
   return 'Error';
 }
 
+const REPO_RELATIVE_PREFIXES = ['frontend/', 'timelister/', 'ansatt/', 'portal-shared/'] as const;
+
 function normalizeScriptFile(rawUrl: string, origin: string, page: string): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
@@ -212,8 +222,11 @@ function normalizeScriptFile(rawUrl: string, origin: string, page: string): stri
   if (IGNORED_URL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return null;
 
   let path: string;
-  if (trimmed.startsWith('/')) {
-    path = trimmed.split('?', 1)[0].split('#', 1)[0];
+  if (
+    trimmed.startsWith('/') ||
+    REPO_RELATIVE_PREFIXES.some((prefix) => trimmed.startsWith(prefix))
+  ) {
+    path = trimmed.split(/[?#]/, 1)[0] ?? '';
   } else {
     try {
       const parsed = new URL(trimmed);
@@ -224,12 +237,20 @@ function normalizeScriptFile(rawUrl: string, origin: string, page: string): stri
     }
   }
 
-  if (path.includes('..') || path.includes('@') || /%40/i.test(path)) return null;
+  if (
+    !path ||
+    path.includes('..') ||
+    /%2e%2e/i.test(path) ||
+    path.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(path) ||
+    path.includes('@') ||
+    /%40/i.test(path)
+  ) {
+    return null;
+  }
   if (
     path.startsWith('/_astro/') ||
-    path.startsWith('frontend/') ||
-    path.startsWith('timelister/') ||
-    path.startsWith('ansatt/') ||
+    REPO_RELATIVE_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
     path === page
   ) {
     return path.slice(0, 200);
@@ -300,12 +321,19 @@ function isForeignScriptUrl(rawUrl: string, origin: string): boolean {
 
 function hasForeignStackOrigin(stack: string | undefined, origin: string): boolean {
   if (!stack) return false;
-  for (const rawLine of stack.split('\n')) {
-    const line = rawLine.trim();
+  const lines = stack.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!.trim();
     if (!line) continue;
     const parsed = parseRawStackLine(line);
     if (parsed !== null && isForeignScriptUrl(parsed.urlPart, origin)) {
       return true;
+    }
+    // Skip V8's line-0 exception header (`TypeError: ...`) so a first-party
+    // error message mentioning `data:` or `blob:` is not misclassified as an
+    // extension/foreign stack frame.
+    if (i === 0 && parsed === null && /^[A-Za-z_][A-Za-z0-9_$.]*:/.test(line)) {
+      continue;
     }
     const lower = line.toLowerCase();
     if (
@@ -445,6 +473,24 @@ export function shouldIgnoreEvent(info: {
   return false;
 }
 
+function sanitizeExplicitFrames(
+  frames: readonly ClientErrorFrame[],
+  origin: string,
+  page: string,
+): ClientErrorFrame[] {
+  const safe: ClientErrorFrame[] = [];
+  for (const frame of frames.slice(0, MAX_FRAMES)) {
+    const file = normalizeScriptFile(frame.file, origin, page);
+    if (file === null) continue;
+    safe.push({
+      file,
+      line: Number.isFinite(frame.line) ? Math.max(0, Math.min(Math.trunc(frame.line), 1_000_000)) : 0,
+      function: sanitizeFunctionName(frame.function),
+    });
+  }
+  return safe;
+}
+
 function buildPayload(
   kind: ClientErrorKind,
   error: unknown,
@@ -462,7 +508,7 @@ function buildPayload(
       : undefined;
   const frames =
     opts?.frames && opts.frames.length > 0
-      ? opts.frames.slice(0, MAX_FRAMES)
+      ? sanitizeExplicitFrames(opts.frames, origin, page)
       : parseStackFrames(stack, origin, page);
   if (frames.length === 0 && opts?.filename) {
     const file = normalizeScriptFile(opts.filename, origin, page);

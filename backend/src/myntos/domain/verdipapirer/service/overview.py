@@ -27,6 +27,7 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.verdipapirer.models import SecurityEventType
 
 from ._common import (
     _CENT,
@@ -34,6 +35,7 @@ from ._common import (
     ZERO,
     AccountTransferView,
     BrokerAccountBalanceView,
+    FritaksmetodenSummary,
     SecuritiesOverviewView,
     SecurityGlReconciliationView,
 )
@@ -106,8 +108,11 @@ async def _recent_transfers(
         return []
     orig_ids = [t.id for t in txs]
     rev_rows = await db.execute(
-        select(Transaction.reverses_transaction_pk, Transaction.transaction_id).where(
-            Transaction.reverses_transaction_pk.in_(orig_ids)
+        select(Transaction.reverses_transaction_pk, Transaction.transaction_id)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.reverses_transaction_pk.in_(orig_ids),
         )
     )
     rev_by_orig = {int(orig_id): str(vno) for orig_id, vno in rev_rows.all() if orig_id is not None}
@@ -244,17 +249,23 @@ async def get_securities_overview(
             for tx in sec.transactions
             if tx.transaction_pk is not None and tx.reversal_transaction_pk is None
         ]
-        if active_txs:
-            post_cutoff_delta = sum(
-                (
-                    (tx.cost_basis_delta or ZERO) + (tx.book_value_adjustment_delta or ZERO)
-                    for tx in active_txs
-                    if tx.event_date > cutoff
-                ),
-                ZERO,
-            )
-            as_of_book_value = (sec.book_value - post_cutoff_delta).quantize(_CENT)
-        # Legacy security with no VERD events: include only if acquired by cutoff.
+        balance_txs = [tx for tx in active_txs if tx.event_type != SecurityEventType.UTBYTTE.value]
+        if balance_txs:
+            has_tx_by_cutoff = any(tx.event_date <= cutoff for tx in balance_txs)
+            if not has_tx_by_cutoff and sec.acquired_on is not None and sec.acquired_on > cutoff:
+                as_of_book_value = ZERO
+            else:
+                post_cutoff_delta = sum(
+                    (
+                        (tx.cost_basis_delta or ZERO) + (tx.book_value_adjustment_delta or ZERO)
+                        for tx in balance_txs
+                        if tx.event_date > cutoff
+                    ),
+                    ZERO,
+                )
+                as_of_book_value = (sec.book_value - post_cutoff_delta).quantize(_CENT)
+        # Legacy security (or dividend-only security) with no balance-changing VERD
+        # events: include only if acquired by cutoff.
         elif sec.acquired_on is not None and sec.acquired_on > cutoff:
             as_of_book_value = ZERO
         else:
@@ -291,7 +302,8 @@ async def get_securities_overview(
         )
 
     transfers = await _recent_transfers(db, company=company, year=year)
-    fritak = summarize_fritaksmetoden(securities, year=year)
+    is_enk = (company.organisation_form or "").strip().upper() == "ENK"
+    fritak = FritaksmetodenSummary() if is_enk else summarize_fritaksmetoden(securities, year=year)
 
     return SecuritiesOverviewView(
         company_id=company.id,

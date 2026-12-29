@@ -13,11 +13,18 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow" id="company-name">Timer og prosjekter</p>
+      <p class="eyebrow" id="company-name" data-no-translate>Timer og prosjekter</p>
       <h1>Timer og prosjekter</h1>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="https://timelister.myntos.no/" target="_blank" rel="noopener noreferrer">Timelister og stempling ↗</a>
+      <a
+        class="btn btn-ghost"
+        href="https://timelister.myntos.no/"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-timelister-link
+        hidden={!import.meta.env.PUBLIC_TIMELISTER_BASE_URL && import.meta.env.PUBLIC_TIMELISTER_BASE_URL !== undefined}
+      >Timelister og stempling ↗</a>
       <button class="btn btn-ghost" type="button" id="export-csv-btn">Eksporter lønnsomhet (CSV)</button>
       <a class="btn btn-ghost" href="/avdelinger/">Avdelinger</a>
       <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
@@ -90,7 +97,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
           </button>
         </div>
         <p class="status" id="entry-status" hidden></p>
-        <form id="entry-form">
+        <form id="entry-form" novalidate>
           <label class="field">
             <span>Prosjekt</span>
             <select name="project_id" id="entry-project" required></select>
@@ -168,7 +175,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
           </button>
         </div>
         <p class="status" id="project-status" hidden></p>
-        <form id="project-form">
+        <form id="project-form" novalidate>
           <div class="field-row">
             <label class="field">
               <span>Prosjektkode <span class="muted">(valgfritt)</span></span>
@@ -359,7 +366,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
             fakturautkastet sammen med timene.
           </p>
           <p class="status" id="expense-status" hidden></p>
-          <form id="expense-form">
+          <form id="expense-form" novalidate>
             <label class="field">
               <span>Prosjekt</span>
               <select name="project_id" id="expense-project" required></select>
@@ -457,9 +464,14 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
   <TimerBillingDialog />
 
   {/* Dialog for a-konto fakturering av fastprisprosjekt */}
-  <dialog id="milestone-dialog" class="modal-dialog">
+  <dialog
+    id="milestone-dialog"
+    class="modal-dialog"
+    aria-labelledby="milestone-dialog-title"
+    aria-describedby="milestone-dialog-desc"
+  >
     <form id="milestone-form" novalidate>
-      <h2 class="card-title">Fakturer a-konto (fastpris)</h2>
+      <h2 class="card-title" id="milestone-dialog-title">Fakturer a-konto (fastpris)</h2>
       <p class="card-hint" id="milestone-dialog-desc"></p>
       <p class="status" id="milestone-status" hidden></p>
 
@@ -882,11 +894,12 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     listExtendedTimeProjects,
     updateExtendedTimeProject,
     type BillMilestoneResult,
+    type ExtendedCreateTimeProjectPayload,
     type ExtendedTimeProject,
-    type ProjectBillingType,
+    type ExtendedUpdateTimeProjectPayload,
     type ProjectProfitability,
   } from '../lib/api_timelister';
-  import { normaliseAmount } from '../lib/amount';
+  import { createRequestSequence, refreshAfterWrite, refreshFailedNotice, refreshSafely, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { formatDecimalInput, formatPriceInput, kroner, todayIso } from '../lib/format';
@@ -896,10 +909,15 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     computeRebillPreview,
     formatDuration,
     formatEntryDuration,
-    parseDurationInput,
     summarizePortfolio,
   } from '../lib/timer';
   import { createBillingModalController } from '../lib/timer_page/billing_modal';
+  import {
+    parseProjectFormData,
+    parseRebillExpenseFormData,
+    parseTimeEntryFormData,
+    triggerCsvDownload,
+  } from '../lib/timer_page/forms';
   import { createMilestoneModalController } from '../lib/timer_page/milestone_modal';
   import {
     formatProjectInvoiceBannerText,
@@ -994,17 +1012,23 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
 
   const billingModal = createBillingModalController({
     getCompanyId: () => company.id,
+    canWrite: mayWrite,
     onBilled: async (result) => {
       showInvoiceBanner(result);
-      await refreshAll();
+      await refreshSafely(refreshAll, () =>
+        setStatus(pageStatus, refreshFailedNotice(t('Fakturautkastet er opprettet.', 'The invoice draft was created.')), 'ok'),
+      );
     },
   });
 
   const milestoneModal = createMilestoneModalController({
     getCompanyId: () => company.id,
+    canWrite: mayWrite,
     onCreated: async (result) => {
       showMilestoneBanner(result);
-      await refreshAll();
+      await refreshSafely(refreshAll, () =>
+        setStatus(pageStatus, refreshFailedNotice(t('A-konto fakturautkast er opprettet.', 'On-account invoice draft created.')), 'ok'),
+      );
     },
   });
 
@@ -1037,6 +1061,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     for (const party of customers) {
       const opt = document.createElement('option');
       opt.value = String(party.id);
+      opt.dataset.noTranslate = '';
       opt.textContent = party.orgnr ? `${party.name} (${party.orgnr})` : party.name;
       projectPartySelect.append(opt);
     }
@@ -1052,6 +1077,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
         if (!value.is_active) continue;
         const opt = document.createElement('option');
         opt.value = String(value.id);
+        opt.dataset.noTranslate = '';
         opt.textContent = `${dim.description}: ${value.value} ${value.description}`;
         projectDimensionSelect.append(opt);
       }
@@ -1096,6 +1122,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
         for (const proj of activeProjects) {
           const opt = document.createElement('option');
           opt.value = String(proj.id);
+          opt.dataset.noTranslate = '';
           opt.textContent = `${proj.code} - ${proj.name}`;
           select.append(opt);
         }
@@ -1117,6 +1144,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     for (const proj of projects) {
       const opt = document.createElement('option');
       opt.value = String(proj.id);
+      opt.dataset.noTranslate = '';
       opt.textContent = `${proj.code} - ${proj.name}`;
       entriesProjectFilter.append(opt);
     }
@@ -1142,6 +1170,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
       if (editingProjectId !== null && proj.id === editingProjectId) continue;
       const opt = document.createElement('option');
       opt.value = String(proj.id);
+      opt.dataset.noTranslate = '';
       opt.textContent = `${proj.code} - ${proj.name}`;
       projectParentSelect.append(opt);
     }
@@ -1218,7 +1247,14 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     controlIn(projectForm, 'default_hourly_rate').value = formatPriceInput(
       project.default_hourly_rate,
     );
-    projectTaxSelect.value = project.default_tax_code;
+    const hasTaxOption = Array.from(projectTaxSelect.options).some(
+      (opt) => opt.value === project.default_tax_code,
+    );
+    projectTaxSelect.value = hasTaxOption
+      ? project.default_tax_code
+      : company.vat_registered
+        ? '3'
+        : '0';
     projectBillingTypeSelect.value = project.billing_type;
     controlIn(projectForm, 'fixed_price_amount').value = project.fixed_price_amount
       ? formatPriceInput(project.fixed_price_amount)
@@ -1243,7 +1279,18 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
   }
 
   function showMilestoneBanner(result: BillMilestoneResult): void {
-    invoiceBannerTitle.textContent = `A-konto fakturautkast #${result.document_id} opprettet for ${result.buyer_name}`;
+    const buyerSpan = document.createElement('span');
+    buyerSpan.dataset.noTranslate = '';
+    buyerSpan.textContent = result.buyer_name;
+    invoiceBannerTitle.replaceChildren(
+      document.createTextNode(
+        t(
+          `A-konto fakturautkast #${result.document_id} opprettet for `,
+          `On-account invoice draft #${result.document_id} created for `,
+        ),
+      ),
+      buyerSpan,
+    );
     const parts = [
       `${result.project_code} ${result.project_name}`,
       result.description,
@@ -1256,9 +1303,17 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
   }
 
   function showInvoiceBanner(result: InvoiceProjectResult): void {
-    invoiceBannerTitle.textContent = t(
-      `Fakturautkast #${result.document_id} opprettet for ${result.buyer_name}`,
-      `Invoice draft #${result.document_id} created for ${result.buyer_name}`,
+    const buyerSpan = document.createElement('span');
+    buyerSpan.dataset.noTranslate = '';
+    buyerSpan.textContent = result.buyer_name;
+    invoiceBannerTitle.replaceChildren(
+      document.createTextNode(
+        t(
+          `Fakturautkast #${result.document_id} opprettet for `,
+          `Invoice draft #${result.document_id} created for `,
+        ),
+      ),
+      buyerSpan,
     );
     invoiceBannerText.textContent = formatProjectInvoiceBannerText(result);
     show(invoiceBanner, true);
@@ -1289,24 +1344,19 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     });
   }
 
+  const profSeq = createRequestSequence();
+
   async function openProfitability(projectId: number): Promise<void> {
     activeProfitabilityProjectId = projectId;
     setStatus(profStatus, '');
     show(profitabilityPanel, true);
     const chosenYear = profYear.value ? Number(profYear.value) : null;
-    try {
-      const prof = await getProjectProfitability(company.id, projectId, {
-        includeSubprojects: profIncludeSub.checked,
-        year: chosenYear,
-      });
-      renderProfitability(prof);
-      profitabilityPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } catch (error: unknown) {
-      setStatus(
-        profStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke hente prosjektlønnsomhet.',
-      );
-    }
+    await runLatest(
+      profSeq,
+      () => getProjectProfitability(company.id, projectId, { includeSubprojects: profIncludeSub.checked, year: chosenYear }),
+      (prof) => { renderProfitability(prof); profitabilityPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
+      (error) => setStatus(profStatus, error instanceof ApiError ? error.message : 'Kunne ikke hente prosjektlønnsomhet.'),
+    );
   }
 
   function renderProjects(): void {
@@ -1325,12 +1375,8 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
         void openProfitability(proj.id);
       },
       onEditProject: (proj) => startEditProject(proj),
-      onToggleProject: (proj) => {
-        void handleToggleProject(proj);
-      },
-      onDeleteProject: (proj) => {
-        void handleDeleteProject(proj);
-      },
+      onToggleProject: (proj, trigger) => { void handleToggleProject(proj, trigger); },
+      onDeleteProject: (proj, trigger) => { void handleDeleteProject(proj, trigger); },
     });
   }
 
@@ -1343,9 +1389,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
       writable: mayWrite(),
       tbody: entriesBody,
       emptyBox: entriesEmpty,
-      onDeleteEntry: (entry) => {
-        void handleDeleteEntry(entry);
-      },
+      onDeleteEntry: (entry, trigger) => { void handleDeleteEntry(entry, trigger); },
     });
   }
 
@@ -1355,18 +1399,20 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
       writable: mayWrite(),
       tbody: expensesBody,
       emptyBox: expensesEmpty,
-      onDeleteExpense: (exp) => {
-        void handleDeleteExpense(exp);
-      },
+      onDeleteExpense: (exp, trigger) => { void handleDeleteExpense(exp, trigger); },
     });
   }
 
+  const refreshAllSeq = createRequestSequence();
+
   async function refreshAll(): Promise<void> {
+    const ticket = refreshAllSeq.next();
     const [nextProjects, nextEntries, nextExpenses] = await Promise.all([
       listExtendedTimeProjects(company.id),
       listTimeEntries(company.id),
       listRebillExpenses(company.id),
     ]);
+    if (!refreshAllSeq.isCurrent(ticket)) return;
     projects = nextProjects;
     entries = nextEntries;
     expenses = nextExpenses;
@@ -1387,80 +1433,71 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
     }
   }
 
-  async function handleToggleProject(proj: ExtendedTimeProject): Promise<void> {
-    setStatus(pageStatus, '');
-    try {
-      await updateExtendedTimeProject(company.id, proj.id, { active: !proj.active });
-      await refreshAll();
-    } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke oppdatere prosjektet.',
-      );
+  function setSiblingButtonsDisabled(trigger: HTMLButtonElement, disabled: boolean): void {
+    const scope = trigger.closest('.proj-card') ?? trigger.parentElement;
+    if (!scope) {
+      trigger.disabled = disabled;
+      return;
+    }
+    for (const btn of scope.querySelectorAll<HTMLButtonElement>('button')) {
+      btn.disabled = disabled;
     }
   }
 
-  async function handleDeleteProject(proj: ExtendedTimeProject): Promise<void> {
-    if (
-      !window.confirm(
-        t(
-          `Slette prosjektet «${proj.name}» (${proj.code})?`,
-          `Delete project "${proj.name}" (${proj.code})?`,
-        ),
-      )
-    )
-      return;
+  async function handleToggleProject(proj: ExtendedTimeProject, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
     setStatus(pageStatus, '');
+    setSiblingButtonsDisabled(trigger, true);
+    try {
+      const nextActive = !proj.active;
+      await updateExtendedTimeProject(company.id, proj.id, { active: nextActive });
+      await refreshAfterWrite(refreshAll, pageStatus, nextActive ? t(`Aktiverte prosjekt ${proj.code}.`, `Activated project ${proj.code}.`) : t(`Deaktiverte prosjekt ${proj.code}.`, `Deactivated project ${proj.code}.`));
+    } catch (error: unknown) {
+      setSiblingButtonsDisabled(trigger, false);
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke oppdatere prosjektet.');
+    }
+  }
+
+  async function handleDeleteProject(proj: ExtendedTimeProject, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
+    if (!window.confirm(t(`Slette prosjektet «${proj.name}» (${proj.code})?`, `Delete project "${proj.name}" (${proj.code})?`))) return;
+    setStatus(pageStatus, '');
+    setSiblingButtonsDisabled(trigger, true);
     try {
       await deleteTimeProject(company.id, proj.id);
       if (editingProjectId === proj.id) resetProjectForm();
-      await refreshAll();
+      await refreshAfterWrite(refreshAll, pageStatus, t(`Slettet prosjekt ${proj.code}.`, `Deleted project ${proj.code}.`));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke slette prosjektet.',
-      );
+      setSiblingButtonsDisabled(trigger, false);
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke slette prosjektet.');
     }
   }
 
-  async function handleDeleteEntry(entry: TimeEntry): Promise<void> {
-    if (
-      !window.confirm(
-        t(
-          `Slette ${formatEntryDuration(entry, 'nb')} på ${entry.project_code}?`,
-          `Delete ${formatEntryDuration(entry, 'en')} on ${entry.project_code}?`,
-        ),
-      )
-    )
-      return;
+  async function handleDeleteEntry(entry: TimeEntry, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
+    if (!window.confirm(t(`Slette ${formatEntryDuration(entry, 'nb')} på ${entry.project_code}?`, `Delete ${formatEntryDuration(entry, 'en')} on ${entry.project_code}?`))) return;
     setStatus(pageStatus, '');
+    trigger.disabled = true;
     try {
       await deleteTimeEntry(company.id, entry.id);
-      await refreshAll();
+      await refreshAfterWrite(refreshAll, pageStatus, t('Timeregistreringen er slettet.', 'Time entry deleted.'));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke slette timeregistreringen.',
-      );
+      trigger.disabled = false;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke slette timeregistreringen.');
     }
   }
 
-  async function handleDeleteExpense(exp: RebillExpense): Promise<void> {
-    if (
-      !window.confirm(
-        t(`Slette utlegget «${exp.description}»?`, `Delete expense "${exp.description}"?`),
-      )
-    )
-      return;
+  async function handleDeleteExpense(exp: RebillExpense, trigger: HTMLButtonElement): Promise<void> {
+    if (!mayWrite() || trigger.disabled) return;
+    if (!window.confirm(t(`Slette utlegget «${exp.description}»?`, `Delete expense "${exp.description}"?`))) return;
     setStatus(pageStatus, '');
+    trigger.disabled = true;
     try {
       await deleteRebillExpense(company.id, exp.id);
-      await refreshAll();
+      await refreshAfterWrite(refreshAll, pageStatus, t(`Slettet utlegget «${exp.description}».`, `Deleted expense "${exp.description}".`));
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke slette utlegget.',
-      );
+      trigger.disabled = false;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke slette utlegget.');
     }
   }
 
@@ -1507,6 +1544,7 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
   expenseMarkupInput.addEventListener('input', updateExpensePreview);
 
   el<HTMLButtonElement>('#prof-close').addEventListener('click', () => {
+    profSeq.next();
     activeProfitabilityProjectId = null;
     cachedProfitability = null;
     show(profitabilityPanel, false);
@@ -1533,19 +1571,11 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
   });
 
   exportCsvBtn.addEventListener('click', () => {
+    if (!company || exportCsvBtn.disabled) return;
     setStatus(pageStatus, '');
     exportCsvBtn.disabled = true;
     void downloadProjectProfitabilityCsv(company.id)
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'prosjektlonnsomhet.csv';
-        document.body.append(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      })
+      .then((blob) => triggerCsvDownload(blob, 'prosjektlonnsomhet.csv'))
       .catch((error: unknown) => {
         setStatus(
           pageStatus,
@@ -1559,82 +1589,30 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
 
   entryForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite() || entrySubmit.disabled) return;
     setStatus(entryStatus, '');
-    const data = new FormData(entryForm);
-    const projectId = Number(data.get('project_id'));
-    if (!projectId) {
-      setStatus(entryStatus, 'Velg et aktivt prosjekt først.');
-      return;
-    }
-    const rawHours = String(data.get('hours') ?? '').trim();
-    const parsedDuration = parseDurationInput(rawHours);
-    if (!parsedDuration.ok) {
-      const msg =
-        parsedDuration.reason === 'minutes_range'
-          ? t(
-              'Minutter i varighet (TT:MM) må være mellom 00 og 59.',
-              'Minutes in duration (HH:MM) must be between 00 and 59.',
-            )
-          : parsedDuration.reason === 'range'
-            ? t(
-                'Varigheten må være større enn 0 og høyst 24 timer (24:00).',
-                'Duration must be greater than 0 and at most 24 hours (24:00).',
-              )
-            : parsedDuration.reason === 'too_many_decimals'
-              ? t(
-                  'Desimaltimer kan ha høyst to desimaler (f.eks. 7,5 eller 1:20).',
-                  'Decimal hours can have at most two decimal places (e.g. 7.5 or 1:20).',
-                )
-              : t(
-                  'Skriv timer som desimaltall eller TT:MM (f.eks. 7,5 eller 1:20).',
-                  'Enter hours as a decimal or HH:MM (e.g. 7.5 or 1:20).',
-                );
-      setStatus(entryStatus, msg);
-      return;
-    }
-    const rawRate = String(data.get('hourly_rate') ?? '').trim();
-    let parsedRate: string | null = null;
-    if (rawRate !== '') {
-      parsedRate = normaliseAmount(rawRate);
-      if (parsedRate === null || parsedRate.startsWith('-')) {
-        setStatus(entryStatus, 'Skriv en gyldig timesats eller la feltet stå tomt.');
-        return;
-      }
-    }
-    const workedOn = String(data.get('worked_on') ?? '').trim();
-    const activity = String(data.get('activity') ?? '').trim();
-    const description = String(data.get('description') ?? '').trim();
     const billableBox = controlIn(entryForm, 'billable');
     const billable = billableBox instanceof HTMLInputElement ? billableBox.checked : true;
-
-    const durationPayload =
-      parsedDuration.kind === 'hhmm'
-        ? { duration_minutes: parsedDuration.durationMinutes }
-        : { hours: parsedDuration.hours };
+    const parsed = parseTimeEntryFormData(new FormData(entryForm), billable);
+    if (!parsed.ok) {
+      setStatus(entryStatus, parsed.error);
+      return;
+    }
 
     entrySubmit.disabled = true;
-    void createTimeEntry(company.id, {
-      project_id: projectId,
-      worked_on: workedOn,
-      ...durationPayload,
-      hourly_rate: parsedRate,
-      billable,
-      activity,
-      description,
-    })
-      .then(async (saved) => {
+    void createTimeEntry(company.id, parsed.payload)
+      .then((saved) => {
         controlIn(entryForm, 'hours').value = '';
         controlIn(entryForm, 'hourly_rate').value = '';
         controlIn(entryForm, 'description').value = '';
-        setStatus(
+        return refreshAfterWrite(
+          refreshAll,
           entryStatus,
           t(
             `Lagret ${formatEntryDuration(saved, 'nb')} på ${saved.project_code} (${kroner(saved.amount)}).`,
             `Saved ${formatEntryDuration(saved, 'en')} on ${saved.project_code} (${kroner(saved.amount)}).`,
           ),
-          'ok',
         );
-        await refreshAll();
       })
       .catch((error: unknown) => {
         setStatus(
@@ -1649,110 +1627,44 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
 
   projectForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite() || projectSubmit.disabled) return;
     setStatus(projectStatus, '');
-    const data = new FormData(projectForm);
-    const name = String(data.get('name') ?? '').trim();
-    const code = String(data.get('code') ?? '').trim();
-    const rawRate = String(data.get('default_hourly_rate') ?? '0').trim() || '0';
-    const parsedRate = normaliseAmount(rawRate);
-    if (parsedRate === null || parsedRate.startsWith('-')) {
-      setStatus(projectStatus, 'Skriv en gyldig standard timesats (for eksempel 1250,00).');
-      return;
-    }
-    const rawBudget = String(data.get('budget_hours') ?? '').trim();
-    let parsedBudget: string | null = null;
-    if (rawBudget !== '') {
-      parsedBudget = normaliseAmount(rawBudget);
-      if (parsedBudget === null || parsedBudget.startsWith('-') || Number(parsedBudget) <= 0) {
-        setStatus(projectStatus, 'Timebudsjett må være et tall større enn 0, eller tomt.');
-        return;
-      }
-    }
-    const rawBudgetNok = String(data.get('budget_amount_nok') ?? '').trim();
-    let parsedBudgetNok: string | null = null;
-    if (rawBudgetNok !== '') {
-      parsedBudgetNok = normaliseAmount(rawBudgetNok);
-      if (parsedBudgetNok === null || parsedBudgetNok.startsWith('-') || Number(parsedBudgetNok) <= 0) {
-        setStatus(projectStatus, 'Kostnadsbudsjett (kr) må være et tall større enn 0, eller tomt.');
-        return;
-      }
-    }
-    const billingType = String(data.get('billing_type') ?? 'timepris') as ProjectBillingType;
-    const rawFixedPrice = String(data.get('fixed_price_amount') ?? '').trim();
-    let parsedFixedPrice: string | null = null;
-    if (billingType === 'fastpris' && rawFixedPrice !== '') {
-      parsedFixedPrice = normaliseAmount(rawFixedPrice);
-      if (parsedFixedPrice === null || parsedFixedPrice.startsWith('-')) {
-        setStatus(projectStatus, 'Fastpris eks. mva må være 0 eller høyere.');
-        return;
-      }
-    }
-    const rawProgress = String(data.get('progress_percent') ?? '0').trim() || '0';
-    const parsedProgress = normaliseAmount(rawProgress);
-    if (
-      parsedProgress === null ||
-      parsedProgress.startsWith('-') ||
-      Number(parsedProgress) > 100
-    ) {
-      setStatus(projectStatus, 'Fremdrift (%) må være mellom 0 og 100.');
-      return;
-    }
-    const parentRaw = String(data.get('parent_project_id') ?? '').trim();
-    const parentProjectId = parentRaw ? Number(parentRaw) : null;
-    const partyRaw = String(data.get('party_id') ?? '').trim();
-    const partyId = partyRaw ? Number(partyRaw) : null;
-    const dimRaw = String(data.get('dimension_value_id') ?? '').trim();
-    const dimensionValueId = dimRaw ? Number(dimRaw) : null;
-    const taxCode = String(data.get('default_tax_code') ?? '3').trim();
     const activeBox = controlIn(projectForm, 'active');
     const active = activeBox instanceof HTMLInputElement ? activeBox.checked : true;
+    const isEdit = editingProjectId !== null;
+    const parsed = parseProjectFormData(new FormData(projectForm), {
+      active,
+      isEdit,
+      defaultTaxCode: company.vat_registered ? '3' : '0',
+    });
+    if (!parsed.ok) {
+      setStatus(projectStatus, parsed.error);
+      return;
+    }
 
     projectSubmit.disabled = true;
+    const targetEditId = editingProjectId;
     const action =
-      editingProjectId === null
-        ? createExtendedTimeProject(company.id, {
-            code: code || null,
-            name,
-            party_id: partyId,
-            dimension_value_id: dimensionValueId,
-            default_hourly_rate: parsedRate,
-            default_tax_code: taxCode,
-            budget_hours: parsedBudget,
-            billing_type: billingType,
-            fixed_price_amount: parsedFixedPrice,
-            budget_amount_nok: parsedBudgetNok,
-            parent_project_id: parentProjectId,
-            progress_percent: parsedProgress,
-          })
-        : updateExtendedTimeProject(company.id, editingProjectId, {
-            code: code || undefined,
-            name,
-            party_id: partyId,
-            dimension_value_id: dimensionValueId,
-            default_hourly_rate: parsedRate,
-            default_tax_code: taxCode,
-            budget_hours: parsedBudget,
-            billing_type: billingType,
-            fixed_price_amount: parsedFixedPrice,
-            budget_amount_nok: parsedBudgetNok,
-            parent_project_id: parentProjectId,
-            progress_percent: parsedProgress,
-            active,
-          });
+      targetEditId === null
+        ? createExtendedTimeProject(company.id, parsed.payload as ExtendedCreateTimeProjectPayload)
+        : updateExtendedTimeProject(
+            company.id,
+            targetEditId,
+            parsed.payload as ExtendedUpdateTimeProjectPayload,
+          );
 
     void action
-      .then(async (saved) => {
-        const wasEdit = editingProjectId !== null;
+      .then((saved) => {
+        const wasEdit = targetEditId !== null;
         resetProjectForm();
         projectFormOpen = false;
-        setStatus(
+        return refreshAfterWrite(
+          refreshAll,
           pageStatus,
           wasEdit
             ? `Oppdaterte prosjekt ${saved.code} (${saved.name}).`
             : `Opprettet prosjekt ${saved.code} (${saved.name}).`,
-          'ok',
         );
-        await refreshAll();
       })
       .catch((error: unknown) => {
         setStatus(
@@ -1767,50 +1679,29 @@ import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro
 
   expenseForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!mayWrite() || expenseSubmit.disabled) return;
     setStatus(expenseStatus, '');
-    const data = new FormData(expenseForm);
-    const projectId = Number(data.get('project_id'));
-    if (!projectId) {
-      setStatus(expenseStatus, 'Velg et aktivt prosjekt først.');
+    const parsed = parseRebillExpenseFormData(
+      new FormData(expenseForm),
+      company.vat_registered ? '3' : '0',
+    );
+    if (!parsed.ok) {
+      setStatus(expenseStatus, parsed.error);
       return;
     }
-    const description = String(data.get('description') ?? '').trim();
-    const rawCost = String(data.get('cost_amount') ?? '').trim();
-    const parsedCost = normaliseAmount(rawCost);
-    if (parsedCost === null || parsedCost.startsWith('-') || Number(parsedCost) <= 0) {
-      setStatus(expenseStatus, 'Skriv en gyldig kostpris eks. mva (større enn 0).');
-      return;
-    }
-    const rawMarkup = String(data.get('markup_percent') ?? '0').trim() || '0';
-    const parsedMarkup = normaliseAmount(rawMarkup);
-    if (parsedMarkup === null || parsedMarkup.startsWith('-')) {
-      setStatus(expenseStatus, 'Påslag må være 0 eller høyere.');
-      return;
-    }
-    const taxCode = String(data.get('tax_code') ?? '3').trim();
-    const txRaw = String(data.get('transaction_pk') ?? '').trim();
-    const transactionPk = txRaw ? Number(txRaw) : null;
 
     expenseSubmit.disabled = true;
-    void createRebillExpense(company.id, {
-      project_id: projectId,
-      transaction_pk: transactionPk,
-      description,
-      cost_amount: parsedCost,
-      markup_percent: parsedMarkup,
-      tax_code: taxCode,
-    })
-      .then(async (saved) => {
+    void createRebillExpense(company.id, parsed.payload)
+      .then((saved) => {
         expenseForm.reset();
         expenseMarkupInput.value = '0';
         expenseTaxSelect.value = company.vat_registered ? '3' : '0';
         updateExpensePreview();
-        setStatus(
+        return refreshAfterWrite(
+          refreshAll,
           expenseStatus,
           `La til utlegg «${saved.description}» (${kroner(saved.billable_amount)} til kunde).`,
-          'ok',
         );
-        await refreshAll();
       })
       .catch((error: unknown) => {
         setStatus(

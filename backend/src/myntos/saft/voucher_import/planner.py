@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.saft.errors import SaftWrongYearError
+from myntos.saft.formats.common import format_day_nb as _day
 from myntos.saft.mapping import (
     AccountMappingChoice,
     load_company_mappings,
@@ -66,7 +67,6 @@ from myntos.saft.voucher_import.types import (
     PlannedLine,
     PlannedVoucher,
     VoucherImport,
-    _day,
     _document,
     _record_id,
     _settles_vat,
@@ -221,7 +221,8 @@ async def plan(
         moved = {**ib_moved, **{k: v.target_number for k, v in saved_mappings.items()}}
     else:
         effective_choices = account_mappings
-        moved = {k: v.target_number for k, v in account_mappings.items()}
+        # Preserve standing opening-balance account moves unless explicitly overridden.
+        moved = {**ib_moved, **{k: v.target_number for k, v in account_mappings.items()}}
     source_accounts = {account.account_id: account for account in balances.accounts}
     sorting = _Dimensions(
         company, balances.analysis, source_accounts, await _company_dimensions(db, company)
@@ -246,6 +247,8 @@ async def plan(
     reverse_charges: set[str] = set()
     reverse_charge_lines = turned = based = 0
     unbalanced: list[str] = []
+    zero_amount_vat: list[str] = []
+    invalid_tax_rates: list[str] = []
     unknown_accounts: set[str] = set()
     unknown_codes: set[str] = set()
     vat_folded: set[str] = set()
@@ -320,6 +323,7 @@ async def plan(
             matched_legacy_parts.add((chosen[0], chosen[1]))
 
     seen_in_file: dict[str, int] = defaultdict(int)
+    allocated_numbers: set[str] = set()
 
     for tx_idx, transaction in enumerate(found.transactions):
         parts = parts_by_date(transaction)
@@ -335,13 +339,21 @@ async def plan(
                 continue
             is_colliding = tx_key in colliding_keys
             journal_no = voucher_number(transaction, on, include_journal=True)
-            number = journal_no if is_colliding else voucher_number(transaction, on)
-            if number in seen_in_file:
-                seen_in_file[number] += 1
-                suffix = f"-{seen_in_file[number]}"
-                number = f"{number[: 64 - len(suffix)]}{suffix}"
+            base_number = journal_no if is_colliding else voucher_number(transaction, on)
+            number = base_number
+            if number in allocated_numbers:
+                counter = max(seen_in_file[base_number] + 1, 2)
+                while True:
+                    suffix = f"-{counter}"
+                    candidate = f"{base_number[: 64 - len(suffix)]}{suffix}"
+                    if candidate not in allocated_numbers:
+                        number = candidate
+                        seen_in_file[base_number] = counter
+                        break
+                    counter += 1
             else:
-                seen_in_file[number] = 1
+                seen_in_file[base_number] = max(seen_in_file[base_number], 1)
+            allocated_numbers.add(number)
             if (
                 number in existing
                 or (not is_colliding and journal_no in existing)
@@ -354,10 +366,16 @@ async def plan(
                 continue
             lines: list[PlannedLine] = []
             records: set[str] = set()
+            has_zero_amount_vat = False
+            has_invalid_tax_rate = False
             for index, source_line in enumerate(source_lines, start=1):
-                if source_line.amount == ZERO and all(
-                    tax.debit_tax == tax.credit_tax == ZERO for tax in source_line.taxes
-                ):
+                if source_line.amount == ZERO:
+                    if all(tax.debit_tax == tax.credit_tax == ZERO for tax in source_line.taxes):
+                        continue
+                    # A zero-amount line carrying non-zero VAT cannot be posted
+                    # (TransactionLine requires debit > 0 XOR credit > 0); refuse
+                    # in plan() rather than crashing with 500 in post().
+                    has_zero_amount_vat = True
                     continue
                 line = vat_as_kept(source_line, file_codes)
                 if len(line.taxes) < len(source_line.taxes):
@@ -411,10 +429,30 @@ async def plan(
                     shares = [(line.amount, line.taxes[0])]
                 elif len(shares) > 1:
                     codes_shared += 1
+                raw_curr = (line.currency_code or "").strip().upper()
+                safe_currency_code: str | None = (
+                    raw_curr
+                    if len(raw_curr) == 3
+                    and raw_curr.isascii()
+                    and raw_curr.isalpha()
+                    and raw_curr != "NOK"
+                    else None
+                )
+                safe_curr_amt_total: Decimal | None = None
+                if (
+                    safe_currency_code is not None
+                    and line.currency_amount is not None
+                    and line.currency_amount.is_finite()
+                    and abs(line.currency_amount.adjusted()) <= 18
+                ):
+                    try:
+                        safe_curr_amt_total = line.currency_amount.quantize(ZERO)
+                    except InvalidOperation:
+                        safe_curr_amt_total = None
                 currency_amounts = (
-                    _shared(line.currency_amount, [amount for amount, _ in shares])
-                    if line.currency_amount is not None and len(shares) > 1
-                    else [line.currency_amount] * len(shares)
+                    _shared(safe_curr_amt_total, [amount for amount, _ in shares])
+                    if safe_curr_amt_total is not None and len(shares) > 1
+                    else [safe_curr_amt_total] * len(shares)
                 )
                 sorted_by = sorting.of(line)
                 for part, ((amount, taxed), currency_amount) in enumerate(
@@ -442,6 +480,28 @@ async def plan(
                             dropped_codes += 1
                         else:
                             tax_code = code.code
+                    tax_rate: Decimal | None = None
+                    if tax_code is not None and taxed is not None:
+                        if (
+                            not taxed.percentage.is_finite()
+                            or taxed.percentage < ZERO
+                            or taxed.percentage >= Decimal("100000")
+                        ):
+                            has_invalid_tax_rate = True
+                            continue
+                        computed_rate = (taxed.percentage / 100).quantize(_RATE)
+                        if computed_rate < ZERO or computed_rate >= Decimal("1000"):
+                            has_invalid_tax_rate = True
+                            continue
+                        tax_rate = ZERO.quantize(_RATE) if computed_rate == ZERO else computed_rate
+                    safe_exchange_rate: Decimal | None = None
+                    if (
+                        safe_currency_code is not None
+                        and line.exchange_rate is not None
+                        and line.exchange_rate.is_finite()
+                        and ZERO < line.exchange_rate < Decimal("10000000000")
+                    ):
+                        safe_exchange_rate = line.exchange_rate.quantize(Decimal("0.00000001"))
                     lines.append(
                         PlannedLine(
                             record_id=_record_id(line, index, part, records),
@@ -451,21 +511,23 @@ async def plan(
                             credit=-amount if amount < ZERO else ZERO,
                             party_pk=party_pk,
                             tax_code=tax_code,
-                            tax_rate=(
-                                (taxed.percentage / 100).quantize(_RATE)
-                                if tax_code is not None and taxed is not None
-                                else None
-                            ),
+                            tax_rate=tax_rate,
                             tax_base=abs(taxed.base) if tax_code and taxed else None,
                             debit_tax=taxed.debit_tax if tax_code and taxed else None,
                             credit_tax=taxed.credit_tax if tax_code and taxed else None,
                             spesifikasjon=spesifikasjon if tax_code else None,
-                            currency_code=line.currency_code,
+                            currency_code=safe_currency_code,
                             currency_amount=currency_amount,
-                            exchange_rate=line.exchange_rate,
+                            exchange_rate=safe_exchange_rate,
                             dimensions=sorted_by,
                         )
                     )
+            if has_zero_amount_vat:
+                zero_amount_vat.append(number)
+                continue
+            if has_invalid_tax_rate:
+                invalid_tax_rates.append(number)
+                continue
             if len(lines) < 2:
                 # Nothing but lines of nothing: there is no entry to make.
                 continue
@@ -497,6 +559,29 @@ async def plan(
                 + ", ".join(unbalanced[:_NAMED])
                 + (" …" if len(unbalanced) > _NAMED else "")
                 + ". Ta ut filen på nytt; rett dem i det gamle programmet hvis det gjentar seg.",
+            )
+        )
+    if zero_amount_vat:
+        findings.append(
+            feil(
+                "nullbelop_med_mva",
+                f"{len(zero_amount_vat)} bilag i filen har en linje med 0,00 kr i beløp og "
+                "mva-beløp samtidig, som ikke kan føres: "
+                + ", ".join(zero_amount_vat[:_NAMED])
+                + (" …" if len(zero_amount_vat) > _NAMED else "")
+                + ". Rett bilaget i det gamle programmet eller ta ut filen på nytt.",
+            )
+        )
+    if invalid_tax_rates:
+        unique_invalid_rates = list(dict.fromkeys(invalid_tax_rates))
+        findings.append(
+            feil(
+                "ugyldig_mva_sats",
+                f"{len(unique_invalid_rates)} bilag i filen har en ugyldig mva-sats som ikke kan "
+                "føres: "
+                + ", ".join(unique_invalid_rates[:_NAMED])
+                + (" …" if len(unique_invalid_rates) > _NAMED else "")
+                + ". Rett bilaget i det gamle programmet eller ta ut filen på nytt.",
             )
         )
     if unknown_accounts:
@@ -690,7 +775,7 @@ async def plan(
                 "fra Myntos: Myntos vet ikke at den er sendt.",
             )
         )
-    if not vouchers and not unbalanced:
+    if not vouchers and not unbalanced and not zero_amount_vat and not invalid_tax_rates:
         findings.append(
             merknad("ingen_bilag", f"Filen har ingen nye bilag til og med {_day(through)}.")
         )

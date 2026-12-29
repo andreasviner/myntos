@@ -23,7 +23,7 @@ export interface FakturaContextInput {
   finalBody: FakturaPayload;
 }
 
-function cleanStr(value: string | null | undefined): string | null {
+export function cleanStr(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;

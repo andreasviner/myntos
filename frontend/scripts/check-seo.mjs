@@ -84,63 +84,87 @@ const decode = (text) =>
   text.replace(/&(?:amp|lt|gt|quot|#39|#x27);/g, (entity) => HTML_ENTITIES[entity] ?? entity);
 
 function attr(tag, name) {
-  const match = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
-  return match === null ? null : decode(match[1]);
+  const match = tag.match(new RegExp(`\\s${name}=(?:"([^"]*)"|'([^']*)')`, 'i'));
+  return match === null ? null : decode(match[1] ?? match[2] ?? '');
 }
 
 function metas(html, key, value) {
-  return [...html.matchAll(/<meta\b[^>]*>/g)].map((m) => m[0]).filter((tag) => attr(tag, key) === value);
+  return [...html.matchAll(/<meta\b[^>]*>/gi)].map((m) => m[0]).filter((tag) => attr(tag, key) === value);
 }
 
 function stripTagBlock(html, tagName) {
   const openNeedle = `<${tagName}`;
   const closeNeedle = `</${tagName}`;
-  let out = html;
-  for (;;) {
-    const lower = out.toLowerCase();
-    let cursor = 0;
-    let rebuilt = '';
-    let removed = false;
-    while (cursor < out.length) {
-      const start = lower.indexOf(openNeedle, cursor);
-      if (start === -1) {
-        rebuilt += out.slice(cursor);
-        break;
-      }
-      const afterOpen = lower[start + openNeedle.length] ?? '';
-      if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
-        rebuilt += out.slice(cursor, start + openNeedle.length);
-        cursor = start + openNeedle.length;
+  const allowNesting = tagName === 'template' || tagName === 'svg';
+  const lower = html.toLowerCase();
+  let cursor = 0;
+  let rebuilt = '';
+
+  while (cursor < html.length) {
+    const start = lower.indexOf(openNeedle, cursor);
+    if (start === -1) {
+      rebuilt += html.slice(cursor);
+      break;
+    }
+    const afterOpen = lower[start + openNeedle.length] ?? '';
+    if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
+      rebuilt += html.slice(cursor, start + openNeedle.length);
+      cursor = start + openNeedle.length;
+      continue;
+    }
+    const openEnd = html.indexOf('>', start + openNeedle.length);
+    if (openEnd === -1) {
+      rebuilt += html.slice(cursor);
+      break;
+    }
+    if (html[openEnd - 1] === '/') {
+      rebuilt += html.slice(cursor, start);
+      cursor = openEnd + 1;
+      continue;
+    }
+
+    let depth = 1;
+    let scanPos = openEnd + 1;
+    let closeEnd = -1;
+    while (scanPos < lower.length && depth > 0) {
+      const nextClose = lower.indexOf(closeNeedle, scanPos);
+      if (nextClose === -1) break;
+      const nextOpen = allowNesting ? lower.indexOf(openNeedle, scanPos) : -1;
+
+      if (nextOpen !== -1 && nextOpen < nextClose) {
+        const afterNestedOpen = lower[nextOpen + openNeedle.length] ?? '';
+        if (afterNestedOpen === '>' || /\s/.test(afterNestedOpen) || afterNestedOpen === '/') {
+          const nestedOpenEnd = html.indexOf('>', nextOpen + openNeedle.length);
+          if (nestedOpenEnd === -1) break;
+          if (html[nestedOpenEnd - 1] !== '/') depth += 1;
+          scanPos = nestedOpenEnd + 1;
+          continue;
+        }
+        scanPos = nextOpen + openNeedle.length;
         continue;
       }
-      const openEnd = out.indexOf('>', start + openNeedle.length);
-      if (openEnd === -1) {
-        rebuilt += out.slice(cursor);
-        break;
+
+      const afterClose = lower[nextClose + closeNeedle.length] ?? '';
+      if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
+        const endGt = html.indexOf('>', nextClose + closeNeedle.length);
+        if (endGt === -1) break;
+        depth -= 1;
+        scanPos = endGt + 1;
+        if (depth === 0) closeEnd = endGt;
+        continue;
       }
-      let closePos = openEnd + 1;
-      let closeEnd = -1;
-      while (closePos < lower.length) {
-        const idx = lower.indexOf(closeNeedle, closePos);
-        if (idx === -1) break;
-        const afterClose = lower[idx + closeNeedle.length] ?? '';
-        if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
-          closeEnd = out.indexOf('>', idx + closeNeedle.length);
-          break;
-        }
-        closePos = idx + closeNeedle.length;
-      }
-      if (closeEnd === -1) {
-        rebuilt += out.slice(cursor);
-        break;
-      }
-      rebuilt += out.slice(cursor, start);
-      cursor = closeEnd + 1;
-      removed = true;
+      scanPos = nextClose + closeNeedle.length;
     }
-    if (!removed) return rebuilt;
-    out = rebuilt;
+
+    if (closeEnd === -1) {
+      rebuilt += html.slice(cursor);
+      break;
+    }
+    rebuilt += html.slice(cursor, start);
+    cursor = closeEnd + 1;
   }
+
+  return rebuilt;
 }
 
 /** The document as a crawler that ignores <template>, <script> and <style> sees it. */
@@ -156,18 +180,64 @@ const files = walk(DIST);
 const htmlFiles = files.filter((file) => file.endsWith('.html') && !/google[0-9a-f]+\.html$/.test(file));
 const filePaths = new Set(files.map(urlPathOf));
 
+/** Extract JSON-LD script payloads linearly without `<script>` regexes (avoids CodeQL `js/bad-tag-filter`). */
+function extractJsonLdBlocks(html) {
+  const blocks = [];
+  const lower = html.toLowerCase();
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = lower.indexOf('<script', cursor);
+    if (start === -1) break;
+    const afterOpen = lower[start + 7] ?? '';
+    if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
+      cursor = start + 7;
+      continue;
+    }
+    const openEnd = html.indexOf('>', start + 7);
+    if (openEnd === -1) break;
+    let closePos = openEnd + 1;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (closePos < lower.length) {
+      const idx = lower.indexOf('</script', closePos);
+      if (idx === -1) break;
+      const afterClose = lower[idx + 8] ?? '';
+      if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
+        closeStart = idx;
+        closeEnd = html.indexOf('>', idx + 8);
+        break;
+      }
+      closePos = idx + 8;
+    }
+    if (closeStart === -1 || closeEnd === -1) break;
+    const openTag = html.slice(start, openEnd + 1);
+    if (/\btype=["']application\/ld\+json["']/i.test(openTag)) {
+      blocks.push(html.slice(openEnd + 1, closeStart));
+    }
+    cursor = closeEnd + 1;
+  }
+  return blocks;
+}
+
 const pages = htmlFiles.map((file) => {
   const html = readFileSync(file, 'utf8');
   const path = urlPathOf(file);
-  const robots = metas(html, 'name', 'robots').map((tag) => attr(tag, 'content') ?? '');
+  const visible = visibleMarkup(html);
+  const withoutSvg = stripTagBlock(visible, 'svg');
+  const robots = metas(visible, 'name', 'robots').map((tag) => attr(tag, 'content') ?? '');
   return {
     path,
     html,
+    visible,
     indexable: !robots.some((content) => content.includes('noindex')),
-    titles: [...html.matchAll(/<title>([\s\S]*?)<\/title>/g)].map((m) => decode(m[1]).trim()),
-    descriptions: metas(html, 'name', 'description').map((tag) => attr(tag, 'content') ?? ''),
-    canonicals: [...html.matchAll(/<link\b[^>]*rel="canonical"[^>]*>/g)].map((m) => attr(m[0], 'href')),
-    ids: new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])),
+    titles: [...withoutSvg.matchAll(/<title\b[^>]*>([\s\S]*?)<\/title>/gi)].map((m) =>
+      decode(m[1]).trim(),
+    ),
+    descriptions: metas(visible, 'name', 'description').map((tag) => attr(tag, 'content') ?? ''),
+    canonicals: [...visible.matchAll(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi)].map((m) =>
+      attr(m[0], 'href'),
+    ),
+    ids: new Set([...visible.matchAll(/\sid=(?:"([^"]+)"|'([^']+)')/g)].map((m) => m[1] ?? m[2])),
   };
 });
 const byPath = new Map(pages.map((page) => [page.path, page]));
@@ -222,20 +292,20 @@ for (const page of pages) {
   if (page.canonicals.length !== 1 || page.canonicals[0] !== expected) {
     fail(where, `canonical is ${JSON.stringify(page.canonicals)}, expected ${expected}`);
   }
-  const ogUrl = metas(page.html, 'property', 'og:url').map((tag) => attr(tag, 'content'));
+  const ogUrl = metas(page.visible, 'property', 'og:url').map((tag) => attr(tag, 'content'));
   if (ogUrl.length !== 1 || ogUrl[0] !== expected) fail(where, `og:url is ${JSON.stringify(ogUrl)}`);
-  const ogTitle = metas(page.html, 'property', 'og:title').map((tag) => attr(tag, 'content'));
+  const ogTitle = metas(page.visible, 'property', 'og:title').map((tag) => attr(tag, 'content'));
   if (ogTitle.length !== 1 || ogTitle[0] !== title) fail(where, 'og:title is not the page title');
 
   if (!sitemapUrls.has(expected)) fail(where, 'indexable but missing from the sitemap');
 
-  const visible = visibleMarkup(page.html);
-  const h1s = visible.match(/<h1\b/g)?.length ?? 0;
+  const visible = page.visible;
+  const h1s = visible.match(/<h1\b/gi)?.length ?? 0;
   if (h1s !== 1) fail(where, `${h1s} <h1> outside <template>, expected one`);
 
-  for (const match of page.html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+  for (const payload of extractJsonLdBlocks(page.html)) {
     try {
-      const data = JSON.parse(match[1]);
+      const data = JSON.parse(payload);
       if (!Array.isArray(data['@graph']) || data['@graph'].length === 0) {
         fail(where, 'JSON-LD without @graph');
         continue;
@@ -266,8 +336,15 @@ for (const page of pages) {
     }
   }
 
-  for (const match of visible.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
-    const href = decode(match[1]);
+  for (const match of visible.matchAll(/<a\b[^>]*\shref=(?:"([^"]+)"|'([^']+)')/g)) {
+    const href = decode(match[1] ?? match[2] ?? '');
+    if (href.startsWith('#')) {
+      const fragment = href.slice(1);
+      if (fragment && !page.ids.has(fragment)) {
+        fail(where, `links to ${href}, but ${where} has no id="${fragment}"`);
+      }
+      continue;
+    }
     if (!href.startsWith('/') || href.startsWith('//')) continue;
     const [pathAndQuery, fragment] = href.split('#');
     const path = pathAndQuery.split('?')[0];
@@ -282,9 +359,9 @@ for (const page of pages) {
   // Signed-in app menus live inside `<template data-auth-inn-template>` on
   // public pages so search crawlers never burn crawl budget on ~65 noindex
   // login-redirecting app routes from every page in the sitemap.
-  const visibleHeader = visible.match(/<header\b[\s\S]*?<\/header>/)?.[0] ?? '';
-  for (const match of visibleHeader.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
-    const href = decode(match[1]);
+  const visibleHeader = visible.match(/<header\b[\s\S]*?<\/header>/i)?.[0] ?? '';
+  for (const match of visibleHeader.matchAll(/<a\b[^>]*\shref=(?:"([^"]+)"|'([^']+)')/gi)) {
+    const href = decode(match[1] ?? match[2] ?? '');
     if (!href.startsWith('/') || href.startsWith('//')) continue;
     const path = href.split('#')[0].split('?')[0];
     const target = byPath.get(path);
@@ -319,9 +396,9 @@ if (home === undefined) {
     }
     return out;
   }
-  for (const match of home.html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+  for (const payload of extractJsonLdBlocks(home.html)) {
     try {
-      const wrongNames = collectJsonLdNames(JSON.parse(match[1])).filter((n) => n !== 'Myntos');
+      const wrongNames = collectJsonLdNames(JSON.parse(payload)).filter((n) => n !== 'Myntos');
       if (wrongNames.length > 0) {
         fail('/', `JSON-LD carries non-"Myntos" name(s) that break OAuth brand review: ${JSON.stringify(wrongNames)}`);
       }
@@ -335,14 +412,19 @@ if (!byPath.get('/404.html')?.html.includes('noindex')) fail('/404.html', 'missi
 
 // --- robots.txt & llms documents --------------------------------------------
 
-const robots = readFileSync(join(DIST, 'robots.txt'), 'utf8');
-if (!robots.includes(`Sitemap: ${SITE}/sitemap-index.xml`)) fail('robots.txt', 'does not name sitemap-index.xml');
-for (const line of robots.split('\n')) {
-  if (/^\s*Disallow:\s*\S/i.test(line)) fail('robots.txt', `refuses something: «${line.trim()}» (see the comment in the file)`);
-}
-for (const agent of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'PerplexityBot', 'ClaudeBot', 'Claude-SearchBot']) {
-  if (!new RegExp(`^User-agent:\\s*${agent}\\s*$`, 'mi').test(robots)) {
-    fail('robots.txt', `does not explicitly allow ${agent}`);
+const robotsPath = join(DIST, 'robots.txt');
+if (!existsSync(robotsPath)) {
+  fail('robots.txt', 'missing from build output');
+} else {
+  const robots = readFileSync(robotsPath, 'utf8');
+  if (!robots.includes(`Sitemap: ${SITE}/sitemap-index.xml`)) fail('robots.txt', 'does not name sitemap-index.xml');
+  for (const line of robots.split('\n')) {
+    if (/^\s*Disallow:\s*\S/i.test(line)) fail('robots.txt', `refuses something: «${line.trim()}» (see the comment in the file)`);
+  }
+  for (const agent of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'PerplexityBot', 'ClaudeBot', 'Claude-SearchBot']) {
+    if (!new RegExp(`^User-agent:\\s*${agent}\\s*$`, 'mi').test(robots)) {
+      fail('robots.txt', `does not explicitly allow ${agent}`);
+    }
   }
 }
 

@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import ssl
+import time
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlparse
@@ -32,9 +34,17 @@ import httpx
 from myntos.domain.webhooks.errors import InvalidWebhookUrlError
 
 MAX_URL_LENGTH = 500
+_MAX_HOSTNAME_LENGTH = 253
+_DNS_TIMEOUT_SECONDS = 5.0
+_MAX_CONNECT_IPS = 4
 
 # RFC 6598 Shared Address Space (CGNAT / cloud internal overlays such as Tailscale).
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+# RFC 6052 Well-Known Prefix and RFC 8215 Local-Use Prefix for NAT64 IPv4/IPv6 translation.
+_NAT64_WELL_KNOWN_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_NETWORK = ipaddress.ip_network("64:ff9b:1::/48")
+# Standard RFC 1123 DNS hostname label (after IDNA punycode normalization).
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 _BLOCKED_HOST_EXACT = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
 _BLOCKED_HOST_SUFFIXES = (
@@ -51,13 +61,16 @@ HostResolver = Callable[[str, int], list[Any]]
 def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Return True if ``ip`` is loopback, private, link-local, site-local, CGNAT, or non-global."""
     if isinstance(ip, ipaddress.IPv6Address):
+        # Any interface-scoped IPv6 address (e.g. ``%eth0`` or ``%wg0``) targets a local link.
+        if ip.scope_id is not None:
+            return True
         if ip.ipv4_mapped is not None:
             return is_blocked_ip(ip.ipv4_mapped)
         if ip.sixtofour is not None and is_blocked_ip(ip.sixtofour):
             return True
         if ip.teredo is not None and (is_blocked_ip(ip.teredo[0]) or is_blocked_ip(ip.teredo[1])):
             return True
-        if ip.is_site_local:
+        if ip.is_site_local or ip in _NAT64_WELL_KNOWN_NETWORK or ip in _NAT64_LOCAL_NETWORK:
             return True
     if (
         ip.is_private
@@ -146,9 +159,30 @@ def validate_webhook_url(url: str, *, allow_insecure: bool = False) -> str:
     if not raw_host:
         raise InvalidWebhookUrlError("webhook-adressen mangler vertsnavn")
 
-    host = raw_host.rstrip(".").lower()
+    # Reject backslashes in authority, percent-encoded / zone-scoped hosts,
+    # and empty DNS labels like ``hooks.example.com..``.
+    if "\\" in parsed.netloc or "%" in raw_host or ".." in raw_host:
+        raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn")
+
+    host = raw_host.removesuffix(".").lower()
     if not host:
         raise InvalidWebhookUrlError("webhook-adressen mangler gyldig vertsnavn")
+
+    # Cross-check with httpx.URL so stage-1 validation never disagrees with the
+    # HTTP client that executes the outbound request.
+    try:
+        httpx_url = httpx.URL(cleaned)
+    except httpx.InvalidURL as error:
+        raise InvalidWebhookUrlError("webhook-adressen har ugyldig URL-format") from error
+    if httpx_url.username or httpx_url.password:
+        raise InvalidWebhookUrlError(
+            "webhook-adressen kan ikke inneholde brukernavn eller passord i URL-en"
+        )
+    default_port = 443 if scheme == "https" else 80
+    if httpx_url.scheme.lower() != scheme or (httpx_url.port or default_port) != (
+        port or default_port
+    ):
+        raise InvalidWebhookUrlError("webhook-adressen har ugyldig URL-format")
 
     if allow_insecure:
         return cleaned
@@ -159,13 +193,15 @@ def validate_webhook_url(url: str, *, allow_insecure: bool = False) -> str:
             raise InvalidWebhookUrlError(
                 "webhook-adressen kan ikke peke på private, lokale eller reserverte IP-adresser"
             )
+        if _parse_ip_literal(httpx_url.host.rstrip(".").lower()) != ip:
+            raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn")
         return cleaned
 
     # IDNA-normalize non-ASCII hostnames (e.g. full-width dots like ``127.0。0.1``)
     # before applying hostname/IP blocklists so stage-1 validation agrees with
     # httpx's IDNA normalization.
     try:
-        ascii_host = host.encode("idna").decode("ascii").rstrip(".").lower()
+        ascii_host = host.encode("idna").decode("ascii").removesuffix(".").lower()
     except UnicodeError as error:
         raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn") from error
 
@@ -191,6 +227,19 @@ def validate_webhook_url(url: str, *, allow_insecure: bool = False) -> str:
     # Reject non-standard dotted IPv4 forms (octal 0177.0.0.1, hex 0x7f.0.0.1, short 127.1).
     if _looks_like_obfuscated_ipv4(ascii_host):
         raise InvalidWebhookUrlError("webhook-adressen har et ugyldig IP-format og kan ikke brukes")
+
+    if len(ascii_host) > _MAX_HOSTNAME_LENGTH or not all(
+        _DNS_LABEL_RE.match(label) for label in ascii_host.split(".")
+    ):
+        raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn")
+
+    httpx_host = httpx_url.host.removesuffix(".").lower()
+    try:
+        httpx_ascii_host = httpx_host.encode("idna").decode("ascii").removesuffix(".").lower()
+    except UnicodeError as error:
+        raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn") from error
+    if httpx_ascii_host != ascii_host:
+        raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn")
 
     return cleaned
 
@@ -218,6 +267,7 @@ async def verify_host_addresses_async(
     *,
     allow_insecure: bool = False,
     resolver: HostResolver | None = None,
+    dns_timeout: float = _DNS_TIMEOUT_SECONDS,
 ) -> list[str]:
     """Resolve ``url``'s host without blocking the event loop and refuse private/local IPs."""
     cleaned = validate_webhook_url(url, allow_insecure=allow_insecure)
@@ -234,13 +284,21 @@ async def verify_host_addresses_async(
             raise InvalidWebhookUrlError("webhook-adressen peker på en blokkert IP-adresse")
         return [str(literal)]
 
+    bounded_dns = max(0.1, dns_timeout)
     try:
         if resolver is not None:
-            infos = await asyncio.to_thread(resolver, host, port)
+            infos = await asyncio.wait_for(
+                asyncio.to_thread(resolver, host, port), timeout=bounded_dns
+            )
         else:
             loop = asyncio.get_running_loop()
-            infos = list(await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM))
-    except OSError as error:
+            infos = list(
+                await asyncio.wait_for(
+                    loop.getaddrinfo(host, port, type=socket.SOCK_STREAM),
+                    timeout=bounded_dns,
+                )
+            )
+    except (OSError, TimeoutError) as error:
         raise InvalidWebhookUrlError(
             "kunne ikke slå opp vertsnavnet for webhook-adressen"
         ) from error
@@ -302,38 +360,57 @@ class _SsrfCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.AsyncNetworkStream:
+        effective_timeout = timeout if (timeout is not None and timeout > 0) else 10.0
+        deadline = time.monotonic() + effective_timeout
         target_hosts = [host]
         if not self._allow_insecure:
-            clean_host = host.rstrip(".")
+            clean_host = host.removesuffix(".")
+            if not clean_host or ".." in host or "%" in clean_host or "\\" in clean_host:
+                raise InvalidWebhookUrlError("webhook-adressen har et ugyldig vertsnavn")
             literal = _parse_ip_literal(clean_host)
             if literal is not None:
                 if is_blocked_ip(literal):
                     raise InvalidWebhookUrlError("webhook-adressen peker på en blokkert IP-adresse")
                 target_hosts = [str(literal)]
             else:
+                dns_budget = min(_DNS_TIMEOUT_SECONDS, max(0.1, deadline - time.monotonic()))
                 try:
                     if self._resolver is not None:
-                        infos = await asyncio.to_thread(self._resolver, clean_host, port)
+                        infos = await asyncio.wait_for(
+                            asyncio.to_thread(self._resolver, clean_host, port),
+                            timeout=dns_budget,
+                        )
                     else:
                         loop = asyncio.get_running_loop()
                         infos = list(
-                            await loop.getaddrinfo(clean_host, port, type=socket.SOCK_STREAM)
+                            await asyncio.wait_for(
+                                loop.getaddrinfo(clean_host, port, type=socket.SOCK_STREAM),
+                                timeout=dns_budget,
+                            )
                         )
+                except TimeoutError as error:
+                    raise httpcore.ConnectTimeout("DNS lookup timed out") from error
                 except OSError as error:
                     raise InvalidWebhookUrlError(
                         "kunne ikke slå opp vertsnavnet for webhook-adressen"
                     ) from error
-                target_hosts = _validate_resolved_infos(infos)
+                # Validate EVERY resolved IP first (so private IPs cannot hide
+                # past the connect cap), then cap how many IPs are attempted.
+                target_hosts = _validate_resolved_infos(infos)[:_MAX_CONNECT_IPS]
 
-        # Try every validated address in order so dual-stack hosts with an
-        # unreachable IPv6 AAAA record fall through cleanly to IPv4.
+        # Try up to _MAX_CONNECT_IPS validated addresses under one shared
+        # deadline so dual-stack hosts fall through cleanly without multiplying
+        # timeouts across arbitrary A/AAAA record lists.
         last_error: Exception | None = None
         for target_host in target_hosts:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpcore.ConnectTimeout("connection timed out")
             try:
                 return await self._inner.connect_tcp(
                     host=target_host,
                     port=port,
-                    timeout=timeout,
+                    timeout=remaining,
                     local_address=local_address,
                     socket_options=socket_options,
                 )

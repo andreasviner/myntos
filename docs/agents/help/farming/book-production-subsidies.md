@@ -23,7 +23,7 @@ type for each, so the books show what the farm received for what.
 ## Before they start
 
 - The farming add-on must be on: [Turn on farming](https://myntos.no/llms/help/farming/turn-on-farming.md).
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The tilskuddsbrev, and the payment in the bank.
 
 ## Steps

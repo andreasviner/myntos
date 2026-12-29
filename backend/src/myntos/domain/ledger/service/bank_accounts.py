@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+import re
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from myntos.core.clock import oslo_today
 from myntos.domain.bank import camt
 from myntos.domain.faktura import kid as faktura_kid
 from myntos.domain.ledger import kontoplan
@@ -15,7 +20,7 @@ from myntos.domain.ledger.bankkonto import (
     validate_external_account,
     validate_iban,
 )
-from myntos.domain.ledger.chart import BANK_ACCOUNT, CASH_ACCOUNT
+from myntos.domain.ledger.chart import BANK_ACCOUNT, CASH_ACCOUNT, CREDIT_CARD_ACCOUNT
 from myntos.domain.ledger.company_submodels import (
     EXTERNAL_BANK_ACCOUNT_KINDS,
     BankAccountKind,
@@ -23,6 +28,7 @@ from myntos.domain.ledger.company_submodels import (
 from myntos.domain.ledger.errors import (
     AccountNotFoundError,
     BankAccountNotFoundError,
+    CompanyNotFoundError,
     DuplicateBankAccountError,
     InactiveAccountError,
     InvalidBankAccountError,
@@ -37,7 +43,7 @@ from myntos.domain.ledger.models import (
     FinancialYear,
 )
 
-from ._common import UNSET, _UnsetType
+from ._common import _MAX_PG_INT32, UNSET, _UnsetType
 
 # --- Bank accounts --------------------------------------------------------------
 #
@@ -63,6 +69,26 @@ _AUTO_1960_RANGE: tuple[str, ...] = tuple(str(n) for n in range(1960, 1990))
 _AUTO_CREATABLE_BANK_RANGES: frozenset[str] = frozenset(
     {*(str(n) for n in range(1921, 1930)), *_AUTO_1960_RANGE}
 )
+_ACCOUNT_SEPARATORS_RE = re.compile(r"[\s.\-]")
+_IBAN_CANDIDATE_PREFIX_RE = re.compile(r"^[A-Z]{2}\d{2}", re.ASCII)
+
+
+def _looks_like_iban_candidate(raw_value: str) -> bool:
+    compact = _ACCOUNT_SEPARATORS_RE.sub("", raw_value.strip()).upper()
+    return bool(_IBAN_CANDIDATE_PREFIX_RE.match(compact) and len(compact) >= 15)
+
+
+async def _lock_company_bank_accounts(db: AsyncSession, company: Company) -> None:
+    """Serialize company bank-account mutations and reload ``company.bank_accounts``."""
+    locked = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .options(selectinload(Company.bank_accounts))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
 
 
 async def get_bank_account(
@@ -74,11 +100,15 @@ async def get_bank_account(
     sequential and belongs to the whole installation, so a lookup by primary key
     alone would answer with the company next door's account number.
     """
+    if bank_account_pk < 1 or bank_account_pk > _MAX_PG_INT32:
+        raise BankAccountNotFoundError("kontonummeret finnes ikke på dette selskapet")
     account = await db.scalar(
-        select(CompanyBankAccount).where(
+        select(CompanyBankAccount)
+        .where(
             CompanyBankAccount.id == bank_account_pk,
             CompanyBankAccount.company_id == company.id,
         )
+        .execution_options(populate_existing=True)
     )
     if account is None:
         raise BankAccountNotFoundError("kontonummeret finnes ikke på dette selskapet")
@@ -121,24 +151,30 @@ async def _create_bank_gl_account(
     description: str,
 ) -> Account:
     """Create a 19xx GL account marked ``is_bank_account=True`` with 1920 SAF-T grouping."""
+    # Lock open FinancialYear rows FOR SHARE in ascending order (preserving
+    # canonical Company -> FinancialYear order after _lock_company_bank_accounts)
+    # so concurrent close_year cannot close a year while groupings are added.
+    years = list(
+        await db.scalars(
+            select(FinancialYear.year)
+            .where(FinancialYear.company_id == company.id, FinancialYear.closed_at.is_(None))
+            .order_by(FinancialYear.year.asc())
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    )
     account = Account(
         company_id=company.id,
         account_number=number,
         description=description,
         account_type=AccountType.EIENDEL,
+        created_date=oslo_today(),
         is_active=True,
         is_bank_account=True,
     )
     db.add(account)
     await db.flush()
 
-    years = list(
-        await db.scalars(
-            select(FinancialYear.year)
-            .where(FinancialYear.company_id == company.id)
-            .order_by(FinancialYear.year)
-        )
-    )
     for year in years:
         db.add(
             AccountGrouping(
@@ -176,13 +212,17 @@ async def _resolve_or_provision_gl_account(
                 raise InactiveAccountError(
                     f"hovedbokskonto {number} er deaktivert. Aktiver den i kontoplanen først"
                 )
-            if existing.account_type not in {AccountType.EIENDEL, AccountType.GJELD}:
+            if existing.account_type not in {
+                AccountType.EIENDEL,
+                AccountType.GJELD,
+            } or existing.account_number in {CASH_ACCOUNT, CREDIT_CARD_ACCOUNT}:
                 raise InvalidBankAccountError(
-                    f"konto {number} ({existing.description}) er ikke en balansekonto. "
-                    "Velg en eiendels- eller gjeldskonto (for eksempel 1920, 1960 eller 2390)"
+                    f"konto {number} ({existing.description}) er ikke en balansekonto for bank "
+                    "eller driftskreditt. Velg en eiendels- eller gjeldskonto (for eksempel "
+                    "1920, 1960 eller 2390)"
                 )
             kontoplan.check_may_be_bank(existing)
-            if existing.account_number not in {BANK_ACCOUNT, CASH_ACCOUNT}:
+            if existing.account_number != BANK_ACCOUNT:
                 existing.is_bank_account = True
                 await db.flush()
             return existing.account_number
@@ -275,61 +315,13 @@ async def add_bank_account(
     """
     kind = _validate_account_kind(account_kind)
     norm_currency = _validate_currency(currency)
-    cleaned_label = (label or "").strip() or None
+    cleaned_label = (label or "").replace("\x00", "").strip() or None
 
     if kind is not BankAccountKind.NORSK_BANK and ocr_enabled:
         raise InvalidBankAccountError("OCR/KID-avtale støttes bare for norske bankkontoer")
     if kind in {BankAccountKind.AKSJEMEGLER, BankAccountKind.ANNET} and is_primary:
         raise InvalidBankAccountError(
             "en aksjemegler- eller annen innskuddskonto kan ikke være hovedkonto for faktura"
-        )
-
-    normalised_bic = validate_bic(bic) if (bic and bic.strip()) else None
-
-    if kind is BankAccountKind.NORSK_BANK:
-        number = validate_bank_account(account)
-        normalised_iban = validate_iban(iban) if (iban and iban.strip()) else None
-        resolved_gl = await _resolve_or_provision_gl_account(
-            db,
-            company=company,
-            account_kind=kind.value,
-            label=cleaned_label,
-            currency=norm_currency,
-            requested_gl_number=ledger_account_number,
-        )
-    else:
-        # Validate non-empty inputs before provisioning a GL account so a bad
-        # IBAN/account ref never leaves an orphan 196x row behind.
-        preview_ref, normalised_iban = validate_external_account(
-            account,
-            account_kind=kind.value,
-            iban=iban,
-            label=cleaned_label,
-            fallback_code="1960",
-        )
-        if kind is BankAccountKind.UTENLANDSK_BANK and is_primary and normalised_iban is None:
-            raise InvalidBankAccountError(
-                "en utenlandsk bankkonto må ha gyldig IBAN for å kunne være hovedkonto for faktura"
-            )
-        resolved_gl = await _resolve_or_provision_gl_account(
-            db,
-            company=company,
-            account_kind=kind.value,
-            label=cleaned_label,
-            currency=norm_currency,
-            requested_gl_number=ledger_account_number,
-        )
-        number, normalised_iban = validate_external_account(
-            account,
-            account_kind=kind.value,
-            iban=iban,
-            label=cleaned_label,
-            fallback_code=resolved_gl or preview_ref,
-        )
-
-    if _held_by(company, number):
-        raise DuplicateBankAccountError(
-            f"selskapet har allerede kontonummer {format_bank_account(number)}"
         )
 
     resolved_length: int | None = (
@@ -346,6 +338,32 @@ async def add_bank_account(
     except ValueError as err:
         raise InvalidBankAccountError(str(err)) from err
 
+    normalised_bic = validate_bic(bic) if (bic and bic.strip()) else None
+    await _lock_company_bank_accounts(db, company)
+
+    if kind is BankAccountKind.NORSK_BANK:
+        number = validate_bank_account(account)
+        normalised_iban = validate_iban(iban) if (iban and iban.strip()) else None
+        if _held_by(company, number):
+            raise DuplicateBankAccountError(
+                f"selskapet har allerede kontonummer {format_bank_account(number)}"
+            )
+    else:
+        # Validate non-empty inputs before provisioning a GL account so a bad
+        # IBAN/account ref never leaves an orphan 196x row behind.
+        preview_ref, normalised_iban = validate_external_account(
+            account,
+            account_kind=kind.value,
+            iban=iban,
+            label=cleaned_label,
+            fallback_code="1960",
+        )
+        if kind is BankAccountKind.UTENLANDSK_BANK and is_primary and normalised_iban is None:
+            raise InvalidBankAccountError(
+                "en utenlandsk bankkonto må ha gyldig IBAN for å kunne være hovedkonto for faktura"
+            )
+        number = preview_ref
+
     has_existing_primary = any(held.is_primary for held in company.bank_accounts)
     if kind is BankAccountKind.NORSK_BANK:
         wants_primary = is_primary or not has_existing_primary
@@ -354,26 +372,60 @@ async def add_bank_account(
     else:
         wants_primary = False
 
-    # Inserted unmarked whatever the answer, and promoted afterwards. Carrying
-    # the flag into the INSERT would put a second marked row in the table for
-    # the length of one statement, because the unit of work writes inserts
-    # before updates -- and the index does not care that the update was coming.
-    added = CompanyBankAccount(
-        account=number,
-        account_kind=kind.value,
-        label=cleaned_label,
-        iban=normalised_iban,
-        bic=normalised_bic,
-        currency=norm_currency,
-        ledger_account_number=resolved_gl,
-        is_primary=False,
-        ocr_enabled=ocr_enabled if kind is BankAccountKind.NORSK_BANK else False,
-        ocr_kid_format=kid_cfg.kid_format,
-        ocr_kid_length=kid_cfg.kid_length,
-        ocr_kid_modulus=kid_cfg.modulus,
-    )
-    company.bank_accounts.append(added)
-    await db.flush()
+    # Mutate/insert strictly INSIDE the savepoint so SQLAlchemy's begin_nested()
+    # snapshot autoflush cannot flush the candidate row into the outer
+    # transaction before SAVEPOINT is issued, and so any newly provisioned 196x
+    # GL account rolls back atomically on duplicate collision.
+    try:
+        async with db.begin_nested():
+            resolved_gl = await _resolve_or_provision_gl_account(
+                db,
+                company=company,
+                account_kind=kind.value,
+                label=cleaned_label,
+                currency=norm_currency,
+                requested_gl_number=ledger_account_number,
+            )
+            if kind is not BankAccountKind.NORSK_BANK:
+                number, normalised_iban = validate_external_account(
+                    account,
+                    account_kind=kind.value,
+                    iban=iban,
+                    label=cleaned_label,
+                    fallback_code=resolved_gl or number,
+                )
+                if _held_by(company, number):
+                    raise DuplicateBankAccountError(
+                        f"selskapet har allerede kontonummer {format_bank_account(number)}"
+                    )
+            # Inserted unmarked whatever the answer, and promoted afterwards.
+            # Carrying the flag into the INSERT would put a second marked row
+            # in the table for the length of one statement, because the unit of
+            # work writes inserts before updates -- and the index does not care
+            # that the update was coming.
+            added = CompanyBankAccount(
+                company_id=company.id,
+                account=number,
+                account_kind=kind.value,
+                label=cleaned_label,
+                iban=normalised_iban,
+                bic=normalised_bic,
+                currency=norm_currency,
+                ledger_account_number=resolved_gl,
+                is_primary=False,
+                ocr_enabled=ocr_enabled if kind is BankAccountKind.NORSK_BANK else False,
+                ocr_kid_format=kid_cfg.kid_format,
+                ocr_kid_length=kid_cfg.kid_length,
+                ocr_kid_modulus=kid_cfg.modulus,
+            )
+            db.add(added)
+            await db.flush()
+    except IntegrityError as err:
+        raise DuplicateBankAccountError(
+            f"selskapet har allerede kontonummer {format_bank_account(number)}"
+        ) from err
+    if added not in company.bank_accounts:
+        company.bank_accounts.append(added)
     if wants_primary:
         await _make_primary(db, company, added)
     return added
@@ -398,6 +450,7 @@ async def update_bank_account(
     ocr_kid_modulus: str | None = None,
 ) -> CompanyBankAccount:
     """Correct an account, rename it, update IBAN/BIC/currency/GL, or make it primary."""
+    await _lock_company_bank_accounts(db, company)
     held = await get_bank_account(db, company=company, bank_account_pk=bank_account_pk)
     next_kind = (
         _validate_account_kind(account_kind)
@@ -405,7 +458,7 @@ async def update_bank_account(
         else BankAccountKind(getattr(held, "account_kind", BankAccountKind.NORSK_BANK.value))
     )
     next_currency = _validate_currency(currency) if currency is not None else held.currency
-    next_label = label.strip() or None if label is not None else held.label
+    next_label = label.replace("\x00", "").strip() or None if label is not None else held.label
 
     if next_kind is not BankAccountKind.NORSK_BANK and ocr_enabled is True:
         raise InvalidBankAccountError("OCR/KID-avtale støttes bare for norske bankkontoer")
@@ -417,57 +470,67 @@ async def update_bank_account(
         )
 
     next_iban = (validate_iban(iban) if iban.strip() else None) if iban is not None else held.iban
+    next_account = held.account
+    needs_gl_fallback = False
 
-    if account is not None or account_kind is not None:
+    if (
+        account is not None
+        or account_kind is not None
+        or (iban is not None and next_kind is BankAccountKind.UTENLANDSK_BANK)
+    ):
         raw_acct = account if account is not None else held.account
         if next_kind is BankAccountKind.NORSK_BANK:
             number = validate_bank_account(raw_acct)
         else:
+            iban_for_validation = next_iban
+            if next_kind is BankAccountKind.UTENLANDSK_BANK:
+                same_as_stored_iban = held.iban is not None and held.account == held.iban
+                if (
+                    account is not None
+                    and iban is None
+                    and same_as_stored_iban
+                    and _looks_like_iban_candidate(raw_acct)
+                ):
+                    # Updating a foreign bank account created from an IBAN alone via
+                    # ``account`` (omitting ``iban``): let validate_external_account
+                    # derive and sync ``next_iban`` from the new IBAN instead of
+                    # colliding with stale ``held.iban``.
+                    iban_for_validation = None
+                elif (
+                    account is None
+                    and iban is not None
+                    and next_iban is not None
+                    and same_as_stored_iban
+                ):
+                    # Symmetric update: patching only ``iban`` on a foreign account
+                    # whose ``account`` mirrored the old IBAN keeps both synced.
+                    raw_acct = next_iban
+            needs_gl_fallback = (
+                next_kind in {BankAccountKind.AKSJEMEGLER, BankAccountKind.ANNET}
+                and not raw_acct.strip()
+            )
             number, next_iban = validate_external_account(
                 raw_acct,
                 account_kind=next_kind.value,
-                iban=next_iban,
+                iban=iban_for_validation,
                 label=next_label,
                 fallback_code=held.ledger_account_number or "1960",
             )
-        if _held_by(company, number, except_pk=held.id):
+        if not needs_gl_fallback and _held_by(company, number, except_pk=held.id):
             raise DuplicateBankAccountError(
                 f"selskapet har allerede kontonummer {format_bank_account(number)}"
             )
-        held.account = number
+        next_account = number
 
-    if next_kind is BankAccountKind.UTENLANDSK_BANK and is_primary is True and next_iban is None:
+    will_be_primary = is_primary is True or (held.is_primary and is_primary is not False)
+    if next_kind is BankAccountKind.UTENLANDSK_BANK and will_be_primary and next_iban is None:
         raise InvalidBankAccountError(
             "en utenlandsk bankkonto må ha gyldig IBAN for å kunne være hovedkonto for faktura"
         )
 
-    held.account_kind = next_kind.value
-    held.currency = next_currency
-    if label is not None:
-        held.label = next_label
-    held.iban = next_iban
-    if bic is not None:
-        held.bic = validate_bic(bic) if bic.strip() else None
+    next_bic = (validate_bic(bic) if bic.strip() else None) if bic is not None else held.bic
 
-    if not isinstance(ledger_account_number, _UnsetType):
-        cleaned_gl = (ledger_account_number or "").strip() or None
-        if cleaned_gl is None:
-            held.ledger_account_number = None
-        else:
-            held.ledger_account_number = await _resolve_or_provision_gl_account(
-                db,
-                company=company,
-                account_kind=next_kind.value,
-                label=held.label,
-                currency=held.currency,
-                requested_gl_number=cleaned_gl,
-            )
-
-    if next_kind is not BankAccountKind.NORSK_BANK:
-        held.ocr_enabled = False
-    elif ocr_enabled is not None:
-        held.ocr_enabled = ocr_enabled
-
+    next_kid_cfg: faktura_kid.KidConfig | None = None
     if ocr_kid_format is not None or ocr_kid_length is not UNSET or ocr_kid_modulus is not None:
         next_format = (
             ocr_kid_format
@@ -485,26 +548,118 @@ async def update_bank_account(
             else (getattr(held, "ocr_kid_modulus", None) or faktura_kid.DEFAULT_KID_MODULUS)
         )
         try:
-            kid_cfg = faktura_kid.validate_config(
+            next_kid_cfg = faktura_kid.validate_config(
                 kid_format=next_format,
                 kid_length=next_length,
                 modulus=next_modulus,
             )
         except ValueError as err:
             raise InvalidBankAccountError(str(err)) from err
-        held.ocr_kid_format = kid_cfg.kid_format
-        held.ocr_kid_length = kid_cfg.kid_length
-        held.ocr_kid_modulus = kid_cfg.modulus
 
-    if is_primary is not None:
-        if is_primary:
-            await _make_primary(db, company, held)
-        elif held.is_primary:
-            raise PrimaryBankAccountRequiredError(
-                "et selskap med kontoer har alltid en hovedkonto. Gjør en annen konto til "
-                "hovedkonto i stedet, så flytter merkingen seg dit"
+    if is_primary is False and held.is_primary:
+        raise PrimaryBankAccountRequiredError(
+            "et selskap med kontoer har alltid en hovedkonto. Gjør en annen konto til "
+            "hovedkonto i stedet, så flytter merkingen seg dit"
+        )
+
+    # Apply GL provisioning and field mutations strictly INSIDE the savepoint
+    # BEFORE _make_primary flushes: mutating ``held`` before ``begin_nested()``
+    # triggers SQLAlchemy's snapshot autoflush in the outer transaction, which
+    # bypasses the savepoint and poisons the session on IntegrityError.
+    try:
+        async with db.begin_nested():
+            was_external = (
+                getattr(held, "account_kind", BankAccountKind.NORSK_BANK.value)
+                in EXTERNAL_BANK_ACCOUNT_KINDS
             )
-    await db.flush()
+            next_gl = held.ledger_account_number
+            if not isinstance(ledger_account_number, _UnsetType):
+                cleaned_gl = (ledger_account_number or "").strip() or None
+                if cleaned_gl is None:
+                    if next_kind.value in EXTERNAL_BANK_ACCOUNT_KINDS:
+                        if (
+                            was_external
+                            and held.ledger_account_number is not None
+                            and held.ledger_account_number != BANK_ACCOUNT
+                        ):
+                            next_gl = held.ledger_account_number
+                        else:
+                            next_gl = await _resolve_or_provision_gl_account(
+                                db,
+                                company=company,
+                                account_kind=next_kind.value,
+                                label=next_label,
+                                currency=next_currency,
+                                requested_gl_number=None,
+                            )
+                    else:
+                        next_gl = None
+                else:
+                    next_gl = await _resolve_or_provision_gl_account(
+                        db,
+                        company=company,
+                        account_kind=next_kind.value,
+                        label=next_label,
+                        currency=next_currency,
+                        requested_gl_number=cleaned_gl,
+                    )
+            elif next_kind.value in EXTERNAL_BANK_ACCOUNT_KINDS and (
+                held.ledger_account_number is None
+                or (not was_external and held.ledger_account_number == BANK_ACCOUNT)
+            ):
+                # Switching a Norwegian bank account (defaulting to 1920) into
+                # a broker, foreign, or other deposit account without naming a
+                # GL account provisions a dedicated 1960 sub-account, matching
+                # add_bank_account.
+                next_gl = await _resolve_or_provision_gl_account(
+                    db,
+                    company=company,
+                    account_kind=next_kind.value,
+                    label=next_label,
+                    currency=next_currency,
+                    requested_gl_number=None,
+                )
+
+            if needs_gl_fallback:
+                next_account, next_iban = validate_external_account(
+                    "",
+                    account_kind=next_kind.value,
+                    iban=next_iban,
+                    label=next_label,
+                    fallback_code=next_gl or "1960",
+                )
+                if _held_by(company, next_account, except_pk=held.id):
+                    raise DuplicateBankAccountError(
+                        f"selskapet har allerede kontonummer {format_bank_account(next_account)}"
+                    )
+
+            held.account = next_account
+            held.account_kind = next_kind.value
+            held.currency = next_currency
+            if label is not None:
+                held.label = next_label
+            held.iban = next_iban
+            if bic is not None:
+                held.bic = next_bic
+            held.ledger_account_number = next_gl
+
+            if next_kind is not BankAccountKind.NORSK_BANK:
+                held.ocr_enabled = False
+            elif ocr_enabled is not None:
+                held.ocr_enabled = ocr_enabled
+
+            if next_kid_cfg is not None:
+                held.ocr_kid_format = next_kid_cfg.kid_format
+                held.ocr_kid_length = next_kid_cfg.kid_length
+                held.ocr_kid_modulus = next_kid_cfg.modulus
+
+            await db.flush()
+    except IntegrityError as err:
+        raise DuplicateBankAccountError(
+            f"selskapet har allerede kontonummer {format_bank_account(next_account)}"
+        ) from err
+    if is_primary is True:
+        await _make_primary(db, company, held)
     return held
 
 
@@ -515,6 +670,7 @@ async def delete_bank_account(db: AsyncSession, *, company: Company, bank_accoun
     (preferring Norwegian bank accounts first), never promoting a brokerage or
     other non-invoice cash account to primary.
     """
+    await _lock_company_bank_accounts(db, company)
     held = await get_bank_account(db, company=company, bank_account_pk=bank_account_pk)
     was_primary = held.is_primary
     company.bank_accounts.remove(held)

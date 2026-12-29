@@ -39,12 +39,16 @@ describe('payroll display helpers', () => {
     expect(formatAccountNumber(null)).toBe('Ikke registrert');
   });
 
-  it('formats AGA zones and percentages', () => {
+  it('formats AGA zones and percentages without float drift or -0 formatting', () => {
     expect(formatAgaZone('1')).toContain('14,1 %');
     expect(formatAgaZone('1a')).toContain('850 000');
     expect(formatAgaZone('5')).toContain('0,0 %');
     expect(formatPercent('0.1410')).toBe('14,1 %');
     expect(formatPercent('0.0200')).toBe('2,0 %');
+    expect(formatPercent('0.1415')).toBe('14,2 %');
+    expect(formatPercent('-0.0000')).toBe('0,0 %');
+    expect(formatPercent('-0.0001')).toBe('0,0 %');
+    expect(formatPercent(-0)).toBe('0,0 %');
   });
 
   it('describes every Norwegian skattekort type cleanly', () => {
@@ -253,6 +257,39 @@ describe('payroll display helpers', () => {
     });
     expect(missingDate.ok).toBe(false);
     if (!missingDate.ok) expect(missingDate.error).toContain('startdato');
+
+    const impossibleStart = validateEmploymentDraft({
+      startDate: '2026-02-29',
+      monthlySalary: '55000',
+      ftePercent: '100',
+      hoursPerWeek: '37.50',
+      occupationCode: '1310101',
+      arbeidsforholdId: '',
+    });
+    expect(impossibleStart.ok).toBe(false);
+    if (!impossibleStart.ok) expect(impossibleStart.error).toContain('startdato');
+
+    const impossibleEnd = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      endDate: '2026-04-31',
+      monthlySalary: '55000',
+      ftePercent: '100',
+      hoursPerWeek: '37.50',
+      occupationCode: '1310101',
+      arbeidsforholdId: '',
+    });
+    expect(impossibleEnd.ok).toBe(false);
+    if (!impossibleEnd.ok) expect(impossibleEnd.error).toContain('sluttdato');
+
+    const negZeroSalary = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '-0',
+      ftePercent: '100',
+      hoursPerWeek: '37.50',
+      occupationCode: '1310101',
+      arbeidsforholdId: '',
+    });
+    expect(negZeroSalary.ok).toBe(false);
   });
 
   it('computes default paydays clamped to month length and shifted off weekends and Norwegian holidays', () => {
@@ -281,15 +318,18 @@ describe('payroll display helpers', () => {
     expect(defaultPaydayForPeriod(2026, 13, 25)).toBe('');
   });
 
-  it('converts OTP percentages to and from backend 4-decimal fractions', () => {
+  it('converts OTP percentages to and from backend 4-decimal fractions without float drift', () => {
     expect(otpDecimalToPercent('0.0200')).toBe('2.0');
     expect(otpDecimalToPercent('0.0525')).toBe('5.25');
+    expect(otpDecimalToPercent('0.1455')).toBe('14.55');
     expect(otpDecimalToPercent('0.0000')).toBe('0');
 
     expect(parseOtpPercentInput('2')).toEqual({ ok: true, decimal: '0.0200' });
     expect(parseOtpPercentInput('2,5')).toEqual({ ok: true, decimal: '0.0250' });
+    expect(parseOtpPercentInput('2,55')).toEqual({ ok: true, decimal: '0.0255' });
     expect(parseOtpPercentInput('0')).toEqual({ ok: true, decimal: '0.0000' });
     expect(parseOtpPercentInput('25')).toEqual({ ok: true, decimal: '0.2500' });
+    expect(parseOtpPercentInput('-0').ok).toBe(false);
     expect(parseOtpPercentInput('26').ok).toBe(false);
     expect(parseOtpPercentInput('-1').ok).toBe(false);
     expect(parseOtpPercentInput('').ok).toBe(false);

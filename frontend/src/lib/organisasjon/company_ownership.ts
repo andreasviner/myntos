@@ -18,11 +18,16 @@ export function createCompanyOwnership(ctx: OrgContext) {
   /** Every fact about the company, and whether anyone has confirmed it. */
   function showSelskapDetaljer(company: Company): void {
     const merke = el<HTMLSpanElement>('#selskap-merke');
-    show(merke, true);
     if (isTestCompany(company)) {
+      show(merke, true);
       merke.dataset.tone = 'vent';
       merke.textContent = t('Testforetak', 'Test company');
+    } else if (company.orgnr === null) {
+      // Private profiles without an orgnr cannot be confirmed in Altinn; keep
+      // the badge hidden to match `[data-session-unverified]` in the header.
+      show(merke, false);
     } else {
+      show(merke, true);
       merke.dataset.tone = company.verified ? 'ok' : 'vent';
       merke.textContent = company.verified
         ? t('Bekreftet', 'Confirmed')
@@ -41,7 +46,14 @@ export function createCompanyOwnership(ctx: OrgContext) {
   function showTittel(): void {
     // Never an account name, however provisional this page's own state is: see
     // the note where showOrganization used to be.
-    el('#sidetittel').textContent = ctx.state.selskap === null ? 'Ingen regnskap ennå' : ctx.state.selskap.name;
+    const tittel = el('#sidetittel');
+    if (ctx.state.selskap === null) {
+      delete tittel.dataset.noTranslate;
+      tittel.textContent = 'Ingen regnskap ennå';
+    } else {
+      tittel.dataset.noTranslate = 'true';
+      tittel.textContent = ctx.state.selskap.name;
+    }
     const medlemmer = el('#medlemmer-tittel');
     medlemmer.textContent =
       ctx.state.selskap === null ? 'Medlemmer' : `Medlemmer i ${ctx.state.selskap.name}`;
@@ -126,16 +138,25 @@ export function createCompanyOwnership(ctx: OrgContext) {
   // confirmation sits elsewhere is exactly that case.
 
   const eierskapStatus = (): HTMLParagraphElement => el<HTMLParagraphElement>('#eierskap-status');
+  let confirmingCompanyId: number | null = null;
 
   /** Say what the refusal was, and show the button that answers it. */
-  function reportEierskap(error: unknown): void {
+  function reportEierskap(error: unknown, companyId: number): void {
     const status = eierskapStatus();
     if (error instanceof ApiError && error.status === 409) {
       // The login lapsed between drawing the button and pressing it. The way
-      // out is the login, not a sentence about it.
+      // out is the login, not a sentence about it; keep the 409 message intact
+      // while refreshing the login button underneath.
       setStatus(status, error.message);
       show(el('#eierskap-bekreft'), false);
-      void ctx.loadGovernmentStatus(true, 'bekreft').then(() => showEierskap());
+      void ctx
+        .loadGovernmentStatus(true, 'bekreft')
+        .then(() => {
+          if (ctx.state.selskap?.id === companyId) {
+            showEierskap({ preserveStatus: true });
+          }
+        })
+        .catch((err: unknown) => reportUnexpectedError(err));
       return;
     }
     setStatus(
@@ -156,8 +177,10 @@ export function createCompanyOwnership(ctx: OrgContext) {
     const saved = await confirmOwnership(company);
     if (saved === null) return null;
     ctx.state.companies = ctx.state.companies.map((item) => (item.id === saved.id ? saved : item));
-    if (ctx.state.selskap?.id === saved.id) ctx.state.selskap = saved;
-    showSelskap();
+    if (ctx.state.selskap?.id === saved.id) {
+      ctx.state.selskap = saved;
+      showSelskap();
+    }
     return saved;
   }
 
@@ -170,9 +193,16 @@ export function createCompanyOwnership(ctx: OrgContext) {
    * confirmation is reported in the card that is still on screen.
    */
   async function attemptConfirm(company: Company, status: HTMLElement): Promise<void> {
+    if (confirmingCompanyId !== null) return;
+    confirmingCompanyId = company.id;
+    const fix = el<HTMLButtonElement>('#varsel-fiks');
+    const confirmBtn = el<HTMLButtonElement>('#eierskap-bekreft');
+    fix.disabled = true;
+    confirmBtn.disabled = true;
     setStatus(status, 'Spør Altinn om rollen din …', 'ok');
     try {
       const saved = await confirmEierskap(company);
+      if (ctx.state.selskap?.id !== company.id) return;
       // «Avbryt»: the person chose, and the banner still says what is missing.
       if (saved === null) {
         setStatus(status, '');
@@ -185,10 +215,17 @@ export function createCompanyOwnership(ctx: OrgContext) {
       // again: Brønnøysund was asked a moment ago, on our behalf.
       await ctx.actions.loadStoredRegister(saved);
     } catch (error: unknown) {
+      if (ctx.state.selskap?.id !== company.id) return;
       setStatus(
         status,
         error instanceof ApiError ? error.message : 'Vi fikk ikke bekreftet rollen din.',
       );
+    } finally {
+      if (confirmingCompanyId === company.id) {
+        confirmingCompanyId = null;
+        fix.disabled = false;
+        confirmBtn.disabled = false;
+      }
     }
   }
 
@@ -206,10 +243,10 @@ export function createCompanyOwnership(ctx: OrgContext) {
   }
 
   /** Whether these books are confirmed, and what the caller can do about it. */
-  function showEierskap(): void {
+  function showEierskap(options: { preserveStatus?: boolean } = {}): void {
     const block = el<HTMLDivElement>('#eierskap');
     const company = ctx.state.selskap;
-    if (company === null) {
+    if (company === null || (company.orgnr === null && !isTestCompany(company))) {
       show(block, false);
       showVarsel(null);
       return;
@@ -218,7 +255,9 @@ export function createCompanyOwnership(ctx: OrgContext) {
     const login = el<HTMLAnchorElement>('#eierskap-login');
     const confirm = el<HTMLButtonElement>('#eierskap-bekreft');
     show(block, true);
-    setStatus(eierskapStatus(), '');
+    if (options.preserveStatus !== true) {
+      setStatus(eierskapStatus(), '');
+    }
     show(login, false);
     show(confirm, false);
     syncEierskapAltinnLink();
@@ -307,15 +346,15 @@ export function createCompanyOwnership(ctx: OrgContext) {
   function showVarsel(state: GovernmentLoginStatus | null): void {
     const banner = el<HTMLDivElement>('#ubekreftet-varsel');
     const company = ctx.state.selskap;
-    // Nothing to warn about: no books yet, books somebody has confirmed, or private profile.
-    if (company === null || company.verified || company.orgnr === null) {
+    // Nothing to warn about: no books yet, confirmed books, private profile, or test company.
+    if (company === null || company.verified || company.orgnr === null || isTestCompany(company)) {
       show(banner, false);
       return;
     }
     const fix = el<HTMLButtonElement>('#varsel-fiks');
     show(banner, true);
     show(fix, true);
-    fix.disabled = false;
+    fix.disabled = confirmingCompanyId === company.id;
     fix.removeAttribute('title');
     fix.textContent = 'Bekreft selskapet';
     // Rewritten from scratch every time rather than edited in place: the two
@@ -356,7 +395,17 @@ export function createCompanyOwnership(ctx: OrgContext) {
     const status = el<HTMLParagraphElement>('#ubekreftet-status');
     fix.addEventListener('click', () => {
       const company = ctx.state.selskap;
-      if (company === null) return;
+      if (
+        fix.disabled ||
+        confirmingCompanyId !== null ||
+        company === null ||
+        company.orgnr === null ||
+        isTestCompany(company) ||
+        !canInCompany(company, 'organization:manage')
+      ) {
+        return;
+      }
+      let navigating = false;
       fix.disabled = true;
       setStatus(status, 'Et øyeblikk …', 'ok');
       // Asked again on the click rather than trusted from the render: a session
@@ -364,6 +413,7 @@ export function createCompanyOwnership(ctx: OrgContext) {
       // the state we drew the button from wrong by the time it is pressed.
       void ctx.loadGovernmentStatus(true, 'bekreft')
         .then((state) => {
+          if (ctx.state.selskap?.id !== company.id) return undefined;
           if (!state.available) {
             setStatus(status, 'Innlogging med ID-porten er ikke satt opp her.');
             return undefined;
@@ -373,6 +423,7 @@ export function createCompanyOwnership(ctx: OrgContext) {
             // on a fresh page load that would otherwise have no idea an errand
             // was in progress. Leaves the page, so the disabled button and the
             // status line stay as they are until the browser navigates.
+            navigating = true;
             rememberConfirm(company.id);
             window.location.href = governmentLoginStartUrl('/organisasjon/#selskap', 'bekreft');
             return undefined;
@@ -380,13 +431,14 @@ export function createCompanyOwnership(ctx: OrgContext) {
           return attemptConfirm(company, status);
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== company.id) return;
           setStatus(
             status,
             error instanceof ApiError ? error.message : 'Vi fikk ikke bekreftet rollen din.',
           );
         })
         .finally(() => {
-          fix.disabled = false;
+          if (!navigating) fix.disabled = false;
         });
     });
   }
@@ -395,11 +447,24 @@ export function createCompanyOwnership(ctx: OrgContext) {
     const confirm = el<HTMLButtonElement>('#eierskap-bekreft');
     confirm.addEventListener('click', () => {
       const company = ctx.state.selskap;
-      if (company === null) return;
+      if (
+        confirm.disabled ||
+        confirmingCompanyId !== null ||
+        company === null ||
+        company.orgnr === null ||
+        isTestCompany(company) ||
+        !canInCompany(company, 'organization:manage')
+      ) {
+        return;
+      }
+      confirmingCompanyId = company.id;
+      const fix = el<HTMLButtonElement>('#varsel-fiks');
+      fix.disabled = true;
       confirm.disabled = true;
       setStatus(eierskapStatus(), 'Spør Altinn om rettighetene dine …', 'ok');
       void confirmEierskap(company)
         .then(async (saved) => {
+          if (ctx.state.selskap?.id !== company.id) return;
           if (saved === null) {
             setStatus(eierskapStatus(), '');
             return;
@@ -408,9 +473,16 @@ export function createCompanyOwnership(ctx: OrgContext) {
           setStatus(selskapStatus, `Eierskapet for ${saved.name} er bekreftet i Altinn.`, 'ok');
           await ctx.actions.loadStoredRegister(saved);
         })
-        .catch(reportEierskap)
+        .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== company.id) return;
+          reportEierskap(error, company.id);
+        })
         .finally(() => {
-          confirm.disabled = false;
+          if (confirmingCompanyId === company.id) {
+            confirmingCompanyId = null;
+            fix.disabled = false;
+            confirm.disabled = false;
+          }
         });
     });
   }
@@ -424,19 +496,30 @@ export function createCompanyOwnership(ctx: OrgContext) {
    * errand, and this is where it is spent: once, for the company it names, and
    * only while that company is still unconfirmed.
    */
-  function resumeConfirm(): void {
+  function resumeConfirm(options: { skipConfirm?: boolean } = {}): boolean {
     const pending = takeConfirm();
-    if (pending === null || !ctx.mayAdmin()) return;
+    if (pending === null || options.skipConfirm === true) return false;
     const company = ctx.state.companies.find((item) => item.id === pending);
-    if (company === undefined || company.verified) return;
+    if (
+      company === undefined ||
+      company.verified ||
+      company.orgnr === null ||
+      isTestCompany(company) ||
+      !canInCompany(company, 'organization:manage')
+    ) {
+      return false;
+    }
     // The picker may have settled on a different company than the one the
     // errand was for. Confirming is about a named company, so it moves.
+    let switched = false;
     if (ctx.state.selskap?.id !== company.id) {
+      switched = true;
       ctx.state.selskap = company;
       setActiveCompany(company);
       showSelskap();
     }
     void attemptConfirm(company, el('#ubekreftet-status'));
+    return switched;
   }
 
 

@@ -24,6 +24,7 @@ import {
   type Company,
   type PeppolStanding,
 } from './api';
+import { t } from './i18n';
 import { confirmOwnership } from './ownership';
 import {
   externalReceivingState,
@@ -167,21 +168,14 @@ export async function startConfirmAndActivateEhf(
     onCompanyConfirmed?: (saved: Company) => void;
   } = {},
 ): Promise<ConfirmAndActivateResult> {
-  let govAvailable = false;
-  let govLoggedIn = false;
-  try {
-    const state = await getGovernmentLoginStatus('bekreft');
-    govAvailable = state.available;
-    govLoggedIn = state.logged_in;
-  } catch {
-    govAvailable = false;
-    govLoggedIn = false;
-  }
-
-  if (!govAvailable) {
+  const state = await getGovernmentLoginStatus('bekreft');
+  if (!state.available) {
     throw new ApiError(
       503,
-      'Innlogging med ID-porten er ikke slått på i denne installasjonen av Myntos.',
+      t(
+        'Innlogging med ID-porten er ikke slått på i denne installasjonen av Myntos.',
+        'ID-porten login is not enabled in this installation of Myntos.',
+      ),
       'idporten_not_configured',
     );
   }
@@ -192,7 +186,7 @@ export async function startConfirmAndActivateEhf(
     return { status: 'redirecting', company };
   };
 
-  if (!govLoggedIn) {
+  if (!state.logged_in) {
     return redirect();
   }
 

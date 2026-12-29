@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 import httpx
@@ -30,6 +30,8 @@ from myntos.domain.koblinger.adapters.base import (
     verify_hmac_sha256_hex,
 )
 from myntos.domain.koblinger.canonical import (
+    MAX_COMMERCE_MONEY,
+    MAX_TRANSACTION_COUNT,
     ZERO,
     AuthMode,
     CanonicalCommerceEvent,
@@ -48,9 +50,22 @@ from myntos.domain.koblinger.errors import (
 )
 
 _REPLAY_TOLERANCE_SECONDS = 300
+_MAX_TIMESTAMP_DIGITS = 15
 _MAX_LINES_PER_EVENT = 200
-_MAX_TRANSACTION_COUNT = 2_147_483_647
-_MAX_ABS_MONEY = Decimal("999999999999.99")
+_MAX_TRANSACTION_COUNT = MAX_TRANSACTION_COUNT
+_MAX_ABS_MONEY = MAX_COMMERCE_MONEY
+
+
+def _reject_nul(text: str) -> str:
+    if "\x00" in text:
+        raise InvalidConnectorConfigError("feltet inneholder ugyldige tegn")
+    return text
+
+
+def _check_money_total(value: Decimal, *, field: str) -> Decimal:
+    if not value.is_finite() or abs(value) > _MAX_ABS_MONEY:
+        raise InvalidConnectorConfigError(f"beløpet i feltet «{field}» er utenfor tillatt område")
+    return value
 
 
 def _parse_money(value: Any, *, field: str) -> Decimal:
@@ -76,7 +91,9 @@ def _parse_optional_vat_rate(value: Any, *, field: str) -> Decimal | None:
         raise InvalidConnectorConfigError(f"ugyldig mva-sats i feltet «{field}»") from err
     if not dec.is_finite() or dec < Decimal("0") or dec > Decimal("100"):
         raise InvalidConnectorConfigError(f"ugyldig mva-sats i feltet «{field}»")
-    return dec
+    # Quantize immediately so extreme tiny exponents (e.g. ``1e-5000000``)
+    # collapse in O(1) memory instead of expanding millions of digits later.
+    return dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _parse_non_neg_int(value: Any, *, field: str) -> int:
@@ -210,8 +227,8 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
     def _parse_single_event(
         self, item: dict[str, Any], *, config: dict[str, Any]
     ) -> CanonicalCommerceEvent:
-        ext_id = str(
-            item.get("external_event_id") or item.get("event_id") or item.get("id") or ""
+        ext_id = _reject_nul(
+            str(item.get("external_event_id") or item.get("event_id") or item.get("id") or "")
         ).strip()
         if not ext_id:
             raise InvalidConnectorConfigError("webhook-hendelsen mangler «external_event_id»")
@@ -233,10 +250,13 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
         currency = str(item.get("currency") or "NOK").strip().upper()
         if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             raise InvalidConnectorConfigError("ugyldig valutakode i feltet «currency»")
-        reference = str(item.get("reference") or ext_id)[:35]
-        source_label = str(config.get("source_system") or "webhook")
-        description = str(
-            item.get("description") or f"Oppgjør ({source_label}) {reference} ({ev_date:%d.%m.%Y})"
+        reference = _reject_nul(str(item.get("reference") or ext_id))[:35]
+        source_label = _reject_nul(str(config.get("source_system") or "webhook"))
+        description = _reject_nul(
+            str(
+                item.get("description")
+                or f"Oppgjør ({source_label}) {reference} ({ev_date:%d.%m.%Y})"
+            )
         )[:255]
 
         sales_lines: list[CanonicalSaleLine] = []
@@ -255,13 +275,17 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
                     gross_amount=gross,
                     vat_rate_pct=rate_pct,
                     suggested_tax_code=(
-                        str(s["tax_code"]).strip() if s.get("tax_code") is not None else None
+                        _reject_nul(str(s["tax_code"])).strip()[:16]
+                        if s.get("tax_code") is not None
+                        else None
                     ),
                     is_export=bool(s.get("is_export", False)),
                     income_account=(
-                        str(s["income_account"]).strip() if s.get("income_account") else None
+                        _reject_nul(str(s["income_account"])).strip()[:16]
+                        if s.get("income_account")
+                        else None
                     ),
-                    description=str(s.get("description") or "")[:255],
+                    description=_reject_nul(str(s.get("description") or ""))[:255],
                     category=cat,
                 )
             )
@@ -271,8 +295,12 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
             fee_lines.append(
                 CanonicalFeeLine(
                     amount=_parse_money(f.get("amount"), field="fee_lines[].amount"),
-                    fee_account=str(f["fee_account"]).strip() if f.get("fee_account") else None,
-                    description=str(f.get("description") or "")[:255],
+                    fee_account=(
+                        _reject_nul(str(f["fee_account"])).strip()[:16]
+                        if f.get("fee_account")
+                        else None
+                    ),
+                    description=_reject_nul(str(f.get("description") or ""))[:255],
                 )
             )
         if not fee_lines and item.get("fees") is not None:
@@ -284,12 +312,14 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
         for p in _require_dict_list(item.get("payment_lines"), field="payment_lines"):
             payment_lines.append(
                 CanonicalPaymentLine(
-                    method=str(p.get("method") or "bankkort").strip().lower(),
+                    method=_reject_nul(str(p.get("method") or "bankkort")).strip().lower()[:40],
                     amount=_parse_money(p.get("amount"), field="payment_lines[].amount"),
                     account_number=(
-                        str(p["account_number"]).strip() if p.get("account_number") else None
+                        _reject_nul(str(p["account_number"])).strip()[:16]
+                        if p.get("account_number")
+                        else None
                     ),
-                    description=str(p.get("description") or "")[:255],
+                    description=_reject_nul(str(p.get("description") or ""))[:255],
                 )
             )
 
@@ -301,7 +331,7 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
                 if item.get("refunds") is not None
                 else ZERO
             )
-            net_sales = gross - ref_amt
+            net_sales = _check_money_total(gross - ref_amt, field="gross_sales")
             if net_sales != ZERO:
                 sales_lines.append(
                     CanonicalSaleLine(
@@ -310,7 +340,7 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
                             item.get("vat_rate_pct"), field="vat_rate_pct"
                         ),
                         suggested_tax_code=(
-                            str(item["tax_code"]).strip()
+                            _reject_nul(str(item["tax_code"])).strip()[:16]
                             if item.get("tax_code") is not None
                             else None
                         ),
@@ -318,19 +348,24 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
                     )
                 )
 
-        gross_sales = (
+        gross_sales = _check_money_total(
             _parse_money(item["gross_sales"], field="gross_sales")
             if item.get("gross_sales") is not None
-            else sum((s.gross_amount for s in sales_lines if s.gross_amount > ZERO), start=ZERO)
+            else sum((s.gross_amount for s in sales_lines if s.gross_amount > ZERO), start=ZERO),
+            field="gross_sales",
         )
-        refunds = (
+        refunds = _check_money_total(
             _parse_money(item["refunds"], field="refunds")
             if item.get("refunds") is not None
-            else sum((-s.gross_amount for s in sales_lines if s.gross_amount < ZERO), start=ZERO)
+            else sum((-s.gross_amount for s in sales_lines if s.gross_amount < ZERO), start=ZERO),
+            field="refunds",
         )
-        fees = sum((f.amount for f in fee_lines), start=ZERO)
+        fees = _check_money_total(sum((f.amount for f in fee_lines), start=ZERO), field="fees")
         if not payment_lines:
-            net_auto = sum((s.gross_amount for s in sales_lines), start=ZERO) - fees
+            net_auto = _check_money_total(
+                sum((s.gross_amount for s in sales_lines), start=ZERO) - fees,
+                field="net_amount",
+            )
             if net_auto != ZERO:
                 payment_lines.append(
                     CanonicalPaymentLine(
@@ -339,7 +374,9 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
                         description=description,
                     )
                 )
-        net_amount = sum((p.amount for p in payment_lines), start=ZERO)
+        net_amount = _check_money_total(
+            sum((p.amount for p in payment_lines), start=ZERO), field="net_amount"
+        )
 
         return CanonicalCommerceEvent(
             external_event_id=ext_id[:160],
@@ -380,7 +417,9 @@ class GenericWebhookAdapter(BaseConnectorAdapter):
         ts_raw = headers.get("x-myntos-timestamp")
         if ts_raw:
             ts_clean = ts_raw.strip()
-            if not (ts_clean.isascii() and ts_clean.isdigit()):
+            if len(ts_clean) > _MAX_TIMESTAMP_DIGITS or not (
+                ts_clean.isascii() and ts_clean.isdigit()
+            ):
                 raise ConnectorAuthError("ugyldig X-Myntos-Timestamp-header")
             if abs(int(time.time()) - int(ts_clean)) > _REPLAY_TOLERANCE_SECONDS:
                 raise ConnectorAuthError("webhook-tidsstempel er utenfor tillatt tidsvindu")

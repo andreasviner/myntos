@@ -93,10 +93,4 @@ export async function whileBusy(
   }
 }
 
-export function browserStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+export { safeLocalStorage as browserStorage } from '../storage';

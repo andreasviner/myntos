@@ -145,11 +145,20 @@ export function initDashboardPage(): void {
         const targetId = current.id;
         void getSummary(targetId)
           .then((fresh) => {
-            if (activeCompanyRecord?.id !== targetId) return;
+            const liveCompany = activeCompanyRecord;
+            if (liveCompany?.id !== targetId) return;
             latestSummary = fresh;
             renderSummary(fresh);
             hub.setSummary(fresh);
+            firstRun.update({
+              company: liveCompany,
+              summary: fresh,
+              recentCount: latestRecentCount,
+              booksBehind: booksBehind(fresh) !== null,
+              hasActiveImportJob: hasActionableImportJob(currentImport(latestImports ?? [])),
+            });
             syncCommunityCard();
+            syncForecastTileVisibility();
           })
           .catch(() => {});
       },
@@ -248,6 +257,10 @@ export function initDashboardPage(): void {
     communityCard.reset();
     firstRun.reset();
     show(el('#start-import'), false);
+    const canWrite = canInCompany(company, 'ledger:write');
+    for (const writeControl of controls.querySelectorAll<HTMLElement>('[data-ledger-write]')) {
+      show(writeControl, canWrite);
+    }
     homeKi.setCompany(company, isKiAvailable());
     // The orgnr under the name, because two companies in a group share a name
     // more often than they share a number, and because a name alone is not
@@ -328,6 +341,7 @@ export function initDashboardPage(): void {
       getSummary(targetCompanyId),
       listCashFlow(targetCompanyId, RECENT_LIMIT),
     ]);
+    if (activeCompanyRecord?.id !== targetCompanyId) return;
     latestSummary = summary;
     latestRecentCount = recent.length;
     renderSummary(summary);
@@ -351,12 +365,13 @@ export function initDashboardPage(): void {
     if (recent.length === 0 && canInCompany(company, 'ledger:write')) {
       void listSaftImports(company.id)
         .then((imports) => {
-          if (activeCompanyRecord?.id !== company.id) return;
+          const liveCompany = activeCompanyRecord;
+          if (liveCompany?.id !== company.id) return;
           latestImports = imports;
           const activeJob = hasActionableImportJob(currentImport(imports));
           if (activeJob && firstRun.isVisible()) {
             firstRun.update({
-              company,
+              company: liveCompany,
               summary,
               recentCount: recent.length,
               booksBehind: booksBehind(summary) !== null,
@@ -457,7 +472,11 @@ export function initDashboardPage(): void {
       );
       if (publicLink !== null) publicLink.removeAttribute('aria-current');
       const dashboardHost = maybe<HTMLElement>('#dashboard');
-      if (dashboardHost !== null && dashboardHost.childElementCount === 0) {
+      if (
+        (resolvedSession !== null || document.documentElement.dataset.auth === 'inn') &&
+        dashboardHost !== null &&
+        dashboardHost.childElementCount === 0
+      ) {
         window.location.reload();
       }
     }
@@ -485,6 +504,9 @@ export function initDashboardPage(): void {
         if (loadingNode !== null) loadingNode.hidden = true;
         const overviewNode = maybe<HTMLElement>('#overview');
         if (overviewNode !== null) {
+          overviewNode.removeAttribute('aria-busy');
+          const hubNode = maybe<HTMLElement>('#overview-hub');
+          if (hubNode !== null) show(hubNode, false);
           for (const value of overviewNode.querySelectorAll<HTMLElement>('.stat-value')) {
             if (value.querySelector('.skeleton') !== null) value.textContent = '–';
           }
@@ -533,11 +555,30 @@ export function initDashboardPage(): void {
         // pretending to be a company. Nothing is stored either way.
         el('#company-orgnr').hidden = true;
         el('#dash-company').textContent = t('Oversikt', 'Overview');
+        const dashUnverified = maybe<HTMLElement>('#dashboard [data-session-unverified]');
+        if (dashUnverified !== null) dashUnverified.hidden = true;
         const mayAdd = session.memberships.some((m) =>
           can(session, m.organization_id, 'organization:manage'),
         );
         show(el('#no-company-actions'), mayAdd);
         show(el('#no-permission'), !mayAdd);
+        return;
+      }
+
+      // Restricted roles without books access (`ansatt`, `faktura`, `tilbud`)
+      // are redirected to their own workspace by `bootstrapHeaderCompany()`.
+      // Never fire books-only API calls that would 403 before navigation lands.
+      if (!canInCompany(current, 'ledger:read')) {
+        activeCompanyRecord = null;
+        homeKi.setCompany(null, false);
+        overview.hidden = true;
+        settled();
+        controls.hidden = true;
+        show(empty, false);
+        el('#company-orgnr').hidden = true;
+        el('#dash-company').textContent = t('Oversikt', 'Overview');
+        const dashUnverified = maybe<HTMLElement>('#dashboard [data-session-unverified]');
+        if (dashUnverified !== null) dashUnverified.hidden = true;
         return;
       }
 

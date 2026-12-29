@@ -4,14 +4,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
 from myntos.domain.lager.errors import InvalidLagerDataError
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
 
 QTY_STEP = Decimal("0.001")
 QTY_ZERO = Decimal("0.000")
+# Ceiling matching STOCK_QTY = Numeric(14, 3) (11 integer digits + 3 fractional).
+_MAX_STOCK_QTY = Decimal("99999999999.999")
+_MAX_PG_INT32: Final[int] = 2_147_483_647
+_RESERVED_BATCH_PREFIXES: Final[tuple[str, ...]] = ("VARETELLING-", "REV-VARETELLING-")
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return 1 <= value <= _MAX_PG_INT32
+
+
+def _check_date(value: date) -> date:
+    if not 2000 <= value.year <= 2100:
+        raise InvalidLagerDataError(f"datoen {value.isoformat()} er utenfor gyldig område")
+    return value
+
 
 INVENTORY_ASSET_ACCOUNT: Final[str] = "1460"
 INVENTORY_ASSET_DESCRIPTION: Final[str] = "Varelager"
@@ -167,9 +183,13 @@ def _check_qty(
 ) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidLagerDataError(f"{field} må være et gyldig tall")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidLagerDataError("antallet er for stort")
     exponent = value.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -3:
         raise InvalidLagerDataError(f"{field} kan ha maks tre desimaler")
+    if abs(value) > _MAX_STOCK_QTY:
+        raise InvalidLagerDataError("antallet er for stort")
     quantized = value.quantize(QTY_STEP, rounding=ROUND_HALF_UP)
     if not allow_negative and quantized < QTY_ZERO:
         raise InvalidLagerDataError(f"{field} kan ikke være negativt")
@@ -181,13 +201,27 @@ def _check_qty(
 def _check_money(value: Decimal, *, field: str) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidLagerDataError(f"{field} må være et gyldig beløp")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidLagerDataError("beløpet er for stort")
     exponent = value.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -2:
         raise InvalidLagerDataError(f"{field} kan ha maks to desimaler (øre)")
-    quantized = quantize_money(value)
-    if quantized < ZERO:
+    if value < ZERO:
         raise InvalidLagerDataError(f"{field} kan ikke være negativt")
-    return quantized
+    if value > _MAX_MONEY_AMOUNT:
+        raise InvalidLagerDataError("beløpet er for stort")
+    return quantize_money(value)
+
+
+def _check_extended_money(qty: Decimal, unit_cost: Decimal) -> Decimal:
+    """Multiply ``abs(qty) * unit_cost`` within the ``_MAX_MONEY_AMOUNT`` safety envelope."""
+    try:
+        extended = quantize_money(abs(qty) * unit_cost)
+    except InvalidOperation as exc:
+        raise InvalidLagerDataError("beløpet er for stort") from exc
+    if extended > _MAX_MONEY_AMOUNT:
+        raise InvalidLagerDataError("beløpet er for stort")
+    return extended
 
 
 def _clean_text(value: str | None, *, max_len: int) -> str | None:
@@ -198,4 +232,14 @@ def _clean_text(value: str | None, *, max_len: int) -> str | None:
         return None
     if len(cleaned) > max_len:
         raise InvalidLagerDataError(f"teksten kan være maks {max_len} tegn")
+    return cleaned
+
+
+def _check_user_batch_number(value: str | None) -> str | None:
+    """Clean a caller-supplied batch number and reject system stocktake prefixes."""
+    cleaned = _clean_text(value, max_len=64)
+    if cleaned is not None and cleaned.upper().startswith(_RESERVED_BATCH_PREFIXES):
+        raise InvalidLagerDataError(
+            "batchnummer kan ikke starte med reservert prefiks VARETELLING- eller REV-VARETELLING-"
+        )
     return cleaned

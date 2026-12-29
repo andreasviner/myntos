@@ -6,9 +6,12 @@ import {
   actionConfirmButtonLabel,
   actionOpenLinkLabel,
   actionTypeLabel,
+  clearDynamicSelectOptions,
   codingSourceLabel,
+  computePreviewLineNet,
   confidencePercent,
   decisionLabel,
+  ensureSelectOption,
   extractActionPreviewRows,
   filterAuditEntries,
   manualLineDirectionHint,
@@ -450,5 +453,117 @@ describe('autopost helpers', () => {
     expect(parseActionHashId('#bilag-5365', 'utkast')).toBeNull();
     expect(parseActionHashId('#bilag-5365-extra', 'bilag')).toBeNull();
     expect(parseActionHashId('', 'bilag')).toBeNull();
+  });
+
+  it('computes exact BigInt preview line totals without float drift, NaN, or 1000x dot scaling', () => {
+    expect(computePreviewLineNet('3', '0.10')).toBe('0.30');
+    expect(computePreviewLineNet('1', '150000.00', '10')).toBe('135000.00');
+    expect(computePreviewLineNet('2,5', '1 200,50', '0')).toBe('3001.25');
+    // Canonical 3-decimal backend quantities/prices/discounts must NOT be multiplied by 1000 in Norwegian mode.
+    expect(computePreviewLineNet('1.500', '100.00', '0')).toBe('150.00');
+    expect(computePreviewLineNet('1.000', '250.00', '1.000')).toBe('247.50');
+    expect(computePreviewLineNet('2.500', '1.500', '1.500')).toBe('3.69');
+    expect(computePreviewLineNet('bad', '100.00')).toBeNull();
+
+    const threeDecimalProposal: ChatActionProposal = {
+      action_id: 98,
+      action_type: 'utkast_faktura',
+      title: 'Utkast',
+      summary: 'Utkast',
+      requires_confirmation: true,
+      preview_total: null,
+      warnings: [],
+      payload: {
+        lines: [
+          {
+            description: 'Konsulenttimer',
+            quantity: '1.500',
+            unit_price: '100.00',
+            discount_percent: '1.000',
+            tax_code: '3',
+          },
+        ],
+      },
+      executed: false,
+      result_kind: null,
+      result_id: null,
+      result_label: null,
+      result_url: null,
+    };
+    const threeDecRows = extractActionPreviewRows(threeDecimalProposal);
+    expect(threeDecRows[0]?.detail).toContain('1 % rabatt');
+    expect(threeDecRows[0]?.detail).not.toContain('1000 %');
+    expect(threeDecRows[0]?.amount).toContain('148,50');
+
+    const malformedProposal: ChatActionProposal = {
+      action_id: 99,
+      action_type: 'utkast_faktura',
+      title: 'Utkast',
+      summary: 'Utkast',
+      requires_confirmation: true,
+      preview_total: null,
+      warnings: [],
+      payload: {
+        lines: [{ description: 'Test', quantity: 'ugyldig', unit_price: '100', tax_code: '3' }],
+      },
+      executed: false,
+      result_kind: null,
+      result_id: null,
+      result_label: null,
+      result_url: null,
+    };
+    const rows = extractActionPreviewRows(malformedProposal);
+    expect(rows[0]?.amount).toBe('');
+    expect(rows[0]?.amount).not.toContain('NaN');
+  });
+
+  it('preserves and cleans up non-standard options via ensureSelectOption', () => {
+    interface FakeOpt {
+      value: string;
+      textContent: string;
+      dataset: Record<string, string>;
+      remove: () => void;
+    }
+    const opts: FakeOpt[] = [
+      { value: '1', textContent: '1 · 25 %', dataset: {}, remove: () => {} },
+    ];
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => {
+        const opt: FakeOpt = {
+          value: '',
+          textContent: '',
+          dataset: {},
+          remove() {
+            const idx = opts.indexOf(opt);
+            if (idx >= 0) opts.splice(idx, 1);
+          },
+        };
+        return opt;
+      },
+    };
+    try {
+      const select = {
+        value: '1',
+        options: opts,
+        append(opt: FakeOpt) {
+          opts.push(opt);
+        },
+        querySelectorAll() {
+          return opts.filter((o) => o.dataset.dynamicOption === 'true');
+        },
+      } as unknown as HTMLSelectElement;
+
+      ensureSelectOption(select, '14', 'Kode 14');
+      expect(select.value).toBe('14');
+      expect(opts).toHaveLength(2);
+      expect(opts[1]?.dataset.dynamicOption).toBe('true');
+
+      clearDynamicSelectOptions(select);
+      expect(opts).toHaveLength(1);
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
   });
 });

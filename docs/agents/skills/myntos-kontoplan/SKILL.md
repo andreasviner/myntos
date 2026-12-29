@@ -44,11 +44,11 @@ a key back to the person.
   in `scopes` what you may do directly and in `approval_scopes` what you may
   do only once the person approves each request.
 - The person's own role decides more here than elsewhere. Changing the
-  kontoplan needs `ledger:chart`, which «Administrator» and «Eier» hold and an
-  ordinary «Medlem» does not, because it changes what every member's entries
-  can be booked to and what the tax return says. A «Medlem» who posts
-  payments every day still gets 403 `permission_denied` here; tell them who
-  can do it.
+  kontoplan needs `ledger:chart`, which «Regnskapsfører», «Administrator» and
+  «Eier» hold and an ordinary «Medlem» does not, because it changes what every
+  member's entries can be booked to and what the tax return says. A «Medlem»
+  who posts payments every day still gets 403 `permission_denied` here; tell
+  them who can do it.
 - On every write, send the header `Myntos-Note:` with one sentence for the
   person, percent-encoded UTF-8 (`Myntos-Note: Ny%20konto%206820%20Hosting`).
   If the request has to wait for their approval, that sentence is what they
@@ -220,7 +220,7 @@ and `code`, which is what to branch on.
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | Not a refusal: the request waits for the person, and nothing has happened yet | Do not resend. Tell the person it waits for them under «Godkjenning» in Myntos (myntos-godkjenning) |
-| 403 `permission_denied` | The person is a «Medlem» or «Leser»; the kontoplan needs `ledger:chart` | Tell them an «Administrator» or «Eier» of the company has to do it, in Myntos or with their own key |
+| 403 `permission_denied` | The person's role lacks `ledger:chart` (e.g. «Medlem», «Leser» or «Revisor») | Tell them a «Regnskapsfører», «Administrator» or «Eier» of the company has to do it, in Myntos or with their own key |
 | 409 `duplicate_account` | The number is already in the kontoplan, perhaps deactivated | Use that account, or reactivate it |
 | 422 `invalid_account_number` | Not four digits, class 9, a type the class cannot hold, an empty name, or marking an account outside classes 1 and 2 as a bank account | Fix the request; `detail` says which |
 | 422 `invalid_grouping` | The pair is not in Skatteetaten's list for that year | Take the pair from `groupings` for the same year |

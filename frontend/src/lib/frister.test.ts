@@ -130,6 +130,10 @@ describe('placeFor', () => {
     expect(placeFor(frist({ termin: 6, naering: 'alminnelig' }))?.href).toBe(
       '/mva/#alminnelig-2026-6',
     );
+    expect(placeFor(frist({ termin: 2, naering: 'omvendtAvgiftsplikt' }))?.href).toBe(
+      '/mva/#omvendtAvgiftsplikt-2026-2',
+    );
+    expect(placeFor(frist({ termin: 2, naering: '../bad' }))?.href).toBe('/mva/#2026-2');
     expect(placeFor(frist({ termin: null }))?.href).toBe('/mva/');
     expect(
       placeFor(frist({ kind: 'a_melding', year: 2026, termin: 11, files_from_myntos: true }))?.href,

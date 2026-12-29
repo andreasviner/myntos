@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, date, datetime
 
@@ -11,11 +12,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.clock import oslo_today
 from myntos.core.config import Settings, get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.test_company import require_non_test_company
+from myntos.domain.skatt_ekstra._common import (
+    MAX_MIGRATION_ROWS,
+    PostIoCompanyVerifier,
+    reload_open_company,
+)
 from myntos.domain.skatt_ekstra.errors import (
     CustomsAltinnRemoteError,
     InvalidCustomsDeclarationError,
+    InvalidMigrationDataError,
 )
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 from myntos.domain.skatt_ekstra.toll.csv_zip import (
@@ -53,7 +62,7 @@ def _is_altinn_correspondence_available(settings: Settings) -> bool:
         and settings.altinn_platform_base_url.strip()
         and settings.altinn_vendor_orgnr.strip()
         and settings.altinn_system_name.strip()
-        and settings.altinn_system_redirect_url.strip().startswith("https://")
+        and settings.effective_altinn_system_redirect_url.startswith("https://")
     )
 
 
@@ -144,6 +153,8 @@ def _resolve_pull_date_range(
     from_date: date | None,
     to_date: date | None,
 ) -> tuple[date, date]:
+    if year is not None and (year < 2000 or year > 2100):
+        raise InvalidCustomsDeclarationError("ugyldig år for henting av tolldeklarasjoner")
     if from_date is not None and to_date is not None:
         resolved_from, resolved_to = from_date, to_date
     elif from_date is not None:
@@ -153,8 +164,6 @@ def _resolve_pull_date_range(
         start_year = year if year is not None else to_date.year
         resolved_from, resolved_to = date(start_year, 1, 1), to_date
     elif year is not None:
-        if year < 2000 or year > 2100:
-            raise InvalidCustomsDeclarationError("ugyldig år for henting av tolldeklarasjoner")
         resolved_from, resolved_to = date(year, 1, 1), date(year, 12, 31)
     else:
         current_year = oslo_today().year
@@ -184,6 +193,37 @@ def _is_published_attachment(att: correspondence.CorrespondenceAttachment) -> bo
     return att.status.strip().casefold() in _PUBLISHED_ATTACHMENT_STATUSES
 
 
+def _parse_altinn_attachment_sync(
+    raw_attachment: bytes,
+    *,
+    att_name: str,
+    default_mva_code: str,
+    expected_orgnr: str,
+    remaining_budget: int,
+) -> list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]]:
+    """Unpack and parse one Altinn correspondence attachment off the event loop."""
+    files_to_parse: list[tuple[str, bytes]] = (
+        extract_customs_files_from_zip(raw_attachment)
+        if _is_zip_bytes(raw_attachment) or att_name.lower().endswith(".zip")
+        else [(att_name, raw_attachment)]
+    )
+    parsed_for_att: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]] = []
+    for inner_name, inner_bytes in files_to_parse:
+        _, items = _parse_single_customs_file(
+            inner_bytes,
+            filename=inner_name,
+            default_mva_code=default_mva_code,
+            expected_orgnr=expected_orgnr,
+        )
+        if len(parsed_for_att) + len(items) > remaining_budget:
+            raise InvalidCustomsDeclarationError(
+                f"Filen inneholder flere enn {MAX_MIGRATION_ROWS} deklarasjoner samlet, "
+                "som overstiger maksgrensen per import"
+            )
+        parsed_for_att.extend(items)
+    return parsed_for_att
+
+
 def _map_correspondence_error(err: correspondence.CorrespondenceError) -> CustomsAltinnRemoteError:
     if err.status_code in (401, 403):
         return CustomsAltinnRemoteError(
@@ -206,6 +246,7 @@ async def pull_declarations_from_altinn(
     dry_run: bool = True,
     created_by_user_id: int | None = None,
     settings: Settings | None = None,
+    post_io_verify: PostIoCompanyVerifier | None = None,
 ) -> AltinnCustomsPullResult:
     """Pull Tolletaten TVINN Deklarasjonsoversikt from Altinn 3 Correspondence API.
 
@@ -267,11 +308,15 @@ async def pull_declarations_from_altinn(
             altinn_inbox_url=altinn_status.altinn_inbox_url,
         )
 
+    company_id = company.id
+    external_ref = sysuser.external_ref
+    await release_db_before_io(db)
+
     try:
         altinn_token = await altinn_tokens.machine_tokens().get_token(
             scopes=(correspondence.SCOPE_READ,),
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=external_ref,
         )
     except MaskinportenError as err:
         logger.error(
@@ -313,20 +358,22 @@ async def pull_declarations_from_altinn(
     correspondences_found = len(corr_ids)
     to_check = corr_ids[:MAX_ALTINN_CORRESPONDENCES_PER_PULL]
 
-    existing_numbers = set(
-        await db.scalars(
-            select(CustomsDeclaration.declaration_number).where(
-                CustomsDeclaration.company_id == company.id
-            )
-        )
-    )
-    seen_in_pull: dict[str, SeenAmounts] = {}
-
-    corr_summaries: list[AltinnCorrespondencePullSummary] = []
-    all_rows: list[CustomsImportRowResult] = []
-    total_imported = 0
-    total_skipped = 0
-    total_errors = 0
+    # Phase 1 (HTTP + in-memory parsing only; DB connection stays released across
+    # all overview & attachment downloads).
+    prefetched_corrs: list[
+        tuple[
+            correspondence.CorrespondenceOverview,
+            tuple[str, ...],
+            str | None,
+            list[
+                tuple[
+                    str | None,
+                    list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]],
+                ]
+            ],
+        ]
+    ] = []
+    total_parsed_rows = 0
 
     for corr_id in to_check:
         try:
@@ -350,19 +397,15 @@ async def pull_declarations_from_altinn(
             overview.resource_id.strip().casefold() != resource_id.casefold()
             or not correspondence.recipient_matches_orgnr(overview.recipient, orgnr)
         ):
-            corr_summaries.append(
-                AltinnCorrespondencePullSummary(
-                    correspondence_id=overview.correspondence_id,
-                    published_at=overview.published or overview.created,
-                    title=overview.message_title,
-                    attachment_names=attachment_names,
-                    imported_count=0,
-                    skipped_count=0,
-                    error_count=0,
-                    note=(
+            prefetched_corrs.append(
+                (
+                    overview,
+                    attachment_names,
+                    (
                         "Meldingen tilhører en annen ressurs eller et annet organisasjonsnummer "
                         "og ble hoppet over."
                     ),
+                    [],
                 )
             )
             continue
@@ -387,25 +430,15 @@ async def pull_declarations_from_altinn(
                 )
             else:
                 note = "Meldingen har ingen maskinlesbare XML-, CSV- eller ZIP-vedlegg."
-            corr_summaries.append(
-                AltinnCorrespondencePullSummary(
-                    correspondence_id=overview.correspondence_id,
-                    published_at=overview.published or overview.created,
-                    title=overview.message_title,
-                    attachment_names=attachment_names,
-                    imported_count=0,
-                    skipped_count=0,
-                    error_count=0,
-                    note=note,
-                )
-            )
+            prefetched_corrs.append((overview, attachment_names, note, []))
             continue
 
-        corr_imported = 0
-        corr_skipped = 0
-        corr_errors = 0
-        corr_notes: list[str] = []
-
+        downloaded_atts: list[
+            tuple[
+                str | None,
+                list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]],
+            ]
+        ] = []
         for att in downloadable:
             try:
                 raw_attachment = await correspondence.download_attachment(
@@ -416,61 +449,89 @@ async def pull_declarations_from_altinn(
                 )
             except correspondence.CorrespondenceError as err:
                 if err.code == "attachment_too_large":
-                    corr_errors += 1
-                    total_errors += 1
-                    corr_notes.append(err.message)
-                    all_rows.append(
-                        CustomsImportRowResult(
-                            row_number=len(all_rows) + 1,
-                            declaration_number="",
-                            status="error",
-                            message=err.message,
-                        )
-                    )
+                    downloaded_atts.append((err.message, []))
                     continue
                 raise _map_correspondence_error(err) from err
 
             if not raw_attachment or not raw_attachment.strip():
-                corr_errors += 1
-                total_errors += 1
-                msg = "vedlegget fra Altinn er tomt"
-                corr_notes.append(msg)
-                all_rows.append(
-                    CustomsImportRowResult(
-                        row_number=len(all_rows) + 1,
-                        declaration_number="",
-                        status="error",
-                        message=msg,
-                    )
-                )
+                downloaded_atts.append(("vedlegget fra Altinn er tomt", []))
                 continue
 
             att_name = att.file_name or att.display_name
             try:
-                files_to_parse: list[tuple[str, bytes]] = (
-                    extract_customs_files_from_zip(raw_attachment)
-                    if _is_zip_bytes(raw_attachment) or att_name.lower().endswith(".zip")
-                    else [(att_name, raw_attachment)]
+                parsed_for_att = await asyncio.to_thread(
+                    _parse_altinn_attachment_sync,
+                    raw_attachment,
+                    att_name=att_name,
+                    default_mva_code=checked_default,
+                    expected_orgnr=orgnr,
+                    remaining_budget=max(0, MAX_MIGRATION_ROWS - total_parsed_rows),
                 )
-                parsed_for_att: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]] = []
-                for inner_name, inner_bytes in files_to_parse:
-                    _, items = _parse_single_customs_file(
-                        inner_bytes,
-                        filename=inner_name,
-                        default_mva_code=checked_default,
-                        expected_orgnr=orgnr,
-                    )
-                    parsed_for_att.extend(items)
-            except InvalidCustomsDeclarationError as err:
+            except (InvalidCustomsDeclarationError, InvalidMigrationDataError) as err:
+                downloaded_atts.append((str(err), []))
+                continue
+            total_parsed_rows += len(parsed_for_att)
+            downloaded_atts.append((None, parsed_for_att))
+
+        prefetched_corrs.append((overview, attachment_names, None, downloaded_atts))
+
+    # Phase 2 (DB-only; zero external HTTP): lock User -> Company FOR NO KEY UPDATE
+    # (when persisting) and re-verify live auth, open non-test status, and orgnr.
+    company = await reload_open_company(
+        db,
+        company_id=company_id,
+        lock=not dry_run,
+        expected_orgnr=orgnr,
+        post_io_verify=post_io_verify,
+    )
+    require_non_test_company(company, feature="Henting av tolldeklarasjoner fra Altinn")
+    existing_numbers = set(
+        await db.scalars(
+            select(CustomsDeclaration.declaration_number).where(
+                CustomsDeclaration.company_id == company.id
+            )
+        )
+    )
+    seen_in_pull: dict[str, SeenAmounts] = {}
+
+    corr_summaries: list[AltinnCorrespondencePullSummary] = []
+    all_rows: list[CustomsImportRowResult] = []
+    total_imported = 0
+    total_skipped = 0
+    total_errors = 0
+
+    for overview, attachment_names, skip_note, downloaded_atts in prefetched_corrs:
+        if skip_note is not None:
+            corr_summaries.append(
+                AltinnCorrespondencePullSummary(
+                    correspondence_id=overview.correspondence_id,
+                    published_at=overview.published or overview.created,
+                    title=overview.message_title,
+                    attachment_names=attachment_names,
+                    imported_count=0,
+                    skipped_count=0,
+                    error_count=0,
+                    note=skip_note,
+                )
+            )
+            continue
+
+        corr_imported = 0
+        corr_skipped = 0
+        corr_errors = 0
+        corr_notes: list[str] = []
+
+        for att_error, parsed_for_att in downloaded_atts:
+            if att_error is not None:
                 corr_errors += 1
                 total_errors += 1
-                corr_notes.append(str(err))
+                corr_notes.append(att_error)
                 all_rows.append(
                     CustomsImportRowResult(
                         row_number=len(all_rows) + 1,
                         declaration_number="",
                         status="error",
-                        message=str(err),
+                        message=att_error,
                     )
                 )
                 continue

@@ -22,7 +22,7 @@ at something that is hard to fix once the year is locked, so read them first.
 ## Before they start
 
 They are on `https://myntos.no/arsavslutning/` with the year in question
-chosen, as «Administrator» or «Eier».
+chosen, as «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -55,7 +55,7 @@ chosen, as «Administrator» or «Eier».
 
 - The check runs again when «Avslutt …» is pressed, so if something changed
   in between, the close is refused with the reason.
-- Only an «Administrator» or «Eier» sees the button at all.
+- Only a «Regnskapsfører», «Administrator» or «Eier» sees the button at all.
 
 ## Related
 

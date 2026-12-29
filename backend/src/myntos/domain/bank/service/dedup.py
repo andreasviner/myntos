@@ -47,7 +47,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -55,6 +55,8 @@ from myntos.domain.bank import camt
 from myntos.domain.bank.errors import BankStatementConflictError
 from myntos.domain.bank.models import (
     MAX_BANK_REFERENCE_LENGTH,
+    BankLineTransferPair,
+    BankLineVoucherMatch,
     BankStatement,
     BankStatementLine,
 )
@@ -126,6 +128,7 @@ _MIN_STRONG_E2E_LENGTH = 6
 _MIN_KID_LENGTH = 5
 _DATE_SHIFT_MAX_DAYS = 2
 _TRUNCATION_BOUNDARY_THRESHOLD = 200
+_IN_CHUNK_SIZE = 5_000
 _PLACEHOLDER_E2E_TOKENS: frozenset[str] = frozenset(
     {"NOTPROVIDED", "NONE", "NULL", "N/A", "000000", "00000000"}
 )
@@ -418,21 +421,27 @@ async def _load_held_lines(
     bank_account_id: int,
     keys: Sequence[str],
 ) -> dict[str, BankStatementLine]:
-    if not keys:
+    unique_keys = list(dict.fromkeys(keys))
+    if not unique_keys:
         return {}
-    rows = await db.scalars(
-        select(BankStatementLine)
-        .where(
-            BankStatementLine.company_id == company_id,
-            BankStatementLine.bank_account_id == bank_account_id,
-            BankStatementLine.dedup_key.in_(list(set(keys))),
+    held: dict[str, BankStatementLine] = {}
+    for start in range(0, len(unique_keys), _IN_CHUNK_SIZE):
+        batch = unique_keys[start : start + _IN_CHUNK_SIZE]
+        rows = await db.scalars(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company_id,
+                BankStatementLine.bank_account_id == bank_account_id,
+                BankStatementLine.dedup_key.in_(batch),
+            )
+            .options(
+                selectinload(BankStatementLine.statement).selectinload(BankStatement.file),
+                selectinload(BankStatementLine.voucher_matches),
+            )
         )
-        .options(
-            selectinload(BankStatementLine.statement).selectinload(BankStatement.file),
-            selectinload(BankStatementLine.voucher_matches),
-        )
-    )
-    return {line.dedup_key: line for line in rows}
+        for line in rows:
+            held[line.dedup_key] = line
+    return held
 
 
 async def _load_period_lines(
@@ -464,20 +473,94 @@ async def _load_period_lines(
 async def _load_split_matched_ids(
     db: AsyncSession, *, company_id: int, line_ids: Sequence[int]
 ) -> set[int]:
-    if not line_ids:
+    unique_ids = list(dict.fromkeys(line_ids))
+    if not unique_ids:
         return set()
-    return set(
-        await db.scalars(
-            select(BankVoucherSplitLine.bank_line_id).where(
-                BankVoucherSplitLine.company_id == company_id,
-                BankVoucherSplitLine.bank_line_id.in_(list(set(line_ids))),
+    matched: set[int] = set()
+    for start in range(0, len(unique_ids), _IN_CHUNK_SIZE):
+        batch = unique_ids[start : start + _IN_CHUNK_SIZE]
+        matched.update(
+            await db.scalars(
+                select(BankVoucherSplitLine.bank_line_id).where(
+                    BankVoucherSplitLine.company_id == company_id,
+                    BankVoucherSplitLine.bank_line_id.in_(batch),
+                )
             )
         )
-    )
+    return matched
 
 
 def _is_effectively_matched(line: BankStatementLine, split_ids: set[int]) -> bool:
     return line.is_matched or line.id in split_ids
+
+
+async def _is_line_matched_in_db(
+    db: AsyncSession, *, company_id: int, line: BankStatementLine
+) -> bool:
+    """Re-verify across all four reconciliation tables while holding ``FOR UPDATE``."""
+    if line.is_matched:
+        return True
+    has_multi = await db.scalar(
+        select(BankLineVoucherMatch.id)
+        .where(
+            BankLineVoucherMatch.company_id == company_id,
+            BankLineVoucherMatch.bank_line_id == line.id,
+        )
+        .limit(1)
+    )
+    if has_multi is not None:
+        return True
+    has_split = await db.scalar(
+        select(BankVoucherSplitLine.id)
+        .where(
+            BankVoucherSplitLine.company_id == company_id,
+            BankVoucherSplitLine.bank_line_id == line.id,
+        )
+        .limit(1)
+    )
+    if has_split is not None:
+        return True
+    has_transfer = await db.scalar(
+        select(BankLineTransferPair.id)
+        .where(
+            BankLineTransferPair.company_id == company_id,
+            or_(
+                BankLineTransferPair.from_line_id == line.id,
+                BankLineTransferPair.to_line_id == line.id,
+            ),
+        )
+        .limit(1)
+    )
+    return has_transfer is not None
+
+
+async def _lock_lines_for_heal(
+    db: AsyncSession, *, company_id: int, line_ids: Sequence[int]
+) -> dict[int, BankStatementLine]:
+    """Lock target ``BankStatementLine`` rows in strict ascending ID order with fresh state."""
+    ordered = sorted(set(line_ids))
+    if not ordered:
+        return {}
+    locked: dict[int, BankStatementLine] = {}
+    for start in range(0, len(ordered), _IN_CHUNK_SIZE):
+        batch = ordered[start : start + _IN_CHUNK_SIZE]
+        rows = await db.scalars(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company_id,
+                BankStatementLine.id.in_(batch),
+            )
+            .options(
+                selectinload(BankStatementLine.statement).selectinload(BankStatement.file),
+                selectinload(BankStatementLine.voucher_matches),
+            )
+            .order_by(BankStatementLine.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        for row in rows:
+            locked[row.id] = row
+    return locked
 
 
 def _eligible_for_semantic_match(
@@ -531,6 +614,7 @@ async def _heal_excess_ztl_duplicates(
     effective_to: date,
     min_returned_date: date,
     total_returned: int,
+    already_locked: bool = False,
 ) -> int:
     """Prune pre-existing unmatched duplicate lines disproved by a live ZTL sync.
 
@@ -541,6 +625,14 @@ async def _heal_excess_ztl_duplicates(
     row is **always** kept and receives the fresher ZTL reference and
     ``dedup_key`` while the unmatched duplicate is removed.
     """
+    if not already_locked and period_lines:
+        # Lock every candidate line in ONE ascending-ID FOR UPDATE batch up front
+        # so multi-iteration healing can never AB-BA deadlock with ascending lockers.
+        locked_map = await _lock_lines_for_heal(
+            db, company_id=company_id, line_ids=[line.id for line in period_lines]
+        )
+        period_lines = [locked_map[line.id] for line in period_lines if line.id in locked_map]
+
     paired_lines = [line for line in period_lines if line.id in paired_db_ids]
     unconsumed = [line for line in period_lines if line.id not in paired_db_ids]
     if not unconsumed or not paired_lines:
@@ -581,16 +673,19 @@ async def _heal_excess_ztl_duplicates(
             ]
             if not unmatched_candidates:
                 continue
-            drop = unmatched_candidates[0]
-            new_key = drop.dedup_key
-            new_ref = drop.bank_reference
-            drop_is_psd2 = _is_psd2_line(drop)
-            _enrich_line_from_sibling(stale, drop)
+            fresh_drop = unmatched_candidates[0]
+            if await _is_line_matched_in_db(db, company_id=company_id, line=fresh_drop):
+                continue
 
-            occupied_keys.discard(drop.dedup_key)
-            deleted_ids.add(drop.id)
-            paired_lines = [p for p in paired_lines if p.id != drop.id]
-            await db.delete(drop)
+            new_key = fresh_drop.dedup_key
+            new_ref = fresh_drop.bank_reference
+            drop_is_psd2 = _is_psd2_line(fresh_drop)
+            _enrich_line_from_sibling(stale, fresh_drop)
+
+            occupied_keys.discard(fresh_drop.dedup_key)
+            deleted_ids.add(fresh_drop.id)
+            paired_lines = [p for p in paired_lines if p.id != fresh_drop.id]
+            await db.delete(fresh_drop)
             await db.flush()
 
             if new_ref and (not stale.bank_reference or (_is_psd2_line(stale) and drop_is_psd2)):
@@ -612,8 +707,11 @@ async def _heal_excess_ztl_duplicates(
                 ),
                 reverse=True,
             )
-            keeper = candidates[0]
-            _enrich_line_from_sibling(keeper, stale)
+            fresh_keeper = candidates[0]
+            if await _is_line_matched_in_db(db, company_id=company_id, line=stale):
+                continue
+
+            _enrich_line_from_sibling(fresh_keeper, stale)
             occupied_keys.discard(stale.dedup_key)
             deleted_ids.add(stale.id)
             await db.delete(stale)
@@ -663,12 +761,11 @@ async def plan_bank_lines(
 
     min_entry_date = min(e.booking_date for e in entries)
     max_entry_date = max(e.booking_date for e in entries)
-    query_min = min(min_entry_date, sync_from_date or min_entry_date) - timedelta(
-        days=_DATE_SHIFT_MAX_DAYS
-    )
-    query_max = max(max_entry_date, sync_to_date or max_entry_date) + timedelta(
-        days=_DATE_SHIFT_MAX_DAYS
-    )
+    low_anchor = min(min_entry_date, sync_from_date or min_entry_date)
+    high_anchor = max(max_entry_date, sync_to_date or max_entry_date)
+    shift = timedelta(days=_DATE_SHIFT_MAX_DAYS)
+    query_min = date.min if low_anchor <= date.min + shift else low_anchor - shift
+    query_max = date.max if high_anchor >= date.max - shift else high_anchor + shift
 
     period_lines = await _load_period_lines(
         db,
@@ -681,7 +778,18 @@ async def plan_bank_lines(
         1 for line in period_lines if min_entry_date <= line.booking_date <= max_entry_date
     )
 
-    all_loaded_ids = [line.id for line in period_lines] + [line.id for line in held.values()]
+    all_loaded_ids = sorted(
+        {line.id for line in period_lines} | {line.id for line in held.values()}
+    )
+    key_set = set(keys)
+    if mutate_existing and all_loaded_ids:
+        # Pre-lock every BankStatementLine that Pass 1/2/3 may enrich or prune
+        # in ONE ascending-ID FOR UPDATE batch so arbitrary flush order or
+        # multi-iteration self-healing never AB-BA deadlocks with ascending lockers.
+        locked_map = await _lock_lines_for_heal(db, company_id=company_id, line_ids=all_loaded_ids)
+        period_lines = [locked_map[line.id] for line in period_lines if line.id in locked_map]
+        held = {row.dedup_key: row for row in locked_map.values() if row.dedup_key in key_set}
+        all_loaded_ids = sorted(locked_map)
     split_ids = await _load_split_matched_ids(db, company_id=company_id, line_ids=all_loaded_ids)
 
     occupied_keys: set[str] = set(held.keys()) | {line.dedup_key for line in period_lines}
@@ -855,6 +963,7 @@ async def plan_bank_lines(
             effective_to=sync_to_date or max_entry_date,
             min_returned_date=min_entry_date,
             total_returned=len(entries),
+            already_locked=True,
         )
 
     return DedupPlanResult(

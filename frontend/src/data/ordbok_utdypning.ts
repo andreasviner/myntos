@@ -397,7 +397,7 @@ export const ordbokUtdypning: Readonly<Record<string, OrdbokUtdypning>> = {
     tips:
       'Gjør det til en fast vane å låse perioden rett etter at mva-meldingen er sendt og banken er avstemt. Skulle du oppdage en feil senere, føres rettelsen som et nytt bilag i åpen periode.',
     iMyntos:
-      'I Myntos kan eier og administrator låse avstemte måneder under Perioder, med full hendelseslogg og krav om skriftlig begrunnelse dersom en låst periode unntaksvis må åpnes igjen, til 0 kr.',
+      'I Myntos kan eier, regnskapsfører og administrator låse avstemte måneder under Perioder, med full hendelseslogg og krav om skriftlig begrunnelse dersom en låst periode unntaksvis må åpnes igjen, til 0 kr.',
   },
   likviditet: {
     regler:

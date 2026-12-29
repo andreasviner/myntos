@@ -16,9 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos import ext
 from myntos.api.deps import KEY_PREVIEW, CurrentCompany, CurrentUser, DbSession, Storage, key_post
 from myntos.api.files import read_upload_capped
+from myntos.api.v1._altinn_inflight import rollback_and_delete_orphan_blobs, run_uninterruptible
 from myntos.api.v1.bank.helpers import _statement_response
 from myntos.api.v1.bank.schemas import CsvPreviewLineResponse, ImportResponse
 from myntos.core.error_messages_en import localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.bank import camt, pdf_import
 from myntos.domain.bank.errors import (
     BankStatementConflictError,
@@ -32,7 +34,6 @@ from myntos.domain.bank.models import (
     BankStatementFile,
     BankStatementLine,
 )
-from myntos.domain.bank.service._common import logger
 from myntos.domain.bank.service.imports import (
     _cut,
     _existing_file,
@@ -96,6 +97,8 @@ class PdfTransactionOverridePayload(BaseModel):
     direction: CashFlowDirection
     amount: Decimal = Field(gt=ZERO, le=Decimal("999999999999.99"))
     currency: str = Field(default=camt.NOK, min_length=3, max_length=3)
+    original_currency: str | None = Field(default=None, min_length=3, max_length=3)
+    original_amount: Decimal | None = Field(default=None, gt=ZERO, le=Decimal("999999999999.99"))
     counterparty_name: str | None = Field(default=None, max_length=255)
     remittance: str | None = Field(default=None, max_length=1000)
     kid: str | None = Field(default=None, max_length=64)
@@ -109,18 +112,57 @@ def _build_ai_extractor(db: AsyncSession, company: Company) -> pdf_import.AiExtr
 
     async def _extract(statement_text: str) -> str | None:
         system, prompt = pdf_import.build_ai_extraction_prompts(statement_text)
-        return await ext.complete_structured_extraction(
-            db, company.id, system=system, prompt=prompt, max_tokens=3200
-        )
+        try:
+            result = await ext.complete_structured_extraction(
+                db, company.id, system=system, prompt=prompt, max_tokens=3200
+            )
+        except Exception:
+            if db.in_transaction() and not db.in_nested_transaction():
+                await db.rollback()
+            raise
+        # ``complete_structured_extraction`` records KI usage on ``db`` without
+        # committing; release it now so subsequent ``release_db_before_io``
+        # calls (FX lookup, R2 upload) do not remain pinned idle-in-transaction.
+        await release_db_before_io(db, commit_dirty=True)
+        return result
 
     return _extract
+
+
+def _validate_exchange_rate(exchange_rate: Decimal | None) -> None:
+    if exchange_rate is None:
+        return
+    if not exchange_rate.is_finite() or exchange_rate <= ZERO or abs(exchange_rate.adjusted()) > 15:
+        raise InvalidBankStatementError("valutakurs må være større enn null")
+
+
+def _validate_balance(balance: Decimal | None) -> Decimal | None:
+    if balance is None:
+        return None
+    exponent = balance.as_tuple().exponent
+    if (
+        not balance.is_finite()
+        or not isinstance(exponent, int)
+        or exponent < -2
+        or abs(balance.adjusted()) > 15
+    ):
+        raise InvalidBankStatementError("ugyldig saldo i PDF-importen")
+    try:
+        return balance.quantize(_ORE)
+    except InvalidOperation as error:
+        raise InvalidBankStatementError("ugyldig saldo i PDF-importen") from error
 
 
 def _parse_transactions_override(raw_json: str | None) -> list[camt.ParsedEntry] | None:
     if raw_json is None or not raw_json.strip():
         return None
     try:
-        loaded = json.loads(raw_json, parse_float=Decimal, parse_int=Decimal)
+        loaded = json.loads(
+            raw_json,
+            parse_float=Decimal,
+            parse_int=Decimal,
+            parse_constant=pdf_import._reject_json_constant,
+        )
     except (ValueError, UnicodeDecodeError, RecursionError) as err:
         raise InvalidBankStatementError(
             "ugyldig JSON i transaksjonslisten (transactions_json)"
@@ -147,12 +189,56 @@ def _parse_transactions_override(raw_json: str | None) -> list[camt.ParsedEntry]
             raise UnsupportedStatementCurrencyError(
                 f"kontoutskriften er i {ccy}, som ikke er en støttet kontoutskriftsvaluta"
             )
+        orig_ccy = row.original_currency.strip().upper() if row.original_currency else None
+        if orig_ccy is not None and orig_ccy not in camt.SUPPORTED_STATEMENT_CURRENCIES:
+            raise UnsupportedStatementCurrencyError(
+                f"kontoutskriften er i {orig_ccy}, som ikke er en støttet kontoutskriftsvaluta"
+            )
+        if ccy != camt.NOK and (orig_ccy is not None or row.original_amount is not None):
+            raise InvalidBankStatementError(
+                "ugyldige felt i transaksjonslisten (transactions_json)"
+            )
+        if not row.amount.is_finite() or abs(row.amount.adjusted()) > 15:
+            raise InvalidBankStatementError(
+                "ugyldige felt i transaksjonslisten (transactions_json)"
+            )
         try:
             quantized_amount = row.amount.quantize(_ORE)
         except InvalidOperation as err:
             raise InvalidBankStatementError(
                 "ugyldige felt i transaksjonslisten (transactions_json)"
             ) from err
+        if quantized_amount <= ZERO or quantized_amount != row.amount:
+            raise InvalidBankStatementError(
+                "ugyldige felt i transaksjonslisten (transactions_json)"
+            )
+        quantized_orig: Decimal | None = None
+        if row.original_amount is not None:
+            if not row.original_amount.is_finite() or abs(row.original_amount.adjusted()) > 15:
+                raise InvalidBankStatementError(
+                    "ugyldige felt i transaksjonslisten (transactions_json)"
+                )
+            try:
+                quantized_orig = row.original_amount.quantize(_ORE)
+            except InvalidOperation as err:
+                raise InvalidBankStatementError(
+                    "ugyldige felt i transaksjonslisten (transactions_json)"
+                ) from err
+            if quantized_orig <= ZERO or quantized_orig != row.original_amount:
+                raise InvalidBankStatementError(
+                    "ugyldige felt i transaksjonslisten (transactions_json)"
+                )
+        text_fields = (
+            row.counterparty_name,
+            row.remittance,
+            row.kid,
+            row.bank_reference,
+            row.additional_info,
+        )
+        if any(field is not None and "\x00" in field for field in text_fields):
+            raise InvalidBankStatementError(
+                "ugyldige felt i transaksjonslisten (transactions_json)"
+            )
         entries.append(
             camt.ParsedEntry(
                 row.booking_date,
@@ -166,6 +252,8 @@ def _parse_transactions_override(raw_json: str | None) -> list[camt.ParsedEntry]
                 None,
                 _cut(row.bank_reference, 128),
                 _cut(row.additional_info, 500),
+                original_currency=orig_ccy if orig_ccy and orig_ccy != camt.NOK else None,
+                original_amount=quantized_orig if orig_ccy and orig_ccy != camt.NOK else None,
             )
         )
     return entries
@@ -257,7 +345,12 @@ async def preview_pdf_statement(
 
     Always preview first and confirm ``account_number`` / ``bank_account_id``
     and the extracted ``transactions`` with the user before calling
-    ``POST …/bank/pdf``.
+    ``POST …/bank/pdf``. For foreign-currency PDFs, ``currency`` reports the
+    statement's native currency while ``opening_balance``, ``closing_balance``,
+    and ``transactions[].amount`` are already converted to NOK (with
+    ``transactions[].currency`` set to ``"NOK"`` and ``original_currency`` /
+    ``original_amount`` preserving the pre-conversion foreign figures) so
+    forwarding preview rows back to ``POST …/bank/pdf`` never double-converts FX.
 
     Refusals: 422 ``invalid_bank_statement`` (empty, non-PDF magic bytes,
     password-protected/encrypted, scanned image with no text layer, or zero
@@ -266,10 +359,10 @@ async def preview_pdf_statement(
     ``document_too_large`` (>25 MB). Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     pdf_import.validate_pdf_bytes(content)
-    if exchange_rate is not None and exchange_rate <= ZERO:
-        raise InvalidBankStatementError("valutakurs må være større enn null")
+    _validate_exchange_rate(exchange_rate)
 
     company = context.company
     already = (await _existing_file(db, company, hashlib.sha256(content).hexdigest())) is not None
@@ -288,6 +381,7 @@ async def preview_pdf_statement(
         or (company.bank_accounts[0].currency if company.bank_accounts else None)
         or camt.NOK
     )
+    await release_db_before_io(db)
     parsed = await pdf_import.parse_pdf_statement(
         content, default_currency=def_ccy, ai_extract_fn=_build_ai_extractor(db, company)
     )
@@ -297,6 +391,7 @@ async def preview_pdf_statement(
         detected_account_number=parsed.detected_account_number,
         require_account=False,
     )
+    await release_db_before_io(db)
     entries, open_bal, close_bal = await _resolve_pdf_fx(
         parsed.entries,
         parsed.currency,
@@ -365,7 +460,9 @@ async def preview_pdf_statement(
                 value_date=e.value_date,
                 direction=e.direction,
                 amount=e.amount,
-                currency=e.original_currency or e.currency,
+                currency=e.currency,
+                original_currency=e.original_currency,
+                original_amount=e.original_amount,
                 counterparty_name=e.counterparty_name,
                 remittance=e.remittance,
                 kid=e.kid,
@@ -421,10 +518,12 @@ async def import_pdf_statement(
     413 ``document_too_large``. Needs ``ledger:write`` and ``post`` key scope.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     pdf_import.validate_pdf_bytes(content)
-    if exchange_rate is not None and exchange_rate <= ZERO:
-        raise InvalidBankStatementError("valutakurs må være større enn null")
+    _validate_exchange_rate(exchange_rate)
+    opening_balance = _validate_balance(opening_balance)
+    closing_balance = _validate_balance(closing_balance)
 
     company = context.company
     override_entries = _parse_transactions_override(transactions_json)
@@ -449,13 +548,25 @@ async def import_pdf_statement(
         ccy, raw_entries = next(iter(ccys)), tuple(override_entries)
         from_d = min(e.booking_date for e in raw_entries)
         to_d = max(e.booking_date for e in raw_entries)
-        open_raw, close_raw = opening_balance, closing_balance
+        has_verified = pdf_import.verify_balances(opening_balance, closing_balance, raw_entries)
+        await release_db_before_io(db)
+        entries, op_bal, cl_bal = await _resolve_pdf_fx(
+            raw_entries,
+            ccy,
+            from_d,
+            to_d,
+            opening_balance,
+            closing_balance,
+            account.account,
+            exchange_rate,
+        )
     else:
         pre_acct = (
             _resolve_import_account(company, bank_account_id=bank_account_id, detected_account=None)
             if bank_account_id is not None
             else None
         )
+        await release_db_before_io(db)
         parsed = await pdf_import.parse_pdf_statement(
             content,
             default_currency=(pre_acct.currency if pre_acct else None) or camt.NOK,
@@ -465,19 +576,40 @@ async def import_pdf_statement(
             company, bank_account_id=None, detected_account=parsed.detected_account_number
         )
         detected_bank, skipped_unbooked = parsed.detected_bank, parsed.skipped_unbooked
-        raw_entries, ccy, from_d, to_d = (
-            parsed.entries,
-            parsed.currency,
-            parsed.from_date,
-            parsed.to_date,
-        )
-        open_raw = opening_balance if opening_balance is not None else parsed.opening_balance
-        close_raw = closing_balance if closing_balance is not None else parsed.closing_balance
-
-    has_verified = pdf_import.verify_balances(open_raw, close_raw, raw_entries)
-    entries, op_bal, cl_bal = await _resolve_pdf_fx(
-        raw_entries, ccy, from_d, to_d, open_raw, close_raw, account.account, exchange_rate
-    )
+        from_d, to_d = parsed.from_date, parsed.to_date
+        if parsed.currency == camt.NOK:
+            open_raw = opening_balance if opening_balance is not None else parsed.opening_balance
+            close_raw = closing_balance if closing_balance is not None else parsed.closing_balance
+            has_verified = pdf_import.verify_balances(open_raw, close_raw, parsed.entries)
+            entries, op_bal, cl_bal = parsed.entries, open_raw, close_raw
+        else:
+            # Convert the foreign-currency statement to NOK once before applying
+            # any caller-supplied NOK balances (such as balances echoed back from
+            # /bank/pdf/forhandsvis) so FX is never applied twice.
+            native_verified = pdf_import.verify_balances(
+                parsed.opening_balance, parsed.closing_balance, parsed.entries
+            )
+            await release_db_before_io(db)
+            entries, parsed_op_nok, parsed_cl_nok = await _resolve_pdf_fx(
+                parsed.entries,
+                parsed.currency,
+                from_d,
+                to_d,
+                parsed.opening_balance,
+                parsed.closing_balance,
+                account.account,
+                exchange_rate,
+            )
+            if opening_balance is None and closing_balance is None:
+                op_bal, cl_bal = parsed_op_nok, parsed_cl_nok
+                has_verified = native_verified
+            else:
+                op_bal = opening_balance if opening_balance is not None else parsed_op_nok
+                cl_bal = closing_balance if closing_balance is not None else parsed_cl_nok
+                if op_bal == parsed_op_nok and cl_bal == parsed_cl_nok:
+                    has_verified = native_verified
+                else:
+                    has_verified = pdf_import.verify_balances(op_bal, cl_bal, entries)
     planned, _ = await _plan_csv_rows(
         db,
         company=company,
@@ -486,8 +618,12 @@ async def import_pdf_statement(
         skip_existing_matches=skip_existing_matches,
     )
     display_name = pdf_import.display_pdf_name(filename or file.filename)
+    await release_db_before_io(db)
     key = await storage.save(content=content, filename=display_name, content_type=PDF_CONTENT_TYPE)
-    try:
+    committed = False
+
+    async def _commit_statement() -> BankStatement:
+        nonlocal committed
         archived = BankStatementFile(
             company_id=company.id,
             filename=display_name,
@@ -502,7 +638,7 @@ async def import_pdf_statement(
         db.add(archived)
         await db.flush()
         lines_new = sum(1 for _, _, st in planned if st == "ny")
-        stmt = BankStatement(
+        created_stmt = BankStatement(
             company_id=company.id,
             file_id=archived.id,
             bank_account_id=account.id,
@@ -515,8 +651,8 @@ async def import_pdf_statement(
             lines_new=lines_new,
             lines_known=len(planned) - lines_new,
         )
-        stmt.bank_account, stmt.file = account, archived
-        db.add(stmt)
+        created_stmt.bank_account, created_stmt.file = account, archived
+        db.add(created_stmt)
         await db.flush()
         for dedup_key, entry, st in planned:
             if st != "ny":
@@ -524,7 +660,7 @@ async def import_pdf_statement(
             db.add(
                 BankStatementLine(
                     company_id=company.id,
-                    statement_id=stmt.id,
+                    statement_id=created_stmt.id,
                     bank_account_id=account.id,
                     dedup_key=dedup_key,
                     booking_date=entry.booking_date,
@@ -540,14 +676,15 @@ async def import_pdf_statement(
                     additional_info=_cut(entry.additional_info, 500),
                 )
             )
-        await db.flush()
-    except Exception as error:
-        try:
-            await storage.delete(key)
-        except Exception:
-            logger.warning(
-                "Could not clean up orphaned PDF bank statement blob %s", key, exc_info=True
-            )
+        await db.commit()
+        committed = True
+        return created_stmt
+
+    try:
+        stmt = await run_uninterruptible(_commit_statement())
+    except BaseException as error:
+        if not committed:
+            await rollback_and_delete_orphan_blobs(db, storage, [key], context="pdf bank statement")
         if isinstance(error, IntegrityError):
             raise BankStatementConflictError(
                 "en annen import av den samme kontoen ble lagret samtidig. Prøv igjen"

@@ -16,7 +16,9 @@
 **/*.db
 **/*.db-wal
 **/*.db-shm
+**/*.db-journal
 **/*.sqlite
+**/*.sqlite-journal
 **/*.sqlite3
 **/*.sqlite3-wal
 **/*.sqlite3-shm
@@ -33,6 +35,7 @@ ztl_test_data/
 *ztl*secret*
 CLAUDE.local.md
 update.sh
+docker-compose.override.yml
 
 # Python caches & virtualenvs
 **/__pycache__

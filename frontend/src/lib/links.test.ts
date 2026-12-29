@@ -109,6 +109,10 @@ describe('safeInternalPath', () => {
     expect(safeInternalPath('/a/..//evil.example/phish')).toBeNull();
     expect(safeInternalPath('/%2f/evil.example/phish')).toBeNull();
     expect(safeInternalPath('/%5cevil.example/phish')).toBeNull();
+    expect(safeInternalPath('/konto/%5cevil')).toBeNull();
+    expect(safeInternalPath('/konto/%0d%0aSet-Cookie:a=1')).toBeNull();
+    expect(safeInternalPath('/konto/%00null')).toBeNull();
+    expect(safeInternalPath('/%09/evil.example')).toBeNull();
     expect(safeInternalPath(' /faktura/')).toBeNull();
     expect(safeInternalPath('javascript:alert(1)')).toBeNull();
     expect(safeInternalPath('https://evil.example/')).toBeNull();

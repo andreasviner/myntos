@@ -91,7 +91,7 @@ export const TAX_PARAMS_2026: TaxYearRateParams = {
   year: 2026,
   corporateRate: 0.22,
   dividendAdjustmentFactor: 1.72,
-  dividendEffectiveRate: 0.22 * 1.72, // 0.3784 (37.84%)
+  dividendEffectiveRate: 0.3784, // exact 0.22 * 1.72 (37.84%), avoids IEEE-754 0.37840000000000007
   alminneligRate: 0.22,
   personfradrag: 114_540,
   minstefradragRate: 0.46,
@@ -114,7 +114,7 @@ export const TAX_PARAMS_2027: TaxYearRateParams = {
   year: 2027,
   corporateRate: 0.22,
   dividendAdjustmentFactor: 1.72,
-  dividendEffectiveRate: 0.22 * 1.72, // 0.3784 (37.84%)
+  dividendEffectiveRate: 0.3784, // exact 0.22 * 1.72 (37.84%), avoids IEEE-754 0.37840000000000007
   alminneligRate: 0.22,
   personfradrag: 121_155,
   minstefradragRate: 0.46,
@@ -137,14 +137,33 @@ export const TAX_PARAMS_BY_YEAR: Readonly<Record<CalculatorRateYear, TaxYearRate
   2027: TAX_PARAMS_2027,
 };
 
+/** Safe upper bounds preventing IEEE-754 overflow (`Infinity`/`NaN`) on extreme user inputs. */
+const MAX_CALC_AMOUNT = 1_000_000_000_000;
+const MAX_CALC_KM = 10_000_000;
+const MAX_VAT_RATE_PERCENT = 1000;
+const MAX_RATE_FRACTION = 1;
+
+function clampFinite(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  const clamped = Math.max(min, Math.min(max, value));
+  return clamped === 0 ? 0 : clamped;
+}
+
 export function roundOre(value: number): number {
   if (!Number.isFinite(value)) return 0;
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  // Scale epsilon with magnitude so half-cent values above 16 (e.g. 35.855)
+  // do not fall below ULP and round down due to IEEE-754 representation.
+  const eps = Math.max(Number.EPSILON, Math.abs(value) * Number.EPSILON);
+  const scaled = (value + (value >= 0 ? eps : -eps)) * 100;
+  if (!Number.isFinite(scaled)) return 0;
+  const rounded = Math.round(scaled) / 100;
+  return rounded === 0 ? 0 : rounded;
 }
 
 export function roundKr(value: number): number {
   if (!Number.isFinite(value)) return 0;
-  return Math.round(value);
+  const rounded = Math.round(value);
+  return rounded === 0 ? 0 : rounded;
 }
 
 export function agaRateForZone(code: AgaZoneCode): number {
@@ -167,8 +186,8 @@ export function calculateMva(
   ratePercent: number,
   direction: 'add' | 'remove',
 ): MvaResult {
-  const safeAmount = Math.max(0, Number.isFinite(amount) ? amount : 0);
-  const safeRate = Math.max(0, Number.isFinite(ratePercent) ? ratePercent : 0);
+  const safeAmount = clampFinite(amount, 0, MAX_CALC_AMOUNT, 0);
+  const safeRate = clampFinite(ratePercent, 0, MAX_VAT_RATE_PERCENT, 0);
   const factor = safeRate / 100;
 
   if (direction === 'add') {
@@ -208,10 +227,10 @@ export interface EmployerCostResult {
 }
 
 export function calculateEmployerCost(input: EmployerCostInput): EmployerCostResult {
-  const grossSalary = roundOre(Math.max(0, Number.isFinite(input.grossAnnualSalary) ? input.grossAnnualSalary : 0));
+  const grossSalary = roundOre(clampFinite(input.grossAnnualSalary, 0, MAX_CALC_AMOUNT, 0));
   const agaRate = agaRateForZone(input.agaZone);
-  const ferieRate = Math.max(0, Number.isFinite(input.feriepengerRate) ? input.feriepengerRate : 0.12);
-  const otpRate = Math.max(0, Number.isFinite(input.otpRate) ? input.otpRate : 0.02);
+  const ferieRate = clampFinite(input.feriepengerRate, 0, MAX_RATE_FRACTION, 0.12);
+  const otpRate = clampFinite(input.otpRate, 0, MAX_RATE_FRACTION, 0.02);
 
   const feriepenger = roundOre(grossSalary * ferieRate);
   const otp = roundOre(grossSalary * otpRate);
@@ -260,9 +279,9 @@ export interface MileageResult {
 }
 
 export function calculateMileage(input: MileageInput): MileageResult {
-  const rates = MILEAGE_RATES_BY_YEAR[input.year ?? 2026];
-  const km = Math.max(0, Number.isFinite(input.km) ? input.km : 0);
-  const passengers = Math.max(0, Math.min(8, Math.floor(Number.isFinite(input.passengers) ? input.passengers : 0)));
+  const rates = MILEAGE_RATES_BY_YEAR[input.year ?? 2026] ?? MILEAGE_RATES_2026;
+  const km = clampFinite(input.km, 0, MAX_CALC_KM, 0);
+  const passengers = Math.floor(clampFinite(input.passengers, 0, 8, 0));
   const supplements =
     passengers * rates.passengerSupplementPerKm +
     (input.trailer ? rates.trailerSupplementPerKm : 0) +
@@ -295,10 +314,10 @@ export function calculatePersonalSalaryTax(
   grossSalary: number,
   year: CalculatorRateYear = 2026,
 ): number {
-  const income = Math.max(0, Number.isFinite(grossSalary) ? grossSalary : 0);
+  const income = clampFinite(grossSalary, 0, MAX_CALC_AMOUNT, 0);
   if (income === 0) return 0;
 
-  const p = TAX_PARAMS_BY_YEAR[year];
+  const p = TAX_PARAMS_BY_YEAR[year] ?? TAX_PARAMS_2026;
   const minstefradrag = Math.min(income * p.minstefradragRate, p.minstefradragMax);
   const alminneligInntekt = Math.max(0, income - minstefradrag - p.personfradrag);
   const alminneligSkatt = alminneligInntekt * p.alminneligRate;
@@ -353,9 +372,9 @@ export interface SalaryVsDividendResult {
 
 export function calculateSalaryVsDividend(input: SalaryVsDividendInput): SalaryVsDividendResult {
   const year = input.year ?? 2026;
-  const budget = roundKr(Math.max(0, Number.isFinite(input.companyBudget) ? input.companyBudget : 0));
+  const budget = roundKr(clampFinite(input.companyBudget, 0, MAX_CALC_AMOUNT, 0));
   const agaRate = agaRateForZone(input.agaZone);
-  const p = TAX_PARAMS_BY_YEAR[year];
+  const p = TAX_PARAMS_BY_YEAR[year] ?? TAX_PARAMS_2026;
 
   // Scenario A: 100% salary (budget = gross * (1 + agaRate))
   const allSalaryGross = roundKr(budget / (1 + agaRate));
@@ -376,9 +395,14 @@ export function calculateSalaryVsDividend(input: SalaryVsDividendInput): SalaryV
   // Scenario C: Chosen salary + remainder as dividend
   const maxPossibleSalary = allSalaryGross;
   const mixSalaryGross = roundKr(
-    Math.min(maxPossibleSalary, Math.max(0, Number.isFinite(input.chosenSalary) ? input.chosenSalary : 0)),
+    Math.min(maxPossibleSalary, clampFinite(input.chosenSalary, 0, MAX_CALC_AMOUNT, 0)),
   );
-  const mixAga = roundKr(mixSalaryGross * agaRate);
+  // Keep `mixSalaryGross + mixAga <= budget` even when independent rounding of
+  // `budget / (1 + agaRate)` and `mixSalaryGross * agaRate` differs by 1 kr.
+  const mixAga =
+    mixSalaryGross >= maxPossibleSalary
+      ? allSalaryAga
+      : Math.min(roundKr(mixSalaryGross * agaRate), Math.max(0, budget - mixSalaryGross));
   const remainingProfit = Math.max(0, budget - mixSalaryGross - mixAga);
   const mixCorporateTax = roundKr(remainingProfit * p.corporateRate);
   const mixDividendGross = Math.max(0, remainingProfit - mixCorporateTax);
@@ -435,10 +459,10 @@ export interface HourlyRateResult {
 }
 
 export function calculateHourlyRate(input: HourlyRateInput): HourlyRateResult {
-  const target = Math.max(0, Number.isFinite(input.targetAnnualIncome) ? input.targetAnnualIncome : 0);
-  const overhead = Math.max(0, Number.isFinite(input.annualOverhead) ? input.annualOverhead : 0);
-  const hoursPerWeek = Math.max(1, Math.min(80, Number.isFinite(input.billableHoursPerWeek) ? input.billableHoursPerWeek : 30));
-  const weeksPerYear = Math.max(1, Math.min(52, Number.isFinite(input.workingWeeksPerYear) ? input.workingWeeksPerYear : 44));
+  const target = clampFinite(input.targetAnnualIncome, 0, MAX_CALC_AMOUNT, 0);
+  const overhead = clampFinite(input.annualOverhead, 0, MAX_CALC_AMOUNT, 0);
+  const hoursPerWeek = clampFinite(input.billableHoursPerWeek, 1, 80, 30);
+  const weeksPerYear = clampFinite(input.workingWeeksPerYear, 1, 52, 44);
   const billableHoursPerYear = Math.round(hoursPerWeek * weeksPerYear);
 
   let employerOnCosts = 0;
@@ -478,10 +502,10 @@ export function calculateEnkTax(
   annualProfit: number,
   year: CalculatorRateYear = 2026,
 ): number {
-  const profit = Math.max(0, Number.isFinite(annualProfit) ? annualProfit : 0);
+  const profit = clampFinite(annualProfit, 0, MAX_CALC_AMOUNT, 0);
   if (profit === 0) return 0;
 
-  const p = TAX_PARAMS_BY_YEAR[year];
+  const p = TAX_PARAMS_BY_YEAR[year] ?? TAX_PARAMS_2026;
   const alminneligInntekt = Math.max(0, profit - p.personfradrag);
   const alminneligSkatt = alminneligInntekt * p.alminneligRate;
 
@@ -526,9 +550,9 @@ export interface EnkVsAsResult {
 
 export function calculateEnkVsAs(input: EnkVsAsInput): EnkVsAsResult {
   const year = input.year ?? 2026;
-  const profit = roundKr(Math.max(0, Number.isFinite(input.annualProfit) ? input.annualProfit : 0));
+  const profit = roundKr(clampFinite(input.annualProfit, 0, MAX_CALC_AMOUNT, 0));
   const agaRate = agaRateForZone(input.agaZone);
-  const p = TAX_PARAMS_BY_YEAR[year];
+  const p = TAX_PARAMS_BY_YEAR[year] ?? TAX_PARAMS_2026;
 
   const enkTax = calculateEnkTax(profit, year);
   const enkNet = Math.max(0, profit - enkTax);

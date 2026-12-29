@@ -63,6 +63,7 @@ from myntos.domain.ledger.service.financial_years import ensure_financial_year
 from myntos.domain.ledger.service.recording import CompositePart
 from myntos.domain.manuelt_bilag.service import _journal as _manual_journal
 from myntos.domain.mottak import account_booking as mottak_account_booking
+from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak.errors import MailDocumentInvalidError
 
 PaidByRole = Literal["eier", "ansatt"]
@@ -114,7 +115,7 @@ def _outlay_texts(
     role_label: str,
     paid_by_name: str | None,
 ) -> tuple[str, str]:
-    cleaned_name = (paid_by_name or "").strip()
+    cleaned_name = email_parser._clean_single_line(paid_by_name, limit=200)
     payer = f"{role_label}: {cleaned_name}" if cleaned_name else role_label
     line_text = f"Privat utlegg ({payer}) \u2013 {description}"[:255]
     explanation = (
@@ -143,6 +144,10 @@ async def record_private_outlay(
     created_by_user_id: int | None,
 ) -> Transaction:
     """Post a received receipt paid privately by the owner or an employee."""
+    cleaned_description = email_parser._clean_single_line(description, limit=255)
+    if not cleaned_description:
+        raise MailDocumentInvalidError("beskrivelsen kan ikke være tom")
+    description = cleaned_description
     contra_number, role_label = resolve_outlay_contra_account(company, paid_by_role=paid_by_role)
 
     if lines is not None and len(lines) > 0:
@@ -166,7 +171,12 @@ async def record_private_outlay(
                 int | None,
             ]
         ] = []
-        for part in lines:
+        effective_lines = (
+            mottak_account_booking.resolve_credit_note_composite_parts(lines)
+            if is_credit_note
+            else list(lines)
+        )
+        for part in effective_lines:
             entry_type = cashflow.get_type(part.type_code)
             if (
                 entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
@@ -182,17 +192,25 @@ async def record_private_outlay(
                 )
             landbruk.require_segment(company, entry_type.segment)
             gross = _check_gross(part.gross_amount)
+            cleaned_line_desc = (
+                email_parser._clean_single_line(part.description, limit=255) or description
+            )
             part_specs.append(
                 (
                     entry_type,
                     gross,
                     part.tax_code,
                     part.account_number,
-                    (part.description or "").strip() or description,
+                    cleaned_line_desc,
                     tuple(part.dimension_value_ids),
                     part.party_pk,
                 )
             )
+        await mottak_account_booking.ensure_line_accounts_seeded(
+            db,
+            company=company,
+            account_numbers=[spec[3] for spec in part_specs],
+        )
     else:
         if gross_amount is None:
             raise MailDocumentInvalidError(
@@ -210,7 +228,12 @@ async def record_private_outlay(
             is_credit_note=is_credit_note,
             forbid_income=True,
         )
-        entry_type = cashflow.get_type(resolved.type_code)
+        resolved_type_code = (
+            mottak_account_booking.resolve_credit_note_cashflow_type(resolved.type_code)
+            if is_credit_note
+            else resolved.type_code
+        )
+        entry_type = cashflow.get_type(resolved_type_code)
         if (
             entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
             and not cashflow.allows_private_withdrawal(company.organisation_form)
@@ -265,7 +288,7 @@ async def record_private_outlay(
         line_dims,
         line_party_pk,
     ) in part_specs:
-        effective_acct = (line_account or entry_type.account_number).strip()
+        effective_acct = (line_account or "").strip() or entry_type.account_number
         if effective_acct == contra_account.account_number:
             raise MailDocumentInvalidError(
                 f"utlegget kan ikke føres både mot og på konto {contra_account.account_number}. "

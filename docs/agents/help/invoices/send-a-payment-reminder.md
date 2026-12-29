@@ -14,8 +14,12 @@ statutory default interest (**forsinkelsesrente**), archive the PDF for five yea
 (bokføringsloven § 13), and book any fee or interest directly onto the customer's
 receivable.
 
-Myntos does not e-mail reminders automatically. You download the archived PDF and send it
-to the customer yourself.
+Manual reminders created on «Faktura» are downloaded as archived PDFs to send to the
+customer yourself. If you want Myntos to issue and e-mail reminders automatically on a
+schedule (via EEA e-mail), enable «Automatisk purreplan» under «Innstillinger for
+selskapet» → «Tilpasning» → «Purreplan» (`https://myntos.no/organisasjon/#purreplan`)
+or run reminders on «Massefakturering» (`https://myntos.no/massefakturering/`,
+[Run mass invoicing and automatic reminders](https://myntos.no/llms/help/invoices/run-mass-invoicing-and-auto-purring.md)).
 
 ## They might ask
 
@@ -27,8 +31,9 @@ to the customer yourself.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier» to issue a new reminder («Leser» can still
-  view sent reminders and download their PDFs).
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+  «Eier» to issue a new reminder («Leser» and «Revisor» can still view sent
+  reminders and download their PDFs).
 - The invoice must be issued («Forfalt» or «Delvis betalt, forfalt»). Drafts, credit
   notes, paid, credited, and written-off invoices cannot be reminded.
 

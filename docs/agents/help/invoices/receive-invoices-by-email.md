@@ -49,7 +49,7 @@ only.
 
 - Anyone with access to the company can view the `@myntos.no` address and open
   received attachments.
-- The role «Medlem», «Administrator» or «Eier» is needed to book, dismiss or
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier» is needed to book, dismiss or
   reopen an e-mail invoice.
 - Only an «Administrator» or «Eier» can turn e-mail intake on/off, switch
   between «Alle, med avsendervarsel» and «Kun godkjente avsendere», or manage

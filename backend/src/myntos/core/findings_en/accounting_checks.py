@@ -383,10 +383,6 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"vouchers are normally dated on the date they relate to.",
     ),
     (
-        re.compile(r"^Begrunnelsen kan være høyst (\d+) tegn\.$"),
-        r"The explanation can be at most \1 characters.",
-    ),
-    (
         re.compile(
             r"^Konto (\d{4}) \(([^)]+)\) finnes ikke i kontoplanen ennå og opprettes "
             r"automatisk når bilaget bokføres\.$"
@@ -423,10 +419,6 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"This voucher carries a VAT code and will be included in the VAT return for the "
         r"period containing \1. If that period has already been submitted, the VAT page "
         r"will show that it changed after filing.",
-    ),
-    (
-        re.compile(r"^Debet (\S+) og kredit (\S+) går ikke i null \(differanse (\S+)\)\.$"),
-        r"Debit \1 and credit \2 do not balance (difference \3).",
     ),
     (
         re.compile(

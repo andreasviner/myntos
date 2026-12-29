@@ -175,9 +175,13 @@ export function isValidBic(raw: string): boolean {
   return /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(cleaned);
 }
 
-/** Advisory Norwegian 11-digit bank account mod-11 check (server has the final word). */
+/** Advisory Norwegian 11-digit bank account mod-11 check (and IBAN mod-97 when prefixed with `NO`). Server has the final word. */
 export function isValidNorwegianAccount(raw: string): boolean {
-  const digits = raw.trim().replace(/^NO\d{2}/i, '').replace(/[\s.-]+/g, '');
+  const cleaned = raw.trim().replace(/[\s.-]+/g, '').toUpperCase();
+  if (/^NO\d{2}/.test(cleaned) && !isValidIban(cleaned)) {
+    return false;
+  }
+  const digits = cleaned.replace(/^NO\d{2}/, '');
   if (!/^\d{11}$/.test(digits)) return false;
   const weights = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
   let sum = 0;
@@ -226,15 +230,18 @@ export interface ApprovalEligibility {
 
 /**
  * Determine whether the signed-in user may approve `batch`, mirroring the backend's
- * two-person (four-eyes) rule so the button can explain why when blocked.
+ * `organization:manage` and two-person (four-eyes) rules so the button can explain why when blocked.
  */
 export function evaluateBatchApproval(
   batch: Pick<PaymentBatch, 'status' | 'require_two_person_approval' | 'created_by_user_id'>,
   currentUserId: number | null,
-  canWrite: boolean,
+  canManage: boolean,
 ): ApprovalEligibility {
-  if (!canWrite) {
-    return { allowed: false, reason: 'Du har bare lesetilgang i dette selskapet.' };
+  if (!canManage) {
+    return {
+      allowed: false,
+      reason: 'Bare Administrator eller Eier kan godkjenne betalingsbunter.',
+    };
   }
   if (batch.status !== 'utkast') {
     return { allowed: false, reason: null };
@@ -716,5 +723,4 @@ export {
   bankAccountDisplayName,
   formatSharedLedgerSummary,
   groupSharedLedgerAccounts,
-  type SharedLedgerAccountGroup,
 } from './betalinger_page/gl_comparison';

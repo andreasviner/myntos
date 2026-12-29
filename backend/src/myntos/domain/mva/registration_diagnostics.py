@@ -23,7 +23,7 @@ import enum
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -515,7 +515,7 @@ def compute_turnover_and_crossing(
 
     booked_raw = sum((amt for _, amt in taxable_by_tx.values()), start=ZERO)
     booked_turnover = max(ZERO, booked_raw).quantize(_ORE, rounding=ROUND_HALF_UP)
-    total_turnover = (booked_turnover + external_state.applied_amount).quantize(
+    total_turnover = max(ZERO, booked_raw + external_state.applied_amount).quantize(
         _ORE, rounding=ROUND_HALF_UP
     )
     excluded_income = max(ZERO, excluded_total).quantize(_ORE, rounding=ROUND_HALF_UP)
@@ -534,7 +534,13 @@ def compute_turnover_and_crossing(
     crossing_voucher_id: int | None = None
     for event_date, _kind, event_tx_id, amt in events:
         running += amt
-        if crossed_on is None and running > threshold:
+        if running <= threshold:
+            # A credit note / reversal pulling cumulative turnover back at or
+            # below the threshold cancels the earlier crossing so a later sale
+            # identifies the true crossing date and voucher.
+            crossed_on = None
+            crossing_voucher_id = None
+        elif crossed_on is None:
             crossed_on = event_date
             crossing_voucher_id = event_tx_id
     if total_turnover <= threshold:
@@ -552,6 +558,176 @@ def compute_turnover_and_crossing(
         excluded_income_breakdown=breakdown,
         crossed_on=crossed_on,
         crossing_voucher_id=crossing_voucher_id,
+    )
+
+
+@dataclass(frozen=True)
+class ChecklistStep:
+    """One guided step in the MVA registration transition."""
+
+    key: str
+    title: str
+    detail: str
+    done: bool
+    action_needed: bool
+
+
+def build_registration_checklist(
+    *,
+    threshold_amount: Decimal,
+    threshold_reached: bool,
+    is_registered: bool,
+    crossed_on: date | None,
+    remaining_amount: Decimal,
+    vat_registered_from: date | None,
+    pending_etter_count: int,
+    completed_etter_count: int,
+    total_claimed_vat: Decimal,
+    retro_candidate_count: int,
+    estimated_recoverable_vat: Decimal,
+    en: bool = False,
+) -> tuple[ChecklistStep, ...]:
+    """Build the four-step guided checklist for the MVA registration transition."""
+    limit_str = format_kr(threshold_amount, en=en)
+    has_pending_etter = pending_etter_count > 0
+    etter_done = is_registered and not has_pending_etter
+    retro_done = is_registered and (total_claimed_vat > ZERO or retro_candidate_count == 0)
+
+    return (
+        ChecklistStep(
+            key="threshold",
+            title=(
+                f"Reach {limit_str} in 12 months" if en else f"Passer {limit_str} på 12 måneder"
+            ),
+            detail=(
+                (
+                    f"Crossed on {crossed_on.isoformat()}."
+                    if crossed_on
+                    else "Threshold reached or already VAT-registered."
+                )
+                if threshold_reached
+                else f"{format_kr(remaining_amount, en=True)} remaining."
+            )
+            if en
+            else (
+                (
+                    f"Passert {crossed_on.strftime('%d.%m.%Y')}."
+                    if crossed_on
+                    else "Grensen er nådd eller selskapet er allerede mva-registrert."
+                )
+                if threshold_reached
+                else f"{format_kr(remaining_amount)} gjenstår."
+            ),
+            done=threshold_reached,
+            action_needed=False,
+        ),
+        ChecklistStep(
+            key="register",
+            title=(
+                "Register in Merverdiavgiftsregisteret"
+                if en
+                else "Registrer i Merverdiavgiftsregisteret"
+            ),
+            detail=(
+                (
+                    f"Registered from {vat_registered_from.isoformat()}."
+                    if vat_registered_from
+                    else "Active in Myntos."
+                )
+                if is_registered
+                else (
+                    "Submit registration at Skatteetaten and activate it here once approved."
+                    if threshold_reached
+                    else "Apply once taxable turnover passes the threshold."
+                )
+            )
+            if en
+            else (
+                (
+                    f"Registrert fra {vat_registered_from.strftime('%d.%m.%Y')}."
+                    if vat_registered_from
+                    else "Aktivert i Myntos."
+                )
+                if is_registered
+                else (
+                    (
+                        "Send søknad hos Skatteetaten og aktiver mva-registrering her når den "
+                        "er godkjent."
+                    )
+                    if threshold_reached
+                    else "Søk når avgiftspliktig omsetning passerer grensen."
+                )
+            ),
+            done=is_registered,
+            action_needed=threshold_reached and not is_registered,
+        ),
+        ChecklistStep(
+            key="etterfakturering",
+            title=(
+                "Invoice VAT retroactively (etterfakturering)"
+                if en
+                else "Etterfakturer mva på kryssingsfakturaer"
+            ),
+            detail=(
+                (
+                    (
+                        f"{pending_etter_count} invoice(s) without VAT ready for supplemental VAT "
+                        "invoicing."
+                    )
+                    if has_pending_etter
+                    else (
+                        f"{completed_etter_count} invoice(s) updated with VAT."
+                        if completed_etter_count
+                        else "No 0 % invoices waiting for VAT."
+                    )
+                )
+                if en
+                else (
+                    f"{pending_etter_count} faktura(er) uten mva klare for etterfakturering."
+                    if has_pending_etter
+                    else (
+                        f"{completed_etter_count} faktura(er) er etterfakturert med mva."
+                        if completed_etter_count
+                        else "Ingen 0 %-fakturaer som venter på etterfakturering."
+                    )
+                )
+            ),
+            done=etter_done,
+            action_needed=is_registered and has_pending_etter,
+        ),
+        ChecklistStep(
+            key="tilbakegaaende",
+            title=(
+                "Claim retroactive input VAT (§ 8-6)"
+                if en
+                else "Tilbakegående avgiftsoppgjør (§ 8-6)"
+            ),
+            detail=(
+                (
+                    (f"Claimed {format_kr(total_claimed_vat, en=True)} in pre-registration VAT.")
+                    if total_claimed_vat > ZERO
+                    else (
+                        f"{retro_candidate_count} pre-registration purchase(s) found "
+                        f"(est. {format_kr(estimated_recoverable_vat, en=True)})."
+                        if retro_candidate_count
+                        else "No eligible pre-registration purchases found."
+                    )
+                )
+                if en
+                else (
+                    (f"Krevd {format_kr(total_claimed_vat)} i inngående mva før registrering.")
+                    if total_claimed_vat > ZERO
+                    else (
+                        f"{retro_candidate_count} kjøp før registrering funnet "
+                        f"(anslått {format_kr(estimated_recoverable_vat)})."
+                        if retro_candidate_count
+                        else "Ingen aktuelle kjøp funnet før registreringsdatoen."
+                    )
+                )
+            ),
+            done=retro_done,
+            action_needed=is_registered and total_claimed_vat == ZERO and retro_candidate_count > 0,
+        ),
     )
 
 
@@ -581,10 +757,14 @@ async def update_external_prior_turnover(
         raise InvalidAdjustmentError("ekstern omsetning må være et gyldig beløp")
     if amount < ZERO:
         raise InvalidAdjustmentError("ekstern omsetning kan ikke være negativ")
-    if amount != amount.quantize(_ORE):
-        raise InvalidAdjustmentError("ekstern omsetning kan ha høyst to desimaler")
     if amount > _MAX_EXTERNAL_PRIOR_TURNOVER:
         raise InvalidAdjustmentError("ekstern omsetning overstiger maksimalt tillatt beløp")
+    try:
+        quantized = amount.quantize(_ORE)
+    except InvalidOperation as exc:
+        raise InvalidAdjustmentError("ekstern omsetning kan ha høyst to desimaler") from exc
+    if amount != quantized:
+        raise InvalidAdjustmentError("ekstern omsetning kan ha høyst to desimaler")
 
     if amount == ZERO:
         company.external_prior_turnover_amount = None

@@ -1,6 +1,6 @@
 ---
 title: Read the overview
-description: What the signed-in front page («Oversikt») in Myntos shows: the company's name and organisasjonsnummer, the year's «Inn i år», «Ut i år» and «Netto», the VAT owed now under «Merverdiavgift», the next deadlines under «Neste frister», «Siste bevegelser», «Største poster i år», and the links to the VAT return, SAF-T, bank reconciliation, opening balance and year-end. Use when someone asks what the numbers on the Myntos front page mean, why they show zero after importing books, or where to start after signing in.
+description: What the signed-in front page («Oversikt») in Myntos shows: the company's name and organisasjonsnummer, the year's «Inn i år», «Ut i år» and «Netto», the VAT owed now under «Merverdiavgift», «Trenger handling», «Bank og kasse» / «Bank i sanntid», the next deadlines under «Neste frister», «Siste bevegelser», and «Største poster i år». Use when someone asks what the numbers on the Myntos front page mean, why they show zero after importing books, or where to start after signing in.
 pages: /
 skill: myntos-selskap
 ---
@@ -24,7 +24,8 @@ a VAT return and not finished accounts, and the page says so at the bottom.
 
 ## Before they start
 
-Anyone with access to a company sees its overview, whatever their role. An
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») sees the company overview. An
 account with no company yet sees «Ingen regnskap ennå» instead:
 [See why the overview is empty](https://myntos.no/llms/help/overview/see-why-the-overview-is-empty.md).
 
@@ -39,7 +40,7 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    every year, earlier years included
    ([See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)),
    «Registrer inntekt» goes to the payment form with «Penger inn» already
-   chosen, for a sale paid by Vipps, card or cash, and «Registrer betaling»
+   chosen, for a sale paid by Vipps, card or cash, and «Registrer utgift»
    goes to the same form with «Penger ut» already chosen, so both the form and
    Myntos's AI read the bilag as a payment out.
 3. Directly below the heading (whenever KI is switched on for the company): the
@@ -124,28 +125,26 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    from another program, which the payments list never shows.
 8. «Største poster i år» lists the largest types of income and cost this
    year, each marked «Inn» or «Ut», with «Antall» and «Sum».
-9. The note at the bottom links to the pages that are not in the top menu:
-   «Mva-melding», «SAF-T», «Bankavstemming», «Regnskapet år for år», «Hent
-   regnskapet fra et annet program», «Inngående balanse», «Årsavslutning»,
-   «Skattemelding», «Frister» and «KI i Myntos», among others:
+9. The note at the bottom reminds them that additional modules (such as MVA,
+   payroll, bank reconciliation, SAF-T, opening balance and year-end) live
+   under «Mer» in the top menu or via quick jump (`⌘K` / `Ctrl+K`):
    [Find the pages that are not in the menu](https://myntos.no/llms/help/overview/find-the-pages-not-in-the-menu.md).
-   It also links «Analyse», which is in the top menu too: income and
-   costs from the books rather than the bank, so its figures differ
-   from «Inn i år» and «Ut i år» here:
+   For income and costs from the books rather than the bank (whose figures
+   differ from «Inn i år» and «Ut i år» here), open «Analyse» in the top menu:
    [See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md).
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «ubekreftet» next to the company's name | Nobody has yet proved through Altinn that they may act for the company. The books work as before | Click it; it leads to the company page, where an administrator confirms the company with ID-porten |
+| «ubekreftet» next to the company's name | Nobody has yet proved through Altinn that they may act for the company. The books work as before | Click it; it leads to the company page, where an administrator confirms the company with ID-porten or an Altinn 3 system user |
 | «Bekreft e-postadressen din.» | The account's email address is not confirmed | Click the link in the email, or «Send lenken på nytt» (if there is a typo, change it under «Din konto»): [Confirm your email address](https://myntos.no/llms/help/getting-started/confirm-your-email-address.md) |
 | «Ingen betalinger registrert i Myntos ennå.» | No payment registered in Myntos this year; vouchers from another program are on «Bilag» | [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md), or [See every voucher in the books](https://myntos.no/llms/help/vouchers/see-every-voucher.md) |
 | The wrong company's figures | Another company is selected | [Switch to another company](https://myntos.no/llms/help/overview/switch-company.md) |
 | «Ingenting er ført i … ennå» (or «Regnskapet er ført til …») above the cards | Nothing has been posted since a VAT deadline passed, typically after importing only last year from the old program. It does not appear just because a new year began: last year's final term counts until its deadline (10 February for two-monthly terms) | «Se regnskapet år for år» shows the years that are there. To catch up, «Hent fra det gamle programmet» imports the rest, or register the payments and import the bank statements under «Bankavstemming» |
 | «–» and «ikke kjent: regnskapet slutter …» under «Merverdiavgift» | Same cause: the VAT payment or refund after that date is not in the books, so the balance would be the old day's | Bring the rest of the year in as above. Once the payment or refund is posted, the card shows a figure again: [Record the VAT payment or refund](https://myntos.no/llms/help/vat/record-the-vat-payment-or-refund.md) |
-| «Inn i år 0,00» and «Ut i år 0,00» although the books brought over from another program have payments | The old program kept the bank on another account than 1920, such as a driftskreditt on 2390, and that account is not marked as a bank account | An «Administrator» or «Eier» presses «Merk som bankkonto» on that account under «Kontoplan»: [Mark an account as a bank account](https://myntos.no/llms/help/chart-of-accounts/mark-an-account-as-a-bank-account.md) |
-| «Ut i år» or «Inn i år» is much higher than actual turnover or profit | «Inn i år» and «Ut i år» sum every posted movement on bank and cash accounts (`1920`, `1900`, and bank-marked accounts), including transfers between own bank accounts, VAT/tax settlements, loan repayments, asset purchases, or duplicate entries | Inspect concrete movements on «Bilag» (`/bilag/`) filtered to account `1920` (or «Kontantstrøm» `/kontantstrom/`), and compare against the income statement on «Regnskapet år for år» (`/regnskap/`) |
+| «Inn i år 0,00» and «Ut i år 0,00» although the books brought over from another program have payments | The old program kept the bank on another account than 1920, such as a driftskreditt on 2390, and that account is not marked as a bank account | A «Regnskapsfører», «Administrator» or «Eier» presses «Merk som bankkonto» on that account under «Kontoplan»: [Mark an account as a bank account](https://myntos.no/llms/help/chart-of-accounts/mark-an-account-as-a-bank-account.md) |
+| «Ut i år» or «Inn i år» is much higher than actual turnover or profit | «Inn i år» and «Ut i år» sum every posted movement on bank and cash accounts (`1920`, `1900`, and bank-marked accounts), including transfers between own bank accounts, VAT/tax settlements, loan repayments, asset purchases, or duplicate entries | Inspect concrete movements on «Bilag» (`/bilag/`) filtered to account `1920` (or «Bokfør» `/kontantstrom/`), and compare against the income statement on «Regnskapet år for år» (`/regnskap/`) |
 
 ## Good to know
 

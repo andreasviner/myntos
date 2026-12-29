@@ -9,18 +9,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.aksjonaer._bounds import (
+    is_valid_db_int32,
+    reject_nul_chars,
+    require_db_money_decimal,
+    require_db_per_share_decimal,
+    require_db_share_count,
+)
+from myntos.aksjonaer._prefill_import import import_prefill as import_prefill
 from myntos.aksjonaer.codes import (
     EventLineRole,
     EventType,
     ShareholderKind,
+    event_requires_positive_line_shares,
     validate_country_code,
+    validate_event_subtype,
     validate_event_time,
     validate_foreign_id,
     validate_isin,
@@ -74,7 +85,7 @@ from myntos.aksjonaer.models import (
     Shareholder,
     ShareOpeningHolding,
 )
-from myntos.aksjonaer.xmlwriter import ParsedPrefill
+from myntos.domain.arsoppgjor._years import income_year_last_day
 from myntos.domain.laan.models import DividendDecision, DividendStatus
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
 
@@ -96,8 +107,15 @@ class EventLineInput:
     counterparty_orgnr: str | None = None
 
 
-async def list_share_classes(db: AsyncSession, company: Company) -> list[ShareClass]:
-    rows = await db.scalars(
+async def _lock_company(db: AsyncSession, company: Company) -> None:
+    """Acquire canonical Company FOR UPDATE lock before ShareClass / Shareholder mutations."""
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+
+
+async def list_share_classes(
+    db: AsyncSession, company: Company, *, populate_existing: bool = False
+) -> list[ShareClass]:
+    stmt = (
         select(ShareClass)
         .where(ShareClass.company_id == company.id)
         .options(
@@ -106,11 +124,23 @@ async def list_share_classes(db: AsyncSession, company: Company) -> list[ShareCl
         )
         .order_by(ShareClass.code, ShareClass.id)
     )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    rows = await db.scalars(stmt)
     return list(rows)
 
 
-async def get_share_class(db: AsyncSession, company: Company, share_class_id: int) -> ShareClass:
-    row = await db.scalar(
+async def get_share_class(
+    db: AsyncSession,
+    company: Company,
+    share_class_id: int,
+    *,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> ShareClass:
+    if not is_valid_db_int32(share_class_id):
+        raise ShareClassNotFoundError("finner ikke aksjeklassen")
+    stmt = (
         select(ShareClass)
         .where(ShareClass.id == share_class_id, ShareClass.company_id == company.id)
         .options(
@@ -118,40 +148,81 @@ async def get_share_class(db: AsyncSession, company: Company, share_class_id: in
             selectinload(ShareClass.events).selectinload(ShareEvent.lines),
         )
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=ShareClass).execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise ShareClassNotFoundError("finner ikke aksjeklassen")
     return row
 
 
-async def list_shareholders(db: AsyncSession, company: Company) -> list[Shareholder]:
-    rows = await db.scalars(
+async def list_shareholders(
+    db: AsyncSession, company: Company, *, populate_existing: bool = False
+) -> list[Shareholder]:
+    stmt = (
         select(Shareholder)
         .where(Shareholder.company_id == company.id)
         .order_by(Shareholder.name, Shareholder.id)
     )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    rows = await db.scalars(stmt)
     return list(rows)
 
 
-async def get_shareholder(db: AsyncSession, company: Company, shareholder_id: int) -> Shareholder:
-    row = await db.scalar(
-        select(Shareholder).where(
-            Shareholder.id == shareholder_id, Shareholder.company_id == company.id
-        )
+async def get_shareholder(
+    db: AsyncSession,
+    company: Company,
+    shareholder_id: int,
+    *,
+    for_update: bool = False,
+    populate_existing: bool = False,
+) -> Shareholder:
+    if not is_valid_db_int32(shareholder_id):
+        raise ShareholderNotFoundError("finner ikke aksjonæren")
+    stmt = select(Shareholder).where(
+        Shareholder.id == shareholder_id, Shareholder.company_id == company.id
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    elif populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise ShareholderNotFoundError("finner ikke aksjonæren")
     return row
 
 
-async def get_event(db: AsyncSession, company: Company, event_id: int) -> ShareEvent:
-    row = await db.scalar(
+async def get_event(
+    db: AsyncSession,
+    company: Company,
+    event_id: int,
+    *,
+    for_update: bool = False,
+) -> ShareEvent:
+    if not is_valid_db_int32(event_id):
+        raise ShareEventNotFoundError("finner ikke aksjehendelsen")
+    stmt = (
         select(ShareEvent)
         .where(ShareEvent.id == event_id, ShareEvent.company_id == company.id)
         .options(selectinload(ShareEvent.lines))
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=ShareEvent).execution_options(populate_existing=True)
+    row = await db.scalar(stmt)
     if row is None:
         raise ShareEventNotFoundError("finner ikke aksjehendelsen")
     return row
+
+
+def _require_non_negative_decimal(value: Decimal | None, label: str) -> Decimal | None:
+    return require_db_money_decimal(value, label, allow_negative=False)
+
+
+def _require_finite_decimal(value: Decimal | None, label: str) -> Decimal | None:
+    return require_db_money_decimal(value, label, allow_negative=True)
 
 
 async def create_share_class(
@@ -168,8 +239,33 @@ async def create_share_class(
     opening_paid_in_capital: Decimal = Decimal("0.00"),
     opening_paid_in_premium: Decimal = Decimal("0.00"),
 ) -> ShareClass:
+    reject_nul_chars(name)
     valid_code = validate_share_class_code(code)
     valid_isin = validate_isin(isin)
+    opening_paid_in_capital = require_db_money_decimal(
+        opening_paid_in_capital, "inngående innbetalt aksjekapital", allow_negative=True
+    )
+    if (
+        opening_shares < 0
+        or not opening_par_value.is_finite()
+        or opening_par_value < 0
+        or not opening_share_capital.is_finite()
+        or opening_share_capital < 0
+        or not opening_paid_in_premium.is_finite()
+        or opening_paid_in_premium < 0
+    ):
+        raise InvalidAksjonaerDataError(
+            "inngående aksjer, pålydende og aksjekapital kan ikke være negative"
+        )
+    require_db_share_count(opening_shares, "inngående antall aksjer")
+    opening_par_value = require_db_per_share_decimal(opening_par_value, "inngående pålydende")
+    opening_share_capital = require_db_money_decimal(
+        opening_share_capital, "inngående aksjekapital"
+    )
+    opening_paid_in_premium = require_db_money_decimal(
+        opening_paid_in_premium, "inngående overkurs"
+    )
+    await _lock_company(db, company)
     existing = await db.scalar(
         select(ShareClass.id).where(
             ShareClass.company_id == company.id, ShareClass.code == valid_code
@@ -177,10 +273,6 @@ async def create_share_class(
     )
     if existing is not None:
         raise DuplicateShareClassError(f"aksjeklasse {valid_code} finnes allerede i selskapet")
-    if opening_shares < 0 or opening_par_value < 0 or opening_share_capital < 0:
-        raise InvalidAksjonaerDataError(
-            "inngående aksjer, pålydende og aksjekapital kan ikke være negative"
-        )
     sc = ShareClass(
         company_id=company.id,
         code=valid_code,
@@ -193,8 +285,14 @@ async def create_share_class(
         opening_paid_in_capital=opening_paid_in_capital,
         opening_paid_in_premium=opening_paid_in_premium,
     )
-    db.add(sc)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(sc)
+            await db.flush()
+    except IntegrityError as err:
+        raise DuplicateShareClassError(
+            f"aksjeklasse {valid_code} finnes allerede i selskapet"
+        ) from err
     return sc
 
 
@@ -214,8 +312,10 @@ async def update_share_class(
     opening_paid_in_capital: Decimal | None = None,
     opening_paid_in_premium: Decimal | None = None,
 ) -> ShareClass:
-    sc = await get_share_class(db, company, share_class_id)
+    await _lock_company(db, company)
+    sc = await get_share_class(db, company, share_class_id, for_update=True)
     if name is not None:
+        reject_nul_chars(name)
         cleaned = name.strip()
         if not cleaned:
             raise InvalidAksjonaerDataError("navnet på aksjeklassen kan ikke være tomt")
@@ -231,36 +331,51 @@ async def update_share_class(
     if opening_shares is not None:
         if opening_shares < 0:
             raise InvalidAksjonaerDataError("inngående antall aksjer kan ikke være negativt")
+        require_db_share_count(opening_shares, "inngående antall aksjer")
         sc.opening_shares = opening_shares
     if opening_par_value is not None:
-        if opening_par_value < 0:
+        if not opening_par_value.is_finite() or opening_par_value < 0:
             raise InvalidAksjonaerDataError("pålydende kan ikke være negativt")
-        sc.opening_par_value = opening_par_value
+        sc.opening_par_value = require_db_per_share_decimal(opening_par_value, "pålydende")
     if opening_share_capital is not None:
-        if opening_share_capital < 0:
+        if not opening_share_capital.is_finite() or opening_share_capital < 0:
             raise InvalidAksjonaerDataError("inngående aksjekapital kan ikke være negativ")
-        sc.opening_share_capital = opening_share_capital
+        sc.opening_share_capital = require_db_money_decimal(
+            opening_share_capital, "inngående aksjekapital"
+        )
     if opening_paid_in_capital is not None:
-        sc.opening_paid_in_capital = opening_paid_in_capital
+        sc.opening_paid_in_capital = require_db_money_decimal(
+            opening_paid_in_capital, "inngående innbetalt aksjekapital", allow_negative=True
+        )
     if opening_paid_in_premium is not None:
-        if opening_paid_in_premium < 0:
+        if not opening_paid_in_premium.is_finite() or opening_paid_in_premium < 0:
             raise InvalidAksjonaerDataError("inngående overkurs kan ikke være negativ")
-        sc.opening_paid_in_premium = opening_paid_in_premium
+        sc.opening_paid_in_premium = require_db_money_decimal(
+            opening_paid_in_premium, "inngående overkurs"
+        )
     await db.flush()
     return sc
 
 
 async def delete_share_class(db: AsyncSession, *, company: Company, share_class_id: int) -> None:
-    sc = await get_share_class(db, company, share_class_id)
-    if sc.events:
+    await _lock_company(db, company)
+    sc = await get_share_class(db, company, share_class_id, for_update=True)
+    has_event = await db.scalar(
+        select(ShareEvent.id)
+        .where(ShareEvent.company_id == company.id, ShareEvent.share_class_id == sc.id)
+        .limit(1)
+    )
+    if has_event is not None:
         raise ShareClassInUseError(
             "aksjeklassen har registrerte hendelser og kan ikke slettes før disse er fjernet"
         )
     has_filing = await db.scalar(
-        select(AksjonaerFiling.id).where(
+        select(AksjonaerFiling.id)
+        .where(
             AksjonaerFiling.company_id == company.id,
             AksjonaerFiling.share_class_id == sc.id,
         )
+        .limit(1)
     )
     if has_filing is not None:
         raise ShareClassInUseError(
@@ -279,6 +394,11 @@ def _validate_shareholder_fields(
     foreign_id: str | None,
     country_code: str,
 ) -> tuple[str, str, str | None, str | None, str | None, str]:
+    reject_nul_chars(name)
+    reject_nul_chars(national_id)
+    reject_nul_chars(orgnr)
+    reject_nul_chars(foreign_id)
+    reject_nul_chars(country_code)
     try:
         valid_kind = ShareholderKind(kind).value
     except ValueError as err:
@@ -314,31 +434,53 @@ async def set_opening_holding(
 ) -> None:
     if shares < 0:
         raise InvalidAksjonaerDataError("inngående antall aksjer kan ikke være negativt")
-    # Verify both belong to this company.
-    await get_share_class(db, company, share_class_id)
-    await get_shareholder(db, company, shareholder_id)
-    existing = await db.scalar(
-        select(ShareOpeningHolding).where(
+    require_db_share_count(shares, "inngående antall aksjer")
+    # Canonical Company -> ShareClass -> Shareholder lock order prevents concurrent
+    # delete_share_class / delete_shareholder FK violations and AB-BA deadlocks.
+    await _lock_company(db, company)
+    sc = await get_share_class(db, company, share_class_id, for_update=True)
+    await get_shareholder(db, company, shareholder_id, for_update=True)
+    stmt = (
+        select(ShareOpeningHolding)
+        .where(
             ShareOpeningHolding.company_id == company.id,
             ShareOpeningHolding.share_class_id == share_class_id,
             ShareOpeningHolding.shareholder_id == shareholder_id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    existing = await db.scalar(stmt)
     if shares == 0:
         if existing is not None:
             await db.delete(existing)
-    elif existing is None:
-        db.add(
-            ShareOpeningHolding(
-                company_id=company.id,
-                share_class_id=share_class_id,
-                shareholder_id=shareholder_id,
-                shares=shares,
-            )
-        )
-    else:
+            await db.flush()
+            # Invalidate the cached relationship loaded on ``sc`` before deletion.
+            db.expire(sc, ["opening_holdings"])
+        return
+    if existing is not None:
         existing.shares = shares
-    await db.flush()
+        await db.flush()
+        db.expire(sc, ["opening_holdings"])
+        return
+    try:
+        async with db.begin_nested():
+            db.add(
+                ShareOpeningHolding(
+                    company_id=company.id,
+                    share_class_id=share_class_id,
+                    shareholder_id=shareholder_id,
+                    shares=shares,
+                )
+            )
+            await db.flush()
+    except IntegrityError:
+        raced = await db.scalar(stmt)
+        if raced is None:
+            raise
+        raced.shares = shares
+        await db.flush()
+    db.expire(sc, ["opening_holdings"])
 
 
 async def create_shareholder(
@@ -358,6 +500,8 @@ async def create_shareholder(
     is_own_shares: bool = False,
     opening_holdings: dict[int, int] | None = None,
 ) -> Shareholder:
+    for text_val in (address, postal_code, city, email):
+        reject_nul_chars(text_val)
     valid_kind, cleaned_name, clean_fnr, clean_org, clean_utl, valid_country = (
         _validate_shareholder_fields(
             kind=kind,
@@ -368,6 +512,12 @@ async def create_shareholder(
             country_code=country_code,
         )
     )
+    if opening_holdings:
+        for qty in opening_holdings.values():
+            require_db_share_count(qty, "inngående antall aksjer")
+        await _lock_company(db, company)
+        for sc_id in sorted(opening_holdings):
+            await get_share_class(db, company, sc_id, for_update=True)
     holder = Shareholder(
         company_id=company.id,
         kind=valid_kind,
@@ -386,7 +536,7 @@ async def create_shareholder(
     await db.flush()
 
     if opening_holdings:
-        for sc_id, qty in opening_holdings.items():
+        for sc_id, qty in sorted(opening_holdings.items()):
             await set_opening_holding(
                 db, company=company, share_class_id=sc_id, shareholder_id=holder.id, shares=qty
             )
@@ -411,7 +561,16 @@ async def update_shareholder(
     is_own_shares: bool | None = None,
     opening_holdings: dict[int, int] | None = None,
 ) -> Shareholder:
-    holder = await get_shareholder(db, company, shareholder_id)
+    for text_val in (address, postal_code, city, email):
+        reject_nul_chars(text_val)
+    if opening_holdings:
+        for qty in opening_holdings.values():
+            require_db_share_count(qty, "inngående antall aksjer")
+    await _lock_company(db, company)
+    if opening_holdings:
+        for sc_id in sorted(opening_holdings):
+            await get_share_class(db, company, sc_id, for_update=True)
+    holder = await get_shareholder(db, company, shareholder_id, for_update=True)
     target_kind = kind if kind is not None else holder.kind
     target_name = name if name is not None else holder.name
     target_fnr = national_id if national_id is not None else holder.national_id
@@ -419,6 +578,8 @@ async def update_shareholder(
     target_utl = foreign_id if foreign_id is not None else holder.foreign_id
     target_country = country_code if country_code is not None else holder.country_code
 
+    for text_val in (address, postal_code, city, email):
+        reject_nul_chars(text_val)
     valid_kind, cleaned_name, clean_fnr, clean_org, clean_utl, valid_country = (
         _validate_shareholder_fields(
             kind=target_kind,
@@ -448,7 +609,7 @@ async def update_shareholder(
     await db.flush()
 
     if opening_holdings:
-        for sc_id, qty in opening_holdings.items():
+        for sc_id, qty in sorted(opening_holdings.items()):
             await set_opening_holding(
                 db, company=company, share_class_id=sc_id, shareholder_id=holder.id, shares=qty
             )
@@ -456,12 +617,15 @@ async def update_shareholder(
 
 
 async def delete_shareholder(db: AsyncSession, *, company: Company, shareholder_id: int) -> None:
-    holder = await get_shareholder(db, company, shareholder_id)
+    await _lock_company(db, company)
+    holder = await get_shareholder(db, company, shareholder_id, for_update=True)
     has_lines = await db.scalar(
-        select(ShareEventLine.id).where(
+        select(ShareEventLine.id)
+        .where(
             ShareEventLine.company_id == company.id,
             ShareEventLine.shareholder_id == holder.id,
         )
+        .limit(1)
     )
     if has_lines is not None:
         raise ShareholderInUseError(
@@ -473,6 +637,9 @@ async def delete_shareholder(db: AsyncSession, *, company: Company, shareholder_
             ShareOpeningHolding.shareholder_id == holder.id,
         )
     )
+    for obj in list(db.identity_map.values()):
+        if isinstance(obj, ShareClass) and obj.company_id == company.id:
+            db.expire(obj, ["opening_holdings"])
     await db.delete(holder)
     await db.flush()
 
@@ -506,21 +673,44 @@ def _clean_event_details(raw: dict[str, Any] | None) -> dict[str, Any] | None:
     for key, val in raw.items():
         if key not in _ALLOWED_DETAIL_KEYS or val is None or val == "":
             continue
-        if key in ("counterparty_orgnr", "parent_orgnr"):
-            cleaned[key] = validate_shareholder_orgnr(str(val))
-        elif key in ("counterparty_isin", "parent_isin"):
-            isin = validate_no_isin(str(val))
-            if isin:
-                cleaned[key] = isin
-        elif key in ("counterparty_share_class", "parent_share_class"):
-            cleaned[key] = validate_share_class_code(str(val))
+        if key in (
+            "counterparty_orgnr",
+            "parent_orgnr",
+            "counterparty_isin",
+            "parent_isin",
+            "counterparty_share_class",
+            "parent_share_class",
+            "event_time",
+        ):
+            if not isinstance(val, str) or len(val) > 64:
+                raise InvalidAksjonaerDataError(f"ugyldig verdi for {key}")
+            reject_nul_chars(val)
+            if key in ("counterparty_orgnr", "parent_orgnr"):
+                cleaned[key] = validate_shareholder_orgnr(val)
+            elif key in ("counterparty_isin", "parent_isin"):
+                isin = validate_no_isin(val)
+                if isin:
+                    cleaned[key] = isin
+            elif key in ("counterparty_share_class", "parent_share_class"):
+                cleaned[key] = validate_share_class_code(val)
+            else:
+                tval = validate_event_time(val)
+                if tval:
+                    cleaned[key] = tval
         elif key in ("counterparty_shares", "parent_shares", "own_shares_transferred"):
+            if isinstance(val, bool) or not isinstance(val, int | str):
+                raise InvalidAksjonaerDataError(f"ugyldig heltallsverdi for {key}")
+            if isinstance(val, str):
+                reject_nul_chars(val)
+                if len(val) > 64:
+                    raise InvalidAksjonaerDataError(f"ugyldig heltallsverdi for {key}")
             try:
                 ival = int(val)
             except (TypeError, ValueError) as err:
                 raise InvalidAksjonaerDataError(f"ugyldig heltallsverdi for {key}") from err
             if ival < 0:
                 raise InvalidAksjonaerDataError(f"{key} kan ikke være negativt")
+            require_db_share_count(ival, key)
             cleaned[key] = ival
         elif key in (
             "counterparty_par_value",
@@ -529,17 +719,34 @@ def _clean_event_details(raw: dict[str, Any] | None) -> dict[str, Any] | None:
             "paid_in_premium_change",
             "deleted_avg_premium",
         ):
+            if isinstance(val, bool) or not isinstance(val, int | str | Decimal):
+                raise InvalidAksjonaerDataError(f"ugyldig beløp for {key}")
+            if isinstance(val, str):
+                reject_nul_chars(val)
+                if len(val) > 64:
+                    raise InvalidAksjonaerDataError(f"ugyldig beløp for {key}")
+                raw_dec_str = val.strip().replace(",", ".")
+            else:
+                raw_dec_str = str(val)
             try:
-                dval = Decimal(str(val).strip().replace(",", "."))
+                dval = val if isinstance(val, Decimal) else Decimal(raw_dec_str)
             except InvalidOperation as err:
                 raise InvalidAksjonaerDataError(f"ugyldig beløp for {key}") from err
             if not dval.is_finite() or dval < 0:
                 raise InvalidAksjonaerDataError(f"{key} må være et ikke-negativt beløp")
-            cleaned[key] = format(dval, "f")
-        elif key == "event_time":
-            tval = validate_event_time(str(val))
-            if tval:
-                cleaned[key] = tval
+            if key in ("counterparty_par_value", "parent_par_value", "deleted_avg_premium"):
+                require_db_per_share_decimal(dval, key)
+                quant = Decimal("0.000001")
+            else:
+                require_db_money_decimal(dval, key)
+                quant = Decimal("0.01")
+            # Always format the quantized value so scientific-notation strings with
+            # huge negative exponents (e.g. "1e-999999999") cannot allocate gigabytes.
+            rounded = dval.quantize(quant, rounding=ROUND_HALF_UP)
+            formatted = format(rounded, "f")
+            if "." in formatted:
+                formatted = formatted.rstrip("0").rstrip(".") or "0"
+            cleaned[key] = formatted
     return cleaned or None
 
 
@@ -561,11 +768,26 @@ async def create_event(
     lines: list[EventLineInput],
     created_by_user_id: int | None = None,
 ) -> ShareEvent:
+    reject_nul_chars(description)
     try:
-        valid_type = EventType(event_type).value
+        event_enum = EventType(event_type)
+        valid_type = event_enum.value
     except ValueError as err:
         raise InvalidAksjonaerDataError("ukjent hendelsestype for aksjeeierboken") from err
-    sc = await get_share_class(db, company, share_class_id)
+    valid_subtype = validate_event_subtype(event_enum, subtype)
+    if total_shares is not None and total_shares < 0:
+        raise InvalidAksjonaerDataError("antall aksjer på hendelsen kan ikke være negativt")
+    require_db_share_count(total_shares, "antall aksjer på hendelsen")
+    par_value_after = require_db_per_share_decimal(par_value_after, "pålydende etter hendelsen")
+    total_amount = _require_non_negative_decimal(total_amount, "samlet beløp på hendelsen")
+    premium_amount = _require_non_negative_decimal(premium_amount, "overkurs på hendelsen")
+    amount_per_share = require_db_per_share_decimal(amount_per_share, "beløp per aksje")
+
+    # Canonical Company -> ShareClass -> Shareholder (ASC) lock order prevents
+    # delete_share_class / delete_shareholder from racing create_event and
+    # silently ON DELETE CASCADE-removing newly inserted ShareEventLine rows.
+    await _lock_company(db, company)
+    sc = await get_share_class(db, company, share_class_id, for_update=True)
     cleaned_details = _clean_event_details(details)
     if (
         sc.opening_year is not None
@@ -576,9 +798,30 @@ async def create_event(
         # the stale opening_year cutoff when an earlier event is recorded.
         sc.opening_year = None
 
-    # Verify every referenced shareholder belongs to this company.
+    requires_positive_shares = event_requires_positive_line_shares(event_enum, valid_subtype)
+    # Lock every referenced shareholder in ascending ID order and verify tenancy.
+    unique_holder_ids = sorted({item.shareholder_id for item in lines})
+    if any(not is_valid_db_int32(hid) for hid in unique_holder_ids):
+        raise ShareholderNotFoundError("finner ikke aksjonæren")
+    if unique_holder_ids:
+        locked_holders = list(
+            await db.scalars(
+                select(Shareholder)
+                .where(
+                    Shareholder.company_id == company.id,
+                    Shareholder.id.in_(unique_holder_ids),
+                )
+                .order_by(Shareholder.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        if len(locked_holders) != len(unique_holder_ids):
+            raise ShareholderNotFoundError("finner ikke aksjonæren")
+    normalized_lines: list[
+        tuple[EventLineInput, Decimal | None, Decimal | None, Decimal | None]
+    ] = []
     for item in lines:
-        await get_shareholder(db, company, item.shareholder_id)
         try:
             EventLineRole(item.role)
         except ValueError as err:
@@ -587,6 +830,16 @@ async def create_event(
             ) from err
         if item.shares < 0:
             raise InvalidAksjonaerDataError("antall aksjer på en linje kan ikke være negativt")
+        require_db_share_count(item.shares, "antall aksjer på en linje")
+        if requires_positive_shares and item.shares < 1:
+            raise InvalidAksjonaerDataError("antall aksjer på en hendelseslinje må være minst 1")
+        norm_amount = _require_non_negative_decimal(item.amount, "beløp på hendelseslinjen")
+        norm_premium = _require_non_negative_decimal(
+            item.paid_in_premium, "innbetalt overkurs på hendelseslinjen"
+        )
+        norm_wt = _require_non_negative_decimal(
+            item.withholding_tax, "kildeskatt på hendelseslinjen"
+        )
         if item.withholding_tax_country:
             validate_country_code(item.withholding_tax_country)
         if item.withholding_tax_rate is not None and not (0 <= item.withholding_tax_rate <= 100):
@@ -595,12 +848,13 @@ async def create_event(
             validate_national_id(item.counterparty_national_id)
         if item.counterparty_orgnr:
             validate_shareholder_orgnr(item.counterparty_orgnr)
+        normalized_lines.append((item, norm_amount, norm_premium, norm_wt))
 
     event = ShareEvent(
         company_id=company.id,
         share_class_id=sc.id,
         event_type=valid_type,
-        subtype=(subtype or "").strip() or None,
+        subtype=valid_subtype,
         event_date=event_date,
         description=(description or "").strip() or None,
         total_shares=total_shares,
@@ -614,7 +868,7 @@ async def create_event(
     db.add(event)
     await db.flush()
 
-    for item in lines:
+    for item, norm_amount, norm_premium, norm_wt in normalized_lines:
         db.add(
             ShareEventLine(
                 company_id=company.id,
@@ -622,9 +876,9 @@ async def create_event(
                 shareholder_id=item.shareholder_id,
                 role=item.role,
                 shares=item.shares,
-                amount=item.amount,
-                paid_in_premium=item.paid_in_premium,
-                withholding_tax=item.withholding_tax,
+                amount=norm_amount,
+                paid_in_premium=norm_premium,
+                withholding_tax=norm_wt,
                 withholding_tax_rate=item.withholding_tax_rate,
                 withholding_tax_country=(item.withholding_tax_country or "").strip().upper()
                 or None,
@@ -645,104 +899,10 @@ async def create_event(
 
 
 async def delete_event(db: AsyncSession, *, company: Company, event_id: int) -> None:
-    event = await get_event(db, company, event_id)
+    await _lock_company(db, company)
+    event = await get_event(db, company, event_id, for_update=True)
     await db.delete(event)
     await db.flush()
-
-
-async def import_prefill(
-    db: AsyncSession, *, company: Company, parsed: ParsedPrefill
-) -> tuple[int, int]:
-    """Upsert share classes, shareholders, and opening holdings from Skatteetaten prefill.
-
-    Returns ``(classes_imported, shareholders_imported)``.
-    """
-    existing_classes = {sc.code: sc for sc in await list_share_classes(db, company)}
-    class_count = 0
-    for psc in parsed.share_classes:
-        sc = existing_classes.get(psc.code)
-        if sc is None:
-            sc = ShareClass(
-                company_id=company.id,
-                code=psc.code,
-                name=psc.name,
-                isin=psc.isin,
-                opening_year=psc.opening_year,
-                opening_shares=psc.opening_shares,
-                opening_par_value=psc.opening_par_value,
-                opening_share_capital=psc.opening_share_capital,
-                opening_paid_in_capital=psc.opening_paid_in_capital,
-                opening_paid_in_premium=psc.opening_paid_in_premium,
-            )
-            db.add(sc)
-            await db.flush()
-            existing_classes[psc.code] = sc
-            class_count += 1
-        else:
-            sc.opening_year = psc.opening_year
-            sc.opening_shares = psc.opening_shares
-            sc.opening_par_value = psc.opening_par_value
-            sc.opening_share_capital = psc.opening_share_capital
-            sc.opening_paid_in_capital = psc.opening_paid_in_capital
-            sc.opening_paid_in_premium = psc.opening_paid_in_premium
-            if psc.isin:
-                sc.isin = psc.isin
-            class_count += 1
-
-    existing_holders = await list_shareholders(db, company)
-    by_fnr = {h.national_id: h for h in existing_holders if h.national_id}
-    by_org = {h.orgnr: h for h in existing_holders if h.orgnr}
-    by_utl = {h.foreign_id: h for h in existing_holders if h.foreign_id}
-    by_name = {(h.name.strip().casefold(), h.country_code.upper()): h for h in existing_holders}
-
-    holder_count = 0
-    for ph in parsed.shareholders:
-        holder: Shareholder | None = None
-        if ph.national_id and ph.national_id in by_fnr:
-            holder = by_fnr[ph.national_id]
-        elif ph.orgnr and ph.orgnr in by_org:
-            holder = by_org[ph.orgnr]
-        elif ph.foreign_id and ph.foreign_id in by_utl:
-            holder = by_utl[ph.foreign_id]
-        elif not ph.national_id and not ph.orgnr and not ph.foreign_id:
-            holder = by_name.get((ph.name.strip().casefold(), ph.country_code.upper()))
-
-        if holder is None:
-            holder = Shareholder(
-                company_id=company.id,
-                kind=ph.kind,
-                name=ph.name,
-                national_id=ph.national_id,
-                orgnr=ph.orgnr,
-                foreign_id=ph.foreign_id,
-                address=ph.address,
-                postal_code=ph.postal_code,
-                city=ph.city,
-                country_code=ph.country_code,
-            )
-            db.add(holder)
-            await db.flush()
-            if holder.national_id:
-                by_fnr[holder.national_id] = holder
-            if holder.orgnr:
-                by_org[holder.orgnr] = holder
-            if holder.foreign_id:
-                by_utl[holder.foreign_id] = holder
-            by_name[(holder.name.strip().casefold(), holder.country_code.upper())] = holder
-        holder_count += 1
-
-        sc = existing_classes.get(ph.share_class_code)
-        if sc is not None:
-            await set_opening_holding(
-                db,
-                company=company,
-                share_class_id=sc.id,
-                shareholder_id=holder.id,
-                shares=ph.opening_shares,
-            )
-
-    await db.flush()
-    return class_count, holder_count
 
 
 async def ledger_share_capital_for_year(
@@ -800,12 +960,7 @@ async def list_booked_dividends_for_year(
     return list(rows)
 
 
-def last_day(company: Company, year: int) -> date:
-    """The income year's last day for RF-1086: 31 December, or a wound-up company's last day."""
-    wound_up = company.wound_up_on
-    if wound_up is not None and wound_up.year == year:
-        return wound_up
-    return date(year, 12, 31)
+last_day = income_year_last_day
 
 
 def is_year_over(company: Company, year: int, today: date) -> bool:

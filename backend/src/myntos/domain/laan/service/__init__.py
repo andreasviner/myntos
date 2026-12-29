@@ -45,10 +45,9 @@ from ._common import (
     DividendView,
     LoanCreateInput,
     LoanEventView,
+    LoanPatchInput,
     LoanUpdateInput,
     LoanView,
-    _check_money,
-    _party_names,
     is_enk,
 )
 from .dividends import (
@@ -95,10 +94,9 @@ __all__ = [
     "DividendView",
     "LoanCreateInput",
     "LoanEventView",
+    "LoanPatchInput",
     "LoanUpdateInput",
     "LoanView",
-    "_check_money",
-    "_party_names",
     "book_dividend_payout",
     "book_dividend_provision",
     "book_drawdown",

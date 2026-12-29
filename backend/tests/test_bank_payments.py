@@ -40,6 +40,7 @@ from myntos.domain.bank.payment_models import (
 )
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.integrations import norgesbank, open_banking
+from tests._ocr_helpers import build_nets_ocr_file
 from tests.conftest import agent_header, join_company, register, write
 from tests.test_bank_api import ACCOUNT, YEAR
 from tests.test_bank_rules_and_multi import _camt053
@@ -525,7 +526,7 @@ def test_split_one_voucher_across_multiple_bank_lines_and_unmatch(
 
 
 def test_nets_ocr_and_camt054_parsers_and_validation() -> None:
-    ocr_bytes = ocr.build_nets_ocr_file(
+    ocr_bytes = build_nets_ocr_file(
         account_number=ACCOUNT,
         payments=[
             ("2026030114", Decimal("1250.00"), date(2026, 3, 18), CREDITOR_ACCOUNT_A),
@@ -640,7 +641,7 @@ def test_ocr_and_camt054_import_dedup_settle_and_period_lock(
     total2 = Decimal(inv2["gross_total"])
 
     # Import Nets OCR file paying inv1 in full + 1 unknown KID.
-    ocr_bytes = ocr.build_nets_ocr_file(
+    ocr_bytes = build_nets_ocr_file(
         account_number=ACCOUNT,
         payments=[
             (kid1, total1, date(YEAR, 3, 18), CREDITOR_ACCOUNT_A),

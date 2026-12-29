@@ -20,8 +20,8 @@ skill: myntos-timer
 ## Before they start
 
 - Creating/editing projects and creating draft a-konto invoices require «Medlem» or higher (`ledger:write`). Inspecting profitability and exporting CSV work for «Leser» too (`ledger:read`).
-- For internal labor cost to calculate automatically on employee hours, set «Intern kostpris (kr/t)» under «Ansattinnstillinger (satser og fleksitid)» on «Timelister og stempling» (`/timelister/`).
-- To include posted general-ledger income and costs in project profitability, every project you create automatically gets a matching SAF-T **PROSJEKT** accounting dimension (kept in sync if you rename or deactivate the project). Tag sales invoices (`/faktura/`), incoming bills (`/innkommende/`), bank lines (`/bank/`), payments (`/bokfor/`), or travel/mileage drives (`/reise/` and the mobile app) with the project, and they flow into the same project ledger automatically.
+- For internal labor cost to calculate automatically on employee hours, set each employee's `internal_cost_rate` via the API (`PUT /api/v1/companies/{company_id}/timer/ansatt-innstillinger/{employee_id}`, see [myntos-timer](https://myntos.no/llms/skills/myntos-timer.md)); per-employee internal cost rates are not exposed on `timelister.myntos.no` or `/timer/`.
+- To include posted general-ledger income and costs in project profitability, every project you create automatically gets a matching SAF-T **PROSJEKT** accounting dimension (kept in sync if you rename or deactivate the project). Tag sales invoices (`/faktura/`), incoming bills (`/innkommende/`), bank lines (`/bank/`), cashflow entries (`/kontantstrom/`), or travel/mileage drives (`/reise/` and the mobile app) with the project, and they flow into the same project ledger automatically.
 
 ## Steps: set up a fixed-price project, NOK budget, or sub-project
 

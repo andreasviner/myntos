@@ -10,10 +10,12 @@ import {
   classifyPsd2ReturnOutcome,
   defaultDueDateIso,
   defaultSupplierFallbackMessage,
+  earliestCrossBorderQuoteExpiry,
   estimatePsd2TargetFee,
   filterActivePsd2Accounts,
   formatConnectedAccountOption,
   formatFxQuoteCountdown,
+  formatMoneyWithCurrency,
   formatPsd2FeeRate,
   groupApprovalBatches,
   inferSkattekravPurposeCode,
@@ -163,6 +165,57 @@ describe('psd2_pay_flow helpers', () => {
       expired: true,
       label: 'Valutakursen har utløpt',
     });
+  });
+
+  it('picks earliest valid cross-border quote expiry by numeric epoch and ignores Failed rows', () => {
+    expect(
+      earliestCrossBorderQuoteExpiry([
+        // Failed row with an already-expired timestamp must not poison active instructions.
+        makeInstruction({
+          id: 1,
+          kind: 'cross_border',
+          status: 'Failed',
+          quote_expires_at: '2026-05-13T09:00:00Z',
+        }),
+        // 11:30+02:00 === 09:30Z (earlier than 10:00Z despite lexicographically greater string!).
+        makeInstruction({
+          id: 2,
+          kind: 'cross_border',
+          status: 'Unsigned',
+          quote_expires_at: '2026-05-13T11:30:00+02:00',
+        }),
+        makeInstruction({
+          id: 3,
+          kind: 'cross_border',
+          status: 'Unsigned',
+          quote_expires_at: '2026-05-13T10:00:00Z',
+        }),
+        // Domestic or invalid timestamps are ignored.
+        makeInstruction({
+          id: 4,
+          kind: 'domestic',
+          status: 'Unsigned',
+          quote_expires_at: '2026-05-13T08:00:00Z',
+        }),
+        makeInstruction({
+          id: 5,
+          kind: 'cross_border',
+          status: 'Unsigned',
+          quote_expires_at: 'not-a-timestamp',
+        }),
+      ]),
+    ).toBe('2026-05-13T11:30:00+02:00');
+
+    expect(
+      earliestCrossBorderQuoteExpiry([
+        makeInstruction({
+          id: 1,
+          kind: 'cross_border',
+          status: 'Failed',
+          quote_expires_at: '2026-05-13T09:00:00Z',
+        }),
+      ]),
+    ).toBeNull();
   });
 
   it('groups payroll instructions separately from domestic and cross-border payments', () => {
@@ -488,5 +541,15 @@ describe('psd2_pay_flow helpers', () => {
         makeInstruction({ status: 'Completed', supplier_invoice_id: null, mva_filing_id: null, payroll_run_id: null }),
       ),
     ).toBe(false);
+    // Optional link fields omitted (undefined) must never evaluate `undefined !== null` as true.
+    const unlinkedOmitted = makeInstruction({ status: 'Completed', payroll_run_id: null });
+    delete unlinkedOmitted.supplier_invoice_id;
+    delete unlinkedOmitted.mva_filing_id;
+    expect(canBookPsd2Instruction(unlinkedOmitted)).toBe(false);
+
+    // Negative zero in foreign currencies must normalize to positive zero without a minus sign.
+    const eurZero = formatMoneyWithCurrency('-0.00', 'EUR');
+    expect(eurZero).not.toContain('-');
+    expect(eurZero).not.toContain('\u2212');
   });
 });

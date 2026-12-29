@@ -23,8 +23,8 @@ Skatteetaten over the last 12 months.
 
 ## Before they start
 
-- Every role in the company («Leser», «Medlem», «Administrator», «Eier») can
-  view this section.
+- Every accounting role in the company («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator», «Eier») can view this section.
 - The company must have an approved Altinn 3 system user (systembruker) that
   includes «Krav og betalinger hos Skatteetaten», and must have filed at least
   once through Myntos:
@@ -32,8 +32,9 @@ Skatteetaten over the last 12 months.
 
 ## Steps
 
-1. Click the company's name at the top right and choose «Meldinger og krav»
-   (or open `https://myntos.no/meldinger/`).
+1. Open «Mer» in the top menu → «Meldinger og krav» (or open
+   `https://myntos.no/meldinger/`, or click «Meldinger og krav →» from
+   «Frister»).
 2. Scroll to «Krav og betalinger (Skatteetaten)».
 3. Read the four summary cards at the top:
    - «Utestående»: total open claims (including any interest or fees), with a

@@ -187,9 +187,12 @@ the actual e-mails via `GET …/mottak/epost`.
    ```
    - Set `"as_supplier_invoice": true` to book the EHF as an **unpaid supplier
      invoice** (or credit note) onto account `2400` Leverandørgjeld in journal
-     `KJOP`, pre-filling `due_date`, `payment_reference` (KID) and
-     `supplier_bank_account` from the EHF unless overridden; the response
-     includes `supplier_invoice_id` so it can be tracked and paid under
+     `KJOP`, pre-filling `due_date`, `payment_reference` (KID), and
+     `supplier_bank_account` from the signed EHF file (**omit
+     `supplier_bank_account` with an API key**: passing a non-empty value is
+     refused with `403 not_for_agent_keys` under rule 5 so an agent cannot
+     override the EHF payee account); the response includes
+     `supplier_invoice_id` so it can be tracked and paid under
      [myntos-leverandorfaktura](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)
      or settled from a bank line.
    - To book directly to a specific NS 4102 ledger account instead of picking a
@@ -415,11 +418,14 @@ year-end deadlines), choose the best method in this order:
      `"as_supplier_invoice": true`, `"party_id"` (a supplier in `…/parties`,
      creating one first via `POST /api/v1/companies/{company_id}/parties` if
      needed), `"invoice_number"`, and optionally `"due_date"`,
-     `"payment_reference"` (KID), `"supplier_bank_account"`,
-     `"is_credit_note"`, and `"allow_duplicate": true` (only after explicit
-     confirmation from the person when `409 duplicate_supplier_invoice` reports
-     that the same supplier + invoice number is already registered). The 201
-     answer then includes `supplier_invoice_id`.
+     `"payment_reference"` (KID), `"is_credit_note"`, and
+     `"allow_duplicate": true` (only after explicit confirmation from the
+     person when `409 duplicate_supplier_invoice` reports that the same
+     supplier + invoice number is already registered). **Omit
+     `"supplier_bank_account"` with an API key**: passing a non-empty value
+     returns `403 not_for_agent_keys` (rule 5); a logged-in person enters
+     supplier bank account numbers in Myntos. The 201 answer then includes
+     `supplier_invoice_id`.
    - Pass `"project_id"` (a project from `/timer/prosjekter`) to tag the booked
      voucher onto that project's `PROSJEKT` SAF-T dimension automatically, and
      pass `"extra_mail_ids"` (up to 10 other unhandled `ny` Innboks document
@@ -455,7 +461,7 @@ year-end deadlines), choose the best method in this order:
      Innboks (`ny`)** and clears its 30-day `spam_expires_at` timer so it can
      be booked. Needs `write`.
 
-7. **Request approval to add an approved e-mail sender for Innboks.**
+8. **Request approval to add an approved e-mail sender for Innboks.**
    Call `POST /api/v1/companies/{company_id}/mottak/godkjente-avsendere` with:
    ```json
    {
@@ -475,7 +481,7 @@ year-end deadlines), choose the best method in this order:
    - **This only approves an inbound e-mail sender for Innboks; it never creates
      a user account, invitation, or login access to the company's books.**
 
-8. **Request temporary bulk-import mode (lift hourly e-mail rate limit for 1–72 hours).**
+9. **Request temporary bulk-import mode (lift hourly e-mail rate limit for 1–72 hours).**
    Prefer `POST /api/v1/companies/{company_id}/mottak/last-opp` first when you
    have the files directly. If you or the person must bulk-forward hundreds of
    e-mails to `@myntos.no`, call
@@ -532,7 +538,8 @@ Invoice / tax invoice PDF from the supplier's portal. Full guide:
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
 | 403 `missing_scope` | The key lacks `write` or `post` | Tell the person they can book or dismiss it under «Innboks» |
-| 403 `permission_denied` | The person's role is «Leser» | Ask a «Medlem», «Administrator» or «Eier» |
+| 403 `not_for_agent_keys` | API key sent a non-empty `supplier_bank_account` (rule 5) | Omit `supplier_bank_account` so EHF uses the account in the EHF file, or let a logged-in person enter it in Myntos |
+| 403 `permission_denied` | The person's role is «Leser» | Ask a «Medlem», «Regnskapsfører», «Administrator» or «Eier» |
 | 404 `incoming_invoice_not_found` | Not one of this company's received EHFs | List `…/peppol/innkommende` and use the right `id` |
 | 404 `mail_document_not_found` | Not one of this company's received e-mail invoices | List `…/mottak/epost` and use the right `id` |
 | 409 `incoming_invoice_already_booked` / `mail_document_already_booked` | Already booked as a voucher | Do not book again; `voucher_id` names the existing voucher |

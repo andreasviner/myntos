@@ -8,12 +8,13 @@ records post nothing to the general ledger.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.core.clock import as_utc
@@ -22,6 +23,31 @@ from myntos.domain.crm.models import CrmActivity, CrmDeal, PartyContact
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["crm"])
+
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
+
 
 DealStageLiteral = Literal["ny", "kontaktet", "tilbud_sendt", "forhandling", "vunnet", "tapt"]
 ActivityKindLiteral = Literal["samtale", "mote", "epost", "notat", "oppgave"]
@@ -45,7 +71,7 @@ class PartyContactResponse(BaseModel):
     created_at: datetime
 
 
-class CreatePartyContactRequest(BaseModel):
+class CreatePartyContactRequest(_SafeRequestModel):
     party_id: int
     full_name: str = Field(min_length=1, max_length=160)
     role_title: str | None = Field(default=None, max_length=120)
@@ -55,7 +81,7 @@ class CreatePartyContactRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
-class UpdatePartyContactRequest(BaseModel):
+class UpdatePartyContactRequest(_SafeRequestModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=160)
     role_title: str | None = Field(default=None, max_length=120)
     email: str | None = Field(default=None, max_length=255)
@@ -86,7 +112,7 @@ class CrmDealResponse(BaseModel):
     updated_at: datetime
 
 
-class CreateCrmDealRequest(BaseModel):
+class CreateCrmDealRequest(_SafeRequestModel):
     title: str = Field(min_length=1, max_length=200)
     stage: DealStageLiteral = "ny"
     value_nok: Decimal = Field(default=Decimal("0.00"), ge=0)
@@ -99,7 +125,7 @@ class CreateCrmDealRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 
-class UpdateCrmDealRequest(BaseModel):
+class UpdateCrmDealRequest(_SafeRequestModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     stage: DealStageLiteral | None = None
     value_nok: Decimal | None = Field(default=None, ge=0)
@@ -150,7 +176,7 @@ class CrmActivityResponse(BaseModel):
     created_at: datetime
 
 
-class CreateCrmActivityRequest(BaseModel):
+class CreateCrmActivityRequest(_SafeRequestModel):
     activity_kind: ActivityKindLiteral
     subject: str = Field(min_length=1, max_length=200)
     body: str | None = Field(default=None, max_length=2000)
@@ -160,7 +186,7 @@ class CreateCrmActivityRequest(BaseModel):
     completed: bool = False
 
 
-class UpdateCrmActivityRequest(BaseModel):
+class UpdateCrmActivityRequest(_SafeRequestModel):
     activity_kind: ActivityKindLiteral | None = None
     subject: str | None = Field(default=None, min_length=1, max_length=200)
     body: str | None = Field(default=None, max_length=2000)
@@ -287,17 +313,25 @@ async def get_crm_pipeline_summary(
 async def list_crm_contacts(
     context: CurrentCompany,
     db: DbSession,
-    party_id: Annotated[int | None, Query()] = None,
+    party_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[PartyContactResponse]:
     """List contact persons linked to the company's customers and suppliers.
 
     Filter optionally by ``party_id`` or case-insensitive substring ``sok``.
+    Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
     Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await crm_service.list_contacts(
-        db, company=context.company, party_id=party_id, search=sok
+        db,
+        company=context.company,
+        party_id=party_id,
+        search=sok.replace("\x00", "") if sok is not None else None,
+        limit=limit,
+        offset=offset,
     )
     return [_contact_response(item) for item in items]
 
@@ -402,18 +436,27 @@ async def list_crm_deals(
     context: CurrentCompany,
     db: DbSession,
     stage: Annotated[DealStageLiteral | None, Query()] = None,
-    party_id: Annotated[int | None, Query()] = None,
+    party_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[CrmDealResponse]:
     """List sales pipeline deals for the company.
 
     Filter optionally by ``stage``, ``party_id``, or search string ``sok``.
+    Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
     Each deal includes its exact probability-weighted ``weighted_value_nok``.
     Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await crm_service.list_deals(
-        db, company=context.company, stage=stage, party_id=party_id, search=sok
+        db,
+        company=context.company,
+        stage=stage,
+        party_id=party_id,
+        search=sok.replace("\x00", "") if sok is not None else None,
+        limit=limit,
+        offset=offset,
     )
     return [_deal_response(item) for item in items]
 
@@ -553,16 +596,19 @@ async def delete_crm_deal(
 async def list_crm_activities(
     context: CurrentCompany,
     db: DbSession,
-    party_id: Annotated[int | None, Query()] = None,
-    deal_id: Annotated[int | None, Query()] = None,
+    party_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
+    deal_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
     activity_kind: Annotated[ActivityKindLiteral | None, Query()] = None,
     completed: Annotated[bool | None, Query()] = None,
     upcoming_only: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[CrmActivityResponse]:
     """List logged calls, meetings, emails, notes, and follow-up tasks.
 
     Pass ``upcoming_only=true`` to return only open activities with a
-    ``due_date``, ordered earliest due date first. Requires ``ledger:read``.
+    ``due_date``, ordered earliest due date first. Paginate with ``limit``
+    (1 to 500, default 100) and ``offset``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await crm_service.list_activities(
@@ -573,6 +619,8 @@ async def list_crm_activities(
         activity_kind=activity_kind,
         completed=completed,
         upcoming_only=upcoming_only,
+        limit=limit,
+        offset=offset,
     )
     return [_activity_response(item) for item in items]
 

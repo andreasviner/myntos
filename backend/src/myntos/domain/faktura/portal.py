@@ -9,44 +9,69 @@ containing zero internal company secrets, user identifiers, or unrelated records
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import logging
-from collections.abc import Sequence
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.domain.faktura import ehf as faktura_ehf
+from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura import portal_delivery
 from myntos.domain.faktura import service as faktura_service
-from myntos.domain.faktura.catalogue import unit_label
-from myntos.domain.faktura.ehf import (
-    CSV_CONTENT_TYPE,
-    ODS_CONTENT_TYPE,
-    XLSX_CONTENT_TYPE,
-    sniff_ehf_attachment_type,
+from myntos.domain.faktura._portal_attachments import (
+    ALLOWED_EXTRA_ATTACHMENT_TYPES as ALLOWED_EXTRA_ATTACHMENT_TYPES,
 )
+from myntos.domain.faktura._portal_attachments import (
+    MAX_EHF_ATTACHMENTS_TOTAL_BYTES as MAX_EHF_ATTACHMENTS_TOTAL_BYTES,
+)
+from myntos.domain.faktura._portal_attachments import (
+    MAX_EXTRA_ATTACHMENT_BYTES as MAX_EXTRA_ATTACHMENT_BYTES,
+)
+from myntos.domain.faktura._portal_attachments import (
+    MAX_EXTRA_ATTACHMENTS_PER_INVOICE as MAX_EXTRA_ATTACHMENTS_PER_INVOICE,
+)
+from myntos.domain.faktura._portal_attachments import (
+    delete_extra_attachment as delete_extra_attachment,
+)
+from myntos.domain.faktura._portal_attachments import (
+    get_extra_attachment_bytes as get_extra_attachment_bytes,
+)
+from myntos.domain.faktura._portal_attachments import (
+    is_ehf_compatible_type as is_ehf_compatible_type,
+)
+from myntos.domain.faktura._portal_attachments import (
+    list_extra_attachments as list_extra_attachments,
+)
+from myntos.domain.faktura._portal_attachments import (
+    list_extra_attachments_for_documents as list_extra_attachments_for_documents,
+)
+from myntos.domain.faktura._portal_attachments import (
+    sniff_invoice_attachment_type as sniff_invoice_attachment_type,
+)
+from myntos.domain.faktura._portal_attachments import (
+    upload_extra_attachment as upload_extra_attachment,
+)
+from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     SalesDocument,
 )
 from myntos.domain.faktura.portal_errors import (
-    InvalidInvoiceAttachmentError,
     InvalidPortalRequestError,
     InvoiceExtraAttachmentNotFoundError,
-    LockedEhfAttachmentError,
     QuoteResponseNotAllowedError,
     ShareLinkInactiveError,
     ShareLinkNotFoundError,
@@ -58,6 +83,7 @@ from myntos.domain.faktura.portal_models import (
     InvoiceExtraAttachment,
     ShareDocumentKind,
 )
+from myntos.domain.faktura.service._common import _MAX_PG_INT32
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.faktura.vat import clean_decimal, percent
 from myntos.domain.ledger.models import Company
@@ -70,35 +96,10 @@ from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
 
-# Re-exported from domain.faktura.ehf so callers and tests share one source of truth.
-__all_mime_exports__ = (CSV_CONTENT_TYPE, XLSX_CONTENT_TYPE, ODS_CONTENT_TYPE)
-
-MAX_EXTRA_ATTACHMENT_BYTES: Final = 10 * 1024 * 1024  # 10 MB per file
-MAX_EHF_ATTACHMENTS_TOTAL_BYTES: Final = faktura_ehf.MAX_EHF_ATTACHMENTS_TOTAL_BYTES  # 15 MB total
-MAX_EXTRA_ATTACHMENTS_PER_INVOICE: Final = 10
-# All six Peppol BIS Billing 3.0 MIME codes (PEPPOL-EN16931-CL001) are supported
-# for EHF embedding; WebP remains accepted for portal/email-only attachments.
-ALLOWED_EXTRA_ATTACHMENT_TYPES: Final[frozenset[str]] = frozenset(
-    faktura_ehf.EHF_ALLOWED_MIME_TYPES | {"image/webp"}
-)
 DEFAULT_SHARE_LINK_EXPIRY_DAYS: Final = 30
 MAX_SHARE_LINK_EXPIRY_DAYS: Final = 365
-
-
-def is_ehf_compatible_type(content_type: str) -> bool:
-    """Whether ``content_type`` is allowed inside Peppol BIS Billing 3.0 EHF XML."""
-    return content_type in faktura_ehf.EHF_ALLOWED_MIME_TYPES
-
-
-def sniff_invoice_attachment_type(content: bytes, filename: str = "") -> str | None:
-    """Sniff invoice attachment MIME type from file bytes without trusting HTTP headers.
-
-    Supports PDF, PNG, JPEG, WebP (header magic), XLSX/ODS (central-directory
-    inspection of ZIP containers without inflating arbitrary payloads), and CSV
-    (plain text with ``.csv`` extension, refusing binary, HTML/SVG/XML, or NUL
-    bytes).
-    """
-    return sniff_ehf_attachment_type(content, filename, allow_webp=True)
+_CONTROL_WS_RE: Final = re.compile(r"[\r\n\t]+")
+_CONTROL_STRIP_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True)
@@ -284,6 +285,8 @@ async def list_share_links(
     sales_document_id: int | None = None,
     quote_id: int | None = None,
     include_revoked: bool = True,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[DocumentShareLink]:
     """List share links belonging strictly to ``company``, newest first."""
     query = (
@@ -297,12 +300,21 @@ async def list_share_links(
     if document_kind is not None:
         query = query.where(DocumentShareLink.document_kind == document_kind)
     if sales_document_id is not None:
+        if sales_document_id < 1 or sales_document_id > _MAX_PG_INT32:
+            return []
         query = query.where(DocumentShareLink.sales_document_id == sales_document_id)
     if quote_id is not None:
+        if quote_id < 1 or quote_id > _MAX_PG_INT32:
+            return []
         query = query.where(DocumentShareLink.quote_id == quote_id)
     if not include_revoked:
         query = query.where(DocumentShareLink.revoked_at.is_(None))
-    result = await db.scalars(query.order_by(DocumentShareLink.id.desc()))
+    ordered = query.order_by(DocumentShareLink.id.desc())
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    result = await db.scalars(ordered)
     return list(result)
 
 
@@ -314,11 +326,16 @@ async def revoke_share_link(
     allowed_kind: ShareDocumentKind | None = None,
 ) -> DocumentShareLink:
     """Revoke one share link belonging to ``company`` (404 for another company)."""
+    if link_id < 1 or link_id > _MAX_PG_INT32:
+        raise ShareLinkNotFoundError("finner ikke delingslenken")
     link = await db.scalar(
-        select(DocumentShareLink).where(
+        select(DocumentShareLink)
+        .where(
             DocumentShareLink.id == link_id,
             DocumentShareLink.company_id == company.id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if link is None:
         raise ShareLinkNotFoundError("finner ikke delingslenken")
@@ -342,7 +359,17 @@ async def _resolve_active_link(db: AsyncSession, raw_token: str) -> DocumentShar
     if not cleaned:
         raise ShareLinkNotFoundError("finner ikke dokumentlenken")
     digest = hash_token(cleaned)
-    link = await db.scalar(select(DocumentShareLink).where(DocumentShareLink.token_hash == digest))
+    # Join against active (non-closed) companies BEFORE checking revoked/expired so
+    # a deleted company always answers the same 404 as an unknown token
+    # (docs/company-isolation.md) and never leaks 400 share_link_inactive.
+    link = await db.scalar(
+        select(DocumentShareLink)
+        .join(Company, Company.id == DocumentShareLink.company_id)
+        .where(
+            DocumentShareLink.token_hash == digest,
+            Company.closed_at.is_(None),
+        )
+    )
     if link is None:
         raise ShareLinkNotFoundError("finner ikke dokumentlenken")
     if link.revoked_at is not None:
@@ -507,7 +534,11 @@ async def _build_public_view(
     computed = tilbud_service.quote_totals(quote)
     expired = tilbud_service.is_expired(quote)
     can_respond = quote.status in (QuoteStatus.UTKAST, QuoteStatus.SENDT) and not expired
-    subtitle = "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
+    quote_lang = quote.language or DEFAULT_LANGUAGE
+    if quote_lang == "en":
+        subtitle = "Order confirmation" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Quote"
+    else:
+        subtitle = "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
     resolved_accepted_at = link.accepted_at or quote.accepted_at
     return PublicDocumentView(
         document_kind=ShareDocumentKind.TILBUD,
@@ -603,14 +634,46 @@ async def get_public_document(
 ) -> PublicDocumentView:
     """Resolve an active customer share token, record the read receipt, and return the summary."""
     link = await _resolve_active_link(db, raw_token)
+    company = await _load_company_for_link(db, link.company_id)
     if record_view:
         now = utc_now()
-        if link.first_viewed_at is None:
-            link.first_viewed_at = now
-        link.last_viewed_at = now
-        link.view_count += 1
-        await db.flush()
-    company = await _load_company_for_link(db, link.company_id)
+        await db.execute(
+            update(DocumentShareLink)
+            .where(
+                DocumentShareLink.id == link.id,
+                DocumentShareLink.company_id == company.id,
+                DocumentShareLink.revoked_at.is_(None),
+                or_(
+                    DocumentShareLink.expires_at.is_(None),
+                    DocumentShareLink.expires_at >= now,
+                ),
+            )
+            .values(
+                first_viewed_at=func.coalesce(DocumentShareLink.first_viewed_at, now),
+                last_viewed_at=now,
+                view_count=DocumentShareLink.view_count + 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        # Re-select rather than db.refresh(link) so a concurrent cascade delete
+        # (e.g. quote deletion) answers a clean 404 instead of 500 InvalidRequestError.
+        refreshed = await db.scalar(
+            select(DocumentShareLink)
+            .where(
+                DocumentShareLink.id == link.id,
+                DocumentShareLink.company_id == company.id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if refreshed is None:
+            raise ShareLinkNotFoundError("finner ikke dokumentlenken")
+        if refreshed.revoked_at is not None:
+            raise ShareLinkInactiveError("denne dokumentlenken er trukket tilbake av avsender")
+        if refreshed.expires_at is not None and as_utc(refreshed.expires_at) < now:
+            raise ShareLinkInactiveError(
+                "denne dokumentlenken er utløpt. Be avsender om en ny lenke"
+            )
+        link = refreshed
     return await _build_public_view(db, link, company)
 
 
@@ -622,24 +685,29 @@ async def get_public_document_pdf(
     """Stream the rendered PDF for a valid, active share link."""
     link = await _resolve_active_link(db, raw_token)
     company = await _load_company_for_link(db, link.company_id)
-    logo = await logo_service.load_logo(storage, company=company)
     if link.document_kind is ShareDocumentKind.FAKTURA:
         assert link.sales_document_id is not None  # noqa: S101
         document = await faktura_service.get_document(
             db, company=company, document_pk=link.sales_document_id
         )
         extras = await list_extra_attachments(db, company=company, document_pk=document.id)
+        attachment_names = [item.filename for item in extras]
+        await release_db_before_io(db)
+        logo = await logo_service.load_logo(storage, company=company)
         return (
             faktura_pdf.render(
                 document,
                 logo=logo,
-                attachment_names=[item.filename for item in extras],
+                attachment_names=attachment_names,
+                is_test=bool(getattr(company, "is_test", False)),
             ),
             faktura_pdf.filename_for(document),
         )
 
     assert link.quote_id is not None  # noqa: S101
     quote = await tilbud_service.get_quote(db, company=company, quote_id=link.quote_id)
+    await release_db_before_io(db)
+    logo = await logo_service.load_logo(storage, company=company)
     return tilbud_pdf.render(quote, company, logo=logo), tilbud_pdf.filename_for(quote)
 
 
@@ -658,6 +726,8 @@ async def get_public_extra_attachment(
         raise InvoiceExtraAttachmentNotFoundError("finner ikke vedlegget")
     if link.document_kind is not ShareDocumentKind.FAKTURA or link.sales_document_id is None:
         raise InvoiceExtraAttachmentNotFoundError("finner ikke vedlegget")
+    if attachment_id < 1 or attachment_id > _MAX_PG_INT32:
+        raise InvoiceExtraAttachmentNotFoundError("finner ikke vedlegget")
     attachment = await db.scalar(
         select(InvoiceExtraAttachment).where(
             InvoiceExtraAttachment.id == attachment_id,
@@ -667,12 +737,17 @@ async def get_public_extra_attachment(
     )
     if attachment is None:
         raise InvoiceExtraAttachmentNotFoundError("finner ikke vedlegget")
+    storage_key = attachment.storage_key
+    filename = attachment.filename
+    content_type = attachment.content_type
+    att_id = attachment.id
+    await release_db_before_io(db)
     try:
-        content = await storage.load(attachment.storage_key)
+        content = await storage.load(storage_key)
     except ObjectNotFoundError as exc:
-        logger.exception("Missing invoice attachment blob %s for public portal", attachment.id)
+        logger.exception("Missing invoice attachment blob %s for public portal", att_id)
         raise InvoiceExtraAttachmentNotFoundError("vedlegget ble ikke funnet i lagringen") from exc
-    return content, attachment.filename, attachment.content_type
+    return content, filename, content_type
 
 
 async def respond_to_public_quote(
@@ -702,13 +777,13 @@ async def respond_to_public_quote(
     if normalised_action not in {"aksepter", "avsla"}:
         raise InvalidPortalRequestError("ugyldig svarhandling: velg 'aksepter' eller 'avsla'")
 
-    clean_name = signer_name.strip()
+    clean_name = _CONTROL_STRIP_RE.sub("", _CONTROL_WS_RE.sub(" ", signer_name)).strip()
     if not clean_name:
         raise InvalidPortalRequestError("oppgi navn på den som bekrefter svaret")
     if len(clean_name) > 160:
         raise InvalidPortalRequestError("navnet kan ikke være lengre enn 160 tegn")
 
-    clean_comment = (comment or "").strip()[:500] or None
+    clean_comment = strip_illegal_xml_chars(comment or "").strip()[:500] or None
 
     company = await _load_company_for_link(db, link.company_id)
     quote = await db.scalar(
@@ -716,9 +791,26 @@ async def respond_to_public_quote(
         .options(selectinload(Quote.lines))
         .where(Quote.id == link.quote_id, Quote.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if quote is None:  # pragma: no cover - CASCADE FK prevents orphans
         raise ShareLinkNotFoundError("finner ikke tilbudet")
+
+    # Re-lock and re-verify the share link after acquiring Quote FOR UPDATE so a
+    # concurrent revoke_share_link() cannot lose the race to a customer decision.
+    locked_link = await db.scalar(
+        select(DocumentShareLink)
+        .where(DocumentShareLink.id == link.id, DocumentShareLink.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_link is None:
+        raise ShareLinkNotFoundError("finner ikke dokumentlenken")
+    if locked_link.revoked_at is not None:
+        raise ShareLinkInactiveError("denne dokumentlenken er trukket tilbake av avsender")
+    if locked_link.expires_at is not None and as_utc(locked_link.expires_at) < utc_now():
+        raise ShareLinkInactiveError("denne dokumentlenken er utløpt. Be avsender om en ny lenke")
+    link = locked_link
 
     if tilbud_service.is_expired(quote):
         raise QuoteResponseNotAllowedError(
@@ -764,186 +856,6 @@ async def respond_to_public_quote(
     return await _build_public_view(db, link, company)
 
 
-# --- Invoice Extra Attachments ----------------------------------------------------------
-
-
-async def list_extra_attachments(
-    db: AsyncSession,
-    *,
-    company: Company,
-    document_pk: int,
-) -> list[InvoiceExtraAttachment]:
-    """List supplementary attachments on one sales invoice belonging to ``company``."""
-    document = await faktura_service.get_document(db, company=company, document_pk=document_pk)
-    rows = await db.scalars(
-        select(InvoiceExtraAttachment)
-        .where(
-            InvoiceExtraAttachment.company_id == company.id,
-            InvoiceExtraAttachment.sales_document_id == document.id,
-        )
-        .order_by(InvoiceExtraAttachment.id)
-    )
-    return list(rows)
-
-
-async def list_extra_attachments_for_documents(
-    db: AsyncSession,
-    *,
-    company: Company,
-    document_pks: Sequence[int],
-) -> dict[int, list[InvoiceExtraAttachment]]:
-    """Batch-load supplementary attachments for a page of invoices in one query."""
-    ids = list(dict.fromkeys(document_pks))
-    if not ids:
-        return {}
-    rows = await db.scalars(
-        select(InvoiceExtraAttachment)
-        .where(
-            InvoiceExtraAttachment.company_id == company.id,
-            InvoiceExtraAttachment.sales_document_id.in_(ids),
-        )
-        .order_by(InvoiceExtraAttachment.sales_document_id, InvoiceExtraAttachment.id)
-    )
-    grouped: dict[int, list[InvoiceExtraAttachment]] = {}
-    for row in rows:
-        grouped.setdefault(row.sales_document_id, []).append(row)
-    return grouped
-
-
-async def upload_extra_attachment(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    document_pk: int,
-    filename: str,
-    content: bytes,
-    description: str | None = None,
-    uploaded_by_user_id: int | None = None,
-) -> InvoiceExtraAttachment:
-    """Attach a supplementary file (timesheet, receipt, spreadsheet) to a sales invoice.
-
-    Files with a Peppol-allowed MIME type (PDF, PNG, JPEG, CSV, XLSX, ODS)
-    attached to a draft are automatically embedded in the frozen EHF XML when
-    the invoice is issued.
-    """
-    document = await faktura_service.get_document(db, company=company, document_pk=document_pk)
-    if not content:
-        raise InvalidInvoiceAttachmentError("vedleggsfilen er tom")
-    if len(content) > MAX_EXTRA_ATTACHMENT_BYTES:
-        raise InvalidInvoiceAttachmentError("vedlegget kan være maks 10 MB")
-
-    detected_type = sniff_invoice_attachment_type(content, filename)
-    if detected_type not in ALLOWED_EXTRA_ATTACHMENT_TYPES:
-        raise InvalidInvoiceAttachmentError(
-            "ugyldig filformat for fakturavedlegg: bare PDF, PNG, JPEG, CSV, XLSX, ODS og WebP "
-            "er støttet"
-        )
-
-    existing = await list_extra_attachments(db, company=company, document_pk=document.id)
-    if len(existing) >= MAX_EXTRA_ATTACHMENTS_PER_INVOICE:
-        raise InvalidInvoiceAttachmentError(
-            f"en faktura kan ha maks {MAX_EXTRA_ATTACHMENTS_PER_INVOICE} ekstra vedlegg"
-        )
-
-    if not document.is_issued and is_ehf_compatible_type(detected_type):
-        existing_ehf_bytes = sum(
-            item.size_bytes for item in existing if is_ehf_compatible_type(item.content_type)
-        )
-        if existing_ehf_bytes + len(content) > MAX_EHF_ATTACHMENTS_TOTAL_BYTES:
-            max_mb = MAX_EHF_ATTACHMENTS_TOTAL_BYTES // (1024 * 1024)
-            raise InvalidInvoiceAttachmentError(
-                f"samlet størrelse på vedlegg til EHF-faktura kan være maks {max_mb} MB"
-            )
-
-    clean_filename = (filename or "vedlegg.pdf").replace("\\", "/").rsplit("/", 1)[-1].strip()
-    if not clean_filename:
-        clean_filename = "vedlegg.pdf"
-    clean_filename = clean_filename[:255]
-    clean_description = (description or "").strip()[:255] or None
-
-    storage_key = await storage.save(
-        content=content,
-        filename=clean_filename,
-        content_type=detected_type,
-    )
-    attachment = InvoiceExtraAttachment(
-        company_id=company.id,
-        sales_document_id=document.id,
-        filename=clean_filename,
-        content_type=detected_type,
-        size_bytes=len(content),
-        storage_key=storage_key,
-        sha256=hashlib.sha256(content).hexdigest(),
-        description=clean_description,
-        included_in_ehf=False,
-        uploaded_by_user_id=uploaded_by_user_id,
-        created_at=utc_now(),
-    )
-    db.add(attachment)
-    await db.flush()
-    return attachment
-
-
-async def get_extra_attachment_bytes(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    document_pk: int,
-    attachment_id: int,
-) -> tuple[bytes, InvoiceExtraAttachment]:
-    """Read one supplementary attachment strictly scoped to company and invoice."""
-    document = await faktura_service.get_document(db, company=company, document_pk=document_pk)
-    attachment = await db.scalar(
-        select(InvoiceExtraAttachment).where(
-            InvoiceExtraAttachment.id == attachment_id,
-            InvoiceExtraAttachment.company_id == company.id,
-            InvoiceExtraAttachment.sales_document_id == document.id,
-        )
-    )
-    if attachment is None:
-        raise InvoiceExtraAttachmentNotFoundError("finner ikke fakturavedlegget")
-    try:
-        data = await storage.load(attachment.storage_key)
-    except ObjectNotFoundError as exc:
-        logger.exception("Missing invoice attachment blob %s", attachment.id)
-        raise InvoiceExtraAttachmentNotFoundError("vedlegget ble ikke funnet i lagringen") from exc
-    return data, attachment
-
-
-async def delete_extra_attachment(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    document_pk: int,
-    attachment_id: int,
-) -> None:
-    """Delete one supplementary invoice attachment from DB and best-effort storage."""
-    document = await faktura_service.get_document(db, company=company, document_pk=document_pk)
-    attachment = await db.scalar(
-        select(InvoiceExtraAttachment).where(
-            InvoiceExtraAttachment.id == attachment_id,
-            InvoiceExtraAttachment.company_id == company.id,
-            InvoiceExtraAttachment.sales_document_id == document.id,
-        )
-    )
-    if attachment is None:
-        raise InvoiceExtraAttachmentNotFoundError("finner ikke fakturavedlegget")
-    if attachment.included_in_ehf:
-        raise LockedEhfAttachmentError(
-            "vedlegget er innebygd i den utstedte EHF-fakturaen og kan ikke slettes"
-        )
-    key = attachment.storage_key
-    await db.delete(attachment)
-    await db.flush()
-    try:
-        await storage.delete(key)
-    except Exception:  # pragma: no cover - best-effort storage cleanup
-        logger.exception("Could not delete extra invoice attachment blob %s", key)
-
-
 # --- Outbound EEA Document Email --------------------------------------------------------
 
 
@@ -978,8 +890,8 @@ async def send_company_document_email(
         include_pdf=include_pdf,
         include_extra_attachments=include_extra_attachments,
         sent_by_user_id=sent_by_user_id,
-        create_share_link=create_share_link,
         list_extra_attachments=list_extra_attachments,
+        portal_url_for_token=portal_url_for_token,
     )
 
 

@@ -1,6 +1,6 @@
 ---
 title: Enter the tax when closing a year
-description: How an owner or administrator of an aksjeselskap (AS) enters the year's tax cost («Betalbar skatt for året») when closing the financial year in Myntos, and why an enkeltpersonforetak (ENK) enters none. Use when someone asks where to post the company's tax, whether Myntos calculates it, or what the note about a missing tax cost means.
+description: How a regnskapsfører, administrator or owner of an aksjeselskap (AS) enters the year's tax cost («Betalbar skatt for året») when closing the financial year in Myntos, and why an enkeltpersonforetak (ENK) enters none. Use when someone asks where to post the company's tax, whether Myntos calculates it, or what the note about a missing tax cost means.
 pages: /arsavslutning/
 skill: myntos-arsavslutning
 ---
@@ -24,7 +24,7 @@ personally, not the business.
 
 ## Before they start
 
-- The role «Administrator» or «Eier».
+- The role «Regnskapsfører», «Administrator» or «Eier».
 - The company is an AS, as shown under «Organisasjonsform» on the page.
 - The tax figure for the year.
 

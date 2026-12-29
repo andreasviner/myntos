@@ -5,7 +5,7 @@ import type {
   SmartBankSuggestion,
 } from './bank_triage';
 import type { Direction } from './cashflow';
-import { API_BASE_URL, json, request } from './core';
+import { json, request, requestBlob } from './core';
 import type { PaymentState } from './faktura';
 import type { MailDocumentSource, SenderTrust, SupplierPaymentState } from './peppol_mottak';
 
@@ -62,6 +62,8 @@ export interface CsvPreviewLine {
   direction: Direction;
   amount: string;
   currency: string;
+  original_currency?: string | null;
+  original_amount?: string | null;
   counterparty_name: string | null;
   remittance: string | null;
   kid: string | null;
@@ -470,8 +472,9 @@ export const listBankStatements = (
   );
 };
 
-export const bankStatementFileUrl = (companyId: number, statementId: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/bank/kontoutskrifter/${statementId}/fil`;
+/** Download the archived bank statement file through the company-scope wall and MIME sanitizer. */
+export const fetchBankStatementFile = (companyId: number, statementId: number): Promise<Blob> =>
+  requestBlob(`/api/v1/companies/${companyId}/bank/kontoutskrifter/${statementId}/fil`);
 
 export interface BankLineListOptions {
   status?: BankLineFilter;

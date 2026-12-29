@@ -28,7 +28,7 @@ be deleted under bokføringsloven (only reversed or corrected in the register).
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier». A «Leser» cannot
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» cannot
   import or post payments.
 - Check that the right company is selected in the top bar: the downloaded
   template is tailored to that company's active categories and VAT registration

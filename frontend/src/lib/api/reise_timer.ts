@@ -1,4 +1,4 @@
-import { API_BASE_URL, json, request } from './core';
+import { json, request, requestBlob } from './core';
 
 // --- Travel claims, employee outlays, and ENK kjørebok (reise) ---------------------
 
@@ -26,6 +26,7 @@ export interface TravelRatesResponse {
   company_id: number;
   year: number;
   provisional: boolean;
+  foreign_provisional?: boolean;
   is_enk: boolean;
   km_tax_free: string;
   km_statens: string;
@@ -35,6 +36,7 @@ export interface TravelRatesResponse {
   km_off_road_supplement: string;
   enk_km_cap: string;
   nattillegg_ulegitimert: string;
+  kompensasjonstillegg_utland?: string;
   meal_deduction_breakfast: string;
   meal_deduction_lunch: string;
   meal_deduction_dinner: string;
@@ -251,8 +253,8 @@ export const reverseTravelClaim = (
     { explanation },
   );
 
-export const travelClaimPdfUrl = (companyId: number, claimId: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/reise/${claimId}/pdf`;
+export const fetchTravelClaimPdf = (companyId: number, claimId: number): Promise<Blob> =>
+  requestBlob(`/api/v1/companies/${companyId}/reise/${claimId}/pdf`, { cache: 'no-store' });
 
 export const uploadTravelClaimReceipt = (
   companyId: number,

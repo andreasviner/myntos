@@ -24,6 +24,7 @@ import {
 } from './shared';
 
 let altinnReady = false;
+let altinnPullBusy = false;
 
 /** Offer the last years and select the one the page shows. */
 export function populateAltinnYearSelect(activeYear: number): void {
@@ -298,7 +299,7 @@ async function runAltinnPull(
   dryRun: boolean,
   reload: () => Promise<void>,
 ): Promise<void> {
-  if (!altinnReady || !context.mayWrite()) return;
+  if (!altinnReady || !context.mayWrite() || altinnPullBusy) return;
   const statusNode = el('#toll-altinn-status');
   const previewBtn = el<HTMLButtonElement>('#toll-altinn-preview');
   const importBtn = el<HTMLButtonElement>('#toll-altinn-import');
@@ -322,6 +323,7 @@ async function runAltinnPull(
     dry_run: dryRun,
   };
 
+  altinnPullBusy = true;
   previewBtn.disabled = true;
   importBtn.disabled = true;
   if (dryRun) {
@@ -338,6 +340,7 @@ async function runAltinnPull(
   } catch (err) {
     setStatus(statusNode, errorMessage(err, 'Kunne ikke hente tolldeklarasjoner fra Altinn.'));
   } finally {
+    altinnPullBusy = false;
     previewBtn.textContent = 'Forhåndsvis fra Altinn';
     importBtn.textContent = 'Hent og importer fra Altinn';
     const canRun = altinnReady && context.mayWrite();

@@ -6,13 +6,14 @@ from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.brand import brand_name
 from myntos.core.clock import utc_now
 from myntos.domain.ledger import dimensions, kontoplan
 from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import ORE, quantize_money
 from myntos.domain.mottak.autopost_models import (
     AutopostCodingSource,
     AutopostSettings,
@@ -36,6 +37,21 @@ from .types import (
 )
 
 # --- Settings CRUD -------------------------------------------------------------------
+
+
+def _validate_max_amount(
+    amount: Decimal,
+    *,
+    error_cls: type[Exception],
+    message: str,
+) -> Decimal:
+    """Validate and quantize a positive NOK ceiling without allowing sub-øre rounding to 0.00."""
+    if not amount.is_finite() or not (ORE <= amount <= _MAX_AUTO_AMOUNT_CEIL):
+        raise error_cls(message)
+    quantized = quantize_money(amount)
+    if quantized < ORE or quantized > _MAX_AUTO_AMOUNT_CEIL:
+        raise error_cls(message)
+    return quantized
 
 
 def _default_settings(company_id: int) -> AutopostSettings:
@@ -83,19 +99,36 @@ async def update_settings(
         min_confidence = min_confidence.quantize(_CONF_SCALE, rounding=ROUND_HALF_UP)
 
     if max_auto_amount_nok is not None:
-        if not max_auto_amount_nok.is_finite() or not (
-            ZERO < max_auto_amount_nok <= _MAX_AUTO_AMOUNT_CEIL
-        ):
-            raise InvalidAutopostSettingsError(
+        max_auto_amount_nok = _validate_max_amount(
+            max_auto_amount_nok,
+            error_cls=InvalidAutopostSettingsError,
+            message=(
                 "maksbeløp for automatisk bokføring må være større enn 0 og høyst 10 000 000 kr"
-            )
-        max_auto_amount_nok = quantize_money(max_auto_amount_nok)
+            ),
+        )
 
-    row = await db.scalar(select(AutopostSettings).where(AutopostSettings.company_id == company.id))
+    row = await db.scalar(
+        select(AutopostSettings)
+        .where(AutopostSettings.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     now = utc_now()
     if row is None:
-        row = _default_settings(company.id)
-        db.add(row)
+        try:
+            async with db.begin_nested():
+                candidate = _default_settings(company.id)
+                db.add(candidate)
+                await db.flush()
+            row = candidate
+        except IntegrityError:
+            row = await db.scalar(
+                select(AutopostSettings)
+                .where(AutopostSettings.company_id == company.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            assert row is not None  # noqa: S101 - unique row just conflicted above
 
     if enabled is not None:
         row.enabled = enabled
@@ -221,9 +254,11 @@ async def create_rule(
             "oppgi minst organisasjonsnummer, leverandørnavn eller nøkkelord for fakturalinje"
         )
     if max_amount_nok is not None:
-        if not max_amount_nok.is_finite() or max_amount_nok <= ZERO:
-            raise InvalidAutopostRuleError("maksbeløp på regelen må være større enn 0")
-        max_amount_nok = quantize_money(max_amount_nok)
+        max_amount_nok = _validate_max_amount(
+            max_amount_nok,
+            error_cls=InvalidAutopostRuleError,
+            message="maksbeløp på regelen må være større enn 0 og høyst 10 000 000 kr",
+        )
 
     account = await _validate_account_for_purchase(db, company, account_number)
     tax = await _validate_tax_code_for_purchase(db, company, tax_code)
@@ -271,41 +306,61 @@ async def update_rule(
     """Update an existing company-scoped supplier coding rule."""
     rule = await get_rule(db, company=company, rule_id=rule_id)
 
+    new_priority = rule.priority
     if priority is not None:
         if not 1 <= priority <= 10000:
             raise InvalidAutopostRuleError("prioritet må være mellom 1 og 10 000")
-        rule.priority = priority
-    if supplier_orgnr_set:
-        rule.supplier_orgnr = _normalise_orgnr_optional(supplier_orgnr)
-    if supplier_name_set:
-        rule.supplier_name_contains = (supplier_name_contains or "").strip()[:160] or None
-    if line_keyword_set:
-        rule.line_keyword = (line_keyword or "").strip()[:120] or None
+        new_priority = priority
 
-    if (
-        rule.supplier_orgnr is None
-        and rule.supplier_name_contains is None
-        and rule.line_keyword is None
-    ):
+    new_orgnr = (
+        _normalise_orgnr_optional(supplier_orgnr) if supplier_orgnr_set else rule.supplier_orgnr
+    )
+    new_name = (
+        (supplier_name_contains or "").strip()[:160] or None
+        if supplier_name_set
+        else rule.supplier_name_contains
+    )
+    new_keyword = (
+        (line_keyword or "").strip()[:120] or None if line_keyword_set else rule.line_keyword
+    )
+
+    if new_orgnr is None and new_name is None and new_keyword is None:
         raise InvalidAutopostRuleError(
             "regelen må ha minst organisasjonsnummer, leverandørnavn eller nøkkelord"
         )
 
+    new_account_number = rule.account_number
     if account_number is not None:
         account = await _validate_account_for_purchase(db, company, account_number)
-        rule.account_number = account.account_number
+        new_account_number = account.account_number
+    new_tax_code = rule.tax_code
     if tax_code is not None:
         tax = await _validate_tax_code_for_purchase(db, company, tax_code)
-        rule.tax_code = tax.code
-    if dimension_value_set:
-        rule.dimension_value_id = await _validate_dimension_value(db, company, dimension_value_id)
+        new_tax_code = tax.code
+    new_dim_id = (
+        await _validate_dimension_value(db, company, dimension_value_id)
+        if dimension_value_set
+        else rule.dimension_value_id
+    )
+    new_max_amount = rule.max_amount_nok
     if max_amount_set:
         if max_amount_nok is not None:
-            if not max_amount_nok.is_finite() or max_amount_nok <= ZERO:
-                raise InvalidAutopostRuleError("maksbeløp på regelen må være større enn 0")
-            rule.max_amount_nok = quantize_money(max_amount_nok)
+            new_max_amount = _validate_max_amount(
+                max_amount_nok,
+                error_cls=InvalidAutopostRuleError,
+                message="maksbeløp på regelen må være større enn 0 og høyst 10 000 000 kr",
+            )
         else:
-            rule.max_amount_nok = None
+            new_max_amount = None
+
+    rule.priority = new_priority
+    rule.supplier_orgnr = new_orgnr
+    rule.supplier_name_contains = new_name
+    rule.line_keyword = new_keyword
+    rule.account_number = new_account_number
+    rule.tax_code = new_tax_code
+    rule.dimension_value_id = new_dim_id
+    rule.max_amount_nok = new_max_amount
     if active is not None:
         rule.active = active
 

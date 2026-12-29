@@ -39,6 +39,18 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, trust_env=False, follow_redirects=False)
 
 
+def _has_unsafe_form_chars(value: str) -> bool:
+    """Return True if ``value`` has control chars, lone surrogates, line seps, or whitespace."""
+    return any(
+        ord(ch) < 0x20
+        or 0x7F <= ord(ch) <= 0x9F
+        or 0xD800 <= ord(ch) <= 0xDFFF
+        or ch in "\u2028\u2029"
+        or ch.isspace()
+        for ch in value
+    )
+
+
 async def verify_turnstile(
     token: str | None,
     *,
@@ -56,18 +68,19 @@ async def verify_turnstile(
         return
 
     cleaned = (token or "").strip()
-    if not cleaned or len(cleaned) > _MAX_TOKEN_LENGTH:
+    if not cleaned or len(cleaned) > _MAX_TOKEN_LENGTH or _has_unsafe_form_chars(cleaned):
         raise TurnstileVerificationError(
             "sikkerhetskontrollen må fullføres før du fortsetter. Prøv igjen."
         )
 
     assert cfg.turnstile_secret_key is not None  # noqa: S101 - guarded by turnstile_configured
     form: dict[str, str] = {
-        "secret": cfg.turnstile_secret_key.get_secret_value(),
+        "secret": cfg.turnstile_secret_key.get_secret_value().strip(),
         "response": cleaned,
     }
-    if remote_ip:
-        form["remoteip"] = remote_ip
+    clean_ip = (remote_ip or "").strip()
+    if clean_ip and not _has_unsafe_form_chars(clean_ip):
+        form["remoteip"] = clean_ip
 
     try:
         async with _client() as client:
@@ -89,6 +102,14 @@ async def verify_turnstile(
     try:
         body: Any = response.json()
     except ValueError:
+        if 400 <= response.status_code < 500:
+            logger.warning(
+                "Cloudflare Turnstile returned non-JSON HTTP %d; failing closed",
+                response.status_code,
+            )
+            raise TurnstileVerificationError(
+                "sikkerhetskontrollen kunne ikke bekreftes. Last inn siden på nytt og prøv igjen."
+            ) from None
         logger.warning("Cloudflare Turnstile returned unreadable JSON; failing open")
         return
 

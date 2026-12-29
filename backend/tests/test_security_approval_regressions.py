@@ -46,11 +46,11 @@ from myntos.auth.approval_fingerprints import compute_target_fingerprint
 from myntos.auth.passkeys import b64url_encode
 from myntos.core import clock, doc_mail
 from myntos.core.clock import utc_now
-from myntos.domain.bank.ocr import build_nets_ocr_file
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.identity.models import UserSession
 from myntos.domain.ledger.models import Company
 from myntos.domain.lonn.models import Employment
+from tests._ocr_helpers import build_nets_ocr_file
 from tests._ztl_test_helpers import (
     BROWSER_UA,
     CREDITOR_NO,

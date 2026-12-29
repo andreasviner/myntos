@@ -27,6 +27,7 @@ Flow details in docs/integrations/mva.md and docs/integrations/maskinporten.md.
 
 from myntos.auth.idporten.client import (
     GovernmentLogin,
+    IdPortenAssuranceLevelError,
     IdPortenClient,
     IdPortenError,
     IdPortenNotConfiguredError,
@@ -41,6 +42,7 @@ from myntos.auth.idporten.client import (
 
 __all__ = [
     "GovernmentLogin",
+    "IdPortenAssuranceLevelError",
     "IdPortenClient",
     "IdPortenError",
     "IdPortenNotConfiguredError",

@@ -294,7 +294,8 @@ export function completeProposalFill(
     for (const idx of linePlan.removeIndices) existingRows[idx]?.remove();
   }
   for (const line of linePlan.linesToAdd) {
-    ctx.actions.addLine({ ...line, discount_percent: '0' }, 'ki');
+    const discount = line.discount_percent?.trim();
+    ctx.actions.addLine({ ...line, discount_percent: discount ? discount : '0' }, 'ki');
   }
   if (linePlan.removeIndices.length > 0 || linePlan.linesToAdd.length > 0) {
     ctx.actions.renumber();
@@ -331,10 +332,12 @@ export function completeProposalFill(
     }) &&
     built.ok
   ) {
+    const saveTicket = ++draftAiSeq;
     setStatus(status, t('Lagrer utkast …', 'Saving draft …'), 'ok');
     void ctx.actions
       .saveDraft(built.body)
       .then((saved) => {
+        if (saveTicket !== draftAiSeq) return;
         setStatus(status, '');
         ctx.actions.renderReview(saved, saved.violations, { fromKi: true });
         if (proposal.warnings.length > 0) {
@@ -344,6 +347,7 @@ export function completeProposalFill(
         }
       })
       .catch(() => {
+        if (saveTicket !== draftAiSeq) return;
         revealFormFields(ctx);
         setStatus(status, summaryText, filledAny ? 'ok' : undefined);
       });
@@ -356,6 +360,23 @@ export function completeProposalFill(
 
 let activeFakturaThinking: LiveThinkingController | null = null;
 let fakturaThinkingSlot: HTMLDivElement | null = null;
+let draftAiSeq = 0;
+
+/** Cancel any in-flight AI invoice proposal or auto-save so stale results cannot overwrite the form. */
+export function invalidateDraftAi(ctx?: FakturaContext): void {
+  draftAiSeq += 1;
+  activeFakturaThinking?.stop();
+  activeFakturaThinking = null;
+  if (fakturaThinkingSlot !== null && fakturaThinkingSlot.isConnected) {
+    fakturaThinkingSlot.replaceChildren();
+    show(fakturaThinkingSlot, false);
+  }
+  if (ctx !== undefined) {
+    ctx.widgets.ki.setAttachmentsDisabled('faktura-fyll', false);
+    const fillBtn = document.querySelector<HTMLButtonElement>('#fill-draft');
+    if (fillBtn !== null) fillBtn.disabled = false;
+  }
+}
 
 function ensureFakturaThinkingSlot(status: HTMLElement): HTMLDivElement {
   if (fakturaThinkingSlot === null || !fakturaThinkingSlot.isConnected) {
@@ -373,10 +394,16 @@ export async function requestProposal(
 ): Promise<void> {
   const status = el('#fill-status');
   const button = el<HTMLButtonElement>('#fill-draft');
+  if (button.disabled) return;
+  const ticket = ++draftAiSeq;
   clearPendingBuyerSuggestion(ctx);
   if (ctx.widgets.ki.isReadingFiles('faktura-fyll')) {
     button.disabled = true;
     await ctx.widgets.ki.waitForPendingReads('faktura-fyll');
+    if (ticket !== draftAiSeq) {
+      button.disabled = false;
+      return;
+    }
   }
   const text = el<HTMLTextAreaElement>('#fill-text').value.trim();
   const attachments = ctx.widgets.ki.attachments('faktura-fyll');
@@ -391,6 +418,7 @@ export async function requestProposal(
     );
     return;
   }
+  const companyId = ctx.state.company.id;
   ctx.state.lastAiPromptText = text;
   button.disabled = true;
   ctx.widgets.ki.setAttachmentsDisabled('faktura-fyll', true);
@@ -408,15 +436,23 @@ export async function requestProposal(
   activeFakturaThinking = thinking;
   try {
     const proposal = await draftFakturaStreaming(
-      ctx.state.company.id,
+      companyId,
       text,
       level,
       {
-        onStatus: (st) => thinking.pushStatus(st),
-        onThinking: (piece) => thinking.appendThinking(piece),
+        onStatus: (st) => {
+          if (ticket === draftAiSeq) thinking.pushStatus(st);
+        },
+        onThinking: (piece) => {
+          if (ticket === draftAiSeq) thinking.appendThinking(piece);
+        },
       },
       attachments,
     );
+    if (ticket !== draftAiSeq || ctx.state.company.id !== companyId) {
+      thinking.stop();
+      return;
+    }
     const done = thinking.finish();
     if (!done.hasThinking && done.steps.length === 0) {
       slot.replaceChildren();
@@ -441,6 +477,7 @@ export async function requestProposal(
     completeProposalFill(ctx, effectiveProposal);
   } catch (error: unknown) {
     thinking.stop();
+    if (ticket !== draftAiSeq || ctx.state.company.id !== companyId) return;
     slot.replaceChildren();
     show(slot, false);
     activeFakturaThinking = null;
@@ -452,13 +489,16 @@ export async function requestProposal(
         : t('Vi fikk ikke fylt ut fakturaen.', 'Could not fill in the invoice.'),
     );
   } finally {
-    ctx.widgets.ki.setAttachmentsDisabled('faktura-fyll', false);
-    button.disabled = false;
+    if (ticket === draftAiSeq) {
+      ctx.widgets.ki.setAttachmentsDisabled('faktura-fyll', false);
+      button.disabled = false;
+    }
   }
 }
 
 export function bindDraftAiEvents(ctx: FakturaContext): void {
   el('#manual-entry').addEventListener('click', () => {
+    invalidateDraftAi(ctx);
     clearPendingBuyerSuggestion(ctx);
     revealFormFields(ctx);
     ctx.dom.buyerSearchInput.focus();

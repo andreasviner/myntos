@@ -23,7 +23,7 @@ melding. The MVA page has a button that fills the form in.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The melding is sent (or marked as «Sendt fra et annet program» with an amount
   or settlement voucher), and the money has actually moved.
 - The amount and date from the bank. The details Skatteetaten gave are on the
@@ -42,13 +42,13 @@ The quick way, from the MVA page:
    bilag. The fields from the melding are marked «Fra mva-meldingen», and the
    page says «Fylt ut fra mva-meldingen, …».
 3. Change «Dato» to the day the money left (or arrived). It starts as today.
-4. Press «Registrer betaling» (or «Registrer inntekt» for a refund).
+4. Press «Registrer utgift» (or «Registrer inntekt» for a refund).
 
 By hand:
 
 1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
-2. In «Registrer en betaling», upload the bank's payment confirmation, or
-   click «Ingen bilag? Fyll inn manuelt».
+2. In «Registrer en utgift» (or switch to «Inntekt» for a refund), upload the
+   bank's payment confirmation, or click «Fyll inn detaljer manuelt».
 3. Choose «Penger ut» for a payment to Skatteetaten, or «Penger inn» for a
    refund.
 4. In «Hva gjaldt det?», choose «Oppgjør av mva-melding til Skatteetaten»
@@ -56,7 +56,7 @@ By hand:
 5. Fill in «Dato» and «Beløp inkl. mva»: the amount that left or reached the
    account.
 6. Leave «Mva-kode» as proposed: the payment carries no VAT of its own.
-7. Press «Registrer betaling» (or «Registrer inntekt» for a refund).
+7. Press «Registrer utgift» (or «Registrer inntekt» for a refund).
 
 ## If something stops them
 

@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import date
 from decimal import Decimal
 
 from myntos.core.brand import brand_name
-from myntos.domain.ledger import cashflow, kontoplan, vatstatus
+from myntos.domain.ledger import cashflow, kontoplan, posting, vatstatus
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection, CashFlowType
-from myntos.domain.ledger.chart import NO_VAT_CODE, TAX_CODES_BY_CODE
+from myntos.domain.ledger.chart import (
+    INPUT_VAT_ACCOUNT,
+    NO_VAT_CODE,
+    PRIVATE_ACCOUNT,
+    TAX_CODES_BY_CODE,
+)
 from myntos.domain.ledger.errors import InvalidCashFlowImportError
 from myntos.domain.ledger.models import AccountType, Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
@@ -25,6 +31,7 @@ from myntos.saft.xlsx_reader import is_xlsx, read_xlsx
 
 from .constants import (
     _BANK_METHOD_TOKENS,
+    _BARE_PERCENT_RE,
     _CASH_METHOD_TOKENS,
     _CATEGORY_ALIASES,
     _CREDIT_CARD_METHOD_TOKENS,
@@ -37,15 +44,141 @@ from .constants import (
     _REFERENCE_SHEET_NAMES,
     _TRAILING_ACCOUNT_PARENS_RE,
     _UT_TOKENS,
+    MAX_IMPORT_COLS,
+    MAX_IMPORT_ROWS,
+    MAX_IMPORT_SCANNED_ROWS,
     _fold,
     category_label_for_language,
 )
 from .types import CashFlowImportRowInput, _RowCandidate
 
 
+def _extract_from_row_iter(
+    row_iter: Iterable[Sequence[str]],
+) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
+    """Stream header discovery and bounded row extraction without materializing huge sheets."""
+    numbered = enumerate(row_iter, start=1)
+    # Skip any leading blank rows (bounded by MAX_IMPORT_SCANNED_ROWS so blank-line
+    # floods cannot spin CPU), then inspect a 15-row window starting from the first
+    # non-blank row so instruction banners (rows 1-2 of the downloadable template)
+    # after any number of leading blanks are skipped while preserving exact 1-based
+    # spreadsheet row numbers.
+    head_rows: list[tuple[int, list[str]]] = []
+    found_first_non_blank = False
+    for row_no, row in numbered:
+        if row_no > MAX_IMPORT_SCANNED_ROWS:
+            raise InvalidCashFlowImportError(
+                f"Filen har flere enn {MAX_IMPORT_SCANNED_ROWS} rader, som er over grensen på "
+                f"{MAX_IMPORT_ROWS} rader per opplasting. Del filen opp og last inn i flere "
+                "omganger."
+            )
+        trimmed = list(row[:MAX_IMPORT_COLS])
+        if not found_first_non_blank:
+            if any(cell.strip() for cell in trimmed):
+                found_first_non_blank = True
+                head_rows.append((row_no, trimmed))
+        else:
+            head_rows.append((row_no, trimmed))
+            if len(head_rows) >= 15:
+                break
+    if not head_rows:
+        raise InvalidCashFlowImportError("Filen er tom")
+
+    header_idx: int | None = None
+    best_hits = 0
+    for idx, (_row_no, row) in enumerate(head_rows):
+        norm = {normalize_header(cell) for cell in row if cell.strip()}
+        hits = len(norm & _EXPECTED_HEADERS)
+        if hits > best_hits:
+            best_hits = hits
+            header_idx = idx
+    if header_idx is None or best_hits < 2:
+        raise InvalidCashFlowImportError(
+            "Fant ikke kolonneoverskriftene (Dato, Retning, Kategori, Beløp inkl. mva). "
+            "Bruk importmalen uten å endre kolonneoverskriftene i rad 3."
+        )
+
+    headers = [normalize_header(cell) for cell in head_rows[header_idx][1]]
+    parsed_rows: list[tuple[int, dict[str, str]]] = []
+    remaining = itertools.chain(
+        head_rows[header_idx + 1 :],
+        ((row_no, list(r[:MAX_IMPORT_COLS])) for row_no, r in numbered),
+    )
+    for row_no, raw_row in remaining:
+        if row_no > MAX_IMPORT_SCANNED_ROWS:
+            raise InvalidCashFlowImportError(
+                f"Filen har flere enn {MAX_IMPORT_SCANNED_ROWS} rader, som er over grensen på "
+                f"{MAX_IMPORT_ROWS} rader per opplasting. Del filen opp og last inn i flere "
+                "omganger."
+            )
+        if not any(cell.strip() for cell in raw_row):
+            continue
+        row_dict: dict[str, str] = {}
+        for col_idx, key in enumerate(headers):
+            if not key:
+                continue
+            val = raw_row[col_idx].strip() if col_idx < len(raw_row) else ""
+            if key not in row_dict or not row_dict[key]:
+                row_dict[key] = val
+        if any(row_dict.values()):
+            if len(parsed_rows) >= MAX_IMPORT_ROWS:
+                raise InvalidCashFlowImportError(
+                    f"Filen har flere enn {MAX_IMPORT_ROWS} rader, som er over grensen på "
+                    f"{MAX_IMPORT_ROWS} rader per opplasting. Del filen opp og last inn i flere "
+                    "omganger."
+                )
+            parsed_rows.append((row_no, row_dict))
+
+    return [h for h in headers if h], parsed_rows
+
+
+def _detect_cashflow_csv_delimiter(text: str) -> str:
+    """Detect ``;``, ``\\t``, or ``,`` by matching expected cash-flow headers first.
+
+    ``detect_csv_delimiter`` probes the first non-empty line that contains any
+    delimiter character, so a 1-column prose banner with a comma (including our
+    own template banner pasted without trailing semicolons) misidentifies ``,``
+    on a semicolon-delimited CSV and fails header discovery. Probing the same
+    15-row window after leading blanks against ``_EXPECTED_HEADERS`` resolves
+    banner-prefixed Norwegian/English CSVs unambiguously.
+    """
+    sample_lines: list[str] = []
+    found_non_blank = False
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if line_no > MAX_IMPORT_SCANNED_ROWS:
+            break
+        if not found_non_blank:
+            if line.strip():
+                found_non_blank = True
+                sample_lines.append(line)
+        else:
+            sample_lines.append(line)
+            if len(sample_lines) >= 15:
+                break
+
+    if sample_lines:
+        sample_text = "\n".join(sample_lines)
+        best_delim: str | None = None
+        best_hits = 0
+        for candidate in (";", "\t", ","):
+            try:
+                rows = list(csv.reader(io.StringIO(sample_text), delimiter=candidate))
+            except csv.Error:
+                continue
+            for row in rows:
+                norm = {normalize_header(cell) for cell in row[:MAX_IMPORT_COLS] if cell.strip()}
+                hits = len(norm & _EXPECTED_HEADERS)
+                if hits > best_hits:
+                    best_hits = hits
+                    best_delim = candidate
+        if best_delim is not None and best_hits >= 2:
+            return best_delim
+
+    return detect_csv_delimiter(text)
+
+
 def _extract_rows_with_numbers(raw: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
     """Parse ``.xlsx`` or ``.csv`` into headers and ``(excel_row_no, row_dict)`` pairs."""
-    matrix: list[list[str]]
     if is_xlsx(raw):
         try:
             sheets = read_xlsx(raw)
@@ -63,58 +196,22 @@ def _extract_rows_with_numbers(raw: bytes) -> tuple[list[str], list[tuple[int, d
             return (1, 0)
 
         chosen = min(sheets, key=lambda s: _sheet_rank(s.name))
-        matrix = [list(row) for row in chosen.rows]
-    else:
-        if b"\x00" in raw:
-            raise InvalidCashFlowImportError(
-                "Filen inneholder ugyldige binærtegn (NUL) og kan ikke leses som CSV"
-            )
-        text = decode_csv_bytes(raw)
-        if "\x00" in text:
-            raise InvalidCashFlowImportError(
-                "Filen inneholder ugyldige binærtegn (NUL) og kan ikke leses som CSV"
-            )
-        delimiter = detect_csv_delimiter(text)
-        try:
-            matrix = list(csv.reader(io.StringIO(text), delimiter=delimiter))
-        except csv.Error as err:
-            raise InvalidCashFlowImportError(f"Ugyldig CSV-fil: {err}") from err
+        return _extract_from_row_iter(chosen.rows)
 
-    if not matrix or not any(any(cell.strip() for cell in row) for row in matrix):
-        raise InvalidCashFlowImportError("Filen er tom")
-
-    # Locate the header row within the first 15 rows by matching expected column names.
-    header_idx: int | None = None
-    best_hits = 0
-    for idx, row in enumerate(matrix[:15]):
-        norm = {normalize_header(cell) for cell in row if cell.strip()}
-        hits = len(norm & _EXPECTED_HEADERS)
-        if hits > best_hits:
-            best_hits = hits
-            header_idx = idx
-    if header_idx is None or best_hits < 2:
+    if b"\x00" in raw:
         raise InvalidCashFlowImportError(
-            "Fant ikke kolonneoverskriftene (Dato, Retning, Kategori, Beløp inkl. mva). "
-            "Bruk importmalen uten å endre kolonneoverskriftene i rad 3."
+            "Filen inneholder ugyldige binærtegn (NUL) og kan ikke leses som CSV"
         )
-
-    headers = [normalize_header(cell) for cell in matrix[header_idx]]
-    parsed_rows: list[tuple[int, dict[str, str]]] = []
-    for row_idx in range(header_idx + 1, len(matrix)):
-        raw_row = matrix[row_idx]
-        if not any(cell.strip() for cell in raw_row):
-            continue
-        row_dict: dict[str, str] = {}
-        for col_idx, key in enumerate(headers):
-            if not key:
-                continue
-            val = raw_row[col_idx].strip() if col_idx < len(raw_row) else ""
-            if key not in row_dict or not row_dict[key]:
-                row_dict[key] = val
-        if any(row_dict.values()):
-            parsed_rows.append((row_idx + 1, row_dict))
-
-    return [h for h in headers if h], parsed_rows
+    text = decode_csv_bytes(raw)
+    if "\x00" in text:
+        raise InvalidCashFlowImportError(
+            "Filen inneholder ugyldige binærtegn (NUL) og kan ikke leses som CSV"
+        )
+    delimiter = _detect_cashflow_csv_delimiter(text)
+    try:
+        return _extract_from_row_iter(csv.reader(io.StringIO(text), delimiter=delimiter))
+    except csv.Error as err:
+        raise InvalidCashFlowImportError(f"Ugyldig CSV-fil: {err}") from err
 
 
 def _pick(row: dict[str, str], *keys: str) -> str:
@@ -154,20 +251,55 @@ def _parse_payment_method(raw: str) -> tuple[PaymentMethod, str | None]:
     )
 
 
+def _validate_ore_decimal(
+    value: Decimal,
+    *,
+    allow_zero: bool,
+    allow_negative: bool,
+) -> Decimal | None:
+    """Validate a finite Decimal in whole øre without calling ``normalize()``.
+
+    Checking ``is_finite()`` and ``adjusted()`` before ``quantize_money``
+    prevents ``decimal.Overflow`` / ``InvalidOperation`` on huge-exponent
+    inputs (``1e1000000``, ``0e1000000``), and comparing ``value == quantized``
+    rejects >28-digit sub-øre values that ``Decimal.normalize()`` would
+    silently round in Python's default 28-digit context.
+    """
+    if not value.is_finite():
+        return None
+    if abs(value.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+        return None
+    if abs(value) > _MAX_AMOUNT:
+        return None
+    if not allow_negative and value < ZERO:
+        return None
+    if not allow_zero and value == ZERO:
+        return None
+    quantized = quantize_money(value)
+    if value != quantized:
+        return None
+    return ZERO if quantized == ZERO else quantized
+
+
+_NOK_ONLY_CHARS_RE = re.compile(r"^[0-9\s\u00a0\u2009\u202f.,+\-\u2212()]+$")
+
+
 def _parse_money(raw: str) -> Decimal | None:
     cleaned = raw.strip()
     if not cleaned:
         return None
-    cleaned = re.sub(r"\b(?:NOK|kr\.?)\b", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"(?<![A-Za-z])(?:NOK|kr\.?)(?![A-Za-z])", "", cleaned, flags=re.IGNORECASE)
+    cleaned = cleaned.strip()
+    # Cash-flow bulk import posts strictly in NOK. Reject any remaining currency
+    # codes or symbols (e.g. USD, EUR, GBP, SEK, DKK, $, €, £) before calling
+    # parse_amount, which otherwise strips foreign currencies for multi-program
+    # accounting exports and would silently book foreign face amounts 1:1 as NOK.
+    if not cleaned or _NOK_ONLY_CHARS_RE.fullmatch(cleaned) is None:
+        return None
     parsed = parse_amount(cleaned)
-    if parsed is None or not parsed.is_finite():
+    if parsed is None:
         return None
-    if abs(parsed) > _MAX_AMOUNT:
-        return None
-    exp = parsed.normalize().as_tuple().exponent
-    if isinstance(exp, int) and exp < -2:
-        return None
-    return quantize_money(parsed)
+    return _validate_ore_decimal(parsed, allow_zero=True, allow_negative=True)
 
 
 def _resolve_category(
@@ -181,6 +313,9 @@ def _resolve_category(
     active_account_types: dict[str, AccountType],
     segments: frozenset[str],
     organisation_form: str | None = None,
+    raw_vat: str = "",
+    company: Company | None = None,
+    occurred_on: date | None = None,
 ) -> tuple[CashFlowType | None, str | None, str | None]:
     """Resolve ``(entry_type, account_override, error_message)`` for one row."""
     by_code = {t.code: t for t in active_types}
@@ -195,10 +330,17 @@ def _resolve_category(
         ):
             return None, cashflow.private_withdrawal_refusal_message(organisation_form)
         if not registered and entry.code in vatstatus.REGISTERED_ONLY_TYPES:
+            if entry.books_as is CashFlowDirection.INN:
+                return (
+                    None,
+                    f"selskapet er ikke mva-registrert på denne datoen, så «{entry.label}» kan "
+                    "ikke brukes. Velg «Salg uten mva» i stedet.",
+                )
             return (
                 None,
                 f"selskapet er ikke mva-registrert på denne datoen, så «{entry.label}» kan ikke "
-                "brukes. Velg «Salg uten mva» i stedet.",
+                "brukes. Før hele beløpet inkludert mva som varekjøp eller vanlig kostnad med "
+                "mva-kode 0.",
             )
         if entry.code not in by_code:
             return (
@@ -227,9 +369,18 @@ def _resolve_category(
             entry, err = _check_entry(CASH_FLOW_TYPES[folded])
             return entry, None, err
 
-        # 2. Exact Norwegian or English label (with or without trailing "(6810)")
+        # 2. Exact Norwegian or English label (with or without trailing "(6810)").
+        # Check the full catalogue (active segments first, then add-ons) so a
+        # non-farm company typing "Melkeoppgjør" gets the specific add-on hint
+        # from _check_entry instead of a generic unknown-category error.
+        seen_label_codes: set[str] = set()
+        label_search_pool: list[CashFlowType] = []
+        for entry in (*all_segment_types, *CASH_FLOW_TYPES.values()):
+            if entry.code not in seen_label_codes:
+                seen_label_codes.add(entry.code)
+                label_search_pool.append(entry)
         for candidate in (folded, without_parens):
-            for entry in all_segment_types:
+            for entry in label_search_pool:
                 if (
                     _fold(entry.label) == candidate
                     or _fold(category_label_for_language(entry, "en")) == candidate
@@ -251,6 +402,10 @@ def _resolve_category(
         acct_match = _FOUR_DIGIT_ACCOUNT_RE.match(cleaned)
         if acct_match is not None:
             acct_no = acct_match.group(1)
+            if acct_no == PRIVATE_ACCOUNT and not cashflow.allows_private_withdrawal(
+                organisation_form
+            ):
+                return None, None, cashflow.private_withdrawal_refusal_message(organisation_form)
             matching_types = [
                 t for t in active_types if t.account_number == acct_no and not t.is_refund
             ]
@@ -305,7 +460,38 @@ def _resolve_category(
         if acct_match is None:
             return None, None, f"ugyldig kontonummer {raw_account!r}"
         chosen_acct = acct_match.group(1)
-        if chosen_acct != entry_type.account_number:
+        if chosen_acct == entry_type.account_number:
+            acct_override = None
+        else:
+            if (
+                cashflow.is_subledger_settlement(entry_type)
+                or entry_type.account_number == INPUT_VAT_ACCOUNT
+            ):
+                return (
+                    None,
+                    None,
+                    f"«{entry_type.label}» føres alltid på konto {entry_type.account_number}",
+                )
+            if (
+                chosen_acct == INPUT_VAT_ACCOUNT
+                and raw_vat
+                and company is not None
+                and occurred_on is not None
+            ):
+                # Reviewed-row round-trip: preview reports 2710 for vat-only
+                # codes (14/15) even on a purchase category such as varekjop,
+                # because record_cash_flow books the whole amount to 2710.
+                # Accept 2710 here only when raw_vat resolves to a valid
+                # vat-only code; keep refusing 2710 for every other code.
+                vat_code, vat_err = _resolve_tax_code(
+                    raw_vat,
+                    company=company,
+                    occurred_on=occurred_on,
+                    entry_type=entry_type,
+                )
+                seed_vat = TAX_CODES_BY_CODE.get(vat_code) if vat_code is not None else None
+                if vat_err is None and seed_vat is not None and seed_vat.vat_only:
+                    return entry_type, None, None
             if chosen_acct in kontoplan.LOCKED_ACCOUNTS:
                 return None, None, f"konto {chosen_acct} er reservert av {brand_name()}"
             chosen_type = active_account_types.get(chosen_acct)
@@ -342,13 +528,24 @@ def _resolve_tax_code(
 
     folded = _fold(cleaned)
     code: str | None = None
+    is_vat_only_type = entry_type.account_number == INPUT_VAT_ACCOUNT
 
+    is_bare_percent = _BARE_PERCENT_RE.match(cleaned) is not None
     if folded in {"0", "0%", "0,0%", "0.0%", "ingen", "uten", "none", "no vat", "fri", "unntatt"}:
         code = NO_VAT_CODE
-    elif cleaned.endswith("%") or folded in {"25", "15", "12"}:
-        # Map plain percentage rates onto the right side of the trade (books_as).
+    elif is_bare_percent or folded == "25":
+        # Map explicit bare percentage rates (and "25", which is not a SAF-T code)
+        # onto the right side of the trade (books_as), or to border-VAT codes 14/15
+        # for mva_innforsel / refusjon_mva_innforsel. Invalid bare percentages such
+        # as "5 %" or "1 %" must never fall through to SAF-T code lookup, while
+        # plain "15" and "12" resolve via TAX_CODES_BY_CODE below.
         pct = folded.rstrip("%").replace(",", ".").strip()
-        if pct in {"25", "25.0", "25.00"}:
+        if is_vat_only_type:
+            if pct in {"25", "25.0", "25.00"}:
+                code = "14"
+            elif pct in {"15", "15.0", "15.00"}:
+                code = "15"
+        elif pct in {"25", "25.0", "25.00"}:
             code = "3" if entry_type.books_as is CashFlowDirection.INN else "1"
         elif pct in {"15", "15.0", "15.00"}:
             code = "31" if entry_type.books_as is CashFlowDirection.INN else "11"
@@ -356,13 +553,28 @@ def _resolve_tax_code(
             code = "33" if entry_type.books_as is CashFlowDirection.INN else "13"
         elif pct in {"0", "0.0", "0.00"}:
             code = NO_VAT_CODE
-    else:
+
+    if code is None and not is_bare_percent:
         lead = _LEADING_CODE_RE.match(cleaned)
         if lead is not None and lead.group(1) in TAX_CODES_BY_CODE:
             code = lead.group(1)
 
     if code is None or code not in TAX_CODES_BY_CODE:
         return None, f"ugyldig mva-kode {cleaned!r} (se arket «MVA-koder»)"
+
+    if is_vat_only_type and not TAX_CODES_BY_CODE[code].vat_only:
+        return (
+            None,
+            "mva betalt ved innførsel (tollpass) føres alltid med mva-kode 14 (25 %) "
+            "eller 15 (15 %)",
+        )
+
+    if cashflow.is_subledger_settlement(entry_type) and code != NO_VAT_CODE:
+        return (
+            None,
+            "oppgjør mot kundefordringer (1500) eller leverandørgjeld (2400) føres alltid "
+            "uten mva (kode 0), fordi mva allerede er ført på fakturaen",
+        )
 
     if allowed is not None and code not in allowed:
         return (
@@ -543,36 +755,30 @@ def _candidate_from_input(item: CashFlowImportRowInput) -> _RowCandidate:
     if item.gross_amount is None:
         amount_error = "beløp mangler"
     else:
-        exp = item.gross_amount.normalize().as_tuple().exponent
-        if (
-            not item.gross_amount.is_finite()
-            or item.gross_amount <= ZERO
-            or item.gross_amount > _MAX_AMOUNT
-            or (isinstance(exp, int) and exp < -2)
-        ):
+        validated_gross = _validate_ore_decimal(
+            item.gross_amount, allow_zero=False, allow_negative=False
+        )
+        if validated_gross is None:
             amount_error = (
                 f"ugyldig beløp {item.gross_amount!r} "
                 "(må være et tall over 0 med høyst to desimaler)"
             )
         else:
-            gross_input = quantize_money(item.gross_amount)
+            gross_input = validated_gross
 
     explicit_vat_input: Decimal | None = None
     explicit_vat_error: str | None = None
     if item.explicit_vat_amount is not None:
-        vexp = item.explicit_vat_amount.normalize().as_tuple().exponent
-        if (
-            not item.explicit_vat_amount.is_finite()
-            or item.explicit_vat_amount < ZERO
-            or item.explicit_vat_amount > _MAX_AMOUNT
-            or (isinstance(vexp, int) and vexp < -2)
-        ):
+        validated_vat = _validate_ore_decimal(
+            item.explicit_vat_amount, allow_zero=True, allow_negative=False
+        )
+        if validated_vat is None:
             explicit_vat_error = (
                 f"ugyldig mva-beløp {item.explicit_vat_amount!r} "
                 "(må være et tall på 0 eller mer med høyst to desimaler)"
             )
         else:
-            explicit_vat_input = quantize_money(item.explicit_vat_amount)
+            explicit_vat_input = validated_vat
 
     return _RowCandidate(
         row_number=item.row_number,

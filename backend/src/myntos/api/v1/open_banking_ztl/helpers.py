@@ -7,6 +7,7 @@ import logging
 from fastapi import BackgroundTasks, Request
 
 from myntos.api.deps import DbSession
+from myntos.api.v1._open_banking_sca import sca_response as _sca_response
 from myntos.core.error_messages_en import localize_text
 from myntos.core.i18n import is_english
 from myntos.domain.bank.errors import InvalidOpenBankingRequestError
@@ -30,11 +31,16 @@ from .schemas import (
     PaymentFeeEntryResponse,
     PaymentFeeStatusResponse,
     PaymentInstructionResponse,
-    ScaChallengeResponse,
     SupportedBankResponse,
 )
 
 logger = logging.getLogger("myntos.api.v1.open_banking_ztl")
+
+
+def _sanitise_psu_header(raw: str | None, *, max_len: int = 512) -> str:
+    """Strip CR/LF/NUL/control and non-ASCII characters from incoming PSU header values."""
+    cleaned = "".join(ch for ch in (raw or "") if 0x20 <= ord(ch) <= 0x7E).strip()
+    return cleaned[:max_len]
 
 
 def extract_psu(request: Request) -> PsuContext:
@@ -42,8 +48,10 @@ def extract_psu(request: Request) -> PsuContext:
 
     Never fabricates values or replays stored values from the database.
     """
-    ip = (request.client.host if request.client and request.client.host else "").strip()
-    ua = (request.headers.get("user-agent") or "").strip()
+    ip = _sanitise_psu_header(
+        request.client.host if request.client and request.client.host else "", max_len=64
+    )
+    ua = _sanitise_psu_header(request.headers.get("user-agent"))
     if not ip:
         ip = "127.0.0.1"
     if not ua:
@@ -51,28 +59,18 @@ def extract_psu(request: Request) -> PsuContext:
             "Nettleserens User-Agent mangler. "
             "Denne bankoperasjonen må utføres fra en aktiv brukersesjon."
         )
-    return PsuContext(ip_address=ip, user_agent=ua[:512])
+    return PsuContext(ip_address=ip, user_agent=ua)
 
 
 def optional_psu(request: Request) -> PsuContext | None:
     """Return live PSU headers when a browser user-agent is present, else ``None``."""
-    ip = (request.client.host if request.client and request.client.host else "").strip()
-    ua = (request.headers.get("user-agent") or "").strip()
+    ip = _sanitise_psu_header(
+        request.client.host if request.client and request.client.host else "", max_len=64
+    )
+    ua = _sanitise_psu_header(request.headers.get("user-agent"))
     if not ip or not ua:
         return None
-    return PsuContext(ip_address=ip, user_agent=ua[:512])
-
-
-def _sca_response(sca: ZtlScaChallenge | None) -> ScaChallengeResponse | None:
-    if sca is None:
-        return None
-    return ScaChallengeResponse(
-        sca_type=sca.sca_type,
-        url=sca.url,
-        qr_image=sca.qr_image,
-        qr_code=sca.qr_code,
-        qr_type=sca.qr_type,
-    )
+    return PsuContext(ip_address=ip, user_agent=ua)
 
 
 def _constraint_response(c: ztl.ZtlBankConstraint | None) -> BankConstraintResponse | None:
@@ -202,7 +200,10 @@ def instruction_response(row: BankPaymentInstruction) -> PaymentInstructionRespo
         due_date=row.due_date,
         remittance_type=row.remittance_type,
         kid=row.kid,
-        message=localize_text(row.message) if row.message else None,
+        # Payment remittance text is user/bank data sent to the creditor, not
+        # system prose: return verbatim so English mode never alters it or trips
+        # ``i18n_audit`` on Norwegian remittance descriptions.
+        message=row.message,
         purpose_code=row.purpose_code,
         cost_amount=row.cost_amount,
         cost_currency=row.cost_currency,

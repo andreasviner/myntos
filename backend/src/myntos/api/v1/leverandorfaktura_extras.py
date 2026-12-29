@@ -35,6 +35,7 @@ from myntos.api.v1.leverandorfaktura_schemas import (
     SupplierPrepaymentListResponse,
     SupplierPrepaymentResponse,
 )
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.leverandor import credit_note_offset as credit_note_offset_service
@@ -524,6 +525,7 @@ async def reverse_supplier_prepayment(
 )
 async def get_supplier_exchange_rate(
     context: CurrentCompany,
+    db: DbSession,
     valuta: Annotated[str, Query(min_length=3, max_length=3)],
     dato: Annotated[date | None, Query()] = None,
 ) -> SupplierExchangeRateResponse:
@@ -539,6 +541,7 @@ async def get_supplier_exchange_rate(
     published rate around ``dato``. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    await release_db_before_io(db)
     rate = await faktura_service.lookup_exchange_rate(
         valuta, on=dato or leverandor_service.today_in_norway()
     )

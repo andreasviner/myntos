@@ -198,7 +198,12 @@ export type AskAnyway = (name: string) => Promise<boolean>;
  */
 export function askClaimedAnyway(name: string): Promise<boolean> {
   const dialog = el<HTMLDialogElement>('#likevel-dialog');
-  el('#likevel-navn', dialog).textContent = name;
+  // Fail closed if already open (e.g. concurrent Altinn tab-return check)
+  // rather than throwing InvalidStateError from showModal().
+  if (dialog.open) return Promise.resolve(false);
+  const nameEl = el('#likevel-navn', dialog);
+  nameEl.dataset.noTranslate = 'true';
+  nameEl.textContent = name;
   return new Promise((resolve) => {
     dialog.returnValue = '';
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ja'), { once: true });

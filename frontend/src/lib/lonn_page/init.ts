@@ -15,9 +15,11 @@ import {
   type ExtendedEmployee,
   type ExtendedPayrollRun,
 } from '../api_hr';
+import { createRequestSequence } from '../async_guards';
 import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { companyOrgnrLabel } from '../format';
+import { t } from '../i18n';
 import {
   handlePsd2PaymentReturn,
   loadPsd2PaymentReadiness,
@@ -43,6 +45,7 @@ import {
 
 export function initLonnPage(): void {
   const ctx = createLonnPageContext();
+  const refreshSeq = createRequestSequence();
 
   const settings = createSettingsAndFeriepengerController(ctx);
   const employees = createEmployeesController(ctx);
@@ -90,11 +93,13 @@ export function initLonnPage(): void {
   }
 
   async function refreshAll(): Promise<void> {
+    const ticket = refreshSeq.next();
+    const companyId = ctx.company.id;
     const memberPromise = canInCompany(ctx.company, 'member:read')
-      ? listMembers(ctx.company.id).catch(() => [] as Member[])
+      ? listMembers(companyId).catch(() => [] as Member[])
       : Promise.resolve([] as Member[]);
     const readinessPromise = mayManage(ctx)
-      ? loadPsd2PaymentReadiness(ctx.company.id)
+      ? loadPsd2PaymentReadiness(companyId)
       : Promise.resolve<Psd2PaymentReadiness>({
           ready: false,
           accounts: [],
@@ -102,17 +107,18 @@ export function initLonnPage(): void {
         });
     const [s, emps, runList, readyClaims, navList, benList, dedList, pcList, memList, readiness] =
       await Promise.all([
-        getPayrollSettings(ctx.company.id),
-        listEmployees(ctx.company.id, ctx.showInactiveEmployees),
-        listPayrollRuns(ctx.company.id),
-        listReadyTravelClaimsForPayroll(ctx.company.id),
-        listNavRefunds(ctx.company.id),
-        listEmployeeBenefits(ctx.company.id),
-        listEmployeeDeductions(ctx.company.id),
-        listPayCodes(ctx.company.id, false),
+        getPayrollSettings(companyId),
+        listEmployees(companyId, ctx.showInactiveEmployees),
+        listPayrollRuns(companyId),
+        listReadyTravelClaimsForPayroll(companyId),
+        listNavRefunds(companyId),
+        listEmployeeBenefits(companyId),
+        listEmployeeDeductions(companyId),
+        listPayCodes(companyId, false),
         memberPromise,
         readinessPromise,
       ]);
+    if (!refreshSeq.isCurrent(ticket)) return;
     ctx.members = memList;
     ctx.psd2Readiness = readiness;
     ctx.allLoadedRuns = runList as ExtendedPayrollRun[];
@@ -172,6 +178,10 @@ export function initLonnPage(): void {
   window.addEventListener('hashchange', () => {
     syncTabFromHash(true);
   });
+  window.addEventListener('pagehide', () => {
+    employees.scrubSensitiveInputs();
+    benefitsAndNav.scrubSensitiveInputs();
+  });
   el('#goto-settings-btn').addEventListener('click', () => {
     switchLonnTab('innstillinger');
     el<HTMLInputElement>('#set-underenhet').focus();
@@ -194,6 +204,16 @@ export function initLonnPage(): void {
       if (chosen === undefined) return;
       ctx.company = chosen;
       el('#orgnr').textContent = companyOrgnrLabel(ctx.company.orgnr);
+      if (!canInCompany(ctx.company, 'ledger:read')) {
+        setStatus(
+          ctx.pageStatus,
+          t(
+            'Du har ikke tilgang til lønn for dette selskapet.',
+            'You do not have access to payroll for this company.',
+          ),
+        );
+        return;
+      }
       await refreshAll();
       const restoredHash = restorePsd2ReturnHash(ctx.company.id);
       if (restoredHash && !window.location.hash) {
@@ -213,6 +233,7 @@ export function initLonnPage(): void {
       }
       void handlePsd2PaymentReturn(ctx.company.id, {
         canWrite: mayWrite(ctx),
+        canManage: mayManage(ctx),
         onBooked: async () => {
           await refreshAll();
         },

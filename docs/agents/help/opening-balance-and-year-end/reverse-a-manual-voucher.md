@@ -22,7 +22,7 @@ wrong, correct it instead, which leaves the right figures in the same step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The voucher's year must be open. If it is closed, post a correcting voucher
   in the open year, or have the year reopened:
   [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md).

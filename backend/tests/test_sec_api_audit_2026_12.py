@@ -318,6 +318,7 @@ def test_parties_faktura_integration_customer_only_and_paused_auto_send_blocks_a
 ) -> None:
     """Faktura integration keys cannot list/create suppliers; paused auto_send still locks party."""
     _, cid = _setup_as(client, email="parties-sec@example.no")
+    verify_latest_email(client)
     customer = write(
         client,
         "POST",

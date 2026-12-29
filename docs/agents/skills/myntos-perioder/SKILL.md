@@ -5,7 +5,8 @@ description: View, lock, and unlock monthly accounting periods (periodelås) and
 
 # Perioder: monthly period locks and the event log
 
-Monthly period locking («Periodelås») lets an administrator or owner freeze
+Monthly period locking («Periodelås») lets a «Regnskapsfører»,
+«Administrator», or «Eier» (`ledger:close`) freeze
 individual calendar months of an open financial year, for instance after filing
 an MVA termin or finishing monthly bank reconciliation. Once a month is locked,
 every posting and reversal route refuses entries dated inside that month with
@@ -48,7 +49,7 @@ You have an access token and the `company_id` (see
 period lock status and event log needs `read` (any company role). Locking or
 unlocking requires `post` (or approval on `post`, see
 [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)) and
-the key's person must hold `ledger:close` (owner or administrator).
+the key's person must hold `ledger:close` («Regnskapsfører», «Administrator», or «Eier»).
 
 ## Steps
 
@@ -92,12 +93,12 @@ the key's person must hold `ledger:close` (owner or administrator).
 
 | Status and code | Means | Do |
 | --- | --- | --- |
-| 409 `period_locked` | A voucher or reversal on another route was dated inside a locked month | Tell the person which month (`YYYY-MM`) is locked; ask whether an admin/owner should unlock it with a written reason first |
+| 409 `period_locked` | A voucher or reversal on another route was dated inside a locked month | Tell the person which month (`YYYY-MM`) is locked; ask whether a «Regnskapsfører», «Administrator», or «Eier» should unlock it with a written reason first |
 | 409 `period_lock_conflict` | The month is already locked (on `laas` / `laas-til`) or not locked (on `laas-opp`) | Re-read `GET /api/v1/companies/{company_id}/periodelas` and report the current state |
 | 409 `closed_financial_year` | The whole financial year is already closed under Årsavslutning | Do not try to change monthly locks on a closed year; see [myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md) |
 | 422 `unlock_reason_required` | `begrunnelse` was empty or whitespace | Ask the person for a real written explanation and retry |
 | 422 `invalid_report_period` | `fra` is after `til` on `hendelseslogg` | Swap or correct the dates and retry |
-| 403 `permission_denied` | The key's person is a member or viewer, not an admin or owner | Tell the person an administrator or owner must lock or unlock the period under «Periodelås og hendelseslogg» |
+| 403 `permission_denied` | The key's person lacks `ledger:close` (for example «Medlem», «Leser», or «Revisor») | Tell the person a «Regnskapsfører», «Administrator», or «Eier» must lock or unlock the period under «Periodelås og hendelseslogg» |
 | 403 `missing_scope` | The key lacks `read` or `post` | Tell the person which scope is needed, or guide them to `/perioder/` |
 | 404 `financial_year_not_found` | The company has no financial year for `aar` | Check `available_years` from `GET /api/v1/companies/{company_id}/periodelas` |
 

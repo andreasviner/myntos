@@ -7,7 +7,6 @@ from myntos.auth.maskinporten.client import (
     NotConfiguredTokenProvider,
     TokenProvider,
     build_token_provider,
-    configured_scopes,
     get_token_provider,
     reset_provider,
 )
@@ -19,7 +18,6 @@ __all__ = [
     "NotConfiguredTokenProvider",
     "TokenProvider",
     "build_token_provider",
-    "configured_scopes",
     "get_token_provider",
     "reset_provider",
 ]

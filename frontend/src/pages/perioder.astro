@@ -62,7 +62,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         måneder kan endres mens året er avsluttet.
       </p>
       <p class="notice" id="readonly-notice" hidden>
-        Du har lesetilgang her. Bare eier eller administrator kan låse eller låse opp måneder.
+        Du har lesetilgang her. Bare eier, administrator eller regnskapsfører kan låse eller låse opp måneder.
       </p>
 
       <div class="card bulk-card" id="bulk-lock-card" hidden>
@@ -73,7 +73,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             forblir urørt.
           </p>
         </div>
-        <form id="bulk-lock-form" class="bulk-form">
+        <form id="bulk-lock-form" class="bulk-form" novalidate>
           <div class="field">
             <label for="bulk-month">Til og med måned</label>
             <select id="bulk-month" name="through_month">
@@ -151,7 +151,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <a class="btn btn-ghost" id="csv-download" href="#" download>Last ned CSV</a>
       </div>
 
-      <form id="audit-filter-form" class="card filter-card">
+      <form id="audit-filter-form" class="card filter-card" novalidate>
         <div class="filter-row">
           <div class="field">
             <label for="filter-fra">Fra dato</label>
@@ -499,6 +499,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type PeriodLockEvent,
     type PeriodLockOverview,
   } from '../lib/api';
+  import { createRequestSequence, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel } from '../lib/format';
@@ -530,6 +531,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let activeCompany: Company | null = null;
   let currentOverview: PeriodLockOverview | null = null;
+  let requestedYear: number | null = null;
   let auditOffset = 0;
 
   function currentFilters(): { fra?: string; til?: string; type?: AuditCategory } {
@@ -649,9 +651,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         unlockBtn.type = 'button';
         unlockBtn.className = 'btn btn-ghost btn-small';
         unlockBtn.textContent = 'Lås opp';
+        unlockBtn.setAttribute('aria-expanded', 'false');
 
         const form = document.createElement('form');
         form.className = 'unlock-form';
+        form.noValidate = true;
         form.hidden = true;
 
         const label = document.createElement('label');
@@ -679,9 +683,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         cancelBtn.className = 'btn btn-ghost btn-small';
         cancelBtn.textContent = 'Avbryt';
         cancelBtn.addEventListener('click', () => {
-          form.hidden = true;
-          textarea.value = '';
-          errMsg.hidden = true;
+          form.hidden = true; unlockBtn.setAttribute('aria-expanded', 'false');
+          textarea.value = ''; errMsg.hidden = true;
         });
 
         buttons.append(confirmBtn, cancelBtn);
@@ -689,6 +692,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         unlockBtn.addEventListener('click', () => {
           form.hidden = !form.hidden;
+          unlockBtn.setAttribute('aria-expanded', String(!form.hidden));
           if (!form.hidden) textarea.focus();
         });
 
@@ -738,6 +742,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderOverview(overview: PeriodLockOverview): void {
     currentOverview = overview;
+    requestedYear = overview.year;
+    bulkLockBtn.disabled = false;
     const canManage = activeCompany !== null && canInCompany(activeCompany, 'ledger:close');
 
     // Årsvelger vises bare når selskapet har flere regnskapsår.
@@ -814,33 +820,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const showPager = page.total > page.limit;
     show(el('#audit-pager'), showPager);
+    auditOffset = page.offset;
+    lastAuditPager = {
+      prevDisabled: page.offset <= 0,
+      nextDisabled: page.offset + page.entries.length >= page.total,
+    };
     if (showPager) {
       const prevBtn = el<HTMLButtonElement>('#pager-prev');
       const nextBtn = el<HTMLButtonElement>('#pager-next');
-      prevBtn.disabled = page.offset <= 0;
-      nextBtn.disabled = page.offset + page.entries.length >= page.total;
+      prevBtn.disabled = lastAuditPager.prevDisabled;
+      nextBtn.disabled = lastAuditPager.nextDisabled;
       const currentPage = Math.floor(page.offset / page.limit) + 1;
       const totalPages = Math.max(1, Math.ceil(page.total / page.limit));
       el('#pager-info').textContent = `Side ${currentPage} av ${totalPages}`;
     }
   }
 
-  async function refreshAuditLog(): Promise<void> {
+  let lastAuditPager = { prevDisabled: true, nextDisabled: true };
+  const auditSeq = createRequestSequence();
+  const locksSeq = createRequestSequence();
+
+  async function refreshAuditLog(targetOffset = auditOffset): Promise<void> {
     if (activeCompany === null) return;
+    const companyId = activeCompany.id;
+    const ticket = auditSeq.next();
+    const prevBtn = el<HTMLButtonElement>('#pager-prev');
+    const nextBtn = el<HTMLButtonElement>('#pager-next');
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
     clearStatus(auditStatus);
     updateCsvLink();
     try {
-      const found = await getAuditLog(activeCompany.id, {
-        ...currentFilters(),
-        limit: AUDIT_PAGE_SIZE,
-        offset: auditOffset,
-      });
+      const found = await getAuditLog(companyId, { ...currentFilters(), limit: AUDIT_PAGE_SIZE, offset: targetOffset });
+      if (!auditSeq.isCurrent(ticket)) return;
       renderAuditLog(found);
     } catch (error: unknown) {
-      setStatus(
-        auditStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet hendelsesloggen.',
-      );
+      if (!auditSeq.isCurrent(ticket)) return;
+      prevBtn.disabled = lastAuditPager.prevDisabled;
+      nextBtn.disabled = lastAuditPager.nextDisabled;
+      setStatus(auditStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet hendelsesloggen.');
     }
   }
 
@@ -849,23 +867,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     month: number,
     button: HTMLButtonElement,
   ): Promise<void> {
-    if (activeCompany === null) return;
+    if (activeCompany === null || !canInCompany(activeCompany, 'ledger:close') || button.disabled) return;
+    const ticket = locksSeq.next();
     clearStatus(lockStatus);
     button.disabled = true;
     try {
       const result = await lockPeriod(activeCompany.id, { aar: year, maaned: month });
-      renderOverview(result.overview);
-      setStatus(
-        lockStatus,
-        `Perioden ${result.locked_periods[0] ?? ''} ble låst.`,
-        'ok',
-      );
+      if (locksSeq.isCurrent(ticket)) renderOverview(result.overview);
+      setStatus(lockStatus, `Perioden ${result.locked_periods[0] ?? ''} ble låst.`, 'ok');
       await refreshAuditLog();
     } catch (error: unknown) {
-      setStatus(
-        lockStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke låse perioden.',
-      );
+      setStatus(lockStatus, error instanceof ApiError ? error.message : 'Kunne ikke låse perioden.');
     } finally {
       button.disabled = false;
     }
@@ -877,27 +889,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reason: string,
     button: HTMLButtonElement,
   ): Promise<void> {
-    if (activeCompany === null) return;
+    if (activeCompany === null || !canInCompany(activeCompany, 'ledger:close') || button.disabled) return;
+    const ticket = locksSeq.next();
     clearStatus(lockStatus);
     button.disabled = true;
     try {
-      const result = await unlockPeriod(activeCompany.id, {
-        aar: year,
-        maaned: month,
-        begrunnelse: reason,
-      });
-      renderOverview(result.overview);
-      setStatus(
-        lockStatus,
-        `Perioden ${result.unlocked_period} ble låst opp og begrunnelsen er lagret.`,
-        'ok',
-      );
+      const result = await unlockPeriod(activeCompany.id, { aar: year, maaned: month, begrunnelse: reason });
+      if (locksSeq.isCurrent(ticket)) renderOverview(result.overview);
+      setStatus(lockStatus, `Perioden ${result.unlocked_period} ble låst opp og begrunnelsen er lagret.`, 'ok');
       await refreshAuditLog();
     } catch (error: unknown) {
-      setStatus(
-        lockStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke låse opp perioden.',
-      );
+      setStatus(lockStatus, error instanceof ApiError ? error.message : 'Kunne ikke låse opp perioden.');
     } finally {
       button.disabled = false;
     }
@@ -905,7 +907,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#bulk-lock-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (activeCompany === null || currentOverview === null) return;
+    if (activeCompany === null || currentOverview === null || (requestedYear !== null && currentOverview.year !== requestedYear) || !canInCompany(activeCompany, 'ledger:close') || bulkLockBtn.disabled) return;
     clearStatus(lockStatus);
     const throughMonth = Number(bulkMonth.value);
     const open = openMonthsUpTo(currentOverview.months, throughMonth);
@@ -916,6 +918,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       return;
     }
+    const ticket = locksSeq.next();
     bulkLockBtn.disabled = true;
     void lockPeriodsUpTo(activeCompany.id, {
       aar: currentOverview.year,
@@ -924,7 +927,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     })
       .then(async (result) => {
         bulkNote.value = '';
-        renderOverview(result.overview);
+        if (locksSeq.isCurrent(ticket)) renderOverview(result.overview);
         setStatus(
           lockStatus,
           `Låste ${result.locked_periods.length} måned(er) til og med ${monthName(throughMonth).toLowerCase()} ${result.year}.`,
@@ -945,31 +948,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   yearSelect.addEventListener('change', () => {
     if (activeCompany === null) return;
+    const companyId = activeCompany.id;
     const chosen = Number(yearSelect.value);
     if (!Number.isInteger(chosen)) return;
+    requestedYear = chosen;
+    bulkLockBtn.disabled = true;
     clearStatus(lockStatus);
-    void getPeriodLocks(activeCompany.id, chosen)
-      .then((found) => renderOverview(found))
-      .catch((error: unknown) => {
-        setStatus(
-          lockStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke hentet valgt regnskapsår.',
-        );
-      });
+    void runLatest(locksSeq, () => getPeriodLocks(companyId, chosen), renderOverview, (error) => {
+      if (currentOverview !== null && requestedYear === currentOverview.year) bulkLockBtn.disabled = false;
+      setStatus(lockStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet valgt regnskapsår.');
+    });
   });
 
   el<HTMLFormElement>('#audit-filter-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    auditOffset = 0;
-    void refreshAuditLog();
+    void refreshAuditLog(0);
   });
 
   el<HTMLButtonElement>('#filter-reset').addEventListener('click', () => {
     filterFra.value = '';
     filterTil.value = '';
     filterType.value = '';
-    auditOffset = 0;
-    void refreshAuditLog();
+    void refreshAuditLog(0);
   });
 
   for (const input of [filterFra, filterTil, filterType]) {
@@ -977,13 +977,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   el<HTMLButtonElement>('#pager-prev').addEventListener('click', () => {
-    auditOffset = Math.max(0, auditOffset - AUDIT_PAGE_SIZE);
-    void refreshAuditLog();
+    void refreshAuditLog(Math.max(0, auditOffset - AUDIT_PAGE_SIZE));
   });
 
   el<HTMLButtonElement>('#pager-next').addEventListener('click', () => {
-    auditOffset += AUDIT_PAGE_SIZE;
-    void refreshAuditLog();
+    void refreshAuditLog(auditOffset + AUDIT_PAGE_SIZE);
   });
 
   void loadSession().then(async (session) => {

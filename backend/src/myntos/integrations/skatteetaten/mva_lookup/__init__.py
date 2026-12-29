@@ -39,10 +39,7 @@ from ._common import (
     register_base_url,
     status_base_url,
 )
-from .melding import (
-    _parse_filed_return_json,
-    fetch_filed_mva_melding,
-)
+from .melding import fetch_filed_mva_melding
 from .register import (
     fetch_mva_register_status,
     parse_register_response,
@@ -64,7 +61,6 @@ __all__ = [
     "SkatteetatenMvaLookupError",
     "SkatteetatenMvaLookupNotConfiguredError",
     "_client",
-    "_parse_filed_return_json",
     "fetch_filed_mva_melding",
     "fetch_mva_register_status",
     "fetch_mva_submission_status",

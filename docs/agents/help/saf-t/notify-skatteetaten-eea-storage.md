@@ -23,14 +23,14 @@ for the active company with placeholders only for date and signature.
 
 ## Before they start
 
-- Any role in the company, «Leser» included.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier»).
 - Check that the company's name, organisation number, and address are up to
   date on `/organisasjon/` so the letter prints them correctly.
 
 ## Steps
 
-1. Open `https://myntos.no/saft/` (from «Oversikt», click «SAF-T» in the note
-   under «Største poster i år»).
+1. Open «Mer» in the top menu → «SAF-T» (`https://myntos.no/saft/`).
 2. Scroll to the «Melding til Skatteetaten (§ 7-5)» card.
 3. Press «Last ned brev (PDF)» for a printable A4 letter, or «Last ned som tekst (.txt)»
    if they want plain text to paste into a message to Skatteetaten.

@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from myntos.aarsregnskap.compute.schema import MAX_TALLRESTRIKSJON
 from myntos.core.amount_parse import parse_optional_decimal, parse_optional_int
 
 INT_NOTE_AMOUNT_KEYS: frozenset[str] = frozenset(
@@ -91,6 +92,7 @@ def validate_aarsregnskap_note_amounts(notes: dict[str, Any]) -> dict[str, Any]:
             continue
         raw_val = normalized[key]
         if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+            normalized[key] = None
             continue
         try:
             normalized[key] = parse_optional_int(raw_val)
@@ -101,6 +103,7 @@ def validate_aarsregnskap_note_amounts(notes: dict[str, Any]) -> dict[str, Any]:
             continue
         raw_val = normalized[key]
         if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+            normalized[key] = None
             continue
         try:
             parsed = parse_optional_decimal(raw_val)
@@ -390,15 +393,26 @@ class SaveDraftPayload(BaseModel):
     contact_email: str | None = Field(default=None, max_length=70)
     board_meeting_date: date | None = None
     board_place: str | None = Field(default=None, max_length=120)
-    board_members: list[BoardMemberInput] | None = Field(default=None, max_length=25)
+    board_members: list[BoardMemberInput] | None = Field(default=None, max_length=20)
     general_meeting_date: date | None = None
     general_meeting_place: str | None = Field(default=None, max_length=120)
     general_meeting_chair: str | None = Field(default=None, max_length=120)
     general_meeting_cosigner: str | None = Field(default=None, max_length=120)
-    dividend_proposed: Decimal | None = Field(default=None, ge=Decimal("0"))
+    dividend_proposed: Decimal | None = Field(
+        default=None, ge=Decimal("0"), le=Decimal(MAX_TALLRESTRIKSJON)
+    )
     prior_year_overrides: dict[str, int | None] | None = Field(default=None, max_length=300)
     account_mapping: dict[str, str | None] | None = Field(default=None, max_length=2000)
     notes: dict[str, Any] | None = Field(default=None, max_length=len(ALLOWED_NOTE_KEYS))
+
+    @field_validator("prior_year_overrides", mode="before")
+    @classmethod
+    def _reject_bool_prior_overrides(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            for key, raw in value.items():
+                if isinstance(raw, bool):
+                    raise ValueError(f"ugyldig heltall for sammenligningstall {key}")
+        return value
 
     @field_validator("notes", mode="after")
     @classmethod

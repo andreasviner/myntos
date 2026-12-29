@@ -10,7 +10,7 @@ skill: myntos-saft
 The SAF-T file holds the company's whole accounts for one financial year in
 the format Skatteetaten set. Myntos checks the year first and makes the file
 only when the check finds no errors. Downloading changes nothing in the books,
-and anyone with access to the company may do it.
+and any role with access to the books may do it.
 
 ## They might ask
 
@@ -21,14 +21,14 @@ and anyone with access to the company may do it.
 
 ## Before they start
 
-- Any role in the company, «Leser» included.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier»).
 - Which year is wanted; one file holds one year. Myntos makes files for 2025
   and later.
 
 ## Steps
 
-1. Open «Oversikt» in the top menu (`https://myntos.no/`) and, in the note
-   under «Største poster i år», click «SAF-T» (`https://myntos.no/saft/`).
+1. Open «Mer» in the top menu → «SAF-T» (`https://myntos.no/saft/`).
 2. The page opens on the current year. Use «‹» and «›» beside the year to pick
    the one asked for, usually last year.
 3. Read the summary: «Bilag i året», «Sum debet og kredit» and «Versjon».

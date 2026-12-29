@@ -25,7 +25,7 @@ the button: there is no confirmation step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Be sure the payment is not already entered with another amount or date. If
   it is, correct that entry instead, or the payment is booked twice.
 - If the line says «KID-en hører til faktura …», stop: it is a customer
@@ -57,8 +57,10 @@ the button: there is no confirmation step.
    The hint under the field explains the chosen category.
    - When the company has open unlinked/opening-balance (`IB`) customer
      receivables (`1500`) or supplier payables (`2400`) matching the line,
-     Myntos automatically surfaces a 1-click **«Åpen reskontro»** suggestion
-     directly on the bank line so you can settle it without searching.
+     Myntos automatically surfaces a 1-click «Åpen kundefordring (konto 1500)»
+     / «Åpen leverandørgjeld (konto 2400)» suggestion directly on the bank line
+     with **«Før innbetaling (1500)»** / **«Før betaling (2400)»** so you can
+     settle it without searching.
    - Or settle manually: choose **«Kundefordring (innbetaling, konto 1500)»**
      on an incoming line (or **«Leverandørgjeld (betaling, konto 2400)»** on an
      outgoing line) and select the customer or supplier; VAT locks to code `0`
@@ -87,7 +89,7 @@ the button: there is no confirmation step.
 | --- | --- | --- |
 | No «Før som nytt bilag» | Their role is «Leser», or the line is already reconciled | Ask a «Medlem» or more; check «Vis» |
 | «String should have at least 1 character» | «Beskrivelse» is empty | Write what the payment was |
-| «konto … er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto» | The category's account has been switched off in the chart of accounts | Choose another category, or ask an «Administrator» to reactivate the account: [Deactivate or reactivate an account](https://myntos.no/llms/help/chart-of-accounts/deactivate-an-account.md) |
+| «konto … er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto» | The category's account has been switched off in the chart of accounts | Choose another category, or ask a «Regnskapsfører», «Administrator» or «Eier» to reactivate the account: [Deactivate or reactivate an account](https://myntos.no/llms/help/chart-of-accounts/deactivate-an-account.md) |
 | «selskapet var ikke mva-registrert …» | The category assumes VAT the company could not deduct on that date | Choose a category without VAT, or enter it under «Bokfør» with mva-kode 0 |
 | «regnskapsåret … er avsluttet» | The bank's date is in a closed year | Nothing can be posted into a closed year |
 | «selskapets første regnskapsår i Myntos er …» | The date is before the books in Myntos start | It belongs to the opening balance, not to Myntos's books |
@@ -99,10 +101,9 @@ the button: there is no confirmation step.
   pick another «Mva-kode», an optional «Motpart (valgfritt)», active
   dimensions, and 1-10 receipt files (or link an unhandled item from
   «Innboks») directly before pressing «Før og avstem». To book to a custom
-  account you added to the chart of accounts, enter the payment under
-  «Bokfør» («Registrer betaling», with «Betalt via» «Bankkonto», the bank's
-  date and exactly the bank's amount), then come back and press «Bekreft» on
-  the suggestion.
+  account you added to the chart of accounts (or any standard NS 4102 account),
+  press «Velg konto direkte» right inside the form and search by account number
+  or name.
 - A posted voucher cannot be edited or deleted. If it was wrong:
   [Undo a voucher posted from a bank line](https://myntos.no/llms/help/bank/undo-a-voucher-posted-from-a-bank-line.md).
 - If an AI with a key posts for the person, the voucher may wait for their

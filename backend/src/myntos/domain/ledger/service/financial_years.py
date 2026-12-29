@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,7 +24,7 @@ from myntos.domain.ledger.models import (
 )
 from myntos.saft import codes as saft_codes
 
-from ._common import _seeded_tax_rate_valid_from
+from ._common import FIRST_FINANCIAL_YEAR_MAX, _seeded_tax_rate_valid_from
 
 # --- Financial years ------------------------------------------------------------
 
@@ -104,7 +105,12 @@ async def _open_financial_year(db: AsyncSession, company: Company, year: int) ->
 
 
 async def ensure_financial_year(
-    db: AsyncSession, company: Company, year: int, *, on: date | None = None
+    db: AsyncSession,
+    company: Company,
+    year: int,
+    *,
+    on: date | None = None,
+    lock: bool = False,
 ) -> FinancialYear:
     """The company's financial year, opening it on demand.
 
@@ -124,10 +130,14 @@ async def ensure_financial_year(
             f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
             "det går ikke an å føre etter det"
         )
+    if year > FIRST_FINANCIAL_YEAR_MAX:
+        raise PeriodOutsideBooksError(
+            f"regnskapsåret {year} er utenfor gyldig område (til og med {FIRST_FINANCIAL_YEAR_MAX})"
+        )
     stmt = select(FinancialYear).where(
         FinancialYear.company_id == company.id, FinancialYear.year == year
     )
-    if on is not None:
+    if on is not None or lock:
         # Acquire FOR SHARE (no-op on SQLite) whenever a voucher is about to be
         # posted into this year so concurrent close_year (FOR UPDATE) waits for
         # in-flight voucher postings to commit before computing the closing plan,
@@ -151,7 +161,23 @@ async def ensure_financial_year(
         )
     if on is not None:
         await period_locks.require_period_open(db, company=company, on=on)
-    return await _open_financial_year(db, company, year)
+    try:
+        async with db.begin_nested():
+            return await _open_financial_year(db, company, year)
+    except IntegrityError:
+        concurrent = await db.scalar(
+            select(FinancialYear)
+            .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if concurrent is None:
+            raise
+        if concurrent.closed_at is not None:
+            raise ClosedFinancialYearError(f"regnskapsåret {year} er avsluttet") from None
+        if on is not None:
+            await period_locks.require_period_open(db, company=company, on=on)
+        return concurrent
 
 
 async def extend_observed_tax_rates(

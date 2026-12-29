@@ -130,19 +130,86 @@ export class WrongCompanyError extends ApiError {
   }
 }
 
-/** `/api/v1/companies/12` and everything under it, which is most of the API. */
-const COMPANY_SCOPED = /^\/api\/v1\/companies\/(\d+)(?:[/?]|$)/;
+/**
+ * `/api/v1/companies/12` and everything under it, which is most of the API.
+ * Accepts optional signed `+` prefix and ASCII space padding because FastAPI /
+ * Pydantic `int` path parsing accepts `+99` and `" 99 "` as `99`.
+ */
+const COMPANY_SCOPED = /^\/api\/v1\/companies\/(?:%20|\s)*(\+?\d+)(?:%20|\s)*(?:\/|$)/i;
+const PATH_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+function isAbortFailure(error: unknown, signal?: AbortSignal | null): boolean {
+  if (signal?.aborted) return true;
+  if (
+    typeof DOMException !== 'undefined' &&
+    error instanceof DOMException &&
+    error.name === 'AbortError'
+  ) {
+    return true;
+  }
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function decodePercentSafe(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname.replace(/%([0-9a-fA-F]{2})/g, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : `%${hex}`;
+    });
+  }
+}
+
+/**
+ * Refuse non-relative or protocol-relative request paths before calling `fetch`.
+ * In same-origin deployments where `API_BASE_URL === ""`, passing `//evil.example`
+ * or `https://evil.example` would otherwise attach `credentials: 'include'` to
+ * an unintended origin.
+ */
+function assertSafeApiPath(path: string): void {
+  if (
+    !path.startsWith('/') ||
+    path.startsWith('//') ||
+    path.includes('\\') ||
+    PATH_CONTROL_CHARS_RE.test(path)
+  ) {
+    throw new ApiError(
+      0,
+      t('Ugyldig forespørselsadresse.', 'Invalid request path.'),
+      'invalid_path',
+    );
+  }
+}
 
 /**
  * The company a path is about, or null for the account-wide endpoints.
  *
- * Read off the URL rather than passed in, so it cannot be omitted: a new
- * endpoint under `/companies/{id}/` is walled the moment it is written, without
- * its author having to know this exists.
+ * Read off the canonicalised URL rather than passed in, so it cannot be omitted
+ * or bypassed via dot-segments (`/companies/12/../99`), percent-encoding
+ * (`/%39%39`, `/%2e%2e`), redundant slashes (`//`), fragments (`#`), or casing:
+ * a new endpoint under `/companies/{id}/` is walled the moment it is written,
+ * without its author having to know this exists.
  */
 export function companyInPath(path: string): number | null {
-  const match = COMPANY_SCOPED.exec(path);
-  return match === null ? null : Number(match[1]);
+  if (!path) return null;
+  let normalized: string;
+  try {
+    const sanitized = path.trim().replace(/^\/+/, '/');
+    const firstPass = new URL(sanitized, 'https://myntos.invalid').pathname;
+    const decoded = decodePercentSafe(firstPass)
+      .replace(/\\/g, '/')
+      .replace(/\?/g, '%3F')
+      .replace(/#/g, '%23')
+      .replace(/^\/+/, '/');
+    normalized = new URL(decoded, 'https://myntos.invalid').pathname.replace(/\/+/g, '/');
+  } catch {
+    return null;
+  }
+  const match = COMPANY_SCOPED.exec(normalized);
+  if (match === null) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 /**
@@ -152,29 +219,56 @@ export function companyInPath(path: string): number | null {
  * page is about (`lib/tenant.ts`), so a stale `Company` object held across a
  * switch, or a list built from another account, fails here instead of quietly
  * replacing the figures under a name that did not change. Inward: every
- * company-scoped answer the API sends names its own company, so a mismatch is
- * refused rather than rendered.
+ * company-scoped answer the API sends (including paginated/envelope payloads
+ * with nested records) names its own company, so any mismatch is refused rather
+ * than rendered.
  *
  * The inward half has never caught anything, and the backend has two test files
  * whose whole job is to keep it that way. The point is that it goes on looking
  * without anybody remembering to.
  */
 export function assertCompanyScope(companyId: number, body: unknown): void {
-  const rows = Array.isArray(body) ? body : [body];
-  for (const row of rows) {
-    if (typeof row !== 'object' || row === null) continue;
-    const owner = (row as { company_id?: unknown }).company_id;
-    if (typeof owner !== 'number' || owner === companyId) continue;
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet visningen: svaret fra serveren gjaldt et annet selskap.',
-        'Display stopped: the server response belonged to a different company.',
-      ),
-      companyId,
-      owner,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
+  const seen = new WeakSet<object>();
+  const stack: unknown[] = [body];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let i = current.length - 1; i >= 0; i -= 1) {
+        stack.push(current[i]);
+      }
+      continue;
+    }
+    const record = current as Record<string, unknown>;
+    if (Object.hasOwn(record, 'company_id')) {
+      const rawOwner = record.company_id;
+      let owner: number | null = null;
+      if (typeof rawOwner === 'number' && Number.isFinite(rawOwner)) {
+        owner = rawOwner;
+      } else if (typeof rawOwner === 'string' && /^\+?\d+$/.test(rawOwner.trim())) {
+        const parsed = Number(rawOwner.trim());
+        if (Number.isSafeInteger(parsed)) owner = parsed;
+      }
+      if (owner !== null && owner !== companyId) {
+        const err = new WrongCompanyError(
+          t(
+            'Vi stoppet visningen: svaret fra serveren gjaldt et annet selskap.',
+            'Display stopped: the server response belonged to a different company.',
+          ),
+          companyId,
+          owner,
+        );
+        reportClientError('wrong_company', err);
+        throw err;
+      }
+    }
+    for (const value of Object.values(record)) {
+      if (typeof value === 'object' && value !== null) {
+        stack.push(value);
+      }
+    }
   }
 }
 
@@ -206,6 +300,7 @@ export async function request<T>(path: string, init: RequestOptions = {}): Promi
   // the choice.
   const scope = companyInPath(path);
   if (scope !== null) assertActiveCompany(scope);
+  assertSafeApiPath(path);
 
   const { idempotencyKey, ...fetchInit } = init;
   const idemp = prepareIdempotency(path, fetchInit, idempotencyKey);
@@ -218,8 +313,14 @@ export async function request<T>(path: string, init: RequestOptions = {}): Promi
       credentials: 'include',
       ...withLanguageInit(preparedInit),
     });
-  } catch {
-    markIdempotencyFailed(idemp.cacheKey, { transient: true, code: 'network', key: idemp.key });
+  } catch (error) {
+    const aborted = isAbortFailure(error, fetchInit.signal);
+    markIdempotencyFailed(idemp.cacheKey, {
+      transient: true,
+      code: aborted ? 'abort' : 'network',
+      key: idemp.key,
+    });
+    if (aborted) throw error;
     // A network failure and a CORS rejection are indistinguishable here, and
     // the second one is by far the likelier during setup.
     throw new ApiError(
@@ -231,10 +332,27 @@ export async function request<T>(path: string, init: RequestOptions = {}): Promi
 
   if (response.status === 204) {
     markIdempotencySucceeded(idemp.cacheKey, idemp.key, idemp.resourceKey);
+    if (scope !== null) assertActiveCompany(scope);
     return undefined as T;
   }
 
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    const aborted = isAbortFailure(error, fetchInit.signal);
+    markIdempotencyFailed(idemp.cacheKey, {
+      transient: true,
+      code: aborted ? 'abort' : 'network',
+      key: idemp.key,
+    });
+    if (aborted) throw error;
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
+  }
   let body: unknown = null;
   let invalidJson = false;
   if (text) {
@@ -272,7 +390,10 @@ export async function request<T>(path: string, init: RequestOptions = {}): Promi
     throw err;
   }
   markIdempotencySucceeded(idemp.cacheKey, idemp.key, idemp.resourceKey);
-  if (scope !== null) assertCompanyScope(scope, body);
+  if (scope !== null) {
+    assertActiveCompany(scope);
+    assertCompanyScope(scope, body);
+  }
   return body as T;
 }
 
@@ -317,13 +438,15 @@ const SAFE_DOWNLOAD_BLOB_TYPES: ReadonlySet<string> = new Set([
 export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
   const scope = companyInPath(path);
   if (scope !== null) assertActiveCompany(scope);
+  assertSafeApiPath(path);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       credentials: 'include',
       ...withLanguageInit(init),
     });
-  } catch {
+  } catch (error) {
+    if (isAbortFailure(error, init.signal)) throw error;
     throw new ApiError(
       0,
       t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
@@ -331,7 +454,17 @@ export async function requestBlob(path: string, init: RequestInit = {}): Promise
     );
   }
   if (!response.ok) {
-    const text = await response.text();
+    let text = '';
+    try {
+      text = await response.text();
+    } catch (error) {
+      if (isAbortFailure(error, init.signal)) throw error;
+      throw new ApiError(
+        0,
+        t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+        'network',
+      );
+    }
     let body: unknown = null;
     try {
       body = text ? JSON.parse(text) : null;
@@ -348,12 +481,24 @@ export async function requestBlob(path: string, init: RequestInit = {}): Promise
     }
     throw err;
   }
+  if (scope !== null) assertActiveCompany(scope);
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await response.arrayBuffer();
+  } catch (error) {
+    if (isAbortFailure(error, init.signal)) throw error;
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
+  }
   const rawType = (response.headers.get('Content-Type') ?? '')
     .split(';', 1)[0]
     .trim()
     .toLowerCase();
   const safeType = SAFE_DOWNLOAD_BLOB_TYPES.has(rawType) ? rawType : 'application/octet-stream';
-  return new Blob([await response.arrayBuffer()], { type: safeType });
+  return new Blob([bytes], { type: safeType });
 }
 
 export const PDF_FILE_TYPES: ReadonlySet<string> = new Set(['application/pdf']);
@@ -405,8 +550,20 @@ export async function fetchCompanyBlob(
   const scope = companyInPath(path);
   const targetId = scope ?? companyId;
   try {
+    if (scope !== null && scope !== companyId) {
+      const err = new WrongCompanyError(
+        t(
+          'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+          'We stopped a request for a different company than the one you are viewing. Reload the page.',
+        ),
+        companyId,
+        scope,
+      );
+      reportClientError('wrong_company', err);
+      throw err;
+    }
     assertActiveCompany(targetId);
-    if (targetId !== companyId) assertActiveCompany(companyId);
+    assertSafeApiPath(path);
   } catch (err) {
     if (options.returnNullOnWrongCompany && err instanceof WrongCompanyError) {
       return null;
@@ -439,9 +596,15 @@ export async function fetchCompanyBlob(
       ? contentType
       : options.fallbackType ?? null;
     if (shown === null) return null;
-    return new Blob([await response.arrayBuffer()], { type: shown });
+    const bytes = await response.arrayBuffer();
+    assertActiveCompany(targetId);
+    return new Blob([bytes], { type: shown });
   } catch (error) {
-    if (options.rethrowAbort && error instanceof DOMException && error.name === 'AbortError') {
+    if (error instanceof WrongCompanyError) {
+      if (options.returnNullOnWrongCompany) return null;
+      throw error;
+    }
+    if (options.rethrowAbort && isAbortFailure(error, options.init?.signal)) {
       throw error;
     }
     return null;

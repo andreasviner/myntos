@@ -1,6 +1,6 @@
 ---
 name: myntos-frister
-description: List a Norwegian company's deadlines with Skatteetaten and Brønnøysundregistrene for the coming year (the MVA-melding per period, the skattemelding, the årsregnskap, the aksjonærregisteroppgave, forskuddsskatt) and which of them Myntos knows are met, from Myntos. Use when the person asks what is due, when the next deadline is, whether something is late, or what they must remember to send this year.
+description: List a Norwegian company's deadlines with Skatteetaten, Brønnøysundregistrene, and employees for the coming year (the MVA-melding per period, monthly a-melding and yearly sammenstillingsoppgave when the company has payroll, the skattemelding, the årsregnskap, the aksjonærregisteroppgave, forskuddsskatt) and which of them Myntos knows are met, from Myntos. Use when the person asks what is due, when the next deadline is, whether something is late, or what they must remember to send this year.
 ---
 
 # Frister: the company's deadlines
@@ -18,11 +18,14 @@ What you must get right:
   or a report filed from another program. Say «Myntos kan ikke se om dette er
   gjort», never that it is late. Only `is_overdue: true` means late, and only
   `done: false` means not sent.
-- **The list is not every deadline.** It has no a-melding (monthly, for a
-  company that pays wages; Myntos does not know whether it does), and for any
-  form other than AS, ASA and ENK only the VAT periods (`covers_yearly: false`).
-  For company-specific dates moved or extended by Skatteetaten, pass
-  `?fra_skatteetaten=true` when the company has an approved Altinn systembruker
+- **The list is not every deadline.** Monthly `a_melding` (due on the 5th of
+  the following month) and annual `sammenstillingsoppgave` to employees (due
+  1 February) are included only when the company has at least one active
+  employee or a posted payroll run in Myntos, and for any organisation form
+  other than AS, ASA and ENK only the VAT periods (plus payroll deadlines if
+  applicable) are computed (`covers_yearly: false`). For company-specific dates
+  moved or extended by Skatteetaten, pass `?fra_skatteetaten=true` when the
+  company has an approved Altinn systembruker
   (`skatteetaten_systembruker_klar: true`). Say so when the person asks «er det
   alt?».
 - **Weekends and Norwegian public holidays are accounted for.** Statutory
@@ -71,6 +74,9 @@ to approve.
 
    Each row of `frister`:
    - `kind`: `mva_melding` (the VAT return for one period, «termin»),
+     `a_melding` (the monthly payroll report, when the company has active
+     employees or posted payroll runs in Myntos), `sammenstillingsoppgave` (the
+     annual employee pay summary due 1 February, when payroll is active),
      `skattemelding` (the tax return), `arsregnskap` (the annual accounts, to
      Brønnøysund's Regnskapsregisteret), `aksjonaerregisteroppgave` (the
      yearly report of who owns the shares, RF-1086), `forskuddsskatt` (a
@@ -83,10 +89,12 @@ to approve.
      shifted off a non-business day, e.g. `søndag` or `Langfredag`, or `null`).
    - `year`: the year the duty is about, not the year the date is in. The
      skattemelding for 2026 is due in 2027.
-   - `recipient`: `skatteetaten` or `bronnoysund`.
+   - `recipient`: `skatteetaten`, `bronnoysund`, or `ansatte` (for
+     `sammenstillingsoppgave`).
    - `files_from_myntos`, `done`, `done_by`, `is_overdue`, `note`: below.
    - For a VAT period, `termin` (its number in `year`) and, for a company that
-     files two VAT returns, `naering` (`alminnelig` or `primaernaering`).
+     files two VAT returns, `naering` (`alminnelig` or `primaernaering`). For
+     `a_melding`, `termin` is the calendar month (`1`–`12`).
 
 2. **Tell the person what is due, missed first.** Lead with any row where
    `is_overdue` is true, then the next two or three. Give the date and the
@@ -101,6 +109,12 @@ to approve.
    prepare it:
    - `mva_melding`: [myntos-mva](https://myntos.no/llms/skills/myntos-mva.md),
      with `aar` = `year` and `termin` = `termin`.
+   - `a_melding`: [myntos-amelding](https://myntos.no/llms/skills/myntos-amelding.md),
+     with `aar` = `year` and `maaned` = `termin`.
+   - `sammenstillingsoppgave`: download the yearly PDF per employee through
+     [myntos-amelding](https://myntos.no/llms/skills/myntos-amelding.md) and
+     hand it to each employee (`done` stays `null` because Myntos cannot see
+     whether the employer delivered it to each employee).
    - `skattemelding` (an AS or ENK):
      [myntos-skattemelding](https://myntos.no/llms/skills/myntos-skattemelding.md),
      with `aar` = `year`. The year must be closed first. For an ENK, the owner
@@ -132,10 +146,10 @@ to approve.
 | `done` | `done_by` | Means | Say |
 | --- | --- | --- | --- |
 | `true` | `myntos` | Filed from Myntos | «Sendt fra Myntos» |
-| `true` | `annet_program` | The person recorded that another program filed this VAT period | «Sendt fra et annet program» |
+| `true` | `annet_program` | The person recorded that another program filed this VAT period or a-melding | «Sendt fra et annet program» |
 | `true` | `regnskapsregisteret` | Brønnøysund lists the year's annual accounts as received | «Mottatt i Regnskapsregisteret» |
-| `true` | `skatteetaten` | Skatteetaten's Frister API reports the duty delivered | «Levert (Skatteetaten)» |
-| `false` | `null` | Myntos knows it is not done: a VAT period inside the books with nothing filed, or accounts Brønnøysund had not received when last asked after the deadline | «Ikke sendt», and «over fristen» if `is_overdue` |
+| `true` | `skatteetaten` | Skatteetaten's Frister API or A07 reconciliation confirms the duty delivered | «Levert (Skatteetaten)» |
+| `false` | `null` | Myntos knows it is not done: a VAT period or payroll month inside the books with nothing filed, or accounts Brønnøysund had not received when last asked after the deadline | «Ikke sendt», and «over fristen» if `is_overdue` |
 | `null` | `null` | Myntos cannot know | Nothing about late; say what the `note` says |
 
 A VAT period from before the company's VAT registration (`vat_registered_from`

@@ -22,7 +22,8 @@ a VAT return or finished accounts.
 
 ## Before they start
 
-Anyone with access to the company sees the card, whatever their role.
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») sees the card.
 
 ## Steps
 

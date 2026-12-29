@@ -3,7 +3,6 @@ import {
   COMPOSITE_TYPE,
   INVOICE_PAYMENT_TYPE,
   checkDuplicateDocuments,
-  documentUrl,
   fetchThumbnail,
   removeDocument,
   reverseCashFlow,
@@ -13,10 +12,13 @@ import {
   type CashFlowPart,
   type RemovedAttachmentInfo,
 } from '../api';
+import { refreshAfterWrite } from '../async_guards';
 import { authorOf } from '../authors';
 import {
   buildRemovedAttachmentsDetails,
   createRemoveAttachmentButton,
+  downloadAttachmentErrorText,
+  downloadVoucherDocument,
   removeAttachmentErrorText,
 } from '../bilag-attachments';
 import {
@@ -34,6 +36,7 @@ import { createAttachmentPreview } from '../docpreview';
 import { setStatus } from '../dom';
 import { fileSize, isoDate, kroner } from '../format';
 import { t } from '../i18n';
+import { canInCompany } from '../session';
 import {
   ATTACHMENT_ACCEPT,
   cell,
@@ -69,6 +72,7 @@ export interface RegisterRowRenderer {
     freshId?: number,
   ): RenderedEntry;
   renderFolded(row: RegisterRow, freshId?: number): HTMLTableRowElement[];
+  resetObservers(): void;
 }
 
 export function createRegisterRowRenderer(
@@ -121,13 +125,16 @@ export function createRegisterRowRenderer(
 
   async function showThumbnail(slot: HTMLElement, attachmentId: number): Promise<void> {
     const picture = await fetchThumbnail(ctx.company.id, attachmentId).catch(() => null);
-    if (picture === null) return;
+    // The register may have re-rendered while the thumbnail was in flight:
+    // creating an object URL for a detached <img> leaks memory because detached
+    // images may never fire `load`/`error`.
+    if (picture === null || !slot.isConnected) return;
     const image = document.createElement('img');
     // Tom alt-tekst: lenken har allerede filnavnet som tittel og merket som
     // tekst, og en skjermleser trenger ikke høre det to ganger.
     image.alt = '';
     image.decoding = 'async';
-    const url = URL.createObjectURL(picture);
+    const url = ctx.previewUrls.track(URL.createObjectURL(picture));
     image.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
     image.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
     image.src = url;
@@ -184,12 +191,23 @@ export function createRegisterRowRenderer(
     const files = document.createElement('ul');
     files.className = 'bilag-files';
     const previewPanes: HTMLElement[] = [];
+    const onDownloadError = (error: unknown): void => {
+      setStatus(ctx.pageStatus, downloadAttachmentErrorText(error));
+    };
     for (const attachment of bilag) {
-      const link = document.createElement('a');
-      link.className = 'bilag-file';
-      link.href = documentUrl(ctx.company.id, attachment.id);
-      link.download = attachment.filename;
-      link.title = attachment.filename;
+      const fileBtn = document.createElement('button');
+      fileBtn.type = 'button';
+      fileBtn.className = 'bilag-file bilag-file-btn';
+      fileBtn.title = t(`Last ned ${attachment.filename}`, `Download ${attachment.filename}`);
+      fileBtn.addEventListener('click', () => {
+        void downloadVoucherDocument({
+          companyId: ctx.company.id,
+          attachmentId: attachment.id,
+          filename: attachment.filename,
+          trigger: fileBtn,
+          onError: onDownloadError,
+        });
+      });
       // Plassen står der også for en PDF, som ikke får miniatyr, så merkene
       // står under hverandre og ikke hopper etter hvilken fil som er et bilde.
       const thumb = document.createElement('span');
@@ -200,7 +218,8 @@ export function createRegisterRowRenderer(
       const name = document.createElement('span');
       name.className = 'bilag-name';
       name.textContent = attachment.filename;
-      link.append(thumb, badge, name);
+      name.dataset.noTranslate = '';
+      fileBtn.append(thumb, badge, name);
       if (attachment.content_type.startsWith('image/')) watchForThumbnail(thumb, attachment.id);
 
       const preview = createAttachmentPreview({
@@ -220,15 +239,15 @@ export function createRegisterRowRenderer(
             filename: attachment.filename,
             variant: 'ghost',
             onRemove: async () => {
+              if (!canInCompany(ctx.company, 'ledger:write')) return;
               await removeDocument(ctx.company.id, attachment.id);
-              await ctx.actions.refresh();
-              setStatus(
+              await refreshAfterWrite(
+                () => ctx.actions.refresh(),
                 ctx.pageStatus,
                 t(
                   'Vedlegget er fjernet fra bilaget og lagret i revisjonssporet.',
                   'Attachment removed from the voucher and kept in the audit trail.',
                 ),
-                'ok',
               );
             },
             onError: (error: unknown) => {
@@ -240,7 +259,7 @@ export function createRegisterRowRenderer(
 
       const item = document.createElement('li');
       item.className = 'bilag-file-entry';
-      item.append(link, actions, preview.errorNote);
+      item.append(fileBtn, actions, preview.errorNote);
       files.append(item);
       previewPanes.push(preview.pane);
     }
@@ -284,7 +303,12 @@ export function createRegisterRowRenderer(
       if (bilag.length > 0) list.append(fileList(bilag));
       holder.append(list);
       if (removedBilag.length > 0) {
-        holder.append(buildRemovedAttachmentsDetails(ctx.company.id, removedBilag));
+        holder.append(
+          buildRemovedAttachmentsDetails(ctx.company.id, removedBilag, {
+            onDownloadError: (error: unknown) =>
+              setStatus(ctx.pageStatus, downloadAttachmentErrorText(error)),
+          }),
+        );
       }
       row.append(holder);
       return row;
@@ -307,7 +331,12 @@ export function createRegisterRowRenderer(
 
     holder.append(list);
     if (removedBilag.length > 0) {
-      holder.append(buildRemovedAttachmentsDetails(ctx.company.id, removedBilag));
+      holder.append(
+        buildRemovedAttachmentsDetails(ctx.company.id, removedBilag, {
+          onDownloadError: (error: unknown) =>
+            setStatus(ctx.pageStatus, downloadAttachmentErrorText(error)),
+        }),
+      );
     }
     row.append(holder);
     return row;
@@ -317,16 +346,20 @@ export function createRegisterRowRenderer(
   function uploadControl(entry: CashFlowEntry): HTMLLabelElement {
     const label = document.createElement('label');
     label.className = 'btn-link';
-    label.textContent = 'Legg ved bilag';
+    const caption = document.createTextNode('Legg ved bilag');
+    label.append(caption);
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
     input.accept = ATTACHMENT_ACCEPT;
     input.className = 'visually-hidden';
     input.addEventListener('change', () => {
+      if (input.disabled || !canInCompany(ctx.company, 'ledger:write')) return;
       const files = [...(input.files ?? [])];
       input.value = '';
       if (files.length === 0) return;
+      input.disabled = true;
+      caption.textContent = t('Laster opp …', 'Uploading …');
       void (async () => {
         const hashes = await Promise.all(files.map((file) => sha256Hex(file)));
         const digests = [...new Set(hashes.filter((hex): hex is string => hex !== null))];
@@ -350,19 +383,34 @@ export function createRegisterRowRenderer(
           (chain, file) => chain.then(() => uploadDocument(ctx.company.id, entry.id, file)),
           Promise.resolve() as Promise<unknown>,
         );
-        await ctx.actions.refresh();
-      })().catch((error: unknown) => {
-        setStatus(
+        await refreshAfterWrite(
+          () => ctx.actions.refresh(),
           ctx.pageStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret dokumentet.',
+          files.length === 1
+            ? t('Vedlegget er lagt til bilaget.', 'Attachment added to the voucher.')
+            : t(
+                `${files.length} vedlegg er lagt til bilaget.`,
+                `${files.length} attachments added to the voucher.`,
+              ),
         );
-      });
+      })()
+        .catch((error: unknown) => {
+          setStatus(
+            ctx.pageStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke lagret dokumentet.',
+          );
+        })
+        .finally(() => {
+          input.disabled = false;
+          caption.textContent = t('Legg ved bilag', 'Attach document');
+        });
     });
     label.append(input);
     return label;
   }
 
-  async function undo(entry: CashFlowEntry): Promise<void> {
+  async function undo(entry: CashFlowEntry, trigger?: HTMLButtonElement): Promise<void> {
+    if (trigger?.disabled || !canInCompany(ctx.company, 'ledger:write')) return;
     const confirmed = window.confirm(
       t(
         `Betalingen på bilag ${entry.voucher_no} skjedde ikke, og skal ut av regnskapet?\n\n` +
@@ -376,15 +424,21 @@ export function createRegisterRowRenderer(
       ),
     );
     if (!confirmed) return;
+    if (trigger) trigger.disabled = true;
     try {
       await reverseCashFlow(ctx.company.id, entry.id);
-      setStatus(ctx.pageStatus, `Bilag ${entry.voucher_no} er motpostert.`, 'ok');
-      await ctx.actions.refresh();
+      await refreshAfterWrite(
+        () => ctx.actions.refresh(),
+        ctx.pageStatus,
+        `Bilag ${entry.voucher_no} er motpostert.`,
+      );
     } catch (error: unknown) {
       setStatus(
         ctx.pageStatus,
         error instanceof ApiError ? error.message : 'Motposteringen feilet.',
       );
+    } finally {
+      if (trigger) trigger.disabled = false;
     }
   }
 
@@ -443,16 +497,26 @@ export function createRegisterRowRenderer(
     const documents = document.createElement('td');
     const [only] = bilag;
     if (bilag.length === 1 && only !== undefined) {
-      // Én fil er filen: merket lenker rett til den, som før.
-      const link = document.createElement('a');
-      link.href = documentUrl(ctx.company.id, only.id);
-      link.className = 'badge';
+      // Én fil er filen: merket laster den ned gjennom selskapets tenant-sjekk.
+      const downloadBtn = document.createElement('button');
+      downloadBtn.type = 'button';
+      downloadBtn.className = 'badge';
       // What the file is, not what most files are. Nine screenshots of an
       // AliExpress order were all labelled "PDF", which is the register
       // describing the bilag wrongly in the one column that describes it.
-      link.textContent = `${kindOf(only.content_type)} ${fileSize(only.byte_size)}`;
-      link.title = only.filename;
-      documents.append(link);
+      downloadBtn.textContent = `${kindOf(only.content_type)} ${fileSize(only.byte_size)}`;
+      downloadBtn.title = t(`Last ned ${only.filename}`, `Download ${only.filename}`);
+      downloadBtn.addEventListener('click', () => {
+        void downloadVoucherDocument({
+          companyId: ctx.company.id,
+          attachmentId: only.id,
+          filename: only.filename,
+          trigger: downloadBtn,
+          onError: (error: unknown) =>
+            setStatus(ctx.pageStatus, downloadAttachmentErrorText(error)),
+        });
+      });
+      documents.append(downloadBtn);
     } else if (bilag.length > 1) {
       const files = document.createElement('button');
       files.type = 'button';
@@ -487,7 +551,7 @@ export function createRegisterRowRenderer(
       button.className = 'btn-link';
       button.textContent = 'Reverser';
       button.addEventListener('click', () => {
-        void undo(entry);
+        void undo(entry, button);
       });
       // En innbetaling på en faktura rettes ikke her: skjemaet vet ikke hvilken
       // faktura den betaler, og serveren avviser rettingen. Reverser den, og
@@ -618,5 +682,6 @@ export function createRegisterRowRenderer(
   return {
     renderEntry,
     renderFolded,
+    resetObservers: () => thumbnailWatcher?.disconnect(),
   };
 }

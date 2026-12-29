@@ -32,17 +32,14 @@ const EXACT: Record<string, string> = {
   'Direkte nettbutikk-, betalings- og kassasystemkoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og signert webhook) er inkludert til 0 kr':
     'Live webshop, payment, and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and signed webhook) are included at NOK 0',
   'Myntos eller Tripletex?': 'Myntos or Tripletex?',
-  'Sammenlign Myntos med Fiken og Tripletex | Myntos':
-    'Compare Myntos with Fiken and Tripletex | Myntos',
   'Myntos ved siden av de andre': 'Myntos side by side with the rest',
   'Ett abonnement til 219 kr i måneden, med tillegg for bank, lønn og årsoppgjør.':
     'One subscription at NOK 219 per month, with add-ons for bank sync, payroll, and year-end closing.',
-  'Pakker fra 199 til 649 kr i måneden, 500 bilag i året, og pris per transaksjon.':
-    'Tiers from NOK 199 to 649 per month, 500 vouchers per year, plus per-transaction fees.',
+  'Pakker fra 199 til 669 kr i måneden, 500 bilag i året, og pris per transaksjon.':
+    'Tiers from NOK 199 to 669 per month, 500 vouchers per year, plus per-transaction fees.',
   'Det som er likt i alle sammenligningene': 'What stays the same across every comparison',
   'Full oversikt over hva Myntos dekker i dag, står på':
     'A full overview of what Myntos covers today is on',
-  '. Prisene er kontrollert 22. oktober 2026.': '. Prices were verified on 22 October 2026.',
   'Ta med deg regnskapet': 'Bring your books with you',
   'Alle norske regnskapsprogrammer gir deg regnskapet som SAF-T. Guidene viser hvor knappen er i hvert av dem.':
     'Every Norwegian accounting program lets you export your books as SAF-T. Our guides show where the button is in each one.',
@@ -70,8 +67,6 @@ const EXACT: Record<string, string> = {
     'NOK 1,590/yr, including annual accounts and Shareholder Register Return',
   'Skattemelding for enkeltpersonforetak': 'Tax return for sole proprietorships (ENK)',
   '1 290 kr/år': 'NOK 1,290/yr',
-  'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd':
-    'camt.053/pain.001 (NOK 0) or live PSD2 from NOK 49/mo',
   'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (utgående betaling 2,50 kr, lønn 5,00 kr, utland 0 kr)':
     'camt.053/OCR/pain.001 (NOK 0) or live PSD2 from NOK 49/mo (outgoing payment NOK 2.50, payroll NOK 5.00, international NOK 0)',
   'Bankkobling, 69 kr/mnd': 'Bank connection, NOK 69/mo',
@@ -121,9 +116,6 @@ const EXACT: Record<string, string> = {
   'Se flytteguiden for Fiken': 'See the migration guide for Fiken',
   ', med menyveiene og det du bør laste ned før du sier opp.':
     ', with the menu paths and what you should download before cancelling.',
-  'Prisene er hentet fra Fiken sine egne sider 22. oktober 2026. Priser endrer seg, så sjekk kildene før du bestemmer deg: de er alltid ferskere enn vi er.':
-    'Prices were taken from Fiken\'s own pages on 22 October 2026. Prices change, so check the sources before deciding: they are always more up to date than we are.',
-  'Fiken: priser': 'Fiken: pricing',
   'Skatteetaten: aksjonærregisteroppgaven sendes fra et sluttbrukersystem fra juni 2026':
     'Skatteetaten: Shareholder Register Return submitted from end-user systems starting June 2026',
   'Revisorforeningen: e-faktura mellom bedrifter fra 1. januar 2027':
@@ -140,24 +132,23 @@ const EXACT: Record<string, string> = {
     "Tripletex offers tiered packages with payroll, projects, inventory, and industry solutions. Myntos is built for businesses that want full accounting for NOK 0. Here are the differences, with prices from Tripletex's own pages and an open overview of limitations.",
   'Priser i Myntos og Tripletex': 'Pricing in Myntos and Tripletex',
   'Tripletex, eks. mva': 'Tripletex, excl. VAT',
-  'Basis fra 199 kr/mnd, Smart fra 299, Pro fra 479, Komplett fra 649':
-    'Basis from NOK 199/mo, Smart from 299, Pro from 479, Komplett from 649',
+  'Basis fra 199 kr/mnd, Smart fra 309, Pro fra 479, Komplett fra 669':
+    'Basis from NOK 199/mo, Smart from 309, Pro from 479, Komplett from 669',
   'Så mange du vil': 'Unlimited',
   '500 i året inkludert, deretter fra 210 kr/mnd': '500 per year included, then from NOK 210/mo',
-  'Årsoppgjøret, 990 kr/år, med årsregnskap og aksjonærregisteroppgave':
-    'Year-end module, NOK 990/yr, with annual accounts and Shareholder Register Return',
-  'Med i årsoppgjøret, 990 kr/år': 'Included in year-end module, NOK 990/yr',
-  'Bankintegrasjon 49 kr/mnd, og 4 kr per betaling fra programmet':
-    'Bank integration NOK 49/mo, plus NOK 4 per payment made from the program',
+  'Årsoppgjøret, 1 190 kr/år, med årsregnskap og aksjonærregisteroppgave':
+    'Year-end module, NOK 1,190/yr, with annual accounts and Shareholder Register Return',
+  'Med i årsoppgjøret, 1 190 kr/år': 'Included in year-end module, NOK 1,190/yr',
+  'Bankintegrasjon 79 kr/mnd, og 4 kr per betaling fra programmet':
+    'Bank integration NOK 79/mo, plus NOK 4 per payment made from the program',
   'Innbetaling med KID': 'Incoming payments with KID',
   'KID på fakturaen, 0 kr': 'KID on invoices, NOK 0',
   '4 kr per innbetaling': 'NOK 4 per incoming payment',
-  '4 kr per EHF, sendt eller mottatt': 'NOK 4 per EHF, sent or received',
-  'En bruker med i Pro og Komplett, ellers 65 kr per bruker/mnd':
-    'One user included in Pro and Komplett, otherwise NOK 65 per user/mo',
+  'En bruker med i Pro og Komplett, ellers 69 kr per bruker/mnd':
+    'One user included in Pro and Komplett, otherwise NOK 69 per user/mo',
   '129 kr/mnd, med i Pro og Komplett': 'NOK 129/mo, included in Pro and Komplett',
-  'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser, lønn (65 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er uten mva.':
-    'A limited company (AS) with no employees on Basis, with the year-end module, pays NOK 3,378 per year (NOK 199 × 12 + NOK 990), and NOK 3,966 with bank integration, before transaction fees, payroll (NOK 65 per user/mo), and vouchers beyond 500. All Tripletex prices are excl. VAT.',
+  'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 578 kr i året (199 kr × 12 + 1 190 kr), og 4 526 kr med bankintegrasjon, før transaksjonspriser (blant annet 5 kr per EHF- eller e-postfaktura), lønn (69 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er 2027-satser uten mva.':
+    'A limited company (AS) with no employees on Basis, with the year-end module, pays NOK 3,578 per year (NOK 199 × 12 + NOK 1,190), and NOK 4,526 with bank integration, before transaction fees (including NOK 5 per EHF or emailed invoice), payroll (NOK 69 per user/mo), and vouchers beyond 500. All Tripletex prices are 2027 rates excl. VAT.',
   'I Myntos koster kjerneregnskapet 0 kr (inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, nettbutikk- og kassekoblinger, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling (utgående betalinger 2,50 kr innenlands, 5,00 kr lønn, 0 kr utland).':
     'In Myntos, core accounting costs NOK 0 (including payroll with A-melding, time tracking, projects, travel expenses, inventory, purchase approvals, webshop and POS connectors, tax returns for AS and ENK, RF-1086, and annual accounts RR-0002), or NOK 588/yr excl. VAT (AI Start, NOK 49/mo) if you want live PSD2 bank integration (outgoing payments NOK 2.50 domestic, NOK 5.00 domestic salary, NOK 0 international).',
   'Utsendelse av B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos) samt fysisk brevpost (planlagt i løpet av 2027)':
@@ -184,9 +175,8 @@ const EXACT: Record<string, string> = {
   'Tripletex gir deg regnskapet som SAF-T-filer, en per år. Last dem opp i Myntos, så kommer kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år.':
     'Tripletex exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too, including prior years.',
   'Se flytteguiden for Tripletex': 'See the migration guide for Tripletex',
-  'Prisene er hentet fra Tripletex sine egne sider 22. oktober 2026. Priser endrer seg, så sjekk kildene før du bestemmer deg: de er alltid ferskere enn vi er.':
-    'Prices were taken from Tripletex\'s own pages on 22 October 2026. Prices change, so check the sources before deciding: they are always more up to date than we are.',
   'Tripletex: priser': 'Tripletex: pricing',
+  'Tripletex: prisjusteringer 01.01.2027': 'Tripletex: price adjustments 1 January 2027',
   'Tripletex: transaksjonspriser': 'Tripletex: transaction fees',
   'Tripletex: årsoppgjør': 'Tripletex: year-end closing',
   'Prøv Myntos ved siden av Tripletex': 'Try Myntos alongside Tripletex',
@@ -198,10 +188,8 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   'Sammenlign Myntos med andre regnskapsprogrammer | Myntos':
     'Compare Myntos with other accounting programs | Myntos',
-  'oversikt over gratis regnskapsprogrammer i Norge':
-    'overview of free accounting programs in Norway',
-  '. Prisene er kontrollert 14. desember 2026.': '. Prices were verified on 14 December 2026.',
-  '5 kr per faktura, sendt eller mottatt': 'NOK 5 per invoice, sent or received',
+  '5 kr per faktura (EHF og e-post), sendt eller mottatt':
+    'NOK 5 per invoice (EHF and email), sent or received',
 
   // Conta
   'Myntos eller Conta? Pris og funksjoner sammenlignet | Myntos':
@@ -335,8 +323,6 @@ const EXACT: Record<string, string> = {
     'An AS on Smart (NOK 279/mo) with bank integration (NOK 129/mo) and year-end (NOK 109/mo) pays NOK 6,204 per year excl. VAT, before extra users (NOK 89/mo), payslips, and NOK 4 per EHF. On Start with 250 vouchers and year-end the total is NOK 3,216/yr without bank integration.',
   'I Myntos koster hele regnskapet med ubegrenset antall brukere og bilag, tilbud, lager, lønn, nettbutikk- og kassekoblinger og årsoppgjør 0 kr uten bindingstid (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).':
     'In Myntos, the full accounting suite with unlimited users and vouchers, quotes, inventory, payroll, webshop and POS connectors, and year-end costs NOK 0 with no lock-in (or NOK 588/yr excl. VAT with AI Start for live PSD2 bank integration).',
-  'Direkte bankintegrasjon mot de fleste norske banker':
-    'Direct bank integration with most Norwegian banks',
   'Egen mobilapp i appbutikkene og bred støtte i Visma/Spiris-økosystemet med mange ferdige partnerintegrasjoner':
     'Native mobile app in the app stores and broad support across the Visma/Spiris ecosystem with many turnkey partner integrations',
   'Etablert kundestøtte og bred kjennskap blant norske regnskapsførere':
@@ -486,8 +472,6 @@ const EXACT: Record<string, string> = {
     'NOK 0 core with bank feed and EHF, while year-end filings (NOK 1,290–1,590/yr) and Autopilot (NOK 249–399/mo) cost extra.',
   'Årspris etter antall bilag fra 500 kr/år (15 bilag) til 4 500 kr/år (500 bilag), pluss gratis PDF-fakturagenerator uten bokføring.':
     'Annual pricing by voucher volume from NOK 500/yr (15 vouchers) to NOK 4,500/yr (500 vouchers), plus a free PDF invoice generator without bookkeeping.',
-  'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (2,50 kr/betaling innenlands, 0 kr utland)':
-    'camt.053/pain.001 (NOK 0) or live PSD2 from NOK 49/mo (NOK 2.50/domestic payment, NOK 0 foreign)',
 
   // /sammenlign/easypeasy/
   'Myntos eller Easypeasy? Gratis regnskap sammenlignet | Myntos':
@@ -604,12 +588,6 @@ const PATTERNS: readonly PatternRule[] = [
       /^(.+) gir deg regnskapet som SAF-T-filer, en per år\. Last dem opp i Myntos, så kommer kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år\.$/,
     replace:
       '$1 gives you your books as SAF-T files, one per year. Upload them to Myntos to bring over accounts, customers, suppliers, opening balances, and vouchers, including earlier years.',
-  },
-  {
-    pattern:
-      /^Prisene er hentet fra (.+) sine egne sider 14\. desember 2026\. Priser endrer seg, så sjekk kildene før du bestemmer deg: de er alltid ferskere enn vi er\.$/,
-    replace:
-      'Prices were checked on $1’s own pages on 14 December 2026. Prices change, so check the sources before deciding: they are always more up to date than we are.',
   },
   {
     pattern:

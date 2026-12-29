@@ -5,6 +5,7 @@ import {
   parseStackFrames,
   reportClientError,
   reportUnexpectedError,
+  reportUntranslatedUi,
   resetClientErrorReporting,
   sanitizePagePath,
   setClientErrorReportingEnabled,
@@ -98,5 +99,39 @@ describe('timelister clienterrors', () => {
     owned.stack = 'TypeError: x\n    at myntosInlineEarlyErrors (https://timelister.myntos.no/:42:5)';
     reportClientError('unhandled_error', owned);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports untranslated_en_ui reporting and explicit opts.frames override', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://timelister.myntos.no', pathname: '/godkjenning/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    reportUntranslatedUi('alert');
+    reportClientError(
+      'caught_error',
+      { name: 'CustomError' },
+      { frames: [{ file: 'portal-shared/session.ts', line: 42, function: 'paintChrome' }] },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const firstBody = JSON.parse(
+      String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(firstBody).toEqual({
+      app: 'timelister',
+      kind: 'untranslated_en_ui',
+      exception: 'I18nLeakError',
+      page: '/godkjenning/',
+      frames: [{ file: 'timelister/src/lib/i18n.ts', line: 0, function: 'i18n.alert' }],
+    });
+
+    const secondBody = JSON.parse(
+      String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(secondBody.frames).toEqual([
+      { file: 'portal-shared/session.ts', line: 42, function: 'paintChrome' },
+    ]);
   });
 });

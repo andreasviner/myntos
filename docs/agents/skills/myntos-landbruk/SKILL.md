@@ -42,9 +42,10 @@ The things you must not get wrong:
 ## Before you start
 
 You have an access token and the `company_id` (myntos-connect). Reading needs
-`read`. Switching the add-on needs `write`, and the person must be
-«Administrator» or «Eier». Registering a settlement needs `post` (it is posted
-at once and cannot be deleted). Never repeat a key back to the person.
+`read`. Switching the add-on needs `write` (`ledger:chart`), and the person must
+be «Regnskapsfører», «Administrator» or «Eier». Registering a settlement needs
+`post` (it is posted at once and cannot be deleted). Never repeat a key back to
+the person.
 
 ## Steps
 
@@ -60,8 +61,9 @@ at once and cannot be deleted). Never repeat a key back to the person.
    it on. Then
    `PUT /api/v1/companies/{company_id}/landbruk` with `{"enabled": true}`.
    `{"enabled": false}` switches it off; `{"enabled": null}` hands the decision
-   back to the næringskode. Needs `write` and the role «Administrator» or
-   «Eier»; may answer 202 `approval_pending` (see myntos-godkjenning).
+   back to the næringskode. Needs `write` and the role «Regnskapsfører»,
+   «Administrator» or «Eier» (`ledger:chart`); may answer 202 `approval_pending`
+   (see myntos-godkjenning).
    - `added_accounts`: farm accounts added to the kontoplan now.
    - `kept_accounts`: numbers the company already used for something else,
      left exactly as they were. **Tell the person**: a category that books to
@@ -175,7 +177,7 @@ and read the result per driftsgren from
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry; it waits under «Godkjenning» (myntos-godkjenning) |
 | 403 `missing_scope` | The key may not change settings (`write`) or post (`post`) | Tell the person what to do in Myntos instead (below) |
-| 403 `permission_denied` | Switching the add-on needs «Administrator» or «Eier» | Ask someone with that role to switch it on |
+| 403 `permission_denied` | Switching the add-on needs «Regnskapsfører», «Administrator» or «Eier» (`ledger:chart`) | Ask someone with that role to switch it on |
 | 409 `segment_not_enabled` | A farm category in a company without the add-on | Step 2, or choose an ordinary category |
 | 422 `invalid_composite_entry` | Fewer than two lines, or lines that net to zero | Check the lines against the settlement and the bank |
 

@@ -158,7 +158,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     login,
   } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
-  import { t } from '../lib/i18n';
+  import { LANG_EVENT, t } from '../lib/i18n';
   import { performServerLogout } from '../lib/logout';
   // The backend never reflects a provider's own error text, since it would be
   // attacker-influenced content rendered in our page, so the callback sends a
@@ -196,11 +196,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // Holdes bare i minnet mellom steg 1 og steg 2.
   let challengeToken: string | null = null;
   let challengeMethod: 'totp' | 'email' = 'totp';
+  let activeCallbackErrorCode: string | null = null;
+  let loginAttempted = false;
 
-  function showChallengeStep(token: string, method: 'totp' | 'email' = 'totp'): void {
-    challengeToken = token;
-    challengeMethod = method;
-    if (method === 'email') {
+  function syncChallengeCopy(): void {
+    if (challengeMethod === 'email') {
       totpIntro.textContent = t(
         'Vi har sendt en 6-sifret engangskode til e-postadressen din. Koden er gyldig i 10 minutter (sjekk søppelpost hvis den ikke dukker opp).',
         'We have sent a 6-digit one-time code to your email address. The code is valid for 10 minutes (check your spam folder if it does not arrive).',
@@ -218,7 +218,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       totpCode.inputMode = 'text';
     }
+  }
+
+  function showChallengeStep(token: string, method: 'totp' | 'email' = 'totp'): void {
+    challengeToken = token;
+    challengeMethod = method;
+    activeCallbackErrorCode = null;
+    syncChallengeCopy();
+    show(alreadyCard, false);
     show(loginStep, false);
+    show(authSwitch, false);
     show(totpForm, true);
     totpSubmit.disabled = false;
     totpCode.focus();
@@ -230,17 +239,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     totpForm.reset();
     show(totpForm, false);
     show(loginStep, true);
+    show(authSwitch, true);
     submit.disabled = false;
   }
 
   const callbackError = params.get('error');
   if (callbackError !== null) {
+    activeCallbackErrorCode = callbackError;
     setStatus(
       status,
       callbackErrorMessage(callbackError) ?? 'Innloggingen feilet. Prøv en gang til.',
     );
     show(el('#bankid-hjelp'), callbackError === 'no_linked_account');
   }
+
+  document.addEventListener(LANG_EVENT, () => {
+    if (challengeToken !== null) syncChallengeCopy();
+    if (activeCallbackErrorCode !== null) {
+      setStatus(
+        status,
+        callbackErrorMessage(activeCallbackErrorCode) ?? 'Innloggingen feilet. Prøv en gang til.',
+      );
+    }
+  });
 
   // OIDC sign-in onto a TOTP-protected account hands off a short-lived step-2
   // challenge in the URL fragment so it never touches server logs (SEC-19).
@@ -249,13 +270,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const hasOauthTotpChallenge =
     oauthTotpChallenge !== null && oauthTotpChallenge.trim() !== '';
   if (hasOauthTotpChallenge) {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    } catch {
+      // Challenge is already read into memory.
+    }
     showChallengeStep(oauthTotpChallenge.trim(), 'totp');
   }
 
   if (callbackError === null && !hasOauthTotpChallenge) {
     void loadSession().then((session) => {
-      if (session === null || challengeToken !== null) return;
+      if (session === null || challengeToken !== null || submit.disabled || loginAttempted) return;
       alreadyUser.textContent = session.user.full_name || session.user.email;
       alreadyNext.href = continueHref;
       show(alreadyCard, true);
@@ -265,7 +290,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   alreadyLogout.addEventListener('click', () => {
+    if (alreadyLogout.disabled) return;
     alreadyLogout.disabled = true;
+    activeCallbackErrorCode = null;
     setStatus(status, '');
     void performServerLogout()
       .then((res) => {
@@ -299,23 +326,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const data = new FormData(form);
     const email = String(data.get('email') ?? '').trim();
     const password = String(data.get('password') ?? '');
     if (email === '' || password === '') {
+      activeCallbackErrorCode = null;
       setStatus(status, 'Fyll inn både e-postadresse og passord.');
       return;
     }
 
+    loginAttempted = true;
     submit.disabled = true;
+    activeCallbackErrorCode = null;
     setStatus(status, '');
     show(el('#bankid-hjelp'), false);
     show(el('#bankid-frigjor-hjelp'), false);
     void login(email, password)
       .then((result) => {
+        const passwordField = form.querySelector<HTMLInputElement>('input[name="password"]');
+        if (passwordField !== null) passwordField.value = '';
         if (isTotpChallenge(result)) {
-          const passwordField = form.querySelector<HTMLInputElement>('input[name="password"]');
-          if (passwordField !== null) passwordField.value = '';
           showChallengeStep(result.challenge_token, result.method ?? 'totp');
           return;
         }
@@ -331,12 +362,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   totpBack.addEventListener('click', () => {
+    activeCallbackErrorCode = null;
     setStatus(status, '');
     showPasswordStep();
   });
 
   totpForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (totpSubmit.disabled) return;
     const code = totpCode.value.trim();
     if (challengeToken === null) {
       showPasswordStep();
@@ -363,6 +396,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void completeTotpLogin(challengeToken, code)
       .then(() => {
         challengeToken = null;
+        totpForm.reset();
         rememberAuth('inn');
         window.location.href = continueHref;
       })
@@ -370,7 +404,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const message =
           error instanceof ApiError ? error.message : 'Vi fikk ikke bekreftet koden. Prøv igjen.';
         setStatus(status, message);
-        if (error instanceof ApiError && error.code === 'invalid_totp_challenge') {
+        if (
+          error instanceof ApiError &&
+          (error.code === 'invalid_totp_challenge' || error.code === 'bankid_account')
+        ) {
           showPasswordStep();
           return;
         }
@@ -378,5 +415,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         totpCode.select();
         totpCode.focus();
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    const passwordField = form.querySelector<HTMLInputElement>('input[name="password"]');
+    if (passwordField !== null) passwordField.value = '';
+    if (!totpForm.hidden) {
+      showPasswordStep();
+    } else {
+      challengeToken = null;
+      totpForm.reset();
+    }
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    submit.disabled = false;
+    totpSubmit.disabled = false;
   });
 </script>

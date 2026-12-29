@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
@@ -170,16 +171,26 @@ async def upsert_vacation_entitlement(
     if extra_days < 0 or extra_days > 60:
         raise InvalidAbsenceDataError("ekstra avtalte feriedager må være mellom 0 og 60")
 
+    # Serialize concurrent upserts per employee and recover cleanly if two
+    # requests race to insert the same (employee_id, year) entitlement row.
+    await db.execute(
+        select(Employee.id)
+        .where(Employee.id == emp.id, Employee.company_id == company.id)
+        .with_for_update()
+    )
     row = await db.scalar(
-        select(VacationEntitlement).where(
+        select(VacationEntitlement)
+        .where(
             VacationEntitlement.company_id == company.id,
             VacationEntitlement.employee_id == emp.id,
             VacationEntitlement.year == year,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     now = utc_now()
     if row is None:
-        row = VacationEntitlement(
+        candidate = VacationEntitlement(
             company_id=company.id,
             employee_id=emp.id,
             year=year,
@@ -189,14 +200,36 @@ async def upsert_vacation_entitlement(
             updated_at=now,
             updated_by_user_id=user_id,
         )
-        db.add(row)
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+        except IntegrityError:
+            row = await db.scalar(
+                select(VacationEntitlement)
+                .where(
+                    VacationEntitlement.company_id == company.id,
+                    VacationEntitlement.employee_id == emp.id,
+                    VacationEntitlement.year == year,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if row is None:  # pragma: no cover - defensive
+                raise
+            row.statutory_days = resolved_statutory
+            row.transferred_days = transferred_days
+            row.extra_days = extra_days
+            row.updated_at = now
+            row.updated_by_user_id = user_id
+            await db.flush()
     else:
         row.statutory_days = resolved_statutory
         row.transferred_days = transferred_days
         row.extra_days = extra_days
         row.updated_at = now
         row.updated_by_user_id = user_id
-    await db.flush()
+        await db.flush()
 
     balances = await get_vacation_balances(db, company, year)
     for item in balances:

@@ -20,14 +20,16 @@ routes, and ``create_app`` installs it. See docs/feedback.md.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Annotated
+from urllib.parse import unquote
 
 from fastapi import APIRouter, BackgroundTasks, File, Path, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import NO_KEY_NEEDED, DbSession, OutgoingMail, Storage
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mailer
@@ -49,6 +51,7 @@ logger = logging.getLogger(__name__)
 
 PATH = "/tilbakemeldinger"
 _FULL_PATH = f"/api/v1{PATH}"
+_MULTI_SLASH_RE = re.compile(r"/+")
 
 router = APIRouter(prefix=PATH, tags=["tilbakemelding"])
 
@@ -72,7 +75,17 @@ class _NotTheFeedbackRoutes(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
-            return not args[2].startswith(_FULL_PATH)
+            # uvicorn logs ``scope["raw_path"]`` (not percent-decoded) while
+            # routing on ``unquote(raw_path)``. Decode the path component first
+            # so requests like ``/api/v1/%74ilbakemeldinger`` or
+            # ``/api/v1/tilbakemeldinger%2F<ref>`` never bypass suppression and
+            # leak the sender's IP or secret reference into the access log.
+            raw_path = args[2].split("?", 1)[0]
+            normalized = _MULTI_SLASH_RE.sub("/", unquote(raw_path))
+            return not (
+                normalized == _FULL_PATH
+                or normalized.startswith((f"{_FULL_PATH}/", f"{_FULL_PATH}?"))
+            )
         return True
 
 
@@ -185,11 +198,16 @@ def _as_item(item: Feedback) -> FeedbackItem:
     )
 
 
-async def _notify(post: Mailer, mail_to: str, item_id: int, item: Feedback, unread: int) -> None:
+async def _notify(
+    post: Mailer,
+    mail_to: str,
+    item_id: int,
+    kind: FeedbackKind,
+    source: FeedbackSource,
+    unread: int,
+) -> None:
     delivery = await post.send(
-        feedback_notice(
-            to=mail_to, number=item_id, kind=item.kind, source=item.source, unread=unread
-        )
+        feedback_notice(to=mail_to, number=item_id, kind=kind, source=source, unread=unread)
     )
     if not delivery.sent and delivery.error:
         # The feedback is stored whatever the mail does; the operator finds it
@@ -261,7 +279,9 @@ async def send_feedback(
         and service.claim_notice_slot(now=item.created_at)
     ):
         unread = await service.unread_count(db)
-        background.add_task(_notify, post, settings.feedback_notify_to, item.id, item, unread)
+        background.add_task(
+            _notify, post, settings.feedback_notify_to, item.id, item.kind, item.source, unread
+        )
     return FeedbackSent(
         reference=reference,
         number=item.id,
@@ -324,7 +344,7 @@ async def attach_feedback_screenshot(
     # spawning the EXIF-stripping subprocess, or uploading to R2 so concurrent
     # anonymous uploads cannot exhaust the PostgreSQL connection pool.
     await release_db_before_io(db)
-    raw = await file.read(attachments.MAX_SCREENSHOT_BYTES + 1)
+    raw = await read_upload_capped(file, max_bytes=attachments.MAX_SCREENSHOT_BYTES)
     updated = await attachments.attach_screenshot(db, storage, item, raw)
     return _as_item(updated)
 

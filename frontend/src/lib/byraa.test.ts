@@ -6,7 +6,9 @@ import {
   bufferToBase64Url,
   buildMcpClientConfigSnippet,
   buildOAuthCallbackUrl,
+  byraaTabForHash,
   checklistProgressPercent,
+  defaultPeriodForKind,
   describePasskeyAlgorithm,
   isValidOAuthRedirectUri,
   normalizeNokInput,
@@ -20,6 +22,8 @@ describe('byraa helpers', () => {
     expect(checklistProgressPercent({ completed_count: 0, total_count: 0 })).toBe(0);
     expect(checklistProgressPercent({ completed_count: 3, total_count: 6 })).toBe(50);
     expect(checklistProgressPercent({ completed_count: 6, total_count: 6 })).toBe(100);
+    expect(checklistProgressPercent({ completed_count: 9, total_count: 6 })).toBe(100);
+    expect(checklistProgressPercent({ completed_count: -1, total_count: 6 })).toBe(0);
   });
 
   it('normalizes Norwegian NOK inputs and rejects malformed numbers', () => {
@@ -55,6 +59,19 @@ describe('byraa helpers', () => {
     expect(summarizeEngagementScopes(letter)).toEqual(['Bokføring', 'Mva', 'Årsoppgjør']);
     expect(AML_STATUS_META.godkjent.tone).toBe('ok');
     expect(AML_STATUS_META.utlopt.tone).toBe('danger');
+  });
+  it('resolves byraa hash tabs and default checklist periods cleanly', () => {
+    expect(byraaTabForHash('#aml')).toBe('aml');
+    expect(byraaTabForHash('#kyc')).toBe('aml');
+    expect(byraaTabForHash('#grfs')).toBe('oppdragsavtale');
+    expect(byraaTabForHash('#kvalitetskontroll')).toBe('sjekklister');
+    expect(byraaTabForHash('#sikkerhet-2fa')).toBe('kommentarer-2fa');
+    expect(byraaTabForHash('#unknown')).toBeNull();
+
+    const may = new Date(2026, 4, 15);
+    expect(defaultPeriodForKind('mva', may)).toBe('2026-T3');
+    expect(defaultPeriodForKind('arsoppgjor', may)).toBe('Årsoppgjør 2026');
+    expect(defaultPeriodForKind('maaned', may)).toBe('2026-05');
   });
 });
 
@@ -198,8 +215,14 @@ describe('OAuth 2.1 + PKCE and MCP helpers', () => {
       'http://evil.example/cb',
       'https://user:pass@app.example/cb',
       'https://app.example/cb#fragment',
+      'https://app.example/cb#',
       'https://app.example\\evil/cb',
       'https://app.example/cb\r\nX-Injected: 1',
+      'https://app.example/cb\r\n',
+      '\thttps://app.example/cb',
+      'https://app.example/cb\u0085',
+      'http://localhost:0/callback',
+      'https://app.example:0/callback',
     ];
     for (const uri of badUris) {
       expect(isValidOAuthRedirectUri(uri)).toBe(false);
@@ -208,6 +231,19 @@ describe('OAuth 2.1 + PKCE and MCP helpers', () => {
       );
       expect(parsed.ok).toBe(false);
       expect(() => buildOAuthCallbackUrl(uri, { error: 'access_denied' })).toThrow();
+    }
+
+    const badChallenges = [
+      'a'.repeat(42),
+      'a'.repeat(129),
+      `${'a'.repeat(42)}!`,
+      `${'a'.repeat(40)} <x>`,
+    ];
+    for (const badChallenge of badChallenges) {
+      const parsed = parseOAuthQueryParams(
+        `?client_id=myntos_oc_1&redirect_uri=${encodeURIComponent('https://app.example/cb')}&code_challenge=${encodeURIComponent(badChallenge)}&code_challenge_method=S256`,
+      );
+      expect(parsed.ok).toBe(false);
     }
 
     const goodUris = [

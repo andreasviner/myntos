@@ -11,10 +11,7 @@ included in carrying NOK so re-runs never double-count; use
 
 from __future__ import annotations
 
-import enum
-import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
@@ -23,9 +20,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.db.session import release_db_before_io
+from myntos.domain.faktura.errors import ExchangeRateUnavailableError, InvalidExchangeRateError
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.payments import _signed_doc_amount
 from myntos.domain.faktura.service import lookup_exchange_rate
+from myntos.domain.faktura.service.validation import validate_currency
 from myntos.domain.faktura.totals import effective_exchange_rate, nok_restatement, totals
 from myntos.domain.ledger import kontoplan, posting
 from myntos.domain.ledger import service as ledger_service
@@ -40,7 +40,11 @@ from myntos.domain.ledger.chart import (
     RECEIVABLES_ACCOUNT,
     REMINDER_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import AlreadyReversedError, ChartIncompleteError
+from myntos.domain.ledger.errors import (
+    AlreadyReversedError,
+    ChartIncompleteError,
+    InvalidAmountError,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -49,126 +53,45 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.leverandor._revaluation_types import (
+    _REVAL_DOC_RE as _REVAL_DOC_RE,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    FxClosingRate as FxClosingRate,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    FxRevaluationBooked as FxRevaluationBooked,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    FxRevaluationItem as FxRevaluationItem,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    FxRevaluationKind as FxRevaluationKind,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    FxRevaluationPreview as FxRevaluationPreview,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    FxRevaluationVoucherLine as FxRevaluationVoucherLine,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    _extract_reval_document_number as _extract_reval_document_number,
+)
+from myntos.domain.leverandor._revaluation_types import (
+    _OpenFxPosition as _OpenFxPosition,
+)
 from myntos.domain.leverandor.errors import InvalidSupplierInvoiceError
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.leverandor.service import (
     _RATE_SCALE,
     _signed_inv_amount,
-    _validate_currency,
     _validate_exchange_rate,
     effective_nok_gross,
 )
 from myntos.domain.oppgjor.common import ensure_oppgjor_journal, period_warnings
 
 _DESCRIPTION_LENGTH = 255
-
-
-class FxRevaluationKind(enum.StrEnum):
-    """Whether an open foreign-currency balance belongs to AR (1500) or AP (2400)."""
-
-    KUNDEFORDRING = "kundefordring"
-    LEVERANDORGJELD = "leverandorgjeld"
-
-
-@dataclass(frozen=True)
-class FxClosingRate:
-    """Closing exchange rate used for one foreign currency on ``as_of_date``."""
-
-    currency: str
-    closing_rate: Decimal
-    quoted_on: date
-    source: Literal["norges_bank", "manuell"]
-
-
-@dataclass(frozen=True)
-class FxRevaluationItem:
-    """One open foreign-currency invoice restated to the closing-date rate."""
-
-    kind: FxRevaluationKind
-    account_number: str
-    document_id: int
-    document_number: str
-    document_date: date
-    party_id: int | None
-    party_name: str
-    is_credit_note: bool
-    currency: str
-    open_foreign_amount: Decimal
-    carrying_rate: Decimal
-    carrying_nok: Decimal
-    closing_rate: Decimal
-    closing_nok: Decimal
-    unrealized_gain: Decimal
-    unrealized_loss: Decimal
-    fx_difference: Decimal
-
-
-@dataclass(frozen=True)
-class FxRevaluationVoucherLine:
-    """One balanced double-entry line in the revaluation voucher."""
-
-    account_number: str
-    account_description: str
-    party_id: int | None
-    party_name: str | None
-    description: str
-    debit: Decimal
-    credit: Decimal
-
-
-@dataclass(frozen=True)
-class FxRevaluationPreview:
-    """Read-only year-end FX revaluation calculation and balanced voucher preview."""
-
-    as_of_date: date
-    closing_rates: tuple[FxClosingRate, ...]
-    items: tuple[FxRevaluationItem, ...]
-    total_unrealized_gain: Decimal
-    total_unrealized_loss: Decimal
-    net_fx_effect: Decimal
-    total_debit: Decimal
-    total_credit: Decimal
-    lines: tuple[FxRevaluationVoucherLine, ...]
-    warnings: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class FxRevaluationBooked:
-    """Posted year-end FX revaluation voucher plus its full item breakdown."""
-
-    preview: FxRevaluationPreview
-    voucher_id: int
-    voucher_no: str
-    journal_id: str
-    voucher_type: str
-    description: str
-    total_debit: Decimal
-    total_credit: Decimal
-
-
-@dataclass(frozen=True)
-class _OpenFxPosition:
-    kind: FxRevaluationKind
-    account_number: str
-    document_id: int
-    document_number: str
-    document_date: date
-    party_id: int | None
-    party_name: str
-    is_credit_note: bool
-    currency: str
-    open_foreign_amount: Decimal
-    carrying_rate: Decimal
-    carrying_nok: Decimal
-
-
-_REVAL_DOC_RE = re.compile(r"^Valutavurdering (.+) \([A-Z]{3} ")
-
-
-def _extract_reval_document_number(description: str | None) -> str | None:
-    """Parse ``document_number`` from ``Valutavurdering <doc_no> (<CCY> ...)``."""
-    match = _REVAL_DOC_RE.match((description or "").strip())
-    return match.group(1) if match is not None else None
+_MAX_MANUAL_RATES = 100
 
 
 async def _prior_revaluation_adjustments(
@@ -549,7 +472,10 @@ async def _reval_vouchers_standing(
     # Reversals dated in the following year (1 January) leave 31 December standing.
     reversed_ids = set(
         await db.scalars(
-            select(Transaction.reverses_transaction_pk).where(
+            select(Transaction.reverses_transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
                 Transaction.reverses_transaction_pk.in_([r.id for r in revals]),
                 Transaction.posted_at.is_not(None),
                 Transaction.gl_posting_date <= as_of_date,
@@ -571,7 +497,10 @@ async def _existing_revaluation_warning(
     joined = ", ".join(tx_no for _, tx_no, _ in standing)
     later_revs = list(
         await db.scalars(
-            select(Transaction.gl_posting_date).where(
+            select(Transaction.gl_posting_date)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
                 Transaction.reverses_transaction_pk.in_([s[0] for s in standing]),
                 Transaction.posted_at.is_not(None),
                 Transaction.gl_posting_date > as_of_date,
@@ -610,6 +539,29 @@ async def _unreversed_prior_year_revaluation_warning(
     ]
 
 
+def _validate_manual_rates(rates: Mapping[str, Decimal] | None) -> dict[str, Decimal]:
+    """Validate optional caller-supplied ``{ISO_CODE: nok_per_unit}`` closing rates."""
+    manual_rates: dict[str, Decimal] = {}
+    if rates is None:
+        return manual_rates
+    if len(rates) > _MAX_MANUAL_RATES:
+        raise InvalidSupplierInvoiceError(f"for mange valutakurser (maks {_MAX_MANUAL_RATES})")
+    for raw_code, raw_rate in rates.items():
+        if "\x00" in raw_code:
+            raise InvalidSupplierInvoiceError("feltet inneholder ugyldige tegn")
+        code = validate_currency(raw_code)
+        if code == "NOK":
+            if (
+                not isinstance(raw_rate, Decimal)
+                or not raw_rate.is_finite()
+                or raw_rate != Decimal("1")
+            ):
+                raise InvalidExchangeRateError("valutakurs må være 1 for NOK")
+            continue
+        manual_rates[code] = _validate_exchange_rate(raw_rate)
+    return manual_rates
+
+
 async def _plan_fx_revaluation(
     db: AsyncSession,
     *,
@@ -617,27 +569,29 @@ async def _plan_fx_revaluation(
     as_of_date: date,
     rates: Mapping[str, Decimal] | None = None,
     for_booking: bool = False,
+    prefetched_rates: Mapping[str, FxClosingRate] | None = None,
+    preloaded_positions: Sequence[_OpenFxPosition] | None = None,
 ) -> tuple[FxRevaluationPreview, dict[str, Account]]:
     """Compute open FX items, closing rates, gain/loss split, and balanced voucher lines."""
     # Validate caller-provided rates up front so invalid currencies or rates
     # fail clearly even when there are no open items in that currency.
-    manual_rates: dict[str, Decimal] = {}
-    if rates is not None:
-        for raw_code, raw_rate in rates.items():
-            code = _validate_currency(raw_code)
-            if code == "NOK":
-                continue
-            manual_rates[code] = _validate_exchange_rate(raw_rate)
+    manual_rates = _validate_manual_rates(rates)
 
-    customer_positions = await _open_customer_fx_positions(
-        db, company=company, as_of_date=as_of_date
-    )
-    supplier_positions = await _open_supplier_fx_positions(
-        db, company=company, as_of_date=as_of_date
-    )
-    all_positions = [*customer_positions, *supplier_positions]
+    if preloaded_positions is not None:
+        all_positions = list(preloaded_positions)
+    else:
+        customer_positions = await _open_customer_fx_positions(
+            db, company=company, as_of_date=as_of_date
+        )
+        supplier_positions = await _open_supplier_fx_positions(
+            db, company=company, as_of_date=as_of_date
+        )
+        all_positions = [*customer_positions, *supplier_positions]
 
     needed_currencies = sorted({pos.currency for pos in all_positions})
+    cached = prefetched_rates or {}
+    if not for_booking and (set(needed_currencies) - manual_rates.keys() - cached.keys()):
+        await release_db_before_io(db)
     closing_rates: dict[str, FxClosingRate] = {}
     for code in needed_currencies:
         if code in manual_rates:
@@ -647,7 +601,14 @@ async def _plan_fx_revaluation(
                 quoted_on=as_of_date,
                 source="manuell",
             )
+        elif code in cached:
+            closing_rates[code] = cached[code]
         else:
+            if for_booking:
+                raise ExchangeRateUnavailableError(
+                    f"valutakurs for {code} per {as_of_date.isoformat()} er ikke tilgjengelig; "
+                    "prøv igjen eller oppgi kurs manuelt"
+                )
             fetched = await lookup_exchange_rate(code, on=as_of_date)
             closing_rates[code] = FxClosingRate(
                 currency=code,
@@ -661,18 +622,30 @@ async def _plan_fx_revaluation(
     total_loss = ZERO
     for pos in all_positions:
         rate_info = closing_rates[pos.currency]
-        closing_nok = quantize_money(pos.open_foreign_amount * rate_info.closing_rate)
+        raw_closing = pos.open_foreign_amount * rate_info.closing_rate
+        if (
+            not raw_closing.is_finite()
+            or abs(raw_closing.adjusted()) > posting.MAX_DECIMAL_EXPONENT
+        ):
+            raise InvalidAmountError("beløpet er for stort")
+        closing_nok = quantize_money(raw_closing)
         # Receivables (1500) and supplier credit notes (2400 debit) gain when closing NOK rises;
         # regular supplier payables (2400 credit) gain when closing NOK falls.
         if pos.kind is FxRevaluationKind.KUNDEFORDRING or pos.is_credit_note:
             fx_diff = closing_nok - pos.carrying_nok
         else:
             fx_diff = pos.carrying_nok - closing_nok
+        if fx_diff != ZERO and abs(fx_diff.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+            raise InvalidAmountError("beløpet er for stort")
 
         gain = max(ZERO, fx_diff)
         loss = -fx_diff if fx_diff < ZERO else ZERO
         total_gain += gain
         total_loss += loss
+        if (total_gain != ZERO and abs(total_gain.adjusted()) > posting.MAX_DECIMAL_EXPONENT) or (
+            total_loss != ZERO and abs(total_loss.adjusted()) > posting.MAX_DECIMAL_EXPONENT
+        ):
+            raise InvalidAmountError("beløpet er for stort")
         items.append(
             FxRevaluationItem(
                 kind=pos.kind,
@@ -811,11 +784,79 @@ async def post_fx_revaluation(
     agent_key_id: int | None = None,
 ) -> FxRevaluationBooked:
     """Post a balanced VAT-free FX revaluation voucher on ``as_of_date`` in journal ``BILAG``."""
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, as_of_date.year, on=as_of_date
-    )
+    if description is not None and "\x00" in description:
+        raise InvalidSupplierInvoiceError("feltet inneholder ugyldige tegn")
+    # Pre-fetch Norges Bank closing rates OUTSIDE FinancialYear FOR SHARE / Journal locks.
+    manual_rates = _validate_manual_rates(rates)
+    manual_codes = set(manual_rates)
+    pre_positions = [
+        *(await _open_customer_fx_positions(db, company=company, as_of_date=as_of_date)),
+        *(await _open_supplier_fx_positions(db, company=company, as_of_date=as_of_date)),
+    ]
+    needed_auto = sorted({pos.currency for pos in pre_positions} - manual_codes)
+    prefetched: dict[str, FxClosingRate] = {}
+    if needed_auto:
+        await release_db_before_io(db)
+        for code in needed_auto:
+            fetched = await lookup_exchange_rate(code, on=as_of_date)
+            prefetched[code] = FxClosingRate(
+                currency=code,
+                closing_rate=fetched.kroner_per_unit.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP),
+                quoted_on=fetched.quoted_on,
+                source="norges_bank",
+            )
+
+    # Lock FinancialYear -> Journal(BILAG) BEFORE computing open positions and
+    # prior-revaluation adjustments so concurrent FX revaluations on different
+    # dates serialize instead of double-counting from a stale pre-lock preview.
+    # If a newly committed currency appears after pre-fetch, release locks before
+    # fetching its rate from Norges Bank so external HTTP never runs under locks.
+    financial_year = None
+    journal = None
+    locked_positions: list[_OpenFxPosition] = []
+    for attempt in range(2):
+        financial_year = await ledger_service.ensure_financial_year(
+            db, company, as_of_date.year, on=as_of_date
+        )
+        journal = await ensure_oppgjor_journal(db, company)
+        await db.execute(select(Journal.id).where(Journal.id == journal.id).with_for_update())
+        existing_warning = await _existing_revaluation_warning(
+            db, company=company, as_of_date=as_of_date
+        )
+        if existing_warning:
+            raise InvalidSupplierInvoiceError(existing_warning[0])
+
+        locked_positions = [
+            *(await _open_customer_fx_positions(db, company=company, as_of_date=as_of_date)),
+            *(await _open_supplier_fx_positions(db, company=company, as_of_date=as_of_date)),
+        ]
+        missing_currencies = sorted(
+            {pos.currency for pos in locked_positions} - manual_codes - prefetched.keys()
+        )
+        if not missing_currencies:
+            break
+        if attempt == 0:
+            await release_db_before_io(db)
+            for code in missing_currencies:
+                fetched = await lookup_exchange_rate(code, on=as_of_date)
+                prefetched[code] = FxClosingRate(
+                    currency=code,
+                    closing_rate=fetched.kroner_per_unit.quantize(
+                        _RATE_SCALE, rounding=ROUND_HALF_UP
+                    ),
+                    quoted_on=fetched.quoted_on,
+                    source="norges_bank",
+                )
+    assert financial_year is not None and journal is not None  # noqa: S101
+
     preview, accounts = await _plan_fx_revaluation(
-        db, company=company, as_of_date=as_of_date, rates=rates, for_booking=True
+        db,
+        company=company,
+        as_of_date=as_of_date,
+        rates=rates,
+        for_booking=True,
+        prefetched_rates=prefetched,
+        preloaded_positions=locked_positions,
     )
     if not preview.lines:
         raise InvalidSupplierInvoiceError(
@@ -831,14 +872,6 @@ async def post_fx_revaluation(
 
             raise InactiveAccountError(f"konto {number} er deaktivert i kontoplanen")
 
-    journal = await ensure_oppgjor_journal(db, company)
-    # Lock journal before checking for duplicate same-date revaluation & numbering.
-    await db.execute(select(Journal.id).where(Journal.id == journal.id).with_for_update())
-    existing_warning = await _existing_revaluation_warning(
-        db, company=company, as_of_date=as_of_date
-    )
-    if existing_warning:
-        raise InvalidSupplierInvoiceError(existing_warning[0])
     voucher_no = await ledger_service._next_voucher_number(db, journal.id, financial_year.year)
     voucher_desc = (
         (description or "").strip() or f"Valutavurdering av åpne poster per {as_of_date:%d.%m.%Y}"
@@ -901,6 +934,8 @@ async def reverse_fx_revaluation(
     agent_key_id: int | None = None,
 ) -> Transaction:
     """Reverse an FX revaluation voucher in ``nytt_aar`` (1 Jan) or ``rett`` (same date) mode."""
+    if description is not None and "\x00" in description:
+        raise InvalidSupplierInvoiceError("feltet inneholder ugyldige tegn")
     if mode not in ("nytt_aar", "rett"):
         raise InvalidSupplierInvoiceError("ugyldig reverseringsmodus: bruk 'nytt_aar' eller 'rett'")
 
@@ -909,6 +944,27 @@ async def reverse_fx_revaluation(
         raise InvalidSupplierInvoiceError("bilaget er ikke et valutavurderingsbilag")
     if original.reverses_transaction_pk is not None:
         raise AlreadyReversedError("et reverseringsbilag kan ikke reverseres på nytt")
+
+    if reversal_date is not None:
+        rev_date = reversal_date
+    elif mode == "rett":
+        rev_date = original.gl_posting_date
+    else:
+        if original.gl_posting_date.year >= 9999:
+            raise InvalidSupplierInvoiceError("reverseringsdato er utenfor gyldig år")
+        rev_date = date(original.gl_posting_date.year + 1, 1, 1)
+
+    if rev_date < original.gl_posting_date:
+        raise InvalidSupplierInvoiceError(
+            f"reverseringsdato ({rev_date:%d.%m.%Y}) kan ikke være før "
+            f"valutavurderingsdatoen ({original.gl_posting_date:%d.%m.%Y})"
+        )
+
+    # Canonical lock order: FinancialYear (rev_date.year) -> Journal FOR UPDATE before
+    # checking existing_rev and reversing, preventing 3-way Journal -> FY deadlocks with
+    # period_locks. Only rev_date.year is locked because mode="nytt_aar" reverses a closed
+    # prior-year revaluation on Jan 1 of the next (open) financial year.
+    await ledger_service.ensure_financial_year(db, company, rev_date.year, on=rev_date)
 
     await db.execute(select(Journal.id).where(Journal.id == original.journal_id).with_for_update())
     existing_rev = await db.scalar(
@@ -923,19 +979,6 @@ async def reverse_fx_revaluation(
                 "når en feil valutavurdering skal rettes samme år"
             )
         raise AlreadyReversedError("valutavurderingsbilaget er allerede reversert")
-
-    if reversal_date is not None:
-        rev_date = reversal_date
-    elif mode == "rett":
-        rev_date = original.gl_posting_date
-    else:
-        rev_date = date(original.gl_posting_date.year + 1, 1, 1)
-
-    if rev_date < original.gl_posting_date:
-        raise InvalidSupplierInvoiceError(
-            f"reverseringsdato ({rev_date:%d.%m.%Y}) kan ikke være før "
-            f"valutavurderingsdatoen ({original.gl_posting_date:%d.%m.%Y})"
-        )
 
     rev_desc = (
         (description or "").strip()

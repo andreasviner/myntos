@@ -7,6 +7,7 @@
 
 import { normaliseAmount } from './amount';
 import type { InvoiceLanguage, LinePayload, Product, RecurringInterval } from './api';
+import { parseNorwegianAmount } from './number_parse';
 
 export interface ProductUnitOption {
   value: string;
@@ -121,14 +122,52 @@ export interface ProductMargin {
   marginPercent: number | null;
 }
 
-/** Compute gross margin (dekningsbidrag / dekningsgrad) when cost price is known. */
+function parseApiScaledBigInt(raw: string, decimals: number): bigint | null {
+  // API prices arrive as canonical dot-decimals (e.g. "1.500", "1250.00");
+  // disable thousands-dot grouping so "1.500" is never multiplied by 1000.
+  const cleaned = parseNorwegianAmount(raw, {
+    decimals,
+    emptyAsZero: false,
+    allowThousandsDot: false,
+    stripCurrency: false,
+    locale: 'en',
+  });
+  if (cleaned === null) return null;
+  const negative = cleaned.startsWith('-');
+  const unsigned = negative ? cleaned.slice(1) : cleaned;
+  const [whole = '0', frac = ''] = unsigned.split('.');
+  const padded = frac.padEnd(decimals, '0').slice(0, decimals);
+  const scale = 10n ** BigInt(decimals);
+  const value = BigInt(whole) * scale + BigInt(padded || '0');
+  return negative ? -value : value;
+}
+
+function roundHalfAwayFromZero(numerator: bigint, denominator: bigint): bigint {
+  if (numerator === 0n) return 0n;
+  const negative = numerator < 0n;
+  const absNum = negative ? -numerator : numerator;
+  const q = absNum / denominator;
+  const r = absNum % denominator;
+  const rounded = r * 2n >= denominator ? q + 1n : q;
+  return negative ? -rounded : rounded;
+}
+
+/** Compute gross margin (dekningsbidrag / dekningsgrad) in exact BigInt arithmetic without float drift or `-0`. */
 export function productMargin(unitPrice: string, costPrice: string | null): ProductMargin | null {
   if (costPrice === null || costPrice.trim() === '') return null;
-  const price = Number(unitPrice);
-  const cost = Number(costPrice);
-  if (!Number.isFinite(price) || !Number.isFinite(cost)) return null;
-  const marginNok = Math.round((price - cost) * 100) / 100;
-  const marginPercent = price > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : null;
+  const priceScaled = parseApiScaledBigInt(unitPrice, 4);
+  const costScaled = parseApiScaledBigInt(costPrice, 4);
+  if (priceScaled === null || costScaled === null) return null;
+  const diffScaled = priceScaled - costScaled;
+  const marginOre = roundHalfAwayFromZero(diffScaled, 100n);
+  const rawNok = Number(marginOre) / 100;
+  const marginNok = rawNok === 0 ? 0 : rawNok;
+  let marginPercent: number | null = null;
+  if (priceScaled > 0n) {
+    const tenths = roundHalfAwayFromZero(diffScaled * 1000n, priceScaled);
+    const rawPct = Number(tenths) / 10;
+    marginPercent = rawPct === 0 ? 0 : rawPct;
+  }
   return { marginNok, marginPercent };
 }
 
@@ -161,27 +200,6 @@ export function productToInvoiceLine(product: Product): LinePayload {
     discount_percent: '0',
     income_account_number: product.sales_account_number,
   };
-}
-
-/** Format a document-level discount summary for display, or null when no discount applies. */
-export function formatDocumentDiscount(
-  percentStr: string | undefined,
-  amountStr: string | undefined,
-): string | null {
-  const pct = Number(percentStr ?? '0');
-  if (Number.isFinite(pct) && pct > 0) {
-    const clean = String(pct).replace('.', ',');
-    return `${clean} % fakturarabatt`;
-  }
-  const amt = Number(amountStr ?? '0');
-  if (Number.isFinite(amt) && amt > 0) {
-    const formatted = amt.toLocaleString('nb-NO', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    return `${formatted} kr fakturarabatt (eks. mva)`;
-  }
-  return null;
 }
 
 export interface RawInvoiceLine {

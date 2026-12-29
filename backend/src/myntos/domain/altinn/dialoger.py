@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.config import Settings, get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import DialogNotFoundError, DialogportenRemoteError
 from myntos.domain.ledger.models import Company
@@ -141,11 +142,14 @@ async def list_for_company(
             continuation_token=None,
         )
 
+    external_ref = sysuser.external_ref
+    await release_db_before_io(db)
+
     try:
         token = await get_token_provider().get_access_token(
             [dialogporten.SCOPE],
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=external_ref,
         )
         page = await dialogporten.list_dialogs(
             token,
@@ -189,9 +193,10 @@ async def list_for_company(
             continuation_token=None,
         )
 
-    # Defense in depth: only keep dialogs whose party matches this company's orgnr.
+    # Defense in depth: fail closed on missing party and only keep dialogs
+    # whose party matches this company's orgnr.
     scoped_items = tuple(
-        item for item in page.items if not item.party or party_matches_orgnr(item.party, orgnr)
+        item for item in page.items if item.party and party_matches_orgnr(item.party, orgnr)
     )
     return DialogerOversikt(
         tilgjengelig=True,
@@ -231,11 +236,14 @@ async def get_for_company(
     if sysuser is None:
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
 
+    external_ref = sysuser.external_ref
+    await release_db_before_io(db)
+
     try:
         token = await get_token_provider().get_access_token(
             [dialogporten.SCOPE],
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=external_ref,
         )
         detail = await dialogporten.get_dialog(token, dialog_id=canonical, settings=cfg)
     except MaskinportenError as err:

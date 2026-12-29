@@ -661,6 +661,89 @@ def test_explicit_http_exception_5xx_is_recorded_and_4xx_stays_warning(
     assert NAME not in _kept(kept)
 
 
+def test_unconfigured_oidc_provider_503_stays_warning_while_broken_key_records(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Bot probes on unconfigured OIDC routes log WARNING only; broken keys still record ERROR."""
+    from myntos.auth.oidc import reset_clients
+
+    # Ensure BankID and Apple web OIDC are unconfigured (optional deployment features).
+    for env_key in (
+        "BANKID_ISSUER",
+        "BANKID_CLIENT_ID",
+        "BANKID_REDIRECT_URI",
+        "BANKID_CLIENT_SECRET",
+        "BANKID_JWK",
+        "BANKID_JWK_PATH",
+        "APPLE_CLIENT_ID",
+        "APPLE_TEAM_ID",
+        "APPLE_KEY_ID",
+        "APPLE_REDIRECT_URI",
+        "APPLE_PRIVATE_KEY",
+        "APPLE_PRIVATE_KEY_PATH",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+    get_settings.cache_clear()
+    reset_clients()
+
+    try:
+        # 1. Intentionally unconfigured BankID/Apple callback & start routes -> 503 WARNING only.
+        with caplog.at_level(logging.WARNING, logger="myntos.api.errors"):
+            cb_nb = client.get("/api/v1/auth/bankid/callback", follow_redirects=False)
+            cb_en = client.get(
+                "/api/v1/auth/bankid/callback",
+                headers={"Accept-Language": "en"},
+                follow_redirects=False,
+            )
+            start_nb = client.get("/api/v1/auth/bankid/start", follow_redirects=False)
+            apple_cb = client.post("/api/v1/auth/apple/callback", follow_redirects=False)
+
+        assert cb_nb.status_code == 503
+        assert "BankID" in cb_nb.json()["detail"]
+        assert cb_en.status_code == 503
+        assert cb_en.json()["detail"] == "Sign-in with BankID is not configured in this deployment."
+        assert start_nb.status_code == 503
+        assert apple_cb.status_code == 503
+        assert RECORDER.take() == []
+        assert "HTTP 503 unavailable (provider_not_configured) on GET /{provider}/callback" in (
+            caplog.text
+        )
+        assert "HTTP 503 unavailable (provider_not_configured) on GET /{provider}/start" in (
+            caplog.text
+        )
+        assert "HTTP 503 unavailable (provider_not_configured) on POST /apple/callback" in (
+            caplog.text
+        )
+
+        # 2. Configured BankID with an unreadable signing key MUST still log ERROR to /drift/
+        #    and hide internal key-parse details from the HTTP 503 response.
+        monkeypatch.setenv("BANKID_ISSUER", "myntos.test.idura.broker")
+        monkeypatch.setenv("BANKID_CLIENT_ID", "test-client")
+        monkeypatch.setenv("BANKID_REDIRECT_URI", "https://api.example/api/v1/auth/bankid/callback")
+        monkeypatch.setenv("BANKID_JWK", "not-a-valid-key-secret-value")
+        get_settings.cache_clear()
+        reset_clients()
+
+        broken = client.get("/api/v1/auth/bankid/callback", follow_redirects=False)
+        assert broken.status_code == 503
+        assert "not-a-valid-key-secret-value" not in broken.text
+        assert broken.json()["detail"] == (
+            "innlogging med BankID er ikke satt opp i denne installasjonen"
+        )
+        [kept] = RECORDER.take()
+        assert kept.route == "GET /{provider}/callback"
+        assert kept.exception == "fastapi.exceptions.HTTPException"
+        assert kept.causes[0] == "myntos.auth.oidc.client.ProviderMisconfiguredError"
+        assert "myntos.auth.signing_keys.SigningKeyError" in kept.causes
+        assert kept.template == "HTTP %d error on %s"
+        assert "not-a-valid-key-secret-value" not in _kept(kept)
+    finally:
+        get_settings.cache_clear()
+        reset_clients()
+
+
 # --- Pure-ASGI capture, route propagation, loop & recursion hardening -------------
 
 

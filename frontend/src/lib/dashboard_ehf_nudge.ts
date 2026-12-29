@@ -7,7 +7,7 @@
  */
 
 import { ApiError, getPeppol, type Company, type PeppolStanding } from './api';
-import { el, setStatus, show } from './dom';
+import { el, maybe, setStatus, show } from './dom';
 import {
   activateCompanyEhf,
   checkCompanyExternalReceiving,
@@ -30,7 +30,7 @@ import {
   type EhfSetupMode,
   type ExternalReceivingState,
 } from './peppol';
-import { canInCompany, isSandboxOrgnr } from './session';
+import { canInCompany, isTestCompany } from './session';
 
 export interface DashboardEhfNudgeDeps {
   getActiveCompany: () => Company | null;
@@ -51,16 +51,19 @@ export function createDashboardEhfNudge(
   let peppol: PeppolStanding | null = null;
   let externalReceiving: ExternalReceivingState = 'unknown';
   let suppressed = false;
+  let loadToken = 0;
+  let inFlight = false;
+  let completingPending = false;
 
   function draw(company: Company | null): void {
     const card = el('#ehf-nudge');
-    if (company === null || suppressed) {
+    if (company === null || suppressed || completingPending) {
       show(card, false);
       return;
     }
     const visible =
       needsReceivingNudge(peppol, {
-        isSandbox: company.is_test === true || isSandboxOrgnr(company.orgnr),
+        isSandbox: isTestCompany(company),
         canManage: canInCompany(company, 'organization:manage'),
       }) && !isEhfNudgeDismissed(company.id);
     show(card, visible);
@@ -108,12 +111,26 @@ export function createDashboardEhfNudge(
     const nudgeStatus = el<HTMLParagraphElement>('#ehf-nudge-status');
     const addressLink = el<HTMLAnchorElement>('#ehf-nudge-address');
 
-    const runAction = (button: HTMLButtonElement, mode: EhfSetupMode): void => {
+    const runAction = (mode: EhfSetupMode): void => {
+      if (inFlight || completingPending) return;
       const company = deps.getActiveCompany();
-      if (company === null || peppol === null) return;
+      if (
+        company === null ||
+        peppol === null ||
+        company.orgnr === null ||
+        isTestCompany(company) ||
+        !canInCompany(company, 'organization:manage')
+      ) {
+        return;
+      }
+      const targetCompanyId = company.id;
+      const token = loadToken;
       const needsConfirm = !peppol.company_confirmed;
       const fallbackToSendOnly = mode === 'send_and_receive' && !peppol.can_send;
-      button.disabled = true;
+      let redirecting = false;
+      inFlight = true;
+      activateBtn.disabled = true;
+      sendOnlyBtn.disabled = true;
       show(addressLink, false);
       setStatus(
         nudgeStatus,
@@ -125,16 +142,23 @@ export function createDashboardEhfNudge(
           : t('Aktiverer e-faktura …', 'Activating e-invoicing …'),
         'ok',
       );
+      const isCurrent = (): boolean =>
+        token === loadToken && deps.getActiveCompany()?.id === targetCompanyId;
       const execute = async (): Promise<void> => {
         if (needsConfirm) {
           const result = await startConfirmAndActivateEhf(company, mode, '/', {
             fallbackToSendOnly,
             onCompanyConfirmed: (saved) => {
+              if (!isCurrent()) return;
               deps.onCompanyConfirmed(saved);
               if (peppol !== null) peppol = { ...peppol, company_confirmed: true };
             },
           });
-          if (result.status === 'redirecting') return;
+          if (result.status === 'redirecting') {
+            redirecting = true;
+            return;
+          }
+          if (!isCurrent()) return;
           if (result.status === 'cancelled') {
             setStatus(
               nudgeStatus,
@@ -160,10 +184,11 @@ export function createDashboardEhfNudge(
           );
           return;
         }
-        const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
+        const activation = await activateCompanyEhf(targetCompanyId, mode, { fallbackToSendOnly });
+        if (!isCurrent()) return;
         peppol = activation.standing;
         if (activation.receivingConflictFallback) externalReceiving = 'taken';
-        draw(company);
+        draw(deps.getActiveCompany() ?? company);
         setStatus(
           deps.getPageStatus(),
           setupOutcomeSentence({
@@ -176,6 +201,7 @@ export function createDashboardEhfNudge(
       };
       void execute()
         .catch((error: unknown) => {
+          if (!isCurrent()) return;
           if (error instanceof ApiError && error.code === 'company_address_missing') {
             show(addressLink, true);
           }
@@ -191,12 +217,17 @@ export function createDashboardEhfNudge(
           );
         })
         .finally(() => {
-          button.disabled = false;
+          if (token !== loadToken) return;
+          inFlight = false;
+          if (!redirecting) {
+            activateBtn.disabled = false;
+            sendOnlyBtn.disabled = false;
+          }
         });
     };
 
-    activateBtn.addEventListener('click', () => runAction(activateBtn, 'send_and_receive'));
-    sendOnlyBtn.addEventListener('click', () => runAction(sendOnlyBtn, 'send_only'));
+    activateBtn.addEventListener('click', () => runAction('send_and_receive'));
+    sendOnlyBtn.addEventListener('click', () => runAction('send_only'));
     dismissBtn.addEventListener('click', () => {
       const company = deps.getActiveCompany();
       if (company !== null) dismissEhfNudge(company.id);
@@ -205,35 +236,53 @@ export function createDashboardEhfNudge(
   }
 
   function reset(): void {
+    loadToken += 1;
     peppol = null;
     externalReceiving = 'unknown';
+    inFlight = false;
+    completingPending = false;
+    const activateBtn = maybe<HTMLButtonElement>('#ehf-nudge-activate');
+    if (activateBtn !== null) activateBtn.disabled = false;
+    const sendOnlyBtn = maybe<HTMLButtonElement>('#ehf-nudge-send-only');
+    if (sendOnlyBtn !== null) sendOnlyBtn.disabled = false;
+    setStatus(el<HTMLParagraphElement>('#ehf-nudge-status'), '');
+    show(el('#ehf-nudge-address'), false);
     show(el('#ehf-nudge'), false);
   }
 
   function loadForCompany(company: Company, callbackErrorMarker: string | null): void {
     reset();
-    const isSandbox = company.is_test === true || isSandboxOrgnr(company.orgnr);
-    if (company.orgnr === null || isSandbox || !canInCompany(company, 'organization:manage')) {
+    if (
+      company.orgnr === null ||
+      isTestCompany(company) ||
+      !canInCompany(company, 'organization:manage')
+    ) {
       return;
     }
     const targetCompanyId = company.id;
+    const token = loadToken;
+    const isCurrent = (): boolean =>
+      token === loadToken && deps.getActiveCompany()?.id === targetCompanyId;
     const pendingEhf =
       callbackErrorMarker === null ? takePendingEhfSetup('/', targetCompanyId) : null;
 
     void getPeppol(targetCompanyId)
       .then(async (standing) => {
-        if (deps.getActiveCompany()?.id !== targetCompanyId) return;
+        if (!isCurrent()) return;
         peppol = standing;
         if (pendingEhf !== null && standing.available && !standing.can_receive) {
+          completingPending = true;
           try {
             const active = deps.getActiveCompany() ?? company;
             const result = await completeConfirmAndActivateEhf(active, pendingEhf.mode, {
               fallbackToSendOnly: pendingEhf.mode === 'send_and_receive' && !standing.can_send,
               onCompanyConfirmed: (saved) => {
+                if (!isCurrent()) return;
                 deps.onCompanyConfirmed(saved);
                 if (peppol !== null) peppol = { ...peppol, company_confirmed: true };
               },
             });
+            if (!isCurrent()) return;
             if (result.status === 'done' && result.activation !== undefined) {
               peppol = result.activation.standing;
               if (result.activation.receivingConflictFallback) externalReceiving = 'taken';
@@ -256,6 +305,7 @@ export function createDashboardEhfNudge(
               );
             }
           } catch (ehfError: unknown) {
+            if (!isCurrent()) return;
             if (deps.getActiveCompany()?.verified && peppol !== null) {
               peppol = { ...peppol, company_confirmed: true };
             }
@@ -268,15 +318,18 @@ export function createDashboardEhfNudge(
                     'Could not activate e-invoicing. Please try again.',
                   ),
             );
+          } finally {
+            if (token === loadToken) completingPending = false;
           }
         }
+        if (!isCurrent()) return;
         draw(deps.getActiveCompany() ?? company);
         if (
           needsReceivingNudge(peppol, { isSandbox: false, canManage: true }) &&
           !isEhfNudgeDismissed(targetCompanyId)
         ) {
           void checkCompanyExternalReceiving(targetCompanyId, company.orgnr).then((detected) => {
-            if (deps.getActiveCompany()?.id !== targetCompanyId) return;
+            if (!isCurrent()) return;
             externalReceiving = detected;
             draw(deps.getActiveCompany());
           });

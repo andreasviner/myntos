@@ -173,7 +173,7 @@ calling `POST …/skatteoppgjor` with `preview_only: false`.
 | --- | --- | --- |
 | 202 `approval_pending` | The voucher booking waits for the person | Do not resend. Tell the person it waits under «Godkjenning» ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)) |
 | 403 `missing_scope` | The key lacks `post` for booking | Show the preview and tell the person they can book it on «Avstemming» (`/avstemming/`) |
-| 403 `permission_denied` | The person's role is `viewer` or `revisor` | They can read reconciliation, download the ZIP, and preview `skatteoppgjør`, but an «Eier», «Administrator», or «Medlem» must book |
+| 403 `permission_denied` | The person's role is `viewer` or `revisor` | They can read reconciliation, download the ZIP, and preview `skatteoppgjør`, but an «Eier», «Administrator», «Regnskapsfører», or «Medlem» must book |
 | 409 `period_locked` | The payment or settlement date falls in a locked month | Tell the person which month is locked and link «Periodelås og hendelseslogg» ([myntos-perioder](https://myntos.no/llms/skills/myntos-perioder.md)) |
 | 409 `closed_financial_year` | The date belongs to an already closed financial year | Tell the person the year is closed under «Årsavslutning» ([myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)) |
 | 422 `invalid_reconciliation_period` | `dato` is outside the requested `aar` | Use a `dato` inside `aar` (or omit `dato` to use the year's default cutoff) |

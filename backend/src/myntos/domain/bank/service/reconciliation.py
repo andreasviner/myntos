@@ -15,7 +15,9 @@ from myntos.core.clock import utc_now
 from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
+    BankLineNotFoundError,
     BankMatchMismatchError,
+    BankStatementConflictError,
     VoucherAlreadyMatchedError,
 )
 from myntos.domain.bank.models import (
@@ -30,6 +32,7 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import BANK_ACCOUNT
 from myntos.domain.ledger.errors import ClosedFinancialYearError
 from myntos.domain.ledger.models import (
+    Account,
     Company,
     CompanyBankAccount,
     FinancialYear,
@@ -40,6 +43,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 
 from ._common import (
+    _MAX_PG_INT32,
     _ORE,
     MATCH_CONFIRMED,
     MATCH_INTERNAL_TRANSFER,
@@ -65,10 +69,13 @@ async def _assert_line_period_open(
     """Refuse bank reconciliation changes inside a locked month or closed financial year."""
     await period_locks.require_period_open(db, company=company, on=on)
     financial_year = await db.scalar(
-        select(FinancialYear).where(
+        select(FinancialYear)
+        .where(
             FinancialYear.company_id == company.id,
             FinancialYear.year == on.year,
         )
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
     )
     if financial_year is not None and financial_year.closed_at is not None:
         raise ClosedFinancialYearError(
@@ -215,6 +222,9 @@ async def confirm_match(
     from the company next door is not found rather than linked.
     """
     line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
+    # Resolve the voucher inside ``company`` before judging line state or period
+    # locks so a sibling company's voucher id always answers 404.
+    voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     await _assert_line_period_open(
@@ -223,13 +233,24 @@ async def confirm_match(
         on=line.booking_date,
         action="banklinjen kan avstemmes",
     )
-    voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    from .booking import (
+        _lock_matching_psd2_instructions,
+        _mark_matching_psd2_instruction_settled,
+    )
+
+    locked_psd2 = await _lock_matching_psd2_instructions(db, company=company, line=line)
+    # Lock Transaction FOR UPDATE after BankStatementLine and BankPaymentInstruction
+    # (canonical order) so concurrent confirm_match / match_multiple_vouchers /
+    # split_voucher_across_lines / book_psd2_payment stay serialized & deadlock-free.
+    await db.execute(select(Transaction.id).where(Transaction.id == voucher.id).with_for_update())
     await _assert_explains(db, line, voucher)
     linked = await _link(db, line, voucher, kind=MATCH_CONFIRMED, user_id=user_id)
-    from .booking import _mark_matching_psd2_instruction_settled
-
     await _mark_matching_psd2_instruction_settled(
-        db, company=company, line=linked, transaction=voucher
+        db,
+        company=company,
+        line=linked,
+        transaction=voucher,
+        locked_instructions=locked_psd2,
     )
     return linked
 
@@ -278,6 +299,16 @@ async def list_unmatched_bank_vouchers(
         )
         .scalar_subquery()
     )
+    bank_line_exists = (
+        select(TransactionLine.id)
+        .join(Account, Account.id == TransactionLine.account_id)
+        .where(
+            TransactionLine.transaction_pk == Transaction.id,
+            Account.company_id == company.id,
+            or_(Account.account_number == BANK_ACCOUNT, Account.is_bank_account.is_(True)),
+        )
+        .exists()
+    )
     query = (
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -286,6 +317,7 @@ async def list_unmatched_bank_vouchers(
             Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_(None),
             ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+            bank_line_exists,
             Transaction.id.not_in(claimed),
             Transaction.id.not_in(claimed_multi),
             Transaction.id.not_in(claimed_split),
@@ -409,6 +441,16 @@ async def match_multiple_vouchers(
         company=company,
         on=line.booking_date,
         action="banklinjen kan avstemmes",
+    )
+
+    # Lock target vouchers in ascending Transaction.id order (after BankStatementLine)
+    # before checking cross-table uniqueness so concurrent confirm_match /
+    # match_multiple_vouchers / split_voucher_across_lines stay serialized & deadlock-free.
+    await db.execute(
+        select(Transaction.id)
+        .where(Transaction.id.in_(sorted(unique_pks)))
+        .order_by(Transaction.id.asc())
+        .with_for_update()
     )
 
     rev_ids = await reversed_vouchers(db, unique_pks)
@@ -544,91 +586,197 @@ async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> B
     posted; if that is what was wrong, the register's reversal is the way to
     undo it.
     """
-    line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
+    # Resolve sibling/paired line IDs unlocked first, then lock every involved
+    # BankStatementLine in ascending id order so concurrent remove_match calls on
+    # opposite legs of a split voucher or internal transfer cannot deadlock AB-BA.
+    if line_pk < 1 or line_pk > _MAX_PG_INT32:
+        raise BankLineNotFoundError("finner ikke banklinjen")
+    target_row = (
+        await db.execute(
+            select(BankStatementLine.id, BankStatementLine.match_kind).where(
+                BankStatementLine.id == line_pk,
+                BankStatementLine.company_id == company.id,
+            )
+        )
+    ).first()
+    if target_row is None:
+        raise BankLineNotFoundError("finner ikke banklinjen")
+
+    ids_to_lock: set[int] = {int(target_row.id)}
+    if target_row.match_kind == MATCH_SPLIT_VOUCHER:
+        split_tx_pk = await db.scalar(
+            select(BankVoucherSplitLine.transaction_pk).where(
+                BankVoucherSplitLine.company_id == company.id,
+                BankVoucherSplitLine.bank_line_id == line_pk,
+            )
+        )
+        if split_tx_pk is not None:
+            ids_to_lock.update(
+                int(sid)
+                for sid in await db.scalars(
+                    select(BankVoucherSplitLine.bank_line_id).where(
+                        BankVoucherSplitLine.company_id == company.id,
+                        BankVoucherSplitLine.transaction_pk == split_tx_pk,
+                    )
+                )
+            )
+    elif target_row.match_kind == MATCH_INTERNAL_TRANSFER:
+        pair_ids = (
+            await db.execute(
+                select(BankLineTransferPair.from_line_id, BankLineTransferPair.to_line_id).where(
+                    BankLineTransferPair.company_id == company.id,
+                    or_(
+                        BankLineTransferPair.from_line_id == line_pk,
+                        BankLineTransferPair.to_line_id == line_pk,
+                    ),
+                )
+            )
+        ).first()
+        if pair_ids is not None:
+            ids_to_lock.update((int(pair_ids.from_line_id), int(pair_ids.to_line_id)))
+
+    # Lock every involved BankStatementLine in strict ascending ID order. If a
+    # concurrent split/transfer was committed after our unlocked pre-read and
+    # reveals a sibling with a lower ID than what we already locked, roll back
+    # the savepoint and re-lock the expanded set in ascending ID order so two
+    # concurrent remove_match calls never AB-BA deadlock.
+    locked_by_id: dict[int, BankStatementLine] = {}
+    line: BankStatementLine | None = None
+    split_row: BankVoucherSplitLine | None = None
+    sibling_line_ids: list[int] = []
+    pair_row: BankLineTransferPair | None = None
+    paired_ids: list[int] = []
+
+    for _ in range(4):
+        async with db.begin_nested() as sp:
+            locked_lines = list(
+                await db.scalars(
+                    select(BankStatementLine)
+                    .where(
+                        BankStatementLine.company_id == company.id,
+                        BankStatementLine.id.in_(sorted(ids_to_lock)),
+                    )
+                    .options(selectinload(BankStatementLine.voucher_matches))
+                    .order_by(BankStatementLine.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            locked_by_id = {row.id: row for row in locked_lines}
+            line = locked_by_id.get(line_pk)
+            if line is None:
+                raise BankLineNotFoundError("finner ikke banklinjen")
+
+            discovered_ids: set[int] = set()
+            split_row = None
+            sibling_line_ids = []
+            pair_row = None
+            paired_ids = []
+
+            if line.match_kind == MATCH_SPLIT_VOUCHER:
+                split_row = await db.scalar(
+                    select(BankVoucherSplitLine).where(
+                        BankVoucherSplitLine.company_id == company.id,
+                        BankVoucherSplitLine.bank_line_id == line.id,
+                    )
+                )
+                if split_row is not None:
+                    sibling_line_ids = sorted(
+                        {
+                            int(sid)
+                            for sid in await db.scalars(
+                                select(BankVoucherSplitLine.bank_line_id).where(
+                                    BankVoucherSplitLine.company_id == company.id,
+                                    BankVoucherSplitLine.transaction_pk == split_row.transaction_pk,
+                                )
+                            )
+                        }
+                    )
+                    discovered_ids.update(sibling_line_ids)
+            elif line.match_kind == MATCH_INTERNAL_TRANSFER:
+                pair_row = await db.scalar(
+                    select(BankLineTransferPair).where(
+                        BankLineTransferPair.company_id == company.id,
+                        or_(
+                            BankLineTransferPair.from_line_id == line.id,
+                            BankLineTransferPair.to_line_id == line.id,
+                        ),
+                    )
+                )
+                if pair_row is not None:
+                    paired_ids = sorted({int(pair_row.from_line_id), int(pair_row.to_line_id)})
+                    discovered_ids.update(paired_ids)
+
+            missing_ids = sorted(discovered_ids - set(locked_by_id))
+            if not missing_ids:
+                break
+            ids_to_lock.update(missing_ids)
+            if min(missing_ids) < max(locked_by_id):
+                await sp.rollback()
+                continue
+            for extra in await db.scalars(
+                select(BankStatementLine)
+                .where(
+                    BankStatementLine.company_id == company.id,
+                    BankStatementLine.id.in_(missing_ids),
+                )
+                .options(selectinload(BankStatementLine.voucher_matches))
+                .order_by(BankStatementLine.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ):
+                locked_by_id[extra.id] = extra
+            break
+    else:
+        raise BankStatementConflictError(
+            "avstemmingen på banklinjen ble endret samtidig. Prøv igjen"
+        )
+
+    assert line is not None  # noqa: S101 - guaranteed by loop exit above
     await _assert_line_period_open(
         db,
         company=company,
         on=line.booking_date,
         action="avstemmingen kan fjernes",
     )
-    if line.match_kind == MATCH_SPLIT_VOUCHER:
-        split_row = await db.scalar(
-            select(BankVoucherSplitLine).where(
+    if line.match_kind == MATCH_SPLIT_VOUCHER and split_row is not None:
+        siblings = [locked_by_id[sid] for sid in sibling_line_ids if sid in locked_by_id]
+        for sibling in siblings:
+            await _assert_line_period_open(
+                db,
+                company=company,
+                on=sibling.booking_date,
+                action="avstemmingen kan fjernes",
+            )
+        await db.execute(
+            delete(BankVoucherSplitLine).where(
                 BankVoucherSplitLine.company_id == company.id,
-                BankVoucherSplitLine.bank_line_id == line.id,
+                BankVoucherSplitLine.transaction_pk == split_row.transaction_pk,
             )
         )
-        if split_row is not None:
-            sibling_line_ids = list(
-                await db.scalars(
-                    select(BankVoucherSplitLine.bank_line_id).where(
-                        BankVoucherSplitLine.company_id == company.id,
-                        BankVoucherSplitLine.transaction_pk == split_row.transaction_pk,
-                    )
-                )
+        for sibling in siblings:
+            sibling.match_kind = None
+            sibling.matched_at = None
+            sibling.matched_by_user_id = None
+    if line.match_kind == MATCH_INTERNAL_TRANSFER and pair_row is not None:
+        paired_lines = [locked_by_id[pid] for pid in paired_ids if pid in locked_by_id]
+        for paired in paired_lines:
+            await _assert_line_period_open(
+                db,
+                company=company,
+                on=paired.booking_date,
+                action="avstemmingen kan fjernes",
             )
-            siblings = list(
-                await db.scalars(
-                    select(BankStatementLine).where(
-                        BankStatementLine.company_id == company.id,
-                        BankStatementLine.id.in_(sibling_line_ids),
-                    )
-                )
-            )
-            for sibling in siblings:
-                await _assert_line_period_open(
-                    db,
-                    company=company,
-                    on=sibling.booking_date,
-                    action="avstemmingen kan fjernes",
-                )
-            await db.execute(
-                delete(BankVoucherSplitLine).where(
-                    BankVoucherSplitLine.company_id == company.id,
-                    BankVoucherSplitLine.transaction_pk == split_row.transaction_pk,
-                )
-            )
-            for sibling in siblings:
-                sibling.match_kind = None
-                sibling.matched_at = None
-                sibling.matched_by_user_id = None
-    if line.match_kind == MATCH_INTERNAL_TRANSFER:
-        pair_row = await db.scalar(
-            select(BankLineTransferPair).where(
+        await db.execute(
+            delete(BankLineTransferPair).where(
                 BankLineTransferPair.company_id == company.id,
-                or_(
-                    BankLineTransferPair.from_line_id == line.id,
-                    BankLineTransferPair.to_line_id == line.id,
-                ),
+                BankLineTransferPair.id == pair_row.id,
             )
         )
-        if pair_row is not None:
-            paired_ids = [pair_row.from_line_id, pair_row.to_line_id]
-            paired_lines = list(
-                await db.scalars(
-                    select(BankStatementLine).where(
-                        BankStatementLine.company_id == company.id,
-                        BankStatementLine.id.in_(paired_ids),
-                    )
-                )
-            )
-            for paired in paired_lines:
-                await _assert_line_period_open(
-                    db,
-                    company=company,
-                    on=paired.booking_date,
-                    action="avstemmingen kan fjernes",
-                )
-            await db.execute(
-                delete(BankLineTransferPair).where(
-                    BankLineTransferPair.company_id == company.id,
-                    BankLineTransferPair.id == pair_row.id,
-                )
-            )
-            for paired in paired_lines:
-                paired.match_kind = None
-                paired.matched_at = None
-                paired.matched_by_user_id = None
+        for paired in paired_lines:
+            paired.match_kind = None
+            paired.matched_at = None
+            paired.matched_by_user_id = None
     line.transaction_pk = None
     line.transaction = None
     line.voucher_matches.clear()

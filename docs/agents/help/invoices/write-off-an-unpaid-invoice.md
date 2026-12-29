@@ -27,7 +27,7 @@ MVA-melding.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The invoice is issued and has an open balance («Ubetalt», «Delvis betalt», «Forfalt», or
   «Delvis betalt, forfalt»).
 - To reclaim VAT under merverdiavgiftsloven § 4-7, the loss must be considered final

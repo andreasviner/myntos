@@ -8,7 +8,7 @@
  * the person, never something this code splits.
  */
 
-import { normaliseAmount } from '../amount';
+import { isZeroDecimal, normaliseAmount } from '../amount';
 import type {
   CreateCustomsDeclarationPayload,
   CustomsDeclaration,
@@ -18,7 +18,8 @@ import type {
 } from '../api_skatt_ekstra';
 import { kroner } from '../format';
 import { t } from '../i18n';
-import { formatOre, parseOre } from '../likviditet';
+import { formatOre } from '../likviditet';
+import { parseNorwegianAmount } from '../number_parse';
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -30,14 +31,36 @@ export interface TypedAmounts {
   ownBasis: string;
 }
 
+/**
+ * Parse a canonical API decimal string into exact integer øre (BigInt) with
+ * `allowThousandsDot: false` and `-0` normalized to `0n`.
+ */
+function parseCanonicalOre(raw: string): bigint {
+  const norm = parseNorwegianAmount(raw, {
+    decimals: 6,
+    emptyAsZero: true,
+    allowThousandsDot: false,
+    stripCurrency: false,
+  });
+  if (norm === null) return 0n;
+  const negative = norm.startsWith('-');
+  const unsigned = negative ? norm.slice(1) : norm;
+  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
+  const fracPadded = (fracPart + '00').slice(0, 2);
+  const magnitude = BigInt(wholePart || '0') * 100n + BigInt(fracPadded);
+  return negative && magnitude !== 0n ? -magnitude : magnitude;
+}
+
 /** The typed amount as the API reads it, or `null` when it is not a usable amount. */
 function amount(raw: string): string | null {
   const read = normaliseAmount(raw.trim());
-  return read === null || read.startsWith('-') ? null : read;
+  if (read === null) return null;
+  if (isZeroDecimal(read)) return '0';
+  return read.startsWith('-') ? null : read;
 }
 
 export function isPositive(value: string | null): boolean {
-  return value !== null && parseOre(value) > 0n;
+  return value !== null && parseCanonicalOre(value) > 0n;
 }
 
 export function declarationAmounts(
@@ -96,7 +119,7 @@ export function basisPreview(typed: TypedAmounts): string {
   if (charges === undefined || !isPositive(charges)) {
     return t(`Mva-grunnlag: ${kroner(value)}`, `VAT basis: ${kroner(value)}`);
   }
-  const sum = kroner(formatOre(parseOre(value) + parseOre(charges)));
+  const sum = kroner(formatOre(parseCanonicalOre(value) + parseCanonicalOre(charges)));
   return t(
     `Mva-grunnlag: ${kroner(value)} + ${kroner(charges)} = ${sum}`,
     `VAT basis: ${kroner(value)} + ${kroner(charges)} = ${sum}`,
@@ -128,8 +151,8 @@ function sumOfParts(value: string, charges: string | null): string {
 /** The same for a row in a file that is previewed or just imported. */
 export function importRowBreakdown(row: CustomsImportRow): string {
   if (row.vat_basis_nok === null || row.customs_value_nok === null) return '';
-  const parts = parseOre(row.customs_value_nok) + parseOre(row.import_charges_nok ?? '0');
-  return parts === parseOre(row.vat_basis_nok)
+  const parts = parseCanonicalOre(row.customs_value_nok) + parseCanonicalOre(row.import_charges_nok ?? '0');
+  return parts === parseCanonicalOre(row.vat_basis_nok)
     ? sumOfParts(row.customs_value_nok, row.import_charges_nok)
     : t('oppgitt i filen', 'given in the file');
 }
@@ -183,7 +206,8 @@ export function basisCorrection(
   if (ownBasis === null || !isPositive(ownBasis)) return { ok: false, error: ownBasisError() };
   payload.vat_basis_nok = ownBasis;
   const unchanged =
-    item.import_charges_nok !== null && parseOre(item.import_charges_nok) === parseOre(charges);
+    item.import_charges_nok !== null &&
+    parseCanonicalOre(item.import_charges_nok) === parseCanonicalOre(charges);
   if (!chargesLeftEmpty && !unchanged) payload.import_charges_nok = charges;
   return { ok: true, value: payload };
 }

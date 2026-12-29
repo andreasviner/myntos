@@ -142,7 +142,7 @@ def birth_date_from_fnr(fnr: str) -> date | None:
     (day - 40), and Skatteetaten Tenor synthetic numbers (month - 80). Returns
     ``None`` if the encoded calendar date is not a valid date.
     """
-    if len(fnr) != 11 or not fnr.isdigit():
+    if len(fnr) != 11 or not fnr.isascii() or not fnr.isdigit():
         return None
     day = int(fnr[0:2])
     month = int(fnr[2:4])
@@ -239,7 +239,7 @@ def needs_fnr_reencrypt(
     except (InvalidToken, UnicodeDecodeError):
         return True
     if company_id is not None and stored_hmac is not None:
-        return stored_hmac != fnr_hmac(company_id, plain, settings=cfg)
+        return not hmac.compare_digest(stored_hmac, fnr_hmac(company_id, plain, settings=cfg))
     return False
 
 

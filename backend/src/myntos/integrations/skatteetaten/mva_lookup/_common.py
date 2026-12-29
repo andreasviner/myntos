@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import sys
@@ -15,9 +14,13 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.integrations._http_safety import parse_iso_datetime as _parse_datetime
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.skatteetaten._common import (
     clean_text,
     parse_error_payload,
+    parse_json_decimal,
+    safe_error_code,
+    strip_control_chars,
 )
 from myntos.integrations.skatteetaten._common import (
     parse_iso_date as _parse_date,
@@ -36,9 +39,9 @@ _HTTP_TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 _ORE = Decimal("0.01")
 _ZERO = Decimal("0.00")
 
-_ORGNR_RE = re.compile(r"^\d{9}$")
+_ORGNR_RE = re.compile(r"^[0-9]{9}$")
 _TERMIN_RE = re.compile(r"(?:^|[^0-9])(?:t|termin\s*)?([1-9]|1[0-2])(?:$|[^0-9])", re.IGNORECASE)
-_YEAR_RE = re.compile(r"\b(20\d{2})\b")
+_YEAR_RE = re.compile(r"\b(20[0-9]{2})\b")
 
 _PERIOD_NAME_TO_INDEX: dict[str, int] = {
     "januar-februar": 1,
@@ -284,17 +287,52 @@ def _validate_orgnr(orgnr: str) -> str:
     return orgnr
 
 
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"unsupported JSON numeric constant: {token}")
-
-
 def _parse_json_decimal(response: httpx.Response) -> Any:
     """Parse JSON with floats decoded directly to :class:`Decimal` (no binary float hop)."""
-    return json.loads(
-        response.content.decode("utf-8"),
-        parse_float=Decimal,
-        parse_constant=_reject_json_constant,
-    )
+    return parse_json_decimal(response)
+
+
+def _first_present(*values: Any) -> Any:
+    """Return the first value that is not ``None`` (preserving falsy ``0``/``False``)."""
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
+def _verify_response_orgnr(raw_value: Any, *, expected_orgnr: str, label: str) -> None:
+    """Reject a Skatteetaten MVA lookup payload carrying a different or malformed orgnr."""
+    if raw_value is None:
+        return
+    if isinstance(raw_value, bool) or not isinstance(raw_value, (str, int)):
+        logger.error("Skatteetaten %s answered with invalid organisation identifier", label)
+        raise SkatteetatenMvaLookupError(
+            f"Svaret fra Skatteetatens {label} tilhører et annet organisasjonsnummer.",
+            status_code=502,
+        )
+    raw_text = str(raw_value)
+    if strip_control_chars(raw_text) != raw_text:
+        logger.error("Skatteetaten %s answered with invalid organisation identifier", label)
+        raise SkatteetatenMvaLookupError(
+            f"Svaret fra Skatteetatens {label} tilhører et annet organisasjonsnummer.",
+            status_code=502,
+        )
+    raw_cleaned = raw_text.strip()
+    if not raw_cleaned:
+        return
+    if len(raw_cleaned) > 32:
+        logger.error("Skatteetaten %s answered with invalid organisation identifier", label)
+        raise SkatteetatenMvaLookupError(
+            f"Svaret fra Skatteetatens {label} tilhører et annet organisasjonsnummer.",
+            status_code=502,
+        )
+    digits = "".join(ch for ch in raw_cleaned if ch.isascii() and ch.isdigit())
+    if not digits or digits != expected_orgnr:
+        logger.error("Skatteetaten %s answered for a different organisation", label)
+        raise SkatteetatenMvaLookupError(
+            f"Svaret fra Skatteetatens {label} tilhører et annet organisasjonsnummer.",
+            status_code=502,
+        )
 
 
 def _parse_int(value: Any) -> int | None:
@@ -302,8 +340,10 @@ def _parse_int(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if len(cleaned) <= 18 and cleaned.isascii() and cleaned.isdigit():
+            return int(cleaned)
     return None
 
 
@@ -333,41 +373,46 @@ def _normalize_period_type(value: Any) -> str | None:
     text = _clean_text(value, max_len=64)
     if text is None:
         return None
-    low = text.lower().replace("_", "").replace("-", "").replace(" ", "")
+    low = text.lower().replace("å", "aa").replace("_", "").replace("-", "").replace(" ", "")
+    if "halvaar" in low or "seksmaaned" in low or "6m" in low:
+        return "seksMaaneder"
+    if "halvmaaned" in low:
+        return "halvMaaned"
     if "tremaaned" in low or "kvartal" in low or "3m" in low:
         return "treMaaneder"
     if "tomaaned" in low or "2m" in low:
         return "toMaaneder"
-    if "maaned" in low or "måned" in low or "1m" in low:
+    if "maaned" in low or "1m" in low:
         return "maaned"
-    if "aar" in low or "år" in low:
+    if "aar" in low:
         return "aar"
     return text
 
 
 def _normalize_term_status(raw_status: Any, *, deadline: date | None, today: date) -> str:
     text = (_clean_text(raw_status, max_len=64) or "").lower()
-    if any(token in text for token in ("fritatt", "unntatt", "ikke_pliktig", "ikke pliktig")):
+    compact = re.sub(r"[\s_-]+", "", text)
+    if any(token in compact for token in ("fritatt", "unntatt", "ikkepliktig", "exempt")):
         return "fritatt"
-    if any(token in text for token in ("forfalt", "overdue", "purret", "mangler")):
+    if any(token in compact for token in ("forfalt", "overdue", "purret", "mangler")):
         return "forfalt"
     if any(
-        token in text
+        token in compact
         for token in (
-            "ikke_levert",
-            "ikke levert",
-            "ikke_mottatt",
-            "ikke mottatt",
-            "ikke_innlevert",
-            "ikke innlevert",
-            "not_submitted",
-            "not submitted",
+            "ikkelevert",
+            "ikkemottatt",
+            "ikkeinnlevert",
+            "ikkegodkjent",
+            "ikkefastsatt",
+            "notsubmitted",
+            "notdelivered",
+            "notreceived",
             "unsubmitted",
         )
-    ):
+    ) or compact.startswith(("ikke", "not", "un")):
         return "forfalt" if deadline is not None and deadline < today else "ikke_levert"
     if any(
-        token in text
+        token in compact
         for token in ("levert", "mottatt", "innlevert", "godkjent", "fastsatt", "submitted")
     ):
         return "levert"
@@ -379,11 +424,12 @@ def _normalize_term_status(raw_status: Any, *, deadline: date | None, today: dat
 def _parse_error(response: httpx.Response, label: str) -> SkatteetatenMvaLookupError:
     default = f"Skatteetaten {label} svarte HTTP {response.status_code}."
     parsed = parse_error_payload(response, default_message=default)
+    safe_corr = scrub_fnr_text(parsed.correlation_id, limit=64) if parsed.correlation_id else None
     return SkatteetatenMvaLookupError(
         default,
         status_code=response.status_code,
-        code=parsed.code,
-        correlation_id=parsed.correlation_id,
+        code=safe_error_code(parsed.code),
+        correlation_id=safe_corr,
     )
 
 
@@ -410,6 +456,7 @@ __all__ = [
     "SkatteetatenMvaLookupNotConfiguredError",
     "_clean_text",
     "_client",
+    "_first_present",
     "_has_maskinporten_scope",
     "_normalize_category",
     "_normalize_period_type",
@@ -421,6 +468,7 @@ __all__ = [
     "_parse_json_decimal",
     "_pkg_client",
     "_validate_orgnr",
+    "_verify_response_orgnr",
     "is_maskinporten_configured",
     "is_melding_fetch_configured",
     "is_register_configured",

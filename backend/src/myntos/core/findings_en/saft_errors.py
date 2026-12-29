@@ -94,6 +94,18 @@ EXACT_EN: dict[str, str] = {
     "regnskapsdumpen inneholder ingen bilag eller regnskapsår å lese inn": (
         "The accounting dump contains no vouchers or financial years to import."
     ),
+    "regnskapsdumpen inneholder ugyldig regnskapsår": (
+        "The accounting dump contains an invalid financial year."
+    ),
+    "regnskapsdumpen spenner over for mange år (maks 100 år)": (
+        "The accounting dump spans too many years (maximum 100 years)."
+    ),
+    "regnskapsdumpen har ugyldig dato på et bilag": (
+        "The accounting dump contains an invalid date on a voucher."
+    ),
+    "regnskapsdumpen har ugyldig beløp i et bilag": (
+        "The accounting dump contains an invalid amount on a voucher."
+    ),
     # --- xlsx_reader.py --------------------------------------------------------------
     "Excel-filen inneholder en DTD-deklarasjon og blir ikke lest": (
         "The Excel file contains a DTD declaration and will not be read."
@@ -110,6 +122,12 @@ EXACT_EN: dict[str, str] = {
     ),
     "Excel-filen inneholder for mye tekstdata og kan ikke leses": (
         "The Excel file contains too much text data and cannot be read."
+    ),
+    "Excel-filen har flere ark som peker til samme arkfil og kan ikke leses": (
+        "The Excel file has multiple sheets pointing to the same worksheet file and cannot be read."
+    ),
+    "Excel-filen inneholder for mange celler og kan ikke leses": (
+        "The Excel file contains too many cells and cannot be read."
     ),
     "filen er ikke et gyldig Excel-regneark (.xlsx)": (
         "The file is not a valid Excel workbook (.xlsx)."
@@ -491,12 +509,24 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Export the SAF-T file for a shorter period.",
     ),
     (
+        re.compile(
+            r"^[Ff]ilen har mer enn ([\d\s\u00a0]+) bilag, som er flere enn Myntos "
+            r"henter på en gang\. Ta ut SAF-T-filen for en kortere periode\.?$"
+        ),
+        r"The file has more than \1 vouchers, which exceeds what Myntos imports at once. "
+        r"Export the SAF-T file for a shorter period.",
+    ),
+    (
         re.compile(r"^[Bb]eløpet (.+?) i (\S+) kan ikke leses\.?$"),
         r"The amount \1 in \2 cannot be read.",
     ),
     (
         re.compile(r"^[Bb]eløpet (.+?) i (\S+) har brøkdeler av et øre\.?$"),
         r"The amount \1 in \2 has fractions of an øre.",
+    ),
+    (
+        re.compile(r"^[Mm]va-satsen i filen, (.+?), er ugyldig\.?$"),
+        r"VAT rate \1 in the file is invalid.",
     ),
     (
         re.compile(r"^[Ff]ilen sier ikke når utvalget starter\.?$"),
@@ -673,6 +703,18 @@ PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"This file covers \1 to \2. Comparison requires a file starting 1 January: "
         r"export the SAF-T file for the whole year.",
+    ),
+    (
+        re.compile(
+            r"^[Ff]ilen gjelder (\S+) til (\S+)\. Sammenligningen trenger en fil for "
+            r"ett regnskapsår: ta ut SAF-T-filen for ett år om gangen\.?$"
+        ),
+        r"This file covers \1 to \2. Comparison requires a file for a single financial "
+        r"year: export the SAF-T file one year at a time.",
+    ),
+    (
+        re.compile(r"^«Til og med» må være 1\. januar (\d{4}) eller senere\.?$"),
+        r"'To date' must be 1 January \1 or later.",
     ),
     # --- jobs/lifecycle.py & jobs/state.py -------------------------------------------
     (

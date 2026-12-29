@@ -26,15 +26,15 @@ It is for every business, not only farms.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The bilag (the settlement, the payout report or the receipt) at hand, with
   the amount of every line. Each amount is entered **with** VAT, as printed.
 
 ## Steps
 
 1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
-2. Upload the bilag as usual and let Myntos read it, or click «Ingen bilag?
-   Fyll inn manuelt». The date, «Motpart» and «Beskrivelse» apply to the whole
+2. Upload the bilag as usual and let Myntos read it, or click «Fyll inn
+   detaljer manuelt». The date, «Motpart» and «Beskrivelse» apply to the whole
    payment.
 3. Under «Hva gjaldt det?», click «Del opp i flere linjer». The type, the
    amount and the VAT code already chosen become the first line, and an empty
@@ -52,7 +52,7 @@ It is for every business, not only farms.
 5. Click «Legg til linje» for each further line, and «Fjern» to take one away.
 6. Read the sum under the lines: «Til sammen 6 800,00 kr inn på kontoen. Sjekk
    at det stemmer med det banken viser.» It must match the bank statement.
-7. Press «Registrer betaling» (or «Registrer inntekt» when the net movement is
+7. Press «Registrer utgift» (or «Registrer inntekt» when the net movement is
    money in). The payment is posted at once as one bilag, and cannot be deleted
    afterwards.
 8. To go back to one type and one amount before posting, click «Tilbake til en

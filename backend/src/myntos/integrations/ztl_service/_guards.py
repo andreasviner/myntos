@@ -89,6 +89,7 @@ async def find_active_supplier_invoice_payment(
     exclude_batch_id: int | None = None,
     invoice_total: Decimal | None = None,
     requested_amount: Decimal | None = None,
+    invoice_currency: str | None = None,
 ) -> OutgoingPaymentConflict | None:
     """Return any active/completed PSD2 payment or exported pain.001 batch for this bill."""
     return await find_outgoing_supplier_invoice_payment(
@@ -100,6 +101,7 @@ async def find_active_supplier_invoice_payment(
         exclude_batch_id=exclude_batch_id,
         invoice_total=invoice_total,
         requested_amount=requested_amount,
+        invoice_currency=invoice_currency,
     )
 
 

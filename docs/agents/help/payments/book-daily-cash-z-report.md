@@ -18,13 +18,13 @@ At the end of each trading day, a Norwegian cash register prints a numbered Z-re
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to book. A «Leser» or «Revisor» can preview the voucher lines but cannot post.
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to book. A «Leser» or «Revisor» can preview the voucher lines but cannot post.
 - Have the cash register's Z-report ready (date, Z-number, gross sales per VAT rate, and counted totals for cash, card, Vipps, or gift cards).
 - Check that the company shown at the top right of the screen is the right one.
 
 ## Steps
 
-1. Click the company name at the top right and open «Oppgjør og Z-rapport» (`https://myntos.no/oppgjor/`).
+1. Open «Mer» in the top menu → «Oppgjør og Z-rapport» (`https://myntos.no/oppgjor/`).
 2. Click the tab «Dagsoppgjør (Z-rapport)».
 3. Fill in «Oppgjørsdato», «Z-rapportnummer» (for example `Z-0042`), and an optional «Beskrivelse».
 4. Under «Salg per mva-sats (brutto inkl. mva)», choose the «MVA-kode» (`3` for 25 %, `31` for 15 %, `33` for 12 %, `5` or `6` for 0 %, or `0` if not VAT-registered) and enter «Brutto beløp (inkl. mva)». Press «Legg til salgslinje» for each additional VAT rate on the Z-report.

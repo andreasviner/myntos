@@ -80,9 +80,9 @@ You have an access token and the `company_id` (see
 
 - Reading (`GET`) needs `read`.
 - Creating, updating, and deleting unposted register rows or formue valuations
-  need `write` and the person's role «Medlem», «Administrator» or «Eier».
+  need `write` and the person's role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - Booking immutable ledger vouchers (`overforing`, `kjop`, `salg`, `utbytte`,
-  `verdiendring`, and `reverser`) needs `post` and «Medlem», «Administrator» or
+  `verdiendring`, and `reverser`) needs `post` and «Medlem», «Regnskapsfører», «Administrator» or
   «Eier». Writes and posts may answer **202** `approval_pending` (see
   [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - On every write or post, send `Myntos-Note: <one sentence for the person>`
@@ -134,7 +134,7 @@ You have an access token and the `company_id` (see
      `dividends_received`, `realized_gain_loss` (decimal strings; leave at `0`
      when booking the first purchase via `/kjop`, or enter opening balance when
      migrating an existing holding).
-   - `fritaksmetoden_eligible` (boolean, default `true`), `acquired_on`,
+   - `fritaksmetoden_eligible` (boolean, default `false`), `acquired_on`,
      `disposed_on`, `note`.
 3. `PATCH /api/v1/companies/{company_id}/verdipapirer/{security_id}`: update
    metadata or manual fields on an owned security.

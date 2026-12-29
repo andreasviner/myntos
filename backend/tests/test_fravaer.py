@@ -985,12 +985,12 @@ def test_6g_cap_uses_may_1_effective_date_and_first_absence_day_for_nav_refunds(
     )
     assert dec_nav.status_code == 201, dec_nav.text
     assert dec_nav.json()["period_from"] == "2026-01-05"
-    expected_dec = (Decimal("65080.00") * Decimal("9") / Decimal("21.67")).quantize(Decimal("0.01"))
+    expected_dec = (Decimal("780960.00") * Decimal("9") / Decimal("260")).quantize(Decimal("0.01"))
     assert Decimal(dec_nav.json()["refund_amount"]) == expected_dec
 
     # 4) Sick leave starting 20 Apr 2026 .. 15 May 2026: AGP pushes period_from to 6 May 2026
-    #    (after 1 May!), yet skjæringstidspunktet is 20 Apr 2026 -> must still use 65 080.00 kr/mnd.
-    #    Workdays 2026-05-06..2026-05-15 (14 May 2026 is Ascension Day holiday!) = 7 workdays.
+    #    (after 1 May!), yet skjæringstidspunktet is 20 Apr 2026 -> must still use 780 960.00 kr/yr.
+    #    NAV pays Mon-Fri weekdays including public holidays (Ascension Day 14 May 2026) = 8 days.
     apr_syk = write(
         fravaer_client,
         "POST",
@@ -1020,11 +1020,11 @@ def test_6g_cap_uses_may_1_effective_date_and_first_absence_day_for_nav_refunds(
     )
     assert apr_nav.status_code == 201, apr_nav.text
     assert apr_nav.json()["period_from"] == "2026-05-06"
-    expected_apr = (Decimal("65080.00") * Decimal("7") / Decimal("21.67")).quantize(Decimal("0.01"))
+    expected_apr = (Decimal("780960.00") * Decimal("8") / Decimal("260")).quantize(Decimal("0.01"))
     assert Decimal(apr_nav.json()["refund_amount"]) == expected_apr
 
     # 5) Fresh sick leave starting 15 Jun 2026 .. 10 Jul 2026 (>= 16 days gap after 15 May):
-    #    uses May 2026 G (68 274.50 kr/mnd). period_from = 2026-07-01..2026-07-10 = 8 workdays.
+    #    uses May 2026 G (819 294.00 kr/yr). period_from = 2026-07-01..2026-07-10 = 8 weekdays.
     jun_syk = write(
         fravaer_client,
         "POST",
@@ -1053,5 +1053,5 @@ def test_6g_cap_uses_may_1_effective_date_and_first_absence_day_for_nav_refunds(
         json={"booked_date": "2026-07-15"},
     )
     assert jun_nav.status_code == 201, jun_nav.text
-    expected_jun = (Decimal("68274.50") * Decimal("8") / Decimal("21.67")).quantize(Decimal("0.01"))
+    expected_jun = (Decimal("819294.00") * Decimal("8") / Decimal("260")).quantize(Decimal("0.01"))
     assert Decimal(jun_nav.json()["refund_amount"]) == expected_jun

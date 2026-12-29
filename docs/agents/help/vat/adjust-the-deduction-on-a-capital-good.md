@@ -24,15 +24,15 @@ edited afterwards, only reversed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The adjustment amount, worked out already: how much VAT is paid back, or
   how much more may be deducted. Ask an accountant if it has not been
   calculated.
 
 ## Steps
 
-1. Open `https://myntos.no/mva-justeringer/`, or on the MVA page click «på en
-   egen side» in the text at the top.
+1. Open `https://myntos.no/mva-justeringer/` (from «Mer» → «MVA-justeringer»,
+   or click «MVA-justeringer» in the text at the top of `/mva/`).
 2. In «Før en mva-justering», under «Hva gjelder det?», choose «Justering for
    kapitalvare».
 3. «Dato»: the date of the adjustment. It decides which termin's melding it

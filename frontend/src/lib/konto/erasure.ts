@@ -8,7 +8,6 @@ import {
   eraseAccount,
   getErasurePlan,
   listClosedCompanies,
-  providerStartUrl,
   reopenCompany,
   type ClosedCompany,
   type ErasurePlan,
@@ -16,15 +15,10 @@ import {
 } from '../api';
 import { dayInWords } from '../closure';
 import { loadCompanies } from '../company';
-import { el, setStatus, show } from '../dom';
+import { el, maybe, setStatus, show } from '../dom';
 import { orgnummer } from '../format';
 import { clearClientSessionState, setActiveCompany } from '../session';
-
-const PROVIDERS: Record<string, string> = {
-  google: 'Google',
-  microsoft: 'Microsoft',
-  bankid: 'BankID',
-};
+import { renderReauthProviderLinks } from './signin_methods';
 
 const FATE_TEXT: Record<string, string> = {
   leaves: 'Tilgangen din fjernes. Regnskapet blir hos de andre eierne.',
@@ -54,6 +48,15 @@ export function isRecentLoginValid(
   nowMs: number = Date.now(),
 ): boolean {
   return plan.recent_login_until !== null && new Date(plan.recent_login_until).getTime() > nowMs;
+}
+
+/**
+ * Mark a passwordless erasure plan's recent-login proof expired after the
+ * server refuses with `reauthentication_required`, so re-login links appear
+ * immediately even if the client clock lags behind server UTC.
+ */
+export function invalidateRecentLogin(plan: ErasurePlan): ErasurePlan {
+  return plan.requires_password ? plan : { ...plan, recent_login_until: null };
 }
 
 /** True when all required confirmation inputs are complete for account deletion. */
@@ -106,7 +109,7 @@ export function mountKontoErasure(options: {
   const eraseStart = el<HTMLButtonElement>('#slett-start');
   const eraseConfirm = el<HTMLButtonElement>('#slett-bekreft');
   const understood = el<HTMLInputElement>('#forstar');
-  const passwordInput = el<HTMLInputElement>('input[name="password"]');
+  const passwordInput = el<HTMLInputElement>('input[name="password"]', eraseStep);
   const totpField = el<HTMLLabelElement>('#slett-totp-felt');
   const totpInput = el<HTMLInputElement>('#slett-totp');
   const closedStatus = el<HTMLParagraphElement>('#slettede-status');
@@ -117,7 +120,9 @@ export function mountKontoErasure(options: {
   async function openCompany(companyId: number, where = '/organisasjon/#tilgang'): Promise<void> {
     const companies = await loadCompanies();
     const company = companies.find((candidate) => candidate.id === companyId);
-    if (company === undefined) return;
+    if (company === undefined) {
+      throw new Error('Vi fikk ikke åpnet selskapet.');
+    }
     setActiveCompany(company);
     window.location.href = where;
   }
@@ -126,6 +131,7 @@ export function mountKontoErasure(options: {
     const item = document.createElement('li');
     const text = document.createElement('div');
     const name = document.createElement('strong');
+    name.setAttribute('data-no-translate', '');
     name.textContent = outcome.company_name;
     const fate = document.createElement('span');
     fate.className = 'utfall tider';
@@ -142,8 +148,11 @@ export function mountKontoErasure(options: {
       button.className = 'btn btn-ghost btn-small';
       button.textContent = 'Gå til medlemmene';
       button.addEventListener('click', () => {
+        if (button.disabled) return;
+        button.disabled = true;
         void openCompany(outcome.company_id).catch((error: unknown) => {
           setStatus(options.pageStatus, errorMessage(error, 'Vi fikk ikke åpnet selskapet.'));
+          button.disabled = false;
         });
       });
       actions.append(button);
@@ -153,8 +162,11 @@ export function mountKontoErasure(options: {
         remove.className = 'btn btn-ghost btn-small';
         remove.textContent = 'Slett selskapet …';
         remove.addEventListener('click', () => {
+          if (remove.disabled) return;
+          remove.disabled = true;
           void openCompany(outcome.company_id, '/slett-selskap/').catch((error: unknown) => {
             setStatus(options.pageStatus, errorMessage(error, 'Vi fikk ikke åpnet selskapet.'));
+            remove.disabled = false;
           });
         });
         actions.append(remove);
@@ -168,6 +180,7 @@ export function mountKontoErasure(options: {
     const item = document.createElement('li');
     const text = document.createElement('div');
     const name = document.createElement('strong');
+    name.setAttribute('data-no-translate', '');
     name.textContent = closed.name;
     const when = document.createElement('span');
     when.className = 'tider';
@@ -183,6 +196,7 @@ export function mountKontoErasure(options: {
     reopen.className = 'btn btn-ghost btn-small';
     reopen.textContent = 'Åpne igjen';
     reopen.addEventListener('click', () => {
+      if (reopen.disabled) return;
       reopen.disabled = true;
       reopen.textContent = 'Åpner …';
       void reopenCompany(closed.id)
@@ -233,15 +247,7 @@ export function mountKontoErasure(options: {
       ? 'Kontoen din har ikke passord. Logg inn på nytt for å vise at det er du, og slett kontoen innen ti minutter etterpå.'
       : 'Du logget inn nylig, så det holder som bekreftelse.';
     const providers = el('#leverandorer');
-    providers.replaceChildren(
-      ...(needsLogin ? user.providers : []).map((code) => {
-        const link = document.createElement('a');
-        link.className = 'btn btn-ghost btn-small';
-        link.href = providerStartUrl(code, '/konto/#slett');
-        link.textContent = `Logg inn på nytt med ${PROVIDERS[code] ?? code}`;
-        return link;
-      }),
-    );
+    renderReauthProviderLinks(providers, needsLogin ? user.providers : [], '/konto/#slett');
     updateConfirm();
   }
 
@@ -274,22 +280,18 @@ export function mountKontoErasure(options: {
   }
 
   function leave(): void {
+    eraseStep.reset();
     clearClientSessionState();
+    for (const node of document.querySelectorAll<HTMLElement>('[data-session-name]')) {
+      node.textContent = '';
+    }
+    const headerEmail = maybe('#epost');
+    if (headerEmail !== null) headerEmail.textContent = '';
     for (const id of [
       '#konto-tabs',
       '#panel-sikkerhet',
       '#panel-enheter',
       '#panel-slett',
-      '#epost-kort',
-      '#innloggingsmater',
-      '#sprak-kort',
-      '#mottak-pref-kort',
-      '#tofaktor',
-      '#passnokler',
-      '#innlogginger',
-      '#mobilenheter',
-      '#slettede',
-      '#slett',
       '#page-status',
     ]) {
       show(el(id), false);
@@ -298,6 +300,7 @@ export function mountKontoErasure(options: {
   }
 
   eraseStart.addEventListener('click', () => {
+    syncProof();
     show(eraseStep, true);
     show(eraseStart, false);
     if (plan?.requires_password) passwordInput.focus();
@@ -333,9 +336,22 @@ export function mountKontoErasure(options: {
       .then(leave)
       .catch((error: unknown) => {
         setStatus(eraseStatus, errorMessage(error, 'Vi fikk ikke slettet kontoen.'));
-        if (error instanceof ApiError && error.code === 'erasure_blocked') void refreshPlan();
+        if (error instanceof ApiError && error.code === 'erasure_blocked') {
+          void refreshPlan();
+        } else if (error instanceof ApiError && error.code === 'reauthentication_required') {
+          // A passwordless recent-login window can expire while the confirmation
+          // step is open (or the client clock may lag server UTC); invalidate the
+          // cached deadline before re-rendering proof controls so re-login links
+          // always appear immediately.
+          if (plan !== null) plan = invalidateRecentLogin(plan);
+          syncProof();
+        }
         updateConfirm();
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    eraseStep.reset();
   });
 
   return { refreshPlan, refreshClosed, syncProof };

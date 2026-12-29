@@ -8,7 +8,7 @@ skill: myntos-kontantstrom
 # Describe what a payment was for
 
 Under the upload box on the «Bokfør» page is one box, «Beskrivelse
-(valgfritt)», with the hint «Hva gjaldt betalingen?» (or «Hva gjaldt inntekten?»
+(valgfritt)», with the hint «Hva gjaldt utgiften?» (or «Hva gjaldt inntekten?»
 when «Penger inn» is chosen). It does two jobs. It is
 the text the payment is filed under in the books, and it is what Myntos's AI
 reads the bilag with. Some bilag cannot be understood from the paper alone:
@@ -46,7 +46,7 @@ They need the role «Medlem» or more, and the form open on
    When a reading already exists on the server, Myntos sends a fast follow-up
    without reading the bilag again. The tag says «Din tekst», and their
    sentence is kept as it is; the other fields may change to fit the answer.
-5. Check the fields and press «Registrer betaling» (or «Registrer inntekt» for
+5. Check the fields and press «Registrer utgift» (or «Registrer inntekt» for
    money in). The sentence in the box is what the payment is filed under.
 
 ## Good to know

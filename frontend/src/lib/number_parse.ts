@@ -23,6 +23,8 @@ const THOUSANDS_DOT_MULTI_RE = /^[1-9]\d{0,2}(\.\d{3}){2,}$/;
 const THOUSANDS_DOT_SINGLE_RE = /^[1-9]\d{0,2}\.\d00$/;
 const THOUSANDS_COMMA_MULTI_RE = /^[1-9]\d{0,2}(,\d{3}){2,}$/;
 const THOUSANDS_COMMA_SINGLE_RE = /^[1-9]\d{0,2},\d{3}$/;
+const MIXED_NB_INT_RE = /^[1-9]\d{0,2}(\.\d{3})+$/;
+const MIXED_EN_INT_RE = /^[1-9]\d{0,2}(,\d{3})+$/;
 
 export interface ParseNorwegianAmountOptions {
   /** Maximum decimal places allowed (default 2 for NOK money). */
@@ -72,18 +74,33 @@ export function parseNorwegianAmount(
   let text = raw.replace(WHITESPACE_RE, '').replace(/\u2212/g, '-');
   if (text === '') return emptyAsZero ? '0' : null;
 
-  // Strip optional leading or trailing NOK / kr / kr. currency tokens.
-  if (stripCurrency) {
-    text = text.replace(LEADING_CURRENCY_RE, '').replace(TRAILING_CURRENCY_RE, '');
-    if (text === '') return emptyAsZero ? '0' : null;
-  }
-
   let negative = false;
+  let hasSign = false;
   if (text.startsWith('-')) {
     negative = true;
+    hasSign = true;
     text = text.slice(1);
   } else if (text.startsWith('+')) {
+    hasSign = true;
     text = text.slice(1);
+  }
+
+  // Strip optional leading or trailing NOK / kr / kr. currency tokens (including
+  // pasted signed formats like "-NOK 1,234.50", "−kr 500", or "NOK -1.500").
+  if (stripCurrency) {
+    const hadLeadingCurrency = LEADING_CURRENCY_RE.test(text);
+    text = text.replace(LEADING_CURRENCY_RE, '').replace(TRAILING_CURRENCY_RE, '');
+    if (text === '') return null;
+    if (hadLeadingCurrency && !hasSign) {
+      if (text.startsWith('-')) {
+        negative = true;
+        hasSign = true;
+        text = text.slice(1);
+      } else if (text.startsWith('+')) {
+        hasSign = true;
+        text = text.slice(1);
+      }
+    }
   }
   if (text === '') return null;
 
@@ -97,17 +114,13 @@ export function parseNorwegianAmount(
       // Norwegian / European format: "100.000,50" or "1.250.000,50"
       if (text.indexOf(',') !== lastComma) return null;
       const [intPart = '', fracPart = ''] = text.split(',');
-      if (intPart === '' || intPart.startsWith('.') || intPart.endsWith('.') || intPart.includes('..')) {
-        return null;
-      }
+      if (!MIXED_NB_INT_RE.test(intPart)) return null;
       text = `${intPart.replaceAll('.', '')}.${fracPart}`;
     } else {
       // English format: "100,000.50" or "1,250,000.50"
       if (text.indexOf('.') !== lastDot) return null;
       const [intPart = '', fracPart = ''] = text.split('.');
-      if (intPart === '' || intPart.startsWith(',') || intPart.endsWith(',') || intPart.includes(',,')) {
-        return null;
-      }
+      if (!MIXED_EN_INT_RE.test(intPart)) return null;
       text = `${intPart.replaceAll(',', '')}.${fracPart}`;
     }
   } else if (hasComma) {

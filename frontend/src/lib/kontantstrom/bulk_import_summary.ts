@@ -7,8 +7,14 @@ import type {
   CompanyCatalogue,
   Direction,
 } from '../api';
-import { formatOreNumber, normaliseAmount } from '../amount';
-import { show } from '../dom';
+import {
+  formatOreBigInt,
+  formatOreNumber,
+  normaliseAmount,
+  parseDecimalToOreBigInt,
+} from '../amount';
+import { show, tableCell as bulkCell } from '../dom';
+export { bulkCell };
 import { kroner } from '../format';
 import { t } from '../i18n';
 import { isDeductibleReverseCharge } from '../taxcodes';
@@ -72,13 +78,6 @@ export interface BulkState {
   busy: boolean;
 }
 
-export function bulkCell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className !== undefined) td.className = className;
-  td.textContent = text;
-  return td;
-}
-
 export function bulkStat(label: string, value: string, tone?: 'in' | 'err'): HTMLSpanElement {
   const wrap = document.createElement('span');
   wrap.className = 'bulk-stat';
@@ -102,10 +101,15 @@ export function bulkStat(label: string, value: string, tone?: 'in' | 'err'): HTM
   return wrap;
 }
 
+export function toOreBigInt(value: string | null | undefined): bigint {
+  if (!value) return 0n;
+  return parseDecimalToOreBigInt(value, { emptyAsZero: true }) ?? 0n;
+}
+
 export function toOre(value: string | null | undefined): number {
-  if (!value) return 0;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) : 0;
+  const ore = toOreBigInt(value);
+  const asNum = Number(ore);
+  return Number.isSafeInteger(asNum) ? asNum : 0;
 }
 
 export function oreToDecimalString(ore: number): string {
@@ -251,8 +255,8 @@ export function renderBulkSummaryAndActions(dom: BulkDom, state: BulkState): voi
   show(dom.bulkColCheck, isPreview);
 
   if (!isPreview) {
-    const cardOre = toOre(bulkResult.total_credit_card);
-    const rcVatOre = toOre(bulkResult.total_reverse_charge_vat);
+    const cardOre = toOreBigInt(bulkResult.total_credit_card);
+    const rcVatOre = toOreBigInt(bulkResult.total_reverse_charge_vat);
     dom.bulkSummary.replaceChildren(
       bulkStat('Bokført', String(bulkResult.booked_count)),
       ...(bulkResult.error_count > 0
@@ -271,7 +275,7 @@ export function renderBulkSummaryAndActions(dom: BulkDom, state: BulkState): voi
       bulkStat('Ut', kroner(bulkResult.total_out)),
       bulkStat('Netto', kroner(bulkResult.net)),
       bulkStat('Mva', kroner(bulkResult.total_vat)),
-      ...(rcVatOre > 0
+      ...(rcVatOre > 0n
         ? [
             bulkStat(
               'Omvendt mva (0 kr netto)',
@@ -279,7 +283,7 @@ export function renderBulkSummaryAndActions(dom: BulkDom, state: BulkState): voi
             ),
           ]
         : []),
-      ...(cardOre !== 0 ? [bulkStat('Kredittkort', kroner(bulkResult.total_credit_card))] : []),
+      ...(cardOre !== 0n ? [bulkStat('Kredittkort', kroner(bulkResult.total_credit_card))] : []),
     );
     show(dom.bulkDupNote, false);
     show(dom.bulkHighVatNote, false);
@@ -309,18 +313,18 @@ export function renderBulkSummaryAndActions(dom: BulkDom, state: BulkState): voi
   const highVatCount = ready.filter((d) => Boolean(d.outcome.high_vat_warning)).length;
   const missingBilagCount = ready.filter((d) => d.outcome.requires_bilag).length;
 
-  let inOre = 0;
-  let outOre = 0;
-  let vatOre = 0;
-  let reverseChargeVatOre = 0;
+  let inOre = 0n;
+  let outOre = 0n;
+  let vatOre = 0n;
+  let reverseChargeVatOre = 0n;
   let reverseChargeCount = 0;
-  let cardOre = 0;
+  let cardOre = 0n;
   for (const d of ready) {
-    const g = toOre(d.outcome.gross_amount);
-    const rowVat = toOre(d.outcome.vat_amount);
+    const g = toOreBigInt(d.outcome.gross_amount);
+    const rowVat = toOreBigInt(d.outcome.vat_amount);
     const isRcDeductible =
       d.outcome.reverse_charge_deductible ??
-      (isDeductibleReverseCharge(d.outcome.tax_code) && rowVat > 0);
+      (isDeductibleReverseCharge(d.outcome.tax_code) && rowVat > 0n);
     if (isRcDeductible) {
       reverseChargeVatOre += rowVat;
       reverseChargeCount += 1;
@@ -339,14 +343,14 @@ export function renderBulkSummaryAndActions(dom: BulkDom, state: BulkState): voi
   dom.bulkSummary.replaceChildren(
     bulkStat(`${ready.length} av ${included.length} rader klare`, ''),
     ...(errors.length > 0 ? [bulkStat(`${errors.length} rader har feil`, '', 'err')] : []),
-    bulkStat('Inn', kroner(oreToDecimalString(inOre)), 'in'),
-    bulkStat('Ut', kroner(oreToDecimalString(outOre))),
-    bulkStat('Netto', kroner(oreToDecimalString(inOre - outOre))),
-    bulkStat('Mva', kroner(oreToDecimalString(vatOre))),
-    ...(reverseChargeVatOre > 0
-      ? [bulkStat('Omvendt mva (0 kr netto)', kroner(oreToDecimalString(reverseChargeVatOre)))]
+    bulkStat('Inn', kroner(formatOreBigInt(inOre)), 'in'),
+    bulkStat('Ut', kroner(formatOreBigInt(outOre))),
+    bulkStat('Netto', kroner(formatOreBigInt(inOre - outOre))),
+    bulkStat('Mva', kroner(formatOreBigInt(vatOre))),
+    ...(reverseChargeVatOre > 0n
+      ? [bulkStat('Omvendt mva (0 kr netto)', kroner(formatOreBigInt(reverseChargeVatOre)))]
       : []),
-    ...(cardOre !== 0 ? [bulkStat('Kredittkort', kroner(oreToDecimalString(cardOre)))] : []),
+    ...(cardOre !== 0n ? [bulkStat('Kredittkort', kroner(formatOreBigInt(cardOre)))] : []),
   );
 
   if (dupCount > 0) {
@@ -369,7 +373,7 @@ export function renderBulkSummaryAndActions(dom: BulkDom, state: BulkState): voi
 
   if (reverseChargeCount > 0) {
     dom.bulkReverseChargeNote.textContent =
-      `${reverseChargeCount} ${reverseChargeCount === 1 ? 'rad' : 'rader'} har omvendt avgiftsplikt med fradragsrett (${kroner(oreToDecimalString(reverseChargeVatOre))}). ` +
+      `${reverseChargeCount} ${reverseChargeCount === 1 ? 'rad' : 'rader'} har omvendt avgiftsplikt med fradragsrett (${kroner(formatOreBigInt(reverseChargeVatOre))}). ` +
       'Utgående og inngående mva føres samtidig og går i null (0 kr ekstra å betale), men rapporteres på mva-meldingen. ' +
       'For allerede leverte terminer uten denne koden kan du bruke mva-kode 0.';
     show(dom.bulkReverseChargeNote, true);

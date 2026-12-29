@@ -20,6 +20,7 @@ from .types import (
     Delivery,
     DocumentRecord,
     Notification,
+    SendUncertainError,
     Sent,
     WebhookSettings,
     _parse_utc,
@@ -37,15 +38,21 @@ async def send(*, xml: str, filename: str) -> Sent:
         timeout=_SEND_TIMEOUT,
     )
     transmission_id = body.get("transmissionId")
-    if not isinstance(transmission_id, str) or not transmission_id:
+    if (
+        not isinstance(transmission_id, str)
+        or not transmission_id.strip()
+        or "\x00" in transmission_id
+    ):
         logger.error(
             "Ademico UBL submission returned no transmissionId (keys=%s)",
             ",".join(sorted(str(key) for key in body)[:20]),
         )
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
+        raise SendUncertainError(
+            "tilgangspunktet ga et uventet svarformat etter opplasting", logged=True
+        )
     # Submissions are queued asynchronously; delivery arrives as a pushed or
     # queued notification, or by asking GET /api/peppol/v2/documents.
-    return Sent(id=transmission_id, delivery=Delivery(status="pending"))
+    return Sent(id=transmission_id.strip(), delivery=Delivery(status="pending"))
 
 
 def delivery_from_status(document_status: str | None, *, details: tuple[str, ...] = ()) -> Delivery:
@@ -109,6 +116,16 @@ async def find_document(transmission_id: str, *, direction: str) -> DocumentReco
     return None
 
 
+def _pagination_count(body: dict[str, Any], *, default: int) -> int:
+    pagination = body.get("pagination")
+    if not isinstance(pagination, dict):
+        return default
+    raw_count = pagination.get("count")
+    if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count >= 0:
+        return raw_count
+    return default
+
+
 async def list_documents(
     *, direction: str, since: datetime, page: int = 0, page_size: int = 100
 ) -> tuple[list[DocumentRecord], int]:
@@ -125,9 +142,7 @@ async def list_documents(
         allow_not_found=False,
     )
     records = _documents(body)
-    pagination = body.get("pagination")
-    count = pagination.get("count", len(records)) if isinstance(pagination, dict) else len(records)
-    return records, int(count)
+    return records, _pagination_count(body, default=len(records))
 
 
 async def delivery(transmission_id: str) -> Delivery:
@@ -142,48 +157,60 @@ def _notification(raw: object, *, require_id: bool = True) -> Notification | Non
     if not isinstance(raw, dict):
         return None
     nid = raw.get("notificationId")
-    event_type = raw.get("eventType")
-    if not isinstance(event_type, str) or not event_type:
+    event_type = _text(raw, "eventType")
+    if event_type is None:
         return None
-    if not isinstance(nid, int) or isinstance(nid, bool):
+    if not isinstance(nid, int) or isinstance(nid, bool) or nid < 0:
         if require_id:
             return None
         nid = None
     details: list[str] = []
-    for item in raw.get("details") or []:
-        if isinstance(item, dict):
-            msg = item.get("message")
-            code = item.get("code")
-            if isinstance(msg, str) and msg.strip():
-                details.append(f"{code}: {msg.strip()}" if code else msg.strip())
+    raw_details = raw.get("details")
+    if isinstance(raw_details, list):
+        for item in raw_details:
+            if isinstance(item, dict):
+                msg = item.get("message")
+                code = item.get("code")
+                code_text = (
+                    str(code).replace("\x00", "").strip()
+                    if isinstance(code, (str, int)) and not isinstance(code, bool)
+                    else ""
+                )
+                if isinstance(msg, str):
+                    clean_msg = msg.replace("\x00", "").strip()
+                    if clean_msg:
+                        details.append(f"{code_text}: {clean_msg}" if code_text else clean_msg)
     invoice_response = raw.get("invoiceResponse")
     if isinstance(invoice_response, dict):
         note = invoice_response.get("note")
-        if isinstance(note, str) and note.strip():
-            details.append(note.strip())
-    transmission_id = raw.get("transmissionId")
-    if not transmission_id and isinstance(invoice_response, dict):
-        transmission_id = invoice_response.get("invoiceTransmissionId")
+        if isinstance(note, str):
+            clean_note = note.replace("\x00", "").strip()
+            if clean_note:
+                details.append(clean_note)
+    raw_tx = raw.get("transmissionId")
+    tx_id = (
+        raw_tx.replace("\x00", "").strip()
+        if isinstance(raw_tx, str) and raw_tx.replace("\x00", "").strip()
+        else None
+    )
+    if tx_id is None and isinstance(invoice_response, dict):
+        inv_tx = invoice_response.get("invoiceTransmissionId")
+        if isinstance(inv_tx, str) and inv_tx.replace("\x00", "").strip():
+            tx_id = inv_tx.replace("\x00", "").strip()
     return Notification(
         notification_id=nid,
         event_type=event_type,
-        transmission_id=str(transmission_id) if isinstance(transmission_id, str) else None,
+        transmission_id=tx_id,
         # Accept V2's sbdhInstanceIdentifier first, falling back to V1's
         # sbdhTransmissionId so webhooks decode both formats during transition.
         sbdh_transmission_id=(
             _text(raw, "sbdhInstanceIdentifier") or _text(raw, "sbdhTransmissionId")
         ),
-        document_id=str(raw["documentId"]) if isinstance(raw.get("documentId"), str) else None,
-        document_type=(
-            str(raw["peppolDocumentType"])
-            if isinstance(raw.get("peppolDocumentType"), str)
-            else None
-        ),
-        document_status=(
-            str(raw["documentStatus"]) if isinstance(raw.get("documentStatus"), str) else None
-        ),
-        sender=str(raw["sender"]) if isinstance(raw.get("sender"), str) else None,
-        receiver=str(raw["receiver"]) if isinstance(raw.get("receiver"), str) else None,
+        document_id=_text(raw, "documentId"),
+        document_type=_text(raw, "peppolDocumentType"),
+        document_status=_text(raw, "documentStatus"),
+        sender=_text(raw, "sender"),
+        receiver=_text(raw, "receiver"),
         # V2 removed receivedDate in favour of notificationDate; kept here for
         # V1 webhook payloads still arriving before/during payloadVersion switch.
         received_at=_parse_utc(raw.get("receivedDate")),
@@ -224,9 +251,7 @@ async def list_notifications(
         )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     items = [parsed for raw in raw_items if (parsed := _notification(raw)) is not None]
-    pagination = body.get("pagination")
-    count = pagination.get("count", len(items)) if isinstance(pagination, dict) else len(items)
-    return items, int(count)
+    return items, _pagination_count(body, default=len(items))
 
 
 def _push_items(body: object) -> list[object]:

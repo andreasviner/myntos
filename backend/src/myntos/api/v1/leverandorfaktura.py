@@ -42,6 +42,7 @@ from myntos.api.v1.leverandorfaktura_schemas import (
     SupplierPaymentRequest,
     SupplierPaymentResponse,
 )
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment
 from myntos.domain.identity.access import Permission, require_permission
@@ -300,7 +301,7 @@ async def list_supplier_invoices(
         party_id=party_id,
         fra=fra,
         til=til,
-        sok=sok,
+        sok=sok.replace("\x00", "") if sok is not None else None,
     )
     page_rows = rows[offset : offset + limit]
     voucher_pks = [inv.transaction_pk for inv, _ in page_rows]
@@ -489,19 +490,40 @@ async def attach_supplier_invoice_document(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    invoice = await leverandor_service.get_supplier_invoice(
+    await leverandor_service.get_supplier_invoice(
         db, company=context.company, supplier_invoice_id=supplier_invoice_id
     )
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
-    attachment = await bilag_service.attach_document(
-        db,
+    prepared = await bilag_service.prepare_attachment(
         storage,
-        company=context.company,
-        transaction=invoice.transaction,
         content=content,
         filename=filename or file.filename or "bilag",
-        uploaded_by_user_id=user.id,
     )
+    committed = False
+    try:
+
+        async def _commit_link() -> Attachment:
+            nonlocal committed
+            invoice = await leverandor_service.get_supplier_invoice(
+                db, company=context.company, supplier_invoice_id=supplier_invoice_id
+            )
+            att = await bilag_service.link_prepared_attachment(
+                db,
+                company=context.company,
+                transaction=invoice.transaction,
+                prepared=prepared,
+                uploaded_by_user_id=user.id,
+            )
+            await db.commit()
+            committed = True
+            return att
+
+        attachment = await run_uninterruptible(_commit_link())
+    except BaseException:
+        if not committed:
+            await bilag_service.cleanup_orphan_blobs(db, storage, [prepared.storage_key])
+        raise
     return SupplierAttachmentResponse(
         id=attachment.id,
         filename=attachment.filename,

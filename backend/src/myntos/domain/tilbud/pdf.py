@@ -11,7 +11,6 @@ they are commercial offers rather than payment demands.
 
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from myntos.core.formatting import format_document_date, format_orgnr
@@ -30,6 +29,7 @@ from myntos.domain.faktura.pdf import (
     _exemption_reasons,
     _kroner,
     _Page,
+    _quantity,
     _subtotal_label,
     masthead,
     right_column_left,
@@ -86,6 +86,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "grand_total": "Totalt inkl. mva",
         "currency_suffix": "kr",
         "terms_heading": "Vilkår",
+        "terms_see_page": "Se vilkår på side {page}.",
     },
     "en": {
         "tilbud": "QUOTE",
@@ -121,6 +122,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "grand_total": "Total incl. VAT",
         "currency_suffix": "NOK",
         "terms_heading": "Terms and conditions",
+        "terms_see_page": "See terms and conditions on page {page}.",
     },
 }
 
@@ -141,12 +143,6 @@ def _lang(quote: Quote) -> str:
 
 def _labels(quote: Quote) -> dict[str, str]:
     return _LABELS[_lang(quote)]
-
-
-def _quantity(value: Decimal) -> str:
-    normalised = value.normalize()
-    text = format(normalised, "f")
-    return text.replace(".", ",")
 
 
 def _intro_lines(quote: Quote) -> list[str]:
@@ -244,11 +240,15 @@ def _header(
     page.text(MARGIN, y, labels["to"], size=7.5)
     y -= 13
     buyer_y = y
-    page.text(MARGIN, y, quote.buyer_name, size=10, bold=True)
-    y -= 12
+    buyer_col_width = (right - 210) - MARGIN if quote.buyer_reference else (PAGE_WIDTH - 2 * MARGIN)
+    for buyer_line in wrap(quote.buyer_name, 10.0, buyer_col_width, bold=True) or [
+        quote.buyer_name
+    ]:
+        page.text(MARGIN, y, buyer_line, size=10, bold=True)
+        y -= 12
     buyer_country_code = (getattr(quote, "buyer_country", None) or "NO").strip().upper()
     buyer_country_line = (
-        country_name(buyer_country_code, language=quote.language or DEFAULT_LANGUAGE)
+        country_name(buyer_country_code, language=lang)
         if buyer_country_code and buyer_country_code != "NO"
         else None
     )
@@ -259,8 +259,9 @@ def _header(
         f"Org.nr. {format_orgnr(quote.buyer_orgnr)}" if quote.buyer_orgnr else None,
     ):
         if value:
-            page.text(MARGIN, y, value, size=8.5)
-            y -= 11
+            for wrapped_val in wrap(value, 8.5, buyer_col_width) or [value]:
+                page.text(MARGIN, y, wrapped_val, size=8.5)
+                y -= 11
 
     detail_y = buyer_y
     if quote.buyer_reference:
@@ -277,7 +278,14 @@ def _header(
     if page_no == 1:
         intro = _intro_lines(quote)
         if intro:
-            for line in intro:
+            # Keep room for the table header and at least a few lines on page 1
+            # so very long intro text never pushes coordinates below MARGIN.
+            intro_floor = MARGIN + 140.0
+            for idx, line in enumerate(intro):
+                if y - 12 < intro_floor and idx < len(intro) - 1:
+                    page.text(MARGIN, y, truncate(line, 9.0, PAGE_WIDTH - 2 * MARGIN), size=9)
+                    y -= 12
+                    break
                 page.text(MARGIN, y, line, size=9)
                 y -= 12
             y -= 8
@@ -297,9 +305,16 @@ def _table_head(page: _Page, quote: Quote, y: float) -> float:
     return y - 17
 
 
-def _foot_height(quote: Quote, computed: DocumentTotals) -> float:
-    terms = _terms_lines(quote)
-    terms_height = (18 + 11 * len(terms)) if terms else 0
+def _foot_height(
+    quote: Quote,
+    computed: DocumentTotals,
+    *,
+    inline_terms_line_count: int | None = None,
+) -> float:
+    terms_count = (
+        len(_terms_lines(quote)) if inline_terms_line_count is None else inline_terms_line_count
+    )
+    terms_height = (20 + 11 * terms_count) if terms_count > 0 else 0
     discount_rows = 28 if computed.allowance_total > ZERO else 0
     return (
         130
@@ -314,7 +329,14 @@ def _row_height(line: QuoteLine) -> float:
     return 14 + (10 if line.discount_percent > ZERO else 0)
 
 
-def _foot(page: _Page, quote: Quote, computed: DocumentTotals, y: float) -> None:
+def _foot(
+    page: _Page,
+    quote: Quote,
+    computed: DocumentTotals,
+    y: float,
+    *,
+    terms_lines: list[str] | None = None,
+) -> None:
     labels = _labels(quote)
     lang = _lang(quote)
     right = PAGE_WIDTH - MARGIN
@@ -371,7 +393,7 @@ def _foot(page: _Page, quote: Quote, computed: DocumentTotals, y: float) -> None
         page.text(MARGIN, y, reason, size=7.5)
         y -= 10
 
-    terms = _terms_lines(quote)
+    terms = _terms_lines(quote) if terms_lines is None else terms_lines
     if terms:
         y -= 8
         page.text(MARGIN, y, labels["terms_heading"], size=8.5, bold=True)
@@ -381,6 +403,24 @@ def _foot(page: _Page, quote: Quote, computed: DocumentTotals, y: float) -> None
             y -= 11
 
 
+def _paginate_terms(terms: list[str], start_y: float) -> list[list[str]]:
+    """Split long terms text across continuation pages cleanly without clipping."""
+    floor = MARGIN + 12.0
+    pages: list[list[str]] = []
+    current: list[str] = []
+    y = start_y - 20.0
+    for line in terms:
+        if current and y - 11.0 < floor:
+            pages.append(current)
+            current = []
+            y = start_y - 20.0
+        current.append(line)
+        y -= 11.0
+    if current:
+        pages.append(current)
+    return pages
+
+
 def _paginate(
     quote: Quote,
     company: Company,
@@ -388,7 +428,7 @@ def _paginate(
     *,
     logo: LogoImage | None = None,
     status_override: QuoteStatus | None = None,
-) -> list[list[QuoteLine]]:
+) -> tuple[list[list[QuoteLine]], list[list[str]], float, bool]:
     probe_first = _Page()
     start_first = _table_head(
         probe_first,
@@ -404,22 +444,22 @@ def _paginate(
         ),
     )
     probe_next = _Page()
-    start_next = _table_head(
+    next_header_y = _header(
         probe_next,
         quote,
-        _header(
-            probe_next,
-            quote,
-            company,
-            page_no=2,
-            page_count=2,
-            logo=logo,
-            status_override=status_override,
-        ),
+        company,
+        page_no=2,
+        page_count=2,
+        logo=logo,
+        status_override=status_override,
     )
-    foot_height = _foot_height(quote, computed)
+    start_next = _table_head(probe_next, quote, next_header_y)
+
+    all_terms = _terms_lines(quote)
+    base_foot_height = _foot_height(quote, computed, inline_terms_line_count=1 if all_terms else 0)
+    full_foot_height = _foot_height(quote, computed, inline_terms_line_count=len(all_terms))
     line_floor = MARGIN + 24
-    foot_floor = MARGIN + foot_height
+    foot_floor = MARGIN + base_foot_height
 
     pages: list[list[QuoteLine]] = [[]]
     y = start_first
@@ -436,9 +476,15 @@ def _paginate(
         remaining.pop(0)
         y -= height
 
-    if y - foot_height < MARGIN and pages[-1]:
+    if y - base_foot_height < MARGIN and pages[-1]:
         pages.append([])
-    return pages
+        y = start_next
+
+    if all_terms and y - full_foot_height < MARGIN:
+        terms_pages = _paginate_terms(all_terms, next_header_y)
+        return pages, terms_pages, base_foot_height, True
+
+    return pages, [], full_foot_height, False
 
 
 def render(
@@ -456,8 +502,10 @@ def render(
     """
     computed = quote_totals(quote)
     labels = _labels(quote)
-    chunks = _paginate(quote, company, computed, logo=logo, status_override=status_override)
-    foot_height = _foot_height(quote, computed)
+    chunks, terms_pages, foot_height, overflow_terms = _paginate(
+        quote, company, computed, logo=logo, status_override=status_override
+    )
+    total_pages = len(chunks) + len(terms_pages)
     pages: list[_Page] = []
 
     is_test = bool(getattr(company, "is_test", False))
@@ -480,7 +528,7 @@ def render(
                 quote,
                 company,
                 page_no=index + 1,
-                page_count=len(chunks),
+                page_count=total_pages,
                 logo=logo,
                 status_override=status_override,
             ),
@@ -505,7 +553,44 @@ def render(
                 )
                 y -= 10
         if index == len(chunks) - 1:
-            _foot(page, quote, computed, min(y, MARGIN + foot_height))
+            inline_terms = (
+                [labels["terms_see_page"].format(page=len(chunks) + 1)]
+                if overflow_terms
+                else _terms_lines(quote)
+            )
+            _foot(
+                page,
+                quote,
+                computed,
+                min(y, MARGIN + foot_height),
+                terms_lines=inline_terms,
+            )
+
+    for terms_idx, terms_chunk in enumerate(terms_pages):
+        page = _Page()
+        if is_test:
+            page.diagonal_watermark("TEST")
+            page.test_banner(
+                "TEST DOCUMENT - NOT A BINDING OFFER (TEST COMPANY)"
+                if en
+                else "TESTDOKUMENT - IKKE ET BINDENDE TILBUD (TESTFORETAK)"
+            )
+        pages.append(page)
+        y = _header(
+            page,
+            quote,
+            company,
+            page_no=len(chunks) + terms_idx + 1,
+            page_count=total_pages,
+            logo=logo,
+            status_override=status_override,
+        )
+        page.text(MARGIN, y, labels["terms_heading"], size=9.5, bold=True)
+        page.line(MARGIN, y - 5, PAGE_WIDTH - MARGIN)
+        y -= 20
+        for terms_line in terms_chunk:
+            page.text(MARGIN, y, terms_line, size=8.5)
+            y -= 11
 
     return _build_pdf(pages, logo=logo)
 

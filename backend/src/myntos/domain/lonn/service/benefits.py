@@ -14,6 +14,8 @@ from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import benefits
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT, check_payroll_decimal
+from myntos.domain.lonn._guards import is_valid_pg_int32, reject_nul_required, reject_nul_text
 from myntos.domain.lonn.errors import (
     DuplicatePayCodeError,
     EmployeeBenefitNotFoundError,
@@ -58,6 +60,8 @@ async def list_employee_benefits(
         )
     )
     if employee_id is not None:
+        if not is_valid_pg_int32(employee_id):
+            return []
         query = query.where(EmployeeBenefit.employee_id == employee_id)
     if active_only:
         query = query.where(EmployeeBenefit.active.is_(True))
@@ -67,6 +71,8 @@ async def list_employee_benefits(
 async def get_employee_benefit(
     db: AsyncSession, company: Company, benefit_id: int
 ) -> EmployeeBenefit:
+    if not is_valid_pg_int32(benefit_id):
+        raise EmployeeBenefitNotFoundError("finner ikke naturalytelsen")
     row = await db.scalar(
         select(EmployeeBenefit)
         .options(selectinload(EmployeeBenefit.employee))
@@ -94,6 +100,7 @@ async def create_employee_benefit(
 ) -> EmployeeBenefit:
     """Create a taxable non-cash benefit (EKOM, firmabil, forsikring, fri bolig, annet)."""
     emp = await get_employee(db, company, employee_id)
+    reject_nul_required(description)
     kind = benefit_kind.strip()
     if kind not in _VALID_BENEFIT_KINDS:
         raise InvalidPayrollDataError(
@@ -105,8 +112,16 @@ async def create_employee_benefit(
         raise InvalidPayrollDataError("naturalytelsen må ha en beskrivelse")
     if end_date is not None and end_date < start_date:
         raise InvalidPayrollDataError("sluttdato kan ikke være før startdato")
-    if car_list_price is not None and car_list_price <= ZERO:
-        raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
+    clean_car_price: Decimal | None = None
+    if car_list_price is not None:
+        car_list_price = check_payroll_decimal(
+            car_list_price,
+            error_message="oppgi en gyldig listepris for firmabil i kroner",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
+        if car_list_price <= ZERO or quantize_money(car_list_price) <= ZERO:
+            raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
+        clean_car_price = quantize_money(car_list_price)
     if car_first_reg_year is not None and not 1950 <= car_first_reg_year <= 2100:
         raise InvalidPayrollDataError("ugyldig førstegangsregistreringsår for firmabil")
     clean_fuel = benefits.normalize_car_fuel_type(car_fuel_type) if kind == "firmabil" else None
@@ -114,7 +129,7 @@ async def create_employee_benefit(
     resolved_val = benefits.resolve_benefit_monthly_value(
         benefit_kind=kind,
         monthly_taxable_value=monthly_taxable_value,
-        car_list_price=car_list_price,
+        car_list_price=clean_car_price,
         car_first_reg_year=car_first_reg_year,
         car_fuel_type=clean_fuel,
         year=start_date.year,
@@ -126,7 +141,7 @@ async def create_employee_benefit(
         benefit_kind=kind,
         description=desc,
         monthly_taxable_value=resolved_val,
-        car_list_price=quantize_money(car_list_price) if car_list_price is not None else None,
+        car_list_price=clean_car_price,
         car_first_reg_year=car_first_reg_year,
         car_fuel_type=clean_fuel,
         active=active,
@@ -208,6 +223,7 @@ async def update_employee_benefit(
         )
     )
     if description is not None:
+        reject_nul_required(description)
         cleaned = description.strip()[:255]
         if not cleaned:
             raise InvalidPayrollDataError("naturalytelsen må ha en beskrivelse")
@@ -226,7 +242,12 @@ async def update_employee_benefit(
     if next_target_year != prev_target_year:
         car_params_changed = True
     if car_list_price is not None:
-        if car_list_price <= ZERO:
+        car_list_price = check_payroll_decimal(
+            car_list_price,
+            error_message="oppgi en gyldig listepris for firmabil i kroner",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
+        if car_list_price <= ZERO or quantize_money(car_list_price) <= ZERO:
             raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
         new_price = quantize_money(car_list_price)
         if new_price != row.car_list_price:
@@ -293,6 +314,8 @@ async def list_employee_deductions(
         )
     )
     if employee_id is not None:
+        if not is_valid_pg_int32(employee_id):
+            return []
         query = query.where(EmployeeDeduction.employee_id == employee_id)
     if active_only:
         query = query.where(EmployeeDeduction.active.is_(True))
@@ -302,6 +325,8 @@ async def list_employee_deductions(
 async def get_employee_deduction(
     db: AsyncSession, company: Company, deduction_id: int
 ) -> EmployeeDeduction:
+    if not is_valid_pg_int32(deduction_id):
+        raise EmployeeDeductionNotFoundError("finner ikke lønnstrekket")
     row = await db.scalar(
         select(EmployeeDeduction)
         .options(selectinload(EmployeeDeduction.employee))
@@ -330,18 +355,44 @@ def _validate_deduction_amounts(
     clean_mo: Decimal | None = None
     clean_pct: Decimal | None = None
     if monthly_amount is not None:
+        monthly_amount = check_payroll_decimal(
+            monthly_amount,
+            error_message="oppgi et gyldig månedlig trekkbeløp i kroner",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
         if monthly_amount <= ZERO:
             raise InvalidPayrollDataError("månedlig trekkbeløp må være større enn 0 kr")
         clean_mo = quantize_money(monthly_amount)
+        if clean_mo <= ZERO:
+            raise InvalidPayrollDataError("månedlig trekkbeløp må være større enn 0 kr")
     if percent_of_gross is not None:
+        percent_of_gross = check_payroll_decimal(
+            percent_of_gross,
+            error_message="trekkprosent må være mellom 0 og 100",
+            max_abs=Decimal("100"),
+        )
         if percent_of_gross <= ZERO or percent_of_gross > Decimal("100"):
             raise InvalidPayrollDataError("trekkprosent må være mellom 0 og 100")
         clean_pct = percent_of_gross.quantize(Decimal("0.01"))
+        if clean_pct <= ZERO or clean_pct > Decimal("100"):
+            raise InvalidPayrollDataError("trekkprosent må være mellom 0 og 100")
     clean_debt: Decimal | None = None
     if total_debt_amount is not None:
+        total_debt_amount = check_payroll_decimal(
+            total_debt_amount,
+            error_message="oppgi et gyldig samlet gjeldsbeløp i kroner",
+            max_abs=MAX_PAYROLL_AMOUNT,
+        )
         if total_debt_amount <= ZERO:
             raise InvalidPayrollDataError("samlet gjeldsbeløp må være over 0")
         clean_debt = quantize_money(total_debt_amount)
+        if clean_debt <= ZERO:
+            raise InvalidPayrollDataError("samlet gjeldsbeløp må være over 0")
+    deducted_so_far = check_payroll_decimal(
+        deducted_so_far,
+        error_message="oppgi et gyldig trukket beløp hittil i kroner",
+        max_abs=MAX_PAYROLL_AMOUNT,
+    )
     if deducted_so_far < ZERO:
         raise InvalidPayrollDataError("trukket hittil kan ikke være negativt")
     return clean_mo, clean_pct, clean_debt, quantize_money(deducted_so_far)
@@ -366,6 +417,8 @@ async def create_employee_deduction(
 ) -> EmployeeDeduction:
     """Create a recurring garnishment, alimony, or union deduction for an employee."""
     emp = await get_employee(db, company, employee_id)
+    reject_nul_required(creditor_name)
+    reject_nul_text(kid)
     kind = deduction_kind.strip()
     if kind not in _VALID_DEDUCTION_KINDS:
         raise InvalidPayrollDataError(
@@ -429,6 +482,8 @@ async def update_employee_deduction(
     clear_end_date: bool = False,
 ) -> EmployeeDeduction:
     row = await get_employee_deduction(db, company, deduction_id)
+    reject_nul_text(creditor_name)
+    reject_nul_text(kid)
     if creditor_name is not None:
         cleaned = creditor_name.strip()[:255]
         if not cleaned:
@@ -491,6 +546,8 @@ async def list_pay_codes(
 
 
 async def get_pay_code(db: AsyncSession, company: Company, pay_code_id: int) -> CustomPayCode:
+    if not is_valid_pg_int32(pay_code_id):
+        raise PayCodeNotFoundError("finner ikke lønnsarten")
     row = await db.scalar(
         select(CustomPayCode).where(
             CustomPayCode.id == pay_code_id, CustomPayCode.company_id == company.id
@@ -516,6 +573,8 @@ async def create_pay_code(
     active: bool = True,
 ) -> CustomPayCode:
     """Create a custom pay code (lønnsart) for ``company``."""
+    reject_nul_required(name)
+    reject_nul_text(amelding_beskrivelse)
     clean_code = code.strip().upper()
     if not _PAY_CODE_RE.match(clean_code):
         raise InvalidPayrollDataError(
@@ -571,9 +630,10 @@ async def create_pay_code(
         created_at=now,
         updated_at=now,
     )
-    db.add(row)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(row)
+            await db.flush()
     except IntegrityError as err:
         raise DuplicatePayCodeError(
             f"lønnsart med kode «{clean_code}» finnes allerede i selskapet"
@@ -596,6 +656,8 @@ async def update_pay_code(
     active: bool | None = None,
 ) -> CustomPayCode:
     row = await get_pay_code(db, company, pay_code_id)
+    reject_nul_text(name)
+    reject_nul_text(amelding_beskrivelse)
     if name is not None:
         cleaned = name.strip()[:120]
         if not cleaned:

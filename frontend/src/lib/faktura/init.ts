@@ -180,6 +180,19 @@ import {
   syncRecurringSettingsUI,
 } from './recurring';
 
+const SETTINGS_HASHES = new Set([
+  '#logo',
+  '#innstillinger',
+  '#innstillinger-vanlige',
+  '#innstillinger-faste',
+  '#oppsett-faste',
+  '#firmalogo',
+  '#nummerserie',
+  '#kid',
+  '#utseende',
+  '#epost-utseende',
+]);
+
 export function initFakturaPage(): void {
   const dom = queryFakturaDom();
   const state = createFakturaState();
@@ -303,7 +316,7 @@ export function initFakturaPage(): void {
   bindRecurringEvents(ctx);
 
   ctx.dom.bankSyncBtn.addEventListener('click', () => {
-    if (!ctx.state.mayWrite) return;
+    if (!ctx.state.mayWriteBooks || ctx.dom.bankSyncBtn.disabled) return;
     const targetCompanyId = ctx.state.company.id;
     ctx.dom.bankSyncBtn.disabled = true;
     ctx.dom.bankSyncBtn.dataset.syncing = 'true';
@@ -625,16 +638,7 @@ export function initFakturaPage(): void {
             ? 'faste'
             : initialHash === '#fakturaer'
               ? 'fakturaer'
-              : initialHash === '#logo' ||
-                  initialHash === '#innstillinger' ||
-                  initialHash === '#innstillinger-vanlige' ||
-                  initialHash === '#innstillinger-faste' ||
-                  initialHash === '#oppsett-faste' ||
-                  initialHash === '#firmalogo' ||
-                  initialHash === '#nummerserie' ||
-                  initialHash === '#kid' ||
-                  initialHash === '#utseende' ||
-                  initialHash === '#epost-utseende'
+              : SETTINGS_HASHES.has(initialHash)
                 ? 'logo'
                 : initialHash === '#ny'
                   ? 'ny'
@@ -647,36 +651,29 @@ export function initFakturaPage(): void {
       // blokkere «Ny faktura», «Faste fakturaer» eller «Innstillinger» bak «Henter fakturaer …».
       // Start refresh() før #content vises slik at «Henter fakturaer …» står klar
       // inne i Fakturaer-fanen fra første bilde.
-      void ctx.actions.refresh().catch((listError: unknown) => {
-        setStatus(
-          ctx.dom.pageStatus,
-          listError instanceof ApiError
-            ? listError.message
-            : t('Vi fikk ikke hentet fakturaene.', 'Could not load the invoices.'),
-        );
-      });
+      void ctx.actions
+        .refresh()
+        .then(() => ctx.actions.refreshPending())
+        .catch((listError: unknown) => {
+          setStatus(
+            ctx.dom.pageStatus,
+            listError instanceof ApiError
+              ? listError.message
+              : t('Vi fikk ikke hentet fakturaene.', 'Could not load the invoices.'),
+          );
+        });
       void ctx.actions.refreshRecurring().catch(() => {});
       void ctx.actions.refreshLogo().catch(() => {});
       void ctx.actions.refreshNumberSeries().catch(() => {});
-      void ctx.actions.refreshPending();
 
       el('#loading').hidden = true;
       el('#content').hidden = false;
 
+      let hashTargetSeq = 0;
       async function applyHashTarget(): Promise<void> {
+        const seq = ++hashTargetSeq;
         const hash = window.location.hash;
-        if (
-          hash === '#logo' ||
-          hash === '#innstillinger' ||
-          hash === '#innstillinger-vanlige' ||
-          hash === '#innstillinger-faste' ||
-          hash === '#oppsett-faste' ||
-          hash === '#firmalogo' ||
-          hash === '#nummerserie' ||
-          hash === '#kid' ||
-          hash === '#utseende' ||
-          hash === '#epost-utseende'
-        ) {
+        if (SETTINGS_HASHES.has(hash)) {
           ctx.actions.activateTab('logo');
           if (hash === '#nummerserie') {
             openSettingsAccordion('nummerserie');
@@ -712,6 +709,7 @@ export function initFakturaPage(): void {
         const found =
           ctx.state.documents.find((item) => item.id === targetId) ??
           (await getFaktura(ctx.state.company.id, targetId).catch(() => null));
+        if (seq !== hashTargetSeq) return;
         if (found !== null) {
           if (ctx.state.mayWrite && found.status === 'utkast') {
             ctx.actions.loadIntoForm(found);

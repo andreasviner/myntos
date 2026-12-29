@@ -29,16 +29,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import datetime
 from typing import Literal
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import undefer
+from sqlalchemy.orm import selectinload, undefer
 
-from myntos import ext
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.faktura.errors import InvoiceNotFoundError
 from myntos.domain.faktura.models import DocumentType, SalesDocument
@@ -46,11 +45,16 @@ from myntos.domain.identity.errors import NotForIntegrationKeysError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
+from myntos.domain.peppol._quota import (
+    EhfMonthlyQuota,
+    month_bounds,
+    monthly_ehf_quota,
+    require_ehf_monthly_quota,
+)
 from myntos.domain.peppol.errors import (
     AlreadySentError,
     CompanyAddressMissingError,
     CompanyNotConfirmedError,
-    EhfMonthlyLimitError,
     NotRegisteredError,
     NotSendableError,
     ReceivingAlreadyClaimedError,
@@ -59,7 +63,6 @@ from myntos.domain.peppol.errors import (
 )
 from myntos.domain.peppol.incoming_service import (
     _resolve_or_create_supplier,
-    attach_incoming_ehf_documents,
     book_incoming,
     check_single_rate_ehf_booking,
     dismiss_incoming,
@@ -71,7 +74,6 @@ from myntos.domain.peppol.incoming_service import (
     store_incoming,
 )
 from myntos.domain.peppol.models import (
-    PeppolIncomingDocument,
     PeppolRegistration,
     PeppolTransmission,
     TransmissionStatus,
@@ -151,14 +153,8 @@ def registered_address(company: Company) -> tuple[str, str, str]:
     return company.address_line, company.postal_code, company.city
 
 
-async def require_receiving_claimable(db: AsyncSession, *, company: Company) -> None:
-    """Refuse enabling receiving when another active Myntos company holds this orgnr's inbox.
-
-    Incoming supplier invoices arrive from Peppol addressed only to
-    ``0192:<orgnr>``. Allowing two active sets of books to claim the same
-    orgnr's inbox would make routing ambiguous or leak supplier invoices across
-    accounts.
-    """
+async def has_other_receiving_company(db: AsyncSession, *, company: Company) -> bool:
+    """Whether another active Myntos company currently holds receiving for ``company.orgnr``."""
     orgnr = require_company_orgnr(company, feature="Mottak av e-faktura (EHF)")
     other = await db.scalar(
         select(PeppolRegistration.id)
@@ -170,7 +166,18 @@ async def require_receiving_claimable(db: AsyncSession, *, company: Company) -> 
             Company.closed_at.is_(None),
         )
     )
-    if other is not None:
+    return other is not None
+
+
+async def require_receiving_claimable(db: AsyncSession, *, company: Company) -> None:
+    """Refuse enabling receiving when another active Myntos company holds this orgnr's inbox.
+
+    Incoming supplier invoices arrive from Peppol addressed only to
+    ``0192:<orgnr>``. Allowing two active sets of books to claim the same
+    orgnr's inbox would make routing ambiguous or leak supplier invoices across
+    accounts.
+    """
+    if await has_other_receiving_company(db, company=company):
         raise ReceivingAlreadyClaimedError(
             "dette organisasjonsnummeret tar allerede imot e-faktura i et annet regnskap i "
             "Myntos. Slå av mottak der først før du slår det på her"
@@ -187,21 +194,42 @@ async def record_registration(
     verified: bool = True,
     receiving_enabled: bool | None = None,
 ) -> PeppolRegistration:
-    """Keep the company's record at Ademico, found or created."""
+    """Keep the company's record at Ademico, found or created.
+
+    Handles concurrent inserts for the same ``company_id`` via a savepoint so
+    double-clicking registration never fails with an unhandled IntegrityError.
+    """
     if registration is None:
-        registration = PeppolRegistration(
+        new_reg = PeppolRegistration(
             company_id=company.id,
             remote_company_id=remote_company_id,
             remote_registration_id=remote_registration_id,
             orgnr=company.orgnr,
             receiving_enabled=bool(receiving_enabled),
         )
-        db.add(registration)
-    else:
-        registration.remote_company_id = remote_company_id
-        if remote_registration_id is not None:
-            registration.remote_registration_id = remote_registration_id
-        registration.orgnr = company.orgnr
+        if verified:
+            mark_verified(new_reg)
+        if receiving_enabled is not None:
+            set_receiving_state(new_reg, enabled=receiving_enabled)
+        try:
+            async with db.begin_nested():
+                db.add(new_reg)
+                await db.flush()
+            return new_reg
+        except IntegrityError:
+            existing = await db.scalar(
+                select(PeppolRegistration)
+                .where(PeppolRegistration.company_id == company.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if existing is None:
+                raise
+            registration = existing
+    registration.remote_company_id = remote_company_id
+    if remote_registration_id is not None:
+        registration.remote_registration_id = remote_registration_id
+    registration.orgnr = company.orgnr
     if verified:
         mark_verified(registration)
     if receiving_enabled is not None:
@@ -253,9 +281,15 @@ async def prepare_send(db: AsyncSession, *, company: Company, document_pk: int) 
     require_non_test_company(company, feature="Sending av e-faktura over Peppol (EHF)")
     document = await db.scalar(
         select(SalesDocument)
-        .options(undefer(SalesDocument.ehf_xml))
+        .options(
+            selectinload(SalesDocument.lines),
+            selectinload(SalesDocument.party),
+            selectinload(SalesDocument.project),
+            undefer(SalesDocument.ehf_xml),
+        )
         .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if document is None:
         raise InvoiceNotFoundError("finner ikke fakturaen")
@@ -303,145 +337,6 @@ def require_verified(registration: PeppolRegistration) -> None:
         )
 
 
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-@dataclass(frozen=True)
-class EhfMonthlyQuota:
-    """Monthly Peppol EHF fair-use usage and cap for one company."""
-
-    used: int
-    sent: int
-    received: int
-    limit: int | None
-    resets_at: datetime
-    plan_code: str | None
-
-    @property
-    def remaining(self) -> int | None:
-        if self.limit is None:
-            return None
-        return max(self.limit - self.used, 0)
-
-    @property
-    def exceeded(self) -> bool:
-        return self.limit is not None and self.used >= self.limit
-
-
-def month_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
-    """Start and end (UTC) of the current Norwegian calendar month."""
-    moment = as_utc(now or utc_now()).astimezone(_OSLO)
-    start_local = datetime(moment.year, moment.month, 1, tzinfo=_OSLO)
-    if moment.month == 12:
-        next_local = datetime(moment.year + 1, 1, 1, tzinfo=_OSLO)
-    else:
-        next_local = datetime(moment.year, moment.month + 1, 1, tzinfo=_OSLO)
-    return start_local.astimezone(UTC), next_local.astimezone(UTC)
-
-
-_MONTHS_NB = (
-    "januar",
-    "februar",
-    "mars",
-    "april",
-    "mai",
-    "juni",
-    "juli",
-    "august",
-    "september",
-    "oktober",
-    "november",
-    "desember",
-)
-
-
-def _format_norwegian_day(day: date) -> str:
-    return f"{day.day}. {_MONTHS_NB[day.month - 1]} {day.year}"
-
-
-async def monthly_ehf_quota(
-    db: AsyncSession, company_id: int, *, now: datetime | None = None
-) -> EhfMonthlyQuota:
-    """Count sent (non-failed) + received EHFs this Norwegian calendar month against the tier cap.
-
-    Incoming EHFs are always stored (never dropped) and count toward the
-    company's monthly fair-use total; outgoing sends enforce the cap. When no
-    plan plugin is installed, ``limit`` is ``None`` (unlimited).
-    """
-    moment = as_utc(now or utc_now())
-    month_start, month_end = month_bounds(moment)
-
-    sent_count = int(
-        (
-            await db.scalar(
-                select(func.count(PeppolTransmission.id)).where(
-                    PeppolTransmission.company_id == company_id,
-                    PeppolTransmission.status != TransmissionStatus.FAILED,
-                    PeppolTransmission.sent_at >= month_start,
-                    PeppolTransmission.sent_at < month_end,
-                )
-            )
-        )
-        or 0
-    )
-    received_count = int(
-        (
-            await db.scalar(
-                select(func.count(PeppolIncomingDocument.id)).where(
-                    PeppolIncomingDocument.company_id == company_id,
-                    PeppolIncomingDocument.created_at >= month_start,
-                    PeppolIncomingDocument.created_at < month_end,
-                )
-            )
-        )
-        or 0
-    )
-
-    policy = await ext.ehf_plan_policy(db, company_id, now=moment)
-    return EhfMonthlyQuota(
-        used=sent_count + received_count,
-        sent=sent_count,
-        received=received_count,
-        limit=policy.limit,
-        resets_at=month_end,
-        plan_code=policy.plan_code,
-    )
-
-
-def _format_nb_int(value: int) -> str:
-    return f"{value:,}".replace(",", " ")
-
-
-async def require_ehf_monthly_quota(
-    db: AsyncSession, company_id: int, *, now: datetime | None = None
-) -> EhfMonthlyQuota:
-    """Raise :class:`EhfMonthlyLimitError` if the company has reached its monthly EHF safeguard."""
-    moment = as_utc(now or utc_now())
-    quota = await monthly_ehf_quota(db, company_id, now=moment)
-    if quota.exceeded and quota.limit is not None:
-        reset_day = _format_norwegian_day(quota.resets_at.astimezone(_OSLO).date())
-        used_txt = _format_nb_int(quota.used)
-        limit_txt = _format_nb_int(quota.limit)
-        brand = ext.brand()
-        if quota.plan_code is None:
-            raise EhfMonthlyLimitError(
-                f"selskapet har nådd standard sikkerhetssperre mot misbruk for EHF ({used_txt} av "
-                f"{limit_txt} sendte og mottatte EHF denne måneden). EHF over Peppol er 100 % "
-                f"gratis i {brand.name} uten EHF-grense: send en e-post til {brand.contact_email}, "
-                f"så fjerner vi sperren kostnadsfritt. Sperren nullstilles også automatisk "
-                f"{reset_day}, og du kan alltid laste ned PDF- og EHF-filen selv"
-            )
-        policy = await ext.ehf_plan_policy(db, company_id, now=moment)
-        plan_label = policy.plan_label or quota.plan_code
-        raise EhfMonthlyLimitError(
-            f"selskapet har nådd en sikkerhetssperre for EHF på {plan_label} ({used_txt} av "
-            f"{limit_txt} sendte og mottatte EHF denne måneden). Sperren nullstilles "
-            f"{reset_day}. Send en e-post til {brand.contact_email} dersom du trenger å fjerne "
-            "sperren, eller last ned PDF- og EHF-filen selv"
-        )
-    return quota
-
-
 UNCERTAIN_FAILURE_CATEGORIES: frozenset[str] = frozenset(
     {"send_timeout", "send_uncertain", "send_in_progress"}
 )
@@ -450,6 +345,9 @@ UNCERTAIN_REMOTE_ID_PREFIXES: tuple[str, ...] = (
     "uncertain-",
     "sending-",
 )
+# Wait at least 3 minutes before letting an operator manually settle an active
+# ``send_in_progress`` reservation, safely above Ademico's HTTP timeout.
+IN_PROGRESS_SETTLE_MIN_AGE_SECONDS = 180
 
 
 def is_uncertain_transmission(transmission: PeppolTransmission) -> bool:
@@ -457,6 +355,29 @@ def is_uncertain_transmission(transmission: PeppolTransmission) -> bool:
     return transmission.failure_category in UNCERTAIN_FAILURE_CATEGORIES or (
         transmission.remote_document_id.startswith(UNCERTAIN_REMOTE_ID_PREFIXES)
     )
+
+
+def _is_in_progress_transmission(transmission: PeppolTransmission) -> bool:
+    return transmission.failure_category == "send_in_progress" or (
+        transmission.remote_document_id.startswith("sending-")
+    )
+
+
+async def _find_other_live_transmission(
+    db: AsyncSession, transmission: PeppolTransmission
+) -> int | None:
+    """Return another non-FAILED transmission ID for the same document, if any."""
+    found: int | None = await db.scalar(
+        select(PeppolTransmission.id)
+        .where(
+            PeppolTransmission.company_id == transmission.company_id,
+            PeppolTransmission.document_pk == transmission.document_pk,
+            PeppolTransmission.id != transmission.id,
+            PeppolTransmission.status != TransmissionStatus.FAILED,
+        )
+        .limit(1)
+    )
+    return found
 
 
 @dataclass(frozen=True)
@@ -496,16 +417,33 @@ async def reserve_send(
         )
     recipient = f"0192:{sendable.buyer_orgnr}"
     placeholder_id = f"sending-{sendable.document.id}-{uuid4().hex[:12]}"
-    transmission = await record_transmission(
-        db,
-        company=company,
-        document=sendable.document,
-        remote_document_id=placeholder_id,
-        recipient=recipient,
-        status=TransmissionStatus.PENDING,
-        failure_category="send_in_progress",
-        failure_message="Sender til Peppol-tilgangspunkt...",
-    )
+    try:
+        async with db.begin_nested():
+            transmission = await record_transmission(
+                db,
+                company=company,
+                document=sendable.document,
+                remote_document_id=placeholder_id,
+                recipient=recipient,
+                status=TransmissionStatus.PENDING,
+                failure_category="send_in_progress",
+                failure_message="Sender til Peppol-tilgangspunkt...",
+            )
+    except IntegrityError as exc:
+        existing_live = await db.scalar(
+            select(PeppolTransmission.id)
+            .where(
+                PeppolTransmission.document_pk == sendable.document.id,
+                PeppolTransmission.status != TransmissionStatus.FAILED,
+            )
+            .limit(1)
+        )
+        if existing_live is not None:
+            raise AlreadySentError(
+                "fakturaen er allerede sendt som EHF. En faktura som sendes to ganger, "
+                "kan bli betalt to ganger"
+            ) from exc
+        raise
     return ReservedSend(
         transmission_id=transmission.id,
         document_id=sendable.document.id,
@@ -515,6 +453,13 @@ async def reserve_send(
         buyer_orgnr=sendable.buyer_orgnr,
         recipient=recipient,
     )
+
+
+def _clean_text(value: str | None, *, limit: int) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.replace("\x00", "")
+    return cleaned[:limit] if cleaned else None
 
 
 async def complete_reserved_send(
@@ -535,13 +480,56 @@ async def complete_reserved_send(
             PeppolTransmission.company_id == company_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if transmission is None:  # pragma: no cover - row was committed in phase 1
         raise TransmissionNotFoundError("finner ikke EHF-sendingen")
-    transmission.remote_document_id = remote_document_id
+    clean_remote_id = remote_document_id.replace("\x00", "")[:128]
+    clean_category = _clean_text(failure_category, limit=32)
+    clean_message = _clean_text(failure_message, limit=1000)
+    # Never downgrade an already-DELIVERED transmission (e.g., if a fast webhook
+    # beat Phase-2 finalization after Ademico accepted the document).
+    if transmission.status == TransmissionStatus.DELIVERED:
+        if not transmission.remote_document_id or transmission.remote_document_id.startswith(
+            ("pending-", "sending-", "uncertain-", "timeout-uncertain-")
+        ):
+            transmission.remote_document_id = clean_remote_id
+            await db.flush()
+        return transmission
+    if transmission.status == TransmissionStatus.FAILED and status != TransmissionStatus.FAILED:
+        other_live = await _find_other_live_transmission(db, transmission)
+        if other_live is not None:
+            # Preserve Ademico's real transmissionId without violating uq_peppol_transmission_live.
+            transmission.remote_document_id = clean_remote_id
+            transmission.status_checked_at = utc_now()
+            await db.flush()
+            return transmission
+        prev_category = transmission.failure_category
+        prev_message = transmission.failure_message
+        try:
+            async with db.begin_nested():
+                transmission.remote_document_id = clean_remote_id
+                transmission.status = status
+                transmission.failure_category = clean_category
+                transmission.failure_message = clean_message
+                transmission.status_checked_at = None
+                await db.flush()
+            return transmission
+        except IntegrityError:
+            other_live = await _find_other_live_transmission(db, transmission)
+            if other_live is None:
+                raise
+            transmission.status = TransmissionStatus.FAILED
+            transmission.remote_document_id = clean_remote_id
+            transmission.failure_category = prev_category
+            transmission.failure_message = prev_message
+            transmission.status_checked_at = utc_now()
+            await db.flush()
+            return transmission
+    transmission.remote_document_id = clean_remote_id
     transmission.status = status
-    transmission.failure_category = failure_category
-    transmission.failure_message = failure_message
+    transmission.failure_category = clean_category
+    transmission.failure_message = clean_message
     transmission.status_checked_at = None
     await db.flush()
     return transmission
@@ -563,12 +551,15 @@ async def fail_reserved_send(
             PeppolTransmission.company_id == company_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if transmission is None:
         return None
+    if transmission.status == TransmissionStatus.DELIVERED:
+        return transmission
     transmission.status = TransmissionStatus.FAILED
-    transmission.failure_category = failure_category[:32]
-    transmission.failure_message = failure_message[:1000]
+    transmission.failure_category = _clean_text(failure_category, limit=32)
+    transmission.failure_message = _clean_text(failure_message, limit=1000)
     transmission.status_checked_at = utc_now()
     await db.flush()
     return transmission
@@ -588,8 +579,11 @@ async def discard_reserved_send(
             PeppolTransmission.company_id == company_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if transmission is not None:
+    # Only discard while still PENDING so a late error never deletes an already
+    # settled DELIVERED or manually FAILED audit row.
+    if transmission is not None and transmission.status == TransmissionStatus.PENDING:
         await db.delete(transmission)
         await db.flush()
 
@@ -611,14 +605,20 @@ async def mark_reserved_send_uncertain(
             PeppolTransmission.company_id == company_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if transmission is None:
         return None
+    # Never overwrite an already-settled DELIVERED or FAILED transmission (for
+    # example if an operator settled a stale send_in_progress as FAILED and
+    # started a new retry before the hung request aborted).
+    if transmission.status != TransmissionStatus.PENDING:
+        return transmission
     prefix = "timeout-uncertain" if failure_category == "send_timeout" else "uncertain"
     transmission.status = TransmissionStatus.PENDING
     transmission.remote_document_id = f"{prefix}-{document_id}-{transmission.id}"
-    transmission.failure_category = failure_category[:32]
-    transmission.failure_message = failure_message[:1000]
+    transmission.failure_category = _clean_text(failure_category, limit=32)
+    transmission.failure_message = _clean_text(failure_message, limit=1000)
     transmission.status_checked_at = None
     await db.flush()
     return transmission
@@ -646,6 +646,7 @@ async def settle_uncertain_transmission(
             PeppolTransmission.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if transmission is None:
         raise TransmissionNotFoundError("finner ikke EHF-sendingen")
@@ -655,12 +656,18 @@ async def settle_uncertain_transmission(
         raise TransmissionNotUncertainError(
             "bare usikre EHF-sendinger som venter på avklaring kan avklares manuelt"
         )
+    if _is_in_progress_transmission(transmission):
+        age_seconds = (as_utc(utc_now()) - as_utc(transmission.sent_at)).total_seconds()
+        if age_seconds < IN_PROGRESS_SETTLE_MIN_AGE_SECONDS:
+            raise TransmissionNotUncertainError(
+                "EHF-sendingen pågår fortsatt. Vent noen minutter før du avklarer den manuelt."
+            )
     if outcome == "delivered":
         transmission.status = TransmissionStatus.DELIVERED
         transmission.failure_category = None
         transmission.failure_message = None
     else:
-        clean_note = (note or "").strip()[:1000] or None
+        clean_note = (note or "").replace("\x00", "").strip()[:1000] or None
         transmission.status = TransmissionStatus.FAILED
         transmission.failure_category = "manual_failed"
         transmission.failure_message = (
@@ -686,11 +693,11 @@ async def record_transmission(
     transmission = PeppolTransmission(
         company_id=company.id,
         document_pk=document.id,
-        remote_document_id=remote_document_id,
-        recipient=recipient,
+        remote_document_id=remote_document_id.replace("\x00", "")[:128],
+        recipient=recipient.replace("\x00", "")[:64],
         status=status,
-        failure_category=failure_category,
-        failure_message=failure_message,
+        failure_category=_clean_text(failure_category, limit=32),
+        failure_message=_clean_text(failure_message, limit=1000),
         sent_at=utc_now(),
     )
     db.add(transmission)
@@ -717,7 +724,7 @@ async def latest_transmissions(
 
 
 async def latest_transmission(
-    db: AsyncSession, *, company: Company, document_pk: int
+    db: AsyncSession, *, company: Company, document_pk: int, lock: bool = False
 ) -> PeppolTransmission:
     """The document's latest transmission, as stored."""
     exists = await db.scalar(
@@ -727,23 +734,51 @@ async def latest_transmission(
     )
     if exists is None:
         raise InvoiceNotFoundError("finner ikke fakturaen")
-    latest = (await latest_transmissions(db, company=company, document_pks=[document_pk])).get(
-        document_pk
-    )
+    if lock:
+        latest = await db.scalar(
+            select(PeppolTransmission)
+            .where(
+                PeppolTransmission.company_id == company.id,
+                PeppolTransmission.document_pk == document_pk,
+            )
+            .order_by(PeppolTransmission.id.desc())
+            .limit(1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    else:
+        latest = (await latest_transmissions(db, company=company, document_pks=[document_pk])).get(
+            document_pk
+        )
     if latest is None:
         raise TransmissionNotFoundError("fakturaen er ikke sendt som EHF")
     return latest
 
 
+async def get_transmission(
+    db: AsyncSession, *, company: Company, transmission_id: int, lock: bool = False
+) -> PeppolTransmission | None:
+    """Load one outgoing transmission by id, optionally locking ``FOR UPDATE``."""
+    stmt = select(PeppolTransmission).where(
+        PeppolTransmission.id == transmission_id,
+        PeppolTransmission.company_id == company.id,
+    )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    transmission: PeppolTransmission | None = await db.scalar(stmt)
+    return transmission
+
+
 async def find_transmission_by_remote_id(
-    db: AsyncSession, *, remote_document_id: str
+    db: AsyncSession, *, remote_document_id: str, lock: bool = False
 ) -> PeppolTransmission | None:
     """Find an outgoing transmission by Ademico's ``transmissionId`` (pushed or swept events)."""
-    transmission: PeppolTransmission | None = await db.scalar(
-        select(PeppolTransmission).where(
-            PeppolTransmission.remote_document_id == remote_document_id
-        )
+    stmt = select(PeppolTransmission).where(
+        PeppolTransmission.remote_document_id == remote_document_id
     )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    transmission: PeppolTransmission | None = await db.scalar(stmt)
     return transmission
 
 
@@ -788,17 +823,58 @@ async def record_delivery(
     failure_category: str | None,
     failure_message: str | None,
 ) -> None:
-    """Keep a fresh answer about a pending transmission, and when it came."""
+    """Keep a fresh answer about a pending transmission, and when it came.
+
+    ``DELIVERED`` is terminal: an older ``pending``/``failed`` poll or delayed
+    webhook answer must never downgrade an already-delivered transmission.
+    ``FAILED`` is also never downgraded back to ``PENDING``; promoting a
+    ``FAILED`` row to ``DELIVERED`` is skipped if another live non-``FAILED``
+    transmission already exists for the same ``document_pk`` (preventing
+    ``uq_peppol_transmission_live`` violations).
+    """
+    clean_category = _clean_text(failure_category, limit=32)
+    clean_message = _clean_text(failure_message, limit=1000)
+    if (
+        transmission.status == TransmissionStatus.DELIVERED
+        and status != TransmissionStatus.DELIVERED
+    ):
+        return
+    if transmission.status == TransmissionStatus.FAILED:
+        if status == TransmissionStatus.PENDING:
+            return
+        if status == TransmissionStatus.DELIVERED:
+            other_live = await _find_other_live_transmission(db, transmission)
+            if other_live is not None:
+                return
+            prev_category = transmission.failure_category
+            prev_message = transmission.failure_message
+            prev_checked_at = transmission.status_checked_at
+            try:
+                async with db.begin_nested():
+                    transmission.status = status
+                    transmission.failure_category = clean_category
+                    transmission.failure_message = clean_message
+                    transmission.status_checked_at = utc_now()
+                    await db.flush()
+            except IntegrityError:
+                other_live = await _find_other_live_transmission(db, transmission)
+                if other_live is None:
+                    raise
+                transmission.status = TransmissionStatus.FAILED
+                transmission.failure_category = prev_category
+                transmission.failure_message = prev_message
+                transmission.status_checked_at = prev_checked_at
+            return
     transmission.status = status
-    transmission.failure_category = failure_category
-    transmission.failure_message = failure_message
+    transmission.failure_category = clean_category
+    transmission.failure_message = clean_message
     transmission.status_checked_at = utc_now()
     await db.flush()
 
 
 __all__ = [
+    "EhfMonthlyQuota",
     "_resolve_or_create_supplier",
-    "attach_incoming_ehf_documents",
     "book_incoming",
     "check_single_rate_ehf_booking",
     "dismiss_incoming",
@@ -806,6 +882,9 @@ __all__ = [
     "incoming_exists",
     "list_incoming",
     "match_supplier_parties",
+    "month_bounds",
+    "monthly_ehf_quota",
     "reopen_incoming",
+    "require_ehf_monthly_quota",
     "store_incoming",
 ]

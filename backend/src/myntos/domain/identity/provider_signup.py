@@ -51,6 +51,7 @@ from myntos.domain.identity.models import (
     User,
     UserIdentity,
 )
+from myntos.domain.identity.service.common import _clean_name
 
 # Long enough to find and type an address, short enough that a held identity
 # does not outlive the sitting it was made in.
@@ -76,7 +77,9 @@ async def _sweep(db: AsyncSession) -> None:
     buys nothing.
     """
     await db.execute(
-        delete(PendingProviderSignup).where(PendingProviderSignup.expires_at <= utc_now())
+        delete(PendingProviderSignup)
+        .where(PendingProviderSignup.expires_at <= utc_now())
+        .execution_options(synchronize_session=False)
     )
 
 
@@ -92,7 +95,8 @@ async def hold(
     The token is handed to the browser once and only its digest is stored, the
     way every other token in this domain is.
     """
-    if profile.full_name is None:
+    cleaned_name = _clean_name(profile.full_name)
+    if cleaned_name is None:
         # bankid_profile refuses a token without a name, so this is a provider
         # wired up without one rather than a person without one.
         raise ValueError(f"{provider.value} gave no name to put on the account")
@@ -103,7 +107,7 @@ async def hold(
         PendingProviderSignup(
             provider=provider,
             subject=profile.subject,
-            full_name=profile.full_name[:255],
+            full_name=cleaned_name[:255],
             token_hash=hash_token(token),
             redirect_to=redirect_to,
             created_at=now,
@@ -172,20 +176,34 @@ async def complete_signup(
             "denne BankID-en er allerede koblet til en Myntos-konto. Logg inn med BankID."
         )
 
+    # Capture hold fields before spending and expunging the deleted ORM row.
+    hold_provider = row.provider
+    hold_subject = row.subject
+    hold_full_name = row.full_name.strip()
+
     # Spent before anything is created, and conditionally: of two submissions
-    # of the same hold, only the one that deletes the row goes on.
+    # of the same hold (or one racing across expiry), only a live delete wins.
+    # synchronize_session=False avoids evaluating aware vs SQLite-naive
+    # timestamps in Python; expunging ``row`` immediately afterwards keeps the
+    # SQLAlchemy identity map clean if another hold is created in the same session.
+    now = utc_now()
     spent = await db.execute(
-        delete(PendingProviderSignup).where(PendingProviderSignup.id == row.id)
+        delete(PendingProviderSignup)
+        .where(
+            PendingProviderSignup.id == row.id,
+            PendingProviderSignup.expires_at > now,
+        )
+        .execution_options(synchronize_session=False)
     )
     if getattr(spent, "rowcount", 0) != 1:
         raise InvalidProviderSignupError(
             "lenken til registreringen er allerede brukt. Logg inn med BankID."
         )
+    db.expunge(row)
 
-    now = utc_now()
     user = User(
         email=normalised,
-        full_name=row.full_name.strip(),
+        full_name=hold_full_name,
         preferred_language="en" if preferred_language == "en" else "nb",
         # No password, and an address nobody has confirmed. Both are honest:
         # BankID is the way in, and the address is only what was typed.
@@ -193,29 +211,41 @@ async def complete_signup(
         email_verified_at=None,
         last_login_at=now,
     )
-    db.add(user)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(user)
+            await db.flush()
     except IntegrityError as error:
         # The same address signed up in the same instant by somebody else. The
         # unique index decides; this only names the loser's error.
-        raise EmailAlreadyRegisteredError(normalised) from error
+        raise EmailAlreadyRegisteredError(
+            "det finnes allerede en konto med denne e-postadressen. Logg inn på vanlig måte, "
+            "og koble til BankID under «Din konto». Da blir BankID den eneste måten du logger "
+            "inn på den kontoen."
+        ) from error
 
-    db.add(
-        UserIdentity(
-            user_id=user.id,
-            provider=row.provider,
-            subject=row.subject,
-            email_at_provider=None,
-            created_at=now,
-            last_login_at=now,
-        )
-    )
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(
+                UserIdentity(
+                    user_id=user.id,
+                    provider=hold_provider,
+                    subject=hold_subject,
+                    email_at_provider=None,
+                    created_at=now,
+                    last_login_at=now,
+                )
+            )
+            await db.flush()
+    except IntegrityError as error:
+        raise IdentityAlreadyLinkedError(
+            "denne BankID-en er allerede koblet til en Myntos-konto. Logg inn med BankID."
+        ) from error
+    clean_org_name = _clean_name(organization_name)
     await service.create_organization(
         db,
-        name=organization_name or service.default_organization_name(user.full_name, normalised),
+        name=clean_org_name or service.default_organization_name(user.full_name, normalised),
         owner=user,
-        name_is_placeholder=not organization_name,
+        name_is_placeholder=clean_org_name is None,
     )
     return user

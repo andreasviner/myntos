@@ -739,7 +739,7 @@ def test_google_cannot_be_linked_to_a_bankid_account(
 def test_a_google_link_started_before_the_switch_is_refused_after_it(
     client: TestClient, broker: StubBroker, google: StubProvider
 ) -> None:
-    """The callback asks again: the account may have become a BankID account in between."""
+    """Switching to BankID purges pending OAuth link attempts before the callback runs."""
     register(client, "kari@example.no")
     started = write(
         client,
@@ -756,7 +756,7 @@ def test_a_google_link_started_before_the_switch_is_refused_after_it(
         params={"code": "google-code", "state": state},
         follow_redirects=False,
     )
-    assert response.headers["location"] == "https://app.example/konto/?error=bankid_account"
+    assert response.headers["location"] == "https://app.example/logg-inn/?error=innlogging_utlopt"
     assert client.get("/api/v1/auth/me").json()["user"]["providers"] == ["bankid"]
 
 

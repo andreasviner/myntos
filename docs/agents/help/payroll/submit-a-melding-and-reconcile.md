@@ -26,7 +26,7 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to download A02 XML,
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to download A02 XML,
   submit A-melding, poll A03, or fetch A07 («Leser» and «Revisor» can preview
   and read reconciliations).
 - «Virksomhetsnummer (underenhet, 9 siffer)» must be saved under «Lønn» →
@@ -38,7 +38,7 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 
 ## Steps
 
-1. Open «A-melding» from the company menu or click «Gå til a-melding →» from
+1. Open «Mer» in the top menu → «A-melding» or click «Gå til a-melding →» from
    «Lønn» (`https://myntos.no/amelding/`).
 2. Under «Forhåndsvis og send a-melding», pick «År» and «Måned» and click
    «Forhåndsvis periode». Verify there are no red errors and check the

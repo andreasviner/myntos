@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from myntos.core.clock import OSLO, oslo_today
+from myntos.core.clock import oslo_today
 from myntos.domain.analyse.charts import Chart
 from myntos.domain.budsjett.errors import InvalidBudgetError
 from myntos.domain.budsjett.models import DEFAULT_SCENARIO, BudgetKind
@@ -17,9 +17,9 @@ _ORE = Decimal("0.01")
 _PCT = Decimal("0.1")
 _HUNDRED = Decimal("100")
 _TWELVE = Decimal("12")
-_OSLO = OSLO
 
 MAX_SCENARIO_LEN = 64
+MAX_BUDGET_AMOUNT = Decimal("999999999999.99")
 
 #: Groups excluded from operating/liquidity budgets (after result before tax).
 _AFTER_THE_RESULT = frozenset({"skattekostnad", "disponering"})
@@ -94,7 +94,10 @@ def _require_year(year: int) -> None:
 
 def clean_scenario(scenario: str | None) -> str:
     """Validate and normalize a budget scenario name (default ``Hovedbudsjett``)."""
-    cleaned = (scenario or "").strip() or DEFAULT_SCENARIO
+    raw = scenario or ""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise InvalidBudgetError("scenarionavn kan ikke inneholde linjeskift eller kontrolltegn")
+    cleaned = " ".join(raw.split()) or DEFAULT_SCENARIO
     if len(cleaned) > MAX_SCENARIO_LEN:
         raise InvalidBudgetError(f"scenarionavn kan være høyst {MAX_SCENARIO_LEN} tegn")
     if ":" in cleaned:
@@ -103,8 +106,8 @@ def clean_scenario(scenario: str | None) -> str:
 
 
 def _require_finite(value: Decimal, field_name: str) -> Decimal:
-    if not value.is_finite():
-        raise InvalidBudgetError(f"{field_name} må være et gyldig tall")
+    if not value.is_finite() or abs(value) > MAX_BUDGET_AMOUNT:
+        raise InvalidBudgetError(f"{field_name} må være et gyldig tall innenfor tillatt område")
     return value
 
 

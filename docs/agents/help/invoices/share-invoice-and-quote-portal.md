@@ -31,8 +31,11 @@ invoice attachments, and can accept or decline an open quote directly in the bro
 - An issued invoice ([Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md))
   or a quote ([Create and send a quote](https://myntos.no/llms/help/invoices/create-and-send-a-quote.md)).
   Draft invoices cannot be shared until issued.
-- The role «Medlem», «Administrator» or «Eier» to create or revoke links and send email.
-  A «Leser» can inspect existing links, read receipts, logs, and download pakkseddel PDFs.
+- For quotes: «Tilbud og ordre», «Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier» to create or revoke quote links and email quotes.
+  For invoices and reminders: «Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier». A «Leser» or «Revisor» can inspect existing links,
+  read receipts, logs, and download pakkseddel PDFs.
 - For direct email delivery: document email must be enabled in this Myntos
   deployment. Myntos never falls back to Cloudflare account mail for
   accounting documents.

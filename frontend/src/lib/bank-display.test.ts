@@ -1,10 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   computeVisibleCount,
   formatLineDisplay,
   resolveSuggestionVisibility,
   shouldOpenImportByDefault,
 } from './bank_page/line_display';
+import { apiRelativeDownloadPath } from './bank_page/mottak_preview';
+import { buildPdfImportRequestOptions } from './bank_page/pdf_import';
+import {
+  WrongCompanyError,
+  fetchBankStatementFile,
+  type Company,
+  type PdfStatementPreview,
+} from './api';
+import { clearActiveCompany, setActiveCompany } from './tenant';
 
 describe('formatLineDisplay', () => {
   it('promotes remittance to title when counterparty matches the active company name', () => {
@@ -141,5 +150,173 @@ describe('resolveSuggestionVisibility', () => {
         weakMottakCount: 2,
       }),
     ).toEqual({ foldAllSecondaryUnderPsd2: false, foldWeakSuggestions: false });
+  });
+
+  it('folds weak suggestions when a strong subledger settlement match is present', () => {
+    expect(
+      resolveSuggestionVisibility({
+        hasPsd2Bookable: false,
+        hasKidInvoiceSettle: false,
+        strongVoucherCount: 0,
+        weakVoucherCount: 1,
+        strongSupplierCount: 0,
+        weakSupplierCount: 0,
+        strongSubledgerCount: 1,
+        strongMottakCount: 0,
+        weakMottakCount: 1,
+      }),
+    ).toEqual({ foldAllSecondaryUnderPsd2: false, foldWeakSuggestions: true });
+  });
+});
+
+describe('buildPdfImportRequestOptions (foreign-currency double-FX guard)', () => {
+  const eurPreview: PdfStatementPreview = {
+    company_id: 1,
+    filename: 'eur-statement.pdf',
+    detected_bank: 'Wise',
+    account_number: null,
+    suggested_bank_account_id: 7,
+    from_date: '2026-10-01',
+    to_date: '2026-10-31',
+    period: { from_date: '2026-10-01', to_date: '2026-10-31' },
+    currency: 'EUR',
+    page_count: 1,
+    total_rows: 2,
+    new_rows: 2,
+    known_rows: 0,
+    overlap_skipped_rows: 0,
+    existing_in_period_rows: 0,
+    skipped_unbooked: 0,
+    opening_balance: '11500.00',
+    closing_balance: '12650.00',
+    has_verified_balance: true,
+    extraction_method: 'deterministic',
+    already_imported: false,
+    warnings: [],
+    transactions: [
+      {
+        booking_date: '2026-10-10',
+        value_date: null,
+        direction: 'inn',
+        amount: '1150.00',
+        currency: 'NOK',
+        original_currency: 'EUR',
+        original_amount: '100.00',
+        counterparty_name: 'Kunde AS',
+        remittance: 'Faktura 1',
+        kid: null,
+        bank_reference: null,
+        additional_info: null,
+        status: 'ny',
+      },
+      {
+        booking_date: '2026-10-12',
+        value_date: null,
+        direction: 'ut',
+        amount: '230.00',
+        currency: 'NOK',
+        original_currency: 'EUR',
+        original_amount: '20.00',
+        counterparty_name: 'Gebyr',
+        remittance: null,
+        kid: null,
+        bank_reference: null,
+        additional_info: null,
+        status: 'ny',
+      },
+    ],
+  };
+
+  it('omits NOK-converted preview balances when all rows are kept so backend applies FX once', () => {
+    const opts = buildPdfImportRequestOptions(eurPreview, {
+      bankAccountId: 7,
+      excludedIndices: new Set(),
+      skipExistingMatches: true,
+      rawExchangeRate: '11,50',
+    });
+    expect(opts.transactions).toBeNull();
+    expect(opts.opening_balance).toBeNull();
+    expect(opts.closing_balance).toBeNull();
+    expect(opts.exchange_rate).toBe('11.50');
+  });
+
+  it('tags kept preview rows as NOK, preserves original FX metadata, and clears exchange_rate when rows are excluded', () => {
+    const opts = buildPdfImportRequestOptions(eurPreview, {
+      bankAccountId: 7,
+      excludedIndices: new Set([1]),
+      skipExistingMatches: true,
+      rawExchangeRate: '11,50',
+    });
+    expect(opts.opening_balance).toBeNull();
+    expect(opts.closing_balance).toBeNull();
+    expect(opts.exchange_rate).toBeNull();
+    expect(opts.transactions).toHaveLength(1);
+    expect(opts.transactions?.[0]?.amount).toBe('1150.00');
+    expect(opts.transactions?.[0]?.currency).toBe('NOK');
+    expect(opts.transactions?.[0]?.original_currency).toBe('EUR');
+    expect(opts.transactions?.[0]?.original_amount).toBe('100.00');
+  });
+
+  it('omits original_currency and original_amount for native NOK preview rows', () => {
+    const nokPreview: PdfStatementPreview = {
+      ...eurPreview,
+      currency: 'NOK',
+      transactions: eurPreview.transactions.map((row) => ({
+        ...row,
+        currency: 'NOK',
+        original_currency: null,
+        original_amount: null,
+      })),
+    };
+    const opts = buildPdfImportRequestOptions(nokPreview, {
+      bankAccountId: 7,
+      excludedIndices: new Set([1]),
+      skipExistingMatches: true,
+      rawExchangeRate: '',
+    });
+    expect(opts.transactions).toHaveLength(1);
+    expect(opts.transactions?.[0]?.currency).toBe('NOK');
+    expect(opts.transactions?.[0]?.original_currency).toBeUndefined();
+    expect(opts.transactions?.[0]?.original_amount).toBeUndefined();
+  });
+});
+
+describe('tenant-walled bank download helpers', () => {
+  afterEach(() => {
+    clearActiveCompany();
+    vi.restoreAllMocks();
+  });
+
+  it('normalizes same-API download URLs to relative paths and rejects foreign origins', () => {
+    expect(
+      apiRelativeDownloadPath(
+        'https://api.myntos.no/api/v1/companies/12/mottak/epost/5/fil',
+        'https://api.myntos.no',
+      ),
+    ).toBe('/api/v1/companies/12/mottak/epost/5/fil');
+    expect(apiRelativeDownloadPath('/api/v1/companies/12/peppol/innkommende/9/pdf', '')).toBe(
+      '/api/v1/companies/12/peppol/innkommende/9/pdf',
+    );
+    expect(
+      apiRelativeDownloadPath('https://evil.example/api/v1/companies/12/fil', 'https://api.myntos.no'),
+    ).toBeNull();
+    expect(apiRelativeDownloadPath('//evil.example/steal', 'https://api.myntos.no')).toBeNull();
+  });
+
+  it('enforces the company tenant wall and MIME sanitization on bank statement file downloads via requestBlob', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    setActiveCompany({ id: 12, name: 'Aktiv AS', verified_at: '2026-01-01T00:00:00Z' } as Company);
+    await expect(fetchBankStatementFile(99, 4)).rejects.toBeInstanceOf(WrongCompanyError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response('<script>alert(1)</script>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+    );
+    const blob = await fetchBankStatementFile(12, 4);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(blob.type).toBe('application/octet-stream');
   });
 });

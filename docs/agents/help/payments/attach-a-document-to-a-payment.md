@@ -24,7 +24,7 @@ audit trail.
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier».
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The file as a PDF or picture (PNG, JPEG, WebP, GIF, HEIC), at most 25 MB.
 
 ## Steps

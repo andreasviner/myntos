@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy import select
 
 from myntos import ext
 from myntos.api.deps import DbSession, OutgoingMail, Storage, require_operator
@@ -68,6 +69,7 @@ from myntos.core import brand
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.mail import resolve_sender
+from myntos.db.session import release_db_before_io
 from myntos.domain.feedback import attachments as feedback_attachments
 from myntos.domain.feedback import service as feedback
 from myntos.domain.feedback.errors import InvalidFeedbackError
@@ -112,6 +114,7 @@ def _feedback_mail_error(raw: str | None) -> str:
 
 _WATCHER_DISPATCH_TTL = timedelta(minutes=10)
 _WATCHER_WORKING_TTL = timedelta(minutes=60)
+_MAX_WATCHER_STATE_BYTES = 2 * 1024 * 1024
 
 
 def _default_watcher_state_path() -> Path | None:
@@ -150,8 +153,10 @@ def _load_watcher_state() -> dict[str, Any] | None:
     if path is None or not path.is_file():
         return None
     try:
+        if path.stat().st_size > _MAX_WATCHER_STATE_BYTES:
+            return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -173,7 +178,7 @@ def _resolve_agent_status(
     if not isinstance(rec, dict):
         return AgentWorkStatus(state="idle")
     st = str(rec.get("state") or "")
-    note = str(rec.get("note")).strip()[:240] if rec.get("note") else None
+    note = (str(rec.get("note")).strip()[:240] or None) if rec.get("note") else None
     finished = bool(rec.get("run_finished_at"))
     if st == "read" and not finished:
         ts = _parse_watcher_iso(rec.get("read_at")) or _parse_watcher_iso(rec.get("dispatched_at"))
@@ -212,6 +217,17 @@ def _feedback_view(item: Feedback) -> OperatorFeedback:
     )
 
 
+def _frame_view(frame: dict[str, Any]) -> ServerErrorFrame:
+    raw_line = frame.get("line")
+    line = raw_line if isinstance(raw_line, int) and not isinstance(raw_line, bool) else 0
+    return ServerErrorFrame(
+        file=str(frame.get("file") or ""),
+        line=line,
+        function=str(frame.get("function") or "<unknown>"),
+        code=frame.get("code") if isinstance(frame.get("code"), str) else None,
+    )
+
+
 def _error_view(
     row: ServerError,
     *,
@@ -234,7 +250,7 @@ def _error_view(
         first_seen_at=as_utc(row.first_seen_at),
         last_seen_at=as_utc(row.last_seen_at),
         resolved_at=as_utc(row.resolved_at) if row.resolved_at else None,
-        frames=[ServerErrorFrame(**frame) for frame in row.frames],
+        frames=[_frame_view(frame) for frame in row.frames if isinstance(frame, dict)],
         agent_status=_resolve_agent_status(
             watcher_state,
             program=active_program,
@@ -285,6 +301,7 @@ async def get_feedback_screenshot_for_operator(
     as for the list.
     """
     item = await feedback.get(db, number)
+    await release_db_before_io(db)
     data, content_type = await feedback_attachments.load_screenshot(storage, item)
     ext_name = "png" if content_type == "image/png" else "jpg"
     return file_response(
@@ -311,7 +328,7 @@ async def set_feedback_status_for_operator(
     Refusals: 404 ``feedback_not_found`` for a number with no item; 404
     ``operator_page_off`` and 401 ``not_the_operator`` as for the list.
     """
-    item = await feedback.get(db, number)
+    item = await feedback.get(db, number, for_update=True)
     feedback.set_status(item, body.status)
     return _feedback_view(item)
 
@@ -354,7 +371,7 @@ async def send_feedback_email_for_operator(
     try:
         sender = resolve_sender(mail, get_settings())
     except ValueError:
-        sender = brand.contact_email()
+        sender = brand.effective_contact_email() or ""
     if not post.configured:
         return FeedbackMailResult(
             feedback=_feedback_view(item),
@@ -362,20 +379,38 @@ async def send_feedback_email_for_operator(
             sender=sender,
             error="E-post er ikke satt opp på serveren.",
         )
+    item_id = item.id
+    fallback_view = _feedback_view(item)
+    await release_db_before_io(db)
     delivery = await post.send(mail)
     if not delivery.sent:
         return FeedbackMailResult(
-            feedback=_feedback_view(item),
+            feedback=fallback_view,
             email_sent=False,
             sender=sender,
             error=_feedback_mail_error(delivery.error),
         )
+    # Re-read the row after SMTP I/O so a concurrent status transition (e.g.
+    # NEW -> DONE) is never clobbered back to READ and a concurrent CLI
+    # deletion does not crash with StaleDataError after delivery succeeded.
+    fresh_item = await db.scalar(
+        select(Feedback)
+        .where(Feedback.id == item_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if fresh_item is None:
+        return FeedbackMailResult(
+            feedback=fallback_view,
+            email_sent=True,
+            sender=sender,
+        )
     if body.mark_done:
-        feedback.set_status(item, FeedbackStatus.DONE)
-    elif item.status is FeedbackStatus.NEW:
-        feedback.set_status(item, FeedbackStatus.READ)
+        feedback.set_status(fresh_item, FeedbackStatus.DONE)
+    elif fresh_item.status is FeedbackStatus.NEW:
+        feedback.set_status(fresh_item, FeedbackStatus.READ)
     return FeedbackMailResult(
-        feedback=_feedback_view(item),
+        feedback=_feedback_view(fresh_item),
         email_sent=True,
         sender=sender,
     )
@@ -419,7 +454,7 @@ async def set_server_error_status(
     Refusals: 404 ``server_error_not_found`` for a number with no entry; 404
     ``operator_page_off`` and 401 ``not_the_operator`` as for the list.
     """
-    row = await server_errors.get(db, number)
+    row = await server_errors.get(db, number, for_update=True)
     server_errors.set_status(row, body.status)
     return _error_view(
         row,

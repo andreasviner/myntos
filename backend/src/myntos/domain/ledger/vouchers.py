@@ -44,7 +44,11 @@ from myntos.domain._sql import escape_like, ilike_pattern
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.errors import AccountNotFoundError, VoucherNotFoundError
+from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
+    InvalidReportPeriodError,
+    VoucherNotFoundError,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -57,6 +61,7 @@ ZERO = Decimal("0.00")
 
 #: The most vouchers one page carries.
 PAGE_SIZE = 100
+_MAX_PG_INT32 = 2_147_483_647
 
 
 @dataclass(frozen=True)
@@ -180,8 +185,7 @@ def _filtered(
             )
             .exists()
         )
-    if search:
-        cleaned_search = search.strip()
+    if search and (cleaned_search := search.replace("\x00", "").strip()):
         pattern = ilike_pattern(cleaned_search)
         search_clauses = [
             Transaction.description.ilike(pattern, escape="\\"),
@@ -219,10 +223,16 @@ def _filtered(
         )
     if hide_reversed:
         rev_alias = aliased(Transaction)
+        rev_journal = aliased(Journal)
         query = query.where(
             Transaction.reverses_transaction_pk.is_(None),
             ~select(rev_alias.id)
-            .where(rev_alias.reverses_transaction_pk == Transaction.id)
+            .join(rev_journal, rev_journal.id == rev_alias.journal_id)
+            .where(
+                rev_journal.company_id == company.id,
+                rev_alias.reverses_transaction_pk == Transaction.id,
+                rev_alias.posted_at.is_not(None),
+            )
             .exists(),
         )
     return query
@@ -321,6 +331,8 @@ def _build_voucher_row(
 
 async def get_voucher(db: AsyncSession, *, company: Company, voucher_pk: int) -> VoucherRow:
     """Fetch one posted voucher by id from any journal, strictly scoped to ``company``."""
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise VoucherNotFoundError("finner ikke bilaget")
     transaction = await db.scalar(
         ledger_service._voucher_query().where(
             Journal.company_id == company.id,
@@ -334,7 +346,13 @@ async def get_voucher(db: AsyncSession, *, company: Company, voucher_pk: int) ->
     if journal_row is None or journal_row.company_id != company.id:
         raise VoucherNotFoundError("finner ikke bilaget")
     reversed_by = await db.scalar(
-        select(Transaction.id).where(Transaction.reverses_transaction_pk == transaction.id)
+        select(Transaction.id)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.reverses_transaction_pk == transaction.id,
+            Transaction.posted_at.is_not(None),
+        )
     )
     authors = await ledger_service._author_names(db, [transaction.created_by_user_id])
     attached = await bilag_service.list_attachments(
@@ -389,32 +407,47 @@ async def list_vouchers(
     were there, but on the fifth page of 596 vouchers listed from January: the
     pilot looked at the first two and reported them missing (2026-10-22).
     """
+    if from_date is not None and to_date is not None and from_date > to_date:
+        raise InvalidReportPeriodError("fra-dato kan ikke være etter til-dato")
     start, end = _period(year, month)
     if from_date is not None and from_date > start:
         start = from_date
     if to_date is not None and to_date < end:
         end = to_date
+    if start > end:
+        raise InvalidReportPeriodError("valgt datoperiode overlapper ikke med valgt år eller måned")
+    raw_journal = journal or ""
+    invalid_journal = "\x00" in raw_journal
+    cleaned_journal = None if invalid_journal else (raw_journal.strip() or None)
+    raw_account = account_number or ""
+    if "\x00" in raw_account:
+        safe_account = raw_account.replace("\x00", "").strip()
+        raise AccountNotFoundError(f"kontoplanen har ingen konto {safe_account}")
+    cleaned_account = raw_account.strip() or None
     account: Account | None = None
-    if account_number:
+    if cleaned_account is not None:
         account = await db.scalar(
             select(Account).where(
-                Account.company_id == company.id, Account.account_number == account_number.strip()
+                Account.company_id == company.id, Account.account_number == cleaned_account
             )
         )
         if account is None:
-            raise AccountNotFoundError(f"kontoplanen har ingen konto {account_number.strip()}")
+            raise AccountNotFoundError(f"kontoplanen har ingen konto {cleaned_account}")
 
-    ordered = _filtered(
-        company,
-        start,
-        end,
-        journal,
-        account,
-        search,
-        with_documents,
-        hide_reversed,
-    ).order_by(Transaction.transaction_date, Transaction.id)
-    ids = list(await db.scalars(ordered))
+    if invalid_journal:
+        ids: list[int] = []
+    else:
+        ordered = _filtered(
+            company,
+            start,
+            end,
+            cleaned_journal,
+            account,
+            search,
+            with_documents,
+            hide_reversed,
+        ).order_by(Transaction.transaction_date, Transaction.id)
+        ids = list(await db.scalars(ordered))
     listed = ids[::-1] if newest_first else ids
     page_ids = listed[offset : offset + limit]
 
@@ -474,8 +507,12 @@ async def list_vouchers(
     reversals: dict[int, int] = {}
     if page_ids:
         for original, reversal in await db.execute(
-            select(Transaction.reverses_transaction_pk, Transaction.id).where(
-                Transaction.reverses_transaction_pk.in_(page_ids)
+            select(Transaction.reverses_transaction_pk, Transaction.id)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.reverses_transaction_pk.in_(page_ids),
+                Transaction.posted_at.is_not(None),
             )
         ):
             if original is not None:

@@ -6,15 +6,152 @@
  * invoice private members without org.nr. cleanly) plus inkasso summary rendering.
  */
 
+import { formatOreBigInt, normaliseAmount, parseOreBigInt } from './amount';
 import type {
   CustomerGroup,
   CustomerGroupMember,
+  DueAutoPurringItem,
   InkassoExportBundle,
+  MassInvoiceLineInput,
   MassInvoiceResult,
+  PublicDocument,
+  RunAutoPurringResult,
 } from './api_portal';
-import { kroner } from './format';
+import { isoDate, kroner } from './format';
 import { t } from './i18n';
-import { summarizeInkassoCases } from './portal';
+import { reminderKindLabel, summarizeInkassoCases } from './portal';
+
+// Strip path separators, filesystem-reserved chars, ASCII/C1 controls, and
+// Unicode bidi override/isolate controls (prevents RLO extension spoofing).
+const UNSAFE_FILENAME_CHARS_RE =
+  /[/\\:*?"<>|\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
+const MAX_DOWNLOAD_FILENAME_LENGTH = 200;
+const POSITIVE_DECIMAL_RE = /^\+?\d+(?:\.\d+)?$/;
+const NON_ZERO_DIGIT_RE = /[1-9]/;
+
+/** Strip path separators, control/bidi characters, and leading/trailing dots from a download filename. */
+export function sanitizeDownloadFilename(
+  raw: string | null | undefined,
+  fallback: string,
+): string {
+  const cleaned = (raw ?? '')
+    .trim()
+    .replace(UNSAFE_FILENAME_CHARS_RE, '-')
+    .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
+    .slice(0, MAX_DOWNLOAD_FILENAME_LENGTH);
+  return cleaned === '' ? fallback : cleaned;
+}
+
+/** Exact string check that a canonical decimal is strictly greater than zero (no floats). */
+export function isPositiveDecimal(raw: string | null | undefined): boolean {
+  if (raw === null || raw === undefined) return false;
+  const trimmed = raw.trim();
+  return POSITIVE_DECIMAL_RE.test(trimmed) && NON_ZERO_DIGIT_RE.test(trimmed);
+}
+
+/** Exact string check that a canonical decimal is zero or greater (no floats). */
+export function isNonNegativeDecimal(raw: string | null | undefined): boolean {
+  if (raw === null || raw === undefined) return false;
+  return POSITIVE_DECIMAL_RE.test(raw.trim());
+}
+
+/** Detect whether a public portal document is a credit note in Norwegian or English. */
+export function isPublicCreditNote(
+  doc: Pick<PublicDocument, 'document_kind' | 'document_subtitle'>,
+): boolean {
+  if (doc.document_kind !== 'faktura') return false;
+  const sub = doc.document_subtitle.trim().toLowerCase();
+  return sub === 'kreditnota' || sub === 'credit note';
+}
+
+export type MassefaktureringTab = 'grupper' | 'purreplan' | 'utsendelse';
+
+/** Resolve a URL hash (e.g. `#purreplan` from `/organisasjon/#tilpasning`) to a workspace tab. */
+export function tabFromMassefaktureringHash(hash: string): MassefaktureringTab | null {
+  const key = hash.replace(/^#/, '').trim().toLowerCase();
+  if (key === 'grupper' || key === 'panel-grupper') return 'grupper';
+  if (key === 'purreplan' || key === 'panel-purreplan') return 'purreplan';
+  if (key === 'utsendelse' || key === 'panel-utsendelse') return 'utsendelse';
+  return null;
+}
+
+/** Parse and validate a payment terms day count (0..365), returning `fallback` when blank. */
+export function parsePaymentTermsDays<T extends number | null>(
+  raw: string,
+  fallback: T,
+): { ok: true; value: number | T } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === '') return { ok: true, value: fallback };
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: t(
+        'Betalingsfrist må være et helt antall dager mellom 0 og 365.',
+        'Payment terms must be a whole number of days between 0 and 365.',
+      ),
+    };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 365) {
+    return {
+      ok: false,
+      error: t(
+        'Betalingsfrist må være et helt antall dager mellom 0 og 365.',
+        'Payment terms must be a whole number of days between 0 and 365.',
+      ),
+    };
+  }
+  return { ok: true, value: parsed };
+}
+
+/** Build an accurate status message after running due auto-purringer. */
+export function formatRunAutoPurringResult(res: RunAutoPurringResult): {
+  message: string;
+  tone: 'ok' | 'error';
+} {
+  const emailErrors = res.created.filter((item) => Boolean(item.email_error)).length;
+  const skipped = res.skipped_document_ids.length;
+  if (res.created_count === 0) {
+    return {
+      message:
+        skipped > 0
+          ? t(
+              `Ingen nye varsler ble opprettet (${skipped} hoppet over).`,
+              `No new notices were created (${skipped} skipped).`,
+            )
+          : t('Ingen forfalte varsler å opprette.', 'No due notices to create.'),
+      tone: 'error',
+    };
+  }
+  const parts: string[] = [
+    t(
+      `Opprettet ${res.created_count} varsler med arkivert PDF.`,
+      `Created ${res.created_count} ${res.created_count === 1 ? 'notice' : 'notices'} with archived PDF.`,
+    ),
+  ];
+  if (skipped > 0) {
+    parts.push(t(`${skipped} hoppet over.`, `${skipped} skipped.`));
+  }
+  if (emailErrors > 0) {
+    parts.push(
+      t(
+        `${emailErrors} e-postutsendinger feilet (se E-postlogg).`,
+        `${emailErrors} ${emailErrors === 1 ? 'email failed' : 'emails failed'} (see Email log).`,
+      ),
+    );
+  }
+  return { message: parts.join(' '), tone: emailErrors > 0 ? 'error' : 'ok' };
+}
+
+/** Sum canonical decimal amount strings using exact BigInt øre arithmetic (no floats). */
+export function sumDecimalAmounts(...values: readonly string[]): string {
+  let totalOre = 0n;
+  for (const val of values) {
+    totalOre += parseOreBigInt(val);
+  }
+  return formatOreBigInt(totalOre);
+}
 
 /** Parse `<select id="mass-buyer-is-business">` into `boolean | null`. */
 export function parseMassBuyerTypeSelect(raw: string): boolean | null {
@@ -115,9 +252,13 @@ export function renderInkassoBundleIntoDom(
   for (const c of bundle.cases) {
     const tr = document.createElement('tr');
     const tdNo = document.createElement('td');
+    tdNo.setAttribute('data-no-translate', '');
     tdNo.textContent = c.document_number;
     const tdDebtor = document.createElement('td');
-    tdDebtor.textContent = c.debtor_name;
+    const debtorName = document.createElement('span');
+    debtorName.setAttribute('data-no-translate', '');
+    debtorName.textContent = c.debtor_name;
+    tdDebtor.append(debtorName);
     if (c.debtor_orgnr) {
       const sub = document.createElement('span');
       sub.className = 'cell-sub';
@@ -129,9 +270,9 @@ export function renderInkassoBundleIntoDom(
     tdPrincipal.textContent = kroner(c.remaining_principal);
     const tdExtras = document.createElement('td');
     tdExtras.className = 'num';
-    const extrasSum =
-      Number(c.booked_fees) + Number(c.booked_interest) + Number(c.accrued_unbilled_interest);
-    tdExtras.textContent = kroner(extrasSum.toFixed(2));
+    tdExtras.textContent = kroner(
+      sumDecimalAmounts(c.booked_fees, c.booked_interest, c.accrued_unbilled_interest),
+    );
     const tdClaim = document.createElement('td');
     tdClaim.className = 'num';
     tdClaim.textContent = kroner(c.total_claim_amount);
@@ -150,4 +291,168 @@ export function renderInkassoBundleIntoDom(
     tr.append(tdNo, tdDebtor, tdPrincipal, tdExtras, tdClaim, tdReady);
     tbody.append(tr);
   }
+}
+
+export interface RawMassInvoiceLine {
+  description: string;
+  quantity: string;
+  unit_price: string;
+  tax_code: string;
+}
+
+/** Validate and normalize mass-invoice line rows without silently dropping or zeroing priced rows. */
+export function parseMassInvoiceLines(
+  rows: readonly RawMassInvoiceLine[],
+  defaultTaxCode = '3',
+): { ok: true; lines: MassInvoiceLineInput[] } | { ok: false; error: string } {
+  const lines: MassInvoiceLineInput[] = [];
+  for (const row of rows) {
+    const desc = row.description.trim();
+    const rawQty = row.quantity.trim();
+    const rawPrice = row.unit_price.trim();
+    if (!desc) {
+      if (rawPrice !== '') {
+        return {
+          ok: false,
+          error: t(
+            'Fyll inn beskrivelse på alle fakturalinjer med pris.',
+            'Enter a description on all invoice lines with a price.',
+          ),
+        };
+      }
+      continue;
+    }
+    if (rawQty === '' || rawPrice === '') {
+      return {
+        ok: false,
+        error: t(
+          'Kontroller antall og pris på fakturalinjene.',
+          'Check the quantity and price on the invoice lines.',
+        ),
+      };
+    }
+    const qty = normaliseAmount(rawQty, 6);
+    const price = normaliseAmount(rawPrice, 4);
+    if (
+      qty === null ||
+      price === null ||
+      !isPositiveDecimal(qty) ||
+      !isNonNegativeDecimal(price)
+    ) {
+      return {
+        ok: false,
+        error: t(
+          'Kontroller antall og pris på fakturalinjene.',
+          'Check the quantity and price on the invoice lines.',
+        ),
+      };
+    }
+    lines.push({
+      description: desc,
+      quantity: qty,
+      unit_price: price,
+      tax_code: row.tax_code || defaultTaxCode,
+    });
+  }
+  if (lines.length === 0) {
+    return {
+      ok: false,
+      error: t(
+        'Legg inn minst en fakturalinje med beskrivelse og pris.',
+        'Add at least one invoice line with a description and price.',
+      ),
+    };
+  }
+  return { ok: true, lines };
+}
+
+/** Render due auto-purring preview rows into the table body. */
+export function renderDuePreviewRows(
+  items: readonly DueAutoPurringItem[],
+  tbody: HTMLElement,
+): void {
+  tbody.replaceChildren();
+  for (const item of items) {
+    const tr = document.createElement('tr');
+    const tdNo = document.createElement('td');
+    tdNo.setAttribute('data-no-translate', '');
+    tdNo.textContent = item.document_number;
+    const tdBuyer = document.createElement('td');
+    tdBuyer.setAttribute('data-no-translate', '');
+    tdBuyer.textContent = item.buyer_name;
+    const tdDue = document.createElement('td');
+    tdDue.textContent = isoDate(item.due_date);
+    const tdDays = document.createElement('td');
+    tdDays.className = 'num';
+    tdDays.textContent = String(item.days_overdue);
+    const tdKind = document.createElement('td');
+    tdKind.textContent = reminderKindLabel(item.recommended_kind);
+    const tdFee = document.createElement('td');
+    tdFee.className = 'num';
+    tdFee.textContent = kroner(item.fee_amount);
+    const tdInt = document.createElement('td');
+    tdInt.className = 'num';
+    tdInt.textContent = kroner(item.interest_amount);
+    const tdTot = document.createElement('td');
+    tdTot.className = 'num';
+    tdTot.textContent = kroner(item.total_amount);
+    tr.append(tdNo, tdBuyer, tdDue, tdDays, tdKind, tdFee, tdInt, tdTot);
+    tbody.append(tr);
+  }
+}
+
+/** Build one editable mass-invoice line row with decimal inputmode and VAT filtering. */
+export function createMassLineRowElement(
+  rawOptions: readonly { tax_code: string; label: string }[],
+  vatRegistered: boolean,
+  onRemove: (row: HTMLElement) => void,
+): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'mass-line-row';
+
+  const desc = document.createElement('input');
+  desc.type = 'text';
+  desc.placeholder = t(
+    'Beskrivelse, f.eks. Årskontingent 2026',
+    'Description, e.g. Annual membership fee 2026',
+  );
+  desc.setAttribute('aria-label', t('Beskrivelse', 'Description'));
+  desc.dataset.field = 'description';
+  desc.maxLength = 500;
+
+  const qty = document.createElement('input');
+  qty.type = 'text';
+  qty.inputMode = 'decimal';
+  qty.value = '1';
+  qty.placeholder = t('Antall', 'Quantity');
+  qty.setAttribute('aria-label', t('Antall', 'Quantity'));
+  qty.dataset.field = 'quantity';
+
+  const price = document.createElement('input');
+  price.type = 'text';
+  price.inputMode = 'decimal';
+  price.placeholder = t('Pris eks. mva', 'Price excl. VAT');
+  price.setAttribute('aria-label', t('Pris eks. mva', 'Price excl. VAT'));
+  price.dataset.field = 'unit_price';
+
+  const taxSelect = document.createElement('select');
+  taxSelect.setAttribute('aria-label', t('Mva-kode', 'VAT code'));
+  taxSelect.dataset.field = 'tax_code';
+  const options = vatRegistered ? rawOptions : rawOptions.filter((opt) => opt.tax_code === '0');
+  for (const opt of options) {
+    const optionEl = document.createElement('option');
+    optionEl.value = opt.tax_code;
+    optionEl.textContent = `${opt.tax_code}: ${opt.label}`;
+    if (!vatRegistered && opt.tax_code === '0') optionEl.selected = true;
+    taxSelect.append(optionEl);
+  }
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'btn btn-ghost btn-small';
+  removeBtn.textContent = t('Fjern', 'Remove');
+  removeBtn.addEventListener('click', () => onRemove(row));
+
+  row.append(desc, qty, price, taxSelect, removeBtn);
+  return row;
 }

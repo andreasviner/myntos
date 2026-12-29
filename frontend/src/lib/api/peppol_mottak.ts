@@ -131,6 +131,8 @@ export interface IncomingEhfSummary {
   net_amount: string;
   vat_amount: string;
   gross_amount: string;
+  prepaid_amount?: string;
+  payable_amount?: string | null;
   seller_name: string;
   seller_orgnr: string | null;
   seller_peppol_id: string;
@@ -145,6 +147,7 @@ export interface IncomingEhfSummary {
   booked_at: string | null;
   dismissed_at: string | null;
   suggested_tax_code: string;
+  has_mixed_vat?: boolean;
   suggested_party_id: number | null;
 }
 
@@ -228,11 +231,15 @@ export const incomingEhfPdfUrl = (companyId: number, incomingId: number): string
 export const fetchIncomingEhfPdfBlob = (
   companyId: number,
   incomingId: number,
+  signal?: AbortSignal,
 ): Promise<Blob | null> =>
   fetchCompanyBlob(
     companyId,
     `/api/v1/companies/${companyId}/peppol/innkommende/${incomingId}/pdf`,
-    { allowedTypes: VIEWABLE_FILE_TYPES },
+    {
+      allowedTypes: VIEWABLE_FILE_TYPES,
+      ...(signal !== undefined ? { init: { signal } } : {}),
+    },
   );
 
 export const incomingEhfAttachmentUrl = (
@@ -336,6 +343,7 @@ export interface IncomingMailSummary {
   dmarc_result: string | null;
   sender_trust: SenderTrust;
   security_warnings: string[];
+  intake_warnings?: string[];
   filename: string;
   content_type: string;
   byte_size: number;
@@ -484,17 +492,19 @@ export const incomingMailEmlUrl = (companyId: number, mailId: number): string =>
 export const fetchIncomingMailBlob = (
   companyId: number,
   mailId: number,
+  signal?: AbortSignal,
 ): Promise<Blob | null> =>
   fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/mottak/epost/${mailId}/fil`, {
     allowedTypes: VIEWABLE_FILE_TYPES,
     fallbackType: 'application/octet-stream',
+    ...(signal !== undefined ? { init: { signal } } : {}),
   });
 
 export interface AttachInboxDocumentsResponse {
   voucher_id: number;
   voucher_no: string;
   attached_count: number;
-  mail_ids: number[];
+  items: IncomingMailSummary[];
 }
 
 export const attachInboxDocumentsToVoucher = (

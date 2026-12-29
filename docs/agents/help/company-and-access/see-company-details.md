@@ -50,8 +50,8 @@ the wrong one, switch first:
    - «Første regnskapsår i Myntos»: the earliest financial year open for these
      books.
    - «Abonnement»: the subscription for these books.
-   - «Din rolle»: the person's own role in this company: «Leser», «Medlem»,
-     «Administrator» or «Eier».
+   - «Din rolle»: the person's own role in this company (for example «Revisor»,
+     «Leser», «Medlem», «Regnskapsfører», «Administrator» or «Eier»).
    - When the register has them: «Organisasjonsform», «Næring», «Nettsted»,
      «Telefon», «E-post» and «Underenhet av».
 3. Under those, «Kontonummer» lists the company's bank accounts (with a
@@ -73,8 +73,9 @@ the wrong one, switch first:
    reminder schedule, KI i Myntos, and Landbruk), **«Tilgang»**
    (`/organisasjon/#tilgang`: members, invitations, AI agent keys, and server
    integration keys), and **«Tilkoblinger»** (`/organisasjon/#tilkoblinger`:
-   Altinn system user, E-faktura, bank integration, and connected email for
-   KI). A search box («Søk i innstillinger …») at the end of the tab bar jumps
+   Altinn system user, E-faktura, bank integration, connected email for KI, and
+   «Nettbutikk, betaling og kassasystem» connectors including Folio). A search
+   box («Søk i innstillinger …») at the end of the tab bar jumps
    directly to any setting across all tabs.
 
 ## Good to know

@@ -5,21 +5,25 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from myntos.core.brand import brand_name
 from myntos.core.i18n import Language
 from myntos.domain.ledger.cashflow import CashFlowDirection, CashFlowType
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024  # 5 MiB ceiling
 MAX_IMPORT_ROWS = 500
+MAX_IMPORT_COLS = 256
+MAX_IMPORT_SCANNED_ROWS = 20_000
 _MAX_AMOUNT = Decimal("100000000000.00")
 _SAFT_LONG_TEXT_MAX = 255
 _DATA_VALIDATION_LAST_ROW = 503  # Row 4..503 = 500 data rows matching MAX_IMPORT_ROWS
 
 _XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 _SPACE_COLLAPSE_RE = re.compile(r"\s+")
-_FOUR_DIGIT_ACCOUNT_RE = re.compile(r"^([1-8]\d{3})(?:\b|\s|$)")
-_LEADING_CODE_RE = re.compile(r"^(\d{1,2})\b")
+_FOUR_DIGIT_ACCOUNT_RE = re.compile(r"^([1-8]\d{3})(?:$|\s*[-\u2013:(]|\s+[A-Za-zæøåÆØÅ])")
+_LEADING_CODE_RE = re.compile(r"^(\d{1,2})(?:$|\s*[-\u2013:(]|\s+[A-Za-zæøåÆØÅ])")
+_BARE_PERCENT_RE = re.compile(r"^\d+(?:[.,]\d+)?\s*%$")
 _TRAILING_ACCOUNT_PARENS_RE = re.compile(r"\s*\(\d{4}\)\s*$")
-_NON_DIGITS_RE = re.compile(r"\D+")
+_BRAND_SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 _NS_CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 _NS_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -426,13 +430,16 @@ _EN_TAX_DESCRIPTIONS: dict[str, str] = {
     "0": "No VAT (outside VAT scope or not VAT-registered)",
     "1": "Input VAT, standard rate (25%)",
     "11": "Input VAT, food and beverage rate (15%)",
+    "12": "Input VAT, purchase of fish and marine resources (11.11%)",
     "13": "Input VAT, low rate (12%)",
     "14": "Import VAT deducted, standard rate (25%)",
     "15": "Import VAT deducted, food rate (15%)",
     "3": "Output VAT, standard rate (25%)",
     "31": "Output VAT, food and beverage rate (15%)",
+    "32": "Output VAT, sale of fish and marine resources (11.11%)",
     "33": "Output VAT, low rate (12%)",
     "5": "Zero-rated domestic sales (exempt with right to deduct)",
+    "51": "Sales of emissions allowances and gold to businesses (0%)",
     "52": "Zero-rated export sales outside Norway",
     "6": "Sales outside the Norwegian VAT Act",
     "81": "Import of goods, standard rate with deduction (25%)",
@@ -446,6 +453,126 @@ _EN_TAX_DESCRIPTIONS: dict[str, str] = {
     "89": "Services bought from abroad, low rate without deduction (12%)",
     "91": "Domestic reverse charge with deduction (25%)",
     "92": "Domestic reverse charge without deduction (25%)",
+}
+
+
+_EN_BASE_CATEGORY_NOTES: dict[str, str] = {
+    "salg_hoy_sats": "Ordinary taxable sales of goods and services (25% VAT).",
+    "salg_middels_sats": "Food and beverages, and water/wastewater from 1 July 2025 (15% VAT).",
+    "salg_lav_sats": "Passenger transport, lodging, cinema, museums, and sports events (12% VAT).",
+    "salg_utenfor_loven": (
+        "Sales without VAT on account 3100, e.g. zero-rated goods or ordinary sales before "
+        "VAT registration. Counts towards the NOK 50,000 VAT threshold."
+    ),
+    "salg_unntatt_mva": (
+        "Sales exempt from the VAT Act (Ch. 3), e.g. healthcare, education, culture, and "
+        "real-estate rental. Does not count towards the NOK 50,000 VAT threshold."
+    ),
+    "salg_eksport": "Zero-rated export of goods and services. Must be reported on the VAT return.",
+    "salg_driftsmiddel": ("Sale of a capitalised fixed asset booked against balance account 1250."),
+    "annen_inntekt": "Grants, reimbursements, and other non-sales income. Check the VAT code.",
+    "renteinntekt": "Financial services are exempt from VAT.",
+    "valutagevinst": "Realised foreign exchange gain (financial income, outside VAT).",
+    "mva_tilgode": "VAT refund from Skatteetaten settling an already filed VAT return (2740).",
+    "kundefordring_oppgjor": (
+        "Customer payment settling an open receivable on account 1500 without VAT."
+    ),
+    "laneopptak": "Loan proceeds received (balance-sheet liability on 2220, not income).",
+    "egenkapitalinnskudd": "Owner's own funds contributed to the business (equity, not income).",
+    "varekjop": "Goods for resale or direct inputs in production.",
+    "mva_innforsel": (
+        "Import VAT paid on customs/freight-forwarder invoice (code 14 standard, 15 food)."
+    ),
+    "fremmed_tjeneste": "Purchased accounting, audit, legal, and consulting services.",
+    "lonn": "Direct salary expense (use Net salary paid if booked via the Payroll module).",
+    "arbeidsgiveravgift": (
+        "Direct employer national insurance expense (use payable category for Payroll runs)."
+    ),
+    "husleie": (
+        "Premises rental is VAT-exempt by default; select code 1 if landlord charges 25% VAT."
+    ),
+    "strom": "Electricity and heating for business premises.",
+    "inventar": "Tools and equipment below capitalisation threshold or under 3 years life.",
+    "driftsmiddel": (
+        "Capitalised asset from NOK 30,000 with >= 3 years useful life (balance account 1250)."
+    ),
+    "kontorrekvisita": "Office supplies and consumables.",
+    "datakostnad": (
+        "Software and IT subscriptions. Foreign suppliers normally require reverse-charge VAT."
+    ),
+    "telefon_internett": "Phone and internet expenses (remember taxable private-use rules).",
+    "bilkostnad": (
+        "No VAT deduction by default (passenger cars); select input VAT for class-2 vans/trucks."
+    ),
+    "reise": "Rates vary (12% transport/lodging, 25% meals, 0% foreign travel); choose code.",
+    "markedsforing": "Advertising, websites, and marketing.",
+    "forsikring": "Insurance services are exempt from VAT.",
+    "bankgebyr": "Financial and card processing fees are exempt from VAT.",
+    "rentekostnad": "Interest portion of loan payments (not principal repayments).",
+    "valutatap": "Realised foreign exchange loss (financial cost, no VAT deduction).",
+    "avdrag_lan": "Loan principal repayment (reduces liability on 2220, not an expense).",
+    "kredittkort_oppgjor": "Payment settling the company credit-card liability on account 2385.",
+    "leverandorgjeld_oppgjor": (
+        "Supplier payment settling an open payable on account 2400 without VAT."
+    ),
+    "mva_oppgjor": "Payment of a filed VAT return to Skatteetaten (settles account 2740).",
+    "lonn_utbetaling": "Payout of net salary settling payroll liability on account 2930.",
+    "forskuddstrekk": "Payment of withheld employee income tax settling account 2600.",
+    "arbeidsgiveravgift_oppgjor": (
+        "Payment of accrued employer national insurance settling account 2770."
+    ),
+    "forskuddsskatt": "Advance corporate tax for AS (balance account 2540, no VAT).",
+    "skatt_oppgjor": "Payment of assessed corporate tax settling account 2500.",
+    "annen_kostnad": "Use only when no more specific operating-expense category fits.",
+    "privatuttak": "Owner withdrawal for private use (equity 2060, not a deductible expense).",
+    "landbruk_melk": "Milk delivered to dairy (25% VAT; record settlement deductions separately).",
+    "landbruk_distriktstilskudd_melk": "Regional milk subsidy paid with price (25% VAT).",
+    "landbruk_slakt": "Slaughter animals delivered (25% VAT; record deductions separately).",
+    "landbruk_distriktstilskudd_slakt": "Regional slaughter subsidy paid with price (25% VAT).",
+    "landbruk_livdyr": "Sale of live animals (25% VAT).",
+    "landbruk_korn": "Grain settlement and seed sales (25% VAT).",
+    "landbruk_grovfor_salg": "Sale of hay, straw, and roughage (25% VAT).",
+    "landbruk_poteter": "Food potatoes 15% VAT (seed/feed potatoes 25%, code 3).",
+    "landbruk_gront": "Food vegetables, fruit, and berries (15% VAT).",
+    "landbruk_egg": "Food eggs and animal products 15% VAT (hatching eggs 25%, code 3).",
+    "landbruk_ull": "Sale of wool and hides (25% VAT).",
+    "landbruk_leiekjoring": "Contract agricultural machinery work for others (25% VAT).",
+    "landbruk_skogsvirke": "Timber, firewood, and woodchips (25% VAT; log forestry fund line).",
+    "landbruk_tilskudd_areal": "Acreage production subsidy (VAT-free, income in payout year).",
+    "landbruk_tilskudd_kulturlandskap": "Cultural landscape subsidy (VAT-free, payout year).",
+    "landbruk_tilskudd_husdyr": "Livestock production subsidy (VAT-free, payout year).",
+    "landbruk_tilskudd_driftstilskudd": "Operations subsidy for dairy/beef (VAT-free).",
+    "landbruk_tilskudd_beite": "Grazing production subsidy (VAT-free, payout year).",
+    "landbruk_tilskudd_avloser": "Farm relief subsidy for holiday/leisure (VAT-free).",
+    "landbruk_tilskudd_miljo": "Regional environmental and organic farming subsidies (VAT-free).",
+    "landbruk_tilskudd_annet": "Other operating farm subsidies (VAT-free; not investment grants).",
+    "landbruk_jordleie_inn": "Land/pasture rental income (VAT-exempt; code 3 if opted in).",
+    "landbruk_jakt": "Hunting and fishing rights rental (25% VAT).",
+    "landbruk_kvote_inn": "Milk quota rental income (25% VAT).",
+    "landbruk_erstatning": "Crop or livestock compensation (VAT-free).",
+    "landbruk_andel_utbetalt": "Cooperative share capital returned (asset 1355, not income).",
+    "landbruk_skogfond_frigitt": "Forestry fund payout (taxable split handled in tax return).",
+    "landbruk_trekk_avgift": "Marketing/research levy deducted from settlement (25% VAT).",
+    "landbruk_trekk_andel": "Cooperative share deposit withheld (asset 1355, not expense).",
+    "landbruk_trekk_skogfond": "Forestry fund deposit deducted by timber buyer (VAT-free).",
+    "landbruk_trekk_tilskudd": "Subsidy deductible or reduction posted against subsidies.",
+    "landbruk_kraftfor": "Concentrate feed (25% VAT).",
+    "landbruk_grovfor_kjop": "Purchased roughage and straw (25% VAT).",
+    "landbruk_annet_for": "Minerals and supplementary feed (25% VAT).",
+    "landbruk_gjodsel": "Fertilizer and lime (25% VAT).",
+    "landbruk_savarer": "Seeds and seed potatoes (25% VAT).",
+    "landbruk_plantevern": "Crop protection products (25% VAT).",
+    "landbruk_forbruksmateriell": "Bale wrap, bedding, and farm consumables (25% VAT).",
+    "landbruk_konservering": "Silage additives and preservation (25% VAT).",
+    "landbruk_veterinaer": "Veterinary services (25% VAT).",
+    "landbruk_medisin": "Animal medicine (25% VAT).",
+    "landbruk_semin": "Insemination and breeding fees (25% VAT).",
+    "landbruk_husdyrkontroll": "Livestock recording and breeding levies (25% VAT).",
+    "landbruk_leiekjoring_kjop": "Hired agricultural machinery work (25% VAT).",
+    "landbruk_avloser": "Farm relief association invoice (select code 0 if VAT-free).",
+    "landbruk_kjop_dyr": "Purchase of livestock (25% VAT).",
+    "landbruk_jordleie_ut": "Land/pasture lease expense (VAT-exempt; code 1 if opted in).",
+    "landbruk_kvote_ut": "Milk quota lease expense (25% VAT).",
 }
 
 
@@ -465,9 +592,31 @@ def category_label_for_language(entry: CashFlowType, lang: Language) -> str:
     return entry.label
 
 
+def _branded_note(note: str) -> str:
+    brand = brand_name()
+    return note if brand == "Myntos" else note.replace("Myntos", brand)
+
+
+def category_note_for_language(entry: CashFlowType, lang: Language) -> str:
+    """Return a category guidance note in ``nb`` or ``en``."""
+    if lang != "en":
+        return _branded_note(entry.note)
+    direct = _EN_BASE_CATEGORY_NOTES.get(entry.code)
+    if direct is not None:
+        return _branded_note(direct)
+    if entry.reverses is not None:
+        base_en = _EN_BASE_CATEGORY_LABELS.get(entry.reverses)
+        if base_en is not None:
+            if entry.direction is CashFlowDirection.INN:
+                return f"Supplier refund reversing {base_en.lower()} (same account and VAT side)."
+            return f"Credit note reversing {base_en.lower()} (same account and VAT side)."
+    return ""
+
+
 def template_filename(lang: Language) -> str:
     """Download filename for the cash-flow Excel import template."""
-    return "myntos-in-and-out-template.xlsx" if lang == "en" else "myntos-inn-og-ut-mal.xlsx"
+    slug = _BRAND_SLUG_RE.sub("-", brand_name().lower()).strip("-") or "myntos"
+    return f"{slug}-in-and-out-template.xlsx" if lang == "en" else f"{slug}-inn-og-ut-mal.xlsx"
 
 
 def _fold(text: str) -> str:

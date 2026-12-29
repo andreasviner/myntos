@@ -13,6 +13,8 @@ import '../styles/home-interactive-showcase-phone-scan.css';
 import '../styles/home-ki.css';
 import '../styles/ki-action-cards.css';
 import '../styles/compact-cards.css';
+import '../styles/ki-batch-and-context.css';
+import '../styles/ki-batch-dialogs.css';
 import '../styles/inline-invoice-card.css';
 import '../styles/dashboard-hub.css';
 import '../styles/dashboard-overview.css';
@@ -205,8 +207,8 @@ const DESCRIPTION =
             med retningen personen valgte, slik at både skjemaet og KI-modellen
             vet fra starten av om det er penger inn eller penger ut, og en
             utenlandsk leverandørfaktura ikke havner som inntekt. */}
-        <a class="btn btn-ghost" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
-        <a class="btn btn-primary" href="/kontantstrom/?retning=ut">Registrer utgift</a>
+        <a class="btn btn-ghost" href="/kontantstrom/?retning=inn" data-ledger-write>Registrer inntekt</a>
+        <a class="btn btn-primary" href="/kontantstrom/?retning=ut" data-ledger-write>Registrer utgift</a>
       </div>
     </header>
 
@@ -308,6 +310,7 @@ const DESCRIPTION =
               <div class="ki-home-answer-actions" id="ki-home-answer-actions"></div>
             </div>
           </div>
+          <div class="ki-home-context-warning" id="ki-home-context-warning" hidden></div>
           <form class="ki-welcome-form" id="ki-home-form" novalidate>
             <KiInput id="forside-ki" attachMode="context">
               <label class="visually-hidden" for="ki-home-input">
@@ -584,8 +587,10 @@ const DESCRIPTION =
       }
       const company = window.myntosCompany;
       if (company) {
-        for (const node of document.querySelectorAll('[data-session-company]')) {
-          node.textContent = company.name;
+        if (company.name !== '') {
+          for (const node of document.querySelectorAll('[data-session-company]')) {
+            node.textContent = company.name;
+          }
         }
         for (const node of document.querySelectorAll('[data-session-unverified]')) {
           node.hidden =

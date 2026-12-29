@@ -14,7 +14,8 @@ active, non-deleted, non-test **aksjeselskap (AS)** that:
 
 For each eligible company, it fetches the current ``skattemeldingUpersonlig``
 from Skatteetaten using Maskinporten systembruker credentials, builds the
-næringsspesifikasjon and request envelope using stored/default safe answers,
+næringsspesifikasjon and request envelope using the company's previously
+recorded human answers (never fabricating unanswered statutory declarations),
 validates the pair via Skatteetaten's sync (or async >10 MB) validation API,
 and persists a standard :class:`SkattemeldingFiling` row with
 ``created_by_user_id=None``.
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
@@ -46,7 +48,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.maskinporten.client import MaskinportenError
-from myntos.core.clock import oslo_today
+from myntos.core.clock import oslo_today, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
@@ -174,17 +176,34 @@ def is_scheduled_prefetch_configured(settings: Settings | None = None) -> bool:
     )
 
 
+_PID_RE = re.compile(r"(?<![0-9])[0-9]{11}(?![0-9])")
+
+
+def _clean_error_text(raw: str) -> str:
+    return _PID_RE.sub("<redacted-id>", raw.replace("\x00", ""))[:1000]
+
+
 def _is_as(company: Company) -> bool:
     return (company.organisation_form or "").strip().upper() == "AS"
 
 
-def _stored_benefits_answer(filings: list[SkattemeldingFiling]) -> bool:
-    """Reuse the company's latest stored ``ytelser_til_aksjonaerer`` answer, else safe False."""
+def _stored_benefits_answer(filings: list[SkattemeldingFiling]) -> bool | None:
+    """Return the company's latest explicit human ``ytelser_til_aksjonaerer`` answer, or None.
+
+    Rule 12: never silently force an unanswered statutory § 10-11 declaration
+    to ``False`` on a submittable ``VALIDERT`` filing. Only reuse an answer
+    explicitly recorded by a person (``created_by_user_id is not None``) so
+    automated runs never fabricate or propagate an unconfirmed default.
+    """
     for filing in filings:
+        if filing.created_by_user_id is None:
+            continue
         stored = filing.answers or {}
+        if stored.get("ytelser_besvart") is False:
+            continue
         if isinstance(stored.get("ytelser_til_aksjonaerer"), bool):
             return bool(stored["ytelser_til_aksjonaerer"])
-    return False
+    return None
 
 
 def _latest_checked_filing(filings: list[SkattemeldingFiling]) -> SkattemeldingFiling | None:
@@ -310,39 +329,15 @@ async def _prepare_company(
         if (prepared.auditor.deleted and prepared.auditor.has_auditor is None) or prepared.blocked:
             return None, ScheduledCompanyOutcome(company.id, "skipped_blocked")
 
-        answers = upersonlig.Answers(
-            benefits_with_shareholders=_stored_benefits_answer(filings),
-            wound_up=False,
-            liquidation_payout=None,
-        )
         checked_hashes = frozenset(
             f.content_hash
             for f in filings
             if f.status in (SkattemeldingStatus.VALIDERT.value, SkattemeldingStatus.AVVIST.value)
         )
 
-        # Short-circuit before calling Skatteetaten when a prior checked filing
-        # already has the exact same content_hash for its partsnummer.
-        latest_checked = _latest_checked_filing(filings)
-        if latest_checked is not None:
-            prior_schema_year = service.schema_year_from(latest_checked.answers or {}, default=year)
-            if prior_schema_year == prepared.nsp.effective_schema_year:
-                try:
-                    prior_nsp = service.naeringsspesifikasjon_xml(
-                        prepared.nsp,
-                        partsnummer=latest_checked.partsnummer,
-                        schema_year=prior_schema_year,
-                    )
-                    if (
-                        service.prepared_content_hash(prepared, prior_nsp)
-                        == latest_checked.content_hash
-                    ):
-                        return None, ScheduledCompanyOutcome(company.id, "skipped_unchanged")
-                except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError):
-                    pass
-
         # Resume an already-running async validation job if one matches current books.
         open_job_id: str | None = None
+        open_job_benefits: bool | None = None
         open_job = await db.scalar(
             select(SkattemeldingValidationJob)
             .where(
@@ -362,8 +357,44 @@ async def _prepare_company(
                 )
                 if service.prepared_content_hash(prepared, job_nsp) == open_job.content_hash:
                     open_job_id = open_job.job_id
+                    if open_job.created_by_user_id is not None:
+                        job_answers = open_job.answers or {}
+                        if isinstance(job_answers.get("ytelser_til_aksjonaerer"), bool):
+                            open_job_benefits = bool(job_answers["ytelser_til_aksjonaerer"])
             except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError):
                 pass
+
+        benefits_answer = _stored_benefits_answer(filings)
+        if benefits_answer is None:
+            benefits_answer = open_job_benefits
+        if benefits_answer is None:
+            return None, ScheduledCompanyOutcome(company.id, "skipped_blocked")
+
+        answers = upersonlig.Answers(
+            benefits_with_shareholders=benefits_answer,
+            wound_up=False,
+            liquidation_payout=None,
+        )
+
+        # Short-circuit before calling Skatteetaten when a prior checked filing
+        # already has the exact same content_hash for its partsnummer.
+        latest_checked = _latest_checked_filing(filings)
+        if latest_checked is not None and open_job_id is None:
+            prior_schema_year = service.schema_year_from(latest_checked.answers or {}, default=year)
+            if prior_schema_year == prepared.nsp.effective_schema_year:
+                try:
+                    prior_nsp = service.naeringsspesifikasjon_xml(
+                        prepared.nsp,
+                        partsnummer=latest_checked.partsnummer,
+                        schema_year=prior_schema_year,
+                    )
+                    if (
+                        service.prepared_content_hash(prepared, prior_nsp)
+                        == latest_checked.content_hash
+                    ):
+                        return None, ScheduledCompanyOutcome(company.id, "skipped_unchanged")
+                except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError):
+                    pass
 
         valuations = tuple(verdipapirer_service.to_formue_entries(prepared.formue_valuations))
         work = _PreparedWork(
@@ -399,12 +430,30 @@ async def _poll_existing_job(
         )
 
     async with sessions() as db:
-        company = await db.scalar(select(Company).where(Company.id == work.company_id))
-        if company is None:
-            return ScheduledCompanyOutcome(work.company_id, "skipped_not_eligible")
-        job = await service.get_validation_job(
-            db, company=company, year=year, job_id=work.open_job_id
+        company = await db.scalar(
+            select(Company)
+            .where(
+                Company.id == work.company_id,
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
         )
+        if company is None or not _is_as(company) or company.orgnr != work.orgnr:
+            return ScheduledCompanyOutcome(work.company_id, "skipped_not_eligible")
+        if service.is_final(company, year):
+            return ScheduledCompanyOutcome(company.id, "skipped_blocked")
+        job = await service.get_validation_job(
+            db, company=company, year=year, job_id=work.open_job_id, lock=True
+        )
+        if job.status in ("completed", "failed") or job.filing_id is not None:
+            return ScheduledCompanyOutcome(
+                work.company_id,
+                "skipped_unchanged",
+                filing_id=job.filing_id,
+                job_id=work.open_job_id,
+            )
         if remote.status == "failed":
             logger.error(
                 "Scheduled AS async skattemelding validation job failed for company %s year %s",
@@ -412,10 +461,25 @@ async def _poll_existing_job(
                 year,
             )
             job.status = "failed"
-            job.error = (remote.error or "asynkron validering feilet hos Skatteetaten")[:1000]
+            job.error = _clean_error_text(
+                remote.error or "asynkron validering feilet hos Skatteetaten"
+            )
+            job.updated_at = utc_now()
             await db.commit()
             return ScheduledCompanyOutcome(work.company_id, "failed", job_id=work.open_job_id)
-        if remote.status == "completed" and remote.result is not None:
+        if remote.status == "completed":
+            if remote.result is None:
+                logger.error(
+                    "Scheduled AS async skattemelding job completed without XML for company %s "
+                    "year %s",
+                    work.company_id,
+                    year,
+                )
+                return ScheduledCompanyOutcome(work.company_id, "failed", job_id=work.open_job_id)
+            if service.latest_filed(await service.filings_for(db, company, year)) is not None:
+                return ScheduledCompanyOutcome(
+                    work.company_id, "skipped_already_filed", job_id=work.open_job_id
+                )
             parsed = envelope.parse_validation(remote.result.content)
             if not parsed.accepted:
                 _log_validation_rejected(
@@ -554,7 +618,15 @@ async def _process_company(
                 external_ref=work.external_ref,
             )
             pending_job_status = remote.status
-            if remote.status == "completed" and remote.result is not None:
+            if remote.status == "completed":
+                if remote.result is None:
+                    logger.error(
+                        "Scheduled AS async skattemelding validation completed without XML "
+                        "for company %s year %s",
+                        work.company_id,
+                        year,
+                    )
+                    return ScheduledCompanyOutcome(work.company_id, "failed", job_id=handle.job_id)
                 validation_xml = remote.result.content
                 parsed_result = envelope.parse_validation(validation_xml)
                 break
@@ -579,14 +651,33 @@ async def _process_company(
     # Phase C: Persist validated/rejected filing (or still-running async job).
     async with sessions() as db:
         company = await db.scalar(
-            select(Company).where(
+            select(Company)
+            .where(
                 Company.id == work.company_id,
                 Company.closed_at.is_(None),
                 Company.is_test.is_(False),
             )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
         )
-        if company is None:
+        if company is None or not _is_as(company) or company.orgnr != work.orgnr:
             return ScheduledCompanyOutcome(work.company_id, "skipped_not_eligible")
+        if service.is_final(company, year):
+            return ScheduledCompanyOutcome(company.id, "skipped_blocked")
+        # Re-verify approved systembruker and closed financial year post-I/O so
+        # revoking systembruker or reopening the year mid-validation blocks persistence.
+        fresh_sys_user = await systemuser_service.approved_for_resource(
+            db, company, systemregister.SKATTEMELDING_RESOURCE
+        )
+        if fresh_sys_user is None:
+            return ScheduledCompanyOutcome(company.id, "skipped_not_eligible")
+        fresh_fy = await db.scalar(
+            select(FinancialYear)
+            .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+            .execution_options(populate_existing=True)
+        )
+        if fresh_fy is None or fresh_fy.closed_at is None:
+            return ScheduledCompanyOutcome(company.id, "skipped_year_open")
 
         # Re-check concurrent human validation/submission before writing.
         current_filings = await service.filings_for(db, company, year)

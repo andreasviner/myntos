@@ -74,6 +74,39 @@ describe('lonn_page form validation helpers', () => {
       frikortBrukt: '',
     });
     expect(badPct.ok).toBe(false);
+
+    expect(
+      validateManualSkattekortDraft({
+        skattekortType: 'prosentkort',
+        year: '2026',
+        tabellnummer: '',
+        prosent: '-0',
+        frikortBelop: '',
+        frikortBrukt: '',
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateManualSkattekortDraft({
+        skattekortType: 'frikort',
+        year: '2026',
+        tabellnummer: '',
+        prosent: '',
+        frikortBelop: '100000',
+        frikortBrukt: '-0,00',
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateManualSkattekortDraft({
+        skattekortType: 'unknown_type',
+        year: '2026',
+        tabellnummer: '',
+        prosent: '',
+        frikortBelop: '',
+        frikortBrukt: '',
+      }).ok,
+    ).toBe(false);
   });
 
   it('validates NAV refund dates and Norwegian amounts', () => {
@@ -115,6 +148,20 @@ describe('lonn_page form validation helpers', () => {
       note: '',
     });
     expect(inverted.ok).toBe(false);
+
+    expect(
+      validateNavRefundDraft({
+        employeeId: '7',
+        kind: 'sykepenger',
+        periodFrom: '2026-03-01',
+        periodTo: '2026-03-31',
+        bookedDate: '',
+        refundAmount: '1000',
+        feriepengerRefundAmount: '-0',
+        reference: '',
+        note: '',
+      }).ok,
+    ).toBe(false);
   });
 
   it('differentiates zero, partial, missing-card, and singular Skattekort fetch results', () => {

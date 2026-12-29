@@ -228,6 +228,42 @@ describe('schema inspection, examples, and snippets', () => {
     expect(py).toContain('"POST"');
   });
 
+  it('escapes single quotes in cURL JSON body snippets so shell quoting stays intact', () => {
+    const quotedOp = {
+      ...postFaktura,
+      requestBodySchema: {
+        type: 'object',
+        required: ['note'],
+        properties: {
+          note: { type: 'string', example: "O'Brien's invoice" },
+        },
+      },
+    };
+    const curl = buildCodeSnippet(quotedOp, parsed.raw, 'curl');
+    expect(curl).toContain(`"note": "O'\\''Brien'\\''s invoice"`);
+  });
+
+  it('emits Python booleans and None without corrupting string values containing true, false, or null', () => {
+    const literalOp = {
+      ...postFaktura,
+      requestBodySchema: {
+        type: 'object',
+        required: ['enabled', 'archived', 'external_ref', 'note'],
+        properties: {
+          enabled: { type: 'boolean', example: true },
+          archived: { type: 'boolean', example: false },
+          external_ref: { type: 'string', example: null },
+          note: { type: 'string', example: 'Set true or false when null' },
+        },
+      },
+    };
+    const py = buildCodeSnippet(literalOp, parsed.raw, 'python');
+    expect(py).toContain('"enabled": True');
+    expect(py).toContain('"archived": False');
+    expect(py).toContain('"external_ref": None');
+    expect(py).toContain('"note": "Set true or false when null"');
+  });
+
   it('produces clear Bokmål scope badges', () => {
     expect(scopeBadges(postFaktura).map((b) => b.label)).toEqual([
       'Nøkkel: write',

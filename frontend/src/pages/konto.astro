@@ -132,6 +132,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       En innlogging du kobler til her, gjelder kontoen du er logget inn på nå, og bare den.
     </p>
     <p class="status" id="mater-status" hidden></p>
+    <div class="leverandorer" id="mater-ny-innlogging"></div>
     <ul class="sesjoner" id="mater"></ul>
     <div class="leverandorer" id="koble-til"></div>
 
@@ -153,6 +154,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <span>Passordet ditt</span>
         <input type="password" name="bankid-password" autocomplete="current-password" />
         <span class="field-hint">For å vise at det er du som bytter, og ikke bare nettleseren din.</span>
+      </label>
+      <label class="field" id="til-bankid-totp-felt" hidden>
+        <span>Engangskode (2FA)</span>
+        <input
+          type="text"
+          id="til-bankid-totp"
+          name="bankid-totp"
+          inputmode="text"
+          autocomplete="one-time-code"
+          autocapitalize="characters"
+          spellcheck="false"
+          maxlength="32"
+          placeholder="6 siffer eller gjenopprettingskode"
+        />
       </label>
       <div class="leverandorer" id="til-bankid-ny-innlogging"></div>
       <label class="avkrysning">
@@ -186,7 +201,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <strong>Når du bytter til e-post, slutter innlogging med BankID å virke for denne kontoen.</strong>
       </p>
       <p class="card-hint">
-        Vi sender en lenke til <strong id="til-epost-adresse"></strong>. Byttet skjer først når du har
+        Vi sender en lenke til <strong id="til-epost-adresse" data-no-translate></strong>. Byttet skjer først når du har
         valgt passord med lenken, og da blir alle som er logget inn på kontoen, logget ut. Til da
         logger du inn med BankID som før.
       </p>
@@ -223,10 +238,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             type="text"
             id="koble-totp-input"
             name="link-totp"
-            inputmode="numeric"
+            inputmode="text"
             autocomplete="one-time-code"
+            autocapitalize="characters"
+            spellcheck="false"
             maxlength="32"
-            placeholder="6 siffer"
+            placeholder="6 siffer eller gjenopprettingskode"
           />
         </label>
         <div class="handlinger">
@@ -406,8 +423,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <input
             type="text"
             name="totp-regen-code"
-            inputmode="numeric"
+            inputmode="text"
             autocomplete="one-time-code"
+            autocapitalize="characters"
+            spellcheck="false"
             maxlength="32"
             placeholder="6 siffer eller gjenopprettingskode"
           />
@@ -433,8 +452,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <input
             type="text"
             name="totp-disable-code"
-            inputmode="numeric"
+            inputmode="text"
             autocomplete="one-time-code"
+            autocapitalize="characters"
+            spellcheck="false"
             maxlength="32"
             placeholder="6 siffer eller gjenopprettingskode"
           />
@@ -492,12 +513,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <input
           type="text"
           id="passkey-totp"
-          inputmode="numeric"
+          inputmode="text"
           autocomplete="one-time-code"
+          autocapitalize="characters"
+          spellcheck="false"
           maxlength="32"
           placeholder="6 siffer eller gjenopprettingskode"
         />
       </label>
+      <div class="leverandorer" id="passkey-ny-innlogging"></div>
       <div class="handlinger">
         <button type="submit" class="btn btn-primary btn-small" id="passkey-legg-til">
           Registrer ny passnøkkel
@@ -637,8 +661,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           type="text"
           id="slett-totp"
           name="totp_code"
-          inputmode="numeric"
+          inputmode="text"
           autocomplete="one-time-code"
+          autocapitalize="characters"
+          spellcheck="false"
           maxlength="32"
           placeholder="6 siffer eller gjenopprettingskode"
         />
@@ -932,696 +958,67 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import {
-    ApiError,
-    endAccountSession,
-    endOtherAccountSessions,
-    getProviders,
-    listAccountIdentities,
-    listAccountSessions,
-    providerStartUrl,
-    requestSwitchToEmail,
-    sendVerificationMail,
-    startBankidLink,
-    startProviderLink,
-    unlinkAccountIdentity,
-    updateAccountEmail,
-    type AccountIdentity,
-    type AccountSession,
-    type ProviderSummary,
-    type Session,
-  } from '../lib/api';
+  import type { Session } from '../lib/api';
   import { mountDeadlineEmailPrefs } from '../lib/deadline_email_prefs';
-  import { el, setStatus, show } from '../lib/dom';
-  import { t } from '../lib/i18n';
+  import { el } from '../lib/dom';
+  import { mountKontoEmailSection } from '../lib/konto/email_section';
   import { mountKontoErasure } from '../lib/konto/erasure';
   import { mountKontoPasskeys } from '../lib/konto/passkeys';
   import { mountKontoProfileEmail } from '../lib/konto/profile_email';
+  import { mountKontoSessions } from '../lib/konto/sessions';
+  import { mountKontoSignInMethods } from '../lib/konto/signin_methods';
+  import { mountKontoTabs } from '../lib/konto/tabs';
   import { mountKontoTotp } from '../lib/konto/totp';
   import { mountKontoBiometricDevices, mountKontoPreferences } from '../lib/konto_preferences';
-  import { safeExternalHttpsUrl } from '../lib/links';
-  import { callbackErrorMessage } from '../lib/providers';
   import { loadSession, redirectToLogin } from '../lib/session';
-  import { describeSignIn, isBankidAccount } from '../lib/signin';
 
   const TIME = new Intl.DateTimeFormat('nb-NO', { dateStyle: 'medium', timeStyle: 'short' });
-  const PROVIDERS: Record<string, string> = {
-    google: 'Google',
-    microsoft: 'Microsoft',
-    bankid: 'BankID',
-  };
-
+  const DATE = new Intl.DateTimeFormat('nb-NO', { dateStyle: 'medium' });
   const pageStatus = el<HTMLParagraphElement>('#page-status');
 
-  // --- Faner (URL-hash-synkronisert) -------------------------------------------
+  mountKontoTabs();
 
-  type KontoTab = 'sikkerhet' | 'enheter' | 'slett';
-
-  const kontoTabLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-konto-tab]'));
-  const kontoPanels: Record<KontoTab, HTMLElement> = {
-    sikkerhet: el<HTMLElement>('#panel-sikkerhet'),
-    enheter: el<HTMLElement>('#panel-enheter'),
-    slett: el<HTMLElement>('#panel-slett'),
-  };
-
-  function kontoTabForHash(rawHash: string): KontoTab | null {
-    const key = rawHash.replace(/^#/, '').toLowerCase();
-    switch (key) {
-      case 'sikkerhet':
-      case 'profil':
-      case 'profil-navn-kort':
-      case 'epost':
-      case 'epost-kort':
-      case 'epost-bytte-kort':
-      case 'fristpaminnelser':
-      case 'fristpaminnelser-epost':
-      case 'innloggingsmater':
-      case 'sprak':
-      case 'sprak-kort':
-      case 'mottak-pref-kort':
-      case 'bokforing':
-      case 'tofaktor':
-      case 'passnokler':
-        return 'sikkerhet';
-      case 'enheter':
-      case 'innlogginger':
-      case 'mobilenheter':
-        return 'enheter';
-      case 'slett':
-      case 'sletting':
-      case 'slettede':
-      case 'konto':
-        return 'slett';
-      default:
-        return null;
-    }
-  }
-
-  function setKontoTab(
-    tab: KontoTab,
-    options: { updateHash?: boolean; focusTab?: boolean; scrollTarget?: string } = {},
-  ): void {
-    for (const link of kontoTabLinks) {
-      const selected = link.dataset.kontoTab === tab;
-      link.setAttribute('aria-selected', String(selected));
-      link.tabIndex = selected ? 0 : -1;
-    }
-    show(kontoPanels.sikkerhet, tab === 'sikkerhet');
-    show(kontoPanels.enheter, tab === 'enheter');
-    show(kontoPanels.slett, tab === 'slett');
-
-    if (options.updateHash === true) {
-      const nextHash = `#${tab}`;
-      if (window.location.hash !== nextHash) {
-        window.history.replaceState(
-          null,
-          '',
-          `${window.location.pathname}${window.location.search}${nextHash}`,
-        );
-      }
-    }
-    if (options.focusTab === true) {
-      kontoTabLinks.find((link) => link.dataset.kontoTab === tab)?.focus();
-    }
-    if (options.scrollTarget !== undefined) {
-      const key = options.scrollTarget.replace(/^#/, '').toLowerCase();
-      if (
-        key === 'profil-navn-kort' ||
-        key === 'epost-kort' ||
-        key === 'epost-bytte-kort' ||
-        key === 'fristpaminnelser-epost' ||
-        key === 'sprak-kort' ||
-        key === 'mottak-pref-kort' ||
-        key === 'tofaktor' ||
-        key === 'passnokler' ||
-        key === 'mobilenheter' ||
-        key === 'slettede'
-      ) {
-        const node = document.getElementById(key);
-        if (node !== null && !node.hidden) {
-          node.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      }
-    }
-  }
-
-  for (const link of kontoTabLinks) {
-    link.addEventListener('click', (event) => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-        return;
-      }
-      event.preventDefault();
-      const tab = link.dataset.kontoTab as KontoTab | undefined;
-      if (tab !== undefined) setKontoTab(tab, { updateHash: true });
-    });
-
-    link.addEventListener('keydown', (event) => {
-      const index = kontoTabLinks.indexOf(link);
-      if (index === -1) return;
-      let nextIndex: number | null = null;
-      if (event.key === 'ArrowRight') nextIndex = (index + 1) % kontoTabLinks.length;
-      else if (event.key === 'ArrowLeft')
-        nextIndex = (index - 1 + kontoTabLinks.length) % kontoTabLinks.length;
-      else if (event.key === 'Home') nextIndex = 0;
-      else if (event.key === 'End') nextIndex = kontoTabLinks.length - 1;
-      if (nextIndex === null) return;
-      event.preventDefault();
-      const targetTab = kontoTabLinks[nextIndex]?.dataset.kontoTab as KontoTab | undefined;
-      if (targetTab !== undefined) setKontoTab(targetTab, { updateHash: true, focusTab: true });
-    });
-  }
-
-  window.addEventListener('hashchange', () => {
-    const next = kontoTabForHash(window.location.hash);
-    if (next !== null) setKontoTab(next, { scrollTarget: window.location.hash });
-  });
-
-  setKontoTab(kontoTabForHash(window.location.hash) ?? 'sikkerhet', {
-    scrollTarget: window.location.hash,
-  });
-  const sessionStatus = el<HTMLParagraphElement>('#innlogging-status');
-  const sessionList = el<HTMLUListElement>('#sesjoner');
-  const endOthers = el<HTMLButtonElement>('#logg-ut-andre');
-
-  let session: Session;
+  let session!: Session;
   let sessionLoaded = false;
-  let emailDeliveryAvailable = false;
-  let emailInputTouched = false;
 
-  function message(error: unknown, fallback: string): string {
-    return error instanceof ApiError ? error.message : fallback;
-  }
-
-  // --- E-postadresse (ubekreftet / frigjort BankID-adresse) ---------------------------
-
-  const headerEmail = el<HTMLParagraphElement>('#epost');
-  const emailCard = el<HTMLElement>('#epost-kort');
-  const emailStatus = el<HTMLParagraphElement>('#epost-status');
-  const emailReleasedWarn = el<HTMLParagraphElement>('#epost-frigjort-varsel');
-  const emailUnverifiedBankid = el<HTMLParagraphElement>('#epost-ubekreftet-bankid');
-  const emailUnverifiedRegular = el<HTMLParagraphElement>('#epost-ubekreftet-vanlig');
-  const emailSendRow = el<HTMLDivElement>('#epost-send-rad');
-  const emailResendBtn = el<HTMLButtonElement>('#epost-send-ny');
-  const emailForm = el<HTMLFormElement>('#epost-form');
-  const emailInput = el<HTMLInputElement>('#epost-input');
-  const emailInputHint = el<HTMLSpanElement>('#epost-input-hint');
-  const emailSaveBtn = el<HTMLButtonElement>('#epost-lagre');
-
-  function renderHeaderEmail(): void {
-    if (!sessionLoaded) return;
-    if (session.user.email_released) {
-      headerEmail.removeAttribute('data-no-translate');
-      headerEmail.textContent = t('Ingen bekreftet e-postadresse', 'No confirmed email address');
-    } else {
-      headerEmail.setAttribute('data-no-translate', '');
-      headerEmail.textContent = session.user.email;
-    }
-  }
-
-  function renderEmailSection(): void {
-    if (!sessionLoaded) return;
-    const bankid = isBankidAccount(session.user);
-    const verified = session.user.email_verified;
-    const released = Boolean(session.user.email_released);
-    const showCard = !verified && (bankid || emailDeliveryAvailable);
-    show(emailCard, showCard);
-    if (!showCard) return;
-
-    show(emailReleasedWarn, released);
-    show(emailUnverifiedBankid, bankid && !released);
-    show(emailUnverifiedRegular, !bankid && !released);
-    if (!released) {
-      el('#epost-kort-adresse-bankid').textContent = session.user.email;
-      el('#epost-kort-adresse-vanlig').textContent = session.user.email;
-    }
-    show(emailSendRow, !released && emailDeliveryAvailable);
-    show(emailForm, bankid && !verified);
-    show(emailInputHint, emailDeliveryAvailable);
-    if (bankid && !verified && !emailInputTouched) {
-      emailInput.value = released ? '' : session.user.email;
-    }
-  }
-
-  emailInput.addEventListener('input', () => {
-    emailInputTouched = true;
+  const emailSection = mountKontoEmailSection({
+    getSession: () => (sessionLoaded ? session : null),
+    onSessionUpdated: (next) => {
+      session = next;
+      profileEmail.syncFromUser(next.user);
+    },
+    onAfterEmailSaved: () => signInMethods.refresh(),
   });
 
-  emailResendBtn.addEventListener('click', () => {
-    if (!sessionLoaded || session.user.email_released) return;
-    emailResendBtn.disabled = true;
-    clearStatusOf(emailStatus);
-    void sendVerificationMail()
-      .then(({ sent }) => {
-        setStatus(
-          emailStatus,
-          sent
-            ? t(
-                'Ny bekreftelseslenke er sendt. Den forrige lenken virker ikke lenger.',
-                'A new confirmation link has been sent. The previous link no longer works.',
-              )
-            : t(
-                'Vi fikk ikke sendt e-posten. Prøv igjen om litt.',
-                'We could not send the email. Please try again shortly.',
-              ),
-          sent ? 'ok' : 'error',
-        );
-        emailResendBtn.disabled = sent;
-      })
-      .catch((error: unknown) => {
-        if (error instanceof ApiError && error.code === 'email_already_verified') {
-          void loadSession(true).then((refreshed) => {
-            if (refreshed !== null) session = refreshed;
-            renderHeaderEmail();
-            renderEmailSection();
-          });
-          return;
-        }
-        setStatus(
-          emailStatus,
-          message(error, t('Vi fikk ikke sendt e-posten.', 'We could not send the email.')),
-        );
-        emailResendBtn.disabled = false;
-      });
+  const signInMethods = mountKontoSignInMethods({
+    getSession: () => session,
+    onSessionUpdated: (next) => {
+      session = next;
+      erasure.syncProof();
+      profileEmail.syncFromUser(next.user);
+    },
+    onEmailDeliveryResolved: (available) => {
+      emailSection.setEmailDeliveryAvailable(available);
+    },
+    timeFormatter: TIME,
+    dateFormatter: DATE,
   });
 
-  emailForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!sessionLoaded) return;
-    const nextEmail = emailInput.value.trim();
-    if (nextEmail === '') {
-      setStatus(emailStatus, t('Skriv inn en e-postadresse.', 'Enter an email address.'));
-      emailInput.focus();
-      return;
-    }
-    emailSaveBtn.disabled = true;
-    clearStatusOf(emailStatus);
-    void updateAccountEmail(nextEmail)
-      .then(async (updatedUser) => {
-        const refreshed = await loadSession(true);
-        session =
-          refreshed !== null
-            ? { ...refreshed, user: { ...refreshed.user, ...updatedUser } }
-            : { ...session, user: updatedUser };
-        emailInputTouched = false;
-        emailResendBtn.disabled = false;
-        renderHeaderEmail();
-        renderEmailSection();
-        await refreshWays();
-        setStatus(
-          emailStatus,
-          emailDeliveryAvailable
-            ? t(
-                `E-postadressen er lagret. Vi har sendt en bekreftelseslenke til ${updatedUser.email}.`,
-                `Email address saved. We have sent a confirmation link to ${updatedUser.email}.`,
-              )
-            : t('E-postadressen er lagret.', 'Email address saved.'),
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          emailStatus,
-          message(
-            error,
-            t('Vi fikk ikke lagret e-postadressen.', 'We could not save the email address.'),
-          ),
-        );
-      })
-      .finally(() => {
-        emailSaveBtn.disabled = false;
-      });
-  });
+  const sessions = mountKontoSessions(TIME);
 
-  // --- Slik logger du inn -------------------------------------------------------------
-
-  const waysStatus = el<HTMLParagraphElement>('#mater-status');
-  const DATE = new Intl.DateTimeFormat('nb-NO', { dateStyle: 'medium' });
-
-  function wayRow(title: string, detail: string, action: HTMLElement | null): HTMLLIElement {
-    const item = document.createElement('li');
-    const text = document.createElement('div');
-    const name = document.createElement('span');
-    name.className = 'enhet';
-    name.textContent = title;
-    const more = document.createElement('span');
-    more.className = 'tider';
-    more.textContent = detail;
-    text.append(name, more);
-    item.append(text);
-    if (action !== null) item.append(action);
-    return item;
-  }
-
-  function identityRow(identity: AccountIdentity): HTMLLIElement {
-    const used =
-      identity.last_login_at === null
-        ? 'ikke brukt ennå'
-        : `sist brukt ${TIME.format(new Date(identity.last_login_at))}`;
-    const detail = `Koblet til ${DATE.format(new Date(identity.linked_at))}, ${used}`;
-    // BankID fjernes aldri med en knapp. Veien ut er byttet til e-post, som
-    // tar den bort først når lenken i e-posten har satt et passord.
-    if (identity.provider === 'bankid') {
-      return wayRow(identity.label, `${detail}. Den eneste måten inn på kontoen.`, null);
-    }
-    if (!identity.removable) {
-      return wayRow(identity.label, `${detail}. Den eneste måten inn, så den kan ikke fjernes.`, null);
-    }
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-ghost btn-small';
-    button.textContent = 'Fjern';
-    button.addEventListener('click', () => {
-      button.disabled = true;
-      void unlinkAccountIdentity(identity.provider)
-        .then(async () => {
-          // Økten må hentes på nytt: «logg inn på nytt med …» under sletting
-          // skal ikke tilby en innlogging som nettopp ble fjernet.
-          session = (await loadSession(true)) ?? session;
-          erasure.syncProof();
-          await refreshWays();
-          setStatus(waysStatus, `Innlogging med ${identity.label} er fjernet.`, 'ok');
-        })
-        .catch((error: unknown) => {
-          setStatus(waysStatus, message(error, 'Vi fikk ikke fjernet innloggingen.'));
-          button.disabled = false;
-        });
-    });
-    return wayRow(identity.label, detail, button);
-  }
-
-  const linkDialog = el<HTMLDialogElement>('#koble-bekreft-dialog');
-  const linkForm = el<HTMLFormElement>('#koble-bekreft-form');
-  const linkDialogTitle = el('#koble-dialog-tittel');
-  const linkDialogText = el('#koble-dialog-tekst');
-  const linkDialogStatus = el<HTMLParagraphElement>('#koble-dialog-status');
-  const linkPasswordField = el('#koble-passord-felt');
-  const linkPasswordInput = el<HTMLInputElement>('#koble-passord-input');
-  const linkTotpField = el('#koble-totp-felt');
-  const linkTotpInput = el<HTMLInputElement>('#koble-totp-input');
-  const linkConfirmBtn = el<HTMLButtonElement>('#koble-dialog-bekreft');
-  let pendingLinkProvider: ProviderSummary | null = null;
-
-  function closeLinkDialog(): void {
-    pendingLinkProvider = null;
-    linkForm.reset();
-    clearStatusOf(linkDialogStatus);
-    linkConfirmBtn.disabled = false;
-    if (linkDialog.open) linkDialog.close();
-  }
-
-  el('#koble-dialog-avbryt').addEventListener('click', closeLinkDialog);
-  linkDialog.addEventListener('click', (event) => {
-    if (event.target === linkDialog) closeLinkDialog();
-  });
-  linkDialog.addEventListener('close', () => {
-    linkForm.reset();
-    clearStatusOf(linkDialogStatus);
-    linkConfirmBtn.disabled = false;
-    pendingLinkProvider = null;
-  });
-
-  function startVerifiedProviderLink(
-    provider: ProviderSummary,
-    password: string | null,
-    totpCode: string | null,
-    triggerButton?: HTMLButtonElement,
-  ): void {
-    if (triggerButton) triggerButton.disabled = true;
-    linkConfirmBtn.disabled = true;
-    void startProviderLink(provider.code, password, '/konto/#innloggingsmater', totpCode)
-      .then(({ authorization_url: url }) => {
-        const safeUrl = safeExternalHttpsUrl(url);
-        if (safeUrl === null) {
-          throw new Error('Ugyldig videresendingslenke fra serveren.');
-        }
-        closeLinkDialog();
-        window.location.assign(safeUrl);
-      })
-      .catch((error: unknown) => {
-        const msg = message(error, `Vi fikk ikke startet kobling til ${provider.label}.`);
-        if (linkDialog.open) {
-          setStatus(linkDialogStatus, msg);
-          linkConfirmBtn.disabled = false;
-        } else {
-          setStatus(waysStatus, msg);
-        }
-        if (triggerButton) triggerButton.disabled = false;
-      });
-  }
-
-  linkForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (pendingLinkProvider === null) return;
-    clearStatusOf(linkDialogStatus);
-    const password = session.user.has_password ? linkPasswordInput.value : null;
-    if (session.user.has_password && (password === null || password === '')) {
-      setStatus(linkDialogStatus, 'Skriv inn passordet ditt for å fortsette.');
-      linkPasswordInput.focus();
-      return;
-    }
-    const totpCode = session.user.totp_enabled ? linkTotpInput.value.trim() : null;
-    if (session.user.totp_enabled && (totpCode === null || totpCode === '')) {
-      setStatus(linkDialogStatus, 'Skriv inn engangskoden din for å fortsette.');
-      linkTotpInput.focus();
-      return;
-    }
-    startVerifiedProviderLink(pendingLinkProvider, password, totpCode);
-  });
-
-  /** «Koble til …». Alle leverandører bruker POST etter bekreftet identitet (SEC-06). */
-  function connectButton(provider: ProviderSummary): HTMLElement {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-ghost btn-small';
-    button.textContent = `Koble til ${provider.label}`;
-    if (provider.code === 'bankid') {
-      button.addEventListener('click', openToBankid);
-      return button;
-    }
-    button.addEventListener('click', () => {
-      clearStatusOf(waysStatus);
-      if (!session.user.has_password && !session.user.totp_enabled) {
-        startVerifiedProviderLink(provider, null, null, button);
-        return;
-      }
-      pendingLinkProvider = provider;
-      linkForm.reset();
-      clearStatusOf(linkDialogStatus);
-      linkDialogTitle.textContent = `Koble til ${provider.label}`;
-      linkDialogText.textContent =
-        `Bekreft identiteten din for å koble ${provider.label} til Myntos-kontoen.`;
-      show(linkPasswordField, Boolean(session.user.has_password));
-      show(linkTotpField, Boolean(session.user.totp_enabled));
-      linkConfirmBtn.disabled = false;
-      if (!linkDialog.open) linkDialog.showModal();
-      if (session.user.has_password) linkPasswordInput.focus();
-      else if (session.user.totp_enabled) linkTotpInput.focus();
-    });
-    return button;
-  }
-
-  async function refreshWays(): Promise<void> {
-    try {
-      const [identities, offered] = await Promise.all([
-        listAccountIdentities(),
-        getProviders().catch(() => null),
-      ]);
-      const bankid = isBankidAccount(session.user);
-      el('#metode').textContent = describeSignIn(session.user);
-      show(el('#mater-hint'), !bankid);
-      el('#innlogginger-hint').textContent = bankid
-        ? 'Her er du logget inn nå. Kjenner du ikke igjen en av dem, logg den ut.'
-        : 'Her er du logget inn nå. Kjenner du ikke igjen en av dem, logg den ut og bytt passord.';
-
-      // En BankID-konto har ikke passord og kan ikke få et uten å bytte, så
-      // en rad som sa «Ikke satt» ville se ut som noe man kunne gjøre noe med.
-      const password = wayRow('Passord', session.user.has_password ? 'Satt' : 'Ikke satt', null);
-      el('#mater').replaceChildren(...(bankid ? [] : [password]), ...identities.map(identityRow));
-
-      // Bare det denne installasjonen faktisk har satt opp, og bare det som
-      // ikke er koblet til fra før. Ingenting kobles til en BankID-konto.
-      const linked = new Set(identities.map((identity) => identity.provider));
-      el('#koble-til').replaceChildren(
-        ...(bankid ? [] : (offered?.providers ?? []))
-          .filter((provider) => !linked.has(provider.code))
-          .map(connectButton),
-      );
-
-      const mailed = offered?.email_delivery ?? false;
-      emailDeliveryAvailable = mailed;
-      renderEmailSection();
-      const emailReleased = Boolean(session.user.email_released);
-      if (bankid) show(toBankid, false);
-      else show(toEmail, false);
-      if (emailReleased) show(toEmail, false);
-      show(toEmailStart, bankid && mailed && !emailReleased && toEmail.hidden);
-      show(el('#til-epost-mangler-adresse'), bankid && mailed && emailReleased);
-      show(el('#til-epost-umulig'), bankid && offered !== null && !mailed);
-    } catch (error: unknown) {
-      setStatus(waysStatus, message(error, 'Vi fikk ikke hentet innloggingsmåtene dine.'));
-    }
-  }
-
-  // En kobling som feilet, kommer tilbake hit med en fast kode, aldri
-  // leverandørens egen tekst. Et bytte til BankID som gikk gjennom, kommer
-  // tilbake med ?byttet=bankid, og beskjeden vises bare når økten bekrefter det.
-  const pageParams = new URLSearchParams(window.location.search);
-  const linkError = pageParams.get('error');
-  if (linkError !== null) {
-    setStatus(waysStatus, callbackErrorMessage(linkError) ?? 'Koblingen feilet. Prøv en gang til.');
-  }
-  const switched = pageParams.get('byttet');
-
-  /** Ta ?byttet= og ?error= av adresselinjen, så en omlasting ikke gjentar beskjeden. */
-  function forgetQuery(): void {
-    try {
-      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
-    } catch {
-      // Beskjeden er allerede vist; resten av siden virker uansett.
-    }
-  }
-
-  // --- Bytte til BankID -----------------------------------------------------------
-
-  const toBankid = el<HTMLFormElement>('#til-bankid');
-  const toBankidStatus = el<HTMLParagraphElement>('#til-bankid-status');
-  const toBankidConfirm = el<HTMLButtonElement>('#til-bankid-bekreft');
-  const toBankidUnderstood = el<HTMLInputElement>('#til-bankid-forstar');
-  const toBankidPassword = el<HTMLInputElement>('input[name="bankid-password"]');
-
-  function updateToBankid(): void {
-    toBankidConfirm.disabled =
-      !toBankidUnderstood.checked || (session.user.has_password && toBankidPassword.value === '');
-  }
-
-  function openToBankid(): void {
-    toBankid.reset();
-    clearStatusOf(toBankidStatus);
-    el('#til-bankid-ny-innlogging').replaceChildren();
-    show(el('#til-bankid-passord'), session.user.has_password);
-    show(el('#koble-til'), false);
-    show(toBankid, true);
-    updateToBankid();
-    if (session.user.has_password) toBankidPassword.focus();
-  }
-
-  function closeToBankid(): void {
-    toBankid.reset();
-    show(toBankid, false);
-    show(el('#koble-til'), true);
-  }
-
-  toBankidUnderstood.addEventListener('change', updateToBankid);
-  toBankidPassword.addEventListener('input', updateToBankid);
-  el('#til-bankid-avbryt').addEventListener('click', closeToBankid);
-
-  toBankid.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (toBankidConfirm.disabled) return;
-    toBankidConfirm.disabled = true;
-    clearStatusOf(toBankidStatus);
-    void startBankidLink(
-      session.user.has_password ? toBankidPassword.value : null,
-      '/konto/?byttet=bankid#innloggingsmater',
-    )
-      .then(({ authorization_url: url }) => {
-        const safeUrl = safeExternalHttpsUrl(url);
-        if (safeUrl === null) {
-          throw new Error('Ugyldig videresendingslenke fra serveren.');
-        }
-        window.location.assign(safeUrl);
-      })
-      .catch((error: unknown) => {
-        setStatus(toBankidStatus, message(error, 'Vi fikk ikke startet byttet til BankID.'));
-        // En konto uten passord må ha logget inn nylig. Tilby det samme som
-        // under sletting: logg inn på nytt, og kom tilbake hit.
-        if (
-          error instanceof ApiError &&
-          error.code === 'reauthentication_required' &&
-          !session.user.has_password
-        ) {
-          el('#til-bankid-ny-innlogging').replaceChildren(
-            ...session.user.providers.map((code) => {
-              const link = document.createElement('a');
-              link.className = 'btn btn-ghost btn-small';
-              link.href = providerStartUrl(code, '/konto/#innloggingsmater');
-              link.textContent = `Logg inn på nytt med ${PROVIDERS[code] ?? code}`;
-              return link;
-            }),
-          );
-        }
-        updateToBankid();
-      });
-  });
-
-  // --- Bytte til e-post -------------------------------------------------------------
-
-  const toEmailStart = el<HTMLButtonElement>('#til-epost-start');
-  const toEmail = el<HTMLFormElement>('#til-epost');
-  const toEmailStatus = el<HTMLParagraphElement>('#til-epost-status');
-  const toEmailConfirm = el<HTMLButtonElement>('#til-epost-bekreft');
-  const toEmailUnderstood = el<HTMLInputElement>('#til-epost-forstar');
-
-  toEmailStart.addEventListener('click', () => {
-    toEmail.reset();
-    clearStatusOf(toEmailStatus);
-    el('#til-epost-adresse').textContent = session.user.email;
-    toEmailConfirm.disabled = true;
-    show(toEmailStart, false);
-    show(toEmail, true);
-  });
-
-  toEmailUnderstood.addEventListener('change', () => {
-    toEmailConfirm.disabled = !toEmailUnderstood.checked;
-  });
-
-  el('#til-epost-avbryt').addEventListener('click', () => {
-    toEmail.reset();
-    show(toEmail, false);
-    show(toEmailStart, true);
-  });
-
-  toEmail.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (toEmailConfirm.disabled) return;
-    toEmailConfirm.disabled = true;
-    clearStatusOf(toEmailStatus);
-    void requestSwitchToEmail()
-      .then(({ sent, email }) => {
-        if (!sent) {
-          setStatus(toEmailStatus, 'Vi fikk ikke sendt e-posten. Prøv igjen om litt.');
-          toEmailConfirm.disabled = false;
-          return;
-        }
-        toEmail.reset();
-        show(toEmail, false);
-        show(toEmailStart, true);
-        setStatus(
-          waysStatus,
-          `Lenken er sendt til ${email}. Den virker i en halvtime. Til du har valgt passord med ` +
-            'den, logger du inn med BankID som før.',
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(toEmailStatus, message(error, 'Vi fikk ikke sendt lenken.'));
-        toEmailConfirm.disabled = false;
-      });
-  });
-
-  // --- Tofaktorautentisering (2FA) --------------------------------------------------
   const totp = mountKontoTotp({
     getSession: () => session,
     dateFormatter: DATE,
     onTotpEnabledChanged: async (enabled) => {
       session = { ...session, user: { ...session.user, totp_enabled: enabled } };
+      signInMethods.syncProof();
       profileEmail.syncFromUser(session.user);
       passkeys.syncProofFields();
       await erasure.refreshPlan();
     },
+    onSessionsInvalidated: () => sessions.refresh(),
   });
 
-  // --- Profilnavn, e-postbytte og fristpåminnelser på e-post ------------------------
   const profileEmail = mountKontoProfileEmail({
     getUser: () => (sessionLoaded ? session.user : null),
     onUserUpdated: (updated) => {
@@ -1631,97 +1028,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     },
   });
   const deadlineEmailPrefs = mountDeadlineEmailPrefs();
-
-  // --- Innloggingene ---------------------------------------------------------------
-
-  function sessionRow(row: AccountSession): HTMLLIElement {
-    const item = document.createElement('li');
-    const text = document.createElement('div');
-    const device = document.createElement('span');
-    device.className = 'enhet';
-    device.textContent = row.device ?? 'Ukjent nettleser';
-    text.append(device);
-    if (row.current) {
-      const here = document.createElement('span');
-      here.className = 'her';
-      here.textContent = 'Denne enheten';
-      text.append(here);
-    }
-    const times = document.createElement('span');
-    times.className = 'tider';
-    times.textContent =
-      `Logget inn ${TIME.format(new Date(row.created_at))}, ` +
-      `sist brukt ${TIME.format(new Date(row.last_seen_at))}`;
-    text.append(times);
-    item.append(text);
-
-    // Denne enheten logges ut med «Logg ut» øverst, som alle andre steder.
-    if (!row.current) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn btn-ghost btn-small';
-      button.textContent = 'Logg ut';
-      button.addEventListener('click', () => {
-        button.disabled = true;
-        void endAccountSession(row.id)
-          .then(refreshSessions)
-          .catch((error: unknown) => {
-            setStatus(sessionStatus, message(error, 'Vi fikk ikke logget ut enheten.'));
-            button.disabled = false;
-          });
-      });
-      item.append(button);
-    }
-    return item;
-  }
-
-  async function refreshSessions(): Promise<void> {
-    clearStatusOf(sessionStatus);
-    try {
-      const rows = await listAccountSessions();
-      sessionList.replaceChildren(...rows.map(sessionRow));
-      show(endOthers, rows.some((row) => !row.current));
-    } catch (error: unknown) {
-      setStatus(sessionStatus, message(error, 'Vi fikk ikke hentet innloggingene.'));
-    } finally {
-      el('#innlogging-laster').hidden = true;
-    }
-  }
-
-  function clearStatusOf(node: HTMLElement): void {
-    setStatus(node, '');
-  }
-
-  endOthers.addEventListener('click', () => {
-    endOthers.disabled = true;
-    void endOtherAccountSessions()
-      .then(refreshSessions)
-      .then(() => {
-        setStatus(sessionStatus, 'Alle andre enheter er logget ut.', 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(sessionStatus, message(error, 'Vi fikk ikke logget ut de andre enhetene.'));
-      })
-      .finally(() => {
-        endOthers.disabled = false;
-      });
-  });
-
-  // --- Mobilenheter med biometri -----------------------------------------------
   const biometricDevices = mountKontoBiometricDevices(TIME);
-
-  // --- Passnøkler og kontosletting ---------------------------------------------
   const passkeys = mountKontoPasskeys({
     getSession: () => session,
     timeFormatter: TIME,
   });
-
   const erasure = mountKontoErasure({
     getSession: () => session,
     dateFormatter: DATE,
     pageStatus,
   });
-
   const kontoPrefs = mountKontoPreferences({
     getUser: () => (sessionLoaded ? session.user : null),
     onUserUpdated: (patch) => {
@@ -1730,7 +1046,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
     },
     onLanguageChanged: () => {
-      renderHeaderEmail();
+      emailSection.renderHeaderEmail();
+      signInMethods.syncLanguage();
     },
   });
 
@@ -1743,22 +1060,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     sessionLoaded = true;
     kontoPrefs.syncFromSession(current.user);
     profileEmail.syncFromUser(current.user);
-    renderHeaderEmail();
-    renderEmailSection();
-    if (switched !== null || linkError !== null) forgetQuery();
-    if (switched === 'bankid' && isBankidAccount(current.user)) {
-      setStatus(
-        waysStatus,
-        'Du logger nå inn med BankID, og bare med BankID. Passordet og innlogging med Google ' +
-          'eller Microsoft er fjernet, og du er logget ut på alle andre enheter.',
-        'ok',
-      );
-    }
-    void refreshWays();
+    emailSection.renderHeaderEmail();
+    emailSection.renderEmailSection();
+    signInMethods.applyReturnStatus(current);
+    void signInMethods.refresh();
     void totp.refresh();
     void deadlineEmailPrefs.refresh();
     void passkeys.refresh();
-    void refreshSessions();
+    void sessions.refresh();
     void biometricDevices.refresh();
     void erasure.refreshPlan();
     void erasure.refreshClosed();

@@ -3,10 +3,11 @@
  */
 
 import { ApiError, requestEmailChange, updateAccountProfile, type User } from '../api';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { clearStatus, el, maybe, setStatus, show } from '../dom';
 import { t } from '../i18n';
 import { loadSession } from '../session';
 import { isBankidAccount } from '../signin';
+import { renderReauthProviderLinks } from './signin_methods';
 
 export interface KontoProfileEmailDeps {
   getUser: () => User | null;
@@ -36,6 +37,7 @@ export function mountKontoProfileEmail(
   const emailOauthHint = el<HTMLParagraphElement>('#epost-bytte-oauth-hint');
   const emailTotpField = el<HTMLLabelElement>('#epost-bytte-totp-felt');
   const emailTotpInput = el<HTMLInputElement>('#epost-bytte-totp');
+  const emailReauthLinks = maybe<HTMLDivElement>('#epost-bytte-ny-innlogging', emailForm);
   const emailSubmit = el<HTMLButtonElement>('#epost-bytte-submit');
   const emailStatus = el<HTMLParagraphElement>('#epost-bytte-status');
   let scrolledToEmailChange = false;
@@ -56,6 +58,7 @@ export function mountKontoProfileEmail(
     emailPassInput.required = user.has_password;
     show(emailOauthHint, !user.has_password);
     show(emailTotpField, user.totp_enabled === true);
+    if (user.totp_enabled !== true) emailTotpInput.value = '';
 
     if (
       showEmailChange &&
@@ -70,6 +73,7 @@ export function mountKontoProfileEmail(
 
   nameForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (nameSubmit.disabled) return;
     const trimmed = nameInput.value.trim();
     if (trimmed.length < 2) {
       setStatus(
@@ -81,7 +85,6 @@ export function mountKontoProfileEmail(
     }
     clearStatus(nameStatus);
     nameSubmit.disabled = true;
-    const prevLabel = nameSubmit.textContent ?? t('Endre navn', 'Change name');
     nameSubmit.textContent = t('Lagrer …', 'Saving …');
 
     void updateAccountProfile(trimmed)
@@ -108,14 +111,16 @@ export function mountKontoProfileEmail(
       })
       .finally(() => {
         nameSubmit.disabled = false;
-        nameSubmit.textContent = prevLabel;
+        nameSubmit.textContent = t('Endre navn', 'Change name');
       });
   });
 
   emailForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (emailSubmit.disabled) return;
     const user = deps.getUser();
     if (user === null) return;
+    emailReauthLinks?.replaceChildren();
     const newEmail = emailNewInput.value.trim();
     if (!newEmail) {
       setStatus(
@@ -150,8 +155,6 @@ export function mountKontoProfileEmail(
 
     clearStatus(emailStatus);
     emailSubmit.disabled = true;
-    const prevLabel =
-      emailSubmit.textContent ?? t('Endre e-postadresse', 'Change email address');
     emailSubmit.textContent = t('Sender lenke …', 'Sending link …');
 
     const password = user.has_password ? emailPassInput.value || null : null;
@@ -184,6 +187,14 @@ export function mountKontoProfileEmail(
         }
       })
       .catch((error: unknown) => {
+        if (
+          emailReauthLinks !== null &&
+          error instanceof ApiError &&
+          error.code === 'reauthentication_required' &&
+          !user.has_password
+        ) {
+          renderReauthProviderLinks(emailReauthLinks, user.providers, '/konto/#epost-bytte-kort');
+        }
         setStatus(
           emailStatus,
           error instanceof ApiError
@@ -196,8 +207,13 @@ export function mountKontoProfileEmail(
       })
       .finally(() => {
         emailSubmit.disabled = false;
-        emailSubmit.textContent = prevLabel;
+        emailSubmit.textContent = t('Endre e-postadresse', 'Change email address');
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    emailPassInput.value = '';
+    emailTotpInput.value = '';
   });
 
   return { syncFromUser };

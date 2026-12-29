@@ -4,27 +4,22 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
-    IMPORT_INPUT_VAT_ACCOUNT,
-    INPUT_VAT_ACCOUNT,
-    OUTPUT_VAT_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
-    VAT_SETTLEMENT_ACCOUNT,
     WITHHOLDING_TAX_ACCOUNT,
 )
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.likviditet.service.mva import _mva_events as _mva_events
 from myntos.domain.likviditet.service.types import (
     _MONTH_NAMES_NB,
-    _MVA_OVERDUE_LOOKBACK_DAYS,
     CATEGORY_LABELS,
     CashForecastEvent,
     ForecastCategory,
@@ -40,11 +35,6 @@ from myntos.domain.lonn.service._preview_rules import (
     resolve_default_base_salary_for_employments,
 )
 from myntos.domain.lonn.skattetrekk import SkattekortType, TaxCardInput
-from myntos.domain.mva import naering as naering_module
-from myntos.domain.mva import service as mva_service
-from myntos.domain.mva.codes import Meldingskategori
-from myntos.domain.mva.models import FilingStatus, MvaFiling
-from myntos.domain.mva.periods import termin_for
 
 
 def _forecast_tax_card_for_year(emp: Employee, *, year: int, prev_gross: Decimal) -> TaxCardInput:
@@ -85,199 +75,6 @@ def _forecast_tax_card_for_year(emp: Employee, *, year: int, prev_gross: Decimal
         frikort_belop=emp.skattekort_frikort_belop,
         frikort_brukt=base_frikort_used + prev_gross,
     )
-
-
-async def _mva_events(
-    db: AsyncSession,
-    company: Company,
-    *,
-    as_of: date,
-    horizon_end: date,
-) -> tuple[list[CashForecastEvent], list[CashForecastEvent]]:
-    """Project net MVA payable/refundable from unsettled open periods and unpaid 2740."""
-    if not company.vat_registered and company.vat_registered_until is None:
-        return [], []
-
-    setup = await naering_module.load(db, company)
-    years = sorted({as_of.year - 1, as_of.year, horizon_end.year})
-    overdue_cutoff = as_of - timedelta(days=_MVA_OVERDUE_LOOKBACK_DAYS)
-
-    upcoming: list[CashForecastEvent] = []
-    overdue: list[CashForecastEvent] = []
-
-    # 4A. Unsettled open periods on 2700 / 2710.
-    if not setup.is_split:
-        range_start = date(years[0], 1, 1)
-        range_end = date(years[-1], 12, 31)
-        vat_rows = (
-            await db.execute(
-                select(
-                    Transaction.gl_posting_date,
-                    Account.account_number,
-                    TransactionLine.debit,
-                    TransactionLine.credit,
-                )
-                .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-                .join(Journal, Journal.id == Transaction.journal_id)
-                .join(Account, Account.id == TransactionLine.account_id)
-                .where(
-                    Journal.company_id == company.id,
-                    Transaction.posted_at.is_not(None),
-                    Account.account_number.in_(
-                        (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT)
-                    ),
-                    Transaction.gl_posting_date >= range_start,
-                    Transaction.gl_posting_date <= range_end,
-                )
-            )
-        ).all()
-
-        # Bucket posted 2700/2710 net liability per (year, period_index) in one pass.
-        net_by_termin: dict[tuple[int, int], Decimal] = defaultdict(lambda: ZERO)
-        for posting_date, acc_no, raw_debit, raw_credit in vat_rows:
-            t = termin_for(setup.main.period_type, posting_date)
-            debit = _to_decimal(raw_debit)
-            credit = _to_decimal(raw_credit)
-            if acc_no == OUTPUT_VAT_ACCOUNT:
-                net_by_termin[(t.year, t.index)] += credit - debit
-            else:
-                net_by_termin[(t.year, t.index)] -= debit - credit
-
-        for year in years:
-            for termin in setup.main.terminer(year):
-                if not vatstatus.was_registered_during(company, termin.start, termin.end):
-                    continue
-                deadline = termin.deadline(setup.main.category)
-                if deadline > horizon_end or deadline < overdue_cutoff:
-                    continue
-                net = quantize_money(net_by_termin.get((termin.year, termin.index), ZERO))
-                if net == ZERO:
-                    continue
-                is_overdue = deadline < as_of
-                desc = (
-                    f"MVA-oppgjør {termin.label}" if net > ZERO else f"MVA til gode {termin.label}"
-                )
-                event = CashForecastEvent(
-                    event_date=deadline,
-                    category=ForecastCategory.MVA,
-                    category_label=CATEGORY_LABELS[ForecastCategory.MVA],
-                    description=desc,
-                    counterparty="Skatteetaten",
-                    reference=termin.label,
-                    amount=-net,
-                    is_projected=True,
-                    is_overdue=is_overdue,
-                    source_route="/mva/",
-                )
-                if is_overdue:
-                    overdue.append(event)
-                else:
-                    upcoming.append(event)
-    else:
-        for naering in setup.all:
-            for year in years:
-                for termin in naering.terminer(year):
-                    if not vatstatus.was_registered_during(company, termin.start, termin.end):
-                        continue
-                    deadline = termin.deadline(naering.category)
-                    if deadline > horizon_end or deadline < overdue_cutoff:
-                        continue
-                    balances = await mva_service.to_settle(db, company, termin, naering, setup)
-                    net = quantize_money(balances.net)
-                    if net == ZERO:
-                        continue
-                    is_overdue = deadline < as_of
-                    desc = (
-                        f"MVA-oppgjør {termin.label} ({naering.label.lower()})"
-                        if net > ZERO
-                        else f"MVA til gode {termin.label} ({naering.label.lower()})"
-                    )
-                    event = CashForecastEvent(
-                        event_date=deadline,
-                        category=ForecastCategory.MVA,
-                        category_label=CATEGORY_LABELS[ForecastCategory.MVA],
-                        description=desc,
-                        counterparty="Skatteetaten",
-                        reference=termin.label,
-                        amount=-net,
-                        is_projected=True,
-                        is_overdue=is_overdue,
-                        source_route="/mva/",
-                    )
-                    if is_overdue:
-                        overdue.append(event)
-                    else:
-                        upcoming.append(event)
-
-    # 4B. Already-settled unpaid balance on 2740 Oppgjørskonto mva.
-    settled_row = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(TransactionLine.debit), 0),
-                func.coalesce(func.sum(TransactionLine.credit), 0),
-                func.max(Transaction.transaction_date),
-            )
-            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .join(Account, Account.id == TransactionLine.account_id)
-            .where(
-                Journal.company_id == company.id,
-                Transaction.posted_at.is_not(None),
-                Account.account_number == VAT_SETTLEMENT_ACCOUNT,
-            )
-        )
-    ).one()
-    owed_2740 = _to_decimal(settled_row[1]) - _to_decimal(settled_row[0])
-    last_2740_date: date | None = settled_row[2]
-
-    if owed_2740 != ZERO:
-        closing_statuses = [s.value for s in FilingStatus if s.closes_term]
-        latest_filing = await db.scalar(
-            select(MvaFiling)
-            .where(
-                MvaFiling.company_id == company.id,
-                MvaFiling.status.in_(closing_statuses),
-            )
-            .order_by(MvaFiling.year.desc(), MvaFiling.period_index.desc(), MvaFiling.id.desc())
-            .limit(1)
-        )
-        if latest_filing is not None:
-            filing_termin = mva_service.termin_of_filing(latest_filing)
-            due_date = latest_filing.payment_due or filing_termin.deadline(
-                Meldingskategori(latest_filing.category)
-            )
-            ref_label = filing_termin.label
-        else:
-            ref_date = last_2740_date or as_of
-            fallback_termin = termin_for(setup.main.period_type, ref_date)
-            due_date = fallback_termin.deadline(setup.main.category)
-            ref_label = fallback_termin.label
-
-        if due_date <= horizon_end:
-            is_overdue = due_date < as_of
-            desc = (
-                f"Ubetalt mva på oppgjørskonto 2740 ({ref_label})"
-                if owed_2740 > ZERO
-                else f"Mva til gode på oppgjørskonto 2740 ({ref_label})"
-            )
-            event = CashForecastEvent(
-                event_date=due_date,
-                category=ForecastCategory.MVA,
-                category_label=CATEGORY_LABELS[ForecastCategory.MVA],
-                description=desc,
-                counterparty="Skatteetaten",
-                reference="Konto 2740",
-                amount=-owed_2740,
-                is_projected=False,
-                is_overdue=is_overdue,
-                source_route="/mva/",
-            )
-            if is_overdue:
-                overdue.append(event)
-            else:
-                upcoming.append(event)
-
-    return upcoming, overdue
 
 
 def _resolve_forecast_rates_year(year: int, supported_years: tuple[int, ...]) -> tuple[int, bool]:
@@ -323,6 +120,7 @@ async def _payroll_events(
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
+                Account.company_id == company.id,
                 Transaction.posted_at.is_not(None),
                 Transaction.transaction_date <= as_of,
                 Account.account_number.in_(liability_accounts),

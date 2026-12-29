@@ -28,7 +28,7 @@ reminders ([myntos-purring](https://myntos.no/llms/skills/myntos-purring.md)):
    showing seller, delivery address, delivery date, references, quantities, units, warehouse
    check boxes, and a receiver signature block. Prices are omitted by default (`vis_priser=false`).
 4. **Ekstra fakturavedlegg**: supplementary files (timesheets, specifications, contracts;
-   PDF, PNG, JPEG, or WebP, max 10 MB, max 10 per invoice) attached for customer download
+   PDF, PNG, JPEG, CSV, XLSX, ODS, or WebP, max 10 MB, max 10 per invoice) attached for customer download
    and EEA email delivery. Separate from statutory ledger bilag.
 5. **Kundegrupper og massefakturering**: group customers (`party_type: "kunde"`) with a
    shared default payment term and generate **one draft invoice (`status: "utkast"`) per
@@ -61,19 +61,35 @@ All paths are on `https://api.myntos.no`.
 - Scopes:
   - `read`: listing share links, email status and logs, pakkseddel PDFs, extra attachments,
     customer groups, purring plan and overdue preview, and inkasso export.
-  - `write`: creating/revoking share links, uploading/deleting extra attachments, managing
-    customer groups and members, generating mass draft invoices, and updating the purring plan
-    (note: setting `auto_email_via_eea: true` is human-only and returns
-    `403 not_for_agent_keys`).
-  - `send` (`post` scope with `always_approve`): emailing a document via EEA mail and running
+  - `write`: creating share links (`POST .../utsendelse/delingslenker`, which
+    uses `always_approve=True` and **always waits for human approval on
+    «Godkjenning»**, `202 approval_pending`), revoking share links,
+    uploading/deleting extra attachments, managing customer groups and members,
+    generating mass draft invoices, and updating the purring plan (note:
+    setting `auto_email_via_eea: true`, or *any* `PUT .../purreplan` call while
+    `auto_email_via_eea` is already enabled on the company's plan, is
+    human-only and returns `403 not_for_agent_keys`).
+  - `send` (`post` scope with `key_send`): emailing a document via EEA mail and running
     due auto-purring notices (`POST .../purreplan/kjor`, which may post fee/interest vouchers
     and send external reminder emails); both always wait for human approval on «Godkjenning»,
     **202 `approval_pending`**, because posted vouchers and sent emails cannot be recalled.
 - Send `Myntos-Note: <one sentence for the person>` (percent-encoded UTF-8) on every write,
   post, or send.
 - Amounts and quantities are decimal strings (`"1250.00"`, `"1"`), never floats.
-- The person's role must allow writing («Medlem», «Administrator» or «Eier») for all
-  mutating routes. A «Leser» can only read and download PDFs/exports.
+- **Roles & permissions:**
+  - Quote share links, quote email (`document_kind: "tilbud"`), and quote
+    pakkseddel accept `quotes:write` / `quotes:read` («Tilbud og ordre»,
+    «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator», or «Eier»;
+    «Leser» and «Revisor» are read-only).
+  - Invoice/reminder share links and emails, extra invoice attachments,
+    customer groups (`kundegrupper`), mass draft invoicing (`massefakturer`),
+    and running due reminders (`purreplan/kjor`) accept `invoices:write`
+    («Salg og faktura», «Medlem», «Regnskapsfører», «Administrator», or
+    «Eier»); listing/previewing/pakkseddel/inkasso export need `invoices:read`
+    (including «Leser» and «Revisor»).
+  - Updating the company auto-purring plan (`PUT .../utsendelse/purreplan`)
+    requires **`ledger:write`** («Medlem», «Regnskapsfører», «Administrator»,
+    or «Eier»; «Salg og faktura» and «Tilbud og ordre» cannot edit the plan).
 
 ## Steps: customer portal share links (delingslenker)
 
@@ -88,9 +104,15 @@ All paths are on `https://api.myntos.no`.
    }
    ```
    Or for a quote: `{"document_kind": "tilbud", "quote_id": 12, "expires_in_days": 30}`.
-   Draft invoices cannot be shared until issued.
-   The 201 response includes `token` and `portal_url` (`.../vis-dokument/#token=...`) **once**:
-   give `portal_url` to the person immediately, as it cannot be retrieved later.
+   Draft invoices cannot be shared until issued. Needs `write` with
+   `always_approve=True`: agent keys always receive **202 `approval_pending`**
+   until the person approves on «Godkjenning». Once executed, an invoice link
+   returns `token` and `portal_url` (`.../vis-dokument/#token=...`) **once**
+   (give `portal_url` to the person immediately, as it cannot be retrieved
+   later). For `document_kind: "tilbud"` created via an agent key, Myntos
+   redacts the secret (`token: null`, `portal_url: null`) so an agent never
+   holds a quote-acceptance token; the person copies or sends the quote link
+   directly in Myntos.
 
 2. **Check read receipts and quote acceptance status**:
    `GET /api/v1/companies/{company_id}/utsendelse/delingslenker`
@@ -139,6 +161,12 @@ All paths are on `https://api.myntos.no`.
 3. **Inspect the audit log of sent/failed emails**:
    `GET /api/v1/companies/{company_id}/utsendelse/epost/logg`
    Optional query params: `document_kind`, `limit` (`1..200`, default `100`).
+   Each entry returns `document_ref_id: int | null` and
+   `staged_sales_document_id: int | null`. For normal linked emails,
+   `document_ref_id` holds the invoice/quote/reminder ID and
+   `staged_sales_document_id` is `null`; for an unlinked staged auto-purring
+   email whose reminder record was not yet saved, `document_ref_id` is `null`
+   and `staged_sales_document_id` identifies the underlying sales invoice.
 
 ## Steps: pakkseddel PDFs and extra invoice attachments
 
@@ -241,8 +269,10 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
    Statutory checks: `purring_days_after_due >= 14`,
    `reminder_days_after_due < purring_days_after_due`, and
    `inkassovarsel_days_after_due >= purring_days_after_due + 14` (inkassoforskriften §§ 1-2,
-   1-3 and inkassoloven § 9). Enabling `auto_email_via_eea: true` is human-only and returns
-   `403 not_for_agent_keys` for API keys.
+   1-3 and inkassoloven § 9). Requires `ledger:write` («Medlem», «Regnskapsfører»,
+   «Administrator», or «Eier»). For API keys, enabling `auto_email_via_eea: true`, or
+   sending *any* `PUT .../purreplan` while `auto_email_via_eea` is already `true`, is
+   human-only and returns `403 not_for_agent_keys` (rule 5).
 3. **Preview overdue invoices due for their next step** (read-only, posts nothing):
    `GET /api/v1/companies/{company_id}/utsendelse/purreplan/forfalte`
    Show the person each invoice's `document_number`, `buyer_name`, `days_overdue`,
@@ -278,12 +308,13 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | Write, post, or send request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (`myntos-godkjenning`) |
-| 403 `missing_scope` / `permission_denied` | Key lacks required scope (`write`/`post`/`send`) or role is «Leser» | Tell the person to complete the action on «Utsendelse, kundegrupper og purreplan» |
+| 403 `missing_scope` / `permission_denied` | Key lacks required scope (`write`/`post`/`send`) or role lacks `quotes:write`, `invoices:write`, or `ledger:write` (for `PUT .../purreplan`) | Tell the person to complete the action on «Utsendelse, kundegrupper og purreplan» with an eligible role |
+| 403 `not_for_agent_keys` | API key tried to set `auto_email_via_eea: true` or modify `PUT .../purreplan` while `auto_email_via_eea` is already enabled (rule 5) | Ask a logged-in human («Medlem», «Regnskapsfører», «Administrator», or «Eier») to update the purring plan in Myntos |
 | 404 `invoice_not_found` / `quote_not_found` / `share_link_not_found` / `customer_group_not_found` / `invoice_extra_attachment_not_found` | Target id does not belong to this company | List the resource first and confirm the id |
 | 409 `duplicate_customer_group` | A customer group with the same name already exists in this company | Pick a distinct name or update the existing group |
 | 409 `closed_financial_year` | Purring date falls in a closed financial year | Reopen the year or adjust dates before posting fee/interest vouchers |
 | 422 `invalid_portal_request` | Sharing or emailing a draft invoice, invalid email address, or expiry out of `1..365` | Issue the invoice first or fix the field |
-| 422 `invalid_invoice_attachment` | Empty file, > 10 MB, > 10 files on invoice, or unsupported format | Upload a valid PDF, PNG, JPEG, or WebP under 10 MB |
+| 422 `invalid_invoice_attachment` | Empty file, > 10 MB, > 10 files on invoice, or unsupported format | Upload a valid PDF, PNG, JPEG, CSV, XLSX, ODS, or WebP under 10 MB |
 | 422 `invalid_customer_group` | Empty group on mass invoice, supplier party added to customer group, or bad lines | Add at least one customer (`kunde`) and valid invoice lines |
 | 422 `invalid_auto_purring_plan` | Thresholds violate Norwegian 14-day statutory rules | Set `purring >= 14`, `reminder < purring`, and `inkassovarsel >= purring + 14` |
 | 503 `document_mail_not_configured` | Document email delivery is not enabled in this deployment | Never expect Cloudflare fallback; offer a kundelenke or PDF download instead |

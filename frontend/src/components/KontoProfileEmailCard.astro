@@ -76,12 +76,15 @@
         type="text"
         id="epost-bytte-totp"
         name="email-change-totp"
-        inputmode="numeric"
+        inputmode="text"
         autocomplete="one-time-code"
+        autocapitalize="characters"
+        spellcheck="false"
         maxlength="32"
         placeholder="6 siffer eller gjenopprettingskode"
       />
     </label>
+    <div class="leverandorer" id="epost-bytte-ny-innlogging"></div>
     <div class="handlinger">
       <button type="submit" class="btn btn-primary btn-small" id="epost-bytte-submit">
         Endre e-postadresse

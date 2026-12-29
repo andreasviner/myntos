@@ -76,21 +76,89 @@ and the opening and closing total per kind, under the names the XSD uses.
 
 from __future__ import annotations
 
-import enum
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import and_, func, not_, select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor import takseringsregler as regler
-from myntos.domain.arsoppgjor._years import find_financial_year as _financial_year
+from myntos.domain.arsoppgjor._buskap_types import (
+    _QUANTITY_STEP,
+    _UNIT_STEP,
+    _as_opening,
+    _totals,
+    _view,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    COUNT_VOUCHER_TYPE as COUNT_VOUCHER_TYPE,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    KIND_ACCOUNTS as KIND_ACCOUNTS,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    ZERO as ZERO,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    AccountChange as AccountChange,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    BookedAccount as BookedAccount,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    CountLine as CountLine,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    CountLineInput as CountLineInput,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    CountReview as CountReview,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    CountState as CountState,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    CountView as CountView,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    KindAccounts as KindAccounts,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    KindTotal as KindTotal,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    OpeningSource as OpeningSource,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    PlannedCountLine as PlannedCountLine,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    Side as Side,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    catalogue as catalogue,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    kind_of_account as kind_of_account,
+)
+from myntos.domain.arsoppgjor._buskap_types import (
+    year_refusal as year_refusal,
+)
+from myntos.domain.arsoppgjor._years import (
+    decimal_problem as _decimal_problem,
+)
+from myntos.domain.arsoppgjor._years import (
+    find_financial_year as _financial_year,
+)
+from myntos.domain.arsoppgjor._years import (
+    reverse_standing_voucher,
+)
 from myntos.domain.arsoppgjor.errors import (
     CountExistsError,
+    FarmListConflictError,
     FarmYearNotOpenError,
     InvalidCountError,
     NoCountError,
@@ -105,6 +173,7 @@ from myntos.domain.ledger.chart import (
     COUNT_JOURNAL_ID,
     COUNT_JOURNAL_TYPE,
     KNOWN_ACCOUNTS,
+    OPENING_JOURNAL_ID,
 )
 from myntos.domain.ledger.errors import SegmentNotEnabledError
 from myntos.domain.ledger.models import (
@@ -117,208 +186,6 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 
-ZERO = Decimal("0.00")
-_CENT = Decimal("0.01")
-_QUANTITY_STEP = Decimal("0.001")
-_UNIT_STEP = Decimal("0.0001")
-
-# SAF-T TransactionType on the count's voucher and its reversals.
-COUNT_VOUCHER_TYPE = "beholdningsendring"
-
-
-class Side(enum.StrEnum):
-    #: 1 January: last year's closing rows, or typed in the first year.
-    INNGAENDE = "inngaende"
-    #: 31 December: what was counted, and what posts.
-    UTGAENDE = "utgaende"
-
-
-class OpeningSource(enum.StrEnum):
-    FORRIGE_TELLING = "forrige_telling"
-    OPPGITT = "oppgitt"
-    #: Stored by a withdrawal: an empty list that says no count stands.
-    TRUKKET = "trukket"
-
-
-@dataclass(frozen=True)
-class KindAccounts:
-    balance: str
-    change: str
-    #: The næringsspesifikasjon's element in ``SpesifikasjonAvSkattemessigVarelager``.
-    naeringsspesifikasjon: str
-    label: str
-
-
-KIND_ACCOUNTS: dict[Kind, KindAccounts] = {
-    Kind.BUSKAP: KindAccounts("1450", "4690", "buskap", "Buskap"),
-    Kind.EGENPRODUSERT: KindAccounts(
-        "1490",
-        "4290",
-        "selvprodusertVareBenyttetIEgenProduksjon",
-        "Egenproduserte varer til eget bruk",
-    ),
-    Kind.INNKJOPT: KindAccounts(
-        "1400", "4090", "raavareOgInnkjoeptHalvfabrikata", "Innkjøpt fôr, gjødsel og såvarer"
-    ),
-}
-
-
-def kind_of_account(number: str) -> Kind | None:
-    """The kind an account in NIBIO's inventory ranges holds, or None outside them.
-
-    NIBIO: 1400-1439 innkjøpte varer, 1440-1449 egenproduserte, 1451-1458
-    buskap by species. Myntos's own 1490 is the farm's own feed (NIBIO's 1490
-    is «Biologiske eiendeler»; docs/landbruk.md has the conflict).
-    """
-    if len(number) != 4 or not number.isdigit():
-        return None
-    n = int(number)
-    if 1450 <= n <= 1459:
-        return Kind.BUSKAP
-    if 1400 <= n <= 1439:
-        return Kind.INNKJOPT
-    if 1440 <= n <= 1449 or n == 1490:
-        return Kind.EGENPRODUSERT
-    return None
-
-
-# --- Shapes ------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class CountLineInput:
-    """One row as a person typed it."""
-
-    side: str
-    category: str
-    quantity: Decimal
-    description: str = ""
-    #: Only for ``annet``: the category says it otherwise.
-    kind: str | None = None
-    unit: str | None = None
-    #: None: the category's own rule.
-    valuation: str | None = None
-    #: Required for kostpris and verdsatt, and for every opening row typed.
-    unit_value: Decimal | None = None
-    account_number: str | None = None
-
-
-@dataclass(frozen=True)
-class CountLine:
-    side: Side
-    kind: Kind
-    category: str
-    label: str
-    description: str
-    quantity: Decimal
-    unit: str
-    valuation: str
-    unit_value: Decimal
-    value: Decimal
-    account_number: str
-    nibio: str | None = None
-
-
-@dataclass(frozen=True)
-class AccountChange:
-    account_number: str
-    account_description: str | None
-    kind: Kind
-    #: What the books say on 31 December without this year's count.
-    booked: Decimal
-    counted: Decimal
-    #: The opening rows' total, and the books' on 1 January.
-    opening_counted: Decimal
-    opening_booked: Decimal
-
-    @property
-    def change(self) -> Decimal:
-        return self.counted - self.booked
-
-
-@dataclass(frozen=True)
-class PlannedCountLine:
-    account_number: str
-    description: str
-    debit: Decimal = ZERO
-    credit: Decimal = ZERO
-
-
-@dataclass(frozen=True)
-class KindTotal:
-    kind: Kind
-    naeringsspesifikasjon: str
-    opening: Decimal
-    closing: Decimal
-
-
-@dataclass(frozen=True)
-class CountReview:
-    year: int
-    counted_on: date | None
-    opening_source: OpeningSource
-    opening: list[CountLine]
-    closing: list[CountLine]
-    accounts: list[AccountChange]
-    voucher_lines: list[PlannedCountLine]
-    totals: list[KindTotal]
-    findings: list[Finding]
-
-    @property
-    def postable(self) -> bool:
-        return not blocking(self.findings)
-
-
-@dataclass(frozen=True)
-class CountView:
-    """A stored list, as it was posted."""
-
-    id: int
-    year: int
-    counted_on: date
-    opening_source: str
-    corrects_id: int | None
-    voucher_id: int | None
-    voucher_no: str | None
-    created_by_user_id: int | None
-    created_at: datetime
-    opening: list[CountLine]
-    closing: list[CountLine]
-    totals: list[KindTotal]
-
-    @property
-    def withdrawn(self) -> bool:
-        return self.opening_source == OpeningSource.TRUKKET
-
-
-@dataclass(frozen=True)
-class BookedAccount:
-    account_number: str
-    account_description: str
-    kind: Kind
-    balance: Decimal
-
-
-@dataclass(frozen=True)
-class CountState:
-    year: int
-    counted_on: date | None
-    #: Why nothing may be posted for the year now, or None.
-    refusal: str | None
-    rates: regler.YearRates | None
-    #: The categories offered: the year's, else the latest published year's,
-    #: whose normalverdi lines the review then refuses.
-    catalogue: regler.YearRates
-    opening_source: OpeningSource
-    #: Last year's closing rows when there is a count to copy them from.
-    opening: list[CountLine]
-    #: Accounts in the ranges with a balance on 31 December before the count:
-    #: each needs a line, so the page proposes one per account.
-    booked: list[BookedAccount]
-    standing: CountView | None
-    history: list[CountView]
-
-
 # --- Reading ------------------------------------------------------------------------
 
 
@@ -330,37 +197,34 @@ def _require_landbruk(company: Company) -> None:
         )
 
 
-def catalogue(year: int) -> regler.YearRates:
-    """The year's categories, or the nearest published year's when the year has none."""
-    found = regler.for_year(year)
-    if found is not None:
-        return found
-    years = regler.known_years()
-    earlier = [y for y in years if y < year]
-    chosen = earlier[-1] if earlier else years[0]
-    return regler.RATES[chosen]
-
-
-def year_refusal(fiscal: FinancialYear | None, year: int) -> str | None:
-    if fiscal is None:
-        return (
-            f"selskapet har ikke regnskapsåret {year} i Myntos. En telling føres i et år "
-            "regnskapet føres her"
-        )
-    if fiscal.closed_at is not None:
-        return f"regnskapsåret {year} er avsluttet. Gjenåpne året først hvis tellingen må rettes"
-    return None
-
-
 async def booked_balances(
-    db: AsyncSession, company: Company, *, up_to: int, without_count_of: int | None = None
+    db: AsyncSession,
+    company: Company,
+    *,
+    up_to: int,
+    without_count_of: int | None = None,
+    include_opening_of: int | None = None,
 ) -> dict[str, Decimal]:
     """Debit minus credit per account, every year up to ``up_to``.
 
     ``without_count_of`` leaves that year's ``TELLING`` vouchers out: the count
     is compared with the books as they were before it, so a correction's
     review shows the change from the books and not from the count it replaces.
+    ``include_opening_of`` also includes that year's ``IB`` opening-balance
+    journal so 1 January balances are accurate in a company's first year in
+    Myntos (where ``IB`` carries ``financial_year == year``).
     """
+    year_filter = (
+        or_(
+            Transaction.financial_year <= up_to,
+            and_(
+                Transaction.financial_year == include_opening_of,
+                Journal.journal_id == OPENING_JOURNAL_ID,
+            ),
+        )
+        if include_opening_of is not None
+        else (Transaction.financial_year <= up_to)
+    )
     query = (
         select(
             Account.account_number,
@@ -374,7 +238,7 @@ async def booked_balances(
             Journal.company_id == company.id,
             Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
-            Transaction.financial_year <= up_to,
+            year_filter,
         )
         .group_by(Account.account_number)
     )
@@ -391,36 +255,6 @@ async def booked_balances(
         number: Decimal(str(debit)) - Decimal(str(credit))
         for number, debit, credit in await db.execute(query)
     }
-
-
-def _line_of(row: FarmCountLine, year: int) -> CountLine:
-    entry = catalogue(year).category(row.category)
-    return CountLine(
-        side=Side(row.side),
-        kind=Kind(row.kind),
-        category=row.category,
-        label=entry.label if entry is not None else row.description,
-        description=row.description,
-        quantity=row.quantity,
-        unit=row.unit,
-        valuation=row.valuation,
-        unit_value=row.unit_value,
-        value=row.value,
-        account_number=row.account_number,
-        nibio=entry.nibio if entry is not None else None,
-    )
-
-
-def _totals(opening: Sequence[CountLine], closing: Sequence[CountLine]) -> list[KindTotal]:
-    return [
-        KindTotal(
-            kind=kind,
-            naeringsspesifikasjon=accounts.naeringsspesifikasjon,
-            opening=sum((li.value for li in opening if li.kind is kind), ZERO),
-            closing=sum((li.value for li in closing if li.kind is kind), ZERO),
-        )
-        for kind, accounts in KIND_ACCOUNTS.items()
-    ]
 
 
 async def _lists(db: AsyncSession, company: Company, year: int) -> list[FarmCount]:
@@ -441,26 +275,6 @@ async def _voucher_numbers(db: AsyncSession, pks: Sequence[int]) -> dict[int, st
         select(Transaction.id, Transaction.transaction_id).where(Transaction.id.in_(pks))
     )
     return dict(rows.tuples().all())
-
-
-def _view(row: FarmCount, numbers: dict[int, str]) -> CountView:
-    lines = [_line_of(line, row.financial_year) for line in row.lines]
-    opening = [li for li in lines if li.side is Side.INNGAENDE]
-    closing = [li for li in lines if li.side is Side.UTGAENDE]
-    return CountView(
-        id=row.id,
-        year=row.financial_year,
-        counted_on=row.counted_on,
-        opening_source=row.opening_source,
-        corrects_id=row.corrects_id,
-        voucher_id=row.transaction_pk,
-        voucher_no=numbers.get(row.transaction_pk) if row.transaction_pk else None,
-        created_by_user_id=row.created_by_user_id,
-        created_at=row.created_at,
-        opening=opening,
-        closing=closing,
-        totals=_totals(opening, closing),
-    )
 
 
 async def _standing_row(db: AsyncSession, company: Company, year: int) -> FarmCount | None:
@@ -523,32 +337,7 @@ async def state(db: AsyncSession, *, company: Company, year: int) -> CountState:
     )
 
 
-def _as_opening(line: CountLine) -> CountLine:
-    return CountLine(
-        side=Side.INNGAENDE,
-        kind=line.kind,
-        category=line.category,
-        label=line.label,
-        description=line.description,
-        quantity=line.quantity,
-        unit=line.unit,
-        valuation=line.valuation,
-        unit_value=line.unit_value,
-        value=line.value,
-        account_number=line.account_number,
-        nibio=line.nibio,
-    )
-
-
 # --- The review -------------------------------------------------------------------
-
-
-def _decimal_problem(value: Decimal, step: Decimal, what: str) -> str | None:
-    if value < 0:
-        return f"{what} kan ikke være negativ"
-    if value != value.quantize(step):
-        return f"{what} har for mange desimaler"
-    return None
 
 
 @dataclass
@@ -572,17 +361,30 @@ class _Resolver:
             )
             return number
         account = self.accounts.get(number)
-        if account is None and number not in KNOWN_ACCOUNTS:
-            self.findings.append(
-                feil(
-                    "ukjent_konto",
-                    f"{where}: konto {number} finnes ikke i kontoplanen. Legg den til under "
-                    "Kontoplan først.",
+        if account is None:
+            known = KNOWN_ACCOUNTS.get(number)
+            if known is None:
+                self.findings.append(
+                    feil(
+                        "ukjent_konto",
+                        f"{where}: konto {number} finnes ikke i kontoplanen. Legg den til under "
+                        "Kontoplan først.",
+                    )
                 )
-            )
-        elif account is not None and account.account_type is not AccountType.EIENDEL:
+            elif known.account_type is not AccountType.EIENDEL:
+                self.findings.append(
+                    feil("ikke_eiendelskonto", f"{where}: konto {number} er ikke en eiendelskonto.")
+                )
+        elif account.account_type is not AccountType.EIENDEL:
             self.findings.append(
                 feil("ikke_eiendelskonto", f"{where}: konto {number} er ikke en eiendelskonto.")
+            )
+        elif not account.is_active:
+            self.findings.append(
+                feil(
+                    "inaktiv_konto",
+                    f"{where}: konto {number} er deaktivert i kontoplanen.",
+                )
             )
         return number
 
@@ -633,6 +435,23 @@ def _resolve_opening(resolver: _Resolver, lines: Sequence[CountLineInput]) -> li
         if problem is not None:
             resolver.findings.append(feil("ugyldig_verdi", f"{where}: {problem}."))
             continue
+        raw_value = line.quantity * line.unit_value
+        if raw_value > Decimal("999999999999.99"):
+            resolver.findings.append(feil("ugyldig_verdi", f"{where}: verdien er for stor."))
+            continue
+        if line.valuation:
+            try:
+                opening_valuation = Valuation(line.valuation).value
+            except ValueError:
+                resolver.findings.append(
+                    feil(
+                        "ukjent_verdsetting",
+                        f"{where}: «{line.valuation}» er ikke en verdsetting.",
+                    )
+                )
+                continue
+        else:
+            opening_valuation = Valuation.VERDSATT.value
         resolved.append(
             CountLine(
                 side=Side.INNGAENDE,
@@ -642,9 +461,9 @@ def _resolve_opening(resolver: _Resolver, lines: Sequence[CountLineInput]) -> li
                 description=line.description.strip(),
                 quantity=line.quantity,
                 unit=(line.unit or (entry.unit if entry is not None else "stk")).strip()[:16],
-                valuation=line.valuation or Valuation.VERDSATT.value,
+                valuation=opening_valuation,
                 unit_value=line.unit_value,
-                value=posting.quantize_money(line.quantity * line.unit_value),
+                value=posting.quantize_money(raw_value),
                 account_number=resolver.account(where, kind, line.account_number),
                 nibio=entry.nibio if entry is not None else None,
             )
@@ -778,6 +597,10 @@ def _resolve_closing(
         if problem is not None:
             resolver.findings.append(feil("ugyldig_verdi", f"{where}: {problem}."))
             continue
+        raw_value = line.quantity * unit_value
+        if raw_value > Decimal("999999999999.99"):
+            resolver.findings.append(feil("ugyldig_verdi", f"{where}: verdien er for stor."))
+            continue
         resolved.append(
             CountLine(
                 side=Side.UTGAENDE,
@@ -789,7 +612,7 @@ def _resolve_closing(
                 unit=(line.unit or (entry.unit if entry is not None else "stk")).strip()[:16],
                 valuation=valuation.value,
                 unit_value=unit_value,
-                value=posting.quantize_money(line.quantity * unit_value),
+                value=posting.quantize_money(raw_value),
                 account_number=resolver.account(where, kind, line.account_number),
                 nibio=entry.nibio if entry is not None else None,
             )
@@ -850,7 +673,7 @@ async def review(
         findings.append(feil("ingen_linjer", "Tellingen har ingen linjer for 31. desember."))
 
     booked = await booked_balances(db, company, up_to=year, without_count_of=year)
-    booked_opening = await booked_balances(db, company, up_to=year - 1)
+    booked_opening = await booked_balances(db, company, up_to=year - 1, include_opening_of=year)
     counted: dict[str, Decimal] = defaultdict(lambda: ZERO)
     opening_counted: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for li in closing:
@@ -1005,8 +828,8 @@ async def _post_voucher(
             record_id=str(number),
             account=accounts[line.account_number],
             description=line.description,
-            debit=line.debit,
-            credit=line.credit,
+            debit=posting.quantize_money(line.debit),
+            credit=posting.quantize_money(line.credit),
         )
         for number, line in enumerate(lines, start=1)
     ]
@@ -1019,24 +842,13 @@ async def _post_voucher(
 async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
-    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
-    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, original.journal_id, original.financial_year
-        ),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=original.financial_year,
-        description=f"Reversering av telling {original.transaction_id}",
+    return await reverse_standing_voucher(
+        db,
+        company=company,
+        voucher_pk=voucher_pk,
+        description_prefix="Reversering av telling",
+        created_by_user_id=created_by_user_id,
     )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = created_by_user_id
-    posting.post(reversal)
-    db.add(reversal)
-    await db.flush()
-    return reversal
 
 
 def _row(position: int, line: CountLine) -> FarmCountLine:
@@ -1055,6 +867,34 @@ def _row(position: int, line: CountLine) -> FarmCountLine:
     )
 
 
+async def _later_standing_count_year(db: AsyncSession, company: Company, year: int) -> int | None:
+    """Return the earliest ``year' > year`` that currently has a standing ``FarmCount``."""
+    rows = list(
+        await db.scalars(
+            select(FarmCount)
+            .where(FarmCount.company_id == company.id, FarmCount.financial_year > year)
+            .order_by(FarmCount.financial_year.asc(), FarmCount.id.asc())
+        )
+    )
+    latest_by_year: dict[int, FarmCount] = {}
+    for row in rows:
+        latest_by_year[row.financial_year] = row
+    for later_year in sorted(latest_by_year):
+        if latest_by_year[later_year].opening_source != OpeningSource.TRUKKET.value:
+            return later_year
+    return None
+
+
+async def _refuse_if_later_standing_count(db: AsyncSession, company: Company, year: int) -> None:
+    """Block mutating ``year``'s count while any later year has a standing ``FarmCount``."""
+    later_year = await _later_standing_count_year(db, company, year)
+    if later_year is not None:
+        raise FarmListConflictError(
+            f"det finnes allerede en telling for {later_year}, som bygger på regnskapstallene "
+            f"fra {year}. Trekk tilbake tellingen for {later_year} først"
+        )
+
+
 async def post_count(
     db: AsyncSession,
     *,
@@ -1064,16 +904,13 @@ async def post_count(
     correct: bool = False,
     created_by_user_id: int | None = None,
 ) -> FarmCount:
-    """Store the count and post its voucher under a FinancialYear lock (``correct`` replaces)."""
-    await db.execute(
-        select(FinancialYear.id)
-        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
-        .with_for_update()
-    )
+    """Store the count and post its voucher under Company -> FinancialYear lock."""
+    _require_landbruk(company)
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    fiscal = await _financial_year(db, company, year, for_update=True)
     checked = await review(db, company=company, year=year, lines=lines)
     if problems := blocking(checked.findings):
         raise InvalidCountError("tellingen kan ikke føres slik den er. Se funnene", problems)
-    fiscal = await _financial_year(db, company, year)
     assert fiscal is not None  # noqa: S101 - the review refuses a year Myntos does not keep
     standing = await _standing_row(db, company, year)
     if standing is not None and not correct:
@@ -1083,6 +920,7 @@ async def post_count(
         )
     if standing is None and correct:
         raise NoCountError(f"det finnes ingen telling for {year} å rette")
+    await _refuse_if_later_standing_count(db, company, year)
     if standing is not None and standing.transaction_pk is not None:
         await _reverse(
             db,
@@ -1125,13 +963,15 @@ async def withdraw_count(
 ) -> FarmCount:
     """Withdraw the standing count: reverse its voucher, store an empty list in its place."""
     _require_landbruk(company)
-    fiscal = await _financial_year(db, company, year)
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    fiscal = await _financial_year(db, company, year, for_update=True)
     refusal = year_refusal(fiscal, year)
     if refusal is not None or fiscal is None:
         raise FarmYearNotOpenError(refusal or f"regnskapsåret {year} finnes ikke")
     standing = await _standing_row(db, company, year)
     if standing is None:
         raise NoCountError(f"det finnes ingen telling for {year} å trekke tilbake")
+    await _refuse_if_later_standing_count(db, company, year)
     if standing.transaction_pk is not None:
         await _reverse(
             db,

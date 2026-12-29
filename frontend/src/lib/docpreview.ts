@@ -74,6 +74,25 @@ export interface AttachmentPreviewElements {
   setOpen(open: boolean): void;
 }
 
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (
+    typeof DOMException !== 'undefined' &&
+    error instanceof DOMException &&
+    error.name === 'AbortError'
+  ) {
+    return true;
+  }
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function isSafePreviewBlobForKind(blob: Blob, kind: AttachmentPreviewKind): boolean {
+  const mime = blob.type.toLowerCase().split(';', 1)[0]?.trim() ?? '';
+  if (kind === 'pdf') return mime === 'application/pdf';
+  if (kind === 'image') return PREVIEWABLE_IMAGE_TYPES.has(mime);
+  return false;
+}
+
 /**
  * Create the interactive controls and inline preview pane for one voucher
  * attachment without assuming a specific surrounding layout.
@@ -85,26 +104,62 @@ export function createAttachmentPreview(
   const kind = attachmentPreviewKind(attachment);
   const inlinePdfSupported = options.inlinePdfSupported ?? canPreviewPdfInline();
   const canPreviewInline = kind === 'image' || (kind === 'pdf' && inlinePdfSupported);
-  const fetcher = options.fetchBlob ?? fetchDocumentBlob;
+  const customFetcher = options.fetchBlob;
+  const regSignal = options.urlRegistry?.signal?.();
 
   let blobUrl: string | null = null;
   let blobPromise: Promise<string | null> | null = null;
+  let untrackedPagehideRegistered = false;
+
+  const trackUrl = (created: string): string => {
+    if (options.urlRegistry !== undefined) {
+      return options.urlRegistry.track(created);
+    }
+    if (
+      !untrackedPagehideRegistered &&
+      typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function'
+    ) {
+      untrackedPagehideRegistered = true;
+      window.addEventListener(
+        'pagehide',
+        () => {
+          if (blobUrl !== null) {
+            URL.revokeObjectURL(blobUrl);
+            blobUrl = null;
+          }
+        },
+        { once: true },
+      );
+    }
+    return created;
+  };
 
   const ensureBlobUrl = (): Promise<string | null> => {
+    if (regSignal?.aborted) return Promise.resolve(null);
     if (blobUrl !== null) return Promise.resolve(blobUrl);
     if (blobPromise !== null) return blobPromise;
-    blobPromise = fetcher(companyId, attachment.id)
+    const req =
+      customFetcher !== undefined
+        ? customFetcher(companyId, attachment.id)
+        : fetchDocumentBlob(companyId, attachment.id, regSignal);
+    blobPromise = req
       .then((blob) => {
-        if (blob === null) {
+        if (regSignal?.aborted) {
+          blobPromise = null;
+          return null;
+        }
+        if (blob === null || !isSafePreviewBlobForKind(blob, kind)) {
           blobPromise = null;
           return null;
         }
         const created = URL.createObjectURL(blob);
-        blobUrl = options.urlRegistry ? options.urlRegistry.track(created) : created;
+        blobUrl = trackUrl(created);
         return blobUrl;
       })
       .catch((error: unknown) => {
         blobPromise = null;
+        if (isAbortError(error, regSignal)) return null;
         throw error;
       });
     return blobPromise;
@@ -164,6 +219,7 @@ export function createAttachmentPreview(
     show(status, true);
     void ensureBlobUrl()
       .then((url) => {
+        if (regSignal?.aborted) return;
         if (url === null) {
           status.textContent = t(
             'Vi fikk ikke vist dokumentet her. Bruk «Last ned» i stedet.',
@@ -177,6 +233,7 @@ export function createAttachmentPreview(
         show(mediaEl, true);
       })
       .catch((error: unknown) => {
+        if (regSignal?.aborted) return;
         status.textContent =
           error instanceof ApiError
             ? error.message
@@ -225,6 +282,7 @@ export function createAttachmentPreview(
       openTabButton!.disabled = true;
       void ensureBlobUrl()
         .then((url) => {
+          if (regSignal?.aborted) return;
           if (url === null) {
             errorNote.textContent = t(
               'Fikk ikke åpnet dokumentet i ny fane. Bruk «Last ned».',
@@ -236,6 +294,7 @@ export function createAttachmentPreview(
           window.open(url, '_blank', 'noopener,noreferrer');
         })
         .catch((error: unknown) => {
+          if (regSignal?.aborted) return;
           errorNote.textContent =
             error instanceof ApiError
               ? error.message

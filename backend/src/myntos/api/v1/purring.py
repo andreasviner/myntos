@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Path, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -32,6 +32,9 @@ from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["faktura"])
+
+_MAX_PG_INT32 = 2_147_483_647
+PgIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 
 # --- Response and request models --------------------------------------------------------
@@ -263,7 +266,7 @@ def _preview_response(preview: reminder_service.ReminderPreview) -> ReminderPrev
 async def list_invoice_reminders(
     context: CurrentCompany,
     db: DbSession,
-    document_id: int,
+    document_id: PgIdPath,
     dato: Annotated[date | None, Query()] = None,
 ) -> ReminderOverviewResponse:
     """List sent reminders and statutory reminder/write-off eligibility for one sales invoice.
@@ -302,7 +305,7 @@ async def list_invoice_reminders(
 async def preview_invoice_reminder(
     context: CurrentCompany,
     db: DbSession,
-    document_id: int,
+    document_id: PgIdPath,
     payload: ReminderPreviewRequest,
 ) -> ReminderPreviewResponse:
     """Preview a payment reminder, purring, or inkassovarsel without storing or posting anything.
@@ -344,7 +347,7 @@ async def create_invoice_reminder(
     user: CurrentUser,
     db: DbSession,
     storage: Storage,
-    document_id: int,
+    document_id: PgIdPath,
     payload: CreateReminderRequest,
 ) -> ReminderResponse:
     """Issue a payment reminder (``betalingspaminnelse``), ``purring``, or ``inkassovarsel``.
@@ -392,8 +395,8 @@ async def download_reminder_pdf(
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
-    document_id: int,
-    reminder_id: int,
+    document_id: PgIdPath,
+    reminder_id: PgIdPath,
 ) -> Response:
     """Download the archived printable Norwegian PDF for an issued reminder or inkassovarsel.
 
@@ -426,7 +429,7 @@ async def write_off_unpaid_invoice(
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
-    document_id: int,
+    document_id: PgIdPath,
     payload: WriteOffRequest,
 ) -> WriteOffResponse:
     """Write off the remaining open balance of an unpaid invoice as bad debt (``tap på fordring``).

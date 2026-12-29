@@ -15,6 +15,7 @@ from myntos.domain.bilag.models import VoucherExplanation
 from myntos.domain.ledger import dimensions
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     MANUAL_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
@@ -24,7 +25,8 @@ from myntos.domain.ledger.models import Company, Journal, Transaction, Transacti
 from myntos.domain.manuelt_bilag.errors import ManualVoucherNotFoundError
 
 ZERO = Decimal("0.00")
-_VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT})
+_VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT})
+_MAX_PG_INT32 = 2_147_483_647
 
 
 # --- Shapes --------------------------------------------------------------------------
@@ -142,9 +144,12 @@ async def _manual(db: AsyncSession, company: Company, voucher_pk: int) -> Transa
     payment of this company's are equally unknown here, so the routes of one
     journal cannot be used on another's.
     """
+    if voucher_pk < 1 or voucher_pk > _MAX_PG_INT32:
+        raise ManualVoucherNotFoundError("finner ikke det manuelle bilaget")
     found = await db.scalar(
         ledger_service._voucher_query().where(
             Transaction.id == voucher_pk,
+            Transaction.posted_at.is_not(None),
             Journal.company_id == company.id,
             Journal.journal_id == MANUAL_JOURNAL_ID,
         )
@@ -154,8 +159,15 @@ async def _manual(db: AsyncSession, company: Company, voucher_pk: int) -> Transa
     return found
 
 
+def _record_id_sort_key(line: TransactionLine) -> tuple[int, int | str]:
+    raw = (line.record_id or "").strip()
+    if raw.isascii() and raw.isdigit():
+        return (0, int(raw))
+    return (1, raw)
+
+
 def _ledger_lines(transaction: Transaction) -> list[TransactionLine]:
-    return sorted(transaction.lines, key=lambda line: int(line.record_id or 0))
+    return sorted(transaction.lines, key=_record_id_sort_key)
 
 
 def _lines(transaction: Transaction) -> tuple[list[VoucherLine], list[LineInput]]:
@@ -171,7 +183,10 @@ def _lines(transaction: Transaction) -> tuple[list[VoucherLine], list[LineInput]
     typed: list[LineInput] = []
     index = 0
     for line in _ledger_lines(transaction):
-        generated = line.account.account_number in _VAT_ACCOUNTS
+        # Automatically generated VAT lines live on 2700/2710/2711 with no
+        # tax_code; a vat-only basis line (codes 14/15, e.g. from private_outlay)
+        # sits on 2710 WITH a tax_code and must stay in input_lines.
+        generated = line.account.account_number in _VAT_ACCOUNTS and line.tax_code is None
         debit = line.debit or ZERO
         credit = line.credit or ZERO
         code = line.tax_code.code if line.tax_code is not None else None
@@ -184,7 +199,10 @@ def _lines(transaction: Transaction) -> tuple[list[VoucherLine], list[LineInput]
             index += 1
             seed = TAX_CODES_BY_CODE.get(code) if code is not None else None
             extra = (
-                vat if vat is not None and not (seed is not None and seed.reverse_charge) else ZERO
+                vat
+                if vat is not None
+                and not (seed is not None and (seed.reverse_charge or seed.vat_only))
+                else ZERO
             )
             typed.append(
                 LineInput(
@@ -222,12 +240,16 @@ async def _views(
     pks = [t.id for t in transactions]
     if not pks:
         return []
-    reversals = await ledger_service._reversal_map(db, pks)
+    reversals = await ledger_service._reversal_map(db, pks, company_id=company.id)
     corrections = {
         original: replacement
         for original, replacement in await db.execute(
-            select(Transaction.corrects_transaction_pk, Transaction.id).where(
-                Transaction.corrects_transaction_pk.in_(pks)
+            select(Transaction.corrects_transaction_pk, Transaction.id)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.corrects_transaction_pk.in_(pks),
+                Transaction.posted_at.is_not(None),
             )
         )
         if original is not None
@@ -293,6 +315,7 @@ async def list_vouchers(db: AsyncSession, *, company: Company, year: int) -> lis
                 Journal.company_id == company.id,
                 Journal.journal_id == MANUAL_JOURNAL_ID,
                 Transaction.financial_year == year,
+                Transaction.posted_at.is_not(None),
             )
             .order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
         )

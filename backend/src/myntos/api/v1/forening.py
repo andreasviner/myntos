@@ -1,22 +1,25 @@
 """Associations & nonprofits (lag og forening) API.
 
 Covers member register CRUD, one-click batch annual dues (kontingent) draft
-invoice generation with VAT code ``"0"``, donor gift register + annual
+invoice generation with exempt VAT code ``"6"`` (when VAT-registered per
+mval. § 3-13) or ``"0"``, donor gift register + annual
 Gaveinnberetning (500 kr min / 25 000 kr max per donor, skatteloven § 6-50)
 with CSV/XML exports, and simplified-model momskompensasjon calculator.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.api.files import file_response
+from myntos.core.clock import as_utc
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.forening import export as forening_export
 from myntos.domain.forening import service
@@ -29,6 +32,29 @@ router = APIRouter(prefix="/companies/{company_id}/forening", tags=["forening"])
 
 CSV_CONTENT_TYPE = "text/csv; charset=utf-8"
 XML_CONTENT_TYPE = "application/xml; charset=utf-8"
+_MAX_PG_INT32 = 2_147_483_647
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_values(value: Any) -> None:
+    if isinstance(value, str):
+        if _CTRL_CHARS_RE.search(value):
+            raise ValueError("feltet inneholder ugyldige tegn")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_control_values(k)
+            _reject_control_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_control_values(item)
+
+
+class _SafeRequestModel(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_control_chars(cls, data: Any) -> Any:
+        _reject_control_values(data)
+        return data
 
 
 # --- Schemas ----------------------------------------------------------------------------
@@ -48,7 +74,7 @@ class MemberResponse(BaseModel):
     created_at: datetime
 
 
-class CreateMemberRequest(BaseModel):
+class CreateMemberRequest(_SafeRequestModel):
     full_name: str = Field(min_length=1, max_length=200)
     member_number: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=255)
@@ -59,7 +85,7 @@ class CreateMemberRequest(BaseModel):
     active: bool = True
 
 
-class UpdateMemberRequest(BaseModel):
+class UpdateMemberRequest(_SafeRequestModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=200)
     email: str | None = Field(default=None, max_length=255)
     tier_name: str | None = Field(default=None, max_length=80)
@@ -67,7 +93,7 @@ class UpdateMemberRequest(BaseModel):
     active: bool | None = None
 
 
-class BatchDuesRequest(BaseModel):
+class BatchDuesRequest(_SafeRequestModel):
     year: int = Field(ge=2000, le=2100)
     due_date: date | None = None
     member_ids: list[int] | None = Field(default=None, max_length=2000)
@@ -105,7 +131,7 @@ class DonorGiftResponse(BaseModel):
     created_at: datetime
 
 
-class CreateDonorGiftRequest(BaseModel):
+class CreateDonorGiftRequest(_SafeRequestModel):
     donor_name: str = Field(min_length=1, max_length=200)
     donor_id_masked: str | None = Field(default=None, max_length=32)
     gift_date: date
@@ -174,7 +200,7 @@ def _member_resp(m: AssociationMember) -> MemberResponse:
         annual_dues_nok=m.annual_dues_nok,
         joined_on=m.joined_on,
         active=m.active,
-        created_at=m.created_at,
+        created_at=as_utc(m.created_at),
     )
 
 
@@ -189,7 +215,7 @@ def _gift_resp(g: DonorGift) -> DonorGiftResponse:
         tax_deductible=g.tax_deductible,
         transaction_pk=g.transaction_pk,
         notes=g.notes,
-        created_at=g.created_at,
+        created_at=as_utc(g.created_at),
     )
 
 
@@ -206,10 +232,21 @@ async def list_association_members(
     context: CurrentCompany,
     db: DbSession,
     kun_aktive: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[MemberResponse]:
-    """List members registered in this association, optionally filtering to active members."""
+    """List members registered in this association, optionally filtering to active members.
+
+    Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    rows = await service.list_members(db, company=context.company, active_only=kun_aktive)
+    rows = await service.list_members(
+        db,
+        company=context.company,
+        active_only=kun_aktive,
+        limit=limit,
+        offset=offset,
+    )
     return [_member_resp(m) for m in rows]
 
 
@@ -308,13 +345,15 @@ async def generate_kontingent_invoices(
     context: CurrentCompany,
     db: DbSession,
 ) -> BatchDuesResponse:
-    """Create draft sales invoices (VAT code ``0``) for active members' annual dues.
+    """Create draft sales invoices (VAT code ``6`` when VAT-registered per mval. § 3-13, else ``0``)
+    for active members' annual dues.
 
     Automatically creates a customer ``Party`` for any member not yet linked to
     one, then creates an unissued draft invoice ready for review and issue on
     ``/faktura/``. Membership dues for nonprofits are outside the VAT act.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     res = await service.generate_dues_draft_invoices(
         db,
         company=context.company,
@@ -357,12 +396,20 @@ async def list_donor_gifts(
     context: CurrentCompany,
     db: DbSession,
     aar: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[DonorGiftResponse]:
     """List monetary gifts received from donors (`gaver`), optionally filtered by calendar year
-    for § 6-50 reporting.
+    for § 6-50 reporting. Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    rows = await service.list_gifts(db, company=context.company, financial_year=aar)
+    rows = await service.list_gifts(
+        db,
+        company=context.company,
+        financial_year=aar,
+        limit=limit,
+        offset=offset,
+    )
     return [_gift_resp(g) for g in rows]
 
 

@@ -8,10 +8,10 @@ skill: myntos-parter
 # Add a customer
 
 A customer is registered once and then chosen from a list on every invoice.
-Myntos gives each customer a number, from 10000 and up, which also goes into
-the KID on their invoices. **Whether it is a customer or a supplier, and its
-number, can never be changed afterwards**, and a customer cannot be deleted,
-so check the list first.
+Myntos gives each customer a number, from 10000 and up, used for the customer
+subledger (kundereskontro) and SAF-T export. **Whether it is a customer or a
+supplier, and its number, can never be changed afterwards**, and a customer
+cannot be deleted, so check the list first.
 
 ## They might ask
 
@@ -22,8 +22,10 @@ so check the list first.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees the list but
-  not the form.
+- The role «Tilbud og ordre», «Salg og faktura», «Medlem», «Regnskapsfører»,
+  «Administrator» or «Eier» to add customers (adding suppliers requires
+  «Medlem», «Regnskapsfører», «Administrator» or «Eier»). A «Leser» or
+  «Revisor» sees the list but not the form.
 
 ## Steps
 
@@ -65,7 +67,7 @@ Enhetsregisteret:
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang» and no form | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| «Du har lesetilgang» and no form | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for a role that may write customers (such as «Tilbud og ordre», «Salg og faktura» or «Medlem») |
 | «organisasjonsnummeret har feil kontrollsiffer» or «organisasjonsnummer må være ni siffer» | The number is mistyped | Check it in Enhetsregisteret, or leave it empty for a private person or a foreign company |
 | «Vi fikk ikke lagret.» | The save failed | Try again |
 

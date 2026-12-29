@@ -3,22 +3,32 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from myntos.api.deps import DbSession
+from sqlalchemy import and_, or_, select
+
+from myntos.api.deps import CurrentCaller, CurrentCompany, DbSession
+from myntos.api.psd2_gate import parse_int_path_param
 from myntos.api.v1.peppol import transmission_response
-from myntos.core.clock import as_utc, oslo_today, utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.error_messages_en import localize_text
 from myntos.core.i18n import is_english
+from myntos.core.mail import Mailer
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import compliance, kid
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.errors import (
+    InvalidRecurringInvoiceError,
+    RecurringInvoiceNotFoundError,
+)
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PDF_STYLE,
@@ -35,8 +45,11 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.recurring.placeholders import parse_skipped_periods_from_text
 from myntos.domain.faktura.service import CreditSummary
+from myntos.domain.faktura.service._common import _MAX_PG_INT32
 from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.faktura.vat import clean_decimal, percent
+from myntos.domain.identity.errors import EmailVerificationRequiredError
+from myntos.domain.identity.models import AgentApproval, AgentApprovalStatus, User
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.peppol import service as peppol_service
@@ -46,6 +59,7 @@ from myntos.integrations import ademico
 from .recurring_schemas import (
     RecurringDeliveryPreviewResponse,
     RecurringInvoiceResponse,
+    RecurringPreviewRequest,
     RecurringPreviewResponse,
     RecurringRunResponse,
     RecurringUpcomingRunResponse,
@@ -60,11 +74,174 @@ from .schemas import (
     LineResponse,
     TaxSubtotalResponse,
     ViolationResponse,
+    discount_percent_to_rate,
 )
 
 logger = logging.getLogger("myntos.api.v1.faktura")
 
 _OSLO = ZoneInfo("Europe/Oslo")
+
+
+_EMAIL_CAPABLE_DELIVERY_CHANNELS: frozenset[str] = frozenset(
+    {
+        RecurringDeliveryChannel.AUTO.value,
+        RecurringDeliveryChannel.EPOST.value,
+        RecurringDeliveryChannel.EHF_OG_EPOST.value,
+    }
+)
+_EMAIL_VERIFICATION_REQUIRED_MSG = (
+    "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du sender "
+    "dokumenter på e-post"
+)
+_AGENT_AUTO_SEND_GUARD_MSG = (
+    "en API-nøkkel kan ikke aktivere eller endre en fast faktura med automatisk utsending "
+    "uten godkjenning; bruk PUT …/faste-fakturaer/{recurring_id}/automatisering i stedet"
+)
+_AGENT_PENDING_SEND_GUARD_MSG = (
+    "en API-nøkkel kan ikke endre den faste fakturaen mens en godkjenning for automatisk "
+    "utsending eller kjøring venter på /godkjenning/"
+)
+
+
+async def _pending_send_approval_template_ids(db: DbSession, *, company_id: int) -> frozenset[int]:
+    """Return recurring template IDs with a pending or running ``key_send`` approval.
+
+    Parses path segments via :func:`parse_int_path_param` so non-canonical integer
+    segments (``042``, ``+42``) cannot bypass TOCTOU checks.
+    """
+    paths = await db.scalars(
+        select(AgentApproval.path).where(
+            AgentApproval.company_id == company_id,
+            or_(
+                AgentApproval.status == AgentApprovalStatus.RUNNING,
+                and_(
+                    AgentApproval.status == AgentApprovalStatus.PENDING,
+                    AgentApproval.expires_at > utc_now(),
+                ),
+            ),
+        )
+    )
+    pending_ids: set[int] = set()
+    for raw_path in paths:
+        parts = [p for p in raw_path.strip("/").split("/") if p]
+        if len(parts) >= 2 and parts[0] == "api" and parts[1] == "v1":
+            parts = parts[2:]
+        if (
+            len(parts) == 5
+            and parts[0] == "companies"
+            and parse_int_path_param(parts[1]) == company_id
+            and parts[2] == "faste-fakturaer"
+            and parts[4] in {"automatisering", "kjor"}
+        ):
+            tid = parse_int_path_param(parts[3])
+            if tid is not None:
+                pending_ids.add(tid)
+    return frozenset(pending_ids)
+
+
+async def _guard_agent_recurring_mutation(
+    db: DbSession,
+    *,
+    context: CurrentCompany,
+    caller: CurrentCaller,
+    recurring_id: int,
+    pausing_only: bool = False,
+    enabling_auto_send: bool = False,
+) -> None:
+    """Block agent keys from altering, deleting, or advancing approved auto_send schedules."""
+    if caller.key is None:
+        return
+    # Lock the template row so a concurrent PUT .../automatisering approval
+    # replay cannot race with this mutation and switch automation_mode mid-flight.
+    existing = await recurring_service.get_recurring(
+        db, company=context.company, recurring_id=recurring_id, for_update=True
+    )
+    mutating_auto_send = (
+        existing.automation_mode == RecurringAutomationMode.AUTO_SEND.value and not pausing_only
+    )
+    if enabling_auto_send or mutating_auto_send:
+        raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_GUARD_MSG)
+    if not pausing_only:
+        pending_ids = await _pending_send_approval_template_ids(db, company_id=context.company.id)
+        if recurring_id in pending_ids:
+            raise InvalidRecurringInvoiceError(_AGENT_PENDING_SEND_GUARD_MSG)
+
+
+def _preview_spec_from_request(
+    payload: RecurringPreviewRequest,
+) -> recurring_service.RecurringPreviewSpec:
+    return recurring_service.RecurringPreviewSpec(
+        party_id=payload.party_id,
+        title=payload.title,
+        interval=payload.interval,
+        next_issue_date=payload.next_issue_date,
+        lines=tuple(line.to_input() for line in payload.lines),
+        end_date=payload.end_date,
+        payment_terms_days=payload.payment_terms_days,
+        language=payload.language,
+        pdf_style=payload.pdf_style,
+        currency_code=payload.currency_code,
+        bank_account_id=payload.bank_account_id,
+        payment_reference_auto=payload.payment_reference_auto,
+        buyer_is_business=payload.buyer_is_business,
+        reverse_charge=payload.reverse_charge,
+        delivery_place=payload.delivery_place,
+        buyer_reference=payload.buyer_reference,
+        order_reference=payload.order_reference,
+        project_reference=payload.project_reference,
+        note=payload.note,
+        document_discount_rate=discount_percent_to_rate(
+            payload.document_discount_percent, is_document=True
+        ),
+        document_discount_amount=payload.document_discount_amount,
+        automation_mode=payload.automation_mode.value,
+        delivery_channel=payload.delivery_channel.value,
+        recipient_email=payload.recipient_email,
+        bcc_email=payload.bcc_email,
+        email_subject=payload.email_subject,
+        email_message=payload.email_message,
+        include_share_link=payload.include_share_link,
+    )
+
+
+def _require_valid_recurring_id(recurring_id: int) -> None:
+    """Reject out-of-range int32 recurring IDs as 404 before querying PostgreSQL ``INT4``."""
+    if recurring_id < 1 or recurring_id > _MAX_PG_INT32:
+        raise RecurringInvoiceNotFoundError("finner ikke den faste fakturaen")
+
+
+def _require_valid_optional_project_id(project_id: int | None) -> None:
+    """Reject out-of-range int32 project IDs as 404 before querying PostgreSQL ``INT4``."""
+    if project_id is not None and (project_id < 1 or project_id > _MAX_PG_INT32):
+        from myntos.domain.timer.errors import ProjectNotFoundError
+
+        raise ProjectNotFoundError("finner ikke prosjektet")
+
+
+def _require_verified_email_for_recurring_send(
+    *,
+    company: Company,
+    user: User,
+    post: Mailer,
+    automation_mode: str,
+    delivery_channel: str,
+) -> None:
+    """Require a verified account email before enabling or executing email-capable auto_send.
+
+    Mirrors ``POST /utsendelse/epost/send``, ``PUT /utsendelse/purreplan``, and
+    ``POST /utsendelse/purreplan/kjor`` so an unverified account cannot use
+    recurring invoice automation to bypass email verification. Test companies
+    are skipped so they still answer 409 ``test_company_forbidden``.
+    """
+    if getattr(company, "is_test", False):
+        return
+    if (
+        automation_mode == RecurringAutomationMode.AUTO_SEND.value
+        and delivery_channel in _EMAIL_CAPABLE_DELIVERY_CHANNELS
+        and post.configured
+        and user.email_verified_at is None
+    ):
+        raise EmailVerificationRequiredError(_EMAIL_VERIFICATION_REQUIRED_MSG)
 
 
 def _oslo_today() -> date:
@@ -77,6 +254,28 @@ def _call_oslo_today() -> date:
     mod = sys.modules.get("myntos.api.v1.faktura")
     fn: Callable[[], date] = getattr(mod, "_oslo_today", _oslo_today)
     return fn()
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=\.) (?=[A-ZÆØÅ])")
+
+
+def _localize_reason(reason: str | None) -> str | None:
+    if not reason:
+        return None
+    if not is_english():
+        return reason
+    direct = localize_text(reason)
+    if direct != reason:
+        return direct
+    # Combined multi-sentence exemption reasons (e.g. tax_code "0" + "6" under
+    # EN 16931 category "E") localize sentence-by-sentence without splitting on
+    # lowercase abbreviations such as "jf. lovens kapittel 3.".
+    parts = _SENTENCE_SPLIT_RE.split(reason)
+    if len(parts) > 1:
+        translated = [localize_text(part) for part in parts]
+        if any(t != p for t, p in zip(translated, parts, strict=True)):
+            return " ".join(translated)
+    return direct
 
 
 def _violation_response(v: compliance.Violation) -> ViolationResponse:
@@ -223,7 +422,7 @@ def _recurring_preview_response(
             TaxSubtotalResponse(
                 category=subtotal.category.value,
                 rate_percent=subtotal.percent,
-                reason=localize_text(subtotal.reason) if subtotal.reason else None,
+                reason=_localize_reason(subtotal.reason),
                 taxable_amount=subtotal.taxable_amount,
                 tax_amount=subtotal.tax_amount,
             )
@@ -313,7 +512,7 @@ def _faktura_response(
     else:
         violations = compliance.check(
             document,
-            today=today or document.issue_date or oslo_today(),
+            today=today or document.issue_date or _call_oslo_today(),
             peppol_setup_required=peppol_setup_required,
             attachments=attachments,
             seller_bank_account_ocr_enabled=seller_bank_account_ocr_enabled,
@@ -382,7 +581,7 @@ def _faktura_response(
             TaxSubtotalResponse(
                 category=subtotal.category.value,
                 rate_percent=subtotal.percent,
-                reason=localize_text(subtotal.reason) if subtotal.reason else None,
+                reason=_localize_reason(subtotal.reason),
                 taxable_amount=subtotal.taxable_amount,
                 tax_amount=subtotal.tax_amount,
                 taxable_amount_nok=(
@@ -525,7 +724,7 @@ async def _settled_faktura_response(
     document: SalesDocument,
 ) -> FakturaResponse:
     """Build a complete ``FakturaResponse`` after mutating an issued invoice's payments."""
-    summaries = await faktura_service.credit_summaries(db, [document.id])
+    summaries = await faktura_service.credit_summaries(db, [document.id], company_id=company.id)
     summary = summaries.get(document.id)
     sent = await peppol_service.latest_transmissions(
         db, company=company, document_pks=[document.id]
@@ -542,10 +741,36 @@ async def _settled_faktura_response(
     attachments = await portal_service.list_extra_attachments(
         db, company=company, document_pk=document.id
     )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, company.id, [document.id]
+    )
     return _faktura_response(
         document,
         credit_summary=summary,
         sending=sent.get(document.id),
         settlement=settled.get(document.id),
         attachments=attachments,
+        internal_note=internal_notes.get(document.id),
+    )
+
+
+async def _draft_faktura_response(
+    db: DbSession,
+    *,
+    company: Company,
+    document: SalesDocument,
+    peppol_setup_required: bool,
+) -> FakturaResponse:
+    """Build a ``FakturaResponse`` for a newly generated draft including book-state violations."""
+    violations = await faktura_service.check_with_books(
+        db,
+        company=company,
+        document=document,
+        today=_call_oslo_today(),
+        peppol_setup_required=peppol_setup_required,
+    )
+    return _faktura_response(
+        document,
+        peppol_setup_required=peppol_setup_required,
+        violations_override=violations,
     )

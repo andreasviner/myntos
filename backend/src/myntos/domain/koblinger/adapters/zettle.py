@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlencode
 
@@ -26,12 +26,14 @@ from myntos.domain.koblinger.adapters.base import (
     ConnectorManifest,
     compute_expires_at,
     fetch_bounded_bytes,
+    minor_field,
     oslo_date_range_to_utc,
     parse_decimal_json,
     require_non_empty,
     to_oslo_date,
 )
 from myntos.domain.koblinger.canonical import (
+    MAX_COMMERCE_MONEY,
     ZERO,
     AuthMode,
     CanonicalCommerceEvent,
@@ -40,7 +42,6 @@ from myntos.domain.koblinger.canonical import (
     ConnectorCategory,
     EventKind,
     SaleLineCategory,
-    minor_units_to_decimal,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -303,28 +304,42 @@ class ZettleAdapter(BaseConnectorAdapter):
                 currencies.add(curr)
                 is_refund = bool(purchase.get("refund"))
 
-                for prod in purchase.get("products") or []:
+                raw_products = purchase.get("products")
+                for prod in raw_products if isinstance(raw_products, list) else ():
+                    if not isinstance(prod, dict):
+                        continue
                     raw_qty = prod.get("quantity")
-                    qty = (
-                        Decimal("1")
-                        if raw_qty is None or isinstance(raw_qty, bool)
-                        else Decimal(str(raw_qty).strip())
-                    )
-                    if not qty.is_finite():
+                    if raw_qty is None or isinstance(raw_qty, bool):
+                        qty = Decimal("1")
+                    else:
+                        try:
+                            qty = Decimal(str(raw_qty).strip())
+                        except (InvalidOperation, ValueError) as exc:
+                            raise ConnectorSyncError("Zettle returnerte ugyldig antall") from exc
+                    if not qty.is_finite() or abs(qty) > Decimal("1000000000"):
                         raise ConnectorSyncError("Zettle returnerte ugyldig antall")
-                    unit_price = minor_units_to_decimal(prod.get("unitPrice") or 0)
-                    line_gross = (unit_price * qty).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
-                    )
+                    unit_price = minor_field(prod, "unitPrice")
+                    raw_line_gross = unit_price * qty
+                    if abs(raw_line_gross) > MAX_COMMERCE_MONEY:
+                        raise ConnectorSyncError("Zettle returnerte ugyldig beløp")
+                    line_gross = raw_line_gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                     if line_gross == ZERO:
                         continue
+                    if is_refund and line_gross > ZERO:
+                        line_gross = -line_gross
                     raw_vat = prod.get("vatPercentage")
-                    vat_dec = (
-                        Decimal("0")
-                        if raw_vat is None or isinstance(raw_vat, bool)
-                        else Decimal(str(raw_vat).strip())
-                    )
-                    if not vat_dec.is_finite():
+                    if raw_vat is None or isinstance(raw_vat, bool):
+                        vat_dec = Decimal("0")
+                    else:
+                        try:
+                            vat_dec = Decimal(str(raw_vat).strip())
+                        except (InvalidOperation, ValueError) as exc:
+                            raise ConnectorSyncError("Zettle returnerte ugyldig mva-sats") from exc
+                    if (
+                        not vat_dec.is_finite()
+                        or vat_dec < Decimal("0")
+                        or vat_dec > Decimal("100")
+                    ):
                         raise ConnectorSyncError("Zettle returnerte ugyldig mva-sats")
                     rate_pct = vat_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                     cat = (
@@ -338,8 +353,13 @@ class ZettleAdapter(BaseConnectorAdapter):
                     else:
                         refunds += abs(line_gross)
 
-                for pay in purchase.get("payments") or []:
-                    pay_amt = minor_units_to_decimal(pay.get("amount", 0))
+                raw_payments = purchase.get("payments")
+                for pay in raw_payments if isinstance(raw_payments, list) else ():
+                    if not isinstance(pay, dict):
+                        continue
+                    pay_amt = minor_field(pay, "amount")
+                    if is_refund and pay_amt > ZERO:
+                        pay_amt = -pay_amt
                     method = _zettle_payment_method(str(pay.get("type") or "IZETTLE_CARD"))
                     payment_buckets[method] += pay_amt
 

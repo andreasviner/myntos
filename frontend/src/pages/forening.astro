@@ -68,7 +68,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </p>
           </div>
           <div class="card-actions" id="member-write-actions" hidden>
-            <button type="button" class="btn btn-primary btn-small" id="toggle-member-form">
+            <button type="button" class="btn btn-primary btn-small" id="toggle-member-form" aria-expanded="false" aria-controls="member-form">
               Nytt medlem
             </button>
             <button type="button" class="btn btn-ghost btn-small" id="batch-kontingent-btn">
@@ -149,7 +149,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </p>
           </div>
           <div class="card-actions">
-            <button type="button" class="btn btn-primary btn-small" id="toggle-gift-form" hidden>
+            <button type="button" class="btn btn-primary btn-small" id="toggle-gift-form" aria-expanded="false" aria-controls="gift-form" hidden>
               Registrer gave
             </button>
             <button type="button" class="btn btn-ghost btn-small" id="gift-csv-btn">
@@ -419,6 +419,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     readDonorGiftForm,
     readMomskompForm,
   } from '../lib/forening_crm_forms';
+  import { formatOreBigInt, parseOreBigInt } from '../lib/amount';
   import { ApiError, type Company } from '../lib/api';
   import {
     createAssociationMember,
@@ -455,18 +456,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : new Date().getFullYear();
   }
 
+  function setFormOpen(formId: string, btnId: string, open: boolean): void {
+    show(el(formId), open);
+    el(btnId).setAttribute('aria-expanded', String(open));
+  }
+
   function renderWriteGates(): void {
     const w = mayWrite();
     show(el('#member-write-actions'), w);
     show(el('#toggle-gift-form'), w);
   }
 
+  const membersSeq = createRequestSequence();
   async function refreshMembers(): Promise<void> {
+    const ticket = membersSeq.next();
     const rows = await listAssociationMembers(company.id);
+    if (!membersSeq.isCurrent(ticket)) return;
     const activeRows = rows.filter((m) => m.active);
     el('#kpi-members').textContent = String(activeRows.length);
-    const duesTotal = activeRows.reduce((acc, m) => acc + Number(m.annual_dues_nok), 0);
-    el('#kpi-dues').textContent = kroner(duesTotal.toFixed(2));
+    const duesTotalOre = activeRows.reduce((acc, m) => acc + parseOreBigInt(m.annual_dues_nok), 0n);
+    el('#kpi-dues').textContent = kroner(formatOreBigInt(duesTotalOre));
 
     show(el('#members-table-wrap'), rows.length > 0);
     show(el('#members-empty'), rows.length === 0);
@@ -474,17 +483,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     tb.replaceChildren();
     for (const m of rows) {
       const tr = document.createElement('tr');
-      const cols = [
-        m.member_number,
-        m.full_name,
-        m.tier_name,
-        m.email ?? '-',
-        kroner(m.annual_dues_nok),
-        m.active ? 'Aktiv' : 'Inaktiv',
-      ];
+      const cols = [m.member_number, m.full_name, m.tier_name, m.email ?? '-', kroner(m.annual_dues_nok), m.active ? 'Aktiv' : 'Inaktiv'];
       cols.forEach((val, idx) => {
         const td = document.createElement('td');
         if (idx === 4) td.className = 'num';
+        if (idx <= 3 && val !== '-') td.setAttribute('data-no-translate', '');
         td.textContent = val;
         tr.appendChild(td);
       });
@@ -495,11 +498,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         toggle.className = 'btn btn-ghost btn-small';
         toggle.textContent = m.active ? 'Deaktiver' : 'Aktiver';
         toggle.addEventListener('click', () => {
+          if (!mayWrite() || toggle.disabled) return;
           toggle.disabled = true;
           void updateAssociationMember(company.id, m.id, { active: !m.active })
             .then(() => refreshSafely(refreshMembers, () => setStatus(el('#members-status'), refreshFailedNotice(), 'ok')))
-            .catch((err: unknown) => setStatus(el('#members-status'), err instanceof ApiError ? err.message : t('Klarte ikke å oppdatere medlemmet.', 'Could not update member.')))
-            .finally(() => { toggle.disabled = false; });
+            .catch((err: unknown) => {
+              toggle.disabled = false;
+              setStatus(el('#members-status'), err instanceof ApiError ? err.message : t('Klarte ikke å oppdatere medlemmet.', 'Could not update member.'));
+            });
         });
         const del = document.createElement('button');
         del.type = 'button';
@@ -548,6 +554,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       cols.forEach((val, idx) => {
         const td = document.createElement('td');
         if (idx === 2 || idx === 3 || idx === 5) td.className = 'num';
+        if (idx === 0) td.setAttribute('data-no-translate', '');
         td.textContent = val;
         tr.appendChild(td);
       });
@@ -560,16 +567,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gBody.replaceChildren();
     for (const g of gifts) {
       const tr = document.createElement('tr');
-      const cols = [
-        isoDate(g.gift_date),
-        g.donor_name,
-        g.donor_id_masked ?? '-',
-        kroner(g.amount_nok),
-        g.tax_deductible ? 'Ja' : 'Nei',
-      ];
+      const cols = [isoDate(g.gift_date), g.donor_name, g.donor_id_masked ?? '-', kroner(g.amount_nok), g.tax_deductible ? 'Ja' : 'Nei'];
       cols.forEach((val, idx) => {
         const td = document.createElement('td');
         if (idx === 3) td.className = 'num';
+        if (idx === 1) td.setAttribute('data-no-translate', '');
         td.textContent = val;
         tr.appendChild(td);
       });
@@ -598,6 +600,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const ticket = mkSeq.next();
     const parsed = readMomskompForm();
     if (!parsed.ok) { setStatus(el('#mk-status'), parsed.error); return; }
+    setStatus(el('#mk-status'), '');
     const res = await getMomskompensasjon(company.id, selectedYear(), parsed.value.deductions, parsed.value.override);
     if (!mkSeq.isCurrent(ticket)) return;
     el('#kpi-momskomp').textContent = kroner(res.total_compensation_nok);
@@ -625,21 +628,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   // --- Skjemahendelser -------------------------------------------------------
-  el('#toggle-member-form').addEventListener('click', () => {
-    show(el('#member-form'), el('#member-form').hidden);
-  });
-  el('#mem-cancel-btn').addEventListener('click', () => show(el('#member-form'), false));
+  el('#toggle-member-form').addEventListener('click', () => setFormOpen('#member-form', '#toggle-member-form', el('#member-form').hidden));
+  el('#mem-cancel-btn').addEventListener('click', () => setFormOpen('#member-form', '#toggle-member-form', false));
 
   el('#member-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#mem-save-btn');
+    if (!mayWrite() || btn.disabled) return;
     const st = el('#mem-form-status');
     setStatus(st, '');
     const parsed = readAssociationMemberForm();
-    if (!parsed.ok) {
-      setStatus(st, parsed.error);
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#mem-save-btn');
+    if (!parsed.ok) { setStatus(st, parsed.error); return; }
     btn.disabled = true;
     void createAssociationMember(company.id, parsed.value)
       .then(() => {
@@ -647,19 +646,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el<HTMLInputElement>('#mem-tier').value = 'Ordinær';
         el<HTMLInputElement>('#mem-dues').value = '450,00';
         el<HTMLInputElement>('#mem-joined').value = todayIso();
-        show(el('#member-form'), false);
+        setFormOpen('#member-form', '#toggle-member-form', false);
         return refreshAfterWrite(refreshMembers, el('#members-status'), 'Medlemmet er registrert.');
       })
-      .catch((err: unknown) =>
-        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre medlem.'),
-      )
-      .finally(() => {
-        btn.disabled = false;
-      });
+      .catch((err: unknown) => setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre medlem.'))
+      .finally(() => { btn.disabled = false; });
   });
 
   el('#batch-kontingent-btn').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#batch-kontingent-btn');
+    if (btn.disabled || !mayWrite()) return;
     btn.disabled = true;
     const st = el('#members-status');
     setStatus(st, '');
@@ -682,39 +678,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  el('#toggle-gift-form').addEventListener('click', () => {
-    show(el('#gift-form'), el('#gift-form').hidden);
-  });
-  el('#gift-cancel-btn').addEventListener('click', () => show(el('#gift-form'), false));
+  el('#toggle-gift-form').addEventListener('click', () => setFormOpen('#gift-form', '#toggle-gift-form', el('#gift-form').hidden));
+  el('#gift-cancel-btn').addEventListener('click', () => setFormOpen('#gift-form', '#toggle-gift-form', false));
 
   el('#gift-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#gift-save-btn');
+    if (!mayWrite() || btn.disabled) return;
     const st = el('#gift-form-status');
     setStatus(st, '');
     const parsed = readDonorGiftForm();
-    if (!parsed.ok) {
-      setStatus(st, parsed.error);
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#gift-save-btn');
+    if (!parsed.ok) { setStatus(st, parsed.error); return; }
     btn.disabled = true;
     void createDonorGift(company.id, parsed.value)
       .then(() => {
         el<HTMLFormElement>('#gift-form').reset();
         el<HTMLInputElement>('#gift-date').value = todayIso();
         el<HTMLInputElement>('#gift-deductible').checked = true;
-        show(el('#gift-form'), false);
+        setFormOpen('#gift-form', '#toggle-gift-form', false);
         return refreshAfterWrite(refreshGifts, el('#gifts-status'), 'Gaven er registrert.');
       })
-      .catch((err: unknown) =>
-        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre gaven.'),
-      )
-      .finally(() => {
-        btn.disabled = false;
-      });
+      .catch((err: unknown) => setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre gaven.'))
+      .finally(() => { btn.disabled = false; });
   });
 
   el('#gift-csv-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#gift-csv-btn');
+    if (btn.disabled) return;
+    btn.disabled = true;
     void downloadGaveinnberetningCsv(company.id, selectedYear())
       .then((blob) =>
         triggerBlobDownload(blob, `gaveinnberetning_${companyFileSlug(company)}_${selectedYear()}.csv`),
@@ -724,10 +715,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           el('#gifts-status'),
           err instanceof ApiError ? err.message : 'Klarte ikke å laste ned CSV.',
         ),
-      );
+      )
+      .finally(() => { btn.disabled = false; });
   });
 
   el('#gift-xml-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#gift-xml-btn');
+    if (btn.disabled) return;
+    btn.disabled = true;
     void downloadGaveinnberetningXml(company.id, selectedYear())
       .then((blob) =>
         triggerBlobDownload(blob, `gaveinnberetning_${companyFileSlug(company)}_${selectedYear()}.xml`),
@@ -737,29 +732,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           el('#gifts-status'),
           err instanceof ApiError ? err.message : 'Klarte ikke å laste ned XML.',
         ),
-      );
+      )
+      .finally(() => { btn.disabled = false; });
   });
 
   el('#mk-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#mk-calc-btn');
+    if (btn.disabled) return;
     const st = el('#mk-status');
     setStatus(st, '');
-    void refreshMomskomp().catch((err: unknown) =>
-      setStatus(
-        st,
-        err instanceof ApiError ? err.message : 'Klarte ikke å beregne momskompensasjon.',
-      ),
-    );
+    btn.disabled = true;
+    void refreshMomskomp()
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å beregne momskompensasjon.'),
+      )
+      .finally(() => { btn.disabled = false; });
   });
 
   yearInput.value = String(new Date().getFullYear());
   el<HTMLInputElement>('#mem-joined').value = todayIso();
   el<HTMLInputElement>('#gift-date').value = todayIso();
 
+  const yearSeq = createRequestSequence();
   yearInput.addEventListener('change', () => {
-    void Promise.all([refreshGifts(), refreshMomskomp()]).catch((err: unknown) =>
-      setStatus(pageStatus, err instanceof ApiError ? err.message : t('Klarte ikke å hente data for valgt år.', 'Could not load data for the selected year.')),
-    );
+    const ticket = yearSeq.next();
+    setStatus(pageStatus, '');
+    void Promise.all([refreshGifts(), refreshMomskomp()]).catch((err: unknown) => {
+      if (!yearSeq.isCurrent(ticket)) return;
+      setStatus(pageStatus, err instanceof ApiError ? err.message : t('Klarte ikke å hente data for valgt år.', 'Could not load data for the selected year.'));
+    });
   });
 
   void loadSession().then(async (session) => {

@@ -18,7 +18,7 @@ const ansattTarget = ANSATT_BASE_URL ? `${ANSATT_BASE_URL}/lonn/` : '';
       <strong>ansatt.myntos.no</strong>, helt adskilt fra selskapets regnskap.
     </p>
     <a class="btn btn-primary" id="go-ansatt" href={ansattTarget || '/konto/'}>
-      Åpne ansatt.myntos.no →
+      {ansattTarget ? 'Åpne ansatt.myntos.no →' : 'Gå til Konto →'}
     </a>
   </section>
 

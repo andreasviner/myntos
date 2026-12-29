@@ -5,7 +5,6 @@ import {
   fetchIncomingMailBlob,
   incomingEhfPdfUrl,
   incomingMailFileUrl,
-  interpretDocumentStreaming,
   listIncomingEhf,
   listIncomingMail,
   type BankLine,
@@ -16,25 +15,18 @@ import { showIncomingCount } from '../company';
 import { setStatus, show } from '../dom';
 import { isoDate, kroner } from '../format';
 import { t, translateText } from '../i18n';
-import { mountInlineThinking } from '../kithinking';
-import { isVatActiveOn } from '../oppgjor';
-import {
-  NON_DEDUCTIBLE_REVERSE_CHARGE_CODES,
-  fillTaxSelect,
-  narrowTaxSelect,
-  reverseChargeHint,
-} from '../taxcodes';
+import { attachMottakKiReadButton, createMottakTaxField } from './mottak_inline_helpers';
 import { createMottakPreviewController } from './mottak_preview';
 import {
-  applyKiProposalToLineControls,
   describe,
-  findEntryType,
+  lockLineAction,
   mayWrite,
   message,
   node,
   populateLineDirectionTypes,
   populatePartySelect,
   proposedDescription,
+  unlockLineAction,
   type BankPageContext,
 } from './state';
 
@@ -59,16 +51,21 @@ export interface MottakController {
 }
 
 export function createMottakController(ctx: BankPageContext): MottakController {
+  let mottakRefreshSeq = 0;
+
   async function refreshOpenMottak(): Promise<void> {
-    if (!mayWrite(ctx)) {
+    if (!ctx.company || !mayWrite(ctx)) {
       ctx.openIncomingEhfs = [];
       ctx.openIncomingMails = [];
       return;
     }
+    const companyId = ctx.company.id;
+    const seq = ++mottakRefreshSeq;
     const [ehfs, mails] = await Promise.all([
-      listIncomingEhf(ctx.company.id, { status: 'ny', limit: 200 }).catch(() => []),
-      listIncomingMail(ctx.company.id, { status: 'ny', limit: 200 }).catch(() => []),
+      listIncomingEhf(companyId, { status: 'ny', limit: 200 }).catch(() => []),
+      listIncomingMail(companyId, { status: 'ny', limit: 200 }).catch(() => []),
     ]);
+    if (seq !== mottakRefreshSeq || ctx.company?.id !== companyId) return;
     ctx.openIncomingEhfs = ehfs;
     ctx.openIncomingMails = mails;
     showIncomingCount(ehfs.length + mails.length);
@@ -194,60 +191,8 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     populateLineDirectionTypes(ctx, typeSelect, line.direction);
     typeField.append(node('span', t('Kategori', 'Category')), typeSelect);
 
-    const vatActive = isVatActiveOn(ctx.company, line.booking_date);
-    const taxField = node('label', undefined, 'field');
-    const taxSelect = node('select');
-    const taxReverseHint = node('span', '', 'field-hint tax-reverse-hint');
-    taxReverseHint.hidden = true;
-    const syncRevHint = (): void => {
-      const hint = reverseChargeHint(taxSelect.value);
-      taxReverseHint.textContent = hint ?? '';
-      show(taxReverseHint, hint !== null);
-    };
-    const refreshTax = (keepSelected: boolean): void => {
-      const rawCodes = ctx.catalogue?.tax_codes ?? [];
-      const codes =
-        !vatActive && (ctx.catalogue?.vat_registered ?? false)
-          ? rawCodes.filter(
-              (code) =>
-                code.code === '0' ||
-                (ctx.company.orgnr !== null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code.code)),
-            )
-          : rawCodes;
-      const prev = taxSelect.value;
-      fillTaxSelect(taxSelect, codes.length > 0 ? codes : rawCodes);
-      const entry = findEntryType(ctx, typeSelect.value);
-      narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction);
-      const hasOpt = (val: string): boolean =>
-        Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === val);
-      if (keepSelected && prev !== '' && hasOpt(prev)) {
-        taxSelect.value = prev;
-      } else {
-        const suggested = s.suggested_tax_code ?? '';
-        const preferred =
-          suggested !== '' && hasOpt(suggested)
-            ? suggested
-            : vatActive
-              ? (entry?.default_tax_code ?? '0')
-              : '0';
-        if (hasOpt(preferred)) taxSelect.value = preferred;
-        else if (hasOpt(entry?.default_tax_code ?? '0')) {
-          taxSelect.value = entry?.default_tax_code ?? '0';
-        }
-      }
-      syncRevHint();
-      const visibleOpts = Array.from(taxSelect.options).filter((opt) => !opt.hidden).length;
-      show(taxField, vatActive || visibleOpts > 1);
-    };
-    refreshTax(false);
-    typeSelect.addEventListener('change', () => {
-      if (!taxSelect.dataset.userPicked) refreshTax(false);
-      else refreshTax(true);
-    });
-    taxSelect.addEventListener('change', () => {
-      taxSelect.dataset.userPicked = '1';
-      syncRevHint();
-    });
+    const { taxField, taxSelect, taxReverseHint, refreshTax, syncRevHint, ensureDateCatalogue } =
+      createMottakTaxField(ctx, line, typeSelect, s.suggested_tax_code, false);
     taxField.append(node('span', t('Mva-kode', 'VAT code')), taxSelect, taxReverseHint);
 
     const descField = node('label', undefined, 'field');
@@ -285,7 +230,10 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     openFormBtn.addEventListener('click', () => {
       form.hidden = !form.hidden;
       openFormBtn.setAttribute('aria-expanded', String(!form.hidden));
-      if (!form.hidden) typeSelect.focus();
+      if (!form.hidden) {
+        ensureDateCatalogue();
+        typeSelect.focus();
+      }
     });
     actionRow.append(submitBtn, cancelBtn);
 
@@ -296,96 +244,44 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     const statusEl = node('p', undefined, 'status');
     statusEl.hidden = true;
 
-    if (ctx.company.ki_enabled) {
-      const kiBtn = node('button', t('Les med KI', 'Read with AI'), 'btn btn-ghost btn-small');
-      kiBtn.type = 'button';
-      kiBtn.addEventListener('click', () => {
-        kiBtn.disabled = true;
-        kiBtn.textContent = t('Leser …', 'Reading …');
-        statusEl.hidden = true;
-        show(kiNote, false);
-        const thinking = mountInlineThinking(kiThinkSlot, {
-          initialLabel: t('Leser EHF-fakturaen med KI …', 'Reading the EHF invoice with AI …'),
-          hasAttachments: true,
-          mode: 'pipeline',
-        });
-        void (async () => {
-          const blob = await fetchIncomingEhfPdfBlob(ctx.company.id, s.incoming_id);
-          if (blob === null) {
-            throw new Error(
-              t(
-                'Fikk ikke hentet PDF-en fra EHF-fakturaen.',
-                'Could not fetch the PDF from the EHF invoice.',
-              ),
-            );
-          }
-          const file = new File([blob], `ehf-${s.invoice_number || s.incoming_id}.pdf`, {
-            type: 'application/pdf',
-          });
-          const proposal = await interpretDocumentStreaming(
-            ctx.company.id,
-            [file],
-            `${s.seller_name} ${s.invoice_number}`.trim(),
-            {
-              retning: line.direction,
-              niva: 'free',
-              bekreftetRetning: true,
-              onStatus: (st) => thinking.pushStatus(st),
-              onThinking: (piece) => thinking.appendThinking(piece),
-            },
-          );
-          const done = thinking.finish();
-          if (!done.hasThinking && done.steps.length === 0) {
-            kiThinkSlot.replaceChildren();
-            show(kiThinkSlot, false);
-          }
-          applyKiProposalToLineControls(
-            ctx,
-            proposal,
-            line,
-            typeSelect,
-            taxSelect,
-            descInput,
-            null,
-            refreshTax,
-            syncRevHint,
-          );
-          kiNote.textContent =
-            proposal.warnings.length > 0
-              ? proposal.warnings.join(' ')
-              : t(
-                  'Forslaget er fylt ut med KI. Kontroller kategori og mva-kode før du bokfører.',
-                  'Filled with AI. Check the category and VAT code before booking.',
-                );
-          show(kiNote, true);
-        })()
-          .catch((error: unknown) => {
-            thinking.stop();
-            kiThinkSlot.replaceChildren();
-            show(kiThinkSlot, false);
-            show(kiNote, false);
-            setStatus(
-              statusEl,
-              message(
-                error,
-                t(
-                  'Fikk ikke lest EHF-fakturaen med KI.',
-                  'Could not read the EHF invoice with AI.',
-                ),
-              ),
-            );
-          })
-          .finally(() => {
-            kiBtn.disabled = false;
-            kiBtn.textContent = t('Les med KI', 'Read with AI');
-          });
-      });
-      actionRow.append(kiBtn);
-    }
+    attachMottakKiReadButton({
+      ctx,
+      line,
+      form,
+      actionRow,
+      kiThinkSlot,
+      kiNote,
+      statusEl,
+      typeSelect,
+      taxSelect,
+      descInput,
+      partySelect: null,
+      refreshTax,
+      syncRevHint,
+      initialLabel: t('Leser EHF-fakturaen med KI …', 'Reading the EHF invoice with AI …'),
+      fetchErrorText: t(
+        'Fikk ikke hentet PDF-en fra EHF-fakturaen.',
+        'Could not fetch the PDF from the EHF invoice.',
+      ),
+      readErrorText: t(
+        'Fikk ikke lest EHF-fakturaen med KI.',
+        'Could not read the EHF invoice with AI.',
+      ),
+      hintText: `${s.seller_name} ${s.invoice_number}`.trim(),
+      loadFile: async (companyId) => {
+        const blob = await fetchIncomingEhfPdfBlob(companyId, s.incoming_id);
+        return blob === null
+          ? null
+          : new File([blob], `ehf-${s.invoice_number || s.incoming_id}.pdf`, {
+              type: 'application/pdf',
+            });
+      },
+    });
 
     form.append(grid, actionRow, kiThinkSlot, kiNote, statusEl);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (submitBtn.disabled || !lockLineAction(ctx, [line.id])) return;
       submitBtn.disabled = true;
       submitBtn.textContent = t('Bokfører …', 'Booking …');
       statusEl.hidden = true;
@@ -408,12 +304,17 @@ export function createMottakController(ctx: BankPageContext): MottakController {
               t('Vi fikk ikke bokført EHF-fakturaen.', 'Could not book the EHF invoice.'),
             ),
           );
+          unlockLineAction(ctx, [line.id]);
           return;
         }
-        // Oppdater åpne Mottatt-bilag før linjene tegnes på nytt, så bilaget forsvinner
-        // fra nedtrekkslisten på de øvrige banklinjene.
-        await refreshOpenMottak().catch(() => undefined);
-        await ctx.actions.refreshLines();
+        try {
+          // Oppdater åpne Mottatt-bilag før linjene tegnes på nytt, så bilaget forsvinner
+          // fra nedtrekkslisten på de øvrige banklinjene.
+          await refreshOpenMottak().catch(() => undefined);
+          await ctx.actions.refreshLines();
+        } finally {
+          unlockLineAction(ctx, [line.id]);
+        }
       })();
     });
 
@@ -534,62 +435,16 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     const typeSelect = node('select');
     typeSelect.required = true;
     populateLineDirectionTypes(ctx, typeSelect, line.direction);
+    if (
+      s.suggested_type_code &&
+      Array.from(typeSelect.options).some((opt) => opt.value === s.suggested_type_code)
+    ) {
+      typeSelect.value = s.suggested_type_code;
+    }
     typeField.append(node('span', t('Kategori', 'Category')), typeSelect);
 
-    const vatActive = isVatActiveOn(ctx.company, line.booking_date);
-    const taxField = node('label', undefined, 'field');
-    const taxSelect = node('select');
-    const taxReverseHint = node('span', '', 'field-hint tax-reverse-hint');
-    taxReverseHint.hidden = true;
-    const syncRevHint = (): void => {
-      const hint = reverseChargeHint(taxSelect.value);
-      taxReverseHint.textContent = hint ?? '';
-      show(taxReverseHint, hint !== null);
-    };
-    const refreshTax = (keepSelected: boolean): void => {
-      const rawCodes = ctx.catalogue?.tax_codes ?? [];
-      const codes =
-        !vatActive && (ctx.catalogue?.vat_registered ?? false)
-          ? rawCodes.filter(
-              (code) =>
-                code.code === '0' ||
-                (ctx.company.orgnr !== null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code.code)),
-            )
-          : rawCodes;
-      const prev = taxSelect.value;
-      fillTaxSelect(taxSelect, codes.length > 0 ? codes : rawCodes);
-      const entry = findEntryType(ctx, typeSelect.value);
-      narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction);
-      const hasOpt = (val: string): boolean =>
-        Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === val);
-      if (keepSelected && prev !== '' && hasOpt(prev)) {
-        taxSelect.value = prev;
-      } else {
-        const suggested = s.suggested_tax_code ?? '';
-        const preferred =
-          suggested !== '' && hasOpt(suggested)
-            ? suggested
-            : vatActive
-              ? (entry?.default_tax_code ?? '0')
-              : '0';
-        if (hasOpt(preferred)) taxSelect.value = preferred;
-        else if (hasOpt(entry?.default_tax_code ?? '0')) {
-          taxSelect.value = entry?.default_tax_code ?? '0';
-        }
-      }
-      syncRevHint();
-      const visibleOpts = Array.from(taxSelect.options).filter((opt) => !opt.hidden).length;
-      show(taxField, vatActive || visibleOpts > 1);
-    };
-    refreshTax(false);
-    typeSelect.addEventListener('change', () => {
-      delete taxSelect.dataset.userPicked;
-      refreshTax(false);
-    });
-    taxSelect.addEventListener('change', () => {
-      taxSelect.dataset.userPicked = '1';
-      syncRevHint();
-    });
+    const { taxField, taxSelect, taxReverseHint, refreshTax, syncRevHint, ensureDateCatalogue } =
+      createMottakTaxField(ctx, line, typeSelect, s.suggested_tax_code, true);
     taxField.append(node('span', t('Mva-kode', 'VAT code')), taxSelect, taxReverseHint);
 
     const partyField = node('label', undefined, 'field');
@@ -628,7 +483,10 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     openFormBtn.addEventListener('click', () => {
       form.hidden = !form.hidden;
       openFormBtn.setAttribute('aria-expanded', String(!form.hidden));
-      if (!form.hidden) typeSelect.focus();
+      if (!form.hidden) {
+        ensureDateCatalogue();
+        typeSelect.focus();
+      }
     });
     actionRow.append(submitBtn, cancelBtn);
 
@@ -639,86 +497,34 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     const statusEl = node('p', undefined, 'status');
     statusEl.hidden = true;
 
-    if (ctx.company.ki_enabled) {
-      const kiBtn = node('button', t('Les med KI', 'Read with AI'), 'btn btn-ghost btn-small');
-      kiBtn.type = 'button';
-      kiBtn.addEventListener('click', () => {
-        kiBtn.disabled = true;
-        kiBtn.textContent = t('Leser …', 'Reading …');
-        statusEl.hidden = true;
-        show(kiNote, false);
-        const thinking = mountInlineThinking(kiThinkSlot, {
-          initialLabel: t('Leser vedlegget med KI …', 'Reading the attachment with AI …'),
-          hasAttachments: true,
-          mode: 'pipeline',
-        });
-        void (async () => {
-          const blob = await fetchIncomingMailBlob(ctx.company.id, s.mail_id);
-          if (blob === null) {
-            throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
-          }
-          const file = new File([blob], s.filename, { type: s.content_type });
-          const proposal = await interpretDocumentStreaming(
-            ctx.company.id,
-            [file],
-            (s.subject || describe(line)).trim(),
-            {
-              retning: line.direction,
-              niva: 'free',
-              bekreftetRetning: true,
-              onStatus: (st) => thinking.pushStatus(st),
-              onThinking: (piece) => thinking.appendThinking(piece),
-            },
-          );
-          const done = thinking.finish();
-          if (!done.hasThinking && done.steps.length === 0) {
-            kiThinkSlot.replaceChildren();
-            show(kiThinkSlot, false);
-          }
-          applyKiProposalToLineControls(
-            ctx,
-            proposal,
-            line,
-            typeSelect,
-            taxSelect,
-            descInput,
-            partySelect,
-            refreshTax,
-            syncRevHint,
-          );
-          kiNote.textContent =
-            proposal.warnings.length > 0
-              ? proposal.warnings.join(' ')
-              : t(
-                  'Forslaget er fylt ut med KI. Kontroller kategori og mva-kode før du bokfører.',
-                  'Filled with AI. Check the category and VAT code before booking.',
-                );
-          show(kiNote, true);
-        })()
-          .catch((error: unknown) => {
-            thinking.stop();
-            kiThinkSlot.replaceChildren();
-            show(kiThinkSlot, false);
-            show(kiNote, false);
-            setStatus(
-              statusEl,
-              message(
-                error,
-                t('Fikk ikke lest vedlegget med KI.', 'Could not read the attachment with AI.'),
-              ),
-            );
-          })
-          .finally(() => {
-            kiBtn.disabled = false;
-            kiBtn.textContent = t('Les med KI', 'Read with AI');
-          });
-      });
-      actionRow.append(kiBtn);
-    }
+    attachMottakKiReadButton({
+      ctx,
+      line,
+      form,
+      actionRow,
+      kiThinkSlot,
+      kiNote,
+      statusEl,
+      typeSelect,
+      taxSelect,
+      descInput,
+      partySelect,
+      refreshTax,
+      syncRevHint,
+      initialLabel: t('Leser vedlegget med KI …', 'Reading the attachment with AI …'),
+      fetchErrorText: t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'),
+      readErrorText: t('Fikk ikke lest vedlegget med KI.', 'Could not read the attachment with AI.'),
+      hintText: (s.subject || describe(line)).trim(),
+      loadFile: async (companyId) => {
+        const blob = await fetchIncomingMailBlob(companyId, s.mail_id);
+        return blob === null ? null : new File([blob], s.filename, { type: s.content_type });
+      },
+    });
 
     form.append(grid, actionRow, kiThinkSlot, kiNote, statusEl);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (submitBtn.disabled || !lockLineAction(ctx, [line.id])) return;
       submitBtn.disabled = true;
       submitBtn.textContent = t('Bokfører …', 'Booking …');
       statusEl.hidden = true;
@@ -743,10 +549,15 @@ export function createMottakController(ctx: BankPageContext): MottakController {
               ),
             ),
           );
+          unlockLineAction(ctx, [line.id]);
           return;
         }
-        await refreshOpenMottak().catch(() => undefined);
-        await ctx.actions.refreshLines();
+        try {
+          await refreshOpenMottak().catch(() => undefined);
+          await ctx.actions.refreshLines();
+        } finally {
+          unlockLineAction(ctx, [line.id]);
+        }
       })();
     });
 

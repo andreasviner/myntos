@@ -60,7 +60,7 @@ export function filingPage(filing: Approval['filing']): { href: string; label: s
     return { href: `/skattemelding/#${filing.aar}`, label: 'Gå til skattemeldingen' };
   }
   if (filing === null || filing.termin === null) return { href: '/mva/', label: 'Gå til MVA-siden' };
-  const naering = filing.naering ? `${filing.naering}-` : '';
+  const naering = filing.naering ? `${encodeURIComponent(filing.naering)}-` : '';
   return { href: `/mva/#${naering}${filing.aar}-${filing.termin}`, label: 'Gå til MVA-siden' };
 }
 

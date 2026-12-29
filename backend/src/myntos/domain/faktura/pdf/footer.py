@@ -11,6 +11,7 @@ from myntos.domain.faktura.totals import DocumentTotals, nok_restatement
 from myntos.domain.faktura.vat import VatCategory, percent
 from myntos.domain.ledger.bankkonto import format_iban
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.test_company import is_test_document_number
 
 from .canvas import _Page
 from .header import (
@@ -32,12 +33,14 @@ def _draw_payment_block(
     *,
     labels: dict[str, str],
     spec: _StyleSpec,
+    is_test: bool = False,
 ) -> float:
     """Render account number, KID (or draft placeholder), due date, and optional IBAN/BIC."""
     if document.is_credit_note:
         return y
     right = PAGE_WIDTH - MARGIN
-    kid_value = _effective_kid(document, labels)
+    is_test_doc = is_test or is_test_document_number(document.document_number)
+    kid_value = None if is_test_doc else _effective_kid(document, labels)
     seller_iban = getattr(document, "seller_iban", None)
     seller_bic = getattr(document, "seller_bic", None)
 
@@ -151,6 +154,7 @@ def _foot(
     attachment_names: Sequence[str] = (),
     note_lines: Sequence[str] | None = None,
     spec: _StyleSpec | None = None,
+    is_test: bool = False,
 ) -> None:
     """The § 5-1-5 breakdown, optional document discount, totals, and payment line."""
     active = spec or _style_of(document)
@@ -370,8 +374,8 @@ def _foot(
             y -= 18
 
     if show_vat:
-        for reason in _exemption_reasons(computed):
-            page.text(MARGIN, y, reason, size=7.5, rgb=active.muted_rgb)
+        for reason_line in _exemption_reason_lines(computed, serif=serif):
+            page.text(MARGIN, y, reason_line, size=7.5, rgb=active.muted_rgb)
             y -= 10
 
     display_note_lines = (
@@ -386,7 +390,7 @@ def _foot(
                 page.text(MARGIN, y, line, size=8.5, rgb=active.ink_rgb)
         y -= 12
 
-    y = _draw_payment_block(page, document, y, labels=labels, spec=active)
+    y = _draw_payment_block(page, document, y, labels=labels, spec=active, is_test=is_test)
 
     att_lines = _attachment_lines(document, attachment_names, serif=serif)
     if att_lines:
@@ -458,6 +462,14 @@ def _exemption_reasons(computed: DocumentTotals) -> list[str]:
     return seen
 
 
+def _exemption_reason_lines(computed: DocumentTotals, *, serif: bool = False) -> list[str]:
+    """Wrap exemption reasons to page content width so combined reasons never clip."""
+    lines: list[str] = []
+    for reason in _exemption_reasons(computed):
+        lines.extend(wrap(reason, 7.5, PAGE_WIDTH - 2 * MARGIN, serif=serif))
+    return lines
+
+
 def _foot_height(
     document: SalesDocument,
     computed: DocumentTotals,
@@ -505,7 +517,7 @@ def _foot_height(
         + intl_payment
         + att_block
         + 12 * len(computed.subtotals)
-        + 10 * len(_exemption_reasons(computed))
+        + 10 * len(_exemption_reason_lines(computed, serif=serif))
         + 11 * extra_note_lines
     )
 

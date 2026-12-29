@@ -22,14 +22,15 @@ and access changes («Tilgang»).
 
 ## Before they start
 
-Anyone with access to the company can read and export the event log. Only an
-«Eier» or «Administrator» sees invitation entries under «Tilgang» (members and
-viewers see company memberships and all accounting events).
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can read and export the event log.
+Only an «Eier» or «Administrator» sees invitation entries under «Tilgang»
+(members and viewers see company memberships and all accounting events).
 
 ## Steps
 
-1. Click the company name at the top right and choose «Periodelås og
-   hendelseslogg», or open `https://myntos.no/perioder/#hendelseslogg`.
+1. Open «Mer» in the top menu → «Periodelås og hendelseslogg» (or go straight
+   to `https://myntos.no/perioder/#hendelseslogg`).
 2. Scroll to «Hendelseslogg» (or click «Hendelseslogg» at the top right of the
    page).
 3. To narrow the list, fill in «Fra dato», «Til dato», or choose a «Kategori»

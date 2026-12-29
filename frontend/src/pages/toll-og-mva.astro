@@ -1,4 +1,5 @@
 ---
+import ForholdsmessigMvaPanel from '../components/ForholdsmessigMvaPanel.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import TollDeklarasjonPanel from '../components/TollDeklarasjonPanel.astro';
@@ -67,88 +68,7 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
 
     <TollDeklarasjonPanel />
 
-    {/* --- Fane 2: Forholdsmessig mva-fradrag --- */}
-    <section id="panel-forholdsmessig" class="tab-panel" role="tabpanel" hidden>
-      <section class="card">
-        <h2 class="card-title">Forholdsmessig fradrag (mval. § 8-2)</h2>
-        <p class="card-hint">
-          For virksomheter med delt avgiftspliktig og avgiftsunntatt omsetning. Myntos deler
-          fellesanskaffelsen i fradragsberettiget netto + mva og ikke fradragsberettiget kostnad i
-          ett balansert bilag.
-        </p>
-        <form id="prop-form" novalidate>
-          <div class="field-row">
-            <label class="field">
-              <span>Dato</span>
-              <input type="date" name="occurred_on" id="prop-date" />
-            </label>
-            <label class="field">
-              <span>Bruttobeløp (NOK)</span>
-              <input type="text" name="gross_amount" inputmode="decimal" placeholder="1 250,00" />
-            </label>
-            <label class="field">
-              <span>Mva-sats</span>
-              <select name="vat_rate_percent">
-                <option value="25">25 % (kode 1)</option>
-                <option value="15">15 % (kode 11)</option>
-                <option value="12">12 % (kode 13)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Fradragsprosent (%)</span>
-              <input type="text" name="deductible_percent" inputmode="decimal" value="60,00" />
-            </label>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span>Kostnadskonto</span>
-              <input type="text" name="cost_account_number" value="6300" maxlength="32" />
-            </label>
-            <label class="field">
-              <span>Motkonto</span>
-              <input type="text" name="contra_account_number" value="1920" maxlength="32" />
-            </label>
-            <label class="field">
-              <span>Tekst</span>
-              <input
-                type="text"
-                name="description"
-                maxlength="255"
-                placeholder="Felles husleie eller drift"
-              />
-            </label>
-          </div>
-          <div class="actions">
-            <button type="submit" class="btn btn-primary" id="prop-preview-btn">
-              Forhåndsvis bilag
-            </button>
-          </div>
-          <p class="status" id="prop-status" hidden></p>
-        </form>
-      </section>
-
-      <section class="card" id="prop-review-card" hidden aria-live="polite">
-        <h2 class="card-title">Kontroller før bokføring</h2>
-        <div class="summary-tiles" id="prop-summary"></div>
-        <div class="table-scroll">
-          <table class="data">
-            <thead>
-              <tr>
-                <th>Konto</th>
-                <th>Beskrivelse</th>
-                <th>Mva-kode</th>
-                <th class="num">Debet</th>
-                <th class="num">Kredit</th>
-              </tr>
-            </thead>
-            <tbody id="prop-preview-lines"></tbody>
-          </table>
-        </div>
-        <div class="actions" id="prop-book-actions" hidden>
-          <button type="button" class="btn btn-primary" id="prop-book-btn">Bokfør bilag</button>
-        </div>
-      </section>
-    </section>
+    <ForholdsmessigMvaPanel />
 
     {/* --- Fane 3: Mva-kompensasjon, OSS/VOEC og driftsmidler --- */}
     <section id="panel-kompensasjon" class="tab-panel" role="tabpanel" hidden>
@@ -600,43 +520,18 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
 
 <script>
   import type { Company } from '../lib/api';
-  import { normaliseAmount } from '../lib/amount';
-  import {
-    bookFishingSettlement,
-    bookProportionalVat,
-    createLineQuantity,
-    downloadMvaCompensationXml,
-    downloadOssVoecCsv,
-    getAssetScopeSummary,
-    getLineQuantitiesSummary,
-    getMvaCompensation,
-    getOssVoecSummary,
-    listLineQuantities,
-    previewFishingSettlement,
-    previewProportionalVat,
-    putAssetScopeTag,
-    type FishingDeductionInput,
-    type FishingDeductionKind,
-    type FishingSettlementPayload,
-    type PreviewLine,
-    type ProportionalVatPayload,
-    type QuantityUnit,
-  } from '../lib/api_skatt_ekstra';
+  import type { PreviewLine } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
-  import { el, setStatus, show } from '../lib/dom';
-  import { normalizeNorwegianDecimal } from '../lib/number_parse';
-  import { companyFileSlug, companyOrgnrLabel, formatDecimalDisplay, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
+  import { createRequestSequence } from '../lib/async_guards';
+  import { el, selectTabPanel, setStatus, show } from '../lib/dom';
+  import { companyOrgnrLabel, kroner, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-  import {
-    FISHING_DEDUCTION_LABELS,
-    schemeLabel,
-    validateDeductiblePercent,
-    validateKommuneNumber,
-  } from '../lib/skatt_ekstra';
   import { initAltinnPull, loadAltinnStatus, populateAltinnYearSelect } from '../lib/toll_og_mva/altinn_pull';
   import { initCustomsFiles } from '../lib/toll_og_mva/customs_files';
   import { initCustomsTable } from '../lib/toll_og_mva/customs_table';
+  import { initFiskeriAndQuantities } from '../lib/toll_og_mva/fiskeri_and_quantities';
+  import { initKompensasjonOssScope } from '../lib/toll_og_mva/kompensasjon_oss_scope';
+  import { initProportionalVat } from '../lib/toll_og_mva/proportional_vat';
   import { errorMessage, type CustomsContext } from '../lib/toll_og_mva/shared';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -645,8 +540,6 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
 
   let company: Company;
   let year = new Date().getFullYear();
-  let lastPropPayload: ProportionalVatPayload | null = null;
-  let lastFishingPayload: FishingSettlementPayload | null = null;
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
@@ -685,17 +578,6 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
     );
   }
 
-  function triggerDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
   // --- Fanebytte ---
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
   const panels: Record<string, HTMLElement> = {
@@ -705,14 +587,7 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
     fiskeri: el('#panel-fiskeri'),
   };
 
-  function selectTab(name: string): void {
-    for (const tab of tabs) {
-      tab.setAttribute('aria-selected', tab.dataset.tab === name ? 'true' : 'false');
-    }
-    for (const [key, panel] of Object.entries(panels)) {
-      show(panel, key === name);
-    }
-  }
+  const selectTab = (name: string): void => selectTabPanel(tabs, panels, name);
 
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
@@ -720,469 +595,15 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
     });
   }
 
-  // --- Fane 1: Tolldeklarasjoner ---
+  // --- Fane 1–4 moduler (lib/toll_og_mva/) ---
   const customs: CustomsContext = { company: () => company, year: () => year, mayWrite };
   const loadCustoms = initCustomsTable(customs);
   initCustomsFiles(customs, loadCustoms);
   initAltinnPull(customs, loadCustoms);
 
-  // --- Fane 2: Forholdsmessig mva-fradrag ---
-  el<HTMLFormElement>('#prop-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const statusNode = el('#prop-status');
-    const previewBtn = el<HTMLButtonElement>('#prop-preview-btn');
-    setStatus(statusNode, '');
-    const fd = new FormData(form);
-    const gross = normaliseAmount(String(fd.get('gross_amount') ?? ''));
-    const pctRaw = String(fd.get('deductible_percent') ?? '');
-    const pctErr = validateDeductiblePercent(pctRaw);
-    if (gross === null || gross === '0') {
-      setStatus(statusNode, 'Oppgi et gyldig bruttobeløp i NOK.');
-      return;
-    }
-    if (pctErr !== null) {
-      setStatus(statusNode, pctErr);
-      return;
-    }
-    const payload: ProportionalVatPayload = {
-      occurred_on: String(fd.get('occurred_on') ?? todayIso()),
-      gross_amount: gross,
-      vat_rate_percent: String(fd.get('vat_rate_percent') ?? '25'),
-      deductible_percent: normalizeNorwegianDecimal(pctRaw, { decimals: 2, allowThousandsDot: false }),
-      cost_account_number: String(fd.get('cost_account_number') ?? '6300').trim(),
-      contra_account_number: String(fd.get('contra_account_number') ?? '1920').trim(),
-      description: String(fd.get('description') ?? '').trim() || 'Forholdsmessig mva-fradrag',
-    };
-    previewBtn.disabled = true;
-    try {
-      const preview = await previewProportionalVat(company.id, payload);
-      lastPropPayload = payload;
-      el('#prop-summary').replaceChildren(
-        makeTile('Fradragsberettiget netto', kroner(preview.deductible_net)),
-        makeTile(`Fradragsberettiget mva (kode ${preview.input_tax_code})`, kroner(preview.deductible_vat)),
-        makeTile('Ikke fradragsberettiget kostnad', kroner(preview.non_deductible_gross)),
-        makeTile('Brutto totalt', kroner(preview.gross_amount)),
-      );
-      renderPreviewLines(el<HTMLTableSectionElement>('#prop-preview-lines'), preview.lines);
-      show(el('#prop-review-card'), true);
-      show(el('#prop-book-actions'), mayWrite());
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke beregne forholdsmessig mva.'));
-    } finally {
-      previewBtn.disabled = false;
-    }
-  });
-
-  el<HTMLButtonElement>('#prop-book-btn').addEventListener('click', async () => {
-    if (lastPropPayload === null) return;
-    const btn = el<HTMLButtonElement>('#prop-book-btn');
-    const statusNode = el('#prop-status');
-    btn.disabled = true;
-    try {
-      const booked = await bookProportionalVat(company.id, lastPropPayload);
-      setStatus(statusNode, `Bokført som bilag ${booked.voucher_no}.`, 'ok');
-      lastPropPayload = null;
-      show(el('#prop-review-card'), false);
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke bokføre bilaget.'));
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  // --- Fane 3: Mva-kompensasjon, OSS/VOEC og driftsmidler ---
-  async function loadKompensasjon(): Promise<void> {
-    const statusNode = el('#komp-status');
-    setStatus(statusNode, '');
-    const rawPeriod = el<HTMLSelectElement>('#komp-period').value;
-    const period = rawPeriod ? Number(rawPeriod) : null;
-    try {
-      const data = await getMvaCompensation(company.id, year, period);
-      el('#komp-tiles').replaceChildren(
-        makeTile('Grunnlag totalt', kroner(data.total_basis_nok)),
-        makeTile('Kompensasjonsberettiget mva', kroner(data.total_eligible_vat_nok)),
-        makeTile('Kompensasjonsbeløp (hele kr)', kroner(data.kompensasjonsbelop_kr)),
-        makeTile(
-          'Minstegrense (20 000 kr)',
-          data.over_minimum_threshold ? 'Over minstegrense' : 'Under minstegrense',
-        ),
-      );
-      el<HTMLTableSectionElement>('#komp-rows').replaceChildren(
-        ...data.lines.map((ln) => {
-          const tr = document.createElement('tr');
-          [
-            ln.mva_kode,
-            kroner(ln.basis_nok),
-            kroner(ln.vat_amount_nok),
-            kroner(ln.rounded_vat_kr),
-            String(ln.line_count),
-          ].forEach((txt, idx) => {
-            const td = document.createElement('td');
-            if (idx > 0) td.className = 'num';
-            td.textContent = txt;
-            tr.append(td);
-          });
-          return tr;
-        }),
-      );
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke hente mva-kompensasjon.'));
-    }
-  }
-
-  async function loadOssVoec(): Promise<void> {
-    const statusNode = el('#oss-status');
-    setStatus(statusNode, '');
-    const rawQ = el<HTMLSelectElement>('#oss-quarter').value;
-    const quarter = rawQ ? Number(rawQ) : null;
-    try {
-      const data = await getOssVoecSummary(company.id, year, quarter);
-      el('#oss-tiles').replaceChildren(
-        makeTile('VOEC netto (NO)', kroner(data.total_voec_net_nok)),
-        makeTile('VOEC mva (NO)', kroner(data.total_voec_vat_nok)),
-        makeTile('EU OSS netto', kroner(data.total_eu_oss_net_nok)),
-        makeTile('EU OSS mva', kroner(data.total_eu_oss_vat_nok)),
-      );
-      el<HTMLTableSectionElement>('#oss-rows').replaceChildren(
-        ...data.rows.map((r) => {
-          const tr = document.createElement('tr');
-          [
-            schemeLabel(r.scheme),
-            r.country_code,
-            `${formatDecimalInput(r.vat_rate_percent)} %`,
-            kroner(r.net_nok),
-            kroner(r.vat_nok),
-            kroner(r.gross_nok),
-            `${r.invoice_count} fakt. / ${r.credit_note_count} kred.`,
-          ].forEach((txt, idx) => {
-            const td = document.createElement('td');
-            if (idx >= 2) td.className = 'num';
-            td.textContent = txt;
-            tr.append(td);
-          });
-          return tr;
-        }),
-      );
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke hente OSS/VOEC-oversikt.'));
-    }
-  }
-
-  async function loadAssetScopeSummary(): Promise<void> {
-    const tbody = el<HTMLTableSectionElement>('#scope-rows');
-    try {
-      const data = await getAssetScopeSummary(company.id, year);
-      tbody.replaceChildren(
-        ...data.buckets.map((b) => {
-          const tr = document.createElement('tr');
-          const naering = b.naering_code
-            ? `${b.naering_code} ${b.naering_name ?? ''}`.trim()
-            : 'Ikke gruppert';
-          const kommune = b.kommune_number
-            ? `${b.kommune_number} ${b.kommune_name ?? ''}`.trim()
-            : 'Ikke angitt';
-          [
-            naering,
-            kommune,
-            b.saldogruppe.toUpperCase(),
-            String(b.asset_count),
-            kroner(b.total_cost),
-            kroner(b.net_cost_basis),
-            kroner(b.estimated_tax_closing),
-          ].forEach((txt, idx) => {
-            const td = document.createElement('td');
-            if (idx >= 3) td.className = 'num';
-            td.textContent = txt;
-            tr.append(td);
-          });
-          return tr;
-        }),
-      );
-    } catch (err) {
-      setStatus(el('#scope-status'), errorMessage(err, 'Kunne ikke hente driftsmiddelgruppering.'));
-    }
-  }
-
-  el('#komp-refresh').addEventListener('click', () => void loadKompensasjon());
-  el('#komp-xml-btn').addEventListener('click', async () => {
-    const rawPeriod = el<HTMLSelectElement>('#komp-period').value;
-    const period = rawPeriod ? Number(rawPeriod) : null;
-    try {
-      const blob = await downloadMvaCompensationXml(company.id, year, period);
-      triggerDownload(blob, `mva-kompensasjon-${companyFileSlug(company)}-${year}.xml`);
-    } catch (err) {
-      setStatus(el('#komp-status'), errorMessage(err, 'Kunne ikke laste ned XML.'));
-    }
-  });
-
-  el('#oss-refresh').addEventListener('click', () => void loadOssVoec());
-  el('#oss-csv-btn').addEventListener('click', async () => {
-    const rawQ = el<HTMLSelectElement>('#oss-quarter').value;
-    const quarter = rawQ ? Number(rawQ) : null;
-    try {
-      const blob = await downloadOssVoecCsv(company.id, year, quarter);
-      triggerDownload(blob, `oss-voec-${companyFileSlug(company)}-${year}.csv`);
-    } catch (err) {
-      setStatus(el('#oss-status'), errorMessage(err, 'Kunne ikke laste ned CSV.'));
-    }
-  });
-
-  el<HTMLFormElement>('#scope-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const statusNode = el('#scope-status');
-    const submitBtn = el<HTMLButtonElement>('#scope-submit');
-    setStatus(statusNode, '');
-    const fd = new FormData(form);
-    const assetId = Number(fd.get('asset_id'));
-    const kommuneNumber = String(fd.get('kommune_number') ?? '').trim();
-    if (!Number.isInteger(assetId) || assetId < 1) {
-      setStatus(statusNode, 'Oppgi en gyldig driftsmiddel-ID.');
-      return;
-    }
-    const kErr = validateKommuneNumber(kommuneNumber);
-    if (kErr !== null) {
-      setStatus(statusNode, kErr);
-      return;
-    }
-    submitBtn.disabled = true;
-    try {
-      await putAssetScopeTag(company.id, assetId, {
-        naering_code: String(fd.get('naering_code') ?? '').trim() || null,
-        naering_name: String(fd.get('naering_name') ?? '').trim() || null,
-        kommune_number: kommuneNumber || null,
-        kommune_name: String(fd.get('kommune_name') ?? '').trim() || null,
-      });
-      setStatus(statusNode, `Lagret næring- og kommunetilknytning på driftsmiddel #${assetId}.`, 'ok');
-      await loadAssetScopeSummary();
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke lagre tilknytning.'));
-    } finally {
-      submitBtn.disabled = false;
-    }
-  });
-
-  // --- Fane 4: Fiskerioppgjør og driftsgren-mengder ---
-  const deductionList = el('#deduction-list');
-
-  function addDeductionRow(kind: FishingDeductionKind = 'lagavgift'): void {
-    const row = document.createElement('div');
-    row.className = 'deduction-row';
-
-    const select = document.createElement('select');
-    select.dataset.role = 'kind';
-    for (const [val, label] of Object.entries(FISHING_DEDUCTION_LABELS)) {
-      const opt = document.createElement('option');
-      opt.value = val;
-      opt.textContent = label;
-      if (val === kind) opt.selected = true;
-      select.append(opt);
-    }
-
-    const labelInput = document.createElement('input');
-    labelInput.type = 'text';
-    labelInput.dataset.role = 'label';
-    labelInput.placeholder = 'Beskrivelse av trekk';
-    labelInput.value = FISHING_DEDUCTION_LABELS[kind];
-
-    const amountInput = document.createElement('input');
-    amountInput.type = 'text';
-    amountInput.dataset.role = 'amount';
-    amountInput.inputMode = 'decimal';
-    amountInput.placeholder = '0,00';
-
-    const acctInput = document.createElement('input');
-    acctInput.type = 'text';
-    acctInput.dataset.role = 'account';
-    acctInput.placeholder = kind === 'lott' ? '5000' : '7790';
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = 'Fjern';
-    removeBtn.addEventListener('click', () => row.remove());
-
-    row.append(select, labelInput, amountInput, acctInput, removeBtn);
-    deductionList.append(row);
-  }
-
-  el('#add-deduction').addEventListener('click', () => addDeductionRow('lott'));
-
-  function collectDeductions(): { items: FishingDeductionInput[]; error: string | null } {
-    const items: FishingDeductionInput[] = [];
-    for (const row of deductionList.querySelectorAll<HTMLElement>('.deduction-row')) {
-      const kind = (row.querySelector<HTMLSelectElement>('[data-role="kind"]')?.value ??
-        'lagavgift') as FishingDeductionKind;
-      const label = row.querySelector<HTMLInputElement>('[data-role="label"]')?.value.trim() ?? '';
-      const rawAmt = row.querySelector<HTMLInputElement>('[data-role="amount"]')?.value ?? '';
-      const account =
-        row.querySelector<HTMLInputElement>('[data-role="account"]')?.value.trim() || null;
-      if (!rawAmt.trim()) continue;
-      const amt = normaliseAmount(rawAmt);
-      if (amt === null || amt === '0') {
-        return { items: [], error: `Ugyldig beløp på trekk «${label || kind}».` };
-      }
-      items.push({ kind, label: label || FISHING_DEDUCTION_LABELS[kind], amount: amt, account_number: account });
-    }
-    return { items, error: null };
-  }
-
-  el<HTMLFormElement>('#fiskeri-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const statusNode = el('#fiskeri-status');
-    const previewBtn = el<HTMLButtonElement>('#fiskeri-preview-btn');
-    setStatus(statusNode, '');
-    const fd = new FormData(form);
-    const grossCatch = normaliseAmount(String(fd.get('gross_catch_ex_vat') ?? ''));
-    if (grossCatch === null || grossCatch === '0') {
-      setStatus(statusNode, 'Oppgi en gyldig fangstverdi eks. mva i NOK.');
-      return;
-    }
-    const rawKg = String(fd.get('catch_kg') ?? '').trim();
-    const catchKg = rawKg ? normaliseAmount(rawKg, 3) : null;
-    if (rawKg && (catchKg === null || catchKg === '0')) {
-      setStatus(statusNode, 'Fangstmengde i kg må være et gyldig tall med maks tre desimaler.');
-      return;
-    }
-    const { items: deductions, error: dedErr } = collectDeductions();
-    if (dedErr !== null) {
-      setStatus(statusNode, dedErr);
-      return;
-    }
-    const payload: FishingSettlementPayload = {
-      settlement_date: String(fd.get('settlement_date') ?? todayIso()),
-      sales_org_name: String(fd.get('sales_org_name') ?? '').trim(),
-      settlement_ref: String(fd.get('settlement_ref') ?? '').trim() || null,
-      gross_catch_ex_vat: grossCatch,
-      vat_code: String(fd.get('vat_code') ?? '32'),
-      income_account_number: String(fd.get('income_account_number') ?? '3000').trim(),
-      bank_account_number: String(fd.get('bank_account_number') ?? '1920').trim(),
-      deductions,
-      catch_kg: catchKg,
-      species_label: String(fd.get('species_label') ?? '').trim() || null,
-    };
-    previewBtn.disabled = true;
-    try {
-      const preview = await previewFishingSettlement(company.id, payload);
-      lastFishingPayload = payload;
-      el('#fiskeri-summary').replaceChildren(
-        makeTile('Fangst eks. mva', kroner(preview.gross_catch_ex_vat)),
-        makeTile(`Utgående mva (kode ${preview.vat_code})`, kroner(preview.vat_amount)),
-        makeTile('Sum trekk', kroner(preview.total_deductions)),
-        makeTile('Netto til bank', kroner(preview.net_payout)),
-      );
-      renderPreviewLines(el<HTMLTableSectionElement>('#fiskeri-preview-lines'), preview.lines);
-      show(el('#fiskeri-review-card'), true);
-      show(el('#fiskeri-book-actions'), mayWrite());
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke forhåndsvise fiskerioppgjøret.'));
-    } finally {
-      previewBtn.disabled = false;
-    }
-  });
-
-  el<HTMLButtonElement>('#fiskeri-book-btn').addEventListener('click', async () => {
-    if (lastFishingPayload === null) return;
-    const btn = el<HTMLButtonElement>('#fiskeri-book-btn');
-    const statusNode = el('#fiskeri-status');
-    btn.disabled = true;
-    try {
-      const booked = await bookFishingSettlement(company.id, lastFishingPayload);
-      lastFishingPayload = null;
-      show(el('#fiskeri-review-card'), false);
-      await refreshAfterWrite(loadQuantities, statusNode, `Fiskerioppgjør bokført som bilag ${booked.voucher_no}.`);
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke bokføre fiskerioppgjøret.'));
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  async function loadQuantities(): Promise<void> {
-    try {
-      const [summary, items] = await Promise.all([
-        getLineQuantitiesSummary(company.id, year),
-        listLineQuantities(company.id, { year }),
-      ]);
-      el<HTMLTableSectionElement>('#qty-summary-rows').replaceChildren(
-        ...summary.rows.map((r) => {
-          const tr = document.createElement('tr');
-          const dim = r.dimension_value_code
-            ? `${r.dimension_value_code} ${r.dimension_value_label ?? ''}`.trim()
-            : 'Uten driftsgren';
-          [dim, r.item_label, r.unit, formatDecimalDisplay(r.total_quantity), String(r.entry_count)].forEach((txt, idx) => {
-            const td = document.createElement('td');
-            if (idx >= 3) td.className = 'num';
-            td.textContent = txt;
-            tr.append(td);
-          });
-          return tr;
-        }),
-      );
-      el<HTMLTableSectionElement>('#qty-rows').replaceChildren(
-        ...items.map((item) => {
-          const tr = document.createElement('tr');
-          const dim = item.dimension_value_code
-            ? `${item.dimension_value_code} ${item.dimension_value_label ?? ''}`.trim()
-            : '–';
-          [
-            isoDate(item.transaction_date),
-            item.voucher_no,
-            dim,
-            item.item_label,
-            formatDecimalDisplay(item.quantity),
-            item.unit,
-          ].forEach((txt, idx) => {
-            const td = document.createElement('td');
-            if (idx === 4) td.className = 'num';
-            td.textContent = txt;
-            tr.append(td);
-          });
-          return tr;
-        }),
-      );
-    } catch (err) {
-      setStatus(el('#qty-status'), errorMessage(err, 'Kunne ikke hente mengderegistreringer.'));
-    }
-  }
-
-  el<HTMLFormElement>('#qty-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const statusNode = el('#qty-status');
-    const submitBtn = el<HTMLButtonElement>('#qty-submit');
-    setStatus(statusNode, '');
-    const fd = new FormData(form);
-    const txPk = Number(fd.get('transaction_pk'));
-    const qty = normaliseAmount(String(fd.get('quantity') ?? ''), 3);
-    const rawDim = String(fd.get('dimension_value_id') ?? '').trim();
-    if (!Number.isInteger(txPk) || txPk < 1) {
-      setStatus(statusNode, 'Oppgi en gyldig bilags-ID.');
-      return;
-    }
-    if (qty === null || qty === '0') {
-      setStatus(statusNode, 'Oppgi en gyldig mengde ulik null.');
-      return;
-    }
-    submitBtn.disabled = true;
-    try {
-      await createLineQuantity(company.id, {
-        transaction_pk: txPk,
-        dimension_value_id: rawDim ? Number(rawDim) : null,
-        quantity: qty,
-        unit: String(fd.get('unit') ?? 'kg') as QuantityUnit,
-        item_label: String(fd.get('item_label') ?? '').trim(),
-      });
-      form.reset();
-      await refreshAfterWrite(loadQuantities, statusNode, 'Mengde registrert på bilaget.');
-    } catch (err) {
-      setStatus(statusNode, errorMessage(err, 'Kunne ikke registrere mengden.'));
-    } finally {
-      submitBtn.disabled = false;
-    }
-  });
+  const propVat = initProportionalVat(customs, { makeTile, renderPreviewLines });
+  const kompOssScope = initKompensasjonOssScope(customs, makeTile);
+  const fiskeriCtrl = initFiskeriAndQuantities(customs, { makeTile, renderPreviewLines });
 
   const yearSeq = createRequestSequence();
   async function refreshAll(): Promise<void> {
@@ -1194,7 +615,14 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
     show(el('#toll-write-cards'), writable);
     show(el('#scope-form'), writable);
     show(el('#qty-form'), writable);
-    await Promise.all([loadCustoms(), loadKompensasjon(), loadOssVoec(), loadAssetScopeSummary(), loadQuantities()]);
+    propVat.syncPermissions();
+    await Promise.all([
+      loadCustoms(),
+      kompOssScope.loadKompensasjon(),
+      kompOssScope.loadOssVoec(),
+      kompOssScope.loadAssetScopeSummary(),
+      fiskeriCtrl.loadQuantities(),
+    ]);
     if (!yearSeq.isCurrent(ticket)) return;
   }
 
@@ -1225,9 +653,8 @@ import { QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       const today = todayIso();
       el<HTMLInputElement>('#toll-date').value = today;
-      el<HTMLInputElement>('#prop-date').value = today;
-      el<HTMLInputElement>('#fiskeri-date').value = today;
-      addDeductionRow('lagavgift');
+      propVat.setDefaultDate(today);
+      fiskeriCtrl.initDefaults(today);
       await Promise.all([loadAltinnStatus(customs), refreshAll()]);
       show(loadingBox, false);
       show(root, true);

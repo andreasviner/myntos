@@ -19,16 +19,19 @@ from myntos.api.deps import DbSession, set_session_cookie
 from myntos.auth.oidc import (
     AppleIdentityVerifier,
     OidcClient,
+    ProviderMisconfiguredError,
     ProviderNotConfiguredError,
     get_apple_verifier,
     get_oidc_client,
 )
+from myntos.auth.oidc.providers import LABELS
 from myntos.auth.sessions import issue_session
 from myntos.core import brand as core_brand
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import Language, normalize_language
 from myntos.core.mail import Delivery, Mail, Mailer
+from myntos.core.security import is_insecure_production_origin
 from myntos.domain.identity import email_tokens, service, totp_service
 from myntos.domain.identity.access import permissions_for
 from myntos.domain.identity.account_mail import verification_mail
@@ -55,6 +58,7 @@ OAUTH_ATTEMPT_LIFETIME = timedelta(minutes=15)
 # scheme (`<scheme>://auth/callback`) with a single-use 2-minute PKCE-bound
 # exchange code (never a live session token).
 _MOBILE_REDIRECT_PREFIX = "mobile:"
+_LINK_SESSION_PREFIX = "link:"
 _MOBILE_EXCHANGE_NONCE = "mobile_exchange_v1"
 _MOBILE_EXCHANGE_LIFETIME = timedelta(minutes=2)
 _APPLE_NATIVE_REPLAY_NONCE = "apple_native_replay_v1"
@@ -177,13 +181,16 @@ def verification_message(link: IssuedLink, *, language: Language | None = None) 
 _verification_message = verification_message
 
 
-async def _send_quietly(post: Mailer, mail: Mail) -> Delivery:
+async def send_mail_quietly(post: Mailer, mail: Mail) -> Delivery:
     """Send from a background task, where nobody is waiting for the answer.
 
     The mailers already log and return every failure rather than raising, so
     this exists only to give the task a name in a traceback.
     """
     return await post.send(mail)
+
+
+_send_quietly = send_mail_quietly
 
 
 def _resolve_provider(provider: str) -> IdentityProvider:
@@ -208,8 +215,20 @@ def _client_for(provider: str) -> OidcClient:
     an unconfigured deployment reports "this sign-in method is unavailable"
     instead of an internal error.
     """
+    identity_provider = _resolve_provider(provider)
     try:
-        return get_oidc_client(_resolve_provider(provider))
+        return get_oidc_client(identity_provider)
+    except ProviderMisconfiguredError as error:
+        # Keep the broken-key cause attached so http_error_handler records it at
+        # ERROR on /drift/, while returning a generic localized message without
+        # internal filesystem or PEM parsing details.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"innlogging med {LABELS[identity_provider]} er ikke satt opp "
+                "i denne installasjonen"
+            ),
+        ) from error
     except ProviderNotConfiguredError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
@@ -246,10 +265,19 @@ def _trusted_redirect_origins() -> frozenset[str]:
     """Origins a post-login redirect may legally target (never open-redirect)."""
     settings = get_settings()
     origins: set[str] = set()
+    # ``all_cors_origins`` already includes ``timelister_base_url`` and
+    # ``ansatt_base_url`` (and ``frontend_base_url`` when HTTPS in production)
+    # while stripping insecure HTTP/loopback URLs in production, keeping
+    # redirect targets aligned with CORS/WebAuthn policy.
+    frontend_candidate: str | None = settings.frontend_base_url
+    if (
+        settings.environment == "production"
+        and frontend_candidate
+        and is_insecure_production_origin(frontend_candidate)
+    ):
+        frontend_candidate = None
     for raw in (
-        settings.frontend_base_url,
-        settings.timelister_base_url,
-        settings.ansatt_base_url,
+        frontend_candidate,
         *settings.all_cors_origins,
     ):
         if not raw or raw == "*":
@@ -271,38 +299,111 @@ def _safe_redirect_path(candidate: str | None) -> str | None:
     """
     if candidate is None:
         return None
-    if "\\" in candidate or any(ord(char) < 0x20 or ord(char) == 0x7F for char in candidate):
+    if "\\" in candidate or any(
+        ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or char in "\u0085\u2028\u2029"
+        for char in candidate
+    ):
         return None
     if candidate.startswith("/"):
         if candidate.startswith(("//", "/\\")):
             return None
+        parsed_rel = urlparse(candidate)
+        if parsed_rel.scheme or parsed_rel.netloc:
+            return None
         return candidate[:512]
-    parsed = urlparse(candidate)
-    if parsed.scheme in {"http", "https"} and parsed.netloc:
+    try:
+        parsed = urlparse(candidate)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme in {"http", "https"}
+        and parsed.netloc
+        and parsed.username is None
+        and parsed.password is None
+    ):
         origin = f"{parsed.scheme}://{parsed.netloc}".lower()
         if origin in _trusted_redirect_origins():
             return parsed._replace(scheme=parsed.scheme.lower()).geturl()[:512]
     return None
 
 
-def _frontend_url(path: str) -> str:
+def _origin_of_redirect(candidate: str | None) -> str | None:
+    """Return a trusted portal origin (scheme://host) for ``candidate``, or ``None``."""
+    if not candidate or not candidate.lower().startswith(("http://", "https://")):
+        return None
+    safe = _safe_redirect_path(candidate)
+    if safe is None:
+        return None
+    parsed = urlparse(safe)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+        if origin in _trusted_redirect_origins():
+            return f"{parsed.scheme}://{parsed.netloc}"
+    return None
+
+
+def _encode_link_redirect(session_id: int, redirect_to: str | None) -> str:
+    """Bind a LINK attempt's ``redirect_to`` column to the initiating ``session_id``."""
+    safe = _safe_redirect_path(redirect_to) or "/konto/"
+    return f"{_LINK_SESSION_PREFIX}{session_id}:{safe}"[:512]
+
+
+def _decode_link_redirect(attempt: OAuthLoginAttempt | None) -> tuple[int | None, str | None]:
+    """Decode ``(session_id, clean_redirect)`` from a LINK attempt's ``redirect_to``."""
+    if attempt is None or not attempt.redirect_to:
+        return None, None
+    raw = attempt.redirect_to
+    if not raw.startswith(_LINK_SESSION_PREFIX):
+        return None, raw
+    rest = raw[len(_LINK_SESSION_PREFIX) :]
+    sid_str, sep, path = rest.partition(":")
+    if not sep or not sid_str.isdigit():
+        return None, None
+    return int(sid_str), _safe_redirect_path(path) or "/konto/"
+
+
+def _attempt_origin(attempt: OAuthLoginAttempt | None) -> str | None:
+    """Return the trusted portal origin that started ``attempt``, if any."""
+    if attempt is None or not attempt.redirect_to:
+        return None
+    if attempt.redirect_to.startswith(_MOBILE_REDIRECT_PREFIX):
+        return None
+    if attempt.redirect_to.startswith(_LINK_SESSION_PREFIX):
+        _, clean = _decode_link_redirect(attempt)
+        return _origin_of_redirect(clean)
+    return _origin_of_redirect(attempt.redirect_to)
+
+
+def _frontend_url(path: str, *, origin: str | None = None) -> str:
     """Build a trusted redirect URL from either a site-relative path or trusted portal URL."""
     if path.lower().startswith(("http://", "https://")):
         safe = _safe_redirect_path(path)
         if safe is not None:
             return safe
         return f"{get_settings().frontend_base_url.rstrip('/')}/"
-    return f"{get_settings().frontend_base_url.rstrip('/')}{path}"
+    base = get_settings().frontend_base_url.rstrip("/")
+    if origin is not None:
+        safe_origin = _origin_of_redirect(origin)
+        if safe_origin is not None:
+            base = safe_origin.rstrip("/")
+    return f"{base}{path}"
 
 
-def _failed(marker: str, page: str = "/logg-inn/") -> RedirectResponse:
+def _failed(
+    marker: str,
+    page: str = "/logg-inn/",
+    *,
+    origin: str | None = None,
+) -> RedirectResponse:
     """Send the browser back to ``page`` with a fixed error marker.
 
     Never the provider's own message: that text is attacker-influenced and
     would end up reflected in our page.
     """
     return RedirectResponse(
-        _frontend_url(f"{page}?error={marker}"), status_code=status.HTTP_303_SEE_OTHER
+        _frontend_url(f"{page}?error={marker}", origin=origin),
+        status_code=status.HTTP_303_SEE_OTHER,
     )
 
 
@@ -322,6 +423,18 @@ def _extract_mobile_challenge(attempt: OAuthLoginAttempt | None) -> str | None:
         return None
     challenge = attempt.redirect_to[len(_MOBILE_REDIRECT_PREFIX) :]
     return challenge if _PKCE_PATTERN.match(challenge) else None
+
+
+def _clean_optional_org_name(raw: str | None) -> str | None:
+    """Strip C0/C1/DEL control chars and Unicode line breaks from optional signup org names."""
+    if raw is None:
+        return None
+    sanitized = "".join(
+        " " if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in "\u0085\u2028\u2029") else ch
+        for ch in raw
+    )
+    cleaned = " ".join(sanitized.split()).strip()[:255]
+    return cleaned or None
 
 
 def _pkce_s256(verifier: str) -> str:

@@ -10,7 +10,7 @@ import {
   type OperatorKiRun,
   type OperatorKiRunDetail,
 } from './api';
-import { el, setStatus, show } from './dom';
+import { createStyledNode as node, el, setStatus, show } from './dom';
 import { formatCount, kiPaginationSummary, moment } from './drift';
 import type { DriftKiController, DriftKiHost } from './drift_ki_controller';
 import {
@@ -31,17 +31,6 @@ import { KI_LEVEL_NAMES } from './kiinput';
 const PAGE_SIZE = 20;
 
 type Cell = string | HTMLElement;
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (className) made.className = className;
-  if (text !== undefined) made.textContent = text;
-  return made;
-}
 
 function badge(text: string, wrong = false): HTMLSpanElement {
   const made = node('span', 'badge', text);
@@ -146,6 +135,7 @@ export function createDriftKiRunsController(host: DriftKiHost): DriftKiControlle
   // An answer that comes after a newer question, or after the page was locked, is dropped.
   let asked = 0;
   let listed = 0;
+  let detailSeq = 0;
 
   function runRow(run: OperatorKiRun, detail?: OperatorKiRunDetail): HTMLLIElement {
     const row = document.createElement('li');
@@ -181,12 +171,17 @@ export function createDriftKiRunsController(host: DriftKiHost): DriftKiControlle
   function fillWhenOpened(more: HTMLDetailsElement, body: HTMLElement, number: number): void {
     const key = host.getKey();
     if (!more.open || body.childElementCount > 0 || key === null) return;
+    const seq = detailSeq;
     const waiting = node('p', 'status row-status');
     body.append(waiting);
     setStatus(waiting, t('Henter …', 'Loading …'), 'ok');
     void getOperatorKiRun(key, number)
-      .then((detail) => body.replaceChildren(trail(detail), ...documents(detail)))
+      .then((detail) => {
+        if (seq !== detailSeq || host.getKey() === null) return;
+        body.replaceChildren(trail(detail), ...documents(detail));
+      })
       .catch((error: unknown) => {
+        if (seq !== detailSeq || host.getKey() === null) return;
         // Emptied, so opening it again tries again.
         body.replaceChildren();
         more.open = false;
@@ -209,12 +204,12 @@ export function createDriftKiRunsController(host: DriftKiHost): DriftKiControlle
     setStatus(status, t('Henter …', 'Loading …'), 'ok');
     void getOperatorKiRun(key, number)
       .then((detail) => {
-        if (mine !== asked) return;
+        if (mine !== asked || host.getKey() === null) return;
         setStatus(status, '');
         found.replaceChildren(runRow(detail, detail));
       })
       .catch((error: unknown) => {
-        if (mine !== asked) return;
+        if (mine !== asked || host.getKey() === null) return;
         if (error instanceof ApiError && error.code === 'analysis_run_not_found') {
           setStatus(
             status,
@@ -235,7 +230,7 @@ export function createDriftKiRunsController(host: DriftKiHost): DriftKiControlle
     const mine = ++listed;
     void listOperatorKiRunProblems(key, { limit: PAGE_SIZE, offset })
       .then((view) => {
-        if (mine !== listed) return;
+        if (mine !== listed || host.getKey() === null) return;
         tally.textContent = `(${formatCount(view.total)})`;
         list.replaceChildren(...view.items.map((run) => runRow(run)));
         pagerInfo.textContent = kiPaginationSummary(view.total, offset, view.items.length);
@@ -245,7 +240,7 @@ export function createDriftKiRunsController(host: DriftKiHost): DriftKiControlle
         show(empty, view.total === 0);
       })
       .catch((error: unknown) => {
-        if (mine !== listed) return;
+        if (mine !== listed || host.getKey() === null) return;
         host.failed(status, error, t('Fikk ikke hentet kjøringene.', 'Could not load the runs.'));
       });
   }
@@ -282,12 +277,14 @@ export function createDriftKiRunsController(host: DriftKiHost): DriftKiControlle
     reset: () => {
       asked += 1;
       listed += 1;
+      detailSeq += 1;
       offset = 0;
       field.value = '';
       find.disabled = false;
       found.replaceChildren();
       list.replaceChildren();
       tally.textContent = '';
+      pagerInfo.textContent = '';
       setStatus(status, '');
       show(pager, false);
       show(empty, false);

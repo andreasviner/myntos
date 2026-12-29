@@ -18,6 +18,17 @@ from .types import (
 )
 
 
+def _entity_id(raw: object) -> str | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return str(raw)
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        return cleaned or None
+    return None
+
+
 def _entity_from_registration(
     legal_entity_id: str,
     raw_regs: object,
@@ -44,10 +55,9 @@ def _entity_from_registration(
         if not isinstance(ident, dict):
             continue
         if ident.get("scheme") == NORWEGIAN_SCHEME and str(ident.get("identifier") or "") == orgnr:
-            reg_id = reg.get("peppolRegistrationId")
             return RemoteEntity(
                 legal_entity_id=legal_entity_id,
-                peppol_registration_id=str(reg_id) if reg_id is not None else None,
+                peppol_registration_id=_entity_id(reg.get("peppolRegistrationId")),
                 orgnr=orgnr,
                 receiving_enabled=bool(details.get("peppolRegistration")),
                 publish_in_directory=publish_in_directory,
@@ -76,10 +86,13 @@ async def find_legal_entity(orgnr: str) -> RemoteEntity | None:
             )
             raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
         for raw in entities:
-            if not isinstance(raw, dict) or raw.get("legalEntityId") is None:
+            if not isinstance(raw, dict):
+                continue
+            entity_id = _entity_id(raw.get("legalEntityId"))
+            if entity_id is None:
                 continue
             found = _entity_from_registration(
-                str(raw["legalEntityId"]),
+                entity_id,
                 raw.get("peppolRegistrations"),
                 orgnr,
                 legal_entity_details=raw.get("legalEntityDetails"),
@@ -166,14 +179,13 @@ async def create_legal_entity(
             "peppolRegistrations": [_registration_details(orgnr=orgnr, receiving=receiving)],
         },
     )
-    raw_id = body.get("legalEntityId")
-    if raw_id is None:
+    legal_entity_id = _entity_id(body.get("legalEntityId"))
+    if legal_entity_id is None:
         logger.error(
             "Ademico legal-entity creation returned no legalEntityId (keys=%s)",
             ",".join(sorted(str(key) for key in body)[:20]),
         )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
-    legal_entity_id = str(raw_id)
     registration_id = await _find_registration_id(legal_entity_id, orgnr)
     return RemoteEntity(
         legal_entity_id=legal_entity_id,

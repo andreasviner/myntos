@@ -157,7 +157,7 @@ def detect_file(
             target_route="unsupported",
             confidence="medium",
             summary=(
-                f"XML-fil med rotelement «{local}» "
+                f"XML-fil med rotelement «{local[:80]}» "
                 "(ikke SAF-T, camt.053, EHF, mva-melding eller A07)."
             ),
         )

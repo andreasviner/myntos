@@ -22,7 +22,7 @@ issued, it can no longer be changed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 
 ## Steps
 
@@ -41,7 +41,7 @@ issued, it can no longer be changed.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Endre» on the row | The invoice is issued («Utstedt»), or their role is «Leser» | An issued invoice is corrected with a credit note: [Correct an issued invoice](https://myntos.no/llms/help/invoices/correct-an-issued-invoice.md) |
+| No «Endre» on the row | The invoice is issued («Utstedt»), or their role cannot write invoices («Leser» or «Revisor») | An issued invoice is corrected with a credit note: [Correct an issued invoice](https://myntos.no/llms/help/invoices/correct-an-issued-invoice.md) |
 
 ## Good to know
 

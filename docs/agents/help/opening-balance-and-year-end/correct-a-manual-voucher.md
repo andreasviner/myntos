@@ -22,7 +22,7 @@ and the new one cannot be edited either, so check it before posting.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The old voucher's year must be open. If it is closed, post a new correcting
   voucher in the open year instead, with a «Begrunnelse» that names the old
   one, or have the year reopened:

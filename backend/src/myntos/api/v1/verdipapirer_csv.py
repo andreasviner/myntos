@@ -17,11 +17,14 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.files import read_upload_capped
+from myntos.core.error_messages_en import localize_list, localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.verdipapirer import csv_import
 
 router = APIRouter(tags=["verdipapirer"])
 _ZERO = Decimal("0.00")
+_MAX_PG_INT32 = 2_147_483_647
 
 
 # --- Schemas -----------------------------------------------------------------------
@@ -90,10 +93,10 @@ class BrokerCsvPreviewResponse(BaseModel):
 
 
 class BrokerCsvImportRowPayload(BaseModel):
-    row_index: int = Field(ge=1)
+    row_index: int = Field(ge=1, le=_MAX_PG_INT32)
     event_kind: Literal["kjop", "salg", "utbytte"]
     event_date: date
-    security_id: int | None = None
+    security_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     security_name: str | None = Field(default=None, max_length=255)
     isin: str | None = Field(default=None, max_length=32)
     security_type: str | None = Field(default=None, max_length=32)
@@ -187,7 +190,7 @@ async def preview_broker_csv(
     - Matches each trade against the company's existing ``OwnedSecurity`` rows
       (by ISIN first, then normalized name). Unmatched holdings are surfaced in
       ``new_securities`` with safe statutory defaults (``fritaksmetoden_eligible``
-      defaults to ``false`` outside Norwegian AS shares) and review warnings.
+      always defaults to ``false`` until explicitly confirmed) and review warnings.
     - Detects events already posted in ``VERD`` (by broker reference tag or
       ``(event_date, event_kind, security_id, quantity, net_amount)``) and
       marks them ``already_imported=true`` / ``status="duplicate"``.
@@ -198,6 +201,7 @@ async def preview_broker_csv(
     Needs ``ledger:write``; preview runs directly for keys with ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=csv_import.MAX_CSV_UPLOAD_BYTES)
     preview = await csv_import.preview_broker_csv(
         db,
@@ -218,7 +222,7 @@ async def preview_broker_csv(
         duplicate_count=preview.duplicate_count,
         skipped_count=preview.skipped_count,
         needs_review_count=preview.needs_review_count,
-        warnings=list(preview.warnings),
+        warnings=localize_list(preview.warnings),
         new_securities=[
             PreviewNewSecurityResponse(
                 key=s.key,
@@ -229,7 +233,7 @@ async def preview_broker_csv(
                 suggested_account_code=s.suggested_account_code,
                 suggested_fritaksmetoden_eligible=s.suggested_fritaksmetoden_eligible,
                 row_count=s.row_count,
-                warning=s.warning,
+                warning=localize_text(s.warning),
             )
             for s in preview.new_securities
         ],
@@ -262,8 +266,8 @@ async def preview_broker_csv(
                 combined_withholding_tax=r.combined_withholding_tax,
                 already_imported=r.already_imported,
                 note=r.note,
-                skip_reason=r.skip_reason,
-                warnings=list(r.warnings),
+                skip_reason=localize_text(r.skip_reason) if r.skip_reason is not None else None,
+                warnings=localize_list(r.warnings),
             )
             for r in preview.rows
         ],

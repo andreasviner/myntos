@@ -30,7 +30,7 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
 - Changing goal settings or activating VAT registration requires
   «Administrator» or «Eier».
 - Issuing etterfakturering or booking tilbakegående avgiftsoppgjør requires
-  «Medlem», «Administrator», or «Eier».
+  «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - While the application is pending at Skatteetaten, invoices must still be
   issued without VAT (with a note that VAT will be invoiced once approved).
 - If the business has mixed activity (both taxable/zero-rated sales and

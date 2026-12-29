@@ -149,6 +149,8 @@ export function createRunConfirmDialog(): RunConfirmDialogController {
       run: ExtendedPayrollRun,
       onConfirm: () => Promise<void>,
     ): void {
+      if (busy) return;
+      resetState();
       const details = buildRunConfirmDetails(action, run);
       pendingHandler = onConfirm;
       pendingDetails = details;

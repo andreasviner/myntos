@@ -26,8 +26,7 @@ import '../styles/aksjonaer.css';
         class="btn btn-ghost btn-small"
         id="aksjeeierbok-pdf"
         href="#"
-        target="_blank"
-        rel="noopener noreferrer"
+        role="button"
         hidden
       >
         Aksjeeierbok PDF
@@ -168,6 +167,8 @@ import '../styles/aksjonaer.css';
               inputmode="numeric"
               maxlength="15"
               autocomplete="off"
+              spellcheck="false"
+              aria-describedby="holder-fnr-hint"
             />
             <span class="field-hint" id="holder-fnr-hint">
               Brukes kun i RF-1086-U til Skatteetaten. La feltet stå tomt ved redigering for å
@@ -216,23 +217,24 @@ import '../styles/aksjonaer.css';
                   id="holder-country"
                   value="NO"
                   maxlength="2"
+                  autocomplete="off"
                 />
               </label>
               <label class="field">
                 <span>Adresse (valgfritt)</span>
-                <input type="text" name="address" id="holder-address" maxlength="105" />
+                <input type="text" name="address" id="holder-address" maxlength="105" autocomplete="off" />
               </label>
               <label class="field">
                 <span>Postnummer</span>
-                <input type="text" name="postal_code" id="holder-postal" maxlength="15" />
+                <input type="text" name="postal_code" id="holder-postal" maxlength="15" autocomplete="off" />
               </label>
               <label class="field">
                 <span>Poststed</span>
-                <input type="text" name="city" id="holder-city" maxlength="35" />
+                <input type="text" name="city" id="holder-city" maxlength="35" autocomplete="off" />
               </label>
               <label class="field">
                 <span>E-post (valgfritt)</span>
-                <input type="email" name="email" id="holder-email" maxlength="150" />
+                <input type="email" name="email" id="holder-email" maxlength="150" autocomplete="off" />
               </label>
             </div>
             <label class="check">
@@ -822,17 +824,15 @@ import '../styles/aksjonaer.css';
 </BaseLayout>
 
 <script>
+  import { isZeroDecimal } from '../lib/amount';
   import {
     ApiError,
-    aksjeeierbokPdfUrl,
-    aksjonaerDocumentUrl,
-    aksjonaerXmlUrl,
     createShareClass,
     createShareEvent,
     createShareholder,
     deleteShareClass,
     deleteShareEvent,
-    deleteShareholder,
+    downloadAksjeeierbokPdf,
     fetchAksjonaerFromRegister,
     getAksjonaer,
     importAksjonaerPrefill,
@@ -841,7 +841,6 @@ import '../styles/aksjonaer.css';
     sendAksjonaer,
     updateShareClass,
     updateShareholder,
-    type AksjonaerFiling,
     type AksjonaerFinding,
     type AksjonaerYear,
     type BookedDividendHint,
@@ -851,10 +850,10 @@ import '../styles/aksjonaer.css';
     type Shareholder,
   } from '../lib/api';
   import {
+    addMoneyOre,
     allocateProportionalMoney,
-    confirmSentence,
+    equalMoneyStrings,
     eventTypeLabel,
-    filingStatusLabel,
     formatParValue,
     formatShares,
     nextAutoFetchStep,
@@ -862,11 +861,8 @@ import '../styles/aksjonaer.css';
     registerPrefillFacts,
     registerStiftelsePrefill,
     remainingOpeningShares,
-    shareholderIdentifier,
     skatteetatenPrefillState,
-    submissionStep,
     unmatchedBookedDividends,
-    unmatchedRoleCandidates,
   } from '../lib/aksjonaer';
   import {
     readShareClassFormPayload,
@@ -879,12 +875,29 @@ import '../styles/aksjonaer.css';
     syncEventFormFields as applyEventFormFields,
     syncLineConditionalFields as applyLineConditionalFields,
   } from '../lib/aksjonaer_page/event_form';
+  import {
+    createBlobDownloadManager,
+    scrubAllAksjonaerPii,
+    scrubEventFormPii,
+    scrubEventLinesPii,
+    scrubHolderFormPii,
+  } from '../lib/aksjonaer_page/pii_hygiene';
+  import { renderShareholdersSection } from '../lib/aksjonaer_page/render_shareholders';
+  import {
+    renderSubmissionSection,
+    rf1086SubmitOutcome,
+    updateContactSummary,
+    updateSendConfirmation,
+  } from '../lib/aksjonaer_page/render_submission';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { createRequestSequence } from '../lib/async_guards';
-  import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
+  import { el, setStatus, show, tableCell as cell } from '../lib/dom';
+  import { companyFileSlug, companyOrgnrLabel, isoDate, kroner } from '../lib/format';
   import { t, translateText } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const MIN_YEAR = 2000;
+  const MAX_YEAR = 2100;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const autoStatus = el<HTMLParagraphElement>('#auto-status');
@@ -911,11 +924,17 @@ import '../styles/aksjonaer.css';
   const sendStatus = el<HTMLParagraphElement>('#send-status');
   const sendConfirm = el<HTMLInputElement>('#send-confirm');
   const sendSubmit = el<HTMLButtonElement>('#send-submit');
+  const yearPrevBtn = el<HTMLButtonElement>('#year-prev');
+  const yearNextBtn = el<HTMLButtonElement>('#year-next');
+  const blobDownloader = createBlobDownloadManager();
+  yearPrevBtn.disabled = true;
+  yearNextBtn.disabled = true;
 
-  let company: Company;
+  let company: Company | null = null;
   let year: number | null = null;
   let view: AksjonaerYear | null = null;
   let autoFetchInFlight = false;
+  let sendInFlight = false;
   let foldInitKey: string | null = null;
   let nextStepAction: (() => void) | null = null;
   let lastLookedUpHolderOrgnr = '';
@@ -927,24 +946,35 @@ import '../styles/aksjonaer.css';
   const userDeletedClass = new Set<number>();
   const prefillNotFoundYears = new Set<string>();
 
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== null && canInCompany(company, 'ledger:write');
+
+  function closeHolderForm(): void {
+    lastLookedUpHolderOrgnr = '';
+    holderNameAutoFilled = false;
+    holderOrgHint.textContent = '';
+    show(holderOrgHint, false);
+    scrubHolderFormPii(holderForm);
+    show(holderForm, false);
+  }
+
+  function closeEventForm(): void {
+    clearStiftelseDefaults();
+    scrubEventFormPii(eventForm);
+    show(eventForm, false);
+  }
+
+  function syncYearNavButtons(): void {
+    const activeYear = view?.year ?? year;
+    const ready = company !== null && activeYear !== null;
+    yearPrevBtn.disabled = !ready || sendInFlight || activeYear <= MIN_YEAR;
+    yearNextBtn.disabled = !ready || sendInFlight || activeYear >= MAX_YEAR;
+  }
 
   function yearFromHash(hash: string): number | null {
     const match = /^#(\d{4})$/.exec(hash.trim());
     if (!match) return null;
     const parsed = Number(match[1]);
-    return parsed >= 2000 && parsed <= 2100 ? parsed : null;
-  }
-
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className) td.className = className;
-    td.textContent = text;
-    return td;
-  }
-
-  function dateTime(value: string): string {
-    return new Date(value).toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' });
+    return parsed >= MIN_YEAR && parsed <= MAX_YEAR ? parsed : null;
   }
 
   function allFindings(data: AksjonaerYear): AksjonaerFinding[] {
@@ -982,10 +1012,10 @@ import '../styles/aksjonaer.css';
 
     const reg = data.register_prefill;
     const capSub = el('#cap-closing-sub');
-    if (Number(data.company_closing_capital) === 0 && reg?.share_capital && reg.currency === 'NOK') {
+    if (isZeroDecimal(data.company_closing_capital) && reg?.share_capital && reg.currency === 'NOK') {
       capSub.textContent = `Brønnøysund: ${kroner(reg.share_capital)}`;
       show(capSub, true);
-    } else if (data.company_opening_capital !== data.company_closing_capital) {
+    } else if (!equalMoneyStrings(data.company_opening_capital, data.company_closing_capital)) {
       capSub.textContent = `01.01: ${kroner(data.company_opening_capital)}`;
       show(capSub, true);
     } else {
@@ -1025,7 +1055,7 @@ import '../styles/aksjonaer.css';
     if (data.ledger_share_capital !== null) {
       ledgerEl.textContent = kroner(data.ledger_share_capital);
       delete ledgerEl.dataset.empty;
-      const matches = data.ledger_share_capital === data.company_closing_capital;
+      const matches = equalMoneyStrings(data.ledger_share_capital, data.company_closing_capital);
       ledgerSub.textContent = matches ? 'Stemmer med regnskapet' : 'Avviker fra aksjekapital';
       ledgerSub.dataset.tone = matches ? 'ok' : 'warn';
       show(ledgerSub, true);
@@ -1036,9 +1066,8 @@ import '../styles/aksjonaer.css';
       show(ledgerSub, false);
     }
 
-    const pdfBtn = el<HTMLAnchorElement>('#aksjeeierbok-pdf');
-    pdfBtn.href = aksjeeierbokPdfUrl(company.id, data.year);
-    show(pdfBtn, true);
+    show(el<HTMLAnchorElement>('#aksjeeierbok-pdf'), true);
+    syncYearNavButtons();
   }
 
   function renderNextStep(data: AksjonaerYear): { hasPrimaryCta: boolean } {
@@ -1133,7 +1162,7 @@ import '../styles/aksjonaer.css';
         btn.textContent = reg.newly_founded_in_year
           ? 'Opprett 01 Ordinære aksjer'
           : 'Forhåndsutfyll 01 Ordinære aksjer';
-        nextStepAction = () => runRegisterPrefill(true, btn);
+        nextStepAction = () => runRegisterPrefill(true, btn, pageStatus);
         show(btn, true);
         show(actions, true);
         show(bar, true);
@@ -1190,7 +1219,7 @@ import '../styles/aksjonaer.css';
     const prefillBtn = el<HTMLButtonElement>('#prefill-btn');
     show(prefillBtn, showSkatteetatenBtn);
 
-    const pKey = `${company.id}:${data.year}`;
+    const pKey = `${company!.id}:${data.year}`;
     const pState = skatteetatenPrefillState({
       year: data.year,
       registerPrefill: reg,
@@ -1274,6 +1303,7 @@ import '../styles/aksjonaer.css';
           delBtn.className = 'btn btn-ghost btn-small btn-danger-subtle';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (!company || !mayWrite() || delBtn.disabled) return;
             if (
               !window.confirm(
                 t(
@@ -1284,11 +1314,18 @@ import '../styles/aksjonaer.css';
             ) {
               return;
             }
+            const targetCompanyId = company.id;
             delBtn.disabled = true;
             setStatus(pageStatus, '');
-            userDeletedClass.add(company.id);
-            void deleteShareClass(company.id, sc.id)
-              .then(() => refresh())
+            void deleteShareClass(targetCompanyId, sc.id)
+              .then(() => {
+                userDeletedClass.add(targetCompanyId);
+                return refreshAfterWrite(
+                  () => refresh(),
+                  pageStatus,
+                  t('Aksjeklassen er slettet.', 'Share class deleted.'),
+                );
+              })
               .catch((error: unknown) => {
                 setStatus(
                   pageStatus,
@@ -1342,8 +1379,8 @@ import '../styles/aksjonaer.css';
         sc.opening_paid_in_premium;
       classMoreFields.open = Boolean(
         sc.isin ||
-          Number(sc.opening_paid_in_premium) > 0 ||
-          sc.opening_paid_in_capital !== sc.opening_share_capital,
+          addMoneyOre(0n, sc.opening_paid_in_premium) > 0n ||
+          !equalMoneyStrings(sc.opening_paid_in_capital, sc.opening_share_capital),
       );
     } else {
       classForm.reset();
@@ -1437,6 +1474,14 @@ import '../styles/aksjonaer.css';
     show(el('#holder-fnr-field'), kind === 'person');
     show(el('#holder-org-field'), kind === 'selskap');
     show(el('#holder-utl-field'), kind === 'utenlandsk');
+    if (kind !== 'person') {
+      el<HTMLInputElement>('#holder-fnr').value = '';
+    }
+    if (kind !== 'selskap') {
+      lastLookedUpHolderOrgnr = '';
+      holderOrgHint.textContent = '';
+      show(holderOrgHint, false);
+    }
     if (kind === 'utenlandsk') {
       holderMoreFields.open = true;
     }
@@ -1473,173 +1518,16 @@ import '../styles/aksjonaer.css';
   }
 
   function renderShareholders(data: AksjonaerYear, nextStepHasCta: boolean): void {
-    const writable = mayWrite();
-    show(el('#holder-actions'), writable);
-
-    // Hold rolig knappehierarki: primærgrønn når eiere mangler og ingen neste-steg-knapp dominerer.
-    const addBtn = el<HTMLButtonElement>('#toggle-holder-form');
-    const addIsPrimary = data.shareholders.length === 0 && !nextStepHasCta;
-    addBtn.classList.toggle('btn-primary', addIsPrimary);
-    addBtn.classList.toggle('btn-soft', !addIsPrimary);
-
-    const candidates =
-      writable && data.register_prefill
-        ? unmatchedRoleCandidates(data.register_prefill.role_candidates, data.shareholders)
-        : [];
-    const chipsHost = el('#role-chips');
-    chipsHost.replaceChildren(
-      ...candidates.map((cand) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'role-chip';
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = `+ ${cand.name}`;
-        const roleSpan = document.createElement('span');
-        roleSpan.className = 'role-chip-role';
-        roleSpan.textContent = `(${cand.role_description})`;
-        btn.append(nameSpan, roleSpan);
-        btn.addEventListener('click', () => openHolderFormFromCandidate(cand));
-        return btn;
-      }),
-    );
-    show(el('#role-suggestions'), candidates.length > 0);
-
-    const statsByHolder = new Map<
-      number,
-      {
-        opening: number;
-        closing: number;
-        div: number;
-        perClass: Array<{ code: string; opening: number; closing: number; pct: string }>;
-      }
-    >();
-    const totalCompanyClosingShares = data.classes.reduce((acc, sc) => acc + sc.closing.shares, 0);
-    let anyDividends = false;
-    for (const sc of data.classes) {
-      for (const h of sc.shareholders) {
-        const entry = statsByHolder.get(h.shareholder_id) ?? {
-          opening: 0,
-          closing: 0,
-          div: 0,
-          perClass: [],
-        };
-        entry.opening += h.opening_shares;
-        entry.closing += h.closing_shares;
-        const divNum = Number(h.dividends_total);
-        if (divNum > 0) anyDividends = true;
-        entry.div += divNum;
-        entry.perClass.push({
-          code: sc.code,
-          opening: h.opening_shares,
-          closing: h.closing_shares,
-          pct: h.ownership_percent,
-        });
-        statsByHolder.set(h.shareholder_id, entry);
-      }
-    }
-
-    show(el('#holders-div-col'), anyDividends);
-
-    const tbody = el('#holders-body');
-    tbody.replaceChildren(
-      ...data.shareholders.map((holder) => {
-        const tr = document.createElement('tr');
-        const st = statsByHolder.get(holder.id);
-        let pctText = '0,00 %';
-        if (st) {
-          if (st.perClass.length === 1) {
-            pctText = `${st.perClass[0].pct.replace('.', ',')} %`;
-          } else if (totalCompanyClosingShares > 0) {
-            const totalPct = ((st.closing * 100) / totalCompanyClosingShares)
-              .toFixed(2)
-              .replace('.', ',');
-            const parts = st.perClass
-              .map((c) => `${c.code}: ${c.pct.replace('.', ',')} %`)
-              .join(', ');
-            pctText = `${totalPct} % (${parts})`;
-          }
-        }
-
-        const nameTd = document.createElement('td');
-        nameTd.textContent = holder.is_own_shares ? `${holder.name} (egne aksjer)` : holder.name;
-        if (holder.kind === 'selskap') {
-          const tag = document.createElement('span');
-          tag.className = 'holder-meta';
-          tag.textContent = 'Selskap';
-          nameTd.append(tag);
-        } else if (holder.kind === 'utenlandsk') {
-          const tag = document.createElement('span');
-          tag.className = 'holder-meta';
-          tag.textContent = 'Utenlandsk';
-          nameTd.append(tag);
-        }
-
-        const openQty = st?.opening ?? 0;
-        const closeQty = st?.closing ?? 0;
-        const sharesTxt =
-          openQty === closeQty
-            ? formatShares(closeQty)
-            : `${formatShares(openQty)} → ${formatShares(closeQty)}`;
-
-        tr.append(
-          nameTd,
-          cell(shareholderIdentifier(holder), 'mono'),
-          cell(sharesTxt, 'num'),
-          cell(pctText, 'num'),
-        );
-        if (anyDividends) {
-          tr.append(cell(st && st.div > 0 ? kroner(st.div.toFixed(2)) : '–', 'num'));
-        }
-
-        const tdAct = document.createElement('td');
-        const wrap = document.createElement('span');
-        wrap.className = 'table-actions';
-        if (writable) {
-          const editBtn = document.createElement('button');
-          editBtn.type = 'button';
-          editBtn.className = 'btn btn-ghost btn-small';
-          editBtn.textContent = 'Endre';
-          editBtn.addEventListener('click', () => openHolderForm(holder));
-          wrap.append(editBtn);
-
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small btn-danger-subtle';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            if (
-              !window.confirm(
-                t(
-                  `Slette aksjonæren «${holder.name}» fra aksjeeierboken?`,
-                  `Delete shareholder "${holder.name}" from the shareholder register?`,
-                ),
-              )
-            ) {
-              return;
-            }
-            delBtn.disabled = true;
-            setStatus(pageStatus, '');
-            void deleteShareholder(company.id, holder.id)
-              .then(() => refresh())
-              .catch((error: unknown) => {
-                setStatus(
-                  pageStatus,
-                  error instanceof ApiError ? error.message : 'Klarte ikke å slette aksjonæren.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-          wrap.append(delBtn);
-        }
-        tdAct.append(wrap);
-        tr.append(tdAct);
-        return tr;
-      }),
-    );
-    show(el('#holders-wrap'), data.shareholders.length > 0);
-    show(el('#holders-empty'), data.shareholders.length === 0);
+    if (!company) return;
+    renderShareholdersSection(data, {
+      companyId: company.id,
+      writable: mayWrite(),
+      pageStatus,
+      nextStepHasCta,
+      onOpenHolderForm: openHolderForm,
+      onOpenCandidate: openHolderFormFromCandidate,
+      onRefresh: () => refresh(),
+    });
   }
 
   function syncEventFormFields(): void {
@@ -1671,7 +1559,9 @@ import '../styles/aksjonaer.css';
   function applyStiftelseDefaults(): void {
     if (!view) return;
     const stiftelse = registerStiftelsePrefill(view.register_prefill, view.year);
-    el('#ev-lines').replaceChildren();
+    const linesHost = el('#ev-lines');
+    scrubEventLinesPii(linesHost);
+    linesHost.replaceChildren();
     if (stiftelse) {
       el<HTMLInputElement>('#ev-date').value = stiftelse.eventDate;
       el<HTMLInputElement>('#ev-shares').value = stiftelse.totalShares;
@@ -1723,11 +1613,14 @@ import '../styles/aksjonaer.css';
     const classId = Number(el<HTMLSelectElement>('#ev-class').value);
     const sc = view.classes.find((c) => c.id === classId) ?? view.classes[0];
     const eligible = (sc?.shareholders ?? []).filter((h) => h.closing_shares > 0);
-    el('#ev-lines').replaceChildren();
+    const linesHost = el('#ev-lines');
+    scrubEventLinesPii(linesHost);
+    linesHost.replaceChildren();
     if (eligible.length > 0) {
       const amounts = allocateProportionalMoney(
         div.total_amount,
         eligible.map((h) => h.closing_shares),
+        { allowThousandsDot: false },
       );
       eligible.forEach((h, idx) => {
         addEventLineRow({
@@ -1799,6 +1692,7 @@ import '../styles/aksjonaer.css';
           delBtn.className = 'btn btn-ghost btn-small btn-danger-subtle';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (!company || !mayWrite() || delBtn.disabled) return;
             if (
               !window.confirm(
                 t(
@@ -1812,7 +1706,13 @@ import '../styles/aksjonaer.css';
             delBtn.disabled = true;
             setStatus(pageStatus, '');
             void deleteShareEvent(company.id, ev.id)
-              .then(() => refresh())
+              .then(() =>
+                refreshAfterWrite(
+                  () => refresh(),
+                  pageStatus,
+                  t('Hendelsen er slettet.', 'Event deleted.'),
+                ),
+              )
               .catch((error: unknown) => {
                 setStatus(
                   pageStatus,
@@ -1855,204 +1755,24 @@ import '../styles/aksjonaer.css';
     show(el('#events-empty'), data.events.length === 0);
   }
 
-  function updateContactSummary(): void {
-    const email = el<HTMLInputElement>('#send-email').value.trim();
-    const name = el<HTMLInputElement>('#send-name').value.trim();
-    const role = el<HTMLInputElement>('#send-role').value.trim();
-    const phone = el<HTMLInputElement>('#send-phone').value.trim();
-    const parts = [name, email, role, phone].filter(Boolean);
-    const summaryEl = el('#send-contact-summary');
-    if (parts.length > 0) {
-      summaryEl.textContent = `Kontakt til Skatteetaten: ${parts.join(' · ')}`;
-      show(summaryEl, true);
-    } else {
-      show(summaryEl, false);
-    }
-  }
-
-  function updateSendConfirmation(): void {
-    if (!view || view.classes.length === 0) return;
-    const classSel = el<HTMLSelectElement>('#send-class');
-    const chosenId = Number(classSel.value);
-    const sc = view.classes.find((c) => c.id === chosenId) ?? view.classes[0];
-    if (!sc) return;
-
-    el('#send-confirm-text').textContent = confirmSentence({
-      companyName: view.company_name,
-      orgnr: view.orgnr ?? '',
-      year: view.year,
-      shareClassName: `${sc.code} ${sc.name}`,
-      shareholderCount: sc.shareholders.length,
-    });
-    sendSubmit.disabled = !sendConfirm.checked || sc.blocked;
-  }
-
-  function renderFilingItem(f: AksjonaerFiling): HTMLLIElement {
-    const li = document.createElement('li');
-    const head = document.createElement('div');
-    head.className = 'filing-head';
-    const title = document.createElement('strong');
-    title.textContent = `RF-1086 for ${f.year} · Aksjeklasse ${f.share_class_code} (${f.underskjema_count} underskjemaer)`;
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.textContent = filingStatusLabel(f.status);
-    if (f.status === 'feilet') badge.dataset.tone = 'error';
-    head.append(title, badge);
-    li.append(head);
-
-    const meta = document.createElement('p');
-    meta.className = 'filing-meta';
-    const bits = [`Sendt ${dateTime(f.submitted_at)}`];
-    if (f.leveranse_referanse) bits.push(`Leveransereferanse: ${f.leveranse_referanse}`);
-    if (f.forsendelse_id) bits.push(`Forsendelse: ${f.forsendelse_id}`);
-    meta.textContent = bits.join(' · ');
-    li.append(meta);
-
-    if (f.error) {
-      const err = document.createElement('p');
-      err.className = 'filing-meta';
-      err.textContent = `Feilmelding: ${f.error}`;
-      li.append(err);
-    }
-
-    if (mayWrite()) {
-      const docsWrap = document.createElement('div');
-      docsWrap.className = 'filing-docs';
-      if (f.documents.length > 0) {
-        for (const doc of f.documents) {
-          const a = document.createElement('a');
-          a.href = aksjonaerDocumentUrl(company.id, f.id, doc.document_type);
-          a.textContent = doc.filename;
-          docsWrap.append(a);
-        }
-      } else {
-        const a = document.createElement('a');
-        a.href = aksjonaerDocumentUrl(company.id, f.id, 'hovedskjema');
-        a.textContent = 'Hovedskjema (XML)';
-        docsWrap.append(a);
-      }
-      li.append(docsWrap);
-    }
-    return li;
-  }
-
   function renderSubmission(data: AksjonaerYear): void {
-    const writable = mayWrite();
-    const step = submissionStep(data, writable);
-    show(el('#step-read_only'), step === 'read_only');
-    show(el('#step-blocked'), step === 'blocked');
-    show(el('#step-not_configured'), step === 'not_configured');
-    show(el('#step-needs_systembruker'), step === 'needs_systembruker');
-    show(sendForm, step === 'ready');
-
-    const pill = el('#send-state-pill');
-    const hasConfirmed = data.filings.some((f) => f.status === 'bekreftet');
-    if (hasConfirmed) {
-      pill.textContent = 'Innsendt';
-      pill.dataset.tone = 'ok';
-      show(pill, true);
-    } else if (step === 'ready') {
-      pill.textContent = 'Klar til innsending';
-      pill.dataset.tone = 'ok';
-      show(pill, true);
-    } else if (step === 'blocked') {
-      pill.textContent = 'Mangler opplysninger';
-      pill.dataset.tone = 'error';
-      show(pill, true);
-    } else if (step === 'needs_systembruker') {
-      pill.textContent = 'Trenger Altinn';
-      pill.dataset.tone = 'warn';
-      show(pill, true);
-    } else {
-      show(pill, false);
-    }
-
-    if (step === 'ready') {
-      const classSel = el<HTMLSelectElement>('#send-class');
-      classSel.replaceChildren(
-        ...data.classes.map((sc) => {
-          const opt = document.createElement('option');
-          opt.value = String(sc.id);
-          opt.textContent = `${sc.code} ${sc.name} (${sc.shareholders.length} aksjonærer)`;
-          return opt;
-        }),
-      );
-      show(el('#send-class-wrap'), data.classes.length > 1);
-
-      const emailInp = el<HTMLInputElement>('#send-email');
-      if (!emailInp.value && data.contact_email_default) emailInp.value = data.contact_email_default;
-      const nameInp = el<HTMLInputElement>('#send-name');
-      if (!nameInp.value && data.contact_name_default) nameInp.value = data.contact_name_default;
-      const roleInp = el<HTMLInputElement>('#send-role');
-      if (!roleInp.value && data.contact_role_default) roleInp.value = data.contact_role_default;
-      const phoneInp = el<HTMLInputElement>('#send-phone');
-      if (!phoneInp.value && data.contact_phone_default) phoneInp.value = data.contact_phone_default;
-
-      sendContactDetails.open = !emailInp.value.trim();
-      updateContactSummary();
-      sendConfirm.checked = false;
-      updateSendConfirmation();
-    }
-
-    // Samlet XML-nedlasting i en rolig sammenleggbar linje i stedet for knapper på hver tabellrad.
-    const xmlFold = el<HTMLDetailsElement>('#xml-downloads-details');
-    const xmlList = el('#xml-downloads-list');
-    if (writable && data.classes.length > 0) {
-      const links: HTMLAnchorElement[] = [];
-      for (const sc of data.classes) {
-        const hoved = document.createElement('a');
-        hoved.href = aksjonaerXmlUrl(company.id, data.year, sc.code, 'hovedskjema');
-        hoved.target = '_blank';
-        hoved.rel = 'noopener noreferrer';
-        hoved.textContent =
-          data.classes.length > 1
-            ? `Hovedskjema ${sc.code} (XML)`
-            : 'Last ned hovedskjema (RF-1086 XML)';
-        links.push(hoved);
-        for (const h of sc.shareholders) {
-          const under = document.createElement('a');
-          under.href = aksjonaerXmlUrl(
-            company.id,
-            data.year,
-            sc.code,
-            'underskjema',
-            h.shareholder_id,
-          );
-          under.target = '_blank';
-          under.rel = 'noopener noreferrer';
-          under.textContent =
-            data.classes.length > 1
-              ? `Underskjema: ${h.name} (${sc.code})`
-              : `Underskjema: ${h.name}`;
-          links.push(under);
-        }
-      }
-      xmlList.replaceChildren(...links);
-      show(xmlFold, true);
-    } else {
-      show(xmlFold, false);
-    }
-
-    const latestList = el('#filings');
-    const olderFold = el<HTMLDetailsElement>('#older-filings-fold');
-    const olderList = el('#older-filings');
-    if (data.filings.length > 0) {
-      latestList.replaceChildren(renderFilingItem(data.filings[0]));
-      const older = data.filings.slice(1);
-      if (older.length > 0) {
-        olderList.replaceChildren(...older.map(renderFilingItem));
-        el('#older-filings-summary').textContent = `Tidligere innsendinger (${older.length})`;
-        show(olderFold, true);
-      } else {
-        show(olderFold, false);
-      }
-      show(el('#history'), true);
-    } else {
-      show(el('#history'), false);
-    }
+    if (!company) return;
+    renderSubmissionSection(data, {
+      companyId: company.id,
+      orgnr: company.orgnr,
+      writable: mayWrite(),
+      sendInFlight,
+      sendForm,
+      sendContactDetails,
+      sendConfirm,
+      sendSubmit,
+      sendStatus,
+      blobDownloader,
+    });
   }
 
   function applyDefaultFoldStates(data: AksjonaerYear): void {
+    if (!company) return;
     const key = `${company.id}:${data.year}`;
     if (foldInitKey === key) return;
     foldInitKey = key;
@@ -2073,7 +1793,7 @@ import '../styles/aksjonaer.css';
   }
 
   async function maybeAutoFetch(data: AksjonaerYear): Promise<void> {
-    if (autoFetchInFlight) return;
+    if (autoFetchInFlight || !company) return;
     const targetCompanyId = company.id;
     const targetYear = data.year;
     const yearKey = `${targetCompanyId}:${targetYear}`;
@@ -2102,9 +1822,12 @@ import '../styles/aksjonaer.css';
         );
         if (!view || view.company_id !== targetCompanyId || view.year !== targetYear) return;
         if (res.share_class_created) {
-          setStatus(autoStatus, 'Hentet fra Brønnøysund og opprettet 01 Ordinære aksjer.', 'ok');
           foldInitKey = null;
-          await refresh(false);
+          await refreshAfterWrite(
+            () => refresh(false),
+            autoStatus,
+            'Hentet fra Brønnøysund og opprettet 01 Ordinære aksjer.',
+          );
         } else {
           setStatus(autoStatus, '');
           view = { ...view, register_prefill: res.register_prefill };
@@ -2116,13 +1839,12 @@ import '../styles/aksjonaer.css';
         try {
           const res = await importAksjonaerPrefill(targetCompanyId, targetYear);
           if (!view || view.company_id !== targetCompanyId || view.year !== targetYear) return;
-          setStatus(
+          foldInitKey = null;
+          await refreshAfterWrite(
+            () => refresh(false),
             autoStatus,
             `Hentet ${res.share_classes_imported} aksjeklasse(r) og ${res.shareholders_imported} aksjonær(er) fra fjorårets oppgave hos Skatteetaten.`,
-            'ok',
           );
-          foldInitKey = null;
-          await refresh(false);
         } catch (err: unknown) {
           if (
             err instanceof ApiError &&
@@ -2149,13 +1871,18 @@ import '../styles/aksjonaer.css';
           : { code: '01', name: 'Ordinære aksjer' };
         await createShareClass(targetCompanyId, payload);
         if (!view || view.company_id !== targetCompanyId || view.year !== targetYear) return;
-        setStatus(autoStatus, 'Opprettet 01 Ordinære aksjer fra Brønnøysund.', 'ok');
         foldInitKey = null;
-        await refresh(false);
+        await refreshAfterWrite(
+          () => refresh(false),
+          autoStatus,
+          'Opprettet 01 Ordinære aksjer fra Brønnøysund.',
+        );
       }
     } catch {
       // Automatisk henting er et hjelpemiddel, aldri en sperre for å føre aksjeeierboken.
-      setStatus(autoStatus, '');
+      if (view && view.company_id === targetCompanyId && view.year === targetYear) {
+        setStatus(autoStatus, '');
+      }
     } finally {
       autoFetchInFlight = false;
     }
@@ -2167,15 +1894,52 @@ import '../styles/aksjonaer.css';
   }
 
   const refreshSeq = createRequestSequence();
-  async function refresh(runAuto = true): Promise<void> {
+  async function refresh(runAuto = true, requestedYear?: number): Promise<void> {
+    if (!company) return;
     const ticket = refreshSeq.next();
-    const data = await getAksjonaer(company.id, year ?? undefined);
-    if (!refreshSeq.isCurrent(ticket)) return;
-    view = data; year = data.year; renderAll(data);
-    if (runAuto) void maybeAutoFetch(data);
+    const targetYear = requestedYear ?? year ?? undefined;
+    try {
+      const data = await getAksjonaer(company.id, targetYear);
+      if (!refreshSeq.isCurrent(ticket)) return;
+      view = data;
+      year = data.year;
+      if (requestedYear !== undefined) {
+        history.replaceState(null, '', `/aksjonaer/#${data.year}`);
+      }
+      renderAll(data);
+      if (runAuto) void maybeAutoFetch(data);
+    } catch (error: unknown) {
+      if (!refreshSeq.isCurrent(ticket)) return;
+      throw error;
+    }
   }
 
   // --- Event wiring ---------------------------------------------------------------
+
+  const aksjeeierbokPdfLink = el<HTMLAnchorElement>('#aksjeeierbok-pdf');
+  aksjeeierbokPdfLink.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (!company || !view) return;
+    const targetCompany = company;
+    const targetYear = view.year;
+    const slug = companyFileSlug({ id: targetCompany.id, orgnr: targetCompany.orgnr });
+    void blobDownloader.download({
+      fetchBlob: () => downloadAksjeeierbokPdf(targetCompany.id, targetYear),
+      filename: `Aksjeeierbok-${slug}-${targetYear}.pdf`,
+      fallbackFilename: `Aksjeeierbok-${targetYear}.pdf`,
+      trigger: aksjeeierbokPdfLink,
+      statusEl: pageStatus,
+      fallbackError: t(
+        'Klarte ikke å laste ned aksjeeierbok PDF.',
+        'Could not download the shareholder register PDF.',
+      ),
+    });
+  });
+
+  window.addEventListener('pagehide', () => {
+    scrubAllAksjonaerPii(holderForm, eventForm);
+    blobDownloader.revokeAll();
+  });
 
   el('#next-step-btn').addEventListener('click', () => {
     nextStepAction?.();
@@ -2199,8 +1963,10 @@ import '../styles/aksjonaer.css';
 
   classForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const editId = el<HTMLInputElement>('#class-edit-id').value.trim();
+    if (!company || !mayWrite()) return;
     const saveBtn = el<HTMLButtonElement>('#class-save');
+    if (saveBtn.disabled) return;
+    const editId = el<HTMLInputElement>('#class-edit-id').value.trim();
     saveBtn.disabled = true;
     setStatus(classStatus, '');
     const commonPayload = readShareClassFormPayload(classForm, editId);
@@ -2211,22 +1977,15 @@ import '../styles/aksjonaer.css';
           ...commonPayload,
         });
     void req
-      .then(async () => {
+      .then(() => {
         show(classForm, false);
         classForm.reset();
         el<HTMLInputElement>('#class-edit-id').value = '';
         el<HTMLSelectElement>('#class-code').disabled = false;
-        await refresh();
+        return refreshAfterWrite(() => refresh(), pageStatus, t('Aksjeklassen er lagret.', 'Share class saved.'));
       })
-      .catch((error: unknown) => {
-        setStatus(
-          classStatus,
-          error instanceof ApiError ? error.message : 'Klarte ikke å lagre aksjeklassen.',
-        );
-      })
-      .finally(() => {
-        saveBtn.disabled = false;
-      });
+      .catch((error: unknown) => setStatus(classStatus, error instanceof ApiError ? error.message : 'Klarte ikke å lagre aksjeklassen.'))
+      .finally(() => { saveBtn.disabled = false; });
   });
 
   el('#toggle-xml-import-form').addEventListener('click', () => {
@@ -2243,39 +2002,35 @@ import '../styles/aksjonaer.css';
 
   xmlImportForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (year === null) return;
+    if (!company || !mayWrite() || year === null) return;
+    const submitBtn = el<HTMLButtonElement>('#xml-import-submit');
+    if (submitBtn.disabled) return;
     const files = Array.from(xmlImportFiles.files ?? []);
     if (files.length === 0) {
       setStatus(prefillStatus, 'Velg minst en RF-1086 XML- eller ZIP-fil først.');
       return;
     }
-    const submitBtn = el<HTMLButtonElement>('#xml-import-submit');
+    const targetCompanyId = company.id;
+    const targetYear = year;
     submitBtn.disabled = true;
     setStatus(prefillStatus, 'Importerer RF-1086 fra XML …', 'ok');
-    void importAksjonaerXml(company.id, year, files)
-      .then(async (res) => {
+    void importAksjonaerXml(targetCompanyId, targetYear, files)
+      .then((res) => {
         show(xmlImportForm, false);
         xmlImportFiles.value = '';
-        setStatus(
-          prefillStatus,
-          `Importerte ${res.share_classes_imported} aksjeklasse(r) og ${res.shareholders_imported} aksjonær(er) fra RF-1086 XML.`,
-          'ok',
-        );
-        await refresh();
+        if (view && (view.company_id !== targetCompanyId || view.year !== targetYear)) return;
+        return refreshAfterWrite(() => refresh(), prefillStatus, `Importerte ${res.share_classes_imported} aksjeklasse(r) og ${res.shareholders_imported} aksjonær(er) fra RF-1086 XML.`);
       })
       .catch((error: unknown) => {
-        setStatus(
-          prefillStatus,
-          error instanceof ApiError ? error.message : 'Klarte ikke å importere RF-1086 XML.',
-        );
+        if (view && (view.company_id !== targetCompanyId || view.year !== targetYear)) return;
+        setStatus(prefillStatus, error instanceof ApiError ? error.message : 'Klarte ikke å importere RF-1086 XML.');
       })
-      .finally(() => {
-        submitBtn.disabled = false;
-      });
+      .finally(() => { submitBtn.disabled = false; });
   });
 
   el('#prefill-btn').addEventListener('click', () => {
-    if (year === null) return;
+    if (!company || !mayWrite() || year === null) return;
+    const targetCompanyId = company.id;
     const targetYear = year;
     const btn = el<HTMLButtonElement>('#prefill-btn');
     if (btn.disabled) return;
@@ -2284,25 +2039,22 @@ import '../styles/aksjonaer.css';
     btn.textContent = 'Henter fra Skatteetaten …';
     importFold.open = true;
     setStatus(prefillStatus, 'Henter fjorårets aksjonærregisteroppgave fra Skatteetaten …', 'ok');
-    void importAksjonaerPrefill(company.id, targetYear)
-      .then(async (res) => {
-        setStatus(
-          prefillStatus,
-          `Importerte ${res.share_classes_imported} aksjeklasse(r) og ${res.shareholders_imported} aksjonær(er) fra Skatteetaten.`,
-          'ok',
-        );
-        await refresh();
+    void importAksjonaerPrefill(targetCompanyId, targetYear)
+      .then((res) => {
+        if (view && (view.company_id !== targetCompanyId || view.year !== targetYear)) return;
+        return refreshAfterWrite(() => refresh(), prefillStatus, `Importerte ${res.share_classes_imported} aksjeklasse(r) og ${res.shareholders_imported} aksjonær(er) fra Skatteetaten.`);
       })
       .catch((error: unknown) => {
         if (
           error instanceof ApiError &&
           (error.code === 'aksjonaer_prefill_not_found' || error.status === 409)
         ) {
-          prefillNotFoundYears.add(`${company.id}:${targetYear}`);
-          if (view && view.year === targetYear) {
+          prefillNotFoundYears.add(`${targetCompanyId}:${targetYear}`);
+          if (view && view.company_id === targetCompanyId && view.year === targetYear) {
             renderClassesAndImport(view);
           }
         }
+        if (view && (view.company_id !== targetCompanyId || view.year !== targetYear)) return;
         setStatus(
           prefillStatus,
           error instanceof ApiError
@@ -2312,41 +2064,49 @@ import '../styles/aksjonaer.css';
       })
       .finally(() => {
         btn.textContent = origText;
+        const activeYear = view?.year ?? targetYear;
         const pState = skatteetatenPrefillState({
-          year: targetYear,
+          year: activeYear,
           registerPrefill: view?.register_prefill ?? null,
-          notFoundForYear: prefillNotFoundYears.has(`${company.id}:${targetYear}`),
+          notFoundForYear: prefillNotFoundYears.has(`${targetCompanyId}:${activeYear}`),
         });
         btn.disabled = pState.disabled;
       });
   });
 
-  function runRegisterPrefill(createShareClassFlag: boolean, btn: HTMLButtonElement): void {
-    if (year === null) return;
+  function runRegisterPrefill(
+    createShareClassFlag: boolean,
+    btn: HTMLButtonElement,
+    statusEl: HTMLElement = prefillStatus,
+  ): void {
+    if (!company || !mayWrite() || year === null || btn.disabled) return;
+    const targetCompanyId = company.id;
+    const targetYear = year;
     const origText = btn.textContent ?? 'Hent fra Brønnøysund';
     btn.disabled = true;
     btn.textContent = 'Henter fra Brønnøysund …';
     setStatus(
-      prefillStatus,
+      statusEl,
       createShareClassFlag
         ? 'Henter fra Brønnøysundregistrene og oppretter aksjeklasse …'
         : 'Henter aksjekapital og roller fra Brønnøysundregistrene …',
       'ok',
     );
-    void fetchAksjonaerFromRegister(company.id, year, createShareClassFlag)
-      .then(async (res) => {
+    void fetchAksjonaerFromRegister(targetCompanyId, targetYear, createShareClassFlag)
+      .then((res) => {
+        if (view && (view.company_id !== targetCompanyId || view.year !== targetYear)) return;
         const facts = registerPrefillFacts(res.register_prefill, kroner, isoDate);
         const factSuffix = facts.length > 0 ? `: ${facts.join(' · ')}.` : '.';
         const msg = res.share_class_created
           ? `Opprettet 01 Ordinære aksjer fra Brønnøysund${factSuffix}`
           : `Oppdatert fra Brønnøysund${factSuffix}`;
-        setStatus(prefillStatus, msg, 'ok');
-        await refresh();
+        return refreshAfterWrite(() => refresh(), statusEl, msg);
       })
       .catch((error: unknown) => {
-        importFold.open = true;
+        if (view && (view.company_id !== targetCompanyId || view.year !== targetYear)) return;
+        if (statusEl === prefillStatus) importFold.open = true;
         setStatus(
-          prefillStatus,
+          statusEl,
           error instanceof ApiError
             ? error.message
             : 'Klarte ikke å hente opplysninger fra Brønnøysundregistrene.',
@@ -2366,10 +2126,10 @@ import '../styles/aksjonaer.css';
     if (holderForm.hidden) {
       openHolderForm();
     } else {
-      show(holderForm, false);
+      closeHolderForm();
     }
   });
-  el('#holder-cancel').addEventListener('click', () => show(holderForm, false));
+  el('#holder-cancel').addEventListener('click', closeHolderForm);
   el('#holder-kind').addEventListener('change', syncHolderKindFields);
 
   el('#holder-name').addEventListener('input', () => {
@@ -2413,29 +2173,24 @@ import '../styles/aksjonaer.css';
 
   holderForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!company || !mayWrite()) return;
+    const saveBtn = el<HTMLButtonElement>('#holder-save');
+    if (saveBtn.disabled) return;
     const editId = el<HTMLInputElement>('#holder-edit-id').value.trim();
     const payload = readShareholderFormPayload(holderForm, editId);
 
-    const saveBtn = el<HTMLButtonElement>('#holder-save');
     saveBtn.disabled = true;
     setStatus(holderStatus, '');
     const req = editId
       ? updateShareholder(company.id, Number(editId), payload)
       : createShareholder(company.id, payload);
     void req
-      .then(async () => {
-        show(holderForm, false);
-        await refresh();
+      .then(() => {
+        closeHolderForm();
+        return refreshAfterWrite(() => refresh(), pageStatus, t('Aksjonæren er lagret.', 'Shareholder saved.'));
       })
-      .catch((error: unknown) => {
-        setStatus(
-          holderStatus,
-          error instanceof ApiError ? error.message : 'Klarte ikke å lagre aksjonæren.',
-        );
-      })
-      .finally(() => {
-        saveBtn.disabled = false;
-      });
+      .catch((error: unknown) => setStatus(holderStatus, error instanceof ApiError ? error.message : 'Klarte ikke å lagre aksjonæren.'))
+      .finally(() => { saveBtn.disabled = false; });
   });
 
   el('#toggle-event-form').addEventListener('click', () => {
@@ -2448,12 +2203,14 @@ import '../styles/aksjonaer.css';
       if (el<HTMLSelectElement>('#ev-type').value === 'stiftelse' && !hasStiftelse) {
         applyStiftelseDefaults();
       } else {
-        el('#ev-lines').replaceChildren();
+        const linesHost = el('#ev-lines');
+        scrubEventLinesPii(linesHost);
+        linesHost.replaceChildren();
         addEventLineRow();
       }
       show(eventForm, true);
     } else {
-      show(eventForm, false);
+      closeEventForm();
     }
   });
   el('#prefill-stiftelse-btn').addEventListener('click', openStiftelseForm);
@@ -2462,10 +2219,7 @@ import '../styles/aksjonaer.css';
     const pending = unmatchedBookedDividends(view.booked_dividends ?? [], view.events);
     if (pending.length > 0) openBookedDividendForm(pending[0]);
   });
-  el('#ev-cancel').addEventListener('click', () => {
-    clearStiftelseDefaults();
-    show(eventForm, false);
-  });
+  el('#ev-cancel').addEventListener('click', closeEventForm);
   el('#ev-type').addEventListener('change', () => {
     syncEventFormFields();
     const hasStiftelse = Boolean(view?.events.some((ev) => ev.event_type === 'stiftelse'));
@@ -2473,7 +2227,9 @@ import '../styles/aksjonaer.css';
       applyStiftelseDefaults();
     } else {
       clearStiftelseDefaults();
-      el('#ev-lines').replaceChildren();
+      const linesHost = el('#ev-lines');
+      scrubEventLinesPii(linesHost);
+      linesHost.replaceChildren();
       addEventLineRow();
     }
   });
@@ -2484,45 +2240,48 @@ import '../styles/aksjonaer.css';
 
   eventForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const payload = readEventFormPayload(eventForm);
+    if (!company || !mayWrite()) return;
     const saveBtn = el<HTMLButtonElement>('#ev-save');
+    if (saveBtn.disabled) return;
+    const payload = readEventFormPayload(eventForm);
     saveBtn.disabled = true;
     setStatus(eventStatus, '');
     void createShareEvent(company.id, payload)
-      .then(async () => {
-        show(eventForm, false);
-        await refresh();
+      .then(() => {
+        closeEventForm();
+        return refreshAfterWrite(() => refresh(), pageStatus, t('Hendelsen er lagret.', 'Event saved.'));
       })
-      .catch((error: unknown) => {
-        setStatus(
-          eventStatus,
-          error instanceof ApiError ? error.message : 'Klarte ikke å lagre hendelsen.',
-        );
-      })
-      .finally(() => {
-        saveBtn.disabled = false;
-      });
+      .catch((error: unknown) => setStatus(eventStatus, error instanceof ApiError ? error.message : 'Klarte ikke å lagre hendelsen.'))
+      .finally(() => { saveBtn.disabled = false; });
   });
 
   el('#send-class').addEventListener('change', () => {
     sendConfirm.checked = false;
-    updateSendConfirmation();
+    updateSendConfirmation(view, sendConfirm, sendSubmit, sendInFlight);
   });
-  sendConfirm.addEventListener('change', updateSendConfirmation);
+  sendConfirm.addEventListener('change', () =>
+    updateSendConfirmation(view, sendConfirm, sendSubmit, sendInFlight),
+  );
   for (const id of ['#send-email', '#send-name', '#send-role', '#send-phone']) {
     el(id).addEventListener('input', updateContactSummary);
   }
 
   sendForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!view || !sendConfirm.checked) return;
-    const shareClassId = Number(el<HTMLSelectElement>('#send-class').value);
+    if (!company || !mayWrite() || !view || !sendConfirm.checked || sendInFlight) return;
+    const targetCompanyId = company.id;
+    const targetYear = view.year;
+    const sendClassSel = el<HTMLSelectElement>('#send-class');
+    const shareClassId = Number(sendClassSel.value);
+    sendInFlight = true;
     sendSubmit.disabled = true;
     sendConfirm.disabled = true;
+    sendClassSel.disabled = true;
+    syncYearNavButtons();
     setStatus(sendStatus, 'Sender hovedskjema og underskjemaer til Skatteetaten …', 'ok');
 
-    void sendAksjonaer(company.id, {
-      aar: view.year,
+    void sendAksjonaer(targetCompanyId, {
+      aar: targetYear,
       share_class_id: Number.isNaN(shareClassId) ? null : shareClassId,
       contact_email: el<HTMLInputElement>('#send-email').value.trim() || null,
       contact_name: el<HTMLInputElement>('#send-name').value.trim() || null,
@@ -2531,13 +2290,13 @@ import '../styles/aksjonaer.css';
       bekreftet: true,
     })
       .then(async (filing) => {
-        setStatus(
-          sendStatus,
-          `Aksjonærregisteroppgaven for ${filing.year} er bekreftet mottatt av Skatteetaten` +
-            (filing.leveranse_referanse ? ` (referanse ${filing.leveranse_referanse}).` : '.'),
-          'ok',
-        );
-        await refresh();
+        const outcome = rf1086SubmitOutcome(filing);
+        if (outcome.tone === 'error') {
+          setStatus(sendStatus, outcome.message, 'error');
+          await refresh().catch(() => undefined);
+          return;
+        }
+        await refreshAfterWrite(() => refresh(), sendStatus, outcome.message);
       })
       .catch(async (error: unknown) => {
         setStatus(
@@ -2549,25 +2308,33 @@ import '../styles/aksjonaer.css';
         await refresh().catch(() => undefined);
       })
       .finally(() => {
+        sendInFlight = false;
         sendConfirm.disabled = false;
-        updateSendConfirmation();
+        sendClassSel.disabled = false;
+        syncYearNavButtons();
+        updateSendConfirmation(view, sendConfirm, sendSubmit, sendInFlight);
       });
   });
 
   function changeYear(step: number): void {
-    if (year === null) return;
-    year += step;
-    history.replaceState(null, '', `/aksjonaer/#${year}`);
+    if (!company || year === null || sendInFlight) return;
+    const nextYear = year + step;
+    if (nextYear < MIN_YEAR || nextYear > MAX_YEAR) return;
+    closeHolderForm();
+    closeEventForm();
+    show(classForm, false);
+    show(xmlImportForm, false);
+    xmlImportFiles.value = '';
     setStatus(sendStatus, '');
     setStatus(prefillStatus, '');
     setStatus(autoStatus, '');
-    void refresh().catch((error: unknown) => {
+    void refresh(true, nextYear).catch((error: unknown) => {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Klarte ikke å hente året.');
     });
   }
 
-  el('#year-prev').addEventListener('click', () => changeYear(-1));
-  el('#year-next').addEventListener('click', () => changeYear(1));
+  yearPrevBtn.addEventListener('click', () => changeYear(-1));
+  yearNextBtn.addEventListener('click', () => changeYear(1));
 
   void loadSession().then(async (session) => {
     if (session === null) {

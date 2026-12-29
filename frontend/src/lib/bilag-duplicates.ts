@@ -10,7 +10,6 @@
  */
 
 import type { DuplicateDocumentMatch } from './api';
-import { isoDate } from './format';
 import { t } from './i18n';
 
 export interface FileDuplicateGroup {
@@ -114,75 +113,9 @@ export function groupDuplicateFiles(
   return groups;
 }
 
-function duplicateVoucherRef(
-  match: Pick<DuplicateDocumentMatch, 'voucher_no' | 'journal_id'>,
-): string {
-  const journal = (match.journal_id ?? '').trim();
-  return journal ? `${journal} ${match.voucher_no}` : match.voucher_no;
-}
-
-/**
- * Whether a backend warning string in `InvoiceSuggestion.warnings` is already
- * represented by our dedicated duplicate-file banner. Filtering these out of
- * `#doc-warnings` prevents showing the exact same warning twice on `/kontantstrom/`.
- */
-export function isDuplicateWarningLine(
-  warning: string,
-  matches: readonly DuplicateDocumentMatch[],
-): boolean {
-  if (matches.length === 0) return false;
-  return matches.some((match) => {
-    const ref = duplicateVoucherRef(match);
-    return (
-      warning.includes(`er kanskje allerede lastet opp (bilag ${ref}`) ||
-      warning.includes(`er kanskje allerede lastet opp (bilag ${match.voucher_no}`) ||
-      warning.includes(`may already have been uploaded (voucher ${ref}`) ||
-      warning.includes(`may already have been uploaded (voucher ${match.voucher_no}`)
-    );
-  });
-}
-
 /** Headline for the duplicate warning card above the entry fields. */
 export function duplicateWarningHeading(groupCount: number): string {
   return groupCount === 1
     ? t('Denne filen er kanskje allerede lastet opp', 'This file may already have been uploaded')
     : t('Disse filene er kanskje allerede lastet opp', 'These files may already have been uploaded');
-}
-
-/** Short factual summary of one existing voucher that already carries the file. */
-export function duplicateVoucherSummary(match: DuplicateDocumentMatch): string {
-  const when = isoDate(match.occurred_on);
-  const desc = match.description.trim();
-  const ref = duplicateVoucherRef(match);
-  const base = t(`Bilag ${ref} (${when})`, `Voucher ${ref} (${when})`);
-  return desc ? `${base}: ${desc}` : base;
-}
-
-/**
- * Confirmation text when attaching a file directly onto an existing register row
- * and that exact file already sits on an active voucher.
- */
-export function duplicateRowConfirmMessage(groups: readonly FileDuplicateGroup[]): string {
-  const lines = groups.map((group) => {
-    const first = group.matches[0]!;
-    const extra = group.matches.length - 1;
-    const suffix = extra > 0 ? t(` (+ ${extra} til)`, ` (+ ${extra} more)`) : '';
-    const quoted = t(`«${group.filename}»`, `"${group.filename}"`);
-    return `${quoted}: ${duplicateVoucherSummary(first)}${suffix}`;
-  });
-  const intro =
-    groups.length === 1
-      ? t(
-          'Denne filen er kanskje allerede lastet opp:',
-          'This file may already have been uploaded:',
-        )
-      : t(
-          'Disse filene er kanskje allerede lastet opp:',
-          'These files may already have been uploaded:',
-        );
-  const question =
-    groups.length === 1
-      ? t('Vil du legge ved filen likevel?', 'Do you want to attach the file anyway?')
-      : t('Vil du legge ved filene likevel?', 'Do you want to attach the files anyway?');
-  return `${intro}\n\n${lines.join('\n')}\n\n${question}`;
 }

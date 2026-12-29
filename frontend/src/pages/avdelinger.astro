@@ -129,7 +129,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </section>
 
     <p class="card-hint reader-note" id="reader-note" hidden>
-      Bare en administrator eller eier kan sette opp avdelinger, prosjekter og driftsgrener.
+      Bare en administrator, regnskapsfører eller eier kan sette opp avdelinger, prosjekter og driftsgrener.
     </p>
   </div>
 </BaseLayout>
@@ -292,9 +292,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type DimensionSuggestions,
     type DimensionValue,
   } from '../lib/api';
+  import { createRequestSequence, refreshAfterWrite, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, kroner } from '../lib/format';
+  import { companyOrgnrLabel, kroner, osloToday } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -316,8 +317,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const newForm = el<HTMLFormElement>('#new-form');
   const newKind = el<HTMLSelectElement>('#new-kind');
 
-  let company: Company;
-  let year = new Date().getFullYear();
+  let company: Company | undefined;
+  let year = Number(osloToday().slice(0, 4));
   let dimensions: Dimension[] = [];
   let suggestions: DimensionSuggestions | null = null;
   let chosenId: number | null = null;
@@ -326,15 +327,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // Spurt der svaret brukes, aldri tatt vare på: selskapet på skjermen kan
   // bytte, og en tillatelse kopiert ut før det er en tillatelse for et annet.
-  const mayChange = (): boolean => canInCompany(company, 'ledger:chart');
+  const mayChange = (): boolean => company !== undefined && canInCompany(company, 'ledger:chart');
   const isFarm = (): boolean => suggestions?.landbruk === true;
 
-  function button(label: string, onClick: () => void, primary = false): HTMLButtonElement {
+  function button(label: string, onClick: (btn: HTMLButtonElement) => void, primary = false): HTMLButtonElement {
     const node = document.createElement('button');
     node.type = 'button';
     node.className = `btn ${primary ? 'btn-primary' : 'btn-ghost'} btn-small`;
     node.textContent = label;
-    node.addEventListener('click', onClick);
+    node.addEventListener('click', () => onClick(node));
     return node;
   }
 
@@ -355,58 +356,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return [cell(kroner(figures.income), true), cell(kroner(figures.costs), true), cell(kroner(figures.result), true)];
   }
 
+  const reportSeq = createRequestSequence();
+
   async function drawReport(): Promise<void> {
+    if (company === undefined) return;
+    const companyId = company.id;
     const dimension = dimensions.find((item) => item.id === chosenId);
     if (dimension === undefined) return;
+    const targetYear = year;
     el('#report-title').textContent = `Resultat per ${dimension.description.toLowerCase()}`;
     setStatus(reportStatus, '');
     const body = el<HTMLTableSectionElement>('#report-rows');
-    try {
-      const found = await getDimensionResult(company.id, dimension.id, year);
-      body.replaceChildren();
-      const rows: [DimensionResultRow, string][] = [
-        ...found.rows.map((row): [DimensionResultRow, string] => [row, 'verdi']),
-        [found.unallocated, 'uten'],
-        [found.total, 'sum'],
-      ];
-      for (const [row, kind] of rows) {
-        const line = document.createElement('tr');
-        line.dataset.kind = kind;
-        const name = label(row) + (row.is_active ? '' : ' (deaktivert)');
-        line.append(cell(name), ...figureCells(row.total));
-        body.append(line);
-      }
-      const partly = el('#report-partly');
-      partly.textContent =
-        found.partly_allocated > 0
-          ? `${found.partly_allocated} linjer fra et annet program var bare delvis fordelt. Resten står under «${found.unallocated.description}».`
-          : '';
-      show(partly, found.partly_allocated > 0);
-
-      const head = el<HTMLTableSectionElement>('#months-head');
-      const headRow = document.createElement('tr');
-      const first = document.createElement('th');
-      first.textContent = 'Resultat';
-      headRow.append(first);
-      for (const month of MONTHS) {
-        const th = document.createElement('th');
-        th.className = 'num';
-        th.textContent = month;
-        headRow.append(th);
-      }
-      head.replaceChildren(headRow);
-      const months = el<HTMLTableSectionElement>('#months-rows');
-      months.replaceChildren();
-      for (const [row, kind] of rows) {
-        const line = document.createElement('tr');
-        line.dataset.kind = kind;
-        line.append(cell(label(row)), ...row.months.map((month) => cell(kroner(month.result), true)));
-        months.append(line);
-      }
-    } catch (error: unknown) {
-      body.replaceChildren();
-      setStatus(reportStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet resultatet.');
-    }
+    await runLatest(
+      reportSeq,
+      () => getDimensionResult(companyId, dimension.id, targetYear),
+      (found) => {
+        body.replaceChildren();
+        const rows: [DimensionResultRow, string][] = [
+          ...found.rows.map((row): [DimensionResultRow, string] => [row, 'verdi']),
+          [found.unallocated, 'uten'],
+          [found.total, 'sum'],
+        ];
+        for (const [row, kind] of rows) {
+          const line = document.createElement('tr');
+          line.dataset.kind = kind;
+          line.append(cell(label(row) + (row.is_active ? '' : ' (deaktivert)')), ...figureCells(row.total));
+          body.append(line);
+        }
+        const partly = el('#report-partly');
+        partly.textContent = found.partly_allocated > 0 ? `${found.partly_allocated} linjer fra et annet program var bare delvis fordelt. Resten står under «${found.unallocated.description}».` : '';
+        show(partly, found.partly_allocated > 0);
+        const headRow = document.createElement('tr');
+        const first = document.createElement('th'); first.textContent = 'Resultat'; headRow.append(first);
+        for (const month of MONTHS) { const th = document.createElement('th'); th.className = 'num'; th.textContent = month; headRow.append(th); }
+        el<HTMLTableSectionElement>('#months-head').replaceChildren(headRow);
+        const months = el<HTMLTableSectionElement>('#months-rows');
+        months.replaceChildren();
+        for (const [row, kind] of rows) {
+          const line = document.createElement('tr'); line.dataset.kind = kind;
+          line.append(cell(label(row)), ...row.months.map((month) => cell(kroner(month.result), true)));
+          months.append(line);
+        }
+      },
+      (error) => { body.replaceChildren(); setStatus(reportStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet resultatet.'); },
+    );
   }
 
   function drawReportPicker(): void {
@@ -436,20 +429,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Oppsettet -----------------------------------------------------------
 
-  async function act(work: () => Promise<Dimension[] | void>, done: string): Promise<void> {
+  async function act(work: () => Promise<Dimension[] | void>, done: string, trigger?: HTMLButtonElement): Promise<void> {
+    if (company === undefined || !mayChange() || trigger?.disabled) return;
+    const companyId = company.id;
+    if (trigger) trigger.disabled = true;
     setStatus(setupStatus, '');
+    let answer: Dimension[] | void;
     try {
-      const answer = await work();
+      answer = await work();
       editing = null;
-      dimensions = answer ?? (await listDimensions(company.id));
-      await drawAll();
-      setStatus(setupStatus, done, 'ok');
     } catch (error: unknown) {
+      if (trigger) trigger.disabled = false;
       setStatus(setupStatus, error instanceof ApiError ? error.message : 'Ble ikke lagret.');
+      return;
     }
+    await refreshAfterWrite(async () => {
+      dimensions = answer ?? (await listDimensions(companyId));
+      await drawAll();
+    }, setupStatus, done);
   }
 
-  function renameEditor(current: string, save: (name: string) => void): HTMLDivElement {
+  function renameEditor(current: string, save: (name: string, btn: HTMLButtonElement) => void): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'row-edit';
     const input = document.createElement('input');
@@ -459,7 +459,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     input.setAttribute('aria-label', 'Navn');
     wrap.append(
       input,
-      button('Lagre', () => save(input.value.trim()), true),
+      button('Lagre', (btn) => save(input.value.trim(), btn), true),
       button('Avbryt', () => {
         editing = null;
         drawSetup();
@@ -474,8 +474,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const name = document.createElement('td');
     if (editing?.what === 'value' && editing.id === value.id) {
       name.append(
-        renameEditor(value.description, (description) => {
-          void act(() => updateDimensionValue(company.id, value.id, { description }), 'Lagret.');
+        renameEditor(value.description, (description, btn) => {
+          void act(() => updateDimensionValue(company!.id, value.id, { description }), 'Lagret.', btn);
         }),
       );
     } else {
@@ -489,27 +489,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           editing = { what: 'value', id: value.id };
           drawSetup();
         }),
-        button(value.is_active ? 'Deaktiver' : 'Aktiver', () => {
+        button(value.is_active ? 'Deaktiver' : 'Aktiver', (btn) => {
           void act(
-            () => updateDimensionValue(company.id, value.id, { is_active: !value.is_active }),
+            () => updateDimensionValue(company!.id, value.id, { is_active: !value.is_active }),
             value.is_active ? 'Deaktivert. Den tilbys ikke i nye føringer.' : 'Aktivert.',
+            btn,
           );
         }),
       );
       // Slett bare det som aldri er brukt; resten deaktiveres.
       if (value.lines === 0) {
         actions.append(
-          button('Slett', () => {
-            if (
-              !window.confirm(
-                t(
-                  `Slette ${value.value} ${value.description}?`,
-                  `Delete ${value.value} ${value.description}?`,
-                ),
-              )
-            )
-              return;
-            void act(() => deleteDimensionValue(company.id, value.id), 'Slettet.');
+          button('Slett', (btn) => {
+            if (!window.confirm(t(`Slette ${value.value} ${value.description}?`, `Delete ${value.value} ${value.description}?`))) return;
+            void act(() => deleteDimensionValue(company!.id, value.id), 'Slettet.', btn);
           }),
         );
       }
@@ -547,17 +540,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     form.append(code, name, submit);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      submit.disabled = true;
+      if (!mayChange() || submit.disabled) return;
       void act(
         () =>
-          createDimensionValue(company.id, dimension.id, {
+          createDimensionValue(company!.id, dimension.id, {
             value: code.value.trim(),
             description: name.value.trim(),
           }),
         'Lagt til.',
-      ).finally(() => {
-        submit.disabled = false;
-      });
+        submit,
+      );
     });
     return form;
   }
@@ -572,8 +564,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       head.className = 'dimension-head';
       if (editing?.what === 'dimension' && editing.id === dimension.id) {
         head.append(
-          renameEditor(dimension.description, (description) => {
-            void act(() => updateDimension(company.id, dimension.id, { description }), 'Lagret.');
+          renameEditor(dimension.description, (description, btn) => {
+            void act(() => updateDimension(company!.id, dimension.id, { description }), 'Lagret.', btn);
           }),
         );
       } else {
@@ -593,26 +585,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             editing = { what: 'dimension', id: dimension.id };
             drawSetup();
           }),
-          button(dimension.is_active ? 'Deaktiver' : 'Aktiver', () => {
+          button(dimension.is_active ? 'Deaktiver' : 'Aktiver', (btn) => {
             void act(
-              () => updateDimension(company.id, dimension.id, { is_active: !dimension.is_active }),
+              () => updateDimension(company!.id, dimension.id, { is_active: !dimension.is_active }),
               dimension.is_active ? 'Deaktivert. Ingen av verdiene tilbys i nye føringer.' : 'Aktivert.',
+              btn,
             );
           }),
         );
         if (dimension.values.every((value) => value.lines === 0)) {
           head.append(
-            button('Slett', () => {
-              if (
-                !window.confirm(
-                  t(
-                    `Slette «${dimension.description}» med alle verdiene?`,
-                    `Delete "${dimension.description}" and all its values?`,
-                  ),
-                )
-              )
-                return;
-              void act(() => deleteDimension(company.id, dimension.id), 'Slettet.');
+            button('Slett', (btn) => {
+              if (!window.confirm(t(`Slette «${dimension.description}» med alle verdiene?`, `Delete "${dimension.description}" and all its values?`))) return;
+              void act(() => deleteDimension(company!.id, dimension.id), 'Slettet.', btn);
             }),
           );
         }
@@ -665,6 +650,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   newForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (company === undefined || !mayChange()) return;
     const data = new FormData(newForm);
     const kind = KINDS.find((item) => item.code === newKind.value);
     const payload =
@@ -675,6 +661,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           }
         : { code: kind.code, description: kind.name };
     const submit = el<HTMLButtonElement>('#new-submit');
+    if (submit.disabled) return;
     submit.disabled = true;
     setStatus(el('#new-status'), '');
     void createDimension(company.id, payload)
@@ -731,6 +718,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   el('#nibio-add').addEventListener('click', () => {
+    if (company === undefined || !mayChange()) return;
+    const companyId = company.id;
     const chosen = new Map<string, string[]>();
     for (const box of document.querySelectorAll<HTMLInputElement>('#nibio-sets input:checked:not(:disabled)')) {
       const kind = box.dataset.kind ?? '';
@@ -742,17 +731,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const add = el<HTMLButtonElement>('#nibio-add');
+    if (add.disabled) return;
     add.disabled = true;
     setStatus(status, '');
+    let addedAny = false;
     void (async () => {
       try {
         for (const [kind, codes] of chosen) {
-          dimensions = await addSuggestedDimensions(company.id, kind, codes);
+          dimensions = await addSuggestedDimensions(companyId, kind, codes);
+          addedAny = true;
         }
-        suggestions = await getDimensionSuggestions(company.id);
-        await drawAll();
-        setStatus(status, 'Lagt til.', 'ok');
+        await refreshAfterWrite(async () => {
+          suggestions = await getDimensionSuggestions(companyId);
+          await drawAll();
+        }, status, 'Lagt til.');
       } catch (error: unknown) {
+        if (addedAny) {
+          try { suggestions = await getDimensionSuggestions(companyId); await drawAll(); } catch { /* vis feilen under */ }
+        }
         setStatus(status, error instanceof ApiError ? error.message : 'Ble ikke lagt til.');
       } finally {
         add.disabled = false;
@@ -772,7 +768,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ? isFarm()
         ? 'Velg driftsgrenene gården har fra NIBIOs liste under, eller sett opp avdelinger og prosjekter selv.'
         : 'Sett opp en avdeling eller et prosjekt under, og legg til verdiene. Så kan du velge dem når du fører.'
-      : 'En administrator eller eier kan sette dem opp.';
+      : 'En administrator, regnskapsfører eller eier kan sette dem opp.';
     drawSetup();
     drawNibio();
     drawReportPicker();
@@ -780,12 +776,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refresh(): Promise<void> {
+    if (company === undefined) return;
     setStatus(pageStatus, '');
     try {
-      [dimensions, suggestions] = await Promise.all([
-        listDimensions(company.id),
-        getDimensionSuggestions(company.id),
-      ]);
+      [dimensions, suggestions] = await Promise.all([listDimensions(company.id), getDimensionSuggestions(company.id)]);
       editing = null;
       await drawAll();
       show(el('#content'), true);
@@ -796,6 +790,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function changeYear(step: number): void {
+    if (company === undefined) return;
     year += step;
     el('#year').textContent = String(year);
     void drawReport();

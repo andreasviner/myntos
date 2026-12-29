@@ -19,6 +19,7 @@ Two rules from SAF-T shape the model:
 
 from __future__ import annotations
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +43,7 @@ from myntos.domain.ledger.orgnr import validate_orgnr
 # Where auto-generated numbers start, kept apart so a customer and a supplier
 # are never confusable by number alone.
 _FIRST_NUMBER = {PartyType.KUNDE: 10000, PartyType.LEVERANDOR: 20000}
+_MAX_PG_INT32 = 2_147_483_647
 
 BALANCE_ACCOUNT = {
     PartyType.KUNDE: RECEIVABLES_ACCOUNT,
@@ -61,24 +63,38 @@ async def _balance_account(db: AsyncSession, company: Company, party_type: Party
     return account
 
 
+_MAX_AUTO_SEQUENCE_DIGITS = 18
+
+
 async def _next_party_id(db: AsyncSession, company: Company, party_type: PartyType) -> str:
     """The next free number for this type.
 
-    Counts numerically from the highest all-digit party_id in use rather than
-    SQL string MAX, so crossing 100 000 (``"99999" > "100000"``) or having an
-    alphanumeric imported ID (``"CUST-1"``) never causes collisions.
+    Counts numerically from the highest sequence-sized all-digit party_id in
+    use rather than SQL string MAX, so crossing 100 000 (``"99999" > "100000"``)
+    or having an alphanumeric or 64-digit imported ID (``"CUST-1"``,
+    ``"9" * 64``) never causes collisions or overflows ``VARCHAR(64)``.
     """
-    existing = await db.scalars(
-        select(Party.party_id).where(Party.company_id == company.id, Party.party_type == party_type)
-    )
+    # Read PK from SQLAlchemy instance state when attached so retries after a
+    # savepoint rollback never lazy-load an expired ``company.id`` attribute.
+    insp = sa_inspect(company, raiseerr=False)
+    company_id = int(insp.identity[0]) if insp is not None and insp.identity else company.id
+    existing_ids = {
+        str(raw_id)
+        for raw_id in await db.scalars(
+            select(Party.party_id).where(
+                Party.company_id == company_id, Party.party_type == party_type
+            )
+        )
+    }
     start = _FIRST_NUMBER[party_type]
     highest = start - 1
-    for raw_id in existing:
-        text = str(raw_id)
-        if text.isdigit():
-            val = int(text)
-            highest = max(highest, val)
-    return str(highest + 1)
+    for text in existing_ids:
+        if text.isascii() and text.isdigit() and len(text) <= _MAX_AUTO_SEQUENCE_DIGITS:
+            highest = max(highest, int(text))
+    candidate = highest + 1
+    while str(candidate) in existing_ids:
+        candidate += 1
+    return str(candidate)
 
 
 async def list_parties(
@@ -95,7 +111,7 @@ async def list_parties(
     if party_type is not None:
         query = query.where(Party.party_type == party_type)
     if orgnr is not None and orgnr.strip():
-        digits = "".join(ch for ch in orgnr if ch.isdigit())
+        digits = "".join(ch for ch in orgnr if ch.isascii() and ch.isdigit())
         query = query.where(Party.orgnr == digits)
     if search is not None and search.strip():
         pattern = ilike_pattern(search.strip())
@@ -123,6 +139,8 @@ async def get_party(db: AsyncSession, *, company: Company, party_pk: int) -> Par
     Scoped to the company, so a party id from another tenant is simply not
     found, the same answer as one that never existed.
     """
+    if party_pk < 1 or party_pk > _MAX_PG_INT32:
+        raise PartyNotFoundError("finner ikke kunden eller leverandøren")
     party = await db.scalar(
         select(Party).where(Party.id == party_pk, Party.company_id == company.id)
     )
@@ -163,6 +181,9 @@ def _check_email(value: str | None) -> str | None:
         raise InvalidEmailError("e-postadressen er ikke gyldig") from error
 
 
+_AUTO_PARTY_ID_RETRIES = 5
+
+
 async def create_party(
     db: AsyncSession,
     *,
@@ -183,34 +204,59 @@ async def create_party(
     is_business: bool | None = None,
 ) -> Party:
     """Register a customer or a supplier."""
+    cleaned_name = name.strip()
+    if not cleaned_name:
+        raise ValueError("kunden eller leverandøren må ha et navn")
     balance_account = await _balance_account(db, company, party_type)
-    validated_orgnr = validate_orgnr(orgnr) if orgnr else None
-    party = Party(
-        company_id=company.id,
-        party_type=party_type,
-        party_id=party_id.strip() if party_id else await _next_party_id(db, company, party_type),
-        name=name.strip(),
-        # Optional, but checked when given: a wrong orgnr on a supplier is
-        # wrong on every bilag that ever references them.
-        orgnr=validated_orgnr,
-        address_line=_clean_optional_text(address_line),
-        postal_code=_clean_optional_text(postal_code),
-        city=_clean_optional_text(city),
-        country=validate_country_code(country),
-        email=_check_email(email),
-        invoice_language=_check_invoice_language(invoice_language),
-        default_buyer_reference=_clean_optional_text(default_buyer_reference),
-        default_order_reference=_clean_optional_text(default_order_reference),
-        reference_required=reference_required,
-        is_business=True if validated_orgnr else is_business,
-        balance_account_id=balance_account.id,
-    )
-    db.add(party)
-    try:
-        await db.flush()
-    except IntegrityError as error:
-        raise DuplicatePartyError(f"nummeret {party.party_id} er allerede i bruk") from error
-    return party
+    cleaned_orgnr = _clean_optional_text(orgnr)
+    validated_orgnr = validate_orgnr(cleaned_orgnr) if cleaned_orgnr else None
+    cleaned_party_id = (party_id or "").strip()
+    validated_country = validate_country_code(country)
+    validated_email = _check_email(email)
+    validated_language = _check_invoice_language(invoice_language)
+    cleaned_address = _clean_optional_text(address_line)
+    cleaned_postal = _clean_optional_text(postal_code)
+    cleaned_city = _clean_optional_text(city)
+    cleaned_buyer_ref = _clean_optional_text(default_buyer_reference)
+    cleaned_order_ref = _clean_optional_text(default_order_reference)
+    resolved_is_business = True if validated_orgnr else is_business
+
+    # Snapshot scalar FK IDs before the savepoint retry loop so an IntegrityError
+    # rollback expiring ORM state cannot trigger async lazy-load failures on retry.
+    company_id = company.id
+    balance_account_id = balance_account.id
+    max_attempts = 1 if cleaned_party_id else _AUTO_PARTY_ID_RETRIES
+    for attempt in range(max_attempts):
+        candidate_id = cleaned_party_id or await _next_party_id(db, company, party_type)
+        party = Party(
+            company_id=company_id,
+            party_type=party_type,
+            party_id=candidate_id,
+            name=cleaned_name,
+            # Optional, but checked when given: a wrong orgnr on a supplier is
+            # wrong on every bilag that ever references them.
+            orgnr=validated_orgnr,
+            address_line=cleaned_address,
+            postal_code=cleaned_postal,
+            city=cleaned_city,
+            country=validated_country,
+            email=validated_email,
+            invoice_language=validated_language,
+            default_buyer_reference=cleaned_buyer_ref,
+            default_order_reference=cleaned_order_ref,
+            reference_required=reference_required,
+            is_business=resolved_is_business,
+            balance_account_id=balance_account_id,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(party)
+                await db.flush()
+            return party
+        except IntegrityError as error:
+            if cleaned_party_id or attempt + 1 >= max_attempts:
+                raise DuplicatePartyError(f"nummeret {candidate_id} er allerede i bruk") from error
+    raise DuplicatePartyError("kunne ikke generere et ledig nummer")
 
 
 async def update_party(
@@ -243,9 +289,13 @@ async def update_party(
     vouchers, and SAF-T exports them per financial year: changing either would
     silently rewrite what past filings said.
     """
+    cleaned_name = name.strip()
+    if not cleaned_name:
+        raise ValueError("kunden eller leverandøren må ha et navn")
     party = await get_party(db, company=company, party_pk=party_pk)
-    party.name = name.strip()
-    party.orgnr = validate_orgnr(orgnr) if orgnr else None
+    party.name = cleaned_name
+    cleaned_orgnr = _clean_optional_text(orgnr)
+    party.orgnr = validate_orgnr(cleaned_orgnr) if cleaned_orgnr else None
     party.address_line = _clean_optional_text(address_line)
     party.postal_code = _clean_optional_text(postal_code)
     party.city = _clean_optional_text(city)

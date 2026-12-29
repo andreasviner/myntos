@@ -13,10 +13,17 @@ import {
   startOpenBankingOnboarding,
   type BankOnboarding,
 } from '../api_bank_payments';
+import { refreshAfterWrite, refreshFailedNotice, refreshSafely } from '../async_guards';
 import { onboardingStatusBadge } from '../bank_payments';
 import { clearStatus, el, maybe, setStatus, show } from '../dom';
+import { t } from '../i18n';
 import { safeExternalHttpsUrl } from '../links';
-import { errorMessage, type OrgBankContext } from './state';
+import {
+  errorMessage,
+  keepDisabledWhileNavigating,
+  scrollIntoViewRespectingMotion,
+  type OrgBankContext,
+} from './state';
 
 export async function checkCompanyTypeEligibility(
   ctx: OrgBankContext,
@@ -86,10 +93,16 @@ export function renderOnboardingDetails(
       const li = document.createElement('li');
       li.className = 'org-bank-staged-item';
       const left = document.createElement('span');
-      left.textContent = `${signer.name} · ${signer.status === 'Signed' ? 'Signert' : 'Venter på signering'}`;
+      const nameSpan = document.createElement('span');
+      nameSpan.dataset.noTranslate = '';
+      nameSpan.textContent = signer.name;
+      left.append(
+        nameSpan,
+        ` · ${signer.status === 'Signed' ? t('Signert', 'Signed') : t('Venter på signering', 'Awaiting signature')}`,
+      );
       li.append(left);
       const safeSignerUrl = safeExternalHttpsUrl(signer.signing_url);
-      if (safeSignerUrl !== null && signer.status !== 'Signed' && planAllowed) {
+      if (safeSignerUrl !== null && signer.status !== 'Signed' && planAllowed && ctx.mayManage()) {
         const a = document.createElement('a');
         a.className = 'btn btn-ghost btn-small';
         a.href = safeSignerUrl;
@@ -134,16 +147,22 @@ export async function startOrResumeOnboarding(
   options: { aisOnly: boolean; statusNode?: HTMLElement },
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayManage() || btn.disabled) return;
+  const companyId = company.id;
   const { aisOnly } = options;
   const statusNode = options.statusNode ?? el<HTMLElement>('#bank-main-status');
   clearStatus(statusNode);
   btn.disabled = true;
+  let navigating = false;
   try {
-    const country =
-      (el<HTMLSelectElement>('#bank-onboarding-country').value as 'NO' | 'SE' | 'DK') || 'NO';
-    const orgOverride = el<HTMLInputElement>('#bank-onboarding-orgnr').value.trim() || null;
-    const ob = await startOpenBankingOnboarding(company.id, {
+    const isSandbox = ctx.state.latestStatus?.ztl_environment === 'sandbox';
+    const country = isSandbox
+      ? ((el<HTMLSelectElement>('#bank-onboarding-country').value as 'NO' | 'SE' | 'DK') || 'NO')
+      : 'NO';
+    const orgOverride = isSandbox
+      ? el<HTMLInputElement>('#bank-onboarding-orgnr').value.trim() || null
+      : null;
+    const ob = await startOpenBankingOnboarding(companyId, {
       redirect_url: aisOnly
         ? null
         : `${window.location.origin}/organisasjon/?bank_flow=onboarding`,
@@ -151,6 +170,7 @@ export async function startOrResumeOnboarding(
       organization_number_override: orgOverride,
       ais_only: aisOnly,
     });
+    if (ctx.currentCompany()?.id !== companyId) return;
     const safeOnboardingUrl = safeExternalHttpsUrl(ob.onboarding_url);
     if (ob.status === 'Accepted' && ob.ais_only) {
       setStatus(
@@ -163,34 +183,47 @@ export async function startOrResumeOnboarding(
       setStatus(statusNode, 'Selskapet er allerede godkjent for bankintegrasjon.', 'ok');
       ctx.state.consentFormOpen = true;
     } else if (safeOnboardingUrl !== null) {
+      navigating = true;
+      keepDisabledWhileNavigating(btn, () => {
+        btn.disabled = !ctx.state.latestStatus?.plan_allowed || !ctx.mayManage();
+      });
       setStatus(statusNode, 'Selskapsgodkjenning startet. Sender deg videre til ZTL …', 'ok');
       window.location.assign(safeOnboardingUrl);
       return;
     } else {
       setStatus(statusNode, 'Selskapsgodkjenning oppdatert.', 'ok');
     }
-    await ctx.actions.reload(true);
+    const okMsg = statusNode.textContent || 'Selskapsgodkjenning oppdatert.';
+    await refreshSafely(
+      () => ctx.actions.reload(true),
+      () => {
+        if (ctx.currentCompany()?.id !== companyId) return;
+        setStatus(statusNode, refreshFailedNotice(okMsg), 'ok');
+      },
+    );
+    if (ctx.currentCompany()?.id !== companyId) return;
     if (ctx.state.consentFormOpen) {
       ctx.actions.syncBankUserIdHelp();
-      maybe<HTMLFormElement>('#bank-tilgang-form')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-      });
+      const form = maybe<HTMLFormElement>('#bank-tilgang-form');
+      if (form !== null) scrollIntoViewRespectingMotion(form, { block: 'nearest' });
     }
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     if (aisOnly && error instanceof ApiError && error.status === 409) {
       // ZTL's welcome registry already holds a prior full onboarding for this
       // org.nr. (e.g. started externally or cancelled earlier). Switch this
       // company's view immediately to the «Start oppsett hos ZTL ↗» fallback so
       // the user has a direct working action instead of a dead button.
-      ctx.state.aisBlockedCompanyId = company.id;
+      ctx.state.aisBlockedCompanyId = companyId;
       if (ctx.state.latestStatus !== null) {
         ctx.actions.renderAll(ctx.state.latestStatus, ctx.state.latestFeeStatus);
       }
     }
     setStatus(statusNode, errorMessage(error, 'Fikk ikke startet selskapsgodkjenning.'));
   } finally {
-    btn.disabled = !ctx.state.latestStatus?.plan_allowed || !ctx.mayManage();
+    if (!navigating) {
+      btn.disabled = !ctx.state.latestStatus?.plan_allowed || !ctx.mayManage();
+    }
   }
 }
 
@@ -200,26 +233,29 @@ export async function refreshMainStatus(
   statusNode: HTMLElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null || !ctx.mayWrite()) return;
+  if (company === null || !ctx.mayWrite() || btn.disabled) return;
+  const companyId = company.id;
   clearStatus(statusNode);
   btn.disabled = true;
   try {
-    const ob = await getOpenBankingOnboarding(company.id, true);
+    const ob = await getOpenBankingOnboarding(companyId, true);
+    if (ctx.currentCompany()?.id !== companyId) return;
     const pending = ctx.state.latestStatus?.consents.find(
-      (c) => c.provider === 'ztl' && c.external_consent_id && c.effective_status === 'venter',
+      (c) => Boolean(c.external_consent_id) && c.effective_status === 'venter',
     );
     if (pending) {
-      await getOpenBankingConsent(company.id, pending.id, true).catch(() => null);
+      await getOpenBankingConsent(companyId, pending.id, true).catch(() => null);
+      if (ctx.currentCompany()?.id !== companyId) return;
     }
-    setStatus(
+    await refreshAfterWrite(
+      () => ctx.actions.reload(true),
       statusNode,
       ob
         ? `Status for selskapsgodkjenning: ${onboardingStatusBadge(ob.status).label}.`
         : 'Ingen selskapsgodkjenning registrert ennå.',
-      'ok',
     );
-    await ctx.actions.reload(true);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke oppdatert status for bankintegrasjon.'));
   } finally {
     btn.disabled = false;
@@ -232,18 +268,20 @@ export async function cancelPendingOnboarding(
   statusNode: HTMLElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayManage() || btn.disabled) return;
+  const companyId = company.id;
   clearStatus(statusNode);
   btn.disabled = true;
   try {
-    await cancelOpenBankingOnboarding(company.id);
-    setStatus(
+    await cancelOpenBankingOnboarding(companyId);
+    if (ctx.currentCompany()?.id !== companyId) return;
+    await refreshAfterWrite(
+      () => ctx.actions.reload(true),
       statusNode,
       'Selskapsgodkjenningen er avbrutt. Du kan starte på nytt ved behov.',
-      'ok',
     );
-    await ctx.actions.reload(true);
   } catch (error) {
+    if (ctx.currentCompany()?.id !== companyId) return;
     setStatus(statusNode, errorMessage(error, 'Fikk ikke avbrutt selskapsgodkjenningen.'));
   } finally {
     btn.disabled = false;
@@ -330,18 +368,25 @@ export function bindOnboardingEvents(ctx: OrgBankContext): void {
 
   el<HTMLButtonElement>('#bank-onboarding-intl').addEventListener('click', async () => {
     const company = ctx.currentCompany();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#bank-onboarding-status');
     const btn = el<HTMLButtonElement>('#bank-onboarding-intl');
+    if (company === null || !ctx.mayManage() || !ctx.state.latestStatus?.plan_allowed || btn.disabled) {
+      return;
+    }
+    const companyId = company.id;
+    const statusNode = el<HTMLElement>('#bank-onboarding-status');
     clearStatus(statusNode);
     btn.disabled = true;
+    let navigating = false;
     try {
       const ob = await enableInternationalPayments(
-        company.id,
+        companyId,
         `${window.location.origin}/organisasjon/?bank_flow=onboarding`,
       );
+      if (ctx.currentCompany()?.id !== companyId) return;
       const safeIntlUrl = safeExternalHttpsUrl(ob.international_payments_url);
       if (safeIntlUrl !== null) {
+        navigating = true;
+        keepDisabledWhileNavigating(btn);
         setStatus(
           statusNode,
           'Aktivering av utenlandsbetalinger er startet. Sender deg videre til ZTL …',
@@ -350,15 +395,19 @@ export function bindOnboardingEvents(ctx: OrgBankContext): void {
         window.location.assign(safeIntlUrl);
         return;
       }
-      setStatus(statusNode, 'Aktivering av utenlandsbetalinger er startet.', 'ok');
-      await ctx.actions.reload(false);
+      await refreshAfterWrite(
+        () => ctx.actions.reload(false),
+        statusNode,
+        'Aktivering av utenlandsbetalinger er startet.',
+      );
     } catch (error) {
+      if (ctx.currentCompany()?.id !== companyId) return;
       setStatus(
         statusNode,
         errorMessage(error, 'Fikk ikke startet aktivering av utenlandsbetalinger.'),
       );
     } finally {
-      btn.disabled = false;
+      if (!navigating) btn.disabled = false;
     }
   });
 
@@ -374,26 +423,35 @@ export function bindOnboardingEvents(ctx: OrgBankContext): void {
 
   el<HTMLButtonElement>('#bank-sub-deactivate-submit').addEventListener('click', async () => {
     const company = ctx.currentCompany();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#bank-onboarding-status');
     const submitBtn = el<HTMLButtonElement>('#bank-sub-deactivate-submit');
+    if (company === null || !ctx.mayManage() || submitBtn.disabled) return;
+    const companyId = company.id;
+    const statusNode = el<HTMLElement>('#bank-onboarding-status');
     const cancelBtn = el<HTMLButtonElement>('#bank-sub-deactivate-cancel');
     clearStatus(statusNode);
     submitBtn.disabled = true;
     cancelBtn.disabled = true;
     submitBtn.textContent = 'Avslutter …';
     try {
-      const res = await deactivateZtlSubscription(company.id, 'NO');
+      const rawCountry = ctx.state.latestStatus?.onboarding?.country_code;
+      const countryCode: 'NO' | 'SE' | 'DK' =
+        rawCountry === 'SE' || rawCountry === 'DK' ? rawCountry : 'NO';
+      const res = await deactivateZtlSubscription(companyId, countryCode);
+      if (ctx.currentCompany()?.id !== companyId) return;
       const revokedNote =
         res.consents_revoked > 0
           ? ` ${res.consents_revoked} banksamtykke(r) ble tilbakekalt.`
           : '';
-      setStatus(statusNode, `Bankintegrasjonen er avsluttet for selskapet.${revokedNote}`, 'ok');
       show(el<HTMLElement>('#bank-sub-deactivate-confirm'), false);
       show(el<HTMLButtonElement>('#bank-sub-deactivate-open'), true);
       ctx.state.consentFormOpen = false;
-      await ctx.actions.reload(true);
+      await refreshAfterWrite(
+        () => ctx.actions.reload(true),
+        statusNode,
+        `Bankintegrasjonen er avsluttet for selskapet.${revokedNote}`,
+      );
     } catch (error) {
+      if (ctx.currentCompany()?.id !== companyId) return;
       setStatus(statusNode, errorMessage(error, 'Fikk ikke avsluttet bankintegrasjonen.'));
     } finally {
       submitBtn.disabled = false;

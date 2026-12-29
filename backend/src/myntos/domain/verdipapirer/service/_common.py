@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger import kontoplan
@@ -35,9 +36,19 @@ from myntos.domain.ledger.chart import (
     VERDIPAPIR_JOURNAL_ID,
     VERDIPAPIR_JOURNAL_TYPE,
 )
-from myntos.domain.ledger.errors import AccountNotFoundError, InactiveAccountError
+from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
+    CompanyNotFoundError,
+    InactiveAccountError,
+)
 from myntos.domain.ledger.lookups import MAX_EXPLANATION as MAX_EXPLANATION
-from myntos.domain.ledger.models import Account, AccountType, Company, Journal
+from myntos.domain.ledger.models import (
+    Account,
+    AccountType,
+    Company,
+    Journal,
+    TransactionLine,
+)
 from myntos.domain.verdipapirer.errors import (
     InvalidFormueValuationError,
     InvalidOwnedSecurityError,
@@ -48,17 +59,55 @@ ZERO = Decimal("0.00")
 _CENT = Decimal("0.01")
 _QTY_QUANT = Decimal("0.000001")
 _ZERO_QTY = Decimal("0")
+# Upper bounds matching Numeric(18, 6) quantity storage and safely inside
+# posting.MAX_DECIMAL_EXPONENT (10^15) so arithmetic and .quantize() never overflow.
+MAX_MONEY = Decimal("999999999999.99")
+MAX_QTY = Decimal("999999999999.999999")
 # Skatteloven § 2-38 sjette ledd: 3 % of exempt dividends is added back as
 # taxable income (giving an effective 97 % exemption outside >90 % tax groups).
 FRITAKSMETODEN_THREE_PERCENT = Decimal("0.03")
 
 MIN_EXPLANATION = 10
 MAX_NOTE = 500
+_MAX_PG_INT32 = 2_147_483_647
 
 _ORGNR_RE = re.compile(r"^\d{9}$")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _KOMMUNE_RE = re.compile(r"^\d{4}$")
 _ISIN_RE = re.compile(r"^[A-Z0-9]{6,32}$")
+_CTRL_SINGLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL_MULTI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_PG_INT32
+
+
+def _reject_control_chars(
+    value: str | None,
+    *,
+    multiline: bool = False,
+    error: type[Exception] = InvalidOwnedSecurityError,
+) -> None:
+    if value is None:
+        return
+    pattern = _CTRL_MULTI_RE if multiline else _CTRL_SINGLE_RE
+    if pattern.search(value):
+        raise error("feltet inneholder ugyldige tegn")
+
+
+async def _lock_open_company(db: AsyncSession, company: Company) -> Company:
+    """Lock ``Company`` ``FOR UPDATE`` and refuse concurrently closed books."""
+    locked = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    return locked
+
 
 CostMethod = Literal["fifo", "snitt"]
 
@@ -104,11 +153,34 @@ class SecurityInput:
     account_code: str = LONG_TERM_SHARES_ACCOUNT
     broker_account_number: str | None = None
     book_value_adjustment: Decimal = ZERO
-    fritaksmetoden_eligible: bool = True
+    # Rule 12 safe default: never grant sktl. § 2-38 fritaksmetoden implicitly.
+    fritaksmetoden_eligible: bool = False
     acquired_on: date | None = None
     disposed_on: date | None = None
     realized_gain_loss: Decimal = ZERO
     dividends_received: Decimal = ZERO
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class SecurityPatchInput:
+    """Partial fields for PATCHing an owned security under ``FOR UPDATE``."""
+
+    security_type: str | None = None
+    name: str | None = None
+    orgnr: str | None = None
+    isin: str | None = None
+    country_code: str | None = None
+    quantity: Decimal | None = None
+    acquisition_cost: Decimal | None = None
+    account_code: str | None = None
+    broker_account_number: str | None = None
+    book_value_adjustment: Decimal | None = None
+    fritaksmetoden_eligible: bool | None = None
+    acquired_on: date | None = None
+    disposed_on: date | None = None
+    realized_gain_loss: Decimal | None = None
+    dividends_received: Decimal | None = None
     note: str | None = None
 
 
@@ -125,6 +197,22 @@ class FormueValuationInput:
     fixed_asset_id: int | None = None
     kommune_nr: str | None = None
     gnr_bnr: str | None = None
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class FormueValuationPatchInput:
+    """Partial fields for PATCHing a tax-wealth valuation under ``FOR UPDATE``."""
+
+    tax_year: int | None = None
+    asset_kind: str | None = None
+    security_id: int | None = None
+    fixed_asset_id: int | None = None
+    label: str | None = None
+    kommune_nr: str | None = None
+    gnr_bnr: str | None = None
+    book_value: Decimal | None = None
+    formue_value: Decimal | None = None
     note: str | None = None
 
 
@@ -281,9 +369,19 @@ class SecuritiesOverviewView:
 # --- Pure validation helpers ------------------------------------------------------
 
 
+def _numbered_lines(lines: list[TransactionLine]) -> list[TransactionLine]:
+    for idx, line in enumerate(lines, start=1):
+        line.record_id = str(idx)
+    return lines
+
+
 def _money(value: Decimal, label: str, *, signed: bool = False) -> Decimal:
     if not value.is_finite():
         raise InvalidOwnedSecurityError(f"{label} må være et gyldig tall")
+    if value == ZERO:
+        return ZERO
+    if abs(value) > MAX_MONEY:
+        raise InvalidOwnedSecurityError("beløpet er for stort")
     if value != value.quantize(_CENT):
         raise InvalidOwnedSecurityError(f"{label} kan ikke ha brøkdeler av et øre")
     if not signed and value < ZERO:
@@ -301,6 +399,10 @@ def _positive_money(value: Decimal, label: str) -> Decimal:
 def _formue_money(value: Decimal, label: str) -> Decimal:
     if not value.is_finite():
         raise InvalidFormueValuationError(f"{label} må være et gyldig tall")
+    if value == ZERO:
+        return ZERO
+    if abs(value) > MAX_MONEY:
+        raise InvalidFormueValuationError("verdien er for stort")
     if value != value.quantize(_CENT):
         raise InvalidFormueValuationError(f"{label} kan ikke ha brøkdeler av et øre")
     if value < ZERO:
@@ -318,12 +420,17 @@ def _check_qty(value: Decimal, *, positive: bool = False) -> Decimal:
             else "antall andeler kan ikke være negativt"
         )
         raise InvalidOwnedSecurityError(msg)
+    if value == _ZERO_QTY:
+        return _ZERO_QTY.quantize(_QTY_QUANT)
+    if value > MAX_QTY:
+        raise InvalidOwnedSecurityError("antallet er for stort")
     if value != value.quantize(_QTY_QUANT):
         raise InvalidOwnedSecurityError("antall andeler kan ha høyst 6 desimaler")
     return value.quantize(_QTY_QUANT)
 
 
 def _check_explanation(explanation: str) -> str:
+    _reject_control_chars(explanation, multiline=True)
     cleaned = explanation.strip()
     if len(cleaned) < MIN_EXPLANATION:
         raise InvalidOwnedSecurityError(
@@ -335,6 +442,14 @@ def _check_explanation(explanation: str) -> str:
 
 
 def _clean_security_input(data: SecurityInput) -> SecurityInput:
+    _reject_control_chars(data.security_type)
+    _reject_control_chars(data.name)
+    _reject_control_chars(data.orgnr)
+    _reject_control_chars(data.isin)
+    _reject_control_chars(data.country_code)
+    _reject_control_chars(data.account_code)
+    _reject_control_chars(data.broker_account_number)
+    _reject_control_chars(data.note, multiline=True)
     try:
         sec_type = SecurityType(data.security_type).value
     except ValueError:
@@ -358,6 +473,8 @@ def _clean_security_input(data: SecurityInput) -> SecurityInput:
         raise InvalidOwnedSecurityError(
             "bokført verdi (kostpris + verdiendring) kan ikke være negativ"
         )
+    if acquisition_cost + book_value_adjustment > MAX_MONEY:
+        raise InvalidOwnedSecurityError("beløpet er for stort")
     realized_gain_loss = _money(data.realized_gain_loss, "realisert gevinst/tap", signed=True)
     dividends_received = _money(data.dividends_received, "mottatt utbytte")
     account_code = (data.account_code or LONG_TERM_SHARES_ACCOUNT).strip()
@@ -370,6 +487,13 @@ def _clean_security_input(data: SecurityInput) -> SecurityInput:
         and data.disposed_on < data.acquired_on
     ):
         raise InvalidOwnedSecurityError("realisasjonsdato kan ikke være før anskaffelsesdato")
+    if data.fritaksmetoden_eligible and sec_type in {
+        SecurityType.RENTEFOND.value,
+        SecurityType.OBLIGASJON.value,
+    }:
+        raise InvalidOwnedSecurityError(
+            "rentefond og obligasjoner omfattes ikke av fritaksmetoden (skatteloven § 2-38)"
+        )
     note = (data.note or "").strip()[:1000] or None
     return SecurityInput(
         security_type=sec_type,
@@ -392,6 +516,11 @@ def _clean_security_input(data: SecurityInput) -> SecurityInput:
 
 
 def _clean_valuation_input(data: FormueValuationInput) -> FormueValuationInput:
+    _reject_control_chars(data.asset_kind, error=InvalidFormueValuationError)
+    _reject_control_chars(data.label, error=InvalidFormueValuationError)
+    _reject_control_chars(data.kommune_nr, error=InvalidFormueValuationError)
+    _reject_control_chars(data.gnr_bnr, error=InvalidFormueValuationError)
+    _reject_control_chars(data.note, multiline=True, error=InvalidFormueValuationError)
     if not 2000 <= data.tax_year <= 2100:
         raise InvalidFormueValuationError("inntektsår må være mellom 2000 og 2100")
     try:
@@ -426,11 +555,10 @@ def _clean_valuation_input(data: FormueValuationInput) -> FormueValuationInput:
 
 
 async def _verd_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == VERDIPAPIR_JOURNAL_ID
-        )
+    stmt = select(Journal).where(
+        Journal.company_id == company.id, Journal.journal_id == VERDIPAPIR_JOURNAL_ID
     )
+    journal = await db.scalar(stmt)
     if journal is None:
         journal = Journal(
             company_id=company.id,
@@ -438,8 +566,14 @@ async def _verd_journal(db: AsyncSession, company: Company) -> Journal:
             description=VERDIPAPIR_JOURNAL_DESCRIPTION,
             journal_type=VERDIPAPIR_JOURNAL_TYPE,
         )
-        db.add(journal)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(journal)
+                await db.flush()
+        except IntegrityError:
+            journal = await db.scalar(stmt.execution_options(populate_existing=True))
+            if journal is None:
+                raise
     return journal
 
 
@@ -449,6 +583,7 @@ _ensure_known_active_account = kontoplan.ensure_known_active_account
 async def _resolve_payment_account(
     db: AsyncSession, *, company: Company, payment_account: str | None
 ) -> Account:
+    _reject_control_chars(payment_account)
     number = (payment_account or BANK_ACCOUNT).strip() or BANK_ACCOUNT
     if number in {BANK_ACCOUNT, CASH_ACCOUNT}:
         return await _ensure_known_active_account(db, company=company, number=number)
@@ -475,6 +610,7 @@ async def _resolve_payment_account(
 async def _resolve_security_asset_account(
     db: AsyncSession, *, company: Company, account_code: str
 ) -> Account:
+    _reject_control_chars(account_code)
     cleaned = (account_code or LONG_TERM_SHARES_ACCOUNT).strip()
     if cleaned in VERDIPAPIR_ACCOUNTS_BY_NUMBER and cleaned in KNOWN_SECURITY_ASSET_ACCOUNTS:
         return await _ensure_known_active_account(db, company=company, number=cleaned)
@@ -508,6 +644,7 @@ async def _resolve_pnl_account(
     account_number: str,
     expected_type: AccountType,
 ) -> Account:
+    _reject_control_chars(account_number)
     cleaned = account_number.strip()
     if cleaned in KNOWN_SECURITY_PNL_ACCOUNTS:
         return await _ensure_known_active_account(db, company=company, number=cleaned)

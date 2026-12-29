@@ -1,4 +1,4 @@
-import { getCompanyCatalogue, getSubledger, listDimensions, listParties } from '../api';
+import { ApiError, getCompanyCatalogue, getSubledger, listDimensions, listParties } from '../api';
 import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { companyOrgnrLabel } from '../format';
@@ -14,6 +14,7 @@ import { createPsd2SyncController } from './psd2_sync';
 import { createRulesController } from './rules';
 import {
   createBankPageContext,
+  mayRead,
   mayWrite,
   message,
   populateBankAccountFilter,
@@ -35,13 +36,18 @@ export function initBankPage(): void {
   });
   const psd2Sync = createPsd2SyncController(ctx);
 
+  let subledgerSeq = 0;
+
   async function refreshSubledgers(): Promise<void> {
     if (!ctx.company || !mayWrite(ctx)) return;
+    const companyId = ctx.company.id;
+    const seq = ++subledgerSeq;
     const cutoff = subledgerCutoffDateIso();
     const [customers, suppliers] = await Promise.all([
-      getSubledger(ctx.company.id, { type: 'kunde', per: cutoff }).catch(() => null),
-      getSubledger(ctx.company.id, { type: 'leverandor', per: cutoff }).catch(() => null),
+      getSubledger(companyId, { type: 'kunde', per: cutoff }).catch(() => null),
+      getSubledger(companyId, { type: 'leverandor', per: cutoff }).catch(() => null),
     ]);
+    if (seq !== subledgerSeq || ctx.company?.id !== companyId) return;
     if (customers !== null) ctx.customerOpenBalances = buildOpenBalanceMap(customers);
     if (suppliers !== null) ctx.supplierOpenBalances = buildOpenBalanceMap(suppliers);
   }
@@ -71,7 +77,7 @@ export function initBankPage(): void {
   });
 
   document.addEventListener(LANG_EVENT, () => {
-    if (!ctx.company) return;
+    if (!ctx.company || !mayRead(ctx)) return;
     populateBankAccountFilter(ctx);
     lines.rerenderLinesOnLangChange();
     lines.updateBatchRulesBar();
@@ -79,7 +85,8 @@ export function initBankPage(): void {
     statementsImport.updateStatementsPager();
     statementsImport.syncCsvOnLangChange();
     pdfImport.syncOnLangChange();
-    rules.updateRulesSummary();
+    rules.rerenderRulesOnLangChange();
+    psd2Sync.rerenderPsd2OnLangChange();
   });
 
   function openHashSection(): void {
@@ -113,6 +120,16 @@ export function initBankPage(): void {
       ctx.user = session.user;
       ctx.directAccountMode = isMottakDirectAccountEnabled(session.user);
       el('#orgnr').textContent = companyOrgnrLabel(ctx.company.orgnr);
+      if (!mayRead(ctx)) {
+        setStatus(
+          ctx.pageStatus,
+          t(
+            'Du har ikke tilgang til å lese bankavstemming.',
+            'You do not have permission to view bank reconciliation.',
+          ),
+        );
+        return;
+      }
       populateBankAccountFilter(ctx);
       if (mayWrite(ctx)) {
         const [loadedCatalogue, loadedParties, loadedDimensions] = await Promise.all([
@@ -137,6 +154,10 @@ export function initBankPage(): void {
         psd2Sync.refreshPsd2Accounts(true),
       ]);
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
       setStatus(
         ctx.pageStatus,
         message(error, t('Vi fikk ikke hentet selskapet.', 'Could not load the company.')),

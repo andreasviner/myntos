@@ -28,14 +28,16 @@ import {
 } from './api';
 import { isWaiting, waitingBadge } from './approvals';
 import { closeMenus } from './chrome';
-import { reportUnexpectedError } from './clienterrors';
+import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
 import {
+  ansattPortalUrl,
   applyPortalOnlyChrome,
   applyQuotesOnlyChrome,
   applySalesOnlyChrome,
   hasBooksAccess,
   hasInvoicesAccess,
   hasQuotesAccess,
+  isEmployeeOnlyCompany,
   isQuotesOnlyCompany,
   isSalesOnlyCompany,
   shouldRedirectEmployeeToTimelister,
@@ -60,20 +62,24 @@ import {
   isTestCompany,
   loadSession,
   paintCompanyLogo,
+  registerSessionClearHook,
   rememberChrome,
   setActiveCompany,
+  showCompanyName,
   signedInHint,
 } from './session';
 import { setupBadge, setupBadgeTitle, visiblePendingSetupSteps } from './setup';
-import { activeCompanyId } from './tenant';
+import { activeCompanyId, clearActiveCompany } from './tenant';
 
 export {
+  ansattPortalUrl,
   applyPortalOnlyChrome,
   applyQuotesOnlyChrome,
   applySalesOnlyChrome,
   hasBooksAccess,
   hasInvoicesAccess,
   hasQuotesAccess,
+  isEmployeeOnlyCompany,
   isQuotesOnlyCompany,
   isSalesOnlyCompany,
   shouldRedirectEmployeeToTimelister,
@@ -85,6 +91,14 @@ export {
 
 let pending: Promise<Company[]> | null = null;
 
+registerSessionClearHook(() => {
+  pending = null;
+  lastMenuCompanies = [];
+  lastMenuCurrentId = undefined;
+  lastMenuSession = null;
+  lastSetupPendingSteps = [];
+});
+
 /**
  * The companies on the account, fetched once per page load.
  *
@@ -92,9 +106,18 @@ let pending: Promise<Company[]> | null = null;
  * company's name, and so does the page under it, and two requests for one
  * answer is one request too many. `force` is for after a company is created or
  * renamed, where the cached list is now behind what the user just did.
+ *
+ * A rejected fetch is never cached permanently, so a brief deploy blip during
+ * `prefetchCompanies()` recovers cleanly once `loadSession()` retries.
  */
 export function loadCompanies(force = false): Promise<Company[]> {
-  if (pending === null || force) pending = listCompanies();
+  if (pending === null || force) {
+    const req = listCompanies().catch((error: unknown) => {
+      if (pending === req) pending = null;
+      throw error;
+    });
+    pending = req;
+  }
   return pending;
 }
 
@@ -617,6 +640,17 @@ function companyRow(
     );
     name.append(badge);
   }
+  const isEmployeeOnly = isEmployeeOnlyCompany(company);
+  if (isEmployeeOnly) {
+    const portalBadge = document.createElement('span');
+    portalBadge.className = 'nav-sandbox-badge';
+    portalBadge.textContent = t('Ansattportal ↗', 'Employee portal ↗');
+    portalBadge.title = t(
+      'Du har ansatt-tilgang i dette selskapet. Åpnes i ansattportalen.',
+      'You have employee access in this company. Opens in the employee portal.',
+    );
+    name.append(portalBadge);
+  }
   // The same dot the header carries, meaning the same thing: nobody has proved
   // in Altinn that they may act for this company. Suppressed on test companies,
   // which never go through Altinn verification.
@@ -648,6 +682,12 @@ function companyRow(
   }
 
   row.addEventListener('click', () => {
+    if (isEmployeeOnly) {
+      closeMenus();
+      const portalHref = ansattPortalUrl() || timelisterPortalUrl();
+      if (portalHref) window.location.assign(portalHref);
+      return;
+    }
     setActiveCompany(company);
     if (session !== null) rememberChrome(session, companyCount);
     if (
@@ -717,7 +757,13 @@ export function currentCompany(companies: Company[]): Company | undefined {
         : companies;
   const current =
     rememberedWeb ?? fallbackPool.find((company) => company.id === remembered) ?? fallbackPool[0];
-  if (current !== undefined) setActiveCompany(current);
+  if (current !== undefined) {
+    setActiveCompany(current);
+  } else {
+    clearActiveCompany();
+    showCompanyName('');
+    setClientErrorReportingEnabled(false);
+  }
   return current;
 }
 

@@ -155,4 +155,29 @@ describe('SupplierInvoiceSubmitter (no duplicate invoice on refused attachment)'
     expect(createInvoice).toHaveBeenCalledTimes(1);
     expect(attachDocument).not.toHaveBeenCalled();
   });
+
+  it('rejects concurrent overlapping submit() calls while a request is in flight', async () => {
+    let resolveCreate!: (inv: SupplierInvoiceFx) => void;
+    const createInvoice = vi.fn(
+      () =>
+        new Promise<SupplierInvoiceFx>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const attachDocument = vi.fn();
+
+    const submitter = new SupplierInvoiceSubmitter({ createInvoice, attachDocument });
+    const firstPromise = submitter.submit(12, SAMPLE_PAYLOAD, []);
+    expect(submitter.busy).toBe(true);
+
+    // Concurrent second submit must be ignored rather than firing a second POST.
+    const secondResult = await submitter.submit(12, SAMPLE_PAYLOAD, []);
+    expect(secondResult).toEqual({ status: 'cancelled', created: null });
+    expect(createInvoice).toHaveBeenCalledTimes(1);
+
+    resolveCreate(CREATED_INVOICE);
+    const firstResult = await firstPromise;
+    expect(firstResult.status).toBe('completed');
+    expect(submitter.busy).toBe(false);
+  });
 });

@@ -1,23 +1,35 @@
 # Caddy configuration for self-hosted Myntos (docker-compose.yml).
 #
-# - Local / behind an existing reverse proxy: leave MYNTOS_SITE_ADDRESS=:80
+# - Local / behind an existing host reverse proxy: leave MYNTOS_SITE_ADDRESS=:80
 # - Direct public server with automatic Let's Encrypt HTTPS: set
-#   MYNTOS_SITE_ADDRESS=regnskap.example.no and publish ports 80 and 443.
+#   MYNTOS_SITE_ADDRESS=regnskap.example.no and enable docker-compose.https.yml
+#   (done automatically by `./scripts/init-selfhost.sh https://regnskap.example.no`).
 #
 # Note: `/api/` is the static developer portal page; all FastAPI endpoints live
 # under `/api/v1/*`, so only `/api/v1/*` is proxied to the backend container.
+{
+	servers {
+		# Trust RFC 1918 / loopback proxies so an outer Nginx, Traefik, or Caddy
+		# TLS terminator on the host preserves real client IP (rate limits and
+		# IP-bound integration keys) and X-Forwarded-Proto.
+		trusted_proxies static private_ranges
+	}
+}
 
 {$MYNTOS_SITE_ADDRESS::80} {
-	encode zstd gzip
-
-	# Ensure every HTTPS response (including proxied API/well-known routes)
-	# carries HSTS without duplicating headers already set by the backend.
-	@siteHttps protocol https
+	# Treat both direct Caddy TLS and outer-proxy HTTPS (X-Forwarded-Proto: https
+	# strictly from a trusted private/loopback proxy) as HTTPS so untrusted HTTP
+	# clients cannot spoof HSTS or upgrade-insecure-requests.
+	@siteHttps expression `{http.request.tls.version} != "" || (remote_ip("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7") && {header.X-Forwarded-Proto} == "https")`
 	header @siteHttps ?Strict-Transport-Security "max-age=31536000"
 
 	# Proxy backend API calls on the same origin (zero CORS or cookie-domain setup).
+	# Flush immediately for MCP / SSE streaming and skip gzip on authenticated API
+	# responses (BREACH mitigation).
 	handle /api/v1/* {
-		reverse_proxy backend:8000
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
 	}
 
 	# Proxy OAuth 2.1 / Remote MCP well-known discovery endpoints (RFC 8414 & RFC 9728)
@@ -37,9 +49,17 @@
 
 	# Static Astro frontend (`dist/client`).
 	handle {
+		@badMethod not method GET HEAD
+		handle @badMethod {
+			header Allow "GET, HEAD"
+			header Cache-Control "no-store"
+			respond "Method Not Allowed" 405
+		}
+
+		encode zstd gzip
 		root * /srv
-		@http not protocol https
-		@https protocol https
+		@http expression `!({http.request.tls.version} != "" || (remote_ip("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7") && {header.X-Forwarded-Proto} == "https"))`
+		@https expression `{http.request.tls.version} != "" || (remote_ip("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7") && {header.X-Forwarded-Proto} == "https")`
 		header {
 			X-Frame-Options "SAMEORIGIN"
 			X-Content-Type-Options "nosniff"
@@ -49,17 +69,19 @@
 			Cross-Origin-Resource-Policy "same-site"
 		}
 		header @http {
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' {$MYNTOS_API_ORIGIN:} https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'"
 		}
 		header @https {
 			Strict-Transport-Security "max-age=31536000"
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' {$MYNTOS_API_ORIGIN:} https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests"
 		}
 		@hashedAsset {
 			path /_astro/*
 			file
 		}
 		header @hashedAsset Cache-Control "public, max-age=31536000, immutable"
+		@nonHashed not path /_astro/*
+		header @nonHashed Cache-Control "public, max-age=0, must-revalidate"
 		# Let file_server resolve directory index.html, issue 308 trailing-slash
 		# redirects (e.g. /logg-inn -> /logg-inn/), and emit 404 to handle_errors.
 		# Avoid `try_files {path} {path}/ =404`: Caddy v2.11.9's file matcher
@@ -68,10 +90,11 @@
 	}
 
 	handle_errors {
-		@httpErr not protocol https
-		@httpsErr protocol https
+		@httpErr expression `!({http.request.tls.version} != "" || (remote_ip("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7") && {header.X-Forwarded-Proto} == "https"))`
+		@httpsErr expression `{http.request.tls.version} != "" || (remote_ip("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7") && {header.X-Forwarded-Proto} == "https")`
 		header {
 			Cache-Control "no-store"
+			-ETag
 			X-Frame-Options "SAMEORIGIN"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "strict-origin-when-cross-origin"
@@ -80,11 +103,11 @@
 			Cross-Origin-Resource-Policy "same-site"
 		}
 		header @httpErr {
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' {$MYNTOS_API_ORIGIN:} https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'"
 		}
 		header @httpsErr {
 			Strict-Transport-Security "max-age=31536000"
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' {$MYNTOS_API_ORIGIN:} https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests"
 		}
 		@404 expression {err.status_code} == 404
 		handle @404 {

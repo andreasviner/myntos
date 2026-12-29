@@ -97,6 +97,8 @@ function painter(svg: SVGSVGElement): (frame: Frame) => void {
 export interface Stage {
   /** Has to be called after something has happened to him, or he stays still. */
   wake(): void;
+  /** Cancels animation and releases observers and document listeners. */
+  stop(): void;
   readonly onScreen: boolean;
 }
 
@@ -106,34 +108,106 @@ export function stage(
   area: Element,
   mynt: Actor,
   onVisible?: () => void,
+  onHidden?: () => void,
 ): Stage {
   const paint = painter(svg);
   let onScreen = true;
   let frame = 0;
   let last = 0;
+  let stopped = false;
+  let pausedByHidden = false;
+
+  const isDocHidden = (): boolean => typeof document !== 'undefined' && document.hidden === true;
+
+  const cancelFrame = (): void => {
+    if (frame !== 0) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    last = 0;
+  };
 
   const run = (now: number): void => {
+    frame = 0;
+    if (stopped) return;
+    if ('isConnected' in area && !area.isConnected) {
+      stop();
+      return;
+    }
+    if (isDocHidden()) {
+      last = 0;
+      pausedByHidden = true;
+      return;
+    }
     // A slow device drops frames and not time, so he keeps up with the sentence.
     // After a real pause he goes on from where he was.
-    const moving = mynt.tick(last === 0 ? 16 : Math.min(now - last, 150));
+    const delta = last === 0 ? 16 : Math.max(0, Math.min(now - last, 150));
+    const moving = mynt.tick(delta);
     last = now;
     paint(mynt.frame());
-    frame = moving && onScreen ? requestAnimationFrame(run) : 0;
+    frame = moving && onScreen && !isDocHidden() ? requestAnimationFrame(run) : 0;
     if (frame === 0) last = 0;
   };
+
   const wake = (): void => {
-    if (frame === 0 && onScreen) frame = requestAnimationFrame(run);
+    if (stopped || !onScreen) return;
+    if (isDocHidden()) {
+      pausedByHidden = true;
+      return;
+    }
+    if (frame === 0) frame = requestAnimationFrame(run);
   };
-  new IntersectionObserver((entries) => {
-    const visible = entries.at(-1)?.isIntersecting === true;
-    const returned = visible && !onScreen;
-    onScreen = visible;
-    wake();
-    if (returned) onVisible?.();
-  }).observe(area);
+
+  const onVisibilityChange = (): void => {
+    if (stopped) return;
+    if (isDocHidden()) {
+      if (frame !== 0) {
+        cancelFrame();
+        pausedByHidden = true;
+      }
+    } else if (pausedByHidden) {
+      pausedByHidden = false;
+      wake();
+    }
+  };
+
+  const observer =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => {
+          if (stopped) return;
+          const visible = entries.at(-1)?.isIntersecting === true;
+          const returned = visible && !onScreen;
+          const left = !visible && onScreen;
+          onScreen = visible;
+          if (!visible) {
+            cancelFrame();
+            if (left) onHidden?.();
+            return;
+          }
+          wake();
+          if (returned) onVisible?.();
+        })
+      : null;
+  observer?.observe(area);
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    pausedByHidden = false;
+    cancelFrame();
+    observer?.disconnect();
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  };
 
   return {
     wake,
+    stop,
     get onScreen() {
       return onScreen;
     },

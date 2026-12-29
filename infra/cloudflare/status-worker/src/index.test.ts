@@ -43,6 +43,8 @@ describe('myntos-status-monitor worker', () => {
     const postRes = await worker.fetch(new Request('https://status.myntos.no/status.json', { method: 'POST' }), env);
     expect(postRes.status).toBe(405);
     expect(postRes.headers.get('Allow')).toBe('GET, HEAD, OPTIONS');
+    expect(postRes.headers.get('Cache-Control')).toBe('no-store');
+    expect(postRes.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
 
     const healthRes = await worker.fetch(new Request('https://status.myntos.no/healthz'), env);
     expect(healthRes.status).toBe(200);
@@ -54,6 +56,104 @@ describe('myntos-status-monitor worker', () => {
 
     const notFound = await worker.fetch(new Request('https://status.myntos.no/unknown'), env);
     expect(notFound.status).toBe(404);
+    expect(notFound.headers.get('Cache-Control')).toBe('no-store');
+    expect(notFound.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+  });
+
+  it('produces 90 unique consecutive Oslo dates across spring-forward and fall-back DST transitions', async () => {
+    vi.useFakeTimers();
+    for (const [isoUtc, expectedLast, expectedPrev] of [
+      // 2026-03-30 00:15 CEST (day after spring-forward): must include 2026-03-29
+      ['2026-03-29T22:15:00Z', '2026-03-30', '2026-03-29'],
+      // 2026-10-25 23:15 CET (fall-back day): must NOT duplicate 2026-10-25
+      ['2026-10-25T22:15:00Z', '2026-10-25', '2026-10-24'],
+    ] as const) {
+      vi.setSystemTime(new Date(isoUtc));
+      const res = await worker.fetch(new Request('https://status.myntos.no/status.json'), makeEnv());
+      const body = (await res.json()) as { daily_history: Array<{ date: string }> };
+      const dates = body.daily_history.map((d) => d.date);
+      expect(dates).toHaveLength(90);
+      expect(new Set(dates).size).toBe(90);
+      expect(dates[89]).toBe(expectedLast);
+      expect(dates[88]).toBe(expectedPrev);
+    }
+  });
+
+  it('does not skew daily avg_latency_ms with timeout/network failures and sanitizes non-object/non-boolean JSON', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00Z'));
+
+    const kv = makeMemoryKv();
+    const env = makeEnv(kv);
+
+    // First probe fails on API (should leave avg_latency_ms null).
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          throw new Error('timeout');
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    await worker.scheduled({}, env);
+
+    const outageRes = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const outagePayload = (await outageRes.json()) as {
+      daily_history: Array<{ date: string; avg_latency_ms: number | null }>;
+    };
+    expect(outagePayload.daily_history[89].avg_latency_ms).toBeNull();
+
+    // Non-object JSON array degrades cleanly with api + web components.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          return new Response('[]', { status: 200 });
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    await worker.scheduled({}, env);
+
+    const arrayRes = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const arrayPayload = (await arrayRes.json()) as {
+      status: string;
+      components: Array<{ id: string; status: string }>;
+    };
+    expect(arrayPayload.status).toBe('degraded');
+    expect(arrayPayload.components.map((c) => c.id)).toEqual(['api', 'web']);
+
+    // Non-boolean encryption values are stripped and duplicate `web` entries deduplicated.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          return new Response(
+            JSON.stringify({
+              status: 'operational',
+              components: [
+                { id: 'api', status: 'operational', latency_ms: 3 },
+                { id: 'web', status: 'outage', latency_ms: 999 },
+              ],
+              encryption: { tls: true, injected: 'bad', num: 1 },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    await worker.scheduled({}, env);
+
+    const cleanRes = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const cleanPayload = (await cleanRes.json()) as {
+      components: Array<{ id: string; status: string }>;
+      encryption: Record<string, unknown>;
+    };
+    expect(cleanPayload.components.map((c) => c.id)).toEqual(['api', 'web']);
+    expect(cleanPayload.components[1].status).toBe('operational');
+    expect(cleanPayload.encryption).toEqual({ tls: true });
   });
 
   it('returns 503 with 90 empty daily buckets before the first cron probe runs', async () => {
@@ -264,5 +364,169 @@ describe('myntos-status-monitor worker', () => {
     };
     expect(payload.status).toBe('degraded');
     expect(payload.components[0]).toMatchObject({ id: 'api', status: 'degraded' });
+  });
+
+  it('treats DB-free /api/v1/health status=ok as operational and does not resurrect resolved incidents when encryption is null', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00Z'));
+
+    const kv = makeMemoryKv();
+    const env = makeEnv(kv);
+
+    // First probe: active incident present.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          return new Response(
+            JSON.stringify({
+              status: 'degraded',
+              components: [{ id: 'api', status: 'degraded', latency_ms: 10 }],
+              active_incidents: [{ id: 'old-inc', title: 'Old outage' }],
+              recent_incidents: [],
+              encryption: { tls: true },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    await worker.scheduled({}, env);
+
+    // Second probe: live /api/v1/health-style response (`status: "ok"`, no encryption/incidents).
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          return new Response(
+            JSON.stringify({ status: 'ok', version: '1.0.0', environment: 'production' }),
+            { status: 200 },
+          );
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    await worker.scheduled({}, env);
+
+    const res = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const payload = (await res.json()) as {
+      status: string;
+      active_incidents: unknown[];
+      components: Array<{ id: string; status: string }>;
+    };
+    expect(payload.status).toBe('operational');
+    expect(payload.active_incidents).toEqual([]);
+    expect(payload.components.map((c) => c.id)).toEqual(['api', 'web']);
+  });
+
+  it('deduplicates components, drops negative latencies, recovers from corrupt KV buckets, and sanitizes CORS_ORIGIN/KV errors', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00Z'));
+
+    const kv = makeMemoryKv();
+    // Pre-seed corrupt history bucket for today (`checks_total` is a string).
+    kv.store.set(
+      'history_90d',
+      JSON.stringify({
+        '2026-12-23': {
+          date: '2026-12-23',
+          checks_total: 'corrupt',
+          checks_ok: 99,
+          latency_sum_ms: -5,
+          latency_count: 1,
+          worst_status: 'bogus',
+        },
+      }),
+    );
+    const env = { ...makeEnv(kv), CORS_ORIGIN: 'https://myntos.no\r\nX-Injected: 1' };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          return new Response(
+            JSON.stringify({
+              status: 'operational',
+              components: [
+                { id: 'api', status: 'operational', latency_ms: 4 },
+                { id: 'db', status: 'operational', latency_ms: -10 },
+                { id: 'db', status: 'outage', latency_ms: 500 },
+                { id: '   ', status: 'outage', latency_ms: 1 },
+              ],
+              active_incidents: ['bad-string', { id: 'i1', title: 'Valid' }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    await worker.scheduled({}, env);
+
+    const res = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    const payload = (await res.json()) as {
+      checks_90d_total: number;
+      components: Array<{ id: string; status: string; latency_ms: number | null }>;
+      active_incidents: unknown[];
+    };
+    expect(payload.checks_90d_total).toBe(1);
+    expect(payload.components.map((c) => c.id)).toEqual(['api', 'db', 'web']);
+    expect(payload.components[1]).toEqual({ id: 'db', status: 'operational', latency_ms: null });
+    expect(payload.active_incidents).toEqual([{ id: 'i1', title: 'Valid' }]);
+
+    // Transient KV get error degrades cleanly to 503 with CORS headers instead of throwing.
+    const failingEnv: Env = {
+      ...makeEnv(),
+      STATUS_KV: {
+        async get() {
+          throw new Error('KV unavailable');
+        },
+        async put() {},
+      },
+    };
+    const kvErrRes = await worker.fetch(new Request('https://status.myntos.no/status.json'), failingEnv);
+    expect(kvErrRes.status).toBe(503);
+    expect(kvErrRes.headers.get('Access-Control-Allow-Origin')).toBe('https://myntos.no');
+    expect(kvErrRes.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('aborts stalled API response bodies within the probe timeout', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00Z'));
+
+    const kv = makeMemoryKv();
+    const env = makeEnv(kv);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === env.API_STATUS_URL) {
+          const stalledStream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              init?.signal?.addEventListener('abort', () => {
+                controller.error(new DOMException('Aborted', 'AbortError'));
+              });
+            },
+          });
+          return new Response(stalledStream, { status: 200 });
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+
+    const probePromise = worker.scheduled({}, env);
+    await vi.advanceTimersByTimeAsync(8500);
+    await probePromise;
+
+    const res = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const payload = (await res.json()) as {
+      status: string;
+      components: Array<{ id: string; status: string }>;
+    };
+    expect(payload.status).toBe('outage');
+    expect(payload.components[0]).toMatchObject({ id: 'api', status: 'outage' });
   });
 });

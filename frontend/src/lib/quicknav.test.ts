@@ -19,6 +19,13 @@ describe('quicknav module directory and filtering', () => {
 
     const camt = filterQuickNav(ALL_QUICK_NAV_ITEMS, 'camt');
     expect(camt.map((item) => item.href)).toEqual(['/bank/', '/betalinger/']);
+
+    // /firmakort/ uses DEFAULT_CARD_LIABILITY_ACCOUNT = 2385 (not legacy 2490).
+    const cardAccount = filterQuickNav(ALL_QUICK_NAV_ITEMS, '2385');
+    expect(cardAccount.map((item) => item.href)).toEqual(['/firmakort/']);
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, '2490').some((i) => i.href === '/firmakort/')).toBe(
+      false,
+    );
   });
 
   it('ranks direct label matches ahead of keyword and group matches while keeping tie order', () => {
@@ -95,6 +102,8 @@ describe('quicknav module directory and filtering', () => {
     expect(isActiveNavPath('/kom-i-gang/fiken/', '/kom-i-gang/')).toBe(true);
     expect(isActiveNavPath('/ki/about/', '/ki/')).toBe(true);
     expect(isActiveNavPath('/priser', '/priser/')).toBe(true);
+    expect(isActiveNavPath('/mva-registrering/', '/mva')).toBe(false);
+    expect(isActiveNavPath('/', '/?forside=1')).toBe(false);
   });
 
   it('finds modules using English labels and keywords as well as Norwegian', () => {

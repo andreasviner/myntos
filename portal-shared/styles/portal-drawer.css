@@ -1,0 +1,73 @@
+/* Shared collapsible topbar drawer rules imported with each portal's breakpoint
+   (`86rem` in `ansatt` with 6 nav links; `76rem` in `timelister` with 3 nav links). */
+
+.topbar-inner { min-height: 4rem; }
+.nav-toggle { display: inline-flex; }
+.topbar-collapse {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+  padding: 0.9rem 1.25rem 1.1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-lifted);
+  max-height: calc(100dvh - 4rem);
+  overflow-y: auto;
+}
+.topbar-collapse[data-open='true'] { display: flex; }
+.nav { flex-direction: column; align-items: stretch; gap: 0.2rem; }
+.nav-link { padding: 0.68rem 0.85rem; font-size: 0.95rem; }
+.topbar-right {
+  margin-left: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.7rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.portal-links,
+.topbar-identity,
+.topbar-utils { flex-wrap: wrap; }
+.portal-pill {
+  min-height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.84rem;
+}
+.topbar-identity-stack {
+  align-items: flex-start;
+  flex: 1;
+  gap: 0.35rem;
+}
+.topbar-company-row,
+.topbar-meta-row {
+  width: 100%;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.company-chip,
+.company-select {
+  max-width: none;
+  min-width: 0;
+  flex: 1;
+  min-height: 2.65rem;
+  font-size: 0.88rem;
+  padding: 0.45rem 0.68rem;
+}
+.user-link {
+  font-size: 0.86rem;
+  max-width: none;
+  min-height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.45rem;
+}
+.topbar-utils { justify-content: flex-start; }
+.topbar-utils #btn-logout { margin-left: auto; }

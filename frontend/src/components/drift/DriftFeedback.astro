@@ -1,0 +1,48 @@
+---
+import Mascot from '../Mascot.astro';
+---
+
+{/* Tilbakemeldinger på /drift/. Drives av feedback_controller.ts. */}
+<section class="block" aria-labelledby="feedback-title">
+  <div class="block-head">
+    <h2 id="feedback-title">Tilbakemeldinger <span class="tally" id="feedback-tally"></span></h2>
+    <label class="filter">
+      <span>Vis</span>
+      <select id="feedback-filter">
+        <option value="all" selected>Alle</option>
+        <option value="new">Ikke lest ennå</option>
+        <option value="read">Lest</option>
+        <option value="planned">Planlagt</option>
+        <option value="done">Ferdig</option>
+        <option value="declined">Blir ikke gjort</option>
+      </select>
+    </label>
+  </div>
+  <p class="card-hint">
+    Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig.
+    Har avsenderen lagt igjen e-postadressen sin, kan du sende en takk herfra. Sletting gjøres
+    på maskinen, for eksempel <code
+      >uv run python -m myntos.domain.feedback.triage delete 12</code
+    >
+  </p>
+  <p class="card-hint" id="feedback-resolution" hidden></p>
+  <p class="status" id="feedback-status" role="status" hidden></p>
+  <ul class="rows" id="feedback"></ul>
+  <p class="card-hint feedback-all-done" id="feedback-all-done" hidden>
+    Alle tilbakemeldinger er merket som ferdig.
+  </p>
+  <div class="feedback-done-wrap" id="feedback-done-wrap" hidden>
+    <button
+      class="btn btn-ghost btn-small"
+      type="button"
+      id="feedback-done-toggle"
+      aria-expanded="false"
+      aria-controls="feedback-done"
+    ></button>
+    <ul class="rows feedback-done-rows" id="feedback-done" hidden></ul>
+  </div>
+  <div class="empty-box empty-box-compact" id="feedback-empty" hidden>
+    <Mascot pose="kaffe" width={88} />
+    <p>Ingen tilbakemeldinger her.</p>
+  </div>
+</section>

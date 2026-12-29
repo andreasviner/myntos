@@ -14,12 +14,12 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
 from myntos.core.doc_mail import _validate_email_address
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.errors import (
     InvalidDiscountError,
-    InvalidLanguageError,
     InvalidLineError,
     InvalidPdfStyleError,
     InvalidRecurringInvoiceError,
@@ -32,7 +32,6 @@ from myntos.domain.faktura.models import (
     DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
     SUPPORTED_CURRENCIES,
-    SUPPORTED_LANGUAGES,
     SUPPORTED_PDF_STYLES,
     PdfStyle,
     RecurringAutomationMode,
@@ -43,14 +42,30 @@ from myntos.domain.faktura.models import (
 )
 from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
 from myntos.domain.faktura.recurring.placeholders import advance_date
+from myntos.domain.faktura.service._common import (
+    _MAX_MONEY_AMOUNT,
+    _MAX_PG_INT32,
+    _MAX_QUANTITY,
+    _MAX_UNIT_PRICE,
+    _MONEY_EXPONENT,
+    _PRICE_EXPONENT,
+    _QUANTITY_EXPONENT,
+    _RATE_EXPONENT,
+)
+from myntos.domain.faktura.service.validation import _check_decimal, validate_language
+from myntos.domain.faktura.totals import line_net
 from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT, TAX_CODES_BY_CODE
-from myntos.domain.ledger.errors import InvalidBankAccountError, InvalidRecurringSetupError
-from myntos.domain.ledger.models import Account, AccountType, Company, PartyType
-from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.errors import (
+    InactiveAccountError,
+    InvalidBankAccountError,
+    InvalidRecurringSetupError,
+)
+from myntos.domain.ledger.models import Account, AccountType, Company, Party, PartyType
+from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.ledger.test_company import require_non_test_company
 
 
@@ -72,7 +87,7 @@ _MISSING_SETUP_LABELS_NB: dict[RecurringSetupMissingCode, str] = {
 def recurring_setup_missing_requirements(company: Company) -> list[RecurringSetupMissingCode]:
     """Return missing company prerequisites for recurring invoices in canonical order."""
     missing: list[RecurringSetupMissingCode] = []
-    if len(company.bank_accounts) == 0:
+    if not any(acct.is_invoice_eligible for acct in company.bank_accounts):
         missing.append("bank_account")
     if not (company.email or "").strip():
         missing.append("email")
@@ -95,15 +110,8 @@ def require_recurring_setup_complete(company: Company) -> None:
 def _clean_text(value: str | None) -> str | None:
     if value is None:
         return None
-    stripped = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    stripped = strip_illegal_xml_chars(value).replace("\r\n", "\n").replace("\r", "\n").strip()
     return stripped or None
-
-
-def _check_language(language: str) -> str:
-    cleaned = language.strip().lower()
-    if cleaned not in SUPPORTED_LANGUAGES:
-        raise InvalidLanguageError("støttede fakturaspråk er 'nb' (norsk) og 'en' (engelsk)")
-    return cleaned
 
 
 def _check_pdf_style(pdf_style: str | PdfStyle | None) -> str | None:
@@ -133,16 +141,64 @@ def _check_payment_terms(days: int) -> int:
     return days
 
 
-def _check_discount(rate: Decimal, amount: Decimal) -> tuple[Decimal, Decimal]:
-    if not ZERO <= rate <= Decimal(1):
+def _check_recurring_date(value: date, *, field_label: str) -> date:
+    """Keep recurring schedule dates inside the statutory invoice year envelope (2000..2100)."""
+    if not 2000 <= value.year <= 2100:
+        raise InvalidRecurringInvoiceError(
+            f"{field_label} {value.isoformat()} er utenfor gyldig område"
+        )
+    return value
+
+
+def _check_discount(
+    rate: Decimal,
+    amount: Decimal,
+    *,
+    lines: Sequence[faktura_service.LineInput] | None = None,
+) -> tuple[Decimal, Decimal]:
+    checked_rate = _check_decimal(
+        rate,
+        field="fakturarabatt (%)",
+        min_exponent=_RATE_EXPONENT,
+        error_cls=InvalidDiscountError,
+    )
+    checked_amount = _check_decimal(
+        amount,
+        field="fakturarabatt (kr)",
+        min_exponent=_MONEY_EXPONENT,
+        error_cls=InvalidDiscountError,
+    )
+    if not ZERO <= checked_rate <= Decimal(1):
         raise InvalidDiscountError("fakturarabatt i prosent må være mellom 0 og 100")
-    if amount < ZERO:
+    if checked_amount < ZERO:
         raise InvalidDiscountError("fakturarabatt i kroner kan ikke være negativ")
-    if rate > ZERO and amount > ZERO:
+    if checked_amount > _MAX_MONEY_AMOUNT:
+        raise InvalidDiscountError("fakturarabatten i kroner er for høy")
+    if checked_rate > ZERO and checked_amount > ZERO:
         raise InvalidDiscountError(
             "velg enten prosentrabatt eller beløpsrabatt på fakturaen, ikke begge deler"
         )
-    return rate, amount
+    if checked_amount > ZERO and lines:
+        positive_line_sum = sum(
+            (
+                net
+                for item in lines
+                if (
+                    net := line_net(
+                        quantity=item.quantity,
+                        unit_price=item.unit_price,
+                        discount_rate=item.discount_rate,
+                    )
+                )
+                > ZERO
+            ),
+            start=ZERO,
+        )
+        if checked_amount > positive_line_sum:
+            raise InvalidDiscountError(
+                "fakturarabatten i kroner kan ikke være større enn linjesummen eks. mva"
+            )
+    return checked_rate, checked_amount
 
 
 def _check_automation_mode(mode: str | RecurringAutomationMode) -> str:
@@ -215,7 +271,7 @@ async def validate_and_serialize_lines(
 
     payload: list[dict[str, str | None]] = []
     for item in lines:
-        desc = item.description.strip()
+        desc = strip_illegal_xml_chars(item.description).strip()
         if not desc:
             raise InvalidLineError("linjebeskrivelsen kan ikke være tom")
         if item.tax_code not in SALES_TAX_OPTIONS_BY_CODE:
@@ -229,12 +285,28 @@ async def validate_and_serialize_lines(
             )
         if item.unit_code not in UNIT_CODES:
             raise InvalidLineError(f"ukjent enhet: {item.unit_code!r}")
-        if item.quantity <= ZERO:
+        quantity = _check_decimal(item.quantity, field="antall", min_exponent=_QUANTITY_EXPONENT)
+        if quantity <= ZERO:
             raise InvalidLineError("antallet må være større enn null")
-        if item.unit_price < ZERO:
+        if quantity > _MAX_QUANTITY:
+            raise InvalidLineError("antallet er for høyt")
+        unit_price = _check_decimal(item.unit_price, field="pris", min_exponent=_PRICE_EXPONENT)
+        if unit_price < ZERO:
             raise InvalidLineError("prisen kan ikke være negativ")
-        if not ZERO <= item.discount_rate <= Decimal(1):
+        if unit_price > _MAX_UNIT_PRICE:
+            raise InvalidLineError("prisen er for høy")
+        discount_rate = _check_decimal(
+            item.discount_rate, field="rabatt", min_exponent=_RATE_EXPONENT
+        )
+        if not ZERO <= discount_rate <= Decimal(1):
             raise InvalidLineError("rabatten må være mellom 0 og 100 prosent")
+        try:
+            extended = quantize_money(quantity * unit_price)
+            net = line_net(quantity=quantity, unit_price=unit_price, discount_rate=discount_rate)
+        except InvalidOperation as exc:
+            raise InvalidLineError("linjebeløpet er for høyt") from exc
+        if extended > _MAX_MONEY_AMOUNT or net > _MAX_MONEY_AMOUNT:
+            raise InvalidLineError("linjebeløpet er for høyt")
 
         income_account: str | None = None
         if item.income_account_number is not None and item.income_account_number.strip():
@@ -253,16 +325,20 @@ async def validate_and_serialize_lines(
                 raise InvalidLineError(
                     f"salgskonto {acct_no} finnes ikke som inntektskonto i selskapets kontoplan"
                 )
+            if not account.is_active:
+                raise InactiveAccountError(
+                    f"konto {acct_no} er deaktivert. Aktiver den i kontoplanen før bokføring"
+                )
             income_account = acct_no
 
         payload.append(
             {
                 "description": desc,
-                "quantity": format(item.quantity, "f"),
+                "quantity": format(quantity, "f"),
                 "unit_code": item.unit_code,
-                "unit_price": format(item.unit_price, "f"),
+                "unit_price": format(unit_price, "f"),
                 "tax_code": item.tax_code,
-                "discount_rate": format(item.discount_rate, "f"),
+                "discount_rate": format(discount_rate, "f"),
                 "income_account_number": income_account,
             }
         )
@@ -325,17 +401,24 @@ async def list_recurring(
     return list(result)
 
 
+def _require_valid_recurring_id(recurring_id: int) -> None:
+    """Reject out-of-range int32 PKs as 404 before querying PostgreSQL ``INT4`` columns."""
+    if recurring_id < 1 or recurring_id > _MAX_PG_INT32:
+        raise RecurringInvoiceNotFoundError("finner ikke den faste fakturaen")
+
+
 async def get_recurring(
     db: AsyncSession, *, company: Company, recurring_id: int, for_update: bool = False
 ) -> RecurringInvoice:
     """Fetch one recurring invoice template strictly scoped to ``company``."""
+    _require_valid_recurring_id(recurring_id)
     stmt = (
         select(RecurringInvoice)
         .options(selectinload(RecurringInvoice.party), selectinload(RecurringInvoice.project))
         .where(RecurringInvoice.id == recurring_id, RecurringInvoice.company_id == company.id)
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     template = await db.scalar(stmt)
     if template is None:
         raise RecurringInvoiceNotFoundError("finner ikke den faste fakturaen")
@@ -362,6 +445,23 @@ async def list_runs(
         .limit(max(1, min(limit, 200)))
     )
     return list(rows)
+
+
+def _resolve_recurring_buyer_is_business(party: Party, explicit: bool | None) -> bool:
+    """Resolve ``buyer_is_business`` for a recurring invoice customer safely.
+
+    Customers with a 9-digit Norwegian orgnr are always businesses (``True``).
+    Otherwise honor an explicit template flag, fall back to ``party.is_business``
+    when recorded, and default to ``True`` when unset so B2B e-invoicing rules
+    (lov 19. juni 2026 nr. 39) are never bypassed silently.
+    """
+    if party.orgnr:
+        return True
+    if explicit is not None:
+        return bool(explicit)
+    if party.is_business is not None:
+        return bool(party.is_business)
+    return True
 
 
 async def create_recurring(
@@ -407,14 +507,17 @@ async def create_recurring(
     if party.party_type is not PartyType.KUNDE:
         raise NotACustomerError("en fast faktura kan bare knyttes til en kunde")
 
-    cleaned_title = title.strip()
+    cleaned_title = strip_illegal_xml_chars(title).strip()
     if not cleaned_title:
         raise InvalidRecurringInvoiceError("tittel kan ikke være tom")
+    _check_recurring_date(next_issue_date, field_label="neste fakturadato")
+    if end_date is not None:
+        _check_recurring_date(end_date, field_label="sluttdato")
     if end_date is not None and end_date < next_issue_date:
         raise InvalidRecurringInvoiceError("sluttdato kan ikke være før neste fakturadato")
 
     terms = _check_payment_terms(payment_terms_days)
-    resolved_lang = _check_language(
+    resolved_lang = validate_language(
         language if language is not None else (party.invoice_language or DEFAULT_LANGUAGE)
     )
     resolved_style = _check_pdf_style(pdf_style)
@@ -431,7 +534,10 @@ async def create_recurring(
             )
         resolved_bank_id = chosen_bank.id
 
-    checked_rate, checked_amount = _check_discount(document_discount_rate, document_discount_amount)
+    lines_json = await validate_and_serialize_lines(db, company, lines)
+    checked_rate, checked_amount = _check_discount(
+        document_discount_rate, document_discount_amount, lines=lines
+    )
     resolved_mode = _check_automation_mode(automation_mode)
     resolved_channel = _check_delivery_channel(delivery_channel)
     if getattr(company, "is_test", False):
@@ -460,10 +566,7 @@ async def create_recurring(
         delivery_channel=resolved_channel,
         recipient_email=checked_email,
     )
-    lines_json = await validate_and_serialize_lines(db, company, lines)
-    resolved_buyer_is_business = (
-        bool(party.orgnr) if buyer_is_business is None else bool(buyer_is_business)
-    )
+    resolved_buyer_is_business = _resolve_recurring_buyer_is_business(party, buyer_is_business)
 
     from myntos.domain.timer import project_dimension
 
@@ -581,25 +684,30 @@ async def update_recurring(
             raise NotACustomerError("en fast faktura kan bare knyttes til en kunde")
         template.party_id = party.id
         template.party = party
+        if isinstance(buyer_is_business, _UnsetType):
+            template.buyer_is_business = _resolve_recurring_buyer_is_business(party, None)
     if not isinstance(title, _UnsetType):
-        cleaned = title.strip()
+        cleaned = strip_illegal_xml_chars(title).strip()
         if not cleaned:
             raise InvalidRecurringInvoiceError("tittel kan ikke være tom")
         template.title = cleaned
     if not isinstance(interval, _UnsetType):
         template.interval = interval
     if not isinstance(next_issue_date, _UnsetType):
+        _check_recurring_date(next_issue_date, field_label="neste fakturadato")
         if next_issue_date != template.next_issue_date:
             template.next_issue_date = next_issue_date
             template.anchor_day = next_issue_date.day
         elif template.anchor_day is None:
             template.anchor_day = next_issue_date.day
     if not isinstance(end_date, _UnsetType):
+        if end_date is not None:
+            _check_recurring_date(end_date, field_label="sluttdato")
         template.end_date = end_date
     if not isinstance(payment_terms_days, _UnsetType):
         template.payment_terms_days = _check_payment_terms(payment_terms_days)
     if not isinstance(language, _UnsetType):
-        template.language = _check_language(language)
+        template.language = validate_language(language)
     if not isinstance(pdf_style, _UnsetType):
         template.pdf_style = _check_pdf_style(pdf_style)
     if not isinstance(currency_code, _UnsetType):
@@ -620,7 +728,9 @@ async def update_recurring(
     if not isinstance(payment_reference_auto, _UnsetType):
         template.payment_reference_auto = payment_reference_auto
     if not isinstance(buyer_is_business, _UnsetType):
-        template.buyer_is_business = buyer_is_business
+        template.buyer_is_business = _resolve_recurring_buyer_is_business(
+            template.party, buyer_is_business
+        )
     if not isinstance(reverse_charge, _UnsetType):
         template.reverse_charge = reverse_charge
     if not isinstance(delivery_place, _UnsetType):
@@ -742,6 +852,12 @@ async def update_recurring(
         recipient_email=template.recipient_email,
     )
 
+    if not isinstance(lines, _UnsetType):
+        template.lines_json = await validate_and_serialize_lines(db, company, lines)
+        effective_lines: Sequence[faktura_service.LineInput] = lines
+    else:
+        effective_lines = parse_lines(template.lines_json)
+
     next_rate = (
         template.document_discount_rate
         if isinstance(document_discount_rate, _UnsetType)
@@ -753,11 +869,8 @@ async def update_recurring(
         else document_discount_amount
     )
     template.document_discount_rate, template.document_discount_amount = _check_discount(
-        next_rate, next_amount
+        next_rate, next_amount, lines=effective_lines
     )
-
-    if not isinstance(lines, _UnsetType):
-        template.lines_json = await validate_and_serialize_lines(db, company, lines)
 
     # Editing or reactivating a template clears its daily failure backoff so the
     # user's fix can execute cleanly on the next sweep or manual run.

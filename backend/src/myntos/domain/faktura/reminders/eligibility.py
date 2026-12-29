@@ -17,6 +17,7 @@ from myntos.domain.faktura.reminders_pdf import (
     INKASSOVARSEL_STATUTORY_TEXT,
     INKASSOVARSEL_STATUTORY_TEXT_EN,
 )
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT, _RATE_EXPONENT
 from myntos.domain.faktura.totals import totals
 from myntos.domain.ledger.errors import ChartIncompleteError, InactiveAccountError
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction
@@ -40,11 +41,15 @@ from .rates import (
 
 
 def _check_money_precision(value: Decimal, *, field_name: str) -> Decimal:
+    if not value.is_finite():
+        raise InvalidReminderError(f"{field_name} kan ikke ha brøkdeler av et øre")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
         raise InvalidReminderError(f"{field_name} kan ikke ha brøkdeler av et øre")
     if value < ZERO:
         raise InvalidReminderError(f"{field_name} kan ikke være negativt")
+    if value > _MAX_MONEY_AMOUNT:
+        raise InvalidReminderError(f"{field_name} er for høyt")
     return value.quantize(Decimal("0.01"))
 
 
@@ -340,9 +345,12 @@ def _compute_eligibility(
             inkassosats_is_provisional=sats_provisional,
         )
 
+    is_nok = (document.currency_code or "NOK").upper() == "NOK"
     principal = _remaining_principal(invoice_total, settlement)
     open_invoice = settlement.state in {PaymentState.UBETALT, PaymentState.DELVIS_BETALT}
-    can_write_off = open_invoice and settlement.outstanding > ZERO
+    can_write_off = (
+        open_invoice and settlement.outstanding > ZERO and settlement.written_off <= ZERO and is_nok
+    )
     due_date = document.due_date
     days_overdue = (as_of - due_date).days if due_date is not None else 0
 
@@ -438,14 +446,26 @@ def _compute_eligibility(
             inkassosats_is_provisional=sats_provisional,
         )
 
-    max_fee, fee_reason = _fee_eligibility(
-        kind=ReminderKind.PURRING,
-        sent_date=as_of,
-        days_overdue=days_overdue,
-        fee_count=fee_count,
-        had_fee_inkassovarsel=had_fee_inkasso,
-        last_fee_date=last_fee_date,
-    )
+    if is_nok:
+        max_fee, fee_reason = _fee_eligibility(
+            kind=ReminderKind.PURRING,
+            sent_date=as_of,
+            days_overdue=days_overdue,
+            fee_count=fee_count,
+            had_fee_inkassovarsel=had_fee_inkasso,
+            last_fee_date=last_fee_date,
+        )
+    else:
+        max_fee = ZERO
+        fee_reason = (
+            "Reminder fees and late payment interest with bookkeeping are currently only "
+            "supported for NOK invoices."
+            if en
+            else (
+                "Purregebyr og forsinkelsesrente med bokføring støttes foreløpig bare for "
+                "fakturaer i NOK."
+            )
+        )
     inkasso_allowed = days_overdue >= MIN_DAYS_BEFORE_INKASSOVARSEL
     inkasso_reason: str | None = None
     if not inkasso_allowed:
@@ -463,11 +483,16 @@ def _compute_eligibility(
                 f"(inkassoloven § 9). Det gjenstår {remaining} {day_word}."
             )
 
-    interest_base_date = max(due_date, last_interest_date) if last_interest_date else due_date
-    interest_from = interest_base_date + timedelta(days=1)
-    suggested_interest, interest_days, eff_rate, _ = calculate_default_interest(
-        principal, interest_from=interest_from, through=as_of
-    )
+    if is_nok:
+        interest_base_date = max(due_date, last_interest_date) if last_interest_date else due_date
+        interest_from = interest_base_date + timedelta(days=1)
+        suggested_interest, interest_days, eff_rate, _ = calculate_default_interest(
+            principal, interest_from=interest_from, through=as_of
+        )
+    else:
+        suggested_interest = ZERO
+        interest_days = 0
+        eff_rate = stat_rate
 
     return ReminderEligibility(
         can_remind=True,
@@ -523,7 +548,7 @@ def _evaluate_reminder(
         raise ReminderNotAllowedError(
             f"faktura {document.document_number} er kreditert og kan ikke purres"
         )
-    if settlement.state is PaymentState.TAPSFORT:
+    if settlement.state is PaymentState.TAPSFORT or settlement.written_off > ZERO:
         raise ReminderNotAllowedError(
             f"faktura {document.document_number} er tapsført og kan ikke purres"
         )
@@ -552,10 +577,16 @@ def _evaluate_reminder(
             f"({last_sent_date:%d.%m.%Y})"
         )
 
-    if interest_rate_override is not None and (
-        interest_rate_override < ZERO or interest_rate_override > Decimal("1")
-    ):
-        raise InvalidReminderError("forsinkelsesrenten må være mellom 0 % og 100 %")
+    if interest_rate_override is not None:
+        if (
+            not interest_rate_override.is_finite()
+            or interest_rate_override < ZERO
+            or interest_rate_override > Decimal("1")
+        ):
+            raise InvalidReminderError("forsinkelsesrenten må være mellom 0 % og 100 %")
+        rate_exp = interest_rate_override.as_tuple().exponent
+        if not isinstance(rate_exp, int) or rate_exp < _RATE_EXPONENT:
+            raise InvalidReminderError("forsinkelsesrenten kan ha maksimalt 6 desimaler")
 
     default_term = (
         DEFAULT_INFORMAL_PAYMENT_DEADLINE_DAYS
@@ -567,27 +598,42 @@ def _evaluate_reminder(
     invoice_total = totals(document).payable
     principal = _remaining_principal(invoice_total, settlement)
     prior_charges = settlement.reminder_charges
+    is_nok = (document.currency_code or "NOK").upper() == "NOK"
+    en = is_english()
 
-    max_legal_fee, fee_reason = _fee_eligibility(
-        kind=kind,
-        sent_date=sent_date,
-        days_overdue=days_overdue,
-        fee_count=fee_count,
-        had_fee_inkassovarsel=had_fee_inkasso,
-        last_fee_date=last_fee_date,
-    )
+    if is_nok:
+        max_legal_fee, fee_reason = _fee_eligibility(
+            kind=kind,
+            sent_date=sent_date,
+            days_overdue=days_overdue,
+            fee_count=fee_count,
+            had_fee_inkassovarsel=had_fee_inkasso,
+            last_fee_date=last_fee_date,
+        )
+    else:
+        max_legal_fee = ZERO
+        fee_reason = (
+            "Reminder fees and late payment interest with bookkeeping are currently only "
+            "supported for NOK invoices."
+            if en
+            else (
+                "Purregebyr og forsinkelsesrente med bokføring støttes foreløpig bare for "
+                "fakturaer i NOK."
+            )
+        )
 
     if fee_amount is None:
         chosen_fee = ZERO if kind is ReminderKind.BETALINGSPAMINNELSE else max_legal_fee
     else:
         chosen_fee = _check_money_precision(fee_amount, field_name="purregebyr")
 
-    en = is_english()
     warnings: list[str] = []
     blocking_reason: str | None = None
     sats_on_sent, sats_provisional = inkassosats_status_on(sent_date)
-    if sats_provisional and (
-        kind in {ReminderKind.PURRING, ReminderKind.INKASSOVARSEL} or chosen_fee > ZERO
+    if (
+        is_nok
+        and sats_provisional
+        and (kind in {ReminderKind.PURRING, ReminderKind.INKASSOVARSEL} or chosen_fee > ZERO)
     ):
         provisional_cap = max_purregebyr_on(sent_date)
         warnings.append(
@@ -664,6 +710,23 @@ def _evaluate_reminder(
             if strict:
                 raise InvalidReminderError(msg)
             blocking_reason = blocking_reason or msg
+        elif not is_nok:
+            msg = (
+                (
+                    "Reminder fees and late payment interest with bookkeeping are currently only "
+                    f"supported for NOK invoices (invoice {document.document_number} is in "
+                    f"{document.currency_code})."
+                )
+                if (en and not strict)
+                else (
+                    "purregebyr og forsinkelsesrente med bokføring støttes foreløpig bare for "
+                    f"fakturaer i NOK (faktura {document.document_number} er i "
+                    f"{document.currency_code})"
+                )
+            )
+            if strict:
+                raise InvalidReminderError(msg)
+            blocking_reason = blocking_reason or msg
         elif max_legal_fee == ZERO:
             msg = fee_reason or (
                 "A reminder fee is not permitted for this notice."
@@ -732,6 +795,24 @@ def _evaluate_reminder(
         interest_days = 0
         effective_rate = ZERO
 
+    if not is_nok and interest_amount > ZERO:
+        msg = (
+            (
+                "Reminder fees and late payment interest with bookkeeping are currently only "
+                f"supported for NOK invoices (invoice {document.document_number} is in "
+                f"{document.currency_code})."
+            )
+            if (en and not strict)
+            else (
+                "purregebyr og forsinkelsesrente med bokføring støttes foreløpig bare for "
+                f"fakturaer i NOK (faktura {document.document_number} er i "
+                f"{document.currency_code})"
+            )
+        )
+        if strict:
+            raise InvalidReminderError(msg)
+        blocking_reason = blocking_reason or msg
+
     total_amount = settlement.outstanding + chosen_fee + interest_amount
     statutory_notice = (
         (INKASSOVARSEL_STATUTORY_TEXT_EN if en else INKASSOVARSEL_STATUTORY_TEXT)
@@ -741,7 +822,7 @@ def _evaluate_reminder(
 
     return ReminderPreview(
         kind=kind,
-        sequence_no=len(records) + 1,
+        sequence_no=max((r.reminder.sequence_no for r in records), default=0) + 1,
         sent_date=sent_date,
         new_due_date=chosen_due,
         days_overdue=days_overdue,
@@ -761,6 +842,7 @@ def _evaluate_reminder(
         allowed=blocking_reason is None,
         blocking_reason=blocking_reason,
         inkassosats_is_provisional=sats_provisional,
+        previously_credited=settlement.credited,
     )
 
 

@@ -13,7 +13,9 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.altinn.dialogporten import DialogDetail, parse_dialog_uuid
+from myntos.integrations.skatteetaten._common import clean_scalar_text
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 from .types import A03Feedback, A03PaymentInfo, SkatteetatenAmeldingError
@@ -24,10 +26,18 @@ _MAX_AVVIK_DEPTH = 64
 
 
 def _clean_str(value: Any, *, max_len: int = 500) -> str | None:
-    if value is None:
+    return clean_scalar_text(value, max_len=max_len)
+
+
+def _scrub_avvik_str(value: Any, *, max_len: int = 500) -> str | None:
+    """Normalise whitespace, scrub 11-digit fnr/D-nummer tokens, and cap length."""
+    # Allow a small margin before slicing so an 11-digit identifier straddling
+    # ``max_len`` is still matched and redacted as a whole token.
+    cleaned = _clean_str(value, max_len=max_len + 32)
+    if cleaned is None:
         return None
-    cleaned = " ".join(str(value).split()).strip()
-    return cleaned[:max_len] if cleaned else None
+    scrubbed = scrub_fnr_text(cleaned, limit=max_len + 32)
+    return scrubbed[:max_len].strip() or None
 
 
 def _collect_nested_avvik(
@@ -55,13 +65,13 @@ def _collect_nested_avvik(
             if not isinstance(item, dict):
                 continue
             sev = (
-                _clean_str(item.get("alvorlighetsgrad") or item.get("severity"), max_len=64)
+                _scrub_avvik_str(item.get("alvorlighetsgrad") or item.get("severity"), max_len=64)
                 or "info"
             )
-            kode = _clean_str(item.get("id") or item.get("kode"), max_len=150) or ""
-            navn = _clean_str(item.get("navn"), max_len=300) or ""
+            kode = _scrub_avvik_str(item.get("id") or item.get("kode"), max_len=150) or ""
+            navn = _scrub_avvik_str(item.get("navn"), max_len=300) or ""
             detaljer = (
-                _clean_str(
+                _scrub_avvik_str(
                     item.get("detaljer")
                     or item.get("beskrivelse")
                     or item.get("melding")
@@ -165,11 +175,13 @@ def _parse_openapi_tilbakemelding(
 
     messages: list[dict[str, str]] = []
     seen_msgs: set[tuple[str, str, str]] = set()
+    if isinstance(mottak.get("avvik"), list):
+        _collect_nested_avvik({"avvik": mottak["avvik"]}, messages, seen_msgs)
     if lev is not None:
         _collect_nested_avvik(lev, messages, seen_msgs)
     _collect_nested_avvik(mottak.get("mottattPeriode"), messages, seen_msgs)
 
-    raw_status = _clean_str(lev.get("mottakstatus"), max_len=64) if lev is not None else None
+    raw_status = _scrub_avvik_str(lev.get("mottakstatus"), max_len=64) if lev is not None else None
     low = (raw_status or "").lower()
     has_rejection_avvik = any(
         (m.get("alvorlighetsgrad") or "").lower() == "avvisning" for m in messages
@@ -234,7 +246,9 @@ def parse_a03_feedback(
             meldings_id=meldings_id,
         )
 
-    raw_code = str(body.get("status") or body.get("tilbakemeldingsstatus") or "").strip()
+    raw_code = (
+        _scrub_avvik_str(body.get("status") or body.get("tilbakemeldingsstatus"), max_len=64) or ""
+    )
     low = raw_code.lower()
     if low in {"godkjent", "ok", "accepted", "godkjent_med_advarsel", "ferdig_godkjent", "mottatt"}:
         norm_status = "godkjent"
@@ -285,18 +299,21 @@ def parse_a03_feedback(
                 continue
             messages.append(
                 {
-                    "alvorlighetsgrad": str(
-                        item.get("alvorlighetsgrad") or item.get("severity") or "info"
-                    ),
-                    "kode": str(item.get("kode") or item.get("id") or ""),
-                    "beskrivelse": str(
+                    "alvorlighetsgrad": _scrub_avvik_str(
+                        item.get("alvorlighetsgrad") or item.get("severity"),
+                        max_len=64,
+                    )
+                    or "info",
+                    "kode": _scrub_avvik_str(item.get("kode") or item.get("id"), max_len=150) or "",
+                    "beskrivelse": _scrub_avvik_str(
                         item.get("beskrivelse")
                         or item.get("detaljer")
                         or item.get("navn")
                         or item.get("melding")
-                        or item.get("tekst")
-                        or ""
-                    ),
+                        or item.get("tekst"),
+                        max_len=500,
+                    )
+                    or "",
                 }
             )
 
@@ -313,7 +330,10 @@ def parse_a03_feedback(
 def _forsendelse_id_from_trusted_url(url: str | None, *, trusted_host: str) -> str | None:
     if not url or not trusted_host:
         return None
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
     if parsed.scheme != "https" or (parsed.hostname or "").lower() != trusted_host:
         return None
     match = _FORSENDELSE_PATH_RE.search(parsed.path or "")

@@ -22,7 +22,7 @@ async def write_voucher_explanation(
         VoucherExplanation(
             company_id=company.id,
             transaction_pk=transaction.id,
-            text=text[:MAX_EXPLANATION],
+            text=text.replace("\x00", "")[:MAX_EXPLANATION],
         )
     )
     await db.flush()

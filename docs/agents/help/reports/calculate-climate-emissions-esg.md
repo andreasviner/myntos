@@ -20,8 +20,9 @@ measurements, and exports an EFRAG VSME Basic Module PDF summary.
 
 ## Before they start
 
-- Anyone with access to the company can view the Scope 1/2/3 breakdown and
-  download the VSME PDF and Excel CSV.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can view the Scope 1/2/3
+  breakdown and download the VSME PDF and Excel CSV.
 - Adding or deleting physical activity entries requires «Medlem» or higher
   (`ledger:write`).
 

@@ -54,7 +54,9 @@ keys.
   records, while pending invitations and private invitation tokens stay hidden
   for everyone without «Administrator» or «Eier» access.
 - **No unmasked national IDs in raw XML.** Downloading raw RF-1086 XML with
-  unmasked fødselsnummer remains restricted to «Administrator» and «Eier».
+  unmasked fødselsnummer requires write access to the books («Medlem»,
+  «Regnskapsfører», «Administrator», or «Eier») as a signed-in person, and is
+  unavailable to read-only roles («Leser», «Revisor») or API keys.
 
 ## Related
 

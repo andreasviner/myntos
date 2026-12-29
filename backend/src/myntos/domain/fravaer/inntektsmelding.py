@@ -22,13 +22,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 from xml.etree import ElementTree as ET
 
 from myntos import __version__
 from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
-from myntos.core.xml_safe import strip_illegal_xml_chars
+from myntos.core.xml_safe import append_subelement as _sub
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
+from myntos.domain.fravaer.errors import InvalidAbsenceDataError
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn.feriepenger import (
     grunnbelop_on,
@@ -122,6 +124,7 @@ class InntektsmeldingRenderData:
     contact_phone: str | None = None
     aarsak_innsending: str = "Ny"
     nav_innsending_id: str | None = None
+    endring_aarsaker: tuple[dict[str, Any], ...] = ()
 
     @property
     def effective_monthly_income(self) -> Decimal:
@@ -139,13 +142,6 @@ class InntektsmeldingRenderData:
             self.first_absence_day,
             capped_above_6g=self.effective_monthly_income > self.monthly_6g_cap,
         )
-
-
-def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
-    elem = ET.SubElement(parent, tag)
-    if text is not None:
-        elem.text = strip_illegal_xml_chars(text)
-    return elem
 
 
 def _fmt_xml_amount(value: Decimal) -> str:
@@ -171,6 +167,41 @@ def _wrap_text(text: str, max_chars: int = 86) -> list[str]:
             current = word
     lines.append(current)
     return lines
+
+
+_AARSAK_XML_MAP: dict[str, str] = {
+    "TARIFFENDRING": "Tariffendring",
+    "FEIL_INNTEKT": "FeilInntekt",
+    "FEILREGISTRERING": "Feilregistrering",
+    "FERIE": "Ferie",
+    "FERIETREKK": "Ferietrekk",
+    "PERMISJON": "Permisjon",
+    "PERMITTERING": "Permittering",
+    "NY_STILLING": "NyStilling",
+    "NY_STILLINGSPROSENT": "NyStillingsprosent",
+    "SYKEFRAVAER": "Sykefravaer",
+    "BONUS": "Bonus",
+    "VARIG_LOENNSENDRING": "VarigLoennsendring",
+    "NYANSATT": "Nyansatt",
+    "MANGELFULL_RAPPORTERING_AORDNING": "MangelfullRapporteringAordning",
+    "INNTEKT_IKKE_RAPPORTERT_ENDA_AORDNING": "InntektIkkeRapportertEndaAordning",
+    "UTBETALT_HELE_FERIEPENGER": "UtbetaltHeleFeriepenger",
+}
+
+
+def _resolve_xml_endring_aarsak(endring_aarsaker: tuple[dict[str, Any], ...]) -> str | None:
+    """Resolve explicit NAV ``aarsakVedEndring`` from structured ``endring_aarsaker`` (Rule 12)."""
+    for entry in endring_aarsaker:
+        raw = str(entry.get("aarsak") or "").strip()
+        if not raw:
+            continue
+        mapped = _AARSAK_XML_MAP.get(raw.upper())
+        if mapped is not None:
+            return mapped
+        if "_" in raw:
+            return "".join(part.capitalize() for part in raw.lower().split("_") if part)
+        return raw
+    return None
 
 
 def build_inntektsmelding_xml(
@@ -199,9 +230,9 @@ def build_inntektsmelding_xml(
     _sub(skjema, "aarsakTilInnsending", data.aarsak_innsending or "Ny")
 
     arbeidsgiver = _sub(skjema, "arbeidsgiver")
-    virksomhetsnr = data.underenhet_orgnr or data.company_orgnr
+    virksomhetsnr = (data.underenhet_orgnr or data.company_orgnr or "").strip()
     if not virksomhetsnr:
-        raise ValueError("NAV Inntektsmelding krever et 9-sifret organisasjonsnummer.")
+        raise InvalidAbsenceDataError("NAV Inntektsmelding krever et 9-sifret organisasjonsnummer.")
     _sub(arbeidsgiver, "virksomhetsnummer", virksomhetsnr)
     kontakt = _sub(arbeidsgiver, "kontaktinformasjon")
     _sub(kontakt, "kontaktinformasjonNavn", (data.contact_name or data.company_name)[:120])
@@ -215,8 +246,9 @@ def build_inntektsmelding_xml(
         _sub(af, "arbeidsforholdId", data.arbeidsforhold_id)
     beregnet = _sub(af, "beregnetInntekt")
     _sub(beregnet, "beloep", _fmt_xml_amount(data.effective_monthly_income))
-    if data.overridden_monthly_income is not None:
-        _sub(beregnet, "aarsakVedEndring", "Feilregistrering")
+    xml_aarsak = _resolve_xml_endring_aarsak(data.endring_aarsaker)
+    if xml_aarsak is not None:
+        _sub(beregnet, "aarsakVedEndring", xml_aarsak)
     _sub(af, "foersteFravaersdag", data.first_absence_day.isoformat())
 
     refusjon = _sub(skjema, "refusjon")

@@ -14,6 +14,7 @@ Security properties:
 
 from __future__ import annotations
 
+import codecs
 import email
 import email.errors
 import email.policy
@@ -47,9 +48,17 @@ _INLINE_HTML_LOGO_MAX_BYTES = 50 * 1024
 _RICH_HTML_TEXT_MIN_CHARS = 120
 
 _WHITESPACE_RUN = re.compile(r"[ \t\r\n]+")
+_CONTROL_AND_BIDI_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    r"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+"
+)
 _INVISIBLE_EXCERPT_RE = re.compile(
-    r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    r"\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f"
     r"\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]+"
+)
+_CLOUDFLARE_AUTHSERV_RE = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+cloudflare\.net$"
 )
 _FWD_HEADER_LINE_RE = re.compile(
     r"^(?:-+\s*forwarded message\s*-+|"
@@ -114,10 +123,29 @@ class ParsedEmail:
     readable_body: str = ""
 
 
+def _unsurrogate(value: str) -> str:
+    """Recover valid UTF-8 from ``surrogateescape`` characters emitted by ``email.headerregistry``.
+
+    Python's ``email.policy.default`` leaves raw non-ASCII header bytes as lone
+    surrogates (``0xDC80..0xDCFF``) inside ``header.addresses`` fields, which
+    otherwise bypass bidi/control checks and crash PostgreSQL/JSON UTF-8 encoding.
+    """
+    if not any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        return value
+    return value.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
+
+
 def _clean_single_line(value: str | None, *, limit: int) -> str:
     if not value:
         return ""
-    return _WHITESPACE_RUN.sub(" ", str(value)).strip()[:limit]
+    stripped = _CONTROL_AND_BIDI_RE.sub("", _unsurrogate(str(value)))
+    return _WHITESPACE_RUN.sub(" ", stripped).strip()[:limit]
+
+
+def _has_control_or_space(value: str) -> bool:
+    return bool(_CONTROL_AND_BIDI_RE.search(value)) or any(
+        ch == "\ufffd" or ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value
+    )
 
 
 def _extract_address(header_value: str | None) -> tuple[str | None, str]:
@@ -125,8 +153,34 @@ def _extract_address(header_value: str | None) -> tuple[str | None, str]:
         return None, ""
     raw_name, raw_addr = parseaddr(str(header_value))
     name = _clean_single_line(raw_name, limit=255) or None
-    addr = raw_addr.strip().lower()[:320]
+    addr = _CONTROL_AND_BIDI_RE.sub("", _unsurrogate(raw_addr)).strip().lower()[:320]
     return name, addr
+
+
+def _extract_reply_to(msg: Message, *, from_domain: str | None) -> str | None:
+    """Extract Reply-To across all headers/addresses, prioritizing any cross-domain address.
+
+    Inspecting every Reply-To header and address prevents an attacker from hiding
+    a spoofed reply address behind a benign or domainless first token (e.g.
+    ``Reply-To: faktura@leverandor.no, fraud@evil.example`` or
+    ``Reply-To: garbage-no-at, fraud@evil.example``).
+    """
+    raw_headers = msg.get_all("Reply-To", ())
+    if not raw_headers:
+        return None
+    addresses: list[str] = []
+    for _, raw_addr in getaddresses([str(h) for h in raw_headers]):
+        addr = _CONTROL_AND_BIDI_RE.sub("", _unsurrogate(raw_addr)).strip().lower()[:320]
+        if addr and address_rules.email_domain(addr):
+            addresses.append(addr)
+    if not addresses:
+        return None
+    if from_domain:
+        for addr in addresses:
+            reply_dom = address_rules.email_domain(addr)
+            if (reply_dom and reply_dom != from_domain) or addr.count("@") != 1:
+                return addr
+    return addresses[0]
 
 
 def _extract_single_from_header(msg: Message) -> tuple[str | None, str, bool]:
@@ -142,25 +196,50 @@ def _extract_single_from_header(msg: Message) -> tuple[str | None, str, bool]:
         raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
     structured_addrs = getattr(header, "addresses", None)
     if structured_addrs is not None:
+        # RFC 5322 § 3.6.2 defines From as a mailbox-list (never group syntax);
+        # reject group headers such as "Undisclosed: victim@company.no;" or
+        # "empty:;, victim@company.no" to prevent DMARC/client differentials.
+        groups = getattr(header, "groups", None)
+        if groups is not None and (
+            len(groups) != 1
+            or any(getattr(group, "display_name", None) is not None for group in groups)
+        ):
+            raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
         if len(structured_addrs) != 1:
             raise InvalidInboundEmailError(
                 "e-posten må ha nøyaktig én avsenderadresse i From-headeren"
             )
         addr_obj = structured_addrs[0]
-        username = (getattr(addr_obj, "username", "") or "").strip()
-        domain = (getattr(addr_obj, "domain", "") or "").strip()
-        if not username or not domain or any(ch.isspace() for ch in f"{username}@{domain}"):
+        username = _unsurrogate(getattr(addr_obj, "username", "") or "")
+        domain = _unsurrogate(getattr(addr_obj, "domain", "") or "")
+        if (
+            not username
+            or not domain
+            or "@" in username
+            or "@" in domain
+            or "." not in domain
+            or _has_control_or_space(username)
+            or _has_control_or_space(domain)
+        ):
             raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
         addr = f"{username}@{domain}".lower()[:320]
-        raw_name = str(getattr(addr_obj, "display_name", "") or "")
+        raw_name = _unsurrogate(str(getattr(addr_obj, "display_name", "") or ""))
         name = _clean_single_line(raw_name, limit=255) or None
         return name, addr, True
     parsed_addrs = getaddresses([str(header)])
     if len(parsed_addrs) != 1:
         raise InvalidInboundEmailError("e-posten må ha nøyaktig én avsenderadresse i From-headeren")
     raw_name, raw_addr = parsed_addrs[0]
-    addr = raw_addr.strip().lower()[:320]
-    if not addr or "@" not in addr:
+    addr = _unsurrogate(raw_addr).strip().lower()[:320]
+    local, sep, domain = addr.partition("@")
+    if (
+        not local
+        or not sep
+        or not domain
+        or "@" in domain
+        or "." not in domain
+        or _has_control_or_space(addr)
+    ):
         raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
     name = _clean_single_line(raw_name, limit=255) or None
     return name, addr, True
@@ -234,58 +313,127 @@ def _split_unquoted_semicolons(text: str) -> list[str]:
     return segments
 
 
-def _extract_unquoted_prop(propspec: str, key: str) -> str | None:
-    """Extract ``key=value`` from an RFC 8601 propspec, ignoring matches inside quoted strings."""
-    tokens: list[str] = []
-    buf: list[str] = []
-    in_quotes = False
-    escaped = False
-    for ch in propspec:
-        if escaped:
-            if not in_quotes:
-                buf.append(ch)
-            escaped = False
-            continue
-        if ch == "\\":
-            escaped = True
-            if not in_quotes:
-                buf.append(ch)
-            continue
-        if ch == '"':
-            in_quotes = not in_quotes
-            buf.append(ch)
-            continue
-        if ch.isspace() and not in_quotes:
-            if buf:
-                tokens.append("".join(buf))
-                buf = []
-            continue
-        buf.append(ch)
-    if buf:
-        tokens.append("".join(buf))
+_RFC8601_PROP_VAL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-]+$")
+_RFC8601_NEXT_PROP_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*\s*=")
 
+
+def _extract_unquoted_props(propspec: str, key: str) -> list[str]:
+    """Extract all ``key=value`` entries from an RFC 8601 propspec, ignoring quoted strings.
+
+    Supports RFC 8601 ``[CFWS] "=" [CFWS]`` (whitespace or stripped comments
+    around ``=``) and RFC 5322 addr-spec characters (such as VERP ``+`` and SRS
+    ``=`` in ``smtp.mailfrom``). Preserves backslash-escaped characters inside
+    quoted values and appends an empty string ``""`` whenever ``key`` appears
+    with an empty, malformed, or unclosed-quote value so callers always fail
+    closed rather than treating a malformed property as absent.
+    """
+    n = len(propspec)
+    pos = 0
     key_low = key.lower()
-    for token in tokens:
-        if "=" not in token:
+    values: list[str] = []
+
+    while pos < n:
+        while pos < n and propspec[pos].isspace():
+            pos += 1
+        if pos >= n:
+            break
+
+        # Skip stray quoted text that is not attached to a property assignment.
+        if propspec[pos] == '"':
+            pos += 1
+            while pos < n:
+                ch = propspec[pos]
+                if ch == "\\":
+                    pos += 2
+                    continue
+                pos += 1
+                if ch == '"':
+                    break
             continue
-        lhs, rhs = token.split("=", 1)
-        if lhs.strip().lower() == key_low:
-            cleaned = rhs.strip().strip('"').strip()
-            if cleaned and re.fullmatch(r"[A-Za-z0-9._@-]+", cleaned):
-                return cleaned
-    return None
+
+        key_start = pos
+        while pos < n and not propspec[pos].isspace() and propspec[pos] not in ("=", '"'):
+            pos += 1
+        prop_name = propspec[key_start:pos].lower()
+
+        while pos < n and propspec[pos].isspace():
+            pos += 1
+        if not prop_name or pos >= n or propspec[pos] != "=":
+            if pos == key_start:
+                pos += 1
+            continue
+
+        pos += 1
+        ws_after_eq = pos
+        while pos < n and propspec[pos].isspace():
+            pos += 1
+        had_ws_after_eq = pos > ws_after_eq
+
+        if pos >= n or (had_ws_after_eq and _RFC8601_NEXT_PROP_RE.match(propspec, pos)):
+            val = ""
+        elif propspec[pos] == '"':
+            pos += 1
+            qbuf: list[str] = []
+            closed = False
+            while pos < n:
+                ch = propspec[pos]
+                if ch == "\\":
+                    if pos + 1 < n:
+                        qbuf.append(propspec[pos + 1])
+                        pos += 2
+                        continue
+                    pos += 1
+                    break
+                if ch == '"':
+                    pos += 1
+                    closed = True
+                    break
+                qbuf.append(ch)
+                pos += 1
+            val = "".join(qbuf).strip() if closed else ""
+        else:
+            val_start = pos
+            while pos < n and not propspec[pos].isspace():
+                if propspec[pos] == '"':
+                    while pos < n and not propspec[pos].isspace():
+                        pos += 1
+                    val = ""
+                    break
+                pos += 1
+            else:
+                val = propspec[val_start:pos].strip()
+
+        if prop_name == key_low:
+            if val and _RFC8601_PROP_VAL_RE.fullmatch(val):
+                values.append(val)
+            else:
+                values.append("")
+
+    return values
+
+
+def _extract_domain_from_auth_prop(value: str) -> str | None:
+    """Return the lowercased domain from an RFC 8601 ``smtp.mailfrom`` value, or ``None``."""
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if "@" in cleaned:
+        dom = address_rules.email_domain(cleaned)
+        return dom.rstrip(".") if dom else None
+    dom = cleaned.rstrip(".").lower()
+    return dom if "." in dom else None
 
 
 def _domain_matches_or_parent(target_domain: str, candidate_domain: str) -> bool:
     """True when ``candidate_domain`` equals ``target_domain`` or is a parent org domain."""
     cand = candidate_domain.strip().lstrip("@").rstrip(".").lower()
-    if not cand or not target_domain:
+    if not cand or "." not in cand or not target_domain:
         return False
     return cand == target_domain or target_domain.endswith(f".{cand}")
 
 
 def _parse_auth_results(
-    msg: Message, *, from_domain: str | None = None
+    msg: Message, *, from_domain: str | None = None, env_domain: str | None = None
 ) -> tuple[str | None, str | None, str | None, bool]:
     """Parse SPF/DKIM/DMARC strictly from the single outermost ``Authentication-Results`` header.
 
@@ -307,12 +455,13 @@ def _parse_auth_results(
     # so a forged Authentication-Results header from an upstream relay is ignored (SEC-41).
     authserv_tokens = segments[0].strip().lower().split()
     authserv_id = authserv_tokens[0].rstrip(".") if authserv_tokens else ""
-    if not (authserv_id == "mx.cloudflare.net" or authserv_id.endswith(".cloudflare.net")):
+    if not _CLOUDFLARE_AUTHSERV_RE.match(authserv_id):
         return None, None, None, False
 
     found: dict[str, str] = {}
     dkim_aligned = False
     target_domain = (from_domain or "").strip().lower().rstrip(".")
+    target_env_domain = (env_domain or "").strip().lower().rstrip(".")
 
     # Index 0 is authserv-id; resinfo entries begin at index 1.
     for segment in segments[1:]:
@@ -324,11 +473,26 @@ def _parse_auth_results(
         propspec = match.group(3) or ""
 
         if mechanism == "dmarc" and result == "pass" and target_domain:
-            header_from = _extract_unquoted_prop(propspec, "header.from")
-            if header_from is not None and not _domain_matches_or_parent(
-                target_domain, header_from
+            header_from_vals = _extract_unquoted_props(propspec, "header.from")
+            if any(
+                not val or not _domain_matches_or_parent(target_domain, val)
+                for val in header_from_vals
             ):
-                # Misaligned DMARC header.from= (parser differential) must not pass.
+                # Misaligned or malformed DMARC header.from= must not pass.
+                continue
+
+        if mechanism == "spf" and result == "pass":
+            smtp_mailfroms = _extract_unquoted_props(propspec, "smtp.mailfrom")
+            smtp_helos = _extract_unquoted_props(propspec, "smtp.helo")
+            if not target_env_domain:
+                # Null MAIL FROM (<>) can only ever produce a HELO SPF pass, never MAIL FROM auth.
+                continue
+            if not smtp_mailfroms and smtp_helos:
+                # RFC 7208 HELO-only SPF pass (null MAIL FROM:<>) must never authenticate From.
+                continue
+            if any(
+                _extract_domain_from_auth_prop(val) != target_env_domain for val in smtp_mailfroms
+            ):
                 continue
 
         # Fail-closed when multiple entries appear for the same mechanism.
@@ -337,11 +501,14 @@ def _parse_auth_results(
             found[mechanism] = result
 
         if mechanism == "dkim" and result == "pass" and target_domain:
-            signing_raw = _extract_unquoted_prop(propspec, "header.d")
-            if signing_raw is not None:
-                signing_domain = signing_raw.strip().lstrip("@").rstrip(".").lower()
-                if signing_domain == target_domain:
-                    dkim_aligned = True
+            signing_vals = _extract_unquoted_props(propspec, "header.d")
+            if signing_vals and all(
+                bool(val)
+                and "@" not in val
+                and val.strip().lstrip("@").rstrip(".").lower() == target_domain
+                for val in signing_vals
+            ):
+                dkim_aligned = True
 
     if found.get("dkim") in _FAIL_RESULTS:
         dkim_aligned = False
@@ -362,15 +529,38 @@ def _bounded_parts(msg: Message) -> list[Message]:
     return parts
 
 
+# Non-MIME, quadratic-CPU (punycode), or UnicodeError-raising codecs that
+# must never be used to decode untrusted inbound email text/HTML parts.
+_DISALLOWED_EMAIL_CODECS = frozenset(
+    {"idna", "punycode", "undefined", "unicode-escape", "raw-unicode-escape", "utf-7"}
+)
+
+
+def _resolve_safe_email_charset(raw_charset: str | None) -> str:
+    candidate = (raw_charset or "utf-8").strip()
+    if not candidate:
+        return "utf-8"
+    try:
+        info = codecs.lookup(candidate)
+    except (LookupError, ValueError):
+        return "utf-8"
+    if not getattr(info, "_is_text_encoding", True) or info.name in _DISALLOWED_EMAIL_CODECS:
+        return "utf-8"
+    return info.name
+
+
 def _decode_text_part(part: Message, *, limit: int) -> str | None:
     payload = part.get_payload(decode=True)
     if not isinstance(payload, bytes) or not payload:
         return None
-    charset = part.get_content_charset() or "utf-8"
+    # Bound decoded bytes before decoding so a 25 MiB HTML/text part does not
+    # burn CPU decoding megabytes that are immediately sliced away.
+    bounded = payload[: limit * 4]
+    charset = _resolve_safe_email_charset(part.get_content_charset())
     try:
-        decoded = payload.decode(charset, errors="replace")
-    except LookupError:
-        decoded = payload.decode("utf-8", errors="replace")
+        decoded = bounded.decode(charset, errors="replace")
+    except (LookupError, UnicodeError, ValueError):
+        decoded = bounded.decode("utf-8", errors="replace")
     return decoded[:limit] if decoded else None
 
 
@@ -417,9 +607,12 @@ def _extract_body_parts(parts: list[Message]) -> tuple[str | None, str | None, s
         if readable:
             excerpt = readable[:MAX_BODY_EXCERPT_CHARS]
     if excerpt is not None and _DROPPED_ATTACHMENTS_MARKER in excerpt:
-        # Strip our internal warning tag from untrusted email prose so a sender
-        # cannot spoof Myntos-generated intake warnings.
-        excerpt = excerpt.replace(_DROPPED_ATTACHMENTS_MARKER, "").strip() or None
+        # Strip our internal warning tag repeatedly from untrusted email prose
+        # so nested smuggling (e.g. "[Myntos-[Myntos-varsel]varsel]") cannot
+        # reconstruct a fake authoritative intake warning after one pass.
+        while _DROPPED_ATTACHMENTS_MARKER in excerpt:
+            excerpt = excerpt.replace(_DROPPED_ATTACHMENTS_MARKER, "")
+        excerpt = excerpt.strip() or None
     return excerpt, plain_text, html_body
 
 
@@ -429,11 +622,12 @@ def _parse_sent_at(msg: Message) -> datetime | None:
         return None
     try:
         parsed = parsedate_to_datetime(str(raw_date))
+        utc_dt = parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
+    if not (1970 <= utc_dt.year <= 2100):
+        return None
+    return utc_dt
 
 
 def _is_automated_bounce(msg: Message, *, envelope_from: str) -> bool:
@@ -629,8 +823,9 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
         if not sender_email:
             raise InvalidInboundEmailError("e-posten mangler avsenderadresse")
 
-        _, reply_to_addr = _extract_address(msg.get("Reply-To"))
-        reply_to = reply_to_addr or None
+        from_domain = address_rules.email_domain(sender_email)
+        env_domain = address_rules.email_domain(env_addr)
+        reply_to = _extract_reply_to(msg, from_domain=from_domain)
 
         raw_sha256 = hashlib.sha256(raw_mime).hexdigest()
         raw_msg_id = _clean_single_line(msg.get("Message-ID"), limit=255)
@@ -656,8 +851,24 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
             )
         else:
             readable_body = html_readable
-        from_domain = address_rules.email_domain(sender_email)
-        spf, dkim, dmarc, dkim_aligned = _parse_auth_results(msg, from_domain=from_domain)
+        spf, dkim, dmarc, dkim_aligned = _parse_auth_results(
+            msg,
+            from_domain=from_domain if has_header_from else None,
+            env_domain=env_domain,
+        )
+        if not has_header_from:
+            # Never persist positive SPF/DKIM/DMARC passes when the RFC 5322
+            # From: header was absent and sender_email fell back to MAIL FROM:
+            # downstream trust, autopost, and spam-rescue checks read the DB
+            # columns without knowing From: was missing. Retain fail results so
+            # spoof warnings and spoof rate-limiting remain active.
+            if spf == "pass":
+                spf = None
+            if dkim == "pass":
+                dkim = None
+            if dmarc == "pass":
+                dmarc = None
+            dkim_aligned = False
         candidates = _collect_candidate_parts(parts, has_rich_html_body=has_rich_html)
         inline_images = _collect_inline_cid_images(parts) if body_html else ()
     except InvalidInboundEmailError:
@@ -681,6 +892,11 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
     dropped_over_limit_count = 0
     dropped_over_limit_names: list[str] = []
     for candidate in candidates:
+        try:
+            detected_type = bilag_service.validate_document(candidate.payload)
+        except (UnsupportedDocumentError, DocumentTooLargeError):
+            skipped += 1
+            continue
         if len(attachments) >= MAX_ATTACHMENTS_PER_EMAIL:
             skipped += 1
             dropped_over_limit_count += 1
@@ -691,11 +907,6 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
                         position=MAX_ATTACHMENTS_PER_EMAIL + dropped_over_limit_count,
                     )
                 )
-            continue
-        try:
-            detected_type = bilag_service.validate_document(candidate.payload)
-        except (UnsupportedDocumentError, DocumentTooLargeError):
-            skipped += 1
             continue
         idx = len(attachments)
         attachments.append(
@@ -710,11 +921,14 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
             )
         )
 
+    # Preserve an empty SMTP MAIL FROM (<>) as "" instead of copying sender_email:
+    # fabricating envelope_from == sender_email lets a null-envelope HELO SPF pass
+    # satisfy domain alignment and bypass KUN_GODKJENTE / Søppelpost / trust checks.
     return ParsedEmail(
         message_id=message_id,
         sender_email=sender_email,
         sender_name=sender_name,
-        envelope_from=env_addr or sender_email,
+        envelope_from=env_addr,
         reply_to=reply_to,
         subject=subject,
         body_excerpt=body_excerpt,

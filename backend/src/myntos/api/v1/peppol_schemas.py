@@ -4,17 +4,36 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from myntos.api.v1.cashflow.schemas import CompositeLineRequest
+from myntos.api.v1.cashflow.schemas import (
+    _MAX_PG_INT32,
+    CompositeLineRequest,
+    _reject_nul,
+    _validate_decimal_exponent,
+)
+from myntos.domain.ledger import posting
 from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, PaymentMethod
 from myntos.domain.peppol.models import (
     IncomingDocumentType,
     IncomingStatus,
     TransmissionStatus,
 )
+
+_MAX_BOOKING_AMOUNT = Decimal("999999999999.99")
+
+
+def _validate_exchange_rate_exponent(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    if not value.is_finite() or abs(value.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+        raise ValueError("valutakurs er for stort")
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -6:
+        raise ValueError("valutakurs kan ha maksimalt 6 desimaler")
+    return value
 
 
 class EhfMonthlyUsageResponse(BaseModel):
@@ -91,6 +110,11 @@ class SettleTransmissionRequest(BaseModel):
 
     outcome: Literal["delivered", "failed"]
     note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def _validate_note_no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
 
 
 class SyncResponse(BaseModel):
@@ -195,7 +219,9 @@ class BookIncomingRequest(BaseModel):
     # ``as_supplier_invoice=true`` (books in the invoice's own currency using
     # Norges Bank midkurs unless ``exchange_rate`` is given); required in NOK
     # for foreign-currency paid cash-flow bookings.
-    gross_amount: Decimal | None = Field(default=None, gt=0)
+    gross_amount: Decimal | None = Field(
+        default=None, gt=0, le=Decimal("999999999999.99"), allow_inf_nan=False
+    )
     # Voucher text. Defaults to "<Leverandør>, faktura <nr>".
     description: str | None = Field(default=None, min_length=1, max_length=255)
     # Input VAT code override (e.g. "1", "11", "13", "0"). Defaults to the
@@ -204,19 +230,23 @@ class BookIncomingRequest(BaseModel):
     payment_method: PaymentMethod = PaymentMethod.BANK
     # Existing supplier Party.id. Leave null to match or auto-create from the
     # EHF when create_supplier is true.
-    party_id: int | None = None
+    party_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     create_supplier: bool = True
     # Active 4-digit NS 4102 account number from the company's kontoplan
     # (e.g. "6600", "1700", "2910"). May be sent on its own (without
     # ``type_code``) or as a same-type override alongside ``type_code``.
     account_number: str | None = Field(default=None, max_length=32)
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    dimension_value_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=9
+    )
     # Optional project (time_project.id) shortcut; resolves and merges the
     # project's unified SAF-T PROSJEKT dimension value automatically.
-    project_id: int | None = None
+    project_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     # Additional unhandled (status="ny") Innboks documents to archive onto the
     # same posted voucher in one atomic transaction (at most 10).
-    extra_mail_ids: list[int] = Field(default_factory=list, max_length=10)
+    extra_mail_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] = Field(
+        default_factory=list, max_length=10
+    )
     # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
     # paid cash-flow entry against 1920/1900. Due date, KID and bank account
     # default to what the EHF carries.
@@ -227,7 +257,9 @@ class BookIncomingRequest(BaseModel):
     # Optional manual exchange rate (NOK per 1 unit of invoice currency) and
     # rate date when booking a foreign-currency EHF onto 2400 in its original
     # currency. Omit to fetch Norges Bank's official midkurs automatically.
-    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    exchange_rate: Decimal | None = Field(
+        default=None, gt=0, le=Decimal("99999999.999999"), allow_inf_nan=False
+    )
     exchange_rate_date: date | None = None
     # Optional multi-line breakdown for mixed-VAT or multi-account EHF invoices
     # (2-40 lines). When supplied, ``type_code``, ``account_number``, and
@@ -237,10 +269,34 @@ class BookIncomingRequest(BaseModel):
     )
     # Optional explicit input VAT amount for single-line cash-flow bookings when
     # only part of the gross amount carries deductible VAT.
-    vat_amount: Decimal | None = Field(default=None, ge=0)
+    vat_amount: Decimal | None = Field(
+        default=None, ge=0, le=Decimal("999999999999.99"), allow_inf_nan=False
+    )
     # Explicit duplicate confirmation when booking onto 2400 if the same
     # (supplier, invoice_number) already exists as an active supplier invoice.
     allow_duplicate: bool = False
+
+    @field_validator(
+        "type_code",
+        "description",
+        "tax_code",
+        "account_number",
+        "payment_reference",
+        "supplier_bank_account",
+    )
+    @classmethod
+    def _validate_strings_no_nul(cls, value: str | None) -> str | None:
+        return _reject_nul(value)
+
+    @field_validator("gross_amount", "vat_amount")
+    @classmethod
+    def _validate_money_decimals(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_decimal_exponent(value)
+
+    @field_validator("exchange_rate")
+    @classmethod
+    def _validate_exchange_rate(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_exchange_rate_exponent(value)
 
     @model_validator(mode="after")
     def _require_type_or_account(self) -> BookIncomingRequest:
@@ -249,6 +305,9 @@ class BookIncomingRequest(BaseModel):
                 raise ValueError(
                     "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
                 )
+            total = sum((line.gross_amount for line in self.lines), Decimal("0.00"))
+            if not total.is_finite() or total > _MAX_BOOKING_AMOUNT:
+                raise ValueError("beløpet er for stort")
             return self
         if self.as_supplier_invoice and self.vat_amount is not None:
             raise ValueError(

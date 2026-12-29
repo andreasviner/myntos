@@ -87,7 +87,7 @@ Returns:
   for charitable organisations). Needs `write` and «Administrator» or «Eier».
 - `PUT /api/v1/companies/{company_id}/mva/registrering/ekstern-omsetning` with
   `{"amount": "32000.00", "as_of": "2026-03-31", "note": "Avgiftspliktig salg i tidligere program"}`
-  (needs `write` and «Medlem», «Administrator», or «Eier`; may answer 202
+  (needs `write` and «Medlem», «Regnskapsfører», «Administrator», or «Eier»; may answer 202
   `approval_pending`): records self-attested prior-system taxable turnover for
   businesses that migrated mid-year with opening balances only (no individual
   prior sales vouchers in Myntos). Pass `{"amount": "0.00"}` or
@@ -111,7 +111,7 @@ Always preview first and wait for the person's confirmation:
    with `{"document_id": 42, "tax_code": "3"}` (optional `line_tax_codes`,
    `issue_date`, `due_date`, `note`). Lines originally booked to `3200–3299`
    default to code `6` (0 % exempt) and `3120` lines default to code `52` (0 %
-   export); `line_tax_codes` accepts `3`, `31`, `33`, `32`, `5`, `52`, and `6`
+   export); `line_tax_codes` accepts `3`, `31`, `33`, `5`, `52`, and `6`
    for mixed invoices (at least one line must carry output VAT). Show the person
    `next_credit_note_number`, `next_invoice_number`, `new_vat_total`,
    `already_paid_amount`, `remaining_to_pay`, per-line totals, and any

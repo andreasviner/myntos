@@ -11,6 +11,7 @@ import {
   type OwnedSecurityPatch,
   type SecurityType,
 } from '../api';
+import { refreshAfterWrite } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { kroner, orgnummer } from '../format';
 import { t } from '../i18n';
@@ -18,16 +19,18 @@ import {
   computeFormueSummary,
   computeFritaksmetodenPreview,
   computeSecuritiesBookSummary,
-  defaultFritaksmetodenForType,
   formatQuantity,
+  isFritaksmetodenIneligibleType,
+  normalizeNonNegativeQuantity,
   oreToDecimalString,
+  parseApiDecimalToOre,
   parseDecimalToOre,
   securityTypeLabel,
   sumBrokerBalancesOre,
   validateOptionalOrgnr,
 } from '../verdipapirer';
 import { refreshSecuritySelect } from './render_formue';
-import { cell, decimalInput, type VerdipapirContext } from './state';
+import { cell, decimalInput, markNoTranslate, type VerdipapirContext } from './state';
 
 function hasPostedTransactions(sec: OwnedSecurity): boolean {
   return (sec.transactions ?? []).some((tx) => tx.transaction_id !== null);
@@ -41,7 +44,7 @@ export function renderSummary(ctx: VerdipapirContext): void {
   const fv = computeFormueSummary(ctx.valuations);
 
   el('#sum-book-sec').textContent = kroner(book.totalBookValue);
-  const adjOre = parseDecimalToOre(book.totalAdjustment) ?? 0n;
+  const adjOre = parseApiDecimalToOre(book.totalAdjustment) ?? 0n;
   el('#sum-cost-hint').textContent =
     adjOre !== 0n
       ? t(`Kostpris: ${kroner(book.totalCost)}`, `Cost basis: ${kroner(book.totalCost)}`)
@@ -94,7 +97,8 @@ export function resetSecurityForm(): void {
   el<HTMLInputElement>('#sec-cost').value = '0,00';
   el<HTMLInputElement>('#sec-dividends').value = '0,00';
   el<HTMLInputElement>('#sec-gain').value = '0,00';
-  el<HTMLInputElement>('#sec-fritak').checked = true;
+  // Rule 12 safe default: never silently opt into sktl. § 2-38 fritaksmetoden.
+  el<HTMLInputElement>('#sec-fritak').checked = false;
   setLedgerFieldsLocked(false);
   el('#security-form-summary').textContent = t('Legg til verdipapir', 'Add security');
   el('#sec-save').textContent = t('Lagre verdipapir', 'Save security');
@@ -137,6 +141,7 @@ export function renderSecurities(ctx: VerdipapirContext): void {
       const nameCell = document.createElement('td');
       const strong = document.createElement('strong');
       strong.textContent = sec.name;
+      markNoTranslate(strong);
       nameCell.append(strong);
 
       const subParts: string[] = [];
@@ -151,6 +156,7 @@ export function renderSecurities(ctx: VerdipapirContext): void {
         const sub = document.createElement('div');
         sub.className = 'muted small-sub';
         sub.textContent = subParts.join(' · ');
+        markNoTranslate(sub);
         nameCell.append(sub);
       }
 
@@ -160,7 +166,7 @@ export function renderSecurities(ctx: VerdipapirContext): void {
       const bookSpan = document.createElement('span');
       bookSpan.textContent = kroner(bookVal);
       bookCell.append(bookSpan);
-      const adjOre = parseDecimalToOre(sec.book_value_adjustment ?? '0') ?? 0n;
+      const adjOre = parseApiDecimalToOre(sec.book_value_adjustment ?? '0') ?? 0n;
       if (adjOre !== 0n) {
         const costSub = document.createElement('div');
         costSub.className = 'muted small-sub';
@@ -209,34 +215,38 @@ export function renderSecurities(ctx: VerdipapirContext): void {
       if (writable) {
         actions.append(mkBtn(t('Rediger', 'Edit'), () => ctx.editSecurity(sec)));
         if (!posted) {
-          actions.append(
-            mkBtn(t('Slett', 'Delete'), () => {
-              if (
-                !window.confirm(
-                  t(`Slette verdipapiret «${sec.name}»?`, `Delete security "${sec.name}"?`),
-                )
-              ) {
-                return;
-              }
-              void deleteSecurity(ctx.company.id, sec.id)
-                .then(async () => {
-                  setStatus(
-                    secStatus,
-                    t('Verdipapiret er slettet.', 'The security has been deleted.'),
-                    'ok',
-                  );
-                  await ctx.refresh();
-                })
-                .catch((error: unknown) => {
-                  setStatus(
-                    secStatus,
-                    error instanceof ApiError
-                      ? error.message
-                      : t('Klarte ikke å slette verdipapiret.', 'Could not delete the security.'),
-                  );
-                });
-            }),
-          );
+          const delBtn = mkBtn(t('Slett', 'Delete'), () => {
+            if (delBtn.disabled || !ctx.mayWrite()) return;
+            if (
+              !window.confirm(
+                t(`Slette verdipapiret «${sec.name}»?`, `Delete security "${sec.name}"?`),
+              )
+            ) {
+              return;
+            }
+            delBtn.disabled = true;
+            void deleteSecurity(ctx.company.id, sec.id)
+              .then(() => {
+                if (el<HTMLInputElement>('#sec-id').value === String(sec.id)) {
+                  resetSecurityForm();
+                }
+                return refreshAfterWrite(
+                  () => ctx.refresh(),
+                  secStatus,
+                  t('Verdipapiret er slettet.', 'The security has been deleted.'),
+                );
+              })
+              .catch((error: unknown) => {
+                delBtn.disabled = false;
+                setStatus(
+                  secStatus,
+                  error instanceof ApiError
+                    ? error.message
+                    : t('Klarte ikke å slette verdipapiret.', 'Could not delete the security.'),
+                );
+              });
+          });
+          actions.append(delBtn);
         }
       }
 
@@ -265,11 +275,13 @@ export function bindSecurityForm(ctx: VerdipapirContext): void {
   const secForm = el<HTMLFormElement>('#security-form');
   const secStatus = el<HTMLParagraphElement>('#sec-status');
 
-  // Helpful initial default when creating a new security; never overrides edits.
+  // Never auto-check fritaksmetoden on type change (Rule 12 safe default);
+  // clear it if switching to debt types statutorily excluded under sktl. § 2-38.
   el<HTMLSelectElement>('#sec-type').addEventListener('change', () => {
-    if (el<HTMLInputElement>('#sec-id').value !== '') return;
     const chosen = el<HTMLSelectElement>('#sec-type').value as SecurityType;
-    el<HTMLInputElement>('#sec-fritak').checked = defaultFritaksmetodenForType(chosen);
+    if (isFritaksmetodenIneligibleType(chosen)) {
+      el<HTMLInputElement>('#sec-fritak').checked = false;
+    }
   });
 
   el('#sec-cancel').addEventListener('click', () => {
@@ -279,6 +291,9 @@ export function bindSecurityForm(ctx: VerdipapirContext): void {
 
   secForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!ctx.mayWrite()) return;
+    const saveBtn = el<HTMLButtonElement>('#sec-save');
+    if (saveBtn.disabled) return;
     setStatus(secStatus, '');
     const name = el<HTMLInputElement>('#sec-name').value.trim();
     if (name === '') {
@@ -315,15 +330,14 @@ export function bindSecurityForm(ctx: VerdipapirContext): void {
       const costOre = parseDecimalToOre(el<HTMLInputElement>('#sec-cost').value);
       const divOre = parseDecimalToOre(el<HTMLInputElement>('#sec-dividends').value);
       const gainOre = parseDecimalToOre(el<HTMLInputElement>('#sec-gain').value);
-      const qtyRaw = el<HTMLInputElement>('#sec-quantity')
-        .value.trim()
-        .replace(/\s+/g, '')
-        .replace(',', '.');
+      const qtyNorm = normalizeNonNegativeQuantity(el<HTMLInputElement>('#sec-quantity').value);
       if (
         costOre === null ||
+        costOre < 0n ||
         divOre === null ||
+        divOre < 0n ||
         gainOre === null ||
-        !/^\d+(?:\.\d+)?$/.test(qtyRaw || '0')
+        qtyNorm === null
       ) {
         setStatus(
           secStatus,
@@ -342,7 +356,7 @@ export function bindSecurityForm(ctx: VerdipapirContext): void {
         country_code: (el<HTMLInputElement>('#sec-country').value.trim() || 'NO').toUpperCase(),
         account_code: el<HTMLInputElement>('#sec-account').value.trim() || '1350',
         broker_account_number: el<HTMLSelectElement>('#sec-broker').value || null,
-        quantity: qtyRaw || '0',
+        quantity: qtyNorm,
         acquisition_cost: oreToDecimalString(costOre),
         dividends_received: oreToDecimalString(divOre),
         realized_gain_loss: oreToDecimalString(gainOre),
@@ -353,7 +367,6 @@ export function bindSecurityForm(ctx: VerdipapirContext): void {
       };
     }
 
-    const saveBtn = el<HTMLButtonElement>('#sec-save');
     saveBtn.disabled = true;
     const req =
       existingId === ''
@@ -365,10 +378,13 @@ export function bindSecurityForm(ctx: VerdipapirContext): void {
         : updateSecurity(ctx.company.id, Number(existingId), payload);
 
     void req
-      .then(async () => {
+      .then(() => {
         resetSecurityForm();
-        setStatus(secStatus, t('Verdipapiret er lagret.', 'The security has been saved.'), 'ok');
-        await ctx.refresh();
+        return refreshAfterWrite(
+          () => ctx.refresh(),
+          secStatus,
+          t('Verdipapiret er lagret.', 'The security has been saved.'),
+        );
       })
       .catch((error: unknown) => {
         setStatus(

@@ -12,7 +12,6 @@ from myntos.core import doc_mail
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.bank.payment_models import BankConsent
-from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger.models import Company
 from myntos.domain.notifications.errors import InvalidPushDeviceError, PushCompanyNotFoundError
@@ -27,6 +26,7 @@ from myntos.domain.notifications.models import (
     PushDevice,
     PushPlatform,
 )
+from myntos.domain.notifications.transport import _APNS_DEVICE_TOKEN_RE
 
 from ._common import (
     _ACTIVE_CONSENT_STATUSES,
@@ -35,6 +35,7 @@ from ._common import (
     _NATIVE_TOKEN_RE,
     _UTC,
     PreferencesSnapshot,
+    _role_has_ledger_read,
     parse_deadline_email_stages,
     parse_deadline_stages,
     parse_supplier_due_hours,
@@ -45,7 +46,15 @@ from ._common import (
 )
 
 
+def _reject_control_chars(raw: str | None) -> None:
+    if raw is not None and any(
+        ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw if ch not in "\t\n\r"
+    ):
+        raise InvalidPushDeviceError("feltet inneholder ugyldige tegn")
+
+
 def _sanitize_device_name(raw: str | None, platform: PushPlatform) -> str:
+    _reject_control_chars(raw)
     cleaned = " ".join((raw or "").split()).strip()
     if not cleaned:
         return "iPhone" if platform is PushPlatform.IOS else "Android"
@@ -54,6 +63,7 @@ def _sanitize_device_name(raw: str | None, platform: PushPlatform) -> str:
 
 def _validate_tokens(
     *,
+    platform: PushPlatform,
     expo_push_token: str | None,
     native_push_token: str | None,
 ) -> tuple[str | None, str | None]:
@@ -65,8 +75,11 @@ def _validate_tokens(
         )
     if expo is not None and not _EXPO_TOKEN_RE.match(expo):
         raise InvalidPushDeviceError("Ugyldig format på Expo push-token.")
-    if native is not None and not _NATIVE_TOKEN_RE.match(native):
-        raise InvalidPushDeviceError("Ugyldig format på enhetstoken.")
+    if native is not None:
+        if not _NATIVE_TOKEN_RE.match(native):
+            raise InvalidPushDeviceError("Ugyldig format på enhetstoken.")
+        if platform is PushPlatform.IOS and not _APNS_DEVICE_TOKEN_RE.match(native):
+            raise InvalidPushDeviceError("Ugyldig format på enhetstoken.")
     return expo, native
 
 
@@ -85,7 +98,7 @@ async def _active_member_company_ids(
     ).all()
     if not require_ledger_read:
         return {int(cid) for cid, _ in rows}
-    return {int(cid) for cid, role in rows if has_permission(role, Permission.LEDGER_READ)}
+    return {int(cid) for cid, role in rows if _role_has_ledger_read(role)}
 
 
 async def _active_psd2_company_ids(
@@ -283,12 +296,25 @@ def _apply_device_update(
     app_version: str | None,
     now: datetime,
 ) -> None:
+    platform_changed = device.platform != platform.value
+    apns_env_changed = device.apns_environment != apns_environment.value
     device.platform = platform.value
     device.device_name = device_name
-    if expo_push_token is not None:
+    if platform_changed:
+        # Never carry tokens across iOS/Android platform changes (e.g. an
+        # Android FCM token kept on an iOS row would fail APNs validation and
+        # deactivate the device).
         device.expo_push_token = expo_push_token
-    if native_push_token is not None:
         device.native_push_token = native_push_token
+    else:
+        if expo_push_token is not None:
+            device.expo_push_token = expo_push_token
+        if native_push_token is not None:
+            device.native_push_token = native_push_token
+        elif apns_env_changed and platform is PushPlatform.IOS:
+            # An APNs token from the other environment (sandbox vs production)
+            # is always rejected by Apple with BadDeviceToken.
+            device.native_push_token = None
     device.apns_environment = apns_environment.value
     device.app_version = app_version
     device.is_active = True
@@ -450,6 +476,32 @@ async def update_preferences(
     return await get_preferences(db, user, settings=settings)
 
 
+_MAX_DEVICES_PER_USER = 20
+
+
+async def _prune_excess_devices(db: AsyncSession, user_id: int) -> None:
+    """Keep at most ``_MAX_DEVICES_PER_USER`` push devices per user (newest active first)."""
+    overflow_ids = list(
+        await db.scalars(
+            select(PushDevice.id)
+            .where(PushDevice.user_id == user_id)
+            .order_by(
+                PushDevice.is_active.desc(),
+                PushDevice.last_seen_at.desc(),
+                PushDevice.id.desc(),
+            )
+            .offset(_MAX_DEVICES_PER_USER)
+        )
+    )
+    if overflow_ids:
+        await db.execute(
+            delete(PushDevice).where(
+                PushDevice.user_id == user_id,
+                PushDevice.id.in_(overflow_ids),
+            )
+        )
+
+
 async def register_device(
     db: AsyncSession,
     user: User,
@@ -473,10 +525,12 @@ async def register_device(
         raise InvalidPushDeviceError("Ugyldig enhets-ID (installation_id).")
 
     expo, native = _validate_tokens(
+        platform=platform,
         expo_push_token=expo_push_token,
         native_push_token=native_push_token,
     )
     clean_name = _sanitize_device_name(device_name, platform)
+    _reject_control_chars(app_version)
     clean_version = (app_version or "").strip()[:32] or None
     now = utc_now()
 
@@ -486,19 +540,26 @@ async def register_device(
     if native is not None:
         token_filters.append(PushDevice.native_push_token == native)
 
-    detached_foreign = False
+    detached_duplicates = False
 
-    async def _detach_foreign_tokens() -> None:
-        nonlocal detached_foreign
-        if detached_foreign or not token_filters:
+    async def _detach_duplicate_tokens() -> None:
+        nonlocal detached_duplicates
+        if detached_duplicates or not token_filters:
             return
+        # Remove any other registration holding the same physical push token:
+        # both on other accounts (prevents cross-account notification leakage on
+        # shared devices) and on older installations of this same user (prevents
+        # duplicate alerts after app reinstall).
         await db.execute(
             delete(PushDevice).where(
-                PushDevice.user_id != user.id,
+                or_(
+                    PushDevice.user_id != user.id,
+                    PushDevice.installation_id != install,
+                ),
                 or_(*token_filters),
             )
         )
-        detached_foreign = True
+        detached_duplicates = True
 
     attempt = 0
     while True:
@@ -528,7 +589,7 @@ async def register_device(
                 expo_push_token=expo,
                 native_push_token=native,
             ):
-                await _detach_foreign_tokens()
+                await _detach_duplicate_tokens()
             _apply_device_update(
                 device,
                 platform=platform,
@@ -540,12 +601,13 @@ async def register_device(
                 now=now,
             )
             await db.flush()
+            await _prune_excess_devices(db, user.id)
             return device
 
-        # Clear stale bindings on *other* accounts holding the same physical
-        # device token before inserting a new installation row (outside the
+        # Clear stale bindings on other accounts or old installations holding
+        # the same physical device token before inserting a new row (outside the
         # savepoint so a concurrent-insert retry preserves the detachment).
-        await _detach_foreign_tokens()
+        await _detach_duplicate_tokens()
 
         candidate = PushDevice(
             user_id=user.id,
@@ -565,6 +627,7 @@ async def register_device(
             async with db.begin_nested():
                 db.add(candidate)
                 await db.flush()
+            await _prune_excess_devices(db, user.id)
             return candidate
         except IntegrityError:
             # Concurrent PUT /account/notifications/devices calls race on
@@ -590,7 +653,7 @@ async def list_devices(db: AsyncSession, user: User) -> list[PushDevice]:
 async def unregister_device(db: AsyncSession, user: User, *, installation_id: str) -> bool:
     """Remove a push device binding for ``user`` (idempotent on sign-out)."""
     install = installation_id.strip()
-    if not install:
+    if not _INSTALLATION_ID_RE.match(install):
         return False
     result = await db.execute(
         delete(PushDevice).where(

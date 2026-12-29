@@ -31,7 +31,7 @@ there at all when the company has none.
    in the payment as usual.
 2. Below «Betalt via», choose in the list named after the dimension
    («Avdeling», «Prosjekt», «Driftsgren»). «Ingen» leaves the payment on none.
-3. Press «Registrer betaling» (or «Registrer inntekt» for money in).
+3. Press «Registrer utgift» (or «Registrer inntekt» for money in).
 4. On a payment split into lines, each line has its own lists:
    [Split a payment into several lines](https://myntos.no/llms/help/payments/split-a-payment-into-lines.md).
 
@@ -45,7 +45,7 @@ original, its reversal and the corrected payment.
 | --- | --- | --- |
 | No list for avdeling | The company has none set up, or all are switched off | Set them up under «Avdelinger» |
 | «… er deaktivert og brukes ikke i nye føringer» | The chosen value was switched off | Choose another, or «Ingen» |
-| «en linje kan ha bare én verdi for …» | Not possible from the page; an agent sent two | Split the payment into one line per avdeling |
+| «en linje kan ha bare en verdi for …» | Not possible from the page; an agent sent two | Split the payment into one line per avdeling |
 
 ## Good to know
 

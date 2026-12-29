@@ -52,7 +52,6 @@ from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.integrations import open_banking, ztl_service
 from myntos.integrations.skatteetaten.amelding import pdf_parser as amelding_pdf_parser
-from myntos.integrations.ztl_service import payments as ztl_payments
 from myntos.saft import printout as saft_printout
 from tests.conftest import register, write
 from tests.test_kontoplan import in_app
@@ -232,16 +231,22 @@ def test_deadlock_and_sorted_lock_order_invariants() -> None:
     assert trip_src.index("Company.id") < trip_src.index("TravelClaim.id.asc()")
     assert "TravelClaim.id.desc()" not in trip_src
 
-    # 8.4 ztl_service/payments.py locks PaymentBatch before SupplierInvoice/MvaFiling/PayrollRun
-    init_pay_src = inspect.getsource(ztl_payments.initiate_payments)
-    assert init_pay_src.index("select(PaymentBatch.id)") < init_pay_src.index(
-        "select(SupplierInvoice)"
-    )
+    # 8.4 ztl_service/_payment_reservation.py canonical lock order
+    from myntos.integrations.ztl_service import _payment_reservation
+
+    res_pay_src = inspect.getsource(_payment_reservation.reserve_payment_line)
+    assert res_pay_src.index("select(PaymentBatch)") < res_pay_src.index("select(SupplierInvoice)")
+    assert res_pay_src.index("select(SupplierInvoice)") < res_pay_src.index("select(MvaFiling.id)")
+    assert res_pay_src.index("select(MvaFiling.id)") < res_pay_src.index("select(PayrollRun.id)")
 
     # 9. Sorted multi-row locks in pain001, mottak, avtaler
+    from myntos.domain.bank import pain001_guards
+
     approve_src = inspect.getsource(pain001.approve_payment_batch)
-    assert "sorted(" in approve_src
-    assert "dict.fromkeys(" not in approve_src
+    assert "lock_and_check_approval_conflicts(" in approve_src
+    approve_conflicts_src = inspect.getsource(pain001_guards.lock_and_check_approval_conflicts)
+    assert "sorted(" in approve_conflicts_src
+    assert "dict.fromkeys(" not in approve_conflicts_src
 
     book_src = inspect.getsource(mottak_service.book_mail_document)
     assert "IncomingMailDocument.id.asc()" in book_src
@@ -256,10 +261,10 @@ def test_deadlock_and_sorted_lock_order_invariants() -> None:
     assert ".with_for_update()" in monthly_src
 
     po_src = inspect.getsource(lager_po.receive_purchase_order)
-    assert po_src.index("Company.id") < po_src.index("PurchaseOrder.id")
+    assert po_src.index("_lock_open_company(db, company)") < po_src.index("PurchaseOrder.id")
 
     st_src = inspect.getsource(lager_stocktake.reverse_stocktake_voucher)
-    assert st_src.index("Company.id") < st_src.index("Journal.id")
+    assert st_src.index("_lock_open_company(db, company)") < st_src.index("Journal.id")
 
 
 # --- Item 12: Read-only ZTL progress PDF & stored transaction details ----------------

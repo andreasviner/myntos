@@ -523,6 +523,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type DialogerList,
     type KravOgBetalinger,
   } from '../lib/api';
+  import { createRequestSequence } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel } from '../lib/format';
@@ -544,6 +545,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const filterOrg = el<HTMLSelectElement>('#filter-org');
   const filterStatus = el<HTMLSelectElement>('#filter-status');
   const filterSok = el<HTMLInputElement>('#filter-sok');
+  const filterSubmitBtn = el<HTMLButtonElement>('#filter-submit-btn');
   const dialogerRefreshBtn = el<HTMLButtonElement>('#dialoger-refresh-btn');
   const dialogerMoreBtn = el<HTMLButtonElement>('#dialoger-more-btn');
   const kravRefreshBtn = el<HTMLButtonElement>('#krav-refresh-btn');
@@ -551,6 +553,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let activeCompany: Company | null = null;
   let loadedDialogs: DialogSummary[] = [];
   let nextContinuationToken: string | null = null;
+  let activeDialogFilters: { org?: string; status?: string; sok?: string } = {};
   let psd2Readiness: Psd2PaymentReadiness = {
     ready: false,
     accounts: [],
@@ -574,6 +577,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (isSafeExternalUrl(data.altinn_innboks_url)) {
       inboxLink.href = data.altinn_innboks_url;
       show(inboxLink, true);
+    } else {
+      show(inboxLink, false);
     }
 
     const setupNotice = el('#dialoger-setup-notice');
@@ -621,39 +626,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  const dialogerSeq = createRequestSequence();
+  const kravSeq = createRequestSequence();
+
   async function fetchDialoger(append = false): Promise<void> {
     const company = activeCompany;
     if (company === null) return;
+    if (append && nextContinuationToken === null) return;
+    const filters = append
+      ? activeDialogFilters
+      : {
+          org: filterOrg.value || undefined,
+          status: filterStatus.value || undefined,
+          sok: filterSok.value.trim() || undefined,
+        };
+    const ticket = dialogerSeq.next();
+    filterSubmitBtn.disabled = true;
     dialogerRefreshBtn.disabled = true;
     dialogerMoreBtn.disabled = true;
     clearStatus(dialogerStatus);
     try {
       const data = await listAltinnDialoger(company.id, {
-        org: filterOrg.value || undefined,
-        status: filterStatus.value || undefined,
-        sok: filterSok.value.trim() || undefined,
+        ...filters,
         continuationToken: append ? (nextContinuationToken ?? undefined) : undefined,
       });
+      if (!dialogerSeq.isCurrent(ticket)) return;
+      if (!append) activeDialogFilters = filters;
       renderDialoger(company, data, append);
     } catch (error: unknown) {
+      if (!dialogerSeq.isCurrent(ticket)) return;
       setStatus(
         dialogerStatus,
         error instanceof ApiError ? error.message : 'Klarte ikke å hente meldinger fra Altinn.',
       );
     } finally {
-      dialogerRefreshBtn.disabled = false;
-      dialogerMoreBtn.disabled = false;
+      if (dialogerSeq.isCurrent(ticket)) {
+        filterSubmitBtn.disabled = false;
+        dialogerRefreshBtn.disabled = false;
+        dialogerMoreBtn.disabled = false;
+      }
     }
   }
 
   async function fetchKrav(): Promise<void> {
     const company = activeCompany;
     if (company === null) return;
+    const ticket = kravSeq.next();
     kravRefreshBtn.disabled = true;
     clearStatus(kravStatus);
     try {
-      showKrav(company, await getKravOgBetalinger(company.id));
+      const krav = await getKravOgBetalinger(company.id);
+      if (!kravSeq.isCurrent(ticket)) return;
+      showKrav(company, krav);
     } catch (error: unknown) {
+      if (!kravSeq.isCurrent(ticket)) return;
       setStatus(
         kravStatus,
         error instanceof ApiError
@@ -661,7 +687,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : 'Klarte ikke å hente krav og betalinger fra Skatteetaten.',
       );
     } finally {
-      kravRefreshBtn.disabled = false;
+      if (kravSeq.isCurrent(ticket)) kravRefreshBtn.disabled = false;
     }
   }
 
@@ -698,16 +724,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       activeCompany = company;
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
 
+      const emptyReadiness: Psd2PaymentReadiness = {
+        ready: false,
+        accounts: [],
+        defaultAccountId: null,
+      };
       const [dialoger, krav, readiness] = await Promise.all([
         listAltinnDialoger(company.id),
         getKravOgBetalinger(company.id),
         mayManage()
-          ? loadPsd2PaymentReadiness(company.id)
-          : Promise.resolve<Psd2PaymentReadiness>({
-              ready: false,
-              accounts: [],
-              defaultAccountId: null,
-            }),
+          ? loadPsd2PaymentReadiness(company.id).catch(() => emptyReadiness)
+          : Promise.resolve(emptyReadiness),
       ]);
       psd2Readiness = readiness;
       renderDialoger(company, dialoger, false);
@@ -715,6 +742,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#meldinger-view'), true);
       void handlePsd2PaymentReturn(company.id, {
         canWrite: canInCompany(company, 'ledger:write'),
+        canManage: mayManage(),
       });
     } catch (error: unknown) {
       setStatus(

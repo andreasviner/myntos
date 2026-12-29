@@ -15,7 +15,8 @@ afterwards only be corrected with a credit note (kreditnota). To a business
 on Peppol, once the company is registered for e-invoicing, the same press
 sends it as EHF, straight into the customer's accounting system; that is the
 default because from 1 January 2027 the law requires it for sales to other
-businesses. Anyone else gets the PDF, which the person downloads and sends.
+businesses. Anyone else can receive the invoice via EEA e-mail directly from
+Myntos, a shareable customer link, or a downloaded PDF.
 
 ## They might ask
 
@@ -27,8 +28,8 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees the invoices
-  but not the form.
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or
+  «Eier». A «Leser» or «Revisor» sees the invoices but not the form.
 - For business customers: e-invoicing (EHF) set up once for the company. You can
   draft and preview invoices immediately on «Faktura» without setting up EHF
   first. If EHF is not yet active when you review a business invoice («Se over
@@ -101,7 +102,7 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
      set the company default), and **«Firmalogo på PDF»** (collapsed by default,
      to upload, replace, or remove the logo and pick its header layout).
      Non-default choices also show as chips on the collapsed «Avansert» bar.
-5. Under «Linjer», describe each thing sold, one row per line under the
+6. Under «Linjer», describe each thing sold, one row per line under the
    headings «Beskrivelse», «Antall», «Enhet», «Pris», «Mva» and «Rabatt %»:
    what it is («Hva er solgt?»), how many, the unit, the price **without
    VAT**, the VAT rate and any line discount (0 to 100 %). «Beløp» at the end
@@ -110,12 +111,12 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    product dropdown next to it adds a saved item from «Produktregister», and
    «Fjern» removes a line. The sums «Fakturarabatt» (when used), «Sum eks.
    mva», «Merverdiavgift» and «Å betale» update as they type.
-6. Optional: under «Vedlegg (valgfritt)», use «Legg til vedlegg» to attach
+7. Optional: under «Vedlegg (valgfritt)», use «Legg til vedlegg» to attach
    supporting files such as timesheets, receipts, or specifications (PDF, PNG,
    JPEG, CSV, XLSX, or ODS; up to 10 MB per file, max 10 files, and 15 MB total
    for EHF). Files attached before issuing are embedded directly in the EHF file
    and sent over Peppol to the customer.
-7. Press «Se over fakturaen». The draft is saved and opens in a compact
+8. Press «Se over fakturaen». The draft is saved and opens in a compact
    confirmation card that keeps the buyer, due date, lines, VAT, delivery
    method («Sendes med»), account/KID summary, and any compliance findings in
    view even on a phone.
@@ -127,43 +128,43 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
      PDF», any «Vedlegg» included in the EHF, and delivery notes). Any blocking
      findings or EHF activation prompts are always shown directly in the card
      above the buttons.
-8. If it says «… ting må rettes først», press «Rediger», fix what is
+9. If it says «… ting må rettes først», press «Rediger», fix what is
    listed, and press «Se over fakturaen» again:
    [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md).
-9. When nothing blocks it, read it through and press the main button. This
-   is the step that cannot be undone; there is no extra confirmation, because
-   the review is the confirmation. The button says what it will do, and the
-   text under it says where the invoice goes:
-   - **«Utsted og send som EHF»**: the customer can receive EHF over Peppol.
-     The text under it names the customer and the organisation number it is
-     sent to. Pressing it issues the invoice and sends it at once; a sent
-     invoice cannot be called back. To issue now and send later, press
-     «Utsted uten å sende» beside it instead.
-   - **«Utsted fakturaen»**: nothing is sent. The text under it says why when
-     there is a reason: the customer cannot receive EHF over Peppol, or the
-     company is not registered for e-invoicing yet. A private customer gets
-     no extra text.
+10. When nothing blocks it, read it through and press the main button. This
+    is the step that cannot be undone; there is no extra confirmation, because
+    the review is the confirmation. The button says what it will do, and the
+    text under it says where the invoice goes:
+    - **«Utsted og send som EHF»**: the customer can receive EHF over Peppol.
+      The text under it names the customer and the organisation number it is
+      sent to. Pressing it issues the invoice and sends it at once; a sent
+      invoice cannot be called back. To issue now and send later, press
+      «Utsted uten å sende» beside it instead.
+    - **«Utsted fakturaen»**: nothing is sent. The text under it says why when
+      there is a reason: the customer cannot receive EHF over Peppol, or the
+      company is not registered for e-invoicing yet. A private customer gets
+      no extra text.
 
-   The buttons stay grey for a moment after the review opens, while Myntos
-   asks whether the customer can receive EHF.
-10. The card «Faktura … er utstedt» shows the amount, due date, KID, any
-   «Vedlegg på fakturaen» marked «Inkludert i EHF», and the issued invoice as a
-   PDF beside them. If it was sent, the card says «Sender EHF-en over Peppol …»
-   and then «EHF-en er sendt over Peppol. Vi venter på kvittering fra kundens
-   system.» If not, press «Last ned PDF» and send the file, or «Send som EHF»
-   when it was issued with «Utsted uten å sende»:
-   [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md).
-   The invoice is already in the books: issuing posted it, so there is
-   nothing more to do to «legge den inn i regnskapet». «Se bilaget i
-   regnskapet» opens «Bilag» on the voucher it made. «Skriv en ny faktura»
-   starts the next one. Later, invoices with attachments show «Vedlegg (…)» on
-   their row in the list so files can be downloaded at any time.
+    The buttons stay grey for a moment after the review opens, while Myntos
+    asks whether the customer can receive EHF.
+11. The card «Faktura … er utstedt» shows the amount, due date, KID, any
+    «Vedlegg på fakturaen» marked «Inkludert i EHF», and the issued invoice as a
+    PDF beside them. If it was sent, the card says «Sender EHF-en over Peppol …»
+    and then «EHF-en er sendt over Peppol. Vi venter på kvittering fra kundens
+    system.» If not, press «Last ned PDF» and send the file, or «Send som EHF»
+    when it was issued with «Utsted uten å sende»:
+    [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md).
+    The invoice is already in the books: issuing posted it, so there is
+    nothing more to do to «legge den inn i regnskapet». «Se bilaget i
+    regnskapet» opens «Bilag» on the voucher it made. «Skriv en ny faktura»
+    starts the next one. Later, invoices with attachments show «Vedlegg (…)» on
+    their row in the list so files can be downloaded at any time.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang» and no form | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| «Du har lesetilgang» and no form | Their role cannot write invoices («Leser» or «Revisor») | Ask an «Administrator» or «Eier» for a role that may write invoices (such as «Salg og faktura» or «Medlem») |
 | «Selskapet har ikke noe kontonummer, så ingen faktura kan utstedes.» | The company has no bank account number | An «Administrator» or «Eier» adds one: [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md) |
 | «Utsted fakturaen» or «Utsted og send som EHF» is greyed out and «… ting må rettes først» is shown | The review found something that must be fixed | [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md) |
 | «Sett opp e-faktura (EHF) før første faktura» instead of the empty form | The company has not activated EHF sending yet, and e-faktura is the default for business invoices | Press «Aktiver sending og mottak av e-faktura» (or «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed; untick receiving for «Aktiver kun sending av e-faktura»), or ask an «Administrator» / «Eier»: [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md). To bill a private person without EHF, click «Skriv faktura uten e-faktura» |

@@ -20,12 +20,10 @@ from myntos.core.formatting import format_kroner
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
     MARGIN,
-    PAGE_HEIGHT,
     PAGE_WIDTH,
+    PdfFlowWriter,
     _build_pdf,
-    _Page,
     truncate,
-    wrap,
 )
 from myntos.domain.ledger.models import Company
 
@@ -85,49 +83,14 @@ def _holder_id_display(holder: object) -> str:
     return fid or f"Utland ({country})"
 
 
-class _PdfBuilder:
+class _PdfBuilder(PdfFlowWriter):
+    """Multi-page flow writer for Aksjeeierbok PDFs."""
+
     def __init__(self, title: str, subtitle: str) -> None:
-        self._title = title
-        self._subtitle = subtitle
-        self.pages: list[_Page] = []
-        self.y = 0.0
-        self._new_page(first=True)
-
-    @property
-    def page(self) -> _Page:
-        return self.pages[-1]
-
-    def _new_page(self, *, first: bool = False) -> None:
-        p = _Page()
-        self.pages.append(p)
-        top = PAGE_HEIGHT - MARGIN
-        if first:
-            p.text(MARGIN, top, self._title, size=15, bold=True)
-            p.text(MARGIN, top - 18, self._subtitle, size=9.5)
-            p.line(MARGIN, top - 28, RIGHT_X, width=0.8, grey=0.35)
-            self.y = top - 46
-        else:
-            p.text(MARGIN, top, self._title, size=9, bold=True)
-            p.right(RIGHT_X, top, self._subtitle, size=8.5)
-            p.line(MARGIN, top - 8, RIGHT_X, width=0.5, grey=0.7)
-            self.y = top - 26
-
-    def ensure(self, height: float) -> None:
-        if self.y - height < MARGIN + 26:
-            self._new_page()
-
-    def heading(self, text: str, *, space_before: float = 10) -> None:
-        self.y -= space_before
-        self.ensure(24)
-        self.page.text(MARGIN, self.y, text, size=11, bold=True)
-        self.page.line(MARGIN, self.y - 4, RIGHT_X, width=0.5, grey=0.65)
-        self.y -= 18
+        super().__init__(title, subtitle, bottom_margin_pad=26)
 
     def paragraph(self, text: str, *, size: float = 8.5, leading: float = 12) -> None:
-        for line in wrap(text, size, CONTENT_WIDTH):
-            self.ensure(leading)
-            self.page.text(MARGIN, self.y, line, size=size)
-            self.y -= leading
+        super().paragraph(text, size=size, leading=leading)
 
 
 def render_aksjeeierbok_pdf(

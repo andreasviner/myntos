@@ -3,11 +3,11 @@
  */
 
 import { ApiError, type Company, FIRST_FINANCIAL_YEAR_CHANGE_BLOCKED, FIRST_FINANCIAL_YEAR_CLOSED, FIRST_FINANCIAL_YEAR_ENTRIES_EXIST, FIRST_FINANCIAL_YEAR_OPENING_EXISTS, ORGNR_LOCKED, updateCompany } from '../api';
-import { loadCompanies, mountChromeCompanyMenu } from '../company';
-import { el, setStatus, show } from '../dom';
+import { loadCompanies } from '../company';
+import { el, setStatus } from '../dom';
 import { isoDate, orgnummer } from '../format';
 import { t } from '../i18n';
-import { isTestCompany, setActiveCompany } from '../session';
+import { isTestCompany } from '../session';
 import { digitsOf, formatPlanName, pencil, roleLabel, type OrgContext } from './state';
 
 export function createCompanyFields(ctx: OrgContext) {
@@ -46,6 +46,7 @@ export function createCompanyFields(ctx: OrgContext) {
     vis: string;
     tone?: 'vent' | 'av';
     numerisk?: boolean;
+    noTranslate?: boolean;
     /** A word in place of the pencil, for a value that is settled. */
     merke?: string;
     /** Builds the inputs, and reads them back into a save. */
@@ -82,6 +83,7 @@ export function createCompanyFields(ctx: OrgContext) {
         const value = document.createElement('span');
         if (felt.tone !== undefined) value.dataset.tone = felt.tone;
         if (felt.numerisk === true) value.dataset.numerisk = 'true';
+        if (felt.noTranslate === true) value.dataset.noTranslate = 'true';
         value.textContent = felt.vis;
         detail.append(value);
         if (felt.merke !== undefined) {
@@ -118,10 +120,14 @@ export function createCompanyFields(ctx: OrgContext) {
   ): HTMLFormElement {
     const form = document.createElement('form');
     form.className = 'org-endre';
+    form.noValidate = true;
 
     const controls: (HTMLInputElement | HTMLSelectElement)[] = [];
     if (rediger.valg !== undefined) {
       const select = document.createElement('select');
+      if (rediger.felter[0]?.navn) {
+        select.setAttribute('aria-label', rediger.felter[0].navn);
+      }
       for (const option of rediger.valg) {
         const node = document.createElement('option');
         node.value = option.verdi;
@@ -173,15 +179,22 @@ export function createCompanyFields(ctx: OrgContext) {
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (save.disabled) return;
+      const targetCompanyId = ctx.state.selskap?.id;
+      const editingKey = redigerer;
       save.disabled = true;
       setStatus(status, '');
       void rediger
         .lagre(controls.map((control) => control.value.trim()))
         .then(() => {
-          redigerer = null;
+          if (ctx.state.selskap?.id === targetCompanyId && redigerer === editingKey) {
+            redigerer = null;
+          }
         })
         .catch((error: unknown) => {
-          showFeltError(status, error);
+          if (ctx.state.selskap?.id === targetCompanyId) {
+            showFeltError(status, error);
+          }
         })
         .finally(() => {
           save.disabled = false;
@@ -233,30 +246,28 @@ export function createCompanyFields(ctx: OrgContext) {
     const saved = await updateCompany(company.id, payload);
     const moved = saved.orgnr !== company.orgnr;
     ctx.state.companies = ctx.state.companies.map((item) => (item.id === saved.id ? saved : item));
+    if (ctx.state.selskap?.id !== saved.id) return;
     ctx.state.selskap = saved;
     redigerer = null;
-    ctx.actions.showSelskap();
-    setStatus(selskapStatus, 'Lagret.', 'ok');
     if (moved) {
-      // A different orgnr is a different company as far as the register is
-      // concerned, and what is on screen belongs to the old one.
-      setActiveCompany(saved);
-      mountChromeCompanyMenu(ctx.state.companies, saved);
-      show(el('#register-hent'), ctx.mayAdmin() && saved.orgnr !== null);
-      const cachedGov = ctx.state.governmentStatusCache.get('bekreft') ?? ctx.state.governmentStatusCache.get('');
-      ctx.actions.showVarsel(cachedGov ? await cachedGov.catch(() => null) : null);
+      // A different orgnr is a different company as far as the register and
+      // per-company settings are concerned: reset cached per-company state
+      // before showSelskap() runs so Altinn, bank, EHF, and Tilpasning each
+      // refresh once without duplicate requests.
       ctx.state.register = null;
-      ctx.actions.showRegister();
-      await ctx.actions.loadStoredRegister(saved);
-      ctx.state.altinnTegnet = ctx.actions.showAltinn(saved);
-      ctx.state.bankTegnet = ctx.state.bankIntegration ? ctx.state.bankIntegration.loadForCompany(saved) : Promise.resolve();
-      ctx.state.efakturaTegnet = ctx.actions.showEfaktura(saved);
       ctx.state.orgSeriesCompanyId = null;
       ctx.state.orgPurreplanCompanyId = null;
       ctx.state.orgLandbrukCompanyId = null;
-      if (ctx.state.activeOrgTab === 'tilpasning') {
-        void ctx.actions.loadTilpasningExtras(saved, true);
-      }
+    }
+    ctx.actions.showSelskap();
+    setStatus(selskapStatus, 'Lagret.', 'ok');
+    if (moved) {
+      const cachedGov = ctx.state.governmentStatusCache.get('bekreft') ?? ctx.state.governmentStatusCache.get('');
+      const govState = cachedGov ? await cachedGov.catch(() => null) : null;
+      if (ctx.state.selskap?.id !== saved.id) return;
+      ctx.actions.showVarsel(govState);
+      ctx.actions.showRegister();
+      await ctx.actions.loadStoredRegister(saved);
     }
   }
 
@@ -270,6 +281,7 @@ export function createCompanyFields(ctx: OrgContext) {
         nokkel: 'name',
         navn: 'Navn',
         vis: company.name,
+        noTranslate: true,
         rediger: may
           ? {
               felter: [{ navn: 'Navn', verdi: company.name }],
@@ -318,9 +330,12 @@ export function createCompanyFields(ctx: OrgContext) {
                     // row stood open. Redrawing takes the pencil away, so the
                     // next attempt is not the same refusal again.
                     if (error instanceof ApiError && error.code === ORGNR_LOCKED) {
-                      ctx.state.companies = await loadCompanies(true);
-                      redigerer = null;
-                      ctx.actions.showSelskap();
+                      const fresh = await loadCompanies(true).catch(() => null);
+                      if (fresh !== null) ctx.state.companies = fresh;
+                      if (ctx.state.selskap?.id === company.id) {
+                        redigerer = null;
+                        ctx.actions.showSelskap();
+                      }
                     }
                     throw error;
                   }
@@ -336,6 +351,7 @@ export function createCompanyFields(ctx: OrgContext) {
             .filter((part) => part !== null && part !== '')
             .join(', ') || 'Ikke oppgitt',
         tone: company.address_line === null ? 'av' : undefined,
+        noTranslate: Boolean(company.address_line || company.postal_code || company.city),
         rediger: may
           ? {
               felter: [
@@ -361,6 +377,7 @@ export function createCompanyFields(ctx: OrgContext) {
         navn: 'E-post (svaradresse)',
         vis: company.email ?? 'Ikke oppgitt',
         tone: company.email === null ? 'av' : undefined,
+        noTranslate: company.email !== null,
         rediger: may
           ? {
               felter: [
@@ -509,11 +526,18 @@ export function createCompanyFields(ctx: OrgContext) {
                         error.code === FIRST_FINANCIAL_YEAR_ENTRIES_EXIST ||
                         error.code === FIRST_FINANCIAL_YEAR_CHANGE_BLOCKED)
                     ) {
-                      ctx.state.companies = await loadCompanies(true);
-                      const refreshed = ctx.state.companies.find((item) => item.id === company.id);
-                      if (refreshed !== undefined) ctx.state.selskap = refreshed;
-                      redigerer = null;
-                      ctx.actions.showSelskap();
+                      const fresh = await loadCompanies(true).catch(() => null);
+                      if (fresh !== null) {
+                        ctx.state.companies = fresh;
+                        const refreshed = ctx.state.companies.find((item) => item.id === company.id);
+                        if (refreshed !== undefined && ctx.state.selskap?.id === company.id) {
+                          ctx.state.selskap = refreshed;
+                        }
+                      }
+                      if (ctx.state.selskap?.id === company.id) {
+                        redigerer = null;
+                        ctx.actions.showSelskap();
+                      }
                     }
                     throw error;
                   }
@@ -547,7 +571,12 @@ export function createCompanyFields(ctx: OrgContext) {
     ];
     for (const [navn, verdi] of fraRegisteret) {
       if (verdi === null || verdi === '') continue;
-      felter.push({ nokkel: navn, navn, vis: verdi });
+      felter.push({
+        nokkel: navn,
+        navn,
+        vis: verdi,
+        noTranslate: navn === 'Nettsted' || navn === 'Telefon' || navn === 'Underenhet av',
+      });
     }
     return felter;
   }

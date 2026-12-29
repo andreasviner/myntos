@@ -468,7 +468,6 @@
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
-  cursor: pointer;
 }
 .bank-dialog #multi-match-list .alloc-row-selected {
   border-color: var(--accent-line);

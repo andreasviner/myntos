@@ -109,6 +109,8 @@ def _auto_derived_posts(
         )
         if total_dep > 0:
             omitted.add(("annenDriftskostnad", "6000"))
+    if nsp.linear_assets and sum((a.closing for a in nsp.linear_assets if a.closing > 0), ZERO) > 0:
+        omitted.add(("balanseverdiForAnleggsmiddel", "1295"))
     if nsp.saldi:
         if sum((s.income for s in nsp.saldi), ZERO) > 0:
             omitted.add(("annenDriftsinntekt", "3895"))
@@ -134,6 +136,28 @@ def _auto_derived_posts(
             omitted.add(("balanseverdiForAnleggsmiddel", "1296"))
         elif nsp.gain_loss.closing > 0:
             omitted.add(("egenkapital", "2096"))
+    if nsp.toemmerkonto is not None:
+        if nsp.toemmerkonto.income > 0:
+            omitted.add(("annenDriftsinntekt", "3910"))
+        if nsp.toemmerkonto.transferred != 0:
+            omitted.add(("annenDriftskostnad", "7910"))
+        if nsp.toemmerkonto.deduction > 0:
+            omitted.add(("annenDriftskostnad", "7911"))
+        if nsp.toemmerkonto.closing < 0:
+            omitted.add(("balanseverdiForAnleggsmiddel", "1298"))
+        elif nsp.toemmerkonto.closing > 0:
+            omitted.add(("egenkapital", "2098"))
+    if nsp.jordbrukskonto is not None:
+        if nsp.jordbrukskonto.income > 0:
+            omitted.add(("annenDriftsinntekt", "3911"))
+        if nsp.jordbrukskonto.transferred != 0:
+            omitted.add(("annenDriftskostnad", "7912"))
+        if nsp.jordbrukskonto.deduction > 0:
+            omitted.add(("annenDriftskostnad", "7913"))
+        if nsp.jordbrukskonto.closing < 0:
+            omitted.add(("balanseverdiForAnleggsmiddel", "1299"))
+        elif nsp.jordbrukskonto.closing > 0:
+            omitted.add(("egenkapital", "2099"))
     return omitted
 
 

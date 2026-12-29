@@ -434,14 +434,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { ApiError, getProviders, registerAccount } from '../lib/api';
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
   import { el, maybe, setStatus, show } from '../lib/dom';
-  import { currentLanguage, t } from '../lib/i18n';
+  import { currentLanguage, LANG_EVENT, t } from '../lib/i18n';
   import { performServerLogout } from '../lib/logout';
   import {
     can,
     clearClientSessionState,
     loadSession,
     rememberAuth,
-    safeNext,
+    safeLoginContinuePath,
   } from '../lib/session';
   import { mountTurnstile, type TurnstileController } from '../lib/turnstile';
 
@@ -458,7 +458,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const passwordField = el<HTMLInputElement>('input[name="password"]');
   const emailField = el<HTMLInputElement>('input[name="email"]');
   const turnstileSlot = maybe<HTMLDivElement>('#turnstile-slot');
+  let turnstileSiteKey: string | null = null;
   let turnstile: TurnstileController = mountTurnstile(turnstileSlot, { siteKey: null });
+  let registerAttempted = false;
+
+  function mountTurnstileIfConfigured(): void {
+    if (turnstileSiteKey === null || turnstileSiteKey === '') return;
+    turnstile.destroy();
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    turnstile = mountTurnstile(turnstileSlot, {
+      siteKey: turnstileSiteKey,
+      language: currentLanguage(),
+      theme,
+    });
+  }
 
   function showIfPresent(node: HTMLElement | null, visible: boolean): void {
     if (node !== null) show(node, visible);
@@ -471,23 +484,58 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // and the OIDC callback sends brand-new accounts straight to `/nytt-selskap/`.
   const params = new URLSearchParams(window.location.search);
   const explicitNext = params.get('neste');
-  const next = safeNext(explicitNext);
-  const emailSignupDestination = explicitNext !== null ? next : '/nytt-selskap/';
+  const next = safeLoginContinuePath(explicitNext);
+  const emailSignupDestination = next === '/' ? '/nytt-selskap/' : next;
+
+  const parsedNext = (() => {
+    try {
+      return new URL(next, 'https://myntos.invalid');
+    } catch {
+      return null;
+    }
+  })();
+  const isInviteReturn =
+    parsedNext !== null &&
+    (parsedNext.pathname === '/invitasjon' || parsedNext.pathname === '/invitasjon/');
+  const isTestSignup =
+    parsedNext !== null &&
+    (parsedNext.pathname === '/nytt-selskap/' || parsedNext.pathname === '/nytt-selskap') &&
+    parsedNext.searchParams.get('modus') === 'test';
 
   // An invitation stores email/name in sessionStorage (SEC-24) so PII and
-  // tokens never appear in query logs; keep legacy ?epost=&navn= fallback.
+  // tokens never appear in query logs; only read it when actually returning to
+  // `/invitasjon/` so a leftover invite never hijacks an unrelated signup.
   let pendingInvite: { email?: unknown; full_name?: unknown } | null = null;
-  try {
-    const rawInvite = window.sessionStorage.getItem('myntos.pending-invite');
-    if (rawInvite !== null) {
-      pendingInvite = JSON.parse(rawInvite) as { email?: unknown; full_name?: unknown };
+  if (isInviteReturn) {
+    try {
+      const rawInvite = window.sessionStorage.getItem('myntos.pending-invite');
+      if (rawInvite !== null) {
+        pendingInvite = JSON.parse(rawInvite) as { email?: unknown; full_name?: unknown };
+      }
+    } catch {
+      pendingInvite = null;
     }
-  } catch {
-    pendingInvite = null;
+  }
+  const queryEmail = params.get('epost');
+  const queryName = params.get('navn');
+  if (queryEmail !== null || queryName !== null) {
+    // Scrub legacy PII query params from URL/history immediately after reading.
+    const cleanParams = new URLSearchParams(params);
+    cleanParams.delete('epost');
+    cleanParams.delete('navn');
+    const cleanSearch = cleanParams.toString();
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`,
+      );
+    } catch {
+      // Ignore restricted history contexts.
+    }
   }
   const invited =
-    params.get('epost') ??
-    (typeof pendingInvite?.email === 'string' ? pendingInvite.email : null);
+    queryEmail ?? (typeof pendingInvite?.email === 'string' ? pendingInvite.email : null);
   if (invited !== null && invited !== '') {
     emailField.value = invited;
     const emailHint = maybe('#email-hint');
@@ -496,22 +544,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(emailHint, true);
     }
   }
-  const isTestSignup = (() => {
-    try {
-      const parsed = new URL(next, 'https://myntos.invalid');
-      return (
-        (parsed.pathname === '/nytt-selskap/' || parsed.pathname === '/nytt-selskap') &&
-        parsed.searchParams.get('modus') === 'test'
-      );
-    } catch {
-      return false;
-    }
-  })();
 
-  if (
-    (invited !== null && invited !== '') ||
-    (explicitNext !== null && explicitNext.startsWith('/invitasjon'))
-  ) {
+  if ((invited !== null && invited !== '') || isInviteReturn) {
     const registerLead = maybe<HTMLParagraphElement>('#register-lead');
     if (registerLead !== null) {
       registerLead.textContent = t(
@@ -532,8 +566,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   const invitedName =
-    params.get('navn') ??
-    (typeof pendingInvite?.full_name === 'string' ? pendingInvite.full_name : null);
+    queryName ?? (typeof pendingInvite?.full_name === 'string' ? pendingInvite.full_name : null);
   if (invitedName !== null && invitedName !== '') {
     const nameField = maybe<HTMLInputElement>('[name="full_name"]');
     if (nameField !== null) nameField.value = invitedName;
@@ -542,6 +575,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // En registrering med leverandør som feilet, kommer tilbake hit med en fast
   // kode, aldri leverandørens egen tekst.
   const callbackError = params.get('error');
+  let activeCallbackErrorCode: string | null = callbackError;
   if (callbackError !== null) {
     setStatus(
       status,
@@ -549,8 +583,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
+  document.addEventListener(LANG_EVENT, () => {
+    if (activeCallbackErrorCode !== null) {
+      setStatus(
+        status,
+        callbackErrorMessage(activeCallbackErrorCode) ?? 'Registreringen feilet. Prøv en gang til.',
+      );
+    }
+  });
+
   void loadSession().then((session) => {
-    if (session === null || alreadyCard === null) return;
+    if (session === null || alreadyCard === null || submit.disabled || registerAttempted) return;
     if (alreadyUser !== null) {
       alreadyUser.textContent = session.user.full_name || session.user.email;
     }
@@ -569,7 +612,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   alreadyLogout?.addEventListener('click', () => {
+    if (alreadyLogout.disabled) return;
     alreadyLogout.disabled = true;
+    activeCallbackErrorCode = null;
     setStatus(status, '');
     void performServerLogout()
       .then((res) => {
@@ -582,6 +627,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         showIfPresent(registerStep, true);
         showIfPresent(registerTerms, true);
         showIfPresent(authSwitch, true);
+        mountTurnstileIfConfigured();
       })
       .finally(() => {
         alreadyLogout.disabled = false;
@@ -628,12 +674,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           mailed && callbackError === 'email_belongs_to_bankid_account',
         );
         if (siteKey) {
-          const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-          turnstile = mountTurnstile(turnstileSlot, {
-            siteKey,
-            language: currentLanguage(),
-            theme,
-          });
+          turnstileSiteKey = siteKey;
+          if (registerStep === null || !registerStep.hidden) {
+            mountTurnstileIfConfigured();
+          }
         }
       },
     )
@@ -643,23 +687,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const data = new FormData(form);
     const fullName = String(data.get('full_name') ?? '').trim();
     const email = String(data.get('email') ?? '').trim();
     const password = String(data.get('password') ?? '');
     if (fullName === '' || email === '' || password === '') {
+      activeCallbackErrorCode = null;
       setStatus(status, 'Fyll inn navn, e-postadresse og passord.');
       return;
     }
     const turnstileToken = turnstile.getToken();
     if (turnstile.required && turnstileToken === null) {
+      activeCallbackErrorCode = null;
       setStatus(status, 'Fullfør sikkerhetskontrollen før du oppretter konto.');
       return;
     }
 
-    const submitLabel = submit.textContent ?? t('Opprett konto', 'Create account');
+    registerAttempted = true;
     submit.disabled = true;
     submit.textContent = t('Oppretter konto …', 'Creating account …');
+    activeCallbackErrorCode = null;
     setStatus(status, '');
     showIfPresent(maybe('#bankid-frigjor-hjelp'), false);
     void registerAccount({
@@ -669,6 +717,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ...(turnstileToken !== null ? { turnstile_token: turnstileToken } : {}),
     })
       .then(() => {
+        passwordField.value = '';
+        turnstile.destroy();
         rememberAuth('inn');
         window.location.href = emailSignupDestination;
       })
@@ -678,8 +728,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           status,
           error instanceof ApiError ? error.message : 'Vi fikk ikke opprettet kontoen.',
         );
-        submit.textContent = submitLabel;
+        submit.textContent = t('Opprett konto', 'Create account');
         submit.disabled = false;
       });
+  });
+
+  window.addEventListener('pagehide', () => {
+    passwordField.value = '';
+    turnstile.destroy();
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    submit.disabled = false;
+    submit.textContent = t('Opprett konto', 'Create account');
+    if (registerStep === null || !registerStep.hidden) {
+      mountTurnstileIfConfigured();
+    }
   });
 </script>

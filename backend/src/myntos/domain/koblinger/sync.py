@@ -9,15 +9,13 @@ serverless PostgreSQL (Neon 5-minute scale-to-zero) sleeps cleanly between windo
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -31,6 +29,33 @@ from myntos.domain.koblinger._adjustments import (
 from myntos.domain.koblinger._adjustments import (
     event_totals_differ as _event_totals_differ,
 )
+from myntos.domain.koblinger._sync_persistence import (
+    endpoint_config_changed as _endpoint_config_changed,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    lock_connection_for_sync_write as _lock_connection_for_sync_write,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    lock_existing_and_adjustment_events as _lock_existing_and_adjustment_events,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    mirror_connection_sync_state as _mirror_connection_sync_state,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    parse_sync_cursor_date as _parse_sync_cursor_date,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    record_connection_auth_error as _record_connection_auth_error,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    record_connection_sync_error as _record_connection_sync_error,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    run_with_oauth_refresh as _run_with_oauth_refresh_impl,
+)
+from myntos.domain.koblinger._sync_persistence import (
+    validate_canonical_event_bounds as _validate_canonical_event_bounds,
+)
 from myntos.domain.koblinger._sync_result import SyncResult
 from myntos.domain.koblinger.adapters import (
     BaseConnectorAdapter,
@@ -38,17 +63,13 @@ from myntos.domain.koblinger.adapters import (
     get_adapter,
 )
 from myntos.domain.koblinger.adapters.bank import BankConnectorAdapter
-from myntos.domain.koblinger.adapters.base import (
-    ConnectorEventBatch,
-    oauth_token_expires_soon,
-)
+from myntos.domain.koblinger.adapters.base import ConnectorEventBatch
 from myntos.domain.koblinger.bank_connection_sync import (
     fetch_bank_accounts,
     store_bank_accounts,
 )
 from myntos.domain.koblinger.booking import book_commerce_event, plan_canonical_voucher
 from myntos.domain.koblinger.canonical import (
-    AuthMode,
     CanonicalCommerceEvent,
     EventKind,
     serialize_canonical_event,
@@ -78,6 +99,8 @@ logger = logging.getLogger(__name__)
 
 _HTTP_TIMEOUT_SECONDS = 25.0
 _MAX_SYNC_WINDOW_DAYS = 90
+_MIN_SYNC_DATE = date(1971, 1, 1)
+_MAX_SYNC_DATE = date(9998, 12, 31)
 
 
 def build_connector_http_client() -> httpx.AsyncClient:
@@ -91,29 +114,6 @@ def build_connector_http_client() -> httpx.AsyncClient:
     )
 
 
-async def _persist_refreshed_credentials(
-    db: AsyncSession,
-    connection: CommerceConnection,
-    new_creds: dict[str, Any],
-) -> None:
-    """Persist rotated OAuth tokens immediately before retrying outbound I/O.
-
-    Providers such as Stripe and Zettle invalidate the old ``refresh_token``
-    immediately on rotation; committing right away prevents a subsequent
-    network timeout from rolling back and stranding the connection with a dead
-    refresh token.
-    """
-    connection.credentials_encrypted = json.dumps(new_creds)
-    connection.updated_at = utc_now()
-    await db.commit()
-
-
-def _oauth_access_token_missing(creds: dict[str, Any]) -> bool:
-    return not (
-        str(creds.get("access_token") or "").strip() or str(creds.get("api_key") or "").strip()
-    )
-
-
 async def _run_with_oauth_refresh[T](
     db: AsyncSession,
     *,
@@ -124,45 +124,17 @@ async def _run_with_oauth_refresh[T](
     http_client: httpx.AsyncClient,
     operation: Callable[[dict[str, Any]], Awaitable[T]],
 ) -> T:
-    """Run ``operation(creds)``, refreshing expired OAuth tokens automatically once.
-
-    Refreshes proactively when ``expires_at`` is within the renewal buffer (or
-    when the access token is empty while a ``refresh_token`` is stored), and
-    retries once on :class:`ConnectorAuthError` (401/403) before marking the
-    connection in error.
-    """
-    settings = get_settings()
-    active_creds = dict(creds)
-    can_refresh = connection.auth_mode == AuthMode.OAUTH2.value and adapter.can_refresh_oauth(
-        credentials=active_creds, settings=settings
+    """Run ``operation(creds)``, refreshing expired OAuth tokens automatically once."""
+    return await _run_with_oauth_refresh_impl(
+        db,
+        connection=connection,
+        adapter=adapter,
+        creds=creds,
+        cfg=cfg,
+        http_client=http_client,
+        settings=get_settings(),
+        operation=operation,
     )
-    refreshed = False
-
-    if can_refresh and (
-        _oauth_access_token_missing(active_creds) or oauth_token_expires_soon(active_creds)
-    ):
-        active_creds = await adapter.refresh_oauth_token(
-            settings=settings,
-            credentials=active_creds,
-            config=cfg,
-            http_client=http_client,
-        )
-        await _persist_refreshed_credentials(db, connection, active_creds)
-        refreshed = True
-
-    try:
-        return await operation(active_creds)
-    except ConnectorAuthError:
-        if not can_refresh or refreshed:
-            raise
-        active_creds = await adapter.refresh_oauth_token(
-            settings=settings,
-            credentials=active_creds,
-            config=cfg,
-            http_client=http_client,
-        )
-        await _persist_refreshed_credentials(db, connection, active_creds)
-        return await operation(active_creds)
 
 
 async def test_connection_live(
@@ -250,56 +222,24 @@ async def ingest_canonical_events(
             needs_review_count=0,
         )
 
+    for ev in events:
+        _validate_canonical_event_bounds(ev)
+
     manifest = get_adapter(connection.provider).manifest
     day_prefix, order_prefix = manifest.day_event_prefix, manifest.order_event_prefix
     # Sums for a whole trading day can still grow until midnight.
     settles_per_day = manifest.settles_per_day
     ext_ids = [ev.external_event_id[:160] for ev in events]
-    existing_by_ext_id: dict[str, CommerceEvent] = {
-        row.external_event_id: row
-        for row in await db.scalars(
-            select(CommerceEvent).where(
-                CommerceEvent.company_id == company.id,
-                CommerceEvent.connection_id == connection.id,
-                CommerceEvent.external_event_id.in_(ext_ids),
-            )
-        )
-    }
-
-    # Preload any prior __adj_* child events for already-booked rows so refunds or
-    # late sales arriving after booking produce exact incremental delta events.
-    booked_ext_ids = [
-        eid
-        for eid, existing in existing_by_ext_id.items()
-        if existing.booked_voucher_id is not None or existing.status == "booked"
-    ]
-    prior_adjs_by_parent: dict[str, list[CommerceEvent]] = defaultdict(list)
-    if booked_ext_ids:
-        like_clauses = [
-            CommerceEvent.external_event_id.like(
-                f"{eid[:148].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}__adj_%",
-                escape="\\",
-            )
-            for eid in booked_ext_ids
-        ]
-        # Include ALL prior __adj_* rows (including ``ignored``) so sequence numbers
-        # never collide with an ignored adjustment and subsequent refunds surface cleanly.
-        adj_rows = list(
-            await db.scalars(
-                select(CommerceEvent)
-                .where(
-                    CommerceEvent.company_id == company.id,
-                    CommerceEvent.connection_id == connection.id,
-                    or_(*like_clauses),
-                )
-                .order_by(CommerceEvent.id.asc())
-            )
-        )
-        for adj_row in adj_rows:
-            for eid in booked_ext_ids:
-                if adj_row.external_event_id.startswith(f"{eid[:148]}__adj_"):
-                    prior_adjs_by_parent[eid].append(adj_row)
-                    break
+    (
+        existing_by_ext_id,
+        prior_adjs_by_parent,
+        detached_reversed_ids,
+    ) = await _lock_existing_and_adjustment_events(
+        db,
+        company_id=company.id,
+        connection_id=connection.id,
+        ext_ids=ext_ids,
+    )
 
     # For providers that support BOTH daily order polling and per-order webhooks, track
     # existing event_ids on the same trading days so overlapping daily summaries and
@@ -323,6 +263,7 @@ async def ingest_canonical_events(
     auto_booked = 0
     needs_review = 0
     event_ids: list[int] = []
+    auto_book_candidates: list[CommerceEvent] = []
     seen_in_batch: set[str] = set()
     today_oslo = oslo_today()
 
@@ -541,8 +482,39 @@ async def ingest_canonical_events(
             and preview.can_auto_book
             and not overlap_warnings
             and not is_open_daily_sales
+            and row.id not in detached_reversed_ids
         )
         if can_auto:
+            auto_book_candidates.append(row)
+        elif row.needs_review:
+            needs_review += 1
+
+    # Phase 2: pre-lock all auto-book candidate CommerceEvent rows in ascending
+    # ID order BEFORE any Journal(BILAG) lock is taken by book_commerce_event,
+    # eliminating AB-BA CommerceEvent <-> Journal(BILAG) deadlocks.
+    if auto_book_candidates:
+        candidate_ids = sorted({row.id for row in auto_book_candidates})
+        locked_candidates = list(
+            await db.scalars(
+                select(CommerceEvent)
+                .where(
+                    CommerceEvent.company_id == company.id,
+                    CommerceEvent.id.in_(candidate_ids),
+                )
+                .order_by(CommerceEvent.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        locked_by_id = {ev.id: ev for ev in locked_candidates}
+        ordered_candidates = [
+            locked_by_id[row.id]
+            for row in auto_book_candidates
+            if row.id in locked_by_id
+            and locked_by_id[row.id].status == "pending"
+            and not locked_by_id[row.id].needs_review
+        ]
+        for row in ordered_candidates:
             try:
                 async with db.begin_nested():
                     await book_commerce_event(
@@ -570,8 +542,6 @@ async def ingest_canonical_events(
                 row.status = "needs_review"
                 row.error_message = safe_msg
                 needs_review += 1
-        elif row.needs_review:
-            needs_review += 1
 
     await db.flush()
     return SyncResult(
@@ -595,6 +565,7 @@ async def _fetch_or_record_error[T](
     operation: Callable[[dict[str, Any]], Awaitable[T]],
 ) -> T:
     """Fetch from the provider, and leave a failure on the connection where the user can see it."""
+    initial_creds_raw = connection.credentials_encrypted
     try:
         return await _run_with_oauth_refresh(
             db,
@@ -606,14 +577,12 @@ async def _fetch_or_record_error[T](
             operation=operation,
         )
     except ConnectorAuthError as err:
-        connection.last_synced_at = utc_now()
-        connection.last_sync_status = "error"
-        connection.status = "error"
-        connection.last_error_code = "connector_auth"
-        connection.last_error_message = str(err)[:255]
-        # Commit error state before raising so FastAPI's DbSession exception rollback
-        # does not erase the recorded auth failure (same pattern as login lockout).
-        await db.commit()
+        await _record_connection_auth_error(
+            db,
+            connection,
+            initial_creds_raw=initial_creds_raw,
+            error_message=str(err),
+        )
         raise
     except (ConnectorSyncError, InvalidWebhookUrlError, httpx.HTTPError) as err:
         if isinstance(err, httpx.HTTPError):
@@ -622,11 +591,7 @@ async def _fetch_or_record_error[T](
             safe_error = f"blokkerte usikker adresse hos {adapter.manifest.name}: {err}"
         else:
             safe_error = str(err)
-        connection.last_synced_at = utc_now()
-        connection.last_sync_status = "error"
-        connection.last_error_code = "connector_sync"
-        connection.last_error_message = safe_error[:255]
-        await db.commit()
+        await _record_connection_sync_error(db, connection, error_message=safe_error)
         if isinstance(err, (httpx.HTTPError, InvalidWebhookUrlError)):
             raise ConnectorSyncError(safe_error) from err
         raise
@@ -643,6 +608,7 @@ async def sync_connection(
     allow_auto_post: bool = True,
     storage: DocumentStorage | None = None,
     user_id: int | None = None,
+    post_io_verify: Callable[[], Awaitable[None]] | None = None,
 ) -> SyncResult:
     """Pull events from ``connection``'s provider API and ingest them canonically."""
     adapter = get_adapter(connection.provider)
@@ -667,12 +633,7 @@ async def sync_connection(
     else:
         target_until = today
 
-    cursor_date: date | None = None
-    if connection.sync_cursor:
-        try:
-            cursor_date = date.fromisoformat(connection.sync_cursor.strip()[:10])
-        except ValueError:
-            cursor_date = None
+    cursor_date = _parse_sync_cursor_date(connection.sync_cursor)
 
     if since is not None:
         effective_since = since
@@ -699,6 +660,10 @@ async def sync_connection(
 
     if effective_since > effective_until:
         effective_since = effective_until
+    if effective_since < _MIN_SYNC_DATE or effective_until > _MAX_SYNC_DATE:
+        raise InvalidConnectorConfigError(
+            "ugyldig synkroniseringsdato (må være mellom 1971-01-01 og 9998-12-31)"
+        )
     if (effective_until - effective_since).days > _MAX_SYNC_WINDOW_DAYS:
         raise InvalidConnectorConfigError(
             f"synkroniseringsperioden kan være høyst {_MAX_SYNC_WINDOW_DAYS} dager om gangen"
@@ -706,10 +671,18 @@ async def sync_connection(
 
     creds = parse_stored_credentials(connection)
     if connection.auth_mode in {"api_key", "oauth2"} and not creds:
-        raise ConnectorAuthError(
+        missing_msg = (
             "tilkoblingen mangler lagrede tilgangsnøkler. "
             "Legg inn nøkler på nytt under Tilkoblinger"
         )
+        if connection.status == "active":
+            await _record_connection_auth_error(
+                db,
+                connection,
+                initial_creds_raw=connection.credentials_encrypted,
+                error_message=missing_msg,
+            )
+        raise ConnectorAuthError(missing_msg)
 
     # Release the DB transaction before slow external provider HTTP I/O so an
     # unresponsive merchant store cannot pin a Neon pool connection open.
@@ -747,6 +720,7 @@ async def sync_connection(
                 storage=storage,
                 user_id=user_id,
                 allow_auto_post=allow_auto_post,
+                post_io_verify=post_io_verify,
             )
         canonical_events = await _fetch_or_record_error(
             db,
@@ -776,30 +750,42 @@ async def sync_connection(
         fetch_advance_cursor = True
         fetch_cursor_until = None
 
+    if post_io_verify is not None:
+        await post_io_verify()
+
+    locked_conn = await _lock_connection_for_sync_write(
+        db,
+        company_id=company.id,
+        connection=connection,
+        pre_io_config=cfg,
+        adapter=adapter,
+    )
     result = await ingest_canonical_events(
         db,
         company=company,
-        connection=connection,
+        connection=locked_conn,
         events=canonical_events,
         update_unbooked_daily=True,
         allow_auto_post=allow_auto_post,
     )
-    connection.last_synced_at = utc_now()
-    connection.last_sync_status = (
+    locked_conn.last_synced_at = utc_now()
+    locked_conn.last_sync_status = (
         "partial" if (fetch_truncated or not fetch_advance_cursor) else "ok"
     )
-    if connection.status == "error":
-        connection.status = "active"
-    connection.last_error_code = None
-    connection.last_error_message = None
+    if locked_conn.status == "error":
+        locked_conn.status = "active"
+    locked_conn.last_error_code = None
+    locked_conn.last_error_message = None
     if fetch_advance_cursor:
         next_cursor = (
             min(effective_until, fetch_cursor_until)
             if fetch_cursor_until is not None
             else effective_until
         )
-        if cursor_date is None or next_cursor >= cursor_date:
-            connection.sync_cursor = next_cursor.isoformat()
+        live_cursor_date = _parse_sync_cursor_date(locked_conn.sync_cursor)
+        if live_cursor_date is None or next_cursor >= live_cursor_date:
+            locked_conn.sync_cursor = next_cursor.isoformat()
+    _mirror_connection_sync_state(connection, locked_conn)
     await db.flush()
     return result
 
@@ -812,8 +798,15 @@ async def process_inbound_webhook(
     raw_body: bytes,
 ) -> SyncResult:
     """Verify and ingest an inbound webhook addressed to ``public_id``."""
+    cleaned_public_id = public_id.strip()
+    if (
+        not cleaned_public_id
+        or len(cleaned_public_id) > 48
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned_public_id)
+    ):
+        raise ConnectionNotFoundError("ukjent eller pauset webhook-tilkobling")
     conn = await db.scalar(
-        select(CommerceConnection).where(CommerceConnection.public_id == public_id.strip())
+        select(CommerceConnection).where(CommerceConnection.public_id == cleaned_public_id)
     )
     if conn is None or conn.status not in {"active", "error"}:
         raise ConnectionNotFoundError("ukjent eller pauset webhook-tilkobling")
@@ -831,24 +824,61 @@ async def process_inbound_webhook(
         raise ConnectionNotFoundError("selskapet for denne tilkoblingen er ikke aktivt")
 
     adapter = get_adapter(conn.provider)
+    verified_secret = conn.webhook_secret_encrypted
+    pre_verify_cfg = dict(conn.config_json or {})
     lower_headers = {k.lower(): v for k, v in headers.items()}
     events = adapter.verify_and_parse_webhook(
         headers=lower_headers,
         raw_body=raw_body,
-        webhook_secret=conn.webhook_secret_encrypted,
+        webhook_secret=verified_secret,
         credentials=parse_stored_credentials(conn),
-        config=dict(conn.config_json or {}),
+        config=pre_verify_cfg,
     )
-    result = await ingest_canonical_events(db, company=company, connection=conn, events=events)
+    # Lock Company -> CommerceConnection BEFORE ingest_canonical_events locks
+    # CommerceEvent so every webhook provider obeys the same canonical lock
+    # order as delete_connection and sync_connection (no AB-BA deadlock and no
+    # stale-status auto-posting on concurrently paused/repointed connections).
+    locked_company = await db.scalar(
+        select(Company)
+        .where(
+            Company.id == company.id,
+            Company.closed_at.is_(None),
+            Company.is_test.is_(False),
+        )
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is None:
+        raise ConnectionNotFoundError("selskapet for denne tilkoblingen er ikke aktivt")
+    locked_conn = await db.scalar(
+        select(CommerceConnection)
+        .where(
+            CommerceConnection.id == conn.id,
+            CommerceConnection.company_id == locked_company.id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_conn is None or locked_conn.status not in {"active", "error"}:
+        raise ConnectionNotFoundError("ukjent eller pauset webhook-tilkobling")
+    if locked_conn.webhook_secret_encrypted != verified_secret:
+        raise ConnectorAuthError("ugyldig webhook-signatur")
+    if _endpoint_config_changed(adapter, pre_verify_cfg, dict(locked_conn.config_json or {})):
+        raise ConnectionNotFoundError("ukjent eller pauset webhook-tilkobling")
+
+    result = await ingest_canonical_events(
+        db, company=locked_company, connection=locked_conn, events=events
+    )
     # Keep ``last_synced_at`` dedicated to scheduled/manual polls on polling-capable
     # providers so frequent webhooks never starve periodic catch-up sweeps.
     if not adapter.manifest.supports_polling:
-        conn.last_synced_at = utc_now()
-        conn.last_sync_status = "ok"
-        if conn.status == "error":
-            conn.status = "active"
-        conn.last_error_code = None
-        conn.last_error_message = None
+        locked_conn.last_synced_at = utc_now()
+        locked_conn.last_sync_status = "ok"
+        if locked_conn.status == "error":
+            locked_conn.status = "active"
+        locked_conn.last_error_code = None
+        locked_conn.last_error_message = None
+        _mirror_connection_sync_state(conn, locked_conn)
     await db.flush()
     return result
 

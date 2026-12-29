@@ -37,6 +37,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response, status
 
 from myntos.core.config import get_settings
+from myntos.core.security import read_bounded_body
 from myntos.domain.server_errors import recorder
 
 PATH = "/klientfeil"
@@ -117,11 +118,12 @@ _ALLOWED_EXCEPTIONS = frozenset(
     }
 )
 
-_PAGE_CHAR_RE = re.compile(r"^/[A-Za-z0-9/_.{}\-]*$")
+_PAGE_CHAR_RE = re.compile(r"^/[A-Za-z0-9/_.{}\-]*\Z")
 _FILE_RE = re.compile(
-    r"^(?:/|(/_astro/|frontend/|timelister/|ansatt/|mobile/|/)[A-Za-z0-9/_.\-()]{1,199})$"
+    r"^(?:/|(/_astro/|frontend/|timelister/|ansatt/|mobile/|/)[A-Za-z0-9/_.\-()]{1,199})\Z"
 )
-_FUNC_RE = re.compile(r"^[A-Za-z0-9_$.<>/@\-]{1,120}$")
+_FUNC_RE = re.compile(r"^[A-Za-z0-9_$.<>/\-]{1,120}\Z")
+_MULTI_SLASH_RE = re.compile(r"/+")
 _NUMERIC_SEGMENT_RE = re.compile(r"/\d+(?=/|$)")
 _UUID_SEGMENT_RE = re.compile(
     r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?=/|$)"
@@ -156,7 +158,11 @@ class _NotClientErrorRoute(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
-            return not args[2].startswith(_FULL_PATH)
+            normalized = _MULTI_SLASH_RE.sub("/", args[2])
+            return not (
+                normalized == _FULL_PATH
+                or normalized.startswith((f"{_FULL_PATH}/", f"{_FULL_PATH}?"))
+            )
         return True
 
 
@@ -199,6 +205,7 @@ def _sanitize_page(raw: object) -> str | None:
     cleaned = cleaned.split("?", 1)[0].split("#", 1)[0]
     if not cleaned.startswith("/"):
         return None
+    cleaned = _MULTI_SLASH_RE.sub("/", cleaned)
     cleaned = _UUID_SEGMENT_RE.sub("/{id}", cleaned)
     cleaned = _NUMERIC_SEGMENT_RE.sub("/{id}", cleaned)
     cleaned = _LONG_TOKEN_SEGMENT_RE.sub("/{id}", cleaned)
@@ -234,6 +241,7 @@ def _sanitize_frames(raw: object, *, page: str) -> list[dict[str, Any]]:
             or not _FILE_RE.match(file_path)
         ):
             continue
+        file_path = _MULTI_SLASH_RE.sub("/", file_path)
         if not (
             file_path.startswith(("/_astro/", "frontend/", "timelister/", "ansatt/", "mobile/"))
             or file_path == page
@@ -311,8 +319,8 @@ async def report_client_error(request: Request) -> Response:
     if not trusted_browser and not trusted_mobile:
         return Response(status_code=status.HTTP_403_FORBIDDEN)
 
-    raw_body = await request.body()
-    if not raw_body or len(raw_body) > MAX_BODY_BYTES:
+    raw_body = await read_bounded_body(request, max_bytes=MAX_BODY_BYTES)
+    if not raw_body:
         return Response(status_code=status.HTTP_400_BAD_REQUEST)
 
     try:

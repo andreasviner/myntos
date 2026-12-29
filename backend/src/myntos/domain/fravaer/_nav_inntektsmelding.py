@@ -25,25 +25,32 @@ Crash & timeout safety:
 from __future__ import annotations
 
 import logging
-import re
 import sys
-from datetime import date
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.fravaer import service as fravaer_service
+from myntos.domain.fravaer._nav_post_io import NavPostIoCaller, verify_nav_post_io_access
 from myntos.domain.fravaer._nav_sync_helpers import (
     _API_TO_IM_SCOPE_RESOURCE,
     _OPEN_FORESPOERSEL_STATUSES,
     NavAinntektComparison,
+    _build_submission_payload,
+    _earliest_period_start,
+    _effective_naturalytelser,
+    _extract_uuid_from_error,
     _map_nav_status_to_draft_status,
     _resolve_employee_for_synced_row,
+    _select_agp_from_periods,
     _underenhet_orgnr,
+    _validate_draft_for_submission,
 )
 from myntos.domain.fravaer.errors import (
     InntektsmeldingNotFoundError,
@@ -54,10 +61,10 @@ from myntos.domain.fravaer.errors import (
 from myntos.domain.fravaer.models import (
     InntektsmeldingDraft,
     InntektsmeldingStatus,
-    InntektsmeldingYtelse,
     NavApiFamily,
     NavForespoersel,
 )
+from myntos.domain.fravaer.service._common import _is_valid_pg_id
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import pii
@@ -75,10 +82,6 @@ from myntos.integrations.nav.errors import (
 
 logger = logging.getLogger(__name__)
 
-_UUID_RE = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
-)
-
 _UNCERTAIN_NAV_ERROR_MSG = (
     "Tilkoblingen mot NAV feilet eller ga tidsavbrudd under innsending. "
     "Inntektsmeldingen kan likevel være mottatt av NAV. Oppdater status fra NAV "
@@ -95,6 +98,27 @@ _DUPLICATE_WITHOUT_ID_MSG = (
 _CONFIRMED_OPEN_NO_IM_MSG = (
     "Forespørselen står fortsatt åpen hos NAV uten mottatt inntektsmelding. Du kan sende på nytt."
 )
+
+
+_SENDER_STALE_RESET_AFTER = timedelta(minutes=5)
+
+
+async def _lock_draft_row(
+    db: AsyncSession, *, company_id: int, draft_id: int
+) -> InntektsmeldingDraft | None:
+    """Lock and refresh one ``InntektsmeldingDraft`` row scoped to ``company_id``."""
+    if not _is_valid_pg_id(draft_id):
+        return None
+    row = await db.scalar(
+        select(InntektsmeldingDraft)
+        .where(
+            InntektsmeldingDraft.id == draft_id,
+            InntektsmeldingDraft.company_id == company_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return row if isinstance(row, InntektsmeldingDraft) else None
 
 
 async def _call_acquire_nav_token(
@@ -117,29 +141,14 @@ async def _call_acquire_nav_token(
 
 
 async def _call_get_nav_forespoersel(
-    db: AsyncSession, company: Company, forespoersel_id: int
+    db: AsyncSession, company: Company, forespoersel_id: int, *, lock: bool = False
 ) -> NavForespoersel:
     mod = sys.modules.get("myntos.domain.fravaer.nav_sync")
     if mod is None:
         from myntos.domain.fravaer import nav_sync as mod
     assert mod is not None  # noqa: S101
-    row: NavForespoersel = await mod.get_nav_forespoersel(db, company, forespoersel_id)
+    row: NavForespoersel = await mod.get_nav_forespoersel(db, company, forespoersel_id, lock=lock)
     return row
-
-
-def _extract_uuid_from_error(err: NavLpsError, *, exclude: set[str | None]) -> str | None:
-    """Return a distinct UUID from a NAV 409 error payload/message if NAV included one."""
-    explicit = getattr(err, "innsending_id", None) or getattr(err, "inntektsmelding_id", None)
-    excluded = {v.lower() for v in exclude if v}
-    if isinstance(explicit, str) and explicit.strip():
-        cand = explicit.strip()
-        if cand.lower() not in excluded:
-            return cand[:64]
-    for match in _UUID_RE.findall(err.message or ""):
-        cand = str(match)
-        if cand.lower() not in excluded:
-            return cand
-    return None
 
 
 async def _lookup_forespoersel_at_nav(
@@ -188,11 +197,14 @@ async def _mark_matching_forespoersel_answered(
     if not nav_forespoersel_id:
         return
     foresp = await db.scalar(
-        select(NavForespoersel).where(
+        select(NavForespoersel)
+        .where(
             NavForespoersel.company_id == company_id,
             NavForespoersel.api_family == api_family,
             NavForespoersel.nav_forespoersel_id == nav_forespoersel_id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if foresp is None:
         return
@@ -220,7 +232,7 @@ async def create_draft_from_forespoersel(
     user_id: int | None = None,
 ) -> InntektsmeldingDraft:
     """Create a pre-filled ``InntektsmeldingDraft`` from a synced NAV forespørsel."""
-    row = await _call_get_nav_forespoersel(db, company, forespoersel_id)
+    row = await _call_get_nav_forespoersel(db, company, forespoersel_id, lock=True)
 
     if row.draft_id is not None and aarsak_innsending == "Ny":
         existing_draft = await db.scalar(
@@ -251,26 +263,16 @@ async def create_draft_from_forespoersel(
         )
 
     periods = fravaer_service.decode_json_list(row.periods_json)
-    first_day = row.first_absence_day
-    if first_day is None and periods and periods[0].get("fom"):
-        try:
-            first_day = date.fromisoformat(str(periods[0]["fom"]))
-        except ValueError:
-            first_day = None
+    first_day = row.first_absence_day or _earliest_period_start(periods)
     if first_day is None:
         raise InvalidAbsenceDataError(
             "forespørselen mangler første fraværsdag; opprett utkastet manuelt med startdato"
         )
 
-    agp_start: date | None = None
-    agp_end: date | None = None
+    agp_start = None
+    agp_end = None
     if row.api_family == NavApiFamily.SYKEPENGER.value and periods:
-        try:
-            agp_start = date.fromisoformat(str(periods[0]["fom"]))
-            agp_end = date.fromisoformat(str(periods[0]["tom"]))
-        except (KeyError, ValueError):
-            agp_start = None
-            agp_end = None
+        agp_start, agp_end = _select_agp_from_periods(periods, first_absence_day=first_day)
 
     draft = await fravaer_service.create_inntektsmelding_draft(
         db,
@@ -303,6 +305,7 @@ async def fetch_nav_ainntekt_for_draft(
     draft_id: int,
     *,
     settings: Settings | None = None,
+    caller_access: NavPostIoCaller | None = None,
 ) -> NavAinntektComparison:
     """Fetch NAV's 3-month A-inntekt basis for a draft linked to a NAV forespørsel."""
     # Look up strictly within company FIRST so sibling IDs always return 404.
@@ -316,37 +319,60 @@ async def fetch_nav_ainntekt_for_draft(
     cfg = settings or get_settings()
     api_family = draft.nav_ytelse_api or fravaer_service.ytelse_to_nav_api_family(draft.ytelse)
     scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
-    token, _ = await _call_acquire_nav_token(
+    forespoersel_id = draft.nav_forespoersel_id
+    first_absence_day = draft.first_absence_day
+    token, hovedenhet = await _call_acquire_nav_token(
         db, company, scope=scope, resource=resource, settings=cfg
     )
+    await release_db_before_io(db)
 
     try:
         ainntekt: NavAinntektResponse
         if api_family == NavApiFamily.SYKEPENGER.value:
             ainntekt = await nav_syk.fetch_inntekt(
                 token,
-                nav_referanse_id=draft.nav_forespoersel_id,
-                inntektsdato=draft.first_absence_day,
+                nav_referanse_id=forespoersel_id,
+                inntektsdato=first_absence_day,
                 settings=cfg,
             )
         elif api_family == NavApiFamily.FORELDREPENGER.value:
             ainntekt = await nav_fp.fetch_inntekt(
                 token,
-                forespoersel_id=draft.nav_forespoersel_id,
+                forespoersel_id=forespoersel_id,
                 settings=cfg,
             )
         else:
             ainntekt = await nav_sif.fetch_inntekt(
                 token,
-                forespoersel_id=draft.nav_forespoersel_id,
+                forespoersel_id=forespoersel_id,
                 settings=cfg,
             )
     except NavLpsError as err:
         raise NavInntektsmeldingRemoteError(err.message) from err
 
     avg = quantize_money(ainntekt.gjennomsnitt_av_maaneder)
-    draft.nav_ainntekt_avg = avg
+    await verify_nav_post_io_access(
+        db,
+        company_id=company.id,
+        feature="Oppslag mot NAV A-inntekt",
+        expected_orgnr=hovedenhet,
+        caller_access=caller_access,
+    )
+    locked = await _lock_draft_row(db, company_id=company.id, draft_id=draft_id)
+    if locked is None:
+        raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+    if (
+        locked.nav_forespoersel_id != forespoersel_id
+        or locked.first_absence_day != first_absence_day
+    ):
+        raise NavInntektsmeldingStateError(
+            "utkastet ble endret mens A-inntekt ble hentet fra NAV; prøv på nytt"
+        )
+    # DB CHECK requires nav_ainntekt_avg >= 0; clamp stored summary while preserving
+    # any negative NAV average (e.g. retroactive correction) in the live comparison.
+    locked.nav_ainntekt_avg = max(ZERO, avg)
     await db.flush()
+    draft = locked
 
     effective = (
         draft.overridden_monthly_income
@@ -357,134 +383,13 @@ async def fetch_nav_ainntekt_for_draft(
     return NavAinntektComparison(
         draft_id=draft.id,
         api_family=api_family,
-        nav_forespoersel_id=draft.nav_forespoersel_id,
+        nav_forespoersel_id=draft.nav_forespoersel_id or forespoersel_id,
         inntektsdato=draft.first_absence_day,
         inntekt_per_maaned=ainntekt.inntekt_per_maaned,
         gjennomsnitt_av_maaneder=avg,
         myntos_calculated_monthly_income=draft.calculated_monthly_income,
         effective_monthly_income=effective,
         difference=diff,
-    )
-
-
-def _effective_naturalytelser(draft: InntektsmeldingDraft) -> list[dict[str, Any]]:
-    stored = fravaer_service.decode_json_list(draft.naturalytelser_json)
-    if stored:
-        return stored
-    if draft.naturalytelser_dropped_monthly > ZERO:
-        return [
-            {
-                "naturalytelse": "ANNET",
-                "beloepPerMaaned": draft.naturalytelser_dropped_monthly,
-                "verdiBeloep": draft.naturalytelser_dropped_monthly,
-                "sluttdato": draft.first_absence_day.isoformat(),
-                "bortfallerFra": draft.first_absence_day.isoformat(),
-            }
-        ]
-    return []
-
-
-def _build_submission_payload(
-    *,
-    api_family: str,
-    is_omsorg_self_initiated: bool,
-    nav_forespoersel_id: str | None,
-    ytelse: str,
-    plain_fnr: str,
-    underenhet: str,
-    resolved_aarsak: str,
-    resolved_contact_name: str,
-    resolved_contact_phone: str,
-    employer_period_start: date | None,
-    employer_period_end: date | None,
-    first_absence_day: date,
-    effective_income: Decimal,
-    employer_requests_refund: bool,
-    refund_amount_monthly: Decimal,
-    endring_list: list[dict[str, Any]],
-    ref_changes: list[dict[str, Any]],
-    nat_list: list[dict[str, Any]],
-    omsorgspenger_info: dict[str, Any] | None,
-) -> dict[str, Any]:
-    refund_amt = refund_amount_monthly if employer_requests_refund else None
-    if api_family == NavApiFamily.SYKEPENGER.value:
-        return nav_syk.build_inntektsmelding_payload(
-            nav_referanse_id=nav_forespoersel_id,
-            sykmeldt_fnr=plain_fnr,
-            aarsak_innsending=resolved_aarsak,
-            arbeidsgiver_tlf=resolved_contact_phone,
-            kontaktinformasjon=resolved_contact_name,
-            employer_period_start=employer_period_start,
-            employer_period_end=employer_period_end,
-            monthly_income=effective_income,
-            inntektsdato=first_absence_day,
-            endring_aarsaker=endring_list,
-            employer_requests_refund=employer_requests_refund,
-            refund_amount_monthly=refund_amt,
-            refusjon_endringer=ref_changes,
-            naturalytelser=nat_list,
-        )
-    if api_family == NavApiFamily.FORELDREPENGER.value:
-        if nav_forespoersel_id is None:
-            raise NavInntektsmeldingStateError(
-                "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
-                "hent forespørsler fra NAV først"
-            )
-        return nav_fp.build_inntektsmelding_payload(
-            forespoersel_id=nav_forespoersel_id,
-            soeker_fnr=plain_fnr,
-            startdato=first_absence_day,
-            ytelse=ytelse,
-            monthly_income=effective_income,
-            contact_name=resolved_contact_name,
-            contact_phone=resolved_contact_phone,
-            endring_aarsaker=endring_list,
-            employer_requests_refund=employer_requests_refund,
-            refund_amount_monthly=refund_amt,
-            refusjon_endringer=ref_changes,
-            naturalytelser=nat_list,
-        )
-    if is_omsorg_self_initiated and omsorgspenger_info is not None:
-        omsorg_refund = (
-            refund_amount_monthly
-            if employer_requests_refund and refund_amount_monthly > ZERO
-            else effective_income
-        )
-        return nav_sif.build_omsorgspenger_refusjon_payload(
-            soeker_fnr=plain_fnr,
-            orgnr=underenhet,
-            startdato=first_absence_day,
-            refund_amount_monthly=omsorg_refund,
-            contact_name=resolved_contact_name,
-            contact_phone=resolved_contact_phone,
-            har_utbetalt_pliktige_dager=bool(
-                omsorgspenger_info.get("har_utbetalt_pliktige_dager", True)
-            ),
-            fravaer_hele_dagen_perioder=list(
-                omsorgspenger_info.get("fravaer_hele_dagen_perioder") or []
-            ),
-            fravaer_deler_av_dager=list(omsorgspenger_info.get("fravaer_deler_av_dager") or []),
-            trukket_perioder=list(omsorgspenger_info.get("trukket_perioder") or []),
-            endring_aarsaker=endring_list,
-        )
-    if nav_forespoersel_id is None:
-        raise NavInntektsmeldingStateError(
-            "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
-            "hent forespørsler fra NAV først"
-        )
-    return nav_sif.build_inntektsmelding_payload(
-        forespoersel_id=nav_forespoersel_id,
-        soeker_fnr=plain_fnr,
-        startdato=first_absence_day,
-        ytelse=ytelse,
-        monthly_income=effective_income,
-        contact_name=resolved_contact_name,
-        contact_phone=resolved_contact_phone,
-        endring_aarsaker=endring_list,
-        employer_requests_refund=employer_requests_refund,
-        refund_amount_monthly=refund_amt,
-        refusjon_endringer=ref_changes,
-        naturalytelser=nat_list,
     )
 
 
@@ -502,10 +407,42 @@ async def submit_inntektsmelding_to_nav(
     omsorgspenger_info: dict[str, Any] | None = None,
     user_id: int | None = None,
     settings: Settings | None = None,
+    caller_access: NavPostIoCaller | None = None,
 ) -> InntektsmeldingDraft:
     """Submit an ``InntektsmeldingDraft`` directly to NAV via Maskinporten systembruker."""
-    # Lock strictly within company FIRST so sibling IDs always return 404 and
-    # concurrent send attempts serialize before the pre-send state transition.
+    cfg = settings or get_settings()
+    # Read & validate unlocked first so we can acquire the Maskinporten OAuth
+    # token with ZERO DB row locks held across external HTTP I/O.
+    initial_draft = await fravaer_service.get_inntektsmelding_draft(db, company, draft_id)
+    (_, pre_api_family, _, _, _, _) = _validate_draft_for_submission(
+        initial_draft,
+        company=company,
+        contact_name=contact_name,
+        contact_phone=contact_phone,
+        aarsak_innsending=aarsak_innsending,
+        omsorgspenger_info=omsorgspenger_info,
+    )
+    pii.open_fnr(initial_draft.employee.fnr_encrypted, settings=cfg)
+
+    scope, resource = _API_TO_IM_SCOPE_RESOURCE[pre_api_family]
+    await release_db_before_io(db)
+    token, hovedenhet = await _call_acquire_nav_token(
+        db, company, scope=scope, resource=resource, settings=cfg
+    )
+    # Re-verify open company & live caller access in canonical User -> Company
+    # lock order AFTER Maskinporten token HTTP and BEFORE locking the draft or
+    # transmitting anything to NAV.
+    company = await verify_nav_post_io_access(
+        db,
+        company_id=company.id,
+        feature="Innsending av inntektsmelding til NAV",
+        expected_orgnr=hovedenhet,
+        caller_access=caller_access,
+    )
+    _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
+
+    # Now lock strictly within company (refreshing any concurrent state) and
+    # commit the unambiguous SENDER reservation BEFORE calling NAV submission HTTP.
     locked_id = await db.scalar(
         select(InntektsmeldingDraft.id)
         .where(
@@ -516,61 +453,66 @@ async def submit_inntektsmelding_to_nav(
     )
     if locked_id is None:
         raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
-    draft = await fravaer_service.get_inntektsmelding_draft(db, company, draft_id)
-    cfg = settings or get_settings()
-
-    resolved_aarsak = aarsak_innsending or draft.aarsak_innsending or "Ny"
-    if resolved_aarsak not in ("Ny", "Endring"):
-        raise InvalidAbsenceDataError("aarsak_innsending må være «Ny» eller «Endring»")
-
-    if (
-        draft.status
-        in (InntektsmeldingStatus.SENDT_NAV.value, InntektsmeldingStatus.GODKJENT_NAV.value)
-        and resolved_aarsak != "Endring"
-    ):
-        if draft.nav_status in ("SENDER", "USIKKER"):
-            raise NavInntektsmeldingStateError(
-                "inntektsmeldingen er allerede under innsending eller har usikker status "
-                "hos NAV; oppdater status fra NAV eller oppgi aarsak_innsending='Endring' "
-                "hvis du skal sende en endringsmelding"
-            )
-        raise NavInntektsmeldingStateError(
-            "inntektsmeldingen er allerede sendt til NAV; oppgi aarsak_innsending='Endring' "
-            "for å sende en endringsmelding"
-        )
-
-    api_family = draft.nav_ytelse_api or fravaer_service.ytelse_to_nav_api_family(draft.ytelse)
-    is_omsorg_self_initiated = (
-        api_family == NavApiFamily.SIF.value
-        and draft.ytelse == InntektsmeldingYtelse.OMSORGSPENGER.value
-        and not draft.nav_forespoersel_id
+    draft = await fravaer_service.get_inntektsmelding_draft(
+        db, company, draft_id, populate_existing=True
     )
-    if is_omsorg_self_initiated:
-        if not omsorgspenger_info:
-            raise InvalidAbsenceDataError(
-                "refusjonskrav for omsorgspenger uten NAV-forespørsel krever omsorgspenger_info"
-            )
-    elif not draft.nav_forespoersel_id:
-        raise NavInntektsmeldingStateError(
-            "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
-            "hent forespørsler fra NAV først"
-        )
-
-    resolved_contact_name = (contact_name or draft.contact_name or company.name).strip()[:120]
-    resolved_contact_phone = (contact_phone or draft.contact_phone or "").strip()[:32]
-    if not resolved_contact_phone:
-        raise InvalidAbsenceDataError(
-            "oppgi telefonnummer for kontaktperson (contact_phone) før innsending til NAV"
-        )
-
-    effective_income = (
-        draft.overridden_monthly_income
-        if draft.overridden_monthly_income is not None
-        else draft.calculated_monthly_income
+    (
+        resolved_aarsak,
+        api_family,
+        is_omsorg_self_initiated,
+        resolved_contact_name,
+        resolved_contact_phone,
+        effective_income,
+    ) = _validate_draft_for_submission(
+        draft,
+        company=company,
+        contact_name=contact_name,
+        contact_phone=contact_phone,
+        aarsak_innsending=aarsak_innsending,
+        omsorgspenger_info=omsorgspenger_info,
     )
-    if effective_income <= ZERO:
-        raise InvalidAbsenceDataError(
-            "månedsinntekt må være større enn 0 kr før innsending til NAV"
+    if api_family != pre_api_family:
+        scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
+        # Release the read-only locks (zero writes) before re-acquiring Maskinporten token.
+        await db.commit()
+        token, hovedenhet = await _call_acquire_nav_token(
+            db, company, scope=scope, resource=resource, settings=cfg
+        )
+        company = await verify_nav_post_io_access(
+            db,
+            company_id=company.id,
+            feature="Innsending av inntektsmelding til NAV",
+            expected_orgnr=hovedenhet,
+            caller_access=caller_access,
+        )
+        _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
+        locked_id = await db.scalar(
+            select(InntektsmeldingDraft.id)
+            .where(
+                InntektsmeldingDraft.id == draft_id,
+                InntektsmeldingDraft.company_id == company.id,
+            )
+            .with_for_update()
+        )
+        if locked_id is None:
+            raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+        draft = await fravaer_service.get_inntektsmelding_draft(
+            db, company, draft_id, populate_existing=True
+        )
+        (
+            resolved_aarsak,
+            api_family,
+            is_omsorg_self_initiated,
+            resolved_contact_name,
+            resolved_contact_phone,
+            effective_income,
+        ) = _validate_draft_for_submission(
+            draft,
+            company=company,
+            contact_name=contact_name,
+            contact_phone=contact_phone,
+            aarsak_innsending=aarsak_innsending,
+            omsorgspenger_info=omsorgspenger_info,
         )
 
     # Persist submission metadata updates on the draft before calling NAV.
@@ -586,13 +528,6 @@ async def submit_inntektsmelding_to_nav(
         draft.refusjon_endringer_json = fravaer_service.encode_json_list(refusjon_endringer)
 
     plain_fnr = pii.open_fnr(draft.employee.fnr_encrypted, settings=cfg)
-
-    scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
-    token, hovedenhet = await _call_acquire_nav_token(
-        db, company, scope=scope, resource=resource, settings=cfg
-    )
-    _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
-
     endring_list = fravaer_service.decode_json_list(draft.endring_aarsaker_json)
     nat_list = _effective_naturalytelser(draft)
     ref_changes = fravaer_service.decode_json_list(draft.refusjon_endringer_json)
@@ -622,16 +557,20 @@ async def submit_inntektsmelding_to_nav(
     # Snapshot prior state and commit an unambiguous in-progress state BEFORE
     # calling NAV (satisfying the status CHECK constraint) so a timeout, lost
     # reply, or process crash never leaves the draft looking unsent.
+    # Clear nav_innsending_id so a failed Endring timeout never polls the prior
+    # accepted UUID and falsely marks the amendment GODKJENT_NAV.
     company_id = company.id
     draft_forespoersel_id = draft.nav_forespoersel_id
     prior_status = draft.status
     prior_nav_status = draft.nav_status
+    prior_nav_innsending_id = draft.nav_innsending_id
     prior_submitted_at = draft.submitted_to_nav_at
     prior_submitted_by = draft.submitted_by_user_id
 
     now = utc_now()
     draft.status = InntektsmeldingStatus.SENDT_NAV.value
     draft.nav_status = "SENDER"
+    draft.nav_innsending_id = None
     draft.nav_error_code = None
     draft.nav_error_message = None
     draft.submitted_to_nav_at = now
@@ -642,6 +581,92 @@ async def submit_inntektsmelding_to_nav(
     nav_status: str
     nav_err_code: str | None = None
     nav_err_msg: str | None = None
+
+    async def _persist_duplicate(recovered_id: str | None, err_code: str | None) -> None:
+        persisted = await _lock_draft_row(db, company_id=company_id, draft_id=draft_id)
+        if persisted is None:
+            return
+        persisted.status = InntektsmeldingStatus.SENDT_NAV.value
+        if recovered_id is not None:
+            persisted.nav_innsending_id = recovered_id
+            persisted.nav_status = "MOTTATT"
+            persisted.nav_error_message = _DUPLICATE_WITH_ID_MSG
+        else:
+            persisted.nav_status = "DUPLIKAT"
+            persisted.nav_error_message = _DUPLICATE_WITHOUT_ID_MSG
+        persisted.nav_error_code = err_code or "DUPLIKAT"
+        persisted.nav_status_checked_at = now
+        await _mark_matching_forespoersel_answered(
+            db,
+            company_id=company_id,
+            api_family=api_family,
+            nav_forespoersel_id=draft_forespoersel_id,
+            draft_id=draft_id,
+            draft_status=persisted.status,
+            nav_innsending_id=recovered_id or persisted.nav_innsending_id,
+            now=now,
+        )
+        await db.commit()
+
+    async def _persist_validation_rejection(err_code: str | None, err_msg: str) -> None:
+        persisted = await _lock_draft_row(db, company_id=company_id, draft_id=draft_id)
+        if persisted is None:
+            return
+        persisted.status = InntektsmeldingStatus.AVVIST_NAV.value
+        persisted.nav_status = "AVVIST"
+        persisted.nav_error_code = err_code
+        persisted.nav_error_message = err_msg
+        persisted.nav_status_checked_at = now
+        await db.commit()
+
+    async def _restore_pre_acceptance(err_code: str | None, err_msg: str) -> None:
+        persisted = await _lock_draft_row(db, company_id=company_id, draft_id=draft_id)
+        if persisted is None:
+            return
+        persisted.status = prior_status
+        persisted.nav_status = prior_nav_status
+        persisted.nav_innsending_id = prior_nav_innsending_id
+        persisted.submitted_to_nav_at = prior_submitted_at
+        persisted.submitted_by_user_id = prior_submitted_by
+        persisted.nav_error_code = err_code
+        persisted.nav_error_message = err_msg
+        persisted.nav_status_checked_at = now
+        await db.commit()
+
+    async def _persist_uncertain(err_code: str | None = None) -> None:
+        persisted = await _lock_draft_row(db, company_id=company_id, draft_id=draft_id)
+        if persisted is None:
+            return
+        persisted.status = InntektsmeldingStatus.SENDT_NAV.value
+        persisted.nav_status = "USIKKER"
+        persisted.nav_error_code = err_code or "USIKKER_STATUS"
+        persisted.nav_error_message = _UNCERTAIN_NAV_ERROR_MSG
+        persisted.nav_status_checked_at = now
+        await db.commit()
+
+    async def _persist_accepted() -> None:
+        persisted_ok = await _lock_draft_row(db, company_id=company_id, draft_id=draft_id)
+        if persisted_ok is None:
+            raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+        persisted_ok.nav_innsending_id = nav_innsending_id
+        persisted_ok.nav_status = nav_status
+        persisted_ok.status = _map_nav_status_to_draft_status(nav_status)
+        persisted_ok.nav_error_code = nav_err_code
+        persisted_ok.nav_error_message = nav_err_msg
+        persisted_ok.submitted_to_nav_at = now
+        persisted_ok.submitted_by_user_id = user_id
+        persisted_ok.nav_status_checked_at = now
+        await _mark_matching_forespoersel_answered(
+            db,
+            company_id=company_id,
+            api_family=api_family,
+            nav_forespoersel_id=draft_forespoersel_id,
+            draft_id=draft_id,
+            draft_status=persisted_ok.status,
+            nav_innsending_id=nav_innsending_id,
+            now=now,
+        )
+        await db.commit()
 
     try:
         if api_family == NavApiFamily.SYKEPENGER.value:
@@ -672,10 +697,12 @@ async def submit_inntektsmelding_to_nav(
         # NAV confirmed the inntektsmelding was already submitted. Reconcile
         # any NAV ID from the error text, local forespørsel, or live lookup
         # before committing status='sendt_nav' so the record is never lost.
-        recovered_id = _extract_uuid_from_error(
-            err, exclude={draft_forespoersel_id, err.correlation_id}
-        )
-        if recovered_id is None and draft_forespoersel_id:
+        # On an amendment ("Endring"), never fall back to or accept the prior
+        # accepted submission's UUID (from draft or local_foresp), which would
+        # cause subsequent status polling to falsely mark the amendment GODKJENT_NAV.
+        is_amendment = resolved_aarsak == "Endring"
+        local_foresp_im_id: str | None = None
+        if draft_forespoersel_id:
             local_foresp = await db.scalar(
                 select(NavForespoersel).where(
                     NavForespoersel.company_id == company_id,
@@ -684,155 +711,67 @@ async def submit_inntektsmelding_to_nav(
                 )
             )
             if local_foresp is not None and local_foresp.nav_inntektsmelding_id:
-                recovered_id = local_foresp.nav_inntektsmelding_id
+                local_foresp_im_id = local_foresp.nav_inntektsmelding_id
+        excluded_uuids: set[str | None] = {draft_forespoersel_id, err.correlation_id}
+        if is_amendment:
+            excluded_uuids.add(prior_nav_innsending_id)
+            excluded_uuids.add(local_foresp_im_id)
+        recovered_id = _extract_uuid_from_error(err, exclude=excluded_uuids)
+        if recovered_id is None and not is_amendment and local_foresp_im_id is not None:
+            recovered_id = local_foresp_im_id
         if recovered_id is None and draft_forespoersel_id:
-            recovered_id, _ = await _lookup_forespoersel_at_nav(
+            await release_db_before_io(db)
+            remote_id, _ = await _lookup_forespoersel_at_nav(
                 token,
                 api_family=api_family,
                 underenhet=underenhet,
                 forespoersel_id=draft_forespoersel_id,
                 settings=cfg,
             )
+            excluded_lower = {u.lower() for u in excluded_uuids if u}
+            if remote_id is not None and (
+                not is_amendment or remote_id.lower() not in excluded_lower
+            ):
+                recovered_id = remote_id
 
-        persisted = await db.scalar(
-            select(InntektsmeldingDraft).where(
-                InntektsmeldingDraft.id == draft_id,
-                InntektsmeldingDraft.company_id == company_id,
-            )
-        )
-        if persisted is not None:
-            persisted.status = InntektsmeldingStatus.SENDT_NAV.value
-            if recovered_id is not None:
-                persisted.nav_innsending_id = recovered_id
-                persisted.nav_status = "MOTTATT"
-                persisted.nav_error_message = _DUPLICATE_WITH_ID_MSG
-            else:
-                persisted.nav_status = "DUPLIKAT"
-                persisted.nav_error_message = _DUPLICATE_WITHOUT_ID_MSG
-            persisted.nav_error_code = err.code or "DUPLIKAT"
-            persisted.nav_status_checked_at = now
-            await _mark_matching_forespoersel_answered(
-                db,
-                company_id=company_id,
-                api_family=api_family,
-                nav_forespoersel_id=draft_forespoersel_id,
-                draft_id=draft_id,
-                draft_status=persisted.status,
-                nav_innsending_id=recovered_id or persisted.nav_innsending_id,
-                now=now,
-            )
-            await db.commit()
+        await run_uninterruptible(_persist_duplicate(recovered_id, err.code))
         raise NavInntektsmeldingStateError(
             "NAV avviste inntektsmeldingen fordi den allerede er sendt inn (duplikat)."
         ) from err
     except NavValidationError as err:
         # Persist the definitive validation rejection so the user sees NAV's error code.
-        persisted = await db.scalar(
-            select(InntektsmeldingDraft).where(
-                InntektsmeldingDraft.id == draft_id,
-                InntektsmeldingDraft.company_id == company_id,
-            )
-        )
-        if persisted is not None:
-            persisted.status = InntektsmeldingStatus.AVVIST_NAV.value
-            persisted.nav_status = "AVVIST"
-            persisted.nav_error_code = err.code
-            persisted.nav_error_message = err.message
-            persisted.nav_status_checked_at = now
-            await db.commit()
+        await run_uninterruptible(_persist_validation_rejection(err.code, err.message))
         raise NavInntektsmeldingRemoteError(err.message) from err
     except (NavAuthError, NavNotFoundError) as err:
-        # Definitive pre-acceptance rejection (401/403/404): restore prior status.
-        persisted = await db.scalar(
-            select(InntektsmeldingDraft).where(
-                InntektsmeldingDraft.id == draft_id,
-                InntektsmeldingDraft.company_id == company_id,
-            )
-        )
-        if persisted is not None:
-            persisted.status = prior_status
-            persisted.nav_status = prior_nav_status
-            persisted.submitted_to_nav_at = prior_submitted_at
-            persisted.submitted_by_user_id = prior_submitted_by
-            persisted.nav_error_code = err.code
-            persisted.nav_error_message = err.message
-            persisted.nav_status_checked_at = now
-            await db.commit()
+        # Definitive pre-acceptance rejection (401/403/404): restore prior status & ID.
+        await run_uninterruptible(_restore_pre_acceptance(err.code, err.message))
         raise NavInntektsmeldingRemoteError(err.message) from err
     except NavLpsError as err:
-        persisted = await db.scalar(
-            select(InntektsmeldingDraft).where(
-                InntektsmeldingDraft.id == draft_id,
-                InntektsmeldingDraft.company_id == company_id,
-            )
-        )
         is_definitive_4xx = (
             err.status_code is not None
             and 400 <= err.status_code < 500
             and err.status_code not in (408, 409)
         )
-        if persisted is not None:
-            if is_definitive_4xx:
-                persisted.status = prior_status
-                persisted.nav_status = prior_nav_status
-                persisted.submitted_to_nav_at = prior_submitted_at
-                persisted.submitted_by_user_id = prior_submitted_by
-                persisted.nav_error_code = err.code
-                persisted.nav_error_message = err.message
-            else:
-                # Timeout, 5xx, 408, or unreadable reply: keep SENDT_NAV with
-                # USIKKER so the draft never looks unsent before reconciliation.
-                persisted.status = InntektsmeldingStatus.SENDT_NAV.value
-                persisted.nav_status = "USIKKER"
-                persisted.nav_error_code = err.code or "USIKKER_STATUS"
-                persisted.nav_error_message = _UNCERTAIN_NAV_ERROR_MSG
-            persisted.nav_status_checked_at = now
-            await db.commit()
+        if is_definitive_4xx:
+            await run_uninterruptible(_restore_pre_acceptance(err.code, err.message))
+        else:
+            # Timeout, 5xx, 408, or unreadable reply: keep SENDT_NAV with
+            # USIKKER so the draft never looks unsent before reconciliation.
+            await run_uninterruptible(_persist_uncertain(err.code))
         raise NavInntektsmeldingRemoteError(err.message) from err
     except BaseException:
-        persisted = await db.scalar(
-            select(InntektsmeldingDraft).where(
-                InntektsmeldingDraft.id == draft_id,
-                InntektsmeldingDraft.company_id == company_id,
-            )
-        )
-        if persisted is not None:
-            persisted.status = InntektsmeldingStatus.SENDT_NAV.value
-            persisted.nav_status = "USIKKER"
-            persisted.nav_error_code = "USIKKER_STATUS"
-            persisted.nav_error_message = _UNCERTAIN_NAV_ERROR_MSG
-            persisted.nav_status_checked_at = now
-            await db.commit()
+        await run_uninterruptible(_persist_uncertain())
         raise
 
-    persisted_ok = await db.scalar(
-        select(InntektsmeldingDraft).where(
-            InntektsmeldingDraft.id == draft_id,
-            InntektsmeldingDraft.company_id == company_id,
+    await run_uninterruptible(_persist_accepted())
+    if caller_access is not None:
+        await verify_nav_post_io_access(
+            db,
+            company_id=company_id,
+            feature="Innsending av inntektsmelding til NAV",
+            caller_access=caller_access,
+            lock_company=False,
         )
-    )
-    assert persisted_ok is not None  # noqa: S101
-    persisted_ok.nav_innsending_id = nav_innsending_id
-    persisted_ok.nav_status = nav_status
-    persisted_ok.status = _map_nav_status_to_draft_status(nav_status)
-    persisted_ok.nav_error_code = nav_err_code
-    persisted_ok.nav_error_message = nav_err_msg
-    persisted_ok.submitted_to_nav_at = now
-    persisted_ok.submitted_by_user_id = user_id
-    persisted_ok.nav_status_checked_at = now
-
-    await _mark_matching_forespoersel_answered(
-        db,
-        company_id=company_id,
-        api_family=api_family,
-        nav_forespoersel_id=draft_forespoersel_id,
-        draft_id=draft_id,
-        draft_status=persisted_ok.status,
-        nav_innsending_id=nav_innsending_id,
-        now=now,
-    )
-
-    await db.commit()
     return await fravaer_service.get_inntektsmelding_draft(db, company, draft_id)
 
 
@@ -842,6 +781,7 @@ async def refresh_nav_inntektsmelding_status(
     draft_id: int,
     *,
     settings: Settings | None = None,
+    caller_access: NavPostIoCaller | None = None,
 ) -> InntektsmeldingDraft:
     """Poll NAV for the latest validation/processing status of a submitted draft.
 
@@ -855,90 +795,135 @@ async def refresh_nav_inntektsmelding_status(
     cfg = settings or get_settings()
     api_family = draft.nav_ytelse_api or fravaer_service.ytelse_to_nav_api_family(draft.ytelse)
     scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
+    innsending_id = draft.nav_innsending_id
+    forespoersel_id = draft.nav_forespoersel_id
+    draft_status_snapshot = draft.status
+    draft_aarsak_snapshot = draft.aarsak_innsending
 
     token: str | None = None
-    if not draft.nav_innsending_id:
-        if draft.status != InntektsmeldingStatus.SENDT_NAV.value or not draft.nav_forespoersel_id:
+    hovedenhet: str | None = None
+    if not innsending_id:
+        if draft_status_snapshot != InntektsmeldingStatus.SENDT_NAV.value or not forespoersel_id:
             raise NavInntektsmeldingStateError(
                 "utkastet er ikke sendt til NAV ennå (mangler nav_innsending_id)"
             )
-        # Try local synced forespørsel first, then query NAV live.
         local_foresp = await db.scalar(
             select(NavForespoersel).where(
                 NavForespoersel.company_id == company.id,
                 NavForespoersel.api_family == api_family,
-                NavForespoersel.nav_forespoersel_id == draft.nav_forespoersel_id,
+                NavForespoersel.nav_forespoersel_id == forespoersel_id,
             )
         )
-        recovered_id = local_foresp.nav_inntektsmelding_id if local_foresp is not None else None
+        prior_foresp_im_id = (
+            local_foresp.nav_inntektsmelding_id if local_foresp is not None else None
+        )
+        # For an amendment ("Endring") whose nav_innsending_id was cleared on SENDER,
+        # local_foresp still holds the *previous* accepted UUID; never treat that
+        # stale UUID as the new amendment's ID.
+        recovered_id = None if draft_aarsak_snapshot == "Endring" else prior_foresp_im_id
         remote_foresp_status: str | None = None
         if recovered_id is None:
             token, hovedenhet = await _call_acquire_nav_token(
                 db, company, scope=scope, resource=resource, settings=cfg
             )
             _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
-            recovered_id, remote_foresp_status = await _lookup_forespoersel_at_nav(
+            await release_db_before_io(db)
+            remote_id, remote_foresp_status = await _lookup_forespoersel_at_nav(
                 token,
                 api_family=api_family,
                 underenhet=underenhet,
-                forespoersel_id=draft.nav_forespoersel_id,
+                forespoersel_id=forespoersel_id,
                 settings=cfg,
             )
-        if recovered_id is not None:
+            if remote_id is not None and (
+                draft_aarsak_snapshot != "Endring"
+                or prior_foresp_im_id is None
+                or remote_id.lower() != prior_foresp_im_id.lower()
+            ):
+                recovered_id = remote_id
+        await verify_nav_post_io_access(
+            db,
+            company_id=company.id,
+            feature="Statusoppdatering av inntektsmelding fra NAV",
+            expected_orgnr=hovedenhet,
+            caller_access=caller_access,
+        )
+        locked = await _lock_draft_row(db, company_id=company.id, draft_id=draft_id)
+        if locked is None:
+            raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+        if locked.nav_innsending_id:
+            innsending_id = locked.nav_innsending_id
+            # Release the read-only FOR UPDATE lock before NAV HTTP without
+            # expiring caller-held ORM objects (expire_on_commit=False).
+            await db.commit()
+        elif recovered_id is not None:
             now = utc_now()
-            draft.nav_innsending_id = recovered_id
+            locked.nav_innsending_id = recovered_id
+            innsending_id = recovered_id
             await _mark_matching_forespoersel_answered(
                 db,
                 company_id=company.id,
                 api_family=api_family,
-                nav_forespoersel_id=draft.nav_forespoersel_id,
-                draft_id=draft.id,
-                draft_status=draft.status,
+                nav_forespoersel_id=forespoersel_id,
+                draft_id=locked.id,
+                draft_status=locked.status,
                 nav_innsending_id=recovered_id,
                 now=now,
             )
-            await db.flush()
+            await db.commit()
         elif (
             remote_foresp_status is not None
             and remote_foresp_status.strip().upper() in _OPEN_FORESPOERSEL_STATUSES
-            and draft.nav_status in ("SENDER", "USIKKER")
+            and locked.nav_status in ("SENDER", "USIKKER")
         ):
-            draft.status = InntektsmeldingStatus.KLAR.value
-            draft.nav_status = None
-            draft.nav_error_code = None
-            draft.nav_error_message = _CONFIRMED_OPEN_NO_IM_MSG
-            draft.nav_status_checked_at = utc_now()
+            now = utc_now()
+            if locked.nav_status == "SENDER" and (
+                locked.submitted_to_nav_at is not None
+                and (now - as_utc(locked.submitted_to_nav_at)) < _SENDER_STALE_RESET_AFTER
+            ):
+                raise NavInntektsmeldingStateError(
+                    "inntektsmeldingen er fortsatt under innsending til NAV; "
+                    "vent et par minutter før du oppdaterer status på nytt"
+                )
+            locked.status = InntektsmeldingStatus.KLAR.value
+            locked.nav_status = None
+            locked.nav_error_code = None
+            locked.nav_error_message = _CONFIRMED_OPEN_NO_IM_MSG
+            locked.nav_status_checked_at = now
             await db.flush()
-            return await fravaer_service.get_inntektsmelding_draft(db, company, draft.id)
+            return await fravaer_service.get_inntektsmelding_draft(
+                db, company, locked.id, populate_existing=True
+            )
         else:
             raise NavInntektsmeldingStateError(
                 "utkastet er ikke sendt til NAV ennå (mangler nav_innsending_id)"
             )
 
+    await release_db_before_io(db)
     if token is None:
-        token, _ = await _call_acquire_nav_token(
+        token, hovedenhet = await _call_acquire_nav_token(
             db, company, scope=scope, resource=resource, settings=cfg
         )
 
-    assert draft.nav_innsending_id is not None  # noqa: S101
+    assert innsending_id is not None  # noqa: S101
     try:
         if api_family == NavApiFamily.SYKEPENGER.value:
             syk_st = await nav_syk.get_inntektsmelding(
-                token, innsending_id=draft.nav_innsending_id, settings=cfg
+                token, innsending_id=innsending_id, settings=cfg
             )
             raw_status = syk_st.status
             err_code = syk_st.feilkode
             err_msg = syk_st.feilmelding
         elif api_family == NavApiFamily.FORELDREPENGER.value:
             fp_st = await nav_fp.get_inntektsmelding(
-                token, inntektsmelding_id=draft.nav_innsending_id, settings=cfg
+                token, inntektsmelding_id=innsending_id, settings=cfg
             )
             raw_status = fp_st.status
             err_code = fp_st.feilkode
             err_msg = fp_st.feilmelding
         else:
             sif_st = await nav_sif.get_inntektsmelding(
-                token, inntektsmelding_id=draft.nav_innsending_id, settings=cfg
+                token, inntektsmelding_id=innsending_id, settings=cfg
             )
             raw_status = sif_st.status
             err_code = sif_st.feilkode
@@ -946,10 +931,26 @@ async def refresh_nav_inntektsmelding_status(
     except NavLpsError as err:
         raise NavInntektsmeldingRemoteError(err.message) from err
 
-    draft.nav_status = raw_status
-    draft.status = _map_nav_status_to_draft_status(raw_status)
-    draft.nav_error_code = err_code
-    draft.nav_error_message = err_msg
-    draft.nav_status_checked_at = utc_now()
+    await verify_nav_post_io_access(
+        db,
+        company_id=company.id,
+        feature="Statusoppdatering av inntektsmelding fra NAV",
+        expected_orgnr=hovedenhet,
+        caller_access=caller_access,
+    )
+    locked_final = await _lock_draft_row(db, company_id=company.id, draft_id=draft_id)
+    if locked_final is None:
+        raise InntektsmeldingNotFoundError("finner ikke utkastet til inntektsmelding")
+    if locked_final.nav_innsending_id != innsending_id:
+        raise NavInntektsmeldingStateError(
+            "utkastet ble endret eller sendt på nytt mens status ble hentet fra NAV"
+        )
+    locked_final.nav_status = raw_status
+    locked_final.status = _map_nav_status_to_draft_status(raw_status)
+    locked_final.nav_error_code = err_code
+    locked_final.nav_error_message = err_msg
+    locked_final.nav_status_checked_at = utc_now()
     await db.flush()
-    return await fravaer_service.get_inntektsmelding_draft(db, company, draft.id)
+    return await fravaer_service.get_inntektsmelding_draft(
+        db, company, draft_id, populate_existing=True
+    )

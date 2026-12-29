@@ -86,6 +86,8 @@ def _serialize_dimension_id_list(ids: Sequence[int] | None) -> str | None:
     seen: set[int] = set()
     ordered: list[int] = []
     for item in ids:
+        if isinstance(item, bool):
+            continue
         val = int(item)
         if val > 0 and val not in seen:
             seen.add(val)

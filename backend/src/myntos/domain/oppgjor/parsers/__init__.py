@@ -19,6 +19,7 @@ column headers and transaction types. Pure Python standard library (``csv``,
 from myntos.domain.oppgjor.parsers.detection import detect_provider
 from myntos.domain.oppgjor.parsers.primitives import (
     MAX_SETTLEMENT_CSV_BYTES,
+    MAX_SETTLEMENT_ROWS,
     ORE,
     ZERO,
     ParsedSettlement,
@@ -33,6 +34,7 @@ from myntos.domain.oppgjor.parsers.settlement_csv import parse_settlement_csv
 
 __all__ = [
     "MAX_SETTLEMENT_CSV_BYTES",
+    "MAX_SETTLEMENT_ROWS",
     "ORE",
     "ZERO",
     "ParsedSettlement",

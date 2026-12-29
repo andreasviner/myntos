@@ -137,6 +137,32 @@ describe('validateBenefitDraft', () => {
       endDate: '',
     });
     expect(missingOtherVal.ok).toBe(false);
+
+    expect(
+      validateBenefitDraft({
+        employeeId: '2',
+        benefitKind: 'ekom',
+        description: 'Mobil',
+        monthlyTaxableValue: '',
+        carListPrice: '',
+        carFirstRegYear: '',
+        startDate: '2026-02-29',
+        endDate: '',
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateBenefitDraft({
+        employeeId: '2',
+        benefitKind: 'ekom',
+        description: 'Mobil',
+        monthlyTaxableValue: '-0',
+        carListPrice: '',
+        carFirstRegYear: '',
+        startDate: '2026-01-01',
+        endDate: '',
+      }).ok,
+    ).toBe(false);
   });
 
   it('requires drivetrain for 2027+ standard firmabil without guessing, but allows manual override', () => {
@@ -252,6 +278,21 @@ describe('validateDeductionDraft', () => {
         percentOfGross: '10',
         totalDebtAmount: '',
         startDate: '2026-01-01',
+        endDate: '',
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDeductionDraft({
+        employeeId: '2',
+        deductionKind: 'utleggstrekk',
+        creditorName: 'Namsfogden',
+        creditorAccount: '',
+        kid: '',
+        monthlyAmount: '1000',
+        percentOfGross: '',
+        totalDebtAmount: '',
+        startDate: '2026-04-31',
         endDate: '',
       }).ok,
     ).toBe(false);

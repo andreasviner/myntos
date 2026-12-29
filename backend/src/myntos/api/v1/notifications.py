@@ -251,11 +251,13 @@ def _render_unsubscribe_confirm_html(*, token: str, language: Language) -> str:
     Prevents corporate email link scanners (Microsoft Defender Safe Links,
     Proofpoint, Mimecast) from mutating preferences via automated GET fetches.
     """
+    from myntos.core import brand as core_brand
+
     brand = ext.brand()
     lang = email_reminders.resolve_email_language(language)
     en = lang == "en"
     product = brand.name
-    home_url = brand.website_url.rstrip("/") + "/"
+    home_url = core_brand.public_website_url() + "/"
     ink = html.escape(brand.ink_color, quote=True)
     accent = html.escape(brand.accent_color, quote=True)
     btn = html.escape(brand.button_color, quote=True)

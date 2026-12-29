@@ -55,12 +55,15 @@ from myntos.api.v1.arsoppgjor import (
     _review,
 )
 from myntos.core.error_messages_en import localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.errors import InvalidSaldobalanseError
 from myntos.domain.arsoppgjor.findings import Finding, merknad
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.ledger import opening_pdf
-from myntos.domain.ledger.models import Account, PartyType
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Account, Company, PartyType
 from myntos.saft import compare as comparison
 from myntos.saft import reader, voucher_import
 from myntos.saft.errors import InvalidSaftFileError, InvalidVoucherImportError
@@ -299,6 +302,7 @@ async def review_voucher_import(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     found = await _read(file)
     planned = await voucher_import.plan(db, company=context.company, found=found, til=til)
     return VoucherImportResponse(
@@ -367,10 +371,34 @@ async def post_voucher_import(
     one by one.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     found = await _read(file)
+    # Re-verify open company and live membership role under canonical lock order
+    # after parsing a potentially large (up to 200 MB) upload outside the DB tx.
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == context.company.id, Company.closed_at.is_(None))
+        .with_for_update()
+    )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    live_role = await db.scalar(
+        select(CompanyMembership.role).where(
+            CompanyMembership.company_id == context.company.id,
+            CompanyMembership.user_id == user.id,
+        )
+    )
+    if live_role is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    require_permission(live_role, Permission.LEDGER_WRITE)
     try:
         posted = await voucher_import.post(
-            db, company=context.company, found=found, til=til, created_by_user_id=user.id
+            db,
+            company=context.company,
+            found=found,
+            til=til,
+            created_by_user_id=user.id,
+            lock_company=False,
         )
     except InvalidVoucherImportError as error:
         msg = "bilagene i denne filen kan ikke føres ennå. Se funnene"
@@ -416,6 +444,7 @@ async def compare_with_file(
     accountant with read access is who will run it.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    await release_db_before_io(db)
     found = await _read(file)
     result = await comparison.compare(db, company=context.company, found=found, til=til)
     return ComparisonResponse(
@@ -520,6 +549,7 @@ async def preview_opening_balance_pdf(
     key's writes wait for approval.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await release_db_before_io(db)
     content = await file.read(opening_pdf.MAX_PDF_BYTES + 1)
     source_sha256 = hashlib.sha256(content).hexdigest()
 
@@ -527,13 +557,20 @@ async def preview_opening_balance_pdf(
     if context.company.ki_enabled:
 
         async def _extract_with_ki(system: str, prompt: str) -> str | None:
-            return await ext.complete_structured_extraction(
-                db,
-                context.company.id,
-                system=system,
-                prompt=prompt,
-                max_tokens=2400,
-            )
+            try:
+                result = await ext.complete_structured_extraction(
+                    db,
+                    context.company.id,
+                    system=system,
+                    prompt=prompt,
+                    max_tokens=2400,
+                )
+            except Exception:
+                if db.in_transaction() and not db.in_nested_transaction():
+                    await db.rollback()
+                raise
+            await release_db_before_io(db, commit_dirty=True)
+            return result
 
         ai_extract_fn = _extract_with_ki
 

@@ -14,12 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.core.clock import oslo_today
 from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
 from myntos.domain.faktura.totals import effective_exchange_rate
 from myntos.domain.ledger.chart import (
     CUSTOMER_ADVANCE_ACCOUNT,
     FX_GAIN_ACCOUNT,
     FX_LOSS_ACCOUNT,
 )
+from myntos.domain.ledger.errors import InvalidAmountError
 from myntos.domain.ledger.models import Account, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.ledger.service import PAYMENT_ACCOUNTS
@@ -191,6 +193,19 @@ async def _voucher_breakdowns(
         elif account_number == CUSTOMER_ADVANCE_ACCOUNT:
             entry.overpayment_amount += credit - debit
     return found
+
+
+def _check_money_bounds(*values: Decimal | None) -> None:
+    """Reject non-finite, extreme, or non-positive/sub-øre amounts before quantize_money()."""
+    for value in values:
+        if value is None:
+            continue
+        if not value.is_finite():
+            raise InvalidAmountError("beløpet er ikke et gyldig tall")
+        if value > _MAX_MONEY_AMOUNT:
+            raise InvalidAmountError("beløpet er for høyt")
+        if value <= ZERO or quantize_money(value) <= ZERO:
+            raise InvalidAmountError("beløpet må være større enn null")
 
 
 def _format_money(currency_code: str, value: Decimal) -> str:

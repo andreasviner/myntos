@@ -30,7 +30,7 @@ appear; books belonging to other users and closed companies are never shown.
    «Revisor-tilgang») or the «Sortering» dropdown («Haster mest», «Navn (A til
    Å)», «Flest forfalte frister», «Flest ubokførte bilag», «Nyeste bilag»).
 4. For each company, inspect the role badge («Eier», «Administrator»,
-   «Medlem», «Leser» or «Revisor»), «Neste frist», «Innboks», «Åpne poster»,
+   «Regnskapsfører», «Medlem», «Leser» or «Revisor»), «Neste frist», «Innboks», «Åpne poster»,
    and «Siste bilag og lås». Companies with an active PSD2 bank connection also
    display compact status indicators right below the company name: connected
    account count, latest sync date, expiring or expired consent warnings, and

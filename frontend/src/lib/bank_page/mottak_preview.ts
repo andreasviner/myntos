@@ -1,4 +1,5 @@
-import { el, setStatus, show } from '../dom';
+import { API_BASE_URL, WrongCompanyError, requestBlob } from '../api';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
 import { t } from '../i18n';
 import { message, node } from './state';
 
@@ -9,6 +10,13 @@ const SAFE_PREVIEW_IMAGE_TYPES: ReadonlySet<string> = new Set([
   'image/webp',
   'image/heic',
 ]);
+
+/** Convert an API download URL from `lib/api` into a relative path for `requestBlob()`. */
+export function apiRelativeDownloadPath(url: string, apiBaseUrl = API_BASE_URL): string | null {
+  const base = apiBaseUrl.replace(/\/+$/, '');
+  const path = base !== '' && url.startsWith(`${base}/`) ? url.slice(base.length) : url;
+  return path.startsWith('/') && !path.startsWith('//') ? path : null;
+}
 
 export interface MottakPreviewController {
   openBlobPreview(
@@ -31,6 +39,9 @@ export function createMottakPreviewController(): MottakPreviewController {
   const mottakPreviewFallback = el('#mottak-preview-fallback');
   const mottakPreviewDownload = el<HTMLAnchorElement>('#mottak-preview-download');
   let mottakPreviewUrl: string | null = null;
+  let activeFallbackPath: string | null = null;
+  let activeFilename = 'bilag.pdf';
+  let fallbackDownloadBusy = false;
   let mottakPreviewSeq = 0;
 
   function clearMottakPreviewUrl(): void {
@@ -38,8 +49,11 @@ export function createMottakPreviewController(): MottakPreviewController {
       URL.revokeObjectURL(mottakPreviewUrl);
       mottakPreviewUrl = null;
     }
+    activeFallbackPath = null;
     mottakPreviewFrame.removeAttribute('src');
     mottakPreviewImgWrap.replaceChildren();
+    mottakPreviewDownload.href = '#';
+    mottakPreviewDownload.removeAttribute('download');
     show(mottakPreviewFrame, false);
     show(mottakPreviewImgWrap, false);
     show(mottakPreviewFallback, false);
@@ -47,12 +61,43 @@ export function createMottakPreviewController(): MottakPreviewController {
     show(mottakPreviewDownload, false);
   }
 
+  mottakPreviewDownload.addEventListener('click', (event) => {
+    // When we already hold a tenant-verified blob: URL, allow native anchor download.
+    if (mottakPreviewUrl !== null) return;
+    event.preventDefault();
+    if (fallbackDownloadBusy || activeFallbackPath === null) return;
+    const downloadPath = activeFallbackPath;
+    const downloadName = activeFilename;
+    const seq = mottakPreviewSeq;
+    fallbackDownloadBusy = true;
+    setStatus(mottakPreviewStatus, '');
+    void requestBlob(downloadPath)
+      .then((blob) => {
+        if (seq !== mottakPreviewSeq) return;
+        triggerBlobDownload(blob, downloadName);
+      })
+      .catch((error: unknown) => {
+        if (seq !== mottakPreviewSeq) return;
+        if (error instanceof WrongCompanyError) {
+          show(mottakPreviewDownload, false);
+        }
+        setStatus(
+          mottakPreviewStatus,
+          message(error, t('Fikk ikke lastet ned filen.', 'Could not download the file.')),
+        );
+      })
+      .finally(() => {
+        fallbackDownloadBusy = false;
+      });
+  });
+
   mottakPreviewDialog.addEventListener('close', () => {
     mottakPreviewSeq += 1;
     clearMottakPreviewUrl();
     setStatus(mottakPreviewStatus, '');
     show(mottakPreviewLoading, false);
   });
+  window.addEventListener('pagehide', clearMottakPreviewUrl);
   el('#mottak-preview-close').addEventListener('click', () => mottakPreviewDialog.close());
   el('#mottak-preview-done').addEventListener('click', () => mottakPreviewDialog.close());
 
@@ -64,6 +109,8 @@ export function createMottakPreviewController(): MottakPreviewController {
   ): Promise<void> {
     const seq = ++mottakPreviewSeq;
     clearMottakPreviewUrl();
+    const fallbackPath = apiRelativeDownloadPath(fallbackUrl);
+    activeFilename = filename;
     mottakPreviewTitle.textContent = title;
     mottakPreviewSub.textContent = filename;
     setStatus(mottakPreviewStatus, '');
@@ -76,9 +123,8 @@ export function createMottakPreviewController(): MottakPreviewController {
       if (seq !== mottakPreviewSeq || !mottakPreviewDialog.open) return;
       show(mottakPreviewLoading, false);
       if (blob === null) {
-        mottakPreviewDownload.href = fallbackUrl;
-        mottakPreviewDownload.download = filename;
-        show(mottakPreviewDownload, true);
+        activeFallbackPath = fallbackPath;
+        show(mottakPreviewDownload, fallbackPath !== null);
         setStatus(
           mottakPreviewStatus,
           t(
@@ -110,9 +156,13 @@ export function createMottakPreviewController(): MottakPreviewController {
     } catch (error: unknown) {
       if (seq !== mottakPreviewSeq || !mottakPreviewDialog.open) return;
       show(mottakPreviewLoading, false);
-      mottakPreviewDownload.href = fallbackUrl;
-      mottakPreviewDownload.download = filename;
-      show(mottakPreviewDownload, true);
+      if (error instanceof WrongCompanyError) {
+        activeFallbackPath = null;
+        show(mottakPreviewDownload, false);
+      } else {
+        activeFallbackPath = fallbackPath;
+        show(mottakPreviewDownload, fallbackPath !== null);
+      }
       setStatus(
         mottakPreviewStatus,
         message(

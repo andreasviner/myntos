@@ -46,6 +46,8 @@ function errorText(err: unknown, fallback: string): string {
 
 export function buildDocumentPanel(options: DocumentPanelOptions): HTMLElement {
   let documents = [...options.documents].sort(newestFirst);
+  const deletingIds = new Set<number>();
+  let uploading = false;
 
   const panel = document.createElement('section');
   panel.className = 'doc-panel';
@@ -120,6 +122,7 @@ export function buildDocumentPanel(options: DocumentPanelOptions): HTMLElement {
     remove.type = 'button';
     remove.className = 'btn-danger-link';
     remove.textContent = t('Slett', 'Delete');
+    remove.disabled = deletingIds.has(doc.id);
     remove.setAttribute('aria-label', t(`Slett «${doc.title}»`, `Delete "${doc.title}"`));
     actions.append(remove);
     row.append(actions);
@@ -159,18 +162,22 @@ export function buildDocumentPanel(options: DocumentPanelOptions): HTMLElement {
       remove.focus();
     });
     yes.addEventListener('click', () => {
+      if (deletingIds.has(doc.id)) return;
+      deletingIds.add(doc.id);
       yes.disabled = true;
       no.disabled = true;
       yes.textContent = t('Sletter …', 'Deleting …');
       clearStatus(status);
       deleteArchiveDocument(options.companyId, doc.id)
         .then(() => {
+          deletingIds.delete(doc.id);
           documents = documents.filter((other) => other.id !== doc.id);
           renderList();
           setStatus(status, t(`«${doc.title}» er slettet.`, `"${doc.title}" was deleted.`), 'ok');
           report();
         })
         .catch((err: unknown) => {
+          deletingIds.delete(doc.id);
           setStatus(status, errorText(err, t('Vi fikk ikke slettet dokumentet.', 'We could not delete the document.')));
           yes.disabled = false;
           no.disabled = false;
@@ -200,6 +207,8 @@ export function buildDocumentPanel(options: DocumentPanelOptions): HTMLElement {
     );
 
     const uploadAll = async (files: File[]): Promise<void> => {
+      if (uploading) return;
+      uploading = true;
       upload.setAttribute('aria-disabled', 'true');
       input.disabled = true;
       clearStatus(status);
@@ -214,13 +223,14 @@ export function buildDocumentPanel(options: DocumentPanelOptions): HTMLElement {
             : t(`Laster opp … ${index + 1} av ${files.length}`, `Uploading … ${index + 1} of ${files.length}`);
         try {
           const made = await uploadArchiveDocument(options.companyId, file, options.filing);
-          documents = [made, ...documents].sort(newestFirst);
+          documents = [made, ...documents.filter((d) => d.id !== made.id)].sort(newestFirst);
           renderList();
         } catch (err: unknown) {
           rejected.push(file.name);
           lastError = errorText(err, t('Vi fikk ikke lagret dokumentet.', 'We could not save the document.'));
         }
       }
+      uploading = false;
       uploadText.textContent = t('Legg ved dokument', 'Attach document');
       upload.removeAttribute('aria-disabled');
       input.disabled = false;

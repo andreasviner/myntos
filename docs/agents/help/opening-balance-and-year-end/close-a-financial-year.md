@@ -1,6 +1,6 @@
 ---
 title: Close a financial year
-description: How an owner or administrator closes a financial year (årsavslutning) on the Årsavslutning page in Myntos, which moves the year's result onto equity, locks the year and opens the next. Use when someone asks how to close last year, finish the year in Myntos, or move the result to equity.
+description: How a regnskapsfører, administrator or owner closes a financial year (årsavslutning) on the Årsavslutning page in Myntos, which moves the year's result onto equity, locks the year and opens the next. Use when someone asks how to close last year, finish the year in Myntos, or move the result to equity.
 pages: /arsavslutning/
 skill: myntos-arsavslutning
 ---
@@ -13,7 +13,7 @@ right balance. Myntos does this on «Årsavslutning»: it shows exactly what it
 will post, and the person confirms. How the result is placed depends on
 whether the company is an aksjeselskap (AS) or an enkeltpersonforetak (ENK),
 and Myntos reads that from Enhetsregisteret. **After closing, nothing can be
-posted in that year by anyone in the company** until an owner or administrator
+posted in that year by anyone in the company** until a regnskapsfører, administrator or owner
 reopens it with a written reason. Closing does **not** send the annual accounts
 (årsregnskap) or the tax return (skattemelding) anywhere; for both AS and ENK
 the skattemelding is built from the closed year on «Skattemelding»
@@ -31,10 +31,10 @@ and for an AS the annual accounts (RR-0002) are built and signed on
 
 ## Before they start
 
-- The role «Administrator» or «Eier»
+- The role «Regnskapsfører», «Administrator» or «Eier»
   ([Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md)).
-  Others see the figures and «Det er eier eller administrator av selskapet som
-  avslutter et regnskapsår.»
+  Others see the figures and «Det er eier, administrator eller regnskapsfører
+  av selskapet som avslutter et regnskapsår.»
 - The year must be over (closing is possible from 1 January of the next year),
   and every earlier year in Myntos must be closed already.
 - Everything for the year should be entered: the last invoices, receipts and
@@ -46,8 +46,7 @@ and for an AS the annual accounts (RR-0002) are built and signed on
 
 ## Steps
 
-1. Open «Oversikt» in the top menu (`https://myntos.no/`) and, in the note
-   under «Største poster i år», click «Årsavslutning»
+1. Open «Mer» in the top menu → «Årsavslutning»
    (`https://myntos.no/arsavslutning/`).
 2. The page opens on the first year that is not closed. Use «‹» and «›» beside
    the year to change it.
@@ -74,7 +73,7 @@ and for an AS the annual accounts (RR-0002) are built and signed on
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Det er eier eller administrator av selskapet som avslutter et regnskapsår.» | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| «Det er eier, administrator eller regnskapsfører av selskapet som avslutter et regnskapsår.» | Their role is «Medlem», «Leser» or «Revisor» | Ask a «Regnskapsfører», «Administrator» or «Eier» |
 | «Avslutt …» cannot be pressed | A red message stands, or the box is not ticked | [Fix a year that will not close](https://myntos.no/llms/help/opening-balance-and-year-end/fix-a-year-that-will-not-close.md) |
 | «Selskapet har ikke noe regnskapsår … i Myntos.» | That year is not kept in Myntos | Use «‹» or «›» to the right year |
 | «Skattebeløpet kan ikke leses.» | The tax field holds something that is not an amount | Type digits, with a comma for øre |
@@ -94,8 +93,8 @@ and for an AS the annual accounts (RR-0002) are built and signed on
 - The annual accounts to Brønnøysund and the tax return to Skatteetaten are
   separate tasks; closing in Myntos does not file them.
 - If they want their own AI to prepare this, they can invite it with «Inviter
-  en KI» under «Selskapet» → «Tilgang». If the AI's closing waits for them,
-  they approve it on «Godkjenning»:
+  en KI» under «Innstillinger for selskapet» → «Tilgang». If the AI's closing
+  waits for them, they approve it on «Godkjenning»:
   [Approve what an AI asks](https://myntos.no/llms/help/ai/approve-what-an-ai-asks.md).
 
 ## Related

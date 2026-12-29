@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  addDaysIso,
   computeRangeSeconds,
   fmtDateNo,
   fmtDurationClock,
@@ -9,6 +10,7 @@ import {
   fmtSignedHours,
   formatDuration,
   formatGridCellDuration,
+  isValidIsoDate,
   parseDurationInput,
   renderMarkdownFragment,
   resolveDurationSeconds,
@@ -20,11 +22,14 @@ afterEach(() => {
 });
 
 describe('timelister format helpers', () => {
-  it('formats Norwegian hours and signed flexitime', () => {
+  it('formats Norwegian hours and signed flexitime without negative zero', () => {
     expect(fmtHours('7.5')).toBe('7,50');
     expect(fmtHours(0)).toBe('0,00');
+    expect(fmtHours('-0.00')).toBe('0,00');
+    expect(fmtHours(-0.001)).toBe('0,00');
     expect(fmtSignedHours('1.25')).toBe('+1,25');
     expect(fmtSignedHours('-0.5')).toBe('-0,50');
+    expect(fmtSignedHours('-0.001')).toBe('0,00');
   });
 
   it('parses H:MM and decimal durations cleanly with optional zero', () => {
@@ -62,16 +67,33 @@ describe('timelister format helpers', () => {
     expect(formatDuration(4788, 'en')).toBe('1.33 h');
     expect(formatGridCellDuration(4800)).toBe('1:20');
     expect(formatGridCellDuration(27000)).toBe('7,50');
+    expect(formatGridCellDuration(10)).toBe('0,01');
     expect(formatGridCellDuration(0)).toBe('');
     expect(resolveDurationSeconds(4800, '1.33')).toBe(4800);
     expect(resolveDurationSeconds(undefined, '1.50')).toBe(5400);
   });
 
-  it('computes exact net seconds from HH:MM range minus break', () => {
+  it('computes exact net seconds from HH:MM range minus break and rejects NaN or invalid times', () => {
     expect(computeRangeSeconds('08:00', '16:00', 30)).toBe(27000);
     expect(computeRangeSeconds('08:00', '09:20', 0)).toBe(4800);
     expect(formatDuration(computeRangeSeconds('08:00', '09:20', 0)!, 'nb')).toBe('1 t 20 min');
     expect(computeRangeSeconds('16:00', '08:00', 0)).toBeNull();
+    expect(computeRangeSeconds('08:00', '16:00', Number.NaN)).toBeNull();
+    expect(computeRangeSeconds('08:00', '16:00', -10)).toBeNull();
+    expect(computeRangeSeconds('25:00', '26:00', 0)).toBeNull();
+    expect(computeRangeSeconds('08:99', '10:00', 0)).toBeNull();
+  });
+
+  it('validates ISO calendar dates and adds days in DST-safe UTC calendar math', () => {
+    expect(isValidIsoDate('2026-05-04')).toBe(true);
+    expect(isValidIsoDate('2024-02-29')).toBe(true);
+    expect(isValidIsoDate('2026-02-29')).toBe(false);
+    expect(isValidIsoDate('2026-02-31')).toBe(false);
+    expect(isValidIsoDate('2026-99-99')).toBe(false);
+    expect(isValidIsoDate('not-a-date')).toBe(false);
+    expect(addDaysIso('2026-03-28', 7)).toBe('2026-04-04');
+    expect(addDaysIso('2026-10-24', 7)).toBe('2026-10-31');
+    expect(addDaysIso('2026-01-02', -7)).toBe('2025-12-26');
   });
 
   it('formats elapsed stopwatch seconds as HH:MM:SS', () => {

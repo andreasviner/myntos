@@ -340,12 +340,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ReclassificationList,
     type Spesifikasjon,
   } from '../lib/api';
+  import { isZeroDecimal } from '../lib/amount';
   import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
-  import { normalizeNorwegianDecimal, parseNorwegianNumber } from '../lib/number_parse';
+  import { computeVatPreview } from '../lib/mva';
+  import { normalizeNorwegianDecimal } from '../lib/number_parse';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -437,17 +439,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       (item) => item.code === transferCodeSelect.value,
     );
     transferAccountInput.placeholder = selected?.default_account ?? '';
-    const basisNum = parseNorwegianNumber(transferBasisInput.value, { decimals: 2 });
     const preview = el('#transfer-vat-preview');
-    if (!selected || basisNum === null || basisNum <= 0) {
+    const vat = selected ? computeVatPreview(transferBasisInput.value, selected.rate_percent) : null;
+    if (!selected || vat === null) {
       preview.textContent = selected
-        ? `Sats: ${Number(selected.rate_percent).toLocaleString('nb-NO')} %`
+        ? `Sats: ${formatDecimalInput(selected.rate_percent)} %`
         : '';
       return;
     }
-    const rate = Number(selected.rate_percent) / 100;
-    const vat = Math.round(basisNum * rate * 100) / 100;
-    preview.textContent = `Beregnet mva som flyttes: ${kroner(vat.toFixed(2))}`;
+    preview.textContent = `Beregnet mva som flyttes: ${kroner(vat)}`;
   }
 
   function renderReclassifications(): void {
@@ -497,6 +497,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         undo.className = 'btn btn-ghost btn-small';
         undo.textContent = 'Reverser';
         undo.addEventListener('click', () => {
+          if (!mayWrite()) return;
           if (
             !window.confirm(
               t(
@@ -507,14 +508,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ) {
             return;
           }
+          undo.disabled = true;
           void reverseVatTermTransfer(company.id, item.id)
-            .then(() => refreshAfterWrite(refresh, transfersTableStatus, t('Terminflyttingen er reversert.', 'Termin transfer reversed.')))
-            .catch((error: unknown) => {
-              setStatus(
-                transfersTableStatus,
-                error instanceof ApiError ? error.message : 'Ble ikke reversert.',
-              );
-            });
+            .then(() => refreshAfterWrite(() => refresh(true), transfersTableStatus, t('Terminflyttingen er reversert.', 'Termin transfer reversed.')))
+            .catch((error: unknown) => setStatus(transfersTableStatus, error instanceof ApiError ? error.message : 'Ble ikke reversert.'))
+            .finally(() => { undo.disabled = false; });
         });
         actions.append(undo);
       } else if (item.is_reversed) {
@@ -551,6 +549,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         undo.className = 'btn btn-ghost btn-small';
         undo.textContent = 'Reverser';
         undo.addEventListener('click', () => {
+          if (!mayWrite()) return;
           if (
             !window.confirm(
               t(
@@ -561,14 +560,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ) {
             return;
           }
+          undo.disabled = true;
           void reverseCode6Reclassification(company.id, item.id)
-            .then(() => refreshAfterWrite(refresh, code6TableStatus, t('Bilaget er reversert.', 'Voucher reversed.')))
-            .catch((error: unknown) => {
-              setStatus(
-                code6TableStatus,
-                error instanceof ApiError ? error.message : 'Ble ikke reversert.',
-              );
-            });
+            .then(() => refreshAfterWrite(() => refresh(true), code6TableStatus, t('Bilaget er reversert.', 'Voucher reversed.')))
+            .catch((error: unknown) => setStatus(code6TableStatus, error instanceof ApiError ? error.message : 'Ble ikke reversert.'))
+            .finally(() => { undo.disabled = false; });
         });
         actions.append(undo);
       }
@@ -610,6 +606,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         undo.className = 'btn btn-ghost btn-small';
         undo.textContent = 'Reverser';
         undo.addEventListener('click', () => {
+          if (!mayWrite()) return;
           if (
             !window.confirm(
               t(
@@ -619,11 +616,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             )
           )
             return;
+          undo.disabled = true;
           void reverseAdjustment(company.id, entry.id)
-            .then(() => refreshAfterWrite(refresh, tableStatus, t('Bilaget er reversert.', 'Voucher reversed.')))
-            .catch((error: unknown) => {
-              setStatus(tableStatus, error instanceof ApiError ? error.message : 'Ble ikke reversert.');
-            });
+            .then(() => refreshAfterWrite(() => refresh(true), tableStatus, t('Bilaget er reversert.', 'Voucher reversed.')))
+            .catch((error: unknown) => setStatus(tableStatus, error instanceof ApiError ? error.message : 'Ble ikke reversert.'))
+            .finally(() => { undo.disabled = false; });
         });
         actions.append(undo);
       }
@@ -634,11 +631,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderReclassifications();
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(throwOnError = false): Promise<void> {
     const ticket = refreshSeq.next();
     const requestedYear = year;
     el('#year').textContent = String(requestedYear);
-    setStatus(pageStatus, '');
+    if (!throwOnError) setStatus(pageStatus, '');
     try {
       const [nextListing, nextReclass] = await Promise.all([
         listAdjustments(company.id, requestedYear),
@@ -650,6 +647,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#content'), true);
     } catch (error: unknown) {
       if (!refreshSeq.isCurrent(ticket)) return;
+      if (throwOnError) throw error;
       show(el('#content'), false);
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet føringene.');
     }
@@ -661,9 +659,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   transferForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const data = new FormData(transferForm);
-    const basis = normalizeNorwegianDecimal(String(data.get('basis') ?? ''), { decimals: 2 });
     const submit = el<HTMLButtonElement>('#transfer-submit');
+    if (!mayWrite() || submit.disabled) return;
+    const data = new FormData(transferForm);
+    const rawBasis = normalizeNorwegianDecimal(String(data.get('basis') ?? ''), { decimals: 2 });
+    const basis = isZeroDecimal(rawBasis) ? '0.00' : rawBasis;
     submit.disabled = true;
     setStatus(transferFormStatus, '');
     void recordVatTermTransfer(company.id, {
@@ -678,7 +678,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         transferForm.reset();
         el<HTMLInputElement>('#transfer-from-date').value = todayIso();
         await refreshAfterWrite(
-          refresh,
+          () => refresh(true),
           transferFormStatus,
           `Ført som bilag ${entry.from_voucher_no} og ${entry.to_voucher_no}.`,
         );
@@ -696,9 +696,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   code6Form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const data = new FormData(code6Form);
-    const amount = normalizeNorwegianDecimal(String(data.get('amount') ?? ''), { decimals: 2 });
     const submit = el<HTMLButtonElement>('#code6-submit');
+    if (!mayWrite() || submit.disabled) return;
+    const data = new FormData(code6Form);
+    const rawAmount = normalizeNorwegianDecimal(String(data.get('amount') ?? ''), { decimals: 2 });
+    const amount = isZeroDecimal(rawAmount) ? '0.00' : rawAmount;
     submit.disabled = true;
     setStatus(code6FormStatus, '');
     void recordCode6Reclassification(company.id, {
@@ -710,7 +712,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (entry) => {
         code6Form.reset();
         el<HTMLInputElement>('#code6-date-input').value = todayIso();
-        await refreshAfterWrite(refresh, code6FormStatus, `Ført som bilag ${entry.voucher_no}.`);
+        await refreshAfterWrite(() => refresh(true), code6FormStatus, `Ført som bilag ${entry.voucher_no}.`);
       })
       .catch((error: unknown) => {
         setStatus(code6FormStatus, error instanceof ApiError ? error.message : 'Ble ikke ført.');
@@ -722,13 +724,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    const submit = el<HTMLButtonElement>('#adjust-submit');
+    if (!mayWrite() || submit.disabled) return;
     const data = new FormData(form);
     const kind = chosenKind();
     let amount = normalizeNorwegianDecimal(String(data.get('amount') ?? ''), { decimals: 2 });
-    if (kind === 'justering' && data.get('direction') === 'fradrag' && amount !== '') {
+    if (amount !== '' && isZeroDecimal(amount)) {
+      amount = '0.00';
+    } else if (kind === 'justering' && data.get('direction') === 'fradrag' && amount !== '') {
       amount = `-${amount.replace(/^-/, '')}`;
     }
-    const submit = el<HTMLButtonElement>('#adjust-submit');
     submit.disabled = true;
     setStatus(formStatus, '');
     void recordAdjustment(company.id, {
@@ -742,7 +747,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (entry) => {
         form.reset();
         el<HTMLInputElement>('#date-input').value = todayIso();
-        await refreshAfterWrite(refresh, formStatus, `Ført som bilag ${entry.voucher_no}.`);
+        await refreshAfterWrite(() => refresh(true), formStatus, `Ført som bilag ${entry.voucher_no}.`);
       })
       .catch((error: unknown) => {
         setStatus(formStatus, error instanceof ApiError ? error.message : 'Ble ikke ført.');

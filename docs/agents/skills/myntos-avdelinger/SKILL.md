@@ -40,10 +40,10 @@ a key back to the person.
 - Reading needs `read`. Every change here needs `write`: none of it touches
   a posted voucher, and each can be undone while nothing is posted to it.
 - The person's own role decides more here than elsewhere. Setting up
-  dimensions needs `ledger:chart`, which «Administrator» and «Eier» hold and
-  an ordinary «Medlem» does not, as for the kontoplan (myntos-kontoplan): a
-  new avdeling changes what every colleague is offered. A «Medlem» still
-  chooses a value on the entries they post.
+  dimensions needs `ledger:chart`, which «Regnskapsfører», «Administrator» and
+  «Eier» hold and an ordinary «Medlem» does not, as for the kontoplan
+  (myntos-kontoplan): a new avdeling changes what every colleague is offered.
+  A «Medlem» still chooses a value on the entries they post.
 - On every write, send the header `Myntos-Note:` with one sentence for the
   person, percent-encoded UTF-8. If the request waits for their approval,
   that sentence is what they read.
@@ -149,7 +149,7 @@ and `code`, which is what to branch on.
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | Not a refusal: the request waits for the person | Do not resend. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
-| 403 `permission_denied` | The person is a «Medlem» or «Leser»; setting up needs `ledger:chart` | Tell them an «Administrator» or «Eier» has to do it |
+| 403 `permission_denied` | The person's role lacks `ledger:chart` (e.g. «Medlem», «Leser» or «Revisor») | Tell them a «Regnskapsfører», «Administrator» or «Eier» has to do it |
 | 403 `missing_scope` | The key may not change anything | Tell the person what you would set up; they can do it under «Avdelinger» in Myntos |
 | 404 `dimension_not_found` | No such dimension or value in this company | Read `GET …/dimensjoner` again and use its `id` |
 | 409 `duplicate_dimension` | The code or name exists, or the value is in the dimension already, perhaps switched off | Use it, or switch it back on with `PATCH` |

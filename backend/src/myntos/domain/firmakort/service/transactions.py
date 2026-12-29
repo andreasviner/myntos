@@ -9,6 +9,7 @@ from sqlalchemy import and_, exists, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from myntos.db.session import release_db_before_io
 from myntos.domain.firmakort import parsers
 from myntos.domain.firmakort.errors import (
     CardTransactionStateError,
@@ -22,7 +23,7 @@ from myntos.domain.ledger.chart import (
     OUTPUT_VAT_ACCOUNT,
 )
 from myntos.domain.ledger.models import AccountType, Company, Journal, Transaction
-from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ORE, ZERO
 from myntos.integrations import norgesbank
 
 from ._common import (
@@ -50,7 +51,12 @@ async def _convert_foreign_row_to_nok(
         ORE
     )
     if exchange_rate is not None:
-        nok_amt = (foreign_amt * exchange_rate).quantize(ORE, rounding=ROUND_HALF_UP)
+        raw_nok = foreign_amt * exchange_rate
+        if not raw_nok.is_finite() or abs(raw_nok.adjusted()) > MAX_DECIMAL_EXPONENT:
+            raise InvalidCardStatementError(
+                f"Omregnet NOK-beløp på linje {row.row_number} er for stort."
+            )
+        nok_amt = raw_nok.quantize(ORE, rounding=ROUND_HALF_UP)
         if nok_amt == ZERO:
             raise InvalidCardStatementError(
                 f"Omregnet NOK-beløp på linje {row.row_number} ble 0,00 kr."
@@ -71,6 +77,11 @@ async def _convert_foreign_row_to_nok(
             "valutakurs for å importere."
         ) from err
 
+    raw_nb_nok = foreign_amt * rate.kroner_per_unit
+    if not raw_nb_nok.is_finite() or abs(raw_nb_nok.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidCardStatementError(
+            f"Omregnet NOK-beløp på linje {row.row_number} er for stort."
+        )
     nok_amt = rate.to_kroner(foreign_amt)
     if nok_amt == ZERO:
         raise InvalidCardStatementError(
@@ -119,14 +130,21 @@ async def import_csv(
         )
 
     warnings = list(parsed.warnings)
-    created_rows: list[CardTransaction] = []
     skipped = 0
     seen_in_batch: set[str] = set()
+    to_import: list[parsers.ParsedCardRow] = []
     for row in parsed.rows:
         if row.dedup_hash in existing_hashes or row.dedup_hash in seen_in_batch:
             skipped += 1
             continue
         seen_in_batch.add(row.dedup_hash)
+        to_import.append(row)
+
+    # Resolve all foreign-currency FX rates OUTSIDE any DB writes/connection.
+    if checked_rate is None and any(not row.amount_is_nok for row in to_import):
+        await release_db_before_io(db)
+    prepared: list[tuple[parsers.ParsedCardRow, Decimal, Decimal | None]] = []
+    for row in to_import:
         nok_amount = row.amount
         foreign_amount = row.foreign_amount
         if not row.amount_is_nok:
@@ -134,24 +152,49 @@ async def import_csv(
                 row, exchange_rate=checked_rate
             )
             warnings.append(fx_warning)
-        tx_row = CardTransaction(
-            company_id=company.id,
-            card_id=card.id,
-            tx_date=row.tx_date,
-            merchant=row.merchant,
-            description=row.description,
-            amount=nok_amount,
-            currency=row.currency,
-            foreign_amount=foreign_amount,
-            dedup_hash=row.dedup_hash,
-            status=CardTxStatus.UAVSTEMT.value,
-            matched_transaction_pk=None,
-            receipt_missing=row.receipt_missing,
-            created_by_user_id=created_by_user_id,
-        )
-        tx_row.card = card
-        db.add(tx_row)
-        created_rows.append(tx_row)
+        prepared.append((row, nok_amount, foreign_amount))
+
+    created_rows: list[CardTransaction] = []
+    if prepared:
+        # Lock CorporateCard FOR UPDATE after external FX HTTP (404 if deleted
+        # concurrently) and re-check dedup hashes against committed state so
+        # concurrent imports stay idempotent instead of failing on unique/FK constraints.
+        card = await get_card_row(db, company=company, card_id=card_id, for_update=True)
+        prepared_hashes = [row.dedup_hash for row, _, _ in prepared]
+        fresh_existing: set[str] = set()
+        for start in range(0, len(prepared_hashes), 1000):
+            chunk = prepared_hashes[start : start + 1000]
+            fresh_existing.update(
+                await db.scalars(
+                    select(CardTransaction.dedup_hash).where(
+                        CardTransaction.company_id == company.id,
+                        CardTransaction.card_id == card.id,
+                        CardTransaction.dedup_hash.in_(chunk),
+                    )
+                )
+            )
+        for row, nok_amount, foreign_amount in prepared:
+            if row.dedup_hash in fresh_existing:
+                skipped += 1
+                continue
+            tx_row = CardTransaction(
+                company_id=company.id,
+                card_id=card.id,
+                tx_date=row.tx_date,
+                merchant=row.merchant,
+                description=row.description,
+                amount=nok_amount,
+                currency=row.currency,
+                foreign_amount=foreign_amount,
+                dedup_hash=row.dedup_hash,
+                status=CardTxStatus.UAVSTEMT.value,
+                matched_transaction_pk=None,
+                receipt_missing=row.receipt_missing,
+                created_by_user_id=created_by_user_id,
+            )
+            tx_row.card = card
+            db.add(tx_row)
+            created_rows.append(tx_row)
 
     await db.flush()
     hydrated = await _hydrate_transactions(db, company, created_rows)
@@ -353,6 +396,13 @@ def _validate_voucher_match_amount(tx: CardTransaction, voucher: Transaction) ->
         ZERO,
     ).quantize(ORE)
     if settlement_net != ZERO:
+        if (tx.amount > ZERO and settlement_net < ZERO) or (
+            tx.amount < ZERO and settlement_net > ZERO
+        ):
+            raise CardTransactionStateError(
+                f"bilaget ({voucher.transaction_id}) har motsatt fortegn av korttransaksjonen "
+                f"({tx.amount:.2f} kr)"
+            )
         candidates.append(abs(settlement_net).quantize(ORE))
 
     closest_amt = min(candidates, key=lambda c: abs(c - expected_abs))
@@ -389,6 +439,9 @@ async def match_transaction(
         raise CardTransactionStateError(
             "et reverseringsbilag kan ikke matches mot en korttransaksjon"
         )
+    # Serialize concurrent matches targeting the same GL voucher across cards
+    # BEFORE checking reversal/existing-match status to eliminate TOCTOU races.
+    await db.execute(select(Transaction.id).where(Transaction.id == voucher.id).with_for_update())
     is_reversed = (
         await db.scalar(
             select(Transaction.id)
@@ -405,6 +458,20 @@ async def match_transaction(
     if is_reversed:
         raise CardTransactionStateError(
             "et reversert bilag kan ikke matches mot en korttransaksjon"
+        )
+    other_active_id = await db.scalar(
+        select(CardTransaction.id)
+        .where(
+            CardTransaction.company_id == company.id,
+            CardTransaction.id != tx.id,
+            CardTransaction.status.in_((CardTxStatus.MATCHET.value, CardTxStatus.BOKFORT.value)),
+            CardTransaction.matched_transaction_pk == voucher.id,
+        )
+        .limit(1)
+    )
+    if other_active_id is not None:
+        raise CardTransactionStateError(
+            f"bilaget ({voucher.transaction_id}) er allerede koblet til en annen korttransaksjon"
         )
     _validate_voucher_match_amount(tx, voucher)
 
@@ -423,7 +490,7 @@ async def unmatch_transaction(
     tx_id: int,
 ) -> CardTransactionView:
     """Undo a manual voucher match (``matchet`` -> ``uavstemt``). Booked vouchers must reverse."""
-    tx = await get_transaction_row(db, company=company, tx_id=tx_id)
+    tx = await get_transaction_row(db, company=company, tx_id=tx_id, for_update=True)
     if tx.status != CardTxStatus.MATCHET.value:
         raise CardTransactionStateError(
             "bare manuelt matchede korttransaksjoner kan avkobles. "

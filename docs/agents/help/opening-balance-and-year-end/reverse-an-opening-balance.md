@@ -24,7 +24,7 @@ instead, which does the reversal and the new balance in one step.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The company's first year in Myntos must still be open.
 
 ## Steps
@@ -41,7 +41,7 @@ instead, which does the reversal and the new balance in one step.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Trekk den tilbake» button | Their role is «Leser», or the first year is closed | Ask someone with «Medlem» or more; if closed, an «Administrator» or «Eier» reopens the year first |
+| No «Trekk den tilbake» button | Their role is «Leser», or the first year is closed | Ask someone with «Medlem» or more; if closed, a «Regnskapsfører», «Administrator» or «Eier» reopens the year first |
 | «det finnes ingen inngående balanse å reversere» | It was already withdrawn | Nothing to do |
 
 ## Good to know

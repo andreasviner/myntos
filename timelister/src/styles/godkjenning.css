@@ -144,6 +144,12 @@
   background: var(--surface-3);
   color: var(--fg-strong);
 }
+@media (pointer: coarse), (max-width: 48rem) {
+  .preset-del-btn {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+}
 
 .invite-grid {
   display: grid;

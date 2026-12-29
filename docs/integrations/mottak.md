@@ -12,7 +12,7 @@ Companies receive supplier invoices and receipts through two channels:
    attachment-less HTML/plain-text payment receipt emails directly into Myntos
    before booking them.
 
-Both channels land on one top-level tab, **«Mottatt»** (`/innkommende/`),
+Both channels land on one top-level tab, **«Innboks»** (`/innkommende/`),
 with a clear segmented toggle (**Alle** / **Kun e-faktura (EHF)** / **E-post
 og opplastet**), status filters (**Nye** / **Bokført** / **Avvist** / **Alle**
 / **Søppelpost**), and prominent sender verification and one-click sender
@@ -92,11 +92,11 @@ standard internet SMTP and Cloudflare Email Routing do not guarantee EEA-only
 transit before mail reaches Myntos. Once ingested by the backend, attachments
 and metadata are stored exclusively in Postgres and EU-jurisdiction R2
 (`jurisdiction=eu`). When the company has `ki_enabled` turned on and a user
-clicks «Les vedlegg med KI», image/PDF OCR always runs on Løynd's servers in
-Norway while text suggestions follow the chosen KI level (Løynd in Norway /
-OVHcloud in France for «Lite», «Medium» and «Smart»; Google Cloud Vertex AI in
-the EU for optional «Ultra» on KI Pro/Ekspert; or an opt-in custom backend
-explicitly enabled under `/utvikler/`).
+clicks «Les vedlegg med KI», digital PDFs extract locally via `pypdf`, while
+EXIF-stripped images, scanned PDFs, and text suggestions follow the chosen KI
+level (Løynd in Norway / OVHcloud in France for «Lite», «Medium» and «Smart»;
+Google Cloud Vertex AI in the EU for optional «Ultra» on KI Pro/Ekspert; or an
+opt-in custom backend explicitly enabled under `/utvikler/`).
 Suppliers who can send Peppol EHF should use EHF as the primary EEA-end-to-end
 channel.
 

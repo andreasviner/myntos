@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from myntos.domain.faktura.errors import FakturaError
 
@@ -144,7 +144,10 @@ def clean_decimal(value: Decimal) -> Decimal:
     # normalize() turns 100 into 1E+2; quantizing back to an integer exponent
     # undoes scientific notation without reintroducing trailing decimals.
     if normalised == normalised.to_integral_value():
-        return normalised.quantize(Decimal(1))
+        try:
+            return normalised.quantize(Decimal(1))
+        except InvalidOperation:
+            return normalised
     return normalised
 
 

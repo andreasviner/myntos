@@ -7,6 +7,8 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.faktura.errors import FakturaError
+from myntos.domain.faktura.models import SUPPORTED_LANGUAGES
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.errors import (
     ChartIncompleteError,
@@ -16,7 +18,12 @@ from myntos.domain.ledger.errors import (
 )
 from myntos.domain.ledger.models import Company, Party, PartyType
 from myntos.domain.ledger.orgnr import validate_orgnr
-from myntos.domain.skatt_ekstra._common import parse_tabular_rows
+from myntos.domain.skatt_ekstra._common import (
+    MAX_MIGRATION_FILE_BYTES,
+    MAX_MIGRATION_ROWS,
+    parse_tabular_rows,
+)
+from myntos.domain.skatt_ekstra._common import pick_first as _pick
 from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 from myntos.domain.skatt_ekstra.migrering.common import (
     _PARTY_HEADERS,
@@ -24,7 +31,13 @@ from myntos.domain.skatt_ekstra.migrering.common import (
     CsvRowOutcome,
     _clean_orgnr_input,
     _parse_party_type,
-    _pick,
+)
+from myntos.domain.skatt_ekstra.regneark_import.common import _parse_country_code
+from myntos.domain.skatt_ekstra.regneark_import.constants import (
+    _CITY_MAX,
+    _PARTY_ID_MAX,
+    _POSTAL_CODE_MAX,
+    _SAFT_LONG_TEXT_MAX,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,6 +54,8 @@ async def import_parties_csv(
     """Import customers and/or suppliers from CSV or Excel ``.xlsx`` with orgnr validation."""
     if not raw_bytes or not raw_bytes.strip():
         raise InvalidMigrationDataError("Filen er tom")
+    if len(raw_bytes) > MAX_MIGRATION_FILE_BYTES:
+        raise InvalidMigrationDataError("Filen er større enn 5 MB")
     headers, rows = parse_tabular_rows(
         raw_bytes,
         preferred_sheets=(
@@ -53,6 +68,7 @@ async def import_parties_csv(
             "vendors",
         ),
         expected_headers=_PARTY_HEADERS,
+        max_rows=MAX_MIGRATION_ROWS,
     )
     if not headers or not rows:
         raise InvalidMigrationDataError("Filen mangler overskrifter eller datarader")
@@ -187,13 +203,8 @@ async def import_parties_csv(
             or None
         )
         city = _pick(row, "poststed", "sted", "by", "city", "pocity", "sacity") or None
-        country = (
-            (_pick(row, "land", "landkode", "country", "pocountry", "sacountry") or "NO")
-            .strip()
-            .upper()[:2]
-        )
-        if len(country) != 2 or not country.isalpha():
-            country = "NO"
+        raw_country = _pick(row, "land", "landkode", "country", "pocountry", "sacountry")
+        country, country_err = _parse_country_code(raw_country)
         invoice_language = _pick(row, "sprak", "fakturasprak", "invoice_language") or None
 
         if party_type is None:
@@ -205,6 +216,87 @@ async def import_parties_csv(
         if not name:
             error_count += 1
             outcomes.append(CsvRowOutcome(idx, party_id, "", "error", "navn mangler"))
+            continue
+        if len(name) > _SAFT_LONG_TEXT_MAX:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx,
+                    party_id[:_PARTY_ID_MAX],
+                    name[:64],
+                    "error",
+                    f"navn kan være maks {_SAFT_LONG_TEXT_MAX} tegn",
+                )
+            )
+            continue
+        if party_id and len(party_id) > _PARTY_ID_MAX:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx,
+                    party_id[:_PARTY_ID_MAX],
+                    name,
+                    "error",
+                    f"partnummer kan være maks {_PARTY_ID_MAX} tegn",
+                )
+            )
+            continue
+        if address is not None and len(address) > _SAFT_LONG_TEXT_MAX:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx,
+                    party_id,
+                    name,
+                    "error",
+                    f"adresse kan være maks {_SAFT_LONG_TEXT_MAX} tegn",
+                )
+            )
+            continue
+        if postal_code is not None and len(postal_code) > _POSTAL_CODE_MAX:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx,
+                    party_id,
+                    name,
+                    "error",
+                    f"postnummer kan være maks {_POSTAL_CODE_MAX} tegn",
+                )
+            )
+            continue
+        if city is not None and len(city) > _CITY_MAX:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(
+                    idx,
+                    party_id,
+                    name,
+                    "error",
+                    f"poststed kan være maks {_CITY_MAX} tegn",
+                )
+            )
+            continue
+        if invoice_language is not None:
+            cleaned_lang = invoice_language.strip().lower()
+            if cleaned_lang not in SUPPORTED_LANGUAGES:
+                error_count += 1
+                outcomes.append(
+                    CsvRowOutcome(
+                        idx,
+                        party_id,
+                        name,
+                        "error",
+                        "støttede fakturaspråk er 'nb' (norsk) og 'en' (engelsk)",
+                    )
+                )
+                continue
+            invoice_language = cleaned_lang
+        if country_err is not None or country is None:
+            error_count += 1
+            outcomes.append(
+                CsvRowOutcome(idx, party_id, name, "error", country_err or "ugyldig landkode")
+            )
             continue
 
         cleaned_orgnr = _clean_orgnr_input(raw_orgnr)
@@ -267,7 +359,7 @@ async def import_parties_csv(
         except DuplicatePartyError as error:
             skipped_count += 1
             outcomes.append(CsvRowOutcome(idx, party_id, name, "skipped_duplicate", str(error)))
-        except LedgerError as error:
+        except (LedgerError, FakturaError) as error:
             if isinstance(error, ChartIncompleteError):
                 logger.exception(
                     "Unexpected chart error importing party row %d for company %d", idx, company.id

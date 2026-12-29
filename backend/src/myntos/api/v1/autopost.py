@@ -24,8 +24,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+    status,
+)
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from myntos.api.deps import (
     KEY_READ,
@@ -39,6 +48,8 @@ from myntos.api.deps import (
 )
 from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.errors import InvalidOrgnrError
+from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.mottak import autopost as autopost_service
 from myntos.domain.mottak.autopost_models import (
     AutopostAuditEntry,
@@ -48,8 +59,50 @@ from myntos.domain.mottak.autopost_models import (
     AutopostSourceKind,
     SupplierCodingRule,
 )
+from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["autopost"])
+
+_MAX_AUTOPOST_AMOUNT_NOK = Decimal("10000000.00")
+_MAX_PG_INT32 = 2_147_483_647
+RuleIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
+
+
+def _has_any_matcher(orgnr: str | None, name: str | None, keyword: str | None) -> bool:
+    return any((v or "").strip() for v in (orgnr, name, keyword))
+
+
+_MATCHER_FIELDS = frozenset({"supplier_orgnr", "supplier_name_contains", "line_keyword"})
+
+
+def _reject_nul[T: str | None](value: T) -> T:
+    if value is not None and "\x00" in value:
+        raise ValueError("feltet inneholder ugyldige tegn")
+    return value
+
+
+def _validate_non_blank_field[T: str | None](value: T) -> T:
+    _reject_nul(value)
+    if value is not None and not value.strip():
+        raise ValueError("feltet kan ikke være tomt")
+    return value
+
+
+def _validate_optional_orgnr(value: str | None) -> str | None:
+    _reject_nul(value)
+    if value is None or not value.strip():
+        return None
+    try:
+        return validate_orgnr(value)
+    except InvalidOrgnrError as error:
+        raise ValueError(str(error)) from error
+
+
+NoNulText = AfterValidator(_reject_nul)
+NonBlankRequired = AfterValidator(_validate_non_blank_field)
+OptionalOrgnr = Annotated[
+    str | None, Field(max_length=24), AfterValidator(_validate_optional_orgnr)
+]
 
 
 # --- Schemas -------------------------------------------------------------------------
@@ -101,7 +154,7 @@ class UpdateAutopostSettingsRequest(BaseModel):
     enabled: bool | None = None
     min_confidence: Decimal | None = Field(default=None, ge=Decimal("0.500"), le=Decimal("1.000"))
     max_auto_amount_nok: Decimal | None = Field(
-        default=None, gt=Decimal("0.00"), le=Decimal("10000000.00")
+        default=None, ge=Decimal("0.01"), le=_MAX_AUTOPOST_AMOUNT_NOK
     )
     require_supplier_rule: bool | None = None
     require_vat_registered_supplier: bool | None = None
@@ -134,17 +187,16 @@ class CreateSupplierCodingRuleRequest(BaseModel):
         le=10000,
         description="Lower number runs first when multiple rules match.",
     )
-    supplier_orgnr: str | None = Field(
+    supplier_orgnr: OptionalOrgnr = Field(
         default=None,
-        max_length=16,
         description="Optional 9-digit Norwegian organisasjonsnummer (mod-11 checked).",
     )
-    supplier_name_contains: str | None = Field(
+    supplier_name_contains: Annotated[str | None, NoNulText] = Field(
         default=None,
         max_length=160,
         description="Optional case-insensitive substring matched against supplier name.",
     )
-    line_keyword: str | None = Field(
+    line_keyword: Annotated[str | None, NoNulText] = Field(
         default=None,
         max_length=120,
         description=(
@@ -152,12 +204,12 @@ class CreateSupplierCodingRuleRequest(BaseModel):
             "descriptions so different lines on one EHF map to different accounts/VAT/dimensions."
         ),
     )
-    account_number: str = Field(
+    account_number: Annotated[str, NonBlankRequired] = Field(
         min_length=1,
         max_length=32,
         description="Active NS 4102 purchase/cost account number (for example 6810, 6100, 4000).",
     )
-    tax_code: str = Field(
+    tax_code: Annotated[str, NonBlankRequired] = Field(
         min_length=1,
         max_length=16,
         description="Purchase SAF-T VAT code (for example 1, 11, 13, 0, 81, 86).",
@@ -165,32 +217,62 @@ class CreateSupplierCodingRuleRequest(BaseModel):
     dimension_value_id: int | None = Field(
         default=None,
         ge=1,
+        le=_MAX_PG_INT32,
         description="Optional active department/project dimension value belonging to this company.",
     )
     max_amount_nok: Decimal | None = Field(
         default=None,
-        gt=Decimal("0.00"),
-        description="Optional NOK invoice gross cap for this rule.",
+        ge=Decimal("0.01"),
+        le=_MAX_AUTOPOST_AMOUNT_NOK,
+        description="Optional NOK invoice gross cap for this rule (0.01 to 10 000 000.00 kr).",
     )
     active: bool = True
+
+    @model_validator(mode="after")
+    def _require_at_least_one_matcher(self) -> CreateSupplierCodingRuleRequest:
+        if not _has_any_matcher(
+            self.supplier_orgnr, self.supplier_name_contains, self.line_keyword
+        ):
+            raise ValueError(
+                "oppgi minst organisasjonsnummer, leverandørnavn eller nøkkelord for fakturalinje"
+            )
+        return self
 
 
 class UpdateSupplierCodingRuleRequest(BaseModel):
     """Patch fields on an existing supplier or EHF line-keyword coding rule."""
 
     priority: int | None = Field(default=None, ge=1, le=10000)
-    supplier_orgnr: str | None = Field(default=None, max_length=16)
-    supplier_name_contains: str | None = Field(default=None, max_length=160)
-    line_keyword: str | None = Field(default=None, max_length=120)
-    account_number: str | None = Field(default=None, min_length=1, max_length=32)
-    tax_code: str | None = Field(default=None, min_length=1, max_length=16)
-    dimension_value_id: int | None = Field(default=None, ge=1)
-    max_amount_nok: Decimal | None = Field(default=None, gt=Decimal("0.00"))
+    supplier_orgnr: OptionalOrgnr = None
+    supplier_name_contains: Annotated[str | None, NoNulText] = Field(default=None, max_length=160)
+    line_keyword: Annotated[str | None, NoNulText] = Field(default=None, max_length=120)
+    account_number: Annotated[str | None, NonBlankRequired] = Field(
+        default=None, min_length=1, max_length=32
+    )
+    tax_code: Annotated[str | None, NonBlankRequired] = Field(
+        default=None, min_length=1, max_length=16
+    )
+    dimension_value_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
+    max_amount_nok: Decimal | None = Field(
+        default=None, ge=Decimal("0.01"), le=_MAX_AUTOPOST_AMOUNT_NOK
+    )
     active: bool | None = None
+
+    @model_validator(mode="after")
+    def _reject_clearing_all_matchers(self) -> UpdateSupplierCodingRuleRequest:
+        if _MATCHER_FIELDS.issubset(self.model_fields_set) and not _has_any_matcher(
+            self.supplier_orgnr, self.supplier_name_contains, self.line_keyword
+        ):
+            raise ValueError(
+                "regelen må ha minst organisasjonsnummer, leverandørnavn eller nøkkelord"
+            )
+        return self
 
 
 class AutopostCodedLineResponse(BaseModel):
     """Proposed coding for one incoming invoice line."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     line_id: str
     description: str
@@ -208,6 +290,8 @@ class AutopostCodedLineResponse(BaseModel):
 
 class AutopostPreviewItemResponse(BaseModel):
     """Read-only preview of proposed coding and safety-gate hold reasons for one invoice."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     source_kind: AutopostSourceKind
     source_id: int
@@ -244,12 +328,12 @@ class RunAutopostRequest(BaseModel):
         default=None,
         description="Optional channel filter: `ehf` or `epost`. Omit to process both.",
     )
-    ehf_ids: list[int] | None = Field(
+    ehf_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] | None = Field(
         default=None,
         max_length=200,
         description="Optional list of specific incoming EHF ids to evaluate/post.",
     )
-    mail_ids: list[int] | None = Field(
+    mail_ids: list[Annotated[int, Field(ge=1, le=_MAX_PG_INT32)]] | None = Field(
         default=None,
         max_length=200,
         description="Optional list of specific incoming email attachment ids to evaluate/post.",
@@ -337,45 +421,6 @@ def _audit_response(entry: AutopostAuditEntry) -> AutopostAuditEntryResponse:
         supplier_invoice_id=entry.supplier_invoice_id,
         matched_rule_id=entry.matched_rule_id,
         created_at=as_utc(entry.created_at),
-    )
-
-
-def _preview_item_response(
-    item: autopost_service.IncomingEvaluation,
-) -> AutopostPreviewItemResponse:
-    return AutopostPreviewItemResponse(
-        source_kind=item.source_kind,
-        source_id=item.source_id,
-        invoice_number=item.invoice_number,
-        invoice_date=item.invoice_date,
-        due_date=item.due_date,
-        supplier_name=item.supplier_name,
-        supplier_orgnr=item.supplier_orgnr,
-        currency=item.currency,
-        amount_nok=item.amount_nok,
-        is_credit_note=item.is_credit_note,
-        eligible=item.eligible,
-        confidence=item.confidence,
-        coding_source=item.coding_source,
-        primary_rule_id=item.primary_rule_id,
-        hold_reasons=list(item.hold_reasons),
-        lines=[
-            AutopostCodedLineResponse(
-                line_id=ln.line_id,
-                description=ln.description,
-                gross_amount=ln.gross_amount,
-                net_amount=ln.net_amount,
-                vat_amount=ln.vat_amount,
-                account_number=ln.account_number,
-                tax_code=ln.tax_code,
-                dimension_value_id=ln.dimension_value_id,
-                matched_rule_id=ln.matched_rule_id,
-                confidence=ln.confidence,
-                source=ln.source,
-                note=ln.note,
-            )
-            for ln in item.lines
-        ],
     )
 
 
@@ -508,7 +553,7 @@ async def create_autopost_rule(
     ),
 )
 async def update_autopost_rule(
-    rule_id: int,
+    rule_id: RuleIdPath,
     payload: UpdateSupplierCodingRuleRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -552,7 +597,7 @@ async def update_autopost_rule(
     ),
 )
 async def delete_autopost_rule(
-    rule_id: int,
+    rule_id: RuleIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> Response:
@@ -634,7 +679,7 @@ async def preview_autopost(
         settings_enabled=batch.settings_enabled,
         eligible_count=batch.eligible_count,
         held_count=batch.held_count,
-        items=[_preview_item_response(item) for item in batch.items],
+        items=[AutopostPreviewItemResponse.model_validate(item) for item in batch.items],
     )
 
 
@@ -645,6 +690,7 @@ async def preview_autopost(
 )
 async def run_autopost(
     request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -661,6 +707,12 @@ async def run_autopost(
     explanation written to ``autopost_audit_entry``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    ehf_ids = payload.ehf_ids if payload is not None else None
+    mail_ids = payload.mail_ids if payload is not None else None
+    if ehf_ids is not None and mail_ids is None:
+        mail_ids = []
+    elif mail_ids is not None and ehf_ids is None:
+        ehf_ids = []
     result = await autopost_service.run_autopost_batch(
         db,
         storage,
@@ -668,10 +720,34 @@ async def run_autopost(
         user_id=user.id,
         agent_key_id=context.agent_key.id if context.agent_key is not None else None,
         source_kind=payload.source_kind if payload is not None else None,
-        ehf_ids=payload.ehf_ids if payload is not None else None,
-        mail_ids=payload.mail_ids if payload is not None else None,
+        ehf_ids=ehf_ids,
+        mail_ids=mail_ids,
         include_email=can_see_mottak_mail(request, context),
+        commit=True,
     )
+    for entry in result.entries:
+        if entry.decision != AutopostDecision.BOKFORT.value:
+            continue
+        if entry.supplier_invoice_id is not None:
+            await webhook_service.schedule_event(
+                db,
+                request,
+                background,
+                company_id=context.company.id,
+                event_type="leverandorfaktura.bokfort",
+                resource_type="supplier_invoice",
+                resource_id=entry.supplier_invoice_id,
+            )
+        elif entry.transaction_pk is not None:
+            await webhook_service.schedule_event(
+                db,
+                request,
+                background,
+                company_id=context.company.id,
+                event_type="bilag.bokfort",
+                resource_type="voucher",
+                resource_id=entry.transaction_pk,
+            )
     return AutopostRunResponse(
         company_id=context.company.id,
         booked_count=result.booked_count,
@@ -699,7 +775,7 @@ async def list_autopost_audit_log(
         Query(description="Filtrer på kilde: `ehf` eller `epost`."),
     ] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[AutopostAuditEntryResponse]:
     """Return the company's audit trail of every automatically booked, held, or failed invoice.
 

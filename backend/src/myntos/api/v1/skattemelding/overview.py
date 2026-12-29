@@ -17,6 +17,7 @@ from myntos.api.deps import (
 from myntos.api.files import read_upload_capped
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.config import get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
@@ -27,6 +28,7 @@ from myntos.skattemelding import codes, naeringsspesifikasjon, prior_import, ser
 from myntos.skattemelding.errors import InvalidSkattemeldingImportError
 from myntos.skattemelding.models import SkattemeldingStatus
 
+from .auth_guards import lock_company_for_skattemelding_write
 from .helpers import (
     _approved_skattemelding_systemuser,
     _attachment_response,
@@ -472,6 +474,10 @@ async def import_prior_year_skattemelding(
                 "opplastede filer overstiger maksgrensen på 25 MB samlet"
             )
         data = await read_upload_capped(upload, max_bytes=remaining)
+        if len(data) > remaining:
+            raise InvalidSkattemeldingImportError(
+                "opplastede filer overstiger maksgrensen på 25 MB samlet"
+            )
         total_bytes += len(data)
         uploads.append((upload.filename or "skattemelding.xml", data))
 
@@ -547,8 +553,15 @@ async def fetch_prior_year_from_skatteetaten(
         user,
         missing="Logg inn med ID-porten for å hente fjorårets skattemelding fra Skatteetaten.",
     )
-    identifier = _require_pid(auth.attempt) if service.is_enk(company) else orgnr
+    er_enk = service.is_enk(company)
+    identifier = _require_pid(auth.attempt) if er_enk else orgnr
+    company_id = company.id
+    membership_id = context.membership.id
+    user_id = user.id
+    session_id = context.session.id if context.session is not None else None
+    agent_key_id = context.agent_key.id if context.agent_key is not None else None
     client = _call_client()
+    await release_db_before_io(db)
 
     fetched_docs: list[tuple[str, bytes]] = []
     try:
@@ -598,6 +611,20 @@ async def fetch_prior_year_from_skatteetaten(
                 f"Klarte ikke å hente skattemelding for {prior_year} fra Skatteetaten: {err}"
             ),
         ) from None
+
+    # Re-lock User -> Company FOR NO KEY UPDATE post-I/O and verify live auth,
+    # membership, 2FA, open non-test company, orgnr, and organisation form before writing.
+    company, _, user = await lock_company_for_skattemelding_write(
+        db,
+        company_id=company_id,
+        membership_id=membership_id,
+        user_id=user_id,
+        session_id=session_id,
+        agent_key_id=agent_key_id,
+        feature="Henting av skattemelding fra Skatteetaten",
+        expected_orgnr=orgnr,
+        expected_is_enk=er_enk,
+    )
 
     # Also include prior-year næringsspesifikasjon from Myntos's own filing history if present.
     prior_filings = await service.filings_for(db, company, prior_year)

@@ -23,10 +23,11 @@ Debit/Credit preview before posting.
 
 ## Before they start
 
-- Anyone with access to the company (including «Revisor» and «Leser») can run
-  reconciliation, download the ZIP package, and preview a «Skatteoppgjør».
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator», or «Eier») can run reconciliation,
+  download the ZIP package, and preview a «Skatteoppgjør».
 - Booking «Forskuddsskatt» or «Skatteoppgjør» creates an immutable voucher in
-  journal `BILAG` and requires «Medlem», «Administrator», or «Eier».
+  journal `BILAG` and requires «Medlem», «Regnskapsfører», «Administrator», or «Eier».
 - The payment or settlement date must be in an open month (not locked on
   «Periodelås og hendelseslogg» and not in a closed financial year).
 
@@ -34,9 +35,8 @@ Debit/Credit preview before posting.
 
 ### 1. Run the 6-area reconciliation
 
-1. Click the company name in the top right corner and choose «Avstemming», or
-   click «Avstemming» in the note at the bottom of «Oversikt», or open
-   `https://myntos.no/avstemming/`.
+1. Open «Mer» in the top menu → «Avstemming»
+   (`https://myntos.no/avstemming/`).
 2. Choose «Regnskapsår» and «Avstemmingsdato (til og med)».
 3. Optionally tick «Hent åpne krav fra Skatteetaten (krever systembruker)» to
    compare open Skatteetaten claims side by side with accounts `2500` and `2540`.
@@ -78,7 +78,7 @@ Debit/Credit preview before posting.
 3. Check the Debit/Credit lines under «Forhåndsvisning av bilag» (or click
    «Forhåndsvis bilag» to validate against period locks):
    - **AS**: Debet `2540 Forskuddsskatt` / Kredit `1920 Bankinnskudd`.
-   - **ENK**: Debet `2060 Privatuttak` / Kredit `1920 Bankinnskudd` (personal
+   - **ENK**: Debet `2060 Privatkonto` / Kredit `1920 Bankinnskudd` (personal
      advance tax is never a deductible business expense).
 4. Click «Bokfør forskuddsskatt».
 

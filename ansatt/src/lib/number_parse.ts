@@ -13,12 +13,14 @@ const WHITESPACE_RE = /[\s\u00a0\u2009\u202f]+/g;
 const LEADING_CURRENCY_RE = /^(?:nok|kr\.?)/i;
 const TRAILING_CURRENCY_RE = /(?:nok|kr\.?)$/i;
 const TRAILING_KM_RE = /km\.?$/i;
+const THOUSANDS_DOT_GROUP_RE = /^[1-9]\d{0,2}(\.\d{3})+$/;
 const THOUSANDS_DOT_MULTI_RE = /^[1-9]\d{0,2}(\.\d{3}){2,}$/;
 // Single-dot Norwegian thousands grouping is only unambiguous for round
 // hundreds/thousands (e.g. "1.200", "1.500", "25.000", "100.000"). Non-round
 // 3-decimal figures such as "2.375" stay decimals (rejected when decimals <= 2
 // so they never silently multiply or divide by 1000).
 const THOUSANDS_DOT_SINGLE_RE = /^[1-9]\d{0,2}\.\d00$/;
+const THOUSANDS_COMMA_GROUP_RE = /^[1-9]\d{0,2}(,\d{3})+$/;
 const THOUSANDS_COMMA_MULTI_RE = /^[1-9]\d{0,2}(,\d{3}){2,}$/;
 const THOUSANDS_COMMA_SINGLE_RE = /^[1-9]\d{0,2},\d{3}$/;
 
@@ -79,16 +81,12 @@ export function parseNorwegianDecimal(
     if (lastComma > lastDot) {
       if (text.indexOf(',') !== lastComma) return null;
       const [intPart = '', fracPart = ''] = text.split(',');
-      if (intPart === '' || intPart.startsWith('.') || intPart.endsWith('.') || intPart.includes('..')) {
-        return null;
-      }
+      if (!THOUSANDS_DOT_GROUP_RE.test(intPart)) return null;
       text = `${intPart.replaceAll('.', '')}.${fracPart}`;
     } else {
       if (text.indexOf('.') !== lastDot) return null;
       const [intPart = '', fracPart = ''] = text.split('.');
-      if (intPart === '' || intPart.startsWith(',') || intPart.endsWith(',') || intPart.includes(',,')) {
-        return null;
-      }
+      if (!THOUSANDS_COMMA_GROUP_RE.test(intPart)) return null;
       text = `${intPart.replaceAll(',', '')}.${fracPart}`;
     }
   } else if (hasComma) {

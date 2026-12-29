@@ -355,11 +355,12 @@ def test_aarsregnskap_lost_sign_answer_keeps_laast_and_warns_to_check_altinn(
     overview = client.get(f"/api/v1/companies/{cid}/aarsregnskap?aar=2025").json()
     assert overview["filings"][0]["status"] == "laast"
     assert "Altinn" in (overview["filings"][0]["error"] or "")
+    fid1 = overview["filings"][0]["id"]
 
-    # 2. Separate /signer endpoint hitting ReadTimeout also preserves status LAAST
+    # Duplicate /klargjor on top of an uncertain LAAST filing is strictly refused (409).
     _approve_aars_sysuser(client, cid, monkeypatch)
     _stub_brreg_altinn(monkeypatch)
-    prep = write(
+    dup_prep = write(
         client,
         "POST",
         f"/api/v1/companies/{cid}/aarsregnskap/klargjor",
@@ -370,9 +371,10 @@ def test_aarsregnskap_lost_sign_answer_keeps_laast_and_warns_to_check_altinn(
             "bekreftet": True,
         },
     )
-    assert prep.status_code == 200, prep.text
-    fid2 = prep.json()["id"]
+    assert dup_prep.status_code == 409, dup_prep.text
+    assert dup_prep.json()["code"] == "aarsregnskap_not_submittable"
 
+    # 2. Separate /signer endpoint hitting ReadTimeout also preserves status LAAST
     def sign_timeout(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("connection dropped during sign", request=request)
 
@@ -384,14 +386,14 @@ def test_aarsregnskap_lost_sign_answer_keeps_laast_and_warns_to_check_altinn(
     sign_res = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/aarsregnskap/innsendinger/{fid2}/signer",
+        f"/api/v1/companies/{cid}/aarsregnskap/innsendinger/{fid1}/signer",
         json={"bekreftet": True},
     )
     assert sign_res.status_code == 502, sign_res.text
     assert "Altinn" in sign_res.json()["detail"]
     assert "prøv igjen" not in sign_res.json()["detail"].lower()
     overview2 = client.get(f"/api/v1/companies/{cid}/aarsregnskap?aar=2025").json()
-    row2 = next(f for f in overview2["filings"] if f["id"] == fid2)
+    row2 = next(f for f in overview2["filings"] if f["id"] == fid1)
     assert row2["status"] == "laast"
 
 

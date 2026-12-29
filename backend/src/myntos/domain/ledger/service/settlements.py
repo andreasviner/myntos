@@ -24,6 +24,7 @@ from myntos.domain.ledger.chart import (
     WITHHOLDING_TAX_ACCOUNT,
 )
 from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
     ChartIncompleteError,
     InactiveAccountError,
     InvalidAccountNumberError,
@@ -41,6 +42,14 @@ from .allocation import (
     _resolve_tax_code,
 )
 from .financial_years import ensure_financial_year
+
+
+def _check_signed_amount(value: Decimal) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidAmountError("beløpet må være et gyldig tall")
+    if abs(value.adjusted()) > posting.MAX_DECIMAL_EXPONENT:
+        raise InvalidAmountError("beløpet er for stort")
+    return posting.quantize_money(value)
 
 
 async def record_invoice_payment(
@@ -82,23 +91,24 @@ async def record_invoice_payment(
     settled_nok = (
         paid_nok if settled_receivable_nok is None else _check_gross(settled_receivable_nok)
     )
-    if overpayment_nok < ZERO:
+    overpay = _check_signed_amount(overpayment_nok)
+    if overpay < ZERO:
         raise InvalidAmountError("overbetaling kan ikke være negativ")
-    overpay = posting.quantize_money(overpayment_nok)
-    fx_diff = posting.quantize_money(fx_gain_loss_nok)
+    fx_diff = _check_signed_amount(fx_gain_loss_nok)
 
-    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
-    journal = await _cash_journal(db, company)
-
-    # Auto-seed optional accounts (2900 is in PERIODISERING_ACCOUNTS and may not
-    # be seeded yet; 8060/8160 are seeded on new companies but may be missing on
-    # imported charts).
+    # Auto-seed optional accounts BEFORE locking ``occurred_on.year``:
+    # ``kontoplan.create_account`` locks all open ``FinancialYear`` rows FOR
+    # SHARE in ascending order, so seeding first prevents AB-BA deadlocks with
+    # multi-year FOR UPDATE locks.
     if overpay > ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=CUSTOMER_ADVANCE_ACCOUNT)
     if fx_diff > ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
     elif fx_diff < ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
+
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
 
     accounts = await _accounts_by_number(db, company)
     required = [payment_method.account_number, RECEIVABLES_ACCOUNT]
@@ -111,6 +121,15 @@ async def record_invoice_payment(
     for number in required:
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+        if not accounts[number].is_active:
+            if number == payment_method.account_number:
+                raise InactiveAccountError(
+                    f"konto {number} er deaktivert. Aktiver den i kontoplanen, "
+                    "eller velg en annen betalingsmåte"
+                )
+            raise InactiveAccountError(
+                f"konto {number} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
 
     # Through the company, like record_cash_flow, so a party id from another
     # tenant is not found rather than attached.
@@ -119,7 +138,7 @@ async def record_invoice_payment(
         if party_pk is None
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
-    text = description.strip()
+    text = description.replace("\x00", "").strip()[:255]
     is_foreign = currency_code != "NOK" and currency_amount is not None
 
     lines: list[TransactionLine] = [
@@ -218,15 +237,15 @@ async def record_credit_note_refund(
             "refusjon av kreditnota må føres mot bankkonto eller kontant, ikke kredittkort"
         )
     settled_nok = outflow_nok if settled_credit_nok is None else _check_gross(settled_credit_nok)
-    fx_diff = posting.quantize_money(fx_gain_loss_nok)
-
-    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
-    journal = await _cash_journal(db, company)
+    fx_diff = _check_signed_amount(fx_gain_loss_nok)
 
     if fx_diff > ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
     elif fx_diff < ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
+
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
 
     accounts = await _accounts_by_number(db, company)
     required = [payment_method.account_number, RECEIVABLES_ACCOUNT]
@@ -237,13 +256,22 @@ async def record_credit_note_refund(
     for number in required:
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+        if not accounts[number].is_active:
+            if number == payment_method.account_number:
+                raise InactiveAccountError(
+                    f"konto {number} er deaktivert. Aktiver den i kontoplanen, "
+                    "eller velg en annen betalingsmåte"
+                )
+            raise InactiveAccountError(
+                f"konto {number} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
 
     party = (
         None
         if party_pk is None
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
-    text = description.strip()
+    text = description.replace("\x00", "").strip()[:255]
     is_foreign = currency_code != "NOK" and currency_amount is not None
 
     lines: list[TransactionLine] = [
@@ -336,10 +364,21 @@ async def record_supplier_invoice_payment(
     """
     paid_nok = _check_gross(amount)
     settled_nok = paid_nok if settled_payable_nok is None else _check_gross(settled_payable_nok)
-    fx_diff = posting.quantize_money(fx_gain_loss_nok)
+    fx_diff = _check_signed_amount(fx_gain_loss_nok)
 
-    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
-    journal = await _cash_journal(db, company)
+    cleaned_payment_override = (
+        payment_account_number.replace("\x00", "").strip() if payment_account_number else ""
+    )
+    has_custom_payment = bool(
+        cleaned_payment_override and cleaned_payment_override != payment_method.account_number
+    )
+    if has_custom_payment and payment_method is not PaymentMethod.BANK:
+        raise InvalidAccountNumberError(
+            "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank"
+        )
+    resolved_payment_number = (
+        cleaned_payment_override if has_custom_payment else payment_method.account_number
+    )
 
     if fx_diff > ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
@@ -348,11 +387,9 @@ async def record_supplier_invoice_payment(
     if payment_method is PaymentMethod.KREDITTKORT:
         await kontoplan.ensure_seeded_account(db, company=company, number=CREDIT_CARD_ACCOUNT)
 
-    resolved_payment_number = (
-        payment_account_number.strip()
-        if payment_account_number and payment_account_number.strip()
-        else payment_method.account_number
-    )
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
+
     accounts = await _accounts_by_number(db, company)
     required = [resolved_payment_number, PAYABLES_ACCOUNT]
     if fx_diff > ZERO:
@@ -361,14 +398,28 @@ async def record_supplier_invoice_payment(
         required.append(FX_LOSS_ACCOUNT)
     for number in required:
         if number not in accounts:
+            if number == resolved_payment_number and has_custom_payment:
+                raise AccountNotFoundError(f"kontoplanen har ingen konto {number}")
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
-    if not accounts[resolved_payment_number].is_active:
-        raise InactiveAccountError(
-            f"konto {resolved_payment_number} er deaktivert. Aktiver den i kontoplanen, "
-            "eller velg en annen betalingsmåte"
+        if not accounts[number].is_active:
+            if number == resolved_payment_number:
+                raise InactiveAccountError(
+                    f"konto {resolved_payment_number} er deaktivert. Aktiver den i kontoplanen, "
+                    "eller velg en annen betalingsmåte"
+                )
+            raise InactiveAccountError(
+                f"konto {number} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
+    if has_custom_payment and (
+        resolved_payment_number == CREDIT_CARD_ACCOUNT
+        or not kontoplan.counts_as_bank(accounts[resolved_payment_number])
+    ):
+        raise InvalidAccountNumberError(
+            f"konto {resolved_payment_number} er ikke en bank- eller kontantkonto. "
+            "Bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen"
         )
     party = await parties.get_party(db, company=company, party_pk=party_pk)
-    text = description.strip()
+    text = description.replace("\x00", "").strip()[:255]
     is_foreign = currency_code != "NOK" and currency_amount is not None
     transaction = Transaction(
         journal_id=journal.id,
@@ -468,31 +519,44 @@ async def record_liability_payout(
     and appears in cash-flow summaries and reversals.
     """
     gross = _check_gross(amount)
+    cleaned_debit = debit_account_number.replace("\x00", "").strip()
+    cleaned_payment_override = (
+        payment_account_number.replace("\x00", "").strip() if payment_account_number else ""
+    )
+    has_custom_payment = bool(cleaned_payment_override and cleaned_payment_override != BANK_ACCOUNT)
+    resolved_payment_number = cleaned_payment_override if has_custom_payment else BANK_ACCOUNT
+    if cleaned_debit == resolved_payment_number:
+        raise InvalidAccountNumberError(
+            f"konto {resolved_payment_number} kan ikke brukes både som motkonto og betalingskonto"
+        )
+    if cleaned_debit in {SALARY_PAYABLE_ACCOUNT, WITHHOLDING_TAX_ACCOUNT}:
+        await kontoplan.ensure_seeded_account(db, company=company, number=cleaned_debit)
+
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
     journal = await _cash_journal(db, company)
-
-    if debit_account_number in {SALARY_PAYABLE_ACCOUNT, WITHHOLDING_TAX_ACCOUNT}:
-        await kontoplan.ensure_seeded_account(db, company=company, number=debit_account_number)
-
-    resolved_payment_number = (
-        payment_account_number.strip()
-        if payment_account_number and payment_account_number.strip()
-        else BANK_ACCOUNT
-    )
     accounts = await _accounts_by_number(db, company)
-    for number in (debit_account_number, resolved_payment_number):
+    for number in (cleaned_debit, resolved_payment_number):
         if number not in accounts:
+            if number == resolved_payment_number and has_custom_payment:
+                raise AccountNotFoundError(f"kontoplanen har ingen konto {number}")
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
         if not accounts[number].is_active:
             raise InactiveAccountError(
                 f"konto {number} er deaktivert. Aktiver den i kontoplanen, "
                 "eller velg en annen konto"
             )
+    if resolved_payment_number == CREDIT_CARD_ACCOUNT or not kontoplan.counts_as_bank(
+        accounts[resolved_payment_number]
+    ):
+        raise InvalidAccountNumberError(
+            f"konto {resolved_payment_number} er ikke en bank- eller kontantkonto. "
+            "Bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen"
+        )
 
-    text = description.strip() or f"Utbetaling konto {debit_account_number}"
+    text = description.replace("\x00", "").strip() or f"Utbetaling konto {cleaned_debit}"
     no_vat_tax = await _resolve_tax_code(db, company, NO_VAT_CODE)
     debit_line = TransactionLine(
-        account=accounts[debit_account_number],
+        account=accounts[cleaned_debit],
         description=text[:255],
         debit=gross,
         credit=ZERO,

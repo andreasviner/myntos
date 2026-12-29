@@ -15,6 +15,7 @@ import {
   without,
 } from './analyse_filters';
 import type { AnalysisAnswer, AnalysisChoices, AnalysisSlice, AnalysisUnderstood } from './api';
+import { onlyTopic } from './analyse_page/topics';
 
 const TODAY = '2026-11-27';
 
@@ -226,5 +227,27 @@ describe('groupingsFor', () => {
     expect(groupingsFor(NO_FILTERS, { projects: false, categories: false })).toEqual(['motpart', 'konto']);
     expect(groupingsFor({ ...NO_FILTERS, motpart: ['12'] }, { projects: true, categories: false })).toEqual(['prosjekt', 'konto']);
     expect(groupingsFor({ ...NO_FILTERS, motpart: ['12', '13'] }, { projects: false, categories: false })).toEqual(['motpart', 'konto']);
+  });
+});
+
+describe('onlyTopic', () => {
+  it('preserves explicit dates and all-time selection when toggling a topic', () => {
+    const allTime = filtersFrom('?all_tid=true', TODAY);
+    const chosen = onlyTopic(allTime, '7');
+    expect(chosen.allTid).toBe(true);
+    expect(chosen.tema).toEqual(['7']);
+    expect(addressOf(chosen)).toBe('/analyse/?all_tid=true&tema=7');
+
+    const cleared = onlyTopic(chosen, '7');
+    expect(cleared.allTid).toBe(true);
+    expect(cleared.tema).toEqual([]);
+
+    const custom = { ...NO_FILTERS, fra: '2025-01-01', til: '2025-12-31', ord: ['papir'] };
+    expect(onlyTopic(custom, '9')).toMatchObject({
+      fra: '2025-01-01',
+      til: '2025-12-31',
+      ord: [],
+      tema: ['9'],
+    });
   });
 });

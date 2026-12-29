@@ -55,20 +55,23 @@ before :func:`myntos.domain.ledger.posting.post`.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.brand import brand_name
 from myntos.domain.ledger import driftsgrener, landbruk
 from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
-from myntos.domain.ledger.errors import LedgerError
+from myntos.domain.ledger.errors import CompanyNotFoundError, LedgerError
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -95,6 +98,7 @@ MAX_DESCRIPTION = 255
 #: The most values one line may carry: one per dimension, and no company keeps
 #: more dimensions than this.
 MAX_PER_LINE = 9
+_MAX_PG_INT32 = 2_147_483_647
 
 _CODE = re.compile(r"^[A-Z0-9ÆØÅ_-]{1,9}$")
 
@@ -188,15 +192,33 @@ def find_kind(dimensions: Sequence[DimensionType], kind: str) -> DimensionType |
     return None
 
 
-async def _dimensions(db: AsyncSession, company: Company) -> list[DimensionType]:
-    return list(
-        await db.scalars(
-            select(DimensionType)
-            .where(DimensionType.company_id == company.id)
-            .options(selectinload(DimensionType.values))
-            .order_by(DimensionType.code)
-        )
+async def _lock_open_company(db: AsyncSession, company: Company) -> None:
+    """Lock an active (non-closed) ``Company`` row ``FOR UPDATE``, or raise 404."""
+    locked = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update()
     )
+    if locked is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+
+
+async def company_dimensions(
+    db: AsyncSession, company: Company, *, populate_existing: bool = False
+) -> list[DimensionType]:
+    """Load every dimension of ``company`` with its values eagerly fetched."""
+    stmt = (
+        select(DimensionType)
+        .where(DimensionType.company_id == company.id)
+        .options(selectinload(DimensionType.values))
+        .order_by(DimensionType.code)
+    )
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    return list(await db.scalars(stmt))
+
+
+_dimensions = company_dimensions
 
 
 async def _line_counts(db: AsyncSession, value_pks: Sequence[int]) -> dict[int, int]:
@@ -239,7 +261,9 @@ async def list_dimensions(db: AsyncSession, *, company: Company) -> list[Dimensi
 
 def _sort_key(value: str) -> tuple[int, int, str]:
     """Numbers in numeric order (2 before 10), then everything else by text."""
-    return (0, int(value), value) if value.isdigit() else (1, 0, value.casefold())
+    if value.isascii() and value.isdigit():
+        return (0, int(value), value)
+    return (1, 0, value.casefold())
 
 
 # --- Changing ------------------------------------------------------------------------
@@ -276,45 +300,94 @@ def _validate_description(description: str, what: str) -> str:
     return cleaned
 
 
-async def get_dimension(db: AsyncSession, *, company: Company, dimension_pk: int) -> DimensionType:
+async def get_dimension(
+    db: AsyncSession,
+    *,
+    company: Company,
+    dimension_pk: int,
+    populate_existing: bool = False,
+    for_update: bool = False,
+) -> DimensionType:
     """One dimension of ``company``, with its values; another company's is not found."""
-    dimension = await db.scalar(
+    if dimension_pk < 1 or dimension_pk > _MAX_PG_INT32:
+        raise DimensionNotFoundError("finner ikke dimensjonen")
+    stmt = (
         select(DimensionType)
         .where(DimensionType.id == dimension_pk, DimensionType.company_id == company.id)
         .options(selectinload(DimensionType.values))
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    dimension = await db.scalar(stmt)
     if dimension is None:
         raise DimensionNotFoundError("finner ikke dimensjonen")
     return dimension
 
 
-async def get_value(db: AsyncSession, *, company: Company, value_pk: int) -> DimensionValue:
+async def get_value(
+    db: AsyncSession,
+    *,
+    company: Company,
+    value_pk: int,
+    populate_existing: bool = False,
+    for_update: bool = False,
+) -> DimensionValue:
     """One value of one of ``company``'s dimensions; another company's is not found."""
-    value = await db.scalar(
+    if value_pk < 1 or value_pk > _MAX_PG_INT32:
+        raise DimensionNotFoundError("finner ikke verdien")
+    stmt = (
         select(DimensionValue)
         .join(DimensionType, DimensionType.id == DimensionValue.dimension_type_id)
         .where(DimensionValue.id == value_pk, DimensionType.company_id == company.id)
         .options(selectinload(DimensionValue.dimension_type))
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=DimensionValue)
+    if populate_existing:
+        stmt = stmt.execution_options(populate_existing=True)
+    value = await db.scalar(stmt)
     if value is None:
         raise DimensionNotFoundError("finner ikke verdien")
     return value
 
 
 async def create_dimension(
-    db: AsyncSession, *, company: Company, code: str, description: str
+    db: AsyncSession,
+    *,
+    company: Company,
+    code: str,
+    description: str,
+    lock_company: bool = False,
 ) -> DimensionType:
-    """A new dimension (avdeling, prosjekt, driftsgren …), with no values yet."""
+    """A new dimension (avdeling, prosjekt, driftsgren …), with no values yet.
+
+    API callers pass ``lock_company=True`` to serialize against concurrent
+    dimension creates/renames/deletes and company closure (the DB only enforces
+    unique ``code``, not case-insensitive unique ``description``). Internal
+    helpers invoked after narrower row locks (such as ``project_dimension``
+    under ``RecurringInvoice FOR UPDATE``) leave ``lock_company=False`` to
+    preserve canonical lock order.
+    """
     cleaned = validate_code(code)
     name = _validate_description(description, "dimensjonen")
-    existing = await _dimensions(db, company)
+    if lock_company:
+        await _lock_open_company(db, company)
+    existing = await _dimensions(db, company, populate_existing=lock_company)
     if any(dimension.code == cleaned for dimension in existing):
         raise DuplicateDimensionError(f"selskapet har allerede en dimensjon med koden {cleaned}")
     if any(dimension.description.casefold() == name.casefold() for dimension in existing):
         raise DuplicateDimensionError(f"selskapet har allerede en dimensjon som heter «{name}»")
     dimension = DimensionType(company_id=company.id, code=cleaned, description=name, is_active=True)
-    db.add(dimension)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(dimension)
+            await db.flush()
+    except IntegrityError as err:
+        raise DuplicateDimensionError(
+            f"selskapet har allerede en dimensjon med koden {cleaned}"
+        ) from err
     return dimension
 
 
@@ -327,50 +400,253 @@ async def update_dimension(
     is_active: bool | None = None,
 ) -> DimensionType:
     """Rename a dimension, or switch it off or on. The code never changes."""
-    dimension = await get_dimension(db, company=company, dimension_pk=dimension_pk)
-    if description is not None:
-        name = _validate_description(description, "dimensjonen")
-        others = await _dimensions(db, company)
+    if dimension_pk < 1 or dimension_pk > _MAX_PG_INT32:
+        raise DimensionNotFoundError("finner ikke dimensjonen")
+    new_name = (
+        _validate_description(description, "dimensjonen") if description is not None else None
+    )
+    await _lock_open_company(db, company)
+    dimension = await get_dimension(
+        db, company=company, dimension_pk=dimension_pk, populate_existing=True
+    )
+    if new_name is not None:
+        others = await _dimensions(db, company, populate_existing=True)
         if any(
-            other.id != dimension.id and other.description.casefold() == name.casefold()
+            other.id != dimension.id and other.description.casefold() == new_name.casefold()
             for other in others
         ):
-            raise DuplicateDimensionError(f"selskapet har allerede en dimensjon som heter «{name}»")
-        dimension.description = name
-    if is_active is not None:
-        dimension.is_active = is_active
-    await db.flush()
+            raise DuplicateDimensionError(
+                f"selskapet har allerede en dimensjon som heter «{new_name}»"
+            )
+    # Apply field mutations strictly inside the savepoint so SQLAlchemy's
+    # begin_nested() snapshot autoflush cannot flush them into the outer
+    # transaction before SAVEPOINT is issued, and snapshot ``error_name``
+    # beforehand so IntegrityError never reads an expired ORM attribute.
+    error_name = new_name if new_name is not None else dimension.description
+    try:
+        async with db.begin_nested():
+            if new_name is not None:
+                dimension.description = new_name
+            if is_active is not None:
+                dimension.is_active = is_active
+            await db.flush()
+    except IntegrityError as err:
+        raise DuplicateDimensionError(
+            f"selskapet har allerede en dimensjon som heter «{error_name}»"
+        ) from err
     return dimension
+
+
+async def _count_dimension_refs(
+    db: AsyncSession, model: Any, *, company_id: int, value_ids: Sequence[int]
+) -> int:
+    if not value_ids:
+        return 0
+    count = await db.scalar(
+        select(func.count(model.id)).where(
+            model.company_id == company_id,
+            model.dimension_value_id.in_(value_ids),
+        )
+    )
+    return int(count or 0)
+
+
+def _json_contains_any(raw: Any, targets: frozenset[int]) -> bool:
+    if not raw:
+        return False
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+    return isinstance(raw, list) and any(
+        isinstance(item, int) and not isinstance(item, bool) and item in targets for item in raw
+    )
+
+
+async def _ensure_values_unused(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    value_ids: Sequence[int],
+    target_label: str,
+    is_dimension: bool,
+) -> None:
+    """Refuse deletion when any line, FK ``SET NULL`` row, or JSON-list record uses ``value_ids``.
+
+    Several tables reference ``dimension_value.id`` with ``ON DELETE SET NULL``
+    (budgets, approval rules, autopost supplier coding rules, time-tracking
+    projects, work shifts, and posted voucher line quantities), and four more
+    store ``dimension_value_ids`` in JSON/Text columns without a DB foreign key
+    (bank rules, sales documents, recurring invoices, and active accrual
+    schedules). Checking all of them under the company lock prevents silently
+    widening approval rules, stripping autopost dimension tags, severing
+    project/shift/quantity links, or leaving dangling IDs that crash posting.
+    """
+    if not value_ids:
+        return
+    counts = await _line_counts(db, value_ids)
+    used = sum(counts.values())
+    if used:
+        if is_dimension:
+            raise DimensionInUseError(
+                f"{used} linjer i regnskapet er ført på verdier i {target_label}, så den "
+                "kan ikke slettes. Deaktiver den i stedet: da tilbys den ikke i nye føringer"
+            )
+        raise DimensionInUseError(
+            f"{used} linjer i regnskapet er ført på {target_label}, så den kan "
+            "ikke slettes. Deaktiver den i stedet: da tilbys den ikke i nye føringer, og linjene "
+            "beholder den"
+        )
+
+    from myntos.domain.attestering.models import AttesteringRule
+    from myntos.domain.bank.models import BankRule
+    from myntos.domain.budsjett.models import Budget
+    from myntos.domain.faktura.models import RecurringInvoice, SalesDocument
+    from myntos.domain.mottak.autopost_models import SupplierCodingRule
+    from myntos.domain.periodisering.models import AccrualSchedule
+    from myntos.domain.skatt_ekstra.models import LineQuantity
+    from myntos.domain.timer.models import Project
+    from myntos.domain.vaktplan.models import WorkShift
+
+    subject = f"verdier i {target_label}" if is_dimension else target_label
+    deactivate = "deaktiver dimensjonen" if is_dimension else "deaktiver verdien"
+    deactivate_cap = f"{deactivate[:1].upper()}{deactivate[1:]} i stedet"
+
+    fk_checks: tuple[tuple[Any, str, str], ...] = (
+        (Budget, "budsjett", f"Slett budsjettene eller {deactivate} i stedet"),
+        (
+            AttesteringRule,
+            "attesteringsregler",
+            f"Endre eller slett attesteringsreglene eller {deactivate} i stedet",
+        ),
+        (
+            SupplierCodingRule,
+            "bokføringsregler",
+            f"Endre eller slett bokføringsreglene eller {deactivate} i stedet",
+        ),
+        (Project, "prosjekter", f"Fjern koblingen på prosjektene eller {deactivate} i stedet"),
+        (WorkShift, "vakter i vaktplanen", f"Endre vaktene eller {deactivate} i stedet"),
+        (LineQuantity, "mengdelinjer på bokførte bilag", deactivate_cap),
+    )
+    for model, noun, remedy in fk_checks:
+        ref_count = await _count_dimension_refs(
+            db, model, company_id=company_id, value_ids=value_ids
+        )
+        if ref_count:
+            raise DimensionInUseError(
+                f"{ref_count} {noun} er knyttet til {subject}, så den kan ikke slettes. {remedy}"
+            )
+
+    targets = frozenset(value_ids)
+    json_checks: tuple[tuple[Any, str, str], ...] = (
+        (
+            select(BankRule.dimension_value_ids).where(BankRule.company_id == company_id),
+            "bankregler",
+            f"Endre eller slett bankreglene eller {deactivate} i stedet",
+        ),
+        (
+            select(SalesDocument.dimension_value_ids_json).where(
+                SalesDocument.company_id == company_id,
+                SalesDocument.dimension_value_ids_json.is_not(None),
+            ),
+            "fakturaer eller fakturautkast",
+            f"Endre utkastene eller {deactivate} i stedet",
+        ),
+        (
+            select(RecurringInvoice.dimension_value_ids_json).where(
+                RecurringInvoice.company_id == company_id,
+                RecurringInvoice.dimension_value_ids_json.is_not(None),
+            ),
+            "faste fakturaer",
+            f"Endre eller slett de faste fakturaene eller {deactivate} i stedet",
+        ),
+        (
+            select(AccrualSchedule.dimension_value_ids).where(
+                AccrualSchedule.company_id == company_id,
+                AccrualSchedule.cancelled_at.is_(None),
+            ),
+            "aktive periodiseringsplaner",
+            deactivate_cap,
+        ),
+    )
+    for stmt, noun, remedy in json_checks:
+        ref_count = sum(1 for raw in await db.scalars(stmt) if _json_contains_any(raw, targets))
+        if ref_count:
+            raise DimensionInUseError(
+                f"{ref_count} {noun} er knyttet til {subject}, så den kan ikke slettes. {remedy}"
+            )
 
 
 async def delete_dimension(db: AsyncSession, *, company: Company, dimension_pk: int) -> None:
     """Delete a dimension nothing was ever allocated to, with its unused values."""
-    dimension = await get_dimension(db, company=company, dimension_pk=dimension_pk)
-    counts = await _line_counts(db, [value.id for value in dimension.values])
-    used = sum(counts.values())
-    if used:
+    if dimension_pk < 1 or dimension_pk > _MAX_PG_INT32:
+        raise DimensionNotFoundError("finner ikke dimensjonen")
+    await _lock_open_company(db, company)
+    dimension = await get_dimension(
+        db, company=company, dimension_pk=dimension_pk, populate_existing=True
+    )
+    dim_description = dimension.description
+    await _ensure_values_unused(
+        db,
+        company_id=company.id,
+        value_ids=[value.id for value in dimension.values],
+        target_label=f"«{dim_description}»",
+        is_dimension=True,
+    )
+    try:
+        async with db.begin_nested():
+            await db.delete(dimension)
+            await db.flush()
+    except IntegrityError as err:
         raise DimensionInUseError(
-            f"{used} linjer i regnskapet er ført på verdier i «{dimension.description}», så den "
-            "kan ikke slettes. Deaktiver den i stedet: da tilbys den ikke i nye føringer"
-        )
-    await db.delete(dimension)
-    await db.flush()
+            f"«{dim_description}» er i bruk på bokførte linjer og kan ikke slettes. "
+            "Deaktiver den i stedet: da tilbys den ikke i nye føringer"
+        ) from err
 
 
 async def create_value(
     db: AsyncSession, *, company: Company, dimension_pk: int, value: str, description: str
 ) -> DimensionValue:
     """A new value in one of the company's dimensions: «6110 Melkeproduksjon storfe»."""
-    dimension = await get_dimension(db, company=company, dimension_pk=dimension_pk)
+    # Lock the parent DimensionType row FOR UPDATE and reload its values so
+    # concurrent create_value calls cannot bypass case-insensitive uniqueness
+    # (the DB unique index is case-sensitive on PostgreSQL) and a concurrent
+    # delete_dimension cleanly yields 404 instead of an FK IntegrityError
+    # misreported as DuplicateDimensionError. Locking only DimensionType (never
+    # Company) stays strictly below Company in the canonical lock order.
+    dimension = await get_dimension(
+        db, company=company, dimension_pk=dimension_pk, populate_existing=True, for_update=True
+    )
     code = validate_value(value)
     name = _validate_description(description, "verdien")
+    dim_id = dimension.id
+    dim_description = dimension.description
     if any(existing.value.casefold() == code.casefold() for existing in dimension.values):
         raise DuplicateDimensionError(
-            f"«{dimension.description}» har allerede {code}. Er den deaktivert, slå den på igjen"
+            f"«{dim_description}» har allerede {code}. Er den deaktivert, slå den på igjen"
         )
-    made = DimensionValue(dimension_type=dimension, value=code, description=name, is_active=True)
-    db.add(made)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            # Pass ``dimension_type_id`` instead of ``dimension_type=dimension``
+            # so the transient row is never attached to ``dimension.values``
+            # before ``db.add`` (which triggers SQLAlchemy SAWarning on savepoint
+            # autoflush and leaves stale transient items on IntegrityError rollback).
+            made = DimensionValue(
+                dimension_type_id=dim_id,
+                value=code,
+                description=name,
+                is_active=True,
+            )
+            db.add(made)
+            await db.flush()
+    except IntegrityError as err:
+        raise DuplicateDimensionError(
+            f"«{dim_description}» har allerede {code}. Er den deaktivert, slå den på igjen"
+        ) from err
+    # Sync the already-loaded parent collection after the savepoint succeeds so
+    # same-session callers (e.g. ``list_dimensions``) observe the new value.
+    dimension.values.append(made)
     return made
 
 
@@ -383,7 +659,12 @@ async def update_value(
     is_active: bool | None = None,
 ) -> DimensionValue:
     """Rename a value, or switch it off or on. The code never changes."""
-    value = await get_value(db, company=company, value_pk=value_pk)
+    # Lock the target DimensionValue row (never Company or DimensionType) so a
+    # concurrent delete_value/delete_dimension cleanly yields 404 instead of an
+    # unhandled StaleDataError on flush.
+    value = await get_value(
+        db, company=company, value_pk=value_pk, populate_existing=True, for_update=True
+    )
     if description is not None:
         value.description = _validate_description(description, "verdien")
     if is_active is not None:
@@ -393,17 +674,28 @@ async def update_value(
 
 
 async def delete_value(db: AsyncSession, *, company: Company, value_pk: int) -> None:
-    """Delete a value no line was ever allocated to."""
-    value = await get_value(db, company=company, value_pk=value_pk)
-    used = (await _line_counts(db, [value.id])).get(value.id, 0)
-    if used:
+    """Delete a value no line or referencing record was ever allocated to."""
+    if value_pk < 1 or value_pk > _MAX_PG_INT32:
+        raise DimensionNotFoundError("finner ikke verdien")
+    await _lock_open_company(db, company)
+    value = await get_value(db, company=company, value_pk=value_pk, populate_existing=True)
+    value_label = f"{value.value} {value.description}"
+    await _ensure_values_unused(
+        db,
+        company_id=company.id,
+        value_ids=[value.id],
+        target_label=value_label,
+        is_dimension=False,
+    )
+    try:
+        async with db.begin_nested():
+            await db.delete(value)
+            await db.flush()
+    except IntegrityError as err:
         raise DimensionInUseError(
-            f"{used} linjer i regnskapet er ført på {value.value} {value.description}, så den kan "
-            "ikke slettes. Deaktiver den i stedet: da tilbys den ikke i nye føringer, og linjene "
-            "beholder den"
-        )
-    await db.delete(value)
-    await db.flush()
+            f"{value_label} er i bruk på bokførte linjer og kan ikke slettes. "
+            "Deaktiver den i stedet: da tilbys den ikke i nye føringer, og linjene beholder den"
+        ) from err
 
 
 # --- What the farming add-on offers --------------------------------------------------
@@ -475,12 +767,15 @@ async def add_suggested(
     by_code = {code.code: code for code in offered}
     unknown = [code for code in codes if code not in by_code]
     if unknown:
-        raise InvalidDimensionError(
-            "disse kodene er ikke i NIBIOs liste: " + ", ".join(sorted(unknown)[:10])
-        )
+        shown = ", ".join(code[:32] for code in sorted(unknown)[:10])
+        raise InvalidDimensionError(f"disse kodene er ikke i NIBIOs liste: {shown}")
     if not codes:
         raise InvalidDimensionError("velg minst én kode fra listen")
-    dimensions = await _dimensions(db, company)
+    # Serialize concurrent add_suggested calls per active company so double-clicks
+    # remain idempotent instead of tripping unique-constraint 500s, and a
+    # concurrently closed company refuses with 404.
+    await _lock_open_company(db, company)
+    dimensions = await _dimensions(db, company, populate_existing=True)
     dimension = find_kind(dimensions, kind)
     if dimension is None:
         dimension = DimensionType(
@@ -492,9 +787,9 @@ async def add_suggested(
         dimension.values = []
         db.add(dimension)
     dimension.is_active = True
-    have = {value.value: value for value in dimension.values}
+    have = {value.value.casefold(): value for value in dimension.values}
     for code in dict.fromkeys(codes):
-        existing = have.get(code)
+        existing = have.get(code.casefold())
         if existing is not None:
             existing.is_active = True
             continue
@@ -524,6 +819,13 @@ async def resolve(
         raise InvalidDimensionError(f"en linje kan ha høyst {MAX_PER_LINE} dimensjoner")
     if len(set(value_ids)) != len(value_ids):
         raise InvalidDimensionError("den samme verdien er valgt to ganger på én linje")
+    out_of_range = [vid for vid in value_ids if vid < 1 or vid > _MAX_PG_INT32]
+    if out_of_range:
+        raise DimensionNotFoundError(
+            "finner ikke avdelingen, prosjektet eller driftsgrenen som er valgt (id "
+            + ", ".join(str(vid) for vid in out_of_range)
+            + ")"
+        )
     rows = await db.execute(
         select(DimensionValue, DimensionType)
         .join(DimensionType, DimensionType.id == DimensionValue.dimension_type_id)
@@ -553,7 +855,7 @@ async def resolve(
             )
         if dimension.id in seen:
             raise InvalidDimensionError(
-                f"en linje kan ha bare én verdi for «{dimension.description}». Er beløpet delt "
+                f"en linje kan ha bare en verdi for «{dimension.description}». Er beløpet delt "
                 "mellom to, før det som to linjer"
             )
         seen.add(dimension.id)
@@ -687,12 +989,18 @@ async def result(
     views = {view.id: view for view in await list_dimensions(db, company=company)}
     view = views[dimension.id]
     income_statement = (AccountType.INNTEKT, AccountType.KOSTNAD)
+    # Exclude NS 4102 result-disposition accounts (88xx/89xx: 8800, 8920 Avsatt
+    # utbytte in LAAN, 8960/8990 in AVS or IMPORT) alongside the AVS journal so
+    # equity dispositions never masquerade as operating/financial costs or zero
+    # out an imported closed year (matching report.py and saft/xlsx_export.py).
     scope = (
         Journal.company_id == company.id,
         Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
         Transaction.posted_at.is_not(None),
         Transaction.financial_year == year,
         Account.account_type.in_(income_statement),
+        ~Account.account_number.startswith("88"),
+        ~Account.account_number.startswith("89"),
     )
     totals = await db.execute(
         select(
@@ -739,20 +1047,23 @@ async def result(
             account_type, _money(debit), _money(credit)
         )
 
-    partly = await db.scalar(
-        select(func.count())
+    partly_lines = (
+        select(TransactionLine.id)
         .select_from(TransactionLineAnalysis)
         .join(TransactionLine, TransactionLine.id == TransactionLineAnalysis.line_id)
         .join(DimensionValue, DimensionValue.id == TransactionLineAnalysis.dimension_value_id)
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
         .join(Account, Account.id == TransactionLine.account_id)
-        .where(
-            *scope,
-            DimensionValue.dimension_type_id == dimension.id,
-            TransactionLineAnalysis.amount < TransactionLine.debit + TransactionLine.credit,
+        .where(*scope, DimensionValue.dimension_type_id == dimension.id)
+        .group_by(TransactionLine.id, TransactionLine.debit, TransactionLine.credit)
+        .having(
+            func.sum(TransactionLineAnalysis.amount)
+            < TransactionLine.debit + TransactionLine.credit
         )
+        .subquery()
     )
+    partly = await db.scalar(select(func.count()).select_from(partly_lines))
 
     rows: list[ResultRow] = []
     carried: dict[int, Figures] = defaultdict(Figures)

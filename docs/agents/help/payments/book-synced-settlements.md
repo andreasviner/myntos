@@ -20,11 +20,11 @@ Settlements and daily sales synced from connected services (Stripe, Shopify, Woo
 ## Before they start
 
 - Connect at least one provider under «Innstillinger for selskapet» -> «Tilkoblinger» -> «Nettbutikk, betaling og kassasystem» ([Connect a webshop, payment provider, or POS system](https://myntos.no/llms/help/company-and-access/connect-webshop-or-pos.md)).
-- They need the role «Medlem», «Administrator», or «Eier» to sync or book. A «Leser» or «Revisor» sees a read-only notice and can still open previews without booking.
+- They need the role «Medlem», «Regnskapsfører», «Administrator», or «Eier» to sync or book. A «Leser» or «Revisor» sees a read-only notice and can still open previews without booking.
 
 ## Steps
 
-1. Click the company name at the top right and open «Oppgjør og Z-rapport» (`https://myntos.no/oppgjor/`). If there are open synced events waiting, the «Synkroniserte oppgjør» tab opens automatically (showing the waiting count badge).
+1. Open «Mer» in the top menu → «Oppgjør og Z-rapport» (`https://myntos.no/oppgjor/`). If there are open synced events waiting, the «Synkroniserte oppgjør» tab opens automatically (showing the waiting count badge).
 2. Optionally press «Synkroniser nå» to fetch the latest settlements or daily sales immediately, or filter by status («Venter på bokføring», «Trenger gjennomsyn», «Bokført», «Ignorert», «Alle oppgjør») and connection («Alle tilkoblinger»).
 3. Press «Vis forhåndsvisning» on an event row to inspect «Bruttosalg», «Refusjoner», «Gebyrer (mva-fritt)», «Netto oppgjør», any warnings, and the exact Debit/Credit voucher lines.
 4. If an event is flagged «Trenger gjennomsyn» because VAT is missing or conflicts with the company's MVA registration, choose the right Norwegian SAF-T VAT code (`3` 25 %, `31` 15 %, `33` 12 %, `5` 0 % fritatt, `6` 0 % utenfor mva-loven, `52` 0 % eksport, or `0` for non-VAT companies) under the highlighted «Bekreft mva-kode før bokføring» dropdown. The voucher preview recalculates immediately.
@@ -36,7 +36,7 @@ Settlements and daily sales synced from connected services (Stripe, Shopify, Woo
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Du har lesetilgang til dette regnskapet…» | Role is «Leser» or «Revisor» | Ask a «Medlem», «Administrator», or «Eier» to book the settlement |
+| «Du har lesetilgang til dette regnskapet…» | Role is «Leser» or «Revisor» | Ask a «Medlem», «Regnskapsfører», «Administrator», or «Eier» to book the settlement |
 | «Bokfør bilag» is disabled inside the preview | Missing or conflicting VAT code, non-NOK currency, or imbalance | Read the yellow warning box; select the right VAT code for every flagged sales line so the preview turns ready |
 | «Ingen nettbutikk, betalingsformidler eller kassasystem er koblet til ennå.» | No third-party connection is configured yet | Press «Koble til tjeneste →» to add one under «Tilkoblinger» |
 | Period lock or closed financial year error | The event date is inside a locked month or closed year | Unlock the month under «Periodelås og hendelseslogg» or ignore the historical event if already booked |

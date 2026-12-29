@@ -4,8 +4,9 @@
  */
 
 import { ApiError, downloadFakturaMergedPdf, type Faktura } from '../api';
-import { setStatus } from '../dom';
+import { setStatus, triggerBlobDownload } from '../dom';
 import { t } from '../i18n';
+import { sanitizeDownloadFilename } from './downloads';
 
 export async function triggerMergedFakturaPdfDownload(
   companyId: number,
@@ -13,6 +14,7 @@ export async function triggerMergedFakturaPdfDownload(
   button: HTMLButtonElement,
   statusEl: HTMLElement | null,
 ): Promise<void> {
+  if (button.disabled) return;
   const prevLabel = button.textContent ?? t('Last ned PDF med vedlegg', 'Download PDF with attachments');
   button.disabled = true;
   button.textContent = t('Lager PDF …', 'Building PDF …');
@@ -27,14 +29,7 @@ export async function triggerMergedFakturaPdfDownload(
       doc.id,
       fallbackName,
     );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    triggerBlobDownload(blob, sanitizeDownloadFilename(filename, fallbackName), 4000);
 
     if (statusEl && skippedCount > 0) {
       setStatus(

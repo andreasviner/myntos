@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -64,9 +65,10 @@ async def _load_budget(
     scenario: str = DEFAULT_SCENARIO,
     budget_kind: BudgetKind = BudgetKind.RESULTAT,
     dimension_value_id: int | None = None,
+    for_update: bool = False,
 ) -> Budget | None:
     scope = make_scope_key(clean_scenario(scenario), budget_kind, dimension_value_id)
-    result = await db.execute(
+    stmt = (
         select(Budget)
         .where(
             Budget.company_id == company.id,
@@ -75,6 +77,9 @@ async def _load_budget(
         )
         .options(selectinload(Budget.lines))
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
 
@@ -322,6 +327,10 @@ async def upsert_budget(
     """Create or replace a budget for ``(company, year, scenario, budget_kind, dimension)``."""
     _require_year(year)
     clean_scen = clean_scenario(scenario)
+    # Lock Company BEFORE validating dimension_value_id so concurrent
+    # dimensions.delete_value / delete_dimension (which also lock Company)
+    # serialize with budget creation and never orphan Budget.dimension_value_id.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     dim_id, dim_label = await _validate_dimension_value(db, company, dimension_value_id)
     accounts = await eligible_accounts(db, company=company, budget_kind=budget_kind)
     by_number = {a.account_number: a for a in accounts}
@@ -361,6 +370,8 @@ async def upsert_budget(
         if any(v != ZERO for v in month_values):
             normalized[acc_no] = month_values
 
+    if (name is not None and "\x00" in name) or (notes is not None and "\x00" in notes):
+        raise InvalidBudgetError("feltet inneholder ugyldige tegn")
     default_title = (
         f"Budsjett {year}"
         if clean_scen == DEFAULT_SCENARIO and budget_kind is BudgetKind.RESULTAT
@@ -369,7 +380,6 @@ async def upsert_budget(
     clean_name = (name or "").strip()[:120] or default_title
     clean_notes = notes.strip()[:2000] if isinstance(notes, str) and notes.strip() else None
     scope = make_scope_key(clean_scen, budget_kind, dim_id)
-
     budget = await _load_budget(
         db,
         company=company,
@@ -377,9 +387,10 @@ async def upsert_budget(
         scenario=clean_scen,
         budget_kind=budget_kind,
         dimension_value_id=dim_id,
+        for_update=True,
     )
     if budget is None:
-        budget = Budget(
+        new_budget = Budget(
             company_id=company.id,
             financial_year=year,
             scenario=clean_scen,
@@ -391,8 +402,32 @@ async def upsert_budget(
             created_by_user_id=user_id,
             lines=[],
         )
-        db.add(budget)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(new_budget)
+                await db.flush()
+            budget = new_budget
+        except IntegrityError:
+            budget = await _load_budget(
+                db,
+                company=company,
+                year=year,
+                scenario=clean_scen,
+                budget_kind=budget_kind,
+                dimension_value_id=dim_id,
+                for_update=True,
+            )
+            if budget is None:
+                raise
+            budget.name = clean_name
+            budget.notes = clean_notes
+            budget.updated_at = utc_now()
+            await db.execute(
+                delete(BudgetLine).where(
+                    BudgetLine.budget_id == budget.id, BudgetLine.company_id == company.id
+                )
+            )
+            await db.flush()
     else:
         budget.name = clean_name
         budget.notes = clean_notes
@@ -436,6 +471,7 @@ async def delete_budget(
     """Delete one scoped budget or raise ``BudgetNotFoundError``."""
     _require_year(year)
     clean_scen = clean_scenario(scenario)
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     dim_id, _ = await _validate_dimension_value(db, company, dimension_value_id)
     budget = await _load_budget(
         db,
@@ -444,6 +480,7 @@ async def delete_budget(
         scenario=clean_scen,
         budget_kind=budget_kind,
         dimension_value_id=dim_id,
+        for_update=True,
     )
     if budget is None:
         raise BudgetNotFoundError(f"finner ikke budsjett for {year} ({clean_scen})")
@@ -467,6 +504,8 @@ async def copy_from_prior_year(
     """Seed ``year``'s budget from ``year - 1`` ledger actuals, adjusted by percent."""
     _require_year(year)
     clean_scen = clean_scenario(scenario)
+    if (name is not None and "\x00" in name) or (notes is not None and "\x00" in notes):
+        raise InvalidBudgetError("feltet inneholder ugyldige tegn")
     dim_id, _ = await _validate_dimension_value(db, company, dimension_value_id)
     adj = _require_finite(adjustment_percent, "justering_prosent")
     if adj < MIN_ADJUSTMENT_PERCENT or adj > MAX_ADJUSTMENT_PERCENT:

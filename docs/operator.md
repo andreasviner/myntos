@@ -97,7 +97,7 @@ operator's overview questions across the deployment:
 - **Login methods (`login_methods`):** active user accounts
   (`deleted_at IS NULL AND is_active IS TRUE`, reconciling with
   `companies.users`) grouped by sign-in method (`email` for accounts with a
-  password, `google`, `microsoft`, and `bankid`) and split by Altinn
+  password, `google`, `microsoft`, `apple`, and `bankid`) and split by Altinn
   confirmation: `confirmed` counts users who hold a `CompanyMembership` on at
   least one open Altinn-confirmed company (`closed_at IS NULL AND verified_at
   IS NOT NULL`), and `unconfirmed` counts the rest (users with only unconfirmed
@@ -178,7 +178,13 @@ What the row keeps:
   `InactiveAccountError`, plus zero-PII `ERROR` logs when `usable_tax_codes_with_rates` or
   cash-flow forecasts encounter a missing standard 2022+ VAT rate on an open
   financial year so broken read pages reach `/drift/` immediately),
-  `http_error_handler` logs explicit 5xx `HTTPException`s, and
+  `http_error_handler` logs explicit 5xx `HTTPException`s (except HTTP 503 caused
+  by an intentionally unconfigured optional OIDC provider,
+  `ProviderNotConfiguredError` such as bot/crawler probes of
+  `/auth/bankid/callback` when BankID is not enabled, which stay at WARNING so
+  crawlers cannot inject `/drift/` rows or arm the 1-hour alert window, while
+  broken/unreadable provider keys raise `ProviderMisconfiguredError` and still
+  log at ERROR), and
   `validation_error_handler` logs first-party and approval-replay FastAPI 422
   `RequestValidationError`s at ERROR without request input values (while
   external third-party API/agent-key 422 payload mistakes via `myntos_at_` /

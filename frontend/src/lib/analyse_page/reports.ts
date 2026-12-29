@@ -38,6 +38,9 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
   let reports: AnalysisReportSummary[] = [];
   let openId: number | null = null;
   let kiOn = false;
+  let loadSeq = 0;
+  let openSeq = 0;
+  let clearSeq = 0;
 
   function drawList(): void {
     show(section, kiOn && reports.length > 0);
@@ -63,6 +66,7 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
 
   function close(): void {
     openId = null;
+    openSeq += 1;
     show(view, false);
     view.replaceChildren();
     drawList();
@@ -71,6 +75,7 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
   async function open(report: AnalysisReport | number): Promise<void> {
     const id = typeof report === 'number' ? report : report.id;
     openId = id;
+    const seq = ++openSeq;
     drawList();
     show(view, true);
     if (typeof report !== 'number') {
@@ -82,9 +87,9 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
     );
     try {
       const fetched = await getAnalysisReport(ctx.companyId, id);
-      if (openId === id) draw(fetched);
+      if (openId === id && seq === openSeq) draw(fetched);
     } catch (error: unknown) {
-      if (openId !== id) return;
+      if (openId !== id || seq !== openSeq) return;
       view.replaceChildren(
         h('p', {}, errorText(error, t('Vi fikk ikke hentet rapporten. Prøv igjen.', 'We could not get the report. Try again.'))),
         pressable(t('Lukk', 'Close'), 'btn btn-ghost btn-small', close),
@@ -127,13 +132,14 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
 
   /** After a finding was settled: the same report with what is left, keeping the active step and open folds. */
   async function reopen(id: number, nextState?: ReviewViewState): Promise<void> {
+    const seq = ++openSeq;
     const openFolds = new Set(
       [...view.querySelectorAll<HTMLDetailsElement>('details')]
         .filter((fold) => fold.open)
         .map((fold) => fold.dataset.foldId ?? fold.className),
     );
     const fetched = await getAnalysisReport(ctx.companyId, id);
-    if (openId !== id) return;
+    if (openId !== id || seq !== openSeq) return;
     draw(fetched, nextState);
     for (const fold of view.querySelectorAll<HTMLDetailsElement>('details')) {
       const key = fold.dataset.foldId ?? fold.className;
@@ -142,14 +148,17 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
   }
 
   async function load(): Promise<AnalysisRun[]> {
+    const seq = ++loadSeq;
     try {
       const { rapporter, aktive_kjoringer, aktiv_kjoring } = await listAnalysisReports(ctx.companyId);
+      if (seq !== loadSeq) return [];
       reports = rapporter;
       drawList();
       return (aktive_kjoringer ?? [aktiv_kjoring ?? null]).filter(
         (run): run is AnalysisRun => run !== null && isGoing(run.status),
       );
     } catch (error: unknown) {
+      if (seq !== loadSeq) return [];
       // The figures above stand without them.
       reportUnexpectedError(error);
       return [];
@@ -164,16 +173,22 @@ export function mountReports(ctx: PageContext, onAgain: (report: AnalysisReport)
       view.focus({ preventScroll: true });
     },
     arrived: async (report, kind) => {
+      const seq = clearSeq;
       await load();
+      if (!kiOn || seq !== clearSeq) return;
       const reading = reports.find((one) => one.id === openId);
       if (reading === undefined || reading.type === kind) await open(report);
     },
     setKi: (on) => {
       kiOn = on;
-      if (!on) close();
-      else drawList();
+      if (!on) {
+        clearSeq += 1;
+        close();
+      } else drawList();
     },
     clear: () => {
+      loadSeq += 1;
+      clearSeq += 1;
       reports = [];
       close();
     },

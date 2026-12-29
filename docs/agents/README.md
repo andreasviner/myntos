@@ -72,7 +72,7 @@ search this folder for the old label.
 | `myntos-meldinger` | Altinn Dialogporten correspondence, receipts, and skatteoppgjør, plus Skatteetaten Krav og betalinger (open claims, payments, and refunds) |
 | `myntos-kontantstrom` | Payments in and out, proposals read off a bilag, the bilag archive, corrections |
 | `myntos-oppgjor` | Payment-service settlements (Vipps, Stripe, Klarna CSV) with VAT-free fee splitting and daily cash register Z-reports (`dagsoppgjør`) |
-| `myntos-koblinger` | Live third-party webshop, payment, and POS connectors (Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna, Zettle, SumUp, signed webhook): catalog, active connections, sync, canonical voucher preview, and booking |
+| `myntos-koblinger` | Live third-party webshop, payment, POS, and bank connectors (Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna, Zettle, SumUp, signed webhook, and Folio API v2 bank sync): catalog, active connections, sync, canonical voucher preview, and booking |
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
 | `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, scenarios, dimension budgets, balance/liquidity budgets, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
@@ -102,7 +102,7 @@ search this folder for the old label.
 | `myntos-byraa` | Accounting bureau workspace (`byrå`): AML/KYC checks, GRFS engagement letters (`oppdragsavtale` PDF), client checklists, voucher comments, 2FA policy status, and OAuth/MCP discovery |
 | `myntos-bank` | Bank statements, matching lines, a voucher for a bank line |
 | `myntos-betalinger` | ISO 20022 `pain.001`/`pain.002` payment batches (`remittering`), Nets OCR Giro and `camt.054` KID matching, bank-to-GL reconciliation, voucher splitting across bank lines, and Open Banking PSD2 consent status |
-| `myntos-firmakort` | Corporate credit cards (`firmakort`): Eurocard/DNB/Nordea/Pleo/Mynt CSV import, receipt matching, booking on 2490/1920, and monthly card settlement |
+| `myntos-firmakort` | Corporate credit cards (`firmakort`): Eurocard/DNB/Nordea/Pleo/Mynt CSV import, receipt matching, booking on 2385/1920, and monthly card settlement |
 | `myntos-mva` | The VAT period, its review, the settings |
 | `myntos-mva-registrering` | MVA registration goal (50 000 kr / 140 000 kr rolling 12-month threshold), etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) |
 | `myntos-mva-justering` | VAT adjustments (spesifikasjoner) |
@@ -122,7 +122,7 @@ search this folder for the old label.
 | `myntos-aksjonaer` | An aksjeselskap's shareholder register (aksjeeierbok), Altinn 3 systembruker status, Skatteetaten prefill, and Aksjonærregisteroppgaven (RF-1086) |
 | `myntos-aarsregnskap` | An aksjeselskap's annual accounts (årsregnskap, RR-0002), small-company notes, minutes PDFs, and Altinn 3 filing to Regnskapsregisteret |
 | `myntos-lonn` | Payroll (lønn): settings, employees, employments, 2026 Skattekort, AGA zones, feriepenger, OTP, `naturalytelser`, `utleggstrekk`, custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`, immutable LONN runs/reversals, and payslip PDFs |
-| `myntos-ansattportal` | Employee self-service portal (`Min lønn`): own masked profile, skattekort status, payslip PDFs, and annual Sammenstillingsoppgave |
+| `myntos-ansattportal` | Employee self-service portal (`ansatt.myntos.no`, zero-books `ansatt` role): own masked profile, skattekort, payslip PDFs, Sammenstillingsoppgave, own & open shifts + swaps, vacation/absence, utlegg/reise + OCR, and isolated private employee KI chat |
 | `myntos-fravaer` | Vacation balances (`feriesaldo`), absence requests/approvals, sick-leave follow-ups, 1-click NAV refund drafts, and NAV Inntektsmelding XML/PDF |
 | `myntos-hr` | HR and personnel (`personalmappe`), post-July-2024 aml. § 14-6 employment contract PDFs, onboarding/offboarding checklists, certificate expiry alerts, and equipment register |
 | `myntos-amelding` | Monthly A-melding (A02) preview and direct submission to Skatteetaten, A03 feedback/payment KIDs, A07 vs. LONN ledger reconciliation, and annual Sammenstillingsoppgave PDFs |
@@ -259,30 +259,30 @@ features in the order a person does.
 
 | Area folder | Pages it explains | Matching skill |
 | --- | --- | --- |
-| `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/`, `/selvhosting/` | – |
+| `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/frigjor-epost/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/`, `/selvhosting/` | – |
 | `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/`, `/forening/`, `/avtaler/`, `/dokumentarkiv/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp`, `myntos-forening`, `myntos-avtaler`, `myntos-dokumentarkiv` |
 | `payments` | `/kontantstrom/`, `/oppgjor/`, `/firmakort/` | `myntos-kontantstrom`, `myntos-oppgjor`, `myntos-koblinger`, `myntos-firmakort` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/`, `/budsjett/`, `/likviditet/`, `/konsern/`, `/klimaregnskap/` | `myntos-regnskap`, `myntos-budsjett`, `myntos-likviditet`, `myntos-konsern`, `myntos-klima` |
 | `analysis` | `/analyse/` | `myntos-analyse` |
-| `invoices` | `/faktura/`, `/massefakturering/`, `/vis-dokument/`, `/produkter/`, `/lager/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/autopost/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-utsendelse`, `myntos-produkter`, `myntos-lager`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-autopost`, `myntos-leverandorfaktura`, `myntos-attestering` |
+| `invoices` | `/faktura/`, `/massefakturering/`, `/vis-dokument/`, `/produkter/`, `/lager/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/autopost/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-utsendelse`, `myntos-purring`, `myntos-produkter`, `myntos-lager`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-autopost`, `myntos-leverandorfaktura`, `myntos-attestering` |
 | `customers-and-suppliers` | `/parter/`, `/crm/` | `myntos-parter`, `myntos-crm` |
 | `bank` | `/bank/`, `/betalinger/`, `/kid-og-ocr/` | `myntos-bank`, `myntos-betalinger` |
-| `vat` | `/mva/`, `/mva-registrering/`, `/mva-justeringer/`, `/toll-og-mva/` | `myntos-mva`, `myntos-mva-registrering`, `myntos-mva-justering`, `myntos-utvidet` |
+| `vat` | `/mva/`, `/mva-registrering/`, `/mva-justeringer/`, `/toll-og-mva/`, `/voec-og-importmva/` | `myntos-mva`, `myntos-mva-registrering`, `myntos-mva-justering`, `myntos-utvidet` |
 | `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/`, `/avvikling/`, `/avstemming/`, `/perioder/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning`, `myntos-utvidet`, `myntos-avstemming`, `myntos-perioder` |
-| `tax-return` | `/skattemelding/` | `myntos-skattemelding` |
+| `tax-return` | `/skattemelding/`, `/verdipapirer/` | `myntos-skattemelding`, `myntos-verdipapirer` |
 | `shareholders` | `/aksjonaer/`, and the «Altinn-tilkobling (systembruker)» card on `/organisasjon/` | `myntos-aksjonaer` |
 | `annual-accounts` | `/aarsregnskap/` | `myntos-aarsregnskap` |
-| `payroll` | `/lonn/`, `/timelister/`, `/vaktplan/`, `/fravaer/`, `/hr/`, `/min-lonn/`, `/amelding/` | `myntos-lonn`, `myntos-timer`, `myntos-vaktplan`, `myntos-fravaer`, `myntos-hr`, `myntos-ansattportal`, `myntos-amelding` |
+| `payroll` | `/lonn/`, `/timelister/`, `/vaktplan/`, `/fravaer/`, `/hr/`, `/min-lonn/`, `/amelding/` | `myntos-lonn`, `myntos-timer`, `myntos-timelister-ansatt`, `myntos-vaktplan`, `myntos-fravaer`, `myntos-hr`, `myntos-ansattportal`, `myntos-amelding` |
 | `chart-of-accounts` | `/kontoplan/` | `myntos-kontoplan` |
 | `departments` | `/avdelinger/` | `myntos-avdelinger` |
 | `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count and ENK tax cards on `/buskap/`, `/skattemelding/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
 | `saf-t` | `/saft/` | `myntos-saft` |
 | `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/`, `/databehandleravtale/` | `myntos-selskap`, `myntos-byraa`, `myntos-koblinger` |
-| `ai` | `/api/`, `/llms/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
+| `ai` | `/api/`, `/llms/`, `/ki/`, `/ki/about/`, `/ki/selvhosting/`, `/planer/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
 | `your-account` | `/konto/`, `/bytt-til-epost/`, `/bekreft-epostbytte/` | – |
-| `feedback` | `/tilbakemelding/`, `/status/`, `/sikkerhet/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding`, `myntos-connect` |
+| `feedback` | `/tilbakemelding/`, `/status/`, `/sikkerhet/`, `/kvantesikkerhet/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding`, `myntos-connect` |
 
 A new page goes into the area whose menu it sits under, or starts a new area,
 added to this table and to `llms.txt` in the same change.
@@ -382,7 +382,8 @@ decides something, what cannot be undone, who else sees it.
   "click save" when the button says «Lagre utkast» sends the person hunting.
 - **Say what cannot be undone before the step that does it**, and what the
   person will be asked to confirm.
-- **Say who may do it.** Roles (Leser, Medlem, Administrator, Eier) decide
+- **Say who may do it.** Roles (Ansatt, Tilbud og ordre, Salg og faktura,
+  Leser, Revisor, Medlem, Regnskapsfører, Administrator, Eier) decide
   what a person sees; an article that does not say so makes a Leser think the
   page is broken.
 - **Never ask for a key or a password.** The AI helping the person has no

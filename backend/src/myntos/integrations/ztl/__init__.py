@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from .ais import _ZtlAisMixin
 from .errors import (
-    _parse_date,
     _parse_datetime,
     _parse_decimal,
     is_missing_ocr_agreement_detail,
@@ -37,7 +36,6 @@ from .transport import (
     verify_webhook_signature,
 )
 from .types import (
-    _HTTP_TIMEOUT,
     DEFAULT_WEBHOOK_EVENT_TYPES,
     PRODUCTION_API_BASE_URL,
     PRODUCTION_OAUTH_SCOPE,
@@ -104,7 +102,6 @@ __all__ = [
     "SANDBOX_OIDC_BASE_URL",
     "SANDBOX_ONBOARDING_BASE_URL",
     "ZTL_CLIENT",
-    "_HTTP_TIMEOUT",
     "PsuContext",
     "ZtlAccount",
     "ZtlAccountBalance",
@@ -140,7 +137,6 @@ __all__ = [
     "ZtlWebhookSubscription",
     "ZtlWebhookSubscriptionCreated",
     "ZtlWebhookTestResult",
-    "_parse_date",
     "_parse_datetime",
     "_parse_decimal",
     "canonical_entries_snapshot_bytes",

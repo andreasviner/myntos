@@ -183,7 +183,7 @@ def test_proportional_vat_kompensasjon_and_oss_voec(ext_client: TestClient) -> N
     assert kdata["company_id"] == cid
     assert Decimal(kdata["total_eligible_vat_nok"]) > Decimal("150.00")
     assert "<meldingskategori>kompensasjon</meldingskategori>" in kdata["xml"]
-    assert "<spesifikasjon>kompensasjonsrett</spesifikasjon>" in kdata["xml"]
+    assert "<spesifikasjon>" not in kdata["xml"]
 
     komp_xml = ext_client.get(
         f"/api/v1/companies/{cid}/utvidet/mva/kompensasjon?year=2026&period=1&format=xml"
@@ -262,6 +262,76 @@ def test_proportional_vat_kompensasjon_and_oss_voec(ext_client: TestClient) -> N
     assert "text/csv" in oss_csv.headers["content-type"]
     assert "EU_OSS;SE;" in oss_csv.text
     assert "VOEC;NO;" in oss_csv.text
+
+
+def test_proportional_vat_api_requires_supplier_for_2400(ext_client: TestClient) -> None:
+    company = _setup_company(ext_client, email="prop-2400@example.no")
+    cid = company["id"]
+
+    customer_resp = write(
+        ext_client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"party_type": "kunde", "name": "Kunde AS", "country": "NO"},
+    )
+    assert customer_resp.status_code == 201, customer_resp.text
+    customer_id = customer_resp.json()["id"]
+
+    supplier_resp = write(
+        ext_client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"party_type": "leverandor", "name": "Utleier AS", "country": "NO"},
+    )
+    assert supplier_resp.status_code == 201, supplier_resp.text
+    supplier_id = supplier_resp.json()["id"]
+
+    base_payload = {
+        "occurred_on": "2026-02-10",
+        "gross_amount": "1250.00",
+        "vat_rate_percent": "25",
+        "deductible_percent": "60.00",
+        "cost_account_number": "6300",
+        "contra_account_number": "2400",
+        "description": "Delt husleie",
+    }
+
+    missing_party = write(
+        ext_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utvidet/mva/forholdsmessig/bokfor",
+        json=base_payload,
+    )
+    assert missing_party.status_code == 422, missing_party.text
+    assert missing_party.json()["code"] == "invalid_proportional_vat"
+
+    wrong_type = write(
+        ext_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utvidet/mva/forholdsmessig/bokfor",
+        json={**base_payload, "party_id": customer_id},
+    )
+    assert wrong_type.status_code == 422, wrong_type.text
+    assert wrong_type.json()["code"] == "invalid_proportional_vat"
+
+    booked = write(
+        ext_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utvidet/mva/forholdsmessig/bokfor",
+        json={**base_payload, "party_id": supplier_id},
+    )
+    assert booked.status_code == 201, booked.text
+    voucher_id = booked.json()["voucher_id"]
+
+    voucher = ext_client.get(f"/api/v1/companies/{cid}/bilag/{voucher_id}")
+    assert voucher.status_code == 200, voucher.text
+    credit_2400 = [
+        ln
+        for ln in voucher.json()["lines"]
+        if ln["account_number"] == "2400" and Decimal(ln["credit"]) == Decimal("1250.00")
+    ]
+    assert len(credit_2400) == 1
+    assert credit_2400[0]["party_name"] == "Utleier AS"
 
 
 # --- 4. Per-næring / per-kommune fixed asset grouping (#83) ---------------------

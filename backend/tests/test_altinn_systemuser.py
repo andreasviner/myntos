@@ -22,7 +22,6 @@ from myntos.integrations.altinn.systemuser import (
     SystemUserError,
     get_request,
     request_system_user,
-    requests_for_system,
 )
 
 CUSTOMER = "314067630"
@@ -221,31 +220,6 @@ async def test_only_an_accepted_request_counts_as_approved(
     )
     found = await get_request("token", REQUEST_ID, _settings())
     assert found.is_approved is approved
-
-
-async def test_listing_reads_the_data_envelope(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Altinn wraps the list in ``{"links": ..., "data": [...]}``."""
-    monkeypatch.setattr(
-        systemuser,
-        "_client",
-        _transport(
-            lambda request: httpx.Response(
-                200, json={"links": {}, "data": [_body("Accepted"), _body("New")]}
-            )
-        ),
-    )
-    found = await requests_for_system("token", _settings())
-    assert [r.is_approved for r in found] == [True, False]
-
-
-async def test_a_bare_list_is_accepted_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The envelope has changed shape before elsewhere in this package."""
-    monkeypatch.setattr(
-        systemuser,
-        "_client",
-        _transport(lambda request: httpx.Response(200, json=[_body("Accepted")])),
-    )
-    assert len(await requests_for_system("token", _settings())) == 1
 
 
 async def test_an_unreachable_altinn_names_the_host(

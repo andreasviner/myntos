@@ -7,6 +7,7 @@ import {
   type BankRule,
   type BankRuleDirection,
 } from '../api';
+import { refreshAfterWrite } from '../async_guards';
 import { validateRuleDraft } from '../bank-rules';
 import { el, setStatus, show } from '../dom';
 import { kroner } from '../format';
@@ -14,6 +15,7 @@ import { t, translateText } from '../i18n';
 import { narrowTaxSelect } from '../taxcodes';
 import {
   findEntryType,
+  mayRead,
   mayWrite,
   message,
   node,
@@ -31,8 +33,9 @@ import {
 } from './subledger_settlement';
 
 export interface RulesController {
-  refreshRules(): Promise<void>;
+  refreshRules(throwOnError?: boolean): Promise<void>;
   updateRulesSummary(): void;
+  rerenderRulesOnLangChange(): void;
 }
 
 export function createRulesController(ctx: BankPageContext): RulesController {
@@ -42,6 +45,8 @@ export function createRulesController(ctx: BankPageContext): RulesController {
   const ruleTaxEl = el<HTMLSelectElement>('#rule-tax-code');
   const rulePartyEl = el<HTMLSelectElement>('#rule-party');
   const ruleDimsEl = el<HTMLDivElement>('#rule-dimensions');
+  let rulesRequestSeq = 0;
+  let currentRules: BankRule[] = [];
 
   function syncRulePartyForType(typeCode: string, keepParty?: string): void {
     const prev = keepParty ?? rulePartyEl.value;
@@ -152,10 +157,13 @@ export function createRulesController(ctx: BankPageContext): RulesController {
 
   el<HTMLButtonElement>('#rules-starter-btn').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#rules-starter-btn');
+    if (!ctx.company || !mayWrite(ctx) || btn.disabled) return;
+    const companyId = ctx.company.id;
     btn.disabled = true;
     setStatus(ctx.rulesStatus, '');
-    installStarterBankRules(ctx.company.id)
-      .then(async (result) => {
+    installStarterBankRules(companyId)
+      .then((result) => {
+        if (ctx.company?.id !== companyId) return;
         const createdCount = result.created.length;
         const msg =
           createdCount === 0
@@ -167,10 +175,14 @@ export function createRulesController(ctx: BankPageContext): RulesController {
                 `La til ${createdCount} standardregler${result.skipped > 0 ? ` (${result.skipped} fantes fra før)` : ''}.`,
                 `Added ${createdCount} default rules${result.skipped > 0 ? ` (${result.skipped} already existed)` : ''}.`,
               );
-        setStatus(ctx.rulesStatus, msg, 'ok');
-        await Promise.all([refreshRules(), ctx.actions.refreshLines()]);
+        return refreshAfterWrite(
+          () => Promise.all([refreshRules(true), ctx.actions.refreshLines()]),
+          ctx.rulesStatus,
+          msg,
+        );
       })
       .catch((error: unknown) => {
+        if (ctx.company?.id !== companyId) return;
         setStatus(
           ctx.rulesStatus,
           message(
@@ -186,9 +198,12 @@ export function createRulesController(ctx: BankPageContext): RulesController {
 
   ruleForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    const submit = el<HTMLButtonElement>('#rule-submit');
+    if (!ctx.company || !mayWrite(ctx) || submit.disabled) return;
     setStatus(ctx.ruleFormStatus, '');
     const name = el<HTMLInputElement>('#rule-name').value.trim();
-    const priority = Number.parseInt(el<HTMLInputElement>('#rule-priority').value, 10);
+    const rawPriority = el<HTMLInputElement>('#rule-priority').value.trim();
+    const priority = /^\d+$/.test(rawPriority) ? Number.parseInt(rawPriority, 10) : Number.NaN;
     const direction = ruleDirectionEl.value as BankRuleDirection;
     const typeCode = ruleTypeEl.value;
     const matchText = el<HTMLInputElement>('#rule-match-text').value.trim();
@@ -244,26 +259,27 @@ export function createRulesController(ctx: BankPageContext): RulesController {
       active,
     };
 
-    const submit = el<HTMLButtonElement>('#rule-submit');
+    const companyId = ctx.company.id;
     submit.disabled = true;
     const wasNew = ctx.editingRuleId === null;
     const saving = wasNew
-      ? createBankRule(ctx.company.id, payload)
-      : updateBankRule(ctx.company.id, ctx.editingRuleId as number, payload);
+      ? createBankRule(companyId, payload)
+      : updateBankRule(companyId, ctx.editingRuleId as number, payload);
 
     saving
-      .then(async (saved) => {
+      .then((saved) => {
+        if (ctx.company?.id !== companyId) return;
         closeRuleForm();
-        setStatus(
+        return refreshAfterWrite(
+          () => Promise.all([refreshRules(true), ctx.actions.refreshLines()]),
           ctx.rulesStatus,
           wasNew
             ? t(`Opprettet bankregelen «${saved.name}».`, `Created bank rule "${saved.name}".`)
             : t(`Oppdaterte bankregelen «${saved.name}».`, `Updated bank rule "${saved.name}".`),
-          'ok',
         );
-        await Promise.all([refreshRules(), ctx.actions.refreshLines()]);
       })
       .catch((error: unknown) => {
+        if (ctx.company?.id !== companyId) return;
         setStatus(
           ctx.ruleFormStatus,
           message(error, t('Vi fikk ikke lagret bankregelen.', 'Could not save the bank rule.')),
@@ -356,11 +372,24 @@ export function createRulesController(ctx: BankPageContext): RulesController {
       );
       toggle.type = 'button';
       toggle.addEventListener('click', () => {
+        if (!mayWrite(ctx) || toggle.disabled || del.disabled) return;
+        const companyId = ctx.company.id;
         toggle.disabled = true;
-        updateBankRule(ctx.company.id, rule.id, { active: !rule.active })
-          .then(() => Promise.all([refreshRules(), ctx.actions.refreshLines()]))
+        del.disabled = true;
+        const nextActive = !rule.active;
+        updateBankRule(companyId, rule.id, { active: nextActive })
+          .then(() => {
+            if (ctx.company?.id !== companyId) return;
+            return refreshAfterWrite(
+              () => Promise.all([refreshRules(true), ctx.actions.refreshLines()]),
+              ctx.rulesStatus,
+              nextActive
+                ? t(`Aktiverte bankregelen «${rule.name}».`, `Activated bank rule "${rule.name}".`)
+                : t(`Pauset bankregelen «${rule.name}».`, `Paused bank rule "${rule.name}".`),
+            );
+          })
           .catch((error: unknown) => {
-            toggle.disabled = false;
+            if (ctx.company?.id !== companyId) return;
             setStatus(
               ctx.rulesStatus,
               message(
@@ -368,12 +397,17 @@ export function createRulesController(ctx: BankPageContext): RulesController {
                 t('Vi fikk ikke endret bankregelen.', 'Could not update the bank rule.'),
               ),
             );
+          })
+          .finally(() => {
+            toggle.disabled = false;
+            del.disabled = false;
           });
       });
 
       const del = node('button', t('Slett', 'Delete'), 'btn btn-ghost btn-small');
       del.type = 'button';
       del.addEventListener('click', () => {
+        if (!mayWrite(ctx) || del.disabled || toggle.disabled) return;
         const confirmed = window.confirm(
           t(
             `Slette bankregelen «${rule.name}»?\n\n` +
@@ -382,15 +416,24 @@ export function createRulesController(ctx: BankPageContext): RulesController {
               'Vouchers already posted from this rule will not be affected.',
           ),
         );
-        if (!confirmed) return;
+        if (!confirmed || !mayWrite(ctx) || del.disabled || toggle.disabled) return;
+        const companyId = ctx.company.id;
         del.disabled = true;
-        deleteBankRule(ctx.company.id, rule.id)
-          .then(async () => {
+        toggle.disabled = true;
+        deleteBankRule(companyId, rule.id)
+          .then(() => {
+            if (ctx.company?.id !== companyId) return;
             if (ctx.editingRuleId === rule.id) closeRuleForm();
-            await Promise.all([refreshRules(), ctx.actions.refreshLines()]);
+            return refreshAfterWrite(
+              () => Promise.all([refreshRules(true), ctx.actions.refreshLines()]),
+              ctx.rulesStatus,
+              t(`Slettet bankregelen «${rule.name}».`, `Deleted bank rule "${rule.name}".`),
+            );
           })
           .catch((error: unknown) => {
+            if (ctx.company?.id !== companyId) return;
             del.disabled = false;
+            toggle.disabled = false;
             setStatus(
               ctx.rulesStatus,
               message(
@@ -430,15 +473,29 @@ export function createRulesController(ctx: BankPageContext): RulesController {
     show(ctx.rulesCountPill, true);
   }
 
-  async function refreshRules(): Promise<void> {
+  function rerenderRulesOnLangChange(): void {
+    updateRulesSummary();
+    if (currentRules.length > 0) {
+      el('#rules-list').replaceChildren(...currentRules.map(ruleRow));
+    }
+  }
+
+  async function refreshRules(throwOnError = false): Promise<void> {
+    if (!ctx.company || !mayRead(ctx)) return;
+    const companyId = ctx.company.id;
+    const seq = ++rulesRequestSeq;
     try {
-      const rules = await listBankRules(ctx.company.id);
+      const rules = await listBankRules(companyId);
+      if (seq !== rulesRequestSeq || ctx.company?.id !== companyId) return;
+      currentRules = rules;
       ctx.rulesCount = rules.length;
       ctx.activeRulesCount = rules.filter((r) => r.active).length;
       updateRulesSummary();
       el('#rules-list').replaceChildren(...rules.map(ruleRow));
       show(el('#rules-empty'), rules.length === 0);
     } catch (error: unknown) {
+      if (seq !== rulesRequestSeq || ctx.company?.id !== companyId) return;
+      if (throwOnError) throw error;
       setStatus(
         ctx.rulesStatus,
         message(error, t('Vi fikk ikke hentet bankreglene.', 'Could not load bank rules.')),
@@ -446,5 +503,5 @@ export function createRulesController(ctx: BankPageContext): RulesController {
     }
   }
 
-  return { refreshRules, updateRulesSummary };
+  return { refreshRules, updateRulesSummary, rerenderRulesOnLangChange };
 }

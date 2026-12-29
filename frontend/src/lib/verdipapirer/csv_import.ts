@@ -11,10 +11,17 @@ import {
   type BrokerCsvPreviewRow,
   type BrokerCsvRowStatus,
 } from '../api';
+import { createRequestSequence, refreshAfterWrite } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { fileSize, formatDecimalDisplay, isoDate, kroner } from '../format';
 import { t } from '../i18n';
-import { cell, populatePaymentAccountSelect, type VerdipapirContext } from './state';
+import {
+  isFritaksmetodenIneligibleType,
+  parseApiDecimalToMicros,
+  parseApiDecimalToOre,
+  resolveCsvRowFritaksmetoden,
+} from '../verdipapirer';
+import { cell, markNoTranslate, populatePaymentAccountSelect, type VerdipapirContext } from './state';
 
 function isImportableKind(
   kind: BrokerCsvPreviewRow['event_kind'],
@@ -30,6 +37,7 @@ function eventKindLabel(kind: BrokerCsvPreviewRow['event_kind']): string {
       return t('Salg', 'Sell');
     case 'utbytte':
       return t('Utbytte', 'Dividend');
+    case 'cash_transfer':
     case 'overforing':
       return t('Overføring', 'Transfer');
     default:
@@ -72,6 +80,9 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
   let currentFile: File | null = null;
   let currentPreview: BrokerCsvPreview | null = null;
   let includedIndices = new Set<number>();
+  let newSecurityFritakOptIn = new Set<string>();
+  let importInFlight = false;
+  const previewSeq = createRequestSequence();
 
   function syncVisibility(): void {
     show(details, ctx.mayWrite());
@@ -83,7 +94,7 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
   }
 
   function updateImportButtonState(): void {
-    if (!currentPreview) {
+    if (!currentPreview || importInFlight || !ctx.mayWrite()) {
       importBtn.disabled = true;
       return;
     }
@@ -103,6 +114,7 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
   function renderPreview(preview: BrokerCsvPreview): void {
     currentPreview = preview;
     includedIndices = new Set<number>();
+    newSecurityFritakOptIn = new Set<string>();
     createMissingCb.checked = false;
 
     brokerTitle.textContent = t(
@@ -145,14 +157,34 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
       const li = document.createElement('li');
       const strong = document.createElement('strong');
       strong.textContent = sec.name;
+      markNoTranslate(strong);
       const meta = document.createElement('span');
       meta.className = 'muted';
       const isinPart = sec.isin ? ` · ISIN ${sec.isin}` : '';
-      const fritakPart = sec.suggested_fritaksmetoden_eligible
-        ? t(' · Fritaksmetoden: ja', ' · Exemption method: yes')
-        : t(' · Fritaksmetoden: nei', ' · Exemption method: no');
-      meta.textContent = `${isinPart} · ${sec.country_code} · ${sec.suggested_account_code}${fritakPart} (${sec.row_count})`;
+      meta.textContent = `${isinPart} · ${sec.country_code} · ${sec.suggested_account_code} (${sec.row_count})`;
       li.append(strong, meta);
+
+      // Rule 12 safe default: every new security starts with fritaksmetoden = false;
+      // users explicitly opt in per security after checking sktl. § 2-38 eligibility.
+      if (!isFritaksmetodenIneligibleType(sec.suggested_security_type)) {
+        const optInLabel = document.createElement('label');
+        optInLabel.className = 'verd-csv-check';
+        const optInCb = document.createElement('input');
+        optInCb.type = 'checkbox';
+        optInCb.checked = false;
+        optInCb.addEventListener('change', () => {
+          if (optInCb.checked) newSecurityFritakOptIn.add(sec.key);
+          else newSecurityFritakOptIn.delete(sec.key);
+        });
+        const optInText = document.createElement('span');
+        optInText.textContent = t(
+          'Omfattet av fritaksmetoden (skatteloven § 2-38, standard nei)',
+          'Covered by the exemption method (Tax Act § 2-38, default no)',
+        );
+        optInLabel.append(optInCb, optInText);
+        li.append(optInLabel);
+      }
+
       if (sec.warning) {
         const warn = document.createElement('div');
         warn.className = 'verd-csv-row-note';
@@ -177,7 +209,8 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
         row.event_date !== null &&
         row.status !== 'skipped' &&
         row.status !== 'duplicate';
-      if (selectable && (row.status === 'ready' || row.status === 'needs_review')) {
+      // Rule 12 safe default: only pre-check clean 'ready' rows; leave 'needs_review' unchecked until verified.
+      if (selectable && row.status === 'ready') {
         includedIndices.add(row.row_index);
       }
 
@@ -204,6 +237,7 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
       const secTd = document.createElement('td');
       const secTitle = document.createElement('div');
       secTitle.textContent = row.matched_security_name ?? row.security_name;
+      markNoTranslate(secTitle);
       secTd.append(secTitle);
       if (row.isin || row.will_create_security) {
         const sub = document.createElement('div');
@@ -226,8 +260,8 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
       }
 
       const feeParts: string[] = [];
-      if (Number(row.fee_amount) > 0) feeParts.push(kroner(row.fee_amount));
-      if (Number(row.withholding_tax) > 0) {
+      if ((parseApiDecimalToOre(row.fee_amount) ?? 0n) > 0n) feeParts.push(kroner(row.fee_amount));
+      if ((parseApiDecimalToOre(row.withholding_tax) ?? 0n) > 0n) {
         feeParts.push(
           t(`kildeskatt ${kroner(row.withholding_tax)}`, `withholding ${kroner(row.withholding_tax)}`),
         );
@@ -240,13 +274,16 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
       pill.textContent = statusBadgeLabel(row.status);
       statusTd.append(pill);
 
+      const qtyPositive = (parseApiDecimalToMicros(row.quantity) ?? 0n) > 0n;
+      const grossPositive = (parseApiDecimalToOre(row.gross_amount) ?? 0n) > 0n;
+
       tr.append(
         cbTd,
         cell(row.event_date ? isoDate(row.event_date) : '–', 'num'),
         cell(eventKindLabel(row.event_kind)),
         secTd,
-        cell(Number(row.quantity) > 0 ? formatDecimalDisplay(row.quantity) : '–', 'num'),
-        cell(Number(row.gross_amount) > 0 ? kroner(row.gross_amount) : '–', 'num'),
+        cell(qtyPositive ? formatDecimalDisplay(row.quantity) : '–', 'num'),
+        cell(grossPositive ? kroner(row.gross_amount) : '–', 'num'),
         cell(feeParts.length > 0 ? feeParts.join(' / ') : '–', 'num'),
         statusTd,
       );
@@ -258,15 +295,18 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
   }
 
   async function runPreview(): Promise<void> {
-    if (!currentFile) return;
+    if (!ctx.mayWrite() || importInFlight || !currentFile) return;
+    const ticket = previewSeq.next();
     setStatus(statusEl, t('Forhåndsviser megler-CSV …', 'Previewing broker CSV …'));
     previewBtn.disabled = true;
     importBtn.disabled = true;
     try {
       const preview = await previewBrokerCsv(ctx.company.id, currentFile);
+      if (!previewSeq.isCurrent(ticket)) return;
       setStatus(statusEl, '');
       renderPreview(preview);
     } catch (error: unknown) {
+      if (!previewSeq.isCurrent(ticket)) return;
       currentPreview = null;
       show(previewPanel, false);
       setStatus(
@@ -276,21 +316,27 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
           : t('Kunne ikke lese CSV-filen fra megler.', 'Could not read the broker CSV file.'),
       );
     } finally {
-      previewBtn.disabled = currentFile === null;
+      if (previewSeq.isCurrent(ticket)) {
+        previewBtn.disabled = importInFlight || currentFile === null;
+      }
     }
   }
 
   fileInput.addEventListener('change', () => {
+    if (importInFlight) return;
+    previewSeq.invalidate();
     const file = fileInput.files?.[0] ?? null;
     currentFile = file;
     currentPreview = null;
     show(previewPanel, false);
     setStatus(statusEl, '');
     if (file === null) {
+      fileNameEl.removeAttribute('data-no-translate');
       fileNameEl.textContent = t('Ingen fil valgt', 'No file selected');
       previewBtn.disabled = true;
       return;
     }
+    markNoTranslate(fileNameEl);
     fileNameEl.textContent = `${file.name} (${fileSize(file.size)})`;
     previewBtn.disabled = false;
     void runPreview();
@@ -305,7 +351,7 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
   });
 
   importBtn.addEventListener('click', () => {
-    if (!currentPreview) return;
+    if (!ctx.mayWrite() || importInFlight || !currentPreview) return;
     const rowsToImport: BrokerCsvImportRowPayload[] = [];
     for (const row of currentPreview.rows) {
       if (!includedIndices.has(row.row_index)) continue;
@@ -320,7 +366,11 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
         security_type: row.suggested_security_type,
         account_code: row.suggested_account_code,
         country_code: row.suggested_country_code,
-        fritaksmetoden_eligible: row.suggested_fritaksmetoden_eligible,
+        fritaksmetoden_eligible: resolveCsvRowFritaksmetoden(
+          row,
+          currentPreview.new_securities,
+          newSecurityFritakOptIn,
+        ),
         quantity: row.quantity,
         gross_amount: row.gross_amount,
         fee_amount: row.fee_amount,
@@ -336,6 +386,10 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
     const prevLabel =
       importBtn.textContent ??
       t('Importer valgte transaksjoner', 'Import selected transactions');
+    importInFlight = true;
+    previewSeq.invalidate();
+    fileInput.disabled = true;
+    previewBtn.disabled = true;
     importBtn.disabled = true;
     importBtn.textContent = t('Importerer …', 'Importing …');
     setStatus(statusEl, '');
@@ -351,6 +405,7 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
         currentFile = null;
         currentPreview = null;
         fileInput.value = '';
+        fileNameEl.removeAttribute('data-no-translate');
         fileNameEl.textContent = t('Ingen fil valgt', 'No file selected');
         previewBtn.disabled = true;
         show(previewPanel, false);
@@ -368,15 +423,14 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
                 `, ${res.skipped_duplicates} duplicates skipped`,
               )
             : '';
-        setStatus(
+        await refreshAfterWrite(
+          () => ctx.refresh(true),
           statusEl,
           t(
             `Importerte ${res.imported_count} transaksjoner i ${res.journal}${createdSecNote}${dupNote}.`,
             `Imported ${res.imported_count} transactions in ${res.journal}${createdSecNote}${dupNote}.`,
           ),
-          'ok',
         );
-        await ctx.refresh(true);
       })
       .catch((error: unknown) => {
         setStatus(
@@ -385,10 +439,13 @@ export function bindBrokerCsvImport(ctx: VerdipapirContext): { syncVisibility: (
             ? error.message
             : t('Kunne ikke importere transaksjonene.', 'Could not import the transactions.'),
         );
-        updateImportButtonState();
       })
       .finally(() => {
+        importInFlight = false;
+        fileInput.disabled = false;
+        previewBtn.disabled = currentFile === null;
         importBtn.textContent = prevLabel;
+        updateImportButtonState();
       });
   });
 

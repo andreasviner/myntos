@@ -105,13 +105,6 @@ def _build_fernet_chain(settings: Settings | None = None) -> tuple[Fernet, Multi
     return chain[0], MultiFernet(chain), len(chain)
 
 
-def _cipher(settings: Settings | None = None) -> Fernet | MultiFernet:
-    primary, multi, key_count = _build_fernet_chain(settings)
-    if key_count == 1:
-        return primary
-    return multi
-
-
 def _decode_legacy_plaintext_secret(blob: bytes) -> str | None:
     """Recognize a legacy unencrypted ``whsec_...`` secret without accepting arbitrary garbage."""
     prefix_bytes = WEBHOOK_SECRET_PREFIX.encode("ascii")
@@ -135,9 +128,9 @@ def is_webhooks_configured(settings: Settings | None = None) -> bool:
     return True
 
 
-def generate_signing_secret() -> str:
-    """Generate a fresh 256-bit webhook signing secret prefixed with ``whsec_``."""
-    return f"{WEBHOOK_SECRET_PREFIX}{secrets.token_urlsafe(32)}"
+def generate_signing_secret(*, prefix: str = WEBHOOK_SECRET_PREFIX) -> str:
+    """Generate a fresh 256-bit URL-safe webhook signing secret."""
+    return f"{prefix}{secrets.token_urlsafe(32)}"
 
 
 def seal_secret(raw_secret: str, *, settings: Settings | None = None) -> bytes:
@@ -208,8 +201,8 @@ async def reencrypt_webhook_secrets(
 
 def compute_signature(secret: str, timestamp: int, body: str | bytes) -> str:
     """Compute ``sha256=<hex HMAC-SHA256>`` over ``"{timestamp}.{body}"``."""
-    body_text = body.decode("utf-8") if isinstance(body, bytes) else body
-    signed_payload = f"{timestamp}.{body_text}".encode()
+    body_bytes = body if isinstance(body, bytes) else body.encode("utf-8")
+    signed_payload = f"{timestamp}.".encode("ascii") + body_bytes
     digest = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
     return f"sha256={digest}"
 

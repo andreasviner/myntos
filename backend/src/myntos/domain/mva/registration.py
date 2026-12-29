@@ -20,17 +20,16 @@ for etterfakturering, and ties together the complete four-step workflow:
 from __future__ import annotations
 
 import enum
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.core.i18n import is_english
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura import payments as faktura_payments
@@ -46,12 +45,16 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
-from myntos.domain.ledger.vatstatus import effective_registered_from
+from myntos.domain.ledger.vatstatus import effective_registered_from, registered_on
+from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import registration_diagnostics as reg_diag
 from myntos.domain.mva import tilbakegaaende as retro_domain
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.errors import InvalidAdjustmentError
 from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type
+from myntos.domain.mva.registration_diagnostics import (
+    ChecklistStep as ChecklistStep,
+)
 from myntos.domain.mva.registration_diagnostics import (
     ExcludedIncomeBucket as ExcludedIncomeBucket,
 )
@@ -65,7 +68,6 @@ from myntos.domain.mva.registration_diagnostics import (
 ZERO = Decimal("0.00")
 _ONE = Decimal("1")
 _HUNDRED = Decimal("100")
-_OSLO = ZoneInfo("Europe/Oslo")
 
 #: Statutory registration threshold for ordinary businesses (mval § 2-1 (1)).
 STANDARD_VAT_THRESHOLD = Decimal("50000.00")
@@ -90,17 +92,14 @@ class ThresholdStatus(enum.StrEnum):
     REGISTRERT = "registrert"
 
 
-def oslo_today() -> date:
-    """Current calendar date in Europe/Oslo."""
-    return utc_now().astimezone(_OSLO).date()
-
-
 def rolling_12m_window(as_of: date) -> tuple[date, date]:
     """Return inclusive ``(window_start, as_of)`` covering exactly 12 calendar months.
 
     Example: for ``2026-12-31`` returns ``(2026-01-01, 2026-12-31)``; for
     ``2026-06-15`` returns ``(2025-06-16, 2026-06-15)``. Handles Feb 29 cleanly.
     """
+    if as_of.year <= 1:
+        return date.min, as_of
     try:
         one_year_ago = as_of.replace(year=as_of.year - 1)
     except ValueError:
@@ -124,35 +123,54 @@ def _progress_percent(turnover: Decimal, threshold: Decimal) -> int:
     return min(100, max(0, int(raw)))
 
 
-def _document_taxable_net_and_nok(doc: SalesDocument) -> tuple[Decimal, Decimal]:
-    """Return ``(taxable_net, taxable_nok)`` for the threshold-eligible lines of ``doc``.
+def _is_etterfaktura_vatable_line(account_number: str, tax_code: str | None) -> bool:
+    """Whether a line will carry output VAT (not 0 % exempt/export) on etterfakturering."""
+    return (
+        _is_threshold_taxable_line(account_number, tax_code)
+        and account_number != "3120"
+        and tax_code not in {"5", "52"}
+    )
 
-    Excludes exempt (unntatt, 3200-3299 / tax code 6) and non-turnover (3300-3999)
-    lines so draft projections, crossing warnings, and etterfakturering estimates
-    agree with the ledger-based threshold calculation on mixed-activity invoices.
-    """
+
+def _document_eligible_net(
+    doc: SalesDocument, predicate: Callable[[str, str | None], bool]
+) -> Decimal:
+    """Net (ex. VAT) amount in document currency for lines matching ``predicate``."""
     computed = totals(doc)
     if computed.line_total <= ZERO or computed.tax_exclusive <= ZERO:
-        return ZERO, ZERO
+        return ZERO
     eligible_line_sum = sum(
         (
             line.net_amount
             for line in doc.lines
-            if _is_threshold_taxable_line(line.income_account_number, line.tax_code)
+            if predicate(line.income_account_number or "", line.tax_code)
         ),
         start=ZERO,
     )
     if eligible_line_sum <= ZERO:
-        return ZERO, ZERO
+        return ZERO
     if eligible_line_sum >= computed.line_total:
-        taxable_net = computed.tax_exclusive
-    else:
-        taxable_net = min(
-            computed.tax_exclusive,
-            (computed.tax_exclusive * eligible_line_sum / computed.line_total).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            ),
-        )
+        return computed.tax_exclusive
+    return min(
+        computed.tax_exclusive,
+        (computed.tax_exclusive * eligible_line_sum / computed.line_total).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        ),
+    )
+
+
+def _document_taxable_net_and_nok(doc: SalesDocument) -> tuple[Decimal, Decimal]:
+    """Return ``(taxable_net, taxable_nok)`` for the threshold-eligible lines of ``doc``.
+
+    Excludes exempt (unntatt, 3200-3299 / tax code 6) and non-turnover (3300-3999)
+    lines so draft projections and crossing warnings agree with the ledger-based
+    threshold calculation on mixed-activity invoices (including kap. 6 zero-rated
+    exports on 3120, which count toward the 50 000 kr threshold under mval § 2-1).
+    """
+    computed = totals(doc)
+    taxable_net = _document_eligible_net(doc, _is_threshold_taxable_line)
+    if taxable_net <= ZERO:
+        return ZERO, ZERO
     if doc.currency_code == "NOK":
         return taxable_net, taxable_net
     restated = nok_restatement(doc, computed)
@@ -164,6 +182,17 @@ def _document_taxable_net_and_nok(doc: SalesDocument) -> tuple[Decimal, Decimal]
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
     return taxable_net, taxable_nok
+
+
+def _document_etterfaktura_vatable_net(doc: SalesDocument) -> Decimal:
+    """Net amount on ``doc`` that will carry output VAT when etterfakturert.
+
+    Excludes exempt (3200-3299 / code 6) and zero-rated/export (3120 / codes 5, 52)
+    lines matching :func:`myntos.domain.mva.etterfakturering._resolve_line_tax_code`
+    so pure export invoices are never offered as dead-end etterfakturering
+    candidates and mixed domestic/export invoices estimate VAT on domestic lines only.
+    """
+    return _document_eligible_net(doc, _is_etterfaktura_vatable_line)
 
 
 @dataclass(frozen=True)
@@ -236,17 +265,6 @@ class CompletedEtterfaktura:
 
 
 @dataclass(frozen=True)
-class ChecklistStep:
-    """One guided step in the MVA registration transition."""
-
-    key: str
-    title: str
-    detail: str
-    done: bool
-    action_needed: bool
-
-
-@dataclass(frozen=True)
 class VatRegistrationOverview:
     """Complete MVA registration goal & transition workflow state."""
 
@@ -299,6 +317,14 @@ async def compute_threshold_snapshot(
             draft_would_cross=False,
         )
 
+    is_registered_today = registered_on(company, today)
+    until = company.vat_registered_until
+    turnover_start = (
+        max(window_start, until + timedelta(days=1))
+        if (not is_registered_today and until is not None and today > until)
+        else window_start
+    )
+
     rows = (
         await db.execute(
             select(
@@ -321,7 +347,7 @@ async def compute_threshold_snapshot(
                 Journal.company_id == company.id,
                 Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
                 Transaction.posted_at.is_not(None),
-                Transaction.gl_posting_date >= window_start,
+                Transaction.gl_posting_date >= turnover_start,
                 Transaction.gl_posting_date <= window_end,
                 Account.account_type == AccountType.INNTEKT,
                 Account.account_number >= "3000",
@@ -334,7 +360,7 @@ async def compute_threshold_snapshot(
     en = is_english()
     external_state = reg_diag.evaluate_external_prior_turnover(
         company,
-        window_start=window_start,
+        window_start=turnover_start,
         window_end=window_end,
         threshold_amount=threshold,
         en=en,
@@ -399,7 +425,7 @@ async def compute_threshold_snapshot(
 
     draft_count = 0
     draft_total = ZERO
-    if include_drafts and not company.vat_registered:
+    if include_drafts and not is_registered_today:
         drafts = list(
             await db.scalars(
                 select(SalesDocument)
@@ -420,10 +446,10 @@ async def compute_threshold_snapshot(
 
     projected = turnover + draft_total
     draft_would_cross = (
-        (not company.vat_registered) and (turnover <= threshold) and (projected > threshold)
+        (not is_registered_today) and (turnover <= threshold) and (projected > threshold)
     )
 
-    if company.vat_registered:
+    if is_registered_today:
         status = ThresholdStatus.REGISTRERT
     elif turnover > threshold:
         status = ThresholdStatus.PASSERT
@@ -437,7 +463,7 @@ async def compute_threshold_snapshot(
         window_start=window_start,
         window_end=window_end,
         status=status,
-        vat_registered=bool(company.vat_registered),
+        vat_registered=is_registered_today,
         vat_registered_from=company.vat_registered_from,
         threshold_amount=threshold,
         charitable_threshold=charitable,
@@ -475,8 +501,10 @@ async def draft_threshold_warning(
     as_of: date | None = None,
 ) -> compliance.Violation | None:
     """Return a non-blocking compliance warning when a draft crosses the 50 000 kr threshold."""
+    ref_today = as_of or oslo_today()
     if (
-        company.vat_registered
+        registered_on(company, ref_today)
+        or (document.issue_date is not None and registered_on(company, document.issue_date))
         or company.orgnr is None
         or document.is_credit_note
         or bool(getattr(company, "vat_registration_goal_hidden", False))
@@ -543,15 +571,23 @@ async def _list_etterfakturering_state(
 ) -> tuple[tuple[EtterfakturaCandidate, ...], tuple[CompletedEtterfaktura, ...]]:
     """Find issued 0 % invoices that may need etterfakturering and those already handled."""
     reg_from = effective_registered_from(company, register_unit)
-    anchor_dates = [d for d in (snapshot.crossed_on, reg_from) if d is not None]
+    until = company.vat_registered_until
+    is_post_deregistration = until is not None and snapshot.as_of > until
+    anchor_dates = [
+        d
+        for d in (snapshot.crossed_on, None if is_post_deregistration else reg_from)
+        if d is not None
+    ]
     if anchor_dates:
         # Look slightly back from registration/crossing so an invoice issued in the
         # crossing period is always selectable.
         earliest = min(anchor_dates)
-        if snapshot.crossed_on is None and reg_from is not None:
+        if snapshot.crossed_on is None and reg_from is not None and not is_post_deregistration:
             earliest = reg_from - timedelta(days=90)
     else:
         earliest = snapshot.window_start
+    if is_post_deregistration and until is not None:
+        earliest = max(earliest, until + timedelta(days=1))
 
     # Load all issued non-VAT invoices from earliest onward.
     issued_zero = list(
@@ -584,12 +620,13 @@ async def _list_etterfakturering_state(
             .where(
                 SalesDocument.company_id == company.id,
                 SalesDocument.supplements_document_pk.is_not(None),
-                SalesDocument.status == InvoiceStatus.UTSTEDT,
             )
             .options(selectinload(SalesDocument.lines))
             .order_by(SalesDocument.issue_date.desc(), SalesDocument.id.desc())
         )
     )
+    # Exclude original invoices that already have ANY supplemental VAT invoice
+    # (issued or draft) so candidates match etterfakturering._validate_original_for_etterfaktura.
     supplemented_ids = {
         int(doc.supplements_document_pk)
         for doc in supplemented_docs
@@ -614,11 +651,18 @@ async def _list_etterfakturering_state(
         for doc in issued_zero:
             if doc.id in credited_ids or doc.id in supplemented_ids:
                 continue
+            if (
+                snapshot.status is ThresholdStatus.REGISTRERT
+                and until is not None
+                and doc.issue_date is not None
+                and doc.issue_date > until
+            ):
+                continue
             doc_totals = totals(doc)
             if doc_totals.tax_total > ZERO or doc_totals.tax_exclusive <= ZERO:
                 continue
-            taxable_net, _ = _document_taxable_net_and_nok(doc)
-            if taxable_net <= ZERO:
+            vatable_net = _document_etterfaktura_vatable_net(doc)
+            if vatable_net <= ZERO:
                 continue
             settlement = await faktura_payments.settlement_of(db, company=company, document=doc)
             if settlement is not None and (
@@ -627,7 +671,7 @@ async def _list_etterfakturering_state(
                 continue
             assert doc.issue_date is not None  # noqa: S101
             assert doc.document_number is not None  # noqa: S101
-            est_vat = (taxable_net * Decimal("0.25")).quantize(
+            est_vat = (vatable_net * Decimal("0.25")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
             candidates.append(
@@ -647,6 +691,12 @@ async def _list_etterfakturering_state(
 
     completed: list[CompletedEtterfaktura] = []
     for doc in supplemented_docs:
+        # Only list active issued supplemental VAT invoices as completed (skip
+        # unissued drafts and credited supplemental invoices such as after
+        # redating, which credits the old one and preserves
+        # supplements_document_pk on the active replacement).
+        if doc.status != InvoiceStatus.UTSTEDT or doc.id in credited_ids:
+            continue
         assert doc.supplements_document_pk is not None  # noqa: S101
         assert doc.issue_date is not None  # noqa: S101
         assert doc.document_number is not None  # noqa: S101
@@ -676,159 +726,19 @@ def _build_checklist(
     completed: tuple[CompletedEtterfaktura, ...],
     retroactive: retro_domain.RetroactiveState,
 ) -> tuple[ChecklistStep, ...]:
-    en = is_english()
-    limit_str = _format_kr(snapshot.threshold_amount, en=en)
-    threshold_reached = snapshot.status in {ThresholdStatus.PASSERT, ThresholdStatus.REGISTRERT}
-    is_reg = snapshot.vat_registered
-    has_pending_etter = len(candidates) > 0
-    etter_done = is_reg and not has_pending_etter
-    retro_done = is_reg and (
-        retroactive.total_claimed_vat > ZERO or len(retroactive.candidates) == 0
-    )
-
-    return (
-        ChecklistStep(
-            key="threshold",
-            title=(
-                f"Reach {limit_str} in 12 months" if en else f"Passer {limit_str} på 12 måneder"
-            ),
-            detail=(
-                (
-                    f"Crossed on {snapshot.crossed_on.isoformat()}."
-                    if snapshot.crossed_on
-                    else "Threshold reached or already VAT-registered."
-                )
-                if threshold_reached
-                else f"{_format_kr(snapshot.remaining_amount, en=True)} remaining."
-            )
-            if en
-            else (
-                (
-                    f"Passert {snapshot.crossed_on.strftime('%d.%m.%Y')}."
-                    if snapshot.crossed_on
-                    else "Grensen er nådd eller selskapet er allerede mva-registrert."
-                )
-                if threshold_reached
-                else f"{_format_kr(snapshot.remaining_amount)} gjenstår."
-            ),
-            done=threshold_reached,
-            action_needed=False,
-        ),
-        ChecklistStep(
-            key="register",
-            title=(
-                "Register in Merverdiavgiftsregisteret"
-                if en
-                else "Registrer i Merverdiavgiftsregisteret"
-            ),
-            detail=(
-                (
-                    f"Registered from {snapshot.vat_registered_from.isoformat()}."
-                    if snapshot.vat_registered_from
-                    else "Active in Myntos."
-                )
-                if is_reg
-                else (
-                    "Submit registration at Skatteetaten and activate it here once approved."
-                    if threshold_reached
-                    else "Apply once taxable turnover passes the threshold."
-                )
-            )
-            if en
-            else (
-                (
-                    f"Registrert fra {snapshot.vat_registered_from.strftime('%d.%m.%Y')}."
-                    if snapshot.vat_registered_from
-                    else "Aktivert i Myntos."
-                )
-                if is_reg
-                else (
-                    (
-                        "Send søknad hos Skatteetaten og aktiver mva-registrering her når den "
-                        "er godkjent."
-                    )
-                    if threshold_reached
-                    else "Søk når avgiftspliktig omsetning passerer grensen."
-                )
-            ),
-            done=is_reg,
-            action_needed=threshold_reached and not is_reg,
-        ),
-        ChecklistStep(
-            key="etterfakturering",
-            title=(
-                "Invoice VAT retroactively (etterfakturering)"
-                if en
-                else "Etterfakturer mva på kryssingsfakturaer"
-            ),
-            detail=(
-                (
-                    (
-                        f"{len(candidates)} invoice(s) without VAT ready for supplemental VAT "
-                        "invoicing."
-                    )
-                    if has_pending_etter
-                    else (
-                        f"{len(completed)} invoice(s) updated with VAT."
-                        if completed
-                        else "No 0 % invoices waiting for VAT."
-                    )
-                )
-                if en
-                else (
-                    f"{len(candidates)} faktura(er) uten mva klare for etterfakturering."
-                    if has_pending_etter
-                    else (
-                        f"{len(completed)} faktura(er) er etterfakturert med mva."
-                        if completed
-                        else "Ingen 0 %-fakturaer som venter på etterfakturering."
-                    )
-                )
-            ),
-            done=etter_done,
-            action_needed=is_reg and has_pending_etter,
-        ),
-        ChecklistStep(
-            key="tilbakegaaende",
-            title=(
-                "Claim retroactive input VAT (§ 8-6)"
-                if en
-                else "Tilbakegående avgiftsoppgjør (§ 8-6)"
-            ),
-            detail=(
-                (
-                    (
-                        f"Claimed {_format_kr(retroactive.total_claimed_vat, en=True)} in "
-                        "pre-registration VAT."
-                    )
-                    if retroactive.total_claimed_vat > ZERO
-                    else (
-                        f"{len(retroactive.candidates)} pre-registration purchase(s) found "
-                        f"(est. {_format_kr(retroactive.estimated_recoverable_vat, en=True)})."
-                        if retroactive.candidates
-                        else "No eligible pre-registration purchases found."
-                    )
-                )
-                if en
-                else (
-                    (
-                        f"Krevd {_format_kr(retroactive.total_claimed_vat)} i inngående mva før "
-                        "registrering."
-                    )
-                    if retroactive.total_claimed_vat > ZERO
-                    else (
-                        f"{len(retroactive.candidates)} kjøp før registrering funnet "
-                        f"(anslått {_format_kr(retroactive.estimated_recoverable_vat)})."
-                        if retroactive.candidates
-                        else "Ingen aktuelle kjøp funnet før registreringsdatoen."
-                    )
-                )
-            ),
-            done=retro_done,
-            action_needed=is_reg
-            and retroactive.total_claimed_vat == ZERO
-            and len(retroactive.candidates) > 0,
-        ),
+    return reg_diag.build_registration_checklist(
+        threshold_amount=snapshot.threshold_amount,
+        threshold_reached=snapshot.status in {ThresholdStatus.PASSERT, ThresholdStatus.REGISTRERT},
+        is_registered=snapshot.vat_registered,
+        crossed_on=snapshot.crossed_on,
+        remaining_amount=snapshot.remaining_amount,
+        vat_registered_from=snapshot.vat_registered_from,
+        pending_etter_count=len(candidates),
+        completed_etter_count=len(completed),
+        total_claimed_vat=retroactive.total_claimed_vat,
+        retro_candidate_count=len(retroactive.candidates),
+        estimated_recoverable_vat=retroactive.estimated_recoverable_vat,
+        en=is_english(),
     )
 
 
@@ -882,7 +792,11 @@ async def get_registration_overview(
     # without showing a "become VAT-registered" goal on the overview.
     show_on_home = (not snapshot.goal_hidden) and (not snapshot.vat_registered)
 
-    suggested_from = snapshot.vat_registered_from or snapshot.crossed_on or snapshot.as_of
+    suggested_from = (
+        (snapshot.vat_registered_from if snapshot.vat_registered else None)
+        or snapshot.crossed_on
+        or snapshot.as_of
+    )
 
     return VatRegistrationOverview(
         snapshot=snapshot,
@@ -925,13 +839,9 @@ async def activate_vat_registration(
     vat_category: str | None = None,
 ) -> Company:
     """Activate VAT registration for ``company`` with its effective start date and termin length."""
-    if company.orgnr is None:
-        raise InvalidAdjustmentError(
-            "privatperson uten organisasjonsnummer kan ikke registreres i Merverdiavgiftsregisteret"
-        )
     if not 2000 <= vat_registered_from.year <= 2100:
         raise InvalidAdjustmentError("ugyldig registreringsdato for mva")
-
+    parsed_pt: PeriodType | None = None
     if vat_period_type is not None:
         try:
             parsed_pt = parse_period_type(vat_period_type)
@@ -943,10 +853,7 @@ async def activate_vat_registration(
             raise InvalidAdjustmentError(
                 "kvartalsvis termin gjelder bare omvendt avgiftsplikt for uregistrerte virksomheter"
             )
-        company.vat_period_type = parsed_pt.value
-    elif company.vat_period_type == PeriodType.TRE_MAANEDER.value:
-        company.vat_period_type = PeriodType.TO_MAANEDER.value
-
+    cleaned_cat: str | None = None
     if vat_category is not None:
         cleaned_cat = vat_category.strip()
         if cleaned_cat not in {
@@ -956,10 +863,44 @@ async def activate_vat_registration(
             raise InvalidAdjustmentError(
                 "velg meldingstype alminnelig eller primaernaering ved mva-registrering"
             )
-        company.vat_category = cleaned_cat
-    elif company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
-        company.vat_category = Meldingskategori.ALMINNELIG.value
 
+    company = await naering_module.lock_company(db, company)
+    if company.orgnr is None:
+        raise InvalidAdjustmentError(
+            "privatperson uten organisasjonsnummer kan ikke registreres i Merverdiavgiftsregisteret"
+        )
+    if cleaned_cat is not None:
+        target_cat = cleaned_cat
+    elif company.vat_category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
+        target_cat = Meldingskategori.ALMINNELIG.value
+    else:
+        target_cat = naering_module.main_category(company).value
+
+    if parsed_pt is not None:
+        target_pt = parsed_pt
+    elif company.vat_period_type == PeriodType.TRE_MAANEDER.value:
+        target_pt = (
+            PeriodType.AAR
+            if target_cat == Meldingskategori.PRIMAERNAERING.value
+            else PeriodType.TO_MAANEDER
+        )
+    else:
+        target_pt = naering_module.main_period_type(company)
+
+    if target_cat != company.vat_category:
+        await naering_module.guard_main_category(db, company, target_cat)
+    setup = await naering_module.load(db, company)
+    await naering_module.guard_period_type(
+        db,
+        company,
+        new_period_type=target_pt,
+        category=Meldingskategori(target_cat),
+        is_split=setup.is_split,
+        current_year=min(oslo_today().year, vat_registered_from.year),
+    )
+
+    company.vat_period_type = target_pt.value
+    company.vat_category = target_cat
     company.vat_registered = True
     company.vat_registered_from = vat_registered_from
     company.vat_registered_until = None

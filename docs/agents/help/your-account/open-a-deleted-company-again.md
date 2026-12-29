@@ -30,8 +30,9 @@ Myntos.
 
 ## Steps
 
-1. Open the menu at the top right and press «Din konto»
-   (`https://myntos.no/konto/`).
+1. Open the menu at the top right, press «Din konto»
+   (`https://myntos.no/konto/`), and select the «Konto og sletting» tab
+   (`https://myntos.no/konto/#slett`).
 2. The card «Slettede selskaper» lists each company with its organisation
    number, the day it was deleted and «oppbevares til …», the last day it is
    kept. The card only appears when there is at least one.

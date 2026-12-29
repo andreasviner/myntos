@@ -15,12 +15,20 @@ import {
   type RecurringInvoice,
   type RecurringInvoicePayload,
 } from '../api';
+import {
+  createRequestSequence,
+  refreshAfterWrite,
+  refreshFailedNotice,
+  refreshSafely,
+  type RequestSequence,
+} from '../async_guards';
 import { invoiceEligibleBankAccounts } from '../bank_account_kinds';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kroner, todayIso } from '../format';
+import { isoDate, todayIso } from '../format';
 import { t } from '../i18n';
 import { button, cell } from './dom';
-import { localizedIntervalLabel } from './labels';
+import { formatMoney, localizedIntervalLabel } from './labels';
+import { catalogueRatePercent } from './lines';
 import {
   applyRecurringAiDraft,
   bindRecurringAiEvents,
@@ -64,7 +72,6 @@ export {
   populateRecurringParties,
   requestRecurringAiProposal,
   resetRecurringForm,
-  startEditRecurring,
   syncRecurringSettingsUI,
 };
 
@@ -176,6 +183,7 @@ export function resumePendingRecurringHandoff(ctx: FakturaContext): boolean {
 }
 
 async function saveRecurringForm(ctx: FakturaContext): Promise<void> {
+  if (ctx.dom.recurringSubmitBtn.disabled) return;
   setStatus(ctx.dom.recurringFormStatus, '');
   const built = buildRecurringPayloads(ctx, { forPreview: false });
   if (!built.ok) {
@@ -206,7 +214,6 @@ async function saveRecurringForm(ctx: FakturaContext): Promise<void> {
     }
     clearRecurringPreview();
     closeRecurringForm(ctx);
-    await refreshRecurring(ctx);
     const n = built.items.length;
     const isAutoSend = built.items[0].payload.automation_mode === 'auto_send';
     const savedMsg =
@@ -225,7 +232,7 @@ async function saveRecurringForm(ctx: FakturaContext): Promise<void> {
           : editingId === null
             ? t('Fast faktura lagret.', 'Recurring invoice saved.')
             : t('Fast faktura oppdatert.', 'Recurring invoice updated.');
-    setStatus(ctx.dom.recurringStatus, savedMsg, 'ok');
+    await refreshAfterWrite(() => refreshRecurring(ctx), ctx.dom.recurringStatus, savedMsg);
     el('#recurring-list-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (error: unknown) {
     const msg =
@@ -259,9 +266,10 @@ export function renderRecurring(ctx: FakturaContext): void {
     titleWrap.className = 'rec-title-cell';
     const titleStrong = document.createElement('strong');
     titleStrong.textContent = tpl.title;
+    titleStrong.setAttribute('data-no-translate', '');
     const titleSub = document.createElement('span');
     titleSub.className = 'rec-title-sub';
-    const estimate = formatTemplateEstimate(tpl, (code) => ctx.actions.rateFor(code));
+    const estimate = formatTemplateEstimate(tpl, (code) => catalogueRatePercent(ctx, code));
     titleSub.textContent = `${localizedIntervalLabel(tpl.interval)} · ${estimate}`;
     titleWrap.append(titleStrong, titleSub);
     titleTd.append(titleWrap);
@@ -316,17 +324,15 @@ export function renderRecurring(ctx: FakturaContext): void {
 
     if (ctx.state.mayWrite && tpl.active) {
       if (tpl.automation_mode === 'auto_send') {
-        wrap.append(
-          button(t('Kjør nå', 'Run now'), () => {
-            void runExecuteSingle(ctx, tpl);
-          }),
-        );
+        const runBtn = button(t('Kjør nå', 'Run now'), () => {
+          void runExecuteSingle(ctx, tpl, runBtn);
+        });
+        wrap.append(runBtn);
       } else {
-        wrap.append(
-          button(t('Opprett utkast nå', 'Create draft now'), () => {
-            void runGenerateSingle(ctx, tpl);
-          }),
-        );
+        const genBtn = button(t('Opprett utkast nå', 'Create draft now'), () => {
+          void runGenerateSingle(ctx, tpl, genBtn);
+        });
+        wrap.append(genBtn);
       }
     }
 
@@ -337,19 +343,23 @@ export function renderRecurring(ctx: FakturaContext): void {
     );
 
     if (ctx.state.mayWrite) {
+      const toggleBtn = button(tpl.active ? t('Pause', 'Pause') : t('Aktiver', 'Activate'), () => {
+        void toggleRecurringActive(ctx, tpl, toggleBtn);
+      });
+      const delBtn = button(t('Slett', 'Delete'), () => {
+        void removeRecurring(ctx, tpl, delBtn);
+      });
       wrap.append(
         button(t('Rediger', 'Edit'), () => startEditRecurring(ctx, tpl)),
-        button(tpl.active ? t('Pause', 'Pause') : t('Aktiver', 'Activate'), () => {
-          void toggleRecurringActive(ctx, tpl);
-        }),
-        button(t('Slett', 'Delete'), () => {
-          void removeRecurring(ctx, tpl);
-        }),
+        toggleBtn,
+        delBtn,
       );
     }
     actTd.append(wrap);
 
-    row.append(titleTd, cell(tpl.party_name), deliveryTd, nextTd, statusTd, actTd);
+    const partyCell = cell(tpl.party_name);
+    partyCell.setAttribute('data-no-translate', '');
+    row.append(titleTd, partyCell, deliveryTd, nextTd, statusTd, actTd);
     ctx.dom.recurringBody.append(row);
   }
 
@@ -362,24 +372,46 @@ export function renderRecurring(ctx: FakturaContext): void {
   syncRecurringGateUI(ctx);
 }
 
+const recurringRefreshSequences = new WeakMap<FakturaContext, RequestSequence>();
+
+function recurringRefreshSequence(ctx: FakturaContext): RequestSequence {
+  let seq = recurringRefreshSequences.get(ctx);
+  if (seq === undefined) {
+    seq = createRequestSequence();
+    recurringRefreshSequences.set(ctx, seq);
+  }
+  return seq;
+}
+
 export async function refreshRecurring(ctx: FakturaContext): Promise<void> {
-  ctx.state.recurringTemplates = await listRecurringInvoices(ctx.state.company.id);
+  const seq = recurringRefreshSequence(ctx);
+  const ticket = seq.next();
+  const companyId = ctx.state.company.id;
+  const templates = await listRecurringInvoices(companyId);
+  if (!seq.isCurrent(ticket) || ctx.state.company.id !== companyId) return;
+  ctx.state.recurringTemplates = templates;
   renderRecurring(ctx);
 }
 
-export async function runGenerateSingle(ctx: FakturaContext, tpl: RecurringInvoice): Promise<void> {
+export async function runGenerateSingle(
+  ctx: FakturaContext,
+  tpl: RecurringInvoice,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  if (trigger?.disabled) return;
+  if (trigger) trigger.disabled = true;
   setStatus(ctx.dom.recurringStatus, t('Oppretter fakturautkast …', 'Creating invoice draft …'), 'ok');
   try {
     const result = await generateRecurringDraft(ctx.state.company.id, tpl.id);
     clearRecurringPreview();
-    await Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]);
-    setStatus(
+    const draftAmount = formatMoney(result.draft.gross_total, result.draft.currency_code);
+    await refreshAfterWrite(
+      () => Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]),
       ctx.dom.recurringStatus,
       t(
-        `Opprettet fakturautkast for «${tpl.title}» (${kroner(result.draft.gross_total)}). Gå til fanen Fakturaer for å se over og utstede.`,
-        `Created invoice draft for "${tpl.title}" (${kroner(result.draft.gross_total)}). Go to the Invoices tab to review and issue.`,
+        `Opprettet fakturautkast for «${tpl.title}» (${draftAmount}). Gå til fanen Fakturaer for å se over og utstede.`,
+        `Created invoice draft for "${tpl.title}" (${draftAmount}). Go to the Invoices tab to review and issue.`,
       ),
-      'ok',
     );
   } catch (error: unknown) {
     setStatus(
@@ -388,10 +420,17 @@ export async function runGenerateSingle(ctx: FakturaContext, tpl: RecurringInvoi
         ? error.message
         : t('Kunne ikke opprette utkast.', 'Could not create draft.'),
     );
+  } finally {
+    if (trigger) trigger.disabled = false;
   }
 }
 
-export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoice): Promise<void> {
+export async function runExecuteSingle(
+  ctx: FakturaContext,
+  tpl: RecurringInvoice,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  if (trigger?.disabled) return;
   const isFutureDate = tpl.next_issue_date > todayIso();
   const confirmed = window.confirm(
     isFutureDate
@@ -405,6 +444,7 @@ export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoic
         ),
   );
   if (!confirmed) return;
+  if (trigger) trigger.disabled = true;
   const statusTarget = el('#recurring-preview-card').hidden
     ? ctx.dom.recurringStatus
     : el('#recurring-preview-status');
@@ -418,7 +458,6 @@ export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoic
   try {
     const result = await executeRecurringInvoice(ctx.state.company.id, tpl.id);
     clearRecurringPreview();
-    await Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]);
     const summary = result.run.delivery_summary ?? t('Utstedt.', 'Issued.');
     const message =
       result.document.status === 'utkast'
@@ -430,10 +469,11 @@ export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoic
             `Faktura ${result.document.document_number ?? ''} for «${tpl.title}»: ${summary}`,
             `Invoice ${result.document.document_number ?? ''} for "${tpl.title}": ${summary}`,
           );
-    setStatus(
-      ctx.dom.recurringStatus,
-      message,
-      result.run.status === 'delvis_sendt' ? 'error' : 'ok',
+    const tone = result.run.status === 'delvis_sendt' ? 'error' : 'ok';
+    setStatus(ctx.dom.recurringStatus, message, tone);
+    await refreshSafely(
+      () => Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]),
+      () => setStatus(ctx.dom.recurringStatus, refreshFailedNotice(message), tone),
     );
   } catch (error: unknown) {
     setStatus(
@@ -442,13 +482,28 @@ export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoic
         ? error.message
         : t('Kunne ikke kjøre den faste fakturaen.', 'Could not execute the recurring invoice.'),
     );
+  } finally {
+    if (trigger) trigger.disabled = false;
   }
 }
 
-export async function toggleRecurringActive(ctx: FakturaContext, tpl: RecurringInvoice): Promise<void> {
+export async function toggleRecurringActive(
+  ctx: FakturaContext,
+  tpl: RecurringInvoice,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  if (trigger?.disabled) return;
+  if (trigger) trigger.disabled = true;
   try {
-    await updateRecurringInvoice(ctx.state.company.id, tpl.id, { active: !tpl.active });
-    await refreshRecurring(ctx);
+    const nextActive = !tpl.active;
+    await updateRecurringInvoice(ctx.state.company.id, tpl.id, { active: nextActive });
+    await refreshAfterWrite(
+      () => refreshRecurring(ctx),
+      ctx.dom.recurringStatus,
+      nextActive
+        ? t(`Aktiverte «${tpl.title}».`, `Activated "${tpl.title}".`)
+        : t(`Satt «${tpl.title}» på pause.`, `Paused "${tpl.title}".`),
+    );
   } catch (error: unknown) {
     setStatus(
       ctx.dom.recurringStatus,
@@ -456,21 +511,33 @@ export async function toggleRecurringActive(ctx: FakturaContext, tpl: RecurringI
         ? error.message
         : t('Kunne ikke oppdatere malen.', 'Could not update the template.'),
     );
+  } finally {
+    if (trigger) trigger.disabled = false;
   }
 }
 
-export async function removeRecurring(ctx: FakturaContext, tpl: RecurringInvoice): Promise<void> {
+export async function removeRecurring(
+  ctx: FakturaContext,
+  tpl: RecurringInvoice,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  if (trigger?.disabled) return;
   if (
     !window.confirm(
       t(`Slette den faste fakturaen «${tpl.title}»?`, `Delete recurring invoice "${tpl.title}"?`),
     )
   )
     return;
+  if (trigger) trigger.disabled = true;
   try {
     await deleteRecurringInvoice(ctx.state.company.id, tpl.id);
     if (ctx.state.editingRecurringId === tpl.id) closeRecurringForm(ctx);
     closeRecurringHistory();
-    await refreshRecurring(ctx);
+    await refreshAfterWrite(
+      () => refreshRecurring(ctx),
+      ctx.dom.recurringStatus,
+      t(`Slettet «${tpl.title}».`, `Deleted "${tpl.title}".`),
+    );
   } catch (error: unknown) {
     setStatus(
       ctx.dom.recurringStatus,
@@ -478,6 +545,8 @@ export async function removeRecurring(ctx: FakturaContext, tpl: RecurringInvoice
         ? error.message
         : t('Kunne ikke slette malen.', 'Could not delete the template.'),
     );
+  } finally {
+    if (trigger) trigger.disabled = false;
   }
 }
 
@@ -526,6 +595,7 @@ export function bindRecurringEvents(ctx: FakturaContext): void {
   });
 
   ctx.dom.recurringGenerateDueBtn.addEventListener('click', () => {
+    if (ctx.dom.recurringGenerateDueBtn.disabled) return;
     ctx.dom.recurringGenerateDueBtn.disabled = true;
     setStatus(
       ctx.dom.recurringStatus,
@@ -533,30 +603,23 @@ export function bindRecurringEvents(ctx: FakturaContext): void {
       'ok',
     );
     void generateDueRecurringDrafts(ctx.state.company.id)
-      .then(async (results) => {
-        await Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]);
-        if (results.length === 0) {
-          setStatus(
-            ctx.dom.recurringStatus,
-            t(
-              'Ingen aktive faste fakturaer er forfalt per i dag.',
-              'No active recurring invoices are due today.',
-            ),
-            'ok',
-          );
-        } else {
-          setStatus(
-            ctx.dom.recurringStatus,
-            t(
-              `Opprettet ${results.length} fakturautkast. Åpne fanen Fakturaer for å kontrollere og utstede dem.`,
-              results.length === 1
-                ? 'Created 1 invoice draft. Open the Invoices tab to review and issue it.'
-                : `Created ${results.length} invoice drafts. Open the Invoices tab to review and issue them.`,
-            ),
-            'ok',
-          );
-        }
-      })
+      .then((results) =>
+        refreshAfterWrite(
+          () => Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]),
+          ctx.dom.recurringStatus,
+          results.length === 0
+            ? t(
+                'Ingen aktive faste fakturaer er forfalt per i dag.',
+                'No active recurring invoices are due today.',
+              )
+            : t(
+                `Opprettet ${results.length} fakturautkast. Åpne fanen Fakturaer for å kontrollere og utstede dem.`,
+                results.length === 1
+                  ? 'Created 1 invoice draft. Open the Invoices tab to review and issue it.'
+                  : `Created ${results.length} invoice drafts. Open the Invoices tab to review and issue them.`,
+              ),
+        ),
+      )
       .catch((error: unknown) => {
         setStatus(
           ctx.dom.recurringStatus,

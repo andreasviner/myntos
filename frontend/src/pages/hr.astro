@@ -134,7 +134,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
           <label class="field notes-field">
             <span>Notater (valgfritt)</span>
-            <textarea id="prof-notes" rows="2" maxlength="4000"></textarea>
+            <textarea id="prof-notes" rows="2" maxlength="2000"></textarea>
           </label>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary btn-small" id="prof-save-btn">
@@ -408,7 +408,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
           <label class="field notes-field">
             <span>Merknad (valgfritt)</span>
-            <input type="text" id="cert-notes" maxlength="1000" />
+            <input type="text" id="cert-notes" maxlength="500" />
           </label>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary btn-small" id="cert-save-btn">
@@ -498,7 +498,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </label>
             <label class="field">
               <span>Merknad (valgfritt)</span>
-              <input type="text" id="eq-notes" maxlength="1000" />
+              <input type="text" id="eq-notes" maxlength="500" />
             </label>
           </div>
           <div class="form-actions">
@@ -758,20 +758,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     createHrChecklistItem,
     createHrContract,
     createHrEquipment,
-    deleteHrCertificate,
-    deleteHrChecklistItem,
-    deleteHrContract,
-    deleteHrEquipment,
-    fetchHrContractPdf,
     getHrOverview,
     listHrCertificates,
     listHrChecklist,
     listHrContracts,
     listHrEquipment,
     listHrProfiles,
-    updateHrChecklistItem,
-    updateHrContract,
-    updateHrEquipment,
     upsertHrProfile,
     type HrCertificate,
     type HrChecklistItem,
@@ -786,18 +778,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     readHrContractPayload,
     readHrEquipmentPayload,
     readHrProfilePayload,
-    triggerPdfDownload,
   } from '../lib/hr_page/forms';
+  import {
+    renderCertificatesTable,
+    renderChecklistTable,
+    renderContractsTable,
+    renderEquipmentTable,
+    renderProfilesTable,
+  } from '../lib/hr_page/render';
+  import { createRequestSequence, refreshAfterWrite, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
-  import {
-    CONTRACT_TYPE_OPTIONS,
-    certificateExpiryMeta,
-    checklistProgress,
-    contractStatusMeta,
-    contractTypeLabel,
-  } from '../lib/hr';
+  import { companyOrgnrLabel, todayIso } from '../lib/format';
+  import { CONTRACT_TYPE_OPTIONS } from '../lib/hr';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -826,13 +819,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className) td.className = className;
-    td.textContent = text;
-    return td;
-  }
-
   function populateStaticControls(): void {
     const ctTypeSel = el<HTMLSelectElement>('#ct-type');
     ctTypeSel.replaceChildren(
@@ -858,6 +844,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ...employees.map((emp) => {
           const opt = document.createElement('option');
           opt.value = String(emp.id);
+          opt.dataset.noTranslate = '';
           opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
           return opt;
         }),
@@ -877,6 +864,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ...employees.map((emp) => {
         const opt = document.createElement('option');
         opt.value = String(emp.id);
+        opt.dataset.noTranslate = '';
         opt.textContent = emp.full_name;
         return opt;
       }),
@@ -914,7 +902,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function openProfileForm(emp: Employee, prof?: HrProfile): void {
     setStatus(profileStatus, '');
     el<HTMLInputElement>('#prof-emp-id').value = String(emp.id);
-    el('#profile-form-title').textContent = `Personalmappe for ${emp.full_name}`;
+    const profName = document.createElement('span');
+    profName.dataset.noTranslate = '';
+    profName.textContent = emp.full_name;
+    el('#profile-form-title').replaceChildren(
+      document.createTextNode(t('Personalmappe for ', 'Personnel file for ')),
+      profName,
+    );
     el<HTMLInputElement>('#prof-title').value = prof?.job_title ?? '';
     el<HTMLInputElement>('#prof-dept').value = prof?.department_name ?? '';
     el<HTMLInputElement>('#prof-manager').value = prof?.manager_name ?? '';
@@ -929,415 +923,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function renderProfiles(): void {
-    const writable = mayWrite();
-    const byEmp = new Map<number, HrProfile>();
-    for (const p of profiles) byEmp.set(p.employee_id, p);
-
-    const tbody = el('#profiles-body');
-    tbody.replaceChildren(
-      ...employees.map((emp) => {
-        const prof = byEmp.get(emp.id);
-        const tr = document.createElement('tr');
-        const titleDept = prof?.job_title
-          ? `${prof.job_title}${prof.department_name ? ` · ${prof.department_name}` : ''}`
-          : prof?.department_name ?? 'Ikke utfylt';
-        const kin = prof?.next_of_kin_name
-          ? `${prof.next_of_kin_name}${prof.next_of_kin_relation ? ` (${prof.next_of_kin_relation})` : ''}${prof.next_of_kin_phone ? ` · ${prof.next_of_kin_phone}` : ''}`
-          : 'Ikke registrert';
-        const noticeProb = prof
-          ? `${prof.notice_period_months} mnd oppsigelse${prof.probation_end_date ? ` · prøvetid til ${isoDate(prof.probation_end_date)}` : ''}`
-          : 'Standard 3 mnd';
-
-        tr.append(
-          cell(`${emp.full_name} (${emp.fnr_masked})`),
-          cell(titleDept),
-          cell(prof?.manager_name ?? '–'),
-          cell(kin),
-          cell(noticeProb),
-        );
-
-        const actTd = document.createElement('td');
-        if (writable) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn btn-ghost btn-small';
-          btn.textContent = 'Endre personalmappe';
-          btn.addEventListener('click', () => openProfileForm(emp, prof));
-          actTd.append(btn);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#profiles-wrap'), employees.length > 0);
-    show(el('#profiles-empty'), employees.length === 0);
+    renderProfilesTable({ employees, profiles, writable: mayWrite(), onEdit: openProfileForm });
   }
 
   function renderContracts(): void {
-    const writable = mayWrite();
-    const tbody = el('#contracts-body');
-    tbody.replaceChildren(
-      ...contracts.map((ct) => {
-        const tr = document.createElement('tr');
-        const st = contractStatusMeta(ct.status);
-        const statusTd = document.createElement('td');
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.dataset.tone = st.tone;
-        badge.textContent = st.label;
-        statusTd.append(badge);
-
-        const period = `${isoDate(ct.start_date)}${ct.end_date ? ` – ${isoDate(ct.end_date)}` : ' (løpende)'} · ${ct.workplace} (${ct.weekly_hours} t/uke)`;
-        const pay = ct.monthly_salary
-          ? `${kroner(ct.monthly_salary)}/mnd`
-          : ct.hourly_rate
-            ? `${kroner(ct.hourly_rate)}/time`
-            : 'Etter avtale';
-
-        tr.append(
-          cell(ct.employee_name),
-          cell(`${ct.title} · ${contractTypeLabel(ct.contract_type)}`),
-          cell(period),
-          cell(pay),
-          statusTd,
-        );
-
-        const actTd = document.createElement('td');
-        const wrap = document.createElement('span');
-        wrap.className = 'table-actions';
-
-        const pdfBtn = document.createElement('button');
-        pdfBtn.type = 'button';
-        pdfBtn.className = 'btn btn-ghost btn-small';
-        pdfBtn.textContent = 'Last ned PDF';
-        pdfBtn.addEventListener('click', () => {
-          pdfBtn.disabled = true;
-          setStatus(contractsStatus, '');
-          void fetchHrContractPdf(company.id, ct.id)
-            .then((blob) => triggerPdfDownload(blob, `arbeidsavtale-${ct.id}.pdf`))
-            .catch((err: unknown) => {
-              setStatus(
-                contractsStatus,
-                err instanceof ApiError ? err.message : 'Klarte ikke å laste ned arbeidsavtale.',
-              );
-            })
-            .finally(() => {
-              pdfBtn.disabled = false;
-            });
-        });
-        wrap.append(pdfBtn);
-
-        if (writable) {
-          if (ct.status === 'utkast') {
-            const sendBtn = document.createElement('button');
-            sendBtn.type = 'button';
-            sendBtn.className = 'btn btn-ghost btn-small';
-            sendBtn.textContent = 'Send til signering';
-            sendBtn.addEventListener('click', () => {
-              sendBtn.disabled = true;
-              void updateHrContract(company.id, ct.id, { status: 'sendt' })
-                .then(() => refreshAll())
-                .catch((err: unknown) => {
-                  setStatus(
-                    contractsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere avtalestatus.',
-                  );
-                })
-                .finally(() => {
-                  sendBtn.disabled = false;
-                });
-            });
-            wrap.append(sendBtn);
-          }
-
-          if (ct.status === 'utkast' || ct.status === 'sendt') {
-            const signBtn = document.createElement('button');
-            signBtn.type = 'button';
-            signBtn.className = 'btn btn-primary btn-small';
-            signBtn.textContent = 'Marker signert';
-            signBtn.addEventListener('click', () => {
-              signBtn.disabled = true;
-              void updateHrContract(company.id, ct.id, { status: 'signert' })
-                .then(() => {
-                  setStatus(contractsStatus, 'Arbeidsavtalen er markert som signert.', 'ok');
-                  return refreshAll();
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    contractsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å markere som signert.',
-                  );
-                })
-                .finally(() => {
-                  signBtn.disabled = false;
-                });
-            });
-            wrap.append(signBtn);
-          }
-
-          if (ct.status === 'signert') {
-            const endBtn = document.createElement('button');
-            endBtn.type = 'button';
-            endBtn.className = 'btn btn-ghost btn-small';
-            endBtn.textContent = 'Avslutt';
-            endBtn.addEventListener('click', () => {
-              endBtn.disabled = true;
-              void updateHrContract(company.id, ct.id, { status: 'avsluttet' })
-                .then(() => refreshAll())
-                .catch((err: unknown) => {
-                  setStatus(
-                    contractsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å avslutte avtalen.',
-                  );
-                })
-                .finally(() => {
-                  endBtn.disabled = false;
-                });
-            });
-            wrap.append(endBtn);
-          }
-
-          if (ct.status === 'utkast') {
-            const delBtn = document.createElement('button');
-            delBtn.type = 'button';
-            delBtn.className = 'btn btn-ghost btn-small';
-            delBtn.textContent = 'Slett';
-            delBtn.addEventListener('click', () => {
-              delBtn.disabled = true;
-              void deleteHrContract(company.id, ct.id)
-                .then(() => refreshAll())
-                .catch((err: unknown) => {
-                  setStatus(
-                    contractsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å slette utkastet.',
-                  );
-                })
-                .finally(() => {
-                  delBtn.disabled = false;
-                });
-            });
-            wrap.append(delBtn);
-          }
-        }
-
-        actTd.append(wrap);
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#contracts-wrap'), contracts.length > 0);
-    show(el('#contracts-empty'), contracts.length === 0);
+    renderContractsTable({
+      companyId: company.id,
+      contracts,
+      writable: mayWrite(),
+      statusEl: contractsStatus,
+      onRefreshAll: refreshAll,
+    });
   }
 
   function renderChecklist(): void {
-    const writable = mayWrite();
-    const prog = checklistProgress(checklistItems);
-    el('#checklist-progress-badge').textContent =
-      prog.total > 0 ? `Fullført ${prog.done} av ${prog.total} (${prog.percent} %)` : 'Ingen punkter';
-
-    const tbody = el('#checklist-body');
-    tbody.replaceChildren(
-      ...checklistItems.map((item) => {
-        const tr = document.createElement('tr');
-        const cbTd = document.createElement('td');
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.checked = item.completed;
-        cb.disabled = !writable;
-        cb.setAttribute('aria-label', `Marker «${item.title}» som fullført`);
-        cb.addEventListener('change', () => {
-          cb.disabled = true;
-          void updateHrChecklistItem(company.id, item.id, { completed: cb.checked })
-            .then(() => refreshChecklistAndOverview())
-            .catch((err: unknown) => {
-              cb.checked = !cb.checked;
-              setStatus(
-                checklistStatus,
-                err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere oppgaven.',
-              );
-            })
-            .finally(() => {
-              cb.disabled = !writable;
-            });
-        });
-        cbTd.append(cb);
-
-        const titleTd = cell(item.title, item.completed ? 'task-done' : undefined);
-        const empTd = cell(item.employee_name);
-        const dueTd = cell(item.due_date ? isoDate(item.due_date) : '–');
-        const actTd = document.createElement('td');
-        if (writable) {
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            delBtn.disabled = true;
-            void deleteHrChecklistItem(company.id, item.id)
-              .then(() => refreshChecklistAndOverview())
-              .catch((err: unknown) => {
-                setStatus(
-                  checklistStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å slette oppgaven.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-          actTd.append(delBtn);
-        }
-        tr.append(cbTd, titleTd, empTd, dueTd, actTd);
-        return tr;
-      }),
-    );
-
-    show(el('#checklist-wrap'), checklistItems.length > 0);
-    show(el('#checklist-empty'), checklistItems.length === 0);
+    renderChecklistTable({
+      companyId: company.id,
+      items: checklistItems,
+      writable: mayWrite(),
+      statusEl: checklistStatus,
+      onRefresh: () => refreshChecklistAndOverview(true),
+    });
   }
 
   function renderCertificates(): void {
-    const writable = mayWrite();
-    const today = todayIso();
-    const tbody = el('#certs-body');
-    tbody.replaceChildren(
-      ...certificates.map((cert) => {
-        const tr = document.createElement('tr');
-        const expMeta = certificateExpiryMeta(cert.expires_at, today);
-        const statusTd = document.createElement('td');
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.dataset.tone = expMeta.tone;
-        badge.textContent = expMeta.label;
-        statusTd.append(badge);
-
-        const issuerParts = [cert.issuer, cert.certificate_number ? `Nr. ${cert.certificate_number}` : null].filter(
-          Boolean,
-        );
-        tr.append(
-          cell(cert.employee_name),
-          cell(cert.name),
-          cell(issuerParts.length > 0 ? issuerParts.join(' · ') : '–'),
-          cell(cert.expires_at ? isoDate(cert.expires_at) : 'Ingen'),
-          statusTd,
-        );
-
-        const actTd = document.createElement('td');
-        if (writable) {
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            delBtn.disabled = true;
-            void deleteHrCertificate(company.id, cert.id)
-              .then(() => refreshCertificatesAndOverview())
-              .catch((err: unknown) => {
-                setStatus(
-                  certsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å slette sertifikatet.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-          actTd.append(delBtn);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#certs-wrap'), certificates.length > 0);
-    show(el('#certs-empty'), certificates.length === 0);
+    renderCertificatesTable({
+      companyId: company.id,
+      certificates,
+      writable: mayWrite(),
+      statusEl: certsStatus,
+      onRefresh: () => refreshCertificatesAndOverview(true),
+    });
   }
 
   function renderEquipment(): void {
-    const writable = mayWrite();
-    const tbody = el('#equip-body');
-    tbody.replaceChildren(
-      ...equipmentList.map((eq) => {
-        const tr = document.createElement('tr');
-        const itemLabel = eq.serial_number ? `${eq.item_name} (SN: ${eq.serial_number})` : eq.item_name;
-        const retCell = document.createElement('td');
-        if (eq.returned_on) {
-          retCell.textContent = isoDate(eq.returned_on);
-        } else {
-          const badge = document.createElement('span');
-          badge.className = 'badge';
-          badge.dataset.tone = 'warning';
-          badge.textContent = 'Utlevert';
-          retCell.append(badge);
-        }
-        tr.append(
-          cell(eq.employee_name),
-          cell(itemLabel),
-          cell(isoDate(eq.handed_out_on)),
-          retCell,
-          cell(eq.value_nok ? kroner(eq.value_nok) : '–', 'num'),
-        );
-
-        const actTd = document.createElement('td');
-        if (writable) {
-          const wrap = document.createElement('span');
-          wrap.className = 'table-actions';
-          if (!eq.returned_on) {
-            const retBtn = document.createElement('button');
-            retBtn.type = 'button';
-            retBtn.className = 'btn btn-primary btn-small';
-            retBtn.textContent = 'Registrer innlevert';
-            retBtn.addEventListener('click', () => {
-              const dateRaw = window.prompt(
-                t('Innleveringsdato (ÅÅÅÅ-MM-DD):', 'Return date (YYYY-MM-DD):'),
-                todayIso(),
-              );
-              if (!dateRaw) return;
-              retBtn.disabled = true;
-              void updateHrEquipment(company.id, eq.id, { returned_on: dateRaw.trim() })
-                .then(() => {
-                  setStatus(equipStatus, 'Utstyret er registrert som innlevert.', 'ok');
-                  return refreshEquipmentAndOverview();
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    equipStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å registrere innlevering.',
-                  );
-                })
-                .finally(() => {
-                  retBtn.disabled = false;
-                });
-            });
-            wrap.append(retBtn);
-          }
-
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            delBtn.disabled = true;
-            void deleteHrEquipment(company.id, eq.id)
-              .then(() => refreshEquipmentAndOverview())
-              .catch((err: unknown) => {
-                setStatus(
-                  equipStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å slette utstyrsposten.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-          wrap.append(delBtn);
-          actTd.append(wrap);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#equip-wrap'), equipmentList.length > 0);
-    show(el('#equip-empty'), equipmentList.length === 0);
+    renderEquipmentTable({
+      companyId: company.id,
+      equipmentList,
+      writable: mayWrite(),
+      statusEl: equipStatus,
+      onRefresh: () => refreshEquipmentAndOverview(true),
+    });
   }
 
   function currentChecklistFilters(): { employeeId?: number; phase: HrChecklistPhase } {
@@ -1349,39 +975,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
   }
 
-  async function refreshChecklistAndOverview(): Promise<void> {
-    const [ov, cl] = await Promise.all([
-      getHrOverview(company.id),
-      listHrChecklist(company.id, currentChecklistFilters()),
-    ]);
-    checklistItems = cl;
-    renderOverview(ov);
-    renderChecklist();
+  const refreshAllSeq = createRequestSequence();
+  const checklistSeq = createRequestSequence();
+  const certsSeq = createRequestSequence();
+  const equipSeq = createRequestSequence();
+
+  async function refreshChecklistAndOverview(throwOnError = false): Promise<void> {
+    await runLatest(
+      checklistSeq,
+      () => Promise.all([getHrOverview(company.id), listHrChecklist(company.id, currentChecklistFilters())]),
+      ([ov, cl]) => { checklistItems = cl; renderOverview(ov); renderChecklist(); },
+      (err) => setStatus(checklistStatus, err instanceof ApiError ? err.message : 'Klarte ikke å laste HR-opplysninger.'),
+      throwOnError,
+    );
   }
 
-  async function refreshCertificatesAndOverview(): Promise<void> {
+  async function refreshCertificatesAndOverview(throwOnError = false): Promise<void> {
     const expOnly = el<HTMLInputElement>('#cert-expiring-only').checked;
-    const [ov, certs] = await Promise.all([
-      getHrOverview(company.id),
-      listHrCertificates(company.id, expOnly ? { expiringWithinDays: 60 } : undefined),
-    ]);
-    certificates = certs;
-    renderOverview(ov);
-    renderCertificates();
+    await runLatest(
+      certsSeq,
+      () => Promise.all([getHrOverview(company.id), listHrCertificates(company.id, expOnly ? { expiringWithinDays: 60 } : undefined)]),
+      ([ov, certs]) => { certificates = certs; renderOverview(ov); renderCertificates(); },
+      (err) => setStatus(certsStatus, err instanceof ApiError ? err.message : 'Klarte ikke å laste HR-opplysninger.'),
+      throwOnError,
+    );
   }
 
-  async function refreshEquipmentAndOverview(): Promise<void> {
+  async function refreshEquipmentAndOverview(throwOnError = false): Promise<void> {
     const unretOnly = el<HTMLInputElement>('#equip-unreturned-only').checked;
-    const [ov, eq] = await Promise.all([
-      getHrOverview(company.id),
-      listHrEquipment(company.id, unretOnly ? { unreturnedOnly: true } : undefined),
-    ]);
-    equipmentList = eq;
-    renderOverview(ov);
-    renderEquipment();
+    await runLatest(
+      equipSeq,
+      () => Promise.all([getHrOverview(company.id), listHrEquipment(company.id, unretOnly ? { unreturnedOnly: true } : undefined)]),
+      ([ov, eq]) => { equipmentList = eq; renderOverview(ov); renderEquipment(); },
+      (err) => setStatus(equipStatus, err instanceof ApiError ? err.message : 'Klarte ikke å laste HR-opplysninger.'),
+      throwOnError,
+    );
   }
 
   async function refreshAll(): Promise<void> {
+    const allTicket = refreshAllSeq.next();
+    const clTicket = checklistSeq.next();
+    const certTicket = certsSeq.next();
+    const equipTicket = equipSeq.next();
     const expOnly = el<HTMLInputElement>('#cert-expiring-only').checked;
     const unretOnly = el<HTMLInputElement>('#equip-unreturned-only').checked;
     const [emps, ov, profs, cts, certs, eq] = await Promise.all([
@@ -1392,14 +1027,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       listHrCertificates(company.id, expOnly ? { expiringWithinDays: 60 } : undefined),
       listHrEquipment(company.id, unretOnly ? { unreturnedOnly: true } : undefined),
     ]);
+    if (!refreshAllSeq.isCurrent(allTicket)) return;
     employees = emps;
     profiles = profs;
     contracts = cts;
-    certificates = certs;
-    equipmentList = eq;
+    if (certsSeq.isCurrent(certTicket)) certificates = certs;
+    if (equipSeq.isCurrent(equipTicket)) equipmentList = eq;
 
     syncEmployeeSelects();
-    checklistItems = await listHrChecklist(company.id, currentChecklistFilters());
+    const cl = await listHrChecklist(company.id, currentChecklistFilters());
+    if (!refreshAllSeq.isCurrent(allTicket)) return;
+    if (checklistSeq.isCurrent(clTicket)) checklistItems = cl;
 
     const writable = mayWrite();
     show(el('#contract-head-actions'), writable && employees.length > 0);
@@ -1408,12 +1046,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#toggle-cert-form'), writable && employees.length > 0);
     show(el('#toggle-equip-form'), writable && employees.length > 0);
 
-    renderOverview(ov);
+    if (checklistSeq.isCurrent(clTicket) && certsSeq.isCurrent(certTicket) && equipSeq.isCurrent(equipTicket)) {
+      renderOverview(ov);
+    }
     renderProfiles();
     renderContracts();
-    renderChecklist();
-    renderCertificates();
-    renderEquipment();
+    if (checklistSeq.isCurrent(clTicket)) renderChecklist();
+    if (certsSeq.isCurrent(certTicket)) renderCertificates();
+    if (equipSeq.isCurrent(equipTicket)) renderEquipment();
   }
 
   // Hendelseslyttere
@@ -1434,51 +1074,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   el('#eq-cancel-btn').addEventListener('click', () => show(equipForm, false));
 
-  el('#cl-emp-filter').addEventListener('change', () => {
-    setStatus(checklistStatus, '');
-    void refreshChecklistAndOverview();
-  });
-  el('#cl-phase-filter').addEventListener('change', () => {
-    setStatus(checklistStatus, '');
-    void refreshChecklistAndOverview();
-  });
-  el('#cert-expiring-only').addEventListener('change', () => {
-    setStatus(certsStatus, '');
-    void refreshCertificatesAndOverview();
-  });
-  el('#equip-unreturned-only').addEventListener('change', () => {
-    setStatus(equipStatus, '');
-    void refreshEquipmentAndOverview();
-  });
+  el('#cl-emp-filter').addEventListener('change', () => { setStatus(checklistStatus, ''); void refreshChecklistAndOverview(); });
+  el('#cl-phase-filter').addEventListener('change', () => { setStatus(checklistStatus, ''); void refreshChecklistAndOverview(); });
+  el('#cert-expiring-only').addEventListener('change', () => { setStatus(certsStatus, ''); void refreshCertificatesAndOverview(); });
+  el('#equip-unreturned-only').addEventListener('change', () => { setStatus(equipStatus, ''); void refreshEquipmentAndOverview(); });
 
   profileForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const btn = el<HTMLButtonElement>('#prof-save-btn');
-    btn.disabled = true;
+    if (!mayWrite() || btn.disabled) return;
     setStatus(profileStatus, '');
+    const parsed = readHrProfilePayload();
+    if (!parsed.ok) {
+      setStatus(profileStatus, parsed.error);
+      return;
+    }
     const empId = Number(el<HTMLInputElement>('#prof-emp-id').value);
-    void upsertHrProfile(company.id, empId, readHrProfilePayload())
+    if (!Number.isInteger(empId) || empId <= 0) return;
+    btn.disabled = true;
+    void upsertHrProfile(company.id, empId, parsed.payload)
       .then(() => {
         show(profileForm, false);
-        return refreshAll();
+        return refreshAfterWrite(refreshAll, pageStatus, t('Personalmappen er lagret.', 'Employee profile saved.'));
       })
-      .catch((err: unknown) => {
-        setStatus(
-          profileStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre personalmappen.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
+      .catch((err: unknown) => setStatus(profileStatus, err instanceof ApiError ? err.message : 'Klarte ikke å lagre personalmappen.'))
+      .finally(() => { btn.disabled = false; });
   });
 
   contractForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const btn = el<HTMLButtonElement>('#ct-save-btn');
-    btn.disabled = true;
+    if (!mayWrite() || btn.disabled) return;
     setStatus(contractFormStatus, '');
-    void createHrContract(company.id, readHrContractPayload())
+    const parsed = readHrContractPayload();
+    if (!parsed.ok) {
+      setStatus(contractFormStatus, parsed.error);
+      return;
+    }
+    btn.disabled = true;
+    void createHrContract(company.id, parsed.payload)
       .then(() => {
         contractForm.reset();
         el<HTMLInputElement>('#ct-start').value = todayIso();
@@ -1486,44 +1120,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el<HTMLInputElement>('#ct-probation').value = '6';
         el<HTMLInputElement>('#ct-notice').value = '3';
         show(contractForm, false);
-        setStatus(contractsStatus, 'Arbeidsavtalen er opprettet og klar for PDF-nedlasting.', 'ok');
-        return refreshAll();
+        return refreshAfterWrite(refreshAll, contractsStatus, 'Arbeidsavtalen er opprettet og klar for PDF-nedlasting.');
       })
-      .catch((err: unknown) => {
-        setStatus(
-          contractFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å opprette arbeidsavtalen.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
+      .catch((err: unknown) => setStatus(contractFormStatus, err instanceof ApiError ? err.message : 'Klarte ikke å opprette arbeidsavtalen.'))
+      .finally(() => { btn.disabled = false; });
   });
 
   el('#cl-template-btn').addEventListener('click', () => {
-    const empRaw = el<HTMLSelectElement>('#cl-emp-filter').value;
-    if (!empRaw) {
+    const btn = el<HTMLButtonElement>('#cl-template-btn');
+    if (!mayWrite() || btn.disabled) return;
+    const empId = Number(el<HTMLSelectElement>('#cl-emp-filter').value);
+    if (!Number.isSafeInteger(empId) || empId <= 0) {
       setStatus(checklistStatus, 'Velg en bestemt ansatt før du bruker norsk standardmal.');
       return;
     }
-    const btn = el<HTMLButtonElement>('#cl-template-btn');
     btn.disabled = true;
     setStatus(checklistStatus, '');
     const phase = el<HTMLSelectElement>('#cl-phase-filter').value as HrChecklistPhase;
     const refDate = el<HTMLInputElement>('#cl-ref-date').value || null;
     void applyHrChecklistTemplate(company.id, {
-      employee_id: Number(empRaw),
+      employee_id: empId,
       phase,
       reference_date: refDate,
     })
-      .then((created) => {
-        setStatus(
+      .then((created) =>
+        refreshAfterWrite(
+          () => refreshChecklistAndOverview(true),
           checklistStatus,
           `La til ${created.length} standardpunkter for ${phase === 'onboarding' ? 'onboarding' : 'offboarding'}.`,
-          'ok',
-        );
-        return refreshChecklistAndOverview();
-      })
+        ),
+      )
       .catch((err: unknown) => {
         setStatus(
           checklistStatus,
@@ -1537,18 +1163,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   checklistForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const empRaw = el<HTMLSelectElement>('#cl-emp-filter').value;
+    const btn = el<HTMLButtonElement>('#cl-add-btn');
+    if (!mayWrite() || btn.disabled) return;
+    const empId = Number(el<HTMLSelectElement>('#cl-emp-filter').value);
     const title = el<HTMLInputElement>('#cl-title').value.trim();
-    if (!empRaw || !title) {
+    if (!Number.isSafeInteger(empId) || empId <= 0 || !title) {
       setStatus(checklistStatus, 'Velg en bestemt ansatt og skriv inn oppgaven.');
       return;
     }
-    const btn = el<HTMLButtonElement>('#cl-add-btn');
     btn.disabled = true;
     setStatus(checklistStatus, '');
     const phase = el<HTMLSelectElement>('#cl-phase-filter').value as HrChecklistPhase;
     void createHrChecklistItem(company.id, {
-      employee_id: Number(empRaw),
+      employee_id: empId,
       phase,
       title,
       due_date: el<HTMLInputElement>('#cl-due').value || null,
@@ -1556,7 +1183,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(() => {
         el<HTMLInputElement>('#cl-title').value = '';
         el<HTMLInputElement>('#cl-due').value = '';
-        return refreshChecklistAndOverview();
+        return refreshAfterWrite(
+          () => refreshChecklistAndOverview(true),
+          checklistStatus,
+          t('Oppgaven er lagt til.', 'Task added.'),
+        );
       })
       .catch((err: unknown) => {
         setStatus(
@@ -1572,14 +1203,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   certForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const btn = el<HTMLButtonElement>('#cert-save-btn');
-    btn.disabled = true;
+    if (!mayWrite() || btn.disabled) return;
     setStatus(certFormStatus, '');
-    void createHrCertificate(company.id, readHrCertificatePayload())
+    const parsed = readHrCertificatePayload();
+    if (!parsed.ok) {
+      setStatus(certFormStatus, parsed.error);
+      return;
+    }
+    btn.disabled = true;
+    void createHrCertificate(company.id, parsed.payload)
       .then(() => {
         certForm.reset();
         show(certForm, false);
-        setStatus(certsStatus, 'Sertifikatet er registrert.', 'ok');
-        return refreshCertificatesAndOverview();
+        return refreshAfterWrite(
+          () => refreshCertificatesAndOverview(true),
+          certsStatus,
+          'Sertifikatet er registrert.',
+        );
       })
       .catch((err: unknown) => {
         setStatus(
@@ -1595,15 +1235,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   equipForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const btn = el<HTMLButtonElement>('#eq-save-btn');
-    btn.disabled = true;
+    if (!mayWrite() || btn.disabled) return;
     setStatus(equipFormStatus, '');
-    void createHrEquipment(company.id, readHrEquipmentPayload())
+    const parsed = readHrEquipmentPayload();
+    if (!parsed.ok) {
+      setStatus(equipFormStatus, parsed.error);
+      return;
+    }
+    btn.disabled = true;
+    void createHrEquipment(company.id, parsed.payload)
       .then(() => {
         equipForm.reset();
         el<HTMLInputElement>('#eq-handed').value = todayIso();
         show(equipForm, false);
-        setStatus(equipStatus, 'Utstyret er registrert som utlevert.', 'ok');
-        return refreshEquipmentAndOverview();
+        return refreshAfterWrite(
+          () => refreshEquipmentAndOverview(true),
+          equipStatus,
+          'Utstyret er registrert som utlevert.',
+        );
       })
       .catch((err: unknown) => {
         setStatus(

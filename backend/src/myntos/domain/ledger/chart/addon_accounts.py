@@ -21,6 +21,7 @@ from .constants import (
     GROUP_INTEREST_EXPENSE_ACCOUNT,
     HOLIDAY_PAY_EXPENSE_ACCOUNT,
     HOLIDAY_PAY_PAYABLE_ACCOUNT,
+    IMPORT_INPUT_VAT_ACCOUNT,
     LONG_TERM_BONDS_ACCOUNT,
     LONG_TERM_SHARES_ACCOUNT,
     MARKET_BONDS_ACCOUNT,
@@ -417,6 +418,16 @@ EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
         AccountType.EIENDEL,
         "balanseverdiForAnleggsmiddel",
         "1280",
+    ),
+    # On-demand import input VAT control account used by customs declarations
+    # (skatt_ekstra) and cleared onto 2740 by MVA settlement. Typed EIENDEL and
+    # grouped to kortsiktigGjeld/2740 exactly like 2710 Inngående merverdiavgift.
+    SeedAccount(
+        IMPORT_INPUT_VAT_ACCOUNT,
+        "Inngående merverdiavgift, innførsel",
+        AccountType.EIENDEL,
+        "kortsiktigGjeld",
+        "2740",
     ),
     SeedAccount(
         OTHER_SHORT_TERM_DEBT_ACCOUNT,

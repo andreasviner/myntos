@@ -44,6 +44,7 @@ from .schemas import (
 )
 
 router = APIRouter(tags=["timer"])
+_MAX_PG_INT32 = 2_147_483_647
 
 
 # --- Employee Time Settings (Ansattinnstillinger) ------------------------------------
@@ -321,12 +322,15 @@ async def list_timeliste_perioder(
     status_filter: Annotated[str | None, Query(alias="status")] = None,
     fra: Annotated[date | None, Query()] = None,
     til: Annotated[date | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[TimesheetPeriodResponse]:
     """List submitted, approved, rejected, and payroll-transferred timesheet periods.
 
     Optional query filters: ``employee_id``, ``status`` (``utkast``,
     ``innsendt``, ``godkjent``, ``avvist``, ``overfort_lonn``), ``fra``, and
-    ``til`` (ISO dates). Requires ``ledger:read``.
+    ``til`` (ISO dates). Paginate with ``limit`` (1 to 500, default 100) and
+    ``offset``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await timelister_service.list_timesheet_periods(
@@ -336,6 +340,8 @@ async def list_timeliste_perioder(
         status_filter=status_filter,
         date_from=fra,
         date_to=til,
+        limit=limit,
+        offset=offset,
     )
     return [_period_response(item) for item in items]
 

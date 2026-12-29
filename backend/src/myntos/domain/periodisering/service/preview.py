@@ -7,10 +7,16 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.ledger import dimensions, parties
+from myntos.domain.ledger import dimensions, parties, period_locks
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import PERIODISERING_ACCOUNTS_BY_NUMBER
-from myntos.domain.ledger.errors import AccountNotFoundError, InactiveAccountError
+from myntos.domain.ledger.dimensions import DimensionNotFoundError
+from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
+    InactiveAccountError,
+    PartyNotFoundError,
+    VoucherNotFoundError,
+)
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -33,7 +39,9 @@ from myntos.domain.periodisering.service.planning import (
     AccrualPreview,
     PreviewWarning,
     ReclassificationPreview,
+    _is_valid_pg_int32,
     _month_end,
+    _reject_control_chars,
     _ResolvedInput,
     build_installment_plan,
     parse_start_month,
@@ -43,6 +51,11 @@ from myntos.domain.periodisering.service.planning import (
 async def _resolve_input(
     db: AsyncSession, *, company: Company, data: AccrualInput
 ) -> _ResolvedInput:
+    _reject_control_chars(data.description)
+    _reject_control_chars(data.result_account_number)
+    _reject_control_chars(data.balance_account_number)
+    _reject_control_chars(data.start_month)
+    _reject_control_chars(data.note, multiline=True)
     description = data.description.strip()
     if not description:
         raise InvalidAccrualError("periodiseringen må ha en beskrivelse")
@@ -135,6 +148,8 @@ async def _resolve_input(
 
     source_transaction: Transaction | None = None
     if data.source_transaction_pk is not None:
+        if not _is_valid_pg_int32(data.source_transaction_pk):
+            raise VoucherNotFoundError("finner ikke bilaget")
         source_transaction = await ledger_service.get_voucher(
             db, company=company, voucher_pk=data.source_transaction_pk
         )
@@ -143,11 +158,22 @@ async def _resolve_input(
                 "kan ikke knytte periodisering til et reverseringsbilag; "
                 "velg det opprinnelige bilaget"
             )
+        reversed_source = await ledger_service._reversal_map(
+            db, [source_transaction.id], company_id=company.id
+        )
+        if source_transaction.id in reversed_source:
+            raise InvalidAccrualError(
+                "kan ikke knytte periodisering til et reversert bilag; velg et gyldig bilag"
+            )
 
     party: Party | None = None
     if data.party_pk is not None:
+        if not _is_valid_pg_int32(data.party_pk):
+            raise PartyNotFoundError("finner ikke kunden eller leverandøren")
         party = await parties.get_party(db, company=company, party_pk=data.party_pk)
 
+    if any(not _is_valid_pg_int32(vid) for vid in data.dimension_value_ids):
+        raise DimensionNotFoundError("finner ikke verdien")
     dimension_values = await dimensions.resolve(
         db, company=company, value_ids=data.dimension_value_ids
     )
@@ -201,11 +227,20 @@ async def _check_years_readonly(
     }
     earliest = min(years) if years else None
     wound_up = company.wound_up_on
+    dates_to_check: list[date] = [item.posting_date for item in resolved.installments]
+    if resolved.for_omklassifisering and resolved.reclassification_date is not None:
+        dates_to_check.append(resolved.reclassification_date)
+    locked_periods: set[tuple[int, int]] = set()
+    for ym in sorted({(d.year, d.month) for d in dates_to_check}):
+        if await period_locks.is_period_locked(db, company=company, year=ym[0], month=ym[1]):
+            locked_periods.add(ym)
+
     warnings: list[PreviewWarning] = []
     seen: set[tuple[str, int]] = set()
+    seen_periods: set[tuple[str, int, int]] = set()
 
     def inspect_date(day: date, *, label: str, block_closed: bool) -> None:
-        if wound_up is not None and day > wound_up:
+        if wound_up is not None and (day.year > wound_up.year or day > wound_up):
             key = ("etter_opplosning", day.year)
             if key not in seen:
                 seen.add(key)
@@ -247,6 +282,21 @@ async def _check_years_readonly(
                         message=(
                             f"Regnskapsåret {day.year} er avsluttet. Bilag i {day.year} kan ikke "
                             "bokføres før året eventuelt gjenåpnes under Årsavslutning."
+                        ),
+                    )
+                )
+        elif (day.year, day.month) in locked_periods:
+            pkey = ("periode_laast", day.year, day.month)
+            if pkey not in seen_periods:
+                seen_periods.add(pkey)
+                warnings.append(
+                    PreviewWarning(
+                        code="periode_laast",
+                        blocking=block_closed,
+                        message=(
+                            f"Perioden {day.year:04d}-{day.month:02d} er låst. Bilag i denne "
+                            "måneden kan ikke bokføres før perioden eventuelt låses opp under "
+                            "Periodelås."
                         ),
                     )
                 )

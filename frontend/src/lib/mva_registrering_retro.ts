@@ -6,6 +6,7 @@
  * MVA-melding merknad, and voucher reversals.
  */
 
+import { formatOreBigInt, parseDecimalToOreBigInt } from './amount';
 import {
   ApiError,
   createRetroactiveClaim,
@@ -32,13 +33,11 @@ export interface RetroController {
   wire: () => void;
 }
 
-/** Normalise Norwegian/English decimal input (`2 500,50` -> `2500.50`). */
+/** Normalise positive Norwegian/English decimal input (`2 500,50` -> `2500.50`) without floats. */
 export function parseMoneyInput(raw: string): string | null {
-  const cleaned = raw.replace(/\s+/g, '').replace(/,/g, '.').trim();
-  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
-  const num = Number(cleaned);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return num.toFixed(2);
+  const ore = parseDecimalToOreBigInt(raw, { emptyAsZero: false });
+  if (ore === null || ore <= 0n) return null;
+  return formatOreBigInt(ore);
 }
 
 function buildCodeSelect(selectedCode: string, disabled: boolean): HTMLSelectElement {
@@ -190,6 +189,7 @@ export function createRetroController(
   onReload: () => Promise<void>,
 ): RetroController {
   let latestOverview: MvaRegistrationOverview | null = null;
+  let copyTimer: number | undefined;
 
   function collectItems(): { items: RetroactiveItemInput[]; error: string | null } {
     const items: RetroactiveItemInput[] = [];
@@ -256,33 +256,35 @@ export function createRetroController(
   }
 
   function updateSummary(): void {
-    let totalCents = 0;
+    let totalOre = 0n;
     let count = 0;
     for (const tr of el<HTMLTableSectionElement>('#retro-candidates-body').querySelectorAll('tr')) {
       const cb = tr.querySelector<HTMLInputElement>('.retro-check');
       if (cb === null || !cb.checked) continue;
-      const vat = parseMoneyInput(
+      const ore = parseDecimalToOreBigInt(
         tr.querySelector<HTMLInputElement>('.retro-vat-input')?.value ?? '',
+        { emptyAsZero: false },
       );
-      if (vat !== null) {
-        totalCents += Math.round(Number(vat) * 100);
+      if (ore !== null && ore > 0n) {
+        totalOre += ore;
         count += 1;
       }
     }
     for (const tr of el<HTMLTableSectionElement>('#retro-manual-body').querySelectorAll('tr')) {
-      const vat = parseMoneyInput(
+      const ore = parseDecimalToOreBigInt(
         tr.querySelector<HTMLInputElement>('.retro-vat-input')?.value ?? '',
+        { emptyAsZero: false },
       );
-      if (vat !== null) {
-        totalCents += Math.round(Number(vat) * 100);
+      if (ore !== null && ore > 0n) {
+        totalOre += ore;
         count += 1;
       }
     }
     el('#retro-selected-count').textContent = t(
-      `${count} ${count === 1 ? 'kjøp valgt' : 'kjøp valgt'}`,
+      `${count} kjøp valgt`,
       `${count} ${count === 1 ? 'purchase' : 'purchases'} selected`,
     );
-    el('#retro-selected-total').textContent = kroner((totalCents / 100).toFixed(2));
+    el('#retro-selected-total').textContent = kroner(formatOreBigInt(totalOre));
   }
 
   function render(company: Company, data: MvaRegistrationOverview): void {
@@ -369,7 +371,7 @@ export function createRetroController(
         revBtn.textContent = t('Reverser', 'Reverse');
         revBtn.addEventListener('click', () => {
           const active = getCompany();
-          if (active === null) return;
+          if (active === null || !canInCompany(active, 'ledger:write')) return;
           revBtn.disabled = true;
           const claimStatus = el<HTMLParagraphElement>('#retro-claims-status');
           setStatus(claimStatus, '');
@@ -429,7 +431,8 @@ export function createRetroController(
         ?.writeText(text)
         .then(() => {
           btn.textContent = t('Kopiert', 'Copied');
-          window.setTimeout(() => {
+          window.clearTimeout(copyTimer);
+          copyTimer = window.setTimeout(() => {
             btn.textContent = t('Kopier merknad', 'Copy note');
           }, 2000);
         })
@@ -439,7 +442,7 @@ export function createRetroController(
     el<HTMLFormElement>('#retro-form').addEventListener('submit', (event) => {
       event.preventDefault();
       const company = getCompany();
-      if (company === null) return;
+      if (company === null || !canInCompany(company, 'ledger:write') || !latestOverview?.vat_registered) return;
       const statusEl = el<HTMLParagraphElement>('#retro-status');
       const { items, error } = collectItems();
       if (error !== null) {

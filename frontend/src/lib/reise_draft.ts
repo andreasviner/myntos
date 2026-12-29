@@ -6,11 +6,31 @@
  */
 
 import { normaliseAmount } from './amount';
-import type { TravelClaimItem, TravelDiettType, TravelItemKind } from './api';
-import type { TravelClaimItemFx, TravelClaimItemFxPayload } from './api_reise_utland';
+import type {
+  TravelClaimItem,
+  TravelDiettType,
+  TravelItemKind,
+  TravelRateScheme,
+  TravelRatesResponse,
+} from './api';
+import type {
+  ForeignDiettRate,
+  TravelClaimItemFx,
+  TravelClaimItemFxPayload,
+} from './api_reise_utland';
 import { formatDecimalInput, formatExchangeRateValue } from './format';
 import { t } from './i18n';
 import { parseNorwegianAmount } from './number_parse';
+import {
+  decimalToOre,
+  estimateDiett,
+  estimateForeignOutlayNok,
+  estimateKjoring,
+  estimateNattillegg,
+  estimateUtlegg,
+  oreToDecimal,
+  type SplitEstimate,
+} from './reise';
 
 export interface DraftLineState {
   item_kind: TravelItemKind;
@@ -141,6 +161,14 @@ export function draftLineToPayload(line: DraftLineState): TravelClaimItemFxPaylo
     }
     const grossRaw = line.gross_amount.trim();
     const grossOverride = grossRaw ? normaliseAmount(grossRaw, 2) : null;
+    if (grossRaw && (grossOverride === null || Number(grossOverride) <= 0)) {
+      throw new Error(
+        t(
+          'Oppgi et gyldig NOK-beløp over 0, eller la feltet stå tomt for automatisk omregning.',
+          'Enter a valid NOK amount greater than 0, or leave the field blank for automatic conversion.',
+        ),
+      );
+    }
     return {
       item_kind: 'utlegg',
       occurred_on: line.occurred_on,
@@ -171,4 +199,124 @@ export function draftLineToPayload(line: DraftLineState): TravelClaimItemFxPaylo
     tax_code: line.tax_code,
     account_number: line.account_number,
   };
+}
+
+/**
+ * Estimate one draft line (domestic/foreign mileage, diett, nattillegg, or NOK/FX outlay)
+ * using exact integer/BigInt øre arithmetic matching backend `domain/reise/rates.py`.
+ */
+export function estimateTravelDraftLine(
+  line: DraftLineState,
+  scheme: TravelRateScheme,
+  rates: Omit<TravelRatesResponse, 'company_id' | 'is_enk'>,
+  foreignDiettList: readonly ForeignDiettRate[],
+): SplitEstimate {
+  switch (line.item_kind) {
+    case 'kjoring': {
+      const km = normaliseAmount(line.km, 2) ?? '0';
+      return estimateKjoring(
+        {
+          km,
+          scheme,
+          passengers: line.passengers,
+          trailer: line.trailer,
+          offRoad: line.off_road,
+        },
+        rates,
+      );
+    }
+    case 'diett': {
+      if (line.country_code) {
+        const foreign = foreignDiettList.find((f) => f.code === line.country_code);
+        if (foreign) {
+          const fakeRates = {
+            ...rates,
+            diett: rates.diett.map((entry) => {
+              if (entry.code !== line.diett_type) return entry;
+              if (line.diett_type === 'over_hotell') {
+                return {
+                  ...entry,
+                  tax_free: foreign.tax_free_hotel,
+                  statens: foreign.tax_free_hotel,
+                  excess: '0.00',
+                };
+              }
+              if (line.diett_type === 'dag_6_12') {
+                return {
+                  ...entry,
+                  tax_free: foreign.tax_free_day_6_12,
+                  statens: foreign.statens_day_6_12,
+                  excess: foreign.excess_day_6_12,
+                };
+              }
+              if (line.diett_type === 'dag_over_12') {
+                return {
+                  ...entry,
+                  tax_free: foreign.tax_free_day_over_12,
+                  statens: foreign.statens_day_over_12,
+                  excess: foreign.excess_day_over_12,
+                };
+              }
+              if (line.diett_type === 'over_hybel_uten_kok') {
+                const statensOre = Math.max(
+                  decimalToOre(entry.statens),
+                  decimalToOre(foreign.daily_rate),
+                );
+                return {
+                  ...entry,
+                  tax_free: entry.tax_free,
+                  statens: oreToDecimal(statensOre),
+                  excess: oreToDecimal(Math.max(0, statensOre - decimalToOre(entry.tax_free))),
+                };
+              }
+              return entry;
+            }),
+          };
+          return estimateDiett(
+            {
+              diettType: line.diett_type,
+              scheme,
+              quantity: line.quantity,
+              breakfastCovered: line.breakfast_covered,
+              lunchCovered: line.lunch_covered,
+              dinnerCovered: line.dinner_covered,
+            },
+            fakeRates,
+          );
+        }
+      }
+      return estimateDiett(
+        {
+          diettType: line.diett_type,
+          scheme,
+          quantity: line.quantity,
+          breakfastCovered: line.breakfast_covered,
+          lunchCovered: line.lunch_covered,
+          dinnerCovered: line.dinner_covered,
+        },
+        rates,
+      );
+    }
+    case 'nattillegg':
+      return estimateNattillegg(line.quantity, rates);
+    case 'utlegg': {
+      if ((line.currency || 'NOK') !== 'NOK') {
+        const explicitGross = normaliseAmount(line.gross_amount, 2);
+        if (explicitGross !== null && Number(explicitGross) > 0) {
+          return estimateUtlegg(explicitGross);
+        }
+        const fxAmt = normaliseAmount(line.foreign_amount, 2);
+        const fxRate = parseNorwegianAmount(line.exchange_rate, {
+          decimals: 6,
+          allowThousandsDot: false,
+        });
+        if (fxAmt !== null && fxRate !== null) {
+          return estimateForeignOutlayNok(fxAmt, fxRate);
+        }
+        return estimateUtlegg('0');
+      }
+      const gross = normaliseAmount(line.gross_amount, 2) ?? '0';
+      return estimateUtlegg(gross);
+    }
+  }
 }

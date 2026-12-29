@@ -1,12 +1,14 @@
+import { formatOreBigInt, parseOreBigInt } from '../amount';
 import {
   ApiError,
   deletePayrollRun,
-  payslipPdfUrl,
+  fetchPayslipPdf,
   postPayrollRun,
   reversePayrollRun,
 } from '../api';
 import type { ExtendedPayrollRun } from '../api_hr';
-import { el, setStatus, show } from '../dom';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
+import { sanitizeDownloadFilename } from '../faktura/downloads';
 import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
 import {
@@ -22,6 +24,7 @@ import { buildDraftEditorForm } from './draft_editor';
 import { createRunConfirmDialog } from './run_confirm_dialog';
 import {
   cell,
+  dataCell,
   mayManage,
   mayWrite,
   refreshSafely,
@@ -37,6 +40,7 @@ export interface RunsController {
 
 export function createRunsController(ctx: LonnPageContext): RunsController {
   const runConfirmDialog = createRunConfirmDialog();
+  let reversingRun = false;
 
   function renderRuns(list: ExtendedPayrollRun[]): void {
     ctx.currentRuns = list;
@@ -85,9 +89,9 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
 
         const summary = document.createElement('div');
         summary.className = 'run-summary';
-        const travelTotal = (
-          Number(run.total_travel_tax_free ?? '0') + Number(run.total_travel_taxable ?? '0')
-        ).toFixed(2);
+        const travelOre =
+          parseOreBigInt(run.total_travel_tax_free ?? '0') +
+          parseOreBigInt(run.total_travel_taxable ?? '0');
         const items: Array<[string, string]> = [
           ['Bruttolønn', kroner(run.total_gross)],
           ['Forskuddstrekk', kroner(run.total_forskuddstrekk)],
@@ -96,13 +100,13 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
           ['Feriepenger avsatt', kroner(run.total_feriepenger_accrued)],
           ['OTP', kroner(run.total_otp)],
         ];
-        if (Number(travelTotal) > 0) {
-          items.splice(1, 0, ['Reise / utlegg', kroner(travelTotal)]);
+        if (travelOre > 0n) {
+          items.splice(1, 0, ['Reise / utlegg', kroner(formatOreBigInt(travelOre))]);
         }
-        if (Number(run.total_taxable_benefits ?? '0') > 0) {
+        if (parseOreBigInt(run.total_taxable_benefits ?? '0') > 0n) {
           items.splice(1, 0, ['Naturalytelser', kroner(run.total_taxable_benefits ?? '0')]);
         }
-        if (Number(run.total_garnishment_deduction ?? '0') > 0) {
+        if (parseOreBigInt(run.total_garnishment_deduction ?? '0') > 0n) {
           items.splice(3, 0, ['Faste trekk', kroner(run.total_garnishment_deduction ?? '0')]);
         }
         for (const [k, v] of items) {
@@ -153,18 +157,45 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
         for (const ln of run.lines) {
           const tr = document.createElement('tr');
           tr.append(
-            cell(`${ln.employee_name} (${ln.fnr_masked})`),
+            dataCell(`${ln.employee_name} (${ln.fnr_masked})`),
             cell(kroner(ln.gross_salary), 'num'),
             taxAmountCell(ln.forskuddstrekk, ln.extra_forskuddstrekk),
             cell(kroner(ln.net_pay), 'num'),
           );
           const tdPdf = document.createElement('td');
           if (run.status === 'bokfort') {
-            const pdfLink = document.createElement('a');
-            pdfLink.className = 'btn btn-ghost btn-small';
-            pdfLink.href = payslipPdfUrl(ctx.company.id, run.id, ln.id);
-            pdfLink.textContent = 'Lønnsslipp PDF';
-            tdPdf.append(pdfLink);
+            const pdfBtn = document.createElement('button');
+            pdfBtn.type = 'button';
+            pdfBtn.className = 'btn btn-ghost btn-small';
+            pdfBtn.textContent = 'Lønnsslipp PDF';
+            let downloading = false;
+            pdfBtn.addEventListener('click', () => {
+              if (downloading) return;
+              downloading = true;
+              pdfBtn.disabled = true;
+              pdfBtn.setAttribute('aria-busy', 'true');
+              setStatus(ctx.runsStatus, '');
+              const filename = sanitizeDownloadFilename(
+                `lonnsslipp-${run.year}-${String(run.month).padStart(2, '0')}-${ln.id}.pdf`,
+                `lonnsslipp-${ln.id}.pdf`,
+              );
+              void fetchPayslipPdf(ctx.company.id, run.id, ln.id)
+                .then((blob) => triggerBlobDownload(blob, filename, 4000))
+                .catch((err: unknown) => {
+                  setStatus(
+                    ctx.runsStatus,
+                    err instanceof ApiError
+                      ? err.message
+                      : t('Klarte ikke å laste ned lønnsslippen.', 'Could not download the payslip.'),
+                  );
+                })
+                .finally(() => {
+                  downloading = false;
+                  pdfBtn.disabled = false;
+                  pdfBtn.removeAttribute('aria-busy');
+                });
+            });
+            tdPdf.append(pdfBtn);
           } else if (run.status === 'reversert') {
             tdPdf.textContent = 'Reversert';
           } else {
@@ -188,6 +219,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
             postBtn.className = 'btn btn-primary btn-small';
             postBtn.textContent = 'Bokfør lønnskjøring';
             postBtn.addEventListener('click', () => {
+              if (!mayWrite(ctx)) return;
               setStatus(ctx.runsStatus, '');
               runConfirmDialog.open('post', run, async () => {
                 await postPayrollRun(ctx.company.id, run.id);
@@ -205,6 +237,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
             editDraftBtn.className = 'btn btn-ghost btn-small';
             editDraftBtn.textContent = 'Juster utkast';
             editDraftBtn.addEventListener('click', () => {
+              if (!mayWrite(ctx)) return;
               draftEditor.clearStatus();
               show(actions, false);
               show(draftEditor.editorForm, true);
@@ -217,6 +250,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
             delBtn.className = 'btn btn-ghost btn-small';
             delBtn.textContent = 'Slett utkast';
             delBtn.addEventListener('click', () => {
+              if (!mayWrite(ctx)) return;
               setStatus(ctx.runsStatus, '');
               runConfirmDialog.open('delete', run, async () => {
                 await deletePayrollRun(ctx.company.id, run.id);
@@ -240,7 +274,10 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
               payBankBtn.className = 'btn btn-primary btn-small';
               payBankBtn.textContent = 'Utbetal lønn via bank (PSD2)';
               payBankBtn.addEventListener('click', () => {
-                const payableCount = run.lines.filter((line) => Number(line.net_pay) > 0).length;
+                if (!mayManage(ctx)) return;
+                const payableCount = run.lines.filter(
+                  (line) => parseOreBigInt(line.net_pay) > 0n,
+                ).length;
                 openPsd2PayDialog(
                   {
                     kind: 'payroll_run',
@@ -281,6 +318,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
             revBtn.className = 'btn btn-ghost btn-small';
             revBtn.textContent = 'Reverser lønnskjøring';
             revBtn.addEventListener('click', () => {
+              if (!mayWrite(ctx)) return;
               el<HTMLInputElement>('#rev-run-id').value = String(run.id);
               el('#reverse-title').textContent =
                 `Reverser lønnskjøring for ${formatPeriodLabel(run.year, run.month)}`;
@@ -298,6 +336,18 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
       }),
     );
     show(el('#runs-empty'), list.length === 0);
+    if (!ctx.reverseForm.hidden) {
+      const targetRunId = Number(el<HTMLInputElement>('#rev-run-id').value);
+      const stillVisiblePosted = list.some(
+        (r) => r.id === targetRunId && r.status === 'bokfort',
+      );
+      if (!stillVisiblePosted) {
+        show(ctx.reverseForm, false);
+        el<HTMLInputElement>('#rev-run-id').value = '';
+        el<HTMLInputElement>('#rev-reason').value = '';
+        setStatus(ctx.revStatus, '');
+      }
+    }
   }
 
   function renderRunsFromFilter(): void {
@@ -333,8 +383,10 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
 
   ctx.reverseForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (reversingRun || !mayWrite(ctx)) return;
     setStatus(ctx.revStatus, '');
     const runId = Number(el<HTMLInputElement>('#rev-run-id').value);
+    if (!Number.isInteger(runId) || runId <= 0) return;
     const reason = el<HTMLInputElement>('#rev-reason').value.trim();
     if (reason.length < 5) {
       setStatus(
@@ -347,6 +399,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
       return;
     }
     const btn = el<HTMLButtonElement>('#rev-submit');
+    reversingRun = true;
     btn.disabled = true;
     void reversePayrollRun(ctx.company.id, runId, reason)
       .then(() => {
@@ -365,6 +418,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
         );
       })
       .finally(() => {
+        reversingRun = false;
         btn.disabled = false;
       });
   });

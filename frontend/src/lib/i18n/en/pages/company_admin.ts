@@ -16,7 +16,6 @@ const bundle: TranslationBundle = {
       'Understand VOEC tax and import VAT for Norwegian businesses',
     'Sett opp for et selskap med organisasjonsnummer, som privatperson uten firma, eller opprett et testforetak for å prøve Myntos først.':
       'Set up books for a company with an organisation number, as a private individual without a business, or create a test company to try Myntos first.',
-    'Vil du bare prøve først?': 'Just want to try it out first?',
     'Testforetak for øving og testing': 'Test company for practice and testing',
     'Et øvingsregnskap med full NS 4102-kontoplan, mva-koder og en syntetisk testkonto (1234.56.78903). Du kan øve på bilag, faktura og rapporter uten å påvirke ekte regnskap.':
       'A practice set of books with the full NS 4102 chart of accounts, VAT codes, and a synthetic bank account (1234.56.78903). You can practice bookkeeping, invoicing, and reports without affecting real accounts.',
@@ -71,6 +70,11 @@ const bundle: TranslationBundle = {
     'Filtrer tredjepartstilkoblinger': 'Filter third-party connections',
     'Ingen tilkoblinger passer filteret.': 'No connections match the filter.',
     'Koble til': 'Connect',
+    'Koble til nettbutikk, betalingsformidler eller kassasystem gratis (0 kr). Oppgjør og dagssalg oversettes automatisk til balanserte bilag med riktig mva og gebyrsplitt i':
+      'Connect a webshop, payment provider, or POS system for free (NOK 0). Settlements and daily sales are automatically translated into balanced vouchers with the right VAT and fee splits in',
+    'Koble til direkte med ett klikk via OAuth 2.0 (eller bruk API-nøkkel under).':
+      'Connect directly in one click via OAuth 2.0 (or use an API key below).',
+    'Koble til med OAuth →': 'Connect with OAuth →',
     'Lagre signeringshemmeligheten nå.': 'Save the signing secret now.',
     'Den vises bare denne ene gangen, og brukes til å signere innkommende hendelser med':
       'It is only shown this once, and is used to sign incoming events with',
@@ -88,8 +92,8 @@ const bundle: TranslationBundle = {
       'Custom webhook secret from the provider (optional)',
     'La stå tomt for at Myntos genererer en hemmelighet':
       'Leave blank to let Myntos generate a secret',
-    'For Stripe, Shopify eller WooCommerce kan du lime inn leverandørens signeringshemmelighet her, eller la Myntos lage en ny.':
-      'For Stripe, Shopify, or WooCommerce you can paste the provider signing secret here, or let Myntos generate a new one.',
+    'Hvis leverandøren gir deg en egen signeringshemmelighet for webhook, kan du lime den inn her, eller la Myntos lage en ny.':
+      'If the provider gives you a custom webhook signing secret, you can paste it here, or let Myntos generate a new one.',
     Bokføringsinnstillinger: 'Bookkeeping settings',
     'Standard mva-kode når leverandøren ikke sender mva-fordeling':
       'Default VAT code when the provider does not send a VAT breakdown',

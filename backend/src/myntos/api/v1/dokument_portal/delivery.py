@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile, status
 
 from myntos.api.deps import (
     KEY_READ,
@@ -24,6 +24,8 @@ from myntos.core.doc_mail import (
     eea_doc_mail_provider,
     is_eea_doc_mail_configured,
 )
+from myntos.core.error_messages_en import localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import pakkseddel as pakkseddel_pdf
 from myntos.domain.faktura import portal as portal_service
@@ -36,6 +38,7 @@ from myntos.domain.tilbud import service as tilbud_service
 
 from .helpers import _email_log_response, _extra_attachment_response, _share_link_response
 from .schemas import (
+    _MAX_PG_INT32,
     CreatedShareLinkResponse,
     CreateShareLinkRequest,
     DocumentEmailLogResponse,
@@ -45,6 +48,8 @@ from .schemas import (
     SendDocumentEmailResponse,
     ShareLinkResponse,
 )
+
+PgIdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 router = APIRouter(tags=["utsendelse"])
 logger = logging.getLogger(__name__)
@@ -118,9 +123,11 @@ async def list_delingslenker(
     context: CurrentCompany,
     db: DbSession,
     document_kind: Annotated[ShareDocumentKind | None, Query()] = None,
-    sales_document_id: Annotated[int | None, Query(gt=0)] = None,
-    quote_id: Annotated[int | None, Query(gt=0)] = None,
+    sales_document_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
+    quote_id: Annotated[int | None, Query(ge=1, le=_MAX_PG_INT32)] = None,
     include_revoked: Annotated[bool, Query()] = True,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=_MAX_PG_INT32)] = 0,
 ) -> list[ShareLinkResponse]:
     """List customer portal share links (delingslenker) for the company, including read
     receipts (``first_viewed_at``, ``last_viewed_at``, ``view_count``) and customer quote
@@ -128,7 +135,8 @@ async def list_delingslenker(
 
     Raw tokens are never stored or returned again after initial creation. Filter optionally
     by ``document_kind`` (``faktura`` or ``tilbud``), ``sales_document_id``, ``quote_id``,
-    or ``include_revoked``. Requires ``ledger:read`` (or ``quotes:read`` for ``tilbud`` links).
+    or ``include_revoked``. Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
+    Requires ``ledger:read`` (or ``quotes:read`` for ``tilbud`` links).
     """
     effective_kind = document_kind
     if not has_permission(context.membership.role, Permission.INVOICES_READ):
@@ -143,6 +151,8 @@ async def list_delingslenker(
         sales_document_id=sales_document_id,
         quote_id=quote_id,
         include_revoked=include_revoked,
+        limit=limit,
+        offset=offset,
     )
     return [_share_link_response(item) for item in items]
 
@@ -154,7 +164,7 @@ async def list_delingslenker(
     openapi_extra=key_write("trekke tilbake kundelenke"),
 )
 async def revoke_delingslenke(
-    link_id: int,
+    link_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> None:
@@ -201,11 +211,13 @@ async def get_epost_status(context: CurrentCompany) -> EeaEmailStatusResponse:
             configured=False,
             provider="none",
             uses_cloudflare=False,
-            guidance="Testforetak kan ikke sende fakturaer, tilbud eller purringer på e-post.",
+            guidance=localize_text(
+                "Testforetak kan ikke sende fakturaer, tilbud eller purringer på e-post."
+            ),
         )
     configured = is_eea_doc_mail_configured()
     provider = eea_doc_mail_provider()
-    guidance = (
+    guidance = localize_text(
         "E-postutsending av dokumenter er aktiv og klar til bruk."
         if configured
         else (
@@ -358,7 +370,7 @@ async def list_epost_logg(
     openapi_extra=KEY_READ,
 )
 async def download_faktura_pakkseddel(
-    document_id: int,
+    document_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -378,8 +390,14 @@ async def download_faktura_pakkseddel(
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
+    await release_db_before_io(db)
     logo = await logo_service.load_logo(storage, company=context.company)
-    pdf_bytes = pakkseddel_pdf.render_for_invoice(document, include_prices=vis_priser, logo=logo)
+    pdf_bytes = pakkseddel_pdf.render_for_invoice(
+        document,
+        include_prices=vis_priser,
+        logo=logo,
+        is_test=bool(getattr(context.company, "is_test", False)),
+    )
     return file_response(
         pdf_bytes,
         media_type="application/pdf",
@@ -393,7 +411,7 @@ async def download_faktura_pakkseddel(
     openapi_extra=KEY_READ,
 )
 async def download_tilbud_pakkseddel(
-    quote_id: int,
+    quote_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -410,6 +428,7 @@ async def download_tilbud_pakkseddel(
     """
     require_permission(context.membership.role, Permission.QUOTES_READ)
     quote = await tilbud_service.get_quote(db, company=context.company, quote_id=quote_id)
+    await release_db_before_io(db)
     logo = await logo_service.load_logo(storage, company=context.company)
     pdf_bytes = pakkseddel_pdf.render_for_quote(
         quote, context.company, include_prices=vis_priser, logo=logo
@@ -430,7 +449,7 @@ async def download_tilbud_pakkseddel(
     openapi_extra=KEY_READ,
 )
 async def list_faktura_vedlegg(
-    document_id: int,
+    document_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> list[InvoiceExtraAttachmentResponse]:
@@ -461,7 +480,7 @@ async def list_faktura_vedlegg(
     openapi_extra=key_write("laste opp vedlegg til faktura"),
 )
 async def upload_faktura_vedlegg(
-    document_id: int,
+    document_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -506,8 +525,8 @@ async def upload_faktura_vedlegg(
     openapi_extra=KEY_READ,
 )
 async def download_faktura_vedlegg(
-    document_id: int,
-    attachment_id: int,
+    document_id: PgIdPath,
+    attachment_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -540,8 +559,8 @@ async def download_faktura_vedlegg(
     openapi_extra=key_write("slette vedlegg på faktura"),
 )
 async def delete_faktura_vedlegg(
-    document_id: int,
-    attachment_id: int,
+    document_id: PgIdPath,
+    attachment_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,

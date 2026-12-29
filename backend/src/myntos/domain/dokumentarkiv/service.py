@@ -23,8 +23,11 @@ from typing import Final
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.db.session import release_db_before_io
 from myntos.domain.avtaler import service as avtaler_service
+from myntos.domain.avtaler.errors import ContractNotFoundError
 from myntos.domain.avtaler.models import CompanyContract
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import DocumentTooLargeError, UnsupportedDocumentError
 from myntos.domain.bilag.models import sniff_content_type
 from myntos.domain.dokumentarkiv.errors import (
@@ -38,8 +41,10 @@ from myntos.domain.dokumentarkiv.models import (
 )
 from myntos.domain.identity.models import User
 from myntos.domain.laan import service as laan_service
+from myntos.domain.laan.errors import LoanNotFoundError
 from myntos.domain.laan.models import CompanyLoan
 from myntos.domain.ledger import parties
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Party
 from myntos.storage.base import DocumentStorage
 
@@ -73,6 +78,26 @@ _OOXML_MAIN_PART: Final = {
     "ppt/presentation.xml": PPTX_CONTENT_TYPE,
 }
 _OPENDOCUMENT_TYPES: Final = frozenset({ODT_CONTENT_TYPE, ODS_CONTENT_TYPE})
+# Macro-enabled Office containers (.docm/.xlsm/.pptm, Excel 4.0 XLM macro
+# sheets, ActiveX controls, and OpenDocument StarBasic/Scripts macros) share
+# the same ZIP markers as clean documents; refuse them explicitly so an
+# uploaded macro file cannot slip through as a plain document.
+_OOXML_MACRO_SUFFIXES: Final = (
+    "/vbaproject.bin",
+    "/vbadata.xml",
+    "/vbasignature.bin",
+)
+_OOXML_MACRO_PREFIXES: Final = (
+    "xl/macrosheets/",
+    "xl/dialogsheets/",
+    "word/activex/",
+    "xl/activex/",
+    "ppt/activex/",
+)
+_ODF_MACRO_PREFIXES: Final = (
+    "basic/",
+    "scripts/",
+)
 
 #: What the file dialog should offer and what a refusal names. Kept beside the
 #: sniffer so the two cannot drift apart.
@@ -111,6 +136,23 @@ _EXTENSION_FOR: Final = {
 # because those are what would let a name escape into a path or a header.
 _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
 _FILENAME_MAX_LENGTH = 200
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _has_macro_member(names: set[str], *, odf: bool) -> bool:
+    for raw in names:
+        normalised = raw.replace("\\", "/").lstrip("/").lower()
+        if odf:
+            if normalised.startswith(_ODF_MACRO_PREFIXES):
+                return True
+        elif (
+            normalised == "vbaproject.bin"
+            or normalised.endswith(_OOXML_MACRO_SUFFIXES)
+            or normalised.startswith(_OOXML_MACRO_PREFIXES)
+            or "/activex/" in normalised
+        ):
+            return True
+    return False
 
 
 def _sniff_zip(content: bytes) -> str | None:
@@ -120,7 +162,7 @@ def _sniff_zip(content: bytes) -> str | None:
             if "[Content_Types].xml" in names:
                 for part, content_type in _OOXML_MAIN_PART.items():
                     if part in names:
-                        return content_type
+                        return None if _has_macro_member(names, odf=False) else content_type
             if "mimetype" in names:
                 info = archive.getinfo("mimetype")
                 if info.flag_bits & 0x1 or info.file_size > _MIMETYPE_MAX_BYTES:
@@ -130,8 +172,18 @@ def _sniff_zip(content: bytes) -> str | None:
                 if len(declared) > _MIMETYPE_MAX_BYTES:
                     return None
                 mime = declared.strip().decode("ascii", errors="replace")
-                return mime if mime in _OPENDOCUMENT_TYPES else None
-    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
+                if mime in _OPENDOCUMENT_TYPES:
+                    return None if _has_macro_member(names, odf=True) else mime
+                return None
+    except (
+        zipfile.BadZipFile,
+        EOFError,
+        OSError,
+        ValueError,
+        zlib.error,
+        RuntimeError,
+        NotImplementedError,
+    ):
         return None
     return None
 
@@ -173,7 +225,7 @@ def _title_from(filename: str) -> str:
 
 
 def _clean_title(title: str) -> str:
-    cleaned = " ".join(title.split())
+    cleaned = " ".join(title.replace("\x00", "").split())
     if not cleaned:
         raise InvalidArchiveDocumentError("tittelen kan ikke være tom")
     if len(cleaned) > TITLE_MAX_LENGTH:
@@ -213,9 +265,21 @@ def _view_query() -> Select[_ViewRow]:
             CompanyContract.title,
             User.full_name,
         )
-        .outerjoin(Party, Party.id == CompanyDocument.party_id)
-        .outerjoin(CompanyLoan, CompanyLoan.id == CompanyDocument.loan_id)
-        .outerjoin(CompanyContract, CompanyContract.id == CompanyDocument.contract_id)
+        .outerjoin(
+            Party,
+            (Party.id == CompanyDocument.party_id)
+            & (Party.company_id == CompanyDocument.company_id),
+        )
+        .outerjoin(
+            CompanyLoan,
+            (CompanyLoan.id == CompanyDocument.loan_id)
+            & (CompanyLoan.company_id == CompanyDocument.company_id),
+        )
+        .outerjoin(
+            CompanyContract,
+            (CompanyContract.id == CompanyDocument.contract_id)
+            & (CompanyContract.company_id == CompanyDocument.company_id),
+        )
         .outerjoin(User, User.id == CompanyDocument.uploaded_by_user_id)
     )
 
@@ -227,8 +291,13 @@ async def list_documents(
     party_id: int | None = None,
     loan_id: int | None = None,
     contract_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[DocumentView]:
     """The archive, newest first, optionally only what is filed under one thing."""
+    for filter_id in (party_id, loan_id, contract_id):
+        if filter_id is not None and (filter_id < 1 or filter_id > _MAX_PG_INT32):
+            return []
     query = _view_query().where(CompanyDocument.company_id == company.id)
     if party_id is not None:
         query = query.where(CompanyDocument.party_id == party_id)
@@ -237,6 +306,10 @@ async def list_documents(
     if contract_id is not None:
         query = query.where(CompanyDocument.contract_id == contract_id)
     query = query.order_by(CompanyDocument.uploaded_at.desc(), CompanyDocument.id.desc())
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
     rows = (await db.execute(query)).tuples()
     return [
         DocumentView(
@@ -250,13 +323,18 @@ async def list_documents(
     ]
 
 
-async def get_document(db: AsyncSession, *, company: Company, document_id: int) -> CompanyDocument:
+async def get_document(
+    db: AsyncSession, *, company: Company, document_id: int, for_update: bool = False
+) -> CompanyDocument:
     """One document of ``company``'s, or :class:`ArchiveDocumentNotFoundError`."""
-    document = await db.scalar(
-        select(CompanyDocument).where(
-            CompanyDocument.id == document_id, CompanyDocument.company_id == company.id
-        )
+    if document_id < 1 or document_id > _MAX_PG_INT32:
+        raise ArchiveDocumentNotFoundError("finner ikke dokumentet i dokumentarkivet")
+    stmt = select(CompanyDocument).where(
+        CompanyDocument.id == document_id, CompanyDocument.company_id == company.id
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    document = await db.scalar(stmt)
     if document is None:
         raise ArchiveDocumentNotFoundError("finner ikke dokumentet i dokumentarkivet")
     return document
@@ -264,6 +342,8 @@ async def get_document(db: AsyncSession, *, company: Company, document_id: int) 
 
 async def describe(db: AsyncSession, *, company: Company, document_id: int) -> DocumentView:
     """One document with the names of what it is filed under."""
+    if document_id < 1 or document_id > _MAX_PG_INT32:
+        raise ArchiveDocumentNotFoundError("finner ikke dokumentet i dokumentarkivet")
     row = (
         (
             await db.execute(
@@ -290,6 +370,17 @@ async def describe(db: AsyncSession, *, company: Company, document_id: int) -> D
 # --- Writing ------------------------------------------------------------------
 
 
+async def _require_open_company(db: AsyncSession, *, company: Company) -> None:
+    """Lock ``company`` ``FOR SHARE`` and refuse writes against a closed or deleted company."""
+    stmt = (
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(read=True)
+    )
+    if await db.scalar(stmt) is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+
+
 async def _check_links(
     db: AsyncSession,
     *,
@@ -306,8 +397,12 @@ async def _check_links(
     if party_id is not None:
         await parties.get_party(db, company=company, party_pk=party_id)
     if loan_id is not None:
+        if loan_id < 1 or loan_id > _MAX_PG_INT32:
+            raise LoanNotFoundError("finner ikke lånet i dette regnskapet")
         await laan_service.get_loan_row(db, company=company, loan_id=loan_id)
     if contract_id is not None:
+        if contract_id < 1 or contract_id > _MAX_PG_INT32:
+            raise ContractNotFoundError("finner ikke avtalen")
         await avtaler_service.get_contract(db, company=company, contract_id=contract_id)
 
 
@@ -332,10 +427,15 @@ async def upload_document(
     """
     content_type = validate_upload(content)
     display_name = display_filename(filename, content_type=content_type)
-    clean_title = _clean_title(title) if title is not None and title.strip() else None
+    clean_title = (
+        _clean_title(title) if title is not None and title.replace("\x00", "").strip() else None
+    )
+    if company.closed_at is not None:
+        raise CompanyNotFoundError("finner ikke selskapet")
     await _check_links(
         db, company=company, party_id=party_id, loan_id=loan_id, contract_id=contract_id
     )
+    await release_db_before_io(db)
     key = await storage.save(content=content, filename=display_name, content_type=content_type)
     document = CompanyDocument(
         company_id=company.id,
@@ -350,8 +450,20 @@ async def upload_document(
         storage_key=key,
         uploaded_by_user_id=uploaded_by_user_id,
     )
-    db.add(document)
-    await db.flush()
+    try:
+        # Re-verify open company (FOR SHARE) and links after releasing the DB
+        # connection for storage I/O so a concurrently closed/deleted company or
+        # deleted party/loan/contract returns 404 (and cleans up the orphan
+        # blob) instead of writing into closed books or tripping a raw FK 500.
+        await _require_open_company(db, company=company)
+        await _check_links(
+            db, company=company, party_id=party_id, loan_id=loan_id, contract_id=contract_id
+        )
+        db.add(document)
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, [key])
+        raise
     return document
 
 
@@ -381,7 +493,8 @@ async def update_document(
     A field left :data:`UNCHANGED` stays as it is; ``None`` for a link takes
     the document out from under that thing.
     """
-    document = await get_document(db, company=company, document_id=document_id)
+    await _require_open_company(db, company=company)
+    document = await get_document(db, company=company, document_id=document_id, for_update=True)
     new_party = document.party_id if isinstance(party_id, _Unchanged) else party_id
     new_loan = document.loan_id if isinstance(loan_id, _Unchanged) else loan_id
     new_contract = document.contract_id if isinstance(contract_id, _Unchanged) else contract_id
@@ -414,7 +527,8 @@ async def delete_document(db: AsyncSession, *, company: Company, document_id: in
     Removing the file first would, on a failed commit, leave a row that names
     a file that is gone.
     """
-    document = await get_document(db, company=company, document_id=document_id)
+    await _require_open_company(db, company=company)
+    document = await get_document(db, company=company, document_id=document_id, for_update=True)
     key = document.storage_key
     await db.delete(document)
     await db.flush()

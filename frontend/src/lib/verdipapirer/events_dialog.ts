@@ -24,6 +24,7 @@ import {
   formatQuantity,
   normalizePositiveQuantity,
   oreToDecimalString,
+  parseApiDecimalToOre,
   parseDecimalToOre,
   previewDividendNetOre,
   previewPurchaseTotalOre,
@@ -33,6 +34,7 @@ import {
 } from '../verdipapirer';
 import {
   decimalInput,
+  markNoTranslate,
   populatePaymentAccountSelect,
   verdVoucherHref,
   type SecurityDialogMode,
@@ -64,6 +66,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
 
   let activeSecurity: OwnedSecurity | null = null;
   let activeTransfer: AccountTransferItem | null = null;
+  let dialogSessionId = 0;
 
   function showOnly(mode: SecurityDialogMode): void {
     for (const [key, selector] of Object.entries(PANELS)) {
@@ -165,7 +168,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       return;
     }
     const isFixed = activeSecurity.account_code.startsWith('13');
-    const costOre = parseDecimalToOre(activeSecurity.acquisition_cost) ?? 0n;
+    const costOre = parseApiDecimalToOre(activeSecurity.acquisition_cost) ?? 0n;
     if (isFixed && res.nextOre > costOre) {
       out.textContent = t(
         `Anleggsmidler på ${activeSecurity.account_code} kan ikke oppskrives over historisk kostpris (${kroner(activeSecurity.acquisition_cost)}).`,
@@ -246,13 +249,13 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         const qtyStr = formatQuantity(tx.quantity);
         if (qtyStr !== '0') bits.push(t(`Antall: ${qtyStr}`, `Qty: ${qtyStr}`));
         bits.push(t(`Beløp: ${kroner(tx.gross_amount)}`, `Amount: ${kroner(tx.gross_amount)}`));
-        if ((parseDecimalToOre(tx.fee_amount) ?? 0n) > 0n) {
+        if ((parseApiDecimalToOre(tx.fee_amount) ?? 0n) > 0n) {
           bits.push(t(`Kurtasje: ${kroner(tx.fee_amount)}`, `Fee: ${kroner(tx.fee_amount)}`));
         }
-        if ((parseDecimalToOre(tx.withholding_tax) ?? 0n) > 0n) {
+        if ((parseApiDecimalToOre(tx.withholding_tax) ?? 0n) > 0n) {
           bits.push(t(`Kildeskatt: ${kroner(tx.withholding_tax)}`, `Withholding tax: ${kroner(tx.withholding_tax)}`));
         }
-        if ((parseDecimalToOre(tx.realized_gain_loss) ?? 0n) !== 0n) {
+        if ((parseApiDecimalToOre(tx.realized_gain_loss) ?? 0n) !== 0n) {
           bits.push(t(`Gevinst/tap: ${kroner(tx.realized_gain_loss)}`, `Gain/loss: ${kroner(tx.realized_gain_loss)}`));
         }
         if (tx.payment_account_number) {
@@ -265,6 +268,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
           const noteP = document.createElement('div');
           noteP.className = 'muted small-sub';
           noteP.textContent = tx.note;
+          markNoTranslate(noteP);
           card.append(noteP);
         }
 
@@ -281,6 +285,10 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
           input.minLength = 10;
           input.maxLength = 500;
           input.required = true;
+          input.setAttribute(
+            'aria-label',
+            t('Begrunnelse for reversering', 'Reason for reversal'),
+          );
           input.placeholder = t(
             'Begrunnelse (minst 10 tegn, f.eks. ført på feil dato)',
             'Explanation (at least 10 chars, e.g. booked on wrong date)',
@@ -293,6 +301,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
 
           revForm.addEventListener('submit', (e) => {
             e.preventDefault();
+            if (!ctx.mayWrite() || submit.disabled) return;
             const explanation = input.value.trim();
             if (explanation.length < 10) {
               setStatus(
@@ -301,6 +310,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
               );
               return;
             }
+            const sessionAtSubmit = dialogSessionId;
             submit.disabled = true;
             setStatus(statusEl, '');
             void reverseSecurityEvent(ctx.company.id, tx.id, explanation)
@@ -309,11 +319,13 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
                   `Hendelsen er reversert med bilag ${res.voucher_no}.`,
                   `Transaction reversed with voucher ${res.voucher_no}.`,
                 );
-                setStatus(statusEl, msg, 'ok');
+                if (sessionAtSubmit === dialogSessionId) setStatus(statusEl, msg, 'ok');
                 const ok = await refreshSafely(ctx.refresh, () => {
-                  setStatus(statusEl, refreshFailedNotice(msg), 'ok');
+                  if (sessionAtSubmit === dialogSessionId) {
+                    setStatus(statusEl, refreshFailedNotice(msg), 'ok');
+                  }
                 });
-                if (ok) {
+                if (ok && sessionAtSubmit === dialogSessionId) {
                   const refreshed = ctx.securities.find((s) => s.id === sec.id);
                   if (refreshed) {
                     activeSecurity = refreshed;
@@ -322,6 +334,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
                 }
               })
               .catch((error: unknown) => {
+                if (sessionAtSubmit !== dialogSessionId) return;
                 setStatus(
                   statusEl,
                   error instanceof ApiError
@@ -366,6 +379,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
   // Close & clean reset
   el('#dlg-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
+    dialogSessionId += 1;
     setStatus(statusEl, '');
     activeSecurity = null;
     activeTransfer = null;
@@ -374,7 +388,9 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
   // Submit: Kjøp
   el<HTMLFormElement>('#form-kjop').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeSecurity) return;
+    if (!ctx.mayWrite() || !activeSecurity) return;
+    const btn = el<HTMLButtonElement>('#kjop-submit');
+    if (btn.disabled) return;
     setStatus(statusEl, '');
     const dateVal = el<HTMLInputElement>('#kjop-date').value;
     const qty = normalizePositiveQuantity(el<HTMLInputElement>('#kjop-qty').value);
@@ -392,7 +408,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       );
       return;
     }
-    const btn = el<HTMLButtonElement>('#kjop-submit');
+    const sessionAtSubmit = dialogSessionId;
     btn.disabled = true;
     void postSecurityPurchase(ctx.company.id, activeSecurity.id, {
       event_date: dateVal,
@@ -403,7 +419,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#kjop-note').value.trim() || null,
     })
       .then(async (res) => {
-        dialog.close();
+        if (sessionAtSubmit === dialogSessionId && dialog.open) dialog.close();
         await refreshAfterWrite(
           ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
@@ -414,6 +430,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         );
       })
       .catch((error: unknown) => {
+        if (sessionAtSubmit !== dialogSessionId) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -429,7 +446,9 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
   // Submit: Salg
   el<HTMLFormElement>('#form-salg').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeSecurity) return;
+    if (!ctx.mayWrite() || !activeSecurity) return;
+    const btn = el<HTMLButtonElement>('#salg-submit');
+    if (btn.disabled) return;
     setStatus(statusEl, '');
     const dateVal = el<HTMLInputElement>('#salg-date').value;
     const qty = normalizePositiveQuantity(el<HTMLInputElement>('#salg-qty').value);
@@ -445,7 +464,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       );
       return;
     }
-    const btn = el<HTMLButtonElement>('#salg-submit');
+    const sessionAtSubmit = dialogSessionId;
     btn.disabled = true;
     void postSecuritySale(ctx.company.id, activeSecurity.id, {
       event_date: dateVal,
@@ -457,7 +476,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#salg-note').value.trim() || null,
     })
       .then(async (res) => {
-        dialog.close();
+        if (sessionAtSubmit === dialogSessionId && dialog.open) dialog.close();
         await refreshAfterWrite(
           ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
@@ -468,6 +487,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         );
       })
       .catch((error: unknown) => {
+        if (sessionAtSubmit !== dialogSessionId) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -483,7 +503,9 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
   // Submit: Utbytte
   el<HTMLFormElement>('#form-utbytte').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeSecurity) return;
+    if (!ctx.mayWrite() || !activeSecurity) return;
+    const btn = el<HTMLButtonElement>('#utb-submit');
+    if (btn.disabled) return;
     setStatus(statusEl, '');
     const dateVal = el<HTMLInputElement>('#utb-date').value;
     const prev = previewDividendNetOre(
@@ -500,7 +522,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       );
       return;
     }
-    const btn = el<HTMLButtonElement>('#utb-submit');
+    const sessionAtSubmit = dialogSessionId;
     btn.disabled = true;
     void postSecurityDividend(ctx.company.id, activeSecurity.id, {
       event_date: dateVal,
@@ -511,7 +533,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#utb-note').value.trim() || null,
     })
       .then(async (res) => {
-        dialog.close();
+        if (sessionAtSubmit === dialogSessionId && dialog.open) dialog.close();
         await refreshAfterWrite(
           ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
@@ -522,6 +544,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         );
       })
       .catch((error: unknown) => {
+        if (sessionAtSubmit !== dialogSessionId) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -537,7 +560,9 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
   // Submit: Verdiendring
   el<HTMLFormElement>('#form-verdi').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeSecurity) return;
+    if (!ctx.mayWrite() || !activeSecurity) return;
+    const btn = el<HTMLButtonElement>('#verdi-submit');
+    if (btn.disabled) return;
     setStatus(statusEl, '');
     const dateVal = el<HTMLInputElement>('#verdi-date').value;
     const nextOre = parseDecimalToOre(el<HTMLInputElement>('#verdi-new').value);
@@ -548,7 +573,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       );
       return;
     }
-    const btn = el<HTMLButtonElement>('#verdi-submit');
+    const sessionAtSubmit = dialogSessionId;
     btn.disabled = true;
     void postSecurityValuation(ctx.company.id, activeSecurity.id, {
       event_date: dateVal,
@@ -556,7 +581,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#verdi-note').value.trim() || null,
     })
       .then(async (res) => {
-        dialog.close();
+        if (sessionAtSubmit === dialogSessionId && dialog.open) dialog.close();
         await refreshAfterWrite(
           ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
@@ -567,6 +592,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         );
       })
       .catch((error: unknown) => {
+        if (sessionAtSubmit !== dialogSessionId) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -582,7 +608,9 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
   // Submit: Reverser kontooverføring
   el<HTMLFormElement>('#form-rev-transfer').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeTransfer) return;
+    if (!ctx.mayWrite() || !activeTransfer) return;
+    const btn = el<HTMLButtonElement>('#rev-transfer-submit');
+    if (btn.disabled) return;
     setStatus(statusEl, '');
     const explanation = el<HTMLInputElement>('#rev-transfer-reason').value.trim();
     if (explanation.length < 10) {
@@ -592,11 +620,11 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       );
       return;
     }
-    const btn = el<HTMLButtonElement>('#rev-transfer-submit');
+    const sessionAtSubmit = dialogSessionId;
     btn.disabled = true;
     void reverseAccountTransfer(ctx.company.id, activeTransfer.voucher_id, explanation)
       .then(async (res) => {
-        dialog.close();
+        if (sessionAtSubmit === dialogSessionId && dialog.open) dialog.close();
         await refreshAfterWrite(
           ctx.refresh,
           el<HTMLParagraphElement>('#transfer-status'),
@@ -607,6 +635,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         );
       })
       .catch((error: unknown) => {
+        if (sessionAtSubmit !== dialogSessionId) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -621,6 +650,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
 
   return {
     openForSecurity(mode, sec) {
+      dialogSessionId += 1;
       activeSecurity = sec;
       activeTransfer = null;
       setStatus(statusEl, '');
@@ -695,10 +725,11 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
         renderHistoryList(sec);
       }
 
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
     },
 
     openForTransferReversal(transfer) {
+      dialogSessionId += 1;
       activeSecurity = null;
       activeTransfer = transfer;
       setStatus(statusEl, '');
@@ -709,7 +740,7 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       );
       subEl.textContent = `${isoDate(transfer.occurred_on)} · ${transfer.from_account} → ${transfer.to_account} · ${kroner(transfer.amount)}`;
       el<HTMLFormElement>('#form-rev-transfer').reset();
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
     },
   };
 }

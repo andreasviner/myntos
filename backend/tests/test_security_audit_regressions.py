@@ -37,7 +37,7 @@ from myntos.domain.faktura.portal_errors import (
     InvalidPortalRequestError,
     ShareLinkNotFoundError,
 )
-from myntos.domain.identity.models import User, UserRecoveryCode, UserTotp
+from myntos.domain.identity.models import OrganizationRole, User, UserRecoveryCode, UserTotp
 from myntos.domain.ledger import report_csv
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.errors import AlreadyReversedError
@@ -584,6 +584,7 @@ def test_travel_claim_cannot_be_edited_while_open_attestering_exists(client: Tes
                     required_role=RequiredApproverRole.ADMIN,
                     block_payment_until_approved=True,
                 ),
+                actor_role=OrganizationRole.OWNER,
             )
             claim = await reise_service.create_claim(
                 db,

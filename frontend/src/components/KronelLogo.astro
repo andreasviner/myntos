@@ -5,9 +5,13 @@ interface Props {
 
 const { class: className } = Astro.props;
 
-// Unike mask-ID-er per forekomst slik at merket kan brukes flere steder på samme side
-// (for eksempel i Mer-menyen og i et banner eller importkort) uten ID-kollisjon i DOM.
-const uid = Math.random().toString(36).slice(2, 9);
+// Deterministiske, unike mask-ID-er per forekomst slik at merket kan brukes flere steder
+// på samme side uten ID-kollisjon i DOM og uten tilfeldige byggeendringer.
+const counterKey = '__myntosKronelLogoSeq';
+const store = globalThis as Record<string, unknown>;
+const nextSeq = (typeof store[counterKey] === 'number' ? store[counterKey] : 0) + 1;
+store[counterKey] = nextSeq;
+const uid = String(nextSeq);
 const innerId = `kr_${uid}_inner`;
 const stemId = `kr_${uid}_stem`;
 const rightId = `kr_${uid}_right`;

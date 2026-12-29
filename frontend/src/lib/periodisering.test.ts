@@ -4,6 +4,7 @@ import {
   accrualKindLabel,
   accrualStatusLabel,
   accrualStatusTone,
+  buildAccrualPreviewPayload,
   canCancelSchedule,
   canReverseSchedule,
   currentYearMonth,
@@ -130,5 +131,54 @@ describe('periodisering helpers', () => {
         reclassification_reversal_transaction_id: null,
       }),
     ).toBe(true);
+  });
+
+  it('validates accrual draft payloads using exact integer øre', () => {
+    const base = {
+      kind: 'forskuddsbetalt_kostnad' as const,
+      description: 'Årsforsikring 2026',
+      amountRaw: '12 000,50',
+      resultAccount: '7500',
+      balanceAccount: '1700',
+      startMonth: '2026-01',
+      monthsRaw: '12',
+      reclassify: true,
+      reclassificationDate: '2026-01-01',
+      sourceTransactionRaw: '',
+      partyIdRaw: '',
+      dimensionValueIds: [5],
+      note: 'Polise 123',
+    };
+
+    const ok = buildAccrualPreviewPayload(base);
+    expect(ok).toEqual({
+      ok: true,
+      payload: {
+        kind: 'forskuddsbetalt_kostnad',
+        description: 'Årsforsikring 2026',
+        total_amount: '12000.50',
+        result_account_number: '7500',
+        balance_account_number: '1700',
+        start_month: '2026-01',
+        months: 12,
+        for_omklassifisering: true,
+        reclassification_date: '2026-01-01',
+        source_transaction_id: null,
+        party_id: null,
+        dimension_value_ids: [5],
+        note: 'Polise 123',
+      },
+    });
+
+    expect(buildAccrualPreviewPayload({ ...base, amountRaw: '0,00' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, amountRaw: '-500' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, monthsRaw: '1' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, monthsRaw: '12abc' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, monthsRaw: '6.5' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, startMonth: '2026-13' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, sourceTransactionRaw: '0' }).ok).toBe(false);
+    expect(buildAccrualPreviewPayload({ ...base, sourceTransactionRaw: '42xyz' }).ok).toBe(false);
+    const badParty = buildAccrualPreviewPayload({ ...base, partyIdRaw: 'not-a-number' });
+    expect(badParty.ok && badParty.payload.party_id).toBeNull();
   });
 });

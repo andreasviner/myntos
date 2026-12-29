@@ -21,6 +21,7 @@
  * KI Pro/Ekspert, «Smart» on KI Start/Pluss, or «Lite» without a plan/quota).
  */
 
+import { safeLocalStorage as browserStorage } from './storage';
 import {
   ApiError,
   getKiStatus,
@@ -31,23 +32,19 @@ import {
   type KiStatus,
 } from './api';
 import { isKiAvailable } from './features';
-import { currentLocale, t } from './i18n';
+import { t } from './i18n';
 import {
   createPendingAttachmentChip,
   isDirectVisionImageFile,
-  isSupportedKiAttachmentFile,
-  isTextAttachmentFile,
-  MAX_CHAT_ATTACHMENT_BYTES,
   MAX_CHAT_ATTACHMENTS,
-  MAX_TEXT_ATTACHMENT_BYTES,
   prepareDirectImageAttachment,
   prepareReadingImageFile,
   toAttachmentInputs,
   toAttachmentSummaries,
   toVoucherAttachmentFiles,
+  validateKiAttachmentFile,
   type PendingKiAttachment,
 } from './kiattachments';
-import { formatLevelList } from './kibackend';
 import {
   forwardFilesToInput,
   namePastedFile,
@@ -55,248 +52,50 @@ import {
   type ClipboardDataLike,
   type ClipboardItemLike,
 } from './kiinput_clipboard';
+import {
+  formatDay,
+  formatPercent,
+  highestAvailableLevel,
+  isAvailable,
+  isKiLevel,
+  KI_LEVEL_CHOICES,
+  KI_LEVEL_NAMES,
+  KI_LEVELS,
+  levelHint,
+  offersChoice,
+  pickLevel,
+  QUOTA_SPENT_HINT,
+  rememberedLevel,
+  rememberLevel,
+  ULTRA_PLAN_HINT,
+  withReadText,
+  type KiLevelChoice,
+  type LevelHint,
+} from './kiinput_levels';
 
 export {
+  formatDay,
+  formatPercent,
   forwardFilesToInput,
+  highestAvailableLevel,
+  isAvailable,
+  isKiLevel,
+  KI_LEVEL_CHOICES,
+  KI_LEVEL_NAMES,
+  KI_LEVELS,
+  levelHint,
   namePastedFile,
+  offersChoice,
   pastedFiles,
+  pickLevel,
+  rememberedLevel,
+  rememberLevel,
+  withReadText,
   type ClipboardDataLike,
   type ClipboardItemLike,
+  type KiLevelChoice,
+  type LevelHint,
 };
-
-export const KI_LEVELS: readonly KiLevel[] = ['free', 'medium', 'thinking', 'ultra'];
-
-/** The names the page shows, the same as the backend's `name` on each level. */
-export const KI_LEVEL_NAMES: Readonly<Record<KiLevel, string>> = {
-  free: 'Lite',
-  medium: 'Medium',
-  thinking: 'Smart',
-  ultra: 'Ultra',
-};
-
-export interface KiLevelChoice {
-  value: KiLevel;
-  name: string;
-  hint: string;
-}
-
-/** Single source of truth for the radiogroup rendered by `KiLevelPicker.astro`. */
-export const KI_LEVEL_CHOICES: readonly KiLevelChoice[] = [
-  { value: 'free', name: KI_LEVEL_NAMES.free, hint: 'Åpen modell i Norge. Alltid med.' },
-  { value: 'medium', name: KI_LEVEL_NAMES.medium, hint: 'En større modell i Norge/EU. Krever KI-plan.' },
-  {
-    value: 'thinking',
-    name: KI_LEVEL_NAMES.thinking,
-    hint: 'Resonnerende modell i Norge/EU. Tregere. Krever KI-plan.',
-  },
-  {
-    value: 'ultra',
-    name: KI_LEVEL_NAMES.ultra,
-    hint: 'Lukket toppmodell i EU. Krever KI Pro eller KI Ekspert.',
-  },
-];
-
-const QUOTA_SPENT_HINT = 'Ukekvoten i KI-planen er brukt opp.';
-const ULTRA_PLAN_HINT = 'Krever KI Pro eller KI Ekspert.';
-
-const STORAGE_KEY = 'myntos.ki-niva';
-
-export function isKiLevel(value: unknown): value is KiLevel {
-  return typeof value === 'string' && (KI_LEVELS as readonly string[]).includes(value);
-}
-
-/** Whether `level` answers now. Unknown status: assume it does, the server falls back. */
-export function isAvailable(level: KiLevel, status: KiStatus | null): boolean {
-  if (status === null) return true;
-  const row = status.levels.find((entry) => entry.level === level);
-  if (row !== undefined) return row.available;
-  return level === 'free';
-}
-
-/** Highest KI level the company currently supports, or `'free'` when status is unknown. */
-export function highestAvailableLevel(status: KiStatus | null): KiLevel {
-  if (status === null) return 'free';
-  for (let i = KI_LEVELS.length - 1; i >= 0; i -= 1) {
-    const candidate = KI_LEVELS[i];
-    if (candidate !== undefined && isAvailable(candidate, status)) return candidate;
-  }
-  return 'free';
-}
-
-/**
- * The level a box should show: the person's remembered choice if the company
- * can use it now, otherwise the highest level the current membership supports.
- */
-export function pickLevel(wanted: KiLevel | null, status: KiStatus | null): KiLevel {
-  if (wanted !== null && isAvailable(wanted, status)) return wanted;
-  return highestAvailableLevel(status);
-}
-
-/**
- * Whether the three levels are shown.
- *
- * Shown whenever KI is on and a model is available, even when plans are not yet
- * sold on this installation: «Medium» and «Smart» appear disabled for companies
- * without an active plan or with 0 % quota left, so every KI surface presents
- * the same three levels consistently.
- */
-export function offersChoice(status: KiStatus | null): boolean {
-  if (status === null) return false;
-  return status.ki_enabled && status.model_available;
-}
-
-/** «85 %», whole percent clamped to 0..100 with Norwegian spacing. */
-export function formatPercent(percent: number): string {
-  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-  return `${clamped} %`;
-}
-
-/** «25. desember» / "25 December", in Norway's time, for when a month ends. */
-export function formatDay(iso: string | null): string {
-  if (iso === null) return '';
-  return new Intl.DateTimeFormat(currentLocale(), {
-    day: 'numeric',
-    month: 'long',
-    timeZone: 'Europe/Oslo',
-  }).format(new Date(iso));
-}
-
-/** The line under the levels: what the company has, or what it would take. */
-export interface LevelHint {
-  text: string;
-  /**
-   * Always to the levels and plans on /ki/. The levels are named under every
-   * box but explained only there, so this line is the way to them from where
-   * KI is used, whether or not anything needs buying. One link, labelled for
-   * what the reader would do next: buy when that is what would change the
-   * line, otherwise read about the levels.
-   */
-  link: { href: string; label: string };
-}
-
-const PLANS = '/planer/';
-const LEVELS_ABOUT = '/ki/about/#nivaer';
-const DEV_BACKEND = '/utvikler/#ki-backend';
-
-export function levelHint(status: KiStatus | null): LevelHint | null {
-  if (!offersChoice(status) || status === null) return null;
-  const about = { href: LEVELS_ABOUT, label: 'Om KI-nivåene' };
-
-  const custom = status.custom_backend ?? null;
-  if (custom !== null && custom.enabled && custom.levels.length > 0) {
-    const covered = formatLevelList(custom.levels);
-    const source = custom.provider === 'loynd' ? 'din egen Løynd-nøkkel' : 'egen KI-backend';
-    return {
-      text: `Bruker ${source} for ${covered}.`,
-      link: { href: DEV_BACKEND, label: 'Utviklerinnstillinger' },
-    };
-  }
-
-  const sub = status.subscription;
-  const weekly = status.weekly;
-  if (sub !== null && weekly !== null) {
-    const resetDay = formatDay(weekly.resets_at);
-    if (weekly.remaining_percent <= 0) {
-      return {
-        text: `Ukekvoten i ${sub.plan_name} er brukt opp (0 % igjen). Nullstilles mandag ${resetDay}.`,
-        link: status.can_manage_subscription ? { href: PLANS, label: 'Bytt plan' } : about,
-      };
-    }
-    return {
-      text: `${sub.plan_name}: ${formatPercent(weekly.remaining_percent)} igjen denne uken.`,
-      link: about,
-    };
-  }
-
-  const current = status.current;
-  if (current === null) {
-    return {
-      text: 'Medium, Smart og Ultra krever en KI-plan.',
-      link: { href: PLANS, label: 'Se KI-planene' },
-    };
-  }
-  const until = formatDay(current.ends_at);
-  if (weekly !== null && weekly.remaining_percent <= 0 && current.remaining_percent > 0) {
-    const resetDay = formatDay(weekly.resets_at);
-    return {
-      text: `Ukekvoten i ${current.plan_name} er brukt opp (0 % igjen). Nullstilles mandag ${resetDay}.`,
-      link: about,
-    };
-  }
-  if (current.remaining_percent <= 0) {
-    // A month already paid for and waiting starts when this one ends, so the
-    // honest next step is to wait for it, not to buy a third.
-    const next = status.upcoming[0];
-    if (next !== undefined) {
-      return {
-        text: `Kvoten i ${current.plan_name} er brukt opp. Neste måned starter ${until}.`,
-        link: about,
-      };
-    }
-    return {
-      text: `Kvoten i ${current.plan_name} er brukt opp til ${until}.`,
-      link: status.plans_on_sale ? { href: PLANS, label: 'Velg en ny plan' } : about,
-    };
-  }
-  if (weekly !== null) {
-    return {
-      text: `${current.plan_name}: ${formatPercent(weekly.remaining_percent)} igjen denne uken.`,
-      link: about,
-    };
-  }
-  return {
-    text: `${current.plan_name}: ${formatPercent(current.remaining_percent)} igjen, til ${until}.`,
-    link: about,
-  };
-}
-
-/**
- * The box's text with what was read off a picture added at the end.
- *
- * Added, never replacing: a person who wrote «faktura til denne kunden» and
- * then attached the customer's e-mail wants both. Cut at the box's own limit,
- * and `cut` says so, because a box that silently dropped the end of an e-mail
- * would send the model half an address.
- */
-export function withReadText(
-  existing: string,
-  read: string,
-  maxLength: number | null,
-): { text: string; cut: boolean } {
-  const before = existing.trimEnd();
-  const joined = before === '' ? read.trim() : `${before}\n\n${read.trim()}`;
-  if (maxLength !== null && maxLength > 0 && joined.length > maxLength) {
-    return { text: joined.slice(0, maxLength), cut: true };
-  }
-  return { text: joined, cut: false };
-}
-
-/** The level remembered in this browser, or null. Never throws. */
-export function rememberedLevel(storage: Pick<Storage, 'getItem'> | null): KiLevel | null {
-  try {
-    const value = storage?.getItem(STORAGE_KEY) ?? null;
-    return isKiLevel(value) ? value : null;
-  } catch {
-    // A private window or blocked site data: no memory, and no failure.
-    return null;
-  }
-}
-
-export function rememberLevel(storage: Pick<Storage, 'setItem'> | null, level: KiLevel): void {
-  try {
-    storage?.setItem(STORAGE_KEY, level);
-  } catch {
-    // As above: the choice still holds for this page.
-  }
-}
-
-function browserStorage(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 // --- The boxes on a page ---------------------------------------------------------
 
@@ -306,6 +105,8 @@ export interface KiInputs {
   refresh(): Promise<void>;
   /** The level chosen in the box `id` (the component's `id` prop). */
   level(id: string): KiLevel;
+  /** Switch all mounted pickers in this scope to `nextLevel` if available. */
+  setLevel?(nextLevel: KiLevel): boolean;
   /**
    * Call with what an answer says it was answered at. Lower than asked means
    * the weekly quota ran out in between, so the boxes are drawn again.
@@ -346,6 +147,14 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
     scope === document ? found.filter((node) => node.dataset.kiScope === undefined) : found;
   let status: KiStatus | null = null;
   let wanted: KiLevel | null = rememberedLevel(browserStorage());
+  let refreshSeq = 0;
+
+  const focusIfIdle = (textarea: HTMLTextAreaElement, root: HTMLElement): void => {
+    const active = document.activeElement;
+    if (active === null || active === document.body || root.contains(active)) {
+      textarea.focus();
+    }
+  };
 
   interface ContextAttachmentBox {
     items: PendingKiAttachment[];
@@ -445,6 +254,8 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
         const label = radio.closest('label');
         const spec = KI_LEVEL_CHOICES.find((item) => item.value === radio.value);
         if (label !== null && spec !== undefined) {
+          if (disabled) label.dataset.unavailable = 'true';
+          else delete label.dataset.unavailable;
           if (disabled && quotaSpent && radio.value !== 'free') {
             label.title = QUOTA_SPENT_HINT;
           } else if (
@@ -462,7 +273,7 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
       // the page's own file picker (the bilag) does not, and keeps it.
       const own = root.querySelector<HTMLElement>('[data-ki-attach]');
       if (own !== null) {
-        own.hidden = status !== null && (!status.ki_enabled || !status.model_available);
+        own.hidden = !isKiAvailable() || (status !== null && (!status.ki_enabled || !status.model_available));
       }
       const line = root.querySelector<HTMLElement>('[data-ki-hint]');
       if (line !== null) {
@@ -556,30 +367,9 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
         setBoxNote(note, '');
         const accepted: File[] = [];
         for (const candidate of incoming) {
-          if (!isSupportedKiAttachmentFile(candidate)) {
-            setBoxNote(
-              note,
-              t(
-                `Filtypen for ${candidate.name} støttes ikke. Bruk PDF, bilde eller tekstfil (TXT, MD, CSV, JSON, XML).`,
-                `The file type of ${candidate.name} is not supported. Use PDF, an image, or a text file (TXT, MD, CSV, JSON, XML).`,
-              ),
-              'error',
-            );
-            continue;
-          }
-          const maxBytes = isTextAttachmentFile(candidate)
-            ? MAX_TEXT_ATTACHMENT_BYTES
-            : MAX_CHAT_ATTACHMENT_BYTES;
-          if (candidate.size > maxBytes) {
-            const mb = Math.round(maxBytes / (1024 * 1024));
-            setBoxNote(
-              note,
-              t(
-                `${candidate.name} er større enn ${mb} MB.`,
-                `${candidate.name} is larger than ${mb} MB.`,
-              ),
-              'error',
-            );
+          const validationError = validateKiAttachmentFile(candidate);
+          if (validationError !== null) {
+            setBoxNote(note, validationError, 'error');
             continue;
           }
           if (ctxBox.items.length + accepted.length >= MAX_CHAT_ATTACHMENTS) {
@@ -634,10 +424,7 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
               }
             }
 
-            const uploadFile = isDirectVisionImageFile(picked)
-              ? await prepareReadingImageFile(picked)
-              : picked;
-            const read = await readKiFile(companyId(), uploadFile, pickLevel(wanted, status));
+            const read = await readKiFile(companyId(), picked, pickLevel(wanted, status));
             if (!ctxBox.items.some((item) => item.id === entry.id)) return;
             const cleanedText = read.text.trim();
             if (read.empty || cleanedText === '') {
@@ -692,7 +479,7 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
         } finally {
           ctxBox.pendingReads.delete(batch);
         }
-        textarea.focus();
+        focusIfIdle(textarea, root);
       };
 
       for (const event of ['input', 'change']) {
@@ -726,24 +513,24 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
         const picked = file.files?.[0];
         // Emptied at once, so the same file can be picked again after an edit.
         file.value = '';
-        if (picked === undefined) return;
-        void readFilesInto([picked], textarea, note, attach);
+        if (picked === undefined || file.disabled || textarea.disabled) return;
+        void readFilesInto([picked], textarea, note, attach, file, root);
       });
       box.addEventListener('paste', (event) => {
         if (attach?.hidden === true) return;
         const images = pastedFiles(event.clipboardData);
         if (images.length === 0) return;
         event.preventDefault();
-        if (textarea.disabled) return;
-        void readFilesInto(images, textarea, note, attach);
+        if (textarea.disabled || file.disabled) return;
+        void readFilesInto(images, textarea, note, attach, file, root);
       });
       wireDragAndDrop(
         box,
         (dropped) => {
-          if (textarea.disabled) return;
-          void readFilesInto(dropped.slice(0, 1), textarea, note, attach);
+          if (textarea.disabled || file.disabled) return;
+          void readFilesInto(dropped.slice(0, 1), textarea, note, attach, file, root);
         },
-        () => attach?.hidden !== true && !textarea.disabled,
+        () => attach?.hidden !== true && !textarea.disabled && !file.disabled,
       );
     } else if (attachFor !== undefined) {
       box.addEventListener('paste', (event) => {
@@ -764,25 +551,38 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
     textarea: HTMLTextAreaElement,
     note: HTMLElement | null,
     attach: HTMLElement | null,
+    fileInput: HTMLInputElement,
+    root: HTMLElement,
   ): Promise<void> {
-    if (files.length === 0) return;
+    if (files.length === 0 || !isKiAvailable() || fileInput.disabled) return;
     const say = (message: string, tone: 'ok' | 'error' = 'ok'): void => {
       if (note === null) return;
       note.textContent = message;
       note.dataset.tone = tone;
       note.hidden = message === '';
     };
-    const many = files.length > 1;
+    const validFiles: File[] = [];
+    for (const candidate of files) {
+      const validationError = validateKiAttachmentFile(candidate);
+      if (validationError !== null) {
+        say(validationError, 'error');
+        continue;
+      }
+      validFiles.push(candidate);
+    }
+    if (validFiles.length === 0) return;
+    const many = validFiles.length > 1;
+    fileInput.disabled = true;
     attach?.setAttribute('aria-disabled', 'true');
     textarea.disabled = true;
     let added = 0;
     let emptyCount = 0;
     let cut = false;
     try {
-      for (const [index, picked] of files.entries()) {
+      for (const [index, picked] of validFiles.entries()) {
         say(
           many
-            ? `Leser bilde ${index + 1} av ${files.length} (${picked.name}) …`
+            ? `Leser bilde ${index + 1} av ${validFiles.length} (${picked.name}) …`
             : `Leser ${picked.name} …`,
         );
         const readingCopy = isDirectVisionImageFile(picked)
@@ -835,13 +635,15 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
     } catch (error: unknown) {
       say(error instanceof ApiError ? error.message : 'Vi fikk ikke lest bildet.', 'error');
     } finally {
+      fileInput.disabled = false;
       textarea.disabled = false;
       attach?.removeAttribute('aria-disabled');
-      textarea.focus();
+      focusIfIdle(textarea, root);
     }
   }
 
   async function refresh(): Promise<void> {
+    const seq = ++refreshSeq;
     if (!isKiAvailable()) {
       status = null;
       draw();
@@ -851,13 +653,16 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
     // same page (for example the page body vs. the help drawer) stays in step.
     const stored = rememberedLevel(browserStorage());
     if (stored !== null) wanted = stored;
+    let nextStatus: KiStatus | null;
     try {
-      status = await getKiStatus(companyId());
+      nextStatus = await getKiStatus(companyId());
     } catch {
       // Nothing worse than before: every level stays offered, and the server
       // answers a paid one the company cannot use at «Lite», with a warning.
-      status = null;
+      nextStatus = null;
     }
+    if (seq !== refreshSeq) return;
+    status = nextStatus;
     draw();
   }
 
@@ -870,6 +675,13 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
       // A hidden choice is no choice: «Lite», whatever was remembered.
       if (group?.hidden === true) return 'free';
       return isKiLevel(checked?.value) ? checked.value : highestAvailableLevel(status);
+    },
+    setLevel(nextLevel: KiLevel): boolean {
+      if (!isAvailable(nextLevel, status)) return false;
+      wanted = nextLevel;
+      rememberLevel(browserStorage(), nextLevel);
+      select(nextLevel);
+      return true;
     },
     answered(asked: KiLevel, answeredAt: KiLevel | null | undefined): void {
       if (asked !== 'free') {

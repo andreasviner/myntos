@@ -24,29 +24,30 @@ be logged or returned to agent API keys.
 
 from __future__ import annotations
 
-from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+import calendar
+from datetime import date, datetime
 from typing import Any
 
 from myntos import __version__
 from myntos.amelding.builder import AmeldingPayload
 from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.amelding.xmlwriter import (
+    _ORDINARY_OR_MARITIME_TYPES,
     _a02_aga_code,
+    _check_finite_decimal,
     _fmt_amount,
     _fmt_rate_pct,
     _fmt_timestamp,
+    _int_amount,
+    _split_forskuddstrekk_ints,
     _validate_identifikator,
+    _validate_norsk_identifikator,
+    _validate_occupation_code,
 )
 from myntos.core.clock import utc_now
 from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn.models import EmploymentType
-
-
-def _int_amount(value: Decimal) -> int:
-    """Round a ``Decimal`` amount to a whole-kroner ``BeloepSomHeltall`` integer."""
-    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def _clean_str(value: str) -> str:
@@ -71,6 +72,10 @@ def build_a02_json(
             "kan ikke generere A02 JSON uten virksomhetsnummer (underenhet)"
         )
 
+    clean_opplysningspliktig = _validate_norsk_identifikator(
+        payload.opplysningspliktig_orgnr, 9, "opplysningspliktig"
+    )
+    clean_virksomhet = _validate_norsk_identifikator(payload.virksomhet_orgnr, 9, "virksomhet")
     clean_meldings_id = _validate_identifikator(meldings_id, "meldingsId")
     clean_erstatter_id = (
         _validate_identifikator(erstatter_meldings_id, "erstatterMeldingsId")
@@ -79,6 +84,7 @@ def build_a02_json(
     )
 
     betalingsinformasjon: dict[str, Any] = {}
+    _check_finite_decimal(payload.total_forskuddstrekk)
     if payload.year < 2026 and (payload.total_forskuddstrekk > ZERO or payload.run_ids):
         betalingsinformasjon["sumForskuddstrekk"] = _int_amount(payload.total_forskuddstrekk)
     betalingsinformasjon["sumArbeidsgiveravgift"] = _int_amount(payload.total_aga)
@@ -86,76 +92,73 @@ def build_a02_json(
         per_payday = [
             {
                 "loennsutbetalingsdato": payday_row.payday.isoformat(),
-                "beloep": _int_amount(payday_row.amount),
+                "beloep": payday_int,
             }
             for payday_row in payload.forskuddstrekk_by_payday
-            if payday_row.amount > ZERO
+            if (payday_int := _int_amount(payday_row.amount)) > 0
         ]
         if per_payday:
             betalingsinformasjon["sumForskuddstrekkPerLoennsutbetalingsdato"] = per_payday
 
+    period_end = date(
+        payload.year, payload.month, calendar.monthrange(payload.year, payload.month)[1]
+    )
     mottakere: list[dict[str, Any]] = []
     for person in payload.inntektsmottakere:
         if not person.fnr_plain:
             raise InvalidAmeldingDataError(
                 "kan ikke generere A02 JSON uten dekryptert fødselsnummer"
             )
+        clean_fnr = _validate_norsk_identifikator(person.fnr_plain, 11, "fødselsnummer")
         mottaker: dict[str, Any] = {
-            "norskIdentifikator": _clean_str(person.fnr_plain),
+            "norskIdentifikator": clean_fnr,
         }
 
         if person.arbeidsforhold:
             af_list: list[dict[str, Any]] = []
             for af in person.arbeidsforhold:
-                af_obj: dict[str, Any] = {
-                    "arbeidsforholdId": _validate_identifikator(
+                is_pension = af.employment_type == EmploymentType.PENSJON.value
+                is_ord_or_maritime = af.employment_type in _ORDINARY_OR_MARITIME_TYPES
+                effective_end_date = (
+                    af.end_date if af.end_date is not None and af.end_date <= period_end else None
+                )
+                af_obj: dict[str, Any] = {}
+                if not is_pension:
+                    af_obj["arbeidsforholdId"] = _validate_identifikator(
                         af.arbeidsforhold_id, "arbeidsforholdId"
-                    ),
-                    "typeArbeidsforhold": _clean_str(af.employment_type),
-                    "startdato": af.start_date.isoformat(),
-                }
-                if af.end_date is not None:
-                    af_obj["sluttdato"] = af.end_date.isoformat()
-                af_obj["antallTimerPerUkeSomEnFullStillingTilsvarer"] = f"{af.hours_per_week:.2f}"
-                af_obj["avloenningstype"] = _clean_str(af.remuneration_type)
-                if af.occupation_code:
-                    af_obj["yrke"] = _clean_str(af.occupation_code)
-                elif af.employment_type in (
-                    EmploymentType.ORDINAERT.value,
-                    EmploymentType.MARITIMT.value,
-                ):
-                    raise InvalidAmeldingDataError(
-                        "kan ikke generere A02 JSON uten yrkeskode (STYRK-98) for arbeidsforhold "
-                        f"{af.arbeidsforhold_id}"
                     )
-                af_obj["arbeidstidsordning"] = _clean_str(af.working_time_scheme)
-                af_obj["stillingsprosent"] = f"{af.fte_percent:.2f}"
-                if af.end_date is not None and af.end_reason:
-                    af_obj["aarsakTilSluttdato"] = _clean_str(af.end_reason)
+                af_obj["typeArbeidsforhold"] = _clean_str(af.employment_type)
+                if not is_pension:
+                    af_obj["startdato"] = af.start_date.isoformat()
+                    if effective_end_date is not None:
+                        af_obj["sluttdato"] = effective_end_date.isoformat()
+                if is_ord_or_maritime:
+                    af_obj["antallTimerPerUkeSomEnFullStillingTilsvarer"] = _fmt_amount(
+                        af.hours_per_week
+                    )
+                    af_obj["avloenningstype"] = _clean_str(af.remuneration_type)
+                    af_obj["yrke"] = _validate_occupation_code(
+                        af.occupation_code, af.arbeidsforhold_id, fmt="JSON"
+                    )
+                    af_obj["arbeidstidsordning"] = _clean_str(af.working_time_scheme)
+                    af_obj["stillingsprosent"] = _fmt_amount(af.fte_percent)
+                    if effective_end_date is not None and af.end_reason:
+                        af_obj["aarsakTilSluttdato"] = _clean_str(af.end_reason)
                 af_list.append(af_obj)
             mottaker["arbeidsforhold"] = af_list
 
-        if person.forskuddstrekk != ZERO:
-            total_pos = abs(person.forskuddstrekk)
-            extra_pos = min(person.extra_forskuddstrekk, total_pos)
+        trekk_rows = _split_forskuddstrekk_ints(
+            person.forskuddstrekk,
+            person.extra_forskuddstrekk,
+            year=payload.year,
+        )
+        if trekk_rows:
             trekk_list: list[dict[str, Any]] = []
-            if payload.year >= 2025 and extra_pos > ZERO:
-                ordinary_pos = total_pos - extra_pos
-                if ordinary_pos > ZERO:
-                    trekk_list.append(
-                        {
-                            "beskrivelse": "ordinaert",
-                            "beloep": _int_amount(-ordinary_pos),
-                        }
-                    )
-                trekk_list.append(
-                    {
-                        "beskrivelse": "frivillig",
-                        "beloep": _int_amount(-extra_pos),
-                    }
-                )
-            else:
-                trekk_list.append({"beloep": _int_amount(person.forskuddstrekk)})
+            for trekk_desc, trekk_int in trekk_rows:
+                entry: dict[str, Any] = {"beloep": trekk_int}
+                if trekk_desc is not None:
+                    entry["beskrivelse"] = trekk_desc
+                trekk_list.append(entry)
             mottaker["forskuddstrekk"] = trekk_list
 
         if person.inntekter:
@@ -181,40 +184,48 @@ def build_a02_json(
 
     loenn_aga = [
         {
-            "beregningskodeForArbeidsgiveravgift": _a02_aga_code(aga_line.beregningsregel),
+            "beregningskodeForArbeidsgiveravgift": _clean_str(
+                _a02_aga_code(aga_line.beregningsregel)
+            ),
             "sone": _clean_str(aga_line.sone),
             "avgiftsgrunnlagBeloep": _fmt_amount(aga_line.wage_aga_basis),
             "prosentsatsForAvgiftsberegning": _fmt_rate_pct(aga_line.sats),
         }
         for aga_line in payload.arbeidsgiveravgift
-        if aga_line.wage_aga_basis != ZERO
+        if _check_finite_decimal(aga_line.wage_aga_basis) != ZERO
     ]
     otp_aga = [
         {
-            "beregningskodeForArbeidsgiveravgift": _a02_aga_code(aga_line.beregningsregel),
+            "beregningskodeForArbeidsgiveravgift": _clean_str(
+                _a02_aga_code(aga_line.beregningsregel)
+            ),
             "sone": _clean_str(aga_line.sone),
             "avgiftsgrunnlagBeloep": _fmt_amount(aga_line.otp_aga_basis),
             "prosentsatsForAvgiftsberegning": _fmt_rate_pct(aga_line.sats),
         }
         for aga_line in payload.arbeidsgiveravgift
-        if aga_line.otp_aga_basis > ZERO
+        if _check_finite_decimal(aga_line.otp_aga_basis) != ZERO
     ]
     fradrag_aga = [
         {
-            "beregningskodeForArbeidsgiveravgift": _a02_aga_code(nav_line.beregningsregel),
+            "beregningskodeForArbeidsgiveravgift": _clean_str(
+                _a02_aga_code(nav_line.beregningsregel)
+            ),
             "sone": _clean_str(nav_line.sone),
             "avgiftsfradragBeloep": _fmt_amount(-abs(nav_line.avgiftsgrunnlag)),
             "prosentsatsForAvgiftsberegning": _fmt_rate_pct(nav_line.sats),
         }
         for nav_line in payload.nav_refund_aga_lines
-        if nav_line.avgiftsgrunnlag > ZERO
+        if _check_finite_decimal(nav_line.avgiftsgrunnlag) > ZERO
     ]
 
     if not loenn_aga and not otp_aga and not fradrag_aga and payload.arbeidsgiveravgift:
         first = payload.arbeidsgiveravgift[0]
         loenn_aga.append(
             {
-                "beregningskodeForArbeidsgiveravgift": _a02_aga_code(first.beregningsregel),
+                "beregningskodeForArbeidsgiveravgift": _clean_str(
+                    _a02_aga_code(first.beregningsregel)
+                ),
                 "sone": _clean_str(first.sone),
                 "avgiftsgrunnlagBeloep": _fmt_amount(ZERO),
                 "prosentsatsForAvgiftsberegning": _fmt_rate_pct(first.sats),
@@ -230,7 +241,7 @@ def build_a02_json(
         aga_obj["fradragIGrunnlagetForSone"] = fradrag_aga
 
     virksomhet_obj: dict[str, Any] = {
-        "norskIdentifikator": _clean_str(payload.virksomhet_orgnr),
+        "norskIdentifikator": clean_virksomhet,
     }
     if mottakere:
         virksomhet_obj["inntektsmottaker"] = mottakere
@@ -243,7 +254,7 @@ def build_a02_json(
         "kildesystem": _clean_str(f"Myntos {__version__}"[:255]),
         "meldingsId": clean_meldings_id,
         "opplysningspliktig": {
-            "norskIdentifikator": _clean_str(payload.opplysningspliktig_orgnr),
+            "norskIdentifikator": clean_opplysningspliktig,
         },
         "oppgave": {
             "betalingsinformasjon": betalingsinformasjon,

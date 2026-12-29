@@ -27,7 +27,7 @@ from myntos.core.clock import utc_now
 from myntos.storage.base import ObjectNotFoundError, StorageError
 from myntos.storage.crypto import StorageCipher, is_encrypted_blob
 from myntos.storage.keys import new_key, validate_derived_key, validate_key
-from myntos.storage.sigv4 import payload_hash, sign
+from myntos.storage.sigv4 import canonical_path, payload_hash, sign
 
 # R2 ignores the region but SigV4 does not: it is part of the signing scope, and
 # Cloudflare's documented value is "auto".
@@ -48,11 +48,12 @@ def endpoint_for(account_id: str, jurisdiction: str | None) -> str:
 
 def host_header(endpoint: httpx.URL) -> str:
     """The ``host`` an endpoint is signed with: the port only when it is not the scheme's own."""
+    host = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
     port = endpoint.port
     default = {"https": 443, "http": 80}.get(endpoint.scheme)
     if port is None or port == default:
-        return endpoint.host
-    return f"{endpoint.host}:{port}"
+        return host
+    return f"{host}:{port}"
 
 
 class R2DocumentStorage:
@@ -106,7 +107,7 @@ class R2DocumentStorage:
             service=SERVICE,
             now=utc_now(),
         )
-        url = self._endpoint.copy_with(raw_path=path.encode("ascii"))
+        url = self._endpoint.copy_with(raw_path=canonical_path(path).encode("ascii"))
         try:
             return await self._client.request(method, url, headers=signed, content=body)
         except httpx.HTTPError as error:

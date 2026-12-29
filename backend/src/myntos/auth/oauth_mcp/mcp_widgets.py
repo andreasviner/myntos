@@ -157,10 +157,14 @@ def render_widget_html(uri: str, *, brand: BrandConfig | None = None) -> str | N
     spec = WIDGET_BY_URI.get(uri)
     if spec is None:
         return None
+    from myntos.core import brand as core_brand
+
     active_brand = brand or ext.brand()
     accent = _safe_hex_color(active_brand.accent_color, "#0b7a61")
     ink = _safe_hex_color(active_brand.ink_color, "#10201c")
-    website = active_brand.website_url.rstrip("/")
+    website = (
+        brand.website_url.rstrip("/") if brand is not None else core_brand.public_website_url()
+    )
     brand_name = active_brand.name
     monogram = (brand_name[:1] or "M").upper()
     open_url = f"{website}{spec.app_path}"

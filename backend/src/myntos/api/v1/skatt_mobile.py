@@ -10,12 +10,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import CursorResult, select, update
 
-from myntos.api.deps import CurrentUser, DbSession, bind_flow
+from myntos.api.deps import CurrentSession, CurrentUser, DbSession, bind_flow
+from myntos.api.v1.account_profile import lock_live_user_and_session
 from myntos.api.v1.skatt_helpers import (
     _MOBILE_LAUNCH_LIFETIME,
-    _MOBILE_LAUNCHED,
     _MOBILE_PENDING,
+    _build_authorization_url,
     _mobile_failed,
+    _mobile_launched_redirect,
     _open_mobile_launch,
     _pkce_challenge,
     _public_api_base,
@@ -30,9 +32,10 @@ from myntos.auth.idporten.client import (
     new_pkce_pair,
     resolve_scope_for_purpose,
 )
+from myntos.auth.sessions import is_live as session_is_live
 from myntos.auth.tokens import generate_token
 from myntos.core import brand as core_brand
-from myntos.domain.identity.models import GovernmentLoginAttempt
+from myntos.domain.identity.models import GovernmentLoginAttempt, User, UserSession
 
 router = APIRouter(tags=["skatt"])
 logger = logging.getLogger(__name__)
@@ -43,6 +46,7 @@ async def idporten_mobile_start(
     request: Request,
     response: Response,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     body: MobileIdPortenStartRequest | None = None,
 ) -> MobileIdPortenStartResponse:
@@ -77,10 +81,13 @@ async def idporten_mobile_start(
 
     from myntos.core.i18n import pick_language
 
+    locked_user, live_session = await lock_live_user_and_session(
+        db, user_id=user.id, session_id=session.id
+    )
     pkce = new_pkce_pair()
     now = skatt_routes.utc_now()
     attempt = GovernmentLoginAttempt(
-        user_id=user.id,
+        user_id=locked_user.id,
         state=generate_token(),
         nonce=generate_token(),
         code_verifier=pkce.verifier,
@@ -92,8 +99,10 @@ async def idporten_mobile_start(
     db.add(attempt)
     await db.commit()
 
-    ui_locales = pick_language(user_language=user.preferred_language)
-    ticket = _seal_mobile_launch(attempt.state, user.id, ui_locales)
+    ui_locales = pick_language(user_language=locked_user.preferred_language)
+    ticket = _seal_mobile_launch(
+        attempt.state, locked_user.id, ui_locales, session_id=live_session.id
+    )
     base = _public_api_base(request)
     response.headers["Cache-Control"] = "private, no-store"
     return MobileIdPortenStartResponse(
@@ -129,62 +138,66 @@ async def idporten_mobile_launch(
     opened = _open_mobile_launch(t)
     if opened is None:
         return _mobile_failed("innlogging_utlopt")
-    state, user_id, ui_locales = opened
+    state, user_id, ui_locales, session_id = opened
+
+    # Lock app_user FOR UPDATE first (canonical User -> GovernmentLoginAttempt
+    # lock order) so a deactivated/erased account or revoked initiating mobile
+    # session never transitions an attempt to _MOBILE_LAUNCHED or races with
+    # concurrent GDPR erasure.
+    owner = await db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if owner is None or not owner.is_active or owner.deleted_at is not None:
+        await db.rollback()
+        return _mobile_failed("innlogging_utlopt")
 
     now = skatt_routes.utc_now()
+    if session_id is not None:
+        live_session = await db.scalar(
+            select(UserSession)
+            .where(UserSession.id == session_id, UserSession.user_id == owner.id)
+            .execution_options(populate_existing=True)
+        )
+        if live_session is None or not session_is_live(live_session, now=now):
+            await db.rollback()
+            return _mobile_failed("innlogging_utlopt")
     claimed = await db.execute(
         update(GovernmentLoginAttempt)
         .where(
             GovernmentLoginAttempt.state == state,
-            GovernmentLoginAttempt.user_id == user_id,
+            GovernmentLoginAttempt.user_id == owner.id,
             GovernmentLoginAttempt.redirect_to == _MOBILE_PENDING,
             GovernmentLoginAttempt.consumed_at.is_(None),
             GovernmentLoginAttempt.expires_at > now,
         )
-        .values(redirect_to=_MOBILE_LAUNCHED)
+        .values(redirect_to=_mobile_launched_redirect(session_id))
         .execution_options(synchronize_session=False)
     )
     if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
+        await db.rollback()
         return _mobile_failed("innlogging_utlopt")
 
     attempt = await db.scalar(
         select(GovernmentLoginAttempt).where(GovernmentLoginAttempt.state == state)
     )
     if attempt is None:
+        await db.rollback()
         return _mobile_failed("innlogging_utlopt")
     await db.commit()
     challenge = _pkce_challenge(attempt.code_verifier)
     client = skatt_routes.get_client()
     try:
-        if attempt.requested_scope:
-            if ui_locales != "nb":
-                url = await client.authorization_url(
-                    state=attempt.state,
-                    nonce=attempt.nonce,
-                    code_challenge=challenge,
-                    ui_locales=ui_locales,
-                    scope=attempt.requested_scope,
-                )
-            else:
-                url = await client.authorization_url(
-                    state=attempt.state,
-                    nonce=attempt.nonce,
-                    code_challenge=challenge,
-                    scope=attempt.requested_scope,
-                )
-        elif ui_locales != "nb":
-            url = await client.authorization_url(
-                state=attempt.state,
-                nonce=attempt.nonce,
-                code_challenge=challenge,
-                ui_locales=ui_locales,
-            )
-        else:
-            url = await client.authorization_url(
-                state=attempt.state,
-                nonce=attempt.nonce,
-                code_challenge=challenge,
-            )
+        url = await _build_authorization_url(
+            client,
+            state=attempt.state,
+            nonce=attempt.nonce,
+            code_challenge=challenge,
+            ui_locales=ui_locales,
+            scope=attempt.requested_scope or None,
+        )
     except IdPortenError:
         logger.exception("ID-porten mobile launch failed to build authorization URL")
         return _mobile_failed("innlogging_ikke_mulig")

@@ -5,20 +5,23 @@ from __future__ import annotations
 import logging
 import sys
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, Response, status
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from myntos.api.deps import DbSession
 from myntos.api.files import file_response
+from myntos.api.v1._altinn_inflight import is_pending_instance_marker
 from myntos.api.v1.skatt import government_login_for
-from myntos.auth.maskinporten.client import get_token_provider
 from myntos.core.clock import oslo_today as _today
 from myntos.core.error_messages_en import localize_text
 from myntos.core.i18n import is_english
-from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.models import User
 from myntos.domain.ledger import service as ledger_service
@@ -29,9 +32,13 @@ from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mva import elsewhere, service
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
+from myntos.domain.mva import settlement as settlement_module
+from myntos.domain.mva.altinn_import import default_token_fetcher
 from myntos.domain.mva.codes import SUPPORTED_CATEGORIES, Meldingskategori
 from myntos.domain.mva.errors import (
     FiledElsewhereError,
+    FiledLinesWouldMoveError,
+    FilingNotFoundError,
     NothingNewToFileError,
     NotVatRegisteredError,
     PeriodNotOverError,
@@ -65,6 +72,7 @@ from .mva_schemas import (
 logger = logging.getLogger("myntos.api.v1.mva")
 
 _NO_LOGIN = "logg inn med ID-porten for å kontrollere og sende mva-meldingen"
+_MAX_PG_INT32 = 2_147_483_647
 _CODE_DESCRIPTIONS: dict[str, str] = {}
 
 
@@ -217,7 +225,11 @@ def _filing_response(
         validated_at=filing.validated_at.isoformat(),
         submitted_at=filing.submitted_at.isoformat() if filing.submitted_at else None,
         submitted_by_name=filing.submitted_by_name,
-        altinn_instance_id=filing.altinn_instance_id,
+        altinn_instance_id=(
+            None
+            if is_pending_instance_marker(filing.altinn_instance_id)
+            else filing.altinn_instance_id
+        ),
         feedback_received_at=(
             filing.feedback_received_at.isoformat() if filing.feedback_received_at else None
         ),
@@ -353,12 +365,12 @@ def _term_applicable(
     them. Completely unregistered companies keep their overview rows so the page
     can still explain why no ordinary melding is filed.
     """
+    if company.wound_up_on is not None and termin.start > company.wound_up_on:
+        return has_records
     if category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
         return True
     if not company.vat_registered and company.vat_registered_until is None:
         return True
-    if company.wound_up_on is not None and termin.start > company.wound_up_on:
-        return has_records
     if not vatstatus.was_registered_during(company, termin.start, termin.end):
         return has_records
     if not vatstatus.was_registered_during(
@@ -386,11 +398,13 @@ def _is_overdue(
     registration window (or after winding up) is never overdue unless it
     actually holds booked VAT or a standing filing attempt.
     """
-    if category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
-        active = True
-    elif (
+    if not company.has_orgnr or (
         company.wound_up_on is not None and termin.start > company.wound_up_on
-    ) or not vatstatus.was_registered_during(company, termin.start, termin.end):
+    ):
+        active = False
+    elif category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        active = True
+    elif not vatstatus.was_registered_during(company, termin.start, termin.end):
         active = False
     else:
         active = has_records or vatstatus.was_registered_during(
@@ -617,12 +631,15 @@ def _client() -> mva_integration.MvaMeldingClient:
         ) from None
 
 
-async def _filer_name(db: DbSession, user: User) -> str:
+async def filer_name(db: DbSession, user: User) -> str:
     """Who the envelope says created the filing: ID-porten's name if we have it."""
     identity = await identity_service.government_identity_for(db, user.id)
     if identity is not None and identity.full_name:
         return identity.full_name
     return user.full_name
+
+
+_filer_name = filer_name
 
 
 def _xml_download(content: bytes, filename: str) -> Response:
@@ -635,17 +652,62 @@ def _xml_download(content: bytes, filename: str) -> Response:
     )
 
 
-async def _lookup_token(db: DbSession, company: Company, scope: str) -> str:
-    """Obtain a Maskinporten token (systembruker when approved, else machine token)."""
-    sysuser = await systemuser_service.approved_for_company(db, company)
-    provider = get_token_provider()
-    if sysuser is not None:
-        return await provider.get_access_token(
-            [scope],
-            systemuser_org=company.orgnr,
-            external_ref=sysuser.external_ref,
+async def lock_company_and_mva_filing(db: DbSession, company: Company, filing_id: int) -> MvaFiling:
+    """Acquire canonical ``Company -> MvaFiling FOR UPDATE`` with fresh session state."""
+    if filing_id < 1 or filing_id > _MAX_PG_INT32:
+        raise FilingNotFoundError("fant ingen slik mva-melding")
+    identity = sa_inspect(company).identity
+    company_id: int = int(identity[0]) if identity else company.id
+    await db.execute(select(Company.id).where(Company.id == company_id).with_for_update())
+    await db.scalar(
+        select(Company).where(Company.id == company_id).execution_options(populate_existing=True)
+    )
+    row: MvaFiling | None = await db.scalar(
+        select(MvaFiling)
+        .where(MvaFiling.id == filing_id, MvaFiling.company_id == company_id)
+        .options(selectinload(MvaFiling.documents))
+        .with_for_update(of=MvaFiling)
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise FilingNotFoundError("fant ingen slik mva-melding")
+    return row
+
+
+async def resolve_locked_mva_target(
+    db: DbSession, company: Company, filing: MvaFiling, termin: Termin
+) -> tuple[naering_module.Naeringer, naering_module.Naering, str]:
+    """Reload MVA næring setup and validate fileability for ``filing`` against fresh state."""
+    setup = await naering_module.load(db, company)
+    base_chosen = setup.get(filing.category) if setup.is_split else setup.main
+    effective = await service.effective_naering_for_year(
+        db, company, base_chosen, setup, termin.year
+    )
+    if effective.period_type is not termin.period_type:
+        raise FiledLinesWouldMoveError(
+            f"året {termin.year} har allerede sendte mva-meldinger med "
+            f"«{effective.period_type.label.lower()}», så en melding med annen terminlengde "
+            "kan ikke sendes for samme år"
         )
-    return await provider.get_access_token([scope])
+    chosen = replace(base_chosen, period_type=termin.period_type)
+    if not chosen.has(termin):
+        assert chosen.valid_from is not None  # noqa: S101 - has() is True without valid_from
+        raise FiledLinesWouldMoveError(
+            f"meldingen for {chosen.label.lower()} begynner "
+            f"{chosen.valid_from.strftime('%d.%m.%Y')}, og {termin.label} er før det"
+        )
+    orgnr = _require_fileable(company, termin, category=chosen.category)
+    return setup, chosen, orgnr
+
+
+async def resolve_settlement_target(
+    db: DbSession, company: Company, filing: MvaFiling, termin: Termin
+) -> tuple[naering_module.Naeringer, naering_module.Naering]:
+    """Resolve fresh ``(setup, chosen)`` for settling an already-filed ``MvaFiling``."""
+    return await settlement_module.resolve_settlement_target(db, company, filing, termin)
+
+
+_lookup_token = default_token_fetcher
 
 
 async def _call_government_login_for(

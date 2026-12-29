@@ -11,23 +11,10 @@ const EXACT: TranslationDict = {
   ...PUBLIC_SHARED_EXACT,
   ...PUBLIC_SUBPROCESSORS_EXACT,
   // --- Shared sub-processor additions (used by /personvern/ and /databehandleravtale/) ---
-  'Gigahost AS': 'Gigahost AS',
-  'Drift av applikasjonsserveren (API) som behandler forespørsler i Myntos':
-    'Hosting of the application server (API) that processes requests in Myntos',
-  'Norge (Sandefjord, norsk-eid datasenter)':
-    'Norway (Sandefjord, Norwegian-owned data centre)',
-  'Neon (PostgreSQL)': 'Neon (PostgreSQL)',
-  'EØS (Frankfurt, Tyskland, eu-central-1)': 'EEA (Frankfurt, Germany, eu-central-1)',
-  'Scaleway SAS (Transactional Email)': 'Scaleway SAS (Transactional Email)',
-  'Utgående dokument-e-post når et selskap selv velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til kunder (mottakeradresse, emne, meldingstekst og vedlagt PDF). Brukes bare når selskapet velger e-postutsending':
-    'Outbound document email when a company chooses to email invoices, recurring invoices, quotes, payment reminders, or credit notes to customers (recipient address, subject, message body, and attached PDF). Used only when the company chooses email delivery',
-  'EØS (Paris, Frankrike, fr-par)': 'EEA (Paris, France, fr-par)',
   'KI-forslag, «Analyse», «KI-revisor» og KI-chat på «Lite», «Medium» og «Smart»: bilag som lastes opp (digitale PDF-er leses lokalt hos Myntos, bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks eller KI-chat, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/':
     'AI proposals, "Analysis", "AI auditor", and AI chat on "Lite", "Medium", and "Smart": uploaded receipts and invoices (digital PDFs are extracted locally in Myntos, while EXIF-stripped images and scanned PDFs are read directly by the chosen model), public company information from Enhetsregisteret, voluntary voucher and invoice descriptions, images in AI boxes or AI chat, voucher metadata for "Analysis" (without the attachment files), compiled period summaries and deterministic check findings for "Deep analysis" and "AI auditor", and accounting summaries plus relevant posted vouchers when asking questions in AI chat. Can be turned completely off per company under Settings. See section 6 and /ki/about/',
 
   // --- Updates in /personvern/ and /vilkar/ ---
-  'Sist oppdatert 10. desember 2026.': 'Last updated 10 December 2026.',
-  'Sist oppdatert 18. desember 2026.': 'Last updated 18 December 2026.',
   'Sist oppdatert 21. desember 2026.': 'Last updated 21 December 2026.',
   '3f4. Tredjepartskoblinger mot nettbutikk, betaling og kasse':
     '3f4. Third-party webshop, payment, and POS connections',
@@ -35,7 +22,6 @@ const EXACT: TranslationDict = {
     'Aggregated accounting totals only (zero shopper PII); encrypted keys',
   'En eier eller administrator kan valgfritt koble selskapet til egne nettbutikker, betalingsformidlere eller kassasystemer (for eksempel Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller et eget kassasystem via signert webhook) under':
     'An owner or administrator may optionally connect the company to external webshops, payment gateways, or POS systems (such as Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, or a custom POS via signed webhook) under',
-  'Innstillinger for selskapet → Tilkoblinger': 'Company settings → Connections',
   '. Disse tjenestene velges og avtales direkte av selskapet, og er':
     '. These services are chosen and contracted directly by the company, and are',
   'underdatabehandlere av Lindeman Technologies AS. Selskapet er selv behandlingsansvarlig for avtalen med leverandøren det kobler til, inkludert eventuell behandling utenfor EØS hos leverandøren.':
@@ -64,10 +50,6 @@ const EXACT: TranslationDict = {
   'Rå GPS-koordinater og kjøreruter lagres aldri på Myntos sine servere og slettes fra enheten når turen stoppes. Kun start- og sluttkoordinatene slås opp direkte fra telefonen mot':
     'Raw GPS coordinates and routes are never stored on Myntos servers and are removed from the device when the trip ends. Only the start and end coordinates are looked up directly from the phone against',
   'Kartverkets åpne norske adresse-API': 'Kartverket\'s public Norwegian address API',
-  '(ws.geonorge.no, Norge) for å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets regnskap etter bokføringsloven § 13.':
-    '(ws.geonorge.no, Norway) to suggest a Norwegian street address. Only the summary that you review and save (date, start and end address, distance in kilometres, business purpose, and optional vehicle registration) is stored in the company\'s books under section 13 of the Norwegian Bookkeeping Act.',
-  '(, Norge) for å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets regnskap etter bokføringsloven § 13.':
-    '(, Norway) to suggest a Norwegian street address. Only the summary that you review and save (date, start and end address, distance in kilometres, business purpose, and optional vehicle registration) is stored in the company\'s books under section 13 of the Norwegian Bookkeeping Act.',
   'ws.geonorge.no': 'ws.geonorge.no',
   ', Norge) for å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets regnskap etter bokføringsloven § 13.':
     ', Norway) to suggest a Norwegian street address. Only the summary that you review and save (date, start and end address, distance in kilometres, business purpose, and optional vehicle registration) is stored in the company\'s books under section 13 of the Norwegian Bookkeeping Act.',
@@ -95,8 +77,6 @@ const EXACT: TranslationDict = {
   'Rettslig grunnlag': 'Legal basis',
   'GDPR artikkel 28': 'GDPR Article 28',
   Versjonsdato: 'Version date',
-  '10. desember 2026 (2026-12-10)': '10 December 2026 (2026-12-10)',
-  '18. desember 2026 (2026-12-18)': '18 December 2026 (2026-12-18)',
   '21. desember 2026 (2026-12-21)': '21 December 2026 (2026-12-21)',
   Kontakt: 'Contact',
 
@@ -143,8 +123,6 @@ const EXACT: TranslationDict = {
   '. Ved motstrid mellom bruksvilkårene og denne databehandleravtalen om behandling av personopplysninger går denne databehandleravtalen foran.':
     '. In the event of conflict between the terms of use and this data processing agreement regarding the processing of personal data, this data processing agreement prevails.',
   'Gjeldende versjon er datert': 'The current version is dated',
-  '10. desember 2026': '10 December 2026',
-  '18. desember 2026': '18 December 2026',
   '21. desember 2026': '21 December 2026',
   '). Vesentlige endringer varsles registrerte brukere på e-post før de trer i kraft, og tidligere versjoner kan ettergås i den offentlige kildekoden.':
     '). Material changes are notified to registered users by email before taking effect, and previous versions can be reviewed in the public source code.',

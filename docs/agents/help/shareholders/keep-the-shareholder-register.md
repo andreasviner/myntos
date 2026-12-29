@@ -22,7 +22,7 @@ account `2000` (Aksjekapital).
 
 ## Before they start
 
-- They need the role «Medlem», «Administrator» or «Eier» to add or change
+- They need the role «Medlem», «Regnskapsfører», «Administrator» or «Eier» to add or change
   entries («Leser» can view and download XML).
 - For Norwegian personal shareholders, have their 11-digit fødselsnummer or
   D-nummer ready; for Norwegian company shareholders, their 9-digit
@@ -31,8 +31,8 @@ account `2000` (Aksjekapital).
 
 ## Steps
 
-1. Open «Aksjonærregisteroppgave» from the note at the bottom of «Oversikt»,
-   from «Frister» («Til aksjonærregisteroppgaven →»), or go directly to
+1. Open «Mer» in the top menu → «Aksjonærregisteroppgave», click
+   «Til aksjonærregisteroppgaven →» from «Frister», or go directly to
    `https://myntos.no/aksjonaer/`.
 2. Pick the income year with the `‹` and `›` arrows at the top right.
 3. **Automatic setup from Brønnøysund and Skatteetaten:**

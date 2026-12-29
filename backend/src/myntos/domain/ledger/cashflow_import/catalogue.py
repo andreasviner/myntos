@@ -14,7 +14,13 @@ from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
     DIVIDEND_PAYABLE_ACCOUNT,
+    EMPLOYEE_GIFT_ACCOUNT,
+    EXEMPT_SALES_ACCOUNT,
+    GIFT_DEDUCTIBLE_ACCOUNT,
+    GIFT_NONDEDUCTIBLE_ACCOUNT,
     LANDBRUK_ACCOUNTS,
+    REPRESENTATION_DEDUCTIBLE_ACCOUNT,
+    REPRESENTATION_NONDEDUCTIBLE_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
     STANDARD_TAX_CODES,
     TAX_PAYABLE_ACCOUNT,
@@ -63,6 +69,19 @@ async def _company_active_catalogue(
         if auto_seeded_liability not in known:
             active_by_number[auto_seeded_liability] = None
             account_types[auto_seeded_liability] = AccountType.GJELD
+    if EXEMPT_SALES_ACCOUNT not in known:
+        active_by_number[EXEMPT_SALES_ACCOUNT] = None
+        account_types[EXEMPT_SALES_ACCOUNT] = AccountType.INNTEKT
+    for auto_seeded_cost in (
+        EMPLOYEE_GIFT_ACCOUNT,
+        REPRESENTATION_DEDUCTIBLE_ACCOUNT,
+        REPRESENTATION_NONDEDUCTIBLE_ACCOUNT,
+        GIFT_DEDUCTIBLE_ACCOUNT,
+        GIFT_NONDEDUCTIBLE_ACCOUNT,
+    ):
+        if auto_seeded_cost not in known:
+            active_by_number[auto_seeded_cost] = None
+            account_types[auto_seeded_cost] = AccountType.KOSTNAD
     if landbruk.SEGMENT in segments:
         for seed in LANDBRUK_ACCOUNTS:
             if seed.number not in known:

@@ -19,10 +19,18 @@ from myntos.domain.arsoppgjor.errors import (
     InvalidOpeningBalanceError,
     OpeningBalanceNotAllowedError,
 )
-from myntos.domain.arsoppgjor.findings import Finding, Severity, feil, merknad
-from myntos.domain.ledger import landbruk
+from myntos.domain.arsoppgjor.findings import Finding, Severity, blocking, feil, merknad
+from myntos.domain.ledger import kontoplan, landbruk, period_locks
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.models import Account, Company, CompanyBankAccount, FinancialYear
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import (
+    Account,
+    AccountGrouping,
+    Company,
+    CompanyBankAccount,
+    FinancialYear,
+)
+from myntos.saft import codes as saft_codes
 from myntos.saft.errors import InvalidSaftFileError, SaftWrongYearError
 from myntos.saft.mapping import (
     AccountMappingChoice,
@@ -73,6 +81,52 @@ def _max_total_lines() -> int:
     )
 
 
+async def _open_preview_earlier_years(
+    db: AsyncSession, company: Company, first_file: int, first_before: int
+) -> list[int]:
+    """Insert preview-only ``FinancialYear`` and ``AccountGrouping`` rows without row locks.
+
+    Unlike :func:`ledger_service.open_earlier_years`, this never executes
+    ``UPDATE`` against existing ``TaxRate`` or ``Account`` rows, so read-only
+    previews never take exclusive row locks on live company metadata.
+    """
+    if first_file >= first_before:
+        return []
+    accounts = list(await db.scalars(select(Account).where(Account.company_id == company.id)))
+    later_groupings: dict[int, AccountGrouping] = {}
+    for grp in await db.scalars(
+        select(AccountGrouping)
+        .join(Account, Account.id == AccountGrouping.account_id)
+        .where(
+            Account.company_id == company.id,
+            AccountGrouping.financial_year >= first_before,
+        )
+        .order_by(AccountGrouping.financial_year)
+    ):
+        later_groupings.setdefault(grp.account_id, grp)
+
+    opened: list[int] = []
+    for yr in range(first_file, first_before):
+        db.add(
+            FinancialYear(
+                company_id=company.id,
+                year=yr,
+                start_date=date(yr, 1, 1),
+                end_date=date(yr, 12, 31),
+            )
+        )
+        for account in accounts:
+            inherited = later_groupings.get(account.id)
+            if inherited is not None and not saft_codes.is_choosable_grouping(
+                yr, inherited.grouping_category, inherited.grouping_code
+            ):
+                inherited = None
+            db.add(kontoplan.grouping_for_new_year(account, inherited, yr))
+        opened.append(yr)
+    await db.flush()
+    return opened
+
+
 async def apply(
     db: AsyncSession,
     *,
@@ -85,6 +139,7 @@ async def apply(
     today: date | None = None,
     on_year: ProgressCallback | None = None,
     account_mappings: Mapping[str, AccountMappingChoice] | None = None,
+    preview: bool = False,
 ) -> MoveReport:
     """Bring every year in ``files`` over, one year at a time, and say what was done.
 
@@ -95,11 +150,12 @@ async def apply(
     multi-decade imports stay flat in memory while keeping one atomic database
     transaction.
 
-    ``fra_aar`` skips years before the chosen start year (opening balance is
-    then taken from ``fra_aar``). ``til`` stops the last year early.
-    ``may_chart`` is whether the person may add accounts to the kontoplan, or
-    avdelinger to the dimensions (both need ``ledger:chart``); when they may
-    not and the files need some, that is a ``feil``.
+    When ``preview`` is False (actual posting), acquires ``Company FOR UPDATE``
+    strictly before any ``FinancialYear``, ``TaxRate``, or ``Account`` mutation
+    so lock ordering stays canonical and AB-BA deadlocks cannot occur. When
+    ``preview`` is True (rolled-back read-only review), avoids acquiring
+    ``Company FOR UPDATE`` / ``FinancialYear FOR UPDATE`` and avoids updating
+    existing ``TaxRate`` / ``Account`` rows so live writes never stall.
     """
     by_year = order_files(company, files, fra_aar=fra_aar)
     years = list(by_year)
@@ -109,6 +165,17 @@ async def apply(
 
     def note(finding: Finding, year: int | None = None) -> None:
         findings.append(YearFinding(year, finding))
+
+    if not preview:
+        # Canonical lock order: acquire Company FOR UPDATE on an open company
+        # before any TaxRate, Account, FinancialYear, or Transaction mutation.
+        locked = await db.scalar(
+            select(Company.id)
+            .where(Company.id == company.id, Company.closed_at.is_(None))
+            .with_for_update()
+        )
+        if locked is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
 
     first_row = await opening.first_year(db, company)
     first_before = first_row.year if first_row is not None else None
@@ -141,12 +208,16 @@ async def apply(
             "første av dem"
         )
     # Open earlier years upfront without loading all vouchers into memory;
-    # pre-2022 VAT rates proven by earlier years are extended after streaming.
-    opened = (
-        await ledger_service.open_earlier_years(db, company, first_file)
-        if first_before is not None
-        else []
-    )
+    # in preview mode insert only FinancialYear/AccountGrouping rows without
+    # updating existing TaxRate/Account rows so live writes are never blocked.
+    if first_before is not None:
+        opened = (
+            await _open_preview_earlier_years(db, company, first_file, first_before)
+            if preview
+            else await ledger_service.open_earlier_years(db, company, first_file)
+        )
+    else:
+        opened = []
     for year in years:
         if year not in closed:
             opened_now = await db.scalar(
@@ -197,12 +268,12 @@ async def apply(
     )
     all_source_accounts_flat = [acc for bal in all_balances for acc in bal.accounts]
     standing_moves = account_map(standing, all_source_accounts_flat) if standing is not None else {}
+    standing_choices: dict[str, AccountMappingChoice] = {
+        src: AccountMappingChoice(target_number=tgt) for src, tgt in standing_moves.items()
+    }
     if account_mappings is None:
         saved_mappings = await load_company_mappings(db, company)
-        base_mappings: dict[str, AccountMappingChoice] = {
-            src: AccountMappingChoice(target_number=tgt) for src, tgt in standing_moves.items()
-        }
-        base_mappings.update(saved_mappings)
+        base_mappings = {**standing_choices, **saved_mappings}
         effective_mappings = propose_bank_splits(
             all_balances,
             existing_accounts=existing_accounts_before,
@@ -211,7 +282,8 @@ async def apply(
             is_farm=is_farm,
         )
     else:
-        effective_mappings = dict(account_mappings)
+        # Preserve standing opening-balance moves unless explicitly overridden.
+        effective_mappings = {**standing_choices, **account_mappings}
 
     if action in ("post", "replace"):
         opening_needs = await from_balances(
@@ -236,13 +308,15 @@ async def apply(
 
     # Mark bank accounts already in the chart (including accounts added for the
     # opening balance above) BEFORE re-reading the opening balance below so its
-    # own merknad sees them marked and stays quiet.
+    # own merknad sees them marked and stays quiet. In preview mode we compute
+    # the markings without mutating existing Account rows.
     bank_findings, bank_marked_targets = await _mark_bank_accounts(
         db,
         company,
         all_balances,
         may_chart=may_chart,
         account_mappings=effective_mappings,
+        mutate=not preview,
     )
     for finding in bank_findings:
         note(finding)
@@ -271,23 +345,66 @@ async def apply(
             # The review's own refusals come back from the posting below, for
             # the lines as moved; only the file's notes are read from here.
             if finding.severity is Severity.MERKNAD:
+                if (
+                    preview
+                    and may_chart
+                    and finding.code == "bankkonto_utenfor_1920"
+                    and any(
+                        f"konto {num} " in finding.message.lower() for num in bank_marked_targets
+                    )
+                ):
+                    continue
                 if finding.code == "kontoer_slatt_sammen":
                     merged_finding_emitted = True
                 note(finding, first_file)
-        try:
-            await opening.post_opening(
-                db,
-                company=company,
-                lines=lines,
-                correct=action == "replace",
-                created_by_user_id=created_by_user_id,
-            )
-        except InvalidOpeningBalanceError as error:
-            for finding in error.findings:
-                if finding.code not in _RESOLVED_BY_ADDING or not may_chart:
-                    note(finding, first_file)
-        except OpeningBalanceNotAllowedError as error:
-            note(feil("aar_ikke_tillatt", f"{str(error)[:1].upper()}{str(error)[1:]}."), first_file)
+        if preview:
+            # Read-only opening validation: never acquire Company/FinancialYear FOR UPDATE.
+            first_fy = await opening.first_year(db, company)
+            if first_fy is None:
+                note(
+                    feil("aar_ikke_tillatt", "Selskapet har ikke noe regnskapsår."),
+                    first_file,
+                )
+            elif first_fy.closed_at is not None:
+                note(
+                    feil(
+                        "aar_ikke_tillatt",
+                        f"Regnskapsåret {first_fy.year} er avsluttet, og inngående balanse kan "
+                        "bare føres i et åpent år. Gjenåpne året først hvis balansen må rettes.",
+                    ),
+                    first_file,
+                )
+            else:
+                checked = await opening.review(db, company=company, lines=lines)
+                for finding in blocking(checked.findings):
+                    if finding.code not in _RESOLVED_BY_ADDING or not may_chart:
+                        note(finding, first_file)
+                if not blocking(checked.findings):
+                    if action == "replace" and standing is not None:
+                        await period_locks.require_period_open(
+                            db, company=company, on=standing.transaction_date
+                        )
+                    await period_locks.require_period_open(
+                        db, company=company, on=first_fy.start_date
+                    )
+        else:
+            try:
+                await opening.post_opening(
+                    db,
+                    company=company,
+                    lines=lines,
+                    correct=action == "replace",
+                    created_by_user_id=created_by_user_id,
+                )
+            except InvalidOpeningBalanceError as error:
+                for finding in error.findings:
+                    if finding.code not in _RESOLVED_BY_ADDING or not may_chart:
+                        note(finding, first_file)
+            except OpeningBalanceNotAllowedError as error:
+                note(
+                    feil("aar_ikke_tillatt", f"{str(error)[:1].upper()}{str(error)[1:]}."),
+                    first_file,
+                )
         opening_report = OpeningReport(
             year=first_file,
             action=action,
@@ -318,9 +435,14 @@ async def apply(
     elif action == "none":
         replaced = standing if standing is not None else None
         if replaced is not None:
-            await opening.reverse_opening(
-                db, company=company, created_by_user_id=created_by_user_id
-            )
+            if preview:
+                await period_locks.require_period_open(
+                    db, company=company, on=replaced.transaction_date
+                )
+            else:
+                await opening.reverse_opening(
+                    db, company=company, created_by_user_id=created_by_user_id
+                )
         opening_report = OpeningReport(
             year=first_file,
             action="none",
@@ -439,7 +561,7 @@ async def apply(
         if planned.dimensions_to_add:
             dimension_groups.append(planned.dimensions_to_add)
             if may_chart:
-                await _add_dimensions(db, company, planned.dimensions_to_add)
+                await _add_dimensions(db, company, planned.dimensions_to_add, preview=preview)
                 added_here = True
         if added_here:
             planned = await plan(
@@ -475,6 +597,8 @@ async def apply(
                 created_by_user_id=created_by_user_id,
                 year=year,
                 planned=planned,
+                lock_company=False,
+                preview=preview,
             )
         reports.append(
             YearReport(
@@ -530,11 +654,12 @@ async def apply(
             all_balances,
             may_chart=may_chart,
             account_mappings=effective_mappings,
+            mutate=not preview,
         )
         bank_marked_targets |= more_bank_marked
         for finding in more_bank_findings:
             note(finding)
-    if first_before is not None and first_file < first_before and observed:
+    if not preview and first_before is not None and first_file < first_before and observed:
         await ledger_service.extend_observed_tax_rates(
             db,
             company,

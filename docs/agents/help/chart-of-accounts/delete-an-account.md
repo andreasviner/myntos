@@ -1,6 +1,6 @@
 ---
 title: Delete an account
-description: How an administrator deletes an account that was added to the chart of accounts (kontoplan) by mistake, with Slett on the Kontoplan page in Myntos, and why an account that has been used can only be deactivated. Use when someone wants to remove an account from the kontoplan.
+description: How a regnskapsfører, administrator, or owner deletes an account that was added to the chart of accounts (kontoplan) by mistake, with Slett on the Kontoplan page in Myntos, and why an account that has been used can only be deactivated. Use when someone wants to remove an account from the kontoplan.
 pages: /kontoplan/
 skill: myntos-kontoplan
 ---
@@ -22,7 +22,7 @@ Myntos uses itself can be neither deleted nor deactivated.
 
 ## Before they start
 
-- The role «Administrator» or «Eier»:
+- The role «Regnskapsfører», «Administrator», or «Eier» (`ledger:chart`):
   [Who can change the chart of accounts](https://myntos.no/llms/help/chart-of-accounts/who-can-change-the-chart-of-accounts.md).
 
 ## Steps
@@ -43,7 +43,7 @@ Myntos uses itself can be neither deleted nor deactivated.
 | No «Slett» on the row | Something has been posted to the account, or its status is «Brukes av Myntos» | Deactivate it instead: [Deactivate or reactivate an account](https://myntos.no/llms/help/chart-of-accounts/deactivate-an-account.md) |
 | «konto … kan ikke slettes fordi den har en inngående balanse. Deaktiver den i stedet, …» | The account carries an opening balance | Deactivate it instead |
 | «konto … kan ikke slettes fordi en kunde eller leverandør avregnes mot den. …» | A customer or supplier is settled against it | Deactivate it instead |
-| No buttons at all | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
+| No buttons at all | Their role is «Medlem», «Leser», or «Revisor» | Ask a «Regnskapsfører», «Administrator», or «Eier» |
 
 ## Good to know
 

@@ -27,12 +27,13 @@ from datetime import date
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from myntos.auth.maskinporten import MaskinportenError, get_token_provider
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.fravaer import service as fravaer_service
 from myntos.domain.fravaer._nav_inntektsmelding import (
@@ -47,6 +48,12 @@ from myntos.domain.fravaer._nav_inntektsmelding import (
 from myntos.domain.fravaer._nav_inntektsmelding import (
     submit_inntektsmelding_to_nav as submit_inntektsmelding_to_nav,
 )
+from myntos.domain.fravaer._nav_post_io import (
+    NavPostIoCaller as NavPostIoCaller,
+)
+from myntos.domain.fravaer._nav_post_io import (
+    verify_nav_post_io_access,
+)
 from myntos.domain.fravaer._nav_sync_helpers import (
     _API_TO_IM_SCOPE_RESOURCE,
     _OPEN_FORESPOERSEL_STATUSES,
@@ -57,25 +64,25 @@ from myntos.domain.fravaer._nav_sync_helpers import (
     NavForespoerselSyncResult,
     NavLpsStatusView,
     NavSykmeldingSyncResult,
+    _apply_forespoersel_update,
+    _apply_sykmelding_update,
     _employee_hmac_map,
-    _map_nav_status_to_draft_status,
     _match_fnr_safely,
     _resolve_employee_for_synced_row,
     _underenhet_orgnr,
+    get_nav_forespoersel,
+    get_nav_sykmelding,
+    import_nav_sykmelding,
     is_nav_lps_configured,
+    list_nav_forespoersler,
+    list_nav_sykmeldinger,
 )
 from myntos.domain.fravaer.errors import (
     InvalidAbsenceDataError,
-    NavForespoerselNotFoundError,
     NavInntektsmeldingNotAvailableError,
     NavInntektsmeldingRemoteError,
-    NavInntektsmeldingStateError,
-    NavSykmeldingNotFoundError,
 )
 from myntos.domain.fravaer.models import (
-    AbsenceKind,
-    AbsenceRecord,
-    AbsenceStatus,
     InntektsmeldingDraft,
     InntektsmeldingStatus,
     InntektsmeldingYtelse,
@@ -100,14 +107,19 @@ __all__ = [
     "NavAinntektComparison",
     "NavForespoerselSyncResult",
     "NavLpsStatusView",
+    "NavPostIoCaller",
     "NavSykmeldingSyncResult",
     "_employee_hmac_map",
-    "_map_nav_status_to_draft_status",
     "_match_fnr_safely",
     "_resolve_employee_for_synced_row",
     "create_draft_from_forespoersel",
     "fetch_nav_ainntekt_for_draft",
+    "get_nav_forespoersel",
+    "get_nav_sykmelding",
+    "import_nav_sykmelding",
     "is_nav_lps_configured",
+    "list_nav_forespoersler",
+    "list_nav_sykmeldinger",
     "refresh_nav_inntektsmelding_status",
     "submit_inntektsmelding_to_nav",
 ]
@@ -141,12 +153,14 @@ async def _acquire_nav_token(
             f"({resource}). Opprett eller oppdater systembruker under Innstillinger for "
             "selskapet → Altinn-tilkobling."
         )
+    external_ref = sysuser.external_ref
+    await release_db_before_io(db)
 
     try:
         token = await get_token_provider().get_access_token(
             [scope],
             systemuser_org=hovedenhet_orgnr,
-            external_ref=sysuser.external_ref,
+            external_ref=external_ref,
         )
     except MaskinportenError as err:
         logger.error("Maskinporten token request failed for NAV resource %s", resource)
@@ -245,90 +259,6 @@ async def get_nav_lps_status(
     )
 
 
-async def get_nav_forespoersel(
-    db: AsyncSession, company: Company, forespoersel_id: int
-) -> NavForespoersel:
-    """Load one synced NAV forespørsel strictly scoped to ``company.id``, or raise 404."""
-    row = await db.scalar(
-        select(NavForespoersel)
-        .options(selectinload(NavForespoersel.employee), selectinload(NavForespoersel.draft))
-        .where(NavForespoersel.id == forespoersel_id, NavForespoersel.company_id == company.id)
-    )
-    if row is None:
-        raise NavForespoerselNotFoundError("finner ikke NAV-forespørselen om inntektsmelding")
-    return row
-
-
-async def list_nav_forespoersler(
-    db: AsyncSession,
-    company: Company,
-    *,
-    api_family: str | None = None,
-    status: str | None = None,
-    employee_id: int | None = None,
-) -> list[NavForespoersel]:
-    """List synced NAV forespørsler for ``company`` with optional filters."""
-    if api_family is not None and api_family not in _VALID_API_FAMILIES:
-        raise InvalidAbsenceDataError(
-            "ugyldig NAV-tjeneste; velg sykepenger, foreldrepenger eller sif"
-        )
-
-    query = (
-        select(NavForespoersel)
-        .options(selectinload(NavForespoersel.employee), selectinload(NavForespoersel.draft))
-        .where(NavForespoersel.company_id == company.id)
-        .order_by(NavForespoersel.first_absence_day.desc(), NavForespoersel.id.desc())
-    )
-    if api_family is not None:
-        query = query.where(NavForespoersel.api_family == api_family)
-    if status is not None:
-        query = query.where(NavForespoersel.status == status)
-    if employee_id is not None:
-        query = query.where(NavForespoersel.employee_id == employee_id)
-    return list(await db.scalars(query))
-
-
-async def get_nav_sykmelding(
-    db: AsyncSession, company: Company, sykmelding_id: int
-) -> NavSykmelding:
-    """Load one synced NAV sykmelding strictly scoped to ``company.id``, or raise 404."""
-    row = await db.scalar(
-        select(NavSykmelding)
-        .options(
-            selectinload(NavSykmelding.employee),
-            selectinload(NavSykmelding.absence_record),
-        )
-        .where(NavSykmelding.id == sykmelding_id, NavSykmelding.company_id == company.id)
-    )
-    if row is None:
-        raise NavSykmeldingNotFoundError("finner ikke NAV-sykmeldingen")
-    return row
-
-
-async def list_nav_sykmeldinger(
-    db: AsyncSession,
-    company: Company,
-    *,
-    employee_id: int | None = None,
-    only_unimported: bool = False,
-) -> list[NavSykmelding]:
-    """List synced NAV sykmeldinger for ``company``."""
-    query = (
-        select(NavSykmelding)
-        .options(
-            selectinload(NavSykmelding.employee),
-            selectinload(NavSykmelding.absence_record),
-        )
-        .where(NavSykmelding.company_id == company.id)
-        .order_by(NavSykmelding.start_date.desc(), NavSykmelding.id.desc())
-    )
-    if employee_id is not None:
-        query = query.where(NavSykmelding.employee_id == employee_id)
-    if only_unimported:
-        query = query.where(NavSykmelding.absence_record_id.is_(None))
-    return list(await db.scalars(query))
-
-
 # --- Live NAV sync: forespørsler & sykmeldinger ---------------------------------------
 
 
@@ -340,6 +270,7 @@ async def sync_nav_forespoersler(
     fom: date | None = None,
     tom: date | None = None,
     settings: Settings | None = None,
+    caller_access: NavPostIoCaller | None = None,
 ) -> NavForespoerselSyncResult:
     """Fetch and upsert inntektsmelding requests from NAV across requested API families."""
     cfg = settings or get_settings()
@@ -376,30 +307,35 @@ async def sync_nav_forespoersler(
                 "selskapet → Altinn-tilkobling."
             )
 
-    emp_by_hmac = await _employee_hmac_map(db, company)
-    now = utc_now()
-    fetched_total = 0
-    created_total = 0
-    updated_total = 0
-    matched_total = 0
+    hovedenhet = require_company_orgnr(company, feature="NAV Inntektsmelding og sykmelding")
+    _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
+    max_lope_by_family: dict[str, int] = {}
+    if fom is None and tom is None:
+        max_rows = (
+            await db.execute(
+                select(NavForespoersel.api_family, func.max(NavForespoersel.nav_loepenr))
+                .where(
+                    NavForespoersel.company_id == company.id,
+                    NavForespoersel.api_family.in_(target_families),
+                )
+                .group_by(NavForespoersel.api_family)
+            )
+        ).all()
+        for fam_key, max_val in max_rows:
+            if max_val is not None:
+                max_lope_by_family[str(fam_key)] = int(max_val)
 
+    # Phase 1 (HTTP-only): acquire token + fetch all families' payloads strictly
+    # after release_db_before_io and BEFORE any DB writes/upserts.
+    fetched_by_family: list[tuple[str, list[dict[str, Any]]]] = []
     for family in target_families:
         scope, resource = _API_TO_IM_SCOPE_RESOURCE[family]
-        token, hovedenhet = await _acquire_nav_token(
+        token, _ = await _acquire_nav_token(
             db, company, scope=scope, resource=resource, settings=cfg
         )
-        _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
-
-        fra_loepenr: int | None = None
-        if fom is None and tom is None:
-            max_lope = await db.scalar(
-                select(func.max(NavForespoersel.nav_loepenr)).where(
-                    NavForespoersel.company_id == company.id,
-                    NavForespoersel.api_family == family,
-                )
-            )
-            if max_lope is not None:
-                fra_loepenr = int(max_lope) + 1
+        fra_loepenr: int | None = (
+            max_lope_by_family[family] + 1 if family in max_lope_by_family else None
+        )
 
         try:
             normalized_rows: list[dict[str, Any]] = []
@@ -489,118 +425,240 @@ async def sync_nav_forespoersler(
                     )
         except NavLpsError as err:
             raise NavInntektsmeldingRemoteError(err.message) from err
+        fetched_by_family.append((family, normalized_rows))
 
-        fetched_total += len(normalized_rows)
+    # Phase 2 (DB-only): re-verify open company & live caller access in
+    # canonical User -> Company lock order, then pre-lock target drafts and
+    # existing forespørsler (InntektsmeldingDraft.id ASC -> NavForespoersel.id ASC).
+    company = await verify_nav_post_io_access(
+        db,
+        company_id=company.id,
+        feature="Henting av forespørsler fra NAV",
+        expected_orgnr=hovedenhet,
+        caller_access=caller_access,
+    )
+    emp_by_hmac = await _employee_hmac_map(db, company)
+    now = utc_now()
+    sorted_items: list[tuple[str, dict[str, Any]]] = sorted(
+        ((family, item) for family, rows_in_fam in fetched_by_family for item in rows_in_fam),
+        key=lambda pair: (pair[0], str(pair[1]["ref_id"])),
+    )
+    fetched_total = len(sorted_items)
+    created_total = 0
+    updated_total = 0
+    matched_total = 0
 
-        for item in normalized_rows:
-            emp, digest, masked = _match_fnr_safely(
-                company.id, item["fnr"], emp_by_hmac, settings=cfg
-            )
-            if emp is not None:
-                matched_total += 1
-
-            existing = await db.scalar(
-                select(NavForespoersel).where(
-                    NavForespoersel.company_id == company.id,
-                    NavForespoersel.api_family == family,
-                    NavForespoersel.nav_forespoersel_id == item["ref_id"],
+    reconcile_refs = {str(item["ref_id"]) for _, item in sorted_items if item["nav_im_id"]}
+    locked_drafts_by_id: dict[int, InntektsmeldingDraft] = {}
+    if reconcile_refs:
+        candidate_draft_ids = set(
+            await db.scalars(
+                select(InntektsmeldingDraft.id).where(
+                    InntektsmeldingDraft.company_id == company.id,
+                    InntektsmeldingDraft.nav_forespoersel_id.in_(reconcile_refs),
                 )
             )
-            periods_str = (
-                fravaer_service.encode_json_list(item["periods"]) if item["periods"] else None
+        )
+        candidate_draft_ids.update(
+            did
+            for did in await db.scalars(
+                select(NavForespoersel.draft_id).where(
+                    NavForespoersel.company_id == company.id,
+                    NavForespoersel.nav_forespoersel_id.in_(reconcile_refs),
+                    NavForespoersel.draft_id.is_not(None),
+                )
             )
-            egen_str = (
-                fravaer_service.encode_json_list(item["egenmeldinger"])
-                if item["egenmeldinger"]
-                else None
-            )
-
-            # Check if an existing InntektsmeldingDraft in this company already links to this ref.
-            linked_draft_id = await db.scalar(
-                select(InntektsmeldingDraft.id)
+            if did is not None
+        )
+        if candidate_draft_ids:
+            for d_row in await db.scalars(
+                select(InntektsmeldingDraft)
                 .where(
                     InntektsmeldingDraft.company_id == company.id,
-                    InntektsmeldingDraft.nav_forespoersel_id == item["ref_id"],
+                    InntektsmeldingDraft.id.in_(sorted(candidate_draft_ids)),
                 )
-                .order_by(InntektsmeldingDraft.id.desc())
-                .limit(1)
+                .order_by(InntektsmeldingDraft.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ):
+                locked_drafts_by_id[d_row.id] = d_row
+
+    existing_by_key: dict[tuple[str, str], NavForespoersel] = {}
+    if sorted_items:
+        all_refs = sorted({str(item["ref_id"]) for _, item in sorted_items})
+        all_families = sorted({family for family, _ in sorted_items})
+        for f_row in await db.scalars(
+            select(NavForespoersel)
+            .where(
+                NavForespoersel.company_id == company.id,
+                NavForespoersel.api_family.in_(all_families),
+                NavForespoersel.nav_forespoersel_id.in_(all_refs),
             )
+            .order_by(NavForespoersel.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ):
+            existing_by_key[(f_row.api_family, f_row.nav_forespoersel_id)] = f_row
 
-            if existing is None:
-                row = NavForespoersel(
-                    company_id=company.id,
-                    employee_id=emp.id if emp is not None else None,
-                    api_family=family,
-                    nav_forespoersel_id=item["ref_id"],
-                    nav_loepenr=item["loepenr"],
-                    underenhet_orgnr=item["orgnr"][:9],
-                    fnr_hmac=digest,
-                    fnr_masked=masked,
-                    ytelse=item["ytelse"],
-                    nav_ytelse_raw=item["ytelse_raw"],
-                    forespoersel_type=item["ftype"],
-                    status=item["status"],
-                    first_absence_day=item["first_day"],
-                    inntektsdato=item["inntektsdato"],
-                    periods_json=periods_str,
-                    egenmeldinger_json=egen_str,
-                    nav_inntektsmelding_id=item["nav_im_id"],
-                    draft_id=linked_draft_id,
-                    nav_created_at=item["created_at"],
-                    synced_at=now,
-                    created_at=now,
-                )
-                db.add(row)
+    missed_reconciliations: dict[int, tuple[str, str | None]] = {}
+
+    def _reconcile_draft_im_id(
+        draft: InntektsmeldingDraft,
+        *,
+        nav_im_id: str,
+        prior_im_id: str | None,
+    ) -> None:
+        # Only backfill submitted uncertain/duplicate drafts, and never stamp an
+        # amendment ("Endring") with the forespørsel's prior accepted UUID.
+        if (
+            draft.nav_innsending_id is not None
+            or draft.status != InntektsmeldingStatus.SENDT_NAV.value
+            or draft.nav_status not in ("SENDER", "USIKKER", "DUPLIKAT")
+            or (
+                draft.aarsak_innsending == "Endring"
+                and prior_im_id is not None
+                and nav_im_id.lower() == prior_im_id.lower()
+            )
+        ):
+            return
+        draft.nav_innsending_id = nav_im_id
+        draft.nav_status = "MOTTATT"
+        draft.nav_error_code = None
+        draft.nav_error_message = None
+        draft.nav_status_checked_at = now
+
+    for family, item in sorted_items:
+        emp, digest, masked = _match_fnr_safely(company.id, item["fnr"], emp_by_hmac, settings=cfg)
+        if emp is not None:
+            matched_total += 1
+        emp_id = emp.id if emp is not None else None
+        ref_id = str(item["ref_id"])
+
+        existing = existing_by_key.get((family, ref_id))
+        prior_im_id: str | None = existing.nav_inntektsmelding_id if existing is not None else None
+        periods_str = fravaer_service.encode_json_list(item["periods"]) if item["periods"] else None
+        egen_str = (
+            fravaer_service.encode_json_list(item["egenmeldinger"])
+            if item["egenmeldinger"]
+            else None
+        )
+
+        # Check if an existing InntektsmeldingDraft in this company already links to this ref.
+        linked_draft_id = await db.scalar(
+            select(InntektsmeldingDraft.id)
+            .where(
+                InntektsmeldingDraft.company_id == company.id,
+                InntektsmeldingDraft.nav_forespoersel_id == ref_id,
+            )
+            .order_by(InntektsmeldingDraft.id.desc())
+            .limit(1)
+        )
+
+        if existing is None:
+            row = NavForespoersel(
+                company_id=company.id,
+                employee_id=emp_id,
+                api_family=family,
+                nav_forespoersel_id=ref_id,
+                nav_loepenr=item["loepenr"],
+                underenhet_orgnr=item["orgnr"][:9],
+                fnr_hmac=digest,
+                fnr_masked=masked,
+                ytelse=item["ytelse"],
+                nav_ytelse_raw=item["ytelse_raw"],
+                forespoersel_type=item["ftype"],
+                status=item["status"],
+                first_absence_day=item["first_day"],
+                inntektsdato=item["inntektsdato"],
+                periods_json=periods_str,
+                egenmeldinger_json=egen_str,
+                nav_inntektsmelding_id=item["nav_im_id"],
+                draft_id=linked_draft_id,
+                nav_created_at=item["created_at"],
+                synced_at=now,
+                created_at=now,
+            )
+            try:
+                async with db.begin_nested():
+                    db.add(row)
+                    await db.flush()
+                existing_by_key[(family, ref_id)] = row
                 created_total += 1
-            else:
-                if existing.employee_id is None and emp is not None:
-                    existing.employee_id = emp.id
-                if digest is not None:
-                    existing.fnr_hmac = digest
-                if masked != "****** *****":
-                    existing.fnr_masked = masked
-                if item["loepenr"] is not None:
-                    existing.nav_loepenr = item["loepenr"]
-                existing.status = item["status"]
-                if item["ftype"] is not None:
-                    existing.forespoersel_type = item["ftype"]
-                if item["first_day"] is not None:
-                    existing.first_absence_day = item["first_day"]
-                if item["inntektsdato"] is not None:
-                    existing.inntektsdato = item["inntektsdato"]
-                if periods_str is not None:
-                    existing.periods_json = periods_str
-                if egen_str is not None:
-                    existing.egenmeldinger_json = egen_str
-                if item["nav_im_id"] is not None:
-                    existing.nav_inntektsmelding_id = item["nav_im_id"]
-                if existing.draft_id is None and linked_draft_id is not None:
-                    existing.draft_id = linked_draft_id
-                existing.synced_at = now
-                updated_total += 1
-
-            # Reconcile any uncertain/duplicate linked draft that missed NAV's
-            # innsendingId due to a lost reply or 409 conflict.
-            target_draft_id = (
-                existing.draft_id if existing is not None else None
-            ) or linked_draft_id
-            if target_draft_id is not None and item["nav_im_id"]:
-                linked_draft = await db.scalar(
-                    select(InntektsmeldingDraft).where(
-                        InntektsmeldingDraft.id == target_draft_id,
-                        InntektsmeldingDraft.company_id == company.id,
+            except IntegrityError:
+                existing = await db.scalar(
+                    select(NavForespoersel)
+                    .where(
+                        NavForespoersel.company_id == company.id,
+                        NavForespoersel.api_family == family,
+                        NavForespoersel.nav_forespoersel_id == ref_id,
                     )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
-                if linked_draft is not None and linked_draft.nav_innsending_id is None:
-                    linked_draft.nav_innsending_id = item["nav_im_id"]
-                    if linked_draft.nav_status in ("SENDER", "USIKKER", "DUPLIKAT"):
-                        linked_draft.status = InntektsmeldingStatus.SENDT_NAV.value
-                        linked_draft.nav_status = "MOTTATT"
-                        linked_draft.nav_error_code = None
-                        linked_draft.nav_error_message = None
-                        linked_draft.nav_status_checked_at = now
+                if existing is None:  # pragma: no cover - defensive
+                    raise
+                prior_im_id = existing.nav_inntektsmelding_id
+                existing_by_key[(family, ref_id)] = existing
+                _apply_forespoersel_update(
+                    existing,
+                    item,
+                    emp_id=emp_id,
+                    digest=digest,
+                    masked=masked,
+                    periods_str=periods_str,
+                    egen_str=egen_str,
+                    linked_draft_id=linked_draft_id,
+                    now=now,
+                )
+                updated_total += 1
+        else:
+            _apply_forespoersel_update(
+                existing,
+                item,
+                emp_id=emp_id,
+                digest=digest,
+                masked=masked,
+                periods_str=periods_str,
+                egen_str=egen_str,
+                linked_draft_id=linked_draft_id,
+                now=now,
+            )
+            updated_total += 1
+
+        # Reconcile any uncertain/duplicate linked draft that missed NAV's
+        # innsendingId due to a lost reply or 409 conflict. Never lock a newly
+        # discovered draft while holding NavForespoersel FOR UPDATE (would
+        # invert InntektsmeldingDraft -> NavForespoersel); defer to Phase 2b.
+        target_draft_id = (existing.draft_id if existing is not None else None) or linked_draft_id
+        if target_draft_id is not None and item["nav_im_id"]:
+            nav_im_id = str(item["nav_im_id"])
+            linked_draft = locked_drafts_by_id.get(target_draft_id)
+            if linked_draft is None:
+                missed_reconciliations[target_draft_id] = (nav_im_id, prior_im_id)
+            else:
+                _reconcile_draft_im_id(linked_draft, nav_im_id=nav_im_id, prior_im_id=prior_im_id)
 
     await db.flush()
+
+    # Phase 2b: commit Phase 2a to release NavForespoersel locks before locking
+    # any concurrently created drafts in ascending id order.
+    if missed_reconciliations and not db.in_nested_transaction():
+        await db.commit()
+        for missed_draft in await db.scalars(
+            select(InntektsmeldingDraft)
+            .where(
+                InntektsmeldingDraft.company_id == company.id,
+                InntektsmeldingDraft.id.in_(sorted(missed_reconciliations)),
+            )
+            .order_by(InntektsmeldingDraft.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ):
+            nav_im_id, missed_prior_im_id = missed_reconciliations[missed_draft.id]
+            _reconcile_draft_im_id(
+                missed_draft, nav_im_id=nav_im_id, prior_im_id=missed_prior_im_id
+            )
+        await db.flush()
     items = await list_nav_forespoersler(db, company)
     return NavForespoerselSyncResult(
         fetched_count=fetched_total,
@@ -619,21 +677,15 @@ async def sync_nav_sykmeldinger(
     fom: date | None = None,
     tom: date | None = None,
     settings: Settings | None = None,
+    caller_access: NavPostIoCaller | None = None,
 ) -> NavSykmeldingSyncResult:
     """Fetch and upsert digital sick notes (sykmeldinger) from NAV Sykepenger LPS API."""
     cfg = settings or get_settings()
     if fom is not None and tom is not None and tom < fom:
         raise InvalidAbsenceDataError("til-dato kan ikke være før fra-dato")
 
-    token, hovedenhet = await _acquire_nav_token(
-        db,
-        company,
-        scope=nav_syk.SCOPE,
-        resource=systemregister.NAV_SYKEPENGER_SYKMELDING_RESOURCE,
-        settings=cfg,
-    )
+    hovedenhet = require_company_orgnr(company, feature="NAV Inntektsmelding og sykmelding")
     _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
-
     fra_loepenr: int | None = None
     if fom is None and tom is None:
         max_lope = await db.scalar(
@@ -643,6 +695,14 @@ async def sync_nav_sykmeldinger(
         )
         if max_lope is not None:
             fra_loepenr = int(max_lope) + 1
+
+    token, _ = await _acquire_nav_token(
+        db,
+        company,
+        scope=nav_syk.SCOPE,
+        resource=systemregister.NAV_SYKEPENGER_SYKMELDING_RESOURCE,
+        settings=cfg,
+    )
 
     try:
         remote_items = await nav_syk.fetch_sykmeldinger(
@@ -656,23 +716,42 @@ async def sync_nav_sykmeldinger(
     except NavLpsError as err:
         raise NavInntektsmeldingRemoteError(err.message) from err
 
+    company = await verify_nav_post_io_access(
+        db,
+        company_id=company.id,
+        feature="Henting av sykmeldinger fra NAV",
+        expected_orgnr=hovedenhet,
+        caller_access=caller_access,
+    )
     emp_by_hmac = await _employee_hmac_map(db, company)
     now = utc_now()
     created_total = 0
     updated_total = 0
     matched_total = 0
 
-    for item in remote_items:
+    sorted_remote = sorted(remote_items, key=lambda it: it.sykmelding_id)
+    existing_syk_by_id: dict[str, NavSykmelding] = {}
+    if sorted_remote:
+        syk_ids = sorted({it.sykmelding_id for it in sorted_remote})
+        for s_row in await db.scalars(
+            select(NavSykmelding)
+            .where(
+                NavSykmelding.company_id == company.id,
+                NavSykmelding.nav_sykmelding_id.in_(syk_ids),
+            )
+            .order_by(NavSykmelding.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ):
+            existing_syk_by_id[s_row.nav_sykmelding_id] = s_row
+
+    for item in sorted_remote:
         emp, digest, masked = _match_fnr_safely(company.id, item.fnr, emp_by_hmac, settings=cfg)
         if emp is not None:
             matched_total += 1
+        emp_id = emp.id if emp is not None else None
 
-        existing = await db.scalar(
-            select(NavSykmelding).where(
-                NavSykmelding.company_id == company.id,
-                NavSykmelding.nav_sykmelding_id == item.sykmelding_id,
-            )
-        )
+        existing = existing_syk_by_id.get(item.sykmelding_id)
         periods_str = fravaer_service.encode_json_list(list(item.periods)) if item.periods else None
         egen_str = (
             fravaer_service.encode_json_list(list(item.egenmeldinger))
@@ -683,7 +762,7 @@ async def sync_nav_sykmeldinger(
         if existing is None:
             row = NavSykmelding(
                 company_id=company.id,
-                employee_id=emp.id if emp is not None else None,
+                employee_id=emp_id,
                 nav_sykmelding_id=item.sykmelding_id,
                 nav_loepenr=item.loepenr,
                 underenhet_orgnr=item.orgnr[:9],
@@ -701,32 +780,47 @@ async def sync_nav_sykmeldinger(
                 synced_at=now,
                 created_at=now,
             )
-            db.add(row)
-            created_total += 1
+            try:
+                async with db.begin_nested():
+                    db.add(row)
+                    await db.flush()
+                existing_syk_by_id[item.sykmelding_id] = row
+                created_total += 1
+            except IntegrityError:
+                existing = await db.scalar(
+                    select(NavSykmelding)
+                    .where(
+                        NavSykmelding.company_id == company.id,
+                        NavSykmelding.nav_sykmelding_id == item.sykmelding_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if existing is None:  # pragma: no cover - defensive
+                    raise
+                existing_syk_by_id[item.sykmelding_id] = existing
+                _apply_sykmelding_update(
+                    existing,
+                    item,
+                    emp_id=emp_id,
+                    digest=digest,
+                    masked=masked,
+                    periods_str=periods_str,
+                    egen_str=egen_str,
+                    now=now,
+                )
+                updated_total += 1
         else:
-            if existing.employee_id is None and emp is not None:
-                existing.employee_id = emp.id
-            if digest is not None:
-                existing.fnr_hmac = digest
-            if masked != "****** *****":
-                existing.fnr_masked = masked
-            if item.employee_name is not None:
-                existing.employee_name = item.employee_name
-            if item.loepenr is not None:
-                existing.nav_loepenr = item.loepenr
-            existing.status = item.status
-            existing.start_date = item.start_date
-            existing.end_date = item.end_date
-            existing.degree_percent = item.degree_percent
-            if periods_str is not None:
-                existing.periods_json = periods_str
-            if egen_str is not None:
-                existing.egenmeldinger_json = egen_str
-            if item.followup_note is not None:
-                existing.followup_note = item.followup_note
-            if item.sent_at is not None:
-                existing.sent_at = item.sent_at
-            existing.synced_at = now
+            _apply_sykmelding_update(
+                existing,
+                item,
+                emp_id=emp_id,
+                digest=digest,
+                masked=masked,
+                periods_str=periods_str,
+                egen_str=egen_str,
+                now=now,
+            )
             updated_total += 1
 
     await db.flush()
@@ -740,68 +834,21 @@ async def sync_nav_sykmeldinger(
     )
 
 
-async def import_nav_sykmelding(
-    db: AsyncSession,
-    company: Company,
-    sykmelding_id: int,
-    *,
-    employee_id: int | None = None,
-    user_id: int | None = None,
-) -> tuple[NavSykmelding, AbsenceRecord]:
-    """Import one synced NAV sykmelding into ``AbsenceRecord`` (strictly company-scoped)."""
-    row = await get_nav_sykmelding(db, company, sykmelding_id)
-    if row.absence_record_id is not None:
-        raise NavInntektsmeldingStateError("sykmeldingen er allerede importert til fraværslisten")
-
-    emp = await _resolve_employee_for_synced_row(
-        db,
-        company,
-        stored_employee_id=row.employee_id,
-        stored_fnr_hmac=row.fnr_hmac,
-        override_employee_id=employee_id,
-    )
-    if emp is None:
-        raise NavInntektsmeldingStateError(
-            "sykmeldingen er ikke koblet til en ansatt i Myntos ennå; legg til den ansatte "
-            "under Lønn først eller oppgi employee_id"
-        )
-
-    note_parts = [f"Importert fra NAV sykmelding ({row.nav_sykmelding_id})"]
-    if row.followup_note:
-        note_parts.append(row.followup_note)
-    combined_note = " - ".join(note_parts)[:1000]
-
-    absence = await fravaer_service.create_absence(
-        db,
-        company=company,
-        employee_id=emp.id,
-        kind=AbsenceKind.SYKEMELDING.value,
-        start_date=row.start_date,
-        end_date=row.end_date,
-        status=AbsenceStatus.SOKT.value,
-        degree_percent=row.degree_percent,
-        notes=combined_note,
-        user_id=user_id,
-    )
-    row.employee_id = emp.id
-    row.absence_record_id = absence.id
-    await db.flush()
-    updated = await get_nav_sykmelding(db, company, row.id)
-    return updated, absence
-
-
 async def fetch_nav_sykmelding_pdf(
     db: AsyncSession,
     company: Company,
     sykmelding_id: int,
     *,
     settings: Settings | None = None,
+    caller_access: NavPostIoCaller | None = None,
 ) -> tuple[bytes, str]:
     """Fetch NAV's official sykmelding PDF (human-only; contains unmasked fnr)."""
     # Look up strictly within company FIRST so sibling IDs always get 404.
     row = await get_nav_sykmelding(db, company, sykmelding_id)
+    nav_sykmelding_id = row.nav_sykmelding_id
+    filename = f"sykmelding-{row.id}-{row.start_date.isoformat()}.pdf"
     cfg = settings or get_settings()
-    token, _ = await _acquire_nav_token(
+    token, hovedenhet = await _acquire_nav_token(
         db,
         company,
         scope=nav_syk.SCOPE,
@@ -810,10 +857,19 @@ async def fetch_nav_sykmelding_pdf(
     )
     try:
         pdf_bytes = await nav_syk.fetch_sykmelding_pdf(
-            token, sykmelding_id=row.nav_sykmelding_id, settings=cfg
+            token, sykmelding_id=nav_sykmelding_id, settings=cfg
         )
     except NavLpsError as err:
         raise NavInntektsmeldingRemoteError(err.message) from err
 
-    filename = f"sykmelding-{row.id}-{row.start_date.isoformat()}.pdf"
+    # Re-verify open company, live caller session/membership, and row existence
+    # post-I/O BEFORE returning an unmasked-FNR medical sykmelding PDF.
+    fresh_company = await verify_nav_post_io_access(
+        db,
+        company_id=company.id,
+        feature="Henting av sykmelding fra NAV",
+        expected_orgnr=hovedenhet,
+        caller_access=caller_access,
+    )
+    await get_nav_sykmelding(db, fresh_company, sykmelding_id)
     return pdf_bytes, filename

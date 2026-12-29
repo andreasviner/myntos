@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.i18n import normalize_language
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership, OrganizationRole, User
 from myntos.domain.ledger.models import Company
@@ -31,7 +32,60 @@ from ._common import (
     TestPushResult,
     _category_enabled,
     _Recipient,
+    logger,
 )
+
+
+def snapshot_devices(devices: Sequence[PushDevice]) -> list[PushDevice]:
+    """Copy plain scalar fields of ``PushDevice`` rows into detached instances.
+
+    Prevents ``MissingGreenlet`` lazy reloads across per-recipient commits or
+    session release around external APNs/Expo HTTP I/O.
+    """
+    return [
+        PushDevice(
+            id=d.id,
+            user_id=d.user_id,
+            installation_id=d.installation_id,
+            platform=d.platform,
+            device_name=d.device_name,
+            expo_push_token=d.expo_push_token,
+            native_push_token=d.native_push_token,
+            apns_environment=d.apns_environment,
+            app_version=d.app_version,
+            is_active=d.is_active,
+        )
+        for d in devices
+    ]
+
+
+async def _deactivate_stale_devices(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    stale_devices: Sequence[tuple[int, str, str | None, str | None]],
+) -> None:
+    """Deactivate rejected push devices only if owned by ``user_id`` and token unchanged.
+
+    Prevents a slow APNs/Expo invalid-token response from clobbering a newer
+    push token registered concurrently while the HTTP call was in flight.
+    """
+    now = utc_now()
+    for dev_id, provider, failed_expo, failed_native in stale_devices:
+        stmt = update(PushDevice).where(
+            PushDevice.id == dev_id,
+            PushDevice.user_id == user_id,
+        )
+        if provider == "apns":
+            stmt = stmt.where(PushDevice.native_push_token == failed_native)
+        elif provider == "expo":
+            stmt = stmt.where(PushDevice.expo_push_token == failed_expo)
+        else:
+            stmt = stmt.where(
+                PushDevice.expo_push_token == failed_expo,
+                PushDevice.native_push_token == failed_native,
+            )
+        await db.execute(stmt.values(is_active=False, updated_at=now))
 
 
 async def _eligible_company_recipients(
@@ -131,14 +185,15 @@ async def _claim_dedupe_key(
     event_type: str,
 ) -> NotificationDeliveryLog | None:
     """Insert a delivery log row atomically; return ``None`` if already delivered."""
+    key = dedupe_key[:200]
     existing = await db.scalar(
-        select(NotificationDeliveryLog.id).where(NotificationDeliveryLog.dedupe_key == dedupe_key)
+        select(NotificationDeliveryLog.id).where(NotificationDeliveryLog.dedupe_key == key)
     )
     if existing is not None:
         return None
 
     log_row = NotificationDeliveryLog(
-        dedupe_key=dedupe_key[:200],
+        dedupe_key=key,
         user_id=user_id,
         company_id=company_id,
         category=category.value,
@@ -183,50 +238,114 @@ async def dispatch_to_recipient(
     if log_row is None:
         return None
 
+    # Snapshot IDs and device scalars BEFORE committing so sessions with
+    # expire_on_commit=True never trigger MissingGreenlet lazy reloads.
+    log_row_id = log_row.id
+    device_snaps = [(d.id, d) for d in snapshot_devices(devices)]
+
+    # Claim dedupe row and commit BEFORE outbound APNs/Expo HTTP I/O so no DB
+    # connection or unique-index lock is held across external push calls, and a
+    # later company's error/cancellation can never roll back already-sent dedupe
+    # rows and cause duplicate pushes.
+    if not db.in_nested_transaction():
+        await db.commit()
+
+    await release_db_before_io(db)
+
     cfg = settings or get_settings()
     sent_any = False
     unconfigured_only = True
     transient_failure = False
-    invalid_device_ids: list[int] = []
+    stale_devices: list[tuple[int, str, str | None, str | None]] = []
 
-    for device in devices:
-        outcome = await transport.send_to_device(device, payload, settings=cfg)
-        if outcome.sent:
-            sent_any = True
-            unconfigured_only = False
-        elif outcome.invalid_token:
-            unconfigured_only = False
-            invalid_device_ids.append(device.id)
-        elif outcome.error not in {"not_configured", "disabled"}:
-            unconfigured_only = False
-            transient_failure = True
+    try:
+        for dev_id, dev_snap in device_snaps:
+            outcome = await transport.send_to_device(dev_snap, payload, settings=cfg)
+            if outcome.sent:
+                sent_any = True
+                unconfigured_only = False
+            elif outcome.invalid_token:
+                unconfigured_only = False
+                stale_devices.append(
+                    (dev_id, outcome.provider, dev_snap.expo_push_token, dev_snap.native_push_token)
+                )
+            elif outcome.error not in {"not_configured", "disabled"}:
+                unconfigured_only = False
+                transient_failure = True
+    except BaseException:
 
-    if invalid_device_ids:
-        await db.execute(
-            update(PushDevice)
-            .where(PushDevice.id.in_(invalid_device_ids))
-            .values(is_active=False, updated_at=utc_now())
+        async def _cleanup_aborted() -> None:
+            await db.rollback()
+            if stale_devices:
+                await _deactivate_stale_devices(db, user_id=user_id, stale_devices=stale_devices)
+            if not sent_any:
+                reloaded = await db.scalar(
+                    select(NotificationDeliveryLog)
+                    .where(
+                        NotificationDeliveryLog.id == log_row_id,
+                        NotificationDeliveryLog.user_id == user_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if reloaded is not None:
+                    await db.delete(reloaded)
+            if not db.in_nested_transaction():
+                await db.commit()
+            else:
+                await db.flush()
+
+        try:
+            await run_uninterruptible(_cleanup_aborted())
+        except Exception:
+            logger.warning(
+                "Could not clean up aborted push delivery log %d for user %d",
+                log_row_id,
+                user_id,
+                exc_info=True,
+            )
+        raise
+
+    async def _finalize() -> DeliveryStatus:
+        if stale_devices:
+            await _deactivate_stale_devices(db, user_id=user_id, stale_devices=stale_devices)
+        reloaded = await db.scalar(
+            select(NotificationDeliveryLog)
+            .where(
+                NotificationDeliveryLog.id == log_row_id,
+                NotificationDeliveryLog.user_id == user_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
+        if sent_any:
+            if reloaded is not None:
+                reloaded.status = DeliveryStatus.SENT.value
+            result_status = DeliveryStatus.SENT
+        elif unconfigured_only:
+            # Remove the dedupe row when transport is simply disabled/unconfigured
+            # so enabling push later does not lose upcoming alerts.
+            if reloaded is not None:
+                await db.delete(reloaded)
+            result_status = DeliveryStatus.SKIPPED_UNCONFIGURED
+        elif transient_failure:
+            # Release the dedupe claim on transient push gateway failures (5xx,
+            # timeouts, network faults) so the next sweep retries active devices.
+            if reloaded is not None:
+                await db.delete(reloaded)
+            result_status = DeliveryStatus.FAILED
+        else:
+            if reloaded is not None:
+                reloaded.status = DeliveryStatus.FAILED.value
+            result_status = DeliveryStatus.FAILED
 
-    if sent_any:
-        log_row.status = DeliveryStatus.SENT.value
-        return DeliveryStatus.SENT
-    if unconfigured_only:
-        # Remove the dedupe row when transport is simply disabled/unconfigured
-        # so enabling push later does not lose upcoming alerts.
-        await db.delete(log_row)
-        await db.flush()
-        return DeliveryStatus.SKIPPED_UNCONFIGURED
-    if transient_failure:
-        # Release the dedupe claim on transient push gateway failures (5xx,
-        # timeouts, network faults) so the next sweep retries active devices.
-        await db.delete(log_row)
-        await db.flush()
-        return DeliveryStatus.FAILED
+        if not db.in_nested_transaction():
+            await db.commit()
+        else:
+            await db.flush()
+        return result_status
 
-    log_row.status = DeliveryStatus.FAILED.value
-    await db.flush()
-    return DeliveryStatus.FAILED
+    return await run_uninterruptible(_finalize())
 
 
 async def send_test_notification(
@@ -279,27 +398,36 @@ async def send_test_notification(
         data={"type": "test_push", "route": "/notification-settings"},
     )
 
+    user_id = user.id
+    device_snaps = [(d.id, d) for d in snapshot_devices(devices)]
+    await release_db_before_io(db)
+
     sent = 0
     failed = 0
     last_error: str | None = None
-    invalid_ids: list[int] = []
-    for device in devices:
-        outcome = await transport.send_to_device(device, payload, settings=cfg)
+    stale_devices: list[tuple[int, str, str | None, str | None]] = []
+    for dev_id, dev_snap in device_snaps:
+        outcome = await transport.send_to_device(dev_snap, payload, settings=cfg)
         if outcome.sent:
             sent += 1
         else:
             failed += 1
             last_error = outcome.error
             if outcome.invalid_token:
-                invalid_ids.append(device.id)
+                stale_devices.append(
+                    (dev_id, outcome.provider, dev_snap.expo_push_token, dev_snap.native_push_token)
+                )
 
-    if invalid_ids:
-        await db.execute(
-            update(PushDevice)
-            .where(PushDevice.id.in_(invalid_ids))
-            .values(is_active=False, updated_at=utc_now())
-        )
-        await db.flush()
+    if stale_devices:
+
+        async def _deactivate_invalid() -> None:
+            await _deactivate_stale_devices(db, user_id=user_id, stale_devices=stale_devices)
+            if not db.in_nested_transaction():
+                await db.commit()
+            else:
+                await db.flush()
+
+        await run_uninterruptible(_deactivate_invalid())
 
     return TestPushResult(
         attempted=len(devices),

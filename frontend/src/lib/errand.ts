@@ -19,6 +19,7 @@
  */
 
 import { ApiError } from './api';
+import { safeSessionStorage as storage } from './storage';
 
 const KEY = 'myntos.etter-id-porten';
 export const ERRAND_LIFETIME_MS = 10 * 60 * 1000;
@@ -43,16 +44,6 @@ export interface Errand {
  */
 export function needsGovernmentLogin(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === null;
-}
-
-function storage(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    // Private-mode Safari throws on access. The press still works; it just
-    // takes the second press it always took.
-    return null;
-  }
 }
 
 /** Leave the note. False when it could not be left, and the page should not count on it. */
@@ -83,17 +74,28 @@ export function takeErrand(page: string, companyId: number, now = Date.now()): E
     return null;
   }
   if (raw === null) return null;
-  let errand: Errand;
+  let parsed: unknown;
   try {
-    errand = JSON.parse(raw) as Errand;
+    parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (errand.page !== page || errand.companyId !== companyId) return null;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const errand = parsed as Partial<Errand>;
+  if (
+    errand.page !== page ||
+    errand.companyId !== companyId ||
+    typeof errand.action !== 'string' ||
+    typeof errand.data !== 'object' ||
+    errand.data === null ||
+    Array.isArray(errand.data)
+  ) {
+    return null;
+  }
   if (typeof errand.at !== 'number' || now - errand.at > ERRAND_LIFETIME_MS || now < errand.at) {
     return null;
   }
-  return errand;
+  return errand as Errand;
 }
 
 /** Drop any note, for a trip back from ID-porten that did not log in. */

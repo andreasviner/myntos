@@ -22,6 +22,10 @@ describe('llms_docs build-time index', () => {
       name: 'myntos-faktura',
       description: 'Draft, check and issue sales invoices.',
     });
+    expect(parseSkillFrontmatter('---\nname: eof-skill\ndescription: Ends right at delimiter\n---')).toEqual({
+      name: 'eof-skill',
+      description: 'Ends right at delimiter',
+    });
     expect(parseSkillFrontmatter('# No frontmatter')).toEqual({ name: '', description: '' });
   });
 

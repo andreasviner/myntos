@@ -26,7 +26,9 @@ way to see the invoice before issuing it.
 
 ## Before they start
 
-- Any role in the company, including «Leser».
+- Any role with invoice or read access («Salg og faktura», «Leser», «Revisor»,
+  «Medlem», «Regnskapsfører», «Administrator», or «Eier»). «Ansatt» and
+  «Tilbud og ordre» have no access to invoices.
 
 ## Steps
 

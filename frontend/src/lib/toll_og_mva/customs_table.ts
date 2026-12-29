@@ -21,7 +21,7 @@ import {
   type CustomsMvaCode,
   type CustomsVatBasisPayload,
 } from '../api_skatt_ekstra';
-import { refreshAfterWrite } from '../async_guards';
+import { createRequestSequence, refreshAfterWrite } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { formatDecimalInput, isoDate, kroner } from '../format';
 import { t } from '../i18n';
@@ -48,6 +48,7 @@ class DeclarationTable {
   private readonly body = el<HTMLTableSectionElement>('#toll-rows');
   private readonly status = el('#toll-table-status');
   private readonly creditor: CreditorQuestion;
+  private readonly loadSeq = createRequestSequence();
   /** The one line a press has opened, and the button that did. */
   private open: { opener: HTMLButtonElement; line: HTMLTableRowElement } | null = null;
 
@@ -56,20 +57,24 @@ class DeclarationTable {
   }
 
   /** Bound, because it is handed to the cards that write new declarations. */
-  readonly load = async (): Promise<void> => {
-    setStatus(this.status, '');
-    await this.refresh();
+  readonly load = async (throwOnError = false): Promise<void> => {
+    if (!throwOnError) setStatus(this.status, '');
+    await this.refresh(throwOnError);
   };
 
-  private readonly refresh = async (): Promise<void> => {
+  private readonly refresh = async (throwOnError = false): Promise<void> => {
+    const ticket = this.loadSeq.next();
     try {
       const items = await listCustomsDeclarations(this.context.company().id, {
         year: this.context.year(),
       });
+      if (!this.loadSeq.isCurrent(ticket)) return;
       show(el('#toll-empty'), items.length === 0);
       this.open = null;
       this.body.replaceChildren(...items.flatMap((item) => this.rowsFor(item)));
     } catch (err) {
+      if (!this.loadSeq.isCurrent(ticket)) return;
+      if (throwOnError) throw err;
       setStatus(this.status, errorMessage(err, 'Kunne ikke hente tolldeklarasjoner.'));
     }
   };
@@ -333,6 +338,7 @@ class DeclarationTable {
     controls: HTMLButtonElement[],
     status: HTMLElement,
   ): Promise<void> {
+    if (!this.context.mayWrite()) return;
     setStatus(status, '');
     for (const control of controls) control.disabled = true;
     try {
@@ -340,7 +346,7 @@ class DeclarationTable {
       const basis = kroner(saved.vat_basis_nok ?? saved.customs_value_nok);
       const vat = kroner(saved.vat_amount_nok);
       await refreshAfterWrite(
-        this.refresh,
+        () => this.refresh(true),
         this.status,
         t(
           `Mva-grunnlaget for ${saved.declaration_number} er ${basis}, og innførselsmva er ${vat}.`,
@@ -359,6 +365,7 @@ class DeclarationTable {
     payload: BookCustomsDeclarationPayload,
     status: HTMLElement,
   ): Promise<void> {
+    if (!this.context.mayWrite()) return;
     await this.write(pressed, 'Bokfører …', status, 'Kunne ikke bokføre tolldeklarasjonen.', async () => {
       const res = await bookCustomsDeclaration(this.context.company().id, item.id, payload);
       return `Deklarasjon ${item.declaration_number} bokført som bilag ${res.voucher_no}.`;
@@ -371,6 +378,7 @@ class DeclarationTable {
     pressed: HTMLButtonElement,
     status: HTMLElement,
   ): Promise<void> {
+    if (!this.context.mayWrite()) return;
     await this.write(pressed, 'Reverserer …', status, 'Kunne ikke reversere bilaget.', async () => {
       const res = await reverseCustomsDeclaration(this.context.company().id, item.id, reason);
       return t(
@@ -399,7 +407,7 @@ class DeclarationTable {
     pressed.textContent = busy;
     try {
       const done = await send();
-      await refreshAfterWrite(this.refresh, this.status, done);
+      await refreshAfterWrite(() => this.refresh(true), this.status, done);
     } catch (err) {
       setStatus(status, errorMessage(err, failed));
     } finally {
@@ -411,6 +419,8 @@ class DeclarationTable {
 }
 
 /** The table's loader, for the page and for the cards that register declarations. */
-export function initCustomsTable(context: CustomsContext): () => Promise<void> {
+export function initCustomsTable(
+  context: CustomsContext,
+): (throwOnError?: boolean) => Promise<void> {
   return new DeclarationTable(context).load;
 }

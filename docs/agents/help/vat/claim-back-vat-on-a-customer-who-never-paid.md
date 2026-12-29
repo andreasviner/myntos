@@ -23,15 +23,15 @@ be edited afterwards, only reversed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The loss is final: bankruptcy closed, or collection has failed. A customer
   who is only late does not qualify; ask an accountant when unsure.
 - The amount the customer owed, with VAT, and the VAT rate on the invoice.
 
 ## Steps
 
-1. Open `https://myntos.no/mva-justeringer/`, or on the MVA page click «på en
-   egen side» in the text at the top.
+1. Open `https://myntos.no/mva-justeringer/` (from «Mer» → «MVA-justeringer»,
+   or click «MVA-justeringer» in the text at the top of `/mva/`).
 2. In «Før en mva-justering», under «Hva gjelder det?», choose «Tap på krav:
    en kunde som aldri betalte».
 3. «Dato»: the day the loss became final. It decides which termin's melding

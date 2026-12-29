@@ -146,6 +146,7 @@ describe('security headers and HTML passthrough', () => {
 describe('hashed asset caching and 404 protection', () => {
   it('recognizes /_astro/ build artifacts', () => {
     expect(isHashedAssetPath('/_astro/company.C2HJWaP9.js')).toBe(true);
+    expect(isHashedAssetPath('///_astro/company.C2HJWaP9.js')).toBe(true);
     expect(isHashedAssetPath('/_astro/index.abc.css')).toBe(true);
     expect(isHashedAssetPath('/kontantstrom/')).toBe(false);
     expect(isHashedAssetPath('/favicon-96.png')).toBe(false);
@@ -331,6 +332,15 @@ describe('hashed asset caching and 404 protection', () => {
     expect(isSafeSameOriginRedirectLocation('//evil.example/', 'https://myntos.no/x')).toBe(false);
     expect(isSafeSameOriginRedirectLocation('/\\evil.example/', 'https://myntos.no/x')).toBe(false);
     expect(isSafeSameOriginRedirectLocation('https://evil.example/', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('/%2e/%2f/evil.example', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('https://myntos.no/%2fevil.example', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('https://user@myntos.no/', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('/konto/%0d%0aSet-Cookie:a=1', 'https://myntos.no/x')).toBe(false);
+    // Leading/trailing control characters must be rejected BEFORE .trim() strips them.
+    expect(isSafeSameOriginRedirectLocation('\r\n/konto/', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('/konto/\r\n', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('\t/konto/', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('/konto/\u0000', 'https://myntos.no/x')).toBe(false);
 
     const doubleSlash = await handleRequest(
       new Request('https://myntos.no//evil.example'),
@@ -353,20 +363,69 @@ describe('hashed asset caching and 404 protection', () => {
     expect(unsafeRedirect.status).toBe(404);
     expect(unsafeRedirect.headers.get('Location')).toBeNull();
     expect(unsafeRedirect.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+
+    let assetsCalled = false;
+    const guardEnv: WorkerEnv = {
+      ASSETS: {
+        async fetch() {
+          assetsCalled = true;
+          return new Response(SAMPLE_HTML, { status: 200 });
+        },
+      },
+    };
+    for (const rawUrl of [
+      'https://myntos.no/%2fevil.example',
+      'https://myntos.no/%5cevil.example',
+      'https://myntos.no/%2Fevil.example',
+      'https://myntos.no/\\evil.example',
+      'https://myntos.no/konto/%5cevil',
+      'https://myntos.no/konto/%0d%0aheader',
+      'https://myntos.no/konto/%00null',
+      'https://myntos.no/\r\n/konto/',
+      'https://myntos.no/\t/evil.example',
+    ]) {
+      const fakeReq = { method: 'GET', url: rawUrl } as unknown as Request;
+      const blocked = await handleRequest(fakeReq, guardEnv);
+      expect(blocked.status, `expected 404 for ${rawUrl}`).toBe(404);
+      expect(blocked.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+      expect(blocked.headers.get('Location')).toBeNull();
+    }
+    expect(assetsCalled).toBe(false);
   });
 
-  it('never attaches immutable Cache-Control when HTML is served under /_astro/*', async () => {
+  it('never attaches or preserves immutable Cache-Control when HTML is served under /_astro/*', async () => {
     const env = fakeRoutedAssets({
       '/_astro/fallback.js': () =>
         new Response(SAMPLE_HTML, {
           status: 200,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': IMMUTABLE_CACHE_CONTROL,
+          },
         }),
     });
     const res = await handleRequest(new Request('https://myntos.no/_astro/fallback.js'), env);
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).not.toBe(IMMUTABLE_CACHE_CONTROL);
     expect(res.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+
+    const xhtmlEnv = fakeRoutedAssets({
+      '/_astro/fallback.xhtml': () =>
+        new Response('<html xmlns="http://www.w3.org/1999/xhtml"/>', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/xhtml+xml; charset=utf-8',
+            'Cache-Control': IMMUTABLE_CACHE_CONTROL,
+          },
+        }),
+    });
+    const xhtmlRes = await handleRequest(
+      new Request('https://myntos.no/_astro/fallback.xhtml?lang=en'),
+      xhtmlEnv,
+    );
+    expect(xhtmlRes.status).toBe(200);
+    expect(xhtmlRes.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+    expect(xhtmlRes.headers.get('X-Robots-Tag')).toBe(QUERY_VARIANT_ROBOTS_TAG);
   });
 
   it('returns 400 Bad Request with no-store on malformed request URLs and enforces connect-src in CSP', async () => {

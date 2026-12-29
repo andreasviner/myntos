@@ -71,18 +71,57 @@ export function initApiPortalPage(): void {
       : rawConfig.openApiUrl,
   };
 
+  // On self-hosted deployments, rewrite static example endpoints and links
+  // inside `/api/` to this instance's live API and site origin so copy-pasted
+  // cURL / MCP / SDK commands never point at hosted myntos.no.
+  const siteOrigin = window.location.origin.replace(/\/+$/, '');
+  if (siteOrigin !== 'https://myntos.no') {
+    const openApiAnchor = document.getElementById('api-openapi-link') as HTMLAnchorElement | null;
+    if (openApiAnchor) openApiAnchor.href = config.openApiUrl;
+    for (const node of document.querySelectorAll<HTMLElement>(
+      '.api-page pre code, .api-page code[id], .api-page a[href*="api.myntos.no"]',
+    )) {
+      if (node instanceof HTMLAnchorElement && node.href.includes('https://api.myntos.no')) {
+        node.href = node.href.replaceAll('https://api.myntos.no', config.apiBase);
+      }
+      const txt = node.textContent;
+      if (txt && (txt.includes('https://api.myntos.no') || txt.includes('https://myntos.no/'))) {
+        node.textContent = txt
+          .replaceAll('https://api.myntos.no', config.apiBase)
+          .replaceAll('https://myntos.no/', `${siteOrigin}/`);
+      }
+    }
+  }
+
   // --- Quickstart tabs and copy buttons ---
-  document.querySelectorAll<HTMLButtonElement>('[data-qs-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.qsTab;
-      document.querySelectorAll<HTMLButtonElement>('[data-qs-tab]').forEach((other) => {
-        other.setAttribute('aria-selected', String(other.dataset.qsTab === target));
-      });
-      document.querySelectorAll<HTMLElement>('[data-qs-panel]').forEach((panel) => {
-        show(panel, panel.dataset.qsPanel === target);
-      });
+  const qsTabs = [...document.querySelectorAll<HTMLButtonElement>('[data-qs-tab]')];
+  const activateQsTab = (target: string | undefined, focusTab = false): void => {
+    for (const other of qsTabs) {
+      const selected = other.dataset.qsTab === target;
+      other.setAttribute('aria-selected', String(selected));
+      other.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) other.focus();
+    }
+    document.querySelectorAll<HTMLElement>('[data-qs-panel]').forEach((panel) => {
+      show(panel, panel.dataset.qsPanel === target);
     });
-  });
+  };
+  for (const btn of qsTabs) {
+    btn.tabIndex = btn.getAttribute('aria-selected') === 'true' ? 0 : -1;
+    btn.addEventListener('click', () => activateQsTab(btn.dataset.qsTab));
+    btn.addEventListener('keydown', (event) => {
+      const index = qsTabs.indexOf(btn);
+      if (index === -1) return;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % qsTabs.length;
+      else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + qsTabs.length) % qsTabs.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = qsTabs.length - 1;
+      if (nextIndex === null) return;
+      event.preventDefault();
+      activateQsTab(qsTabs[nextIndex]?.dataset.qsTab, true);
+    });
+  }
 
   document.querySelectorAll<HTMLButtonElement>('[data-copy-target]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -90,11 +129,12 @@ export function initApiPortalPage(): void {
       const source = sel ? document.querySelector(sel) : null;
       const text = source?.textContent ?? '';
       if (!text || !navigator.clipboard?.writeText) return;
+      const orig = btn.dataset.copyOrigLabel ?? btn.textContent ?? '';
+      btn.dataset.copyOrigLabel = orig;
       void navigator.clipboard
         .writeText(text)
         .then(() => {
-          const orig = btn.textContent;
-          btn.textContent = 'Kopiert!';
+          btn.textContent = t('Kopiert!', 'Copied!');
           window.setTimeout(() => {
             btn.textContent = orig;
           }, 1400);
@@ -126,6 +166,15 @@ export function initApiPortalPage(): void {
   let activeSnippetLang: SnippetLanguage = 'curl';
   // Kept strictly in memory for the current tab, never persisted to storage.
   let memoryBearerToken = '';
+
+  function clearMemoryToken(): void {
+    memoryBearerToken = '';
+    for (const input of detailBody.querySelectorAll<HTMLInputElement>('input[type="password"]')) {
+      input.value = '';
+    }
+  }
+
+  window.addEventListener('pagehide', clearMemoryToken);
 
   function renderTags(): void {
     if (!parsedDoc) return;
@@ -177,6 +226,7 @@ export function initApiPortalPage(): void {
     methodBadge.textContent = op.method;
     const pathEl = document.createElement('code');
     pathEl.className = 'det-path';
+    pathEl.setAttribute('data-no-translate', '');
     pathEl.textContent = op.path;
     head.append(methodBadge, pathEl);
     detailBody.append(head);
@@ -185,6 +235,7 @@ export function initApiPortalPage(): void {
     meta.className = 'det-meta';
     const oidBadge = document.createElement('span');
     oidBadge.className = 'scope-badge';
+    oidBadge.setAttribute('data-no-translate', '');
     oidBadge.textContent = `operationId: ${op.operationId}`;
     meta.append(oidBadge);
     for (const badge of scopeBadges(op)) {
@@ -260,6 +311,10 @@ export function initApiPortalPage(): void {
     snippetTitle.textContent = 'Eksempelkode';
     const langBar = document.createElement('div');
     langBar.className = 'code-tabs';
+    const langTabList = document.createElement('div');
+    langTabList.className = 'code-tabs-group';
+    langTabList.setAttribute('role', 'tablist');
+    langTabList.setAttribute('aria-label', t('Språk for eksempelkode', 'Example code language'));
     const pre = document.createElement('pre');
     const codeNode = document.createElement('code');
     pre.append(codeNode);
@@ -283,8 +338,10 @@ export function initApiPortalPage(): void {
 
     const paintSnippet = (): void => {
       codeNode.textContent = buildCodeSnippet(op, doc.raw, activeSnippetLang, doc.baseUrl);
-      langBar.querySelectorAll<HTMLButtonElement>('button[data-lang]').forEach((b) => {
-        b.setAttribute('aria-selected', String(b.dataset.lang === activeSnippetLang));
+      langTabList.querySelectorAll<HTMLButtonElement>('button[data-lang]').forEach((b) => {
+        const selected = b.dataset.lang === activeSnippetLang;
+        b.setAttribute('aria-selected', String(selected));
+        b.tabIndex = selected ? 0 : -1;
       });
     };
 
@@ -297,15 +354,16 @@ export function initApiPortalPage(): void {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'tab-btn';
+      b.setAttribute('role', 'tab');
       b.dataset.lang = lang;
       b.textContent = label;
       b.addEventListener('click', () => {
         activeSnippetLang = lang;
         paintSnippet();
       });
-      langBar.append(b);
+      langTabList.append(b);
     }
-    langBar.append(copyBtn);
+    langBar.append(langTabList, copyBtn);
     paintSnippet();
     snippetBlock.append(snippetTitle, langBar, pre);
     detailBody.append(snippetBlock);
@@ -361,6 +419,8 @@ export function initApiPortalPage(): void {
       span.textContent = 'Bearer-token (kun i minnet, lagres ikke)';
       const input = document.createElement('input');
       input.type = 'password';
+      input.autocomplete = 'new-password';
+      input.spellcheck = false;
       input.placeholder = 'myntos_at_… eller myntos_ik_…';
       input.value = memoryBearerToken;
       input.addEventListener('input', () => {
@@ -430,13 +490,16 @@ export function initApiPortalPage(): void {
 
     const tryStatus = document.createElement('span');
     tryStatus.className = 'exp-count';
+    tryStatus.setAttribute('role', 'status');
     runRow.append(runBtn, confirmWrap, tryStatus);
 
     const headersBar = document.createElement('div');
     headersBar.className = 'try-headers';
+    headersBar.setAttribute('data-no-translate', '');
     headersBar.hidden = true;
 
     const respPre = document.createElement('pre');
+    respPre.setAttribute('data-no-translate', '');
     respPre.hidden = true;
 
     const executeRequest = async (): Promise<void> => {
@@ -456,7 +519,7 @@ export function initApiPortalPage(): void {
         return;
       }
       const reqHeaders: Record<string, string> = {};
-      if (memoryBearerToken) {
+      if (op.keyScope !== 'none' && memoryBearerToken) {
         reqHeaders.Authorization = `Bearer ${memoryBearerToken}`;
       }
       let reqBody: string | undefined;
@@ -577,6 +640,7 @@ export function initApiPortalPage(): void {
       const right = document.createElement('span');
       const pathSpan = document.createElement('span');
       pathSpan.className = 'op-path';
+      pathSpan.setAttribute('data-no-translate', '');
       pathSpan.textContent = op.path;
       const sumSpan = document.createElement('span');
       sumSpan.className = 'op-sum';

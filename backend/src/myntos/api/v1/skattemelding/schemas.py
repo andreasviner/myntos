@@ -2,11 +2,42 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+_MAX_MONEY_AMOUNT = Decimal("999999999999999.99")
+_MAX_WHOLE_KRONER = 999_999_999_999_999
+_MAX_DECIMAL_SCALE = 10
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _reject_control_chars(value: str | None) -> str | None:
+    """Reject PostgreSQL-illegal NUL bytes and XML-illegal C0 control characters."""
+    if value is not None and _CONTROL_CHARS_RE.search(value):
+        raise ValueError("teksten inneholder ugyldige kontrolltegn")
+    return value
+
+
+def _validate_bounded_decimal(
+    value: Decimal | None,
+    *,
+    max_abs: Decimal = _MAX_MONEY_AMOUNT,
+    max_scale: int = _MAX_DECIMAL_SCALE,
+) -> Decimal | None:
+    if value is None:
+        return None
+    if not value.is_finite():
+        raise ValueError("ugyldig beløp")
+    exp = value.as_tuple().exponent
+    if isinstance(exp, int) and (-exp > max_scale or exp > 15):
+        raise ValueError("beløpet er utenfor gyldig tallområde")
+    if abs(value) > max_abs:
+        raise ValueError("beløpet er utenfor gyldig tallområde")
+    return value
 
 
 class FindingResponse(BaseModel):
@@ -354,6 +385,21 @@ class TemporaryDifferencePayload(BaseModel):
     skattemessig_forrige: Decimal | None = None
     beskrivelse: str | None = Field(default=None, max_length=255)
 
+    @field_validator("type", "beskrivelse")
+    @classmethod
+    def _check_text(cls, value: str | None) -> str | None:
+        return _reject_control_chars(value)
+
+    @field_validator(
+        "regnskapsmessig",
+        "skattemessig",
+        "regnskapsmessig_forrige",
+        "skattemessig_forrige",
+    )
+    @classmethod
+    def _check_amounts(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_bounded_decimal(value)
+
 
 class SavePriorValuesPayload(BaseModel):
     aar: int = Field(ge=2000, le=2100)
@@ -362,6 +408,11 @@ class SavePriorValuesPayload(BaseModel):
     midlertidige_forskjeller: list[TemporaryDifferencePayload] | None = Field(
         default=None, max_length=500
     )
+
+    @field_validator("fremfoert_underskudd", "inngaaende_egenkapital_overstyring")
+    @classmethod
+    def _check_amounts(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_bounded_decimal(value)
 
 
 class FetchPriorSkattemeldingPayload(BaseModel):
@@ -387,7 +438,7 @@ class ValidationPayload(BaseModel):
     ytelser_til_aksjonaerer: bool | None = None
     # A wound-up AS's last year only: what the shareholders were paid in
     # all when it was dissolved, in whole kroner (likvidasjonsvederlag).
-    likvidasjonsvederlag: int | None = Field(default=None, ge=0)
+    likvidasjonsvederlag: int | None = Field(default=None, ge=0, le=_MAX_WHOLE_KRONER)
     # A company the register has deleted only, when it no longer lists the
     # roles: whether the company had a revisor.
     revisor: bool | None = None
@@ -404,6 +455,16 @@ class ValidationPayload(BaseModel):
     # ENK only: owner's percentage share of profit and personinntekt (0-100, default 100).
     andel_innehaver: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
 
+    @field_validator("naeringstype", "naeringsbeskrivelse")
+    @classmethod
+    def _check_text(cls, value: str | None) -> str | None:
+        return _reject_control_chars(value)
+
+    @field_validator("andel_innehaver")
+    @classmethod
+    def _check_share(cls, value: Decimal | None) -> Decimal | None:
+        return _validate_bounded_decimal(value, max_abs=Decimal("100"), max_scale=10)
+
 
 class SubmissionPayload(BaseModel):
     # The figure the person was shown and agreed to: compared exactly.
@@ -412,3 +473,10 @@ class SubmissionPayload(BaseModel):
     # Explicit replacement confirmation required when a return for the same year
     # has already been sent/accepted by Skatteetaten.
     erstatning: bool = False
+
+    @field_validator("skattemessig_resultat")
+    @classmethod
+    def _check_result(cls, value: Decimal) -> Decimal:
+        checked = _validate_bounded_decimal(value)
+        assert checked is not None  # noqa: S101
+        return checked

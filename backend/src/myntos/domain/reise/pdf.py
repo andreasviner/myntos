@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from myntos.core.clock import OSLO as _OSLO
+from myntos.core.clock import as_utc as _as_utc
 from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import (
     MARGIN as MARGIN,
@@ -34,11 +35,13 @@ from myntos.domain.faktura.pdf import (
 )
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.reise.errors import InvalidTravelClaimError
 from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TrackingSource
 from myntos.domain.reise.rates import (
-    FOREIGN_DIETT_BY_CODE,
+    FIRST_RATE_YEAR,
     LATEST_CONFIRMED_YEAR,
     RateScheme,
+    foreign_diett_rate,
     rates_for_year,
 )
 from myntos.domain.reise.service import ClaimItemView, ClaimView
@@ -49,7 +52,7 @@ CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
 def _format_dt(value: datetime | None) -> str:
     if value is None:
         return "-"
-    local = value.astimezone(_OSLO) if value.tzinfo is not None else value
+    local = _as_utc(value).astimezone(_OSLO)
     return local.strftime("%d.%m.%Y %H:%M")
 
 
@@ -93,7 +96,7 @@ _COLS = {
 def _format_time_hm(value: datetime | None) -> str | None:
     if value is None:
         return None
-    local = value.astimezone(_OSLO) if value.tzinfo is not None else value
+    local = _as_utc(value).astimezone(_OSLO)
     return local.strftime("%H:%M")
 
 
@@ -109,9 +112,11 @@ def _item_detail(item: ClaimItemView) -> str:
         if item.from_place or item.to_place:
             bits.append(f"{item.from_place or ''} -> {item.to_place or ''}".strip())
         if item.km is not None:
-            bits.append(f"{item.km:.1f} km".replace(".", ","))
+            bits.append(f"{_fmt_dec(item.km, max_decimals=2)} km")
         if item.odometer_start is not None and item.odometer_end is not None:
-            bits.append(f"km-stand {item.odometer_start:.0f}-{item.odometer_end:.0f}")
+            odo_start = _fmt_dec(item.odometer_start, max_decimals=1)
+            odo_end = _fmt_dec(item.odometer_end, max_decimals=1)
+            bits.append(f"km-stand {odo_start}-{odo_end}")
         if item.vehicle_reg:
             bits.append(item.vehicle_reg)
         if item.tracking_source is TrackingSource.GPS:
@@ -135,9 +140,13 @@ def _item_detail(item: ClaimItemView) -> str:
             if item.diett_type is not None and item.diett_type in item_rates.diett
             else item.description
         )
-        if item.country_code and item.country_code in FOREIGN_DIETT_BY_CODE:
-            dest_label = FOREIGN_DIETT_BY_CODE[item.country_code].label
-            base = f"{dest_label} - {base}"
+        if item.country_code:
+            try:
+                dest_label = foreign_diett_rate(item.country_code, year=item.occurred_on.year).label
+            except InvalidTravelClaimError:
+                dest_label = None
+            if dest_label:
+                base = f"{dest_label} - {base}"
         meals: list[str] = []
         if item.breakfast_covered:
             meals.append("frokost -20 %")
@@ -269,11 +278,17 @@ def _draw_footer(page: _Page, claim: ClaimView, y: float) -> None:
 
     if claim.claim_type is ClaimType.KJOREBOK:
         total_km = sum((item.km or ZERO for item in claim.items), start=ZERO)
-        claim_year = (
+        dep_local = (
+            _as_utc(claim.departure_at).astimezone(_OSLO)
+            if claim.departure_at is not None
+            else None
+        )
+        raw_year = (
             claim.items[0].occurred_on.year
             if claim.items
-            else (claim.departure_at.year if claim.departure_at else LATEST_CONFIRMED_YEAR)
+            else (dep_local.year if dep_local is not None else LATEST_CONFIRMED_YEAR)
         )
+        claim_year = max(FIRST_RATE_YEAR, raw_year)
         claim_rates = rates_for_year(claim_year)
         km_rate_str = f"{claim_rates.km_tax_free:.2f}".replace(".", ",")
         cap_km_str = f"{int(claim_rates.enk_km_cap):,}".replace(",", " ")

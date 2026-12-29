@@ -228,10 +228,15 @@ export function summarizeAdvancedSettings(input: AdvancedSummaryInput): Advanced
     activeChips.push(t('Engelsk PDF', 'English PDF'));
   }
   const discountVal = input.discountValue.trim();
-  if (input.discountMode === 'percent' && discountVal !== '' && discountVal !== '0') {
+  const hasPositiveDiscount =
+    discountVal !== '' && !discountVal.startsWith('-') && /[1-9]/.test(discountVal);
+  if (input.discountMode === 'percent' && hasPositiveDiscount) {
     activeChips.push(t(`Rabatt ${discountVal} %`, `Discount ${discountVal}%`));
-  } else if (input.discountMode === 'amount' && discountVal !== '' && discountVal !== '0') {
-    activeChips.push(t(`Rabatt ${discountVal} kr`, `Discount ${discountVal} NOK`));
+  } else if (input.discountMode === 'amount' && hasPositiveDiscount) {
+    const ccy = (input.currencyCode || 'NOK').trim().toUpperCase();
+    const unitNb = ccy === 'NOK' ? 'kr' : ccy;
+    const unitEn = ccy === 'NOK' ? 'NOK' : ccy;
+    activeChips.push(t(`Rabatt ${discountVal} ${unitNb}`, `Discount ${discountVal} ${unitEn}`));
   }
   if (!input.kidEnabled) {
     activeChips.push(t('Uten KID', 'No KID'));

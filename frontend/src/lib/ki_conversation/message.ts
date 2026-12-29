@@ -3,9 +3,10 @@
 import type { Chart, Company, KiChatMessage } from '../api';
 import type { KiChatMessageWithActions } from '../api_autopost';
 import { renderChart } from '../charts';
+import { renderChatActionGroup } from '../chat_cards/inline_batch_stack';
 import { renderChatPdfCard, type PdfUrlRegistry } from '../chatpdf';
 import { t } from '../i18n';
-import { renderChatActionCard, type ChatActionCardHost } from '../ki_chat_action_card';
+import type { ChatActionCardHost } from '../ki_chat_action_card';
 import { chartPeriodLabel, renderMarkdown } from '../kichat';
 import { KI_LEVEL_NAMES } from '../kiinput';
 import { createSavedThinkingBlock } from '../kithinking';
@@ -23,6 +24,82 @@ export interface MessageContext {
 export interface ThinkingState {
   open?: boolean;
   label?: string;
+}
+
+function makeCompactionChevronSvg(): SVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const mk = <K extends keyof SVGElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, string>,
+  ): SVGElement => {
+    const node =
+      typeof document.createElementNS === 'function'
+        ? document.createElementNS(ns, tag)
+        : (document.createElement(tag) as unknown as SVGElement);
+    for (const [key, value] of Object.entries(attrs)) {
+      node.setAttribute(key, value);
+    }
+    return node;
+  };
+  const svg = mk('svg', {
+    class: 'chat-compaction-divider__chev',
+    viewBox: '0 0 16 16',
+    width: '14',
+    height: '14',
+    fill: 'none',
+    'aria-hidden': 'true',
+  });
+  svg.append(
+    mk('path', {
+      d: 'M4 6l4 4 4-4',
+      stroke: 'currentColor',
+      'stroke-width': '1.6',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+  );
+  return svg;
+}
+
+/**
+ * Subtle hairline divider with collapsed `<details>` for `role === 'compaction'`
+ * messages (both live after compacting and when reopening a saved thread).
+ * Never rendered as a fake user or assistant chat bubble.
+ */
+export function createCompactionMessage(content: string): HTMLElement {
+  const details = document.createElement('details');
+  details.className = 'chat-compaction-divider';
+  details.dataset.role = 'compaction-divider';
+
+  const summary = document.createElement('summary');
+  summary.className = 'chat-compaction-divider__summary';
+
+  const label = document.createElement('span');
+  label.className = 'chat-compaction-divider__label';
+  label.textContent = t(
+    'Samtalen ble komprimert · tidligere meldinger oppsummert for KI',
+    'Conversation compacted · earlier messages summarized for AI',
+  );
+
+  summary.append(label, makeCompactionChevronSvg());
+
+  const body = document.createElement('div');
+  body.className = 'chat-compaction-divider__body';
+  const trimmed = content.trim();
+  if (trimmed !== '') {
+    body.setAttribute('data-no-translate', '');
+    body.append(renderMarkdown(trimmed));
+  } else {
+    const fallback = document.createElement('p');
+    fallback.textContent = t(
+      'Tidligere meldinger ble oppsummert for å frigjøre kontekst.',
+      'Earlier messages were summarized to free up context.',
+    );
+    body.append(fallback);
+  }
+
+  details.append(summary, body);
+  return details;
 }
 
 function box(className: string, ...children: Node[]): HTMLElement {
@@ -103,9 +180,7 @@ export function createAssistantMessage(
     wrap.append(box('chat-pdfs', ...documents.map((doc) => pdfCard(doc, context))));
   }
   if (actions.length > 0) {
-    wrap.append(
-      box('chat-actions', ...actions.map((action) => renderChatActionCard(action, context.actions))),
-    );
+    wrap.append(box('chat-actions', renderChatActionGroup(actions, context.actions)));
   }
   if (message.notices.length > 0) wrap.append(noticeBox(message.notices));
   if (message.level !== null) {

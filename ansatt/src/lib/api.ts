@@ -13,9 +13,13 @@ import {
   TIMELISTER_BASE_URL,
   WrongCompanyError,
   clearPendingIdempotencyKeys,
+  errorMessage,
   json,
   request,
   requestBlob,
+  type FeedbackKind,
+  type FeedbackPayload,
+  type FeedbackReceipt,
   type RequestOptions,
 } from './api_core';
 import {
@@ -24,6 +28,9 @@ import {
   registerAccountLanguageSync,
   type AppLanguage,
 } from './i18n';
+import type { KiContextUsage } from './ki_context_warning';
+
+export type { KiContextUsage };
 
 export {
   API_BASE_URL,
@@ -32,16 +39,16 @@ export {
   TIMELISTER_BASE_URL,
   WrongCompanyError,
   clearPendingIdempotencyKeys,
+  errorMessage,
   json,
   request,
   requestBlob,
+  type FeedbackKind,
+  type FeedbackPayload,
+  type FeedbackReceipt,
   type RequestOptions,
 };
-export {
-  streamEmployeeChat,
-  type EmployeeStreamCallbacks,
-  type EmployeeStreamStatus,
-} from './ki_stream';
+export { streamEmployeeChat } from './ki_stream';
 
 // --- Shared types --------------------------------------------------------------------
 
@@ -352,7 +359,7 @@ export interface EmployeeChatThreadSummary {
 
 export interface EmployeeChatMessage {
   id: number;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'compaction';
   content: string;
   level: KiLevel | null;
   requested_level: KiLevel | null;
@@ -367,6 +374,7 @@ export interface EmployeeChatThreadDetail {
   created_at: string;
   updated_at: string;
   messages: EmployeeChatMessage[];
+  context_usage?: KiContextUsage | null;
 }
 
 export interface EmployeeChatTurnResponse {
@@ -375,7 +383,31 @@ export interface EmployeeChatTurnResponse {
   assistant_message: EmployeeChatMessage;
   ki_level: KiLevel;
   notices: string[];
+  context_usage?: KiContextUsage | null;
 }
+
+export interface CompactEmployeeChatResponse {
+  thread_id?: number;
+  thread?: EmployeeChatThreadSummary;
+  compaction_message?: EmployeeChatMessage | null;
+  message?: EmployeeChatMessage | null;
+  summary?: string;
+  compacted_message_count?: number;
+  ki_level?: KiLevel | null;
+  notices?: string[];
+  context_usage?: KiContextUsage | null;
+}
+
+export const compactEmployeeKiChatThread = (
+  companyId: number,
+  threadId: number,
+  level?: KiLevel,
+): Promise<CompactEmployeeChatResponse> =>
+  json<CompactEmployeeChatResponse>(
+    `/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}/komprimer`,
+    'POST',
+    level !== undefined ? { level } : {},
+  );
 
 export interface AgentKeySummary {
   id: number;
@@ -549,6 +581,7 @@ export const api = {
     request<void>(`/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}`, {
       method: 'DELETE',
     }),
+  compactEmployeeKiChatThread,
   executeEmployeeProposal: (companyId: number, threadId: number, actionId: number) =>
     json<{ result_label: string; result_url: string }>(
       `/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}/utfor-forslag`,
@@ -569,23 +602,10 @@ export const api = {
     request<void>(`/api/v1/companies/${companyId}/agent-keys/${keyId}`, { method: 'DELETE' }),
 };
 
-export type FeedbackKind = 'bug' | 'improvement' | 'request';
-
-export interface FeedbackSent {
-  reference: string;
-  number: number;
-  status: string;
-  created_at: string;
-  url: string;
-}
+export type FeedbackSent = FeedbackReceipt;
 
 /** Public anonymous feedback submission; optional contact_email only if the sender enters one. */
-export const sendFeedback = (fields: {
-  kind: FeedbackKind;
-  text: string;
-  page: string | null;
-  contact_email?: string | null;
-}): Promise<FeedbackSent> =>
+export const sendFeedback = (fields: FeedbackPayload): Promise<FeedbackSent> =>
   request<FeedbackSent>('/api/v1/tilbakemeldinger', {
     method: 'POST',
     credentials: 'omit',

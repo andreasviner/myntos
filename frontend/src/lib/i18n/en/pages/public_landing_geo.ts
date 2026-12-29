@@ -11,47 +11,19 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   // /gratis-regnskapsprogram/: Overview of free accounting programs in Norway
   // ===========================================================================
-  'Beste gratis regnskapsprogram i Norge (2026) | Myntos':
-    'Best free accounting software in Norway (2026) | Myntos',
-  'Oppdatert 14. desember 2026': 'Updated 14 December 2026',
-  'Beste gratis regnskapsprogram i Norge (2026)': 'Best free accounting software in Norway (2026)',
-  'De fleste norske regnskapsprogrammer tilbyr bare en kort prøveperiode før abonnementet løper. Likevel finnes det noen få alternativer som faktisk er gratis å bruke over tid. Her er en ærlig oversikt over forskjellene, hva som er inkludert, og hva som mangler, også i Myntos.':
-    'Most Norwegian accounting programs only offer a short free trial before a subscription starts. Still, a handful of alternatives are genuinely free over time. Here is an honest overview of the differences, what is included, and what is missing, including in Myntos.',
   'Leter du etter et': 'If you are looking for a',
   'helt gratis norsk regnskapsprogram uten tidsbegrensning':
     'completely free Norwegian accounting program with no time limit',
-  ', står valget i 2026 først og fremst mellom':
-    ', the main choices in 2026 are',
-  '(0 kr for alltid for AS og ENK, inkludert lønn, mva, skattemelding, RF-1086, årsregnskap og offentlig kildekode), søsterprogrammet':
-    '(NOK 0 forever for AS and ENK, including payroll, VAT, tax returns, RF-1086, annual accounts, and public source code), its sister program',
   '(0 kr, 100 % manuelt uten KI) og': '(NOK 0, 100% manual without AI) and',
-  '(0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg har':
-    '(NOK 0 base plan for smaller businesses, but without payroll and ENK tax returns). In addition,',
-  'gratis manuell kjerne for inntil 2 selskaper med stykkpris (2–10 kr) på KI-bilag, faktura på e-post og SAF-T-eksport, mens':
-    'offers a free manual core for up to 2 companies with per-use fees (NOK 2–10) for AI receipts, email invoicing, and SAF-T export, while',
-  'Excel / LibreOffice': 'Excel / LibreOffice',
-  'er lovlig for enkle ENK med under 600 bilag i året.':
-    'is legal for simple ENK businesses with fewer than 600 vouchers a year.',
   'Alle alternativene side om side': 'All alternatives side by side',
-  'Tabellen skiller mellom fullverdige regnskapsprogrammer som leverer til Altinn og Skatteetaten, betaversjoner, rene fakturaprogrammer, betalte programmer med prøveperiode og regneark.':
-    'The table separates full accounting programs that file to Altinn and Skatteetaten from beta versions, invoice-only tools, paid software with trials, and spreadsheets.',
-  'Oversikt over gratis regnskapsprogrammer i Norge i 2026':
-    'Overview of free accounting programs in Norway in 2026',
   Program: 'Program',
   Prismodell: 'Pricing model',
   'Hva som er inkludert': 'What is included',
   Begrensninger: 'Limitations',
-  'Passer best for': 'Best suited for',
   'Permanent gratis regnskapsprogram': 'Permanently free accounting program',
   'Se prisene i Myntos →': 'See Myntos pricing →',
-  '0 kr for alltid for hele kjerneregnskapet (inkludert Peppol EHF, camt.053/OCR/pain.001 og KI «Lite»). Valgfrie planer fra 49 kr/mnd eks. mva gir større KI-modeller og direkte PSD2-bankkobling.':
-    'NOK 0 forever for the full core accounting program (including Peppol EHF, camt.053/OCR/pain.001, and "Lite" AI). Optional plans from NOK 49/mo excl. VAT add larger AI models and live PSD2 bank integration.',
-  'Dobbel bokføring, bilagsarkiv, faktura og EHF over Peppol (0 kr), lønn med a-melding, timelister, reiseregning, mva-melding, skattemelding (AS og ENK), RF-1086, årsregnskap (RR-0002), direkte PSD2-bankkobling (betalte planer), SAF-T og offentlig kildekode.':
-    'Double-entry bookkeeping, receipt archive, invoicing and EHF over Peppol (NOK 0), payroll with A-melding, timesheets, travel expenses, VAT return, tax return (AS and ENK), RF-1086, annual accounts (RR-0002), live PSD2 bank integration (paid plans), SAF-T, and public source code.',
   'Direkte PSD2-bankkobling (ZTL Payment) krever en valgfri betalt plan fra 49 kr/mnd eks. mva (filbasert camt.053/OCR/pain.001 er alltid 0 kr). Privat B2C eFaktura og AvtaleGiro er planlagt tidlig i 2027, og fysisk brevpost i løpet av 2027.':
     'Live PSD2 bank integration (ZTL Payment) requires an optional paid plan from NOK 49/mo excl. VAT (file-based camt.053/OCR/pain.001 is always NOK 0). Consumer B2C eFaktura and AvtaleGiro are planned for early 2027, and physical postal mail in 2027.',
-  'AS, ENK, holdingselskaper og regnskapsførere som vil ha fullt regnskap, lønn og årsoppgjør til 0 kr, med innebygd KI i EØS og åpent API.':
-    'AS, ENK, holding companies, and accountants wanting full bookkeeping, payroll, and year-end filings for NOK 0, with built-in EEA AI and an open API.',
   'Permanent gratis (uten KI)': 'Permanently free (no AI)',
   'Flytte mellom Kronel og Myntos →': 'Switch between Kronel and Myntos →',
   '0 kr for alltid, uten abonnement, KI-tillegg eller åpent API (søsterprogrammet til Myntos fra samme utviklere).':
@@ -66,8 +38,6 @@ const EXACT: Record<string, string> = {
   'Sammenlign Myntos og Gratisregnskap.no →': 'Compare Myntos and Gratisregnskap.no →',
   '0 kr i grunnpakke. Stykkpris på B2C eFaktura, AvtaleGiro og Digipost (5 kr/stk) og brevpost (12 kr/stk).':
     'NOK 0 base plan. Per-item fees for B2C eFaktura, AvtaleGiro, and Digipost (NOK 5/item) and postal mail (NOK 12/item).',
-  'Skybasert bokføring, mva-melding, skattemelding for AS, årsregnskap (RR-0002), aksjonærregisteroppgave (RF-1086), Peppol EHF, kundestøtte på telefon og e-post, norsk datasenter.':
-    'Cloud bookkeeping, VAT return, AS tax return, annual accounts (RR-0002), shareholder register return (RF-1086), Peppol EHF, phone and email support, Norwegian data centre.',
   'Mangler foreløpig lønn, timeføring, nettbutikkintegrasjoner, skattemelding for ENK og åpen bankkobling (ISO 20022). Lukket kildekode.':
     'Currently lacks payroll, time tracking, webshop integrations, ENK tax return, and Open Banking (ISO 20022). Closed source.',
   'Mindre AS uten ansatte som ønsker 0 kr i månedspris sammen med B2C eFaktura/brevpost og telefonsupport.':
@@ -88,16 +58,12 @@ const EXACT: Record<string, string> = {
     'Free basic tier for simple invoicing; paid upgrades for additional features.',
   'Opprette og sende enkle PDF-fakturaer, kundeoversikt og grunnleggende fakturahistorikk.':
     'Create and send simple PDF invoices, customer lists, and basic invoice history.',
-  'Ikke fullverdige regnskapsprogrammer: dekker ikke dobbel bokføring, mva-melding, a-melding, SAF-T eller skattemelding til Altinn.':
-    'Not full accounting programs: do not cover double-entry bookkeeping, VAT returns, A-melding, SAF-T, or tax returns to Altinn.',
-  'Svært små virksomheter som bare trenger å sende noen få fakturaer og fører resten av regnskapet et annet sted.':
-    'Very small businesses that only need to send a few invoices and keep the rest of their books elsewhere.',
   'Fiken, Tripletex, Conta og Visma eAccounting':
     'Fiken, Tripletex, Conta, and Visma eAccounting',
   'Betalte programmer med prøveperiode': 'Paid programs with free trial',
   'Sammenlign prisene side om side →': 'Compare prices side by side →',
-  'Typisk 14–30 dagers gratis prøveperiode (Visma eAccounting har gratis ren fakturapakke første 12 mnd). Deretter ca. 159–279 kr/mnd eks. mva pluss tillegg for bank, lønn og årsoppgjør (990–1 590 kr/år).':
-    'Typically 14–30 day free trial (Visma eAccounting offers an invoice-only plan free for the first 12 months). Thereafter approx. NOK 159–279/mo excl. VAT plus add-ons for bank, payroll, and year-end (NOK 990–1,590/yr).',
+  'Typisk 14–30 dagers gratis prøveperiode (Visma eAccounting har gratis ren fakturapakke første 12 mnd). Deretter ca. 159–279 kr/mnd eks. mva pluss tillegg for bank, lønn og årsoppgjør (1 190–1 590 kr/år).':
+    'Typically 14–30 day free trial (Visma eAccounting offers an invoice-only plan free for the first 12 months). Thereafter approx. NOK 159–279/mo excl. VAT plus add-ons for bank, payroll, and year-end (NOK 1,190–1,590/yr).',
   'Komplett regnskap med direkte bankintegrasjon, egne mobilapper, etablert partnerøkosystem og betalt årsoppgjør for AS og ENK.':
     'Full accounting with direct bank integration, native mobile apps, an established partner ecosystem, and paid year-end filings for AS and ENK.',
   'Ikke gratis etter prøveperioden. Totalkostnaden for et lite AS med bank og årsoppgjør havner typisk på 4 000–6 500 kr i året eks. mva.':
@@ -110,96 +76,44 @@ const EXACT: Record<string, string> = {
     'NOK 0 (LibreOffice) or included with an existing Microsoft 365 licence.',
   'Lovlig bokføring i Norge for foretak med færre enn 600 bilag i året (bokføringsforskriften § 7-1), så lenge bokføringsreglene følges.':
     'Legal bookkeeping in Norway for enterprises with fewer than 600 vouchers a year (Bookkeeping Regulations § 7-1), provided bookkeeping rules are followed.',
-  'Ingen automatisk dobbel bokføring, ingen EHF, ingen SAF-T-eksport og ingen direkte innlevering til Altinn. AS kan ikke levere skattemelding eller RF-1086 uten et sluttbrukersystem.':
-    'No automatic double-entry bookkeeping, no EHF, no SAF-T export, and no direct Altinn filing. AS companies cannot file tax returns or RF-1086 without an accounting system.',
-  'Enkle enkeltpersonforetak (ENK) med svært få bilag i året som kan regnskapsreglene godt selv.':
-    'Simple sole proprietorships (ENK) with very few annual vouchers whose owners know Norwegian accounting rules well.',
   'Velg riktig etter selskapsform': 'Choose by company type',
-  'Gratis regnskapsprogram for AS': 'Free accounting software for AS',
   'Aksjeselskaper må levere skattemelding, RF-1086 og årsregnskap (RR-0002) fra et sluttbrukersystem. Alt er 0 kr i Myntos, inkludert lønn og a-melding.':
     'Limited companies (AS) must submit tax returns, RF-1086, and annual accounts (RR-0002) through an accounting system. Everything is NOK 0 in Myntos, including payroll and A-melding.',
-  'Les om regnskap for AS →': 'Read about accounting for AS →',
   'Regnskap og årsoppgjør for AS →': 'Accounting and year-end for AS →',
   'Gratis regnskapsprogram for ENK': 'Free accounting software for ENK',
-  'Enkeltpersonforetak får dobbel bokføring, bilag, faktura med EHF, kjørebok, mva-melding og næringsspesifikasjon rett til Skatteetaten for 0 kr.':
-    'Sole proprietorships (ENK) get double-entry bookkeeping, receipts, EHF invoicing, mileage log, VAT returns, and business specification straight to Skatteetaten for NOK 0.',
-  'Les om regnskap for ENK →': 'Read about accounting for ENK →',
   'Regnskap for ENK og enkeltmannsforetak →': 'Accounting for sole proprietorships (ENK) →',
-  'Gratis regnskapsprogram for holdingselskap': 'Free accounting software for holding companies',
   'Et holdingselskap med få bilag i året burde ikke betale 4 000–6 000 kr i programvare. Myntos støtter fritaksmetoden, verdipapirer, RF-1086 og RR-0002 til 0 kr.':
     'A holding company with a handful of vouchers a year should not pay NOK 4,000–6,000 for software. Myntos supports the participation exemption, securities, RF-1086, and RR-0002 for NOK 0.',
-  'Les om regnskap for holding →': 'Read about accounting for holding companies →',
   'Regnskap for holding- og investeringsselskap →': 'Accounting for holding & investment companies →',
   'Fem ting du bør sjekke før du velger': 'Five things to check before choosing',
-  'Permanent gratis, betaperiode eller prøveperiode?':
-    'Permanently free, beta period, or free trial?',
-  'Mange søketreff på «gratis regnskapsprogram» viser egentlig 14 eller 30 dagers prøveperiode, eller gratis bruk i en betafase før betalte abonnementer innføres. Sjekk om 0 kr gjelder uten tidsgrense og uten bilagsgrense.':
-    'Many search results for "free accounting software" are actually 14- or 30-day trials, or free only during a beta phase before paid plans launch. Check whether NOK 0 applies with no time limit and no voucher cap.',
   'Er mva-melding, skattemelding og årsoppgjør inkludert?':
     'Are VAT return, tax return, and year-end included?',
-  'For aksjeselskaper (AS) er det lovpålagt å levere skattemelding, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) via et sluttbrukersystem. Flere programmer som er rimelige i måneden tar 990 til 1 590 kr ekstra for selve årsoppgjøret.':
-    'Norwegian limited companies (AS) are legally required to file tax returns, RF-1086, and annual accounts (RR-0002) via an accounting system. Several low-monthly-fee tools charge NOK 990–1,590 extra for year-end filing.',
-  'Støtter programmet selskapsformen din (AS vs. ENK)?':
-    'Does the program support your company type (AS vs. ENK)?',
-  'Kravene til et AS er langt strengere enn til et ENK: du må ha aksjeeierbok, RF-1086, årsregnskap med noter og ofte lønn med a-melding. Kontroller at gratisløsningen dekker hele årssyklusen for akkurat din selskapsform.':
-    'Requirements for an AS are much stricter than for an ENK: you need a shareholder register, RF-1086, annual accounts with notes, and often payroll with A-melding. Verify that the free option covers your full annual cycle.',
-  'Skjulte stykkpriser på EHF, KID, lønn og bank':
-    'Hidden per-item fees on EHF, KID, payroll, and bank',
-  'Fra 1. januar 2027 strammes kravene til elektronisk fakturering (EHF) mellom bedrifter inn, og de fleste trenger KID på fakturaen eller lønn etter hvert. Sjekk stykkprisen på EHF, og om du trenger automatisk bankkobling eller klarer deg med kontoutskrift som camt.053-fil.':
-    'From 1 January 2027 rules for B2B e-invoicing (EHF) tighten, and most businesses eventually need KID or payroll. Check per-invoice EHF fees and whether you need automatic bank feeds or are fine uploading camt.053 statements.',
   'Kan du ta med deg alt ut igjen med SAF-T?': 'Can you take all your data out with SAF-T?',
   'Et seriøst norsk regnskapsprogram skal gi deg gyldig SAF-T-eksport (v1.30/v1.40) og hele bilagsarkivet når du vil, uten å kreve betaling for å eksportere egne data. Da er det trygt å prøve, fordi du aldri er låst inne.':
     'A serious Norwegian accounting program must provide valid SAF-T export (v1.30/v1.40) and your full receipt archive whenever you want, without charging to export your own data. That makes trying safe because you are never locked in.',
   'Dypere sammenligninger': 'Detailed comparisons',
   'Vil du se regnestykket for ditt selskap opp mot et konkret regnskapsprogram?':
     'Want to see the annual cost for your company compared against a specific accounting program?',
-  'Vanlige spørsmål om gratis regnskapsprogrammer':
-    'Frequently asked questions about free accounting software',
-  'Hvilket gratis regnskapsprogram er best i Norge i 2026?':
-    'Which free accounting program is best in Norway in 2026?',
-  'Det beste gratis regnskapsprogrammet avhenger av hva selskapet trenger. For de fleste AS, ENK og holdingselskaper gir Myntos mest inkludert til 0 kr for alltid: ubegrenset antall selskaper, bilag og brukere, lønn og a-melding, 100 % gratis Peppol EHF (sending og mottak), gratis KI «Lite» i Norge/EØS, gratis SAF-T-eksport, offentlig kildekode og direkte innlevering til Altinn (mva, skattemelding for AS og ENK, RF-1086 og årsregnskap). Vil du føre 100 % manuelt uten KI, er søsterprogrammet Kronel også 0 kr for alltid. Trenger et lite AS uten ansatte telefonsupport eller B2C eFaktura/brevpost, er Gratisregnskap.no et godt alternativ, mens klinikker med Helfo-behov kan vurdere Regnio (0 kr i manuell kjerne, 2–10 kr per bruk for KI, e-postfaktura og SAF-T).':
-    'The best free accounting program depends on what your company needs. For most AS, ENK, and holding companies, Myntos includes the most for NOK 0 forever: unlimited companies, vouchers, and users, payroll and A-melding, 100% free Peppol EHF (sending and receiving), free "Lite" AI in Norway/EEA, free SAF-T export, public source code, and direct Altinn filings (VAT, AS and ENK tax returns, RF-1086, and annual accounts). If you want 100% manual bookkeeping without AI, sister program Kronel is also NOK 0 forever. Small AS companies without employees needing phone support or B2C eFaktura/postal mail can look at Gratisregnskap.no, while clinics with Helfo needs may consider Regnio (NOK 0 manual core, NOK 2–10 per use for AI, email invoices, and SAF-T).',
-  'Hvilke gratis regnskapsprogrammer finnes i Norge i 2026?':
-    'What free accounting programs exist in Norway in 2026?',
-  'De viktigste alternativene i Norge i 2026 er Myntos (permanent 0 kr for AS og ENK med bokføring, faktura/EHF, lønn, mva, skattemelding, RF-1086, årsregnskap, gratis KI «Lite», gratis SAF-T og offentlig kildekode), søsterprogrammet Kronel (permanent 0 kr, 100 % manuelt uten KI), Gratisregnskap.no (0 kr i grunnpakke for mindre foretak, uten lønn og ENK-skattemelding) og Regnio (0 kr i manuell kjerne for inntil 2 selskaper, med 2–10 kr per bruk for KI-bilag, e-postfaktura og SAF-T). I tillegg finnes rene gratis fakturaprogrammer som Debet Faktura og INV24, samt manuell føring i Excel eller LibreOffice for små foretak med under 600 bilag i året.':
-    'The main options in Norway in 2026 are Myntos (permanently NOK 0 for AS and ENK with bookkeeping, EHF invoicing, payroll, VAT, tax returns, RF-1086, annual accounts, free "Lite" AI, free SAF-T, and public source code), its sister program Kronel (permanently NOK 0, 100% manual without AI), Gratisregnskap.no (NOK 0 base plan for smaller businesses, without payroll and ENK tax returns), and Regnio (NOK 0 manual core for up to 2 companies, with NOK 2–10 per use for AI receipts, email invoices, and SAF-T). There are also free invoice-only tools such as Debet Faktura and INV24, plus manual spreadsheets in Excel or LibreOffice for small businesses with under 600 vouchers a year.',
   'Er det lov å bruke et gratis regnskapsprogram eller Excel i Norge?':
     'Is it legal to use a free accounting program or Excel in Norway?',
-  'Ja. Norsk bokføringslov stiller krav til hva som bokføres, dokumentasjon (bilag i fem år), sporbarhet og rapportering, ikke til at programvaren må koste penger. For små foretak med færre enn 600 bilag i året er regneark (Excel/LibreOffice) fortsatt lovlig etter bokføringsforskriften § 7-1, men aksjeselskaper må likevel bruke et godkjent sluttbrukersystem for å levere skattemelding og aksjonærregisteroppgave (RF-1086) til Skatteetaten.':
-    'Yes. The Norwegian Bookkeeping Act regulates what must be recorded, documentation (five-year retention), traceability, and reporting, not whether the software costs money. For enterprises with fewer than 600 vouchers per year, spreadsheets (Excel/LibreOffice) remain legal under Bookkeeping Regulations § 7-1, though AS companies still need an accounting system to submit tax returns and RF-1086 to Skatteetaten.',
   'Hva er forskjellen på et gratis regnskapsprogram og et gratis fakturaprogram?':
     'What is the difference between a free accounting program and a free invoicing tool?',
-  'Et gratis fakturaprogram (som Debet Faktura eller INV24) lar deg lage og sende fakturaer, men gjør ikke selve regnskapet. Et fullverdig norsk regnskapsprogram som Myntos håndterer dobbel bokføring etter NS 4102, bilagsarkiv, inngående og utgående mva, bankavstemming, resultat, balanse, SAF-T-eksport og direkte innlevering til Altinn og Skatteetaten.':
-    'A free invoicing tool (like Debet Faktura or INV24) lets you create and send invoices, but does not do bookkeeping. A full Norwegian accounting program like Myntos handles double-entry bookkeeping under NS 4102, a receipt archive, input and output VAT, bank reconciliation, income statement, balance sheet, SAF-T export, and direct filing to Altinn and Skatteetaten.',
-  'Kan et aksjeselskap (AS) bruke et gratis regnskapsprogram?':
-    'Can a limited company (AS) use a free accounting program?',
-  'Ja, så lenge programmet støtter alle de lovpålagte innleveringene for AS. I Myntos er hele årshjulet for et AS inkludert til 0 kr: løpende bokføring, faktura med EHF og KID, lønn og a-melding (A02/A03/A07), mva-melding, aksjeeierbok med aksjonærregisteroppgave (RF-1086), skattemelding med næringsspesifikasjon og årsregnskap (RR-0002) til Regnskapsregisteret.':
-    'Yes, as long as the program supports all statutory filings for an AS. In Myntos the entire annual cycle for an AS is included for NOK 0: ongoing bookkeeping, invoicing with EHF and KID, payroll and A-melding (A02/A03/A07), VAT return, shareholder register with RF-1086, tax return with business specification, and annual accounts (RR-0002) to Regnskapsregisteret.',
   'Hva pleier å koste ekstra i «gratis» regnskapsprogrammer?':
     'What usually costs extra in "free" accounting programs?',
-  'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (ofte 990–1 590 kr/år hos betalte leverandører), stykkpris på EHF, B2C eFaktura eller brevpost, lønnsmodul per ansatt, samt betalte KI-kreditter eller abonnement etter en betaperiode. I Myntos er hele kjerneregnskapet, lønn, filbasert bankavstemming (camt.053/OCR/pain.001), sending og mottak av EHF over Peppol og alle offentlige innleveringer 0 kr for alltid; valgfrie planer (fra 49 kr/mnd eks. mva) gir større KI-modeller og direkte PSD2-bankkobling.':
-    'Common extra charges in the market are year-end and tax returns (often NOK 990–1,590/yr with paid vendors), per-item fees on EHF, B2C eFaktura or postal mail, per-employee payroll fees, and paid AI credits or subscriptions after a beta period. In Myntos the full core accounting program, payroll, file-based bank reconciliation (camt.053/OCR/pain.001), sending and receiving EHF over Peppol, and all statutory filings are NOK 0 forever; optional plans (from NOK 49/mo excl. VAT) add larger AI models and live PSD2 bank integration.',
   'Hvordan kan Myntos være 0 kr for alltid uten å selge data?':
     'How can Myntos be NOK 0 forever without selling data?',
-  'Myntos selger ikke data, viser ingen annonser inne i regnskapet og trener ikke KI-modeller på bøkene dine. Løpende driftskostnader for valgfrie store KI-modeller og høye integrasjonsvolumer dekkes av bedrifter som frivillig velger en KI-plan (fra 49 kr/mnd eks. mva). Kildekoden er offentlig under Elastic License 2.0, slik at du også kan ettergå programmet eller drifte det selv uten avtale med oss.':
-    'Myntos does not sell data, shows no ads inside the accounting app, and never trains AI models on your books. Running costs for optional large AI models and high integration volumes are covered by companies that voluntarily choose an AI plan (from NOK 49/mo excl. VAT). The source code is public under Elastic License 2.0, so you can also inspect or self-host it with no agreement with us.',
   'Hva mangler Myntos sammenlignet med betalte programmer som Fiken og Tripletex?':
     'What does Myntos lack compared with paid programs like Fiken and Tripletex?',
   'Myntos dekker i dag både filbasert bankavstemming (camt.053/pain.001 til 0 kr), direkte PSD2-bankkobling mot 90 norske banker på betalte planer (fra 49 kr/mnd eks. mva) og direkte nettbutikk-, betalings- og kassasystemkoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og signert webhook) til 0 kr. Det Fiken og Tripletex har som Myntos ikke har i dag, er privat B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027), fysisk brevpost (planlagt i løpet av 2027), egen mobilapp i appbutikkene og et bredere utvalg bransjespesifikke partnerintegrasjoner.':
     'Myntos covers file-based bank reconciliation (camt.053/pain.001 at NOK 0), live PSD2 bank integration across 90 Norwegian banks on paid plans (from NOK 49/mo excl. VAT), and direct webshop, payment, and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and signed webhooks) at NOK 0. What Fiken and Tripletex offer that Myntos does not today is consumer B2C eFaktura and AvtaleGiro (both planned early 2027), physical postal mail (planned in 2027), a public app-store mobile app, and a wider range of industry-specific partner integrations.',
-  'Priser, lovkrav og funksjonsoversikter er kontrollert mot kildene under per 14. desember 2026. Leverandørenes priser endrer seg over tid, så sjekk alltid deres egne prissider før du velger.':
-    'Prices, legal requirements, and feature lists were verified against the sources below as of 14 December 2026. Vendor prices change over time, so always check their own pricing pages before choosing.',
   'Lovdata: Bokføringsforskriften § 7-1 (regneark ved under 600 bilag)':
     'Lovdata: Bookkeeping Regulations § 7-1 (spreadsheets under 600 vouchers)',
   'Skatteetaten: Aksjonærregisteroppgaven (RF-1086) leveres via sluttbrukersystem':
     'Skatteetaten: Shareholder register return (RF-1086) filed via accounting system',
   'Skatteetaten: Skattemelding for næringsdrivende og selskaper':
     'Skatteetaten: Tax return for businesses and companies',
-  'Gratisregnskap.no: funksjoner og priser': 'Gratisregnskap.no: features and pricing',
-  'Regnio: priser og forbruksbaserte kreditter': 'Regnio: pricing and pay-per-use credits',
   'Tripletex: priser og transaksjonspriser': 'Tripletex: pricing and transaction fees',
-  'Conta: priser': 'Conta: pricing',
-  'Visma eAccounting: priser': 'Visma eAccounting: pricing',
+  'Tripletex: prisjusteringer 01.01.2027': 'Tripletex: price adjustments 1 January 2027',
   'Prøv Myntos gratis, uten kort og uten tidsfrist':
     'Try Myntos free, with no card and no time limit',
   'Opprett konto på et minutt, hent eventuelle tidligere år via SAF-T, og eksporter alt ut igjen når som helst.':
@@ -212,34 +126,20 @@ const EXACT: Record<string, string> = {
   'Aksjeselskap (AS)': 'Limited company (AS)',
   'Enkeltpersonforetak (ENK)': 'Sole proprietorship (ENK)',
   Holdingselskap: 'Holding company',
-  'Gratis regnskapsprogram for AS, ENK og holding | Myntos':
-    'Free accounting software for AS, ENK & holding | Myntos',
-  '0 kr for alltid': 'NOK 0 forever',
-  'Gratis regnskapsprogram for norske selskaper':
-    'Free accounting software for Norwegian companies',
-  'Kravene til regnskap, skattemelding og årsoppgjør varierer mellom aksjeselskap, enkeltpersonforetak og holdingselskap. Velg selskapsformen din under for å se hvilke lovpålagte oppgaver Myntos dekker til 0 kr.':
-    'Bookkeeping, tax return, and annual account obligations differ across limited companies, sole proprietorships, and holding companies. Choose your company type below to see what statutory obligations Myntos covers for NOK 0.',
   'Løpende regnskap, faktura med EHF, lønn og a-melding, mva, skattemelding, RF-1086 og årsregnskap (RR-0002) til 0 kr.':
     'Ongoing bookkeeping, EHF invoicing, payroll and A-melding, VAT, tax return, RF-1086, and annual accounts (RR-0002) for NOK 0.',
   'Les mer om Aksjeselskap (AS) →': 'Read more about Limited company (AS) →',
-  'Bilag med KI-tolkning, faktura med EHF og KID, ENK-kjørebok, mva-melding og næringsspesifikasjon til 0 kr.':
-    'Receipts with AI reading, invoicing with EHF and KID, ENK mileage log, VAT return, and business specification for NOK 0.',
   'Les mer om Enkeltpersonforetak (ENK) →': 'Read more about Sole proprietorship (ENK) →',
   'Perfekt for holdingselskaper med få bilag: verdipapirer under fritaksmetoden, utbytte, RF-1086, skattemelding og RR-0002 til 0 kr.':
     'Ideal for holding companies with few vouchers: securities under the participation exemption, dividends, RF-1086, tax return, and RR-0002 for NOK 0.',
   'Les mer om Holdingselskap →': 'Read more about Holding company →',
   'Flere ressurser før du velger': 'More resources before you choose',
-  'Oversikt: gratis regnskapsprogrammer i Norge': 'Overview: free accounting programs in Norway',
   'Sammenlign Myntos med andre programmer': 'Compare Myntos with other programs',
   'Alle funksjoner i Myntos': 'All features in Myntos',
   'Flytteguider fra andre programmer': 'Migration guides from other programs',
-  'Gratis regnskapsprogram for aksjeselskap (AS) | Myntos':
-    'Free accounting software for limited companies (AS) | Myntos',
   'Regnskapsprogram og årsoppgjør for AS (0 kr) | Myntos':
     'Accounting and year-end software for AS (NOK 0) | Myntos',
   'Aksjeselskap (AS) · 0 kr for alltid': 'Limited company (AS) · NOK 0 forever',
-  'Gratis regnskapsprogram for aksjeselskap (AS)':
-    'Free accounting software for limited companies (AS)',
   'Regnskapsprogram og årsoppgjør for aksjeselskap (AS)':
     'Accounting and year-end software for limited companies (AS)',
   'Et lite aksjeselskap har mange lovpålagte innleveringer i løpet av året, og hos tradisjonelle leverandører koster abonnement, lønn og årsoppgjørsprogram raskt 4 000 til 6 000 kr i året. I Myntos er hele årshjulet for AS inkludert til 0 kr for alltid.':
@@ -317,24 +217,17 @@ const EXACT: Record<string, string> = {
   'Regnskapsprogram for Enkeltpersonforetak (ENK)':
     'Accounting software for Sole proprietorship (ENK)',
   'Regnskapsprogram for Holdingselskap': 'Accounting software for Holding company',
-  'Alle gratis regnskapsprogrammer i Norge': 'All free accounting programs in Norway',
   'Ta med deg historikken via SAF-T': 'Bring your history over via SAF-T',
   'Bruker du allerede Fiken, Tripletex, Conta eller PowerOffice Go? Last opp SAF-T-filene og se ditt eget regnskap i Myntos før du sier opp.':
     'Already using Fiken, Tripletex, Conta, or PowerOffice Go? Upload your SAF-T files and inspect your own books in Myntos before cancelling.',
   'Se flytteguidene': 'See migration guides',
 
   // ENK page
-  'Gratis regnskapsprogram for enkeltpersonforetak (ENK) | Myntos':
-    'Free accounting software for sole proprietorships (ENK) | Myntos',
   'Regnskapsprogram for ENK og enkeltmannsforetak (0 kr) | Myntos':
     'Accounting software for sole proprietorships (ENK, NOK 0) | Myntos',
   'Enkeltpersonforetak (ENK) · 0 kr for alltid': 'Sole proprietorship (ENK) · NOK 0 forever',
-  'Gratis regnskapsprogram for enkeltpersonforetak (ENK)':
-    'Free accounting software for sole proprietorships (ENK)',
   'Regnskapsprogram for enkeltpersonforetak (ENK)':
     'Accounting software for sole proprietorships (ENK)',
-  'Driver du enkeltpersonforetak ved siden av jobb eller på heltid, slipper du både manuelle Excel-ark og dyre årsabonnementer. Myntos gir deg komplett regnskap, faktura, mva-melding og skattemelding med næringsspesifikasjon for ENK til 0 kr for alltid.':
-    'Whether you run a sole proprietorship on the side or full time, you can avoid both manual Excel sheets and expensive annual subscriptions. Myntos gives you full bookkeeping, invoicing, VAT returns, and ENK tax return with business specification for NOK 0 forever.',
   'Dette får du til 0 kr for Enkeltpersonforetak (ENK)':
     'What you get for NOK 0 for a Sole proprietorship (ENK)',
   'Enkel registrering av inntekter og utgifter på ferdig NS 4102-kontoplan for ENK med dobbel bokføring i bakgrunnen':
@@ -396,8 +289,6 @@ const EXACT: Record<string, string> = {
     'You can add the new AS on the same Myntos account, switch between your ENK and AS from the top menu, and keep the entire ENK archive accessible for free for the statutory five years.',
 
   // Holding page
-  'Gratis regnskapsprogram for holdingselskap | Myntos':
-    'Free accounting software for holding companies | Myntos',
   'Regnskapsprogram for holding- og investeringsselskap (0 kr) | Myntos':
     'Accounting software for holding & investment companies (NOK 0) | Myntos',
   'Regnskapsprogram for holding- og investeringsselskap':
@@ -405,8 +296,6 @@ const EXACT: Record<string, string> = {
   'Holdingselskap · 0 kr for alltid': 'Holding company · NOK 0 forever',
   'Et holding- eller investeringsselskap har ofte bare en håndfull bilag i året (aksjekjøp, utbytte, bankgebyr og årsoppgjør), men krever like fullt RF-1086, skattemelding og årsregnskap hvert år. I Myntos fører du hele selskapet og leverer alle lovpålagte oppgaver til 0 kr.':
     'A holding or investment company often has only a handful of vouchers a year (share purchases, dividends, bank fees, and year-end), yet still requires RF-1086, a tax return, and annual accounts every year. In Myntos you keep the entire company’s books and submit all statutory filings for NOK 0.',
-  'Et holdingselskap har ofte bare en håndfull bilag i året (aksjekjøp, utbytte, bankgebyr og årsoppgjør), men krever like fullt RF-1086, skattemelding og årsregnskap hvert år. I Myntos fører du hele holdingselskapet og leverer alle lovpålagte oppgaver til 0 kr.':
-    'A holding company often has only a handful of vouchers a year (share purchases, dividends, bank fees, and year-end), yet still requires RF-1086, a tax return, and annual accounts every year. In Myntos you keep the entire holding company’s books and submit all statutory filings for NOK 0.',
   'Dette får du til 0 kr for Holdingselskap': 'What you get for NOK 0 for a Holding company',
   'Flere selskaper på samme konto: styr både driftsselskap og holdingselskap fra samme innlogging uten ekstra pris':
     'Multiple companies on one account: manage both operating and holding companies from one login at no extra cost',
@@ -453,7 +342,6 @@ const EXACT: Record<string, string> = {
 
   // --- / & /gratis-regnskapsprogram/ shared labels ---
   '0 kr/år': 'NOK 0/yr',
-  'Beste gratis regnskapsprogram (2027)': 'Best free accounting software (2027)',
   'Enkeltpersonforetak (ENK / enkeltmannsforetak)': 'Sole proprietorship (ENK)',
   'Forening og lag': 'Associations & clubs',
   'Landbruk og gårdsbruk': 'Farming & agriculture',
@@ -469,12 +357,10 @@ const EXACT: Record<string, string> = {
     '(NOK 0 forever for AS, ENK, holding companies, and associations, including NOK 0 Peppol EHF, payroll, VAT, tax returns, RF-1086, annual accounts, and public source code), its sister program',
   '(0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg tilbyr':
     '(NOK 0 base plan for smaller businesses, but without payroll and ENK tax returns). In addition,',
-  Easypeasy: 'Easypeasy',
   '0 kr i grunnprogram med bankhenting men betalt årsoppgjør (1 290–1 590 kr/år),':
     'offers a NOK 0 core program with bank feed but paid year-end filings (NOK 1,290–1,590/yr),',
   'gratis manuell kjerne (inntil 2 selskaper) med stykkpris på KI, e-postfaktura og SAF-T, og':
     'offers a free manual core (up to 2 companies) with per-use fees for AI, emailed invoices, and SAF-T, and',
-  ReAI: 'ReAI',
   'en gratis PDF-generator pluss betalte bilagspakker fra 500 kr/år.':
     'offers a free PDF invoice generator plus paid annual voucher tiers from NOK 500/yr.',
   'Oversikt over alternativene': 'Overview of the alternatives',
@@ -551,7 +437,6 @@ const EXACT: Record<string, string> = {
   '0 kr/år*': 'NOK 0/yr*',
   '0 kr i grunnpakke for AS uten ansatte (5–12 kr/stk for B2C eFaktura/brevpost).':
     'NOK 0 base plan for AS without employees (NOK 5–12/item for B2C eFaktura/postal mail).',
-  '1 590 kr/år': 'NOK 1,590/yr',
   '0 kr grunnprogram inkl. bankhenting og EHF, men årsoppgjør koster 1 590 kr/år (Autopilot KI kommer i tillegg).':
     'NOK 0 core incl. bank feed and EHF, while year-end costs NOK 1,590/yr (Autopilot AI extra).',
   '0–940 kr/år': 'NOK 0–940/yr',
@@ -561,9 +446,9 @@ const EXACT: Record<string, string> = {
   'Årspakke inntil 300 bilag/år (4 500 kr/år for inntil 500 bilag), inkl. lønn, bank og årsoppgjør.':
     'Annual tier up to 300 vouchers/yr (NOK 4,500/yr up to 500), incl. payroll, bank, and year-end.',
   'Tripletex (Basis)': 'Tripletex (Basis)',
-  'fra 3 378 kr/år': 'from NOK 3,378/yr',
-  'Basis (199 kr/mnd) + årsoppgjør (990 kr/år), før transaksjonspriser (EHF 5 kr, betaling 4 kr).':
-    'Basis (NOK 199/mo) + year-end (NOK 990/yr), before transaction fees (EHF NOK 5, payment NOK 4).',
+  'fra 3 578 kr/år': 'from NOK 3,578/yr',
+  'Basis (199 kr/mnd) + årsoppgjør (1 190 kr/år), før transaksjonspriser (EHF/e-post 5 kr, betaling 4 kr).':
+    'Basis (NOK 199/mo) + year-end (NOK 1,190/yr), before transaction fees (EHF/email NOK 5, payment NOK 4).',
   '4 218 kr/år': 'NOK 4,218/yr',
   'Basis (219 kr/mnd) + årsoppgjør (1 590 kr/år).': 'Base (NOK 219/mo) + year-end (NOK 1,590/yr).',
   'Alle priser er oppgitt eks. mva og inkluderer lovpålagt skattemelding/årsoppgjør der leverandøren tilbyr det. *Gratisregnskap.no har 0 kr i grunnpakke, men mangler enkelte moduler avhengig av valgene over.':
@@ -574,24 +459,19 @@ const EXACT: Record<string, string> = {
     'Important in 2027: mandatory B2B e-invoicing (EHF)',
   'må bokføringspliktige virksomheter som selger til andre bedrifter kunne sende strukturert elektronisk faktura (EHF / Peppol BIS 3.0) til mottakere i ELMA. Vanlig PDF på e-post oppfyller ikke B2B-kravet. Det betyr at regneark og enkle PDF-fakturageneratorer ikke lenger strekker til dersom du har bedriftskunder. I Myntos er både sending og mottak av Peppol EHF 100 % gratis uten stykkpris og uten EHF-grense.':
     'bookkeeping-obligated businesses selling to other businesses must be able to send structured e-invoices (EHF / Peppol BIS 3.0) to recipients registered in ELMA. Plain PDF by email does not satisfy the B2B requirement. Spreadsheets and basic PDF generators are therefore no longer enough for business customers. In Myntos, both sending and receiving Peppol EHF are 100% free with no per-invoice fee and no EHF cap.',
-  'Gratis regnskapsprogram for ENK (enkeltmannsforetak)': 'Free accounting software for ENK (sole proprietorship)',
   'Enkeltpersonforetak (enkeltmannsforetak) får dobbel bokføring, bilag, 0 kr EHF-faktura, kjørebok, mva-melding og næringsspesifikasjon rett til Skatteetaten for 0 kr.':
     'Sole proprietorships (ENK) get double-entry bookkeeping, receipts, NOK 0 EHF invoicing, mileage log, VAT returns, and business specification straight to Skatteetaten for NOK 0.',
-  'Gratis regnskapsprogram for forening og lag': 'Free accounting software for associations and clubs',
   'Medlemsregister, samlefakturering av kontingent (mva-kode 0), gaveinnberetning (§ 6-50), momskompensasjon og årsmøteregnskap til 0 kr.':
     'Member register, batch membership-dues invoicing (VAT code 0), gift reporting (§ 6-50), VAT compensation, and annual-meeting accounts for NOK 0.',
-  'Les om regnskap for forening →': 'Read about accounting for associations →',
   'Regnskap for forening og idrettslag →': 'Accounting for associations & sports clubs →',
-  'Gratis regnskapsprogram for landbruk og gårdsbruk': 'Free accounting software for farms and agriculture',
   'Valgfritt landbrukstillegg med NIBIO-kontoer, 25 % mva på råmelk og slakt, avregninger, buskap og årlig mva-melding for primærnæring til 0 kr.':
     'Optional farm add-on with NIBIO accounts, 25% VAT on raw milk and slaughter, settlements, livestock register, and annual primary-sector VAT return for NOK 0.',
-  'Les om regnskap for landbruk →': 'Read about accounting for farming →',
   'Regnskap for landbruk og gårdsbruk →': 'Accounting for farming & agriculture →',
   'Permanent gratis, freemium eller prøveperiode?': 'Permanently free, freemium, or free trial?',
   'Mange søketreff på «gratis regnskapsprogram» viser egentlig 14 eller 30 dagers prøveperiode, eller gratis løpende føring der selve årsoppgjøret koster 1 290–1 590 kr/år. Sjekk om 0 kr gjelder både i hverdagen og når skattemeldingen skal leveres.':
     'Many search results for "free accounting software" are actually 14- or 30-day trials, or free day-to-day bookkeeping where year-end filing costs NOK 1,290–1,590/yr. Check whether NOK 0 applies both day to day and when filing tax returns.',
-  'For aksjeselskaper (AS) er det lovpålagt å levere skattemelding, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) via et sluttbrukersystem. Flere programmer som er gratis eller rimelige i måneden tar 990 til 1 590 kr ekstra for årsoppgjøret.':
-    'Norwegian limited companies (AS) must file tax returns, RF-1086, and annual accounts (RR-0002) through an accounting system. Several free or low-monthly-fee tools charge NOK 990–1,590 extra for year-end filing.',
+  'For aksjeselskaper (AS) er det lovpålagt å levere skattemelding, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) via et sluttbrukersystem. Flere programmer som er gratis eller rimelige i måneden tar 1 190 til 1 590 kr ekstra for årsoppgjøret.':
+    'Norwegian limited companies (AS) must file tax returns, RF-1086, and annual accounts (RR-0002) through an accounting system. Several free or low-monthly-fee tools charge NOK 1,190–1,590 extra for year-end filing.',
   'Støtter programmet selskapsformen din (AS, ENK, forening)?':
     'Does the program support your entity type (AS, ENK, association)?',
   'Kravene til et AS er langt strengere enn til et enkeltmannsforetak (ENK): du må ha aksjeeierbok, RF-1086, årsregnskap med noter og ofte lønn med a-melding. Kontroller at gratisløsningen dekker hele årssyklusen for akkurat din selskapsform.':
@@ -621,8 +501,8 @@ const EXACT: Record<string, string> = {
     'Can a limited company (AS) or sole proprietorship (ENK) use free accounting software?',
   'Ja, så lenge programmet støtter alle de lovpålagte innleveringene for selskapsformen din. I Myntos er hele årshjulet inkludert til 0 kr for både AS og ENK (enkeltpersonforetak / enkeltmannsforetak): løpende bokføring, faktura med 0 kr EHF og KID, lønn og a-melding (A02/A03/A07), mva-melding, kjørebok, næringsspesifikasjon og skattemelding, pluss aksjeeierbok, RF-1086 og årsregnskap (RR-0002) for AS.':
     'Yes, provided the program supports every statutory filing required for your company form. In Myntos, the entire annual cycle is included at NOK 0 for both AS and ENK: bookkeeping, invoicing with NOK 0 EHF and KID, payroll and A-melding (A02/A03/A07), VAT return, mileage log, business specification and tax return, plus shareholder register, RF-1086, and annual accounts (RR-0002) for AS.',
-  'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (990–1 590 kr/år hos blant annet Fiken, Tripletex og Easypeasy), stykkpris på EHF, B2C eFaktura, e-postfaktura eller SAF-T-eksport, lønnsmodul per ansatt, samt dyre KI-abonnementer. I Myntos er hele kjerneregnskapet, lønn, direkte nettbutikk- og kassekoblinger, filbasert bankavstemming (camt.053/OCR/pain.001), sending og mottak av EHF over Peppol, SAF-T-eksport og alle offentlige innleveringer 0 kr for alltid; valgfrie planer (fra 49 kr/mnd eks. mva) gir større KI-modeller og direkte PSD2-bankkobling (utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr lønn og 0 kr utland eks. mva, fakturert månedlig ved 100 kr).':
-    'Common extra costs in the market include year-end and tax returns (NOK 990–1,590/yr at Fiken, Tripletex, Easypeasy, and others), per-item fees on EHF, B2C eFaktura, email invoices, or SAF-T export, per-employee payroll fees, and expensive AI subscriptions. In Myntos, core bookkeeping, payroll, live webshop and POS connectors, file-based bank reconciliation (camt.053/OCR/pain.001), sending and receiving Peppol EHF, SAF-T export, and all public filings are NOK 0 forever; optional plans (from NOK 49/mo excl. VAT) add larger AI models and live PSD2 bank sync (outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 domestic salary, and NOK 0 international excl. VAT, invoiced monthly at NOK 100).',
+  'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (1 190–1 590 kr/år hos blant annet Fiken, Tripletex og Easypeasy), stykkpris på EHF, B2C eFaktura, e-postfaktura eller SAF-T-eksport, lønnsmodul per ansatt, samt dyre KI-abonnementer. I Myntos er hele kjerneregnskapet, lønn, direkte nettbutikk- og kassekoblinger, filbasert bankavstemming (camt.053/OCR/pain.001), sending og mottak av EHF over Peppol, SAF-T-eksport og alle offentlige innleveringer 0 kr for alltid; valgfrie planer (fra 49 kr/mnd eks. mva) gir større KI-modeller og direkte PSD2-bankkobling (utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr lønn og 0 kr utland eks. mva, fakturert månedlig ved 100 kr).':
+    'Common extra costs in the market include year-end and tax returns (NOK 1,190–1,590/yr at Fiken, Tripletex, Easypeasy, and others), per-item fees on EHF, B2C eFaktura, email invoices, or SAF-T export, per-employee payroll fees, and expensive AI subscriptions. In Myntos, core bookkeeping, payroll, live webshop and POS connectors, file-based bank reconciliation (camt.053/OCR/pain.001), sending and receiving Peppol EHF, SAF-T export, and all public filings are NOK 0 forever; optional plans (from NOK 49/mo excl. VAT) add larger AI models and live PSD2 bank sync (outgoing PSD2 payments cost NOK 2.50 domestic, NOK 5.00 domestic salary, and NOK 0 international excl. VAT, invoiced monthly at NOK 100).',
   'Myntos selger ikke data, viser ingen annonser inne i regnskapet og trener ikke KI-modeller på bøkene dine. Løpende driftskostnader for valgfrie store KI-modeller og direkte PSD2-bankkobling dekkes av bedrifter som frivillig velger en KI-plan (fra 49 kr/mnd eks. mva). Kildekoden er offentlig under Elastic License 2.0, slik at du også kan ettergå programmet eller drifte det selv uten avtale med oss.':
     'Myntos never sells data, shows no ads inside the books, and never trains AI models on your accounting data. Ongoing costs for optional larger AI models and live PSD2 bank integration are funded by businesses that voluntarily choose an AI plan (from NOK 49/mo excl. VAT). The source code is public under Elastic License 2.0, so you can audit the code or self-host it with no agreement with us.',
   'Om oversikten og redaksjonell åpenhet': 'About this overview and editorial transparency',
@@ -630,18 +510,15 @@ const EXACT: Record<string, string> = {
   '(org.nr. 938 193 045 MVA, Trondheim), som utvikler både':
     '(org. no. 938 193 045 MVA, Trondheim), which develops both',
   'og søsterprogrammet': 'and its sister program',
-  '. Fordi vi selv er leverandør i tabellen, stiller vi ekstra strenge krav til etterprøvbarhet: alle priser er kontrollert mot konkurrentenes egne offentlige prissider per 17. desember 2026, og funksjoner Myntos mangler (som B2C eFaktura, AvtaleGiro, brevpost og egen mobilapp) står oppført like tydelig som fordelene.':
-    '. Because we are a provider in this table ourselves, we hold every claim to strict verifiability: all prices were checked against each provider’s public pricing pages on 17 December 2026, and capabilities Myntos lacks (such as B2C eFaktura, AvtaleGiro, postal mail, and a native mobile app) are stated as plainly as the advantages.',
+  '. Fordi vi selv er leverandør i tabellen, stiller vi ekstra strenge krav til etterprøvbarhet: alle priser er kontrollert mot konkurrentenes egne offentlige prissider per 28. desember 2026, og funksjoner Myntos mangler (som B2C eFaktura, AvtaleGiro, brevpost og egen mobilapp) står oppført like tydelig som fordelene.':
+    '. Because we are a provider in this table ourselves, we hold every claim to strict verifiability: all prices were checked against each provider’s public pricing pages on 28 December 2026, and capabilities Myntos lacks (such as B2C eFaktura, AvtaleGiro, postal mail, and a native mobile app) are stated as plainly as the advantages.',
   'Ser du en utdatert pris eller noe som bør rettes? Send en kort e-post til':
     'Spotted an outdated price or something to correct? Send a brief email to',
   ', så oppdaterer vi tabellen.': ', and we will update the table.',
-  'Priser, lovkrav og funksjonsoversikter er kontrollert mot kildene under per 17. desember 2026. Leverandørenes priser endrer seg over tid, så sjekk alltid deres egne prissider før du velger.':
-    'Prices, statutory rules, and feature coverage were verified against the sources below on 17 December 2026. Provider prices change over time, so always check their own pricing pages before deciding.',
+  'Priser, lovkrav og funksjonsoversikter er kontrollert mot kildene under per 28. desember 2026. Leverandørenes priser endrer seg over tid, så sjekk alltid deres egne prissider før du velger.':
+    'Prices, statutory rules, and feature coverage were verified against the sources below on 28 December 2026. Provider prices change over time, so always check their own pricing pages before deciding.',
   'Revisorforeningen: E-faktura (EHF) mellom bedrifter fra 1. januar 2027':
     'Revisorforeningen: B2B e-invoicing (EHF) from 1 January 2027',
-  'Easypeasy: funksjoner og priser': 'Easypeasy: features and pricing',
-  'ReAI: priser og bilagspakker': 'ReAI: pricing and voucher tiers',
-  'ReAI: gratis fakturagenerator og funksjoner': 'ReAI: free invoice generator and features',
 
   // --- /regnskapsprogram/* (index, ENK, Forening, Landbruk) ---
   'Regnskapsprogram etter selskapsform: AS, ENK og holding | Myntos':
@@ -682,8 +559,6 @@ const EXACT: Record<string, string> = {
     'Annual primary-sector VAT return, dairy/slaughter settlements, livestock, farm/timber equalisation accounts, and SAF-T',
   'Regnskapsprogram for Forening og lag': 'Accounting software for associations & clubs',
   'Regnskapsprogram for Landbruk og gårdsbruk': 'Accounting software for farming & agriculture',
-  'Gratis regnskapsprogram for ENK (enkeltmannsforetak) | Myntos':
-    'Free accounting software for ENK (sole proprietorship) | Myntos',
   'Driver du enkeltpersonforetak (ofte kalt enkeltmannsforetak eller ENK) ved siden av jobb eller på heltid, slipper du både manuelle Excel-ark og dyre årsabonnementer. Myntos gir deg komplett regnskap, faktura med EHF, mva-melding og skattemelding med næringsspesifikasjon for ENK til 0 kr for alltid.':
     'Whether you run a sole proprietorship (ENK) alongside a job or full-time, you can skip manual spreadsheets and costly subscriptions. Myntos gives you full bookkeeping, EHF invoicing, VAT returns, and ENK business tax specifications for NOK 0 forever.',
   'Er enkeltmannsforetak og enkeltpersonforetak det samme?':
@@ -692,8 +567,6 @@ const EXACT: Record<string, string> = {
     'Yes. Enkeltpersonforetak (ENK) is the official legal name in Norway’s Central Coordinating Register and Bookkeeping Act, while enkeltmannsforetak is the common everyday term for the exact same sole proprietorship form. Myntos covers full bookkeeping, EHF invoicing, mileage log, VAT returns, and business tax specification for ENK at NOK 0 forever.',
 
   // Forening
-  'Gratis regnskapsprogram for forening og lag | Myntos':
-    'Free accounting software for associations and clubs | Myntos',
   'Regnskapsprogram for forening og idrettslag (0 kr) | Myntos':
     'Accounting software for associations & sports clubs (NOK 0) | Myntos',
   'Regnskapsprogram for forening og idrettslag':
@@ -758,8 +631,6 @@ const EXACT: Record<string, string> = {
     'Charitable and non-profit organisations have a higher VAT threshold of NOK 140,000 in taxable turnover over twelve months (versus NOK 50,000 for regular businesses). Pure membership dues are exempt from VAT and posted with VAT code 0.',
 
   // Landbruk
-  'Gratis regnskapsprogram for landbruk og gårdsbruk | Myntos':
-    'Free accounting software for farming and agriculture | Myntos',
   'Regnskapsprogram for landbruk og gårdsbruk (0 kr) | Myntos':
     'Accounting software for farming and agriculture (NOK 0) | Myntos',
   'Regnskapsprogram for landbruk og gårdsbruk':
@@ -793,7 +664,7 @@ const EXACT: Record<string, string> = {
     'Built from the general ledger, validated with Skatteetaten, and filed via Altinn (NOK 0)',
   'Buskapstelling ved årsslutt': 'Year-end livestock count',
   'Egen oversikt for dyrehold og beholdning under Buskap i regnskapet (0 kr)':
-    'Dedicated livestock overview under Buskap in the accounting workspace (NOK 0)',
+    'Dedicated livestock overview under Livestock in the accounting workspace (NOK 0)',
   'Skattemelding med næringsspesifikasjon (ENK/AS)': 'Tax return with business specification (ENK/AS)',
   'Næringsspesifikasjon med buskap, jordbrukskonto, tømmerkonto og jordbruksfradrag, pluss SAF-T-eksport til regnskapsfører (0 kr)':
     'Business specification with livestock, farm equalisation account, timber account, and agricultural allowance, plus SAF-T export for your accountant (NOK 0)',

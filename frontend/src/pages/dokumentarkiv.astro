@@ -312,14 +312,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     min-width: 12rem;
   }
 
-  .arkiv-table :global(.doc-cell a) {
+  .arkiv-table :global(.doc-cell a),
+  .arkiv-table :global(.doc-cell .doc-download-btn) {
+    justify-self: start;
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
     font-weight: 600;
     color: var(--fg-strong);
+    text-align: left;
+    text-decoration: underline;
     overflow-wrap: anywhere;
     text-underline-offset: 0.18em;
+    cursor: pointer;
   }
 
-  .arkiv-table :global(.doc-cell a:hover) {
+  .arkiv-table :global(.doc-cell a:hover),
+  .arkiv-table :global(.doc-cell .doc-download-btn:hover),
+  .arkiv-table :global(.doc-cell .doc-download-btn:focus-visible) {
     color: var(--accent);
   }
 
@@ -397,12 +408,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
-    archiveDocumentUrl,
-    deleteArchiveDocument,
     listArchiveDocuments,
     listLoans,
     listParties,
-    updateArchiveDocument,
     uploadArchiveDocument,
     type ArchiveDocument,
     type ArchiveFiling,
@@ -415,15 +423,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import {
     ARCHIVE_ACCEPT,
-    documentKind,
-    filingLabels,
+    buildArchiveConfirmRow,
+    buildArchiveEditRow,
+    buildArchiveTableRow,
+    contractFilingChoices,
+    fillFilingSelect,
+    loanFilingChoices,
     matchesFilter,
     matchesSearch,
     newestFirst,
-    uploadedOn,
+    partyChoiceGroups,
+    populateArchiveFilterSelect,
+    selectedNumericOption,
     uploaderCount,
   } from '../lib/dokumentarkiv';
-  import { companyOrgnrLabel, fileSize } from '../lib/format';
+  import { companyOrgnrLabel } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -433,6 +447,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let loans: CompanyLoan[] = [];
   let contracts: CompanyContract[] = [];
   let chosenFiles: File[] = [];
+  let uploading = false;
 
   const pageStatus = el<HTMLElement>('#page-status');
   const uploadForm = el<HTMLFormElement>('#upload-form');
@@ -464,77 +479,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Valg for «arkiver under» ---------------------------------------------
 
-  interface Choice {
-    value: number;
-    label: string;
-  }
-
-  interface ChoiceGroup {
-    label: string;
-    choices: Choice[];
-  }
-
-  function partyGroups(): ChoiceGroup[] {
-    const byName = [...parties].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
-    return [
-      {
-        label: t('Kunder', 'Customers'),
-        choices: byName.filter((p) => p.party_type === 'kunde').map((p) => ({ value: p.id, label: p.name })),
-      },
-      {
-        label: t('Leverandører', 'Suppliers'),
-        choices: byName
-          .filter((p) => p.party_type !== 'kunde')
-          .map((p) => ({ value: p.id, label: p.name })),
-      },
-    ].filter((group) => group.choices.length > 0);
-  }
-
-  function loanChoices(): Choice[] {
-    return loans.map((loan) => ({ value: loan.id, label: `${loan.name} (${loan.lender_name})` }));
-  }
-
-  function contractChoices(): Choice[] {
-    return contracts.map((c) => ({ value: c.id, label: `${c.title} (${c.counterparty_name})` }));
-  }
-
-  function fillSelect(
-    select: HTMLSelectElement,
-    groups: ChoiceGroup[],
-    selected: number | null,
-  ): void {
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = t('Ingen', 'None');
-    select.replaceChildren(none);
-    for (const group of groups) {
-      const parent: HTMLSelectElement | HTMLOptGroupElement =
-        groups.length > 1 ? document.createElement('optgroup') : select;
-      if (parent instanceof HTMLOptGroupElement) parent.label = group.label;
-      for (const choice of group.choices) {
-        const option = document.createElement('option');
-        option.value = String(choice.value);
-        option.textContent = choice.label;
-        option.dataset.noTranslate = '';
-        option.selected = choice.value === selected;
-        parent.append(option);
-      }
-      if (parent !== select) select.append(parent);
-    }
-  }
-
-  function selected(select: HTMLSelectElement): number | null {
-    return select.value === '' ? null : Number(select.value);
-  }
-
   /** Skjemaet spør bare om det som finnes å velge mellom. */
   function renderUploadChoices(): void {
-    const groups = partyGroups();
-    fillSelect(partySelect, groups, null);
+    const groups = partyChoiceGroups(parties);
+    fillFilingSelect(partySelect, groups, null);
     show(el('#party-field'), groups.length > 0);
-    fillSelect(loanSelect, [{ label: '', choices: loanChoices() }], null);
+    fillFilingSelect(loanSelect, [{ label: '', choices: loanFilingChoices(loans) }], null);
     show(el('#loan-field'), loans.length > 0);
-    fillSelect(contractSelect, [{ label: '', choices: contractChoices() }], null);
+    fillFilingSelect(
+      contractSelect,
+      [{ label: '', choices: contractFilingChoices(contracts) }],
+      null,
+    );
     show(el('#contract-field'), contracts.length > 0);
   }
 
@@ -552,7 +508,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(chosenList, chosenFiles.length > 0);
     // En tittel gjelder ett dokument. Med flere filer får hver sitt filnavn.
     show(titleField, chosenFiles.length <= 1);
-    uploadSubmit.disabled = chosenFiles.length === 0;
+    uploadSubmit.disabled = uploading || chosenFiles.length === 0;
     uploadSubmit.textContent =
       chosenFiles.length > 1
         ? t(`Last opp ${chosenFiles.length} filer`, `Upload ${chosenFiles.length} files`)
@@ -573,6 +529,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   uploadInput.addEventListener('change', () => {
+    if (uploading) return;
     chosenFiles = [...(uploadInput.files ?? [])];
     clearStatus(uploadStatus);
     renderChosen();
@@ -580,7 +537,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   for (const dragEvent of ['dragenter', 'dragover'] as const) {
     dropzone.addEventListener(dragEvent, () => {
-      dropzone.dataset.over = 'true';
+      if (!uploading) dropzone.dataset.over = 'true';
     });
   }
   for (const endEvent of ['dragleave', 'drop'] as const) {
@@ -592,40 +549,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   uploadForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (chosenFiles.length === 0) return;
+    if (uploading || chosenFiles.length === 0 || !mayWrite()) return;
     void uploadChosen();
   });
 
   async function uploadChosen(): Promise<void> {
+    if (uploading || !mayWrite()) return;
     const files = [...chosenFiles];
     const filing: ArchiveFiling = {
-      party_id: selected(partySelect),
-      loan_id: selected(loanSelect),
-      contract_id: selected(contractSelect),
+      party_id: selectedNumericOption(partySelect),
+      loan_id: selectedNumericOption(loanSelect),
+      contract_id: selectedNumericOption(contractSelect),
     };
     const title = files.length === 1 ? titleInput.value : '';
+    uploading = true;
     uploadSubmit.disabled = true;
+    uploadInput.disabled = true;
     clearStatus(uploadStatus);
     const rejected: string[] = [];
+    const failedFiles = new Set<File>();
     let lastError = '';
     let stored = 0;
-    // Én om gangen, så en fil som avvises nevnes ved navn.
-    for (const [index, file] of files.entries()) {
-      uploadSubmit.textContent =
-        files.length === 1
-          ? t('Laster opp …', 'Uploading …')
-          : t(`Laster opp … ${index + 1} av ${files.length}`, `Uploading … ${index + 1} of ${files.length}`);
-      try {
-        const made = await uploadArchiveDocument(company.id, file, { ...filing, title });
-        documents = [made, ...documents].sort(newestFirst);
-        stored += 1;
-      } catch (err: unknown) {
-        rejected.push(file.name);
-        lastError = errorText(err, t('Vi fikk ikke lagret dokumentet.', 'We could not save the document.'));
+    try {
+      // En om gangen, så en fil som avvises nevnes ved navn.
+      for (const [index, file] of files.entries()) {
+        uploadSubmit.textContent =
+          files.length === 1
+            ? t('Laster opp …', 'Uploading …')
+            : t(`Laster opp … ${index + 1} av ${files.length}`, `Uploading … ${index + 1} of ${files.length}`);
+        try {
+          const made = await uploadArchiveDocument(company.id, file, { ...filing, title });
+          documents = [made, ...documents].sort(newestFirst);
+          stored += 1;
+        } catch (err: unknown) {
+          rejected.push(file.name);
+          failedFiles.add(file);
+          lastError = errorText(err, t('Vi fikk ikke lagret dokumentet.', 'We could not save the document.'));
+        }
       }
+    } finally {
+      uploading = false;
+      uploadInput.disabled = false;
     }
 
-    chosenFiles = rejected.length > 0 ? files.filter((file) => rejected.includes(file.name)) : [];
+    chosenFiles = failedFiles.size > 0 ? files.filter((file) => failedFiles.has(file)) : [];
     if (chosenFiles.length === 0) {
       uploadInput.value = '';
       titleInput.value = '';
@@ -655,67 +622,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Listen -----------------------------------------------------------------
 
   // «Dokumenter» på et lån, en avtale eller en kunde lenker hit med ?under=,
-  // så arkivet åpner på det samme utvalget. Det leses én gang: etterpå er det
+  // så arkivet åpner på det samme utvalget. Det leses en gang: etterpå er det
   // valget i listen som gjelder, også når det er «Alle dokumenter».
   let wantedFilter = new URLSearchParams(window.location.search).get('under') ?? '';
 
-  /** Filteret tilbyr bare det noe faktisk er arkivert under. */
-  function renderFilter(): void {
-    const previous = filterSelect.value;
-    const all = document.createElement('option');
-    all.value = '';
-    all.textContent = t('Alle dokumenter', 'All documents');
-    const options: HTMLElement[] = [all];
-    if (documents.some((doc) => matchesFilter(doc, 'none'))) {
-      const none = document.createElement('option');
-      none.value = 'none';
-      none.textContent = t('Ikke arkivert under noe', 'Not filed under anything');
-      options.push(none);
-    }
-    const groups: { label: string; kind: string; entries: Map<number, string> }[] = [
-      { label: t('Kunder og leverandører', 'Customers and suppliers'), kind: 'party', entries: new Map() },
-      { label: t('Lån', 'Loans'), kind: 'loan', entries: new Map() },
-      { label: t('Avtaler', 'Contracts'), kind: 'contract', entries: new Map() },
-    ];
-    for (const doc of documents) {
-      if (doc.party_id !== null) groups[0].entries.set(doc.party_id, doc.party_name ?? '');
-      if (doc.loan_id !== null) groups[1].entries.set(doc.loan_id, doc.loan_name ?? '');
-      if (doc.contract_id !== null) groups[2].entries.set(doc.contract_id, doc.contract_title ?? '');
-    }
-    for (const group of groups) {
-      if (group.entries.size === 0) continue;
-      const optgroup = document.createElement('optgroup');
-      optgroup.label = group.label;
-      const sorted = [...group.entries].sort((a, b) => a[1].localeCompare(b[1], 'nb'));
-      for (const [id, label] of sorted) {
-        const option = document.createElement('option');
-        option.value = `${group.kind}-${id}`;
-        option.textContent = label;
-        option.dataset.noTranslate = '';
-        optgroup.append(option);
-      }
-      options.push(optgroup);
-    }
-    filterSelect.replaceChildren(...options);
-    const wanted = wantedFilter || previous;
-    wantedFilter = '';
-    filterSelect.value = [...filterSelect.options].some((o) => o.value === wanted) ? wanted : '';
-  }
-
-  function cell(...children: (Node | string)[]): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.append(...children);
-    return td;
-  }
-
   function renderList(): void {
-    renderFilter();
+    populateArchiveFilterSelect(filterSelect, documents, wantedFilter);
+    wantedFilter = '';
     const visible = documents.filter(
       (doc) => matchesFilter(doc, filterSelect.value) && matchesSearch(doc, searchInput.value),
     );
     const showUploader = uploaderCount(documents) > 1;
+    const writable = mayWrite();
     listBody.replaceChildren();
-    for (const doc of visible) listBody.append(buildRow(doc, showUploader));
+    for (const doc of visible) {
+      listBody.append(
+        buildArchiveTableRow({
+          companyId: company.id,
+          doc,
+          showUploader,
+          canWrite: writable,
+          onEdit: (target, row) => openStep(row, buildEditRow(target, row)),
+          onDelete: (target, row) => openStep(row, buildConfirmRow(target, row)),
+          onDownloadError: (err) => {
+            setStatus(
+              listStatus,
+              errorText(err, t('Vi fikk ikke lastet ned dokumentet.', 'We could not download the document.')),
+            );
+          },
+        }),
+      );
+    }
 
     el('#list-count').textContent =
       documents.length === 1
@@ -728,76 +665,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#list-no-match'), documents.length > 0 && visible.length === 0);
   }
 
-  function buildRow(doc: ArchiveDocument, showUploader: boolean): HTMLTableRowElement {
-    const row = document.createElement('tr');
-
-    const docCell = document.createElement('div');
-    docCell.className = 'doc-cell';
-    const link = document.createElement('a');
-    link.href = archiveDocumentUrl(company.id, doc.id);
-    link.textContent = doc.title;
-    link.title = t(`Last ned ${doc.filename}`, `Download ${doc.filename}`);
-    link.dataset.noTranslate = '';
-    const file = document.createElement('span');
-    file.className = 'doc-file';
-    file.textContent = doc.filename;
-    file.dataset.noTranslate = '';
-    docCell.append(link, file);
-
-    const filed = document.createElement('div');
-    filed.className = 'filed';
-    const labels = filingLabels(doc);
-    if (labels.length === 0) {
-      filed.textContent = '-';
-    } else {
-      for (const item of labels) {
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.textContent = item.label;
-        badge.title = item.label;
-        badge.dataset.noTranslate = '';
-        filed.append(badge);
-      }
-    }
-
-    const when = document.createElement('div');
-    when.className = 'when';
-    when.textContent = uploadedOn(doc.uploaded_at);
-    const whenCell = cell(when);
-    if (showUploader) {
-      const by = document.createElement('div');
-      by.className = 'by-line';
-      by.textContent = doc.uploaded_by_name ?? t('Ukjent', 'Unknown');
-      whenCell.append(by);
-    }
-
-    const format = document.createElement('span');
-    format.className = 'format';
-    format.textContent = `${documentKind(doc.content_type)} · ${fileSize(doc.byte_size)}`;
-
-    const actions = document.createElement('div');
-    actions.className = 'row-actions';
-    row.append(cell(docCell), cell(filed), whenCell, cell(format), cell(actions));
-
-    if (!mayWrite()) return row;
-
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'btn-link';
-    edit.textContent = t('Endre', 'Edit');
-    edit.setAttribute('aria-label', t(`Endre «${doc.title}»`, `Edit "${doc.title}"`));
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'btn-danger-link';
-    remove.textContent = t('Slett', 'Delete');
-    remove.setAttribute('aria-label', t(`Slett «${doc.title}»`, `Delete "${doc.title}"`));
-    actions.append(edit, remove);
-
-    edit.addEventListener('click', () => openStep(row, buildEditRow(doc, row)));
-    remove.addEventListener('click', () => openStep(row, buildConfirmRow(doc, row)));
-    return row;
-  }
-
   /** Ett steg om gangen under en rad: endre eller bekrefte sletting. */
   function openStep(row: HTMLTableRowElement, step: HTMLTableRowElement): void {
     for (const open of listBody.querySelectorAll('tr.step-row')) open.remove();
@@ -805,149 +672,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     step.querySelector<HTMLElement>('input, button')?.focus();
   }
 
-  function stepRow(className: string, ...content: Node[]): HTMLTableRowElement {
-    const tr = document.createElement('tr');
-    tr.className = `detail-row step-row ${className}`;
-    const td = document.createElement('td');
-    td.colSpan = 5;
-    td.append(...content);
-    tr.append(td);
-    return tr;
-  }
-
   function closeStep(step: HTMLTableRowElement, row: HTMLTableRowElement): void {
     step.remove();
     row.querySelector<HTMLElement>('.row-actions button')?.focus();
   }
 
+  function stepDeps() {
+    return {
+      companyId: company.id,
+      parties,
+      loans,
+      contracts,
+      canWrite: mayWrite,
+      onClose: closeStep,
+      onSaved: (updated: ArchiveDocument) => {
+        documents = documents.map((other) => (other.id === updated.id ? updated : other));
+        renderList();
+        setStatus(listStatus, t(`«${updated.title}» er lagret.`, `"${updated.title}" was saved.`), 'ok');
+      },
+      onDeleted: (doc: ArchiveDocument) => {
+        documents = documents.filter((other) => other.id !== doc.id);
+        renderList();
+        setStatus(listStatus, t(`«${doc.title}» er slettet.`, `"${doc.title}" was deleted.`), 'ok');
+      },
+    };
+  }
+
   function buildEditRow(doc: ArchiveDocument, row: HTMLTableRowElement): HTMLTableRowElement {
-    const form = document.createElement('form');
-    form.noValidate = true;
-    const grid = document.createElement('div');
-    grid.className = 'edit-grid';
-
-    const titleLabel = document.createElement('label');
-    titleLabel.className = 'field';
-    const titleText = document.createElement('span');
-    titleText.textContent = t('Tittel', 'Title');
-    const title = document.createElement('input');
-    title.type = 'text';
-    title.maxLength = 200;
-    title.value = doc.title;
-    titleLabel.append(titleText, title);
-    grid.append(titleLabel);
-
-    function choiceField(label: string, groups: ChoiceGroup[], current: number | null): HTMLSelectElement | null {
-      if (groups.every((group) => group.choices.length === 0) && current === null) return null;
-      const wrap = document.createElement('label');
-      wrap.className = 'field';
-      const text = document.createElement('span');
-      text.textContent = label;
-      const select = document.createElement('select');
-      fillSelect(select, groups, current);
-      wrap.append(text, select);
-      grid.append(wrap);
-      return select;
-    }
-
-    const party = choiceField(t('Kunde eller leverandør', 'Customer or supplier'), partyGroups(), doc.party_id);
-    const loan = choiceField(t('Lån', 'Loan'), [{ label: '', choices: loanChoices() }], doc.loan_id);
-    const contract = choiceField(
-      t('Avtale', 'Contract'),
-      [{ label: '', choices: contractChoices() }],
-      doc.contract_id,
-    );
-
-    const actions = document.createElement('div');
-    actions.className = 'step-actions';
-    const save = document.createElement('button');
-    save.type = 'submit';
-    save.className = 'btn btn-primary btn-small';
-    save.textContent = t('Lagre', 'Save');
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'btn btn-ghost btn-small';
-    cancel.textContent = t('Avbryt', 'Cancel');
-    const status = document.createElement('p');
-    status.className = 'status';
-    status.setAttribute('role', 'status');
-    status.hidden = true;
-    actions.append(save, cancel, status);
-    form.append(grid, actions);
-
-    const step = stepRow('edit-row', form);
-    cancel.addEventListener('click', () => closeStep(step, row));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (title.value.trim() === '') {
-        setStatus(status, t('Skriv en tittel på dokumentet.', 'Give the document a title.'));
-        title.focus();
-        return;
-      }
-      const changes: { title: string } & ArchiveFiling = { title: title.value };
-      if (party !== null) changes.party_id = selected(party);
-      if (loan !== null) changes.loan_id = selected(loan);
-      if (contract !== null) changes.contract_id = selected(contract);
-      save.disabled = true;
-      save.textContent = t('Lagrer …', 'Saving …');
-      updateArchiveDocument(company.id, doc.id, changes)
-        .then((updated) => {
-          documents = documents.map((other) => (other.id === updated.id ? updated : other));
-          renderList();
-          setStatus(listStatus, t(`«${updated.title}» er lagret.`, `"${updated.title}" was saved.`), 'ok');
-        })
-        .catch((err: unknown) => {
-          setStatus(status, errorText(err, t('Vi fikk ikke lagret endringen.', 'We could not save the change.')));
-          save.disabled = false;
-          save.textContent = t('Lagre', 'Save');
-        });
-    });
-    return step;
+    return buildArchiveEditRow(doc, row, stepDeps());
   }
 
   function buildConfirmRow(doc: ArchiveDocument, row: HTMLTableRowElement): HTMLTableRowElement {
-    const text = document.createElement('p');
-    text.className = 'confirm-text';
-    text.textContent = t(
-      `Slette «${doc.title}» for godt? Filen kan ikke hentes tilbake.`,
-      `Delete "${doc.title}" for good? The file cannot be recovered.`,
-    );
-    const actions = document.createElement('div');
-    actions.className = 'step-actions';
-    const yes = document.createElement('button');
-    yes.type = 'button';
-    yes.className = 'btn btn-fare btn-small';
-    yes.textContent = t('Slett for godt', 'Delete for good');
-    const no = document.createElement('button');
-    no.type = 'button';
-    no.className = 'btn btn-ghost btn-small';
-    no.textContent = t('Avbryt', 'Cancel');
-    const status = document.createElement('p');
-    status.className = 'status';
-    status.setAttribute('role', 'status');
-    status.hidden = true;
-    actions.append(yes, no, status);
-
-    const step = stepRow('confirm-row', text, actions);
-    no.addEventListener('click', () => closeStep(step, row));
-    yes.addEventListener('click', () => {
-      yes.disabled = true;
-      no.disabled = true;
-      yes.textContent = t('Sletter …', 'Deleting …');
-      deleteArchiveDocument(company.id, doc.id)
-        .then(() => {
-          documents = documents.filter((other) => other.id !== doc.id);
-          renderList();
-          setStatus(listStatus, t(`«${doc.title}» er slettet.`, `"${doc.title}" was deleted.`), 'ok');
-        })
-        .catch((err: unknown) => {
-          setStatus(status, errorText(err, t('Vi fikk ikke slettet dokumentet.', 'We could not delete the document.')));
-          yes.disabled = false;
-          no.disabled = false;
-          yes.textContent = t('Slett for godt', 'Delete for good');
-        });
-    });
-    return step;
+    return buildArchiveConfirmRow(doc, row, stepDeps());
   }
 
   searchInput.addEventListener('input', () => {
@@ -976,6 +732,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (chosen === undefined) return;
       company = chosen;
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+      if (!canInCompany(company, 'ledger:read')) {
+        setStatus(
+          pageStatus,
+          t(
+            'Du har ikke tilgang til å lese dokumentarkivet.',
+            'You do not have permission to view the document archive.',
+          ),
+        );
+        return;
+      }
 
       // Arkivet er det siden handler om. Lån, avtaler og kunder er bare valg i
       // skjemaet, så en feil der skal ikke stoppe siden.

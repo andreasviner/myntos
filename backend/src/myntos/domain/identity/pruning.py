@@ -35,9 +35,9 @@ Like the rest of the identity domain this module does not commit: callers
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import ext
@@ -47,12 +47,18 @@ from myntos.auth.passkey_models import PasskeyChallenge
 from myntos.core.clock import utc_now
 from myntos.domain.identity import erasure
 from myntos.domain.identity.models import (
+    AgentApproval,
+    AgentApprovalFile,
+    AgentApprovalStatus,
+    AgentKey,
+    AgentToken,
     BiometricLoginChallenge,
     GovernmentLoginAttempt,
     OAuthLoginAttempt,
     PendingProviderSignup,
     TotpLoginChallenge,
     User,
+    UserEmailToken,
 )
 from myntos.domain.koblinger.models import CommerceOAuthAttempt
 from myntos.domain.notifications import service as notifications_service
@@ -73,6 +79,9 @@ class PruneResult:
     commerce_oauth_attempts: int = 0
     ki_mailbox_oauth_attempts: int = 0
     notification_delivery_logs: int = 0
+    agent_tokens: int = 0
+    approval_payloads: int = 0
+    email_tokens: int = 0
     tombstones: int = 0
 
     @property
@@ -89,6 +98,9 @@ class PruneResult:
             + self.commerce_oauth_attempts
             + self.ki_mailbox_oauth_attempts
             + self.notification_delivery_logs
+            + self.agent_tokens
+            + self.approval_payloads
+            + self.email_tokens
             + self.tombstones
         )
 
@@ -188,6 +200,80 @@ async def prune_ki_mailbox_oauth_attempts(db: AsyncSession, *, now: datetime | N
     return await ext.on_identity_prune(db, now=cutoff)
 
 
+async def prune_expired_agent_tokens(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``AgentToken`` rows past ``expires_at``.
+
+    Spent refresh tokens are kept until their own ``expires_at`` for reuse
+    detection; past that, replay is rejected for expiry anyway, and abandoned
+    or expired keys would otherwise leave stale rows behind indefinitely.
+    """
+    cutoff = now or utc_now()
+    result = await db.execute(delete(AgentToken).where(AgentToken.expires_at <= cutoff))
+    return _rowcount(result)
+
+
+async def prune_expired_approval_payloads(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Empty stored files and unexecuted bodies on inactive/expired ``AgentApproval`` rows.
+
+    Complements ``approvals.forget_files`` (which runs lazily when a company's
+    approval list is opened) so abandoned receipt uploads and request payloads
+    never linger in PostgreSQL on quiet companies. Never touches ``running``
+    approvals or completed (``done``) records' metadata.
+    """
+    cutoff = now or utc_now()
+    inactive_ids = (
+        select(AgentApproval.id)
+        .join(AgentKey, AgentKey.id == AgentApproval.key_id)
+        .where(
+            AgentApproval.status != AgentApprovalStatus.RUNNING,
+            or_(
+                AgentApproval.status != AgentApprovalStatus.PENDING,
+                AgentApproval.expires_at <= cutoff,
+                AgentKey.revoked_at.is_not(None),
+                AgentKey.expires_at <= cutoff,
+            ),
+        )
+    )
+    files_cleared = await db.execute(
+        update(AgentApprovalFile)
+        .where(
+            AgentApprovalFile.content.is_not(None),
+            AgentApprovalFile.approval_id.in_(inactive_ids),
+        )
+        .values(content=None)
+        .execution_options(synchronize_session=False)
+    )
+    bodies_cleared = await db.execute(
+        update(AgentApproval)
+        .where(
+            AgentApproval.id.in_(inactive_ids),
+            AgentApproval.status != AgentApprovalStatus.DONE,
+            or_(AgentApproval.body.is_not(None), AgentApproval.form.is_not(None)),
+        )
+        .values(body=None, form=None)
+        .execution_options(synchronize_session=False)
+    )
+    return _rowcount(files_cleared) + _rowcount(bodies_cleared)
+
+
+async def prune_expired_email_tokens(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete expired ``UserEmailToken`` rows safely outside the 1-hour mail rate cap.
+
+    Preserves all rows created within the last two hours so hourly per-account
+    mail throttling and verification resend cooldowns remain exact while ensuring
+    abandoned ``email`` / ``new_email`` PII does not accumulate indefinitely.
+    """
+    cutoff = now or utc_now()
+    rate_window_cutoff = cutoff - timedelta(hours=2)
+    result = await db.execute(
+        delete(UserEmailToken).where(
+            UserEmailToken.expires_at <= cutoff,
+            UserEmailToken.created_at <= rate_window_cutoff,
+        )
+    )
+    return _rowcount(result)
+
+
 async def prune_expired_tombstones(db: AsyncSession) -> int:
     """Delete erased-user tombstones no longer referenced by any retained record.
 
@@ -227,5 +313,8 @@ async def prune_expired(db: AsyncSession, *, now: datetime | None = None) -> Pru
         notification_delivery_logs=await notifications_service.prune_old_delivery_logs(
             db, now=cutoff
         ),
+        agent_tokens=await prune_expired_agent_tokens(db, now=cutoff),
+        approval_payloads=await prune_expired_approval_payloads(db, now=cutoff),
+        email_tokens=await prune_expired_email_tokens(db, now=cutoff),
         tombstones=await prune_expired_tombstones(db),
     )

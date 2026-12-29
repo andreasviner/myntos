@@ -1,0 +1,387 @@
+/* Context-usage warning banner (>= 50% context) for Ansattportal KI chat. */
+
+.ki-ctx-warn-slot {
+  margin-bottom: 0.6rem;
+}
+
+.ki-ctx-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+  padding: 0.62rem 0.8rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.83rem;
+  line-height: 1.4;
+}
+
+.ki-ctx-warn[data-severity='high'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--fg-strong);
+}
+
+.ki-ctx-warn__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.ki-ctx-warn__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.55rem;
+}
+
+.ki-ctx-warn__meter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  flex-shrink: 0;
+}
+
+.ki-ctx-warn__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--gold);
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__icon {
+  color: var(--danger);
+}
+
+.ki-ctx-warn__meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--gold-line);
+  background: var(--surface);
+  color: var(--gold-ink);
+  font-family: var(--font-numeric);
+  font-size: 0.73rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__meter {
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+.ki-ctx-warn__bar {
+  display: block;
+  width: 2.15rem;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  overflow: hidden;
+}
+
+.ki-ctx-warn__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+  transition: width 180ms ease;
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__bar-fill {
+  background: var(--danger);
+}
+
+.ki-ctx-warn__msg {
+  margin: 0;
+  flex: 1 1 13rem;
+  min-width: 0;
+  font-size: 0.82rem;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.ki-ctx-warn__msg-short {
+  display: none;
+}
+
+.ki-ctx-warn__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.ki-ctx-warn__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg-strong);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 620;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ki-ctx-warn__btn--secondary {
+  border-color: var(--gold-line);
+  background: var(--surface);
+  color: var(--fg-strong);
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__btn--secondary {
+  border-color: var(--danger-line);
+}
+
+.ki-ctx-warn__btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.ki-ctx-warn__btn:focus-visible,
+.ki-ctx-warn__dismiss:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ki-ctx-warn__btn--primary {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+.ki-ctx-warn__btn--primary:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
+  color: var(--accent-fill-fg);
+}
+
+.ki-ctx-warn__btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ki-ctx-warn__select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: auto;
+  max-width: 100%;
+  min-height: 2rem;
+  padding: 0.28rem 1.85rem 0.28rem 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--gold-line);
+  background: var(--surface);
+  color: var(--fg-strong);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 620;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__select-wrap select.ki-ctx-warn__select {
+  border-color: var(--danger-line);
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ki-ctx-warn__select-chev {
+  position: absolute;
+  right: 0.55rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+
+.ki-ctx-warn__error {
+  margin: 0;
+  padding: 0.42rem 0.62rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.79rem;
+  line-height: 1.38;
+}
+
+/* Conversation compaction divider (`role === 'compaction'`) */
+.chat-compaction-divider {
+  width: 100%;
+  margin: 0.35rem 0;
+}
+
+.chat-compaction-divider__summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.77rem;
+  font-weight: 560;
+  line-height: 1.35;
+  user-select: none;
+}
+
+.chat-compaction-divider__summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-compaction-divider__summary::before,
+.chat-compaction-divider__summary::after {
+  content: '';
+  flex: 1 1 2rem;
+  height: 1px;
+  background: var(--border);
+}
+
+.chat-compaction-divider__label {
+  text-align: center;
+}
+
+.chat-compaction-divider__summary:hover {
+  color: var(--fg-strong);
+}
+
+.chat-compaction-divider__summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-small);
+}
+
+.chat-compaction-divider__chev {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.chat-compaction-divider[open] .chat-compaction-divider__chev {
+  transform: rotate(180deg);
+}
+
+.chat-compaction-divider__body {
+  margin-top: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.chat-compaction-divider__body > :first-child {
+  margin-top: 0;
+}
+
+.chat-compaction-divider__body > :last-child {
+  margin-bottom: 0;
+}
+
+.ki-ctx-warn__dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: -0.15rem -0.2rem 0 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--gold-ink);
+  cursor: pointer;
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__dismiss {
+  color: var(--danger);
+}
+
+.ki-ctx-warn__dismiss:hover {
+  background: var(--surface);
+  border-color: var(--gold-line);
+}
+
+.ki-ctx-warn[data-severity='high'] .ki-ctx-warn__dismiss:hover {
+  border-color: var(--danger-line);
+}
+
+@media (max-width: 42rem) {
+  .ki-ctx-warn {
+    padding: 0.56rem 0.72rem;
+    gap: 0.42rem;
+  }
+
+  .ki-ctx-warn__msg-full {
+    display: none;
+  }
+
+  .ki-ctx-warn__msg-short {
+    display: inline;
+  }
+}
+
+@media (pointer: coarse), (max-width: 48rem) {
+  .ki-ctx-warn__dismiss {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .ki-ctx-warn__btn,
+  .ki-ctx-warn .ki-ctx-warn__select-wrap select.ki-ctx-warn__select {
+    min-height: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ki-ctx-warn__bar-fill,
+  .chat-compaction-divider__chev {
+    transition: none;
+  }
+}

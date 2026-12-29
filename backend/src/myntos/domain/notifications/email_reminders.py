@@ -47,14 +47,17 @@ from myntos.core import doc_mail
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.i18n import Language, normalize_language
+from myntos.db.session import run_uninterruptible
 from myntos.domain.frister.rules import Kind
-from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.invitation_mail import _first_name
-from myntos.domain.identity.models import CompanyMembership, OrganizationRole, User
+from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger.models import Company, FinancialYear
 from myntos.domain.lonn.models import PayrollRun, PayrollRunStatus
 from myntos.domain.mva.models import MvaSecondNaering
 from myntos.domain.notifications import deadlines as deadline_rules
+from myntos.domain.notifications._psd2_eligibility import (
+    role_has_ledger_read as _role_has_ledger_read,
+)
 from myntos.domain.notifications.models import (
     DEFAULT_DEADLINE_EMAIL_STAGES_CSV,
     DeliveryStatus,
@@ -75,6 +78,7 @@ _FUTURE_CLOCK_SKEW_SECONDS = 300
 _UNSUBSCRIBE_HKDF_INFO = b"myntos.notifications.deadline_email_unsubscribe.v1"
 _UNSUBSCRIBE_PATH = "/api/v1/account/notifications/deadline-email/unsubscribe"
 _MAX_TOKEN_LEN = 512
+_MAX_PG_INT32 = 2_147_483_647
 
 _QUIET = "#5f6661"
 _RULE = "#e8e8e3"
@@ -244,7 +248,7 @@ def verify_unsubscribe_token(
     iat = data.get("iat")
     if purpose != UNSUBSCRIBE_TOKEN_PURPOSE:
         return None
-    if not isinstance(uid, int) or isinstance(uid, bool) or uid <= 0:
+    if not isinstance(uid, int) or isinstance(uid, bool) or uid <= 0 or uid > _MAX_PG_INT32:
         return None
     if not isinstance(iat, int) or isinstance(iat, bool):
         return None
@@ -263,16 +267,16 @@ def build_unsubscribe_url(
     now: datetime | None = None,
     settings: Settings | None = None,
 ) -> str:
-    """Return the full HTTPS 1-click unsubscribe URL on the active brand's API host."""
+    """Return the full HTTPS 1-click unsubscribe URL on this deployment's API host."""
     token = mint_unsubscribe_token(user_id, now=now, settings=settings)
-    api_base = ext.brand().public_api_url.rstrip("/")
+    api_base = core_brand.public_api_url(settings)
     query = urlencode({"token": token})
     return f"{api_base}{_UNSUBSCRIBE_PATH}?{query}"
 
 
-def build_frister_url() -> str:
-    """Return the active brand's ``/frister/`` web URL."""
-    return f"{ext.brand().website_url.rstrip('/')}/frister/"
+def build_frister_url(settings: Settings | None = None) -> str:
+    """Return this deployment's ``/frister/`` web URL."""
+    return f"{core_brand.public_website_url(settings)}/frister/"
 
 
 def render_deadline_reminder_email(
@@ -288,7 +292,8 @@ def render_deadline_reminder_email(
     lang = resolve_email_language(user.preferred_language)
     en = lang == "en"
     product = brand.name
-    now_oslo = deadline_rules._as_oslo(now)
+    company_name = " ".join(company_name.split())
+    now_oslo = deadline_rules.as_oslo(now)
     label = deadline_rules.display_label(item.frist, lang)
     deadline_nb = item.frist.deadline.strftime("%d.%m.%Y")
     deadline_en = item.frist.deadline.isoformat()
@@ -299,7 +304,7 @@ def render_deadline_reminder_email(
         (f"Hi {first}," if first else "Hi,") if en else (f"Hei {first}," if first else "Hei,")
     )
 
-    frister_url = build_frister_url()
+    frister_url = build_frister_url(settings=settings)
     unsubscribe_url = build_unsubscribe_url(user.id, now=now, settings=settings)
 
     if en:
@@ -547,7 +552,7 @@ def render_unsubscribe_html(*, success: bool, language: Language) -> str:
     lang = resolve_email_language(language)
     en = lang == "en"
     product = brand.name
-    home_url = brand.website_url.rstrip("/") + "/"
+    home_url = core_brand.public_website_url() + "/"
     ink = html.escape(brand.ink_color, quote=True)
     accent = html.escape(brand.accent_color, quote=True)
     btn = html.escape(brand.button_color, quote=True)
@@ -670,14 +675,6 @@ async def unsubscribe_user_deadline_emails(
     return True, resolve_email_language(user.preferred_language)
 
 
-def _role_has_ledger_read(role_str: str) -> bool:
-    try:
-        role = OrganizationRole(role_str)
-    except ValueError:
-        return False
-    return has_permission(role, Permission.LEDGER_READ)
-
-
 async def sweep_deadline_emails(
     db: AsyncSession,
     *,
@@ -772,7 +769,7 @@ async def sweep_deadline_emails(
         return DeadlineEmailSweepSummary()
 
     current = now or utc_now()
-    today_oslo = current.astimezone(deadline_rules.OSLO_TZ).date()
+    today_oslo = deadline_rules.as_oslo(current).date()
 
     from myntos.domain.frister import service as frister_service
 
@@ -919,49 +916,69 @@ async def sweep_deadline_emails(
                         app_settings=cfg,
                     )
 
-                    claimed_row = await db.scalar(
-                        select(NotificationDeliveryLog).where(
-                            NotificationDeliveryLog.id == claimed_log_id,
-                            NotificationDeliveryLog.company_id == company_id,
-                        )
-                    )
-                    if outcome.sent:
-                        if claimed_row is not None:
-                            claimed_row.status = DeliveryStatus.SENT.value
-                        await db.commit()
-                        sent_count += 1
-                    elif outcome.provider == "none":
-                        if claimed_row is not None:
-                            await db.delete(claimed_row)
-                        await db.commit()
-                        skipped_count += 1
-                    elif outcome.transient:
-                        # Release the dedupe claim on transient relay errors so
-                        # the next scheduled sweep retries cleanly.
-                        if claimed_row is not None:
-                            await db.delete(claimed_row)
-                        await db.commit()
-                        failed_count += 1
-                    else:
-                        if claimed_row is not None:
-                            claimed_row.status = DeliveryStatus.FAILED.value
-                        await db.commit()
-                        failed_count += 1
-                except Exception as exc:
-                    await db.rollback()
-                    if claimed_log_id is not None:
-                        try:
-                            orphan = await db.scalar(
-                                select(NotificationDeliveryLog).where(
-                                    NotificationDeliveryLog.id == claimed_log_id,
-                                    NotificationDeliveryLog.company_id == company_id,
-                                )
+                    async def _finalize_email_outcome(
+                        _log_id: int = claimed_log_id,
+                        _uid: int = uid,
+                        _cid: int = company_id,
+                        _outcome: doc_mail.EeaReminderMailResult = outcome,
+                    ) -> str:
+                        row = await db.scalar(
+                            select(NotificationDeliveryLog)
+                            .where(
+                                NotificationDeliveryLog.id == _log_id,
+                                NotificationDeliveryLog.user_id == _uid,
+                                NotificationDeliveryLog.company_id == _cid,
                             )
-                            if orphan is not None:
-                                orphan.status = DeliveryStatus.FAILED.value
-                                await db.commit()
-                        except Exception:
-                            await db.rollback()
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                        if _outcome.sent:
+                            if row is not None:
+                                row.status = DeliveryStatus.SENT.value
+                            await db.commit()
+                            return "sent"
+                        if _outcome.provider == "none" or _outcome.transient:
+                            if row is not None:
+                                await db.delete(row)
+                            await db.commit()
+                            return "skipped" if _outcome.provider == "none" else "failed"
+                        if row is not None:
+                            row.status = DeliveryStatus.FAILED.value
+                        await db.commit()
+                        return "failed"
+
+                    result_kind = await run_uninterruptible(_finalize_email_outcome())
+                    claimed_log_id = None
+                    if result_kind == "sent":
+                        sent_count += 1
+                    elif result_kind == "skipped":
+                        skipped_count += 1
+                    else:
+                        failed_count += 1
+                except BaseException as exc:
+
+                    async def _mark_claimed_failed(
+                        _log_id: int | None = claimed_log_id,
+                        _company_id: int = company_id,
+                    ) -> None:
+                        await db.rollback()
+                        if _log_id is not None:
+                            try:
+                                orphan = await db.scalar(
+                                    select(NotificationDeliveryLog).where(
+                                        NotificationDeliveryLog.id == _log_id,
+                                        NotificationDeliveryLog.company_id == _company_id,
+                                    )
+                                )
+                                if orphan is not None:
+                                    orphan.status = DeliveryStatus.FAILED.value
+                                    await db.commit()
+                            except Exception:
+                                await db.rollback()
+
+                    await run_uninterruptible(_mark_claimed_failed())
+                    if not isinstance(exc, Exception):
+                        raise
                     failed_count += 1
                     logger.warning(
                         "Deadline email reminder sweep failed for company %d: %s",

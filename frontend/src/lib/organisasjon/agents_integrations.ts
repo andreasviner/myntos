@@ -5,12 +5,13 @@
 import { DEFAULT_MODE, isAgentInviteWarningHidden, isLive, type Mode, MODES, pasteText, rememberAgentInviteWarningHidden, rightsLabel, scopesFor, settleModes, stateLabel } from '../agentkeys';
 import { API_BASE_URL, type AgentKey, ApiError, type Company, createAgentKey, createIntegrationKey, type IntegrationKey, listAgentKeys, listApprovals, listIntegrationKeys, setAgentAccess, setAgentKeyMottakMailAccess, setAgentKeyPsd2Access, stopAgentKey, stopIntegrationKey, updateAccountPreferences } from '../api';
 import { isWaiting } from '../approvals';
+import { refreshAfterWrite, refreshSafely } from '../async_guards';
 import { reportUnexpectedError } from '../clienterrors';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { isoDate } from '../format';
 import { t } from '../i18n';
 import { addressesLabel, integrationStateLabel, parseAddresses } from '../integrationkeys';
-import { canInCompany } from '../session';
+import { canInCompany, patchCachedSessionUser } from '../session';
 import { dismissOrgFocusPulse } from './focus';
 import { cell, type OrgContext } from './state';
 
@@ -32,7 +33,11 @@ export function createAgentsIntegrations(ctx: OrgContext) {
   // Spurt hver gang, aldri husket, av samme grunn som mayManage(): selskapet
   // kan ha blitt byttet ut med et nyere svar siden sist.
   const agentsOn = (): boolean => ctx.state.selskap?.agent_access_enabled === true;
+  const mayCreateKey = (): boolean => canInCompany(ctx.state.selskap, 'agent_key:create');
   const mayWriteWithKey = (): boolean => canInCompany(ctx.state.selskap, 'ledger:write');
+  let agentsLoadSeq = 0;
+  let waitingLoadSeq = 0;
+  let integrationsLoadSeq = 0;
 
 
   function sistBrukt(key: AgentKey): string {
@@ -51,6 +56,7 @@ export function createAgentsIntegrations(ctx: OrgContext) {
     for (const key of keys) {
       const row = document.createElement('tr');
       const hvem = cell(key.is_own ? 'Deg' : key.person_name);
+      if (!key.is_own) hvem.dataset.noTranslate = 'true';
       hvem.hidden = !andres;
 
       const handling = document.createElement('td');
@@ -63,18 +69,21 @@ export function createAgentsIntegrations(ctx: OrgContext) {
           avPsd2.className = 'btn-link';
           avPsd2.textContent = 'Slå av banktilgang';
           avPsd2.addEventListener('click', () => {
+            if (avPsd2.disabled || ctx.state.selskap === null) return;
+            const companyId = ctx.state.selskap.id;
             avPsd2.disabled = true;
-            void setAgentKeyPsd2Access(ctx.bokene().id, key.id, false)
-              .then(async () => {
-                setStatus(
+            void setAgentKeyPsd2Access(companyId, key.id, false)
+              .then(() => {
+                if (ctx.state.selskap?.id !== companyId) return undefined;
+                return refreshAfterWrite(
+                  refreshAgents,
                   agentStatus,
                   `Direkte PSD2-banktilgang er slått av for «${key.name}».`,
-                  'ok',
                 );
-                await refreshAgents();
               })
               .catch((error: unknown) => {
                 avPsd2.disabled = false;
+                if (ctx.state.selskap?.id !== companyId) return;
                 setStatus(
                   agentStatus,
                   error instanceof ApiError
@@ -91,18 +100,21 @@ export function createAgentsIntegrations(ctx: OrgContext) {
           avMail.className = 'btn-link';
           avMail.textContent = 'Slå av e-postlesing';
           avMail.addEventListener('click', () => {
+            if (avMail.disabled || ctx.state.selskap === null) return;
+            const companyId = ctx.state.selskap.id;
             avMail.disabled = true;
-            void setAgentKeyMottakMailAccess(ctx.bokene().id, key.id, false)
-              .then(async () => {
-                setStatus(
+            void setAgentKeyMottakMailAccess(companyId, key.id, false)
+              .then(() => {
+                if (ctx.state.selskap?.id !== companyId) return undefined;
+                return refreshAfterWrite(
+                  refreshAgents,
                   agentStatus,
                   `Direkte e-postlesing i Innboks er slått av for «${key.name}».`,
-                  'ok',
                 );
-                await refreshAgents();
               })
               .catch((error: unknown) => {
                 avMail.disabled = false;
+                if (ctx.state.selskap?.id !== companyId) return;
                 setStatus(
                   agentStatus,
                   error instanceof ApiError
@@ -118,14 +130,17 @@ export function createAgentsIntegrations(ctx: OrgContext) {
         stopp.className = 'btn-link';
         stopp.textContent = 'Stopp';
         stopp.addEventListener('click', () => {
+          if (stopp.disabled || ctx.state.selskap === null) return;
+          const companyId = ctx.state.selskap.id;
           stopp.disabled = true;
-          void stopAgentKey(ctx.bokene().id, key.id)
-            .then(async () => {
-              setStatus(agentStatus, `Nøkkelen «${key.name}» er stoppet.`, 'ok');
-              await refreshAgents();
+          void stopAgentKey(companyId, key.id)
+            .then(() => {
+              if (ctx.state.selskap?.id !== companyId) return undefined;
+              return refreshAfterWrite(refreshAgents, agentStatus, `Nøkkelen «${key.name}» er stoppet.`);
             })
             .catch((error: unknown) => {
               stopp.disabled = false;
+              if (ctx.state.selskap?.id !== companyId) return;
               setStatus(
                 agentStatus,
                 error instanceof ApiError ? error.message : 'Nøkkelen ble ikke stoppet.',
@@ -160,8 +175,10 @@ export function createAgentsIntegrations(ctx: OrgContext) {
         rettCelle.textContent = rightsLabel(key);
       }
 
+      const nameCell = cell(key.name);
+      nameCell.dataset.noTranslate = 'true';
       row.append(
-        cell(key.name),
+        nameCell,
         rettCelle,
         hvem,
         cell(sistBrukt(key)),
@@ -176,7 +193,9 @@ export function createAgentsIntegrations(ctx: OrgContext) {
 
   /** «2 forespørsler venter på godkjenning», med lenke dit, når noe venter. */
   async function showWaiting(company: Company): Promise<void> {
+    const seq = ++waitingLoadSeq;
     const waiting = (await listApprovals(company.id, 'pending')).filter(isWaiting);
+    if (seq !== waitingLoadSeq || ctx.state.selskap?.id !== company.id) return;
     const line = el('#agent-venter');
     show(line, waiting.length > 0);
     el('#agent-venter-lenke').textContent =
@@ -185,22 +204,35 @@ export function createAgentsIntegrations(ctx: OrgContext) {
         : `${waiting.length} forespørsler venter på godkjenning`;
   }
 
-  /** Kortet med nøklene står bare når nøkler er slått på. */
+  /** Kortet med nøklene står bare når nøkler er slått på og brukeren kan bruke eller styre dem. */
   function showAgents(): void {
-    const on = agentsOn();
+    const canSee = mayCreateKey() || ctx.mayManage();
+    const on = agentsOn() && canSee;
     show(el('#agenter'), on);
-    show(el('#agent-vis'), ctx.state.selskap !== null && canInCompany(ctx.state.selskap, 'ledger:read'));
+    show(el('#agent-vis'), ctx.state.selskap !== null && mayCreateKey());
     show(el('#agent-av-trinn'), on && ctx.mayManage());
   }
 
   async function refreshAgents(): Promise<void> {
     showAgents();
-    if (!agentsOn() || ctx.state.selskap === null) return;
+    if (!agentsOn() || ctx.state.selskap === null || (!mayCreateKey() && !ctx.mayManage())) {
+      agentsLoadSeq += 1;
+      waitingLoadSeq += 1;
+      agentBody.replaceChildren();
+      show(el('#agent-venter'), false);
+      show(el('#agent-tabell'), false);
+      show(el('#agent-tom'), false);
+      return;
+    }
     const company = ctx.state.selskap;
-    renderAgentKeys(await listAgentKeys(company.id));
+    const seq = ++agentsLoadSeq;
+    const keys = await listAgentKeys(company.id);
+    if (seq !== agentsLoadSeq || ctx.state.selskap?.id !== company.id) return;
+    renderAgentKeys(keys);
     // For seg selv: en liste over ventende forespørsler som ikke kom, skal
     // ikke ta nøklene med seg.
     void showWaiting(company).catch((error: unknown) => {
+      if (ctx.state.selskap?.id !== company.id) return;
       reportUnexpectedError(error);
       show(el('#agent-venter'), false);
     });
@@ -270,8 +302,10 @@ export function createAgentsIntegrations(ctx: OrgContext) {
    * med mindre brukeren har valgt å ikke vise den igjen.
    */
   function openAgentDialog(): void {
+    if (ctx.state.selskap === null || !mayCreateKey() || agentDialog.open) return;
     dismissOrgFocusPulse();
     clearStatus(dialogStatus);
+    paste.value = '';
     const company = ctx.bokene();
     el('#agent-forstaar-tekst').textContent =
       `Jeg har lest dette og vil slå på nøkler for ${company.name}.`;
@@ -282,6 +316,10 @@ export function createAgentsIntegrations(ctx: OrgContext) {
   }
 
   function wireAgents(): void {
+    paste.setAttribute(
+      'aria-label',
+      t('Tilkoblingsnøkkel for KI-agent', 'Connection key for AI agent'),
+    );
     const mcpEndpoint = `${(API_BASE_URL || window.location.origin).replace(/\/+$/, '')}/api/v1/mcp`;
     const mcpUrlEl = document.querySelector<HTMLElement>('#agent-mcp-url');
     const dialogMcpUrlEl = document.querySelector<HTMLElement>('#agent-dialog-mcp-url');
@@ -319,35 +357,48 @@ export function createAgentsIntegrations(ctx: OrgContext) {
     for (const button of agentDialog.querySelectorAll<HTMLButtonElement>('[data-agent-lukk]')) {
       button.addEventListener('click', () => agentDialog.close());
     }
+    const understood = el<HTMLInputElement>('#agent-forstaar');
+    const switchOn = el<HTMLButtonElement>('#agent-paa');
     // Nøkkelen skal ikke bli liggende på siden etter at den er levert: tømt,
     // ikke bare skjult, så den ikke står i en fane noen glemmer å lukke. Også
-    // når vinduet lukkes med Escape.
+    // når vinduet lukkes med Escape. Samtykke-avkrysningen nullstilles også.
     agentDialog.addEventListener('close', () => {
       paste.value = '';
       agentForm.reset();
+      understood.checked = false;
+      switchOn.disabled = true;
       clearStatus(dialogStatus);
     });
+    // Scrub one-time connection keys before bfcache if the user navigates away
+    // while the dialog is still open.
+    window.addEventListener('pagehide', () => {
+      paste.value = '';
+      if (agentDialog.open) agentDialog.close();
+    });
 
-    const understood = el<HTMLInputElement>('#agent-forstaar');
-    const switchOn = el<HTMLButtonElement>('#agent-paa');
     understood.addEventListener('change', () => {
       switchOn.disabled = !understood.checked;
     });
     switchOn.addEventListener('click', () => {
+      if (switchOn.disabled || !ctx.mayManage() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       switchOn.disabled = true;
       clearStatus(dialogStatus);
-      void setAgentAccess(ctx.bokene().id, true)
-        .then(async (saved) => {
+      void setAgentAccess(companyId, true)
+        .then((saved) => {
           ctx.nyttSelskap(saved);
+          if (ctx.state.selskap?.id !== companyId) return undefined;
           understood.checked = false;
           // Videre til personvernadvarselen (eller direkte til skjemaet hvis brukeren skjulte den).
-          openInviteStep();
-          setStatus(dialogStatus, 'Nøkler er slått på. Nå kan du lage en.', 'ok');
-          await refreshAgents();
+          if (agentDialog.open) openInviteStep();
+          const targetStatus = agentDialog.open ? dialogStatus : agentStatus;
+          return refreshAfterWrite(refreshAgents, targetStatus, 'Nøkler er slått på. Nå kan du lage en.');
         })
         .catch((error: unknown) => {
           switchOn.disabled = !understood.checked;
-          reportInDialog(error, 'Nøkler ble ikke slått på.');
+          if (ctx.state.selskap?.id === companyId) {
+            reportInDialog(error, 'Nøkler ble ikke slått på.');
+          }
         });
     });
 
@@ -361,6 +412,7 @@ export function createAgentsIntegrations(ctx: OrgContext) {
       if (ctx.state.currentUser !== null) {
         ctx.state.currentUser = { ...ctx.state.currentUser, hide_agent_invite_warning: true };
         rememberAgentInviteWarningHidden(ctx.state.currentUser.id);
+        patchCachedSessionUser({ hide_agent_invite_warning: true });
       }
       void updateAccountPreferences({ hide_agent_invite_warning: true }).catch(() => {
         // Lokal lagring holder valget i denne nettleseren hvis oppdateringen feiler.
@@ -375,6 +427,8 @@ export function createAgentsIntegrations(ctx: OrgContext) {
     const submit = el<HTMLButtonElement>('#agent-lag');
     agentForm.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (submit.disabled || !mayCreateKey() || ctx.state.selskap === null) return;
+      const company = ctx.state.selskap;
       const name = String(new FormData(agentForm).get('name') ?? '').trim();
       if (name === '') {
         setStatus(dialogStatus, 'Gi nøkkelen et navn, så du kjenner den igjen i listen.');
@@ -385,13 +439,22 @@ export function createAgentsIntegrations(ctx: OrgContext) {
         : scopesFor('no', 'no');
       submit.disabled = true;
       clearStatus(dialogStatus);
-      void createAgentKey(ctx.bokene().id, name, chosen.scopes, chosen.approvalScopes)
+      void createAgentKey(company.id, name, chosen.scopes, chosen.approvalScopes)
         .then(async (issued) => {
-          paste.value = pasteText(ctx.bokene().name, issued.connection_key, import.meta.env.SITE);
-          showPane('ny');
-          await refreshAgents();
+          if (ctx.state.selskap?.id !== company.id) return;
+          // Never write a one-time connection key into a dialog the user
+          // already closed while the request was in flight.
+          if (agentDialog.open) {
+            paste.value = pasteText(company.name, issued.connection_key, window.location.origin);
+            showPane('ny');
+          }
+          await refreshSafely(refreshAgents);
         })
-        .catch((error: unknown) => reportInDialog(error, 'Nøkkelen ble ikke laget.'))
+        .catch((error: unknown) => {
+          if (ctx.state.selskap?.id === company.id) {
+            reportInDialog(error, 'Nøkkelen ble ikke laget.');
+          }
+        })
         .finally(() => {
           submit.disabled = false;
         });
@@ -410,15 +473,21 @@ export function createAgentsIntegrations(ctx: OrgContext) {
     el<HTMLButtonElement>('#agent-av-avbryt').addEventListener('click', () => show(offStep, false));
     const switchOff = el<HTMLButtonElement>('#agent-av');
     switchOff.addEventListener('click', () => {
+      if (switchOff.disabled || !ctx.mayManage() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       switchOff.disabled = true;
-      void setAgentAccess(ctx.bokene().id, false)
-        .then(async (saved) => {
+      void setAgentAccess(companyId, false)
+        .then((saved) => {
           ctx.nyttSelskap(saved);
+          if (ctx.state.selskap?.id !== companyId) return undefined;
           show(offStep, false);
-          setStatus(agentStatus, 'Nøkler er slått av, og alle nøklene er stoppet.', 'ok');
-          await refreshAgents();
+          return refreshAfterWrite(refreshAgents, agentStatus, 'Nøkler er slått av, og alle nøklene er stoppet.');
         })
-        .catch((error: unknown) => reportAgents(error, 'Nøkler ble ikke slått av.'))
+        .catch((error: unknown) => {
+          if (ctx.state.selskap?.id === companyId) {
+            reportAgents(error, 'Nøkler ble ikke slått av.');
+          }
+        })
         .finally(() => {
           switchOff.disabled = false;
         });
@@ -454,19 +523,22 @@ export function createAgentsIntegrations(ctx: OrgContext) {
         stopp.className = 'btn-link';
         stopp.textContent = 'Stopp';
         stopp.addEventListener('click', () => {
+          if (stopp.disabled || !mayIntegrate() || ctx.state.selskap === null) return;
+          const companyId = ctx.state.selskap.id;
           stopp.disabled = true;
-          void stopIntegrationKey(ctx.bokene().id, key.id)
-            .then(async () => {
-              setStatus(
+          void stopIntegrationKey(companyId, key.id)
+            .then(() => {
+              if (ctx.state.selskap?.id !== companyId) return undefined;
+              return refreshAfterWrite(
+                refreshIntegrations,
                 integrasjonStatus,
                 `Integrasjonsnøkkelen «${key.name}» er stoppet. Serveren som brukte den, får ` +
                   'ikke sendt flere fakturaer med den.',
-                'ok',
               );
-              await refreshIntegrations();
             })
             .catch((error: unknown) => {
               stopp.disabled = false;
+              if (ctx.state.selskap?.id !== companyId) return;
               setStatus(
                 integrasjonStatus,
                 error instanceof ApiError ? error.message : 'Nøkkelen ble ikke stoppet.',
@@ -477,9 +549,13 @@ export function createAgentsIntegrations(ctx: OrgContext) {
       }
       const laget = `${isoDate(key.created_at.slice(0, 10))}, ${key.person_name}`;
       const brukt = key.last_used_at === null ? 'Aldri' : isoDate(key.last_used_at.slice(0, 10));
+      const nameCell = cell(key.name);
+      nameCell.dataset.noTranslate = 'true';
+      const addrCell = cell(addressesLabel(key));
+      addrCell.dataset.noTranslate = 'true';
       row.append(
-        cell(key.name),
-        cell(addressesLabel(key)),
+        nameCell,
+        addrCell,
         cell(laget),
         cell(brukt),
         cell(integrationStateLabel(key)),
@@ -496,9 +572,20 @@ export function createAgentsIntegrations(ctx: OrgContext) {
     const mine = ctx.state.selskap !== null && mayIntegrate();
     ctx.state.integrasjonerTilgjengelig = mine;
     ctx.actions.syncOrgTabs();
-    if (!mine || ctx.state.selskap === null) return;
-    el('#integrasjon-selskap-id').textContent = String(ctx.state.selskap.id);
-    renderIntegrationKeys(await listIntegrationKeys(ctx.state.selskap.id));
+    if (!mine || ctx.state.selskap === null) {
+      integrationsLoadSeq += 1;
+      integrasjonBody.replaceChildren();
+      el('#integrasjon-selskap-id').textContent = '';
+      show(el('#integrasjon-tabell'), false);
+      show(el('#integrasjon-tom'), false);
+      return;
+    }
+    const company = ctx.state.selskap;
+    const seq = ++integrationsLoadSeq;
+    el('#integrasjon-selskap-id').textContent = String(company.id);
+    const keys = await listIntegrationKeys(company.id);
+    if (seq !== integrationsLoadSeq || ctx.state.selskap?.id !== company.id) return;
+    renderIntegrationKeys(keys);
   }
 
   function showIntegrationPane(pane: 'skjema' | 'ny'): void {
@@ -507,8 +594,11 @@ export function createAgentsIntegrations(ctx: OrgContext) {
   }
 
   function wireIntegrations(): void {
+    hemmelighet.setAttribute('aria-label', t('Integrasjonsnøkkel', 'Integration key'));
     el<HTMLButtonElement>('#integrasjon-vis').addEventListener('click', () => {
+      if (!mayIntegrate() || ctx.state.selskap === null || integrasjonDialog.open) return;
       clearStatus(integrasjonDialogStatus);
+      hemmelighet.value = '';
       integrasjonForm.reset();
       showIntegrationPane('skjema');
       integrasjonDialog.showModal();
@@ -525,13 +615,22 @@ export function createAgentsIntegrations(ctx: OrgContext) {
     // hemmelighet som sender fakturaer skal ikke bli liggende i en fane.
     integrasjonDialog.addEventListener('close', () => {
       hemmelighet.value = '';
+      el('#integrasjon-ny-selskap-id').textContent = '';
       integrasjonForm.reset();
       clearStatus(integrasjonDialogStatus);
+    });
+    // Scrub one-time integration secrets before bfcache if the user navigates
+    // away while the dialog is still open.
+    window.addEventListener('pagehide', () => {
+      hemmelighet.value = '';
+      if (integrasjonDialog.open) integrasjonDialog.close();
     });
 
     const submit = el<HTMLButtonElement>('#integrasjon-lag');
     integrasjonForm.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (submit.disabled || !mayIntegrate() || ctx.state.selskap === null) return;
+      const companyId = ctx.state.selskap.id;
       const data = new FormData(integrasjonForm);
       const name = String(data.get('name') ?? '').trim();
       const addresses = parseAddresses(String(data.get('allowed_ips') ?? ''));
@@ -548,19 +647,25 @@ export function createAgentsIntegrations(ctx: OrgContext) {
       }
       submit.disabled = true;
       clearStatus(integrasjonDialogStatus);
-      void createIntegrationKey(ctx.bokene().id, name, addresses)
+      void createIntegrationKey(companyId, name, addresses)
         .then(async (issued) => {
-          hemmelighet.value = issued.secret;
-          el('#integrasjon-ny-selskap-id').textContent = String(issued.company_id);
-          showIntegrationPane('ny');
-          await refreshIntegrations();
+          if (ctx.state.selskap?.id !== companyId) return;
+          // Never write a one-time server secret into a closed dialog.
+          if (integrasjonDialog.open) {
+            hemmelighet.value = issued.secret;
+            el('#integrasjon-ny-selskap-id').textContent = String(issued.company_id);
+            showIntegrationPane('ny');
+          }
+          await refreshSafely(refreshIntegrations);
         })
-        .catch((error: unknown) =>
-          setStatus(
-            integrasjonDialogStatus,
-            error instanceof ApiError ? error.message : 'Nøkkelen ble ikke laget.',
-          ),
-        )
+        .catch((error: unknown) => {
+          if (ctx.state.selskap?.id === companyId) {
+            setStatus(
+              integrasjonDialogStatus,
+              error instanceof ApiError ? error.message : 'Nøkkelen ble ikke laget.',
+            );
+          }
+        })
         .finally(() => {
           submit.disabled = false;
         });

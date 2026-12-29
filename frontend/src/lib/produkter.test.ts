@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { Product } from './api';
 import {
   filterProducts,
-  formatDocumentDiscount,
   parseInvoiceLines,
   productMargin,
   productToInvoiceLine,
@@ -79,6 +78,22 @@ describe('productMargin', () => {
       marginPercent: null,
     });
   });
+  it('avoids float drift, negative zero, and thousands-dot misparsing on 3-decimal API prices', () => {
+    const nearZero = productMargin('100.00', '100.004');
+    expect(nearZero).not.toBeNull();
+    expect(Object.is(nearZero!.marginNok, -0)).toBe(false);
+    expect(Object.is(nearZero!.marginPercent, -0)).toBe(false);
+    expect(nearZero).toEqual({ marginNok: 0, marginPercent: 0 });
+
+    expect(productMargin('1.500', '0.500')).toEqual({
+      marginNok: 1,
+      marginPercent: 66.7,
+    });
+    expect(productMargin('0.30', '0.10')).toEqual({
+      marginNok: 0.2,
+      marginPercent: 66.7,
+    });
+  });
 });
 
 describe('filterProducts', () => {
@@ -121,18 +136,6 @@ describe('productToInvoiceLine', () => {
   it('uses only the name when description is null', () => {
     const line = productToInvoiceLine(makeProduct({ description: null }));
     expect(line.description).toBe('Konsulenttime');
-  });
-});
-
-describe('formatDocumentDiscount', () => {
-  it('returns null when neither percent nor amount is positive', () => {
-    expect(formatDocumentDiscount('0', '0.00')).toBeNull();
-    expect(formatDocumentDiscount(undefined, undefined)).toBeNull();
-  });
-
-  it('formats percentage and fixed NOK discounts', () => {
-    expect(formatDocumentDiscount('12.5', '0.00')).toBe('12,5 % fakturarabatt');
-    expect(formatDocumentDiscount('0', '250.00')).toContain('250,00 kr fakturarabatt (eks. mva)');
   });
 });
 

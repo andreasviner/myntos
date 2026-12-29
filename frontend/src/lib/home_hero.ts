@@ -65,11 +65,23 @@ export function initHomeHero(): void {
   let introFallbackTimer = 0;
   let lastIdle: Act | null = null;
 
+  const isPublicHidden = (): boolean =>
+    document.documentElement.dataset.auth === 'inn' &&
+    document.documentElement.dataset.homeView !== 'public';
+
+  const canRunTimers = (): boolean =>
+    introDone && !asleep && !document.hidden && shown.onScreen && !isPublicHidden();
+
+  const clearTimers = (): void => {
+    window.clearTimeout(idleTimer);
+    window.clearTimeout(afkTimer);
+  };
+
   const scheduleIdle = (delayMs: number): void => {
     window.clearTimeout(idleTimer);
-    if (!introDone || asleep) return;
+    if (!canRunTimers()) return;
     idleTimer = window.setTimeout(() => {
-      if (!introDone || asleep || document.hidden || !shown.onScreen) return;
+      if (!canRunTimers()) return;
       if (mynt.busy) {
         scheduleIdle(between(IDLE_MIN_MS, IDLE_MAX_MS));
         return;
@@ -82,8 +94,7 @@ export function initHomeHero(): void {
 
   const sleep = (): void => {
     asleep = true;
-    window.clearTimeout(idleTimer);
-    window.clearTimeout(afkTimer);
+    clearTimers();
     mynt.look(null);
     mynt.base = ASLEEP;
     mynt.awakeMs = SLEEP_BREATH_MS;
@@ -94,13 +105,9 @@ export function initHomeHero(): void {
 
   const scheduleAfk = (delayMs = AFK_AFTER_MS): void => {
     window.clearTimeout(afkTimer);
-    if (!introDone || asleep) return;
+    if (!canRunTimers()) return;
     afkTimer = window.setTimeout(() => {
-      if (!introDone || asleep) return;
-      if (document.hidden || !shown.onScreen) {
-        scheduleAfk();
-        return;
-      }
+      if (!canRunTimers()) return;
       if (mynt.busy) {
         scheduleAfk(SLEEP_RETRY_MS);
         return;
@@ -113,29 +120,43 @@ export function initHomeHero(): void {
     if (introDone) return;
     introDone = true;
     window.clearTimeout(introFallbackTimer);
-    scheduleIdle(durationMs + between(FIRST_IDLE_MIN_MS, FIRST_IDLE_MAX_MS));
-    scheduleAfk(durationMs + AFK_AFTER_MS);
+    if (canRunTimers()) {
+      scheduleIdle(durationMs + between(FIRST_IDLE_MIN_MS, FIRST_IDLE_MAX_MS));
+      scheduleAfk(durationMs + AFK_AFTER_MS);
+    }
   };
 
-  const shown = onStage(svg, stage, mynt, () => {
-    if (introDone && !asleep) {
-      scheduleIdle(between(FIRST_IDLE_MIN_MS, FIRST_IDLE_MAX_MS));
-      scheduleAfk();
-    }
-  });
+  const shown = onStage(
+    svg,
+    stage,
+    mynt,
+    () => {
+      if (canRunTimers()) {
+        scheduleIdle(between(FIRST_IDLE_MIN_MS, FIRST_IDLE_MAX_MS));
+        scheduleAfk();
+      }
+    },
+    () => {
+      clearTimers();
+      mynt.look(null);
+    },
+  );
 
   const playAct = (what: Act, spinTicks: boolean): void => {
     window.clearTimeout(idleTimer);
     mynt.play(what);
     if (spinTicks) {
-      const step = 360 / Number(ticks.dataset.heroTicks);
-      ticks.animate(
-        [{ transform: 'rotate(0deg)' }, { transform: `rotate(${step * TICKS_PER_JOB}deg)` }],
-        { duration: 700 / PACE, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
-      );
+      const count = Number(ticks.dataset.heroTicks);
+      if (Number.isFinite(count) && count > 0 && typeof ticks.animate === 'function') {
+        const step = 360 / count;
+        ticks.animate(
+          [{ transform: 'rotate(0deg)' }, { transform: `rotate(${step * TICKS_PER_JOB}deg)` }],
+          { duration: 700 / PACE, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+        );
+      }
     }
     shown.wake();
-    if (introDone && !asleep) {
+    if (canRunTimers()) {
       scheduleIdle(lengthOf(what) + between(IDLE_MIN_MS, IDLE_MAX_MS));
     }
   };
@@ -163,14 +184,19 @@ export function initHomeHero(): void {
 
   const touched = (event?: Event): void => {
     // Browsers also report a pointer that lies still when the page moves under it.
-    if (event instanceof PointerEvent && event.type === 'pointermove') {
+    if (
+      typeof PointerEvent !== 'undefined' &&
+      event instanceof PointerEvent &&
+      event.type === 'pointermove'
+    ) {
       if (event.movementX === 0 && event.movementY === 0) return;
     }
+    if (!shown.onScreen || document.hidden || isPublicHidden()) return;
     if (asleep) {
       wakeFromSleep(true);
       return;
     }
-    if (!introDone || !shown.onScreen) return;
+    if (!introDone) return;
     scheduleAfk();
   };
 
@@ -178,7 +204,11 @@ export function initHomeHero(): void {
     document.addEventListener(event, touched, { passive: true, capture: true });
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && shown.onScreen && introDone && !asleep) {
+    if (document.hidden || isPublicHidden()) {
+      clearTimers();
+      return;
+    }
+    if (canRunTimers()) {
       scheduleIdle(between(FIRST_IDLE_MIN_MS, FIRST_IDLE_MAX_MS));
       scheduleAfk();
     }
@@ -193,7 +223,9 @@ export function initHomeHero(): void {
     });
     let timer = 0;
     phrase.addEventListener('pointerenter', ({ pointerType }) => {
-      if (pointerType === 'mouse') timer = window.setTimeout(act, POINT_DELAY_MS, job);
+      if (pointerType !== 'mouse') return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(act, POINT_DELAY_MS, job);
     });
     phrase.addEventListener('pointerleave', () => window.clearTimeout(timer));
   }
@@ -207,8 +239,9 @@ export function initHomeHero(): void {
   document.addEventListener(
     'pointermove',
     ({ pointerType, clientX, clientY }) => {
-      if (pointerType !== 'mouse' || !shown.onScreen || asleep) return;
+      if (pointerType !== 'mouse' || !shown.onScreen || document.hidden || asleep || isPublicHidden()) return;
       const { left, top, width } = stage.getBoundingClientRect();
+      if (width <= 0) return;
       const x = clientX - (left + width * 0.49);
       const y = clientY - (top + width * 0.4);
       // Close to him his eyes move less, so he does not squint at his own nose.
@@ -219,6 +252,14 @@ export function initHomeHero(): void {
     { passive: true },
   );
   document.documentElement.addEventListener('pointerleave', () => mynt.look(null));
+
+  // When signed in on the dashboard, the public hero is hidden by CSS. Skip
+  // running initial animations/timers now; IntersectionObserver will wake him
+  // if the user later navigates to the public view (e.g. /#kronel).
+  if (isPublicHidden()) {
+    introDone = true;
+    return;
+  }
 
   // A phrase that lit up before this script was ready has already sent its event,
   // so join in at the one being read now. Before the first one he waves.

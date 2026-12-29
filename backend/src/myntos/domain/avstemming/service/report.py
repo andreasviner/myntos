@@ -10,9 +10,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.avstemming import skatt_booking
-from myntos.domain.avstemming.service.balances import _cumulative_balances, _year_balances
+from myntos.domain.avstemming.service.balances import (
+    _cumulative_balances,
+    _year_period_balances,
+)
 from myntos.domain.avstemming.service.bank import _check_bank
-from myntos.domain.avstemming.service.payroll_tax import _check_payroll, _check_tax
+from myntos.domain.avstemming.service.payroll_tax import (
+    _check_payroll,
+    _check_tax,
+    _payroll_gross_accounts,
+)
 from myntos.domain.avstemming.service.subledger_mva import _check_mva, _check_subledger
 from myntos.domain.avstemming.service.types import (
     CheckStatus,
@@ -29,7 +36,6 @@ from myntos.domain.ledger.chart import (
     HOLIDAY_PAY_PAYABLE_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
-    SALARY_EXPENSE_ACCOUNT,
     VAT_SETTLEMENT_ACCOUNT,
     WITHHOLDING_TAX_ACCOUNT,
 )
@@ -73,32 +79,45 @@ async def build_reconciliation(
         as_of=cutoff,
         account_numbers=(
             *bank_gl_accounts,
-            OUTPUT_VAT_ACCOUNT,
-            INPUT_VAT_ACCOUNT,
-            "2711",
-            VAT_SETTLEMENT_ACCOUNT,
             WITHHOLDING_TAX_ACCOUNT,
             AGA_PAYABLE_ACCOUNT,
             HOLIDAY_PAY_PAYABLE_ACCOUNT,
         ),
     )
-    ytd = await _year_balances(
+    vat_cum = await _cumulative_balances(
+        db,
+        company,
+        as_of=cutoff,
+        account_numbers=(
+            OUTPUT_VAT_ACCOUNT,
+            INPUT_VAT_ACCOUNT,
+            "2711",
+            VAT_SETTLEMENT_ACCOUNT,
+        ),
+        use_gl_posting_date=True,
+    )
+    gross_wage_accounts = await _payroll_gross_accounts(
+        db, company, year=year, month_to=cutoff.month
+    )
+    ytd = await _year_period_balances(
         db,
         company,
         year=year,
-        as_of=cutoff,
-        account_numbers=(SALARY_EXPENSE_ACCOUNT,),
+        month_to=cutoff.month,
+        account_numbers=gross_wage_accounts,
     )
 
     gl_bank_by_account: dict[str, Decimal] = {
         acc: _dr_minus_cr(cum, acc) for acc in bank_gl_accounts
     }
     gl_bank_total = sum(gl_bank_by_account.values(), start=ZERO).quantize(ORE)
-    bal_2700 = _cr_minus_dr(cum, OUTPUT_VAT_ACCOUNT)
-    bal_2710 = _dr_minus_cr(cum, INPUT_VAT_ACCOUNT)
-    bal_2711 = _dr_minus_cr(cum, "2711")
-    bal_2740 = _cr_minus_dr(cum, VAT_SETTLEMENT_ACCOUNT)
-    gl_5000_ytd = _dr_minus_cr(ytd, SALARY_EXPENSE_ACCOUNT)
+    bal_2700 = _cr_minus_dr(vat_cum, OUTPUT_VAT_ACCOUNT)
+    bal_2710 = _dr_minus_cr(vat_cum, INPUT_VAT_ACCOUNT)
+    bal_2711 = _dr_minus_cr(vat_cum, "2711")
+    bal_2740 = _cr_minus_dr(vat_cum, VAT_SETTLEMENT_ACCOUNT)
+    gl_5000_ytd = sum((_dr_minus_cr(ytd, acc) for acc in gross_wage_accounts), start=ZERO).quantize(
+        ORE
+    )
     closing_2600 = _cr_minus_dr(cum, WITHHOLDING_TAX_ACCOUNT)
     closing_2770 = _cr_minus_dr(cum, AGA_PAYABLE_ACCOUNT)
     closing_2940 = _cr_minus_dr(cum, HOLIDAY_PAY_PAYABLE_ACCOUNT)

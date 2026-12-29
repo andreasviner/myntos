@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import CompoundSelect, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
@@ -33,16 +33,18 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.mva import naering as naering_module
+from myntos.domain.mva._unlinked_settlement import (
+    _settlement_source_id,
+    unlinked_settlement_totals,
+)
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.errors import FilingNotSubmittableError
 from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaFilingElsewhere
 from myntos.domain.mva.periods import PeriodType, Termin
-from myntos.domain.mva.periods import terminer as build_terminer
 
 SETTLEMENT_ACCOUNT = "2740"
 ZERO = Decimal("0.00")
-_LATE_SETTLEMENT_WINDOW = timedelta(days=115)
-_SETTLEMENT_SOURCE_PREFIX = "MVA-"
+_IMPORT_INPUT_VAT_CODES: frozenset[str] = frozenset({"81", "83", "14", "15"})
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,12 @@ def _all_linked_settlement_vouchers(company: Company) -> CompoundSelect[tuple[in
 
 
 async def vat_balances(
-    db: AsyncSession, company: Company, termin: Termin, *, include_settlement: bool
+    db: AsyncSession,
+    company: Company,
+    termin: Termin,
+    *,
+    include_settlement: bool,
+    exclude_closed_omvendt: bool | None = None,
 ) -> VatBalances:
     query = (
         select(
@@ -92,6 +99,7 @@ async def vat_balances(
         .join(Journal, Journal.id == Transaction.journal_id)
         .where(
             Journal.company_id == company.id,
+            Account.company_id == company.id,
             Transaction.posted_at.is_not(None),
             Transaction.gl_posting_date >= termin.start,
             Transaction.gl_posting_date <= termin.end,
@@ -106,6 +114,19 @@ async def vat_balances(
             *ledger_service.not_a_settlement(),
             Transaction.id.not_in(_all_linked_settlement_vouchers(company)),
         )
+        should_exclude = (
+            termin.period_type is not PeriodType.TRE_MAANEDER
+            if exclude_closed_omvendt is None
+            else exclude_closed_omvendt
+        )
+        if should_exclude:
+            from myntos.domain.mva import service as mva_service
+
+            omvendt_pks = await mva_service.closed_omvendt_tx_pks(
+                db, company, termin.start, termin.end
+            )
+            if omvendt_pks:
+                query = query.where(Transaction.id.not_in(omvendt_pks))
     output = ZERO
     input_ = ZERO
     import_input = ZERO
@@ -156,21 +177,27 @@ def _side(
 
 
 def _settlement_vouchers(
-    company: Company, termin: Termin, category: Meldingskategori
+    company: Company,
+    termin: Termin,
+    category: Meldingskategori,
+    *,
+    is_split: bool = True,
 ) -> CompoundSelect[tuple[int | None]]:
     """The vouchers that earlier filings of this term of this melding settled it with.
 
     A term recorded as filed from another program counts the old program's own
     settlement, when the statement was made from the voucher the import brought
     over: that voucher moved the term's VAT onto 2740 as surely as one of
-    Myntos's.
+    Myntos's. Uses the same category predicate as :func:`service._filings_where`
+    so single-melding ordinary category switches still recognise earlier linked
+    settlements while ``omvendtAvgiftsplikt`` stays strictly isolated.
     """
     term = (
         MvaFiling.company_id == company.id,
         MvaFiling.year == termin.year,
         MvaFiling.period_type == termin.period_type.value,
         MvaFiling.period_index == termin.index,
-        MvaFiling.category == category.value,
+        naering_module.filing_category_filter(category, is_split=is_split),
     )
     own = select(MvaFiling.settlement_transaction_pk).where(
         *term, MvaFiling.settlement_transaction_pk.is_not(None)
@@ -188,7 +215,12 @@ def _settlement_vouchers(
 
 
 async def _settled_already(
-    db: AsyncSession, company: Company, termin: Termin, category: Meldingskategori
+    db: AsyncSession,
+    company: Company,
+    termin: Termin,
+    category: Meldingskategori,
+    *,
+    is_split: bool = True,
 ) -> VatBalances:
     """What earlier filings of this term of this melding already moved onto 2740.
 
@@ -199,7 +231,7 @@ async def _settled_already(
     reversing a settlement voucher (for example when undoing «Sendt fra et annet
     program») restores the term's unsettled VAT balance cleanly.
     """
-    base = _settlement_vouchers(company, termin, category)
+    base = _settlement_vouchers(company, termin, category, is_split=is_split)
     rows = await db.execute(
         select(
             Account.account_number,
@@ -256,7 +288,7 @@ async def _rounding_to_settle(
     from myntos.domain.mva import service as mva_service
 
     melding = await mva_service.build_melding(db, company, termin, naering, setup)
-    base = _settlement_vouchers(company, termin, naering.category)
+    base = _settlement_vouchers(company, termin, naering.category, is_split=setup.is_split)
     debit, credit = (
         await db.execute(
             select(func.sum(TransactionLine.debit), func.sum(TransactionLine.credit))
@@ -275,140 +307,39 @@ async def _rounding_to_settle(
             )
         )
     ).one()
-    return melding.rounding - ((credit or ZERO) - (debit or ZERO))
-
-
-def _settlement_source_id(termin: Termin, category: Meldingskategori) -> str:
-    """Canonical ``source_document_id`` tagging a settlement voucher to its exact term."""
-    return (
-        f"{_SETTLEMENT_SOURCE_PREFIX}{termin.year}-{termin.period_type.value}-"
-        f"{termin.index}-{category.value}"
+    _, unlinked_rounding = await _unlinked_settlement_totals(
+        db,
+        company,
+        termin,
+        naering.category,
+        is_split=setup.is_split,
+        tagged_only=setup.is_split,
     )
+    return melding.rounding - ((credit or ZERO) - (debit or ZERO)) - unlinked_rounding
 
 
-def _parse_settlement_source_id(
-    raw: str | None,
-) -> tuple[Termin, Meldingskategori] | None:
-    """Parse ``MVA-<year>-<period_type>-<index>-<category>`` back into ``(Termin, category)``."""
-    if not raw or not raw.startswith(_SETTLEMENT_SOURCE_PREFIX):
-        return None
-    parts = raw[len(_SETTLEMENT_SOURCE_PREFIX) :].split("-", 3)
-    if len(parts) != 4:
-        return None
-    year_str, period_str, idx_str, cat_str = parts
-    try:
-        termin = Termin(PeriodType(period_str), int(year_str), int(idx_str))
-        category = Meldingskategori(cat_str)
-    except (ValueError, KeyError):
-        return None
-    return termin, category
-
-
-def _settlement_day_for(company: Company, termin: Termin) -> date:
-    return termin.end if company.wound_up_on is None else min(termin.end, company.wound_up_on)
-
-
-def _match_term_from_description(
-    description: str | None,
-    candidates: Sequence[Termin],
-    posting_date: date,
-    company: Company,
-) -> Termin | None:
-    """Identify a term explicitly named in a settlement voucher's description."""
-    desc_l = (description or "").strip().lower()
-    if not desc_l:
-        return None
-
-    exact_label = [t for t in candidates if t.label.lower() in desc_l]
-    if len(exact_label) == 1:
-        return exact_label[0]
-
-    name_and_year = [t for t in candidates if t.name.lower() in desc_l and str(t.year) in desc_l]
-    if len(name_and_year) == 1:
-        return name_and_year[0]
-
-    recent = [
-        t
-        for t in candidates
-        if _settlement_day_for(company, t)
-        <= posting_date
-        <= _settlement_day_for(company, t) + _LATE_SETTLEMENT_WINDOW
-    ]
-    if not recent:
-        return None
-
-    by_name = [t for t in recent if t.name.lower() in desc_l]
-    if len(by_name) == 1:
-        return by_name[0]
-
-    by_ordinal = [
-        t
-        for t in recent
-        if t.period_type is not PeriodType.AAR
-        and re.search(
-            rf"(?<!\d){t.index}\.\s*termin(?!\d)|(?<!\d)termin\s+{t.index}(?!\d)",
-            desc_l,
-        )
-    ]
-    if len(by_ordinal) == 1:
-        return by_ordinal[0]
-
-    return None
-
-
-async def _resolve_unlinked_settlement_owner(
+async def _unlinked_settlement_totals(
     db: AsyncSession,
-    *,
     company: Company,
-    tx: Transaction,
-    moved: VatBalances,
-    period_type: PeriodType,
-    booked_cache: dict[Termin, VatBalances],
-) -> tuple[Termin, Meldingskategori | None] | None:
-    """Assign an unlinked settlement voucher deterministically to at most one term."""
-    parsed = _parse_settlement_source_id(tx.source_document_id)
-    if parsed is not None:
-        return parsed
+    termin: Termin,
+    category: Meldingskategori,
+    *,
+    is_split: bool = False,
+    tagged_only: bool = False,
+) -> tuple[VatBalances, Decimal]:
+    async def _load_booked(cand: Termin) -> VatBalances:
+        return await vat_balances(db, company, cand, include_settlement=False)
 
-    d = tx.gl_posting_date
-    candidates: list[Termin] = []
-    for y in (d.year - 1, d.year):
-        if 2000 <= y <= 2100:
-            candidates.extend(build_terminer(period_type, y))
-
-    described = _match_term_from_description(tx.description, candidates, d, company)
-    if described is not None:
-        return described, None
-
-    same_day = [t for t in candidates if _settlement_day_for(company, t) == d]
-    if len(same_day) == 1:
-        return same_day[0], None
-
-    ended = [
-        t
-        for t in candidates
-        if _settlement_day_for(company, t)
-        < d
-        <= _settlement_day_for(company, t) + _LATE_SETTLEMENT_WINDOW
-    ]
-    if not ended:
-        return None
-
-    exact_amount_matches: list[Termin] = []
-    for cand in ended:
-        if cand not in booked_cache:
-            booked_cache[cand] = await vat_balances(db, company, cand, include_settlement=False)
-        booked = booked_cache[cand]
-        if (
-            booked.output == moved.output
-            and booked.input == moved.input
-            and booked.import_input == moved.import_input
-        ):
-            exact_amount_matches.append(cand)
-    if exact_amount_matches:
-        return max(exact_amount_matches, key=lambda t: t.end), None
-
-    return max(ended, key=lambda t: t.end), None
+    return await unlinked_settlement_totals(
+        db,
+        company,
+        termin,
+        category,
+        linked_vouchers=_all_linked_settlement_vouchers(company),
+        load_booked=_load_booked,
+        is_split=is_split,
+        tagged_only=tagged_only,
+    )
 
 
 async def _unlinked_settlements_for_term(
@@ -417,117 +348,18 @@ async def _unlinked_settlements_for_term(
     termin: Termin,
     category: Meldingskategori,
     *,
+    is_split: bool = False,
     tagged_only: bool = False,
 ) -> VatBalances:
-    """Unlinked settlement vouchers belonging to ``termin`` (on-time or posted late).
-
-    Assigns every unlinked settlement voucher deterministically to at most one
-    term via (1) canonical ``source_document_id`` tag, (2) term label/ordinal in
-    the description, (3) exact term closing date, or (4) nearest/exact-amount
-    ended term within 115 days before a late posting date. This ensures a late
-    settlement (e.g. Jan-Feb settled on 10 April) closes its own term (blocking
-    double-posting) without ever polluting or reversing the next term (Mar-Apr).
-    """
-    expected_src = _settlement_source_id(termin, category)
-    date_filter = (
-        (Transaction.source_document_id == expected_src)
-        if tagged_only
-        else or_(
-            Transaction.source_document_id == expected_src,
-            (
-                (Transaction.gl_posting_date >= termin.start)
-                & (Transaction.gl_posting_date <= termin.end + _LATE_SETTLEMENT_WINDOW)
-            ),
-        )
+    balances, _ = await _unlinked_settlement_totals(
+        db,
+        company,
+        termin,
+        category,
+        is_split=is_split,
+        tagged_only=tagged_only,
     )
-    roots = list(
-        await db.scalars(
-            select(Transaction)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Transaction.posted_at.is_not(None),
-                Transaction.reverses_transaction_pk.is_(None),
-                or_(
-                    Journal.journal_id == SETTLEMENT_JOURNAL_ID,
-                    Transaction.voucher_type == SETTLEMENT_VOUCHER_TYPE,
-                ),
-                Transaction.id.not_in(_all_linked_settlement_vouchers(company)),
-                date_filter,
-            )
-            .order_by(Transaction.gl_posting_date.asc(), Transaction.id.asc())
-        )
-    )
-    if not roots:
-        return VatBalances(output=ZERO, input=ZERO, import_input=ZERO)
-
-    root_ids = [r.id for r in roots]
-    line_rows = await db.execute(
-        select(
-            func.coalesce(Transaction.reverses_transaction_pk, Transaction.id),
-            Account.account_number,
-            func.sum(TransactionLine.debit),
-            func.sum(TransactionLine.credit),
-        )
-        .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
-        .join(Account, Account.id == TransactionLine.account_id)
-        .where(
-            Account.company_id == company.id,
-            Transaction.posted_at.is_not(None),
-            or_(
-                Transaction.id.in_(root_ids),
-                Transaction.reverses_transaction_pk.in_(root_ids),
-            ),
-            Account.account_number.in_(
-                (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT)
-            ),
-        )
-        .group_by(
-            func.coalesce(Transaction.reverses_transaction_pk, Transaction.id),
-            Account.account_number,
-        )
-    )
-    by_root: dict[int, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
-    for root_pk, number, debit, credit in line_rows:
-        if number == OUTPUT_VAT_ACCOUNT:
-            by_root[int(root_pk)][OUTPUT_VAT_ACCOUNT] += (debit or ZERO) - (credit or ZERO)
-        elif number == IMPORT_INPUT_VAT_ACCOUNT:
-            by_root[int(root_pk)][IMPORT_INPUT_VAT_ACCOUNT] += (credit or ZERO) - (debit or ZERO)
-        else:
-            by_root[int(root_pk)][INPUT_VAT_ACCOUNT] += (credit or ZERO) - (debit or ZERO)
-
-    booked_cache: dict[Termin, VatBalances] = {}
-    output = ZERO
-    input_ = ZERO
-    import_input = ZERO
-    for root in roots:
-        acc_map = by_root.get(root.id)
-        if not acc_map:
-            continue
-        moved = VatBalances(
-            output=acc_map[OUTPUT_VAT_ACCOUNT],
-            input=acc_map[INPUT_VAT_ACCOUNT],
-            import_input=acc_map[IMPORT_INPUT_VAT_ACCOUNT],
-        )
-        if moved.output == ZERO and moved.input == ZERO and moved.import_input == ZERO:
-            continue
-        owner = await _resolve_unlinked_settlement_owner(
-            db,
-            company=company,
-            tx=root,
-            moved=moved,
-            period_type=termin.period_type,
-            booked_cache=booked_cache,
-        )
-        if owner is None:
-            continue
-        owner_termin, owner_cat = owner
-        if owner_termin == termin and (owner_cat is None or owner_cat == category):
-            output += moved.output
-            input_ += moved.input
-            import_input += moved.import_input
-
-    return VatBalances(output=output, input=input_, import_input=import_input)
+    return balances
 
 
 async def to_settle(
@@ -561,10 +393,18 @@ async def to_settle(
         setup = await naering_module.load(db, company)
     chosen = naering if naering is not None else setup.main
     if not setup.is_split:
-        booked = await vat_balances(db, company, termin, include_settlement=False)
-        linked_settled = await _settled_already(db, company, termin, chosen.category)
+        booked = await vat_balances(
+            db,
+            company,
+            termin,
+            include_settlement=False,
+            exclude_closed_omvendt=(chosen.category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT),
+        )
+        linked_settled = await _settled_already(
+            db, company, termin, chosen.category, is_split=False
+        )
         unlinked_settled = await _unlinked_settlements_for_term(
-            db, company, termin, chosen.category
+            db, company, termin, chosen.category, is_split=False
         )
         return VatBalances(
             output=booked.output - linked_settled.output - unlinked_settled.output,
@@ -574,25 +414,21 @@ async def to_settle(
             ),
         )
     melding = await mva_service.build_melding(db, company, termin, chosen, setup)
-    already = await _settled_already(db, company, termin, chosen.category)
+    already = await _settled_already(db, company, termin, chosen.category, is_split=True)
     tagged_unlinked = await _unlinked_settlements_for_term(
-        db, company, termin, chosen.category, tagged_only=True
+        db, company, termin, chosen.category, is_split=True, tagged_only=True
     )
     already = VatBalances(
         output=already.output + tagged_unlinked.output,
         input=already.input + tagged_unlinked.input,
         import_input=already.import_input + tagged_unlinked.import_input,
     )
-    # Split-næring companies that also post deductible import VAT onto 2711 must
-    # clear 2711 separately from 2710 so 2711 does not drift while 2710 goes negative.
+    # Split-næring: only count 2711 lines on transactions carrying reportable
+    # import VAT codes (81/83/14/15) for chosen.category; uncoded 2711 stays
+    # untouched for reconciliation instead of corrupting 2710.
     import_rows = list(
         await db.execute(
-            select(
-                TransactionLine.transaction_pk,
-                Transaction.gl_posting_date,
-                TransactionLine.debit,
-                TransactionLine.credit,
-            )
+            select(TransactionLine.transaction_pk, TransactionLine.debit, TransactionLine.credit)
             .join(Account, Account.id == TransactionLine.account_id)
             .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -603,35 +439,51 @@ async def to_settle(
                 Transaction.gl_posting_date <= termin.end,
                 Account.account_number == IMPORT_INPUT_VAT_ACCOUNT,
                 *ledger_service.not_a_settlement(),
+                Transaction.id.not_in(_all_linked_settlement_vouchers(company)),
             )
         )
     )
     booked_import_input = ZERO
     if import_rows:
-        tx_pks = sorted({int(row[0]) for row in import_rows})
+        net_2711: dict[int, Decimal] = defaultdict(lambda: ZERO)
+        for tx_pk, debit, credit in import_rows:
+            net_2711[int(tx_pk)] += (debit or ZERO) - (credit or ZERO)
         basis_rows = list(
             await db.execute(
                 select(
                     TransactionLine.transaction_pk,
                     Transaction.gl_posting_date,
                     Account.account_number,
+                    TransactionLine.debit_tax_amount,
+                    TransactionLine.credit_tax_amount,
                 )
                 .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
                 .join(Account, Account.id == TransactionLine.account_id)
                 .join(TaxCode, TaxCode.id == TransactionLine.tax_code_id)
                 .where(
-                    TransactionLine.transaction_pk.in_(tx_pks),
+                    TransactionLine.transaction_pk.in_(sorted(net_2711)),
+                    TaxCode.company_id == company.id,
                     TaxCode.is_reportable.is_(True),
+                    TaxCode.standard_tax_code.in_(_IMPORT_INPUT_VAT_CODES),
                 )
+                .order_by(TransactionLine.transaction_pk.asc(), TransactionLine.id.asc())
             )
         )
-        tx_category: dict[int, Meldingskategori] = {}
-        for tx_pk, gl_date, acc_no in basis_rows:
-            tx_category.setdefault(int(tx_pk), setup.of_line(gl_date, str(acc_no)))
-        for tx_pk, _gl_date, debit, credit in import_rows:
-            owner = tx_category.get(int(tx_pk), setup.main.category)
-            if owner is chosen.category:
-                booked_import_input += (debit or ZERO) - (credit or ZERO)
+        cat_vat: dict[int, dict[Meldingskategori, Decimal]] = defaultdict(
+            lambda: defaultdict(lambda: ZERO)
+        )
+        for tx_pk, gl_date, acc_no, debit_tax, credit_tax in basis_rows:
+            cat = setup.of_line(gl_date, str(acc_no))
+            cat_vat[int(tx_pk)][cat] += (debit_tax or ZERO) - (credit_tax or ZERO)
+        for tx_pk, amount_2711 in net_2711.items():
+            cats = cat_vat.get(tx_pk)
+            if not cats:
+                continue
+            if len(cats) == 1:
+                if chosen.category in cats:
+                    booked_import_input += amount_2711
+            else:
+                booked_import_input += cats.get(chosen.category, ZERO)
 
     booked_regular_input = melding.booked_input_vat - booked_import_input
     return VatBalances(
@@ -657,7 +509,7 @@ async def post_settlement(
     ``mva_oppgjor``/``mva_tilgode`` clear total VAT owed. The melding is in whole
     kroner, so øre rounding goes on 7740 (:func:`_rounding_to_settle`).
     """
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    company = await naering_module.lock_company(db, company)
     if setup is None:
         setup = await naering_module.load(db, company)
     chosen = naering if naering is not None else setup.main
@@ -740,6 +592,43 @@ async def post_settlement(
     return transaction
 
 
+async def resolve_settlement_target(
+    db: AsyncSession,
+    company: Company,
+    filing: MvaFiling,
+    termin: Termin,
+) -> tuple[naering_module.Naeringer, naering_module.Naering]:
+    """Resolve fresh ``(setup, chosen)`` for settling an already-filed ``MvaFiling``.
+
+    Preserves the filing's own category whenever the company has since switched
+    between ``omvendtAvgiftsplikt`` and an ordinary category, so recovering a
+    missing 2740 settlement after a mid-year registration or deregistration
+    never tries to build an ordinary return under ``omvendtAvgiftsplikt``.
+    """
+    setup = await naering_module.load(db, company)
+    if filing.category == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
+        chosen = naering_module.Naering(
+            category=Meldingskategori.OMVENDT_AVGIFTSPLIKT,
+            period_type=termin.period_type,
+            is_main=True,
+        )
+        return naering_module.Naeringer(main=chosen), chosen
+    if setup.is_split:
+        return setup, replace(setup.get(filing.category), period_type=termin.period_type)
+    if setup.main.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        try:
+            filing_category = Meldingskategori(filing.category)
+        except ValueError:
+            filing_category = Meldingskategori.ALMINNELIG
+        chosen = naering_module.Naering(
+            category=filing_category,
+            period_type=termin.period_type,
+            is_main=True,
+        )
+        return naering_module.Naeringer(main=chosen), chosen
+    return setup, replace(setup.main, period_type=termin.period_type)
+
+
 async def post_settlement_for_filing(
     db: AsyncSession,
     *,
@@ -756,6 +645,19 @@ async def post_settlement_for_filing(
     """
     from myntos.domain.mva import service as mva_service
 
+    # Canonical lock order: Company -> MvaFiling -> FinancialYear -> Journal.
+    # Re-fetch MvaFiling under lock so concurrent settlement calls cannot
+    # double-post a 2740 voucher and overwrite settlement_transaction_pk.
+    company = await naering_module.lock_company(db, company)
+    locked_filing = await db.scalar(
+        select(MvaFiling)
+        .where(MvaFiling.id == filing.id, MvaFiling.company_id == company.id)
+        .options(selectinload(MvaFiling.elsewhere), selectinload(MvaFiling.documents))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_filing is not None:
+        filing = locked_filing
     if not FilingStatus(filing.status).is_filed:
         raise FilingNotSubmittableError(
             "kan ikke bokføre mva-oppgjør for en melding som ikke er sendt inn"
@@ -763,16 +665,14 @@ async def post_settlement_for_filing(
     if filing.settlement_transaction_pk is not None:
         return None
     termin = mva_service.termin_of_filing(filing)
-    setup = await naering_module.load(db, company)
-    base_chosen = setup.get(filing.category) if setup.is_split else setup.main
-    chosen = replace(base_chosen, period_type=termin.period_type)
+    settlement_setup, chosen = await resolve_settlement_target(db, company, filing, termin)
     settlement = await post_settlement(
         db,
         company=company,
         termin=termin,
         created_by_user_id=created_by_user_id,
         naering=chosen,
-        setup=setup,
+        setup=settlement_setup,
     )
     if settlement is not None:
         filing.settlement_transaction_pk = settlement.id
@@ -858,9 +758,12 @@ async def unsettled_terms(db: AsyncSession, company: Company, year: int) -> list
     """
     from myntos.domain.mva import service as mva_service
 
-    if not vatstatus.was_registered_during(company, date(year, 1, 1), date(year, 12, 31)):
-        return []
     setup = await naering_module.load(db, company)
+    if (
+        setup.main.category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        and not vatstatus.was_registered_during(company, date(year, 1, 1), date(year, 12, 31))
+    ):
+        return []
     labels: list[str] = []
     if not setup.is_split:
         effective = await mva_service.effective_naering_for_year(

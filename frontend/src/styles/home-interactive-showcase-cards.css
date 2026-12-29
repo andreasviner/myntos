@@ -30,7 +30,6 @@
   font-weight: 620;
   background: var(--accent-soft);
   color: var(--accent);
-  border: 1px solid var(--accent-line);
 }
 
 .his-compact-card__head {
@@ -309,7 +308,6 @@
   font-weight: 650;
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
   border-radius: var(--radius-pill);
 }
 
@@ -385,7 +383,6 @@
   margin-top: 0.46rem;
   padding: 0.48rem 0.68rem;
   border-radius: var(--radius-small);
-  border: 1px solid var(--accent-line);
   background: var(--accent-soft);
   display: flex;
   flex-wrap: wrap;

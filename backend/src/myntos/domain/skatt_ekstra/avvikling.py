@@ -22,39 +22,43 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.aarsregnskap.models import (
-    AarsregnskapDraft,
-    AarsregnskapFiling,
-    AarsregnskapFilingStatus,
-)
+from myntos.aarsregnskap.pdf import _fmt_date
 from myntos.aksjonaer.models import (
     AksjonaerFiling,
     AksjonaerFilingStatus,
-    ShareClass,
     Shareholder,
 )
 from myntos.core.clock import oslo_today, utc_now
 from myntos.core.formatting import filename_orgnr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
-from myntos.domain.ledger.chart import IMPORT_JOURNAL_ID, OPENING_JOURNAL_ID
+from myntos.domain.ledger import vatstatus
+from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import (
     Company,
     FinancialYear,
-    Journal,
-    Transaction,
-    TransactionLine,
 )
-from myntos.domain.mva.models import FilingStatus, MvaFiling
-from myntos.domain.skatt_ekstra._common import ZERO
+from myntos.domain.mva import naering as naering_module
+from myntos.domain.mva import service as mva_service
+from myntos.domain.mva.codes import Meldingskategori
+from myntos.domain.skatt_ekstra._avvikling_yearend import (
+    StandaloneStepStatus as StandaloneStepStatus,
+)
+from myntos.domain.skatt_ekstra._avvikling_yearend import (
+    StandaloneYearEndStatus as StandaloneYearEndStatus,
+)
+from myntos.domain.skatt_ekstra._avvikling_yearend import (
+    standalone_yearend_status as standalone_yearend_status,
+)
+from myntos.domain.skatt_ekstra._common import has_nul_byte
 from myntos.domain.skatt_ekstra.errors import InvalidLiquidationDataError
 from myntos.domain.skatt_ekstra.models import LiquidationCase
-from myntos.saft.models import ImportPurpose, ImportStatus, SaftImport
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 CREDITOR_NOTICE_DAYS = 42  # 6 weeks statutory creditor notice (aksjeloven § 16-4)
@@ -139,22 +143,42 @@ async def _detect_liquidation_facts(
     )
     auto_rf1086 = any(s == AksjonaerFilingStatus.BEKREFTET.value for s in rf_statuses)
 
-    if not company.vat_registered:
+    end_day = (
+        company.wound_up_on
+        if company.wound_up_on is not None and company.wound_up_on.year == ref_year
+        else date(ref_year, 12, 31)
+    )
+    setup = await naering_module.load(db, company)
+    has_omvendt = any(
+        chosen.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT for chosen in setup.all
+    )
+    if not has_omvendt and not vatstatus.was_registered_during(
+        company, date(ref_year, 1, 1), end_day
+    ):
         auto_mva = True
     else:
-        mva_statuses = list(
-            await db.scalars(
-                select(MvaFiling.status).where(
-                    MvaFiling.company_id == company.id,
-                    MvaFiling.year == ref_year,
-                )
-            )
-        )
-        auto_mva = any(
-            FilingStatus(s).closes_term
-            for s in mva_statuses
-            if s in {m.value for m in FilingStatus}
-        )
+        all_required_closed = True
+        for chosen in setup.all:
+            eff = await mva_service.effective_naering_for_year(db, company, chosen, setup, ref_year)
+            is_omvendt = eff.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+            if not is_omvendt and not vatstatus.was_registered_during(
+                company, date(ref_year, 1, 1), end_day
+            ):
+                continue
+            closing = await mva_service.closing_filings(db, company, eff, setup, [ref_year])
+            for termin in eff.terminer(ref_year):
+                if termin.start > end_day:
+                    continue
+                if not is_omvendt and not vatstatus.was_registered_during(
+                    company, termin.start, min(termin.end, end_day)
+                ):
+                    continue
+                if (ref_year, termin.index) not in closing:
+                    all_required_closed = False
+                    break
+            if not all_required_closed:
+                break
+        auto_mva = all_required_closed
 
     return auto_mva, auto_closing, auto_forhaands, auto_rf1086
 
@@ -176,7 +200,9 @@ def _build_liquidation_view(
         else (case.creditor_deadline_date if case is not None else None)
     )
     days_left = (creditor_deadline - today).days if creditor_deadline is not None else None
-    notice_expired = days_left is not None and days_left <= 0
+    # Aksjeloven § 16-4 gives creditors through the entire 6-week deadline day
+    # (days_left == 0 is still within the window; expired only once today > deadline).
+    notice_expired = days_left is not None and days_left < 0
 
     board_done = case.board_resolution_done if case is not None else False
     gm_done = case.gm_resolution_done if case is not None else False
@@ -198,9 +224,14 @@ def _build_liquidation_view(
             "slettemelding kan sendes når skatt og gjeld er gjort opp."
             if notice_expired and creditor_deadline is not None
             else (
-                f"Kreditorvarsel løper til {creditor_deadline:%d.%m.%Y} ({days_left} dager igjen)."
-                if creditor_deadline is not None
-                else ""
+                f"Kreditorfristen løper ut i dag ({creditor_deadline:%d.%m.%Y})."
+                if days_left == 0 and creditor_deadline is not None
+                else (
+                    f"Kreditorvarsel løper til {creditor_deadline:%d.%m.%Y} "
+                    f"({days_left} dager igjen)."
+                    if creditor_deadline is not None
+                    else ""
+                )
             )
         )
     )
@@ -396,6 +427,15 @@ async def upsert_liquidation_case(
     today: date | None = None,
 ) -> LiquidationStatusView:
     """Create or update the company's guided AS liquidation checklist."""
+    if has_nul_byte(notes):
+        raise InvalidLiquidationDataError("feltet inneholder ugyldige tegn")
+    for label, dt in (
+        ("dato for oppløsningsvedtak", dissolution_decision_date),
+        ("dato for oppløsningsmelding", brreg_notice_filed_date),
+        ("dato for slettemelding", brreg_deletion_filed_date),
+    ):
+        if dt is not None and not 1900 <= dt.year <= 2100:
+            raise InvalidLiquidationDataError(f"ugyldig {label}: {dt.isoformat()}")
     if brreg_notice_filed_date is not None and brreg_notice_filed_date < dissolution_decision_date:
         raise InvalidLiquidationDataError(
             "dato for oppløsningsmelding til Brønnøysund kan ikke være før oppløsningsvedtaket"
@@ -405,63 +445,73 @@ async def upsert_liquidation_case(
         if brreg_notice_filed_date is not None
         else None
     )
-    if (
-        brreg_deletion_filed_date is not None
-        and creditor_deadline is not None
-        and brreg_deletion_filed_date < creditor_deadline
-    ):
-        raise InvalidLiquidationDataError(
-            f"slettemelding til Brønnøysund kan ikke sendes før kreditorfristen "
-            f"({creditor_deadline:%d.%m.%Y}, 6 uker etter kunngjort oppløsningsmelding)"
-        )
+    if brreg_deletion_filed_date is not None:
+        if brreg_notice_filed_date is None or creditor_deadline is None:
+            raise InvalidLiquidationDataError(
+                "oppløsningsmelding til Brønnøysund (aksjeloven § 16-4) må registreres før "
+                "slettemelding"
+            )
+        if brreg_deletion_filed_date <= creditor_deadline:
+            raise InvalidLiquidationDataError(
+                f"slettemelding til Brønnøysund kan ikke sendes før etter kreditorfristen "
+                f"({creditor_deadline:%d.%m.%Y}, 6 uker etter kunngjort oppløsningsmelding)"
+            )
 
-    case = await db.scalar(select(LiquidationCase).where(LiquidationCase.company_id == company.id))
+    # Lock the open parent Company row FOR NO KEY UPDATE so concurrent initial
+    # PUTs serialize cleanly without blocking FK checks, and wrap the insert in
+    # a savepoint retry for any race.
+    locked_company_id = await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    if locked_company_id is None:
+        raise CompanyNotFoundError("finner ikke selskapet")
+    case_stmt = (
+        select(LiquidationCase)
+        .where(LiquidationCase.company_id == company.id)
+        .execution_options(populate_existing=True)
+    )
+    case = await db.scalar(case_stmt)
     now = utc_now()
+    cleaned_notes = notes.strip()[:2000]
+
+    def _apply_fields(target: LiquidationCase) -> None:
+        target.dissolution_decision_date = dissolution_decision_date
+        target.brreg_notice_filed_date = brreg_notice_filed_date
+        target.creditor_deadline_date = creditor_deadline
+        target.board_resolution_done = board_resolution_done
+        target.gm_resolution_done = gm_resolution_done
+        target.final_mva_done = final_mva_done
+        target.closing_done = closing_done
+        target.forhaandsfastsetting_done = forhaandsfastsetting_done
+        target.rf1086_likvidasjon_done = rf1086_likvidasjon_done
+        target.archive_exported_done = archive_exported_done
+        target.brreg_deletion_filed_date = brreg_deletion_filed_date
+        target.notes = cleaned_notes
+        target.updated_by_user_id = updated_by_user_id
+        target.updated_at = now
+
     if case is None:
-        case = LiquidationCase(
-            company_id=company.id,
-            dissolution_decision_date=dissolution_decision_date,
-            brreg_notice_filed_date=brreg_notice_filed_date,
-            creditor_deadline_date=creditor_deadline,
-            board_resolution_done=board_resolution_done,
-            gm_resolution_done=gm_resolution_done,
-            final_mva_done=final_mva_done,
-            closing_done=closing_done,
-            forhaandsfastsetting_done=forhaandsfastsetting_done,
-            rf1086_likvidasjon_done=rf1086_likvidasjon_done,
-            archive_exported_done=archive_exported_done,
-            brreg_deletion_filed_date=brreg_deletion_filed_date,
-            notes=notes.strip()[:2000],
-            updated_by_user_id=updated_by_user_id,
-            updated_at=now,
-        )
-        db.add(case)
+        new_case = LiquidationCase(company_id=company.id)
+        _apply_fields(new_case)
+        try:
+            async with db.begin_nested():
+                db.add(new_case)
+                await db.flush()
+        except IntegrityError:
+            case = await db.scalar(case_stmt)
+            if case is None:
+                raise
+            _apply_fields(case)
+            await db.flush()
     else:
-        case.dissolution_decision_date = dissolution_decision_date
-        case.brreg_notice_filed_date = brreg_notice_filed_date
-        case.creditor_deadline_date = creditor_deadline
-        case.board_resolution_done = board_resolution_done
-        case.gm_resolution_done = gm_resolution_done
-        case.final_mva_done = final_mva_done
-        case.closing_done = closing_done
-        case.forhaandsfastsetting_done = forhaandsfastsetting_done
-        case.rf1086_likvidasjon_done = rf1086_likvidasjon_done
-        case.archive_exported_done = archive_exported_done
-        case.brreg_deletion_filed_date = brreg_deletion_filed_date
-        case.notes = notes.strip()[:2000]
-        case.updated_by_user_id = updated_by_user_id
-        case.updated_at = now
-    await db.flush()
+        _apply_fields(case)
+        await db.flush()
     return await get_liquidation_status(db, company=company, today=today)
 
 
 # --- Pure-Python A4 Protocol PDF Generators -------------------------------------
-
-
-def _fmt_date(value: date | None) -> str:
-    if value is None:
-        return "___.___.______"
-    return value.strftime("%d.%m.%Y")
 
 
 class _ProtocolPdf:
@@ -683,13 +733,18 @@ async def generate_liquidation_protocol_pdf(
         raise InvalidLiquidationDataError(
             "ugyldig protokolltype: bruk 'styre' eller 'generalforsamling'"
         )
+    if any(has_nul_byte(v) for v in (meeting_place, chair_name, cosigner_name)):
+        raise InvalidLiquidationDataError("feltet inneholder ugyldige tegn")
+    safe_place = strip_illegal_xml_chars(meeting_place) if meeting_place else None
+    safe_chair = strip_illegal_xml_chars(chair_name) if chair_name else None
+    safe_cosigner = strip_illegal_xml_chars(cosigner_name) if cosigner_name else None
     case = await db.scalar(select(LiquidationCase).where(LiquidationCase.company_id == company.id))
     if cleaned == "styre":
         pdf_bytes = render_board_dissolution_pdf(
             company=company,
             case=case,
-            meeting_place=meeting_place,
-            chair_name=chair_name,
+            meeting_place=safe_place,
+            chair_name=safe_chair,
         )
         return (
             f"styrevedtak-opplosning-{filename_orgnr(company.orgnr, company_id=company.id)}.pdf",
@@ -707,314 +762,9 @@ async def generate_liquidation_protocol_pdf(
         company=company,
         case=case,
         shareholders=shareholders,
-        meeting_place=meeting_place,
-        chair_name=chair_name,
-        cosigner_name=cosigner_name,
+        meeting_place=safe_place,
+        chair_name=safe_chair,
+        cosigner_name=safe_cosigner,
     )
     slug = filename_orgnr(company.orgnr, company_id=company.id)
     return f"generalforsamlingsprotokoll-opplosning-{slug}.pdf", pdf_bytes
-
-
-# --- Standalone SAF-T Year-End Readiness (#50) -----------------------------------
-
-
-@dataclass(frozen=True)
-class StandaloneStepStatus:
-    key: str
-    order: int
-    title: str
-    status: str  # "done" | "pending" | "not_applicable"
-    detail: str
-    action_url: str
-
-
-@dataclass(frozen=True)
-class StandaloneYearEndStatus:
-    year: int
-    organisation_form: str | None
-    voucher_count: int
-    imported_voucher_count: int
-    total_debit: Decimal
-    total_credit: Decimal
-    trial_balance_balanced: bool
-    completed_steps: int
-    applicable_steps: int
-    completion_percent: int
-    all_done: bool
-    next_recommended_action: str | None
-    next_recommended_url: str | None
-    steps: tuple[StandaloneStepStatus, ...]
-
-
-async def standalone_yearend_status(
-    db: AsyncSession, *, company: Company, year: int
-) -> StandaloneYearEndStatus:
-    """Assess SAF-T import -> opening balance -> closing -> skattemelding -> RR-0002 -> RF-1086."""
-    if not 2000 <= year <= 2100:
-        raise InvalidLiquidationDataError(f"ugyldig regnskapsår: {year}")
-
-    org_form = (company.organisation_form or "").strip().upper() or None
-    is_enk = org_form == "ENK"
-
-    # 1. SAF-T import / posted vouchers
-    saft_posted_count = int(
-        await db.scalar(
-            select(func.count(SaftImport.id)).where(
-                SaftImport.company_id == company.id,
-                SaftImport.purpose == ImportPurpose.IMPORT.value,
-                SaftImport.status == ImportStatus.POSTED.value,
-            )
-        )
-        or 0
-    )
-    imported_vouchers = int(
-        await db.scalar(
-            select(func.count(Transaction.id))
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Journal.journal_id == IMPORT_JOURNAL_ID,
-                Transaction.financial_year == year,
-                Transaction.posted_at.is_not(None),
-            )
-        )
-        or 0
-    )
-    total_vouchers = int(
-        await db.scalar(
-            select(func.count(Transaction.id))
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Transaction.financial_year == year,
-                Transaction.posted_at.is_not(None),
-            )
-        )
-        or 0
-    )
-    saft_done = saft_posted_count > 0 or imported_vouchers > 0 or total_vouchers > 0
-
-    # 2. Opening balance / prior year rollover
-    ib_count = int(
-        await db.scalar(
-            select(func.count(Transaction.id))
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Journal.journal_id == OPENING_JOURNAL_ID,
-                Transaction.financial_year == year,
-                Transaction.posted_at.is_not(None),
-            )
-        )
-        or 0
-    )
-    prior_fy = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year == year - 1,
-        )
-    )
-    opening_done = ib_count > 0 or (prior_fy is not None and prior_fy.closed_at is not None)
-
-    # Trial balance sum check
-    tb_row = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(TransactionLine.debit), ZERO),
-                func.coalesce(func.sum(TransactionLine.credit), ZERO),
-            )
-            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Transaction.financial_year == year,
-                Transaction.posted_at.is_not(None),
-            )
-        )
-    ).one()
-    total_debit = Decimal(tb_row[0]).quantize(Decimal("0.01"))
-    total_credit = Decimal(tb_row[1]).quantize(Decimal("0.01"))
-    balanced = total_vouchers > 0 and total_debit == total_credit
-
-    # 3. Year-end closing
-    fy = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year == year,
-        )
-    )
-    closing_done = fy is not None and fy.closed_at is not None
-
-    # 4. Skattemelding
-    skatt_rows = list(
-        await db.scalars(
-            select(SkattemeldingFiling.status).where(
-                SkattemeldingFiling.company_id == company.id,
-                SkattemeldingFiling.year == year,
-            )
-        )
-    )
-    skatt_filed = any(
-        SkattemeldingStatus(s).is_filed
-        for s in skatt_rows
-        if s in {m.value for m in SkattemeldingStatus}
-    )
-
-    # 5. Årsregnskap (RR-0002, AS only)
-    rr_filed = False
-    rr_has_draft = False
-    if not is_enk:
-        rr_statuses = list(
-            await db.scalars(
-                select(AarsregnskapFiling.status).where(
-                    AarsregnskapFiling.company_id == company.id,
-                    AarsregnskapFiling.year == year,
-                )
-            )
-        )
-        rr_filed = any(
-            AarsregnskapFilingStatus(s).is_filed
-            for s in rr_statuses
-            if s in {m.value for m in AarsregnskapFilingStatus}
-        )
-        rr_draft = await db.scalar(
-            select(AarsregnskapDraft.id).where(
-                AarsregnskapDraft.company_id == company.id,
-                AarsregnskapDraft.year == year,
-            )
-        )
-        rr_has_draft = rr_draft is not None
-
-    # 6. RF-1086 (AS only)
-    rf_filed = False
-    rf_has_classes = False
-    if not is_enk:
-        rf_statuses = list(
-            await db.scalars(
-                select(AksjonaerFiling.status).where(
-                    AksjonaerFiling.company_id == company.id,
-                    AksjonaerFiling.year == year,
-                )
-            )
-        )
-        rf_filed = any(s == AksjonaerFilingStatus.BEKREFTET.value for s in rf_statuses)
-        rf_has_classes = (
-            await db.scalar(
-                select(func.count(ShareClass.id)).where(ShareClass.company_id == company.id)
-            )
-            or 0
-        ) > 0
-
-    steps = (
-        StandaloneStepStatus(
-            key="saft_import",
-            order=1,
-            title="Importer SAF-T eller bokførte bilag for året",
-            status="done" if saft_done else "pending",
-            detail=(
-                f"{total_vouchers} bokførte bilag for {year} ({imported_vouchers} importert via "
-                "SAF-T)."
-                if saft_done
-                else f"Last opp SAF-T-filen fra det gamle regnskapsprogrammet for {year}."
-            ),
-            action_url="/tidligere-program/",
-        ),
-        StandaloneStepStatus(
-            key="opening_balance",
-            order=2,
-            title="Inngående balanse og balansert saldobalanse",
-            status="done" if (opening_done and balanced) else "pending",
-            detail=(
-                f"Inngående balanse er på plass og hovedboken balanserer ({total_debit} kr)."
-                if opening_done and balanced
-                else "Kontroller inngående balanse (IB) eller avslutt fjoråret før årsavslutning."
-            ),
-            action_url="/inngaende-balanse/",
-        ),
-        StandaloneStepStatus(
-            key="year_end_closing",
-            order=3,
-            title="Årsavslutning og disponering",
-            status="done" if closing_done else "pending",
-            detail=(
-                f"Regnskapsåret {year} er avsluttet og låst."
-                if closing_done
-                else f"Beregn skattekostnad, disponer årsresultatet og avslutt {year}."
-            ),
-            action_url="/arsavslutning/",
-        ),
-        StandaloneStepStatus(
-            key="skattemelding",
-            order=4,
-            title="Skattemelding og næringsspesifikasjon",
-            status="done" if skatt_filed else "pending",
-            detail=(
-                f"Skattemeldingen for {year} er levert til Skatteetaten."
-                if skatt_filed
-                else f"Kontroller og send skattemeldingen for {year} via Altinn."
-            ),
-            action_url="/skattemelding/",
-        ),
-        StandaloneStepStatus(
-            key="aarsregnskap",
-            order=5,
-            title="Årsregnskap (RR-0002) til Regnskapsregisteret",
-            status="not_applicable" if is_enk else ("done" if rr_filed else "pending"),
-            detail=(
-                "Gjelder ikke enkeltpersonforetak (ENK)."
-                if is_enk
-                else (
-                    f"Årsregnskapet for {year} er signert/mottatt hos Brønnøysundregistrene."
-                    if rr_filed
-                    else (
-                        "Utkast er opprettet. Ferdigstill noter, protokoll og innsending."
-                        if rr_has_draft
-                        else f"Opprett og send årsregnskap (RR-0002) for {year}."
-                    )
-                )
-            ),
-            action_url="/aarsregnskap/",
-        ),
-        StandaloneStepStatus(
-            key="rf1086",
-            order=6,
-            title="Aksjonærregisteroppgaven (RF-1086)",
-            status="not_applicable" if is_enk else ("done" if rf_filed else "pending"),
-            detail=(
-                "Gjelder ikke enkeltpersonforetak (ENK)."
-                if is_enk
-                else (
-                    f"RF-1086 for {year} er bekreftet levert til Skatteetaten."
-                    if rf_filed
-                    else (
-                        "Aksjeklasser er registrert. Send RF-1086 innen 31. januar."
-                        if rf_has_classes
-                        else f"Registrer aksjeeierbok og lever RF-1086 for {year}."
-                    )
-                )
-            ),
-            action_url="/aksjonaer/",
-        ),
-    )
-
-    applicable = [s for s in steps if s.status != "not_applicable"]
-    completed = sum(1 for s in applicable if s.status == "done")
-    pct = round((completed / len(applicable)) * 100) if applicable else 100
-    next_pending = next((s for s in applicable if s.status == "pending"), None)
-
-    return StandaloneYearEndStatus(
-        year=year,
-        organisation_form=org_form,
-        voucher_count=total_vouchers,
-        imported_voucher_count=imported_vouchers,
-        total_debit=total_debit,
-        total_credit=total_credit,
-        trial_balance_balanced=balanced,
-        completed_steps=completed,
-        applicable_steps=len(applicable),
-        completion_percent=pct,
-        all_done=next_pending is None,
-        next_recommended_action=next_pending.title if next_pending is not None else None,
-        next_recommended_url=next_pending.action_url if next_pending is not None else None,
-        steps=steps,
-    )

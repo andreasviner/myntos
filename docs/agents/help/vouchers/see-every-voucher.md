@@ -28,8 +28,10 @@ non-reversed voucher here (append-only archive under bokføringsloven § 13).
 
 ## Before they start
 
-Any role, «Leser» included, can read vouchers. Attaching a file with «Legg ved
-bilag» needs the role «Medlem», «Administrator» or «Eier».
+Any role with access to the books («Leser», «Revisor», «Medlem»,
+«Regnskapsfører», «Administrator» or «Eier») can read vouchers. Attaching a file
+with «Legg ved bilag» needs the role «Medlem», «Regnskapsfører», «Administrator»
+or «Eier».
 
 ## Steps
 

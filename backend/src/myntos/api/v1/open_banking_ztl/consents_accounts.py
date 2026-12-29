@@ -19,9 +19,11 @@ from myntos.api.deps import (
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.error_messages_en import localize_text, translate_error_detail
 from myntos.core.i18n import current_language
+from myntos.domain.bank.errors import OpenBankingConsentRequiredError
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.integrations import open_banking, ztl_service
 
+from ._auth_guards import PgIdPath, make_post_io_verifier
 from .helpers import (
     _schedule_queued_bank_webhooks,
     connected_account_response,
@@ -90,7 +92,7 @@ def _entry_details_response(
     openapi_extra=key_psd2_read("se status og kontoer for PSD2-banksamtykke"),
 )
 async def get_open_banking_consent(
-    consent_id: int,
+    consent_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> ConsentDetailResponse:
@@ -120,7 +122,7 @@ async def get_open_banking_consent(
     ),
 )
 async def refresh_open_banking_consent(
-    consent_id: int,
+    consent_id: PgIdPath,
     request: Request,
     context: CurrentCompany,
     db: DbSession,
@@ -138,6 +140,9 @@ async def refresh_open_banking_consent(
         company=context.company,
         consent_id=consent_id,
         psu=optional_psu(request),
+        post_io_verify=make_post_io_verifier(
+            db, request, context, permission=Permission.LEDGER_WRITE, require_psd2_access=True
+        ),
     )
     return consent_detail_response(consent, health, sca=sca)
 
@@ -145,13 +150,13 @@ async def refresh_open_banking_consent(
 @router.patch(
     "/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}/autosynk",
     summary="Toggle automatic unattended PSD2 bank transaction sync for a consent",
-    openapi_extra=key_write(
+    openapi_extra=key_post(
         "endre automatisk banksynkronisering for PSD2-samtykke",
         psd2=True,
     ),
 )
 async def update_open_banking_consent_auto_sync(
-    consent_id: int,
+    consent_id: PgIdPath,
     payload: UpdateConsentAutoSyncRequest,
     context: CurrentCompany,
     db: DbSession,
@@ -163,9 +168,10 @@ async def update_open_banking_consent_auto_sync(
     bank, so manual sync and payment initiation continue to work. When enabled, unattended
     background sweeps run on Oslo wall-clock slots (default twice daily at ``00:15`` and
     ``12:15`` ``Europe/Oslo``, staying comfortably within PSD2 RTS Art. 36(5)'s limit of at
-    most 4 unattended AIS accesses per 24 hours per account). Returns 404
+    most 4 unattended AIS accesses per 24 hours per account) and may archive bank statement
+    snapshots and auto-post exact-KID settlement vouchers. Returns 404
     ``open_banking_not_found`` for a consent belonging to another company. Needs
-    ``organization:manage``.
+    ``organization:manage`` (and ``post`` scope with PSD2 approval for agent keys).
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     consent, health = await ztl_service.set_consent_auto_sync(
@@ -182,7 +188,7 @@ async def update_open_banking_consent_auto_sync(
     summary="Revoke a PSD2 bank consent at the bank (human-only)",
 )
 async def revoke_open_banking_consent(
-    consent_id: int,
+    consent_id: PgIdPath,
     request: Request,
     context: CurrentCompany,
     db: DbSession,
@@ -199,6 +205,14 @@ async def revoke_open_banking_consent(
         company=context.company,
         consent_id=consent_id,
         psu=extract_psu(request),
+        post_io_verify=make_post_io_verifier(
+            db,
+            request,
+            context,
+            permission=Permission.ORGANIZATION_MANAGE,
+            human_only=True,
+            require_non_test=False,
+        ),
     )
     return consent_detail_response(consent, health)
 
@@ -242,6 +256,9 @@ async def refresh_open_banking_accounts(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    verify = make_post_io_verifier(
+        db, request, context, permission=Permission.LEDGER_WRITE, require_psd2_access=True
+    )
     consents = await open_banking.list_company_consents(db, company=context.company)
     psu = optional_psu(request)
     for consent, _ in consents:
@@ -251,8 +268,9 @@ async def refresh_open_banking_accounts(
             and consent.external_consent_id
         ):
             await ztl_service.refresh_consent_accounts(
-                db, company=context.company, consent=consent, psu=psu
+                db, company=context.company, consent=consent, psu=psu, post_io_verify=verify
             )
+            await db.commit()
     rows = await ztl_service.list_connected_accounts(db, company=context.company)
     return [connected_account_response(r) for r in rows]
 
@@ -263,7 +281,7 @@ async def refresh_open_banking_accounts(
     openapi_extra=key_psd2_read("hente sanntidssaldo fra banken (PSD2)"),
 )
 async def get_open_banking_account_balance(
-    connected_account_id: int,
+    connected_account_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
 ) -> ConnectedAccountResponse:
@@ -291,7 +309,7 @@ async def get_open_banking_account_balance(
     ),
 )
 async def refresh_open_banking_account_balance(
-    connected_account_id: int,
+    connected_account_id: PgIdPath,
     request: Request,
     context: CurrentCompany,
     db: DbSession,
@@ -305,11 +323,22 @@ async def refresh_open_banking_account_balance(
     502 ``open_banking_remote``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await ztl_service.require_plan_access(db, company=context.company)
     existing = await ztl_service.get_connected_account(
         db,
         company=context.company,
         connected_account_id=connected_account_id,
     )
+    consent = existing.consent
+    if (
+        consent is None
+        or not consent.external_consent_id
+        or consent.status not in ztl_service.ACTIVE_CONSENT_STATUSES
+    ):
+        raise OpenBankingConsentRequiredError(
+            "Banksamtykket for denne kontoen er ikke aktivt. "
+            "Opprett eller forny samtykket med BankID."
+        )
     if (
         existing.balance_fetched_at is not None
         and (utc_now() - as_utc(existing.balance_fetched_at)) < _BALANCE_REFRESH_COOLDOWN
@@ -320,6 +349,9 @@ async def refresh_open_banking_account_balance(
         company=context.company,
         connected_account_id=connected_account_id,
         psu=optional_psu(request),
+        post_io_verify=make_post_io_verifier(
+            db, request, context, permission=Permission.LEDGER_WRITE, require_psd2_access=True
+        ),
     )
     return connected_account_response(row)
 
@@ -329,7 +361,7 @@ async def refresh_open_banking_account_balance(
     summary="Register a discovered PSD2 bank account on the company in one click (human-only)",
 )
 async def register_connected_bank_account(
-    connected_account_id: int,
+    connected_account_id: PgIdPath,
     context: CurrentCompany,
     db: DbSession,
     payload: RegisterConnectedBankAccountRequest | None = None,
@@ -381,8 +413,9 @@ async def register_connected_bank_account(
     openapi_extra=key_psd2_read("se detaljer om en banktransaksjon (PSD2)"),
 )
 async def get_open_banking_entry_details(
-    connected_account_id: int,
+    connected_account_id: PgIdPath,
     transaction_id: str,
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -403,6 +436,9 @@ async def get_open_banking_entry_details(
         connected_account_id=connected_account_id,
         transaction_id=transaction_id,
         storage=storage,
+        post_io_verify=make_post_io_verifier(
+            db, request, context, permission=Permission.LEDGER_READ, require_psd2_access=True
+        ),
     )
     return _entry_details_response(context.company.id, data)
 
@@ -416,7 +452,7 @@ async def get_open_banking_entry_details(
     ),
 )
 async def refresh_open_banking_entry_details(
-    connected_account_id: int,
+    connected_account_id: PgIdPath,
     transaction_id: str,
     request: Request,
     context: CurrentCompany,
@@ -433,9 +469,20 @@ async def refresh_open_banking_entry_details(
     422 ``invalid_open_banking_request``; 502 ``open_banking_remote``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    await ztl_service.get_connected_account(
+    await ztl_service.require_plan_access(db, company=context.company)
+    existing = await ztl_service.get_connected_account(
         db, company=context.company, connected_account_id=connected_account_id
     )
+    consent = existing.consent
+    if (
+        consent is None
+        or not consent.external_consent_id
+        or consent.status not in ztl_service.ACTIVE_CONSENT_STATUSES
+    ):
+        raise OpenBankingConsentRequiredError(
+            "Banksamtykket for denne kontoen er ikke aktivt. "
+            "Opprett eller forny samtykket med BankID."
+        )
     cache_key = (context.company.id, connected_account_id, transaction_id.strip())
     now = utc_now()
     cached = _ENTRY_DETAILS_CACHE.get(cache_key)
@@ -448,6 +495,9 @@ async def refresh_open_banking_entry_details(
         transaction_id=transaction_id,
         psu=optional_psu(request),
         storage=storage,
+        post_io_verify=make_post_io_verifier(
+            db, request, context, permission=Permission.LEDGER_WRITE, require_psd2_access=True
+        ),
     )
     response = _entry_details_response(context.company.id, data)
     if len(_ENTRY_DETAILS_CACHE) >= _ENTRY_DETAILS_CACHE_MAX:
@@ -470,7 +520,7 @@ async def refresh_open_banking_entry_details(
     ),
 )
 async def sync_open_banking_account_transactions(
-    connected_account_id: int,
+    connected_account_id: PgIdPath,
     request: Request,
     background: BackgroundTasks,
     context: CurrentCompany,
@@ -507,6 +557,9 @@ async def sync_open_banking_account_transactions(
         to_date=body.to_date,
         psu=optional_psu(request),
         user_id=user.id,
+        post_io_verify=make_post_io_verifier(
+            db, request, context, permission=Permission.LEDGER_WRITE, require_psd2_access=True
+        ),
     )
     response = SyncAccountTransactionsResponse(
         company_id=context.company.id,
@@ -573,6 +626,9 @@ async def sync_all_open_banking_accounts(
         only_if_stale_minutes=body.only_if_stale_minutes,
         psu=optional_psu(request),
         user_id=user.id,
+        post_io_verify=make_post_io_verifier(
+            db, request, context, permission=Permission.LEDGER_WRITE, require_psd2_access=True
+        ),
     )
     lang = current_language()
     response = SyncAllAccountsResponse(

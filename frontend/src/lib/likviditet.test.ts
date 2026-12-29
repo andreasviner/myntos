@@ -1,20 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
 import type { CashForecast, CashForecastEvent } from './api';
+import { isoDate } from './format';
 import {
   buildBalanceLineChart,
   buildCashFlowBarChart,
+  cashForecastCsvFilename,
+  cashForecastCsvPath,
   categoryTone,
   filterEventsByCategory,
   formatOre,
   formatSignedKroner,
   isNegativeAmount,
   isPositiveAmount,
-  monthLabel,
   parseOre,
   sourceRouteLabel,
   summariseForecastStatus,
 } from './likviditet';
+import { formatLatestBankTimestamp } from './likviditet_page';
 
 function sampleEvent(overrides: Partial<CashForecastEvent> = {}): CashForecastEvent {
   return {
@@ -157,11 +160,10 @@ describe('likviditet helpers', () => {
     expect(categoryTone('aga', '-4000.00')).toBe('tax');
   });
 
-  it('filters events by category and formats month labels', () => {
+  it('filters events by category', () => {
     const forecast = sampleForecast();
     expect(filterEventsByCategory(forecast.events, 'alle')).toHaveLength(3);
     expect(filterEventsByCategory(forecast.events, 'mva')).toHaveLength(1);
-    expect(monthLabel('2026-12')).toBe('Desember 2026');
   });
 
   it('builds valid Chart specs for both weekly and monthly granularity', () => {
@@ -196,5 +198,41 @@ describe('likviditet helpers', () => {
     expect(neg.tone).toBe('danger');
     expect(neg.headline).toContain('Laveste saldo');
     expect(sourceRouteLabel('/leverandorfaktura/')).toBe('Leverandørfakturaer');
+  });
+
+  it('picks the true latest bank timestamp across offsets and uses local calendar dates', () => {
+    expect(formatLatestBankTimestamp([null, '', undefined])).toBeNull();
+    // 2026-05-01T22:30:00Z (20:30 UTC+0 = 00:30 CEST on May 2) is later than 2026-05-01T23:30:00+02:00 (21:30Z)
+    const afterMidnightLocal = new Date(2026, 4, 2, 0, 30, 0);
+    const earlierIso = new Date(afterMidnightLocal.getTime() - 60 * 60 * 1000).toISOString();
+    expect(formatLatestBankTimestamp([earlierIso, afterMidnightLocal.toISOString()])).toBe(
+      isoDate('2026-05-02'),
+    );
+    expect(formatLatestBankTimestamp(['2026-05-01', '2026-05-03'])).toBe(isoDate('2026-05-03'));
+  });
+
+  it('derives relative tenant-walled CSV paths and safe download filenames', () => {
+    expect(
+      cashForecastCsvPath(
+        'https://api.myntos.no/api/v1/companies/7/likviditet/csv?dager=90&bruk_banksaldo=true',
+        'https://api.myntos.no',
+      ),
+    ).toBe('/api/v1/companies/7/likviditet/csv?dager=90&bruk_banksaldo=true');
+    expect(
+      cashForecastCsvPath('/api/v1/companies/7/likviditet/csv?dager=30', ''),
+    ).toBe('/api/v1/companies/7/likviditet/csv?dager=30');
+    expect(
+      cashForecastCsvPath('https://api.myntos.no/api/v1/companies/7/likviditet/csv?dager=60', ''),
+    ).toBe('/api/v1/companies/7/likviditet/csv?dager=60');
+
+    expect(cashForecastCsvFilename({ id: 7, orgnr: '938 193 045' }, '2026-06-01')).toBe(
+      'likviditetsprognose-938193045-2026-06-01.csv',
+    );
+    expect(cashForecastCsvFilename({ id: 7, orgnr: null }, null)).toBe(
+      'likviditetsprognose-privat-7.csv',
+    );
+    expect(cashForecastCsvFilename({ id: 7, orgnr: null }, '../bad')).toBe(
+      'likviditetsprognose-privat-7.csv',
+    );
   });
 });

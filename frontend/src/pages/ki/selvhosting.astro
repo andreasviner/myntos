@@ -199,6 +199,7 @@ const schema = [
         class="tab-btn"
         role="tab"
         aria-selected="true"
+        tabindex="0"
         aria-controls="ollama"
         data-setup-tab="ollama"
       >
@@ -210,6 +211,7 @@ const schema = [
         class="tab-btn"
         role="tab"
         aria-selected="false"
+        tabindex="-1"
         aria-controls="vllm"
         data-setup-tab="vllm"
       >
@@ -221,6 +223,7 @@ const schema = [
         class="tab-btn"
         role="tab"
         aria-selected="false"
+        tabindex="-1"
         aria-controls="tunnel"
         data-setup-tab="tunnel"
       >
@@ -232,6 +235,7 @@ const schema = [
         class="tab-btn"
         role="tab"
         aria-selected="false"
+        tabindex="-1"
         aria-controls="json"
         data-setup-tab="json"
       >
@@ -586,21 +590,35 @@ const schema = [
   const tabBtns = [...document.querySelectorAll<HTMLButtonElement>('[data-setup-tab]')];
   const panels = [...document.querySelectorAll<HTMLElement>('[data-setup-panel]')];
 
-  function activateTab(id: string): void {
+  function activateTab(id: string, focusTab = false): void {
     const exists = panels.some((panel) => panel.dataset.setupPanel === id);
     if (!exists) return;
     for (const btn of tabBtns) {
-      btn.setAttribute('aria-selected', String(btn.dataset.setupTab === id));
+      const selected = btn.dataset.setupTab === id;
+      btn.setAttribute('aria-selected', String(selected));
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) btn.focus();
     }
     for (const panel of panels) {
       panel.hidden = panel.dataset.setupPanel !== id;
     }
   }
 
-  for (const btn of tabBtns) {
+  for (const [idx, btn] of tabBtns.entries()) {
     btn.addEventListener('click', () => {
       const id = btn.dataset.setupTab;
       if (id) activateTab(id);
+    });
+    btn.addEventListener('keydown', (event) => {
+      let nextIdx: number | null = null;
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabBtns.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = tabBtns.length - 1;
+      if (nextIdx === null) return;
+      event.preventDefault();
+      const targetId = tabBtns[nextIdx]?.dataset.setupTab;
+      if (targetId) activateTab(targetId, true);
     });
   }
 

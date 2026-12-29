@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -38,6 +39,11 @@ import jwt
 from myntos.auth.maskinporten import TokenProvider, get_token_provider
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    make_http_client,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +53,8 @@ logger = logging.getLogger(__name__)
 INSTANCE_SCOPES = ("altinn:instances.read", "altinn:instances.write")
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0)
+_MAX_TOKEN_RESPONSE_BYTES = 256 * 1024
+_MAX_TOKEN_LIFETIME = timedelta(hours=24)
 
 # Altinn tokens are short lived (minutes). The margin only has to cover the call
 # the token was fetched for.
@@ -54,14 +62,7 @@ _EXPIRY_MARGIN = timedelta(seconds=30)
 
 _Plane = Literal["maskinporten", "id-porten"]
 
-
-def _client() -> httpx.AsyncClient:
-    """The HTTP client one request runs on.
-
-    Its own function so tests have a seam to replace with a stub transport, and
-    so the timeout is decided in exactly one place.
-    """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
+_client = make_http_client(_HTTP_TIMEOUT)
 
 
 class AltinnError(Exception):
@@ -95,17 +96,31 @@ async def exchange_token(token: str, *, plane: _Plane) -> AltinnToken:
     Altinn is being talked to, and an ID-porten exchange without it is answered
     403 with nothing said about the missing parameter.
     """
-    base = get_settings().altinn_platform_base_url.rstrip("/")
+    base = get_settings().altinn_platform_base_url.strip().rstrip("/")
     url = f"{base}/authentication/api/v1/exchange/{plane}"
     production = _is_production(base)
     params = {} if production else {"test": "true"}
     async with _client() as http:
         try:
-            response = await http.get(
+            response = await send_bounded_request(
+                http,
+                "GET",
                 url,
+                max_bytes=_MAX_TOKEN_RESPONSE_BYTES,
+                max_error_bytes=_MAX_TOKEN_RESPONSE_BYTES,
                 params=params,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Altinn %s token exchange response exceeded %d bytes (HTTP %d)",
+                plane,
+                error.max_bytes,
+                error.status_code,
+            )
+            raise AltinnAuthError(
+                f"Altinn {plane} token exchange response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             logger.error(
                 "Altinn %s token exchange failed: %s", plane, type(error).__name__, exc_info=error
@@ -154,6 +169,7 @@ async def exchange_token(token: str, *, plane: _Plane) -> AltinnToken:
 # The one production platform host. Everything else - tt02, a local stub - is a
 # test environment, and Altinn's exchange wants to be told so.
 _PRODUCTION_HOST = "platform.altinn.no"
+_COMPACT_JWT_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$", re.ASCII)
 
 
 def _is_production(base_url: str) -> bool:
@@ -172,7 +188,7 @@ def _token_from(response: httpx.Response) -> str:
     body = response.text.strip()
     if body.startswith('"') and body.endswith('"') and len(body) > 1:
         body = body[1:-1]
-    if not body or body.count(".") != 2:
+    if not body or not _COMPACT_JWT_RE.fullmatch(body):
         logger.error("Altinn token exchange did not return a JWT")
         raise AltinnAuthError("Altinn's exchange did not return a JWT")
     return body
@@ -186,13 +202,18 @@ def _expiry_of(token: str) -> datetime:
     about not caching it past its usefulness, so an unreadable one means "do not
     cache", never "reject".
     """
+    now = utc_now()
     try:
         claims: dict[str, Any] = jwt.decode(token, options={"verify_signature": False})
-        expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=utc_now().tzinfo)
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError, OSError):
+        raw_exp = claims["exp"]
+        if isinstance(raw_exp, bool):
+            raise TypeError("exp must not be a bool")
+        expires_at = datetime.fromtimestamp(int(raw_exp), tz=now.tzinfo)
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError, OverflowError, OSError):
         logger.exception("Altinn token JWT exp claim was unreadable")
-        return utc_now()
-    return expires_at - _EXPIRY_MARGIN
+        return now
+    max_expiry = now + _MAX_TOKEN_LIFETIME
+    return min(expires_at, max_expiry) - _EXPIRY_MARGIN
 
 
 class MachineTokenSource:
@@ -226,8 +247,30 @@ class MachineTokenSource:
         ``external_ref`` to obtain a company's approved Altinn 3 systembruker
         token.
         """
-        normalized_scopes = tuple(sorted(scopes))
-        key = (normalized_scopes, consumer_org, systemuser_org, external_ref)
+        if isinstance(scopes, (str, bytes)):
+            raise AltinnError("scopes must be a sequence of scope strings, not a single string")
+        normalized_scopes = tuple(
+            sorted({s.strip() for s in scopes if isinstance(s, str) and s.strip()})
+        )
+        if not normalized_scopes:
+            raise AltinnError("an Altinn machine token needs at least one scope")
+        if consumer_org is not None and systemuser_org is not None:
+            raise AltinnError(
+                "an Altinn machine token is either a delegation (consumer_org) or a system "
+                "user (systemuser_org), never both"
+            )
+        norm_consumer = consumer_org.strip() if consumer_org is not None else None
+        norm_systemuser = systemuser_org.strip() if systemuser_org is not None else None
+        norm_external_ref = external_ref.strip() if external_ref is not None else None
+        if consumer_org is not None and not norm_consumer:
+            raise AltinnError("consumer_org must not be empty")
+        if systemuser_org is not None and not norm_systemuser:
+            raise AltinnError("systemuser_org must not be empty")
+        if external_ref is not None and not norm_external_ref:
+            raise AltinnError("external_ref must not be empty")
+        if norm_systemuser is None:
+            norm_external_ref = None
+        key = (normalized_scopes, norm_consumer, norm_systemuser, norm_external_ref)
         cached = self._cached.get(key)
         if cached is not None and cached.is_usable():
             return cached.value
@@ -237,9 +280,9 @@ class MachineTokenSource:
                 return cached.value
             machine_token = await self._token_provider.get_access_token(
                 normalized_scopes,
-                consumer_org=consumer_org,
-                systemuser_org=systemuser_org,
-                external_ref=external_ref,
+                consumer_org=norm_consumer,
+                systemuser_org=norm_systemuser,
+                external_ref=norm_external_ref,
             )
             token = await exchange_token(machine_token, plane="maskinporten")
             # Prune expired entries and cap cache size so per-company systemuser

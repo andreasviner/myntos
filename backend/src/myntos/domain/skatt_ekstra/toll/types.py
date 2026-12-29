@@ -30,6 +30,7 @@ CUSTOMS_VOUCHER_TYPE = "tolldeklarasjon"
 UNBOOKED_CUSTOMS_STATUSES: frozenset[str] = frozenset({"registrert", "reversert"})
 
 MAX_CUSTOMS_ZIP_ENTRIES = 20
+MAX_CUSTOMS_ZIP_RAW_ENTRIES = 2_000  # Central-directory cap blocking junk/directory entry floods
 MAX_CUSTOMS_ZIP_ENTRY_BYTES = 10 * 1024 * 1024  # 10 MB per extracted file
 MAX_CUSTOMS_ZIP_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB total uncompressed
 MAX_ALTINN_CORRESPONDENCES_PER_PULL = 24

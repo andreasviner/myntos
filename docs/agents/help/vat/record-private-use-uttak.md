@@ -23,15 +23,15 @@ posted at once and cannot be edited afterwards, only reversed.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier». A «Leser» sees only the table.
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier». A «Leser» sees only the table.
 - The company was VAT-registered on the date.
 - The value: what the goods or services would have cost if sold, without VAT.
 
 ## Steps
 
-1. Open `https://myntos.no/mva-justeringer/`, or on the MVA page
-   (`https://myntos.no/mva/`) click «på en egen side» in the text at the top.
-   The page is headed «Mva · Uttak og justering».
+1. Open `https://myntos.no/mva-justeringer/` (from «Mer» → «MVA-justeringer»,
+   or click «MVA-justeringer» in the text at the top of
+   `https://myntos.no/mva/`). The page is headed «Mva · Uttak og justering».
 2. In «Før en mva-justering», under «Hva gjelder det?», choose «Uttak: varer
    eller tjenester tatt ut av virksomheten».
 3. «Dato»: the day it happened. It decides which termin's melding it goes in.

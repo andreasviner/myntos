@@ -9,7 +9,7 @@
   <div class="form-grid">
     <label class="field">
       <span>Fullt navn</span>
-      <input type="text" id="emp-name" name="full_name" maxlength="255" required />
+      <input type="text" id="emp-name" name="full_name" maxlength="255" autocomplete="off" required />
     </label>
     <label class="field" id="emp-fnr-field">
       <span>Fødselsnummer / D-nummer (11 siffer)</span>
@@ -20,15 +20,16 @@
         inputmode="numeric"
         maxlength="15"
         autocomplete="off"
+        spellcheck="false"
       />
     </label>
     <label class="field">
       <span>Ansattnummer (valgfritt)</span>
-      <input type="text" id="emp-number" name="employee_number" maxlength="32" />
+      <input type="text" id="emp-number" name="employee_number" maxlength="32" autocomplete="off" />
     </label>
     <label class="field">
       <span>E-post (valgfritt)</span>
-      <input type="email" id="emp-email" name="email" maxlength="255" />
+      <input type="email" id="emp-email" name="email" maxlength="255" autocomplete="off" />
     </label>
     <label class="field">
       <span>Kontonummer for lønn (11 siffer, valgfritt)</span>
@@ -39,6 +40,7 @@
         inputmode="numeric"
         maxlength="15"
         autocomplete="off"
+        spellcheck="false"
       />
     </label>
     <label class="field">
@@ -52,15 +54,15 @@
     </label>
     <label class="field">
       <span>Adresse (valgfritt)</span>
-      <input type="text" id="emp-address" name="address_line" maxlength="255" />
+      <input type="text" id="emp-address" name="address_line" maxlength="255" autocomplete="off" />
     </label>
     <label class="field">
       <span>Postnummer</span>
-      <input type="text" id="emp-postal" name="postal_code" maxlength="16" />
+      <input type="text" id="emp-postal" name="postal_code" maxlength="16" autocomplete="off" />
     </label>
     <label class="field">
       <span>Poststed</span>
-      <input type="text" id="emp-city" name="city" maxlength="128" />
+      <input type="text" id="emp-city" name="city" maxlength="128" autocomplete="off" />
     </label>
   </div>
   <details class="extra-tax-details" id="emp-extra-tax-details">
@@ -79,6 +81,7 @@
             name="extra_tax_amount"
             inputmode="decimal"
             placeholder="0,00"
+            autocomplete="off"
             class="tabular-input"
           />
         </label>
@@ -90,6 +93,7 @@
             name="extra_tax_min_percent"
             inputmode="decimal"
             placeholder="F.eks. 40"
+            autocomplete="off"
             class="tabular-input"
           />
         </label>
@@ -127,7 +131,7 @@
     </label>
     <label class="field" id="tc-tabell-wrap">
       <span>Tabellnummer (f.eks. 8000, 8010, 9010, 6300)</span>
-      <input type="text" id="tc-tabell" name="tabellnummer" maxlength="8" value="8000" />
+      <input type="text" id="tc-tabell" name="tabellnummer" maxlength="8" value="8000" autocomplete="off" />
     </label>
     <label class="field" id="tc-prosent-wrap">
       <span>Prosentsats (biinntekt / prosentkort / kildeskatt)</span>
@@ -137,6 +141,7 @@
         name="prosent"
         inputmode="decimal"
         placeholder="34.00"
+        autocomplete="off"
       />
     </label>
     <label class="field" id="tc-frikort-wrap" hidden>
@@ -147,6 +152,7 @@
         name="frikort_belop"
         inputmode="decimal"
         placeholder="100000.00"
+        autocomplete="off"
       />
     </label>
     <label class="field" id="tc-frikort-brukt-wrap" hidden>
@@ -157,6 +163,7 @@
         name="frikort_brukt"
         inputmode="decimal"
         value="0.00"
+        autocomplete="off"
       />
     </label>
   </div>
@@ -202,6 +209,7 @@
         name="monthly_salary"
         inputmode="decimal"
         placeholder="55000.00"
+        autocomplete="off"
         required
       />
       <span class="field-hint" id="af-salary-hint">
@@ -255,7 +263,7 @@
     </div>
     <label class="field" id="af-id-field">
       <span>Arbeidsforhold-ID (valgfri, genereres automatisk)</span>
-      <input type="text" id="af-id" name="arbeidsforhold_id" maxlength="64" />
+      <input type="text" id="af-id" name="arbeidsforhold_id" maxlength="64" autocomplete="off" />
     </label>
     <label class="field">
       <span>Sluttdato (valgfritt, ved avslutning)</span>
@@ -308,7 +316,13 @@
   <p class="field-hint">
     Når en ansatt er koblet til sin Myntos-brukerkonto, får vedkommende innsyn i egne
     lønnsslipper, skattekort og sammenstillingsoppgave under
-    <a href="https://ansatt.myntos.no/lonn/" target="_blank" rel="noopener noreferrer">Ansattportal (ansatt.myntos.no) ↗</a>.
+    <a
+      href="https://ansatt.myntos.no/lonn/"
+      target="_blank"
+      rel="noopener noreferrer"
+      data-ansatt-link
+      hidden={import.meta.env.PUBLIC_ANSATT_BASE_URL === ''}
+    >Ansattportal (ansatt.myntos.no) ↗</a>.
   </p>
   <div class="form-grid">
     <label class="field">

@@ -57,9 +57,9 @@ one: a correction booked into the wrong year. Two limits keep it honest:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -196,7 +196,11 @@ async def _net_by_account(
         .join(TransactionLine, TransactionLine.account_id == Account.id)
         .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
         .join(Journal, Journal.id == Transaction.journal_id)
-        .where(Journal.company_id == company.id, Transaction.posted_at.is_not(None))
+        .where(
+            Journal.company_id == company.id,
+            Account.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+        )
         .group_by(Account.account_number)
     )
     if year is not None:
@@ -225,10 +229,21 @@ async def _unsettled_terms(db: AsyncSession, company: Company, year: int) -> lis
 # --- The plan ------------------------------------------------------------------------
 
 
+_MAX_CLOSING_AMOUNT = Decimal("999999999999.99")
+
+
 def _check_tax(tax: Decimal) -> str | None:
+    if not tax.is_finite():
+        return "Skattekostnaden må være et gyldig tall."
     if tax < ZERO:
         return "Skattekostnaden kan ikke være negativ."
-    if tax != tax.quantize(_CENT):
+    if tax > _MAX_CLOSING_AMOUNT:
+        return "Skattekostnaden er for stor."
+    try:
+        quantized = tax.quantize(_CENT)
+    except InvalidOperation:
+        return "Skattekostnaden er for stor."
+    if tax != quantized:
         return "Skattekostnaden har brøkdeler av et øre."
     return None
 
@@ -398,6 +413,8 @@ async def plan_closing(
     if tax_problem is not None:
         findings.append(feil("ugyldig_skatt", tax_problem))
         tax = ZERO
+    else:
+        tax = posting.quantize_money(tax)
     if tax > ZERO and form == "ENK":
         findings.append(
             feil(
@@ -408,22 +425,40 @@ async def plan_closing(
         )
         tax = ZERO
     if temporary_differences is not None:
-        if temporary_differences != temporary_differences.quantize(_CENT):
+        if (
+            not temporary_differences.is_finite()
+            or abs(temporary_differences) > _MAX_CLOSING_AMOUNT
+        ):
             findings.append(
                 feil(
                     "ugyldig_utsatt_skatt",
-                    "Midlertidige forskjeller har brøkdeler av et øre.",
+                    "Midlertidige forskjeller er ugyldig eller for stort.",
                 )
             )
             temporary_differences = None
-        elif form == "ENK":
-            findings.append(
-                feil(
-                    "utsatt_skatt_for_enk",
-                    "Et enkeltpersonforetak fører ikke utsatt skatt i foretakets regnskap.",
+        else:
+            try:
+                td_quantized: Decimal | None = temporary_differences.quantize(_CENT)
+            except InvalidOperation:
+                td_quantized = None
+            if td_quantized is None or temporary_differences != td_quantized:
+                findings.append(
+                    feil(
+                        "ugyldig_utsatt_skatt",
+                        "Midlertidige forskjeller har brøkdeler av et øre.",
+                    )
                 )
-            )
-            temporary_differences = None
+                temporary_differences = None
+            elif form == "ENK":
+                findings.append(
+                    feil(
+                        "utsatt_skatt_for_enk",
+                        "Et enkeltpersonforetak fører ikke utsatt skatt i foretakets regnskap.",
+                    )
+                )
+                temporary_differences = None
+            else:
+                temporary_differences = td_quantized
 
     this_year = await _net_by_account(db, company, year=year)
     # A year brought over from the previous program (myntos.saft.move) was
@@ -444,6 +479,7 @@ async def plan_closing(
     revenue = ZERO
     costs = ZERO
     already = ZERO
+    already_abs = ZERO
     imported_tax = ZERO
     settlement_tax = ZERO
     imported_disposed = ZERO
@@ -455,7 +491,9 @@ async def plan_closing(
         if number in CLOSING_ACCOUNTS:
             booked = imported.get(number, ZERO)
             settled = tax_settlements.get(number, ZERO) if number == TAX_COST else ZERO
-            already += net - booked - settled
+            residual = net - booked - settled
+            already += residual
+            already_abs += abs(residual)
             if number in {TAX_COST, DEFERRED_TAX_CHANGE}:
                 imported_tax += booked
                 settlement_tax += settled
@@ -471,11 +509,12 @@ async def plan_closing(
             revenue -= net
         else:
             costs += net
-    if already != ZERO:
+    if already_abs != ZERO:
+        shown_already = -already if already != ZERO else already_abs
         findings.append(
             feil(
                 "allerede_disponert",
-                f"Året har allerede {-already} på skatte- og disponeringskontoene "
+                f"Året har allerede {shown_already} på skatte- og disponeringskontoene "
                 "(8300, 8800, 8960, 8990) som ikke er reversert. Myntos fører disse selv ved "
                 "årsavslutningen.",
             )
@@ -789,8 +828,8 @@ async def _post_lines(
             record_id=str(number),
             account=accounts[line.account_number],
             description=line.description,
-            debit=line.debit,
-            credit=line.credit,
+            debit=posting.quantize_money(line.debit),
+            credit=posting.quantize_money(line.credit),
         )
         for number, line in enumerate(lines, start=1)
     ]
@@ -812,13 +851,22 @@ async def close_year(
     created_by_user_id: int | None = None,
 ) -> tuple[ClosingPlan, list[Transaction]]:
     """Post the live-recomputed plan under a company lock, lock the year, and open next."""
-    # Serialize close/reopen across years for this company so concurrent close or
-    # reopen operations on adjacent years cannot race with prior/later year checks.
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
-    await db.execute(
-        select(FinancialYear.id)
+    # Serialize close/reopen across years for this company and refresh both
+    # Company and FinancialYear with populate_existing=True so plan_closing
+    # observes the latest committed closed_at, end_date, and wound_up_on state.
+    locked_company = await db.scalar(
+        select(Company)
+        .where(Company.id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_company is not None:
+        company = locked_company
+    await db.scalar(
+        select(FinancialYear)
         .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     plan = await plan_closing(
         db,
@@ -882,7 +930,7 @@ async def close_year(
     # A wound-up company's last year has nothing after it.
     if company.wound_up_on is None or year < company.wound_up_on.year:
         await ledger_service.ensure_financial_year(db, company, year + 1)
-    return plan, posted
+    return replace(plan, closed_at=financial_year.closed_at), posted
 
 
 # --- Reopening & years (implemented in _reopening.py) --------------------------------

@@ -153,6 +153,7 @@ export function renderDeltakerResult(result: Record<string, unknown>): void {
     ];
     cells.forEach((val, i) => {
       const td = document.createElement('td');
+      if (i === 0) td.setAttribute('data-no-translate', '');
       if (i > 0) td.className = 'num';
       td.textContent = val;
       tr.appendChild(td);

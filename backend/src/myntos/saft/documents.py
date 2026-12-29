@@ -55,6 +55,7 @@ the same function says, after checking it is still what the person saw.
 from __future__ import annotations
 
 import enum
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Sequence
@@ -64,6 +65,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.db.session import release_db_before_io, run_uninterruptible
 from myntos.domain.arsoppgjor.findings import Finding, merknad
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, PDF_CONTENT_TYPE, Attachment
@@ -71,8 +73,11 @@ from myntos.domain.ledger.chart import IMPORT_JOURNAL_ID
 from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
 from myntos.saft import printout
 from myntos.saft.errors import InvalidPrintoutError, PrintoutWrongCompanyError
+from myntos.saft.opening_import import _kroner as _kroner
 from myntos.saft.printout import PrintedVoucher, Printout
 from myntos.storage.base import DocumentStorage
+
+logger = logging.getLogger(__name__)
 
 ZERO = Decimal("0.00")
 
@@ -166,11 +171,6 @@ class DocumentPlan:
         )
 
 
-def _kroner(value: Decimal) -> str:
-    """``85 329,76``, the way the rest of the page writes an amount."""
-    return f"{value:,.2f}".replace(",", "\u00a0").replace(".", ",")
-
-
 def _listed(labels: Sequence[str]) -> str:
     shown = ", ".join(labels[:_LISTED])
     rest = len(labels) - _LISTED
@@ -227,6 +227,9 @@ async def _imported(db: AsyncSession, company: Company) -> dict[tuple[str, int],
     return found
 
 
+_IN_CHUNK_SIZE = 5_000
+
+
 async def plan(
     db: AsyncSession, *, company: Company, printouts: Sequence[tuple[str, Printout]]
 ) -> DocumentPlan:
@@ -234,32 +237,35 @@ async def plan(
     _check_company(company, printouts)
     imported = await _imported(db, company)
     printed_keys = {(v.number, v.year) for _, read in printouts for v in read.vouchers}
-    pks = [
-        target.voucher_pk
-        for key, targets in imported.items()
-        if key in printed_keys
-        for target in targets
-    ]
+    pks = sorted(
+        {
+            target.voucher_pk
+            for key, targets in imported.items()
+            if key in printed_keys
+            for target in targets
+        }
+    )
 
     debits: dict[int, Decimal] = {}
     held: set[tuple[int, str]] = set()
-    if pks:
+    for offset in range(0, len(pks), _IN_CHUNK_SIZE):
+        batch = pks[offset : offset + _IN_CHUNK_SIZE]
         for pk, debit in await db.execute(
             select(TransactionLine.transaction_pk, func.sum(TransactionLine.debit))
-            .where(TransactionLine.transaction_pk.in_(pks))
+            .where(TransactionLine.transaction_pk.in_(batch))
             .group_by(TransactionLine.transaction_pk)
         ):
             debits[int(pk)] = debit or ZERO
-        held = {
+        held.update(
             (int(pk), digest)
             for pk, digest in await db.execute(
                 select(Attachment.transaction_pk, Attachment.sha256).where(
                     Attachment.company_id == company.id,
-                    Attachment.transaction_pk.in_(pks),
+                    Attachment.transaction_pk.in_(batch),
                     Attachment.removed_at.is_(None),
                 )
             )
-        }
+        )
 
     files: list[PlannedFile] = []
     planned: list[PlannedVoucher] = []
@@ -400,6 +406,105 @@ async def plan(
     return result
 
 
+async def _delete_orphan_keys(storage: DocumentStorage, keys: Sequence[str]) -> None:
+    """Delete uploaded blobs inside ``run_uninterruptible`` when outside any DB tx."""
+    if not keys:
+        return
+    to_delete = list(keys)
+
+    async def _run() -> None:
+        for obj_key in to_delete:
+            try:
+                await storage.delete(obj_key)
+            except Exception:
+                logger.warning(
+                    "Could not clean up orphaned printout blob %s", obj_key, exc_info=True
+                )
+
+    await run_uninterruptible(_run())
+
+
+async def prepare_attachments(
+    storage: DocumentStorage,
+    *,
+    plan: DocumentPlan,
+    file_index: int,
+    content: bytes,
+) -> list[tuple[int, str, bilag_service.PreparedAttachment]]:
+    """Cut one printout's PDFs and upload them to object storage OUTSIDE any DB tx.
+
+    Cleans up any blobs uploaded before a failure or cancellation inside
+    :func:`run_uninterruptible` so zero orphan objects leak.
+    """
+    wanted = [
+        voucher
+        for voucher in plan.vouchers
+        if voucher.file_index == file_index and voucher.attach_to
+    ]
+    if not wanted:
+        return []
+    name = wanted[0].file_name
+    pieces = await printout.cut_isolated(
+        content, name=name, vouchers=[voucher.printed for voucher in wanted]
+    )
+    prepared_items: list[tuple[int, str, bilag_service.PreparedAttachment]] = []
+    uploaded_keys: list[str] = []
+    try:
+        for voucher, (_, document) in zip(wanted, pieces, strict=True):
+            filename = f"{SOFTWARE} bilag {voucher.printed.label}.pdf"
+            for target in voucher.attach_to:
+                prepared = await bilag_service.prepare_attachment(
+                    storage,
+                    content=document,
+                    filename=filename,
+                    content_type=PDF_CONTENT_TYPE,
+                )
+                uploaded_keys.append(prepared.storage_key)
+                prepared_items.append((target.voucher_pk, target.voucher_no, prepared))
+    except BaseException:
+        await _delete_orphan_keys(storage, uploaded_keys)
+        raise
+    return prepared_items
+
+
+async def link_prepared_attachments(
+    db: AsyncSession,
+    *,
+    company: Company,
+    prepared_items: Sequence[tuple[int, str, bilag_service.PreparedAttachment]],
+    user_id: int | None,
+) -> int:
+    """Link pre-uploaded printout blobs onto ``company``'s vouchers in DB (zero external I/O)."""
+    if not prepared_items:
+        return 0
+    tx_pks = sorted({voucher_pk for voucher_pk, _, _ in prepared_items})
+    tx_by_pk: dict[int, Transaction] = {}
+    for offset in range(0, len(tx_pks), _IN_CHUNK_SIZE):
+        batch = tx_pks[offset : offset + _IN_CHUNK_SIZE]
+        for tx in await db.scalars(
+            select(Transaction)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(Transaction.id.in_(batch), Journal.company_id == company.id)
+        ):
+            tx_by_pk[tx.id] = tx
+    added = 0
+    for voucher_pk, voucher_no, prepared in prepared_items:
+        # With the company, like every lookup of a voucher: the id came off
+        # this company's own journal in plan(), and the wall is kept anyway.
+        transaction = tx_by_pk.get(voucher_pk)
+        if transaction is None:
+            raise InvalidPrintoutError(f"bilag {voucher_no} finnes ikke lenger")
+        await bilag_service.link_prepared_attachment(
+            db,
+            company=company,
+            transaction=transaction,
+            prepared=prepared,
+            uploaded_by_user_id=user_id,
+        )
+        added += 1
+    return added
+
+
 async def attach(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -412,45 +517,24 @@ async def attach(
 ) -> int:
     """Put one printout's planned documents in the bilag archive. Returns how many.
 
-    The caller has just made ``plan`` from these bytes and held it to the
-    review; each document is cut again and refused if it is not the one
-    hashed then (:func:`myntos.saft.printout.cut`).
+    Releases any idle read transaction before running ``printout.cut_isolated``
+    and R2 uploads, then links all prepared rows atomically with
+    ``BaseException`` orphan cleanup.
     """
-    wanted = [
-        voucher
-        for voucher in plan.vouchers
-        if voucher.file_index == file_index and voucher.attach_to
-    ]
-    if not wanted:
-        return 0
-    name = wanted[0].file_name
-    pieces = await printout.cut_isolated(
-        content, name=name, vouchers=[voucher.printed for voucher in wanted]
+    await release_db_before_io(db)
+    prepared_items = await prepare_attachments(
+        storage, plan=plan, file_index=file_index, content=content
     )
-    added = 0
-    for voucher, (_, document) in zip(wanted, pieces, strict=True):
-        for target in voucher.attach_to:
-            # With the company, like every lookup of a voucher: the id came off
-            # this company's own journal in plan(), and the wall is kept anyway.
-            transaction = await db.scalar(
-                select(Transaction)
-                .join(Journal, Journal.id == Transaction.journal_id)
-                .where(Transaction.id == target.voucher_pk, Journal.company_id == company.id)
-            )
-            if transaction is None:
-                raise InvalidPrintoutError(f"bilag {target.voucher_no} finnes ikke lenger")
-            await bilag_service.attach_document(
-                db,
-                storage,
-                company=company,
-                transaction=transaction,
-                content=document,
-                filename=f"{SOFTWARE} bilag {voucher.printed.label}.pdf",
-                uploaded_by_user_id=user_id,
-                content_type=PDF_CONTENT_TYPE,
-            )
-            added += 1
-    return added
+    if not prepared_items:
+        return 0
+    uploaded_keys = [prepared.storage_key for _, _, prepared in prepared_items]
+    try:
+        return await link_prepared_attachments(
+            db, company=company, prepared_items=prepared_items, user_id=user_id
+        )
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, uploaded_keys)
+        raise
 
 
 __all__ = [
@@ -461,5 +545,7 @@ __all__ = [
     "PlannedVoucher",
     "Target",
     "attach",
+    "link_prepared_attachments",
     "plan",
+    "prepare_attachments",
 ]

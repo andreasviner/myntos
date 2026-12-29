@@ -1,6 +1,7 @@
 /**
  * Pure formatting, placeholder insertion, and totals estimation helpers for recurring invoices.
  */
+import { normaliseAmount } from '../amount';
 import type {
   LinePayload,
   RecurringAutomationMode,
@@ -10,8 +11,8 @@ import type {
   RecurringRunTrigger,
 } from '../api';
 import { t } from '../i18n';
-import { parseNorwegianNumber } from '../number_parse';
-import { formatMoney } from './labels';
+import { computeInvoiceTotalsExact, type ExactInvoiceTotalsResult } from './decimal_math';
+import { decimalSign, formatMoney } from './labels';
 
 export interface RecurringTotalsEstimate {
   lineTotal: number;
@@ -90,9 +91,42 @@ export function insertPlaceholderToken(
   };
 }
 
-function parseLocaleNumber(raw: string | undefined, allowThousandsDot = true): number {
-  const parsed = parseNorwegianNumber(raw, { decimals: 6, allowThousandsDot });
-  return parsed ?? 0;
+/**
+ * Exact BigInt totals calculation for the recurring invoice line editor.
+ * Zero IEEE-754 float drift and zero `-0.00`.
+ */
+export function computeRecurringTotalsExact(
+  lines: ReadonlyArray<{
+    quantity: string;
+    unit_price: string;
+    discount_percent?: string;
+    tax_code: string;
+  }>,
+  discountMode: 'none' | 'percent' | 'amount',
+  discountValueRaw: string,
+  reverseCharge: boolean,
+  rateFor: (taxCode: string) => number | string,
+): ExactInvoiceTotalsResult {
+  return computeInvoiceTotalsExact({
+    lines: lines.map((line) => {
+      const rate = rateFor(line.tax_code);
+      return {
+        quantity: line.quantity,
+        unitPrice: line.unit_price,
+        discountPercent: line.discount_percent,
+        ratePercent: typeof rate === 'string' ? rate : String(rate),
+      };
+    }),
+    discountMode,
+    discountValueRaw,
+    reverseCharge,
+    clampNegativeQuantity: true,
+    clampDiscountPercent: true,
+  });
+}
+
+function oreToSafeNumber(ore: bigint): number {
+  return ore === 0n ? 0 : Number(ore) / 100;
 }
 
 /**
@@ -112,36 +146,19 @@ export function computeRecurringTotals(
   reverseCharge: boolean,
   rateFor: (taxCode: string) => number,
 ): RecurringTotalsEstimate {
-  const computed = lines.map((line) => {
-    const qty = Math.max(0, parseLocaleNumber(line.quantity));
-    const unitPrice = parseLocaleNumber(line.unit_price);
-    const discPct = Math.max(0, Math.min(100, parseLocaleNumber(line.discount_percent)));
-    const net = qty * unitPrice * (1 - discPct / 100);
-    const rate = reverseCharge ? 0 : rateFor(line.tax_code);
-    return { net, rate };
-  });
-
-  const lineTotal = computed.reduce((sum, item) => sum + item.net, 0);
-  const rawDisc = Math.max(0, parseLocaleNumber(discountValueRaw));
-  let discount = 0;
-  if (discountMode === 'percent' && lineTotal > 0) {
-    discount = lineTotal * (Math.min(100, rawDisc) / 100);
-  } else if (discountMode === 'amount' && lineTotal > 0) {
-    discount = Math.min(lineTotal, rawDisc);
-  }
-
-  const ratio = lineTotal > 0 ? (lineTotal - discount) / lineTotal : 1;
-  let vat = 0;
-  for (const item of computed) {
-    vat += item.net * ratio * (item.rate / 100);
-  }
-  const net = lineTotal - discount;
+  const exact = computeRecurringTotalsExact(
+    lines,
+    discountMode,
+    discountValueRaw,
+    reverseCharge,
+    rateFor,
+  );
   return {
-    lineTotal,
-    discount,
-    net,
-    vat,
-    gross: net + vat,
+    lineTotal: oreToSafeNumber(exact.lineTotalOre),
+    discount: oreToSafeNumber(exact.allowanceOre),
+    net: oreToSafeNumber(exact.netOre),
+    vat: oreToSafeNumber(exact.vatOre),
+    gross: oreToSafeNumber(exact.grossOre),
   };
 }
 
@@ -150,17 +167,75 @@ export function formatTemplateEstimate(
   tpl: RecurringInvoice,
   rateFor: (taxCode: string) => number,
 ): string {
-  const discPct = parseLocaleNumber(tpl.document_discount_percent);
-  const discAmt = parseLocaleNumber(tpl.document_discount_amount);
-  const mode: 'none' | 'percent' | 'amount' =
-    discPct > 0 ? 'percent' : discAmt > 0 ? 'amount' : 'none';
+  const hasPct = decimalSign(tpl.document_discount_percent) > 0;
+  const hasAmt = decimalSign(tpl.document_discount_amount) > 0;
+  const mode: 'none' | 'percent' | 'amount' = hasPct ? 'percent' : hasAmt ? 'amount' : 'none';
   const value = mode === 'percent' ? tpl.document_discount_percent : tpl.document_discount_amount;
-  const totals = computeRecurringTotals(
+  const totals = computeRecurringTotalsExact(
     tpl.lines as LinePayload[],
     mode,
     value,
     Boolean(tpl.reverse_charge),
     rateFor,
   );
-  return formatMoney(totals.gross.toFixed(2), tpl.currency_code ?? 'NOK');
+  return formatMoney(totals.gross, tpl.currency_code ?? 'NOK');
+}
+
+/** Validate and normalize recurring document-level discount input without silently swallowing bad text. */
+export function parseRecurringDocumentDiscount(
+  mode: string,
+  rawValue: string,
+):
+  | { ok: true; discountPercent: string; discountAmount: string }
+  | { ok: false; message: string } {
+  const trimmed = rawValue.trim();
+  if (mode === 'percent' && trimmed !== '') {
+    const normalised = normaliseAmount(trimmed, 4);
+    if (normalised === null || normalised.startsWith('-')) {
+      return {
+        ok: false,
+        message: t('Fakturarabatt må være et gyldig tall.', 'Invoice discount must be a valid number.'),
+      };
+    }
+    return { ok: true, discountPercent: normalised, discountAmount: '0.00' };
+  }
+  if (mode === 'amount' && trimmed !== '') {
+    const normalised = normaliseAmount(trimmed, 2);
+    if (normalised === null || normalised.startsWith('-')) {
+      return {
+        ok: false,
+        message: t('Fakturarabatt må være et gyldig tall.', 'Invoice discount must be a valid number.'),
+      };
+    }
+    return { ok: true, discountPercent: '0', discountAmount: normalised };
+  }
+  return { ok: true, discountPercent: '0', discountAmount: '0.00' };
+}
+
+/** Parse recurring payment term days (0..365), defaulting blank to 14. */
+export function parseRecurringPaymentTerms(
+  raw: string,
+): { ok: true; days: number } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (trimmed === '') return { ok: true, days: 14 };
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      message: t(
+        'Betalingsfrist må være et helt antall dager (0–365).',
+        'Payment terms must be a whole number of days (0–365).',
+      ),
+    };
+  }
+  const days = Number(trimmed);
+  if (!Number.isSafeInteger(days) || days < 0 || days > 365) {
+    return {
+      ok: false,
+      message: t(
+        'Betalingsfrist må være et helt antall dager (0–365).',
+        'Payment terms must be a whole number of days (0–365).',
+      ),
+    };
+  }
+  return { ok: true, days };
 }

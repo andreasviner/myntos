@@ -39,9 +39,12 @@ without reading low-level API documentation.
 6. **Copy-paste JSON template:** Ready-to-use JSON block with «Kopier
    eksempel-JSON» for pasting straight into «Hurtigoppsett med JSON» on
    «Utviklerinnstillinger».
-7. **Privacy, image OCR and troubleshooting:** Clarifies that photo/receipt OCR
-   stays on built-in Løynd in Norway (so self-hosters do not need a vision
-   model) and explains common HTTP 400/401/404, timeout and SSRF errors.
+7. **Privacy, image OCR and troubleshooting:** Clarifies that digital PDFs
+   extract locally, while images and scanned PDFs go to the company's custom
+   model first if it supports vision and fall back automatically to built-in
+   Løynd OCR in Norway when the custom model is text-only (so self-hosters do
+   not need a vision model), and explains common HTTP 400/401/404, timeout and
+   SSRF errors.
 
 ## Related
 

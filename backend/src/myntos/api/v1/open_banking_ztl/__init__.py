@@ -56,7 +56,6 @@ from .discovery_onboarding import (
     validate_cross_border_payment,
 )
 from .helpers import (
-    _sca_response,
     connected_account_response,
     consent_detail_response,
     extract_psu,
@@ -190,7 +189,6 @@ __all__ = [
     "UpdatePaymentFeeAgreementRequest",
     "ValidateFxPaymentRequest",
     "ValidateFxPaymentResponse",
-    "_sca_response",
     "approve_open_banking_payments",
     "archive_open_banking_payment_proof_pdf",
     "book_open_banking_payment",

@@ -1,4 +1,5 @@
 ---
+import NoPortalAccess from '../components/NoPortalAccess.astro';
 import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
@@ -21,6 +22,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     <h2>Ikke koblet til ansattprofil ennå</h2>
     <p class="muted">Be arbeidsgiver koble kontoen din til en ansattoppføring for å se vaktplan og ledige vakter.</p>
   </section>
+
+  <NoPortalAccess />
 
   <div id="vakt-root" hidden>
     <section class="card">
@@ -76,6 +79,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     <form id="swap-form" method="dialog" class="dialog-body" novalidate>
       <h2 id="swap-dialog-title">Be om vaktbytte</h2>
       <p id="swap-dialog-meta" class="muted-sm"></p>
+      <div id="swap-err" class="notice notice-err" role="alert" hidden></div>
       <div class="field">
         <label for="swap-reason">Begrunnelse (valgfri)</label>
         <textarea id="swap-reason" class="input" rows="3" maxlength="400" placeholder="F.eks. Tannlegetime eller bytter gjerne med fredag"></textarea>
@@ -89,19 +93,35 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </AnsattLayout>
 
 <script>
-  import { api, type Company } from '../lib/api';
+  import {
+    api,
+    errorMessage,
+    type Company,
+    type PortalShift,
+    type PortalShiftList,
+    type PortalShiftSwap,
+  } from '../lib/api';
+  import { createLatestGuard, refreshAfterWrite } from '../lib/async_guards';
   import {
     SHIFT_STATUS_LABELS,
     SWAP_STATUS_LABELS,
+    badgeClassForShiftStatus,
+    badgeClassForSwapStatus,
     fmtDateNo,
     fmtHours,
+    localizeMapLabel,
   } from '../lib/format';
-  import { t } from '../lib/i18n';
-  import { refreshAfterWrite } from '../lib/async_guards';
-  import { requirePortalContext } from '../lib/session';
+  import { LANG_EVENT, t } from '../lib/i18n';
+  import { canInCompany, requirePortalContext, showNoPortalAccess } from '../lib/session';
 
   let company: Company | null = null;
-  let pendingSwapShiftId: number | null = null;
+  let pendingSwapShift: PortalShift | null = null;
+  let swapDialogGen = 0;
+  const swappingShiftIds = new Set<number>();
+  const claimingShiftIds = new Set<number>();
+  let cachedShifts: PortalShiftList | null = null;
+  let cachedSwaps: PortalShiftSwap[] | null = null;
+  const refreshGuard = createLatestGuard();
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
@@ -112,18 +132,24 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     el.hidden = false;
   }
 
-  async function refresh() {
-    if (!company) return;
+  function renderShifts() {
+    if (!company || !cachedShifts || !cachedSwaps) return;
     const cid = company.id;
-    const [data, swaps] = await Promise.all([api.listShifts(cid), api.listShiftSwaps(cid)]);
-    $('vakt-loading').hidden = true;
+    const data = cachedShifts;
+    const swaps = cachedSwaps;
 
     if (!data.has_employee_profile) {
       $('vakt-unlinked').hidden = false;
       $('vakt-root').hidden = true;
       return;
     }
+    $('vakt-unlinked').hidden = true;
     $('vakt-root').hidden = false;
+
+    if (pendingSwapShift) {
+      $('swap-dialog-meta').textContent =
+        `${fmtDateNo(pendingSwapShift.shift_date)} ${pendingSwapShift.start_time}–${pendingSwapShift.end_time}`;
+    }
 
     const makeEmptyRow = (colspan: number, message: string): HTMLTableRowElement => {
       const tr = document.createElement('tr');
@@ -156,6 +182,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           tdTime.textContent = `${s.start_time}–${s.end_time}`;
 
           const tdRole = document.createElement('td');
+          tdRole.setAttribute('data-no-translate', '');
           tdRole.textContent = s.department_label ? `${s.role_label} · ${s.department_label}` : s.role_label;
 
           const tdHours = document.createElement('td');
@@ -164,23 +191,30 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
           const tdStatus = document.createElement('td');
           const badge = document.createElement('span');
-          badge.className = `badge ${s.status === 'bytte_onsket' ? 'badge-warn' : 'badge-ok'}`;
-          badge.textContent = Object.hasOwn(SHIFT_STATUS_LABELS, s.status) ? SHIFT_STATUS_LABELS[s.status] : s.status;
+          badge.className = `badge ${badgeClassForShiftStatus(s.status)}`;
+          badge.textContent = localizeMapLabel(SHIFT_STATUS_LABELS, s.status);
           tdStatus.appendChild(badge);
 
           const tdAct = document.createElement('td');
           tdAct.className = 'actions-col';
-          if (s.status === 'publisert') {
+          if (canInCompany(company, 'employee:self:write') && s.status === 'publisert') {
             const btn = document.createElement('button');
             btn.className = 'btn btn-ghost btn-sm';
             btn.type = 'button';
-            btn.textContent = t('Be om bytte', 'Request swap');
-            const label = `${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`;
+            const inFlight = swappingShiftIds.has(s.id);
+            btn.disabled = inFlight;
+            btn.textContent = inFlight ? t('Sender …', 'Sending …') : t('Be om bytte', 'Request swap');
             btn.onclick = () => {
-              pendingSwapShiftId = s.id;
-              $('swap-dialog-meta').textContent = label;
+              if (btn.disabled || swappingShiftIds.has(s.id) || swapDialog.open) return;
+              swapDialogGen += 1;
+              pendingSwapShift = s;
+              $('swap-dialog-meta').textContent = `${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`;
+              $('swap-err').hidden = true;
+              const submitBtn = $<HTMLButtonElement>('swap-submit');
+              submitBtn.disabled = false;
+              submitBtn.textContent = t('Send forespørsel', 'Send request');
               $<HTMLTextAreaElement>('swap-reason').value = '';
-              ($<HTMLDialogElement>('swap-dialog')).showModal();
+              swapDialog.showModal();
               $<HTMLTextAreaElement>('swap-reason').focus();
             };
             tdAct.appendChild(btn);
@@ -213,6 +247,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           tdTime.textContent = `${s.start_time}–${s.end_time}`;
 
           const tdRole = document.createElement('td');
+          tdRole.setAttribute('data-no-translate', '');
           tdRole.textContent = s.department_label ? `${s.role_label} · ${s.department_label}` : s.role_label;
 
           const tdHours = document.createElement('td');
@@ -221,27 +256,39 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
           const tdAct = document.createElement('td');
           tdAct.className = 'actions-col';
-          const btn = document.createElement('button');
-          btn.className = 'btn btn-primary btn-sm';
-          btn.type = 'button';
-          btn.textContent = t('Ta vakt', 'Claim shift');
-          btn.onclick = async () => {
-            const idle = btn.textContent ?? '';
-            btn.disabled = true;
-            btn.textContent = t('Lagrer …', 'Saving …');
-            try {
-              await api.claimShift(cid, s.id);
-            } catch (err) {
-              showBanner(err instanceof Error ? err.message : 'Kunne ikke ta vakten.', 'err');
-              btn.disabled = false;
-              btn.textContent = idle;
-              return;
-            }
-            const okMsg = 'Vakten er nå tildelt deg!';
-            showBanner(okMsg);
-            await refreshAfterWrite(refresh, showBanner, okMsg);
-          };
-          tdAct.appendChild(btn);
+          if (canInCompany(company, 'employee:self:write')) {
+            const btn = document.createElement('button');
+            btn.className = 'btn btn-primary btn-sm';
+            btn.type = 'button';
+            const inFlight = claimingShiftIds.has(s.id);
+            btn.disabled = inFlight;
+            btn.textContent = inFlight ? t('Lagrer …', 'Saving …') : t('Ta vakt', 'Claim shift');
+            btn.onclick = async () => {
+              if (btn.disabled || claimingShiftIds.has(s.id)) return;
+              claimingShiftIds.add(s.id);
+              btn.disabled = true;
+              btn.textContent = t('Lagrer …', 'Saving …');
+              try {
+                await api.claimShift(cid, s.id);
+              } catch (err) {
+                claimingShiftIds.delete(s.id);
+                showBanner(
+                  errorMessage(err, t('Kunne ikke ta vakten.', 'Could not claim shift.')),
+                  'err',
+                );
+                btn.disabled = false;
+                btn.textContent = t('Ta vakt', 'Claim shift');
+                if (cachedShifts) renderShifts();
+                return;
+              }
+              claimingShiftIds.delete(s.id);
+              btn.textContent = t('Tildelt', 'Claimed');
+              const okMsg = t('Vakten er nå tildelt deg!', 'The shift has been assigned to you!');
+              showBanner(okMsg);
+              await refreshAfterWrite(refresh, showBanner, okMsg);
+            };
+            tdAct.appendChild(btn);
+          }
 
           tr.append(tdDate, tdTime, tdRole, tdHours, tdAct);
           return tr;
@@ -251,7 +298,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
     const swBox = $('swaps-box');
     if (swaps.length === 0) {
-      swBox.textContent = 'Ingen vaktbytte-forespørsler.';
+      swBox.textContent = t('Ingen vaktbytte-forespørsler.', 'No shift swap requests.');
     } else {
       const wrap = document.createElement('div');
       wrap.className = 'table-wrap';
@@ -272,13 +319,16 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         tdShift.className = 'mono-cell';
         tdShift.textContent = `${fmtDateNo(sw.shift_date)} ${sw.start_time}–${sw.end_time}`;
         const tdRole = document.createElement('td');
+        tdRole.setAttribute('data-no-translate', '');
         tdRole.textContent = sw.role_label;
         const tdReason = document.createElement('td');
+        if (sw.reason) tdReason.setAttribute('data-no-translate', '');
         tdReason.textContent = sw.reason ?? '–';
         const tdSt = document.createElement('td');
         const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.textContent = Object.hasOwn(SWAP_STATUS_LABELS, sw.status) ? SWAP_STATUS_LABELS[sw.status] : sw.status;
+        const swapCls = badgeClassForSwapStatus(sw.status);
+        badge.className = swapCls ? `badge ${swapCls}` : 'badge';
+        badge.textContent = localizeMapLabel(SWAP_STATUS_LABELS, sw.status);
         tdSt.appendChild(badge);
         tr.append(tdShift, tdRole, tdReason, tdSt);
         tbody.appendChild(tr);
@@ -289,30 +339,80 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     }
   }
 
+  async function refresh() {
+    if (!company) return;
+    const cid = company.id;
+    await refreshGuard.run(
+      () => Promise.all([api.listShifts(cid), api.listShiftSwaps(cid)]),
+      ([data, swaps]) => {
+        cachedShifts = data;
+        cachedSwaps = swaps;
+        $('vakt-loading').hidden = true;
+        renderShifts();
+      },
+    );
+  }
+
+  document.addEventListener(LANG_EVENT, renderShifts);
+
+  const swapDialog = $<HTMLDialogElement>('swap-dialog');
+  swapDialog.addEventListener('close', () => {
+    swapDialogGen += 1;
+    pendingSwapShift = null;
+    $('swap-err').hidden = true;
+    const submitBtn = $<HTMLButtonElement>('swap-submit');
+    submitBtn.disabled = false;
+    submitBtn.textContent = t('Send forespørsel', 'Send request');
+  });
+  swapDialog.addEventListener('click', (ev) => {
+    if (ev.target === swapDialog) swapDialog.close();
+  });
+
   $('swap-cancel').onclick = () => {
-    ($<HTMLDialogElement>('swap-dialog')).close();
+    swapDialog.close();
   };
 
   $('swap-form').onsubmit = async (ev) => {
     ev.preventDefault();
-    if (!company || pendingSwapShiftId === null) return;
+    if (!company || pendingSwapShift === null || !canInCompany(company, 'employee:self:write')) return;
+    const targetShiftId = pendingSwapShift.id;
     const btn = $<HTMLButtonElement>('swap-submit');
-    const idle = btn.textContent ?? '';
+    if (btn.disabled || swappingShiftIds.has(targetShiftId)) return;
+    const myGen = swapDialogGen;
+    const swapErr = $('swap-err');
+    swapErr.hidden = true;
+    swappingShiftIds.add(targetShiftId);
     btn.disabled = true;
     btn.textContent = t('Sender …', 'Sending …');
+    if (cachedShifts) renderShifts();
     try {
       const reason = $<HTMLTextAreaElement>('swap-reason').value.trim() || null;
-      await api.requestShiftSwap(company.id, pendingSwapShiftId, reason);
+      await api.requestShiftSwap(company.id, targetShiftId, reason);
     } catch (err) {
-      showBanner(err instanceof Error ? err.message : 'Kunne ikke be om bytte.', 'err');
-      btn.disabled = false;
-      btn.textContent = idle;
+      swappingShiftIds.delete(targetShiftId);
+      const errMsg = errorMessage(
+        err,
+        t('Kunne ikke be om bytte.', 'Could not request shift swap.'),
+      );
+      if (myGen === swapDialogGen && swapDialog.open) {
+        swapErr.textContent = errMsg;
+        swapErr.hidden = false;
+        btn.disabled = false;
+        btn.textContent = t('Send forespørsel', 'Send request');
+      } else {
+        showBanner(errMsg, 'err');
+      }
+      if (cachedShifts) renderShifts();
       return;
     }
-    ($<HTMLDialogElement>('swap-dialog')).close();
-    btn.disabled = false;
-    btn.textContent = idle;
-    const okMsg = 'Forespørsel om vaktbytte er sendt til leder.';
+    swappingShiftIds.delete(targetShiftId);
+    if (myGen === swapDialogGen && swapDialog.open) {
+      swapDialog.close();
+    }
+    const okMsg = t(
+      'Forespørsel om vaktbytte er sendt til leder.',
+      'Shift swap request sent to your manager.',
+    );
     showBanner(okMsg);
     await refreshAfterWrite(refresh, showBanner, okMsg);
   };
@@ -320,16 +420,35 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) {
+      if (!ctx) {
         $('vakt-loading').hidden = true;
+        return;
+      }
+      if (!ctx.company) {
+        $('vakt-loading').hidden = true;
+        showBanner(
+          t(
+            'Brukerkontoen din er ikke koblet til et selskap ennå. Be arbeidsgiver om en invitasjon.',
+            'Your account is not linked to a company yet. Ask your employer for an invitation.',
+          ),
+          'err',
+        );
         return;
       }
       company = ctx.company;
       $('vakt-company').textContent = company.name;
+      if (!canInCompany(company, 'employee:self:read')) {
+        $('vakt-loading').hidden = true;
+        showNoPortalAccess(company);
+        return;
+      }
       await refresh();
     } catch (err) {
       $('vakt-loading').hidden = true;
-      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste vaktplanen.', 'err');
+      showBanner(
+        errorMessage(err, t('Kunne ikke laste vaktplanen.', 'Could not load the shift schedule.')),
+        'err',
+      );
     }
   }
 

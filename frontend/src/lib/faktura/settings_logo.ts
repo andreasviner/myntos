@@ -11,7 +11,12 @@ import {
   type PdfStyle,
 } from '../api';
 import { syncUploadedCompanyLogo } from '../company';
-import { blobToLogoDataUrl, MAX_LOGO_UPLOAD_BYTES, renderCompanyAvatar } from '../companylogo';
+import {
+  blobToLogoDataUrl,
+  isSafeLogoDataUrl,
+  MAX_LOGO_UPLOAD_BYTES,
+  renderCompanyAvatar,
+} from '../companylogo';
 import { el, setStatus, show } from '../dom';
 import { mountCompanyEmailLogoPicker, mountCompanyEmailStylePicker } from '../emailstyle';
 import { orgnummer } from '../format';
@@ -31,10 +36,10 @@ import {
 } from '../pdfstyle';
 import { setActiveCompany } from '../session';
 import { clearRecurringPreview } from './recurring_preview';
-import { bindSeriesEvents, paintSettingsSummarySeries, refreshNumberSeries } from './settings_series';
+import { bindSeriesEvents, refreshNumberSeries } from './settings_series';
 import type { FakturaContext, FakturaTab } from './state';
 
-export { paintSettingsSummarySeries, refreshNumberSeries };
+export { refreshNumberSeries };
 
 export function selectedFormPdfStyle(ctx: FakturaContext): PdfStyle {
   const checked = ctx.dom.form.querySelector<HTMLInputElement>('input[name="pdf_style"]:checked');
@@ -165,29 +170,29 @@ export function setLogoControlsBusy(ctx: FakturaContext, busy: boolean): void {
   ctx.dom.advancedLogoEmptyDrop.disabled = busy;
 }
 
+let logoPreviewSeq = 0;
+
 export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null): void {
-  if (ctx.state.currentLogoUrl !== null) {
-    URL.revokeObjectURL(ctx.state.currentLogoUrl);
-    ctx.state.currentLogoUrl = null;
-  }
-  ctx.state.currentLogoDataUrl = dataUrl;
+  logoPreviewSeq += 1;
+  const safeDataUrl = dataUrl !== null && isSafeLogoDataUrl(dataUrl) ? dataUrl : null;
+  ctx.state.currentLogoDataUrl = safeDataUrl;
   show(ctx.dom.logoActions, ctx.state.mayWriteBooks);
-  show(ctx.dom.advancedLogoDisclosure, ctx.state.mayWriteBooks || dataUrl !== null);
+  show(ctx.dom.advancedLogoDisclosure, ctx.state.mayWriteBooks || safeDataUrl !== null);
   show(ctx.dom.advancedLogoActions, ctx.state.mayWriteBooks);
   ctx.dom.logoSelectorName.textContent = ctx.state.company.name;
   ctx.dom.logoSelectorOrgnr.textContent = ctx.state.company.orgnr
     ? orgnummer(ctx.state.company.orgnr)
     : t('Privatperson', 'Private individual');
-  const syncState = logoLayoutSyncState(ctx, dataUrl);
+  const syncState = logoLayoutSyncState(ctx, safeDataUrl);
   ctx.widgets.logoLayoutPicker.sync(syncState);
   ctx.widgets.advancedLogoLayoutPicker.sync(syncState);
   ctx.widgets.emailLogoLayoutPicker.sync({
     ...syncState,
     layout: ctx.state.company.email_logo_layout ?? ctx.state.company.logo_layout,
   });
-  updateAdvancedLogoBadge(ctx, dataUrl);
+  updateAdvancedLogoBadge(ctx, safeDataUrl);
   paintSettingsSummaryLogoAndStyle(ctx);
-  if (dataUrl === null) {
+  if (safeDataUrl === null) {
     ctx.dom.logoPreviewBox.replaceChildren();
     ctx.dom.advancedLogoThumb.replaceChildren();
     show(ctx.dom.logoPreviewWrap, false);
@@ -204,15 +209,15 @@ export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null):
   }
   const previewImg = document.createElement('img');
   previewImg.alt = t('Gjeldende firmalogo', 'Current company logo');
-  previewImg.src = dataUrl;
+  previewImg.src = safeDataUrl;
   ctx.dom.logoPreviewBox.replaceChildren(previewImg);
   const advancedThumbImg = document.createElement('img');
   advancedThumbImg.alt = t('Gjeldende firmalogo', 'Current company logo');
-  advancedThumbImg.src = dataUrl;
+  advancedThumbImg.src = safeDataUrl;
   ctx.dom.advancedLogoThumb.replaceChildren(advancedThumbImg);
   renderCompanyAvatar(ctx.dom.logoSelectorAvatar, {
     name: ctx.state.company.name,
-    dataUrl,
+    dataUrl: safeDataUrl,
     showInitialsFallback: true,
   });
   show(ctx.dom.logoPreviewWrap, true);
@@ -229,17 +234,22 @@ export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null):
 
 export async function refreshLogo(ctx: FakturaContext): Promise<string | null> {
   show(ctx.dom.logoActions, ctx.state.mayWriteBooks);
+  const ticket = ++logoPreviewSeq;
+  const companyId = ctx.state.company.id;
   if (!ctx.state.company.has_logo) {
     setLogoPreviewData(ctx, null);
     return null;
   }
-  const blob = await fetchFakturaLogo(ctx.state.company.id);
+  const blob = await fetchFakturaLogo(companyId);
+  if (ticket !== logoPreviewSeq || ctx.state.company.id !== companyId) return ctx.state.currentLogoDataUrl;
   const dataUrl = blob === null ? null : await blobToLogoDataUrl(blob);
+  if (ticket !== logoPreviewSeq || ctx.state.company.id !== companyId) return ctx.state.currentLogoDataUrl;
   setLogoPreviewData(ctx, dataUrl);
   return dataUrl;
 }
 
 export async function doUploadFakturaLogo(ctx: FakturaContext, file: File): Promise<void> {
+  if (!ctx.state.mayWriteBooks || ctx.dom.logoUploadBtn.disabled) return;
   setLogoStatuses(ctx, '');
   if (file.size > MAX_LOGO_UPLOAD_BYTES) {
     setLogoStatuses(ctx, 
@@ -256,7 +266,7 @@ export async function doUploadFakturaLogo(ctx: FakturaContext, file: File): Prom
     ctx.state.company.logo_version = status.logo_version ?? ctx.state.company.logo_version ?? '1';
     if (status.logo_layout !== undefined) ctx.state.company.logo_layout = status.logo_layout;
     ctx.dom.logoFileInput.value = '';
-    const dataUrl = await refreshLogo(ctx);
+    const dataUrl = await refreshLogo(ctx).catch(() => null);
     syncUploadedCompanyLogo(ctx.state.company, ctx.state.company.logo_version ?? null, dataUrl);
     ctx.widgets.previewDetail.clear();
     setLogoStatuses(ctx, 
@@ -311,6 +321,7 @@ export function wireLogoDropzone(ctx: FakturaContext, zone: HTMLElement): void {
 }
 
 export function deleteCurrentFakturaLogo(ctx: FakturaContext): void {
+  if (!ctx.state.mayWriteBooks || ctx.dom.logoDeleteBtn.disabled) return;
   if (
     !window.confirm(
       t(

@@ -45,7 +45,9 @@ export type QuestionChoiceContext = Pick<
     | 'fillTypes'
     | 'fillParties'
     | 'syncFormLabels'
-  >;
+  > & {
+    syncRentVatPrompt?: KontantstromActions['syncRentVatPrompt'];
+  };
 };
 
 export interface QuestionChoiceDeps {
@@ -228,12 +230,13 @@ export function applyQuestionChoice(
     }
   }
 
-  if (!ctx.splitting && choice.tax_code !== null) {
+  if (!ctx.splitting && choice.tax_code !== null && hasSelectOption(ctx.taxSelect, choice.tax_code)) {
     ctx.taxSelect.value = choice.tax_code;
     ctx.touched.add('tax_code');
     ctx.byAnswer.add('tax_code');
     ctx.actions.markField('tax_code', answerTag);
     ctx.actions.syncPartialVatVisibility();
+    ctx.actions.syncRentVatPrompt?.();
   }
 
   if (!ctx.splitting && choice.account_number) {

@@ -28,7 +28,7 @@ from myntos.domain.bank.errors import (
     OpenBankingRateLimitedError,
     OpenBankingRemoteError,
 )
-from myntos.integrations._http_safety import strip_content_encoding_headers
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
 
 from .errors import (
     _friendly_ztl_error_message,
@@ -60,6 +60,8 @@ from .types import (
 )
 
 MAX_PROGRESS_PDF_BYTES = 25 * 1024 * 1024  # 25 MiB cap for cross-border payment PDFs.
+_MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB cap for ZTL JSON API responses.
+_MAX_TOKEN_RESPONSE_BYTES = 256 * 1024  # 256 KiB cap for OAuth2 token responses.
 _MAX_ERROR_BODY_BYTES = 1024 * 1024
 
 
@@ -215,8 +217,12 @@ def verify_webhook_signature(
     """
     if expected_bearer_token:
         auth = (authorization_header or "").strip()
-        expected_auth = f"Bearer {expected_bearer_token.strip()}"
-        if not _compare_digest_utf8(auth, expected_auth):
+        scheme, sep, token = auth.partition(" ")
+        if (
+            not sep
+            or scheme.lower() != "bearer"
+            or not _compare_digest_utf8(token.strip(), expected_bearer_token.strip())
+        ):
             return False, "invalid_bearer_token"
 
     ts_raw = (timestamp_header or "").strip()
@@ -407,8 +413,12 @@ class _ZtlTransportBase:
 
             try:
                 async with self._oidc_client(creds.oidc_base_url) as client:
-                    response = await client.post(
+                    response = await send_bounded_request(
+                        client,
+                        "POST",
                         "/v2/connect/token",
+                        max_bytes=_MAX_TOKEN_RESPONSE_BYTES,
+                        max_error_bytes=_MAX_TOKEN_RESPONSE_BYTES,
                         data={
                             "client_id": creds.client_id,
                             "client_secret": creds.client_secret,
@@ -417,8 +427,19 @@ class _ZtlTransportBase:
                         },
                         headers={"Content-Type": "application/x-www-form-urlencoded"},
                     )
-                    response.raise_for_status()
+                    if not (200 <= response.status_code < 300):
+                        response.raise_for_status()
                     body: Any = response.json()
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "ZTL OAuth2 token response exceeded %d bytes (%s, HTTP %d)",
+                    error.max_bytes,
+                    creds.environment,
+                    error.status_code,
+                )
+                raise OpenBankingRemoteError(
+                    "ZTL Payment returnerte et ugyldig autentiseringssvar."
+                ) from error
             except (httpx.HTTPError, ValueError) as error:
                 status = (
                     error.response.status_code if isinstance(error, httpx.HTTPStatusError) else 0
@@ -443,7 +464,15 @@ class _ZtlTransportBase:
                 )
 
             token = str(body["access_token"])
-            expires_in = int(body.get("expires_in") or 3600)
+            raw_expires = body.get("expires_in")
+            try:
+                expires_in = (
+                    int(raw_expires)
+                    if raw_expires is not None and not isinstance(raw_expires, bool)
+                    else 3600
+                )
+            except (TypeError, ValueError):
+                expires_in = 3600
             ttl = max(30, expires_in - _TOKEN_REFRESH_MARGIN_SECONDS)
             self._token = token
             self._token_expires_at = time.monotonic() + ttl
@@ -482,49 +511,30 @@ class _ZtlTransportBase:
             target_base = (
                 creds.onboarding_base_url if path.startswith("/onboarding") else creds.api_base_url
             )
+            effective_max_bytes = max_bytes if max_bytes is not None else _MAX_JSON_RESPONSE_BYTES
             try:
                 async with self._api_client(target_base) as client:
-                    if max_bytes is not None:
-                        async with client.stream(
-                            method,
-                            path,
-                            params=params,
-                            json=json_body,
-                            headers=headers,
-                        ) as stream_resp:
-                            limit = (
-                                max_bytes
-                                if 200 <= stream_resp.status_code < 300
-                                else _MAX_ERROR_BODY_BYTES
-                            )
-                            buf = bytearray()
-                            async for chunk in stream_resp.aiter_bytes():
-                                buf.extend(chunk)
-                                if len(buf) > limit:
-                                    logger.error(
-                                        "ZTL API %s %s response exceeded %d bytes (%s)",
-                                        method,
-                                        _redact_log_path(path),
-                                        limit,
-                                        creds.environment,
-                                    )
-                                    raise OpenBankingRemoteError(
-                                        f"Svaret fra ZTL Payment ved {action_nb} var for stort."
-                                    )
-                            response = httpx.Response(
-                                stream_resp.status_code,
-                                headers=strip_content_encoding_headers(stream_resp.headers.raw),
-                                content=bytes(buf),
-                                request=stream_resp.request,
-                            )
-                    else:
-                        response = await client.request(
-                            method,
-                            path,
-                            params=params,
-                            json=json_body,
-                            headers=headers,
-                        )
+                    response = await send_bounded_request(
+                        client,
+                        method,
+                        path,
+                        max_bytes=effective_max_bytes,
+                        max_error_bytes=_MAX_ERROR_BODY_BYTES,
+                        params=params,
+                        json=json_body,
+                        headers=headers,
+                    )
+            except ResponseTooLargeError as error:
+                logger.error(
+                    "ZTL API %s %s response exceeded %d bytes (%s)",
+                    method,
+                    _redact_log_path(path),
+                    error.max_bytes,
+                    creds.environment,
+                )
+                raise OpenBankingRemoteError(
+                    f"Svaret fra ZTL Payment ved {action_nb} var for stort."
+                ) from error
             except httpx.HTTPError as error:
                 logger.error(
                     "ZTL API %s %s network failure (%s): %s",

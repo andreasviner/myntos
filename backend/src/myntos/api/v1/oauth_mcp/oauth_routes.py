@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from myntos.api.deps import NO_KEY_NEEDED, CurrentSession, CurrentUser, DbSession, OutgoingMail
 from myntos.api.errors import error_code
+from myntos.api.v1.auth.helpers import send_mail_quietly as _send_quietly
 from myntos.auth import agent_keys, oauth_mcp, rate_limit
 from myntos.auth.oauth_mcp import (
     InvalidAuthCodeError,
@@ -21,7 +22,11 @@ from myntos.auth.oauth_mcp import (
 from myntos.core.clock import as_utc
 from myntos.core.i18n import normalize_language
 from myntos.domain.identity.agent_key_mail import key_first_used_mail, key_stopped_mail
-from myntos.domain.identity.errors import InvalidGrantError, RefreshTokenReusedError
+from myntos.domain.identity.errors import (
+    AgentKeyStoppedError,
+    InvalidGrantError,
+    RefreshTokenReusedError,
+)
 from myntos.domain.identity.models import AgentKeyStop
 
 from .discovery import (
@@ -29,7 +34,6 @@ from .discovery import (
     _build_oauth_metadata,
     _oauth_error_response,
     _seconds_until,
-    _send_quietly,
     _tilgang_url,
     _trusted_api_base,
     _validate_resource_indicator,
@@ -77,6 +81,7 @@ async def oauth_metadata(request: Request) -> OAuthMetadataResponse:
     response_model=DynamicOAuthClientRegistrationResponse,
     tags=["oauth-mcp"],
     summary="RFC 7591 Dynamic Client Registration for public PKCE MCP clients",
+    dependencies=[Depends(rate_limit.check_oauth_dcr_rate_limit)],
 )
 async def oauth_register_dynamic_client(request: Request, db: DbSession) -> Response:
     """Register a public OAuth 2.1 + PKCE client dynamically per RFC 7591 for MCP clients.
@@ -88,7 +93,6 @@ async def oauth_register_dynamic_client(request: Request, db: DbSession) -> Resp
     ``https://`` or RFC 8252 loopback redirect URIs, and grants zero access
     until a signed-in human approves a specific company on ``/oauth-godkjenn/``.
     """
-    rate_limit.check_oauth_dcr_rate_limit(request)
     try:
         raw_body = await request.json()
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -323,7 +327,18 @@ async def _parse_oauth_token_request(request: Request) -> OAuthTokenRequest | JS
                 code="invalid_oauth_request",
                 detail="ugyldig UTF-8 i token-forespørselen",
             )
-        data = dict(parse_qsl(raw_text, keep_blank_values=False))
+        pairs = parse_qsl(raw_text, keep_blank_values=True)
+        data = {}
+        for key, value in pairs:
+            if key in data:
+                # RFC 6749 §5.2 / OAuth 2.1 §3.2: parameters MUST NOT appear more than once.
+                return _oauth_error_response(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    oauth_error="invalid_request",
+                    code="invalid_oauth_request",
+                    detail="ugyldige parametere i token-forespørselen",
+                )
+            data[key] = value
     else:
         try:
             parsed_json = await request.json()
@@ -343,18 +358,39 @@ async def _parse_oauth_token_request(request: Request) -> OAuthTokenRequest | JS
             )
         data = dict(parsed_json)
 
-    if not data.get("client_id"):
-        basic_client_id = _basic_auth_client_id(request)
-        if basic_client_id:
+    basic_client_id = _basic_auth_client_id(request)
+    if basic_client_id:
+        body_client_id = data.get("client_id")
+        if (
+            isinstance(body_client_id, str)
+            and body_client_id.strip()
+            and body_client_id.strip() != basic_client_id
+        ):
+            return _oauth_error_response(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                oauth_error="invalid_request",
+                code="invalid_oauth_request",
+                detail="ugyldige parametere i token-forespørselen",
+            )
+        if body_client_id is None or (
+            isinstance(body_client_id, str) and not body_client_id.strip()
+        ):
             data["client_id"] = basic_client_id
 
     grant_type = data.get("grant_type")
-    if not grant_type:
+    if grant_type is None or grant_type == "":
         return _oauth_error_response(
             status_code=status.HTTP_400_BAD_REQUEST,
             oauth_error="invalid_request",
             code="invalid_oauth_request",
             detail="grant_type mangler",
+        )
+    if not isinstance(grant_type, str):
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_request",
+            code="invalid_oauth_request",
+            detail="ugyldige parametere i token-forespørselen",
         )
     if grant_type not in {"authorization_code", "refresh_token"}:
         return _oauth_error_response(
@@ -473,12 +509,18 @@ async def oauth_token(
             code=error_code(type(exc)),
             detail=agent_keys.REUSED_REFRESH_ERROR_DETAIL,
         )
-    except (InvalidAuthCodeError, InvalidPkceVerifierError, InvalidGrantError) as exc:
-        msg = (
-            "ugyldig PKCE code_verifier"
-            if isinstance(exc, InvalidPkceVerifierError)
-            else "autorisasjonskoden er ugyldig, utløpt eller allerede brukt"
-        )
+    except (
+        InvalidAuthCodeError,
+        InvalidPkceVerifierError,
+        InvalidGrantError,
+        AgentKeyStoppedError,
+    ) as exc:
+        if isinstance(exc, InvalidPkceVerifierError):
+            msg = "ugyldig PKCE code_verifier"
+        elif isinstance(exc, (InvalidGrantError, AgentKeyStoppedError)):
+            msg = "refresh-tokenet er ugyldig, utløpt eller nøkkelen er stoppet"
+        else:
+            msg = "autorisasjonskoden er ugyldig, utløpt eller allerede brukt"
         return _oauth_error_response(
             status_code=400, oauth_error="invalid_grant", code=error_code(type(exc)), detail=msg
         )

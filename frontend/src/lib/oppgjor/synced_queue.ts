@@ -6,6 +6,7 @@
  * and supports 1-click booking, bulk booking, ignoring, and restoring.
  */
 
+import { parseOreBigInt } from '../amount';
 import {
   ApiError,
   bookAllReadyCommerceEvents,
@@ -22,11 +23,17 @@ import {
   restoreCommerceEvent,
   syncCommerceConnection,
 } from '../api';
+import {
+  createRequestSequence,
+  refreshAfterWrite,
+  refreshFailedNotice,
+  refreshSafely,
+} from '../async_guards';
 import { clearStatus, el, setStatus, show } from '../dom';
-import { kroner as kr } from '../format';
+import { isoDateDotted as formatDateNb, kroner as kr } from '../format';
 import { t } from '../i18n';
 import { COMMERCE_TAX_CODE_OPTIONS, createCategoryIcon, eventStatusBadge } from '../koblinger';
-import { bilagUrl } from '../oppgjor';
+import { bilagUrl, isVatActiveOn } from '../oppgjor';
 
 export interface SyncedQueueDeps {
   getCompany: () => Company;
@@ -54,16 +61,14 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
   let connections: CommerceConnection[] = [];
   let events: CommerceEventSummary[] = [];
   let openEventId: number | null = null;
+  let openRowRef: { id: number; summary: HTMLDivElement; drawer: HTMLDivElement } | null = null;
   const overridesByEvent = new Map<number, EventBookingOverridesPayload>();
+  const mutatingEventIds = new Set<number>();
+  let isSyncingAll = false;
+  let isBookingAll = false;
 
   function errMsg(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
-  }
-
-  function formatDateNb(iso: string): string {
-    const parts = iso.split('-');
-    if (parts.length !== 3) return iso;
-    return `${parts[2]}.${parts[1]}.${parts[0]}`;
   }
 
   function showReceipt(title: string, meta: string, voucherNo?: string): void {
@@ -108,10 +113,15 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
     );
   }
 
+  const drawerSeqByEvent = new Map<number, number>();
+
   async function renderDrawerContent(
     drawer: HTMLDivElement,
     ev: CommerceEventSummary,
   ): Promise<void> {
+    const seq = (drawerSeqByEvent.get(ev.id) ?? 0) + 1;
+    drawerSeqByEvent.set(ev.id, seq);
+    const isStale = (): boolean => drawerSeqByEvent.get(ev.id) !== seq || !drawer.isConnected;
     const company = deps.getCompany();
     const canWrite = deps.mayWrite();
     drawer.replaceChildren();
@@ -128,6 +138,7 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         ev.id,
         currentOverrides,
       );
+      if (isStale()) return;
       drawer.replaceChildren();
 
       // KPIs
@@ -173,10 +184,18 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         drawer.append(warnBox);
       }
 
+      const drawerControls: Array<HTMLButtonElement | HTMLSelectElement> = [];
+      const setDrawerBusy = (busy: boolean) => {
+        for (const ctrl of drawerControls) {
+          ctrl.disabled = busy || !canWrite;
+        }
+      };
+
       // Inline VAT & payout account controls (unbooked events)
       if (ev.status !== 'booked' && preview.sale_lines.length > 0) {
         const overBox = document.createElement('div');
         overBox.className = 'oppgjor-sync-overrides';
+        const vatActive = isVatActiveOn(company, ev.event_date);
 
         for (const sl of preview.sale_lines) {
           if (sl.category === 'gift_card') continue;
@@ -185,6 +204,8 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
           const lbl = document.createElement('span');
           lbl.textContent = `${sl.description || t('Salgslinje', 'Sales line')} (${kr(sl.gross_amount)})`;
           const sel = document.createElement('select');
+          const selectedValue =
+            currentOverrides.tax_code_overrides?.[sl.index] ?? sl.resolved_tax_code ?? '';
           for (const opt of COMMERCE_TAX_CODE_OPTIONS) {
             if (!opt.value) {
               const emptyOpt = document.createElement('option');
@@ -196,16 +217,24 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
             const o = document.createElement('option');
             o.value = opt.value;
             o.textContent = t(opt.labelNb, opt.labelEn);
+            // Hide VAT codes that do not fit the company's VAT status on event_date
+            // (never remove, so an existing selected code still renders).
+            const allowed = vatActive ? opt.value !== '0' : opt.value === '0';
+            if (!allowed && opt.value !== selectedValue) {
+              o.hidden = true;
+            }
             sel.append(o);
           }
-          sel.value =
-            currentOverrides.tax_code_overrides?.[sl.index] ?? sl.resolved_tax_code ?? '';
-          sel.disabled = !canWrite;
+          sel.value = selectedValue;
+          sel.disabled = !canWrite || mutatingEventIds.has(ev.id);
+          drawerControls.push(sel);
           sel.addEventListener('change', () => {
+            if (mutatingEventIds.has(ev.id)) return;
+            const latest = overridesByEvent.get(ev.id) ?? {};
             const next: EventBookingOverridesPayload = {
-              ...currentOverrides,
+              ...latest,
               tax_code_overrides: {
-                ...(currentOverrides.tax_code_overrides ?? {}),
+                ...(latest.tax_code_overrides ?? {}),
                 ...(sel.value ? { [sl.index]: sel.value } : {}),
               },
             };
@@ -242,10 +271,13 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         optBank.textContent = t('1920 Bankinnskudd', '1920 Bank account');
         paySel.append(optDefault, optClearing, optBank);
         paySel.value = currentOverrides.payout_account ?? '';
-        paySel.disabled = !canWrite;
+        paySel.disabled = !canWrite || mutatingEventIds.has(ev.id);
+        drawerControls.push(paySel);
         paySel.addEventListener('change', () => {
+          if (mutatingEventIds.has(ev.id)) return;
+          const latest = overridesByEvent.get(ev.id) ?? {};
           const next: EventBookingOverridesPayload = {
-            ...currentOverrides,
+            ...latest,
             payout_account: paySel.value || null,
             use_clearing_account: paySel.value === '1580' ? true : paySel.value === '1920' ? false : null,
           };
@@ -274,6 +306,7 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
           [t('Kredit', 'Credit'), true],
         ] as const) {
           const th = document.createElement('th');
+          th.scope = 'col';
           if (isNum) th.className = 'num';
           th.textContent = label;
           headRow.append(th);
@@ -290,10 +323,10 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
           tdVat.textContent = ln.tax_code ?? '–';
           const tdDeb = document.createElement('td');
           tdDeb.className = 'num';
-          tdDeb.textContent = Number(ln.debit) > 0 ? kr(ln.debit) : '–';
+          tdDeb.textContent = parseOreBigInt(ln.debit) > 0n ? kr(ln.debit) : '–';
           const tdCred = document.createElement('td');
           tdCred.className = 'num';
-          tdCred.textContent = Number(ln.credit) > 0 ? kr(ln.credit) : '–';
+          tdCred.textContent = parseOreBigInt(ln.credit) > 0n ? kr(ln.credit) : '–';
           tr.append(tdAcc, tdDesc, tdVat, tdDeb, tdCred);
           tbody.append(tr);
         }
@@ -322,13 +355,30 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         restoreBtn.type = 'button';
         restoreBtn.className = 'btn btn-ghost btn-small';
         restoreBtn.textContent = t('Gjenopprett til kø', 'Restore to queue');
+        drawerControls.push(restoreBtn);
         restoreBtn.addEventListener('click', async () => {
-          restoreBtn.disabled = true;
+          if (!deps.mayWrite() || mutatingEventIds.has(ev.id) || isBookingAll || isSyncingAll) return;
+          mutatingEventIds.add(ev.id);
+          setDrawerBusy(true);
           try {
             await restoreCommerceEvent(company.id, ev.id);
-            await refresh();
+            ev.status = 'pending';
+            openEventId = null;
+            if (openRowRef?.id === ev.id) {
+              openRowRef.summary.setAttribute('aria-expanded', 'false');
+              openRowRef = null;
+            }
+            drawer.hidden = true;
+            await refreshAfterWrite(
+              () => refresh(true),
+              statusEl,
+              t('Oppgjøret er gjenopprettet til køen.', 'Settlement restored to the queue.'),
+            );
           } catch (error: unknown) {
+            setDrawerBusy(false);
             setStatus(statusEl, errMsg(error, t('Kunne ikke gjenopprette.', 'Could not restore.')), 'error');
+          } finally {
+            mutatingEventIds.delete(ev.id);
           }
         });
         leftBtns.append(restoreBtn);
@@ -336,48 +386,94 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         const bookBtn = document.createElement('button');
         bookBtn.type = 'button';
         bookBtn.className = 'btn btn-primary btn-small';
-        bookBtn.disabled = !preview.can_book;
+        bookBtn.disabled = !preview.can_book || mutatingEventIds.has(ev.id);
         bookBtn.textContent = t('Bokfør bilag', 'Book voucher');
+
+        const ignoreBtn = document.createElement('button');
+        ignoreBtn.type = 'button';
+        ignoreBtn.className = 'btn btn-ghost btn-small';
+        ignoreBtn.disabled = mutatingEventIds.has(ev.id);
+        ignoreBtn.textContent = t('Ignorer', 'Ignore');
+
+        drawerControls.push(bookBtn, ignoreBtn);
+
         bookBtn.addEventListener('click', async () => {
+          if (
+            !deps.mayWrite() ||
+            !preview.can_book ||
+            mutatingEventIds.has(ev.id) ||
+            isBookingAll ||
+            isSyncingAll
+          ) {
+            return;
+          }
           clearStatus(statusEl);
-          bookBtn.disabled = true;
+          mutatingEventIds.add(ev.id);
+          setDrawerBusy(true);
+          bookBtn.textContent = t('Bokfører …', 'Booking …');
           try {
             const booked = await bookCommerceEvent(
               company.id,
               ev.id,
               overridesByEvent.get(ev.id),
             );
+            ev.status = 'booked';
+            ev.booked_voucher_no = booked.voucher_no;
             openEventId = null;
+            if (openRowRef?.id === ev.id) {
+              openRowRef.summary.setAttribute('aria-expanded', 'false');
+              openRowRef = null;
+            }
+            drawer.hidden = true;
             overridesByEvent.delete(ev.id);
             showReceipt(
               t(`Bilag ${booked.voucher_no} er bokført`, `Voucher ${booked.voucher_no} booked`),
               `${booked.description} · ${kr(booked.total_debit)}`,
               booked.voucher_no,
             );
-            await refresh();
+            await refreshAfterWrite(
+              () => refresh(true),
+              statusEl,
+              t(`Bilag ${booked.voucher_no} er bokført.`, `Voucher ${booked.voucher_no} booked.`),
+            );
           } catch (error: unknown) {
-            bookBtn.disabled = false;
+            setDrawerBusy(false);
+            bookBtn.disabled = !preview.can_book;
+            bookBtn.textContent = t('Bokfør bilag', 'Book voucher');
             setStatus(
               statusEl,
               errMsg(error, t('Kunne ikke bokføre oppgjøret.', 'Could not book settlement.')),
               'error',
             );
+          } finally {
+            mutatingEventIds.delete(ev.id);
           }
         });
 
-        const ignoreBtn = document.createElement('button');
-        ignoreBtn.type = 'button';
-        ignoreBtn.className = 'btn btn-ghost btn-small';
-        ignoreBtn.textContent = t('Ignorer', 'Ignore');
         ignoreBtn.addEventListener('click', async () => {
-          ignoreBtn.disabled = true;
+          if (!deps.mayWrite() || mutatingEventIds.has(ev.id) || isBookingAll || isSyncingAll) return;
+          mutatingEventIds.add(ev.id);
+          setDrawerBusy(true);
           try {
             await ignoreCommerceEvent(company.id, ev.id);
+            ev.status = 'ignored';
             openEventId = null;
-            await refresh();
+            if (openRowRef?.id === ev.id) {
+              openRowRef.summary.setAttribute('aria-expanded', 'false');
+              openRowRef = null;
+            }
+            drawer.hidden = true;
+            await refreshAfterWrite(
+              () => refresh(true),
+              statusEl,
+              t('Oppgjøret er ignorert.', 'Settlement ignored.'),
+            );
           } catch (error: unknown) {
-            ignoreBtn.disabled = false;
+            setDrawerBusy(false);
+            bookBtn.disabled = !preview.can_book;
             setStatus(statusEl, errMsg(error, t('Kunne ikke ignorere.', 'Could not ignore.')), 'error');
+          } finally {
+            mutatingEventIds.delete(ev.id);
           }
         });
         leftBtns.append(bookBtn, ignoreBtn);
@@ -390,6 +486,7 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
       bar.append(leftBtns, totalsNote);
       drawer.append(bar);
     } catch (error: unknown) {
+      if (isStale()) return;
       drawer.replaceChildren();
       const errP = document.createElement('p');
       errP.className = 'status';
@@ -404,6 +501,7 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
 
   function renderEvents(): void {
     eventsList.replaceChildren();
+    openRowRef = null;
     const hasConns = connections.length > 0;
     show(noConnBox, !hasConns && events.length === 0);
     show(emptyBox, hasConns && events.length === 0);
@@ -463,7 +561,8 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
 
       const amtSpan = document.createElement('span');
       amtSpan.className = 'oppgjor-sync-amount';
-      amtSpan.textContent = ev.currency === 'NOK' ? kr(ev.net_amount) : `${ev.net_amount} ${ev.currency}`;
+      const evCcy = (ev.currency || 'NOK').trim().toUpperCase();
+      amtSpan.textContent = evCcy === 'NOK' ? kr(ev.net_amount) : `${ev.net_amount} ${evCcy}`;
 
       const badge = eventStatusBadge(ev);
       const pill = document.createElement('span');
@@ -476,16 +575,28 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
 
       const drawer = document.createElement('div');
       drawer.className = 'oppgjor-sync-drawer';
+      drawer.id = `synced-drawer-${ev.id}`;
       drawer.hidden = !isOpen;
+      summary.setAttribute('aria-controls', drawer.id);
 
       const toggleDrawer = (): void => {
         if (openEventId === ev.id) {
           openEventId = null;
+          drawerSeqByEvent.set(ev.id, (drawerSeqByEvent.get(ev.id) ?? 0) + 1);
           drawer.hidden = true;
           summary.setAttribute('aria-expanded', 'false');
+          if (openRowRef?.id === ev.id) openRowRef = null;
         } else {
+          if (openRowRef !== null && openRowRef.id !== ev.id) {
+            drawerSeqByEvent.set(openRowRef.id, (drawerSeqByEvent.get(openRowRef.id) ?? 0) + 1);
+            openRowRef.drawer.hidden = true;
+            openRowRef.summary.setAttribute('aria-expanded', 'false');
+          }
           openEventId = ev.id;
-          renderEvents();
+          drawer.hidden = false;
+          summary.setAttribute('aria-expanded', 'true');
+          openRowRef = { id: ev.id, summary, drawer };
+          void renderDrawerContent(drawer, ev);
         }
       };
 
@@ -501,15 +612,26 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
       eventsList.append(li);
 
       if (isOpen) {
+        openRowRef = { id: ev.id, summary, drawer };
         void renderDrawerContent(drawer, ev);
       }
     }
   }
 
-  async function refresh(): Promise<number> {
+  const refreshSeq = createRequestSequence();
+
+  function selectedConnectionId(): number | undefined {
+    const raw = connFilterSelect.value.trim();
+    if (!/^\d+$/.test(raw)) return undefined;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+  }
+
+  async function refresh(throwOnError = false): Promise<number> {
     const company = deps.getCompany();
-    clearStatus(statusEl);
-    const connIdVal = connFilterSelect.value ? Number(connFilterSelect.value) : undefined;
+    const ticket = refreshSeq.next();
+    if (!throwOnError) clearStatus(statusEl);
+    const connIdVal = selectedConnectionId();
     try {
       const [connRes, evRes] = await Promise.all([
         listCommerceConnections(company.id),
@@ -518,6 +640,7 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
           connection_id: connIdVal,
         }),
       ]);
+      if (!refreshSeq.isCurrent(ticket)) return 0;
       connections = connRes.connections;
       events = evRes.events;
       populateConnectionFilter();
@@ -527,6 +650,8 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         (evRes.counts.pending ?? 0) + (evRes.counts.needs_review ?? 0) + (evRes.counts.error ?? 0)
       );
     } catch (error: unknown) {
+      if (!refreshSeq.isCurrent(ticket)) return 0;
+      if (throwOnError) throw error;
       setStatus(
         statusEl,
         errMsg(error, t('Kunne ikke hente synkroniserte oppgjør.', 'Could not load synced settlements.')),
@@ -537,8 +662,9 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
   }
 
   async function handleSyncAll(): Promise<void> {
+    if (!deps.mayWrite() || isSyncingAll || isBookingAll) return;
     const company = deps.getCompany();
-    const selectedId = connFilterSelect.value ? Number(connFilterSelect.value) : null;
+    const selectedId = selectedConnectionId() ?? null;
     const targets = connections.filter(
       (c) =>
         c.supports_polling &&
@@ -547,49 +673,63 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
     );
     if (targets.length === 0) return;
     clearStatus(statusEl);
+    isSyncingAll = true;
     btnSyncNow.disabled = true;
+    btnBookAll.disabled = true;
     const prevText = btnSyncNow.textContent ?? '';
     btnSyncNow.textContent = t('Synkroniserer …', 'Syncing …');
     let created = 0;
     let autoBooked = 0;
     const errs: string[] = [];
-    for (const conn of targets) {
-      try {
-        const res = await syncCommerceConnection(company.id, conn.id);
-        created += res.created_count;
-        autoBooked += res.auto_booked_count;
-      } catch (error: unknown) {
-        errs.push(`${conn.display_name}: ${errMsg(error, t('feilet', 'failed'))}`);
+    try {
+      for (const conn of targets) {
+        try {
+          const res = await syncCommerceConnection(company.id, conn.id);
+          created += res.created_count;
+          autoBooked += res.auto_booked_count;
+        } catch (error: unknown) {
+          errs.push(`${conn.display_name}: ${errMsg(error, t('feilet', 'failed'))}`);
+        }
       }
-    }
-    btnSyncNow.disabled = false;
-    btnSyncNow.textContent = prevText;
-    await refresh();
-    if (errs.length > 0) {
-      setStatus(statusEl, errs.join(' · '), 'error');
-    } else if (created > 0) {
-      setStatus(
-        statusEl,
-        t(
-          `Hentet ${created} nye oppgjør${autoBooked > 0 ? ` (${autoBooked} bokført automatisk)` : ''}.`,
-          `Fetched ${created} new settlements${autoBooked > 0 ? ` (${autoBooked} auto-booked)` : ''}.`,
-        ),
-        'ok',
+      const fetchedPart =
+        created > 0
+          ? t(
+              `Hentet ${created} nye oppgjør${autoBooked > 0 ? ` (${autoBooked} bokført automatisk)` : ''}.`,
+              `Fetched ${created} new settlements${autoBooked > 0 ? ` (${autoBooked} auto-booked)` : ''}.`,
+            )
+          : '';
+      const summary =
+        errs.length > 0
+          ? fetchedPart
+            ? `${fetchedPart} ${errs.join(' · ')}`
+            : errs.join(' · ')
+          : fetchedPart || t('Ingen nye oppgjør funnet.', 'No new settlements found.');
+      const tone: 'ok' | 'error' = errs.length > 0 ? 'error' : 'ok';
+      setStatus(statusEl, summary, tone);
+      await refreshSafely(
+        () => refresh(true),
+        () => setStatus(statusEl, refreshFailedNotice(summary), tone),
       );
-    } else {
-      setStatus(statusEl, t('Ingen nye oppgjør funnet.', 'No new settlements found.'), 'ok');
+    } finally {
+      isSyncingAll = false;
+      btnSyncNow.disabled = false;
+      btnBookAll.disabled = false;
+      btnSyncNow.textContent = prevText;
     }
   }
 
   async function handleBookAll(): Promise<void> {
+    if (!deps.mayWrite() || isBookingAll || isSyncingAll || mutatingEventIds.size > 0) return;
     const company = deps.getCompany();
-    const selectedId = connFilterSelect.value ? Number(connFilterSelect.value) : undefined;
+    const selectedId = selectedConnectionId();
     clearStatus(statusEl);
+    isBookingAll = true;
     btnBookAll.disabled = true;
+    btnSyncNow.disabled = true;
     try {
       const outcome = await bookAllReadyCommerceEvents(company.id, selectedId);
-      await refresh();
       if (outcome.booked_count > 0) {
+        openEventId = null;
         showReceipt(
           t(
             `Bokførte ${outcome.booked_count} oppgjør`,
@@ -602,14 +742,19 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
               )
             : `${t('Bilag:', 'Vouchers:')} ${outcome.booked_voucher_nos.join(', ')}`,
         );
+        await refreshSafely(
+          () => refresh(true),
+          () => setStatus(statusEl, refreshFailedNotice(), 'ok'),
+        );
       } else {
-        setStatus(
-          statusEl,
-          t(
-            'Ingen klare oppgjør kunne bokføres automatisk (kontroller eventuelle varsler).',
-            'No ready settlements could be booked automatically (check any warnings).',
-          ),
-          'error',
+        const noBookMsg = t(
+          'Ingen klare oppgjør kunne bokføres automatisk (kontroller eventuelle varsler).',
+          'No ready settlements could be booked automatically (check any warnings).',
+        );
+        setStatus(statusEl, noBookMsg, 'error');
+        await refreshSafely(
+          () => refresh(true),
+          () => setStatus(statusEl, refreshFailedNotice(noBookMsg), 'error'),
         );
       }
     } catch (error: unknown) {
@@ -619,14 +764,16 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         'error',
       );
     } finally {
+      isBookingAll = false;
       btnBookAll.disabled = false;
+      btnSyncNow.disabled = false;
     }
   }
 
   function wire(): void {
     const params = new URLSearchParams(window.location.search);
-    const initialConn = params.get('kobling');
-    if (initialConn) {
+    const initialConn = (params.get('kobling') ?? '').trim();
+    if (/^\d+$/.test(initialConn) && Number(initialConn) > 0) {
       const opt = document.createElement('option');
       opt.value = initialConn;
       opt.textContent = initialConn;

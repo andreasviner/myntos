@@ -235,6 +235,24 @@ export function addVatOre(exclVatOre: number): number {
   return Math.floor((exclVatOre * 125 + 50) / 100);
 }
 
+const EN_PLAN_NAMES: Readonly<Record<string, string>> = {
+  'KI Start': 'AI Start',
+  'KI Pluss': 'AI Plus',
+  'KI Pro': 'AI Pro',
+  'KI Ekspert': 'AI Expert',
+};
+
+function enPlanName(name: string): string {
+  return Object.hasOwn(EN_PLAN_NAMES, name) ? EN_PLAN_NAMES[name]! : name;
+}
+
+/** Format a decimal NOK string ("539.00", "673.75") for English copy ("NOK 539", "NOK 673.75"). */
+function planPriceEn(amount: string): string {
+  const [rawWhole = '0', frac] = amount.replace(/\.00$/, '').split('.');
+  const whole = rawWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return frac === undefined ? `NOK ${whole}` : `NOK ${whole}.${frac}`;
+}
+
 /** Format non-negative integer øre as «100 kr» or «437,50 kr». */
 export function formatOreKr(ore: number): string {
   const abs = Math.abs(ore);
@@ -242,6 +260,15 @@ export function formatOreKr(ore: number): string {
   const rest = abs % 100;
   const whole = kroner.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   return rest === 0 ? `${whole} kr` : `${whole},${String(rest).padStart(2, '0')} kr`;
+}
+
+/** Format non-negative integer øre for English copy as «NOK 100» or «NOK 437.50». */
+function formatOreNok(ore: number): string {
+  const abs = Math.abs(ore);
+  const kroner = Math.floor(abs / 100);
+  const rest = abs % 100;
+  const whole = kroner.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return rest === 0 ? `NOK ${whole}` : `NOK ${whole}.${String(rest).padStart(2, '0')}`;
 }
 
 /** Format signed integer øre with «+» or Unicode minus «−». */
@@ -321,6 +348,7 @@ export function planChangeQuote(
   const targetInclOre = parseOre(targetInclStr);
   const unitShort = isYearly ? t('/ år', '/ yr') : t('/ md', '/ mo');
   const unitSuffix = isYearly ? t('/år', '/yr') : t('/md', '/mo');
+  const enName = enPlanName(plan.name);
 
   if (sub === null) {
     return {
@@ -334,7 +362,7 @@ export function planChangeQuote(
       cardDeltaNote: null,
       buttonLabel: `Velg ${plan.name}`,
       dialogTitle: isYearly
-        ? t(`Bekreft ${plan.name} (årlig)`, `Confirm ${plan.name} (yearly)`)
+        ? t(`Bekreft ${plan.name} (årlig)`, `Confirm ${enName} (yearly)`)
         : `Bekreft ${plan.name}`,
       dueNowLine: isBillingCompany
         ? '0 kr (ingen faktura)'
@@ -346,7 +374,7 @@ export function planChangeQuote(
         : isYearly
           ? t(
               `${planPrice(targetExclStr)} / år eks. mva (${planPrice(targetInclStr)} inkl. mva, 1 mnd gratis)`,
-              `${planPrice(targetExclStr)} / yr excl. VAT (${planPrice(targetInclStr)} incl. VAT, 1 month free)`,
+              `${planPriceEn(targetExclStr)} / yr excl. VAT (${planPriceEn(targetInclStr)} incl. VAT, 1 month free)`,
             )
           : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
       confirmButtonLabel: isBillingCompany
@@ -354,7 +382,7 @@ export function planChangeQuote(
         : isYearly
           ? t(
               `Bekreft årsbestilling (${planPrice(targetInclStr)}/år inkl. mva)`,
-              `Confirm yearly order (${planPrice(targetInclStr)}/yr incl. VAT)`,
+              `Confirm yearly order (${planPriceEn(targetInclStr)}/yr incl. VAT)`,
             )
           : `Bekreft bestilling (${planPrice(plan.priceInclVat)}/md inkl. mva)`,
     };
@@ -446,37 +474,37 @@ export function planChangeQuote(
         : creditOre > 0
           ? t(
               `${formatOreKr(dueNowExclOre)} eks. mva nå (fratrukket ${formatOreKr(creditOre)} for ubrukt måned)`,
-              `${formatOreKr(dueNowExclOre)} excl. VAT now (minus ${formatOreKr(creditOre)} unused month credit)`,
+              `${formatOreNok(dueNowExclOre)} excl. VAT now (minus ${formatOreNok(creditOre)} unused month credit)`,
             )
           : t(
               `${formatOreKr(dueNowExclOre)} eks. mva (${formatOreKr(dueNowInclOre)} med mva) for 12 mnd`,
-              `${formatOreKr(dueNowExclOre)} excl. VAT (${formatOreKr(dueNowInclOre)} incl. VAT) for 12 mo`,
+              `${formatOreNok(dueNowExclOre)} excl. VAT (${formatOreNok(dueNowInclOre)} incl. VAT) for 12 mo`,
             ),
       buttonLabel: isUpgrade
-        ? t(`Oppgrader til ${plan.name} (årlig)`, `Upgrade to ${plan.name} (yearly)`)
-        : t(`Bytt til ${plan.name} (årlig)`, `Switch to ${plan.name} (yearly)`),
+        ? t(`Oppgrader til ${plan.name} (årlig)`, `Upgrade to ${enName} (yearly)`)
+        : t(`Bytt til ${plan.name} (årlig)`, `Switch to ${enName} (yearly)`),
       dialogTitle: isUpgrade
-        ? t(`Oppgrader til ${plan.name} (årlig)`, `Upgrade to ${plan.name} (yearly)`)
-        : t(`Bytt til årsbetaling (${plan.name})`, `Switch to yearly billing (${plan.name})`),
+        ? t(`Oppgrader til ${plan.name} (årlig)`, `Upgrade to ${enName} (yearly)`)
+        : t(`Bytt til årsbetaling (${plan.name})`, `Switch to yearly billing (${enName})`),
       dueNowLine: isBillingCompany
         ? '0 kr (ingen faktura)'
         : creditOre > 0
           ? t(
               `${formatOreKr(dueNowExclOre)} eks. mva (${formatOreKr(dueNowInclOre)} inkl. mva) etter ${formatOreKr(creditOre)} fradrag for ubrukt måned`,
-              `${formatOreKr(dueNowExclOre)} excl. VAT (${formatOreKr(dueNowInclOre)} incl. VAT) after ${formatOreKr(creditOre)} unused-month credit`,
+              `${formatOreNok(dueNowExclOre)} excl. VAT (${formatOreNok(dueNowInclOre)} incl. VAT) after ${formatOreNok(creditOre)} unused-month credit`,
             )
           : `${formatOreKr(dueNowExclOre)} eks. mva (${formatOreKr(dueNowInclOre)} inkl. mva)`,
       monthlyLine: isBillingCompany
         ? t('0 kr / år (ingen faktura)', 'NOK 0 / yr (no invoice)')
         : t(
             `${planPrice(plan.yearlyPriceExclVat)} / år eks. mva (${planPrice(plan.yearlyPriceInclVat)} inkl. mva, 1 mnd gratis)`,
-            `${planPrice(plan.yearlyPriceExclVat)} / yr excl. VAT (${planPrice(plan.yearlyPriceInclVat)} incl. VAT, 1 month free)`,
+            `${planPriceEn(plan.yearlyPriceExclVat)} / yr excl. VAT (${planPriceEn(plan.yearlyPriceInclVat)} incl. VAT, 1 month free)`,
           ),
       confirmButtonLabel: isBillingCompany
-        ? t(`Aktiver ${plan.name} (årlig)`, `Activate ${plan.name} (yearly)`)
+        ? t(`Aktiver ${plan.name} (årlig)`, `Activate ${enName} (yearly)`)
         : t(
             `Bekreft årsabonnement (${formatOreKr(dueNowInclOre)} inkl. mva nå)`,
-            `Confirm yearly plan (${formatOreKr(dueNowInclOre)} incl. VAT now)`,
+            `Confirm yearly plan (${formatOreNok(dueNowInclOre)} incl. VAT now)`,
           ),
     };
   }
@@ -495,11 +523,11 @@ export function planChangeQuote(
         ? t('0 kr nå (ingen faktura)', 'NOK 0 now (no invoice)')
         : t(`0 kr nå, ${isYearly ? 'årlig' : 'månedlig'} fra ${nextPeriodDay}`, `NOK 0 now, ${isYearly ? 'yearly' : 'monthly'} from ${nextPeriodDay}`),
       buttonLabel: isYearly
-        ? t(`Behold ${plan.name} årlig`, `Keep ${plan.name} yearly`)
+        ? t(`Behold ${plan.name} årlig`, `Keep ${enName} yearly`)
         : t('Bytt til månedlig ved fornyelse', 'Switch to monthly at renewal'),
       dialogTitle: isYearly
-        ? t(`Forny ${plan.name} årlig`, `Renew ${plan.name} yearly`)
-        : t(`Bytt til månedlig (${plan.name})`, `Switch to monthly (${plan.name})`),
+        ? t(`Forny ${plan.name} årlig`, `Renew ${enName} yearly`)
+        : t(`Bytt til månedlig (${plan.name})`, `Switch to monthly (${enName})`),
       dueNowLine: isBillingCompany ? '0 kr (ingen faktura)' : '0 kr nå',
       monthlyLine: isBillingCompany
         ? `0 kr ${unitShort} (ingen faktura)`
@@ -553,7 +581,7 @@ export function planChangeQuote(
         ? periodIsYearly
           ? t(
               `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} inkl. mva) i forholdsmessig mellomlegg ut årsperioden`,
-              `+${formatOreKr(dueNowExclOre)} excl. VAT (+${formatOreKr(dueNowInclOre)} incl. VAT) pro-rata for the rest of the year`,
+              `+${formatOreNok(dueNowExclOre)} excl. VAT (+${formatOreNok(dueNowInclOre)} incl. VAT) pro-rata for the rest of the year`,
             )
           : `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} inkl. mva) i mellomlegg`
         : '0 kr nå (allerede fakturert denne perioden)';

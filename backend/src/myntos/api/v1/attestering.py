@@ -45,9 +45,8 @@ from myntos.domain.attestering.service import (
     RuleUpdateInput,
     RuleView,
 )
+from myntos.domain.attestering.service.types import MAX_RULE_PRIORITY
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import PermissionDeniedError
-from myntos.domain.identity.models import OrganizationRole
 from myntos.domain.notifications import service as notifications_service
 
 router = APIRouter(tags=["attestering"])
@@ -60,7 +59,7 @@ class CreateRuleRequest(BaseModel):
     """Create a per-company purchase/expense approval rule (attesteringsregel)."""
 
     name: str = Field(min_length=1, max_length=120)
-    priority: int = Field(default=100, ge=0)
+    priority: int = Field(default=100, ge=0, le=MAX_RULE_PRIORITY)
     active: bool = True
     document_kind: RuleDocumentKind = RuleDocumentKind.ALLE
     min_amount: Decimal | None = Field(default=None, ge=0)
@@ -77,7 +76,7 @@ class UpdateRuleRequest(BaseModel):
     """Partially update an approval rule. Explicitly pass ``null`` to clear optional filters."""
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    priority: int | None = Field(default=None, ge=0)
+    priority: int | None = Field(default=None, ge=0, le=MAX_RULE_PRIORITY)
     active: bool | None = None
     document_kind: RuleDocumentKind | None = None
     min_amount: Decimal | None = Field(default=None, ge=0)
@@ -321,11 +320,6 @@ async def create_approval_rule(
     404.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    if (
-        payload.required_role is RequiredApproverRole.OWNER
-        and context.membership.role is not OrganizationRole.OWNER
-    ):
-        raise PermissionDeniedError("only owners can manage owner-only approval rules")
     rule = await attestering_service.create_rule(
         db,
         context.company,
@@ -344,6 +338,7 @@ async def create_approval_rule(
             require_two_approvers=payload.require_two_approvers,
             block_payment_until_approved=payload.block_payment_until_approved,
         ),
+        actor_role=context.membership.role,
     )
     return _rule_response(rule)
 
@@ -369,14 +364,6 @@ async def update_approval_rule(
     company, or 422 ``invalid_approval`` for invalid ranges or references.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    existing = await attestering_service.get_rule_row(
-        db, company=context.company, rule_id=attestering_rule_id
-    )
-    if (
-        existing.required_role == RequiredApproverRole.OWNER.value
-        or payload.required_role is RequiredApproverRole.OWNER
-    ) and context.membership.role is not OrganizationRole.OWNER:
-        raise PermissionDeniedError("only owners can manage owner-only approval rules")
     fields = payload.model_fields_set
     updated = await attestering_service.update_rule(
         db,
@@ -405,6 +392,7 @@ async def update_approval_rule(
             require_two_approvers=payload.require_two_approvers,
             block_payment_until_approved=payload.block_payment_until_approved,
         ),
+        actor_role=context.membership.role,
     )
     return _rule_response(updated)
 
@@ -429,15 +417,12 @@ async def delete_approval_rule(
     this company.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    existing = await attestering_service.get_rule_row(
-        db, company=context.company, rule_id=attestering_rule_id
+    await attestering_service.delete_rule(
+        db,
+        context.company,
+        attestering_rule_id,
+        actor_role=context.membership.role,
     )
-    if (
-        existing.required_role == RequiredApproverRole.OWNER.value
-        and context.membership.role is not OrganizationRole.OWNER
-    ):
-        raise PermissionDeniedError("only owners can manage owner-only approval rules")
-    await attestering_service.delete_rule(db, context.company, attestering_rule_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

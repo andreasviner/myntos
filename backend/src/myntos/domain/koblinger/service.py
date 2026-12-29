@@ -22,7 +22,11 @@ from myntos.core.config import get_settings
 from myntos.core.field_crypto import is_field_encryption_configured
 from myntos.domain.identity.models import User
 from myntos.domain.koblinger.adapters import BaseConnectorAdapter, get_adapter
-from myntos.domain.koblinger.adapters.base import ALLOWED_ACCOUNTING_CONFIG_KEYS
+from myntos.domain.koblinger.adapters.base import (
+    ALLOWED_ACCOUNTING_CONFIG_KEYS,
+    CREDENTIAL_BOUND_CONFIG_KEYS,
+    norm_endpoint_value,
+)
 from myntos.domain.koblinger.booking import BookingOverrides, book_commerce_event
 from myntos.domain.koblinger.canonical import (
     ALLOWED_COMMERCE_TAX_CODES,
@@ -43,7 +47,7 @@ from myntos.domain.koblinger.errors import (
     is_safe_domain_error as _is_safe_domain_error,
 )
 from myntos.domain.koblinger.models import CommerceConnection, CommerceEvent
-from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.domain.oppgjor.common import BookedOppgjorVoucher
 
 MAX_CONNECTIONS_PER_COMPANY = 25
@@ -52,6 +56,16 @@ MIN_WEBHOOK_SECRET_LENGTH = 16
 WEBHOOK_SECRET_PREFIX = "myntos_whk_"  # noqa: S105 - public format prefix, not a credential
 MIN_POLL_INTERVAL_MINUTES = 60
 MAX_POLL_INTERVAL_MINUTES = 1440
+_MAX_PG_INT32 = 2_147_483_647
+
+
+def _is_valid_pg_int32(value: int) -> bool:
+    return not isinstance(value, bool) and 1 <= value <= _MAX_PG_INT32
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+
 
 logger = logging.getLogger(__name__)
 
@@ -68,18 +82,8 @@ def _format_webhook_secret_prefix(secret: str) -> str:
 
 
 _ALLOWED_ACCOUNTING_CONFIG_KEYS = ALLOWED_ACCOUNTING_CONFIG_KEYS
-# Config keys that determine where outbound credentials/tokens are transmitted.
-# Changing any of these must invalidate stored secrets so saved API keys or OAuth
-# tokens can never be redirected to an attacker-controlled host or environment.
-_CREDENTIAL_BOUND_CONFIG_KEYS = frozenset(
-    {"store_url", "shop_domain", "base_url", "host", "domain", "environment"}
-)
-
-
-def _norm_endpoint_value(value: Any) -> str:
-    if value is None:
-        return ""
-    return str(value).strip().rstrip("/").lower()
+_CREDENTIAL_BOUND_CONFIG_KEYS = CREDENTIAL_BOUND_CONFIG_KEYS
+_norm_endpoint_value = norm_endpoint_value
 
 
 @dataclass(frozen=True)
@@ -103,7 +107,9 @@ class BulkBookOutcome:
 
 def generate_webhook_secret() -> str:
     """Generate a 256-bit URL-safe webhook signing secret."""
-    return f"{WEBHOOK_SECRET_PREFIX}{secrets.token_urlsafe(32)}"
+    from myntos.domain.webhooks.crypto import generate_signing_secret
+
+    return generate_signing_secret(prefix=WEBHOOK_SECRET_PREFIX)
 
 
 def _require_secret_encryption_in_production() -> None:
@@ -145,6 +151,8 @@ async def assert_connection_capacity(db: AsyncSession, company: Company) -> None
 
 def _validate_custom_webhook_secret(secret: str) -> str:
     cleaned = secret.strip()
+    if _has_control_chars(cleaned):
+        raise InvalidConnectorConfigError("feltet inneholder ugyldige tegn")
     if len(cleaned) < MIN_WEBHOOK_SECRET_LENGTH:
         raise InvalidConnectorConfigError(
             f"egen webhook-hemmelighet må være minst {MIN_WEBHOOK_SECRET_LENGTH} tegn"
@@ -156,6 +164,8 @@ def _clean_display_name(raw: str | None, *, fallback: str) -> str:
     cleaned = (raw or "").strip()
     if not cleaned:
         return fallback[:MAX_DISPLAY_NAME_LENGTH]
+    if _has_control_chars(cleaned):
+        raise InvalidConnectorConfigError("feltet inneholder ugyldige tegn")
     if len(cleaned) > MAX_DISPLAY_NAME_LENGTH:
         raise InvalidConnectorConfigError(f"navnet kan være høyst {MAX_DISPLAY_NAME_LENGTH} tegn")
     return cleaned
@@ -247,15 +257,18 @@ async def list_connections(
 
 
 async def get_connection(
-    db: AsyncSession, company: Company, connection_id: int
+    db: AsyncSession, company: Company, connection_id: int, *, for_update: bool = False
 ) -> CommerceConnection:
     """Fetch one connection strictly scoped to ``company`` or raise 404."""
-    conn = await db.scalar(
-        select(CommerceConnection).where(
-            CommerceConnection.id == connection_id,
-            CommerceConnection.company_id == company.id,
-        )
+    if not _is_valid_pg_int32(connection_id):
+        raise ConnectionNotFoundError("fant ikke tilkoblingen for dette selskapet")
+    stmt = select(CommerceConnection).where(
+        CommerceConnection.id == connection_id,
+        CommerceConnection.company_id == company.id,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    conn = await db.scalar(stmt)
     if conn is None:
         raise ConnectionNotFoundError("fant ikke tilkoblingen for dette selskapet")
     return conn
@@ -278,6 +291,13 @@ async def create_connection(
 ) -> CreatedConnectionResult:
     """Validate and persist a new third-party commerce connection."""
     adapter: BaseConnectorAdapter = get_adapter(provider)
+    # Lock Company FOR NO KEY UPDATE before counting connections so concurrent
+    # create requests cannot bypass MAX_CONNECTIONS_PER_COMPANY.
+    await db.scalar(
+        select(Company.id)
+        .where(Company.id == company.id, Company.closed_at.is_(None))
+        .with_for_update(key_share=True)
+    )
     await assert_connection_capacity(db, company)
 
     effective_auth = auth_mode or adapter.manifest.auth_modes[0]
@@ -340,7 +360,7 @@ async def update_connection(
     sync_interval_minutes: int | None = None,
 ) -> CommerceConnection:
     """Partially update an existing connection without erasing omitted secrets."""
-    conn = await get_connection(db, company, connection_id)
+    conn = await get_connection(db, company, connection_id, for_update=True)
     adapter = get_adapter(conn.provider)
 
     if display_name is not None:
@@ -411,11 +431,15 @@ async def update_connection(
     else:
         merged_creds = dict(existing_creds)
         merged_creds.update(incoming_creds)
-        if _norm_endpoint_value(old_cfg.get("account_number")) != _norm_endpoint_value(
-            normalized_cfg.get("account_number")
+        cursor_reset_keys = {
+            spec.key for spec in adapter.manifest.config_fields if spec.resets_sync_cursor
+        }
+        if any(
+            _norm_endpoint_value(old_cfg.get(k)) != _norm_endpoint_value(normalized_cfg.get(k))
+            for k in cursor_reset_keys
         ):
-            # Switching or clearing a bank account filter should re-pull the initial window
-            # for newly included accounts instead of only resuming from the previous cursor.
+            # Switching or clearing a feed-scope filter should re-pull the initial window
+            # for newly included accounts/units instead of resuming from the old cursor.
             conn.sync_cursor = None
 
     clean_creds, clean_cfg = adapter.validate_inputs(
@@ -424,12 +448,23 @@ async def update_connection(
         config=merged_cfg,
     )
     clean_cfg = _validate_accounting_config(clean_cfg)
-    if clean_creds or (
+    if (
+        status == "active"
+        and conn.auth_mode in {AuthMode.API_KEY.value, AuthMode.OAUTH2.value}
+        and not clean_creds
+    ):
+        raise InvalidConnectorConfigError(
+            "tilkoblingen mangler lagrede tilgangsnøkler. "
+            "Legg inn nøkler på nytt under Tilkoblinger"
+        )
+    creds_modified = endpoint_changed or bool(incoming_creds)
+    if (creds_modified and clean_creds) or (
         webhook_secret is not None and webhook_secret.strip() and adapter.manifest.supports_webhooks
     ):
         _require_secret_encryption_in_production()
 
-    conn.credentials_encrypted = json.dumps(clean_creds) if clean_creds else None
+    if creds_modified:
+        conn.credentials_encrypted = json.dumps(clean_creds) if clean_creds else None
     conn.config_json = clean_cfg
 
     if webhook_secret is not None and webhook_secret.strip() and adapter.manifest.supports_webhooks:
@@ -454,7 +489,7 @@ async def rotate_webhook_secret(
     db: AsyncSession, *, company: Company, connection_id: int
 ) -> tuple[CommerceConnection, str]:
     """Rotate a connection's webhook signing secret and return the new secret once."""
-    conn = await get_connection(db, company, connection_id)
+    conn = await get_connection(db, company, connection_id, for_update=True)
     adapter = get_adapter(conn.provider)
     if not adapter.manifest.supports_webhooks:
         raise InvalidConnectorConfigError(f"{adapter.manifest.name} bruker ikke webhooks")
@@ -469,7 +504,7 @@ async def rotate_webhook_secret(
 
 async def delete_connection(db: AsyncSession, *, company: Company, connection_id: int) -> None:
     """Disconnect and delete a commerce connection (posted vouchers stay immutable)."""
-    conn = await get_connection(db, company, connection_id)
+    conn = await get_connection(db, company, connection_id, for_update=True)
     await db.delete(conn)
     await db.flush()
 
@@ -486,6 +521,24 @@ async def list_events(
     limit: int = 100,
 ) -> tuple[list[CommerceEvent], dict[str, int]]:
     """List synced canonical events for ``company`` plus per-status summary counts."""
+    count_rows = (
+        await db.execute(
+            select(CommerceEvent.status, func.count(CommerceEvent.id))
+            .where(CommerceEvent.company_id == company.id)
+            .group_by(CommerceEvent.status)
+        )
+    ).all()
+    counts = {"pending": 0, "needs_review": 0, "booked": 0, "ignored": 0, "error": 0}
+    for st, cnt in count_rows:
+        counts[str(st)] = int(cnt)
+
+    if (
+        (connection_id is not None and not _is_valid_pg_int32(connection_id))
+        or (status_filter is not None and "\x00" in status_filter)
+        or (provider is not None and "\x00" in provider)
+    ):
+        return [], counts
+
     stmt = select(CommerceEvent).where(CommerceEvent.company_id == company.id)
     if status_filter == "open":
         stmt = stmt.where(CommerceEvent.status.in_(("pending", "needs_review", "error")))
@@ -504,43 +557,73 @@ async def list_events(
         max(1, min(limit, 500))
     )
     events = list(await db.scalars(stmt))
-
-    count_rows = (
-        await db.execute(
-            select(CommerceEvent.status, func.count(CommerceEvent.id))
-            .where(CommerceEvent.company_id == company.id)
-            .group_by(CommerceEvent.status)
-        )
-    ).all()
-    counts = {"pending": 0, "needs_review": 0, "booked": 0, "ignored": 0, "error": 0}
-    for st, cnt in count_rows:
-        counts[str(st)] = int(cnt)
     return events, counts
 
 
 async def get_event(
-    db: AsyncSession, *, company: Company, event_id: int
+    db: AsyncSession, *, company: Company, event_id: int, for_update: bool = False
 ) -> tuple[CommerceEvent, CommerceConnection]:
     """Load one synced event and its owning connection strictly scoped to ``company``."""
-    event = await db.scalar(
-        select(CommerceEvent).where(
-            CommerceEvent.id == event_id,
-            CommerceEvent.company_id == company.id,
-        )
+    if not _is_valid_pg_int32(event_id):
+        raise ConnectorEventNotFoundError("fant ikke synkronisert oppgjør for dette selskapet")
+    stmt = select(CommerceEvent).where(
+        CommerceEvent.id == event_id,
+        CommerceEvent.company_id == company.id,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    event = await db.scalar(stmt)
     if event is None:
         raise ConnectorEventNotFoundError("fant ikke synkronisert oppgjør for dette selskapet")
     conn = await get_connection(db, company, event.connection_id)
     return event, conn
 
 
+async def _guard_not_actively_booked(
+    db: AsyncSession,
+    *,
+    company: Company,
+    event: CommerceEvent,
+    error_message: str,
+) -> None:
+    """Refuse mutating an event that is booked or points to an unreversed voucher.
+
+    If the linked voucher was reversed via audit-trail reversal, clears the
+    stale voucher link so the event can be ignored or restored safely.
+    """
+    if event.status != "booked" and event.booked_voucher_id is None:
+        return
+    if event.booked_voucher_id is None:
+        raise ConnectorEventAlreadyBookedError(error_message)
+    reversal_pk = await db.scalar(
+        select(Transaction.id)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk == event.booked_voucher_id,
+        )
+        .limit(1)
+    )
+    if reversal_pk is None:
+        raise ConnectorEventAlreadyBookedError(error_message)
+    event.booked_voucher_id = None
+    event.booked_voucher_no = None
+    event.booked_at = None
+    event.booked_by_user_id = None
+
+
 async def ignore_event(db: AsyncSession, *, company: Company, event_id: int) -> CommerceEvent:
     """Mark an unbooked synced event as ignored (for example already imported via CSV)."""
-    event, _ = await get_event(db, company=company, event_id=event_id)
-    if event.status == "booked":
-        raise ConnectorEventAlreadyBookedError(
+    event, _ = await get_event(db, company=company, event_id=event_id, for_update=True)
+    await _guard_not_actively_booked(
+        db,
+        company=company,
+        event=event,
+        error_message=(
             "et allerede bokført oppgjør kan ikke ignoreres (reverser bilaget i stedet)"
-        )
+        ),
+    )
     event.status = "ignored"
     await db.flush()
     return event
@@ -548,9 +631,13 @@ async def ignore_event(db: AsyncSession, *, company: Company, event_id: int) -> 
 
 async def restore_event(db: AsyncSession, *, company: Company, event_id: int) -> CommerceEvent:
     """Restore an ignored synced event back into the review queue."""
-    event, _ = await get_event(db, company=company, event_id=event_id)
-    if event.status == "booked":
-        raise ConnectorEventAlreadyBookedError("oppgjøret er allerede bokført")
+    event, _ = await get_event(db, company=company, event_id=event_id, for_update=True)
+    await _guard_not_actively_booked(
+        db,
+        company=company,
+        event=event,
+        error_message="oppgjøret er allerede bokført",
+    )
     event.status = "needs_review" if event.needs_review else "pending"
     await db.flush()
     return event
@@ -565,6 +652,8 @@ async def book_all_ready_events(
     agent_key_id: int | None = None,
 ) -> BulkBookOutcome:
     """Book every clean ``pending`` event for ``company``, skipping ``needs_review`` items."""
+    if connection_id is not None and not _is_valid_pg_int32(connection_id):
+        return BulkBookOutcome(0, 0, (), (), ())
     stmt = (
         select(CommerceEvent)
         .where(
@@ -579,6 +668,32 @@ async def book_all_ready_events(
         stmt = stmt.where(CommerceEvent.connection_id == connection_id)
 
     rows = list(await db.scalars(stmt))
+    # Pre-lock all candidate CommerceEvent rows in ascending ID order BEFORE
+    # any Journal(BILAG) lock is taken by book_commerce_event, eliminating
+    # AB-BA deadlocks across multi-event loops and concurrent single bookings.
+    candidate_ids = sorted(ev.id for ev in rows)
+    if candidate_ids:
+        locked_rows = list(
+            await db.scalars(
+                select(CommerceEvent)
+                .where(
+                    CommerceEvent.company_id == company.id,
+                    CommerceEvent.id.in_(candidate_ids),
+                )
+                .order_by(CommerceEvent.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        locked_by_id = {ev.id: ev for ev in locked_rows}
+        rows = [
+            locked_by_id[ev.id]
+            for ev in rows
+            if ev.id in locked_by_id
+            and locked_by_id[ev.id].status == "pending"
+            and not locked_by_id[ev.id].needs_review
+        ]
+
     booked_nos: list[str] = []
     skipped_ids: list[int] = []
     errors: list[str] = []

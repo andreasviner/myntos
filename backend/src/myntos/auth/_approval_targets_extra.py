@@ -41,7 +41,7 @@ from myntos.domain.byraa.models import (
 )
 from myntos.domain.crm.models import CrmActivity, CrmDeal, PartyContact
 from myntos.domain.dokumentarkiv import service as dokumentarkiv_service
-from myntos.domain.faktura.models import InvoiceReminder, ReminderKind
+from myntos.domain.faktura.models import InvoiceReminder, ReminderKind, SalesDocument
 from myntos.domain.faktura.portal_models import (
     CustomerGroup,
     DocumentShareLink,
@@ -76,7 +76,12 @@ from myntos.domain.mottak.autopost_models import SupplierCodingRule
 from myntos.domain.peppol.models import PeppolTransmission
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 from myntos.domain.timer.models import TimeActivityPreset, TimesheetPeriod
-from myntos.domain.vaktplan.models import ResourceAllocation, ShiftSwapRequest, WorkShift
+from myntos.domain.vaktplan.models import (
+    ResourceAllocation,
+    ShiftSwapRequest,
+    WorkShift,
+    WorkShiftStatus,
+)
 from myntos.skattemelding.models import SkattemeldingAttachment
 
 Describe = Callable[[AsyncSession, Company, str, int], Awaitable[str]]
@@ -294,7 +299,15 @@ async def _peppol_transmission(db: AsyncSession, company: Company, _path: str, p
     )
     if row is None:
         raise TargetRecordMissingError("finner ikke EHF-sendingen")
-    return f"EHF-sendingen til {row.recipient} (status {row.status.value})"
+    doc_number = await db.scalar(
+        select(SalesDocument.document_number).where(
+            SalesDocument.id == row.document_pk,
+            SalesDocument.company_id == company.id,
+        )
+    )
+    doc_part = f" for faktura nr. {doc_number}" if doc_number else ""
+    reason_part = f", {row.failure_category}" if row.failure_category else ""
+    return f"EHF-sendingen{doc_part} til {row.recipient} (status {row.status.value}{reason_part})"
 
 
 async def _company_bank_account(db: AsyncSession, company: Company, _path: str, pk: int) -> str:
@@ -569,14 +582,15 @@ async def own_shift(
     row = await db.scalar(
         select(WorkShift).where(WorkShift.id == pk, WorkShift.company_id == company.id)
     )
+    if row is None or own_emp_id is None:
+        raise TargetRecordMissingError("finner ikke vakten")
+    is_own_visible = row.employee_id == own_emp_id and row.status != WorkShiftStatus.UTKAST.value
     is_claiming_open = (
-        path.rstrip("/").endswith("/ta") and row is not None and row.employee_id is None
+        path.rstrip("/").endswith("/ta")
+        and row.employee_id is None
+        and row.status == WorkShiftStatus.PUBLISERT.value
     )
-    if (
-        row is None
-        or own_emp_id is None
-        or (row.employee_id != own_emp_id and not is_claiming_open)
-    ):
+    if not (is_own_visible or is_claiming_open):
         raise TargetRecordMissingError("finner ikke vakten")
     return (
         f"Vakten {_dato(row.shift_date)} ({row.start_time}-{row.end_time}, "

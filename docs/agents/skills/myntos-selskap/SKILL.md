@@ -85,7 +85,7 @@ person.
    | `has_logo`, `logo_version`, `logo_layout` | Whether a company logo is uploaded (used on invoice, quote, packing slip and reminder PDFs, and in the web company selector), its opaque cache version tag, and its PDF header layout (`side_by_side`, `stacked`, `compact_name`, `none`); managed in [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md) | «Firmalogo», «Utforming på PDF-toppen» |
    | `invoice_pdf_style` | Default visual look for newly created sales invoice PDFs (`standard`, `moderne`, `klassisk`, `minimalistisk`, `kontrast`); managed in [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md) | «Utseende på faktura-PDF» |
    | `setup_pending_steps` | Actionable pending setup step codes (`bankkonto`, `adresse`, `firmalogo`, `bekreft_selskap`, `efaktura`, `altinn_systembruker`, and `bankintegrasjon` when a paid tier unlocks live PSD2) shown as a red counter beside «Innstillinger for selskapet» in the company menu for owners/admins (`[]` for other roles or completed companies) | «Oppsett» |
-   | `role`, `permissions` | The person's role on these books (`owner`, `admin`, `member`, `viewer`: «Eier», «Administrator», «Medlem», «Leser») and what it allows | «Din rolle» |
+   | `role`, `permissions` | The person's role on these books (`owner`, `admin`, `regnskapsforer`, `member`, `viewer`, `revisor`, `faktura`, `tilbud`, `ansatt`: «Eier», «Administrator», «Regnskapsfører», «Medlem», «Leser», «Revisor», «Salg og faktura», «Tilbud og ordre», «Ansatt») and what it allows | «Din rolle» |
 
    Decide what to attempt from `permissions`, not from the role's name: for
    example `organization:manage` is what refreshing from the register needs,
@@ -230,7 +230,9 @@ choosing «Innstillinger for selskapet».
   [Invite a colleague](https://myntos.no/llms/help/company-and-access/invite-a-colleague.md),
   [Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md),
   [Invite an AI](https://myntos.no/llms/help/ai/invite-an-ai.md).
-- **The company's KI switch** (`ki_enabled`), on the KI page.
+- **The company's KI switch** (`ki_enabled`), under «Innstillinger for
+  selskapet» → «Tilpasning» → «KI i Myntos»
+  (`https://myntos.no/organisasjon/#ki`).
 - **What the company shares with Myntos** (`data_sharing`). It decides
   whether Myntos may keep the company's bilag, names and amounts included, so
   it is the people responsible for the books who choose, under «Del data for å

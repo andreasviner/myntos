@@ -11,13 +11,14 @@
 import { reportUnexpectedError, reportUntranslatedUi } from './clienterrors';
 import { detectSystemAlertSlot, looksLikeUntranslatedNorwegian } from './i18n/audit';
 import type { AppLanguage, TranslationBundle } from './i18n/types';
+import { safeLocalStorage as safeStorage } from './storage';
 
-export type { AppLanguage, PatternRule, TranslationBundle, TranslationDict } from './i18n/types';
+export type { AppLanguage, TranslationBundle } from './i18n/types';
 
 export const LANG_STORAGE_KEY = 'myntos.lang';
 export const LANG_EVENT = 'myntos:language';
 
-const TRANSLATABLE_ATTRS = ['placeholder', 'aria-label', 'title', 'alt'] as const;
+const TRANSLATABLE_ATTRS = ['placeholder', 'aria-label', 'title', 'alt', 'data-label'] as const;
 const SKIP_TAGS = new Set([
   'SCRIPT',
   'STYLE',
@@ -32,19 +33,23 @@ const SKIP_TAGS = new Set([
 
 let activeBundle: TranslationBundle | null = null;
 let loadedPathname: string | null = null;
+let loadingPathname: string | null = null;
 let loadPromise: Promise<TranslationBundle> | null = null;
 let observer: MutationObserver | null = null;
 let applying = false;
 let originalDocTitle: string | null = null;
+let translatedDocTitle: string | null = null;
 
 const originalTextNodes = new WeakMap<Text, string>();
 const translatedTextNodes = new WeakMap<Text, string>();
 const originalAttrs = new WeakMap<Element, Map<string, string>>();
 const translatedAttrs = new WeakMap<Element, Map<string, string>>();
+const boundLangToggleButtons = new WeakSet<HTMLButtonElement>();
 
-function safeStorage(): Storage | null {
+function readStoredLanguage(): AppLanguage | null {
   try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+    const stored = safeStorage()?.getItem(LANG_STORAGE_KEY);
+    return stored === 'en' || stored === 'nb' ? stored : null;
   } catch {
     return null;
   }
@@ -62,9 +67,7 @@ export function currentLanguage(): AppLanguage {
     const dataLang = document.documentElement?.dataset?.lang;
     if (dataLang === 'en' || dataLang === 'nb') return dataLang;
   }
-  const stored = safeStorage()?.getItem(LANG_STORAGE_KEY);
-  if (stored === 'en' || stored === 'nb') return stored;
-  return 'nb';
+  return readStoredLanguage() ?? 'nb';
 }
 
 export function isEnglish(): boolean {
@@ -83,8 +86,7 @@ export function t(nb: string, en: string): string {
 
 /** Return the stored explicit browser choice, or null if the visitor never chose. */
 export function storedLanguage(): AppLanguage | null {
-  const stored = safeStorage()?.getItem(LANG_STORAGE_KEY);
-  return stored === 'en' || stored === 'nb' ? stored : null;
+  return readStoredLanguage();
 }
 
 /**
@@ -131,34 +133,50 @@ export function translateText(
   bundle: TranslationBundle | null = isEnglish() ? activeBundle : null,
 ): string {
   if (!bundle || raw === '') return raw;
-  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(raw);
-  if (match === null) return raw;
-  const [, lead = '', body = '', trail = ''] = match;
-  if (body === '') return raw;
+  const trimmedStart = raw.trimStart();
+  if (trimmedStart === '') return raw;
+  const body = trimmedStart.trimEnd();
+  const lead = raw.slice(0, raw.length - trimmedStart.length);
+  const trail = raw.slice(lead.length + body.length);
 
   const key = normalizeTextKey(body);
   const direct = lookupExact(bundle.exact, key);
   if (direct !== undefined) return `${lead}${direct}${trail}`;
 
-  // Trailing punctuation fallback (e.g. "Kontonummer:" or "Laster …")
-  const punctMatch = /^([\s\S]+?)([:!?…]|\s*…|\s*→|\s*↗)$/.exec(key);
-  if (punctMatch !== null) {
-    const [, stem = '', suffix = ''] = punctMatch;
-    const stemHit = lookupExact(bundle.exact, stem.trim());
-    if (stemHit !== undefined) return `${lead}${stemHit}${suffix}${trail}`;
+  // Trailing punctuation fallback (e.g. "Kontonummer:" or "Laster …") in O(n)
+  // without regex backtracking on long whitespace runs.
+  const lastChar = key[key.length - 1];
+  if (key.length > 1 && lastChar !== undefined) {
+    let stem = '';
+    let suffix = '';
+    if (lastChar === ':' || lastChar === '!' || lastChar === '?') {
+      stem = key.slice(0, -1).trim();
+      suffix = lastChar;
+    } else if (lastChar === '…' || lastChar === '→' || lastChar === '↗') {
+      stem = key.slice(0, -1).trimEnd();
+      suffix = key.slice(stem.length);
+    }
+    if (stem !== '') {
+      const stemHit = lookupExact(bundle.exact, stem);
+      if (stemHit !== undefined) return `${lead}${stemHit}${suffix}${trail}`;
+    }
   }
 
   // Leading arrow fallback (e.g. "← Tilbake")
-  const arrowMatch = /^(←\s*)([\s\S]+)$/.exec(key);
-  if (arrowMatch !== null) {
-    const [, prefix = '', rest = ''] = arrowMatch;
-    const restHit = lookupExact(bundle.exact, rest.trim());
-    if (restHit !== undefined) return `${lead}${prefix}${restHit}${trail}`;
+  if (key.startsWith('←') && key.length > 1) {
+    const rest = key.slice(1).trimStart();
+    if (rest !== '') {
+      const prefix = key.slice(0, key.length - rest.length);
+      const restHit = lookupExact(bundle.exact, rest);
+      if (restHit !== undefined) return `${lead}${prefix}${restHit}${trail}`;
+    }
   }
 
   if (bundle.patterns) {
     for (const rule of bundle.patterns) {
+      if (rule.pattern.global || rule.pattern.sticky) rule.pattern.lastIndex = 0;
       if (rule.pattern.test(key)) {
+        if (rule.pattern.global || rule.pattern.sticky) rule.pattern.lastIndex = 0;
         const replaced =
           typeof rule.replace === 'function'
             ? key.replace(rule.pattern, rule.replace)
@@ -203,19 +221,14 @@ function translateTextNode(node: Text, bundle: TranslationBundle): void {
   // If this node was already translated by us and hasn't changed since, skip.
   if (translatedTextNodes.get(node) === current) return;
 
-  const source = originalTextNodes.has(node) ? (originalTextNodes.get(node) as string) : current;
-  if (!originalTextNodes.has(node)) {
-    originalTextNodes.set(node, current);
-  } else if (translatedTextNodes.get(node) !== current) {
-    // A page script wrote a brand-new string into this text node.
-    originalTextNodes.set(node, current);
-  }
-
-  const freshSource = originalTextNodes.get(node) ?? source;
-  const next = translateText(freshSource, bundle);
+  const next = translateText(current, bundle);
   if (next !== current) {
+    originalTextNodes.set(node, current);
     translatedTextNodes.set(node, next);
     node.nodeValue = next;
+  } else {
+    originalTextNodes.delete(node);
+    translatedTextNodes.delete(node);
   }
   if (looksLikeUntranslatedNorwegian(next)) {
     const slot = detectSystemAlertSlot(node.parentElement);
@@ -225,103 +238,88 @@ function translateTextNode(node: Text, bundle: TranslationBundle): void {
 
 function restoreTextNode(node: Text): void {
   const original = originalTextNodes.get(node);
-  if (original !== undefined && node.nodeValue !== original) {
+  const translated = translatedTextNodes.get(node);
+  if (
+    original !== undefined &&
+    (translated === undefined || node.nodeValue === translated) &&
+    node.nodeValue !== original
+  ) {
     node.nodeValue = original;
   }
+  originalTextNodes.delete(node);
   translatedTextNodes.delete(node);
+}
+
+function translateSingleAttr(
+  el: Element,
+  attr: string,
+  value: string,
+  bundle: TranslationBundle,
+  apply: (next: string) => void,
+): void {
+  if (value.trim() === '') return;
+  let tMap = translatedAttrs.get(el);
+  if (tMap?.get(attr) === value) return;
+
+  const next = translateText(value, bundle);
+  if (next !== value) {
+    let oMap = originalAttrs.get(el);
+    if (!oMap) {
+      oMap = new Map();
+      originalAttrs.set(el, oMap);
+    }
+    oMap.set(attr, value);
+    if (!tMap) {
+      tMap = new Map();
+      translatedAttrs.set(el, tMap);
+    }
+    tMap.set(attr, next);
+    apply(next);
+  } else {
+    originalAttrs.get(el)?.delete(attr);
+    tMap?.delete(attr);
+  }
 }
 
 function translateElementAttrs(el: Element, bundle: TranslationBundle): void {
   if (isSkippedElement(el, true)) return;
   for (const attr of TRANSLATABLE_ATTRS) {
     const value = el.getAttribute(attr);
-    if (value === null || value.trim() === '') continue;
-    let tMap = translatedAttrs.get(el);
-    if (tMap?.get(attr) === value) continue;
-
-    let oMap = originalAttrs.get(el);
-    if (!oMap) {
-      oMap = new Map();
-      originalAttrs.set(el, oMap);
-    }
-    if (!oMap.has(attr) || tMap?.get(attr) !== value) {
-      oMap.set(attr, value);
-    }
-    const next = translateText(oMap.get(attr) ?? value, bundle);
-    if (next !== value) {
-      if (!tMap) {
-        tMap = new Map();
-        translatedAttrs.set(el, tMap);
-      }
-      tMap.set(attr, next);
-      el.setAttribute(attr, next);
+    if (value !== null) {
+      translateSingleAttr(el, attr, value, bundle, (next) => el.setAttribute(attr, next));
     }
   }
   if (el.tagName === 'OPTGROUP') {
     const labelValue = el.getAttribute('label');
-    if (labelValue !== null && labelValue.trim() !== '') {
-      const attr = 'label';
-      let tMap = translatedAttrs.get(el);
-      if (tMap?.get(attr) !== labelValue) {
-        let oMap = originalAttrs.get(el);
-        if (!oMap) {
-          oMap = new Map();
-          originalAttrs.set(el, oMap);
-        }
-        if (!oMap.has(attr) || tMap?.get(attr) !== labelValue) {
-          oMap.set(attr, labelValue);
-        }
-        const next = translateText(oMap.get(attr) ?? labelValue, bundle);
-        if (next !== labelValue) {
-          if (!tMap) {
-            tMap = new Map();
-            translatedAttrs.set(el, tMap);
-          }
-          tMap.set(attr, next);
-          el.setAttribute(attr, next);
-        }
-      }
+    if (labelValue !== null) {
+      translateSingleAttr(el, 'label', labelValue, bundle, (next) => el.setAttribute('label', next));
     }
   }
-  if (
-    el instanceof HTMLInputElement &&
-    (el.type === 'submit' || el.type === 'button') &&
-    el.value.trim() !== ''
-  ) {
-    const attr = 'value';
-    let tMap = translatedAttrs.get(el);
-    if (tMap?.get(attr) !== el.value) {
-      let oMap = originalAttrs.get(el);
-      if (!oMap) {
-        oMap = new Map();
-        originalAttrs.set(el, oMap);
-      }
-      if (!oMap.has(attr) || tMap?.get(attr) !== el.value) {
-        oMap.set(attr, el.value);
-      }
-      const next = translateText(oMap.get(attr) ?? el.value, bundle);
-      if (next !== el.value) {
-        if (!tMap) {
-          tMap = new Map();
-          translatedAttrs.set(el, tMap);
-        }
-        tMap.set(attr, next);
-        el.value = next;
-      }
-    }
+  if (el instanceof HTMLInputElement && (el.type === 'submit' || el.type === 'button')) {
+    translateSingleAttr(el, 'value', el.value, bundle, (next) => {
+      el.value = next;
+    });
   }
 }
 
 function restoreElementAttrs(el: Element): void {
   const oMap = originalAttrs.get(el);
   if (!oMap) return;
+  const tMap = translatedAttrs.get(el);
   for (const [attr, value] of oMap.entries()) {
+    const translated = tMap?.get(attr);
     if (attr === 'value' && el instanceof HTMLInputElement) {
-      el.value = value;
-    } else if (el.getAttribute(attr) !== value) {
-      el.setAttribute(attr, value);
+      if ((translated === undefined || el.value === translated) && el.value !== value) {
+        el.value = value;
+      }
+    } else {
+      const current = el.getAttribute(attr);
+      if ((translated === undefined || current === translated) && current !== value) {
+        el.setAttribute(attr, value);
+      }
     }
   }
+  originalAttrs.delete(el);
   translatedAttrs.delete(el);
 }
 
@@ -349,11 +347,11 @@ export function translateSubtree(root: Node, bundle: TranslationBundle | null = 
       if (current.nodeType === Node.TEXT_NODE) {
         translateTextNode(current as Text, bundle);
       } else if (current.nodeType === Node.ELEMENT_NODE) {
-        const el = current as Element;
-        translateElementAttrs(el, bundle);
-        if (el.tagName === 'TEMPLATE' && 'content' in el) {
-          translateSubtree((el as HTMLTemplateElement).content, bundle);
-        }
+        // Keep `<template>.content` pristine in Norwegian: `WeakMap` originals
+        // are keyed by node identity and do not transfer across `cloneNode(true)`.
+        // Cloned fragments are translated when mounted (explicitly or via the
+        // MutationObserver) so toggling back to `nb` restores every cloned node.
+        translateElementAttrs(current as Element, bundle);
       }
       current = walker.nextNode();
     }
@@ -379,11 +377,7 @@ function restoreSubtree(root: Node): void {
       if (current.nodeType === Node.TEXT_NODE) {
         restoreTextNode(current as Text);
       } else if (current.nodeType === Node.ELEMENT_NODE) {
-        const el = current as Element;
-        restoreElementAttrs(el);
-        if (el.tagName === 'TEMPLATE' && 'content' in el) {
-          restoreSubtree((el as HTMLTemplateElement).content);
-        }
+        restoreElementAttrs(current as Element);
       }
       current = walker.nextNode();
     }
@@ -420,6 +414,7 @@ function startObserver(bundle: TranslationBundle): void {
         }
       }
     } finally {
+      observer?.takeRecords();
       applying = false;
     }
   });
@@ -434,11 +429,19 @@ function startObserver(bundle: TranslationBundle): void {
 
 function updateDocumentTitle(lang: AppLanguage, bundle: TranslationBundle | null): void {
   if (typeof document === 'undefined') return;
-  if (originalDocTitle === null) originalDocTitle = document.title;
   if (lang === 'en' && bundle) {
-    document.title = translateText(originalDocTitle, bundle);
-  } else if (originalDocTitle !== null) {
-    document.title = originalDocTitle;
+    if (originalDocTitle === null || (translatedDocTitle !== null && document.title !== translatedDocTitle)) {
+      originalDocTitle = document.title;
+    }
+    const next = translateText(originalDocTitle, bundle);
+    translatedDocTitle = next;
+    document.title = next;
+  } else {
+    if (originalDocTitle !== null && (translatedDocTitle === null || document.title === translatedDocTitle)) {
+      document.title = originalDocTitle;
+    }
+    originalDocTitle = null;
+    translatedDocTitle = null;
   }
 }
 
@@ -466,15 +469,24 @@ function updateLanguageSwitchers(lang: AppLanguage): void {
     if (select.value !== lang) select.value = lang;
   }
   // Keep cross-portal links in sync so subdomain navigation preserves English.
+  const portalHosts = new Set(['timelister.myntos.no', 'ansatt.myntos.no']);
+  for (const rawPortal of [
+    import.meta.env.PUBLIC_TIMELISTER_BASE_URL,
+    import.meta.env.PUBLIC_ANSATT_BASE_URL,
+  ]) {
+    if (!rawPortal) continue;
+    try {
+      portalHosts.add(new URL(rawPortal).hostname);
+    } catch {
+      // Ignore malformed build-time URL
+    }
+  }
   for (const link of document.querySelectorAll<HTMLAnchorElement>(
-    'a[href*="timelister.myntos.no"], a[href*="ansatt.myntos.no"]',
+    'a[href*="timelister.myntos.no"], a[href*="ansatt.myntos.no"], a[data-timelister-link], a[data-ansatt-link]',
   )) {
     try {
       const url = new URL(link.href);
-      if (
-        (url.protocol !== 'https:' && url.protocol !== 'http:') ||
-        (url.hostname !== 'timelister.myntos.no' && url.hostname !== 'ansatt.myntos.no')
-      ) {
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !portalHosts.has(url.hostname)) {
         continue;
       }
       if (lang === 'en') url.searchParams.set('lang', 'en');
@@ -514,7 +526,7 @@ function updateChromeLangAttributes(lang: AppLanguage): void {
   document.documentElement.dataset.lang = lang;
   document.documentElement.lang = lang === 'en' || isStaticEnglishPage ? 'en' : 'nb';
   for (const el of document.querySelectorAll<HTMLElement>(
-    'header[lang], footer[lang], .skip-link[lang], dialog[lang], aside[lang], [data-company-switched][lang], [data-test-company-banner][lang]',
+    'header[lang], footer[lang], .skip-link[lang], dialog[lang], aside[lang], [data-favorites-bar][lang], [data-company-switched][lang], [data-test-company-banner][lang]',
   )) {
     el.lang = lang === 'en' ? 'en' : 'nb';
   }
@@ -523,15 +535,21 @@ function updateChromeLangAttributes(lang: AppLanguage): void {
 async function loadEnglishBundleForCurrentPage(): Promise<TranslationBundle> {
   const pathname = typeof window !== 'undefined' ? window.location?.pathname ?? '/' : '/';
   if (activeBundle !== null && loadedPathname === pathname) return activeBundle;
-  if (loadPromise !== null && loadedPathname === pathname) return loadPromise;
+  if (loadPromise !== null && loadingPathname === pathname) return loadPromise;
 
-  loadedPathname = pathname;
+  loadingPathname = pathname;
   loadPromise = (async () => {
     const [{ EN_COMMON }, { loadRouteBundle }] = await Promise.all([
       import('./i18n/en/common'),
       import('./i18n/en/routes'),
     ]);
-    const pageBundle = await loadRouteBundle(pathname);
+    const pageBundle =
+      (await loadRouteBundle(pathname)) ??
+      (typeof document !== 'undefined' &&
+      typeof document.querySelector === 'function' &&
+      document.querySelector('[data-not-found]') !== null
+        ? await loadRouteBundle('/404/')
+        : null);
     const merged: TranslationBundle = {
       exact: pageBundle ? { ...EN_COMMON.exact, ...pageBundle.exact } : EN_COMMON.exact,
       patterns: pageBundle?.patterns
@@ -539,19 +557,30 @@ async function loadEnglishBundleForCurrentPage(): Promise<TranslationBundle> {
         : EN_COMMON.patterns,
     };
     activeBundle = merged;
+    loadedPathname = pathname;
     return merged;
   })();
   try {
     return await loadPromise;
   } finally {
-    loadPromise = null;
+    if (loadingPathname === pathname) {
+      loadPromise = null;
+      loadingPathname = null;
+    }
   }
 }
 
 /** Register a custom bundle directly (used in unit tests). */
 export function setActiveBundleForTest(bundle: TranslationBundle | null): void {
   activeBundle = bundle;
-  loadedPathname = typeof window !== 'undefined' ? window.location?.pathname ?? '/' : '/';
+  loadedPathname =
+    bundle === null ? null : typeof window !== 'undefined' ? window.location?.pathname ?? '/' : '/';
+  loadingPathname = null;
+  loadPromise = null;
+  if (bundle === null) {
+    originalDocTitle = null;
+    translatedDocTitle = null;
+  }
 }
 
 /** Apply `lang` to the document DOM, loading English bundles on demand. */
@@ -672,6 +701,8 @@ export function initI18n(): void {
   updateLanguageSwitchers(lang);
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]')) {
+    if (boundLangToggleButtons.has(btn)) continue;
+    boundLangToggleButtons.add(btn);
     btn.addEventListener('click', () => {
       const next: AppLanguage = currentLanguage() === 'en' ? 'nb' : 'en';
       void setLanguage(next).catch((error: unknown) => reportUnexpectedError(error));

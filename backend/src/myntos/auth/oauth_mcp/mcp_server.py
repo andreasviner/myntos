@@ -109,7 +109,8 @@ async def handle_mcp_jsonrpc(
 
     req_id = payload.get("id")
     method = payload["method"]
-    params = payload.get("params") or {}
+    raw_params = payload.get("params")
+    params = {} if raw_params is None else raw_params
     if not isinstance(params, dict):
         return _jsonrpc_error(req_id, -32602, "params must be an object")
 
@@ -240,7 +241,8 @@ async def handle_mcp_jsonrpc(
 
     if method == "tools/call":
         tool_name = params.get("name")
-        arguments = params.get("arguments") or {}
+        raw_arguments = params.get("arguments")
+        arguments = {} if raw_arguments is None else raw_arguments
         if not isinstance(tool_name, str) or not isinstance(arguments, dict):
             return _jsonrpc_error(
                 req_id, -32602, "tools/call requires string name and object arguments"
@@ -258,6 +260,7 @@ async def handle_mcp_jsonrpc(
         except (
             ValueError,
             TypeError,
+            OverflowError,
             InvalidOperation,
             LedgerError,
             FakturaError,
@@ -310,7 +313,7 @@ async def handle_mcp_jsonrpc(
                     "kunne ikke lagre filen akkurat nå. Prøv igjen om litt.",
                     "storage_unavailable",
                 )
-            elif isinstance(exc, TypeError):
+            elif isinstance(exc, (TypeError, OverflowError)):
                 result = _mcp_tool_err(
                     "ugyldige parametere i forespørselen",
                     "invalid_arguments",

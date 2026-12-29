@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InkassoCase } from './api_portal';
 import {
   formatCurrencyAmount,
@@ -92,5 +92,29 @@ describe('portal helpers', () => {
     expect(formatTimestampNb('2026-06-15T12:30:00Z')).toMatch(/2026/);
     expect(formatCurrencyAmount('1250.00', 'NOK')).toContain('1');
     expect(formatCurrencyAmount('500.50', 'EUR')).toBe('EUR 500,50');
+    expect(formatCurrencyAmount('500.50', ' eur ')).toBe('EUR 500,50');
+    expect(formatCurrencyAmount('', 'NOK')).toBe('');
+    expect(formatCurrencyAmount('-0.00', 'NOK')).not.toContain('-');
+    expect(formatCurrencyAmount('-0.00', 'EUR')).toBe('EUR 0,00');
+    expect(readReceiptSummary({ view_count: -1, first_viewed_at: '2026-05-01T10:00:00Z' })).toBe(
+      'Ikke åpnet ennå',
+    );
   });
+
+  it('localizes auto-purring validation messages in English mode', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(
+      validateAutoPurringDays({ reminderDays: 0, purringDays: 14, inkassovarselDays: 28 }),
+    ).toContain('between 1 and 180 days');
+    expect(
+      validateAutoPurringDays({ reminderDays: 7, purringDays: 10, inkassovarselDays: 28 }),
+    ).toContain('Debt Collection Regulation § 1-2');
+    expect(
+      validateAutoPurringDays({ reminderDays: 7, purringDays: 15, inkassovarselDays: 20 }),
+    ).toContain('Debt Collection Regulation § 1-3');
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

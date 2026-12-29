@@ -51,6 +51,8 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import read_upload_capped
+from myntos.core.error_messages_en import localize_list
+from myntos.db.session import release_db_before_io
 from myntos.domain.firmakort import service
 from myntos.domain.firmakort.models import (
     DEFAULT_CARD_LIABILITY_ACCOUNT,
@@ -502,6 +504,7 @@ async def import_corporate_card_csv(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     from myntos.domain.firmakort.parsers import MAX_CARD_CSV_BYTES
 
+    await release_db_before_io(db)
     content = await read_upload_capped(file, max_bytes=MAX_CARD_CSV_BYTES)
     result = await service.import_csv(
         db,
@@ -518,7 +521,7 @@ async def import_corporate_card_csv(
         detected_issuer=result.detected_issuer,
         imported_count=result.imported_count,
         skipped_duplicates=result.skipped_duplicates,
-        warnings=list(result.warnings),
+        warnings=localize_list(result.warnings),
         transactions=[_tx_resp(t) for t in result.transactions],
     )
 
@@ -541,7 +544,7 @@ async def settle_corporate_card(
     Clears the accumulated corporate credit card liability on the card's
     configured ``liability_account`` (default ``2385 Kredittkortgjeld``) against
     ``1920 Bankinnskudd`` (or another bank account marked in Kontoplan) in
-    journal ``KORT``. Respects closed financial years and monthly period locks.
+    journal ``KONTANT``. Respects closed financial years and monthly period locks.
 
     Refusals: 404 ``corporate_card_not_found`` / ``account_not_found``, 409
     (``closed_financial_year``, ``period_locked``, ``inactive_account``), 422

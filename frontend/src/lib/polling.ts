@@ -14,6 +14,7 @@
  */
 
 import { ApiError, WrongCompanyError } from './api';
+import { reportUnexpectedError } from './clienterrors';
 
 export const DEFAULT_POLL_INTERVAL_MS = 3500;
 export const DEFAULT_POLL_MAX_ATTEMPTS = 9;
@@ -68,7 +69,11 @@ export function isTerminalPollError(error: unknown): boolean {
 export function createStatusPoller(): StatusPoller {
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let visibilityHandler: (() => void) | null = null;
   let running = false;
+
+  const isDocumentHidden = (): boolean =>
+    typeof document !== 'undefined' && Boolean(document.hidden);
 
   const clearTimer = (): void => {
     if (timer !== null) {
@@ -77,10 +82,22 @@ export function createStatusPoller(): StatusPoller {
     }
   };
 
+  const clearVisibility = (): void => {
+    if (
+      visibilityHandler !== null &&
+      typeof document !== 'undefined' &&
+      typeof document.removeEventListener === 'function'
+    ) {
+      document.removeEventListener('visibilitychange', visibilityHandler);
+    }
+    visibilityHandler = null;
+  };
+
   const stop = (): void => {
     generation += 1;
     running = false;
     clearTimer();
+    clearVisibility();
   };
 
   const start = <T>(options: StatusPollOptions<T>): void => {
@@ -95,42 +112,102 @@ export function createStatusPoller(): StatusPoller {
     let attempt = 0;
     running = true;
 
+    const waitForVisible = (): void => {
+      if (runId !== generation || !running) return;
+      clearTimer();
+      clearVisibility();
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+        void tick();
+        return;
+      }
+      visibilityHandler = () => {
+        if (runId !== generation || !running) {
+          clearVisibility();
+          return;
+        }
+        if (!isDocumentHidden()) {
+          clearVisibility();
+          void tick();
+        }
+      };
+      document.addEventListener('visibilitychange', visibilityHandler);
+    };
+
     const schedule = (delayMs: number): void => {
       if (runId !== generation || !running) return;
       clearTimer();
+      clearVisibility();
+      if (isDocumentHidden()) {
+        waitForVisible();
+        return;
+      }
+      const safeDelay = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
       timer = globalThis.setTimeout(() => {
         timer = null;
+        if (runId !== generation || !running) return;
+        if (isDocumentHidden()) {
+          waitForVisible();
+          return;
+        }
         void tick();
-      }, delayMs);
+      }, safeDelay);
     };
 
     const tick = async (): Promise<void> => {
       if (runId !== generation || !running) return;
+      if (isDocumentHidden()) {
+        waitForVisible();
+        return;
+      }
       attempt += 1;
+      let result: T;
+      let succeeded = false;
       try {
-        const result = await options.poll();
-        if (runId !== generation || !running) return;
-        if (options.isDone(result)) {
-          running = false;
-          clearTimer();
-          await options.onDone?.(result);
-          return;
-        }
-        options.onProgress?.(result, attempt, maxAttempts);
+        result = await options.poll();
+        succeeded = true;
       } catch (error: unknown) {
         if (runId !== generation || !running) return;
         if (terminalCheck(error)) {
           running = false;
           clearTimer();
-          options.onError?.(error);
+          clearVisibility();
+          try {
+            options.onError?.(error);
+          } catch (callbackError: unknown) {
+            reportUnexpectedError(callbackError);
+          }
           return;
+        }
+      }
+      if (runId !== generation || !running) return;
+      if (succeeded) {
+        if (options.isDone(result!)) {
+          running = false;
+          clearTimer();
+          clearVisibility();
+          try {
+            await options.onDone?.(result!);
+          } catch (callbackError: unknown) {
+            reportUnexpectedError(callbackError);
+          }
+          return;
+        }
+        try {
+          options.onProgress?.(result!, attempt, maxAttempts);
+        } catch (callbackError: unknown) {
+          reportUnexpectedError(callbackError);
         }
       }
       if (runId !== generation || !running) return;
       if (attempt >= maxAttempts) {
         running = false;
         clearTimer();
-        options.onTimeout?.();
+        clearVisibility();
+        try {
+          options.onTimeout?.();
+        } catch (callbackError: unknown) {
+          reportUnexpectedError(callbackError);
+        }
         return;
       }
       schedule(intervalMs);

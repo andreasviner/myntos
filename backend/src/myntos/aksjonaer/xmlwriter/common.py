@@ -62,9 +62,17 @@ def _event_dt(computed: ComputedShareClass, ev: Any) -> str:
     return computed.event_timestamps.get(ev.id) or _fmt_dt(ev.event_date)
 
 
+def _clean_xml_text(raw: str | None) -> str:
+    """Strip illegal XML control chars and surrounding whitespace before truthiness checks."""
+    return strip_illegal_xml_chars(raw or "").strip()
+
+
 def _str_d(d: dict[str, Any], key: str) -> str | None:
     val = d.get(key)
-    return val.strip() if isinstance(val, str) and val.strip() else None
+    if not isinstance(val, str):
+        return None
+    cleaned = _clean_xml_text(val)
+    return cleaned or None
 
 
 def _no_isin_d(d: dict[str, Any], key: str) -> str | None:
@@ -124,7 +132,11 @@ def _split_address(address: str | None) -> list[str]:
     """Split an address into at most two lines of 35 chars (XSD maxLength=35)."""
     if not address:
         return []
-    raw_lines = [part.strip() for part in address.replace("\r", "").split("\n") if part.strip()]
+    raw_lines = [
+        cleaned
+        for part in address.replace("\r", "").split("\n")
+        if (cleaned := _clean_xml_text(part))
+    ]
     out: list[str] = []
     for line in raw_lines:
         if len(line) <= 35:

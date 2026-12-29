@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTestCompanyName,
-  isSuggestedTestName,
   nextTestCompanyName,
   swapSuggestedOrgForm,
 } from './test_names';
@@ -11,7 +10,7 @@ describe('test company name suggestions', () => {
     const first = nextTestCompanyName('AS', ['Nordlys Test AS']);
     expect(first).not.toBe('Nordlys Test AS');
     expect(first.endsWith(' Test AS')).toBe(true);
-    expect(isSuggestedTestName(first)).toBe(true);
+    expect(swapSuggestedOrgForm(first, 'ENK')).toBe(first.replace(/ AS$/, ' ENK'));
 
     const second = nextTestCompanyName('ENK', [], first);
     expect(second.endsWith(' Test ENK')).toBe(true);

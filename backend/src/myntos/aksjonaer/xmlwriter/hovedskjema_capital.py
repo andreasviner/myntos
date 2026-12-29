@@ -117,7 +117,7 @@ def _append_capital_changes(
             row,
             "AksjekapitalForhoyelsePalydendeHendelsestype-datadef-28268",
             orid="28268",
-            text=ev.subtype or "6",
+            text=(ev.subtype or "6").strip(),
         )
         _add(
             row,

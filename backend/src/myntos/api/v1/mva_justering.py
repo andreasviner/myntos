@@ -20,7 +20,8 @@ from myntos.domain.faktura.vat import percent
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import posting
 from myntos.domain.ledger.models import TaxCode
-from myntos.domain.mva import adjustments
+from myntos.domain.mva import _reclass_views, adjustments
+from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva.codes import MVA_CODES, SPESIFIKASJON_CODES, Spesifikasjon
 
 router = APIRouter(tags=["mva"])
@@ -481,12 +482,38 @@ async def create_term_transfer(
         account_number=payload.account_number,
         created_by_user_id=user.id,
     )
+    setup = await naering_module.load(db, context.company)
+    taxed = next((ln for ln in to_tx.lines if ln.tax_code is not None), None)
+    from_pt = (
+        await _reclass_views.resolve_period_type_for_line(
+            db,
+            context.company,
+            setup,
+            day=from_tx.gl_posting_date,
+            account_number=taxed.account.account_number,
+        )
+        if taxed is not None
+        else None
+    )
+    to_pt = (
+        await _reclass_views.resolve_period_type_for_line(
+            db,
+            context.company,
+            setup,
+            day=to_tx.gl_posting_date,
+            account_number=taxed.account.account_number,
+        )
+        if taxed is not None
+        else None
+    )
     view = adjustments.describe_term_transfer(
         context.company,
         from_tx,
         to_tx,
         reversed_by_from_id=None,
         reversed_by_to_id=None,
+        from_period_type=from_pt,
+        to_period_type=to_pt,
     )
     assert view is not None  # noqa: S101 - record_term_transfer always tags taxed line
     return _transfer_response(context.company.id, view)
@@ -566,7 +593,20 @@ async def create_code6_reclassification(
         account_number=payload.account_number,
         created_by_user_id=user.id,
     )
-    view = adjustments.describe_code6_reclassification(context.company, tx, None)
+    setup = await naering_module.load(db, context.company)
+    taxed = next((ln for ln in tx.lines if ln.tax_code is not None), None)
+    pt = (
+        await _reclass_views.resolve_period_type_for_line(
+            db,
+            context.company,
+            setup,
+            day=tx.gl_posting_date,
+            account_number=taxed.account.account_number,
+        )
+        if taxed is not None
+        else None
+    )
+    view = adjustments.describe_code6_reclassification(context.company, tx, None, period_type=pt)
     assert view is not None  # noqa: S101 - always tags credit line with code 6
     return _code6_response(context.company.id, view)
 
@@ -592,6 +632,21 @@ async def reverse_code6_reclassification(
         voucher_pk=reclassification_id,
         created_by_user_id=user.id,
     )
-    view = adjustments.describe_code6_reclassification(context.company, reversal, None)
+    setup = await naering_module.load(db, context.company)
+    taxed = next((ln for ln in reversal.lines if ln.tax_code is not None), None)
+    pt = (
+        await _reclass_views.resolve_period_type_for_line(
+            db,
+            context.company,
+            setup,
+            day=reversal.gl_posting_date,
+            account_number=taxed.account.account_number,
+        )
+        if taxed is not None
+        else None
+    )
+    view = adjustments.describe_code6_reclassification(
+        context.company, reversal, None, period_type=pt
+    )
     assert view is not None  # noqa: S101 - reversal copies code-6 line
     return _code6_response(context.company.id, view)

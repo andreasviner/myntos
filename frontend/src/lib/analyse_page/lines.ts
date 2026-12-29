@@ -64,6 +64,7 @@ export function mountLines(fetchAll: (count: number) => Promise<AnalysisHit[]>):
         if (ask !== drawn) return;
         hits = fetched;
       } catch (error: unknown) {
+        if (ask !== drawn) return;
         drawFoot(errorText(error, t('Vi fikk ikke hentet flere linjer. Prøv igjen.', 'We could not get more lines. Try again.')));
         return;
       }

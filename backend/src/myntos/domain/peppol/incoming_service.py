@@ -4,52 +4,56 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
 from myntos.core.formatting import format_decimal
+from myntos.db.session import release_db_before_io
 from myntos.domain.bilag import service as bilag_service
-from myntos.domain.bilag.errors import AttachmentError
+from myntos.domain.faktura.errors import ExchangeRateUnavailableError
 from myntos.domain.faktura.models import SUPPORTED_CURRENCIES
-from myntos.domain.ledger import bankkonto, cashflow, kontoplan, posting, vatstatus
+from myntos.domain.faktura.service.validation import lookup_exchange_rate
+from myntos.domain.ledger import cashflow, vatstatus
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     NO_VAT_CODE,
-    PAYABLES_ACCOUNT,
-    SUPPLIER_PREPAYMENT_ACCOUNT,
-    SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE,
     TAX_CODES_BY_CODE,
 )
 from myntos.domain.ledger.errors import (
-    ChartIncompleteError,
-    InvalidBankAccountError,
+    DuplicatePartyError,
     InvalidOrgnrError,
 )
 from myntos.domain.ledger.models import (
-    Account,
     Company,
     Party,
     PartyType,
     Transaction,
-    TransactionLine,
 )
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.ledger.service import CompositePart, PaymentMethod
-from myntos.domain.leverandor import prepayments as leverandor_prepayments
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.leverandor.service import SupplierInvoiceLineInput
 from myntos.domain.mottak import account_booking as mottak_account_booking
 from myntos.domain.mottak import voucher_state
-from myntos.domain.peppol import incoming_pdf, ubl_reader
+from myntos.domain.peppol import ubl_reader
+from myntos.domain.peppol._incoming_attachments import (
+    link_prepared_ehf_attachments,
+    prepare_incoming_ehf_attachments,
+)
+from myntos.domain.peppol._incoming_prepaid import (
+    _apply_ehf_prepaid_amount,
+    _prelock_open_supplier_prepayments,
+    _supplier_invoice_booking_defaults,
+)
 from myntos.domain.peppol.errors import (
     IncomingInvoiceAlreadyBookedError,
     IncomingInvoiceDismissedError,
@@ -61,73 +65,9 @@ from myntos.domain.peppol.models import (
     IncomingStatus,
     PeppolIncomingDocument,
 )
-from myntos.storage.base import DocumentStorage, StorageError
+from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
-
-_ARCHIVABLE_SUPPORTING_MIMES: frozenset[str] = frozenset(
-    {"application/pdf", "image/png", "image/jpeg"}
-)
-_MAX_ARCHIVED_SUPPORTING_ATTACHMENTS = 10
-
-
-async def attach_incoming_ehf_documents(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    voucher: Transaction,
-    document: PeppolIncomingDocument,
-    uploaded_by_user_id: int | None,
-) -> int:
-    """Attach the visual/summary invoice PDF plus up to 10 supporting EHF files.
-
-    Supporting PDF/PNG/JPEG attachments are deduplicated by SHA-256 against the
-    primary PDF and archived best-effort inside nested savepoints so an
-    oversized or unreadable supporting file never aborts voucher booking.
-    Returns the number of archived supporting attachments.
-    """
-    pdf_bytes, pdf_name = incoming_pdf.pdf_for(document)
-    await bilag_service.attach_document(
-        db,
-        storage,
-        company=company,
-        transaction=voucher,
-        content=pdf_bytes,
-        filename=pdf_name,
-        uploaded_by_user_id=uploaded_by_user_id,
-    )
-    seen_hashes = {hashlib.sha256(pdf_bytes).hexdigest()}
-    supporting_count = 0
-    for att in ubl_reader.extract_embedded_attachments(document.ehf_xml):
-        if supporting_count >= _MAX_ARCHIVED_SUPPORTING_ATTACHMENTS:
-            break
-        if att.is_invoice_pdf or att.mime_type not in _ARCHIVABLE_SUPPORTING_MIMES:
-            continue
-        digest = hashlib.sha256(att.content).hexdigest()
-        if digest in seen_hashes:
-            continue
-        try:
-            async with db.begin_nested():
-                await bilag_service.attach_document(
-                    db,
-                    storage,
-                    company=company,
-                    transaction=voucher,
-                    content=att.content,
-                    filename=att.filename,
-                    uploaded_by_user_id=uploaded_by_user_id,
-                )
-        except (AttachmentError, StorageError, OSError):
-            logger.warning(
-                "Skipped supporting EHF attachment %s on incoming document %s during booking",
-                att.index,
-                document.id,
-            )
-            continue
-        seen_hashes.add(digest)
-        supporting_count += 1
-    return supporting_count
 
 
 async def incoming_exists(db: AsyncSession, *, transmission_id: str) -> bool:
@@ -171,10 +111,17 @@ async def store_incoming(
         return existing, False
 
     parsed = ubl_reader.parse_ehf(raw_xml, fallback_sender=fallback_sender)
+    decoded_xml = raw_xml.decode("utf-8", errors="replace")
+    if "\x00" in decoded_xml:
+        raise ubl_reader.InvalidEhfXmlError("EHF-filen inneholder ugyldige tegn")
+    clean_tx_id = transmission_id.replace("\x00", "")
+    clean_sbdh = (
+        sbdh_transmission_id.replace("\x00", "")[:128] if sbdh_transmission_id is not None else None
+    )
     document = PeppolIncomingDocument(
         company_id=company.id,
-        transmission_id=transmission_id,
-        sbdh_transmission_id=sbdh_transmission_id,
+        transmission_id=clean_tx_id,
+        sbdh_transmission_id=clean_sbdh,
         document_type=parsed.document_type,
         invoice_number=parsed.invoice_number,
         issue_date=parsed.issue_date,
@@ -185,7 +132,7 @@ async def store_incoming(
         gross_amount=parsed.gross_amount,
         seller_name=parsed.seller_name,
         seller_orgnr=parsed.seller_orgnr,
-        seller_peppol_id=parsed.seller_peppol_id,
+        seller_peppol_id=parsed.seller_peppol_id.replace("\x00", "")[:128],
         buyer_reference=parsed.buyer_reference,
         order_reference=parsed.order_reference,
         payment_reference=parsed.payment_reference,
@@ -193,7 +140,7 @@ async def store_incoming(
         note=parsed.note,
         lines_json=parsed.lines_json(),
         tax_subtotals_json=parsed.tax_subtotals_json(),
-        ehf_xml=raw_xml.decode("utf-8", errors="replace"),
+        ehf_xml=decoded_xml,
         ehf_sha256=hashlib.sha256(raw_xml).hexdigest(),
         has_embedded_pdf=parsed.has_embedded_pdf,
         status=IncomingStatus.NY,
@@ -258,18 +205,20 @@ async def list_incoming(
                 ),
             )
         )
-    if sok is not None and sok.strip():
-        escaped = sok.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
-        query = query.where(
-            or_(
-                PeppolIncomingDocument.seller_name.ilike(pattern, escape="\\"),
-                PeppolIncomingDocument.seller_orgnr.ilike(pattern, escape="\\"),
-                PeppolIncomingDocument.invoice_number.ilike(pattern, escape="\\"),
-                PeppolIncomingDocument.payment_reference.ilike(pattern, escape="\\"),
-                PeppolIncomingDocument.note.ilike(pattern, escape="\\"),
+    if sok is not None:
+        cleaned_sok = sok.replace("\x00", "").strip()
+        if cleaned_sok:
+            escaped = cleaned_sok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            query = query.where(
+                or_(
+                    PeppolIncomingDocument.seller_name.ilike(pattern, escape="\\"),
+                    PeppolIncomingDocument.seller_orgnr.ilike(pattern, escape="\\"),
+                    PeppolIncomingDocument.invoice_number.ilike(pattern, escape="\\"),
+                    PeppolIncomingDocument.payment_reference.ilike(pattern, escape="\\"),
+                    PeppolIncomingDocument.note.ilike(pattern, escape="\\"),
+                )
             )
-        )
     rows = list(
         await db.scalars(
             query.order_by(
@@ -336,6 +285,7 @@ async def dismiss_incoming(
             PeppolIncomingDocument.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if document is None:
         raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
@@ -366,6 +316,7 @@ async def reopen_incoming(
             PeppolIncomingDocument.company_id == company.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if document is None:
         raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
@@ -409,18 +360,43 @@ async def _resolve_or_create_supplier(
     parsed = ubl_reader.parse_ehf(
         document.ehf_xml.encode("utf-8"), fallback_sender=document.seller_peppol_id
     )
-    party = await party_service.create_party(
-        db,
-        company=company,
-        party_type=PartyType.LEVERANDOR,
-        name=document.seller_name,
-        orgnr=valid_orgnr,
-        address_line=parsed.seller_address_line,
-        postal_code=parsed.seller_postal_code,
-        city=parsed.seller_city,
-        country=parsed.seller_country,
-    )
-    return party.id
+    # Concurrent bookings for the same company can collide on _next_party_id
+    # (uq_party_company_id). Savepoint retries stay deadlock-free (no Company
+    # lock after PeppolIncomingDocument FOR UPDATE) and reuse the supplier if a
+    # sibling request just created it for the same orgnr.
+    for attempt in range(3):
+        try:
+            async with db.begin_nested():
+                party = await party_service.create_party(
+                    db,
+                    company=company,
+                    party_type=PartyType.LEVERANDOR,
+                    name=document.seller_name[:255],
+                    orgnr=valid_orgnr,
+                    address_line=(
+                        parsed.seller_address_line[:255] if parsed.seller_address_line else None
+                    ),
+                    postal_code=(
+                        parsed.seller_postal_code[:16] if parsed.seller_postal_code else None
+                    ),
+                    city=parsed.seller_city[:128] if parsed.seller_city else None,
+                    country=parsed.seller_country,
+                )
+            return party.id
+        except DuplicatePartyError:
+            if document.seller_orgnr:
+                existing = await db.scalar(
+                    select(Party.id).where(
+                        Party.company_id == company.id,
+                        Party.party_type == PartyType.LEVERANDOR,
+                        Party.orgnr == document.seller_orgnr,
+                    )
+                )
+                if existing is not None:
+                    return int(existing)
+            if attempt == 2:
+                raise
+    return None  # pragma: no cover - loop always returns or raises
 
 
 def check_single_rate_ehf_booking(
@@ -487,127 +463,6 @@ def _effective_document_prepaid(document: PeppolIncomingDocument) -> Decimal:
     return extras.prepaid_amount if extras.prepaid_amount > ZERO else ZERO
 
 
-async def _apply_ehf_prepaid_amount(
-    db: AsyncSession,
-    *,
-    company: Company,
-    supplier_invoice: SupplierInvoice,
-    booking_date: date,
-    prepaid_amount: Decimal,
-    created_by_user_id: int | None = None,
-) -> None:
-    """Offset ``PrepaidAmount`` on account 2400 so remaining payable reflects ``PayableAmount``.
-
-    Full cost and input VAT stay booked on ``TaxInclusiveAmount`` on the purchase
-    voucher. Any open registered :class:`SupplierPrepayment` rows for the same
-    supplier (NOK) are applied FIFO first; any remaining prepaid amount posts a
-    balanced VAT-free settlement voucher ``Dr 2400 (settles_supplier_invoice_pk)``
-    / ``Cr 1480 (Forskuddsbetaling til leverandør)`` so accounts payable and
-    payment flows never show the full gross amount as unpaid.
-    """
-    remaining = min(quantize_money(prepaid_amount), supplier_invoice.gross_amount)
-    if remaining <= ZERO:
-        return
-
-    if supplier_invoice.currency == "NOK":
-        open_prepayments, _ = await leverandor_prepayments.list_prepayments(
-            db, company=company, party_id=supplier_invoice.party_id
-        )
-        # Apply oldest open prepayments first (FIFO).
-        eligible = sorted(
-            (p for p in open_prepayments if p.remaining_amount > ZERO),
-            key=lambda p: (p.payment_date, p.id),
-        )
-        for prep in eligible:
-            if remaining <= ZERO:
-                break
-            chunk = min(remaining, prep.remaining_amount)
-            await leverandor_prepayments.apply_prepayment(
-                db,
-                company=company,
-                prepayment_id=prep.id,
-                supplier_invoice_id=supplier_invoice.id,
-                amount=chunk,
-                applied_date=booking_date,
-                created_by_user_id=created_by_user_id,
-            )
-            remaining -= chunk
-
-    if remaining <= ZERO:
-        return
-
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, booking_date.year, on=booking_date
-    )
-    payables_account = await db.scalar(
-        select(Account).where(
-            Account.company_id == company.id,
-            Account.account_number == PAYABLES_ACCOUNT,
-        )
-    )
-    if payables_account is None:
-        raise ChartIncompleteError(f"kontoplanen mangler konto {PAYABLES_ACCOUNT}")
-    prep_account = await kontoplan.ensure_seeded_account(
-        db, company=company, number=SUPPLIER_PREPAYMENT_ACCOUNT
-    )
-
-    is_foreign = supplier_invoice.currency != "NOK"
-    if not is_foreign:
-        remaining_nok = remaining
-    elif remaining == supplier_invoice.gross_amount:
-        remaining_nok = leverandor_service.effective_nok_gross(supplier_invoice)
-    else:
-        remaining_nok = quantize_money(remaining * supplier_invoice.exchange_rate)
-
-    desc = (
-        f"Forskuddsbetalt beløp på EHF-faktura {supplier_invoice.invoice_number}, "
-        f"{supplier_invoice.party.name}"
-    )[:255]
-    journal = await ledger_service.purchase_journal(db, company)
-    tx = Transaction(
-        journal_id=journal.id,
-        transaction_id=await ledger_service._next_voucher_number(
-            db, journal.id, financial_year.year
-        ),
-        financial_year=financial_year.year,
-        period=booking_date.month,
-        transaction_date=booking_date,
-        gl_posting_date=booking_date,
-        description=desc,
-        voucher_type=SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE,
-        source_document_id=supplier_invoice.invoice_number,
-        created_by_user_id=created_by_user_id,
-    )
-    tx.lines = ledger_service._numbered(
-        [
-            TransactionLine(
-                account=payables_account,
-                party=supplier_invoice.party,
-                description=desc,
-                debit=remaining_nok,
-                credit=ZERO,
-                settles_supplier_invoice_pk=supplier_invoice.id,
-                currency_code=supplier_invoice.currency,
-                currency_amount=remaining if is_foreign else None,
-                exchange_rate=supplier_invoice.exchange_rate if is_foreign else None,
-            ),
-            TransactionLine(
-                account=prep_account,
-                party=supplier_invoice.party,
-                description=desc,
-                debit=ZERO,
-                credit=remaining_nok,
-                currency_code=supplier_invoice.currency,
-                currency_amount=remaining if is_foreign else None,
-                exchange_rate=supplier_invoice.exchange_rate if is_foreign else None,
-            ),
-        ]
-    )
-    posting.post(tx)
-    db.add(tx)
-    await db.flush()
-
-
 def _resolve_credit_note_cashflow_type(type_code: str) -> str:
     """Ensure paid cash-flow booking of a received credit note uses credit-note sign.
 
@@ -658,339 +513,385 @@ async def book_incoming(
     extra_mail_ids: Sequence[int] = (),
     created_by_user_id: int | None = None,
     created_via_agent_key_id: int | None = None,
+    post_io_verify: Callable[[], Awaitable[Company]] | None = None,
 ) -> tuple[PeppolIncomingDocument, Transaction]:
     """Book a received EHF into the ledger and archive its readable PDF bilag.
 
-    Locks the incoming row ``FOR UPDATE`` so two concurrent presses cannot book
-    the same supplier invoice twice. The PDF attached to the voucher is the
-    supplier's embedded PDF when the EHF carried one, or Myntos's rendered A4
-    summary otherwise; the original UBL XML remains frozen on this row.
-
-    When ``as_supplier_invoice`` is true, posts an unpaid supplier invoice (or
-    supplier credit note) onto account 2400 in journal ``KJOP`` instead of a
-    paid cash-flow voucher against 1920/1900, pre-filling due date, KID and
-    supplier bank account from the EHF unless overridden.
+    Pre-fetches Norges Bank FX rates and pre-uploads EHF + extra inbox PDFs
+    OUTSIDE any ``FOR UPDATE`` row lock, then locks ``PeppolIncomingDocument``
+    (and any extra ``IncomingMailDocument`` rows in ascending ID order) so
+    concurrent presses cannot double-book and no DB lock spans R2/HTTP I/O.
     """
-    document = await db.scalar(
-        select(PeppolIncomingDocument)
-        .where(
+    from myntos.domain.mottak import service as mottak_service
+
+    # Phase 1: read-only preflight + lock-free FX HTTP and R2 pre-uploads.
+    pre_doc = await db.scalar(
+        select(PeppolIncomingDocument).where(
             PeppolIncomingDocument.id == incoming_id,
             PeppolIncomingDocument.company_id == company.id,
         )
-        .with_for_update()
     )
-    if document is None:
+    if pre_doc is None:
         raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
-    if document.status is IncomingStatus.BOKFORT:
-        if not await voucher_state.is_voucher_reversed(
-            db, company_id=company.id, voucher_id=document.voucher_id
-        ):
-            raise IncomingInvoiceAlreadyBookedError("e-fakturaen er allerede bokført")
-        document.voucher_id = None
-        document.booked_at = None
-    if document.status is IncomingStatus.AVVIST:
+    if pre_doc.status is IncomingStatus.BOKFORT and not await voucher_state.is_voucher_reversed(
+        db, company_id=company.id, voucher_id=pre_doc.voucher_id
+    ):
+        raise IncomingInvoiceAlreadyBookedError("e-fakturaen er allerede bokført")
+    if pre_doc.status is IncomingStatus.AVVIST:
         raise IncomingInvoiceDismissedError(
             "e-fakturaen er avvist. Åpne den på nytt før du bokfører den"
         )
 
-    from myntos.domain.mottak import service as mottak_service
-
-    extra_loaded = await mottak_service.lock_and_load_extra_mail_documents(
-        db,
-        storage,
-        company=company,
-        mail_ids=extra_mail_ids,
+    pre_extra_meta = await mottak_service.preflight_extra_mail_documents(
+        db, company=company, mail_ids=extra_mail_ids
     )
+    await release_db_before_io(db)
 
-    booking_date = occurred_on or document.issue_date
-    if booking_date is None:
-        raise IncomingInvoiceInvalidError("oppgi dato for bokføringen")
-
-    has_lines = lines is not None and len(lines) > 0
-    if has_lines and vat_amount is not None:
-        raise IncomingInvoiceInvalidError(
-            "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
-        )
-    if as_supplier_invoice and vat_amount is not None:
-        raise IncomingInvoiceInvalidError(
-            "eksplisitt mva-beløp (vat_amount) brukes bare ved kontantstrømbokføring, "
-            "ikke leverandørfaktura på konto 2400. Bruk linjer (lines) for blandet mva"
-        )
-
-    doc_gross = _effective_document_gross(document)
-    doc_prepaid = _effective_document_prepaid(document)
-    doc_currency = (document.currency or "NOK").upper()
-    booking_currency = "NOK"
-    amount: Decimal = abs(doc_gross)
-    if doc_currency == "NOK":
-        if exchange_rate is not None:
-            raise IncomingInvoiceInvalidError(
-                "valutakurs kan bare oppgis for fakturaer i utenlandsk valuta"
-            )
-        amount = abs(doc_gross) if gross_amount is None else gross_amount
-    elif as_supplier_invoice and doc_currency in SUPPORTED_CURRENCIES:
-        # When booking an unpaid foreign-currency supplier invoice onto 2400:
-        # - If gross_amount is omitted, book in the invoice's original currency
-        #   (Norges Bank midkurs is resolved automatically unless exchange_rate
-        #   is supplied).
-        # - If exchange_rate is supplied alongside gross_amount, treat
-        #   gross_amount as the invoice-currency total at that rate.
-        # - If gross_amount is supplied without exchange_rate, keep backwards
-        #   compatibility by booking that explicit NOK amount in NOK.
-        if has_lines:
-            booking_currency = (
-                doc_currency if gross_amount is None or exchange_rate is not None else "NOK"
-            )
-        elif gross_amount is None:
-            booking_currency = doc_currency
-            amount = abs(doc_gross)
-        elif exchange_rate is not None:
-            booking_currency = doc_currency
-            amount = gross_amount
-        else:
-            booking_currency = "NOK"
-            amount = gross_amount
-    elif not has_lines:
-        if gross_amount is None:
-            raise IncomingInvoiceInvalidError(
-                f"fakturaen er i {document.currency}. Oppgi beløpet i norske kroner (NOK) slik det "
-                "ble betalt"
-            )
-        amount = gross_amount
-
-    # Both explicit UBL CreditNote documents and EHF Invoice documents carrying
-    # a negative total (e.g. negative quantity / negative TaxInclusiveAmount)
-    # represent supplier credits and must book with credit-note accounting sign,
-    # never as a positive purchase.
-    is_credit_note = (
-        document.document_type is IncomingDocumentType.KREDITNOTA
-        or doc_gross < ZERO
-        or (doc_gross == ZERO and document.net_amount < ZERO)
-    )
-    kind = "kreditnota" if is_credit_note else "faktura"
-    text = (description or f"{document.seller_name}, {kind} {document.invoice_number}").strip()[
-        :255
-    ]
-
-    resolved_party_id = party_id
-    if resolved_party_id is None and (create_supplier or as_supplier_invoice):
-        resolved_party_id = await _resolve_or_create_supplier(
-            db, company=company, document=document
-        )
-
-    booked_supplier_invoice: SupplierInvoice | None = None
-    if has_lines:
-        assert lines is not None  # noqa: S101 - guarded by has_lines
-        if as_supplier_invoice:
-            assert resolved_party_id is not None  # noqa: S101 - created above when missing
-            if due_date is not None:
-                resolved_due_date = due_date
-            elif document.due_date is not None and document.due_date >= booking_date:
-                resolved_due_date = document.due_date
-            else:
-                resolved_due_date = booking_date
-
-            resolved_kid = (
-                payment_reference if payment_reference is not None else document.payment_reference
-            )
-            resolved_bank: str | None = supplier_bank_account
-            if resolved_bank is None and document.seller_bank_account:
-                try:
-                    resolved_bank = bankkonto.validate_bank_account(document.seller_bank_account)
-                except InvalidBankAccountError:
-                    resolved_bank = None
-
-            supplier_invoice = await leverandor_service.register_supplier_invoice(
-                db,
-                company=company,
-                party_id=resolved_party_id,
-                invoice_number=document.invoice_number,
-                invoice_date=booking_date,
-                due_date=resolved_due_date,
-                lines=[
-                    SupplierInvoiceLineInput(
-                        type_code=part.type_code,
-                        gross_amount=part.gross_amount,
-                        tax_code=part.tax_code,
-                        account_number=part.account_number,
-                        description=part.description or text,
-                        dimension_value_ids=tuple(part.dimension_value_ids),
-                    )
-                    for part in lines
-                ],
-                description=text,
-                payment_reference=resolved_kid,
-                supplier_bank_account=resolved_bank,
-                currency=booking_currency,
-                exchange_rate=exchange_rate if booking_currency != "NOK" else None,
-                exchange_rate_date=exchange_rate_date if booking_currency != "NOK" else None,
-                is_credit_note=is_credit_note,
-                allow_duplicate=allow_duplicate,
-                created_by_user_id=created_by_user_id,
-            )
-            booked_supplier_invoice = supplier_invoice
-            voucher = supplier_invoice.transaction
-        else:
-            effective_parts = list(lines)
-            if is_credit_note:
-                has_incoming_part = any(
-                    cashflow.get_type(part.type_code).direction is CashFlowDirection.INN
-                    for part in effective_parts
+    prefetched_fx_key: tuple[str, date] | None = None
+    prefetched_fx_rate: Decimal | None = None
+    prefetched_fx_date: date | None = None
+    prefetched_fx_error: str | None = None
+    if as_supplier_invoice and exchange_rate is None and gross_amount is None:
+        pre_ccy = (pre_doc.currency or "NOK").upper()
+        pre_dt = exchange_rate_date or occurred_on or pre_doc.issue_date
+        if pre_ccy != "NOK" and pre_ccy in SUPPORTED_CURRENCIES and pre_dt is not None:
+            prefetched_fx_key = (pre_ccy, pre_dt)
+            try:
+                quoted = await lookup_exchange_rate(pre_ccy, on=pre_dt)
+                prefetched_fx_rate = quoted.kroner_per_unit.quantize(
+                    Decimal("0.000001"), rounding=ROUND_HALF_UP
                 )
-                if not has_incoming_part:
-                    effective_parts = [
-                        CompositePart(
-                            type_code=_resolve_credit_note_cashflow_type(part.type_code),
+                prefetched_fx_date = quoted.quoted_on
+            except ExchangeRateUnavailableError as fx_err:
+                prefetched_fx_error = str(fx_err)
+
+    prepared_ehf = await prepare_incoming_ehf_attachments(storage, document=pre_doc)
+    saved_keys: list[str] = [item.storage_key for item in prepared_ehf]
+    prepared_extras: dict[int, bilag_service.PreparedAttachment] = {}
+    try:
+        if pre_extra_meta:
+            prepared_extras = await mottak_service.prepare_extra_mail_blobs(
+                storage, meta=pre_extra_meta
+            )
+            saved_keys.extend(item.storage_key for item in prepared_extras.values())
+
+        # Phase 2: post-I/O live auth/company lock + locked DB booking + pure-DB
+        # attachment linking (zero R2 I/O). Runs inside try: so any post-I/O
+        # authorization or closed-company refusal deletes pre-uploaded blobs.
+        if post_io_verify is not None:
+            company = await post_io_verify()
+        document = await db.scalar(
+            select(PeppolIncomingDocument)
+            .where(
+                PeppolIncomingDocument.id == incoming_id,
+                PeppolIncomingDocument.company_id == company.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if document is None:
+            raise IncomingInvoiceNotFoundError("finner ikke den innkommende e-fakturaen")
+        if document.status is IncomingStatus.BOKFORT:
+            if not await voucher_state.is_voucher_reversed(
+                db, company_id=company.id, voucher_id=document.voucher_id
+            ):
+                raise IncomingInvoiceAlreadyBookedError("e-fakturaen er allerede bokført")
+            document.voucher_id = None
+            document.booked_at = None
+        if document.status is IncomingStatus.AVVIST:
+            raise IncomingInvoiceDismissedError(
+                "e-fakturaen er avvist. Åpne den på nytt før du bokfører den"
+            )
+
+        locked_extras = await mottak_service.lock_extra_mail_documents(
+            db, company=company, mail_ids=extra_mail_ids
+        )
+
+        booking_date = occurred_on or document.issue_date
+        if booking_date is None:
+            raise IncomingInvoiceInvalidError("oppgi dato for bokføringen")
+
+        has_lines = lines is not None and len(lines) > 0
+        if has_lines and vat_amount is not None:
+            raise IncomingInvoiceInvalidError(
+                "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
+            )
+        if as_supplier_invoice and vat_amount is not None:
+            raise IncomingInvoiceInvalidError(
+                "eksplisitt mva-beløp (vat_amount) brukes bare ved kontantstrømbokføring, "
+                "ikke leverandørfaktura på konto 2400. Bruk linjer (lines) for blandet mva"
+            )
+
+        doc_gross = _effective_document_gross(document)
+        doc_prepaid = _effective_document_prepaid(document)
+        doc_currency = (document.currency or "NOK").upper()
+        booking_currency = "NOK"
+        amount: Decimal = abs(doc_gross)
+        if doc_currency == "NOK":
+            if exchange_rate is not None:
+                raise IncomingInvoiceInvalidError(
+                    "valutakurs kan bare oppgis for fakturaer i utenlandsk valuta"
+                )
+            amount = abs(doc_gross) if gross_amount is None else gross_amount
+        elif as_supplier_invoice and doc_currency in SUPPORTED_CURRENCIES:
+            if has_lines:
+                booking_currency = (
+                    doc_currency if gross_amount is None or exchange_rate is not None else "NOK"
+                )
+            elif gross_amount is None:
+                booking_currency = doc_currency
+                amount = abs(doc_gross)
+            elif exchange_rate is not None:
+                booking_currency = doc_currency
+                amount = gross_amount
+            else:
+                booking_currency = "NOK"
+                amount = gross_amount
+        elif not has_lines:
+            if gross_amount is None:
+                raise IncomingInvoiceInvalidError(
+                    f"fakturaen er i {document.currency}. Oppgi beløpet i norske kroner (NOK) "
+                    "slik det ble betalt"
+                )
+            amount = gross_amount
+
+        is_credit_note = (
+            document.document_type is IncomingDocumentType.KREDITNOTA
+            or doc_gross < ZERO
+            or (doc_gross == ZERO and document.net_amount < ZERO)
+        )
+        kind = "kreditnota" if is_credit_note else "faktura"
+        clean_desc = (description or "").replace("\x00", "").strip()
+        text = (clean_desc or f"{document.seller_name}, {kind} {document.invoice_number}").strip()[
+            :255
+        ]
+
+        resolved_party_id = party_id
+        if resolved_party_id is None and (create_supplier or as_supplier_invoice):
+            resolved_party_id = await _resolve_or_create_supplier(
+                db, company=company, document=document
+            )
+
+        booked_supplier_invoice: SupplierInvoice | None = None
+        eff_fx_rate = exchange_rate if booking_currency != "NOK" else None
+        eff_fx_date = exchange_rate_date if booking_currency != "NOK" else None
+        if as_supplier_invoice and booking_currency != "NOK" and eff_fx_rate is None:
+            rate_lookup_date = exchange_rate_date or booking_date
+            if prefetched_fx_key == (booking_currency, rate_lookup_date):
+                if prefetched_fx_error is not None:
+                    raise ExchangeRateUnavailableError(prefetched_fx_error)
+                eff_fx_rate = prefetched_fx_rate
+                eff_fx_date = prefetched_fx_date
+
+        prelocked_prepayment_ids: tuple[int, ...] = ()
+        if (
+            as_supplier_invoice
+            and not is_credit_note
+            and doc_prepaid > ZERO
+            and booking_currency == "NOK"
+            and booking_currency == doc_currency
+            and resolved_party_id is not None
+        ):
+            prelocked_prepayment_ids = await _prelock_open_supplier_prepayments(
+                db, company=company, party_id=resolved_party_id
+            )
+
+        if has_lines:
+            assert lines is not None  # noqa: S101 - guarded by has_lines
+            if as_supplier_invoice:
+                assert resolved_party_id is not None  # noqa: S101 - created above when missing
+                resolved_due_date, resolved_kid, resolved_bank = _supplier_invoice_booking_defaults(
+                    document,
+                    booking_date=booking_date,
+                    due_date=due_date,
+                    payment_reference=payment_reference,
+                    supplier_bank_account=supplier_bank_account,
+                )
+                supplier_invoice = await leverandor_service.register_supplier_invoice(
+                    db,
+                    company=company,
+                    party_id=resolved_party_id,
+                    invoice_number=document.invoice_number,
+                    invoice_date=booking_date,
+                    due_date=resolved_due_date,
+                    lines=[
+                        SupplierInvoiceLineInput(
+                            type_code=part.type_code,
                             gross_amount=part.gross_amount,
                             tax_code=part.tax_code,
                             account_number=part.account_number,
-                            description=part.description,
-                            dimension_value_ids=part.dimension_value_ids,
-                            party_pk=part.party_pk,
+                            description=part.description or text,
+                            dimension_value_ids=tuple(part.dimension_value_ids),
                         )
-                        for part in effective_parts
-                    ]
-            voucher = await ledger_service.record_composite(
-                db,
-                company=company,
-                occurred_on=booking_date,
-                description=text,
-                parts=effective_parts,
-                payment_method=payment_method,
-                party_pk=resolved_party_id,
-                created_by_user_id=created_by_user_id,
-            )
-    else:
-        resolved = await mottak_account_booking.resolve_booking_target(
-            db,
-            company=company,
-            type_code=type_code,
-            account_number=account_number,
-            tax_code=tax_code,
-            occurred_on=booking_date,
-            as_supplier_invoice=as_supplier_invoice,
-            is_credit_note=is_credit_note,
-            forbid_income=True,
-        )
-        check_single_rate_ehf_booking(
-            company=company,
-            document=document,
-            type_code=resolved.type_code,
-            tax_code=resolved.tax_code,
-            booking_date=booking_date,
-            vat_amount=vat_amount,
-        )
-
-        if as_supplier_invoice:
-            assert resolved_party_id is not None  # noqa: S101 - created above when missing
-            if due_date is not None:
-                resolved_due_date = due_date
-            elif document.due_date is not None and document.due_date >= booking_date:
-                resolved_due_date = document.due_date
+                        for part in lines
+                    ],
+                    description=text,
+                    payment_reference=resolved_kid,
+                    supplier_bank_account=resolved_bank,
+                    currency=booking_currency,
+                    exchange_rate=eff_fx_rate,
+                    exchange_rate_date=eff_fx_date,
+                    is_credit_note=is_credit_note,
+                    allow_duplicate=allow_duplicate,
+                    created_by_user_id=created_by_user_id,
+                )
+                booked_supplier_invoice = supplier_invoice
+                voucher = supplier_invoice.transaction
             else:
-                resolved_due_date = booking_date
-
-            resolved_kid = (
-                payment_reference if payment_reference is not None else document.payment_reference
-            )
-            resolved_bank = supplier_bank_account
-            if resolved_bank is None and document.seller_bank_account:
-                try:
-                    resolved_bank = bankkonto.validate_bank_account(document.seller_bank_account)
-                except InvalidBankAccountError:
-                    resolved_bank = None
-
-            supplier_invoice = await leverandor_service.register_supplier_invoice(
-                db,
-                company=company,
-                party_id=resolved_party_id,
-                invoice_number=document.invoice_number,
-                invoice_date=booking_date,
-                due_date=resolved_due_date,
-                lines=[
-                    SupplierInvoiceLineInput(
-                        type_code=resolved.type_code,
-                        gross_amount=amount,
-                        tax_code=resolved.tax_code,
-                        account_number=resolved.account_number,
-                        description=text,
-                        dimension_value_ids=tuple(dimension_value_ids),
+                effective_parts = list(lines)
+                if is_credit_note:
+                    has_incoming_part = any(
+                        cashflow.get_type(part.type_code).direction is CashFlowDirection.INN
+                        for part in effective_parts
                     )
-                ],
-                description=text,
-                payment_reference=resolved_kid,
-                supplier_bank_account=resolved_bank,
-                currency=booking_currency,
-                exchange_rate=exchange_rate if booking_currency != "NOK" else None,
-                exchange_rate_date=exchange_rate_date if booking_currency != "NOK" else None,
-                is_credit_note=is_credit_note,
-                allow_duplicate=allow_duplicate,
-                created_by_user_id=created_by_user_id,
-            )
-            booked_supplier_invoice = supplier_invoice
-            voucher = supplier_invoice.transaction
+                    if not has_incoming_part:
+                        effective_parts = [
+                            CompositePart(
+                                type_code=_resolve_credit_note_cashflow_type(part.type_code),
+                                gross_amount=part.gross_amount,
+                                tax_code=part.tax_code,
+                                account_number=part.account_number,
+                                description=part.description,
+                                dimension_value_ids=part.dimension_value_ids,
+                                party_pk=part.party_pk,
+                            )
+                            for part in effective_parts
+                        ]
+                voucher = await ledger_service.record_composite(
+                    db,
+                    company=company,
+                    occurred_on=booking_date,
+                    description=text,
+                    parts=effective_parts,
+                    payment_method=payment_method,
+                    party_pk=resolved_party_id,
+                    created_by_user_id=created_by_user_id,
+                )
         else:
-            booking_type_code = (
-                _resolve_credit_note_cashflow_type(resolved.type_code)
-                if is_credit_note
-                else resolved.type_code
-            )
-            voucher = await ledger_service.record_cash_flow(
+            resolved = await mottak_account_booking.resolve_booking_target(
                 db,
                 company=company,
-                type_code=booking_type_code,
+                type_code=type_code,
+                account_number=account_number,
+                tax_code=tax_code,
                 occurred_on=booking_date,
-                gross_amount=amount,
-                description=text,
-                tax_code=resolved.tax_code,
-                vat_amount=vat_amount,
-                payment_method=payment_method,
-                party_pk=resolved_party_id,
-                created_by_user_id=created_by_user_id,
-                account_number=resolved.account_number,
-                dimension_value_ids=dimension_value_ids,
+                as_supplier_invoice=as_supplier_invoice,
+                is_credit_note=is_credit_note,
+                forbid_income=True,
             )
-    if created_via_agent_key_id is not None:
-        voucher.created_via_agent_key_id = created_via_agent_key_id
+            check_single_rate_ehf_booking(
+                company=company,
+                document=document,
+                type_code=resolved.type_code,
+                tax_code=resolved.tax_code,
+                booking_date=booking_date,
+                vat_amount=vat_amount,
+            )
 
-    if (
-        booked_supplier_invoice is not None
-        and not is_credit_note
-        and doc_prepaid > ZERO
-        and booking_currency == doc_currency
-        and (gross_amount is None or booked_supplier_invoice.gross_amount == abs(doc_gross))
-    ):
-        await _apply_ehf_prepaid_amount(
+            if as_supplier_invoice:
+                assert resolved_party_id is not None  # noqa: S101 - created above when missing
+                resolved_due_date, resolved_kid, resolved_bank = _supplier_invoice_booking_defaults(
+                    document,
+                    booking_date=booking_date,
+                    due_date=due_date,
+                    payment_reference=payment_reference,
+                    supplier_bank_account=supplier_bank_account,
+                )
+                supplier_invoice = await leverandor_service.register_supplier_invoice(
+                    db,
+                    company=company,
+                    party_id=resolved_party_id,
+                    invoice_number=document.invoice_number,
+                    invoice_date=booking_date,
+                    due_date=resolved_due_date,
+                    lines=[
+                        SupplierInvoiceLineInput(
+                            type_code=resolved.type_code,
+                            gross_amount=amount,
+                            tax_code=resolved.tax_code,
+                            account_number=resolved.account_number,
+                            description=text,
+                            dimension_value_ids=tuple(dimension_value_ids),
+                        )
+                    ],
+                    description=text,
+                    payment_reference=resolved_kid,
+                    supplier_bank_account=resolved_bank,
+                    currency=booking_currency,
+                    exchange_rate=eff_fx_rate,
+                    exchange_rate_date=eff_fx_date,
+                    is_credit_note=is_credit_note,
+                    allow_duplicate=allow_duplicate,
+                    created_by_user_id=created_by_user_id,
+                )
+                booked_supplier_invoice = supplier_invoice
+                voucher = supplier_invoice.transaction
+            else:
+                booking_type_code = (
+                    _resolve_credit_note_cashflow_type(resolved.type_code)
+                    if is_credit_note
+                    else resolved.type_code
+                )
+                voucher = await ledger_service.record_cash_flow(
+                    db,
+                    company=company,
+                    type_code=booking_type_code,
+                    occurred_on=booking_date,
+                    gross_amount=amount,
+                    description=text,
+                    tax_code=resolved.tax_code,
+                    vat_amount=vat_amount,
+                    payment_method=payment_method,
+                    party_pk=resolved_party_id,
+                    created_by_user_id=created_by_user_id,
+                    account_number=resolved.account_number,
+                    dimension_value_ids=dimension_value_ids,
+                )
+        if created_via_agent_key_id is not None:
+            voucher.created_via_agent_key_id = created_via_agent_key_id
+
+        if (
+            booked_supplier_invoice is not None
+            and not is_credit_note
+            and doc_prepaid > ZERO
+            and booking_currency == doc_currency
+            and booked_supplier_invoice.gross_amount == quantize_money(abs(doc_gross))
+        ):
+            await _apply_ehf_prepaid_amount(
+                db,
+                company=company,
+                supplier_invoice=booked_supplier_invoice,
+                booking_date=booking_date,
+                prepaid_amount=doc_prepaid,
+                created_by_user_id=created_by_user_id,
+                created_via_agent_key_id=created_via_agent_key_id,
+                allowed_prepayment_ids=prelocked_prepayment_ids,
+            )
+
+        await link_prepared_ehf_attachments(
             db,
-            company=company,
-            supplier_invoice=booked_supplier_invoice,
-            booking_date=booking_date,
-            prepaid_amount=doc_prepaid,
-            created_by_user_id=created_by_user_id,
-        )
-
-    await attach_incoming_ehf_documents(
-        db,
-        storage,
-        company=company,
-        voucher=voucher,
-        document=document,
-        uploaded_by_user_id=created_by_user_id,
-    )
-
-    now = utc_now()
-    document.status = IncomingStatus.BOKFORT
-    document.voucher_id = voucher.id
-    document.booked_at = now
-    if extra_loaded:
-        await mottak_service.attach_loaded_mail_documents(
-            db,
-            storage,
             company=company,
             voucher=voucher,
-            loaded_docs=extra_loaded,
+            prepared=prepared_ehf,
             uploaded_by_user_id=created_by_user_id,
-            booked_at=now,
         )
-    await db.flush()
+
+        now = utc_now()
+        document.status = IncomingStatus.BOKFORT
+        document.voucher_id = voucher.id
+        document.booked_at = now
+        if locked_extras:
+            await mottak_service.link_prepared_mail_documents(
+                db,
+                company=company,
+                voucher=voucher,
+                locked_docs=locked_extras,
+                prepared_by_id=prepared_extras,
+                uploaded_by_user_id=created_by_user_id,
+                booked_at=now,
+            )
+        await db.flush()
+    except BaseException:
+        await bilag_service.cleanup_orphan_blobs(db, storage, saved_keys)
+        raise
     return document, voucher

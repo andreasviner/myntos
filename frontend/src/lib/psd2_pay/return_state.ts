@@ -99,10 +99,10 @@ export function stripPsd2CallbackParams(
 export function canBookPsd2Instruction(instr: Psd2PaymentInstruction): boolean {
   return (
     instr.status === 'Completed' &&
-    (instr.settled_transaction_pk === null || instr.settled_transaction_pk === undefined) &&
-    (instr.supplier_invoice_id !== null ||
-      instr.mva_filing_id !== null ||
-      instr.payroll_run_id !== null ||
+    instr.settled_transaction_pk == null &&
+    (instr.supplier_invoice_id != null ||
+      instr.mva_filing_id != null ||
+      instr.payroll_run_id != null ||
       instr.kind === 'payroll')
   );
 }

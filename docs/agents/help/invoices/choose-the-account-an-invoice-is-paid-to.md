@@ -22,7 +22,7 @@ main account until someone picks another.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - At least two accounts on the company for the choice to appear. Accounts are
   added by an «Administrator» or «Eier»:
   [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md).

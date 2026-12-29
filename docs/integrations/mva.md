@@ -226,8 +226,9 @@ UI requirement: the user must see the full aggregated melding (all lines +
 - **Period and category** are settings on the company (`vat_period_type`,
   `vat_category`; `toMaaneder` and `alminnelig` by default), changed on `/mva/`
   with `organization:manage`. Deadlines follow skatteforvaltningsforskriften
-  § 8-3-1, moved off weekends but **not** off public holidays, so the date shown
-  is never later than the real one.
+  § 8-3-1 and move off both weekends and official Norwegian public holidays
+  (lov om helligdager og helligdagsfred) via `core/holidays.py`
+  (`next_norwegian_business_day` / `shift_to_norwegian_business_day`).
 - **Check, then file the same bytes (two-step or conditional one-click).**
   - Two-step: `POST …/termin/kontroll` validates and stores an `mva_filing` row
     with the exact XML and a hash of the lines. `POST …/innsendinger/{id}/send`
@@ -287,7 +288,7 @@ UI requirement: the user must see the full aggregated melding (all lines +
     (`86`/`88` etc., zero input deduction), validated against Skatteetaten's
     MVA XSD.
   - Maskinporten read-only lookup clients live in
-    `integrations/skatteetaten/mva_lookup.py` (`mvaregisteravgiftssubjekt` and
+    `integrations/skatteetaten/mva_lookup/` (`mvaregisteravgiftssubjekt` and
     `mvameldinginnsendingstatus`) exposed at `GET .../mva/registerstatus` and
     `GET .../mva/innsendingsstatus?year=`. Both are strictly opt-in (requiring
     either their dedicated `SKATTEETATEN_MVA_*_API_BASE_URL` or the matching
@@ -303,7 +304,7 @@ UI requirement: the user must see the full aggregated melding (all lines +
     `integrations/altinn/attachments.py`.
 
 - **Altinn / Skatteetaten MVA return import and auto-sync (built 2026-12-11):**
-  - `integrations/skatteetaten/mva_lookup.py` adds `MELDING_SCOPE = "skatteetaten:mvamelding"`,
+  - `integrations/skatteetaten/mva_lookup/` adds `MELDING_SCOPE = "skatteetaten:mvamelding"`,
     `is_melding_fetch_configured(settings)` (strictly opt-in: requires Maskinporten
     credentials, `SKATTEETATEN_API_BASE_URL`, and `skatteetaten:mvamelding` listed in
     `MASKINPORTEN_SCOPES`), and `fetch_filed_mva_melding(...)` accepting both
@@ -359,7 +360,8 @@ etterfakturering and § 8-6), and routes under
   VAT invoice (`supplements_document_pk` evaluated on `issue_date` per mval § 15-11, frozen EHF XML
   passing UBL 2.1 XSD + EN 16931 + Peppol BIS Billing 3.0 Schematron, archived PDF), and reallocates
   any standing customer payment on account `1500` so already-paid customers only owe the VAT difference.
-  Supports mixed invoices via per-line `line_tax_codes` (`3`, `31`, `33`, `32`, `5`, `52`, `6`):
+  Supports mixed invoices via per-line `line_tax_codes` (`3`, `31`, `33`, `5`, `52`, `6`;
+  matching `SALES_TAX_OPTIONS_BY_CODE` in `faktura/catalogue.py`):
   lines originally booked to `3200–3299` default to `6` (0 % exempt), `3120` lines default to `52`
   (0 % export), and at least one line must carry output VAT.
 - **Tilbakegående avgiftsoppgjør (`POST …/tilbakegaaende` & `…/{id}/reversering`, mval § 8-6):**
@@ -611,9 +613,10 @@ and a test compares every posted line before and after a switch. Before this,
 an unregistered company had every purchase split with 25 % onto 2710, a
 receivable no melding would ever claim.
 
-Known gap: a company that is deregistered (flag set to false) is then treated as
-unregistered on every date, so correcting an entry from its registered years
-cannot use a deduction code. A `vat_registered_until` would close it.
+Deregistered companies that set `vat_registered_until` (migration `a410f3c8b201`)
+keep full VAT and deduction codes for entries and corrections dated inside their
+historical `[vat_registered_from, vat_registered_until]` window while refusing
+VAT codes on dates after deregistration.
 
 ## Endpoints
 
@@ -746,8 +749,8 @@ which this file guessed at in between. What that day changed in Myntos:
 - **Betalingsinformasjon is not a link** when Myntos read it into the payment
   line: it is an XML file that says what the line says.
 
-The scopes and both Digdir clients are in place (ROADMAP, phase 0b). What
-remains is a TT02 test organisation the MVA register holds (above) and the
-production run. Since Altinn 2 shut down (2026-06-19), customers must delegate
-the new MVA tilgangspakker (available since 2026-04-15) or on-behalf
-submissions fail authorization.
+The scopes and both Digdir clients are in place (ROADMAP, phase 0b), and
+production filing is proven (2026-11-02 above); what remains is a TT02 test
+organisation the MVA register holds (above). Since Altinn 2 shut down
+(2026-06-19), customers must delegate the new MVA tilgangspakker (available
+since 2026-04-15) or on-behalf submissions fail authorization.

@@ -1,0 +1,13 @@
+# Optional HTTPS port overlay for direct Let's Encrypt TLS via Caddy.
+#
+# Enabled automatically in `.env` (`COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml`)
+# when running `./scripts/init-selfhost.sh https://regnskap.example.no`, or manually via:
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+#
+# Keeps tracked `docker-compose.yml` unmodified so future `git pull` upgrades never conflict.
+
+services:
+  web:
+    ports:
+      - "443:443"
+      - "443:443/udp"

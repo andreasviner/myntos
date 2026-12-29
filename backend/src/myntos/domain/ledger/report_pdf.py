@@ -15,6 +15,8 @@ Every page carries:
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
@@ -26,10 +28,12 @@ from myntos.domain.faktura.pdf import (
     REGULAR,
     _kroner,
     _Page,
-    truncate,
+    text_width,
+    wrap,
 )
 from myntos.domain.ledger.models import AccountType, Company, PartyType
 from myntos.domain.ledger.report import Line, LineKind, PeriodFigures, YearFigures
+from myntos.domain.ledger.report_csv import format_vat_rate as _fmt_rate
 from myntos.domain.ledger.statutory import (
     GeneralLedger,
     SubledgerReport,
@@ -47,8 +51,6 @@ LANDSCAPE_HEIGHT = 595
 MARGIN_PORTRAIT = 44
 MARGIN_LANDSCAPE = 36
 
-_ORE = Decimal("0.01")
-
 _ACCOUNT_TYPE_SHORT: dict[AccountType, str] = {
     AccountType.EIENDEL: "Eiendel",
     AccountType.GJELD: "Gjeld",
@@ -64,17 +66,45 @@ _VAT_SIDE_SHORT: dict[str, str] = {
 }
 
 
+_PDF_LINE_WS_RE = re.compile(r"[\r\n\t\x0b\x0c\u0085\u2028\u2029]+")
+_PDF_LINE_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_PDF_NOTE_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def _clean_line(text: str) -> str:
+    """Normalize NFC and whitespace/control bytes to match ``_pdf_string`` before measuring."""
+    normalized = unicodedata.normalize("NFC", text)
+    return _PDF_LINE_CTRL_RE.sub("", _PDF_LINE_WS_RE.sub(" ", normalized))
+
+
+def _fit(text: str, size: float, limit: float, *, bold: bool = False) -> str:
+    """Shorten ``text`` with an ellipsis in O(min(len(text), limit)) time."""
+    cleaned = _clean_line(text)
+    if not cleaned or limit <= 0:
+        return ""
+    ellipsis = "…"
+    ellipsis_w = text_width(ellipsis, size, bold=bold)
+    budget = limit - ellipsis_w
+    acc = 0.0
+    cut = 0
+    for idx, ch in enumerate(cleaned):
+        ch_w = text_width(ch, size, bold=bold)
+        if acc + ch_w <= budget:
+            cut = idx + 1
+        acc += ch_w
+        if acc > limit:
+            return cleaned[:cut].rstrip() + ellipsis if budget > 0 else ellipsis
+    return cleaned
+
+
 def _fmt_date(value: date) -> str:
     return value.strftime("%d.%m.%Y")
 
 
-def _fmt_rate(rate: Decimal) -> str:
-    percent = (rate * 100).quantize(_ORE).normalize()
-    return format(percent, "f").replace(".", ",") + " %"
-
-
 def _build_pdf_sized(pages: list[_Page], *, width: int, height: int) -> bytes:
     """Assemble ``pages`` into a PDF 1.4 byte stream with exact xref offsets."""
+    if not pages:
+        pages = [_Page()]
     objects: dict[int, bytes] = {}
     page_ids = [5 + index * 2 for index in range(len(pages))]
 
@@ -152,31 +182,46 @@ class _ReportWriter:
     def page(self) -> _Page:
         return self.pages[-1]
 
-    def _company_meta(self) -> str:
+    def _company_meta(self, max_width: float, *, size: float) -> str:
         if not self._company.orgnr:
-            return self._company.name
+            return _fit(self._company.name, size, max_width)
         suffix = " MVA" if self._company.vat_registered else ""
-        return f"{self._company.name}  |  Org.nr. {_fmt_orgnr(self._company.orgnr)}{suffix}"
+        tail = f"  |  Org.nr. {_fmt_orgnr(self._company.orgnr)}{suffix}"
+        tail_w = text_width(tail, size)
+        if max_width <= tail_w + 24:
+            return _fit(f"{self._company.name}{tail}", size, max_width)
+        return _fit(self._company.name, size, max_width - tail_w) + tail
 
     def _new_page(self, *, first: bool = False) -> None:
         p = _Page()
         self.pages.append(p)
         top = float(self.height - self.margin)
+        usable_w = self.right_x - self.left_x
         if first:
-            p.text(self.left_x, top, self._title, size=14, bold=True)
-            p.right(
-                self.right_x,
-                top + 1,
-                f"Utarbeidet {_fmt_date(self._generated_on)}",
-                size=8,
+            date_label = f"Utarbeidet {_fmt_date(self._generated_on)}"
+            title_limit = max(80.0, usable_w - text_width(date_label, 8) - 12.0)
+            p.text(
+                self.left_x, top, _fit(self._title, 14, title_limit, bold=True), size=14, bold=True
             )
-            p.text(self.left_x, top - 16, self._company_meta(), size=9)
-            p.right(self.right_x, top - 16, self._period_label, size=9, bold=True)
+            p.right(self.right_x, top + 1, date_label, size=8)
+            period_fit = _fit(self._period_label, 9, usable_w * 0.45, bold=True)
+            meta_limit = max(80.0, usable_w - text_width(period_fit, 9, bold=True) - 12.0)
+            p.text(self.left_x, top - 16, self._company_meta(meta_limit, size=9), size=9)
+            p.right(self.right_x, top - 16, period_fit, size=9, bold=True)
             p.line(self.left_x, top - 24, self.right_x, width=0.8, grey=0.35)
             self.y = top - 38
         else:
-            p.text(self.left_x, top, self._title, size=9, bold=True)
-            p.right(self.right_x, top, f"{self._company.name}  |  {self._period_label}", size=8)
+            title_fit = _fit(self._title, 9, usable_w * 0.45, bold=True)
+            right_limit = max(80.0, usable_w - text_width(title_fit, 9, bold=True) - 12.0)
+            period_clean = _clean_line(self._period_label)
+            sep_period = f"  |  {period_clean}" if period_clean else ""
+            sep_w = text_width(sep_period, 8)
+            if sep_period and right_limit > sep_w + 40.0:
+                right_header = _fit(self._company.name, 8, right_limit - sep_w) + sep_period
+            else:
+                right_header = _fit(f"{self._company.name}{sep_period}", 8, right_limit)
+            p.text(self.left_x, top, title_fit, size=9, bold=True)
+            p.right(self.right_x, top, right_header, size=8)
             p.line(self.left_x, top - 7, self.right_x, width=0.5, grey=0.65)
             self.y = top - 22
             if self._table_header is not None:
@@ -193,23 +238,47 @@ class _ReportWriter:
         self.set_table_header(None)
         self.y -= space_before
         self.ensure(28)
-        self.page.text(self.left_x, self.y, text, size=10.5, bold=True)
+        self.page.text(
+            self.left_x,
+            self.y,
+            _fit(text, 10.5, self.right_x - self.left_x, bold=True),
+            size=10.5,
+            bold=True,
+        )
         self.page.line(self.left_x, self.y - 4, self.right_x, width=0.5, grey=0.6)
         self.y -= 16
 
     def note(self, text: str, *, size: float = 8) -> None:
-        self.ensure(14)
-        self.page.text(self.left_x, self.y, text, size=size)
-        self.y -= 12
+        cleaned = _PDF_NOTE_CTRL_RE.sub("", unicodedata.normalize("NFC", text)).replace("\t", " ")
+        lines = wrap(cleaned, size, self.right_x - self.left_x)
+        if not lines:
+            return
+        line_step = max(11.0, size + 4.0)
+        for line in lines:
+            self.ensure(line_step + 2.0)
+            self.page.text(self.left_x, self.y, line, size=size)
+            self.y -= line_step
 
     def finalize(self) -> bytes:
         total = len(self.pages)
+        usable_w = self.right_x - self.left_x
+        brand_prefix = f"{brand_name()}  |  "
         orgnr_part = f" (org.nr. {_fmt_orgnr(self._company.orgnr)})" if self._company.orgnr else ""
-        footer_left = f"{brand_name()}  |  {self._company.name}{orgnr_part}"
+        fixed_w = text_width(brand_prefix + orgnr_part, 7.5)
         for index, p in enumerate(self.pages, start=1):
+            page_label = f"Side {index} av {total}"
+            left_limit = max(80.0, usable_w - text_width(page_label, 7.5) - 12.0)
+            if left_limit > fixed_w + 30.0:
+                footer_left = (
+                    brand_prefix + _fit(self._company.name, 7.5, left_limit - fixed_w) + orgnr_part
+                )
+            else:
+                footer_left = _fit(
+                    f"{brand_prefix}{self._company.name}{orgnr_part}", 7.5, left_limit
+                )
             p.line(self.left_x, self.margin + 10, self.right_x, width=0.4, grey=0.75)
             p.text(self.left_x, self.margin, footer_left, size=7.5)
-            p.right(self.right_x, self.margin, f"Side {index} av {total}", size=7.5)
+            p.right(self.right_x, self.margin, page_label, size=7.5)
         return _build_pdf_sized(self.pages, width=self.width, height=self.height)
 
 
@@ -254,7 +323,7 @@ def render_accounts_pdf(
                 doc.page.text(
                     doc.left_x,
                     doc.y,
-                    truncate(line.label, 9, label_limit),
+                    _fit(line.label, 9, label_limit, bold=is_sum),
                     size=9,
                     bold=is_sum,
                 )
@@ -262,9 +331,7 @@ def render_accounts_pdf(
                 doc.y -= 14 if is_sum else 12.5
                 for acc in line.accounts:
                     doc.ensure(12)
-                    acc_label = truncate(
-                        f"{acc.account_number} {acc.description}", 8, label_limit - 12
-                    )
+                    acc_label = _fit(f"{acc.account_number} {acc.description}", 8, label_limit - 12)
                     doc.page.text(doc.left_x + 12, doc.y, acc_label, size=8)
                     doc.page.right(doc.right_x, doc.y, _kroner(acc.amount), size=8)
                     doc.y -= 11
@@ -279,12 +346,13 @@ def render_accounts_pdf(
         doc.note("Tallene er hentet direkte fra bokførte bilag (ekskl. mva).")
         return doc.finalize()
 
-    # Yearly side-by-side view (up to 6 years cleanly on landscape if > 3, else portrait).
+    # Yearly side-by-side view (up to 6 newest years so numeric columns never overlap).
     year_list = list(years or ())
-    landscape = len(year_list) > 3
+    shown_years = year_list[:6]
+    landscape = len(shown_years) > 3
     period_label = (
-        f"Regnskapsår {year_list[-1].year} - {year_list[0].year}"
-        if year_list
+        f"Regnskapsår {shown_years[-1].year} - {shown_years[0].year}"
+        if shown_years
         else "Ingen regnskapsår"
     )
     doc = _ReportWriter(
@@ -294,8 +362,6 @@ def render_accounts_pdf(
         landscape=landscape,
         generated_on=generated_on,
     )
-    # Show up to 6 newest years so numeric columns never overlap.
-    shown_years = year_list[:6]
     col_step = 82.0
     col_xs = [
         doc.right_x - col_step * (len(shown_years) - 1 - idx) for idx in range(len(shown_years))
@@ -327,7 +393,7 @@ def render_accounts_pdf(
             doc.page.text(
                 doc.left_x,
                 doc.y,
-                truncate(base_line.label, 8.5, max(80.0, label_limit)),
+                _fit(base_line.label, 8.5, max(80.0, label_limit), bold=is_sum),
                 size=8.5,
                 bold=is_sum,
             )
@@ -348,7 +414,7 @@ def render_accounts_pdf(
                     account_amounts.setdefault(acc.account_number, {})[idx] = acc.amount
             for acc_no in sorted(account_names):
                 doc.ensure(11.5)
-                acc_label = truncate(
+                acc_label = _fit(
                     f"{acc_no} {account_names[acc_no]}", 7.5, max(70.0, label_limit - 10)
                 )
                 doc.page.text(doc.left_x + 10, doc.y, acc_label, size=7.5)
@@ -362,6 +428,9 @@ def render_accounts_pdf(
 
     _draw_yearly("Resultatregnskap", "result_lines")
     _draw_yearly("Balanse", "balance_lines")
+    if len(year_list) > len(shown_years):
+        doc.y -= 4
+        doc.note(f"Viser de {len(shown_years)} nyeste av {len(year_list)} regnskapsår.")
     return doc.finalize()
 
 
@@ -413,11 +482,17 @@ def render_trial_balance_pdf(
     else:
         for row in tb.rows:
             doc.ensure(13)
-            doc.page.text(x_no, doc.y, row.account_number or "-", size=8, bold=row.is_derived)
+            doc.page.text(
+                x_no,
+                doc.y,
+                _fit(row.account_number or "-", 8, x_name - x_no - 4, bold=row.is_derived),
+                size=8,
+                bold=row.is_derived,
+            )
             doc.page.text(
                 x_name,
                 doc.y,
-                truncate(row.description, 8, x_type - x_name - 8),
+                _fit(row.description, 8, x_type - x_name - 8, bold=row.is_derived),
                 size=8,
                 bold=row.is_derived,
             )
@@ -528,20 +603,25 @@ def render_general_ledger_pdf(
     for account in gl.accounts:
         doc.set_table_header(None)
         doc.ensure(46)
+        ib_ub_label = (
+            f"IB: {_kroner(account.opening_balance)}   |   UB: {_kroner(account.closing_balance)}"
+        )
+        acc_title_limit = max(
+            80.0, doc.right_x - doc.left_x - text_width(ib_ub_label, 8.5, bold=True) - 10.0
+        )
         doc.page.text(
             doc.left_x,
             doc.y,
-            f"{account.account_number} {account.description}",
+            _fit(
+                f"{account.account_number} {account.description}",
+                9.5,
+                acc_title_limit,
+                bold=True,
+            ),
             size=9.5,
             bold=True,
         )
-        doc.page.right(
-            doc.right_x,
-            doc.y,
-            f"IB: {_kroner(account.opening_balance)}   |   UB: {_kroner(account.closing_balance)}",
-            size=8.5,
-            bold=True,
-        )
+        doc.page.right(doc.right_x, doc.y, ib_ub_label, size=8.5, bold=True)
         doc.y -= 13
         _head(doc)
         doc.set_table_header(_head)
@@ -557,20 +637,18 @@ def render_general_ledger_pdf(
         for ln in account.lines:
             doc.ensure(12)
             doc.page.text(x_date, doc.y, _fmt_date(ln.transaction_date), size=7.5)
-            doc.page.text(x_vno, doc.y, truncate(ln.voucher_no, 7.5, x_jnl - x_vno - 6), size=7.5)
-            doc.page.text(x_jnl, doc.y, truncate(ln.journal, 7.5, x_desc - x_jnl - 6), size=7.5)
-            doc.page.text(
-                x_desc, doc.y, truncate(ln.description, 7.5, x_party - x_desc - 8), size=7.5
-            )
+            doc.page.text(x_vno, doc.y, _fit(ln.voucher_no, 7.5, x_jnl - x_vno - 6), size=7.5)
+            doc.page.text(x_jnl, doc.y, _fit(ln.journal, 7.5, x_desc - x_jnl - 6), size=7.5)
+            doc.page.text(x_desc, doc.y, _fit(ln.description, 7.5, x_party - x_desc - 8), size=7.5)
             if ln.party_name:
                 doc.page.text(
                     x_party,
                     doc.y,
-                    truncate(ln.party_name, 7.5, x_vat - x_party - 6),
+                    _fit(ln.party_name, 7.5, x_vat - x_party - 6),
                     size=7.5,
                 )
             if ln.tax_code:
-                doc.page.text(x_vat, doc.y, ln.tax_code, size=7.5)
+                doc.page.text(x_vat, doc.y, _fit(ln.tax_code, 7.5, 34.0), size=7.5)
             if ln.debit != Decimal("0.00"):
                 doc.page.right(x_deb, doc.y, _kroner(ln.debit), size=7.5)
             if ln.credit != Decimal("0.00"):
@@ -584,7 +662,12 @@ def render_general_ledger_pdf(
         doc.page.text(
             x_desc,
             doc.y,
-            f"Sum og utgående saldo konto {account.account_number}",
+            _fit(
+                f"Sum og utgående saldo konto {account.account_number}",
+                8,
+                x_deb - x_desc - 64.0,
+                bold=True,
+            ),
             size=8,
             bold=True,
         )
@@ -670,8 +753,8 @@ def render_subledger_pdf(
     else:
         for party in report.parties:
             doc.ensure(13)
-            doc.page.text(x_nr, doc.y, truncate(party.party_number, 7.5, 38), size=7.5)
-            doc.page.text(x_name, doc.y, truncate(party.name, 7.5, x_ib - x_name - 54), size=7.5)
+            doc.page.text(x_nr, doc.y, _fit(party.party_number, 7.5, 38), size=7.5)
+            doc.page.text(x_name, doc.y, _fit(party.name, 7.5, x_ib - x_name - 60), size=7.5)
             doc.page.right(x_ib, doc.y, _kroner(party.opening_balance), size=7.5)
             doc.page.right(x_deb, doc.y, _kroner(party.period_debit), size=7.5)
             doc.page.right(x_cred, doc.y, _kroner(party.period_credit), size=7.5)
@@ -743,15 +826,15 @@ def render_subledger_pdf(
                 doc.page.text(
                     ox_party,
                     doc.y,
-                    truncate(f"{party.party_number} {party.name}", 7.5, 182),
+                    _fit(f"{party.party_number} {party.name}", 7.5, 182),
                     size=7.5,
                 )
-                doc.page.text(ox_ref, doc.y, truncate(item.reference, 7.5, 98), size=7.5)
+                doc.page.text(ox_ref, doc.y, _fit(item.reference, 7.5, 98), size=7.5)
                 doc.page.text(ox_date, doc.y, _fmt_date(item.document_date), size=7.5)
                 doc.page.text(ox_due, doc.y, _fmt_date(item.due_date), size=7.5)
                 doc.page.right(ox_days, doc.y, str(item.days_overdue), size=7.5)
                 doc.page.text(
-                    ox_desc, doc.y, truncate(item.description, 7.5, ox_amt - ox_desc - 72), size=7.5
+                    ox_desc, doc.y, _fit(item.description, 7.5, ox_amt - ox_desc - 72), size=7.5
                 )
                 doc.page.right(ox_amt, doc.y, _kroner(item.amount), size=7.5)
                 doc.y -= 11
@@ -809,9 +892,20 @@ def render_vat_report_pdf(
             label = item.description
             if item.vat_specification:
                 label = f"{label} ({item.vat_specification})"
-            doc.page.text(sx_code, doc.y, item.standard_tax_code, size=8, bold=True)
-            doc.page.text(sx_desc, doc.y, truncate(label, 8, sx_side - sx_desc - 8), size=8)
-            doc.page.text(sx_side, doc.y, _VAT_SIDE_SHORT.get(item.side, item.side), size=8)
+            doc.page.text(
+                sx_code,
+                doc.y,
+                _fit(item.standard_tax_code, 8, sx_desc - sx_code - 4, bold=True),
+                size=8,
+                bold=True,
+            )
+            doc.page.text(sx_desc, doc.y, _fit(label, 8, sx_side - sx_desc - 8), size=8)
+            doc.page.text(
+                sx_side,
+                doc.y,
+                _fit(_VAT_SIDE_SHORT.get(item.side, item.side), 8, sx_rate - sx_side - 36),
+                size=8,
+            )
             doc.page.right(sx_rate, doc.y, _fmt_rate(item.rate), size=8)
             doc.page.right(
                 sx_base, doc.y, _kroner(item.basis) if item.basis is not None else "-", size=8
@@ -869,18 +963,20 @@ def render_vat_report_pdf(
         for ln in report.lines:
             doc.ensure(12)
             doc.page.text(lx_date, doc.y, _fmt_date(ln.gl_posting_date), size=7.5)
+            doc.page.text(lx_vno, doc.y, _fit(ln.voucher_no, 7.5, lx_acc - lx_vno - 6), size=7.5)
             doc.page.text(
-                lx_vno, doc.y, truncate(ln.voucher_no, 7.5, lx_acc - lx_vno - 6), size=7.5
+                lx_acc, doc.y, _fit(ln.account_number, 7.5, lx_desc - lx_acc - 4), size=7.5
             )
-            doc.page.text(lx_acc, doc.y, ln.account_number, size=7.5)
             doc.page.text(
-                lx_desc, doc.y, truncate(ln.description, 7.5, lx_party - lx_desc - 6), size=7.5
+                lx_desc, doc.y, _fit(ln.description, 7.5, lx_party - lx_desc - 6), size=7.5
             )
             if ln.party_name:
                 doc.page.text(
-                    lx_party, doc.y, truncate(ln.party_name, 7.5, lx_code - lx_party - 6), size=7.5
+                    lx_party, doc.y, _fit(ln.party_name, 7.5, lx_code - lx_party - 6), size=7.5
                 )
-            doc.page.text(lx_code, doc.y, ln.standard_tax_code, size=7.5)
+            doc.page.text(
+                lx_code, doc.y, _fit(ln.standard_tax_code, 7.5, lx_rate - lx_code - 30), size=7.5
+            )
             doc.page.right(lx_rate, doc.y, _fmt_rate(ln.rate), size=7.5)
             doc.page.right(lx_base, doc.y, _kroner(ln.basis), size=7.5)
             if ln.output_vat != Decimal("0.00"):

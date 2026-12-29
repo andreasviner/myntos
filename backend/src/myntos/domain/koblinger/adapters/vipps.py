@@ -22,6 +22,7 @@ from myntos.domain.koblinger.adapters.base import (
     ConnectorManifest,
     FieldOption,
     fetch_bounded_bytes,
+    minor_field,
     parse_decimal_json,
     require_non_empty,
     to_oslo_date,
@@ -35,7 +36,6 @@ from myntos.domain.koblinger.canonical import (
     CanonicalSaleLine,
     ConnectorCategory,
     EventKind,
-    minor_units_to_decimal,
 )
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -127,6 +127,7 @@ class VippsAdapter(BaseConnectorAdapter):
                 kind="text",
                 required=True,
                 placeholder="123456",
+                resets_sync_cursor=True,
             ),
             ConnectorFieldSpec(
                 key="environment",
@@ -356,6 +357,13 @@ class VippsAdapter(BaseConnectorAdapter):
             ledger_id = str(ledger.get("ledgerId") or ledger.get("id") or "").strip()
             if not ledger_id:
                 continue
+            if (
+                ledger_id in {".", ".."}
+                or "/" in ledger_id
+                or "\\" in ledger_id
+                or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ledger_id)
+            ):
+                raise ConnectorSyncError("Vipps returnerte en ugyldig oppgjørskonto-ID")
             default_currency = str(ledger.get("currency") or "NOK").upper()
             encoded_ledger = quote(ledger_id, safe="")
             cur_day = since
@@ -435,10 +443,11 @@ class VippsAdapter(BaseConnectorAdapter):
                 fees = ZERO
                 tx_count = 0
                 currencies: set[str] = set()
+                unknown_types: set[str] = set()
                 for item in day_items:
                     currencies.add(str(item.get("currency") or default_currency).upper())
                     entry_type = str(item.get("entryType") or "").lower()
-                    amt = minor_units_to_decimal(item.get("amount", 0))
+                    amt = minor_field(item, "amount")
                     if entry_type in {"capture", "sale", "payment"}:
                         gross_sales += abs(amt)
                         tx_count += 1
@@ -446,9 +455,14 @@ class VippsAdapter(BaseConnectorAdapter):
                         refunds += abs(amt)
                         tx_count += 1
                     elif "fee" in entry_type:
-                        fees += abs(amt)
+                        # Vipps Report API v2 reports charged fees as negative
+                        # minor units (debiting the merchant) and fee refunds
+                        # as positive minor units (crediting the merchant).
+                        fees += -amt
                     elif entry_type == "payout":
                         continue
+                    else:
+                        unknown_types.add(entry_type or "(tom)")
 
                 warnings: list[str] = []
                 if day_try_later:
@@ -461,6 +475,12 @@ class VippsAdapter(BaseConnectorAdapter):
                         "Vipps nådde maks sidegrense i denne hentingen; "
                         "kontroller at dagsoppgjøret er fullstendig før bokføring."
                     )
+                if unknown_types:
+                    warnings.append(
+                        "Vipps-oppgjøret inneholder ukjente linjetyper "
+                        f"({', '.join(sorted(unknown_types))}); "
+                        "kontroller oppgjøret før bokføring."
+                    )
                 if len(currencies) > 1:
                     warnings.append(
                         f"Oppgjøret inneholder flere valutaer ({', '.join(sorted(currencies))})."
@@ -469,7 +489,7 @@ class VippsAdapter(BaseConnectorAdapter):
 
                 net_sales = gross_sales - refunds
                 net_payout = net_sales - fees
-                if net_sales != ZERO or fees != ZERO:
+                if net_sales != ZERO or fees != ZERO or unknown_types:
                     first_item_date = day_items[0].get("ledgerDate") if day_items else None
                     ev_date = to_oslo_date(
                         reported_ledger_date or first_item_date or cur_day.isoformat()

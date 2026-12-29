@@ -70,7 +70,12 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
-from myntos.integrations._http_safety import scrub_fnr_text
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    safe_path_segment,
+    scrub_fnr_text,
+    send_bounded_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +157,7 @@ _NORWEGIAN_ORG = "iso6523-actorid-upis"
 _ORG_PREFIX = "0192:"
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 def _client() -> httpx.AsyncClient:
@@ -207,7 +213,7 @@ def registration_payload(
             "MASKINPORTEN_CLIENT_ID is required: it is the client a systembruker "
             "token will be requested with, and Altinn ties the system to it"
         )
-    redirect = settings.altinn_system_redirect_url.strip()
+    redirect = settings.effective_altinn_system_redirect_url
     if not redirect.startswith("https://"):
         raise NotConfiguredError(
             "ALTINN_SYSTEM_REDIRECT_URL must be an https URL - Altinn rejects "
@@ -252,13 +258,28 @@ async def get_system(token: str, settings: Settings | None = None) -> dict[str, 
     """
     settings = settings or get_settings()
     base = settings.altinn_platform_base_url.rstrip("/")
-    url = f"{base}{_PATH}/{system_id(settings)}"
+    safe_sys_id = safe_path_segment(
+        system_id(settings), label="system_id", error_cls=SystemRegisterError
+    )
+    url = f"{base}{_PATH}/{safe_sys_id}"
     async with _client() as http:
         try:
-            response = await http.get(
+            response = await send_bounded_request(
+                http,
+                "GET",
                 url,
+                max_bytes=_MAX_RESPONSE_BYTES,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Altinn systemregister GET response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise SystemRegisterError(
+                f"Altinn systemregister response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             logger.error(
                 "Altinn systemregister GET failed: %s", type(error).__name__, exc_info=error
@@ -301,11 +322,17 @@ async def update_system(
     """
     settings = settings or get_settings()
     base = settings.altinn_platform_base_url.rstrip("/")
+    safe_sys_id = safe_path_segment(
+        system_id(settings), label="system_id", error_cls=SystemRegisterError
+    )
     body = payload if payload is not None else registration_payload(settings)
     async with _client() as http:
         try:
-            response = await http.put(
-                f"{base}{_PATH}/{system_id(settings)}",
+            response = await send_bounded_request(
+                http,
+                "PUT",
+                f"{base}{_PATH}/{safe_sys_id}",
+                max_bytes=_MAX_RESPONSE_BYTES,
                 content=json.dumps(body).encode(),
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -313,6 +340,15 @@ async def update_system(
                     "Accept": "application/json",
                 },
             )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Altinn systemregister PUT response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise SystemRegisterError(
+                f"Altinn systemregister response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             logger.error(
                 "Altinn systemregister PUT failed: %s", type(error).__name__, exc_info=error
@@ -398,7 +434,8 @@ async def sync_missing_rights(
             if isinstance(pkg, dict) and isinstance(pkg.get("urn"), str) and pkg["urn"].strip():
                 existing_packages.append(pkg["urn"])
     merged_packages = tuple(_dedupe_str((*existing_packages, *SYSTEM_ACCESS_PACKAGES)))
-    visible = bool(current.get("isVisible", True))
+    raw_visible = current.get("isVisible")
+    visible = True if raw_visible is None else bool(raw_visible)
     payload = registration_payload(
         settings,
         resources=merged_resources,
@@ -449,8 +486,11 @@ async def register_system(
     body = payload if payload is not None else registration_payload(settings)
     async with _client() as http:
         try:
-            response = await http.post(
+            response = await send_bounded_request(
+                http,
+                "POST",
                 f"{base}{_PATH}",
+                max_bytes=_MAX_RESPONSE_BYTES,
                 content=json.dumps(body).encode(),
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -458,6 +498,15 @@ async def register_system(
                     "Accept": "application/json",
                 },
             )
+        except ResponseTooLargeError as error:
+            logger.error(
+                "Altinn systemregister POST response exceeded %d bytes (HTTP %d)",
+                error.max_bytes,
+                error.status_code,
+            )
+            raise SystemRegisterError(
+                f"Altinn systemregister response exceeded {error.max_bytes} bytes"
+            ) from error
         except httpx.HTTPError as error:
             logger.error(
                 "Altinn systemregister POST failed: %s", type(error).__name__, exc_info=error

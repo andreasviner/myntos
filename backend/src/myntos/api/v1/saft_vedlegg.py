@@ -22,13 +22,15 @@ finds its voucher is :mod:`myntos.saft.documents`; the background work is
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, File, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from starlette.datastructures import UploadFile
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -47,12 +49,17 @@ from myntos.api.v1.saft_innlesing import (
 )
 from myntos.api.v1.saft_innlesing_schemas import ImportFindingResponse
 from myntos.core.error_messages_en import localize_text
+from myntos.db.session import run_uninterruptible
 from myntos.domain.identity.access import Permission, has_permission, require_permission
-from myntos.saft import intake, jobs
+from myntos.domain.identity.models import CompanyMembership
+from myntos.domain.ledger.errors import CompanyNotFoundError
+from myntos.domain.ledger.models import Company
+from myntos.saft import intake, jobs, printout
 from myntos.saft.documents import Action
 from myntos.saft.errors import InvalidPrintoutError
 from myntos.saft.models import ImportPurpose, ImportStatus, SaftImport
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["saft"])
 
 _PURPOSES = (ImportPurpose.VEDLEGG,)
@@ -198,19 +205,39 @@ async def _response(
 # --- Routes ---------------------------------------------------------------------------
 
 
+_VEDLEGG_UPLOAD_BODY: dict[str, Any] = {
+    "required": True,
+    "content": {
+        "multipart/form-data": {
+            "schema": {
+                "type": "object",
+                "required": ["files"],
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "string", "format": "binary"},
+                        "description": "Tripletex voucher printout PDFs with attachments.",
+                    },
+                },
+            }
+        }
+    },
+}
+
+
 @router.post(
     "/companies/{company_id}/saft/vedlegg",
     status_code=status.HTTP_202_ACCEPTED,
-    openapi_extra=KEY_PREVIEW,
+    openapi_extra={**KEY_PREVIEW, "requestBody": _VEDLEGG_UPLOAD_BODY},
 )
 async def upload_printouts(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
     sessions: ImportSessions,
     working: Working,
     background: BackgroundTasks,
-    files: Annotated[list[UploadFile], File()],
 ) -> DocumentImportResponse:
     """Upload the old program's printout of its vouchers with attachments. Posts nothing.
 
@@ -262,13 +289,55 @@ async def upload_printouts(
             "selskapet har allerede 10 aktive vedleggsopplastinger. "
             "Slett eller arkiver en eksisterende opplasting før du laster opp en ny."
         )
-    # Release the database connection before validating and uploading up to
+    # Release the database connection before spooling and validating up to
     # 200 MB of PDFs to working storage.
     await db.commit()
     await db.close()
-    kept = await intake.keep_printouts(working, files)
-    try:
-        job = await jobs.create(
+    async with request.form(max_files=printout.MAX_FILES + 5, max_fields=10) as form:
+        uploads = [value for value in form.getlist("files") if isinstance(value, UploadFile)]
+        kept = await intake.keep_printouts(working, uploads)
+    committed = False
+
+    async def _commit_job() -> tuple[SaftImport, DocumentImportResponse]:
+        nonlocal committed
+        # Serialize concurrent printout uploads per company, re-verify open
+        # company and live membership role after upload, and re-check the 10-job cap.
+        locked = await db.scalar(
+            select(Company.id)
+            .where(Company.id == context.company.id, Company.closed_at.is_(None))
+            .with_for_update()
+        )
+        if locked is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        live_role = await db.scalar(
+            select(CompanyMembership.role).where(
+                CompanyMembership.company_id == context.company.id,
+                CompanyMembership.user_id == user.id,
+            )
+        )
+        if live_role is None:
+            raise CompanyNotFoundError("finner ikke selskapet")
+        require_permission(live_role, Permission.LEDGER_WRITE)
+        current_active = (
+            await db.scalar(
+                select(func.count())
+                .select_from(SaftImport)
+                .where(
+                    SaftImport.company_id == context.company.id,
+                    SaftImport.purpose == ImportPurpose.VEDLEGG.value,
+                    SaftImport.status.in_(
+                        (ImportStatus.READING, ImportStatus.READY, ImportStatus.POSTING)
+                    ),
+                )
+            )
+            or 0
+        )
+        if current_active >= 10:
+            raise InvalidPrintoutError(
+                "selskapet har allerede 10 aktive vedleggsopplastinger. "
+                "Slett eller arkiver en eksisterende opplasting før du laster opp en ny."
+            )
+        created = await jobs.create(
             db,
             company=context.company,
             purpose=ImportPurpose.VEDLEGG,
@@ -277,18 +346,31 @@ async def upload_printouts(
             user_id=user.id,
             key_id=context.agent_key.id if context.agent_key is not None else None,
         )
-        # Build the response before committing and closing so ``_response``
-        # does not open a fresh transaction that sits idle while
-        # ``BackgroundTasks`` runs ``jobs.read_documents`` ahead of
-        # ``get_session`` teardown.
-        response = await _response(db, context, job)
-        # Committed before the answer, so the work below finds the row it reads.
+        resp = await _response(db, context, created)
         await db.commit()
+        committed = True
+        background.add_task(jobs.read_documents, sessions, working, created.id)
         await db.close()
-    except Exception:
-        await jobs.forget(working, [file.key for file in kept])
+        return created, resp
+
+    try:
+        _, response = await run_uninterruptible(_commit_job())
+    except BaseException:
+        if not committed:
+
+            async def _cleanup() -> None:
+                try:
+                    if db.in_transaction() and not db.in_nested_transaction():
+                        await db.rollback()
+                except Exception:
+                    logger.warning(
+                        "Failed to roll back DB transaction during SAF-T printout upload abort",
+                        exc_info=True,
+                    )
+                await jobs.forget(working, [file.key for file in kept])
+
+            await run_uninterruptible(_cleanup())
         raise
-    background.add_task(jobs.read_documents, sessions, working, job.id)
     return response
 
 
@@ -384,9 +466,13 @@ async def archive_printouts(
         purposes=_PURPOSES,
     )
     response = await _response(db, context, job)
-    await db.commit()
-    await db.close()
-    background.add_task(jobs.post_documents, sessions, working, job.id, storage)
+
+    async def _commit_and_schedule() -> None:
+        await db.commit()
+        background.add_task(jobs.post_documents, sessions, working, job.id, storage)
+        await db.close()
+
+    await run_uninterruptible(_commit_and_schedule())
     return response
 
 

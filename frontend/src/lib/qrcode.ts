@@ -482,6 +482,9 @@ export function qrToSvgPath(
   matrix: readonly (readonly boolean[])[],
   quietZone = 4,
 ): { viewBoxSize: number; path: string } {
+  if (!Number.isInteger(quietZone) || quietZone < 0) {
+    throw new RangeError(`Invalid QR quiet zone: ${quietZone}`);
+  }
   const size = matrix.length;
   const parts: string[] = [];
   for (let r = 0; r < size; r++) {

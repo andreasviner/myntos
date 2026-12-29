@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Path, Query, Response, status
 
 from myntos.api.deps import (
     KEY_READ,
@@ -54,6 +54,8 @@ router.include_router(_formue_router)
 router.include_router(_csv_router)
 _ZERO = Decimal("0.00")
 _UNIT_QUANT = Decimal("0.0001")
+_MAX_PG_INT32 = 2_147_483_647
+IdPath = Annotated[int, Path(ge=1, le=_MAX_PG_INT32)]
 
 
 # --- Response builders -------------------------------------------------------------
@@ -111,11 +113,14 @@ def _security_response(
 ) -> OwnedSecurityResponse:
     vmap = voucher_nos or {}
     txs = row.__dict__.get("transactions") or []
-    avg_cost = (
-        (row.acquisition_cost / row.quantity).quantize(_UNIT_QUANT, rounding=ROUND_HALF_UP)
-        if row.quantity > Decimal("0")
-        else None
-    )
+    avg_cost: Decimal | None = None
+    if row.quantity > Decimal("0"):
+        try:
+            avg_cost = (row.acquisition_cost / row.quantity).quantize(
+                _UNIT_QUANT, rounding=ROUND_HALF_UP
+            )
+        except InvalidOperation:
+            avg_cost = None
     return OwnedSecurityResponse(
         id=row.id,
         company_id=row.company_id,
@@ -276,7 +281,7 @@ async def post_account_transfer(
     openapi_extra=key_post("reversere en kontooverføring"),
 )
 async def reverse_account_transfer(
-    voucher_id: int,
+    voucher_id: IdPath,
     payload: SecurityReversalPayload,
     context: CurrentCompany,
     user: CurrentUser,
@@ -338,7 +343,7 @@ async def reverse_account_transfer(
     openapi_extra=key_post("reversere en verdipapirhendelse"),
 )
 async def reverse_security_event(
-    event_id: int,
+    event_id: IdPath,
     payload: SecurityReversalPayload,
     context: CurrentCompany,
     user: CurrentUser,
@@ -457,7 +462,7 @@ async def create_security(
     openapi_extra=key_write("oppdatere et verdipapir"),
 )
 async def update_security(
-    security_id: int,
+    security_id: IdPath,
     payload: SecurityPatchPayload,
     context: CurrentCompany,
     db: DbSession,
@@ -471,48 +476,30 @@ async def update_security(
     Needs ``ledger:write``; a key needs ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    existing = await service.get_security(db, company=context.company, security_id=security_id)
-    sent = payload.model_fields_set
-    merged = service.SecurityInput(
-        security_type=payload.security_type
-        if "security_type" in sent and payload.security_type is not None
-        else existing.security_type,
-        name=payload.name if "name" in sent and payload.name is not None else existing.name,
-        orgnr=payload.orgnr if "orgnr" in sent else existing.orgnr,
-        isin=payload.isin if "isin" in sent else existing.isin,
-        country_code=payload.country_code
-        if "country_code" in sent and payload.country_code is not None
-        else existing.country_code,
-        quantity=payload.quantity
-        if "quantity" in sent and payload.quantity is not None
-        else existing.quantity,
-        acquisition_cost=payload.acquisition_cost
-        if "acquisition_cost" in sent and payload.acquisition_cost is not None
-        else existing.acquisition_cost,
-        account_code=payload.account_code
-        if "account_code" in sent and payload.account_code is not None
-        else existing.account_code,
-        broker_account_number=payload.broker_account_number
-        if "broker_account_number" in sent
-        else existing.broker_account_number,
-        book_value_adjustment=payload.book_value_adjustment
-        if "book_value_adjustment" in sent and payload.book_value_adjustment is not None
-        else existing.book_value_adjustment,
-        fritaksmetoden_eligible=payload.fritaksmetoden_eligible
-        if "fritaksmetoden_eligible" in sent and payload.fritaksmetoden_eligible is not None
-        else existing.fritaksmetoden_eligible,
-        acquired_on=payload.acquired_on if "acquired_on" in sent else existing.acquired_on,
-        disposed_on=payload.disposed_on if "disposed_on" in sent else existing.disposed_on,
-        realized_gain_loss=payload.realized_gain_loss
-        if "realized_gain_loss" in sent and payload.realized_gain_loss is not None
-        else existing.realized_gain_loss,
-        dividends_received=payload.dividends_received
-        if "dividends_received" in sent and payload.dividends_received is not None
-        else existing.dividends_received,
-        note=payload.note if "note" in sent else existing.note,
+    patch = service.SecurityPatchInput(
+        security_type=payload.security_type,
+        name=payload.name,
+        orgnr=payload.orgnr,
+        isin=payload.isin,
+        country_code=payload.country_code,
+        quantity=payload.quantity,
+        acquisition_cost=payload.acquisition_cost,
+        account_code=payload.account_code,
+        broker_account_number=payload.broker_account_number,
+        book_value_adjustment=payload.book_value_adjustment,
+        fritaksmetoden_eligible=payload.fritaksmetoden_eligible,
+        acquired_on=payload.acquired_on,
+        disposed_on=payload.disposed_on,
+        realized_gain_loss=payload.realized_gain_loss,
+        dividends_received=payload.dividends_received,
+        note=payload.note,
     )
     row = await service.update_security(
-        db, company=context.company, security_id=security_id, data=merged
+        db,
+        company=context.company,
+        security_id=security_id,
+        patch=patch,
+        fields_set=payload.model_fields_set,
     )
     vmap = await _collect_voucher_nos(db, context.company, [row])
     return _security_response(row, vmap)
@@ -523,7 +510,7 @@ async def update_security(
     status_code=status.HTTP_204_NO_CONTENT,
     openapi_extra=key_write("slette et verdipapir"),
 )
-async def delete_security(security_id: int, context: CurrentCompany, db: DbSession) -> Response:
+async def delete_security(security_id: IdPath, context: CurrentCompany, db: DbSession) -> Response:
     """Delete a security from the company's register when it has no posted VERD vouchers.
 
     Refuses deletion with 409 ``security_state`` once accounting vouchers have
@@ -544,7 +531,7 @@ async def delete_security(security_id: int, context: CurrentCompany, db: DbSessi
     openapi_extra=key_post("bokføre kjøp av verdipapir"),
 )
 async def post_security_purchase(
-    security_id: int,
+    security_id: IdPath,
     payload: SecurityPurchasePayload,
     context: CurrentCompany,
     user: CurrentUser,
@@ -596,7 +583,7 @@ async def post_security_purchase(
     openapi_extra=key_post("bokføre salg av verdipapir"),
 )
 async def post_security_sale(
-    security_id: int,
+    security_id: IdPath,
     payload: SecuritySalePayload,
     context: CurrentCompany,
     user: CurrentUser,
@@ -648,7 +635,7 @@ async def post_security_sale(
     openapi_extra=key_post("bokføre mottatt utbytte"),
 )
 async def post_security_dividend(
-    security_id: int,
+    security_id: IdPath,
     payload: SecurityDividendPayload,
     context: CurrentCompany,
     user: CurrentUser,
@@ -699,7 +686,7 @@ async def post_security_dividend(
     openapi_extra=key_post("bokføre verdiendring på verdipapir"),
 )
 async def post_security_valuation(
-    security_id: int,
+    security_id: IdPath,
     payload: SecurityValuationPayload,
     context: CurrentCompany,
     user: CurrentUser,

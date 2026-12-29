@@ -1,8 +1,8 @@
 ---
+import BaseLayout from '../layouts/BaseLayout.astro';
 import Loader from '../components/Loader.astro';
 import OppgjorSyncedQueue from '../components/OppgjorSyncedQueue.astro';
 import OppgjorZReportPanel from '../components/OppgjorZReportPanel.astro';
-import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/oppgjor.css';
 import '../styles/oppgjor-synced.css';
 ---
@@ -252,11 +252,11 @@ import '../styles/oppgjor-synced.css';
         <table class="ledger-table">
           <thead>
             <tr>
-              <th>Konto</th>
-              <th>Tekst</th>
-              <th>MVA</th>
-              <th class="num">Debet</th>
-              <th class="num">Kredit</th>
+              <th scope="col">Konto</th>
+              <th scope="col">Tekst</th>
+              <th scope="col">MVA</th>
+              <th scope="col" class="num">Debet</th>
+              <th scope="col" class="num">Kredit</th>
             </tr>
           </thead>
           <tbody id="settlement-lines-body"></tbody>
@@ -278,13 +278,13 @@ import '../styles/oppgjor-synced.css';
           <table class="ledger-table compact-table">
             <thead>
               <tr>
-                <th>Rad</th>
-                <th>Dato</th>
-                <th>Type</th>
-                <th>Referanse</th>
-                <th class="num">Brutto</th>
-                <th class="num">Gebyr</th>
-                <th class="num">Netto</th>
+                <th scope="col">Rad</th>
+                <th scope="col">Dato</th>
+                <th scope="col">Type</th>
+                <th scope="col">Referanse</th>
+                <th scope="col" class="num">Brutto</th>
+                <th scope="col" class="num">Gebyr</th>
+                <th scope="col" class="num">Netto</th>
               </tr>
             </thead>
             <tbody id="settlement-csv-rows-body"></tbody>
@@ -308,43 +308,17 @@ import '../styles/oppgjor-synced.css';
 <script>
   import {
     ApiError,
-    bookZReport,
     getKontoplan,
     listFinancialYears,
-    previewZReport,
-    type BookedOppgjorVoucher,
     type Company,
     type LedgerAccount,
-    type OppgjorVoucherLine,
-    type ZReportPaymentLineInput,
-    type ZReportPaymentMethod,
-    type ZReportPreview,
-    type ZReportRequest,
-    type ZReportSaleLineInput,
   } from '../lib/api';
-  import {
-    bookPaymentSettlementExtended,
-    parsePaymentSettlementExtended,
-    type BookSettlementExtendedRequest,
-    type ExtendedProviderChoice,
-    type SettlementParsePreviewExtended,
-  } from '../lib/api_valuta_oppgjor';
-  import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, fileSize, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
-  import {
-    DEFAULT_PAYMENT_ACCOUNT,
-    PAYMENT_METHOD_LABELS,
-    ROW_KIND_LABELS,
-    ZREPORT_PAYMENT_ACCOUNTS,
-    availableSalesTaxCodes,
-    bilagUrl,
-    computeZReportBalance,
-    defaultIncomeAccountForTaxCode,
-    isVatActiveOn,
-  } from '../lib/oppgjor';
+  import { el, setStatus, show } from '../lib/dom';
+  import { companyOrgnrLabel, todayIso } from '../lib/format';
+  import { createSettlementCsvController, oppgjorErrMessage } from '../lib/oppgjor/settlement_csv';
   import { createSyncedOppgjorQueue } from '../lib/oppgjor/synced_queue';
+  import { createZReportController } from '../lib/oppgjor/zreport_panel';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -358,65 +332,11 @@ import '../styles/oppgjor-synced.css';
   const panelBetaling = el<HTMLElement>('#panel-betaling');
   const panelZrapport = el<HTMLElement>('#panel-zrapport');
 
-  // Fane 1: Betalingsoppgjør
-  const settlementForm = el<HTMLFormElement>('#settlement-form');
-  const settlementStatus = el<HTMLParagraphElement>('#settlement-status');
-  const settlementDropzone = el<HTMLDivElement>('#settlement-dropzone');
-  const settlementFileInput = el<HTMLInputElement>('#settlement-file');
-  const settlementFileInfo = el<HTMLSpanElement>('#settlement-file-info');
-  const settlementProviderSelect = el<HTMLSelectElement>('#settlement-provider');
-  const settlementTaxSelect = el<HTMLSelectElement>('#settlement-tax-code');
-  const settlementIncomeSelect = el<HTMLSelectElement>('#settlement-income-account');
-  const settlementFeeSelect = el<HTMLSelectElement>('#settlement-fee-account');
-  const settlementDescInput = el<HTMLInputElement>('#settlement-description');
-  const settlementClearingCheck = el<HTMLInputElement>('#settlement-use-clearing');
-  const btnParseSettlement = el<HTMLButtonElement>('#btn-parse-settlement');
-  const btnResetSettlement = el<HTMLButtonElement>('#btn-reset-settlement');
-  const settlementPreviewCard = el<HTMLDivElement>('#settlement-preview-card');
-  const btnBookSettlement = el<HTMLButtonElement>('#btn-book-settlement');
-
-  // Fane 2: Dagsoppgjør (Z-rapport)
-  const zForm = el<HTMLFormElement>('#z-form');
-  const zStatus = el<HTMLParagraphElement>('#z-status');
-  const zDateInput = el<HTMLInputElement>('#z-date');
-  const zNumberInput = el<HTMLInputElement>('#z-number');
-  const zDescInput = el<HTMLInputElement>('#z-description');
-  const zSalesRows = el<HTMLDivElement>('#z-sales-rows');
-  const zPaymentRows = el<HTMLDivElement>('#z-payment-rows');
-  const zBalanceBanner = el<HTMLDivElement>('#z-balance-banner');
-  const zAllowVariance = el<HTMLInputElement>('#z-allow-variance');
-  const zVarianceReasonWrap = el<HTMLLabelElement>('#z-variance-reason-wrap');
-  const zVarianceReason = el<HTMLInputElement>('#z-variance-reason');
-  const btnPreviewZ = el<HTMLButtonElement>('#btn-preview-z');
-  const zPreviewCard = el<HTMLDivElement>('#z-preview-card');
-  const btnBookZ = el<HTMLButtonElement>('#btn-book-z');
-
   let company: Company;
   let accounts: LedgerAccount[] = [];
-  let selectedFile: File | null = null;
-  let lastParsedSettlement: SettlementParsePreviewExtended | null = null;
-  let lastSettlementOptions: {
-    incomeAccount: string | null;
-    feeAccount: string;
-    useClearing: boolean;
-    description: string | null;
-  } | null = null;
-  let lastZRequest: ZReportRequest | null = null;
-  let lastZPreview: ZReportPreview | null = null;
 
   /** Spurt der det tegnes, aldri lagret i en variabel: selskapet kan endres. */
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
-
-  function errMessage(error: unknown, fallback: string): string {
-    return error instanceof ApiError ? error.message : fallback;
-  }
-
-  function makeCell(text: string, numeric = false): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.textContent = text;
-    if (numeric) td.className = 'num';
-    return td;
-  }
 
   type OppgjorTab = 'synkronisert' | 'betaling' | 'zrapport';
 
@@ -436,51 +356,6 @@ import '../styles/oppgjor-synced.css';
     show(panelSynkronisert, isSynkronisert);
     show(panelBetaling, isBetaling);
     show(panelZrapport, isZrapport);
-  }
-
-  const syncedQueue = createSyncedOppgjorQueue({
-    getCompany: () => company,
-    mayWrite,
-  });
-
-  function renderNoticeList(box: HTMLElement, heading: string, items: readonly string[]): void {
-    if (items.length === 0) {
-      box.replaceChildren();
-      show(box, false);
-      return;
-    }
-    const title = document.createElement('strong');
-    title.textContent = heading;
-    const ul = document.createElement('ul');
-    for (const item of items) {
-      const li = document.createElement('li');
-      li.textContent = item;
-      ul.append(li);
-    }
-    box.replaceChildren(title, ul);
-    show(box, true);
-  }
-
-  function renderVoucherLines(tbody: HTMLElement, lines: readonly OppgjorVoucherLine[]): void {
-    tbody.replaceChildren(
-      ...lines.map((line) => {
-        const tr = document.createElement('tr');
-        const taxLabel =
-          line.tax_code !== null
-            ? line.tax_rate !== null
-              ? `Kode ${line.tax_code} (${formatDecimalInput(line.tax_rate)} %)`
-              : `Kode ${line.tax_code}`
-            : '';
-        tr.append(
-          makeCell(`${line.account_number} ${line.account_description}`),
-          makeCell(line.description),
-          makeCell(taxLabel),
-          makeCell(Number(line.debit) > 0 ? kroner(line.debit) : '', true),
-          makeCell(Number(line.credit) > 0 ? kroner(line.credit) : '', true),
-        );
-        return tr;
-      }),
-    );
   }
 
   function revenueAccounts(): LedgerAccount[] {
@@ -503,739 +378,48 @@ import '../styles/oppgjor-synced.css';
     return list;
   }
 
-  function populateSettlementControls(): void {
-    const vatActive = isVatActiveOn(company);
-    const taxOptions = availableSalesTaxCodes(vatActive);
-    settlementTaxSelect.replaceChildren(
-      ...taxOptions.map((opt) => {
-        const node = document.createElement('option');
-        node.value = opt.code;
-        node.textContent = opt.label;
-        return node;
-      }),
-    );
-    settlementTaxSelect.value = vatActive ? '3' : '0';
+  const syncedQueue = createSyncedOppgjorQueue({
+    getCompany: () => company,
+    mayWrite,
+  });
 
-    const autoOpt = document.createElement('option');
-    autoOpt.value = '';
-    autoOpt.textContent = 'Standard for mva-koden (3000 / 3100)';
-    settlementIncomeSelect.replaceChildren(
-      autoOpt,
-      ...revenueAccounts().map((acc) => {
-        const node = document.createElement('option');
-        node.value = acc.number;
-        node.textContent = `${acc.number} ${acc.description}`;
-        return node;
-      }),
-    );
+  const settlementCsv = createSettlementCsvController({
+    getCompany: () => company,
+    getRevenueAccounts: revenueAccounts,
+    getFeeAccounts: feeAccounts,
+    mayWrite,
+  });
 
-    settlementFeeSelect.replaceChildren(
-      ...feeAccounts().map((acc) => {
-        const node = document.createElement('option');
-        node.value = acc.number;
-        node.textContent = `${acc.number} ${acc.description}`;
-        return node;
-      }),
-    );
-    settlementFeeSelect.value = '7770';
-  }
-
-  // --- Fane 1: Betalingsoppgjør (CSV) ------------------------------------------
-
-  function updateSelectedFile(file: File | null): void {
-    selectedFile = file;
-    if (file === null) {
-      settlementFileInfo.textContent =
-        'Støtter Vipps MobilePay, Stripe, Klarna, Zettle, SumUp og Shopify Payments (UTF-8 eller Windows-1252, komma eller semikolon, inntil 5 MB)';
-    } else {
-      settlementFileInfo.textContent = `Valgt fil: ${file.name} (${fileSize(file.size)})`;
-    }
-    invalidateSettlementPreview();
-  }
-
-  function invalidateSettlementPreview(): void {
-    lastParsedSettlement = null;
-    lastSettlementOptions = null;
-    show(settlementPreviewCard, false);
-    show(btnResetSettlement, selectedFile !== null);
-  }
-
-  function renderSettlementPreview(result: SettlementParsePreviewExtended): void {
-    const { parsed, preview } = result;
-    el('#settlement-preview-title').textContent = `Forhåndsvisning: ${preview.description}`;
-    el('#settlement-preview-meta').textContent =
-      `Oppgjørsdato ${isoDate(parsed.settlement_date)} | Referanse ${parsed.settlement_reference || 'uten referanse'} | ${parsed.transaction_count} transaksjonsrader (${parsed.currency})`;
-    el('#settlement-provider-badge').textContent = parsed.provider_label;
-
-    el('#s-kpi-sales').textContent = kroner(parsed.gross_sales);
-    el('#s-kpi-refunds').textContent = kroner(parsed.refunds);
-    el('#s-kpi-fees').textContent = kroner(parsed.fees);
-    el('#s-kpi-net').textContent = kroner(parsed.net_payout);
-
-    const allWarnings = [...preview.warnings];
-    if (Number(parsed.discrepancy) !== 0) {
-      allWarnings.unshift(
-        `Avvik mellom beregnet netto utbetaling og rapportert beløp i filen: ${kroner(parsed.discrepancy)}. Kontroller filen før bokføring.`,
-      );
-    }
-    renderNoticeList(el('#settlement-warnings'), 'Merknader fra innlesingen', allWarnings);
-
-    const autoItems = preview.will_create_accounts.map(
-      (num) => `Konto ${num} opprettes automatisk i kontoplanen ved bokføring.`,
-    );
-    renderNoticeList(el('#settlement-autocreate'), 'Kontoplan', autoItems);
-
-    renderVoucherLines(el('#settlement-lines-body'), preview.lines);
-    el('#settlement-sum-debit').textContent = kroner(preview.total_debit);
-    el('#settlement-sum-credit').textContent = kroner(preview.total_credit);
-
-    const csvBody = el('#settlement-csv-rows-body');
-    el('#settlement-rows-summary').textContent =
-      `Vis leste transaksjonslinjer fra CSV (${parsed.rows.length} rader)`;
-    csvBody.replaceChildren(
-      ...parsed.rows.map((row) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          makeCell(String(row.row_number), true),
-          makeCell(row.row_date ? isoDate(row.row_date) : ''),
-          makeCell(ROW_KIND_LABELS[row.kind] ?? row.raw_type),
-          makeCell(row.reference || row.description),
-          makeCell(kroner(row.gross_amount), true),
-          makeCell(kroner(row.fee_amount), true),
-          makeCell(kroner(row.net_amount), true),
-        );
-        return tr;
-      }),
-    );
-
-    show(btnBookSettlement, mayWrite());
-    show(settlementPreviewCard, true);
-    show(btnResetSettlement, true);
-  }
-
-  function showReceipt(
-    boxId: string,
-    titleId: string,
-    metaId: string,
-    linkId: string,
-    booked: BookedOppgjorVoucher,
-    headingPrefix: string,
-  ): void {
-    el(titleId).textContent = `${headingPrefix} bokført som bilag ${booked.voucher_no}`;
-    el(metaId).textContent =
-      `Dato ${isoDate(booked.settlement_date)} | Journal ${booked.journal_id} | Sum ${kroner(booked.total_debit)} (${booked.lines.length} linjer)`;
-    el<HTMLAnchorElement>(linkId).href = bilagUrl(booked.voucher_no);
-    const box = el(boxId);
-    show(box, true);
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-
-  async function handleParseSettlement(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    clearStatus(settlementStatus);
-    show(el('#settlement-receipt'), false);
-
-    if (selectedFile === null) {
-      setStatus(
-        settlementStatus,
-        'Velg en CSV-fil fra Vipps, Stripe, Klarna, Zettle, SumUp eller Shopify Payments først.',
-      );
-      return;
-    }
-
-    const provider = settlementProviderSelect.value as ExtendedProviderChoice;
-    const taxCode = settlementTaxSelect.value || null;
-    const incomeAccount = settlementIncomeSelect.value || null;
-    const feeAccount = settlementFeeSelect.value || '7770';
-    const useClearing = settlementClearingCheck.checked;
-    const description = settlementDescInput.value.trim() || null;
-
-    btnParseSettlement.disabled = true;
-    btnParseSettlement.textContent = 'Leser fil …';
-    try {
-      const result = await parsePaymentSettlementExtended(company.id, selectedFile, {
-        provider,
-        tax_code: taxCode,
-        income_account: incomeAccount,
-        fee_account: feeAccount,
-        use_clearing_account: useClearing,
-        description,
-      });
-      lastParsedSettlement = result;
-      lastSettlementOptions = { incomeAccount, feeAccount, useClearing, description };
-      renderSettlementPreview(result);
-    } catch (error) {
-      invalidateSettlementPreview();
-      setStatus(settlementStatus, errMessage(error, 'Kunne ikke lese oppgjørsfilen.'));
-    } finally {
-      btnParseSettlement.disabled = false;
-      btnParseSettlement.textContent = 'Les fil og forhåndsvis';
-    }
-  }
-
-  async function handleBookSettlement(): Promise<void> {
-    clearStatus(settlementStatus);
-    if (!mayWrite()) {
-      setStatus(settlementStatus, 'Du har ikke tilgang til å bokføre bilag i dette selskapet.');
-      return;
-    }
-    if (lastParsedSettlement === null || lastSettlementOptions === null) {
-      setStatus(settlementStatus, 'Les og forhåndsvis en oppgjørsfil før du bokfører.');
-      return;
-    }
-
-    const { parsed, preview } = lastParsedSettlement;
-    const payload: BookSettlementExtendedRequest = {
-      provider: parsed.provider,
-      settlement_reference: parsed.settlement_reference,
-      settlement_date: parsed.settlement_date,
-      gross_sales: parsed.gross_sales,
-      refunds: parsed.refunds,
-      fees: parsed.fees,
-      tax_code: preview.tax_code,
-      income_account: lastSettlementOptions.incomeAccount ?? preview.income_account,
-      payout_account: preview.payout_account,
-      fee_account: lastSettlementOptions.feeAccount,
-      use_clearing_account: lastSettlementOptions.useClearing,
-      description: lastSettlementOptions.description ?? preview.description,
-    };
-
-    btnBookSettlement.disabled = true;
-    btnBookSettlement.textContent = 'Bokfører …';
-    try {
-      const booked = await bookPaymentSettlementExtended(company.id, payload);
-      showReceipt(
-        '#settlement-receipt',
-        '#settlement-receipt-title',
-        '#settlement-receipt-meta',
-        '#settlement-receipt-link',
-        booked,
-        'Betalingsoppgjøret er',
-      );
-      settlementFileInput.value = '';
-      updateSelectedFile(null);
-    } catch (error) {
-      setStatus(settlementStatus, errMessage(error, 'Kunne ikke bokføre betalingsoppgjøret.'));
-    } finally {
-      btnBookSettlement.disabled = false;
-      btnBookSettlement.textContent = 'Bokfør oppgjør';
-    }
-  }
-
-  // --- Fane 2: Dagsoppgjør (Z-rapport) -----------------------------------------
-
-  const PAYMENT_METHOD_CYCLE: readonly ZReportPaymentMethod[] = [
-    'kontant',
-    'bankkort',
-    'vipps',
-    'gavekort',
-    'annet',
-  ];
-
-  function invalidateZPreview(): void {
-    lastZRequest = null;
-    lastZPreview = null;
-    show(zPreviewCard, false);
-  }
-
-  function populateSaleTaxSelect(select: HTMLSelectElement, preferredCode?: string): void {
-    const vatActive = isVatActiveOn(company, zDateInput.value || todayIso());
-    const options = availableSalesTaxCodes(vatActive);
-    const current = preferredCode ?? select.value;
-    select.replaceChildren(
-      ...options.map((opt) => {
-        const node = document.createElement('option');
-        node.value = opt.code;
-        node.textContent = opt.label;
-        return node;
-      }),
-    );
-    if (options.some((o) => o.code === current)) {
-      select.value = current;
-    } else {
-      select.value = vatActive ? '3' : '0';
-    }
-  }
-
-  function addSaleRow(initialTaxCode?: string): void {
-    const row = document.createElement('div');
-    row.className = 'dyn-row';
-
-    const taxField = document.createElement('label');
-    taxField.className = 'dyn-field';
-    const taxSpan = document.createElement('span');
-    taxSpan.textContent = 'MVA-kode';
-    const taxSelect = document.createElement('select');
-    taxSelect.dataset.role = 'sale-tax';
-    populateSaleTaxSelect(taxSelect, initialTaxCode);
-    taxField.append(taxSpan, taxSelect);
-
-    const amountField = document.createElement('label');
-    amountField.className = 'dyn-field';
-    const amountSpan = document.createElement('span');
-    amountSpan.textContent = 'Brutto beløp (inkl. mva)';
-    const amountInput = document.createElement('input');
-    amountInput.type = 'text';
-    amountInput.inputMode = 'decimal';
-    amountInput.placeholder = '0,00';
-    amountInput.className = 'dyn-amount';
-    amountInput.dataset.role = 'sale-amount';
-    amountField.append(amountSpan, amountInput);
-
-    const accField = document.createElement('label');
-    accField.className = 'dyn-field';
-    const accSpan = document.createElement('span');
-    accSpan.textContent = 'Salgskonto';
-    const accSelect = document.createElement('select');
-    accSelect.dataset.role = 'sale-account';
-    const stdOpt = document.createElement('option');
-    stdOpt.value = '';
-    stdOpt.textContent = `Standard (${defaultIncomeAccountForTaxCode(taxSelect.value)})`;
-    accSelect.append(stdOpt);
-    for (const acc of revenueAccounts()) {
-      const opt = document.createElement('option');
-      opt.value = acc.number;
-      opt.textContent = `${acc.number} ${acc.description}`;
-      accSelect.append(opt);
-    }
-    accField.append(accSpan, accSelect);
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = 'Fjern';
-    removeBtn.addEventListener('click', () => {
-      if (zSalesRows.children.length <= 1) return;
-      row.remove();
-      syncRemoveButtons();
-      refreshLiveBalance();
-      invalidateZPreview();
-    });
-
-    taxSelect.addEventListener('change', () => {
-      stdOpt.textContent = `Standard (${defaultIncomeAccountForTaxCode(taxSelect.value)})`;
-      invalidateZPreview();
-    });
-    amountInput.addEventListener('input', () => {
-      refreshLiveBalance();
-      invalidateZPreview();
-    });
-    accSelect.addEventListener('change', () => {
-      invalidateZPreview();
-    });
-
-    row.append(taxField, amountField, accField, removeBtn);
-    zSalesRows.append(row);
-    syncRemoveButtons();
-    refreshLiveBalance();
-  }
-
-  function addPaymentRow(initialMethod?: ZReportPaymentMethod): void {
-    const existingMethods = new Set(
-      Array.from(zPaymentRows.querySelectorAll<HTMLSelectElement>('[data-role="pay-method"]')).map(
-        (s) => s.value as ZReportPaymentMethod,
-      ),
-    );
-    const chosenMethod: ZReportPaymentMethod =
-      initialMethod ??
-      PAYMENT_METHOD_CYCLE.find((m) => !existingMethods.has(m)) ??
-      'bankkort';
-
-    const row = document.createElement('div');
-    row.className = 'dyn-row';
-
-    const methodField = document.createElement('label');
-    methodField.className = 'dyn-field';
-    const methodSpan = document.createElement('span');
-    methodSpan.textContent = 'Betalingsmåte';
-    const methodSelect = document.createElement('select');
-    methodSelect.dataset.role = 'pay-method';
-    for (const method of PAYMENT_METHOD_CYCLE) {
-      const opt = document.createElement('option');
-      opt.value = method;
-      opt.textContent = PAYMENT_METHOD_LABELS[method];
-      methodSelect.append(opt);
-    }
-    methodSelect.value = chosenMethod;
-    methodField.append(methodSpan, methodSelect);
-
-    const amountField = document.createElement('label');
-    amountField.className = 'dyn-field';
-    const amountSpan = document.createElement('span');
-    amountSpan.textContent = 'Beløp (kr)';
-    const amountInput = document.createElement('input');
-    amountInput.type = 'text';
-    amountInput.inputMode = 'decimal';
-    amountInput.placeholder = '0,00';
-    amountInput.className = 'dyn-amount';
-    amountInput.dataset.role = 'pay-amount';
-    amountField.append(amountSpan, amountInput);
-
-    const accField = document.createElement('label');
-    accField.className = 'dyn-field';
-    const accSpan = document.createElement('span');
-    accSpan.textContent = 'Konto';
-    const accSelect = document.createElement('select');
-    accSelect.dataset.role = 'pay-account';
-    for (const acc of ZREPORT_PAYMENT_ACCOUNTS) {
-      const opt = document.createElement('option');
-      opt.value = acc.number;
-      opt.textContent = acc.label;
-      accSelect.append(opt);
-    }
-    accSelect.value = DEFAULT_PAYMENT_ACCOUNT[chosenMethod];
-    accField.append(accSpan, accSelect);
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = 'Fjern';
-    removeBtn.addEventListener('click', () => {
-      if (zPaymentRows.children.length <= 1) return;
-      row.remove();
-      syncRemoveButtons();
-      refreshLiveBalance();
-      invalidateZPreview();
-    });
-
-    methodSelect.addEventListener('change', () => {
-      const nextMethod = methodSelect.value as ZReportPaymentMethod;
-      accSelect.value = DEFAULT_PAYMENT_ACCOUNT[nextMethod];
-      invalidateZPreview();
-    });
-    amountInput.addEventListener('input', () => {
-      refreshLiveBalance();
-      invalidateZPreview();
-    });
-    accSelect.addEventListener('change', () => {
-      invalidateZPreview();
-    });
-
-    row.append(methodField, amountField, accField, removeBtn);
-    zPaymentRows.append(row);
-    syncRemoveButtons();
-    refreshLiveBalance();
-  }
-
-  function syncRemoveButtons(): void {
-    const saleButtons = zSalesRows.querySelectorAll<HTMLButtonElement>('button');
-    for (const btn of saleButtons) btn.disabled = zSalesRows.children.length <= 1;
-    const payButtons = zPaymentRows.querySelectorAll<HTMLButtonElement>('button');
-    for (const btn of payButtons) btn.disabled = zPaymentRows.children.length <= 1;
-  }
-
-  function refreshLiveBalance(): void {
-    const saleValues = Array.from(
-      zSalesRows.querySelectorAll<HTMLInputElement>('[data-role="sale-amount"]'),
-    ).map((i) => i.value);
-    const payValues = Array.from(
-      zPaymentRows.querySelectorAll<HTMLInputElement>('[data-role="pay-amount"]'),
-    ).map((i) => i.value);
-
-    const summary = computeZReportBalance(saleValues, payValues);
-    zBalanceBanner.dataset.state = summary.status;
-    el('#z-live-sales').textContent = kroner(summary.totalSalesDecimal);
-    el('#z-live-payments').textContent = kroner(summary.totalPaymentsDecimal);
-
-    const pill = el('#z-live-pill');
-    const note = el('#z-live-note');
-
-    if (summary.status === 'empty') {
-      pill.textContent = 'Ikke utfylt';
-      note.textContent = 'Fyll inn salg og betalingsmåter for å kontrollere balansen.';
-    } else if (summary.status === 'balanced') {
-      pill.textContent = 'I balanse';
-      note.textContent = 'Salg og betalinger stemmer på øret.';
-    } else if (summary.status === 'shortage') {
-      pill.textContent = 'Kassamanko';
-      note.textContent = `Manko ${kroner(summary.absVarianceDecimal)} føres til debet på konto 7790 (mva-kode 0).`;
-    } else if (summary.status === 'overage') {
-      pill.textContent = 'Kassaoverskudd';
-      note.textContent = `Overskudd ${kroner(summary.absVarianceDecimal)} føres til kredit på konto 3900 (mva-kode 0).`;
-    } else {
-      pill.textContent = 'Ugyldig tall';
-      note.textContent = 'Kontroller beløpene: bruk positive tall med inntil to desimaler.';
-    }
-
-    const hasVariance = summary.status === 'shortage' || summary.status === 'overage';
-    show(zVarianceReasonWrap, hasVariance && zAllowVariance.checked);
-  }
-
-  function collectZPayload(): ZReportRequest | null {
-    clearStatus(zStatus);
-    const settlementDate = zDateInput.value.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(settlementDate)) {
-      setStatus(zStatus, 'Velg en gyldig oppgjørsdato.');
-      return null;
-    }
-
-    const salesLines: ZReportSaleLineInput[] = [];
-    for (const row of zSalesRows.querySelectorAll<HTMLDivElement>('.dyn-row')) {
-      const taxCode = row.querySelector<HTMLSelectElement>('[data-role="sale-tax"]')?.value ?? '';
-      const rawAmount =
-        row.querySelector<HTMLInputElement>('[data-role="sale-amount"]')?.value.trim() ?? '';
-      const incomeAccount =
-        row.querySelector<HTMLSelectElement>('[data-role="sale-account"]')?.value || null;
-      const amount = normaliseAmount(rawAmount, 2);
-      if (rawAmount === '' || amount === null || Number(amount) <= 0) {
-        setStatus(zStatus, 'Alle salgslinjer må ha et gyldig bruttobeløp større enn null.');
-        return null;
-      }
-      salesLines.push({
-        tax_code: taxCode,
-        gross_amount: amount,
-        income_account: incomeAccount,
-      });
-    }
-
-    const paymentLines: ZReportPaymentLineInput[] = [];
-    for (const row of zPaymentRows.querySelectorAll<HTMLDivElement>('.dyn-row')) {
-      const method = (row.querySelector<HTMLSelectElement>('[data-role="pay-method"]')?.value ??
-        'kontant') as ZReportPaymentMethod;
-      const rawAmount =
-        row.querySelector<HTMLInputElement>('[data-role="pay-amount"]')?.value.trim() ?? '';
-      const accountNumber =
-        row.querySelector<HTMLSelectElement>('[data-role="pay-account"]')?.value || null;
-      const amount = normaliseAmount(rawAmount, 2);
-      if (rawAmount === '' || amount === null || Number(amount) <= 0) {
-        setStatus(zStatus, 'Alle betalingslinjer må ha et gyldig beløp større enn null.');
-        return null;
-      }
-      paymentLines.push({
-        method,
-        amount,
-        account_number: accountNumber,
-      });
-    }
-
-    const zNumber = zNumberInput.value.trim() || null;
-    const description = zDescInput.value.trim();
-    const allowVariance = zAllowVariance.checked;
-    const varianceReason = zVarianceReason.value.trim() || null;
-
-    return {
-      settlement_date: settlementDate,
-      z_number: zNumber,
-      description,
-      sales_lines: salesLines,
-      payment_lines: paymentLines,
-      allow_variance: allowVariance,
-      variance_reason: varianceReason,
-    };
-  }
-
-  function renderZPreview(preview: ZReportPreview): void {
-    el('#z-preview-title').textContent = `Forhåndsvisning: ${preview.description}`;
-    el('#z-preview-meta').textContent =
-      `Oppgjørsdato ${isoDate(preview.settlement_date)}${preview.z_number ? ` | Z-nr ${preview.z_number}` : ''} | Journal BILAG`;
-
-    const badge = el('#z-preview-badge');
-    const varianceNum = Number(preview.variance);
-    if (varianceNum === 0) {
-      badge.textContent = 'I balanse';
-      badge.className = 'pill pill-positive';
-    } else if (varianceNum < 0) {
-      badge.textContent = `Kassamanko (${preview.variance_account ?? '7790'})`;
-      badge.className = 'pill pill-warn';
-    } else {
-      badge.textContent = `Kassaoverskudd (${preview.variance_account ?? '3900'})`;
-      badge.className = 'pill pill-warn';
-    }
-
-    el('#z-kpi-gross').textContent = kroner(preview.total_sales_gross);
-    el('#z-kpi-net').textContent = kroner(preview.total_sales_net);
-    el('#z-kpi-vat').textContent = kroner(preview.total_vat);
-    el('#z-kpi-payments').textContent = kroner(preview.total_payments);
-    el('#z-kpi-variance').textContent = kroner(preview.variance);
-
-    renderNoticeList(el('#z-warnings'), 'Merknader', preview.warnings);
-    const autoItems = preview.will_create_accounts.map(
-      (num) => `Konto ${num} opprettes automatisk i kontoplanen ved bokføring.`,
-    );
-    renderNoticeList(el('#z-autocreate'), 'Kontoplan', autoItems);
-
-    renderVoucherLines(el('#z-lines-body'), preview.lines);
-    el('#z-sum-debit').textContent = kroner(preview.total_debit);
-    el('#z-sum-credit').textContent = kroner(preview.total_credit);
-
-    show(btnBookZ, mayWrite());
-    show(zPreviewCard, true);
-  }
-
-  async function handlePreviewZ(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    show(el('#z-receipt'), false);
-    const payload = collectZPayload();
-    if (payload === null) return;
-
-    btnPreviewZ.disabled = true;
-    btnPreviewZ.textContent = 'Beregner bilag …';
-    try {
-      const preview = await previewZReport(company.id, payload);
-      lastZRequest = payload;
-      lastZPreview = preview;
-      renderZPreview(preview);
-    } catch (error) {
-      invalidateZPreview();
-      setStatus(zStatus, errMessage(error, 'Kunne ikke forhåndsvise dagsoppgjøret.'));
-    } finally {
-      btnPreviewZ.disabled = false;
-      btnPreviewZ.textContent = 'Forhåndsvis bilag';
-    }
-  }
-
-  async function handleBookZ(): Promise<void> {
-    clearStatus(zStatus);
-    if (!mayWrite()) {
-      setStatus(zStatus, 'Du har ikke tilgang til å bokføre bilag i dette selskapet.');
-      return;
-    }
-    if (lastZRequest === null || lastZPreview === null) {
-      setStatus(zStatus, 'Forhåndsvis dagsoppgjøret før du bokfører.');
-      return;
-    }
-
-    btnBookZ.disabled = true;
-    btnBookZ.textContent = 'Bokfører …';
-    try {
-      const booked = await bookZReport(company.id, lastZRequest);
-      showReceipt(
-        '#z-receipt',
-        '#z-receipt-title',
-        '#z-receipt-meta',
-        '#z-receipt-link',
-        booked,
-        'Dagsoppgjøret er',
-      );
-      resetZForm();
-    } catch (error) {
-      setStatus(zStatus, errMessage(error, 'Kunne ikke bokføre dagsoppgjøret.'));
-    } finally {
-      btnBookZ.disabled = false;
-      btnBookZ.textContent = 'Bokfør dagsoppgjør';
-    }
-  }
-
-  function resetZForm(): void {
-    zDateInput.value = todayIso();
-    zNumberInput.value = '';
-    zDescInput.value = '';
-    zAllowVariance.checked = true;
-    zVarianceReason.value = '';
-    zSalesRows.replaceChildren();
-    zPaymentRows.replaceChildren();
-    addSaleRow(isVatActiveOn(company, zDateInput.value) ? '3' : '0');
-    addPaymentRow('kontant');
-    invalidateZPreview();
-    refreshLiveBalance();
-  }
-
-  // --- Hendelser og oppstart ----------------------------------------------------
+  const zReport = createZReportController({
+    getCompany: () => company,
+    getRevenueAccounts: revenueAccounts,
+    mayWrite,
+  });
 
   tabSynkronisert.addEventListener('click', () => switchTab('synkronisert'));
   tabBetaling.addEventListener('click', () => switchTab('betaling'));
   tabZrapport.addEventListener('click', () => switchTab('zrapport'));
   syncedQueue.wire();
-
-  settlementFileInput.addEventListener('change', () => {
-    updateSelectedFile(settlementFileInput.files?.[0] ?? null);
-  });
-
-  settlementDropzone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    settlementDropzone.classList.add('is-dragover');
-  });
-  settlementDropzone.addEventListener('dragleave', () => {
-    settlementDropzone.classList.remove('is-dragover');
-  });
-  settlementDropzone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    settlementDropzone.classList.remove('is-dragover');
-    const file = event.dataTransfer?.files?.[0] ?? null;
-    if (file !== null) updateSelectedFile(file);
-  });
-
-  for (const ctrl of [
-    settlementProviderSelect,
-    settlementTaxSelect,
-    settlementIncomeSelect,
-    settlementFeeSelect,
-    settlementDescInput,
-    settlementClearingCheck,
-  ]) {
-    ctrl.addEventListener('change', invalidateSettlementPreview);
-  }
-
-  settlementForm.addEventListener('submit', (event) => {
-    void handleParseSettlement(event);
-  });
-  btnBookSettlement.addEventListener('click', () => {
-    void handleBookSettlement();
-  });
-  btnResetSettlement.addEventListener('click', () => {
-    settlementFileInput.value = '';
-    settlementDescInput.value = '';
-    settlementClearingCheck.checked = false;
-    clearStatus(settlementStatus);
-    updateSelectedFile(null);
-  });
-  el('#settlement-receipt-close').addEventListener('click', () => {
-    show(el('#settlement-receipt'), false);
-  });
-
-  el('#btn-add-sale').addEventListener('click', () => {
-    addSaleRow();
-    invalidateZPreview();
-  });
-  el('#btn-add-payment').addEventListener('click', () => {
-    addPaymentRow();
-    invalidateZPreview();
-  });
-  zDateInput.addEventListener('change', () => {
-    for (const sel of zSalesRows.querySelectorAll<HTMLSelectElement>('[data-role="sale-tax"]')) {
-      populateSaleTaxSelect(sel);
-    }
-    invalidateZPreview();
-  });
-  zNumberInput.addEventListener('input', invalidateZPreview);
-  zDescInput.addEventListener('input', invalidateZPreview);
-  zAllowVariance.addEventListener('change', () => {
-    refreshLiveBalance();
-    invalidateZPreview();
-  });
-  zVarianceReason.addEventListener('input', invalidateZPreview);
-
-  zForm.addEventListener('submit', (event) => {
-    void handlePreviewZ(event);
-  });
-  btnBookZ.addEventListener('click', () => {
-    void handleBookZ();
-  });
-  el('#btn-reset-z').addEventListener('click', () => {
-    clearStatus(zStatus);
-    resetZForm();
-  });
-  el('#z-receipt-close').addEventListener('click', () => {
-    show(el('#z-receipt'), false);
-  });
+  settlementCsv.wire();
+  zReport.wire();
 
   async function mount(): Promise<void> {
-    const session = await loadSession();
-    if (session === null) {
-      redirectToLogin();
-      return;
-    }
-    const companies = await loadCompanies();
-    const active = currentCompany(companies);
-    if (active === undefined) {
-      show(loadingEl, false);
-      setStatus(pageStatus, 'Opprett et selskap før du bruker oppgjør og Z-rapport.');
-      return;
-    }
-    company = active;
-    el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-
     try {
+      const session = await loadSession();
+      if (session === null) {
+        redirectToLogin();
+        return;
+      }
+      const companies = await loadCompanies();
+      const active = currentCompany(companies);
+      if (active === undefined) {
+        show(loadingEl, false);
+        setStatus(pageStatus, 'Opprett et selskap før du bruker oppgjør og Z-rapport.');
+        return;
+      }
+      company = active;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+
       const currentYear = Number(todayIso().slice(0, 4));
       const years = await listFinancialYears(company.id);
       const chartYear =
@@ -1243,8 +427,8 @@ import '../styles/oppgjor-synced.css';
       const kontoplan = await getKontoplan(company.id, chartYear);
       accounts = kontoplan.accounts;
 
-      populateSettlementControls();
-      resetZForm();
+      settlementCsv.populateControls();
+      zReport.resetForm();
 
       const readonly = !mayWrite();
       show(el('#settlement-readonly-hint'), readonly);
@@ -1269,7 +453,11 @@ import '../styles/oppgjor-synced.css';
       }
     } catch (error) {
       show(loadingEl, false);
-      setStatus(pageStatus, errMessage(error, 'Kunne ikke laste kontoplan for oppgjør.'));
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      setStatus(pageStatus, oppgjorErrMessage(error, 'Kunne ikke laste kontoplan for oppgjør.'));
     }
   }
 

@@ -7,7 +7,7 @@
  */
 
 import type { LedgerAccount, SaftSourceAccount } from '../api';
-import { setStatus } from '../dom';
+import { createNode as node, setStatus } from '../dom';
 import {
   BANK_SPLIT_BASES,
   LOCKED_NON_BANK_ACCOUNTS,
@@ -34,17 +34,6 @@ export interface MappingEditorOptions {
   onApply: (nextEntry: MappingDraftEntry | null) => void;
   onReset: () => void;
   onClose: () => void;
-}
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
 }
 
 export function buildMappingEditorRow(options: MappingEditorOptions): HTMLTableRowElement {

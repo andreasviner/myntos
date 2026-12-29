@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request, Response, status
-from sqlalchemy import select
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -14,13 +13,13 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
+    OutgoingMail,
     Storage,
     key_send,
     key_write,
 )
 from myntos.api.files import file_response
-from myntos.api.psd2_gate import parse_int_path_param
-from myntos.core.clock import utc_now
+from myntos.auth import rate_limit
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import recurring as recurring_service
@@ -31,16 +30,25 @@ from myntos.domain.faktura.models import (
     RecurringRunTrigger,
 )
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.models import AgentApproval, AgentApprovalStatus
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.webhooks import service as webhook_service
 
 from .helpers import (
+    _AGENT_AUTO_SEND_GUARD_MSG,
+    _EMAIL_CAPABLE_DELIVERY_CHANNELS,
+    _call_oslo_today,
+    _draft_faktura_response,
     _faktura_response,
+    _guard_agent_recurring_mutation,
+    _pending_send_approval_template_ids,
     _peppol_setup_required,
+    _preview_spec_from_request,
     _recurring_preview_response,
     _recurring_response,
     _recurring_run_response,
+    _require_valid_optional_project_id,
+    _require_valid_recurring_id,
+    _require_verified_email_for_recurring_send,
 )
 from .recurring_schemas import (
     CreateRecurringInvoiceRequest,
@@ -53,106 +61,9 @@ from .recurring_schemas import (
     RecurringRunResponse,
     UpdateRecurringInvoiceRequest,
 )
+from .schemas import discount_percent_to_rate
 
 router = APIRouter(tags=["faktura"])
-
-_AGENT_AUTO_SEND_GUARD_MSG = (
-    "en API-nøkkel kan ikke aktivere eller endre en fast faktura med automatisk utsending "
-    "uten godkjenning; bruk PUT …/faste-fakturaer/{recurring_id}/automatisering i stedet"
-)
-_AGENT_PENDING_SEND_GUARD_MSG = (
-    "en API-nøkkel kan ikke endre den faste fakturaen mens en godkjenning for automatisk "
-    "utsending eller kjøring venter på /godkjenning/"
-)
-
-
-async def _pending_send_approval_template_ids(db: DbSession, *, company_id: int) -> frozenset[int]:
-    """Return recurring template IDs that currently have a pending ``key_send`` approval.
-
-    Parses the path segment via :func:`parse_int_path_param` so non-canonical integer
-    segments (``042``, ``+42``) cannot bypass TOCTOU checks.
-    """
-    prefix = f"/api/v1/companies/{company_id}/faste-fakturaer/"
-    paths = await db.scalars(
-        select(AgentApproval.path).where(
-            AgentApproval.company_id == company_id,
-            AgentApproval.status == AgentApprovalStatus.PENDING,
-            AgentApproval.expires_at > utc_now(),
-            AgentApproval.path.startswith(prefix),
-        )
-    )
-    pending_ids: set[int] = set()
-    for raw_path in paths:
-        tail = raw_path.removeprefix(prefix).strip("/")
-        parts = tail.split("/")
-        if len(parts) == 2 and parts[1] in {"automatisering", "kjor"}:
-            tid = parse_int_path_param(parts[0])
-            if tid is not None:
-                pending_ids.add(tid)
-    return frozenset(pending_ids)
-
-
-async def _guard_agent_recurring_mutation(
-    db: DbSession,
-    *,
-    context: CurrentCompany,
-    caller: CurrentCaller,
-    recurring_id: int,
-    pausing_only: bool = False,
-    enabling_auto_send: bool = False,
-) -> None:
-    """Block agent keys from altering, deleting, or advancing approved auto_send schedules."""
-    if caller.key is None:
-        return
-    # Lock the template row so a concurrent PUT .../automatisering approval
-    # replay cannot race with this mutation and switch automation_mode mid-flight.
-    existing = await recurring_service.get_recurring(
-        db, company=context.company, recurring_id=recurring_id, for_update=True
-    )
-    mutating_auto_send = (
-        existing.automation_mode == RecurringAutomationMode.AUTO_SEND.value and not pausing_only
-    )
-    if enabling_auto_send or mutating_auto_send:
-        raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_GUARD_MSG)
-    if not pausing_only:
-        pending_ids = await _pending_send_approval_template_ids(db, company_id=context.company.id)
-        if recurring_id in pending_ids:
-            raise InvalidRecurringInvoiceError(_AGENT_PENDING_SEND_GUARD_MSG)
-
-
-def _preview_spec_from_request(
-    payload: RecurringPreviewRequest,
-) -> recurring_service.RecurringPreviewSpec:
-    return recurring_service.RecurringPreviewSpec(
-        party_id=payload.party_id,
-        title=payload.title,
-        interval=payload.interval,
-        next_issue_date=payload.next_issue_date,
-        lines=tuple(line.to_input() for line in payload.lines),
-        end_date=payload.end_date,
-        payment_terms_days=payload.payment_terms_days,
-        language=payload.language,
-        pdf_style=payload.pdf_style,
-        currency_code=payload.currency_code,
-        bank_account_id=payload.bank_account_id,
-        payment_reference_auto=payload.payment_reference_auto,
-        buyer_is_business=payload.buyer_is_business,
-        reverse_charge=payload.reverse_charge,
-        delivery_place=payload.delivery_place,
-        buyer_reference=payload.buyer_reference,
-        order_reference=payload.order_reference,
-        project_reference=payload.project_reference,
-        note=payload.note,
-        document_discount_rate=payload.document_discount_percent / 100,
-        document_discount_amount=payload.document_discount_amount,
-        automation_mode=payload.automation_mode.value,
-        delivery_channel=payload.delivery_channel.value,
-        recipient_email=payload.recipient_email,
-        bcc_email=payload.bcc_email,
-        email_subject=payload.email_subject,
-        email_message=payload.email_message,
-        include_share_link=payload.include_share_link,
-    )
 
 
 @router.get("/companies/{company_id}/faste-fakturaer", openapi_extra=KEY_READ)
@@ -188,6 +99,7 @@ async def create_fast_faktura(
     context: CurrentCompany,
     caller: CurrentCaller,
     user: CurrentUser,
+    post: OutgoingMail,
     db: DbSession,
 ) -> RecurringInvoiceResponse:
     """Create a recurring invoice template for a registered customer.
@@ -207,15 +119,25 @@ async def create_fast_faktura(
     (check ``GET …/faste-fakturaer/oppsett`` and complete them via
     ``PUT …/faste-fakturaer/oppsett`` or ``Faktura -> Innstillinger``).
 
-    Refusals: 404 ``party_not_found`` when ``party_id`` is not in this company;
-    422 ``invalid_recurring_setup`` when recurring invoice setup is not yet
-    completed, or ``not_a_customer``, ``invalid_recurring_invoice``,
-    ``invalid_line``, ``invalid_discount``, ``invalid_language``,
-    ``invalid_pdf_style``, or ``unsupported_currency``. Requires ``ledger:write``.
+    Refusals: 403 ``email_verification_required`` when enabling email-capable
+    ``auto_send`` before verifying your account email; 404 ``party_not_found``
+    when ``party_id`` is not in this company; 422 ``invalid_recurring_setup``
+    when recurring invoice setup is not yet completed, or ``not_a_customer``,
+    ``invalid_recurring_invoice``, ``invalid_line``, ``invalid_discount``,
+    ``invalid_language``, ``invalid_pdf_style``, or ``unsupported_currency``.
+    Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
     if caller.key is not None and payload.automation_mode is RecurringAutomationMode.AUTO_SEND:
         raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_GUARD_MSG)
+    _require_verified_email_for_recurring_send(
+        company=context.company,
+        user=user,
+        post=post,
+        automation_mode=payload.automation_mode.value,
+        delivery_channel=payload.delivery_channel.value,
+    )
+    _require_valid_optional_project_id(payload.project_id)
 
     template = await recurring_service.create_recurring(
         db,
@@ -240,7 +162,9 @@ async def create_fast_faktura(
         project_id=payload.project_id,
         dimension_value_ids=payload.dimension_value_ids,
         note=payload.note,
-        document_discount_rate=payload.document_discount_percent / 100,
+        document_discount_rate=discount_percent_to_rate(
+            payload.document_discount_percent, is_document=True
+        ),
         document_discount_amount=payload.document_discount_amount,
         lines=[line.to_input() for line in payload.lines],
         automation_mode=payload.automation_mode,
@@ -360,15 +284,11 @@ async def generate_due_faste_fakturaer(
     setup_required = await _peppol_setup_required(db, context.company)
     return [
         GenerateRecurringResponse(
-            draft=_faktura_response(
-                draft,
+            draft=await _draft_faktura_response(
+                db,
+                company=context.company,
+                document=draft,
                 peppol_setup_required=setup_required,
-                seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
-                    draft, context.company
-                ),
-                seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
-                    draft, context.company
-                ),
             ),
             template=_recurring_response(template),
         )
@@ -396,6 +316,7 @@ async def preview_fast_faktura(
     company. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.INVOICES_READ)
+    _require_valid_recurring_id(recurring_id)
     template = await recurring_service.get_recurring(
         db, company=context.company, recurring_id=recurring_id
     )
@@ -428,6 +349,7 @@ async def preview_fast_faktura_pdf(
     Refusals: 404 ``recurring_invoice_not_found``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.INVOICES_READ)
+    _require_valid_recurring_id(recurring_id)
     template = await recurring_service.get_recurring(
         db, company=context.company, recurring_id=recurring_id
     )
@@ -464,6 +386,7 @@ async def list_fast_faktura_historikk(
     Refusals: 404 ``recurring_invoice_not_found``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.INVOICES_READ)
+    _require_valid_recurring_id(recurring_id)
     runs = await recurring_service.list_runs(
         db, company=context.company, recurring_id=recurring_id, limit=limit
     )
@@ -479,6 +402,8 @@ async def update_fast_faktura(
     payload: UpdateRecurringInvoiceRequest,
     context: CurrentCompany,
     caller: CurrentCaller,
+    user: CurrentUser,
+    post: OutgoingMail,
     db: DbSession,
 ) -> RecurringInvoiceResponse:
     """Update fields on an existing recurring invoice template, or pause/resume it.
@@ -488,14 +413,18 @@ async def update_fast_faktura(
     ``automation_mode="auto_send"`` or editing an active ``auto_send`` template
     is refused here (use ``PUT …/automatisering`` for human-approved send rules).
 
-    Refusals: 404 ``recurring_invoice_not_found`` when the id is not in this
-    company; 422 on invalid dates, lines, discount, language, currency, or
-    delivery settings. Requires ``ledger:write``.
+    Refusals: 403 ``email_verification_required`` when enabling or editing
+    email-capable ``auto_send`` before verifying your account email; 404
+    ``recurring_invoice_not_found`` when the id is not in this company; 422 on
+    invalid dates, lines, discount, language, currency, or delivery settings.
+    Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    _require_valid_recurring_id(recurring_id)
+    _require_valid_optional_project_id(payload.project_id)
     fields = payload.model_fields_set
+    pausing_only = fields == {"active"} and payload.active is False
     if caller.key is not None:
-        pausing_only = fields == {"active"} and payload.active is False
         enabling_auto_send = (
             "automation_mode" in fields
             and payload.automation_mode is RecurringAutomationMode.AUTO_SEND
@@ -507,6 +436,32 @@ async def update_fast_faktura(
             recurring_id=recurring_id,
             pausing_only=pausing_only,
             enabling_auto_send=enabling_auto_send,
+        )
+    if (
+        not pausing_only
+        and post.configured
+        and user.email_verified_at is None
+        and not getattr(context.company, "is_test", False)
+    ):
+        existing = await recurring_service.get_recurring(
+            db, company=context.company, recurring_id=recurring_id, for_update=True
+        )
+        next_mode = (
+            payload.automation_mode.value
+            if "automation_mode" in fields and payload.automation_mode is not None
+            else existing.automation_mode
+        )
+        next_channel = (
+            payload.delivery_channel.value
+            if "delivery_channel" in fields and payload.delivery_channel is not None
+            else existing.delivery_channel
+        )
+        _require_verified_email_for_recurring_send(
+            company=context.company,
+            user=user,
+            post=post,
+            automation_mode=next_mode,
+            delivery_channel=next_channel,
         )
 
     def _req[T](name: str, val: T | None) -> T | recurring_service.templates._UnsetType:
@@ -544,7 +499,7 @@ async def update_fast_faktura(
         ),
         note=_opt("note", payload.note),
         document_discount_rate=(
-            payload.document_discount_percent / 100
+            discount_percent_to_rate(payload.document_discount_percent, is_document=True)
             if "document_discount_percent" in fields
             and payload.document_discount_percent is not None
             else recurring_service.UNSET
@@ -576,6 +531,8 @@ async def configure_fast_faktura_automatisering(
     recurring_id: int,
     payload: RecurringAutomationRequest,
     context: CurrentCompany,
+    user: CurrentUser,
+    post: OutgoingMail,
     db: DbSession,
 ) -> RecurringInvoiceResponse:
     """Configure scheduled automatic issuing and delivery for a recurring invoice template.
@@ -587,11 +544,29 @@ async def configure_fast_faktura_automatisering(
     ``ingen``), ``recipient_email``, optional ``email_subject`` /
     ``email_message``, and ``include_share_link``.
 
-    Refusals: 404 ``recurring_invoice_not_found``; 422
-    ``invalid_recurring_invoice`` when email delivery is selected without a
-    valid recipient address. Requires ``ledger:write``.
+    Refusals: 403 ``email_verification_required`` when enabling email-capable
+    ``auto_send`` before verifying your account email; 404
+    ``recurring_invoice_not_found``; 422 ``invalid_recurring_invoice`` when
+    email delivery is selected without a valid recipient address. Requires
+    ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    _require_valid_recurring_id(recurring_id)
+    if (
+        post.configured
+        and user.email_verified_at is None
+        and not getattr(context.company, "is_test", False)
+    ):
+        await recurring_service.get_recurring(
+            db, company=context.company, recurring_id=recurring_id, for_update=True
+        )
+        _require_verified_email_for_recurring_send(
+            company=context.company,
+            user=user,
+            post=post,
+            automation_mode=payload.automation_mode.value,
+            delivery_channel=payload.delivery_channel.value,
+        )
     template = await recurring_service.update_recurring(
         db,
         company=context.company,
@@ -624,6 +599,7 @@ async def delete_fast_faktura(
     company. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    _require_valid_recurring_id(recurring_id)
     await _guard_agent_recurring_mutation(
         db, context=context, caller=caller, recurring_id=recurring_id
     )
@@ -654,6 +630,7 @@ async def generate_fast_faktura(
     past its ``end_date``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    _require_valid_recurring_id(recurring_id)
     await _guard_agent_recurring_mutation(
         db, context=context, caller=caller, recurring_id=recurring_id
     )
@@ -662,15 +639,11 @@ async def generate_fast_faktura(
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return GenerateRecurringResponse(
-        draft=_faktura_response(
-            draft,
+        draft=await _draft_faktura_response(
+            db,
+            company=context.company,
+            document=draft,
             peppol_setup_required=setup_required,
-            seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
-                draft, context.company
-            ),
-            seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
-                draft, context.company
-            ),
         ),
         template=_recurring_response(template),
     )
@@ -687,6 +660,7 @@ async def execute_fast_faktura(
     background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
+    post: OutgoingMail,
     db: DbSession,
     storage: Storage,
 ) -> ExecuteRecurringResponse:
@@ -703,11 +677,35 @@ async def execute_fast_faktura(
     draft and advances the schedule. Declared ``key_send`` so AI agent keys
     always wait for explicit human approval on ``/godkjenning/``.
 
-    Refusals: 404 ``recurring_invoice_not_found``; 409 ``period_locked`` or
+    Refusals: 403 ``email_verification_required`` when running email-capable
+    ``auto_send`` before verifying your account email; 429
+    ``document_email_rate_limited`` when outbound email send limits are
+    exceeded; 404 ``recurring_invoice_not_found``; 409 ``period_locked`` or
     ``closed_financial_year``; 422 ``invalid_recurring_invoice`` or
     ``invoice_not_compliant``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    _require_valid_recurring_id(recurring_id)
+    existing = await recurring_service.get_recurring(
+        db, company=context.company, recurring_id=recurring_id
+    )
+    today_oslo = _call_oslo_today()
+    if (
+        existing.active
+        and existing.automation_mode == RecurringAutomationMode.AUTO_SEND.value
+        and existing.delivery_channel in _EMAIL_CAPABLE_DELIVERY_CHANNELS
+        and existing.next_issue_date <= today_oslo
+        and (existing.end_date is None or existing.next_issue_date <= existing.end_date)
+        and not getattr(context.company, "is_test", False)
+    ):
+        _require_verified_email_for_recurring_send(
+            company=context.company,
+            user=user,
+            post=post,
+            automation_mode=existing.automation_mode,
+            delivery_channel=existing.delivery_channel,
+        )
+        rate_limit.check_document_email_rate_limit(user_id=user.id, company_id=context.company.id)
     result = await recurring_service.execute_template(
         db,
         storage,
@@ -728,7 +726,9 @@ async def execute_fast_faktura(
             resource_type="sales_document",
             resource_id=doc.id,
         )
-        summaries = await faktura_service.credit_summaries(db, [doc.id])
+        summaries = await faktura_service.credit_summaries(
+            db, [doc.id], company_id=context.company.id
+        )
         settlement = await faktura_payments.settlement_of(db, company=context.company, document=doc)
         sent = await peppol_service.latest_transmissions(
             db, company=context.company, document_pks=[doc.id]
@@ -741,15 +741,11 @@ async def execute_fast_faktura(
         )
     else:
         setup_required = await _peppol_setup_required(db, context.company)
-        doc_resp = _faktura_response(
-            doc,
+        doc_resp = await _draft_faktura_response(
+            db,
+            company=context.company,
+            document=doc,
             peppol_setup_required=setup_required,
-            seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
-                doc, context.company
-            ),
-            seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
-                doc, context.company
-            ),
         )
     return ExecuteRecurringResponse(
         document=doc_resp,

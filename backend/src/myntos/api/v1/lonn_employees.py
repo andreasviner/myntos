@@ -545,6 +545,10 @@ async def fetch_skattekort(
         year=year,
         employee_ids=payload.employee_ids,
         contact_email=user.email,
+        actor_user_id=user.id,
+        actor_membership_id=context.membership.id,
+        actor_session_id=context.session.id if context.session is not None else None,
+        actor_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
     return FetchSkattekortResponse(
         year=year,

@@ -15,7 +15,7 @@ import type {
 } from '../api';
 import { detailHeading, detailStatusTone, paymentAccountLabel } from '../faktura-detail';
 import type { FakturaSortColumn } from '../faktura-filter';
-import { formatExchangeRateValue, isoDate, kroner } from '../format';
+import { formatDecimalInput, formatExchangeRateValue, isoDate, kroner } from '../format';
 import { isEnglish, t } from '../i18n';
 import {
   ACTIVATE_BOTH_LABEL,
@@ -32,7 +32,7 @@ import {
   setupOutcomeSentence,
   type Delivery,
 } from '../peppol';
-import { formatDocumentDiscount, INTERVAL_LABELS, LANGUAGE_LABELS } from '../produkter';
+import { INTERVAL_LABELS, LANGUAGE_LABELS } from '../produkter';
 import {
   formatRatePercent,
   reminderKindHint,
@@ -49,13 +49,14 @@ export const MAX_EHF_TOTAL_BYTES = 15 * 1024 * 1024;
 
 export const MAX_ATTACHMENTS = 10;
 
-export const ORGNR_HINT = t(
-  'Skriv nummeret, så henter vi navn og adresse fra Enhetsregisteret.',
-  'Enter the number and we will look up the name and address from Enhetsregisteret.',
-);
+export const localizedOrgnrHint = (): string =>
+  t(
+    'Skriv nummeret, så henter vi navn og adresse fra Enhetsregisteret.',
+    'Enter the number and we will look up the name and address from Enhetsregisteret.',
+  );
 
 /** The review's main button when nothing is sent with it, as the markup has it. */
-export const ISSUE_LABEL = t('Utsted fakturaen', 'Issue invoice');
+export const localizedIssueLabel = (): string => t('Utsted fakturaen', 'Issue invoice');
 
 export const localizedSendLabel = (): string => t(SEND_LABEL, 'Send as EHF');
 
@@ -254,19 +255,41 @@ export function localizedIntervalLabel(interval: RecurringInterval): string {
   return map[interval] ?? interval;
 }
 
+/** Exact string sign of a canonical decimal string without routing through floats. */
+export function decimalSign(raw: string | null | undefined): -1 | 0 | 1 {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!/[1-9]/.test(trimmed)) return 0;
+  return trimmed.startsWith('-') ? -1 : 1;
+}
+
+/** Strip an optional leading sign from a canonical decimal string. */
+export function absDecimalString(raw: string): string {
+  return raw.trim().replace(/^[-+]/, '');
+}
+
+/** Format a local preview number to 2 decimal places while never emitting "-0.00". */
+export function toFixedMoney(value: number): string {
+  if (!Number.isFinite(value)) return '0.00';
+  const rounded = Math.round(value * 100) / 100;
+  return (Object.is(rounded, -0) || rounded === 0 ? 0 : rounded).toFixed(2);
+}
+
 export function localizedDocumentDiscount(
   percentStr: string | undefined,
   amountStr: string | undefined,
   currency = 'NOK',
 ): string | null {
-  if (!isEnglish()) return formatDocumentDiscount(percentStr, amountStr);
-  const pct = Number(percentStr ?? '0');
-  if (Number.isFinite(pct) && pct > 0) {
-    return `${String(pct)}% invoice discount`;
+  if (decimalSign(percentStr) > 0 && percentStr !== undefined) {
+    const clean = formatDecimalInput(percentStr);
+    return t(`${clean} % fakturarabatt`, `${clean}% invoice discount`);
   }
-  const amt = Number(amountStr ?? '0');
-  if (Number.isFinite(amt) && amt > 0) {
-    return `${formatMoney(amt.toFixed(2), currency)} invoice discount (excl. VAT)`;
+  if (decimalSign(amountStr) > 0 && amountStr !== undefined) {
+    const formatted = formatMoney(amountStr, currency);
+    return t(
+      `${formatted} fakturarabatt (eks. mva)`,
+      `${formatted} invoice discount (excl. VAT)`,
+    );
   }
   return null;
 }
@@ -303,8 +326,7 @@ export const UNREGISTERED_EXEMPT_VALUE = '0:3200';
 
 export function isExemptSalesAccount(accountNumber: string | null | undefined): boolean {
   if (!accountNumber) return false;
-  const trimmed = accountNumber.trim();
-  return trimmed >= '3200' && trimmed < '3300';
+  return /^32\d{2}$/.test(accountNumber.trim());
 }
 
 export function selectValueForLine(
@@ -419,13 +441,20 @@ export const pdfInline = typeof navigator !== 'undefined' && navigator.pdfViewer
 
 export const LIST_PAGE_LIMIT = 500;
 
-export const SORT_COLUMN_LABELS: Record<FakturaSortColumn, string> = {
-  number: t('Nr.', 'No.'),
-  date: t('Dato', 'Date'),
-  buyer: t('Kjøper', 'Buyer'),
-  amount: t('Beløp', 'Amount'),
-  status: t('Status', 'Status'),
-};
+export function localizedSortColumnLabel(column: FakturaSortColumn): string {
+  switch (column) {
+    case 'number':
+      return t('Nr.', 'No.');
+    case 'date':
+      return t('Dato', 'Date');
+    case 'buyer':
+      return t('Kjøper', 'Buyer');
+    case 'amount':
+      return t('Beløp', 'Amount');
+    case 'status':
+      return t('Status', 'Status');
+  }
+}
 
 export function rowOpenAriaLabel(item: Faktura, isOpen: boolean): string {
   const verb = isOpen ? t('Lukk', 'Close') : t('Åpne', 'Open');
@@ -441,19 +470,19 @@ export function rowOpenAriaLabel(item: Faktura, isOpen: boolean): string {
 
 export function documentLabel(item: Faktura): string {
   if (item.document_type === 'kreditnota') {
-    const refunded = Number(item.refunded_amount ?? '0');
-    const remaining = Number(item.remaining_refundable ?? item.gross_total);
-    if (refunded > 0 && remaining <= 0) {
+    const hasRefunded = decimalSign(item.refunded_amount) > 0;
+    const hasRemaining = decimalSign(item.remaining_refundable ?? item.gross_total) > 0;
+    if (hasRefunded && !hasRemaining) {
       return t('Kreditnota (utbetalt)', 'Credit note (refunded)');
     }
-    if (refunded > 0) {
+    if (hasRefunded) {
       return t('Kreditnota (delvis utbetalt)', 'Credit note (partially refunded)');
     }
     return t('Kreditnota', 'Credit note');
   }
   if (item.status === 'utkast') return t('Utkast', 'Draft');
   const partialCredit =
-    Number(item.credited_amount ?? '0') > 0 && item.payment_state !== 'kreditert';
+    decimalSign(item.credited_amount) > 0 && item.payment_state !== 'kreditert';
   if (item.payment_state === null) {
     return item.credited_by_document_id === null
       ? t('Utstedt', 'Issued')
@@ -521,26 +550,20 @@ export function paymentEntrySummary(item: Faktura, payment: InvoicePayment): str
   if (isForeign && payment.paid_nok) {
     extras.push(t(`betalt ${kroner(payment.paid_nok)}`, `paid ${kroner(payment.paid_nok)}`));
   }
-  const fxNum = Number(payment.fx_gain_loss ?? '0');
-  if (fxNum > 0) {
-    extras.push(
-      t(`agio 8060: ${kroner(fxNum.toFixed(2))}`, `FX gain 8060: ${kroner(fxNum.toFixed(2))}`),
-    );
-  } else if (fxNum < 0) {
-    extras.push(
-      t(
-        `disagio 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`,
-        `FX loss 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`,
-      ),
-    );
+  const fxRaw = payment.fx_gain_loss;
+  const fxSign = decimalSign(fxRaw);
+  if (fxSign > 0 && fxRaw !== undefined && fxRaw !== null) {
+    const formatted = kroner(fxRaw);
+    extras.push(t(`agio 8060: ${formatted}`, `FX gain 8060: ${formatted}`));
+  } else if (fxSign < 0 && fxRaw !== undefined && fxRaw !== null) {
+    const formatted = kroner(absDecimalString(fxRaw));
+    extras.push(t(`disagio 8160: ${formatted}`, `FX loss 8160: ${formatted}`));
   }
-  const overpayNum = Number(payment.overpayment_amount ?? '0');
-  if (overpayNum > 0) {
+  const overpayRaw = payment.overpayment_amount;
+  if (decimalSign(overpayRaw) > 0 && overpayRaw !== undefined && overpayRaw !== null) {
+    const formatted = kroner(overpayRaw);
     extras.push(
-      t(
-        `forskudd kunde 2900: ${kroner(overpayNum.toFixed(2))}`,
-        `customer advance 2900: ${kroner(overpayNum.toFixed(2))}`,
-      ),
+      t(`forskudd kunde 2900: ${formatted}`, `customer advance 2900: ${formatted}`),
     );
   }
   const extraText = extras.length > 0 ? ` (${extras.join(', ')})` : '';

@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import Request
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import Headers
@@ -83,8 +83,13 @@ _ACTIVE_IN_PROGRESS_IDS: set[int] = set()
 #: Maximum response body cached for replay (matches the JSON body size cap).
 MAX_CACHED_BODY_BYTES = 2 * 1024 * 1024
 
+#: Matches ``IdempotencyRecord.path`` (``String(512)``) so overlong paths never
+#: trigger a PostgreSQL ``StringDataRightTruncationError`` (500).
+MAX_IDEMPOTENCY_PATH_LENGTH = 512
+
 _VALID_KEY = re.compile(r"^[!-~]{1,128}$")
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH"})
+WRITE_METHODS = _WRITE_METHODS
 
 # Endpoints that return one-time secrets, tokens, or auth cookies must never
 # store their raw response body in ``idempotency_record``.
@@ -128,6 +133,11 @@ _FORBIDDEN_SUFFIXES = (
     "/bankkobling/betalinger/godkjenn",
 )
 _FORBIDDEN_SEGMENTS = ("/koblinger/oauth/", "/bankkobling/onboarding/", "/godkjenninger/")
+# Routes returning live BankID SCA challenge URLs/tokens must never be cached in plaintext.
+_FORBIDDEN_PATTERNS = (
+    re.compile(r"/bankkobling/betalinger/[^/]+/avbryt$"),
+    re.compile(r"/bankkobling/samtykke/[^/]+/oppdater$"),
+)
 
 
 @dataclass(frozen=True)
@@ -211,11 +221,12 @@ def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
 
 def is_forbidden_path(path: str) -> bool:
     """Return whether ``path`` must never cache responses in ``idempotency_record``."""
-    normalized = path.rstrip("/")
+    normalized = re.sub(r"/+", "/", path).rstrip("/")
     return (
         normalized.startswith(_FORBIDDEN_PREFIXES)
         or normalized.endswith(_FORBIDDEN_SUFFIXES)
         or any(segment in normalized for segment in _FORBIDDEN_SEGMENTS)
+        or any(pattern.search(normalized) is not None for pattern in _FORBIDDEN_PATTERNS)
     )
 
 
@@ -263,8 +274,13 @@ async def claim_or_replay(
 
     key = _validate_header(raw_key)
     path = request.url.path
-    content_type = (request.headers.get("content-type") or "").lower()
-    if content_type.startswith("multipart/") or is_forbidden_path(path):
+    content_type = (request.headers.get("content-type") or "").strip().lower()
+    if (
+        len(path) > MAX_IDEMPOTENCY_PATH_LENGTH
+        or any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in path)
+        or content_type.startswith("multipart/")
+        or is_forbidden_path(path)
+    ):
         raise IdempotencyNotSupportedError(
             "Idempotency-Key støttes ikke for filopplastinger eller "
             "endepunkter som utsteder hemmeligheter."
@@ -275,7 +291,7 @@ async def claim_or_replay(
     sessions = _session_factory(request)
     now = utc_now()
 
-    for _attempt in range(2):
+    for _attempt in range(3):
         async with sessions() as store:
             existing = await store.scalar(
                 select(IdempotencyRecord).where(
@@ -294,8 +310,28 @@ async def claim_or_replay(
                     and not is_active_local
                     and now - as_utc(existing.created_at) >= STALE_LOCK_AFTER
                 )
-                if expired or stale_lock:
-                    await store.delete(existing)
+                if expired:
+                    await store.execute(
+                        delete(IdempotencyRecord)
+                        .where(
+                            IdempotencyRecord.id == existing.id,
+                            IdempotencyRecord.expires_at <= now,
+                        )
+                        .execution_options(synchronize_session=False)
+                    )
+                    await store.commit()
+                    continue
+                if stale_lock:
+                    stale_cutoff = now - STALE_LOCK_AFTER
+                    await store.execute(
+                        delete(IdempotencyRecord)
+                        .where(
+                            IdempotencyRecord.id == existing.id,
+                            IdempotencyRecord.state == "in_progress",
+                            IdempotencyRecord.created_at <= stale_cutoff,
+                        )
+                        .execution_options(synchronize_session=False)
+                    )
                     await store.commit()
                     continue
                 if (
@@ -306,7 +342,18 @@ async def claim_or_replay(
                     # A previously direct-executed 200/201 response (for example
                     # before PSD2 or Mottatt-mail read access was revoked) must
                     # never replay once this route requires human approval.
-                    await store.delete(existing)
+                    await store.execute(
+                        delete(IdempotencyRecord)
+                        .where(
+                            IdempotencyRecord.id == existing.id,
+                            IdempotencyRecord.state == "completed",
+                            or_(
+                                IdempotencyRecord.status_code.is_(None),
+                                IdempotencyRecord.status_code != 202,
+                            ),
+                        )
+                        .execution_options(synchronize_session=False)
+                    )
                     await store.commit()
                     continue
                 if existing.request_hash != fingerprint:
@@ -420,7 +467,7 @@ class IdempotencyMiddleware:
 
         buffering = False
         passthrough = False
-        answered = False
+        claim_finalized = False
         start_message: Message | None = None
         status_code = 0
         content_type: str | None = None
@@ -428,10 +475,22 @@ class IdempotencyMiddleware:
         chunks: list[bytes] = []
         total = 0
 
+        async def _release_claim_once() -> None:
+            nonlocal claim_finalized
+            if claim_finalized:
+                return
+            claim_finalized = True
+            pending = _pending_from_scope(scope)
+            if pending is not None:
+                await asyncio.shield(_delete_claim(pending))
+
         async def _flush_buffered() -> None:
             nonlocal buffering, passthrough
             buffering = False
             passthrough = True
+            # Drop the in-progress lock BEFORE forwarding an oversized 2xx body
+            # so a client retrying immediately never observes a stale lock.
+            await _release_claim_once()
             if start_message is not None:
                 await send(start_message)
             for buffered in chunks:
@@ -439,14 +498,14 @@ class IdempotencyMiddleware:
             chunks.clear()
 
         async def _store_and_answer(start: Message) -> None:
-            nonlocal buffering, passthrough, answered
+            nonlocal buffering, passthrough, claim_finalized
             buffering = False
             passthrough = True
             raw_body = b"".join(chunks)
             chunks.clear()
             # The route's session has committed by now. From here the claim is
             # never deleted: a retry must replay, not run the write again.
-            answered = True
+            claim_finalized = True
             pending = _pending_from_scope(scope)
             if pending is not None:
                 await asyncio.shield(
@@ -480,6 +539,11 @@ class IdempotencyMiddleware:
                     content_type is not None and "text/event-stream" in content_type.lower()
                 ):
                     passthrough = True
+                    # Delete the in-progress claim BEFORE transmitting error or
+                    # SSE headers so an immediate client retry (e.g. fixing a
+                    # 422 payload on Neon) cannot race ahead of cleanup and hit
+                    # a spurious 409 idempotency_conflict / idempotency_in_progress.
+                    await _release_claim_once()
                     await send(message)
                     return
                 buffering = True
@@ -513,14 +577,10 @@ class IdempotencyMiddleware:
         try:
             await self.app(scope, receive, wrapped_send)
         except BaseException:
-            pending = _pending_from_scope(scope)
-            if pending is not None and not answered:
-                await asyncio.shield(_delete_claim(pending))
+            await _release_claim_once()
             raise
 
-        pending = _pending_from_scope(scope)
-        if pending is not None and not answered:
-            await _delete_claim(pending)
+        await _release_claim_once()
 
 
 async def purge_for_user(

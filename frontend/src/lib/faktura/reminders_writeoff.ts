@@ -7,7 +7,6 @@ import {
   createInvoiceReminder,
   getInvoiceReminders,
   previewInvoiceReminder,
-  reminderPdfUrl,
   writeOffInvoice,
   type Faktura,
   type ReminderKind,
@@ -19,8 +18,10 @@ import { isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
 import { isVatActiveOn } from '../oppgjor';
 import { defaultReminderKind } from '../purring';
-import { fillDefinitionList, link } from './dom';
+import { fillDefinitionList } from './dom';
+import { createDownloadButton, downloadReminderPdf } from './downloads';
 import {
+  formatMoney,
   localizedRatePercent,
   localizedReminderKindHint,
   localizedReminderKindLabel,
@@ -32,6 +33,7 @@ import type { FakturaContext } from './state';
 export function closeReminder(ctx: FakturaContext): void {
   ctx.state.reminding = null;
   ctx.state.reminderOverview = null;
+  ctx.state.reminderPreviewSeq += 1;
   show(ctx.dom.reminderCard, false);
   ctx.actions.syncOpenRowState();
 }
@@ -70,6 +72,7 @@ export async function openReminder(ctx: FakturaContext, item: Faktura): Promise<
     setStatus(ctx.dom.reminderStatus, '');
     renderReminderOverview(ctx, overview, true);
   } catch (error: unknown) {
+    if (ctx.state.reminding?.id !== item.id) return;
     setStatus(
       ctx.dom.reminderStatus,
       error instanceof ApiError
@@ -184,9 +187,14 @@ export function renderReminderOverview(ctx: FakturaContext, overview: ReminderOv
     li.append(
       kindSpan,
       details.join(', '),
-      link(
-        t('Last ned PDF', 'Download PDF'),
-        reminderPdfUrl(ctx.state.company.id, overview.document_id, rem.id),
+      createDownloadButton(t('Last ned PDF', 'Download PDF'), 'btn-link', (btn) =>
+        downloadReminderPdf(
+          ctx.state.company.id,
+          overview.document_id,
+          rem,
+          btn,
+          ctx.dom.reminderStatus,
+        ),
       ),
     );
     list.append(li);
@@ -240,7 +248,8 @@ export function updateReminderKindHints(ctx: FakturaContext): void {
 }
 
 export async function refreshReminderPreview(ctx: FakturaContext, syncDefaults: boolean): Promise<void> {
-  if (ctx.state.reminding === null) return;
+  const target = ctx.state.reminding;
+  if (target === null) return;
   const seq = ++ctx.state.reminderPreviewSeq;
   const kind = selectedReminderKind(ctx);
   const sentDate = ctx.dom.reminderSentInput.value || todayIso();
@@ -270,17 +279,17 @@ export async function refreshReminderPreview(ctx: FakturaContext, syncDefaults: 
   const newDueDate = !syncDefaults && ctx.dom.reminderDueInput.value !== '' ? ctx.dom.reminderDueInput.value : null;
 
   try {
-    const preview = await previewInvoiceReminder(ctx.state.company.id, ctx.state.reminding.id, {
+    const preview = await previewInvoiceReminder(ctx.state.company.id, target.id, {
       kind,
       sent_date: sentDate,
       new_due_date: newDueDate,
       fee_amount: feeAmount,
       include_interest: ctx.dom.reminderInterestInput.checked,
     });
-    if (seq !== ctx.state.reminderPreviewSeq) return;
+    if (seq !== ctx.state.reminderPreviewSeq || ctx.state.reminding?.id !== target.id) return;
     renderReminderPreview(ctx, preview, syncDefaults);
   } catch (error: unknown) {
-    if (seq !== ctx.state.reminderPreviewSeq) return;
+    if (seq !== ctx.state.reminderPreviewSeq || ctx.state.reminding?.id !== target.id) return;
     show(el('#reminder-preview-box'), true);
     el<HTMLDListElement>('#reminder-preview-summary').replaceChildren();
     el('#reminder-posting-note').textContent = '';
@@ -375,7 +384,8 @@ export function renderReminderPreview(ctx: FakturaContext, preview: ReminderPrev
 }
 
 export async function submitReminder(ctx: FakturaContext): Promise<void> {
-  if (ctx.state.reminding === null) return;
+  const target = ctx.state.reminding;
+  if (target === null || ctx.dom.reminderSubmit.disabled) return;
   const kind = selectedReminderKind(ctx);
   const sentDate = ctx.dom.reminderSentInput.value || todayIso();
   const newDueDate = ctx.dom.reminderDueInput.value || null;
@@ -406,8 +416,9 @@ export async function submitReminder(ctx: FakturaContext): Promise<void> {
     t('Oppretter purring og arkiverer PDF …', 'Creating reminder and archiving PDF …'),
     'ok',
   );
+  let created;
   try {
-    const created = await createInvoiceReminder(ctx.state.company.id, ctx.state.reminding.id, {
+    created = await createInvoiceReminder(ctx.state.company.id, target.id, {
       kind,
       sent_date: sentDate,
       new_due_date: newDueDate,
@@ -415,33 +426,44 @@ export async function submitReminder(ctx: FakturaContext): Promise<void> {
       include_interest: ctx.dom.reminderInterestInput.checked,
       note,
     });
-    const overview = await getInvoiceReminders(ctx.state.company.id, ctx.state.reminding.id);
-    ctx.state.reminderOverview = overview;
-    renderReminderOverview(ctx, overview, true);
-    const voucherNote =
-      created.voucher_no !== null
-        ? t(
-            ` Bilag ${created.voucher_no} er bokført.`,
-            ` Voucher ${created.voucher_no} has been posted.`,
-          )
-        : '';
-    setStatus(
-      ctx.dom.reminderStatus,
-      t(
-        `${localizedReminderKindLabel(created.kind)} nr. ${created.sequence_no} er opprettet og PDF er arkivert.${voucherNote}`,
-        `${localizedReminderKindLabel(created.kind)} #${created.sequence_no} has been created and the PDF is archived.${voucherNote}`,
-      ),
-      'ok',
-    );
   } catch (error: unknown) {
-    setStatus(
-      ctx.dom.reminderStatus,
-      error instanceof ApiError
-        ? error.message
-        : t('Purringen ble ikke opprettet.', 'Could not create the reminder.'),
-    );
-    ctx.dom.reminderSubmit.disabled = false;
+    if (ctx.state.reminding?.id === target.id) {
+      setStatus(
+        ctx.dom.reminderStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Purringen ble ikke opprettet.', 'Could not create the reminder.'),
+      );
+      ctx.dom.reminderSubmit.disabled = false;
+    }
     return;
+  }
+  // Keep post-create overview refresh outside the create try/catch so a reload
+  // hiccup or panel close never reports a created reminder as failed.
+  const voucherNote =
+    created.voucher_no !== null
+      ? t(
+          ` Bilag ${created.voucher_no} er bokført.`,
+          ` Voucher ${created.voucher_no} has been posted.`,
+        )
+      : '';
+  const createdMsg = t(
+    `${localizedReminderKindLabel(created.kind)} nr. ${created.sequence_no} er opprettet og PDF er arkivert.${voucherNote}`,
+    `${localizedReminderKindLabel(created.kind)} #${created.sequence_no} has been created and the PDF is archived.${voucherNote}`,
+  );
+  if (ctx.state.reminding?.id === target.id) {
+    try {
+      const overview = await getInvoiceReminders(ctx.state.company.id, target.id);
+      if (ctx.state.reminding?.id === target.id) {
+        ctx.state.reminderOverview = overview;
+        renderReminderOverview(ctx, overview, true);
+        setStatus(ctx.dom.reminderStatus, createdMsg, 'ok');
+      }
+    } catch {
+      if (ctx.state.reminding?.id === target.id) {
+        setStatus(ctx.dom.reminderStatus, createdMsg, 'ok');
+      }
+    }
   }
   await ctx.actions.refreshAfterPayment();
 }
@@ -470,10 +492,10 @@ export function openWriteOff(ctx: FakturaContext, item: Faktura): void {
   fillDefinitionList(el<HTMLDListElement>('#writeoff-summary'), [
     [t('Fakturanummer', 'Invoice number'), item.document_number ?? '-', null],
     [t('Kjøper', 'Buyer'), item.buyer_name, null],
-    [t('Opprinnelig beløp', 'Original amount'), kroner(item.gross_total), null],
+    [t('Opprinnelig beløp', 'Original amount'), formatMoney(item.gross_total, item.currency_code), null],
     [
       t('Utestående som tapsføres', 'Outstanding to write off'),
-      kroner(item.outstanding ?? item.gross_total),
+      formatMoney(item.outstanding ?? item.gross_total, item.currency_code),
       'warn',
     ],
   ]);
@@ -507,7 +529,8 @@ export function openWriteOff(ctx: FakturaContext, item: Faktura): void {
 }
 
 export async function submitWriteOff(ctx: FakturaContext): Promise<void> {
-  if (ctx.state.writingOff === null) return;
+  const target = ctx.state.writingOff;
+  if (target === null || ctx.dom.writeOffSubmit.disabled) return;
   const writtenOffOn = ctx.dom.writeOffDateInput.value || todayIso();
   const reclaimVat = ctx.dom.writeOffVatInput.checked && isVatActiveOn(ctx.state.company, writtenOffOn);
   const reason = ctx.dom.writeOffReasonInput.value.trim() || null;
@@ -515,36 +538,40 @@ export async function submitWriteOff(ctx: FakturaContext): Promise<void> {
   ctx.dom.writeOffSubmit.disabled = true;
   setStatus(ctx.dom.writeOffStatus, t('Bokfører tapsføring …', 'Posting bad-debt write-off …'), 'ok');
   try {
-    const result = await writeOffInvoice(ctx.state.company.id, ctx.state.writingOff.id, {
+    const result = await writeOffInvoice(ctx.state.company.id, target.id, {
       written_off_on: writtenOffOn,
       reclaim_vat: reclaimVat,
       reason,
     });
-    show(ctx.dom.writeOffForm, false);
-    show(el('#writeoff-done'), true);
-    const vatNote =
-      /[1-9]/.test(result.vat_reclaimed)
-        ? t(
-            ` og ${kroner(result.vat_reclaimed)} i tilbakeført mva (tap på krav, konto 2710)`,
-            ` and ${kroner(result.vat_reclaimed)} in reclaimed VAT (bad debt, account 2710)`,
-          )
-        : '';
-    setStatus(
-      ctx.dom.writeOffStatus,
-      t(
-        `Faktura ${result.document_number} er tapsført med bilag ${result.voucher_no}: ${kroner(result.net_loss)} på konto 7830${vatNote}.`,
-        `Invoice ${result.document_number} has been written off with voucher ${result.voucher_no}: ${kroner(result.net_loss)} on account 7830${vatNote}.`,
-      ),
-      'ok',
-    );
+    if (ctx.state.writingOff?.id === target.id) {
+      show(ctx.dom.writeOffForm, false);
+      show(el('#writeoff-done'), true);
+      const vatNote =
+        /[1-9]/.test(result.vat_reclaimed)
+          ? t(
+              ` og ${kroner(result.vat_reclaimed)} i tilbakeført mva (tap på krav, konto 2710)`,
+              ` and ${kroner(result.vat_reclaimed)} in reclaimed VAT (bad debt, account 2710)`,
+            )
+          : '';
+      setStatus(
+        ctx.dom.writeOffStatus,
+        t(
+          `Faktura ${result.document_number} er tapsført med bilag ${result.voucher_no}: ${kroner(result.net_loss)} på konto 7830${vatNote}.`,
+          `Invoice ${result.document_number} has been written off with voucher ${result.voucher_no}: ${kroner(result.net_loss)} on account 7830${vatNote}.`,
+        ),
+        'ok',
+      );
+    }
   } catch (error: unknown) {
-    setStatus(
-      ctx.dom.writeOffStatus,
-      error instanceof ApiError
-        ? error.message
-        : t('Tapsføringen feilet.', 'Write-off failed.'),
-    );
-    ctx.dom.writeOffSubmit.disabled = false;
+    if (ctx.state.writingOff?.id === target.id) {
+      setStatus(
+        ctx.dom.writeOffStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Tapsføringen feilet.', 'Write-off failed.'),
+      );
+      ctx.dom.writeOffSubmit.disabled = false;
+    }
     return;
   }
   await ctx.actions.refreshAfterPayment();

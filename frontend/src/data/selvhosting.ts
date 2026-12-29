@@ -6,7 +6,7 @@
 export const dockerCloneCmd = `git clone https://github.com/andreasviner/myntos.git
 cd myntos`;
 
-export const dockerInitCmd = `# Lager minimal .env med tilfeldig databasepassord og Fernet-krypteringsnøkler
+export const dockerInitCmd = `# Lager minimal .env med tilfeldig databasepassord og 6 Fernet-krypteringsnøkler
 ./scripts/init-selfhost.sh`;
 
 export const dockerUpCmd = `docker compose up -d --build`;
@@ -14,20 +14,20 @@ export const dockerUpCmd = `docker compose up -d --build`;
 export const dockerVerifyCmd = `# Sjekk at API-et svarer (features: {} betyr ren selvhostet kjerne uten KI-tillegg)
 curl -s http://localhost:8080/api/v1/health`;
 
-export const prodInitCmd = `# Sett ditt eget domene med en gang (setter ENVIRONMENT=production og CORS)
-./scripts/init-selfhost.sh https://regnskap.dittdomene.no`;
+export const prodInitCmd = `# Direkte HTTPS med automatisk Let's Encrypt via Caddy (aktiverer docker-compose.https.yml)
+./scripts/init-selfhost.sh https://regnskap.dittdomene.no
+docker compose up -d --build`;
 
-export const prodPortsSnippet = `    ports:
-      - "\${MYNTOS_HTTP_PORT:-80}:80"
-      - "443:443"`;
+export const prodProxyInitCmd = `# Bak eksisterende Nginx, Traefik eller Caddy på vertsmaskinen (binder til 127.0.0.1:8080)
+./scripts/init-selfhost.sh --behind-proxy https://regnskap.dittdomene.no
+docker compose up -d --build`;
 
 export const reverseProxyCaddy = `regnskap.dittdomene.no {
     reverse_proxy 127.0.0.1:8080
 }`;
 
-export const bareMetalBackend = `# 1. Installer avhengigheter og opprett tabeller i PostgreSQL
-cp .env.example .env
-# Rediger .env: DATABASE_URL, FRONTEND_BASE_URL, CORS_ORIGINS og Fernet-nøkler
+export const bareMetalBackend = `# 1. Generer .env (eller kopier .env.example) og opprett tabeller i PostgreSQL
+./scripts/init-selfhost.sh https://regnskap.dittdomene.no
 
 cd backend
 uv sync --no-dev
@@ -36,19 +36,29 @@ uv run uvicorn myntos.main:app --host 127.0.0.1 --port 8000 --proxy-headers`;
 
 export const bareMetalFrontend = `# 2. Bygg statisk nettapp (tom PUBLIC_API_BASE_URL bruker samme opphav via Caddy)
 cd ../frontend
-PUBLIC_API_BASE_URL="" pnpm install --frozen-lockfile
-PUBLIC_API_BASE_URL="" pnpm build`;
+pnpm install --frozen-lockfile
+PUBLIC_API_BASE_URL="" \\
+  PUBLIC_SITE_URL="https://regnskap.dittdomene.no" \\
+  PUBLIC_TIMELISTER_BASE_URL="" \\
+  PUBLIC_ANSATT_BASE_URL="" \\
+  PUBLIC_TRUSTPILOT_URL="" \\
+  pnpm build`;
 
 export const bareMetalCaddy = `regnskap.dittdomene.no {
-    encode zstd gzip
-
     handle /api/v1/* {
+        reverse_proxy 127.0.0.1:8000 {
+            flush_interval -1
+        }
+    }
+
+    @backendOAuth path /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/api/v1/mcp /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/api/v1/mcp /.well-known/openid-configuration /.well-known/openai-apps-challenge /authorize
+    handle @backendOAuth {
         reverse_proxy 127.0.0.1:8000
     }
 
     handle {
+        encode zstd gzip
         root * /sti/til/myntos/frontend/dist/client
-        try_files {path} {path}/ =404
         file_server
     }
 }`;
@@ -63,13 +73,14 @@ export const mcpConfigSnippet = `{
 
 export const driftKeyCmd = `docker compose exec backend python -m myntos.auth.operator`;
 
-export const backupCmd = `# 1. Database (PostgreSQL)
-docker compose exec -T db pg_dump -U myntos myntos \\
+export const backupCmd = `# 1. Database (PostgreSQL, med pipefail slik at feil aldri lager tom fil)
+set -o pipefail
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \\
   | gzip > "myntos-db-$(date +%F).sql.gz"
 
-# 2. Bilagsarkiv og krypteringsnøkler (ta vare på alle tre sammen)
-tar -czf "myntos-bilag-$(date +%F).tar.gz" \\
-  data/bilag .env secrets/`;
+# 2. Bilagsarkiv og krypteringsnøkler (ta vare på alle tre sammen, kun lesbar for deg)
+(umask 077 && tar -czf "myntos-bilag-$(date +%F).tar.gz" \\
+  data/bilag .env $([ -d secrets ] && echo secrets))`;
 
 export const upgradeCmd = `git pull
 docker compose up -d --build`;
@@ -81,7 +92,7 @@ export const quickSteps = [
   },
   {
     name: 'Lag konfigurasjon og krypteringsnøkler',
-    text: 'Kjør ./scripts/init-selfhost.sh for å generere .env med tilfeldig databasepassord og Fernet-nøkler for 2FA, lønn og webhooks.',
+    text: 'Kjør ./scripts/init-selfhost.sh for å generere .env med tilfeldig databasepassord og seks dedikerte Fernet-nøkler for 2FA, ID-porten, lønn, kryptert bilagslager, databasefelter og webhooks.',
   },
   {
     name: 'Start PostgreSQL, backend og nettapp',

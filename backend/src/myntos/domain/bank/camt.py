@@ -31,11 +31,14 @@ when they are present. A file that does not add up has been truncated, edited,
 or exported with a filter on, and reconciling the register against it would
 mark entries as matched against an account that never looked like that.
 
-**Kroner only, for now.** An entry or an account in another currency is
-refused with the entry named. The register can post a foreign-currency purchase
-from an invoice, but a bank line carries the charged amount in the account's
-currency and nothing else, and guessing a conversion here would put a figure in
-the ledger that no document states.
+**Single supported currency per statement, converted to NOK on import.** Every
+statement must use one ISO 4217 currency from :data:`SUPPORTED_STATEMENT_CURRENCIES`
+(NOK plus major Norges Bank FX currencies), and every balance and entry in a
+statement must agree on that currency so the arithmetic holds to the øre.
+Unsupported or mixed currencies are refused whole rather than skipped; foreign-
+currency statements are then converted to NOK via :func:`convert_statement_to_nok`
+using Norges Bank daily rates or a caller-supplied exchange rate while preserving
+``original_currency``, ``original_amount``, and ``exchange_rate`` on each entry.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.parsers import expat
 
 from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_bytes
+from myntos.core.xml_safe import local_name as _local
 from myntos.domain.bank.errors import (
     InvalidBankStatementError,
     UnbalancedBankStatementError,
@@ -62,6 +66,8 @@ from myntos.domain.ledger.errors import InvalidBankAccountError
 NOK = "NOK"
 ZERO = Decimal("0.00")
 _ORE = Decimal("0.01")
+MAX_CAMT_STATEMENTS = 500
+MAX_CAMT_ENTRIES = 25_000
 
 # Supported ISO 4217 currencies for camt.053 statements (NOK plus Norges Bank / major FX).
 SUPPORTED_STATEMENT_CURRENCIES: frozenset[str] = frozenset(
@@ -197,10 +203,6 @@ def _parse_xml(content: bytes) -> ET.Element:
         raise InvalidBankStatementError(
             "filen er ikke gyldig XML. Last ned kontoutskriften på nytt fra nettbanken"
         ) from error
-
-
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
 
 
 def _namespace(tag: str) -> str:
@@ -366,6 +368,8 @@ def _entry(element: ET.Element, *, index: int, statement_currency: str) -> Parse
         return None
 
     amount, currency = _amount(_child(element, "Amt"), where=where)
+    if amount <= ZERO:
+        raise InvalidBankStatementError(f"{where} har et ugyldig beløp: {amount}")
     _require_supported_currency(currency, where=where)
     _require_matching_currency(currency, expected=statement_currency, where=where)
     direction = _sign(element, where=where)
@@ -501,6 +505,11 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
     entries: list[ParsedEntry] = []
     skipped = 0
     for index, raw in enumerate(_children(element, "Ntry"), start=1):
+        if index > MAX_CAMT_ENTRIES:
+            raise InvalidBankStatementError(
+                f"kontoutskriften har flere enn {MAX_CAMT_ENTRIES} posteringer. "
+                "Eksporter en kortere periode"
+            )
         entry = _entry(raw, index=index, statement_currency=statement_currency)
         if entry is None:
             skipped += 1
@@ -528,7 +537,15 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
     if from_date is None and opening_date is not None:
         # PRCD is dated the day it closed, which is the day before this period.
         uses_previous_close = _balance(element, ("OPBD",)) is None
-        from_date = opening_date + timedelta(days=1) if uses_previous_close else opening_date
+        if uses_previous_close:
+            try:
+                from_date = opening_date + timedelta(days=1)
+            except OverflowError as error:
+                raise InvalidBankStatementError(
+                    f"ugyldig dato i kontoutskriften: {opening_date.isoformat()}"
+                ) from error
+        else:
+            from_date = opening_date
     if to_date is None:
         to_date = closing_date
     booked = [e.booking_date for e in entries]
@@ -564,6 +581,8 @@ def convert_entry_to_nok(entry: ParsedEntry, *, exchange_rate: Decimal) -> Parse
         nok_amount = (orig_amount * exchange_rate).quantize(_ORE, rounding=ROUND_HALF_UP)
     except InvalidOperation as error:
         raise InvalidBankStatementError("ugyldig omregnet beløp i NOK") from error
+    if not nok_amount.is_finite() or abs(nok_amount.adjusted()) > 15:
+        raise InvalidBankStatementError("ugyldig omregnet beløp i NOK")
     if nok_amount <= ZERO:
         raise InvalidBankStatementError("omregnet beløp i NOK ble null eller negativt")
     fx_note = f"({orig_currency} {orig_amount:.2f} @ {exchange_rate})"
@@ -620,6 +639,13 @@ def convert_statement_to_nok(
         )
     except InvalidOperation as error:
         raise InvalidBankStatementError("ugyldig omregnet saldo i NOK") from error
+    if (
+        not opening_nok.is_finite()
+        or abs(opening_nok.adjusted()) > 15
+        or not closing_nok.is_finite()
+        or abs(closing_nok.adjusted()) > 15
+    ):
+        raise InvalidBankStatementError("ugyldig omregnet saldo i NOK")
     return replace(
         statement,
         opening_balance=opening_nok,
@@ -661,12 +687,26 @@ def parse(content: bytes) -> ParsedFile:
     statements = list(_children(body, "Stmt")) if body is not None else []
     if not statements:
         raise InvalidBankStatementError("filen inneholder ingen kontoutskrift")
+    if len(statements) > MAX_CAMT_STATEMENTS:
+        raise InvalidBankStatementError(
+            f"filen inneholder flere enn {MAX_CAMT_STATEMENTS} kontoutskrifter. "
+            "Eksporter en kortere periode"
+        )
+    parsed_statements: list[ParsedStatement] = []
+    total_entries = 0
+    for number, element in enumerate(statements, 1):
+        parsed_stmt = _statement(element, number=number)
+        total_entries += len(parsed_stmt.entries) + parsed_stmt.skipped_unbooked
+        if total_entries > MAX_CAMT_ENTRIES:
+            raise InvalidBankStatementError(
+                f"kontoutskriften har flere enn {MAX_CAMT_ENTRIES} posteringer. "
+                "Eksporter en kortere periode"
+            )
+        parsed_statements.append(parsed_stmt)
     return ParsedFile(
         message_id=_text(body, "GrpHdr", "MsgId"),
         version=f"001.{version}",
-        statements=tuple(
-            _statement(element, number=number) for number, element in enumerate(statements, 1)
-        ),
+        statements=tuple(parsed_statements),
     )
 
 

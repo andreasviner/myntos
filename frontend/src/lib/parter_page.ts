@@ -78,15 +78,22 @@ export function renderRegisterDetails(container: HTMLElement, result: RegisterCh
   if (result.registered_name !== null) {
     const meta = document.createElement('p');
     meta.className = 'reg-meta';
+    const nameSpan = document.createElement('span');
+    nameSpan.setAttribute('data-no-translate', '');
+    nameSpan.textContent = result.registered_name;
+    meta.append(nameSpan);
     const vatText =
       result.registered_in_vat_register === true
         ? t('Mva-registrert', 'VAT registered')
         : result.registered_in_vat_register === false
           ? t('Ikke i mva-registeret', 'Not in VAT register')
           : '';
-    meta.textContent = [result.registered_name, result.organisation_form, vatText]
-      .filter((part) => part !== null && part !== '')
-      .join(' / ');
+    const extraParts = [result.organisation_form, vatText].filter(
+      (part): part is string => part !== null && part !== '',
+    );
+    if (extraParts.length > 0) {
+      meta.append(` / ${extraParts.join(' / ')}`);
+    }
     container.append(meta);
   } else if (result.unavailable_message !== null) {
     const meta = document.createElement('p');

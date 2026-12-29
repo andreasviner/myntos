@@ -22,7 +22,6 @@ export {
   OFFLINE_SCENARIOS,
 } from './kontohjelp/offline_data';
 export {
-  APP_PATH_LABELS,
   HELP_AREA_LABELS,
   ROUTE_HELP_FALLBACK,
   appPathLabel,

@@ -1,7 +1,7 @@
 ---
-import '../styles/kontoplan-print.css';
-import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import Loader from '../components/Loader.astro';
+import '../styles/kontoplan-print.css';
 ---
 
 <BaseLayout
@@ -298,6 +298,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Landbruk,
     type LedgerAccount,
   } from '../lib/api';
+  import { createRequestSequence, refreshAfterWrite, runLatest } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, osloToday } from '../lib/format';
@@ -310,7 +311,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const addGrouping = el<HTMLSelectElement>('#add-grouping');
   const addStatus = el<HTMLParagraphElement>('#add-status');
 
-  let company: Company;
+  let company: Company | undefined;
   let year = Number(osloToday().slice(0, 4));
   let plan: Kontoplan | null = null;
   // Den ene raden som er åpen for redigering, og hva som redigeres i den.
@@ -318,7 +319,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // Spurt der svaret brukes, aldri tatt vare på: selskapet på skjermen kan
   // bytte, og en tillatelse kopiert ut før det er en tillatelse for et annet.
-  const mayChange = (): boolean => canInCompany(company, 'ledger:chart');
+  const mayChange = (): boolean => company !== undefined && canInCompany(company, 'ledger:chart');
 
   const pairKey = (category: string, code: string): string => `${category}|${code}`;
 
@@ -348,26 +349,53 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function button(label: string, onClick: () => void, primary = false): HTMLButtonElement {
+  function button(
+    label: string,
+    onClick: (btn: HTMLButtonElement) => void,
+    primary = false,
+  ): HTMLButtonElement {
     const node = document.createElement('button');
     node.type = 'button';
     node.className = `btn ${primary ? 'btn-primary' : 'btn-ghost'} btn-small`;
     node.textContent = label;
-    node.addEventListener('click', onClick);
+    node.addEventListener('click', () => onClick(node));
     return node;
   }
 
-  async function act(work: () => Promise<Kontoplan | void>, done = 'Lagret.'): Promise<void> {
+  async function act(
+    work: () => Promise<Kontoplan | void>,
+    done = 'Lagret.',
+    trigger?: HTMLButtonElement,
+  ): Promise<void> {
+    if (company === undefined || !mayChange() || trigger?.disabled) return;
+    const companyId = company.id;
+    if (trigger) trigger.disabled = true;
+    const targetYear = year;
     setStatus(tableStatus, '');
+    let committed = false;
     try {
       const answer = await work();
+      committed = true;
+      if (targetYear !== year) return;
       editing = null;
-      if (answer) plan = answer;
-      else plan = await getKontoplan(company.id, year);
-      render();
-      setStatus(tableStatus, done, 'ok');
+      if (answer) {
+        refreshSeq.invalidate();
+        plan = answer;
+        render();
+        setStatus(tableStatus, done, 'ok');
+      } else {
+        await refreshAfterWrite(async () => {
+          const fetched = await getKontoplan(companyId, targetYear);
+          if (targetYear !== year) return;
+          refreshSeq.invalidate();
+          plan = fetched;
+          render();
+        }, tableStatus, done);
+      }
     } catch (error: unknown) {
       setStatus(tableStatus, error instanceof ApiError ? error.message : 'Ble ikke lagret.');
+    } finally {
+      if (trigger && !committed) trigger.disabled = false;
     }
   }
 
@@ -385,14 +413,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         select,
         button(
           'Lagre',
-          () => {
+          (btn) => {
             const [category, code] = select.value.split('|');
-            void act(() =>
-              setGrouping(company.id, account.id, {
-                year,
-                grouping_category: category ?? '',
-                grouping_code: code ?? '',
-              }),
+            void act(
+              () =>
+                setGrouping(company!.id, account.id, {
+                  year,
+                  grouping_category: category ?? '',
+                  grouping_code: code ?? '',
+                }),
+              'Lagret.',
+              btn,
             );
           },
           true,
@@ -432,14 +463,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         input,
         button(
           'Lagre',
-          () => {
+          (btn) => {
             const description = input.value.trim();
             if (!description) {
               setStatus(tableStatus, 'Kontoen må ha et navn.');
               input.focus();
               return;
             }
-            void act(() => updateAccount(company.id, account.id, year, { description }));
+            void act(
+              () => updateAccount(company!.id, account.id, year, { description }),
+              'Lagret.',
+              btn,
+            );
           },
           true,
         ),
@@ -510,11 +545,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
         if (!account.is_locked) {
           wrap.append(
-            button(account.is_active ? 'Deaktiver' : 'Aktiver', () => {
+            button(account.is_active ? 'Deaktiver' : 'Aktiver', (btn) => {
               void act(
                 () =>
-                  updateAccount(company.id, account.id, year, { is_active: !account.is_active }),
+                  updateAccount(company!.id, account.id, year, { is_active: !account.is_active }),
                 account.is_active ? 'Deaktivert. Kontoen tilbys ikke i nye føringer.' : 'Aktivert.',
+                btn,
               );
             }),
           );
@@ -523,15 +559,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // også, men en knapp som alltid gir feil er ikke verdt å vise.
         if (!account.is_locked && /^[12]/.test(account.number)) {
           wrap.append(
-            button(account.is_bank_account ? 'Ikke bankkonto' : 'Merk som bankkonto', () => {
+            button(account.is_bank_account ? 'Ikke bankkonto' : 'Merk som bankkonto', (btn) => {
               void act(
                 () =>
-                  updateAccount(company.id, account.id, year, {
+                  updateAccount(company!.id, account.id, year, {
                     is_bank_account: !account.is_bank_account,
                   }),
                 account.is_bank_account
                   ? 'Ikke lenger bankkonto. Oversikten regner ikke kontoen med i banken.'
                   : 'Merket som bankkonto. Oversikten regner kontoen med i banken.',
+                btn,
               );
             }),
           );
@@ -539,17 +576,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // Slett bare det som aldri har vært brukt; resten deaktiveres.
         if (!account.is_locked && !account.has_postings) {
           wrap.append(
-            button('Slett', () => {
-              if (
-                !window.confirm(
-                  t(
-                    `Slette konto ${account.number} ${account.description}?`,
-                    `Delete account ${account.number} ${account.description}?`,
-                  ),
-                )
-              )
-                return;
-              void act(() => deleteAccount(company.id, account.id), 'Slettet.');
+            button('Slett', (btn) => {
+              if (!window.confirm(t(`Slette konto ${account.number} ${account.description}?`, `Delete account ${account.number} ${account.description}?`))) return;
+              void act(() => deleteAccount(company!.id, account.id), 'Slettet.', btn);
             }),
           );
         }
@@ -560,33 +589,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  async function refresh(): Promise<void> {
-    el('#year').textContent = String(year);
-    el<HTMLAnchorElement>('#kontoplan-csv-btn').href = kontoplanCsvUrl(company.id, year);
+  const refreshSeq = createRequestSequence();
+
+  async function refresh(throwOnError = false): Promise<void> {
+    if (company === undefined) return;
+    const companyId = company.id;
+    const targetYear = year;
+    el('#year').textContent = String(targetYear);
+    el<HTMLAnchorElement>('#kontoplan-csv-btn').href = kontoplanCsvUrl(companyId, targetYear);
     setStatus(pageStatus, '');
-    try {
-      plan = await getKontoplan(company.id, year);
-      el<HTMLAnchorElement>('#kontoplan-csv-btn').href = kontoplanCsvUrl(company.id, plan.year);
-      editing = null;
-      render();
-      show(el('#content'), true);
-    } catch (error: unknown) {
-      show(el('#content'), false);
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet kontoplanen.');
-    }
+    await runLatest(
+      refreshSeq,
+      () => getKontoplan(companyId, targetYear),
+      (fetched) => {
+        plan = fetched;
+        el<HTMLAnchorElement>('#kontoplan-csv-btn').href = kontoplanCsvUrl(companyId, plan.year);
+        editing = null;
+        render();
+        show(el('#content'), true);
+      },
+      (error) => {
+        show(el('#content'), false);
+        setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet kontoplanen.');
+      },
+      throwOnError,
+    );
   }
 
   // Forslaget til post følger nummeret, men overstyrer ikke et valg personen
   // alt har gjort i listen.
   let pickedByHand = false;
-  addGrouping.addEventListener('change', () => {
-    pickedByHand = true;
-  });
+  const suggestSeq = createRequestSequence();
+  addGrouping.addEventListener('change', () => { pickedByHand = true; suggestSeq.invalidate(); });
   addForm.querySelector<HTMLInputElement>('input[name="number"]')?.addEventListener('input', (event) => {
     const value = (event.target as HTMLInputElement).value.trim();
-    if (!/^\d{4}$/.test(value) || pickedByHand) return;
-    void suggestAccount(company.id, value, year)
+    if (company === undefined || !/^\d{4}$/.test(value) || pickedByHand) { suggestSeq.invalidate(); return; }
+    const ticket = suggestSeq.next();
+    const targetYear = year;
+    void suggestAccount(company.id, value, targetYear)
       .then((suggestion) => {
+        if (!suggestSeq.isCurrent(ticket) || pickedByHand || targetYear !== year) return;
         const key = pairKey(suggestion.grouping_category, suggestion.grouping_code);
         if ([...addGrouping.options].some((item) => item.value === key)) addGrouping.value = key;
         el('#add-hint').textContent =
@@ -594,12 +636,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           'Et forslag, ikke en avgjørelse: velg en annen post hvis den passer bedre.';
       })
       .catch((error: unknown) => {
-        el('#add-hint').textContent = error instanceof ApiError ? error.message : '';
+        if (suggestSeq.isCurrent(ticket)) el('#add-hint').textContent = error instanceof ApiError ? error.message : '';
       });
   });
 
   addForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (company === undefined || !mayChange()) return;
     const data = new FormData(addForm);
     const number = String(data.get('number') ?? '').trim();
     const description = String(data.get('description') ?? '').trim();
@@ -615,27 +658,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     const [category, code] = String(data.get('grouping') ?? '').split('|');
     const submit = el<HTMLButtonElement>('#add-submit');
+    if (submit.disabled) return;
     submit.disabled = true;
+    const targetYear = year;
     setStatus(addStatus, '');
-    void createAccount(company.id, year, {
+    void createAccount(company.id, targetYear, {
       number,
       description,
       grouping_category: pickedByHand ? (category ?? null) : null,
       grouping_code: pickedByHand ? (code ?? null) : null,
     })
       .then((answer) => {
-        plan = answer;
         addForm.reset();
         pickedByHand = false;
-        render();
+        suggestSeq.invalidate();
+        if (targetYear === year) { refreshSeq.invalidate(); plan = answer; render(); }
         setStatus(addStatus, 'Kontoen er lagt til.', 'ok');
       })
-      .catch((error: unknown) => {
-        setStatus(addStatus, error instanceof ApiError ? error.message : 'Kontoen ble ikke lagt til.');
-      })
-      .finally(() => {
-        submit.disabled = false;
-      });
+      .catch((error: unknown) => setStatus(addStatus, error instanceof ApiError ? error.message : 'Kontoen ble ikke lagt til.'))
+      .finally(() => { submit.disabled = false; });
   });
 
   // --- Landbruk ---------------------------------------------------------------
@@ -687,14 +728,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function switchLandbruk(enabled: boolean | null): Promise<void> {
+    if (company === undefined || !mayChange()) return;
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('#landbruk-actions button')];
+    if (buttons.some((btn) => btn.disabled)) return;
     for (const button of buttons) button.disabled = true;
     setStatus(el('#landbruk-status'), '');
     try {
       const state = await setLandbruk(company.id, enabled);
       showLandbruk(state);
-      setStatus(el('#landbruk-status'), landbrukResult(state), 'ok');
-      await refresh();
+      await refreshAfterWrite(() => refresh(true), el('#landbruk-status'), landbrukResult(state));
     } catch (error: unknown) {
       setStatus(
         el('#landbruk-status'),
@@ -710,6 +752,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#landbruk-auto').addEventListener('click', () => void switchLandbruk(null));
 
   function changeYear(step: number): void {
+    if (company === undefined) return;
     year += step;
     void refresh();
   }

@@ -14,7 +14,8 @@ from dataclasses import asdict
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from myntos.api.deps import KEY_READ, CurrentUser
+from myntos.api.deps import KEY_READ, CurrentUser, DbSession
+from myntos.db.session import release_db_before_io
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.integrations import brreg
@@ -109,6 +110,7 @@ class RoleResponse(BaseModel):
 @router.get("/enhetsregisteret", openapi_extra=KEY_READ)
 async def search_units(
     _user: CurrentUser,
+    db: DbSession,
     q: str = Query(
         ...,
         min_length=2,
@@ -136,9 +138,10 @@ async def search_units(
     unknown or the unit was deleted). Returns 502 ``register_unavailable`` if
     Brønnøysundregistrene cannot be reached.
     """
-    query = q.strip()
+    query = brreg.clean_search_query(q)
     if len(query) < 2:
         return []
+    await release_db_before_io(db)
     compact = query.replace(" ", "")
     if len(compact) == 9 and compact.isascii() and compact.isdigit():
         try:
@@ -151,7 +154,7 @@ async def search_units(
 
 
 @router.get("/enhetsregisteret/{orgnr}", openapi_extra=KEY_READ)
-async def lookup_unit(orgnr: str, _user: CurrentUser) -> RegisteredUnitResponse:
+async def lookup_unit(orgnr: str, _user: CurrentUser, db: DbSession) -> RegisteredUnitResponse:
     """Look up a registered unit by its organisasjonsnummer.
 
     The check digit is verified here rather than left to the register, so a
@@ -166,7 +169,9 @@ async def lookup_unit(orgnr: str, _user: CurrentUser) -> RegisteredUnitResponse:
     410 ``unit_deleted`` when the register answers a deleted unit in its older
     way, without a name.
     """
-    unit = await brreg.lookup_unit(validate_orgnr(orgnr))
+    number = validate_orgnr(orgnr)
+    await release_db_before_io(db)
+    unit = await brreg.lookup_unit(number)
     # Spelled out as a mapping rather than field by field because the response
     # model is deliberately the same shape: any divergence should be a decision,
     # and this fails loudly the moment one is introduced by accident.
@@ -174,7 +179,7 @@ async def lookup_unit(orgnr: str, _user: CurrentUser) -> RegisteredUnitResponse:
 
 
 @router.get("/enhetsregisteret/{orgnr}/roller", openapi_extra=KEY_READ)
-async def lookup_roles(orgnr: str, _user: CurrentUser) -> list[RoleResponse]:
+async def lookup_roles(orgnr: str, _user: CurrentUser, db: DbSession) -> list[RoleResponse]:
     """Who holds a registered role in the unit: styre, daglig leder, revisor…
 
     A separate call rather than part of the lookup above, because it is a second
@@ -190,6 +195,7 @@ async def lookup_roles(orgnr: str, _user: CurrentUser) -> list[RoleResponse]:
     nothing registered, and a missing role list is not a missing company.
     """
     number = validate_orgnr(orgnr)
+    await release_db_before_io(db)
     unit = await brreg.lookup_unit(number)
     roles = await brreg.fetch_roles(number, parent_orgnr=unit.parent_orgnr)
     # Field by field, unlike the unit above, because the shapes deliberately

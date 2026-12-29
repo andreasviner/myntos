@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TextIO
@@ -91,6 +91,21 @@ _FALSE_ENV_VALUES = frozenset({"0", "false", "no", "off", "never"})
 _TRUE_ENV_VALUES = frozenset({"1", "true", "yes", "on", "always"})
 
 
+async def _dispose_leader_lock(conn: AsyncConnection | None, engine: AsyncEngine) -> None:
+    """Close and dispose a standalone PostgreSQL leader-lock connection and engine."""
+    try:
+        if conn is not None:
+            try:
+                await conn.close()
+            except Exception:
+                logger.warning("Could not close leader lock connection", exc_info=True)
+    finally:
+        try:
+            await engine.dispose()
+        except Exception:
+            logger.warning("Could not dispose leader lock engine", exc_info=True)
+
+
 class _BackgroundLeaderLock:
     """Dedicated ``AUTOCOMMIT`` ``NullPool`` PostgreSQL connection holding the leader lock.
 
@@ -119,14 +134,7 @@ class _BackgroundLeaderLock:
         except Exception:
             logger.warning("Could not unlock PostgreSQL background leader lock", exc_info=True)
         finally:
-            try:
-                await self.connection.close()
-            except Exception:
-                logger.warning("Could not close leader lock connection", exc_info=True)
-            try:
-                await self._engine.dispose()
-            except Exception:
-                logger.warning("Could not dispose leader lock engine", exc_info=True)
+            await _dispose_leader_lock(self.connection, self._engine)
 
 
 def _background_tasks_mode() -> str:
@@ -181,7 +189,7 @@ async def _acquire_background_leader_lock(
         return False, None
 
     url = get_settings().database_url
-    if url.startswith("sqlite"):
+    if url.strip().lower().startswith("sqlite"):
         return True, None
     if is_pooled_database_url(url):
         logger.warning(
@@ -201,25 +209,18 @@ async def _acquire_background_leader_lock(
                 {"lock_key": _BACKGROUND_LEADER_LOCK_KEY},
             )
         )
-    except Exception:  # never block startup if advisory lock lookup fails transiently
+    except BaseException as exc:
+        await _dispose_leader_lock(conn, lock_engine)
+        if not isinstance(exc, Exception):
+            raise
         logger.warning(
             "Could not acquire PostgreSQL background leader lock; starting sweeps anyway",
             exc_info=True,
         )
-        if conn is not None:
-            try:
-                await conn.close()
-            except Exception:
-                logger.warning("Could not close failed leader lock connection", exc_info=True)
-        try:
-            await lock_engine.dispose()
-        except Exception:
-            logger.warning("Could not dispose failed leader lock engine", exc_info=True)
         return True, None
 
     if not acquired:
-        await conn.close()
-        await lock_engine.dispose()
+        await _dispose_leader_lock(conn, lock_engine)
         logger.info(
             "Background singleton sweep lock held by another worker; "
             "running web-only in this worker"
@@ -233,36 +234,32 @@ _MIB = 1024 * 1024
 # export as it downloads (saft/intake.py), and reads its body only once it
 # knows who is sending it (api/v1/saft_innlesing.py). First, so the wider
 # pattern below does not claim it.
-_IMPORT_UPLOAD_PATH = re.compile(r"^/api/v1/companies/\d+/(saft/innlesing|import/gjenkjenn)$")
+_IMPORT_UPLOAD_PATH = re.compile(r"^/api/v1/companies/\d+/(saft/innlesing|import/gjenkjenn)\Z")
 # The other routes that read the previous program's files, the one upload
 # bigger than a few bilag: a SAF-T file read in the request, and Tripletex's
 # printout of the vouchers with their attachments (saft/vedlegg), which is
 # about as large for a year. FastAPI reads these bodies before it knows who
 # sent them, so their ceiling stays at what Altinn takes in one attachment.
 _SAFT_UPLOAD_PATHS = re.compile(
-    r"^/api/v1/companies/\d+/(saft/|inngaende-balanse/saft$|utvidet/migrering/bilag-zip$)"
+    r"^/api/v1/companies/\d+/(saft/|inngaende-balanse/saft\Z|utvidet/migrering/bilag-zip\Z)"
 )
 # Inbound email webhook receives raw RFC 5322 MIME (not multipart/form-data)
 # up to Cloudflare Email Routing's 25 MiB ceiling plus framing.
-_INBOUND_EMAIL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/inbound-email$")
+_INBOUND_EMAIL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/inbound-email\Z")
 # Remote MCP JSON-RPC carries base64-encoded documents up to 25 MiB (~33.3 MiB
 # base64 + JSON envelope) for ``upload_to_mottak``; mcp_routes.py enforces the
 # strict 2 MiB cap for every other MCP request after auth.
-_MCP_PATH = re.compile(r"^/api/v1/mcp$")
+_MCP_PATH = re.compile(r"^/api/v1/mcp\Z")
 _MCP_UPLOAD_MAX_BODY_BYTES = 35 * _MIB
 # Only company-scoped routes accept 64 MiB multipart file uploads; public/auth/
 # webhook routes never get elevated by sending Content-Type: multipart/*.
 # Optional feedback screenshots use a dedicated 5 MiB multipart ceiling gated by
 # the one-time feedback reference.
-_FEEDBACK_SCREENSHOT_PATH = re.compile(r"^/api/v1/tilbakemeldinger/[^/]+/skjermbilde$")
+_FEEDBACK_SCREENSHOT_PATH = re.compile(r"^/api/v1/tilbakemeldinger/[^/\r\n]+/skjermbilde\Z")
 _COMPANY_UPLOAD_PATHS = re.compile(r"^/api/v1/companies/\d+/")
-_ADEMICO_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ademico$")
-_ZTL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ztl$")
-_CONNECTOR_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/koblinger/[^/]+$")
-
-# Where production answers, named in the published document so that a client
-# generated from it, or an agent reading it cold, calls the right host.
-PUBLIC_API_URL = "https://api.myntos.no"
+_ADEMICO_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ademico\Z")
+_ZTL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ztl\Z")
+_CONNECTOR_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/koblinger/[^/\r\n]+\Z")
 
 # The first thing a developer or an agent reads in /api/v1/openapi.json, so it
 # says what the rest of the document assumes: the key extensions on every
@@ -306,10 +303,10 @@ keys (`myntos_ik_…`).
 """
 
 
-def _openapi_description(brand: ext.BrandConfig) -> str:
-    """Render the OpenAPI description for the active deployment brand."""
-    website = brand.website_url.rstrip("/")
-    return _DESCRIPTION_TEMPLATE.format(brand_name=brand.name, website=website)
+def _openapi_description(brand: ext.BrandConfig, *, website: str | None = None) -> str:
+    """Render the OpenAPI description for the active deployment."""
+    resolved_website = (website or brand.website_url).rstrip("/")
+    return _DESCRIPTION_TEMPLATE.format(brand_name=brand.name, website=resolved_website)
 
 
 def _supervise_task(task: asyncio.Task[object], *, name: str, is_recorder: bool = False) -> None:
@@ -367,116 +364,116 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Through the dependencies, so a test's database is the one looked in and
     # its store the one the old program's documents are put in.
     sessions = app.dependency_overrides.get(get_import_sessions, get_import_sessions)
-    try:
-        if sessions is get_import_sessions:
-            async with get_engine().connect() as connection:
-                await connection.execute(text("select 1"))
-                drift = await verify_async_connection(connection)
-                if not drift.ok:
-                    logger.error(
-                        "Database schema mismatch detected at startup: %s",
-                        drift.format_report(),
-                    )
-        else:
-            async with sessions()() as session:
-                await session.execute(text("select 1"))
-    except Exception:  # startup must survive a database that is briefly unreachable
-        logger.warning("Could not reach the database at startup", exc_info=True)
-    storage = app.dependency_overrides.get(get_document_storage, get_document_storage)
-    working = app.dependency_overrides.get(get_working_files, get_working_files)
     saft_resuming: asyncio.Task[object] | None = None
-    run_singleton_sweeps, leader_lock_conn = await _acquire_background_leader_lock(
-        use_real_engine=sessions is get_import_sessions
-    )
-    # The error log's counts are written every few seconds and once more on
-    # the way out, so a restart loses none of what was counted
-    # (docs/operator.md). The mailer through the dependencies too, so a test's
-    # outbox gets the operator's notice and no real mail leaves a test run.
-    mailer = app.dependency_overrides.get(get_mailer, get_mailer)()
-    recording = loop.create_task(recorder.store_regularly(sessions(), mailer))
-    supervised_list: list[tuple[str, asyncio.Task[object], bool]] = [
-        ("recording", recording, True),
-    ]
-    if run_singleton_sweeps:
-        saft_resuming = jobs.resume_in_background(sessions, storage, working)
-        plugin_ctx = ext.PluginLifespanContext(
-            app=app,
-            loop=loop,
-            sessions=sessions,
-            storage=storage,
-            working=working,
-            mailer=mailer,
-        )
-        purging = loop.create_task(_purge_daily(sessions, storage, working, plugin_ctx))
-        # Ademico pushes deliveries and received EHF to the webhook as they
-        # happen; this sweep, every 30 minutes, finds whatever no push brought.
-        peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
-        # ZTL pushes lifecycle events to /api/v1/webhooks/ztl; this hourly sweep
-        # reconciles missed updates, consent expiries, and unattended AIS syncs.
-        ztl_sweeping = loop.create_task(ztl_sync.sweep_regularly(sessions(), storage))
-        connector_sweeping = loop.create_task(koblinger_sync.sweep_regularly(sessions))
-        recurring_sweeping = loop.create_task(recurring_service.sweep_regularly(sessions, storage))
-        auto_purring_sweeping = loop.create_task(mass_service.sweep_regularly(sessions, storage))
-        notification_sweeping = loop.create_task(notifications_service.sweep_regularly(sessions))
-        webhook_sweeping = loop.create_task(webhook_service.sweep_regularly(sessions()))
-        status_recording = loop.create_task(status_service.record_regularly(sessions()))
-
-        supervised_list.extend(
-            [
-                ("saft_resuming", saft_resuming, False),
-                ("purging", purging, False),
-                ("peppol_sweeping", peppol_sweeping, False),
-                ("ztl_sweeping", ztl_sweeping, False),
-                ("connector_sweeping", connector_sweeping, False),
-                ("recurring_sweeping", recurring_sweeping, False),
-                ("auto_purring_sweeping", auto_purring_sweeping, False),
-                ("notification_sweeping", notification_sweeping, False),
-                ("webhook_sweeping", webhook_sweeping, False),
-                ("status_recording", status_recording, False),
-            ]
-        )
-        for plugin in ext.loaded_plugins():
-            supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
-    if sessions is get_import_sessions:
-        oidc_warming = loop.create_task(warm_configured_providers())
-        supervised_list.append(("oidc_warming", oidc_warming, False))
-    supervised = tuple(supervised_list)
-    for task_name, task, is_recorder in supervised:
-        _supervise_task(task, name=task_name, is_recorder=is_recorder)
-
+    leader_lock_conn: _BackgroundLeaderLock | None = None
+    supervised_list: list[tuple[str, asyncio.Task[object], bool]] = []
+    mailer = None
     try:
+        try:
+            if sessions is get_import_sessions:
+                async with get_engine().connect() as connection:
+                    await connection.execute(text("select 1"))
+                    drift = await verify_async_connection(connection)
+                    if not drift.ok:
+                        logger.error(
+                            "Database schema mismatch detected at startup: %s",
+                            drift.format_report(),
+                        )
+            else:
+                async with sessions()() as session:
+                    await session.execute(text("select 1"))
+        except Exception:  # startup must survive a database that is briefly unreachable
+            logger.warning("Could not reach the database at startup", exc_info=True)
+        storage = app.dependency_overrides.get(get_document_storage, get_document_storage)
+        working = app.dependency_overrides.get(get_working_files, get_working_files)
+        run_singleton_sweeps, leader_lock_conn = await _acquire_background_leader_lock(
+            use_real_engine=sessions is get_import_sessions
+        )
+        # The error log's counts are written every few seconds and once more on
+        # the way out, so a restart loses none of what was counted
+        # (docs/operator.md). The mailer through the dependencies too, so a test's
+        # outbox gets the operator's notice and no real mail leaves a test run.
+        mailer = app.dependency_overrides.get(get_mailer, get_mailer)()
+        recording = loop.create_task(recorder.store_regularly(sessions(), mailer))
+        supervised_list.append(("recording", recording, True))
+        if run_singleton_sweeps:
+            saft_resuming = jobs.resume_in_background(sessions, storage, working)
+            supervised_list.append(("saft_resuming", saft_resuming, False))
+            plugin_ctx = ext.PluginLifespanContext(
+                app=app,
+                loop=loop,
+                sessions=sessions,
+                storage=storage,
+                working=working,
+                mailer=mailer,
+            )
+            # Ademico pushes deliveries and received EHF to the webhook as they
+            # happen; peppol_sweeping (30 min) finds whatever no push brought.
+            # ZTL pushes lifecycle events to /api/v1/webhooks/ztl; ztl_sweeping
+            # (hourly) reconciles missed updates, consents, and unattended AIS syncs.
+            sweep_factories: tuple[
+                tuple[str, Callable[[], Coroutine[object, object, None]]], ...
+            ] = (
+                ("purging", lambda: _purge_daily(sessions, storage, working, plugin_ctx)),
+                ("peppol_sweeping", lambda: peppol_sync.sweep_regularly(sessions())),
+                ("ztl_sweeping", lambda: ztl_sync.sweep_regularly(sessions(), storage)),
+                ("connector_sweeping", lambda: koblinger_sync.sweep_regularly(sessions)),
+                (
+                    "recurring_sweeping",
+                    lambda: recurring_service.sweep_regularly(sessions, storage),
+                ),
+                ("auto_purring_sweeping", lambda: mass_service.sweep_regularly(sessions, storage)),
+                ("notification_sweeping", lambda: notifications_service.sweep_regularly(sessions)),
+                ("webhook_sweeping", lambda: webhook_service.sweep_regularly(sessions())),
+                ("status_recording", lambda: status_service.record_regularly(sessions())),
+            )
+            for sweep_name, make_coro in sweep_factories:
+                supervised_list.append((sweep_name, loop.create_task(make_coro()), False))
+            for plugin in ext.loaded_plugins():
+                supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
+        if sessions is get_import_sessions:
+            supervised_list.append(
+                ("oidc_warming", loop.create_task(warm_configured_providers()), False)
+            )
+        for task_name, task, is_recorder in supervised_list:
+            _supervise_task(task, name=task_name, is_recorder=is_recorder)
+
         yield
     finally:
-        # Let the one-shot startup resume query finish cleanly before cancelling
-        # when shutdown follows right after startup (such as short tests), so
-        # an in-flight aiosqlite worker thread does not race event-loop teardown.
-        if saft_resuming is not None and not saft_resuming.done():
-            await asyncio.wait({saft_resuming}, timeout=0.2)
-        background_tasks = tuple(task for _, task, _ in supervised)
-        for task in background_tasks:
-            task.cancel()
-        # Let every cancelled task finish its unwind before the event loop closes,
-        # otherwise startup tasks mid-query can outlive TestClient teardown.
-        await asyncio.gather(*background_tasks, return_exceptions=True)
-        if leader_lock_conn is not None:
-            await leader_lock_conn.close()
         try:
-            await recorder.store_pending(sessions(), mailer)
-        except Exception as error:
-            logger.warning(
-                "Could not flush error recorder on shutdown: %s",
-                type(error).__name__,
-                exc_info=True,
-            )
-        try:
-            await close_cached_stores()
-        except Exception:
-            logger.warning("Could not close cached storage clients on shutdown", exc_info=True)
-        try:
-            await dispose_engine()
-        except Exception:
-            logger.warning("Could not dispose database engine on shutdown", exc_info=True)
-        loop.set_exception_handler(previous_loop_handler)
+            # Let the one-shot startup resume query finish cleanly before cancelling
+            # when shutdown follows right after startup (such as short tests), so
+            # an in-flight aiosqlite worker thread does not race event-loop teardown.
+            if saft_resuming is not None and not saft_resuming.done():
+                await asyncio.wait({saft_resuming}, timeout=0.2)
+            background_tasks = tuple(task for _, task, _ in supervised_list)
+            for task in background_tasks:
+                task.cancel()
+            # Let every cancelled task finish its unwind before the event loop closes,
+            # otherwise startup tasks mid-query can outlive TestClient teardown.
+            if background_tasks:
+                await asyncio.gather(*background_tasks, return_exceptions=True)
+            if leader_lock_conn is not None:
+                await leader_lock_conn.close()
+            if mailer is not None:
+                try:
+                    await recorder.store_pending(sessions(), mailer)
+                except Exception as error:
+                    logger.warning(
+                        "Could not flush error recorder on shutdown: %s",
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+            try:
+                await close_cached_stores()
+            except Exception:
+                logger.warning("Could not close cached storage clients on shutdown", exc_info=True)
+            try:
+                await dispose_engine()
+            except Exception:
+                logger.warning("Could not dispose database engine on shutdown", exc_info=True)
+        finally:
+            loop.set_exception_handler(previous_loop_handler)
 
 
 async def _purge_daily(
@@ -621,7 +618,7 @@ def _log_our_own(level: str, extra_loggers: tuple[str, ...] = ()) -> None:
     was written to leave the user's content out (a prompt, a filename, an
     address), which is what makes turning them on safe; keep it so.
     """
-    configured = getattr(logging, level.upper(), logging.INFO)
+    configured = logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
     for logger_name in ("myntos", *extra_loggers):
         package = logging.getLogger(logger_name)
         # Never let LOG_LEVEL=CRITICAL drop ERROR records before RECORDER sees them:
@@ -659,11 +656,15 @@ def create_app() -> FastAPI:
     warn_expiring_digdir_keys(settings)
     log_eea_doc_mail_startup_status()
 
+    from myntos.core import brand as core_brand
+
     brand = ext.brand()
+    effective_website = core_brand.public_website_url(settings)
+    effective_api_url = core_brand.public_api_url(settings)
     app = FastAPI(
         title=f"{brand.name} API",
         version=__version__,
-        description=_openapi_description(brand),
+        description=_openapi_description(brand, website=effective_website),
         generate_unique_id_function=generate_operation_id,
         # The schema is published everywhere, production included: it is the
         # reference developers and agents build against (docs/agents-and-api.md
@@ -680,7 +681,7 @@ def create_app() -> FastAPI:
         # Production's address in production only. A development server whose
         # document named production would aim /docs' «Try it out» there; with
         # no servers listed, a client uses the host the document came from.
-        servers=[{"url": brand.public_api_url}] if production else None,
+        servers=[{"url": effective_api_url}] if production else None,
         lifespan=lifespan,
     )
     install_custom_openapi(app)

@@ -16,11 +16,13 @@ fall back to structured JSON extraction. Money is ``Decimal`` end-to-end and
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import logging
 import re
 import struct
 import sys
+import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -44,7 +46,21 @@ MAX_PDF_PAGES: Final = 40
 MAX_TEXT_CHARS: Final = 250_000
 MAX_KI_INPUT_CHARS: Final = 32_000
 _PDF_MAGIC: Final = b"%PDF-"
-_PDF_ERRORS = (PyPdfError, ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError)
+_PDF_ERRORS = (
+    PyPdfError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    IndexError,
+    NotImplementedError,
+    OverflowError,
+    OSError,
+    RecursionError,
+    zlib.error,
+)
+_MAX_HEADER_COLS: Final = 32
+_CTRL_NAME_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 # SEC-28 isolated child-process bounds for untrusted opening-balance PDF extraction.
 _CHILD_TIMEOUT_SECONDS: Final = 15.0
 _CHILD_ADDRESS_SPACE: Final = 512 * 1024 * 1024
@@ -131,12 +147,21 @@ _CURRENCY_GAP_RE = re.compile(r"(?:nok|kr\.?)", re.IGNORECASE)
 _MAX_AMOUNT_TEXT_LEN: Final = 64
 
 
+def _clean_account_name(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"\s{2,}", " ", _CTRL_NAME_RE.sub(" ", raw)).strip()[:255]
+    return cleaned or None
+
+
 def parse_norwegian_amount(raw: str | Decimal | int) -> Decimal:
     """Parse a Norwegian or canonical accounting amount into exact two-decimal ``Decimal``."""
     if isinstance(raw, (bool, float)):
         raise ValueError(f"ugyldig beløp: {raw!r}")
     if isinstance(raw, (Decimal, int)):
         return _quantize_cent(parse_strict_decimal(raw))
+    if not isinstance(raw, str):
+        raise ValueError(f"ugyldig beløp: {raw!r}")
 
     if len(raw) > _MAX_AMOUNT_TEXT_LEN:
         raise ValueError("beløpet er for langt")
@@ -146,10 +171,12 @@ def parse_norwegian_amount(raw: str | Decimal | int) -> Decimal:
     negative = False
     if text.startswith("(") and text.endswith(")"):
         negative, text = True, text[1:-1].strip()
-    if text.endswith("-"):
+    elif text.endswith("-"):
         negative, text = True, text[:-1].strip()
     if not text:
         raise ValueError("tomt beløp")
+    if negative and (text[0] in "+-" or text.endswith("-")):
+        raise ValueError(f"ugyldig fortegn i beløp: {raw!r}")
     value = parse_strict_decimal(text)
     return _quantize_cent(-value if negative else value)
 
@@ -164,7 +191,7 @@ def _quantize_cent(value: Decimal) -> Decimal:
     exp = value.as_tuple().exponent
     if isinstance(exp, int) and exp < -2 and value != quantized:
         raise ValueError("beløpet har brøkdeler av et øre")
-    return quantized
+    return ZERO if quantized == ZERO else quantized
 
 
 # --- PDF validation and text extraction --------------------------------------------
@@ -178,7 +205,7 @@ def extract_pdf_text(content: bytes, *, max_pages: int = MAX_PDF_PAGES) -> tuple
         raise InvalidOpeningPdfError(
             "PDF-filen er for stor til å være en saldobalanse (maks 15 MB)."
         )
-    if not content.lstrip().startswith(_PDF_MAGIC):
+    if not content[:1024].lstrip().startswith(_PDF_MAGIC):
         raise InvalidOpeningPdfError("Filen er ikke en gyldig PDF-fil.")
 
     try:
@@ -187,7 +214,10 @@ def extract_pdf_text(content: bytes, *, max_pages: int = MAX_PDF_PAGES) -> tuple
             raise InvalidOpeningPdfError("PDF-filen er passordbeskyttet og kan ikke leses.")
         page_count = len(reader.pages)
         parts: list[str] = []
+        remaining = MAX_TEXT_CHARS
         for page in reader.pages[: max(1, max_pages)]:
+            if remaining <= 0:
+                break
             try:
                 extracted = page.extract_text(extraction_mode="layout") or ""
             except _PDF_ERRORS:
@@ -195,7 +225,9 @@ def extract_pdf_text(content: bytes, *, max_pages: int = MAX_PDF_PAGES) -> tuple
             if not extracted.strip():
                 extracted = page.extract_text() or ""
             if extracted:
-                parts.append(extracted)
+                chunk = extracted[:remaining]
+                parts.append(chunk)
+                remaining -= len(chunk) + 1
     except InvalidOpeningPdfError:
         raise
     except _PDF_ERRORS as exc:
@@ -233,7 +265,7 @@ async def extract_pdf_text_isolated(
         raise InvalidOpeningPdfError(
             "PDF-filen er for stor til å være en saldobalanse (maks 15 MB)."
         )
-    if not content.lstrip().startswith(_PDF_MAGIC):
+    if not content[:1024].lstrip().startswith(_PDF_MAGIC):
         raise InvalidOpeningPdfError("Filen er ikke en gyldig PDF-fil.")
 
     from myntos.core.media_subprocess import (
@@ -273,9 +305,11 @@ async def extract_pdf_text_isolated(
             ) from exc
 
     if process.returncode != 0 or len(stdout) < 4:
-        err_msg = stderr.decode("utf-8", errors="replace").strip()
-        if err_msg.startswith("INVALID:"):
-            raise InvalidOpeningPdfError(err_msg.removeprefix("INVALID:").strip()[:300])
+        err_lines = stderr.decode("utf-8", errors="replace").splitlines()
+        for err_line in reversed(err_lines):
+            cleaned_err = err_line.strip()
+            if cleaned_err.startswith("INVALID:"):
+                raise InvalidOpeningPdfError(cleaned_err.removeprefix("INVALID:").strip()[:300])
         logger.info("Opening-balance PDF child failed (exit %s)", process.returncode)
         raise InvalidOpeningPdfError(
             "Klarte ikke å lese PDF-filen. Kontroller at den ikke er skadet."
@@ -324,22 +358,22 @@ _HEADER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "saldo",
         re.compile(r"(?i)\b(?:saldo|balanse|beløp|belop|balance|amount)(?:\s*\(?(?:nok|kr)\)?)?\b"),
     ),
-    ("year", re.compile(r"\b(?:31\.12\.)?(20\d{2})\b")),
+    ("year", re.compile(r"\b(?:31\.12\.)?(20[0-9]{2})\b")),
 )
 _HEADER_CUE = re.compile(
     r"(?i)\b(?:konto(?:nr|nummer|navn)?|navn|tekst|beskrivelse|post|account|debet|kredit|debit|"
     r"credit|saldo|balanse|ub|ib)\b"
 )
-_ACCOUNT_ROW_RE = re.compile(r"^\s*([1-8]\d{3})(?:[:.](\d{1,6}))?(?=\s|$)")
-_DATE_START_RE = re.compile(r"^\s*\d{4}[-.]\d{2}[-.]\d{2}\b")
+_ACCOUNT_ROW_RE = re.compile(r"^\s*([1-8][0-9]{3})(?:[:.]([0-9]{1,6}))?(?=\s|$)")
+_DATE_START_RE = re.compile(r"^\s*[0-9]{4}[-.][0-9]{2}[-.][0-9]{2}\b")
 _SKIP_NAME_PREFIXES = ("sum ", "totalt ", "side ", "page ")
 
 # Whitespace boundaries keep bank account numbers (1234.56.78901) in account
 # names intact, and single-space thousands keep 2+ space column gaps separate.
 _CORE_NUM = (
-    r"(?:\d{1,3}(?:[ \u00a0\u2009\u202f.]\d{3})*,\d{2}|\d+,\d{2}"
-    r"|\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}"
-    r"|\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+|\d{1,12})"
+    r"(?:[0-9]{1,3}(?:[ \u00a0\u2009\u202f.][0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2}"
+    r"|[0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2}|[0-9]+\.[0-9]{2}"
+    r"|[0-9]{1,3}(?:[ \u00a0\u2009\u202f][0-9]{3})+|[0-9]{1,12})"
 )
 _AMOUNT_TOKEN_RE = re.compile(
     rf"(?<!\S)(?:\(\s*{_CORE_NUM}\s*\)|(?:[-\u2212][ \u00a0\u2009\u202f]?)?{_CORE_NUM}-?)(?!\S)"
@@ -361,15 +395,25 @@ def _detect_header(line: str) -> _ColLayout | None:
     stripped = line.strip()
     if not stripped:
         return None
-    if _ACCOUNT_ROW_RE.match(line) and not re.fullmatch(r"(?:(?:31\.12\.)?20\d{2}\s*)+", stripped):
+    if _ACCOUNT_ROW_RE.match(line) and not re.fullmatch(
+        r"(?:(?:31\.12\.)?20[0-9]{2}\s*)+", stripped
+    ):
         return None
 
     found: list[_ColSpan] = []
+    starts: list[int] = []
     for kind, pattern in _HEADER_PATTERNS:
         for m in pattern.finditer(line):
             cand = _ColSpan(kind, m.start(), m.end(), int(m.group(1)) if kind == "year" else None)
-            if not any(cand.start < e.end and e.start < cand.end for e in found):
-                found.append(cand)
+            pos = bisect.bisect_left(starts, cand.start)
+            if (pos > 0 and found[pos - 1].end > cand.start) or (
+                pos < len(found) and found[pos].start < cand.end
+            ):
+                continue
+            if len(found) >= _MAX_HEADER_COLS:
+                return None
+            found.insert(pos, cand)
+            starts.insert(pos, cand.start)
     if not found or (not _HEADER_CUE.search(line) and sum(c.kind == "year" for c in found) < 2):
         return None
 
@@ -411,19 +455,29 @@ def _detect_header(line: str) -> _ColLayout | None:
 
 def _extract_trailing_amounts(line: str, body_start: int) -> tuple[str | None, list[_Tok]]:
     body = line[body_start:]
-    cands: list[tuple[int, int, Decimal]] = []
+    amount_cands: list[tuple[int, int, Decimal]] = []
     for m in _AMOUNT_TOKEN_RE.finditer(body):
         try:
-            cands.append(
+            amount_cands.append(
                 (body_start + m.start(), body_start + m.end(), parse_norwegian_amount(m.group(0)))
             )
         except ValueError:
             continue
+
+    # Merge dash cells in O(N) using the fact that both regex iterators yield
+    # non-overlapping spans in strictly ascending start-offset order.
+    dash_cands: list[tuple[int, int, Decimal]] = []
+    amt_idx = 0
+    amt_count = len(amount_cands)
     for m in _DASH_CELL_RE.finditer(body):
         s, e = body_start + m.start(), body_start + m.end()
-        if not any(cs < e and s < ce for cs, ce, _ in cands):
-            cands.append((s, e, ZERO))
-    cands.sort(key=lambda item: item[0])
+        while amt_idx < amt_count and amount_cands[amt_idx][1] <= s:
+            amt_idx += 1
+        if amt_idx < amt_count and amount_cands[amt_idx][0] < e:
+            continue
+        dash_cands.append((s, e, ZERO))
+
+    cands = sorted(amount_cands + dash_cands, key=lambda item: item[0])
 
     trailing: list[_Tok] = []
     cursor = len(line)
@@ -437,7 +491,7 @@ def _extract_trailing_amounts(line: str, body_start: int) -> tuple[str | None, l
         return None, []
 
     trailing.reverse()
-    name = re.sub(r"\s{2,}", " ", line[body_start : trailing[0].start].strip()) or None
+    name = _clean_account_name(line[body_start : trailing[0].start])
     return name, trailing
 
 
@@ -490,21 +544,29 @@ def _resolve_row_balance(row: _RawRow, *, inferred_dc: bool) -> tuple[Decimal, D
 
 
 def _maybe_flip_passiva(pairs: list[tuple[ParsedPdfRow, str | None]]) -> list[ParsedPdfRow]:
-    """Flip positive 2xxx rows under Egenkapital/Gjeld ONLY when doing so balances the sheet."""
+    """Flip presentation-signed 2xxx rows under Egenkapital/Gjeld ONLY when it balances the sheet.
+
+    Annual-accounts PDFs print equity and liabilities as positive numbers and
+    accumulated losses («udekket tap») or VAT receivables on 2xxx as negative
+    numbers. Swapping debit and credit on all 2xxx rows in the passiva section
+    handles both positive liabilities and negative equity while refusing the
+    flip unless the entire balance sheet balances to the exact øre.
+    """
     rows = [r for r, _ in pairs]
     bal = [(r, sec) for r, sec in pairs if r.is_balance_sheet]
-    passiva = [r for r, _ in bal if r.account_number.startswith("2")]
+    eq_passiva = [
+        r for r, sec in bal if r.account_number.startswith("2") and sec == "equity_liability"
+    ]
     if (
-        not any(sec == "equity_liability" for _, sec in bal)
-        or not passiva
-        or any(r.credit > ZERO for r in passiva)
+        not eq_passiva
+        or sum((r.debit - r.credit for r in eq_passiva), ZERO) <= ZERO
         or sum((r.debit for r, _ in bal), ZERO) == sum((r.credit for r, _ in bal), ZERO)
     ):
         return rows
 
     flipped = [
-        ParsedPdfRow(r.account_number, r.account_name, ZERO, r.debit, r.line_no)
-        if r.account_number.startswith("2") and sec == "equity_liability" and r.debit > ZERO
+        ParsedPdfRow(r.account_number, r.account_name, r.credit, r.debit, r.line_no)
+        if r.account_number.startswith("2") and sec == "equity_liability"
         else r
         for r, sec in pairs
     ]
@@ -674,6 +736,10 @@ def _ki_prompts(text: str) -> tuple[str, str]:
     )
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"ugyldig JSON-konstant fra KI: {token}")
+
+
 def _extract_json_payload(raw: str) -> Any:
     cleaned = raw.strip()
     if fence := re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE):
@@ -685,8 +751,13 @@ def _extract_json_payload(raw: str) -> Any:
     end = cleaned.rfind("}" if cleaned[start] == "{" else "]")
     if end <= start:
         raise ValueError("ufullstendig JSON i KI-svaret")
-    # parse_float=Decimal guarantees floats never enter money handling.
-    return json.loads(cleaned[start : end + 1], parse_float=Decimal)
+    # parse_float=Decimal guarantees floats never enter money handling, and
+    # parse_constant refuses bare NaN/Infinity tokens.
+    return json.loads(
+        cleaned[start : end + 1],
+        parse_float=Decimal,
+        parse_constant=_reject_json_constant,
+    )
 
 
 def _parse_ki_rows(raw_json: str) -> list[ParsedPdfRow]:
@@ -706,10 +777,10 @@ def _parse_ki_rows(raw_json: str) -> list[ParsedPdfRow]:
         if not isinstance(entry, dict):
             continue
         acc = str(entry.get("account_number") or entry.get("account") or "").strip()
-        if not re.fullmatch(r"[1-8]\d{3}", acc):
+        if not re.fullmatch(r"[1-8][0-9]{3}", acc):
             continue
         raw_name = entry.get("account_name") or entry.get("description") or entry.get("name")
-        name = str(raw_name).strip()[:255] or None if isinstance(raw_name, str) else None
+        name = _clean_account_name(raw_name) if isinstance(raw_name, str) else None
         if "debit" in entry or "credit" in entry:
             raw_d, raw_c = entry.get("debit", "0.00"), entry.get("credit", "0.00")
             d_val = parse_norwegian_amount(raw_d) if raw_d not in (None, "") else ZERO

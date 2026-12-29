@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { EligibleBudgetAccount, VarianceFigure } from './api';
+import { API_BASE_URL, type EligibleBudgetAccount, type VarianceFigure } from './api';
+import { budgetCsvUrlV2, budgetPdfUrlV2 } from './api_budsjett_v2';
 import {
   computeDraftTotals,
   diffDecimals,
@@ -95,8 +96,10 @@ describe('budsjett display helpers', () => {
     expect(formatSignedKroner('0.00')).toMatch(/^0,00.kr$/);
 
     expect(formatPercent('9.1')).toBe('+9,1 %');
+    expect(formatPercent('+9.1')).toBe('+9,1 %');
     expect(formatPercent('-12.5')).toBe('−12,5 %');
     expect(formatPercent('0.0')).toBe('0,0 %');
+    expect(formatPercent('-0.00')).toBe('0,0 %');
     expect(formatPercent(null)).toBe('-');
 
     expect(editableValue('0.00')).toBe('');
@@ -115,5 +118,17 @@ describe('budsjett display helpers', () => {
     expect(varianceTone(fig('10.00', false))).toBe('warn');
 
     expect(yearOptions(2026, [2024, 2026], [2025, 2026])).toEqual([2027, 2026, 2025, 2024]);
+  });
+
+  it('builds budget PDF and CSV export URLs against API_BASE_URL with scope parameters', () => {
+    const scope = { scenario: 'Optimistisk', budget_kind: 'likviditet' as const, dimension_value_id: 7 };
+    const pdf = budgetPdfUrlV2(42, 2026, 6, scope);
+    const csv = budgetCsvUrlV2(42, 2026, 6, scope);
+    expect(pdf).toBe(
+      `${API_BASE_URL}/api/v1/companies/42/budsjett/2026/pdf?scenario=Optimistisk&budget_kind=likviditet&dimension_value_id=7&tom_maned=6`,
+    );
+    expect(csv).toBe(
+      `${API_BASE_URL}/api/v1/companies/42/budsjett/2026/csv?scenario=Optimistisk&budget_kind=likviditet&dimension_value_id=7&tom_maned=6`,
+    );
   });
 });

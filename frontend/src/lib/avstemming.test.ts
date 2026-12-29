@@ -174,7 +174,7 @@ describe('buildForskuddsskattPreviewLines', () => {
     expect(preview.lines[1]?.credit).toBe('25000.00');
   });
 
-  it('uses Dr 2060 / Cr 1920 for ENK with private-cost explanation', () => {
+  it('uses Dr 2060 Privatkonto / Cr 1920 for ENK with private-cost explanation', () => {
     const preview = buildForskuddsskattPreviewLines({
       organisationForm: 'ENK',
       incomeYear: 2026,
@@ -184,5 +184,6 @@ describe('buildForskuddsskattPreviewLines', () => {
     expect(preview.isEnk).toBe(true);
     expect(preview.explanation).toContain('privat kostnad');
     expect(preview.lines.map((line) => line.account_number)).toEqual(['2060', '1920']);
+    expect(preview.lines[0]?.account_description).toBe('Privatkonto');
   });
 });

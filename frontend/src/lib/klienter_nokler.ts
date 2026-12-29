@@ -11,8 +11,10 @@ import type {
   BatchIssuedClientKey,
   ClientAgentKeyItem,
   ClientApiKeysRow,
+  ClientApiKeysSummary,
 } from './api';
 import { isLive } from './agentkeys';
+import { t } from './i18n';
 
 export type ClientKeyFilter = 'alle' | 'aktive' | 'utloper' | 'av';
 
@@ -46,11 +48,16 @@ export function clientKeyEligibility(
     };
   }
   if (!row.can_create_key) {
+    const isRevisor = row.role === 'revisor';
     return {
       selectable: false,
       needsEnableAccess: false,
-      reasonNb: 'Revisor-rollen kan ikke opprette API-nøkler',
-      reasonEn: 'Auditor role cannot create API keys',
+      reasonNb: isRevisor
+        ? 'Revisor-rollen kan ikke opprette API-nøkler'
+        : 'Rollen din i selskapet kan ikke opprette API-nøkler',
+      reasonEn: isRevisor
+        ? 'Auditor role cannot create API keys'
+        : 'Your role in this company cannot create API keys',
     };
   }
   if (!row.agent_access_enabled && !row.can_manage_access) {
@@ -181,4 +188,49 @@ export function formatConnectionKeysJson(
     })),
   };
   return JSON.stringify(bundle, null, 2);
+}
+
+/** Format a compact bilingual headline summary for `/klienter/#api-nokler`. */
+export function formatClientApiKeysSummary(s: ClientApiKeysSummary): string {
+  const parts = [
+    t(
+      `${s.access_enabled_clients} av ${s.total_clients} med nøkler på`,
+      `${s.access_enabled_clients} of ${s.total_clients} enabled`,
+    ),
+    t(`${s.active_keys_count} aktive`, `${s.active_keys_count} active`),
+  ];
+  if (s.waiting_keys_count > 0) {
+    parts.push(t(`${s.waiting_keys_count} venter`, `${s.waiting_keys_count} waiting`));
+  }
+  if (s.expiring_soon_keys_count > 0) {
+    parts.push(
+      t(`${s.expiring_soon_keys_count} utløper snart`, `${s.expiring_soon_keys_count} expiring soon`),
+    );
+  }
+  return parts.join(' · ');
+}
+
+/** Format the batch create button label for the selected company count. */
+export function batchCreateKeysButtonLabel(count: number): string {
+  if (count === 0) return t('Opprett nøkler for valgte', 'Create keys for selected');
+  if (count === 1) return t('Opprett nøkkel for 1 valgt', 'Create key for 1 selected');
+  return t(`Opprett nøkler for ${count} valgte`, `Create keys for ${count} selected`);
+}
+
+/** Format the confirmation status message after stopping one or more client keys. */
+export function formatStoppedKeysMessage(stoppedCount: number): string {
+  return stoppedCount === 1
+    ? t('1 nøkkel ble stoppet.', '1 key was stopped.')
+    : t(`${stoppedCount} nøkler ble stoppet.`, `${stoppedCount} keys were stopped.`);
+}
+
+/** Format a copyable curl command illustrating the one-time connection-key exchange. */
+export function formatConnectionExchangeExample(apiBaseUrl: string): string {
+  const base = apiBaseUrl.replace(/\/+$/, '');
+  return (
+    `# Bytt inn hver myntos_ck_-nøkkel en gang og lagre refresh_token per company_id\n` +
+    `curl -s -X POST "${base}/api/v1/agent/token" \\\n` +
+    `  -H "Content-Type: application/json" \\\n` +
+    `  -d '{"grant_type":"connection_key","connection_key":"myntos_ck_..."}'`
+  );
 }

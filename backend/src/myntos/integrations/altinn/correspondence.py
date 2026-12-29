@@ -43,6 +43,10 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import (
+    ResponseTooLargeError,
+    send_bounded_request,
+)
 from myntos.integrations._http_safety import parse_iso_datetime as _parse_datetime
 from myntos.integrations.altinn import systemregister
 
@@ -52,6 +56,7 @@ SCOPE_READ = "altinn:correspondence.read"
 TOLL_DEKLARASJONSOVERSIKT_RESOURCE = systemregister.TOLL_DEKLARASJONSOVERSIKT_RESOURCE
 _CORRESPONDENCE_PATH = "/correspondence/api/v1/correspondence"
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB hard cap per downloaded attachment
+_MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _PRODUCTION_HOST = "platform.altinn.no"
 
@@ -153,7 +158,7 @@ def orgnr_on_behalf_of(orgnr: str) -> str:
             "Ugyldig organisasjonsnummer for Altinn-oppslag.", code="invalid_orgnr"
         )
     digits = "".join(_strip_org_prefix(orgnr).split())
-    if len(digits) != 9 or not digits.isdigit():
+    if len(digits) != 9 or not digits.isascii() or not digits.isdigit():
         raise CorrespondenceError(
             "Ugyldig organisasjonsnummer for Altinn-oppslag.", code="invalid_orgnr"
         )
@@ -171,9 +176,9 @@ def recipient_matches_orgnr(recipient: str, orgnr: str) -> bool:
         return False
     rec_digits = _strip_org_prefix(recipient)
     org_digits = "".join(_strip_org_prefix(orgnr).split())
-    if len(rec_digits) != 9 or not rec_digits.isdigit():
+    if len(rec_digits) != 9 or not rec_digits.isascii() or not rec_digits.isdigit():
         return False
-    if len(org_digits) != 9 or not org_digits.isdigit():
+    if len(org_digits) != 9 or not org_digits.isascii() or not org_digits.isdigit():
         return False
     return rec_digits == org_digits
 
@@ -316,12 +321,26 @@ async def list_correspondences(
     }
     try:
         async with _client() as client:
-            response = await client.get(url, params=params, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                max_bytes=_MAX_JSON_RESPONSE_BYTES,
+                params=params,
+                headers=headers,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Altinn Correspondence list response exceeded %d bytes (HTTP %d)",
+            err.max_bytes,
+            err.status_code,
+        )
+        raise CorrespondenceError("Uventet svar fra Altinn Correspondence API.") from err
     except httpx.HTTPError as err:
         logger.error("Altinn Correspondence list failed: %s", type(err).__name__, exc_info=err)
         raise CorrespondenceError("Klarte ikke å nå Altinn Correspondence API.") from err
 
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403, 404):
             logger.warning("Altinn Correspondence list answered HTTP %d", response.status_code)
         else:
@@ -381,14 +400,27 @@ async def get_correspondence_overview(
     }
     try:
         async with _client() as client:
-            response = await client.get(url, headers=headers)
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                max_bytes=_MAX_JSON_RESPONSE_BYTES,
+                headers=headers,
+            )
+    except ResponseTooLargeError as err:
+        logger.error(
+            "Altinn Correspondence overview response exceeded %d bytes (HTTP %d)",
+            err.max_bytes,
+            err.status_code,
+        )
+        raise CorrespondenceError("Uventet svar fra Altinn Correspondence API.") from err
     except httpx.HTTPError as err:
         logger.error("Altinn Correspondence overview failed: %s", type(err).__name__, exc_info=err)
         raise CorrespondenceError("Klarte ikke å nå Altinn Correspondence API.") from err
 
     if response.status_code == httpx.codes.NOT_FOUND:
         return None
-    if response.status_code >= 400:
+    if not (200 <= response.status_code < 300):
         if response.status_code in (401, 403):
             logger.warning("Altinn Correspondence overview answered HTTP %d", response.status_code)
         else:
@@ -433,49 +465,30 @@ async def download_attachment(
         "Authorization": f"Bearer {altinn_token}",
         "Accept": "*/*",
     }
-    buf = bytearray()
     try:
-        async with (
-            _client() as client,
-            client.stream("GET", url, headers=headers) as response,
-        ):
-            if response.status_code >= 400:
-                if response.status_code in (401, 403, 404):
-                    logger.warning(
-                        "Altinn Correspondence attachment download answered HTTP %d",
-                        response.status_code,
-                    )
-                else:
-                    logger.error(
-                        "Altinn Correspondence attachment download answered HTTP %d",
-                        response.status_code,
-                    )
-                raise CorrespondenceError(
-                    f"Altinn Correspondence API svarte HTTP {response.status_code}.",
-                    status_code=response.status_code,
-                )
-
-            raw_len = response.headers.get("content-length")
-            if raw_len is not None:
-                try:
-                    declared_len = int(raw_len.strip())
-                except ValueError:
-                    declared_len = -1
-                if declared_len > max_bytes:
-                    raise CorrespondenceError(
-                        "Vedlegget fra Altinn er for stort (maks 10 MB).",
-                        code="attachment_too_large",
-                    )
-
-            async for chunk in response.aiter_bytes():
-                if len(buf) + len(chunk) > max_bytes:
-                    raise CorrespondenceError(
-                        "Vedlegget fra Altinn er for stort (maks 10 MB).",
-                        code="attachment_too_large",
-                    )
-                buf.extend(chunk)
-    except CorrespondenceError:
-        raise
+        async with _client() as client:
+            response = await send_bounded_request(
+                client,
+                "GET",
+                url,
+                max_bytes=max_bytes,
+                headers=headers,
+            )
+    except ResponseTooLargeError as err:
+        if 200 <= err.status_code < 300:
+            raise CorrespondenceError(
+                "Vedlegget fra Altinn er for stort (maks 10 MB).",
+                code="attachment_too_large",
+            ) from err
+        logger.error(
+            "Altinn Correspondence attachment download error body exceeded %d bytes (HTTP %d)",
+            err.max_bytes,
+            err.status_code,
+        )
+        raise CorrespondenceError(
+            f"Altinn Correspondence API svarte HTTP {err.status_code}.",
+            status_code=err.status_code,
+        ) from err
     except httpx.HTTPError as err:
         logger.error(
             "Altinn Correspondence attachment download failed: %s",
@@ -484,4 +497,20 @@ async def download_attachment(
         )
         raise CorrespondenceError("Klarte ikke å nå Altinn Correspondence API.") from err
 
-    return bytes(buf)
+    if not (200 <= response.status_code < 300):
+        if response.status_code in (401, 403, 404):
+            logger.warning(
+                "Altinn Correspondence attachment download answered HTTP %d",
+                response.status_code,
+            )
+        else:
+            logger.error(
+                "Altinn Correspondence attachment download answered HTTP %d",
+                response.status_code,
+            )
+        raise CorrespondenceError(
+            f"Altinn Correspondence API svarte HTTP {response.status_code}.",
+            status_code=response.status_code,
+        )
+
+    return response.content

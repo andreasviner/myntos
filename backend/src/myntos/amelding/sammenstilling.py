@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.amelding import sammenstilling_pdf
+from myntos.amelding._post_io import is_valid_pg_int32
 from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.clock import oslo_today
 from myntos.core.i18n import pick_language
@@ -23,7 +24,31 @@ from myntos.domain.lonn.models import (
     PayrollRun,
     PayrollRunLine,
     PayrollRunStatus,
+    PayrollVariableKind,
 )
+
+
+def _taxable_gross_salary(line: PayrollRunLine) -> Decimal:
+    """Return taxable gross salary for ``line``, excluding ``taxable=False`` variable lines."""
+    non_taxable_earnings = sum(
+        (
+            vl.amount
+            for vl in line.variable_lines
+            if not vl.taxable and vl.kind != PayrollVariableKind.TREKK.value
+        ),
+        ZERO,
+    )
+    non_taxable_gross_deductions = sum(
+        (
+            vl.amount
+            for vl in line.variable_lines
+            if not vl.taxable
+            and vl.kind == PayrollVariableKind.TREKK.value
+            and not vl.is_net_deduction
+        ),
+        ZERO,
+    )
+    return line.gross_salary - non_taxable_earnings + non_taxable_gross_deductions
 
 
 @dataclass(frozen=True)
@@ -46,13 +71,16 @@ async def list_sammenstilling(
     db: AsyncSession, *, company: Company, year: int
 ) -> list[SammenstillingEmployeeSummary]:
     """List every employee with posted payroll in ``year`` and their annual summary."""
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidAmeldingDataError(f"ugyldig år for sammenstillingsoppgave: {year}")
 
     runs = list(
         await db.scalars(
             select(PayrollRun)
-            .options(selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee))
+            .options(
+                selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
+                selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
+            )
             .where(
                 PayrollRun.company_id == company.id,
                 PayrollRun.year == year,
@@ -80,7 +108,7 @@ async def list_sammenstilling(
                 employee_name=emp.full_name if emp else items[0][1].employee_name,
                 employee_number=emp.employee_number if emp else None,
                 fnr_masked=emp.fnr_masked if emp else "****** *****",
-                total_gross=sum((ln.gross_salary for _, ln in items), ZERO),
+                total_gross=sum((_taxable_gross_salary(ln) for _, ln in items), ZERO),
                 total_holiday_pay_payout=sum((ln.holiday_pay_payout for _, ln in items), ZERO),
                 total_vacation_deduction=sum((ln.vacation_deduction for _, ln in items), ZERO),
                 total_forskuddstrekk=sum((ln.forskuddstrekk for _, ln in items), ZERO),
@@ -106,8 +134,10 @@ async def render_sammenstilling_for_employee(
     language: str | None = None,
 ) -> tuple[bytes, str]:
     """Render annual Sammenstillingsoppgave PDF for one employee (no fnr printed)."""
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidAmeldingDataError(f"ugyldig år for sammenstillingsoppgave: {year}")
+    if not is_valid_pg_int32(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
 
     lang = pick_language(language)
     emp = await db.scalar(
@@ -122,6 +152,7 @@ async def render_sammenstilling_for_employee(
         await db.execute(
             select(PayrollRun, PayrollRunLine)
             .join(PayrollRunLine, PayrollRunLine.payroll_run_id == PayrollRun.id)
+            .options(selectinload(PayrollRunLine.variable_lines))
             .where(
                 PayrollRun.company_id == company.id,
                 PayrollRun.year == year,
@@ -141,7 +172,7 @@ async def render_sammenstilling_for_employee(
     month_rows = tuple(
         sammenstilling_pdf.SammenstillingMonthRow(
             period=period,
-            gross_salary=sum((ln.gross_salary for ln in period_lines), ZERO),
+            gross_salary=sum((_taxable_gross_salary(ln) for ln in period_lines), ZERO),
             holiday_pay_payout=sum((ln.holiday_pay_payout for ln in period_lines), ZERO),
             forskuddstrekk=sum((ln.forskuddstrekk for ln in period_lines), ZERO),
             feriepenger_basis=sum((ln.feriepenger_basis for ln in period_lines), ZERO),
@@ -177,7 +208,7 @@ async def render_sammenstilling_for_employee(
             company_address=", ".join(addr_parts) if addr_parts else None,
             employee_name=emp.full_name,
             employee_number=emp.employee_number,
-            total_gross=sum((ln.gross_salary for ln in all_lines), ZERO),
+            total_gross=sum((_taxable_gross_salary(ln) for ln in all_lines), ZERO),
             total_holiday_pay_payout=sum((ln.holiday_pay_payout for ln in all_lines), ZERO),
             total_vacation_deduction=sum((ln.vacation_deduction for ln in all_lines), ZERO),
             total_forskuddstrekk=sum((ln.forskuddstrekk for ln in all_lines), ZERO),

@@ -161,6 +161,8 @@ _JOURNAL_SHEET_KEYWORDS = (
     "transaksjon",
 )
 _VAT_ACCOUNT_PREFIXES = ("270", "271", "272", "273", "274")
+_BORDER_VAT_CODES = frozenset({"14", "15"})
+_REVERSE_CHARGE_VAT_CODES = frozenset({"81", "82", "83", "84", "86", "87", "88", "89", "91", "92"})
 _ACCOUNT_NUMBER_RE = re.compile(r"^[1-8]\d{3}")
 _SKIP_DESC_PREFIXES = ("sum ", "total", "totalt", "utgående saldo", "utgaende saldo")
 
@@ -350,6 +352,13 @@ def _cell(row: list[str] | tuple[str, ...], col: int | None) -> str:
 
 def _parse_optional_saldobalanse_sheet(sheet: XlsxSheet) -> dict[str, tuple[str, Decimal, Decimal]]:
     """Extract ``{account: (name, opening, closing)}`` from a companion trial-balance sheet."""
+
+    def _is_debit_col(name: str) -> bool:
+        return "debet" in name or "debit" in name
+
+    def _is_credit_col(name: str) -> bool:
+        return "kredit" in name or "credit" in name
+
     for idx, row in enumerate(sheet.rows[:15]):
         names = [normalize_header(c) for c in row]
         acct_col = _find_col(names, _ACCOUNT_COLS)
@@ -358,24 +367,51 @@ def _parse_optional_saldobalanse_sheet(sheet: XlsxSheet) -> dict[str, tuple[str,
         name_col = _find_col(
             names, _ACCOUNT_NAME_COLS | frozenset({"navn", "beskrivelse"}), exclude={acct_col}
         )
+        ib_candidates = [
+            i
+            for i, n in enumerate(names)
+            if i != acct_col
+            and ("inngaende" in n or n == "ib" or n.startswith("ib_") or "opening" in n)
+        ]
+        ub_candidates = [
+            i
+            for i, n in enumerate(names)
+            if i != acct_col
+            and (
+                "utgaende" in n
+                or n == "ub"
+                or n.startswith("ub_")
+                or "closing" in n
+                or "ending" in n
+            )
+        ]
+        ib_debit_col = next((i for i in ib_candidates if _is_debit_col(names[i])), None)
+        ib_credit_col = next((i for i in ib_candidates if _is_credit_col(names[i])), None)
         ib_col = next(
             (
                 i
-                for i, n in enumerate(names)
-                if i != acct_col and ("inngaende" in n or n == "ib" or "opening" in n)
+                for i in ib_candidates
+                if not _is_debit_col(names[i]) and not _is_credit_col(names[i])
             ),
-            None,
+            ib_candidates[0]
+            if (ib_candidates and (ib_debit_col is None or ib_credit_col is None))
+            else None,
         )
+        ub_debit_col = next((i for i in ub_candidates if _is_debit_col(names[i])), None)
+        ub_credit_col = next((i for i in ub_candidates if _is_credit_col(names[i])), None)
         ub_col = next(
             (
                 i
-                for i, n in enumerate(names)
-                if i != acct_col
-                and ("utgaende" in n or n == "ub" or "closing" in n or "ending" in n)
+                for i in ub_candidates
+                if not _is_debit_col(names[i]) and not _is_credit_col(names[i])
             ),
-            None,
+            ub_candidates[0]
+            if (ub_candidates and (ub_debit_col is None or ub_credit_col is None))
+            else None,
         )
-        if ib_col is None and ub_col is None:
+        has_ib = (ib_debit_col is not None and ib_credit_col is not None) or ib_col is not None
+        has_ub = (ub_debit_col is not None and ub_credit_col is not None) or ub_col is not None
+        if not has_ib and not has_ub:
             continue
         found: dict[str, tuple[str, Decimal, Decimal]] = {}
         for data_row in sheet.rows[idx + 1 :]:
@@ -383,8 +419,18 @@ def _parse_optional_saldobalanse_sheet(sheet: XlsxSheet) -> dict[str, tuple[str,
             acct = normalize_account_id(raw_acct)
             if not acct or not _ACCOUNT_NUMBER_RE.match(acct):
                 continue
-            ib = parse_amount(_cell(data_row, ib_col)) if ib_col is not None else None
-            ub = parse_amount(_cell(data_row, ub_col)) if ub_col is not None else None
+            if ib_debit_col is not None and ib_credit_col is not None:
+                ib_d = parse_amount(_cell(data_row, ib_debit_col)) or ZERO
+                ib_c = parse_amount(_cell(data_row, ib_credit_col)) or ZERO
+                ib: Decimal | None = ib_d - ib_c
+            else:
+                ib = parse_amount(_cell(data_row, ib_col)) if ib_col is not None else None
+            if ub_debit_col is not None and ub_credit_col is not None:
+                ub_d = parse_amount(_cell(data_row, ub_debit_col)) or ZERO
+                ub_c = parse_amount(_cell(data_row, ub_credit_col)) or ZERO
+                ub: Decimal | None = ub_d - ub_c
+            else:
+                ub = parse_amount(_cell(data_row, ub_col)) if ub_col is not None else None
             acct_name = _cell(data_row, name_col) or raw_acct.partition(" ")[2].strip()
             found[acct] = (
                 acct_name or f"Konto {acct}",
@@ -402,9 +448,15 @@ def _row_amount(row: list[str] | tuple[str, ...], col_map: JournalColumnMap) -> 
         raw_c = _cell(row, col_map.credit)
         if not raw_d and not raw_c:
             return None
-        d_val = parse_amount(raw_d) or ZERO
-        c_val = parse_amount(raw_c) or ZERO
-        return (d_val - c_val).quantize(ORE)
+        d_parsed = parse_amount(raw_d) if raw_d else None
+        c_parsed = parse_amount(raw_c) if raw_c else None
+        if d_parsed is None and c_parsed is None:
+            return None
+        if raw_d and d_parsed is None and raw_d not in {"-", "\u2013", "\u2014"}:
+            return None
+        if raw_c and c_parsed is None and raw_c not in {"-", "\u2013", "\u2014"}:
+            return None
+        return ((d_parsed or ZERO) - (c_parsed or ZERO)).quantize(ORE)
     parsed_amt = parse_amount(_cell(row, col_map.amount))
     return parsed_amt.quantize(ORE) if parsed_amt is not None else None
 
@@ -517,7 +569,7 @@ def parse_tabular_journal(
         lambda: defaultdict(list)
     )
     by_year_accounts: dict[int, dict[str, str]] = defaultdict(dict)
-    by_year_ib: dict[int, dict[str, Decimal]] = defaultdict(dict)
+    by_year_ib: dict[int, dict[str, tuple[date, Decimal]]] = defaultdict(dict)
     by_year_parties: dict[int, dict[tuple[PartyKind, str], PartyRecord]] = defaultdict(dict)
     by_year_analysis: dict[int, dict[tuple[str, str], AnalysisRecord]] = defaultdict(dict)
     by_year_dates: dict[int, list[date]] = defaultdict(list)
@@ -563,13 +615,18 @@ def parse_tabular_journal(
         voucher_no = _cell(row, col_map.voucher)
 
         # Capture explicit opening balance rows ("Inngående saldo" / "Opening Balance").
+        # Monthly hovedbok exports repeat a running "Inngående saldo" on the 1st of
+        # every month; keep only the earliest date per (year, account) so monthly
+        # rows are never summed up to 12x.
         if not voucher_no and desc.lower().startswith(
             ("inngående saldo", "inngaende saldo", "opening balance")
         ):
             if parsed_date is not None:
-                by_year_ib[parsed_date.year][acct] = (
-                    by_year_ib[parsed_date.year].get(acct, ZERO) + amt
-                )
+                prev_ib = by_year_ib[parsed_date.year].get(acct)
+                if prev_ib is None or parsed_date < prev_ib[0]:
+                    by_year_ib[parsed_date.year][acct] = (parsed_date, amt)
+                elif parsed_date == prev_ib[0]:
+                    by_year_ib[parsed_date.year][acct] = (parsed_date, prev_ib[1] + amt)
                 if acct_name:
                     by_year_accounts[parsed_date.year].setdefault(acct, acct_name)
             continue
@@ -578,7 +635,11 @@ def parse_tabular_journal(
             continue
 
         raw_yr = _cell(row, col_map.year_col)
-        candidate_yr = int(raw_yr) if raw_yr.isdigit() and len(raw_yr) == 4 else parsed_date.year
+        candidate_yr = (
+            int(raw_yr)
+            if raw_yr.isascii() and raw_yr.isdigit() and len(raw_yr) == 4
+            else parsed_date.year
+        )
         entry_year = candidate_yr if 1900 <= candidate_yr <= 2100 else parsed_date.year
         by_year_dates[entry_year].append(parsed_date)
         if acct_name:
@@ -707,8 +768,9 @@ def parse_tabular_journal(
                 movements[line_acct] += line_amt
 
                 taxes: tuple[SourceTax, ...] = ()
-                if line_acct[:3] not in _VAT_ACCOUNT_PREFIXES:
-                    mva_code = item.vat_code
+                mva_code = item.vat_code
+                is_border_vat = mva_code in _BORDER_VAT_CODES
+                if line_acct[:3] not in _VAT_ACCOUNT_PREFIXES or is_border_vat:
                     vat_amt = item.vat_amt.quantize(ORE) if item.vat_amt is not None else ZERO
                     if (not mva_code or mva_code == "0") and vat_amt != ZERO:
                         inferred = infer_vat_code_from_rate(
@@ -716,25 +778,37 @@ def parse_tabular_journal(
                         )
                         if inferred is not None:
                             mva_code = inferred[0]
+                            is_border_vat = mva_code in _BORDER_VAT_CODES
                     if mva_code and mva_code != "0":
                         pct = vat_rate_for_code(mva_code)
                         if (
                             vat_amt != ZERO
                             or has_vat_line
                             or pct == ZERO
-                            or mva_code in {"14", "15", "81", "83", "86", "88"}
+                            or is_border_vat
+                            or mva_code in _REVERSE_CHARGE_VAT_CODES
                         ):
-                            vat_abs = (
-                                abs(vat_amt)
-                                if vat_amt != ZERO
-                                else (abs(line_amt) * pct / Decimal("100")).quantize(ORE)
-                            )
+                            if is_border_vat:
+                                # Border VAT (14/15): the line itself IS the tax, not a net base.
+                                vat_abs = abs(vat_amt) if vat_amt != ZERO else abs(line_amt)
+                                tax_base = (
+                                    (vat_abs * Decimal("100") / pct).quantize(ORE)
+                                    if pct > ZERO
+                                    else abs(line_amt)
+                                )
+                            else:
+                                vat_abs = (
+                                    abs(vat_amt)
+                                    if vat_amt != ZERO
+                                    else (abs(line_amt) * pct / Decimal("100")).quantize(ORE)
+                                )
+                                tax_base = abs(line_amt)
                             on_debit = line_amt > ZERO
                             taxes = (
                                 SourceTax(
                                     code=mva_code,
                                     percentage=pct,
-                                    base=abs(line_amt),
+                                    base=tax_base,
                                     debit_tax=vat_abs if on_debit else ZERO,
                                     credit_tax=ZERO if on_debit else vat_abs,
                                 ),
@@ -747,9 +821,14 @@ def parse_tabular_journal(
                     if foreign and item.currency_amount is not None
                     else None
                 )
-                exch = (
-                    (abs(line_amt) / curr_amt).quantize(Decimal("0.000001"))
+                raw_exch = (
+                    abs(line_amt) / curr_amt
                     if foreign and curr_amt is not None and ZERO not in (curr_amt, line_amt)
+                    else None
+                )
+                exch = (
+                    raw_exch.quantize(Decimal("0.000001"))
+                    if raw_exch is not None and ZERO < raw_exch < Decimal("10000000000")
                     else None
                 )
 
@@ -785,7 +864,7 @@ def parse_tabular_journal(
             )
 
         acct_names = dict(by_year_accounts.get(yr, {}))
-        opening_map = dict(by_year_ib.get(yr, {}))
+        opening_map = {acct: amt for acct, (_, amt) in by_year_ib.get(yr, {}).items()}
         closing_map: dict[str, Decimal] = {}
         if companion_saldo and len(sorted_years) == 1:
             for acct, (name, ib, ub) in companion_saldo.items():

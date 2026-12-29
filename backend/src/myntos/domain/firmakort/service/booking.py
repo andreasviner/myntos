@@ -40,8 +40,9 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
-from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ORE, ZERO
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.oppgjor.common import load_accounts_by_number as _company_accounts
 
 from ._common import (
     _FORBIDDEN_EXPENSE_ACCOUNTS,
@@ -55,12 +56,12 @@ from ._common import (
     CardSettlementResult,
     _check_exchange_rate,
     _check_positive_money,
-    _company_accounts,
     _ensure_liability_account,
     _hydrate_transactions,
     _is_matched_voucher_reversed,
     _kort_journal,
     _liability_balances,
+    _reject_nul,
     _write_explanation,
     get_card_row,
     get_transaction_row,
@@ -78,34 +79,46 @@ async def _resolve_tax_code(db: AsyncSession, company: Company, code: str) -> Ta
     return tax
 
 
-def _apply_foreign_nok_resolution(
+def _resolve_foreign_nok_amounts(
     tx: CardTransaction,
     *,
     nok_amount: Decimal | None,
     exchange_rate: Decimal | None,
-) -> None:
-    """Guard against booking unconverted foreign-currency rows 1:1 as NOK."""
+) -> tuple[Decimal, Decimal | None]:
+    """Compute ``(resolved_nok_amount, resolved_foreign_amount)`` without mutating ``tx``."""
     if nok_amount is not None and exchange_rate is not None:
         raise InvalidCorporateCardError(
             "oppgi enten nok_amount eller exchange_rate, ikke begge samtidig"
         )
     if tx.currency == "NOK":
-        return
+        if nok_amount is not None:
+            checked_nok = _check_positive_money(nok_amount, field="NOK-beløp")
+            if checked_nok != abs(tx.amount).quantize(ORE):
+                raise InvalidCorporateCardError(
+                    "nok_amount må være lik transaksjonsbeløpet for korttransaksjoner i NOK"
+                )
+        if exchange_rate is not None:
+            checked_rate = _check_exchange_rate(exchange_rate, field="valutakurs")
+            if checked_rate != Decimal("1"):
+                raise InvalidCorporateCardError("valutakurs må være 1 for korttransaksjoner i NOK")
+        return tx.amount, tx.foreign_amount
 
     if tx.foreign_amount is None:
         if nok_amount is not None:
             checked_nok = _check_positive_money(nok_amount, field="NOK-beløp")
-            tx.foreign_amount = tx.amount
-            tx.amount = -checked_nok if tx.amount < ZERO else checked_nok
-            return
+            return (-checked_nok if tx.amount < ZERO else checked_nok), tx.amount
         if exchange_rate is not None:
             checked_rate = _check_exchange_rate(exchange_rate, field="valutakurs")
-            converted = (tx.amount * checked_rate).quantize(ORE, rounding=ROUND_HALF_UP)
+            raw_converted = tx.amount * checked_rate
+            if (
+                not raw_converted.is_finite()
+                or abs(raw_converted.adjusted()) > MAX_DECIMAL_EXPONENT
+            ):
+                raise InvalidAmountError("beløpet er for stort")
+            converted = raw_converted.quantize(ORE, rounding=ROUND_HALF_UP)
             if converted == ZERO:
                 raise InvalidAmountError("omregnet NOK-beløp må være større enn null")
-            tx.foreign_amount = tx.amount
-            tx.amount = converted
-            return
+            return converted, tx.amount
         raise InvalidCorporateCardError(
             f"Korttransaksjonen er i {tx.currency} uten omregnet NOK-beløp og kan ikke bokføres "
             "1:1 som norske kroner. Oppgi belastet NOK-beløp (nok_amount) eller valutakurs "
@@ -115,13 +128,17 @@ def _apply_foreign_nok_resolution(
     # Already converted (foreign_amount preserved): allow optional exact-settled NOK adjustment.
     if nok_amount is not None:
         checked_nok = _check_positive_money(nok_amount, field="NOK-beløp")
-        tx.amount = -checked_nok if tx.amount < ZERO else checked_nok
-    elif exchange_rate is not None:
+        return (-checked_nok if tx.amount < ZERO else checked_nok), tx.foreign_amount
+    if exchange_rate is not None:
         checked_rate = _check_exchange_rate(exchange_rate, field="valutakurs")
-        converted = (tx.foreign_amount * checked_rate).quantize(ORE, rounding=ROUND_HALF_UP)
+        raw_converted = tx.foreign_amount * checked_rate
+        if not raw_converted.is_finite() or abs(raw_converted.adjusted()) > MAX_DECIMAL_EXPONENT:
+            raise InvalidAmountError("beløpet er for stort")
+        converted = raw_converted.quantize(ORE, rounding=ROUND_HALF_UP)
         if converted == ZERO:
             raise InvalidAmountError("omregnet NOK-beløp må være større enn null")
-        tx.amount = converted
+        return converted, tx.foreign_amount
+    return tx.amount, tx.foreign_amount
 
 
 async def book_transaction(
@@ -149,6 +166,7 @@ async def book_transaction(
       cost, with self-assessed VAT posted to ``2700`` (and ``2710`` when
       deductible, or added to expense when non-deductible).
     """
+    _reject_nul(expense_account, tax_code, description)
     tx = await get_transaction_row(db, company=company, tx_id=tx_id, for_update=True)
     if tx.status == CardTxStatus.MATCHET.value and await _is_matched_voucher_reversed(
         db, company, tx
@@ -158,7 +176,9 @@ async def book_transaction(
     if tx.status != CardTxStatus.UAVSTEMT.value:
         raise CardTransactionStateError("bare uavstemte korttransaksjoner kan bokføres direkte")
 
-    _apply_foreign_nok_resolution(tx, nok_amount=nok_amount, exchange_rate=exchange_rate)
+    resolved_amount, resolved_foreign_amount = _resolve_foreign_nok_amounts(
+        tx, nok_amount=nok_amount, exchange_rate=exchange_rate
+    )
 
     book_date = posting_date or tx.tx_date
     financial_year = await ledger_service.ensure_financial_year(
@@ -204,8 +224,8 @@ async def book_transaction(
         db, company=company, value_ids=tuple(dimension_value_ids)
     )
 
-    gross = abs(tx.amount).quantize(ORE)
-    is_refund = tx.amount < ZERO
+    gross = abs(resolved_amount).quantize(ORE)
+    is_refund = resolved_amount < ZERO
     line_desc = (description or "").strip()[:255] or f"{tx.merchant} ({tx.card.card_name})"[:255]
 
     lines: list[TransactionLine] = []
@@ -225,7 +245,10 @@ async def book_transaction(
     elif is_reverse_charge:
         tax = await _resolve_tax_code(db, company, code)
         rate = posting.rate_on(tax, book_date)
-        vat = posting.quantize_money(gross * rate)
+        raw_vat = gross * rate
+        if not raw_vat.is_finite() or abs(raw_vat.adjusted()) > MAX_DECIMAL_EXPONENT:
+            raise InvalidAmountError("beløpet er for stort")
+        vat = posting.quantize_money(raw_vat)
         basis_line = TransactionLine(
             account=exp_acct,
             description=line_desc,
@@ -340,8 +363,8 @@ async def book_transaction(
     await db.flush()
 
     fx_note = (
-        f" (originalbeløp {tx.foreign_amount:.2f} {tx.currency})"
-        if tx.foreign_amount is not None and tx.currency != "NOK"
+        f" (originalbeløp {resolved_foreign_amount:.2f} {tx.currency})"
+        if resolved_foreign_amount is not None and tx.currency != "NOK"
         else ""
     )
     await _write_explanation(
@@ -350,9 +373,11 @@ async def book_transaction(
         voucher,
         f"Firmakorttransaksjon {tx.tx_date.isoformat()} på {tx.card.card_name} "
         f"(*{tx.card.last_four}, {tx.card.holder_name}): {tx.merchant}, "
-        f"{tx.amount:.2f} NOK{fx_note}. Motkonto {liab_acct.account_number}.",
+        f"{resolved_amount:.2f} NOK{fx_note}. Motkonto {liab_acct.account_number}.",
     )
 
+    tx.amount = resolved_amount
+    tx.foreign_amount = resolved_foreign_amount
     tx.status = CardTxStatus.BOKFORT.value
     tx.matched_transaction_pk = voucher.id
     if receipt_received:
@@ -377,6 +402,7 @@ async def reverse_booked_transaction(
     user_id: int | None = None,
 ) -> CardBookingResult:
     """Reverse a directly booked corporate card voucher via ``posting.build_reversal``."""
+    _reject_nul(explanation)
     reason = explanation.strip()
     if len(reason) < MIN_EXPLANATION:
         raise InvalidCorporateCardError(
@@ -393,6 +419,8 @@ async def reverse_booked_transaction(
     original = await ledger_service.get_voucher(
         db, company=company, voucher_pk=tx.matched_transaction_pk
     )
+    if original.reverses_transaction_pk is not None:
+        raise CardTransactionStateError("bilaget er allerede reversert")
     await ledger_service.ensure_financial_year(
         db, company, original.financial_year, on=original.gl_posting_date
     )
@@ -400,6 +428,17 @@ async def reverse_booked_transaction(
     reversal_no = await ledger_service._next_voucher_number(
         db, original.journal_id, original.financial_year
     )
+    already_reversed = await db.scalar(
+        select(Transaction.id)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.reverses_transaction_pk == original.id,
+        )
+        .limit(1)
+    )
+    if already_reversed is not None:
+        raise CardTransactionStateError("bilaget er allerede reversert")
     reversal = posting.build_reversal(
         original,
         transaction_id=reversal_no,
@@ -441,6 +480,7 @@ async def settle_card(
     user_id: int | None = None,
 ) -> CardSettlementResult:
     """Book a monthly corporate card statement payment: Dr 2385 / Cr 1920."""
+    _reject_nul(bank_account_number, description)
     card = await get_card_row(db, company=company, card_id=card_id, for_update=True)
     pay_amount = _check_positive_money(amount, field="oppgjørsbeløp")
 
@@ -502,8 +542,8 @@ async def settle_card(
     )[:255]
 
     # Post card statement bank settlements in the cash/payment journal (not ``KORT``)
-    # so they reconcile against bank statement lines and can be reversed through both
-    # the general voucher register and :func:`reverse_settlement`.
+    # so they reconcile against bank statement lines and can be reversed through the
+    # general voucher register.
     journal = await ledger_service._cash_journal(db, company)
     voucher = Transaction(
         journal_id=journal.id,
@@ -558,115 +598,5 @@ async def settle_card(
         amount=pay_amount,
         liability_account=liab_acct.account_number,
         bank_account=bank_acct.account_number,
-        remaining_liability_balance=remaining,
-    )
-
-
-async def reverse_settlement(
-    db: AsyncSession,
-    *,
-    company: Company,
-    voucher_id: int,
-    explanation: str,
-    card_id: int | None = None,
-    user_id: int | None = None,
-) -> CardSettlementResult:
-    """Reverse a posted corporate card settlement voucher (legacy ``KORT`` or cash journal)."""
-    reason = explanation.strip()
-    if len(reason) < MIN_EXPLANATION:
-        raise InvalidCorporateCardError(
-            f"begrunnelsen for reversering må være minst {MIN_EXPLANATION} tegn "
-            "(bokføringsforskriften § 5-12)"
-        )
-    if len(reason) > MAX_EXPLANATION:
-        raise InvalidCorporateCardError(f"begrunnelsen kan være høyst {MAX_EXPLANATION} tegn")
-
-    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
-    if (
-        original.voucher_type != CARD_SETTLEMENT_VOUCHER_TYPE
-        or original.reverses_transaction_pk is not None
-        or original.posted_at is None
-    ):
-        raise CardTransactionStateError(
-            "bilaget er ikke et bokført firmakortoppgjør og kan ikke reverseres her"
-        )
-
-    parsed_card_id = card_id
-    src_id = original.source_document_id or ""
-    if src_id.startswith("KORT-OPPGJOR-"):
-        parts = src_id.split("-")
-        if len(parts) >= 3 and parts[2].isdigit():
-            src_card_id = int(parts[2])
-            if card_id is not None and src_card_id != card_id:
-                raise CardTransactionStateError("bilaget tilhører ikke dette firmakortet")
-            parsed_card_id = src_card_id
-
-    if parsed_card_id is not None:
-        card = await get_card_row(db, company=company, card_id=parsed_card_id, for_update=True)
-        liab_acct_no = card.liability_account
-        resolved_card_id = card.id
-    else:
-        liab_line = next((ln for ln in original.lines if ln.debit > ZERO), None)
-        liab_acct_no = liab_line.account.account_number if liab_line is not None else "2385"
-        resolved_card_id = 0
-
-    already_reversed = await db.scalar(
-        select(Transaction.id)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(
-            Journal.company_id == company.id,
-            Transaction.reverses_transaction_pk == original.id,
-            Transaction.posted_at.is_not(None),
-        )
-        .limit(1)
-    )
-    if already_reversed is not None:
-        raise CardTransactionStateError("kortoppgjøret er allerede reversert")
-
-    await ledger_service.ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
-    )
-
-    reversal_no = await ledger_service._next_voucher_number(
-        db, original.journal_id, original.financial_year
-    )
-    reversal = posting.build_reversal(
-        original,
-        transaction_id=reversal_no,
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
-        financial_year=original.financial_year,
-        description=f"Reversering av {original.transaction_id}: {reason[:180]}"[:255],
-    )
-    reversal.reverses_transaction_pk = original.id
-    reversal.created_by_user_id = user_id
-    posting.post(reversal)
-    db.add(reversal)
-    await db.flush()
-    await _write_explanation(db, company, reversal, reason)
-
-    journal_code = (
-        await db.scalar(
-            select(Journal.journal_id).where(
-                Journal.id == original.journal_id, Journal.company_id == company.id
-            )
-        )
-        or KORT_JOURNAL_ID
-    )
-    bank_line = next((ln for ln in original.lines if ln.credit > ZERO), None)
-    bank_acct_no = bank_line.account.account_number if bank_line is not None else BANK_ACCOUNT
-    amount = (bank_line.credit if bank_line is not None else ZERO).quantize(ORE)
-
-    balances = await _liability_balances(db, company, [liab_acct_no])
-    _, remaining = balances.get(liab_acct_no, ("", ZERO))
-    return CardSettlementResult(
-        card_id=resolved_card_id,
-        voucher_id=reversal.id,
-        voucher_no=reversal.transaction_id,
-        journal=journal_code,
-        settlement_date=original.transaction_date,
-        amount=amount,
-        liability_account=liab_acct_no,
-        bank_account=bank_acct_no,
         remaining_liability_balance=remaining,
     )

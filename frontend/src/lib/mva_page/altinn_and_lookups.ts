@@ -17,26 +17,30 @@ import {
   type MvaAltinnSyncResult,
   type MvaXmlImportResult,
 } from '../api_mva_import';
-import { el, setStatus, show } from '../dom';
+import { createRequestSequence, refreshFailedNotice, refreshSafely } from '../async_guards';
+import { el, setStatus, show, tableCell as cell } from '../dom';
+export { cell };
 import { isoDate, kroner } from '../format';
 import { t } from '../i18n';
+import { isZeroAmount } from '../mva';
+
+/** Matches backend `MAX_MVA_XML_BYTES` (10 MiB). */
+const MAX_MVA_XML_BYTES = 10 * 1024 * 1024;
 
 export interface MvaSecondaryContext {
   companyId: number;
   year: number;
   naering: string | null;
   yearClosed: boolean;
+  mayWrite: boolean;
 }
 
 export interface MvaAltinnImportController {
   resetForYearChange(): void;
 }
 
-function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement('td');
-  if (className !== undefined) td.className = className;
-  td.textContent = text;
-  return td;
+export interface MvaLookupsController {
+  resetForYearChange(): void;
 }
 
 function badge(text: string, tone?: string): HTMLSpanElement {
@@ -47,16 +51,16 @@ function badge(text: string, tone?: string): HTMLSpanElement {
   return span;
 }
 
-function unsigned(amount: string): string {
-  return kroner(amount.replace(/^-/, ''));
+export function unsigned(amount: string): string {
+  return kroner(amount.trim().replace(/^-/, ''));
 }
 
-function owes(amount: string): boolean {
-  return !amount.startsWith('-');
+export function owes(amount: string): boolean {
+  return isZeroAmount(amount) || !amount.trim().startsWith('-');
 }
 
 function signedAmountLabel(amount: string): string {
-  if (amount === '0.00') return kroner('0');
+  if (isZeroAmount(amount)) return kroner('0');
   const dir = owes(amount)
     ? t('å betale', 'payable')
     : t('til gode', 'refundable');
@@ -105,7 +109,11 @@ function syncActionInfo(action: MvaAltinnSyncAction): { label: string; tone?: st
 }
 
 /** Wires the Maskinporten register-status and submission-status lookup buttons. */
-export function mountSkatteetatenLookups(getContext: () => MvaSecondaryContext): void {
+export function mountSkatteetatenLookups(
+  getContext: () => MvaSecondaryContext,
+): MvaLookupsController {
+  const regSeq = createRequestSequence();
+  const subSeq = createRequestSequence();
   function renderRegisterStatus(res: MvaRegisterStatus): void {
     const box = el('#registerstatus-result');
     const sourceText =
@@ -220,16 +228,19 @@ export function mountSkatteetatenLookups(getContext: () => MvaSecondaryContext):
 
   el('#btn-registerstatus').addEventListener('click', () => {
     const { companyId } = getContext();
+    const ticket = regSeq.next();
     const btn = el<HTMLButtonElement>('#btn-registerstatus');
     const statusEl = el<HTMLParagraphElement>('#lookup-status');
     btn.disabled = true;
     setStatus(statusEl, t('Sjekker MVA-registerstatus …', 'Checking VAT Register status …'), 'ok');
     void getMvaRegisterStatus(companyId)
       .then((res) => {
+        if (!regSeq.isCurrent(ticket)) return;
         setStatus(statusEl, '');
         renderRegisterStatus(res);
       })
       .catch((error: unknown) => {
+        if (!regSeq.isCurrent(ticket)) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -238,12 +249,13 @@ export function mountSkatteetatenLookups(getContext: () => MvaSecondaryContext):
         );
       })
       .finally(() => {
-        btn.disabled = false;
+        if (regSeq.isCurrent(ticket)) btn.disabled = false;
       });
   });
 
   el('#btn-innsendingsstatus').addEventListener('click', () => {
     const { companyId, year } = getContext();
+    const ticket = subSeq.next();
     const btn = el<HTMLButtonElement>('#btn-innsendingsstatus');
     const statusEl = el<HTMLParagraphElement>('#lookup-status');
     btn.disabled = true;
@@ -254,10 +266,12 @@ export function mountSkatteetatenLookups(getContext: () => MvaSecondaryContext):
     );
     void getMvaSubmissionStatus(companyId, year)
       .then((res) => {
+        if (!subSeq.isCurrent(ticket)) return;
         setStatus(statusEl, '');
         renderSubmissionStatus(res);
       })
       .catch((error: unknown) => {
+        if (!subSeq.isCurrent(ticket)) return;
         setStatus(
           statusEl,
           error instanceof ApiError
@@ -266,9 +280,18 @@ export function mountSkatteetatenLookups(getContext: () => MvaSecondaryContext):
         );
       })
       .finally(() => {
-        btn.disabled = false;
+        if (subSeq.isCurrent(ticket)) btn.disabled = false;
       });
   });
+
+  return {
+    resetForYearChange(): void {
+      subSeq.invalidate();
+      show(el('#innsendingsstatus-result'), false);
+      el<HTMLButtonElement>('#btn-innsendingsstatus').disabled = false;
+      setStatus(el<HTMLParagraphElement>('#lookup-status'), '');
+    },
+  };
 }
 
 /** Wires Altinn VAT sync and XML comparison/import inside `#altinn-import-card`. */
@@ -285,6 +308,10 @@ export function mountAltinnImport(
   const mvaXmlPreviewBtn = el<HTMLButtonElement>('#btn-mva-xml-preview');
   const mvaXmlApplyBtn = el<HTMLButtonElement>('#btn-mva-xml-apply');
   const mvaXmlStatus = el<HTMLParagraphElement>('#mva-xml-status');
+  const altinnSyncSeq = createRequestSequence();
+  const xmlImportSeq = createRequestSequence();
+  let syncBusy = false;
+  let xmlBusy = false;
 
   function renderAltinnSyncResult(result: MvaAltinnSyncResult): void {
     const { yearClosed } = getContext();
@@ -397,7 +424,10 @@ export function mountAltinnImport(
   }
 
   function runAltinnSync(dryRun: boolean): void {
-    const { companyId, year, naering } = getContext();
+    const { companyId, year, naering, mayWrite } = getContext();
+    if (!mayWrite || syncBusy) return;
+    syncBusy = true;
+    const ticket = altinnSyncSeq.next();
     altinnSyncCheckBtn.disabled = true;
     altinnSyncApplyBtn.disabled = true;
     setStatus(
@@ -421,13 +451,18 @@ export function mountAltinnImport(
       naering,
     })
       .then(async (res) => {
-        setStatus(altinnSyncStatus, dryRun ? '' : (res.notice ?? ''), 'ok');
+        if (!altinnSyncSeq.isCurrent(ticket)) return;
+        const notice = dryRun ? '' : (res.notice ?? '');
+        setStatus(altinnSyncStatus, notice, 'ok');
         renderAltinnSyncResult(res);
         if (!dryRun && res.marked_count > 0) {
-          await onRefresh();
+          await refreshSafely(onRefresh, () =>
+            setStatus(altinnSyncStatus, refreshFailedNotice(notice), 'ok'),
+          );
         }
       })
       .catch((error: unknown) => {
+        if (!altinnSyncSeq.isCurrent(ticket)) return;
         setStatus(
           altinnSyncStatus,
           error instanceof ApiError
@@ -444,6 +479,7 @@ export function mountAltinnImport(
         );
       })
       .finally(() => {
+        syncBusy = false;
         altinnSyncCheckBtn.disabled = false;
         altinnSyncApplyBtn.disabled = false;
       });
@@ -544,7 +580,8 @@ export function mountAltinnImport(
   }
 
   function runXmlImport(dryRun: boolean): void {
-    const { companyId } = getContext();
+    const { companyId, mayWrite } = getContext();
+    if (!mayWrite || xmlBusy) return;
     const file = mvaXmlFileInput.files?.[0] ?? null;
     if (file === null) {
       setStatus(
@@ -553,7 +590,23 @@ export function mountAltinnImport(
       );
       return;
     }
+    if (file.size === 0) {
+      setStatus(mvaXmlStatus, t('XML-filen er tom.', 'The XML file is empty.'));
+      return;
+    }
+    if (file.size > MAX_MVA_XML_BYTES) {
+      setStatus(
+        mvaXmlStatus,
+        t(
+          'XML-filen er større enn 10 MB og kan ikke lastes opp.',
+          'The XML file exceeds 10 MB and cannot be uploaded.',
+        ),
+      );
+      return;
+    }
     const filedOn = mvaXmlFiledOnInput.value.trim() || null;
+    xmlBusy = true;
+    const ticket = xmlImportSeq.next();
     mvaXmlPreviewBtn.disabled = true;
     mvaXmlApplyBtn.disabled = true;
     setStatus(
@@ -576,22 +629,23 @@ export function mountAltinnImport(
       book_settlement: bookSettlement,
     })
       .then(async (res) => {
-        setStatus(
-          mvaXmlStatus,
-          dryRun
-            ? ''
-            : t(
-                'Terminen er merket som sendt fra et annet program med beløpet fra XML-filen.',
-                'The period has been marked as filed from another program with the amount from the XML file.',
-              ),
-          'ok',
-        );
+        if (!xmlImportSeq.isCurrent(ticket)) return;
+        const markedMsg = dryRun
+          ? ''
+          : t(
+              'Terminen er merket som sendt fra et annet program med beløpet fra XML-filen.',
+              'The period has been marked as filed from another program with the amount from the XML file.',
+            );
+        setStatus(mvaXmlStatus, markedMsg, 'ok');
         renderXmlImportResult(res);
         if (!dryRun && res.marked) {
-          await onRefresh();
+          await refreshSafely(onRefresh, () =>
+            setStatus(mvaXmlStatus, refreshFailedNotice(markedMsg), 'ok'),
+          );
         }
       })
       .catch((error: unknown) => {
+        if (!xmlImportSeq.isCurrent(ticket)) return;
         setStatus(
           mvaXmlStatus,
           error instanceof ApiError
@@ -608,6 +662,7 @@ export function mountAltinnImport(
         );
       })
       .finally(() => {
+        xmlBusy = false;
         mvaXmlPreviewBtn.disabled = false;
         mvaXmlApplyBtn.disabled = false;
       });
@@ -621,6 +676,7 @@ export function mountAltinnImport(
   });
   mvaXmlApplyBtn.addEventListener('click', () => runXmlImport(false));
   mvaXmlFileInput.addEventListener('change', () => {
+    xmlImportSeq.invalidate();
     show(mvaXmlApplyBtn, false);
     show(el('#mva-xml-result'), false);
     setStatus(mvaXmlStatus, '');
@@ -628,6 +684,7 @@ export function mountAltinnImport(
 
   return {
     resetForYearChange(): void {
+      altinnSyncSeq.invalidate();
       show(el('#altinn-sync-result'), false);
       show(altinnSyncApplyBtn, false);
       setStatus(altinnSyncStatus, '');

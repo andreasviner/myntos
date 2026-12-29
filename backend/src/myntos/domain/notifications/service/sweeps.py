@@ -37,7 +37,7 @@ from ._common import (
     logger,
     parse_deadline_stages,
 )
-from .dispatch import _eligible_company_recipients, dispatch_to_recipient
+from .dispatch import _eligible_company_recipients, dispatch_to_recipient, snapshot_devices
 
 
 def _mva_period_types_for_company(
@@ -140,7 +140,7 @@ async def sweep_deadlines(
         return SweepSummary()
 
     current = now or utc_now()
-    today_oslo = current.astimezone(deadline_rules.OSLO_TZ).date()
+    today_oslo = deadline_rules.as_oslo(current).date()
 
     # Constant-query batch computation of every company's deadlines and delivery state.
     from myntos.domain.frister import service as frister_service
@@ -226,41 +226,44 @@ async def sweep_deadlines(
             if not recipients:
                 continue
 
-            for item in due_items:
-                for rec in recipients:
-                    selected_stages = parse_deadline_stages(
-                        DEFAULT_DEADLINE_STAGES_CSV
-                        if rec.prefs is None
-                        else rec.prefs.deadline_stages
-                    )
-                    if item.stage.value not in selected_stages:
-                        continue
-                    payload = deadline_rules.build_deadline_payload(
+            # Snapshot plain recipient fields before dispatch_to_recipient
+            # commits per push and releases the DB session around HTTP I/O.
+            work_items = [
+                (
+                    rec.user.id,
+                    snapshot_devices(rec.devices),
+                    deadline_rules.build_deadline_payload(
                         item,
                         language=rec.user.preferred_language,
                         now=current,
                         allow_time_sensitive=rec.allow_time_sensitive,
-                    )
-                    dedupe_key = f"user:{rec.user.id}:{item.event_key}"
-                    status = await dispatch_fn(
-                        db,
-                        user_id=rec.user.id,
-                        company_id=company_id,
-                        devices=rec.devices,
-                        payload=payload,
-                        category=NotificationCategory.DEADLINES,
-                        dedupe_key=dedupe_key,
-                        settings=cfg,
-                    )
-                    if status is DeliveryStatus.SENT:
-                        company_sent += 1
-                    elif status is DeliveryStatus.FAILED:
-                        company_failed += 1
-                    else:
-                        company_skipped += 1
-            # Commit per company so a failure on a later company never rolls
-            # back already-sent delivery deduplication logs and triggers
-            # duplicate pushes on the next sweep.
+                    ),
+                    f"user:{rec.user.id}:{item.event_key}",
+                )
+                for item in due_items
+                for rec in recipients
+                if item.stage.value
+                in parse_deadline_stages(
+                    DEFAULT_DEADLINE_STAGES_CSV if rec.prefs is None else rec.prefs.deadline_stages
+                )
+            ]
+            for user_id, devices, payload, dedupe_key in work_items:
+                status = await dispatch_fn(
+                    db,
+                    user_id=user_id,
+                    company_id=company_id,
+                    devices=devices,
+                    payload=payload,
+                    category=NotificationCategory.DEADLINES,
+                    dedupe_key=dedupe_key,
+                    settings=cfg,
+                )
+                if status is DeliveryStatus.SENT:
+                    company_sent += 1
+                elif status is DeliveryStatus.FAILED:
+                    company_failed += 1
+                else:
+                    company_skipped += 1
             await db.commit()
             sent_count += company_sent
             skipped_count += company_skipped

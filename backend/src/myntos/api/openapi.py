@@ -282,6 +282,8 @@ _PUBLIC_AUTH_PATHS = frozenset(
         "/.well-known/oauth-protected-resource/api/v1/mcp",
         "/.well-known/oauth-authorization-server",
         "/.well-known/oauth-authorization-server/api/v1/mcp",
+        "/.well-known/openid-configuration",
+        "/.well-known/openai-apps-challenge",
         "/authorize",
         "/api/v1/oauth/metadata",
         "/api/v1/oauth/register",
@@ -313,6 +315,8 @@ def _operation_security(path: str, operation: dict[str, Any]) -> list[dict[str, 
         return []
     if path.startswith("/api/v1/drift/"):
         return [{"OperatorBearer": []}]
+    if path == "/api/v1/mcp":
+        return [{"AgentBearer": []}]
     schemes: list[dict[str, list[str]]] = []
     if path != "/api/v1/agent/me":
         schemes.append({"SessionCookie": []})
@@ -324,6 +328,19 @@ def _operation_security(path: str, operation: dict[str, Any]) -> list[dict[str, 
     return schemes
 
 
+def _is_multipart_only(operation: dict[str, Any]) -> bool:
+    request_body = operation.get("requestBody")
+    if not isinstance(request_body, dict):
+        return False
+    content = request_body.get("content")
+    if not isinstance(content, dict) or not content:
+        return False
+    return all(
+        isinstance(media_type, str) and media_type.strip().lower().startswith("multipart/")
+        for media_type in content
+    )
+
+
 def _supports_idempotency(method: str, path: str, operation: dict[str, Any]) -> bool:
     if method not in {"post", "put", "patch"}:
         return False
@@ -331,8 +348,11 @@ def _supports_idempotency(method: str, path: str, operation: dict[str, Any]) -> 
         return False
     if path in _PUBLIC_AUTH_PATHS:
         return False
+    if _is_multipart_only(operation):
+        return False
     # Single source of truth with ``myntos.auth.idempotency`` so endpoints that
-    # mint one-time secrets or OAuth states are never advertised as idempotent.
+    # mint one-time secrets, OAuth states, or accept multipart uploads are never
+    # advertised as idempotent.
     return not is_forbidden_path(path)
 
 
@@ -354,19 +374,21 @@ def install_custom_openapi(app: FastAPI) -> None:
         )
 
         from myntos import ext
+        from myntos.core import brand as core_brand
         from myntos.core.config import get_settings
 
+        settings = get_settings()
         brand = ext.brand()
-        website = brand.website_url.rstrip("/")
+        website = core_brand.public_website_url(settings)
+        contact_email = core_brand.effective_contact_email(settings)
+        contact_info: dict[str, str] = {
+            "name": brand.legal_entity,
+            "url": f"{website}/api/",
+        }
+        if contact_email:
+            contact_info["email"] = contact_email
         info = schema.setdefault("info", {})
-        info.setdefault(
-            "contact",
-            {
-                "name": brand.legal_entity,
-                "url": f"{website}/api/",
-                "email": brand.contact_email,
-            },
-        )
+        info.setdefault("contact", contact_info)
         info.setdefault(
             "license",
             {
@@ -380,16 +402,31 @@ def install_custom_openapi(app: FastAPI) -> None:
         schema["x-tagGroups"] = OPENAPI_TAG_GROUPS
 
         schemes = {
-            k: (
-                {**v, "name": get_settings().session_cookie_name}
-                if k == "SessionCookie"
-                else dict(v)
-            )
+            k: ({**v, "name": settings.session_cookie_name} if k == "SessionCookie" else dict(v))
             for k, v in _SECURITY_SCHEMES.items()
+        }
+        shared_schemas = {
+            name: (
+                {
+                    **defn,
+                    "example": {
+                        **defn["example"],
+                        "detail": (
+                            "Dette er ikke gjort ennå. Det venter på at personen godkjenner det "
+                            f"under Godkjenning i {brand.name}. Ikke send det på nytt; spør etter "
+                            "status på adressen i Location."
+                        ),
+                        "url": f"{website}/godkjenning/#godkjenning-42",
+                    },
+                }
+                if name == "ApprovalPendingResponse" and isinstance(defn.get("example"), dict)
+                else defn
+            )
+            for name, defn in _SHARED_SCHEMAS.items()
         }
         components = schema.setdefault("components", {})
         components.setdefault("securitySchemes", {}).update(schemes)
-        components.setdefault("schemas", {}).update(_SHARED_SCHEMAS)
+        components.setdefault("schemas", {}).update(shared_schemas)
         components.setdefault("headers", {}).update(_SHARED_HEADERS)
         components.setdefault("parameters", {}).update(_SHARED_PARAMETERS)
 

@@ -20,8 +20,9 @@ variance table as a printable landscape PDF or a Norwegian Excel CSV file.
 
 ## Before they start
 
-- Anyone with access to the company (including «Leser» and «Revisor») can view
-  and export saved budgets.
+- Any role with access to the books («Leser», «Revisor», «Medlem»,
+  «Regnskapsfører», «Administrator» or «Eier») can view and export saved
+  budgets.
 - A budget must already be saved for the chosen «Budsjettår».
 
 ## Steps

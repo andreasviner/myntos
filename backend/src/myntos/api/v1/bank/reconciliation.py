@@ -28,6 +28,7 @@ from myntos.domain.bank import service as bank_service
 from myntos.domain.bank import smart_suggestions as bank_smart
 from myntos.domain.bank import subledger_suggestions as bank_subledger
 from myntos.domain.bank import transfers as bank_transfers
+from myntos.domain.bank.service._common import _MAX_PG_INT32
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CashFlowDirection
 
@@ -47,7 +48,7 @@ async def list_lines(
     bank_account_id: Annotated[int | None, Query()] = None,
     sok: Annotated[str | None, Query(max_length=200)] = None,
     limit: int = Query(default=200, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=_MAX_PG_INT32),
 ) -> list[LineResponse]:
     """List imported bank statement lines (banklinjer), newest first, with matching suggestions.
 

@@ -9,6 +9,10 @@ from myntos.aarsregnskap.errors import InvalidAarsregnskapDataError
 from .types import ImportedAarsregnskapPrior, _round_opt
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _nested(obj: Any, *keys: str) -> Any:
     cur = obj
     for key in keys:
@@ -21,8 +25,10 @@ def _nested(obj: Any, *keys: str) -> Any:
 def _record_year(record: dict[str, Any]) -> int | None:
     for field_name in ("tilDato", "fraDato"):
         raw = _nested(record, "regnskapsperiode", field_name)
-        if isinstance(raw, str) and len(raw) >= 4 and raw[:4].isdigit():
-            return int(raw[:4])
+        if isinstance(raw, str) and len(raw) >= 4 and raw[:4].isascii() and raw[:4].isdigit():
+            parsed = int(raw[:4])
+            if 1900 <= parsed <= 2100:
+                return parsed
     return None
 
 
@@ -33,7 +39,8 @@ def parse_brreg_regnskap_json(
     known_share_capital: int | None = None,
 ) -> ImportedAarsregnskapPrior:
     """Map Brønnøysundregistrene's open Regnskapsregisteret JSON to RR-0002-U overrides."""
-    if not records:
+    dict_records = [r for r in records if isinstance(r, dict)]
+    if not dict_records:
         raise InvalidAarsregnskapDataError(
             "Brønnøysundregistrene har ingen offentlig tilgjengelige årsregnskap for dette "
             "organisasjonsnummeret."
@@ -48,21 +55,21 @@ def parse_brreg_regnskap_json(
     # finally fall back to exact target_year even if KONSERN.
     chosen: dict[str, Any] | None = None
     chosen_year: int | None = None
-    exact_selskap = [r for r in records if _record_year(r) == target_year and _is_company(r)]
+    exact_selskap = [r for r in dict_records if _record_year(r) == target_year and _is_company(r)]
     if exact_selskap:
         chosen = exact_selskap[0]
         chosen_year = target_year
     else:
         earlier_selskap = [
             (yr, r)
-            for r in records
+            for r in dict_records
             if (yr := _record_year(r)) is not None and yr < for_year and _is_company(r)
         ]
         if earlier_selskap:
             earlier_selskap.sort(key=lambda pair: pair[0], reverse=True)
             chosen_year, chosen = earlier_selskap[0]
         else:
-            exact_any = [r for r in records if _record_year(r) == target_year]
+            exact_any = [r for r in dict_records if _record_year(r) == target_year]
             if exact_any:
                 chosen = exact_any[0]
                 chosen_year = target_year
@@ -72,6 +79,15 @@ def parse_brreg_regnskap_json(
             f"Fant ikke noe innlevert årsregnskap for {target_year} eller tidligere i "
             "Regnskapsregisteret hos Brønnøysundregistrene."
         )
+
+    raw_valuta = chosen.get("valuta")
+    if isinstance(raw_valuta, str):
+        valuta = raw_valuta.strip().upper()
+        if valuta and valuta != "NOK":
+            raise InvalidAarsregnskapDataError(
+                f"Årsregnskapet i Regnskapsregisteret er oppgitt i {valuta}, men Myntos støtter "
+                "bare import av årsregnskap i NOK."
+            )
 
     overrides: dict[str, int] = {}
     notes: list[str] = []
@@ -84,13 +100,13 @@ def parse_brreg_regnskap_json(
         )
 
     # --- Resultatregnskap ---
-    res = chosen.get("resultatregnskapResultat") or {}
-    drift = res.get("driftsresultat") or {}
-    driftsinnt = drift.get("driftsinntekter") or {}
-    driftskost = drift.get("driftskostnad") or {}
-    finans = res.get("finansresultat") or {}
-    fin_inn = finans.get("finansinntekt") or {}
-    fin_kost = finans.get("finanskostnad") or {}
+    res = _as_dict(chosen.get("resultatregnskapResultat"))
+    drift = _as_dict(res.get("driftsresultat"))
+    driftsinnt = _as_dict(drift.get("driftsinntekter"))
+    driftskost = _as_dict(drift.get("driftskostnad"))
+    finans = _as_dict(res.get("finansresultat"))
+    fin_inn = _as_dict(finans.get("finansinntekt"))
+    fin_kost = _as_dict(finans.get("finanskostnad"))
 
     sum_driftsinnt = _round_opt(driftsinnt.get("sumDriftsinntekter"))
     salgsinnt = _round_opt(driftsinnt.get("salgsinntekter"))
@@ -116,6 +132,7 @@ def parse_brreg_regnskap_json(
     annen_rente = _round_opt(fin_kost.get("annenRentekostnad"))
     netto_finans = _round_opt(finans.get("nettoFinans"))
 
+    known_fin_kost = (rente_konsern or 0) + (annen_rente or 0)
     if sum_fin_inn is not None and sum_fin_inn != 0:
         overrides["annen_finansinntekt"] = sum_fin_inn
     if rente_konsern is not None and rente_konsern != 0:
@@ -123,38 +140,59 @@ def parse_brreg_regnskap_json(
     if annen_rente is not None and annen_rente != 0:
         overrides["annen_rentekostnad"] = annen_rente
     if sum_fin_kost is not None:
-        rem_fin_kost = sum_fin_kost - (rente_konsern or 0) - (annen_rente or 0)
+        rem_fin_kost = sum_fin_kost - known_fin_kost
         if rem_fin_kost != 0:
             overrides["annen_finanskostnad"] = rem_fin_kost
-    elif sum_fin_inn is None and netto_finans is not None and netto_finans != 0:
-        if netto_finans > 0:
-            overrides["annen_finansinntekt"] = netto_finans
-        else:
-            overrides["annen_finanskostnad"] = -netto_finans
+        if sum_fin_inn is None and netto_finans is not None:
+            implied_fin_inn = netto_finans + sum_fin_kost
+            if implied_fin_inn != 0:
+                overrides["annen_finansinntekt"] = implied_fin_inn
+    elif sum_fin_inn is not None and netto_finans is not None:
+        implied_fin_kost = sum_fin_inn - netto_finans
+        rem_fin_kost = implied_fin_kost - known_fin_kost
+        if rem_fin_kost != 0:
+            overrides["annen_finanskostnad"] = rem_fin_kost
+    elif netto_finans is not None:
+        residual_net = netto_finans + known_fin_kost
+        if residual_net > 0:
+            overrides["annen_finansinntekt"] = residual_net
+        elif residual_net < 0:
+            overrides["annen_finanskostnad"] = -residual_net
 
     skatt = _round_opt(res.get("ordinaertResultatSkattekostnad"))
     if skatt is not None:
         overrides["skattekostnad"] = skatt
 
     # --- Balanse: Eiendeler ---
-    eiendeler = chosen.get("eiendeler") or {}
-    anlegg = eiendeler.get("anleggsmidler") or {}
-    omlop = eiendeler.get("omloepsmidler") or {}
+    eiendeler = _as_dict(chosen.get("eiendeler"))
+    anlegg = _as_dict(eiendeler.get("anleggsmidler"))
+    omlop = _as_dict(eiendeler.get("omloepsmidler"))
 
     goodwill = _round_opt(eiendeler.get("goodwill"))
     sum_anlegg = _round_opt(anlegg.get("sumAnleggsmidler"))
-    if goodwill is not None and goodwill != 0:
-        overrides["goodwill"] = goodwill
-    if sum_anlegg is not None:
-        rem_anlegg = sum_anlegg - (goodwill or 0)
-        if rem_anlegg != 0:
-            overrides["driftslosore_inventar"] = rem_anlegg
+    sum_eiendeler = _round_opt(eiendeler.get("sumEiendeler"))
 
     varer = _round_opt(eiendeler.get("sumVarer"))
     fordringer = _round_opt(eiendeler.get("sumFordringer"))
     investeringer = _round_opt(eiendeler.get("sumInvesteringer"))
     bank = _round_opt(eiendeler.get("sumBankinnskuddOgKontanter"))
     sum_omlop = _round_opt(omlop.get("sumOmloepsmidler"))
+
+    # Derive missing asset category totals from sumEiendeler when Brreg omits
+    # anleggsmidler or omloepsmidler sub-objects (mirroring sumGjeld below).
+    if sum_anlegg is None and sum_omlop is not None and sum_eiendeler is not None:
+        sum_anlegg = sum_eiendeler - sum_omlop
+    elif sum_omlop is None and sum_anlegg is not None and sum_eiendeler is not None:
+        sum_omlop = sum_eiendeler - sum_anlegg
+    elif sum_anlegg is None and sum_omlop is None and sum_eiendeler is not None:
+        sum_omlop = sum_eiendeler - (goodwill or 0)
+
+    if goodwill is not None and goodwill != 0:
+        overrides["goodwill"] = goodwill
+    if sum_anlegg is not None:
+        rem_anlegg = sum_anlegg - (goodwill or 0)
+        if rem_anlegg != 0:
+            overrides["driftslosore_inventar"] = rem_anlegg
 
     if varer is not None and varer != 0:
         overrides["varer"] = varer
@@ -173,11 +211,11 @@ def parse_brreg_regnskap_json(
             )
 
     # --- Balanse: Egenkapital og gjeld ---
-    ek_gjeld = chosen.get("egenkapitalGjeld") or {}
-    ek = ek_gjeld.get("egenkapital") or {}
-    innskutt = ek.get("innskuttEgenkapital") or {}
-    opptjent = ek.get("opptjentEgenkapital") or {}
-    gjeld = ek_gjeld.get("gjeldOversikt") or {}
+    ek_gjeld = _as_dict(chosen.get("egenkapitalGjeld"))
+    ek = _as_dict(ek_gjeld.get("egenkapital"))
+    innskutt = _as_dict(ek.get("innskuttEgenkapital"))
+    opptjent = _as_dict(ek.get("opptjentEgenkapital"))
+    gjeld = _as_dict(ek_gjeld.get("gjeldOversikt"))
 
     # Brreg's public JSON API spells this "sumInnskuttEgenkaptial" (official typo).
     sum_innskutt = _round_opt(
@@ -187,6 +225,11 @@ def parse_brreg_regnskap_json(
     )
     sum_opptjent = _round_opt(opptjent.get("sumOpptjentEgenkapital"))
     sum_ek = _round_opt(ek.get("sumEgenkapital"))
+
+    if sum_innskutt is None and sum_opptjent is not None and sum_ek is not None:
+        derived_innskutt = sum_ek - sum_opptjent
+        if derived_innskutt != 0:
+            sum_innskutt = derived_innskutt
 
     if sum_innskutt is not None:
         if (
@@ -205,33 +248,43 @@ def parse_brreg_regnskap_json(
             overrides["annen_egenkapital"] = sum_opptjent
         else:
             overrides["udekket_tap"] = -sum_opptjent
-    elif sum_innskutt is None and sum_ek is not None:
-        if sum_ek >= 0:
-            overrides["annen_egenkapital"] = sum_ek
-        else:
-            overrides["udekket_tap"] = -sum_ek
+    elif sum_ek is not None:
+        derived_opptjent = sum_ek - (sum_innskutt or 0)
+        if derived_opptjent > 0:
+            overrides["annen_egenkapital"] = derived_opptjent
+        elif derived_opptjent < 0:
+            overrides["udekket_tap"] = -derived_opptjent
+        elif sum_innskutt is None:
+            overrides["annen_egenkapital"] = 0
 
     sum_lang = _round_opt(_nested(gjeld, "langsiktigGjeld", "sumLangsiktigGjeld"))
     sum_kort = _round_opt(_nested(gjeld, "kortsiktigGjeld", "sumKortsiktigGjeld"))
     sum_gjeld = _round_opt(gjeld.get("sumGjeld"))
 
+    # Derive the missing debt side from sumGjeld without misclassifying long-term
+    # debt as short-term when sumKortsiktigGjeld is explicitly 0.
+    if sum_lang is None and sum_kort is not None and sum_gjeld is not None:
+        sum_lang = sum_gjeld - sum_kort
+    elif sum_kort is None and sum_lang is not None and sum_gjeld is not None:
+        sum_kort = sum_gjeld - sum_lang
+    elif sum_lang is None and sum_kort is None and sum_gjeld is not None:
+        sum_kort = sum_gjeld
+
     if sum_lang is not None and sum_lang != 0:
         overrides["ovrig_langsiktig_gjeld"] = sum_lang
     if sum_kort is not None and sum_kort != 0:
         overrides["annen_kortsiktig_gjeld"] = sum_kort
-    elif sum_gjeld is not None:
-        rem_gjeld = sum_gjeld - (sum_lang or 0)
-        if rem_gjeld != 0:
-            overrides["annen_kortsiktig_gjeld"] = rem_gjeld
 
     # --- Metadata hints (handle Brreg's "regnkapsprinsipper" typo) ---
-    prinsipper = chosen.get("regnskapsprinsipper") or chosen.get("regnkapsprinsipper") or {}
+    prinsipper = _as_dict(chosen.get("regnskapsprinsipper")) or _as_dict(
+        chosen.get("regnkapsprinsipper")
+    )
     if isinstance(prinsipper.get("smaaForetak"), bool):
         draft_hints["small_company"] = prinsipper["smaaForetak"]
-    virksomhet = chosen.get("virksomhet") or {}
+    virksomhet = _as_dict(chosen.get("virksomhet"))
     if isinstance(virksomhet.get("morselskap"), bool):
         draft_hints["is_parent"] = virksomhet["morselskap"]
-    revisjon = chosen.get("revisjon") or {}
+    revisjon = _as_dict(chosen.get("revisjon"))
     if isinstance(revisjon.get("ikkeRevidertAarsregnskap"), bool):
         draft_hints["auditor_elected_out"] = revisjon["ikkeRevidertAarsregnskap"]
     elif isinstance(revisjon.get("fravalgRevisjon"), bool):

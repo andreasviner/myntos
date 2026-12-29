@@ -22,17 +22,19 @@ import {
   submitLabel,
   submittingLabel,
 } from '../cashflow-form';
+import { paymentMethodOf } from '../corrections';
 import { el, setStatus, show } from '../dom';
+import { isKiAvailable } from '../features';
 import { todayIso } from '../format';
 import { t } from '../i18n';
 import { settleLimited } from '../parallel';
 import { AMOUNT_KEY, afterDirectionChange, remember } from '../questions';
+import { canInCompany } from '../session';
 import { buildCashFlowBookingContext } from './booking_context';
 import {
   currentDirection,
   describedByType,
   parsePaymentMethod,
-  paymentMethodFromAccount,
   type KontantstromContext,
 } from './state';
 
@@ -66,6 +68,10 @@ export interface FormSubmitController {
 }
 
 export function createFormSubmit(ctx: KontantstromContext): FormSubmitController {
+  // Re-entrancy guard against rapid Enter submits, double-clicks, or compact
+  // card clicks firing a second booking request while one is already in flight.
+  let submitting = false;
+
   /** Vis bekreftelseskortet øverst i skjemaet rett etter en vellykket føring. */
   function showPostedReceipt(
     entry: CashFlowEntry,
@@ -141,13 +147,14 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
 
     const method = ctx.form.querySelector<HTMLSelectElement>('select[name="payment_method"]');
     // 1900 er kontantkassen, 2385 kredittkortgjelden og 1920 bankkontoen.
-    if (method !== null) method.value = paymentMethodFromAccount(entry.payment_account);
+    if (method !== null) method.value = paymentMethodOf(entry.payment_account);
     ctx.vatAmountInput.value = '';
     ctx.partialVatDetails.open = false;
     ctx.internalNoteInput.value = entry.internal_note ?? '';
     ctx.internalNoteDetails.open = (entry.internal_note ?? '').trim() !== '';
     ctx.actions.syncPaymentMethodGuard();
     ctx.actions.syncPartialVatVisibility();
+    ctx.actions.syncRentVatPrompt?.();
     ctx.actions.dimensionSelects(ctx.dimensionFields, entry.dimension_value_ids);
 
     // A composite entry comes back as its lines. The account and the text of a
@@ -184,6 +191,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
    * replacement.
    */
   function beginEdit(entry: CashFlowEntry): void {
+    if (submitting || !canInCompany(ctx.company, 'ledger:write')) return;
     hidePostedReceipt();
     ctx.actions.hideCompactCard();
     ctx.editing = entry;
@@ -254,6 +262,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
   ctx.modeSwitchInn.addEventListener('click', () => switchFormMode('inn'));
 
   el<HTMLButtonElement>('#cancel-edit-button').addEventListener('click', () => {
+    if (submitting) return;
     endEdit();
     ctx.compactEditorOpened = false;
     ctx.actions.hideCompactCard();
@@ -377,6 +386,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
   }
 
   function submitForm(): void {
+    if (submitting || !canInCompany(ctx.company, 'ledger:write')) return;
     const bypassMissingBilag = ctx.bypassMissingBilagOnce;
     ctx.bypassMissingBilagOnce = false;
 
@@ -441,6 +451,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       }
     }
 
+    submitting = true;
     busy(submittingLabel(ctx.actions.movement(), ctx.editing !== null));
     hidePostedReceipt();
     setStatus(ctx.formStatus, '');
@@ -542,11 +553,11 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
         ctx.actions.fillParties();
         ctx.actions.syncPaymentMethodGuard();
         ctx.actions.syncPartialVatVisibility();
-        // Skjemaet lukker seg igjen etter en vellykket føring, slik at det er
-        // umiddelbart synlig at registreringen er ferdig og klar for neste
-        // bilag, i stedet for at feltene bare tømmes nederst på skjermen.
-        ctx.formFields.hidden = true;
-        ctx.manualRow.hidden = false;
+        // Skjemaet lukker seg igjen etter en vellykket føring når KI-lesing er
+        // tilgjengelig; på selvhostede installasjoner uten KI holdes feltene åpne.
+        const keepManualOpen = !isKiAvailable();
+        ctx.formFields.hidden = !keepManualOpen;
+        ctx.manualRow.hidden = keepManualOpen;
         ctx.compactEditorOpened = false;
         ctx.actions.hideCompactCard();
         syncFormLabels();
@@ -554,6 +565,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
         // skal ikke vente på at listen tegnes. Ikke i en `finally` heller, som
         // ville sluppet knappen løs midt i lesingen av et bilag som ble lagt
         // til i mellomtiden.
+        submitting = false;
         idle();
         ctx.formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
         // Egen feilmelding, fordi feilen under gjelder føringen. Et register
@@ -575,6 +587,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
               ? 'Vi fikk ikke ført betalingen.'
               : 'Vi fikk ikke lagret endringen. Den opprinnelige føringen står som før.',
         );
+        submitting = false;
         idle();
       });
   }

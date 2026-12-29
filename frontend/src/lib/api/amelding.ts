@@ -1,4 +1,4 @@
-import { API_BASE_URL, json, request } from './core';
+import { API_BASE_URL, json, request, requestBlob } from './core';
 
 export interface AmeldingSubmission {
   id: number;
@@ -170,11 +170,27 @@ export const previewAmelding = (
     `/api/v1/companies/${companyId}/amelding/forhandsvis?year=${year}&month=${month}`,
   );
 
+/** @deprecated Prefer `fetchAmeldingPreviewXml` so downloads stay behind `requestBlob` and MIME neutralization. */
 export const ameldingPreviewXmlUrl = (companyId: number, year: number, month: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/xml?year=${year}&month=${month}`;
 
+export const fetchAmeldingPreviewXml = (
+  companyId: number,
+  year: number,
+  month: number,
+): Promise<Blob> =>
+  requestBlob(`/api/v1/companies/${companyId}/amelding/xml?year=${year}&month=${month}`, {
+    cache: 'no-store',
+  });
+
+/** @deprecated Prefer `fetchAmeldingSubmissionXml` so downloads stay behind `requestBlob` and MIME neutralization. */
 export const ameldingSubmissionXmlUrl = (companyId: number, ameldingId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/xml`;
+
+export const fetchAmeldingSubmissionXml = (companyId: number, ameldingId: number): Promise<Blob> =>
+  requestBlob(`/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/xml`, {
+    cache: 'no-store',
+  });
 
 export const submitAmelding = (
   companyId: number,
@@ -261,9 +277,20 @@ export const listSammenstilling = (
 ): Promise<SammenstillingList> =>
   request<SammenstillingList>(`/api/v1/companies/${companyId}/amelding/sammenstilling?year=${year}`);
 
+/** @deprecated Prefer `fetchSammenstillingPdf` so downloads stay behind `requestBlob` and `assertActiveCompany`. */
 export const sammenstillingPdfUrl = (
   companyId: number,
   employeeId: number,
   year: number,
 ): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/sammenstilling/${employeeId}/pdf?year=${year}`;
+
+export const fetchSammenstillingPdf = (
+  companyId: number,
+  employeeId: number,
+  year: number,
+): Promise<Blob> =>
+  requestBlob(
+    `/api/v1/companies/${companyId}/amelding/sammenstilling/${employeeId}/pdf?year=${year}`,
+    { cache: 'no-store' },
+  );

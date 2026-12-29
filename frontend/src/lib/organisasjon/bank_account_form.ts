@@ -8,8 +8,6 @@ import {
   type BankAccount,
   type BankAccountKind,
   type Company,
-  type OcrKidFormat,
-  type OcrKidModulus,
   updateBankAccount,
 } from '../api';
 import {
@@ -21,6 +19,7 @@ import {
 import { setStatus, show } from '../dom';
 import { formatIban, osloToday } from '../format';
 import { t } from '../i18n';
+import { readKidSettingsSelection } from '../ocr_kid_settings';
 import {
   buildKidPreview,
   effectiveKidLength,
@@ -35,6 +34,7 @@ import {
 
 export interface BankAccountFormCallbacks {
   kontoStatus: HTMLParagraphElement;
+  isActiveCompany?: () => boolean;
   onSaved: (saved: Company, message: string) => void;
   onCancel: () => void;
 }
@@ -276,18 +276,7 @@ export function buildBankAccountForm(
   const ocrGuide = document.createElement('p');
   ocrGuide.className = 'org-konto-ocr-guide';
 
-  const currentKidSettings = (): {
-    format: OcrKidFormat;
-    length: number | null;
-    modulus: OcrKidModulus;
-  } => {
-    const format = normalizeKidFormat(formatSelect.value);
-    const rawLen = lengthSelect.value.trim();
-    const parsedLen = rawLen === '' ? null : Number.parseInt(rawLen, 10);
-    const length = parsedLen !== null && Number.isFinite(parsedLen) ? parsedLen : null;
-    const modulus = normalizeKidModulus(modulusSelect.value);
-    return { format, length, modulus };
-  };
+  const currentKidSettings = () => readKidSettingsSelection(formatSelect, lengthSelect, modulusSelect);
 
   const syncOcrPanel = () => {
     const cfg = currentKidSettings();
@@ -442,6 +431,7 @@ export function buildBankAccountForm(
   form.append(felter, ocrHead, ocrPanel, knapper, hjelp);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (lagre.disabled) return;
     const kind = kindSelect.value as BankAccountKind;
     const account = nummer.value.trim();
     const label = navn.value.trim();
@@ -505,6 +495,7 @@ export function buildBankAccountForm(
         );
       })
       .catch((error: unknown) => {
+        if (cb.isActiveCompany && !cb.isActiveCompany()) return;
         setStatus(
           cb.kontoStatus,
           error instanceof ApiError ? error.message : t('Ble ikke lagret.', 'Could not save.'),

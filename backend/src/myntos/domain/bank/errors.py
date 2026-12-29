@@ -33,11 +33,13 @@ class UnbalancedBankStatementError(BankStatementError):
 
 
 class UnsupportedStatementCurrencyError(BankStatementError):
-    """An entry, or the account, is in something other than kroner.
+    """An entry or account uses an unsupported currency, mixes currencies, or lacks an FX rate.
 
-    The ledger is carried in NOK and the register has no way to post a
-    currency movement from a bank line yet. Refused whole rather than skipped,
-    because a statement imported without its currency lines no longer adds up.
+    The ledger is carried in NOK; supported foreign-currency statements are
+    converted to NOK via Norges Bank or caller-supplied rates while keeping
+    each statement single-currency. Unsupported or mixed currencies are refused
+    whole rather than skipped, because a statement imported without its
+    currency lines no longer adds up.
     """
 
 

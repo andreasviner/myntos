@@ -247,7 +247,7 @@ def detect_provider(headers: set[str], sample_rows: list[dict[str, str]]) -> Pay
 def _classify_vipps(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
     token = raw_type.strip().lower()
     if token in {"sale", "capture", "salg", "betaling", "payment", "innbetaling"}:
-        return SettlementRowKind.SALE
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
     if token in {"refund", "refusjon", "credit", "kreditering", "return", "retur"}:
         return SettlementRowKind.REFUND
     if token in {
@@ -270,7 +270,7 @@ def _classify_vipps(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
 def _classify_stripe(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
     token = raw_type.strip().lower()
     if token in {"charge", "payment", "payment_intent"}:
-        return SettlementRowKind.SALE
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
     if token in {"refund", "payment_refund", "chargeback", "dispute", "adjustment"}:
         return SettlementRowKind.REFUND if amount <= ZERO else SettlementRowKind.SALE
     if token in {"stripe_fee", "fee", "application_fee", "network_cost", "tax"}:
@@ -283,7 +283,7 @@ def _classify_stripe(raw_type: str, amount: Decimal) -> SettlementRowKind | None
 def _classify_klarna(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
     token = raw_type.strip().lower()
     if token in {"sale", "capture", "purchase", "salg"}:
-        return SettlementRowKind.SALE
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
     if token in {"return", "refund", "credit", "reversal", "chargeback", "retur", "refusjon"}:
         return SettlementRowKind.REFUND
     if token in {
@@ -455,7 +455,7 @@ def _classify_shopify(raw_type: str, amount: Decimal) -> SettlementRowKind | Non
         "belastning",
         "marketplace_charge",
     }:
-        return SettlementRowKind.SALE
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
     if token in {
         "refund",
         "refusjon",

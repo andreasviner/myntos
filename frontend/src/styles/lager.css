@@ -192,7 +192,7 @@
   }
 }
 .lager-page #receipt-lines .line-row {
-  grid-template-columns: minmax(12rem, 2fr) 7rem 7rem 7rem;
+  grid-template-columns: minmax(12rem, 2fr) 7rem 7rem;
 }
 
 /* Varetelling: ledeteksten står over første rad, og over hver rad på mobil. */

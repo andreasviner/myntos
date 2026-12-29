@@ -27,6 +27,8 @@ describe('normaliseAmount', () => {
   it('refuses rather than guesses', () => {
     expect(normaliseAmount('12a')).toBeNull();
     expect(normaliseAmount('1,2,3')).toBeNull();
+    expect(normaliseAmount('kr')).toBeNull();
+    expect(normaliseAmount('100.00,50')).toBeNull();
     // An øre has two decimals; a third is a typo, not a rounding job.
     expect(normaliseAmount('1,005')).toBeNull();
   });

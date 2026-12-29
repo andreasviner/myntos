@@ -8,6 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import exists, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -30,6 +31,7 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga, feriepenger
+from myntos.domain.lonn._guards import is_valid_pg_int32, reject_nul_required, reject_nul_text
 from myntos.domain.lonn.errors import (
     EmployeeNotFoundError,
     InvalidPayrollDataError,
@@ -379,7 +381,7 @@ async def preview_feriepenger_adjustment(
     is ``None``, recalculates each employee against their currently configured
     rate (employee override or company default, plus the automatic 60+ rule).
     """
-    if not 2020 <= year <= 2100:
+    if isinstance(year, bool) or not 2020 <= year <= 2100:
         raise InvalidPayrollDataError(f"ugyldig inntektsår: {year}")
 
     effective_date = entry_date or _default_feriepenger_adjustment_date(year)
@@ -402,6 +404,8 @@ async def preview_feriepenger_adjustment(
 
     requested_emp_ids: set[int] | None = None
     if employee_ids is not None:
+        if any(not is_valid_pg_int32(eid) for eid in employee_ids):
+            raise EmployeeNotFoundError("finner ikke den ansatte")
         requested_emp_ids = {int(eid) for eid in employee_ids}
         if requested_emp_ids:
             found_ids = set(
@@ -435,24 +439,12 @@ async def preview_feriepenger_adjustment(
 
     standing_adj = await standing_feriepenger_adjustments_by_employee(db, company, year=year)
 
-    paid_next_rows = (
-        await db.execute(
-            select(
-                PayrollRunLine.employee_id,
-                func.coalesce(func.sum(PayrollRunLine.holiday_pay_payout), ZERO),
-            )
-            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == year + 1,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-            )
-            .group_by(PayrollRunLine.employee_id)
-        )
-    ).all()
-    paid_next_year: dict[int, Decimal] = {
-        int(emp_id): quantize_money(Decimal(str(paid))) for emp_id, paid in paid_next_rows
-    }
+    # Attribute payouts accurately by earning year (prior-year payouts in year+1
+    # PLUS same-year leaver payouts in year, excluding year+1's own same-year payouts).
+    from ._holiday_pay import compute_holiday_pay_state
+
+    holiday_state = await compute_holiday_pay_state(db, company, up_to_year=year + 1)
+    paid_for_earning_year = holiday_state.paid_for_earning_year_map(year)
 
     emp_ids = sorted({int(r[0]) for r in posted_rows} | set(standing_adj.keys()))
     if requested_emp_ids is not None:
@@ -513,7 +505,8 @@ async def preview_feriepenger_adjustment(
         emp = employees_by_id.get(emp_id)
         if emp is None:
             continue
-        basis_ytd, runs_fp, runs_aga_fp = posted_by_emp.get(emp_id, (ZERO, ZERO, ZERO))
+        basis_ytd_raw, runs_fp, runs_aga_fp = posted_by_emp.get(emp_id, (ZERO, ZERO, ZERO))
+        basis_ytd = max(ZERO, basis_ytd_raw)
         adj_fp, adj_aga_fp = standing_adj.get(emp_id, (ZERO, ZERO))
         booked_fp = quantize_money(runs_fp + adj_fp)
         booked_aga_fp = quantize_money(runs_aga_fp + adj_aga_fp)
@@ -540,7 +533,7 @@ async def preview_feriepenger_adjustment(
         target_aga_fp = quantize_money(target_fp * nominal_aga_rate)
         fp_delta = quantize_money(target_fp - booked_fp)
         aga_delta = quantize_money(target_aga_fp - booked_aga_fp)
-        already_paid = paid_next_year.get(emp_id, ZERO)
+        already_paid = paid_for_earning_year.get(emp_id, ZERO)
         if already_paid > ZERO and target_fp < already_paid:
             warnings.append(
                 f"{emp.full_name} har allerede fått utbetalt {already_paid:.2f} kr i feriepenger "
@@ -655,6 +648,7 @@ async def post_feriepenger_adjustment(
             f"Feriepengeavsetningen stemmer allerede med valgt sats for {year}."
         )
 
+    reject_nul_text(note)
     cleaned_note = note.strip() if note else None
     if cleaned_note is not None and len(cleaned_note) > 500:
         raise InvalidPayrollDataError("notatet kan ikke være lengre enn 500 tegn.")
@@ -724,7 +718,23 @@ async def post_feriepenger_adjustment(
             settings.updated_at = now
             settings.updated_by_user_id = user_id
             if settings.id is None:
-                db.add(settings)
+                try:
+                    async with db.begin_nested():
+                        db.add(settings)
+                        await db.flush()
+                except IntegrityError:
+                    existing_settings = await db.scalar(
+                        select(PayrollSettings)
+                        .where(PayrollSettings.company_id == company.id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                    if existing_settings is None:
+                        raise
+                    existing_settings.default_feriepenger_rate = preview.target_rate
+                    existing_settings.updated_at = now
+                    existing_settings.updated_by_user_id = user_id
+                    settings = existing_settings
             affected_ids = [ln.employee_id for ln in preview.lines]
             if affected_ids:
                 emp_objs = list(
@@ -790,11 +800,18 @@ async def reverse_feriepenger_adjustment(
     user_id: int | None,
 ) -> FeriepengerAdjustmentReversalResult:
     """Reverse a posted feriepenger adjustment voucher via ``posting.build_reversal``."""
+    reject_nul_required(reason)
     cleaned_reason = reason.strip()
     if len(cleaned_reason) < 5:
         raise InvalidPayrollDataError(
             "reversering av feriepengejustering krever en skriftlig begrunnelse (minst 5 tegn)"
         )
+    if not is_valid_pg_int32(transaction_pk):
+        raise PayrollRunNotFoundError("finner ikke feriepengejusteringen")
+
+    # Canonical lock order: Company -> FeriepengerAdjustment, serializing with
+    # post_feriepenger_adjustment and post_payroll_run.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
 
     adj_rows = list(
         await db.scalars(
@@ -805,6 +822,7 @@ async def reverse_feriepenger_adjustment(
             )
             .order_by(FeriepengerAdjustment.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if not adj_rows:

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.formatting import format_kroner
 from myntos.domain.bilag.models import VoucherExplanation
+from myntos.domain.faktura.service._common import _MAX_MONEY_AMOUNT
 from myntos.domain.lager.errors import (
     InvalidLagerDataError,
     StocktakeReconciliationConfirmationRequiredError,
@@ -26,6 +27,7 @@ from myntos.domain.lager.models import (
 )
 from myntos.domain.lager.service.counts import VALUED_BY_PERSON, save_count
 from myntos.domain.lager.service.types import (
+    _MAX_STOCK_QTY,
     INVENTORY_ASSET_ACCOUNT,
     INVENTORY_ASSET_DESCRIPTION,
     INVENTORY_CHANGE_ACCOUNT,
@@ -38,9 +40,14 @@ from myntos.domain.lager.service.types import (
     StocktakeLineResult,
     StocktakeResult,
     StocktakeReversalResult,
+    _check_extended_money,
     _check_money,
     _check_qty,
     _clean_text,
+    _is_valid_pg_int32,
+)
+from myntos.domain.lager.service.valuation import (
+    fifo_popped_layers as _fifo_popped_layers,
 )
 from myntos.domain.lager.service.valuation import (
     valuation_from_movements as _valuation_from_movements,
@@ -50,6 +57,7 @@ from myntos.domain.lager.service.warehouses import (
     _ensure_lager_journal,
     _get_product,
     _get_warehouse,
+    _lock_open_company,
 )
 from myntos.domain.ledger import posting
 from myntos.domain.ledger import service as ledger_service
@@ -63,10 +71,12 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.produkter.errors import ProductNotFoundError
 from myntos.domain.produkter.models import Product
 
 _MIN_REVERSAL_REASON = 5
 _MAX_REVERSAL_REASON = 4000
+_IN_CHUNK_SIZE = 500
 _STOCKTAKE_BATCH_PREFIX = "VARETELLING-"
 _STOCKTAKE_REV_BATCH_PREFIX = "REV-VARETELLING-"
 
@@ -148,6 +158,7 @@ async def _company_inventory_value_as_of(
                 StockMovement.moved_on <= as_of,
             )
             .order_by(StockMovement.moved_on.asc(), StockMovement.id.asc())
+            .execution_options(populate_existing=True)
         )
     )
     grouped: dict[tuple[int, int], list[StockMovement]] = defaultdict(list)
@@ -161,25 +172,27 @@ async def _company_inventory_value_as_of(
     if not grouped:
         return ZERO
 
-    product_ids = {prod_id for _, prod_id in grouped}
-    products_by_id = {
-        p.id: p
+    product_ids = sorted({prod_id for _, prod_id in grouped})
+    products_by_id: dict[int, Product] = {}
+    settings_by_prod: dict[int, StockItemSettings] = {}
+    for idx in range(0, len(product_ids), _IN_CHUNK_SIZE):
+        chunk = product_ids[idx : idx + _IN_CHUNK_SIZE]
         for p in await db.scalars(
             select(Product).where(
                 Product.company_id == company.id,
-                Product.id.in_(product_ids),
+                Product.id.in_(chunk),
             )
-        )
-    }
-    settings_by_prod = {
-        s.product_id: s
+        ):
+            products_by_id[p.id] = p
         for s in await db.scalars(
-            select(StockItemSettings).where(
+            select(StockItemSettings)
+            .where(
                 StockItemSettings.company_id == company.id,
-                StockItemSettings.product_id.in_(product_ids),
+                StockItemSettings.product_id.in_(chunk),
             )
-        )
-    }
+            .execution_options(populate_existing=True)
+        ):
+            settings_by_prod[s.product_id] = s
 
     total = ZERO
     for (wh_id, prod_id), movs in grouped.items():
@@ -232,13 +245,21 @@ async def perform_stocktake(
     """
     if not items:
         raise InvalidLagerDataError("varetellingen må inneholde minst ett produkt")
-    # Serialize concurrent stocktakes and stock movements per company so live
-    # on-hand balances and GL 1460 reconciliation cannot double-post variances.
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
-    warehouse = await _get_warehouse(db, company=company, warehouse_id=warehouse_id)
+    if not 2000 <= counted_on.year <= 2100:
+        raise InvalidLagerDataError(f"datoen {counted_on.isoformat()} er utenfor gyldig område")
+    # Serialize concurrent stocktakes and stock movements per company using
+    # FOR NO KEY UPDATE on the active (non-closed) Company row so live on-hand
+    # balances and GL 1460 reconciliation cannot double-post variances or
+    # deadlock child FK inserts on company.id.
+    await _lock_open_company(db, company)
+    warehouse = await _get_warehouse(
+        db, company=company, warehouse_id=warehouse_id, populate_existing=True
+    )
 
     seen_products: set[int] = set()
     for item in items:
+        if not _is_valid_pg_int32(item.product_id):
+            raise ProductNotFoundError("finner ikke produktet")
         if item.product_id in seen_products:
             raise InvalidLagerDataError(
                 f"produkt {item.product_id} kan bare telles en gang per varetelling"
@@ -255,15 +276,19 @@ async def perform_stocktake(
             db, company, counted_on.year, on=counted_on
         )
 
-    settings_by_prod = {
-        s.product_id: s
+    sorted_product_ids = sorted(seen_products)
+    settings_by_prod: dict[int, StockItemSettings] = {}
+    for idx in range(0, len(sorted_product_ids), _IN_CHUNK_SIZE):
+        chunk = sorted_product_ids[idx : idx + _IN_CHUNK_SIZE]
         for s in await db.scalars(
-            select(StockItemSettings).where(
+            select(StockItemSettings)
+            .where(
                 StockItemSettings.company_id == company.id,
-                StockItemSettings.product_id.in_(seen_products),
+                StockItemSettings.product_id.in_(chunk),
             )
-        )
-    }
+            .execution_options(populate_existing=True)
+        ):
+            settings_by_prod[s.product_id] = s
 
     planned_lines: list[_PlannedLine] = []
     value_overrides: dict[tuple[int, int], Decimal] = {}
@@ -287,6 +312,7 @@ async def perform_stocktake(
                     StockMovement.moved_on <= counted_on,
                 )
                 .order_by(StockMovement.moved_on.asc(), StockMovement.id.asc())
+                .execution_options(populate_existing=True)
             )
         )
         item_set = settings_by_prod.get(product.id)
@@ -329,16 +355,33 @@ async def perform_stocktake(
             # new cost) so subsequent stocktakes and live stock overviews never
             # revert a written-down inventory back up to its pre-write-down cost.
             if book_val.on_hand_qty > QTY_ZERO:
-                planned_movs.append(
-                    _PlannedMovement(
-                        warehouse_id=warehouse.id,
-                        product_id=product.id,
-                        quantity_delta=-book_val.on_hand_qty,
-                        unit_cost=book_val.unit_cost,
-                        reference=ref_text,
-                        moved_on=counted_on,
+                if method == ValuationMethod.FIFO.value:
+                    for layer_qty, layer_cost in _fifo_popped_layers(
+                        existing_movs,
+                        issue_qty=book_val.on_hand_qty,
+                        fallback_unit_cost=product.cost_price or ZERO,
+                    ):
+                        planned_movs.append(
+                            _PlannedMovement(
+                                warehouse_id=warehouse.id,
+                                product_id=product.id,
+                                quantity_delta=-layer_qty,
+                                unit_cost=layer_cost,
+                                reference=ref_text,
+                                moved_on=counted_on,
+                            )
+                        )
+                else:
+                    planned_movs.append(
+                        _PlannedMovement(
+                            warehouse_id=warehouse.id,
+                            product_id=product.id,
+                            quantity_delta=-book_val.on_hand_qty,
+                            unit_cost=book_val.unit_cost,
+                            reference=ref_text,
+                            moved_on=counted_on,
+                        )
                     )
-                )
                 in_delta = counted_qty
             else:
                 in_delta = (counted_qty - book_val.on_hand_qty).quantize(
@@ -354,21 +397,49 @@ async def perform_stocktake(
                     moved_on=counted_on,
                 )
             )
+        elif variance_qty < QTY_ZERO and method == ValuationMethod.FIFO.value:
+            # Record exact popped FIFO layer costs on shrinkage so reversing the
+            # stocktake restores the exact removed value rather than the average
+            # cost across remaining layers.
+            for layer_qty, layer_cost in _fifo_popped_layers(
+                existing_movs,
+                issue_qty=-variance_qty,
+                fallback_unit_cost=product.cost_price or ZERO,
+            ):
+                planned_movs.append(
+                    _PlannedMovement(
+                        warehouse_id=warehouse.id,
+                        product_id=product.id,
+                        quantity_delta=-layer_qty,
+                        unit_cost=layer_cost,
+                        reference=ref_text,
+                        moved_on=counted_on,
+                    )
+                )
         elif variance_qty != QTY_ZERO:
+            # Negative variance removes existing inventory at current book unit cost
+            # (never a caller's unit_cost_override), so reversing the stocktake
+            # restores the exact pre-stocktake vektet_snitt valuation.
             planned_movs.append(
                 _PlannedMovement(
                     warehouse_id=warehouse.id,
                     product_id=product.id,
                     quantity_delta=variance_qty,
-                    unit_cost=unit_cost,
+                    unit_cost=book_val.unit_cost if variance_qty < QTY_ZERO else unit_cost,
                     reference=ref_text,
                     moved_on=counted_on,
                 )
             )
 
+        for pm in planned_movs:
+            if abs(pm.quantity_delta) > _MAX_STOCK_QTY:
+                raise InvalidLagerDataError("antallet er for stort")
+            _check_extended_money(pm.quantity_delta, pm.unit_cost)
+
         if item.unit_cost_override is not None:
-            counted_value_nok = quantize_money(counted_qty * unit_cost)
+            counted_value_nok = _check_extended_money(counted_qty, unit_cost)
         elif planned_movs:
+            _check_extended_money(counted_qty, unit_cost)
             simulated = [
                 *existing_movs,
                 *[
@@ -391,16 +462,31 @@ async def perform_stocktake(
                 fallback_unit_cost=product.cost_price or ZERO,
             )
             counted_value_nok = post_val.inventory_value_nok
+            # On FIFO shrinkage across multi-cost layers, the remaining layers'
+            # weighted unit cost shifts after popping older layers; persist
+            # post_val.unit_cost so counted_qty * unit_cost matches counted_value_nok
+            # on the statutory count sheet (bokføringsforskriften § 6-1).
+            if counted_qty > QTY_ZERO:
+                unit_cost = post_val.unit_cost
         else:
             counted_value_nok = book_value_nok
 
         value_overrides[(warehouse.id, product.id)] = counted_value_nok
-        valuations[product.id] = method if unit_cost == book_val.unit_cost else VALUED_BY_PERSON
+        valuations[product.id] = (
+            VALUED_BY_PERSON
+            if (item.unit_cost_override is not None and unit_cost != book_val.unit_cost)
+            else method
+        )
         variance_value_nok = quantize_money(counted_value_nok - book_value_nok)
 
         total_book_value = quantize_money(total_book_value + book_value_nok)
         total_counted_value = quantize_money(total_counted_value + counted_value_nok)
         total_variance_value = quantize_money(total_variance_value + variance_value_nok)
+        if (
+            abs(total_book_value) > _MAX_MONEY_AMOUNT
+            or abs(total_counted_value) > _MAX_MONEY_AMOUNT
+        ):
+            raise InvalidLagerDataError("beløpet er for stort")
         planned_lines.append(
             _PlannedLine(
                 product_id=product.id,
@@ -470,7 +556,12 @@ async def perform_stocktake(
             created_by_user_id=created_by_user_id,
         )
         journal = await _ensure_lager_journal(db, company)
+        await db.execute(
+            select(Journal.id).where(Journal.id == journal.id).with_for_update(key_share=True)
+        )
         abs_delta = abs(ledger_delta)
+        if abs_delta > _MAX_MONEY_AMOUNT:
+            raise InvalidLagerDataError("beløpet er for stort")
         voucher_desc = f"Varetelling {warehouse.name}: {ref_text}"[:255]
 
         if ledger_delta > ZERO:
@@ -680,9 +771,11 @@ async def reverse_stocktake_voucher(
     if len(cleaned_reason) > _MAX_REVERSAL_REASON:
         raise InvalidLagerDataError(f"begrunnelsen kan være høyst {_MAX_REVERSAL_REASON} tegn")
 
-    # Serialize inventory writers per company (Company -> Journal) so stocktake
-    # reversal cannot race with concurrent stocktakes, movements, or transfers.
-    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    # Serialize inventory writers per company (Company -> Journal) using
+    # FOR NO KEY UPDATE on the active (non-closed) Company row so stocktake
+    # reversal cannot race with concurrent stocktakes, movements, transfers, or
+    # company closure, and cannot deadlock child FK inserts.
+    await _lock_open_company(db, company)
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
     journal_code = await db.scalar(
         select(Journal.journal_id).where(
@@ -694,16 +787,19 @@ async def reverse_stocktake_voucher(
     if original.reverses_transaction_pk is not None:
         raise AlreadyReversedError("et reverseringsbilag kan ikke reverseres på nytt")
 
-    await db.execute(select(Journal.id).where(Journal.id == original.journal_id).with_for_update())
+    # Canonical lock order: Company -> FinancialYear -> Journal.
+    financial_year = await ledger_service.ensure_financial_year(
+        db, company, original.financial_year, on=original.gl_posting_date
+    )
+    await db.execute(
+        select(Journal.id).where(Journal.id == original.journal_id).with_for_update(key_share=True)
+    )
     existing_rev = await db.scalar(
         select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
     )
     if existing_rev is not None:
         raise AlreadyReversedError("varetellingsbilaget er allerede reversert")
 
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
-    )
     reversal_no = await ledger_service._next_voucher_number(
         db, original.journal_id, financial_year.year
     )
@@ -729,13 +825,17 @@ async def reverse_stocktake_voucher(
         )
     )
 
-    # Insert compensating opposite stock movements in reverse order so both
-    # single-row variances and paired unit-cost resets unwind cleanly.
+    # Emit negative compensating legs first (unwinding any positive revaluation/surplus
+    # layers before restoring popped stock), then restore positive compensating legs
+    # in original chronological order so FIFO layers keep their exact original sequence.
     orig_movements = await _find_stocktake_movements(db, company=company, original=original)
+    ordered_for_reversal = sorted(
+        orig_movements, key=lambda m: 0 if m.quantity_delta > QTY_ZERO else 1
+    )
     compensating_ids: list[int] = []
     rev_ref = f"Reversering av {original.transaction_id}"[:120]
     rev_batch = f"{_STOCKTAKE_REV_BATCH_PREFIX}{original.id}"
-    for orig_mov in reversed(orig_movements):
+    for orig_mov in ordered_for_reversal:
         comp = StockMovement(
             company_id=company.id,
             warehouse_id=orig_mov.warehouse_id,

@@ -168,12 +168,19 @@ export class Actor {
 
   /** Moves everything on. Returns false when he has come to rest. */
   tick(ms: number): boolean {
-    this.left += ms;
-    while (this.left >= STEP_MS) {
-      this.left -= STEP_MS;
-      this.step(STEP_MS);
+    if (Number.isFinite(ms) && ms > 0) {
+      this.left += ms;
+      while (this.left >= STEP_MS) {
+        this.left -= STEP_MS;
+        this.step(STEP_MS);
+      }
     }
-    return this.act !== null || this.rest < this.awakeMs + 3000 || this.flight !== null;
+    return (
+      this.act !== null ||
+      this.rest < this.awakeMs + 3000 ||
+      this.flight !== null ||
+      this.burst !== null
+    );
   }
 
   frame(): Frame {

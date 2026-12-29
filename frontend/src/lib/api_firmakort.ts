@@ -184,10 +184,14 @@ export const importCorporateCardCsv = (
   cardId: number,
   file: File,
   invertSigns = false,
+  exchangeRate?: string | null,
 ): Promise<CardImportResponse> => {
   const form = new FormData();
   form.append('file', file);
   form.append('inverter_fortegn', invertSigns ? 'true' : 'false');
+  if (exchangeRate && exchangeRate.trim() !== '') {
+    form.append('valutakurs', exchangeRate.trim());
+  }
   return request<CardImportResponse>(
     `/api/v1/companies/${companyId}/firmakort/kort/${cardId}/importer`,
     { method: 'POST', body: form },
@@ -200,6 +204,8 @@ export interface CardTransactionFilter {
   mangler_kvittering?: boolean | null;
   fra?: string | null;
   til?: string | null;
+  limit?: number;
+  offset?: number;
 }
 
 export const listCardTransactions = (
@@ -214,6 +220,8 @@ export const listCardTransactions = (
   }
   if (filter.fra) params.set('fra', filter.fra);
   if (filter.til) params.set('til', filter.til);
+  if (filter.limit != null) params.set('limit', String(filter.limit));
+  if (filter.offset != null && filter.offset > 0) params.set('offset', String(filter.offset));
   const qs = params.toString();
   return request<CardTransactionListResponse>(
     `/api/v1/companies/${companyId}/firmakort/transaksjoner${qs ? `?${qs}` : ''}`,
@@ -258,6 +266,8 @@ export interface BookCardTransactionPayload {
   description?: string | null;
   receipt_received?: boolean;
   dimension_value_ids?: number[];
+  nok_amount?: string | null;
+  exchange_rate?: string | null;
 }
 
 export const bookCardTransaction = (

@@ -6,6 +6,7 @@
  */
 
 import {
+  API_BASE_URL,
   json,
   request,
   type BudgetComparisonResponse,
@@ -235,7 +236,7 @@ export const budgetPdfUrlV2 = (
   throughMonth?: number | null,
   scope: BudgetScope = {},
 ): string =>
-  `/api/v1/companies/${companyId}/budsjett/${year}/pdf${scopeParams(scope, { tom_maned: throughMonth })}`;
+  `${API_BASE_URL}/api/v1/companies/${companyId}/budsjett/${year}/pdf${scopeParams(scope, { tom_maned: throughMonth })}`;
 
 export const budgetCsvUrlV2 = (
   companyId: number,
@@ -243,4 +244,4 @@ export const budgetCsvUrlV2 = (
   throughMonth?: number | null,
   scope: BudgetScope = {},
 ): string =>
-  `/api/v1/companies/${companyId}/budsjett/${year}/csv${scopeParams(scope, { tom_maned: throughMonth })}`;
+  `${API_BASE_URL}/api/v1/companies/${companyId}/budsjett/${year}/csv${scopeParams(scope, { tom_maned: throughMonth })}`;

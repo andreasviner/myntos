@@ -15,21 +15,56 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import false, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
 from myntos.domain.ledger.dimensions import DimensionNotFoundError
 from myntos.domain.ledger.models import Company, DimensionType, DimensionValue
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT
 from myntos.domain.lonn.errors import EmployeeNotFoundError
-from myntos.domain.lonn.models import Employee, Employment
-from myntos.domain.timer.errors import ProjectNotFoundError
-from myntos.domain.timer.models import EmployeeTimeSettings, Project
+from myntos.domain.lonn.models import Employee
+from myntos.domain.timer.models import EmployeeTimeSettings
+from myntos.domain.vaktplan.capacity import (
+    DEFAULT_WEEKLY_CAPACITY as DEFAULT_WEEKLY_CAPACITY,
+)
+from myntos.domain.vaktplan.capacity import (
+    HOURS_STEP as HOURS_STEP,
+)
+from myntos.domain.vaktplan.capacity import (
+    HOURS_ZERO as HOURS_ZERO,
+)
+from myntos.domain.vaktplan.capacity import (
+    HUNDRED as HUNDRED,
+)
+from myntos.domain.vaktplan.capacity import (
+    AllocationEntryView as AllocationEntryView,
+)
+from myntos.domain.vaktplan.capacity import (
+    CapacityMatrix as CapacityMatrix,
+)
+from myntos.domain.vaktplan.capacity import (
+    CapacityWeekCell as CapacityWeekCell,
+)
+from myntos.domain.vaktplan.capacity import (
+    EmployeeCapacityRow as EmployeeCapacityRow,
+)
+from myntos.domain.vaktplan.capacity import (
+    _is_valid_pg_id,
+)
+from myntos.domain.vaktplan.capacity import (
+    delete_allocation as delete_allocation,
+)
+from myntos.domain.vaktplan.capacity import (
+    get_capacity_matrix as get_capacity_matrix,
+)
+from myntos.domain.vaktplan.capacity import (
+    upsert_allocation as upsert_allocation,
+)
 from myntos.domain.vaktplan.errors import (
     InvalidVaktplanDataError,
-    ResourceAllocationNotFoundError,
     ShiftStateError,
     ShiftSwapNotFoundError,
     WorkShiftNotFoundError,
@@ -37,7 +72,6 @@ from myntos.domain.vaktplan.errors import (
 from myntos.domain.vaktplan.models import (
     VALID_SHIFT_STATUSES,
     VALID_SWAP_STATUSES,
-    ResourceAllocation,
     ShiftSwapRequest,
     ShiftSwapStatus,
     WorkShift,
@@ -51,11 +85,17 @@ class _UnsetType:
 
 UNSET: Final[_UnsetType] = _UnsetType()
 
-_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-HOURS_STEP = Decimal("0.01")
-HOURS_ZERO = Decimal("0.00")
-DEFAULT_WEEKLY_CAPACITY = Decimal("37.50")
-HUNDRED = Decimal("100")
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)\Z")
+_MIN_VALID_YEAR = 1900
+_MAX_VALID_YEAR = 2150
+
+
+def _check_vaktplan_date(value: date, *, label: str = "dato") -> date:
+    if value.year < _MIN_VALID_YEAR or value.year > _MAX_VALID_YEAR:
+        raise InvalidVaktplanDataError(
+            f"{label} må ligge mellom år {_MIN_VALID_YEAR} og {_MAX_VALID_YEAR}"
+        )
+    return value
 
 
 # --- Value objects -------------------------------------------------------------------
@@ -90,60 +130,6 @@ class WeeklyRoster:
     total_estimated_cost_nok: Decimal
 
 
-@dataclass(frozen=True)
-class AllocationEntryView:
-    """One project allocation inside a consultant's weekly capacity cell."""
-
-    id: int
-    project_id: int
-    project_code: str
-    project_name: str
-    allocated_hours: Decimal
-    notes: str | None
-
-
-@dataclass(frozen=True)
-class CapacityWeekCell:
-    """Weekly utilization cell for one employee and one ISO week."""
-
-    week_start: date
-    iso_week: int
-    capacity_hours: Decimal
-    allocated_hours: Decimal
-    available_hours: Decimal
-    utilization_percent: Decimal
-    overbooked: bool
-    allocations: list[AllocationEntryView]
-
-
-@dataclass(frozen=True)
-class EmployeeCapacityRow:
-    """One active employee's capacity row across the requested weeks."""
-
-    employee_id: int
-    employee_name: str
-    normal_hours_per_week: Decimal
-    weeks: list[CapacityWeekCell]
-    total_allocated_hours: Decimal
-    total_capacity_hours: Decimal
-    average_utilization_percent: Decimal
-    has_overbooking: bool
-
-
-@dataclass(frozen=True)
-class CapacityMatrix:
-    """Consultancy capacity planning matrix across multiple ISO weeks."""
-
-    company_id: int
-    start_week: date
-    weeks: list[date]
-    rows: list[EmployeeCapacityRow]
-    overbooked_cells_count: int
-    total_allocated_hours: Decimal
-    total_capacity_hours: Decimal
-    overall_utilization_percent: Decimal
-
-
 # --- Pure helpers --------------------------------------------------------------------
 
 
@@ -171,7 +157,7 @@ def compute_planned_hours(start_time: str, end_time: str, break_minutes: int) ->
     """
     _, start_min = parse_hhmm(start_time, field="Starttid")
     _, end_min = parse_hhmm(end_time, field="Sluttid")
-    if break_minutes < 0 or break_minutes > 480:
+    if isinstance(break_minutes, bool) or break_minutes < 0 or break_minutes > 480:
         raise InvalidVaktplanDataError("pause må være mellom 0 og 480 minutter")
     gross_min = end_min - start_min
     if gross_min <= 0:
@@ -192,9 +178,13 @@ def shift_estimated_cost(planned_hours: Decimal, hourly_cost_estimate: Decimal) 
 def _check_hours(value: Decimal, *, field: str, max_hours: Decimal) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidVaktplanDataError(f"{field} må være et gyldig timetall")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise InvalidVaktplanDataError(f"{field} må være et gyldig timetall")
     exponent = value.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -2:
         raise InvalidVaktplanDataError(f"{field} kan ha maks to desimaler")
+    if value <= HOURS_ZERO or value > max_hours:
+        raise InvalidVaktplanDataError(f"{field} må være større enn 0 og maks {max_hours}")
     quantized = value.quantize(HOURS_STEP, rounding=ROUND_HALF_UP)
     if quantized <= HOURS_ZERO or quantized > max_hours:
         raise InvalidVaktplanDataError(f"{field} må være større enn 0 og maks {max_hours}")
@@ -203,6 +193,8 @@ def _check_hours(value: Decimal, *, field: str, max_hours: Decimal) -> Decimal:
 
 def _check_money(value: Decimal, *, field: str) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidVaktplanDataError(f"{field} må være et gyldig beløp")
+    if abs(value.adjusted()) > MAX_DECIMAL_EXPONENT or abs(value) > MAX_PAYROLL_AMOUNT:
         raise InvalidVaktplanDataError(f"{field} må være et gyldig beløp")
     exponent = value.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -2:
@@ -216,6 +208,8 @@ def _check_money(value: Decimal, *, field: str) -> Decimal:
 def _clean_text(value: str | None, *, max_len: int) -> str | None:
     if value is None:
         return None
+    if "\x00" in value:
+        raise InvalidVaktplanDataError("feltet inneholder ugyldige tegn")
     cleaned = value.strip()
     if not cleaned:
         return None
@@ -228,6 +222,8 @@ def _clean_text(value: str | None, *, max_len: int) -> str | None:
 
 
 async def _get_employee(db: AsyncSession, *, company: Company, employee_id: int) -> Employee:
+    if not _is_valid_pg_id(employee_id):
+        raise EmployeeNotFoundError("finner ikke den ansatte")
     emp = await db.scalar(
         select(Employee).where(Employee.id == employee_id, Employee.company_id == company.id)
     )
@@ -239,6 +235,8 @@ async def _get_employee(db: AsyncSession, *, company: Company, employee_id: int)
 async def _get_dimension_value(
     db: AsyncSession, *, company: Company, dimension_value_id: int
 ) -> DimensionValue:
+    if not _is_valid_pg_id(dimension_value_id):
+        raise DimensionNotFoundError("finner ikke avdelings- eller prosjektverdien")
     dim_val = await db.scalar(
         select(DimensionValue)
         .join(DimensionType, DimensionType.id == DimensionValue.dimension_type_id)
@@ -250,17 +248,12 @@ async def _get_dimension_value(
     return dim_val
 
 
-async def _get_project(db: AsyncSession, *, company: Company, project_id: int) -> Project:
-    proj = await db.scalar(
-        select(Project).where(Project.id == project_id, Project.company_id == company.id)
-    )
-    if proj is None:
-        raise ProjectNotFoundError("finner ikke prosjektet")
-    return proj
-
-
-async def _get_shift(db: AsyncSession, *, company: Company, shift_id: int) -> WorkShift:
-    shift = await db.scalar(
+async def _get_shift(
+    db: AsyncSession, *, company: Company, shift_id: int, for_update: bool = False
+) -> WorkShift:
+    if not _is_valid_pg_id(shift_id):
+        raise WorkShiftNotFoundError("finner ikke vakten")
+    stmt = (
         select(WorkShift)
         .options(
             selectinload(WorkShift.employee),
@@ -268,13 +261,20 @@ async def _get_shift(db: AsyncSession, *, company: Company, shift_id: int) -> Wo
         )
         .where(WorkShift.id == shift_id, WorkShift.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    shift = await db.scalar(stmt)
     if shift is None:
         raise WorkShiftNotFoundError("finner ikke vakten")
     return shift
 
 
-async def _get_swap(db: AsyncSession, *, company: Company, swap_id: int) -> ShiftSwapRequest:
-    swap = await db.scalar(
+async def _get_swap(
+    db: AsyncSession, *, company: Company, swap_id: int, for_update: bool = False
+) -> ShiftSwapRequest:
+    if not _is_valid_pg_id(swap_id):
+        raise ShiftSwapNotFoundError("finner ikke forespørselen om vaktbytte")
+    stmt = (
         select(ShiftSwapRequest)
         .options(
             selectinload(ShiftSwapRequest.shift).selectinload(WorkShift.employee),
@@ -283,6 +283,9 @@ async def _get_swap(db: AsyncSession, *, company: Company, swap_id: int) -> Shif
         )
         .where(ShiftSwapRequest.id == swap_id, ShiftSwapRequest.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    swap = await db.scalar(stmt)
     if swap is None:
         raise ShiftSwapNotFoundError("finner ikke forespørselen om vaktbytte")
     return swap
@@ -315,6 +318,7 @@ async def get_weekly_roster(
     dimension_value_id: int | None = None,
 ) -> WeeklyRoster:
     """Return the Monday-Sunday shift schedule and estimated staffing cost for a week."""
+    _check_vaktplan_date(week_date, label="uke")
     start = monday_of_week(week_date)
     end = start + timedelta(days=6)
     iso = start.isocalendar()
@@ -332,9 +336,15 @@ async def get_weekly_roster(
         )
     )
     if employee_id is not None:
-        query = query.where(WorkShift.employee_id == employee_id)
+        if not _is_valid_pg_id(employee_id):
+            query = query.where(false())
+        else:
+            query = query.where(WorkShift.employee_id == employee_id)
     if dimension_value_id is not None:
-        query = query.where(WorkShift.dimension_value_id == dimension_value_id)
+        if not _is_valid_pg_id(dimension_value_id):
+            query = query.where(false())
+        else:
+            query = query.where(WorkShift.dimension_value_id == dimension_value_id)
 
     shifts = list(
         await db.scalars(
@@ -418,6 +428,9 @@ async def create_shift(
     created_by_user_id: int | None = None,
 ) -> WorkShift:
     """Create a scheduled or open (unassigned) shift in ``company``."""
+    _check_vaktplan_date(shift_date, label="vaktdato")
+    if "\x00" in role_label:
+        raise InvalidVaktplanDataError("feltet inneholder ugyldige tegn")
     cleaned_role = role_label.strip()
     if not cleaned_role:
         raise InvalidVaktplanDataError("rolle eller vaktbetegnelse må oppgis")
@@ -490,68 +503,101 @@ async def update_shift(
     notes: str | _UnsetType | None = UNSET,
 ) -> WorkShift:
     """Update fields on an existing work shift."""
-    shift = await _get_shift(db, company=company, shift_id=shift_id)
+    shift = await _get_shift(db, company=company, shift_id=shift_id, for_update=True)
 
+    next_emp_set = False
+    next_emp: Employee | None = shift.employee
     if not isinstance(employee_id, _UnsetType):
-        if employee_id is None:
-            shift.employee_id = None
-            shift.employee = None
-        else:
-            emp = await _get_employee(db, company=company, employee_id=employee_id)
-            shift.employee_id = emp.id
-            shift.employee = emp
+        next_emp_set = True
+        next_emp = (
+            None
+            if employee_id is None
+            else await _get_employee(db, company=company, employee_id=employee_id)
+        )
 
+    next_dim_set = False
+    next_dim: DimensionValue | None = shift.dimension_value
     if not isinstance(dimension_value_id, _UnsetType):
-        if dimension_value_id is None:
-            shift.dimension_value_id = None
-            shift.dimension_value = None
-        else:
-            dv = await _get_dimension_value(
+        next_dim_set = True
+        next_dim = (
+            None
+            if dimension_value_id is None
+            else await _get_dimension_value(
                 db, company=company, dimension_value_id=dimension_value_id
             )
-            shift.dimension_value_id = dv.id
-            shift.dimension_value = dv
+        )
 
-    if not isinstance(shift_date, _UnsetType):
-        shift.shift_date = shift_date
+    next_date = (
+        _check_vaktplan_date(shift_date, label="vaktdato")
+        if not isinstance(shift_date, _UnsetType)
+        else shift.shift_date
+    )
 
     time_changed = False
+    next_start = shift.start_time
     if not isinstance(start_time, _UnsetType):
-        shift.start_time, _ = parse_hhmm(start_time, field="Starttid")
+        next_start, _ = parse_hhmm(start_time, field="Starttid")
         time_changed = True
+    next_end = shift.end_time
     if not isinstance(end_time, _UnsetType):
-        shift.end_time, _ = parse_hhmm(end_time, field="Sluttid")
+        next_end, _ = parse_hhmm(end_time, field="Sluttid")
         time_changed = True
+    next_break = shift.break_minutes
     if not isinstance(break_minutes, _UnsetType):
-        if break_minutes < 0 or break_minutes > 480:
+        if isinstance(break_minutes, bool) or break_minutes < 0 or break_minutes > 480:
             raise InvalidVaktplanDataError("pause må være mellom 0 og 480 minutter")
-        shift.break_minutes = break_minutes
+        next_break = break_minutes
         time_changed = True
 
+    computed_hours = (
+        compute_planned_hours(next_start, next_end, next_break) if time_changed else None
+    )
     if not isinstance(planned_hours, _UnsetType):
-        shift.planned_hours = _check_hours(
+        next_hours = _check_hours(
             planned_hours, field="Planlagte timer", max_hours=Decimal("24.00")
         )
-    elif time_changed:
-        shift.planned_hours = compute_planned_hours(
-            shift.start_time, shift.end_time, shift.break_minutes
-        )
+    elif computed_hours is not None:
+        next_hours = computed_hours
+    else:
+        next_hours = shift.planned_hours
 
+    next_role = shift.role_label
     if not isinstance(role_label, _UnsetType):
+        if "\x00" in role_label:
+            raise InvalidVaktplanDataError("feltet inneholder ugyldige tegn")
         cleaned = role_label.strip()
         if not cleaned:
             raise InvalidVaktplanDataError("rolle eller vaktbetegnelse må oppgis")
-        shift.role_label = cleaned[:80]
-    if not isinstance(hourly_cost_estimate, _UnsetType):
-        shift.hourly_cost_estimate = _check_money(
-            hourly_cost_estimate, field="Estimert timekostnad"
-        )
+        next_role = cleaned[:80]
+    next_cost = (
+        _check_money(hourly_cost_estimate, field="Estimert timekostnad")
+        if not isinstance(hourly_cost_estimate, _UnsetType)
+        else shift.hourly_cost_estimate
+    )
+    next_status = shift.status
     if not isinstance(status_value, _UnsetType):
         if status_value not in VALID_SHIFT_STATUSES:
             raise InvalidVaktplanDataError(f"ukjent vaktstatus {status_value!r}")
-        shift.status = status_value
-    if not isinstance(notes, _UnsetType):
-        shift.notes = _clean_text(notes, max_len=500)
+        next_status = status_value
+    next_notes = (
+        _clean_text(notes, max_len=500) if not isinstance(notes, _UnsetType) else shift.notes
+    )
+
+    if next_emp_set:
+        shift.employee_id = next_emp.id if next_emp is not None else None
+        shift.employee = next_emp
+    if next_dim_set:
+        shift.dimension_value_id = next_dim.id if next_dim is not None else None
+        shift.dimension_value = next_dim
+    shift.shift_date = next_date
+    shift.start_time = next_start
+    shift.end_time = next_end
+    shift.break_minutes = next_break
+    shift.planned_hours = next_hours
+    shift.role_label = next_role
+    shift.hourly_cost_estimate = next_cost
+    shift.status = next_status
+    shift.notes = next_notes
 
     await db.flush()
     return shift
@@ -559,7 +605,7 @@ async def update_shift(
 
 async def delete_shift(db: AsyncSession, *, company: Company, shift_id: int) -> None:
     """Delete a work shift from ``company``."""
-    shift = await _get_shift(db, company=company, shift_id=shift_id)
+    shift = await _get_shift(db, company=company, shift_id=shift_id, for_update=True)
     await db.delete(shift)
     await db.flush()
 
@@ -587,16 +633,27 @@ async def publish_shifts(
         )
     )
     if week_start is not None:
+        _check_vaktplan_date(week_start, label="ukestart")
         monday = monday_of_week(week_start)
         sunday = monday + timedelta(days=6)
         query = query.where(WorkShift.shift_date >= monday, WorkShift.shift_date <= sunday)
     if shift_ids:
-        query = query.where(WorkShift.id.in_(list(shift_ids)))
+        valid_ids = [sid for sid in shift_ids if _is_valid_pg_id(sid)]
+        if not valid_ids:
+            return []
+        query = query.where(WorkShift.id.in_(valid_ids))
 
-    shifts = list(await db.scalars(query.order_by(WorkShift.shift_date, WorkShift.start_time)))
+    shifts = list(
+        await db.scalars(
+            query.order_by(WorkShift.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
     for sh in shifts:
         sh.status = WorkShiftStatus.PUBLISERT.value
     await db.flush()
+    shifts.sort(key=lambda sh: (sh.shift_date, sh.start_time, sh.id))
     return shifts
 
 
@@ -636,9 +693,13 @@ async def create_swap_request(
     reason: str | None = None,
 ) -> ShiftSwapRequest:
     """Create a pending shift swap request and mark the shift ``bytte_onsket``."""
-    shift = await _get_shift(db, company=company, shift_id=shift_id)
+    # Lock WorkShift FOR UPDATE before checking existing pending swaps so
+    # concurrent swap requests cannot create duplicate VENTER rows.
+    shift = await _get_shift(db, company=company, shift_id=shift_id, for_update=True)
     if shift.status == WorkShiftStatus.AVLYST.value:
         raise ShiftStateError("kan ikke be om bytte på en avlyst vakt")
+    if shift.status == WorkShiftStatus.UTKAST.value:
+        raise ShiftStateError("kan bare be om bytte på en publisert vakt")
     from_emp = await _get_employee(db, company=company, employee_id=from_employee_id)
     if shift.employee_id != from_emp.id:
         raise InvalidVaktplanDataError(
@@ -651,14 +712,18 @@ async def create_swap_request(
         to_emp = await _get_employee(db, company=company, employee_id=to_employee_id)
 
     pending_exists = await db.scalar(
-        select(ShiftSwapRequest.id).where(
+        select(ShiftSwapRequest.id)
+        .where(
             ShiftSwapRequest.company_id == company.id,
             ShiftSwapRequest.shift_id == shift.id,
             ShiftSwapRequest.status == ShiftSwapStatus.VENTER.value,
         )
+        .execution_options(populate_existing=True)
     )
     if pending_exists is not None:
         raise ShiftStateError("det finnes allerede en ventende bytteforespørsel for denne vakten")
+    if shift.status != WorkShiftStatus.PUBLISERT.value:
+        raise ShiftStateError("kan bare be om bytte på en publisert vakt")
 
     swap = ShiftSwapRequest(
         company_id=company.id,
@@ -687,7 +752,20 @@ async def decide_swap_request(
     decided_by_user_id: int | None = None,
 ) -> ShiftSwapRequest:
     """Approve or reject a pending shift swap, updating ``WorkShift.employee_id`` atomically."""
-    swap = await _get_swap(db, company=company, swap_id=swap_id)
+    # Canonical lock order: WorkShift FOR UPDATE -> ShiftSwapRequest FOR UPDATE,
+    # serializing with create_swap_request and shift edits/cancellations.
+    if not _is_valid_pg_id(swap_id):
+        raise ShiftSwapNotFoundError("finner ikke forespørselen om vaktbytte")
+    shift_id = await db.scalar(
+        select(ShiftSwapRequest.shift_id).where(
+            ShiftSwapRequest.id == swap_id, ShiftSwapRequest.company_id == company.id
+        )
+    )
+    if shift_id is None:
+        raise ShiftSwapNotFoundError("finner ikke forespørselen om vaktbytte")
+    shift = await _get_shift(db, company=company, shift_id=shift_id, for_update=True)
+    swap = await _get_swap(db, company=company, swap_id=swap_id, for_update=True)
+    swap.shift = shift
     if swap.status != ShiftSwapStatus.VENTER.value:
         raise ShiftStateError("denne bytteforespørselen er allerede behandlet")
     if (
@@ -719,6 +797,12 @@ async def decide_swap_request(
 
     now = utc_now()
     if approve:
+        if shift.status == WorkShiftStatus.AVLYST.value:
+            raise ShiftStateError("kan ikke godkjenne vaktbytte på en avlyst vakt")
+        if shift.status == WorkShiftStatus.UTKAST.value:
+            raise ShiftStateError("kan ikke godkjenne vaktbytte på en upublisert vakt")
+        if shift.employee_id != swap.from_employee_id:
+            raise ShiftStateError("vakten tilhører ikke lenger den ansatte som ba om bytte")
         final_to_emp = swap.to_employee
         if to_employee_id is not None:
             if to_employee_id == swap.from_employee_id:
@@ -731,236 +815,15 @@ async def decide_swap_request(
         swap.decided_by_user_id = decided_by_user_id
         swap.decided_at = now
         # Atomically reassign the shift (or leave open if no replacement chosen) and publish.
-        swap.shift.employee_id = final_to_emp.id if final_to_emp is not None else None
-        swap.shift.employee = final_to_emp
-        if swap.shift.status != WorkShiftStatus.AVLYST.value:
-            swap.shift.status = WorkShiftStatus.PUBLISERT.value
+        shift.employee_id = final_to_emp.id if final_to_emp is not None else None
+        shift.employee = final_to_emp
+        shift.status = WorkShiftStatus.PUBLISERT.value
     else:
         swap.status = ShiftSwapStatus.AVSLATT.value
         swap.decided_by_user_id = decided_by_user_id
         swap.decided_at = now
-        if swap.shift.status == WorkShiftStatus.BYTTE_ONSKET.value:
-            swap.shift.status = WorkShiftStatus.PUBLISERT.value
+        if shift.status == WorkShiftStatus.BYTTE_ONSKET.value:
+            shift.status = WorkShiftStatus.PUBLISERT.value
 
     await db.flush()
     return swap
-
-
-# --- Consultancy Capacity Planning (ResourceAllocation) ------------------------------
-
-
-async def upsert_allocation(
-    db: AsyncSession,
-    *,
-    company: Company,
-    employee_id: int,
-    project_id: int,
-    week_start: date,
-    allocated_hours: Decimal,
-    notes: str | None = None,
-    created_by_user_id: int | None = None,
-) -> ResourceAllocation:
-    """Create or update a weekly consultant-to-project hour allocation."""
-    if week_start.weekday() != 0:
-        raise InvalidVaktplanDataError(
-            "ukestart (week_start) må være en mandag (starten på ISO-uken)"
-        )
-    employee = await _get_employee(db, company=company, employee_id=employee_id)
-    project = await _get_project(db, company=company, project_id=project_id)
-    hours = _check_hours(allocated_hours, field="Allokerte timer", max_hours=Decimal("168.00"))
-    cleaned_notes = _clean_text(notes, max_len=500)
-
-    existing = await db.scalar(
-        select(ResourceAllocation).where(
-            ResourceAllocation.company_id == company.id,
-            ResourceAllocation.employee_id == employee.id,
-            ResourceAllocation.project_id == project.id,
-            ResourceAllocation.week_start == week_start,
-        )
-    )
-    if existing is None:
-        existing = ResourceAllocation(
-            company_id=company.id,
-            employee_id=employee.id,
-            project_id=project.id,
-            week_start=week_start,
-            allocated_hours=hours,
-            notes=cleaned_notes,
-            created_by_user_id=created_by_user_id,
-        )
-        db.add(existing)
-    else:
-        existing.allocated_hours = hours
-        existing.notes = cleaned_notes
-    await db.flush()
-    existing.employee = employee
-    existing.project = project
-    return existing
-
-
-async def delete_allocation(db: AsyncSession, *, company: Company, allocation_id: int) -> None:
-    """Delete a resource allocation strictly scoped to ``company``."""
-    alloc = await db.scalar(
-        select(ResourceAllocation).where(
-            ResourceAllocation.id == allocation_id, ResourceAllocation.company_id == company.id
-        )
-    )
-    if alloc is None:
-        raise ResourceAllocationNotFoundError("finner ikke ressursallokeringen")
-    await db.delete(alloc)
-    await db.flush()
-
-
-async def get_capacity_matrix(
-    db: AsyncSession,
-    *,
-    company: Company,
-    start_week_date: date,
-    weeks: int = 4,
-) -> CapacityMatrix:
-    """Build consultancy capacity utilization grid per employee across ``weeks`` ISO weeks."""
-    if not 1 <= weeks <= 16:
-        raise InvalidVaktplanDataError("antall uker i kapasitetsoversikten må være mellom 1 og 16")
-    start_monday = monday_of_week(start_week_date)
-    week_starts = [start_monday + timedelta(days=7 * i) for i in range(weeks)]
-    end_monday = week_starts[-1]
-
-    employees = list(
-        await db.scalars(
-            select(Employee)
-            .options(selectinload(Employee.employments))
-            .where(Employee.company_id == company.id, Employee.is_active.is_(True))
-            .order_by(Employee.full_name, Employee.id)
-        )
-    )
-    time_settings = {
-        ts.employee_id: ts
-        for ts in await db.scalars(
-            select(EmployeeTimeSettings).where(EmployeeTimeSettings.company_id == company.id)
-        )
-    }
-
-    allocations = list(
-        await db.scalars(
-            select(ResourceAllocation)
-            .options(selectinload(ResourceAllocation.project))
-            .where(
-                ResourceAllocation.company_id == company.id,
-                ResourceAllocation.week_start >= start_monday,
-                ResourceAllocation.week_start <= end_monday,
-            )
-            .order_by(ResourceAllocation.week_start, ResourceAllocation.project_id)
-        )
-    )
-    alloc_by_emp_week: dict[tuple[int, date], list[ResourceAllocation]] = defaultdict(list)
-    for alloc in allocations:
-        alloc_by_emp_week[(alloc.employee_id, alloc.week_start)].append(alloc)
-
-    rows: list[EmployeeCapacityRow] = []
-    overbooked_cells = 0
-    grand_alloc = HOURS_ZERO
-    grand_cap = HOURS_ZERO
-
-    for emp in employees:
-        ts = time_settings.get(emp.id)
-        if ts is not None and ts.normal_hours_per_week > HOURS_ZERO:
-            weekly_cap = ts.normal_hours_per_week.quantize(HOURS_STEP, rounding=ROUND_HALF_UP)
-        else:
-            active_emps: list[Employment] = [
-                e for e in emp.employments if e.end_date is None or e.end_date >= start_monday
-            ]
-            if active_emps:
-                emp_hours = sum(
-                    ((e.hours_per_week * e.fte_percent / HUNDRED) for e in active_emps),
-                    HOURS_ZERO,
-                ).quantize(HOURS_STEP, rounding=ROUND_HALF_UP)
-                weekly_cap = emp_hours if emp_hours > HOURS_ZERO else DEFAULT_WEEKLY_CAPACITY
-            else:
-                weekly_cap = DEFAULT_WEEKLY_CAPACITY
-
-        cells: list[CapacityWeekCell] = []
-        emp_alloc_total = HOURS_ZERO
-        emp_cap_total = HOURS_ZERO
-        emp_overbooked = False
-
-        for wk in week_starts:
-            wk_allocs = alloc_by_emp_week[(emp.id, wk)]
-            allocated = sum((a.allocated_hours for a in wk_allocs), HOURS_ZERO).quantize(
-                HOURS_STEP, rounding=ROUND_HALF_UP
-            )
-            available = (weekly_cap - allocated).quantize(HOURS_STEP, rounding=ROUND_HALF_UP)
-            util_pct = (
-                (allocated * HUNDRED / weekly_cap).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-                if weekly_cap > HOURS_ZERO
-                else Decimal("0.0")
-            )
-            overbooked = allocated > weekly_cap
-            if overbooked:
-                overbooked_cells += 1
-                emp_overbooked = True
-            emp_alloc_total = (emp_alloc_total + allocated).quantize(
-                HOURS_STEP, rounding=ROUND_HALF_UP
-            )
-            emp_cap_total = (emp_cap_total + weekly_cap).quantize(
-                HOURS_STEP, rounding=ROUND_HALF_UP
-            )
-            cells.append(
-                CapacityWeekCell(
-                    week_start=wk,
-                    iso_week=wk.isocalendar().week,
-                    capacity_hours=weekly_cap,
-                    allocated_hours=allocated,
-                    available_hours=available,
-                    utilization_percent=util_pct,
-                    overbooked=overbooked,
-                    allocations=[
-                        AllocationEntryView(
-                            id=a.id,
-                            project_id=a.project_id,
-                            project_code=a.project.code,
-                            project_name=a.project.name,
-                            allocated_hours=a.allocated_hours,
-                            notes=a.notes,
-                        )
-                        for a in wk_allocs
-                    ],
-                )
-            )
-
-        avg_util = (
-            (emp_alloc_total * HUNDRED / emp_cap_total).quantize(
-                Decimal("0.1"), rounding=ROUND_HALF_UP
-            )
-            if emp_cap_total > HOURS_ZERO
-            else Decimal("0.0")
-        )
-        rows.append(
-            EmployeeCapacityRow(
-                employee_id=emp.id,
-                employee_name=emp.full_name,
-                normal_hours_per_week=weekly_cap,
-                weeks=cells,
-                total_allocated_hours=emp_alloc_total,
-                total_capacity_hours=emp_cap_total,
-                average_utilization_percent=avg_util,
-                has_overbooking=emp_overbooked,
-            )
-        )
-        grand_alloc = (grand_alloc + emp_alloc_total).quantize(HOURS_STEP, rounding=ROUND_HALF_UP)
-        grand_cap = (grand_cap + emp_cap_total).quantize(HOURS_STEP, rounding=ROUND_HALF_UP)
-
-    overall_util = (
-        (grand_alloc * HUNDRED / grand_cap).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-        if grand_cap > HOURS_ZERO
-        else Decimal("0.0")
-    )
-    return CapacityMatrix(
-        company_id=company.id,
-        start_week=start_monday,
-        weeks=week_starts,
-        rows=rows,
-        overbooked_cells_count=overbooked_cells,
-        total_allocated_hours=grand_alloc,
-        total_capacity_hours=grand_cap,
-        overall_utilization_percent=overall_util,
-    )

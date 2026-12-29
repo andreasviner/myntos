@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from myntos.domain.ledger.chart import INPUT_VAT_ACCOUNT, OUTPUT_VAT_ACCOUNT
 from myntos.domain.mva.codes import MVA_CODES, CodeKind
@@ -39,7 +39,7 @@ def split_code(code: str) -> tuple[str, str | None]:
 def normalize_standard_tax_code(code: str) -> str:
     """Strip leading zeros from numeric SAF-T standard codes (``"03"`` -> ``"3"``)."""
     cleaned = code.strip()
-    if cleaned.isdigit() and len(cleaned) > 1:
+    if cleaned.isascii() and cleaned.isdigit() and 1 < len(cleaned) <= 10:
         return str(int(cleaned))
     return cleaned
 
@@ -129,10 +129,25 @@ def vat_as_kept(line: SourceLine, file_codes: Mapping[str, str]) -> SourceLine:
     return line if taxes == line.taxes else replace(line, taxes=taxes)
 
 
+_MAX_TAX_PERCENTAGE = Decimal("100000")
+
+
 def _is_rate_of(base: Decimal, percentage: Decimal, vat: Decimal) -> bool:
-    return base != ZERO and (
-        abs((abs(base) * percentage / 100).quantize(ZERO) - abs(vat)) <= _BASE_ROUNDING
-    )
+    if (
+        base == ZERO
+        or not base.is_finite()
+        or not percentage.is_finite()
+        or not vat.is_finite()
+        or percentage < ZERO
+        or percentage >= _MAX_TAX_PERCENTAGE
+        or abs(base.adjusted()) > 18
+    ):
+        return False
+    try:
+        expected = (abs(base) * percentage / 100).quantize(ZERO)
+    except InvalidOperation:
+        return False
+    return abs(expected - abs(vat)) <= _BASE_ROUNDING
 
 
 def _base_of(line: SourceLine, tax: SourceTax, vat: Decimal) -> Decimal:
@@ -194,12 +209,19 @@ def _reverse_charge_single(
         return tax
     on_debit = line.amount > ZERO
     if known.deductible and tax.debit_tax == ZERO and tax.credit_tax == ZERO:
-        if tax.percentage <= ZERO:
+        if (
+            not tax.percentage.is_finite()
+            or tax.percentage <= ZERO
+            or tax.percentage >= _MAX_TAX_PERCENTAGE
+        ):
             return tax
         base = abs(tax.base) if tax.base != ZERO else (abs(line.amount) if alone else ZERO)
-        if base == ZERO:
+        if base == ZERO or not base.is_finite() or abs(base.adjusted()) > 18:
             return tax
-        vat = (base * tax.percentage / 100).quantize(ZERO)
+        try:
+            vat = (base * tax.percentage / 100).quantize(ZERO)
+        except InvalidOperation:
+            return tax
         return replace(
             tax,
             base=base,

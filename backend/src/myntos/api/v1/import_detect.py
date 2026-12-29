@@ -21,7 +21,9 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
-from myntos.api.deps import KEY_PREVIEW, KEY_READ, CurrentCompany
+from myntos.api.deps import KEY_PREVIEW, KEY_READ, CurrentCompany, DbSession
+from myntos.core.error_messages_en import localize_text
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.saft import detect
 from myntos.saft.errors import InvalidSaftFileError
@@ -135,6 +137,7 @@ class SupportedFormatsCatalogueResponse(BaseModel):
 async def detect_import_files(
     request: Request,
     context: CurrentCompany,
+    db: DbSession,
 ) -> DetectImportResponse:
     """Auto-detect accounting program, export format, years, and target route for uploaded files.
 
@@ -170,8 +173,13 @@ async def detect_import_files(
     Refusals: 422 ``invalid_saft_file`` when no files or more than 100 files
     are sent. Preview-only (stores nothing); requires ``ledger:write``.
     """
-    # Check permissions before spooling potentially large export archives.
+    # Check permissions before spooling potentially large export archives, and
+    # release the DB connection before reading multipart uploads or running
+    # threadpool format detection.
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    company_id = context.company.id
+    company_orgnr = context.company.orgnr
+    await release_db_before_io(db)
     detected: list[DetectedFileResponse] = []
     program_votes: list[tuple[str, str]] = []
     route_counts: dict[str, int] = {}
@@ -186,7 +194,8 @@ async def detect_import_files(
             )
         pdf_bytes_inspected = 0
         for upload in uploads:
-            name = (upload.filename or "fil").strip() or "fil"
+            raw_name = "".join(ch for ch in (upload.filename or "") if ch.isprintable()).strip()
+            name = raw_name[:255] or "fil"
             pdf_size = _upload_pdf_size(upload, name)
             if pdf_size is not None:
                 if pdf_bytes_inspected + pdf_size > _MAX_TOTAL_PDF_DETECT_BYTES:
@@ -195,10 +204,10 @@ async def detect_import_files(
                             filename=name,
                             size=pdf_size,
                             export_type="unsupported",
-                            export_type_label="Ikke gjenkjent format",
+                            export_type_label=localize_text("Ikke gjenkjent format"),
                             target_route="unsupported",
                             confidence="low",
-                            summary=(
+                            summary=localize_text(
                                 "Samlet størrelse på PDF-filer i ett søk overstiger 250 MB. "
                                 "Last opp færre PDF-filer om gangen."
                             ),
@@ -211,7 +220,7 @@ async def detect_import_files(
                 detect.detect_file,
                 name,
                 upload.file,
-                company_orgnr=context.company.orgnr,
+                company_orgnr=company_orgnr,
                 size=upload.size,
             )
             detected.append(
@@ -219,7 +228,7 @@ async def detect_import_files(
                     filename=result.filename,
                     size=result.size,
                     export_type=result.export_type,
-                    export_type_label=result.export_type_label,
+                    export_type_label=localize_text(result.export_type_label),
                     target_route=result.target_route,
                     ledger_format=result.ledger_format,
                     program_slug=result.program_slug,
@@ -228,7 +237,7 @@ async def detect_import_files(
                     years=result.years,
                     orgnr=result.orgnr,
                     orgnr_matches=result.orgnr_matches,
-                    summary=result.summary,
+                    summary=localize_text(result.summary),
                     details=result.details,
                 )
             )
@@ -244,7 +253,7 @@ async def detect_import_files(
         detected_program_slug, detected_program_name = best_slug, best_name
 
     return DetectImportResponse(
-        company_id=context.company.id,
+        company_id=company_id,
         files=detected,
         detected_program_slug=detected_program_slug,
         detected_program_name=detected_program_name,

@@ -41,8 +41,8 @@ Questions only appear when something is unclear; most bilag get none.
 2. Answer it right under the question:
    - **With a button**, when the question lists its answers. For example
      «Innskudd fra eier», «Tilbakebetalt utlegg», «Et lån» or «Et salg» for
-     money in from someone who is not a customer; «Én ting som skal brukes i
-     tre år eller mer», «Én ting som skal brukes kortere enn tre år» or
+     money in from someone who is not a customer; «En ting som skal brukes i
+     tre år eller mer», «En ting som skal brukes kortere enn tre år» or
      «Flere ting, hver under 30 000 kr» for a purchase over the driftsmiddel
      limit; «Alt på 25 %» (or the other rate shown) or «Ulike deler, hver med
      sin sats» when the receipt shows two VAT rates; or one of the two
@@ -68,7 +68,7 @@ Questions only appear when something is unclear; most bilag get none.
    dine …» for a few seconds. Then the fields are filled in again and the box
    closes, or, if the answers raised something new, another question appears
    («Spørsmål 3 av 3»).
-5. Check the fields and press «Registrer betaling» (or «Registrer inntekt» for
+5. Check the fields and press «Registrer utgift» (or «Registrer inntekt» for
    money in) as usual.
 
 ## If something stops them

@@ -19,6 +19,7 @@ from myntos.auth.oidc.providers import LABELS
 from myntos.auth.tokens import generate_token
 from myntos.core.clock import utc_now
 from myntos.core.i18n import Language, current_language, normalize_language
+from myntos.db.session import release_db_before_io
 from myntos.domain.identity import email_tokens, provider_signup, service, totp_service
 from myntos.domain.identity.errors import BankidAccountError, IdentityAlreadyLinkedError
 from myntos.domain.identity.models import (
@@ -35,8 +36,11 @@ from .helpers import (
     OAUTH_ATTEMPT_LIFETIME,
     BankidClient,
     ProviderClient,
+    _clean_optional_org_name,
+    _encode_link_redirect,
     _failed,
     _mobile_failed,
+    _origin_of_redirect,
     _resolve_provider,
     _safe_redirect_path,
     _send_quietly,
@@ -77,11 +81,29 @@ async def _begin(
     or a page is waiting for JSON.
     """
     pkce = new_pkce_pair()
+    state = generate_token()
+    nonce = generate_token()
+    # Resolve OIDC discovery/authorization URL with zero DB connection held,
+    # and persist the login attempt only after URL construction succeeds.
+    await release_db_before_io(db)
+    if ui_locales != "nb":
+        url = await client.authorization_url(
+            state=state,
+            nonce=nonce,
+            code_challenge=pkce.challenge,
+            ui_locales=ui_locales,
+        )
+    else:
+        url = await client.authorization_url(
+            state=state,
+            nonce=nonce,
+            code_challenge=pkce.challenge,
+        )
     now = utc_now()
     attempt = OAuthLoginAttempt(
         provider=provider,
-        state=generate_token(),
-        nonce=generate_token(),
+        state=state,
+        nonce=nonce,
         code_verifier=pkce.verifier,
         redirect_to=(
             raw_redirect_to if raw_redirect_to is not None else _safe_redirect_path(redirect_to)
@@ -93,23 +115,13 @@ async def _begin(
     )
     db.add(attempt)
     await db.flush()
-    if ui_locales != "nb":
-        url = await client.authorization_url(
-            state=attempt.state,
-            nonce=attempt.nonce,
-            code_challenge=pkce.challenge,
-            ui_locales=ui_locales,
-        )
-    else:
-        url = await client.authorization_url(
-            state=attempt.state,
-            nonce=attempt.nonce,
-            code_challenge=pkce.challenge,
-        )
     return url, attempt.state
 
 
-@router.get("/{provider}/start")
+@router.get(
+    "/{provider}/start",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def provider_start(
     provider: str,
     client: ProviderClient,
@@ -155,11 +167,12 @@ async def provider_start(
         ):
             return _mobile_failed("innlogging_ikke_mulig")
     elif intent is OAuthIntent.LINK:
+        origin = _origin_of_redirect(redirect_to)
         if signed_in is None:
-            return _failed("innlogging_utlopt", _FAILURE_PAGE[intent])
+            return _failed("innlogging_utlopt", _FAILURE_PAGE[intent], origin=origin)
         # Linking any external identity provider requires POST + re-authentication
         # (POST /api/v1/auth/{provider}/link), never a bare GET redirect (SEC-06).
-        return _failed("bytte_ikke_bekreftet", _FAILURE_PAGE[intent])
+        return _failed("bytte_ikke_bekreftet", _FAILURE_PAGE[intent], origin=origin)
 
     ui_locales = lang or (
         normalize_language(signed_in.preferred_language)
@@ -184,7 +197,9 @@ async def provider_start(
         logger.exception("could not start a %s sign-in", identity_provider.value)
         if is_mobile:
             return _mobile_failed("innlogging_ikke_mulig")
-        return _failed("innlogging_ikke_mulig", _FAILURE_PAGE[intent])
+        return _failed(
+            "innlogging_ikke_mulig", _FAILURE_PAGE[intent], origin=_origin_of_redirect(redirect_to)
+        )
     # 303: the browser must follow this with GET regardless of how it arrived.
     await db.commit()
     response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
@@ -230,6 +245,11 @@ async def start_bankid_link(
         db, user, password=payload.password, session=session, action="bytte til BankID"
     )
     await totp_service.verify_second_factor(db, user, code=payload.totp_code)
+    # Commit unconditionally so both a consumed TOTP step/recovery code AND the
+    # ``User FOR UPDATE`` row lock taken inside ``verify_second_factor`` (even
+    # when TOTP is disabled) are released before ``_begin`` performs external
+    # OIDC discovery HTTP I/O.
+    await db.commit()
     try:
         url, state = await _begin(
             db,
@@ -239,6 +259,7 @@ async def start_bankid_link(
             owner_id=user.id,
             redirect_to=payload.redirect_to,
             ui_locales=normalize_language(user.preferred_language),
+            raw_redirect_to=_encode_link_redirect(session.id, payload.redirect_to),
         )
     except OidcError as error:
         logger.exception("could not start a bankid link")
@@ -285,6 +306,11 @@ async def start_provider_link(
         action=f"koble til {LABELS[identity_provider]}",
     )
     await totp_service.verify_second_factor(db, user, code=payload.totp_code)
+    # Commit unconditionally so both a consumed TOTP step/recovery code AND the
+    # ``User FOR UPDATE`` row lock taken inside ``verify_second_factor`` (even
+    # when TOTP is disabled) are released before ``_begin`` performs external
+    # OIDC discovery HTTP I/O.
+    await db.commit()
     try:
         url, state = await _begin(
             db,
@@ -294,6 +320,7 @@ async def start_provider_link(
             owner_id=user.id,
             redirect_to=payload.redirect_to,
             ui_locales=normalize_language(user.preferred_language),
+            raw_redirect_to=_encode_link_redirect(session.id, payload.redirect_to),
         )
     except OidcError as error:
         logger.exception("could not start a %s link", identity_provider.value)
@@ -361,7 +388,7 @@ async def complete_provider_signup(
         db,
         token=payload.token,
         email=payload.email,
-        organization_name=(payload.organization_name or "").strip() or None,
+        organization_name=_clean_optional_org_name(payload.organization_name),
         preferred_language=chosen_lang,
     )
     if post.configured:

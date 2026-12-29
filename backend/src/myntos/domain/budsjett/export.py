@@ -8,6 +8,7 @@ landscape ``_ReportWriter`` with repeating headers and ``Side X av Y`` footers.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -69,6 +70,13 @@ def _side_label(side: str) -> str:
     }.get(side, side)
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _clean_pdf_text(value: str) -> str:
+    return " ".join(_CONTROL_CHARS_RE.sub(" ", value).split())
+
+
 def _scope_suffix(comparison: BudgetComparison) -> str:
     bits: list[str] = []
     if comparison.scenario != DEFAULT_SCENARIO:
@@ -83,7 +91,7 @@ def _scope_suffix(comparison: BudgetComparison) -> str:
 
 def render_budget_csv(company: Company, comparison: BudgetComparison) -> bytes:
     """Export budget vs. actual variance and monthly breakdown as Norwegian Excel CSV."""
-    period_label = (
+    period_label = _safe_text(
         f"Budsjettår {comparison.year} (hittil i år: {_ytd_label(comparison)})"
         f"{_scope_suffix(comparison)}"
     )
@@ -221,20 +229,26 @@ def render_budget_pdf(
     generated_on: date | None = None,
 ) -> bytes:
     """Render Budget vs. Actual report as A4 landscape PDF."""
-    period_label = (
-        f"Budsjettår {comparison.year}  |  Hittil i år: {_ytd_label(comparison)}"
-        f"{_scope_suffix(comparison)}"
+    safe_title = truncate(f"Budsjett mot regnskap - {_clean_pdf_text(comparison.name)}", 14, 540)
+    period_label = truncate(
+        _clean_pdf_text(
+            f"Budsjettår {comparison.year}  |  Hittil i år: {_ytd_label(comparison)}"
+            f"{_scope_suffix(comparison)}"
+        ),
+        9,
+        420,
     )
     doc = _ReportWriter(
         company=company,
-        title=f"Budsjett mot regnskap - {comparison.name}",
+        title=safe_title,
         period_label=period_label,
         landscape=True,
         generated_on=generated_on,
     )
 
     if comparison.notes:
-        doc.note(f"Notat: {truncate(comparison.notes, 8, doc.right_x - doc.left_x - 36)}", size=8)
+        note_text = truncate(_clean_pdf_text(comparison.notes), 8, doc.right_x - doc.left_x - 36)
+        doc.note(f"Notat: {note_text}", size=8)
 
     # Columns for variance tables
     x_name = doc.left_x
@@ -309,7 +323,7 @@ def render_budget_pdf(
             _draw_row(group.label, group.ytd, group.ar, bold=True, size=8.0)
             for acc in group.accounts:
                 _draw_row(
-                    f"{acc.account_number} {acc.description}",
+                    _clean_pdf_text(f"{acc.account_number} {acc.description}"),
                     acc.ytd,
                     acc.ar,
                     indent=12.0,
@@ -358,9 +372,20 @@ def render_budget_pdf(
 
     doc.set_table_header(None)
     doc.y -= 4
-    doc.note(
-        "Regnskapstall er hentet fra bokførte bilag (ekskl. mva, IB, AVS og konto 83-89). "
-        "Avvik = Regnskap minus Budsjett.",
-        size=7.5,
-    )
+    if comparison.budget_kind is BudgetKind.BALANSE:
+        footnote = (
+            "Regnskapstall viser akkumulert bokført saldo per månedsslutt (inkl. IB) "
+            "på balansekontoer 1000-2999. Avvik = Regnskap minus Budsjett."
+        )
+    elif comparison.budget_kind is BudgetKind.LIKVIDITET:
+        footnote = (
+            "Regnskapstall viser månedlige bevegelser på konto 1000-8299 "
+            "(ekskl. IB, AVS og konto 83-89). Avvik = Regnskap minus Budsjett."
+        )
+    else:
+        footnote = (
+            "Regnskapstall er hentet fra bokførte bilag (ekskl. mva, IB, AVS og konto 83-89). "
+            "Avvik = Regnskap minus Budsjett."
+        )
+    doc.note(footnote, size=7.5)
     return doc.finalize()

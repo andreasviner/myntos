@@ -10,7 +10,7 @@
  */
 
 import type { Frist } from './api';
-import { isoDate } from './format';
+import { isoDate, isoToUtcDayMs as utcDay } from './format';
 
 /** How a row is coloured: missed, met, still to do, or not Myntos's to know. */
 export type FristTone = 'over' | 'done' | 'open' | 'unknown';
@@ -54,11 +54,6 @@ export function shiftText(frist: Frist): string | null {
   return `Opprinnelig ${original}`;
 }
 
-function utcDay(iso: string): number {
-  const [year, month, day] = iso.split('-').map(Number);
-  return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
-}
-
 /**
  * How far off the deadline is, from the backend's `today`.
  *
@@ -87,7 +82,7 @@ export function placeFor(frist: Frist): { href: string; text: string } | null {
     let href = '/mva/';
     if (hasYear && frist.termin !== null && Number.isInteger(frist.termin) && frist.termin >= 1) {
       const naering =
-        frist.naering !== null && /^[a-z]+$/.test(frist.naering) ? `${frist.naering}-` : '';
+        frist.naering !== null && /^[a-zA-Z0-9_]+$/.test(frist.naering) ? `${frist.naering}-` : '';
       href = `/mva/#${naering}${frist.year}-${frist.termin}`;
     }
     return { href, text: 'Til mva-meldingen' };

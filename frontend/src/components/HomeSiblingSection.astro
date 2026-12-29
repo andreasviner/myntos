@@ -178,23 +178,17 @@ import Logo from './Logo.astro';
   .pane-tag {
     display: inline-flex;
     align-items: center;
-    padding: 0.18rem 0.62rem;
-    border-radius: var(--radius-pill);
     font-size: 0.74rem;
-    font-weight: 700;
+    font-weight: 660;
     white-space: nowrap;
   }
 
   .pane-tag-myntos {
-    background: var(--accent-soft);
     color: var(--accent);
-    border: 1px solid var(--accent-line);
   }
 
   .pane-tag-kronel {
-    background: var(--kronel-soft);
     color: var(--kronel-ink);
-    border: 1px solid var(--kronel-line);
   }
 
   .pane-list {
@@ -234,15 +228,15 @@ import Logo from './Logo.astro';
   }
 
   .sibling-kronel-btn {
-    background: var(--kronel-indigo);
-    color: var(--kronel-fg);
-    border-color: var(--kronel-indigo);
+    background: var(--kronel-soft);
+    color: var(--kronel-ink);
+    border-color: var(--kronel-line);
   }
 
   .sibling-kronel-btn:hover {
-    background: var(--kronel-indigo-hover);
-    border-color: var(--kronel-indigo-hover);
-    color: var(--kronel-fg);
+    background: color-mix(in srgb, var(--kronel-indigo) 16%, var(--surface));
+    border-color: var(--kronel-indigo);
+    color: var(--kronel-ink);
   }
 
   @media (max-width: 38rem) {

@@ -19,7 +19,7 @@ const timelisterTarget = TIMELISTER_BASE_URL ? `${TIMELISTER_BASE_URL}/` : '';
       timeliste-KI uten innsyn i selskapets bøker.
     </p>
     <a class="btn btn-primary" id="go-timelister" href={timelisterTarget || '/timer/'}>
-      Åpne timelister.myntos.no →
+      {timelisterTarget ? 'Åpne timelister.myntos.no →' : 'Gå til Timer og prosjekter →'}
     </a>
     <p class="card-hint" style="margin-top: 1rem;">
       Skal du fakturere timer eller se prosjektlønnsomhet? Det ligger fortsatt under

@@ -54,7 +54,7 @@ its statements or none of them.
 | Not camt.053, malformed, a missing balance or date | `invalid_bank_statement` | |
 | Opening + booked entries ≠ closing | `unbalanced_bank_statement` | A file that disagrees with itself is truncated, edited or filtered, and reconciling against it would mark entries matched against an account that never looked like that |
 | `TxsSummry` sums ≠ the entries | `unbalanced_bank_statement` | Catches a file cut off at a line boundary whose closing balance was cut with it |
-| Any amount, balance or the account not in NOK | `unsupported_statement_currency` | The bank line carries only the charged amount; a conversion would be a figure no document states. Refused whole, because a statement without its currency lines does not add up |
+| Unsupported currency, or mixed currencies within one statement | `unsupported_statement_currency` | `camt.053` accepts NOK and supported foreign ISO 4217 currencies (`SUPPORTED_STATEMENT_CURRENCIES`, converted via Norges Bank rates); unsupported currencies or statements mixing currencies across balances and entries are refused whole |
 | An account not registered on the company | `unknown_statement_account` | Which accounts are the company's is set on `/organisasjon/#selskap` with `organization:manage`. An uploaded file is not evidence that an account is theirs, and the wrong client's statement is exactly the file that arrives by mistake. The page links there |
 | A known bank reference with a different amount, date or direction | `bank_statement_conflict` (409) | The reference is the same booking; one that changed is a bank rewriting history or two files mixed up, and keeping whichever came first without saying so is not an answer |
 
@@ -412,7 +412,7 @@ statement, so slug and version stay as they are once a bank is live.
   `camt_version="pdf-v1"`):** supports digital Norwegian bank statement PDFs
   (DNB, SpareBank 1, Nordea, Sbanken, Folio, and generic date/text/amount
   tables) through two-step preview (`POST .../bank/pdf/forhandsvis`,
-  `KEY_PREVIEW`) and confirm (`POST .../bank/pdf`, `key_write`) with isolated
+  `KEY_PREVIEW`) and confirm (`POST .../bank/pdf`, `key_post`) with isolated
   text extraction, optional KI structured-extraction fallback when
   `company.ki_enabled` is true, strict server-side `Decimal` balance
   verification (`has_verified_balance`), `plan_bank_lines` cross-source

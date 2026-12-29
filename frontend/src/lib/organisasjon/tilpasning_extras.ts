@@ -242,8 +242,11 @@ export function createTilpasningExtras(ctx: OrgContext) {
 
   async function loadOrgNumberSeries(company: Company, force = false): Promise<void> {
     if (!canInCompany(company, 'ledger:read')) {
+      orgSeriesLoadSeq += 1;
+      ctx.state.orgSeriesCompanyId = null;
       ctx.state.orgCurrentSeries = null;
       show(orgSeriesPreview, false);
+      show(orgSeriesActions, false);
       ctx.actions.paintTilpasningSummarySeries(null);
       return;
     }
@@ -261,7 +264,10 @@ export function createTilpasningExtras(ctx: OrgContext) {
       orgSeriesFmtYear.checked = fetched.number_format === 'year_sequence';
       orgSeriesFmtSeq.checked = fetched.number_format === 'sequential';
       renderOrgSeriesPreviewAndBounds(true);
-      ctx.state.orgKidController?.setNextDocumentNumber(fetched.next_document_number);
+      ctx.state.orgKidController?.setNextDocumentNumber(
+        fetched.next_document_number,
+        fetched.prefix ?? '',
+      );
     } catch {
       if (seq !== orgSeriesLoadSeq || ctx.state.selskap?.id !== targetCompanyId) return;
       ctx.state.orgCurrentSeries = null;
@@ -297,7 +303,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
 
     orgSeriesForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (ctx.state.selskap === null || !ctx.mayWrite() || ctx.state.orgCurrentSeries === null) return;
+      if (orgSeriesSubmit.disabled || ctx.state.selskap === null || !ctx.mayWrite() || ctx.state.orgCurrentSeries === null) return;
       clearStatus(orgSeriesStatus);
       const fmt = selectedOrgSeriesFormat();
       const bounds = modeBounds(ctx.state.orgCurrentSeries, fmt);
@@ -357,7 +363,10 @@ export function createTilpasningExtras(ctx: OrgContext) {
           orgSeriesFmtYear.checked = updated.number_format === 'year_sequence';
           orgSeriesFmtSeq.checked = updated.number_format === 'sequential';
           renderOrgSeriesPreviewAndBounds(true);
-          ctx.state.orgKidController?.setNextDocumentNumber(updated.next_document_number);
+          ctx.state.orgKidController?.setNextDocumentNumber(
+            updated.next_document_number,
+            updated.prefix ?? '',
+          );
           setStatus(
             orgSeriesStatus,
             t(
@@ -368,6 +377,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
           );
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             orgSeriesStatus,
             error instanceof ApiError
@@ -412,7 +422,11 @@ export function createTilpasningExtras(ctx: OrgContext) {
 
   async function loadOrgPurreplan(company: Company, force = false): Promise<void> {
     syncOrgPurreplanWritable();
-    if (!canInCompany(company, 'ledger:read')) return;
+    if (!canInCompany(company, 'ledger:read')) {
+      orgPurreplanLoadSeq += 1;
+      ctx.state.orgPurreplanCompanyId = null;
+      return;
+    }
     if (!force && ctx.state.orgPurreplanCompanyId === company.id) return;
     const seq = ++orgPurreplanLoadSeq;
     const targetCompanyId = company.id;
@@ -428,11 +442,13 @@ export function createTilpasningExtras(ctx: OrgContext) {
       orgPlanAutoEmail.checked = plan.auto_email_via_eea;
       syncOrgPurreplanWritable();
       ctx.actions.paintTilpasningSummaryPurreplan(plan);
-    } catch {
+    } catch (error: unknown) {
       if (seq !== orgPurreplanLoadSeq || ctx.state.selskap?.id !== targetCompanyId) return;
       setStatus(
         orgPurreplanStatus,
-        t('Kunne ikke hente purreplanen.', 'Could not load the reminder schedule.'),
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke hente purreplanen.', 'Could not load the reminder schedule.'),
       );
     }
   }
@@ -440,7 +456,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
   function wireOrgPurreplan(): void {
     orgPurreplanForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (ctx.state.selskap === null || !ctx.mayWrite()) return;
+      if (orgSavePurreplanBtn.disabled || ctx.state.selskap === null || !ctx.mayWrite()) return;
       clearStatus(orgPurreplanStatus);
 
       const reminderDays = Number(orgPlanReminderDays.value);
@@ -478,6 +494,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
           );
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             orgPurreplanStatus,
             error instanceof ApiError
@@ -493,6 +510,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
 
   // --- Landbruk i Tilpasning ---
   let orgLandbrukLoadSeq = 0;
+  let orgLandbrukBusy = false;
 
   function orgLandbrukStateText(state: Landbruk): string {
     const code = state.industry_code ?? t('ingen', 'none');
@@ -572,7 +590,10 @@ export function createTilpasningExtras(ctx: OrgContext) {
 
   async function loadOrgLandbruk(company: Company, force = false): Promise<void> {
     if (company.orgnr === null || !canInCompany(company, 'ledger:read')) {
+      orgLandbrukLoadSeq += 1;
       ctx.state.orgLandbrukCompanyId = null;
+      show(el('#org-landbruk-actions'), false);
+      show(el('#org-landbruk-links'), false);
       return;
     }
     if (!force && ctx.state.orgLandbrukCompanyId === company.id) return;
@@ -593,7 +614,8 @@ export function createTilpasningExtras(ctx: OrgContext) {
   }
 
   async function switchOrgLandbruk(enabled: boolean | null): Promise<void> {
-    if (ctx.state.selskap === null || !canInCompany(ctx.state.selskap, 'ledger:chart')) return;
+    if (orgLandbrukBusy || ctx.state.selskap === null || !canInCompany(ctx.state.selskap, 'ledger:chart')) return;
+    orgLandbrukBusy = true;
     const buttons = [
       ...document.querySelectorAll<HTMLButtonElement>('#org-landbruk-actions button'),
     ];
@@ -606,6 +628,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
       showOrgLandbruk(state);
       setStatus(el('#org-landbruk-status'), orgLandbrukResultText(state), 'ok');
     } catch (error: unknown) {
+      if (ctx.state.selskap?.id !== companyId) return;
       setStatus(
         el('#org-landbruk-status'),
         error instanceof ApiError
@@ -613,6 +636,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
           : t('Vi fikk ikke endret landbruk.', 'Could not update farming settings.'),
       );
     } finally {
+      orgLandbrukBusy = false;
       for (const button of buttons) button.disabled = false;
     }
   }

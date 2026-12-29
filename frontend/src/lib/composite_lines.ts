@@ -4,7 +4,7 @@
  * booking) across `/kontantstrom/` and `/innkommende/`.
  */
 
-import { normaliseAmount } from './amount';
+import { normaliseAmount, parseDecimalToOreBigInt } from './amount';
 import type {
   CompanyCatalogue,
   Direction,
@@ -99,10 +99,8 @@ export function summarizeCompositeLines(
   for (const draft of draftLines) {
     const entry = catalogue.types.find((candidate) => candidate.code === draft.type_code);
     const normalisedAmount = normaliseAmount(draft.gross_amount);
-    const amountValid =
-      normalisedAmount !== null &&
-      !normalisedAmount.startsWith('-') &&
-      Number(normalisedAmount) > 0;
+    const amountOre = normalisedAmount !== null ? parseDecimalToOreBigInt(normalisedAmount) : null;
+    const amountValid = amountOre !== null && amountOre > 0n;
     if (entry === undefined || !amountValid) {
       allComplete = false;
     }

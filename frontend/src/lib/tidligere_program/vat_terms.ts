@@ -6,6 +6,7 @@
  * showing them as overdue.
  */
 
+import { isZeroDecimal } from '../amount';
 import {
   ApiError,
   getMvaOverview,
@@ -13,7 +14,7 @@ import {
   type Company,
   type MvaPeriodRow,
 } from '../api';
-import { setStatus } from '../dom';
+import { createNode as node, setStatus } from '../dom';
 import { kroner, todayIso } from '../format';
 import { defaultFiledOn, termsToConfirm } from '../saftimport';
 import { canInCompany } from '../session';
@@ -23,17 +24,6 @@ interface TermQuestion {
   row: MvaPeriodRow;
   naering: string | null;
   naeringLabel: string | null;
-}
-
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (className !== undefined) made.className = className;
-  return made;
 }
 
 export async function renderVatTerms(
@@ -68,7 +58,7 @@ export async function renderVatTerms(
     // Spørsmålet er en snarvei; Mva-siden spør om det samme termin for termin.
     return;
   }
-  if (questions.length === 0) return;
+  if (!box.isConnected || questions.length === 0) return;
 
   box.append(node('h3', 'Mva-meldingene det gamle programmet leverte'));
   box.append(
@@ -91,9 +81,10 @@ export async function renderVatTerms(
     check.type = 'checkbox';
     check.checked = row.elsewhere_proposal !== null;
     const amount = row.fastsatt_merverdiavgift;
+    const isNegative = !isZeroDecimal(amount) && amount.trim().startsWith('-');
     const proposal = row.elsewhere_proposal;
     const what =
-      `${kroner(amount.replace(/^-/, ''))} ${amount.startsWith('-') ? 'til gode' : 'å betale'} etter Myntos · ` +
+      `${kroner(amount.trim().replace(/^-/, ''))} ${isNegative ? 'til gode' : 'å betale'} etter Myntos · ` +
       (proposal === null
         ? 'ikke noe mva-oppgjør i filene'
         : `mva-oppgjør i filene, bilag ${proposal.voucher_no}` +
@@ -115,6 +106,7 @@ export async function renderVatTerms(
   box.append(button, status);
 
   button.addEventListener('click', () => {
+    if (!canInCompany(company, 'ledger:write')) return;
     const chosen = boxes.filter((b) => b.box.checked).map((b) => b.question);
     if (chosen.length === 0) {
       setStatus(status, 'Kryss av minst en termin.');

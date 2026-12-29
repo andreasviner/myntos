@@ -28,6 +28,7 @@ export interface RecurringInvoice {
   title: string;
   interval: RecurringInterval;
   next_issue_date: string;
+  anchor_day?: number | null;
   end_date: string | null;
   payment_terms_days: number;
   language: InvoiceLanguage;
@@ -41,6 +42,10 @@ export interface RecurringInvoice {
   buyer_reference: string | null;
   order_reference: string | null;
   project_reference?: string | null;
+  project_id?: number | null;
+  project_code?: string | null;
+  project_name?: string | null;
+  dimension_value_ids?: number[];
   note: string | null;
   document_discount_percent: string;
   document_discount_amount: string;
@@ -81,6 +86,8 @@ export interface RecurringInvoicePayload {
   buyer_reference?: string | null;
   order_reference?: string | null;
   project_reference?: string | null;
+  project_id?: number | null;
+  dimension_value_ids?: number[] | null;
   note?: string | null;
   document_discount_percent?: string;
   document_discount_amount?: string;
@@ -93,6 +100,7 @@ export interface RecurringInvoicePayload {
   email_message?: string | null;
   include_share_link?: boolean;
   active?: boolean;
+  catch_up_missed?: boolean;
 }
 
 export interface RecurringPreviewPayload extends RecurringInvoicePayload {
@@ -176,6 +184,7 @@ export interface RecurringRun {
   status: RecurringRunStatus;
   delivery_summary: string | null;
   error_message: string | null;
+  skipped_periods?: string[];
   executed_at: string;
 }
 

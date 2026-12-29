@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from myntos.domain.verdipapirer.models import (
     FormueValuation,
@@ -50,8 +51,6 @@ def summarize_fritaksmetoden(
     for sec in securities:
         if not sec.fritaksmetoden_eligible:
             continue
-        if sec.acquired_on is not None and sec.acquired_on.year > year:
-            continue
 
         active_txs = _loaded_active_transactions(sec)
         if active_txs:
@@ -69,20 +68,46 @@ def summarize_fritaksmetoden(
                     elif tx.realized_gain_loss < ZERO:
                         losses += -tx.realized_gain_loss
                         has_in_year = True
-            still_held_in_year = sec.disposed_on is None or sec.disposed_on.year >= year
-            if has_in_year or (still_held_in_year and sec.quantity > _ZERO_QTY):
+            acquired_after_year = sec.acquired_on is not None and sec.acquired_on.year > year
+            still_held_in_year = not acquired_after_year and (
+                sec.disposed_on is None or sec.disposed_on.year >= year
+            )
+            post_year_qty_delta = sum(
+                (
+                    tx.quantity if tx.event_type == SecurityEventType.KJOP.value else -tx.quantity
+                    for tx in active_txs
+                    if tx.event_date.year > year
+                    and tx.event_type
+                    in (SecurityEventType.KJOP.value, SecurityEventType.SALG.value)
+                ),
+                _ZERO_QTY,
+            )
+            as_of_year_qty = sec.quantity - post_year_qty_delta
+            if has_in_year or (still_held_in_year and as_of_year_qty > _ZERO_QTY):
                 count += 1
+            continue
+
+        if sec.acquired_on is not None and sec.acquired_on.year > year:
             continue
 
         if sec.disposed_on is not None and sec.disposed_on.year < year:
             continue
 
-        count += 1
-        if sec.dividends_received > ZERO:
-            dividends += sec.dividends_received
         realized_in_year = (sec.disposed_on is not None and sec.disposed_on.year == year) or (
             sec.disposed_on is None and sec.realized_gain_loss != ZERO
         )
+        has_legacy_activity = (
+            sec.quantity > _ZERO_QTY
+            or sec.dividends_received > ZERO
+            or (realized_in_year and sec.realized_gain_loss != ZERO)
+            or (sec.disposed_on is not None and sec.disposed_on.year == year)
+        )
+        if not has_legacy_activity:
+            continue
+
+        count += 1
+        if sec.dividends_received > ZERO:
+            dividends += sec.dividends_received
         if realized_in_year:
             if sec.realized_gain_loss > ZERO:
                 gains += sec.realized_gain_loss
@@ -161,51 +186,86 @@ def compute_sale_cost_basis(
             opening_cost = (
                 current_acquisition_cost + total_sold_cost - total_bought_cost
             ).quantize(_CENT)
-            if opening_qty >= _ZERO_QTY and opening_cost >= ZERO:
-                lots: list[list[Decimal]] = []
+            if (
+                opening_qty >= _ZERO_QTY
+                and opening_cost >= ZERO
+                and not (opening_qty == _ZERO_QTY and opening_cost > ZERO)
+            ):
+                lots: deque[list[Decimal]] = deque()
                 if opening_qty > _ZERO_QTY:
                     lots.append([opening_qty, opening_cost])
-                for buy in sorted(buys, key=lambda t: (t.event_date, t.id)):
-                    lots.append([buy.quantity, buy.cost_basis_delta])
 
-                # Replay prior sells in FIFO order to find remaining open lots.
-                prior_to_consume = total_sold_qty
-                for lot in lots:
-                    if prior_to_consume <= _ZERO_QTY:
-                        break
-                    take = min(lot[0], prior_to_consume)
-                    if take == lot[0]:
-                        lot[0] = _ZERO_QTY
-                        lot[1] = ZERO
+                # Replay buys and prior sells chronologically so re-entry buys
+                # after a full exit or out-of-order backdated buys are handled
+                # faithfully, and verify the replayed lots reconcile exactly to
+                # current_quantity / current_acquisition_cost (falling back to
+                # weighted average when prior sales used "snitt" or diverged).
+                timeline = sorted(
+                    [*buys, *sells],
+                    key=lambda t: (
+                        t.event_date,
+                        0 if t.event_type == SecurityEventType.KJOP.value else 1,
+                        t.id,
+                    ),
+                )
+                replay_ok = True
+                for tx in timeline:
+                    if tx.event_type == SecurityEventType.KJOP.value:
+                        lots.append([tx.quantity, tx.cost_basis_delta])
                     else:
-                        portion = (lot[1] * take / lot[0]).quantize(_CENT, rounding=ROUND_HALF_UP)
-                        lot[0] -= take
-                        lot[1] -= portion
-                    prior_to_consume -= take
+                        prior_to_consume = tx.quantity
+                        while prior_to_consume > _ZERO_QTY and lots:
+                            lot = lots[0]
+                            take = min(lot[0], prior_to_consume)
+                            if take == lot[0]:
+                                lots.popleft()
+                            else:
+                                with localcontext() as ctx:
+                                    ctx.prec = 38
+                                    portion = (lot[1] * take / lot[0]).quantize(
+                                        _CENT, rounding=ROUND_HALF_UP
+                                    )
+                                lot[0] -= take
+                                lot[1] -= portion
+                            prior_to_consume -= take
+                        if prior_to_consume > _ZERO_QTY:
+                            replay_ok = False
+                            break
 
-                # Now consume sold_quantity from the oldest remaining lots.
-                to_consume = sold_quantity
-                consumed_cost = ZERO
-                for lot in lots:
+                replayed_qty = sum((lot[0] for lot in lots), _ZERO_QTY).quantize(_QTY_QUANT)
+                replayed_cost = sum((lot[1] for lot in lots), ZERO).quantize(_CENT)
+                if (
+                    replay_ok
+                    and replayed_qty == current_quantity.quantize(_QTY_QUANT)
+                    and replayed_cost == current_acquisition_cost.quantize(_CENT)
+                ):
+                    # Now consume sold_quantity from the oldest remaining lots.
+                    to_consume = sold_quantity
+                    consumed_cost = ZERO
+                    for lot in lots:
+                        if to_consume <= _ZERO_QTY:
+                            break
+                        if lot[0] <= _ZERO_QTY:
+                            continue
+                        take = min(lot[0], to_consume)
+                        if take == lot[0]:
+                            consumed_cost += lot[1]
+                        else:
+                            with localcontext() as ctx:
+                                ctx.prec = 38
+                                consumed_cost += (lot[1] * take / lot[0]).quantize(
+                                    _CENT, rounding=ROUND_HALF_UP
+                                )
+                        to_consume -= take
                     if to_consume <= _ZERO_QTY:
-                        break
-                    if lot[0] <= _ZERO_QTY:
-                        continue
-                    take = min(lot[0], to_consume)
-                    if take == lot[0]:
-                        consumed_cost += lot[1]
-                    else:
-                        consumed_cost += (lot[1] * take / lot[0]).quantize(
-                            _CENT, rounding=ROUND_HALF_UP
+                        return min(
+                            max(consumed_cost.quantize(_CENT), ZERO),
+                            current_acquisition_cost.quantize(_CENT),
                         )
-                    to_consume -= take
-                if to_consume <= _ZERO_QTY:
-                    return min(
-                        max(consumed_cost.quantize(_CENT), ZERO),
-                        current_acquisition_cost.quantize(_CENT),
-                    )
 
-    avg = (current_acquisition_cost * sold_quantity / current_quantity).quantize(
-        _CENT, rounding=ROUND_HALF_UP
-    )
+    with localcontext() as ctx:
+        ctx.prec = 38
+        avg = (current_acquisition_cost * sold_quantity / current_quantity).quantize(
+            _CENT, rounding=ROUND_HALF_UP
+        )
     return min(max(avg, ZERO), current_acquisition_cost.quantize(_CENT))

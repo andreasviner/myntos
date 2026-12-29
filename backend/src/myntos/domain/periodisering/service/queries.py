@@ -21,7 +21,9 @@ from myntos.domain.periodisering.service.planning import (
     ZERO,
     InstallmentView,
     ScheduleView,
+    _has_standing_clearing_voucher,
     derive_status,
+    is_fully_reversed,
 )
 from myntos.domain.periodisering.service.posting import get_schedule_row
 
@@ -88,6 +90,9 @@ async def _hydrate_schedules(
         posted_amount = ZERO
         remaining_amount = ZERO
 
+        fully_rev = is_fully_reversed(s)
+        reclass_reversed = s.reclassification_reversal_transaction_pk is not None
+        has_clearing = _has_standing_clearing_voucher(s)
         for inst in sorted(s.installments, key=lambda row: row.installment_no):
             st = InstallmentStatus(inst.status)
             if st is InstallmentStatus.BOKFORT:
@@ -102,6 +107,11 @@ async def _hydrate_schedules(
                 cancelled_count += 1
             elif st is InstallmentStatus.REVERSERT:
                 reversed_count += 1
+                # A standing cancellation clearing voucher sweeps the full
+                # unreleased balance (total_amount - posted_amount), including
+                # any previously reversed installment, back to 0.00.
+                if not fully_rev and not reclass_reversed and not has_clearing:
+                    remaining_amount += inst.amount
 
             installment_views.append(
                 InstallmentView(

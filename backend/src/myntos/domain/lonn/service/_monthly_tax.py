@@ -67,6 +67,7 @@ class VariableLineTotals:
     extra_earnings: Decimal = ZERO
     taxable_extra: Decimal = ZERO
     gross_deductions: Decimal = ZERO
+    taxable_gross_deductions: Decimal = ZERO
     net_deduction: Decimal = ZERO
     fp_earnings: Decimal = ZERO
     fp_deductions: Decimal = ZERO
@@ -82,6 +83,7 @@ def summarize_variable_lines(lines: Sequence[_VariableLineLike]) -> VariableLine
     extra_earnings = ZERO
     taxable_extra = ZERO
     gross_deductions = ZERO
+    taxable_gross_deductions = ZERO
     net_deduction = ZERO
     fp_earnings = ZERO
     fp_deductions = ZERO
@@ -105,6 +107,8 @@ def summarize_variable_lines(lines: Sequence[_VariableLineLike]) -> VariableLine
                 net_deduction += amt
             else:
                 gross_deductions += amt
+                if vl.taxable:
+                    taxable_gross_deductions += amt
                 if vl.feriepenger_eligible:
                     fp_deductions += amt
                 if not vl.aga_liable:
@@ -124,6 +128,7 @@ def summarize_variable_lines(lines: Sequence[_VariableLineLike]) -> VariableLine
         extra_earnings=extra_earnings,
         taxable_extra=taxable_extra,
         gross_deductions=gross_deductions,
+        taxable_gross_deductions=taxable_gross_deductions,
         net_deduction=net_deduction,
         fp_earnings=fp_earnings,
         fp_deductions=fp_deductions,
@@ -150,7 +155,7 @@ def compute_regular_and_extra_taxable(
         + var_totals.taxable_timelonn
         + taxable_benefits
         - vacation_deduction
-        - var_totals.gross_deductions,
+        - var_totals.taxable_gross_deductions,
     )
     extra_taxable = bonus + other_taxable + var_totals.taxable_extra + travel_taxable
     return regular_gross, extra_taxable

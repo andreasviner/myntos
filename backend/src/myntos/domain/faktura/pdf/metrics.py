@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
+
+# Strip C0/DEL control bytes from single-line PDF strings after replacing
+# whitespace controls (\r, \n, \t) with spaces so raw linebreaks or NULs never
+# corrupt content-stream ``(...) Tj`` operators or render missing-glyph boxes.
+_PDF_WS_CTRL_RE = re.compile(r"[\r\n\t]+")
+_PDF_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 # A4 in PostScript points.
 PAGE_WIDTH = 595
@@ -65,7 +72,7 @@ _ASCII_WIDTHS = (
 _EXTRA_WIDTHS = {
     "æ": 889, "ø": 611, "å": 556, "Æ": 1000, "Ø": 778, "Å": 667,
     "é": 556, "è": 556, "ü": 556, "ä": 556, "ö": 556, "§": 556,
-    "²": 333, "³": 333, "\u2013": 556, "\u2014": 1000,
+    "²": 333, "³": 333, "\u2013": 556, "\u2014": 1000, "\u2026": 1000,
 }
 # Helvetica-Bold, from the same AFM metrics. Up to ten per cent wider than the
 # regular cut on lowercase, which is the difference between a name that fits
@@ -81,7 +88,7 @@ _ASCII_WIDTHS_BOLD = (
 _EXTRA_WIDTHS_BOLD = {
     "æ": 889, "ø": 611, "å": 556, "Æ": 1000, "Ø": 778, "Å": 722,
     "é": 556, "è": 556, "ü": 611, "ä": 556, "ö": 611, "§": 556,
-    "²": 333, "³": 333, "\u2013": 556, "\u2014": 1000,
+    "²": 333, "³": 333, "\u2013": 556, "\u2014": 1000, "\u2026": 1000,
 }
 # fmt: on
 _FALLBACK_WIDTH = 556
@@ -137,19 +144,53 @@ def _char_width(character: str, *, bold: bool = False, serif: bool = False) -> i
     return _EXTRA_WIDTHS.get(character, _FALLBACK_WIDTH)
 
 
+def _normalize_single_line(text: str) -> str:
+    """Normalise to NFC, collapse whitespace controls to spaces, and strip C0/DEL bytes."""
+    normalized = unicodedata.normalize("NFC", text)
+    return _PDF_CTRL_RE.sub("", _PDF_WS_CTRL_RE.sub(" ", normalized))
+
+
 def text_width(text: str, size: float, *, bold: bool = False, serif: bool = False) -> float:
     """How wide ``text`` renders at ``size`` points."""
-    return sum(_char_width(character, bold=bold, serif=serif) for character in text) * size / 1000
+    cleaned = _normalize_single_line(text)
+    return (
+        sum(_char_width(character, bold=bold, serif=serif) for character in cleaned) * size / 1000
+    )
 
 
-def truncate(text: str, size: float, limit: float, *, serif: bool = False) -> str:
-    """``text`` shortened with an ellipsis until it fits ``limit`` points."""
-    if text_width(text, size, serif=serif) <= limit:
-        return text
+def truncate(
+    text: str,
+    size: float,
+    limit: float,
+    *,
+    bold: bool = False,
+    serif: bool = False,
+) -> str:
+    """``text`` shortened with an ellipsis until it fits ``limit`` points.
+
+    Normalises control characters identically to :func:`_encode` so measured
+    widths match rendered glyphs, and scans left-to-right once (O(N)) rather
+    than re-measuring prefixes on each trimmed character.
+    """
+    cleaned = _normalize_single_line(text)
+    if not cleaned or size <= 0:
+        return cleaned
     ellipsis = "…"
-    while text and text_width(text + ellipsis, size, serif=serif) > limit:
-        text = text[:-1]
-    return text.rstrip() + ellipsis
+    ellipsis_units = _char_width(ellipsis, bold=bold, serif=serif)
+    units = 0
+    cut = 0
+    exceeded = False
+    for index, character in enumerate(cleaned):
+        ch_width = _char_width(character, bold=bold, serif=serif)
+        if (units + ch_width) * size / 1000 > limit:
+            exceeded = True
+            break
+        units += ch_width
+        if (units + ellipsis_units) * size / 1000 <= limit:
+            cut = index + 1
+    if not exceeded:
+        return cleaned
+    return cleaned[:cut].rstrip() + ellipsis
 
 
 def _split_token(
@@ -211,7 +252,7 @@ def wrap(
     lines: list[str] = []
     pending_blank = False
     for paragraph in text.splitlines():
-        words = paragraph.split()
+        words = _normalize_single_line(paragraph).split()
         if not words:
             if preserve_blank_lines and lines:
                 pending_blank = True
@@ -268,14 +309,35 @@ _TRANSLITERATIONS = str.maketrans(
 )
 
 
-def _encode(text: str) -> bytes:
-    """Text as WinAnsi bytes, transliterating anything cp1252 cannot hold."""
+def _encode_char(character: str) -> bytes:
+    """Encode a single non-cp1252 character via explicit transliteration then NFKD."""
+    translated = character.translate(_TRANSLITERATIONS)
     try:
-        return text.encode("cp1252")
+        return translated.encode("cp1252")
     except UnicodeEncodeError:
-        folded = unicodedata.normalize("NFKD", text)
+        folded = unicodedata.normalize("NFKD", translated)
         stripped = "".join(c for c in folded if not unicodedata.combining(c))
         return stripped.translate(_TRANSLITERATIONS).encode("cp1252", errors="replace")
+
+
+def _encode(text: str) -> bytes:
+    """Text as WinAnsi bytes, transliterating only characters cp1252 cannot hold.
+
+    Per-character fallback ensures a single symbol outside cp1252 (such as an
+    arrow or Polish ``ł``) never runs NFKD across the whole string and strips
+    the ring off valid Norwegian ``å`` / ``Å`` or accents off ``é`` / ``ö``.
+    """
+    cleaned = _normalize_single_line(text)
+    try:
+        return cleaned.encode("cp1252")
+    except UnicodeEncodeError:
+        parts: list[bytes] = []
+        for ch in cleaned:
+            try:
+                parts.append(ch.encode("cp1252"))
+            except UnicodeEncodeError:
+                parts.append(_encode_char(ch))
+        return b"".join(parts)
 
 
 def _pdf_string(text: str) -> bytes:
@@ -291,7 +353,9 @@ def _number(value: float) -> bytes:
     text = f"{value:.2f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
-    return (text or "0").encode("ascii")
+    if text in {"", "-0"}:
+        text = "0"
+    return text.encode("ascii")
 
 
 def _rgb_bytes(rgb: _Rgb) -> bytes:

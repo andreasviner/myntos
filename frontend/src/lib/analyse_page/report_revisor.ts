@@ -40,6 +40,7 @@ import {
 } from '../analyse_reports';
 import { show } from '../dom';
 import { t } from '../i18n';
+import { safeInternalPath } from '../links';
 import { errorText, h, linkTo, pressable, whileBusy, type PageContext } from './build';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -677,8 +678,9 @@ function tasks(items: Array<string | RevisorTask>): HTMLElement[] {
 
 /** Only to pages of this site, whatever a report says. */
 function pageLink(page: string | null | undefined): HTMLAnchorElement | null {
-  if (page === null || page === undefined || !/^\/[a-z]/.test(page)) return null;
-  return linkTo(page, pageLinkText(page));
+  const safe = safeInternalPath(page);
+  if (safe === null || !/^\/[a-z]/.test(safe)) return null;
+  return linkTo(safe, pageLinkText(safe));
 }
 
 function folded(title: string, foldId: string, rows: HTMLElement[]): HTMLDetailsElement {

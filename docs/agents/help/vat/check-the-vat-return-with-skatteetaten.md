@@ -23,7 +23,7 @@ discrepancies, use «Kontroller og send mva-meldingen (…)» instead.)
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The termin has ended, and nothing on the page stops it (no red lines above
   the table).
 - An ID-porten login. They need not log in first: pressing the button goes

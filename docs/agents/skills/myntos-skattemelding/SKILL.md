@@ -428,7 +428,10 @@ whatever your key may do on its own: the check, the filing and the answer
 fetch all wait for them, and run with their own ID-porten login, by
 Skatteetaten's rules. You cannot answer the skattemelding's questions for the
 person, choose `komplett` on an ENK return without asking, edit personal posts
-on skatteetaten.no, pay the tax, or add real estate, shares or farm special
-cards (jordbrukskonto, tømmerkonto). The person's side is explained in
+on skatteetaten.no, or pay the tax. Shares, real estate formue values, and
+farm special cards (`jordbrukskonto`, `tømmerkonto`, `jordbruksfradrag`) are
+managed through [myntos-verdipapirer](https://myntos.no/llms/skills/myntos-verdipapirer.md)
+and [myntos-landbruk-arsoppgjor](https://myntos.no/llms/skills/myntos-landbruk-arsoppgjor.md)
+rather than on the skattemelding routes themselves. The person's side is explained in
 [Send the tax return](https://myntos.no/llms/help/tax-return/send-the-tax-return.md)
 and [Approve what an AI asks](https://myntos.no/llms/help/ai/approve-what-an-ai-asks.md).

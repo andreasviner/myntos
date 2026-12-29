@@ -9,7 +9,7 @@ skill: myntos-koblinger
 
 Under «Innstillinger for selskapet» -> «Tilkoblinger» (`https://myntos.no/organisasjon/#tilkoblinger`), an «Administrator» or «Eier» can connect external webshops, payment gateways, POS systems, and direct **Folio** bank API v2 sync at **0 kr** on all plans.
 
-- **Webshops, payment providers, POS, and webhooks** (**Stripe**, **Shopify**, **WooCommerce**, **Vipps MobilePay**, **Klarna**, **Zettle (PayPal)**, **SumUp**, and **Eget kassasystem / nettbutikk (Webhook)** for PCKasse, Front Systems, Favrit, Zapier, and other custom systems): translated into one balanced Norwegian voucher format with multi-VAT splitting and VAT-free transaction fees (`7770`, tax code `0`), staged under «Oppgjør og Z-rapport» -> «Synkroniserte oppgjør» (`/oppgjor/?fane=synkronisert`).
+- **Webshops, payment providers, POS, and webhooks** (**Stripe**, **Shopify**, **WooCommerce**, **Vipps MobilePay**, **Klarna**, **Zettle (PayPal)**, **SumUp**, and **Egen nettbutikk / kassasystem (Webhook)** for PCKasse, Front Systems, Favrit, Zapier, and other custom systems): translated into one balanced Norwegian voucher format with multi-VAT splitting and VAT-free transaction fees (`7770`, tax code `0`), staged under «Oppgjør og Z-rapport» -> «Synkroniserte oppgjør» (`/oppgjor/?fane=synkronisert`).
 - **Bank (Folio API v2):** **Folio** connects with an API key created at `https://app.folio.no/til/api-tilgang` at **0 kr** (no PSD2 agreement required) and syncs booked bank transactions, KID references, and balances **directly into «Bankavstemming» (`/bank/`)** rather than into `/oppgjor/`.
 
 ## They might ask
@@ -32,7 +32,7 @@ Under «Innstillinger for selskapet» -> «Tilkoblinger» (`https://myntos.no/or
 1. Click the company name at the top right and open «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`), then open the «Tilkoblinger» tab (`https://myntos.no/organisasjon/#tilkoblinger`).
 2. Scroll past «Grunnleggende tilkoblinger» (Altinn, E-faktura, Bankintegrasjon (PSD2), Tilkoblet e-post for KI) to «Nettbutikk, betaling og kassasystem» -> «Tilgjengelige tilkoblinger».
 3. Filter by category («Alle», «Nettbutikk», «Betaling», «Kassasystem», «Bank», «Webhook») or type the provider name into «Filtrer leverandører …».
-4. Press «Koble til» next to the provider you want (for example «Shopify», «WooCommerce», «Stripe», «Vipps MobilePay», «Klarna», «Zettle (PayPal)», «SumUp», «Folio» under «Bank», or «Eget kassasystem / nettbutikk (Webhook)»).
+4. Press «Koble til» next to the provider you want (for example «Shopify», «WooCommerce», «Stripe», «Vipps MobilePay», «Klarna», «Zettle (PayPal)», «SumUp», «Folio» under «Bank», or «Egen nettbutikk / kassasystem (Webhook)»).
 5. Expand «Slik finner du nøklene og setter opp tilkoblingen» if you need instructions for where to create read-only credentials in that provider (for **Folio**, create an API key at `https://app.folio.no/til/api-tilgang` and make sure your 11-digit Folio bank account number is registered under «Selskapet» -> «Kontonummer»).
 6. Enter «Navn på tilkoblingen» and the required provider fields (or press «Koble til med OAuth →» if OAuth is available for that provider).
 7. Under «Bokføringsinnstillinger», check:
@@ -41,7 +41,7 @@ Under «Innstillinger for selskapet» -> «Tilkoblinger» (`https://myntos.no/or
    - «Automatisk henting» (`Hver 6. time (anbefalt)`, `Hver time`, `Daglig`, or `Kun manuelt / webhook`).
    - Optionally tick «Bokfør automatisk når alt stemmer (kjent mva, NOK, balanse og åpen periode). Oppgjør med usikker mva eller avvik stopper alltid i Oppgjør for godkjenning.» if you want clean settlements posted without manual review.
 8. Leave «Test tilkoblingen mot leverandøren ved lagring» ticked and press «Lagre tilkobling».
-9. If the provider uses webhooks (including «Eget kassasystem / nettbutikk (Webhook)»), Myntos displays the «Webhook-URL» and one-time «Signeringshemmelighet». Copy both immediately using «Kopier URL» and «Kopier hemmelighet», then press «Ferdig».
+9. If the provider uses webhooks (including «Egen nettbutikk / kassasystem (Webhook)»), Myntos displays the «Webhook-URL» and one-time «Signeringshemmelighet». Copy both immediately using «Kopier URL» and «Kopier hemmelighet», then press «Ferdig».
 
 ## Managing an existing connection
 

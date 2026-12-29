@@ -4,7 +4,7 @@
  * - External prior-system turnover («Ekstern omsetning før oppstart»)
  */
 
-import { normaliseAmount } from './amount';
+import { formatOreBigInt, parseDecimalToOreBigInt, parseOreBigInt } from './amount';
 import {
   ApiError,
   updateMvaExternalPriorTurnover,
@@ -132,7 +132,7 @@ export function createMvaRegDiagController(
     const hasStored =
       data.external_prior_turnover_amount !== null &&
       data.external_prior_turnover_amount !== undefined &&
-      Number(data.external_prior_turnover_amount) > 0;
+      parseOreBigInt(data.external_prior_turnover_amount) > 0n;
     show(clearBtn, canWrite && hasStored);
 
     if (document.activeElement !== amountInput) {
@@ -157,12 +157,15 @@ export function createMvaRegDiagController(
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const company = getCompany();
-      if (company === null) return;
+      if (company === null || !canInCompany(company, 'ledger:write')) return;
       setStatus(statusEl, '');
 
       const rawAmount = amountInput.value.trim();
-      const cleanedAmount = rawAmount === '' ? '0.00' : normaliseAmount(rawAmount);
-      if (cleanedAmount === null) {
+      const ore =
+        rawAmount === ''
+          ? 0n
+          : parseDecimalToOreBigInt(rawAmount, { emptyAsZero: false });
+      if (ore === null || ore < 0n) {
         setStatus(
           statusEl,
           t('Oppgi et gyldig kronebeløp (f.eks. 32 500,00).', 'Enter a valid amount (e.g. 32,500.00).'),
@@ -170,7 +173,8 @@ export function createMvaRegDiagController(
         amountInput.focus();
         return;
       }
-      const isClearing = Number(cleanedAmount) === 0;
+      const isClearing = ore === 0n;
+      const cleanedAmount = formatOreBigInt(ore);
       const asOfVal = asOfInput.value.trim() || null;
       if (!isClearing && asOfVal === null) {
         setStatus(
@@ -220,7 +224,7 @@ export function createMvaRegDiagController(
 
     clearBtn.addEventListener('click', () => {
       const company = getCompany();
-      if (company === null) return;
+      if (company === null || !canInCompany(company, 'ledger:write')) return;
       setStatus(statusEl, '');
       saveBtn.disabled = true;
       clearBtn.disabled = true;

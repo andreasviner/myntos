@@ -32,15 +32,24 @@ from typing import Any
 
 import httpx
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 
 from myntos.auth.oidc import client as oidc_client
-from myntos.auth.oidc.client import OidcError, OidcProfile, ProviderNotConfiguredError
+from myntos.auth.oidc.client import (
+    OidcError,
+    OidcProfile,
+    ProviderMisconfiguredError,
+    clean_oidc_email,
+    clean_oidc_name,
+    clean_oidc_subject,
+)
 from myntos.core import brand as core_brand
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.integrations._http_safety import ResponseTooLargeError, send_bounded_request
 
 logger = logging.getLogger(__name__)
 
@@ -61,22 +70,22 @@ def load_apple_private_key(
         try:
             raw = key_file.read_bytes()
         except OSError as error:
-            raise ProviderNotConfiguredError(
+            raise ProviderMisconfiguredError(
                 f"could not read Apple Sign-In private key file: {error}"
             ) from error
     else:
-        raise ProviderNotConfiguredError("Apple Sign-In private key is not configured")
+        raise ProviderMisconfiguredError("Apple Sign-In private key is not configured")
 
     try:
         loaded = serialization.load_pem_private_key(raw, password=None)
-    except ValueError as error:
-        raise ProviderNotConfiguredError(
-            f"Apple Sign-In private key is not valid PEM: {error}"
+    except (ValueError, TypeError, UnsupportedAlgorithm) as error:
+        raise ProviderMisconfiguredError(
+            f"Apple Sign-In private key is not a usable unencrypted PEM key: {error}"
         ) from error
     if not isinstance(loaded, EllipticCurvePrivateKey) or not isinstance(
         loaded.curve, ec.SECP256R1
     ):
-        raise ProviderNotConfiguredError("Apple Sign-In private key must be an ECDSA P-256 key")
+        raise ProviderMisconfiguredError("Apple Sign-In private key must be an ECDSA P-256 key")
     return loaded
 
 
@@ -105,17 +114,23 @@ def make_apple_client_secret(
     )
 
 
+def _is_apple_email_verified(value: object) -> bool:
+    """Apple encodes ``email_verified`` as boolean ``true`` or string ``"true"``."""
+    return value is True or value == "true"
+
+
+def _clean_apple_name(raw: str | None) -> str | None:
+    """Strip C0/C1/DEL control chars, Unicode line breaks, and collapse whitespace."""
+    return clean_oidc_name(raw)
+
+
 def apple_profile(claims: dict[str, Any]) -> OidcProfile:
     """Extract an :class:`OidcProfile` from an Apple web or native ``id_token``."""
-    subject = claims.get("sub")
-    if not isinstance(subject, str) or not subject.strip():
-        raise OidcError("Apple id_token is missing 'sub'")
-    raw_email = claims.get("email")
-    email = raw_email.strip() if isinstance(raw_email, str) and "@" in raw_email else None
-    # Apple encodes email_verified as either boolean True or string "true".
-    email_verified = claims.get("email_verified") in (True, "true")
+    subject = clean_oidc_subject(claims.get("sub"), label="Apple id_token")
+    email = clean_oidc_email(claims.get("email"))
+    email_verified = email is not None and _is_apple_email_verified(claims.get("email_verified"))
     return OidcProfile(
-        subject=subject.strip(),
+        subject=subject,
         email=email,
         email_verified=email_verified,
         full_name=None,
@@ -136,9 +151,9 @@ def parse_apple_form_user(raw_user: str | None) -> str | None:
     if not isinstance(name_obj, dict):
         return None
     parts = [
-        part.strip()
+        cleaned
         for part in (name_obj.get("firstName"), name_obj.get("lastName"))
-        if isinstance(part, str) and part.strip()
+        if isinstance(part, str) and (cleaned := _clean_apple_name(part)) is not None
     ]
     if not parts:
         return None
@@ -184,8 +199,27 @@ class AppleIdentityVerifier:
         for attempt in range(1, oidc_client._TRANSIENT_MAX_ATTEMPTS + 1):
             try:
                 async with oidc_client._http() as http:
-                    response = await http.get(self._jwks_url)
+                    response = await send_bounded_request(
+                        http,
+                        "GET",
+                        self._jwks_url,
+                        max_bytes=oidc_client._MAX_RESPONSE_BYTES,
+                        max_error_bytes=oidc_client._MAX_RESPONSE_BYTES,
+                    )
                 break
+            except ResponseTooLargeError as error:
+                if can_reuse_stale and self._jwks is not None:
+                    logger.warning(
+                        "Apple JWKS refresh exceeded %d bytes; reusing cached JWKS",
+                        error.max_bytes,
+                    )
+                    return self._jwks
+                logger.error(
+                    "Apple JWKS response exceeded %d bytes (HTTP %d)",
+                    error.max_bytes,
+                    error.status_code,
+                )
+                raise OidcError("Apple key set was too large") from error
             except httpx.TransportError as error:
                 last_error = error
                 if attempt < oidc_client._TRANSIENT_MAX_ATTEMPTS:
@@ -236,12 +270,27 @@ class AppleIdentityVerifier:
 
     @staticmethod
     def _find_key(jwks: dict[str, Any], key_id: str) -> jwt.PyJWK | None:
-        for raw_key in jwks.get("keys", []):
-            if isinstance(raw_key, dict) and raw_key.get("kid") == key_id:
-                try:
-                    return jwt.PyJWK.from_dict(raw_key)
-                except jwt.PyJWTError as error:
-                    raise OidcError("Apple published an unreadable JWK") from error
+        raw_keys = jwks.get("keys")
+        if not isinstance(raw_keys, list):
+            raise OidcError("Apple key set is malformed")
+        for raw_key in raw_keys:
+            if not isinstance(raw_key, dict) or raw_key.get("kid") != key_id:
+                continue
+            use = raw_key.get("use")
+            if use is not None and use != "sig":
+                continue
+            if raw_key.get("kty") != "RSA":
+                continue
+            alg = raw_key.get("alg")
+            if alg is not None and alg != "RS256":
+                continue
+            key_ops = raw_key.get("key_ops")
+            if key_ops is not None and (not isinstance(key_ops, list) or "verify" not in key_ops):
+                continue
+            try:
+                return jwt.PyJWK.from_dict(raw_key)
+            except (jwt.PyJWTError, ValueError, TypeError) as error:
+                raise OidcError("Apple published an unreadable JWK") from error
         return None
 
     async def verify(
@@ -259,7 +308,7 @@ class AppleIdentityVerifier:
             key_id = header.get("kid")
         except jwt.PyJWTError as error:
             raise OidcError("Apple identity_token is not a well-formed JWT") from error
-        if not isinstance(key_id, str) or not key_id:
+        if not isinstance(key_id, str) or not key_id.strip():
             raise OidcError("Apple identity_token header has no key id")
 
         signing_key = self._find_key(await self._get_jwks(), key_id)
@@ -277,7 +326,7 @@ class AppleIdentityVerifier:
                 issuer=self._issuer,
                 options={"require": ["exp", "iat", "aud", "iss", "sub"]},
             )
-        except jwt.PyJWTError as error:
+        except (jwt.PyJWTError, TypeError, ValueError) as error:
             raise OidcError(f"Apple identity_token failed verification: {error}") from error
 
         aud = claims.get("aud")
@@ -294,18 +343,15 @@ class AppleIdentityVerifier:
         ):
             raise OidcError("Apple identity_token nonce does not match")
 
-        subject = claims.get("sub")
-        if not isinstance(subject, str) or not subject.strip():
-            raise OidcError("Apple identity_token is missing 'sub'")
+        subject = clean_oidc_subject(claims.get("sub"), label="Apple identity_token")
+        email = clean_oidc_email(claims.get("email"))
+        email_verified = email is not None and _is_apple_email_verified(
+            claims.get("email_verified")
+        )
 
-        raw_email = claims.get("email")
-        email = raw_email.strip() if isinstance(raw_email, str) and "@" in raw_email else None
-        # Apple encodes email_verified as either boolean True or string "true".
-        email_verified = claims.get("email_verified") in (True, "true")
-
-        cleaned_name = (full_name or "").strip()[:255] or None
+        cleaned_name = _clean_apple_name(full_name)
         return OidcProfile(
-            subject=subject.strip(),
+            subject=subject,
             email=email,
             email_verified=email_verified,
             full_name=cleaned_name,

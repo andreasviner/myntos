@@ -22,6 +22,13 @@ export interface ShareClassFormPayload {
   opening_paid_in_premium: string;
 }
 
+function parseIntField(raw: string): number | null {
+  const cleaned = raw.replace(/\s+/g, '');
+  if (!/^-?\d+$/.test(cleaned)) return null;
+  const parsed = Number(cleaned);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 /** Read and normalise share-class opening fields from `#class-form`. */
 export function readShareClassFormPayload(
   classForm: HTMLFormElement,
@@ -39,13 +46,15 @@ export function readShareClassFormPayload(
     const raw = String(fd.get(field) ?? '').trim();
     return raw ? normalizeNorwegianDecimal(raw, { decimals, allowThousandsDot }) : fallback;
   };
+  const sharesRaw = String(fd.get('opening_shares') ?? '').trim();
+  const parsedShares = sharesRaw ? parseIntField(sharesRaw) : 0;
   return {
     name: String(fd.get('name') ?? '').trim(),
     isin: isinRaw || null,
     clear_isin: Boolean(editId && !isinRaw),
-    opening_year: openingYearRaw ? Number(openingYearRaw) : null,
+    opening_year: openingYearRaw ? parseIntField(openingYearRaw) : null,
     clear_opening_year: Boolean(editId && !openingYearRaw),
-    opening_shares: Number(fd.get('opening_shares') ?? 0),
+    opening_shares: parsedShares ?? Number(sharesRaw),
     // Share par value frequently has 3+ decimals (e.g. "2.375" or "0.125" NOK per share),
     // so a single dot must stay a decimal mark in both Norwegian and English modes.
     opening_par_value: normAmount('opening_par_value', '0', 6, false),
@@ -60,9 +69,9 @@ export function readShareholderFormPayload(holderForm: HTMLFormElement, editId: 
   const kind = el<HTMLSelectElement>('#holder-kind').value as 'person' | 'selskap' | 'utenlandsk';
   const openingHoldings: Record<number, number> = {};
   for (const inp of holderForm.querySelectorAll<HTMLInputElement>('input[data-opening-class]')) {
-    const scId = Number(inp.dataset.openingClass);
-    const qty = Number(inp.value || '0');
-    if (!Number.isNaN(scId) && !Number.isNaN(qty)) openingHoldings[scId] = qty;
+    const scId = parseIntField(inp.dataset.openingClass ?? '');
+    const qty = parseIntField(inp.value || '0');
+    if (scId !== null && qty !== null && qty >= 0) openingHoldings[scId] = qty;
   }
 
   const fnrRaw = el<HTMLInputElement>('#holder-fnr').value.trim();

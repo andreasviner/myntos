@@ -27,7 +27,7 @@ customer's accounting system updates the balance immediately.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Salg og faktura», «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The invoice is issued and still has remaining creditable balance (not already
   credited in full).
 
@@ -61,7 +61,7 @@ customer's accounting system updates the balance immediately.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Krediter» in the detail card | The invoice is a draft, already credited in full, is itself a credit note, or their role is «Leser» | A draft is deleted instead: [Delete a draft invoice](https://myntos.no/llms/help/invoices/delete-a-draft-invoice.md) |
+| No «Krediter» in the detail card | The invoice is a draft, already credited in full, is itself a credit note, or their role is «Leser» or «Revisor» | A draft is deleted instead: [Delete a draft invoice](https://myntos.no/llms/help/invoices/delete-a-draft-invoice.md) |
 | «fakturaen er allerede kreditert» | The invoice has already been credited in full | Nothing more to do |
 | Message saying the credited amount exceeds the remaining creditable balance | The partial credit note lines total more than what remains uncredited on the invoice | Reduce quantities or prices so the gross total stays within the remaining balance |
 | «Krediteringen feilet.» or another message at the top | It could not be issued | Reload the page and try again |

@@ -268,7 +268,6 @@ table.his-data tbody tr:last-child td {
 
 .his-ki-level-options {
   display: inline-flex;
-  border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--surface);
@@ -276,18 +275,14 @@ table.his-data tbody tr:last-child td {
 
 :root[data-theme='dark'] .his-ki-level-options {
   background: var(--bg);
-  border-color: var(--border);
 }
 
 .his-ki-level-opt {
   padding: 0.2rem 0.62rem;
+  border-radius: var(--radius-pill);
   font-size: 0.79rem;
   font-weight: 600;
   color: var(--muted);
-}
-
-.his-ki-level-opt + .his-ki-level-opt {
-  border-left: 1px solid var(--border);
 }
 
 .his-ki-level-opt.is-selected {

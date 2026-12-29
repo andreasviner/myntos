@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.core.clock import as_utc, oslo_today
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.lonn._decimals import MAX_PAYROLL_AMOUNT
 from myntos.domain.vaktplan import service as vaktplan_service
 from myntos.domain.vaktplan.models import ResourceAllocation, ShiftSwapRequest, WorkShift
 
@@ -82,9 +83,11 @@ class CreateWorkShiftRequest(BaseModel):
     start_time: str = Field(min_length=5, max_length=5)
     end_time: str = Field(min_length=5, max_length=5)
     break_minutes: int = Field(default=30, ge=0, le=480)
-    planned_hours: Decimal | None = Field(default=None, gt=0, le=24)
+    planned_hours: Decimal | None = Field(default=None, gt=0, le=24, allow_inf_nan=False)
     role_label: str = Field(min_length=1, max_length=80)
-    hourly_cost_estimate: Decimal | None = Field(default=None, ge=0)
+    hourly_cost_estimate: Decimal | None = Field(
+        default=None, ge=0, le=MAX_PAYROLL_AMOUNT, allow_inf_nan=False
+    )
     status: ShiftStatusLiteral = "utkast"
     notes: str | None = Field(default=None, max_length=500)
 
@@ -96,9 +99,11 @@ class UpdateWorkShiftRequest(BaseModel):
     start_time: str | None = Field(default=None, min_length=5, max_length=5)
     end_time: str | None = Field(default=None, min_length=5, max_length=5)
     break_minutes: int | None = Field(default=None, ge=0, le=480)
-    planned_hours: Decimal | None = Field(default=None, gt=0, le=24)
+    planned_hours: Decimal | None = Field(default=None, gt=0, le=24, allow_inf_nan=False)
     role_label: str | None = Field(default=None, min_length=1, max_length=80)
-    hourly_cost_estimate: Decimal | None = Field(default=None, ge=0)
+    hourly_cost_estimate: Decimal | None = Field(
+        default=None, ge=0, le=MAX_PAYROLL_AMOUNT, allow_inf_nan=False
+    )
     status: ShiftStatusLiteral | None = None
     notes: str | None = Field(default=None, max_length=500)
 
@@ -163,7 +168,7 @@ class UpsertResourceAllocationRequest(BaseModel):
     employee_id: int
     project_id: int
     week_start: date
-    allocated_hours: Decimal = Field(gt=0, le=168)
+    allocated_hours: Decimal = Field(gt=0, le=168, allow_inf_nan=False)
     notes: str | None = Field(default=None, max_length=500)
 
 

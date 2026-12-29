@@ -23,7 +23,7 @@ it cannot be edited, only corrected with a reversal and a new balance.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - The saldobalanse from the old program **as a CSV or Excel (`.xlsx`) file**
   (at most 10 MB), exported **after** the old year was closed («saldobalanse
   etter årsoppgjøret»), so that the result is already moved to equity. Banner
@@ -36,8 +36,8 @@ it cannot be edited, only corrected with a reversal and a new balance.
 
 ## Steps
 
-1. Open `https://myntos.no/inngaende-balanse/` (from «Oversikt», the link
-   «Inngående balanse» in the note under «Største poster i år»).
+1. Open «Mer» in the top menu → «Inngående balanse»
+   (`https://myntos.no/inngaende-balanse/`).
 2. In the card «Saldoer per 1. januar …», use «Last inn SAF-T-fil eller
    saldobalanse» and choose the file. (A SAF-T file is read differently:
    [Import the opening balance from a SAF-T file](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saf-t-file.md).)
@@ -72,7 +72,8 @@ it cannot be edited, only corrected with a reversal and a new balance.
 - Lines on 2700 and 2710 (VAT) are refused; VAT not settled at the turn of the
   year goes on 2740 instead.
 - Missing balance-sheet accounts (`1000–2999`) are listed in the review under
-  «Manglende balansekontoer i kontoplanen» where an administrator or owner can
+  «Manglende balansekontoer i kontoplanen» where a «Regnskapsfører»,
+  «Administrator» or «Eier» can
   press «Legg til manglende balansekontoer» or «Åpne Kontoplan i ny fane».
   Internal class 9 summary rows (`9000–9999`, e.g. `9999`) cannot be added to
   the chart of accounts: remove summary rows or move any real balance to a

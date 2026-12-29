@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  createLiveThinkingBlock,
   thinkingFinishedLabel,
   thinkingPhaseLabel,
   thinkingStepCopy,
 } from './kithinking';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -145,5 +147,73 @@ describe('kithinking labels and truthful phase copy', () => {
         finished: true,
       }),
     ).toBe('Svarte direkte uten egen tankeprosess.');
+  });
+
+  it('re-binds abort signal on resume so aborting after nullstill stops the ticker', () => {
+    vi.useFakeTimers();
+    class FakeSvgElement {
+      tagName = 'SVG';
+    }
+    const makeEl = (tag: string) => ({
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      hidden: false,
+      open: false,
+      isConnected: true,
+      offsetWidth: 0,
+      scrollTop: 0,
+      scrollHeight: 0,
+      style: { width: '' },
+      dataset: {} as Record<string, string>,
+      classList: {
+        add: () => {},
+        remove: () => {},
+      },
+      setAttribute: () => {},
+      append: () => {},
+      replaceChildren: () => {},
+    });
+    vi.stubGlobal('SVGSVGElement', FakeSvgElement);
+    vi.stubGlobal(
+      'DOMParser',
+      class {
+        parseFromString() {
+          return { documentElement: new FakeSvgElement() };
+        }
+      },
+    );
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {} },
+      createElement: (tag: string) => makeEl(tag),
+      createElementNS: (_ns: string, tag: string) => makeEl(tag),
+      importNode: <T>(node: T): T => node,
+    });
+
+    const controller = new AbortController();
+    const block = createLiveThinkingBlock({
+      signal: controller.signal,
+      cadenceMs: 500,
+    });
+
+    expect(vi.getTimerCount()).toBe(1);
+    block.finish();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Simulates SSE `nullstill` resuming thinking, followed by an abort.
+    block.resume();
+    expect(vi.getTimerCount()).toBe(1);
+    controller.abort();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Calling resume on an already-aborted signal must not restart the interval.
+    block.resume();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Constructing a block with an already-aborted signal must never start a timer.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    createLiveThinkingBlock({ signal: preAborted.signal, cadenceMs: 500 });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

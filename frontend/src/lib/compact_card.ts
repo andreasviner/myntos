@@ -2,10 +2,11 @@
  * Pure formatting and summary helpers for the compact Bokfør and Send faktura
  * confirmation cards across /kontantstrom/, /innkommende/, and /faktura/.
  */
+import { formatOreBigInt, parseDecimalToOreBigInt } from './amount';
 import type { TaxCode } from './api';
 import { formatDecimalInput, isoDate, kroner } from './format';
 import { currentLanguage, t } from './i18n';
-import { parseNorwegianNumber } from './number_parse';
+import { parseNorwegianAmount } from './number_parse';
 
 const REVERSE_CHARGE_SERVICES_CODES = new Set(['86', '87', '88', '89']);
 const REVERSE_CHARGE_IMPORT_CODES = new Set(['81', '82', '83', '84', '85']);
@@ -83,26 +84,41 @@ export function compactDate(iso: string | null | undefined, options: { omitYear?
 }
 
 /**
- * Format a signed NOK total for compact booking cards.
+ * Format a signed NOK total for compact booking cards using exact integer-øre
+ * parsing for string amounts (avoiding binary float drift).
  * Uses a minus sign for outgoing payments and never marks routine expenses as errors.
  */
 export function formatSignedKroner(
   grossAmount: string | number,
   direction: 'inn' | 'ut',
 ): string {
-  const numeric =
-    typeof grossAmount === 'number'
-      ? grossAmount
-      : (parseNorwegianNumber(grossAmount, { decimals: 2 }) ?? Number.NaN);
-  if (!Number.isFinite(numeric)) return '–';
-  const absFormatted = kroner(Math.abs(numeric).toFixed(2));
-  if (numeric === 0) return absFormatted;
+  let ore: bigint | null;
+  if (typeof grossAmount === 'number') {
+    if (!Number.isFinite(grossAmount)) return '–';
+    ore = BigInt(Math.round(grossAmount * 100));
+  } else {
+    ore = parseDecimalToOreBigInt(grossAmount);
+  }
+  if (ore === null) return '–';
+  if (ore === 0n) return kroner('0.00');
+  const absFormatted = kroner(formatOreBigInt(ore < 0n ? -ore : ore));
   return direction === 'ut' ? `-${absFormatted}` : `+${absFormatted}`;
+}
+
+function decimalToScaledBigInt(decimal: string, scale: number): bigint | null {
+  const trimmed = decimal.trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const negative = trimmed.startsWith('-');
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const [whole, frac = ''] = unsigned.split('.');
+  const padded = (frac + '0'.repeat(scale)).slice(0, scale);
+  const value = BigInt(`${whole}${padded}`);
+  return negative ? -value : value;
 }
 
 /**
  * Compute a plain-language VAT summary line for a booking card from gross amount
- * and the selected Norwegian tax code.
+ * and the selected Norwegian tax code, using exact integer-øre arithmetic.
  */
 export function formatCompactBookingVat(options: {
   grossAmount: string;
@@ -124,41 +140,47 @@ export function formatCompactBookingVat(options: {
     return t('Omvendt avgiftsplikt', 'Reverse charge VAT');
   }
 
-  const rate = entry ? Number(entry.rate_percent) : 0;
-  const cleanGross = parseNorwegianNumber(grossAmount, { decimals: 2 }) ?? Number.NaN;
-  const cleanCustomVat =
+  const rateBps = entry ? (decimalToScaledBigInt(entry.rate_percent, 2) ?? 0n) : 0n;
+  const parsedGross = parseNorwegianAmount(grossAmount, { decimals: 2 });
+  const grossOre = parsedGross !== null ? decimalToScaledBigInt(parsedGross, 2) : null;
+  const absGrossOre = grossOre !== null ? (grossOre < 0n ? -grossOre : grossOre) : null;
+
+  const parsedCustomVat =
     customVatAmount && customVatAmount.trim() !== ''
-      ? (parseNorwegianNumber(customVatAmount, { decimals: 2 }) ?? Number.NaN)
+      ? parseNorwegianAmount(customVatAmount, { decimals: 2 })
       : null;
+  const customVatOre =
+    parsedCustomVat !== null ? decimalToScaledBigInt(parsedCustomVat, 2) : null;
 
   if (VAT_ONLY_IMPORT_CODES.has(trimmedCode)) {
-    if (Number.isFinite(cleanGross) && cleanGross > 0) {
+    if (absGrossOre !== null && grossOre !== null && grossOre > 0n) {
       return t(
-        `100 % mva (kode ${trimmedCode}) · ${kroner(Math.abs(cleanGross).toFixed(2))}`,
-        `100% VAT (code ${trimmedCode}) · ${kroner(Math.abs(cleanGross).toFixed(2))}`,
+        `100 % mva (kode ${trimmedCode}) · ${kroner(formatOreBigInt(absGrossOre))}`,
+        `100% VAT (code ${trimmedCode}) · ${kroner(formatOreBigInt(absGrossOre))}`,
       );
     }
     return t(`Innførselsmva (kode ${trimmedCode})`, `Import VAT (code ${trimmedCode})`);
   }
 
-  const rateText = formatDecimalInput(entry ? entry.rate_percent : String(rate));
+  const rateText = formatDecimalInput(entry ? entry.rate_percent : '0');
 
-  if (cleanCustomVat !== null && Number.isFinite(cleanCustomVat) && cleanCustomVat >= 0) {
-    const ratePart = rate > 0 ? `${rateText} % · ` : '';
-    return `${ratePart}${kroner(cleanCustomVat.toFixed(2))}`;
+  if (customVatOre !== null && customVatOre >= 0n) {
+    const ratePart = rateBps > 0n ? `${rateText} % · ` : '';
+    return `${ratePart}${kroner(formatOreBigInt(customVatOre))}`;
   }
 
-  if (rate <= 0) {
+  if (rateBps <= 0n) {
     if (trimmedCode === '0' || trimmedCode === '') {
       return t('Ingen mva (0 %)', 'No VAT (0%)');
     }
     return entry?.description ?? t('0 % mva', '0% VAT');
   }
 
-  if (Number.isFinite(cleanGross) && cleanGross > 0) {
-    const vatOre = Math.round(((Math.abs(cleanGross) * rate) / (100 + rate)) * 100);
-    const vatStr = (vatOre / 100).toFixed(2);
-    return `${rateText} % · ${kroner(vatStr)}`;
+  if (absGrossOre !== null && grossOre !== null && grossOre > 0n) {
+    const denom = 10000n + rateBps;
+    const netOre = (absGrossOre * 10000n + denom / 2n) / denom;
+    const vatOre = absGrossOre - netOre;
+    return `${rateText} % · ${kroner(formatOreBigInt(vatOre))}`;
   }
 
   return `${rateText} %`;
@@ -193,8 +215,9 @@ export function splitAccountLabel(
   const code = (accountNumber ?? '').trim();
   const rawName = (categoryLabel ?? '').trim();
   if (rawName === '') return { code, name: code !== '' ? code : '–' };
+  const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const stripped = code !== ''
-    ? rawName.replace(new RegExp(`^${code}\\s*[–\\-:]?\\s*`), '').trim()
+    ? rawName.replace(new RegExp(`^${escapedCode}\\s*[–\\-:]?\\s*`), '').trim()
     : rawName;
   return { code, name: stripped || rawName };
 }

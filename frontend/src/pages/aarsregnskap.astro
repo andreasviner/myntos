@@ -132,11 +132,11 @@ import '../styles/aarsregnskap.css';
           <p class="card-hint" id="period-hint"></p>
         </div>
         <div class="card-actions">
-          <a class="btn btn-ghost btn-small" id="pdf-aarsregnskap" href="#">Årsregnskap (PDF)</a>
-          <a class="btn btn-ghost btn-small" id="pdf-styre" href="#">Styreprotokoll (PDF)</a>
-          <a class="btn btn-ghost btn-small" id="pdf-gf" href="#">Generalforsamling (PDF)</a>
-          <a class="btn btn-ghost btn-small" id="xml-hoved" href="#">Hovedskjema (XML)</a>
-          <a class="btn btn-ghost btn-small" id="xml-under" href="#">Selskapsregnskap (XML)</a>
+          <button type="button" class="btn btn-ghost btn-small" id="pdf-aarsregnskap">Årsregnskap (PDF)</button>
+          <button type="button" class="btn btn-ghost btn-small" id="pdf-styre">Styreprotokoll (PDF)</button>
+          <button type="button" class="btn btn-ghost btn-small" id="pdf-gf">Generalforsamling (PDF)</button>
+          <button type="button" class="btn btn-ghost btn-small" id="xml-hoved">Hovedskjema (XML)</button>
+          <button type="button" class="btn btn-ghost btn-small" id="xml-under">Selskapsregnskap (XML)</button>
         </div>
       </div>
 
@@ -526,31 +526,31 @@ import '../styles/aarsregnskap.css';
           <div class="form-grid">
             <label class="field">
               <span>Bundne skattetrekksmidler (kr)</span>
-              <input type="number" id="n-bundne" min="0" step="1" />
+              <input type="text" id="n-bundne" inputmode="numeric" />
             </label>
             <label class="field">
               <span>Gjeld som forfaller etter 5 år (kr)</span>
-              <input type="number" id="n-gjeld-5" min="0" step="1" />
+              <input type="text" id="n-gjeld-5" inputmode="numeric" />
             </label>
             <label class="field">
               <span>Gjeld sikret ved pant (kr)</span>
-              <input type="number" id="n-pant-gjeld" min="0" step="1" />
+              <input type="text" id="n-pant-gjeld" inputmode="numeric" />
             </label>
             <label class="field">
               <span>Balanseført verdi av pantsatte eiendeler (kr)</span>
-              <input type="number" id="n-pant-verdi" min="0" step="1" />
+              <input type="text" id="n-pant-verdi" inputmode="numeric" />
             </label>
             <label class="field">
               <span>Garantiforpliktelser utenom balansen (kr)</span>
-              <input type="number" id="n-garantier" min="0" step="1" />
+              <input type="text" id="n-garantier" inputmode="numeric" />
             </label>
             <label class="field">
               <span>Lån til styremedlemmer (kr)</span>
-              <input type="number" id="n-laan-styret" min="0" step="1" />
+              <input type="text" id="n-laan-styret" inputmode="numeric" />
             </label>
             <label class="field">
               <span>Lån til daglig leder / ledende personer (kr)</span>
-              <input type="number" id="n-laan-dl" min="0" step="1" />
+              <input type="text" id="n-laan-dl" inputmode="numeric" />
             </label>
           </div>
           <label class="field full">
@@ -674,9 +674,6 @@ import '../styles/aarsregnskap.css';
 <script>
   import {
     ApiError,
-    aarsregnskapDocumentUrl,
-    aarsregnskapPdfUrl,
-    aarsregnskapXmlUrl,
     fetchAarsregnskapFromBrreg,
     getAarsregnskap,
     governmentLoginStartUrl,
@@ -687,10 +684,7 @@ import '../styles/aarsregnskap.css';
     saveAarsregnskapDraft,
     sendAarsregnskapIdPorten,
     signAarsregnskapFiling,
-    type AarsregnskapCustomNote,
     type AarsregnskapFiling,
-    type AarsregnskapFilingStatus,
-    type AarsregnskapLine,
     type AarsregnskapOverview,
     type Company,
     type FinancialYearStatus,
@@ -698,19 +692,38 @@ import '../styles/aarsregnskap.css';
   import {
     aarsregnskapReceiptToAutoPoll,
     awaitingSignature,
-    documentTypeLabel,
-    filingStatusLabel,
+    canResumeAarsregnskapSign,
+    canResumeAarsregnskapStatus,
+    computeDefaultAarsregnskapYear,
     filingStatusTone,
-    formatBoardMembersText,
-    formatWholeKr,
     isAarsregnskapStatusFinal,
-    parseWholeKrInput,
-    submissionReadinessText,
     yearFromHash,
+    type AarsregnskapPdfKind,
+    type AarsregnskapWorkspaceTab,
+    type AarsregnskapXmlPart,
   } from '../lib/aarsregnskap';
-  import { readAarsregnskapDraftPayload } from '../lib/aarsregnskap_form';
+  import {
+    appendCustomNoteRow,
+    collectAccountMappingOverrides,
+    collectCustomNotes,
+    collectPriorOverrides,
+    downloadAarsregnskapDocument,
+    downloadAarsregnskapPdf,
+    downloadAarsregnskapXml,
+    localizedDocumentTypeLabel,
+    localizedFilingStatusLabel,
+    localizedSubmissionReadinessText,
+    populateAarsregnskapDraftForm,
+    readAarsregnskapDraftPayload,
+    renderAarsregnskapBanners,
+    renderAarsregnskapFindings,
+    renderAccountMapping,
+    renderStatementTable,
+    wholeKrLabel,
+    wholeKrLabelFromString,
+  } from '../lib/aarsregnskap_form';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { createRequestSequence } from '../lib/async_guards';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import {
     forgetErrand,
@@ -720,9 +733,9 @@ import '../styles/aarsregnskap.css';
     type Errand,
   } from '../lib/errand';
   import { companyOrgnrLabel, isoDate } from '../lib/format';
-  import { isEnglish, t } from '../lib/i18n';
+  import { t } from '../lib/i18n';
   import { safeExternalHttpsUrl } from '../lib/links';
-  import { createStatusPoller } from '../lib/polling';
+  import { createStatusPoller, isTerminalPollError } from '../lib/polling';
   import { callbackErrorMessage } from '../lib/providers';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -748,7 +761,7 @@ import '../styles/aarsregnskap.css';
   const dirtySaveBtn = el<HTMLButtonElement>('#dirty-save-btn');
   const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn'));
 
-  type WorkspaceTab = 'oversikt' | 'selskap' | 'noter' | 'innsending';
+  type WorkspaceTab = AarsregnskapWorkspaceTab;
   const tabPanels: Record<WorkspaceTab, HTMLElement> = {
     oversikt: el('#panel-oversikt'),
     selskap: el('#panel-selskap'),
@@ -766,92 +779,15 @@ import '../styles/aarsregnskap.css';
   let activeTab: WorkspaceTab = 'oversikt';
   let isDirty = false;
   let redirectingToIdPorten = false;
+  let filingInFlight = false;
   const statusPoller = createStatusPoller();
   const autoPolledFilingIds = new Set<number>();
 
   const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
-
-  function wholeKrLabel(value: number | null | undefined): string {
-    const formatted = formatWholeKr(value);
-    if (formatted === '-') return formatted;
-    return isEnglish() ? `NOK ${formatted}` : `${formatted} kr`;
-  }
-
-  function localizedFilingStatusLabel(status: AarsregnskapFilingStatus): string {
-    if (!isEnglish()) return filingStatusLabel(status);
-    const map: Record<AarsregnskapFilingStatus, string> = {
-      klargjort: 'Prepared in Altinn (unlocked)',
-      laast: 'Locked in Altinn, ready to sign',
-      signert: 'Signed and submitted to the Register of Company Accounts',
-      mottatt: 'Received with receipt',
-      feilet: 'Failed',
-    };
-    return map[status] ?? filingStatusLabel(status);
-  }
-
-  function localizedDocumentTypeLabel(docType: string): string {
-    if (!isEnglish()) return documentTypeLabel(docType);
-    const map: Record<string, string> = {
-      hovedskjema: 'Main form (XML)',
-      underskjema: 'Company accounts (XML)',
-      vedlegg_pdf: 'Attached annual accounts (PDF)',
-      kvittering_pdf: 'Altinn receipt (PDF)',
-      signatur_json: 'Signature proof (JSON)',
-    };
-    return map[docType] ?? documentTypeLabel(docType);
-  }
-
-  function localizedSubmissionReadinessText(data: AarsregnskapOverview): string {
-    if (!isEnglish()) return submissionReadinessText(data);
-    if (!data.submission_available) {
-      return 'Submission to the Brønnøysund Register Centre is not configured in this installation yet. You can still download XML and PDF.';
-    }
-    if (data.blocked) {
-      return 'Resolve the errors at the top of the page before the annual accounts can be submitted to Altinn.';
-    }
-    if (data.systembruker_approved && data.id_porten_logged_in) {
-      return 'Altinn system user and ID-porten are ready. You can prepare with the system user or submit and sign directly with ID-porten.';
-    }
-    if (data.systembruker_approved) {
-      return 'Altinn system user is approved for preparation. Signing requires ID-porten from a board member or managing director.';
-    }
-    if (data.id_porten_logged_in) {
-      return 'You are signed in with ID-porten and can both prepare and sign the annual accounts directly in Altinn.';
-    }
-    if (data.id_porten_available) {
-      return 'You can submit and sign the annual accounts directly with ID-porten (sign-in happens automatically along the way), or connect an Altinn system user under Settings to prepare first.';
-    }
-    return 'Neither Altinn system user nor ID-porten is available in this installation.';
-  }
+  const hasLoadedCurrentYear = (): boolean => view !== null && view.year === year;
 
   function isYearMissing(targetYear: number): boolean {
     return financialYearsLoaded && !financialYears.some((fy) => fy.year === targetYear);
-  }
-
-  function computeDefaultYear(
-    activeCompany: Company,
-    years: readonly FinancialYearStatus[] | null,
-  ): number {
-    const currentYear = new Date().getFullYear();
-    const previousYear = currentYear - 1;
-    const availableYears = years ? years.map((fy) => fy.year).sort((a, b) => a - b) : [];
-    const fySet = new Set(availableYears);
-
-    if (fySet.has(previousYear)) return previousYear;
-
-    const firstFy =
-      activeCompany.first_financial_year ?? (availableYears.length > 0 ? availableYears[0]! : null);
-    if (firstFy !== null && previousYear < firstFy) {
-      if (fySet.has(currentYear)) return currentYear;
-      if (availableYears.length > 0) return availableYears[0]!;
-      return firstFy;
-    }
-
-    if (availableYears.length > 0) {
-      if (fySet.has(currentYear)) return currentYear;
-      return availableYears[availableYears.length - 1]!;
-    }
-    return previousYear;
   }
 
   function syncDraftActionsVisibility(): void {
@@ -896,109 +832,38 @@ import '../styles/aarsregnskap.css';
     });
   }
 
-  function makeCell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className) td.className = className;
-    td.textContent = text;
-    return td;
-  }
+  const OVERVIEW_DOWNLOAD_IDS = [
+    '#pdf-aarsregnskap',
+    '#pdf-styre',
+    '#pdf-gf',
+    '#xml-hoved',
+    '#xml-under',
+  ] as const;
 
-  function renderStatementTable(tbody: HTMLElement, lines: AarsregnskapLine[]): void {
-    tbody.replaceChildren();
-    for (const line of lines) {
-      const tr = document.createElement('tr');
-      if (line.kind === 'sum') tr.className = 'sum-row';
-      const labelTd = makeCell(line.label);
-      if (line.kind === 'post' && line.accounts && line.accounts.length > 0) {
-        const accSpan = document.createElement('span');
-        accSpan.className = 'line-accounts';
-        const accLabel =
-          line.accounts.length === 1 ? t('Konto', 'Account') : t('Kontoer', 'Accounts');
-        accSpan.textContent = `${accLabel} ${line.accounts.join(', ')}`;
-        labelTd.append(accSpan);
-      }
-      tr.append(labelTd);
-      tr.append(makeCell(line.note_ref ?? '', 'num'));
-      tr.append(makeCell(formatWholeKr(line.current), 'num'));
-
-      const priorTd = document.createElement('td');
-      priorTd.className = 'num';
-      if (editingPrior && line.editable_prior && mayWrite()) {
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.inputMode = 'numeric';
-        input.className = 'prior-input';
-        input.dataset.priorKey = line.key;
-        const overrideVal = view?.draft.prior_year_overrides[line.key];
-        if (overrideVal !== undefined) {
-          input.value = String(overrideVal);
-        } else if (line.prior !== null) {
-          input.placeholder = String(line.prior);
-        } else {
-          input.placeholder = '0';
-        }
-        priorTd.append(input);
-      } else {
-        priorTd.textContent = formatWholeKr(line.prior);
-      }
-      tr.append(priorTd);
-      tbody.append(tr);
+  function syncOverviewDownloadButtons(): void {
+    const enabled = hasLoadedCurrentYear();
+    for (const id of OVERVIEW_DOWNLOAD_IDS) {
+      const btn = el<HTMLButtonElement>(id);
+      if (btn.dataset.downloading !== 'true') btn.disabled = !enabled;
     }
-  }
-
-  function appendCustomNoteRow(item: AarsregnskapCustomNote): void {
-    const list = el('#custom-notes-list');
-    const wrap = document.createElement('div');
-    wrap.className = 'custom-note-item';
-
-    const top = document.createElement('div');
-    top.className = 'custom-note-top';
-    const titleInput = document.createElement('input');
-    titleInput.type = 'text';
-    titleInput.placeholder = t('Notetittel', 'Note title');
-    titleInput.maxLength = 120;
-    titleInput.value = item.tittel;
-    titleInput.disabled = !mayWrite();
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = t('Fjern', 'Remove');
-    removeBtn.hidden = !mayWrite();
-    removeBtn.addEventListener('click', () => {
-      wrap.remove();
-      setDirty(true);
-    });
-
-    top.append(titleInput, removeBtn);
-
-    const textarea = document.createElement('textarea');
-    textarea.rows = 3;
-    textarea.placeholder = t('Notetekst', 'Note text');
-    textarea.value = item.tekst;
-    textarea.disabled = !mayWrite();
-
-    wrap.append(top, textarea);
-    list.append(wrap);
-  }
-
-  function collectCustomNotes(): AarsregnskapCustomNote[] {
-    const items = el('#custom-notes-list').querySelectorAll<HTMLElement>('.custom-note-item');
-    const out: AarsregnskapCustomNote[] = [];
-    for (const item of items) {
-      const title = item.querySelector<HTMLInputElement>('input')?.value.trim() ?? '';
-      const text = item.querySelector<HTMLTextAreaElement>('textarea')?.value.trim() ?? '';
-      if (title || text) out.push({ tittel: title, tekst: text });
-    }
-    return out;
   }
 
   function updateSendButtons(): void {
-    if (view === null) return;
-    const ready = mayWrite() && view.submission_available && !view.blocked && sendConfirm.checked;
-    btnPrepareSys.disabled = !ready || !view.systembruker_approved;
-    btnPrepareIdp.disabled = !ready || !view.id_porten_available;
-    btnSignDirect.disabled = !ready || !view.id_porten_available;
+    el<HTMLButtonElement>('#year-prev').disabled = filingInFlight || year <= 1980;
+    el<HTMLButtonElement>('#year-next').disabled = filingInFlight || year >= 2100;
+    const ready =
+      view !== null &&
+      view.year === year &&
+      !filingInFlight &&
+      mayWrite() &&
+      view.submission_available &&
+      !view.blocked &&
+      sendConfirm.checked;
+    sendConfirm.disabled = filingInFlight || !mayWrite() || !hasLoadedCurrentYear();
+    sendAttachPdf.disabled = filingInFlight || !mayWrite() || !hasLoadedCurrentYear();
+    btnPrepareSys.disabled = !ready || !view?.systembruker_approved;
+    btnPrepareIdp.disabled = !ready || !view?.id_porten_available;
+    btnSignDirect.disabled = !ready || !view?.id_porten_available;
   }
 
   function stopStatusPolling(): void {
@@ -1015,6 +880,7 @@ import '../styles/aarsregnskap.css';
   }
 
   function startStatusPolling(filing: AarsregnskapFiling, initialDelayMs = 3500): void {
+    const targetYear = filing.year;
     autoPolledFilingIds.add(filing.id);
     filingsPollStatus.textContent = t(
       'Henter status og kvittering fra Altinn …',
@@ -1024,25 +890,25 @@ import '../styles/aarsregnskap.css';
     statusPoller.start({
       poll: () => refreshAarsregnskapStatus(company.id, filing.id),
       isDone: (updated) => isAarsregnskapStatusFinal(updated.status),
+      isTerminalError: (err) => isTerminalPollError(err) || (err instanceof ApiError && err.status === 404),
       initialDelayMs,
       intervalMs: 3500,
       maxAttempts: 9,
       onDone: async (updated) => {
+        if (year !== targetYear) return;
         filingsPollStatus.textContent = '';
         show(filingsPollStatus, false);
-        await refresh({ skipAutoPoll: true });
-        setStatus(
-          filingsStatus,
+        const msg =
           updated.status === 'mottatt'
             ? t(
                 'Kvittering fra Altinn er mottatt og lagret.',
                 'Receipt from Altinn has been received and saved.',
               )
-            : t('Status oppdatert fra Altinn.', 'Status updated from Altinn.'),
-          updated.status === 'mottatt' ? 'ok' : undefined,
-        );
+            : t('Status oppdatert fra Altinn.', 'Status updated from Altinn.');
+        await refreshAfterWrite(() => refresh({ skipAutoPoll: true }), filingsStatus, msg);
       },
       onTimeout: () => {
+        if (year !== targetYear) return;
         filingsPollStatus.textContent = t(
           'Kvitteringen er ikke klar i Altinn ennå. Bruk «Hent status og kvittering» igjen om litt.',
           'The receipt is not ready in Altinn yet. Use "Fetch status and receipt" again shortly.',
@@ -1050,6 +916,7 @@ import '../styles/aarsregnskap.css';
         show(filingsPollStatus, true);
       },
       onError: () => {
+        if (year !== targetYear) return;
         filingsPollStatus.textContent = '';
         show(filingsPollStatus, false);
       },
@@ -1061,17 +928,20 @@ import '../styles/aarsregnskap.css';
     button: HTMLButtonElement | null,
     resumed = false,
   ): void {
-    if (view === null) return;
+    if (view === null || view.year !== year || !mayWrite() || filingInFlight) return;
     stopStatusPolling();
+    const targetYear = filing.year;
     const checkChanges = !filing.stale;
     if (!view.id_porten_logged_in && !resumed) {
       loginThen(
         'signer',
-        { year: filing.year, filing: filing.id, sjekk_endringer: checkChanges },
-        filing.year,
+        { year: targetYear, filing: filing.id, sjekk_endringer: checkChanges },
+        targetYear,
       );
       return;
     }
+    filingInFlight = true;
+    updateSendButtons();
     if (button !== null) button.disabled = true;
     setStatus(
       filingsStatus,
@@ -1086,41 +956,42 @@ import '../styles/aarsregnskap.css';
       sjekk_endringer: checkChanges,
     })
       .then(async (updated) => {
-        await refresh({ skipAutoPoll: true });
-        if (updated.status === 'mottatt') {
-          setStatus(
-            filingsStatus,
-            t(
-              'Årsregnskapet er signert, sendt inn, og kvitteringen fra Altinn er lagret.',
-              'The annual accounts have been signed and submitted, and the receipt from Altinn is saved.',
-            ),
-            'ok',
-          );
+        filingInFlight = false;
+        if (year !== targetYear) {
+          updateSendButtons();
           return;
         }
-        setStatus(
-          filingsStatus,
-          updated.status === 'signert'
+        const msg =
+          updated.status === 'mottatt'
             ? t(
-                'Årsregnskapet er signert og sendt inn til Regnskapsregisteret. Kvitteringen hentes automatisk.',
-                'The annual accounts have been signed and submitted to the Register of Company Accounts. The receipt is being fetched automatically.',
+                'Årsregnskapet er signert, sendt inn, og kvitteringen fra Altinn er lagret.',
+                'The annual accounts have been signed and submitted, and the receipt from Altinn is saved.',
               )
-            : t(
-                'Årsregnskapet er signert og sendt inn til Regnskapsregisteret.',
-                'The annual accounts have been signed and submitted to the Register of Company Accounts.',
-              ),
-          'ok',
-        );
+            : updated.status === 'signert'
+              ? t(
+                  'Årsregnskapet er signert og sendt inn til Regnskapsregisteret. Kvitteringen hentes automatisk.',
+                  'The annual accounts have been signed and submitted to the Register of Company Accounts. The receipt is being fetched automatically.',
+                )
+              : t(
+                  'Årsregnskapet er signert og sendt inn til Regnskapsregisteret.',
+                  'The annual accounts have been signed and submitted to the Register of Company Accounts.',
+                );
         if (updated.status === 'signert' && updated.altinn_instance_id) {
           startStatusPolling(updated, 3500);
         }
+        await refreshAfterWrite(() => refresh({ skipAutoPoll: true }), filingsStatus, msg);
       })
       .catch(async (error: unknown) => {
+        filingInFlight = false;
+        if (year !== targetYear) {
+          updateSendButtons();
+          return;
+        }
         if (needsGovernmentLogin(error) && !resumed) {
           loginThen(
             'signer',
-            { year: filing.year, filing: filing.id, sjekk_endringer: checkChanges },
-            filing.year,
+            { year: targetYear, filing: filing.id, sjekk_endringer: checkChanges },
+            targetYear,
           );
           return;
         }
@@ -1130,7 +1001,10 @@ import '../styles/aarsregnskap.css';
             ? error.message
             : t('Signeringen i Altinn feilet.', 'Signing in Altinn failed.'),
         );
-        await refresh({ skipAutoPoll: true }).catch(() => undefined);
+        await refresh({ skipAutoPoll: true }).catch(() => {
+          updateSendButtons();
+          if (button !== null) button.disabled = false;
+        });
       });
   }
 
@@ -1139,31 +1013,28 @@ import '../styles/aarsregnskap.css';
     button: HTMLButtonElement | null,
     resumed = false,
   ): void {
-    if (view === null) return;
+    if (view === null || view.year !== year || !mayWrite() || button?.disabled) return;
     stopStatusPolling();
+    const targetYear = filing.year;
     if (!view.id_porten_logged_in && !resumed) {
-      loginThen('status', { year: filing.year, filing: filing.id }, filing.year);
+      loginThen('status', { year: targetYear, filing: filing.id }, targetYear);
       return;
     }
     if (button !== null) button.disabled = true;
     setStatus(filingsStatus, t('Henter status fra Altinn …', 'Fetching status from Altinn …'), 'ok');
     void refreshAarsregnskapStatus(company.id, filing.id)
       .then(async (updated) => {
-        await refresh({ skipAutoPoll: true });
-        setStatus(
-          filingsStatus,
+        if (year !== targetYear) return;
+        const msg =
           updated.status === 'mottatt'
-            ? t(
-                'Kvittering fra Altinn er mottatt og lagret.',
-                'Receipt from Altinn has been received and saved.',
-              )
-            : t('Status oppdatert fra Altinn.', 'Status updated from Altinn.'),
-          'ok',
-        );
+            ? t('Kvittering fra Altinn er mottatt og lagret.', 'Receipt from Altinn has been received and saved.')
+            : t('Status oppdatert fra Altinn.', 'Status updated from Altinn.');
+        await refreshAfterWrite(() => refresh({ skipAutoPoll: true }), filingsStatus, msg);
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         if (needsGovernmentLogin(error) && !resumed) {
-          loginThen('status', { year: filing.year, filing: filing.id }, filing.year);
+          loginThen('status', { year: targetYear, filing: filing.id }, targetYear);
           return;
         }
         setStatus(
@@ -1172,229 +1043,28 @@ import '../styles/aarsregnskap.css';
             ? error.message
             : t('Klarte ikke å hente status.', 'Could not fetch status.'),
         );
+      })
+      .finally(() => {
         if (button !== null) button.disabled = false;
       });
   }
 
-  type FindingAction =
-    | { kind: 'link'; href: string; label: string }
-    | { kind: 'tab'; tab: WorkspaceTab; focusSelector?: string; label: string };
-
-  function findingAction(code: string, data: AarsregnskapOverview): FindingAction | null {
-    switch (code) {
-      case 'organisasjonsform_ikke_stottet':
-        return {
-          kind: 'link',
-          href: '/organisasjon/#selskap',
-          label: t('Gå til selskapsopplysninger', 'Go to company details'),
-        };
-      case 'aar_ikke_avsluttet':
-        return {
-          kind: 'link',
-          href: `/arsavslutning/#${data.year}`,
-          label: t('Gå til årsavslutning', 'Go to year-end close'),
-        };
-      case 'balanse_stemmer_ikke':
-        return {
-          kind: 'link',
-          href: `/regnskap/#${data.year}`,
-          label: t('Åpne hovedbok og saldobalanse', 'Open ledger and trial balance'),
-        };
-      case 'tomt_regnskap':
-        return isYearMissing(data.year)
-          ? {
-              kind: 'link',
-              href: '/tidligere-program/',
-              label: t('Importer fra tidligere program', 'Import from previous program'),
-            }
-          : {
-              kind: 'link',
-              href: '/bilag/',
-              label: t('Registrer bilag', 'Record voucher'),
-            };
-      case 'mangler_fastsettelsedato':
-        return {
-          kind: 'tab',
-          tab: 'selskap',
-          focusSelector: '#d-approval-date',
-          label: t('Fyll inn fastsettelsesdato', 'Fill in approval date'),
-        };
-      case 'fastsettelsedato_for_tidlig':
-        return {
-          kind: 'tab',
-          tab: 'selskap',
-          focusSelector: '#d-approval-date',
-          label: t('Rett fastsettelsesdato', 'Fix approval date'),
-        };
-      case 'mangler_bekreftende_representant':
-        return {
-          kind: 'tab',
-          tab: 'selskap',
-          focusSelector: '#d-rep',
-          label: t('Fyll inn representant', 'Fill in representative'),
-        };
-      case 'negativt_aarsverk':
-        return {
-          kind: 'tab',
-          tab: 'noter',
-          focusSelector: '#n-aarsverk',
-          label: t('Rett årsverk i Noter', 'Fix FTEs in Notes'),
-        };
-      case 'mangler_fortsatt_drift_beskrivelse':
-        return {
-          kind: 'tab',
-          tab: 'noter',
-          focusSelector: '#n-usikker-tekst',
-          label: t('Beskriv i Note 1', 'Describe in Note 1'),
-        };
-      case 'lav_aksjekapital':
-        return {
-          kind: 'link',
-          href: '/aksjonaer/',
-          label: t('Åpne aksjeeierbok', 'Open shareholder register'),
-        };
-      case 'revisjonsplikt_terskel':
-      case 'revisjonsberetning_kreves':
-        return {
-          kind: 'tab',
-          tab: 'selskap',
-          focusSelector: '#d-no-audit',
-          label: t('Kontroller revisjonsvalg', 'Check audit setting'),
-        };
-      case 'mangler_sammenligningstall':
-        return {
-          kind: 'tab',
-          tab: 'oversikt',
-          focusSelector: '#fetch-brreg-btn',
-          label: t('Hent eller legg inn fjorårstall', 'Fetch or enter prior-year figures'),
-        };
-      case 'negativ_egenkapital':
-        return {
-          kind: 'tab',
-          tab: 'noter',
-          focusSelector: '#n-usikker-drift',
-          label: t('Vurder fortsatt drift i Note 1', 'Review going concern in Note 1'),
-        };
-      default:
-        return null;
-    }
-  }
-
   function renderBanners(data: AarsregnskapOverview): void {
-    // 1. Brønnøysund already-submitted banner
-    const lastSubmitted = data.brreg_last_submitted_year;
-    if (lastSubmitted != null && data.year <= lastSubmitted) {
-      brregSubmittedBanner.replaceChildren();
-      const text = document.createElement('p');
-      text.className = 'banner-text';
-      text.textContent =
-        data.year === lastSubmitted
-          ? t(
-              `Årsregnskapet for ${data.year} er allerede registrert som innsendt hos Brønnøysundregistrene. Du trenger ikke sende det inn på nytt med mindre du skal levere en korrigering.`,
-              `The annual accounts for ${data.year} are already registered as submitted with the Brønnøysund Register Centre. You do not need to submit again unless filing a correction.`,
-            )
-          : t(
-              `Årsregnskapet for ${data.year} er allerede registrert hos Brønnøysundregistrene (siste innsendte regnskapsår er ${lastSubmitted}). Du trenger ikke sende dette året inn på nytt med mindre du skal levere en korrigering.`,
-              `The annual accounts for ${data.year} are already registered with the Brønnøysund Register Centre (latest submitted financial year is ${lastSubmitted}). You do not need to submit this year again unless filing a correction.`,
-            );
-      brregSubmittedBanner.append(text);
-      show(brregSubmittedBanner, true);
-    } else {
-      brregSubmittedBanner.replaceChildren();
-      show(brregSubmittedBanner, false);
-    }
-
-    // 2. Missing financial year guidance
-    if (isYearMissing(data.year)) {
-      missingYearBanner.replaceChildren();
-      const text = document.createElement('p');
-      text.className = 'banner-text';
-      text.textContent = t(
-        `Regnskapsåret ${data.year} er ikke opprettet eller importert i Myntos ennå. Hvis du førte ${data.year} i et annet system, kan du importere saldobalanse eller SAF-T under Tidligere regnskapsprogram.`,
-        `Financial year ${data.year} has not been opened or imported in Myntos yet. If you kept your ${data.year} books in another system, you can import a trial balance or SAF-T under Previous accounting program.`,
-      );
-      const actions = document.createElement('div');
-      actions.className = 'banner-actions';
-
-      const importLink = document.createElement('a');
-      importLink.className = 'btn btn-ghost btn-small';
-      importLink.href = '/tidligere-program/';
-      importLink.textContent = t('Tidligere regnskapsprogram', 'Previous accounting program');
-      actions.append(importLink);
-
-      if (
-        defaultSuggestedYear !== data.year &&
-        financialYears.some((fy) => fy.year === defaultSuggestedYear)
-      ) {
-        const jumpBtn = document.createElement('button');
-        jumpBtn.type = 'button';
-        jumpBtn.className = 'btn btn-primary btn-small';
-        jumpBtn.textContent = t(`Gå til ${defaultSuggestedYear}`, `Go to ${defaultSuggestedYear}`);
-        jumpBtn.addEventListener('click', () => {
-          navigateToYear(defaultSuggestedYear);
-        });
-        actions.append(jumpBtn);
-      }
-
-      missingYearBanner.append(text, actions);
-      show(missingYearBanner, true);
-    } else {
-      missingYearBanner.replaceChildren();
-      show(missingYearBanner, false);
-    }
+    renderAarsregnskapBanners(data, {
+      brregSubmittedBanner,
+      missingYearBanner,
+      yearMissing: isYearMissing(data.year),
+      defaultSuggestedYear,
+      financialYears,
+      onJumpYear: navigateToYear,
+    });
   }
 
   function renderFindings(data: AarsregnskapOverview): void {
-    const errList = el('#errors');
-    const noteList = el('#notes');
-    errList.replaceChildren();
-    noteList.replaceChildren();
-    let errs = 0;
-    let notes = 0;
-    for (const f of data.findings) {
-      const li = document.createElement('li');
-      const msgSpan = document.createElement('span');
-      msgSpan.className = 'finding-msg';
-      msgSpan.textContent = f.message;
-      li.append(msgSpan);
-
-      const action = findingAction(f.code, data);
-      if (action !== null) {
-        if (action.kind === 'link') {
-          const link = document.createElement('a');
-          link.className = 'finding-action';
-          link.href = action.href;
-          link.textContent = `${action.label} →`;
-          li.append(link);
-        } else {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'finding-action';
-          btn.textContent = `${action.label} →`;
-          btn.addEventListener('click', () => {
-            openTab(action.tab);
-            if (action.focusSelector) {
-              const target = document.querySelector<HTMLElement>(action.focusSelector);
-              if (target && !target.hidden && target.offsetParent !== null) {
-                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                target.focus({ preventScroll: true });
-              }
-            }
-          });
-          li.append(btn);
-        }
-      }
-
-      if (f.severity === 'feil') {
-        errList.append(li);
-        errs += 1;
-      } else {
-        noteList.append(li);
-        notes += 1;
-      }
-    }
-    show(el('#errors-box'), errs > 0);
-    show(el('#notes-box'), notes > 0);
+    renderAarsregnskapFindings(data, {
+      yearMissing: isYearMissing(data.year),
+      onOpenTab: openTab,
+    });
   }
 
   function renderFilings(data: AarsregnskapOverview): void {
@@ -1430,8 +1100,8 @@ import '../styles/aarsregnskap.css';
         t(`Opprettet ${isoDate(filing.created_at)}`, `Created ${isoDate(filing.created_at)}`),
         t(`Metode: ${methodLabel}`, `Method: ${methodLabel}`),
         t(
-          `Årsresultat: ${wholeKrLabel(Number(filing.aarsresultat))}`,
-          `Net income: ${wholeKrLabel(Number(filing.aarsresultat))}`,
+          `Årsresultat: ${wholeKrLabelFromString(filing.aarsresultat)}`,
+          `Net income: ${wholeKrLabelFromString(filing.aarsresultat)}`,
         ),
       ];
       if (filing.altinn_instance_id) {
@@ -1517,11 +1187,21 @@ import '../styles/aarsregnskap.css';
 
       for (const doc of filing.documents) {
         if (doc.document_type === 'signatur_json' && !mayWrite()) continue;
-        const docLink = document.createElement('a');
-        docLink.className = 'btn btn-ghost btn-small';
-        docLink.href = aarsregnskapDocumentUrl(company.id, filing.id, doc.document_type);
-        docLink.textContent = localizedDocumentTypeLabel(doc.document_type);
-        actions.append(docLink);
+        const docBtn = document.createElement('button');
+        docBtn.type = 'button';
+        docBtn.className = 'btn btn-ghost btn-small';
+        docBtn.textContent = localizedDocumentTypeLabel(doc.document_type);
+        docBtn.addEventListener('click', () => {
+          void downloadAarsregnskapDocument(
+            company.id,
+            filing.id,
+            filing.year,
+            doc,
+            docBtn,
+            filingsStatus,
+          );
+        });
+        actions.append(docBtn);
       }
       card.append(actions);
       container.append(card);
@@ -1540,72 +1220,26 @@ import '../styles/aarsregnskap.css';
     el('#eq-col-curr').textContent = currCol;
     el('#eq-col-prior').textContent = priorCol;
 
-    renderStatementTable(el('#result-body'), data.result_lines);
-    renderStatementTable(el('#disp-body'), data.disposition_lines);
-    renderStatementTable(el('#asset-body'), data.balance_asset_lines);
-    renderStatementTable(el('#eq-body'), data.balance_equity_liability_lines);
+    const writable = mayWrite();
+    const stmtOpts = {
+      editingPrior,
+      writable,
+      priorOverrides: data.draft.prior_year_overrides,
+    };
+    renderStatementTable(el('#result-body'), data.result_lines, stmtOpts);
+    renderStatementTable(el('#disp-body'), data.disposition_lines, stmtOpts);
+    renderStatementTable(el('#asset-body'), data.balance_asset_lines, stmtOpts);
+    renderStatementTable(el('#eq-body'), data.balance_equity_liability_lines, stmtOpts);
 
-    show(el('#prior-actions'), mayWrite());
-    show(el('#prior-save-bar'), editingPrior && mayWrite());
+    show(el('#prior-actions'), writable);
+    show(el('#prior-save-bar'), editingPrior && writable);
     el<HTMLButtonElement>('#toggle-prior-edit').textContent = editingPrior
       ? t('Avslutt redigering av fjorårstall', 'Finish editing prior-year figures')
       : t('Rediger sammenligningstall (fjoråret)', 'Edit comparative figures (prior year)');
-    renderAccountMapping(data);
+    renderAccountMapping(data, writable);
   }
 
-  function renderAccountMapping(data: AarsregnskapOverview): void {
-    const assignments = data.account_assignments ?? [];
-    const customCount = assignments.filter((a) => a.is_custom).length;
-    el('#mapping-summary').textContent =
-      customCount > 0
-        ? t(
-            `Kontomapping til Brønnøysund-linjer (RR-0002-U) (${customCount} tilpasset)`,
-            `Account mapping to Brønnøysund lines (RR-0002-U) (${customCount} customised)`,
-          )
-        : t(
-            'Kontomapping til Brønnøysund-linjer (RR-0002-U)',
-            'Account mapping to Brønnøysund lines (RR-0002-U)',
-          );
-    const tbody = el<HTMLTableSectionElement>('#mapping-body');
-    tbody.replaceChildren();
-    const resOpts = data.available_result_lines ?? [];
-    const balOpts = data.available_balance_lines ?? [];
-    const writable = mayWrite();
-
-    for (const item of assignments) {
-      const tr = document.createElement('tr');
-      if (item.is_custom) tr.className = 'mapping-custom';
-      tr.append(makeCell(item.account_number));
-      tr.append(makeCell(item.description));
-      tr.append(makeCell(formatWholeKr(item.amount), 'num'));
-      const selTd = document.createElement('td');
-      const select = document.createElement('select');
-      select.className = 'mapping-select';
-      select.dataset.accountNumber = item.account_number;
-      select.dataset.defaultKey = item.default_key;
-      select.disabled = !writable;
-      const options = item.statement === 'resultat' ? resOpts : balOpts;
-      for (const opt of options) {
-        const option = document.createElement('option');
-        option.value = opt.key;
-        option.textContent =
-          opt.key === item.default_key
-            ? `${opt.label} ${t('(standard)', '(default)')}`
-            : opt.label;
-        select.append(option);
-      }
-      select.value = item.mapped_key;
-      selTd.append(select);
-      tr.append(selTd);
-      tbody.append(tr);
-    }
-
-    show(el('#mapping-table-wrap'), assignments.length > 0);
-    show(el('#mapping-empty'), assignments.length === 0);
-    show(el('#mapping-actions'), writable && assignments.length > 0);
-  }
-
-  function render(data: AarsregnskapOverview, options?: { skipAutoPoll?: boolean }): void {
+  function renderOverviewSurface(data: AarsregnskapOverview): void {
     view = data;
     year = data.year;
     el('#year').textContent = String(data.year);
@@ -1621,32 +1255,7 @@ import '../styles/aarsregnskap.css';
         data.year_closed ? 'closed financial year' : 'open financial year'
       }).`,
     );
-
-    el<HTMLAnchorElement>('#pdf-aarsregnskap').href = aarsregnskapPdfUrl(
-      company.id,
-      data.year,
-      'aarsregnskap',
-    );
-    el<HTMLAnchorElement>('#pdf-styre').href = aarsregnskapPdfUrl(
-      company.id,
-      data.year,
-      'styreprotokoll',
-    );
-    el<HTMLAnchorElement>('#pdf-gf').href = aarsregnskapPdfUrl(
-      company.id,
-      data.year,
-      'generalforsamling',
-    );
-    el<HTMLAnchorElement>('#xml-hoved').href = aarsregnskapXmlUrl(
-      company.id,
-      data.year,
-      'hovedskjema',
-    );
-    el<HTMLAnchorElement>('#xml-under').href = aarsregnskapXmlUrl(
-      company.id,
-      data.year,
-      'underskjema',
-    );
+    syncOverviewDownloadButtons();
 
     el('#sum-inntekter').textContent = wholeKrLabel(data.driftsinntekter);
     el('#sum-driftsres').textContent = wholeKrLabel(data.driftsresultat);
@@ -1659,98 +1268,7 @@ import '../styles/aarsregnskap.css';
     renderFindings(data);
     renderStatements(data);
 
-    // Draft form fields
-    const d = data.draft;
-    el<HTMLInputElement>('#d-approval-date').value = d.approval_date ?? '';
-    el<HTMLInputElement>('#d-rep').value = d.confirming_representative ?? '';
-    el<HTMLInputElement>('#d-email').value = d.contact_email ?? '';
-    el<HTMLInputElement>('#d-dividend').value = d.dividend_proposed ?? '0.00';
-    el<HTMLInputElement>('#d-small').checked = d.small_company;
-    el<HTMLInputElement>('#d-no-audit').checked = d.auditor_elected_out;
-    el<HTMLInputElement>('#d-ext-prep').checked = d.prepared_by_external_accountant;
-    el<HTMLInputElement>('#d-ext-assist').checked = d.external_accountant_assistance;
-    el<HTMLInputElement>('#d-parent').checked = d.is_parent;
-    el<HTMLInputElement>('#d-winding').checked = d.winding_up_accounts;
-
-    el<HTMLInputElement>('#d-board-date').value = d.board_meeting_date ?? '';
-    el<HTMLInputElement>('#d-board-place').value = d.board_place ?? '';
-    el<HTMLInputElement>('#d-gm-date').value = d.general_meeting_date ?? '';
-    el<HTMLInputElement>('#d-gm-place').value = d.general_meeting_place ?? '';
-    el<HTMLInputElement>('#d-gm-chair').value = d.general_meeting_chair ?? '';
-    el<HTMLInputElement>('#d-gm-cosigner').value = d.general_meeting_cosigner ?? '';
-    el<HTMLTextAreaElement>('#d-board-members').value = formatBoardMembersText(d.board_members);
-
-    // Notes fields
-    const n = data.notes;
-    el<HTMLTextAreaElement>('#n-prinsipper').value = n.regnskapsprinsipper;
-    el<HTMLInputElement>('#n-usikker-drift').checked = n.usikkerhet_fortsatt_drift;
-    el<HTMLTextAreaElement>('#n-usikker-tekst').value = n.usikkerhet_fortsatt_drift_tekst;
-    show(el('#n-usikker-wrap'), n.usikkerhet_fortsatt_drift);
-
-    el<HTMLInputElement>('#n-aarsverk').value = n.antall_aarsverk;
-    el<HTMLInputElement>('#n-otp-plikt').checked = n.har_otp_plikt;
-    el('#n-lonn-summary').textContent = t(
-      `Fra regnskapet: Lønn ${wholeKrLabel(n.lonn_aarets)}, arbeidsgiveravgift ` +
-        `${wholeKrLabel(n.arbeidsgiveravgift_aarets)}, pensjon ` +
-        `${wholeKrLabel(n.pensjon_aarets)}, andre ytelser ` +
-        `${wholeKrLabel(n.andre_ytelser_aarets)} (sum ${wholeKrLabel(n.sum_lonnskostnad_aarets)}).`,
-      `From the ledger: Salaries ${wholeKrLabel(n.lonn_aarets)}, employer NIC ` +
-        `${wholeKrLabel(n.arbeidsgiveravgift_aarets)}, pension ` +
-        `${wholeKrLabel(n.pensjon_aarets)}, other benefits ` +
-        `${wholeKrLabel(n.andre_ytelser_aarets)} (total ${wholeKrLabel(n.sum_lonnskostnad_aarets)}).`,
-    );
-    el<HTMLTextAreaElement>('#n-lonn-tekst').value = n.lonnskostnad_fritekst;
-    el<HTMLTextAreaElement>('#n-aksje-tekst').value = n.aksjekapital_tekst;
-
-    const fa = n.anleggsmidler;
-    el('#n-anlegg-summary').textContent = t(
-      `Varige driftsmidler balanseført 31.12: ${wholeKrLabel(fa.tangible_carrying_value)} ` +
-        `(årets avskrivning ${wholeKrLabel(fa.tangible_year_depreciation)}). ` +
-        `Immaterielle eiendeler 31.12: ${wholeKrLabel(fa.intangible_carrying_value)}.`,
-      `Tangible fixed assets carrying value 31 Dec: ${wholeKrLabel(fa.tangible_carrying_value)} ` +
-        `(year depreciation ${wholeKrLabel(fa.tangible_year_depreciation)}). ` +
-        `Intangible assets 31 Dec: ${wholeKrLabel(fa.intangible_carrying_value)}.`,
-    );
-    el<HTMLTextAreaElement>('#n-anlegg-tekst').value = n.anleggsmidler_fritekst;
-
-    el('#n-ek-summary').textContent = t(
-      `Egenkapital: IB ${wholeKrLabel(n.egenkapital_ib)}, årsresultat ` +
-        `${wholeKrLabel(n.egenkapital_aarsresultat)}, utbytte ${wholeKrLabel(n.egenkapital_utbytte)}, ` +
-        `UB ${wholeKrLabel(n.egenkapital_ub)}.`,
-      `Equity: opening balance ${wholeKrLabel(n.egenkapital_ib)}, net income ` +
-        `${wholeKrLabel(n.egenkapital_aarsresultat)}, dividends ${wholeKrLabel(n.egenkapital_utbytte)}, ` +
-        `closing balance ${wholeKrLabel(n.egenkapital_ub)}.`,
-    );
-    el<HTMLTextAreaElement>('#n-skatt-tekst').value = n.skatt_tekst;
-
-    el<HTMLInputElement>('#n-bundne').value = String(n.bundne_bankinnskudd);
-    el<HTMLInputElement>('#n-gjeld-5').value = String(n.gjeld_over_fem_aar);
-    el<HTMLInputElement>('#n-pant-gjeld').value = String(n.pantstillelser_gjeld);
-    el<HTMLInputElement>('#n-pant-verdi').value = String(n.pantsatte_eiendeler_verdi);
-    el<HTMLInputElement>('#n-garantier').value = String(n.garantiforpliktelser);
-    el<HTMLInputElement>('#n-laan-styret').value = String(n.laan_til_styret);
-    el<HTMLInputElement>('#n-laan-dl').value = String(n.laan_til_daglig_leder);
-    el<HTMLTextAreaElement>('#n-gjeld-tekst').value = n.gjeld_fritekst;
-    el<HTMLTextAreaElement>('#n-laan-tekst').value = n.laan_fritekst;
-    el<HTMLTextAreaElement>('#n-ytterligere').value = n.ytterligere_opplysninger;
-
-    el('#custom-notes-list').replaceChildren();
-    for (const custom of n.egendefinerte_noter) {
-      appendCustomNoteRow(custom);
-    }
-
-    // Lock inputs when user has read-only access
     const writable = mayWrite();
-    for (const control of draftForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      'input, textarea',
-    )) {
-      control.disabled = !writable;
-    }
-    syncDraftActionsVisibility();
-    show(el('#add-custom-note'), writable);
-    setDirty(false);
-
-    // Submission section
     el('#send-readiness').textContent = localizedSubmissionReadinessText(data);
     show(el('#systembruker-link'), data.systembruker_available && !data.systembruker_approved);
 
@@ -1763,6 +1281,17 @@ import '../styles/aarsregnskap.css';
     updateSendButtons();
 
     renderFilings(data);
+  }
+
+  function render(data: AarsregnskapOverview, options?: { skipAutoPoll?: boolean }): void {
+    renderOverviewSurface(data);
+
+    const writable = mayWrite();
+    populateAarsregnskapDraftForm(data, draftForm, writable, () => setDirty(true));
+    syncDraftActionsVisibility();
+    show(el('#add-custom-note'), writable);
+    setDirty(false);
+
     if (!options?.skipAutoPoll) {
       const pending = aarsregnskapReceiptToAutoPoll(data, mayWrite());
       if (pending !== null && !autoPolledFilingIds.has(pending.id)) {
@@ -1774,9 +1303,14 @@ import '../styles/aarsregnskap.css';
   const refreshSeq = createRequestSequence();
   async function refresh(options?: { skipAutoPoll?: boolean }): Promise<void> {
     const ticket = refreshSeq.next();
-    const data = await getAarsregnskap(company.id, year);
-    if (!refreshSeq.isCurrent(ticket)) return;
-    render(data, options);
+    try {
+      const data = await getAarsregnskap(company.id, year);
+      if (!refreshSeq.isCurrent(ticket)) return;
+      render(data, options);
+    } catch (error: unknown) {
+      if (!refreshSeq.isCurrent(ticket)) return;
+      throw error;
+    }
   }
 
   draftForm.addEventListener('input', () => { if (mayWrite()) setDirty(true); });
@@ -1788,16 +1322,38 @@ import '../styles/aarsregnskap.css';
   });
   window.addEventListener('pagehide', stopStatusPolling);
 
-  for (const id of ['#pdf-aarsregnskap', '#pdf-styre', '#pdf-gf', '#xml-hoved', '#xml-under']) {
-    el<HTMLAnchorElement>(id).addEventListener('click', (event) => {
-      if (!isDirty) return;
-      const proceed = window.confirm(
-        t(
-          'Du har ulagrede endringer som ikke vil vises i dokumentet før du lagrer. Vil du laste ned likevel?',
-          'You have unsaved changes that will not appear in the document until you save. Download anyway?',
-        ),
-      );
-      if (!proceed) event.preventDefault();
+  function confirmDownloadIfDirty(): boolean {
+    if (!isDirty) return true;
+    return window.confirm(
+      t(
+        'Du har ulagrede endringer som ikke vil vises i dokumentet før du lagrer. Vil du laste ned likevel?',
+        'You have unsaved changes that will not appear in the document until you save. Download anyway?',
+      ),
+    );
+  }
+
+  const pdfDownloads: [string, AarsregnskapPdfKind][] = [
+    ['#pdf-aarsregnskap', 'aarsregnskap'],
+    ['#pdf-styre', 'styreprotokoll'],
+    ['#pdf-gf', 'generalforsamling'],
+  ];
+  for (const [id, kind] of pdfDownloads) {
+    const btn = el<HTMLButtonElement>(id);
+    btn.addEventListener('click', () => {
+      if (!hasLoadedCurrentYear() || !confirmDownloadIfDirty()) return;
+      void downloadAarsregnskapPdf(company.id, view!.year, kind, btn, pageStatus);
+    });
+  }
+
+  const xmlDownloads: [string, AarsregnskapXmlPart][] = [
+    ['#xml-hoved', 'hovedskjema'],
+    ['#xml-under', 'underskjema'],
+  ];
+  for (const [id, part] of xmlDownloads) {
+    const btn = el<HTMLButtonElement>(id);
+    btn.addEventListener('click', () => {
+      if (!hasLoadedCurrentYear() || !confirmDownloadIfDirty()) return;
+      void downloadAarsregnskapXml(company.id, view!.year, part, btn, pageStatus);
     });
   }
 
@@ -1806,11 +1362,13 @@ import '../styles/aarsregnskap.css';
   });
 
   el('#add-custom-note').addEventListener('click', () => {
-    appendCustomNoteRow({ tittel: '', tekst: '' });
+    if (!mayWrite()) return;
+    appendCustomNoteRow({ tittel: '', tekst: '' }, true, () => setDirty(true));
     setDirty(true);
   });
 
   el('#toggle-prior-edit').addEventListener('click', () => {
+    if (!mayWrite()) return;
     editingPrior = !editingPrior;
     setStatus(priorStatus, '');
     if (view) renderStatements(view);
@@ -1818,6 +1376,19 @@ import '../styles/aarsregnskap.css';
 
   el('#fetch-brreg-btn').addEventListener('click', () => {
     const btn = el<HTMLButtonElement>('#fetch-brreg-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || btn.disabled) return;
+    if (
+      isDirty &&
+      !window.confirm(
+        t(
+          'Du har ulagrede endringer i utkastet. Henting fra Brønnøysund vil laste utkastet på nytt. Vil du fortsette?',
+          'You have unsaved changes in the draft. Fetching from Brønnøysund will reload the draft. Continue?',
+        ),
+      )
+    ) {
+      return;
+    }
+    const targetYear = year;
     btn.disabled = true;
     setStatus(
       priorStatus,
@@ -1827,21 +1398,24 @@ import '../styles/aarsregnskap.css';
       ),
       'ok',
     );
-    void fetchAarsregnskapFromBrreg(company.id, year)
+    void fetchAarsregnskapFromBrreg(company.id, targetYear)
       .then((res) => {
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         editingPrior = false;
         render(res.overview);
         const noteText = res.notes.length > 0 ? ` ${res.notes.join(' ')}` : '';
         setStatus(
           priorStatus,
           t(
-            `Hentet ${res.lines_imported} fjorårslinjer fra Brønnøysund (${res.source_year ?? year - 1}).${noteText}`,
-            `Fetched ${res.lines_imported} prior-year lines from Brønnøysund (${res.source_year ?? year - 1}).${noteText}`,
+            `Hentet ${res.lines_imported} fjorårslinjer fra Brønnøysund (${res.source_year ?? targetYear - 1}).${noteText}`,
+            `Fetched ${res.lines_imported} prior-year lines from Brønnøysund (${res.source_year ?? targetYear - 1}).${noteText}`,
           ),
           'ok',
         );
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         setStatus(
           priorStatus,
           error instanceof ApiError
@@ -1871,6 +1445,19 @@ import '../styles/aarsregnskap.css';
 
   rrImportForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    const submitBtn = el<HTMLButtonElement>('#rr-import-submit');
+    if (!hasLoadedCurrentYear() || !mayWrite() || submitBtn.disabled) return;
+    if (
+      isDirty &&
+      !window.confirm(
+        t(
+          'Du har ulagrede endringer i utkastet. Import av fjorårstall vil laste utkastet på nytt. Vil du fortsette?',
+          'You have unsaved changes in the draft. Importing prior-year figures will reload the draft. Continue?',
+        ),
+      )
+    ) {
+      return;
+    }
     const files = Array.from(rrImportFiles.files ?? []);
     if (files.length === 0) {
       setStatus(
@@ -1882,11 +1469,13 @@ import '../styles/aarsregnskap.css';
       );
       return;
     }
-    const submitBtn = el<HTMLButtonElement>('#rr-import-submit');
+    const targetYear = year;
     submitBtn.disabled = true;
     setStatus(priorStatus, t('Importerer fjorårstall …', 'Importing prior-year figures …'), 'ok');
-    void importAarsregnskapPriorFiles(company.id, year, files)
+    void importAarsregnskapPriorFiles(company.id, targetYear, files)
       .then((res) => {
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         show(rrImportForm, false);
         rrImportFiles.value = '';
         editingPrior = false;
@@ -1902,6 +1491,7 @@ import '../styles/aarsregnskap.css';
         );
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         setStatus(
           priorStatus,
           error instanceof ApiError
@@ -1918,65 +1508,53 @@ import '../styles/aarsregnskap.css';
   });
 
   el('#save-mapping-btn').addEventListener('click', () => {
-    if (!view || !mayWrite()) return;
-    const selects = document.querySelectorAll<HTMLSelectElement>('select.mapping-select');
-    const mapping: Record<string, string> = {};
-    for (const sel of selects) {
-      const acc = sel.dataset.accountNumber;
-      const defKey = sel.dataset.defaultKey;
-      if (!acc) continue;
-      if (sel.value && sel.value !== defKey) {
-        mapping[acc] = sel.value;
-      }
-    }
+    const saveBtn = el<HTMLButtonElement>('#save-mapping-btn');
+    const resetBtn = el<HTMLButtonElement>('#reset-mapping-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || saveBtn.disabled) return;
+    const targetYear = year;
+    const mapping = collectAccountMappingOverrides();
+    saveBtn.disabled = true;
+    resetBtn.disabled = true;
     setStatus(mappingStatus, t('Lagrer kontomapping …', 'Saving account mapping …'), 'ok');
-    void saveAarsregnskapDraft(company.id, { aar: year, account_mapping: mapping })
+    void saveAarsregnskapDraft(company.id, { aar: targetYear, account_mapping: mapping })
       .then((updated) => {
-        render(updated);
-        setStatus(
-          mappingStatus,
-          t(
-            'Kontomapping til Brønnøysund-linjer er lagret.',
-            'Account mapping to Brønnøysund lines has been saved.',
-          ),
-          'ok',
-        );
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
+        renderOverviewSurface(updated);
+        setStatus(mappingStatus, t('Kontomapping til Brønnøysund-linjer er lagret.', 'Account mapping to Brønnøysund lines has been saved.'), 'ok');
       })
       .catch((error: unknown) => {
-        setStatus(
-          mappingStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Klarte ikke å lagre kontomapping.', 'Could not save account mapping.'),
-        );
+        if (year !== targetYear) return;
+        setStatus(mappingStatus, error instanceof ApiError ? error.message : t('Klarte ikke å lagre kontomapping.', 'Could not save account mapping.'));
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+        resetBtn.disabled = false;
       });
   });
 
   el('#reset-mapping-btn').addEventListener('click', () => {
-    if (!view || !mayWrite()) return;
+    const saveBtn = el<HTMLButtonElement>('#save-mapping-btn');
+    const resetBtn = el<HTMLButtonElement>('#reset-mapping-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || resetBtn.disabled) return;
+    const targetYear = year;
+    saveBtn.disabled = true;
+    resetBtn.disabled = true;
     setStatus(mappingStatus, t('Tilbakestiller kontomapping …', 'Resetting account mapping …'), 'ok');
-    void saveAarsregnskapDraft(company.id, { aar: year, account_mapping: {} })
+    void saveAarsregnskapDraft(company.id, { aar: targetYear, account_mapping: {} })
       .then((updated) => {
-        render(updated);
-        setStatus(
-          mappingStatus,
-          t(
-            'Kontomapping er tilbakestilt til standard.',
-            'Account mapping has been reset to defaults.',
-          ),
-          'ok',
-        );
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
+        renderOverviewSurface(updated);
+        setStatus(mappingStatus, t('Kontomapping er tilbakestilt til standard.', 'Account mapping has been reset to defaults.'), 'ok');
       })
       .catch((error: unknown) => {
-        setStatus(
-          mappingStatus,
-          error instanceof ApiError
-            ? error.message
-            : t(
-                'Klarte ikke å tilbakestille kontomapping.',
-                'Could not reset account mapping.',
-              ),
-        );
+        if (year !== targetYear) return;
+        setStatus(mappingStatus, error instanceof ApiError ? error.message : t('Klarte ikke å tilbakestille kontomapping.', 'Could not reset account mapping.'));
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+        resetBtn.disabled = false;
       });
   });
 
@@ -1987,63 +1565,46 @@ import '../styles/aarsregnskap.css';
   });
 
   el('#save-prior-btn').addEventListener('click', () => {
-    if (!view) return;
-    const inputs = document.querySelectorAll<HTMLInputElement>('input[data-prior-key]');
-    const overrides: Record<string, number | null> = { ...view.draft.prior_year_overrides };
-    for (const input of inputs) {
-      const key = input.dataset.priorKey;
-      if (!key) continue;
-      const raw = input.value.trim();
-      if (!raw) {
-        delete overrides[key];
-      } else {
-        const parsed = parseWholeKrInput(raw);
-        if (parsed === null) {
-          setStatus(
-            priorStatus,
-            t(
-              `Ugyldig heltall for linjen «${key}»: ${raw}`,
-              `Invalid whole number for line "${key}": ${raw}`,
-            ),
-          );
-          return;
-        }
-        overrides[key] = parsed;
-      }
+    const savePriorBtn = el<HTMLButtonElement>('#save-prior-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || savePriorBtn.disabled) return;
+    const collected = collectPriorOverrides(view!.draft.prior_year_overrides);
+    if (!collected.ok) {
+      setStatus(priorStatus, collected.error);
+      return;
     }
+    const targetYear = year;
+    savePriorBtn.disabled = true;
     setStatus(priorStatus, t('Lagrer sammenligningstall …', 'Saving comparative figures …'), 'ok');
-    void saveAarsregnskapDraft(company.id, { aar: year, prior_year_overrides: overrides })
+    void saveAarsregnskapDraft(company.id, { aar: targetYear, prior_year_overrides: collected.overrides })
       .then((updated) => {
-        view = updated;
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         editingPrior = false;
-        renderBanners(updated);
-        renderFindings(updated);
-        renderStatements(updated);
+        renderOverviewSurface(updated);
         setStatus(priorStatus, t('Sammenligningstall lagret.', 'Comparative figures saved.'), 'ok');
       })
       .catch((error: unknown) => {
-        setStatus(
-          priorStatus,
-          error instanceof ApiError
-            ? error.message
-            : t(
-                'Klarte ikke å lagre sammenligningstall.',
-                'Could not save comparative figures.',
-              ),
-        );
+        if (year !== targetYear) return;
+        setStatus(priorStatus, error instanceof ApiError ? error.message : t('Klarte ikke å lagre sammenligningstall.', 'Could not save comparative figures.'));
+      })
+      .finally(() => {
+        savePriorBtn.disabled = false;
       });
   });
 
   draftForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!mayWrite()) return;
     const saveBtn = el<HTMLButtonElement>('#save-draft-btn');
+    if (!hasLoadedCurrentYear() || !mayWrite() || saveBtn.disabled) return;
+    const targetYear = year;
     saveBtn.disabled = true;
     dirtySaveBtn.disabled = true;
     setStatus(draftStatus, t('Lagrer utkast og noter …', 'Saving draft and notes …'), 'ok');
 
-    void saveAarsregnskapDraft(company.id, readAarsregnskapDraftPayload(year, collectCustomNotes()))
+    void saveAarsregnskapDraft(company.id, readAarsregnskapDraftPayload(targetYear, collectCustomNotes()))
       .then((updated) => {
+        if (year !== targetYear) return;
+        refreshSeq.invalidate();
         render(updated);
         setStatus(
           draftStatus,
@@ -2052,6 +1613,7 @@ import '../styles/aarsregnskap.css';
         );
       })
       .catch((error: unknown) => {
+        if (year !== targetYear) return;
         setStatus(
           draftStatus,
           error instanceof ApiError
@@ -2078,8 +1640,11 @@ import '../styles/aarsregnskap.css';
   }
 
   btnPrepareSys.addEventListener('click', () => {
-    if (!view || !confirmIfDirtyBeforeAltinn()) return;
-    btnPrepareSys.disabled = true;
+    if (!hasLoadedCurrentYear() || !mayWrite() || filingInFlight || !sendConfirm.checked || !confirmIfDirtyBeforeAltinn()) return;
+    const current = view!;
+    const targetYear = current.year;
+    filingInFlight = true;
+    updateSendButtons();
     setStatus(
       sendStatus,
       t(
@@ -2089,32 +1654,35 @@ import '../styles/aarsregnskap.css';
       'ok',
     );
     void prepareAarsregnskapSystembruker(company.id, {
-      aar: view.year,
-      aarsresultat: view.aarsresultat,
-      sum_eiendeler: view.sum_eiendeler,
+      aar: targetYear,
+      aarsresultat: current.aarsresultat,
+      sum_eiendeler: current.sum_eiendeler,
       bekreftet: true,
       laas: true,
       legg_ved_pdf: sendAttachPdf.checked,
     })
       .then(async (filing) => {
-        setStatus(
-          sendStatus,
-          t(
-            `Årsregnskapet er klargjort i Altinn (${filing.altinn_instance_id ?? ''}). Signer med ID-porten under Innsendinger for å sende inn.`,
-            `The annual accounts are prepared in Altinn (${filing.altinn_instance_id ?? ''}). Sign with ID-porten under Submissions to submit.`,
-          ),
-          'ok',
+        filingInFlight = false;
+        if (year !== targetYear) {
+          updateSendButtons();
+          return;
+        }
+        const msg = t(
+          `Årsregnskapet er klargjort i Altinn (${filing.altinn_instance_id ?? ''}). Signer med ID-porten under Innsendinger for å sende inn.`,
+          `The annual accounts are prepared in Altinn (${filing.altinn_instance_id ?? ''}). Sign with ID-porten under Submissions to submit.`,
         );
-        await refresh();
+        await refreshAfterWrite(() => refresh(), sendStatus, msg);
       })
       .catch(async (error: unknown) => {
-        setStatus(
-          sendStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Klargjøring i Altinn feilet.', 'Preparation in Altinn failed.'),
-        );
-        await refresh().catch(() => undefined);
+        filingInFlight = false;
+        if (year !== targetYear) {
+          updateSendButtons();
+          return;
+        }
+        setStatus(sendStatus, error instanceof ApiError ? error.message : t('Klargjøring i Altinn feilet.', 'Preparation in Altinn failed.'));
+        await refresh().catch(() => {
+          updateSendButtons();
+        });
       });
   });
 
@@ -2122,30 +1690,32 @@ import '../styles/aarsregnskap.css';
     signDirect: boolean,
     options?: { attachPdf?: boolean; resumed?: boolean },
   ): void {
-    if (!view) return;
+    if (!hasLoadedCurrentYear() || !mayWrite() || filingInFlight) return;
     const resumed = options?.resumed === true;
+    if (!resumed && !sendConfirm.checked) return;
     const attachPdf = options?.attachPdf ?? sendAttachPdf.checked;
     if (!resumed && !confirmIfDirtyBeforeAltinn()) return;
     stopStatusPolling();
+    const current = view!;
+    const targetYear = current.year;
     const action = signDirect ? 'send_direct' : 'prepare_idp';
-    if (!view.id_porten_logged_in && !resumed) {
+    if (!current.id_porten_logged_in && !resumed) {
       loginThen(
         action,
         {
-          year: view.year,
-          aarsresultat: view.aarsresultat,
-          sum_eiendeler: view.sum_eiendeler,
-          content_hash: view.content_hash,
+          year: targetYear,
+          aarsresultat: current.aarsresultat,
+          sum_eiendeler: current.sum_eiendeler,
+          content_hash: current.content_hash,
           legg_ved_pdf: attachPdf,
           bekreftet: true,
         },
-        view.year,
+        targetYear,
       );
       return;
     }
-    const current = view;
-    btnPrepareIdp.disabled = true;
-    btnSignDirect.disabled = true;
+    filingInFlight = true;
+    updateSendButtons();
     setStatus(
       sendStatus,
       signDirect
@@ -2160,7 +1730,7 @@ import '../styles/aarsregnskap.css';
       'ok',
     );
     void sendAarsregnskapIdPorten(company.id, {
-      aar: current.year,
+      aar: targetYear,
       aarsresultat: current.aarsresultat,
       sum_eiendeler: current.sum_eiendeler,
       bekreftet: true,
@@ -2169,69 +1739,64 @@ import '../styles/aarsregnskap.css';
       legg_ved_pdf: attachPdf,
     })
       .then(async (filing) => {
-        await refresh({ skipAutoPoll: true });
+        filingInFlight = false;
+        if (year !== targetYear) {
+          updateSendButtons();
+          return;
+        }
+        let msg: string;
         if (signDirect) {
-          if (filing.status === 'mottatt') {
-            setStatus(
-              sendStatus,
-              t(
-                'Årsregnskapet er signert, sendt inn, og kvitteringen fra Altinn er lagret.',
-                'The annual accounts have been signed and submitted, and the receipt from Altinn is saved.',
-              ),
-              'ok',
-            );
-            return;
-          }
-          setStatus(
-            sendStatus,
-            filing.status === 'signert'
+          msg =
+            filing.status === 'mottatt'
               ? t(
-                  'Årsregnskapet er signert og sendt inn til Regnskapsregisteret. Kvitteringen hentes automatisk.',
-                  'The annual accounts have been signed and submitted to the Register of Company Accounts. The receipt is being fetched automatically.',
+                  'Årsregnskapet er signert, sendt inn, og kvitteringen fra Altinn er lagret.',
+                  'The annual accounts have been signed and submitted, and the receipt from Altinn is saved.',
                 )
-              : t(
-                  'Årsregnskapet er signert og sendt inn til Regnskapsregisteret.',
-                  'The annual accounts have been signed and submitted to the Register of Company Accounts.',
-                ),
-            'ok',
-          );
+              : filing.status === 'signert'
+                ? t(
+                    'Årsregnskapet er signert og sendt inn til Regnskapsregisteret. Kvitteringen hentes automatisk.',
+                    'The annual accounts have been signed and submitted to the Register of Company Accounts. The receipt is being fetched automatically.',
+                  )
+                : t(
+                    'Årsregnskapet er signert og sendt inn til Regnskapsregisteret.',
+                    'The annual accounts have been signed and submitted to the Register of Company Accounts.',
+                  );
           if (filing.status === 'signert' && filing.altinn_instance_id) {
             startStatusPolling(filing, 3500);
           }
-          return;
-        }
-        setStatus(
-          sendStatus,
-          t(
+        } else {
+          msg = t(
             'Årsregnskapet er klargjort og låst i Altinn, klart for signering.',
             'The annual accounts are prepared and locked in Altinn, ready to sign.',
-          ),
-          'ok',
-        );
+          );
+        }
+        await refreshAfterWrite(() => refresh({ skipAutoPoll: true }), sendStatus, msg);
       })
       .catch(async (error: unknown) => {
+        filingInFlight = false;
+        if (year !== targetYear) {
+          updateSendButtons();
+          return;
+        }
         if (needsGovernmentLogin(error) && !resumed) {
           loginThen(
             action,
             {
-              year: current.year,
+              year: targetYear,
               aarsresultat: current.aarsresultat,
               sum_eiendeler: current.sum_eiendeler,
               content_hash: current.content_hash,
               legg_ved_pdf: attachPdf,
               bekreftet: true,
             },
-            current.year,
+            targetYear,
           );
           return;
         }
-        setStatus(
-          sendStatus,
-          error instanceof ApiError
-            ? error.message
-            : t('Innsending til Altinn feilet.', 'Submission to Altinn failed.'),
-        );
-        await refresh({ skipAutoPoll: true }).catch(() => undefined);
+        setStatus(sendStatus, error instanceof ApiError ? error.message : t('Innsending til Altinn feilet.', 'Submission to Altinn failed.'));
+        await refresh({ skipAutoPoll: true }).catch(() => {
+          updateSendButtons();
+        });
       });
   }
 
@@ -2263,6 +1828,7 @@ import '../styles/aarsregnskap.css';
       const sameDraft =
         !current.blocked &&
         current.submission_available &&
+        current.id_porten_available &&
         mayWrite() &&
         errand.data.bekreftet === true &&
         current.content_hash === errand.data.content_hash &&
@@ -2287,11 +1853,10 @@ import '../styles/aarsregnskap.css';
     }
     if (errand.action === 'signer') {
       const filing = current.filings.find((item) => item.id === errand.data.filing);
-      const stillReady =
+      if (
         filing !== undefined &&
-        awaitingSignature(filing) &&
-        (!filing.stale || errand.data.sjekk_endringer === false);
-      if (stillReady && filing !== undefined) {
+        canResumeAarsregnskapSign(filing, current, mayWrite(), errand.data.sjekk_endringer)
+      ) {
         runSignFiling(filing, null, true);
         return true;
       }
@@ -2306,7 +1871,7 @@ import '../styles/aarsregnskap.css';
     }
     if (errand.action === 'status') {
       const filing = current.filings.find((item) => item.id === errand.data.filing);
-      if (filing !== undefined && filing.altinn_instance_id && filing.status !== 'mottatt') {
+      if (filing !== undefined && canResumeAarsregnskapStatus(filing, current, mayWrite())) {
         runRefreshStatus(filing, null, true);
         return true;
       }
@@ -2315,6 +1880,9 @@ import '../styles/aarsregnskap.css';
   }
 
   function navigateToYear(targetYear: number): void {
+    if (filingInFlight) return;
+    const bounded = Math.max(1980, Math.min(2100, targetYear));
+    if (bounded === year && view !== null) return;
     if (
       isDirty &&
       !window.confirm(
@@ -2327,14 +1895,24 @@ import '../styles/aarsregnskap.css';
       return;
     }
     stopStatusPolling();
-    year = targetYear;
+    year = bounded;
+    view = null;
     editingPrior = false;
+    sendConfirm.checked = false;
+    show(rrImportForm, false);
+    rrImportFiles.value = '';
     setDirty(false);
+    el('#year').textContent = String(year);
+    updateSendButtons();
+    syncOverviewDownloadButtons();
     history.replaceState(null, '', `/aarsregnskap/#${year}`);
     setStatus(draftStatus, '');
     setStatus(sendStatus, '');
     setStatus(priorStatus, '');
+    setStatus(filingsStatus, '');
+    setStatus(mappingStatus, '');
     void refresh().catch((error: unknown) => {
+      if (year !== bounded) return;
       setStatus(
         pageStatus,
         error instanceof ApiError
@@ -2350,6 +1928,11 @@ import '../styles/aarsregnskap.css';
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));
   el('#year-next').addEventListener('click', () => changeYear(1));
+  window.addEventListener('hashchange', () => {
+    if (company === undefined) return;
+    const wanted = yearFromHash(window.location.hash, year);
+    if (wanted !== year) navigateToYear(wanted);
+  });
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -2371,7 +1954,7 @@ import '../styles/aarsregnskap.css';
         financialYears = loadedYears;
         financialYearsLoaded = true;
       }
-      defaultSuggestedYear = computeDefaultYear(company, loadedYears);
+      defaultSuggestedYear = computeDefaultAarsregnskapYear(company, loadedYears);
       year = yearFromHash(window.location.hash, defaultSuggestedYear);
       el('#year').textContent = String(year);
       await refresh({ skipAutoPoll: true });

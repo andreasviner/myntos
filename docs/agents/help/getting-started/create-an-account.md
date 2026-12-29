@@ -1,6 +1,6 @@
 ---
 title: Create a Myntos account
-description: How a person signs up for Myntos on the Opprett konto page, with an e-mail address and a password or with Google or Microsoft, and what they have once the account exists. Use when someone asks how to register, sign up, or get started with Myntos.
+description: How a person signs up for Myntos on the Opprett konto page, with an e-mail address and a password or with Google, Microsoft or Apple, and what they have once the account exists. Use when someone asks how to register, sign up, or get started with Myntos.
 pages: /registrer/
 ---
 
@@ -9,9 +9,9 @@ pages: /registrer/
 A Myntos account belongs to one person and is free. It holds no books by
 itself: once it exists, the person either sets up the books for their own
 company or accepts an invitation to somebody else's. Signing up takes a name,
-an e-mail address and a password, or one press on Google or Microsoft when the
-page offers them. The one thing worth getting right is the name: it is what
-the books show beside every entry the person registers.
+an e-mail address and a password, or one press on Google, Microsoft or Apple
+when the page offers them. The one thing worth getting right is the name: it is
+what the books show beside every entry the person registers.
 
 ## They might ask
 
@@ -68,10 +68,10 @@ The account works fully without it; see
 | «passordet må være minst 10 tegn» | The password is too short. | Choose a longer one. Nothing was created. |
 | Nothing but an e-mail address in the red line, such as «ola@firma.no» | That address already has a Myntos account. The page shows the address and no explanation. | Sign in instead ([Sign in](https://myntos.no/llms/help/getting-started/sign-in.md)), or use «Glemt passordet?» if they do not remember the password. |
 | An English message such as «value is not a valid email address: …» or «String should have at least 1 character» | The address is mistyped, or «Navn» is empty. These come straight from the server and are not translated. | Correct the field and press «Opprett konto» again. |
-| «Det finnes allerede en Myntos-konto med denne e-postadressen, og leverandøren har ikke bekreftet at adressen er din. Logg inn på vanlig måte i stedet.» | They pressed Google or Microsoft, the address already has an account, and the provider did not vouch for the address. | Sign in with e-mail and password, then link the provider under «Din konto» ([Link Google or Microsoft](https://myntos.no/llms/help/your-account/link-google-or-microsoft.md)). |
+| «Det finnes allerede en Myntos-konto med denne e-postadressen, og leverandøren har ikke bekreftet at adressen er din. Logg inn på vanlig måte i stedet.» | They pressed Google, Microsoft or Apple, the address already has an account, and the provider did not vouch for the address. | Sign in with e-mail and password, then link the provider under «Din konto» ([Link Google or Microsoft](https://myntos.no/llms/help/your-account/link-google-or-microsoft.md)). |
 | «Kontoen med denne e-postadressen logger inn med BankID. Logg inn med BankID i stedet.» | The address belongs to an account that signs in with BankID only. | Sign in with «Logg inn med BankID». |
-| «Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.» | The Google, Microsoft and BankID buttons could not be loaded. | Use the e-mail form, or reload the page later. |
-| «Innloggingen ble avbrutt.» | They cancelled at Google or Microsoft. | Try again, or use the e-mail form. |
+| «Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.» | The Google, Microsoft, Apple and BankID buttons could not be loaded. | Use the e-mail form, or reload the page later. |
+| «Innloggingen ble avbrutt.» | They cancelled at Google, Microsoft or Apple. | Try again, or use the e-mail form. |
 
 ## Good to know
 
@@ -85,11 +85,12 @@ The account works fully without it; see
   practice test company («Testforetak», optionally pre-filled with sample data
   and deletable in one click) or add their real company name and organisation
   number.
-- **Google or Microsoft accounts have no password.** They can set one later
-  with «Glemt passordet?»; see
+- **Google, Microsoft or Apple accounts have no password.** They can set one
+  later with «Glemt passordet?»; see
   [Change or set your password](https://myntos.no/llms/help/your-account/change-or-set-your-password.md).
-- Pressing «Logg inn med Google» or «Logg inn med Microsoft» on the sign-in
-  page with an address Myntos has never seen also creates an account.
+- Pressing «Logg inn med Google», «Logg inn med Microsoft» or «Logg inn med
+  Apple» on the sign-in page with an address Myntos has never seen also creates
+  an account.
 - The password is the person's alone. If they want an AI to work in the books
   for them, they make it a key of its own instead; see
   [Invite an AI](https://myntos.no/llms/help/ai/invite-an-ai.md).

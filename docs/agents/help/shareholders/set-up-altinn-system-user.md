@@ -40,7 +40,8 @@ you do not need to repeat the setup each year.
 
 ### Create and approve a system user
 
-1. Open «Innstillinger for selskapet» (the gear icon at the top right, or
+1. Open «Innstillinger for selskapet» (click the company's name at the top right
+   → «Innstillinger for selskapet», or open
    `https://myntos.no/organisasjon/#altinn`) and scroll to «Altinn-tilkobling
    (systembruker)». If the company is still unconfirmed, they can also click
    «Bekreft via Altinn-systembruker →» under ownership confirmation on

@@ -28,7 +28,10 @@
       "!/og-image.png",
       "!/robots.txt",
       "!/sitemap*",
-      "!/llms*",
+      "!/llms.txt",
+      "!/llms-full.txt",
+      "!/llms/help/*",
+      "!/llms/skills/*",
       "!/.well-known/*"
     ]
   },

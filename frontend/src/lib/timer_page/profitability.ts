@@ -3,6 +3,7 @@
  * from `timer.astro` so the page stays modular and FX billing banners are unit-tested.
  */
 
+import { isZeroDecimal } from '../amount';
 import type { InvoiceProjectResult } from '../api';
 import type { ProjectProfitability } from '../api_timelister';
 import { show } from '../dom';
@@ -84,27 +85,36 @@ export function renderProfitabilityPanel(
   prof: ProjectProfitability,
   targets: ProfitabilityDomTargets,
 ): void {
-  targets.title.textContent = t(
-    `${prof.project_code} ${prof.project_name} – lønnsomhet og WIP`,
-    `${prof.project_code} ${prof.project_name} – profitability and WIP`,
+  const titleProj = document.createElement('span');
+  titleProj.dataset.noTranslate = '';
+  titleProj.textContent = `${prof.project_code} ${prof.project_name}`;
+  targets.title.replaceChildren(
+    titleProj,
+    document.createTextNode(t(' – lønnsomhet og WIP', ' – profitability and WIP')),
   );
-  const subParts = [
-    translateText(billingTypeLabel(prof.billing_type)),
-    prof.party_name ? t(`Kunde: ${prof.party_name}`, `Customer: ${prof.party_name}`) : null,
-    prof.billing_type === 'fastpris' && prof.fixed_price_amount
-      ? t(
-          `Fastpris: ${kroner(prof.fixed_price_amount)} (${formatDecimalInput(prof.progress_percent)} % fremdrift)`,
-          `Fixed price: ${kroner(prof.fixed_price_amount)} (${formatDecimalInput(prof.progress_percent)}% progress)`,
-        )
-      : null,
-    prof.parent_project_code
-      ? t(
-          `Underprosjekt av ${prof.parent_project_code}`,
-          `Sub-project of ${prof.parent_project_code}`,
-        )
-      : null,
-  ].filter((part): part is string => Boolean(part));
-  targets.subtitle.textContent = subParts.join(' · ');
+
+  const subNodes: Array<Node | string> = [translateText(billingTypeLabel(prof.billing_type))];
+  if (prof.party_name) {
+    const custSpan = document.createElement('span');
+    custSpan.dataset.noTranslate = '';
+    custSpan.textContent = prof.party_name;
+    subNodes.push(t(' · Kunde: ', ' · Customer: '), custSpan);
+  }
+  if (prof.billing_type === 'fastpris' && prof.fixed_price_amount) {
+    subNodes.push(
+      ` · ${t(
+        `Fastpris: ${kroner(prof.fixed_price_amount)} (${formatDecimalInput(prof.progress_percent)} % fremdrift)`,
+        `Fixed price: ${kroner(prof.fixed_price_amount)} (${formatDecimalInput(prof.progress_percent)}% progress)`,
+      )}`,
+    );
+  }
+  if (prof.parent_project_code) {
+    const parentSpan = document.createElement('span');
+    parentSpan.dataset.noTranslate = '';
+    parentSpan.textContent = prof.parent_project_code;
+    subNodes.push(t(' · Underprosjekt av ', ' · Sub-project of '), parentSpan);
+  }
+  targets.subtitle.replaceChildren(...subNodes);
   show(targets.subWrap, prof.sub_project_count > 0);
 
   if (targets.yearWrap && targets.yearSelect) {
@@ -129,11 +139,11 @@ export function renderProfitabilityPanel(
 
   targets.metrics.replaceChildren();
   const marginVal = Number(prof.gross_margin_nok);
-  const extraGlRev = prof.gl_dimension_revenue_nok && prof.gl_dimension_revenue_nok !== '0.00'
-    ? prof.gl_dimension_revenue_nok
+  const extraGlRev = !isZeroDecimal(prof.gl_dimension_revenue_nok, { emptyIsZero: true })
+    ? prof.gl_dimension_revenue_nok ?? null
     : null;
   const revSubParts: string[] = [];
-  if (prof.draft_billed_nok !== '0.00') {
+  if (!isZeroDecimal(prof.draft_billed_nok, { emptyIsZero: true })) {
     revSubParts.push(
       t(`Utkast: ${kroner(prof.draft_billed_nok)}`, `Drafts: ${kroner(prof.draft_billed_nok)}`),
     );
@@ -316,6 +326,7 @@ export function renderProfitabilityPanel(
       ? t(`Faktura ${ms.document_number}`, `Invoice ${ms.document_number}`)
       : t(`Utkast #${ms.sales_document_id}`, `Draft #${ms.sales_document_id}`);
     const descTd = document.createElement('td');
+    descTd.dataset.noTranslate = '';
     descTd.textContent = ms.description;
     const pctTd = document.createElement('td');
     pctTd.className = 'num';

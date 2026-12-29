@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 _ZERO = Decimal("0.00")
+_MAX_PG_INT32 = 2_147_483_647
 
 
 class SecurityCreatePayload(BaseModel):
@@ -22,7 +23,8 @@ class SecurityCreatePayload(BaseModel):
     account_code: str = Field(default="1350", min_length=1, max_length=32)
     broker_account_number: str | None = Field(default=None, max_length=32)
     book_value_adjustment: Decimal = Field(default=_ZERO)
-    fritaksmetoden_eligible: bool = True
+    # Rule 12 safe default: never grant sktl. § 2-38 fritaksmetoden implicitly.
+    fritaksmetoden_eligible: bool = False
     acquired_on: date | None = None
     disposed_on: date | None = None
     realized_gain_loss: Decimal = Field(default=_ZERO)
@@ -234,8 +236,8 @@ class SecuritiesOverviewResponse(BaseModel):
 class FormueCreatePayload(BaseModel):
     tax_year: int = Field(ge=2000, le=2100)
     asset_kind: str = Field(min_length=1, max_length=32)
-    security_id: int | None = None
-    fixed_asset_id: int | None = None
+    security_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
+    fixed_asset_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     label: str = Field(min_length=1, max_length=255)
     kommune_nr: str | None = Field(default=None, max_length=4)
     gnr_bnr: str | None = Field(default=None, max_length=64)
@@ -247,8 +249,8 @@ class FormueCreatePayload(BaseModel):
 class FormuePatchPayload(BaseModel):
     tax_year: int | None = Field(default=None, ge=2000, le=2100)
     asset_kind: str | None = Field(default=None, min_length=1, max_length=32)
-    security_id: int | None = None
-    fixed_asset_id: int | None = None
+    security_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
+    fixed_asset_id: int | None = Field(default=None, ge=1, le=_MAX_PG_INT32)
     label: str | None = Field(default=None, min_length=1, max_length=255)
     kommune_nr: str | None = Field(default=None, max_length=4)
     gnr_bnr: str | None = Field(default=None, max_length=64)

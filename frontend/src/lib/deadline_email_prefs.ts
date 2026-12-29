@@ -34,7 +34,9 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
   );
 
   let currentPrefs: NotificationPreferences | null = null;
-  let saving = false;
+  let saveInFlight = false;
+  let latestRefreshPending = false;
+  let refreshSeq = 0;
 
   function applyState(prefs: NotificationPreferences): void {
     currentPrefs = prefs;
@@ -50,11 +52,11 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
     }
   }
 
-  function setBusy(busy: boolean): void {
-    saving = busy;
-    enabledInput.disabled = busy;
+  function syncDisabled(): void {
+    const disabled = saveInFlight || latestRefreshPending || currentPrefs === null;
+    enabledInput.disabled = disabled;
     for (const input of stageInputs) {
-      input.disabled = busy;
+      input.disabled = disabled;
     }
   }
 
@@ -69,15 +71,22 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
     nextEnabled: boolean,
     nextStages: DeadlineEmailStage[],
   ): Promise<void> {
-    if (saving) return;
+    if (saveInFlight || latestRefreshPending || currentPrefs === null) return;
     const prev = currentPrefs;
     clearStatus(statusEl);
-    setBusy(true);
+    // Invalidate any earlier in-flight refresh so stale pre-save server state
+    // cannot overwrite the mutation or prematurely unlock controls.
+    refreshSeq += 1;
+    latestRefreshPending = false;
+    saveInFlight = true;
+    syncDisabled();
     try {
       const updated = await updateNotificationPreferences({
         deadline_email_enabled: nextEnabled,
         deadline_email_stages: nextStages,
       });
+      refreshSeq += 1;
+      latestRefreshPending = false;
       applyState(updated);
       setStatus(
         statusEl,
@@ -93,7 +102,7 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
         'ok',
       );
     } catch (error: unknown) {
-      if (prev !== null) applyState(prev);
+      applyState(prev);
       setStatus(
         statusEl,
         error instanceof ApiError
@@ -104,7 +113,8 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
             ),
       );
     } finally {
-      setBusy(false);
+      saveInFlight = false;
+      syncDisabled();
     }
   }
 
@@ -122,13 +132,21 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
     });
   }
 
+  // Disabled until initial preferences load so a failed fetch cannot silently
+  // overwrite server settings with blank unchecked defaults.
+  syncDisabled();
+
   async function refresh(): Promise<void> {
+    const seq = ++refreshSeq;
     clearStatus(statusEl);
-    setBusy(true);
+    latestRefreshPending = true;
+    syncDisabled();
     try {
       const prefs = await getNotificationPreferences();
+      if (seq !== refreshSeq || saveInFlight) return;
       applyState(prefs);
     } catch (error: unknown) {
+      if (seq !== refreshSeq || saveInFlight) return;
       setStatus(
         statusEl,
         error instanceof ApiError
@@ -139,7 +157,10 @@ export function mountDeadlineEmailPrefs(): DeadlineEmailPrefsController {
             ),
       );
     } finally {
-      setBusy(false);
+      if (seq === refreshSeq) {
+        latestRefreshPending = false;
+        syncDisabled();
+      }
     }
   }
 

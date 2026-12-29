@@ -45,7 +45,7 @@ filled in.
 
 ## Before they start
 
-- The role «Medlem», «Administrator» or «Eier».
+- The role «Medlem», «Regnskapsfører», «Administrator» or «Eier».
 - KI switched on for the company. It is on unless someone unticked «Bruk KI i
   Myntos for …» under «Innstillinger for selskapet» → «Tilpasning» → «KI i
   Myntos» (`https://myntos.no/organisasjon/#ki`).
@@ -64,9 +64,10 @@ filled in.
    «Legg ved fil» under the box: it appears as an attachment chip above the
    text field without dumping text into the box, and they can optionally write
    extra instructions alongside it.
-3. Optional: at «KI-nivå» under the box, choose «Medium» or «Smart» if the
-   company has a KI plan and the e-mail is long or muddled. «Lite» is chosen
-   otherwise ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
+3. Optional: at «KI-nivå» under the box, choose «Medium», «Smart» or «Ultra» if
+   the company has a KI plan covering that level and the e-mail is long or
+   muddled. «Lite» is chosen otherwise
+   ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
 4. Press **«Fyll ut fakturaen»** (or Ctrl+Enter / Cmd+Enter). The page says
    «Fyller ut fakturaen …». If the text named an unregistered buyer without
    «AS» at the end and Enhetsregisteret has exactly one active company with
@@ -109,12 +110,12 @@ filled in.
 | ««…» er slettet fra Enhetsregisteret (…). …» | The only company with that name has been deleted from the register | Check who the invoice is really to before going on |
 | «Vi fikk ikke slått opp «…» i Enhetsregisteret nå. …» | Enhetsregisteret did not answer | Type the organisation number, or press «Fyll ut fakturaen» again in a moment |
 | «Teksten har en annen fakturaadresse enn kunden har i registeret: …» | The customer is registered with another address than the e-mail gives. The invoice uses the registered one | Correct the customer: [Correct a customer's or supplier's orgnr or address](https://myntos.no/llms/help/customers-and-suppliers/correct-an-orgnr-or-address.md) |
-| «Teksten sier at fakturaen skal sendes til …» | The e-mail gives an address for the invoice. Myntos never e-mails invoices | After issuing, send it as EHF if the customer is a business on Peppol, or download the PDF and send it there: [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md) |
+| «Teksten sier at fakturaen skal sendes til …» | The e-mail gives an address for the invoice; KI never sends e-mails automatically | After issuing, send it as EHF if the customer is a business on Peppol, send it by EEA e-mail or shareable link from Myntos, or download the PDF and send it there: [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md) |
 | «Teksten sier ikke hva som er solgt, så fakturaen har ingen linjer ennå.» | Normal for a customer's e-mail | Describe the sale under «Linjer», or type the lines |
 | «Vi fant verken kjøper eller fakturalinjer i teksten. …» | Nothing in the text could be used | Paste the part with the invoice details, or fill in the form by hand |
 | «Vi fikk ikke svar fra Løynd nå. Fyll ut selv, eller prøv igjen.» | The model did not answer | Try again in a moment, or fill in the form |
 | «Vi fant ingen lesbar tekst i det vedlagte bildet. …» | The screenshot or photo attached with Ctrl+V or «Legg ved fil» had no text Myntos could read | Try a clearer image, or paste or type the details |
-| «… svaret kommer fra «Lite». …» | «Medium» or «Smart» was chosen, but the company's plan has ended or its weekly quota is spent, or the larger model did not answer. «Lite» filled in the form | Check the form as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
+| «… svaret kommer fra «Lite». …» | «Medium», «Smart» or «Ultra» was chosen, but the company's plan does not cover it, has ended, or its weekly quota is spent, or the larger model did not answer. «Lite» filled in the form | Check the form as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
 
 ## Good to know
 

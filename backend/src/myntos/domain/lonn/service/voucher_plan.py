@@ -27,8 +27,9 @@ from myntos.domain.ledger.chart import (
     WITHHOLDING_TAX_ACCOUNT,
 )
 from myntos.domain.ledger.models import Company, TaxCode
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import MAX_DECIMAL_EXPONENT, ZERO, quantize_money
 from myntos.domain.lonn import benefits
+from myntos.domain.lonn._guards import is_valid_pg_int32, reject_nul_required, reject_nul_text
 from myntos.domain.lonn.errors import (
     EmployeeNotFoundError,
     InvalidPayrollDataError,
@@ -149,7 +150,7 @@ async def travel_claims_by_run(
     db: AsyncSession, company: Company, run_ids: Sequence[int]
 ) -> dict[int, list[LinkedTravelClaimInfo]]:
     """Load travel claims linked to one or more payroll runs for API serialization."""
-    ids = sorted(set(run_ids))
+    ids = sorted({rid for rid in run_ids if is_valid_pg_int32(rid)})
     if not ids:
         return {}
     rows = list(
@@ -183,6 +184,8 @@ def _validate_variable_lines(
             raise EmployeeNotFoundError(
                 f"finner ikke aktiv ansatt med id {item.employee_id} i dette selskapet"
             )
+        reject_nul_required(item.description)
+        reject_nul_text(item.amelding_beskrivelse)
         pay_code: CustomPayCode | None = None
         if item.pay_code_id is not None:
             pay_code = pc_map.get(item.pay_code_id)
@@ -213,14 +216,24 @@ def _validate_variable_lines(
         clean_rate: Decimal | None = None
         max_hours = Decimal("9999999.99")
         max_money = Decimal("999999999999.99")
-        if item.hours is not None and (not item.hours.is_finite() or abs(item.hours) > max_hours):
+        if item.hours is not None and (
+            not item.hours.is_finite()
+            or abs(item.hours.adjusted()) > MAX_DECIMAL_EXPONENT
+            or abs(item.hours) > max_hours
+        ):
             raise InvalidPayrollDataError(
                 "antall timer på variabel lønnslinje er utenfor gyldig område"
             )
-        if item.rate is not None and (not item.rate.is_finite() or abs(item.rate) > max_money):
+        if item.rate is not None and (
+            not item.rate.is_finite()
+            or abs(item.rate.adjusted()) > MAX_DECIMAL_EXPONENT
+            or abs(item.rate) > max_money
+        ):
             raise InvalidPayrollDataError("sats på variabel lønnslinje er utenfor gyldig område")
         if item.amount is not None and (
-            not item.amount.is_finite() or abs(item.amount) > max_money
+            not item.amount.is_finite()
+            or abs(item.amount.adjusted()) > MAX_DECIMAL_EXPONENT
+            or abs(item.amount) > max_money
         ):
             raise InvalidPayrollDataError("beløp på variabel lønnslinje er utenfor gyldig område")
         if kind in (PayrollVariableKind.TIMELONN.value, PayrollVariableKind.OVERTID.value):
@@ -230,6 +243,10 @@ def _validate_variable_lines(
                 )
             clean_hours = item.hours.quantize(Decimal("0.01"))
             clean_rate = quantize_money(item.rate)
+            if clean_hours <= ZERO or clean_rate <= ZERO:
+                raise InvalidPayrollDataError(
+                    "timelønn og overtid krever både antall timer og timesats større enn 0"
+                )
             raw_prod = clean_hours * clean_rate
             if not raw_prod.is_finite() or abs(raw_prod) > max_money:
                 raise InvalidPayrollDataError(
@@ -249,6 +266,11 @@ def _validate_variable_lines(
                 )
             clean_hours = item.hours.quantize(Decimal("0.01"))
             clean_rate = quantize_money(item.rate)
+            if clean_hours <= ZERO or clean_rate <= ZERO:
+                raise InvalidPayrollDataError(
+                    "når timer eller sats oppgis, må både antall timer og timesats "
+                    "være større enn 0"
+                )
             raw_prod = clean_hours * clean_rate
             if not raw_prod.is_finite() or abs(raw_prod) > max_money:
                 raise InvalidPayrollDataError(
@@ -341,6 +363,8 @@ async def _load_travel_claims_for_payroll(
         raise InvalidPayrollDataError(
             "samme reiseregning kan ikke legges til flere ganger i samme lønnskjøring"
         )
+    if any(not is_valid_pg_int32(cid) for cid in travel_claim_ids):
+        raise TravelClaimNotFoundError("finner ikke reiseregningen i dette selskapet")
     rows = list(
         await db.scalars(
             select(TravelClaim)
@@ -349,6 +373,7 @@ async def _load_travel_claims_for_payroll(
                 TravelClaim.company_id == company.id,
                 TravelClaim.id.in_(travel_claim_ids),
             )
+            .execution_options(populate_existing=True)
         )
     )
     by_id = {c.id: c for c in rows}
@@ -492,6 +517,7 @@ async def _build_travel_voucher_lines(
                         tax_rate=rate,
                         tax_basis=net,
                         tax_amount=vat,
+                        project_id=item.project_id,
                     )
                 )
                 if vat > ZERO:
@@ -511,6 +537,7 @@ async def _build_travel_voucher_lines(
                         f"Reiseregning nr. {claim.claim_number}: {item.description}"[:255],
                         item.gross_amount,
                         ZERO,
+                        project_id=item.project_id,
                     )
                 )
     return result
@@ -755,6 +782,8 @@ def _build_voucher_plan(
         )
 
     # 3. Accrued feriepenger (5020 / 2940) and accrued AGA on feriepenger (5401 / 2780).
+    # Negative totals occur on 5-week June settlements (-4/26 basis) and reduce
+    # prior-month accrual symmetrically (Dr 2940 / Cr 5020 and Dr 2780 / Cr 5401).
     if total_fp_acc > ZERO:
         voucher.append(
             PlannedVoucherLine(
@@ -764,6 +793,24 @@ def _build_voucher_plan(
         voucher.append(
             PlannedVoucherLine(
                 HOLIDAY_PAY_PAYABLE_ACCOUNT, f"Skyldige feriepenger {period}", ZERO, total_fp_acc
+            )
+        )
+    elif total_fp_acc < ZERO:
+        adj_fp = -total_fp_acc
+        voucher.append(
+            PlannedVoucherLine(
+                HOLIDAY_PAY_PAYABLE_ACCOUNT,
+                f"Nedjustering skyldige feriepenger {period}",
+                adj_fp,
+                ZERO,
+            )
+        )
+        voucher.append(
+            PlannedVoucherLine(
+                HOLIDAY_PAY_EXPENSE_ACCOUNT,
+                f"Nedjustering avsetning feriepenger {period}",
+                ZERO,
+                adj_fp,
             )
         )
     if total_aga_fp_acc > ZERO:
@@ -781,6 +828,24 @@ def _build_voucher_plan(
                 f"Påløpt AGA på feriepenger {period}",
                 ZERO,
                 total_aga_fp_acc,
+            )
+        )
+    elif total_aga_fp_acc < ZERO:
+        adj_aga_fp = -total_aga_fp_acc
+        voucher.append(
+            PlannedVoucherLine(
+                AGA_HOLIDAY_PAY_ACCRUED_ACCOUNT,
+                f"Nedjustering påløpt AGA på feriepenger {period}",
+                adj_aga_fp,
+                ZERO,
+            )
+        )
+        voucher.append(
+            PlannedVoucherLine(
+                AGA_HOLIDAY_PAY_EXPENSE_ACCOUNT,
+                f"Nedjustering AGA av feriepenger {period}",
+                ZERO,
+                adj_aga_fp,
             )
         )
 

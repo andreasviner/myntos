@@ -102,7 +102,7 @@ def test_deleting_incorporation_event_explains_unallocated_shares_in_nb_and_en(
         json={
             "share_class_id": sc_id,
             "event_type": "stiftelse",
-            "subtype": "1",
+            "subtype": "N",
             "event_date": "2026-02-01",
             "total_shares": 100,
             "par_value_after": "300",

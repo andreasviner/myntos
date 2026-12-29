@@ -719,7 +719,7 @@ paper plane, and a minute later he falls asleep until something moves.
   hero is no longer inlined. After a change to that, look in the built `index.html`:
   the script with `hero-stage` must have no `import`.
 
-Further down, `HomeShoebox.astro` opens a box of receipts as the visitor scrolls.
+Further down, `components/home/HomeShoebox.astro` opens a box of receipts as the visitor scrolls.
 It is driven by the scroll position alone (`home_shoebox.ts`).
 
 ### Shared layout and breathing classes
@@ -731,8 +731,6 @@ rhythm and responsive collapse at `<= 46rem`:
 - `.hero-split` / `.hero-split-art`: two-column landing hero (copy + mascot).
 - `.page-banner` / `.page-banner-copy` / `.page-banner-art`: airy page header
   with illustration on the right.
-- `.section-split` / `.section-split-flip`: narrative section paired with an
-  illustration for visual air.
 - `.cta-banner` / `.cta-banner-lead` / `.cta-banner-copy`: call-to-action card
   with mascot + copy + primary button.
 - `.empty-box` (and `.empty-box-compact` inside cards/tables) +
@@ -913,7 +911,7 @@ English (`en`) with the `EN` / `NO` toggle in the header, `?lang=en`, or the
   holds body opacity until the route's English bundle applies (with a 350ms
   safety fallback).
 - **Code-split dictionaries:** shared chrome lives in `src/lib/i18n/en/common.ts`
-  and page strings are split into 9 domain chunks under
+  and page strings are split into per-domain modules under
   `src/lib/i18n/en/pages/`, loaded on demand by `src/lib/i18n/en/routes.ts`.
   Norwegian users download zero English translation bytes.
 - **Lossless switching & protection:** original text nodes and attributes are
@@ -934,17 +932,18 @@ English (`en`) with the `EN` / `NO` toggle in the header, `?lang=en`, or the
   `Accept-Language: en-US`). Direct browser navigations (OAuth start, ID-porten
   start, payslip PDF links) carry `?lang=nb|en`, and `ansatt/` and `timelister/`
   mirror the same runtime and cross-portal propagation. Any copy change in
-  `ansatt/` or `timelister/` must update `ansatt/src/lib/i18n.ts` or
-  `timelister/src/lib/i18n.ts` in the same change.
+  `ansatt/` or `timelister/` must update `ansatt/src/lib/i18n_en.ts` or
+  `timelister/src/lib/i18n_en.ts` (and `portal-shared/i18n_en.ts` for shared
+  portal chrome) in the same change.
 - **Verification (mandatory, 100% strict):** Every change that adds a page or
   adds/edits Norwegian copy or help-article titles must register new routes in
-  both `src/lib/i18n/en/routes.ts` and `scripts/check-i18n.mjs`, add English
-  translations to `common.ts` / `pages/*.ts` (or portal `i18n.ts`), and pass:
+  both `src/lib/i18n/en/routes.ts` and `scripts/check-i18n-routes.mjs`, add English
+  translations to `common.ts` / `pages/*.ts` (or portal `i18n_en.ts`), and pass:
   - `cd frontend && pnpm build && pnpm check:i18n --strict` (fails on any
     missing HTML string, shared-missing string, or untranslated `<script>` /
     `src/lib/*.ts` DOM sink string)
-  - `cd ansatt && pnpm build && pnpm check:i18n`
-  - `cd timelister && pnpm build && pnpm check:i18n`
+  - `cd ansatt && pnpm check:shared && pnpm build && pnpm check:i18n`
+  - `cd timelister && pnpm check:shared && pnpm build && pnpm check:i18n`
 
 ### Dynamic `<script>` DOM strings and AST verification
 
@@ -970,6 +969,19 @@ to slip into the English UI untranslated for four concrete reasons:
    back from a translated element (such as `.plan-name`, which is `'AI Start'`
    in English mode) into a Norwegian template (`Kjøp ${name}`) fails any pattern
    that only matches the Norwegian form (`KI Start`).
+5. **Untranslated prose duplicated in `data-*` attributes or cached labels:**
+   `i18n.ts` translates visible text nodes plus `placeholder`, `aria-label`,
+   `title`, `alt`, and `data-label` (for responsive mobile table cells), not
+   custom `data-*` attributes like `data-suggestion` or `data-copy-text`.
+   Starter prompt buttons (`/ki/`, `ansatt/ki`, `timelister/ki`) and copyable
+   examples (`/llms/`) must read the visible translated `textContent` (or use
+   `isEnglish()` / `t(nb, en)`), never a static Norwegian `data-*` attribute.
+   Never cache `btn.textContent` or `input.placeholder` in `dataset` or closure
+   variables across `nb <-> en` toggles; re-read via `t(nb, en)` and subscribe
+   to `LANG_EVENT` on **`document`** (never `window`, as `LANG_EVENT` does not
+   bubble). `scripts/check-i18n.mjs --strict` fails on any non-neutral prose in
+   `data-suggestion`, `data-prompt`, `data-question`, `data-example`, or
+   `data-copy-text`.
 
 To prevent regressions:
 

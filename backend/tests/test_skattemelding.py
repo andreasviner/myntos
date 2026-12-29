@@ -718,10 +718,9 @@ def test_formue_is_the_balance_sorted_by_discount() -> None:
         )
     )
     values, findings = upersonlig.formue(nsp)
-    assert values == upersonlig.Formue(
-        with_discount=40000, without_discount=511000, debt=83820 + 40000
-    )
-    assert {f.code for f in findings} == {"formue_fra_regnskapet"}
+    assert values == upersonlig.Formue(with_discount=40000, without_discount=511000, debt=40000)
+    expected = {"formue_fra_regnskapet", "formue_ikke_fradragsberettiget_gjeld_utelatt"}
+    assert {f.code for f in findings} == expected
 
 
 def test_real_estate_and_shares_are_left_out_and_said() -> None:
@@ -750,10 +749,13 @@ def test_real_estate_and_shares_are_left_out_and_said() -> None:
         )
     )
     values, findings = upersonlig.formue(nsp)
-    assert values.with_discount == 0
-    assert values.without_discount == 511000
-    assert values.debt == 83820 + 1010000
-    assert {"formue_eiendom_utelatt", "formue_aksjer_utelatt"} <= {f.code for f in findings}
+    assert (values.with_discount, values.without_discount, values.debt) == (0, 511000, 1010000)
+    expected = {
+        "formue_eiendom_utelatt",
+        "formue_aksjer_utelatt",
+        "formue_ikke_fradragsberettiget_gjeld_utelatt",
+    }
+    assert expected <= {f.code for f in findings}
 
 
 def test_an_overdrawn_bank_account_is_debt() -> None:
@@ -980,7 +982,7 @@ def test_enk_code_lists_and_skjermingsrente_load_for_each_year(year: int) -> Non
     assert "annenNaering" in codes.by_code(year, codes.NAERINGSTYPE)
     assert "jordbrukGartneriPelsdyrnaeringMv" in codes.by_code(year, codes.NAERINGSTYPE)
     assert "saldogruppeD" in codes.by_code(year, codes.SKJERMINGSGRUNNLAG)
-    assert codes.skjermingsrente(year) == Decimal("4.6")
+    assert codes.skjermingsrente_info(year)[0] == Decimal("4.6")
     posts = codes.posts(year)
     assert posts[("balanseverdiForAnleggsmiddel", "1205")].transfers_to_sme
     assert not posts[("balanseverdiForOmloepsmiddel", "1920")].transfers_to_sme

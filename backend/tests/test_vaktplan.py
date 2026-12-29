@@ -303,6 +303,7 @@ def test_vaktplan_cross_company_isolation_and_viewer_permissions(
             "start_time": "08:00",
             "end_time": "16:00",
             "role_label": "Vakt A",
+            "status": "publisert",
         },
     ).json()
     swap_a = write(

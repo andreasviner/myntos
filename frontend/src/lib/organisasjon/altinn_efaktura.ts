@@ -4,13 +4,13 @@
 
 import { initialSelectedSystemUserResources, isSystemUserPending, recommendedSystemUserResources, resolveSelectedResources, resolveSystemUserCheck, rf1086OnlyResources, type SystemUserCheckTrigger, type SystemUserPendingFocus, systemUserSentence } from '../aksjonaer';
 import { ALREADY_CLAIMED, ApiError, type Company, createSystemUserRequest, getPeppol, getSystemUserStatus, type PeppolStanding, refreshSystemUserStatus, registerPeppol, setPeppolReceiving, type SystemUserStatus } from '../api';
-import { loadCompanies, mountChromeCompanyMenu } from '../company';
+import { loadCompanies, mountChromeCompanyMenu, refreshSetupBadge } from '../company';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { t } from '../i18n';
 import { safeExternalHttpsUrl } from '../links';
 import { askClaimedAnyway } from '../ownership';
 import { ehfQuotaSentence, receivingSentence, standingSentence } from '../peppol';
-import { isTestCompany, setActiveCompany } from '../session';
+import { canInCompany, isTestCompany, setActiveCompany } from '../session';
 import { type OrgContext } from './state';
 
 export function createAltinnEfaktura(ctx: OrgContext) {
@@ -19,11 +19,14 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   const altinnStatus = el<HTMLParagraphElement>('#altinn-status');
   let altinnFokus: SystemUserPendingFocus = 'approve';
   let altinnSjekker = false;
+  let activeCheckTrigger: SystemUserCheckTrigger = 'load';
   let altinnOppretter = false;
   let altinnForlotFane = false;
   let altinnSistSjekket = 0;
   let altinnSistLastetId: number | null = null;
   let altinnRessursKildeKey: string | null = null;
+  let altinnLoadSeq = 0;
+  let efakturaLoadSeq = 0;
 
   /** Bytter hvilken knapp som er grønn mellom «Godkjenn i Altinn ↗» og «Sjekk status i Altinn». */
   function applyAltinnButtonTone(focus: SystemUserPendingFocus): void {
@@ -109,6 +112,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
     const confirmed = ctx.state.selskap;
     if (confirmed === null || confirmed.id !== companyId) return;
     setActiveCompany(confirmed);
+    refreshSetupBadge(confirmed);
     mountChromeCompanyMenu(ctx.state.companies, confirmed);
     ctx.actions.showSelskapDetaljer(confirmed);
     ctx.actions.showEierskap();
@@ -137,7 +141,8 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   }
 
   async function showAltinn(company: Company): Promise<void> {
-    if (company.orgnr === null || isTestCompany(company)) {
+    const seq = ++altinnLoadSeq;
+    if (company.orgnr === null || isTestCompany(company) || !canInCompany(company, 'ledger:read')) {
       ctx.state.altinnSvar = null;
       altinnRessursKildeKey = null;
       ctx.state.altinnSettled = true;
@@ -161,13 +166,14 @@ export function createAltinnEfaktura(ctx: OrgContext) {
     try {
       answer = await getSystemUserStatus(company.id);
     } catch {
+      if (seq !== altinnLoadSeq || ctx.state.selskap?.id !== company.id) return;
       ctx.state.altinnSettled = true;
       ctx.state.altinnTilgjengelig = false;
       ctx.actions.syncEierskapAltinnLink();
       ctx.actions.syncOrgTabs();
       return;
     }
-    if (ctx.state.selskap?.id !== company.id) return;
+    if (seq !== altinnLoadSeq || ctx.state.selskap?.id !== company.id) return;
     drawAltinn(answer);
     if (answer.approved && answer.company_verified && !company.verified) {
       void syncCompanyVerifiedFromAltinn(company.id);
@@ -271,9 +277,26 @@ export function createAltinnEfaktura(ctx: OrgContext) {
    * spørringer etter hverandre.
    */
   async function sjekkAltinnStatus(trigger: SystemUserCheckTrigger): Promise<void> {
-    if (altinnSjekker) return;
     const company = ctx.state.selskap;
-    if (company === null || !ctx.mayAdmin()) return;
+    if (company === null || !ctx.mayAdmin() || company.orgnr === null || isTestCompany(company)) {
+      return;
+    }
+    if (altinnSjekker) {
+      // Upgrade a quiet page-load check when returning from Altinn or when the
+      // user explicitly presses «Sjekk status i Altinn», so their trigger is
+      // never silently dropped while the same refresh request is in flight.
+      if (trigger !== 'load' && activeCheckTrigger === 'load') {
+        activeCheckTrigger = trigger;
+        const refreshBtn = el<HTMLButtonElement>('#altinn-oppdater');
+        refreshBtn.textContent = 'Sjekker status i Altinn …';
+        if (trigger === 'return') {
+          altinnFokus = 'check';
+          applyAltinnButtonTone('check');
+        }
+        clearStatus(altinnStatus);
+      }
+      return;
+    }
     if (trigger === 'return') {
       if (!isSystemUserPending(ctx.state.altinnSvar)) return;
       if (Date.now() - altinnSistSjekket < 2000) return;
@@ -281,6 +304,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
 
     const companyId = company.id;
     const refreshBtn = el<HTMLButtonElement>('#altinn-oppdater');
+    activeCheckTrigger = trigger;
     const previousFocus: SystemUserPendingFocus = trigger === 'return' ? 'check' : altinnFokus;
     if (trigger === 'return') {
       altinnFokus = 'check';
@@ -302,14 +326,22 @@ export function createAltinnEfaktura(ctx: OrgContext) {
         if (!(error instanceof ApiError && error.code === ALREADY_CLAIMED)) throw error;
         const agreed = await askClaimedAnyway(company.name);
         if (!agreed || ctx.state.selskap?.id !== companyId) {
-          if (trigger !== 'load') clearStatus(altinnStatus);
+          if (activeCheckTrigger !== 'load') clearStatus(altinnStatus);
           return;
         }
         answer = await refreshSystemUserStatus(companyId, { even_if_claimed: true });
       }
       if (ctx.state.selskap?.id !== companyId) return;
+      const effectiveTrigger = activeCheckTrigger;
+      const effectivePreviousFocus: SystemUserPendingFocus =
+        effectiveTrigger === 'return' ? 'check' : previousFocus;
+      altinnLoadSeq += 1;
       altinnSistSjekket = Date.now();
-      const outcome = resolveSystemUserCheck({ answer, trigger, previousFocus });
+      const outcome = resolveSystemUserCheck({
+        answer,
+        trigger: effectiveTrigger,
+        previousFocus: effectivePreviousFocus,
+      });
       altinnFokus = outcome.focus;
       if (answer.approved) {
         clearAltinnReturn();
@@ -324,13 +356,14 @@ export function createAltinnEfaktura(ctx: OrgContext) {
       }
       if (outcome.statusMessage !== null) {
         setStatus(altinnStatus, outcome.statusMessage, outcome.statusTone);
-      } else if (trigger === 'manual') {
+      } else if (effectiveTrigger === 'manual') {
         clearStatus(altinnStatus);
       }
     } catch (error: unknown) {
       if (ctx.state.selskap?.id !== companyId) return;
+      altinnLoadSeq += 1;
       altinnSistSjekket = Date.now();
-      if (trigger !== 'load') {
+      if (activeCheckTrigger !== 'load') {
         setStatus(
           altinnStatus,
           error instanceof ApiError
@@ -340,6 +373,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
       }
     } finally {
       altinnSjekker = false;
+      activeCheckTrigger = 'load';
       refreshBtn.disabled = false;
       refreshBtn.textContent = 'Sjekk status i Altinn';
     }
@@ -348,7 +382,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   async function opprettAltinnForesporsel(): Promise<void> {
     if (altinnOppretter) return;
     const company = ctx.state.selskap;
-    if (company === null) return;
+    if (company === null || !ctx.mayAdmin() || company.orgnr === null || isTestCompany(company)) return;
     const statusNow = ctx.state.altinnSvar;
     let requestedResources: string[] | undefined = undefined;
     if (statusNow !== null && altinnResourceCheckboxes().length > 0) {
@@ -368,6 +402,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
     try {
       const answer = await sendSystemUserRequest(company, requestedResources);
       if (answer === null || ctx.state.selskap?.id !== companyId) return;
+      altinnLoadSeq += 1;
       el<HTMLDetailsElement>('#altinn-avansert').open = false;
       altinnFokus = 'approve';
       altinnForlotFane = false;
@@ -523,7 +558,8 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   const efakturaStatus = el<HTMLParagraphElement>('#efaktura-status');
 
   async function showEfaktura(company: Company): Promise<void> {
-    if (company.orgnr === null || isTestCompany(company)) {
+    const seq = ++efakturaLoadSeq;
+    if (company.orgnr === null || isTestCompany(company) || !canInCompany(company, 'invoices:read')) {
       ctx.state.efakturaSettled = true;
       ctx.state.efakturaTilgjengelig = false;
       ctx.actions.syncOrgTabs();
@@ -533,6 +569,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
     try {
       answer = await getPeppol(company.id);
     } catch {
+      if (seq !== efakturaLoadSeq || ctx.state.selskap?.id !== company.id) return;
       // Ingenting å si er bedre enn et steg som kanskje er feil.
       ctx.state.efakturaSettled = true;
       ctx.state.efakturaTilgjengelig = false;
@@ -540,7 +577,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
       return;
     }
     // Byttet selskap mens svaret var underveis: dette svaret hører til et annet.
-    if (ctx.state.selskap?.id !== company.id) return;
+    if (seq !== efakturaLoadSeq || ctx.state.selskap?.id !== company.id) return;
     drawEfaktura(answer);
   }
 
@@ -570,8 +607,8 @@ export function createAltinnEfaktura(ctx: OrgContext) {
       show(merke, true);
     }
     const may = ctx.mayAdmin();
-    show(el('#efaktura-les'), !may && answer.company_confirmed);
-    const bekreft = !answer.company_confirmed;
+    show(el('#efaktura-les'), !may);
+    const bekreft = may && !answer.company_confirmed;
     const registrer = may && answer.company_confirmed && !answer.can_send;
     show(el('#efaktura-bekreft'), bekreft);
     show(el('#efaktura-registrer'), registrer);
@@ -599,15 +636,21 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   function wireEfaktura(): void {
     const registrer = el<HTMLButtonElement>('#efaktura-registrer');
     registrer.addEventListener('click', () => {
+      const company = ctx.state.selskap;
+      if (registrer.disabled || !ctx.mayAdmin() || company === null) return;
+      const companyId = company.id;
       registrer.disabled = true;
       clearStatus(efakturaStatus);
-      void registerPeppol(ctx.bokene().id)
+      void registerPeppol(companyId)
         .then((answer) => {
+          if (ctx.state.selskap?.id !== companyId) return;
+          efakturaLoadSeq += 1;
           drawEfaktura(answer);
-          if (ctx.state.selskap !== null) void ctx.actions.loadOppsett(ctx.state.selskap, true);
+          void ctx.actions.loadOppsett(ctx.state.selskap, true);
           setStatus(efakturaStatus, 'Selskapet er registrert for sending av e-faktura.', 'ok');
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             efakturaStatus,
             error instanceof ApiError
@@ -628,12 +671,17 @@ export function createAltinnEfaktura(ctx: OrgContext) {
     });
 
     const toggleReceiving = (button: HTMLButtonElement, enabled: boolean): void => {
+      const company = ctx.state.selskap;
+      if (button.disabled || !ctx.mayAdmin() || company === null) return;
+      const companyId = company.id;
       button.disabled = true;
       clearStatus(efakturaStatus);
-      void setPeppolReceiving(ctx.bokene().id, enabled)
+      void setPeppolReceiving(companyId, enabled)
         .then((answer) => {
+          if (ctx.state.selskap?.id !== companyId) return;
+          efakturaLoadSeq += 1;
           drawEfaktura(answer);
-          if (ctx.state.selskap !== null) void ctx.actions.loadOppsett(ctx.state.selskap, true);
+          void ctx.actions.loadOppsett(ctx.state.selskap, true);
           setStatus(
             efakturaStatus,
             enabled
@@ -643,6 +691,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
           );
         })
         .catch((error: unknown) => {
+          if (ctx.state.selskap?.id !== companyId) return;
           setStatus(
             efakturaStatus,
             error instanceof ApiError

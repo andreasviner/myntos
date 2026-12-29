@@ -36,7 +36,7 @@ avgiftsplikt`).
 ### Paid by company card («Bokfør» on `/kontantstrom/`)
 
 1. Open `https://myntos.no/kontantstrom/`.
-2. Upload the PDF receipt/invoice (or press «Ingen bilag? Fyll inn manuelt»).
+2. Upload the PDF receipt/invoice (or press «Fyll inn detaljer manuelt»).
 3. Enter the NOK amount actually charged on the bank statement (or choose the
    invoice currency so Myntos converts it) and choose the expense category for
    software/IT, typically account **`6420` Leie datasystemer** (SaaS / cloud
